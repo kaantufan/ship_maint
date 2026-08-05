@@ -21,6 +21,15 @@ test('production My Work never eagerly imports or substitutes development fixtur
   assert.match(production, /ASSIGNED_WORK_UNAVAILABLE|assigned-work-unavailable/);
 });
 
+test('the encrypted vault boundary wraps the complete authenticated tab shell', () => {
+  const layout = read('src/app/(tabs)/_layout.tsx');
+  const production = read('src/components/ProductionMyWork.tsx');
+  assert.match(layout, /<SecureUnlockGate[\s\S]*<Tabs[\s\S]*<\/SecureUnlockGate>/);
+  assert.match(layout, /runtime\.lockVault/);
+  assert.match(layout, /runtime\.unlock/);
+  assert.doesNotMatch(production, /<SecureUnlockGate/);
+});
+
 test('development preview requires both a development build and an explicit environment opt-in', () => {
   const context = read('src/runtime/context.tsx');
   assert.match(context, /return development && value === '1'/);

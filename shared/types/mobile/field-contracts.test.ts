@@ -4,14 +4,19 @@ import {
   MobileAssetSearchQuerySchema,
   MobileContextualQrRequestSchema,
   MobileDeepLinkAuthorizationRequestSchema,
+  MobileDeepLinkAuthorizationResponseSchema,
+  MobileFieldRequestListResponseSchema,
   MobileFieldRequestCreateSchema,
   MobileInboxQuerySchema,
+  MobileInboxResponseSchema,
   MobileMyWorkQuerySchema,
   MobileMyWorkSnapshotPayloadSchema,
   MobilePushPayloadSchema,
+  MobileQrAuthorizationResponseSchema,
   MobileRealtimeAuthRefreshSchema,
   MobileRealtimeSubscriptionSchema,
   MobileWorkOrderCommandSchema,
+  MobileWorkOrderDetailResponseSchema,
 } from './index.js';
 
 const FACILITY_ID = '44444444-4444-4444-8444-444444444444';
@@ -133,5 +138,36 @@ describe('mobile field workflow contracts', () => {
       recordId: RECORD_ID,
       role: 'ADMIN',
     }).success).toBe(false);
+  });
+
+  it('strictly validates field response envelopes and rejects authority-shaped extras', () => {
+    expect(MobileFieldRequestListResponseSchema.safeParse({ requests: [{
+      id: RECORD_ID,
+      title: 'Hydraulic leak',
+      description: null,
+      priority: 'HIGH',
+      status: 'OPEN',
+      assetId: null,
+      assetName: null,
+      version: 1,
+      createdAt: '2026-08-05T09:00:00.000Z',
+      updatedAt: '2026-08-05T09:00:00.000Z',
+    }] }).success).toBe(true);
+    expect(MobileFieldRequestListResponseSchema.safeParse({ requests: [], companyId: 'client-authority' }).success).toBe(false);
+    expect(MobileInboxResponseSchema.safeParse({ items: [{
+      kind: 'SYNC_ATTENTION',
+      recordId: RECORD_ID,
+      entityType: 'WorkOrder',
+      entityId: RECORD_ID,
+      state: 'CONFLICT',
+      errorCode: 'WORK_ORDER_STATE_CONFLICT',
+      updatedAt: '2026-08-05T09:00:00.000Z',
+      allowedActions: ['CORRECT', 'OMIT'],
+    }] }).success).toBe(true);
+    expect(MobileQrAuthorizationResponseSchema.safeParse({
+      target: 'ASSET', recordId: RECORD_ID, displayName: 'Pump P-01', authorized: true,
+    }).success).toBe(true);
+    expect(MobileDeepLinkAuthorizationResponseSchema.safeParse({ authorized: true, path: 'https://evil.example' }).success).toBe(false);
+    expect(MobileWorkOrderDetailResponseSchema.safeParse({ workOrder: {}, timer: null, inventoryItems: [] }).success).toBe(false);
   });
 });

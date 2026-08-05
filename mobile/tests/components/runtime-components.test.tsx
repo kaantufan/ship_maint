@@ -1,9 +1,34 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ReactElement } from 'react';
 import { MobileSignIn } from '@/components/MobileSignIn';
 import { ProductionMyWork } from '@/components/ProductionMyWork';
-import type { PrincipalVaultSession } from '@/db/vault';
+import { RequestComposer } from '@/components/RequestComposer';
+import { DeliveryBridge } from '@/delivery/DeliveryBridge';
 import type { MobileRuntimeSnapshot } from '@/runtime/composition';
 import i18n from '@/i18n';
+
+const mockRouter = { push: jest.fn(), replace: jest.fn() };
+let mockNotificationReceived: ((notification: any) => void | Promise<void>) | null = null;
+
+jest.mock('expo-router', () => ({
+  useLocalSearchParams: () => ({}),
+  useRouter: () => mockRouter,
+}));
+
+jest.mock('expo-notifications', () => ({
+  addNotificationReceivedListener: (listener: (notification: any) => void | Promise<void>) => {
+    mockNotificationReceived = listener;
+    return { remove: jest.fn() };
+  },
+  addNotificationResponseReceivedListener: () => ({ remove: jest.fn() }),
+  getLastNotificationResponseAsync: jest.fn(async () => null),
+}));
+
+jest.mock('expo-linking', () => ({
+  addEventListener: () => ({ remove: jest.fn() }),
+  getInitialURL: jest.fn(async () => null),
+}));
 
 const mockRuntime = {
   signIn: jest.fn(async () => undefined),
@@ -21,7 +46,26 @@ const mockRuntime = {
   persistDraft: jest.fn(),
   protectPhoto: jest.fn(),
   queueWork: jest.fn(),
-  lockVault: jest.fn(async (session: PrincipalVaultSession) => session.lock()),
+  lockVault: jest.fn(async () => undefined),
+  resumeOnline: jest.fn(async () => undefined),
+  registerQueryScopeCleaner: jest.fn(() => jest.fn()),
+  getSnapshot: jest.fn(() => mockSnapshot),
+  deliveryAccessToken: jest.fn(async () => 'mobile-access-token'),
+  field: {
+    createRequest: jest.fn(),
+    authorizeDeepLink: jest.fn(async () => ({ authorized: true, path: '/inbox' })),
+    context: jest.fn(() => ({
+      principal: mockSnapshot.principal,
+      facility: mockSnapshot.activeFacility,
+      killSwitches: {
+        mobileAccessDisabled: mockSnapshot.phase === 'ACCESS_DISABLED',
+        fieldOperationsDisabled: false,
+        pushDeliveryDisabled: false,
+        pushRegistrationDisabled: false,
+        realtimeDisabled: true,
+      },
+    })),
+  },
 };
 
 let mockSnapshot: MobileRuntimeSnapshot;
@@ -45,8 +89,18 @@ const signedOut = (): MobileRuntimeSnapshot => ({
 beforeEach(async () => {
   mockSnapshot = signedOut();
   jest.clearAllMocks();
+  mockNotificationReceived = null;
   await i18n.changeLanguage('en');
 });
+
+function renderWithQuery(ui: ReactElement) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { gcTime: Infinity, retry: false }, mutations: { gcTime: Infinity, retry: false } },
+  });
+  const element = (child: ReactElement) => <QueryClientProvider client={client}>{child}</QueryClientProvider>;
+  const view = render(element(ui));
+  return { client, element, view };
+}
 
 test('production sign-in validates and submits workspace credentials without persisting them in UI state', async () => {
   const view = render(<MobileSignIn />);
@@ -62,21 +116,88 @@ test('production sign-in validates and submits workspace credentials without per
 test.each([
   ['ASSIGNED_WORK_UNAVAILABLE', 'assigned-work-unavailable', 'Assigned work unavailable'],
   ['READY', 'assigned-work-empty', 'Nothing assigned'],
-] as const)('production My Work renders honest %s state after vault unlock', async (phase, testID, text) => {
+] as const)('production My Work renders honest %s state inside the global vault boundary', async (phase, testID, text) => {
   mockSnapshot = { ...signedOut(), phase };
-  const view = render(<ProductionMyWork />);
-  fireEvent.press(view.getByTestId('secure-unlock-action'));
-  await waitFor(() => expect(view.getByTestId(testID)).toBeOnTheScreen());
+  const { view } = renderWithQuery(<ProductionMyWork />);
+  expect(view.getByTestId(testID)).toBeOnTheScreen();
   expect(view.getByText(text)).toBeOnTheScreen();
   expect(view.queryByText('Inspect emergency bilge pump')).toBeNull();
 });
 
-test('production My Work clears the runtime vault when the protected route unmounts', async () => {
-  mockSnapshot = { ...signedOut(), phase: 'READY' };
-  const view = render(<ProductionMyWork />);
-  fireEvent.press(view.getByTestId('secure-unlock-action'));
-  await waitFor(() => expect(view.getByTestId('assigned-work-empty')).toBeOnTheScreen());
-  const session = await mockRuntime.unlock.mock.results[0]!.value;
-  view.unmount();
-  await waitFor(() => expect(mockRuntime.lockVault).toHaveBeenCalledWith(session));
+test('request retries reuse one idempotency ID and mint a new one only after confirmed success', async () => {
+  mockSnapshot = { ...signedOut(), phase: 'READY', online: true };
+  mockRuntime.field.createRequest
+    .mockRejectedValueOnce(new Error('ambiguous transport'))
+    .mockResolvedValueOnce({ id: 'server-request-1' })
+    .mockResolvedValueOnce({ id: 'server-request-2' });
+  const { view } = renderWithQuery(<RequestComposer />);
+  fireEvent.changeText(view.getByTestId('request-title'), 'Pump leak');
+  fireEvent.changeText(view.getByTestId('request-description'), 'Leak near the aft seal');
+
+  fireEvent.press(view.getByTestId('request-submit'));
+  await waitFor(() => expect(mockRuntime.field.createRequest).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(view.getByText('Needs action')).toBeOnTheScreen());
+  const firstId = mockRuntime.field.createRequest.mock.calls[0]![0].requestId;
+
+  fireEvent.press(view.getByTestId('request-submit'));
+  await waitFor(() => expect(mockRuntime.field.createRequest).toHaveBeenCalledTimes(2));
+  expect(mockRuntime.field.createRequest.mock.calls[1]![0].requestId).toBe(firstId);
+  await waitFor(() => expect(view.getByText('Request created and received by the server.')).toBeOnTheScreen());
+
+  fireEvent.changeText(view.getByTestId('request-title'), 'Second issue');
+  fireEvent.changeText(view.getByTestId('request-description'), 'A different request');
+  fireEvent.press(view.getByTestId('request-submit'));
+  await waitFor(() => expect(mockRuntime.field.createRequest).toHaveBeenCalledTimes(3));
+  expect(mockRuntime.field.createRequest.mock.calls[2]![0].requestId).not.toBe(firstId);
 });
+
+test('system delivery events refresh authority and refuse navigation after access revocation', async () => {
+  const facilityId = '00000000-0000-4000-8000-000000000003';
+  mockSnapshot = {
+    ...signedOut(),
+    phase: 'READY',
+    principal: {
+      protocolVersion: 2, schemaVersion: 1,
+      companyId: '00000000-0000-4000-8000-000000000001',
+      principalId: '00000000-0000-4000-8000-000000000002',
+      email: 'tech@example.com', displayName: 'Tech', role: 'TECHNICIAN',
+      assignedFacilityIds: [facilityId], authzVersion: 7, issuedAt: '2026-08-05T09:00:00.000Z',
+    },
+    activeFacility: { id: facilityId, name: 'Vessel A' },
+  };
+  mockRuntime.resumeOnline.mockImplementationOnce(async () => {
+    mockSnapshot = { ...mockSnapshot, phase: 'ACCESS_DISABLED' };
+  });
+  renderWithQuery(<DeliveryBridge />);
+  await waitFor(() => expect(mockNotificationReceived).not.toBeNull());
+
+  await act(async () => {
+    await mockNotificationReceived!({ request: { content: { data: {
+      protocolVersion: 2,
+      eventId: '00000000-0000-4000-8000-000000000011',
+      eventType: 'DEVICE_REVOKED',
+      deepLinkHint: { target: 'INBOX' },
+    } } } });
+  });
+
+  await waitFor(() => expect(mockRuntime.resumeOnline).toHaveBeenCalledTimes(1));
+  expect(mockRuntime.field.authorizeDeepLink).not.toHaveBeenCalled();
+  expect(mockRouter.push).not.toHaveBeenCalled();
+});
+
+test.each([
+  'LOCKED', 'LOCKED_OFFLINE', 'UNLOCKING', 'OFFLINE_NO_CACHE',
+  'STALE_AUTHORIZATION', 'ACCESS_DISABLED', 'ERROR',
+] as const)(
+  'purges only in-memory field queries in unsafe runtime phase %s',
+  async (phase) => {
+    mockSnapshot = { ...signedOut(), phase: 'READY' };
+    const { client, element, view } = renderWithQuery(<DeliveryBridge />);
+    const key = ['mobile-field', 'requests', 'company', 'principal', 'facility', 7];
+    client.setQueryData(key, { requests: [{ id: 'sensitive' }] });
+    expect(client.getQueryData(key)).toBeDefined();
+    mockSnapshot = { ...signedOut(), phase };
+    view.rerender(element(<DeliveryBridge />));
+    await waitFor(() => expect(client.getQueryData(key)).toBeUndefined());
+  },
+);

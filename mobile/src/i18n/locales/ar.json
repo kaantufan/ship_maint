@@ -1,63 +1,425 @@
 {
-  "app": { "name": "Neryth CMMS" },
-  "direction": { "restartRequired": "أعد تشغيل التطبيق لتطبيق اتجاه القراءة المحدد." },
-  "navigation": { "myWork": "عملي", "work": "الأعمال", "assets": "الأصول", "inbox": "الوارد", "more": "المزيد" },
+  "app": {
+    "name": "Neryth CMMS"
+  },
+  "direction": {
+    "restartRequired": "أعد تشغيل التطبيق لتطبيق اتجاه القراءة المحدد."
+  },
+  "navigation": {
+    "myWork": "عملي",
+    "work": "الأعمال",
+    "assets": "الأصول",
+    "inbox": "الوارد",
+    "more": "المزيد"
+  },
   "accessibility": {
-    "myWorkTab": "فتح علامة تبويب عملي", "workTab": "فتح علامة تبويب الأعمال", "assetsTab": "فتح علامة تبويب الأصول",
-    "inboxTab": "فتح علامة تبويب الوارد", "moreTab": "فتح علامة تبويب المزيد", "themeButton": "تغيير سمة الألوان",
-    "openQr": "فتح ماسح QR السياقي", "stateGallery": "معرض الحالات الأساسية"
+    "myWorkTab": "فتح علامة تبويب عملي",
+    "workTab": "فتح علامة تبويب الأعمال",
+    "assetsTab": "فتح علامة تبويب الأصول",
+    "inboxTab": "فتح علامة تبويب الوارد",
+    "moreTab": "فتح علامة تبويب المزيد",
+    "themeButton": "تغيير سمة الألوان",
+    "openQr": "فتح ماسح QR السياقي",
+    "stateGallery": "معرض الحالات الأساسية"
   },
   "context": {
-    "facility": "المنشأة", "identity": "المستخدم المسجل", "connection": "الاتصال", "online": "متصل",
-    "offline": "غير متصل", "connectionUnknown": "حالة الاتصال غير معروفة", "lastSync": "آخر مزامنة ناجحة", "lastSyncValue": "آخر مزامنة ناجحة: {{time}}",
-    "noActiveFacility": "لا توجد منشأة نشطة", "notSignedIn": "لم يتم تسجيل الدخول", "neverSynced": "لم تتم المزامنة من قبل",
-    "noActiveRecord": "لا يوجد سجل نشط", "saveState": "حالة السجل", "heading": "السياق التشغيلي"
+    "facility": "المنشأة",
+    "identity": "المستخدم المسجل",
+    "connection": "الاتصال",
+    "online": "متصل",
+    "offline": "غير متصل",
+    "connectionUnknown": "حالة الاتصال غير معروفة",
+    "lastSync": "آخر مزامنة ناجحة",
+    "lastSyncValue": "آخر مزامنة ناجحة: {{time}}",
+    "noActiveFacility": "لا توجد منشأة نشطة",
+    "notSignedIn": "لم يتم تسجيل الدخول",
+    "neverSynced": "لم تتم المزامنة من قبل",
+    "noActiveRecord": "لا يوجد سجل نشط",
+    "saveState": "حالة السجل",
+    "heading": "السياق التشغيلي"
   },
   "screens": {
-    "myWorkTitle": "عملي", "myWorkSubtitle": "أعمال معيّنة وجاهزة للميدان",
-    "workTitle": "الأعمال", "workSubtitle": "نظرة عامة على أعمال المنشأة",
-    "assetsTitle": "الأصول", "assetsSubtitle": "ابحث عن المعدة قبل تنفيذ الإجراء",
-    "inboxTitle": "الوارد", "inboxSubtitle": "تحديثات تشغيلية تحتاج إلى اهتمام",
-    "moreTitle": "المزيد", "moreSubtitle": "التفضيلات والحالات الأساسية"
+    "myWorkTitle": "عملي",
+    "myWorkSubtitle": "أعمال معيّنة وجاهزة للميدان",
+    "workTitle": "الأعمال",
+    "workSubtitle": "نظرة عامة على أعمال المنشأة",
+    "assetsTitle": "الأصول",
+    "assetsSubtitle": "ابحث عن المعدة قبل تنفيذ الإجراء",
+    "inboxTitle": "الوارد",
+    "inboxSubtitle": "تحديثات تشغيلية تحتاج إلى اهتمام",
+    "moreTitle": "المزيد",
+    "moreSubtitle": "التفضيلات والحالات الأساسية"
   },
   "actions": {
-    "openQr": "مسح QR للأصل", "retry": "إعادة المحاولة", "review": "مراجعة", "continue": "متابعة", "switchTheme": "تبديل السمة",
-    "qrPreviewUnavailable": "معاينة QR غير متاحة", "qrUnavailableExplanation": "ستتوفر الكاميرا وتفويض الأصول في المهمة 6.",
-    "previewRetry": "معاينة إعادة المحاولة", "previewReview": "معاينة المراجعة", "cancel": "إلغاء", "back": "رجوع"
+    "open": "فتح",
+    "openQr": "مسح QR للأصل",
+    "retry": "إعادة المحاولة",
+    "review": "مراجعة",
+    "continue": "متابعة",
+    "switchTheme": "تبديل السمة",
+    "qrPreviewUnavailable": "معاينة QR غير متاحة",
+    "qrUnavailableExplanation": "ستتوفر الكاميرا وتفويض الأصول في المهمة 6.",
+    "previewRetry": "معاينة إعادة المحاولة",
+    "previewReview": "معاينة المراجعة",
+    "cancel": "إلغاء",
+    "back": "رجوع"
   },
   "workspace": {
-    "heading": "معاينة مساحة العمل", "domain": "نطاق مساحة العمل", "domainPlaceholder": "company.neryth.app",
-    "required": "أدخل نطاق مساحة العمل", "invalid": "استخدم نطاق مساحة عمل صالحاً", "submit": "تحقق محلياً",
+    "heading": "معاينة مساحة العمل",
+    "domain": "نطاق مساحة العمل",
+    "domainPlaceholder": "company.neryth.app",
+    "required": "أدخل نطاق مساحة العمل",
+    "invalid": "استخدم نطاق مساحة عمل صالحاً",
+    "submit": "تحقق محلياً",
     "validPreview": "تم التحقق من {{domain}} محلياً. لم يتم إجراء أي اتصال."
   },
   "states": {
-    "saved": { "label": "محفوظ" }, "pending": { "label": "قيد الانتظار" }, "syncing": { "label": "تتم المزامنة" },
-    "needsAction": { "label": "يتطلب إجراءً" },
+    "saved": {
+      "label": "محفوظ"
+    },
+    "pending": {
+      "label": "قيد الانتظار"
+    },
+    "syncing": {
+      "label": "تتم المزامنة"
+    },
+    "needsAction": {
+      "label": "يتطلب إجراءً"
+    },
     "previewUpdated": "تم تحديث المعاينة محلياً. لم يحدث أي إجراء على الخادم.",
-    "loading": { "title": "جارٍ التحميل", "description": "يتم تجهيز أحدث عرض محلي." },
-    "empty": { "title": "لا توجد مهام معيّنة", "description": "لا توجد سجلات متاحة لهذا العرض." },
-    "offlineNoCache": { "title": "غير متصل ولا توجد نسخة محلية", "description": "اتصل مرة واحدة لإتاحة هذا العرض دون اتصال." },
-    "stale": { "title": "قد تكون النسخة المحلية قديمة", "description": "يمكنك مراجعتها أثناء انتظار إعادة الاتصال." },
-    "permissionDenied": { "title": "الوصول غير متاح", "description": "دورك أو تعيين منشأتك لا يسمح بهذا العرض." },
-    "interruptedDraft": { "title": "تم استرداد المسودة", "description": "الإدخال غير المحفوظ من الجلسة المنقطعة متاح." },
-    "queued": { "title": "في قائمة الانتظار على هذا الجهاز", "description": "محفوظ محلياً ولم يستلمه الخادم بعد." },
-    "partialUpload": { "title": "الرفع غير مكتمل", "description": "الدليل المحلي آمن؛ ويتطلب الباقي اتصالاً." },
-    "conflict": { "title": "المراجعة مطلوبة", "description": "غيّر الخادم هذا السجل بعد نسختك المحلية." },
-    "rejected": { "title": "رفض الخادم التغيير", "description": "يبقى الدليل المحلي متاحاً للتصحيح." },
-    "recovered": { "title": "تم الاسترداد", "description": "السجل المحلي سليم وجاهز للمتابعة." }
+    "loading": {
+      "title": "جارٍ التحميل",
+      "description": "يتم تجهيز أحدث عرض محلي."
+    },
+    "empty": {
+      "title": "لا توجد مهام معيّنة",
+      "description": "لا توجد سجلات متاحة لهذا العرض."
+    },
+    "offlineNoCache": {
+      "title": "غير متصل ولا توجد نسخة محلية",
+      "description": "اتصل مرة واحدة لإتاحة هذا العرض دون اتصال."
+    },
+    "stale": {
+      "title": "قد تكون النسخة المحلية قديمة",
+      "description": "يمكنك مراجعتها أثناء انتظار إعادة الاتصال."
+    },
+    "permissionDenied": {
+      "title": "الوصول غير متاح",
+      "description": "دورك أو تعيين منشأتك لا يسمح بهذا العرض."
+    },
+    "interruptedDraft": {
+      "title": "تم استرداد المسودة",
+      "description": "الإدخال غير المحفوظ من الجلسة المنقطعة متاح."
+    },
+    "queued": {
+      "title": "في قائمة الانتظار على هذا الجهاز",
+      "description": "محفوظ محلياً ولم يستلمه الخادم بعد."
+    },
+    "partialUpload": {
+      "title": "الرفع غير مكتمل",
+      "description": "الدليل المحلي آمن؛ ويتطلب الباقي اتصالاً."
+    },
+    "conflict": {
+      "title": "المراجعة مطلوبة",
+      "description": "غيّر الخادم هذا السجل بعد نسختك المحلية."
+    },
+    "rejected": {
+      "title": "رفض الخادم التغيير",
+      "description": "يبقى الدليل المحلي متاحاً للتصحيح."
+    },
+    "recovered": {
+      "title": "تم الاسترداد",
+      "description": "السجل المحلي سليم وجاهز للمتابعة."
+    }
   },
   "workExecution": {
-    "unlock": { "title": "فتح العمل دون اتصال", "body": "يجب فتح خزنة الجهاز قبل عرض العمل المحلي.", "action": "فتح", "unlocking": "جارٍ الفتح", "revokedTitle": "أُلغي وصول الجهاز", "revokedBody": "اتصل وسجّل الدخول مجدداً. لن تُحذف البيانات المحلية دون إشعار.", "keyUnavailableTitle": "مفتاح الدليل غير متاح", "keyUnavailableBody": "لا يمكن فتح الدليل المحمي. يلزم الاسترداد أو العزل." },
-    "card": { "open": "فتح العمل", "openHint": "يفتح تفاصيل العمل المخزنة" },
-    "camera": { "checkingPermission": "جارٍ فحص إذن الكاميرا", "permissionBody": "يلزم إذن الكاميرا فقط لالتقاط دليل عمل خاص.", "permissionRevoked": "أُلغي إذن الكاميرا. فعّله من إعدادات الجهاز لإضافة دليل.", "allow": "السماح بالكاميرا", "previewLabel": "معاينة دليل الصيانة الملتقط", "usePhoto": "استخدام الصورة", "retake": "إعادة الالتقاط", "saving": "جارٍ حماية الصورة", "capture": "التقاط", "replace": "استبدال الصورة", "add": "إضافة دليل مصور", "protected": "شُفرت الصورة وحُفظت على هذا الجهاز." },
-    "denied": { "VIEWER": "وصول المشاهد للقراءة فقط. لم يُنشأ أي تغيير دون اتصال.", "REQUESTER": "وصول مقدم الطلب مقصور على طلباته. لا يمكن تغيير العمل المعيّن." },
-    "actions": { "start": "بدء العمل", "pause": "إيقاف مؤقت", "resume": "متابعة", "review": "مراجعة الإكمال", "submit": "حفظ على هذا الجهاز" },
-    "review": { "title": "مراجعة وإرسال", "summary": "اكتملت {{completed}} بنود · العداد {{meter}}" },
-    "checklist": { "item1": "تأكيد عزل السلامة", "item2": "فحص الحالة بصرياً", "item3": "ترك المنطقة بحالة تشغيل", "YES": "نعم", "NO": "لا", "answerLabel": "بند الفحص {{item}}: {{answer}}" },
-    "meter": { "label": "قراءة العداد", "placeholder": "أدخل قراءة رقمية" }, "sync": { "title": "مركز المزامنة" },
-    "receipts": { "LOCAL_DRAFT": { "label": "مسودة محلية", "description": "محفوظة فقط في خزنة هذا الجهاز المشفرة." }, "PENDING_EVIDENCE": { "label": "الدليل بانتظار الرفع", "description": "محفوظ على الجهاز؛ يجب رفع الدليل قبل إدراج عملية الخادم." }, "QUEUED": { "label": "في الانتظار", "description": "محفوظة بشكل دائم على الجهاز؛ لم يستلمها الخادم." }, "SYNCING": { "label": "جارٍ المزامنة", "description": "النقل جارٍ، ولا يعني ذلك تطبيق التغيير." }, "ACCEPTED": { "label": "استلم الخادم", "description": "قبل الخادم العملية بشكل دائم وما زال يعالجها." }, "APPLIED": { "label": "طُبقت", "description": "طبق الخادم العملية وتطابقت النسخة المحلية." }, "RETRYABLE": { "label": "إعادة المحاولة مجدولة", "description": "البيانات المحلية آمنة وستُعاد المحاولة تلقائياً." }, "CONFLICT": { "label": "تعارض", "description": "تتطلب تغييرات الخادم والجهاز قرار تصحيح واضحاً." }, "REJECTED": { "label": "مرفوضة", "description": "رفض الخادم العملية ويبقى الدليل المحلي محمياً." }, "QUARANTINED": { "label": "معزولة", "description": "توقفت المزامنة لحين مراجعة السلامة أو الصلاحية." } },
-    "preview": { "disclaimer": "معاينة تطوير — بيانات تجريبية فقط ولا تدّعي جاهزية الإنتاج.", "workTitle": "فحص مضخة النزح الطارئة", "assetName": "مضخة النزح BP-04", "facility": "الحوض الجاف 2", "identity": "Mara Chen · فنية صيانة" }
+    "unlock": {
+      "title": "فتح العمل دون اتصال",
+      "body": "يجب فتح خزنة الجهاز قبل عرض العمل المحلي.",
+      "action": "فتح",
+      "unlocking": "جارٍ الفتح",
+      "revokedTitle": "أُلغي وصول الجهاز",
+      "revokedBody": "اتصل وسجّل الدخول مجدداً. لن تُحذف البيانات المحلية دون إشعار.",
+      "keyUnavailableTitle": "مفتاح الدليل غير متاح",
+      "keyUnavailableBody": "لا يمكن فتح الدليل المحمي. يلزم الاسترداد أو العزل."
+    },
+    "card": {
+      "open": "فتح العمل",
+      "openHint": "يفتح تفاصيل العمل المخزنة"
+    },
+    "camera": {
+      "checkingPermission": "جارٍ فحص إذن الكاميرا",
+      "permissionBody": "يلزم إذن الكاميرا فقط لالتقاط دليل عمل خاص.",
+      "permissionRevoked": "أُلغي إذن الكاميرا. فعّله من إعدادات الجهاز لإضافة دليل.",
+      "allow": "السماح بالكاميرا",
+      "previewLabel": "معاينة دليل الصيانة الملتقط",
+      "usePhoto": "استخدام الصورة",
+      "retake": "إعادة الالتقاط",
+      "saving": "جارٍ حماية الصورة",
+      "capture": "التقاط",
+      "replace": "استبدال الصورة",
+      "add": "إضافة دليل مصور",
+      "protected": "شُفرت الصورة وحُفظت على هذا الجهاز."
+    },
+    "denied": {
+      "VIEWER": "وصول المشاهد للقراءة فقط. لم يُنشأ أي تغيير دون اتصال.",
+      "REQUESTER": "وصول مقدم الطلب مقصور على طلباته. لا يمكن تغيير العمل المعيّن."
+    },
+    "actions": {
+      "start": "بدء العمل",
+      "pause": "إيقاف مؤقت",
+      "resume": "متابعة",
+      "review": "مراجعة الإكمال",
+      "submit": "حفظ على هذا الجهاز"
+    },
+    "review": {
+      "title": "مراجعة وإرسال",
+      "summary": "اكتملت {{completed}} بنود · العداد {{meter}}"
+    },
+    "checklist": {
+      "item1": "تأكيد عزل السلامة",
+      "item2": "فحص الحالة بصرياً",
+      "item3": "ترك المنطقة بحالة تشغيل",
+      "YES": "نعم",
+      "NO": "لا",
+      "answerLabel": "بند الفحص {{item}}: {{answer}}"
+    },
+    "meter": {
+      "label": "قراءة العداد",
+      "placeholder": "أدخل قراءة رقمية"
+    },
+    "time": {
+      "capture": "إضافة وقت العمل النشط إلى سجل الوقت"
+    },
+    "comment": {
+      "label": "تعليق ميداني اختياري",
+      "placeholder": "أضف ملاحظة تشغيلية موجزة"
+    },
+    "inventory": {
+      "label": "القطع المستهلكة",
+      "description": "اختر القطع المستخدمة فعلياً فقط. تُضاف الكميات إلى سجل المخزون بعد المزامنة.",
+      "item": "{{name}} · المتاح {{stock}} {{unit}}",
+      "quantity": "الكمية المستخدمة من {{name}}",
+      "quantityPlaceholder": "الكمية"
+    },
+    "sync": {
+      "title": "مركز المزامنة"
+    },
+    "receipts": {
+      "LOCAL_DRAFT": {
+        "label": "مسودة محلية",
+        "description": "محفوظة فقط في خزنة هذا الجهاز المشفرة."
+      },
+      "PENDING_EVIDENCE": {
+        "label": "الدليل بانتظار الرفع",
+        "description": "محفوظ على الجهاز؛ يجب رفع الدليل قبل إدراج عملية الخادم."
+      },
+      "QUEUED": {
+        "label": "في الانتظار",
+        "description": "محفوظة بشكل دائم على الجهاز؛ لم يستلمها الخادم."
+      },
+      "SYNCING": {
+        "label": "جارٍ المزامنة",
+        "description": "النقل جارٍ، ولا يعني ذلك تطبيق التغيير."
+      },
+      "ACCEPTED": {
+        "label": "استلم الخادم",
+        "description": "قبل الخادم العملية بشكل دائم وما زال يعالجها."
+      },
+      "APPLIED": {
+        "label": "طُبقت",
+        "description": "طبق الخادم العملية وتطابقت النسخة المحلية."
+      },
+      "RETRYABLE": {
+        "label": "إعادة المحاولة مجدولة",
+        "description": "البيانات المحلية آمنة وستُعاد المحاولة تلقائياً."
+      },
+      "CONFLICT": {
+        "label": "تعارض",
+        "description": "تتطلب تغييرات الخادم والجهاز قرار تصحيح واضحاً."
+      },
+      "REJECTED": {
+        "label": "مرفوضة",
+        "description": "رفض الخادم العملية ويبقى الدليل المحلي محمياً."
+      },
+      "QUARANTINED": {
+        "label": "معزولة",
+        "description": "توقفت المزامنة لحين مراجعة السلامة أو الصلاحية."
+      }
+    },
+    "preview": {
+      "disclaimer": "معاينة تطوير — بيانات تجريبية فقط ولا تدّعي جاهزية الإنتاج.",
+      "workTitle": "فحص مضخة النزح الطارئة",
+      "assetName": "مضخة النزح BP-04",
+      "facility": "الحوض الجاف 2",
+      "identity": "Mara Chen · فنية صيانة"
+    }
   },
-  "fixtures": { "facility": "الحوض الجاف 2", "identity": "Mara Chen · فنية صيانة" },
-  "runtime": { "signIn": { "title": "تسجيل الدخول إلى Neryth", "description": "استخدم مساحة العمل وبيانات الحساب. يُتحقق من وصول الجهاز قبل فتح العمل دون اتصال.", "workspace": "مساحة العمل", "identifier": "البريد الإلكتروني أو اسم المستخدم", "password": "كلمة المرور", "error": "فشل تسجيل الدخول ({{code}}).", "working": "جارٍ تسجيل الدخول", "action": "تسجيل الدخول" }, "assignedWorkUnavailable": { "title": "العمل المعيّن غير متاح", "description": "لم يوفّر الخادم عرضاً قابلاً للتنفيذ للعمل المعيّن. لم تُستبدل به بيانات تجريبية." }, "authorizationBlocked": { "title": "يلزم تحديث الصلاحية", "description": "قُفل العمل بسبب تغير وصول الجهاز أو المنشأة أو الصلاحيات. أعد الاتصال وسجّل الدخول." }, "offlineCachedWork": "غير متصل — تُعرض الأعمال المصرح بها والمحفوظة في خزنة هذا الجهاز." }
+  "fixtures": {
+    "facility": "الحوض الجاف 2",
+    "identity": "Mara Chen · فنية صيانة"
+  },
+  "runtime": {
+    "signIn": {
+      "title": "تسجيل الدخول إلى Neryth",
+      "description": "استخدم مساحة العمل وبيانات الحساب. يُتحقق من وصول الجهاز قبل فتح العمل دون اتصال.",
+      "workspace": "مساحة العمل",
+      "identifier": "البريد الإلكتروني أو اسم المستخدم",
+      "password": "كلمة المرور",
+      "error": "فشل تسجيل الدخول ({{code}}).",
+      "working": "جارٍ تسجيل الدخول",
+      "action": "تسجيل الدخول"
+    },
+    "assignedWorkUnavailable": {
+      "title": "العمل المعيّن غير متاح",
+      "description": "لم يوفّر الخادم عرضاً قابلاً للتنفيذ للعمل المعيّن. لم تُستبدل به بيانات تجريبية."
+    },
+    "authorizationBlocked": {
+      "title": "يلزم تحديث الصلاحية",
+      "description": "قُفل العمل بسبب تغير وصول الجهاز أو المنشأة أو الصلاحيات. أعد الاتصال وسجّل الدخول."
+    },
+    "offlineCachedWork": "غير متصل — تُعرض الأعمال المصرح بها والمحفوظة في خزنة هذا الجهاز."
+  },
+  "field": {
+    "sectors": {
+      "DEFAULT": "عام",
+      "MARITIME": "بحري",
+      "AVIATION": "طيران",
+      "MANUFACTURING": "تصنيع",
+      "FACILITY_MANAGEMENT": "إدارة المرافق",
+      "TRANSPORTATION": "نقل",
+      "ENERGY": "طاقة",
+      "TELECOMMUNICATIONS": "اتصالات",
+      "AGRICULTURE": "زراعة",
+      "CONSTRUCTION": "إنشاءات",
+      "WATER_WASTEWATER": "المياه والصرف الصحي",
+      "unknown": "قطاع آخر"
+    },
+    "status": {
+      "DRAFT": "مسودة",
+      "OPEN": "مفتوح",
+      "IN_PROGRESS": "قيد التنفيذ",
+      "ON_HOLD": "معلّق",
+      "COMPLETED": "مكتمل",
+      "CANCELLED": "ملغى",
+      "unknown": "الحالة غير متاحة"
+    },
+    "criticality": {
+      "unknown": "درجة الأهمية غير متاحة"
+    },
+    "syncState": {
+      "RETRYABLE": "يمكن إعادة المحاولة",
+      "CONFLICT": "المراجعة مطلوبة",
+      "REJECTED": "رفضه الخادم",
+      "QUARANTINED": "محتجز للمراجعة",
+      "unknown": "حالة المزامنة غير متاحة"
+    },
+    "priority": {
+      "LOW": "منخفضة",
+      "MEDIUM": "متوسطة",
+      "HIGH": "عالية",
+      "CRITICAL": "حرجة"
+    },
+    "requests": {
+      "createTitle": "إنشاء طلب",
+      "onlineRequired": "يتطلب إنشاء الطلب اتصالاً في إصدار البروتوكول هذا. لن يوضع شيء في الانتظار بصمت.",
+      "titleLabel": "عنوان المشكلة",
+      "titlePlaceholder": "ما الذي يحتاج إلى تدخل؟",
+      "descriptionLabel": "الوصف",
+      "descriptionPlaceholder": "صف المشكلة وموقعها",
+      "priorityLabel": "الأولوية",
+      "create": "إنشاء الطلب",
+      "creating": "جارٍ إنشاء الطلب",
+      "createFailed": "لم يُنشأ الطلب. تحقق من الاتصال وحاول مجدداً.",
+      "created": "أُنشئ الطلب واستلمه الخادم."
+    },
+    "work": {
+      "priorityValue": "الأولوية: {{priority}}",
+      "assetValue": "الأصل: {{asset}}",
+      "timerRunning": "المؤقت يعمل منذ {{time}}",
+      "inventoryAvailable": "يتوفر {{count}} عنصر مخزون لأمر العمل هذا.",
+      "resume": "متابعة العمل",
+      "defer": "تأجيل العمل",
+      "reviewComment": "تعليق المراجعة",
+      "reviewCommentPlaceholder": "مطلوب عند طلب التصحيح",
+      "approve": "اعتماد إكمال العمل الميداني",
+      "requestCorrection": "طلب تصحيح",
+      "commandFailed": "لم يُطبّق أمر العمل. حدّث البيانات قبل إعادة المحاولة.",
+      "operationsTitle": "العمليات الميدانية",
+      "operationalSummary": "{{approvals}} موافقات · {{sync}} عناصر مزامنة تحتاج تدخلاً · {{stock}} غير متوفر بالمخزون"
+    },
+    "assets": {
+      "searchLabel": "البحث في الأصول",
+      "searchPlaceholder": "الاسم أو رقم القطعة",
+      "search": "بحث",
+      "allowCamera": "السماح بالكاميرا",
+      "qrCameraLabel": "كاميرا ماسح QR",
+      "qrInstructions": "ضع رمز QR معتمداً من Neryth داخل الإطار.",
+      "authorizingQr": "جارٍ التحقق من الرمز ضمن المنشأة النشطة",
+      "qrRejected": "رمز QR غير صالح أو غير مصرح به للمنشأة النشطة.",
+      "systemValue": "النظام: {{system}}",
+      "partNumberValue": "رقم القطعة: {{number}}",
+      "meterValue": "العداد: {{value}}",
+      "notAvailable": "غير متوفر"
+    },
+    "inbox": {
+      "updatedAt": "حُدّث في {{time}}",
+      "syncAttention": "المزامنة تحتاج إلى تدخل",
+      "syncAttentionDescription": "تحتاج عملية الجهاز هذه إلى مراجعة قبل متابعة المزامنة.",
+      "recoveryActions": {
+        "RETRY": "إعادة محاولة المزامنة",
+        "DEFER": "المراجعة لاحقاً",
+        "CORRECT": "تصحيح التغيير المحلي",
+        "OMIT": "استبعاد التغيير المحلي"
+      },
+      "allowedActions": "إجراءات الاسترداد المتاحة: {{actions}}"
+    },
+    "more": {
+      "noPendingDescription": "لا توجد عملية جهاز نشطة تحتاج إلى تدخل.",
+      "syncNow": "المزامنة الآن",
+      "facilityTitle": "المنشأة النشطة",
+      "facilityDescription": "يؤدي تغيير المنشأة إلى إعادة تحميل القدرات والعمل ونطاق الصلاحية.",
+      "languageTitle": "اللغة والاتجاه",
+      "languageDescription": "تجعل العربية الواجهة الأصلية من اليمين إلى اليسار بعد إعادة التشغيل.",
+      "accessibilityTitle": "إمكانية الوصول",
+      "accessibilityDescription": "يُحترم تكبير نص النظام وقارئات الشاشة والتحكم بالتبديل وتقليل الحركة والتباين العالي.",
+      "deviceRecoveryTitle": "حدود الاسترداد دون اتصال",
+      "deviceRecoveryDescription": "لا يوجد العمل المحفوظ بعد آخر مزامنة ناجحة إلا على هذا الجهاز. إذا فُقد الجهاز أو تعذر استخدامه وهو غير متصل بالكامل، فلا يمكن استرداد العمل غير المتزامن.",
+      "lowStorageTitle": "مساحة تخزين الجهاز منخفضة",
+      "lowStorageDescription": "وفّر مساحة قبل التقاط مزيد من الأدلة أو مزامنتها. يبقى العمل المحلي الحالي على هذا الجهاز؛ لا تحذف بيانات التطبيق.",
+      "actionFailed": "تعذر إكمال الإجراء. لم تُحذف أي بيانات محلية بصمت.",
+      "deliveryTitle": "الإشعارات والاتصال الفوري",
+      "deliveryDescription": "الدفع: {{push}} · الفوري: {{realtime}}",
+      "enablePush": "تفعيل إشعارات العمليات",
+      "pushEnabled": "إشعارات العمليات مفعلة",
+      "notificationChannel": "تحديثات عمليات Neryth",
+      "privacyTitle": "الخصوصية والحساب",
+      "privacyDescription": "راجع سياسة الخصوصية أو أرسل طلب حذف حساب موثّقاً.",
+      "openPrivacy": "فتح سياسة الخصوصية",
+      "requestDeletion": "طلب حذف الحساب",
+      "deletionWarning": "يلغي هذا وصول الحساب والجهاز. قد تُخفى هوية سجلات تدقيق الصيانة المطلوب الاحتفاظ بها تعاقدياً وتُحفظ.",
+      "confirmDeletion": "تأكيد طلب الحذف",
+      "deletionFailed": "لم يُقبل طلب الحذف. لم تُحذف أي بيانات محلية بصمت.",
+      "signOut": "تسجيل الخروج"
+    },
+    "delivery": {
+      "disabled": "معطل",
+      "connecting": "جارٍ الاتصال",
+      "ready": "جاهز",
+      "needsAction": "يحتاج إلى إجراء"
+    },
+    "locales": {
+      "en": "الإنجليزية",
+      "tr": "التركية",
+      "de": "الألمانية",
+      "es": "الإسبانية",
+      "fr": "الفرنسية",
+      "ja": "اليابانية",
+      "ko": "الكورية",
+      "pt": "البرتغالية",
+      "ru": "الروسية",
+      "zh": "الصينية",
+      "ar": "العربية"
+    }
+  }
 }

@@ -1,0 +1,219 @@
+import * as Linking from 'expo-linking';
+import * as Notifications from 'expo-notifications';
+import { useQueryClient } from '@tanstack/react-query';
+import { useRouter } from 'expo-router';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import type { MobilePushPayload } from '@neryth/shared/mobile';
+
+import { useMobileRuntime } from '@/runtime/context';
+import { useDeliveryStore } from '@/store/deliveryStore';
+import {
+  addDirectPushListeners,
+  addDirectPushTokenRegistrationListener,
+  dispatchDirectPushPayload,
+  registerDirectPushIfAlreadyGranted,
+} from './notifications';
+import { MobileRealtimeClient } from './realtime';
+import { navigationTargetFromPush, parseNativeDeepLink, type AuthorizedNavigationTarget } from './deepLinks';
+
+const HANDLED_EVENT_LIMIT = 500;
+
+export function DeliveryBridge() {
+  const { runtime, snapshot } = useMobileRuntime();
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const realtime = useRef<MobileRealtimeClient | null>(null);
+  const handledEvents = useRef(new Set<string>());
+  const queryScope = useRef<string | null | undefined>(undefined);
+  const currentQueryScope = snapshot.principal
+    ? [snapshot.principal.companyId, snapshot.principal.principalId, snapshot.principal.authzVersion,
+      snapshot.activeFacility?.id ?? 'NO_FACILITY'].join(':')
+    : null;
+  const unsafeQueryPhase = [
+    'STARTING', 'SIGNED_OUT', 'AUTHENTICATING', 'LOCKED', 'LOCKED_OFFLINE',
+    'UNLOCKING', 'OFFLINE_NO_CACHE', 'ACCESS_DISABLED', 'STALE_AUTHORIZATION', 'ERROR',
+  ]
+    .includes(snapshot.phase);
+  const deliveryContext = runtime.field.context();
+  const pushRegistrationEnabled = snapshot.online
+    && snapshot.phase === 'READY'
+    && Boolean(deliveryContext.principal)
+    && Boolean(deliveryContext.facility)
+    && Boolean(deliveryContext.deviceId)
+    && deliveryContext.killSwitches?.mobileAccessDisabled === false
+    && deliveryContext.killSwitches?.fieldOperationsDisabled === false
+    && deliveryContext.killSwitches?.pushRegistrationDisabled === false
+    && deliveryContext.killSwitches?.pushDeliveryDisabled === false;
+
+  useLayoutEffect(() => runtime.registerQueryScopeCleaner(() => {
+    queryClient.removeQueries({ queryKey: ['mobile-field'] });
+  }), [queryClient, runtime]);
+
+  useLayoutEffect(() => {
+    const changed = queryScope.current !== undefined && queryScope.current !== currentQueryScope;
+    if (currentQueryScope === null || changed || unsafeQueryPhase) {
+      queryClient.removeQueries({ queryKey: ['mobile-field'] });
+      useDeliveryStore.getState().reset();
+    }
+    queryScope.current = currentQueryScope;
+  }, [currentQueryScope, queryClient, unsafeQueryPhase]);
+
+  const hasAuthoritativeNavigationScope = useCallback(() => {
+    const current = runtime.getSnapshot();
+    const context = runtime.field.context();
+    return current.online
+      && current.phase === 'READY'
+      && Boolean(context.principal)
+      && Boolean(context.facility)
+      && context.killSwitches?.mobileAccessDisabled !== true
+      && context.killSwitches?.fieldOperationsDisabled !== true;
+  }, [runtime]);
+
+  const authorizeAndNavigate = useCallback(async (target: AuthorizedNavigationTarget) => {
+    try {
+      await runtime.field.authorizeDeepLink(target);
+      if (!hasAuthoritativeNavigationScope()) throw new Error('MOBILE_DELIVERY_SCOPE_STALE');
+      if (target.target === 'INBOX') router.push('/(tabs)/inbox');
+      else if (target.target === 'ASSET') router.push({ pathname: '/(tabs)/assets', params: { recordId: target.recordId! } });
+      else router.push({ pathname: '/(tabs)/work', params: { recordId: target.recordId!, kind: target.target } });
+    } catch {
+      useDeliveryStore.getState().setRealtime('needsAction', 'MOBILE_DEEP_LINK_AUTHORIZATION_REQUIRED');
+    }
+  }, [hasAuthoritativeNavigationScope, router, runtime]);
+
+  const onPayload = useCallback(async (payload: MobilePushPayload) => {
+    const current = runtime.field.context();
+    if (current.killSwitches?.mobileAccessDisabled !== false
+      || current.killSwitches?.fieldOperationsDisabled !== false) {
+      return;
+    }
+    if (handledEvents.current.has(payload.eventId)) return;
+    handledEvents.current.add(payload.eventId);
+    if (handledEvents.current.size > HANDLED_EVENT_LIMIT) {
+      const oldest = handledEvents.current.values().next().value as string | undefined;
+      if (oldest) handledEvents.current.delete(oldest);
+    }
+    useDeliveryStore.getState().recordEvent(new Date().toISOString());
+    if (payload.eventType !== 'RECORD_CHANGED') {
+      try {
+        await runtime.resumeOnline();
+      } catch {
+        useDeliveryStore.getState().setRealtime('needsAction', 'MOBILE_AUTHORIZATION_REFRESH_REQUIRED');
+        return;
+      }
+      if (!hasAuthoritativeNavigationScope()) {
+        useDeliveryStore.getState().setRealtime('needsAction', 'MOBILE_AUTHORIZATION_REFRESH_REQUIRED');
+        return;
+      }
+    }
+    await queryClient.invalidateQueries({ queryKey: ['mobile-field'] });
+    const target = navigationTargetFromPush(payload);
+    if (target) await authorizeAndNavigate(target);
+  }, [authorizeAndNavigate, hasAuthoritativeNavigationScope, queryClient, runtime]);
+
+  const onDirectPushPayload = useCallback(async (payload: MobilePushPayload) => {
+    const switches = runtime.field.context().killSwitches;
+    if (switches?.mobileAccessDisabled !== false
+      || switches?.fieldOperationsDisabled !== false
+      || switches?.pushDeliveryDisabled !== false) {
+      useDeliveryStore.getState().setPush('disabled');
+      return;
+    }
+    await onPayload(payload);
+  }, [onPayload, runtime]);
+
+  const onRealtimePayload = useCallback(async (payload: MobilePushPayload) => {
+    const switches = runtime.field.context().killSwitches;
+    if (switches?.mobileAccessDisabled !== false
+      || switches?.fieldOperationsDisabled !== false
+      || switches?.realtimeDisabled !== false) {
+      useDeliveryStore.getState().setRealtime('disabled');
+      return;
+    }
+    await onPayload(payload);
+  }, [onPayload, runtime]);
+
+  useEffect(() => addDirectPushListeners(onDirectPushPayload), [onDirectPushPayload]);
+
+  useEffect(() => {
+    if (!pushRegistrationEnabled) {
+      useDeliveryStore.getState().setPush('disabled');
+      return undefined;
+    }
+    const removeTokenListener = addDirectPushTokenRegistrationListener(runtime);
+    void registerDirectPushIfAlreadyGranted(runtime);
+    return removeTokenListener;
+  }, [
+    deliveryContext.deviceId,
+    pushRegistrationEnabled,
+    runtime,
+    snapshot.activeFacility?.id,
+    snapshot.principal?.authzVersion,
+    snapshot.principal?.companyId,
+    snapshot.principal?.principalId,
+  ]);
+
+  useEffect(() => {
+    let live = true;
+    void Notifications.getLastNotificationResponseAsync()
+      .then((response) => {
+        if (!live || !response) return;
+        void dispatchDirectPushPayload(response.notification.request.content.data, onDirectPushPayload);
+      })
+      .catch(() => {
+        if (live) useDeliveryStore.getState().setPush('needsAction', 'MOBILE_PUSH_DELIVERY_FAILED');
+      });
+    void Linking.getInitialURL()
+      .then((value) => {
+        if (!live || !value) return;
+        const target = parseNativeDeepLink(value);
+        if (target) void authorizeAndNavigate(target);
+      })
+      .catch(() => {
+        if (live) useDeliveryStore.getState().setRealtime('needsAction', 'MOBILE_DEEP_LINK_AUTHORIZATION_REQUIRED');
+      });
+    const listener = Linking.addEventListener('url', ({ url }) => {
+      const target = parseNativeDeepLink(url);
+      if (target) void authorizeAndNavigate(target);
+    });
+    return () => { live = false; listener.remove(); };
+  }, [authorizeAndNavigate, onDirectPushPayload]);
+
+  useEffect(() => {
+    const context = runtime.field.context();
+    const enabled = snapshot.online
+      && snapshot.phase === 'READY'
+      && context.killSwitches?.realtimeDisabled === false
+      && context.killSwitches?.fieldOperationsDisabled === false
+      && Boolean(process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN);
+    if (!enabled) {
+      realtime.current?.stop();
+      realtime.current = null;
+      useDeliveryStore.getState().setRealtime('disabled');
+      return;
+    }
+    const client = new MobileRealtimeClient({
+      apiOrigin: process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN!,
+      accessToken: (force) => runtime.deliveryAccessToken(force),
+      subscription: () => {
+        const facilityId = runtime.field.context().facility?.id;
+        return facilityId ? { facilityId, topic: 'INBOX' } : null;
+      },
+      onPayload: onRealtimePayload,
+      onStatus: (status, errorCode) => {
+        useDeliveryStore.getState().setRealtime(status, errorCode);
+        if (status === 'needsAction' && errorCode === 'MOBILE_REALTIME_UNAUTHORIZED') {
+          void runtime.resumeOnline().catch(() => undefined);
+        }
+      },
+    });
+    realtime.current = client;
+    client.start();
+    return () => {
+      if (realtime.current === client) realtime.current = null;
+      client.stop();
+    };
+  }, [onRealtimePayload, runtime, snapshot.activeFacility?.id, snapshot.online, snapshot.phase, snapshot.principal?.authzVersion]);
+
+  return null;
+}

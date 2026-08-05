@@ -1,52 +1,425 @@
 {
-  "app": { "name": "Neryth CMMS" },
-  "direction": { "restartRequired": "선택한 읽기 방향을 적용하려면 앱을 다시 시작하세요." },
-  "navigation": { "myWork": "내 작업", "work": "작업", "assets": "자산", "inbox": "받은 편지함", "more": "더보기" },
+  "app": {
+    "name": "Neryth CMMS"
+  },
+  "direction": {
+    "restartRequired": "선택한 읽기 방향을 적용하려면 앱을 다시 시작하세요."
+  },
+  "navigation": {
+    "myWork": "내 작업",
+    "work": "작업",
+    "assets": "자산",
+    "inbox": "받은 편지함",
+    "more": "더보기"
+  },
   "accessibility": {
-    "myWorkTab": "내 작업 탭 열기", "workTab": "작업 탭 열기", "assetsTab": "자산 탭 열기",
-    "inboxTab": "받은 편지함 탭 열기", "moreTab": "더보기 탭 열기", "themeButton": "색상 테마 변경",
-    "openQr": "상황별 QR 스캐너 열기", "stateGallery": "기본 상태 갤러리"
+    "myWorkTab": "내 작업 탭 열기",
+    "workTab": "작업 탭 열기",
+    "assetsTab": "자산 탭 열기",
+    "inboxTab": "받은 편지함 탭 열기",
+    "moreTab": "더보기 탭 열기",
+    "themeButton": "색상 테마 변경",
+    "openQr": "상황별 QR 스캐너 열기",
+    "stateGallery": "기본 상태 갤러리"
   },
   "context": {
-    "facility": "시설", "identity": "로그인 사용자", "connection": "연결", "online": "온라인",
-    "offline": "오프라인", "connectionUnknown": "연결 상태 알 수 없음", "lastSync": "마지막 동기화 성공", "lastSyncValue": "마지막 동기화 성공: {{time}}",
-    "noActiveFacility": "활성 시설 없음", "notSignedIn": "로그인하지 않음", "neverSynced": "동기화한 적 없음",
-    "noActiveRecord": "활성 기록 없음", "saveState": "기록 상태", "heading": "운영 컨텍스트"
+    "facility": "시설",
+    "identity": "로그인 사용자",
+    "connection": "연결",
+    "online": "온라인",
+    "offline": "오프라인",
+    "connectionUnknown": "연결 상태 알 수 없음",
+    "lastSync": "마지막 동기화 성공",
+    "lastSyncValue": "마지막 동기화 성공: {{time}}",
+    "noActiveFacility": "활성 시설 없음",
+    "notSignedIn": "로그인하지 않음",
+    "neverSynced": "동기화한 적 없음",
+    "noActiveRecord": "활성 기록 없음",
+    "saveState": "기록 상태",
+    "heading": "운영 컨텍스트"
   },
   "screens": {
-    "myWorkTitle": "내 작업", "myWorkSubtitle": "현장에서 수행할 배정 작업",
-    "workTitle": "작업", "workSubtitle": "시설 범위 작업 개요",
-    "assetsTitle": "자산", "assetsSubtitle": "작업 전에 장비 찾기",
-    "inboxTitle": "받은 편지함", "inboxSubtitle": "확인이 필요한 운영 업데이트",
-    "moreTitle": "더보기", "moreSubtitle": "환경설정 및 기본 상태"
+    "myWorkTitle": "내 작업",
+    "myWorkSubtitle": "현장에서 수행할 배정 작업",
+    "workTitle": "작업",
+    "workSubtitle": "시설 범위 작업 개요",
+    "assetsTitle": "자산",
+    "assetsSubtitle": "작업 전에 장비 찾기",
+    "inboxTitle": "받은 편지함",
+    "inboxSubtitle": "확인이 필요한 운영 업데이트",
+    "moreTitle": "더보기",
+    "moreSubtitle": "환경설정 및 기본 상태"
   },
   "actions": {
-    "openQr": "자산 QR 스캔", "retry": "다시 시도", "review": "검토", "continue": "계속", "switchTheme": "테마 전환",
-    "qrPreviewUnavailable": "QR 미리보기 사용 불가", "qrUnavailableExplanation": "카메라와 자산 권한은 작업 6에서 추가됩니다.",
-    "previewRetry": "재시도 미리보기", "previewReview": "검토 미리보기", "cancel": "취소", "back": "뒤로"
+    "open": "열기",
+    "openQr": "자산 QR 스캔",
+    "retry": "다시 시도",
+    "review": "검토",
+    "continue": "계속",
+    "switchTheme": "테마 전환",
+    "qrPreviewUnavailable": "QR 미리보기 사용 불가",
+    "qrUnavailableExplanation": "카메라와 자산 권한은 작업 6에서 추가됩니다.",
+    "previewRetry": "재시도 미리보기",
+    "previewReview": "검토 미리보기",
+    "cancel": "취소",
+    "back": "뒤로"
   },
   "workspace": {
-    "heading": "작업공간 미리보기", "domain": "작업공간 도메인", "domainPlaceholder": "company.neryth.app",
-    "required": "작업공간 도메인을 입력하세요", "invalid": "유효한 도메인을 사용하세요", "submit": "기기에서 검증",
+    "heading": "작업공간 미리보기",
+    "domain": "작업공간 도메인",
+    "domainPlaceholder": "company.neryth.app",
+    "required": "작업공간 도메인을 입력하세요",
+    "invalid": "유효한 도메인을 사용하세요",
+    "submit": "기기에서 검증",
     "validPreview": "{{domain}}을 기기에서 검증했습니다. 연결은 이루어지지 않았습니다."
   },
   "states": {
-    "saved": { "label": "저장됨" }, "pending": { "label": "대기 중" }, "syncing": { "label": "동기화 중" },
-    "needsAction": { "label": "조치 필요" },
+    "saved": {
+      "label": "저장됨"
+    },
+    "pending": {
+      "label": "대기 중"
+    },
+    "syncing": {
+      "label": "동기화 중"
+    },
+    "needsAction": {
+      "label": "조치 필요"
+    },
     "previewUpdated": "미리보기가 기기에서 업데이트되었습니다. 서버 작업은 발생하지 않았습니다.",
-    "loading": { "title": "불러오는 중", "description": "최신 로컬 보기를 준비하고 있습니다." },
-    "empty": { "title": "배정된 항목 없음", "description": "이 보기에 사용할 기록이 없습니다." },
-    "offlineNoCache": { "title": "오프라인, 로컬 사본 없음", "description": "한 번 연결하면 오프라인에서도 사용할 수 있습니다." },
-    "stale": { "title": "로컬 사본이 오래되었을 수 있음", "description": "재연결을 기다리는 동안 검토할 수 있습니다." },
-    "permissionDenied": { "title": "접근 불가", "description": "역할 또는 시설 배정이 이 보기를 허용하지 않습니다." },
-    "interruptedDraft": { "title": "초안 복구됨", "description": "중단된 세션의 저장되지 않은 입력을 사용할 수 있습니다." },
-    "queued": { "title": "이 기기에서 대기 중", "description": "로컬에 저장되었고 서버는 아직 받지 못했습니다." },
-    "partialUpload": { "title": "업로드 미완료", "description": "로컬 증거는 안전하며 나머지는 연결이 필요합니다." },
-    "conflict": { "title": "검토 필요", "description": "로컬 사본 이후 서버에서 기록이 변경되었습니다." },
-    "rejected": { "title": "서버에서 변경 거부", "description": "로컬 증거는 수정을 위해 계속 보관됩니다." },
-    "recovered": { "title": "복구됨", "description": "로컬 기록이 정상이며 계속할 수 있습니다." }
+    "loading": {
+      "title": "불러오는 중",
+      "description": "최신 로컬 보기를 준비하고 있습니다."
+    },
+    "empty": {
+      "title": "배정된 항목 없음",
+      "description": "이 보기에 사용할 기록이 없습니다."
+    },
+    "offlineNoCache": {
+      "title": "오프라인, 로컬 사본 없음",
+      "description": "한 번 연결하면 오프라인에서도 사용할 수 있습니다."
+    },
+    "stale": {
+      "title": "로컬 사본이 오래되었을 수 있음",
+      "description": "재연결을 기다리는 동안 검토할 수 있습니다."
+    },
+    "permissionDenied": {
+      "title": "접근 불가",
+      "description": "역할 또는 시설 배정이 이 보기를 허용하지 않습니다."
+    },
+    "interruptedDraft": {
+      "title": "초안 복구됨",
+      "description": "중단된 세션의 저장되지 않은 입력을 사용할 수 있습니다."
+    },
+    "queued": {
+      "title": "이 기기에서 대기 중",
+      "description": "로컬에 저장되었고 서버는 아직 받지 못했습니다."
+    },
+    "partialUpload": {
+      "title": "업로드 미완료",
+      "description": "로컬 증거는 안전하며 나머지는 연결이 필요합니다."
+    },
+    "conflict": {
+      "title": "검토 필요",
+      "description": "로컬 사본 이후 서버에서 기록이 변경되었습니다."
+    },
+    "rejected": {
+      "title": "서버에서 변경 거부",
+      "description": "로컬 증거는 수정을 위해 계속 보관됩니다."
+    },
+    "recovered": {
+      "title": "복구됨",
+      "description": "로컬 기록이 정상이며 계속할 수 있습니다."
+    }
   },
-  "workExecution": { "unlock": { "title": "오프라인 작업 잠금 해제", "body": "로컬 작업을 표시하기 전에 기기 보관함을 열어야 합니다.", "action": "잠금 해제", "unlocking": "해제 중", "revokedTitle": "기기 접근 취소됨", "revokedBody": "연결 후 다시 로그인하세요. 로컬 데이터는 몰래 삭제되지 않습니다.", "keyUnavailableTitle": "증거 키를 사용할 수 없음", "keyUnavailableBody": "보호된 증거는 복구 또는 격리가 필요합니다." }, "card": { "open": "작업 열기", "openHint": "캐시된 작업 상세를 엽니다" }, "camera": { "checkingPermission": "카메라 권한 확인 중", "permissionBody": "카메라는 비공개 작업 증거 촬영에만 사용됩니다.", "permissionRevoked": "카메라 권한이 취소되었습니다. 기기 설정에서 허용하세요.", "allow": "카메라 허용", "previewLabel": "촬영한 유지보수 증거 미리보기", "usePhoto": "사진 사용", "retake": "다시 촬영", "saving": "사진 보호 중", "capture": "촬영", "replace": "사진 교체", "add": "사진 증거 추가", "protected": "사진이 암호화되어 이 기기에 저장되었습니다." }, "denied": { "VIEWER": "뷰어는 읽기 전용입니다. 오프라인 변경이 생성되지 않았습니다.", "REQUESTER": "요청자는 자신의 요청만 처리할 수 있습니다." }, "actions": { "start": "작업 시작", "pause": "일시 중지", "resume": "재개", "review": "완료 검토", "submit": "이 기기에 저장" }, "review": { "title": "검토 및 제출", "summary": "체크 {{completed}}개 완료 · 계기 {{meter}}" }, "checklist": { "item1": "안전 격리 확인", "item2": "외관 상태 확인", "item3": "구역을 작동 가능 상태로 복구", "YES": "예", "NO": "아니요", "answerLabel": "점검 {{item}}: {{answer}}" }, "meter": { "label": "계기 값", "placeholder": "숫자 입력" }, "sync": { "title": "동기화 센터" }, "receipts": { "LOCAL_DRAFT": { "label": "로컬 초안", "description": "이 기기의 암호화 보관함에만 저장되었습니다." }, "PENDING_EVIDENCE": { "label": "증거 대기", "description": "기기에 저장됨. 서버 작업 전에 증거를 업로드해야 합니다." }, "QUEUED": { "label": "대기열", "description": "기기에 영구 저장되었지만 서버는 아직 받지 못했습니다." }, "SYNCING": { "label": "동기화 중", "description": "전송 중이며 적용 완료를 뜻하지 않습니다." }, "ACCEPTED": { "label": "서버 수신", "description": "서버가 작업을 영구 수락했습니다." }, "APPLIED": { "label": "적용됨", "description": "서버 적용과 로컬 수렴이 완료되었습니다." }, "RETRYABLE": { "label": "재시도 예정", "description": "로컬 데이터는 안전하며 자동 재시도됩니다." }, "CONFLICT": { "label": "충돌", "description": "서버와 기기 변경에 수정 결정이 필요합니다." }, "REJECTED": { "label": "거부됨", "description": "서버가 거부했지만 로컬 증거는 보호됩니다." }, "QUARANTINED": { "label": "격리됨", "description": "무결성 또는 권한 검토를 위해 동기화가 중지되었습니다." } }, "preview": { "disclaimer": "개발 미리보기 — 예시 데이터이며 프로덕션 기능을 주장하지 않습니다.", "workTitle": "비상 빌지 펌프 점검", "assetName": "빌지 펌프 BP-04", "facility": "드라이도크 2", "identity": "Mara Chen · 기술자" } },
-  "fixtures": { "facility": "드라이도크 2", "identity": "Mara Chen · 기술자" },
-  "runtime": { "signIn": { "title": "Neryth 로그인", "description": "작업 공간과 계정 정보를 사용하세요. 오프라인 작업을 열기 전에 기기 접근을 확인합니다.", "workspace": "작업 공간", "identifier": "이메일 또는 사용자 이름", "password": "비밀번호", "error": "로그인 실패 ({{code}}).", "working": "로그인 중", "action": "로그인" }, "assignedWorkUnavailable": { "title": "할당 작업을 사용할 수 없음", "description": "서버가 실행 가능한 할당 작업 보기를 제공하지 않았습니다. 예시 작업으로 대체하지 않았습니다." }, "authorizationBlocked": { "title": "권한 갱신 필요", "description": "기기, 시설 또는 권한 접근이 변경되어 작업이 잠겼습니다. 다시 연결하고 로그인하세요." }, "offlineCachedWork": "오프라인 — 이 기기 보관함에 캐시된 승인 작업을 표시합니다." }
+  "workExecution": {
+    "unlock": {
+      "title": "오프라인 작업 잠금 해제",
+      "body": "로컬 작업을 표시하기 전에 기기 보관함을 열어야 합니다.",
+      "action": "잠금 해제",
+      "unlocking": "해제 중",
+      "revokedTitle": "기기 접근 취소됨",
+      "revokedBody": "연결 후 다시 로그인하세요. 로컬 데이터는 몰래 삭제되지 않습니다.",
+      "keyUnavailableTitle": "증거 키를 사용할 수 없음",
+      "keyUnavailableBody": "보호된 증거는 복구 또는 격리가 필요합니다."
+    },
+    "card": {
+      "open": "작업 열기",
+      "openHint": "캐시된 작업 상세를 엽니다"
+    },
+    "camera": {
+      "checkingPermission": "카메라 권한 확인 중",
+      "permissionBody": "카메라는 비공개 작업 증거 촬영에만 사용됩니다.",
+      "permissionRevoked": "카메라 권한이 취소되었습니다. 기기 설정에서 허용하세요.",
+      "allow": "카메라 허용",
+      "previewLabel": "촬영한 유지보수 증거 미리보기",
+      "usePhoto": "사진 사용",
+      "retake": "다시 촬영",
+      "saving": "사진 보호 중",
+      "capture": "촬영",
+      "replace": "사진 교체",
+      "add": "사진 증거 추가",
+      "protected": "사진이 암호화되어 이 기기에 저장되었습니다."
+    },
+    "denied": {
+      "VIEWER": "뷰어는 읽기 전용입니다. 오프라인 변경이 생성되지 않았습니다.",
+      "REQUESTER": "요청자는 자신의 요청만 처리할 수 있습니다."
+    },
+    "actions": {
+      "start": "작업 시작",
+      "pause": "일시 중지",
+      "resume": "재개",
+      "review": "완료 검토",
+      "submit": "이 기기에 저장"
+    },
+    "review": {
+      "title": "검토 및 제출",
+      "summary": "체크 {{completed}}개 완료 · 계기 {{meter}}"
+    },
+    "checklist": {
+      "item1": "안전 격리 확인",
+      "item2": "외관 상태 확인",
+      "item3": "구역을 작동 가능 상태로 복구",
+      "YES": "예",
+      "NO": "아니요",
+      "answerLabel": "점검 {{item}}: {{answer}}"
+    },
+    "meter": {
+      "label": "계기 값",
+      "placeholder": "숫자 입력"
+    },
+    "time": {
+      "capture": "현재 시간 기록"
+    },
+    "comment": {
+      "label": "작업 의견",
+      "placeholder": "선택 사항인 작업 상황을 입력하세요"
+    },
+    "inventory": {
+      "label": "재고 사용",
+      "description": "이 작업에 사용한 부품을 기록하세요.",
+      "item": "{{name}} · 재고: {{stock}} {{unit}}",
+      "quantity": "{{name}} 수량",
+      "quantityPlaceholder": "0"
+    },
+    "sync": {
+      "title": "동기화 센터"
+    },
+    "receipts": {
+      "LOCAL_DRAFT": {
+        "label": "로컬 초안",
+        "description": "이 기기의 암호화 보관함에만 저장되었습니다."
+      },
+      "PENDING_EVIDENCE": {
+        "label": "증거 대기",
+        "description": "기기에 저장됨. 서버 작업 전에 증거를 업로드해야 합니다."
+      },
+      "QUEUED": {
+        "label": "대기열",
+        "description": "기기에 영구 저장되었지만 서버는 아직 받지 못했습니다."
+      },
+      "SYNCING": {
+        "label": "동기화 중",
+        "description": "전송 중이며 적용 완료를 뜻하지 않습니다."
+      },
+      "ACCEPTED": {
+        "label": "서버 수신",
+        "description": "서버가 작업을 영구 수락했습니다."
+      },
+      "APPLIED": {
+        "label": "적용됨",
+        "description": "서버 적용과 로컬 수렴이 완료되었습니다."
+      },
+      "RETRYABLE": {
+        "label": "재시도 예정",
+        "description": "로컬 데이터는 안전하며 자동 재시도됩니다."
+      },
+      "CONFLICT": {
+        "label": "충돌",
+        "description": "서버와 기기 변경에 수정 결정이 필요합니다."
+      },
+      "REJECTED": {
+        "label": "거부됨",
+        "description": "서버가 거부했지만 로컬 증거는 보호됩니다."
+      },
+      "QUARANTINED": {
+        "label": "격리됨",
+        "description": "무결성 또는 권한 검토를 위해 동기화가 중지되었습니다."
+      }
+    },
+    "preview": {
+      "disclaimer": "개발 미리보기 — 예시 데이터이며 프로덕션 기능을 주장하지 않습니다.",
+      "workTitle": "비상 빌지 펌프 점검",
+      "assetName": "빌지 펌프 BP-04",
+      "facility": "드라이도크 2",
+      "identity": "Mara Chen · 기술자"
+    }
+  },
+  "fixtures": {
+    "facility": "드라이도크 2",
+    "identity": "Mara Chen · 기술자"
+  },
+  "runtime": {
+    "signIn": {
+      "title": "Neryth 로그인",
+      "description": "작업 공간과 계정 정보를 사용하세요. 오프라인 작업을 열기 전에 기기 접근을 확인합니다.",
+      "workspace": "작업 공간",
+      "identifier": "이메일 또는 사용자 이름",
+      "password": "비밀번호",
+      "error": "로그인 실패 ({{code}}).",
+      "working": "로그인 중",
+      "action": "로그인"
+    },
+    "assignedWorkUnavailable": {
+      "title": "할당 작업을 사용할 수 없음",
+      "description": "서버가 실행 가능한 할당 작업 보기를 제공하지 않았습니다. 예시 작업으로 대체하지 않았습니다."
+    },
+    "authorizationBlocked": {
+      "title": "권한 갱신 필요",
+      "description": "기기, 시설 또는 권한 접근이 변경되어 작업이 잠겼습니다. 다시 연결하고 로그인하세요."
+    },
+    "offlineCachedWork": "오프라인 — 이 기기 보관함에 캐시된 승인 작업을 표시합니다."
+  },
+  "field": {
+    "sectors": {
+      "DEFAULT": "일반",
+      "MARITIME": "해양",
+      "AVIATION": "항공",
+      "MANUFACTURING": "제조",
+      "FACILITY_MANAGEMENT": "시설 관리",
+      "TRANSPORTATION": "운송",
+      "ENERGY": "에너지",
+      "TELECOMMUNICATIONS": "통신",
+      "AGRICULTURE": "농업",
+      "CONSTRUCTION": "건설",
+      "WATER_WASTEWATER": "상하수도",
+      "unknown": "기타 산업"
+    },
+    "status": {
+      "DRAFT": "초안",
+      "OPEN": "시작 전",
+      "IN_PROGRESS": "진행 중",
+      "ON_HOLD": "보류 중",
+      "COMPLETED": "완료",
+      "CANCELLED": "취소됨",
+      "unknown": "상태를 확인할 수 없음"
+    },
+    "criticality": {
+      "unknown": "중요도를 확인할 수 없음"
+    },
+    "syncState": {
+      "RETRYABLE": "재시도 가능",
+      "CONFLICT": "검토 필요",
+      "REJECTED": "서버에서 거부됨",
+      "QUARANTINED": "검토를 위해 보류됨",
+      "unknown": "동기화 상태를 확인할 수 없음"
+    },
+    "priority": {
+      "LOW": "낮음",
+      "MEDIUM": "보통",
+      "HIGH": "높음",
+      "CRITICAL": "긴급"
+    },
+    "requests": {
+      "createTitle": "요청 만들기",
+      "onlineRequired": "이 프로토콜 버전에서는 요청을 만들려면 연결이 필요합니다. 알림 없이 대기열에 넣지 않습니다.",
+      "titleLabel": "문제 제목",
+      "titlePlaceholder": "어떤 조치가 필요한가요?",
+      "descriptionLabel": "설명",
+      "descriptionPlaceholder": "문제와 위치를 설명하세요",
+      "priorityLabel": "우선순위",
+      "create": "요청 만들기",
+      "creating": "요청 만드는 중",
+      "createFailed": "요청을 만들지 못했습니다. 연결을 확인한 후 다시 시도하세요.",
+      "created": "요청이 생성되어 서버에 수신되었습니다."
+    },
+    "work": {
+      "priorityValue": "우선순위: {{priority}}",
+      "assetValue": "자산: {{asset}}",
+      "timerRunning": "{{time}}부터 타이머 실행 중",
+      "inventoryAvailable": "이 작업 지시서에 사용 가능한 재고 항목이 {{count}}개 있습니다.",
+      "resume": "작업 재개",
+      "defer": "작업 연기",
+      "reviewComment": "검토 의견",
+      "reviewCommentPlaceholder": "수정을 요청할 때 필수입니다",
+      "approve": "현장 완료 승인",
+      "requestCorrection": "수정 요청",
+      "commandFailed": "작업 지시 명령이 적용되지 않았습니다. 새로고침한 후 다시 시도하세요.",
+      "operationsTitle": "현장 작업",
+      "operationalSummary": "승인 {{approvals}}건 · 확인이 필요한 동기화 {{sync}}건 · 재고 없음 {{stock}}건"
+    },
+    "assets": {
+      "searchLabel": "자산 검색",
+      "searchPlaceholder": "이름 또는 부품 번호",
+      "search": "검색",
+      "allowCamera": "카메라 허용",
+      "qrCameraLabel": "QR 스캐너 카메라",
+      "qrInstructions": "승인된 Neryth QR 코드를 프레임 안에 맞추세요.",
+      "authorizingQr": "현재 시설에 대한 QR 권한 확인 중",
+      "qrRejected": "이 QR 코드는 유효하지 않거나 현재 시설에서 허용되지 않습니다.",
+      "systemValue": "시스템: {{system}}",
+      "partNumberValue": "부품 번호: {{number}}",
+      "meterValue": "계기: {{value}}",
+      "notAvailable": "사용할 수 없음"
+    },
+    "inbox": {
+      "updatedAt": "{{time}} 업데이트",
+      "syncAttention": "동기화 확인 필요",
+      "syncAttentionDescription": "동기화를 계속하려면 이 기기의 작업을 검토해야 합니다.",
+      "recoveryActions": {
+        "RETRY": "동기화 다시 시도",
+        "DEFER": "나중에 검토",
+        "CORRECT": "로컬 변경 수정",
+        "OMIT": "로컬 변경 제외"
+      },
+      "allowedActions": "사용 가능한 복구 작업: {{actions}}"
+    },
+    "more": {
+      "noPendingDescription": "확인이 필요한 활성 기기 작업이 없습니다.",
+      "syncNow": "지금 동기화",
+      "facilityTitle": "현재 시설",
+      "facilityDescription": "시설을 변경하면 기능, 작업 및 권한 범위를 다시 불러옵니다.",
+      "languageTitle": "언어 및 방향",
+      "languageDescription": "아랍어를 선택하면 재시작 후 기본 인터페이스가 RTL로 전환됩니다.",
+      "accessibilityTitle": "접근성",
+      "accessibilityDescription": "시스템 글자 크기 조절, 화면 읽기 프로그램, 스위치 제어, 동작 줄이기 및 고대비 설정을 지원합니다.",
+      "deviceRecoveryTitle": "오프라인 복구 한계",
+      "deviceRecoveryDescription": "마지막 동기화 성공 후 저장한 작업은 이 기기에만 있습니다. 완전히 오프라인인 동안 기기를 분실하거나 사용할 수 없게 되면 동기화되지 않은 작업은 복구할 수 없습니다.",
+      "lowStorageTitle": "기기 저장 공간 부족",
+      "lowStorageDescription": "증거를 더 촬영하거나 동기화하기 전에 저장 공간을 확보하세요. 기존 로컬 작업은 이 기기에 남아 있으므로 앱 데이터를 삭제하지 마세요.",
+      "actionFailed": "작업을 완료하지 못했습니다. 로컬 데이터가 알림 없이 삭제되지는 않았습니다.",
+      "deliveryTitle": "알림 및 실시간 연결",
+      "deliveryDescription": "푸시: {{push}} · 실시간: {{realtime}}",
+      "enablePush": "작업 알림 사용",
+      "pushEnabled": "작업 알림 사용 중",
+      "notificationChannel": "Neryth 작업 업데이트",
+      "privacyTitle": "개인정보 및 계정",
+      "privacyDescription": "개인정보 처리방침을 확인하거나 인증된 삭제 요청을 제출하세요.",
+      "openPrivacy": "개인정보 처리방침 열기",
+      "requestDeletion": "계정 삭제 요청",
+      "deletionWarning": "계정 및 기기 접근이 취소됩니다. 계약상 필요한 유지보수 감사 기록은 가명 처리 후 보관될 수 있습니다.",
+      "confirmDeletion": "삭제 요청 확인",
+      "deletionFailed": "삭제 요청이 수락되지 않았습니다. 로컬 데이터는 알림 없이 삭제되지 않았습니다.",
+      "signOut": "로그아웃"
+    },
+    "delivery": {
+      "disabled": "사용 안 함",
+      "connecting": "연결 중",
+      "ready": "준비됨",
+      "needsAction": "조치 필요"
+    },
+    "locales": {
+      "en": "영어",
+      "tr": "터키어",
+      "de": "독일어",
+      "es": "스페인어",
+      "fr": "프랑스어",
+      "ja": "일본어",
+      "ko": "한국어",
+      "pt": "포르투갈어",
+      "ru": "러시아어",
+      "zh": "중국어",
+      "ar": "아랍어"
+    }
+  }
 }

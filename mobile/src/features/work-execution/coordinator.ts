@@ -34,6 +34,21 @@ export type WorkSubmissionContext = {
 
 const CHECKLIST_OPERATIONS_PER_STAGE = 50;
 
+function finalOperationCount(draft: WorkExecutionDraft): number {
+  return 3
+    + (draft.captureTimeEntry && draft.elapsedSeconds > 0 ? 1 : 0)
+    + (draft.comment.trim() ? 1 : 0)
+    + (draft.inventoryConsumptions.length > 0 ? 1 : 0);
+}
+
+function workOrderVersion(draft: WorkExecutionDraft): number {
+  const version = Number(draft.baseVersion);
+  if (!Number.isSafeInteger(version) || version < 1 || version >= 2_147_483_647) {
+    throw new Error('WORK_BASE_VERSION_INVALID');
+  }
+  return version;
+}
+
 function submissionStageCount(checklistCount: number): number {
   return Math.ceil(checklistCount / CHECKLIST_OPERATIONS_PER_STAGE) + 2;
 }
@@ -82,10 +97,11 @@ function operation(
   entityType: string,
   payload: OperationDraft['payload'],
   dependencyIds: string[],
+  baseVersion = draft.baseVersion,
 ): OperationDraft {
   return {
     opId: randomId(), operationType, entityType, entityId: draft.workOrderId,
-    baseVersion: draft.baseVersion, payload, dependencyIds, clientTimestamp: now,
+    baseVersion, payload, dependencyIds, clientTimestamp: now,
   };
 }
 
@@ -95,16 +111,23 @@ export async function queueWorkDraftOffline(
   now: Date = new Date(),
   randomId: () => string = Crypto.randomUUID,
 ): Promise<WorkExecutionDraft> {
-  validateCompletionDraft(draft);
+  workOrderVersion(draft);
   const queuedAt = now.toISOString();
-  const operationIds = Array.from({ length: draft.checklist.length + 4 }, () => randomId());
-  if (new Set(operationIds).size !== operationIds.length) throw new Error('WORK_OPERATION_IDS_INVALID');
-  const queued: WorkExecutionDraft = {
-    ...draft, batchId: null, submissionOperationIds: operationIds,
-    submissionBatchIds: [], submissionStage: 0, remoteAttachmentId: null,
+  const completed: WorkExecutionDraft = {
+    ...draft,
     activeSegmentStartedAt: null,
     elapsedSeconds: activeElapsedSecondsAt(draft, queuedAt),
-    status: 'PENDING_EVIDENCE', updatedAt: queuedAt,
+    updatedAt: queuedAt,
+  };
+  validateCompletionDraft(completed);
+  const operationIds = Array.from({
+    length: completed.checklist.length + 1 + finalOperationCount(completed),
+  }, () => randomId());
+  if (new Set(operationIds).size !== operationIds.length) throw new Error('WORK_OPERATION_IDS_INVALID');
+  const queued: WorkExecutionDraft = {
+    ...completed, batchId: null, submissionOperationIds: operationIds,
+    submissionBatchIds: [], submissionStage: 0, remoteAttachmentId: null,
+    status: 'PENDING_EVIDENCE',
   };
   await database.withExclusiveTransactionAsync(async (transaction) => {
     await persistWorkDraft(transaction, queued);
@@ -169,7 +192,8 @@ export async function sealQueuedWorkForSync(
   }
   const randomId = context.randomId ?? Crypto.randomUUID;
   const now = (context.now?.() ?? new Date()).toISOString();
-  const expectedOperationCount = draft.checklist.length + 4;
+  const startingWorkOrderVersion = workOrderVersion(draft);
+  const expectedOperationCount = draft.checklist.length + 1 + finalOperationCount(draft);
   const operationIds = draft.submissionOperationIds ?? Array.from({ length: expectedOperationCount }, () => randomId());
   if (operationIds.length !== expectedOperationCount
     || new Set(operationIds).size !== expectedOperationCount) throw new Error('WORK_OPERATION_IDS_INVALID');
@@ -248,7 +272,7 @@ export async function sealQueuedWorkForSync(
   let operations: OperationDraft[];
   if (currentStage === 0) {
     operations = [operation(() => currentOperationIds[0]!, now, prepared, 'WORK_ORDER_START', 'WorkOrder', {
-      expectedVersion: Number(draft.baseVersion),
+      expectedVersion: startingWorkOrderVersion,
     }, [])];
   } else if (currentStage <= checklistStages) {
     const checklistStart = (currentStage - 1) * CHECKLIST_OPERATIONS_PER_STAGE;
@@ -263,21 +287,43 @@ export async function sealQueuedWorkForSync(
         entityId: item.id,
       }));
   } else {
+    let nextId = 0;
     const measurement = {
-      ...operation(() => currentOperationIds[0]!, now, prepared, 'MEASUREMENT_APPEND', 'Part', {
+      ...operation(() => currentOperationIds[nextId++]!, now, prepared, 'MEASUREMENT_APPEND', 'Part', {
         reading: Number(draft.meter.value.replace(',', '.')),
         expectedVersion: draft.meter.expectedVersion,
       }, []),
       entityId: draft.meter.partId,
     };
-    const evidence = operation(() => currentOperationIds[1]!, now, prepared, 'EVIDENCE_DESCRIPTOR_APPEND', 'WorkOrder', {
+    const appendOnly: OperationDraft[] = [measurement];
+    if (draft.captureTimeEntry && draft.elapsedSeconds > 0) {
+      const end = new Date(now);
+      const start = new Date(end.getTime() - (draft.elapsedSeconds * 1_000));
+      appendOnly.push(operation(() => currentOperationIds[nextId++]!, now, prepared, 'TIME_ENTRY_APPEND', 'WorkOrder', {
+        startTime: start.toISOString(), endTime: end.toISOString(),
+      }, []));
+    }
+    if (draft.comment.trim()) {
+      appendOnly.push(operation(() => currentOperationIds[nextId++]!, now, prepared, 'COMMENT_APPEND', 'WorkOrder', {
+        content: draft.comment.trim(),
+      }, []));
+    }
+    if (draft.inventoryConsumptions.length > 0) {
+      appendOnly.push(operation(() => currentOperationIds[nextId++]!, now, prepared, 'INVENTORY_CONSUMPTION_APPEND', 'WorkOrder', {
+        items: draft.inventoryConsumptions.map(({ inventoryItemId, quantity, expectedVersion }) => ({
+          inventoryItemId, quantity, expectedVersion,
+        })),
+        reason: 'Work order field consumption',
+      }, []));
+    }
+    const evidence = operation(() => currentOperationIds[nextId++]!, now, prepared, 'EVIDENCE_DESCRIPTOR_APPEND', 'WorkOrder', {
       attachmentId: availableAttachmentId,
-    }, [measurement.opId!]);
-    const completion = operation(() => currentOperationIds[2]!, now, prepared, 'WORK_ORDER_COMPLETION_SUBMIT', 'WorkOrder', {
-      expectedVersion: Number(draft.baseVersion) + 1,
+    }, appendOnly.map((entry) => entry.opId!));
+    const completion = operation(() => currentOperationIds[nextId++]!, now, prepared, 'WORK_ORDER_COMPLETION_SUBMIT', 'WorkOrder', {
+      expectedVersion: startingWorkOrderVersion + 1,
       actualHours: Math.max(0, draft.elapsedSeconds / 3600),
-    }, [evidence.opId!]);
-    operations = [measurement, evidence, completion];
+    }, [evidence.opId!], String(startingWorkOrderVersion + 1));
+    operations = [...appendOnly, evidence, completion];
   }
   const batch = await sealQueuedBatch({
     database: context.database,

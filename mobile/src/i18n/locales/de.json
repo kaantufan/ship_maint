@@ -1,52 +1,425 @@
 {
-  "app": { "name": "Neryth CMMS" },
-  "direction": { "restartRequired": "Starten Sie die App neu, um die gewählte Leserichtung anzuwenden." },
-  "navigation": { "myWork": "Meine Arbeit", "work": "Arbeit", "assets": "Anlagen", "inbox": "Posteingang", "more": "Mehr" },
+  "app": {
+    "name": "Neryth CMMS"
+  },
+  "direction": {
+    "restartRequired": "Starten Sie die App neu, um die gewählte Leserichtung anzuwenden."
+  },
+  "navigation": {
+    "myWork": "Meine Arbeit",
+    "work": "Arbeit",
+    "assets": "Anlagen",
+    "inbox": "Posteingang",
+    "more": "Mehr"
+  },
   "accessibility": {
-    "myWorkTab": "Register Meine Arbeit öffnen", "workTab": "Register Arbeit öffnen", "assetsTab": "Register Anlagen öffnen",
-    "inboxTab": "Register Posteingang öffnen", "moreTab": "Register Mehr öffnen", "themeButton": "Farbschema ändern",
-    "openQr": "Kontextbezogenen QR-Scanner öffnen", "stateGallery": "Galerie der Grundzustände"
+    "myWorkTab": "Register Meine Arbeit öffnen",
+    "workTab": "Register Arbeit öffnen",
+    "assetsTab": "Register Anlagen öffnen",
+    "inboxTab": "Register Posteingang öffnen",
+    "moreTab": "Register Mehr öffnen",
+    "themeButton": "Farbschema ändern",
+    "openQr": "Kontextbezogenen QR-Scanner öffnen",
+    "stateGallery": "Galerie der Grundzustände"
   },
   "context": {
-    "facility": "Standort", "identity": "Angemeldet", "connection": "Verbindung", "online": "Online",
-    "offline": "Offline", "connectionUnknown": "Verbindung unbekannt", "lastSync": "Letzte erfolgreiche Synchronisierung", "lastSyncValue": "Letzte erfolgreiche Synchronisierung: {{time}}",
-    "noActiveFacility": "Kein aktiver Standort", "notSignedIn": "Nicht angemeldet", "neverSynced": "Noch nie synchronisiert",
-    "noActiveRecord": "Kein aktiver Datensatz", "saveState": "Datensatzstatus", "heading": "Betriebskontext"
+    "facility": "Standort",
+    "identity": "Angemeldet",
+    "connection": "Verbindung",
+    "online": "Online",
+    "offline": "Offline",
+    "connectionUnknown": "Verbindung unbekannt",
+    "lastSync": "Letzte erfolgreiche Synchronisierung",
+    "lastSyncValue": "Letzte erfolgreiche Synchronisierung: {{time}}",
+    "noActiveFacility": "Kein aktiver Standort",
+    "notSignedIn": "Nicht angemeldet",
+    "neverSynced": "Noch nie synchronisiert",
+    "noActiveRecord": "Kein aktiver Datensatz",
+    "saveState": "Datensatzstatus",
+    "heading": "Betriebskontext"
   },
   "screens": {
-    "myWorkTitle": "Meine Arbeit", "myWorkSubtitle": "Zugewiesene Arbeiten, bereit für den Einsatz",
-    "workTitle": "Arbeit", "workSubtitle": "Standortbezogene Arbeitsübersicht",
-    "assetsTitle": "Anlagen", "assetsSubtitle": "Gerät vor einer Aktion finden",
-    "inboxTitle": "Posteingang", "inboxSubtitle": "Betriebliche Aktualisierungen mit Handlungsbedarf",
-    "moreTitle": "Mehr", "moreSubtitle": "Einstellungen und Grundzustände"
+    "myWorkTitle": "Meine Arbeit",
+    "myWorkSubtitle": "Zugewiesene Arbeiten, bereit für den Einsatz",
+    "workTitle": "Arbeit",
+    "workSubtitle": "Standortbezogene Arbeitsübersicht",
+    "assetsTitle": "Anlagen",
+    "assetsSubtitle": "Gerät vor einer Aktion finden",
+    "inboxTitle": "Posteingang",
+    "inboxSubtitle": "Betriebliche Aktualisierungen mit Handlungsbedarf",
+    "moreTitle": "Mehr",
+    "moreSubtitle": "Einstellungen und Grundzustände"
   },
   "actions": {
-    "openQr": "Anlagen-QR scannen", "retry": "Erneut versuchen", "review": "Prüfen", "continue": "Fortfahren", "switchTheme": "Thema wechseln",
-    "qrPreviewUnavailable": "QR-Vorschau nicht verfügbar", "qrUnavailableExplanation": "Kamera- und Anlagenautorisierung folgen in Aufgabe 6.",
-    "previewRetry": "Wiederholung als Vorschau", "previewReview": "Prüfung als Vorschau", "cancel": "Abbrechen", "back": "Zurück"
+    "open": "Öffnen",
+    "openQr": "Anlagen-QR scannen",
+    "retry": "Erneut versuchen",
+    "review": "Prüfen",
+    "continue": "Fortfahren",
+    "switchTheme": "Thema wechseln",
+    "qrPreviewUnavailable": "QR-Vorschau nicht verfügbar",
+    "qrUnavailableExplanation": "Kamera- und Anlagenautorisierung folgen in Aufgabe 6.",
+    "previewRetry": "Wiederholung als Vorschau",
+    "previewReview": "Prüfung als Vorschau",
+    "cancel": "Abbrechen",
+    "back": "Zurück"
   },
   "workspace": {
-    "heading": "Arbeitsbereich-Vorschau", "domain": "Arbeitsbereich-Domain", "domainPlaceholder": "firma.neryth.app",
-    "required": "Arbeitsbereich-Domain eingeben", "invalid": "Gültige Arbeitsbereich-Domain verwenden", "submit": "Lokal prüfen",
+    "heading": "Arbeitsbereich-Vorschau",
+    "domain": "Arbeitsbereich-Domain",
+    "domainPlaceholder": "firma.neryth.app",
+    "required": "Arbeitsbereich-Domain eingeben",
+    "invalid": "Gültige Arbeitsbereich-Domain verwenden",
+    "submit": "Lokal prüfen",
     "validPreview": "{{domain}} wurde lokal geprüft. Es wurde keine Verbindung hergestellt."
   },
   "states": {
-    "saved": { "label": "Gespeichert" }, "pending": { "label": "Ausstehend" }, "syncing": { "label": "Wird synchronisiert" },
-    "needsAction": { "label": "Aktion erforderlich" },
+    "saved": {
+      "label": "Gespeichert"
+    },
+    "pending": {
+      "label": "Ausstehend"
+    },
+    "syncing": {
+      "label": "Wird synchronisiert"
+    },
+    "needsAction": {
+      "label": "Aktion erforderlich"
+    },
     "previewUpdated": "Vorschau wurde lokal aktualisiert. Es gab keine Serveraktion.",
-    "loading": { "title": "Wird geladen", "description": "Die neueste lokale Ansicht wird vorbereitet." },
-    "empty": { "title": "Nichts zugewiesen", "description": "Für diese Ansicht sind keine Datensätze verfügbar." },
-    "offlineNoCache": { "title": "Offline, keine lokale Kopie", "description": "Einmal verbinden, damit diese Ansicht offline verfügbar ist." },
-    "stale": { "title": "Lokale Kopie kann veraltet sein", "description": "Sie kann geprüft werden, während die App auf Verbindung wartet." },
-    "permissionDenied": { "title": "Zugriff nicht verfügbar", "description": "Rolle oder Standortzuweisung erlaubt diese Ansicht nicht." },
-    "interruptedDraft": { "title": "Entwurf wiederhergestellt", "description": "Nicht gespeicherte Eingaben der unterbrochenen Sitzung sind verfügbar." },
-    "queued": { "title": "Auf diesem Gerät vorgemerkt", "description": "Lokal gespeichert und noch nicht vom Server empfangen." },
-    "partialUpload": { "title": "Upload unvollständig", "description": "Lokaler Nachweis ist sicher; der Rest benötigt eine Verbindung." },
-    "conflict": { "title": "Prüfung erforderlich", "description": "Der Server hat den Datensatz nach der lokalen Kopie geändert." },
-    "rejected": { "title": "Server hat Änderung abgelehnt", "description": "Der lokale Nachweis bleibt zur Korrektur verfügbar." },
-    "recovered": { "title": "Wiederhergestellt", "description": "Der lokale Datensatz ist intakt und kann fortgesetzt werden." }
+    "loading": {
+      "title": "Wird geladen",
+      "description": "Die neueste lokale Ansicht wird vorbereitet."
+    },
+    "empty": {
+      "title": "Nichts zugewiesen",
+      "description": "Für diese Ansicht sind keine Datensätze verfügbar."
+    },
+    "offlineNoCache": {
+      "title": "Offline, keine lokale Kopie",
+      "description": "Einmal verbinden, damit diese Ansicht offline verfügbar ist."
+    },
+    "stale": {
+      "title": "Lokale Kopie kann veraltet sein",
+      "description": "Sie kann geprüft werden, während die App auf Verbindung wartet."
+    },
+    "permissionDenied": {
+      "title": "Zugriff nicht verfügbar",
+      "description": "Rolle oder Standortzuweisung erlaubt diese Ansicht nicht."
+    },
+    "interruptedDraft": {
+      "title": "Entwurf wiederhergestellt",
+      "description": "Nicht gespeicherte Eingaben der unterbrochenen Sitzung sind verfügbar."
+    },
+    "queued": {
+      "title": "Auf diesem Gerät vorgemerkt",
+      "description": "Lokal gespeichert und noch nicht vom Server empfangen."
+    },
+    "partialUpload": {
+      "title": "Upload unvollständig",
+      "description": "Lokaler Nachweis ist sicher; der Rest benötigt eine Verbindung."
+    },
+    "conflict": {
+      "title": "Prüfung erforderlich",
+      "description": "Der Server hat den Datensatz nach der lokalen Kopie geändert."
+    },
+    "rejected": {
+      "title": "Server hat Änderung abgelehnt",
+      "description": "Der lokale Nachweis bleibt zur Korrektur verfügbar."
+    },
+    "recovered": {
+      "title": "Wiederhergestellt",
+      "description": "Der lokale Datensatz ist intakt und kann fortgesetzt werden."
+    }
   },
-  "workExecution": { "unlock": { "title": "Offline-Arbeit entsperren", "body": "Vor der Anzeige muss der Gerätesafe entsperrt werden.", "action": "Entsperren", "unlocking": "Wird entsperrt", "revokedTitle": "Gerätezugriff widerrufen", "revokedBody": "Erneut verbinden und anmelden. Lokale Daten werden nicht still gelöscht.", "keyUnavailableTitle": "Nachweisschlüssel nicht verfügbar", "keyUnavailableBody": "Geschützte Nachweise benötigen Wiederherstellung oder Quarantäne." }, "card": { "open": "Arbeit öffnen", "openHint": "Öffnet die lokal gespeicherten Arbeitsdetails" }, "camera": { "checkingPermission": "Kamerazugriff wird geprüft", "permissionBody": "Die Kamera wird nur für private Arbeitsnachweise benötigt.", "permissionRevoked": "Kamerazugriff wurde widerrufen. In den Geräteeinstellungen aktivieren.", "allow": "Kamera erlauben", "previewLabel": "Vorschau des Wartungsnachweises", "usePhoto": "Foto verwenden", "retake": "Neu aufnehmen", "saving": "Foto wird geschützt", "capture": "Aufnehmen", "replace": "Foto ersetzen", "add": "Fotonachweis hinzufügen", "protected": "Foto ist verschlüsselt auf diesem Gerät gespeichert." }, "denied": { "VIEWER": "Betrachter dürfen nur lesen. Keine Offline-Änderung wurde erstellt.", "REQUESTER": "Anforderer sind auf eigene Anfragen beschränkt." }, "actions": { "start": "Arbeit starten", "pause": "Pausieren", "resume": "Fortsetzen", "review": "Abschluss prüfen", "submit": "Auf diesem Gerät speichern" }, "review": { "title": "Prüfen und senden", "summary": "{{completed}} Prüfpunkte fertig · Zähler {{meter}}" }, "checklist": { "item1": "Sicherheitsisolierung bestätigt", "item2": "Sichtprüfung durchgeführt", "item3": "Bereich betriebsbereit verlassen", "YES": "Ja", "NO": "Nein", "answerLabel": "Prüfpunkt {{item}}: {{answer}}" }, "meter": { "label": "Zählerstand", "placeholder": "Zahlenwert eingeben" }, "sync": { "title": "Sync-Center" }, "receipts": { "LOCAL_DRAFT": { "label": "Lokaler Entwurf", "description": "Nur im verschlüsselten Gerätesafe gespeichert." }, "PENDING_EVIDENCE": { "label": "Nachweis ausstehend", "description": "Auf dem Gerät gespeichert; der Nachweis muss vor dem Servervorgang hochgeladen werden." }, "QUEUED": { "label": "Eingereiht", "description": "Dauerhaft lokal gespeichert; der Server hat es noch nicht erhalten." }, "SYNCING": { "label": "Synchronisierung", "description": "Übertragung läuft; die Änderung ist noch nicht angewendet." }, "ACCEPTED": { "label": "Server hat empfangen", "description": "Der Server hat den Vorgang dauerhaft angenommen." }, "APPLIED": { "label": "Angewendet", "description": "Der Server hat den Vorgang angewendet und abgeglichen." }, "RETRYABLE": { "label": "Wiederholung geplant", "description": "Lokale Daten sind sicher und werden automatisch erneut gesendet." }, "CONFLICT": { "label": "Konflikt", "description": "Server- und Geräteänderungen müssen korrigiert werden." }, "REJECTED": { "label": "Abgelehnt", "description": "Der Server lehnte ab; lokale Nachweise bleiben geschützt." }, "QUARANTINED": { "label": "Quarantäne", "description": "Sync wartet auf Integritäts- oder Berechtigungsprüfung." } }, "preview": { "disclaimer": "Entwicklungsvorschau — nur Beispieldaten; keine Produktionszusage.", "workTitle": "Notlenzpumpe prüfen", "assetName": "Lenzpumpe BP-04", "facility": "Trockendock 2", "identity": "Mara Chen · Technikerin" } },
-  "fixtures": { "facility": "Trockendock 2", "identity": "Mara Chen · Technikerin" },
-  "runtime": { "signIn": { "title": "Bei Neryth anmelden", "description": "Arbeitsbereich und Kontodaten verwenden. Der Gerätezugriff wird vor Offline-Arbeiten geprüft.", "workspace": "Arbeitsbereich", "identifier": "E-Mail oder Benutzername", "password": "Passwort", "error": "Anmeldung fehlgeschlagen ({{code}}).", "working": "Anmeldung läuft", "action": "Anmelden" }, "assignedWorkUnavailable": { "title": "Zugewiesene Arbeit nicht verfügbar", "description": "Der Server lieferte keine ausführbare Arbeitsprojektion. Es wurden keine Beispieldaten eingesetzt." }, "authorizationBlocked": { "title": "Berechtigung muss erneuert werden", "description": "Arbeit ist wegen geänderten Geräte-, Anlagen- oder Zugriffsrechten gesperrt. Erneut verbinden und anmelden." }, "offlineCachedWork": "Offline — autorisierte Arbeit aus dem Gerätesafe wird angezeigt." }
+  "workExecution": {
+    "unlock": {
+      "title": "Offline-Arbeit entsperren",
+      "body": "Vor der Anzeige muss der Gerätesafe entsperrt werden.",
+      "action": "Entsperren",
+      "unlocking": "Wird entsperrt",
+      "revokedTitle": "Gerätezugriff widerrufen",
+      "revokedBody": "Erneut verbinden und anmelden. Lokale Daten werden nicht still gelöscht.",
+      "keyUnavailableTitle": "Nachweisschlüssel nicht verfügbar",
+      "keyUnavailableBody": "Geschützte Nachweise benötigen Wiederherstellung oder Quarantäne."
+    },
+    "card": {
+      "open": "Arbeit öffnen",
+      "openHint": "Öffnet die lokal gespeicherten Arbeitsdetails"
+    },
+    "camera": {
+      "checkingPermission": "Kamerazugriff wird geprüft",
+      "permissionBody": "Die Kamera wird nur für private Arbeitsnachweise benötigt.",
+      "permissionRevoked": "Kamerazugriff wurde widerrufen. In den Geräteeinstellungen aktivieren.",
+      "allow": "Kamera erlauben",
+      "previewLabel": "Vorschau des Wartungsnachweises",
+      "usePhoto": "Foto verwenden",
+      "retake": "Neu aufnehmen",
+      "saving": "Foto wird geschützt",
+      "capture": "Aufnehmen",
+      "replace": "Foto ersetzen",
+      "add": "Fotonachweis hinzufügen",
+      "protected": "Foto ist verschlüsselt auf diesem Gerät gespeichert."
+    },
+    "denied": {
+      "VIEWER": "Betrachter dürfen nur lesen. Keine Offline-Änderung wurde erstellt.",
+      "REQUESTER": "Anforderer sind auf eigene Anfragen beschränkt."
+    },
+    "actions": {
+      "start": "Arbeit starten",
+      "pause": "Pausieren",
+      "resume": "Fortsetzen",
+      "review": "Abschluss prüfen",
+      "submit": "Auf diesem Gerät speichern"
+    },
+    "review": {
+      "title": "Prüfen und senden",
+      "summary": "{{completed}} Prüfpunkte fertig · Zähler {{meter}}"
+    },
+    "checklist": {
+      "item1": "Sicherheitsisolierung bestätigt",
+      "item2": "Sichtprüfung durchgeführt",
+      "item3": "Bereich betriebsbereit verlassen",
+      "YES": "Ja",
+      "NO": "Nein",
+      "answerLabel": "Prüfpunkt {{item}}: {{answer}}"
+    },
+    "meter": {
+      "label": "Zählerstand",
+      "placeholder": "Zahlenwert eingeben"
+    },
+    "time": {
+      "capture": "Aktive Arbeitszeit im Zeitkonto erfassen"
+    },
+    "comment": {
+      "label": "Optionaler Feldkommentar",
+      "placeholder": "Kurze betriebliche Notiz hinzufügen"
+    },
+    "inventory": {
+      "label": "Verbrauchte Teile",
+      "description": "Nur tatsächlich verwendete Teile wählen. Mengen werden nach dem Sync im Lagerjournal verbucht.",
+      "item": "{{name}} · {{stock}} {{unit}} verfügbar",
+      "quantity": "Verbrauchte Menge für {{name}}",
+      "quantityPlaceholder": "Menge"
+    },
+    "sync": {
+      "title": "Sync-Center"
+    },
+    "receipts": {
+      "LOCAL_DRAFT": {
+        "label": "Lokaler Entwurf",
+        "description": "Nur im verschlüsselten Gerätesafe gespeichert."
+      },
+      "PENDING_EVIDENCE": {
+        "label": "Nachweis ausstehend",
+        "description": "Auf dem Gerät gespeichert; der Nachweis muss vor dem Servervorgang hochgeladen werden."
+      },
+      "QUEUED": {
+        "label": "Eingereiht",
+        "description": "Dauerhaft lokal gespeichert; der Server hat es noch nicht erhalten."
+      },
+      "SYNCING": {
+        "label": "Synchronisierung",
+        "description": "Übertragung läuft; die Änderung ist noch nicht angewendet."
+      },
+      "ACCEPTED": {
+        "label": "Server hat empfangen",
+        "description": "Der Server hat den Vorgang dauerhaft angenommen."
+      },
+      "APPLIED": {
+        "label": "Angewendet",
+        "description": "Der Server hat den Vorgang angewendet und abgeglichen."
+      },
+      "RETRYABLE": {
+        "label": "Wiederholung geplant",
+        "description": "Lokale Daten sind sicher und werden automatisch erneut gesendet."
+      },
+      "CONFLICT": {
+        "label": "Konflikt",
+        "description": "Server- und Geräteänderungen müssen korrigiert werden."
+      },
+      "REJECTED": {
+        "label": "Abgelehnt",
+        "description": "Der Server lehnte ab; lokale Nachweise bleiben geschützt."
+      },
+      "QUARANTINED": {
+        "label": "Quarantäne",
+        "description": "Sync wartet auf Integritäts- oder Berechtigungsprüfung."
+      }
+    },
+    "preview": {
+      "disclaimer": "Entwicklungsvorschau — nur Beispieldaten; keine Produktionszusage.",
+      "workTitle": "Notlenzpumpe prüfen",
+      "assetName": "Lenzpumpe BP-04",
+      "facility": "Trockendock 2",
+      "identity": "Mara Chen · Technikerin"
+    }
+  },
+  "fixtures": {
+    "facility": "Trockendock 2",
+    "identity": "Mara Chen · Technikerin"
+  },
+  "runtime": {
+    "signIn": {
+      "title": "Bei Neryth anmelden",
+      "description": "Arbeitsbereich und Kontodaten verwenden. Der Gerätezugriff wird vor Offline-Arbeiten geprüft.",
+      "workspace": "Arbeitsbereich",
+      "identifier": "E-Mail oder Benutzername",
+      "password": "Passwort",
+      "error": "Anmeldung fehlgeschlagen ({{code}}).",
+      "working": "Anmeldung läuft",
+      "action": "Anmelden"
+    },
+    "assignedWorkUnavailable": {
+      "title": "Zugewiesene Arbeit nicht verfügbar",
+      "description": "Der Server lieferte keine ausführbare Arbeitsprojektion. Es wurden keine Beispieldaten eingesetzt."
+    },
+    "authorizationBlocked": {
+      "title": "Berechtigung muss erneuert werden",
+      "description": "Arbeit ist wegen geänderten Geräte-, Anlagen- oder Zugriffsrechten gesperrt. Erneut verbinden und anmelden."
+    },
+    "offlineCachedWork": "Offline — autorisierte Arbeit aus dem Gerätesafe wird angezeigt."
+  },
+  "field": {
+    "sectors": {
+      "DEFAULT": "Allgemein",
+      "MARITIME": "Schifffahrt",
+      "AVIATION": "Luftfahrt",
+      "MANUFACTURING": "Fertigung",
+      "FACILITY_MANAGEMENT": "Gebäudemanagement",
+      "TRANSPORTATION": "Transport",
+      "ENERGY": "Energie",
+      "TELECOMMUNICATIONS": "Telekommunikation",
+      "AGRICULTURE": "Landwirtschaft",
+      "CONSTRUCTION": "Bauwesen",
+      "WATER_WASTEWATER": "Wasser und Abwasser",
+      "unknown": "Anderer Sektor"
+    },
+    "status": {
+      "DRAFT": "Entwurf",
+      "OPEN": "Offen",
+      "IN_PROGRESS": "In Bearbeitung",
+      "ON_HOLD": "Angehalten",
+      "COMPLETED": "Abgeschlossen",
+      "CANCELLED": "Abgebrochen",
+      "unknown": "Status nicht verfügbar"
+    },
+    "criticality": {
+      "unknown": "Kritikalität nicht verfügbar"
+    },
+    "syncState": {
+      "RETRYABLE": "Erneuter Versuch möglich",
+      "CONFLICT": "Prüfung erforderlich",
+      "REJECTED": "Vom Server abgelehnt",
+      "QUARANTINED": "Zur Prüfung zurückgehalten",
+      "unknown": "Synchronisierungsstatus nicht verfügbar"
+    },
+    "priority": {
+      "LOW": "Niedrig",
+      "MEDIUM": "Mittel",
+      "HIGH": "Hoch",
+      "CRITICAL": "Kritisch"
+    },
+    "requests": {
+      "createTitle": "Anfrage erstellen",
+      "onlineRequired": "In dieser Protokollversion ist dafür eine Verbindung nötig. Nichts wird unbemerkt eingereiht.",
+      "titleLabel": "Problemtitel",
+      "titlePlaceholder": "Was benötigt Aufmerksamkeit?",
+      "descriptionLabel": "Beschreibung",
+      "descriptionPlaceholder": "Problem und Ort beschreiben",
+      "priorityLabel": "Priorität",
+      "create": "Anfrage erstellen",
+      "creating": "Anfrage wird erstellt",
+      "createFailed": "Anfrage wurde nicht erstellt. Verbindung prüfen und erneut versuchen.",
+      "created": "Anfrage erstellt und vom Server empfangen."
+    },
+    "work": {
+      "priorityValue": "Priorität: {{priority}}",
+      "assetValue": "Anlage: {{asset}}",
+      "timerRunning": "Timer läuft seit {{time}}",
+      "inventoryAvailable": "{{count}} Lagerartikel sind verfügbar.",
+      "resume": "Arbeit fortsetzen",
+      "defer": "Arbeit zurückstellen",
+      "reviewComment": "Prüfkommentar",
+      "reviewCommentPlaceholder": "Bei Korrekturanforderung erforderlich",
+      "approve": "Feldabschluss genehmigen",
+      "requestCorrection": "Korrektur anfordern",
+      "commandFailed": "Befehl wurde nicht angewendet. Vor erneutem Versuch aktualisieren.",
+      "operationsTitle": "Feldbetrieb",
+      "operationalSummary": "{{approvals}} Genehmigungen · {{sync}} Sync-Fälle · {{stock}} nicht vorrätig"
+    },
+    "assets": {
+      "searchLabel": "Anlagen suchen",
+      "searchPlaceholder": "Name oder Teilenummer",
+      "search": "Suchen",
+      "allowCamera": "Kamera erlauben",
+      "qrCameraLabel": "QR-Scannerkamera",
+      "qrInstructions": "Autorisierten Neryth-QR-Code in den Rahmen halten.",
+      "authorizingQr": "QR wird für den aktiven Standort autorisiert",
+      "qrRejected": "QR ist ungültig oder für den aktiven Standort nicht autorisiert.",
+      "systemValue": "System: {{system}}",
+      "partNumberValue": "Teilenummer: {{number}}",
+      "meterValue": "Zähler: {{value}}",
+      "notAvailable": "Nicht verfügbar"
+    },
+    "inbox": {
+      "updatedAt": "Aktualisiert {{time}}",
+      "syncAttention": "Sync benötigt Aufmerksamkeit",
+      "syncAttentionDescription": "Dieser Geräte-Vorgang muss geprüft werden, bevor die Synchronisierung fortgesetzt werden kann.",
+      "recoveryActions": {
+        "RETRY": "Synchronisierung erneut versuchen",
+        "DEFER": "Später prüfen",
+        "CORRECT": "Lokale Änderung korrigieren",
+        "OMIT": "Lokale Änderung auslassen"
+      },
+      "allowedActions": "Verfügbare Wiederherstellung: {{actions}}"
+    },
+    "more": {
+      "noPendingDescription": "Kein aktiver Gerätevorgang benötigt Aufmerksamkeit.",
+      "syncNow": "Jetzt synchronisieren",
+      "facilityTitle": "Aktiver Standort",
+      "facilityDescription": "Ein Wechsel lädt Fähigkeiten, Arbeit und Berechtigungsumfang neu.",
+      "languageTitle": "Sprache und Richtung",
+      "languageDescription": "Arabisch stellt die native Oberfläche nach Neustart auf RTL.",
+      "accessibilityTitle": "Barrierefreiheit",
+      "accessibilityDescription": "Systemschriftgröße, Screenreader, Schaltersteuerung, reduzierte Bewegung und hoher Kontrast werden unterstützt.",
+      "deviceRecoveryTitle": "Grenzen der Offline-Wiederherstellung",
+      "deviceRecoveryDescription": "Nach der letzten erfolgreichen Synchronisierung gespeicherte Arbeit befindet sich nur auf diesem Gerät. Geht das vollständig offline befindliche Gerät verloren oder wird unbrauchbar, kann diese nicht synchronisierte Arbeit nicht wiederhergestellt werden.",
+      "lowStorageTitle": "Wenig Gerätespeicher",
+      "lowStorageDescription": "Geben Sie Speicher frei, bevor Sie weitere Nachweise erfassen oder synchronisieren. Vorhandene lokale Arbeit bleibt auf diesem Gerät; löschen Sie keine App-Daten.",
+      "actionFailed": "Die Aktion konnte nicht abgeschlossen werden. Lokale Daten wurden nicht unbemerkt entfernt.",
+      "deliveryTitle": "Mitteilungen und Echtzeit",
+      "deliveryDescription": "Push: {{push}} · Echtzeit: {{realtime}}",
+      "enablePush": "Betriebsmitteilungen aktivieren",
+      "pushEnabled": "Betriebsmitteilungen aktiviert",
+      "notificationChannel": "Neryth-Betriebsupdates",
+      "privacyTitle": "Datenschutz und Konto",
+      "privacyDescription": "Datenschutzrichtlinie ansehen oder authentifizierte Löschung beantragen.",
+      "openPrivacy": "Datenschutzrichtlinie öffnen",
+      "requestDeletion": "Kontolöschung beantragen",
+      "deletionWarning": "Dies widerruft Konto- und Gerätezugriff. Vertraglich nötige Wartungsprüfungen können pseudonymisiert aufbewahrt werden.",
+      "confirmDeletion": "Löschantrag bestätigen",
+      "deletionFailed": "Löschantrag wurde nicht angenommen. Lokale Daten wurden nicht unbemerkt entfernt.",
+      "signOut": "Abmelden"
+    },
+    "delivery": {
+      "disabled": "Deaktiviert",
+      "connecting": "Verbindung",
+      "ready": "Bereit",
+      "needsAction": "Aktion nötig"
+    },
+    "locales": {
+      "en": "Englisch",
+      "tr": "Türkisch",
+      "de": "Deutsch",
+      "es": "Spanisch",
+      "fr": "Französisch",
+      "ja": "Japanisch",
+      "ko": "Koreanisch",
+      "pt": "Portugiesisch",
+      "ru": "Russisch",
+      "zh": "Chinesisch",
+      "ar": "Arabisch"
+    }
+  }
 }

@@ -1,16 +1,137 @@
 import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Text } from 'react-native';
 
 import AssetsRoute from '@/app/(tabs)/assets';
 import { AppScaffold } from '@/components/AppScaffold';
+import { InboxBoard } from '@/components/InboxBoard';
+import { MorePanel } from '@/components/MorePanel';
+import { RuntimeScaffold } from '@/components/RuntimeScaffold';
 import { StateGallery } from '@/components/StateGallery';
 import { WorkspacePreviewForm } from '@/components/WorkspacePreviewForm';
 import i18n from '@/i18n';
+import {
+  criticalityTranslationKey,
+  recoveryActionTranslationKey,
+  sectorTranslationKey,
+  syncStateTranslationKey,
+  workStatusTranslationKey,
+} from '@/i18n/fieldLabels';
+import type { MobileRuntimeSnapshot } from '@/runtime/composition';
+import { MobileFieldOperationsRuntime, type MobileFieldContext } from '@/runtime/fieldOperations';
 import { useUIStore } from '@/store/uiStore';
+
+const mockRouter = { push: jest.fn(), replace: jest.fn() };
+const mockAssetTransport = {
+  searchAssets: jest.fn(async () => ({ assets: [] })),
+  getAsset: jest.fn(),
+  authorizeQr: jest.fn(),
+  inbox: jest.fn(async () => ({ items: [] })),
+};
+let mockFieldContext: MobileFieldContext;
+let mockSnapshot: MobileRuntimeSnapshot;
+const mockRuntime = {
+  field: new MobileFieldOperationsRuntime({
+    getApi: () => mockAssetTransport as never,
+    getContext: () => mockFieldContext,
+  }),
+  availableFacilities: jest.fn(() => mockFieldContext.facility ? [mockFieldContext.facility] : []),
+  logout: jest.fn(async () => undefined),
+  requestAccountDeletion: jest.fn(async () => undefined),
+  resumeOnline: jest.fn(async () => undefined),
+  setActiveFacility: jest.fn(async () => undefined),
+};
+
+jest.mock('expo-router', () => ({
+  useLocalSearchParams: () => ({}),
+  useRouter: () => mockRouter,
+}));
+
+jest.mock('expo-notifications', () => ({
+  AndroidImportance: { DEFAULT: 3 },
+}));
+
+jest.mock('@/runtime/context', () => ({
+  useMobileRuntime: () => ({ runtime: mockRuntime, snapshot: mockSnapshot }),
+}));
+
+jest.mock('expo-linking', () => ({ openURL: jest.fn(async () => undefined) }));
+
+const companyId = '00000000-0000-4000-8000-000000000001';
+const principalId = '00000000-0000-4000-8000-000000000002';
+const facilityId = '00000000-0000-4000-8000-000000000003';
+
+function setAssetScope(role: NonNullable<MobileFieldContext['principal']>['role'], assetsRead: boolean) {
+  const manifest = {
+    protocolVersion: 2,
+    schemaVersion: 1,
+    companyId,
+    facilityId,
+    sector: 'MARITIME',
+    capabilities: { 'maintenance.read': assetsRead, 'work-orders.read': true },
+    terminology: {},
+    authzVersion: 7,
+    issuedAt: '2026-08-05T09:00:00.000Z',
+  } as const;
+  mockFieldContext = {
+    online: true,
+    phase: 'READY',
+    deviceId: '00000000-0000-4000-8000-000000000004',
+    principal: { companyId, principalId, role, authzVersion: 7 },
+    facility: { id: facilityId, name: 'Vessel A', manifest },
+    killSwitches: {
+      mobileAccessDisabled: false,
+      offlineWritesDisabled: false,
+      pushRegistrationDisabled: false,
+      pushDeliveryDisabled: false,
+      fieldOperationsDisabled: false,
+      realtimeDisabled: false,
+    },
+  };
+  mockSnapshot = {
+    phase: 'READY',
+    online: true,
+    principal: {
+      protocolVersion: 2,
+      schemaVersion: 1,
+      companyId,
+      principalId,
+      email: 'field@example.com',
+      displayName: 'Field User',
+      role,
+      assignedFacilityIds: [facilityId],
+      authzVersion: 7,
+      issuedAt: '2026-08-05T09:00:00.000Z',
+    },
+    activeFacility: { id: facilityId, name: 'Vessel A', manifest },
+    cachedWork: null,
+    draft: null,
+    lastSuccessfulSync: null,
+    errorCode: null,
+  };
+}
+
+function renderWithQuery(ui: React.ReactElement) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { gcTime: Infinity, retry: false }, mutations: { gcTime: Infinity, retry: false } },
+  });
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
 
 beforeEach(async () => {
   await i18n.changeLanguage('en');
   useUIStore.setState({ themePreference: 'light' });
+  mockAssetTransport.searchAssets.mockClear();
+  mockAssetTransport.getAsset.mockClear();
+  mockAssetTransport.authorizeQr.mockClear();
+  mockAssetTransport.inbox.mockReset().mockResolvedValue({ items: [] });
+  mockRuntime.logout.mockReset().mockResolvedValue(undefined);
+  mockRuntime.requestAccountDeletion.mockReset().mockResolvedValue(undefined);
+  mockRuntime.resumeOnline.mockReset().mockResolvedValue(undefined);
+  mockRuntime.setActiveFacility.mockReset().mockResolvedValue(undefined);
+  mockRouter.push.mockClear();
+  mockRouter.replace.mockClear();
+  setAssetScope('TECHNICIAN', true);
 });
 
 test('global chrome renders truthful unauthenticated defaults', () => {
@@ -29,15 +150,101 @@ test('global chrome renders truthful unauthenticated defaults', () => {
   expect(view.queryByText('Mara Chen · Technician')).toBeNull();
 });
 
-test('QR action is visibly and accessibly disabled until authorization exists', () => {
-  const view = render(<AssetsRoute />);
-  const qrAction = view.getByTestId('contextual-qr-action');
+test.each([
+  ['REQUESTER', true],
+  ['TECHNICIAN', false],
+] as const)('production assets fail closed for role/capability scope %s/%s', async (role, assetsRead) => {
+  setAssetScope(role, assetsRead);
+  const view = renderWithQuery(<AssetsRoute />);
 
-  expect(qrAction).toBeDisabled();
-  expect(qrAction).toHaveTextContent('QR preview unavailable');
-  expect(view.getByTestId('contextual-qr-explanation')).toHaveTextContent(
-    'Camera and asset authorization arrive in Task 6.'
+  await waitFor(() => expect(view.getByTestId('assets-denied')).toBeOnTheScreen());
+  expect(view.queryByTestId('contextual-qr-action')).toBeNull();
+  expect(mockAssetTransport.searchAssets).not.toHaveBeenCalled();
+});
+
+test('authorized production assets expose contextual QR scanning without gallery fallback', async () => {
+  const view = renderWithQuery(<AssetsRoute />);
+  await waitFor(() => expect(view.getByTestId('assets-empty')).toBeOnTheScreen());
+  expect(mockAssetTransport.searchAssets).toHaveBeenCalledTimes(1);
+  expect(view.getByTestId('contextual-qr-action')).toBeEnabled();
+
+  fireEvent.press(view.getByTestId('contextual-qr-action'));
+  await waitFor(() => expect(view.getByTestId('contextual-qr-scanner')).toBeOnTheScreen());
+  expect(view.getByText('Place an authorized Neryth QR code inside the frame.')).toBeOnTheScreen();
+});
+
+test('field cards localize known server enums and fail closed for unknown values', async () => {
+  mockAssetTransport.searchAssets.mockResolvedValueOnce({ assets: [{
+    id: '00000000-0000-4000-8000-000000000010',
+    name: 'Bilge pump',
+    partNumber: 'BP-1',
+    criticality: 'CRITICAL',
+    runningHoursEnabled: true,
+    currentRunningHours: 123,
+    version: 1,
+    updatedAt: null,
+    system: { id: '00000000-0000-4000-8000-000000000011', name: 'Bilge' },
+  }] } as never);
+  const view = renderWithQuery(<AssetsRoute />);
+  await waitFor(() => expect(view.getByTestId('asset-00000000-0000-4000-8000-000000000010')).toBeOnTheScreen());
+  expect(view.getByText('Critical')).toBeOnTheScreen();
+  expect(view.queryByText('CRITICAL')).toBeNull();
+  expect(workStatusTranslationKey('FUTURE_STATUS')).toBe('field.status.unknown');
+  expect(criticalityTranslationKey('FUTURE_CRITICALITY')).toBe('field.criticality.unknown');
+  expect(syncStateTranslationKey('FUTURE_SYNC_STATE')).toBe('field.syncState.unknown');
+  expect(sectorTranslationKey('FUTURE_SECTOR')).toBe('field.sectors.unknown');
+  expect(recoveryActionTranslationKey('FUTURE_ACTION')).toBeNull();
+});
+
+test('runtime and facility settings show localized sectors and honest device recovery limits', () => {
+  const runtimeView = render(
+    <RuntimeScaffold titleKey="screens.workTitle" subtitleKey="screens.workSubtitle">
+      <Text>Content</Text>
+    </RuntimeScaffold>
   );
+  expect(within(runtimeView.getByTestId('facility-context')).getByText('Vessel A · Maritime')).toBeOnTheScreen();
+  expect(runtimeView.queryByText('MARITIME')).toBeNull();
+  runtimeView.unmount();
+
+  const more = renderWithQuery(<MorePanel />);
+  expect(more.getByText('Vessel A · Maritime')).toBeOnTheScreen();
+  expect(within(more.getByTestId('device-recovery-guidance')).getByText('Offline recovery limits')).toBeOnTheScreen();
+  expect(within(more.getByTestId('device-recovery-guidance')).getByText(/cannot be recovered/)).toBeOnTheScreen();
+});
+
+test('More shows authoritative low-storage guidance and contains rejected actions', async () => {
+  mockSnapshot = {
+    ...mockSnapshot,
+    draft: { status: 'LOCAL_DRAFT', evidence: { state: 'LOW_STORAGE' } } as never,
+  };
+  mockRuntime.resumeOnline.mockRejectedValueOnce(new Error('hostile native detail'));
+  const view = renderWithQuery(<MorePanel />);
+  expect(within(view.getByTestId('low-storage-guidance')).getByText('Low device storage')).toBeOnTheScreen();
+  fireEvent.press(view.getByTestId('sync-now'));
+  await waitFor(() => expect(view.getByTestId('more-action-error')).toBeOnTheScreen());
+  expect(view.getByTestId('more-action-error')).not.toHaveTextContent('hostile native detail');
+});
+
+test('Inbox hides raw sync errors and localizes recovery actions and states', async () => {
+  mockAssetTransport.inbox.mockResolvedValueOnce({ items: [{
+    kind: 'SYNC_ATTENTION',
+    recordId: '00000000-0000-4000-8000-000000000012',
+    entityType: 'WorkOrder',
+    entityId: '00000000-0000-4000-8000-000000000013',
+    state: 'CONFLICT',
+    errorCode: 'SECRET_INTERNAL_SYNC_CODE',
+    updatedAt: null,
+    allowedActions: ['CORRECT', 'OMIT'],
+  }] } as never);
+  const view = renderWithQuery(<InboxBoard />);
+  const card = await waitFor(() => view.getByTestId('inbox-00000000-0000-4000-8000-000000000012'));
+  expect(within(card).getByText('This device operation needs review before it can continue syncing.')).toBeOnTheScreen();
+  expect(within(card).getByText('Review required')).toBeOnTheScreen();
+  expect(within(card).getByText(/Correct local change · Omit local change/)).toBeOnTheScreen();
+  expect(card).not.toHaveTextContent('SECRET_INTERNAL_SYNC_CODE');
+  expect(card).not.toHaveTextContent('CORRECT');
+  expect(card).not.toHaveTextContent('OMIT');
+  expect(card).not.toHaveTextContent('CONFLICT');
 });
 
 test('state gallery actions are independent focus targets with observable local results', () => {

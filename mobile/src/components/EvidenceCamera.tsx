@@ -23,6 +23,7 @@ export function EvidenceCamera({
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [picture, setPicture] = useState<CameraCapturedPicture | null>(null);
+  const [captureError, setCaptureError] = useState<'LOW_STORAGE' | 'FAILED' | null>(null);
   const ownedPictureUri = useRef<string | null>(null);
   const mounted = useRef(true);
 
@@ -56,6 +57,7 @@ export function EvidenceCamera({
   const capture = async () => {
     if (!ready || busy || !camera.current) return;
     setBusy(true);
+    setCaptureError(null);
     try {
       const result = await camera.current.takePictureAsync({
         quality: 0.9,
@@ -73,6 +75,8 @@ export function EvidenceCamera({
       if (ownedPictureUri.current && ownedPictureUri.current !== result.uri) await deleteOwnedPicture();
       ownedPictureUri.current = result.uri;
       setPicture(result);
+    } catch {
+      if (mounted.current) setCaptureError('FAILED');
     } finally {
       setBusy(false);
     }
@@ -101,8 +105,15 @@ export function EvidenceCamera({
           label={t('workExecution.camera.usePhoto')}
           onPress={async () => {
             setBusy(true);
-            try { await onUsePhoto(picture); } finally {
-              try { await deleteOwnedPicture(); } finally { setBusy(false); }
+            try {
+              await onUsePhoto(picture);
+              if (mounted.current) setCaptureError(null);
+            } catch (error) {
+              if (mounted.current) {
+                setCaptureError((error as { code?: unknown })?.code === 'EVIDENCE_LOW_STORAGE' ? 'LOW_STORAGE' : 'FAILED');
+              }
+            } finally {
+              try { await deleteOwnedPicture(); } finally { if (mounted.current) setBusy(false); }
             }
           }}
           testID="camera-use-photo"
@@ -114,6 +125,16 @@ export function EvidenceCamera({
   }
   return (
     <View style={styles.stack} testID="camera-capture">
+      {captureError ? (
+        <View accessibilityRole="alert" style={[styles.warning, { borderColor: palette.warning }]} testID={`camera-error-${captureError}`}>
+          <Text style={[styles.warningTitle, { color: palette.text }]}>
+            {t(captureError === 'LOW_STORAGE' ? 'field.more.lowStorageTitle' : 'states.needsAction.title')}
+          </Text>
+          <Text style={[styles.body, { color: palette.mutedText }]}>
+            {t(captureError === 'LOW_STORAGE' ? 'field.more.lowStorageDescription' : 'states.needsAction.description')}
+          </Text>
+        </View>
+      ) : null}
       <CameraView facing="back" mode="picture" onCameraReady={() => setReady(true)} ref={camera} style={styles.camera} />
       <Action
         disabled={!ready || busy}
@@ -127,7 +148,7 @@ export function EvidenceCamera({
 }
 
 function Action({ label, onPress, secondary = false, disabled = false, testID }: {
-  label: string; onPress(): void; secondary?: boolean; disabled?: boolean; testID: string;
+  label: string; onPress(): unknown | Promise<unknown>; secondary?: boolean; disabled?: boolean; testID: string;
 }) {
   const { palette, tokens } = useAppTheme();
   return (
@@ -135,7 +156,7 @@ function Action({ label, onPress, secondary = false, disabled = false, testID }:
       accessibilityRole="button"
       accessibilityState={{ disabled }}
       disabled={disabled}
-      onPress={onPress}
+      onPress={() => { void Promise.resolve(onPress()).catch(() => undefined); }}
       style={({ pressed }) => [styles.action, {
         backgroundColor: secondary ? palette.surface : pressed ? palette.focus : palette.action,
         borderColor: secondary ? palette.border : palette.action,
@@ -156,4 +177,6 @@ const styles = StyleSheet.create({
   camera: { aspectRatio: 3 / 4, borderRadius: 16, overflow: 'hidden', width: '100%' },
   preview: { aspectRatio: 3 / 4, borderRadius: 16, width: '100%' },
   stack: { gap: 12, width: '100%' },
+  warning: { borderRadius: 10, borderWidth: 1, gap: 6, padding: 12 },
+  warningTitle: { fontSize: 16, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
 });

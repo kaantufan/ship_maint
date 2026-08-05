@@ -1,12 +1,10 @@
-import { AppScaffold } from '@/components/AppScaffold';
-import { StateGallery } from '@/components/StateGallery';
-import { WorkspacePreviewForm } from '@/components/WorkspacePreviewForm';
+import { MorePanel } from '@/components/MorePanel';
+import { RuntimeScaffold } from '@/components/RuntimeScaffold';
 
 export default function MoreRoute() {
   return (
-    <AppScaffold titleKey="screens.moreTitle" subtitleKey="screens.moreSubtitle">
-      <WorkspacePreviewForm />
-      <StateGallery />
-    </AppScaffold>
+    <RuntimeScaffold titleKey="screens.moreTitle" subtitleKey="screens.moreSubtitle">
+      <MorePanel />
+    </RuntimeScaffold>
   );
 }

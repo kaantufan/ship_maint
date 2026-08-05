@@ -1,0 +1,229 @@
+import {
+  canCreateRequest,
+  canMutateWork,
+  canReadAssets,
+  canReadInbox,
+  canReadWork,
+  canReviewWork,
+  MobileFieldOperationsRuntime,
+  MobileFieldRuntimeError,
+  type MobileFieldContext,
+} from '@/runtime/fieldOperations';
+import { MobilePushPlatform } from '@neryth/shared/mobile';
+
+const facilityId = '00000000-0000-4000-8000-000000000003';
+const baseContext = (): MobileFieldContext => ({
+  online: true,
+  phase: 'READY',
+  deviceId: '00000000-0000-4000-8000-000000000004',
+  principal: {
+    companyId: '00000000-0000-4000-8000-000000000001',
+    principalId: '00000000-0000-4000-8000-000000000002',
+    role: 'TECHNICIAN',
+    authzVersion: 7,
+  },
+  facility: {
+    id: facilityId,
+    name: 'Vessel A',
+    manifest: {
+      protocolVersion: 2,
+      schemaVersion: 1,
+      companyId: '00000000-0000-4000-8000-000000000001',
+      facilityId,
+      sector: 'MARITIME',
+      capabilities: { 'maintenance.read': true, 'work-orders.read': true, 'work-orders.write': true },
+      terminology: {},
+      authzVersion: 7,
+      issuedAt: '2026-08-05T09:00:00.000Z',
+    },
+  },
+  killSwitches: {
+    mobileAccessDisabled: false,
+    offlineWritesDisabled: false,
+    pushRegistrationDisabled: false,
+    pushDeliveryDisabled: false,
+    fieldOperationsDisabled: false,
+    realtimeDisabled: false,
+  },
+});
+
+test.each([
+  ['REQUESTER', false, false, false, false, true],
+  ['VIEWER', true, true, false, false, true],
+  ['TECHNICIAN', true, true, true, false, true],
+  ['MANAGER', true, true, true, true, true],
+  ['ADMIN', true, true, true, true, true],
+  ['SUPER_ADMIN', true, true, true, true, true],
+] as const)(
+  'enforces the %s field role matrix before transport',
+  (role, assets, work, mutate, review, inbox) => {
+    const context: MobileFieldContext = {
+      ...baseContext(), principal: { ...baseContext().principal!, role },
+    };
+    expect(canReadAssets(context)).toBe(assets);
+    expect(canReadWork(context)).toBe(work);
+    expect(canMutateWork(context)).toBe(mutate);
+    expect(canReviewWork(context)).toBe(review);
+    expect(canReadInbox(context)).toBe(inbox);
+    expect(canCreateRequest(context)).toBe(role !== 'VIEWER');
+  },
+);
+
+test.each([
+  'DEFAULT', 'MARITIME', 'AVIATION', 'MANUFACTURING', 'FACILITY_MANAGEMENT',
+  'TRANSPORTATION', 'ENERGY', 'TELECOMMUNICATIONS', 'AGRICULTURE', 'CONSTRUCTION',
+  'WATER_WASTEWATER',
+])('derives access from the authoritative capability manifest for %s facilities', (sector) => {
+  const enabled = baseContext();
+  enabled.facility = { ...enabled.facility!, manifest: { ...enabled.facility!.manifest, sector } };
+  expect(canReadAssets(enabled)).toBe(true);
+  expect(canReadWork(enabled)).toBe(true);
+  const disabled: MobileFieldContext = {
+    ...enabled,
+    facility: {
+      ...enabled.facility!,
+      manifest: { ...enabled.facility!.manifest, capabilities: {} },
+    },
+  };
+  expect(canReadAssets(disabled)).toBe(false);
+  expect(canReadWork(disabled)).toBe(false);
+  expect(canMutateWork(disabled)).toBe(false);
+});
+
+test.each([
+  ['REQUESTER', false], ['VIEWER', false], ['TECHNICIAN', false], ['MANAGER', false],
+  ['ADMIN', true], ['SUPER_ADMIN', true],
+] as const)('gates the admin operational projection for %s', async (role, allowed) => {
+  const context: MobileFieldContext = {
+    ...baseContext(), principal: { ...baseContext().principal!, role },
+  };
+  const api = { operationalProjection: jest.fn(async () => ({ facilityId, workByStatus: {}, pendingApprovals: 0, syncAttention: 0, outOfStockItems: 0 })) };
+  const runtime = new MobileFieldOperationsRuntime({ getApi: () => api as never, getContext: () => context });
+  if (allowed) await expect(runtime.operationalProjection()).resolves.toEqual(expect.objectContaining({ facilityId }));
+  else await expect(runtime.operationalProjection()).rejects.toEqual(expect.objectContaining({ code: 'MOBILE_FIELD_FORBIDDEN' }));
+  expect(api.operationalProjection).toHaveBeenCalledTimes(allowed ? 1 : 0);
+});
+
+test('denies requester asset access and viewer mutations before transport', async () => {
+  let context = baseContext();
+  const api = { searchAssets: jest.fn(), createRequest: jest.fn() };
+  const runtime = new MobileFieldOperationsRuntime({ getApi: () => api as never, getContext: () => context });
+  context = { ...context, principal: { ...context.principal!, role: 'REQUESTER' } };
+  await expect(runtime.searchAssets()).rejects.toEqual(expect.objectContaining({ code: 'MOBILE_FIELD_FORBIDDEN' }));
+  context = { ...context, principal: { ...context.principal!, role: 'VIEWER' } };
+  await expect(runtime.createRequest({
+    requestId: '00000000-0000-4000-8000-000000000010', title: 'Leak', description: 'Pump leak', priority: 'HIGH', assetId: null,
+  })).rejects.toEqual(expect.objectContaining({ code: 'MOBILE_FIELD_FORBIDDEN' }));
+  expect(api.searchAssets).not.toHaveBeenCalled();
+  expect(api.createRequest).not.toHaveBeenCalled();
+});
+
+test('allows requester inbox reads without granting work-order detail access', async () => {
+  const context: MobileFieldContext = {
+    ...baseContext(),
+    principal: { ...baseContext().principal!, role: 'REQUESTER' },
+  };
+  const api = { inbox: jest.fn(async () => ({ items: [] })), getWorkOrder: jest.fn() };
+  const runtime = new MobileFieldOperationsRuntime({ getApi: () => api as never, getContext: () => context });
+  expect(canReadInbox(context)).toBe(true);
+  await expect(runtime.inbox()).resolves.toEqual({ items: [] });
+  await expect(runtime.getWorkOrder('00000000-0000-4000-8000-000000000010'))
+    .rejects.toEqual(expect.objectContaining({ code: 'MOBILE_FIELD_FORBIDDEN' }));
+  expect(api.inbox).toHaveBeenCalledTimes(1);
+  expect(api.getWorkOrder).not.toHaveBeenCalled();
+});
+
+test('keeps online field commands available when only offline writes are disabled', async () => {
+  const context: MobileFieldContext = {
+    ...baseContext(),
+    killSwitches: { ...baseContext().killSwitches!, offlineWritesDisabled: true },
+  };
+  const api = { commandWorkOrder: jest.fn(async () => ({ workOrder: {} })) };
+  const runtime = new MobileFieldOperationsRuntime({ getApi: () => api as never, getContext: () => context });
+  await expect(runtime.commandWorkOrder('00000000-0000-4000-8000-000000000010', {
+    command: 'RESUME', expectedVersion: 7,
+  })).resolves.toEqual({ workOrder: {} });
+  expect(api.commandWorkOrder).toHaveBeenCalledTimes(1);
+});
+
+test('rejects an in-flight result when authorization changes', async () => {
+  let context = baseContext();
+  let resolve!: (value: { assets: [] }) => void;
+  const pending = new Promise<{ assets: [] }>((done) => { resolve = done; });
+  const api = { searchAssets: jest.fn(() => pending) };
+  const runtime = new MobileFieldOperationsRuntime({ getApi: () => api as never, getContext: () => context });
+  const result = runtime.searchAssets();
+  context = { ...context, principal: { ...context.principal!, authzVersion: 8 } };
+  resolve({ assets: [] });
+  await expect(result).rejects.toEqual(expect.objectContaining({ code: 'MOBILE_AUTHORIZATION_CHANGED' }));
+});
+
+test('never labels an offline online-only request as queued', async () => {
+  const context = { ...baseContext(), online: false };
+  const runtime = new MobileFieldOperationsRuntime({ getApi: () => ({} as never), getContext: () => context });
+  await expect(runtime.createRequest({
+    requestId: '00000000-0000-4000-8000-000000000010', title: 'Leak', description: 'Pump leak', priority: 'HIGH', assetId: null,
+  })).rejects.toEqual(new MobileFieldRuntimeError('MOBILE_FIELD_ONLINE_REQUIRED'));
+});
+
+test('all public network operations reject preflight failures as promises before transport', async () => {
+  const context: MobileFieldContext = {
+    ...baseContext(),
+    online: false,
+    principal: { ...baseContext().principal!, role: 'ADMIN' },
+  };
+  const api = {
+    listRequests: jest.fn(), getRequest: jest.fn(), createRequest: jest.fn(), searchAssets: jest.fn(),
+    getAsset: jest.fn(), authorizeQr: jest.fn(), getWorkOrder: jest.fn(), commandWorkOrder: jest.fn(),
+    inbox: jest.fn(), operationalProjection: jest.fn(), authorizeDeepLink: jest.fn(), registerPushToken: jest.fn(),
+  };
+  const runtime = new MobileFieldOperationsRuntime({ getApi: () => api as never, getContext: () => context });
+  const recordId = '00000000-0000-4000-8000-000000000010';
+  const operations: (() => Promise<unknown>)[] = [
+    () => runtime.listRequests(),
+    () => runtime.getRequest(recordId),
+    () => runtime.createRequest({ requestId: recordId, title: 'Leak', description: 'Pump leak', priority: 'HIGH', assetId: null }),
+    () => runtime.searchAssets(),
+    () => runtime.getAsset(recordId),
+    () => runtime.authorizeQr('neryth://asset/10'),
+    () => runtime.getWorkOrder(recordId),
+    () => runtime.commandWorkOrder(recordId, { command: 'RESUME', expectedVersion: 1 }),
+    () => runtime.inbox(),
+    () => runtime.operationalProjection(),
+    () => runtime.authorizeDeepLink({ target: 'INBOX' }),
+    () => runtime.registerPush({
+      platform: MobilePushPlatform.FCM,
+      token: 'a'.repeat(32),
+      registeredAt: '2026-08-05T09:00:00.000Z',
+    }),
+  ];
+
+  for (const invoke of operations) {
+    const operation = invoke();
+    expect(operation).toBeInstanceOf(Promise);
+    await expect(operation).rejects.toEqual(new MobileFieldRuntimeError('MOBILE_FIELD_ONLINE_REQUIRED'));
+  }
+  for (const transport of Object.values(api)) expect(transport).not.toHaveBeenCalled();
+});
+
+test.each(['VIEWER', 'TECHNICIAN'] as const)(
+  'rejects a %s work-order projection carrying forbidden costs',
+  async (role) => {
+    const context: MobileFieldContext = {
+      ...baseContext(),
+      principal: { ...baseContext().principal!, role },
+    };
+    const api = {
+      getWorkOrder: jest.fn(async () => ({
+        workOrder: { costs: { labor: 10, parts: 20, other: 0, total: 30 } },
+        timer: null,
+        inventoryItems: [],
+      })),
+    };
+    const runtime = new MobileFieldOperationsRuntime({ getApi: () => api as never, getContext: () => context });
+
+    await expect(runtime.getWorkOrder('00000000-0000-4000-8000-000000000010'))
+      .rejects.toEqual(new MobileFieldRuntimeError('MOBILE_FIELD_PROJECTION_FORBIDDEN'));
+    expect(api.getWorkOrder).toHaveBeenCalledTimes(1);
+  },
+);

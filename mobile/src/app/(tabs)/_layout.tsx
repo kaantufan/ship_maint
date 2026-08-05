@@ -1,6 +1,7 @@
 import { Redirect, Tabs } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
+import { SecureUnlockGate } from '@/components/SecureUnlockGate';
 import { useAppTheme } from '@/design/theme';
 import { getNativeTabRoutes } from '@/navigation/tabRoutes';
 import { isDevelopmentPreviewEnabled, useMobileRuntime } from '@/runtime/context';
@@ -9,13 +10,20 @@ export default function TabLayout() {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
   const tabRoutes = getNativeTabRoutes();
-  const { snapshot } = useMobileRuntime();
+  const { runtime, snapshot } = useMobileRuntime();
 
   if (!isDevelopmentPreviewEnabled(__DEV__) && ['STARTING', 'SIGNED_OUT', 'AUTHENTICATING'].includes(snapshot.phase)) {
     return <Redirect href="/sign-in" />;
   }
 
+  const blocked = snapshot.phase === 'ACCESS_DISABLED' || snapshot.phase === 'STALE_AUTHORIZATION'
+    || snapshot.phase === 'ERROR';
   return (
+    <SecureUnlockGate
+      initialState={blocked ? 'REVOKED' : 'LOCKED'}
+      lock={(session) => runtime.lockVault(session)}
+      unlock={() => runtime.unlock()}
+    >
     <Tabs
       backBehavior="history"
       screenOptions={{
@@ -44,5 +52,6 @@ export default function TabLayout() {
         />
       ))}
     </Tabs>
+    </SecureUnlockGate>
   );
 }

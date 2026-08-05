@@ -30,6 +30,14 @@ export type WorkExecutionDraft = {
     answer: ChecklistAnswer;
   }[];
   meter: { partId: string; expectedVersion: number; value: string };
+  comment: string;
+  captureTimeEntry: boolean;
+  inventoryConsumptions: readonly {
+    inventoryItemId: string;
+    name: string;
+    quantity: string;
+    expectedVersion: number;
+  }[];
   evidence: EvidenceRecord | null;
   startedAt: string | null;
   activeSegmentStartedAt: string | null;
@@ -66,6 +74,9 @@ export function startDraft(work: CachedAssignedWork, now: string): WorkExecution
     ...work,
     checklist: work.checklistItems.map((item) => ({ ...item, answer: null })),
     meter: { partId: work.meteredPartId, expectedVersion: work.meterExpectedVersion, value: '' },
+    comment: '',
+    captureTimeEntry: false,
+    inventoryConsumptions: [],
     evidence: null,
     startedAt: now,
     activeSegmentStartedAt: now,
@@ -108,4 +119,13 @@ export function validateCompletionDraft(draft: WorkExecutionDraft): void {
   const value = Number(draft.meter.value.replace(',', '.'));
   if (!Number.isFinite(value) || value < 0) throw new Error('MEASUREMENT_INVALID');
   if (!draft.evidence || draft.evidence.state !== 'READY') throw new Error('EVIDENCE_REQUIRED');
+  if (draft.comment.trim().length > 10_000) throw new Error('COMMENT_INVALID');
+  if (draft.inventoryConsumptions.length > 50
+    || new Set(draft.inventoryConsumptions.map((item) => item.inventoryItemId)).size !== draft.inventoryConsumptions.length
+    || draft.inventoryConsumptions.some((item) => (
+      !/^\d+(?:\.\d{1,6})?$/.test(item.quantity)
+      || Number(item.quantity) <= 0
+      || !Number.isInteger(item.expectedVersion)
+      || item.expectedVersion < 1
+    ))) throw new Error('INVENTORY_CONSUMPTION_INVALID');
 }

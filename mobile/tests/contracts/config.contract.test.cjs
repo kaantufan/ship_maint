@@ -39,13 +39,15 @@ test('pins the Expo 57 store identity and development-build runtime', () => {
   assert.equal(app.name, 'Neryth CMMS');
   assert.equal(app.ios.bundleIdentifier, 'com.neryth.cmms');
   assert.equal(app.android.package, 'com.neryth.cmms');
+  assert.equal(app.scheme, 'neryth');
   assert.equal(app.ios.deploymentTarget, '16.4');
   assert.equal(pkg.dependencies.expo, '~57.0.10');
+  assert.equal(pkg.dependencies['expo-dev-client'], '~57.0.10');
   assert.equal(pkg.dependencies['expo-router'], '~57.0.10');
   assert.equal(pkg.dependencies['react-native'], '0.86.2');
   assert.equal(pkg.dependencies.react, '19.2.3');
   assert.equal(pkg.main, 'expo-router/entry');
-  assert.ok(app.plugins.includes('expo-dev-client'));
+  assert.deepEqual(pluginOptions('expo-dev-client'), { addGeneratedScheme: false });
 });
 
 test('enables SQLCipher for both CNG platforms and pins native targets', () => {
@@ -90,6 +92,7 @@ test('uses HTTPS-only transport and an explicit minimal permission allowlist', (
     'android.permission.READ_CONTACTS',
     'android.permission.WRITE_CONTACTS',
     'android.permission.SYSTEM_ALERT_WINDOW',
+    'android.permission.RECEIVE_BOOT_COMPLETED',
     'android.permission.VIBRATE',
     'com.google.android.gms.permission.AD_ID',
   ];
@@ -99,7 +102,7 @@ test('uses HTTPS-only transport and an explicit minimal permission allowlist', (
   assert.deepEqual(permissions, []);
   assert.equal(camera.recordAudioAndroid, false);
   assert.equal(camera.microphonePermission, false);
-  assert.equal(camera.barcodeScannerEnabled, false);
+  assert.equal(camera.barcodeScannerEnabled, true);
   assert.match(camera.cameraPermission, /private maintenance evidence/i);
   for (const permission of forbidden) {
     assert.ok(app.android.blockedPermissions.includes(permission));

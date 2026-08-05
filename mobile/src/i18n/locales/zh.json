@@ -1,52 +1,425 @@
 {
-  "app": { "name": "Neryth CMMS" },
-  "direction": { "restartRequired": "请重启应用以应用所选阅读方向。" },
-  "navigation": { "myWork": "我的工作", "work": "工作", "assets": "资产", "inbox": "收件箱", "more": "更多" },
+  "app": {
+    "name": "Neryth CMMS"
+  },
+  "direction": {
+    "restartRequired": "请重启应用以应用所选阅读方向。"
+  },
+  "navigation": {
+    "myWork": "我的工作",
+    "work": "工作",
+    "assets": "资产",
+    "inbox": "收件箱",
+    "more": "更多"
+  },
   "accessibility": {
-    "myWorkTab": "打开我的工作标签", "workTab": "打开工作标签", "assetsTab": "打开资产标签",
-    "inboxTab": "打开收件箱标签", "moreTab": "打开更多标签", "themeButton": "更改颜色主题",
-    "openQr": "打开情境二维码扫描器", "stateGallery": "基础状态图库"
+    "myWorkTab": "打开我的工作标签",
+    "workTab": "打开工作标签",
+    "assetsTab": "打开资产标签",
+    "inboxTab": "打开收件箱标签",
+    "moreTab": "打开更多标签",
+    "themeButton": "更改颜色主题",
+    "openQr": "打开情境二维码扫描器",
+    "stateGallery": "基础状态图库"
   },
   "context": {
-    "facility": "设施", "identity": "当前登录", "connection": "连接", "online": "在线",
-    "offline": "离线", "connectionUnknown": "连接状态未知", "lastSync": "上次成功同步", "lastSyncValue": "上次成功同步：{{time}}",
-    "noActiveFacility": "没有活动设施", "notSignedIn": "未登录", "neverSynced": "从未同步",
-    "noActiveRecord": "没有活动记录", "saveState": "记录状态", "heading": "操作上下文"
+    "facility": "设施",
+    "identity": "当前登录",
+    "connection": "连接",
+    "online": "在线",
+    "offline": "离线",
+    "connectionUnknown": "连接状态未知",
+    "lastSync": "上次成功同步",
+    "lastSyncValue": "上次成功同步：{{time}}",
+    "noActiveFacility": "没有活动设施",
+    "notSignedIn": "未登录",
+    "neverSynced": "从未同步",
+    "noActiveRecord": "没有活动记录",
+    "saveState": "记录状态",
+    "heading": "操作上下文"
   },
   "screens": {
-    "myWorkTitle": "我的工作", "myWorkSubtitle": "已分配且可现场执行的工作",
-    "workTitle": "工作", "workSubtitle": "设施范围内的工作概览",
-    "assetsTitle": "资产", "assetsSubtitle": "操作前先查找设备",
-    "inboxTitle": "收件箱", "inboxSubtitle": "需要处理的运营更新",
-    "moreTitle": "更多", "moreSubtitle": "偏好设置和基础状态"
+    "myWorkTitle": "我的工作",
+    "myWorkSubtitle": "已分配且可现场执行的工作",
+    "workTitle": "工作",
+    "workSubtitle": "设施范围内的工作概览",
+    "assetsTitle": "资产",
+    "assetsSubtitle": "操作前先查找设备",
+    "inboxTitle": "收件箱",
+    "inboxSubtitle": "需要处理的运营更新",
+    "moreTitle": "更多",
+    "moreSubtitle": "偏好设置和基础状态"
   },
   "actions": {
-    "openQr": "扫描资产二维码", "retry": "重试", "review": "检查", "continue": "继续", "switchTheme": "切换主题",
-    "qrPreviewUnavailable": "二维码预览不可用", "qrUnavailableExplanation": "相机和资产授权将在任务 6 中提供。",
-    "previewRetry": "预览重试", "previewReview": "预览检查", "cancel": "取消", "back": "返回"
+    "open": "打开",
+    "openQr": "扫描资产二维码",
+    "retry": "重试",
+    "review": "检查",
+    "continue": "继续",
+    "switchTheme": "切换主题",
+    "qrPreviewUnavailable": "二维码预览不可用",
+    "qrUnavailableExplanation": "相机和资产授权将在任务 6 中提供。",
+    "previewRetry": "预览重试",
+    "previewReview": "预览检查",
+    "cancel": "取消",
+    "back": "返回"
   },
   "workspace": {
-    "heading": "工作空间预览", "domain": "工作空间域名", "domainPlaceholder": "company.neryth.app",
-    "required": "请输入工作空间域名", "invalid": "请使用有效域名", "submit": "在本机验证",
+    "heading": "工作空间预览",
+    "domain": "工作空间域名",
+    "domainPlaceholder": "company.neryth.app",
+    "required": "请输入工作空间域名",
+    "invalid": "请使用有效域名",
+    "submit": "在本机验证",
     "validPreview": "{{domain}} 已在本机验证。未建立连接。"
   },
   "states": {
-    "saved": { "label": "已保存" }, "pending": { "label": "待处理" }, "syncing": { "label": "同步中" },
-    "needsAction": { "label": "需要操作" },
+    "saved": {
+      "label": "已保存"
+    },
+    "pending": {
+      "label": "待处理"
+    },
+    "syncing": {
+      "label": "同步中"
+    },
+    "needsAction": {
+      "label": "需要操作"
+    },
     "previewUpdated": "预览已在本机更新。未执行服务器操作。",
-    "loading": { "title": "正在加载", "description": "正在准备最新的本地视图。" },
-    "empty": { "title": "暂无分配", "description": "此视图没有可用记录。" },
-    "offlineNoCache": { "title": "离线且无本地副本", "description": "连接一次即可离线使用此视图。" },
-    "stale": { "title": "本地副本可能过期", "description": "等待重新连接时仍可查看。" },
-    "permissionDenied": { "title": "无法访问", "description": "你的角色或设施分配不允许此视图。" },
-    "interruptedDraft": { "title": "草稿已恢复", "description": "中断会话中未保存的输入可继续使用。" },
-    "queued": { "title": "已在此设备排队", "description": "已保存到本机，服务器尚未收到。" },
-    "partialUpload": { "title": "上传未完成", "description": "本地证据安全；其余上传需要连接。" },
-    "conflict": { "title": "需要检查", "description": "服务器在本地副本之后更改了此记录。" },
-    "rejected": { "title": "服务器拒绝了更改", "description": "本地证据仍可用于修正。" },
-    "recovered": { "title": "已恢复", "description": "本地记录正常，可以继续。" }
+    "loading": {
+      "title": "正在加载",
+      "description": "正在准备最新的本地视图。"
+    },
+    "empty": {
+      "title": "暂无分配",
+      "description": "此视图没有可用记录。"
+    },
+    "offlineNoCache": {
+      "title": "离线且无本地副本",
+      "description": "连接一次即可离线使用此视图。"
+    },
+    "stale": {
+      "title": "本地副本可能过期",
+      "description": "等待重新连接时仍可查看。"
+    },
+    "permissionDenied": {
+      "title": "无法访问",
+      "description": "你的角色或设施分配不允许此视图。"
+    },
+    "interruptedDraft": {
+      "title": "草稿已恢复",
+      "description": "中断会话中未保存的输入可继续使用。"
+    },
+    "queued": {
+      "title": "已在此设备排队",
+      "description": "已保存到本机，服务器尚未收到。"
+    },
+    "partialUpload": {
+      "title": "上传未完成",
+      "description": "本地证据安全；其余上传需要连接。"
+    },
+    "conflict": {
+      "title": "需要检查",
+      "description": "服务器在本地副本之后更改了此记录。"
+    },
+    "rejected": {
+      "title": "服务器拒绝了更改",
+      "description": "本地证据仍可用于修正。"
+    },
+    "recovered": {
+      "title": "已恢复",
+      "description": "本地记录正常，可以继续。"
+    }
   },
-  "workExecution": { "unlock": { "title": "解锁离线工作", "body": "显示本地工作前必须解锁设备保险库。", "action": "解锁", "unlocking": "正在解锁", "revokedTitle": "设备访问已撤销", "revokedBody": "请联网并重新登录。本地数据不会被静默删除。", "keyUnavailableTitle": "证据密钥不可用", "keyUnavailableBody": "受保护证据需要恢复或隔离。" }, "card": { "open": "打开工作", "openHint": "打开已缓存的工作详情" }, "camera": { "checkingPermission": "正在检查相机权限", "permissionBody": "相机仅用于拍摄私密工作证据。", "permissionRevoked": "相机权限已撤销，请在设备设置中启用。", "allow": "允许相机", "previewLabel": "已拍摄维护证据预览", "usePhoto": "使用照片", "retake": "重新拍摄", "saving": "正在保护照片", "capture": "拍摄", "replace": "替换照片", "add": "添加照片证据", "protected": "照片已加密并保存到此设备。" }, "denied": { "VIEWER": "查看者为只读权限，未创建离线更改。", "REQUESTER": "申请者仅能处理自己的申请。" }, "actions": { "start": "开始工作", "pause": "暂停", "resume": "继续", "review": "检查完成内容", "submit": "保存到此设备" }, "review": { "title": "检查并提交", "summary": "已完成 {{completed}} 项 · 仪表 {{meter}}" }, "checklist": { "item1": "已确认安全隔离", "item2": "已检查外观状态", "item3": "区域已恢复可运行状态", "YES": "是", "NO": "否", "answerLabel": "检查项 {{item}}：{{answer}}" }, "meter": { "label": "仪表读数", "placeholder": "输入数值" }, "sync": { "title": "同步中心" }, "receipts": { "LOCAL_DRAFT": { "label": "本地草稿", "description": "仅保存在此设备的加密保险库中。" }, "PENDING_EVIDENCE": { "label": "等待证据", "description": "已保存到设备；服务器操作前必须上传证据。" }, "QUEUED": { "label": "已排队", "description": "已持久保存到设备，服务器尚未收到。" }, "SYNCING": { "label": "同步中", "description": "正在传输，但不表示已应用更改。" }, "ACCEPTED": { "label": "服务器已接收", "description": "服务器已持久接收该操作。" }, "APPLIED": { "label": "已应用", "description": "服务器已应用操作并完成本地收敛。" }, "RETRYABLE": { "label": "已安排重试", "description": "本地数据安全，将自动重试。" }, "CONFLICT": { "label": "冲突", "description": "服务器与设备更改需要纠正决定。" }, "REJECTED": { "label": "已拒绝", "description": "服务器已拒绝操作，本地证据仍受保护。" }, "QUARANTINED": { "label": "已隔离", "description": "同步因完整性或权限检查而停止。" } }, "preview": { "disclaimer": "开发预览 — 仅示例数据，不代表生产能力。", "workTitle": "检查应急舱底泵", "assetName": "舱底泵 BP-04", "facility": "干船坞 2", "identity": "Mara Chen · 技术员" } },
-  "fixtures": { "facility": "干船坞 2", "identity": "Mara Chen · 技术员" },
-  "runtime": { "signIn": { "title": "登录 Neryth", "description": "使用工作区和账户凭据。解锁离线工作前会验证设备访问权限。", "workspace": "工作区", "identifier": "邮箱或用户名", "password": "密码", "error": "登录失败（{{code}}）。", "working": "正在登录", "action": "登录" }, "assignedWorkUnavailable": { "title": "无法使用已分配工作", "description": "服务器未提供可执行的已分配工作视图，未以示例工作替代。" }, "authorizationBlocked": { "title": "需要刷新授权", "description": "设备、设施或授权访问已更改，工作已锁定。请重新联网并登录。" }, "offlineCachedWork": "离线 — 正在显示此设备保险库中缓存的已授权工作。" }
+  "workExecution": {
+    "unlock": {
+      "title": "解锁离线工作",
+      "body": "显示本地工作前必须解锁设备保险库。",
+      "action": "解锁",
+      "unlocking": "正在解锁",
+      "revokedTitle": "设备访问已撤销",
+      "revokedBody": "请联网并重新登录。本地数据不会被静默删除。",
+      "keyUnavailableTitle": "证据密钥不可用",
+      "keyUnavailableBody": "受保护证据需要恢复或隔离。"
+    },
+    "card": {
+      "open": "打开工作",
+      "openHint": "打开已缓存的工作详情"
+    },
+    "camera": {
+      "checkingPermission": "正在检查相机权限",
+      "permissionBody": "相机仅用于拍摄私密工作证据。",
+      "permissionRevoked": "相机权限已撤销，请在设备设置中启用。",
+      "allow": "允许相机",
+      "previewLabel": "已拍摄维护证据预览",
+      "usePhoto": "使用照片",
+      "retake": "重新拍摄",
+      "saving": "正在保护照片",
+      "capture": "拍摄",
+      "replace": "替换照片",
+      "add": "添加照片证据",
+      "protected": "照片已加密并保存到此设备。"
+    },
+    "denied": {
+      "VIEWER": "查看者为只读权限，未创建离线更改。",
+      "REQUESTER": "申请者仅能处理自己的申请。"
+    },
+    "actions": {
+      "start": "开始工作",
+      "pause": "暂停",
+      "resume": "继续",
+      "review": "检查完成内容",
+      "submit": "保存到此设备"
+    },
+    "review": {
+      "title": "检查并提交",
+      "summary": "已完成 {{completed}} 项 · 仪表 {{meter}}"
+    },
+    "checklist": {
+      "item1": "已确认安全隔离",
+      "item2": "已检查外观状态",
+      "item3": "区域已恢复可运行状态",
+      "YES": "是",
+      "NO": "否",
+      "answerLabel": "检查项 {{item}}：{{answer}}"
+    },
+    "meter": {
+      "label": "仪表读数",
+      "placeholder": "输入数值"
+    },
+    "time": {
+      "capture": "记录当前时间"
+    },
+    "comment": {
+      "label": "工作备注",
+      "placeholder": "添加可选的作业说明"
+    },
+    "inventory": {
+      "label": "库存消耗",
+      "description": "记录此项工作使用的零件。",
+      "item": "{{name}} · 库存：{{stock}} {{unit}}",
+      "quantity": "{{name}}的数量",
+      "quantityPlaceholder": "0"
+    },
+    "sync": {
+      "title": "同步中心"
+    },
+    "receipts": {
+      "LOCAL_DRAFT": {
+        "label": "本地草稿",
+        "description": "仅保存在此设备的加密保险库中。"
+      },
+      "PENDING_EVIDENCE": {
+        "label": "等待证据",
+        "description": "已保存到设备；服务器操作前必须上传证据。"
+      },
+      "QUEUED": {
+        "label": "已排队",
+        "description": "已持久保存到设备，服务器尚未收到。"
+      },
+      "SYNCING": {
+        "label": "同步中",
+        "description": "正在传输，但不表示已应用更改。"
+      },
+      "ACCEPTED": {
+        "label": "服务器已接收",
+        "description": "服务器已持久接收该操作。"
+      },
+      "APPLIED": {
+        "label": "已应用",
+        "description": "服务器已应用操作并完成本地收敛。"
+      },
+      "RETRYABLE": {
+        "label": "已安排重试",
+        "description": "本地数据安全，将自动重试。"
+      },
+      "CONFLICT": {
+        "label": "冲突",
+        "description": "服务器与设备更改需要纠正决定。"
+      },
+      "REJECTED": {
+        "label": "已拒绝",
+        "description": "服务器已拒绝操作，本地证据仍受保护。"
+      },
+      "QUARANTINED": {
+        "label": "已隔离",
+        "description": "同步因完整性或权限检查而停止。"
+      }
+    },
+    "preview": {
+      "disclaimer": "开发预览 — 仅示例数据，不代表生产能力。",
+      "workTitle": "检查应急舱底泵",
+      "assetName": "舱底泵 BP-04",
+      "facility": "干船坞 2",
+      "identity": "Mara Chen · 技术员"
+    }
+  },
+  "fixtures": {
+    "facility": "干船坞 2",
+    "identity": "Mara Chen · 技术员"
+  },
+  "runtime": {
+    "signIn": {
+      "title": "登录 Neryth",
+      "description": "使用工作区和账户凭据。解锁离线工作前会验证设备访问权限。",
+      "workspace": "工作区",
+      "identifier": "邮箱或用户名",
+      "password": "密码",
+      "error": "登录失败（{{code}}）。",
+      "working": "正在登录",
+      "action": "登录"
+    },
+    "assignedWorkUnavailable": {
+      "title": "无法使用已分配工作",
+      "description": "服务器未提供可执行的已分配工作视图，未以示例工作替代。"
+    },
+    "authorizationBlocked": {
+      "title": "需要刷新授权",
+      "description": "设备、设施或授权访问已更改，工作已锁定。请重新联网并登录。"
+    },
+    "offlineCachedWork": "离线 — 正在显示此设备保险库中缓存的已授权工作。"
+  },
+  "field": {
+    "sectors": {
+      "DEFAULT": "通用",
+      "MARITIME": "海事",
+      "AVIATION": "航空",
+      "MANUFACTURING": "制造",
+      "FACILITY_MANAGEMENT": "设施管理",
+      "TRANSPORTATION": "交通运输",
+      "ENERGY": "能源",
+      "TELECOMMUNICATIONS": "电信",
+      "AGRICULTURE": "农业",
+      "CONSTRUCTION": "建筑",
+      "WATER_WASTEWATER": "给排水",
+      "unknown": "其他行业"
+    },
+    "status": {
+      "DRAFT": "草稿",
+      "OPEN": "待处理",
+      "IN_PROGRESS": "进行中",
+      "ON_HOLD": "已暂停",
+      "COMPLETED": "已完成",
+      "CANCELLED": "已取消",
+      "unknown": "状态不可用"
+    },
+    "criticality": {
+      "unknown": "关键程度不可用"
+    },
+    "syncState": {
+      "RETRYABLE": "可重试",
+      "CONFLICT": "需要检查",
+      "REJECTED": "已被服务器拒绝",
+      "QUARANTINED": "已保留待检查",
+      "unknown": "同步状态不可用"
+    },
+    "priority": {
+      "LOW": "低",
+      "MEDIUM": "中",
+      "HIGH": "高",
+      "CRITICAL": "紧急"
+    },
+    "requests": {
+      "createTitle": "创建请求",
+      "onlineRequired": "此协议版本需要联网才能创建请求。应用不会在未提示的情况下将其加入队列。",
+      "titleLabel": "问题标题",
+      "titlePlaceholder": "什么问题需要处理？",
+      "descriptionLabel": "描述",
+      "descriptionPlaceholder": "描述问题及其位置",
+      "priorityLabel": "优先级",
+      "create": "创建请求",
+      "creating": "正在创建请求",
+      "createFailed": "请求未创建。请检查网络连接后重试。",
+      "created": "请求已创建并由服务器接收。"
+    },
+    "work": {
+      "priorityValue": "优先级：{{priority}}",
+      "assetValue": "资产：{{asset}}",
+      "timerRunning": "计时开始于 {{time}}",
+      "inventoryAvailable": "此工单有 {{count}} 项库存物料可用。",
+      "resume": "继续工作",
+      "defer": "延期处理",
+      "reviewComment": "审核备注",
+      "reviewCommentPlaceholder": "请求更正时必填",
+      "approve": "批准现场完工",
+      "requestCorrection": "请求更正",
+      "commandFailed": "工单指令未应用。请刷新后再重试。",
+      "operationsTitle": "现场作业",
+      "operationalSummary": "{{approvals}} 项待审批 · {{sync}} 项同步需要处理 · {{stock}} 项缺货"
+    },
+    "assets": {
+      "searchLabel": "搜索资产",
+      "searchPlaceholder": "名称或零件编号",
+      "search": "搜索",
+      "allowCamera": "允许使用相机",
+      "qrCameraLabel": "二维码扫描相机",
+      "qrInstructions": "请将获授权的 Neryth 二维码置于取景框内。",
+      "authorizingQr": "正在根据当前设施验证二维码",
+      "qrRejected": "此二维码无效或未获授权用于当前设施。",
+      "systemValue": "系统：{{system}}",
+      "partNumberValue": "零件编号：{{number}}",
+      "meterValue": "仪表：{{value}}",
+      "notAvailable": "不可用"
+    },
+    "inbox": {
+      "updatedAt": "更新于 {{time}}",
+      "syncAttention": "同步需要处理",
+      "syncAttentionDescription": "必须检查此设备操作，才能继续同步。",
+      "recoveryActions": {
+        "RETRY": "重试同步",
+        "DEFER": "稍后检查",
+        "CORRECT": "修正本地更改",
+        "OMIT": "忽略本地更改"
+      },
+      "allowedActions": "可用的恢复操作：{{actions}}"
+    },
+    "more": {
+      "noPendingDescription": "当前没有需要处理的设备操作。",
+      "syncNow": "立即同步",
+      "facilityTitle": "当前设施",
+      "facilityDescription": "切换设施会重新加载功能、工作内容和授权范围。",
+      "languageTitle": "语言和文字方向",
+      "languageDescription": "重启后，阿拉伯语会将原生界面切换为 RTL。",
+      "accessibilityTitle": "辅助功能",
+      "accessibilityDescription": "支持系统文字缩放、屏幕阅读器、切换控制、减少动态效果和高对比度。",
+      "deviceRecoveryTitle": "离线恢复限制",
+      "deviceRecoveryDescription": "上次成功同步后保存的工作仅存在于此设备。如果设备在完全离线时丢失或无法使用，则无法恢复这些未同步的工作。",
+      "lowStorageTitle": "设备存储空间不足",
+      "lowStorageDescription": "请先释放设备空间，再拍摄或同步更多证据。现有本地工作仍保存在此设备上；请勿删除应用数据。",
+      "actionFailed": "无法完成此操作。本地数据未在无提示的情况下移除。",
+      "deliveryTitle": "通知和实时连接",
+      "deliveryDescription": "推送：{{push}} · 实时：{{realtime}}",
+      "enablePush": "启用作业通知",
+      "pushEnabled": "作业通知已启用",
+      "notificationChannel": "Neryth 作业动态",
+      "privacyTitle": "隐私和账户",
+      "privacyDescription": "查看隐私政策或提交经过身份验证的删除请求。",
+      "openPrivacy": "打开隐私政策",
+      "requestDeletion": "申请删除账户",
+      "deletionWarning": "这将撤销账户和设备访问权限。合同要求保留的维护审计记录可能会进行假名化处理后保存。",
+      "confirmDeletion": "确认删除请求",
+      "deletionFailed": "删除请求未被接受。本地数据未在无提示的情况下移除。",
+      "signOut": "退出登录"
+    },
+    "delivery": {
+      "disabled": "已停用",
+      "connecting": "正在连接",
+      "ready": "就绪",
+      "needsAction": "需要处理"
+    },
+    "locales": {
+      "en": "英语",
+      "tr": "土耳其语",
+      "de": "德语",
+      "es": "西班牙语",
+      "fr": "法语",
+      "ja": "日语",
+      "ko": "韩语",
+      "pt": "葡萄牙语",
+      "ru": "俄语",
+      "zh": "中文",
+      "ar": "阿拉伯语"
+    }
+  }
 }

@@ -15,7 +15,9 @@ test('has no token, lease, PRAGMA, DB path, payload, or principal logging surfac
 
 test('does not expose automatic device public-key replacement after login', () => {
   const api = fs.readFileSync(path.join(root, 'src/api/client.ts'), 'utf8');
-  assert.doesNotMatch(api, /\/devices|publicKey|SIGNING_KEY/);
+  const pushTokenEndpoint = /`\/api\/v1\/mobile\/devices\/\$\{encodeURIComponent\(registration\.deviceId\)\}\/push-token`/g;
+  assert.match(api, pushTokenEndpoint);
+  assert.doesNotMatch(api.replace(pushTokenEndpoint, ''), /\/api\/v1\/mobile\/devices|publicKey|SIGNING_KEY/);
   const signing = fs.readFileSync(path.join(root, 'src/security/deviceSigning.ts'), 'utf8');
   assert.match(signing, /allowCreate: boolean/);
   assert.match(signing, /if \(!input\.allowCreate\) throw new Error\('SIGNING_KEY_MISSING'\)/);

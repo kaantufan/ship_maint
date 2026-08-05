@@ -93,6 +93,7 @@
         "android.permission.READ_CONTACTS",
         "android.permission.WRITE_CONTACTS",
         "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.VIBRATE",
         "com.google.android.gms.permission.AD_ID"
       ],
@@ -104,14 +105,27 @@
     },
     "plugins": [
       "expo-router",
-      "expo-dev-client",
+      [
+        "expo-dev-client",
+        {
+          "addGeneratedScheme": false
+        }
+      ],
       [
         "expo-camera",
         {
           "cameraPermission": "Allow Neryth CMMS to capture private maintenance evidence.",
           "microphonePermission": false,
           "recordAudioAndroid": false,
-          "barcodeScannerEnabled": false
+          "barcodeScannerEnabled": true
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/monochrome-icon.png",
+          "color": "#0891B2",
+          "defaultChannel": "operational"
         }
       ],
       [

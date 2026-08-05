@@ -9,6 +9,7 @@ export type SaveState = 'saved' | 'pending' | 'syncing' | 'needsAction';
 
 export interface OperationalContextSnapshot {
   facilityName: string | null;
+  sectorName?: string | null;
   identityName: string | null;
   connection: ConnectionState;
   lastSuccessfulSync: string | null;
@@ -101,7 +102,9 @@ export function OperationalContext({ context = EMPTY_OPERATIONAL_CONTEXT }: Oper
         <View style={isTablet ? styles.tabletCell : styles.phoneCell}>
           <ContextCell
             label={t('context.facility')}
-            value={context.facilityName ?? t('context.noActiveFacility')}
+            value={context.facilityName
+              ? context.sectorName ? `${context.facilityName} · ${context.sectorName}` : context.facilityName
+              : t('context.noActiveFacility')}
             testID="facility-context"
           />
         </View>

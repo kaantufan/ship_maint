@@ -1,14 +1,10 @@
-import { AppScaffold } from '@/components/AppScaffold';
-import { FoundationPanel } from '@/components/FoundationPanel';
+import { InboxBoard } from '@/components/InboxBoard';
+import { RuntimeScaffold } from '@/components/RuntimeScaffold';
 
 export default function InboxRoute() {
   return (
-    <AppScaffold titleKey="screens.inboxTitle" subtitleKey="screens.inboxSubtitle">
-      <FoundationPanel
-        descriptionKey="states.permissionDenied.description"
-        titleKey="states.permissionDenied.title"
-        testID="inbox-foundation"
-      />
-    </AppScaffold>
+    <RuntimeScaffold titleKey="screens.inboxTitle" subtitleKey="screens.inboxSubtitle">
+      <InboxBoard />
+    </RuntimeScaffold>
   );
 }

@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AppScaffold } from '@/components/AppScaffold';
 import { ProductionMyWork } from '@/components/ProductionMyWork';
+import { sectorTranslationKey } from '@/i18n/fieldLabels';
 import { isDevelopmentPreviewEnabled, useMobileRuntime } from '@/runtime/context';
 
 const DevelopmentMyWorkPreview = __DEV__
@@ -23,6 +24,9 @@ export default function MyWorkRoute() {
         connection: 'offline', lastSuccessfulSync: null, saveState: 'pending',
       } : {
         facilityName: snapshot.activeFacility?.name ?? null,
+        sectorName: snapshot.activeFacility?.manifest?.sector
+          ? t(sectorTranslationKey(snapshot.activeFacility.manifest.sector))
+          : null,
         identityName: snapshot.principal?.displayName ?? null,
         connection: snapshot.online ? 'online' : 'offline',
         lastSuccessfulSync: snapshot.lastSuccessfulSync,

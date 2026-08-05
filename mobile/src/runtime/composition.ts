@@ -1,5 +1,5 @@
 import * as Crypto from 'expo-crypto';
-import type { MobilePrincipalSnapshot } from '@neryth/shared/mobile';
+import type { FacilityCapabilityManifest, MobilePrincipalSnapshot } from '@neryth/shared/mobile';
 import type { MemoryAccessSession } from '@/auth/session';
 import { MemoryAccessSession as AccessSession } from '@/auth/session';
 import {
@@ -42,7 +42,7 @@ import {
 } from '@/features/work-execution';
 import { DeviceSigningKey } from '@/security/deviceSigning';
 import type { SecureSecretStore } from '@/security/secureStore';
-import { expoSecureSecretStore } from '@/security/secureStore';
+import { expoSecureSecretStore, scopedSecretName } from '@/security/secureStore';
 import {
   assertOfflineAuthorized,
   loadOfflineAuthorizationContext,
@@ -68,6 +68,7 @@ import {
   persistActiveVaultSlot,
 } from './sessionLocator';
 import type { ReturnTypeOfBootstrap } from './types';
+import { MobileFieldOperationsRuntime, type MobileFieldContext } from './fieldOperations';
 
 export type MobileRuntimePhase =
   | 'STARTING'
@@ -88,7 +89,7 @@ export type MobileRuntimeSnapshot = {
   phase: MobileRuntimePhase;
   online: boolean;
   principal: MobilePrincipalSnapshot | null;
-  activeFacility: { id: string; name: string } | null;
+  activeFacility: { id: string; name: string; manifest?: FacilityCapabilityManifest } | null;
   cachedWork: CachedAssignedWork | null;
   draft: WorkExecutionDraft | null;
   lastSuccessfulSync: string | null;
@@ -158,6 +159,8 @@ export class ProductionMobileRuntime {
   private uploadFlights = new Map<string, Promise<void>>();
   private evidenceRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private loginDeviceId: string | null = null;
+  private queryScopeCleaner: () => Promise<void> | void = () => undefined;
+  readonly field: MobileFieldOperationsRuntime;
 
   constructor(private readonly dependencies: MobileRuntimeDependencies) {
     this.secrets = dependencies.secretStore ?? expoSecureSecretStore;
@@ -165,6 +168,10 @@ export class ProductionMobileRuntime {
     this.monotonicNow = dependencies.monotonicNow
       ?? (() => globalThis.performance?.now?.() ?? Date.now());
     this.randomId = dependencies.randomId ?? Crypto.randomUUID;
+    this.field = new MobileFieldOperationsRuntime({
+      getApi: () => this.api,
+      getContext: () => this.fieldContext(),
+    });
   }
 
   getSnapshot = (): MobileRuntimeSnapshot => this.snapshot;
@@ -298,11 +305,53 @@ export class ProductionMobileRuntime {
   }
 
   private publishIdentity(bootstrap: ReturnTypeOfBootstrap): void {
-    const facility = bootstrap.facilities[0] ?? null;
+    const facility = bootstrap.facilities.find((entry) => entry.id === this.snapshot.activeFacility?.id)
+      ?? bootstrap.facilities[0]
+      ?? null;
     this.publish({
       principal: bootstrap.principal,
-      activeFacility: facility ? { id: facility.id, name: facility.name } : null,
+      activeFacility: facility ? { id: facility.id, name: facility.name, manifest: facility.manifest } : null,
     });
+  }
+
+  private fieldContext(): MobileFieldContext {
+    const activeFacility = this.bootstrap?.facilities.find((entry) => entry.id === this.snapshot.activeFacility?.id) ?? null;
+    return {
+      online: this.snapshot.online,
+      phase: this.snapshot.phase,
+      deviceId: this.loginDeviceId,
+      principal: this.bootstrap?.principal ?? null,
+      facility: activeFacility ? { id: activeFacility.id, name: activeFacility.name, manifest: activeFacility.manifest } : null,
+      killSwitches: this.bootstrap?.killSwitches ?? null,
+    };
+  }
+
+  async setActiveFacility(facilityId: string): Promise<void> {
+    if (!this.bootstrap || !this.vault) throw new Error('MOBILE_VAULT_LOCKED');
+    const facility = this.bootstrap.facilities.find((entry) => entry.id === facilityId);
+    if (!facility || !this.bootstrap.principal.assignedFacilityIds.includes(facility.id)) {
+      throw new Error('MOBILE_FACILITY_NOT_AUTHORIZED');
+    }
+    this.publish({ activeFacility: { id: facility.id, name: facility.name, manifest: facility.manifest }, cachedWork: null, draft: null });
+    await this.configureUnlockedRuntime();
+    await this.hydrateWork(this.snapshot.online);
+  }
+
+  availableFacilities(): readonly { id: string; name: string; manifest: FacilityCapabilityManifest }[] {
+    return this.bootstrap?.facilities ?? [];
+  }
+
+  registerQueryScopeCleaner(cleaner: () => Promise<void> | void): () => void {
+    this.queryScopeCleaner = cleaner;
+    return () => {
+      if (this.queryScopeCleaner === cleaner) this.queryScopeCleaner = () => undefined;
+    };
+  }
+
+  async deliveryAccessToken(forceRefresh = false): Promise<string> {
+    if (!this.session) throw new Error('SIGN_IN_REQUIRED');
+    if (forceRefresh || !this.session.currentAccessToken()) return this.session.refresh();
+    return this.session.currentAccessToken()!;
   }
 
   async unlock(): Promise<PrincipalVaultSession> {
@@ -424,7 +473,8 @@ export class ProductionMobileRuntime {
       secretStore: this.secrets,
       allowCreate: false,
     });
-    const facility = this.bootstrap.facilities[0];
+    const facility = this.bootstrap.facilities.find((entry) => entry.id === this.snapshot.activeFacility?.id)
+      ?? this.bootstrap.facilities[0];
     const deviceId = this.loginDeviceId ?? this.bootstrap.leases[0]?.lease.deviceId;
     if (facility && deviceId) {
       try {
@@ -516,6 +566,19 @@ export class ProductionMobileRuntime {
         await this.hydrateWork(false);
         return;
       }
+      if (error instanceof MobileApiError && error.status === 401) {
+        const principal = this.bootstrap?.principal;
+        if (principal) {
+          await quarantineBootstrapCache(
+            vault.database,
+            principal.companyId,
+            principal.principalId,
+            errorCode(error),
+          );
+        }
+        this.publish({ phase: 'STALE_AUTHORIZATION', errorCode: errorCode(error) });
+        return;
+      }
       if ((error instanceof MobileApiError && error.status === 404)
         || errorCode(error).startsWith('ASSIGNED_WORK_')) {
         this.publish({ phase: 'ASSIGNED_WORK_UNAVAILABLE', errorCode: 'ASSIGNED_WORK_PROJECTION_UNAVAILABLE' });
@@ -533,7 +596,8 @@ export class ProductionMobileRuntime {
 
   private async hydrateWork(online: boolean, projectionUnavailable = false): Promise<void> {
     if (!this.vault || !this.bootstrap) return;
-    const facility = this.bootstrap.facilities[0];
+    const facility = this.bootstrap.facilities.find((entry) => entry.id === this.snapshot.activeFacility?.id)
+      ?? this.bootstrap.facilities[0];
     if (!facility) {
       this.publish({ phase: 'STALE_AUTHORIZATION', errorCode: 'MOBILE_NO_FACILITY_ACCESS' });
       return;
@@ -825,7 +889,7 @@ export class ProductionMobileRuntime {
       signingKey: this.signer,
       serverLogout: () => this.api!.logout(),
       lockVault: () => this.vault!.lock(),
-      clearQueryScope: () => undefined,
+      clearQueryScope: () => this.queryScopeCleaner(),
       evidenceLifecycle: {
         prepareForCredentialPurge: (_reason, isGenerationCurrent) => prepareEvidenceCredentialPurge({
           database: this.vault!.database,
@@ -844,6 +908,33 @@ export class ProductionMobileRuntime {
     this.syncEngine = null;
     this.signer = null;
     this.publish({ ...INITIAL_SNAPSHOT, phase: 'SIGNED_OUT', online: this.snapshot.online });
+  }
+
+  async requestAccountDeletion(reason?: string): Promise<{
+    deletionRequestId: string;
+    status: string;
+    requestedAt: string;
+  }> {
+    if (!this.api || !this.session || !this.vault || !this.bootstrap
+      || this.snapshot.phase !== 'READY' || !this.snapshot.online) {
+      throw new Error('MOBILE_DELETION_UNLOCKED_ONLINE_REQUIRED');
+    }
+    const principal = this.bootstrap.principal;
+    try {
+      const keyName = await scopedSecretName('VAULT_KEY', principal.companyId, principal.principalId);
+      const confirmed = await this.secrets.get(keyName, 'VAULT_KEY');
+      if (!confirmed || !/^[a-f0-9]{64}$/.test(confirmed)) throw new Error('VAULT_STEP_UP_FAILED');
+    } catch {
+      throw new Error('MOBILE_DELETION_REAUTHENTICATION_REQUIRED');
+    }
+    const result = await this.api.createDeletionRequest({
+      protocolVersion: 2,
+      schemaVersion: 1,
+      confirmation: 'DELETE_MY_ACCOUNT',
+      ...(reason?.trim() ? { reason: reason.trim() } : {}),
+    });
+    await this.logout();
+    return result;
   }
 }
 

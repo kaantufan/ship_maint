@@ -1,63 +1,425 @@
 {
-  "app": { "name": "Neryth CMMS" },
-  "direction": { "restartRequired": "Seçilen okuma yönünü uygulamak için uygulamayı yeniden başlat." },
-  "navigation": { "myWork": "İşlerim", "work": "İşler", "assets": "Varlıklar", "inbox": "Gelen Kutusu", "more": "Diğer" },
+  "app": {
+    "name": "Neryth CMMS"
+  },
+  "direction": {
+    "restartRequired": "Seçilen okuma yönünü uygulamak için uygulamayı yeniden başlat."
+  },
+  "navigation": {
+    "myWork": "İşlerim",
+    "work": "İşler",
+    "assets": "Varlıklar",
+    "inbox": "Gelen Kutusu",
+    "more": "Diğer"
+  },
   "accessibility": {
-    "myWorkTab": "İşlerim sekmesini aç", "workTab": "İşler sekmesini aç", "assetsTab": "Varlıklar sekmesini aç",
-    "inboxTab": "Gelen Kutusu sekmesini aç", "moreTab": "Diğer sekmesini aç", "themeButton": "Renk temasını değiştir",
-    "openQr": "Bağlamsal QR tarayıcıyı aç", "stateGallery": "Temel durum galerisi"
+    "myWorkTab": "İşlerim sekmesini aç",
+    "workTab": "İşler sekmesini aç",
+    "assetsTab": "Varlıklar sekmesini aç",
+    "inboxTab": "Gelen Kutusu sekmesini aç",
+    "moreTab": "Diğer sekmesini aç",
+    "themeButton": "Renk temasını değiştir",
+    "openQr": "Bağlamsal QR tarayıcıyı aç",
+    "stateGallery": "Temel durum galerisi"
   },
   "context": {
-    "facility": "Tesis", "identity": "Oturum", "connection": "Bağlantı", "online": "Çevrimiçi",
-    "offline": "Çevrimdışı", "connectionUnknown": "Bağlantı bilinmiyor", "lastSync": "Son başarılı eşitleme", "lastSyncValue": "Son başarılı eşitleme: {{time}}",
-    "noActiveFacility": "Etkin tesis yok", "notSignedIn": "Oturum açılmadı", "neverSynced": "Hiç eşitlenmedi",
-    "noActiveRecord": "Etkin kayıt yok", "saveState": "Kayıt durumu", "heading": "Operasyon bağlamı"
+    "facility": "Tesis",
+    "identity": "Oturum",
+    "connection": "Bağlantı",
+    "online": "Çevrimiçi",
+    "offline": "Çevrimdışı",
+    "connectionUnknown": "Bağlantı bilinmiyor",
+    "lastSync": "Son başarılı eşitleme",
+    "lastSyncValue": "Son başarılı eşitleme: {{time}}",
+    "noActiveFacility": "Etkin tesis yok",
+    "notSignedIn": "Oturum açılmadı",
+    "neverSynced": "Hiç eşitlenmedi",
+    "noActiveRecord": "Etkin kayıt yok",
+    "saveState": "Kayıt durumu",
+    "heading": "Operasyon bağlamı"
   },
   "screens": {
-    "myWorkTitle": "İşlerim", "myWorkSubtitle": "Sahaya hazır atanmış işler",
-    "workTitle": "İşler", "workSubtitle": "Tesis kapsamındaki işlere genel bakış",
-    "assetsTitle": "Varlıklar", "assetsSubtitle": "İşlemden önce ekipmanı bul",
-    "inboxTitle": "Gelen Kutusu", "inboxSubtitle": "İlgilenilmesi gereken operasyon güncellemeleri",
-    "moreTitle": "Diğer", "moreSubtitle": "Tercihler ve temel durumlar"
+    "myWorkTitle": "İşlerim",
+    "myWorkSubtitle": "Sahaya hazır atanmış işler",
+    "workTitle": "İşler",
+    "workSubtitle": "Tesis kapsamındaki işlere genel bakış",
+    "assetsTitle": "Varlıklar",
+    "assetsSubtitle": "İşlemden önce ekipmanı bul",
+    "inboxTitle": "Gelen Kutusu",
+    "inboxSubtitle": "İlgilenilmesi gereken operasyon güncellemeleri",
+    "moreTitle": "Diğer",
+    "moreSubtitle": "Tercihler ve temel durumlar"
   },
   "actions": {
-    "openQr": "Varlık QR kodunu tara", "retry": "Yeniden dene", "review": "İncele", "continue": "Devam et", "switchTheme": "Temayı değiştir",
-    "qrPreviewUnavailable": "QR önizlemesi kullanılamıyor", "qrUnavailableExplanation": "Kamera ve varlık yetkilendirmesi Görev 6'da gelecek.",
-    "previewRetry": "Yeniden denemeyi önizle", "previewReview": "İncelemeyi önizle", "cancel": "İptal", "back": "Geri"
+    "open": "Aç",
+    "openQr": "Varlık QR kodunu tara",
+    "retry": "Yeniden dene",
+    "review": "İncele",
+    "continue": "Devam et",
+    "switchTheme": "Temayı değiştir",
+    "qrPreviewUnavailable": "QR önizlemesi kullanılamıyor",
+    "qrUnavailableExplanation": "Kamera ve varlık yetkilendirmesi Görev 6'da gelecek.",
+    "previewRetry": "Yeniden denemeyi önizle",
+    "previewReview": "İncelemeyi önizle",
+    "cancel": "İptal",
+    "back": "Geri"
   },
   "workspace": {
-    "heading": "Çalışma alanı önizlemesi", "domain": "Çalışma alanı adresi", "domainPlaceholder": "sirket.neryth.app",
-    "required": "Bir çalışma alanı adresi gir", "invalid": "Geçerli bir çalışma alanı adresi kullan", "submit": "Yerel olarak doğrula",
+    "heading": "Çalışma alanı önizlemesi",
+    "domain": "Çalışma alanı adresi",
+    "domainPlaceholder": "sirket.neryth.app",
+    "required": "Bir çalışma alanı adresi gir",
+    "invalid": "Geçerli bir çalışma alanı adresi kullan",
+    "submit": "Yerel olarak doğrula",
     "validPreview": "{{domain}} yerel olarak doğrulandı. Bağlantı kurulmadı."
   },
   "states": {
-    "saved": { "label": "Kaydedildi" }, "pending": { "label": "Bekliyor" }, "syncing": { "label": "Eşitleniyor" },
-    "needsAction": { "label": "İşlem gerekli" },
+    "saved": {
+      "label": "Kaydedildi"
+    },
+    "pending": {
+      "label": "Bekliyor"
+    },
+    "syncing": {
+      "label": "Eşitleniyor"
+    },
+    "needsAction": {
+      "label": "İşlem gerekli"
+    },
     "previewUpdated": "Önizleme yerel olarak güncellendi. Sunucu işlemi yapılmadı.",
-    "loading": { "title": "Yükleniyor", "description": "En güncel yerel görünüm hazırlanıyor." },
-    "empty": { "title": "Atanmış iş yok", "description": "Bu görünüm için kullanılabilir kayıt yok." },
-    "offlineNoCache": { "title": "Çevrimdışı, yerel kopya yok", "description": "Bu görünümü çevrimdışı kullanmak için bir kez bağlan." },
-    "stale": { "title": "Yerel kopya eski olabilir", "description": "Uygulama yeniden bağlanmayı beklerken inceleyebilirsin." },
-    "permissionDenied": { "title": "Erişim kullanılamıyor", "description": "Rolün veya tesis ataman bu görünüme izin vermiyor." },
-    "interruptedDraft": { "title": "Taslak kurtarıldı", "description": "Kesilen oturumdaki kaydedilmemiş giriş kullanılabilir." },
-    "queued": { "title": "Bu cihazda sıraya alındı", "description": "Yerel olarak kaydedildi, sunucu henüz teslim almadı." },
-    "partialUpload": { "title": "Yükleme tamamlanmadı", "description": "Yerel kanıt güvende; kalan yükleme için bağlantı gerekli." },
-    "conflict": { "title": "İnceleme gerekli", "description": "Sunucu bu kaydı yerel kopyandan sonra değiştirdi." },
-    "rejected": { "title": "Sunucu değişikliği reddetti", "description": "Yerel kanıtın düzeltme için kullanılabilir durumda." },
-    "recovered": { "title": "Kurtarıldı", "description": "Yerel kayıt sağlam ve devam etmeye hazır." }
+    "loading": {
+      "title": "Yükleniyor",
+      "description": "En güncel yerel görünüm hazırlanıyor."
+    },
+    "empty": {
+      "title": "Atanmış iş yok",
+      "description": "Bu görünüm için kullanılabilir kayıt yok."
+    },
+    "offlineNoCache": {
+      "title": "Çevrimdışı, yerel kopya yok",
+      "description": "Bu görünümü çevrimdışı kullanmak için bir kez bağlan."
+    },
+    "stale": {
+      "title": "Yerel kopya eski olabilir",
+      "description": "Uygulama yeniden bağlanmayı beklerken inceleyebilirsin."
+    },
+    "permissionDenied": {
+      "title": "Erişim kullanılamıyor",
+      "description": "Rolün veya tesis ataman bu görünüme izin vermiyor."
+    },
+    "interruptedDraft": {
+      "title": "Taslak kurtarıldı",
+      "description": "Kesilen oturumdaki kaydedilmemiş giriş kullanılabilir."
+    },
+    "queued": {
+      "title": "Bu cihazda sıraya alındı",
+      "description": "Yerel olarak kaydedildi, sunucu henüz teslim almadı."
+    },
+    "partialUpload": {
+      "title": "Yükleme tamamlanmadı",
+      "description": "Yerel kanıt güvende; kalan yükleme için bağlantı gerekli."
+    },
+    "conflict": {
+      "title": "İnceleme gerekli",
+      "description": "Sunucu bu kaydı yerel kopyandan sonra değiştirdi."
+    },
+    "rejected": {
+      "title": "Sunucu değişikliği reddetti",
+      "description": "Yerel kanıtın düzeltme için kullanılabilir durumda."
+    },
+    "recovered": {
+      "title": "Kurtarıldı",
+      "description": "Yerel kayıt sağlam ve devam etmeye hazır."
+    }
   },
   "workExecution": {
-    "unlock": { "title": "Çevrimdışı işleri aç", "body": "Yerel işler gösterilmeden önce cihaz kasası açılmalıdır.", "action": "Kilidi aç", "unlocking": "Kilit açılıyor", "revokedTitle": "Cihaz erişimi iptal edildi", "revokedBody": "Bağlanıp yeniden giriş yap. Yerel veriler sessizce silinmez.", "keyUnavailableTitle": "Kanıt anahtarı kullanılamıyor", "keyUnavailableBody": "Korumalı kanıt açılamıyor. Kurtarma veya karantina işlemi gerekli." },
-    "card": { "open": "İşi aç", "openHint": "Önbellekteki iş detayını açar" },
-    "camera": { "checkingPermission": "Kamera izni kontrol ediliyor", "permissionBody": "Kamera erişimi yalnızca özel iş kanıtı çekmek için gereklidir.", "permissionRevoked": "Kamera izni kaldırıldı. Kanıt eklemek için cihaz ayarlarından etkinleştir.", "allow": "Kameraya izin ver", "previewLabel": "Çekilen bakım kanıtı önizlemesi", "usePhoto": "Fotoğrafı kullan", "retake": "Yeniden çek", "saving": "Fotoğraf korunuyor", "capture": "Çek", "replace": "Fotoğrafı değiştir", "add": "Fotoğraf kanıtı ekle", "protected": "Fotoğraf şifrelendi ve bu cihaza kaydedildi." },
-    "denied": { "VIEWER": "Görüntüleyici erişimi salt okunurdur. Çevrimdışı değişiklik oluşturulmadı.", "REQUESTER": "Talep sahibi erişimi kendi taleplerinle sınırlıdır. Atanmış iş değiştirilemez." },
-    "actions": { "start": "İşi başlat", "pause": "Duraklat", "resume": "Sürdür", "review": "Tamamlamayı incele", "submit": "Bu cihaza kaydet" },
-    "review": { "title": "İncele ve gönder", "summary": "{{completed}} kontrol maddesi tamam · sayaç {{meter}}" },
-    "checklist": { "item1": "Güvenlik izolasyonu doğrulandı", "item2": "Görsel durum kontrol edildi", "item3": "Alan çalışır durumda bırakıldı", "YES": "Evet", "NO": "Hayır", "answerLabel": "Kontrol maddesi {{item}}: {{answer}}" },
-    "meter": { "label": "Sayaç değeri", "placeholder": "Sayısal değer gir" }, "sync": { "title": "Eşitleme Merkezi" },
-    "receipts": { "LOCAL_DRAFT": { "label": "Yerel taslak", "description": "Yalnızca bu cihazın şifreli kasasına kaydedildi." }, "PENDING_EVIDENCE": { "label": "Kanıt bekliyor", "description": "Bu cihaza kaydedildi; sunucu işlemi sıraya alınmadan önce kanıt yüklenmeli." }, "QUEUED": { "label": "Sırada", "description": "Bu cihaza kalıcı kaydedildi; sunucu henüz teslim almadı." }, "SYNCING": { "label": "Eşitleniyor", "description": "Aktarım sürüyor. Bu, değişikliğin uygulandığı anlamına gelmez." }, "ACCEPTED": { "label": "Sunucu teslim aldı", "description": "Sunucu işlemi kalıcı olarak kabul etti ve hâlâ işliyor." }, "APPLIED": { "label": "Uygulandı", "description": "Sunucu işlemi uyguladı ve yerel görünüm yakınsadı." }, "RETRYABLE": { "label": "Yeniden deneme planlandı", "description": "Yerel veri güvende; izin verildiğinde otomatik denenecek." }, "CONFLICT": { "label": "Çakışma", "description": "Sunucu ve cihaz değişiklikleri görünür bir düzeltme kararı gerektiriyor." }, "REJECTED": { "label": "Reddedildi", "description": "Sunucu işlemi reddetti. Yerel kanıt korunmaya devam ediyor." }, "QUARANTINED": { "label": "Karantinada", "description": "Bütünlük veya yetki incelemesi gerektiği için eşitleme durdu." } },
-    "preview": { "disclaimer": "Geliştirme Önizlemesi — yalnızca örnek veri; production yeteneği iddia edilmez.", "workTitle": "Acil sintine pompasını incele", "assetName": "Sintine pompası BP-04", "facility": "Kuru Havuz 2", "identity": "Mara Chen · Teknisyen" }
+    "unlock": {
+      "title": "Çevrimdışı işleri aç",
+      "body": "Yerel işler gösterilmeden önce cihaz kasası açılmalıdır.",
+      "action": "Kilidi aç",
+      "unlocking": "Kilit açılıyor",
+      "revokedTitle": "Cihaz erişimi iptal edildi",
+      "revokedBody": "Bağlanıp yeniden giriş yap. Yerel veriler sessizce silinmez.",
+      "keyUnavailableTitle": "Kanıt anahtarı kullanılamıyor",
+      "keyUnavailableBody": "Korumalı kanıt açılamıyor. Kurtarma veya karantina işlemi gerekli."
+    },
+    "card": {
+      "open": "İşi aç",
+      "openHint": "Önbellekteki iş detayını açar"
+    },
+    "camera": {
+      "checkingPermission": "Kamera izni kontrol ediliyor",
+      "permissionBody": "Kamera erişimi yalnızca özel iş kanıtı çekmek için gereklidir.",
+      "permissionRevoked": "Kamera izni kaldırıldı. Kanıt eklemek için cihaz ayarlarından etkinleştir.",
+      "allow": "Kameraya izin ver",
+      "previewLabel": "Çekilen bakım kanıtı önizlemesi",
+      "usePhoto": "Fotoğrafı kullan",
+      "retake": "Yeniden çek",
+      "saving": "Fotoğraf korunuyor",
+      "capture": "Çek",
+      "replace": "Fotoğrafı değiştir",
+      "add": "Fotoğraf kanıtı ekle",
+      "protected": "Fotoğraf şifrelendi ve bu cihaza kaydedildi."
+    },
+    "denied": {
+      "VIEWER": "Görüntüleyici erişimi salt okunurdur. Çevrimdışı değişiklik oluşturulmadı.",
+      "REQUESTER": "Talep sahibi erişimi kendi taleplerinle sınırlıdır. Atanmış iş değiştirilemez."
+    },
+    "actions": {
+      "start": "İşi başlat",
+      "pause": "Duraklat",
+      "resume": "Sürdür",
+      "review": "Tamamlamayı incele",
+      "submit": "Bu cihaza kaydet"
+    },
+    "review": {
+      "title": "İncele ve gönder",
+      "summary": "{{completed}} kontrol maddesi tamam · sayaç {{meter}}"
+    },
+    "checklist": {
+      "item1": "Güvenlik izolasyonu doğrulandı",
+      "item2": "Görsel durum kontrol edildi",
+      "item3": "Alan çalışır durumda bırakıldı",
+      "YES": "Evet",
+      "NO": "Hayır",
+      "answerLabel": "Kontrol maddesi {{item}}: {{answer}}"
+    },
+    "meter": {
+      "label": "Sayaç değeri",
+      "placeholder": "Sayısal değer gir"
+    },
+    "time": {
+      "capture": "Etkin çalışma süresini süre kaydına ekle"
+    },
+    "comment": {
+      "label": "İsteğe bağlı saha yorumu",
+      "placeholder": "Kısa bir operasyon notu ekle"
+    },
+    "inventory": {
+      "label": "Tüketilen parçalar",
+      "description": "Yalnızca gerçekten kullanılan parçaları seç. Miktarlar eşitlemeden sonra stok defterine eklenir.",
+      "item": "{{name}} · {{stock}} {{unit}} mevcut",
+      "quantity": "{{name}} için kullanılan miktar",
+      "quantityPlaceholder": "Miktar"
+    },
+    "sync": {
+      "title": "Eşitleme Merkezi"
+    },
+    "receipts": {
+      "LOCAL_DRAFT": {
+        "label": "Yerel taslak",
+        "description": "Yalnızca bu cihazın şifreli kasasına kaydedildi."
+      },
+      "PENDING_EVIDENCE": {
+        "label": "Kanıt bekliyor",
+        "description": "Bu cihaza kaydedildi; sunucu işlemi sıraya alınmadan önce kanıt yüklenmeli."
+      },
+      "QUEUED": {
+        "label": "Sırada",
+        "description": "Bu cihaza kalıcı kaydedildi; sunucu henüz teslim almadı."
+      },
+      "SYNCING": {
+        "label": "Eşitleniyor",
+        "description": "Aktarım sürüyor. Bu, değişikliğin uygulandığı anlamına gelmez."
+      },
+      "ACCEPTED": {
+        "label": "Sunucu teslim aldı",
+        "description": "Sunucu işlemi kalıcı olarak kabul etti ve hâlâ işliyor."
+      },
+      "APPLIED": {
+        "label": "Uygulandı",
+        "description": "Sunucu işlemi uyguladı ve yerel görünüm yakınsadı."
+      },
+      "RETRYABLE": {
+        "label": "Yeniden deneme planlandı",
+        "description": "Yerel veri güvende; izin verildiğinde otomatik denenecek."
+      },
+      "CONFLICT": {
+        "label": "Çakışma",
+        "description": "Sunucu ve cihaz değişiklikleri görünür bir düzeltme kararı gerektiriyor."
+      },
+      "REJECTED": {
+        "label": "Reddedildi",
+        "description": "Sunucu işlemi reddetti. Yerel kanıt korunmaya devam ediyor."
+      },
+      "QUARANTINED": {
+        "label": "Karantinada",
+        "description": "Bütünlük veya yetki incelemesi gerektiği için eşitleme durdu."
+      }
+    },
+    "preview": {
+      "disclaimer": "Geliştirme Önizlemesi — yalnızca örnek veri; production yeteneği iddia edilmez.",
+      "workTitle": "Acil sintine pompasını incele",
+      "assetName": "Sintine pompası BP-04",
+      "facility": "Kuru Havuz 2",
+      "identity": "Mara Chen · Teknisyen"
+    }
   },
-  "fixtures": { "facility": "Kuru Havuz 2", "identity": "Mara Chen · Teknisyen" },
-  "runtime": { "signIn": { "title": "Neryth’e giriş yap", "description": "Çalışma alanı ve hesap bilgilerini kullan. Çevrimdışı çalışma açılmadan önce cihaz erişimi doğrulanır.", "workspace": "Çalışma alanı", "identifier": "E-posta veya kullanıcı adı", "password": "Parola", "error": "Giriş başarısız ({{code}}).", "working": "Giriş yapılıyor", "action": "Giriş yap" }, "assignedWorkUnavailable": { "title": "Atanmış iş kullanılamıyor", "description": "Sunucu yürütülebilir bir atanmış iş görünümü sağlamadı. Yerine örnek iş gösterilmedi." }, "authorizationBlocked": { "title": "Yetki yenilemesi gerekiyor", "description": "Cihaz, tesis veya yetki erişimi değiştiği için işler kilitlendi. Bağlanıp yeniden giriş yap." }, "offlineCachedWork": "Çevrimdışı — bu cihaz kasasında önbelleğe alınmış yetkili işler gösteriliyor." }
+  "fixtures": {
+    "facility": "Kuru Havuz 2",
+    "identity": "Mara Chen · Teknisyen"
+  },
+  "runtime": {
+    "signIn": {
+      "title": "Neryth’e giriş yap",
+      "description": "Çalışma alanı ve hesap bilgilerini kullan. Çevrimdışı çalışma açılmadan önce cihaz erişimi doğrulanır.",
+      "workspace": "Çalışma alanı",
+      "identifier": "E-posta veya kullanıcı adı",
+      "password": "Parola",
+      "error": "Giriş başarısız ({{code}}).",
+      "working": "Giriş yapılıyor",
+      "action": "Giriş yap"
+    },
+    "assignedWorkUnavailable": {
+      "title": "Atanmış iş kullanılamıyor",
+      "description": "Sunucu yürütülebilir bir atanmış iş görünümü sağlamadı. Yerine örnek iş gösterilmedi."
+    },
+    "authorizationBlocked": {
+      "title": "Yetki yenilemesi gerekiyor",
+      "description": "Cihaz, tesis veya yetki erişimi değiştiği için işler kilitlendi. Bağlanıp yeniden giriş yap."
+    },
+    "offlineCachedWork": "Çevrimdışı — bu cihaz kasasında önbelleğe alınmış yetkili işler gösteriliyor."
+  },
+  "field": {
+    "sectors": {
+      "DEFAULT": "Genel",
+      "MARITIME": "Denizcilik",
+      "AVIATION": "Havacılık",
+      "MANUFACTURING": "Üretim",
+      "FACILITY_MANAGEMENT": "Tesis yönetimi",
+      "TRANSPORTATION": "Ulaştırma",
+      "ENERGY": "Enerji",
+      "TELECOMMUNICATIONS": "Telekomünikasyon",
+      "AGRICULTURE": "Tarım",
+      "CONSTRUCTION": "İnşaat",
+      "WATER_WASTEWATER": "Su ve atık su",
+      "unknown": "Diğer sektör"
+    },
+    "status": {
+      "DRAFT": "Taslak",
+      "OPEN": "Açık",
+      "IN_PROGRESS": "Devam ediyor",
+      "ON_HOLD": "Beklemede",
+      "COMPLETED": "Tamamlandı",
+      "CANCELLED": "İptal edildi",
+      "unknown": "Durum kullanılamıyor"
+    },
+    "criticality": {
+      "unknown": "Kritiklik bilgisi yok"
+    },
+    "syncState": {
+      "RETRYABLE": "Yeniden denenebilir",
+      "CONFLICT": "İnceleme gerekli",
+      "REJECTED": "Sunucu tarafından reddedildi",
+      "QUARANTINED": "İnceleme için ayrıldı",
+      "unknown": "Eşitleme durumu kullanılamıyor"
+    },
+    "priority": {
+      "LOW": "Düşük",
+      "MEDIUM": "Orta",
+      "HIGH": "Yüksek",
+      "CRITICAL": "Kritik"
+    },
+    "requests": {
+      "createTitle": "Talep oluştur",
+      "onlineRequired": "Bu protokol sürümünde talep oluşturmak için bağlantı gerekir. Hiçbir şey sessizce kuyruğa alınmaz.",
+      "titleLabel": "Sorun başlığı",
+      "titlePlaceholder": "Neyle ilgilenilmesi gerekiyor?",
+      "descriptionLabel": "Açıklama",
+      "descriptionPlaceholder": "Sorunu ve konumunu açıkla",
+      "priorityLabel": "Öncelik",
+      "create": "Talep oluştur",
+      "creating": "Talep oluşturuluyor",
+      "createFailed": "Talep oluşturulmadı. Bağlantıyı kontrol edip yeniden dene.",
+      "created": "Talep oluşturuldu ve sunucu tarafından alındı."
+    },
+    "work": {
+      "priorityValue": "Öncelik: {{priority}}",
+      "assetValue": "Varlık: {{asset}}",
+      "timerRunning": "Sayaç {{time}} tarihinden beri çalışıyor",
+      "inventoryAvailable": "Bu iş emri için {{count}} stok kalemi kullanılabilir.",
+      "resume": "İşi sürdür",
+      "defer": "İşi beklet",
+      "reviewComment": "İnceleme notu",
+      "reviewCommentPlaceholder": "Düzeltme isterken zorunludur",
+      "approve": "Saha tamamlamasını onayla",
+      "requestCorrection": "Düzeltme iste",
+      "commandFailed": "İş emri komutu uygulanmadı. Yeniden denemeden önce görünümü yenile.",
+      "operationsTitle": "Saha operasyonları",
+      "operationalSummary": "{{approvals}} onay · {{sync}} eşitleme kaydı işlem bekliyor · {{stock}} stokta yok"
+    },
+    "assets": {
+      "searchLabel": "Varlıklarda ara",
+      "searchPlaceholder": "Ad veya parça numarası",
+      "search": "Ara",
+      "allowCamera": "Kameraya izin ver",
+      "qrCameraLabel": "QR tarayıcı kamerası",
+      "qrInstructions": "Yetkili bir Neryth QR kodunu çerçevenin içine getir.",
+      "authorizingQr": "QR etkin tesise göre yetkilendiriliyor",
+      "qrRejected": "Bu QR kodu geçersiz veya etkin tesis için yetkili değil.",
+      "systemValue": "Sistem: {{system}}",
+      "partNumberValue": "Parça numarası: {{number}}",
+      "meterValue": "Sayaç: {{value}}",
+      "notAvailable": "Mevcut değil"
+    },
+    "inbox": {
+      "updatedAt": "{{time}} tarihinde güncellendi",
+      "syncAttention": "Eşitleme işlem bekliyor",
+      "syncAttentionDescription": "Bu cihaz işleminin eşitlemeye devam edebilmesi için incelenmesi gerekiyor.",
+      "recoveryActions": {
+        "RETRY": "Eşitlemeyi yeniden dene",
+        "DEFER": "Daha sonra incele",
+        "CORRECT": "Yerel değişikliği düzelt",
+        "OMIT": "Yerel değişikliği çıkar"
+      },
+      "allowedActions": "Kullanılabilir kurtarma işlemleri: {{actions}}"
+    },
+    "more": {
+      "noPendingDescription": "İşlem gerektiren etkin bir cihaz kaydı yok.",
+      "syncNow": "Şimdi eşitle",
+      "facilityTitle": "Etkin tesis",
+      "facilityDescription": "Tesis değiştirildiğinde yetenek, iş ve yetki kapsamı yeniden yüklenir.",
+      "languageTitle": "Dil ve yön",
+      "languageDescription": "Arapça seçildiğinde yeniden başlatmadan sonra yerel arayüz RTL olur.",
+      "accessibilityTitle": "Erişilebilirlik",
+      "accessibilityDescription": "Sistem metin ölçeği, ekran okuyucular, anahtar denetimi, azaltılmış hareket ve yüksek kontrast desteklenir.",
+      "deviceRecoveryTitle": "Çevrimdışı kurtarma sınırı",
+      "deviceRecoveryDescription": "Son başarılı eşitlemeden sonra kaydedilen işler yalnızca bu cihazda bulunur. Cihaz tamamen çevrimdışıyken kaybolur veya kullanılamaz hâle gelirse eşitlenmemiş işler kurtarılamaz.",
+      "lowStorageTitle": "Cihaz depolama alanı az",
+      "lowStorageDescription": "Daha fazla kanıt çekmeden veya eşitlemeden önce cihazda yer aç. Mevcut yerel işler bu cihazda kalır; uygulama verilerini silme.",
+      "actionFailed": "İşlem tamamlanamadı. Hiçbir yerel veri sessizce kaldırılmadı.",
+      "deliveryTitle": "Bildirimler ve gerçek zamanlı bağlantı",
+      "deliveryDescription": "Push: {{push}} · Gerçek zamanlı: {{realtime}}",
+      "enablePush": "Operasyon bildirimlerini aç",
+      "pushEnabled": "Operasyon bildirimleri açık",
+      "notificationChannel": "Neryth operasyon güncellemeleri",
+      "privacyTitle": "Gizlilik ve hesap",
+      "privacyDescription": "Gizlilik politikasını incele veya kimliği doğrulanmış hesap silme talebi gönder.",
+      "openPrivacy": "Gizlilik politikasını aç",
+      "requestDeletion": "Hesap silme talebi oluştur",
+      "deletionWarning": "Bu işlem hesap ve cihaz erişimini iptal eder. Sözleşme gereği tutulması gereken bakım denetim kayıtları anonimleştirilerek saklanabilir.",
+      "confirmDeletion": "Silme talebini onayla",
+      "deletionFailed": "Silme talebi kabul edilmedi. Hiçbir yerel veri sessizce kaldırılmadı.",
+      "signOut": "Çıkış yap"
+    },
+    "delivery": {
+      "disabled": "Kapalı",
+      "connecting": "Bağlanıyor",
+      "ready": "Hazır",
+      "needsAction": "İşlem gerekli"
+    },
+    "locales": {
+      "en": "İngilizce",
+      "tr": "Türkçe",
+      "de": "Almanca",
+      "es": "İspanyolca",
+      "fr": "Fransızca",
+      "ja": "Japonca",
+      "ko": "Korece",
+      "pt": "Portekizce",
+      "ru": "Rusça",
+      "zh": "Çince",
+      "ar": "Arapça"
+    }
+  }
 }

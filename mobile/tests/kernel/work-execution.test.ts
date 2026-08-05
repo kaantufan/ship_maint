@@ -185,8 +185,16 @@ describe('P0 work execution adapter', () => {
       .toEqual({ attachmentId: ids.attachmentId });
     expect(batches[2].operations.find((entry: any) => entry.operationType === 'MEASUREMENT_APPEND'))
       .toMatchObject({ entityId: ids.partId, payload: { reading: 901.5, expectedVersion: 4 } });
-    expect(batches[2].operations.find((entry: any) => entry.operationType === 'WORK_ORDER_COMPLETION_SUBMIT').payload.actualHours)
-      .toBeCloseTo(2 / 60);
+    const completion = batches[2].operations.find((entry: any) => entry.operationType === 'WORK_ORDER_COMPLETION_SUBMIT');
+    expect(completion).toMatchObject({ baseVersion: '8', payload: { expectedVersion: 8 } });
+    expect(completion.payload.actualHours).toBeCloseTo(2 / 60);
+  });
+
+  it('fails before persistence when a cached work order carries a non-numeric base version', async () => {
+    const database = new WorkDatabase();
+    await expect(queueWorkDraftOffline(database, { ...completeDraft(), baseVersion: 'hostile-version' }))
+      .rejects.toThrow('WORK_BASE_VERSION_INVALID');
+    expect(database.runs).toHaveLength(0);
   });
 
   it('never seals from a pending scan receipt or connectivity alone', async () => {
@@ -198,6 +206,49 @@ describe('P0 work execution adapter', () => {
     await expect(sealQueuedWorkForSync(context(database), pending, pendingScan as never))
       .rejects.toThrow('WORK_ATTACHMENT_NOT_AVAILABLE');
     expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO operation_envelope'))).toBe(false);
+  });
+
+  it('appends optional time, comment and inventory consumption without blind overwrites', async () => {
+    const database = new WorkDatabase();
+    const enriched: WorkExecutionDraft = {
+      ...completeDraft(),
+      captureTimeEntry: true,
+      comment: 'Seal replaced and area cleaned.',
+      inventoryConsumptions: [{
+        inventoryItemId: '00000000-0000-4000-8000-000000000031',
+        name: 'Seal kit',
+        quantity: '1.5',
+        expectedVersion: 6,
+      }],
+    };
+    const pending = await queueWorkDraftOffline(database, enriched, new Date('2026-08-05T00:02:00.000Z'));
+    expect(pending).toMatchObject({ activeSegmentStartedAt: null, elapsedSeconds: 120 });
+    expect(pending.submissionOperationIds).toHaveLength(10);
+    const submissionContext = context(database);
+    submissionContext.authorization.lease.allowedOperationTypes.push(
+      'TIME_ENTRY_APPEND', 'COMMENT_APPEND', 'INVENTORY_CONSUMPTION_APPEND',
+    );
+    let current = await sealQueuedWorkForSync(submissionContext, pending, availableAttachment);
+    while (current.status !== 'APPLIED') {
+      current = await advanceQueuedWorkForSync(submissionContext, { ...current, status: 'APPLIED' });
+    }
+    const finalBatch = database.runs
+      .filter(({ sql }) => sql.includes('INSERT INTO sync_batch_wire'))
+      .map(({ params }) => JSON.parse(params[3]))
+      .at(-1);
+    const operationTypes = finalBatch.operations.map((entry: any) => entry.operationType);
+    expect(operationTypes).toHaveLength(6);
+    expect(operationTypes).toEqual(expect.arrayContaining([
+      'MEASUREMENT_APPEND', 'TIME_ENTRY_APPEND', 'COMMENT_APPEND',
+      'INVENTORY_CONSUMPTION_APPEND', 'EVIDENCE_DESCRIPTOR_APPEND', 'WORK_ORDER_COMPLETION_SUBMIT',
+    ]));
+    expect(operationTypes.slice(-2)).toEqual(['EVIDENCE_DESCRIPTOR_APPEND', 'WORK_ORDER_COMPLETION_SUBMIT']);
+    expect(finalBatch.operations.find((entry: any) => entry.operationType === 'COMMENT_APPEND').payload)
+      .toEqual({ content: 'Seal replaced and area cleaned.' });
+    expect(finalBatch.operations.find((entry: any) => entry.operationType === 'TIME_ENTRY_APPEND').payload)
+      .toEqual({ startTime: '2026-08-05T00:58:00.000Z', endTime: '2026-08-05T01:00:00.000Z' });
+    expect(finalBatch.operations.find((entry: any) => entry.operationType === 'INVENTORY_CONSUMPTION_APPEND').payload.items)
+      .toEqual([{ inventoryItemId: '00000000-0000-4000-8000-000000000031', quantity: '1.5', expectedVersion: 6 }]);
   });
 
   it('never seals from an in-memory AVAILABLE brand without an exact scoped durable receipt', async () => {

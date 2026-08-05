@@ -48,10 +48,24 @@ describe('mobile API schema boundary', () => {
     }],
     authorizationRevision: 'fingerprint',
     protocolSupport: { current: 2, minimum: 1, supported: [1, 2] },
-    killSwitches: { mobileAccessDisabled: false, offlineWritesDisabled: false, pushRegistrationDisabled: false },
+    killSwitches: {
+      mobileAccessDisabled: false, offlineWritesDisabled: false, pushRegistrationDisabled: false,
+      pushDeliveryDisabled: false, fieldOperationsDisabled: false, realtimeDisabled: false,
+    },
     deliveryReadiness: { pushProviderVerified: false, integrityProviderVerified: false },
     offlineLeasePolicy: { defaultDays: 7, maximumDays: 30, requiresCurrentAuthorization: true },
   };
+
+  it.each([
+    'http://api.neryth.example',
+    'https://user:secret@api.neryth.example',
+    'https://api.neryth.example/mobile',
+    'https://api.neryth.example?tenant=forged',
+    'https://api.neryth.example#fragment',
+  ])('rejects a non-origin API base before transport: %s', (origin) => {
+    const session = { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn() };
+    expect(() => new MobileApiClient(origin, session as never)).toThrow('HTTPS origin');
+  });
 
   it('validates shared Zod 3 contracts without composing them into local Zod 4 schemas', () => {
     expect(parseMobileMeResponse(value).principal.role).toBe('TECHNICIAN');
@@ -64,6 +78,16 @@ describe('mobile API schema boundary', () => {
       facilities: [{ ...value.facilities[0], manifest: { ...value.facilities[0]!.manifest, protocolVersion: 1 } }],
     })).toThrow(MobileProtocolError);
     expect(() => parseMobileMeResponse(value, 1)).toThrow(MobileProtocolError);
+    const foreignFacilityId = '00000000-0000-4000-8000-000000000099';
+    expect(() => parseMobileMeResponse({
+      ...value,
+      facilities: [{
+        ...value.facilities[0],
+        id: foreignFacilityId,
+        manifest: { ...value.facilities[0]!.manifest, facilityId: foreignFacilityId },
+      }],
+    })).toThrow(MobileProtocolError);
+    expect(() => parseMobileMeResponse({ ...value, facilities: [] })).toThrow(MobileProtocolError);
   });
 
   it('separates bootstrap leases before applying the strict /me boundary', () => {

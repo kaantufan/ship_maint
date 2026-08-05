@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, Text, View, type AppStateStatus } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useAppTheme } from '@/design/theme';
 import type { PrincipalVaultSession } from '@/db/vault';
@@ -23,6 +23,11 @@ export function SecureUnlockGate({
     state: initialState,
   });
   const session = useRef<PrincipalVaultSession | null>(null);
+  const appIsForeground = useRef(
+    AppState.currentState !== 'inactive' && AppState.currentState !== 'background',
+  );
+  const unlockGeneration = useRef(0);
+  const pendingBackgroundClose = useRef<Promise<void> | null>(null);
   const lockRef = useRef(lock);
   const mounted = useRef(true);
   const unlockGuard = useMemo(() => ({ cancelled: false, initialState }), [initialState]);
@@ -51,6 +56,29 @@ export function SecureUnlockGate({
   useEffect(() => () => { unlockGuard.cancelled = true; }, [unlockGuard]);
 
   useEffect(() => {
+    const handleAppStateChange = (nextState: AppStateStatus) => {
+      if (nextState === 'active') {
+        appIsForeground.current = true;
+        return;
+      }
+      appIsForeground.current = false;
+      unlockGeneration.current += 1;
+      const current = session.current;
+      session.current = null;
+      setGate({ observedInitialState: initialState, state: initialState });
+      if (current) {
+        const closing = Promise.resolve().then(() => closeSession(current));
+        pendingBackgroundClose.current = closing;
+        void closing.finally(() => {
+          if (pendingBackgroundClose.current === closing) pendingBackgroundClose.current = null;
+        }).catch(() => undefined);
+      }
+    };
+    const subscription = AppState.addEventListener('change', handleAppStateChange);
+    return () => subscription.remove();
+  }, [closeSession, initialState]);
+
+  useEffect(() => {
     if (initialState === 'LOCKED') return;
     const current = session.current;
     session.current = null;
@@ -59,10 +87,31 @@ export function SecureUnlockGate({
 
   const unlockVault = async () => {
     if (effectiveState !== 'LOCKED') return;
+    const attemptGeneration = unlockGeneration.current;
     setGate({ observedInitialState: initialState, state: 'UNLOCKING' });
     try {
+      const backgroundClose = pendingBackgroundClose.current;
+      if (backgroundClose) await backgroundClose;
+      if (
+        !mounted.current
+        || !appIsForeground.current
+        || attemptGeneration !== unlockGeneration.current
+        || unlockGuard.cancelled
+        || unlockGuard.initialState !== 'LOCKED'
+      ) {
+        if (mounted.current && !unlockGuard.cancelled) {
+          setGate({ observedInitialState: initialState, state: 'LOCKED' });
+        }
+        return;
+      }
       const opened = await unlock();
-      if (!mounted.current || unlockGuard.cancelled || unlockGuard.initialState !== 'LOCKED') {
+      if (
+        !mounted.current
+        || !appIsForeground.current
+        || attemptGeneration !== unlockGeneration.current
+        || unlockGuard.cancelled
+        || unlockGuard.initialState !== 'LOCKED'
+      ) {
         await closeSession(opened);
         return;
       }

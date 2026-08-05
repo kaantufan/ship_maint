@@ -7,6 +7,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import '@/i18n';
 import { useAppTheme } from '@/design/theme';
 import { MobileRuntimeProvider } from '@/runtime/context';
+import { DeliveryBridge } from '@/delivery/DeliveryBridge';
 
 export default function RootLayout() {
   const [queryClient] = useState(() => new QueryClient({
@@ -23,6 +24,7 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <QueryClientProvider client={queryClient}>
         <MobileRuntimeProvider>
+          <DeliveryBridge />
           <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
           <Stack screenOptions={{ headerShown: false }}>
             <Stack.Screen name="sign-in" />

@@ -88,6 +88,7 @@ test('always models operational context and honest sync states', () => {
 test('ships accessible labels and test IDs on foundation controls', () => {
   const sourceFiles = [
     'src/components/AppScaffold.tsx',
+    'src/components/AssetsBoard.tsx',
     'src/components/OperationalContext.tsx',
     'src/components/StateGallery.tsx',
     'src/app/(tabs)/assets.tsx',
@@ -99,4 +100,12 @@ test('ships accessible labels and test IDs on foundation controls', () => {
   }
   assert.match(sourceFiles, /accessibilityLabel=/);
   assert.match(sourceFiles, /accessibilityRole=/);
+});
+
+test('scopes every field query cache key to tenant, principal, facility and authorization', () => {
+  const source = fs.readFileSync(path.join(mobileRoot, 'src/field/queries.ts'), 'utf8');
+  const authoritativeScope = /scope\.companyId, scope\.principalId, scope\.facilityId, scope\.authzVersion/g;
+  assert.equal(source.match(authoritativeScope)?.length, 7);
+  assert.match(source, /companyId: snapshot\.principal\?\.companyId/);
+  assert.match(source, /principalId: snapshot\.principal\?\.principalId/);
 });

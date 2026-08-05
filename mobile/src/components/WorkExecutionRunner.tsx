@@ -24,6 +24,7 @@ export function WorkExecutionRunner({
   onCaptureCleanupFailure,
   onProtectPhoto,
   onQueue,
+  inventoryItems = [],
 }: {
   cachedWork: CachedAssignedWork | null;
   initialDraft?: WorkExecutionDraft | null;
@@ -33,6 +34,13 @@ export function WorkExecutionRunner({
   onCaptureCleanupFailure(uri: string): Promise<void> | void;
   onProtectPhoto(uri: string): Promise<EvidenceRecord>;
   onQueue(draft: WorkExecutionDraft): Promise<WorkExecutionDraft>;
+  inventoryItems?: readonly {
+    id: string;
+    name: string;
+    currentStock: string;
+    version: number;
+    unit: string;
+  }[];
 }) {
   const { t } = useTranslation();
   const { width } = useWindowDimensions();
@@ -217,6 +225,75 @@ export function WorkExecutionRunner({
         testID="meter-input"
         value={draft.meter.value}
       />
+      <Pressable
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: draft.captureTimeEntry }}
+        onPress={() => updateDraft({ ...draft, captureTimeEntry: !draft.captureTimeEntry, updatedAt: new Date().toISOString() })}
+        style={[styles.toggleRow, { borderColor: palette.border, minHeight: tokens.size.minimumOperationalRow }]}
+        testID="capture-time-entry"
+      >
+        <View style={[styles.checkbox, { backgroundColor: draft.captureTimeEntry ? palette.action : palette.surface, borderColor: draft.captureTimeEntry ? palette.action : palette.border }]} />
+        <Text style={[styles.rowLabel, { color: palette.text }]}>{t('workExecution.time.capture')}</Text>
+      </Pressable>
+      <Text style={[styles.label, { color: palette.text }]}>{t('workExecution.comment.label')}</Text>
+      <TextInput
+        accessibilityLabel={t('workExecution.comment.label')}
+        maxLength={10_000}
+        multiline
+        onChangeText={(comment) => updateDraft({ ...draft, comment, updatedAt: new Date().toISOString() })}
+        placeholder={t('workExecution.comment.placeholder')}
+        placeholderTextColor={palette.mutedText}
+        style={[styles.input, styles.comment, { borderColor: palette.border, color: palette.text }]}
+        testID="work-comment"
+        value={draft.comment}
+      />
+      {inventoryItems.length > 0 ? (
+        <View style={styles.stack} testID="inventory-consumption">
+          <Text style={[styles.label, { color: palette.text }]}>{t('workExecution.inventory.label')}</Text>
+          <Text style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.inventory.description')}</Text>
+          {inventoryItems.map((item) => {
+            const selected = draft.inventoryConsumptions.find((entry) => entry.inventoryItemId === item.id);
+            return (
+              <View key={item.id} style={[styles.inventoryRow, { borderColor: palette.border }]}>
+                <Pressable
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: Boolean(selected) }}
+                  onPress={() => updateDraft({
+                    ...draft,
+                    inventoryConsumptions: selected
+                      ? draft.inventoryConsumptions.filter((entry) => entry.inventoryItemId !== item.id)
+                      : [...draft.inventoryConsumptions, { inventoryItemId: item.id, name: item.name, quantity: '1', expectedVersion: item.version }],
+                    updatedAt: new Date().toISOString(),
+                  })}
+                  style={[styles.toggleRow, { minHeight: tokens.size.minimumOperationalRow }]}
+                  testID={`inventory-toggle-${item.id}`}
+                >
+                  <View style={[styles.checkbox, { backgroundColor: selected ? palette.action : palette.surface, borderColor: selected ? palette.action : palette.border }]} />
+                  <Text style={[styles.rowLabel, { color: palette.text }]}>{t('workExecution.inventory.item', { name: item.name, stock: item.currentStock, unit: item.unit })}</Text>
+                </Pressable>
+                {selected ? (
+                  <TextInput
+                    accessibilityLabel={t('workExecution.inventory.quantity', { name: item.name })}
+                    keyboardType="decimal-pad"
+                    onChangeText={(quantity) => updateDraft({
+                      ...draft,
+                      inventoryConsumptions: draft.inventoryConsumptions.map((entry) => (
+                        entry.inventoryItemId === item.id ? { ...entry, quantity: quantity.replace(',', '.') } : entry
+                      )),
+                      updatedAt: new Date().toISOString(),
+                    })}
+                    placeholder={t('workExecution.inventory.quantityPlaceholder')}
+                    placeholderTextColor={palette.mutedText}
+                    style={[styles.input, { borderColor: palette.border, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
+                    testID={`inventory-quantity-${item.id}`}
+                    value={selected.quantity}
+                  />
+                ) : null}
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
       <SecondaryAction
         label={t(draft.evidence ? 'workExecution.camera.replace' : 'workExecution.camera.add')}
         onPress={() => setCameraOpen(true)}
@@ -254,9 +331,12 @@ const styles = StyleSheet.create({
   answerGroup: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
   card: { borderRadius: 16, borderWidth: 1, gap: 16, padding: 16 },
+  checkbox: { borderRadius: 4, borderWidth: 2, height: 22, width: 22 },
+  comment: { minHeight: 88, paddingTop: 12, textAlignVertical: 'top' },
   grow: { flex: 1, minWidth: 180 },
   header: { alignItems: 'stretch', gap: 12 },
   input: { borderRadius: 10, borderWidth: 1, fontSize: 18, paddingHorizontal: 12, textAlign: 'auto', writingDirection: 'auto' },
+  inventoryRow: { borderBottomWidth: 1, gap: 8, paddingBottom: 8 },
   label: { fontSize: 16, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
   link: { fontSize: 16, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
   primary: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
@@ -266,4 +346,5 @@ const styles = StyleSheet.create({
   stack: { gap: 8 },
   tabletHeader: { alignItems: 'center', flexDirection: 'row' },
   title: { fontSize: 20, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
+  toggleRow: { alignItems: 'center', flexDirection: 'row', gap: 12 },
 });

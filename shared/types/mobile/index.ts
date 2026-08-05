@@ -696,6 +696,188 @@ export const MobileRealtimeSubscriptionSchema = z.object({
   }
 });
 
+const NullableIsoTimestampSchema = IsoTimestampSchema.nullable();
+
+export const MobileFieldRequestSchema = z.object({
+  id: UUIDSchema,
+  title: NonEmptyStringSchema.max(160),
+  description: z.string().max(5_000).nullable(),
+  priority: MobileFieldPrioritySchema,
+  status: NonEmptyStringSchema.max(64),
+  assetId: UUIDSchema.nullable(),
+  assetName: z.string().max(500).nullable(),
+  version: VersionSchema,
+  createdAt: NullableIsoTimestampSchema,
+  updatedAt: NullableIsoTimestampSchema,
+}).strict();
+
+export const MobileFieldRequestListResponseSchema = z.object({
+  requests: z.array(MobileFieldRequestSchema).max(50),
+}).strict();
+
+const MobileAssetSummarySchema = z.object({
+  id: UUIDSchema,
+  name: NonEmptyStringSchema.max(500),
+  partNumber: z.string().max(500).nullable(),
+  criticality: z.string().max(64).nullable(),
+  runningHoursEnabled: z.boolean(),
+  currentRunningHours: z.number().finite(),
+  version: VersionSchema,
+  updatedAt: NullableIsoTimestampSchema,
+  system: z.object({ id: UUIDSchema, name: NonEmptyStringSchema.max(500) }).strict(),
+}).strict();
+
+export const MobileAssetListResponseSchema = z.object({
+  assets: z.array(MobileAssetSummarySchema).max(50),
+}).strict();
+
+export const MobileAssetDetailSchema = MobileAssetSummarySchema.extend({
+  description: z.string().max(10_000).nullable(),
+  lastMaintenanceDate: NullableIsoTimestampSchema,
+  nextMaintenanceDate: NullableIsoTimestampSchema,
+}).strict();
+
+const MobileWorkOrderSummarySchema = z.object({
+  id: UUIDSchema,
+  workOrderNumber: z.string().max(160).nullable(),
+  title: NonEmptyStringSchema.max(500),
+  description: z.string().max(10_000).nullable(),
+  type: NonEmptyStringSchema.max(64),
+  priority: MobileFieldPrioritySchema,
+  status: NonEmptyStringSchema.max(64),
+  version: VersionSchema,
+  dueDate: NullableIsoTimestampSchema,
+  updatedAt: NullableIsoTimestampSchema,
+  waitReasonCode: z.string().max(128).nullable(),
+  waitReasonNote: z.string().max(1_000).nullable(),
+  waitingSince: NullableIsoTimestampSchema,
+  facility: z.object({ id: UUIDSchema, name: NonEmptyStringSchema.max(500) }).strict().nullable(),
+  asset: z.object({
+    id: UUIDSchema,
+    name: NonEmptyStringSchema.max(500),
+    partNumber: z.string().max(500).nullable(),
+    metered: z.boolean(),
+    meterReading: z.number().finite().nullable(),
+    expectedVersion: VersionSchema.nullable(),
+  }).strict().nullable(),
+  checklistItems: z.array(z.object({
+    id: UUIDSchema,
+    description: NonEmptyStringSchema.max(5_000),
+    isCompleted: z.boolean(),
+    sortOrder: z.number().int().min(0).max(10_000),
+  }).strict()).max(500),
+  comments: z.array(z.object({
+    id: UUIDSchema,
+    content: NonEmptyStringSchema.max(10_000),
+    authorName: z.string().max(500).nullable(),
+    createdAt: NullableIsoTimestampSchema,
+  }).strict()).max(50),
+  approval: z.object({
+    recordId: UUIDSchema,
+    status: NonEmptyStringSchema.max(64),
+    reviewComment: z.string().max(1_000).nullable(),
+  }).strict().nullable(),
+  assignee: z.object({ id: UUIDSchema, name: z.string().max(500).nullable() }).strict().nullable().optional(),
+  costs: z.object({
+    labor: z.number().finite(), parts: z.number().finite(), other: z.number().finite(), total: z.number().finite(),
+  }).strict().optional(),
+}).strict();
+
+export const MobileWorkOrderDetailResponseSchema = z.object({
+  workOrder: MobileWorkOrderSummarySchema,
+  timer: z.object({ id: UUIDSchema, startedAt: NullableIsoTimestampSchema }).strict().nullable(),
+  inventoryItems: z.array(z.object({
+    id: UUIDSchema,
+    name: NonEmptyStringSchema.max(500),
+    partNumber: z.string().max(500).nullable(),
+    unit: NonEmptyStringSchema.max(64),
+    currentStock: NonEmptyStringSchema.max(128),
+    version: VersionSchema,
+  }).strict()).max(200),
+}).strict();
+
+export const MobileInboxItemSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.enum(['OWN_REQUEST', 'WORK_ORDER']),
+    recordId: UUIDSchema,
+    title: NonEmptyStringSchema.max(500),
+    state: NonEmptyStringSchema.max(64),
+    priority: MobileFieldPrioritySchema,
+    updatedAt: NullableIsoTimestampSchema,
+    allowedActions: z.array(z.literal('OPEN')).max(1),
+  }).strict(),
+  z.object({
+    kind: z.literal('SYNC_ATTENTION'),
+    recordId: UUIDSchema,
+    entityType: NonEmptyStringSchema.max(128),
+    entityId: UUIDSchema,
+    state: z.enum(['RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED']),
+    errorCode: z.string().max(256).nullable(),
+    updatedAt: NullableIsoTimestampSchema,
+    allowedActions: z.array(z.enum(['RETRY', 'DEFER', 'CORRECT', 'OMIT'])).max(2),
+  }).strict(),
+]);
+
+export const MobileInboxResponseSchema = z.object({
+  items: z.array(MobileInboxItemSchema).max(50),
+}).strict();
+
+export const MobileOperationalProjectionSchema = z.object({
+  facilityId: UUIDSchema,
+  workByStatus: z.record(NonEmptyStringSchema.max(64), z.number().int().min(0)),
+  pendingApprovals: z.number().int().min(0),
+  syncAttention: z.number().int().min(0),
+  outOfStockItems: z.number().int().min(0),
+  generatedAt: IsoTimestampSchema,
+}).strict();
+
+export const MobileQrAuthorizationResponseSchema = z.object({
+  target: z.enum(['FACILITY', 'SYSTEM', 'ASSET']),
+  recordId: UUIDSchema,
+  displayName: NonEmptyStringSchema.max(500),
+  authorized: z.literal(true),
+}).strict();
+
+export const MobileDeepLinkAuthorizationResponseSchema = z.object({
+  authorized: z.literal(true),
+  path: z.string().regex(/^\/(?:inbox|work|requests|assets)(?:[/?][^#]*)?$/).max(2_048),
+}).strict();
+
+export const MobilePushRegistrationResponseSchema = z.object({
+  deviceId: UUIDSchema,
+  platform: z.nativeEnum(MobilePushPlatform),
+  status: z.literal('REGISTERED'),
+}).strict();
+
+export const MobileDeletionRequestStatusSchema = z.object({
+  deletionRequestId: UUIDSchema,
+  status: NonEmptyStringSchema.max(64),
+  requestedAt: IsoTimestampSchema,
+  pseudonymizationComplete: z.boolean(),
+  legalAuditReferencesPreserved: z.literal(true),
+}).strict();
+
+export const MobileDeletionRequestCreateResponseSchema = MobileDeletionRequestStatusSchema.extend({
+  replayed: z.boolean(),
+  privacyStatusToken: NonEmptyStringSchema.max(16_384).optional(),
+  tokenType: z.literal('Bearer').optional(),
+  expiresInSeconds: z.number().int().positive().optional(),
+  access: z.literal('PRIVACY_STATUS_ONLY').optional(),
+}).strict();
+
+export const MobileDeletionRequestCurrentResponseSchema = z.object({
+  deletionRequest: MobileDeletionRequestStatusSchema.nullable(),
+}).strict();
+
+export const MobileWorkOrderCommandResponseSchema = z.union([
+  z.object({ workOrder: MobileWorkOrderSummarySchema }).strict(),
+  z.object({ review: z.object({
+    recordId: UUIDSchema,
+    status: NonEmptyStringSchema.max(64),
+    reviewedAt: IsoTimestampSchema,
+  }).strict() }).strict(),
+]);
+
 export type MobilePrincipalSnapshot = z.infer<typeof MobilePrincipalSnapshotSchema>;
 export type FacilityCapabilityManifest = z.infer<typeof FacilityCapabilityManifestSchema>;
 export type OfflineAuthorizationLease = z.infer<typeof OfflineAuthorizationLeaseSchema>;
@@ -724,4 +906,18 @@ export type MobileDeepLinkAuthorizationRequest = z.infer<typeof MobileDeepLinkAu
 export type MobilePushPayload = z.infer<typeof MobilePushPayloadSchema>;
 export type MobileRealtimeAuthRefresh = z.infer<typeof MobileRealtimeAuthRefreshSchema>;
 export type MobileRealtimeSubscription = z.infer<typeof MobileRealtimeSubscriptionSchema>;
+export type MobileFieldRequest = z.infer<typeof MobileFieldRequestSchema>;
+export type MobileFieldRequestListResponse = z.infer<typeof MobileFieldRequestListResponseSchema>;
+export type MobileAssetSummary = z.infer<typeof MobileAssetSummarySchema>;
+export type MobileAssetDetail = z.infer<typeof MobileAssetDetailSchema>;
+export type MobileWorkOrderDetailResponse = z.infer<typeof MobileWorkOrderDetailResponseSchema>;
+export type MobileInboxItem = z.infer<typeof MobileInboxItemSchema>;
+export type MobileInboxResponse = z.infer<typeof MobileInboxResponseSchema>;
+export type MobileOperationalProjection = z.infer<typeof MobileOperationalProjectionSchema>;
+export type MobileQrAuthorizationResponse = z.infer<typeof MobileQrAuthorizationResponseSchema>;
+export type MobileDeepLinkAuthorizationResponse = z.infer<typeof MobileDeepLinkAuthorizationResponseSchema>;
+export type MobilePushRegistrationResponse = z.infer<typeof MobilePushRegistrationResponseSchema>;
+export type MobileDeletionRequestStatus = z.infer<typeof MobileDeletionRequestStatusSchema>;
+export type MobileDeletionRequestCreateResponse = z.infer<typeof MobileDeletionRequestCreateResponseSchema>;
+export type MobileWorkOrderCommandResponse = z.infer<typeof MobileWorkOrderCommandResponseSchema>;
 export type CanonicalApiError = z.infer<typeof CanonicalApiErrorSchema>;

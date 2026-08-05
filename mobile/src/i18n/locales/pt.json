@@ -1,52 +1,425 @@
 {
-  "app": { "name": "Neryth CMMS" },
-  "direction": { "restartRequired": "Reinicie o aplicativo para aplicar a direção de leitura selecionada." },
-  "navigation": { "myWork": "Meu trabalho", "work": "Trabalho", "assets": "Ativos", "inbox": "Caixa de entrada", "more": "Mais" },
+  "app": {
+    "name": "Neryth CMMS"
+  },
+  "direction": {
+    "restartRequired": "Reinicie o aplicativo para aplicar a direção de leitura selecionada."
+  },
+  "navigation": {
+    "myWork": "Meu trabalho",
+    "work": "Trabalho",
+    "assets": "Ativos",
+    "inbox": "Caixa de entrada",
+    "more": "Mais"
+  },
   "accessibility": {
-    "myWorkTab": "Abrir aba Meu trabalho", "workTab": "Abrir aba Trabalho", "assetsTab": "Abrir aba Ativos",
-    "inboxTab": "Abrir aba Caixa de entrada", "moreTab": "Abrir aba Mais", "themeButton": "Alterar tema de cores",
-    "openQr": "Abrir leitor QR contextual", "stateGallery": "Galeria de estados básicos"
+    "myWorkTab": "Abrir aba Meu trabalho",
+    "workTab": "Abrir aba Trabalho",
+    "assetsTab": "Abrir aba Ativos",
+    "inboxTab": "Abrir aba Caixa de entrada",
+    "moreTab": "Abrir aba Mais",
+    "themeButton": "Alterar tema de cores",
+    "openQr": "Abrir leitor QR contextual",
+    "stateGallery": "Galeria de estados básicos"
   },
   "context": {
-    "facility": "Instalação", "identity": "Sessão iniciada", "connection": "Conexão", "online": "Online",
-    "offline": "Offline", "connectionUnknown": "Conexão desconhecida", "lastSync": "Última sincronização bem-sucedida", "lastSyncValue": "Última sincronização bem-sucedida: {{time}}",
-    "noActiveFacility": "Nenhuma instalação ativa", "notSignedIn": "Sessão não iniciada", "neverSynced": "Nunca sincronizado",
-    "noActiveRecord": "Nenhum registro ativo", "saveState": "Estado do registro", "heading": "Contexto operacional"
+    "facility": "Instalação",
+    "identity": "Sessão iniciada",
+    "connection": "Conexão",
+    "online": "Online",
+    "offline": "Offline",
+    "connectionUnknown": "Conexão desconhecida",
+    "lastSync": "Última sincronização bem-sucedida",
+    "lastSyncValue": "Última sincronização bem-sucedida: {{time}}",
+    "noActiveFacility": "Nenhuma instalação ativa",
+    "notSignedIn": "Sessão não iniciada",
+    "neverSynced": "Nunca sincronizado",
+    "noActiveRecord": "Nenhum registro ativo",
+    "saveState": "Estado do registro",
+    "heading": "Contexto operacional"
   },
   "screens": {
-    "myWorkTitle": "Meu trabalho", "myWorkSubtitle": "Trabalho atribuído pronto para o campo",
-    "workTitle": "Trabalho", "workSubtitle": "Visão do trabalho no escopo da instalação",
-    "assetsTitle": "Ativos", "assetsSubtitle": "Encontre o equipamento antes de agir",
-    "inboxTitle": "Caixa de entrada", "inboxSubtitle": "Atualizações operacionais que exigem atenção",
-    "moreTitle": "Mais", "moreSubtitle": "Preferências e estados básicos"
+    "myWorkTitle": "Meu trabalho",
+    "myWorkSubtitle": "Trabalho atribuído pronto para o campo",
+    "workTitle": "Trabalho",
+    "workSubtitle": "Visão do trabalho no escopo da instalação",
+    "assetsTitle": "Ativos",
+    "assetsSubtitle": "Encontre o equipamento antes de agir",
+    "inboxTitle": "Caixa de entrada",
+    "inboxSubtitle": "Atualizações operacionais que exigem atenção",
+    "moreTitle": "Mais",
+    "moreSubtitle": "Preferências e estados básicos"
   },
   "actions": {
-    "openQr": "Ler QR do ativo", "retry": "Tentar novamente", "review": "Revisar", "continue": "Continuar", "switchTheme": "Alternar tema",
-    "qrPreviewUnavailable": "Prévia de QR indisponível", "qrUnavailableExplanation": "A câmera e a autorização de ativos chegam na Tarefa 6.",
-    "previewRetry": "Prévia de nova tentativa", "previewReview": "Prévia de revisão", "cancel": "Cancelar", "back": "Voltar"
+    "open": "Abrir",
+    "openQr": "Ler QR do ativo",
+    "retry": "Tentar novamente",
+    "review": "Revisar",
+    "continue": "Continuar",
+    "switchTheme": "Alternar tema",
+    "qrPreviewUnavailable": "Prévia de QR indisponível",
+    "qrUnavailableExplanation": "A câmera e a autorização de ativos chegam na Tarefa 6.",
+    "previewRetry": "Prévia de nova tentativa",
+    "previewReview": "Prévia de revisão",
+    "cancel": "Cancelar",
+    "back": "Voltar"
   },
   "workspace": {
-    "heading": "Prévia do espaço de trabalho", "domain": "Domínio do espaço", "domainPlaceholder": "empresa.neryth.app",
-    "required": "Informe um domínio", "invalid": "Use um domínio válido", "submit": "Validar localmente",
+    "heading": "Prévia do espaço de trabalho",
+    "domain": "Domínio do espaço",
+    "domainPlaceholder": "empresa.neryth.app",
+    "required": "Informe um domínio",
+    "invalid": "Use um domínio válido",
+    "submit": "Validar localmente",
     "validPreview": "{{domain}} foi validado localmente. Nenhuma conexão foi feita."
   },
   "states": {
-    "saved": { "label": "Salvo" }, "pending": { "label": "Pendente" }, "syncing": { "label": "Sincronizando" },
-    "needsAction": { "label": "Requer ação" },
+    "saved": {
+      "label": "Salvo"
+    },
+    "pending": {
+      "label": "Pendente"
+    },
+    "syncing": {
+      "label": "Sincronizando"
+    },
+    "needsAction": {
+      "label": "Requer ação"
+    },
     "previewUpdated": "A prévia foi atualizada localmente. Nenhuma ação do servidor ocorreu.",
-    "loading": { "title": "Carregando", "description": "Preparando a visualização local mais recente." },
-    "empty": { "title": "Nada atribuído", "description": "Não há registros disponíveis para esta visualização." },
-    "offlineNoCache": { "title": "Offline, sem cópia local", "description": "Conecte uma vez para disponibilizar esta tela offline." },
-    "stale": { "title": "A cópia local pode estar desatualizada", "description": "Você pode revisá-la enquanto o app aguarda conexão." },
-    "permissionDenied": { "title": "Acesso indisponível", "description": "Seu papel ou instalação não permite esta visualização." },
-    "interruptedDraft": { "title": "Rascunho recuperado", "description": "A entrada não salva da sessão interrompida está disponível." },
-    "queued": { "title": "Na fila deste dispositivo", "description": "Salvo localmente e ainda não recebido pelo servidor." },
-    "partialUpload": { "title": "Envio incompleto", "description": "A evidência local está segura; o restante precisa de conexão." },
-    "conflict": { "title": "Revisão necessária", "description": "O servidor alterou o registro após sua cópia local." },
-    "rejected": { "title": "Servidor rejeitou a alteração", "description": "A evidência local continua disponível para correção." },
-    "recovered": { "title": "Recuperado", "description": "O registro local está íntegro e pronto para continuar." }
+    "loading": {
+      "title": "Carregando",
+      "description": "Preparando a visualização local mais recente."
+    },
+    "empty": {
+      "title": "Nada atribuído",
+      "description": "Não há registros disponíveis para esta visualização."
+    },
+    "offlineNoCache": {
+      "title": "Offline, sem cópia local",
+      "description": "Conecte uma vez para disponibilizar esta tela offline."
+    },
+    "stale": {
+      "title": "A cópia local pode estar desatualizada",
+      "description": "Você pode revisá-la enquanto o app aguarda conexão."
+    },
+    "permissionDenied": {
+      "title": "Acesso indisponível",
+      "description": "Seu papel ou instalação não permite esta visualização."
+    },
+    "interruptedDraft": {
+      "title": "Rascunho recuperado",
+      "description": "A entrada não salva da sessão interrompida está disponível."
+    },
+    "queued": {
+      "title": "Na fila deste dispositivo",
+      "description": "Salvo localmente e ainda não recebido pelo servidor."
+    },
+    "partialUpload": {
+      "title": "Envio incompleto",
+      "description": "A evidência local está segura; o restante precisa de conexão."
+    },
+    "conflict": {
+      "title": "Revisão necessária",
+      "description": "O servidor alterou o registro após sua cópia local."
+    },
+    "rejected": {
+      "title": "Servidor rejeitou a alteração",
+      "description": "A evidência local continua disponível para correção."
+    },
+    "recovered": {
+      "title": "Recuperado",
+      "description": "O registro local está íntegro e pronto para continuar."
+    }
   },
-  "workExecution": { "unlock": { "title": "Desbloquear trabalho offline", "body": "O cofre do dispositivo deve ser aberto antes de mostrar o trabalho local.", "action": "Desbloquear", "unlocking": "Desbloqueando", "revokedTitle": "Acesso do dispositivo revogado", "revokedBody": "Conecte e entre novamente. Os dados locais não serão apagados silenciosamente.", "keyUnavailableTitle": "Chave da evidência indisponível", "keyUnavailableBody": "A evidência protegida exige recuperação ou quarentena." }, "card": { "open": "Abrir trabalho", "openHint": "Abre os detalhes em cache" }, "camera": { "checkingPermission": "Verificando permissão da câmera", "permissionBody": "A câmera é usada apenas para capturar evidência privada.", "permissionRevoked": "A permissão foi revogada. Ative-a nas configurações.", "allow": "Permitir câmera", "previewLabel": "Prévia da evidência", "usePhoto": "Usar foto", "retake": "Refazer", "saving": "Protegendo foto", "capture": "Capturar", "replace": "Substituir foto", "add": "Adicionar evidência fotográfica", "protected": "A foto foi criptografada e salva neste dispositivo." }, "denied": { "VIEWER": "O acesso de visualizador é somente leitura. Nenhuma alteração foi criada.", "REQUESTER": "O solicitante está limitado às próprias solicitações." }, "actions": { "start": "Iniciar trabalho", "pause": "Pausar", "resume": "Retomar", "review": "Revisar conclusão", "submit": "Salvar neste dispositivo" }, "review": { "title": "Revisar e enviar", "summary": "{{completed}} itens concluídos · medidor {{meter}}" }, "checklist": { "item1": "Isolamento de segurança confirmado", "item2": "Condição visual verificada", "item3": "Área deixada operacional", "YES": "Sim", "NO": "Não", "answerLabel": "Item {{item}}: {{answer}}" }, "meter": { "label": "Leitura do medidor", "placeholder": "Digite um valor numérico" }, "sync": { "title": "Central de sincronização" }, "receipts": { "LOCAL_DRAFT": { "label": "Rascunho local", "description": "Salvo apenas no cofre criptografado do dispositivo." }, "PENDING_EVIDENCE": { "label": "Evidência pendente", "description": "Salvo no dispositivo; a evidência deve ser enviada antes da operação." }, "QUEUED": { "label": "Na fila", "description": "Salvo localmente; o servidor ainda não recebeu." }, "SYNCING": { "label": "Sincronizando", "description": "A transferência não significa que a alteração foi aplicada." }, "ACCEPTED": { "label": "Recebido pelo servidor", "description": "O servidor aceitou a operação de forma durável." }, "APPLIED": { "label": "Aplicado", "description": "O servidor aplicou a operação e convergiu." }, "RETRYABLE": { "label": "Nova tentativa agendada", "description": "Os dados locais estão seguros e serão reenviados." }, "CONFLICT": { "label": "Conflito", "description": "As alterações exigem uma decisão de correção." }, "REJECTED": { "label": "Rejeitado", "description": "O servidor rejeitou; a evidência local permanece protegida." }, "QUARANTINED": { "label": "Em quarentena", "description": "A sincronização aguarda revisão de integridade ou autorização." } }, "preview": { "disclaimer": "Prévia de desenvolvimento — apenas dados de exemplo; sem alegação de produção.", "workTitle": "Inspecionar bomba de porão de emergência", "assetName": "Bomba de porão BP-04", "facility": "Doca seca 2", "identity": "Mara Chen · Técnica" } },
-  "fixtures": { "facility": "Doca seca 2", "identity": "Mara Chen · Técnica" },
-  "runtime": { "signIn": { "title": "Entrar no Neryth", "description": "Use o espaço de trabalho e as credenciais da conta. O acesso do dispositivo é verificado antes do trabalho offline.", "workspace": "Espaço de trabalho", "identifier": "E-mail ou usuário", "password": "Senha", "error": "Falha ao entrar ({{code}}).", "working": "Entrando", "action": "Entrar" }, "assignedWorkUnavailable": { "title": "Trabalho atribuído indisponível", "description": "O servidor não forneceu uma projeção executável. Nenhum trabalho de exemplo foi usado." }, "authorizationBlocked": { "title": "É preciso renovar a autorização", "description": "O trabalho foi bloqueado por mudança no acesso do dispositivo, instalação ou autorização. Reconecte e entre novamente." }, "offlineCachedWork": "Offline — mostrando trabalho autorizado em cache no cofre deste dispositivo." }
+  "workExecution": {
+    "unlock": {
+      "title": "Desbloquear trabalho offline",
+      "body": "O cofre do dispositivo deve ser aberto antes de mostrar o trabalho local.",
+      "action": "Desbloquear",
+      "unlocking": "Desbloqueando",
+      "revokedTitle": "Acesso do dispositivo revogado",
+      "revokedBody": "Conecte e entre novamente. Os dados locais não serão apagados silenciosamente.",
+      "keyUnavailableTitle": "Chave da evidência indisponível",
+      "keyUnavailableBody": "A evidência protegida exige recuperação ou quarentena."
+    },
+    "card": {
+      "open": "Abrir trabalho",
+      "openHint": "Abre os detalhes em cache"
+    },
+    "camera": {
+      "checkingPermission": "Verificando permissão da câmera",
+      "permissionBody": "A câmera é usada apenas para capturar evidência privada.",
+      "permissionRevoked": "A permissão foi revogada. Ative-a nas configurações.",
+      "allow": "Permitir câmera",
+      "previewLabel": "Prévia da evidência",
+      "usePhoto": "Usar foto",
+      "retake": "Refazer",
+      "saving": "Protegendo foto",
+      "capture": "Capturar",
+      "replace": "Substituir foto",
+      "add": "Adicionar evidência fotográfica",
+      "protected": "A foto foi criptografada e salva neste dispositivo."
+    },
+    "denied": {
+      "VIEWER": "O acesso de visualizador é somente leitura. Nenhuma alteração foi criada.",
+      "REQUESTER": "O solicitante está limitado às próprias solicitações."
+    },
+    "actions": {
+      "start": "Iniciar trabalho",
+      "pause": "Pausar",
+      "resume": "Retomar",
+      "review": "Revisar conclusão",
+      "submit": "Salvar neste dispositivo"
+    },
+    "review": {
+      "title": "Revisar e enviar",
+      "summary": "{{completed}} itens concluídos · medidor {{meter}}"
+    },
+    "checklist": {
+      "item1": "Isolamento de segurança confirmado",
+      "item2": "Condição visual verificada",
+      "item3": "Área deixada operacional",
+      "YES": "Sim",
+      "NO": "Não",
+      "answerLabel": "Item {{item}}: {{answer}}"
+    },
+    "meter": {
+      "label": "Leitura do medidor",
+      "placeholder": "Digite um valor numérico"
+    },
+    "time": {
+      "capture": "Registrar a hora atual"
+    },
+    "comment": {
+      "label": "Comentário do trabalho",
+      "placeholder": "Adicione um contexto operacional opcional"
+    },
+    "inventory": {
+      "label": "Consumo de estoque",
+      "description": "Registre as peças usadas neste trabalho.",
+      "item": "{{name}} · Estoque: {{stock}} {{unit}}",
+      "quantity": "Quantidade de {{name}}",
+      "quantityPlaceholder": "0"
+    },
+    "sync": {
+      "title": "Central de sincronização"
+    },
+    "receipts": {
+      "LOCAL_DRAFT": {
+        "label": "Rascunho local",
+        "description": "Salvo apenas no cofre criptografado do dispositivo."
+      },
+      "PENDING_EVIDENCE": {
+        "label": "Evidência pendente",
+        "description": "Salvo no dispositivo; a evidência deve ser enviada antes da operação."
+      },
+      "QUEUED": {
+        "label": "Na fila",
+        "description": "Salvo localmente; o servidor ainda não recebeu."
+      },
+      "SYNCING": {
+        "label": "Sincronizando",
+        "description": "A transferência não significa que a alteração foi aplicada."
+      },
+      "ACCEPTED": {
+        "label": "Recebido pelo servidor",
+        "description": "O servidor aceitou a operação de forma durável."
+      },
+      "APPLIED": {
+        "label": "Aplicado",
+        "description": "O servidor aplicou a operação e convergiu."
+      },
+      "RETRYABLE": {
+        "label": "Nova tentativa agendada",
+        "description": "Os dados locais estão seguros e serão reenviados."
+      },
+      "CONFLICT": {
+        "label": "Conflito",
+        "description": "As alterações exigem uma decisão de correção."
+      },
+      "REJECTED": {
+        "label": "Rejeitado",
+        "description": "O servidor rejeitou; a evidência local permanece protegida."
+      },
+      "QUARANTINED": {
+        "label": "Em quarentena",
+        "description": "A sincronização aguarda revisão de integridade ou autorização."
+      }
+    },
+    "preview": {
+      "disclaimer": "Prévia de desenvolvimento — apenas dados de exemplo; sem alegação de produção.",
+      "workTitle": "Inspecionar bomba de porão de emergência",
+      "assetName": "Bomba de porão BP-04",
+      "facility": "Doca seca 2",
+      "identity": "Mara Chen · Técnica"
+    }
+  },
+  "fixtures": {
+    "facility": "Doca seca 2",
+    "identity": "Mara Chen · Técnica"
+  },
+  "runtime": {
+    "signIn": {
+      "title": "Entrar no Neryth",
+      "description": "Use o espaço de trabalho e as credenciais da conta. O acesso do dispositivo é verificado antes do trabalho offline.",
+      "workspace": "Espaço de trabalho",
+      "identifier": "E-mail ou usuário",
+      "password": "Senha",
+      "error": "Falha ao entrar ({{code}}).",
+      "working": "Entrando",
+      "action": "Entrar"
+    },
+    "assignedWorkUnavailable": {
+      "title": "Trabalho atribuído indisponível",
+      "description": "O servidor não forneceu uma projeção executável. Nenhum trabalho de exemplo foi usado."
+    },
+    "authorizationBlocked": {
+      "title": "É preciso renovar a autorização",
+      "description": "O trabalho foi bloqueado por mudança no acesso do dispositivo, instalação ou autorização. Reconecte e entre novamente."
+    },
+    "offlineCachedWork": "Offline — mostrando trabalho autorizado em cache no cofre deste dispositivo."
+  },
+  "field": {
+    "sectors": {
+      "DEFAULT": "Geral",
+      "MARITIME": "Marítimo",
+      "AVIATION": "Aviação",
+      "MANUFACTURING": "Indústria",
+      "FACILITY_MANAGEMENT": "Gestão de instalações",
+      "TRANSPORTATION": "Transportes",
+      "ENERGY": "Energia",
+      "TELECOMMUNICATIONS": "Telecomunicações",
+      "AGRICULTURE": "Agricultura",
+      "CONSTRUCTION": "Construção",
+      "WATER_WASTEWATER": "Água e águas residuais",
+      "unknown": "Outro setor"
+    },
+    "status": {
+      "DRAFT": "Rascunho",
+      "OPEN": "Aberta",
+      "IN_PROGRESS": "Em andamento",
+      "ON_HOLD": "Em espera",
+      "COMPLETED": "Concluída",
+      "CANCELLED": "Cancelada",
+      "unknown": "Estado indisponível"
+    },
+    "criticality": {
+      "unknown": "Criticidade indisponível"
+    },
+    "syncState": {
+      "RETRYABLE": "Nova tentativa disponível",
+      "CONFLICT": "Revisão necessária",
+      "REJECTED": "Rejeitado pelo servidor",
+      "QUARANTINED": "Retido para revisão",
+      "unknown": "Estado da sincronização indisponível"
+    },
+    "priority": {
+      "LOW": "Baixa",
+      "MEDIUM": "Média",
+      "HIGH": "Alta",
+      "CRITICAL": "Crítica"
+    },
+    "requests": {
+      "createTitle": "Criar uma solicitação",
+      "onlineRequired": "A criação de solicitações exige conexão nesta versão do protocolo. Nada será colocado silenciosamente na fila.",
+      "titleLabel": "Título do problema",
+      "titlePlaceholder": "O que precisa de atenção?",
+      "descriptionLabel": "Descrição",
+      "descriptionPlaceholder": "Descreva o problema e o local",
+      "priorityLabel": "Prioridade",
+      "create": "Criar solicitação",
+      "creating": "Criando solicitação",
+      "createFailed": "A solicitação não foi criada. Verifique a conexão e tente novamente.",
+      "created": "Solicitação criada e recebida pelo servidor."
+    },
+    "work": {
+      "priorityValue": "Prioridade: {{priority}}",
+      "assetValue": "Ativo: {{asset}}",
+      "timerRunning": "Cronômetro em execução desde {{time}}",
+      "inventoryAvailable": "Há {{count}} itens de estoque disponíveis para esta ordem de serviço.",
+      "resume": "Retomar trabalho",
+      "defer": "Adiar trabalho",
+      "reviewComment": "Comentário da revisão",
+      "reviewCommentPlaceholder": "Obrigatório ao solicitar uma correção",
+      "approve": "Aprovar conclusão em campo",
+      "requestCorrection": "Solicitar correção",
+      "commandFailed": "O comando da ordem de serviço não foi aplicado. Atualize antes de tentar novamente.",
+      "operationsTitle": "Operações em campo",
+      "operationalSummary": "{{approvals}} aprovações · {{sync}} itens de sincronização precisam de atenção · {{stock}} sem estoque"
+    },
+    "assets": {
+      "searchLabel": "Pesquisar ativos",
+      "searchPlaceholder": "Nome ou número da peça",
+      "search": "Pesquisar",
+      "allowCamera": "Permitir câmera",
+      "qrCameraLabel": "Câmera do leitor de QR",
+      "qrInstructions": "Coloque um código QR autorizado da Neryth dentro do quadro.",
+      "authorizingQr": "Autorizando o QR para a instalação ativa",
+      "qrRejected": "Este código QR é inválido ou não está autorizado para a instalação ativa.",
+      "systemValue": "Sistema: {{system}}",
+      "partNumberValue": "Número da peça: {{number}}",
+      "meterValue": "Medidor: {{value}}",
+      "notAvailable": "Indisponível"
+    },
+    "inbox": {
+      "updatedAt": "Atualizado em {{time}}",
+      "syncAttention": "A sincronização precisa de atenção",
+      "syncAttentionDescription": "Esta operação do dispositivo precisa de revisão antes de continuar a sincronização.",
+      "recoveryActions": {
+        "RETRY": "Tentar sincronizar novamente",
+        "DEFER": "Rever mais tarde",
+        "CORRECT": "Corrigir alteração local",
+        "OMIT": "Omitir alteração local"
+      },
+      "allowedActions": "Ações de recuperação disponíveis: {{actions}}"
+    },
+    "more": {
+      "noPendingDescription": "Nenhuma operação ativa do dispositivo precisa de atenção.",
+      "syncNow": "Sincronizar agora",
+      "facilityTitle": "Instalação ativa",
+      "facilityDescription": "Alterar a instalação recarrega os recursos, o trabalho e o escopo de autorização.",
+      "languageTitle": "Idioma e direção",
+      "languageDescription": "O árabe muda a interface nativa para RTL após reiniciar.",
+      "accessibilityTitle": "Acessibilidade",
+      "accessibilityDescription": "O dimensionamento de texto do sistema, leitores de tela, controle por acionador, redução de movimento e alto contraste são respeitados.",
+      "deviceRecoveryTitle": "Limites da recuperação offline",
+      "deviceRecoveryDescription": "O trabalho guardado após a última sincronização bem-sucedida existe apenas neste dispositivo. Se o dispositivo for perdido ou ficar inutilizável enquanto estiver totalmente offline, esse trabalho não sincronizado não poderá ser recuperado.",
+      "lowStorageTitle": "Pouco espaço no dispositivo",
+      "lowStorageDescription": "Liberte espaço antes de captar ou sincronizar mais evidências. O trabalho local existente permanece neste dispositivo; não elimine os dados da aplicação.",
+      "actionFailed": "Não foi possível concluir a ação. Nenhum dado local foi removido sem aviso.",
+      "deliveryTitle": "Notificações e tempo real",
+      "deliveryDescription": "Push: {{push}} · Tempo real: {{realtime}}",
+      "enablePush": "Ativar notificações operacionais",
+      "pushEnabled": "Notificações operacionais ativadas",
+      "notificationChannel": "Atualizações operacionais da Neryth",
+      "privacyTitle": "Privacidade e conta",
+      "privacyDescription": "Consulte a política de privacidade ou envie uma solicitação autenticada de exclusão.",
+      "openPrivacy": "Abrir política de privacidade",
+      "requestDeletion": "Solicitar exclusão da conta",
+      "deletionWarning": "Isso revoga o acesso da conta e do dispositivo. Registros de auditoria de manutenção exigidos por contrato podem ser pseudonimizados e mantidos.",
+      "confirmDeletion": "Confirmar solicitação de exclusão",
+      "deletionFailed": "A solicitação de exclusão não foi aceita. Nenhum dado local foi removido silenciosamente.",
+      "signOut": "Sair"
+    },
+    "delivery": {
+      "disabled": "Desativado",
+      "connecting": "Conectando",
+      "ready": "Pronto",
+      "needsAction": "Precisa de atenção"
+    },
+    "locales": {
+      "en": "Inglês",
+      "tr": "Turco",
+      "de": "Alemão",
+      "es": "Espanhol",
+      "fr": "Francês",
+      "ja": "Japonês",
+      "ko": "Coreano",
+      "pt": "Português",
+      "ru": "Russo",
+      "zh": "Chinês",
+      "ar": "Árabe"
+    }
+  }
 }

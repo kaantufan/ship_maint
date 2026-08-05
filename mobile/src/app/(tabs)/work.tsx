@@ -1,10 +1,10 @@
-import { AppScaffold } from '@/components/AppScaffold';
-import { FoundationPanel } from '@/components/FoundationPanel';
+import { RuntimeScaffold } from '@/components/RuntimeScaffold';
+import { WorkBoard } from '@/components/WorkBoard';
 
 export default function WorkRoute() {
   return (
-    <AppScaffold titleKey="screens.workTitle" subtitleKey="screens.workSubtitle">
-      <FoundationPanel descriptionKey="states.stale.description" titleKey="states.stale.title" testID="work-foundation" />
-    </AppScaffold>
+    <RuntimeScaffold titleKey="screens.workTitle" subtitleKey="screens.workSubtitle">
+      <WorkBoard />
+    </RuntimeScaffold>
   );
 }

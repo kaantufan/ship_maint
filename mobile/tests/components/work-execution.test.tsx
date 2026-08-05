@@ -1,5 +1,5 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { StyleSheet, Text } from 'react-native';
+import { AppState, StyleSheet, Text, type AppStateStatus } from 'react-native';
 import { EvidenceCamera } from '@/components/EvidenceCamera';
 import { SecureUnlockGate } from '@/components/SecureUnlockGate';
 import { SyncCenter } from '@/components/SyncCenter';
@@ -57,6 +57,122 @@ test('secure unlock gate renders protected children only after an awaited vault 
   expect(unlock).toHaveBeenCalledTimes(2);
 });
 
+test('secure unlock gate closes the vault once on background and stays gated after foreground', async () => {
+  let onAppStateChange: ((state: AppStateStatus) => void) | undefined;
+  const remove = jest.fn();
+  const appStateSpy = jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+    onAppStateChange = listener;
+    return { remove } as ReturnType<typeof AppState.addEventListener>;
+  });
+  const lock = jest.fn(async () => undefined);
+  const session: PrincipalVaultSession = {
+    database: {} as never,
+    databaseName: 'vault.db',
+    vaultId: 'vault',
+    scope: { companyId: ids.companyId, principalId: ids.principalId },
+    lock,
+  };
+  const view = render(
+    <SecureUnlockGate unlock={jest.fn(async () => session)}>
+      <Text>Secret work</Text>
+    </SecureUnlockGate>,
+  );
+  fireEvent.press(view.getByTestId('secure-unlock-action'));
+  await waitFor(() => expect(view.getByText('Secret work')).toBeOnTheScreen());
+
+  act(() => onAppStateChange?.('inactive'));
+  act(() => onAppStateChange?.('background'));
+  await waitFor(() => expect(lock).toHaveBeenCalledTimes(1));
+  expect(view.queryByText('Secret work')).toBeNull();
+  expect(view.getByTestId('secure-unlock-action')).toBeEnabled();
+
+  act(() => onAppStateChange?.('active'));
+  expect(view.queryByText('Secret work')).toBeNull();
+  expect(view.getByTestId('secure-unlock-action')).toBeEnabled();
+  view.unmount();
+  expect(remove).toHaveBeenCalledTimes(1);
+  appStateSpy.mockRestore();
+});
+
+test('secure unlock gate invalidates an in-flight unlock across a background cycle', async () => {
+  let onAppStateChange: ((state: AppStateStatus) => void) | undefined;
+  let release!: (value: PrincipalVaultSession) => void;
+  const remove = jest.fn();
+  const appStateSpy = jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+    onAppStateChange = listener;
+    return { remove } as ReturnType<typeof AppState.addEventListener>;
+  });
+  const lock = jest.fn(async () => undefined);
+  const session: PrincipalVaultSession = {
+    database: {} as never,
+    databaseName: 'vault.db',
+    vaultId: 'vault',
+    scope: { companyId: ids.companyId, principalId: ids.principalId },
+    lock,
+  };
+  const unlock = jest.fn()
+    .mockImplementationOnce(() => new Promise<PrincipalVaultSession>((resolve) => { release = resolve; }))
+    .mockResolvedValueOnce(session);
+  const view = render(
+    <SecureUnlockGate unlock={unlock}>
+      <Text>Secret work</Text>
+    </SecureUnlockGate>,
+  );
+  fireEvent.press(view.getByTestId('secure-unlock-action'));
+  expect(view.getByTestId('secure-unlock-action')).toBeDisabled();
+  act(() => onAppStateChange?.('inactive'));
+  act(() => onAppStateChange?.('active'));
+  await act(async () => { release(session); });
+
+  await waitFor(() => expect(lock).toHaveBeenCalledTimes(1));
+  expect(view.queryByText('Secret work')).toBeNull();
+  expect(view.getByTestId('secure-unlock-action')).toBeEnabled();
+  fireEvent.press(view.getByTestId('secure-unlock-action'));
+  await waitFor(() => expect(view.getByText('Secret work')).toBeOnTheScreen());
+  expect(unlock).toHaveBeenCalledTimes(2);
+  view.unmount();
+  await waitFor(() => expect(lock).toHaveBeenCalledTimes(2));
+  appStateSpy.mockRestore();
+});
+
+test('secure unlock gate waits for background vault closure before a fresh unlock', async () => {
+  let onAppStateChange: ((state: AppStateStatus) => void) | undefined;
+  let releaseLock!: () => void;
+  const appStateSpy = jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+    onAppStateChange = listener;
+    return { remove: jest.fn() } as ReturnType<typeof AppState.addEventListener>;
+  });
+  const lock = jest.fn(() => new Promise<void>((resolve) => { releaseLock = resolve; }));
+  const firstSession: PrincipalVaultSession = {
+    database: {} as never,
+    databaseName: 'vault.db',
+    vaultId: 'vault',
+    scope: { companyId: ids.companyId, principalId: ids.principalId },
+    lock,
+  };
+  const secondSession = { ...firstSession, vaultId: 'vault-2', lock: jest.fn(async () => undefined) };
+  const unlock = jest.fn().mockResolvedValueOnce(firstSession).mockResolvedValueOnce(secondSession);
+  const view = render(
+    <SecureUnlockGate unlock={unlock}>
+      <Text>Secret work</Text>
+    </SecureUnlockGate>,
+  );
+  fireEvent.press(view.getByTestId('secure-unlock-action'));
+  await waitFor(() => expect(view.getByText('Secret work')).toBeOnTheScreen());
+  act(() => onAppStateChange?.('inactive'));
+  act(() => onAppStateChange?.('active'));
+  await waitFor(() => expect(lock).toHaveBeenCalledTimes(1));
+  fireEvent.press(view.getByTestId('secure-unlock-action'));
+  expect(unlock).toHaveBeenCalledTimes(1);
+  expect(view.getByTestId('secure-unlock-action')).toBeDisabled();
+
+  await act(async () => { releaseLock(); });
+  await waitFor(() => expect(unlock).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(view.getByText('Secret work')).toBeOnTheScreen());
+  view.unmount();
+  appStateSpy.mockRestore();
+});
+
 test('camera captures only after ready and deletes owned plaintext after use', async () => {
   const onUsePhoto = jest.fn();
   const deleteCapturedFile = jest.fn();
@@ -67,6 +183,26 @@ test('camera captures only after ready and deletes owned plaintext after use', a
   expect((global as any).__nerythCameraOptions).toMatchObject({ exif: false, skipProcessing: false, base64: false });
   await act(async () => { fireEvent.press(view.getByTestId('camera-use-photo')); });
   await waitFor(() => expect(onUsePhoto).toHaveBeenCalledWith(expect.objectContaining({ uri: '/camera/photo.jpg' })));
+  expect(deleteCapturedFile).toHaveBeenCalledWith('/camera/photo.jpg');
+});
+
+test('camera reports low storage without leaving plaintext or an unhandled rejection', async () => {
+  const deleteCapturedFile = jest.fn();
+  const onUsePhoto = jest.fn(async () => {
+    throw Object.assign(new Error('provider detail must not render'), { code: 'EVIDENCE_LOW_STORAGE' });
+  });
+  const view = render(<EvidenceCamera
+    deleteCapturedFile={deleteCapturedFile}
+    onCancel={jest.fn()}
+    onPlaintextCleanupFailure={jest.fn()}
+    onUsePhoto={onUsePhoto}
+  />);
+  await waitFor(() => expect(view.getByTestId('camera-capture-action')).toBeEnabled());
+  fireEvent.press(view.getByTestId('camera-capture-action'));
+  await waitFor(() => expect(view.getByTestId('camera-use-photo')).toBeOnTheScreen());
+  fireEvent.press(view.getByTestId('camera-use-photo'));
+  await waitFor(() => expect(view.getByTestId('camera-error-LOW_STORAGE')).toHaveTextContent(/Low device storage/));
+  expect(view.queryByText('provider detail must not render')).toBeNull();
   expect(deleteCapturedFile).toHaveBeenCalledWith('/camera/photo.jpg');
 });
 
@@ -137,6 +273,26 @@ test('representative work reaches locally saved state within the interaction bud
   expect(onQueue).toHaveBeenCalledTimes(1);
   expect(REPRESENTATIVE_COMPLETION_INTERACTION_BUDGET).toBe(12);
   expect(view.queryByPlaceholderText(/required note/i)).toBeNull();
+});
+
+test('normalizes a locale decimal comma before persisting inventory consumption', async () => {
+  const inventoryId = '00000000-0000-4000-8000-000000000031';
+  const drafts: WorkExecutionDraft[] = [];
+  const view = render(<WorkExecutionRunner
+    cachedWork={work}
+    initialDraft={startForTest()}
+    inventoryItems={[{ id: inventoryId, name: 'Seal kit', currentStock: '4', version: 6, unit: 'ea' }]}
+    onCaptureCleanupFailure={jest.fn()}
+    onDiscardEvidence={jest.fn()}
+    onDraftChange={(draft) => { drafts.push(draft); }}
+    onProtectPhoto={async () => evidence}
+    onQueue={jest.fn()}
+    role="TECHNICIAN"
+  />);
+  fireEvent.press(view.getByTestId(`inventory-toggle-${inventoryId}`));
+  await waitFor(() => expect(view.getByTestId(`inventory-quantity-${inventoryId}`)).toBeOnTheScreen());
+  fireEvent.changeText(view.getByTestId(`inventory-quantity-${inventoryId}`), '1,5');
+  await waitFor(() => expect(drafts.at(-1)?.inventoryConsumptions[0]?.quantity).toBe('1.5'));
 });
 
 test('replacing READY evidence persists the new reference before discarding the old ciphertext', async () => {
@@ -216,7 +372,8 @@ function startForTest(): WorkExecutionDraft {
   return {
     ...work,
     checklist: work.checklistItems.map((item) => ({ ...item, answer: null })) as WorkExecutionDraft['checklist'],
-    meter: { partId: work.meteredPartId, expectedVersion: work.meterExpectedVersion, value: '' }, evidence: null,
+    meter: { partId: work.meteredPartId, expectedVersion: work.meterExpectedVersion, value: '' },
+    comment: '', captureTimeEntry: false, inventoryConsumptions: [], evidence: null,
     startedAt: '2026-08-05T00:00:00.000Z', activeSegmentStartedAt: '2026-08-05T00:00:00.000Z', pausedAt: null, elapsedSeconds: 0, status: 'LOCAL_DRAFT', batchId: null,
     submissionOperationIds: null, submissionBatchIds: null, submissionStage: null, remoteAttachmentId: null,
     correctionForOpId: null, updatedAt: '2026-08-05T00:00:00.000Z',

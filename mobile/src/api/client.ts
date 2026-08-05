@@ -1,17 +1,41 @@
 import {
   CanonicalApiErrorSchema,
   FacilityCapabilityManifestSchema,
+  MobileAssetDetailSchema,
+  MobileAssetListResponseSchema,
   MobileAttachmentCompleteRequestSchema,
   MobileAttachmentDescriptorSchema,
   MobileAttachmentInitRequestSchema,
   MobileChangePageSchema,
+  MobileContextualQrRequestSchema,
+  MobileDeepLinkAuthorizationRequestSchema,
+  MobileDeepLinkAuthorizationResponseSchema,
+  MobileDeletionRequestCreateResponseSchema,
+  MobileDeletionRequestCreateSchema,
+  MobileFieldRequestCreateSchema,
+  MobileFieldRequestListResponseSchema,
+  MobileFieldRequestSchema,
+  MobileInboxResponseSchema,
   MobileOperationResultSchema,
+  MobileOperationalProjectionSchema,
   MobilePrincipalSnapshotSchema,
+  MobilePushRegistrationResponseSchema,
+  MobilePushRegistrationSchema,
+  MobileQrAuthorizationResponseSchema,
   MobileSyncBatchRequestSchema,
+  MobileWorkOrderCommandResponseSchema,
+  MobileWorkOrderCommandSchema,
+  MobileWorkOrderDetailResponseSchema,
   OfflineAuthorizationLeaseSchema,
   type MobileSyncBatchRequest,
   type MobileAttachmentCompleteRequest,
   type MobileAttachmentInitRequest,
+  type MobileContextualQrRequest,
+  type MobileDeepLinkAuthorizationRequest,
+  type MobileDeletionRequestCreate,
+  type MobileFieldRequestCreate,
+  type MobilePushRegistration,
+  type MobileWorkOrderCommand,
 } from '@neryth/shared/mobile';
 import { z } from 'zod';
 import type { MemoryAccessSession } from '@/auth/session';
@@ -36,6 +60,7 @@ export const MobileMeResponseSchema = z.object({
   }).strict(),
   killSwitches: z.object({
     mobileAccessDisabled: z.boolean(), offlineWritesDisabled: z.boolean(), pushRegistrationDisabled: z.boolean(),
+    pushDeliveryDisabled: z.boolean(), fieldOperationsDisabled: z.boolean(), realtimeDisabled: z.boolean(),
   }).strict(),
   deliveryReadiness: z.object({ pushProviderVerified: z.boolean(), integrityProviderVerified: z.boolean() }).strict(),
   offlineLeasePolicy: z.object({
@@ -114,11 +139,17 @@ export function parseMobileMeResponse(value: unknown, expectedProtocolVersion?: 
         || manifest.schemaVersion !== principal.schemaVersion
         || manifest.companyId !== principal.companyId
         || manifest.facilityId !== facility.id
-        || manifest.authzVersion !== principal.authzVersion) {
+        || manifest.authzVersion !== principal.authzVersion
+        || !principal.assignedFacilityIds.includes(facility.id)) {
         throw new Error('MOBILE_PRINCIPAL_SCOPE_MISMATCH');
       }
       return { ...facility, manifest };
     });
+    const facilityIds = new Set(facilities.map((facility) => facility.id));
+    if (facilityIds.size !== facilities.length
+      || principal.assignedFacilityIds.some((facilityId) => !facilityIds.has(facilityId))) {
+      throw new Error('MOBILE_PRINCIPAL_SCOPE_MISMATCH');
+    }
     return { ...parsed, principal, facilities };
   });
 }
@@ -190,7 +221,10 @@ export class MobileApiClient {
     private readonly requestTimeoutMs = MOBILE_DEFAULT_REQUEST_TIMEOUT_MS,
     private readonly protocolVersion = MOBILE_CURRENT_PROTOCOL_VERSION,
   ) {
-    if (!/^https:\/\//.test(baseUrl)) throw new TypeError('Mobile API requires HTTPS');
+    const url = new URL(baseUrl);
+    if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/'
+      || url.search || url.hash) throw new TypeError('Mobile API requires an HTTPS origin');
+    this.baseUrl = url.origin;
     if (!Number.isFinite(requestTimeoutMs) || requestTimeoutMs <= 0) throw new TypeError('Mobile API timeout must be positive');
     if (!Number.isInteger(protocolVersion)
       || protocolVersion < MOBILE_MINIMUM_PROTOCOL_VERSION
@@ -275,6 +309,18 @@ export class MobileApiClient {
     return { body, response };
   }
 
+  private async requestParsed<T>(
+    path: string,
+    init: RequestInit,
+    signal: AbortSignal,
+    schema: { parse(value: unknown): T },
+    retry = true,
+    requestProtocolVersion = this.protocolVersion,
+  ): Promise<T> {
+    const body = (await this.request(path, init, signal, retry, requestProtocolVersion)).body;
+    return parseProtocolBoundary(() => schema.parse(body));
+  }
+
   async me(signal?: AbortSignal) {
     return this.withDeadline(signal, async (deadlineSignal) =>
       parseMobileMeResponse(
@@ -348,6 +394,106 @@ export class MobileApiClient {
       parseProtocolBoundary(() => assertSupportedVersion(page, this.protocolVersion));
       return { ...page, hasMore: page.changes.length >= limit };
     });
+  }
+
+  async listRequests(facilityId: string, limit = 20, signal?: AbortSignal) {
+    const query = new URLSearchParams({ facilityId, limit: String(limit) });
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed(
+        `/api/v1/mobile/field/requests?${query.toString()}`,
+        { method: 'GET', headers: { 'x-neryth-facility-id': facilityId } }, deadlineSignal,
+        MobileFieldRequestListResponseSchema));
+  }
+
+  async getRequest(facilityId: string, requestId: string, signal?: AbortSignal) {
+    const query = new URLSearchParams({ facilityId, limit: '1' });
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed(
+        `/api/v1/mobile/field/requests/${encodeURIComponent(requestId)}?${query.toString()}`,
+        { method: 'GET', headers: { 'x-neryth-facility-id': facilityId } }, deadlineSignal,
+        MobileFieldRequestSchema));
+  }
+
+  async createRequest(input: MobileFieldRequestCreate, signal?: AbortSignal) {
+    const request = MobileFieldRequestCreateSchema.parse(input);
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed('/api/v1/mobile/field/requests', {
+        method: 'POST', body: JSON.stringify(request), headers: { 'x-neryth-facility-id': request.facilityId },
+      }, deadlineSignal, MobileFieldRequestSchema, true, request.protocolVersion));
+  }
+
+  async searchAssets(facilityId: string, search = '', limit = 20, signal?: AbortSignal) {
+    const query = new URLSearchParams({ facilityId, query: search, limit: String(limit) });
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed(
+        `/api/v1/mobile/field/assets?${query.toString()}`,
+        { method: 'GET', headers: { 'x-neryth-facility-id': facilityId } }, deadlineSignal,
+        MobileAssetListResponseSchema));
+  }
+
+  async getAsset(facilityId: string, assetId: string, signal?: AbortSignal) {
+    const query = new URLSearchParams({ facilityId, limit: '1' });
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed(
+        `/api/v1/mobile/field/assets/${encodeURIComponent(assetId)}?${query.toString()}`,
+        { method: 'GET', headers: { 'x-neryth-facility-id': facilityId } }, deadlineSignal,
+        MobileAssetDetailSchema));
+  }
+
+  async authorizeQr(input: MobileContextualQrRequest, signal?: AbortSignal) {
+    const request = MobileContextualQrRequestSchema.parse(input);
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed('/api/v1/mobile/field/qr/authorize', {
+        method: 'POST', body: JSON.stringify(request), headers: { 'x-neryth-facility-id': request.facilityId },
+      }, deadlineSignal, MobileQrAuthorizationResponseSchema, true, request.protocolVersion));
+  }
+
+  async getWorkOrder(facilityId: string, workOrderId: string, signal?: AbortSignal) {
+    const query = new URLSearchParams({ facilityId, limit: '1' });
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed(
+        `/api/v1/mobile/field/work-orders/${encodeURIComponent(workOrderId)}?${query.toString()}`,
+        { method: 'GET', headers: { 'x-neryth-facility-id': facilityId } }, deadlineSignal,
+        MobileWorkOrderDetailResponseSchema));
+  }
+
+  async commandWorkOrder(workOrderId: string, input: MobileWorkOrderCommand, signal?: AbortSignal) {
+    const command = MobileWorkOrderCommandSchema.parse(input);
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed(
+        `/api/v1/mobile/field/work-orders/${encodeURIComponent(workOrderId)}/commands`,
+        { method: 'POST', body: JSON.stringify(command), headers: { 'x-neryth-facility-id': command.facilityId } },
+        deadlineSignal, MobileWorkOrderCommandResponseSchema, true, command.protocolVersion));
+  }
+
+  async inbox(facilityId: string, limit = 20, signal?: AbortSignal) {
+    const query = new URLSearchParams({ facilityId, limit: String(limit) });
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed(
+        `/api/v1/mobile/field/inbox?${query.toString()}`,
+        { method: 'GET', headers: { 'x-neryth-facility-id': facilityId } }, deadlineSignal,
+        MobileInboxResponseSchema));
+  }
+
+  async operationalProjection(facilityId: string, signal?: AbortSignal) {
+    const query = new URLSearchParams({ facilityId, limit: '50' });
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed(
+        `/api/v1/mobile/field/operations?${query.toString()}`,
+        { method: 'GET', headers: { 'x-neryth-facility-id': facilityId } }, deadlineSignal,
+        MobileOperationalProjectionSchema));
+  }
+
+  async authorizeDeepLink(input: MobileDeepLinkAuthorizationRequest, signal?: AbortSignal) {
+    const request = MobileDeepLinkAuthorizationRequestSchema.parse(input);
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed('/api/v1/mobile/deep-links/authorize', {
+        method: 'POST', body: JSON.stringify(request), headers: { 'x-neryth-facility-id': request.facilityId },
+      }, deadlineSignal, MobileDeepLinkAuthorizationResponseSchema, true, request.protocolVersion));
+  }
+
+  async registerPushToken(input: MobilePushRegistration, signal?: AbortSignal) {
+    const registration = MobilePushRegistrationSchema.parse(input);
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed(
+        `/api/v1/mobile/devices/${encodeURIComponent(registration.deviceId)}/push-token`,
+        { method: 'PUT', body: JSON.stringify(registration) }, deadlineSignal,
+        MobilePushRegistrationResponseSchema, true, registration.protocolVersion));
+  }
+
+  async createDeletionRequest(input: MobileDeletionRequestCreate, signal?: AbortSignal) {
+    const request = MobileDeletionRequestCreateSchema.parse(input);
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed('/api/v1/mobile/privacy/deletion-requests', {
+        method: 'POST', body: JSON.stringify(request),
+      }, deadlineSignal, MobileDeletionRequestCreateResponseSchema, false, request.protocolVersion));
   }
 
   async attachmentInit(request: MobileAttachmentInitRequest, signal?: AbortSignal) {

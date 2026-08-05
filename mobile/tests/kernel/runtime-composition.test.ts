@@ -12,6 +12,7 @@ import {
 import { ProductionMobileRuntime } from '@/runtime/composition';
 import { ACTIVE_REFRESH_TOKEN_KEY } from '@/runtime/sessionLocator';
 import { DeviceSigningKey } from '@/security/deviceSigning';
+import { scopedSecretName } from '@/security/secureStore';
 
 jest.mock('@/evidence', () => {
   const actual = jest.requireActual('@/evidence');
@@ -45,7 +46,10 @@ const me = {
   }],
   authorizationRevision: 'fingerprint',
   protocolSupport: { current: 2, minimum: 1, supported: [1, 2] },
-  killSwitches: { mobileAccessDisabled: false, offlineWritesDisabled: false, pushRegistrationDisabled: false },
+  killSwitches: {
+    mobileAccessDisabled: false, offlineWritesDisabled: false, pushRegistrationDisabled: false,
+    pushDeliveryDisabled: false, fieldOperationsDisabled: false, realtimeDisabled: false,
+  },
   deliveryReadiness: { pushProviderVerified: false, integrityProviderVerified: false },
   offlineLeasePolicy: { defaultDays: 7, maximumDays: 30, requiresCurrentAuthorization: true },
 };
@@ -431,6 +435,79 @@ describe('production mobile runtime cold start', () => {
     const runtime = new ProductionMobileRuntime({ ...fixture.dependencies, authGateway: null });
     await runtime.start();
     expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', errorCode: 'MOBILE_API_ORIGIN_REQUIRED' });
+  });
+
+  it('quarantines cached authorization when an unlocked device session is revoked online', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const fixture = dependencies({});
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      createApi: () => ({
+        me: async () => { throw new MobileApiError(401, 'MOBILE_DEVICE_NOT_AUTHORIZED', 'revoked detail', null); },
+        bootstrap: async () => bootstrap,
+      }) as never,
+    });
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: {
+        ...runtime.getSnapshot(), phase: 'READY', online: true, principal: me.principal,
+        activeFacility: { ...me.facilities[0], manifest: me.facilities[0]!.manifest },
+      },
+      vault: {
+        database,
+        databaseName: 'neryth-test.db',
+        vaultId: '10000000-0000-4000-8000-000000000001',
+        scope: { companyId: ids.companyId, principalId: ids.principalId },
+        lock: jest.fn(),
+      },
+      bootstrap,
+      session: { currentAccessToken: () => 'mobile-access-token', refresh: jest.fn() },
+    });
+
+    await runtime.resumeOnline();
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'STALE_AUTHORIZATION', errorCode: 'MOBILE_DEVICE_NOT_AUTHORIZED',
+    });
+    expect(database.runs.some(({ sql }) => sql.includes("sync_state='QUARANTINED'"))).toBe(true);
+  });
+
+  it('requires an unlocked READY vault and a fresh biometric secret read before account deletion', async () => {
+    const keyName = await scopedSecretName('VAULT_KEY', ids.companyId, ids.principalId);
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [keyName, 'a'.repeat(64)],
+    ]);
+    const fixture = dependencies({ secrets });
+    const createDeletionRequest = jest.fn(async () => ({
+      deletionRequestId: '00000000-0000-4000-8000-000000000030',
+      status: 'PSEUDONYMIZATION_PENDING',
+      requestedAt: '2026-08-05T00:00:00.000Z',
+    }));
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: { ...runtime.getSnapshot(), phase: 'LOCKED', online: true, principal: me.principal },
+      api: { createDeletionRequest },
+      session: { currentAccessToken: () => 'mobile-access-token' },
+      bootstrap,
+    });
+    await expect(runtime.requestAccountDeletion()).rejects.toThrow('MOBILE_DELETION_UNLOCKED_ONLINE_REQUIRED');
+    expect(createDeletionRequest).not.toHaveBeenCalled();
+
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: { ...runtime.getSnapshot(), phase: 'READY', online: true },
+      vault: {
+        database: new RuntimeEvidenceDatabase(), databaseName: 'neryth-test.db', vaultId: 'vault',
+        scope: { companyId: ids.companyId, principalId: ids.principalId }, lock: jest.fn(),
+      },
+    });
+    secrets.delete(keyName);
+    await expect(runtime.requestAccountDeletion()).rejects.toThrow('MOBILE_DELETION_REAUTHENTICATION_REQUIRED');
+    expect(createDeletionRequest).not.toHaveBeenCalled();
+    secrets.set(keyName, 'a'.repeat(64));
+    const logout = jest.spyOn(runtime, 'logout').mockResolvedValue(undefined);
+    await expect(runtime.requestAccountDeletion()).resolves.toMatchObject({ status: 'PSEUDONYMIZATION_PENDING' });
+    expect(createDeletionRequest).toHaveBeenCalledWith(expect.objectContaining({ confirmation: 'DELETE_MY_ACCOUNT' }));
+    expect(logout).toHaveBeenCalledTimes(1);
   });
 
   it.each([

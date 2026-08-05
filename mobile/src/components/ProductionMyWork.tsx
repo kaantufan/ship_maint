@@ -1,25 +1,26 @@
 import { Text } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { FoundationPanel } from './FoundationPanel';
-import { SecureUnlockGate } from './SecureUnlockGate';
 import { WorkExecutionRunner } from './WorkExecutionRunner';
 import { useAppTheme } from '@/design/theme';
 import { useMobileRuntime } from '@/runtime/context';
+import { useWorkDetail } from '@/field/queries';
+import { WorkBoard } from './WorkBoard';
 
 export function ProductionMyWork() {
   const { t } = useTranslation();
   const { palette } = useAppTheme();
   const { runtime, snapshot } = useMobileRuntime();
+  const detail = useWorkDetail(snapshot.cachedWork?.workOrderId ?? null);
   const unavailable = snapshot.phase === 'ASSIGNED_WORK_UNAVAILABLE';
   const blocked = snapshot.phase === 'ACCESS_DISABLED' || snapshot.phase === 'STALE_AUTHORIZATION';
   const empty = snapshot.phase === 'READY' && !snapshot.cachedWork && !snapshot.draft;
+  const requester = snapshot.principal?.role === 'REQUESTER';
   return (
-    <SecureUnlockGate
-      initialState={blocked ? 'REVOKED' : 'LOCKED'}
-      lock={(session) => runtime.lockVault(session)}
-      unlock={() => runtime.unlock()}
-    >
-      {unavailable ? (
+    <>
+      {requester ? (
+        <WorkBoard />
+      ) : unavailable ? (
         <FoundationPanel
           descriptionKey="runtime.assignedWorkUnavailable.description"
           titleKey="runtime.assignedWorkUnavailable.title"
@@ -43,6 +44,7 @@ export function ProductionMyWork() {
           <WorkExecutionRunner
             cachedWork={snapshot.cachedWork}
             initialDraft={snapshot.draft}
+            inventoryItems={detail.query.data?.inventoryItems ?? []}
             onCaptureCleanupFailure={async () => { throw new Error('CAPTURE_PLAINTEXT_DELETE_FAILED'); }}
             onDiscardEvidence={(evidence) => runtime.discardEvidence(evidence)}
             onDraftChange={(draft) => runtime.persistDraft(draft)}
@@ -56,6 +58,6 @@ export function ProductionMyWork() {
           />
         </>
       )}
-    </SecureUnlockGate>
+    </>
   );
 }
