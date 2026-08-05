@@ -65,6 +65,7 @@ curl -fsS http://localhost:3001/api/health >/dev/null
 curl -fsS http://localhost:5173/ >/dev/null
 
 cd "$ROOT_DIR"
+E2E_ORGANIZATION="$AUDIT_COMPANY_ID" \
 E2E_ADMIN_EMAIL="audit.admin.${AUDIT_EMAIL_SUFFIX}@neryth.test" \
 E2E_ADMIN_PASSWORD="$AUDIT_USER_PASSWORD" \
 E2E_TECH_EMAIL="audit.technician.${AUDIT_EMAIL_SUFFIX}@neryth.test" \

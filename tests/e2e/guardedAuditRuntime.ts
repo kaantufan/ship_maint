@@ -54,6 +54,7 @@ export function requireGuardedAuditEnvironment(): GuardedAuditEnvironment {
         || !/^[a-f0-9]{48,128}$/.test(runNonce)
         || !/^[a-f0-9]{64}$/.test(databaseFingerprint)
         || process.env.E2E_ADMIN_EMAIL !== expectedAdminEmail
+        || process.env.E2E_ORGANIZATION !== companyId
         || process.env.SENDGRID_INVITATION_SMTP_ENABLED !== 'false'
         || process.env.SENDGRID_EVENT_WEBHOOK_ENABLED !== 'false'
         || process.env.EMAIL_DELIVERY_WEBHOOK_ENABLED !== 'false'
