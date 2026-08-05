@@ -76,7 +76,14 @@ function database(publicKey: string) {
         },
         mobileSyncSnapshot: {
             deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
-            findFirst: vi.fn(async ({ where }: any) => snapshots.find((snapshot) => snapshot.id === where.id) ?? null),
+            findFirst: vi.fn(async ({ where }: any) => {
+                if (where.id) return snapshots.find((snapshot) => snapshot.id === where.id) ?? null;
+                return [...snapshots].reverse().find((snapshot) => (
+                    snapshot.facilityId === where.facilityId
+                    && snapshot.userId === where.userId
+                    && snapshot.authzFingerprint === where.authzFingerprint
+                )) ?? null;
+            }),
             create: vi.fn(async ({ data }: any) => {
                 const row = { createdAt: NOW, ...data };
                 snapshots.push(row);
@@ -88,10 +95,13 @@ function database(publicKey: string) {
                 snapshotItems.push(...data.map((item: any) => ({ id: crypto.randomUUID(), ...item })));
                 return { count: data.length };
             }),
-            findMany: vi.fn(async ({ where, take }: any) => snapshotItems
-                .filter((item) => item.snapshotId === where.snapshotId && item.sortKey > where.sortKey.gt)
-                .sort((left, right) => left.sortKey.localeCompare(right.sortKey))
-                .slice(0, take)),
+            findMany: vi.fn(async ({ where, take }: any) => {
+                const rows = snapshotItems
+                    .filter((item) => item.snapshotId === where.snapshotId
+                        && (!where.sortKey?.gt || item.sortKey > where.sortKey.gt))
+                    .sort((left, right) => left.sortKey.localeCompare(right.sortKey));
+                return take === undefined ? rows : rows.slice(0, take);
+            }),
         },
         workOrder: { findMany: vi.fn().mockResolvedValue([]) },
     };
@@ -384,6 +394,45 @@ describe('mobile durable batch acceptance', () => {
         expect(completed.changes).toEqual([
             expect.objectContaining({ entityId: IDS.entity, tombstone: true, payload: {} }),
         ]);
+    });
+
+    it('reconciles web-side assignment drift with a fresh authoritative snapshot and removal tombstones', async () => {
+        const data = fixture();
+        const state = database(data.publicKey);
+        const work = (id: string, title: string) => ({
+            id,
+            version: 1,
+            title,
+            updatedAt: NOW,
+            part: null,
+            checklist: [],
+        });
+        state.db.workOrder.findMany.mockResolvedValueOnce([work(IDS.entity, 'Old assignment')]);
+        const service = createMobileSyncService({
+            tenantDb: () => state.db,
+            tokenService: data.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+        const initial = await service.getMyWork(auth(), IDS.facility, { limit: 50 });
+
+        state.db.workOrder.findMany.mockResolvedValueOnce([work(IDS.entityTwo, 'New assignment')]);
+        const reconciled = await service.getMyWork(auth(), IDS.facility, {
+            cursor: initial.nextCursor,
+            limit: 50,
+        });
+
+        expect(reconciled.cursor).toBe(initial.nextCursor);
+        expect(reconciled.changes).toEqual(expect.arrayContaining([
+            expect.objectContaining({ entityId: IDS.entity, tombstone: true, payload: {} }),
+            expect.objectContaining({
+                entityId: IDS.entityTwo,
+                tombstone: false,
+                payload: expect.objectContaining({ workOrderId: IDS.entityTwo, title: 'New assignment' }),
+            }),
+        ]));
+        const current = reconciled.changes.find((change: any) => change.entityId === IDS.entityTwo);
+        expect(MobileMyWorkSnapshotPayloadSchema.safeParse(current?.payload).success).toBe(true);
     });
 
     it('keeps snapshot pagination stable across live inserts/deletes and returns a stable empty incremental cursor', async () => {

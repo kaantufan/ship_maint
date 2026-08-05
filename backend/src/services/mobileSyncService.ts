@@ -508,6 +508,28 @@ export function createMobileSyncService(dependencies: {
                         'Assigned work has more checklist items than the mobile projection can safely carry',
                     );
                 }
+                const previousSnapshot = await tx.mobileSyncSnapshot.findFirst({
+                    where: {
+                        facilityId,
+                        userId: auth.user.id,
+                        authzFingerprint: auth.authzFingerprint,
+                        expiresAt: { gt: now() },
+                    },
+                    select: { id: true },
+                    orderBy: { createdAt: 'desc' },
+                });
+                const previousItems = previousSnapshot
+                    ? await tx.mobileSyncSnapshotItem.findMany({
+                        where: { snapshotId: previousSnapshot.id },
+                        select: { entityType: true, entityId: true, payload: true },
+                    })
+                    : [];
+                const currentWorkOrderIds = new Set(workOrders.map((workOrder: any) => workOrder.id));
+                const tombstones = previousItems.filter((item: any) => (
+                    item.entityType === 'WorkOrder'
+                    && item.payload?.tombstone !== true
+                    && !currentWorkOrderIds.has(item.entityId)
+                ));
                 const snapshotId = crypto.randomUUID();
                 const createdAt = now();
                 const created = await tx.mobileSyncSnapshot.create({
@@ -521,9 +543,10 @@ export function createMobileSyncService(dependencies: {
                         expiresAt: new Date(createdAt.getTime() + 30 * 60 * 1_000),
                     },
                 });
-                if (workOrders.length > 0) {
+                if (workOrders.length > 0 || tombstones.length > 0) {
                     await tx.mobileSyncSnapshotItem.createMany({
-                        data: workOrders.map((workOrder: any) => {
+                        data: [
+                            ...workOrders.map((workOrder: any) => {
                             const projection = myWorkProjection(auth, facilityId, workOrder, createdAt);
                             return {
                                 companyId: auth.user.companyId,
@@ -538,10 +561,29 @@ export function createMobileSyncService(dependencies: {
                                     changeId: deterministicSnapshotId(`${auth.user.companyId}:${auth.user.id}:${facilityId}:WorkOrder:${workOrder.id}:${watermark}`),
                                     serverVersion: String(workOrder.version),
                                     changedAt: createdAt.toISOString(),
+                                    tombstone: false,
                                     data: projection,
                                 },
                             };
-                        }),
+                            }),
+                            ...tombstones.map((item: any) => ({
+                                companyId: auth.user.companyId,
+                                facilityId,
+                                userId: auth.user.id,
+                                snapshotId,
+                                entityType: 'WorkOrder',
+                                entityId: item.entityId,
+                                sortKey: `WorkOrder:${item.entityId}`,
+                                payload: {
+                                    sequence: (watermark > 0n ? watermark : 1n).toString(),
+                                    changeId: deterministicSnapshotId(`${auth.user.companyId}:${auth.user.id}:${facilityId}:WorkOrder:${item.entityId}:${watermark}:tombstone`),
+                                    serverVersion: item.payload?.serverVersion ?? 'deleted',
+                                    changedAt: createdAt.toISOString(),
+                                    tombstone: true,
+                                    data: {},
+                                },
+                            })),
+                        ],
                     });
                 }
                 return created;
@@ -585,7 +627,7 @@ export function createMobileSyncService(dependencies: {
                     entityType: item.entityType,
                     entityId: item.entityId,
                     serverVersion: item.payload.serverVersion,
-                    tombstone: false,
+                    tombstone: item.payload.tombstone === true,
                     payload: item.payload.data,
                     changedAt: item.payload.changedAt,
                 })),
@@ -656,9 +698,20 @@ export function createMobileSyncService(dependencies: {
             throw new MobileApiError(503, 'MOBILE_FIELD_OPERATIONS_DISABLED', 'Mobile field operations are temporarily disabled');
         }
 
+        const cursorState = input.cursor
+            ? cursorCodec.verify(input.cursor, {
+                companyId: auth.user.companyId,
+                principalId: auth.user.id,
+                facilityId,
+            })
+            : null;
         const page = await getChanges(auth, facilityId, input, protocolVersion);
+        if (!cursorState || cursorState.snapshotId) return page;
+        if (page.changes.length === 0) {
+            const refreshed = await getChanges(auth, facilityId, { limit: input.limit }, protocolVersion);
+            return { ...refreshed, cursor: input.cursor ?? null };
+        }
         const incremental = page.changes.filter((change: any) => change.payload?.snapshot !== true);
-        if (incremental.length === 0) return page;
 
         const directWorkOrderIds = new Set<string>();
         const partIds = new Set<string>();
