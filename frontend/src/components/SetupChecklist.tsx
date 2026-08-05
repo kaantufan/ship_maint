@@ -115,7 +115,7 @@ export default function SetupChecklist({ facilityCount, personnelCount, partsCou
     };
 
     return (
-        <div className="card card-opaque p-5">
+        <div className="card p-5">
             <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
                     <h3 className="text-base font-semibold text-n-text">{t("onboarding.setup.title", "Complete your setup")}</h3>
