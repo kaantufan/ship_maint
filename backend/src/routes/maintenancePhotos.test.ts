@@ -461,7 +461,7 @@ describe('maintenance photo authorization and compensation', () => {
                 user: makeUser(),
                 params: { id: 'maintenance-1' },
                 files: [{ buffer: Buffer.from('image'), originalname: 'photo.jpg' }],
-            } as any, res
+            } as never, res
         );
 
         expect(res.statusCode).toBe(201);
@@ -477,7 +477,7 @@ describe('maintenance photo authorization and compensation', () => {
                 user: makeUser(),
                 params: { id: 'maintenance-1' },
                 files: [{ buffer: Buffer.from('image'), originalname: 'photo.jpg' }],
-            } as any, res
+            } as never, res
         );
 
         expect(res.statusCode).toBe(403);
@@ -603,7 +603,7 @@ describe('maintenance photo authorization and compensation', () => {
                 user: makeUser(),
                 params: { id: 'maintenance-1' },
                 files: [{ buffer: Buffer.from('image'), originalname: 'photo.jpg' }],
-            } as any, res
+            } as never, res
         );
 
         expect(mockDeletePhoto).toHaveBeenCalledWith(
@@ -747,7 +747,7 @@ describe('maintenance photo authorization and compensation', () => {
             {
                 user: makeUser(),
                 params: { id: 'maintenance-1', photoId: 'photo-1' },
-            } as any, res
+            } as never, res
         );
 
         expect(db.photo.delete).toHaveBeenCalledWith({ where: { id: 'photo-1' } });

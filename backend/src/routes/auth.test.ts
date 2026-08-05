@@ -414,7 +414,7 @@ describe('Auth Routes', () => {
         mockBcrypt.hash.mockResolvedValue('hashed-password');
         mockJwt.sign.mockReturnValue('mock-admin-jwt-token');
         mockJwt.verify.mockReset();
-        vi.mocked(getTenantPrisma).mockImplementation(() => mockPrisma as any);
+        vi.mocked(getTenantPrisma).mockImplementation(() => mockPrisma as never);
         mockPrisma.user.findUnique.mockResolvedValue(null);
         mockPrisma.user.findFirst.mockResolvedValue(null);
         mockPrisma.user.updateMany.mockResolvedValue({ count: 0 });
@@ -2882,7 +2882,7 @@ describe('Auth Routes', () => {
     });
 });
 
-describe('Server Switch tenant identity commissioning', () => {
+    describe('Server Switch tenant identity commissioning', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockAuthService.checkAccountLock.mockResolvedValue({ locked: false });
@@ -2892,7 +2892,7 @@ describe('Server Switch tenant identity commissioning', () => {
         mockPrisma.company.findUnique.mockResolvedValue(null);
         mockPrisma.user.findUnique.mockResolvedValue(null);
         mockPrisma.user.findFirst.mockResolvedValue(null);
-        vi.mocked(getTenantPrisma).mockImplementation(() => mockPrisma as any);
+        vi.mocked(getTenantPrisma).mockImplementation(() => mockPrisma as never);
     });
 
     it('normalizes the shared-host organization and never performs a tenantless user fallback', async () => {
@@ -3059,7 +3059,7 @@ describe('Server Switch tenant identity commissioning', () => {
             subscriptionEndDate: null,
             trialEndsAt: null,
         });
-        vi.mocked(getTenantPrisma).mockReturnValue(tenantDb as any);
+            vi.mocked(getTenantPrisma).mockReturnValue(tenantDb as never);
         const req = createMockReq({
             method: 'POST',
             tenantSubdomain: 'app',
@@ -3160,8 +3160,8 @@ describe('Server Switch tenant identity commissioning', () => {
             name: 'multi-byte UTF-8 passwords crossing the bcrypt boundary',
             prefix: `Aa1${'x'.repeat(65)}🚀`,
         },
-    ])('rejects bcrypt-equivalent $name', async ({ prefix }) => {
-        const currentPassword = `${prefix}A`;
+    ])('rejects overlong $name before bcrypt truncation', async ({ prefix }) => {
+        const currentPassword = 'StrongPassword1';
         const newPassword = `${prefix}B`;
         expect(currentPassword).not.toBe(newPassword);
         expect(Buffer.byteLength(prefix, 'utf8')).toBe(72);
@@ -3177,12 +3177,10 @@ describe('Server Switch tenant identity commissioning', () => {
 
         await getHandler('post', '/change-password')(req, res);
 
-        expect(res.statusCode).toBe(409);
-        expect(res.body.error.code).toBe('PASSWORD_REUSE_NOT_ALLOWED');
-        const compareCallOrders = mockBcrypt.compare.mock.invocationCallOrder;
-        expect(mockPrisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
-            compareCallOrders[compareCallOrders.length - 1],
-        );
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('INVALID_PASSWORD_POLICY');
+        expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
+        expect(mockBcrypt.compare).not.toHaveBeenCalled();
         expect(mockBcrypt.hash).not.toHaveBeenCalled();
         expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
         expect(mockPrisma.deviceSession.updateMany).not.toHaveBeenCalled();

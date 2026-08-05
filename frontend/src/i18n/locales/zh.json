@@ -215,7 +215,7 @@
     "enterValidCredentials": "请输入有效的电子邮件或用户名",
     "passwordRequired": "密码为必填项",
     "passwordMinLength": "密码至少需要8个字符",
-    "passwordPolicy": "密码必须包含 8–128 个字符，并包含大写字母、小写字母和数字。",
+    "passwordPolicy": "密码必须为 8–72 个 UTF-8 字节，并包含大写字母、小写字母和数字。",
     "organization": "组织代码",
     "organizationPlaceholder": "your-company",
     "organizationRequired": "组织代码为必填项",

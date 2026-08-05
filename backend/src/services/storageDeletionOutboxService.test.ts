@@ -50,7 +50,11 @@ function db() {
             deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
-    } as any;
+    };
+}
+
+function asTenantDb<T>(tenantDb: T): never {
+    return tenantDb as never;
 }
 
 describe('storage deletion outbox', () => {
@@ -63,7 +67,7 @@ describe('storage deletion outbox', () => {
     it('queues the object key in the same tenant transaction', async () => {
         const tenantDb = db();
 
-        await queueStorageDeletion(tenantDb, 'company-1', 'company-1/manuals/file.pdf');
+        await queueStorageDeletion(asTenantDb(tenantDb), 'company-1', 'company-1/manuals/file.pdf');
 
         expect(tenantDb.storageDeletionOutbox.upsert).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -81,7 +85,7 @@ describe('storage deletion outbox', () => {
         const tenantDb = db();
 
         await expect(queueStorageDeletion(
-            tenantDb,
+            asTenantDb(tenantDb),
             'company-1',
             'company-2/manuals/file.pdf',
         )).rejects.toThrow('STORAGE_OBJECT_KEY_SCOPE_INVALID');
@@ -96,7 +100,7 @@ describe('storage deletion outbox', () => {
     ])('rejects malformed opaque object key %s before queueing', async (objectKey) => {
         const tenantDb = db();
 
-        await expect(queueStorageDeletion(tenantDb, 'company-1', objectKey))
+        await expect(queueStorageDeletion(asTenantDb(tenantDb), 'company-1', objectKey))
             .rejects.toThrow('STORAGE_OBJECT_KEY_SCOPE_INVALID');
         expect(tenantDb.storageDeletionOutbox.upsert).not.toHaveBeenCalled();
     });
@@ -104,7 +108,7 @@ describe('storage deletion outbox', () => {
     it('acknowledges the outbox only after object deletion succeeds', async () => {
         const tenantDb = db();
 
-        await expect(processStorageDeletion(tenantDb, 'company-1', 'deletion-1'))
+        await expect(processStorageDeletion(asTenantDb(tenantDb), 'company-1', 'deletion-1'))
             .resolves.toBe(true);
         expect(mocks.deleteObject).toHaveBeenCalledWith('company-1/manuals/file.pdf');
         expect(tenantDb.storageDeletionOutbox.deleteMany).toHaveBeenCalledWith({
@@ -116,7 +120,7 @@ describe('storage deletion outbox', () => {
         const tenantDb = db();
         mocks.deleteObject.mockRejectedValue(new Error('provider unavailable'));
 
-        await expect(processStorageDeletion(tenantDb, 'company-1', 'deletion-1'))
+        await expect(processStorageDeletion(asTenantDb(tenantDb), 'company-1', 'deletion-1'))
             .resolves.toBe(false);
         expect(tenantDb.storageDeletionOutbox.deleteMany).not.toHaveBeenCalled();
         expect(tenantDb.storageDeletionOutbox.updateMany).toHaveBeenCalledWith({
@@ -138,7 +142,7 @@ describe('storage deletion outbox', () => {
             attempts: 0,
         });
 
-        await expect(processStorageDeletion(tenantDb, 'company-1', 'deletion-1'))
+        await expect(processStorageDeletion(asTenantDb(tenantDb), 'company-1', 'deletion-1'))
             .resolves.toBe(false);
         expect(mocks.deleteObject).not.toHaveBeenCalled();
         expect(tenantDb.storageDeletionOutbox.updateMany).toHaveBeenCalledWith({
@@ -155,7 +159,7 @@ describe('storage deletion outbox', () => {
         const tenantDb = db();
         tenantDb.storageDeletionOutbox.findFirst.mockRejectedValue(new Error('database unavailable'));
 
-        await expect(processStorageDeletion(tenantDb, 'company-1', 'deletion-1'))
+        await expect(processStorageDeletion(asTenantDb(tenantDb), 'company-1', 'deletion-1'))
             .resolves.toBe(false);
         expect(mocks.deleteObject).not.toHaveBeenCalled();
         expect(mocks.loggerWarn).toHaveBeenCalledWith(
@@ -169,7 +173,7 @@ describe('storage deletion outbox', () => {
         mocks.deleteObject.mockRejectedValue(new Error('provider unavailable'));
         tenantDb.storageDeletionOutbox.updateMany.mockRejectedValue(new Error('database unavailable'));
 
-        await expect(processStorageDeletion(tenantDb, 'company-1', 'deletion-1'))
+        await expect(processStorageDeletion(asTenantDb(tenantDb), 'company-1', 'deletion-1'))
             .resolves.toBe(false);
         expect(mocks.loggerWarn).toHaveBeenCalled();
         expect(JSON.stringify(mocks.loggerWarn.mock.calls)).not.toContain('manuals/file.pdf');
@@ -179,7 +183,7 @@ describe('storage deletion outbox', () => {
         const tenantDb = db();
         tenantDb.storageDeletionOutbox.deleteMany.mockRejectedValue(new Error('database unavailable'));
 
-        await expect(processStorageDeletion(tenantDb, 'company-1', 'deletion-1'))
+        await expect(processStorageDeletion(asTenantDb(tenantDb), 'company-1', 'deletion-1'))
             .resolves.toBe(false);
         expect(mocks.deleteObject).toHaveBeenCalledWith('company-1/manuals/file.pdf');
         expect(tenantDb.storageDeletionOutbox.updateMany).toHaveBeenCalledWith({
@@ -193,8 +197,8 @@ describe('storage deletion outbox', () => {
         const tenantDb = db();
 
         await expect(Promise.all([
-            processStorageDeletion(tenantDb, 'company-1', 'deletion-1'),
-            processStorageDeletion(tenantDb, 'company-1', 'deletion-1'),
+            processStorageDeletion(asTenantDb(tenantDb), 'company-1', 'deletion-1'),
+            processStorageDeletion(asTenantDb(tenantDb), 'company-1', 'deletion-1'),
         ])).resolves.toEqual([true, true]);
         expect(mocks.deleteObject).toHaveBeenCalledTimes(2);
         expect(tenantDb.storageDeletionOutbox.deleteMany).toHaveBeenCalledTimes(2);

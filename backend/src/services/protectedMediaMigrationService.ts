@@ -7,6 +7,7 @@ import {
     assertTenantOwnedStorageKey,
     type IStorageService,
 } from './storageService';
+import { getTenantPrisma } from '../config/tenantPrisma';
 
 export const PROTECTED_MEDIA_SOURCE_CLEANUP_APPROVAL =
     'DELETE_MIGRATED_PROTECTED_MEDIA_SOURCE';
@@ -19,11 +20,11 @@ type MigrationMode = 'dry-run' | 'apply' | 'cleanup-source';
 
 type PlatformDb = {
     company: {
-        findMany(args: any): PromiseLike<Array<{ id: string }>>;
+        findMany(args: Prisma.CompanyFindManyArgs): PromiseLike<Array<{ id: string }>>;
     };
 };
 
-type TenantDb = any;
+type TenantDb = ReturnType<typeof getTenantPrisma>;
 
 type LegacyDocument = {
     id: string;
@@ -312,42 +313,55 @@ async function listCompanies(platformDb: PlatformDb): Promise<string[]> {
 }
 
 async function listLegacyResources(db: TenantDb, companyId: string): Promise<LegacyResource[]> {
-    const collect = async <T>(delegate: any, select: Record<string, boolean>): Promise<T[]> => {
+    const collect = async <T>(
+        readPage: (cursor?: string) => PromiseLike<T[]>,
+    ): Promise<T[]> => {
         const rows: T[] = [];
         let cursor: string | undefined;
         while (true) {
-            const page = await delegate.findMany({
-                where: {
-                    OR: [
-                        { filePath: { startsWith: 'uploads/' } },
-                        { filePath: { startsWith: '/uploads/' } },
-                    ],
-                },
-                select,
-                orderBy: { id: 'asc' },
-                take: PAGE_SIZE,
-                ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-            }) as T[];
+            const page = await readPage(cursor);
             rows.push(...page);
             if (page.length < PAGE_SIZE) break;
             cursor = (page[page.length - 1] as { id: string }).id;
         }
         return rows;
     };
-    const documents = await collect<LegacyDocument>(db.document, {
-        id: true,
-        companyId: true,
-        filePath: true,
-        fileName: true,
-        fileType: true,
-        fileSize: true,
-    });
-    const photos = await collect<LegacyPhoto>(db.photo, {
-        id: true,
-        companyId: true,
-        filePath: true,
-        fileName: true,
-    });
+    const documents = await collect<LegacyDocument>((cursor) => db.document.findMany({
+        where: {
+            OR: [
+                { filePath: { startsWith: 'uploads/' } },
+                { filePath: { startsWith: '/uploads/' } },
+            ],
+        },
+        select: {
+            id: true,
+            companyId: true,
+            filePath: true,
+            fileName: true,
+            fileType: true,
+            fileSize: true,
+        },
+        orderBy: { id: 'asc' },
+        take: PAGE_SIZE,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    }));
+    const photos = await collect<LegacyPhoto>((cursor) => db.photo.findMany({
+        where: {
+            OR: [
+                { filePath: { startsWith: 'uploads/' } },
+                { filePath: { startsWith: '/uploads/' } },
+            ],
+        },
+        select: {
+            id: true,
+            companyId: true,
+            filePath: true,
+            fileName: true,
+        },
+        orderBy: { id: 'asc' },
+        take: PAGE_SIZE,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    }));
     const resources: LegacyResource[] = [
         ...documents.map((document) => ({ ...document, resourceType: 'DOCUMENT' as const })),
         ...photos.map((photo) => ({ ...photo, resourceType: 'PHOTO' as const })),
@@ -365,7 +379,7 @@ async function commitMigration(
     sourceSha256: string,
     sourceSize: number,
 ): Promise<'migrated' | 'already-migrated'> {
-    return db.$transaction(async (tx: TenantDb) => {
+    return db.$transaction(async (tx) => {
         const table = resource.resourceType === 'DOCUMENT' ? 'documents' : 'photos';
         const locked = await tx.$queryRaw(Prisma.sql`
             SELECT "id", "filePath"
@@ -393,15 +407,23 @@ async function commitMigration(
             fail('LEGACY_MEDIA_COMPARE_AND_SET_CONFLICT');
         }
 
-        const delegate = resource.resourceType === 'DOCUMENT' ? tx.document : tx.photo;
-        const updated = await delegate.updateMany({
-            where: {
-                id: resource.id,
-                companyId: resource.companyId,
-                filePath: resource.filePath,
-            },
-            data: { filePath: objectKey },
-        });
+        const updated = resource.resourceType === 'DOCUMENT'
+            ? await tx.document.updateMany({
+                where: {
+                    id: resource.id,
+                    companyId: resource.companyId,
+                    filePath: resource.filePath,
+                },
+                data: { filePath: objectKey },
+            })
+            : await tx.photo.updateMany({
+                where: {
+                    id: resource.id,
+                    companyId: resource.companyId,
+                    filePath: resource.filePath,
+                },
+                data: { filePath: objectKey },
+            });
         if (updated.count !== 1) fail('LEGACY_MEDIA_COMPARE_AND_SET_CONFLICT');
 
         await tx.protectedMediaMigration.create({
@@ -456,11 +478,15 @@ async function cleanupLedgerSource(
         ledger.objectKey,
         objectCategory(ledger.resourceType),
     );
-    const delegate = ledger.resourceType === 'DOCUMENT' ? db.document : db.photo;
-    const current = await delegate.findFirst({
-        where: { id: ledger.resourceId, companyId: ledger.companyId },
-        select: { filePath: true },
-    });
+    const current = ledger.resourceType === 'DOCUMENT'
+        ? await db.document.findFirst({
+            where: { id: ledger.resourceId, companyId: ledger.companyId },
+            select: { filePath: true },
+        })
+        : await db.photo.findFirst({
+            where: { id: ledger.resourceId, companyId: ledger.companyId },
+            select: { filePath: true },
+        });
     if (!current || current.filePath !== ledger.objectKey) {
         fail('PROTECTED_MEDIA_CURRENT_ROW_MISMATCH');
     }

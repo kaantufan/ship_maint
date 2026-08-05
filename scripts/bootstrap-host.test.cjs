@@ -105,7 +105,7 @@ test('termination exits non-zero after cleanup and never resumes bootstrap execu
   child.stderr?.on('data', (chunk) => { stderr += chunk; });
   t.after(() => {
     if (child.exitCode === null && child.signalCode === null) {
-      try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+      try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already stopped */ }
     }
   });
   const deadline = Date.now() + 3000;
@@ -162,5 +162,10 @@ test('apply path contains fail-closed OS, ownership, firewall and timer contract
   assert.match(source, /sshd_ancestor/);
   assert.match(source, /journalctl[\s\S]*_COMM=sshd/);
   assert.match(source, /Accepted publickey for/);
+  assert.match(source, /SSH connection did not use the inventory target port/);
+  assert.match(source, /sshPort must already be an effective sshd port before phase one/);
+  assert.ok(source.indexOf('SSHD_BINARY=') < source.indexOf('apt-get update'));
+  assert.match(source, /outside inventory sshAllowedCidrs/);
+  assert.match(source, /local_port=%s/);
   assert.ok(source.indexOf('usermod -aG docker') > confirmationGate);
 });

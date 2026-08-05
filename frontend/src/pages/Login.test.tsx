@@ -1,3 +1,4 @@
+import type { HTMLAttributes, ReactNode } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -31,6 +32,11 @@ vi.mock('react-i18next', () => ({
         t: (key: string, fallback?: string) => fallback ?? key,
     }),
 }));
+type MotionDivProps = HTMLAttributes<HTMLDivElement> & {
+    children?: ReactNode;
+    initial?: unknown;
+    animate?: unknown;
+};
 vi.mock('framer-motion', () => ({
     motion: {
         div: ({
@@ -38,7 +44,7 @@ vi.mock('framer-motion', () => ({
             initial: _initial,
             animate: _animate,
             ...props
-        }: React.HTMLAttributes<HTMLDivElement> & { initial?: unknown; animate?: unknown }) => (
+        }: MotionDivProps) => (
             <div {...props}>{children}</div>
         ),
     },

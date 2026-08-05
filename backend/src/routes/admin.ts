@@ -24,6 +24,7 @@ import {
     isValidOrganizationCode,
     normalizeOrganizationCode,
 } from '../utils/organizationCode';
+import { isBcryptCompatiblePassword } from '../utils/passwordPolicy';
 
 const resolveCname = promisify(dns.resolveCname);
 const router = Router();
@@ -1175,7 +1176,11 @@ router.get('/users', requireAdminPermission('adminUser.read'), async (req: Reque
 router.post('/users', requireAuditedAdminPermission('adminUser.manage', 'ADMIN_USER_CREATE'), requireAuditedAdminStepUp('ADMIN_USER_CREATE'),
     body('email').isEmail().normalizeEmail(),
     body('name').trim().isLength({ min: 2, max: 100 }),
-    body('password').isLength({ min: 12 }).matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/).withMessage('Password must be 12+ chars with uppercase, lowercase, and a number'),
+    body('password')
+        .isLength({ min: 12 })
+        .matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/)
+        .custom(isBcryptCompatiblePassword)
+        .withMessage('Password must be 12+ characters, at most 72 UTF-8 bytes, with uppercase, lowercase, and a number'),
     body('role').isIn(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'PLATFORM_SUPPORT']),
     async (req: Request, res: Response) => {
         try {
@@ -1343,7 +1348,10 @@ router.post('/users/:id/reset-password',
     requireAuditedAdminPermission('adminUser.manage', 'ADMIN_USER_PASSWORD_RESET'),
     requireAuditedAdminStepUp('ADMIN_USER_PASSWORD_RESET'),
     param('id').isUUID(),
-    body('newPassword').isLength({ min: 12 }).matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/),
+    body('newPassword')
+        .isLength({ min: 12 })
+        .matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/)
+        .custom(isBcryptCompatiblePassword),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);

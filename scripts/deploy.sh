@@ -9,9 +9,26 @@
 
 set -Eeuo pipefail
 
+# Docker and Compose target selection is a trust boundary. Refuse inherited
+# ambient routing before assigning any deploy variables or touching a daemon.
+for ambient_docker_variable in \
+    COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PATH_SEPARATOR \
+    DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG DOCKER_CERT_PATH DOCKER_TLS_VERIFY; do
+    if [ "${!ambient_docker_variable+x}" = x ]; then
+        printf '❌ Refusing inherited Docker/Compose routing variable: %s\n' "$ambient_docker_variable" >&2
+        exit 1
+    fi
+done
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
+COMPOSE_PROJECT_NAME="$(basename "$PROJECT_DIR" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_-]//g')"
+[[ "$COMPOSE_PROJECT_NAME" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || {
+    echo '❌ Canonical Compose project identity is unsafe or empty.' >&2
+    exit 1
+}
+export COMPOSE_PROJECT_NAME
 # shellcheck source=scripts/lib/deploy-rollback.sh
 source "${SCRIPT_DIR}/lib/deploy-rollback.sh"
 # shellcheck source=scripts/lib/caddy-env-guard.sh
@@ -457,7 +474,7 @@ require_empty_host_state() {
         echo "❌ Empty-host bootstrap refuses an existing release-image manifest."
         return 1
     fi
-    compose_project="${COMPOSE_PROJECT_NAME:-$(basename "$PROJECT_DIR" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_-]//g')}"
+    compose_project="$COMPOSE_PROJECT_NAME"
     [[ "$compose_project" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || {
         echo "❌ Compose project identity is unsafe or empty."
         return 1
@@ -1128,8 +1145,10 @@ reconcile_cron() {
                     }
                 done
             fi
-            updated_crontab="$(grep -Fv "${SCRIPT_DIR}/backup.sh" <<<"$updated_crontab" || true)"
-            updated_crontab="$(grep -Fv "${SCRIPT_DIR}/monitor.sh" <<<"$updated_crontab" || true)"
+            updated_crontab="$(awk '
+                /\/(neryth[^[:space:]]*|ship_maint)\/scripts\/(backup|monitor)\.sh([[:space:]]|$)/ { next }
+                { print }
+            ' <<<"$updated_crontab")"
             if [ "$updated_crontab" != "$current_crontab" ]; then
                 printf '%s\n' "$updated_crontab" | sed '/^[[:space:]]*$/d' | crontab -
                 echo "📅 Retired legacy Neryth cron entries; systemd is the sole schedule owner."

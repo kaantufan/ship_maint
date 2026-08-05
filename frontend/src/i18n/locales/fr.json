@@ -215,7 +215,7 @@
     "enterValidCredentials": "Entrez un e-mail ou nom d'utilisateur valide",
     "passwordRequired": "Le mot de passe est requis",
     "passwordMinLength": "Le mot de passe doit contenir au moins 8 caracteres",
-    "passwordPolicy": "Le mot de passe doit contenir entre 8 et 128 caractères, une majuscule, une minuscule et un chiffre.",
+    "passwordPolicy": "Le mot de passe doit contenir entre 8 et 72 octets UTF-8, une majuscule, une minuscule et un chiffre.",
     "organization": "Code d’organisation",
     "organizationPlaceholder": "votre-organisation",
     "organizationRequired": "Le code d’organisation est obligatoire",

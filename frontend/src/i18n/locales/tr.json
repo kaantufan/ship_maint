@@ -259,7 +259,7 @@
     "enterValidCredentials": "Geçerli bir e-posta veya kullanıcı adı girin",
     "passwordRequired": "Şifre gereklidir",
     "passwordMinLength": "Şifre en az 8 karakter olmalıdır",
-    "passwordPolicy": "Parola 8-128 karakter olmalı; büyük harf, küçük harf ve rakam içermelidir.",
+    "passwordPolicy": "Parola 8-72 UTF-8 bayt olmalı; büyük harf, küçük harf ve rakam içermelidir.",
     "organization": "Kuruluş kodu",
     "organizationPlaceholder": "kuruluşunuz",
     "organizationRequired": "Kuruluş kodu zorunludur",

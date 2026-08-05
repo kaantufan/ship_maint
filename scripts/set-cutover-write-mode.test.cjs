@@ -73,11 +73,16 @@ fi
   return { dir, project, state, fakeBin };
 }
 
-function runCutover(harness, args) {
+function runCutover(harness, args, extraEnv = {}) {
   return spawnSync('bash', [path.join(harness.project, 'scripts/set-cutover-write-mode.sh'), ...args], {
     cwd: harness.project,
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${harness.fakeBin}:/usr/bin:/bin`, NERYTH_STATE_DIR: harness.state },
+    env: {
+      ...process.env,
+      PATH: `${harness.fakeBin}:/usr/bin:/bin`,
+      NERYTH_STATE_DIR: harness.state,
+      ...extraEnv,
+    },
   });
 }
 
@@ -111,6 +116,13 @@ test('cutover switch is flocked, exact-SHA-bound, atomic and signal-safe', () =>
   assert.match(source, /trap .* HUP/);
   assert.match(source, /rollback_env/);
   assert.match(source, /docker compose.*backend worker/s);
+  assert.match(source, /\/tmp\/neryth-deploy\.lock/);
+  assert.match(source, /CUTOVER_OVERRIDE_FILE/);
+  assert.match(source, /image: \$BACKEND_IMAGE_BEFORE/);
+  assert.match(source, /image: \$WORKER_IMAGE_BEFORE/);
+  assert.match(source, /stop caddy/);
+  assert.match(source, /IRREVERSIBLE_ACTIVATION_STARTED=true/);
+  assert.match(source, /do not roll back automatically/);
   assert.doesNotMatch(source, /source ["']?\.env/);
 });
 
@@ -120,6 +132,18 @@ test('only blocked or enabled are accepted and the env key cannot be duplicated'
   assert.match(source, /CUTOVER_WRITE_MODE/);
   assert.match(source, /duplicate|exactly one/i);
   assert.match(source, /chmod 600/);
+});
+
+test('inherited environment cannot redirect cutover mutations to another Compose project or daemon', (t) => {
+  const harness = runtimeHarness(t);
+  const result = runCutover(
+    harness,
+    ['--dry-run', '--mode', 'enabled', '--expected-sha', expectedSha],
+    { COMPOSE_PROJECT_NAME: 'shadow-project', DOCKER_HOST: 'ssh://other-host' },
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /refusing inherited Docker\/Compose routing variable/);
+  assert.equal(fs.existsSync(path.join(harness.dir, 'docker.log')), false);
 });
 
 test('runtime switch changes only the mode, keeps a 0600 backup, and never prints secrets', (t) => {
@@ -133,6 +157,14 @@ test('runtime switch changes only the mode, keeps a 0600 backup, and never print
   assert.equal(backups.length, 1);
   assert.equal(fs.readFileSync(path.join(harness.state, backups[0]), 'utf8'), 'CUTOVER_WRITE_MODE=blocked\nSECRET_VALUE=never-print-this\n');
   assert.equal(fs.statSync(path.join(harness.state, backups[0])).mode & 0o777, 0o600);
+  const dockerLog = fs.readFileSync(path.join(harness.dir, 'docker.log'), 'utf8');
+  const caddyStop = dockerLog.indexOf('stop caddy');
+  const backendStart = dockerLog.indexOf('up -d --no-deps --force-recreate backend');
+  const workerStart = dockerLog.indexOf('up -d --no-deps --force-recreate worker');
+  const caddyStart = dockerLog.lastIndexOf('start caddy');
+  assert.ok(caddyStop >= 0 && caddyStop < backendStart);
+  assert.ok(backendStart < workerStart && workerStart < caddyStart);
+  assert.match(dockerLog, /\.cutover-images\.[^ ]+\.yml up -d --no-deps --force-recreate backend/);
 });
 
 test('failed restart restores the exact environment and recreates the prior mode', (t) => {

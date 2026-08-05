@@ -1,13 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { HTMLAttributes, ReactNode } from 'react';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 vi.mock('../components/NerythLogo', () => ({ default: () => <span data-testid="logo" /> }));
 vi.mock('../components/AuthTip', () => ({ default: () => <div data-testid="auth-tip" /> }));
 vi.mock('../components/LanguageSelector', () => ({ default: () => <div data-testid="language-selector" /> }));
+type MotionDivProps = HTMLAttributes<HTMLDivElement> & {
+    children?: ReactNode;
+    initial?: unknown;
+    animate?: unknown;
+    transition?: unknown;
+};
 vi.mock('framer-motion', () => ({
     motion: {
-        div: ({ children, initial: _initial, animate: _animate, transition: _transition, ...props }: any) => (
+        div: ({ children, initial: _initial, animate: _animate, transition: _transition, ...props }: MotionDivProps) => (
             <div {...props}>{children}</div>
         ),
     },

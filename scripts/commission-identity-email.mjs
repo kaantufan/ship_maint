@@ -8,7 +8,6 @@ import {
   existsSync, lstatSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { tmpdir } from 'node:os';
 
 const argv = process.argv.slice(2);
 let mode = 'fixtures';

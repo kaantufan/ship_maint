@@ -6,7 +6,7 @@ describe('admin bootstrap policy', () => {
         const status = vi.fn();
         const json = vi.fn();
         const response = { status, json };
-        getAdminBootstrapPolicy({} as any, response as any);
+        getAdminBootstrapPolicy({} as never, response as never);
         expect(status).not.toHaveBeenCalled();
         expect(json).toHaveBeenCalledWith({
             success: true,
@@ -35,9 +35,9 @@ describe('admin bootstrap enrollment gate', () => {
         };
         const response = responseDouble();
         const next = vi.fn();
-        await createAdminBootstrapEnrollmentGuard(db as any)(
-            { adminUser: { id: 'admin-1' } } as any,
-            response as any,
+        await createAdminBootstrapEnrollmentGuard(db as never)(
+            { adminUser: { id: 'admin-1' } } as never,
+            response as never,
             next,
         );
         expect(next).not.toHaveBeenCalled();
@@ -51,9 +51,9 @@ describe('admin bootstrap enrollment gate', () => {
             adminRecoveryCode: { count: vi.fn().mockResolvedValue(10) },
         };
         const next = vi.fn();
-        await createAdminBootstrapEnrollmentGuard(db as any)(
-            { adminUser: { id: 'admin-1' } } as any,
-            responseDouble() as any,
+        await createAdminBootstrapEnrollmentGuard(db as never)(
+            { adminUser: { id: 'admin-1' } } as never,
+            responseDouble() as never,
             next,
         );
         expect(next).toHaveBeenCalledOnce();
@@ -66,9 +66,9 @@ describe('admin bootstrap enrollment gate', () => {
             adminRecoveryCode: { count: vi.fn().mockResolvedValue(0) },
         };
         const next = vi.fn();
-        await createAdminBootstrapEnrollmentGuard(db as any)(
-            { adminUser: { id: 'admin-1' } } as any,
-            responseDouble() as any,
+        await createAdminBootstrapEnrollmentGuard(db as never)(
+            { adminUser: { id: 'admin-1' } } as never,
+            responseDouble() as never,
             next,
         );
         expect(next).toHaveBeenCalledWith(storageError);
