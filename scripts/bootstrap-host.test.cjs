@@ -33,8 +33,12 @@ test('dry-run validates inventory without requiring root or mutating the host', 
   fs.writeFileSync(file, JSON.stringify(inventory()), { mode: 0o600 });
   const result = spawnSync('bash', [script, '--dry-run', '--inventory', file], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr || result.stdout);
-  assert.match(result.stdout, /DRY_RUN_OK/);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.result, 'DRY_RUN_OK');
+  assert.equal(output.scope, 'inventory');
+  assert.equal(output.host, 'neryth-prod-1');
   assert.doesNotMatch(result.stdout, /AAAAC3/);
+  assert.doesNotMatch(result.stdout, /ROOT_DRY_RUN_PREFLIGHT/);
 });
 
 test('dry-run does not require jq before the host package bootstrap', (t) => {
@@ -52,6 +56,7 @@ test('dry-run does not require jq before the host package bootstrap', (t) => {
   });
   assert.equal(result.status, 0, result.stderr || result.stdout);
   assert.match(result.stdout, /DRY_RUN_OK/);
+  assert.equal(result.stderr, '', 'non-root dry-run must not need host commands outside its JSON validator');
 });
 
 test('hostile inventory and unsafe paths fail before any apply action', (t) => {
@@ -127,10 +132,17 @@ test('termination exits non-zero after cleanup and never resumes bootstrap execu
 
 test('apply path contains fail-closed OS, ownership, firewall and timer contracts', () => {
   const source = fs.readFileSync(script, 'utf8');
+  const runbook = fs.readFileSync(path.join(root, 'docs/runbooks/server-switch-runbook.md'), 'utf8');
   assert.match(source, /VERSION_ID.*24\.04/);
   assert.match(source, /id -u.*-ne 0/);
   assert.match(source, /PasswordAuthentication no/);
   assert.match(source, /PermitRootLogin no/);
+  assert.match(source, /DisableForwarding yes/);
+  assert.match(source, /AllowTcpForwarding no/);
+  assert.match(source, /AllowAgentForwarding no/);
+  assert.match(source, /X11Forwarding no/);
+  assert.match(source, /PermitTunnel no/);
+  assert.match(source, /GatewayPorts no/);
   assert.match(source, /DOCKER-USER/);
   assert.match(source, /iptables/);
   assert.match(source, /ip6tables/);
@@ -142,6 +154,18 @@ test('apply path contains fail-closed OS, ownership, firewall and timer contract
   assert.match(source, /msmtp-mta/);
   assert.match(source, /bsd-mailx/);
   assert.match(source, /ca-certificates/);
+  assert.match(source, /\bsudo\b/);
+  assert.match(source, /SUDOERS_POLICY=.*\/etc\/sudoers\.d\//);
+  assert.match(source, /SUDOERS_STAGING="\$\(mktemp \/etc\/sudoers\.d\//);
+  assert.match(source, /chown root:root "\$SUDOERS_STAGING"/);
+  assert.match(source, /chmod 440 "\$SUDOERS_STAGING"/);
+  assert.match(source, /rm -f -- "\$SUDOERS_STAGING"/);
+  assert.match(source, /visudo -cf/);
+  assert.match(source, /mv -f -- "\$SUDOERS_STAGING" "\$SUDOERS_POLICY"/);
+  assert.match(source, /runuser -u "\$DEPLOY_USER" -- sudo -n true/);
+  assert.match(source, /sudo -n true/);
+  assert.ok(source.indexOf('visudo -cf "$SUDOERS_STAGING"') < source.indexOf('mv -f -- "$SUDOERS_STAGING" "$SUDOERS_POLICY"'));
+  assert.ok(source.indexOf('mv -f -- "$SUDOERS_STAGING" "$SUDOERS_POLICY"') < source.indexOf('visudo -cf "$SUDOERS_POLICY"'));
   assert.doesNotMatch(source, /passwordeval|smtp_pass|auth_password/i);
   assert.match(source, /before package installation/);
   assert.ok(source.indexOf('write_state_marker "$PENDING_STATE_FILE"') < source.indexOf('apt-get update'));
@@ -170,5 +194,29 @@ test('apply path contains fail-closed OS, ownership, firewall and timer contract
   assert.ok(source.indexOf('SSHD_BINARY=') < source.indexOf('apt-get update'));
   assert.match(source, /outside inventory sshAllowedCidrs/);
   assert.match(source, /local_port=%s/);
+  assert.match(source, /ssh -p %s -t %s@<host> %s/);
+  assert.match(source, /ROOT_DRY_RUN_PREFLIGHT/);
+  assert.match(source, /root_disk_available_bytes/);
+  assert.match(source, /effective_ssh_ports/);
+  assert.match(source, /root dry-run inventory must be root-owned/);
+  assert.match(source, /root dry-run inventory mode must be 0600/);
+  assert.match(source, /apply inventory mode must be 0600/);
   assert.ok(source.indexOf('usermod -aG docker') > confirmationGate);
+  assert.ok(source.indexOf('SUDOERS_STAGING="$(mktemp /etc/sudoers.d/') > confirmationGate);
+  assert.ok(source.indexOf('DisableForwarding yes') > confirmationGate);
+  assert.equal(
+    (runbook.match(/sudo \/root\/neryth-bootstrap\/scripts\/bootstrap-host\.sh/g) || []).length,
+    3,
+    'runbook must invoke the verified absolute bootstrap path for dry-run and both apply phases',
+  );
+  assert.doesNotMatch(runbook, /sudo \.\/scripts\/bootstrap-host\.sh/);
+  assert.match(runbook, /StrictHostKeyChecking=yes/);
+  assert.match(runbook, /PINNED_KNOWN_HOSTS=\/absolute\/owner-only\/path\/neryth-candidate-known_hosts/);
+  assert.match(runbook, /UserKnownHostsFile=\/absolute\/owner-only\/path\/neryth-candidate-known_hosts/);
+  assert.match(runbook, /Hostinger hPanel\/console/);
+  assert.match(runbook, /EXPECTED_ED25519_FINGERPRINT/);
+  assert.match(runbook, /ssh-keyscan -p <inventory-ssh-port> -t ed25519/);
+  assert.match(runbook, /ssh-keygen -lf "\$PINNED_KNOWN_HOSTS" -E sha256/);
+  assert.match(runbook, /ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=\/absolute\/owner-only\/path\/neryth-candidate-known_hosts -p <inventory-ssh-port> -t <deploy-user>@<candidate-ip>/);
+  assert.ok(runbook.includes('ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/absolute/owner-only/path/neryth-candidate-known_hosts -p <inventory-ssh-port> <deploy-user>@<candidate-ip>'));
 });

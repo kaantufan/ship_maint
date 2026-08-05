@@ -46,7 +46,7 @@ Onay bir adımı kapsar; sonraki bağımsız sağlayıcı mutasyonuna otomatik t
 
 | Alan | Karar | Kabul ölçütü |
 |---|---|---|
-| Sunucu | Hostinger KVM 4, Almanya | Envanter tam, Ubuntu 24.04, disk/RAM beklenen SKU ile eşleşir |
+| Sunucu | Hostinger KVM 4, Almanya | Root dry-run: Ubuntu 24.04, interface/effective SSH port/CPU/RAM/root disk/hostname JSON receipt'i satın alınan SKU ile eşleşir |
 | Veritabanı | PostgreSQL 16 + pgvector | Image digest sabit; `vector` extension ve 1536 boyutlu probe geçer |
 | Uygulama dosyaları | Private B2 app bucket | Uygulama credential’ı yalnız gereken object işlemlerine sahip |
 | Yedek | Ayrı private immutable B2 backup bucket | SSE-B2, Object Lock ve lifecycle read-back ile doğrulanır |
@@ -55,9 +55,11 @@ Onay bir adımı kapsar; sonraki bağımsız sağlayıcı mutasyonuna otomatik t
 | İzleme | Sentry + yerel monitor + bağımsız uptime heartbeat | Failure alert ve bağımsız probe gerçek teslimle kanıtlanır |
 | Kesinti | Pazar 02:00–04:00 TRT | İlk 60 dakika write-blocked, doğrulama sonrası enable |
 
-KVM 4 seçimi başlangıç kapasitesidir, performans garantisi değildir. 100 VU release profili,
-p95 ve hata oranı hedefleri geçmeden DNS değişmez. Disk büyümesi, DB bağlantısı ve worker backlog
-eşikleri 7 günlük gözlemde yeniden kalibre edilir.
+KVM 4 seçimi başlangıç kapasitesidir, performans garantisi değildir. Bu plan sayısal CPU/RAM/disk
+minimumu tanımlamaz; bootstrap uydurma bir limit uygulamak yerine root dry-run receipt'ini satın
+alma SKU'suna karşı operator read-back'ine bırakır. 100 VU release profili, p95 ve hata oranı
+hedefleri geçmeden DNS değişmez. Disk büyümesi, DB bağlantısı ve worker backlog eşikleri 7 günlük
+gözlemde yeniden kalibre edilir.
 
 ## 4. Branch, kirli çalışma alanı ve exact-SHA sürüm sözleşmesi
 
@@ -153,10 +155,15 @@ migrasyonu, ilk deploy veya DNS gate’i açılamaz.
 
 ## 7. Aşama B — Boş host bootstrap ve deploy
 
-1. Host envanteri read-only alınır: OS, CPU/RAM/disk, ağ arayüzleri, DNS, zaman ve mevcut state.
-2. `scripts/bootstrap-host.sh --dry-run --inventory <owner-only-json>` çıktısı incelenir.
-3. Açık onaydan sonra ilk `--apply` yalnız paketleri, yönetim kullanıcısını ve public key’i kurar;
-   `SSH_ACCESS_CONFIRMATION_REQUIRED` ile exit `10` dönmesi beklenen iki-aşamalı duraktır.
+1. Trusted, exact release SHA checkout'undan `scripts/bootstrap-host.sh` ve source ettiği
+   `scripts/lib/bootstrap-ssh-confirmation.sh` birlikte aktarılır; targetta ikisinin SHA-256
+   manifest read-back'i geçmeden bootstrap çalıştırılmaz.
+2. Host envanteri root-owned `0600` JSON'dur. Root dry-run OS, CPU/RAM/root disk, ağ arayüzü,
+   effective SSH port ve hostname'i salt-okunur JSON receipt'te gösterir; non-root local dry-run
+   yalnız inventory JSON doğrulamasıdır.
+3. Açık onaydan sonra ilk `--apply` state marker/lock, hostname, gerekli paketler, yönetim
+   kullanıcısı/public key ve SSH confirmation challenge/helper'ını kurar; beklenen
+   `SSH_ACCESS_CONFIRMATION_REQUIRED` ile exit `10` dönmesi gereken iki-aşamalı duraktır.
    Inventory `sshPort` değeri phase-1’den önce mevcut effective `sshd -T` portlarından biri olmalıdır;
    bootstrap port taşıma işlemi yapmaz.
 4. Mevcut ayrıcalıklı oturum açık tutulurken farklı terminalde deploy user ile TTY/public-key SSH
@@ -164,9 +171,13 @@ migrasyonu, ilk deploy veya DNS gate’i açılamaz.
    tek-kullanımlık challenge + hedef SSH portu + inventory’de izinli kaynak CIDR + exact başarılı
    `sshd` journal kaydı 30 dakika içinde eşleşmelidir; local IP/port receipt’e yazılır.
 5. Aynı inventory ile `--apply --confirm-ssh-access` ancak bu kanıttan ve yeni action-time onaydan
-   sonra çalışır. Bundan önce Root SSH, password auth ve firewall değiştirilmez.
-6. Root SSH, password auth ve forwarding kapatılır; owner yönetim hesabı ve public key tekrar
-   doğrulanır.
+   sonra çalışır. Bundan önce sudoers policy, deploy Docker üyeliği, Root SSH, password auth,
+   forwarding ve firewall değiştirilmez.
+6. İkinci phase önce root-owned `0440` NOPASSWD sudoers policy'yi `visudo -cf` ve deploy user
+   altında `sudo -n true` ile doğrular. Docker üyeliği root-equivalent olduğundan bu usable
+   privileged path olmadan root SSH kapatılamaz. Sonra Root SSH, password auth ve `DisableForwarding`
+   dahil tüm SSH forwarding yolları kapatılır; baseline `sshd -T` ve `sudo -n true` read-back'iyle
+   owner yönetim hesabını tekrar doğrular.
 7. UFW/nftables default deny; SSH izinli kaynakla sınırlandırılır; 80/443 açık olur.
 8. Docker `DOCKER-USER` zinciri uygulanır; dış port scan yalnız izinli üç portu görür.
 9. Unattended upgrades, chrony/systemd time sync, journald/logrotate ve systemd timer’lar doğrulanır.

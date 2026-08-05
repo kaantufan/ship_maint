@@ -15,6 +15,7 @@ INVENTORY=""
 CONFIRM_SSH_ACCESS=false
 TEMP_DIR=""
 STATE_STAGING=""
+SUDOERS_STAGING=""
 
 cleanup() {
     if [ -n "$TEMP_DIR" ] && [ -d "$TEMP_DIR" ]; then
@@ -22,6 +23,9 @@ cleanup() {
     fi
     if [ -n "$STATE_STAGING" ]; then
         rm -f -- "$STATE_STAGING"
+    fi
+    if [ -n "$SUDOERS_STAGING" ]; then
+        rm -f -- "$SUDOERS_STAGING"
     fi
 }
 
@@ -163,15 +167,96 @@ while IFS= read -r public_key; do
         fail 'deploySshPublicKeys must contain only Ed25519 public keys'
 done < <(inventory_array deploySshPublicKeys)
 
-printf 'Inventory valid: host=%s deploy_user=%s ssh_port=%s cidrs=%s keys=%s\n' \
-    "$HOSTNAME_VALUE" "$DEPLOY_USER" "$SSH_PORT" \
-    "$(inventory_count sshAllowedCidrs)" \
-    "$(inventory_count deploySshPublicKeys)"
+SSH_ALLOWED_CIDR_COUNT="$(inventory_count sshAllowedCidrs)"
+DEPLOY_SSH_KEY_COUNT="$(inventory_count deploySshPublicKeys)"
+
+emit_inventory_dry_run() {
+    python3 - "$HOSTNAME_VALUE" "$DEPLOY_USER" "$PUBLIC_INTERFACE" "$SSH_PORT" \
+        "$SSH_ALLOWED_CIDR_COUNT" "$DEPLOY_SSH_KEY_COUNT" <<'PY'
+import json
+import sys
+
+print(json.dumps({
+    'result': 'DRY_RUN_OK',
+    'scope': 'inventory',
+    'host': sys.argv[1],
+    'deploy_user': sys.argv[2],
+    'public_interface': sys.argv[3],
+    'ssh_port': int(sys.argv[4]),
+    'ssh_allowed_cidrs': int(sys.argv[5]),
+    'deploy_ssh_public_keys': int(sys.argv[6]),
+}, separators=(',', ':'), sort_keys=True))
+PY
+}
+
+emit_root_dry_run_preflight() {
+    local sshd_binary effective_ssh_ports actual_hostname cpu_cores memory_bytes
+    local root_disk_bytes root_disk_available_bytes
+
+    [ "$(stat -c '%u' "$INVENTORY")" = 0 ] || \
+        fail 'root dry-run inventory must be root-owned'
+    [ "$(stat -c '%a' "$INVENTORY")" = 600 ] || \
+        fail 'root dry-run inventory mode must be 0600'
+    # shellcheck disable=SC1091
+    source /etc/os-release
+    [ "${ID:-}" = ubuntu ] && [ "${VERSION_ID:-}" = "24.04" ] || \
+        fail '--dry-run root preflight requires Ubuntu 24.04 LTS'
+    ip link show dev "$PUBLIC_INTERFACE" >/dev/null 2>&1 || \
+        fail 'publicInterface does not exist'
+    sshd_binary="$(command -v sshd 2>/dev/null || true)"
+    [ -n "$sshd_binary" ] || [ ! -x /usr/sbin/sshd ] || sshd_binary=/usr/sbin/sshd
+    [ -n "$sshd_binary" ] || fail 'sshd is required for root dry-run preflight'
+    effective_ssh_ports="$("$sshd_binary" -T 2>/dev/null | awk '$1 == "port" { print $2 }' | paste -sd, -)"
+    [ -n "$effective_ssh_ports" ] || fail 'could not determine effective sshd ports'
+    printf '%s\n' "$effective_ssh_ports" | tr ',' '\n' | grep -Fxq "$SSH_PORT" || \
+        fail 'inventory sshPort is not an effective sshd port'
+    actual_hostname="$(hostnamectl --static 2>/dev/null || hostname)"
+    cpu_cores="$(nproc)"
+    memory_bytes="$(awk '/^MemTotal:/ { printf "%.0f\\n", $2 * 1024; exit }' /proc/meminfo)"
+    root_disk_bytes="$(df -B1 --output=size / | awk 'NR == 2 { print $1 }')"
+    root_disk_available_bytes="$(df -B1 --output=avail / | awk 'NR == 2 { print $1 }')"
+    [[ "$cpu_cores" =~ ^[1-9][0-9]*$ ]] || fail 'could not determine CPU core count'
+    [[ "$memory_bytes" =~ ^[1-9][0-9]*$ ]] || fail 'could not determine memory capacity'
+    [[ "$root_disk_bytes" =~ ^[1-9][0-9]*$ ]] || fail 'could not determine root disk capacity'
+    [[ "$root_disk_available_bytes" =~ ^[0-9]+$ ]] || fail 'could not determine root disk free capacity'
+
+    python3 - "$HOSTNAME_VALUE" "$DEPLOY_USER" "$PUBLIC_INTERFACE" "$SSH_PORT" \
+        "$effective_ssh_ports" "$actual_hostname" "$cpu_cores" "$memory_bytes" \
+        "$root_disk_bytes" "$root_disk_available_bytes" <<'PY'
+import json
+import sys
+
+print(json.dumps({
+    'result': 'DRY_RUN_OK',
+    'scope': 'ROOT_DRY_RUN_PREFLIGHT',
+    'read_only': True,
+    'ubuntu_version': '24.04',
+    'expected_host': sys.argv[1],
+    'deploy_user': sys.argv[2],
+    'public_interface': sys.argv[3],
+    'inventory_ssh_port': int(sys.argv[4]),
+    'effective_ssh_ports': [int(port) for port in sys.argv[5].split(',')],
+    'actual_hostname': sys.argv[6],
+    'cpu_cores': int(sys.argv[7]),
+    'memory_bytes': int(sys.argv[8]),
+    'root_disk_bytes': int(sys.argv[9]),
+    'root_disk_available_bytes': int(sys.argv[10]),
+}, separators=(',', ':'), sort_keys=True))
+PY
+}
 
 if [ "$MODE" = dry-run ]; then
-    printf 'DRY_RUN_OK no host changes applied\n'
+    if [ "$EUID" -eq 0 ]; then
+        emit_root_dry_run_preflight
+    else
+        emit_inventory_dry_run
+    fi
     exit 0
 fi
+
+printf 'Inventory valid: host=%s deploy_user=%s ssh_port=%s cidrs=%s keys=%s\n' \
+    "$HOSTNAME_VALUE" "$DEPLOY_USER" "$SSH_PORT" \
+    "$SSH_ALLOWED_CIDR_COUNT" "$DEPLOY_SSH_KEY_COUNT"
 
 command -v flock >/dev/null 2>&1 || fail 'flock is required before package bootstrap'
 [ "$(id -u)" -ne 0 ] && fail '--apply must run as root'
@@ -180,7 +265,7 @@ source /etc/os-release
 [ "${ID:-}" = ubuntu ] && [ "${VERSION_ID:-}" = "24.04" ] || fail '--apply requires Ubuntu 24.04 LTS'
 [ "$(stat -c '%u' "$INVENTORY")" = 0 ] || fail 'apply inventory must be root-owned'
 INVENTORY_MODE="$(stat -c '%a' "$INVENTORY")"
-case "$INVENTORY_MODE" in 600|640) ;; *) fail 'apply inventory mode must be 0600 or 0640' ;; esac
+case "$INVENTORY_MODE" in 600) ;; *) fail 'apply inventory mode must be 0600' ;; esac
 CANONICAL_INVENTORY="$(readlink -f -- "$INVENTORY")" || fail 'apply inventory path cannot be resolved safely'
 [ "$CANONICAL_INVENTORY" = "$INVENTORY" ] || fail 'apply inventory path must be canonical with no symlinked components'
 case "$CANONICAL_INVENTORY" in /root/*|/etc/neryth/*) ;; *) fail 'apply inventory must be below /root or /etc/neryth' ;; esac
@@ -218,6 +303,7 @@ STATE_FILE="$STATE_DIR/inventory.sha256"
 PENDING_STATE_FILE="$STATE_DIR/inventory.pending.sha256"
 SSH_CHALLENGE_FILE="$STATE_DIR/ssh-access-challenge"
 SSH_CONFIRM_HELPER=/usr/local/sbin/neryth-confirm-ssh-access
+SUDOERS_POLICY=/etc/sudoers.d/90-neryth-deploy
 BOOTSTRAP_FINALIZED=false
 install -d -m 700 -o root -g root "$STATE_DIR"
 [ ! -L "$STATE_DIR/bootstrap.lock" ] || fail 'bootstrap lock path is unsafe'
@@ -268,7 +354,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y ca-certificates curl gnupg jq git openssl dnsutils util-linux \
     fail2ban unattended-upgrades chrony ufw rclone msmtp-mta bsd-mailx \
-    docker.io docker-compose-v2
+    docker.io docker-compose-v2 sudo
 
 prepare_ssh_access_confirmation() {
     local issued_at expires_at challenge helper_stage confirmation_parent
@@ -382,7 +468,7 @@ printf 'SSH_ACCESS_CONFIRMED inventory=%s expires_at=%s\\n' "\$INVENTORY_SHA" "\
 EOF
     install -m 755 -o root -g root "$helper_stage" "$SSH_CONFIRM_HELPER"
     printf 'SSH_ACCESS_CONFIRMATION_REQUIRED inventory=%s expires_at=%s\n' "$INVENTORY_SHA" "$expires_at"
-    printf 'From a separate terminal run: ssh -t %s@<host> %s\n' "$DEPLOY_USER" "$SSH_CONFIRM_HELPER"
+    printf 'From a separate terminal run: ssh -p %s -t %s@<host> %s\n' "$SSH_PORT" "$DEPLOY_USER" "$SSH_CONFIRM_HELPER"
     printf 'Then rerun this bootstrap from the privileged session with --confirm-ssh-access. No SSH/firewall hardening was applied.\n'
 }
 
@@ -441,6 +527,26 @@ if [ "$BOOTSTRAP_FINALIZED" = false ]; then
     printf 'SSH_ACCESS_CONFIRMATION_ACCEPTED inventory=%s\n' "$INVENTORY_SHA"
 fi
 
+# Docker access is root-equivalent. Keep a second, independently verified
+# privileged path before root SSH is disabled so a Docker daemon failure does
+# not strand the operator.
+if [ -e "$SUDOERS_POLICY" ] || [ -L "$SUDOERS_POLICY" ]; then
+    bootstrap_require_secure_file "$SUDOERS_POLICY" 0 440 || \
+        fail 'existing deploy sudoers policy is unsafe'
+fi
+SUDOERS_STAGING="$(mktemp /etc/sudoers.d/.90-neryth-deploy.XXXXXX)" || \
+    fail 'could not create deploy sudoers staging file'
+chown root:root "$SUDOERS_STAGING"
+chmod 440 "$SUDOERS_STAGING"
+printf '%s ALL=(ALL:ALL) NOPASSWD: ALL\n' "$DEPLOY_USER" > "$SUDOERS_STAGING"
+visudo -cf "$SUDOERS_STAGING" >/dev/null || fail 'deploy sudoers candidate validation failed'
+mv -f -- "$SUDOERS_STAGING" "$SUDOERS_POLICY"
+SUDOERS_STAGING=""
+bootstrap_require_secure_file "$SUDOERS_POLICY" 0 440 || \
+    fail 'installed deploy sudoers policy is unsafe'
+visudo -cf "$SUDOERS_POLICY" >/dev/null || fail 'deploy sudoers policy validation failed'
+runuser -u "$DEPLOY_USER" -- sudo -n true || fail 'deploy user cannot use passwordless sudo'
+
 # Docker membership is root-equivalent and is granted only after a separate
 # deploy-user SSH session has proved the new access path.
 usermod -aG docker "$DEPLOY_USER"
@@ -450,6 +556,12 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
 PubkeyAuthentication yes
+DisableForwarding yes
+AllowTcpForwarding no
+AllowAgentForwarding no
+X11Forwarding no
+PermitTunnel no
+GatewayPorts no
 Port $SSH_PORT
 AllowUsers $DEPLOY_USER
 ClientAliveInterval 300
@@ -530,6 +642,16 @@ cat > "$TEMP_DIR/neryth-host-baseline" <<EOF
 set -Eeuo pipefail
 systemctl is-active --quiet docker fail2ban chrony unattended-upgrades neryth-docker-firewall
 sshd -t
+sshd -T | grep -Fx 'port $SSH_PORT' >/dev/null
+sshd -T | grep -Fx 'passwordauthentication no' >/dev/null
+sshd -T | grep -Fx 'permitrootlogin no' >/dev/null
+sshd -T | grep -Fx 'disableforwarding yes' >/dev/null
+sshd -T | grep -Fx 'allowtcpforwarding no' >/dev/null
+sshd -T | grep -Fx 'allowagentforwarding no' >/dev/null
+sshd -T | grep -Fx 'x11forwarding no' >/dev/null
+sshd -T | grep -Fx 'permittunnel no' >/dev/null
+sshd -T | grep -Fx 'gatewayports no' >/dev/null
+runuser -u "$DEPLOY_USER" -- sudo -n true
 iptables -C DOCKER-USER -j NERYTH-INGRESS
 ip6tables -C DOCKER-USER -j NERYTH-INGRESS
 iptables -C FORWARD -j DOCKER-USER
