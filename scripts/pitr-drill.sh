@@ -1,0 +1,389 @@
+#!/usr/bin/env bash
+# Restore one signed physical base backup plus signed WAL into disposable
+# PostgreSQL 16/pgvector and prove the recovery point without touching prod.
+
+set -euo pipefail
+umask 077
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
+SET_ID=""
+TARGET_UTC=""
+EVIDENCE_PATH=""
+DRY_RUN=false
+START_EPOCH=$(date -u +%s)
+
+usage() {
+    echo "Usage: $0 --set-id base_YYYYMMDD_HHMMSS --target-utc YYYY-MM-DDTHH:MM:SSZ [--evidence PATH] [--dry-run]"
+}
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --set-id) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; SET_ID="$2"; shift ;;
+        --target-utc) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; TARGET_UTC="$2"; shift ;;
+        --evidence) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; EVIDENCE_PATH="$2"; shift ;;
+        --dry-run) DRY_RUN=true ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+    shift
+done
+
+[[ "$SET_ID" =~ ^base_[0-9]{8}_[0-9]{6}$ ]] || {
+    echo "SET_ID must be base_YYYYMMDD_HHMMSS." >&2
+    exit 2
+}
+[[ "$TARGET_UTC" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || {
+    echo "TARGET_UTC must be a second-precision UTC timestamp." >&2
+    exit 2
+}
+target_epoch=$(date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$TARGET_UTC" +%s 2>/dev/null \
+    || date -u -d "$TARGET_UTC" +%s 2>/dev/null) || {
+    echo "TARGET_UTC is not a real calendar timestamp." >&2
+    exit 2
+}
+normalized_target=$(date -u -r "$target_epoch" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+    || date -u -d "@${target_epoch}" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || {
+    echo "TARGET_UTC could not be normalized." >&2
+    exit 2
+}
+[ "$normalized_target" = "$TARGET_UTC" ] || {
+    echo "TARGET_UTC is not a real calendar timestamp." >&2
+    exit 2
+}
+now_epoch=$(date -u +%s)
+if [ "$target_epoch" -gt "$now_epoch" ]; then
+    echo "TARGET_UTC cannot be in the future." >&2
+    exit 2
+fi
+if [ -n "$EVIDENCE_PATH" ]; then
+    case "$EVIDENCE_PATH" in
+        /*) ;;
+        *) EVIDENCE_PATH="${PROJECT_DIR}/${EVIDENCE_PATH}" ;;
+    esac
+    evidence_parent=$(dirname -- "$EVIDENCE_PATH")
+    [ -d "$evidence_parent" ] && [ ! -L "$evidence_parent" ] || {
+        echo "Evidence parent must be an existing real directory." >&2
+        exit 2
+    }
+    [ ! -e "$EVIDENCE_PATH" ] && [ ! -L "$EVIDENCE_PATH" ] || {
+        echo "Refusing to overwrite PITR evidence." >&2
+        exit 2
+    }
+fi
+
+if [ -f "${PROJECT_DIR}/.env" ]; then
+    # shellcheck disable=SC1091
+    source "${PROJECT_DIR}/.env"
+fi
+
+if [ "$DRY_RUN" = true ]; then
+    echo "DRY RUN: verify signed base/WAL provenance, restore into disposable PostgreSQL 16/pgvector, run data/vector/migration/application smoke checks, then destroy it."
+    exit 0
+fi
+
+for required in docker flock gpg jq rclone tar; do
+    command -v "$required" >/dev/null 2>&1 || {
+        echo "${required} is required for the PITR drill." >&2
+        exit 1
+    }
+done
+[[ "${B2_BUCKET:-}" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{4,48}[A-Za-z0-9]$ ]] || {
+    echo "B2_BUCKET must identify the private backup bucket." >&2
+    exit 2
+}
+B2_REMOTE_NAME="${B2_REMOTE_NAME:-b2-backup}"
+[[ "$B2_REMOTE_NAME" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "B2_REMOTE_NAME is unsafe." >&2; exit 2; }
+[[ "${BACKUP_SIGNING_FINGERPRINT:-}" =~ ^([A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]] || {
+    echo "BACKUP_SIGNING_FINGERPRINT must be pinned." >&2
+    exit 2
+}
+PITR_POSTGRES_IMAGE="${PITR_POSTGRES_IMAGE:-}"
+PITR_APP_IMAGE="${PITR_APP_IMAGE:-}"
+[[ "$PITR_POSTGRES_IMAGE" =~ ^pgvector/pgvector:pg16@sha256:[a-f0-9]{64}$ ]] || {
+    echo "PITR_POSTGRES_IMAGE must pin pgvector/pgvector:pg16 by sha256 digest." >&2
+    exit 2
+}
+[[ "$PITR_APP_IMAGE" =~ ^[^[:space:]]+@sha256:[a-f0-9]{64}$ ]] || {
+    echo "PITR_APP_IMAGE must be the release backend image pinned by sha256 digest." >&2
+    exit 2
+}
+PITR_RTO_MAX_SECONDS="${PITR_RTO_MAX_SECONDS:-14400}"
+[[ "$PITR_RTO_MAX_SECONDS" =~ ^[1-9][0-9]*$ ]] || { echo "PITR_RTO_MAX_SECONDS is invalid." >&2; exit 2; }
+
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/lib/b2-lifecycle.sh"
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/lib/backup-manifest.sh"
+
+mkdir -p "$STATE_DIR"
+chmod 700 "$STATE_DIR"
+[ ! -L "$STATE_DIR" ] || { echo "PITR state directory must not be a symlink." >&2; exit 1; }
+exec 9>"${STATE_DIR}/.pitr-drill.lock"
+flock -n 9 || { echo "Another PITR drill is active." >&2; exit 1; }
+
+WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/neryth-pitr.XXXXXX")
+chmod 700 "$WORK_DIR"
+DATA_DIR="${WORK_DIR}/data"
+WAL_DIR="${WORK_DIR}/wal"
+mkdir -p "$DATA_DIR" "$WAL_DIR"
+BASE_MANIFEST="${WORK_DIR}/${SET_ID}.manifest.json"
+BASE_SIGNATURE="${BASE_MANIFEST}.asc"
+BASE_CIPHER="${WORK_DIR}/${SET_ID}.tar.gpg"
+BASE_PLAIN="${WORK_DIR}/${SET_ID}.tar"
+RCLONE_CONTRACT="${WORK_DIR}/rclone.conf"
+DRILL_SUFFIX=$(printf '%s' "${SET_ID}-$$" | tr -cd 'a-zA-Z0-9_.-')
+DB_CONTAINER="neryth-pitr-db-${DRILL_SUFFIX}"
+APP_CONTAINER="neryth-pitr-app-${DRILL_SUFFIX}"
+NETWORK_NAME="neryth-pitr-${DRILL_SUFFIX}"
+APP_ENV_FILE="${WORK_DIR}/app.env"
+DOCKER_STARTED=false
+
+cleanup() {
+    if [ "$DOCKER_STARTED" = true ]; then
+        docker rm -f "$APP_CONTAINER" "$DB_CONTAINER" >/dev/null 2>&1 || true
+        docker network rm "$NETWORK_NAME" >/dev/null 2>&1 || true
+    fi
+    rm -rf -- "$WORK_DIR"
+}
+trap cleanup EXIT HUP INT TERM
+
+verify_exact_signature() {
+    local manifest="$1" signature="$2" status expected exact_count
+    status=$(mktemp "${WORK_DIR}/gpg-status.XXXXXX")
+    expected=$(printf '%s' "$BACKUP_SIGNING_FINGERPRINT" | tr '[:lower:]' '[:upper:]')
+    if ! gpg --batch --status-fd 1 --verify "$signature" "$manifest" > "$status" 2>/dev/null; then
+        echo "Signed recovery provenance failed verification." >&2
+        return 1
+    fi
+    exact_count=$(awk -v expected="$expected" '
+      $1 == "[GNUPG:]" && $2 == "VALIDSIG" { total += 1; if (toupper($3) == expected) exact += 1 }
+      END { print (total == 1 && exact == 1) ? 1 : 0 }
+    ' "$status")
+    rm -f -- "$status"
+    [ "$exact_count" = 1 ] || { echo "Recovery provenance is not signed by the pinned key." >&2; return 1; }
+}
+
+verify_manifest_artifact() {
+    local manifest="$1" artifact="$2" expected_path="$3" expected_hash expected_bytes actual_hash actual_bytes
+    expected_hash=$(jq -er --arg path "$expected_path" \
+        '.artifact | select(.path == $path) | .sha256 | select(type == "string" and test("^[a-f0-9]{64}$"))' "$manifest") || return 1
+    expected_bytes=$(jq -er '.artifact.bytes | select(type == "number" and . > 0 and floor == .)' "$manifest") || return 1
+    actual_hash=$(_backup_manifest_sha256 "$artifact")
+    actual_bytes=$(wc -c < "$artifact" | tr -d '[:space:]')
+    [ "$actual_hash" = "$expected_hash" ] && [ "$actual_bytes" = "$expected_bytes" ] || {
+        echo "Recovery artifact hash or size mismatch." >&2
+        return 1
+    }
+}
+
+pin_b2_rclone_contract "$B2_REMOTE_NAME" "$RCLONE_CONTRACT"
+verify_b2_immutable_backup_policy \
+    "$B2_REMOTE_NAME" "$B2_BUCKET" \
+    "${B2_REMOTE_RETAIN_DAYS:-90}" "${B2_HIDDEN_VERSION_GRACE_DAYS:-30}" \
+    "$RCLONE_CONTRACT" >/dev/null
+
+rclone --config "$RCLONE_CONTRACT" copyto \
+    "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/base/${SET_ID}.manifest.json" "$BASE_MANIFEST"
+rclone --config "$RCLONE_CONTRACT" copyto \
+    "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/base/${SET_ID}.manifest.json.asc" "$BASE_SIGNATURE"
+verify_exact_signature "$BASE_MANIFEST" "$BASE_SIGNATURE"
+
+jq -e --arg set_id "$SET_ID" '
+  .version == 1 and .kind == "postgresql-base" and .set_id == $set_id
+  and (.created_at | type == "string")
+  and (.control.system_identifier | type == "string" and test("^[0-9]+$"))
+  and (.control.timeline | type == "number" and . > 0)
+  and (.control.start_wal | type == "string" and test("^[A-F0-9]{24}$"))
+  and (.control.end_wal | type == "string" and test("^[A-F0-9]{24}$"))
+' "$BASE_MANIFEST" >/dev/null || { echo "Base-backup manifest schema is invalid." >&2; exit 1; }
+base_created_at=$(jq -r '.created_at' "$BASE_MANIFEST")
+base_epoch=$(date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$base_created_at" +%s 2>/dev/null \
+    || date -u -d "$base_created_at" +%s 2>/dev/null) || {
+    echo "Base-backup creation time is invalid." >&2
+    exit 1
+}
+if [ "$target_epoch" -lt "$base_epoch" ]; then
+    echo "TARGET_UTC predates the selected base backup." >&2
+    exit 2
+fi
+
+base_remote_path=$(jq -r '.artifact.path' "$BASE_MANIFEST")
+rclone --config "$RCLONE_CONTRACT" copyto \
+    "${B2_REMOTE_NAME}:${B2_BUCKET}/${base_remote_path}" "$BASE_CIPHER"
+verify_manifest_artifact "$BASE_MANIFEST" "$BASE_CIPHER" "db/base/${SET_ID}.tar.gpg"
+gpg --batch --yes --output "$BASE_PLAIN" --decrypt "$BASE_CIPHER" >/dev/null 2>&1
+tar -tf "$BASE_PLAIN" >/dev/null || { echo "Decrypted base backup is not a valid tar archive." >&2; exit 1; }
+if ! tar -tf "$BASE_PLAIN" | awk '
+  BEGIN { count = 0 }
+  {
+    count += 1
+    if ($0 ~ /^\// || $0 ~ /\/\//) exit 1
+    parts = split($0, segment, "/")
+    for (i = 1; i <= parts; i += 1) if (segment[i] == ".." || segment[i] == ".") exit 1
+  }
+  END { if (count == 0) exit 1 }
+'; then
+    echo "Physical base backup contains an unsafe path." >&2
+    exit 1
+fi
+if ! tar -tvf "$BASE_PLAIN" | awk '
+  BEGIN { count = 0 }
+  { count += 1; type = substr($1, 1, 1); if (type != "-" && type != "d") exit 1 }
+  END { if (count == 0) exit 1 }
+'; then
+    echo "Physical base backup contains a link or unsafe entry type." >&2
+    exit 1
+fi
+tar -xf "$BASE_PLAIN" -C "$DATA_DIR" --no-same-owner
+rm -f -- "$BASE_PLAIN"
+
+start_wal=$(jq -r '.control.start_wal' "$BASE_MANIFEST")
+wal_listing=$(rclone --config "$RCLONE_CONTRACT" lsf \
+    "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/wal/" --files-only | LC_ALL=C sort)
+boundary_reached=false
+wal_count=0
+last_wal=""
+while IFS= read -r manifest_name; do
+    [[ "$manifest_name" =~ ^((([A-F0-9]{24})|([A-F0-9]{8}\.history)|([A-F0-9]{24}\.[A-F0-9]{8}\.backup)))\.manifest\.json$ ]] || continue
+    archive_name="${BASH_REMATCH[1]}"
+    is_segment=false
+    if [[ "$archive_name" =~ ^[A-F0-9]{24}$ ]]; then
+        is_segment=true
+        [[ "$archive_name" < "$start_wal" ]] && continue
+        [ "$boundary_reached" != true ] || continue
+    fi
+    wal_manifest="${WORK_DIR}/${archive_name}.manifest.json"
+    wal_signature="${wal_manifest}.asc"
+    wal_cipher="${WORK_DIR}/${archive_name}.gpg"
+    rclone --config "$RCLONE_CONTRACT" copyto \
+        "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/wal/${manifest_name}" "$wal_manifest"
+    rclone --config "$RCLONE_CONTRACT" copyto \
+        "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/wal/${manifest_name}.asc" "$wal_signature"
+    verify_exact_signature "$wal_manifest" "$wal_signature"
+    jq -e --arg segment "$archive_name" '
+      .version == 1 and .kind == "postgresql-wal" and .segment == $segment
+      and (.created_at | type == "string")
+    ' "$wal_manifest" >/dev/null || { echo "WAL manifest schema is invalid." >&2; exit 1; }
+    rclone --config "$RCLONE_CONTRACT" copyto \
+        "${B2_REMOTE_NAME}:${B2_BUCKET}/db/wal/${archive_name}.gpg" "$wal_cipher"
+    verify_manifest_artifact "$wal_manifest" "$wal_cipher" "db/wal/${archive_name}.gpg"
+    gpg --batch --yes --output "${WAL_DIR}/${archive_name}" --decrypt "$wal_cipher" >/dev/null 2>&1
+    [ -s "${WAL_DIR}/${archive_name}" ] || { echo "Decrypted PostgreSQL recovery file is empty." >&2; exit 1; }
+    wal_created_at=$(jq -r '.created_at' "$wal_manifest")
+    wal_epoch=$(date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$wal_created_at" +%s 2>/dev/null \
+        || date -u -d "$wal_created_at" +%s 2>/dev/null) || {
+        echo "WAL creation time is invalid." >&2
+        exit 1
+    }
+    if [ "$is_segment" = true ]; then
+        wal_count=$((wal_count + 1))
+        last_wal="$archive_name"
+    fi
+    if [ "$is_segment" = true ] && [ "$wal_epoch" -ge "$target_epoch" ]; then
+        boundary_reached=true
+    fi
+done <<< "$wal_listing"
+[ "$boundary_reached" = true ] && [ "$wal_count" -gt 0 ] || {
+    echo "Signed WAL chain does not reach TARGET_UTC." >&2
+    exit 1
+}
+
+# Recovery uses only disposable paths and an isolated Docker network. Trust auth
+# is deliberately added only to this disposable copy; production is untouched.
+printf '%s\n' "restore_command = 'cp /wal/%f %p'" \
+    "recovery_target_time = '${TARGET_UTC}'" \
+    "recovery_target_action = 'promote'" >> "${DATA_DIR}/postgresql.auto.conf"
+touch "${DATA_DIR}/recovery.signal"
+printf '%s\n' 'host all all all trust' >> "${DATA_DIR}/pg_hba.conf"
+docker run --rm --user 0 -v "${DATA_DIR}:/data" -v "${WAL_DIR}:/wal" \
+    "$PITR_POSTGRES_IMAGE" sh -c 'chown -R postgres:postgres /data /wal && chmod 700 /data' >/dev/null
+docker network create "$NETWORK_NAME" >/dev/null
+DOCKER_STARTED=true
+docker run -d --name "$DB_CONTAINER" --network "$NETWORK_NAME" --network-alias db \
+    -v "${DATA_DIR}:/var/lib/postgresql/data" -v "${WAL_DIR}:/wal:ro" \
+    "$PITR_POSTGRES_IMAGE" >/dev/null
+
+ready=false
+for _attempt in $(seq 1 120); do
+    if docker exec "$DB_CONTAINER" pg_isready -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" >/dev/null 2>&1 \
+        && [ "$(docker exec "$DB_CONTAINER" psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -Atqc 'SELECT pg_is_in_recovery();' 2>/dev/null)" = f ]; then
+        ready=true
+        break
+    fi
+    sleep 2
+done
+[ "$ready" = true ] || { docker logs --tail 50 "$DB_CONTAINER" >&2; echo "PITR database did not promote." >&2; exit 1; }
+
+verification_json=$(docker exec "$DB_CONTAINER" psql \
+    -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -Atqc \
+    "SELECT json_build_object(
+      'migrations', (SELECT count(*) FROM \"_prisma_migrations\" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL),
+      'extensions', (SELECT count(*) FROM pg_extension WHERE extname IN ('vector','pgcrypto')),
+      'companies', (SELECT count(*) FROM companies),
+      'users', (SELECT count(*) FROM users),
+      'facilities', (SELECT count(*) FROM facilities),
+      'work_orders', (SELECT count(*) FROM work_orders),
+      'vector_probe', ((ARRAY[1,0,0]::vector <=> ARRAY[1,0,0]::vector) = 0)
+    );")
+echo "$verification_json" | jq -e '
+  (.migrations | type == "number" and . > 0)
+  and (.extensions | type == "number" and . >= 1)
+  and (.companies | type == "number" and . >= 0)
+  and (.users | type == "number" and . >= 0)
+  and (.facilities | type == "number" and . >= 0)
+  and (.work_orders | type == "number" and . >= 0)
+  and .vector_probe == true
+' >/dev/null || { echo "PITR data/migration/vector verification failed." >&2; exit 1; }
+
+printf '%s\n' \
+    'NODE_ENV=production' \
+    'PORT=3001' \
+    "DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}@db:5432/${POSTGRES_DB:-neryth}?schema=public" \
+    "DIRECT_URL=postgresql://${POSTGRES_USER:-postgres}@db:5432/${POSTGRES_DB:-neryth}?schema=public" \
+    'JWT_SECRET=pitr-drill-only-jwt-secret-000000000000000000000000' \
+    'ADMIN_JWT_SECRET=pitr-drill-only-admin-jwt-secret-000000000000000000' \
+    'ADMIN_SESSION_HMAC_SECRET=pitr-drill-only-admin-hmac-0000000000000000000' \
+    'APP_DOMAIN=pitr.invalid' \
+    'APP_URL=http://pitr-app:3001' \
+    'ALLOWED_ORIGINS=http://pitr.invalid' \
+    'SMTP_HOST=127.0.0.1' \
+    'EMAIL_FROM=pitr@example.invalid' \
+    'OPENAI_API_KEY=pitr-drill-disabled' \
+    'RUN_BULLMQ_WORKERS=false' > "$APP_ENV_FILE"
+docker run -d --name "$APP_CONTAINER" --network "$NETWORK_NAME" --network-alias pitr-app \
+    --env-file "$APP_ENV_FILE" "$PITR_APP_IMAGE" node dist/index.js >/dev/null
+app_ready=false
+for _attempt in $(seq 1 60); do
+    if docker exec "$APP_CONTAINER" node -e \
+        "const c=new AbortController();setTimeout(()=>c.abort(),5000);fetch('http://127.0.0.1:3001/api/health/ready',{signal:c.signal}).then(async r=>{const b=await r.json();process.exit(r.ok&&(b.status==='ready'||b.status==='ok')?0:1)}).catch(()=>process.exit(1))" \
+        >/dev/null 2>&1; then
+        app_ready=true
+        break
+    fi
+    sleep 2
+done
+[ "$app_ready" = true ] || { docker logs --tail 50 "$APP_CONTAINER" >&2; echo "Recovered application smoke failed." >&2; exit 1; }
+
+end_epoch=$(date -u +%s)
+duration_seconds=$((end_epoch - START_EPOCH))
+[ "$duration_seconds" -lt "$PITR_RTO_MAX_SECONDS" ] || {
+    echo "PITR drill exceeded the configured RTO (${duration_seconds}s)." >&2
+    exit 1
+}
+
+evidence_json=$(jq -cn \
+    --arg set_id "$SET_ID" --arg target_utc "$TARGET_UTC" \
+    --arg last_wal "$last_wal" --arg completed_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --argjson duration "$duration_seconds" --argjson wal_count "$wal_count" \
+    --argjson rto_limit "$PITR_RTO_MAX_SECONDS" \
+    --argjson checks "$verification_json" \
+    '{version:1,kind:"pitr-drill",status:"passed",set_id:$set_id,target_utc:$target_utc,last_wal:$last_wal,wal_segments:$wal_count,duration_seconds:$duration,rto_limit_seconds:$rto_limit,checks:$checks,application_smoke:"passed",completed_at:$completed_at}')
+if [ -n "$EVIDENCE_PATH" ]; then
+    evidence_temp=$(mktemp "${evidence_parent}/.pitr-evidence.XXXXXX")
+    printf '%s\n' "$evidence_json" > "$evidence_temp"
+    chmod 600 "$evidence_temp"
+    mv -n -- "$evidence_temp" "$EVIDENCE_PATH"
+fi
+printf '%s\n' "$evidence_json"

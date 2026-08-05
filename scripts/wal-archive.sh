@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+# Archive completed PostgreSQL WAL segments to the immutable backup bucket.
+# The database container must mount its archive directory at WAL_CONTAINER_DIR
+# and use archive_command to copy completed segments there.
+
+set -euo pipefail
+umask 077
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
+STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
+MARKER_FILE="${STATE_DIR}/last-wal-archive.json"
+WAL_LOCAL_DIR="${PROJECT_DIR}/backups/wal"
+WAL_CONTAINER_DIR="${WAL_CONTAINER_DIR:-/var/lib/postgresql/wal-archive}"
+MODE="archive"
+DRY_RUN=false
+
+usage() {
+    echo "Usage: $0 [--archive|--status] [--dry-run]"
+}
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --archive) MODE="archive" ;;
+        --status) MODE="status" ;;
+        --dry-run) DRY_RUN=true ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+    shift
+done
+
+if [ -f "${PROJECT_DIR}/.env" ]; then
+    # Production .env is owner-only and already consumed this way by backup.sh.
+    # shellcheck disable=SC1091
+    source "${PROJECT_DIR}/.env"
+fi
+
+is_positive_integer() {
+    [[ "${1:-}" =~ ^[1-9][0-9]*$ ]]
+}
+
+is_safe_wal_name() {
+    [[ "${1:-}" =~ ^[A-F0-9]{24}$ ]]
+}
+
+is_safe_archive_name() {
+    is_safe_wal_name "${1:-}" \
+        || [[ "${1:-}" =~ ^[A-F0-9]{8}\.history$ ]] \
+        || [[ "${1:-}" =~ ^[A-F0-9]{24}\.[A-F0-9]{8}\.backup$ ]]
+}
+
+if [ "$MODE" = "status" ]; then
+    WAL_ARCHIVE_MAX_AGE_SECONDS="${WAL_ARCHIVE_MAX_AGE_SECONDS:-3900}"
+    is_positive_integer "$WAL_ARCHIVE_MAX_AGE_SECONDS" || {
+        echo "WAL_ARCHIVE_MAX_AGE_SECONDS must be a positive integer." >&2
+        exit 2
+    }
+    [ -f "$MARKER_FILE" ] && [ ! -L "$MARKER_FILE" ] || {
+        echo "WAL archive freshness marker is missing." >&2
+        exit 1
+    }
+    command -v jq >/dev/null 2>&1 || { echo "jq is required." >&2; exit 1; }
+    completed_epoch=$(jq -er '.completed_epoch | select(type == "number" and . > 0)' "$MARKER_FILE") || {
+        echo "WAL archive freshness marker is invalid." >&2
+        exit 1
+    }
+    now_epoch=$(date -u +%s)
+    age=$((now_epoch - completed_epoch))
+    if [ "$age" -lt 0 ] || [ "$age" -gt "$WAL_ARCHIVE_MAX_AGE_SECONDS" ]; then
+        echo "WAL archive is stale (${age}s)." >&2
+        exit 1
+    fi
+    echo "WAL archive is fresh (${age}s)."
+    exit 0
+fi
+
+if [[ ! "${B2_BUCKET:-}" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{4,48}[A-Za-z0-9]$ ]]; then
+    echo "B2_BUCKET must be the validated private backup bucket." >&2
+    exit 2
+fi
+B2_REMOTE_NAME="${B2_REMOTE_NAME:-b2-backup}"
+[[ "$B2_REMOTE_NAME" =~ ^[A-Za-z0-9_-]+$ ]] || {
+    echo "B2_REMOTE_NAME is unsafe." >&2
+    exit 2
+}
+if [[ ! "$WAL_CONTAINER_DIR" =~ ^/[A-Za-z0-9_./-]+$ ]] || [[ "$WAL_CONTAINER_DIR" == *".."* ]]; then
+    echo "WAL_CONTAINER_DIR is unsafe." >&2
+    exit 2
+fi
+
+if [ "$DRY_RUN" = true ]; then
+    echo "DRY RUN: validate immutable B2 policy, switch WAL, encrypt/sign completed segments, upload, then remove committed spool segments."
+    exit 0
+fi
+
+for required in docker flock gpg jq rclone; do
+    command -v "$required" >/dev/null 2>&1 || {
+        echo "${required} is required for WAL archival." >&2
+        exit 1
+    }
+done
+
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/lib/b2-lifecycle.sh"
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/lib/backup-manifest.sh"
+
+mkdir -p "$STATE_DIR" "$WAL_LOCAL_DIR"
+chmod 700 "$STATE_DIR" "$WAL_LOCAL_DIR"
+if [ -L "$STATE_DIR" ] || [ -L "$WAL_LOCAL_DIR" ]; then
+    echo "WAL archive state paths must not be symlinks." >&2
+    exit 1
+fi
+exec 7>"${WAL_LOCAL_DIR}/.wal-archive.lock"
+flock -n 7 || { echo "Another WAL archive run is active." >&2; exit 1; }
+
+RCLONE_CONTRACT="${WAL_LOCAL_DIR}/.rclone-contract.$$.conf"
+PLAIN_TEMP=""
+cleanup() {
+    [ -z "$PLAIN_TEMP" ] || rm -f -- "$PLAIN_TEMP"
+    rm -f -- "$RCLONE_CONTRACT"
+}
+trap cleanup EXIT HUP INT TERM
+
+if [[ ! "${BACKUP_GPG_RECIPIENT:-}" =~ ^([A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]]; then
+    echo "BACKUP_GPG_RECIPIENT must be a pinned full fingerprint." >&2
+    exit 2
+fi
+if [[ ! "${BACKUP_SIGNING_FINGERPRINT:-}" =~ ^([A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]]; then
+    echo "BACKUP_SIGNING_FINGERPRINT must be a pinned full fingerprint." >&2
+    exit 2
+fi
+recipient_info=$(resolve_backup_encryption_recipient \
+    "$BACKUP_GPG_RECIPIENT" "${BACKUP_GPG_ENCRYPTION_SUBKEY_FINGERPRINT:-}") || exit 1
+IFS=$'\t' read -r _primary_fingerprint encryption_fingerprint <<< "$recipient_info"
+unset recipient_info
+gpg --batch --list-secret-keys "$BACKUP_SIGNING_FINGERPRINT" >/dev/null 2>&1 || {
+    echo "The pinned backup signing key is unavailable." >&2
+    exit 1
+}
+
+pin_b2_rclone_contract "$B2_REMOTE_NAME" "$RCLONE_CONTRACT"
+verify_b2_immutable_backup_policy \
+    "$B2_REMOTE_NAME" "$B2_BUCKET" \
+    "${B2_REMOTE_RETAIN_DAYS:-90}" "${B2_HIDDEN_VERSION_GRACE_DAYS:-30}" \
+    "$RCLONE_CONTRACT" || {
+        echo "WAL upload refused because immutable backup policy did not verify." >&2
+        exit 1
+    }
+
+switched_wal=$(docker compose -f "$COMPOSE_FILE" exec -T db \
+    psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" \
+    -Atqc 'SELECT pg_walfile_name(pg_switch_wal());')
+is_safe_wal_name "$switched_wal" || {
+    echo "PostgreSQL returned an invalid WAL segment name." >&2
+    exit 1
+}
+
+for _attempt in $(seq 1 30); do
+    if docker compose -f "$COMPOSE_FILE" exec -T db \
+        test -f "${WAL_CONTAINER_DIR}/${switched_wal}"; then
+        break
+    fi
+    sleep 1
+done
+docker compose -f "$COMPOSE_FILE" exec -T db \
+    test -f "${WAL_CONTAINER_DIR}/${switched_wal}" || {
+        echo "The switched WAL segment was not archived in time." >&2
+        exit 1
+    }
+
+wal_names=$(docker compose -f "$COMPOSE_FILE" exec -T db \
+    find "$WAL_CONTAINER_DIR" -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort)
+[ -n "$wal_names" ] || { echo "No completed WAL segment is available." >&2; exit 1; }
+
+last_wal=""
+last_hash=""
+while IFS= read -r archive_name; do
+    [ -n "$archive_name" ] || continue
+    is_safe_archive_name "$archive_name" || {
+        echo "Unsafe entry found in the WAL spool." >&2
+        exit 1
+    }
+    PLAIN_TEMP=$(mktemp "${WAL_LOCAL_DIR}/.${archive_name}.plain.XXXXXX")
+    cipher_path="${WAL_LOCAL_DIR}/${archive_name}.gpg"
+    manifest_path="${WAL_LOCAL_DIR}/${archive_name}.manifest.json"
+    signature_path="${manifest_path}.asc"
+    if [ -e "$cipher_path" ] || [ -e "$manifest_path" ] || [ -e "$signature_path" ]; then
+        echo "Refusing to overwrite an existing local WAL artifact." >&2
+        exit 1
+    fi
+    docker compose -f "$COMPOSE_FILE" exec -T db \
+        cat "${WAL_CONTAINER_DIR}/${archive_name}" > "$PLAIN_TEMP"
+    [ -s "$PLAIN_TEMP" ] || { echo "Archived PostgreSQL recovery file is empty." >&2; exit 1; }
+    gpg --batch --yes --trust-model always --encrypt -r "${encryption_fingerprint}!" \
+        -o "$cipher_path" "$PLAIN_TEMP"
+    rm -f -- "$PLAIN_TEMP"
+    PLAIN_TEMP=""
+    cipher_hash=$(_backup_manifest_sha256 "$cipher_path")
+    cipher_bytes=$(wc -c < "$cipher_path" | tr -d '[:space:]')
+    created_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    printf '%s\n' \
+        "{\"version\":1,\"kind\":\"postgresql-wal\",\"segment\":\"${archive_name}\",\"created_at\":\"${created_at}\",\"artifact\":{\"path\":\"db/wal/${archive_name}.gpg\",\"sha256\":\"${cipher_hash}\",\"bytes\":${cipher_bytes}}}" \
+        > "$manifest_path"
+    chmod 600 "$cipher_path" "$manifest_path"
+    sign_backup_manifest "$manifest_path" "$signature_path" "$BACKUP_SIGNING_FINGERPRINT"
+
+    rclone --config "$RCLONE_CONTRACT" copyto "$cipher_path" \
+        "${B2_REMOTE_NAME}:${B2_BUCKET}/db/wal/${archive_name}.gpg" --immutable
+    rclone --config "$RCLONE_CONTRACT" copyto "$manifest_path" \
+        "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/wal/${archive_name}.manifest.json" --immutable
+    rclone --config "$RCLONE_CONTRACT" copyto "$signature_path" \
+        "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/wal/${archive_name}.manifest.json.asc" --immutable
+    docker compose -f "$COMPOSE_FILE" exec -T db \
+        rm -f -- "${WAL_CONTAINER_DIR}/${archive_name}"
+    if is_safe_wal_name "$archive_name"; then
+        last_wal="$archive_name"
+        last_hash="$cipher_hash"
+    fi
+done <<< "$wal_names"
+
+[ -n "$last_wal" ] || { echo "No completed WAL segment was committed." >&2; exit 1; }
+
+completed_epoch=$(date -u +%s)
+completed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+marker_temp=$(mktemp "${STATE_DIR}/.last-wal-archive.XXXXXX")
+printf '%s\n' \
+    "{\"version\":1,\"completed_at\":\"${completed_at}\",\"completed_epoch\":${completed_epoch},\"segment\":\"${last_wal}\",\"cipher_sha256\":\"${last_hash}\"}" \
+    > "$marker_temp"
+chmod 600 "$marker_temp"
+mv -f -- "$marker_temp" "$MARKER_FILE"
+
+# Local ciphertext is a short outage buffer; immutable provider retention is
+# authoritative. Plaintext was removed before any retention work.
+find "$WAL_LOCAL_DIR" -maxdepth 1 -type f \
+    \( -name '*.gpg' -o -name '*.manifest.json' -o -name '*.manifest.json.asc' \) \
+    -mmin +2880 -delete
+
+echo "WAL archive committed through segment ${last_wal}."

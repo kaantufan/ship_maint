@@ -1,404 +1,518 @@
-# Neryth · Sunucu Geçiş ve Üretim Devreye Alma Planı
+# Neryth Server Switch ve Üretim Devreye Alma Planı
 
-> Tarih: 31 Temmuz 2026
-> Kapsam: Supabase + eski sunucudan, yeni sunucuda sıfırdan üretim kurulumu ve geçiş
-> Durum: uygulanmayı bekliyor
+> Yetkili dal: `server_switch`
+> Hedef altyapı: Hostinger KVM 4, Almanya, Ubuntu 24.04 LTS, PostgreSQL 16 + pgvector
+> Geçiş penceresi: Pazar 02:00–04:00 Europe/Istanbul
+> Durum: depo içi hazırlık uygulanıyor; sağlayıcı, üretim ve DNS adımları ayrıca onay bekler
+> RPO: en fazla 1 saat · RTO: en fazla 4 saat
 
----
+Bu belge karar ve kabul ölçütlerinin tek kaynağıdır. Operatör komut sırası
+[`docs/runbooks/server-switch-runbook.md`](docs/runbooks/server-switch-runbook.md) içindedir.
+HTML dosyası yalnız yönetici özetidir; çelişkide bu Markdown belge kazanır.
 
-## 0. Bu plan neden bir "taşıma" değil
+## 1. Amaç, sınır ve değişmezler
 
-Mevcut veritabanındaki kayıtların tamamı deneme amaçlı açılmış hesaplara ait. Taşınacak gerçek
-müşteri verisi yok. Bu tek cümle işin niteliğini değiştiriyor:
+Amaç, Neryth’i mevcut sunucudan temiz bir Hostinger kurulumuna geçirirken kimlik, mail,
+dosya, tenant/facility izolasyonu ve kurtarma yeteneğini birlikte kanıtlamaktır. Mevcut verinin
+demo/test olması veri doğrulamasını veya rollback disiplinini kaldırmaz.
 
-| | Veri taşıma senaryosu | **Bu senaryo (temiz kurulum)** |
+Değişmezler:
+
+- Her tenant verisi `companyId`, gerekli her operasyonel veri ayrıca `facilityId` ile sınırlıdır.
+- RBAC deny-by-default kalır; `SUPER_ADMIN` tenant kullanıcı yüzeyinden yönetilemez.
+- Self-service kayıt kapalıdır. Hesap yaşam döngüsünün tek yazma yüzeyi `/api/tenant-access`tır.
+- Eski `/api/personnel` oluşturma/kimlik alanı mutasyonları açık ve canonical hata ile reddedilir.
+- Üretim sırları Git’e, komut satırına, loga veya commissioning kanıtına yazılmaz.
+- Uygulama dosyaları ve yedekler iki ayrı private B2 kovası ve iki ayrı credential ile çalışır.
+- Üretimde local storage kabul edilmez; bakım fotoğrafları ve manualler object storage’a gider.
+- İlk yeni-sistem yazısından sonra DNS’i tek başına eski sisteme çevirmek rollback değildir.
+
+## 2. Yetki ve durma noktaları
+
+Depo içi kod, test, doküman ve hazırlık komutları `server_switch` dalında uygulanır. Aşağıdaki
+işlemlerin her biri için, ilk mutation’dan hemen önce sahibin açık onayı zorunludur:
+
+- Hostinger satın alma, sunucu oluşturma veya yeniden kurma;
+- üretim sırlarını üretme/değiştirme;
+- SendGrid, Cloudflare, Backblaze B2 veya Sentry ayarı değiştirme;
+- DNS origin değişimi veya cache purge;
+- veri silme/sıfırlama;
+- eski sunucu/Supabase kapatma.
+
+Onay bir adımı kapsar; sonraki bağımsız sağlayıcı mutasyonuna otomatik taşınmaz. Komutlar önce
+`--dry-run` veya read-only doğrulamayla çözülür. Hedef belirsizse işlem durur.
+
+## 3. Sabit kararlar ve kapasite
+
+| Alan | Karar | Kabul ölçütü |
 |---|---|---|
-| Ana risk | Veri kaybı, tutarsızlık | **Eksik yapılandırma** |
-| Kesinti | Veri kopyalama süresi kadar | Kaynak adresi değişimi kadar, **saniyeler** |
-| Geri dönüş | Yeni sisteme ilk yazmaya kadar temiz | **Her an temiz** |
-| Prova imkânı | Sınırlı | **Sınırsız**, yeni kurulum sıfırlanıp baştan kurulabilir |
+| Sunucu | Hostinger KVM 4, Almanya | Envanter tam, Ubuntu 24.04, disk/RAM beklenen SKU ile eşleşir |
+| Veritabanı | PostgreSQL 16 + pgvector | Image digest sabit; `vector` extension ve 1536 boyutlu probe geçer |
+| Uygulama dosyaları | Private B2 app bucket | Uygulama credential’ı yalnız gereken object işlemlerine sahip |
+| Yedek | Ayrı private immutable B2 backup bucket | SSE-B2, Object Lock ve lifecycle read-back ile doğrulanır |
+| Mail | Genel SMTP + davet için ayrı SendGrid credential | Credential reuse startup’ta reddedilir |
+| Edge | Cloudflare + Caddy | Yalnız 80/443; SSH yalnız yönetim kaynağı; DB/Redis dışarı kapalı |
+| İzleme | Sentry + yerel monitor + bağımsız uptime heartbeat | Failure alert ve bağımsız probe gerçek teslimle kanıtlanır |
+| Kesinti | Pazar 02:00–04:00 TRT | İlk 60 dakika write-blocked, doğrulama sonrası enable |
 
-Kaynak olarak sürüm kontrolündeki son sürüm kullanılacak, sunucudan sunucuya hiçbir şey
-kopyalanmayacak. Bu, "eski sunucuda elle yapılmış ama kimsenin hatırlamadığı ayar" sorununu
-kökten çözer. Yeniden girilecek tek şey sırlar.
+KVM 4 seçimi başlangıç kapasitesidir, performans garantisi değildir. 100 VU release profili,
+p95 ve hata oranı hedefleri geçmeden DNS değişmez. Disk büyümesi, DB bağlantısı ve worker backlog
+eşikleri 7 günlük gözlemde yeniden kalibre edilir.
 
----
+## 4. Branch, kirli çalışma alanı ve exact-SHA sürüm sözleşmesi
 
-## 1. Elimizde zaten olan işletim altyapısı
+1. Yetkili geliştirme dalı adı tam olarak `server_switch`tır.
+2. Başlangıç HEAD’i ve kirli dosyalar kaydedilir. Kullanıcıya ait modified/untracked dosyalar
+   stage, revert, clean, delete veya başka worktree’ye kopyalanmaz.
+3. Uygulama temiz ve izole worktree’de hazırlanır; yalnız onaylı commit’ler `server_switch`a
+   fast-forward edilir.
+4. Full quality gate sonrası tam 40 karakter SHA dondurulur.
+5. Canlı sunucunun `deployed-sha`, server HEAD ve remote branch SHA değerleri read-only doğrulanır.
+6. Canlı baz `server_switch` ile ayrışıyorsa doğrudan deploy edilmez. Canlı SHA üzerinde geçici
+   bir release-overlay dalı oluşturulur ve yalnız onaylı server-switch commit’leri taşınır.
+7. Overlay yeniden full gate’ten geçer. Deploy yalnız `--branch <dal> --expected-sha <tam-sha>`
+   ile yapılır.
+8. Deploy sonunda repo HEAD, `deployed-sha` ve backend/worker/frontend image ID manifesti aynı
+   SHA’yı göstermelidir.
 
-Bu plan sıfırdan araç önermiyor; depoda hazır olanı kullanıyor.
+`main` varsayılmaz. Thumbnail, exit 0 veya dosya envanteri release kanıtı değildir; tam log ve
+gerçek runtime kontrolleri saklanır.
 
-| Araç | Ne yapar | Planda nerede |
+## 5. Güvenli mimari hedefi
+
+```text
+Internet
+  -> Cloudflare (DNS/WAF/TLS edge)
+  -> Caddy :80/:443
+       -> frontend
+       -> backend /api + websocket
+
+Docker internal network only
+  -> PostgreSQL 16 + pgvector
+  -> Redis 7
+  -> backend
+  -> worker
+
+External private services
+  -> B2 app bucket: manuals + maintenance photos
+  -> B2 backup bucket: encrypted dump + base backup + WAL + signed manifests
+  -> SMTP/SendGrid: transactional submission
+  -> SendGrid signed event webhook: delivery feedback
+  -> Sentry and independent uptime service
+```
+
+PostgreSQL owner credential yalnız migration/backup operasyonunda bulunur. Backend ve worker
+least-privilege `APP_DB_USER` kullanır. DB, Redis ve worker host portu yayınlamaz.
+
+## 6. Aşama A — Envanter, sırlar ve provider politikaları
+
+### 6.1 Sır ayrımı
+
+Şunlar benzersiz ve parola kasasında olmalıdır:
+
+- `POSTGRES_PASSWORD`, `APP_DB_PASSWORD`, `REDIS_PASSWORD`;
+- `JWT_SECRET`, `ADMIN_JWT_SECRET`, `ADMIN_SESSION_HMAC_SECRET`, `SIGNED_URL_SECRET`;
+- genel SMTP parolası ve `SENDGRID_INVITATION_SMTP_API_KEY`;
+- SendGrid current/previous webhook public key ve current/previous correlation secret;
+- app bucket S3/B2 key’i ile backup bucket rclone key’i;
+- GPG encryption recipient/subkey ve signing fingerprint;
+- Cloudflare DNS/purge token’ları, Turnstile secret, OpenAI key, Sentry DSN.
+
+Startup kontrolü JWT/admin/webhook/correlation/SMTP/SendGrid sırlarının birbirine eşit olmasını
+reddeder. Gerçek sırlar `.env.production.example`a yazılmaz. `.env` owner-only `0600`dır.
+
+### 6.2 B2 ayrımı
+
+`S3_BUCKET` uygulama dosyaları, `B2_BUCKET` kurtarma setleri içindir; aynı bucket veya key
+kullanılmaz. Backup key’in exact capability allowlist’i:
+
+`listBuckets`, `listFiles`, `readFiles`, `writeFiles`, `readBucketRetentions`,
+`readBucketEncryption`.
+
+Delete ve bucket-policy mutation yetkisi yoktur. “Write-only” tanımı kullanılmaz; restore ve
+policy read-back için list/read gerekir. Backup bucket `allPrivate`, SSE-B2 AES-256, Object Lock
+ve `db/`, `uploads/`, `manifests/` lifecycle kapsamını sağlamazsa upload fail-closed olur.
+
+### 6.3 Mail DNS ve adresler
+
+- From, Reply-To ve envelope-from ayrı ve açıkça tanımlanır.
+- SPF yalnız gerçek sağlayıcıları authorize eder.
+- DKIM SendGrid/SMTP panelinden read-back doğrulanır.
+- DMARC önce raporlama, kanıt sonrası enforcement politikasına alınır.
+- Webhook yalnız native SendGrid signed endpoint’e gider:
+  `/api/v1/email-delivery/providers/sendgrid`.
+- Generic HMAC adapter üretimde kapalı kalır.
+
+## 7. Aşama B — Boş host bootstrap ve deploy
+
+1. Host envanteri read-only alınır: OS, CPU/RAM/disk, ağ arayüzleri, DNS, zaman ve mevcut state.
+2. `scripts/bootstrap-production-host.sh --dry-run` çıktısı incelenir.
+3. Açık onaydan sonra aynı exact parametrelerle `--apply` çalışır.
+4. Root SSH, password auth ve forwarding kapatılır; owner yönetim hesabı ve public key doğrulanır.
+5. UFW/nftables default deny; SSH izinli kaynakla sınırlandırılır; 80/443 açık olur.
+6. Docker `DOCKER-USER` zinciri uygulanır; dış port scan yalnız izinli üç portu görür.
+7. Unattended upgrades, chrony/systemd time sync, journald/logrotate ve systemd timer’lar doğrulanır.
+8. Boş host ilk deploy’u yalnız state marker, prod DB ve Neryth container olmadığını kanıtlayan
+   `deploy.sh --bootstrap-empty-host` ile yapılır.
+9. PostgreSQL 16 rol/bootstrap, migration ve extension doğrulaması owner-only one-off container’da
+   çalışır. Demo seed kesinlikle çalışmaz.
+10. İlk platform admin CLI’si yalnız boş control plane’de, credential’ı stdin/env-file üzerinden
+    alarak çalışır. İkinci bootstrap ve concurrent yarış reddedilir. İlk login passkey/recovery
+    enrollment tamamlanmadan privileged session açılamaz.
+
+Bootstrap idempotenttir ancak yanlış host/path, eksik envanter veya var olan prod state gördüğünde
+durur. Script’in varlığı uygulanmış host güvenliği kanıtı sayılmaz; dış scan zorunludur.
+
+## 8. Aşama C — Uygulama kimliği ve hesap yaşam döngüsü
+
+### 8.1 Login
+
+- Ortak `app.neryth.com` login’i normalize edilmiş `organization`/subdomain kodu ister.
+- Tenant subdomain’inde organizasyon hosttan türetilir; body çelişirse generic auth hatası döner.
+- Tenantless `findFirst` veya “en son oluşturulan kullanıcı” fallback’i yoktur.
+- Aynı email/username farklı tenantlarda bulunsa bile keyfi tenant seçilemez.
+- Turnstile action `user-login`, lockout, constant-time yaklaşım ve row-locked session creation korunur.
+- Inactive/deleted/suspended company veya kullanıcı generic biçimde reddedilir.
+
+### 8.2 Forgot/reset/change password
+
+- Ortak host forgot-password için email + organization ister; tenant host organization’ı türetir.
+- Geçersiz organization, olmayan hesap, complaint suppression ve queue hatası aynı 200 body’yi
+  en az 800 ms’de döndürür.
+- Parola politikası her yerde 8–128 karakter, en az bir büyük, küçük ve rakamdır.
+- Change-password current password’ü doğrular; yeni parola current ile aynıysa
+  `PASSWORD_REUSE_NOT_ALLOWED` döner.
+- Başarılı change/reset tüm refresh token ve device session’ları revoke eder.
+- Reset/verification token’ı tek kullanımlı, tenant-bound ve expiry-bound’dur; replay reddedilir.
+
+### 8.3 Kayıt, kullanıcı ve personel
+
+- `POST /api/register` kısa, side-effect üretmeyen `403 REGISTRATION_DISABLED` döndürür.
+- Kullanıcı/personel hesabı yalnız exact tenant `ADMIN` tarafından `POST /api/tenant-access` ile
+  oluşturulur; rol, rank, facility ve part atamaları aynı tenant transaction’ında doğrulanır.
+- `SUPER_ADMIN` atanamaz/görüntülenemez; son active ADMIN devre dışı bırakılamaz.
+- `/api/personnel` operasyonel profil için kalır; hesap oluşturma, rol, aktivasyon, email,
+  doğrulama ve password mutasyonları `FIELD_MOVED_TO_TENANT_ACCESS` ile reddedilir.
+
+### 8.4 Zorunlu kimlik kabul matrisi
+
+| Akış | Pozitif kontrol | Negatif/edge kontrol |
 |---|---|---|
-| `scripts/deploy.sh` | Belirli bir commit'i dağıtır, eski yazıcı süreçleri kapatır, geri alma kütüphanesi içerir | Aşama 2 |
-| `scripts/backup.sh` | Veritabanı + yüklenen dosya yedeği, uzak kopya, saklama süresi yönetimi | Aşama 7 |
-| `scripts/restore.sh`, `scripts/restore-offsite.sh` | Geri yükleme | Aşama 7 provası |
-| `scripts/monitor.sh` | Konteyner sağlığı, arayüz kabuğu ve giriş varlığı kontrolü | Aşama 7 |
-| `scripts/rehearse-release.sh` | Sürüm provası | Aşama 4 |
-| `scripts/run-guarded-predeploy-acceptance.sh` | Dağıtım öncesi kabul | Aşama 4 |
-| `stress-test/scripts/` | k6: duman, yük, stres, ani yük, çok kiracılı, 100 kullanıcı | Aşama 6 |
-| `tests/e2e/` | 9 Playwright paketi (kiracı izolasyonu ve düşmanca tarayıcı dahil) | Aşama 4 |
-| `npm run check:*` | Ham sorgu kapsamı, upsert kapsamı, arayüz sözleşmesi, sayfa kimliği, çeviri sızıntısı | Aşama 4 |
+| Ortak host login | organization + doğru parola | eksik/yanlış organization, cross-tenant duplicate |
+| Tenant host login | hosttan doğru tenant | çelişkili body organization |
+| Forgot password | gerçek mail queue | unknown/suppressed/queue failure aynı body ve süre |
+| Email verification | invitation consume + setup token | expired ve replay |
+| İlk parola | policy uyumlu set | weak/>128 ve reused setup |
+| Üye girişi | yeni parola ile login | eski/yanlış parola ve lockout |
+| Parola değiştirme | revoke sonrası yeni login | current yanlış, aynı parola, eski session |
+| Parola sıfırlama | delivery + token consume | expired/replay, eski parola/session |
+| Kullanıcı oluşturma | tenant-access create + audit | quota, duplicate, role/rank/facility ihlali |
+| Kayıt olma | invite-only UI | direct `/register` side-effect yok |
+| Personel kaydı | tenant-access üzerinden | legacy personnel create reddi |
 
-**Not:** Daha önce "yedek servisi yok" tespiti yapılmıştı; bu eksikti. Yedek betiği mevcut ve uzak
-kopya destekli. Kurulacak olan yalnızca zamanlayıcı ve **prova**.
+## 9. Aşama D — Mail gönderimi ve feedback
 
----
+### 9.1 Gönderim
 
-## 2. Mevcut güvenlik durumu
+- Genel transactional SMTP ile invitation SendGrid credential ayrıdır.
+- Accepted internal EMAIL aileleri: tenant invitation; password reset/device deletion dahil security;
+  procurement notifications. Unknown aile fail-closed ve mixed-stream signal üretir.
+- Her outbox teslimi exact tenant/outbox/recipient correlation HMAC ve durable Message-ID taşır.
+- SMTP acceptance teslim edildi demek değildir; yalnız `SMTP_ACCEPTED` durumudur.
 
-Üretim kurulumunda halihazırda doğru yapılmış olanlar:
+### 9.2 SendGrid Event Webhook
 
-- Dışarı açılan tek şey `80` ve `443`. Veritabanı ve Redis yalnızca iç ağda.
-- Uygulama veritabanına **sahip olmayan ayrı bir kullanıcıyla** bağlanıyor; şema değiştirme yetkisi
-  yalnızca tek seferlik göç kabına veriliyor.
-- Kenarda Caddy: Cloudflare aralıkları güvenilir vekil olarak tanımlı, katı kip açık, istemci adresi
-  başlıkları sınırlı. Yönetim tarafında cihaz doğrulaması ve bot koruması kullanılıyor.
-- Kısa ömürlü erişim belirteci, yenileme belirteci, güçlü parola özetleme.
+- Raw body değiştirilmeden ECDSA P-256 public key ile doğrulanır.
+- Timestamp bounded; encoding/type/size limitleri fail-closed’dur.
+- Correlation exact tenant/outbox/email kaydını çözmeden event kabul edilmez.
+- Duplicate idempotent, conflicting duplicate quarantine; out-of-order monotonic state’i bozmaz.
+- Bounce/drop/deferred/complaint metriği bütün accepted transactional ailelerde gözlenir.
+- Invitation complaint sender’ı fail-closed kapatabilir; callback horizon veya Message-ID reddedilmiş
+  bir event bu sinyali üretemez.
+- Complaint recipient suppression kalıcıdır; recovery explicit operator kararı ister.
+- `SUBMISSION_UNKNOWN` otomatik resend olmaz; reconcile kararı gerekir.
 
-Yeni sunucuda **sıfırdan kurulacak** olanlar: sunucu güvenlik duvarı, uzak erişim sertleştirmesi,
-yedek zamanlayıcısı, izleme zamanlayıcısı, uyarı kanalı.
+### 9.3 Canlı mail kabulü
 
----
+`scripts/commission-identity-email.mjs` üç fazda çalışır:
 
-## AŞAMA 0 · Sır envanteri ve hesaplar
+1. `provision`: registration kapalı, legacy personnel reddi, tenant-access create ve unknown-user
+   forgot-password anti-enumeration;
+2. `activate`: gerçek inbox invitation token’ı, verification replay, ilk login, current/reuse/change
+   password, eski parola reddi ve reset mail dispatch;
+3. `reset`: gerçek inbox reset token’ı, replay reddi ve yeni parola login.
 
-**Kural: eski anahtarların hiçbiri taşınmaz.** Eski sunucuya erişimi olan herkesin eline geçmiş
-olabilir. Hepsi yeniden üretilir.
+Token/parolalar yalnız environment/stdin kaynağından gelir ve kanıta yazılmaz. Final evidence için
+inbox, spam-folder dışı teslim, SPF, DKIM, DMARC ve SendGrid feedback assertion’ları `pass` olmalı;
+`COMMISSION_REQUIRE_MANUAL_ASSERTIONS=true` kullanılır.
 
-### Zorunlu anahtarlar
+## 10. Aşama E — Korumalı dosyalar
 
-| Anahtar | Kaynak | Not |
-|---|---|---|
-| `POSTGRES_PASSWORD` | Siz üretirsiniz | Veritabanı sahibi |
-| `APP_DB_PASSWORD` | Siz üretirsiniz | Uygulama kullanıcısı, sahipten **farklı** |
-| `REDIS_PASSWORD` | Siz üretirsiniz | |
-| `JWT_SECRET` | Siz üretirsiniz | |
-| `ADMIN_JWT_SECRET` | Siz üretirsiniz | `JWT_SECRET` ile **aynı olmayacak** |
-| `ADMIN_SESSION_HMAC_SECRET` | Siz üretirsiniz | Diğer ikisinden **farklı** |
-| `OPENAI_API_KEY` | OpenAI paneli | Yeni anahtar, eskisi iptal, harcama sınırı konulacak |
-| `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` / `EMAIL_FROM` | Posta sağlayıcısı | Gönderen alan adı kayıtları doğrulanacak |
-| `APP_DOMAIN`, `ALLOWED_ORIGINS`, `COOKIE_DOMAIN` | Yapılandırma | Test aşamasında geçici adres, geçişte gerçek alan adı |
+- Maintenance photo Sharp ile memory’de doğrulanır/sıkıştırılır; opaque `companyId/category/...`
+  key ile object storage’a yazılır.
+- Manual upload memory/quarantine akışında extension + declared MIME + magic-byte kontrolünden geçer.
+- API object key döndürmez. Download, tenant/facility parent auth sonrasında private/no-store stream’dir.
+- Okumalar hem local hem S3 provider’da byte-bounded’dur; traversal/symlink ve oversized stream reddedilir.
+- DB write başarısızsa yazılan bütün object’ler compensate edilir.
+- Delete önce resource row + durable deletion outbox’ı aynı DB transaction’ında commit eder; provider
+  delete hata verirse 202 pending döner ve worker exponential retry yapar.
+- Outbox tenant-scoped, object key exact company prefix’e bağlıdır. Commit sonrası hızlandırma hatası
+  client’a yanlış 500 üretemez.
+- RAG worker object storage’dan bounded read yapar; local-path legacy fallback yoktur.
 
-### Kritik yardımcı anahtarlar
+## 11. Aşama F — Backup, WAL ve PITR
 
-| Anahtar | Kaynak | Not |
-|---|---|---|
-| `TURNSTILE_SECRET_KEY` ve alan adı ayarları | Cloudflare | Geçici test adresi de listeye eklenmeli, yoksa test girişleri takılır |
-| `ACME_EMAIL` + Cloudflare erişim belirteci | Cloudflare | Belirteç yalnızca gerekli bölge iznine sahip olsun |
-| `B2_*` yedek kimlikleri | Yedek sağlayıcısı | Yeni kova, **yalnız yazma** yetkili anahtar, silme yetkisi verilmez |
-| `SENTRY_DSN` | Sentry | Üretim için ayrı proje |
+### 11.1 Nightly logical set
 
-### Aşama 0 kontrol listesi
+`scripts/backup.sh` DB dump + gerekli upload setini local owner-only üretir, parse eder, GPG ile
+encrypt eder, canonical manifesti exact fingerprint ile imzalar. Ciphertext ve manifestten sonra
+detached signature son remote commit marker olarak yazılır. Başarı sonunda `last-backup.json`
+freshness marker atomik yazılır.
 
-- [ ] Tüm anahtarlar yeniden üretildi, hiçbiri eskiden kopyalanmadı
-- [ ] Üç ayrı sır (`JWT_SECRET`, `ADMIN_JWT_SECRET`, `ADMIN_SESSION_HMAC_SECRET`) birbirinden farklı
-- [ ] Anahtarlar bir parola kasasında, düz metin sohbet ya da not uygulamasında değil
-- [ ] OpenAI anahtarına aylık harcama sınırı konuldu
-- [ ] Yedek kovası oluşturuldu, anahtar yalnız yazma yetkili
-- [ ] Sentry üretim projesi açıldı
+### 11.2 Saatlik WAL ve fiziksel base
 
----
+- PostgreSQL 16 `archive_mode=on`; completed WAL private spool’a kopyalanır.
+- `scripts/wal-archive.sh --archive` en az saatte bir `pg_switch_wal()` yapar, her segmenti encrypt,
+  hash, sign eder ve signature-last immutable B2 commit yapar.
+- Remote commit olmadan plaintext spool segmenti silinmez.
+- `last-wal-archive.json` yaşı 3.900 saniyeyi geçerse monitor fail eder. Böylece RPO ≤ 1 saat.
+- `scripts/pitr-base-backup.sh` düzenli physical base, system identifier/timeline/start-end LSN/WAL
+  sınırlarını signed manifestte tutar.
 
-## AŞAMA 1 · Sunucu temeli ve güvenlik duvarı
+### 11.3 PITR drill
 
-**Bu aşama uygulamadan önce gelir.** Yeni bir sunucu açıldığı ilk saatlerde taranmaya başlar; içine
-bir şey koymadan önce kapı kapatılır.
+`scripts/pitr-drill.sh` exact signed base ve gereken signed WAL zincirini indirir; pinned GPG
+fingerprint, hash, boyut, target UTC ve zincir erişimini doğrular. Restore yalnız disposable
+PostgreSQL 16/pgvector container/network’üne yapılır. Şunlar geçmeden drill PASS değildir:
 
-### Adımlar
+- recovery hedef zamanda promote;
+- Prisma migration tablosu;
+- `vector` extension ve distance query;
+- company/user/facility/work-order kritik sayımları;
+- release backend image’iyle `/api/health/ready` application smoke;
+- ölçülen süre `< 14.400 saniye`.
 
-1. İşletim sistemi kurulur, tüm paketler güncellenir, **otomatik güvenlik güncellemesi** açılır.
-2. Yönetim kullanıcısı açılır; kök kullanıcı ile doğrudan giriş kapatılır.
-3. Uzak erişim yalnız anahtarla. Şifreli giriş kapatılır, başarısız deneme engelleyici kurulur.
-4. Güvenlik duvarı: **varsayılan politika reddet**, yalnız uzak erişim portu, `80` ve `443` açık.
-5. Saat senkronu ve günlük tutma ayarlanır.
+Provider credential veya image digest yoksa dry-run dışında fail-closed olur. Üretim DB’sine restore
+yapmaz. Aylık drill ve her altyapı değişikliği sonrası ek drill zorunludur.
 
-### Docker tuzağı
+## 12. Aşama G — İzleme ve uyarı
 
-Docker, yayınladığı portlarda normal güvenlik duvarı kurallarını **baypas eder**. Kural yalnızca
-standart giriş zincirine yazılırsa duvar çalışıyor sanılır ama çalışmaz. Kuralın Docker'ın kendi
-zincirine de yazılması zorunludur.
+`scripts/monitor.sh` beş dakikada bir şu kontrolleri birlikte yapar:
 
-### Aşama 1 kontrol listesi
+- exact deployed SHA ve backend/worker/frontend image digest manifesti;
+- DB, Redis, backend, worker, frontend container health;
+- API readiness, SPA shell/asset, service worker cache policy ve landing;
+- disk, available memory ve TLS bitiş süresi;
+- BullMQ waiting/failed/oldest-job lag;
+- SendGrid monitor ready/freshness;
+- nightly off-site backup ve WAL marker yaşı;
+- Sentry probe;
+- bütün kontroller geçince bağımsız uptime heartbeat.
 
-- [ ] Kök ile doğrudan giriş kapalı
-- [ ] Yalnız anahtarla uzak erişim, şifreli giriş kapalı
-- [ ] Başarısız deneme engelleyici çalışıyor
-- [ ] Güvenlik duvarı varsayılan reddet, Docker zinciri dahil
-- [ ] Otomatik güvenlik güncellemesi açık
-- [ ] **Dışarıdan port taraması yapıldı**, yalnız üç port görünüyor (kendi makinenizden bakmak yetmez)
+Hata halinde owner-only log yazılır ve local mail transport üzerinden `ALERT_EMAIL_TO`ya bildirim
+gönderilir. Üretim değeri `support.neryth@gmail.com`dır ancak adres kodda hardcode değildir.
+`ALERT_EMAIL_REQUIRED`, `SENTRY_PROBE_REQUIRED` ve `INDEPENDENT_UPTIME_REQUIRED` production’da
+`true` olmalıdır. Test alarmı gerçek inbox/telefon kanalına ulaşmadan NO-GO’dur.
 
----
+## 13. Aşama H — Kalite, güvenlik ve yük kapıları
 
-## AŞAMA 2 · Servisler ve dağıtım
-
-1. Depo klonlanır. Üretim ortam dosyası Aşama 0'daki anahtarlarla oluşturulur, dosya izni yalnız
-   sahibine okuma olacak biçimde kısıtlanır.
-2. Dağıtım **elle değil**, mevcut betikle ve **bilinen bir commit'e sabitlenerek** yapılır:
-
-   ```bash
-   ./scripts/deploy.sh --expected-sha <tam-commit-sha>
-   ```
-
-   Bu, "hangi sürüm yayında" sorusunu ilk günden yanıtlanabilir kılar.
-3. Şema göçleri uygulanır:
-
-   ```bash
-   npm run db:migrate:deploy
-   ```
-
-   Uygulama kullanıcısının şema değiştirme yetkisi olmadığı için bu adım sahip kimliğiyle çalışan
-   tek seferlik kapta yürür; mevcut kurulum bu ayrımı zaten yapıyor.
-4. Sertifika **alan adı doğrulamasıyla** çıkarılır. Trafik gerekmez, bu yüzden geçiş anında
-   sertifika beklenmez.
-5. Sistem **geçici bir alt alan adı** üzerinden erişilebilir yapılır. Gerçek alan adı hâlâ eski
-   sunucuya bakmaya devam eder.
-
-### Aşama 2 kontrol listesi
-
-- [ ] Ortam dosyası izinleri kısıtlı, sürüm kontrolünde değil
-- [ ] Dağıtım commit sabitli betikle yapıldı
-- [ ] Şema göçleri uygulandı, `prisma migrate status` temiz
-- [ ] Sertifika gerçek ve geçici alan adı için hazır
-- [ ] Geçici adres üzerinden sisteme girilebiliyor
-
----
-
-## AŞAMA 3 · Hesaplar ve ilk kurulum
-
-Test edebilmek için önce hesap yapısı kurulur. **En az iki ayrı kiracı** açılır; tek kiracıyla
-izolasyon testi yapılamaz.
-
-| Hesap | Amaç | Doğrulanacak |
-|---|---|---|
-| Sistem yöneticisi | Yönetim paneli | Cihaz doğrulaması kaydı, ikinci etken zorunluluğu |
-| Kiracı A yöneticisi | Şirket kurulumu | Tesis oluşturma, sektör ataması, özellik kapıları |
-| Kiracı A: yönetici, teknisyen, izleyici, talep açan | Rol testleri | Her rolün **göremeyeceği** alanlar |
-| Kiracı B yöneticisi | İzolasyon testi | A'nın kaydına hiçbir yoldan erişememe |
-
-### Aşama 3 kontrol listesi
-
-- [ ] Sistem yöneticisi oluşturuldu, cihaz doğrulaması kaydedildi
-- [ ] İki ayrı kiracı açıldı
-- [ ] Altı rolün her biri için en az bir test hesabı var
-- [ ] Test hesaplarının şifreleri kasada
-- [ ] **Geçiş sonrası bu hesapların devre dışı bırakılacağı not edildi** (Aşama 9)
-
----
-
-## AŞAMA 4 · Fonksiyonel doğrulama
-
-Depodaki paketler sırayla çalıştırılır. Hedef: hepsi yeşil, atlanmış paket yok.
+Exact release SHA üzerinde temiz dependency install sonrası:
 
 ```bash
-# uçtan uca akışlar: giriş, iş emri, hizmet seviyesi, kontrol listeleri,
-# kiracı izolasyonu, düşmanca tarayıcı, davet teslimi
-npx playwright test
+# backend
+cd backend
+npx tsc --noEmit
+npm run build
+npm run lint
+npm test
 
-# sözleşme ve kapsam denetimleri
-npm run check:api-contract
+# frontend
+cd ../frontend
+npm run build
+npm run lint
+npm test
+
+# repository
+cd ..
+node scripts/check-i18n-parity.js --strict
+npm run check:i18n-leak
 npm run check:raw-sql
 npm run check:upsert
+npm run check:api-contract
 npm run check:page-identity
-npm run check:i18n-leak
-
-# sürüm provası ve dağıtım öncesi kabul
-bash scripts/rehearse-release.sh
-bash scripts/run-guarded-predeploy-acceptance.sh
+node scripts/check-ops-security.cjs
+npm run test:e2e
 ```
 
-### Elle doğrulanacaklar
+Release rehearsal ve `stress-test/scripts/07-release-100vu.js` gerçek aday runtime’a karşı koşar.
+Hedef p95 `<400 ms`, hata oranı `<%0,5`; tenant/facility isolation veya RBAC hatası için tolerans
+sıfırdır. DB-backed opt-in testler gerçek PostgreSQL 16/pgvector disposable DB’de çalışır.
 
-Otomatik testin göremediği akışlar:
+Her task bağımsız spec ve code review alır. Critical/Important bulgu kapanmadan entegrasyon olmaz.
+Final branch security review ve hardened quality gate de ayrıca geçer.
 
-- [ ] Parola sıfırlama postası **gerçekten geliyor** (kutuya düşüyor, istenmeyen klasörüne değil)
-- [ ] Personel davet postası geliyor, bağlantı çalışıyor
-- [ ] Dosya yükleme ve indirme
-- [ ] Rapor çıktısı
-- [ ] Yapay zekâ yanıtı dönüyor
-- [ ] Dil değişimi (arayüzde eksik çeviri yok)
-- [ ] Mobil tarayıcıda saha akışı: iş emri açma, fotoğraf ekleme, kontrol listesi doldurma
+## 14. Cutover öncesi prova
 
----
+Geçişten en az 24 saat önce aynı SHA ve immutable image’larla tam prova yapılır:
 
-## AŞAMA 5 · Güvenlik doğrulaması
+1. Host bootstrap dry-run ve tekrarlı apply idempotency.
+2. Empty-host deploy, migration, initial admin bootstrap/passkey.
+3. İki tenant ve altı rol; cross-tenant/facility hostile test.
+4. Üç fazlı kimlik/mail commissioning ve signed webhook feedback.
+5. Photo/manual upload/download/delete/RAG.
+6. Backup, WAL freshness ve disposable PITR drill.
+7. Alert failure ve independent uptime success heartbeat.
+8. 100 VU profile ve en az 30 dakika soak.
+9. Write-block set/unset ve env rollback/signal cleanup.
+10. DNS değişmeden, Host header/origin override ile external probe.
 
-| Test | Nasıl | Geçme ölçütü |
-|---|---|---|
-| Açık port taraması | Dışarıdan tarama | Yalnız uzak erişim, 80, 443 |
-| Aktarım güvenliği | Genel bir sunucu testi servisi | Zayıf şifreleme takımı yok, güvenli aktarım zorlaması açık |
-| Yanıt başlıkları | `npm run audit:landing-headers` ve aynı kontrol uygulama adresinde | İçerik güvenlik politikası, çerçeveleme engeli, tür koklama kapalı |
-| Kaba kuvvet | Aynı hesaba art arda hatalı giriş | Hız sınırı devreye giriyor, kayda geçiyor |
-| Oturum yönetimi | Süresi dolmuş belirteçle istek | Reddediliyor; yenileme dönüyor; çıkış sonrası eski belirteç geçersiz |
-| Yetki yükseltme | Düşük yetkili hesapla yönetim ucuna istek | Reddediliyor ve kayda geçiyor |
-| **Kiracı izolasyonu** | A'nın belirteciyle B'nin kayıt kimliğine istek | **Hiçbir uçtan veri dönmemeli** |
-| Dosya yükleme | Beklenmeyen tür, çok büyük dosya, yol içeren ad | Reddediliyor, sunucuda çalıştırılabilir hâle gelmiyor |
-| Bağımlılık zafiyeti | `npm audit --omit=dev` (kök, backend, frontend) | Yüksek ve kritik seviyede açık kalmamalı |
-| Sır sızıntısı | Depo geçmişinde anahtar araması | Geçmişte anahtar varsa **o anahtar iptal edilir**, temizlemek yetmez |
-| Yönetim paneli | Cihaz doğrulaması olmadan giriş denemesi | Reddediliyor |
+Prova kanıtı SHA, image digest, tarih/süre, sanitized event hash ve PASS/FAIL içerir. Secret, token,
+parola ve tam email adresi içermez.
 
-### Kırmızı çizgi
+## 15. Cutover runbook — Pazar 02:00–04:00 TRT
 
-> Kiracı izolasyonu ve yetki testlerinden **herhangi biri** başarısız olursa geçiş ertelenir.
-> Diğer her şey sonradan düzeltilebilir; başka bir şirketin bakım kaydını gören bir müşteri
-> geri kazanılamaz.
+### T-24 saat
 
----
+- Değişiklik dondurulur; release SHA ve overlay kayıt altına alınır.
+- TTL ve Cloudflare zone/token izinleri read-only doğrulanır.
+- Eski ve yeni sistemde backup/PITR/alert/monitor green kanıtı alınır.
+- Go/No-Go sahipleri, incident kanalı ve karar saatleri yazılır.
 
-## AŞAMA 6 · Yük ve dayanıklılık
+### 01:45–02:00 — Başlangıç
 
-Amaç yalnız "kaldırıyor mu" değil, **nerede kırıldığını bilmek**.
+- Eski sistem source of truth kalır.
+- Her iki origin bağımsız kontrol edilir; açık incident/queue backlog olmamalı.
+- Yeni sistem `CUTOVER_WRITE_MODE=blocked` olur; provider callback’leri 503 ile retry ister.
+- Eski sistemin final signed backup’ı alınır ve restore edilebilirliği doğrulanır.
+
+### 02:00–02:15 — DNS origin değişimi
+
+- Cloudflare origin exact yeni IP’ye çevrilir; gerekiyorsa ilgili cache exact token’la purge edilir.
+- Farklı ağlardan DNS/TLS/landing/SPA/API/worker doğrulanır.
+- Write istekleri canonical 503 `CUTOVER_WRITES_BLOCKED` dönmeye devam etmelidir.
+
+### 02:15–03:00 — 60 dakikalık blocked gözlem
+
+- Login read/session bootstrap, tenant çözümü ve health kontrolleri yapılır.
+- Signed SendGrid callback 503 retry davranışı ve provider backlog gözlenir.
+- SHA/image digest, DB/Redis/worker/frontend, queue, cert, disk/memory, Sentry ve uptime green olur.
+- Kimlik/mail commissioning’in destructive olmayan adımları ve iki-tenant isolation smoke tamamlanır.
+
+Bu 60 dakikada yeni sistem business write kabul etmez. Böylece DNS’i eskiye döndürmek hâlâ temiz
+bir pre-write rollback’tir.
+
+### 03:00 — Yazma açma kararı
+
+Tüm gate sahipleri GO vermeden aşağıdaki komut çalışmaz:
 
 ```bash
-k6 run stress-test/scripts/01-smoke.js         # temel doğruluk
-k6 run stress-test/scripts/02-load.js          # beklenen yük
-k6 run stress-test/scripts/03-stress.js        # kırılma noktası
-k6 run stress-test/scripts/04-spike.js         # ani yük
-k6 run stress-test/scripts/06-multi-tenant.js  # çok kiracılı karışım
-k6 run stress-test/scripts/07-release-100vu.js # sürüm öncesi 100 kullanıcı
+./scripts/set-cutover-write-mode.sh --mode enabled --expected-sha <tam-sha>
 ```
 
-| Ölçü | Hedef | Anlamı |
+Backend/worker restart, health ve env atomicity doğrulanır. İlk kontrollü yazma tenant A test iş
+emridir; tenant B’den görünmediği kanıtlanır. Sonra gerçek trafik açılır.
+
+### 03:00–04:00 — Forward validation
+
+- Tenant-access invitation + gerçek teslim/feedback;
+- login, forgot/reset/change password;
+- work order write/read, photo/manual/RAG;
+- queue drain ve scheduler registration;
+- error rate, p95, DB locks/connections ve resource trends izlenir.
+
+İlk yeni-sistem yazısı **rollback boundary**dir. Bu noktadan sonra eski origin’e yalnız DNS dönüşü
+yapılmaz. Karar `forward-fix` veya onaylı veri uzlaştırmalı disaster recovery’dir.
+
+## 16. GO / NO-GO matrisi
+
+| Gate | GO | NO-GO / aksiyon |
 |---|---|---|
-| Yanıt süresi (p95) | < 400 ms | Saha kullanıcısı beklemeyi hisseder |
-| Hata oranı | < %0,5 | Yükte hata artıyorsa kaynak değil kod sorunu olabilir |
-| Kırılma noktası | En az 3 kat beklenen yük | Tepe saatte de kaldırmalı |
-| Bellek davranışı | Test sonrası eski seviyeye dönüş | Dönmüyorsa sızıntı vardır |
+| Release identity | SHA + 3 image digest exact | Deploy durur |
+| Host security | dış scan yalnız izinli portlar | Cutover ertelenir |
+| DB/migration | PG16/vector/migration green | Deploy/cutover durur |
+| Tenant/facility | hostile testte sıfır leak | Mutlak NO-GO |
+| RBAC | viewer/requester/technician/admin sınırları green | Mutlak NO-GO |
+| Registration | direct API 403, side-effect sıfır | NO-GO |
+| Identity | login/verify/reset/change/replay matrisi green | NO-GO |
+| Mail | gerçek inbox + SPF/DKIM/DMARC + feedback green | NO-GO |
+| Storage | private auth + compensation + outbox retry | NO-GO |
+| Backup | off-site signed set fresh | NO-GO |
+| WAL/PITR | WAL <3900s, drill <4h | NO-GO |
+| Monitor/alert | alert ve independent heartbeat teslim | NO-GO |
+| Load | p95/error hedefi, kaynak headroom | Kapasite düzelt veya ertele |
+| Blocked hour | 60 dakika kritik hata yok | DNS pre-write rollback |
 
-**Dikkat:** Stres testi geçici adres üzerinden yapılır ve Cloudflare hız sınırının testi boğmadığı
-doğrulanır. Aksi hâlde kendi korumanızı ölçersiniz, uygulamanızı değil.
+Her NO-GO kayıt altına alınır; “şimdilik geçsin” istisnası yoktur.
 
-### Aşama 6 kontrol listesi
+## 17. Rollback ve forward recovery
 
-- [ ] Altı k6 seti çalıştırıldı, sonuçlar `stress-test/reports/` altına kaydedildi
-- [ ] Kırılma noktası sayıyla belgelendi
-- [ ] Test sonrası bellek eski seviyesine döndü
+### Pre-write rollback
 
----
+`CUTOVER_WRITE_MODE=blocked` iken:
 
-## AŞAMA 7 · İzleme, uyarı ve yedek
+1. Yeni origin’de write mode blocked kalır.
+2. Cloudflare origin eski IP’ye alınır.
+3. Dışarıdan eski sistem health ve write doğrulanır.
+4. Yeni sistem log/DB/object kanıtı korunur; failure analysis yapılır.
 
-**Bu aşama bitmeden geçiş yapılmaz.** Canlıya alındıktan sonra kurulan izleme, geç kalmış izlemedir.
+### Post-write olay
 
-| Ne | Nasıl | Sıklık |
+İlk write sonrası eski sunucu stale’dır. Seçenekler:
+
+- aynı SHA üzerinde forward-fix;
+- yeni sistemin transaction/object/outbox state’ini koruyarak exact image rollback;
+- kanıtlanmış PITR noktasına restore ve kontrollü reopen;
+- sahibi onaylı, iki yönlü kayıt envanteri ve uzlaştırma.
+
+DNS’i körlemesine eskiye çevirmek split-brain ve veri kaybı üretir; yasaktır. Deploy script’in image
+rollback’i de migration veya business write sonrası otomatik “temiz geri dönüş” sayılmaz.
+
+## 18. Yedi günlük gözlem ve emeklilik
+
+Eski sunucu ve Supabase yedi gün read-only/uygulama kapalı tutulur. Bu sürede:
+
+- 5 dakikalık monitor ve 1 dakikalık independent uptime trendi;
+- yedi nightly signed off-site set ve saatlik WAL freshness;
+- en az bir ek PITR drill;
+- mail bounce/complaint/deferred, queue lag, DB/disk/memory trendi;
+- test hesapları ve commissioning artefact’larının owner listesi izlenir.
+
+Yedinci gün sonunda ayrı açık onayla eski compute/Supabase kapatılır, eski sırlar döndürülür,
+credential backup dosyaları güvenli biçimde kaldırılır ve recovery kanıtı korunur. Bu adım deploy
+onayına dahil değildir.
+
+## 19. Kanıt paketi ve sahiplik
+
+| Kanıt | İçerik | Secret politikası |
 |---|---|---|
-| Hata takibi | Sentry üretim projesi, sürüm etiketiyle | sürekli |
-| Sağlık kontrolü | `scripts/monitor.sh` zamanlayıcıda | 5 dakika |
-| Yedek | `scripts/backup.sh` zamanlayıcıda | gecelik |
-| **Geri yükleme provası** | `scripts/restore.sh` ile ayrı bir kaba dönüş | aylık |
-| Disk, bellek, sertifika süresi | Eşik uyarısı | sürekli |
-| Başarısız giriş ve yetki reddi | Günlükten uyarı | sürekli |
-| Dış erişilebilirlik | Bağımsız bir servisten adres kontrolü | 1 dakika |
+| Release | SHA, branch/overlay, image digest, gate logları | secret yok |
+| Host | inventory, bootstrap, firewall, external scan | IP gerektiği kadar; key yok |
+| Identity/mail | event hash, status, süre, redacted domain, manual assertions | token/parola/tam adres yok |
+| Storage | authorization/compensation/outbox test sonuçları | object key yok |
+| Backup/PITR | manifest hash/fingerprint, target, süre, checks | cipher credential yok |
+| Cutover | dakika bazlı karar ve gate sahipleri | provider token yok |
+| Observation | alarm, queue, resource ve incident özetleri | owner-only ayrıntı logu |
 
-### Aşama 7 kontrol listesi
+Teknik operatör komutları çalıştırır; ürün sahibi GO/NO-GO ve external mutation onayını verir;
+security reviewer isolation/RBAC/mail webhook bulgularını kapatır; on-call alarmı gerçekten teslim
+aldığını teyit eder. Aynı kişi tek başına deploy, doğrulama ve GO imzası vermez.
 
-- [ ] Zamanlayıcılar kuruldu ve **çalıştığı görüldü** (kurdum demek yetmez, çıktıya bakın)
-- [ ] Bir yedek alındı, uzak kopyaya gittiği doğrulandı
-- [ ] **Yedekten geri yükleme provası yapıldı**
-- [ ] Uyarıların düşeceği kanal belirlendi: gece üçte kimin telefonuna gidecek?
-- [ ] İlk on beş dakikada ne yapılacağı yazıldı
+## 20. Son kontrol listesi
 
----
-
-## AŞAMA 8 · Geçiş
-
-Veri taşınmadığı için pencere çok kısa: **yaklaşık on beş dakika**.
-
-1. Ortam dosyasında alan adı ayarları geçici adresten gerçek alan adına çevrilir, servisler yeniden
-   başlatılır.
-2. Sertifikanın gerçek alan adı için hazır olduğu doğrulanır.
-3. **Cloudflare'de kaynak adresi yeni sunucuya çevrilir.** Alan adı Cloudflare arkasında olduğu için
-   değişiklik kenarda saniyeler içinde geçerli olur; kullanıcı tarafında yayılma beklemesi yoktur.
-4. Duman testi: giriş, iş emri açma, dosya yükleme, rapor, yönetici girişi, bir yapay zekâ sorusu.
-5. **Zamanlanmış işlerin kaydolduğu doğrulanır.** Kuyruk boş başlar; periyodik bakım tetikleyicileri
-   ve bildirim işleri yeniden kaydolmazsa hiçbir zamanlanmış iş çalışmaz ve bu haftalar sonra fark
-   edilir.
-6. Bir saat boyunca hata kaydı ve yanıt süreleri izlenir.
-
-**Geri dönüş:** Cloudflare adresini eskiye çevirmek. Veri taşınmadığı için bu adım **her an
-tamamen temizdir**; yeni sistemde oluşan test kayıtları önemsizdir.
-
----
-
-## AŞAMA 9 · Kapanış
-
-1. Eski sunucu ve Supabase **yedi gün** daha ayakta kalır, uygulama durdurulmuş hâlde.
-2. Ertesi sabah ilk gecelik yedeğin gerçekten alındığı **gözle** doğrulanır: dosya var mı, boyutu
-   makul mü.
-3. Yedi gün sonra: Supabase şifresi döndürülür ve proje kapatılır, eski sunucu sonlandırılır.
-4. Kullanılmayan ortam dosyası `backend/.env.supabase.bak` **silinir**. İçinde geçerli bir bağlantı
-   dizesi var ve kullanılmıyor.
-5. Test hesapları devre dışı bırakılır.
-6. Çalışma kitabı güncellenir: yeni adres, yedek konumu, geri yükleme adımları, kimin neye erişimi var.
-
----
-
-## Zaman çizelgesi
-
-| Gün | İş | Biterken elde olan |
-|---|---|---|
-| 1 | Aşama 0 ve 1 | Sertleştirilmiş boş sunucu, dışarıdan taranmış |
-| 2 | Aşama 2 ve 3 | Geçici adreste çalışan sistem, hesap yapısı kurulu |
-| 3 ile 4 | Aşama 4 | Tüm otomatik testler yeşil, elle akışlar denenmiş |
-| 5 | Aşama 5 | Güvenlik doğrulaması tamam, kırmızı çizgi geçilmiş |
-| 6 | Aşama 6 | Kırılma noktası bilinen bir sistem |
-| 7 | Aşama 7 | İzleme, uyarı, yedek ve bir geri yükleme provası |
-| 8 | Aşama 8 | Canlı |
-| 15 | Aşama 9 | Eski sistem kapalı, anahtarlar döndürülmüş |
-
-| Ölçü | Değer |
-|---|---|
-| Kullanıcı tarafı kesinti | saniyeler |
-| Toplam süre | 8 gün |
-| Geri dönüş süresi | < 1 dakika |
-| Geçişi durduran tek şey | kiracı izolasyon testi |
-
----
-
-## Güvenlik katmanları: durum ve öncelik
-
-| Katman | Şu an | Eklenecek | Aşama |
-|---|---|---|---|
-| Ağ kenarı | Cloudflare, Caddy, güvenilir vekil listesi katı kipte | Giriş uçlarına hız sınırı, bot kuralı | 5 |
-| Sunucu duvarı | Yeni sunucuda yok | Varsayılan reddet, Docker zinciri dahil | **1** |
-| Uzak erişim | Kurulacak | Yalnız anahtar, kök kapalı, deneme engelleyici | **1** |
-| Veritabanı | İç ağ, sahip olmayan uygulama kullanıcısı | Sorgu zaman aşımı, bağlantı sınırı, bağlantı havuzu | 2 |
-| Kimlik | Kısa ömürlü belirteç, ikinci etken, cihaz doğrulaması | Kaba kuvvet ve oturum testleri | 5 |
-| Kiracı izolasyonu | Ara katman ve e2e paketi mevcut | Savunma derinliği için satır düzeyi güvenlik | geçiş sonrası |
-| Yedek | Betikler hazır, uzak kopya destekli | Zamanlayıcı ve **prova** | **7** |
-| İzleme | Sağlık betiği ve hata takibi mevcut | Zamanlayıcı, eşikler, uyarı kanalı | **7** |
-| Sırlar | Yeniden üretilecek | Dosya izni, rotasyon takvimi, eski dosyanın silinmesi | **0 ve 9** |
-
----
-
-## İki dürüst uyarı
-
-**Bu bir hafta gerçekten bir hafta sürer.** Sekiz günün altına indirmeye çalışılırsa kesilen ilk şey
-beşinci ve altıncı aşama olur; yani güvenlik doğrulaması ve yük testi. Onlar kesilirse geriye
-"kurdum, açtım" kalır ve ilk müşteri hatayı sizden önce görür.
-
-**Nöbet farkı kapanmaz.** Bu planın tamamı uygulandığında altyapı olgunluğu yönetilen bir servise
-yaklaşır, ama gece üçte diski dolan veritabanıyla ilgilenecek kişi hâlâ sizsiniz. Uyarıların kimin
-telefonuna gideceğini ve ilk on beş dakikada ne yapılacağını **şimdi** yazın, olaydan sonra değil.
-
----
-
-## Ek: hızlı kontrol listesi
-
-Geçiş öncesi tek sayfada:
-
-- [ ] Aşama 0 · Tüm sırlar yeniden üretildi, kasada
-- [ ] Aşama 1 · Duvar, uzak erişim, dışarıdan port taraması temiz
-- [ ] Aşama 2 · Commit sabitli dağıtım, göçler uygulandı, sertifika hazır
-- [ ] Aşama 3 · İki kiracı, altı rol, yönetici cihaz doğrulaması
-- [ ] Aşama 4 · Otomatik testler yeşil, elle akışlar denendi
-- [ ] Aşama 5 · Güvenlik doğrulaması tamam, **izolasyon testi geçti**
-- [ ] Aşama 6 · Yük testleri koştu, kırılma noktası belgelendi
-- [ ] Aşama 7 · İzleme, uyarı, yedek zamanlayıcısı ve **geri yükleme provası**
-- [ ] Aşama 8 · Kaynak adresi değişti, duman testi ve kuyruk doğrulaması yapıldı
-- [ ] Aşama 9 · Yedi gün sonra eski sistem kapatıldı, anahtarlar döndürüldü
-
----
-
-*Bu belge depodaki mevcut işletim betikleri ve test paketleri incelenerek hazırlanmıştır.
-Komut örnekleri şablondur; uygulamadan önce kendi ortamınızda prova edin.*
+- [ ] `server_switch` temiz review edilmiş exact SHA’da; kullanıcı kirli dosyaları değişmedi
+- [ ] Canlı baz doğrulandı; gerekirse live-base overlay full gate geçti
+- [ ] Hostinger KVM 4 Germany/Ubuntu 24.04 envanter ve dış scan green
+- [ ] Production secret ayrımı ve startup reuse kontrolleri green
+- [ ] App ve backup B2 bucket/key/policy ayrımı read-back ile green
+- [ ] PG16/vector/migration ve initial admin/passkey green
+- [ ] Self-registration kapalı; tenant-access/personnel sınırı green
+- [ ] Login, mail verification, forgot/reset/change password ve replay testleri green
+- [ ] Gerçek invitation/reset teslimi, SPF/DKIM/DMARC ve SendGrid feedback green
+- [ ] Photo/manual private object storage, RAG ve deletion outbox green
+- [ ] Nightly signed backup, WAL RPO ve `<4h` PITR drill green
+- [ ] Monitor failure alert ve independent uptime handoff green
+- [ ] Full quality/security/E2E/rehearsal/100 VU gate green
+- [ ] Pazar 02:00–04:00 ekip ve rollback yetkisi hazır
+- [ ] İlk 60 dakika write-blocked tamamlandı
+- [ ] İlk write öncesi son GO kaydı alındı
+- [ ] Yedi günlük observation sonrası ayrı retirement onayı alındı

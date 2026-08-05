@@ -459,3 +459,11 @@ test('uploads policy rejects out-of-scope, traversal, symlink, and hardlink entr
     }
   }
 });
+
+test('backup workflow publishes a secret-free freshness marker only after commit', () => {
+  const script = fs.readFileSync(path.join(root, 'scripts', 'backup.sh'), 'utf8');
+  assert.match(script, /last-backup\.json/);
+  assert.match(script, /offsite_committed/);
+  assert.match(script, /manifest_sha256/);
+  assert.ok(script.indexOf('last-backup.json') > script.indexOf('Signed encrypted off-site set committed'));
+});

@@ -22,6 +22,18 @@ SERVICE_WORKER_PATH="${SERVICE_WORKER_PATH:-/sw-network-only-v4.js}"
 CHECK_SERVICE_WORKER="${CHECK_SERVICE_WORKER:-true}"
 CHECK_LANDING="${CHECK_LANDING:-true}"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
+STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
+BACKUP_MAX_AGE_SECONDS="${BACKUP_MAX_AGE_SECONDS:-93600}"
+WAL_ARCHIVE_MAX_AGE_SECONDS="${WAL_ARCHIVE_MAX_AGE_SECONDS:-3900}"
+QUEUE_WAITING_MAX="${QUEUE_WAITING_MAX:-200}"
+QUEUE_FAILED_MAX="${QUEUE_FAILED_MAX:-10}"
+QUEUE_OLDEST_MAX_AGE_SECONDS="${QUEUE_OLDEST_MAX_AGE_SECONDS:-900}"
+SENDGRID_MONITOR_MAX_AGE_SECONDS="${SENDGRID_MONITOR_MAX_AGE_SECONDS:-900}"
+TLS_MIN_VALID_SECONDS="${TLS_MIN_VALID_SECONDS:-604800}"
+ALERT_EMAIL_TO="${ALERT_EMAIL_TO:-}"
+ALERT_EMAIL_REQUIRED="${ALERT_EMAIL_REQUIRED:-false}"
+SENTRY_PROBE_REQUIRED="${SENTRY_PROBE_REQUIRED:-false}"
+INDEPENDENT_UPTIME_REQUIRED="${INDEPENDENT_UPTIME_REQUIRED:-false}"
 TIMESTAMP=$(date '+%Y-%m-%d %H:%M:%S')
 
 log() {
@@ -374,11 +386,251 @@ check_memory() {
     fi
 }
 
+is_positive_integer() {
+    [[ "${1:-}" =~ ^[1-9][0-9]*$ ]]
+}
+
+check_numeric_configuration() {
+    local name
+    for name in BACKUP_MAX_AGE_SECONDS WAL_ARCHIVE_MAX_AGE_SECONDS QUEUE_WAITING_MAX \
+        QUEUE_FAILED_MAX QUEUE_OLDEST_MAX_AGE_SECONDS SENDGRID_MONITOR_MAX_AGE_SECONDS TLS_MIN_VALID_SECONDS; do
+        if ! is_positive_integer "${!name}"; then
+            log "❌ Monitor configuration: ${name} must be a positive integer"
+            return 1
+        fi
+    done
+}
+
+check_release_identity() {
+    local expected_sha current_sha service container_id image_id marker_sha marker_image
+    if [ -L "$STATE_DIR" ] || [ ! -d "$STATE_DIR" ]; then
+        log "❌ Release identity: state directory is missing or unsafe"
+        return 1
+    fi
+    if [ ! -f "${STATE_DIR}/deployed-sha" ] || [ -L "${STATE_DIR}/deployed-sha" ]; then
+        log "❌ Release identity: deployed SHA marker is missing"
+        return 1
+    fi
+    expected_sha=$(tr -d '[:space:]' < "${STATE_DIR}/deployed-sha")
+    [[ "$expected_sha" =~ ^[a-f0-9]{40}$ ]] || {
+        log "❌ Release identity: deployed SHA marker is invalid"
+        return 1
+    }
+    current_sha=$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || true)
+    if [ "$current_sha" != "$expected_sha" ]; then
+        log "❌ Release identity: repository HEAD does not match deployed SHA"
+        return 1
+    fi
+    if [ ! -f "${STATE_DIR}/release-image-digests.json" ] || [ -L "${STATE_DIR}/release-image-digests.json" ]; then
+        log "❌ Release identity: image digest marker is missing"
+        return 1
+    fi
+    marker_sha=$(jq -er '.sha | select(type == "string" and test("^[a-f0-9]{40}$"))' \
+        "${STATE_DIR}/release-image-digests.json" 2>/dev/null || true)
+    [ "$marker_sha" = "$expected_sha" ] || {
+        log "❌ Release identity: image marker SHA mismatch"
+        return 1
+    }
+    for service in backend worker frontend; do
+        container_id=$(docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)
+        [ -n "$container_id" ] || { log "❌ Release identity: ${service} container missing"; return 1; }
+        image_id=$(docker inspect --format '{{.Image}}' "$container_id" 2>/dev/null || true)
+        marker_image=$(jq -er --arg service "$service" '.images[$service] | select(type == "string" and test("^sha256:[a-f0-9]{64}$"))' \
+            "${STATE_DIR}/release-image-digests.json" 2>/dev/null || true)
+        if [ "$image_id" != "$marker_image" ]; then
+            log "❌ Release identity: ${service} image digest mismatch"
+            return 1
+        fi
+    done
+    log "✅ Release identity: exact SHA and container image digests match"
+}
+
+check_tls_certificate() {
+    local host certificate
+    host="${APP_URL#*://}"
+    host="${host%%/*}"
+    host="${host%%:*}"
+    [[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] || { log "❌ TLS: unsafe application host"; return 1; }
+    certificate=$(mktemp "${TMPDIR:-/tmp}/neryth-cert.XXXXXX")
+    if ! openssl s_client -servername "$host" -connect "${host}:443" </dev/null 2>/dev/null \
+        | openssl x509 -outform PEM > "$certificate" 2>/dev/null; then
+        rm -f -- "$certificate"
+        log "❌ TLS: certificate could not be retrieved"
+        return 1
+    fi
+    if ! openssl x509 -checkend "$TLS_MIN_VALID_SECONDS" -noout -in "$certificate" >/dev/null 2>&1; then
+        rm -f -- "$certificate"
+        log "❌ TLS: certificate expires inside configured safety window"
+        return 1
+    fi
+    rm -f -- "$certificate"
+    log "✅ TLS: certificate validity window is healthy"
+}
+
+check_freshness_marker() {
+    local label="$1" path="$2" max_age="$3" require_offsite="${4:-false}"
+    local completed_epoch age offsite
+    if [ ! -f "$path" ] || [ -L "$path" ]; then
+        log "❌ ${label}: freshness marker missing"
+        return 1
+    fi
+    completed_epoch=$(jq -er '.completed_epoch | select(type == "number" and . > 0 and floor == .)' "$path" 2>/dev/null || true)
+    [[ "$completed_epoch" =~ ^[1-9][0-9]*$ ]] || { log "❌ ${label}: invalid freshness marker"; return 1; }
+    age=$(($(date -u +%s) - completed_epoch))
+    if [ "$age" -lt 0 ] || [ "$age" -gt "$max_age" ]; then
+        log "❌ ${label}: stale (${age}s)"
+        return 1
+    fi
+    if [ "$require_offsite" = true ]; then
+        offsite=$(jq -er '.offsite_committed | select(type == "boolean")' "$path" 2>/dev/null || true)
+        [ "$offsite" = true ] || { log "❌ ${label}: latest set is not committed off-site"; return 1; }
+    fi
+    log "✅ ${label}: fresh (${age}s)"
+}
+
+redis_command() {
+    docker compose -f "$COMPOSE_FILE" exec -T redis \
+        sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --raw "$@"' sh "$@" 2>/dev/null
+}
+
+check_queue_lag() {
+    local queue waiting failed first_id last_id first_ts last_ts oldest_ts now_ms age_seconds
+    now_ms=$(($(date -u +%s) * 1000))
+    for queue in document-processing prediction-calculation pdf-generation; do
+        waiting=$(redis_command LLEN "bull:${queue}:wait" || true)
+        failed=$(redis_command ZCARD "bull:${queue}:failed" || true)
+        [[ "$waiting" =~ ^[0-9]+$ && "$failed" =~ ^[0-9]+$ ]] || {
+            log "❌ Queue ${queue}: Redis counters unavailable"
+            return 1
+        }
+        if [ "$waiting" -gt "$QUEUE_WAITING_MAX" ] || [ "$failed" -gt "$QUEUE_FAILED_MAX" ]; then
+            log "❌ Queue ${queue}: waiting=${waiting}, failed=${failed}"
+            return 1
+        fi
+        if [ "$waiting" -gt 0 ]; then
+            first_id=$(redis_command LINDEX "bull:${queue}:wait" 0 || true)
+            last_id=$(redis_command LINDEX "bull:${queue}:wait" -1 || true)
+            first_ts=$(redis_command HGET "bull:${queue}:${first_id}" timestamp || true)
+            last_ts=$(redis_command HGET "bull:${queue}:${last_id}" timestamp || true)
+            oldest_ts=""
+            if [[ "$first_ts" =~ ^[0-9]+$ ]]; then
+                oldest_ts="$first_ts"
+            fi
+            if [[ "$last_ts" =~ ^[0-9]+$ ]] \
+                && { [ -z "$oldest_ts" ] || [ "$last_ts" -lt "$oldest_ts" ]; }; then
+                oldest_ts="$last_ts"
+            fi
+            [[ "$oldest_ts" =~ ^[0-9]+$ ]] || { log "❌ Queue ${queue}: oldest job timestamp unavailable"; return 1; }
+            age_seconds=$(((now_ms - oldest_ts) / 1000))
+            if [ "$age_seconds" -lt 0 ] || [ "$age_seconds" -gt "$QUEUE_OLDEST_MAX_AGE_SECONDS" ]; then
+                log "❌ Queue ${queue}: oldest waiting job is ${age_seconds}s old"
+                return 1
+            fi
+        fi
+        log "✅ Queue ${queue}: waiting=${waiting}, failed=${failed}"
+    done
+}
+
+check_sendgrid_monitor_freshness() {
+    local result ready age
+    if [ "${SENDGRID_EVENT_WEBHOOK_ENABLED:-false}" != true ] \
+        && [ "${SENDGRID_INVITATION_SMTP_ENABLED:-false}" != true ]; then
+        log "ℹ️  SendGrid monitor: provider disabled"
+        return 0
+    fi
+    result=$(docker compose -f "$COMPOSE_FILE" exec -T db \
+        psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -AtF '|' -c \
+        "SELECT \"monitorReady\", EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - \"lastMonitorAt\"))::bigint FROM \"platform_provider_states\" WHERE \"id\"='sendgrid:tenant-access-invitation';" \
+        2>/dev/null || true)
+    IFS='|' read -r ready age <<< "$result"
+    if [ "$ready" != t ] || [[ ! "$age" =~ ^[0-9]+$ ]] || [ "$age" -gt "$SENDGRID_MONITOR_MAX_AGE_SECONDS" ]; then
+        log "❌ SendGrid monitor: missing, stale, or not ready"
+        return 1
+    fi
+    log "✅ SendGrid monitor: fresh (${age}s)"
+}
+
+# Probe URLs can carry provider secrets. Put them in a short-lived owner-only
+# curl config so they never appear in the process argument list or monitor log.
+curl_secret_url() {
+    local secret_url="$1" config_file
+    if [[ ! "$secret_url" =~ ^https://[^[:space:]\"\\]+$ ]]; then
+        return 1
+    fi
+    config_file=$(mktemp "${TMPDIR:-/tmp}/neryth-monitor-curl.XXXXXX") || return 1
+    chmod 600 "$config_file"
+    printf 'url = "%s"\nsilent\nshow-error\nfail\nmax-time = 10\noutput = "/dev/null"\n' \
+        "$secret_url" > "$config_file"
+    if curl --config "$config_file"; then
+        rm -f -- "$config_file"
+        return 0
+    fi
+    rm -f -- "$config_file"
+    return 1
+}
+
+check_sentry_probe() {
+    if [ -z "${SENTRY_PROBE_URL:-}" ]; then
+        if [ "$SENTRY_PROBE_REQUIRED" = true ]; then
+            log "❌ Sentry probe: required URL is missing"
+            return 1
+        fi
+        log "ℹ️  Sentry probe: optional probe not configured"
+        return 0
+    fi
+    if ! curl_secret_url "$SENTRY_PROBE_URL"; then
+        log "❌ Sentry probe: failed"
+        return 1
+    fi
+    log "✅ Sentry probe: OK"
+}
+
+send_failure_alert() {
+    local issue_count="$1" subject="Neryth production monitor failure"
+    if [ -z "$ALERT_EMAIL_TO" ]; then
+        [ "$ALERT_EMAIL_REQUIRED" != true ] || log "❌ Alert delivery: ALERT_EMAIL_TO is required"
+        return 1
+    fi
+    if [[ ! "$ALERT_EMAIL_TO" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]; then
+        log "❌ Alert delivery: configured address is invalid"
+        return 1
+    fi
+    if command -v mail >/dev/null 2>&1; then
+        printf 'Neryth monitor detected %s issue(s) at %s. Review the owner-only monitor log.\n' \
+            "$issue_count" "$TIMESTAMP" | mail -s "$subject" "$ALERT_EMAIL_TO"
+    elif command -v sendmail >/dev/null 2>&1; then
+        printf 'To: %s\nSubject: %s\n\nNeryth monitor detected %s issue(s) at %s. Review the owner-only monitor log.\n' \
+            "$ALERT_EMAIL_TO" "$subject" "$issue_count" "$TIMESTAMP" | sendmail -t
+    else
+        log "❌ Alert delivery: no local mail transport is installed"
+        return 1
+    fi
+    log "✅ Alert delivery: failure notification accepted by local mail transport"
+}
+
+send_uptime_heartbeat() {
+    if [ -z "${INDEPENDENT_UPTIME_HEARTBEAT_URL:-}" ]; then
+        if [ "$INDEPENDENT_UPTIME_REQUIRED" = true ]; then
+            log "❌ Independent uptime: required heartbeat URL is missing"
+            return 1
+        fi
+        log "ℹ️  Independent uptime: optional heartbeat not configured"
+        return 0
+    fi
+    if ! curl_secret_url "$INDEPENDENT_UPTIME_HEARTBEAT_URL"; then
+        log "❌ Independent uptime: heartbeat failed"
+        return 1
+    fi
+    log "✅ Independent uptime: heartbeat accepted"
+}
+
 # Main
 log "=== Health Check ==="
 
 errors=0
+check_numeric_configuration || errors=$((errors + 1))
 check_containers || errors=$((errors + 1))
+check_release_identity || errors=$((errors + 1))
 check_api || errors=$((errors + 1))
 check_frontend || errors=$((errors + 1))
 if [ "$CHECK_LANDING" = "true" ]; then
@@ -393,12 +645,23 @@ else
 fi
 check_disk || errors=$((errors + 1))
 check_memory || errors=$((errors + 1))
+check_tls_certificate || errors=$((errors + 1))
+check_queue_lag || errors=$((errors + 1))
+check_sendgrid_monitor_freshness || errors=$((errors + 1))
+check_freshness_marker "Nightly backup" "${STATE_DIR}/last-backup.json" "$BACKUP_MAX_AGE_SECONDS" true || errors=$((errors + 1))
+check_freshness_marker "WAL archive" "${STATE_DIR}/last-wal-archive.json" "$WAL_ARCHIVE_MAX_AGE_SECONDS" false || errors=$((errors + 1))
+check_sentry_probe || errors=$((errors + 1))
 
 if [ $errors -gt 0 ]; then
     log "⚠️  ${errors} issue(s) detected!"
-    # TODO: Send alert (email, Slack webhook, etc.)
+    send_failure_alert "$errors" || true
     exit 1
 else
+    if ! send_uptime_heartbeat; then
+        log "⚠️  Independent uptime handoff failed"
+        send_failure_alert 1 || true
+        exit 1
+    fi
     log "✅ All checks passed"
     exit 0
 fi

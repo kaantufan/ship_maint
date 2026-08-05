@@ -49,6 +49,7 @@ MANIFEST_TEMP="${BACKUP_DIR}/.backup_${BACKUP_SET_ID}_$$.manifest.json.tmp"
 MANIFEST_SIGNATURE_TEMP="${BACKUP_DIR}/.backup_${BACKUP_SET_ID}_$$.manifest.json.asc.tmp"
 RCLONE_CONTRACT_CONFIG="${BACKUP_DIR}/.rclone-contract.$$.conf"
 LOCAL_SET_COMPLETE=false
+BACKUP_MARKER_TEMP=""
 
 require_positive_integer BACKUP_RETAIN_DAYS "$RETAIN_DAYS"
 require_positive_integer BACKUP_SCHEDULED_MAX_SETS "$BACKUP_SCHEDULED_MAX_SETS"
@@ -61,6 +62,10 @@ fi
 if [ "$BACKUP_SIGNED_MANIFEST_REQUIRED" != true ]; then
     echo "❌ BACKUP_SIGNED_MANIFEST_REQUIRED must remain true; unsigned backups are forbidden."
     exit 2
+fi
+if ! command -v jq >/dev/null 2>&1; then
+    echo "❌ jq is required for canonical backup state markers."
+    exit 1
 fi
 
 if [ -n "${B2_BUCKET:-}" ]; then
@@ -77,6 +82,7 @@ fi
 cleanup_partial_backups() {
     rm -f -- "$DB_TEMP" "$UPLOADS_TEMP" "$GPG_DB_TEMP" "$GPG_UPLOADS_TEMP" \
         "$MANIFEST_TEMP" "$MANIFEST_SIGNATURE_TEMP" "$RCLONE_CONTRACT_CONFIG"
+    if [ -n "$BACKUP_MARKER_TEMP" ]; then rm -f -- "$BACKUP_MARKER_TEMP"; fi
     if [ "$LOCAL_SET_COMPLETE" != true ]; then
         rm -f -- "$DB_BACKUP" "$UPLOADS_BACKUP" "$DB_GPG_BACKUP" "$UPLOADS_GPG_BACKUP" \
             "$MANIFEST_BACKUP" "$MANIFEST_SIGNATURE_BACKUP"
@@ -223,5 +229,31 @@ if [ -n "${B2_BUCKET:-}" ]; then
 else
     echo "ℹ️  B2_BUCKET not set — off-site upload skipped (local-only backup)."
 fi
+
+# Publish freshness only after the local set and any configured off-site commit
+# marker have completed. The marker contains provenance, never credentials.
+STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
+if [ -L "$STATE_DIR" ]; then
+    echo "❌ Backup state directory must not be a symlink."
+    exit 1
+fi
+mkdir -p "$STATE_DIR"
+chmod 700 "$STATE_DIR"
+BACKUP_MARKER_TEMP=$(mktemp "${STATE_DIR}/.last-backup.XXXXXX")
+BACKUP_COMPLETED_EPOCH=$(date -u +%s)
+BACKUP_COMPLETED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+BACKUP_MANIFEST_HASH=$(_backup_manifest_sha256 "$MANIFEST_BACKUP")
+jq -cn \
+    --arg setId "$BACKUP_SET_ID" \
+    --arg kind "$BACKUP_KIND" \
+    --arg completedAt "$BACKUP_COMPLETED_AT" \
+    --arg manifestSha256 "$BACKUP_MANIFEST_HASH" \
+    --argjson completedEpoch "$BACKUP_COMPLETED_EPOCH" \
+    --argjson offsite "$([ -n "${B2_BUCKET:-}" ] && echo true || echo false)" \
+    '{version:1,set_id:$setId,kind:$kind,completed_at:$completedAt,completed_epoch:$completedEpoch,offsite_committed:$offsite,manifest_sha256:$manifestSha256}' \
+    > "$BACKUP_MARKER_TEMP"
+chmod 600 "$BACKUP_MARKER_TEMP"
+mv -f -- "$BACKUP_MARKER_TEMP" "${STATE_DIR}/last-backup.json"
+BACKUP_MARKER_TEMP=""
 
 echo "✅ Backup workflow complete!"

@@ -1,0 +1,48 @@
+const assert = require('node:assert/strict');
+const { execFileSync, spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+
+const root = path.resolve(__dirname, '..');
+const script = path.join(root, 'scripts', 'pitr-drill.sh');
+
+test('PITR drill contract is disposable, signed, bounded, and includes required probes', () => {
+  const source = fs.readFileSync(script, 'utf8');
+  for (const required of [
+    'verify_exact_signature', 'BACKUP_SIGNING_FINGERPRINT', 'verify_manifest_artifact',
+    'recovery_target_time', 'pg_is_in_recovery()', 'PITR_RTO_MAX_SECONDS',
+    '_prisma_migrations', "extname IN ('vector','pgcrypto')", 'vector_probe',
+    'companies', 'facilities', 'work_orders', '/api/health/ready',
+    'docker rm -f', 'docker network rm', 'unsafe path', 'unsafe entry type',
+    '.history', '.backup',
+  ]) assert.match(source, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.doesNotMatch(source, /docker compose[^\n]+(?:down|rm)/);
+  assert.doesNotMatch(source, /curlimages\/curl|docker run[^\n]+:[A-Za-z0-9._-]+(?!@sha256)/);
+});
+
+test('PITR drill dry-run is provider-safe', () => {
+  const output = execFileSync('bash', [script,
+    '--set-id', 'base_20260805_010203',
+    '--target-utc', '2026-08-05T01:30:00Z', '--dry-run',
+  ], { encoding: 'utf8' });
+  assert.match(output, /DRY RUN/);
+  assert.doesNotMatch(output, /rclone|docker run/);
+});
+
+test('PITR drill rejects future and pre-base-shaped targets before provider access', () => {
+  const future = spawnSync('bash', [script,
+    '--set-id', 'base_20260805_010203',
+    '--target-utc', '2999-01-01T00:00:00Z', '--dry-run',
+  ], { encoding: 'utf8' });
+  assert.equal(future.status, 2);
+  assert.match(future.stderr, /future/);
+
+  const invalid = spawnSync('bash', [script,
+    '--set-id', 'base_20260805_010203',
+    '--target-utc', '2026-02-30T00:00:00Z', '--dry-run',
+  ], { encoding: 'utf8' });
+  assert.equal(invalid.status, 2);
+  assert.match(invalid.stderr, /real calendar/);
+});

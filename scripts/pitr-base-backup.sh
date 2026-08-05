@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+# Create an encrypted, signed physical PostgreSQL base backup for PITR.
+
+set -euo pipefail
+umask 077
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
+STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
+BACKUP_DIR="${PROJECT_DIR}/backups/pitr-base"
+DRY_RUN=false
+
+case "${1:-}" in
+    "") ;;
+    --dry-run) DRY_RUN=true ;;
+    -h|--help) echo "Usage: $0 [--dry-run]"; exit 0 ;;
+    *) echo "Usage: $0 [--dry-run]" >&2; exit 2 ;;
+esac
+
+if [ -f "${PROJECT_DIR}/.env" ]; then
+    # shellcheck disable=SC1091
+    source "${PROJECT_DIR}/.env"
+fi
+
+if [[ ! "${B2_BUCKET:-}" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{4,48}[A-Za-z0-9]$ ]]; then
+    echo "B2_BUCKET must be the validated private backup bucket." >&2
+    exit 2
+fi
+B2_REMOTE_NAME="${B2_REMOTE_NAME:-b2-backup}"
+[[ "$B2_REMOTE_NAME" =~ ^[A-Za-z0-9_-]+$ ]] || {
+    echo "B2_REMOTE_NAME is unsafe." >&2
+    exit 2
+}
+
+if [ "$DRY_RUN" = true ]; then
+    echo "DRY RUN: create physical PostgreSQL base backup, encrypt/sign it, force WAL archival, and immutably upload the recovery point."
+    exit 0
+fi
+
+for required in docker flock gpg jq rclone; do
+    command -v "$required" >/dev/null 2>&1 || {
+        echo "${required} is required for PITR base backups." >&2
+        exit 1
+    }
+done
+
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/lib/b2-lifecycle.sh"
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/lib/backup-manifest.sh"
+
+mkdir -p "$STATE_DIR" "$BACKUP_DIR"
+chmod 700 "$STATE_DIR" "$BACKUP_DIR"
+if [ -L "$STATE_DIR" ] || [ -L "$BACKUP_DIR" ]; then
+    echo "PITR backup paths must not be symlinks." >&2
+    exit 1
+fi
+exec 6>"${PROJECT_DIR}/backups/.backup.lock"
+flock -n 6 || { echo "Another Neryth backup writer is active." >&2; exit 1; }
+
+timestamp=$(date -u +%Y%m%d_%H%M%S)
+set_id="base_${timestamp}"
+plain_temp=$(mktemp "${BACKUP_DIR}/.${set_id}.tar.XXXXXX")
+cipher_path="${BACKUP_DIR}/${set_id}.tar.gpg"
+manifest_path="${BACKUP_DIR}/${set_id}.manifest.json"
+signature_path="${manifest_path}.asc"
+rclone_contract="${BACKUP_DIR}/.rclone-contract.$$.conf"
+cleanup() {
+    rm -f -- "$plain_temp" "$rclone_contract"
+}
+trap cleanup EXIT HUP INT TERM
+
+if [[ ! "${BACKUP_GPG_RECIPIENT:-}" =~ ^([A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]] \
+    || [[ ! "${BACKUP_SIGNING_FINGERPRINT:-}" =~ ^([A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]]; then
+    echo "Pinned backup encryption and signing fingerprints are required." >&2
+    exit 2
+fi
+recipient_info=$(resolve_backup_encryption_recipient \
+    "$BACKUP_GPG_RECIPIENT" "${BACKUP_GPG_ENCRYPTION_SUBKEY_FINGERPRINT:-}") || exit 1
+IFS=$'\t' read -r _primary_fingerprint encryption_fingerprint <<< "$recipient_info"
+unset recipient_info
+gpg --batch --list-secret-keys "$BACKUP_SIGNING_FINGERPRINT" >/dev/null 2>&1 || {
+    echo "The pinned backup signing key is unavailable." >&2
+    exit 1
+}
+
+pin_b2_rclone_contract "$B2_REMOTE_NAME" "$rclone_contract"
+verify_b2_immutable_backup_policy \
+    "$B2_REMOTE_NAME" "$B2_BUCKET" \
+    "${B2_REMOTE_RETAIN_DAYS:-90}" "${B2_HIDDEN_VERSION_GRACE_DAYS:-30}" \
+    "$rclone_contract" || {
+        echo "PITR base upload refused because immutable backup policy did not verify." >&2
+        exit 1
+    }
+
+control_json=$(docker compose -f "$COMPOSE_FILE" exec -T db \
+    psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -Atqc \
+    "SELECT json_build_object('system_identifier', system_identifier::text, 'timeline', timeline_id, 'start_lsn', pg_current_wal_lsn()::text, 'start_wal', pg_walfile_name(pg_current_wal_lsn())) FROM pg_control_system(), pg_control_checkpoint();")
+echo "$control_json" | jq -e '
+  (.system_identifier | type == "string" and test("^[0-9]+$"))
+  and (.timeline | type == "number" and . > 0)
+  and (.start_lsn | type == "string" and test("^[0-9A-F]+/[0-9A-F]+$"))
+  and (.start_wal | type == "string" and test("^[A-F0-9]{24}$"))
+' >/dev/null || { echo "PostgreSQL control metadata is invalid." >&2; exit 1; }
+
+docker compose -f "$COMPOSE_FILE" exec -T db \
+    pg_basebackup -U "${POSTGRES_USER:-postgres}" -D - \
+    --format=tar --wal-method=none --checkpoint=fast > "$plain_temp"
+[ -s "$plain_temp" ] || { echo "Physical base backup is empty." >&2; exit 1; }
+tar -tf "$plain_temp" >/dev/null || { echo "Physical base backup tar is invalid." >&2; exit 1; }
+
+gpg --batch --yes --trust-model always --encrypt -r "${encryption_fingerprint}!" \
+    -o "$cipher_path" "$plain_temp"
+rm -f -- "$plain_temp"
+plain_temp=""
+
+# A successful WAL archive after pg_basebackup closes the recovery chain.
+"${SCRIPT_DIR}/wal-archive.sh" --archive
+
+wal_marker="${STATE_DIR}/last-wal-archive.json"
+end_wal=$(jq -er '.segment | select(type == "string" and test("^[A-F0-9]{24}$"))' "$wal_marker") || {
+    echo "WAL archival did not produce a valid committed boundary." >&2
+    exit 1
+}
+
+end_lsn=$(docker compose -f "$COMPOSE_FILE" exec -T db \
+    psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" \
+    -Atqc 'SELECT pg_current_wal_lsn()::text;')
+[[ "$end_lsn" =~ ^[0-9A-F]+/[0-9A-F]+$ ]] || {
+    echo "PostgreSQL returned an invalid end LSN." >&2
+    exit 1
+}
+
+cipher_hash=$(_backup_manifest_sha256 "$cipher_path")
+cipher_bytes=$(wc -c < "$cipher_path" | tr -d '[:space:]')
+created_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+jq -cn \
+    --arg set_id "$set_id" \
+    --arg created_at "$created_at" \
+    --arg path "db/base/${set_id}.tar.gpg" \
+    --arg sha256 "$cipher_hash" \
+    --arg end_lsn "$end_lsn" \
+    --arg end_wal "$end_wal" \
+    --argjson bytes "$cipher_bytes" \
+    --argjson control "$control_json" \
+    '{version:1,kind:"postgresql-base",set_id:$set_id,created_at:$created_at,control:($control + {end_lsn:$end_lsn,end_wal:$end_wal}),artifact:{path:$path,sha256:$sha256,bytes:$bytes}}' \
+    > "$manifest_path"
+chmod 600 "$cipher_path" "$manifest_path"
+sign_backup_manifest "$manifest_path" "$signature_path" "$BACKUP_SIGNING_FINGERPRINT"
+
+rclone --config "$rclone_contract" copyto "$cipher_path" \
+    "${B2_REMOTE_NAME}:${B2_BUCKET}/db/base/${set_id}.tar.gpg" --immutable
+rclone --config "$rclone_contract" copyto "$manifest_path" \
+    "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/base/${set_id}.manifest.json" --immutable
+rclone --config "$rclone_contract" copyto "$signature_path" \
+    "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/base/${set_id}.manifest.json.asc" --immutable
+
+marker_temp=$(mktemp "${STATE_DIR}/.last-pitr-base.XXXXXX")
+jq -cn \
+    --arg set_id "$set_id" \
+    --arg completed_at "$created_at" \
+    --arg sha256 "$cipher_hash" \
+    --argjson completed_epoch "$(date -u +%s)" \
+    '{version:1,set_id:$set_id,completed_at:$completed_at,completed_epoch:$completed_epoch,cipher_sha256:$sha256}' \
+    > "$marker_temp"
+chmod 600 "$marker_temp"
+mv -f -- "$marker_temp" "${STATE_DIR}/last-pitr-base.json"
+
+echo "PITR base backup committed as ${set_id}."
