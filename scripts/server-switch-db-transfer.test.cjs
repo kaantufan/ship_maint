@@ -69,6 +69,7 @@ function createPreflightHarness() {
   fs.writeFileSync(path.join(project, 'docker-compose.prod.yml'), 'services: {}\n', { mode: 0o600 });
   fs.writeFileSync(path.join(project, '.env'), [
     'CUTOVER_WRITE_MODE=blocked',
+    'CUTOVER_CONTROL_PLANE_COMMISSIONING=false',
     'APP_DB_USER=neryth_app',
     'POSTGRES_USER=postgres',
     'POSTGRES_DB=neryth',
@@ -134,7 +135,7 @@ esac
 printf 'READ:docker:%s\\n' "$*" >> "$HARNESS_LOG"
 if [ "\${1:-}" = inspect ]; then
   case "$*" in
-    *Config.Env*) printf 'CUTOVER_WRITE_MODE=blocked\\n' ;;
+    *Config.Env*) printf 'CUTOVER_WRITE_MODE=blocked\\nCUTOVER_CONTROL_PLANE_COMMISSIONING=false\\n' ;;
     *container-backend*) printf 'sha256:%s\\n' '${'a'.repeat(64)}' ;;
     *container-worker*) printf 'sha256:%s\\n' '${'b'.repeat(64)}' ;;
     *container-frontend*) printf 'sha256:%s\\n' '${'c'.repeat(64)}' ;;
@@ -179,7 +180,8 @@ esac
 
 test('database transfer contract freezes source and binds restore to signed exact-SHA evidence', () => {
   for (const expected of [
-    'CUTOVER_WRITE_MODE must be blocked', 'release-image-digests.json', 'BACKUP_KIND=predeploy',
+    'CUTOVER_WRITE_MODE must be blocked', 'CUTOVER_CONTROL_PLANE_COMMISSIONING must be false',
+    'release-image-digests.json', 'BACKUP_KIND=predeploy',
     'wal-archive.sh', 'sign_backup_manifest', 'backup_manifest_sha256', 'restore-offsite.sh',
     'verify_backup_manifest', '--clean --if-exists --exit-on-error --no-owner',
     'migrate:protected-media', 'Restored database counts do not match', 'Writes remain blocked',
@@ -249,6 +251,25 @@ test('source dry-run executes the real read-only preflight and emits an attested
       assert.match(calls, new RegExp(expected));
     }
     assert.doesNotMatch(calls, /MUTATION:/);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('source capture refuses control-plane commissioning before runtime inspection', () => {
+  const harness = createPreflightHarness();
+  try {
+    fs.appendFileSync(
+      path.join(harness.project, '.env'),
+      'CUTOVER_CONTROL_PLANE_COMMISSIONING=true\n',
+    );
+    const result = spawnSync('bash', [
+      harness.script, '--capture-source', '--expected-sha', harnessSha,
+    ], { cwd: harness.project, encoding: 'utf8', env: harness.env });
+
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /CUTOVER_CONTROL_PLANE_COMMISSIONING must be false/);
+    assert.equal(fs.existsSync(harness.log) ? fs.readFileSync(harness.log, 'utf8') : '', '');
   } finally {
     harness.cleanup();
   }

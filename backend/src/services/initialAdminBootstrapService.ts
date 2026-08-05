@@ -70,6 +70,7 @@ export async function bootstrapInitialPlatformAdmin(
     return db.$transaction(async (tx) => {
         // A transaction-scoped advisory lock makes different-email races safe;
         // a unique email constraint alone would still allow two first admins.
+        // @neryth/raw-sql-scope -- platform control plane before any tenant rows exist
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${INITIAL_ADMIN_LOCK_ID})`;
 
         const [companyCount, admins] = await Promise.all([
