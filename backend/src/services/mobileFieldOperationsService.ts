@@ -104,7 +104,12 @@ function publicWorkOrder(row: any, role: UserRole) {
             meterReading: row.part.runningHoursEnabled === true ? row.part.currentRunningHours : null,
             expectedVersion: row.part.runningHoursEnabled === true ? row.part.version : null,
         } : null,
-        checklistItems: (row.checklist ?? []).slice(0, 500).map((item: any) => ({
+        checklistItems: (row.checklist ?? []).map((item: {
+            id: string;
+            description: string;
+            isCompleted: boolean;
+            sortOrder: number;
+        }) => ({
             id: item.id,
             description: item.description,
             isCompleted: item.isCompleted,
@@ -160,6 +165,16 @@ function recoveryActions(status: string): string[] {
     if (status === 'CONFLICT' || status === 'REJECTED') return ['CORRECT', 'OMIT'];
     if (status === 'QUARANTINED') return ['DEFER', 'OMIT'];
     return [];
+}
+
+function assertWorkProjectionSize(row: { checklist?: unknown[] | null }): void {
+    if ((row.checklist?.length ?? 0) > 500) {
+        throw new MobileApiError(
+            409,
+            'MOBILE_WORK_PROJECTION_TOO_LARGE',
+            'Assigned work has more checklist items than the mobile projection can safely carry',
+        );
+    }
 }
 
 export function createMobileFieldOperationsService(dependencies: DomainDependencies) {
@@ -344,7 +359,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
             include: {
                 facility: { select: { id: true, name: true } },
                 part: { select: { id: true, name: true, partNumber: true, runningHoursEnabled: true, currentRunningHours: true, version: true } },
-                checklist: { select: { id: true, description: true, isCompleted: true, sortOrder: true }, orderBy: { sortOrder: 'asc' }, take: 500 },
+                checklist: { select: { id: true, description: true, isCompleted: true, sortOrder: true }, orderBy: { sortOrder: 'asc' }, take: 501 },
                 comments: { select: { id: true, content: true, userNameSnapshot: true, createdAt: true }, orderBy: { createdAt: 'desc' }, take: 50 },
                 maintenanceRecord: { select: { id: true, status: true, reviewComment: true } },
             },
@@ -355,6 +370,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
 
     async function getWorkOrder(auth: MobileAuthContext, facilityId: string, workOrderId: string) {
         const loaded = await loadWorkOrder(auth, facilityId, workOrderId);
+        assertWorkProjectionSize(loaded.row);
         const timer = await loaded.db.timeEntry.findFirst({
             where: { workOrderId, userId: auth.user.id, endTime: null },
             select: { id: true, startTime: true },
@@ -379,6 +395,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
         assertMobileMutationRole(auth);
         const loaded = await loadWorkOrder(auth, command.facilityId, workOrderId);
         requireMobileCapability(loaded.facility, MOBILE_FIELD_CAPABILITIES.WORK_WRITE);
+        assertWorkProjectionSize(loaded.row);
         if (loaded.row.version !== command.expectedVersion) {
             throw new MobileApiError(409, 'MOBILE_VERSION_CONFLICT', 'Work order changed before the command was submitted');
         }
@@ -400,7 +417,12 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
             const record = await reviewMaintenanceCommand(loaded.db, loaded.row.maintenanceRecord.id, {
                 status: command.command === 'APPROVE' ? 'APPROVED' : 'REJECTED',
                 reviewComment: command.reviewComment,
-            }, auth.user as any);
+            }, auth.user, {
+                workOrderId: loaded.row.id,
+                expectedVersion: command.expectedVersion,
+                expectedAssignedToId: loaded.row.assignedToId ?? null,
+                expectedStatus: loaded.row.status,
+            });
             return { review: { recordId: record.id, status: record.status, reviewedAt: now().toISOString() } };
         } catch (error) {
             return mapDomainError(error);
@@ -451,7 +473,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                     state: row.status,
                     errorCode: row.errorCode ?? null,
                     updatedAt: asIso(row.updatedAt),
-                    allowedActions: recoveryActions(row.status),
+                    allowedActions: auth.user.role === UserRole.VIEWER ? [] : recoveryActions(row.status),
                 })),
             ].slice(0, query.limit),
         };

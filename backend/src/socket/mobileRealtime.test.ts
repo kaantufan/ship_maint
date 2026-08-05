@@ -140,6 +140,94 @@ describe('mobile realtime namespace', () => {
         expect(candidate.join).toHaveBeenCalledWith('mobile:company-1:facility-1:work:record-1');
     });
 
+    it('removes a stale work-order room when refresh detects reassignment', async () => {
+        const h = harness();
+        const candidate = socket();
+        await authenticate(h, candidate);
+        await h.handlers.get('connection')!(candidate);
+        const subscription = {
+            facilityId: '33333333-3333-4333-8333-333333333333',
+            topic: 'WORK_ORDER',
+            recordId: '55555555-5555-4555-8555-555555555555',
+        };
+        await candidate.handlers.get('subscribe')!(subscription, vi.fn());
+        h.fieldService.authorizeRealtimeSubscription.mockRejectedValueOnce(new Error('reassigned'));
+
+        const ack = vi.fn();
+        await candidate.handlers.get('auth:refresh')!({ accessToken: 'a'.repeat(64) }, ack);
+
+        expect(ack).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+        expect(candidate.leave).toHaveBeenCalledWith('mobile:company-1:facility-1:work:record-1');
+        const result = await h.registry.publish('mobile:company-1:facility-1:work:record-1', {
+            protocolVersion: 2,
+            eventId: '77777777-7777-4777-8777-777777777777',
+            eventType: 'RECORD_CHANGED',
+        });
+        expect(result).toEqual({ delivered: 0, removed: 0 });
+        expect(candidate.emit).not.toHaveBeenCalledWith('mobile:event', expect.anything());
+    });
+
+    it('disconnects on refresh when the realtime kill switch changes', async () => {
+        const h = harness();
+        const candidate = socket();
+        await authenticate(h, candidate);
+        await h.handlers.get('connection')!(candidate);
+        h.fieldService.assertRealtimeEnabled.mockRejectedValueOnce(new Error('kill switch'));
+
+        await candidate.handlers.get('auth:refresh')!({ accessToken: 'a'.repeat(64) }, vi.fn());
+
+        expect(candidate.emit).toHaveBeenCalledWith('auth:revoked', { reason: 'authorization-changed' });
+        expect(candidate.disconnect).toHaveBeenCalledWith(true);
+    });
+
+    it('fails closed and removes a stale room before direct record-room publish', async () => {
+        const h = harness();
+        const candidate = socket();
+        await authenticate(h, candidate);
+        await h.handlers.get('connection')!(candidate);
+        await candidate.handlers.get('subscribe')!({
+            facilityId: '33333333-3333-4333-8333-333333333333',
+            topic: 'WORK_ORDER',
+            recordId: '55555555-5555-4555-8555-555555555555',
+        }, vi.fn());
+        h.fieldService.authorizeRealtimeSubscription.mockRejectedValueOnce(new Error('authorization changed'));
+
+        const result = await h.registry.publish('mobile:company-1:facility-1:work:record-1', {
+            protocolVersion: 2,
+            eventId: '77777777-7777-4777-8777-777777777777',
+            eventType: 'RECORD_CHANGED',
+        });
+
+        expect(result).toEqual({ delivered: 0, removed: 1 });
+        expect(candidate.leave).toHaveBeenCalledWith('mobile:company-1:facility-1:work:record-1');
+        expect(candidate.emit).not.toHaveBeenCalledWith('mobile:event', expect.anything());
+        expect(h.namespace.to).not.toHaveBeenCalled();
+    });
+
+    it('reauthorizes each local subscriber immediately before direct publish', async () => {
+        const h = harness();
+        const candidate = socket();
+        await authenticate(h, candidate);
+        await h.handlers.get('connection')!(candidate);
+        await candidate.handlers.get('subscribe')!({
+            facilityId: '33333333-3333-4333-8333-333333333333',
+            topic: 'WORK_ORDER',
+            recordId: '55555555-5555-4555-8555-555555555555',
+        }, vi.fn());
+
+        const payload = {
+            protocolVersion: 2 as const,
+            eventId: '77777777-7777-4777-8777-777777777777',
+            eventType: 'RECORD_CHANGED' as const,
+        };
+        const result = await h.registry.publish('mobile:company-1:facility-1:work:record-1', payload);
+
+        expect(result).toEqual({ delivered: 1, removed: 0 });
+        expect(h.fieldService.authorizeRealtimeSubscription).toHaveBeenCalledTimes(2);
+        expect(candidate.emit).toHaveBeenCalledWith('mobile:event', payload);
+        expect(h.namespace.to).not.toHaveBeenCalled();
+    });
+
     it('bounds reconnect storms before database authentication', async () => {
         const h = harness();
         for (let index = 0; index < 21; index += 1) {
@@ -174,10 +262,21 @@ describe('mobile realtime namespace', () => {
         const candidate = socket();
         await authenticate(h, candidate);
         await h.handlers.get('connection')!(candidate);
+        await candidate.handlers.get('subscribe')!({
+            facilityId: '33333333-3333-4333-8333-333333333333',
+            topic: 'WORK_ORDER',
+            recordId: '55555555-5555-4555-8555-555555555555',
+        }, vi.fn());
         expect(h.registry.disconnectDevice('other-company', 'user-1', 'device-1', 'revoked')).toBe(0);
         expect(h.registry.disconnectDevice('company-1', 'user-1', 'device-1', 'revoked')).toBe(1);
         expect(candidate.emit).toHaveBeenCalledWith('auth:revoked', { reason: 'revoked' });
         expect(candidate.disconnect).toHaveBeenCalledWith(true);
+        await expect(h.registry.publish('mobile:company-1:facility-1:work:record-1', {
+            protocolVersion: 2,
+            eventId: '77777777-7777-4777-8777-777777777777',
+            eventType: 'RECORD_CHANGED',
+        })).resolves.toEqual({ delivered: 0, removed: 0 });
+        expect(candidate.emit).not.toHaveBeenCalledWith('mobile:event', expect.anything());
     });
 
     it('disconnects every local device session for only the deleted tenant principal', async () => {

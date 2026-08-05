@@ -49,7 +49,7 @@ function fixture() {
         part: { findFirst: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
         maintenanceRecord: { count: vi.fn().mockResolvedValue(0) },
         mobileSyncOperation: { count: vi.fn().mockResolvedValue(0), findMany: vi.fn().mockResolvedValue([]) },
-        inventoryItem: { count: vi.fn().mockResolvedValue(0) },
+        inventoryItem: { count: vi.fn().mockResolvedValue(0), findMany: vi.fn().mockResolvedValue([]) },
         activityLog: { create: vi.fn().mockResolvedValue({}) },
         timeEntry: { findFirst: vi.fn().mockResolvedValue(null) },
         mobileDevice: { findFirst: vi.fn().mockResolvedValue(null) },
@@ -58,13 +58,44 @@ function fixture() {
     const createWorkOrderCommand = vi.fn(async (_db: any, input: any, actor: any) => db.workOrder.create({
         data: { ...input, createdById: actor.id, companyId: actor.companyId },
     }));
+    const reviewMaintenanceCommand = vi.fn().mockResolvedValue({ id: 'maintenance-1', status: 'APPROVED' });
     return {
         db,
+        reviewMaintenanceCommand,
         service: createMobileFieldOperationsService({
             tenantDb: () => db,
             now: () => new Date('2026-08-05T09:00:00.000Z'),
             createWorkOrderCommand: createWorkOrderCommand as any,
+            reviewMaintenanceCommand,
         }),
+    };
+}
+
+function workOrder(checklistCount: number, overrides: Record<string, unknown> = {}) {
+    return {
+        id: RECORD_ID,
+        workOrderNumber: 'WO-0001',
+        title: 'Inspect pump',
+        description: null,
+        type: 'CORRECTIVE',
+        priority: 'HIGH',
+        status: 'COMPLETED',
+        version: 7,
+        dueDate: null,
+        updatedAt: new Date('2026-08-05T09:00:00.000Z'),
+        assignedToId: USER_ID,
+        assignedToNameSnapshot: 'Crew',
+        facility: { id: FACILITY_ID, name: 'Plant 1' },
+        part: null,
+        checklist: Array.from({ length: checklistCount }, (_, index) => ({
+            id: `checklist-${index}`,
+            description: `Step ${index}`,
+            isCompleted: true,
+            sortOrder: index,
+        })),
+        comments: [],
+        maintenanceRecord: { id: 'maintenance-1', status: 'PENDING', reviewComment: null },
+        ...overrides,
     };
 }
 
@@ -205,6 +236,87 @@ describe('mobile field operations authorization', () => {
             target: 'WORK_ORDER',
             recordId: RECORD_ID,
         })).rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_WORK_ORDER_NOT_FOUND' });
+    });
+
+    it('returns exactly 500 checklist items while fetching the overflow sentinel row', async () => {
+        const { db, service } = fixture();
+        db.workOrder.findFirst.mockResolvedValue(workOrder(500));
+
+        const result = await service.getWorkOrder(auth(UserRole.ADMIN), FACILITY_ID, RECORD_ID);
+
+        expect((result.workOrder as { checklistItems: unknown[] }).checklistItems).toHaveLength(500);
+        expect(db.workOrder.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            include: expect.objectContaining({
+                checklist: expect.objectContaining({ take: 501 }),
+            }),
+        }));
+    });
+
+    it('rejects 501 checklist items with the canonical projection error before secondary reads', async () => {
+        const { db, service } = fixture();
+        db.workOrder.findFirst.mockResolvedValue(workOrder(501));
+
+        await expect(service.getWorkOrder(auth(UserRole.ADMIN), FACILITY_ID, RECORD_ID))
+            .rejects.toMatchObject({ statusCode: 409, code: 'MOBILE_WORK_PROJECTION_TOO_LARGE' });
+        expect(db.timeEntry.findFirst).not.toHaveBeenCalled();
+        expect(db.inventoryItem.findMany).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['APPROVE', undefined],
+        ['REQUEST_CORRECTION', 'Checklist evidence is incomplete'],
+    ] as const)('binds %s to the loaded work-order state for atomic domain review', async (command, reviewComment) => {
+        const { db, service, reviewMaintenanceCommand } = fixture();
+        db.workOrder.findFirst.mockResolvedValue(workOrder(0));
+
+        await service.commandWorkOrder(auth(UserRole.ADMIN), RECORD_ID, {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            facilityId: FACILITY_ID,
+            command,
+            expectedVersion: 7,
+            ...(reviewComment ? { reviewComment } : {}),
+        });
+
+        expect(reviewMaintenanceCommand).toHaveBeenCalledWith(
+            db,
+            'maintenance-1',
+            expect.objectContaining({
+                status: command === 'APPROVE' ? 'APPROVED' : 'REJECTED',
+            }),
+            expect.objectContaining({ id: USER_ID, companyId: COMPANY_ID }),
+            {
+                workOrderId: RECORD_ID,
+                expectedVersion: 7,
+                expectedAssignedToId: USER_ID,
+                expectedStatus: 'COMPLETED',
+            },
+        );
+    });
+
+    it.each([
+        UserRole.SUPER_ADMIN,
+        UserRole.ADMIN,
+        UserRole.MANAGER,
+        UserRole.TECHNICIAN,
+        UserRole.VIEWER,
+        UserRole.REQUESTER,
+    ])('keeps sync-attention recovery actions deny-by-default for %s', async (role) => {
+        const { db, service } = fixture();
+        db.mobileSyncOperation.findMany.mockResolvedValue([{
+            id: 'sync-1',
+            opId: 'operation-1',
+            entityType: 'WorkOrder',
+            entityId: RECORD_ID,
+            status: 'CONFLICT',
+            errorCode: 'MOBILE_VERSION_CONFLICT',
+            updatedAt: new Date('2026-08-05T09:00:00.000Z'),
+        }]);
+
+        const result = await service.getInbox(auth(role), { facilityId: FACILITY_ID, limit: 20 });
+        const attention = result.items.find((item) => item.kind === 'SYNC_ATTENTION');
+
+        expect(attention?.allowedActions).toEqual(role === UserRole.VIEWER ? [] : ['CORRECT', 'OMIT']);
     });
 
     it('rejects a revoked device before authorizing realtime rooms', async () => {

@@ -427,6 +427,80 @@ describe('maintenanceService', () => {
     // ═══════════════════════════════════════════════════════════════════════
 
     describe('reviewMaintenanceRecord', () => {
+        it.each([
+            ['concurrent version update', { version: 8, assignedToId: 'crew-1', status: 'COMPLETED' }],
+            ['concurrent reassignment', { version: 7, assignedToId: 'crew-2', status: 'COMPLETED' }],
+            ['concurrent cancellation', { version: 7, assignedToId: 'crew-1', status: 'CANCELLED' }],
+        ])('rejects a %s inside the review transaction', async (_scenario, lockedWorkOrder) => {
+            const part = buildPart({ id: 'part-1', version: 1, runningHoursEnabled: false });
+            const record = buildMaintenanceRecord({
+                id: 'mr-atomic',
+                status: MaintenanceStatus.PENDING,
+                partId: part.id,
+                part,
+                workOrder: { id: 'wo-1' },
+            });
+            db.maintenanceRecord.findFirst.mockResolvedValue(record);
+            db.$queryRaw.mockImplementation((strings: TemplateStringsArray) => (
+                strings.join('').includes('FROM "work_orders"')
+                    ? Promise.resolve([{ id: 'wo-1', maintenanceRecordId: record.id, ...lockedWorkOrder }])
+                    : Promise.resolve([])
+            ));
+
+            await expect(reviewMaintenanceRecord(
+                db as unknown as Parameters<typeof reviewMaintenanceRecord>[0],
+                record.id,
+                { status: 'APPROVED' },
+                buildAdminUser(),
+                {
+                    workOrderId: 'wo-1',
+                    expectedVersion: 7,
+                    expectedAssignedToId: 'crew-1',
+                    expectedStatus: 'COMPLETED',
+                },
+            )).rejects.toThrow(OptimisticLockError);
+            expect(db.maintenanceRecord.updateMany).not.toHaveBeenCalled();
+            expect(db.part.updateMany).not.toHaveBeenCalled();
+        });
+
+        it('holds the scoped work-order precondition through the successful review transaction', async () => {
+            const part = buildPart({ id: 'part-1', version: 1, runningHoursEnabled: false });
+            const record = buildMaintenanceRecord({
+                id: 'mr-atomic-success',
+                status: MaintenanceStatus.PENDING,
+                partId: part.id,
+                part,
+                workOrder: { id: 'wo-1' },
+            });
+            db.maintenanceRecord.findFirst.mockResolvedValue(record);
+            db.part.updateMany.mockResolvedValue({ count: 1 });
+            db.$queryRaw.mockImplementation((strings: TemplateStringsArray) => (
+                strings.join('').includes('FROM "work_orders"')
+                    ? Promise.resolve([{
+                        id: 'wo-1',
+                        version: 7,
+                        assignedToId: 'crew-1',
+                        status: 'COMPLETED',
+                        maintenanceRecordId: record.id,
+                    }])
+                    : Promise.resolve([])
+            ));
+
+            await expect(reviewMaintenanceRecord(
+                db as unknown as Parameters<typeof reviewMaintenanceRecord>[0],
+                record.id,
+                { status: 'APPROVED' },
+                buildAdminUser(),
+                {
+                    workOrderId: 'wo-1',
+                    expectedVersion: 7,
+                    expectedAssignedToId: 'crew-1',
+                    expectedStatus: 'COMPLETED',
+                },
+            )).resolves.toBeDefined();
+            expect(db.maintenanceRecord.updateMany).toHaveBeenCalledTimes(1);
+        });
+
         it('allows SUPER_ADMIN to approve a pending record', async () => {
             const part = buildPart({ id: 'part-1', version: 1, runningHoursEnabled: false });
             const record = buildMaintenanceRecord({

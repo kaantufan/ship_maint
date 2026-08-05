@@ -32,6 +32,11 @@ type RealtimeDependencies = {
 
 type StoredMobilePrincipal = Omit<MobileAuthContext, 'accessToken'> & { accessToken: '' };
 
+type RealtimeSocketState = {
+    auth: StoredMobilePrincipal;
+    rooms: Map<string, MobileRealtimeSubscription>;
+};
+
 function safePrincipal(auth: MobileAuthContext): StoredMobilePrincipal {
     return {
         claims: auth.claims,
@@ -71,8 +76,8 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
     const now = dependencies.now ?? Date.now;
     const handshakeBudgets = new Map<string, { startedAt: number; count: number }>();
     const deviceSockets = new Map<string, Set<Socket>>();
+    const socketStates = new Map<Socket, RealtimeSocketState>();
     let activeAuthorizations = 0;
-    let namespace: any = null;
 
     function consumeHandshakeBudget(key: string): boolean {
         const currentTime = now();
@@ -104,6 +109,7 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
     }
 
     function untrack(socket: Socket): void {
+        socketStates.delete(socket);
         const key = socket.data.mobileDeviceKey as string | undefined;
         if (!key) return;
         const sockets = deviceSockets.get(key);
@@ -118,8 +124,38 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
         socket.disconnect(true);
     }
 
+    async function removeRoom(socket: Socket, state: RealtimeSocketState, room: string): Promise<void> {
+        state.rooms.delete(room);
+        await socket.leave(room);
+    }
+
+    async function reauthorizeRoom(
+        socket: Socket,
+        state: RealtimeSocketState,
+        room: string,
+        auth: StoredMobilePrincipal = state.auth,
+    ): Promise<boolean> {
+        const subscription = state.rooms.get(room);
+        if (!subscription) return false;
+        try {
+            const authorized = await dependencies.fieldService.authorizeRealtimeSubscription(auth, subscription);
+            if (authorized.room !== room) {
+                await removeRoom(socket, state, room);
+                return false;
+            }
+            return true;
+        } catch (error) {
+            await removeRoom(socket, state, room);
+            logger.warn('Mobile realtime room authorization changed', {
+                socketId: socket.id,
+                code: (error as { code?: string })?.code,
+            });
+            return false;
+        }
+    }
+
     function register(io: SocketIOServer): void {
-        namespace = io.of('/mobile');
+        const namespace = io.of('/mobile');
         namespace.use(async (socket: Socket, next: (error?: Error) => void) => {
             if (socket.conn.transport.name !== 'websocket') {
                 next(new Error('MOBILE_WEBSOCKET_REQUIRED'));
@@ -169,7 +205,8 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
                 return;
             }
             track(socket, auth);
-            const joinedRooms = new Set<string>();
+            const state: RealtimeSocketState = { auth, rooms: new Map() };
+            socketStates.set(socket, state);
             const eventBudget = { startedAt: now(), count: 0 };
             const consumeEventBudget = (): boolean => {
                 const currentTime = now();
@@ -213,7 +250,12 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
                         revoke(socket, 'reauthentication-mismatch');
                         return;
                     }
-                    auth = safePrincipal(refreshed);
+                    const refreshedPrincipal = safePrincipal(refreshed);
+                    for (const room of [...state.rooms.keys()]) {
+                        await reauthorizeRoom(socket, state, room, refreshedPrincipal);
+                    }
+                    auth = refreshedPrincipal;
+                    state.auth = refreshedPrincipal;
                     socket.data.mobileAuth = auth;
                     scheduleExpiry();
                     acknowledge({ ok: true, expiresAt: new Date(auth.claims.exp * 1_000).toISOString() });
@@ -233,14 +275,14 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
                     acknowledge(canonicalError('MOBILE_REALTIME_SUBSCRIPTION_INVALID', 'Realtime subscription is invalid'));
                     return;
                 }
-                if (joinedRooms.size >= MAX_ROOMS_PER_SOCKET) {
+                if (state.rooms.size >= MAX_ROOMS_PER_SOCKET) {
                     acknowledge(canonicalError('MOBILE_REALTIME_ROOM_LIMIT', 'Realtime room limit reached'));
                     return;
                 }
                 try {
                     const authorized = await dependencies.fieldService.authorizeRealtimeSubscription(auth, parsed.data);
                     await socket.join(authorized.room);
-                    joinedRooms.add(authorized.room);
+                    state.rooms.set(authorized.room, parsed.data);
                     acknowledge({ ok: true, topic: parsed.data.topic, recordId: parsed.data.recordId ?? null });
                 } catch (error) {
                     logger.warn('Mobile realtime subscription rejected', {
@@ -261,14 +303,15 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
                     acknowledge(canonicalError('MOBILE_REALTIME_SUBSCRIPTION_INVALID', 'Realtime subscription is invalid'));
                     return;
                 }
-                try {
-                    const authorized = await dependencies.fieldService.authorizeRealtimeSubscription(auth, parsed.data);
-                    await socket.leave(authorized.room);
-                    joinedRooms.delete(authorized.room);
-                    acknowledge({ ok: true });
-                } catch {
-                    acknowledge(canonicalError('MOBILE_REALTIME_SUBSCRIPTION_FORBIDDEN', 'Realtime subscription is not authorized'));
+                const joined = [...state.rooms.entries()].find(([, subscription]) => (
+                    subscription.facilityId === parsed.data.facilityId
+                    && subscription.topic === parsed.data.topic
+                    && subscription.recordId === parsed.data.recordId
+                ));
+                if (joined) {
+                    await removeRoom(socket, state, joined[0]);
                 }
+                acknowledge({ ok: true });
             });
         });
     }
@@ -289,9 +332,24 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
         return sockets.length;
     }
 
-    function publish(room: string, payload: MobilePushPayload): void {
-        if (!namespace) return;
-        namespace.to(room).emit('mobile:event', MobilePushPayloadSchema.parse(payload));
+    async function publish(
+        room: string,
+        payload: MobilePushPayload,
+    ): Promise<{ delivered: number; removed: number }> {
+        const validated = MobilePushPayloadSchema.parse(payload);
+        let delivered = 0;
+        let removed = 0;
+        const candidates = [...socketStates.entries()].filter(([, state]) => state.rooms.has(room));
+        for (const [socket, state] of candidates) {
+            if (!await reauthorizeRoom(socket, state, room)) {
+                removed += 1;
+                continue;
+            }
+            if (socketStates.get(socket) !== state || !state.rooms.has(room) || socket.connected === false) continue;
+            socket.emit('mobile:event', validated);
+            delivered += 1;
+        }
+        return { delivered, removed };
     }
 
     return { register, disconnectDevice, disconnectPrincipal, publish };
@@ -330,6 +388,9 @@ export function disconnectMobilePrincipalSockets(companyId: string, userId: stri
     return mobileRealtimeRegistry.disconnectPrincipal(companyId, userId, reason);
 }
 
-export function publishMobileRealtimeEvent(room: string, payload: MobilePushPayload): void {
-    mobileRealtimeRegistry.publish(room, payload);
+export async function publishMobileRealtimeEvent(
+    room: string,
+    payload: MobilePushPayload,
+): Promise<{ delivered: number; removed: number }> {
+    return mobileRealtimeRegistry.publish(room, payload);
 }
