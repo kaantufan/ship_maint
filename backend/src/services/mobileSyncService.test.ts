@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { UserRole } from '@prisma/client';
+import { MobileMyWorkSnapshotPayloadSchema } from '@neryth/shared/mobile';
 import { describe, expect, it, vi } from 'vitest';
 import { createMobileTokenService, toMobileWireAuthzVersion } from './mobileTokenService';
 import { type MobileAuthContext } from './mobileAuthService';
@@ -308,6 +309,81 @@ describe('mobile durable batch acceptance', () => {
         expect(state.db.workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
             select: expect.objectContaining({ checklist: expect.objectContaining({ take: 501 }) }),
         }));
+    });
+
+    it('reprojects incremental operation events into strict My Work payloads and truthful tombstones', async () => {
+        const data = fixture();
+        const state = database(data.publicKey);
+        const assignedWork = {
+            id: IDS.entity,
+            version: 3,
+            title: 'Inspect pump',
+            updatedAt: NOW,
+            part: {
+                id: '00000000-0000-4000-8000-000000000030',
+                name: 'Pump P-01',
+                version: 7,
+                runningHoursEnabled: true,
+            },
+            checklist: [],
+        };
+        state.db.workOrder.findMany.mockResolvedValueOnce([assignedWork]);
+        const service = createMobileSyncService({
+            tenantDb: () => state.db,
+            tokenService: data.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+        const initial = await service.getMyWork(auth(), IDS.facility, { limit: 50 });
+
+        state.db.mobileChangeEvent.findMany.mockResolvedValueOnce([{
+            sequence: 13n,
+            id: IDS.entityTwo,
+            companyId: IDS.company,
+            facilityId: IDS.facility,
+            entityType: 'WorkOrder',
+            entityId: IDS.entity,
+            serverVersion: '4',
+            tombstone: false,
+            payload: { status: 'IN_PROGRESS', version: 4, actorId: IDS.user },
+            changedAt: NOW,
+        }]);
+        state.db.workOrder.findMany.mockResolvedValueOnce([{ ...assignedWork, version: 4 }]);
+        const incremental = await service.getMyWork(auth(), IDS.facility, {
+            cursor: initial.nextCursor,
+            limit: 50,
+        });
+        expect(incremental.changes).toHaveLength(1);
+        expect(MobileMyWorkSnapshotPayloadSchema.safeParse(incremental.changes[0].payload).success).toBe(true);
+        expect(incremental.changes[0]).toMatchObject({
+            entityType: 'WorkOrder',
+            entityId: IDS.entity,
+            serverVersion: '4',
+            tombstone: false,
+        });
+        expect(incremental.changes[0].payload).not.toHaveProperty('actorId');
+        expect(incremental.changes[0].payload).not.toHaveProperty('status');
+
+        state.db.mobileChangeEvent.findMany.mockResolvedValueOnce([{
+            sequence: 14n,
+            id: '00000000-0000-4000-8000-000000000028',
+            companyId: IDS.company,
+            facilityId: IDS.facility,
+            entityType: 'WorkOrder',
+            entityId: IDS.entity,
+            serverVersion: '5',
+            tombstone: false,
+            payload: { status: 'COMPLETED', version: 5 },
+            changedAt: NOW,
+        }]);
+        state.db.workOrder.findMany.mockResolvedValueOnce([]);
+        const completed = await service.getMyWork(auth(), IDS.facility, {
+            cursor: incremental.nextCursor,
+            limit: 50,
+        });
+        expect(completed.changes).toEqual([
+            expect.objectContaining({ entityId: IDS.entity, tombstone: true, payload: {} }),
+        ]);
     });
 
     it('keeps snapshot pagination stable across live inserts/deletes and returns a stable empty incremental cursor', async () => {

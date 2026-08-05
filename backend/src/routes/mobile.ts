@@ -265,7 +265,7 @@ router.get('/field/my-work', authenticateMobile, route(async (req, res) => {
     const parsed = MobileMyWorkQuerySchema.safeParse(req.query);
     if (!parsed.success) throw new MobileApiError(400, 'MOBILE_MY_WORK_QUERY_INVALID', 'My Work query is invalid');
     const { facilityId, cursor, limit } = parsed.data;
-    res.json(await mobileSyncService.getChanges(
+    res.json(await mobileSyncService.getMyWork(
         req.mobileAuth!,
         facilityId,
         { ...(cursor ? { cursor } : {}), limit },

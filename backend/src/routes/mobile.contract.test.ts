@@ -241,7 +241,7 @@ describe('mobile route contract', () => {
 
     it('adapts the facility-scoped My Work snapshot and opaque cursor to the existing durable change service', async () => {
         const auth = { user: { id: 'user-1' } } as any;
-        const getChanges = vi.spyOn(mobileSyncService, 'getChanges').mockResolvedValue({
+        const getMyWork = vi.spyOn(mobileSyncService, 'getMyWork').mockResolvedValue({
             protocolVersion: 2,
             schemaVersion: 1,
             cursor: 'opaque-cursor',
@@ -260,7 +260,7 @@ describe('mobile route contract', () => {
         }, res);
 
         expect(res.statusCode).toBe(200);
-        expect(getChanges).toHaveBeenCalledWith(
+        expect(getMyWork).toHaveBeenCalledWith(
             auth,
             '00000000-0000-4000-8000-000000000005',
             { cursor: 'opaque-cursor', limit: 50 },

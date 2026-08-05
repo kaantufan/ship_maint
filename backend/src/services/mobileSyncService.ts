@@ -59,6 +59,69 @@ function deterministicSnapshotId(scope: string): string {
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+function myWorkVisibility(auth: MobileAuthContext): Record<string, unknown> {
+    const allFacilityWork = new Set<UserRole>([
+        UserRole.ADMIN,
+        UserRole.SUPER_ADMIN,
+        UserRole.MANAGER,
+        UserRole.VIEWER,
+    ]).has(auth.user.role);
+    if (allFacilityWork) return {};
+    return auth.user.role === UserRole.REQUESTER
+        ? { createdById: auth.user.id }
+        : { assignedToId: auth.user.id };
+}
+
+const MY_WORK_ORDER_SELECT = {
+    id: true,
+    version: true,
+    title: true,
+    updatedAt: true,
+    part: {
+        select: {
+            id: true,
+            name: true,
+            version: true,
+            runningHoursEnabled: true,
+        },
+    },
+    checklist: {
+        select: { id: true, description: true, isCompleted: true, sortOrder: true },
+        orderBy: { sortOrder: 'asc' },
+        take: 501,
+    },
+} as const;
+
+function myWorkProjection(auth: MobileAuthContext, facilityId: string, workOrder: any, changedAt: Date) {
+    if (workOrder.checklist.length > 500) {
+        throw new MobileApiError(
+            409,
+            'MOBILE_WORK_PROJECTION_TOO_LARGE',
+            'Assigned work has more checklist items than the mobile projection can safely carry',
+        );
+    }
+    return MobileMyWorkSnapshotPayloadSchema.parse({
+        snapshot: true,
+        projection: auth.user.role === UserRole.REQUESTER
+            ? 'OWN_REQUEST'
+            : auth.user.role === UserRole.TECHNICIAN
+                ? 'ASSIGNED_WORK'
+                : 'FACILITY_WORK',
+        companyId: auth.user.companyId,
+        principalId: auth.user.id,
+        facilityId,
+        workOrderId: workOrder.id,
+        baseVersion: String(workOrder.version),
+        title: workOrder.title,
+        assetName: workOrder.part?.name ?? null,
+        checklistItems: workOrder.checklist,
+        meteredPartId: workOrder.part?.runningHoursEnabled === true ? workOrder.part.id : null,
+        expectedVersion: workOrder.part?.runningHoursEnabled === true ? workOrder.part.version : null,
+        updatedAt: workOrder.updatedAt?.toISOString?.() ?? changedAt.toISOString(),
+        authzVersion: toMobileWireAuthzVersion(auth.authzFingerprint),
+    });
+}
+
 function publicMobileStatus(status: string): string {
     return status === 'PROCESSING' ? 'ACCEPTED' : status;
 }
@@ -428,47 +491,14 @@ export function createMobileSyncService(dependencies: {
                     where: { facilityId },
                     _max: { sequence: true },
                 }))._max.sequence ?? 0n;
-                const allFacilityWork = new Set<UserRole>([
-                    UserRole.ADMIN,
-                    UserRole.SUPER_ADMIN,
-                    UserRole.MANAGER,
-                    UserRole.VIEWER,
-                ]).has(auth.user.role);
-                const visibility = allFacilityWork
-                    ? {}
-                    : auth.user.role === UserRole.REQUESTER
-                        ? { createdById: auth.user.id }
-                        : { assignedToId: auth.user.id };
                 const workOrders = await tx.workOrder.findMany({
                     where: {
                         facilityId,
                         deletedAt: null,
-                        status: { not: 'CANCELLED' },
-                        ...visibility,
+                        status: { notIn: ['COMPLETED', 'CANCELLED'] },
+                        ...myWorkVisibility(auth),
                     },
-                    select: {
-                        id: true,
-                        status: true,
-                        version: true,
-                        title: true,
-                        priority: true,
-                        dueDate: true,
-                        updatedAt: true,
-                        ...(auth.user.role === UserRole.REQUESTER ? {} : { assignedToId: true }),
-                        part: {
-                            select: {
-                                id: true,
-                                name: true,
-                                version: true,
-                                runningHoursEnabled: true,
-                            },
-                        },
-                        checklist: {
-                            select: { id: true, description: true, isCompleted: true, sortOrder: true },
-                            orderBy: { sortOrder: 'asc' },
-                            take: 501,
-                        },
-                    },
+                    select: MY_WORK_ORDER_SELECT,
                     orderBy: { id: 'asc' },
                 });
                 if (workOrders.some((workOrder: any) => workOrder.checklist.length > 500)) {
@@ -494,30 +524,7 @@ export function createMobileSyncService(dependencies: {
                 if (workOrders.length > 0) {
                     await tx.mobileSyncSnapshotItem.createMany({
                         data: workOrders.map((workOrder: any) => {
-                            const projection = MobileMyWorkSnapshotPayloadSchema.parse({
-                                snapshot: true,
-                                projection: auth.user.role === UserRole.REQUESTER
-                                    ? 'OWN_REQUEST'
-                                    : auth.user.role === UserRole.TECHNICIAN
-                                        ? 'ASSIGNED_WORK'
-                                        : 'FACILITY_WORK',
-                                companyId: auth.user.companyId,
-                                principalId: auth.user.id,
-                                facilityId,
-                                workOrderId: workOrder.id,
-                                baseVersion: String(workOrder.version),
-                                title: workOrder.title,
-                                assetName: workOrder.part?.name ?? null,
-                                checklistItems: workOrder.checklist,
-                                meteredPartId: workOrder.part?.runningHoursEnabled === true
-                                    ? workOrder.part.id
-                                    : null,
-                                expectedVersion: workOrder.part?.runningHoursEnabled === true
-                                    ? workOrder.part.version
-                                    : null,
-                                updatedAt: workOrder.updatedAt?.toISOString?.() ?? createdAt.toISOString(),
-                                authzVersion: toMobileWireAuthzVersion(auth.authzFingerprint),
-                            });
+                            const projection = myWorkProjection(auth, facilityId, workOrder, createdAt);
                             return {
                                 companyId: auth.user.companyId,
                                 facilityId,
@@ -630,7 +637,97 @@ export function createMobileSyncService(dependencies: {
         };
     }
 
-    return { acceptBatch, getBatch, getChanges };
+    async function getMyWork(
+        auth: MobileAuthContext,
+        facilityId: string,
+        input: { cursor?: string; limit?: number },
+        protocolVersion = MOBILE_CURRENT_PROTOCOL_VERSION,
+    ) {
+        const db = dependencies.tenantDb(auth.user.companyId) as any;
+        const company = await db.company.findFirst({
+            where: { id: auth.user.companyId },
+            select: { id: true, features: true },
+        });
+        const features = featureRecord(company?.features);
+        if (!company || features.mobileAccessDisabled === true) {
+            throw new MobileApiError(403, 'MOBILE_ACCESS_DISABLED', 'Mobile access is disabled');
+        }
+        if (features.mobileFieldOperationsDisabled === true) {
+            throw new MobileApiError(503, 'MOBILE_FIELD_OPERATIONS_DISABLED', 'Mobile field operations are temporarily disabled');
+        }
+
+        const page = await getChanges(auth, facilityId, input, protocolVersion);
+        const incremental = page.changes.filter((change: any) => change.payload?.snapshot !== true);
+        if (incremental.length === 0) return page;
+
+        const directWorkOrderIds = new Set<string>();
+        const partIds = new Set<string>();
+        for (const change of incremental) {
+            if (change.entityType === 'WorkOrder') {
+                directWorkOrderIds.add(change.entityId);
+                continue;
+            }
+            if (change.entityType === 'Part') {
+                partIds.add(change.entityId);
+                continue;
+            }
+            const workOrderId = change.payload && typeof change.payload === 'object'
+                && typeof (change.payload as Record<string, unknown>).workOrderId === 'string'
+                ? (change.payload as Record<string, unknown>).workOrderId as string
+                : null;
+            if (workOrderId) directWorkOrderIds.add(workOrderId);
+        }
+
+        const workOrders = directWorkOrderIds.size === 0 && partIds.size === 0
+            ? []
+            : await db.workOrder.findMany({
+                where: {
+                    facilityId,
+                    deletedAt: null,
+                    status: { notIn: ['COMPLETED', 'CANCELLED'] },
+                    ...myWorkVisibility(auth),
+                    OR: [
+                        ...(directWorkOrderIds.size > 0 ? [{ id: { in: [...directWorkOrderIds] } }] : []),
+                        ...(partIds.size > 0 ? [{ partId: { in: [...partIds] } }] : []),
+                    ],
+                },
+                select: MY_WORK_ORDER_SELECT,
+                orderBy: { id: 'asc' },
+            });
+        const workOrdersById = new Map<string, any>(workOrders.map((workOrder: any) => [workOrder.id, workOrder]));
+
+        const projectedChanges: any[] = [];
+        for (const change of incremental) {
+            let targetIds: string[] = [];
+            if (change.entityType === 'WorkOrder') {
+                targetIds = [change.entityId];
+            } else if (change.entityType === 'Part') {
+                targetIds = workOrders
+                    .filter((workOrder: any) => workOrder.part?.id === change.entityId)
+                    .map((workOrder: any) => workOrder.id);
+            } else if (typeof change.payload?.workOrderId === 'string') {
+                targetIds = [change.payload.workOrderId];
+            }
+
+            for (const workOrderId of targetIds) {
+                const workOrder = workOrdersById.get(workOrderId);
+                projectedChanges.push({
+                    ...change,
+                    changeId: deterministicSnapshotId(`${change.changeId}:my-work:${workOrderId}`),
+                    entityType: 'WorkOrder',
+                    entityId: workOrderId,
+                    serverVersion: workOrder ? String(workOrder.version) : change.serverVersion,
+                    tombstone: !workOrder,
+                    payload: workOrder
+                        ? myWorkProjection(auth, facilityId, workOrder, new Date(change.changedAt))
+                        : {},
+                });
+            }
+        }
+        return { ...page, changes: projectedChanges };
+    }
+
+    return { acceptBatch, getBatch, getChanges, getMyWork };
 }
 
 export const mobileSyncService = createMobileSyncService({
