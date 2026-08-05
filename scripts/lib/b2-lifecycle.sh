@@ -198,6 +198,7 @@ verify_b2_immutable_backup_policy() (
     local current_retention_days="$3"
     local hidden_version_grace_days="$4"
     local contract_config_path="${5:-}"
+    local application_storage_key_id="${6:-}"
     local netrc_file authorization_response authorization_header request_body bucket_response
     local remote_config application_key_id application_key api_url account_id authorization_token http_status
     local remote_type hard_delete versions endpoint download_url test_mode version_at lifecycle encoding
@@ -264,6 +265,17 @@ verify_b2_immutable_backup_policy() (
         echo "⚠️  Cannot verify immutable B2 policy: native B2 credentials are incomplete."
         return 1
     fi
+    if [ -n "$application_storage_key_id" ]; then
+        if [[ "$application_storage_key_id" == *[[:space:]]* ]]; then
+            echo "⚠️  Immutable B2 policy rejected: application storage credential identity is invalid." >&2
+            return 1
+        fi
+        if [ "$application_key_id" = "$application_storage_key_id" ]; then
+            echo "⚠️  Immutable B2 policy rejected: backup credential must differ from the application storage credential." >&2
+            return 1
+        fi
+    fi
+    unset application_storage_key_id
 
     netrc_file=$(mktemp)
     authorization_response=$(mktemp)
@@ -364,6 +376,46 @@ verify_b2_immutable_backup_policy() (
     fi
 
     echo "✅ Immutable B2 backup policy verified (${current_retention_days}+${hidden_version_grace_days} days)."
+)
+
+# Read-only commissioning/preflight entrypoint. It snapshots one effective
+# rclone remote owner-only, verifies the live B2 key/bucket policy, and removes
+# the snapshot without uploading, deleting, or changing provider state.
+verify_b2_backup_provider_contract() (
+    set -euo pipefail
+    umask 077
+
+    local remote_name="${1:-}"
+    local bucket_name="${2:-}"
+    local current_retention_days="${3:-}"
+    local hidden_version_grace_days="${4:-}"
+    local application_storage_key_id="${5:-}"
+    local temporary_directory contract_config command_name
+
+    for command_name in rclone curl jq; do
+        if ! command -v "$command_name" >/dev/null 2>&1; then
+            echo "⚠️  Cannot verify immutable B2 policy: ${command_name} is unavailable." >&2
+            return 1
+        fi
+    done
+    if [ -z "$bucket_name" ] || [ -z "$application_storage_key_id" ]; then
+        echo "⚠️  Cannot verify immutable B2 policy: production storage identities are incomplete." >&2
+        return 1
+    fi
+
+    temporary_directory=$(mktemp -d "${TMPDIR:-/tmp}/neryth-b2-provider-verify.XXXXXX")
+    chmod 700 "$temporary_directory"
+    contract_config="${temporary_directory}/rclone.conf"
+    trap 'rm -rf -- "$temporary_directory"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    pin_b2_rclone_contract "$remote_name" "$contract_config"
+    verify_b2_immutable_backup_policy \
+        "$remote_name" "$bucket_name" \
+        "$current_retention_days" "$hidden_version_grace_days" \
+        "$contract_config" "$application_storage_key_id"
 )
 
 # Compatibility wrapper for callers that only need a read-only lifecycle gate.

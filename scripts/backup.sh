@@ -1,6 +1,6 @@
 #!/bin/bash
 # backup.sh — Database + uploads backup script
-# Usage: ./scripts/backup.sh
+# Usage: ./scripts/backup.sh [--verify-provider]
 # Recommended: Add to crontab: 0 3 * * * /path/to/scripts/backup.sh
 
 set -euo pipefail
@@ -13,6 +13,15 @@ source "${SCRIPT_DIR}/lib/backup-manifest.sh"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 BACKUP_DIR="${PROJECT_DIR}/backups"
 DATE=$(date +%Y%m%d_%H%M%S)
+MODE=backup
+
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "${1:-}" != --verify-provider ]; }; then
+    echo "Usage: $0 [--verify-provider]" >&2
+    exit 2
+fi
+if [ "${1:-}" = --verify-provider ]; then
+    MODE=verify-provider
+fi
 
 # Load env vars
 if [ -f "${PROJECT_DIR}/.env" ]; then
@@ -51,6 +60,17 @@ RCLONE_CONTRACT_CONFIG="${BACKUP_DIR}/.rclone-contract.$$.conf"
 LOCAL_SET_COMPLETE=false
 BACKUP_MARKER_TEMP=""
 
+if [ "${NODE_ENV:-}" = production ]; then
+    if [ -z "${B2_BUCKET:-}" ]; then
+        echo "❌ B2_BUCKET is required for production backups." >&2
+        exit 1
+    fi
+    if [ -z "${S3_ACCESS_KEY_ID:-}" ]; then
+        echo "❌ S3_ACCESS_KEY_ID is required to prove production backup credential isolation." >&2
+        exit 1
+    fi
+fi
+
 require_positive_integer BACKUP_RETAIN_DAYS "$RETAIN_DAYS"
 require_positive_integer BACKUP_SCHEDULED_MAX_SETS "$BACKUP_SCHEDULED_MAX_SETS"
 require_positive_integer BACKUP_PREDEPLOY_MAX_SETS "$BACKUP_PREDEPLOY_MAX_SETS"
@@ -77,6 +97,19 @@ if [ -n "${B2_BUCKET:-}" ]; then
         echo "❌ B2_HIDDEN_VERSION_GRACE_DAYS must be at least 7."
         exit 2
     fi
+fi
+
+if [ "$MODE" = verify-provider ]; then
+    if [ -z "${B2_BUCKET:-}" ] || [ -z "${S3_ACCESS_KEY_ID:-}" ]; then
+        echo "❌ --verify-provider requires B2_BUCKET and S3_ACCESS_KEY_ID." >&2
+        exit 1
+    fi
+    verify_b2_backup_provider_contract \
+        "$B2_REMOTE_NAME" "$B2_BUCKET" \
+        "$B2_REMOTE_RETAIN_DAYS" "$B2_HIDDEN_VERSION_GRACE_DAYS" \
+        "$S3_ACCESS_KEY_ID"
+    echo "✅ Read-only B2 backup provider contract verified."
+    exit 0
 fi
 
 cleanup_partial_backups() {
@@ -210,7 +243,7 @@ if [ -n "${B2_BUCKET:-}" ]; then
     if ! verify_b2_immutable_backup_policy \
         "$B2_REMOTE_NAME" "$B2_BUCKET" \
         "$B2_REMOTE_RETAIN_DAYS" "$B2_HIDDEN_VERSION_GRACE_DAYS" \
-        "$RCLONE_CONTRACT_CONFIG"; then
+        "$RCLONE_CONTRACT_CONFIG" "${S3_ACCESS_KEY_ID:-}"; then
         echo "❌ Off-site upload refused: immutable provider policy is not verified."
         exit 1
     fi
