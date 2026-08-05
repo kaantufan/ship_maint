@@ -58,8 +58,9 @@ jq -e --arg sha "$EXPECTED_SHA" --arg ip "$TARGET_IP" '
   and .expectedSha == $sha
   and .target.ip == $ip
   and (.target.sshAlias | type == "string" and test("^[A-Za-z0-9._-]+$"))
-  and .target.repoPath == "/home/kaan/neryth"
-  and .target.stateDir == "/home/kaan/.local/state/neryth"
+  and .target.deployUser == "nerythdeploy"
+  and .target.repoPath == "/home/nerythdeploy/neryth"
+  and .target.stateDir == "/home/nerythdeploy/.local/state/neryth"
   and .schedule.vus == 100
   and .schedule.soakDurationSeconds == 1800
   and .schedule.observedRunDurationMs >= 1800000
@@ -83,10 +84,11 @@ jq -e --arg sha "$EXPECTED_SHA" --arg ip "$TARGET_IP" '
 ' "$RECEIPT" >/dev/null || fail 'Candidate receipt does not satisfy the DNS gate.'
 
 ssh_alias="$(jq -er '.target.sshAlias' "$RECEIPT")"
+repo_path="$(jq -er '.target.repoPath' "$RECEIPT")"
 ssh_host="$(ssh -G "$ssh_alias" 2>/dev/null | awk '$1 == "hostname" { print $2; exit }')"
 [ "$ssh_host" = "$TARGET_IP" ] || fail 'Pinned SSH alias no longer resolves to the signed target IP.'
 live_sample="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$ssh_alias" \
-    "cd /home/kaan/neryth && ./scripts/sample-server-switch-candidate-resources.sh --expected-sha ${EXPECTED_SHA}")" ||
+    "cd ${repo_path} && ./scripts/sample-server-switch-candidate-resources.sh --expected-sha ${EXPECTED_SHA}")" ||
     fail 'Live candidate release/image read-back failed.'
 receipt_images="$(jq -c '.images' "$RECEIPT")"
 jq -e --arg sha "$EXPECTED_SHA" --argjson images "$receipt_images" '

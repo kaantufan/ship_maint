@@ -105,6 +105,7 @@ read -r result_mode result_owner < <(file_mode_and_owner "$RESULT_DIR")
 node "$CONTRACT" validate-manifest "$MANIFEST_PATH" "$EXPECTED_SHA" >/dev/null
 target_ip="$(jq -er '.target.ip' "$MANIFEST_PATH")"
 ssh_alias="$(jq -er '.target.sshAlias' "$MANIFEST_PATH")"
+repo_path="$(jq -er '.target.repoPath' "$MANIFEST_PATH")"
 ssh_host="$(ssh -G "$ssh_alias" 2>/dev/null | awk '$1 == "hostname" { print $2; exit }')"
 [ "$ssh_host" = "$target_ip" ] || fail 'Pinned SSH alias does not resolve to the candidate target IP.'
 
@@ -133,7 +134,7 @@ STOP_FILE="${RESULT_DIR}/.candidate-stop-${EXPECTED_SHA}"
 sample_resources() {
     while [ ! -e "$STOP_FILE" ]; do
         sample="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$ssh_alias" \
-            "cd /home/kaan/neryth && ./scripts/sample-server-switch-candidate-resources.sh --expected-sha ${EXPECTED_SHA}")" || return 1
+            "cd ${repo_path} && ./scripts/sample-server-switch-candidate-resources.sh --expected-sha ${EXPECTED_SHA}")" || return 1
         jq -e '.schemaVersion == 1 and .kind == "server-switch-candidate-resource-sample"' <<<"$sample" >/dev/null || return 1
         printf '%s\n' "$sample" >> "$resource_result"
         for _ in $(seq 1 15); do

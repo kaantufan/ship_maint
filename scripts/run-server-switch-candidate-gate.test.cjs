@@ -26,7 +26,8 @@ function fixture() {
     expectedSha: sha,
     target: {
       origin: 'https://app.neryth.com', hostname: 'app.neryth.com', ip: '203.0.113.44',
-      sshAlias: 'neryth-candidate', repoPath: '/home/kaan/neryth', stateDir: '/home/kaan/.local/state/neryth',
+      sshAlias: 'neryth-candidate', deployUser: 'nerythdeploy',
+      repoPath: '/home/nerythdeploy/neryth', stateDir: '/home/nerythdeploy/.local/state/neryth',
     },
     images: { backend: `sha256:${'b'.repeat(64)}`, frontend: `sha256:${'c'.repeat(64)}`, worker: `sha256:${'d'.repeat(64)}` },
     workload: { virtualUsers: 100, soakDurationSeconds: 1800, staticPaths: ['/', '/login'], apiHealthVirtualUser: 0, apiHealthEveryIterations: 10 },

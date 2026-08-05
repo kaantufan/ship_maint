@@ -55,7 +55,7 @@ test('operator runbook uses implemented commands and explicit external approval 
     'açık onay', 'İlk write sonrası', 'restore-target', 'capture-source',
     'set-cutover-write-mode.sh --dry-run', '--approval-token',
   ]) assert.match(runbook, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
-  assert.match(runbook, /--state-dir \/home\/kaan\/\.local\/state\/neryth/);
+  assert.match(runbook, /--state-dir \/home\/nerythdeploy\/\.local\/state\/neryth/);
   assert.doesNotMatch(runbook, /--state-dir \/var\/lib\/neryth/);
 });
 

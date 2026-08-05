@@ -44,7 +44,7 @@ test('secret probe URLs use an owner-only curl config instead of process argumen
 
 test('production template enables fail-closed alert and recovery monitoring', () => {
   for (const required of [
-    'NERYTH_STATE_DIR=/home/kaan/.local/state/neryth',
+    'NERYTH_STATE_DIR=/home/nerythdeploy/.local/state/neryth',
     'NODE_ENV=production',
     'WAL_ARCHIVE_MAX_AGE_SECONDS=3900',
     'PITR_RTO_MAX_SECONDS=14400',

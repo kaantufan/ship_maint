@@ -53,7 +53,7 @@ saklanır. Herhangi bir Critical/Important review bulgusu veya tenant/facility/R
 
 ## 2. Canlı baz ve overlay kararı
 
-Sunucuya yalnız SSH alias ile bağlanılır:
+Kaynak sunucuya yalnız rollback için korunan eski SSH alias ile bağlanılır:
 
 ```bash
 ssh neryth
@@ -239,12 +239,12 @@ oluşturmaz/silmez; yalnız authorize, exact bucket policy read-back ve endpoint
 ```bash
 ./scripts/verify-app-storage.sh --dry-run \
   --expected-sha <full-40hex> \
-  --env-file /home/kaan/neryth/.env
+  --env-file /home/nerythdeploy/neryth/.env
 
 ./scripts/verify-app-storage.sh --verify \
   --expected-sha <full-40hex> \
-  --env-file /home/kaan/neryth/.env \
-  --evidence /home/kaan/.local/state/neryth/app-storage-<full-40hex>.json
+  --env-file /home/nerythdeploy/neryth/.env \
+  --evidence /home/nerythdeploy/.local/state/neryth/app-storage-<full-40hex>.json
 ```
 
 Evidence `result=PASS`, exact release SHA, `private=true`, `sse=SSE-B2/AES256` ve exact
@@ -418,11 +418,11 @@ Bu kanıtlar green olduktan ve host mutation onayı alındıktan sonra schedule�
 
 ```bash
 sudo ./scripts/install-production-schedules.sh --dry-run \
-  --project-dir /home/kaan/neryth --run-as kaan \
-  --state-dir /home/kaan/.local/state/neryth
+  --project-dir /home/nerythdeploy/neryth --run-as nerythdeploy \
+  --state-dir /home/nerythdeploy/.local/state/neryth
 sudo ./scripts/install-production-schedules.sh --apply \
-  --project-dir /home/kaan/neryth --run-as kaan \
-  --state-dir /home/kaan/.local/state/neryth
+  --project-dir /home/nerythdeploy/neryth --run-as nerythdeploy \
+  --state-dir /home/nerythdeploy/.local/state/neryth
 systemctl list-timers 'neryth-*'
 ```
 
@@ -542,12 +542,12 @@ injection üzerinden aynen verilir; ardından destructive restore uygulanır:
 ```bash
 ./scripts/server-switch-db-transfer.sh \
   --restore-target --expected-sha <full-40hex> \
-  --checkpoint /home/kaan/.local/state/neryth/server-switch-source-<set-id>.json
+  --checkpoint /home/nerythdeploy/.local/state/neryth/server-switch-source-<set-id>.json
 
 # Yetkili secret injection, dry-run çıktısındaki exact token’ı yalnız bu proses için sağlar.
 ./scripts/server-switch-db-transfer.sh \
   --restore-target --expected-sha <full-40hex> \
-  --checkpoint /home/kaan/.local/state/neryth/server-switch-source-<set-id>.json \
+  --checkpoint /home/nerythdeploy/.local/state/neryth/server-switch-source-<set-id>.json \
   --apply
 ```
 

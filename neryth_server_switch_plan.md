@@ -82,6 +82,11 @@ gerçek runtime kontrolleri saklanır.
 
 ## 5. Güvenli mimari hedefi
 
+Hostinger hedefinin yönetim kullanıcısı `nerythdeploy`, checkout yolu
+`/home/nerythdeploy/neryth`, state yolu `/home/nerythdeploy/.local/state/neryth` olarak sabittir.
+Eski DataHost kaynakta `/home/kaan/neryth` yalnız source/rollback yolu olarak korunur; iki hostun
+kullanıcı veya state yolu birbirinin yerine kullanılmaz.
+
 ```text
 Internet
   -> Cloudflare (DNS/WAF/TLS edge)
