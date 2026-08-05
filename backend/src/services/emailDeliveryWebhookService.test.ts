@@ -293,7 +293,7 @@ describe('email delivery webhook service', () => {
             occurredAt: '2026-01-02T00:00:00.000Z',
         }), {
             transportMessageId,
-        }, first.deps as any);
+        }, first.deps as never);
         const stored = first.eventCreate.mock.calls[0][0].data;
         const replay = harness({
             existing: stored,
@@ -310,7 +310,7 @@ describe('email delivery webhook service', () => {
             transportMessageId,
             callbackHorizonMs: 180 * 24 * 60 * 60 * 1000,
             receivedAt: beyondHorizon,
-        }, replay.deps as any)).resolves.toEqual({ duplicate: false, callbackRejected: true });
+        }, replay.deps as never)).resolves.toEqual({ duplicate: false, callbackRejected: true });
         expect(replay.eventCreate).not.toHaveBeenCalled();
         expect(replay.outboxUpdate).not.toHaveBeenCalled();
         expect(replay.userUpdate).not.toHaveBeenCalled();
@@ -321,13 +321,13 @@ describe('email delivery webhook service', () => {
         const first = harness({ transportMessageId });
         await ingestProviderEmailDeliveryEvent(payload({ status: 'complained' }), {
             transportMessageId,
-        }, first.deps as any);
+        }, first.deps as never);
         const stored = first.eventCreate.mock.calls[0][0].data;
         const replay = harness({ existing: stored, transportMessageId });
 
         await expect(ingestProviderEmailDeliveryEvent(payload({ status: 'complained' }), {
             transportMessageId: `<${DELIVERY_TOKEN}@other.example>`,
-        }, replay.deps as any)).rejects.toMatchObject({
+        }, replay.deps as never)).rejects.toMatchObject({
             statusCode: 404,
             code: 'EMAIL_DELIVERY_NOT_FOUND',
         });
@@ -572,7 +572,7 @@ describe('email delivery webhook service', () => {
                 'PURCHASE_ORDER_APPROVAL_REQUIRED',
             ],
             onResolvedOutboxEventType,
-        }, h.deps as any)).resolves.toEqual({ duplicate: false });
+        }, h.deps as never)).resolves.toEqual({ duplicate: false });
         expect(onResolvedOutboxEventType).toHaveBeenCalledOnce();
         expect(onResolvedOutboxEventType).toHaveBeenCalledWith(eventType);
     });

@@ -39,6 +39,21 @@ type LedgerRow = {
     createdAt: Date;
 };
 
+type MediaWhere = {
+    id?: string;
+    companyId?: string;
+    filePath?: string;
+};
+
+type LedgerWhere = {
+    id?: string;
+    companyId?: string;
+    resourceType?: LedgerRow['resourceType'];
+    resourceId?: string;
+    objectKey?: string;
+    sourceDeletedAt?: Date | null;
+};
+
 const temporaryRoots: string[] = [];
 
 afterEach(() => {
@@ -106,8 +121,8 @@ function tenantDb(
     ledgers: LedgerRow[] = [],
 ) {
     let nextLedgerId = ledgers.length + 1;
-    const findByQuery = (query: any) => {
-        const [resourceId, companyId] = query.values as string[];
+    const findByQuery = (query: { values: unknown[] }) => {
+        const [resourceId, companyId] = query.values;
         const row = [...documents, ...photos].find(
             (candidate) => candidate.id === resourceId && candidate.companyId === companyId,
         );
@@ -115,13 +130,16 @@ function tenantDb(
     };
     const matchesLegacy = (filePath: string) =>
         filePath.startsWith('uploads/') || filePath.startsWith('/uploads/');
-    const db: any = {
+    const db = {
         document: {
             findMany: vi.fn(async () => documents.filter((row) => matchesLegacy(row.filePath))),
-            findFirst: vi.fn(async ({ where }: any) => documents.find(
+            findFirst: vi.fn(async ({ where }: { where: MediaWhere }) => documents.find(
                 (row) => row.id === where.id && row.companyId === where.companyId,
             ) || null),
-            updateMany: vi.fn(async ({ where, data }: any) => {
+            updateMany: vi.fn(async ({ where, data }: {
+                where: MediaWhere;
+                data: Pick<DocumentRow, 'filePath'>;
+            }) => {
                 const row = documents.find((candidate) => (
                     candidate.id === where.id
                     && candidate.companyId === where.companyId
@@ -131,16 +149,19 @@ function tenantDb(
                 row.filePath = data.filePath;
                 return { count: 1 };
             }),
-            count: vi.fn(async ({ where }: any) => documents.filter(
+            count: vi.fn(async ({ where }: { where: MediaWhere }) => documents.filter(
                 (row) => row.companyId === where.companyId && row.filePath === where.filePath,
             ).length),
         },
         photo: {
             findMany: vi.fn(async () => photos.filter((row) => matchesLegacy(row.filePath))),
-            findFirst: vi.fn(async ({ where }: any) => photos.find(
+            findFirst: vi.fn(async ({ where }: { where: MediaWhere }) => photos.find(
                 (row) => row.id === where.id && row.companyId === where.companyId,
             ) || null),
-            updateMany: vi.fn(async ({ where, data }: any) => {
+            updateMany: vi.fn(async ({ where, data }: {
+                where: MediaWhere;
+                data: Pick<PhotoRow, 'filePath'>;
+            }) => {
                 const row = photos.find((candidate) => (
                     candidate.id === where.id
                     && candidate.companyId === where.companyId
@@ -150,12 +171,12 @@ function tenantDb(
                 row.filePath = data.filePath;
                 return { count: 1 };
             }),
-            count: vi.fn(async ({ where }: any) => photos.filter(
+            count: vi.fn(async ({ where }: { where: MediaWhere }) => photos.filter(
                 (row) => row.companyId === where.companyId && row.filePath === where.filePath,
             ).length),
         },
         protectedMediaMigration: {
-            create: vi.fn(async ({ data }: any) => {
+            create: vi.fn(async ({ data }: { data: Omit<LedgerRow, 'id' | 'sourceDeletedAt' | 'createdAt'> }) => {
                 const row: LedgerRow = {
                     id: `ledger-${nextLedgerId++}`,
                     sourceDeletedAt: null,
@@ -165,14 +186,17 @@ function tenantDb(
                 ledgers.push(row);
                 return row;
             }),
-            findFirst: vi.fn(async ({ where }: any) => ledgers.find((row) => (
+            findFirst: vi.fn(async ({ where }: { where: LedgerWhere }) => ledgers.find((row) => (
                 row.companyId === where.companyId
                 && row.resourceType === where.resourceType
                 && row.resourceId === where.resourceId
                 && row.objectKey === where.objectKey
             )) || null),
             findMany: vi.fn(async () => ledgers.filter((row) => row.sourceDeletedAt === null)),
-            updateMany: vi.fn(async ({ where, data }: any) => {
+            updateMany: vi.fn(async ({ where, data }: {
+                where: LedgerWhere;
+                data: Pick<LedgerRow, 'sourceDeletedAt'>;
+            }) => {
                 const row = ledgers.find((candidate) => (
                     candidate.id === where.id
                     && candidate.companyId === where.companyId
@@ -184,8 +208,9 @@ function tenantDb(
             }),
         },
         $queryRaw: vi.fn(findByQuery),
-        $transaction: vi.fn(async (callback: (tx: any) => unknown) => callback(db)),
+        $transaction: vi.fn(),
     };
+    db.$transaction.mockImplementation(async (callback: (tx: typeof db) => unknown) => callback(db));
     return { db, ledgers };
 }
 
@@ -195,6 +220,10 @@ function platform(companyIds = ['company-1']) {
             findMany: vi.fn(async () => companyIds.map((id) => ({ id }))),
         },
     };
+}
+
+function asTenantDb<T>(db: T): never {
+    return db as never;
 }
 
 describe('protected media migration', () => {
@@ -213,7 +242,7 @@ describe('protected media migration', () => {
             mode: 'dry-run',
             sourceRoot: root,
             platformDb: platform(),
-            getTenantDb: () => database.db,
+            getTenantDb: () => asTenantDb(database.db),
             storage: objectStorage,
         });
 
@@ -234,7 +263,7 @@ describe('protected media migration', () => {
             mode: 'apply' as const,
             sourceRoot: root,
             platformDb: platform(),
-            getTenantDb: () => database.db,
+            getTenantDb: () => asTenantDb(database.db),
             storage: objectStorage,
         };
 
@@ -279,7 +308,7 @@ describe('protected media migration', () => {
             mode: 'apply',
             sourceRoot: root,
             platformDb: platform(),
-            getTenantDb: () => database.db,
+            getTenantDb: () => asTenantDb(database.db),
             storage: objectStorage,
         });
 
@@ -305,7 +334,7 @@ describe('protected media migration', () => {
             mode: 'dry-run',
             sourceRoot: root,
             platformDb: platform(),
-            getTenantDb: () => database.db,
+            getTenantDb: () => asTenantDb(database.db),
             storage: storage(),
         });
 
@@ -324,7 +353,7 @@ describe('protected media migration', () => {
             mode: 'dry-run',
             sourceRoot: root,
             platformDb: platform(),
-            getTenantDb: () => symlinkDb.db,
+            getTenantDb: () => asTenantDb(symlinkDb.db),
             storage: storage(),
         });
         expect(symlink.failures[0].code).toBe('LEGACY_MEDIA_SOURCE_UNSAFE');
@@ -336,7 +365,7 @@ describe('protected media migration', () => {
             mode: 'dry-run',
             sourceRoot: root,
             platformDb: platform(),
-            getTenantDb: () => magicDb.db,
+            getTenantDb: () => asTenantDb(magicDb.db),
             storage: storage(),
         });
         expect(magic.failures[0].code).toBe('LEGACY_MEDIA_MAGIC_INVALID');
@@ -346,7 +375,7 @@ describe('protected media migration', () => {
             mode: 'dry-run',
             sourceRoot: root,
             platformDb: platform(),
-            getTenantDb: () => sizeDb.db,
+            getTenantDb: () => asTenantDb(sizeDb.db),
             storage: storage(),
         });
         expect(size.failures[0].code).toBe('LEGACY_MEDIA_SIZE_MISMATCH');
@@ -363,7 +392,7 @@ describe('protected media migration', () => {
             mode: 'apply',
             sourceRoot: root,
             platformDb: platform(),
-            getTenantDb: () => database.db,
+            getTenantDb: () => asTenantDb(database.db),
             storage: objectStorage,
         });
 
@@ -397,7 +426,7 @@ describe('protected media migration', () => {
             mode: 'cleanup-source' as const,
             sourceRoot: root,
             platformDb: platform(),
-            getTenantDb: () => database.db,
+            getTenantDb: () => asTenantDb(database.db),
             storage: objectStorage,
         };
 

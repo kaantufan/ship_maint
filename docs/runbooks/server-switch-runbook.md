@@ -106,16 +106,20 @@ sudo ./scripts/bootstrap-host.sh --apply \
   --inventory /etc/neryth/host-bootstrap.inventory.json
 ```
 
-Beklenen `SSH_ACCESS_CONFIRMATION_REQUIRED` ve exit `10`dur. Bu faz yalnız deploy user/key’i
-hazırlar; root login, SSH portu ve firewall’ı değiştirmez. Mevcut ayrıcalıklı oturum açıkken farklı
+Apply preflight inventory’deki `sshPort` değerinin mevcut effective `sshd -T` portlarından biri
+olduğunu zorunlu kılar; bootstrap SSH portu taşımaz. Beklenen `SSH_ACCESS_CONFIRMATION_REQUIRED` ve
+exit `10`dur. Bu faz yalnız deploy user/key’i hazırlar; root login ve firewall’ı değiştirmez. Mevcut
+ayrıcalıklı oturum açıkken farklı
 terminalde, TTY ayrılmış public-key oturumuyla betiğin verdiği confirmation komutu çalıştırılır:
 
 ```bash
-ssh -t <deploy-user>@<candidate-ip> /usr/local/sbin/neryth-confirm-ssh-access
+ssh -p <inventory-ssh-port> -t <deploy-user>@<candidate-ip> /usr/local/sbin/neryth-confirm-ssh-access
 ```
 
-Inventory SHA/challenge ve aynı 30 dakikadaki exact başarılı `sshd` journal kaydı görüldükten ve
-ikinci action-time onay alındıktan sonra:
+Helper yalnız bağlantının kaynak IP’si inventory’deki `sshAllowedCidrs` ağlarından birine giriyorsa
+ve oturum inventory’deki hedef `sshPort` üzerinden açılmışsa kanıt üretir; local IP/port da receipt’e
+bağlanır. Inventory SHA/challenge ve aynı 30 dakikadaki exact başarılı `sshd` journal kaydı
+görüldükten ve ikinci action-time onay alındıktan sonra:
 
 ```bash
 sudo ./scripts/bootstrap-host.sh --apply --confirm-ssh-access \
@@ -125,6 +129,9 @@ sudo ./scripts/bootstrap-host.sh --apply --confirm-ssh-access \
 `APPLY_OK` ve yeni oturum doğrulanmadan mevcut root oturumu kapatılmaz. Dış ağdan scan yapılır: yalnız
 izinli SSH kaynağı ile 80/443 görünür; DB/Redis/worker portu görünmez. Docker `DOCKER-USER`, UFW,
 unattended upgrades, time sync, journal ve timer’lar read-back edilir.
+
+Deploy komutu inherited `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG` veya `COMPOSE_*` ile
+çalıştırılmaz; script bunları fail-closed reddeder ve Compose project adını checkout’tan kanonik üretir.
 
 ## 5. Production env doğrulama
 
@@ -139,6 +146,8 @@ Editör/parola kasası kullanılır; shell `export SECRET=...`, CLI `--password 
 Zorunlu release değerleri:
 
 - `CUTOVER_WRITE_MODE=blocked`;
+- kaynakta `CUTOVER_CONTROL_PLANE_COMMISSIONING=false`; yalnız restore edilmiş hedefte blocked gözlem
+  süresince admin login/passkey/recovery kanıtı için geçici olarak `true`;
 - `STORAGE_PROVIDER=s3` ve private app bucket;
 - ayrı immutable `B2_BUCKET` recovery yapılandırması;
 - PostgreSQL WAL archive parametreleri;
@@ -413,9 +422,18 @@ fingerprint uyuşmazlığı varsa DNS değişimi **NO-GO**dur.
   --approval-token <fresh-64hex-token>
 ```
 
-Komut iki hostta ayrı çalıştırılır. Eski origin’in POST/PUT/PATCH/DELETE ve provider callback’lerinde
-canonical 503 döndürdüğü dışarıdan kanıtlanır; old backend read-only kalır, worker yeni iş tüketmez.
+Komut iki hostta ayrı çalıştırılır. Kaynakta `CUTOVER_CONTROL_PLANE_COMMISSIONING=false` kalır;
+hedefte admin commissioning gerekiyorsa ayrı onayla yalnız exact admin login/session step-up/passkey/
+recovery allowlist’i için `true` yapılır ve gözlem biter bitmez tekrar `false` read-back edilir. Eski
+origin’in POST/PUT/PATCH/DELETE ve provider callback’lerinde canonical 503 döndürdüğü dışarıdan
+kanıtlanır; old backend read-only kalır, worker yeni iş tüketmez.
 Eski origin hâlâ tek source of truth’tür ancak bu andan itibaren iki DB de write kabul etmez.
+
+Blocked→enabled geçişinde script deploy lock’unu paylaşır, backend/worker’ı release manifestindeki
+immutable image ID’leriyle recreate eder ve önce Caddy public edge’i fence eder. Backend postcheckleri
+tamamlanmadan worker başlamaz; enabled worker start anı geri döndürülemez write boundary’sidir. Worker
+green ve runtime identity exact olmadan Caddy yeniden açılmaz. Bu sınırdan sonraki hata otomatik
+rollback değil, public edge kapalı tutularak forward-fix gerektirir.
 
 Eski/source hostta önce provider-safe dry-run, ayrı action-time onayından sonra final capture:
 

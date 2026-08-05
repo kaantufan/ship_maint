@@ -4,13 +4,14 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { assertTenantOwnedStorageKey, getStorageService } from './storageService';
 
 type TenantDb = ReturnType<typeof getTenantPrisma>;
+type StorageDeletionTransaction = Pick<TenantDb, 'storageDeletionOutbox'>;
 
 function storageErrorCode(error: unknown): string {
     return error instanceof Error ? error.name.slice(0, 80) : 'UNKNOWN';
 }
 
 export async function queueStorageDeletion(
-    tx: any,
+    tx: StorageDeletionTransaction,
     companyId: string,
     objectKey: string,
 ): Promise<{ id: string }> {
@@ -36,14 +37,14 @@ export async function processStorageDeletion(
     let deletion: { id: string; objectKey: string; attempts: number } | null = null;
 
     try {
-        deletion = await (db as any).storageDeletionOutbox.findFirst({
+        deletion = await db.storageDeletionOutbox.findFirst({
             where: { id: deletionId, companyId },
             select: { id: true, objectKey: true, attempts: true },
         });
         if (!deletion) return true;
         assertTenantOwnedStorageKey(companyId, deletion.objectKey);
         await getStorageService().delete(deletion.objectKey);
-        await (db as any).storageDeletionOutbox.deleteMany({
+        await db.storageDeletionOutbox.deleteMany({
             where: { id: deletion.id, companyId },
         });
         return true;
@@ -51,7 +52,7 @@ export async function processStorageDeletion(
         const nextAttempts = deletion ? deletion.attempts + 1 : 1;
         if (deletion) {
             try {
-                await (db as any).storageDeletionOutbox.updateMany({
+                await db.storageDeletionOutbox.updateMany({
                     where: { id: deletion.id, companyId },
                     data: {
                         attempts: { increment: 1 },
@@ -80,7 +81,7 @@ export async function processStorageDeletion(
 export async function drainStorageDeletionOutbox(companyId?: string): Promise<void> {
     const processTenant = async (tenantCompanyId: string): Promise<void> => {
         const db = getTenantPrisma(tenantCompanyId);
-        const pending = await (db as any).storageDeletionOutbox.findMany({
+        const pending = await db.storageDeletionOutbox.findMany({
             where: {
                 companyId: tenantCompanyId,
                 nextAttemptAt: { lte: new Date() },

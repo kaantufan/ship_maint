@@ -143,8 +143,9 @@ app.use((_req, res, next) => {
     next();
 });
 
-// Freeze every HTTP mutation before provider callbacks or body parsing. GET,
-// HEAD and OPTIONS remain available for health and read-only commissioning.
+// Freeze tenant/business mutations before provider callbacks or body parsing.
+// GET/HEAD/OPTIONS and the cutover guard's exact admin authentication and
+// enrollment allowlist remain available for target commissioning.
 app.use(cutoverWriteGuard);
 
 // This exact server-to-server endpoint must authenticate raw bytes before CORS

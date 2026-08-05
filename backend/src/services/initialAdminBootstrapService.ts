@@ -45,7 +45,10 @@ function validateInput(input: InitialAdminInput): { email: string; name: string;
     }
     if (
         input.password.length < 16
-        || input.password.length > 256
+        // bcrypt hashes only the first 72 UTF-8 bytes. Reject longer secrets
+        // instead of silently accepting distinct passwords as equivalent.
+        || Buffer.byteLength(input.password, 'utf8') > 72
+        || containsControlCharacters(input.password)
         || !/[a-z]/.test(input.password)
         || !/[A-Z]/.test(input.password)
         || !/[0-9]/.test(input.password)

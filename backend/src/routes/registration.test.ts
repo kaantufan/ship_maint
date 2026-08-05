@@ -5,12 +5,25 @@ import { createMockReq, createMockRes } from '../__tests__/helpers';
 
 import router from './registration';
 
+type RouterLayer = {
+    route?: {
+        path?: string;
+        methods: { post?: boolean };
+        stack: Array<{ handle: Function }>;
+    };
+};
+
+function routerStack(): RouterLayer[] {
+    return (router as unknown as { stack: RouterLayer[] }).stack;
+}
+
 function getHandler(): Function {
-    const layer = (router as any).stack.find((entry: any) =>
+    const route = routerStack().find((entry) =>
         entry.route?.path === '/' && entry.route?.methods.post
-    );
-    if (!layer) throw new Error('POST / registration route not found');
-    return layer.route.stack.at(-1).handle;
+    )?.route;
+    const handler = route?.stack.at(-1)?.handle;
+    if (!handler) throw new Error('POST / registration route not found');
+    return handler;
 }
 
 describe('Registration disabled contract', () => {
@@ -50,6 +63,6 @@ describe('Registration disabled contract', () => {
         expect(source).not.toMatch(/bcrypt|verifyTurnstile|generateLoginSession|\$transaction|\.create\s*\(/);
         expect(source).not.toMatch(/check-subdomain|seedCompanyDefaults|trialEndsAt|setRegistrationAuthCookies/);
         expect(source).not.toMatch(/logger|user-agent|ipAddress/);
-        expect((router as any).stack).toHaveLength(1);
+        expect(routerStack()).toHaveLength(1);
     });
 });

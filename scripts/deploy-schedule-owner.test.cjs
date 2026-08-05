@@ -92,6 +92,19 @@ test('systemd owner proves all timers before atomically retiring Neryth cron ent
   assert.doesNotMatch(fs.readFileSync(h.crontabFile, 'utf8'), /backup\.sh|monitor\.sh/);
 });
 
+test('systemd owner also retires stale Neryth cron entries from an old checkout path', (t) => {
+  const stale = '0 3 * * * /srv/neryth-old/scripts/backup.sh >> /var/log/neryth-backup.log 2>&1\n';
+  const keep = '17 2 * * * /keep/unrelated\n';
+  const h = harness(t, {
+    owner: 'systemd',
+    timerState: 'all-active',
+    crontab: `${stale}${keep}`,
+  });
+  assert.equal(h.result.status, 0, h.result.stderr || h.result.stdout);
+  assert.equal(fs.readFileSync(h.crontabFile, 'utf8').trim(), keep.trim());
+  assert.doesNotMatch(fs.readFileSync(h.crontabFile, 'utf8'), /neryth-old/);
+});
+
 test('incomplete systemd ownership fails without deleting the working legacy cron', (t) => {
   const seed = '0 3 * * * /srv/neryth/scripts/backup.sh\n';
   const h = harness(t, { owner: 'systemd', timerState: 'incomplete', crontab: seed });

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { HTMLAttributes, ReactNode } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
@@ -9,7 +10,9 @@ const { mockAuthAPI, mockLogin, mockToast } = vi.hoisted(() => ({
 }));
 
 vi.mock('../services/api', () => ({ authAPI: mockAuthAPI }));
-vi.mock('../store/authStore', () => ({ useAuthStore: (selector: any) => selector({ login: mockLogin }) }));
+vi.mock('../store/authStore', () => ({
+    useAuthStore: (selector: (state: { login: typeof mockLogin }) => unknown) => selector({ login: mockLogin }),
+}));
 vi.mock('../hooks/useBranding', () => ({
     usePublicBranding: () => ({ branding: { appTitle: 'Neryth', logoUrl: null, loginBgImage: null } }),
 }));
@@ -17,9 +20,16 @@ vi.mock('../components/NerythLogo', () => ({ default: () => <span data-testid="l
 vi.mock('../components/AuthTip', () => ({ default: () => <div data-testid="auth-tip" /> }));
 vi.mock('../components/LanguageSelector', () => ({ default: () => <div data-testid="language-selector" /> }));
 vi.mock('react-hot-toast', () => ({ default: mockToast }));
+type MotionDivProps = HTMLAttributes<HTMLDivElement> & {
+    children?: ReactNode;
+    initial?: unknown;
+    animate?: unknown;
+};
 vi.mock('framer-motion', () => ({
     motion: {
-        div: ({ children, initial: _initial, animate: _animate, ...props }: any) => <div {...props}>{children}</div>,
+        div: ({ children, initial: _initial, animate: _animate, ...props }: MotionDivProps) => (
+            <div {...props}>{children}</div>
+        ),
     },
 }));
 vi.mock('react-i18next', () => ({

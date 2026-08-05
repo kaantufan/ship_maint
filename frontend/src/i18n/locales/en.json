@@ -259,7 +259,7 @@
     "enterValidCredentials": "Enter a valid email or username",
     "passwordRequired": "Password is required",
     "passwordMinLength": "Password must be at least 8 characters",
-    "passwordPolicy": "Password must be 8-128 characters with uppercase, lowercase, and a number.",
+    "passwordPolicy": "Password must be 8-72 UTF-8 bytes with uppercase, lowercase, and a number.",
     "organization": "Organization code",
     "organizationPlaceholder": "your-company",
     "organizationRequired": "Organization code is required",

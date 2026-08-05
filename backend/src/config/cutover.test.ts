@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveCutoverWriteMode } from './cutover';
+import { resolveCutoverControlPlaneCommissioning, resolveCutoverWriteMode } from './cutover';
 
 describe('resolveCutoverWriteMode', () => {
     it('fails closed in production when unset', () => {
@@ -16,5 +16,16 @@ describe('resolveCutoverWriteMode', () => {
         expect(resolveCutoverWriteMode('production', 'enabled')).toBe('enabled');
         expect(() => resolveCutoverWriteMode('production', ' ENABLED ')).toThrow('CUTOVER_WRITE_MODE');
         expect(() => resolveCutoverWriteMode('production', 'maybe')).toThrow('CUTOVER_WRITE_MODE');
+    });
+});
+
+describe('resolveCutoverControlPlaneCommissioning', () => {
+    it('fails closed unless target commissioning is exactly enabled', () => {
+        expect(resolveCutoverControlPlaneCommissioning(undefined)).toBe(false);
+        expect(resolveCutoverControlPlaneCommissioning('')).toBe(false);
+        expect(resolveCutoverControlPlaneCommissioning('false')).toBe(false);
+        expect(resolveCutoverControlPlaneCommissioning('true')).toBe(true);
+        expect(() => resolveCutoverControlPlaneCommissioning('TRUE'))
+            .toThrow('CUTOVER_CONTROL_PLANE_COMMISSIONING');
     });
 });

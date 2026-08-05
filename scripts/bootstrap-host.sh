@@ -148,6 +148,15 @@ import ipaddress, sys
 ipaddress.ip_network(sys.argv[1], strict=False)
 PY
 done < <(inventory_array sshAllowedCidrs)
+read -r SSH_ALLOWED_CIDRS_CSV SSH_ALLOWED_CIDRS_SHA256 < <(python3 - "$INVENTORY" <<'PY'
+import hashlib, json, sys
+with open(sys.argv[1], encoding='utf-8') as handle:
+    value = ','.join(json.load(handle)['sshAllowedCidrs'])
+print(value, hashlib.sha256(value.encode()).hexdigest())
+PY
+)
+[ -n "$SSH_ALLOWED_CIDRS_CSV" ] || fail 'sshAllowedCidrs cannot be empty'
+[[ "$SSH_ALLOWED_CIDRS_SHA256" =~ ^[0-9a-f]{64}$ ]] || fail 'sshAllowedCidrs digest failed'
 
 while IFS= read -r public_key; do
     [[ "$public_key" =~ ^(ssh-ed25519|sk-ssh-ed25519@openssh.com)[[:space:]][A-Za-z0-9+/=]+([[:space:]].*)?$ ]] || \
@@ -176,6 +185,11 @@ CANONICAL_INVENTORY="$(readlink -f -- "$INVENTORY")" || fail 'apply inventory pa
 [ "$CANONICAL_INVENTORY" = "$INVENTORY" ] || fail 'apply inventory path must be canonical with no symlinked components'
 case "$CANONICAL_INVENTORY" in /root/*|/etc/neryth/*) ;; *) fail 'apply inventory must be below /root or /etc/neryth' ;; esac
 ip link show dev "$PUBLIC_INTERFACE" >/dev/null 2>&1 || fail 'publicInterface does not exist'
+SSHD_BINARY="$(command -v sshd 2>/dev/null || true)"
+[ -n "$SSHD_BINARY" ] || [ ! -x /usr/sbin/sshd ] || SSHD_BINARY=/usr/sbin/sshd
+[ -n "$SSHD_BINARY" ] || fail 'sshd is required before host bootstrap'
+"$SSHD_BINARY" -T 2>/dev/null | awk '$1 == "port" { print $2 }' | grep -Fxq "$SSH_PORT" || \
+    fail 'inventory sshPort must already be an effective sshd port before phase one'
 
 # Refuse an already-used or tampered host before apt can restart Docker or alter
 # the firewall. The locked check below repeats this after packages are present.
@@ -282,9 +296,11 @@ prepare_ssh_access_confirmation() {
     [[ "$challenge" =~ ^[0-9a-f]{64}$ ]] || fail 'could not generate the SSH access challenge'
     STATE_STAGING="$(mktemp "${SSH_CHALLENGE_FILE}.tmp.XXXXXX")"
     {
-        printf 'schema_version=1\n'
+        printf 'schema_version=2\n'
         printf 'inventory_sha=%s\n' "$INVENTORY_SHA"
         printf 'deploy_user=%s\n' "$DEPLOY_USER"
+        printf 'ssh_port=%s\n' "$SSH_PORT"
+        printf 'ssh_allowed_cidrs_sha256=%s\n' "$SSH_ALLOWED_CIDRS_SHA256"
         printf 'challenge=%s\n' "$challenge"
         printf 'issued_at=%s\n' "$issued_at"
         printf 'expires_at=%s\n' "$expires_at"
@@ -301,6 +317,9 @@ set -Eeuo pipefail
 umask 077
 EXPECTED_USER='$DEPLOY_USER'
 INVENTORY_SHA='$INVENTORY_SHA'
+EXPECTED_SSH_PORT='$SSH_PORT'
+EXPECTED_ALLOWED_CIDRS='$SSH_ALLOWED_CIDRS_CSV'
+EXPECTED_ALLOWED_CIDRS_SHA256='$SSH_ALLOWED_CIDRS_SHA256'
 CHALLENGE='$challenge'
 EXPIRES_AT='$expires_at'
 CONFIRMATION_DIR='$SSH_CONFIRM_DIR'
@@ -325,6 +344,14 @@ read -r remote_ip remote_port local_ip local_port extra <<<"\$SSH_CONNECTION"
 [[ "\$remote_port" =~ ^[1-9][0-9]{0,4}$ ]] && [ "\$remote_port" -le 65535 ] || fail 'SSH remote port is malformed'
 [[ "\$local_ip" =~ ^[0-9A-Fa-f:.]+$ ]] || fail 'SSH local address is malformed'
 [[ "\$local_port" =~ ^[1-9][0-9]{0,4}$ ]] && [ "\$local_port" -le 65535 ] || fail 'SSH local port is malformed'
+[ "\$local_port" = "\$EXPECTED_SSH_PORT" ] || fail 'SSH connection did not use the inventory target port'
+IFS=',' read -r -a allowed_cidrs <<<"\$EXPECTED_ALLOWED_CIDRS"
+python3 - "\$remote_ip" "\${allowed_cidrs[@]}" <<'PYSSH' >/dev/null || fail 'SSH remote address is outside inventory sshAllowedCidrs'
+import ipaddress, sys
+address = ipaddress.ip_address(sys.argv[1])
+if not any(address in ipaddress.ip_network(value, strict=False) for value in sys.argv[2:]):
+    raise SystemExit(1)
+PYSSH
 [ -d "\$CONFIRMATION_DIR" ] && [ ! -L "\$CONFIRMATION_DIR" ] || fail 'confirmation directory is unsafe'
 [ "\$(stat -c '%u' "\$CONFIRMATION_DIR")" = "\$(id -u)" ] || fail 'confirmation directory owner is unsafe'
 [ "\$(stat -c '%a' "\$CONFIRMATION_DIR")" = 700 ] || fail 'confirmation directory mode is unsafe'
@@ -335,14 +362,18 @@ staging="\$(mktemp "\$CONFIRMATION_DIR/.ssh-access-confirmation.tmp.XXXXXX")"
 cleanup() { [ -z "\${staging:-}" ] || rm -f -- "\$staging"; }
 trap cleanup EXIT
 {
-    printf 'schema_version=1\\n'
+    printf 'schema_version=2\\n'
     printf 'inventory_sha=%s\\n' "\$INVENTORY_SHA"
     printf 'deploy_user=%s\\n' "\$EXPECTED_USER"
+    printf 'ssh_port=%s\\n' "\$EXPECTED_SSH_PORT"
+    printf 'ssh_allowed_cidrs_sha256=%s\\n' "\$EXPECTED_ALLOWED_CIDRS_SHA256"
     printf 'challenge=%s\\n' "\$CHALLENGE"
     printf 'confirmed_at=%s\\n' "\$now"
     printf 'ssh_connection_sha256=%s\\n' "\$connection_sha"
     printf 'remote_ip=%s\\n' "\$remote_ip"
     printf 'remote_port=%s\\n' "\$remote_port"
+    printf 'local_ip=%s\\n' "\$local_ip"
+    printf 'local_port=%s\\n' "\$local_port"
 } > "\$staging"
 chmod 600 "\$staging"
 mv -f -- "\$staging" "\$CONFIRMATION_FILE"
@@ -402,7 +433,8 @@ if [ "$BOOTSTRAP_FINALIZED" = false ]; then
     fi
     bootstrap_validate_ssh_confirmation \
         "$SSH_CHALLENGE_FILE" "$SSH_CONFIRMATION_FILE" "$INVENTORY_SHA" \
-        "$DEPLOY_USER" "$DEPLOY_UID" 0 "$(date -u +%s)" || \
+        "$DEPLOY_USER" "$DEPLOY_UID" 0 "$(date -u +%s)" \
+        "$SSH_PORT" "$SSH_ALLOWED_CIDRS_CSV" || \
         fail 'SSH access confirmation is missing, stale, unsafe, or for a different inventory'
     verify_sshd_login_evidence || \
         fail 'no exact successful public-key sshd login evidence matches the confirmation'

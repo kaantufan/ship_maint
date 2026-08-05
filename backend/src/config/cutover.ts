@@ -19,3 +19,11 @@ export function isCutoverWriteBlocked(
 ): boolean {
     return resolveCutoverWriteMode(nodeEnv, rawMode) === 'blocked';
 }
+
+export function resolveCutoverControlPlaneCommissioning(
+    rawValue: string | undefined = process.env.CUTOVER_CONTROL_PLANE_COMMISSIONING,
+): boolean {
+    if (rawValue === undefined || rawValue === '' || rawValue === 'false') return false;
+    if (rawValue === 'true') return true;
+    throw new Error('CUTOVER_CONTROL_PLANE_COMMISSIONING must be exactly true or false');
+}

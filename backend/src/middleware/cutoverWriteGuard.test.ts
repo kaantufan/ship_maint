@@ -17,7 +17,7 @@ describe('cutoverWriteGuard', () => {
         const response = responseDouble();
         const next = vi.fn();
 
-        guard({ method } as any, response as any, next);
+        guard({ method } as never, response as never, next);
 
         expect(next).not.toHaveBeenCalled();
         expect(response.status).toHaveBeenCalledWith(503);
@@ -33,13 +33,63 @@ describe('cutoverWriteGuard', () => {
     it.each(['GET', 'HEAD', 'OPTIONS'])('allows %s health and read probes', (method) => {
         const guard = createCutoverWriteGuard(() => 'blocked');
         const next = vi.fn();
-        guard({ method } as any, responseDouble() as any, next);
+        guard({ method } as never, responseDouble() as never, next);
         expect(next).toHaveBeenCalledOnce();
     });
 
     it('allows writes only in enabled mode', () => {
         const next = vi.fn();
-        createCutoverWriteGuard(() => 'enabled')({ method: 'POST' } as any, responseDouble() as any, next);
+        createCutoverWriteGuard(() => 'enabled')({ method: 'POST' } as never, responseDouble() as never, next);
         expect(next).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        '/api/auth/admin/login',
+        '/api/v1/auth/admin/login/passkey/verify',
+        '/api/v1/auth/admin/login/recovery',
+        '/api/v1/auth/admin/session/refresh',
+        '/api/v1/auth/admin/session/step-up/options',
+        '/api/v1/auth/admin/session/step-up/verify',
+        '/api/v1/auth/admin/passkeys/options',
+        '/api/v1/auth/admin/passkeys/verify',
+        '/api/v1/auth/admin/recovery-codes/regenerate',
+    ])('allows exact control-plane commissioning endpoint %s while blocked', (path) => {
+        const next = vi.fn();
+        createCutoverWriteGuard(() => 'blocked', () => true)(
+            { method: 'POST', path } as never,
+            responseDouble() as never,
+            next,
+        );
+        expect(next).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        '/api/v1/auth/login',
+        '/api/v1/auth/admin/logout',
+        '/api/v1/auth/admin/passkeys/credential-1',
+        '/api/v1/email-delivery/events',
+        '/api/v1/work-orders',
+    ])('keeps non-commissioning mutation %s blocked', (path) => {
+        const response = responseDouble();
+        const next = vi.fn();
+        createCutoverWriteGuard(() => 'blocked')(
+            { method: 'POST', path } as never,
+            response as never,
+            next,
+        );
+        expect(next).not.toHaveBeenCalled();
+        expect(response.status).toHaveBeenCalledWith(503);
+    });
+
+    it('keeps admin authentication blocked when target commissioning is not explicitly enabled', () => {
+        const response = responseDouble();
+        const next = vi.fn();
+        createCutoverWriteGuard(() => 'blocked', () => false)(
+            { method: 'POST', path: '/api/v1/auth/admin/login' } as never,
+            response as never,
+            next,
+        );
+        expect(next).not.toHaveBeenCalled();
+        expect(response.status).toHaveBeenCalledWith(503);
     });
 });

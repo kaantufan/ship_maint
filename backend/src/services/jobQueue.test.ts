@@ -93,7 +93,7 @@ describe('job queue procurement outbox worker', () => {
         );
 
         const storageDeletionCall = mocks.boss.work.mock.calls.find(
-            (call: any[]) => call[0] === JOBS.STORAGE_DELETION_RECONCILE,
+            (call: unknown[]) => call[0] === JOBS.STORAGE_DELETION_RECONCILE,
         );
         await storageDeletionCall![2]();
         expect(mocks.drainStorageDeletionOutbox).toHaveBeenCalledOnce();

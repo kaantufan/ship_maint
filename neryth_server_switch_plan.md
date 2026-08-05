@@ -157,17 +157,22 @@ migrasyonu, ilk deploy veya DNS gate’i açılamaz.
 2. `scripts/bootstrap-host.sh --dry-run --inventory <owner-only-json>` çıktısı incelenir.
 3. Açık onaydan sonra ilk `--apply` yalnız paketleri, yönetim kullanıcısını ve public key’i kurar;
    `SSH_ACCESS_CONFIRMATION_REQUIRED` ile exit `10` dönmesi beklenen iki-aşamalı duraktır.
+   Inventory `sshPort` değeri phase-1’den önce mevcut effective `sshd -T` portlarından biri olmalıdır;
+   bootstrap port taşıma işlemi yapmaz.
 4. Mevcut ayrıcalıklı oturum açık tutulurken farklı terminalde deploy user ile TTY/public-key SSH
    oturumu açılır ve `/usr/local/sbin/neryth-confirm-ssh-access` çalıştırılır. Inventory SHA +
-   tek-kullanımlık challenge + exact başarılı `sshd` journal kaydı 30 dakika içinde eşleşmelidir.
+   tek-kullanımlık challenge + hedef SSH portu + inventory’de izinli kaynak CIDR + exact başarılı
+   `sshd` journal kaydı 30 dakika içinde eşleşmelidir; local IP/port receipt’e yazılır.
 5. Aynı inventory ile `--apply --confirm-ssh-access` ancak bu kanıttan ve yeni action-time onaydan
-   sonra çalışır. Bundan önce Root SSH, password auth, SSH portu ve firewall değiştirilmez.
+   sonra çalışır. Bundan önce Root SSH, password auth ve firewall değiştirilmez.
 6. Root SSH, password auth ve forwarding kapatılır; owner yönetim hesabı ve public key tekrar
    doğrulanır.
 7. UFW/nftables default deny; SSH izinli kaynakla sınırlandırılır; 80/443 açık olur.
 8. Docker `DOCKER-USER` zinciri uygulanır; dış port scan yalnız izinli üç portu görür.
 9. Unattended upgrades, chrony/systemd time sync, journald/logrotate ve systemd timer’lar doğrulanır.
 10. Boş host ilk deploy’u yalnız state marker, prod DB ve Neryth container olmadığını kanıtlayan
+    fail-closed kontrolle yapar. Inherited `DOCKER_HOST`/`DOCKER_CONTEXT`/`DOCKER_CONFIG` ve
+    `COMPOSE_*` routing değişkenleri reddedilir; Compose project kimliği checkout’tan kanonik üretilir.
    `deploy.sh --bootstrap-empty-host` ile yapılır.
 11. PostgreSQL ve WAL init image’i aynı immutable
    `pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337`
@@ -424,6 +429,9 @@ parola ve tam email adresi içermez.
 
 - Eski **ve** yeni sistem exact release SHA/image digest ile `CUTOVER_WRITE_MODE=blocked` yapılır;
   dışarıdan write/callback 503 ve worker quiescence kanıtlanır. İki host aynı anda enabled olamaz.
+- `CUTOVER_CONTROL_PLANE_COMMISSIONING` kaynakta daima `false` kalır. Yalnız restore edilmiş hedefte,
+  blocked gözlem için ayrı onayla `true` yapılabilir; bu mod sadece exact admin login/session step-up/
+  passkey/recovery endpoint’lerini açar, tenant/business write ve provider callback’lerini açmaz.
 - Eski sistem write-freeze anına kadar source of truth kalır; freeze sonrasında hiçbir business write
   kabul etmez ve pre-write rollback kararı verilene kadar blocked kalır.
 - Her iki origin bağımsız kontrol edilir; açık incident/queue backlog olmamalı.
@@ -461,6 +469,13 @@ parola ve tam email adresi içermez.
 Bu 60 dakikada yeni sistem business write kabul etmez; eski sistem de blocked kalır. Böylece DNS’i
 eskiye döndürüp yalnız eskiyi yeniden enabled yapmak hâlâ temiz bir pre-write rollback’tir. Eski ve
 yeni origin hiçbir anda eşzamanlı write kabul etmez.
+Blocked gözlem bitince hedefteki commissioning bayrağı `false` yapılır ve dışarıdan tekrar read-back
+edilir; write-mode enable kararı bundan sonra alınır.
+Enable scripti deploy ile aynı lock’u alır ve release manifestindeki immutable backend/worker image
+ID’lerini override olarak kullanır. Caddy önce durdurulur; backend exact identity/health/mode kontrolleri
+geçmeden worker başlatılmaz. Enabled worker’ın startı post-write sınırıdır; worker green ve tüm identity
+kanıtı exact olmadan Caddy açılmaz. Bu sınırdan sonraki hata otomatik rollback yapılamaz, public edge
+fenced tutularak forward-fix edilir.
 
 ### 03:00 — Yazma açma kararı
 

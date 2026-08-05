@@ -215,7 +215,7 @@
     "enterValidCredentials": "Введите действительный адрес эл. почты или имя пользователя",
     "passwordRequired": "Требуется пароль",
     "passwordMinLength": "Пароль должен содержать не менее 8 символов",
-    "passwordPolicy": "Пароль должен содержать от 8 до 128 символов, прописную и строчную буквы и цифру.",
+    "passwordPolicy": "Пароль должен содержать от 8 до 72 байт UTF-8, прописную и строчную буквы и цифру.",
     "organization": "Код организации",
     "organizationPlaceholder": "vasha-organizatsiya",
     "organizationRequired": "Код организации обязателен",

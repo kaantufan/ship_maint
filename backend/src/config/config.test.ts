@@ -568,7 +568,7 @@ describe('getTenantPrisma', () => {
         });
 
         it('findFirst injects companyId for tenant-scoped models', async () => {
-            const mockQuery = vi.fn(async (args: any) => null);
+            const mockQuery = vi.fn(async (_args: unknown) => null);
             const args = { where: {} };
 
             await allModels.findFirst({ model: 'Facility', args, query: mockQuery });
@@ -577,7 +577,7 @@ describe('getTenantPrisma', () => {
         });
 
         it('findFirst tenant-scopes storage deletion outbox rows', async () => {
-            const mockQuery = vi.fn(async (args: any) => null);
+            const mockQuery = vi.fn(async (_args: unknown) => null);
             const args = { where: { id: 'deletion-1', companyId: 'attacker-company' } };
 
             await allModels.findFirst({

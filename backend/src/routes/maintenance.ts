@@ -894,7 +894,7 @@ router.delete(
                 return;
             }
 
-            const deletion = await db.$transaction(async (tx: any) => {
+            const deletion = await db.$transaction(async (tx) => {
                 const queued = await queueStorageDeletion(tx, user.companyId, photo.filePath);
                 await tx.photo.delete({ where: { id: photoId } });
                 return queued;

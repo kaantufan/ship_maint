@@ -79,6 +79,7 @@ services:
     environment:
       NODE_ENV: production
       CUTOVER_WRITE_MODE: ${CUTOVER_WRITE_MODE:-blocked}
+      CUTOVER_CONTROL_PLANE_COMMISSIONING: ${CUTOVER_CONTROL_PLANE_COMMISSIONING:-false}
       PORT: 3001
       # POSTGRES_PASSWORD_URL must be URL-encoded form of POSTGRES_PASSWORD (=→%3D, /→%2F, +→%2B)
       DATABASE_URL: postgresql://${APP_DB_USER:-neryth_app}:${APP_DB_PASSWORD_URL:-${APP_DB_PASSWORD}}@db:5432/${POSTGRES_DB:-neryth}?schema=public
@@ -193,6 +194,7 @@ services:
     environment:
       NODE_ENV: production
       CUTOVER_WRITE_MODE: ${CUTOVER_WRITE_MODE:-blocked}
+      CUTOVER_CONTROL_PLANE_COMMISSIONING: ${CUTOVER_CONTROL_PLANE_COMMISSIONING:-false}
       # POSTGRES_PASSWORD_URL must be URL-encoded form of POSTGRES_PASSWORD (=→%3D, /→%2F, +→%2B)
       DATABASE_URL: postgresql://${APP_DB_USER:-neryth_app}:${APP_DB_PASSWORD_URL:-${APP_DB_PASSWORD}}@db:5432/${POSTGRES_DB:-neryth}?schema=public
       # Workers use the same least-privilege database role as the API.

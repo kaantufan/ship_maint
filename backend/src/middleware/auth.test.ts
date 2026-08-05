@@ -119,7 +119,7 @@ describe('authenticate middleware', () => {
         const res = createMockRes();
         const { next } = createMockNext();
 
-        await authenticate(req, res as any, next);
+        await authenticate(req, res as never, next);
 
         expect(res.statusCode).toBe(401);
         expect(res.body.error).toContain('No token');
@@ -137,7 +137,7 @@ describe('authenticate middleware', () => {
 
         mockPrisma.user.findFirst.mockResolvedValue(current);
 
-        await authenticate(req, res as any, next);
+        await authenticate(req, res as never, next);
 
         expect(next).toHaveBeenCalled();
         expect(req.user?.id).toBe('u1');
@@ -155,7 +155,7 @@ describe('authenticate middleware', () => {
 
         mockPrisma.user.findFirst.mockResolvedValue(current);
 
-        await authenticate(req, res as any, next);
+        await authenticate(req, res as never, next);
 
         expect(next).toHaveBeenCalled();
     });
@@ -171,7 +171,7 @@ describe('authenticate middleware', () => {
         const { next } = createMockNext();
         mockPrisma.user.findFirst.mockResolvedValue(current);
 
-        await authenticate(req, res as any, next);
+        await authenticate(req, res as never, next);
 
         expect(next).toHaveBeenCalledOnce();
     });
@@ -190,7 +190,7 @@ describe('authenticate middleware', () => {
         const { next } = createMockNext();
         mockPrisma.user.findFirst.mockResolvedValue(current);
 
-        await authenticate(req, res as any, next);
+        await authenticate(req, res as never, next);
 
         expect(res.statusCode).toBe(401);
         expect(res.body.error.code).toBe('SESSION_INVALIDATED');
@@ -208,7 +208,7 @@ describe('authenticate middleware', () => {
         const { next } = createMockNext();
         mockPrisma.user.findFirst.mockResolvedValue(current);
 
-        await authenticate(req, res as any, next);
+        await authenticate(req, res as never, next);
 
         expect(next).toHaveBeenCalledOnce();
     });

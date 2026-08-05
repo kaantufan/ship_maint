@@ -30,7 +30,7 @@ describe('bootstrapInitialPlatformAdmin', () => {
         const { db, tx } = databaseDouble();
         const hashPassword = vi.fn().mockResolvedValue('password-hash');
 
-        const result = await bootstrapInitialPlatformAdmin(input, db as any, hashPassword);
+        const result = await bootstrapInitialPlatformAdmin(input, db as never, hashPassword);
 
         expect(result).toEqual({ created: true, adminId: 'admin-1', email: 'owner@neryth.com' });
         expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), {
@@ -52,23 +52,40 @@ describe('bootstrapInitialPlatformAdmin', () => {
 
     it('is idempotent only for the same normalized initial admin', async () => {
         const { db, tx } = databaseDouble({ admins: [{ id: 'admin-1', email: 'owner@neryth.com' }] });
-        const result = await bootstrapInitialPlatformAdmin(input, db as any, vi.fn());
+        const result = await bootstrapInitialPlatformAdmin(input, db as never, vi.fn());
         expect(result).toEqual({ created: false, adminId: 'admin-1', email: 'owner@neryth.com' });
         expect(tx.adminUser.create).not.toHaveBeenCalled();
     });
 
     it('refuses a second admin and a non-empty tenant control plane', async () => {
         const second = databaseDouble({ admins: [{ id: 'admin-1', email: 'other@neryth.com' }] });
-        await expect(bootstrapInitialPlatformAdmin(input, second.db as any, vi.fn())).rejects.toThrow('INITIAL_ADMIN_ALREADY_EXISTS');
+        await expect(bootstrapInitialPlatformAdmin(input, second.db as never, vi.fn())).rejects.toThrow('INITIAL_ADMIN_ALREADY_EXISTS');
 
         const tenantExists = databaseDouble({ companies: 1 });
-        await expect(bootstrapInitialPlatformAdmin(input, tenantExists.db as any, vi.fn())).rejects.toThrow('CONTROL_PLANE_NOT_EMPTY');
+        await expect(bootstrapInitialPlatformAdmin(input, tenantExists.db as never, vi.fn())).rejects.toThrow('CONTROL_PLANE_NOT_EMPTY');
     });
 
     it('rejects weak or malformed credentials before opening a transaction', async () => {
         const { db } = databaseDouble();
-        await expect(bootstrapInitialPlatformAdmin({ ...input, email: 'bad' }, db as any, vi.fn())).rejects.toThrow('INVALID_ADMIN_EMAIL');
-        await expect(bootstrapInitialPlatformAdmin({ ...input, password: 'short' }, db as any, vi.fn())).rejects.toThrow('INVALID_ADMIN_PASSWORD');
+        await expect(bootstrapInitialPlatformAdmin({ ...input, email: 'bad' }, db as never, vi.fn())).rejects.toThrow('INVALID_ADMIN_EMAIL');
+        await expect(bootstrapInitialPlatformAdmin({ ...input, password: 'short' }, db as never, vi.fn())).rejects.toThrow('INVALID_ADMIN_PASSWORD');
+        expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('rejects passwords beyond the bcrypt 72-byte boundary before hashing', async () => {
+        const { db } = databaseDouble();
+        const hashPassword = vi.fn();
+        const sharedPrefix = 'a'.repeat(72);
+
+        await expect(bootstrapInitialPlatformAdmin({
+            ...input,
+            password: `${sharedPrefix}A1!`,
+        }, db as never, hashPassword)).rejects.toThrow('INVALID_ADMIN_PASSWORD');
+        await expect(bootstrapInitialPlatformAdmin({
+            ...input,
+            password: `${sharedPrefix}Z9?`,
+        }, db as never, hashPassword)).rejects.toThrow('INVALID_ADMIN_PASSWORD');
+        expect(hashPassword).not.toHaveBeenCalled();
         expect(db.$transaction).not.toHaveBeenCalled();
     });
 });

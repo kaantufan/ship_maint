@@ -46,7 +46,7 @@ test('production database contract pins PG16 and an owner-only shared WAL archiv
   assert.match(source, /validate_postgres_wal_archive_runtime/);
 });
 
-function runBootstrap(fixture) {
+function runBootstrap(fixture, extraEnv = {}) {
   fs.appendFileSync(path.join(fixture.dir, '.env'), 'NERYTH_SCHEDULE_OWNER=systemd\n');
   return spawnSync('bash', [path.join(fixture.dir, 'scripts', 'deploy.sh'), '--branch', 'release-test', '--expected-sha', expectedSha, '--bootstrap-empty-host'], {
     cwd: fixture.dir,
@@ -62,6 +62,7 @@ function runBootstrap(fixture) {
       HARNESS_LOG: fixture.logFile,
       HARNESS_EXPECTED_SHA: expectedSha,
       HARNESS_MARKER_WRONG_OWNER: 'false',
+      ...extraEnv,
     },
   });
 }
@@ -122,6 +123,18 @@ test('env data cannot redirect Compose to another project or Docker daemon', (t)
   const result = runBootstrap(fixture);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr + result.stdout, /may not override deploy control variable/);
+  assert.equal(fs.existsSync(fixture.logFile) ? fs.readFileSync(fixture.logFile, 'utf8') : '', '');
+});
+
+test('inherited environment cannot redirect Compose to another project or Docker daemon', (t) => {
+  const fixture = createFixture(t);
+  fs.rmSync(path.join(fixture.dir, 'state', 'deployed-sha'));
+  const result = runBootstrap(fixture, {
+    COMPOSE_PROJECT_NAME: 'shadow-project',
+    DOCKER_HOST: 'ssh://other-host',
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr + result.stdout, /Refusing inherited Docker\/Compose routing variable/);
   assert.equal(fs.existsSync(fixture.logFile) ? fs.readFileSync(fixture.logFile, 'utf8') : '', '');
 });
 

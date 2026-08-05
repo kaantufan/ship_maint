@@ -286,7 +286,7 @@ describe('manual authenticated media containment', () => {
         const res = response();
 
         await routeHandler('get', '/:id')(
-            { user: user(UserRole.TECHNICIAN), params: { id: 'manual-a' } } as any,
+            { user: user(UserRole.TECHNICIAN), params: { id: 'manual-a' } } as never,
             res,
         );
 
@@ -314,7 +314,7 @@ describe('manual authenticated media containment', () => {
         const res = response();
 
         await routeHandler('get', '/:id/download')(
-            { user: user(UserRole.TECHNICIAN), params: { id: 'manual-a' } } as any,
+            { user: user(UserRole.TECHNICIAN), params: { id: 'manual-a' } } as never,
             res,
         );
 
@@ -833,7 +833,7 @@ describe('manual authenticated media containment', () => {
             user: user(UserRole.ADMIN),
             params: { id: 'manual-a' },
             body: { facilityId: 'facility-b' },
-        } as any, res);
+        } as never, res);
 
         expect(res.statusCode).toBe(200);
         expect(db.$transaction).toHaveBeenCalledOnce();
@@ -907,7 +907,7 @@ describe('manual authenticated media containment', () => {
         await routeHandler('delete', '/:id')({
             user: user(UserRole.ADMIN),
             params: { id: 'manual-1' },
-        } as any, res);
+        } as never, res);
 
         expect(db.document.delete).toHaveBeenCalledWith({ where: { id: 'manual-1' } });
         expect(res.statusCode).toBe(202);

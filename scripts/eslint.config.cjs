@@ -53,6 +53,16 @@ module.exports = [
         },
     },
     {
+        files: ['scripts/**/*.mjs'],
+        languageOptions: {
+            sourceType: 'module',
+            globals: {
+                AbortController: 'readonly',
+                fetch: 'readonly',
+            },
+        },
+    },
+    {
         files: ['scripts/landing/**/*.mjs'],
         languageOptions: {
             sourceType: 'module',
@@ -76,7 +86,9 @@ module.exports = [
         languageOptions: {
             sourceType: 'script',
             globals: {
+                CSS: 'readonly',
                 document: 'readonly',
+                IntersectionObserver: 'readonly',
                 window: 'readonly',
                 requestAnimationFrame: 'readonly',
             },

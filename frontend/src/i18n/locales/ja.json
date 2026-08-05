@@ -215,7 +215,7 @@
     "enterValidCredentials": "有効なメールまたはユーザー名を入力してください",
     "passwordRequired": "パスワードが必要です",
     "passwordMinLength": "パスワードは8文字以上です",
-    "passwordPolicy": "パスワードは8〜128文字で、大文字、小文字、数字を含める必要があります。",
+    "passwordPolicy": "パスワードは8〜72 UTF-8バイトで、大文字、小文字、数字を含める必要があります。",
     "organization": "組織コード",
     "organizationPlaceholder": "your-company",
     "organizationRequired": "組織コードは必須です",
