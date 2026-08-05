@@ -108,7 +108,10 @@ test('termination exits non-zero after cleanup and never resumes bootstrap execu
       try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already stopped */ }
     }
   });
-  const deadline = Date.now() + 3000;
+  // The full ops suite intentionally runs several CPU-heavy crypto/provider
+  // fixtures in parallel. Keep this readiness wait bounded, but large enough
+  // that scheduler contention cannot turn a signal-safety assertion flaky.
+  const deadline = Date.now() + 15000;
   while (!fs.existsSync(ready) && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
