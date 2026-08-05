@@ -31,7 +31,7 @@ const translations: Record<string, string> = {
     'account.newPassword': 'New password',
     'account.confirmPassword': 'Confirm password',
     'auth.passwordRequired': 'Password is required.',
-    'auth.passwordPolicy': 'Password must be at least 8 characters with uppercase, lowercase, and a number',
+    'auth.passwordPolicy': 'Password must be 8-128 characters with uppercase, lowercase, and a number',
     'register.confirmRequired': 'Confirm your new password.',
     'register.passwordsDoNotMatch': 'Passwords do not match.',
     'auth_resetPassword_resetting': 'Resetting password...',
@@ -83,8 +83,17 @@ describe('ResetPassword', () => {
 
         expect(mockAuthAPI.resetPassword).not.toHaveBeenCalled();
         expect(await screen.findByText(
-            'Password must be at least 8 characters with uppercase, lowercase, and a number',
+            'Password must be 8-128 characters with uppercase, lowercase, and a number',
         )).toBeInTheDocument();
+    });
+
+    it('blocks passwords longer than 128 characters before calling the API', async () => {
+        renderPage();
+        fillPasswords(`Aa1${'x'.repeat(126)}`);
+        fireEvent.click(screen.getByRole('button', { name: 'Reset password' }));
+
+        expect(mockAuthAPI.resetPassword).not.toHaveBeenCalled();
+        expect(await screen.findByText(/128/)).toBeInTheDocument();
     });
 
     it('submits a valid password with the captured reset token after URL cleanup', async () => {

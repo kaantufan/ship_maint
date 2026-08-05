@@ -1,5 +1,17 @@
 import api from '../client';
 
+export interface LoginRequest {
+    identifier: string;
+    password: string;
+    turnstileToken?: string;
+    organization?: string;
+}
+
+export interface ForgotPasswordRequest {
+    email: string;
+    organization?: string;
+}
+
 export interface VerifyEmailResponse {
     success: boolean;
     message?: string;
@@ -13,12 +25,19 @@ export interface SetPasswordResponse {
 }
 
 export const authAPI = {
-    login: async (identifier: string, password: string, turnstileToken?: string) => {
-        const { data } = await api.post('/auth/login', {
+    login: async (
+        identifier: string,
+        password: string,
+        turnstileToken?: string,
+        organization?: string,
+    ) => {
+        const payload: LoginRequest = {
             identifier,
             password,
             ...(turnstileToken ? { turnstileToken } : {}),
-        });
+            ...(organization ? { organization } : {}),
+        };
+        const { data } = await api.post('/auth/login', payload);
         return data;
     },
     refresh: async (refreshToken?: string) => {
@@ -67,8 +86,12 @@ export const authAPI = {
         const { data } = await api.post<SetPasswordResponse>('/auth/set-password', { setupToken, password });
         return data;
     },
-    forgotPassword: async (email: string) => {
-        const { data } = await api.post('/auth/forgot-password', { email });
+    forgotPassword: async (email: string, organization?: string) => {
+        const payload: ForgotPasswordRequest = {
+            email,
+            ...(organization ? { organization } : {}),
+        };
+        const { data } = await api.post('/auth/forgot-password', payload);
         return data;
     },
     resetPassword: async (token: string, newPassword: string) => {

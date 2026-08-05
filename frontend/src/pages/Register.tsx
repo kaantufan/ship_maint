@@ -4,11 +4,9 @@
 // Self-serve registration is disabled while Neryth is in closed beta.
 // New companies are onboarded by the platform admin via the God Dashboard.
 //
-// The full registration form is preserved in Register.tsx.full and the
-// backend endpoint POST /api/register returns 403 with code
-// REGISTRATION_DISABLED. To re-enable:
-//   1) Replace this file with Register.tsx.full
-//   2) Remove the BETA LOCK block in backend/src/routes/registration.ts
+// The backend endpoint POST /api/register independently returns 403 with
+// REGISTRATION_DISABLED. Re-enabling registration requires a separately
+// reviewed implementation; no dormant self-registration flow is kept here.
 // ============================================
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';

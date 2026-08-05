@@ -36,7 +36,7 @@ const translations: Record<string, string> = {
     'auth.verifyEmail.confirmPassword': 'Confirm password',
     'auth.verifyEmail.passwordRequired': 'Enter a new password.',
     'auth.verifyEmail.passwordMinLength': 'Password must be at least 8 characters.',
-    'auth.passwordPolicy': 'Password must be at least 8 characters with uppercase, lowercase, and a number.',
+    'auth.passwordPolicy': 'Password must be 8-128 characters with uppercase, lowercase, and a number.',
     'auth.verifyEmail.confirmRequired': 'Confirm your new password.',
     'auth.verifyEmail.passwordsDoNotMatch': 'Passwords do not match.',
     'auth.verifyEmail.completeSetup': 'Complete Account Setup',
@@ -197,8 +197,21 @@ describe('EmailVerification onboarding', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Complete Account Setup' }));
 
         expect(await screen.findByRole('alert')).toHaveTextContent(
-            'Password must be at least 8 characters with uppercase, lowercase, and a number.',
+            'Password must be 8-128 characters with uppercase, lowercase, and a number.',
         );
+        expect(mockAuthAPI.setPassword).not.toHaveBeenCalled();
+    });
+
+    it('blocks passwords longer than 128 characters before calling the setup API', async () => {
+        renderPage();
+        await reachPasswordForm();
+        const tooLong = `Aa1${'x'.repeat(126)}`;
+
+        fireEvent.change(screen.getByLabelText('New password'), { target: { value: tooLong } });
+        fireEvent.change(screen.getByLabelText('Confirm password'), { target: { value: tooLong } });
+        fireEvent.click(screen.getByRole('button', { name: 'Complete Account Setup' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('128');
         expect(mockAuthAPI.setPassword).not.toHaveBeenCalled();
     });
 });

@@ -20,6 +20,10 @@ import {
     auditAdminMutationFailure as auditCoreAdminFailure,
     respondAdminAuditUnavailable,
 } from '../services/adminMutationAudit';
+import {
+    isValidOrganizationCode,
+    normalizeOrganizationCode,
+} from '../utils/organizationCode';
 
 const resolveCname = promisify(dns.resolveCname);
 const router = Router();
@@ -193,7 +197,11 @@ router.get('/tenants/:id', requireAdminPermission('tenant.read'), async (req: Re
 // Create new tenant (Company provisioning)
 router.post('/tenants', requireAuditedAdminPermission('tenant.manage', 'TENANT_CREATE'), requireAuditedAdminStepUp('TENANT_CREATE'),
     body('name').isString().isLength({ min: 2 }),
-    body('subdomain').optional({ checkFalsy: true }).isString().isLength({ min: 2, max: 50 }).matches(/^[a-z0-9-]+$/),
+    body('subdomain')
+        .optional({ checkFalsy: true })
+        .isString()
+        .customSanitizer(normalizeOrganizationCode)
+        .custom(isValidOrganizationCode),
     body('plan').optional().isIn(['basic', 'pro', 'enterprise']),
     body('adminEmail').optional().isEmail(),
     body('adminName').optional().isString(),
