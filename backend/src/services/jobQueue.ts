@@ -10,6 +10,7 @@ import {
     runSendGridDeliverabilityMonitor,
     setSendGridMonitorReady,
 } from './sendgridDeliverabilityMonitor';
+import { drainStorageDeletionOutbox } from './storageDeletionOutboxService';
 
 let boss: PgBoss | null = null;
 
@@ -20,6 +21,7 @@ const JOBS = {
     PROCUREMENT_OUTBOX_DRAIN: 'procurement-outbox-drain',
     SENDGRID_DELIVERABILITY_MONITOR: 'sendgrid-deliverability-monitor',
     SENDGRID_DAILY_ESCALATION: 'sendgrid-daily-escalation',
+    STORAGE_DELETION_RECONCILE: 'storage-deletion-reconcile',
 } as const;
 
 /**
@@ -175,6 +177,10 @@ async function registerJobHandlers(): Promise<void> {
         }
     });
 
+    await boss.work(JOBS.STORAGE_DELETION_RECONCILE, { localConcurrency: 1 }, async () => {
+        await drainStorageDeletionOutbox();
+    });
+
     logger.info('Job handlers registered', { jobs: Object.values(JOBS) });
 }
 
@@ -204,6 +210,10 @@ async function scheduleRecurringJobs(): Promise<void> {
     });
 
     await boss.schedule(JOBS.SENDGRID_DAILY_ESCALATION, '0 7 * * *', {}, {
+        tz: 'UTC',
+    });
+
+    await boss.schedule(JOBS.STORAGE_DELETION_RECONCILE, '* * * * *', {}, {
         tz: 'UTC',
     });
 
