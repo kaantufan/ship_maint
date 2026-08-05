@@ -14,6 +14,7 @@ test('PITR drill contract is disposable, signed, bounded, and includes required 
     'verify_exact_signature', 'BACKUP_SIGNING_FINGERPRINT', 'verify_manifest_artifact',
     'recovery_target_time', 'pg_is_in_recovery()', 'PITR_RTO_MAX_SECONDS',
     '_prisma_migrations', "extname IN ('vector','pgcrypto')", 'vector_probe',
+    'postgres_major', 'vector_dimensions', 'ARRAY[1536]', 'write_pitr_app_env',
     'companies', 'facilities', 'work_orders', '/api/health/ready',
     'docker rm -f', 'docker network rm', 'unsafe path', 'unsafe entry type',
     '.history', '.backup',
