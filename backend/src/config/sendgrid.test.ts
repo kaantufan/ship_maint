@@ -9,6 +9,8 @@ function publicKeyBase64(): string {
 
 function enabledEnv(): NodeJS.ProcessEnv {
     return {
+        SMTP_HOST: 'smtp.sendgrid.net',
+        SMTP_PASS: 'SG.default-test-only-api-key',
         SENDGRID_EVENT_WEBHOOK_ENABLED: 'true',
         SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY_CURRENT: publicKeyBase64(),
         SENDGRID_INVITATION_SMTP_ENABLED: 'true',
@@ -70,6 +72,34 @@ describe('SendGrid startup configuration', () => {
         'ADMIN_JWT_SECRET',
         'ADMIN_SESSION_HMAC_SECRET',
         'EMAIL_DELIVERY_WEBHOOK_SECRET',
+        'EMAIL_DELIVERY_CORRELATION_SECRET',
+        'EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS',
+        'SENDGRID_INVITATION_SMTP_API_KEY',
+    ])('rejects a default SMTP credential reused as %s without exposing the secret', (variable) => {
+        const reusedSecret = `reused-default-smtp-secret-for-${variable}`;
+        const env = {
+            ...enabledEnv(),
+            SMTP_PASS: reusedSecret,
+            [variable]: reusedSecret,
+        };
+
+        let message = '';
+        try {
+            validateSendGridStartup(env);
+        } catch (error) {
+            message = error instanceof Error ? error.message : String(error);
+        }
+
+        expect(message).toContain('SMTP_PASS');
+        expect(message).toContain(variable);
+        expect(message).not.toContain(reusedSecret);
+    });
+
+    it.each([
+        'JWT_SECRET',
+        'ADMIN_JWT_SECRET',
+        'ADMIN_SESSION_HMAC_SECRET',
+        'EMAIL_DELIVERY_WEBHOOK_SECRET',
         'EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS',
     ])('rejects a current correlation secret reused as %s', (variable) => {
         const shared = 'shared-secret-that-is-at-least-32-bytes-long';
@@ -102,6 +132,7 @@ describe('SendGrid startup configuration', () => {
     });
 
     it.each([
+        'SMTP_PASS',
         'EMAIL_DELIVERY_WEBHOOK_SECRET',
         'SENDGRID_INVITATION_SMTP_API_KEY',
         'EMAIL_DELIVERY_CORRELATION_SECRET',
@@ -116,6 +147,7 @@ describe('SendGrid startup configuration', () => {
     });
 
     it.each([
+        'SMTP_PASS',
         'EMAIL_DELIVERY_WEBHOOK_SECRET',
         'SENDGRID_INVITATION_SMTP_API_KEY',
         'EMAIL_DELIVERY_CORRELATION_SECRET',

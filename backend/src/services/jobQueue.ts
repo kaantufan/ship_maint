@@ -153,8 +153,9 @@ async function registerJobHandlers(): Promise<void> {
 
     await boss.work(JOBS.SENDGRID_DELIVERABILITY_MONITOR, { localConcurrency: 1 }, async () => {
         try {
-            await runSendGridDeliverabilityMonitor();
+            const evaluation = await runSendGridDeliverabilityMonitor();
             await setSendGridMonitorReady(true);
+            logger.info('Job completed: SendGrid deliverability monitor', { metrics: evaluation.metrics });
         } catch (error) {
             try {
                 await setSendGridMonitorReady(false);

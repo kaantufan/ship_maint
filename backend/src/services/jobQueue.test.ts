@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => {
         checkMaintenanceNotifications: vi.fn().mockResolvedValue(undefined),
         generatePlannedWorkOrders: vi.fn().mockResolvedValue(undefined),
         registerWebhookWorker: vi.fn().mockResolvedValue(undefined),
-        runSendGridDeliverabilityMonitor: vi.fn().mockResolvedValue(undefined),
+        runSendGridDeliverabilityMonitor: vi.fn().mockResolvedValue({ metrics: { transactionalEvents24h: 3 } }),
         runSendGridDailyEscalation: vi.fn().mockResolvedValue(undefined),
         setSendGridMonitorReady: vi.fn().mockResolvedValue(undefined),
         logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
@@ -52,7 +52,7 @@ describe('job queue procurement outbox worker', () => {
         mocks.boss.send.mockResolvedValue('job-1');
         mocks.boss.stop.mockResolvedValue(undefined);
         mocks.drainNotificationOutbox.mockResolvedValue({ processed: 0 });
-        mocks.runSendGridDeliverabilityMonitor.mockResolvedValue(undefined);
+        mocks.runSendGridDeliverabilityMonitor.mockResolvedValue({ metrics: { transactionalEvents24h: 3 } });
         mocks.setSendGridMonitorReady.mockResolvedValue(undefined);
     });
 
@@ -84,6 +84,10 @@ describe('job queue procurement outbox worker', () => {
         expect(mocks.runSendGridDeliverabilityMonitor).toHaveBeenCalledTimes(2);
         expect(mocks.setSendGridMonitorReady).toHaveBeenLastCalledWith(true);
         expect(mocks.runSendGridDailyEscalation).toHaveBeenCalledOnce();
+        expect(mocks.logger.info).toHaveBeenCalledWith(
+            'Job completed: SendGrid deliverability monitor',
+            { metrics: { transactionalEvents24h: 3 } },
+        );
 
         const outboxCall = mocks.boss.work.mock.calls.find((call: any[]) => call[0] === JOBS.PROCUREMENT_OUTBOX_DRAIN);
         expect(outboxCall).toBeDefined();

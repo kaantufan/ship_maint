@@ -1,9 +1,14 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 import { ConflictError, NotFoundError } from '../utils/errors';
+import {
+    SENDGRID_INVITATION_OUTBOX_EVENT_TYPE,
+    SENDGRID_TRANSACTIONAL_OUTBOX_EVENT_TYPES,
+    sendGridTransactionalStreamFor,
+} from './sendgridTransactionalStreams';
 
 export const SENDGRID_PROVIDER_STATE_ID = 'sendgrid:tenant-access-invitation';
-const SENDGRID_INVITATION_EVENT_TYPE = 'TENANT_ACCESS_INVITATION';
+const SENDGRID_INVITATION_EVENT_TYPE = SENDGRID_INVITATION_OUTBOX_EVENT_TYPE;
 export const SENDGRID_PRIMARY_ROUTE_ROLE_ID = 'NERYTH_PRODUCTION_ON_CALL';
 export const SENDGRID_BACKUP_ROUTE_ROLE_ID = 'NERYTH_SECURITY_ON_CALL';
 export const SENDGRID_MONITOR_MAX_STALENESS_MS = 10 * 60 * 1000;
@@ -26,6 +31,7 @@ export type SendGridImmediateSignalType = 'SPAM_REPORT' | 'MIXED_STREAM';
 export interface SendGridHealthEvent {
     status: string;
     occurredAt: Date;
+    eventType?: string;
 }
 
 export interface SendGridHealthEvaluation {
@@ -40,6 +46,16 @@ export interface SendGridHealthEvaluation {
         processed15m: number;
         deferredDropped15m: number;
         deferredDroppedRate15m: number;
+        transactionalEvents24h: number;
+        transactionalProcessed24h: number;
+        transactionalDelivered24h: number;
+        transactionalDeferred24h: number;
+        transactionalBounced24h: number;
+        transactionalDropped24h: number;
+        transactionalComplained24h: number;
+        invitationEvents24h: number;
+        securityEvents24h: number;
+        procurementEvents24h: number;
     };
 }
 
@@ -81,15 +97,19 @@ export function evaluateSendGridHealth(
     const dayStart = new Date(now.getTime() - SENDGRID_MONITOR_WINDOWS_MS.DAY);
     const fifteenMinuteStart = new Date(now.getTime() - SENDGRID_MONITOR_WINDOWS_MS.FIFTEEN_MINUTES);
 
-    const hardBounces1h = events.filter((event) =>
+    // Historical callers without an event type are invitation-only. Native
+    // provider queries always include the server-owned outbox event type.
+    const invitationEvents = events.filter((event) =>
+        event.eventType === undefined || event.eventType === SENDGRID_INVITATION_EVENT_TYPE);
+    const hardBounces1h = invitationEvents.filter((event) =>
         event.status === 'BOUNCED'
         && inHalfOpenWindow(event.occurredAt, hourStart, now)).length;
-    const dayEvents = events.filter((event) => inHalfOpenWindow(event.occurredAt, dayStart, now));
+    const dayEvents = invitationEvents.filter((event) => inHalfOpenWindow(event.occurredAt, dayStart, now));
     const processed24h = dayEvents.filter((event) => event.status === 'SMTP_ACCEPTED').length;
     const bounces24h = dayEvents.filter((event) => event.status === 'BOUNCED').length;
     const bounceRate24h = bounces24h / Math.max(processed24h, 1);
 
-    const fifteenMinuteEvents = events.filter((event) =>
+    const fifteenMinuteEvents = invitationEvents.filter((event) =>
         inHalfOpenWindow(event.occurredAt, fifteenMinuteStart, now));
     const processed15m = fifteenMinuteEvents.filter((event) =>
         event.status === 'SMTP_ACCEPTED').length;
@@ -103,6 +123,15 @@ export function evaluateSendGridHealth(
     if (bounceRate24h >= 0.05) triggers.push('BOUNCE_RATE_24H');
     if (deferredDroppedRate15m >= 0.05) triggers.push('DEFERRED_DROPPED_RATE_15M');
 
+    const transactionalDayEvents = events.filter((event) =>
+        inHalfOpenWindow(event.occurredAt, dayStart, now)
+        && (event.eventType === undefined || sendGridTransactionalStreamFor(event.eventType) !== null));
+    const statusCount = (status: string) => transactionalDayEvents.filter((event) => event.status === status).length;
+    const streamCount = (stream: 'invitation' | 'security' | 'procurement') => transactionalDayEvents.filter((event) =>
+        event.eventType === undefined
+            ? stream === 'invitation'
+            : sendGridTransactionalStreamFor(event.eventType) === stream).length;
+
     return {
         windowStart: dayStart,
         windowEnd: now,
@@ -115,6 +144,16 @@ export function evaluateSendGridHealth(
             processed15m,
             deferredDropped15m,
             deferredDroppedRate15m,
+            transactionalEvents24h: transactionalDayEvents.length,
+            transactionalProcessed24h: statusCount('SMTP_ACCEPTED'),
+            transactionalDelivered24h: statusCount('PROVIDER_DELIVERED'),
+            transactionalDeferred24h: statusCount('DEFERRED'),
+            transactionalBounced24h: statusCount('BOUNCED'),
+            transactionalDropped24h: statusCount('DROPPED'),
+            transactionalComplained24h: statusCount('COMPLAINED'),
+            invitationEvents24h: streamCount('invitation'),
+            securityEvents24h: streamCount('security'),
+            procurementEvents24h: streamCount('procurement'),
         },
     };
 }
@@ -211,16 +250,17 @@ async function queryHealthEvents(db: Pick<ProviderDb, 'emailDeliveryEvent'>, now
     return db.emailDeliveryEvent.findMany({
         where: {
             provider: 'sendgrid',
-            outbox: { eventType: SENDGRID_INVITATION_EVENT_TYPE },
+            outbox: { eventType: { in: [...SENDGRID_TRANSACTIONAL_OUTBOX_EVENT_TYPES] } },
             occurredAt: {
                 gte: new Date(now.getTime() - SENDGRID_MONITOR_WINDOWS_MS.DAY),
                 lt: now,
             },
         },
-        select: { normalizedStatus: true, occurredAt: true },
-    }).then((rows: Array<{ normalizedStatus: string; occurredAt: Date }>) => rows.map((row) => ({
+        select: { normalizedStatus: true, occurredAt: true, outbox: { select: { eventType: true } } },
+    }).then((rows: Array<{ normalizedStatus: string; occurredAt: Date; outbox?: { eventType: string } }>) => rows.map((row) => ({
         status: row.normalizedStatus,
         occurredAt: row.occurredAt,
+        eventType: row.outbox?.eventType ?? SENDGRID_INVITATION_EVENT_TYPE,
     })));
 }
 

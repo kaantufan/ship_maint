@@ -92,6 +92,8 @@ export interface ProviderEmailDeliveryProof {
     allowedOutboxEventTypes?: readonly string[];
     /** Aggregate-only safety signal, invoked before a mixed stream is rejected. */
     onMixedStreamViolation?(): Promise<void>;
+    /** Reports the server-resolved family without trusting provider payload fields. */
+    onResolvedOutboxEventType?(eventType: string): void;
     /** Server-owned platform state whose shared lock linearizes monitored event persistence. */
     providerSafetyStateId?: string;
 }
@@ -297,6 +299,7 @@ async function ingestEmailDeliveryEventInternal(
             ) {
                 throw new NotFoundError('Email delivery not found', 'EMAIL_DELIVERY_NOT_FOUND');
             }
+            proof?.onResolvedOutboxEventType?.(candidate.eventType);
             if (proof?.providerSafetyStateId) {
                 if (typeof tx.$queryRaw !== 'function') {
                     throw new HttpError(
@@ -345,10 +348,6 @@ async function ingestEmailDeliveryEventInternal(
                 }
             }
             const existing = await findStoredEvent(tx, event, correlation.companyId);
-            if (existing) {
-                if (!sameEvent(existing, event)) throw eventConflict();
-                return { duplicate: true };
-            }
 
             const current = await tx.notificationOutbox.findFirst({
                 where: {
@@ -409,6 +408,10 @@ async function ingestEmailDeliveryEventInternal(
                 if (!(basis instanceof Date) || receivedAt.getTime() > basis.getTime() + proof.callbackHorizonMs) {
                     return { duplicate: false, callbackRejected: true };
                 }
+            }
+            if (existing) {
+                if (!sameEvent(existing, event)) throw eventConflict();
+                return { duplicate: true };
             }
             if (!isAllowedInvitationDeliveryTransition(
                 current.deliveryStatus,

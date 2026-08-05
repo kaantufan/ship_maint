@@ -284,6 +284,58 @@ describe('email delivery webhook service', () => {
         expect(rejected.outboxUpdate).not.toHaveBeenCalled();
     });
 
+    it('checks the callback horizon before accepting a duplicate invitation complaint', async () => {
+        const basis = new Date('2026-01-01T00:00:00.000Z');
+        const transportMessageId = `<${DELIVERY_TOKEN}@invitation.example>`;
+        const first = harness({ transportMessageId, submittedAt: basis, currentAt: basis });
+        await ingestProviderEmailDeliveryEvent(payload({
+            status: 'complained',
+            occurredAt: '2026-01-02T00:00:00.000Z',
+        }), {
+            transportMessageId,
+        }, first.deps as any);
+        const stored = first.eventCreate.mock.calls[0][0].data;
+        const replay = harness({
+            existing: stored,
+            transportMessageId,
+            submittedAt: basis,
+            currentAt: basis,
+        });
+        const beyondHorizon = new Date(basis.getTime() + 180 * 24 * 60 * 60 * 1000 + 1000);
+
+        await expect(ingestProviderEmailDeliveryEvent(payload({
+            status: 'complained',
+            occurredAt: '2026-01-02T00:00:00.000Z',
+        }), {
+            transportMessageId,
+            callbackHorizonMs: 180 * 24 * 60 * 60 * 1000,
+            receivedAt: beyondHorizon,
+        }, replay.deps as any)).resolves.toEqual({ duplicate: false, callbackRejected: true });
+        expect(replay.eventCreate).not.toHaveBeenCalled();
+        expect(replay.outboxUpdate).not.toHaveBeenCalled();
+        expect(replay.userUpdate).not.toHaveBeenCalled();
+    });
+
+    it('checks the durable Message-ID before accepting a duplicate invitation complaint', async () => {
+        const transportMessageId = `<${DELIVERY_TOKEN}@invitation.example>`;
+        const first = harness({ transportMessageId });
+        await ingestProviderEmailDeliveryEvent(payload({ status: 'complained' }), {
+            transportMessageId,
+        }, first.deps as any);
+        const stored = first.eventCreate.mock.calls[0][0].data;
+        const replay = harness({ existing: stored, transportMessageId });
+
+        await expect(ingestProviderEmailDeliveryEvent(payload({ status: 'complained' }), {
+            transportMessageId: `<${DELIVERY_TOKEN}@other.example>`,
+        }, replay.deps as any)).rejects.toMatchObject({
+            statusCode: 404,
+            code: 'EMAIL_DELIVERY_NOT_FOUND',
+        });
+        expect(replay.eventCreate).not.toHaveBeenCalled();
+        expect(replay.outboxUpdate).not.toHaveBeenCalled();
+        expect(replay.userUpdate).not.toHaveBeenCalled();
+    });
+
     it('uses provider request ingress time instead of later database processing time at the horizon', async () => {
         const basis = new Date('2026-01-01T00:00:00.000Z');
         const boundary = new Date(basis.getTime() + 180 * 24 * 60 * 60 * 1000);
@@ -499,6 +551,30 @@ describe('email delivery webhook service', () => {
                 where: expect.objectContaining({ companyId: COMPANY_1, eventType }),
             }));
         }
+    });
+
+    it.each([
+        'TENANT_ACCESS_INVITATION',
+        'SECURITY_PASSWORD_RESET',
+        'SECURITY_DEVICE_DELETION_CONFIRMATION',
+        'PURCHASE_ORDER_APPROVAL_REQUIRED',
+    ])('reports the exact resolved %s family to native provider ingress', async (eventType) => {
+        const transportMessageId = `<${DELIVERY_TOKEN}@invitation.example>`;
+        const onResolvedOutboxEventType = vi.fn();
+        const h = harness({ eventType, transportMessageId });
+
+        await expect(ingestProviderEmailDeliveryEvent(payload(), {
+            transportMessageId,
+            allowedOutboxEventTypes: [
+                'TENANT_ACCESS_INVITATION',
+                'SECURITY_PASSWORD_RESET',
+                'SECURITY_DEVICE_DELETION_CONFIRMATION',
+                'PURCHASE_ORDER_APPROVAL_REQUIRED',
+            ],
+            onResolvedOutboxEventType,
+        }, h.deps as any)).resolves.toEqual({ duplicate: false });
+        expect(onResolvedOutboxEventType).toHaveBeenCalledOnce();
+        expect(onResolvedOutboxEventType).toHaveBeenCalledWith(eventType);
     });
 
     it('keeps an invitation-only provider stream closed to security events', async () => {
