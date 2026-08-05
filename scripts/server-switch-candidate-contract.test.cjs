@@ -23,8 +23,9 @@ function manifest() {
       hostname: 'app.neryth.com',
       ip: '203.0.113.44',
       sshAlias: 'neryth-candidate',
-      repoPath: '/home/kaan/neryth',
-      stateDir: '/home/kaan/.local/state/neryth',
+      deployUser: 'nerythdeploy',
+      repoPath: '/home/nerythdeploy/neryth',
+      stateDir: '/home/nerythdeploy/.local/state/neryth',
     },
     images,
     workload: {
@@ -77,6 +78,7 @@ test('manifest locks exact target, image, public/readiness workload, and hostile
   assert.throws(() => validateManifest({ ...manifest(), workload: { ...manifest().workload, virtualUsers: 99 } }, sha), /workload is not immutable/);
   assert.throws(() => validateManifest({ ...manifest(), images: { ...images, worker: 'latest' } }, sha), /worker image ID/);
   assert.throws(() => validateManifest({ ...manifest(), target: { ...manifest().target, origin: 'http://app.neryth.com' } }, sha), /HTTPS origin/);
+  assert.throws(() => validateManifest({ ...manifest(), target: { ...manifest().target, deployUser: 'kaan' } }, sha), /deploy user/);
 });
 
 test('load result independently enforces 30 minutes, p95, error, 429, drop, tenant, facility, and RBAC gates', () => {

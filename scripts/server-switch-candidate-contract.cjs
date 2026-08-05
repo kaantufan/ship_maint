@@ -36,8 +36,9 @@ function validateManifest(manifest, expectedSha) {
   invariant(origin.hostname === manifest.target.hostname, 'candidate target hostname must match its origin');
   invariant(net.isIP(manifest.target.ip) !== 0, 'candidate target IP is invalid');
   invariant(/^[A-Za-z0-9._-]+$/.test(manifest.target.sshAlias || ''), 'candidate SSH alias is invalid');
-  invariant(manifest.target.repoPath === '/home/kaan/neryth', 'candidate repository path is not canonical');
-  invariant(manifest.target.stateDir === '/home/kaan/.local/state/neryth', 'candidate state path is not canonical');
+  invariant(manifest.target.deployUser === 'nerythdeploy', 'candidate deploy user is not canonical');
+  invariant(manifest.target.repoPath === '/home/nerythdeploy/neryth', 'candidate repository path is not canonical');
+  invariant(manifest.target.stateDir === '/home/nerythdeploy/.local/state/neryth', 'candidate state path is not canonical');
 
   invariant(manifest.images && Object.keys(manifest.images).sort().join(',') === 'backend,frontend,worker',
     'candidate image set must contain exactly backend, frontend, and worker');

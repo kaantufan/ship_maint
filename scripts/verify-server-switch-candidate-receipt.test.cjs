@@ -36,7 +36,8 @@ printf '%s\\n' '{"schemaVersion":1,"kind":"server-switch-candidate-resource-samp
     createdAt,
     target: {
       ip: '203.0.113.44', sshAlias: 'neryth-candidate',
-      repoPath: '/home/kaan/neryth', stateDir: '/home/kaan/.local/state/neryth',
+      deployUser: 'nerythdeploy', repoPath: '/home/nerythdeploy/neryth',
+      stateDir: '/home/nerythdeploy/.local/state/neryth',
     },
     images: {
       backend: `sha256:${'b'.repeat(64)}`,
