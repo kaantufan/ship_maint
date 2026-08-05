@@ -100,6 +100,7 @@ export type PrincipalVaultSession = {
   database: SqlDatabase;
   databaseName: string;
   vaultId: string;
+  scope: { companyId: string; principalId: string };
   lock: () => Promise<void>;
 };
 
@@ -167,19 +168,26 @@ function guardedDatabase(database: SqlDatabase, vaultId: string, generation: num
   };
 }
 
-export async function openPrincipalVault(input: OpenVaultInput): Promise<PrincipalVaultSession> {
-  const secretStore = input.secretStore ?? expoSecureSecretStore;
-  const databaseOpener = input.databaseOpener ?? expoSqlDatabaseOpener;
-  const vaultId = await vaultIdentity(input.companyId, input.principalId);
+async function openResolvedVault(input: {
+  vaultId: string;
+  databaseName: string;
+  keyName: string;
+  expectedScope?: { companyId: string; principalId: string };
+  secretStore: SecureSecretStore;
+  databaseOpener: SqlDatabaseOpener;
+  checkpoint?: (name: string) => Promise<void>;
+}): Promise<PrincipalVaultSession> {
+  const { vaultId, databaseName, secretStore, databaseOpener } = input;
   return withVaultMutex(vaultId, async () => {
-    const databaseName = `neryth-${vaultId}.db`;
     const previous = activeVaults.get(vaultId);
     if (previous) {
       await confirmNativeVaultClose(vaultId, previous);
     }
     const databaseExists = await databaseOpener.exists(databaseName);
-    const keyName = await scopedSecretName('VAULT_KEY', input.companyId, input.principalId);
-    const { key } = await loadVaultKey({ databaseExists, keyName, secretStore });
+    if (!databaseExists && !input.expectedScope) {
+      throw new VaultError('KEY_MISSING', 'The active encrypted vault is unavailable');
+    }
+    const { key } = await loadVaultKey({ databaseExists, keyName: input.keyName, secretStore });
     let database: SqlDatabase;
     try {
       database = await databaseOpener.open(databaseName);
@@ -189,21 +197,39 @@ export async function openPrincipalVault(input: OpenVaultInput): Promise<Princip
     }
     try {
       await hardenOpenedVault(database, key);
-      await migrateVault(database, input.checkpoint);
-      const scope = await database.getFirstAsync<{ company_id: string; principal_id: string; vault_id: string; schema_version: number }>(
-        'SELECT company_id, principal_id, vault_id, schema_version FROM vault_meta WHERE singleton = 1',
+      const metaTable = await database.getFirstAsync<{ table_count: number }>(
+        "SELECT count(*) AS table_count FROM sqlite_master WHERE type='table' AND name='vault_meta'",
       );
+      let scope = (metaTable?.table_count ?? 0) > 0
+        ? await database.getFirstAsync<{
+          company_id: string;
+          principal_id: string;
+          vault_id: string;
+          schema_version: number;
+        }>('SELECT company_id, principal_id, vault_id, schema_version FROM vault_meta WHERE singleton = 1')
+        : null;
+      if (scope && (scope.vault_id !== vaultId
+        || (input.expectedScope && (scope.company_id !== input.expectedScope.companyId
+          || scope.principal_id !== input.expectedScope.principalId)))) {
+        // Scope must be verified before migrations. Candidate scanning may open
+        // another principal's opaque slot, but it must never mutate that vault.
+        throw new VaultError('VAULT_SCOPE_MISMATCH', 'The encrypted vault belongs to another principal scope');
+      }
+      await migrateVault(database, input.checkpoint);
+      scope ??= await database.getFirstAsync<{
+        company_id: string;
+        principal_id: string;
+        vault_id: string;
+        schema_version: number;
+      }>('SELECT company_id, principal_id, vault_id, schema_version FROM vault_meta WHERE singleton = 1');
       if (scope === null) {
+        if (!input.expectedScope) throw new VaultError('VAULT_SCOPE_MISMATCH', 'The active vault scope is unavailable');
         const now = new Date().toISOString();
         await database.runAsync(
           `INSERT INTO vault_meta(singleton, vault_id, company_id, principal_id, schema_version, created_at, updated_at)
            VALUES (1, ?, ?, ?, ?, ?, ?)`,
-          vaultId, input.companyId, input.principalId, VAULT_MIGRATIONS.length, now, now,
+          vaultId, input.expectedScope.companyId, input.expectedScope.principalId, VAULT_MIGRATIONS.length, now, now,
         );
-      } else if (scope.vault_id !== vaultId
-        || scope.company_id !== input.companyId
-        || scope.principal_id !== input.principalId) {
-        throw new VaultError('VAULT_SCOPE_MISMATCH', 'The encrypted vault belongs to another principal scope');
       } else if (scope.schema_version > VAULT_MIGRATIONS.length) {
         throw new VaultError('MIGRATION_BLOCKED', 'The vault schema is newer than this application');
       } else if (scope.schema_version < VAULT_MIGRATIONS.length) {
@@ -219,6 +245,9 @@ export async function openPrincipalVault(input: OpenVaultInput): Promise<Princip
       let closed = false;
       return {
         database: guardedDatabase(database, vaultId, generation, false), databaseName, vaultId,
+        scope: scope
+          ? { companyId: scope.company_id, principalId: scope.principal_id }
+          : input.expectedScope!,
         lock: async () => withVaultMutex(vaultId, async () => {
           if (closed) return;
           if (confirmedClosedDatabases.has(database as object)) {
@@ -245,5 +274,41 @@ export async function openPrincipalVault(input: OpenVaultInput): Promise<Princip
       }
       throw error;
     }
+  });
+}
+
+export async function openPrincipalVault(input: OpenVaultInput): Promise<PrincipalVaultSession> {
+  const secretStore = input.secretStore ?? expoSecureSecretStore;
+  const databaseOpener = input.databaseOpener ?? expoSqlDatabaseOpener;
+  const vaultId = await vaultIdentity(input.companyId, input.principalId);
+  return openResolvedVault({
+    vaultId,
+    databaseName: `neryth-${vaultId}.db`,
+    keyName: await scopedSecretName('VAULT_KEY', input.companyId, input.principalId),
+    expectedScope: { companyId: input.companyId, principalId: input.principalId },
+    secretStore,
+    databaseOpener,
+    ...(input.checkpoint ? { checkpoint: input.checkpoint } : {}),
+  });
+}
+
+export async function openOpaquePrincipalVault(input: {
+  slot: string;
+  expectedScope?: { companyId: string; principalId: string };
+  secretStore?: SecureSecretStore;
+  databaseOpener?: SqlDatabaseOpener;
+  checkpoint?: (name: string) => Promise<void>;
+}): Promise<PrincipalVaultSession> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.slot)) {
+    throw new VaultError('VAULT_SCOPE_MISMATCH', 'The opaque vault slot is invalid');
+  }
+  return openResolvedVault({
+    vaultId: input.slot,
+    databaseName: `neryth-slot-${input.slot}.db`,
+    keyName: `neryth.vault-slot.${input.slot}`,
+    ...(input.expectedScope ? { expectedScope: input.expectedScope } : {}),
+    secretStore: input.secretStore ?? expoSecureSecretStore,
+    databaseOpener: input.databaseOpener ?? expoSqlDatabaseOpener,
+    ...(input.checkpoint ? { checkpoint: input.checkpoint } : {}),
   });
 }

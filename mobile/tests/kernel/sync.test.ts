@@ -2,7 +2,7 @@ import { MobileOperationState, type MobileChangePage, type MobileOperationResult
 import { applyChangePageAtomically } from '@/sync/changeFeed';
 import { applyReceiptsAtomically, sealQueuedBatch } from '@/sync/journal';
 import { TrustedClock } from '@/sync/trustedClock';
-import { assertOfflineAuthorized, type MobileOfflineAuthorizationContext } from '@/sync/authorization';
+import { assertOfflineAuthorized, persistAuthorization, type MobileOfflineAuthorizationContext } from '@/sync/authorization';
 import { MobileSyncEngine, fullJitterDelay } from '@/sync/engine';
 import { MobileApiError, MobileProtocolError, MobileTransportError } from '@/api/client';
 import type { SqlDatabase } from '@/db/types';
@@ -99,6 +99,37 @@ describe('offline authorization and durable sync', () => {
     const reboot = new TrustedClock(Date.parse('2026-08-05T00:00:00Z'), 500, () => 1, () => Date.parse('2026-08-05T00:00:00Z'));
     expect(() => assertOfflineAuthorized({ principal, lease, clock: reboot, facilityId: ids.facilityId, operationType: 'WORK_ORDER_START' })).toThrow('OFFLINE_AUTHORIZATION_STALE');
     expect(() => assertOfflineAuthorized({ principal: { ...principal, role: 'VIEWER' }, lease, clock: good, facilityId: ids.facilityId, operationType: 'WORK_ORDER_START' })).toThrow('OFFLINE_WRITE_FORBIDDEN');
+  });
+
+  it('durably quarantines local work and queued operations before rejecting an authz downgrade', async () => {
+    const database = new AtomicRecordingDatabase();
+    database.first = (sql) => sql.includes('FROM authorization_snapshot') ? { authz_version: 8 } : null;
+    await expect(persistAuthorization({
+      database,
+      principal: { ...principal, authzVersion: 7 },
+      leases: [],
+      receivedMonotonicMs: 100,
+    })).rejects.toThrow('AUTHORIZATION_VERSION_DOWNGRADE');
+    expect(database.runs.some(({ sql }) => sql.includes("operation_status SET state='QUARANTINED'"))).toBe(true);
+    expect(database.runs.some(({ sql }) => sql.includes("work_item SET sync_state='QUARANTINED'"))).toBe(true);
+    expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO authorization_snapshot'))).toBe(false);
+  });
+
+  it.each(['VIEWER', 'REQUESTER'] as const)('quarantines active work and queued operations after a %s role downgrade', async (role) => {
+    const database = new AtomicRecordingDatabase();
+    database.first = () => null;
+    await persistAuthorization({
+      database,
+      principal: { ...principal, role, authzVersion: 8 },
+      leases: [],
+      receivedMonotonicMs: 100,
+    });
+    const operationUpdate = database.runs.find(({ sql }) => sql.includes("operation_status SET state='QUARANTINED'")
+      && sql.includes("NOT IN ('TECHNICIAN','MANAGER','ADMIN','SUPER_ADMIN')"));
+    const workUpdate = database.runs.find(({ sql }) => sql.includes("work_item SET sync_state='QUARANTINED'")
+      && sql.includes("NOT IN ('TECHNICIAN','MANAGER','ADMIN','SUPER_ADMIN')"));
+    expect(operationUpdate?.params).toContain(role);
+    expect(workUpdate?.params).toContain(role);
   });
 
   it('seals immutable QUEUED envelopes durably before any HTTP exists', async () => {

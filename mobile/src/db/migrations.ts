@@ -200,6 +200,63 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
        SELECT batch_id,'PENDING',0,updated_at FROM sync_batch_runtime WHERE state='TERMINAL'`,
     ],
   },
+  {
+    id: 6,
+    statements: [
+      'ALTER TABLE work_item ADD COLUMN quarantine_reason TEXT',
+      `CREATE TABLE IF NOT EXISTS runtime_bootstrap_cache (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        authz_version INTEGER NOT NULL,
+        bootstrap_json TEXT NOT NULL,
+        received_monotonic_ms INTEGER NOT NULL,
+        cached_at TEXT NOT NULL,
+        quarantined_at TEXT,
+        quarantine_reason TEXT,
+        PRIMARY KEY (company_id, principal_id)
+      ) STRICT`,
+      `CREATE TABLE IF NOT EXISTS my_work_cursor (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        facility_id TEXT NOT NULL,
+        cursor TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (company_id, principal_id, facility_id)
+      ) STRICT`,
+      `CREATE TABLE IF NOT EXISTS evidence_upload_attempt (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        facility_id TEXT NOT NULL,
+        local_id TEXT NOT NULL,
+        attachment_id TEXT NOT NULL,
+        upload_id TEXT NOT NULL,
+        completion_json TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('PARTS_UPLOADED','COMPLETING','RETRYABLE','COMPLETE')),
+        retry_at TEXT,
+        last_error_code TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (company_id, principal_id, facility_id, local_id)
+      ) STRICT`,
+      `CREATE INDEX IF NOT EXISTS evidence_upload_attempt_attachment_idx
+       ON evidence_upload_attempt(company_id,principal_id,facility_id,attachment_id)`,
+      `CREATE TABLE IF NOT EXISTS work_submission_stage (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        facility_id TEXT NOT NULL,
+        local_id TEXT NOT NULL,
+        stage_index INTEGER NOT NULL CHECK (stage_index >= 0),
+        state TEXT NOT NULL CHECK (state IN ('QUEUED','SEALED','APPLIED','QUARANTINED')),
+        operation_ids_json TEXT NOT NULL,
+        batch_id TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (company_id, principal_id, facility_id, local_id, stage_index),
+        FOREIGN KEY (company_id, principal_id, facility_id, local_id)
+          REFERENCES work_item(company_id, principal_id, facility_id, local_id) ON DELETE CASCADE
+      ) STRICT`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS work_submission_stage_batch_idx
+       ON work_submission_stage(company_id,principal_id,facility_id,batch_id) WHERE batch_id IS NOT NULL`,
+    ],
+  },
 ];
 
 function checksum(statements: readonly string[]): string {

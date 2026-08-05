@@ -11,6 +11,7 @@ import { prepareEvidenceCredentialPurge } from '@/evidence/lifecycle';
 import {
   buildEvidenceInitRequest,
   isAvailableAttachmentReceipt,
+  readEvidenceUploadRetryAt,
   uploadSanitizedEvidence,
 } from '@/evidence/upload';
 import type { SqlDatabase } from '@/db/types';
@@ -52,14 +53,38 @@ class Database implements SqlDatabase {
   count = 0;
   stagingRows: { local_id: string; payload_json: string }[] = [];
   promotionChanges = 1;
+  uploadAttempt: {
+    attachment_id: string;
+    upload_id: string;
+    completion_json: string;
+    state: string;
+    retry_at: string | null;
+  } | null = null;
   async execAsync() {}
   async runAsync(sql: string, ...params: any[]) {
     this.runs.push({ sql, params });
+    if (sql.includes('INSERT INTO evidence_upload_attempt')) {
+      this.uploadAttempt = {
+        attachment_id: params[4], upload_id: params[5], completion_json: params[6],
+        state: 'PARTS_UPLOADED', retry_at: null,
+      };
+    }
+    if (this.uploadAttempt && sql.includes("state='RETRYABLE'")) {
+      this.uploadAttempt.state = 'RETRYABLE';
+      this.uploadAttempt.retry_at = params[0];
+    }
+    if (this.uploadAttempt && sql.includes("state='COMPLETE'")) {
+      this.uploadAttempt.state = 'COMPLETE';
+      this.uploadAttempt.retry_at = null;
+    }
     const changes = sql.includes("sync_state='LOCAL_DRAFT'")
       ? this.promotionChanges : sql.includes("sync_state='FROZEN'") ? this.count : 1;
     return { changes, lastInsertRowId: 0 };
   }
-  async getFirstAsync<T>() { return { count: this.count } as T; }
+  async getFirstAsync<T>(sql: string) {
+    if (sql.includes('FROM evidence_upload_attempt')) return this.uploadAttempt as T;
+    return { count: this.count } as T;
+  }
   async getAllAsync<T>() { return this.stagingRows as T[]; }
   async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>) { await task(this); }
   async closeAsync() {}
@@ -327,7 +352,12 @@ describe('private evidence pipeline', () => {
       plaintext: new Uint8Array(100), maxStatusPolls: 2, waitForPoll: async () => undefined,
       database, evidence,
       transport: {
-        init: async () => ({ descriptor: descriptor as never, multipartIntent: { uploadId: 'upload-1', expiresAt: '2026-08-05T01:00:00.000Z', parts: [{ partNumber: 1, url: 'https://upload.example/opaque' }] } }),
+        init: async () => ({
+          descriptor: descriptor as never,
+          multipartIntent: { uploadId: 'upload-1', expiresAt: '2026-08-05T01:00:00.000Z', parts: [{ partNumber: 1, url: 'https://upload.example/opaque' }] },
+          initializationStatus: 'READY',
+          retryable: false,
+        }),
         uploadPart: async () => 'etag-1',
         complete: async () => receipts.shift(),
       },
@@ -337,6 +367,102 @@ describe('private evidence pipeline', () => {
     expect(database.runs.some(({ params }) => params.includes('REMOTE_AVAILABLE'))).toBe(true);
     expect(isAvailableAttachmentReceipt(result)).toBe(true);
     expect(result).toMatchObject({ state: 'AVAILABLE', available: true, attachmentId: descriptor.attachmentId });
+  });
+
+  it('durably schedules another scanner poll instead of parking pending evidence', async () => {
+    const attachmentId = '00000000-0000-4000-8000-000000000083';
+    const evidence = {
+      ...scope, localId: '00000000-0000-4000-8000-000000000093',
+      clientEvidenceId: '00000000-0000-4000-8000-000000000093',
+      idempotencyKey: '00000000-0000-4000-8000-000000000093',
+      opaqueFileName: '00000000-0000-4000-8000-000000000093.bin', mimeType: 'image/jpeg' as const,
+      plaintextSha256: 'c'.repeat(64), plaintextByteSize: 100, ciphertextByteSize: 128,
+      state: 'READY' as const, createdAt: '2026-08-05T00:00:00.000Z',
+    };
+    const database = new Database();
+    const result = await uploadSanitizedEvidence({
+      request: buildEvidenceInitRequest({ protocolVersion: 2, schemaVersion: 1, evidence }),
+      plaintext: new Uint8Array(100), maxStatusPolls: 1, database, evidence,
+      transport: {
+        init: async () => ({
+          descriptor: {
+            protocolVersion: 2, schemaVersion: 1, attachmentId,
+            companyId: scope.companyId, facilityId: scope.facilityId, entityType: 'WorkOrder', entityId: scope.workOrderId,
+            fileName: 'evidence.jpg', mimeType: 'image/jpeg', byteSize: 100, sha256: 'c'.repeat(64),
+            state: 'UPLOADING', createdAt: '2026-08-05T00:00:00.000Z',
+          } as never,
+          multipartIntent: { uploadId: 'upload-retry', expiresAt: '2026-08-05T01:00:00.000Z', parts: [{ partNumber: 1, url: 'https://upload.example/retry' }] },
+          initializationStatus: 'READY', retryable: false,
+        }),
+        uploadPart: async () => 'etag-retry',
+        complete: async () => ({ attachmentId, state: 'PENDING_SCAN', scannerStatus: 'PENDING', available: false }),
+      },
+    });
+    expect(result).toMatchObject({ state: 'PENDING_SCAN', available: false });
+    const retryAt = await readEvidenceUploadRetryAt(database, evidence);
+    expect(retryAt).not.toBeNull();
+    expect(database.runs.some(({ sql, params }) => sql.includes("state='RETRYABLE'")
+      && params.includes('ATTACHMENT_SCAN_PENDING'))).toBe(true);
+  });
+
+  it('resumes completion after process loss without persisting or requesting provider URLs again', async () => {
+    const attachmentId = '00000000-0000-4000-8000-000000000081';
+    const evidence = {
+      ...scope, localId: '00000000-0000-4000-8000-000000000091',
+      clientEvidenceId: '00000000-0000-4000-8000-000000000091',
+      idempotencyKey: '00000000-0000-4000-8000-000000000091',
+      opaqueFileName: '00000000-0000-4000-8000-000000000091.bin', mimeType: 'image/jpeg' as const,
+      plaintextSha256: 'b'.repeat(64), plaintextByteSize: 100, ciphertextByteSize: 128,
+      state: 'READY' as const, createdAt: '2026-08-05T00:00:00.000Z',
+    };
+    const request = buildEvidenceInitRequest({ protocolVersion: 2, schemaVersion: 1, evidence });
+    const database = new Database();
+    const init = jest.fn(async () => ({
+      descriptor: {
+        protocolVersion: 2, schemaVersion: 1, attachmentId,
+        companyId: scope.companyId, facilityId: scope.facilityId, entityType: 'WorkOrder', entityId: scope.workOrderId,
+        fileName: 'evidence.jpg', mimeType: 'image/jpeg', byteSize: 100, sha256: 'b'.repeat(64),
+        state: 'UPLOADING', createdAt: '2026-08-05T00:00:00.000Z',
+      } as never,
+      multipartIntent: {
+        uploadId: 'opaque-upload-token',
+        expiresAt: '2026-08-05T01:00:00.000Z',
+        parts: [{ partNumber: 1, url: 'https://provider.example/secret-signed-url' }],
+      },
+      initializationStatus: 'READY' as const,
+      retryable: false,
+    }));
+    const uploadPart = jest.fn(async () => 'etag-after-put');
+    const firstTransport = { init, uploadPart, complete: jest.fn() };
+    await expect(uploadSanitizedEvidence({
+      transport: firstTransport,
+      request,
+      plaintext: new Uint8Array(100),
+      database,
+      evidence,
+      checkpoint: async () => { throw new Error('SIMULATED_PROCESS_LOSS'); },
+    })).rejects.toThrow('SIMULATED_PROCESS_LOSS');
+    expect(database.uploadAttempt).not.toBeNull();
+    expect(JSON.stringify(database.uploadAttempt)).not.toContain('provider.example');
+
+    const resumedInit = jest.fn();
+    const resumedUploadPart = jest.fn();
+    const result = await uploadSanitizedEvidence({
+      transport: {
+        init: resumedInit,
+        uploadPart: resumedUploadPart,
+        complete: async () => ({ attachmentId, state: 'AVAILABLE', scannerStatus: 'CLEAN', available: true }),
+      },
+      request,
+      plaintext: new Uint8Array(100),
+      database,
+      evidence,
+    });
+    expect(init).toHaveBeenCalledTimes(1);
+    expect(uploadPart).toHaveBeenCalledTimes(1);
+    expect(resumedInit).not.toHaveBeenCalled();
+    expect(resumedUploadPart).not.toHaveBeenCalled();
+    expect(isAvailableAttachmentReceipt(result)).toBe(true);
   });
 
   it('persists the recovery manifest before ciphertext and promotes only after staging is durable', async () => {

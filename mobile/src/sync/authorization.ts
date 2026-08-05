@@ -6,6 +6,7 @@ import {
 } from '@neryth/shared/mobile';
 import type { SqlDatabase } from '@/db/types';
 import type { TrustedClock } from './trustedClock';
+import { TrustedClock as RuntimeTrustedClock } from './trustedClock';
 
 const MOBILE_OPERATION_ENTITY_TYPES: Readonly<Record<string, string>> = Object.freeze({
   WORK_ORDER_START: 'WorkOrder',
@@ -36,7 +37,28 @@ export async function persistAuthorization(input: {
 }): Promise<void> {
   const principal = MobilePrincipalSnapshotSchema.parse(input.principal);
   const leases = input.leases.map((entry) => ({ ...entry, lease: OfflineAuthorizationLeaseSchema.parse(entry.lease) }));
+  let versionDowngradeDetected = false;
   await input.database.withExclusiveTransactionAsync(async (transaction) => {
+    const previous = await transaction.getFirstAsync<{ authz_version: number }>(
+      `SELECT authz_version FROM authorization_snapshot WHERE company_id=? AND principal_id=?`,
+      principal.companyId, principal.principalId,
+    );
+    if (previous && principal.authzVersion < previous.authz_version) {
+      const now = new Date().toISOString();
+      await transaction.runAsync(
+        `UPDATE operation_status SET state='QUARANTINED',last_error_code='AUTHORIZATION_VERSION_DOWNGRADE',updated_at=?
+         WHERE state IN ('QUEUED','RETRYABLE','ACCEPTED') AND op_id IN (
+           SELECT op_id FROM operation_envelope WHERE company_id=? AND principal_id=?)`,
+        now, principal.companyId, principal.principalId,
+      );
+      await transaction.runAsync(
+        `UPDATE work_item SET sync_state='QUARANTINED',quarantine_reason='AUTHORIZATION_VERSION_DOWNGRADE',updated_at=?
+         WHERE company_id=? AND principal_id=? AND tombstone=0`,
+        now, principal.companyId, principal.principalId,
+      );
+      versionDowngradeDetected = true;
+      return;
+    }
     await transaction.runAsync(
       `INSERT INTO authorization_snapshot(company_id, principal_id, authz_version, role, snapshot_json, trusted_issued_at, received_monotonic_ms)
        VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -74,11 +96,95 @@ export async function persistAuthorization(input: {
        WHERE state IN ('QUEUED','RETRYABLE','ACCEPTED') AND op_id IN (
          SELECT op_id FROM operation_envelope
          WHERE company_id=? AND principal_id=?
-           AND (authz_version<>? OR facility_id NOT IN (SELECT value FROM json_each(?)) OR ?='VIEWER')
+           AND (authz_version<>? OR facility_id NOT IN (SELECT value FROM json_each(?))
+             OR ? NOT IN ('TECHNICIAN','MANAGER','ADMIN','SUPER_ADMIN'))
        )`,
       new Date().toISOString(), principal.companyId, principal.principalId, principal.authzVersion, facilities, principal.role,
     );
+    await transaction.runAsync(
+      `UPDATE work_item SET sync_state='QUARANTINED',quarantine_reason='AUTHORIZATION_REVOKED',updated_at=?
+       WHERE company_id=? AND principal_id=? AND tombstone=0
+         AND (facility_id NOT IN (SELECT value FROM json_each(?))
+           OR ? NOT IN ('TECHNICIAN','MANAGER','ADMIN','SUPER_ADMIN'))`,
+      new Date().toISOString(), principal.companyId, principal.principalId, facilities, principal.role,
+    );
   });
+  if (versionDowngradeDetected) throw new Error('AUTHORIZATION_VERSION_DOWNGRADE');
+}
+
+export async function loadOfflineAuthorizationContext(input: {
+  database: SqlDatabase;
+  companyId: string;
+  principalId: string;
+  facilityId: string;
+  deviceId: string;
+  killSwitches: { mobileAccessDisabled: boolean; offlineWritesDisabled: boolean };
+  monotonicNow: () => number;
+  wallNow: () => number;
+}): Promise<MobileOfflineAuthorizationContext> {
+  const snapshot = await input.database.getFirstAsync<{
+    snapshot_json: string;
+    trusted_issued_at: string;
+    received_monotonic_ms: number;
+  }>(
+    `SELECT snapshot_json,trusted_issued_at,received_monotonic_ms FROM authorization_snapshot
+     WHERE company_id=? AND principal_id=?`,
+    input.companyId, input.principalId,
+  );
+  const leaseRow = await input.database.getFirstAsync<{
+    lease_id: string;
+    company_id: string;
+    principal_id: string;
+    facility_id: string;
+    device_id: string;
+    authz_version: number;
+    issued_at: string;
+    expires_at: string;
+    lease_token: string;
+    allowed_operations_json: string;
+  }>(
+    `SELECT lease_id,company_id,principal_id,facility_id,device_id,authz_version,issued_at,expires_at,
+       lease_token,allowed_operations_json FROM offline_lease
+     WHERE company_id=? AND principal_id=? AND facility_id=? AND device_id=? AND quarantined_at IS NULL
+     ORDER BY expires_at DESC LIMIT 1`,
+    input.companyId, input.principalId, input.facilityId, input.deviceId,
+  );
+  if (!snapshot || !leaseRow) throw new Error('OFFLINE_AUTHORIZATION_CACHE_MISSING');
+  let principal: MobilePrincipalSnapshot;
+  let lease: OfflineAuthorizationLease;
+  try {
+    principal = MobilePrincipalSnapshotSchema.parse(JSON.parse(snapshot.snapshot_json));
+    lease = OfflineAuthorizationLeaseSchema.parse({
+      protocolVersion: principal.protocolVersion,
+      schemaVersion: principal.schemaVersion,
+      leaseId: leaseRow.lease_id,
+      companyId: leaseRow.company_id,
+      principalId: leaseRow.principal_id,
+      facilityId: leaseRow.facility_id,
+      deviceId: leaseRow.device_id,
+      authzVersion: leaseRow.authz_version,
+      issuedAt: leaseRow.issued_at,
+      expiresAt: leaseRow.expires_at,
+      allowedOperationTypes: JSON.parse(leaseRow.allowed_operations_json),
+    });
+  } catch {
+    throw new Error('OFFLINE_AUTHORIZATION_CACHE_INVALID');
+  }
+  if (principal.companyId !== input.companyId || principal.principalId !== input.principalId
+    || principal.authzVersion !== lease.authzVersion || !principal.assignedFacilityIds.includes(input.facilityId)) {
+    throw new Error('OFFLINE_AUTHORIZATION_CACHE_SCOPE_MISMATCH');
+  }
+  return {
+    principal,
+    lease,
+    leaseToken: leaseRow.lease_token,
+    deviceId: input.deviceId,
+    clock: new RuntimeTrustedClock(
+      Date.parse(snapshot.trusted_issued_at), snapshot.received_monotonic_ms,
+      input.monotonicNow, input.wallNow,
+    ),
+    killSwitches: input.killSwitches,
+  };
 }
 
 export function assertOfflineAuthorized(input: {

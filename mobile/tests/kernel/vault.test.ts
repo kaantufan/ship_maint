@@ -1,5 +1,5 @@
 import { migrateVault } from '@/db/migrations';
-import { openPrincipalVault } from '@/db/vault';
+import { openOpaquePrincipalVault, openPrincipalVault } from '@/db/vault';
 import type { SqlDatabase } from '@/db/types';
 
 class FakeDatabase implements SqlDatabase {
@@ -21,7 +21,7 @@ class FakeDatabase implements SqlDatabase {
   async getFirstAsync<T>(sql: string, ...params: any[]): Promise<T | null> {
     this.calls.push(`first:${sql}`);
     if (sql.includes('sqlite_master') && this.failMaster) throw new Error('file is not a database');
-    if (sql.includes('sqlite_master')) return { table_count: 0 } as T;
+    if (sql.includes('sqlite_master')) return { table_count: this.scope ? 1 : 0 } as T;
     if (sql.includes('cipher_version')) return { cipher_version: '4.6.1' } as T;
     if (sql.includes('migration_journal')) return (this.journal.get(params[0]) ?? null) as T | null;
     if (sql.includes('vault_meta')) return this.scope as T | null;
@@ -38,6 +38,50 @@ const scope = {
 };
 
 describe('SQLCipher vault', () => {
+  it('isolates two tenant principals behind unrelated opaque vault slots without scope metadata in secret names', async () => {
+    const firstScope = scope;
+    const secondScope = {
+      companyId: '00000000-0000-4000-8000-000000000011',
+      principalId: '00000000-0000-4000-8000-000000000012',
+    };
+    const slots = [
+      '10000000-0000-4000-8000-000000000001',
+      '10000000-0000-4000-8000-000000000002',
+    ];
+    const databases = new Map<string, FakeDatabase>();
+    const secrets = new Map<string, string>();
+    const secretNames: string[] = [];
+    const secretStore = {
+      get: async (name: string) => secrets.get(name) ?? null,
+      set: async (name: string, value: string) => { secretNames.push(name); secrets.set(name, value); },
+      remove: jest.fn(),
+    };
+    const databaseOpener = {
+      exists: async () => false,
+      open: async (databaseName: string) => {
+        const database = new FakeDatabase();
+        databases.set(databaseName, database);
+        return database;
+      },
+    };
+    const first = await openOpaquePrincipalVault({
+      slot: slots[0]!, expectedScope: firstScope, secretStore, databaseOpener,
+    });
+    await first.lock();
+    const second = await openOpaquePrincipalVault({
+      slot: slots[1]!, expectedScope: secondScope, secretStore, databaseOpener,
+    });
+    expect(first.scope).toEqual(firstScope);
+    expect(second.scope).toEqual(secondScope);
+    expect(first.databaseName).not.toContain(firstScope.companyId);
+    expect(second.databaseName).not.toContain(secondScope.principalId);
+    expect(secretNames).toEqual(slots.map((slot) => `neryth.vault-slot.${slot}`));
+    expect(secretNames.join('|')).not.toContain(firstScope.companyId);
+    expect(secretNames.join('|')).not.toContain(secondScope.principalId);
+    expect(databases.size).toBe(2);
+    await second.lock();
+  });
+
   it('never creates a key or opens an existing DB when its key is missing', async () => {
     const database = new FakeDatabase();
     const store = { get: jest.fn().mockResolvedValue(null), set: jest.fn(), remove: jest.fn() };
@@ -45,6 +89,26 @@ describe('SQLCipher vault', () => {
     await expect(openPrincipalVault({ ...scope, secretStore: store, databaseOpener: opener })).rejects.toMatchObject({ code: 'KEY_MISSING' });
     expect(store.set).not.toHaveBeenCalled();
     expect(opener.open).not.toHaveBeenCalled();
+  });
+
+  it('rejects a foreign opaque-slot scope before running any migration against that principal vault', async () => {
+    const slot = '10000000-0000-4000-8000-000000000009';
+    const database = new FakeDatabase();
+    database.scope = {
+      vault_id: slot,
+      company_id: '00000000-0000-4000-8000-000000000091',
+      principal_id: '00000000-0000-4000-8000-000000000092',
+      schema_version: 1,
+    };
+    await expect(openOpaquePrincipalVault({
+      slot,
+      expectedScope: scope,
+      secretStore: { get: async () => 'aa'.repeat(32), set: jest.fn(), remove: jest.fn() },
+      databaseOpener: { exists: async () => true, open: async () => database },
+    })).rejects.toMatchObject({ code: 'VAULT_SCOPE_MISMATCH' });
+    expect(database.calls.some((call) => call.includes('migration_journal'))).toBe(false);
+    expect(database.calls).not.toContain('tx:start');
+    expect(database.calls).toContain('close');
   });
 
   it('distinguishes biometric invalidation from missing and does not reset', async () => {

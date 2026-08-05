@@ -6,6 +6,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import '@/i18n';
 import { useAppTheme } from '@/design/theme';
+import { MobileRuntimeProvider } from '@/runtime/context';
 
 export default function RootLayout() {
   const [queryClient] = useState(() => new QueryClient({
@@ -21,10 +22,13 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <QueryClientProvider client={queryClient}>
-        <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
-        <Stack screenOptions={{ headerShown: false }}>
-          <Stack.Screen name="(tabs)" />
-        </Stack>
+        <MobileRuntimeProvider>
+          <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
+          <Stack screenOptions={{ headerShown: false }}>
+            <Stack.Screen name="sign-in" />
+            <Stack.Screen name="(tabs)" />
+          </Stack>
+        </MobileRuntimeProvider>
       </QueryClientProvider>
     </SafeAreaProvider>
   );

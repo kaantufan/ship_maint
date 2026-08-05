@@ -37,21 +37,26 @@ export function WorkExecutionRunner({
   const { t } = useTranslation();
   const { width } = useWindowDimensions();
   const { palette, tokens } = useAppTheme();
-  const [opened, setOpened] = useState(Boolean(initialDraft));
-  const [draft, setDraft] = useState<WorkExecutionDraft | null>(initialDraft);
+  const [openedByUser, setOpened] = useState(Boolean(initialDraft));
+  const [localDraft, setLocalDraft] = useState<WorkExecutionDraft | null>(initialDraft);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [busy, setBusy] = useState(false);
   const isTablet = width >= tokens.breakpoint.tablet;
   const denied = role === 'VIEWER' || role === 'REQUESTER';
 
+  const draft = initialDraft && (!localDraft || initialDraft.updatedAt >= localDraft.updatedAt)
+    ? initialDraft
+    : localDraft;
+  const opened = openedByUser || Boolean(initialDraft);
+
   const updateDraft = async (next: WorkExecutionDraft) => {
     const previous = draft;
-    setDraft(next);
+    setLocalDraft(next);
     try {
       await onDraftChange(next);
     } catch (error) {
-      setDraft((current) => current === next ? previous : current);
+      setLocalDraft((current) => current === next ? previous : current);
       throw error;
     }
   };
@@ -102,6 +107,15 @@ export function WorkExecutionRunner({
       </View>
     );
   }
+  if (denied) {
+    return (
+      <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="work-detail">
+        <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{visible.title}</Text>
+        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{visible.assetName}</Text>
+        <Text accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.critical }]} testID="work-mutation-denied">{t(`workExecution.denied.${role}`)}</Text>
+      </View>
+    );
+  }
   if (draft.status !== 'LOCAL_DRAFT') return <SyncCenter state={draft.status} />;
   if (cameraOpen) {
     return <EvidenceCamera
@@ -139,7 +153,7 @@ export function WorkExecutionRunner({
           label={t('workExecution.actions.submit')}
           onPress={async () => {
             setBusy(true);
-            try { setDraft(await onQueue(draft)); } finally { setBusy(false); }
+            try { setLocalDraft(await onQueue(draft)); } finally { setBusy(false); }
           }}
           testID="offline-submit"
         />
@@ -164,7 +178,7 @@ export function WorkExecutionRunner({
       <View accessibilityRole="list" style={styles.stack}>
         {draft.checklist.map((item, index) => (
           <View accessibilityRole="summary" key={item.id} style={[styles.row, { borderColor: palette.border, minHeight: tokens.size.minimumOperationalRow }]} testID={`checklist-row-${index}`}>
-            <Text style={[styles.rowLabel, { color: palette.text }]}>{t(`workExecution.checklist.item${index + 1}`)}</Text>
+            <Text style={[styles.rowLabel, { color: palette.text }]}>{item.description}</Text>
             <View style={styles.answerGroup}>
               {(['YES', 'NO'] as const).map((answer) => (
                 <Pressable

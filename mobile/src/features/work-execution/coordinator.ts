@@ -32,6 +32,48 @@ export type WorkSubmissionContext = {
   checkpoint?: (name: string) => Promise<void>;
 };
 
+const CHECKLIST_OPERATIONS_PER_STAGE = 50;
+
+function submissionStageCount(checklistCount: number): number {
+  return Math.ceil(checklistCount / CHECKLIST_OPERATIONS_PER_STAGE) + 2;
+}
+
+function stageOperationIds(
+  checklistCount: number,
+  operationIds: readonly string[],
+  stage: number,
+): readonly string[] {
+  const checklistStages = Math.ceil(checklistCount / CHECKLIST_OPERATIONS_PER_STAGE);
+  if (stage === 0) return operationIds.slice(0, 1);
+  if (stage <= checklistStages) {
+    const start = 1 + ((stage - 1) * CHECKLIST_OPERATIONS_PER_STAGE);
+    return operationIds.slice(start, Math.min(1 + checklistCount, start + CHECKLIST_OPERATIONS_PER_STAGE));
+  }
+  if (stage === checklistStages + 1) return operationIds.slice(1 + checklistCount);
+  throw new Error('WORK_SUBMISSION_STAGE_INVALID');
+}
+
+async function persistSubmissionPlan(
+  database: SqlDatabase,
+  draft: WorkExecutionDraft,
+  operationIds: readonly string[],
+  now: string,
+): Promise<void> {
+  await database.runAsync(
+    `DELETE FROM work_submission_stage
+     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=?`,
+    draft.companyId, draft.principalId, draft.facilityId, draft.localId,
+  );
+  for (let stage = 0; stage < submissionStageCount(draft.checklist.length); stage += 1) {
+    await database.runAsync(
+      `INSERT INTO work_submission_stage(company_id,principal_id,facility_id,local_id,stage_index,state,
+        operation_ids_json,batch_id,updated_at) VALUES (?,?,?,?,?,'QUEUED',?,NULL,?)`,
+      draft.companyId, draft.principalId, draft.facilityId, draft.localId, stage,
+      JSON.stringify(stageOperationIds(draft.checklist.length, operationIds, stage)), now,
+    );
+  }
+}
+
 function operation(
   randomId: () => string,
   now: string,
@@ -51,17 +93,22 @@ export async function queueWorkDraftOffline(
   database: SqlDatabase,
   draft: WorkExecutionDraft,
   now: Date = new Date(),
+  randomId: () => string = Crypto.randomUUID,
 ): Promise<WorkExecutionDraft> {
   validateCompletionDraft(draft);
   const queuedAt = now.toISOString();
+  const operationIds = Array.from({ length: draft.checklist.length + 4 }, () => randomId());
+  if (new Set(operationIds).size !== operationIds.length) throw new Error('WORK_OPERATION_IDS_INVALID');
   const queued: WorkExecutionDraft = {
-    ...draft, batchId: null, submissionOperationIds: null, remoteAttachmentId: null,
+    ...draft, batchId: null, submissionOperationIds: operationIds,
+    submissionBatchIds: [], submissionStage: 0, remoteAttachmentId: null,
     activeSegmentStartedAt: null,
     elapsedSeconds: activeElapsedSecondsAt(draft, queuedAt),
     status: 'PENDING_EVIDENCE', updatedAt: queuedAt,
   };
   await database.withExclusiveTransactionAsync(async (transaction) => {
     await persistWorkDraft(transaction, queued);
+    await persistSubmissionPlan(transaction, queued, operationIds, queuedAt);
   });
   return queued;
 }
@@ -122,67 +169,116 @@ export async function sealQueuedWorkForSync(
   }
   const randomId = context.randomId ?? Crypto.randomUUID;
   const now = (context.now?.() ?? new Date()).toISOString();
-  const operationIds = draft.submissionOperationIds ?? Array.from({ length: 7 }, () => randomId());
-  if (operationIds.length !== 7 || new Set(operationIds).size !== 7) throw new Error('WORK_OPERATION_IDS_INVALID');
+  const expectedOperationCount = draft.checklist.length + 4;
+  const operationIds = draft.submissionOperationIds ?? Array.from({ length: expectedOperationCount }, () => randomId());
+  if (operationIds.length !== expectedOperationCount
+    || new Set(operationIds).size !== expectedOperationCount) throw new Error('WORK_OPERATION_IDS_INVALID');
+  const currentStage = draft.submissionStage ?? 0;
+  const totalStages = submissionStageCount(draft.checklist.length);
+  if (currentStage < 0 || currentStage >= totalStages) throw new Error('WORK_SUBMISSION_STAGE_INVALID');
+  const currentOperationIds = stageOperationIds(draft.checklist.length, operationIds, currentStage);
   if (draft.remoteAttachmentId && draft.remoteAttachmentId !== availableAttachmentId) {
     throw new Error('WORK_ATTACHMENT_ID_MISMATCH');
   }
   const prepared: WorkExecutionDraft = {
     ...draft,
     submissionOperationIds: operationIds,
+    submissionBatchIds: draft.submissionBatchIds ?? [],
+    submissionStage: currentStage,
     remoteAttachmentId: availableAttachmentId,
     updatedAt: now,
   };
-  if (!draft.submissionOperationIds) await persistWorkDraft(context.database, prepared);
+  if (!draft.submissionOperationIds) {
+    await context.database.withExclusiveTransactionAsync(async (transaction) => {
+      await persistWorkDraft(transaction, prepared);
+      await persistSubmissionPlan(transaction, prepared, operationIds, now);
+    });
+  } else if (draft.remoteAttachmentId !== prepared.remoteAttachmentId
+    || draft.submissionStage !== prepared.submissionStage
+    || draft.submissionBatchIds === null) {
+    await persistWorkDraft(context.database, prepared);
+  }
+  const plannedStage = await context.database.getFirstAsync<{
+    state: string;
+    operation_ids_json: string;
+    batch_id: string | null;
+  }>(
+    `SELECT state,operation_ids_json,batch_id FROM work_submission_stage
+     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND stage_index=?`,
+    prepared.companyId, prepared.principalId, prepared.facilityId, prepared.localId, currentStage,
+  );
+  let plannedIds: unknown;
+  try { plannedIds = JSON.parse(plannedStage?.operation_ids_json ?? 'null'); } catch { plannedIds = null; }
+  if (!plannedStage || plannedStage.state === 'QUARANTINED'
+    || JSON.stringify(plannedIds) !== JSON.stringify(currentOperationIds)) {
+    throw new Error('WORK_SUBMISSION_PLAN_INTEGRITY_FAILED');
+  }
   const recoveredRows = await context.database.getAllAsync<{ op_id: string; batch_id: string }>(
     `SELECT op_id,batch_id FROM operation_envelope
-     WHERE company_id=? AND principal_id=? AND facility_id=? AND op_id IN (?,?,?,?,?,?,?)`,
-    prepared.companyId, prepared.principalId, prepared.facilityId, ...operationIds,
+     WHERE company_id=? AND principal_id=? AND facility_id=? AND op_id IN (${currentOperationIds.map(() => '?').join(',')})`,
+    prepared.companyId, prepared.principalId, prepared.facilityId, ...currentOperationIds,
   );
   if (recoveredRows.length > 0) {
     const batchIds = new Set(recoveredRows.map((row) => row.batch_id));
     const recoveredIds = new Set(recoveredRows.map((row) => row.op_id));
-    if (recoveredRows.length !== 7 || batchIds.size !== 1 || operationIds.some((id) => !recoveredIds.has(id))) {
+    if (recoveredRows.length !== currentOperationIds.length || batchIds.size !== 1
+      || currentOperationIds.some((id) => !recoveredIds.has(id))) {
       throw new Error('WORK_BATCH_RECOVERY_INTEGRITY_FAILED');
     }
+    const recoveredBatchId = recoveredRows[0]!.batch_id;
     const recovered: WorkExecutionDraft = {
-      ...prepared, batchId: recoveredRows[0]!.batch_id, status: 'QUEUED', updatedAt: now,
+      ...prepared,
+      batchId: recoveredBatchId,
+      submissionBatchIds: [...new Set([...(prepared.submissionBatchIds ?? []), recoveredBatchId])],
+      status: 'QUEUED', updatedAt: now,
     };
-    await persistWorkDraft(context.database, recovered);
+    await context.database.withExclusiveTransactionAsync(async (transaction) => {
+      const stageUpdate = await transaction.runAsync(
+        `UPDATE work_submission_stage SET state='SEALED',batch_id=?,updated_at=?
+         WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND stage_index=? AND state IN ('QUEUED','SEALED')`,
+        recoveredBatchId, now, recovered.companyId, recovered.principalId, recovered.facilityId,
+        recovered.localId, currentStage,
+      );
+      if (stageUpdate.changes !== 1) throw new Error('WORK_SUBMISSION_STAGE_UPDATE_FAILED');
+      await persistWorkDraft(transaction, recovered);
+    });
     return recovered;
   }
-  let operationIndex = 0;
-  const stableOperation = (
-    operationType: string,
-    entityType: string,
-    payload: OperationDraft['payload'],
-    dependencyIds: string[],
-  ) => operation(() => operationIds[operationIndex++]!, now, prepared, operationType, entityType, payload, dependencyIds);
-  const start = stableOperation('WORK_ORDER_START', 'WorkOrder', {
-    expectedVersion: Number(draft.baseVersion),
-  }, []);
-  const checklist = draft.checklist.map((item) => ({
-    ...stableOperation('CHECKLIST_ITEM_CAS', 'WorkOrderChecklist', {
-      workOrderId: draft.workOrderId,
-      expectedCompleted: item.expectedCompleted,
-      newCompleted: item.answer === 'YES',
-    }, [start.opId!]),
-    entityId: item.id,
-  }));
-  const measurement = {
-    ...stableOperation('MEASUREMENT_APPEND', 'Part', {
-      reading: Number(draft.meter.value.replace(',', '.')),
-      expectedVersion: draft.meter.expectedVersion,
-    }, checklist.map((item) => item.opId!)),
-    entityId: draft.meter.partId,
-  };
-  const evidence = stableOperation('EVIDENCE_DESCRIPTOR_APPEND', 'WorkOrder', {
-    attachmentId: availableAttachmentId,
-  }, [measurement.opId!]);
-  const completion = stableOperation('WORK_ORDER_COMPLETION_SUBMIT', 'WorkOrder', {
-    expectedVersion: Number(draft.baseVersion) + 1,
-    actualHours: Math.max(0, draft.elapsedSeconds / 3600),
-  }, [evidence.opId!]);
+  const checklistStages = Math.ceil(draft.checklist.length / CHECKLIST_OPERATIONS_PER_STAGE);
+  let operations: OperationDraft[];
+  if (currentStage === 0) {
+    operations = [operation(() => currentOperationIds[0]!, now, prepared, 'WORK_ORDER_START', 'WorkOrder', {
+      expectedVersion: Number(draft.baseVersion),
+    }, [])];
+  } else if (currentStage <= checklistStages) {
+    const checklistStart = (currentStage - 1) * CHECKLIST_OPERATIONS_PER_STAGE;
+    operations = draft.checklist
+      .slice(checklistStart, checklistStart + CHECKLIST_OPERATIONS_PER_STAGE)
+      .map((item, index) => ({
+        ...operation(() => currentOperationIds[index]!, now, prepared, 'CHECKLIST_ITEM_CAS', 'WorkOrderChecklist', {
+          workOrderId: draft.workOrderId,
+          expectedCompleted: item.expectedCompleted,
+          newCompleted: item.answer === 'YES',
+        }, []),
+        entityId: item.id,
+      }));
+  } else {
+    const measurement = {
+      ...operation(() => currentOperationIds[0]!, now, prepared, 'MEASUREMENT_APPEND', 'Part', {
+        reading: Number(draft.meter.value.replace(',', '.')),
+        expectedVersion: draft.meter.expectedVersion,
+      }, []),
+      entityId: draft.meter.partId,
+    };
+    const evidence = operation(() => currentOperationIds[1]!, now, prepared, 'EVIDENCE_DESCRIPTOR_APPEND', 'WorkOrder', {
+      attachmentId: availableAttachmentId,
+    }, [measurement.opId!]);
+    const completion = operation(() => currentOperationIds[2]!, now, prepared, 'WORK_ORDER_COMPLETION_SUBMIT', 'WorkOrder', {
+      expectedVersion: Number(draft.baseVersion) + 1,
+      actualHours: Math.max(0, draft.elapsedSeconds / 3600),
+    }, [evidence.opId!]);
+    operations = [measurement, evidence, completion];
+  }
   const batch = await sealQueuedBatch({
     database: context.database,
     signer: context.signer,
@@ -195,12 +291,81 @@ export async function sealQueuedWorkForSync(
     authzVersion: context.authzVersion,
     offlineLeaseToken: context.offlineLeaseToken,
     authorization: context.authorization,
-    operations: [start, ...checklist, measurement, evidence, completion],
+    operations,
     ...(context.checkpoint ? { checkpoint: context.checkpoint } : {}),
   });
-  const sealed: WorkExecutionDraft = { ...prepared, batchId: batch.batchId, status: 'QUEUED', updatedAt: now };
-  await persistWorkDraft(context.database, sealed);
+  const sealed: WorkExecutionDraft = {
+    ...prepared,
+    batchId: batch.batchId,
+    submissionBatchIds: [...(prepared.submissionBatchIds ?? []), batch.batchId],
+    status: 'QUEUED',
+    updatedAt: now,
+  };
+  await context.database.withExclusiveTransactionAsync(async (transaction) => {
+    const stageUpdate = await transaction.runAsync(
+      `UPDATE work_submission_stage SET state='SEALED',batch_id=?,updated_at=?
+       WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND stage_index=? AND state='QUEUED'`,
+      batch.batchId, now, sealed.companyId, sealed.principalId, sealed.facilityId, sealed.localId, currentStage,
+    );
+    if (stageUpdate.changes !== 1) throw new Error('WORK_SUBMISSION_STAGE_UPDATE_FAILED');
+    await persistWorkDraft(transaction, sealed);
+  });
   return sealed;
+}
+
+export async function advanceQueuedWorkForSync(
+  context: WorkSubmissionContext,
+  draft: WorkExecutionDraft,
+): Promise<WorkExecutionDraft> {
+  if (draft.status !== 'APPLIED' || !draft.batchId || draft.submissionStage === null
+    || !draft.submissionOperationIds || !draft.submissionBatchIds) {
+    throw new Error('WORK_SUBMISSION_ADVANCE_INVALID');
+  }
+  const totalStages = submissionStageCount(draft.checklist.length);
+  const now = (context.now?.() ?? new Date()).toISOString();
+  if (draft.submissionStage === totalStages - 1) {
+    await context.database.withExclusiveTransactionAsync(async (transaction) => {
+      const stageUpdate = await transaction.runAsync(
+        `UPDATE work_submission_stage SET state='APPLIED',updated_at=?
+         WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND stage_index=?
+           AND state='SEALED' AND batch_id=?`,
+        now, draft.companyId, draft.principalId, draft.facilityId, draft.localId,
+        draft.submissionStage!, draft.batchId!,
+      );
+      if (stageUpdate.changes !== 1) throw new Error('WORK_SUBMISSION_STAGE_UPDATE_FAILED');
+      await persistWorkDraft(transaction, draft);
+    });
+    return draft;
+  }
+  const pending: WorkExecutionDraft = {
+    ...draft,
+    batchId: null,
+    submissionStage: draft.submissionStage + 1,
+    status: 'PENDING_EVIDENCE',
+    updatedAt: now,
+  };
+  await context.database.withExclusiveTransactionAsync(async (transaction) => {
+    const stageUpdate = await transaction.runAsync(
+      `UPDATE work_submission_stage SET state='APPLIED',updated_at=?
+       WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND stage_index=?
+         AND state='SEALED' AND batch_id=?`,
+      now, draft.companyId, draft.principalId, draft.facilityId, draft.localId,
+      draft.submissionStage!, draft.batchId!,
+    );
+    if (stageUpdate.changes !== 1) throw new Error('WORK_SUBMISSION_STAGE_UPDATE_FAILED');
+    await persistWorkDraft(transaction, pending);
+  });
+  if (!draft.remoteAttachmentId) throw new Error('WORK_ATTACHMENT_DURABILITY_MISMATCH');
+  return sealQueuedWorkForSync(
+    context,
+    pending,
+    parseAttachmentCompletionReceipt({
+      attachmentId: draft.remoteAttachmentId,
+      state: 'AVAILABLE',
+      scannerStatus: 'CLEAN',
+      available: true,
+    }),
+  );
 }
 
 export async function submitConflictCorrection(
@@ -214,6 +379,8 @@ export async function submitConflictCorrection(
     ...draft,
     batchId: null,
     submissionOperationIds: null,
+    submissionBatchIds: null,
+    submissionStage: null,
     remoteAttachmentId: null,
     correctionForOpId: conflictedOpId,
     status: 'LOCAL_DRAFT',

@@ -16,14 +16,16 @@ export type EphemeralMultipartIntent = {
   parts: readonly {
     partNumber: number;
     url: string;
-    headers?: Readonly<Record<string, string>>;
+    headers?: Readonly<Record<string, string>> | undefined;
   }[];
 };
 
 export type AttachmentTransport = {
   init(request: MobileAttachmentInitRequest): Promise<{
     descriptor: MobileAttachmentDescriptor;
-    multipartIntent: EphemeralMultipartIntent;
+    multipartIntent: EphemeralMultipartIntent | null;
+    initializationStatus: 'READY' | 'PENDING' | 'TERMINAL';
+    retryable: boolean;
   }>;
   uploadPart(intent: EphemeralMultipartIntent['parts'][number], ciphertext: Uint8Array): Promise<string>;
   complete(request: MobileAttachmentCompleteRequest): Promise<unknown>;
@@ -89,6 +91,41 @@ export async function persistAttachmentCompletionReceipt(input: {
   if (persisted.changes !== 1) throw new Error('ATTACHMENT_RECEIPT_PERSISTENCE_FAILED');
 }
 
+const EVIDENCE_UPLOAD_RETRY_DELAY_MS = 30_000;
+
+export async function readEvidenceUploadRetryAt(
+  database: SqlDatabase,
+  evidence: EvidenceRecord,
+): Promise<number | null> {
+  const row = await database.getFirstAsync<{ state: string; retry_at: string | null }>(
+    `SELECT state,retry_at FROM evidence_upload_attempt
+     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=?`,
+    evidence.companyId, evidence.principalId, evidence.facilityId, evidence.localId,
+  );
+  if (!row || row.state !== 'RETRYABLE' || row.retry_at === null) return null;
+  const retryAt = Date.parse(row.retry_at);
+  if (!Number.isFinite(retryAt)) throw new Error('ATTACHMENT_UPLOAD_RETRY_INVALID');
+  return retryAt;
+}
+
+export async function scheduleEvidenceUploadRetry(input: {
+  database: SqlDatabase;
+  evidence: EvidenceRecord;
+  errorCode: string;
+  now?: () => Date;
+}): Promise<number> {
+  const now = input.now?.() ?? new Date();
+  const retryAt = new Date(now.getTime() + EVIDENCE_UPLOAD_RETRY_DELAY_MS);
+  const updated = await input.database.runAsync(
+    `UPDATE evidence_upload_attempt SET state='RETRYABLE',retry_at=?,last_error_code=?,updated_at=?
+     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND state<>'COMPLETE'`,
+    retryAt.toISOString(), input.errorCode, now.toISOString(), input.evidence.companyId,
+    input.evidence.principalId, input.evidence.facilityId, input.evidence.localId,
+  );
+  if (updated.changes !== 1) throw new Error('ATTACHMENT_UPLOAD_RETRY_PERSISTENCE_FAILED');
+  return retryAt.getTime();
+}
+
 export function buildEvidenceInitRequest(input: {
   protocolVersion: number;
   schemaVersion: number;
@@ -117,6 +154,7 @@ export async function uploadSanitizedEvidence(input: {
   evidence: EvidenceRecord;
   maxStatusPolls?: number;
   waitForPoll?: (attempt: number) => Promise<void>;
+  checkpoint?: (name: string) => Promise<void>;
 }): Promise<AttachmentCompletionReceipt | AvailableAttachmentReceipt> {
   const request = MobileAttachmentInitRequestSchema.parse(input.request);
   if (request.clientEvidenceId !== input.evidence.clientEvidenceId
@@ -127,33 +165,64 @@ export async function uploadSanitizedEvidence(input: {
     || request.byteSize !== input.evidence.plaintextByteSize) {
     throw new Error('ATTACHMENT_REQUEST_EVIDENCE_MISMATCH');
   }
-  const initialized = await input.transport.init(request);
-  const descriptor = MobileAttachmentDescriptorSchema.parse(initialized.descriptor);
-  if (descriptor.companyId !== input.evidence.companyId
-    || descriptor.facilityId !== request.facilityId
-    || descriptor.entityType !== request.entityType
-    || descriptor.entityId !== request.entityId
-    || descriptor.sha256 !== request.sha256
-    || descriptor.byteSize !== request.byteSize) {
-    throw new Error('ATTACHMENT_DESCRIPTOR_SCOPE_MISMATCH');
+  const existingAttempt = await input.database.getFirstAsync<{
+    attachment_id: string;
+    upload_id: string;
+    completion_json: string;
+  }>(
+    `SELECT attachment_id,upload_id,completion_json FROM evidence_upload_attempt
+     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=?`,
+    input.evidence.companyId, input.evidence.principalId, input.evidence.facilityId, input.evidence.localId,
+  );
+  let completion: MobileAttachmentCompleteRequest;
+  if (existingAttempt) {
+    try { completion = MobileAttachmentCompleteRequestSchema.parse(JSON.parse(existingAttempt.completion_json)); } catch {
+      throw new Error('ATTACHMENT_UPLOAD_ATTEMPT_INVALID');
+    }
+    if (completion.attachmentId !== existingAttempt.attachment_id
+      || completion.uploadId !== existingAttempt.upload_id) {
+      throw new Error('ATTACHMENT_UPLOAD_ATTEMPT_SCOPE_MISMATCH');
+    }
+  } else {
+    const initialized = await input.transport.init(request);
+    const descriptor = MobileAttachmentDescriptorSchema.parse(initialized.descriptor);
+    if (descriptor.companyId !== input.evidence.companyId
+      || descriptor.facilityId !== request.facilityId
+      || descriptor.entityType !== request.entityType
+      || descriptor.entityId !== request.entityId
+      || descriptor.sha256 !== request.sha256
+      || descriptor.byteSize !== request.byteSize) {
+      throw new Error('ATTACHMENT_DESCRIPTOR_SCOPE_MISMATCH');
+    }
+    if (!initialized.multipartIntent || initialized.initializationStatus !== 'READY') {
+      throw new Error(initialized.retryable ? 'ATTACHMENT_INITIALIZATION_PENDING' : 'ATTACHMENT_INITIALIZATION_UNAVAILABLE');
+    }
+    const orderedParts = [...initialized.multipartIntent.parts].sort((left, right) => left.partNumber - right.partNumber);
+    if (orderedParts.length !== initialized.multipartIntent.parts.length
+      || orderedParts.some((part, index) => index > 0 && part.partNumber <= orderedParts[index - 1]!.partNumber)) {
+      throw new Error('ATTACHMENT_INTENT_INVALID');
+    }
+    if (orderedParts.length !== 1) throw new Error('ATTACHMENT_MULTIPART_LAYOUT_UNSUPPORTED');
+    // Provider URLs remain stack-local. Only the opaque upload token and ETags
+    // needed to resume the idempotent complete/poll call are durable.
+    const completedParts: { partNumber: number; etag: string }[] = [];
+    for (const part of orderedParts) {
+      completedParts.push({ partNumber: part.partNumber, etag: await input.transport.uploadPart(part, input.plaintext) });
+    }
+    completion = MobileAttachmentCompleteRequestSchema.parse({
+      attachmentId: descriptor.attachmentId,
+      uploadId: initialized.multipartIntent.uploadId,
+      parts: completedParts,
+    });
+    await input.database.runAsync(
+      `INSERT INTO evidence_upload_attempt(company_id,principal_id,facility_id,local_id,attachment_id,upload_id,
+        completion_json,state,retry_at,last_error_code,updated_at)
+       VALUES (?,?,?,?,?,?,?,'PARTS_UPLOADED',NULL,NULL,?)`,
+      input.evidence.companyId, input.evidence.principalId, input.evidence.facilityId, input.evidence.localId,
+      completion.attachmentId, completion.uploadId, JSON.stringify(completion), new Date().toISOString(),
+    );
+    await input.checkpoint?.('attachment-parts-durable');
   }
-  const orderedParts = [...initialized.multipartIntent.parts].sort((left, right) => left.partNumber - right.partNumber);
-  if (orderedParts.length !== initialized.multipartIntent.parts.length
-    || orderedParts.some((part, index) => index > 0 && part.partNumber <= orderedParts[index - 1]!.partNumber)) {
-    throw new Error('ATTACHMENT_INTENT_INVALID');
-  }
-  if (orderedParts.length !== 1) throw new Error('ATTACHMENT_MULTIPART_LAYOUT_UNSUPPORTED');
-  // The upload intent is deliberately confined to this stack frame. Callers only
-  // receive the opaque descriptor and cannot persist provider URLs or object keys.
-  const completedParts: { partNumber: number; etag: string }[] = [];
-  for (const part of orderedParts) {
-    completedParts.push({ partNumber: part.partNumber, etag: await input.transport.uploadPart(part, input.plaintext) });
-  }
-  const completion = MobileAttachmentCompleteRequestSchema.parse({
-    attachmentId: descriptor.attachmentId,
-    uploadId: initialized.multipartIntent.uploadId,
-    parts: completedParts,
-  });
   const maxStatusPolls = input.maxStatusPolls ?? 1;
   if (!Number.isInteger(maxStatusPolls) || maxStatusPolls < 1 || maxStatusPolls > 100) {
     throw new Error('ATTACHMENT_POLL_LIMIT_INVALID');
@@ -161,11 +230,30 @@ export async function uploadSanitizedEvidence(input: {
   let receipt: AttachmentCompletionReceipt | AvailableAttachmentReceipt | null = null;
   for (let attempt = 0; attempt < maxStatusPolls; attempt += 1) {
     if (attempt > 0) await input.waitForPoll?.(attempt);
+    await input.database.runAsync(
+      `UPDATE evidence_upload_attempt SET state='COMPLETING',updated_at=?
+       WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=?`,
+      new Date().toISOString(), input.evidence.companyId, input.evidence.principalId,
+      input.evidence.facilityId, input.evidence.localId,
+    );
     receipt = parseAttachmentCompletionReceipt(await input.transport.complete(completion));
-    if (receipt.attachmentId !== descriptor.attachmentId) throw new Error('ATTACHMENT_RECEIPT_SCOPE_MISMATCH');
+    if (receipt.attachmentId !== completion.attachmentId) throw new Error('ATTACHMENT_RECEIPT_SCOPE_MISMATCH');
     await persistAttachmentCompletionReceipt({ database: input.database, evidence: input.evidence, receipt });
-    if (isAvailableAttachmentReceipt(receipt) || receipt.state === 'REJECTED') return receipt;
+    if (isAvailableAttachmentReceipt(receipt) || receipt.state === 'REJECTED' || receipt.state === 'QUARANTINED') {
+      await input.database.runAsync(
+        `UPDATE evidence_upload_attempt SET state='COMPLETE',retry_at=NULL,last_error_code=NULL,updated_at=?
+         WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=?`,
+        new Date().toISOString(), input.evidence.companyId, input.evidence.principalId,
+        input.evidence.facilityId, input.evidence.localId,
+      );
+      return receipt;
+    }
   }
   if (!receipt) throw new Error('ATTACHMENT_RECEIPT_MISSING');
+  await scheduleEvidenceUploadRetry({
+    database: input.database,
+    evidence: input.evidence,
+    errorCode: 'ATTACHMENT_SCAN_PENDING',
+  });
   return receipt;
 }

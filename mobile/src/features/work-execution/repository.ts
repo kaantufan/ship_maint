@@ -1,5 +1,134 @@
+import { MOBILE_MAX_PAYLOAD_BYTES } from '@neryth/shared/mobile';
+import { z } from 'zod';
 import type { SqlDatabase } from '@/db/types';
 import type { CachedAssignedWork, WorkExecutionDraft, WorkExecutionReceiptState } from './types';
+
+const UuidSchema = z.string().uuid();
+const TimestampSchema = z.string().datetime({ offset: true });
+const ChecklistItemSchema = z.object({
+  id: UuidSchema,
+  description: z.string().min(1).max(5_000),
+  expectedCompleted: z.boolean(),
+}).strict();
+
+const CachedAssignedWorkSchema = z.object({
+  companyId: UuidSchema,
+  principalId: UuidSchema,
+  facilityId: UuidSchema,
+  localId: UuidSchema,
+  workOrderId: UuidSchema,
+  baseVersion: z.string().min(1).max(256),
+  title: z.string().min(1).max(500),
+  assetName: z.string().min(1).max(500),
+  checklistItems: z.array(ChecklistItemSchema).max(500),
+  meteredPartId: UuidSchema,
+  meterExpectedVersion: z.number().int().min(1).max(2_147_483_647),
+  updatedAt: TimestampSchema,
+});
+
+const EvidenceRecordSchema = z.object({
+  companyId: UuidSchema,
+  principalId: UuidSchema,
+  facilityId: UuidSchema,
+  workOrderId: UuidSchema,
+  localId: UuidSchema,
+  clientEvidenceId: UuidSchema,
+  idempotencyKey: UuidSchema,
+  opaqueFileName: z.string().regex(/^[0-9a-f-]{36}\.bin$/i),
+  mimeType: z.literal('image/jpeg'),
+  plaintextSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  plaintextByteSize: z.number().int().positive().max(10 * 1024 * 1024),
+  ciphertextByteSize: z.number().int().positive().max((10 * 1024 * 1024) + 64),
+  state: z.enum(['STAGING', 'READY', 'LOW_STORAGE', 'PARTIAL', 'KEY_UNAVAILABLE', 'DELETE_RETRYABLE', 'DELETED', 'QUARANTINED']),
+  createdAt: TimestampSchema,
+});
+
+const WorkExecutionDraftSchema = z.object({
+  companyId: UuidSchema,
+  principalId: UuidSchema,
+  facilityId: UuidSchema,
+  localId: UuidSchema,
+  workOrderId: UuidSchema,
+  baseVersion: z.string().min(1).max(256),
+  title: z.string().min(1).max(500),
+  assetName: z.string().min(1).max(500),
+  checklist: z.array(ChecklistItemSchema.extend({
+    answer: z.enum(['YES', 'NO']).nullable(),
+  }).strict()).min(1).max(500),
+  meter: z.object({
+    partId: UuidSchema,
+    expectedVersion: z.number().int().min(1).max(2_147_483_647),
+    value: z.string().max(100),
+  }).strict(),
+  evidence: EvidenceRecordSchema.nullable(),
+  startedAt: TimestampSchema.nullable(),
+  activeSegmentStartedAt: TimestampSchema.nullable(),
+  pausedAt: TimestampSchema.nullable(),
+  elapsedSeconds: z.number().int().nonnegative(),
+  status: z.enum(['LOCAL_DRAFT', 'PENDING_EVIDENCE', 'QUEUED', 'SYNCING', 'ACCEPTED', 'APPLIED', 'RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED']),
+  batchId: UuidSchema.nullable(),
+  submissionOperationIds: z.array(UuidSchema).min(1).max(504).nullable(),
+  submissionBatchIds: z.array(UuidSchema).max(502).nullable(),
+  submissionStage: z.number().int().min(0).max(501).nullable(),
+  remoteAttachmentId: UuidSchema.nullable(),
+  correctionForOpId: UuidSchema.nullable(),
+  updatedAt: TimestampSchema,
+});
+
+type ParsedWorkPayload = {
+  cached: CachedAssignedWork;
+  draft: WorkExecutionDraft | null;
+};
+
+function parseWorkPayload(payloadJson: string): ParsedWorkPayload | null {
+  if (new TextEncoder().encode(payloadJson).byteLength > MOBILE_MAX_PAYLOAD_BYTES) return null;
+  try {
+    const decoded: unknown = JSON.parse(payloadJson);
+    const draft = WorkExecutionDraftSchema.safeParse(decoded);
+    if (draft.success) {
+      const value = draft.data as WorkExecutionDraft;
+      return {
+        draft: value,
+        cached: {
+          companyId: value.companyId,
+          principalId: value.principalId,
+          facilityId: value.facilityId,
+          localId: value.localId,
+          workOrderId: value.workOrderId,
+          baseVersion: value.baseVersion,
+          title: value.title,
+          assetName: value.assetName,
+          checklistItems: value.checklist.map(({ id, description, expectedCompleted }) => ({
+            id, description, expectedCompleted,
+          })),
+          meteredPartId: value.meter.partId,
+          meterExpectedVersion: value.meter.expectedVersion,
+          updatedAt: value.updatedAt,
+        },
+      };
+    }
+    const parsed = CachedAssignedWorkSchema.parse(decoded);
+    return { cached: parsed, draft: null };
+  } catch {
+    return null;
+  }
+}
+
+async function quarantineInvalidCachedWork(input: {
+  database: SqlDatabase;
+  companyId: string;
+  principalId: string;
+  facilityId: string;
+  localId?: string;
+}): Promise<void> {
+  await input.database.runAsync(
+    `UPDATE work_item SET sync_state='QUARANTINED',quarantine_reason='CACHE_INVALID',updated_at=?
+     WHERE company_id=? AND principal_id=? AND facility_id=?
+       AND tombstone=0${input.localId ? ' AND local_id=?' : ''}`,
+    new Date().toISOString(), input.companyId, input.principalId, input.facilityId,
+    ...(input.localId ? [input.localId] : []),
+  );
+}
 
 export async function loadCachedAssignedWork(input: {
   database: SqlDatabase;
@@ -7,37 +136,40 @@ export async function loadCachedAssignedWork(input: {
   principalId: string;
   facilityId: string;
 }): Promise<CachedAssignedWork[]> {
-  const rows = await input.database.getAllAsync<{ payload_json: string }>(
-    `SELECT payload_json FROM work_item
+  const rows = await input.database.getAllAsync<{ local_id: string; payload_json: string }>(
+    `SELECT local_id,payload_json FROM work_item
      WHERE company_id=? AND principal_id=? AND facility_id=? AND tombstone=0
+       AND (sync_state NOT IN ('QUARANTINED','FROZEN')
+         OR (sync_state='QUARANTINED' AND quarantine_reason='WORK_TERMINAL'
+           AND json_extract(payload_json,'$.status') IN ('CONFLICT','REJECTED','QUARANTINED')))
      ORDER BY updated_at DESC`,
     input.companyId, input.principalId, input.facilityId,
   );
   const result: CachedAssignedWork[] = [];
   for (const row of rows) {
-    try {
-      const parsed = JSON.parse(row.payload_json) as CachedAssignedWork;
-      if (parsed.companyId === input.companyId && parsed.principalId === input.principalId
-        && parsed.facilityId === input.facilityId && typeof parsed.workOrderId === 'string'
-        && typeof parsed.title === 'string' && typeof parsed.assetName === 'string') result.push(parsed);
-    } catch {
-      // Corrupt cached rows stay excluded; recovery UI can quarantine them separately.
-    }
+    const parsed = parseWorkPayload(row.payload_json);
+    if (parsed && parsed.cached.companyId === input.companyId && parsed.cached.principalId === input.principalId
+      && parsed.cached.facilityId === input.facilityId) result.push(parsed.cached);
+    else await quarantineInvalidCachedWork({ ...input, localId: row.local_id });
   }
   return result;
 }
 
 export async function persistWorkDraft(database: SqlDatabase, draft: WorkExecutionDraft): Promise<void> {
-  await database.runAsync(
+  const persisted = await database.runAsync(
     `INSERT INTO work_item(company_id,principal_id,facility_id,local_id,server_id,base_version,server_version,
-      tombstone,sync_state,payload_json,updated_at)
-     VALUES (?,?,?,?,?,?,NULL,0,?,?,?)
+      tombstone,sync_state,quarantine_reason,payload_json,updated_at)
+     VALUES (?,?,?,?,?,?,NULL,0,?,?,?,?)
      ON CONFLICT(company_id,principal_id,facility_id,local_id) DO UPDATE SET
        base_version=excluded.base_version,sync_state=excluded.sync_state,
-       payload_json=excluded.payload_json,updated_at=excluded.updated_at`,
+       quarantine_reason=excluded.quarantine_reason,payload_json=excluded.payload_json,updated_at=excluded.updated_at
+     WHERE work_item.tombstone=0
+       AND work_item.sync_state NOT IN ('FROZEN','QUARANTINED')`,
     draft.companyId, draft.principalId, draft.facilityId, draft.localId, draft.workOrderId,
-    draft.baseVersion, draft.status, JSON.stringify(draft), draft.updatedAt,
+    draft.baseVersion, draft.status, draft.status === 'QUARANTINED' ? 'WORK_TERMINAL' : null,
+    JSON.stringify(draft), draft.updatedAt,
   );
+  if (persisted.changes !== 1) throw new Error('WORK_DRAFT_PERSISTENCE_BLOCKED');
 }
 
 export async function restoreWorkDraft(input: {
@@ -49,18 +181,20 @@ export async function restoreWorkDraft(input: {
 }): Promise<WorkExecutionDraft | null> {
   const row = await input.database.getFirstAsync<{ payload_json: string }>(
     `SELECT payload_json FROM work_item
-     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND tombstone=0`,
+     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND tombstone=0
+       AND (sync_state NOT IN ('QUARANTINED','FROZEN')
+         OR (sync_state='QUARANTINED' AND quarantine_reason='WORK_TERMINAL'
+           AND json_extract(payload_json,'$.status') IN ('CONFLICT','REJECTED','QUARANTINED')))`,
     input.companyId, input.principalId, input.facilityId, input.localId,
   );
   if (!row) return null;
-  try {
-    const draft = JSON.parse(row.payload_json) as WorkExecutionDraft;
-    if (draft.companyId !== input.companyId || draft.principalId !== input.principalId
-      || draft.facilityId !== input.facilityId || draft.localId !== input.localId) return null;
-    return draft;
-  } catch {
+  const parsed = parseWorkPayload(row.payload_json);
+  if (!parsed || parsed.cached.companyId !== input.companyId || parsed.cached.principalId !== input.principalId
+    || parsed.cached.facilityId !== input.facilityId || parsed.cached.localId !== input.localId) {
+    await quarantineInvalidCachedWork({ ...input });
     return null;
   }
+  return parsed.draft;
 }
 
 export async function readWorkReceiptState(input: {

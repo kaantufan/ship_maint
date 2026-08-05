@@ -1,12 +1,17 @@
 import {
   CanonicalApiErrorSchema,
   FacilityCapabilityManifestSchema,
+  MobileAttachmentCompleteRequestSchema,
+  MobileAttachmentDescriptorSchema,
+  MobileAttachmentInitRequestSchema,
   MobileChangePageSchema,
   MobileOperationResultSchema,
   MobilePrincipalSnapshotSchema,
   MobileSyncBatchRequestSchema,
   OfflineAuthorizationLeaseSchema,
   type MobileSyncBatchRequest,
+  type MobileAttachmentCompleteRequest,
+  type MobileAttachmentInitRequest,
 } from '@neryth/shared/mobile';
 import { z } from 'zod';
 import type { MemoryAccessSession } from '@/auth/session';
@@ -45,6 +50,22 @@ const LeaseResponseSchema = z.object({
 }).strict();
 
 const BootstrapResponseSchema = MobileMeResponseSchema.extend({ leases: z.array(LeaseResponseSchema) }).strict();
+const MultipartIntentSchema = z.object({
+  uploadId: z.string().min(1).max(4_096),
+  expiresAt: z.string().datetime({ offset: true }),
+  parts: z.array(z.object({
+    partNumber: z.number().int().min(1).max(10_000),
+    url: z.string().url().refine((value) => value.startsWith('https://')),
+    headers: z.record(z.string(), z.string()).optional(),
+  }).strict()).min(1).max(10_000),
+}).strict();
+const AttachmentInitResponseSchema = z.object({
+  descriptor: z.unknown(),
+  multipartIntent: MultipartIntentSchema.nullable(),
+  initializationStatus: z.enum(['READY', 'PENDING', 'TERMINAL']),
+  retryable: z.boolean(),
+  retryAfterSeconds: z.number().int().positive().optional(),
+}).strict();
 const BatchReceiptWireSchema = z.object({
   protocolVersion: z.number().int(), schemaVersion: z.number().int(), batchId: z.string().uuid(),
   status: z.string().min(1), replayed: z.boolean().optional(), operations: z.array(z.unknown()),
@@ -92,7 +113,8 @@ export function parseMobileMeResponse(value: unknown, expectedProtocolVersion?: 
       if (manifest.protocolVersion !== principal.protocolVersion
         || manifest.schemaVersion !== principal.schemaVersion
         || manifest.companyId !== principal.companyId
-        || manifest.facilityId !== facility.id) {
+        || manifest.facilityId !== facility.id
+        || manifest.authzVersion !== principal.authzVersion) {
         throw new Error('MOBILE_PRINCIPAL_SCOPE_MISMATCH');
       }
       return { ...facility, manifest };
@@ -116,7 +138,16 @@ export function parseBootstrapResponse(value: unknown, expectedProtocolVersion?:
     const { leases, ...meWire } = parsed;
     const me = parseMobileMeResponse(meWire, expectedProtocolVersion);
     const negotiatedVersion = expectedProtocolVersion ?? me.principal.protocolVersion;
-    return { ...me, leases: leases.map((lease) => parseLeaseResponse(lease, negotiatedVersion)) };
+    const parsedLeases = leases.map((lease) => parseLeaseResponse(lease, negotiatedVersion));
+    for (const entry of parsedLeases) {
+      if (entry.lease.companyId !== me.principal.companyId
+        || entry.lease.principalId !== me.principal.principalId
+        || entry.lease.authzVersion !== me.principal.authzVersion
+        || !me.principal.assignedFacilityIds.includes(entry.lease.facilityId)) {
+        throw new MobileProtocolError();
+      }
+    }
+    return { ...me, leases: parsedLeases };
   });
 }
 
@@ -305,5 +336,39 @@ export class MobileApiClient {
       parseProtocolBoundary(() => assertSupportedVersion(page, this.protocolVersion));
       return { ...page, hasMore: page.changes.length >= limit };
     });
+  }
+
+  async myWork(facilityId: string, cursor: string | null, limit = 50, signal?: AbortSignal) {
+    const query = new URLSearchParams({ facilityId, limit: String(limit), ...(cursor ? { cursor } : {}) });
+    return this.withDeadline(signal, async (deadlineSignal) => {
+      const body = (await this.request(`/api/v1/mobile/field/my-work?${query.toString()}`, {
+        method: 'GET', headers: { 'x-neryth-facility-id': facilityId },
+      }, deadlineSignal)).body;
+      const page = parseProtocolBoundary(() => MobileChangePageSchema.parse(body));
+      parseProtocolBoundary(() => assertSupportedVersion(page, this.protocolVersion));
+      return { ...page, hasMore: page.changes.length >= limit };
+    });
+  }
+
+  async attachmentInit(request: MobileAttachmentInitRequest, signal?: AbortSignal) {
+    const parsedRequest = MobileAttachmentInitRequestSchema.parse(request);
+    return this.withDeadline(signal, async (deadlineSignal) => {
+      const wire = AttachmentInitResponseSchema.parse((await this.request('/api/v1/mobile/attachments/init', {
+        method: 'POST', body: JSON.stringify(parsedRequest),
+      }, deadlineSignal, true, parsedRequest.protocolVersion)).body);
+      const descriptor = MobileAttachmentDescriptorSchema.parse(wire.descriptor);
+      if (descriptor.protocolVersion !== parsedRequest.protocolVersion
+        || descriptor.schemaVersion !== parsedRequest.schemaVersion) throw new MobileProtocolError();
+      return { ...wire, descriptor };
+    });
+  }
+
+  async attachmentComplete(request: MobileAttachmentCompleteRequest, signal?: AbortSignal) {
+    const parsedRequest = MobileAttachmentCompleteRequestSchema.parse(request);
+    return this.withDeadline(signal, async (deadlineSignal) =>
+      (await this.request(
+        `/api/v1/mobile/attachments/${encodeURIComponent(parsedRequest.attachmentId)}/complete`,
+        { method: 'POST', body: JSON.stringify(parsedRequest) }, deadlineSignal,
+      )).body);
   }
 }

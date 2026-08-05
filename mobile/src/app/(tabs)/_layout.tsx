@@ -1,13 +1,19 @@
-import { Tabs } from 'expo-router';
+import { Redirect, Tabs } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { useAppTheme } from '@/design/theme';
 import { getNativeTabRoutes } from '@/navigation/tabRoutes';
+import { isDevelopmentPreviewEnabled, useMobileRuntime } from '@/runtime/context';
 
 export default function TabLayout() {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
   const tabRoutes = getNativeTabRoutes();
+  const { snapshot } = useMobileRuntime();
+
+  if (!isDevelopmentPreviewEnabled(__DEV__) && ['STARTING', 'SIGNED_OUT', 'AUTHENTICATING'].includes(snapshot.phase)) {
+    return <Redirect href="/sign-in" />;
+  }
 
   return (
     <Tabs

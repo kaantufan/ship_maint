@@ -1,5 +1,6 @@
 import type { SqlDatabase } from '@/db/types';
 import {
+  advanceQueuedWorkForSync,
   pauseOrResumeDraft,
   queueWorkDraftOffline,
   readWorkReceiptState,
@@ -19,6 +20,7 @@ class WorkDatabase implements SqlDatabase {
   receipt: { state: string; change_state: string | null } | null = null;
   committed = false;
   operationRows: { op_id: string; batch_id: string }[] = [];
+  stages = new Map<number, { state: string; operation_ids_json: string; batch_id: string | null }>();
   durableEvidence: { server_id: string | null; sync_state: string; payload_json: string } | null = {
     server_id: ids.attachmentId,
     sync_state: 'REMOTE_AVAILABLE',
@@ -29,15 +31,30 @@ class WorkDatabase implements SqlDatabase {
   async execAsync() {}
   async runAsync(sql: string, ...params: any[]) {
     this.runs.push({ sql, params });
-    if (sql.includes('INSERT INTO work_item')) this.storedPayload = params[7];
+    if (sql.includes('INSERT INTO work_item')) this.storedPayload = params[8];
     if (sql.includes('INSERT INTO operation_envelope')) {
       this.operationRows.push({ op_id: params[0], batch_id: params[1] });
     }
+    if (sql.includes('DELETE FROM work_submission_stage')) this.stages.clear();
+    if (sql.includes('INSERT INTO work_submission_stage')) {
+      this.stages.set(params[4], { state: 'QUEUED', operation_ids_json: params[5], batch_id: null });
+    }
+    if (sql.includes("UPDATE work_submission_stage SET state='SEALED'")) {
+      const stage = this.stages.get(params[6]);
+      if (stage) this.stages.set(params[6], { ...stage, state: 'SEALED', batch_id: params[0] });
+    }
+    if (sql.includes("UPDATE work_submission_stage SET state='APPLIED'")) {
+      const stage = this.stages.get(params[5]);
+      if (stage) this.stages.set(params[5], { ...stage, state: 'APPLIED' });
+    }
     return { changes: 1, lastInsertRowId: 0 };
   }
-  async getFirstAsync<T>(sql: string) {
+  async getFirstAsync<T>(sql: string, ...params: any[]) {
     if (sql.includes('FROM evidence_metadata')) return this.durableEvidence as T;
     if (sql.includes('FROM sync_batch_runtime')) return this.receipt as T;
+    if (sql.includes('FROM work_submission_stage')) {
+      return (this.stages.get(params[4]) ?? null) as T | null;
+    }
     if (sql.includes('FROM work_item') && this.storedPayload) return { payload_json: this.storedPayload } as T;
     return null;
   }
@@ -60,7 +77,9 @@ const ids = {
   checklist: ['00000000-0000-4000-8000-000000000011', '00000000-0000-4000-8000-000000000012', '00000000-0000-4000-8000-000000000013'] as const,
 };
 const work: CachedAssignedWork = {
-  ...ids, checklistItemIds: ids.checklist, meteredPartId: ids.partId, meterExpectedVersion: 4,
+  ...ids,
+  checklistItems: ids.checklist.map((id, index) => ({ id, description: `Checklist ${index + 1}`, expectedCompleted: false })),
+  meteredPartId: ids.partId, meterExpectedVersion: 4,
   baseVersion: '7', title: 'Server-provided work', assetName: 'Server-provided asset', updatedAt: '2026-08-05T00:00:00.000Z',
 };
 const evidence = {
@@ -144,18 +163,30 @@ describe('P0 work execution adapter', () => {
     await expect(readWorkReceiptState({ database, batchId: 'batch' })).resolves.toBe('APPLIED');
   });
 
-  it('seals the real immutable Task5A batch only after an opaque attachment is available', async () => {
+  it('seals the durable submission chain in dependency-safe batches only after an opaque attachment is available', async () => {
     const database = new WorkDatabase();
     const pending = await queueWorkDraftOffline(database, completeDraft(), new Date('2026-08-05T00:02:00.000Z'));
-    const sealed = await sealQueuedWorkForSync(context(database), pending, availableAttachment);
-    expect(sealed.status).toBe('QUEUED');
-    expect(sealed.batchId).toMatch(/^[0-9a-f-]{36}$/);
-    const wire = database.runs.find(({ sql }) => sql.includes('INSERT INTO sync_batch_wire'))!;
-    const batch = JSON.parse(wire.params[3]);
-    expect(batch.operations).toHaveLength(7);
-    expect(batch.operations.find((entry: any) => entry.operationType === 'EVIDENCE_DESCRIPTOR_APPEND').payload).toEqual({ attachmentId: ids.attachmentId });
-    expect(batch.operations.find((entry: any) => entry.operationType === 'MEASUREMENT_APPEND')).toMatchObject({ entityId: ids.partId, payload: { reading: 901.5, expectedVersion: 4 } });
-    expect(batch.operations.find((entry: any) => entry.operationType === 'WORK_ORDER_COMPLETION_SUBMIT').payload.actualHours).toBeCloseTo(2 / 60);
+    const submissionContext = context(database);
+    let sealed = await sealQueuedWorkForSync(submissionContext, pending, availableAttachment);
+    expect(sealed).toMatchObject({ status: 'QUEUED', submissionStage: 0 });
+    sealed = await advanceQueuedWorkForSync(submissionContext, { ...sealed, status: 'APPLIED' });
+    expect(sealed).toMatchObject({ status: 'QUEUED', submissionStage: 1 });
+    sealed = await advanceQueuedWorkForSync(submissionContext, { ...sealed, status: 'APPLIED' });
+    expect(sealed).toMatchObject({ status: 'QUEUED', submissionStage: 2 });
+    sealed = await advanceQueuedWorkForSync(submissionContext, { ...sealed, status: 'APPLIED' });
+    expect(sealed).toMatchObject({ status: 'APPLIED', submissionStage: 2 });
+    const batches = database.runs
+      .filter(({ sql }) => sql.includes('INSERT INTO sync_batch_wire'))
+      .map(({ params }) => JSON.parse(params[3]));
+    expect(batches.map((batch) => batch.operations.length)).toEqual([1, 3, 3]);
+    expect(batches[0].operations[0].operationType).toBe('WORK_ORDER_START');
+    expect(batches[1].operations.every((entry: any) => entry.operationType === 'CHECKLIST_ITEM_CAS')).toBe(true);
+    expect(batches[2].operations.find((entry: any) => entry.operationType === 'EVIDENCE_DESCRIPTOR_APPEND').payload)
+      .toEqual({ attachmentId: ids.attachmentId });
+    expect(batches[2].operations.find((entry: any) => entry.operationType === 'MEASUREMENT_APPEND'))
+      .toMatchObject({ entityId: ids.partId, payload: { reading: 901.5, expectedVersion: 4 } });
+    expect(batches[2].operations.find((entry: any) => entry.operationType === 'WORK_ORDER_COMPLETION_SUBMIT').payload.actualHours)
+      .toBeCloseTo(2 / 60);
   });
 
   it('never seals from a pending scan receipt or connectivity alone', async () => {
@@ -210,13 +241,15 @@ describe('P0 work execution adapter', () => {
   it('fails closed when only part of a prepared operation set exists', async () => {
     const database = new WorkDatabase();
     const pending = await queueWorkDraftOffline(database, completeDraft());
-    await expect(sealQueuedWorkForSync({
-      ...context(database),
+    const submissionContext = context(database);
+    const startBatch = await sealQueuedWorkForSync(submissionContext, pending, availableAttachment);
+    await expect(advanceQueuedWorkForSync({
+      ...submissionContext,
       checkpoint: async () => { throw new Error('PROCESS_KILLED'); },
-    }, pending, availableAttachment)).rejects.toThrow('PROCESS_KILLED');
+    }, { ...startBatch, status: 'APPLIED' })).rejects.toThrow('PROCESS_KILLED');
     const afterRelaunch = await restoreWorkDraft({ database, ...ids });
     database.operationRows.pop();
-    await expect(sealQueuedWorkForSync(context(database), afterRelaunch!, availableAttachment))
+    await expect(sealQueuedWorkForSync(submissionContext, afterRelaunch!, availableAttachment))
       .rejects.toThrow('WORK_BATCH_RECOVERY_INTEGRITY_FAILED');
   });
 
@@ -227,12 +260,59 @@ describe('P0 work execution adapter', () => {
     expect(database.runs).toHaveLength(0);
   });
 
+  it('durably plans 500 checklist items offline, survives relaunch, and converges sequential batches', async () => {
+    const uuid = (index: number) => `10000000-0000-4000-8000-${index.toString(16).padStart(12, '0')}`;
+    const largeWork: CachedAssignedWork = {
+      ...work,
+      checklistItems: Array.from({ length: 500 }, (_, index) => ({
+        id: uuid(index + 1),
+        description: `Server checklist ${index + 1}`,
+        expectedCompleted: false,
+      })),
+    };
+    const started = startDraft(largeWork, '2026-08-05T00:00:00.000Z');
+    const largeDraft: WorkExecutionDraft = {
+      ...started,
+      checklist: started.checklist.map((item) => ({ ...item, answer: 'YES' as const })),
+      meter: { ...started.meter, value: '901.5' },
+      evidence,
+    };
+    const database = new WorkDatabase();
+    let nextOperationId = 1_000;
+    const queued = await queueWorkDraftOffline(
+      database,
+      largeDraft,
+      new Date('2026-08-05T00:02:00.000Z'),
+      () => uuid(nextOperationId++),
+    );
+    expect(queued).toMatchObject({ status: 'PENDING_EVIDENCE', submissionStage: 0 });
+    expect(queued.submissionOperationIds).toHaveLength(504);
+    expect(database.stages.size).toBe(12);
+    expect(database.operationRows).toHaveLength(0);
+
+    const relaunched = await restoreWorkDraft({ database, ...ids });
+    expect(relaunched?.submissionOperationIds).toEqual(queued.submissionOperationIds);
+    const submissionContext = context(database);
+    let current = await sealQueuedWorkForSync(submissionContext, relaunched!, availableAttachment);
+    while (current.status !== 'APPLIED') {
+      current = await advanceQueuedWorkForSync(submissionContext, { ...current, status: 'APPLIED' });
+    }
+    const batchSizes = database.runs
+      .filter(({ sql }) => sql.includes('INSERT INTO sync_batch_wire'))
+      .map(({ params }) => JSON.parse(params[3]).operations.length);
+    expect(batchSizes).toEqual([1, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 3]);
+    expect(current.submissionBatchIds).toHaveLength(12);
+    expect(database.operationRows).toHaveLength(504);
+    expect([...database.stages.values()].every(({ state }) => state === 'APPLIED')).toBe(true);
+  });
+
   it('creates a new immutable operation set for conflict correction', async () => {
     const database = new WorkDatabase();
     const conflicted = { ...completeDraft(), status: 'CONFLICT' as const, batchId: 'old-batch' };
     const corrected = await submitConflictCorrection(context(database), conflicted, '00000000-0000-4000-8000-000000000099', availableAttachment);
     expect(corrected.batchId).not.toBe('old-batch');
     expect(corrected.correctionForOpId).toBe('00000000-0000-4000-8000-000000000099');
-    expect(database.runs.filter(({ sql }) => sql.includes('INSERT INTO operation_envelope'))).toHaveLength(7);
+    expect(corrected.submissionOperationIds).toHaveLength(7);
+    expect(database.runs.filter(({ sql }) => sql.includes('INSERT INTO operation_envelope'))).toHaveLength(1);
   });
 });

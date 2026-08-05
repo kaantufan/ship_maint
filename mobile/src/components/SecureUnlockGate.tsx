@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useAppTheme } from '@/design/theme';
@@ -9,9 +9,11 @@ export type UnlockState = 'LOCKED' | 'UNLOCKING' | 'UNLOCKED' | 'REVOKED' | 'KEY
 export function SecureUnlockGate({
   children,
   initialState = 'LOCKED',
+  lock,
   unlock,
 }: React.PropsWithChildren<{
   initialState?: Extract<UnlockState, 'LOCKED' | 'REVOKED' | 'KEY_UNAVAILABLE'>;
+  lock?(session: PrincipalVaultSession): Promise<void>;
   unlock(): Promise<PrincipalVaultSession>;
 }>) {
   const { t } = useTranslation();
@@ -21,8 +23,14 @@ export function SecureUnlockGate({
     state: initialState,
   });
   const session = useRef<PrincipalVaultSession | null>(null);
+  const lockRef = useRef(lock);
   const mounted = useRef(true);
   const unlockGuard = useMemo(() => ({ cancelled: false, initialState }), [initialState]);
+  const closeSession = useCallback(
+    (opened: PrincipalVaultSession) => lockRef.current?.(opened) ?? opened.lock(),
+    [],
+  );
+  useEffect(() => { lockRef.current = lock; }, [lock]);
   if (gate.observedInitialState !== initialState) {
     setGate({ observedInitialState: initialState, state: initialState });
   }
@@ -36,9 +44,9 @@ export function SecureUnlockGate({
       mounted.current = false;
       const current = session.current;
       session.current = null;
-      if (current) void Promise.resolve(current.lock()).catch(() => undefined);
+      if (current) void Promise.resolve(closeSession(current)).catch(() => undefined);
     };
-  }, []);
+  }, [closeSession]);
 
   useEffect(() => () => { unlockGuard.cancelled = true; }, [unlockGuard]);
 
@@ -46,8 +54,8 @@ export function SecureUnlockGate({
     if (initialState === 'LOCKED') return;
     const current = session.current;
     session.current = null;
-    if (current) void Promise.resolve(current.lock()).catch(() => undefined);
-  }, [initialState]);
+    if (current) void Promise.resolve(closeSession(current)).catch(() => undefined);
+  }, [closeSession, initialState]);
 
   const unlockVault = async () => {
     if (effectiveState !== 'LOCKED') return;
@@ -55,7 +63,7 @@ export function SecureUnlockGate({
     try {
       const opened = await unlock();
       if (!mounted.current || unlockGuard.cancelled || unlockGuard.initialState !== 'LOCKED') {
-        await opened.lock();
+        await closeSession(opened);
         return;
       }
       session.current = opened;

@@ -10,6 +10,12 @@ const TokenResponseSchema = z.object({
 
 export type SessionState = 'ANONYMOUS' | 'AUTHENTICATED' | 'SIGN_IN_REQUIRED';
 
+function isExplicitRefreshRejection(error: unknown): error is { status: number; code: string } {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as { status?: unknown; code?: unknown };
+  return (candidate.status === 401 || candidate.status === 403) && typeof candidate.code === 'string';
+}
+
 export class MemoryAccessSession {
   private accessToken: string | null = null;
   private refreshFlight: Promise<string> | null = null;
@@ -18,9 +24,10 @@ export class MemoryAccessSession {
   private state: SessionState = 'ANONYMOUS';
 
   constructor(
-    private readonly scope: { companyId: string; principalId: string },
+    private readonly scope: { companyId: string; principalId: string } | null,
     private readonly secretStore: SecureSecretStore,
     private readonly refreshRequest: (refreshToken: string) => Promise<unknown>,
+    private readonly refreshSecretName?: string,
   ) {}
 
   currentState(): SessionState { return this.state; }
@@ -34,11 +41,17 @@ export class MemoryAccessSession {
     return mutation;
   }
 
+  private async tokenSecretName(): Promise<string> {
+    if (this.refreshSecretName) return this.refreshSecretName;
+    if (!this.scope) throw new Error('REFRESH_TOKEN_SCOPE_MISSING');
+    return scopedSecretName('REFRESH_TOKEN', this.scope.companyId, this.scope.principalId);
+  }
+
   async publishLogin(tokens: unknown): Promise<void> {
     const parsed = TokenResponseSchema.parse(tokens);
     const generation = ++this.generation;
     this.accessToken = null;
-    const name = await scopedSecretName('REFRESH_TOKEN', this.scope.companyId, this.scope.principalId);
+    const name = await this.tokenSecretName();
     try {
       if (generation !== this.generation) throw new Error('SESSION_GENERATION_CHANGED');
       await this.mutateSecret(() => this.secretStore.set(name, parsed.refreshToken, 'REFRESH_TOKEN'));
@@ -55,13 +68,14 @@ export class MemoryAccessSession {
     if (this.refreshFlight) return this.refreshFlight;
     const generation = this.generation;
     this.refreshFlight = (async () => {
-      const name = await scopedSecretName('REFRESH_TOKEN', this.scope.companyId, this.scope.principalId);
+      const name = await this.tokenSecretName();
       const refreshToken = await this.secretStore.get(name, 'REFRESH_TOKEN');
       if (!refreshToken) throw new Error('REFRESH_TOKEN_MISSING');
       let response: unknown;
       try {
         response = await this.refreshRequest(refreshToken);
       } catch (cause) {
+        if (isExplicitRefreshRejection(cause)) throw cause;
         throw new Error('REFRESH_AMBIGUOUS', { cause });
       }
       const parsed = TokenResponseSchema.parse(response);
@@ -104,7 +118,7 @@ export class MemoryAccessSession {
     if (expectedGeneration !== this.generation) return false;
     this.requireSignIn();
     const logoutGeneration = this.generation;
-    const name = await scopedSecretName('REFRESH_TOKEN', this.scope.companyId, this.scope.principalId);
+    const name = await this.tokenSecretName();
     const removed = await this.mutateSecret(async () => {
       if (logoutGeneration !== this.generation) return false;
       await this.secretStore.remove(name);

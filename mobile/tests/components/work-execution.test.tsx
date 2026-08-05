@@ -13,7 +13,11 @@ const ids = {
   companyId: '00000000-0000-4000-8000-000000000001', principalId: '00000000-0000-4000-8000-000000000002',
   facilityId: '00000000-0000-4000-8000-000000000003', localId: '00000000-0000-4000-8000-000000000004',
   workOrderId: '00000000-0000-4000-8000-000000000005', meteredPartId: '00000000-0000-4000-8000-000000000006',
-  checklistItemIds: ['00000000-0000-4000-8000-000000000007', '00000000-0000-4000-8000-000000000008', '00000000-0000-4000-8000-000000000009'] as const,
+  checklistItems: [
+    { id: '00000000-0000-4000-8000-000000000007', description: 'Safety isolation verified', expectedCompleted: false },
+    { id: '00000000-0000-4000-8000-000000000008', description: 'Fluid level checked', expectedCompleted: false },
+    { id: '00000000-0000-4000-8000-000000000009', description: 'Guards refitted', expectedCompleted: false },
+  ] as const,
 };
 const work: CachedAssignedWork = { ...ids, meterExpectedVersion: 2, baseVersion: '7', title: 'Assigned work', assetName: 'Pump', updatedAt: '2026-08-05T00:00:00.000Z' };
 const evidence: EvidenceRecord = {
@@ -34,7 +38,13 @@ test('secure unlock gate renders protected children only after an awaited vault 
   expect(unlock).toHaveBeenCalledTimes(1);
   expect(view.getByTestId('secure-unlock-action')).toBeDisabled();
   const lock = jest.fn(async () => undefined);
-  release({ database: {} as never, databaseName: 'vault.db', vaultId: 'vault', lock });
+  release({
+    database: {} as never,
+    databaseName: 'vault.db',
+    vaultId: 'vault',
+    scope: { companyId: ids.companyId, principalId: ids.principalId },
+    lock,
+  });
   await waitFor(() => expect(view.getByText('Secret work')).toBeOnTheScreen());
   view.rerender(<SecureUnlockGate initialState="REVOKED" unlock={unlock}><Text>Secret work</Text></SecureUnlockGate>);
   expect(view.queryByTestId('secure-unlock-action')).toBeNull();
@@ -170,6 +180,28 @@ test('viewer mutation is disabled and receipt truth never equates accepted with 
   expect(receipt.queryByText('Applied')).toBeNull();
 });
 
+test.each(['VIEWER', 'REQUESTER'] as const)('a stale mounted draft exposes no mutation controls after a %s downgrade', (role) => {
+  const onDraftChange = jest.fn();
+  const onQueue = jest.fn();
+  const view = render(<WorkExecutionRunner
+    cachedWork={work}
+    initialDraft={startForTest()}
+    onCaptureCleanupFailure={jest.fn()}
+    onDiscardEvidence={jest.fn()}
+    onDraftChange={onDraftChange}
+    onProtectPhoto={async () => evidence}
+    onQueue={onQueue}
+    role={role}
+  />);
+  expect(view.getByTestId('work-mutation-denied')).toBeOnTheScreen();
+  expect(view.queryByTestId('pause-resume')).toBeNull();
+  expect(view.queryByTestId('meter-input')).toBeNull();
+  expect(view.queryByTestId('add-evidence')).toBeNull();
+  expect(view.queryByTestId('offline-submit')).toBeNull();
+  expect(onDraftChange).not.toHaveBeenCalled();
+  expect(onQueue).not.toHaveBeenCalled();
+});
+
 test('tablet breakpoint changes header layout without absolute positioning or manual RTL reversal', () => {
   const initial = {
     ...startForTest(),
@@ -183,10 +215,10 @@ test('tablet breakpoint changes header layout without absolute positioning or ma
 function startForTest(): WorkExecutionDraft {
   return {
     ...work,
-    checklist: work.checklistItemIds.map((id) => ({ id, expectedCompleted: false, answer: null })) as unknown as WorkExecutionDraft['checklist'],
+    checklist: work.checklistItems.map((item) => ({ ...item, answer: null })) as WorkExecutionDraft['checklist'],
     meter: { partId: work.meteredPartId, expectedVersion: work.meterExpectedVersion, value: '' }, evidence: null,
     startedAt: '2026-08-05T00:00:00.000Z', activeSegmentStartedAt: '2026-08-05T00:00:00.000Z', pausedAt: null, elapsedSeconds: 0, status: 'LOCAL_DRAFT', batchId: null,
-    submissionOperationIds: null, remoteAttachmentId: null,
+    submissionOperationIds: null, submissionBatchIds: null, submissionStage: null, remoteAttachmentId: null,
     correctionForOpId: null, updatedAt: '2026-08-05T00:00:00.000Z',
   };
 }

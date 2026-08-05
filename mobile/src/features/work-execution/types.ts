@@ -23,11 +23,12 @@ export type WorkExecutionDraft = {
   baseVersion: string;
   title: string;
   assetName: string;
-  checklist: readonly [
-    { id: string; expectedCompleted: boolean; answer: ChecklistAnswer },
-    { id: string; expectedCompleted: boolean; answer: ChecklistAnswer },
-    { id: string; expectedCompleted: boolean; answer: ChecklistAnswer },
-  ];
+  checklist: readonly {
+    id: string;
+    description: string;
+    expectedCompleted: boolean;
+    answer: ChecklistAnswer;
+  }[];
   meter: { partId: string; expectedVersion: number; value: string };
   evidence: EvidenceRecord | null;
   startedAt: string | null;
@@ -37,6 +38,8 @@ export type WorkExecutionDraft = {
   status: WorkExecutionReceiptState;
   batchId: string | null;
   submissionOperationIds: readonly string[] | null;
+  submissionBatchIds: readonly string[] | null;
+  submissionStage: number | null;
   remoteAttachmentId: string | null;
   correctionForOpId: string | null;
   updatedAt: string;
@@ -46,7 +49,7 @@ export type CachedAssignedWork = Pick<
   WorkExecutionDraft,
   'companyId' | 'principalId' | 'facilityId' | 'localId' | 'workOrderId' | 'baseVersion' | 'title' | 'assetName'
 > & {
-  checklistItemIds: readonly [string, string, string];
+  checklistItems: readonly { id: string; description: string; expectedCompleted: boolean }[];
   meteredPartId: string;
   meterExpectedVersion: number;
   updatedAt: string;
@@ -61,11 +64,7 @@ export function canExecuteAssignedWork(role: WorkExecutionRole): boolean {
 export function startDraft(work: CachedAssignedWork, now: string): WorkExecutionDraft {
   return {
     ...work,
-    checklist: [
-      { id: work.checklistItemIds[0], expectedCompleted: false, answer: null },
-      { id: work.checklistItemIds[1], expectedCompleted: false, answer: null },
-      { id: work.checklistItemIds[2], expectedCompleted: false, answer: null },
-    ],
+    checklist: work.checklistItems.map((item) => ({ ...item, answer: null })),
     meter: { partId: work.meteredPartId, expectedVersion: work.meterExpectedVersion, value: '' },
     evidence: null,
     startedAt: now,
@@ -75,6 +74,8 @@ export function startDraft(work: CachedAssignedWork, now: string): WorkExecution
     status: 'LOCAL_DRAFT',
     batchId: null,
     submissionOperationIds: null,
+    submissionBatchIds: null,
+    submissionStage: null,
     remoteAttachmentId: null,
     correctionForOpId: null,
     updatedAt: now,

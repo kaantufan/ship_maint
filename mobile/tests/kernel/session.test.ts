@@ -2,6 +2,13 @@ import { MemoryAccessSession } from '@/auth/session';
 import { MobileLogoutCoordinator } from '@/auth/logoutCoordinator';
 import type { SqlDatabase } from '@/db/types';
 import * as Crypto from 'expo-crypto';
+import {
+  ACTIVE_REFRESH_TOKEN_KEY,
+  activateVaultSlot,
+  loadActiveVaultSlot,
+  persistActiveVaultSlot,
+  type ActiveVaultSlot,
+} from '@/runtime/sessionLocator';
 
 const scope = {
   companyId: '00000000-0000-4000-8000-000000000001',
@@ -13,6 +20,63 @@ const evidenceLifecycle = () => ({
 });
 
 describe('mobile token session', () => {
+  it('keeps access tokens memory-only and stores refresh plus an opaque vault slot under fixed aliases', async () => {
+    const secrets = new Map<string, string>();
+    const writes: { key: string; value: string; secretClass: string }[] = [];
+    const store = {
+      get: async (key: string) => secrets.get(key) ?? null,
+      set: async (key: string, value: string, secretClass: string) => {
+        writes.push({ key, value, secretClass });
+        secrets.set(key, value);
+      },
+      remove: jest.fn(),
+    };
+    const session = new MemoryAccessSession(null, store as never, async () => tokens('rotated'), ACTIVE_REFRESH_TOKEN_KEY);
+    await session.publishLogin(tokens('initial'));
+    await persistActiveVaultSlot(store as never, {
+      version: 1,
+      slot: '10000000-0000-4000-8000-000000000001',
+      slots: ['10000000-0000-4000-8000-000000000001'],
+    });
+    expect(session.currentAccessToken()).toBe('access-initial');
+    expect(await loadActiveVaultSlot(store as never)).toEqual({
+      version: 1, slot: '10000000-0000-4000-8000-000000000001',
+      slots: ['10000000-0000-4000-8000-000000000001'],
+    });
+    expect(writes.find(({ key }) => key === ACTIVE_REFRESH_TOKEN_KEY)).toMatchObject({
+      value: 'refresh-initial', secretClass: 'REFRESH_TOKEN',
+    });
+    expect(JSON.stringify(writes)).not.toContain('access-initial');
+    expect(JSON.stringify(writes)).not.toContain(scope.companyId);
+    expect(JSON.stringify(writes)).not.toContain(scope.principalId);
+  });
+
+  it('retains a bounded opaque slot directory for A to B to A principal recovery without storing scope metadata', async () => {
+    const stored = new Map<string, string>();
+    const store = {
+      get: async (key: string) => stored.get(key) ?? null,
+      set: async (key: string, value: string) => { stored.set(key, value); },
+      remove: jest.fn(),
+    };
+    const first = '10000000-0000-4000-8000-000000000001';
+    const second = '20000000-0000-4000-8000-000000000002';
+    let locator: ActiveVaultSlot = { version: 1, slot: first, slots: [first] };
+    locator = activateVaultSlot(locator, second);
+    locator = activateVaultSlot(locator, first);
+    await persistActiveVaultSlot(store as never, locator);
+    await expect(loadActiveVaultSlot(store as never)).resolves.toEqual({
+      version: 1,
+      slot: first,
+      slots: [first, second],
+    });
+    const encoded = JSON.stringify([...stored.values()]);
+    expect(encoded).not.toContain(scope.companyId);
+    expect(encoded).not.toContain(scope.principalId);
+    expect(encoded).not.toContain('companyId');
+    expect(encoded).not.toContain('principalId');
+    expect(encoded).not.toContain('facilityId');
+  });
+
   it('single-flights 100 parallel unauthorized responses and never retries an old token', async () => {
     let stored = 'refresh-old';
     const store = {

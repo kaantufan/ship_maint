@@ -61,5 +61,6 @@
     },
     "preview": { "disclaimer": "Development Preview — fixture data only; no production capability is claimed.", "workTitle": "Inspect emergency bilge pump", "assetName": "Bilge pump BP-04", "facility": "Drydock 2", "identity": "Mara Chen · Technician" }
   },
-  "fixtures": { "facility": "Drydock 2", "identity": "Mara Chen · Technician" }
+  "fixtures": { "facility": "Drydock 2", "identity": "Mara Chen · Technician" },
+  "runtime": { "signIn": { "title": "Sign in to Neryth", "description": "Use your workspace and account credentials. Device access is verified before offline work is unlocked.", "workspace": "Workspace", "identifier": "Email or username", "password": "Password", "error": "Sign-in failed ({{code}}).", "working": "Signing in", "action": "Sign in" }, "assignedWorkUnavailable": { "title": "Assigned work unavailable", "description": "The server did not provide an executable assigned-work projection. No sample work was substituted." }, "authorizationBlocked": { "title": "Authorization refresh required", "description": "Work is locked because device, facility, or authorization access changed. Reconnect and sign in again." }, "offlineCachedWork": "Offline — showing authorized work cached in this device vault." }
 }
