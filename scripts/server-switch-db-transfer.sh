@@ -105,6 +105,10 @@ load_owner_environment() {
         echo "CUTOVER_WRITE_MODE must be blocked on this host." >&2
         return 1
     fi
+    if [ "${CUTOVER_CONTROL_PLANE_COMMISSIONING:-false}" != false ]; then
+        echo "CUTOVER_CONTROL_PLANE_COMMISSIONING must be false during database transfer." >&2
+        return 1
+    fi
     [[ "${APP_DB_USER:-neryth_app}" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || {
         echo "APP_DB_USER is unsafe for database-session verification." >&2
         return 1
@@ -133,13 +137,20 @@ validate_runtime_release() {
 }
 
 require_runtime_write_freeze() {
-    local service env_count probe
+    local service env_count commissioning_count probe
     for service in backend worker; do
         env_count=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' \
             "$(docker compose -f "$COMPOSE_FILE" ps -aq "$service")" \
             | grep -Fxc 'CUTOVER_WRITE_MODE=blocked' || true)
         [ "$env_count" -eq 1 ] || {
             echo "${service} runtime is not exactly write-blocked." >&2
+            return 1
+        }
+        commissioning_count=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' \
+            "$(docker compose -f "$COMPOSE_FILE" ps -aq "$service")" \
+            | grep -Fxc 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false' || true)
+        [ "$commissioning_count" -eq 1 ] || {
+            echo "${service} runtime still permits control-plane commissioning." >&2
             return 1
         }
     done

@@ -507,7 +507,11 @@ describe('maintenance photo authorization and compensation', () => {
 
         expect(res.statusCode).toBe(200);
         expect(db.photo.findFirst).toHaveBeenCalledWith({
-            where: { id: 'photo-1', maintenanceRecordId: 'maintenance-1' },
+            where: {
+                id: 'photo-1',
+                maintenanceRecordId: 'maintenance-1',
+                companyId: 'company-1',
+            },
             select: { id: true },
         });
         expect(db.photo.update).toHaveBeenCalledWith({
@@ -571,6 +575,54 @@ describe('maintenance photo authorization and compensation', () => {
 
         expect(res.statusCode).toBe(200);
         expect(db.photo.delete).toHaveBeenCalledWith({ where: { id: 'photo-1' } });
+    });
+
+    it.each([
+        ['delete', '/:id/photos/:photoId'],
+        ['patch', '/:id/photos/:photoId'],
+    ] as const)(
+        'rechecks immutable status under the parent lock before %s',
+        async (method, path) => {
+            db.maintenanceRecord.findFirst
+                .mockResolvedValueOnce(parent())
+                .mockResolvedValueOnce(parent({ status: MaintenanceStatus.APPROVED }));
+            const res = makeResponse();
+
+            await runPhotoWriteRoute(
+                method,
+                path,
+                {
+                    user: makeUser(),
+                    params: { id: 'maintenance-1', photoId: 'photo-1' },
+                    body: { caption: 'caption' },
+                } as never,
+                res,
+            );
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body.error.code).toBe('MAINTENANCE_IMMUTABLE');
+            expect(db.$queryRaw).toHaveBeenCalledOnce();
+            expect(db.photo.delete).not.toHaveBeenCalled();
+            expect(db.photo.update).not.toHaveBeenCalled();
+            expect(mockQueueStorageDeletion).not.toHaveBeenCalled();
+        },
+    );
+
+    it('rechecks facility access under the parent lock before deleting a photo', async () => {
+        db.maintenanceRecord.findFirst
+            .mockResolvedValueOnce(parent())
+            .mockResolvedValueOnce(null);
+        const res = makeResponse();
+
+        await runPhotoWriteRoute('delete', '/:id/photos/:photoId', {
+            user: makeUser(),
+            params: { id: 'maintenance-1', photoId: 'photo-1' },
+        } as never, res);
+
+        expect(res.statusCode).toBe(404);
+        expect(res.body.error.code).toBe('MAINTENANCE_NOT_FOUND');
+        expect(db.photo.delete).not.toHaveBeenCalled();
+        expect(mockQueueStorageDeletion).not.toHaveBeenCalled();
     });
 
     it('removes a stored file when the database insert fails', async () => {

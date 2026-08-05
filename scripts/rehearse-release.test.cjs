@@ -461,6 +461,10 @@ test('guarded launcher source keeps one owned lifecycle and production artifact 
   assert.match(source, /env -i/);
   assert.match(source, /backend\/dist\/index\.js/);
   assert.match(source, /EMAIL_FROM="Neryth Release Rehearsal <rehearsal@neryth\.test>"/);
+  assert.match(source, /CUTOVER_WRITE_MODE=enabled CUTOVER_CONTROL_PLANE_COMMISSIONING=false/);
+  assert.match(source, /STORAGE_PROVIDER=s3 S3_BUCKET=neryth-release-app S3_REGION=local/);
+  assert.match(source, /S3_ENDPOINT=https:\/\/127\.0\.0\.1:1/);
+  assert.match(source, /B2_BUCKET=neryth-release-backup/);
   assert.doesNotMatch(source, /ts-node\/register|npm run dev -- --host/);
   assert.match(source, /TERM_GRACE_SECONDS/);
   assert.match(source, /kill -KILL/);

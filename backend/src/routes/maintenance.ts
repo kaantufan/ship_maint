@@ -881,24 +881,39 @@ router.delete(
             const db = getTenantPrisma(user.companyId);
             const { id, photoId } = req.params;
 
-            const photo = await db.photo.findFirst({
-                where: {
-                    id: photoId,
-                    maintenanceRecordId: id,
-                    companyId: user.companyId,
-                },
-            });
-
-            if (!photo) {
-                sendPhotoError(res, 404, 'PHOTO_NOT_FOUND', 'Photo not found');
-                return;
-            }
-
             const deletion = await db.$transaction(async (tx) => {
+                const lockedRows = await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "maintenance_records"
+                    WHERE "id" = ${id}
+                      AND "companyId" = ${user.companyId}
+                    FOR UPDATE
+                `) as Array<{ id: string }>;
+                if (lockedRows.length === 0) return null;
+
+                await authorizePhotoWrite(
+                    tx as unknown as ReturnType<typeof getTenantPrisma>,
+                    user,
+                    id,
+                );
+                const photo = await tx.photo.findFirst({
+                    where: {
+                        id: photoId,
+                        maintenanceRecordId: id,
+                        companyId: user.companyId,
+                    },
+                });
+                if (!photo) return null;
+
                 const queued = await queueStorageDeletion(tx, user.companyId, photo.filePath);
                 await tx.photo.delete({ where: { id: photoId } });
                 return queued;
             });
+
+            if (!deletion) {
+                sendPhotoError(res, 404, 'PHOTO_NOT_FOUND', 'Photo not found');
+                return;
+            }
             let storageDeleted = false;
             try {
                 storageDeleted = await processStorageDeletion(
@@ -949,19 +964,40 @@ router.patch('/:id/photos/:photoId',
             const { id, photoId } = req.params;
             const { caption } = req.body;
 
-            const existing = await db.photo.findFirst({
-                where: { id: photoId, maintenanceRecordId: id },
-                select: { id: true },
+            const photo = await db.$transaction(async (tx) => {
+                const lockedRows = await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "maintenance_records"
+                    WHERE "id" = ${id}
+                      AND "companyId" = ${user.companyId}
+                    FOR UPDATE
+                `) as Array<{ id: string }>;
+                if (lockedRows.length === 0) return null;
+
+                await authorizePhotoWrite(
+                    tx as unknown as ReturnType<typeof getTenantPrisma>,
+                    user,
+                    id,
+                );
+                const existing = await tx.photo.findFirst({
+                    where: {
+                        id: photoId,
+                        maintenanceRecordId: id,
+                        companyId: user.companyId,
+                    },
+                    select: { id: true },
+                });
+                if (!existing) return null;
+
+                return tx.photo.update({
+                    where: { id: photoId },
+                    data: { caption }
+                });
             });
-            if (!existing) {
+            if (!photo) {
                 sendPhotoError(res, 404, 'PHOTO_NOT_FOUND', 'Photo not found');
                 return;
             }
-
-            const photo = await db.photo.update({
-                where: { id: photoId },
-                data: { caption }
-            });
 
             res.json({ success: true, data: toPhotoResponse(photo, id) });
         } catch (error) {
