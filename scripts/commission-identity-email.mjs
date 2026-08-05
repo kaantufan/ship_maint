@@ -4,7 +4,9 @@
 
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync, lstatSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync,
+} from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -94,6 +96,38 @@ const manualAssertions = {
 const requireManualAssertions = process.env.COMMISSION_REQUIRE_MANUAL_ASSERTIONS === 'true';
 const manualAssertionsPass = Object.values(manualAssertions).every((value) => value === 'pass');
 
+let turnstileTokens = [];
+
+function loadTurnstileTokens() {
+  if (process.env.COMMISSION_TURNSTILE_TOKEN) {
+    throw new Error('Live commissioning refuses the reusable COMMISSION_TURNSTILE_TOKEN; use COMMISSION_TURNSTILE_TOKENS_FILE.');
+  }
+  const tokenFile = process.env.COMMISSION_TURNSTILE_TOKENS_FILE ?? '';
+  if (!isAbsolute(tokenFile) || !existsSync(tokenFile)) {
+    throw new Error('COMMISSION_TURNSTILE_TOKENS_FILE must be an existing absolute owner-only file.');
+  }
+  const metadata = lstatSync(tokenFile);
+  if (metadata.isSymbolicLink() || !metadata.isFile() || (metadata.mode & 0o077) !== 0 || metadata.size > 64 * 1024) {
+    throw new Error('COMMISSION_TURNSTILE_TOKENS_FILE must be a regular owner-only file no larger than 64 KiB.');
+  }
+  const tokens = readFileSync(tokenFile, 'utf8').split(/\r?\n/).filter(Boolean);
+  if (
+    tokens.length === 0
+    || new Set(tokens).size !== tokens.length
+    || tokens.some((token) => token.length < 20 || token.length > 4096 || /\s/.test(token))
+  ) {
+    throw new Error('Turnstile token file must contain unique single-use tokens, one per non-empty line.');
+  }
+  secretValues.push(...tokens);
+  turnstileTokens = tokens;
+}
+
+function nextTurnstileToken() {
+  const token = turnstileTokens.shift();
+  if (!token) throw new Error('A fresh single-use Turnstile token is required for every login attempt.');
+  return token;
+}
+
 let baseUrl = '';
 let csrfCookie = '';
 let csrfToken = '';
@@ -160,9 +194,7 @@ async function login(identifier, password, expectedStatus = 200) {
       identifier,
       password,
       organization: process.env.COMMISSION_ORGANIZATION,
-      ...(process.env.COMMISSION_TURNSTILE_TOKEN
-        ? { turnstileToken: process.env.COMMISSION_TURNSTILE_TOKEN }
-        : {}),
+      ...(mode === 'live' ? { turnstileToken: nextTurnstileToken() } : {}),
     },
     expectedStatus,
   });
@@ -299,6 +331,10 @@ if (mode === 'live') {
   const localHttp = parsed.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(parsed.hostname)
     && process.env.COMMISSION_ALLOW_HTTP_LOCALHOST === 'true';
   if (parsed.protocol !== 'https:' && !localHttp) throw new Error('Live commissioning requires HTTPS.');
+  if (phase === 'reset' && (!requireManualAssertions || !manualAssertionsPass)) {
+    throw new Error('Live reset commissioning requires every manual mail assertion to be pass and COMMISSION_REQUIRE_MANUAL_ASSERTIONS=true.');
+  }
+  loadTurnstileTokens();
   baseUrl = parsed.origin;
   await request('csrf_bootstrap', '/api/health', { method: 'GET', expectedStatus: 200 });
   if (!csrfToken) throw new Error('Application did not issue a CSRF cookie.');

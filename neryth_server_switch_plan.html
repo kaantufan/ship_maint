@@ -46,7 +46,7 @@
     <div class="grid" aria-label="Temel hedefler">
       <div class="metric"><strong>server_switch</strong><span>Yetkili branch; exact-SHA deploy</span></div>
       <div class="metric"><strong>Pazar 02:00–04:00</strong><span>Europe/Istanbul cutover penceresi</span></div>
-      <div class="metric"><strong>İlk 60 dk blocked</strong><span>Yeni sistem business write kabul etmez</span></div>
+      <div class="metric"><strong>İlk 60 dk blocked</strong><span>Yeni sistem business write kabul etmez; eski sistem frozen kalır</span></div>
       <div class="metric"><strong>RPO ≤ 1 saat</strong><span>Encrypted, signed WAL archive</span></div>
       <div class="metric"><strong>RTO &lt; 4 saat</strong><span>Disposable PG16/pgvector PITR drill</span></div>
     </div>
@@ -58,7 +58,9 @@
       <li>Kullanıcının kirli çalışma dosyaları korunur; uygulama temiz worktree’de hazırlanır.</li>
       <li>Canlı SHA doğrulanır; ayrışma varsa canlı baz üzerinde release-overlay oluşturulur.</li>
       <li>Full test, security, E2E, rehearsal ve 100 VU kapıları exact SHA’da geçer.</li>
-      <li>Yeni origin 60 dakika <code>CUTOVER_WRITE_MODE=blocked</code> gözlenir.</li>
+      <li>Eski ve yeni origin write-blocked yapılır; eski hosttan final signed backup/checkpoint alınır.</li>
+      <li>Signed checkpoint’e bağlı backup boş hedef DB’ye restore edilir; migration, legacy media aktarımı ve sayımlar doğrulanır.</li>
+      <li>Ancak signed target evidence oluşunca DNS değiştirilir; yeni origin 60 dakika <code>CUTOVER_WRITE_MODE=blocked</code> gözlenir.</li>
       <li>Kimlik, mail, isolation, storage, monitor ve recovery gate’leri GO verirse writes açılır.</li>
       <li>İlk write sonrası DNS-only rollback yasaktır; forward-fix/PITR/uzlaştırma seçilir.</li>
       <li>Eski sistem yedi günlük gözlemden ve ayrı onaydan sonra emekli edilir.</li>
@@ -88,6 +90,7 @@
       <div class="metric"><strong>Ayrı backup bucket</strong><span>SSE-B2 + Object Lock + lifecycle read-back</span></div>
       <div class="metric"><strong>Nightly signed set</strong><span>Encrypted DB/uploads + signature-last commit</span></div>
       <div class="metric"><strong>Hourly WAL</strong><span>Remote commit olmadan plaintext spool silinmez</span></div>
+      <div class="metric"><strong>Signed DB transfer</strong><span>Source freeze → exact backup → empty-target restore → count/readiness proof</span></div>
     </div>
     <p>Delete işlemleri resource row ve durable outbox’ı aynı transaction’da yazar. Provider arızası client’a yanlış 500 üretmez; 202 pending ve bounded retry kullanılır. PITR drill migration, extension, kritik sayımlar, vector query ve release-image application smoke çalıştırır.</p>
   </section>
@@ -100,7 +103,7 @@
         <tr><td>Release</td><td class="no-go">SHA veya image digest uyuşmazlığı</td></tr>
         <tr><td>Isolation/RBAC</td><td class="no-go">Herhangi bir cross-tenant/facility leak veya yetki yükseltme</td></tr>
         <tr><td>Identity/mail</td><td class="no-go">Kayıt yan etkisi, replay, gerçek teslim veya signed feedback hatası</td></tr>
-        <tr><td>Recovery</td><td class="no-go">Backup/WAL stale, imza/provenance hatası veya PITR ≥4 saat</td></tr>
+        <tr><td>Recovery</td><td class="no-go">Backup/WAL stale, source/target checkpoint uyuşmazlığı, restore sayım farkı, imza/provenance hatası veya PITR ≥4 saat</td></tr>
         <tr><td>Monitoring</td><td class="no-go">Failure alert ya da bağımsız uptime teslim edilemiyor</td></tr>
         <tr><td>Blocked hour</td><td class="no-go">Kritik hata, write sızıntısı veya callback retry sözleşmesi bozuk</td></tr>
       </tbody>
