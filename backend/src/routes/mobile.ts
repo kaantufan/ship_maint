@@ -20,6 +20,10 @@ import { mobileAttachmentService } from '../services/mobileAttachmentService';
 import { mobileDeletionService } from '../services/mobileDeletionService';
 import { invalidateUserCache } from '../middleware/auth';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
+import {
+    MOBILE_CURRENT_PROTOCOL_VERSION,
+    assertSupportedMobileProtocol,
+} from '../services/mobileSyncProtocol';
 
 const router = Router();
 
@@ -48,6 +52,17 @@ function requiredString(record: Record<string, unknown>, key: string, max = 4_09
         throw new MobileApiError(400, 'MOBILE_AUTH_REQUEST_INVALID', `${key} is invalid`);
     }
     return value.trim();
+}
+
+function requestedMobileProtocolVersion(req: Request): number {
+    const header = req.headers['x-neryth-mobile-protocol-version'];
+    if (header === undefined) return MOBILE_CURRENT_PROTOCOL_VERSION;
+    if (typeof header !== 'string' || !/^[1-9][0-9]*$/.test(header)) {
+        assertSupportedMobileProtocol(Number.NaN);
+    }
+    const version = Number(header);
+    assertSupportedMobileProtocol(version);
+    return version;
 }
 
 export function createMobilePublicLimiter(max: number) {
@@ -139,7 +154,7 @@ router.post('/auth/logout', authenticateMobile, route(async (req, res) => {
 }));
 
 router.get('/me', authenticateMobile, route(async (req, res) => {
-    res.json(await mobileAuthorizationService.getSnapshot(req.mobileAuth!));
+    res.json(await mobileAuthorizationService.getSnapshot(req.mobileAuth!, requestedMobileProtocolVersion(req)));
 }));
 
 router.post('/devices', authenticateMobile, route(async (req, res) => {
@@ -168,7 +183,11 @@ router.put('/devices/:deviceId/push-token', authenticateMobile, route(async (req
 
 router.post('/bootstrap', authenticateMobile, route(async (req, res) => {
     exactObject(req.body ?? {}, []);
-    res.json(await mobileAuthorizationService.bootstrap(req.mobileAuth!, requestContext(req)));
+    res.json(await mobileAuthorizationService.bootstrap(
+        req.mobileAuth!,
+        requestContext(req),
+        requestedMobileProtocolVersion(req),
+    ));
 }));
 
 router.post('/offline-lease/refresh', authenticateMobile, route(async (req, res) => {
@@ -182,6 +201,7 @@ router.post('/offline-lease/refresh', authenticateMobile, route(async (req, res)
         requiredString(body, 'facilityId', 64),
         requestedDays as number | undefined,
         requestContext(req),
+        requestedMobileProtocolVersion(req),
     ));
 }));
 
@@ -205,7 +225,12 @@ router.get('/sync/changes', authenticateMobile, route(async (req, res) => {
     if (typeof facilityHeader !== 'string' || facilityHeader.length < 1 || facilityHeader.length > 64) {
         throw new MobileApiError(400, 'MOBILE_FACILITY_REQUIRED', 'x-neryth-facility-id header is required');
     }
-    res.json(await mobileSyncService.getChanges(req.mobileAuth!, facilityHeader, parsed.data));
+    res.json(await mobileSyncService.getChanges(
+        req.mobileAuth!,
+        facilityHeader,
+        parsed.data,
+        requestedMobileProtocolVersion(req),
+    ));
 }));
 
 router.post('/attachments/init', authenticateMobile, route(async (req, res) => {

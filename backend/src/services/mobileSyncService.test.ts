@@ -175,9 +175,9 @@ describe('mobile durable batch acceptance', () => {
         });
         const receipt = await service.acceptBatch(auth(), data.batch, { ipAddress: '127.0.0.1', requestId: 'request-1' });
 
-        expect(receipt).toMatchObject({ batchId: IDS.batch, status: 'ACCEPTED' });
+        expect(receipt).toMatchObject({ protocolVersion: 2, batchId: IDS.batch, status: 'ACCEPTED' });
         expect(receipt.operations).toEqual([
-            expect.objectContaining({ opId: IDS.operation, state: 'ACCEPTED', receiptId: expect.any(String) }),
+            expect.objectContaining({ protocolVersion: 2, opId: IDS.operation, state: 'ACCEPTED', receiptId: expect.any(String) }),
         ]);
         expect(state.db.$transaction).toHaveBeenCalledTimes(1);
         expect(state.batches).toHaveLength(1);
@@ -195,8 +195,9 @@ describe('mobile durable batch acceptance', () => {
         state.batches[0].status = 'PROCESSING';
         state.operations[0].status = 'PROCESSING';
         await expect(service.getBatch(auth(), IDS.batch)).resolves.toMatchObject({
+            protocolVersion: 2,
             status: 'ACCEPTED',
-            operations: [expect.objectContaining({ state: 'ACCEPTED' })],
+            operations: [expect.objectContaining({ protocolVersion: 2, state: 'ACCEPTED' })],
         });
 
         state.operations[0].status = 'APPLIED';
@@ -233,6 +234,8 @@ describe('mobile durable batch acceptance', () => {
         ]);
         const service = createMobileSyncService({ tenantDb: () => state.db, tokenService: data.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
         const page = await service.getChanges(auth(), IDS.facility, { limit: 100 });
+        expect(page.protocolVersion).toBe(2);
+        expect(page).not.toHaveProperty('hasMore');
         expect(page.cursor).toBeNull();
         expect(page.nextCursor).toEqual(expect.any(String));
         expect(page.changes).toEqual([
@@ -439,7 +442,7 @@ describe('mobile durable batch acceptance', () => {
             .rejects.toMatchObject({ statusCode: 409, code: 'IDEMPOTENCY_MISMATCH' });
     });
 
-    it('accepts protocol N-1 and rejects an expired lease before durable writes', async () => {
+    it('negotiates protocol N-1 across submit, poll and changes without adding v2-only pagination fields', async () => {
         const compatible = fixture(1);
         const compatibleState = database(compatible.publicKey);
         const compatibleService = createMobileSyncService({
@@ -448,8 +451,23 @@ describe('mobile durable batch acceptance', () => {
             cursorSecret: 'cursor-secret-at-least-32-characters',
             now: () => NOW,
         });
-        await expect(compatibleService.acceptBatch(auth(), compatible.batch, { ipAddress: 'x' }))
-            .resolves.toMatchObject({ batchId: IDS.batch, status: 'ACCEPTED' });
+        const accepted = await compatibleService.acceptBatch(auth(), compatible.batch, { ipAddress: 'x' });
+        expect(accepted).toMatchObject({ protocolVersion: 1, batchId: IDS.batch, status: 'ACCEPTED' });
+        expect(accepted.operations).toEqual([
+            expect.objectContaining({ protocolVersion: 1, opId: IDS.operation, state: 'ACCEPTED' }),
+        ]);
+
+        await expect(compatibleService.getBatch(auth(), IDS.batch)).resolves.toMatchObject({
+            protocolVersion: 1,
+            operations: [expect.objectContaining({ protocolVersion: 1 })],
+        });
+
+        const changes = await compatibleService.getChanges(auth(), IDS.facility, { limit: 10 }, 1);
+        expect(changes.protocolVersion).toBe(1);
+        expect(changes).not.toHaveProperty('hasMore');
+    });
+
+    it('rejects an expired lease before durable writes', async () => {
 
         const expired = fixture();
         const expiredState = database(expired.publicKey);
@@ -463,6 +481,45 @@ describe('mobile durable batch acceptance', () => {
             .rejects.toMatchObject({ statusCode: 403 });
         expect(expiredState.batches).toHaveLength(0);
         expect(expiredState.operations).toHaveLength(0);
+    });
+
+    it('rejects protocol ambiguity between a v1 batch and a v2 offline lease', async () => {
+        const compatible = fixture(1);
+        const current = fixture(2);
+        const state = database(compatible.publicKey);
+        const service = createMobileSyncService({
+            tenantDb: () => state.db,
+            tokenService: compatible.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+
+        await expect(service.acceptBatch(auth(), {
+            ...compatible.batch,
+            offlineLeaseToken: current.batch.offlineLeaseToken,
+        }, { ipAddress: 'x' })).rejects.toMatchObject({
+            statusCode: 403,
+            code: 'MOBILE_LEASE_STALE',
+        });
+        expect(state.batches).toHaveLength(0);
+        expect(state.operations).toHaveLength(0);
+    });
+
+    it('rejects unsupported change response negotiation with the canonical protocol error', async () => {
+        const data = fixture();
+        const state = database(data.publicKey);
+        const service = createMobileSyncService({
+            tenantDb: () => state.db,
+            tokenService: data.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+
+        await expect(service.getChanges(auth(), IDS.facility, { limit: 10 }, 3)).rejects.toMatchObject({
+            statusCode: 426,
+            code: 'MOBILE_PROTOCOL_UNSUPPORTED',
+        });
+        expect(state.db.facility.findFirst).not.toHaveBeenCalled();
     });
 
     it('persists same-entity ordering and rolls the complete ledger back if any operation insert fails', async () => {

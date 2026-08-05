@@ -82,6 +82,29 @@ describe('mobile authorization snapshots', () => {
         }));
     });
 
+    it('negotiates protocol N-1 consistently across snapshot, bootstrap, manifest and lease boundaries', async () => {
+        const db = database();
+        const service = createMobileAuthorizationService({ tenantDb: () => db, now: () => NOW });
+
+        const snapshot = await service.getSnapshot(auth(UserRole.TECHNICIAN), 1);
+        expect(snapshot.principal.protocolVersion).toBe(1);
+        expect(snapshot.facilities[0].manifest.protocolVersion).toBe(1);
+
+        const lease = await service.issueLease(
+            auth(UserRole.TECHNICIAN),
+            FACILITY_ID,
+            undefined,
+            { ipAddress: '127.0.0.1' },
+            1,
+        );
+        expect(lease.lease.protocolVersion).toBe(1);
+
+        const bootstrap = await service.bootstrap(auth(UserRole.TECHNICIAN), { ipAddress: '127.0.0.1' }, 1);
+        expect(bootstrap.principal.protocolVersion).toBe(1);
+        expect(bootstrap.facilities[0].manifest.protocolVersion).toBe(1);
+        expect(bootstrap.leases[0].lease.protocolVersion).toBe(1);
+    });
+
     it('rejects foreign facilities, viewer writes, and durations beyond the tenant policy', async () => {
         const service = createMobileAuthorizationService({ tenantDb: () => database(), now: () => NOW });
         await expect(service.issueLease(auth(UserRole.TECHNICIAN), '00000000-0000-4000-8000-000000000099', undefined, { ipAddress: 'x' }))

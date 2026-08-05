@@ -16,6 +16,7 @@ import {
     MOBILE_CURRENT_PROTOCOL_VERSION,
     MOBILE_MINIMUM_PROTOCOL_VERSION,
     MOBILE_SCHEMA_VERSION as MOBILE_SYNC_SCHEMA_VERSION,
+    assertSupportedMobileProtocol,
 } from './mobileSyncProtocol';
 
 export const MOBILE_PROTOCOL_VERSION = MOBILE_CURRENT_PROTOCOL_VERSION;
@@ -89,7 +90,8 @@ export function createMobileAuthorizationService(dependencies: {
 }) {
     const now = dependencies.now ?? (() => new Date());
 
-    async function resolveState(auth: MobileAuthContext) {
+    async function resolveState(auth: MobileAuthContext, protocolVersion: number) {
+        assertSupportedMobileProtocol(protocolVersion);
         const db = dependencies.tenantDb(auth.user.companyId);
         const company = await db.company.findFirst({
             where: { id: auth.user.companyId },
@@ -111,7 +113,7 @@ export function createMobileAuthorizationService(dependencies: {
         const authzVersion = toMobileWireAuthzVersion(auth.authzFingerprint);
         const assignedFacilityIds = facilities.map(({ id }) => id);
         const principal = MobilePrincipalSnapshotSchema.parse({
-            protocolVersion: MOBILE_PROTOCOL_VERSION,
+            protocolVersion,
             schemaVersion: MOBILE_SCHEMA_VERSION,
             companyId: auth.user.companyId,
             principalId: auth.user.id,
@@ -128,7 +130,7 @@ export function createMobileAuthorizationService(dependencies: {
             // capabilities are intentionally stripped for every mobile role.
             const capabilities = mobileFieldCapabilities(getFacilityCapabilities(auth.user as any, facility));
             const manifest = FacilityCapabilityManifestSchema.parse({
-                protocolVersion: MOBILE_PROTOCOL_VERSION,
+                protocolVersion,
                 schemaVersion: MOBILE_SCHEMA_VERSION,
                 companyId: auth.user.companyId,
                 facilityId: facility.id,
@@ -150,8 +152,8 @@ export function createMobileAuthorizationService(dependencies: {
         };
     }
 
-    async function getSnapshot(auth: MobileAuthContext) {
-        const state = await resolveState(auth);
+    async function getSnapshot(auth: MobileAuthContext, protocolVersion = MOBILE_PROTOCOL_VERSION) {
+        const state = await resolveState(auth, protocolVersion);
         return {
             principal: state.principal,
             facilities: state.facilitySnapshots.map(({ id, name, manifest }) => ({ id, name, manifest })),
@@ -183,8 +185,9 @@ export function createMobileAuthorizationService(dependencies: {
         facilityId: string,
         requestedDays: number | undefined,
         context: RequestContext,
+        protocolVersion = MOBILE_PROTOCOL_VERSION,
     ) {
-        const state = await resolveState(auth);
+        const state = await resolveState(auth, protocolVersion);
         if (state.features.mobileOfflineWritesDisabled === true) {
             throw new MobileApiError(403, 'MOBILE_OFFLINE_DISABLED', 'Offline authorization is disabled');
         }
@@ -202,7 +205,7 @@ export function createMobileAuthorizationService(dependencies: {
         const expiresAt = new Date(issuedAt.getTime() + days * 24 * 60 * 60 * 1000);
         const leaseId = crypto.randomUUID();
         const lease = OfflineAuthorizationLeaseSchema.parse({
-            protocolVersion: MOBILE_PROTOCOL_VERSION,
+            protocolVersion,
             schemaVersion: MOBILE_SCHEMA_VERSION,
             leaseId,
             companyId: auth.user.companyId,
@@ -222,7 +225,7 @@ export function createMobileAuthorizationService(dependencies: {
             deviceSessionId: auth.device.sessionId,
             leaseId,
             authzVersion: auth.authzFingerprint,
-            protocolVersion: MOBILE_PROTOCOL_VERSION,
+            protocolVersion,
             expiresAtSeconds: Math.floor(expiresAt.getTime() / 1_000),
         }, Math.floor(issuedAt.getTime() / 1_000));
         await state.db.activityLog.create({
@@ -240,19 +243,23 @@ export function createMobileAuthorizationService(dependencies: {
                 requestId: context.requestId,
                 ipAddress: context.ipAddress,
                 outcome: 'SUCCESS',
-                metadata: { days, protocolVersion: MOBILE_PROTOCOL_VERSION },
+                metadata: { days, protocolVersion },
             },
         });
         return { lease, leaseToken, authorizationRevision: auth.authzFingerprint };
     }
 
-    async function bootstrap(auth: MobileAuthContext, context: RequestContext) {
-        const snapshot = await getSnapshot(auth);
+    async function bootstrap(
+        auth: MobileAuthContext,
+        context: RequestContext,
+        protocolVersion = MOBILE_PROTOCOL_VERSION,
+    ) {
+        const snapshot = await getSnapshot(auth, protocolVersion);
         const leases = [];
         if (!snapshot.killSwitches.offlineWritesDisabled && auth.user.role !== UserRole.VIEWER) {
             for (const facility of snapshot.facilities) {
                 try {
-                    leases.push(await issueLease(auth, facility.id, undefined, context));
+                    leases.push(await issueLease(auth, facility.id, undefined, context, protocolVersion));
                 } catch (error) {
                     if (!(error instanceof MobileApiError) || error.code !== 'MOBILE_OFFLINE_WRITE_FORBIDDEN') throw error;
                 }

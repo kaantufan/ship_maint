@@ -61,7 +61,7 @@ function publicMobileStatus(status: string): string {
     return status === 'PROCESSING' ? 'ACCEPTED' : status;
 }
 
-function receipt(operation: any, now: Date) {
+function receipt(operation: any, now: Date, protocolVersion: number) {
     if (!operation?.id) {
         throw new MobileApiError(500, 'MOBILE_RECEIPT_INVALID', 'Durable mobile operation receipt is unavailable');
     }
@@ -69,7 +69,7 @@ function receipt(operation: any, now: Date) {
         throw new MobileApiError(500, 'MOBILE_RECEIPT_INVALID', 'Applied mobile operation is missing its server version');
     }
     return {
-        protocolVersion: MOBILE_CURRENT_PROTOCOL_VERSION,
+        protocolVersion,
         schemaVersion: MOBILE_SCHEMA_VERSION,
         opId: operation.opId,
         state: publicMobileStatus(operation.status),
@@ -144,7 +144,8 @@ function assertLeaseScope(claims: ReturnType<MobileTokenService['verifyLeaseToke
         || claims.facilityId !== batch.facilityId
         || claims.deviceId !== auth.device.id
         || claims.deviceSessionId !== auth.device.sessionId
-        || claims.authzVersion !== auth.authzFingerprint) {
+        || claims.authzVersion !== auth.authzFingerprint
+        || claims.protocolVersion !== batch.protocolVersion) {
         throw new MobileApiError(403, 'MOBILE_LEASE_STALE', 'Offline authorization lease no longer matches current authorization');
     }
     assertSupportedMobileProtocol(claims.protocolVersion);
@@ -348,14 +349,16 @@ export function createMobileSyncService(dependencies: {
         if (dependencies.wakeBatch) {
             void dependencies.wakeBatch(auth.user.companyId, batch.batchId).catch(() => undefined);
         }
+        const responseProtocolVersion = accepted.batch.protocolVersion;
+        assertSupportedMobileProtocol(responseProtocolVersion);
         const byOpId = new Map(accepted.operations.map((operation: any) => [operation.opId, operation]));
         return {
-            protocolVersion: MOBILE_CURRENT_PROTOCOL_VERSION,
+            protocolVersion: responseProtocolVersion,
             schemaVersion: MOBILE_SCHEMA_VERSION,
             batchId: batch.batchId,
             status: publicMobileStatus(accepted.batch.status),
             replayed: accepted.replayed,
-            operations: batch.operations.map((operation) => receipt(byOpId.get(operation.opId), now())),
+            operations: batch.operations.map((operation) => receipt(byOpId.get(operation.opId), now(), responseProtocolVersion)),
         };
     }
 
@@ -365,6 +368,7 @@ export function createMobileSyncService(dependencies: {
             where: { id: batchId, userId: auth.user.id, deviceId: auth.device.id },
         });
         if (!batch) throw new MobileApiError(404, 'MOBILE_BATCH_NOT_FOUND', 'Mobile sync batch not found');
+        assertSupportedMobileProtocol(batch.protocolVersion);
         const stored = await db.mobileSyncOperation.findMany({ where: { batchId }, orderBy: { batchOrder: 'asc' } });
         const byOpId = new Map(stored.map((operation: any) => [operation.opId, operation]));
         const operationOrder = Array.isArray(batch.operationOrder) ? batch.operationOrder : [...byOpId.keys()];
@@ -372,15 +376,21 @@ export function createMobileSyncService(dependencies: {
             void dependencies.wakeBatch(auth.user.companyId, batchId).catch(() => undefined);
         }
         return {
-            protocolVersion: MOBILE_CURRENT_PROTOCOL_VERSION,
+            protocolVersion: batch.protocolVersion,
             schemaVersion: MOBILE_SCHEMA_VERSION,
             batchId,
             status: publicMobileStatus(batch.status),
-            operations: operationOrder.map((opId: string) => receipt(byOpId.get(opId), now())),
+            operations: operationOrder.map((opId: string) => receipt(byOpId.get(opId), now(), batch.protocolVersion)),
         };
     }
 
-    async function getChanges(auth: MobileAuthContext, facilityId: string, input: { cursor?: string; limit?: number }) {
+    async function getChanges(
+        auth: MobileAuthContext,
+        facilityId: string,
+        input: { cursor?: string; limit?: number },
+        protocolVersion = MOBILE_CURRENT_PROTOCOL_VERSION,
+    ) {
+        assertSupportedMobileProtocol(protocolVersion);
         const db = dependencies.tenantDb(auth.user.companyId) as any;
         const facility = await db.facility.findFirst({ where: { id: facilityId, isActive: true, deletedAt: null }, select: { id: true } });
         const assigned = auth.user.role === UserRole.ADMIN || auth.user.role === UserRole.SUPER_ADMIN
@@ -517,7 +527,7 @@ export function createMobileSyncService(dependencies: {
                     sequence: snapshot.watermark,
                 });
             return {
-                protocolVersion: MOBILE_CURRENT_PROTOCOL_VERSION,
+                protocolVersion,
                 schemaVersion: MOBILE_SCHEMA_VERSION,
                 cursor: input.cursor ?? null,
                 nextCursor,
@@ -562,7 +572,7 @@ export function createMobileSyncService(dependencies: {
             ? cursorCodec.issue({ companyId: auth.user.companyId, principalId: auth.user.id, facilityId, sequence: changes[changes.length - 1].sequence })
             : input.cursor!;
         return {
-            protocolVersion: MOBILE_CURRENT_PROTOCOL_VERSION,
+            protocolVersion,
             schemaVersion: MOBILE_SCHEMA_VERSION,
             cursor: input.cursor ?? null,
             nextCursor,

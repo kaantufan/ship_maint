@@ -1,16 +1,43 @@
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MobilePushRegistrationSchema } from '@neryth/shared/mobile';
 import router, { createMobilePublicLimiter } from './mobile';
 import { MOBILE_CHALLENGE_TOKEN_MAX_LENGTH } from '../services/mobileTokenService';
+import { mobileAuthorizationService } from '../services/mobileAuthorizationService';
+import { mobileSyncService } from '../services/mobileSyncService';
 
 const servers: Array<ReturnType<ReturnType<typeof express>['listen']>> = [];
 
 afterEach(async () => {
+    vi.restoreAllMocks();
     await Promise.all(servers.splice(0).map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
 });
+
+function getHandler(method: string, routePath: string): Function {
+    const layer = (router as any).stack.find((entry: any) =>
+        entry.route?.path === routePath && entry.route?.methods[method],
+    );
+    if (!layer) throw new Error(`No route found for ${method.toUpperCase()} ${routePath}`);
+    return layer.route.stack.at(-1).handle;
+}
+
+function response() {
+    const res: any = {
+        statusCode: 200,
+        body: undefined,
+        status: vi.fn((statusCode: number) => {
+            res.statusCode = statusCode;
+            return res;
+        }),
+        json: vi.fn((body: unknown) => {
+            res.body = body;
+            return res;
+        }),
+    };
+    return res;
+}
 
 describe('mobile route contract', () => {
     it('exposes the exact nineteen route/method pairs', () => {
@@ -73,6 +100,72 @@ describe('mobile route contract', () => {
         expect(MOBILE_CHALLENGE_TOKEN_MAX_LENGTH).toBeGreaterThan(0);
         expect(routeSource).toContain("requiredString(body, 'challengeToken', MOBILE_CHALLENGE_TOKEN_MAX_LENGTH)");
         expect(routeSource).not.toContain("requiredString(body, 'challengeToken', 12_288)");
+    });
+
+    it('passes a validated N-1 protocol header through every negotiated mobile response boundary', async () => {
+        const auth = { user: { id: 'user-1' }, device: { id: 'device-1' } } as any;
+        const snapshot = vi.spyOn(mobileAuthorizationService, 'getSnapshot').mockResolvedValue({} as any);
+        const bootstrap = vi.spyOn(mobileAuthorizationService, 'bootstrap').mockResolvedValue({} as any);
+        const issueLease = vi.spyOn(mobileAuthorizationService, 'issueLease').mockResolvedValue({} as any);
+        const changes = vi.spyOn(mobileSyncService, 'getChanges').mockResolvedValue({} as any);
+
+        await getHandler('get', '/me')({ headers: { 'x-neryth-mobile-protocol-version': '1' }, mobileAuth: auth }, response());
+        await getHandler('post', '/bootstrap')({
+            headers: { 'x-neryth-mobile-protocol-version': '1' }, body: {}, mobileAuth: auth,
+        }, response());
+        await getHandler('post', '/offline-lease/refresh')({
+            headers: { 'x-neryth-mobile-protocol-version': '1' },
+            body: { facilityId: '00000000-0000-4000-8000-000000000005' },
+            mobileAuth: auth,
+        }, response());
+        await getHandler('get', '/sync/changes')({
+            headers: {
+                'x-neryth-mobile-protocol-version': '1',
+                'x-neryth-facility-id': '00000000-0000-4000-8000-000000000005',
+            },
+            query: {},
+            mobileAuth: auth,
+        }, response());
+
+        expect(snapshot).toHaveBeenCalledWith(auth, 1);
+        expect(bootstrap).toHaveBeenCalledWith(auth, expect.any(Object), 1);
+        expect(issueLease).toHaveBeenCalledWith(
+            auth,
+            '00000000-0000-4000-8000-000000000005',
+            undefined,
+            expect.any(Object),
+            1,
+        );
+        expect(changes).toHaveBeenCalledWith(
+            auth,
+            '00000000-0000-4000-8000-000000000005',
+            {},
+            1,
+        );
+    });
+
+    it('defaults a missing protocol header to v2 and rejects malformed or unsupported headers canonically', async () => {
+        const auth = {} as any;
+        const snapshot = vi.spyOn(mobileAuthorizationService, 'getSnapshot').mockResolvedValue({} as any);
+
+        await getHandler('get', '/me')({ headers: {}, mobileAuth: auth }, response());
+        expect(snapshot).toHaveBeenLastCalledWith(auth, 2);
+
+        for (const header of ['0', '3', '1.0', ' 1', ['1', '2']]) {
+            const res = response();
+            await getHandler('get', '/me')({
+                headers: { 'x-neryth-mobile-protocol-version': header },
+                mobileAuth: auth,
+            }, res);
+            expect(res.statusCode).toBe(426);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'MOBILE_PROTOCOL_UNSUPPORTED',
+                    message: 'Mobile protocol is unsupported; use version 1 or 2',
+                },
+            });
+        }
+        expect(snapshot).toHaveBeenCalledTimes(1);
     });
 
     it('enforces the dedicated limiter with a canonical error shape', async () => {
