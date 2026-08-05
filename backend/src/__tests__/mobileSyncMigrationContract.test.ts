@@ -13,7 +13,8 @@ describe('mobile durable sync migration contract', () => {
                 || entry.includes('mobile_attachment_cleanup_fencing')
                 || entry.includes('mobile_attachment_completion_fencing')
                 || entry.includes('mobile_attachment_provider_deadline_fencing')
-                || entry.includes('mobile_attachment_claim_phase_fencing'))
+                || entry.includes('mobile_attachment_claim_phase_fencing')
+                || entry.includes('mobile_attachment_guc_removal_fencing'))
             .sort();
         expect(migrations).toEqual([
             '20260805020000_mobile_durable_sync',
@@ -23,6 +24,7 @@ describe('mobile durable sync migration contract', () => {
             '20260805070000_mobile_attachment_completion_fencing',
             '20260805080000_mobile_attachment_provider_deadline_fencing',
             '20260805090000_mobile_attachment_claim_phase_fencing',
+            '20260805100000_mobile_attachment_guc_removal_fencing',
         ]);
         const original = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[0], 'migration.sql'));
         expect(crypto.createHash('sha256').update(original).digest('hex'))
@@ -121,6 +123,14 @@ describe('mobile durable sync migration contract', () => {
         expect(claimPhaseFencing).toContain('provider result requires a matching live owner');
         expect(crypto.createHash('sha256').update(claimPhaseFencing).digest('hex'))
             .toBe('2a9ae3829ea46169bfcbc7922f7ef777633fff380994fd17b6ca82adf97cbbe4');
+        const gucRemovalFencing = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[7], 'migration.sql'), 'utf8');
+        expect(gucRemovalFencing).toContain('completion request hash requires exact completion claim');
+        expect(gucRemovalFencing).toContain('completion_claim_disallowed_changed');
+        expect(gucRemovalFencing).toContain('terminal provider absence cannot be reversed');
+        expect(gucRemovalFencing).toContain('cleanup claim is invalid');
+        expect(gucRemovalFencing).not.toContain("current_setting('neryth.mobile_attachment_operation'");
+        expect(crypto.createHash('sha256').update(gucRemovalFencing).digest('hex'))
+            .toBe('934fb1c63eeaba2d62b2e20bfb60aecd8e3c2610e26cb8543593533f184ffe6b');
     });
 
     it('preserves the immutable squashed baseline checksum', () => {

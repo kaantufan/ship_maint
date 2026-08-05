@@ -501,39 +501,19 @@ describe('mobile private attachment workflow', () => {
             uploadId: 'late-upload-id',
             signal: expect.any(AbortSignal),
         }));
-        const lateClaimIndex = state.db.mobileAttachmentUpload.updateMany.mock.calls.findIndex(([args]: any[]) => (
-            args.data?.cleanupReason === 'LATE_INITIALIZATION_RECOVERY'
-            && !Object.prototype.hasOwnProperty.call(args.data, 'providerLifecycle')
-        ));
-        const lateClaim = state.db.mobileAttachmentUpload.updateMany.mock.calls[lateClaimIndex][0];
-        const lateReopenIndex = state.db.mobileAttachmentUpload.updateMany.mock.calls.findIndex(([args]: any[]) => (
-            args.data?.cleanupReason === 'LATE_INITIALIZATION_RECOVERY'
-            && args.data?.providerLifecycle === 'MULTIPART'
-        ));
-        const lateReopen = state.db.mobileAttachmentUpload.updateMany.mock.calls[lateReopenIndex][0];
-        expect(lateClaim.where).toMatchObject({
-            clientAllocationId: state.attachment.clientAllocationId,
-            objectKey: state.attachment.objectKey,
-            providerLifecycle: 'ABSENT',
-            cleanupLeaseToken: 'sweeper-replacement-token',
-        });
-        expect(lateClaim.data).not.toHaveProperty('storageDeletedAt');
-        expect(lateClaim.data).not.toHaveProperty('providerAbsentConfirmedAt');
-        expect(lateClaim.data).not.toHaveProperty('providerUploadIdCiphertext');
-        expect(lateReopen.where.cleanupLeaseToken).toBe(lateClaim.data.cleanupLeaseToken);
-        expect(lateReopenIndex).toBeGreaterThan(lateClaimIndex);
-        expect(state.db.mobileAttachmentUpload.updateMany.mock.invocationCallOrder[lateReopenIndex])
-            .toBeLessThan(multipart.abort.mock.invocationCallOrder[1]);
         expect(state.attachment).toMatchObject({
             state: 'REJECTED',
             providerLifecycle: 'ABSENT',
             storageDeletedAt: NOW,
         });
         expect(originalCleanupToken).not.toBe('sweeper-replacement-token');
-        expect(state.attachment.cleanupLeaseToken).not.toBe('sweeper-replacement-token');
+        expect(state.attachment.cleanupLeaseToken).toBe('sweeper-replacement-token');
+        expect(state.attachment.providerUploadIdCiphertext).toBeFalsy();
+        expect(state.db.mobileAttachmentUpload.updateMany.mock.calls)
+            .not.toContainEqual([expect.objectContaining({ data: expect.objectContaining({ cleanupReason: 'LATE_INITIALIZATION_RECOVERY' }) })]);
     });
 
-    it('reopens the durable ledger when late initialization cleanup fails so the sweeper can retry', async () => {
+    it('keeps terminal absence immutable when best-effort late initialization cleanup fails', async () => {
         const state = database();
         const multipart = provider() as any;
         multipart.initialize.mockImplementation(async (input: any) => {
@@ -557,24 +537,20 @@ describe('mobile private attachment workflow', () => {
         });
 
         await expect(service.init(auth(), initRequest, { ipAddress: 'x' })).rejects.toThrow(/timed out/i);
-        await vi.waitFor(() => expect(state.attachment.cleanupReason).toBe('MULTIPART_ABORT_RETRY'));
+        await vi.waitFor(() => expect(multipart.abort).toHaveBeenCalledTimes(2));
 
         expect(multipart.abort).toHaveBeenCalledTimes(2);
         expect(state.attachment).toMatchObject({
             state: 'REJECTED',
-            providerLifecycle: 'MULTIPART',
-            providerUploadHash: expect.stringMatching(/^[a-f0-9]{64}$/),
-            providerUploadIdCiphertext: expect.any(String),
-            storageDeletedAt: null,
-            providerAbsentConfirmedAt: null,
+            providerLifecycle: 'ABSENT',
+            storageDeletedAt: NOW,
+            providerAbsentConfirmedAt: NOW,
             cleanupAction: 'ABORT',
-            cleanupAttemptCount: 1,
-            cleanupAvailableAt: new Date(NOW.getTime() + 1_000),
         });
-        expect(state.attachment.providerUploadIdCiphertext).not.toContain('late-retry-upload-id');
+        expect(state.attachment.providerUploadIdCiphertext).toBeFalsy();
     });
 
-    it('preempts a concurrent cleanup owner and persists a late provider handle before retrying cleanup', async () => {
+    it('does not preempt a concurrent cleanup owner for a late provider result', async () => {
         const state = database();
         const multipart = provider() as any;
         multipart.initialize.mockImplementation(async (input: any) => {
@@ -600,11 +576,48 @@ describe('mobile private attachment workflow', () => {
         await expect(service.init(auth(), initRequest, { ipAddress: 'x' })).rejects.toThrow(/timed out/i);
         state.attachment.cleanupLeaseToken = 'concurrent-sweeper-token';
         state.attachment.cleanupLeaseExpiresAt = new Date(NOW.getTime() + 60_000);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        expect(multipart.abort).toHaveBeenCalledTimes(1);
+        expect(state.attachment).toMatchObject({
+            providerLifecycle: 'ALLOCATING',
+        });
+        expect(state.attachment.storageDeletedAt).toBeUndefined();
+        expect(state.attachment.providerUploadIdCiphertext).toBeUndefined();
+        expect(state.attachment.cleanupLeaseToken).toBe('concurrent-sweeper-token');
+    });
+
+    it('claims an expired cleanup lease normally before persisting a late provider handle', async () => {
+        const state = database();
+        const multipart = provider() as any;
+        multipart.initialize.mockImplementation(async (input: any) => {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            return {
+                uploadId: 'late-expired-upload-id',
+                expiresAt: new Date(NOW.getTime() + 900_000),
+                parts: [{ partNumber: 1, url: `https://uploads.example.invalid/${input.objectKey}?partNumber=1` }],
+            };
+        });
+        multipart.abort
+            .mockRejectedValueOnce(new Error('initial cleanup transport failed'))
+            .mockResolvedValueOnce('ABSENT');
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.db,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+            providerCallTimeoutMs: 5,
+        });
+
+        await expect(service.init(auth(), initRequest, { ipAddress: 'x' })).rejects.toThrow(/timed out/i);
+        const expiredToken = state.attachment.cleanupLeaseToken;
+        state.attachment.cleanupLeaseExpiresAt = new Date(NOW.getTime() - 1);
+        state.attachment.cleanupAvailableAt = NOW;
         await vi.waitFor(() => expect(multipart.abort).toHaveBeenCalledTimes(2));
 
         expect(multipart.abort).toHaveBeenLastCalledWith(expect.objectContaining({
             allocationId: state.attachment.clientAllocationId,
-            uploadId: 'late-concurrent-upload-id',
+            uploadId: 'late-expired-upload-id',
             signal: expect.any(AbortSignal),
         }));
         expect(state.attachment).toMatchObject({
@@ -612,7 +625,7 @@ describe('mobile private attachment workflow', () => {
             storageDeletedAt: NOW,
             providerUploadIdCiphertext: expect.any(String),
         });
-        expect(state.attachment.cleanupLeaseToken).not.toBe('concurrent-sweeper-token');
+        expect(state.attachment.cleanupLeaseToken).not.toBe(expiredToken);
     });
 
     it('bounds malware scanning and safely publishes a PENDING_SCAN row without deleting evidence', async () => {

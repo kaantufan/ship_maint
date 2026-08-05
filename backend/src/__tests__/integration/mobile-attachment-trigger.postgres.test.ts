@@ -1,0 +1,286 @@
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+// This gate is intentionally opt-in. It never falls back to DATABASE_URL and
+// accepts only a deliberately named PostgreSQL database on the loopback host.
+const integrationUrl = process.env.NERYTH_MOBILE_ATTACHMENT_TRIGGER_TEST_DATABASE_URL;
+const integrationDescribe = integrationUrl ? describe : describe.skip;
+const backendRoot = path.resolve(__dirname, '../../..');
+const prismaCli = path.join(backendRoot, 'node_modules/prisma/build/index.js');
+const schemaPath = path.join(backendRoot, 'prisma/schema.prisma');
+
+function disposableDatabase(urlValue: string): URL {
+    const parsed = new URL(urlValue);
+    if (!['postgres:', 'postgresql:'].includes(parsed.protocol)) {
+        throw new Error('Attachment trigger integration URL must use PostgreSQL');
+    }
+    if (!['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname)) {
+        throw new Error('Attachment trigger integration database must be loopback-only');
+    }
+    const databaseName = decodeURIComponent(parsed.pathname.replace(/^\//, ''));
+    if (!databaseName.startsWith('neryth_mobile_attachment_trigger')) {
+        throw new Error('Attachment trigger integration database must use the disposable name prefix');
+    }
+    return parsed;
+}
+
+function runOrThrow(command: string, args: string[], options: {
+    env?: NodeJS.ProcessEnv;
+    input?: string;
+    timeout: number;
+}): string {
+    const result = spawnSync(command, args, {
+        cwd: backendRoot,
+        encoding: 'utf8',
+        env: options.env ?? process.env,
+        input: options.input,
+        timeout: options.timeout,
+    });
+    if (result.error || result.status !== 0) {
+        throw new Error([
+            `Command failed: ${command}`,
+            result.error?.message,
+            result.stdout,
+            result.stderr,
+        ].filter(Boolean).join('\n'));
+    }
+    return result.stdout;
+}
+
+const hostileProbeSql = String.raw`
+CREATE TEMP TABLE attachment_probe
+  (LIKE public.mobile_attachment_uploads INCLUDING DEFAULTS INCLUDING CONSTRAINTS);
+
+CREATE TRIGGER a_mobile_attachment_completion_lease_guard
+BEFORE UPDATE ON attachment_probe
+FOR EACH ROW EXECUTE FUNCTION public.mobile_attachment_completion_lease_guard();
+
+CREATE TRIGGER b_mobile_attachment_upload_immutable_guard
+BEFORE UPDATE ON attachment_probe
+FOR EACH ROW EXECUTE FUNCTION public.mobile_attachment_upload_immutable_guard();
+
+INSERT INTO attachment_probe (
+  "id", "companyId", "facilityId", "userId", "deviceId", "entityType", "entityId",
+  "fileName", "declaredMimeType", "byteSize", "declaredSha256", "objectKey",
+  "clientAllocationId", "providerUploadHash", "providerUploadIdCiphertext",
+  "uploadExpiresAt", "state", "providerLifecycle",
+  "scannerStatus", "cleanupAttemptCount", "createdAt", "updatedAt"
+) VALUES
+  ('provider-result', 'company', 'facility', 'user', 'device', 'WorkOrder', 'entity',
+   'evidence.jpg', 'image/jpeg', 128, repeat('a', 64), 'private/provider-result',
+   'allocation-provider-result', NULL, NULL,
+   clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
+   'UNAVAILABLE', 0, clock_timestamp(), clock_timestamp()),
+  ('initialization', 'company', 'facility', 'user', 'device', 'WorkOrder', 'entity',
+   'evidence.jpg', 'image/jpeg', 128, repeat('a', 64), 'private/initialization',
+   'allocation-initialization', NULL, NULL,
+   clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
+   'UNAVAILABLE', 0, clock_timestamp(), clock_timestamp()),
+  ('completion', 'company', 'facility', 'user', 'device', 'WorkOrder', 'entity',
+   'evidence.jpg', 'image/jpeg', 128, repeat('a', 64), 'private/completion',
+   'allocation-completion', repeat('b', 64), 'ciphertext',
+   clock_timestamp() + interval '15 minutes', 'UPLOADING', 'MULTIPART',
+   'UNAVAILABLE', 0, clock_timestamp(), clock_timestamp());
+
+INSERT INTO attachment_probe (
+  "id", "companyId", "facilityId", "userId", "deviceId", "entityType", "entityId",
+  "fileName", "declaredMimeType", "byteSize", "declaredSha256", "objectKey",
+  "clientAllocationId", "uploadExpiresAt", "state", "providerLifecycle", "scannerStatus",
+  "cleanupAction", "cleanupReason", "cleanupAttemptedAt", "cleanupAttemptCount",
+  "cleanupAvailableAt", "cleanupLeaseToken", "cleanupLeaseExpiresAt",
+  "providerAbsentConfirmedAt", "storageDeletedAt", "createdAt", "updatedAt"
+) VALUES
+  ('terminal-live', 'company', 'facility', 'user', 'device', 'WorkOrder', 'entity',
+   'evidence.jpg', 'image/jpeg', 128, repeat('a', 64), 'private/terminal-live',
+   'allocation-terminal-live', clock_timestamp() + interval '15 minutes', 'REJECTED', 'ABSENT', 'UNAVAILABLE',
+   'ABORT', 'PROVIDER_ALLOCATION_RECOVERY', clock_timestamp(), 1, clock_timestamp(),
+   'sweeper-live-token', clock_timestamp() + interval '5 minutes',
+   clock_timestamp(), clock_timestamp(), clock_timestamp(), clock_timestamp()),
+  ('terminal-expired', 'company', 'facility', 'user', 'device', 'WorkOrder', 'entity',
+   'evidence.jpg', 'image/jpeg', 128, repeat('a', 64), 'private/terminal-expired',
+   'allocation-terminal-expired', clock_timestamp() + interval '15 minutes', 'REJECTED', 'ABSENT', 'UNAVAILABLE',
+   'ABORT', 'PROVIDER_ALLOCATION_RECOVERY', clock_timestamp(), 1, clock_timestamp(),
+   'sweeper-expired-token', clock_timestamp() - interval '5 minutes',
+   clock_timestamp(), clock_timestamp(), clock_timestamp(), clock_timestamp());
+
+-- Provider evidence cannot be written without the exact, live provider owner.
+DO $probe$
+BEGIN
+  BEGIN
+    UPDATE attachment_probe SET "detectedMimeType" = 'image/jpeg' WHERE "id" = 'provider-result';
+    RAISE EXCEPTION 'expected ownerless provider result rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF position('provider result requires a matching live owner' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+END $probe$;
+
+-- A cleanup claim and its provider result remain distinct phases.
+DO $probe$
+BEGIN
+  BEGIN
+    UPDATE attachment_probe SET
+      "cleanupLeaseToken" = 'claim-with-result',
+      "cleanupLeaseExpiresAt" = clock_timestamp() + interval '5 minutes',
+      "detectedMimeType" = 'image/jpeg'
+    WHERE "id" = 'provider-result';
+    RAISE EXCEPTION 'expected claim plus provider result rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF position('cleanup claim cannot commit provider result' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+END $probe$;
+
+-- The 0900 exact initialization delta is still enforced: over-broad fails,
+-- while the exact phase transition remains valid.
+DO $probe$
+BEGIN
+  BEGIN
+    UPDATE attachment_probe SET
+      "state" = 'UPLOADING', "providerLifecycle" = 'MULTIPART',
+      "providerUploadHash" = repeat('b', 64), "providerUploadIdCiphertext" = 'ciphertext',
+      "uploadExpiresAt" = clock_timestamp() + interval '30 minutes', "completedAt" = clock_timestamp()
+    WHERE "id" = 'initialization';
+    RAISE EXCEPTION 'expected over-broad initialization rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF position('initialization transition changed disallowed fields' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+END $probe$;
+
+UPDATE attachment_probe SET
+  "state" = 'UPLOADING', "providerLifecycle" = 'MULTIPART',
+  "providerUploadHash" = repeat('b', 64), "providerUploadIdCiphertext" = 'ciphertext',
+  "uploadExpiresAt" = clock_timestamp() + interval '30 minutes'
+WHERE "id" = 'initialization';
+
+-- completionRequestHash is writable only as part of the exact completion
+-- claim, and becomes immutable immediately afterward.
+DO $probe$
+BEGIN
+  BEGIN
+    UPDATE attachment_probe SET "completionRequestHash" = repeat('c', 64) WHERE "id" = 'completion';
+    RAISE EXCEPTION 'expected completion hash poison rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF position('completion request hash requires exact completion claim' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+END $probe$;
+
+DO $probe$
+BEGIN
+  BEGIN
+    UPDATE attachment_probe SET
+      "completionRequestHash" = repeat('c', 64),
+      "completionLeaseToken" = 'poisoned-completion-owner',
+      "completionLeaseExpiresAt" = clock_timestamp() + interval '5 minutes',
+      "fileName" = 'poisoned.jpg'
+    WHERE "id" = 'completion';
+    RAISE EXCEPTION 'expected over-broad completion claim rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF position('completion claim is invalid' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+END $probe$;
+
+UPDATE attachment_probe SET
+  "completionRequestHash" = repeat('c', 64),
+  "completionLeaseToken" = 'completion-owner',
+  "completionLeaseExpiresAt" = clock_timestamp() + interval '5 minutes'
+WHERE "id" = 'completion';
+
+DO $probe$
+BEGIN
+  BEGIN
+    UPDATE attachment_probe SET "completionRequestHash" = repeat('d', 64) WHERE "id" = 'completion';
+    RAISE EXCEPTION 'expected immutable completion hash rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF position('completion request hash is immutable' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+END $probe$;
+
+-- Caller-settable session state grants no authority: it cannot steal an
+-- unexpired cleanup owner and cannot reopen terminal provider absence.
+SELECT set_config('neryth.mobile_attachment_operation', 'late_initialization_claim', true);
+
+DO $probe$
+BEGIN
+  BEGIN
+    UPDATE attachment_probe SET
+      "cleanupLeaseToken" = 'attacker-token',
+      "cleanupLeaseExpiresAt" = clock_timestamp() + interval '5 minutes'
+    WHERE "id" = 'terminal-live';
+    RAISE EXCEPTION 'expected unexpired cleanup preemption rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF position('cleanup claim is invalid' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+END $probe$;
+
+DO $probe$
+BEGIN
+  BEGIN
+    UPDATE attachment_probe SET
+      "providerLifecycle" = 'MULTIPART',
+      "providerUploadHash" = repeat('b', 64), "providerUploadIdCiphertext" = 'ciphertext',
+      "providerAbsentConfirmedAt" = NULL, "storageDeletedAt" = NULL
+    WHERE "id" = 'terminal-live';
+    RAISE EXCEPTION 'expected terminal provider absence rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF position('terminal provider absence cannot be reversed' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+END $probe$;
+
+-- An expired owner may be replaced only through the ordinary claim path, but
+-- that live owner still cannot reverse terminal provider absence.
+UPDATE attachment_probe SET
+  "cleanupLeaseToken" = 'replacement-owner',
+  "cleanupLeaseExpiresAt" = clock_timestamp() + interval '5 minutes'
+WHERE "id" = 'terminal-expired';
+
+DO $probe$
+BEGIN
+  BEGIN
+    UPDATE attachment_probe SET
+      "providerLifecycle" = 'MULTIPART',
+      "providerUploadHash" = repeat('b', 64), "providerUploadIdCiphertext" = 'ciphertext',
+      "providerAbsentConfirmedAt" = NULL, "storageDeletedAt" = NULL
+    WHERE "id" = 'terminal-expired';
+    RAISE EXCEPTION 'expected terminal reopen rejection after ordinary claim';
+  EXCEPTION WHEN check_violation THEN
+    IF position('terminal provider absence cannot be reversed' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+END $probe$;
+
+SELECT 'HOSTILE_ATTACHMENT_TRIGGER_PROBE_PASS';
+`;
+
+integrationDescribe('mobile attachment fencing against disposable PostgreSQL', () => {
+    it('applies every migration and rejects GUC forgery, lease theft, terminal reopen, and hash poisoning', () => {
+        const parsed = disposableDatabase(integrationUrl!);
+        runOrThrow(process.execPath, [
+            prismaCli,
+            'migrate',
+            'deploy',
+            '--schema',
+            schemaPath,
+        ], {
+            env: {
+                ...process.env,
+                DATABASE_URL: integrationUrl!,
+                DIRECT_URL: integrationUrl!,
+            },
+            timeout: 120_000,
+        });
+
+        const output = runOrThrow('psql', ['--no-psqlrc', '--set', 'ON_ERROR_STOP=1'], {
+            env: {
+                ...process.env,
+                PGHOST: parsed.hostname,
+                PGPORT: parsed.port || '5432',
+                PGUSER: decodeURIComponent(parsed.username),
+                PGPASSWORD: decodeURIComponent(parsed.password),
+                PGDATABASE: decodeURIComponent(parsed.pathname.replace(/^\//, '')),
+            },
+            input: hostileProbeSql,
+            timeout: 30_000,
+        });
+
+        expect(output).toContain('HOSTILE_ATTACHMENT_TRIGGER_PROBE_PASS');
+    }, 160_000);
+});
