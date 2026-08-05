@@ -48,6 +48,8 @@ test('operator runbook uses implemented commands and explicit external approval 
     'install-production-schedules.sh', 'server-switch-db-transfer.sh', 'support.neryth@gmail.com',
     'açık onay', 'İlk write sonrası', 'restore-target', 'capture-source',
   ]) assert.match(runbook, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
+  assert.match(runbook, /--state-dir \/home\/kaan\/\.local\/state\/neryth/);
+  assert.doesNotMatch(runbook, /--state-dir \/var\/lib\/neryth/);
 });
 
 test('local Markdown and HTML links resolve inside the repository', () => {
