@@ -7,6 +7,7 @@ import router, { createMobilePublicLimiter } from './mobile';
 import { MOBILE_CHALLENGE_TOKEN_MAX_LENGTH } from '../services/mobileTokenService';
 import { mobileAuthorizationService } from '../services/mobileAuthorizationService';
 import { mobileSyncService } from '../services/mobileSyncService';
+import { mobileAttachmentService } from '../services/mobileAttachmentService';
 
 const servers: Array<ReturnType<ReturnType<typeof express>['listen']>> = [];
 
@@ -78,6 +79,22 @@ function syncBatchRequest(protocolVersion: 1 | 2) {
             payload: { workOrderId: '88888888-8888-4888-8888-888888888888' },
             state: 'QUEUED',
         }],
+    };
+}
+
+function attachmentInitRequest(protocolVersion = 2) {
+    return {
+        protocolVersion,
+        schemaVersion: 1,
+        clientEvidenceId: '77777777-7777-4777-8777-777777777777',
+        idempotencyKey: 'attachment-route-77777777',
+        facilityId: '44444444-4444-4444-8444-444444444444',
+        entityType: 'WorkOrder',
+        entityId: '88888888-8888-4888-8888-888888888888',
+        fileName: 'evidence.jpg',
+        mimeType: 'image/jpeg',
+        byteSize: 128,
+        sha256: 'a'.repeat(64),
     };
 }
 
@@ -246,6 +263,41 @@ describe('mobile route contract', () => {
         expect(mismatch.statusCode).toBe(426);
         expect(mismatch.body.error.code).toBe('MOBILE_PROTOCOL_UNSUPPORTED');
         expect(acceptBatch).toHaveBeenCalledTimes(2);
+    });
+
+    it('requires an exact protocol-v2 attachment header/body match before durable or provider work', async () => {
+        const auth = {} as any;
+        const init = vi.spyOn(mobileAttachmentService, 'init').mockResolvedValue({ initializationStatus: 'READY' } as any);
+        const handler = getHandler('post', '/attachments/init');
+
+        const accepted = response();
+        await handler({
+            headers: { 'x-neryth-mobile-protocol-version': '2' },
+            body: attachmentInitRequest(2),
+            mobileAuth: auth,
+        }, accepted);
+        expect(accepted.statusCode).toBe(201);
+        expect(init).toHaveBeenCalledTimes(1);
+
+        for (const { header, body } of [
+            { header: undefined, body: attachmentInitRequest(2) },
+            { header: 'invalid', body: attachmentInitRequest(2) },
+            { header: '1', body: attachmentInitRequest(1) },
+            { header: '3', body: attachmentInitRequest(2) },
+            { header: '2', body: attachmentInitRequest(1) },
+            { header: '2', body: attachmentInitRequest(3) },
+            { header: ['2'], body: attachmentInitRequest(2) },
+        ]) {
+            const res = response();
+            await handler({
+                headers: header === undefined ? {} : { 'x-neryth-mobile-protocol-version': header },
+                body,
+                mobileAuth: auth,
+            }, res);
+            expect(res.statusCode).toBe(426);
+            expect(res.body.error.code).toBe('MOBILE_PROTOCOL_UNSUPPORTED');
+        }
+        expect(init).toHaveBeenCalledTimes(1);
     });
 
     it('strictly validates poll protocol headers and passes the expected version to the ownership-scoped service read', async () => {

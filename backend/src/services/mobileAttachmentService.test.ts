@@ -81,12 +81,27 @@ function database() {
 }
 
 function provider(): MobileMultipartProvider {
+    const allocations = new Map<string, {
+        uploadId: string;
+        expiresAt: Date;
+        parts: Array<{ partNumber: number; url: string }>;
+    }>();
     return {
-        initialize: vi.fn(async (input) => ({
+        recoverInitialization: vi.fn(async (input) => {
+            const initialization = allocations.get(input.allocationId);
+            return initialization
+                ? { status: 'FOUND' as const, initialization }
+                : { status: 'ABSENT' as const };
+        }),
+        initialize: vi.fn(async (input) => {
+            const initialization = {
             uploadId: 'opaque-upload-id',
             expiresAt: new Date(NOW.getTime() + 900_000),
             parts: [{ partNumber: 1, url: `https://uploads.example.invalid/${input.objectKey}?partNumber=1` }],
-        })),
+            };
+            allocations.set(input.allocationId, initialization);
+            return initialization;
+        }),
         complete: vi.fn().mockResolvedValue({
             byteSize: 128,
             sha256: 'b'.repeat(64),
@@ -141,13 +156,92 @@ describe('mobile private attachment workflow', () => {
         expect(state.db.mobileAttachmentUpload.create).toHaveBeenCalledTimes(1);
         expect(state.db.mobileAttachmentUpload.count).toHaveBeenCalledTimes(1);
         expect(state.db.mobileAttachmentUpload.aggregate).toHaveBeenCalledTimes(1);
-        expect(multipart.initialize).toHaveBeenCalledTimes(2);
-        expect(multipart.initialize.mock.calls[1][0]).toMatchObject({
+        expect(multipart.initialize).toHaveBeenCalledTimes(1);
+        expect(multipart.recoverInitialization).toHaveBeenCalledTimes(2);
+        expect(multipart.recoverInitialization.mock.invocationCallOrder[0])
+            .toBeLessThan(multipart.initialize.mock.invocationCallOrder[0]);
+        expect(multipart.recoverInitialization.mock.calls[1][0]).toMatchObject({
             attachmentId: multipart.initialize.mock.calls[0][0].attachmentId,
             allocationId: multipart.initialize.mock.calls[0][0].allocationId,
             objectKey: multipart.initialize.mock.calls[0][0].objectKey,
         });
         expect(JSON.stringify(replay)).not.toMatch(/objectKey|providerUpload|credentials/i);
+    });
+
+    it('recovers a crash-window allocation before initialize even when initialize itself is non-idempotent', async () => {
+        const state = database();
+        const multipart = provider() as any;
+        multipart.recoverInitialization.mockResolvedValueOnce({ status: 'AMBIGUOUS' });
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.db,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+        });
+
+        await expect(service.init(auth(), initRequest, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ code: 'MOBILE_ATTACHMENT_PROVIDER_RECOVERY_AMBIGUOUS' });
+        expect(state.attachment).toMatchObject({ state: 'STAGED', providerLifecycle: 'ALLOCATING' });
+
+        // Simulate a process that created the remote multipart allocation and
+        // died before writing the provider handle into PostgreSQL.
+        const input = {
+            attachmentId: state.attachment.id,
+            allocationId: state.attachment.clientAllocationId,
+            objectKey: state.attachment.objectKey,
+            mimeType: initRequest.mimeType,
+            byteSize: initRequest.byteSize,
+            partSize: 5 * 1024 * 1024,
+            signal: new AbortController().signal,
+        };
+        await multipart.initialize(input);
+        multipart.initialize.mockImplementation(async () => {
+            throw new Error('non-idempotent provider would create a second upload');
+        });
+
+        await expect(service.init(auth(), initRequest, { ipAddress: 'x' }))
+            .resolves.toMatchObject({ initializationStatus: 'READY' });
+        expect(multipart.initialize).toHaveBeenCalledTimes(1);
+        expect(multipart.recoverInitialization).toHaveBeenLastCalledWith(expect.objectContaining({
+            allocationId: state.attachment.clientAllocationId,
+        }));
+    });
+
+    it('fails closed and retains the durable reservation when provider recovery is ambiguous, failing, or absent', async () => {
+        const state = database();
+        const multipart = provider() as any;
+        multipart.recoverInitialization.mockResolvedValue({ status: 'AMBIGUOUS' });
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.db,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+        });
+
+        await expect(service.init(auth(), initRequest, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ statusCode: 503, code: 'MOBILE_ATTACHMENT_PROVIDER_RECOVERY_AMBIGUOUS' });
+        expect(multipart.initialize).not.toHaveBeenCalled();
+        expect(state.attachment).toMatchObject({
+            state: 'STAGED',
+            providerLifecycle: 'ALLOCATING',
+        });
+        expect(state.attachment.storageDeletedAt).toBeUndefined();
+
+        multipart.recoverInitialization.mockRejectedValueOnce(new Error('provider lookup unavailable'));
+        await expect(service.init(auth(), initRequest, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ statusCode: 503, code: 'MOBILE_ATTACHMENT_PROVIDER_RECOVERY_UNAVAILABLE' });
+        expect(multipart.initialize).not.toHaveBeenCalled();
+
+        delete multipart.recoverInitialization;
+        await expect(service.init(auth(), initRequest, { ipAddress: 'x' })).resolves.toMatchObject({
+            descriptor: { state: 'STAGED' },
+            initializationStatus: 'PENDING',
+            retryable: true,
+        });
+        expect(state.db.mobileAttachmentUpload.create).toHaveBeenCalledTimes(1);
+        expect(state.attachment.storageDeletedAt).toBeUndefined();
     });
 
     it('returns durable PENDING to a concurrent duplicate without a second provider allocation call', async () => {
@@ -702,6 +796,48 @@ describe('mobile private attachment workflow', () => {
         expect(state.attachment.providerUploadIdCiphertext).toBeFalsy();
         expect(state.db.mobileAttachmentUpload.updateMany.mock.calls)
             .not.toContainEqual([expect.objectContaining({ data: expect.objectContaining({ cleanupReason: 'LATE_INITIALIZATION_RECOVERY' }) })]);
+    });
+
+    it('cleans a token-changed late initialize result after replay cleanup already proved ABSENT', async () => {
+        const state = database();
+        const multipart = provider() as any;
+        multipart.recoverInitialization
+            .mockResolvedValueOnce({ status: 'AMBIGUOUS' })
+            .mockResolvedValueOnce({ status: 'ABSENT' });
+        multipart.initialize.mockImplementation(async (input: any) => {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            return {
+                uploadId: 'late-replay-token-changed',
+                expiresAt: new Date(NOW.getTime() + 900_000),
+                parts: [{ partNumber: 1, url: `https://uploads.example.invalid/${input.objectKey}?partNumber=1` }],
+            };
+        });
+        multipart.abort.mockResolvedValue('ABSENT');
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.db,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+            providerCallTimeoutMs: 5,
+        });
+
+        await expect(service.init(auth(), initRequest, { ipAddress: 'x' }))
+            .rejects.toMatchObject({ code: 'MOBILE_ATTACHMENT_PROVIDER_RECOVERY_AMBIGUOUS' });
+        expect(state.attachment).toMatchObject({ state: 'STAGED', providerLifecycle: 'ALLOCATING' });
+
+        await expect(service.init(auth(), initRequest, { ipAddress: 'x' })).rejects.toThrow(/timed out/i);
+        expect(state.attachment).toMatchObject({
+            state: 'REJECTED',
+            providerLifecycle: 'ABSENT',
+            storageDeletedAt: NOW,
+        });
+        await vi.waitFor(() => expect(multipart.abort).toHaveBeenCalledTimes(2));
+        expect(multipart.abort).toHaveBeenLastCalledWith(expect.objectContaining({
+            allocationId: state.attachment.clientAllocationId,
+            uploadId: 'late-replay-token-changed',
+        }));
+        expect(state.attachment.providerUploadIdCiphertext).toBeFalsy();
     });
 
     it('keeps terminal absence immutable when best-effort late initialization cleanup fails', async () => {

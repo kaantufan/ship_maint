@@ -66,6 +66,15 @@ function requestedMobileProtocolVersion(req: Request): number {
     return version;
 }
 
+function requiredAttachmentProtocolVersion(req: Request): number {
+    if (req.headers['x-neryth-mobile-protocol-version'] === undefined) {
+        assertSupportedMobileProtocol(Number.NaN);
+    }
+    const version = requestedMobileProtocolVersion(req);
+    assertMatchingMobileProtocol(MOBILE_CURRENT_PROTOCOL_VERSION, version);
+    return version;
+}
+
 export function createMobilePublicLimiter(max: number) {
     return rateLimit({
         windowMs: 15 * 60 * 1000,
@@ -240,8 +249,10 @@ router.get('/sync/changes', authenticateMobile, route(async (req, res) => {
 }));
 
 router.post('/attachments/init', authenticateMobile, route(async (req, res) => {
+    const protocolVersion = requiredAttachmentProtocolVersion(req);
     const parsed = MobileAttachmentInitRequestSchema.safeParse(req.body);
     if (!parsed.success) throw new MobileApiError(400, 'MOBILE_ATTACHMENT_INVALID', 'Attachment initialization request is invalid');
+    assertMatchingMobileProtocol(protocolVersion, parsed.data.protocolVersion);
     res.status(201).json(await mobileAttachmentService.init(req.mobileAuth!, parsed.data, requestContext(req)));
 }));
 

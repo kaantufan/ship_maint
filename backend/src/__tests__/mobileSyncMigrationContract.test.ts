@@ -134,6 +134,8 @@ describe('mobile durable sync migration contract', () => {
         expect(crypto.createHash('sha256').update(gucRemovalFencing).digest('hex'))
             .toBe('934fb1c63eeaba2d62b2e20bfb60aecd8e3c2610e26cb8543593533f184ffe6b');
         const evidenceIdempotency = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[8], 'migration.sql'), 'utf8');
+        expect(crypto.createHash('sha256').update(evidenceIdempotency).digest('hex'))
+            .toBe('926a4281990d5d742f36e90df7ac7f7bae0412aa61a513f86b81c1a222da6153');
         expect(evidenceIdempotency).toContain('mobile_attachment_company_device_evidence_uidx');
         expect(evidenceIdempotency).toContain('mobile_attachment_company_device_init_key_uidx');
         expect(evidenceIdempotency).toContain('mobile attachment client evidence identity is immutable');
