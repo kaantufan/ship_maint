@@ -304,6 +304,8 @@ PENDING_STATE_FILE="$STATE_DIR/inventory.pending.sha256"
 SSH_CHALLENGE_FILE="$STATE_DIR/ssh-access-challenge"
 SSH_CONFIRM_HELPER=/usr/local/sbin/neryth-confirm-ssh-access
 SUDOERS_POLICY=/etc/sudoers.d/90-neryth-deploy
+SSH_HARDENING_FILE=/etc/ssh/sshd_config.d/00-neryth-hardening.conf
+LEGACY_SSH_HARDENING_FILE=/etc/ssh/sshd_config.d/90-neryth-hardening.conf
 BOOTSTRAP_FINALIZED=false
 install -d -m 700 -o root -g root "$STATE_DIR"
 [ ! -L "$STATE_DIR/bootstrap.lock" ] || fail 'bootstrap lock path is unsafe'
@@ -551,7 +553,28 @@ runuser -u "$DEPLOY_USER" -- sudo -n true || fail 'deploy user cannot use passwo
 # deploy-user SSH session has proved the new access path.
 usermod -aG docker "$DEPLOY_USER"
 
-cat > "$TEMP_DIR/90-neryth-hardening.conf" <<EOF
+verify_effective_sshd_hardening() {
+    "$SSHD_BINARY" -T 2>/dev/null | grep -Fx "port $SSH_PORT" >/dev/null
+    "$SSHD_BINARY" -T 2>/dev/null | grep -Fx 'passwordauthentication no' >/dev/null
+    "$SSHD_BINARY" -T 2>/dev/null | grep -Fx 'permitrootlogin no' >/dev/null
+    "$SSHD_BINARY" -T 2>/dev/null | grep -Fx 'disableforwarding yes' >/dev/null
+    "$SSHD_BINARY" -T 2>/dev/null | grep -Fx 'allowtcpforwarding no' >/dev/null
+    "$SSHD_BINARY" -T 2>/dev/null | grep -Fx 'allowagentforwarding no' >/dev/null
+    "$SSHD_BINARY" -T 2>/dev/null | grep -Fx 'x11forwarding no' >/dev/null
+    "$SSHD_BINARY" -T 2>/dev/null | grep -Fx 'permittunnel no' >/dev/null
+    "$SSHD_BINARY" -T 2>/dev/null | grep -Fx 'gatewayports no' >/dev/null
+}
+
+if [ -e "$SSH_HARDENING_FILE" ] || [ -L "$SSH_HARDENING_FILE" ]; then
+    bootstrap_require_secure_file "$SSH_HARDENING_FILE" 0 644 || \
+        fail 'existing SSH hardening file is unsafe'
+fi
+if [ -e "$LEGACY_SSH_HARDENING_FILE" ] || [ -L "$LEGACY_SSH_HARDENING_FILE" ]; then
+    bootstrap_require_secure_file "$LEGACY_SSH_HARDENING_FILE" 0 644 || \
+        fail 'legacy SSH hardening file is unsafe'
+fi
+
+cat > "$TEMP_DIR/00-neryth-hardening.conf" <<EOF
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
@@ -568,8 +591,16 @@ ClientAliveInterval 300
 ClientAliveCountMax 2
 MaxAuthTries 4
 EOF
-install -m 644 -o root -g root "$TEMP_DIR/90-neryth-hardening.conf" /etc/ssh/sshd_config.d/90-neryth-hardening.conf
-sshd -t
+"$SSHD_BINARY" -t -f "$TEMP_DIR/00-neryth-hardening.conf" || \
+    fail 'SSH hardening candidate syntax is invalid'
+install -m 644 -o root -g root "$TEMP_DIR/00-neryth-hardening.conf" "$SSH_HARDENING_FILE"
+"$SSHD_BINARY" -t || fail 'installed SSH hardening syntax is invalid'
+verify_effective_sshd_hardening || fail 'installed SSH hardening is not effective'
+if [ -e "$LEGACY_SSH_HARDENING_FILE" ] || [ -L "$LEGACY_SSH_HARDENING_FILE" ]; then
+    rm -f -- "$LEGACY_SSH_HARDENING_FILE" || fail 'could not remove legacy SSH hardening file'
+fi
+"$SSHD_BINARY" -t || fail 'SSH hardening syntax is invalid after legacy cleanup'
+verify_effective_sshd_hardening || fail 'SSH hardening is not effective after legacy cleanup'
 systemctl reload ssh
 
 cat > "$TEMP_DIR/jail.local" <<EOF
@@ -656,7 +687,7 @@ iptables -C DOCKER-USER -j NERYTH-INGRESS
 ip6tables -C DOCKER-USER -j NERYTH-INGRESS
 iptables -C FORWARD -j DOCKER-USER
 ip6tables -C FORWARD -j DOCKER-USER
-timedatectl show -p NTPSynchronized --value | grep -Fx true
+timedatectl show -p NTPSynchronized --value | grep -Fx 'yes'
 EOF
 install -m 755 -o root -g root "$TEMP_DIR/neryth-host-baseline" /usr/local/sbin/neryth-host-baseline
 cat > "$TEMP_DIR/neryth-host-baseline.service" <<'EOF'
