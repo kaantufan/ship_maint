@@ -834,13 +834,30 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         assertOptionalBoundedString(input.appVersion, 80, 'appVersion');
         assertOptionalMobilePublicKey(input.publicKey);
         const updated = await db.$transaction(async (tx: any) => {
+            const currentDevice = await tx.mobileDevice.findFirst({
+                where: {
+                    id: auth.device.id,
+                    userId: auth.user.id,
+                    sessionId: auth.device.sessionId,
+                    isActive: true,
+                    revokedAt: null,
+                },
+                select: { id: true, publicKey: true },
+            });
+            if (!currentDevice) return false;
+            if (input.publicKey !== undefined && input.publicKey !== currentDevice.publicKey) {
+                throw new MobileApiError(
+                    409,
+                    'MOBILE_DEVICE_KEY_ROTATION_REQUIRES_REENROLLMENT',
+                    'Device signing key changes require re-enrollment',
+                );
+            }
             const result = await tx.mobileDevice.updateMany({
                 where: { id: auth.device.id, userId: auth.user.id, sessionId: auth.device.sessionId, isActive: true, revokedAt: null },
                 data: {
                     deviceName: input.deviceName,
                     osVersion: input.osVersion || null,
                     appVersion: input.appVersion || null,
-                    publicKey: input.publicKey || null,
                     lastSeenAt: now(),
                 },
             });

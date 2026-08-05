@@ -864,6 +864,74 @@ describe('mobile auth service boundaries', () => {
         expect(tx.mobilePushToken.create).not.toHaveBeenCalled();
     });
 
+    it('rejects a stolen bearer attempting to replace the enrolled device public key', async () => {
+        const current = user();
+        const updateMany = vi.fn();
+        const audit = vi.fn();
+        const tx = {
+            mobileDevice: {
+                findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, publicKey: 'enrolled-device-key' }),
+                updateMany,
+            },
+            activityLog: { create: audit },
+        };
+        const service = buildService({ $transaction: (callback: (value: any) => unknown) => callback(tx) });
+
+        await expect(service.registerCurrentDevice(authContext(current), {
+            deviceId: DEVICE_ID,
+            deviceName: 'Attacker-controlled metadata',
+            publicKey: 'attacker-device-key',
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' })).rejects.toMatchObject({
+            statusCode: 409,
+            code: 'MOBILE_DEVICE_KEY_ROTATION_REQUIRES_REENROLLMENT',
+        });
+
+        expect(updateMany).not.toHaveBeenCalled();
+        expect(audit).not.toHaveBeenCalled();
+    });
+
+    it('allows the enrolled public key as a no-op while updating device metadata', async () => {
+        const current = user();
+        const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+        const audit = vi.fn().mockResolvedValue({});
+        const tx = {
+            mobileDevice: {
+                findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, publicKey: 'enrolled-device-key' }),
+                updateMany,
+            },
+            activityLog: { create: audit },
+        };
+        const service = buildService({ $transaction: (callback: (value: any) => unknown) => callback(tx) });
+
+        await expect(service.registerCurrentDevice(authContext(current), {
+            deviceId: DEVICE_ID,
+            deviceName: 'Engine Room iPhone',
+            osVersion: '26.0',
+            appVersion: '1.0.0',
+            publicKey: 'enrolled-device-key',
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' })).resolves.toEqual({
+            deviceId: DEVICE_ID,
+            status: 'ACTIVE',
+        });
+
+        expect(updateMany).toHaveBeenCalledWith({
+            where: {
+                id: DEVICE_ID,
+                userId: USER_ID,
+                sessionId: SESSION_ID,
+                isActive: true,
+                revokedAt: null,
+            },
+            data: {
+                deviceName: 'Engine Room iPhone',
+                osVersion: '26.0',
+                appVersion: '1.0.0',
+                lastSeenAt: NOW,
+            },
+        });
+        expect(audit).toHaveBeenCalledOnce();
+    });
+
     it('rolls device registration back when the required audit write fails', async () => {
         const current = user();
         const committed = { deviceName: 'Before' };
@@ -872,6 +940,7 @@ describe('mobile auth service boundaries', () => {
                 const draft = { ...committed };
                 const tx = {
                     mobileDevice: {
+                        findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, publicKey: null }),
                         updateMany: vi.fn(async ({ data }: any) => {
                             Object.assign(draft, data);
                             return { count: 1 };
