@@ -208,8 +208,8 @@ router.post('/tenants', requireAuditedAdminPermission('tenant.manage', 'TENANT_C
     body('adminName').optional().isString(),
     body('adminPassword').custom((value, { req }) => {
         if (!req.body.adminEmail && !value) return true;
-        if (typeof value !== 'string' || value.length < 12 || !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(value)) {
-            throw new Error('Admin password must be 12+ chars with uppercase, lowercase, and a number');
+        if (!isBcryptCompatiblePassword(value) || value.length < 12 || !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(value)) {
+            throw new Error('Admin password must be 12+ chars, at most 72 UTF-8 bytes, with uppercase, lowercase, and a number');
         }
         return true;
     }),
@@ -226,6 +226,10 @@ router.post('/tenants', requireAuditedAdminPermission('tenant.manage', 'TENANT_C
             }
 
             const { name, plan, adminEmail, adminName, adminPassword, billingEmail, trialDays, maxUsers, maxFacilities } = req.body;
+            if (adminEmail && !isBcryptCompatiblePassword(adminPassword)) {
+                res.status(400).json({ success: false, error: 'Invalid input' });
+                return;
+            }
             let { subdomain } = req.body;
             const requestedTrialDays = trialDays === undefined ? 0 : Number(trialDays);
             const trialEndsAt = requestedTrialDays > 0
@@ -571,7 +575,7 @@ router.post('/tenants/:id/impersonate', requireAuditedAdminPermission('tenant.im
 
         // Re-authentication: admin must provide their password to confirm identity
         const { confirmPassword } = req.body;
-        if (!confirmPassword) {
+        if (!isBcryptCompatiblePassword(confirmPassword)) {
             res.status(400).json({ success: false, error: 'Password confirmation required for impersonation' });
             return;
         }
@@ -1190,6 +1194,10 @@ router.post('/users', requireAuditedAdminPermission('adminUser.manage', 'ADMIN_U
                 return;
             }
             const { email, name, password, role } = req.body;
+            if (!isBcryptCompatiblePassword(password)) {
+                res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid input' } });
+                return;
+            }
             const existing = await prisma.adminUser.findUnique({ where: { email } });
             if (existing) {
                 if (!await auditCoreAdminFailure(req, {
@@ -1361,6 +1369,10 @@ router.post('/users/:id/reset-password',
             }
             const { id } = req.params;
             const { newPassword } = req.body;
+            if (!isBcryptCompatiblePassword(newPassword)) {
+                res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid input' } });
+                return;
+            }
             const target = await prisma.adminUser.findUnique({ where: { id } });
             if (!target) {
                 if (!await auditCoreAdminFailure(req, {
@@ -1373,13 +1385,25 @@ router.post('/users/:id/reset-password',
                 return;
             }
             const passwordHash = await bcrypt.hash(newPassword, 12);
+            const passwordChangedAt = new Date();
             await prisma.$transaction(async (tx) => {
-                await tx.adminUser.update({ where: { id }, data: { passwordHash } });
+                await tx.adminUser.update({
+                    where: { id },
+                    data: {
+                        passwordHash,
+                        passwordChangedAt,
+                        securityVersion: { increment: 1 },
+                    },
+                });
+                await tx.adminSession.updateMany({
+                    where: { adminUserId: id, revokedAt: null },
+                    data: { revokedAt: passwordChangedAt, revokeReason: 'password_reset' },
+                });
                 await auditCoreAdminMutation(req, {
                     action: 'ADMIN_USER_PASSWORD_RESET',
                     userId: id,
                     targetId: id,
-                    metadata: { credentialRotated: true },
+                    metadata: { credentialRotated: true, sessionsRevoked: true },
                     result: { outcome: 'success' },
                 }, tx);
             });

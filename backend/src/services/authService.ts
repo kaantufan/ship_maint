@@ -31,6 +31,7 @@ import {
     SECURITY_DEVICE_DELETION_CONFIRMATION,
     verifySecurityActionToken,
 } from './securityEventOutboxService';
+import { isBcryptCompatiblePassword } from '../utils/passwordPolicy';
 
 /**
  * Token pair returned after login or refresh.
@@ -310,6 +311,7 @@ export class AuthService {
         password: string,
         req?: { ip?: string; headers?: { 'user-agent'?: string } },
     ): Promise<LoginSessionResult | null> {
+        if (!isBcryptCompatiblePassword(password)) return null;
         const tenantDb = getTenantPrisma(companyId);
         const userAgent = req?.headers?.['user-agent'] || '';
         const ipAddress = req?.ip || 'unknown';

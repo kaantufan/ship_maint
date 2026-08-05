@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
 import { describe, expect, it, vi } from 'vitest';
 import { AdminAuthLevel } from '@prisma/client';
+import { createMockReq, createMockRes } from '../__tests__/helpers';
 
 vi.mock('../config', () => ({
     config: {
@@ -9,7 +10,22 @@ vi.mock('../config', () => ({
     },
 }));
 
-import { issueAdminAccessToken } from './adminAuth';
+import adminAuthRouter, { issueAdminAccessToken } from './adminAuth';
+
+function routeHandler(path: string) {
+    type Layer = {
+        route?: {
+            path: string;
+            methods: Record<string, boolean>;
+            stack: Array<{ handle: (req: unknown, res: unknown) => Promise<void> }>;
+        };
+    };
+    const layer = (adminAuthRouter as unknown as { stack: Layer[] }).stack.find(
+        (candidate) => candidate.route?.path === path && candidate.route.methods.post,
+    );
+    if (!layer?.route) throw new Error(`POST ${path} route not found`);
+    return layer.route.stack.at(-1)!.handle;
+}
 
 describe('adminAuth access tokens', () => {
     it('issues a five-minute admin token with a dedicated contract', () => {
@@ -39,5 +55,25 @@ describe('adminAuth access tokens', () => {
             aud: 'neryth-admin-api',
         });
         expect((decoded.exp ?? 0) - (decoded.iat ?? 0)).toBe(300);
+    });
+
+    it.each([
+        ['/admin/login', {}],
+        ['/admin/login/recovery', { recoveryCode: 'RECOVERY-CODE' }],
+    ])('rejects overlong platform credentials before provider or database work on %s', async (path, extraBody) => {
+        const req = createMockReq({
+            method: 'POST',
+            body: {
+                email: 'admin@example.test',
+                password: `Aa1${'x'.repeat(70)}`,
+                ...extraBody,
+            },
+        });
+        const res = createMockRes();
+
+        await routeHandler(path)(req, res);
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('INVALID_INPUT');
     });
 });

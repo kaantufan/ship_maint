@@ -5,6 +5,7 @@ import { invalidateUserCache } from '../middleware/auth';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
 import { ConflictError, HttpError, NotFoundError } from '../utils/errors';
 import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
+import { isBcryptCompatiblePassword } from '../utils/passwordPolicy';
 
 /** A stable error type for the break-glass CLI and focused tests. */
 export class TenantAdminRecoveryError extends HttpError {
@@ -187,6 +188,9 @@ async function authenticatePlatformAdmin(
     }
 
     let passwordValid: boolean;
+    if (!isBcryptCompatiblePassword(input.password)) {
+        throw new TenantAdminRecoveryError(401, 'RECOVERY_PASSWORD_INVALID', 'Platform administrator password verification failed');
+    }
     try {
         passwordValid = await bcryptCompare(input.password, admin.passwordHash);
     } catch {

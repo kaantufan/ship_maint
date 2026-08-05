@@ -222,6 +222,13 @@ describe('tenantAdminRecoveryService', () => {
         bcryptCompare.mockRejectedValueOnce(new Error('bcrypt unavailable'));
         await expect(recoverTenantAdmin(db, validInput)).rejects.toMatchObject({ code: 'RECOVERY_PASSWORD_INVALID' });
 
+        bcryptCompare.mockClear();
+        await expect(recoverTenantAdmin(db, {
+            ...validInput,
+            password: `Aa1${'x'.repeat(70)}`,
+        })).rejects.toMatchObject({ code: 'RECOVERY_PASSWORD_INVALID' });
+        expect(bcryptCompare).not.toHaveBeenCalled();
+
         const totpDb = makeDb(target(), actor({ totpEnabled: true, totpSecret: 'secret' })).db;
         totpVerify.mockReturnValueOnce({ valid: false });
         await expect(recoverTenantAdmin(totpDb, { ...validInput, totpCode: '000000' }))
