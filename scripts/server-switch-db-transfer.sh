@@ -29,7 +29,8 @@ Usage:
   server-switch-db-transfer.sh --capture-source --expected-sha <40hex> [--apply]
   server-switch-db-transfer.sh --restore-target --expected-sha <40hex> --checkpoint <absolute.json> [--apply]
 
-Without --apply the command performs only repository-level preflight and prints the approval token.
+Without --apply the command performs the full read-only production preflight
+and prints an attested action-time approval token.
 USAGE
 }
 
@@ -59,59 +60,63 @@ if [ "$MODE" = restore-target ] && [[ ! "$CHECKPOINT" =~ ^/ ]]; then
     exit 2
 fi
 
-actual_sha=$(git -C "$PROJECT_DIR" rev-parse HEAD)
-if [ "$actual_sha" != "$EXPECTED_SHA" ]; then
-    echo "Repository HEAD does not match --expected-sha." >&2
-    exit 1
-fi
-if [ "$APPLY" != true ]; then
-    if [ "$MODE" = capture-source ]; then
-        echo "DRY RUN: source must be exact-SHA and write-blocked; migrate legacy protected media, create signed off-site backup, force WAL archive, prove stable counts, and sign checkpoint."
-        echo "Approval token: capture-source:${EXPECTED_SHA}"
-    else
-        echo "DRY RUN: target must be exact-SHA, empty, and write-blocked; verify signed checkpoint/backup, restore, migrate protected media, compare counts, and keep writes blocked."
-        echo "Approval token is restore-target:${EXPECTED_SHA}:<checkpoint-set-id> after checkpoint verification."
+require_repository_and_owner_state() {
+    local actual_sha env_mode env_uid state_mode state_uid
+    actual_sha=$(git -C "$PROJECT_DIR" rev-parse HEAD)
+    if [ "$actual_sha" != "$EXPECTED_SHA" ]; then
+        echo "Repository HEAD does not match --expected-sha." >&2
+        return 1
     fi
-    exit 0
-fi
-
-if [ -n "$(git -C "$PROJECT_DIR" status --porcelain --untracked-files=no)" ]; then
-    echo "Tracked worktree changes make a database transfer unsafe." >&2
-    exit 1
-fi
-
-if [ ! -f "${PROJECT_DIR}/.env" ] || [ -L "${PROJECT_DIR}/.env" ]; then
-    echo "Owner-only production .env is required." >&2
-    exit 1
-fi
-env_mode=$(stat -c '%a' "${PROJECT_DIR}/.env" 2>/dev/null || stat -f '%Lp' "${PROJECT_DIR}/.env")
-if [ $((8#$env_mode & 077)) -ne 0 ]; then
-    echo "Production .env must not grant group or other permissions." >&2
-    exit 1
-fi
-# shellcheck disable=SC1091
-set -a; source "${PROJECT_DIR}/.env"; set +a
-
-if [ "${CUTOVER_WRITE_MODE:-}" != blocked ]; then
-    echo "CUTOVER_WRITE_MODE must be blocked on this host." >&2
-    exit 1
-fi
-[[ "${APP_DB_USER:-neryth_app}" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || {
-    echo "APP_DB_USER is unsafe for database-session verification." >&2
-    exit 1
+    if [ -n "$(git -C "$PROJECT_DIR" status --porcelain --untracked-files=no)" ]; then
+        echo "Tracked worktree changes make a database transfer unsafe." >&2
+        return 1
+    fi
+    if [ ! -f "${PROJECT_DIR}/.env" ] || [ -L "${PROJECT_DIR}/.env" ]; then
+        echo "Owner-only production .env is required." >&2
+        return 1
+    fi
+    env_mode=$(stat -c '%a' "${PROJECT_DIR}/.env" 2>/dev/null || stat -f '%Lp' "${PROJECT_DIR}/.env")
+    env_uid=$(stat -c '%u' "${PROJECT_DIR}/.env" 2>/dev/null || stat -f '%u' "${PROJECT_DIR}/.env")
+    if [ $((8#$env_mode & 077)) -ne 0 ] || [ "$env_uid" -ne "$(id -u)" ]; then
+        echo "Production .env must be owner-owned and grant no group or other permissions." >&2
+        return 1
+    fi
+    if [ ! -d "$STATE_DIR" ] || [ -L "$STATE_DIR" ]; then
+        echo "Neryth state path must be an existing real directory." >&2
+        return 1
+    fi
+    state_mode=$(stat -c '%a' "$STATE_DIR" 2>/dev/null || stat -f '%Lp' "$STATE_DIR")
+    state_uid=$(stat -c '%u' "$STATE_DIR" 2>/dev/null || stat -f '%u' "$STATE_DIR")
+    if [ $((8#$state_mode & 077)) -ne 0 ] || [ "$state_uid" -ne "$(id -u)" ]; then
+        echo "Neryth state path must be owner-owned and grant no group or other permissions." >&2
+        return 1
+    fi
+    if [ ! -f "${STATE_DIR}/deployed-sha" ] \
+        || [ "$(tr -d '[:space:]' < "${STATE_DIR}/deployed-sha")" != "$EXPECTED_SHA" ]; then
+        echo "Deployed SHA marker does not match the requested release." >&2
+        return 1
+    fi
 }
-for required in curl docker git gpg jq sha256sum tar; do
-    command -v "$required" >/dev/null 2>&1 || { echo "${required} is required." >&2; exit 1; }
-done
-if [ -L "$STATE_DIR" ] || { [ -e "$STATE_DIR" ] && [ ! -d "$STATE_DIR" ]; }; then
-    echo "Neryth state path must be a real directory." >&2
-    exit 1
-fi
-mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"
-if [ ! -f "${STATE_DIR}/deployed-sha" ] || [ "$(tr -d '[:space:]' < "${STATE_DIR}/deployed-sha")" != "$EXPECTED_SHA" ]; then
-    echo "Deployed SHA marker does not match the requested release." >&2
-    exit 1
-fi
+
+load_owner_environment() {
+    # shellcheck disable=SC1091
+    set -a; source "${PROJECT_DIR}/.env"; set +a
+    if [ "${CUTOVER_WRITE_MODE:-}" != blocked ]; then
+        echo "CUTOVER_WRITE_MODE must be blocked on this host." >&2
+        return 1
+    fi
+    [[ "${APP_DB_USER:-neryth_app}" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || {
+        echo "APP_DB_USER is unsafe for database-session verification." >&2
+        return 1
+    }
+    local required
+    for required in curl docker git gpg jq rclone sha256sum tar; do
+        command -v "$required" >/dev/null 2>&1 || {
+            echo "${required} is required." >&2
+            return 1
+        }
+    done
+}
 
 validate_runtime_release() {
     local service expected container actual
@@ -126,7 +131,6 @@ validate_runtime_release() {
         }
     done
 }
-validate_runtime_release
 
 require_runtime_write_freeze() {
     local service env_count probe
@@ -152,16 +156,41 @@ require_runtime_write_freeze() {
         return 1
     }
 }
-require_runtime_write_freeze
-if ! jq -e --arg sha "$EXPECTED_SHA" \
-    '.version == 1 and .sha == $sha
-     and (.images.backend | test("^sha256:[a-f0-9]{64}$"))
-     and (.images.worker | test("^sha256:[a-f0-9]{64}$"))
-     and (.images.frontend | test("^sha256:[a-f0-9]{64}$"))' \
-    "${STATE_DIR}/release-image-digests.json" >/dev/null; then
-    echo "Release image digest marker is missing or does not match the requested release." >&2
-    exit 1
-fi
+
+validate_release_digest_marker() {
+    if ! jq -e --arg sha "$EXPECTED_SHA" \
+        '.version == 1 and .sha == $sha
+         and (.images.backend | test("^sha256:[a-f0-9]{64}$"))
+         and (.images.worker | test("^sha256:[a-f0-9]{64}$"))
+         and (.images.frontend | test("^sha256:[a-f0-9]{64}$"))' \
+        "${STATE_DIR}/release-image-digests.json" >/dev/null; then
+        echo "Release image digest marker is missing or does not match the requested release." >&2
+        return 1
+    fi
+}
+
+validate_identity_schema_read_only() {
+    local identity_schema
+    identity_schema=$(docker compose -f "$COMPOSE_FILE" exec -T db \
+        psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -Atqc \
+        "SELECT CASE WHEN
+          to_regclass('public.users') IS NOT NULL
+          AND to_regclass('public.refresh_tokens') IS NOT NULL
+          AND to_regclass('public.device_sessions') IS NOT NULL
+          AND to_regclass('public.admin_users') IS NOT NULL
+          AND to_regclass('public.admin_sessions') IS NOT NULL
+          AND EXISTS (SELECT 1 FROM information_schema.columns
+                      WHERE table_schema = 'public' AND table_name = 'users'
+                        AND column_name = 'securityVersion')
+          AND EXISTS (SELECT 1 FROM information_schema.columns
+                      WHERE table_schema = 'public' AND table_name = 'admin_users'
+                        AND column_name = 'securityVersion')
+          THEN 'identity-schema-v2' ELSE 'identity-schema-missing' END;")
+    [ "$identity_schema" = identity-schema-v2 ] || {
+        echo "Identity/session schema is not ready for the server switch." >&2
+        return 1
+    }
+}
 
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/lib/backup-manifest.sh"
@@ -225,6 +254,164 @@ require_zero_app_sessions() {
     }
 }
 
+invalidate_identity_sessions() {
+    docker compose -f "$COMPOSE_FILE" exec -T db \
+        psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -Atq <<'SQL'
+BEGIN;
+SET LOCAL lock_timeout = '10s';
+SET LOCAL statement_timeout = '5min';
+LOCK TABLE "users", "refresh_tokens", "device_sessions", "admin_users", "admin_sessions"
+    IN SHARE ROW EXCLUSIVE MODE;
+
+CREATE TEMP TABLE server_switch_identity_result(payload jsonb) ON COMMIT DROP;
+
+DO $neryth_identity_invalidation$
+DECLARE
+  invalidated_at timestamptz := clock_timestamp();
+  users_bumped bigint;
+  refresh_tokens_revoked bigint;
+  device_sessions_deactivated bigint;
+  admin_users_bumped bigint;
+  admin_sessions_revoked bigint;
+BEGIN
+  UPDATE "users"
+  SET "securityVersion" = "securityVersion" + 1,
+      "updatedAt" = GREATEST("updatedAt" + interval '1 millisecond', invalidated_at);
+  GET DIAGNOSTICS users_bumped = ROW_COUNT;
+
+  UPDATE "refresh_tokens"
+  SET "revokedAt" = invalidated_at
+  WHERE "revokedAt" IS NULL;
+  GET DIAGNOSTICS refresh_tokens_revoked = ROW_COUNT;
+
+  UPDATE "device_sessions"
+  SET "isActive" = false,
+      "refreshTokenId" = NULL,
+      "deleteConfirmToken" = NULL,
+      "deleteConfirmExpires" = NULL
+  WHERE "isActive" = true;
+  GET DIAGNOSTICS device_sessions_deactivated = ROW_COUNT;
+
+  UPDATE "admin_users"
+  SET "securityVersion" = "securityVersion" + 1,
+      "updatedAt" = GREATEST("updatedAt" + interval '1 millisecond', invalidated_at);
+  GET DIAGNOSTICS admin_users_bumped = ROW_COUNT;
+
+  UPDATE "admin_sessions"
+  SET "revokedAt" = invalidated_at,
+      "revokeReason" = 'server_switch_source_capture',
+      "updatedAt" = invalidated_at
+  WHERE "revokedAt" IS NULL;
+  GET DIAGNOSTICS admin_sessions_revoked = ROW_COUNT;
+
+  IF EXISTS (SELECT 1 FROM "refresh_tokens" WHERE "revokedAt" IS NULL)
+     OR EXISTS (SELECT 1 FROM "device_sessions" WHERE "isActive" = true)
+     OR EXISTS (SELECT 1 FROM "admin_sessions" WHERE "revokedAt" IS NULL) THEN
+    RAISE EXCEPTION 'SERVER_SWITCH_ACTIVE_SESSION_REMAINS';
+  END IF;
+
+  INSERT INTO server_switch_identity_result(payload)
+  VALUES (jsonb_build_object(
+    'users_security_version_bumped', users_bumped,
+    'refresh_tokens_revoked', refresh_tokens_revoked,
+    'device_sessions_deactivated', device_sessions_deactivated,
+    'admin_users_security_version_bumped', admin_users_bumped,
+    'admin_sessions_revoked', admin_sessions_revoked
+  ));
+END
+$neryth_identity_invalidation$;
+
+SELECT payload::text FROM server_switch_identity_result;
+COMMIT;
+SQL
+}
+
+query_identity_epoch_sha256() {
+    docker compose -f "$COMPOSE_FILE" exec -T db \
+        psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" \
+        -Atq -F '|' <<'SQL' \
+        | sha256sum | awk '{print $1}'
+SELECT 'admin', '', "id", "securityVersion"::text
+FROM "admin_users"
+UNION ALL
+SELECT 'user', "companyId", "id", "securityVersion"::text
+FROM "users"
+ORDER BY 1, 2, 3;
+SQL
+}
+
+query_identity_session_state() {
+    local counts epoch_hash
+    counts=$(docker compose -f "$COMPOSE_FILE" exec -T db \
+        psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -Atqc \
+        "SELECT json_build_object(
+          'total_users', (SELECT count(*) FROM users),
+          'total_admin_users', (SELECT count(*) FROM admin_users),
+          'user_access_epochs_below_cutover',
+            (SELECT count(*) FROM users WHERE \"securityVersion\" < 2),
+          'admin_access_epochs_below_initial',
+            (SELECT count(*) FROM admin_users WHERE \"securityVersion\" < 1),
+          'active_refresh_tokens', (SELECT count(*) FROM refresh_tokens WHERE \"revokedAt\" IS NULL),
+          'revoked_refresh_tokens', (SELECT count(*) FROM refresh_tokens WHERE \"revokedAt\" IS NOT NULL),
+          'active_device_sessions', (SELECT count(*) FROM device_sessions WHERE \"isActive\" = true),
+          'inactive_device_sessions', (SELECT count(*) FROM device_sessions WHERE \"isActive\" = false),
+          'active_admin_sessions', (SELECT count(*) FROM admin_sessions WHERE \"revokedAt\" IS NULL),
+          'revoked_admin_sessions', (SELECT count(*) FROM admin_sessions WHERE \"revokedAt\" IS NOT NULL)
+        )::text;")
+    epoch_hash=$(query_identity_epoch_sha256)
+    jq -cn --argjson counts "$counts" --arg epochHash "$epoch_hash" \
+        '$counts + {identity_epoch_sha256:$epochHash}'
+}
+
+validate_identity_invalidation_proof() {
+    jq -e '
+      type == "object"
+      and ([.users_security_version_bumped,.refresh_tokens_revoked,
+            .device_sessions_deactivated,.admin_users_security_version_bumped,
+            .admin_sessions_revoked,.total_users,.total_admin_users,
+            .user_access_epochs_below_cutover,.admin_access_epochs_below_initial,
+            .active_refresh_tokens,.revoked_refresh_tokens,.active_device_sessions,
+            .inactive_device_sessions,.active_admin_sessions,.revoked_admin_sessions]
+           | all(type == "number" and . >= 0 and . <= 9007199254740991 and floor == .))
+      and .users_security_version_bumped == .total_users
+      and .admin_users_security_version_bumped == .total_admin_users
+      and .user_access_epochs_below_cutover == 0
+      and .admin_access_epochs_below_initial == 0
+      and .refresh_tokens_revoked <= .revoked_refresh_tokens
+      and .device_sessions_deactivated <= .inactive_device_sessions
+      and .admin_sessions_revoked <= .revoked_admin_sessions
+      and .active_refresh_tokens == 0
+      and .active_device_sessions == 0
+      and .active_admin_sessions == 0
+      and (.identity_epoch_sha256 | type == "string" and test("^[a-f0-9]{64}$"))' >/dev/null
+}
+
+verify_restored_identity_invalidation() {
+    local expected="$1" actual="$2"
+    jq -en --argjson expected "$expected" --argjson actual "$actual" '
+      $expected.total_users == $actual.total_users
+      and $expected.total_admin_users == $actual.total_admin_users
+      and $expected.user_access_epochs_below_cutover == 0
+      and $actual.user_access_epochs_below_cutover == 0
+      and $expected.admin_access_epochs_below_initial == 0
+      and $actual.admin_access_epochs_below_initial == 0
+      and $expected.active_refresh_tokens == 0
+      and $actual.active_refresh_tokens == 0
+      and $expected.revoked_refresh_tokens == $actual.revoked_refresh_tokens
+      and $expected.active_device_sessions == 0
+      and $actual.active_device_sessions == 0
+      and $expected.inactive_device_sessions == $actual.inactive_device_sessions
+      and $expected.active_admin_sessions == 0
+      and $actual.active_admin_sessions == 0
+      and $expected.revoked_admin_sessions == $actual.revoked_admin_sessions
+      and $expected.identity_epoch_sha256 == $actual.identity_epoch_sha256
+      and $expected.users_security_version_bumped == $actual.total_users
+      and $expected.admin_users_security_version_bumped == $actual.total_admin_users
+      and $expected.refresh_tokens_revoked <= $actual.revoked_refresh_tokens
+      and $expected.device_sessions_deactivated <= $actual.inactive_device_sessions
+      and $expected.admin_sessions_revoked <= $actual.revoked_admin_sessions'
+}
+
 wait_for_local_readiness() {
     local ready=false
     for _attempt in $(seq 1 24); do
@@ -277,12 +464,28 @@ require_empty_target_stateful_volumes() {
     }
 }
 
+require_empty_target_stateful_volumes_read_only() {
+    docker compose -f "$COMPOSE_FILE" exec -T backend /bin/sh -ec \
+        'test -z "$(find /app/uploads -mindepth 1 -print -quit)"' || {
+            echo "Target uploads volume is not empty." >&2
+            return 1
+        }
+    local redis_size
+    redis_size=$(docker compose -f "$COMPOSE_FILE" exec -T redis /bin/sh -ec \
+        'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning DBSIZE')
+    [[ "$redis_size" =~ ^[0-9]+$ ]] && [ "$redis_size" -eq 0 ] || {
+        echo "Target Redis contains state; refusing destructive restore." >&2
+        return 1
+    }
+}
+
 verify_exact_signature() {
-    local signed_file="$1" signature_file="$2" status count fingerprint
+    local signed_file="$1" signature_file="$2" status count fingerprint expected_fingerprint
     status=$(gpg --batch --status-fd=1 --verify "$signature_file" "$signed_file" 2>/dev/null) || return 1
     count=$(awk '$2 == "VALIDSIG" { count += 1 } END { print count + 0 }' <<< "$status")
     fingerprint=$(awk '$2 == "VALIDSIG" { print toupper($3) }' <<< "$status")
-    [ "$count" -eq 1 ] && [ "$fingerprint" = "${BACKUP_SIGNING_FINGERPRINT^^}" ]
+    expected_fingerprint=$(printf '%s' "$BACKUP_SIGNING_FINGERPRINT" | tr '[:lower:]' '[:upper:]')
+    [ "$count" -eq 1 ] && [ "$fingerprint" = "$expected_fingerprint" ]
 }
 
 require_owner_file() {
@@ -293,17 +496,220 @@ require_owner_file() {
     [ $((8#$mode & 077)) -eq 0 ] && [ "$uid" -eq "$(id -u)" ]
 }
 
-if [[ ! "${BACKUP_SIGNING_FINGERPRINT:-}" =~ ^([A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]]; then
-    echo "BACKUP_SIGNING_FINGERPRINT must be a pinned full fingerprint." >&2
+validate_backup_signer_and_wal() {
+    local normalized_signing_fingerprint
+    if [[ ! "${BACKUP_SIGNING_FINGERPRINT:-}" =~ ^([A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]]; then
+        echo "BACKUP_SIGNING_FINGERPRINT must be a pinned full fingerprint." >&2
+        return 1
+    fi
+    normalized_signing_fingerprint=$(printf '%s' "$BACKUP_SIGNING_FINGERPRINT" | tr '[:lower:]' '[:upper:]')
+    if ! _backup_manifest_has_exact_secret_key "$normalized_signing_fingerprint"; then
+        echo "The pinned backup signing key is unavailable." >&2
+        return 1
+    fi
+    resolve_backup_encryption_recipient \
+        "${BACKUP_GPG_RECIPIENT:-}" \
+        "${BACKUP_GPG_ENCRYPTION_SUBKEY_FINGERPRINT:-}" >/dev/null
+    "${SCRIPT_DIR}/wal-archive.sh" --status >/dev/null
+}
+
+run_storage_read_only_preflight() {
+    # backup.sh --verify-provider is the shared read-only B2 policy/key-scope
+    # boundary. It must never upload, delete, or mutate provider configuration.
+    "${SCRIPT_DIR}/backup.sh" --verify-provider >/dev/null
+    docker compose -f "$COMPOSE_FILE" run --rm --no-deps --entrypoint node backend -e '
+      const { validateStorageStartup } = require("./dist/config/storage");
+      validateStorageStartup(process.env);
+    ' >/dev/null
+}
+
+run_protected_media_read_only_preflight() {
+    local output summary
+    output=$(docker compose -f "$COMPOSE_FILE" run --rm --no-deps backend \
+        npm run migrate:protected-media -- --dry-run --source-root /app/uploads)
+    summary=$(awk 'NF { line = $0 } END { print line }' <<< "$output")
+    jq -e '
+      .mode == "dry-run"
+      and ([.companiesScanned,.candidates,.migrated,.alreadyMigrated,.sourceDeleted]
+           | all(type == "number" and . >= 0 and floor == .))
+      and .migrated == 0 and .sourceDeleted == 0
+      and (.failures | type == "array" and length == 0)' <<< "$summary" >/dev/null || {
+        echo "Protected-media read-only preflight failed." >&2
+        return 1
+    }
+    PROTECTED_MEDIA_PREFLIGHT_SHA256=$(printf '%s\n' "$summary" | sha256sum | awk '{print $1}')
+}
+
+validate_source_checkpoint_read_only() {
+    local checkpoint_signature identity
+    checkpoint_signature="${CHECKPOINT}.asc"
+    for artifact in "$CHECKPOINT" "$checkpoint_signature"; do
+        if ! require_owner_file "$artifact"; then
+            echo "Checkpoint and detached signature must be owner-owned, owner-only regular files." >&2
+            return 1
+        fi
+    done
+    verify_exact_signature "$CHECKPOINT" "$checkpoint_signature" || {
+        echo "Source checkpoint signature is invalid." >&2
+        return 1
+    }
+    jq -e --arg sha "$EXPECTED_SHA" '
+      .version == 2 and .kind == "server-switch-source-checkpoint" and .release_sha == $sha
+      and .write_mode == "blocked"
+      and (.backup_set_id | test("^predeploy_[0-9]{8}_[0-9]{6}$"))
+      and (.backup_manifest_sha256 | test("^[a-f0-9]{64}$"))
+      and (.source_lsn | test("^[0-9A-F]+/[0-9A-F]+$"))
+      and ([.source_write_counters.inserted,.source_write_counters.updated,.source_write_counters.deleted]
+           | all(type == "number" and . >= 0 and . <= 9007199254740991 and floor == .))
+      and ([.counts.companies,.counts.users,.counts.facilities,.counts.work_orders,.counts.documents,
+            .counts.photos,.counts.admin_users,.counts.migration_rows]
+           | all(type == "number" and . >= 0 and . <= 9007199254740991 and floor == .))' \
+        "$CHECKPOINT" >/dev/null || {
+        echo "Source checkpoint schema or release identity is invalid." >&2
+        return 1
+    }
+    identity=$(jq -c '.identity_invalidation' "$CHECKPOINT")
+    validate_identity_invalidation_proof <<< "$identity" || {
+        echo "Source checkpoint identity/session proof is invalid." >&2
+        return 1
+    }
+    set_id=$(jq -er '.backup_set_id' "$CHECKPOINT")
+}
+
+require_restore_set_available_read_only() {
+    local backup_root db_cipher uploads_cipher manifest signature local_count
+    local remote_db remote_uploads remote_manifests expected count
+    backup_root="${PROJECT_DIR}/backups"
+    db_cipher="${backup_root}/db_${set_id}.dump.gpg"
+    uploads_cipher="${backup_root}/uploads_${set_id}.tar.gz.gpg"
+    manifest="${backup_root}/backup_${set_id}.manifest.json"
+    signature="${manifest}.asc"
+    local_count=0
+    for artifact in "$db_cipher" "$uploads_cipher" "$manifest" "$signature"; do
+        if [ -e "$artifact" ] || [ -L "$artifact" ]; then
+            local_count=$((local_count + 1))
+        fi
+    done
+    if [ "$local_count" -eq 4 ]; then
+        for artifact in "$db_cipher" "$uploads_cipher" "$manifest" "$signature"; do
+            [ -f "$artifact" ] && [ ! -L "$artifact" ] || {
+                echo "Local restore set contains an unsafe artifact." >&2
+                return 1
+            }
+        done
+        [ "$(_backup_manifest_sha256 "$manifest")" = "$(jq -er '.backup_manifest_sha256' "$CHECKPOINT")" ] || {
+            echo "Local restore manifest does not match the source checkpoint." >&2
+            return 1
+        }
+        verify_backup_manifest "$manifest" "$signature" "$BACKUP_SIGNING_FINGERPRINT" \
+            "$set_id" "$db_cipher" "$uploads_cipher"
+        return
+    fi
+    if [ "$local_count" -ne 0 ]; then
+        echo "Partial local restore set requires operator review." >&2
+        return 1
+    fi
+
+    remote_db=$(rclone lsf "${B2_REMOTE_NAME}:${B2_BUCKET}/db/" --files-only)
+    remote_uploads=$(rclone lsf "${B2_REMOTE_NAME}:${B2_BUCKET}/uploads/" --files-only)
+    remote_manifests=$(rclone lsf "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/" --files-only)
+    for expected in \
+        "db:db_${set_id}.dump.gpg" \
+        "uploads:uploads_${set_id}.tar.gz.gpg" \
+        "manifests:backup_${set_id}.manifest.json" \
+        "manifests:backup_${set_id}.manifest.json.asc"; do
+        case "$expected" in
+            db:*) count=$(grep -Fxc "${expected#db:}" <<< "$remote_db" || true) ;;
+            uploads:*) count=$(grep -Fxc "${expected#uploads:}" <<< "$remote_uploads" || true) ;;
+            manifests:*) count=$(grep -Fxc "${expected#manifests:}" <<< "$remote_manifests" || true) ;;
+        esac
+        [ "$count" -eq 1 ] || {
+            echo "Exact encrypted restore artifact is unavailable off-site." >&2
+            return 1
+        }
+    done
+}
+
+compute_preflight_input_digest() {
+    local environment_hash release_hash compose_hash wal_marker_hash checkpoint_hash runtime_identity
+    environment_hash=$(_backup_manifest_sha256 "${PROJECT_DIR}/.env")
+    release_hash=$(_backup_manifest_sha256 "${STATE_DIR}/release-image-digests.json")
+    compose_hash=$(_backup_manifest_sha256 "$COMPOSE_FILE")
+    wal_marker_hash=$(_backup_manifest_sha256 "${STATE_DIR}/last-wal-archive.json")
+    checkpoint_hash=none
+    if [ "$MODE" = restore-target ]; then
+        checkpoint_hash=$(_backup_manifest_sha256 "$CHECKPOINT")
+    fi
+    runtime_identity=$(
+        local service container image
+        for service in backend worker frontend; do
+            container=$(docker compose -f "$COMPOSE_FILE" ps -aq "$service")
+            image=$(docker inspect --format '{{.Image}}' "$container")
+            printf '%s|%s|%s\n' "$service" "$container" "$image"
+        done
+    )
+    {
+        printf 'contract=server-switch-preflight-v2\nmode=%s\nrelease=%s\n' "$MODE" "$EXPECTED_SHA"
+        printf 'environment=%s\nrelease_marker=%s\ncompose=%s\nwal_marker=%s\n' \
+            "$environment_hash" "$release_hash" "$compose_hash" "$wal_marker_hash"
+        printf 'checkpoint=%s\nprotected_media=%s\nset_id=%s\n' \
+            "$checkpoint_hash" "$PROTECTED_MEDIA_PREFLIGHT_SHA256" "${set_id:-none}"
+        printf '%s\n' "$runtime_identity"
+    } | sha256sum | awk '{print $1}'
+}
+
+run_read_only_preflight() {
+    require_repository_and_owner_state
+    load_owner_environment
+    for marker in \
+        "${STATE_DIR}/deployed-sha" \
+        "${STATE_DIR}/release-image-digests.json" \
+        "${STATE_DIR}/last-wal-archive.json"; do
+        require_owner_file "$marker" || {
+            echo "Release/WAL attestation markers must be owner-owned, owner-only regular files." >&2
+            return 1
+        }
+    done
+    validate_release_digest_marker
+    validate_runtime_release
+    require_runtime_write_freeze
+    validate_identity_schema_read_only
+    validate_backup_signer_and_wal
+    run_storage_read_only_preflight
+    run_protected_media_read_only_preflight
+    if [ "$MODE" = restore-target ]; then
+        validate_source_checkpoint_read_only
+        require_restore_set_available_read_only
+        require_empty_target_database
+        require_empty_target_stateful_volumes_read_only
+    fi
+    PREFLIGHT_INPUT_DIGEST=$(compute_preflight_input_digest)
+}
+
+run_read_only_preflight
+if [ "$MODE" = capture-source ]; then
+    required_approval="capture-source:${EXPECTED_SHA}:${PREFLIGHT_INPUT_DIGEST}"
+else
+    required_approval="restore-target:${EXPECTED_SHA}:${set_id}:${PREFLIGHT_INPUT_DIGEST}"
+fi
+
+if [ "$APPLY" != true ]; then
+    echo "READ-ONLY PREFLIGHT PASSED: ${PREFLIGHT_INPUT_DIGEST}"
+    echo "Approval token: ${required_approval}"
+    exit 0
+fi
+if [ "$ACTION_TIME_APPROVAL" != "$required_approval" ]; then
+    echo "Action-time approval token is required: ${required_approval}" >&2
+    exit 1
+fi
+approved_preflight_digest="$PREFLIGHT_INPUT_DIGEST"
+run_read_only_preflight
+if [ "$PREFLIGHT_INPUT_DIGEST" != "$approved_preflight_digest" ]; then
+    echo "Attested server-switch inputs changed after approval; rerun dry-run." >&2
     exit 1
 fi
 
 if [ "$MODE" = capture-source ]; then
-    required_approval="capture-source:${EXPECTED_SHA}"
-    if [ "$ACTION_TIME_APPROVAL" != "$required_approval" ]; then
-        echo "Source capture requires action-time approval token: ${required_approval}" >&2
-        exit 1
-    fi
     # The old origin must remain a complete pre-write rollback target. Move its
     # legacy manual/photo rows to the shared private object store before the
     # final checkpoint; the migration is idempotent and retains local plaintext.
@@ -315,6 +721,14 @@ if [ "$MODE" = capture-source ]; then
     docker compose -f "$COMPOSE_FILE" run --rm --no-deps backend \
         npm run migrate:protected-media -- --apply --source-root /app/uploads
     require_zero_app_sessions
+    identity_action=$(invalidate_identity_sessions)
+    identity_state=$(query_identity_session_state)
+    identity_proof=$(jq -cn --argjson action "$identity_action" --argjson state "$identity_state" \
+        '$action + $state')
+    validate_identity_invalidation_proof <<< "$identity_proof" || {
+        echo "Source identity/session invalidation proof is invalid." >&2
+        exit 1
+    }
     before_state=$(query_database_state)
     validate_database_state <<< "$before_state" || { echo "Source database state is invalid." >&2; exit 1; }
 
@@ -351,11 +765,13 @@ if [ "$MODE" = capture-source ]; then
     jq -cn \
         --arg sha "$EXPECTED_SHA" --arg setId "$set_id" --arg manifestSha "$manifest_hash" \
         --arg capturedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson state "$after_state" \
-        '{version:1,kind:"server-switch-source-checkpoint",release_sha:$sha,backup_set_id:$setId,
+        --argjson identityProof "$identity_proof" \
+        '{version:2,kind:"server-switch-source-checkpoint",release_sha:$sha,backup_set_id:$setId,
           backup_manifest_sha256:$manifestSha,captured_at:$capturedAt,write_mode:"blocked",
           source_lsn:$state.source_lsn,
           source_write_counters:{inserted:$state.tup_inserted,updated:$state.tup_updated,deleted:$state.tup_deleted},
-          counts:($state|{companies,users,facilities,work_orders,documents,photos,admin_users,migration_rows})}' \
+          counts:($state|{companies,users,facilities,work_orders,documents,photos,admin_users,migration_rows}),
+          identity_invalidation:$identityProof}' \
         > "$checkpoint_temp"
     chmod 600 "$checkpoint_temp"
     mv "$checkpoint_temp" "$checkpoint"
@@ -367,38 +783,6 @@ if [ "$MODE" = capture-source ]; then
     echo "Signed source checkpoint committed: ${checkpoint}"
     echo "Keep the old origin write-blocked until rollback or retirement is explicitly approved."
     exit 0
-fi
-
-checkpoint_signature="${CHECKPOINT}.asc"
-for artifact in "$CHECKPOINT" "$checkpoint_signature"; do
-    if ! require_owner_file "$artifact"; then
-        echo "Checkpoint and detached signature must be owner-owned, owner-only regular files." >&2
-        exit 1
-    fi
-done
-verify_exact_signature "$CHECKPOINT" "$checkpoint_signature" || {
-    echo "Source checkpoint signature is invalid." >&2
-    exit 1
-}
-jq -e --arg sha "$EXPECTED_SHA" '
-  .version == 1 and .kind == "server-switch-source-checkpoint" and .release_sha == $sha
-  and .write_mode == "blocked"
-  and (.backup_set_id | test("^predeploy_[0-9]{8}_[0-9]{6}$"))
-  and (.backup_manifest_sha256 | test("^[a-f0-9]{64}$"))
-  and (.source_lsn | test("^[0-9A-F]+/[0-9A-F]+$"))
-  and ([.source_write_counters.inserted,.source_write_counters.updated,.source_write_counters.deleted]
-       | all(type == "number" and . >= 0 and floor == .))
-  and ([.counts.companies,.counts.users,.counts.facilities,.counts.work_orders,.counts.documents,
-        .counts.photos,.counts.admin_users,.counts.migration_rows]
-       | all(type == "number" and . >= 0 and floor == .))' "$CHECKPOINT" >/dev/null || {
-    echo "Source checkpoint schema or release identity is invalid." >&2
-    exit 1
-}
-set_id=$(jq -er '.backup_set_id' "$CHECKPOINT")
-required_approval="restore-target:${EXPECTED_SHA}:${set_id}"
-if [ "$ACTION_TIME_APPROVAL" != "$required_approval" ]; then
-    echo "Target restore requires action-time approval token: ${required_approval}" >&2
-    exit 1
 fi
 
 RESTORE_STARTED=true
@@ -463,6 +847,12 @@ if [ "$actual_counts" != "$expected_counts" ]; then
     echo "Restored database counts do not match the signed source checkpoint." >&2
     exit 1
 fi
+expected_identity=$(jq -c '.identity_invalidation' "$CHECKPOINT")
+restored_identity=$(query_identity_session_state)
+if ! verify_restored_identity_invalidation "$expected_identity" "$restored_identity"; then
+    echo "Restored target did not preserve the source access/session invalidation boundary." >&2
+    exit 1
+fi
 docker compose -f "$COMPOSE_FILE" exec -T db psql -U "${POSTGRES_USER:-postgres}" \
     -d "${POSTGRES_DB:-neryth}" -Atqc \
     "SELECT extname FROM pg_extension WHERE extname IN ('vector','pgcrypto') ORDER BY extname;" \
@@ -482,8 +872,12 @@ evidence_temp=$(mktemp "${STATE_DIR}/.server-switch-target.XXXXXX")
 jq -cn --arg sha "$EXPECTED_SHA" --arg setId "$set_id" \
     --arg checkpointSha "$(_backup_manifest_sha256 "$CHECKPOINT")" \
     --arg restoredAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson counts "$expected_counts" \
-    '{version:1,kind:"server-switch-target-restore",release_sha:$sha,backup_set_id:$setId,
+    --argjson identityProof "$restored_identity" \
+    '{version:2,kind:"server-switch-target-restore",release_sha:$sha,backup_set_id:$setId,
       source_checkpoint_sha256:$checkpointSha,restored_at:$restoredAt,write_mode:"blocked",counts:$counts,
+      identity_invalidation:{access_tokens:"security_version_epoch_verified",
+        refresh_tokens:"zero_active",device_sessions:"zero_active",admin_sessions:"zero_active",
+        counts_and_epoch_hash:$identityProof},
       protected_media_migration:"passed",application_readiness:"passed"}' > "$evidence_temp"
 chmod 600 "$evidence_temp"; mv "$evidence_temp" "$evidence"
 sign_backup_manifest "$evidence" "$evidence_signature" "$BACKUP_SIGNING_FINGERPRINT"

@@ -94,6 +94,7 @@ interface AccessTokenPayload {
     companyId: string;
     type: 'user';
     authzVersion: string;
+    securityVersion: number;
 }
 
 // Longer than the browser refresh client's 30s request timeout. A second tab
@@ -238,6 +239,7 @@ export class AuthService {
                 companyId: authorizationState.companyId,
                 type: 'user',
                 authzVersion,
+                securityVersion: authorizationState.securityVersion,
             } as AccessTokenPayload,
             config.jwtSecret,
             { expiresIn: config.jwtAccessExpiresIn as any },
@@ -644,6 +646,7 @@ export class AuthService {
                 companyId: authorizationState.companyId,
                 type: 'user',
                 authzVersion,
+                securityVersion: authorizationState.securityVersion,
             } as AccessTokenPayload, config.jwtSecret, {
                 expiresIn: config.jwtAccessExpiresIn as any,
             });

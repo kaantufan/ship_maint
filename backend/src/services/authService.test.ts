@@ -133,6 +133,7 @@ function buildAuthorizationState(overrides: Record<string, unknown> = {}) {
         rank: null,
         status: 'APPROVED',
         isActive: true,
+        securityVersion: 1,
         emailVerified: true,
         deletedAt: null,
         createdAt: new Date('2026-07-01T00:00:00.000Z'),
@@ -386,6 +387,7 @@ describe('AuthService', () => {
                     companyId: 'company-1',
                     type: 'user',
                     authzVersion: expect.stringMatching(/^[0-9a-f]{64}$/),
+                    securityVersion: 1,
                 },
                 'test-secret-minimum-16-chars!!',
                 { expiresIn: '15m' }

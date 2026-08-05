@@ -393,14 +393,18 @@ parola ve tam email adresi içermez.
 - Her iki origin bağımsız kontrol edilir; açık incident/queue backlog olmamalı.
 - Eski hostta `server-switch-db-transfer.sh --capture-source` action-time onayla çalışır: final signed
   backup öncesi legacy protected media’yı shared private object storage’a idempotent taşır (local
-  plaintext silinmez), app session’larını sıfırlar; ardından off-site `predeploy` backup, WAL commit,
-  sabit kritik sayımlar + insert/update/delete sayaçları ve signed source checkpoint üretir. Bu sayede
-  eski origin pre-write rollbackte medya açısından da tamdır.
+  plaintext silinmez), app DB bağlantılarını sıfırlar; owner transaction ile tenant/admin access
+  epoch’larını yükseltip refresh/device/admin session’larını kapatır. Ardından off-site `predeploy`
+  backup, WAL commit, sabit kritik sayımlar + insert/update/delete sayaçları ve yalnız bounded
+  sayaçlar/epoch hash’i taşıyan signed source checkpoint üretir. Bu sayede eski origin pre-write
+  rollbackte medya açısından da tamdır; restore edilen hedefte eski oturumlar kullanılamaz.
 - Signed checkpoint targeta güvenli kanaldan aktarılır. Targetta ayrı destructive-restore onayıyla
   `server-switch-db-transfer.sh --restore-target` çalışır: exact manifest/cipher doğrulama, boş-target
   guard (bütün domain tabloları + uploads volume + Redis), pg_restore, Prisma migration, legacy
   protected-media object-storage migration, extension,
-  source↔target sayım ve application readiness kanıtı tamamlanır.
+  source↔target sayım, sıfır aktif refresh/device/admin session + access epoch ve application readiness
+  kanıtı tamamlanır. Her iki modun dry-run’ı ortak read-only preflight’i gerçekten çalıştırır; üretilen
+  input-digest token’ı apply sırasında mutation’dan hemen önce aynı girdilerle yeniden doğrulanır.
 - Signed target restore evidence oluşmadan DNS fazı NO-GO’dur; target write mode blocked kalır.
 
 ### 02:00–02:15 — DNS origin değişimi

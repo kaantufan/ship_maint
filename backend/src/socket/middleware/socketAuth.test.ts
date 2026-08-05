@@ -54,6 +54,7 @@ function currentUser(overrides: Record<string, unknown> = {}) {
         status: 'APPROVED',
         companyId: 'company-1',
         isActive: true,
+        securityVersion: 1,
         emailVerified: true,
         deletedAt: null,
         createdAt: new Date('2026-07-01T00:00:00.000Z'),
@@ -92,6 +93,7 @@ describe('socket authorization refresh', () => {
             userId: 'user-1',
             companyId: 'company-1',
             authzVersion: expect.stringMatching(/^[0-9a-f]{64}$/),
+            securityVersion: 1,
             verifiedAt: expect.any(Number),
         }));
         expect(mocks.getTenantPrisma).toHaveBeenCalledWith('company-1');
@@ -187,6 +189,7 @@ describe('socket authorization refresh', () => {
             role: UserRole.TECHNICIAN,
             type: 'user',
             authzVersion: current!.authzVersion,
+            securityVersion: current!.securityVersion,
             exp: Math.floor(Date.now() / 1_000) + 60,
         });
 
@@ -196,6 +199,29 @@ describe('socket authorization refresh', () => {
 
         mocks.findFirst.mockResolvedValue(currentUser({ rankId: 'rank-changed' }));
         await expect(verifySocketToken('same-second-stale-token')).resolves.toBeNull();
+    });
+
+    it.each([
+        ['legacy token', undefined],
+        ['stale explicit epoch', 1],
+    ])('rejects %s after the durable socket security version is bumped', async (_label, securityVersion) => {
+        mocks.findFirst.mockResolvedValue(currentUser({ securityVersion: 2 }));
+        const current = await refreshSocketUser({
+            userId: 'user-1',
+            companyId: 'company-1',
+        });
+        mocks.verify.mockReturnValue({
+            userId: 'user-1',
+            companyId: 'company-1',
+            email: 'user@test.com',
+            role: UserRole.TECHNICIAN,
+            type: 'user',
+            authzVersion: current!.authzVersion,
+            securityVersion,
+            exp: Math.floor(Date.now() / 1_000) + 60,
+        });
+
+        await expect(verifySocketToken(`stale-${_label}`)).resolves.toBeNull();
     });
 
     it('rejects an explicitly revoked access token after cheap signature verification', async () => {

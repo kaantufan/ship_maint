@@ -342,29 +342,36 @@ Eski/source hostta önce provider-safe dry-run, ayrı action-time onayından son
 ./scripts/server-switch-db-transfer.sh \
   --capture-source --expected-sha <full-40hex>
 
-# Onay secret injection ile SERVER_SWITCH_DB_TRANSFER_APPROVAL değeri
-# capture-source:<full-40hex> sağlandıktan sonra:
+# Dry-run sonunda basılan exact token, yeniden yazılmadan action-time onay olarak verilir:
+# capture-source:<full-40hex>:<preflight-input-sha256>
+# Yetkili secret injection, SERVER_SWITCH_DB_TRANSFER_APPROVAL değerini yalnız bu proses için sağlar.
 ./scripts/server-switch-db-transfer.sh \
   --capture-source --expected-sha <full-40hex> --apply
 ```
 
-Bu işlem write-block durumunu ve exact running image’ları doğrular; eski hosttaki legacy manual/photo
-dosyalarını önce private object storage’a idempotent biçimde taşır ve local plaintext’i silmez. Böylece
-eski origin pre-write rollbackte medyayı sunabilir. Ardından final `predeploy` signed/off-site backup
-ile WAL commitini alır. Backend/worker stopped ve app DB session sayısı sıfırken bütün kritik satır
-sayıları ile PostgreSQL insert/update/delete sayaçlarının backup boyunca sabit kaldığını kanıtlar;
-owner-only signed source checkpoint üretir. Checkpoint JSON + `.asc` dosyası güvenli yönetim kanalıyla
-target hosta aktarılır; eski host blocked kalır.
+Dry-run; owner-only env/state, exact SHA/image digest, runtime write-block, identity şeması, signer/WAL,
+read-only B2 policy/key-scope, storage config ve protected-media dry-run kontrollerinin tamamını gerçekten
+çalıştırır. Apply aynı girdileri approval sonrasında ilk mutation’dan hemen önce yeniden doğrular. Eski
+hosttaki legacy manual/photo dosyalarını private object storage’a idempotent biçimde taşır ve local
+plaintext’i silmez. Backend/worker stopped ve app DB session sayısı sıfırken tek owner transaction içinde
+tüm tenant kullanıcı/admin access epoch’larını yükseltir; refresh token ve admin session’ları revoke,
+device session’ları inactive yapar. Ardından final `predeploy` signed/off-site backup ile WAL commitini
+alır; bütün kritik satır sayıları ile PostgreSQL insert/update/delete sayaçlarının backup boyunca sabit
+kaldığını kanıtlar. Owner-only signed checkpoint yalnız bounded sayaçları ve identity epoch hash’ini
+içerir; token, credential veya kişisel veri içermez. Checkpoint JSON + `.asc` dosyası güvenli yönetim
+kanalıyla target hosta aktarılır; eski host blocked kalır.
 
-Yeni/target hostta restore dry-run yapılır. Signed checkpoint doğrulanıp exact approval token
-`restore-target:<full-40hex>:<predeploy-set-id>` ayrı onayla secret injection üzerinden verildikten
-sonra destructive restore uygulanır:
+Yeni/target hostta restore dry-run yapılır. Signed checkpoint, exact restore-set availability ve boş hedef
+read-only doğrulandıktan sonra dry-run’ın bastığı
+`restore-target:<full-40hex>:<predeploy-set-id>:<preflight-input-sha256>` token’ı ayrı onayla secret
+injection üzerinden aynen verilir; ardından destructive restore uygulanır:
 
 ```bash
 ./scripts/server-switch-db-transfer.sh \
   --restore-target --expected-sha <full-40hex> \
   --checkpoint /home/kaan/.local/state/neryth/server-switch-source-<set-id>.json
 
+# Yetkili secret injection, dry-run çıktısındaki exact token’ı yalnız bu proses için sağlar.
 ./scripts/server-switch-db-transfer.sh \
   --restore-target --expected-sha <full-40hex> \
   --checkpoint /home/kaan/.local/state/neryth/server-switch-source-<set-id>.json \
@@ -375,7 +382,9 @@ Target restore yalnız tüm public domain tabloları, uploads volume’u ve Redi
 çalışır. Checkpoint imzası ile backup manifest hash’i eşleşmeden decrypt/restore etmez;
 backend/worker’ı durdurur, `pg_restore`, Prisma migration,
 legacy manual/photo object-storage migration ve source↔target count karşılaştırmasını tamamlar.
-Readiness green olduğunda signed target evidence üretir; write mode yine blocked kalır. Restore
+Eski access epoch’larının geçersiz olduğunu ve aktif refresh/device/admin session sayısının sıfır
+kaldığını signed source proof’una karşı yeniden doğrular. Readiness green olduğunda signed target
+evidence üretir; write mode yine blocked kalır. Restore
 başladıktan sonraki herhangi bir hata cleanup trap’iyle backend/worker’ı yeniden durdurur; target
 stopped/blocked kalır ve DNS değişmez. Plaintext legacy upload kopyası bu adımda silinmez.
 

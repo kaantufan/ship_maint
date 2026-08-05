@@ -296,6 +296,7 @@ function buildMockDbUser(overrides: Record<string, any> = {}) {
         rank: null,
         status: 'APPROVED',
         isActive: true,
+        securityVersion: 1,
         emailVerified: true,
         deletedAt: null,
         createdAt: new Date('2026-07-01T00:00:00.000Z'),
