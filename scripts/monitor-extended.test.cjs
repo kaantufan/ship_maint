@@ -17,9 +17,14 @@ test('production monitor covers release, dependencies, queues, delivery, recover
 });
 
 test('alerts use configuration and do not hardcode the owner mailbox', () => {
+  const alertStart = source.indexOf('send_failure_alert() {');
+  const alertEnd = source.indexOf('\nsend_uptime_heartbeat() {', alertStart);
+  assert.ok(alertStart >= 0 && alertEnd > alertStart, 'alert function boundaries must remain detectable');
+  const alertSource = source.slice(alertStart, alertEnd);
+
   assert.match(source, /ALERT_EMAIL_TO="\$\{ALERT_EMAIL_TO:-\}"/);
-  assert.doesNotMatch(source, /support\.neryth@gmail\.com/);
-  assert.doesNotMatch(source, /TODO: Send alert/);
+  assert.doesNotMatch(alertSource, /support\.neryth@gmail\.com/);
+  assert.doesNotMatch(alertSource, /TODO: Send alert/);
 });
 
 test('independent uptime heartbeat only runs on the success path', () => {

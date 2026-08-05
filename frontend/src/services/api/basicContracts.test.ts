@@ -28,7 +28,6 @@ import { notificationsAPI } from './notifications';
 import { bomAPI, partsAPI, runningHoursAPI } from './parts';
 import { personnelAPI, ranksAPI } from './personnel';
 import { qrAPI } from './qr';
-import { registrationAPI } from './registration';
 import { searchAPI } from './search';
 import { supportAPI } from './support';
 import { systemsAPI } from './systems';
@@ -264,7 +263,7 @@ describe('basic API wrapper contracts', () => {
         await contract('delete', ['/parts/part-1/bom/bom-1'], () => bomAPI.delete('part-1', 'bom-1'));
     });
 
-    it('maps personnel, rank, system, and registration operations', async () => {
+    it('maps personnel, rank, and system operations', async () => {
         await contract('get', ['/personnel'], () => personnelAPI.getAll());
         await contract('get', ['/personnel/user-1'], () => personnelAPI.getById('user-1'));
         await contract('put', ['/personnel/user-1', { name: 'Engineer' }], () => personnelAPI.update('user-1', { name: 'Engineer' }));
@@ -279,9 +278,6 @@ describe('basic API wrapper contracts', () => {
         await contract('post', ['/systems', { name: 'Engine' }], () => systemsAPI.create({ name: 'Engine' }));
         await contract('put', ['/systems/system-1', { name: 'Main engine' }], () => systemsAPI.update('system-1', { name: 'Main engine' }));
         await contract('delete', ['/systems/system-1'], () => systemsAPI.delete('system-1'));
-        await contract('get', ['/register/check-subdomain/demo'], () => registrationAPI.checkSubdomain('demo'));
-        const registration = { companyName: 'Demo', subdomain: 'demo', email: 'owner@demo.test', password: 'secret', fullName: 'Owner' };
-        await contract('post', ['/register', registration], () => registrationAPI.register(registration));
     });
 
     it('builds QR routes, binary batch requests, and labels contracts', async () => {

@@ -1978,7 +1978,11 @@ describe('Admin Routes', () => {
             expect(mockBcrypt.hash).toHaveBeenCalledWith('StrongPassword1', 12);
             expect(mockPrisma.adminUser.update).toHaveBeenCalledWith({
                 where: { id: targetId },
-                data: { passwordHash: 'hashed-password' },
+                data: {
+                    passwordHash: 'hashed-password',
+                    passwordChangedAt: expect.any(Date),
+                    securityVersion: { increment: 1 },
+                },
             });
         });
 

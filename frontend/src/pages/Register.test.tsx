@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { HTMLAttributes, ReactNode } from 'react';
 import { render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 
 vi.mock('../components/NerythLogo', () => ({ default: () => <span data-testid="logo" /> }));
 vi.mock('../components/AuthTip', () => ({ default: () => <div data-testid="auth-tip" /> }));
@@ -30,7 +30,7 @@ import Register from './Register';
 describe('Register invite-only surface', () => {
     it('shows only the invite-only path and never renders a self-registration form', () => {
         render(
-            <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter>
                 <Register />
             </MemoryRouter>,
         );
