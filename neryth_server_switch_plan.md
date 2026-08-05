@@ -392,8 +392,9 @@ parola ve tam email adresi içermez.
   kabul etmez ve pre-write rollback kararı verilene kadar blocked kalır.
 - Her iki origin bağımsız kontrol edilir; açık incident/queue backlog olmamalı.
 - Eski hostta `server-switch-db-transfer.sh --capture-source` action-time onayla çalışır: final signed
-  off-site `predeploy` backup, WAL commit, backup boyunca sabit DB sayımları ve signed source
-  checkpoint üretir.
+  backup öncesi legacy protected media’yı shared private object storage’a idempotent taşır (local
+  plaintext silinmez), ardından off-site `predeploy` backup, WAL commit, sabit DB sayımları ve signed
+  source checkpoint üretir. Bu sayede eski origin pre-write rollbackte medya açısından da tamdır.
 - Signed checkpoint targeta güvenli kanaldan aktarılır. Targetta ayrı destructive-restore onayıyla
   `server-switch-db-transfer.sh --restore-target` çalışır: exact manifest/cipher doğrulama, boş-target
   guard, pg_restore, Prisma migration, legacy protected-media object-storage migration, extension,

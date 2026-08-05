@@ -61,7 +61,7 @@ if [ "$actual_sha" != "$EXPECTED_SHA" ]; then
 fi
 if [ "$APPLY" != true ]; then
     if [ "$MODE" = capture-source ]; then
-        echo "DRY RUN: source must be exact-SHA and write-blocked; create signed off-site backup, force WAL archive, prove stable counts, and sign checkpoint."
+        echo "DRY RUN: source must be exact-SHA and write-blocked; migrate legacy protected media, create signed off-site backup, force WAL archive, prove stable counts, and sign checkpoint."
         echo "Approval token: capture-source:${EXPECTED_SHA}"
     else
         echo "DRY RUN: target must be exact-SHA, empty, and write-blocked; verify signed checkpoint/backup, restore, migrate protected media, compare counts, and keep writes blocked."
@@ -194,13 +194,21 @@ if [ "$MODE" = capture-source ]; then
     before_state=$(query_database_state)
     validate_database_state <<< "$before_state" || { echo "Source database state is invalid." >&2; exit 1; }
 
+    # The old origin must remain a complete pre-write rollback target. Move its
+    # legacy manual/photo rows to the shared private object store before the
+    # final checkpoint; the migration is idempotent and retains local plaintext.
+    docker compose -f "$COMPOSE_FILE" run --rm --no-deps backend \
+        npm run migrate:protected-media -- --dry-run --source-root /app/uploads
+    docker compose -f "$COMPOSE_FILE" run --rm --no-deps backend \
+        npm run migrate:protected-media -- --apply --source-root /app/uploads
+
     BACKUP_KIND=predeploy "${SCRIPT_DIR}/backup.sh"
     "${SCRIPT_DIR}/wal-archive.sh" --archive
 
     after_state=$(query_database_state)
     validate_database_state <<< "$after_state" || { echo "Source database state is invalid after backup." >&2; exit 1; }
     if [ "$(jq -c 'del(.source_lsn)' <<< "$before_state")" != "$(jq -c 'del(.source_lsn)' <<< "$after_state")" ]; then
-        echo "Source rows changed while the final backup was running; write freeze is not effective." >&2
+        echo "Source row counts changed during protected-media migration/final backup; write freeze is not effective." >&2
         exit 1
     fi
     marker="${STATE_DIR}/last-backup.json"
