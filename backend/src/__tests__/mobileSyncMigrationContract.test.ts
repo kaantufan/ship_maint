@@ -14,7 +14,8 @@ describe('mobile durable sync migration contract', () => {
                 || entry.includes('mobile_attachment_completion_fencing')
                 || entry.includes('mobile_attachment_provider_deadline_fencing')
                 || entry.includes('mobile_attachment_claim_phase_fencing')
-                || entry.includes('mobile_attachment_guc_removal_fencing'))
+                || entry.includes('mobile_attachment_guc_removal_fencing')
+                || entry.includes('mobile_attachment_client_evidence_idempotency'))
             .sort();
         expect(migrations).toEqual([
             '20260805020000_mobile_durable_sync',
@@ -25,6 +26,7 @@ describe('mobile durable sync migration contract', () => {
             '20260805080000_mobile_attachment_provider_deadline_fencing',
             '20260805090000_mobile_attachment_claim_phase_fencing',
             '20260805100000_mobile_attachment_guc_removal_fencing',
+            '20260805110000_mobile_attachment_client_evidence_idempotency',
         ]);
         const original = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[0], 'migration.sql'));
         expect(crypto.createHash('sha256').update(original).digest('hex'))
@@ -131,6 +133,14 @@ describe('mobile durable sync migration contract', () => {
         expect(gucRemovalFencing).not.toContain("current_setting('neryth.mobile_attachment_operation'");
         expect(crypto.createHash('sha256').update(gucRemovalFencing).digest('hex'))
             .toBe('934fb1c63eeaba2d62b2e20bfb60aecd8e3c2610e26cb8543593533f184ffe6b');
+        const evidenceIdempotency = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[8], 'migration.sql'), 'utf8');
+        expect(evidenceIdempotency).toContain('mobile_attachment_company_device_evidence_uidx');
+        expect(evidenceIdempotency).toContain('mobile_attachment_company_device_init_key_uidx');
+        expect(evidenceIdempotency).toContain('mobile attachment client evidence identity is immutable');
+        expect(evidenceIdempotency).toContain('mobile attachment client upload token hash is immutable');
+        expect(evidenceIdempotency).toContain('mobile attachment client upload token requires a live initialization owner');
+        expect(evidenceIdempotency).toContain('mobile attachment initialization claim is invalid');
+        expect(evidenceIdempotency).toContain('mobile attachment provider allocation requires a live initialization owner');
     });
 
     it('preserves the immutable squashed baseline checksum', () => {

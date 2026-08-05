@@ -194,6 +194,8 @@ describe('mobile Task 4 request contracts', () => {
     const initRequest = {
       protocolVersion: 2,
       schemaVersion: 1,
+      clientEvidenceId: IDS.attachmentId,
+      idempotencyKey: 'evidence-upload-77777777',
       facilityId: IDS.facilityId,
       entityType: 'workOrder',
       entityId: IDS.entityId,
@@ -205,6 +207,16 @@ describe('mobile Task 4 request contracts', () => {
     expect(MobileAttachmentInitRequestSchema.safeParse(initRequest).success).toBe(true);
     expect(MobileAttachmentInitRequestSchema.safeParse({ ...initRequest, url: 'https://attacker.example/file' }).success).toBe(false);
     expect(MobileAttachmentInitRequestSchema.safeParse({ ...initRequest, scannerStatus: 'CLEAN' }).success).toBe(false);
+    expect(MobileAttachmentInitRequestSchema.safeParse({ ...initRequest, clientEvidenceId: undefined }).success).toBe(false);
+    expect(MobileAttachmentInitRequestSchema.safeParse({ ...initRequest, clientEvidenceId: IDS.attachmentId.toUpperCase() }).success).toBe(false);
+    expect(MobileAttachmentInitRequestSchema.safeParse({ ...initRequest, idempotencyKey: undefined }).success).toBe(false);
+    expect(MobileAttachmentInitRequestSchema.safeParse({ ...initRequest, idempotencyKey: 'not canonical' }).success).toBe(false);
+    expect(MobileAttachmentInitRequestSchema.safeParse({
+      ...initRequest,
+      protocolVersion: 1,
+      clientEvidenceId: undefined,
+      idempotencyKey: undefined,
+    }).success).toBe(true);
 
     const completeRequest = {
       attachmentId: IDS.attachmentId,

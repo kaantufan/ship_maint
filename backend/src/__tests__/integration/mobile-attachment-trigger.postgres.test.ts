@@ -60,44 +60,55 @@ CREATE TRIGGER b_mobile_attachment_upload_immutable_guard
 BEFORE UPDATE ON attachment_probe
 FOR EACH ROW EXECUTE FUNCTION public.mobile_attachment_upload_immutable_guard();
 
+CREATE TRIGGER c_mobile_attachment_init_idempotency_guard
+BEFORE UPDATE ON attachment_probe
+FOR EACH ROW EXECUTE FUNCTION public.mobile_attachment_init_idempotency_guard();
+
 INSERT INTO attachment_probe (
-  "id", "companyId", "facilityId", "userId", "deviceId", "entityType", "entityId",
+  "id", "companyId", "facilityId", "userId", "deviceId",
+  "clientEvidenceId", "initIdempotencyKey", "initRequestHash", "entityType", "entityId",
   "fileName", "declaredMimeType", "byteSize", "declaredSha256", "objectKey",
   "clientAllocationId", "providerUploadHash", "providerUploadIdCiphertext",
   "uploadExpiresAt", "state", "providerLifecycle",
   "scannerStatus", "cleanupAttemptCount", "createdAt", "updatedAt"
 ) VALUES
-  ('provider-result', 'company', 'facility', 'user', 'device', 'WorkOrder', 'entity',
+  ('provider-result', 'company', 'facility', 'user', 'device',
+   '00000000-0000-4000-8000-000000000001', 'probe-provider-result-0001', repeat('1', 64), 'WorkOrder', 'entity',
    'evidence.jpg', 'image/jpeg', 128, repeat('a', 64), 'private/provider-result',
    'allocation-provider-result', NULL, NULL,
    clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
    'UNAVAILABLE', 0, clock_timestamp(), clock_timestamp()),
-  ('initialization', 'company', 'facility', 'user', 'device', 'WorkOrder', 'entity',
+  ('initialization', 'company', 'facility', 'user', 'device',
+   '00000000-0000-4000-8000-000000000002', 'probe-initialization-0002', repeat('2', 64), 'WorkOrder', 'entity',
    'evidence.jpg', 'image/jpeg', 128, repeat('a', 64), 'private/initialization',
    'allocation-initialization', NULL, NULL,
    clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
    'UNAVAILABLE', 0, clock_timestamp(), clock_timestamp()),
-  ('completion', 'company', 'facility', 'user', 'device', 'WorkOrder', 'entity',
+  ('completion', 'company', 'facility', 'user', 'device',
+   '00000000-0000-4000-8000-000000000003', 'probe-completion-0003', repeat('3', 64), 'WorkOrder', 'entity',
    'evidence.jpg', 'image/jpeg', 128, repeat('a', 64), 'private/completion',
    'allocation-completion', repeat('b', 64), 'ciphertext',
    clock_timestamp() + interval '15 minutes', 'UPLOADING', 'MULTIPART',
    'UNAVAILABLE', 0, clock_timestamp(), clock_timestamp());
 
 INSERT INTO attachment_probe (
-  "id", "companyId", "facilityId", "userId", "deviceId", "entityType", "entityId",
+  "id", "companyId", "facilityId", "userId", "deviceId",
+  "clientEvidenceId", "initIdempotencyKey", "initRequestHash", "entityType", "entityId",
   "fileName", "declaredMimeType", "byteSize", "declaredSha256", "objectKey",
   "clientAllocationId", "uploadExpiresAt", "state", "providerLifecycle", "scannerStatus",
   "cleanupAction", "cleanupReason", "cleanupAttemptedAt", "cleanupAttemptCount",
   "cleanupAvailableAt", "cleanupLeaseToken", "cleanupLeaseExpiresAt",
   "providerAbsentConfirmedAt", "storageDeletedAt", "createdAt", "updatedAt"
 ) VALUES
-  ('terminal-live', 'company', 'facility', 'user', 'device', 'WorkOrder', 'entity',
+  ('terminal-live', 'company', 'facility', 'user', 'device',
+   '00000000-0000-4000-8000-000000000004', 'probe-terminal-live-0004', repeat('4', 64), 'WorkOrder', 'entity',
    'evidence.jpg', 'image/jpeg', 128, repeat('a', 64), 'private/terminal-live',
    'allocation-terminal-live', clock_timestamp() + interval '15 minutes', 'REJECTED', 'ABSENT', 'UNAVAILABLE',
    'ABORT', 'PROVIDER_ALLOCATION_RECOVERY', clock_timestamp(), 1, clock_timestamp(),
    'sweeper-live-token', clock_timestamp() + interval '5 minutes',
    clock_timestamp(), clock_timestamp(), clock_timestamp(), clock_timestamp()),
-  ('terminal-expired', 'company', 'facility', 'user', 'device', 'WorkOrder', 'entity',
+  ('terminal-expired', 'company', 'facility', 'user', 'device',
+   '00000000-0000-4000-8000-000000000005', 'probe-terminal-expired-0005', repeat('5', 64), 'WorkOrder', 'entity',
    'evidence.jpg', 'image/jpeg', 128, repeat('a', 64), 'private/terminal-expired',
    'allocation-terminal-expired', clock_timestamp() + interval '15 minutes', 'REJECTED', 'ABSENT', 'UNAVAILABLE',
    'ABORT', 'PROVIDER_ALLOCATION_RECOVERY', clock_timestamp(), 1, clock_timestamp(),
@@ -114,6 +125,54 @@ BEGIN
     IF position('provider result requires a matching live owner' IN SQLERRM) = 0 THEN RAISE; END IF;
   END;
 END $probe$;
+
+DO $probe$
+BEGIN
+  BEGIN
+    UPDATE attachment_probe SET "clientUploadTokenHash" = repeat('6', 64)
+    WHERE "id" = 'provider-result';
+    RAISE EXCEPTION 'expected ownerless client upload token rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF position('client upload token requires a live initialization owner' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+END $probe$;
+
+-- Client evidence identity and its canonical request hash are immutable.
+DO $probe$
+BEGIN
+  BEGIN
+    UPDATE attachment_probe SET "initRequestHash" = repeat('f', 64)
+    WHERE "id" = 'provider-result';
+    RAISE EXCEPTION 'expected immutable client evidence identity rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF position('client evidence identity is immutable' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+END $probe$;
+
+-- A single live initialization owner fences provider allocation and cannot be
+-- preempted by a concurrent duplicate.
+UPDATE attachment_probe SET
+  "initializationLeaseToken" = 'initialization-owner',
+  "initializationLeaseExpiresAt" = clock_timestamp() + interval '5 minutes'
+WHERE "id" = 'initialization';
+
+DO $probe$
+BEGIN
+  BEGIN
+    UPDATE attachment_probe SET
+      "initializationLeaseToken" = 'concurrent-owner',
+      "initializationLeaseExpiresAt" = clock_timestamp() + interval '5 minutes'
+    WHERE "id" = 'initialization';
+    RAISE EXCEPTION 'expected initialization owner preemption rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF position('initialization claim is invalid' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+END $probe$;
+
+-- The opaque client completion token may be committed only by the live
+-- initialization owner.
+UPDATE attachment_probe SET "clientUploadTokenHash" = repeat('6', 64)
+WHERE "id" = 'initialization';
 
 -- A cleanup claim and its provider result remain distinct phases.
 DO $probe$
@@ -151,6 +210,22 @@ UPDATE attachment_probe SET
   "providerUploadHash" = repeat('b', 64), "providerUploadIdCiphertext" = 'ciphertext',
   "uploadExpiresAt" = clock_timestamp() + interval '30 minutes'
 WHERE "id" = 'initialization';
+
+UPDATE attachment_probe SET
+  "initializationLeaseToken" = NULL,
+  "initializationLeaseExpiresAt" = NULL
+WHERE "id" = 'initialization';
+
+DO $probe$
+BEGIN
+  BEGIN
+    UPDATE attachment_probe SET "clientUploadTokenHash" = repeat('7', 64)
+    WHERE "id" = 'initialization';
+    RAISE EXCEPTION 'expected immutable client upload token rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF position('client upload token hash is immutable' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+END $probe$;
 
 -- completionRequestHash is writable only as part of the exact completion
 -- claim, and becomes immutable immediately afterward.

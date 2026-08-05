@@ -2622,44 +2622,50 @@ model MobileSyncSnapshotItem {
 }
 
 model MobileAttachmentUpload {
-  id                         String                      @id @default(uuid())
-  companyId                  String
-  facilityId                 String
-  userId                     String
-  deviceId                   String
-  entityType                 String
-  entityId                   String
-  fileName                   String
-  declaredMimeType           String
-  detectedMimeType           String?
-  byteSize                   BigInt
-  declaredSha256             String
-  observedSha256             String?
-  objectKey                  String
-  clientAllocationId         String                      @unique
-  providerUploadHash         String?
-  providerUploadIdCiphertext String?
-  uploadExpiresAt            DateTime
-  state                      MobileAttachmentUploadState @default(STAGED)
-  scannerStatus              String                      @default("UNAVAILABLE")
-  quarantineReason           String?
-  completedAt                DateTime?
-  finalizedObjectAt          DateTime?
-  providerLifecycle          String                      @default("ALLOCATING")
-  cleanupAction              String?
-  cleanupReason              String?
-  cleanupAttemptedAt         DateTime?
-  cleanupAttemptCount        Int                         @default(0)
-  cleanupAvailableAt         DateTime?
-  cleanupLeaseToken          String?
-  cleanupLeaseExpiresAt      DateTime?
-  completionRequestHash      String?
-  completionLeaseToken       String?
-  completionLeaseExpiresAt   DateTime?
-  providerAbsentConfirmedAt  DateTime?
-  storageDeletedAt           DateTime?
-  createdAt                  DateTime                    @default(now())
-  updatedAt                  DateTime                    @updatedAt
+  id                           String                      @id @default(uuid())
+  companyId                    String
+  facilityId                   String
+  userId                       String
+  deviceId                     String
+  clientEvidenceId             String
+  initIdempotencyKey           String
+  initRequestHash              String
+  clientUploadTokenHash        String?
+  entityType                   String
+  entityId                     String
+  fileName                     String
+  declaredMimeType             String
+  detectedMimeType             String?
+  byteSize                     BigInt
+  declaredSha256               String
+  observedSha256               String?
+  objectKey                    String
+  clientAllocationId           String                      @unique
+  providerUploadHash           String?
+  providerUploadIdCiphertext   String?
+  uploadExpiresAt              DateTime
+  state                        MobileAttachmentUploadState @default(STAGED)
+  scannerStatus                String                      @default("UNAVAILABLE")
+  quarantineReason             String?
+  completedAt                  DateTime?
+  finalizedObjectAt            DateTime?
+  providerLifecycle            String                      @default("ALLOCATING")
+  cleanupAction                String?
+  cleanupReason                String?
+  cleanupAttemptedAt           DateTime?
+  cleanupAttemptCount          Int                         @default(0)
+  cleanupAvailableAt           DateTime?
+  cleanupLeaseToken            String?
+  cleanupLeaseExpiresAt        DateTime?
+  completionRequestHash        String?
+  completionLeaseToken         String?
+  completionLeaseExpiresAt     DateTime?
+  initializationLeaseToken     String?
+  initializationLeaseExpiresAt DateTime?
+  providerAbsentConfirmedAt    DateTime?
+  storageDeletedAt             DateTime?
+  createdAt                    DateTime                    @default(now())
+  updatedAt                    DateTime                    @updatedAt
 
   company  Company      @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   facility Facility     @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
@@ -2667,6 +2673,8 @@ model MobileAttachmentUpload {
   device   MobileDevice @relation(fields: [deviceId, companyId, userId], references: [id, companyId, userId], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([id, companyId, userId, deviceId])
+  @@unique([companyId, deviceId, clientEvidenceId], map: "mobile_attachment_company_device_evidence_uidx")
+  @@unique([companyId, deviceId, initIdempotencyKey], map: "mobile_attachment_company_device_init_key_uidx")
   @@index([companyId, facilityId, state, createdAt])
   @@index([companyId, userId, createdAt])
   @@index([companyId, userId, deviceId, state, storageDeletedAt])
