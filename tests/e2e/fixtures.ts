@@ -269,6 +269,16 @@ async function readPersistedAuthenticatedPrincipal(
 export async function prepareLoginPage(page: Page): Promise<void> {
     await installGuardedReleaseTurnstile(page);
     await page.goto('/login');
+    const organization = page.locator('#login-organization');
+    if (await organization.count()) {
+        if (!TEST_ORGANIZATION) {
+            throw new Error(
+                'E2E organization is required on the shared application host. Set E2E_ORGANIZATION to the disposable tenant subdomain.',
+            );
+        }
+        await expect(organization).toBeVisible();
+        await organization.fill(TEST_ORGANIZATION);
+    }
 }
 
 export async function dismissOnboardingTour(page: Page): Promise<void> {
@@ -372,7 +382,6 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
     }
 
     await prepareLoginPage(page);
-    const organization = page.locator('#login-organization');
     const identifier = page.getByLabel(/email/i);
     const password = page.getByLabel(/password|şifre/i);
     const submit = page.getByRole('button', { name: /sign in|login|giriş/i });
@@ -382,15 +391,6 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
     await expect(identifier).toBeVisible();
     await expect(password).toBeVisible();
     await expect(submit).toBeEnabled();
-    if (await organization.count()) {
-        if (!TEST_ORGANIZATION) {
-            throw new Error(
-                'E2E organization is required on the shared application host. Set E2E_ORGANIZATION to the disposable tenant subdomain.',
-            );
-        }
-        await expect(organization).toBeVisible();
-        await organization.fill(TEST_ORGANIZATION);
-    }
     await identifier.fill(user.email);
     await password.fill(user.password);
     const loginResponse = page.waitForResponse((response) => (
