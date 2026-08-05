@@ -7,9 +7,9 @@
 - [x] Task 2: Expo 57 store and design foundation — commits `6574d41..e9c7665`; Doctor 20/20, native config/Metro proof, independent spec and quality review clean with zero findings
 - [x] Task 3: mobile auth, device trust, bootstrap, authorization snapshot — commits `6cd5224..60512c0`; 4,095 backend tests passed, independent cybersec/spec/quality review clean with zero findings
 - [x] Task 4: durable sync, change feed, attachments, deletion requests — commits `ff7aa44..51acb69`; final backend 4,182 active tests passed (98 policy/environment skips), focused hostile/migration 35/35 plus disposable PostgreSQL 16/pgvector trigger harness 1/1 passed; lint/typecheck/build/Prisma/raw-SQL/upsert/i18n/diff gates green; baseline and every committed migration remained byte-identical while forward-only hardening migrations closed provider lifecycle, lease, completion, cleanup and hostile-SQL races; independent final review APPROVED with zero Critical/Important/Minor findings
-- [ ] Task 5: SQLCipher offline kernel and P0 vertical slice
+- [ ] Task 5: SQLCipher offline kernel and P0 vertical slice — encrypted kernel and bounded P0 UI/evidence slice through `6f71179`; independent security rereview APPROVED with no remaining HIGH/MEDIUM finding; production auth/vault/cache/upload/sync composition remains in progress and store/device readiness is not claimed
 - [ ] Task 6: remaining field workflows, inbox, push, realtime contracts
-- [ ] Task 7: CI, security, store commissioning artifacts, release evidence
+- [ ] Task 7: CI, security, store commissioning artifacts, release evidence — mandatory lockfile-cached Expo quality/SBOM job and root mobile commands landed in `87bffae`; security/store/runbook/load evidence package remains in progress
 
 The historical ledger below belongs to earlier branches and is preserved as-is.
 
