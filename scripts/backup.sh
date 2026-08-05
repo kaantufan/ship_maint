@@ -152,8 +152,8 @@ docker compose -f "${COMPOSE_FILE}" exec -T db pg_restore --list \
 
 # Uploads backup
 echo "📁 Backing up uploads..."
-docker compose -f "${COMPOSE_FILE}" exec -T backend \
-    tar czf - /app/uploads 2>/dev/null \
+docker compose -f "${COMPOSE_FILE}" run --rm --no-deps --entrypoint /bin/sh backend \
+    -ec 'tar czf - /app/uploads 2>/dev/null' \
     > "$UPLOADS_TEMP"
 
 if [ ! -s "$UPLOADS_TEMP" ] || ! tar -tzf "$UPLOADS_TEMP" >/dev/null; then

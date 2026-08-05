@@ -20,6 +20,9 @@ test('PITR drill contract is disposable, signed, bounded, and includes required 
   ]) assert.match(source, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.doesNotMatch(source, /docker compose[^\n]+(?:down|rm)/);
   assert.doesNotMatch(source, /curlimages\/curl|docker run[^\n]+:[A-Za-z0-9._-]+(?!@sha256)/);
+  assert.match(source, /trap cleanup EXIT/);
+  assert.match(source, /trap 'exit 143' TERM/);
+  assert.doesNotMatch(source, /trap cleanup EXIT HUP INT TERM/);
 });
 
 test('PITR drill dry-run is provider-safe', () => {

@@ -25,6 +25,9 @@ test('WAL archive contract is bounded, immutable, encrypted, and signature-commi
     assert.match(source, /\.source\.sha256/);
     assert.doesNotMatch(source, /rclone[^\n]*(delete|purge)/);
     assert.match(source, /WAL_ARCHIVE_MAX_AGE_SECONDS:-3900/);
+    assert.match(source, /trap cleanup EXIT/);
+    assert.match(source, /trap 'exit 143' TERM/);
+    assert.doesNotMatch(source, /trap cleanup EXIT HUP INT TERM/);
 });
 
 test('dry-run validates bucket identity and performs no provider call', () => {
