@@ -18,6 +18,7 @@ test('database transfer contract freezes source and binds restore to signed exac
     'TARGET_DOMAIN_TABLE_NOT_EMPTY', 'Target uploads volume is not empty',
     'Target Redis contains state', 'tup_inserted', 'require_zero_app_sessions',
     '503:CUTOVER_WRITES_BLOCKED', 'docker compose -f "$COMPOSE_FILE" stop backend worker',
+    'ACTION_TIME_APPROVAL', 'stale value persisted in',
   ]) assert.match(source, new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.doesNotMatch(source, /set-cutover-write-mode\.sh[\s\S]*--mode enabled/);
   assert.doesNotMatch(source, /cloudflare|purge_cache|DNS_API_TOKEN/i);

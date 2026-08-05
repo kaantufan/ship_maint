@@ -19,6 +19,9 @@ SOURCE_CAPTURE_STARTED=false
 SOURCE_CAPTURE_COMPLETE=false
 DB_TEMP=""
 UPLOADS_TEMP=""
+# Authorization must arrive in the invoking process. A stale value persisted in
+# production .env is deliberately ignored as an action-time approval.
+ACTION_TIME_APPROVAL="${SERVER_SWITCH_DB_TRANSFER_APPROVAL:-}"
 
 usage() {
     cat <<'USAGE'
@@ -290,7 +293,7 @@ fi
 
 if [ "$MODE" = capture-source ]; then
     required_approval="capture-source:${EXPECTED_SHA}"
-    if [ "${SERVER_SWITCH_DB_TRANSFER_APPROVAL:-}" != "$required_approval" ]; then
+    if [ "$ACTION_TIME_APPROVAL" != "$required_approval" ]; then
         echo "Source capture requires action-time approval token: ${required_approval}" >&2
         exit 1
     fi
@@ -386,7 +389,7 @@ jq -e --arg sha "$EXPECTED_SHA" '
 }
 set_id=$(jq -er '.backup_set_id' "$CHECKPOINT")
 required_approval="restore-target:${EXPECTED_SHA}:${set_id}"
-if [ "${SERVER_SWITCH_DB_TRANSFER_APPROVAL:-}" != "$required_approval" ]; then
+if [ "$ACTION_TIME_APPROVAL" != "$required_approval" ]; then
     echo "Target restore requires action-time approval token: ${required_approval}" >&2
     exit 1
 fi
