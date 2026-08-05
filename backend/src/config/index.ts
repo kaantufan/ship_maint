@@ -4,6 +4,7 @@ import fs from 'fs';
 import { validateAIQueueConfigEnvironment } from './aiConfig';
 import { validateSendGridStartup } from './sendgrid';
 import { loadStorageStartupConfig, validateStorageStartup } from './storage';
+import { validateProductionSecretIsolation } from './secretIsolation';
 
 const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024;
 const BYTES_PER_MEBIBYTE = 1024 * 1024;
@@ -58,6 +59,7 @@ export const config = {
     // Platform-admin auth is deliberately isolated from tenant-user JWTs.
     adminJwtSecret: process.env.ADMIN_JWT_SECRET || '',
     adminSessionHmacSecret: process.env.ADMIN_SESSION_HMAC_SECRET || '',
+    signedUrlSecret: process.env.SIGNED_URL_SECRET || '',
     adminWebAuthnRpId: process.env.ADMIN_WEBAUTHN_RP_ID || 'admin.neryth.com',
     adminWebAuthnOrigin: process.env.ADMIN_WEBAUTHN_ORIGIN || 'https://admin.neryth.com',
 
@@ -168,6 +170,10 @@ export function validateConfig(): void {
     validateAIQueueConfigEnvironment(process.env);
     validateSendGridStartup(process.env);
 
+    if (config.nodeEnv === 'production' && config.emailDeliveryWebhook.enabled) {
+        throw new Error('EMAIL_DELIVERY_WEBHOOK_ENABLED is forbidden in production; use the native signed SendGrid webhook.');
+    }
+
     if (config.nodeEnv === 'production') {
         if (config.adminJwtSecret.length < 32) {
             throw new Error('ADMIN_JWT_SECRET must be set to a dedicated 32+ character secret in production.');
@@ -180,6 +186,7 @@ export function validateConfig(): void {
         }
     }
 
+    validateProductionSecretIsolation(process.env);
     validateStorageStartup(process.env);
 
     // B-16: In production, Sentry is strongly recommended. Warn loudly if missing.

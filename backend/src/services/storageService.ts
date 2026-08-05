@@ -376,12 +376,14 @@ export class LocalStorageService implements IStorageService {
 
 /**
  * Get the secret used for signing/verifying local-storage signed URLs.
- * Prefers a dedicated SIGNED_URL_SECRET (defense-in-depth — separate from
- * JWT_SECRET so leaking one does not compromise the other). Falls back to
- * JWT_SECRET so existing deployments continue working without env changes.
+ * Uses a dedicated SIGNED_URL_SECRET in production so a file-link key can
+ * never be reused as an authentication signing key. Non-production keeps the
+ * historical fallback for local developer convenience only.
  */
 function getSignedUrlSecret(): string {
-    return process.env.SIGNED_URL_SECRET || config.jwtSecret;
+    const secret = config.signedUrlSecret || (config.nodeEnv === 'production' ? '' : config.jwtSecret);
+    if (!secret) throw new Error('SIGNED_URL_SECRET_REQUIRED');
+    return secret;
 }
 
 /**

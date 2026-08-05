@@ -16,6 +16,7 @@ function serviceBlock(serviceName: string): string {
 describe('production object storage Compose wiring', () => {
     const required = {
         STORAGE_PROVIDER: '${STORAGE_PROVIDER:?Set STORAGE_PROVIDER=s3 in .env}',
+        SIGNED_URL_SECRET: '${SIGNED_URL_SECRET:?Set SIGNED_URL_SECRET in .env}',
         S3_ACCESS_KEY_ID: '${S3_ACCESS_KEY_ID:?Set S3_ACCESS_KEY_ID in .env}',
         S3_SECRET_ACCESS_KEY: '${S3_SECRET_ACCESS_KEY:?Set S3_SECRET_ACCESS_KEY in .env}',
         S3_BUCKET: '${S3_BUCKET:?Set S3_BUCKET in .env}',
