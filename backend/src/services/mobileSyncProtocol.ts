@@ -1,4 +1,9 @@
 import crypto from 'crypto';
+import {
+    canonicalMobileJson,
+    mobileOperationSigningBytes as sharedMobileOperationSigningBytes,
+    type CanonicalJsonValue,
+} from '@neryth/shared/mobile';
 import { MobileApiError } from './mobileAuthService';
 
 export const MOBILE_CURRENT_PROTOCOL_VERSION = 2;
@@ -23,7 +28,7 @@ export function mobileExpectedEntityType(operationType: string): string | null {
     return MOBILE_OPERATION_ENTITY_TYPES[operationType] ?? null;
 }
 
-type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+type JsonValue = CanonicalJsonValue;
 
 export function assertSupportedMobileProtocol(version: number): void {
     if (!Number.isInteger(version)
@@ -37,19 +42,12 @@ export function assertSupportedMobileProtocol(version: number): void {
     }
 }
 
-function canonicalJson(value: JsonValue): string {
-    if (value === null || typeof value !== 'object') return JSON.stringify(value);
-    if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-    const entries = Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`);
-    return `{${entries.join(',')}}`;
-}
-
 export function computeCanonicalPayloadHash(payload: JsonValue): string {
-    return crypto.createHash('sha256').update(canonicalJson(payload), 'utf8').digest('hex');
+    return crypto.createHash('sha256').update(canonicalMobileJson(payload), 'utf8').digest('hex');
 }
 
 export function computeMobileBatchDigest(batch: JsonValue): Buffer {
-    return crypto.createHash('sha256').update(canonicalJson(batch), 'utf8').digest();
+    return crypto.createHash('sha256').update(canonicalMobileJson(batch), 'utf8').digest();
 }
 
 type OrderableOperation = {
@@ -109,9 +107,7 @@ export function sortMobileOperations<T extends OrderableOperation>(operations: r
  * identifier is accepted: the authenticated MobileDevice row is the binding.
  */
 export function mobileOperationSigningBytes(operation: Record<string, unknown>): Buffer {
-    const unsigned = { ...operation };
-    delete unsigned.deviceSignature;
-    return Buffer.from(canonicalJson(unsigned as JsonValue), 'utf8');
+    return Buffer.from(sharedMobileOperationSigningBytes(operation));
 }
 
 function decodeCanonicalBase64(value: string, label: string): Buffer {

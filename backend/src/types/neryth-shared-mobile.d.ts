@@ -5,6 +5,14 @@
  * `@neryth/shared/mobile` file dependency and consumes its actual Zod schemas.
  */
 declare module '@neryth/shared/mobile' {
+    export const canonicalMobileJson:
+        typeof import('../../../shared/dist/types/mobile/signing').canonicalMobileJson;
+    export const mobileOperationSigningBytes:
+        typeof import('../../../shared/dist/types/mobile/signing').mobileOperationSigningBytes;
+    export const mobileOperationSigningText:
+        typeof import('../../../shared/dist/types/mobile/signing').mobileOperationSigningText;
+    export type CanonicalJsonValue =
+        import('../../../shared/dist/types/mobile/signing').CanonicalJsonValue;
     export const FacilityCapabilityManifestSchema:
         typeof import('../../../shared/dist/types/mobile/index').FacilityCapabilityManifestSchema;
     export const MobilePrincipalSnapshotSchema:

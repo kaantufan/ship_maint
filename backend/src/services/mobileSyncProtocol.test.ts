@@ -13,6 +13,7 @@ import {
     sortMobileOperations,
     verifyMobileOperationDeviceSignature,
 } from './mobileSyncProtocol';
+import { mobileOperationSigningText } from '@neryth/shared/mobile';
 
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
 const USER_ID = '00000000-0000-4000-8000-000000000002';
@@ -62,6 +63,20 @@ describe('mobile sync protocol primitives', () => {
         expect(() => verifyMobileOperationDeviceSignature({ ...operation, payload: { reading: 13 } }, encodedKey))
             .toThrowError(/signature/i);
         expect(() => verifyMobileOperationDeviceSignature(operation, null)).toThrowError(/signing key/i);
+    });
+
+    it('matches the shared platform-neutral signing golden vector byte-for-byte', () => {
+        const operation = {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            opId: '00000000-0000-4000-8000-000000000010',
+            payload: { z: [3, { b: true, a: null }], a: 'İstanbul' },
+            deviceSignature: 'excluded',
+        };
+        expect(mobileOperationSigningBytes(operation).toString('utf8')).toBe(mobileOperationSigningText(operation));
+        expect(computeCanonicalPayloadHash(operation.payload)).toBe(
+            '48c0709ef0588521b3a7fdb805eb5bfbadf8bffdd4e8004eac4e2201a70e9b6c',
+        );
     });
 
     it('signs cursors to tenant, facility and principal and detects tamper or replay', () => {

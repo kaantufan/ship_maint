@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+export * from './signing.js';
+
 export const MOBILE_MAX_BATCH_OPERATIONS = 50;
 export const MOBILE_MAX_PAYLOAD_BYTES = 1_048_576;
 export const MOBILE_MAX_SIGNATURE_LENGTH = 512;

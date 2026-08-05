@@ -13,6 +13,8 @@
       "supportsTablet": true,
       "deploymentTarget": "16.4",
       "infoPlist": {
+        "UIFileSharingEnabled": false,
+        "LSSupportsOpeningDocumentsInPlace": false,
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": false,
           "NSAllowsLocalNetworking": false
@@ -46,6 +48,14 @@
     "plugins": [
       "expo-router",
       "expo-dev-client",
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": false,
+          "faceIDPermission": "Allow Neryth CMMS to unlock encrypted offline work."
+        }
+      ],
+      "./plugins/withNerythVaultBackupExclusion.cjs",
       [
         "expo-splash-screen",
         {

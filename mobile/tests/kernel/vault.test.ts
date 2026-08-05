@@ -1,0 +1,110 @@
+import { migrateVault } from '@/db/migrations';
+import { openPrincipalVault } from '@/db/vault';
+import type { SqlDatabase } from '@/db/types';
+
+class FakeDatabase implements SqlDatabase {
+  calls: string[] = [];
+  journal = new Map<number, { checksum: string; state: string }>();
+  scope: { company_id: string; principal_id: string; vault_id: string; schema_version: number } | null = null;
+  failMaster = false;
+  async execAsync(sql: string) { this.calls.push(`exec:${sql}`); }
+  async runAsync(sql: string, ...params: any[]) {
+    this.calls.push(`run:${sql}`);
+    if (sql.includes('INSERT INTO migration_journal')) this.journal.set(params[0], { checksum: params[1], state: 'STARTED' });
+    if (sql.includes("UPDATE migration_journal SET state = 'APPLIED'")) {
+      const row = this.journal.get(params[1]);
+      if (row && row.checksum === params[2]) row.state = 'APPLIED';
+    }
+    if (sql.includes('INSERT INTO vault_meta')) this.scope = { vault_id: params[0], company_id: params[1], principal_id: params[2], schema_version: params[3] };
+    return { changes: 1, lastInsertRowId: 0 };
+  }
+  async getFirstAsync<T>(sql: string, ...params: any[]): Promise<T | null> {
+    this.calls.push(`first:${sql}`);
+    if (sql.includes('sqlite_master') && this.failMaster) throw new Error('file is not a database');
+    if (sql.includes('sqlite_master')) return { table_count: 0 } as T;
+    if (sql.includes('cipher_version')) return { cipher_version: '4.6.1' } as T;
+    if (sql.includes('migration_journal')) return (this.journal.get(params[0]) ?? null) as T | null;
+    if (sql.includes('vault_meta')) return this.scope as T | null;
+    return null;
+  }
+  async getAllAsync<T>(sql: string): Promise<T[]> { this.calls.push(`all:${sql}`); return [{ cipher_integrity_check: 'ok' }] as T[]; }
+  async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>) { this.calls.push('tx:start'); await task(this); this.calls.push('tx:commit'); }
+  async closeAsync() { this.calls.push('close'); }
+}
+
+const scope = {
+  companyId: '00000000-0000-4000-8000-000000000001',
+  principalId: '00000000-0000-4000-8000-000000000002',
+};
+
+describe('SQLCipher vault', () => {
+  it('never creates a key or opens an existing DB when its key is missing', async () => {
+    const database = new FakeDatabase();
+    const store = { get: jest.fn().mockResolvedValue(null), set: jest.fn(), remove: jest.fn() };
+    const opener = { exists: jest.fn().mockResolvedValue(true), open: jest.fn().mockResolvedValue(database) };
+    await expect(openPrincipalVault({ ...scope, secretStore: store, databaseOpener: opener })).rejects.toMatchObject({ code: 'KEY_MISSING' });
+    expect(store.set).not.toHaveBeenCalled();
+    expect(opener.open).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes biometric invalidation from missing and does not reset', async () => {
+    const cause = new Error('User interaction is not allowed');
+    const store = { get: jest.fn().mockRejectedValue(cause), set: jest.fn(), remove: jest.fn() };
+    await expect(openPrincipalVault({
+      ...scope, secretStore: store, databaseOpener: { exists: async () => true, open: jest.fn() },
+    })).rejects.toMatchObject({ code: 'KEY_INVALIDATED' });
+    expect(store.set).not.toHaveBeenCalled();
+  });
+
+  it('does not silently recreate when a key exists but the encrypted DB is missing', async () => {
+    const database = new FakeDatabase();
+    const store = { get: jest.fn().mockResolvedValue('ef'.repeat(32)), set: jest.fn(), remove: jest.fn() };
+    const opener = { exists: jest.fn().mockResolvedValue(false), open: jest.fn().mockResolvedValue(database) };
+    await expect(openPrincipalVault({ ...scope, secretStore: store, databaseOpener: opener }))
+      .rejects.toMatchObject({ code: 'INTEGRITY_FAILED', recoveryState: 'CORRUPT' });
+    expect(store.set).not.toHaveBeenCalled();
+    expect(opener.open).not.toHaveBeenCalled();
+  });
+
+  it('uses key as the first statement then probes SQLCipher and hardens in exact order', async () => {
+    const database = new FakeDatabase();
+    const result = await openPrincipalVault({
+      ...scope,
+      secretStore: { get: async () => 'ab'.repeat(32), set: jest.fn(), remove: jest.fn() },
+      databaseOpener: { exists: async () => true, open: async () => database },
+    });
+    expect(database.calls[0]).toBe(`exec:PRAGMA key = "x'${'ab'.repeat(32)}'"`);
+    const ordered = database.calls.filter((call) => /sqlite_master|cipher_version|cipher_integrity|foreign_keys|journal_mode|synchronous|busy_timeout/.test(call));
+    expect(ordered.slice(0, 7).map((call) => call.match(/sqlite_master|cipher_version|cipher_integrity_check|foreign_keys|journal_mode|synchronous|busy_timeout/)?.[0]))
+      .toEqual(['sqlite_master', 'cipher_version', 'cipher_integrity_check', 'foreign_keys', 'journal_mode', 'synchronous', 'busy_timeout']);
+    await result.lock();
+    await expect(result.database.getFirstAsync('SELECT 1')).rejects.toThrow('STALE_VAULT_HANDLE');
+  });
+
+  it('maps a wrong key to INVALID_KEY and closes without deleting', async () => {
+    const database = new FakeDatabase(); database.failMaster = true;
+    await expect(openPrincipalVault({
+      ...scope,
+      secretStore: { get: async () => 'cd'.repeat(32), set: jest.fn(), remove: jest.fn() },
+      databaseOpener: { exists: async () => true, open: async () => database },
+    })).rejects.toEqual(expect.objectContaining({ code: 'INVALID_KEY' }));
+    expect(database.calls).toContain('close');
+  });
+
+  it('resumes a durable STARTED migration after a process-kill checkpoint', async () => {
+    const database = new FakeDatabase();
+    await expect(migrateVault(database, async (name) => {
+      if (name === 'migration-1-started') throw new Error('PROCESS_KILLED');
+    })).rejects.toThrow('PROCESS_KILLED');
+    expect(database.journal.get(1)?.state).toBe('STARTED');
+    await migrateVault(database);
+    expect([...database.journal.values()].every((row) => row.state === 'APPLIED')).toBe(true);
+  });
+
+  it('blocks a downgrade when a future migration journal exists', async () => {
+    const database = new FakeDatabase();
+    database.getFirstAsync = jest.fn(async (sql: string) =>
+      sql.includes('max(migration_id)') ? { migration_id: 99 } : null) as never;
+    await expect(migrateVault(database)).rejects.toMatchObject({ code: 'MIGRATION_BLOCKED', recoveryState: 'MIGRATION_BLOCKED' });
+  });
+});
