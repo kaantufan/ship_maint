@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
@@ -119,4 +120,80 @@ test('live reset fails before network access unless every manual mail assertion 
   });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /requires every manual mail assertion to be pass/);
+});
+
+test('live activate consumes a different Turnstile token for every login attempt', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-turnstile-live-'));
+  const tokenFile = path.join(directory, 'tokens');
+  const suppliedTokens = ['token-a-commission-12345', 'token-b-commission-12345', 'token-c-commission-12345'];
+  fs.writeFileSync(tokenFile, `${suppliedTokens.join('\n')}\n`, { mode: 0o600 });
+  const observedTokens = [];
+  let verificationCalls = 0;
+  const server = http.createServer((request, response) => {
+    const chunks = [];
+    request.on('data', (chunk) => chunks.push(chunk));
+    request.on('end', () => {
+      let body = {};
+      try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { /* invalid body fails below */ }
+      response.setHeader('content-type', 'application/json');
+      const send = (status, payload, delay = 0) => setTimeout(() => {
+        response.statusCode = status;
+        response.end(JSON.stringify(payload));
+      }, delay);
+      if (request.url === '/api/health') {
+        response.setHeader('set-cookie', 'csrf-token=test-csrf; Path=/; SameSite=Strict');
+        send(200, { success: true });
+      } else if (request.url === '/api/auth/verify-email') {
+        verificationCalls += 1;
+        send(verificationCalls === 1 ? 200 : 400, verificationCalls === 1
+          ? { data: { setupToken: 'setup-token-secret' } }
+          : { error: { code: 'TOKEN_REPLAY' } });
+      } else if (request.url === '/api/auth/set-password') {
+        send(200, { success: true });
+      } else if (request.url === '/api/auth/login') {
+        observedTokens.push(body.turnstileToken);
+        const status = observedTokens.length === 2 ? 401 : 200;
+        send(status, status === 200 ? { data: { accessToken: 'access-token-secret' } } : { error: { code: 'INVALID_CREDENTIALS' } });
+      } else if (request.url === '/api/auth/change-password') {
+        if (body.currentPassword === 'DeliberatelyWrong9') send(401, { error: { code: 'CURRENT_PASSWORD_INVALID' } });
+        else if (body.currentPassword === body.newPassword) send(409, { error: { code: 'PASSWORD_REUSE_NOT_ALLOWED' } });
+        else send(200, { success: true });
+      } else if (request.url === '/api/auth/forgot-password') {
+        send(200, { success: true }, 800);
+      } else {
+        send(404, { error: { code: 'NOT_FOUND' } });
+      }
+    });
+  });
+
+  try {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const child = spawn(process.execPath, [script, '--mode', 'live', '--phase', 'activate'], {
+      cwd: root,
+      env: {
+        ...process.env,
+        COMMISSION_BASE_URL: `http://127.0.0.1:${port}`,
+        COMMISSION_ALLOW_HTTP_LOCALHOST: 'true',
+        COMMISSION_TURNSTILE_TOKENS_FILE: tokenFile,
+        COMMISSION_MEMBER_EMAIL: 'member@neryth.test',
+        COMMISSION_ORGANIZATION: 'tenant-one',
+        COMMISSION_INVITATION_TOKEN: 'invitation-token-secret',
+        COMMISSION_MEMBER_INITIAL_PASSWORD: 'InitialPassword9',
+        COMMISSION_MEMBER_CHANGED_PASSWORD: 'ChangedPassword9',
+      },
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    const status = await new Promise((resolve) => child.on('close', resolve));
+    assert.equal(status, 0, stderr);
+    assert.equal(JSON.parse(stdout).status, 'passed');
+    assert.deepEqual(observedTokens, suppliedTokens);
+    assert.equal(new Set(observedTokens).size, 3);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });

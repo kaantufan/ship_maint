@@ -107,8 +107,14 @@ function loadTurnstileTokens() {
     throw new Error('COMMISSION_TURNSTILE_TOKENS_FILE must be an existing absolute owner-only file.');
   }
   const metadata = lstatSync(tokenFile);
-  if (metadata.isSymbolicLink() || !metadata.isFile() || (metadata.mode & 0o077) !== 0 || metadata.size > 64 * 1024) {
-    throw new Error('COMMISSION_TURNSTILE_TOKENS_FILE must be a regular owner-only file no larger than 64 KiB.');
+  if (
+    metadata.isSymbolicLink()
+    || !metadata.isFile()
+    || (metadata.mode & 0o077) !== 0
+    || (typeof process.getuid === 'function' && metadata.uid !== process.getuid())
+    || metadata.size > 64 * 1024
+  ) {
+    throw new Error('COMMISSION_TURNSTILE_TOKENS_FILE must be an owner-owned regular owner-only file no larger than 64 KiB.');
   }
   const tokens = readFileSync(tokenFile, 'utf8').split(/\r?\n/).filter(Boolean);
   if (
