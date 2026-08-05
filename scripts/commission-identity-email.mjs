@@ -111,7 +111,9 @@ function captureCsrf(headers) {
   }
 }
 
-async function request(name, path, { method = 'POST', body, token, expectedStatus, expectedCode } = {}) {
+async function request(name, path, {
+  method = 'POST', body, token, expectedStatus, expectedCode, minDurationMs = 0,
+} = {}) {
   const startedAt = Date.now();
   const headers = { accept: 'application/json' };
   if (body !== undefined) headers['content-type'] = 'application/json';
@@ -138,12 +140,13 @@ async function request(name, path, { method = 'POST', body, token, expectedStatu
   let payload = null;
   try { payload = await response.json(); } catch { /* status remains authoritative */ }
   const code = statusCode(payload);
+  const durationMs = Date.now() - startedAt;
   const statusMatches = Array.isArray(expectedStatus)
     ? expectedStatus.includes(response.status)
     : response.status === expectedStatus;
   const codeMatches = expectedCode === undefined
     || (Array.isArray(expectedCode) ? expectedCode.includes(code) : code === expectedCode);
-  if (!statusMatches || !codeMatches) {
+  if (!statusMatches || !codeMatches || durationMs < minDurationMs) {
     record(name, 'failed', response.status, startedAt, code);
     throw new Error(`${name} failed its status/code contract.`);
   }
@@ -204,6 +207,7 @@ async function runProvision() {
   await request('forgot_password_unknown_non_enumerating', '/api/auth/forgot-password', {
     body: { email: `missing-${Date.now()}@${emailDomain(process.env.COMMISSION_MEMBER_EMAIL)}`, organization: process.env.COMMISSION_ORGANIZATION },
     expectedStatus: 200,
+    minDurationMs: 780,
   });
 }
 
@@ -235,7 +239,7 @@ async function runActivate() {
   await request('password_reuse_rejected', '/api/auth/change-password', {
     token: accessToken,
     body: { currentPassword: process.env.COMMISSION_MEMBER_INITIAL_PASSWORD, newPassword: process.env.COMMISSION_MEMBER_INITIAL_PASSWORD },
-    expectedStatus: 400,
+    expectedStatus: 409,
     expectedCode: 'PASSWORD_REUSE_NOT_ALLOWED',
   });
   await request('password_changed', '/api/auth/change-password', {
@@ -248,6 +252,7 @@ async function runActivate() {
   await request('forgot_password_dispatched', '/api/auth/forgot-password', {
     body: { email: process.env.COMMISSION_MEMBER_EMAIL, organization: process.env.COMMISSION_ORGANIZATION },
     expectedStatus: 200,
+    minDurationMs: 780,
   });
 }
 
@@ -279,7 +284,7 @@ function runFixtures() {
     ['login', 200, null],
     ['email_verification', 200, null],
     ['verification_replay_rejected', 400, null],
-    ['password_reuse_rejected', 400, 'PASSWORD_REUSE_NOT_ALLOWED'],
+    ['password_reuse_rejected', 409, 'PASSWORD_REUSE_NOT_ALLOWED'],
     ['password_changed', 200, null],
     ['forgot_password_non_enumerating', 200, null],
     ['password_reset', 200, null],

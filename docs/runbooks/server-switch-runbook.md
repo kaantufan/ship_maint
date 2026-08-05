@@ -134,6 +134,15 @@ Zorunlu release değerleri:
 
 Env izinleri, boş required alanlar ve credential reuse check edilir; içerik loglanmaz.
 
+Production `.env` ve local mail transport yapılandırıldıktan sonra schedule installer dry-run edilir:
+
+```bash
+sudo ./scripts/install-production-schedules.sh --dry-run \
+  --project-dir /home/kaan/neryth --run-as kaan --state-dir /var/lib/neryth
+```
+
+Apply; deploy, ilk backup/WAL/PITR seti ve monitor green olmadan yapılmaz.
+
 ## 6. İlk boş-host deploy
 
 Sunucuda, exact branch ve full SHA ile:
@@ -267,6 +276,17 @@ Release SHA/image, container, API/SPA, DB/Redis/worker, disk/memory/TLS, queue l
 backup/WAL, Sentry ve independent heartbeat green olmalıdır. Ardından kontrollü tek check bozulur;
 monitor non-zero çıkmalı ve `ALERT_EMAIL_TO` gerçek kanalına alarm ulaşmalıdır. Check eski haline getirilip
 monitor tekrar green çalıştırılır. Secret URL/loglanmaz.
+
+Bu kanıtlar green olduktan ve host mutation onayı alındıktan sonra schedule’lar etkinleştirilir:
+
+```bash
+sudo ./scripts/install-production-schedules.sh --apply \
+  --project-dir /home/kaan/neryth --run-as kaan --state-dir /var/lib/neryth
+systemctl list-timers 'neryth-*'
+```
+
+Monitor 5 dakikada, WAL saatte, logical backup gecelik ve physical PITR base haftalık çalışır.
+Next/last run ve ilk servis çıktıları `journalctl -u <unit>` ile read-back edilir.
 
 ## 11. T-24 saat freeze
 
