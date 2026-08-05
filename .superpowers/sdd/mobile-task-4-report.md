@@ -2,7 +2,7 @@
 
 ## Status
 
-- Result: SECOND REMEDIATION COMPLETE — independent spec/security re-review is still pending.
+- Result: COMPLETE — final independent spec/security review APPROVED with zero Critical, Important, or Minor findings at `51acb6986f639561a0fb5f5ff27e2877daa806d0`.
 - Branch: `codex/mobile-app-v1`
 - Original Task 4 commit: `ff7aa44a68f9a9dfad2dcc384266a711445a496d`
 - First remediation commit: `6bba176bf129c0d846760d4808a441dd06688c0b`
@@ -84,10 +84,18 @@
 
 ## Required next steps
 
-1. Complete independent spec/security re-review and keep Task 4 open until zero blocking findings.
-2. Rehearse the forward migration, backfills, FK ownership, terminal triggers, nullable facility CDC, snapshot cursors, exclusion constraint, and terminal-batch recovery on isolated PostgreSQL.
-3. Commission the private multipart provider and scanner with real exact-key, expiry, abort/delete failure, cleanup retry, and quota fixtures.
-4. Continue to Task 5 only after Task 4 approval and immutable remediation commit evidence.
+1. Commission the private multipart provider and scanner with real exact-key, allocation tombstone/idempotency, expiry, abort/delete failure, cleanup retry, malware and quota fixtures before attachment enablement.
+2. Keep the opt-in hostile PostgreSQL trigger harness in the release gate and repeat it against the commissioned release database image.
+3. Continue to Task 5 from the approved immutable Task 4 boundary.
+
+## Final closure addendum (2026-08-05)
+
+- Final commit range: `ff7aa44..51acb69`; final independent verdict: APPROVED, zero Critical/Important/Minor findings.
+- Provider lifecycle and cleanup were converted from inferred state to durable, separately fenced allocation, completion, cleanup and provider-result phases. Every external provider/scanner call is bounded, cancellable and surrounded by lease ownership checks.
+- Concurrent duplicate completion, stale discovery, expired lease recovery, ABORT/DELETE monotonicity, late initialization, evidence immutability, completion-hash poisoning and caller-settable PostgreSQL session-state bypasses have hostile regression coverage.
+- Forward-only migrations preserve every previously committed migration byte-for-byte. Migration `1000` SHA-256 is `934fb1c63eeaba2d62b2e20bfb60aecd8e3c2610e26cb8543593533f184ffe6b`.
+- Final backend result: 4,182 active tests passed / 98 existing policy or opt-in skips. Focused hostile/migration set: 35/35. The committed opt-in PostgreSQL harness also passed 1/1 on disposable PostgreSQL 16/pgvector after all migrations and the container was removed.
+- Real object storage and malware-scanner commissioning remain NOT RUN; no production deployment or migration occurred.
 
 ## Final narrow attachment allocation and recovery remediation (2026-08-05)
 
