@@ -5,6 +5,7 @@ const test = require('node:test');
 
 const root = path.resolve(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'scripts', 'monitor.sh'), 'utf8');
+const productionEnv = fs.readFileSync(path.join(root, '.env.production.example'), 'utf8');
 
 test('production monitor covers release, dependencies, queues, delivery, recovery, telemetry, and alert handoff', () => {
   for (const required of [
@@ -31,4 +32,16 @@ test('secret probe URLs use an owner-only curl config instead of process argumen
   assert.match(source, /chmod 600 "\$config_file"/);
   assert.match(source, /curl --config "\$config_file"/);
   assert.doesNotMatch(source, /\bcurl\s+--[^\n]*"\$(?:SENTRY_PROBE_URL|INDEPENDENT_UPTIME_HEARTBEAT_URL)"/);
+});
+
+test('production template enables fail-closed alert and recovery monitoring', () => {
+  for (const required of [
+    'NERYTH_STATE_DIR=/home/kaan/.local/state/neryth',
+    'WAL_ARCHIVE_MAX_AGE_SECONDS=3900',
+    'PITR_RTO_MAX_SECONDS=14400',
+    'ALERT_EMAIL_TO=support.neryth@gmail.com',
+    'ALERT_EMAIL_REQUIRED=true',
+    'SENTRY_PROBE_REQUIRED=true',
+    'INDEPENDENT_UPTIME_REQUIRED=true',
+  ]) assert.match(productionEnv, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
