@@ -16,6 +16,7 @@ test('schedule installer is explicit, transactional, and covers RPO/monitor jobs
     'neryth-backup.timer', '*-*-* 00:30:00 UTC', 'neryth-pitr-base.timer',
     'COMMITTED=false', 'INSTALL_ATTEMPTED=false', '.was-enabled', '.was-active',
     'disable --now', 'daemon-reload', 'ALERT_EMAIL_REQUIRED',
+    'canonical per-user state path',
   ]) assert.match(source, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.doesNotMatch(source, /(?:PASSWORD|SECRET|TOKEN)=\S+/);
 });
