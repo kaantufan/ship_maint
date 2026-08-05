@@ -9,8 +9,14 @@ import NerythLogo from '../components/NerythLogo';
 import AuthTip from '../components/AuthTip';
 import LanguageSelector from '../components/LanguageSelector';
 import toast from 'react-hot-toast';
+import {
+    isSharedApplicationHost,
+    isValidOrganizationCode,
+    normalizeOrganizationCode,
+} from '../lib/authHost';
 
 interface ForgotForm {
+    organization: string;
     email: string;
 }
 
@@ -18,12 +24,19 @@ export default function ForgotPassword() {
     const { t } = useTranslation();
     const [isLoading, setIsLoading] = useState(false);
     const [requestAccepted, setRequestAccepted] = useState(false);
-    const { register, handleSubmit, formState: { errors } } = useForm<ForgotForm>();
+    const requiresOrganization = isSharedApplicationHost();
+    const { register, handleSubmit, formState: { errors } } = useForm<ForgotForm>({
+        defaultValues: { organization: '', email: '' },
+    });
 
     const onSubmit = async (data: ForgotForm) => {
         setIsLoading(true);
         try {
-            await authAPI.forgotPassword(data.email);
+            if (requiresOrganization) {
+                await authAPI.forgotPassword(data.email, normalizeOrganizationCode(data.organization));
+            } else {
+                await authAPI.forgotPassword(data.email);
+            }
             setRequestAccepted(true);
         } catch {
             toast.error(t('forgotPassword.somethingWentWrong'));
@@ -76,6 +89,35 @@ export default function ForgotPassword() {
                             </div>
 
                             <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+                                {requiresOrganization && (
+                                    <div>
+                                        <label className="label" htmlFor="forgot-password-organization">
+                                            {t('auth.organization')}
+                                        </label>
+                                        <input
+                                            id="forgot-password-organization"
+                                            type="text"
+                                            {...register('organization', {
+                                                required: t('auth.organizationRequired'),
+                                                setValueAs: normalizeOrganizationCode,
+                                                validate: (value) => isValidOrganizationCode(value)
+                                                    || t('auth.organizationInvalid'),
+                                            })}
+                                            className="input"
+                                            placeholder={t('auth.organizationPlaceholder')}
+                                            autoComplete="organization"
+                                            autoCapitalize="none"
+                                            spellCheck={false}
+                                            aria-invalid={errors.organization ? 'true' : 'false'}
+                                            aria-describedby={errors.organization ? 'forgot-password-organization-error' : undefined}
+                                        />
+                                        {errors.organization && (
+                                            <p id="forgot-password-organization-error" className="text-xs text-n-crit mt-1.5 font-medium">
+                                                {errors.organization.message}
+                                            </p>
+                                        )}
+                                    </div>
+                                )}
                                 <div>
                                     <label className="label" htmlFor="forgot-password-email">{t('forgotPassword.emailLabel')}</label>
                                     <input id="forgot-password-email" type="email"

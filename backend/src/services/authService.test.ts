@@ -924,7 +924,7 @@ describe('AuthService', () => {
 
         it('should store a failed login attempt', async () => {
             await service.recordLoginAttempt(
-                'attacker@evil.com', '192.168.1.1', false, undefined, undefined
+                'attacker@evil.com', '192.168.1.1', false, 'company-1', undefined
             );
 
             expect((mockPrisma as any).loginAttempt.create).toHaveBeenCalledWith({
@@ -932,9 +932,22 @@ describe('AuthService', () => {
                     email: 'attacker@evil.com',
                     ipAddress: '192.168.1.1',
                     success: false,
-                    companyId: undefined,
+                    companyId: 'company-1',
                     userAgent: undefined,
                 },
+            });
+        });
+
+        it('normalizes identifiers before storing tenant-scoped attempts', async () => {
+            await service.recordLoginAttempt(
+                '  User@Test.COM  ', '192.168.1.1', false, 'company-2', 'Firefox/120'
+            );
+
+            expect(mockPrisma.loginAttempt.create).toHaveBeenCalledWith({
+                data: expect.objectContaining({
+                    email: 'user@test.com',
+                    companyId: 'company-2',
+                }),
             });
         });
     });
@@ -947,21 +960,21 @@ describe('AuthService', () => {
         it('should return unlocked when there are no recent failures', async () => {
             (mockPrisma as any).loginAttempt.count.mockResolvedValue(0);
 
-            const result = await service.checkAccountLock('user@test.com', '10.0.0.1');
+            const result = await service.checkAccountLock('user@test.com', 'company-1');
             expect(result).toEqual({ locked: false });
         });
 
         it('should return unlocked when failures are below threshold (4 failures)', async () => {
             (mockPrisma as any).loginAttempt.count.mockResolvedValue(4);
 
-            const result = await service.checkAccountLock('user@test.com', '10.0.0.1');
+            const result = await service.checkAccountLock('user@test.com', 'company-1');
             expect(result).toEqual({ locked: false });
         });
 
         it('should lock for 15 minutes after 5 failures in 15 minutes', async () => {
             (mockPrisma as any).loginAttempt.count.mockResolvedValue(5);
 
-            const result = await service.checkAccountLock('user@test.com', '10.0.0.1');
+            const result = await service.checkAccountLock('user@test.com', 'company-1');
             expect(result).toEqual({
                 locked: true,
                 retryAfterMs: 15 * 60 * 1000,
@@ -971,7 +984,7 @@ describe('AuthService', () => {
         it('should lock for 15 minutes when 9 failures in 15 minutes (below second tier)', async () => {
             (mockPrisma as any).loginAttempt.count.mockResolvedValue(9);
 
-            const result = await service.checkAccountLock('user@test.com', '10.0.0.1');
+            const result = await service.checkAccountLock('user@test.com', 'company-1');
             expect(result).toEqual({
                 locked: true,
                 retryAfterMs: 15 * 60 * 1000,
@@ -985,7 +998,7 @@ describe('AuthService', () => {
                 .mockResolvedValueOnce(10) // recentFailures (15 min)
                 .mockResolvedValueOnce(10); // hourFailures (1 hour)
 
-            const result = await service.checkAccountLock('user@test.com', '10.0.0.1');
+            const result = await service.checkAccountLock('user@test.com', 'company-1');
             expect(result).toEqual({
                 locked: true,
                 retryAfterMs: 60 * 60 * 1000,
@@ -998,7 +1011,7 @@ describe('AuthService', () => {
                 .mockResolvedValueOnce(10)
                 .mockResolvedValueOnce(8);
 
-            const result = await service.checkAccountLock('user@test.com', '10.0.0.1');
+            const result = await service.checkAccountLock('user@test.com', 'company-1');
             expect(result).toEqual({
                 locked: true,
                 retryAfterMs: 15 * 60 * 1000,
@@ -1008,8 +1021,23 @@ describe('AuthService', () => {
         it('should lock for exactly the boundary value of 5 failures', async () => {
             (mockPrisma as any).loginAttempt.count.mockResolvedValue(5);
 
-            const result = await service.checkAccountLock('another@test.com', '10.0.0.2');
+            const result = await service.checkAccountLock('another@test.com', 'company-2');
             expect(result.locked).toBe(true);
+        });
+
+        it('counts only the normalized identifier inside the selected tenant', async () => {
+            mockPrisma.loginAttempt.count.mockResolvedValue(0);
+
+            await service.checkAccountLock('  User@Test.COM  ', 'company-2');
+
+            expect(mockPrisma.loginAttempt.count).toHaveBeenCalledWith({
+                where: {
+                    email: 'user@test.com',
+                    companyId: 'company-2',
+                    success: false,
+                    createdAt: { gte: expect.any(Date) },
+                },
+            });
         });
     });
 

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { authAPI, login, brandingState, toast } = vi.hoisted(() => ({
     authAPI: { login: vi.fn() },
@@ -59,6 +59,16 @@ const renderTurnstile = vi.fn();
 const resetTurnstile = vi.fn();
 const removeTurnstile = vi.fn();
 
+function useHostname(hostname: string) {
+    const originalWindow = window;
+    const testWindow = Object.create(originalWindow) as Window;
+    Object.defineProperty(testWindow, 'location', {
+        configurable: true,
+        value: { ...originalWindow.location, hostname },
+    });
+    vi.stubGlobal('window', testWindow);
+}
+
 function installTurnstile() {
     window.turnstile = {
         render: renderTurnstile,
@@ -89,14 +99,19 @@ function fillValidCredentials() {
     });
 }
 
+function resetBranding() {
+    brandingState.branding = {
+        appTitle: 'FleetCare',
+        logoUrl: 'https://cdn.example.test/logo.png',
+        loginBgImage: 'https://cdn.example.test/background.jpg',
+    };
+}
+
 describe('Login', () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        brandingState.branding = {
-            appTitle: 'FleetCare',
-            logoUrl: 'https://cdn.example.test/logo.png',
-            loginBgImage: 'https://cdn.example.test/background.jpg',
-        };
+        useHostname('acme.neryth.com');
+        resetBranding();
         renderTurnstile.mockReturnValue('widget-1');
         authAPI.login.mockResolvedValue({
             success: true,
@@ -108,6 +123,8 @@ describe('Login', () => {
         });
         installTurnstile();
     });
+
+    afterEach(() => vi.unstubAllGlobals());
 
     it('renders public branding, resets credential fields, and toggles password visibility', async () => {
         const { container, unmount } = renderLogin();
@@ -157,7 +174,7 @@ describe('Login', () => {
         expect(authAPI.login).toHaveBeenCalledWith(
             'manager@example.test',
             'strong-password',
-            '',
+            undefined,
         );
         expect(login).toHaveBeenCalledWith(
             'access-token',
@@ -179,7 +196,7 @@ describe('Login', () => {
     });
 
     it.each([
-        [{ response: { data: { error: 'Account locked' } } }, 'Account locked'],
+        [{ response: { data: { error: 'Account locked' } } }, 'auth.loginFailed'],
         [{ response: { data: { error: { message: 'Invalid company' } } } }, 'Invalid company'],
         [{ response: { data: { error: { code: 'UNKNOWN' } } } }, 'auth.loginFailed'],
     ])('normalizes authentication errors, resets the widget, and expires the token (%#)', async (error, message) => {
@@ -212,5 +229,62 @@ describe('Login', () => {
         expect(screen.getAllByText(/Neryth/).length).toBeGreaterThan(0);
         expect(document.querySelector('[style*="background-image"]')).toBeNull();
         unmount();
+    });
+});
+
+describe('Login organization routing', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        resetBranding();
+        renderTurnstile.mockReturnValue('widget-1');
+        authAPI.login.mockResolvedValue({ success: false, data: null });
+        installTurnstile();
+    });
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('requires and submits a normalized organization on app.neryth.com', async () => {
+        useHostname('app.neryth.com');
+        renderLogin();
+
+        fireEvent.change(screen.getByLabelText('auth.organization'), { target: { value: '  ACME-Maritime  ' } });
+        fireEvent.change(screen.getByLabelText('auth.emailOrUsername'), { target: { value: 'user@example.com' } });
+        fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: 'password123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.signIn' }));
+
+        await waitFor(() => expect(authAPI.login).toHaveBeenCalledWith(
+            'user@example.com',
+            'password123',
+            undefined,
+            'acme-maritime',
+        ));
+    });
+
+    it('hides organization on a tenant host and does not send one', async () => {
+        useHostname('acme.neryth.com');
+        renderLogin();
+
+        expect(screen.queryByLabelText('auth.organization')).not.toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('auth.emailOrUsername'), { target: { value: 'user@example.com' } });
+        fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: 'password123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.signIn' }));
+
+        await waitFor(() => expect(authAPI.login).toHaveBeenCalledWith(
+            'user@example.com',
+            'password123',
+            undefined,
+        ));
+    });
+
+    it('rejects passwords over the shared 128-character limit before the API call', async () => {
+        useHostname('acme.neryth.com');
+        renderLogin();
+
+        fireEvent.change(screen.getByLabelText('auth.emailOrUsername'), { target: { value: 'user@example.com' } });
+        fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: `A1${'x'.repeat(127)}` } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.signIn' }));
+
+        expect(await screen.findByText('auth.passwordPolicy')).toBeInTheDocument();
+        expect(authAPI.login).not.toHaveBeenCalled();
     });
 });

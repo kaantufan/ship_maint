@@ -13,6 +13,11 @@ import LanguageSelector from '../components/LanguageSelector';
 import toast from 'react-hot-toast';
 import { Link } from 'react-router';
 import { createTurnstileOptions, USER_TURNSTILE_ACTION } from '../lib/turnstile';
+import {
+    isSharedApplicationHost,
+    isValidOrganizationCode,
+    normalizeOrganizationCode,
+} from '../lib/authHost';
 
 // Cloudflare Turnstile global type
 declare global {
@@ -29,6 +34,7 @@ declare global {
 const TURNSTILE_SITE_KEY = (import.meta as any).env?.VITE_TURNSTILE_SITE_KEY || '';
 
 interface LoginForm {
+    organization: string;
     identifier: string;
     password: string;
 }
@@ -40,23 +46,24 @@ export default function Login() {
     const [showPassword, setShowPassword] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const { branding } = usePublicBranding();
+    const requiresOrganization = isSharedApplicationHost();
 
     const appTitle = branding.appTitle || 'Neryth';
     const logoUrl = branding.logoUrl;
     const loginBgImage = branding.loginBgImage;
 
     const { register, handleSubmit, reset, formState: { errors } } = useForm<LoginForm>({
-        defaultValues: { identifier: '', password: '' },
+        defaultValues: { organization: '', identifier: '', password: '' },
     });
     const turnstileRef = useRef<HTMLDivElement>(null);
     const turnstileWidgetIdRef = useRef<string | undefined>(undefined);
     const [turnstileToken, setTurnstileToken] = useState<string>('');
 
     // S0-T2: Clear any cached form state on mount (post-logout autofill leak fix).
-    // RHF reset() forces controlled state back to empty; combined with autoComplete=off below,
-    // this prevents the "logout → login screen pre-filled with previous credentials" leak.
+    // RHF reset() clears in-memory form state on every fresh mount. Standard
+    // autocomplete tokens remain enabled so password managers can distinguish fields.
     useEffect(() => {
-        reset({ identifier: '', password: '' });
+        reset({ organization: '', identifier: '', password: '' });
     }, [reset]);
 
     // Load + render Cloudflare Turnstile widget. The action is intentionally
@@ -106,7 +113,21 @@ export default function Login() {
         }
         setIsLoading(true);
         try {
-            const response = await authAPI.login(data.identifier, data.password, turnstileToken);
+            const organization = requiresOrganization
+                ? normalizeOrganizationCode(data.organization)
+                : undefined;
+            const response = requiresOrganization
+                ? await authAPI.login(
+                    data.identifier,
+                    data.password,
+                    turnstileToken || undefined,
+                    organization,
+                )
+                : await authAPI.login(
+                    data.identifier,
+                    data.password,
+                    turnstileToken || undefined,
+                );
 
             if (response.success && response.data) {
                 login(response.data.accessToken, response.data.refreshToken, response.data.user);
@@ -116,8 +137,7 @@ export default function Login() {
                 toast.error(t('auth.loginFailed'));
             }
         } catch (error: any) {
-            const errPayload = error.response?.data?.error;
-            const message = typeof errPayload === 'string' ? errPayload : errPayload?.message || t('auth.loginFailed');
+            const message = error.response?.data?.error?.message || t('auth.loginFailed');
             toast.error(message);
             // Reset Turnstile on auth error to prevent token reuse
             if (window.turnstile) window.turnstile.reset(turnstileWidgetIdRef.current);
@@ -193,8 +213,36 @@ export default function Login() {
 
                     {/* Form Card */}
                     <div className="card p-7">
-                        {/* S0-T2: autoComplete=off on form + new-password on pwd to block browser autofill leak */}
-                        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" autoComplete="off">
+                        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" autoComplete="on">
+                            {requiresOrganization && (
+                                <div>
+                                    <label className="label" htmlFor="login-organization">
+                                        {t('auth.organization')}
+                                    </label>
+                                    <input
+                                        id="login-organization"
+                                        type="text"
+                                        {...register('organization', {
+                                            required: t('auth.organizationRequired'),
+                                            setValueAs: normalizeOrganizationCode,
+                                            validate: (value) => isValidOrganizationCode(value)
+                                                || t('auth.organizationInvalid'),
+                                        })}
+                                        className="input"
+                                        placeholder={t('auth.organizationPlaceholder')}
+                                        autoComplete="organization"
+                                        autoCapitalize="none"
+                                        spellCheck={false}
+                                        aria-invalid={errors.organization ? 'true' : 'false'}
+                                        aria-describedby={errors.organization ? 'login-organization-error' : undefined}
+                                    />
+                                    {errors.organization && (
+                                        <p id="login-organization-error" className="text-xs text-n-crit mt-1.5 font-medium">
+                                            {errors.organization.message}
+                                        </p>
+                                    )}
+                                </div>
+                            )}
                             <div>
                                 <label className="label" htmlFor="login-identifier">
                                     {t('auth.emailOrUsername')}
@@ -211,7 +259,7 @@ export default function Login() {
                                     })}
                                     className="input"
                                     placeholder={t('auth.identifierPlaceholder') || 'user@company.com or username'}
-                                    autoComplete="off"
+                                    autoComplete="username"
                                 />
                                 {errors.identifier && (
                                     <p className="text-xs text-n-crit mt-1.5 font-medium">{errors.identifier.message}</p>
@@ -235,6 +283,10 @@ export default function Login() {
                                             minLength: {
                                                 value: 8,
                                                 message: t('auth.passwordMinLength')
+                                            },
+                                            maxLength: {
+                                                value: 128,
+                                                message: t('auth.passwordPolicy')
                                             }
                                         })}
                                         className="input pr-10"

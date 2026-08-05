@@ -34,6 +34,7 @@ import {
     satisfiesPasswordPolicy,
 } from '../utils/passwordPolicy';
 import { buildErrorResponse } from '../utils/errors';
+import { parseOrganizationCode } from '../utils/organizationCode';
 import {
     confirmInvitationInTransaction,
     verifyInvitationRoutingToken,
@@ -66,6 +67,36 @@ const LEGACY_REFRESH_COOKIE_PATH = '/api/auth';
  */
 const DUMMY_BCRYPT_HASH =
     '$2a$12$hiTnEPRq8F9zp0gIwMLFR.VtWRIIbd.MZ/6U0A4CPs4y3plPC7hi6';
+
+async function resolveAuthenticationCompanyId(
+    req: Request,
+    organizationValue: unknown,
+): Promise<string | null> {
+    const organizationWasProvided = typeof organizationValue === 'string' && organizationValue.trim().length > 0;
+    const organization = parseOrganizationCode(organizationValue);
+
+    if (req.tenantId) {
+        if (organizationWasProvided && (
+            !organization
+            || !req.tenantSubdomain
+            || organization !== req.tenantSubdomain.toLowerCase()
+        )) return null;
+        return req.tenantId;
+    }
+
+    if (!organization) return null;
+    const company = await prisma.company.findUnique({
+        where: { subdomain: organization },
+        select: {
+            id: true,
+            isActive: true,
+            status: true,
+            subscriptionEndDate: true,
+            trialEndsAt: true,
+        },
+    });
+    return company && isCompanyAuthenticationEligible(company) ? company.id : null;
+}
 
 /**
  * Helper: set auth cookies on response.
@@ -120,16 +151,18 @@ function clearAuthCookies(res: Response) {
 // ============================================
 router.post('/login',
     body('identifier').trim().isLength({ min: 2 }).withMessage('Email or username is required'),
-    body('password').isLength({ min: 8 }),
+    body('password').isLength({ min: 8, max: 128 }),
+    body('organization').optional().isString(),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Invalid input', details: errors.array() });
+                res.status(400).json(buildErrorResponse('VALIDATION_ERROR', 'Invalid input'));
                 return;
             }
 
-            const { identifier, password, turnstileToken } = req.body;
+            const { password, turnstileToken, organization } = req.body;
+            const identifier = req.body.identifier.trim().toLowerCase();
             const isEmail = identifier.includes('@');
             const ipAddress = req.ip || req.socket.remoteAddress || 'unknown';
             const userAgent = req.headers['user-agent'] || '';
@@ -141,23 +174,34 @@ router.post('/login',
                     identifier,
                     ipAddress,
                     reason: turnstileResult.reason});
-                res.status(400).json({
-                    success: false,
-                    error: 'Bot doğrulaması başarısız. Lütfen sayfayı yenileyin ve tekrar deneyin.',
-                    code: 'TURNSTILE_FAILED'});
+                res.status(400).json(buildErrorResponse(
+                    'TURNSTILE_FAILED',
+                    'Bot verification failed. Refresh the page and try again.',
+                ));
                 return;
             }
 
-            // Brute-force protection (use identifier as key)
-            const lockCheck = await authService.checkAccountLock(identifier, ipAddress);
+            const authenticationCompanyId = await resolveAuthenticationCompanyId(req, organization);
+            if (!authenticationCompanyId) {
+                await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
+                res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                return;
+            }
+
+            // Account lockout is tenant-scoped. The separate route limiter
+            // remains IP-scoped and covers invalid or missing organizations.
+            const lockCheck = await authService.checkAccountLock(identifier, authenticationCompanyId);
             if (lockCheck.locked) {
                 const retryMinutes = Math.ceil((lockCheck.retryAfterMs || 0) / 60000);
-                logger.warn('Account locked due to too many failed attempts', { identifier, ipAddress });
-                res.status(429).json({ 
-                    success: false, 
-                    error: `Account temporarily locked. Try again in ${retryMinutes} minutes.`,
-                    code: 'ACCOUNT_LOCKED'
+                logger.warn('Account locked due to too many failed attempts', {
+                    identifier,
+                    companyId: authenticationCompanyId,
+                    ipAddress,
                 });
+                res.status(429).json(buildErrorResponse(
+                    'ACCOUNT_LOCKED',
+                    `Account temporarily locked. Try again in ${retryMinutes} minutes.`,
+                ));
                 return;
             }
 
@@ -189,62 +233,34 @@ router.post('/login',
                     }
                 }
             };
-            let user;
-
-            // Step 1: try strict tenant-scoped lookup (subdomain matched a real tenant)
-            if (req.tenantId) {
-                if (isEmail) {
-                    user = await prisma.user.findUnique({
-                        where: { email_companyId: { email: identifier, companyId: req.tenantId } },
-                        include: userInclude
-                    });
-                } else {
-                    user = await prisma.user.findUnique({
-                        where: { username_companyId: { username: identifier.toLowerCase(), companyId: req.tenantId } },
-                        include: userInclude
-                    });
-                }
-            }
-
-            // Step 2: tenantless fallback — ONLY when req.tenantId is undefined.
-            // This covers the app.neryth.com shared shell (no subdomain → no tenant
-            // context). When the subdomain resolves to a real tenant we deliberately
-            // skip this lookup.
-            //
-            // P1-1 FIX (2026-05-23, sec_auditor_cia):
-            //   Previous unconditional fallback let an attacker stand up
-            //   evil.neryth.com, lure a victim to it, and the victim's real
-            //   credentials silently authenticated against their actual tenant
-            //   while the UI displayed evil's branding — a clean phishing vector.
-            //   We now refuse to look outside the claimed tenant. Subdomain says
-            //   X → only X's users are eligible to authenticate here.
-            //
-            // The tenantless path is still safe because:
-            //   1. The JWT issued below contains user.companyId (real tenant).
-            //   2. tenantPrisma extension auto-scopes every subsequent query.
-            //   (See backend/src/__tests__/tenantIsolation.appSubdomain.test.ts.)
-            if (!user && !req.tenantId) {
-                if (isEmail) {
-                    user = await prisma.user.findFirst({
-                        where: { email: identifier, deletedAt: null },
-                        include: userInclude,
-                        orderBy: { createdAt: 'desc' }
-                    });
-                } else {
-                    user = await prisma.user.findFirst({
-                        where: { username: identifier.toLowerCase(), deletedAt: null },
-                        include: userInclude,
-                        orderBy: { createdAt: 'desc' }
-                    });
-                }
-            }
+            const db = getTenantPrisma(authenticationCompanyId);
+            const user = isEmail
+                ? await db.user.findUnique({
+                    where: { email_companyId: { email: identifier, companyId: authenticationCompanyId } },
+                    include: userInclude,
+                })
+                : await db.user.findUnique({
+                    where: {
+                        username_companyId: {
+                            username: identifier.toLowerCase(),
+                            companyId: authenticationCompanyId,
+                        },
+                    },
+                    include: userInclude,
+                });
 
             if (!user || !user.isActive) {
                 // Constant-time guard: burn the same bcrypt CPU we'd spend on a
                 // real user so the attacker cannot tell "no such user" from
                 // "user exists, wrong password" via response timing.
                 await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
-                await authService.recordLoginAttempt(identifier, ipAddress, false, req.tenantId, userAgent);
+                await authService.recordLoginAttempt(
+                    identifier,
+                    ipAddress,
+                    false,
+                    authenticationCompanyId,
+                    userAgent,
+                );
                 trackError({
                     type: 'LOGIN_FAILED',
                     severity: 'warning',
@@ -252,19 +268,19 @@ router.post('/login',
                     endpoint: '/api/auth/login',
                     method: 'POST',
                     statusCode: 401,
-                    companyId: req.tenantId || null,
+                    companyId: authenticationCompanyId,
                     ipAddress,
                     userAgent,
                     metadata: { attemptedEmail: identifier, reason: 'USER_NOT_FOUND' }
                 });
-                res.status(401).json({ success: false, error: 'Invalid credentials' });
+                res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
                 return;
             }
 
             if (!isCompanyAuthenticationEligible(user.company)) {
                 await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
                 await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
-                res.status(401).json({ success: false, error: 'Company account is inactive' });
+                res.status(401).json(buildErrorResponse('COMPANY_INACTIVE', 'Company account is inactive'));
                 return;
             }
 
@@ -276,18 +292,20 @@ router.post('/login',
             if (user.status === UserStatus.REJECTED) {
                 await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
                 await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
-                res.status(401).json({ success: false, error: 'Account has been rejected. Contact your administrator.', code: 'ACCOUNT_REJECTED' });
+                res.status(401).json(buildErrorResponse(
+                    'ACCOUNT_REJECTED',
+                    'Account has been rejected. Contact your administrator.',
+                ));
                 return;
             }
 
             if (!isUserAuthenticationEligible(user)) {
                 await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
                 await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
-                res.status(401).json({
-                    success: false,
-                    error: 'Account pending approval. Please verify your email first.',
-                    code: 'ACCOUNT_PENDING',
-                });
+                res.status(401).json(buildErrorResponse(
+                    'ACCOUNT_PENDING',
+                    'Account pending approval. Please verify your email first.',
+                ));
                 return;
             }
 
@@ -307,7 +325,7 @@ router.post('/login',
                     userAgent,
                     metadata: { attemptedEmail: identifier, reason: 'INVALID_PASSWORD' }
                 });
-                res.status(401).json({ success: false, error: 'Invalid credentials' });
+                res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
                 return;
             }
 
@@ -329,7 +347,7 @@ router.post('/login',
                     user.companyId,
                     userAgent,
                 );
-                res.status(401).json({ success: false, error: 'Invalid credentials' });
+                res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
                 return;
             }
             const { isNewDevice, user: currentUser } = tokens;
@@ -387,7 +405,7 @@ router.post('/login',
                 return;
             }
             logger.error('Login error', { error });
-            res.status(500).json({ success: false, error: 'Login failed' });
+            res.status(500).json(buildErrorResponse('LOGIN_FAILED', 'Login failed'));
         }
     }
 );
@@ -833,17 +851,21 @@ router.get('/my-maintenance', authenticate, async (req: Request, res: Response) 
 // ============================================
 router.post('/change-password',
     authenticate,
-    body('currentPassword').isLength({ min: 8 }),
+    body('currentPassword').isLength({ min: 8, max: 128 }),
     body('newPassword').matches(PASSWORD_POLICY_PATTERN).withMessage(PASSWORD_POLICY_MESSAGE),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Invalid input' });
+                res.status(400).json(buildErrorResponse('INVALID_PASSWORD_POLICY', PASSWORD_POLICY_MESSAGE));
                 return;
             }
 
             const { currentPassword, newPassword } = req.body;
+            if (!satisfiesPasswordPolicy(newPassword)) {
+                res.status(400).json(buildErrorResponse('INVALID_PASSWORD_POLICY', PASSWORD_POLICY_MESSAGE));
+                return;
+            }
 
             const db = getTenantPrisma(req.user!.companyId);
             const user = await db.user.findFirst({
@@ -851,17 +873,18 @@ router.post('/change-password',
             });
 
             if (!user) {
-                res.status(404).json({ success: false, error: 'User not found' });
+                res.status(404).json(buildErrorResponse('USER_NOT_FOUND', 'User not found'));
                 return;
             }
 
             const isPasswordValid = await bcrypt.compare(currentPassword, user.passwordHash);
             if (!isPasswordValid) {
-                res.status(401).json({ success: false, error: 'Current password is incorrect' });
+                res.status(401).json(buildErrorResponse(
+                    'CURRENT_PASSWORD_INVALID',
+                    'Current password is incorrect',
+                ));
                 return;
             }
-
-            const newPasswordHash = await bcrypt.hash(newPassword, 12);
 
             await db.$transaction(async (tx: any) => {
                 await tx.$queryRaw(Prisma.sql`
@@ -883,6 +906,17 @@ router.post('/change-password',
                 ) throw Object.assign(new Error('Current password is incorrect'), {
                     code: 'CURRENT_PASSWORD_INVALID',
                 });
+
+                // bcrypt compares only the first 72 UTF-8 bytes. Comparing
+                // against the locked current hash rejects both exact reuse and
+                // distinct strings that map to the same effective credential.
+                if (await bcrypt.compare(newPassword, current.passwordHash)) {
+                    throw Object.assign(new Error('New password matches current password'), {
+                        code: 'PASSWORD_REUSE_NOT_ALLOWED',
+                    });
+                }
+
+                const newPasswordHash = await bcrypt.hash(newPassword, 12);
 
                 await tx.user.update({
                     where: { id: user.id },
@@ -907,10 +941,20 @@ router.post('/change-password',
             res.json({ success: true, message: 'Password changed successfully' });
         } catch (error: any) {
             if (error?.code === 'CURRENT_PASSWORD_INVALID') {
-                res.status(401).json({ success: false, error: 'Current password is incorrect' });
+                res.status(401).json(buildErrorResponse(
+                    'CURRENT_PASSWORD_INVALID',
+                    'Current password is incorrect',
+                ));
                 return;
             }
-            res.status(500).json({ success: false, error: 'Failed to change password' });
+            if (error?.code === 'PASSWORD_REUSE_NOT_ALLOWED') {
+                res.status(409).json(buildErrorResponse(
+                    'PASSWORD_REUSE_NOT_ALLOWED',
+                    'New password must be different from the current password',
+                ));
+                return;
+            }
+            res.status(500).json(buildErrorResponse('CHANGE_PASSWORD_FAILED', 'Failed to change password'));
         }
     }
 );
@@ -939,7 +983,7 @@ router.post('/verify-email',
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Invalid token' });
+                res.status(400).json(buildErrorResponse('INVALID_TOKEN', 'Invalid token'));
                 return;
             }
 
@@ -965,7 +1009,10 @@ router.post('/verify-email',
                     });
 
             if (!user) {
-                res.status(400).json({ success: false, error: 'Invalid or expired verification token' });
+                res.status(400).json(buildErrorResponse(
+                    'VERIFICATION_TOKEN_INVALID_OR_EXPIRED',
+                    'Invalid or expired verification token',
+                ));
                 return;
             }
 
@@ -1023,7 +1070,10 @@ router.post('/verify-email',
                 });
             });
             if (!verifiedState) {
-                res.status(400).json({ success: false, error: 'Invalid or expired verification token' });
+                res.status(400).json(buildErrorResponse(
+                    'VERIFICATION_TOKEN_INVALID_OR_EXPIRED',
+                    'Invalid or expired verification token',
+                ));
                 return;
             }
             invalidateUserCache(verifiedState.id);
@@ -1049,7 +1099,10 @@ router.post('/verify-email',
             });
         } catch (error) {
             logger.error('Email verification error', { error });
-            res.status(500).json({ success: false, error: 'Email verification failed' });
+            res.status(500).json(buildErrorResponse(
+                'EMAIL_VERIFICATION_FAILED',
+                'Email verification failed',
+            ));
         }
     }
 );
@@ -1179,6 +1232,7 @@ router.post('/set-password',
 // ============================================
 router.post('/forgot-password',
     body('email').isEmail().normalizeEmail(),
+    body('organization').optional().isString(),
     async (req: Request, res: Response) => {
         const successMsg = 'If an account exists with this email, a password reset email has been queued.';
         const startedAt = Date.now();
@@ -1190,20 +1244,22 @@ router.post('/forgot-password',
         };
         try {
             const errors = validationResult(req);
-            const email = typeof req.body?.email === 'string' ? req.body.email : '';
+            const email = typeof req.body?.email === 'string'
+                ? req.body.email.trim().toLowerCase()
+                : '';
             if (!errors.isEmpty()) {
                 await finalize();
                 return;
             }
 
-            let user;
-            if (req.tenantId) {
-                user = await getTenantPrisma(req.tenantId).user.findFirst({
-                    where: { email, companyId: req.tenantId },
-                });
-            } else if (config.nodeEnv === 'development') {
-                user = await prisma.user.findFirst({ where: { email } });
+            const companyId = await resolveAuthenticationCompanyId(req, req.body?.organization);
+            if (!companyId) {
+                await finalize();
+                return;
             }
+            const user = await getTenantPrisma(companyId).user.findFirst({
+                where: { email, companyId },
+            });
             if (!user || !user.isActive || user.deletedAt) {
                 await finalize();
                 return;

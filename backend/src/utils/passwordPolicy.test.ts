@@ -10,6 +10,7 @@ describe('password policy', () => {
         'alllowercase1',
         'ALLUPPERCASE1',
         'NoDigitsHere',
+        `Aa1${'x'.repeat(126)}`,
     ])('rejects a non-compliant password: %s', (password) => {
         expect(satisfiesPasswordPolicy(password)).toBe(false);
     });
@@ -23,5 +24,6 @@ describe('password policy', () => {
 
     it('keeps one canonical user-facing requirement', () => {
         expect(PASSWORD_POLICY_MESSAGE).toContain('uppercase, lowercase, and a number');
+        expect(PASSWORD_POLICY_MESSAGE).toContain('128');
     });
 });

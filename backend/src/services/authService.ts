@@ -1061,14 +1061,15 @@ export class AuthService {
      * Record a login attempt for brute-force protection.
      */
     async recordLoginAttempt(
-        email: string,
+        identifier: string,
         ipAddress: string,
         success: boolean,
-        companyId?: string,
+        companyId: string,
         userAgent?: string
     ): Promise<void> {
+        const normalizedIdentifier = identifier.trim().toLowerCase();
         await prisma.loginAttempt.create({
-            data: { email, ipAddress, success, companyId, userAgent },
+            data: { email: normalizedIdentifier, ipAddress, success, companyId, userAgent },
         });
     }
 
@@ -1076,14 +1077,20 @@ export class AuthService {
      * Check if an account is locked due to too many failed attempts.
      * Returns { locked: boolean, retryAfterMs?: number }
      */
-    async checkAccountLock(email: string, _ipAddress: string): Promise<{ locked: boolean; retryAfterMs?: number }> {
+    async checkAccountLock(
+        identifier: string,
+        companyId: string,
+    ): Promise<{ locked: boolean; retryAfterMs?: number }> {
+        const normalizedIdentifier = identifier.trim().toLowerCase();
         const fifteenMinAgo = new Date(Date.now() - 15 * 60 * 1000);
         const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
 
-        // Count recent failures for this email
+        // The legacy `email` column stores either normalized login identifier.
+        // Count only inside the selected tenant to prevent cross-tenant locks.
         const recentFailures = await prisma.loginAttempt.count({
             where: {
-                email,
+                email: normalizedIdentifier,
+                companyId,
                 success: false,
                 createdAt: { gte: fifteenMinAgo },
             },
@@ -1095,7 +1102,8 @@ export class AuthService {
         if (recentFailures >= 10) {
             const hourFailures = await prisma.loginAttempt.count({
                 where: {
-                    email,
+                    email: normalizedIdentifier,
+                    companyId,
                     success: false,
                     createdAt: { gte: oneHourAgo },
                 },
