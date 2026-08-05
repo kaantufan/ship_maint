@@ -1,0 +1,21 @@
+flowchart LR
+  M[Untrusted mobile clients] --> I[Redundant ingress]
+  I --> A[Stateless API replicas]
+  I --> G[Dedicated realtime gateway replicas]
+  G <-->|scoped events| R[(HA Redis or event backbone)]
+  A <-->|revocation and domain events| R
+  A --> P[PgBouncer transaction pool]
+  P --> D[(HA PostgreSQL)]
+  A --> O[(Private versioned object storage)]
+  A --> Q[Redundant bounded workers]
+  Q --> R
+  G -->|429 or connection close with reason| M
+  subgraph TB[Separated failure domains]
+    A
+    G
+    R
+    P
+    D
+    O
+    Q
+  end

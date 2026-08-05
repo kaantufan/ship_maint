@@ -1,0 +1,23 @@
+flowchart LR
+  M[Untrusted mobile clients] -->|HTTPS and WebSocket| I[Redundant ingress]
+  I --> A1[Stateless API and realtime replica A]
+  I --> A2[Stateless API and realtime replica B]
+  A1 <-->|scoped Socket.IO Pub/Sub| R[(HA Redis with ACL TLS)]
+  A2 <-->|scoped Socket.IO Pub/Sub| R
+  A1 --> P[PgBouncer transaction pool]
+  A2 --> P
+  P --> D[(HA PostgreSQL)]
+  A1 --> O[(Private versioned object storage)]
+  A2 --> O
+  A1 --> Q[Redundant bounded workers]
+  A2 --> Q
+  Q --> R
+  A1 -->|429 Retry-After| M
+  A2 -->|429 Retry-After| M
+  subgraph TB[Shared production state boundary]
+    R
+    P
+    D
+    O
+    Q
+  end

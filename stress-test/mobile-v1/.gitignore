@@ -1,0 +1,3 @@
+results/*.json
+credentials*.json
+!credentials.schema.json

@@ -1,0 +1,66 @@
+{
+  "documentStatus": "DRAFT_LEGAL_AND_BINARY_REVIEW_REQUIRED",
+  "sourceRevision": "6f71179960bc596d4813c8be1217688943f249b1",
+  "trackingOrAdvertising": false,
+  "dataEncryptedInTransit": {
+    "draftAnswer": true,
+    "releaseEvidence": "Signed AAB packet capture and endpoint inventory"
+  },
+  "accountDeletion": {
+    "draftAnswer": true,
+    "blockedUntil": [
+      "Public HTTPS deletion resource is live",
+      "Authenticated in-app path passes end-to-end tests",
+      "Legal retention language is approved"
+    ]
+  },
+  "independentSecurityReviewClaim": false,
+  "data": [
+    {
+      "category": "Personal info",
+      "types": ["Name", "Email address", "User IDs"],
+      "collected": true,
+      "sharedDraft": false,
+      "required": true,
+      "purposes": ["App functionality", "Account management", "Security and fraud prevention"]
+    },
+    {
+      "category": "Photos and videos",
+      "types": ["Photos"],
+      "collected": true,
+      "sharedDraft": false,
+      "required": false,
+      "purposes": ["App functionality"]
+    },
+    {
+      "category": "App activity",
+      "types": ["Other user-generated content", "Other actions"],
+      "collected": true,
+      "sharedDraft": false,
+      "required": true,
+      "purposes": ["App functionality", "Security and fraud prevention"]
+    },
+    {
+      "category": "Device or other IDs",
+      "types": ["Device or other IDs"],
+      "collected": true,
+      "sharedDraft": "REQUIRES_PROVIDER_AND_LEGAL_CLASSIFICATION",
+      "required": true,
+      "purposes": ["App functionality", "Security and fraud prevention"]
+    }
+  ],
+  "notCollectedDraft": [
+    "Location",
+    "Audio files",
+    "Contacts",
+    "Web browsing",
+    "Advertising data"
+  ],
+  "finalReviewInputs": [
+    "Merged Android manifest",
+    "Signed AAB SDK inventory",
+    "Runtime domain and data-type capture",
+    "Processor contracts for push, object storage and malware scanning",
+    "Published privacy and retention policy"
+  ]
+}

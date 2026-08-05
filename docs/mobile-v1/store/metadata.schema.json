@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neryth.example/schemas/mobile-store-metadata-v1.json",
+  "title": "Neryth Mobile Store Metadata",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "status", "productModel", "localizationStrategy", "locales"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schemaVersion": { "const": 1 },
+    "status": { "const": "DRAFT_NOT_SUBMITTED" },
+    "productModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["listing", "access", "inAppPurchases", "advertising", "trackingAuthorization"],
+      "properties": {
+        "listing": { "const": "PUBLIC" },
+        "access": { "const": "INVITE_ONLY_B2B" },
+        "inAppPurchases": { "const": false },
+        "advertising": { "const": false },
+        "trackingAuthorization": { "const": false }
+      }
+    },
+    "localizationStrategy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["submissionReadyDrafts", "humanTranscreationRequired", "sourceLocale"],
+      "properties": {
+        "submissionReadyDrafts": {
+          "type": "array",
+          "prefixItems": [{ "const": "en" }, { "const": "tr" }, { "const": "ar" }],
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "humanTranscreationRequired": {
+          "type": "array",
+          "items": { "enum": ["de", "es", "fr", "ja", "ko", "pt", "ru", "zh"] },
+          "minItems": 8,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "sourceLocale": { "const": "en" }
+      }
+    },
+    "locales": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["en", "tr", "ar"],
+      "properties": {
+        "en": { "$ref": "#/$defs/locale" },
+        "tr": { "$ref": "#/$defs/locale" },
+        "ar": { "$ref": "#/$defs/locale" }
+      }
+    }
+  },
+  "$defs": {
+    "nonEmpty": { "type": "string", "minLength": 1 },
+    "apple": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "subtitle", "promotionalText", "description", "keywords", "whatsNew"],
+      "properties": {
+        "name": { "$ref": "#/$defs/nonEmpty", "maxLength": 30 },
+        "subtitle": { "$ref": "#/$defs/nonEmpty", "maxLength": 30 },
+        "promotionalText": { "$ref": "#/$defs/nonEmpty", "maxLength": 170 },
+        "description": { "$ref": "#/$defs/nonEmpty", "maxLength": 4000 },
+        "keywords": { "$ref": "#/$defs/nonEmpty", "maxLength": 100 },
+        "whatsNew": { "$ref": "#/$defs/nonEmpty", "maxLength": 4000 }
+      }
+    },
+    "google": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "shortDescription", "fullDescription"],
+      "properties": {
+        "title": { "$ref": "#/$defs/nonEmpty", "maxLength": 30 },
+        "shortDescription": { "$ref": "#/$defs/nonEmpty", "maxLength": 80 },
+        "fullDescription": { "$ref": "#/$defs/nonEmpty", "maxLength": 4000 }
+      }
+    },
+    "locale": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["apple", "google"],
+      "properties": {
+        "apple": { "$ref": "#/$defs/apple" },
+        "google": { "$ref": "#/$defs/google" }
+      }
+    }
+  }
+}
