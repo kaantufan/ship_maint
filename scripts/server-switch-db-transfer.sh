@@ -91,7 +91,7 @@ if [ "${CUTOVER_WRITE_MODE:-}" != blocked ]; then
     echo "CUTOVER_WRITE_MODE must be blocked on this host." >&2
     exit 1
 fi
-for required in docker git gpg jq sha256sum tar; do
+for required in curl docker git gpg jq sha256sum tar; do
     command -v "$required" >/dev/null 2>&1 || { echo "${required} is required." >&2; exit 1; }
 done
 if [ -L "$STATE_DIR" ] || { [ -e "$STATE_DIR" ] && [ ! -d "$STATE_DIR" ]; }; then
