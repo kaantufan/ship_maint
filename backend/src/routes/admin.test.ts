@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { AdminRole } from '@prisma/client';
+import { validationResult } from 'express-validator';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
 
 // ============================================
@@ -623,6 +624,39 @@ describe('Admin Routes', () => {
             expect(invalidRes.body.details).toEqual(expect.arrayContaining([
                 expect.objectContaining({ msg: expect.stringContaining('Admin password must be 12+ chars') })
             ]));
+        });
+
+        it('uses the canonical organization contract for explicit subdomains', async () => {
+            for (const subdomain of ['ab', 'a'.repeat(33), 'a'.repeat(50), '  Fleet-01  ']) {
+                const req = buildAdminReq({
+                    method: 'POST',
+                    body: { name: 'Boundary Corp', subdomain },
+                });
+
+                await runMiddlewareChain(
+                    getHandlers('post', '/tenants').slice(0, -1),
+                    req,
+                    createMockRes(),
+                );
+
+                expect(validationResult(req).isEmpty()).toBe(true);
+                expect(req.body.subdomain).toBe(subdomain.trim().toLowerCase());
+            }
+
+            for (const subdomain of ['a', 'a'.repeat(51), '-fleet', 'fleet-']) {
+                const req = buildAdminReq({
+                    method: 'POST',
+                    body: { name: 'Invalid Boundary Corp', subdomain },
+                });
+
+                await runMiddlewareChain(
+                    getHandlers('post', '/tenants').slice(0, -1),
+                    req,
+                    createMockRes(),
+                );
+
+                expect(validationResult(req).isEmpty()).toBe(false);
+            }
         });
     });
 

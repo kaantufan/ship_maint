@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { createInstance, type i18n } from 'i18next';
@@ -35,7 +35,14 @@ import ForgotPassword from './ForgotPassword';
 
 const locales = { en, tr, de, es, fr, ja, ko, pt, ru, zh, ar } as const;
 
-async function renderPage(language: 'en' | 'tr'): Promise<i18n> {
+async function renderPage(language: 'en' | 'tr', hostname = 'tenant.neryth.com'): Promise<i18n> {
+    const originalWindow = window;
+    const testWindow = Object.create(originalWindow) as Window;
+    Object.defineProperty(testWindow, 'location', {
+        configurable: true,
+        value: { ...originalWindow.location, hostname },
+    });
+    vi.stubGlobal('window', testWindow);
     const instance = createInstance();
     await instance.use(initReactI18next).init({
         resources: {
@@ -61,6 +68,31 @@ describe('ForgotPassword delivery truth', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockAuthAPI.forgotPassword.mockResolvedValue({ accepted: true });
+    });
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('requires and submits a normalized organization only on the shared application host', async () => {
+        await renderPage('en', 'app.neryth.com');
+
+        fireEvent.change(screen.getByLabelText(en.auth.organization), {
+            target: { value: '  ACME-Maritime  ' },
+        });
+        fireEvent.change(screen.getByLabelText(en.forgotPassword.emailLabel), {
+            target: { value: 'person@example.com' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: en.forgotPassword.sendLink }));
+
+        await waitFor(() => expect(mockAuthAPI.forgotPassword).toHaveBeenCalledWith(
+            'person@example.com',
+            'acme-maritime',
+        ));
+    });
+
+    it('hides organization on tenant hosts', async () => {
+        await renderPage('en', 'acme.neryth.com');
+
+        expect(screen.queryByLabelText(en.auth.organization)).not.toBeInTheDocument();
     });
 
     it('keeps the successful English response enumeration-safe without claiming delivery', async () => {

@@ -37,7 +37,6 @@ export { documentsAPI, manualsAPI } from './documents';
 export { brandingAPI } from './branding';
 export { apiKeysAPI, webhooksAPI } from './integrations';
 export { qrAPI } from './qr';
-export { registrationAPI } from './registration';
 export { demoAPI } from './demo';
 export { devicesAPI } from './devices';
 export { feedbackAPI } from './feedback';
