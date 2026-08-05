@@ -22,6 +22,7 @@ test('fixture evidence covers the complete identity and email commissioning cont
     'password_changed', 'forgot_password_non_enumerating', 'password_reset', 'reset_replay_rejected',
   ]) assert.equal(names.has(required), true, required);
   for (const event of evidence.events) assert.match(event.event_hash, /^[a-f0-9]{64}$/);
+  assert.match(fs.readFileSync(script, 'utf8'), /minDurationMs: 780/);
 });
 
 test('evidence never includes supplied passwords, tokens, full addresses, or auth headers', () => {

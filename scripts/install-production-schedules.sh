@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# Install systemd schedules for monitor, nightly backup, hourly WAL archive,
+# and weekly PITR base backups. Does not configure provider credentials.
+
+set -euo pipefail
+umask 077
+
+MODE=""
+PROJECT_DIR=""
+RUN_AS=""
+STATE_DIR="/var/lib/neryth"
+
+usage() {
+    echo "Usage: $0 --dry-run|--apply --project-dir /absolute/neryth --run-as USER [--state-dir /var/lib/neryth]"
+}
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --dry-run) [ -z "$MODE" ] || { usage >&2; exit 2; }; MODE=dry-run ;;
+        --apply) [ -z "$MODE" ] || { usage >&2; exit 2; }; MODE=apply ;;
+        --project-dir) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; PROJECT_DIR="$2"; shift ;;
+        --run-as) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; RUN_AS="$2"; shift ;;
+        --state-dir) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; STATE_DIR="$2"; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+    shift
+done
+
+[ -n "$MODE" ] && [ -n "$PROJECT_DIR" ] && [ -n "$RUN_AS" ] || { usage >&2; exit 2; }
+[[ "$PROJECT_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] && [[ "$PROJECT_DIR" != *".."* ]] || {
+    echo "Project directory must be an absolute whitespace-free safe path." >&2
+    exit 2
+}
+[[ "$STATE_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] && [[ "$STATE_DIR" != *".."* ]] || {
+    echo "State directory must be an absolute whitespace-free safe path." >&2
+    exit 2
+}
+[[ "$RUN_AS" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "Run user is invalid." >&2; exit 2; }
+[ -d "$PROJECT_DIR" ] && [ ! -L "$PROJECT_DIR" ] || { echo "Project directory is missing or a symlink." >&2; exit 1; }
+for script in monitor.sh backup.sh wal-archive.sh pitr-base-backup.sh; do
+    [ -x "${PROJECT_DIR}/scripts/${script}" ] && [ ! -L "${PROJECT_DIR}/scripts/${script}" ] || {
+        echo "Required executable is missing or unsafe: scripts/${script}" >&2
+        exit 1
+    }
+done
+[ -f "${PROJECT_DIR}/docker-compose.prod.yml" ] && [ ! -L "${PROJECT_DIR}/docker-compose.prod.yml" ] || {
+    echo "Production compose file is missing or unsafe." >&2
+    exit 1
+}
+
+if [ "$MODE" = dry-run ]; then
+    echo "DRY RUN: install monitor every 5m, WAL hourly, backup nightly, PITR base weekly for ${RUN_AS}; state=${STATE_DIR}."
+    echo "DRY RUN: require an already configured local mail transport before production alerting."
+    exit 0
+fi
+
+[ "$(id -u)" -eq 0 ] || { echo "--apply must run as root." >&2; exit 1; }
+id "$RUN_AS" >/dev/null 2>&1 || { echo "Run user does not exist." >&2; exit 1; }
+project_owner=$(stat -c '%U' "$PROJECT_DIR" 2>/dev/null || stat -f '%Su' "$PROJECT_DIR")
+[ "$project_owner" = "$RUN_AS" ] || { echo "Project directory must be owned by the run user." >&2; exit 1; }
+if [ "${ALERT_EMAIL_REQUIRED:-true}" = true ] \
+    && ! command -v mail >/dev/null 2>&1 \
+    && ! command -v sendmail >/dev/null 2>&1; then
+    echo "A configured local mail transport is required before schedules can be enabled." >&2
+    exit 1
+fi
+if [ -L "$STATE_DIR" ] || { [ -e "$STATE_DIR" ] && [ ! -d "$STATE_DIR" ]; }; then
+    echo "State directory is unsafe." >&2
+    exit 1
+fi
+install -d -m 700 -o "$RUN_AS" -g "$RUN_AS" "$STATE_DIR"
+
+STAGING=$(mktemp -d /etc/systemd/system/.neryth-schedules.XXXXXX)
+BACKUP=$(mktemp -d /etc/systemd/system/.neryth-schedules-backup.XXXXXX)
+UNIT_NAMES=(
+    neryth-monitor.service neryth-monitor.timer
+    neryth-wal-archive.service neryth-wal-archive.timer
+    neryth-backup.service neryth-backup.timer
+    neryth-pitr-base.service neryth-pitr-base.timer
+)
+COMMITTED=false
+INSTALL_ATTEMPTED=false
+TIMER_NAMES=(neryth-monitor.timer neryth-wal-archive.timer neryth-backup.timer neryth-pitr-base.timer)
+
+cleanup() {
+    if [ "$COMMITTED" != true ] && [ "$INSTALL_ATTEMPTED" = true ]; then
+        for timer in "${TIMER_NAMES[@]}"; do
+            systemctl disable --now "$timer" >/dev/null 2>&1 || true
+        done
+        for unit in "${UNIT_NAMES[@]}"; do
+            if [ -f "${BACKUP}/${unit}" ]; then
+                install -m 644 -o root -g root "${BACKUP}/${unit}" "/etc/systemd/system/${unit}"
+            elif [ -f "/etc/systemd/system/${unit}" ]; then
+                rm -f -- "/etc/systemd/system/${unit}"
+            fi
+        done
+        systemctl daemon-reload >/dev/null 2>&1 || true
+        for timer in "${TIMER_NAMES[@]}"; do
+            if [ -f "${BACKUP}/${timer}.was-enabled" ]; then
+                systemctl enable "$timer" >/dev/null 2>&1 || true
+            fi
+            if [ -f "${BACKUP}/${timer}.was-active" ]; then
+                systemctl start "$timer" >/dev/null 2>&1 || true
+            fi
+        done
+    fi
+    rm -rf -- "$STAGING" "$BACKUP"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+write_service() {
+    local unit="$1" description="$2" command="$3"
+    printf '%s\n' \
+        '[Unit]' \
+        "Description=${description}" \
+        'After=docker.service network-online.target' \
+        'Wants=network-online.target' \
+        '' \
+        '[Service]' \
+        'Type=oneshot' \
+        "User=${RUN_AS}" \
+        "Group=${RUN_AS}" \
+        "WorkingDirectory=${PROJECT_DIR}" \
+        "Environment=NERYTH_STATE_DIR=${STATE_DIR}" \
+        "ExecStart=${PROJECT_DIR}/scripts/${command}" \
+        'UMask=0077' \
+        'NoNewPrivileges=true' \
+        'PrivateTmp=true' \
+        > "${STAGING}/${unit}"
+}
+
+write_timer() {
+    local unit="$1" description="$2" schedule="$3" service="$4" randomized="$5"
+    printf '%s\n' \
+        '[Unit]' \
+        "Description=${description}" \
+        '' \
+        '[Timer]' \
+        "OnCalendar=${schedule}" \
+        'Persistent=true' \
+        "RandomizedDelaySec=${randomized}" \
+        'AccuracySec=1s' \
+        "Unit=${service}" \
+        '' \
+        '[Install]' \
+        'WantedBy=timers.target' \
+        > "${STAGING}/${unit}"
+}
+
+write_service neryth-monitor.service 'Neryth production health monitor' 'monitor.sh'
+write_timer neryth-monitor.timer 'Run Neryth monitor every five minutes' '*:0/5' neryth-monitor.service 10
+write_service neryth-wal-archive.service 'Neryth encrypted WAL archive' 'wal-archive.sh --archive'
+write_timer neryth-wal-archive.timer 'Archive Neryth WAL hourly' '*-*-* *:05:00 UTC' neryth-wal-archive.service 30
+write_service neryth-backup.service 'Neryth signed nightly backup' 'backup.sh'
+write_timer neryth-backup.timer 'Run Neryth nightly backup' '*-*-* 00:30:00 UTC' neryth-backup.service 120
+write_service neryth-pitr-base.service 'Neryth encrypted PITR base backup' 'pitr-base-backup.sh'
+write_timer neryth-pitr-base.timer 'Run Neryth weekly PITR base backup' 'Sat *-*-* 22:30:00 UTC' neryth-pitr-base.service 300
+
+for unit in "${UNIT_NAMES[@]}"; do
+    [ -s "${STAGING}/${unit}" ] || { echo "Generated unit is empty: ${unit}" >&2; exit 1; }
+    if [ -f "/etc/systemd/system/${unit}" ]; then
+        cp -p -- "/etc/systemd/system/${unit}" "${BACKUP}/${unit}"
+    fi
+done
+for timer in "${TIMER_NAMES[@]}"; do
+    systemctl is-enabled --quiet "$timer" 2>/dev/null && touch "${BACKUP}/${timer}.was-enabled"
+    systemctl is-active --quiet "$timer" 2>/dev/null && touch "${BACKUP}/${timer}.was-active"
+done
+INSTALL_ATTEMPTED=true
+for unit in "${UNIT_NAMES[@]}"; do
+    install -m 644 -o root -g root "${STAGING}/${unit}" "/etc/systemd/system/${unit}"
+done
+systemd-analyze verify "${UNIT_NAMES[@]/#//etc/systemd/system/}" >/dev/null
+systemctl daemon-reload
+systemctl enable --now \
+    neryth-monitor.timer neryth-wal-archive.timer neryth-backup.timer neryth-pitr-base.timer
+for timer in neryth-monitor.timer neryth-wal-archive.timer neryth-backup.timer neryth-pitr-base.timer; do
+    systemctl is-enabled --quiet "$timer"
+    systemctl is-active --quiet "$timer"
+done
+COMMITTED=true
+echo "Neryth production schedules installed and active."
