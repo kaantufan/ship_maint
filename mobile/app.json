@@ -55,7 +55,12 @@
           "faceIDPermission": "Allow Neryth CMMS to unlock encrypted offline work."
         }
       ],
-      "./plugins/withNerythVaultBackupExclusion.cjs",
+      [
+        "./plugins/withNerythVaultBackupExclusion.cjs",
+        {
+          "evidenceRootDirectoryName": "NerythEvidence"
+        }
+      ],
       [
         "expo-splash-screen",
         {
