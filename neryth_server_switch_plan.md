@@ -133,6 +133,14 @@ Delete ve bucket-policy mutation yetkisi yoktur. “Write-only” tanımı kulla
 policy read-back için list/read gerekir. Backup bucket `allPrivate`, SSE-B2 AES-256, Object Lock
 ve `db/`, `uploads/`, `manifests/` lifecycle kapsamını sağlamazsa upload fail-closed olur.
 
+Uygulama bucket key’i yalnız `deleteFiles`, `listBuckets`, `listFiles`,
+`readBucketEncryption`, `readFiles`, `writeFiles` yetkilerine ve yalnız exact `S3_BUCKET`a
+sahiptir; name-prefix kısıtı boş olmalıdır. `scripts/verify-app-storage.sh --verify` Backblaze
+authorization ve bucket read-back ile bu allowlist’i, `allPrivate`, S3 desteği, SSE-B2 AES-256 ve
+provider’ın döndürdüğü exact HTTPS S3 endpoint’ini salt-okunur doğrular. Sonuç sır içermeyen,
+release SHA’ya bağlı owner-only bir evidence dosyasıdır. Bu kanıt olmadan protected-media
+migrasyonu, ilk deploy veya DNS gate’i açılamaz.
+
 ### 6.3 Mail DNS ve adresler
 
 - From, Reply-To ve envelope-from ayrı ve açıkça tanımlanır.

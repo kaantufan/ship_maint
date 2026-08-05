@@ -134,6 +134,24 @@ Zorunlu release değerleri:
 
 Env izinleri, boş required alanlar ve credential reuse check edilir; içerik loglanmaz.
 
+App bucket sözleşmesini önce yerel, sonra sağlayıcıdan salt-okunur doğrula. İkinci komut nesne
+oluşturmaz/silmez; yalnız authorize, exact bucket policy read-back ve endpoint HEAD çağrıları yapar:
+
+```bash
+./scripts/verify-app-storage.sh --dry-run \
+  --expected-sha <full-40hex> \
+  --env-file /home/kaan/neryth/.env
+
+./scripts/verify-app-storage.sh --verify \
+  --expected-sha <full-40hex> \
+  --env-file /home/kaan/neryth/.env \
+  --evidence /home/kaan/.local/state/neryth/app-storage-<full-40hex>.json
+```
+
+Evidence `result=PASS`, exact release SHA, `private=true`, `sse=SSE-B2/AES256` ve exact
+capability allowlist içermelidir. Dosyada bucket/key adı yerine SHA-256 kimlikleri bulunur. Bu
+makbuz yoksa protected-media migrasyonu, ilk deploy ve DNS değişimi **NO-GO**dur.
+
 Schedule installer hem dry-run hem apply sırasında canlı commissioning kanıtlarını tüketir; bu nedenle
 deploy, ilk backup/WAL/PITR, heartbeat ve alarm teslim kanıtı oluşmadan çalıştırılmaz. Komut sırası
 Bölüm 10'dadır.

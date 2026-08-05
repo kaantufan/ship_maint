@@ -18,6 +18,7 @@ test('authoritative plan contains every approved cutover decision and honest rol
     'release-overlay', 'live-base', 'CUTOVER_WRITE_MODE=blocked', 'rollback boundary',
     'Yedi günlük', 'NO-GO', 'support.neryth@gmail.com',
     'listBuckets', 'readFiles', 'readBucketRetentions', 'readBucketEncryption',
+    'verify-app-storage.sh --verify', 'allPrivate', 'SSE-B2 AES-256',
   ]) assert.match(markdown, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
   assert.doesNotMatch(markdown, /her an tamamen temiz|yalnız yazma yetkili|kullanıcı tarafı kesinti \| saniyeler/i);
 });
@@ -46,6 +47,7 @@ test('operator runbook uses implemented commands and explicit external approval 
     'set-cutover-write-mode.sh', 'bootstrap:platform-admin', 'wal-archive.sh',
     'pitr-base-backup.sh', 'pitr-drill.sh', 'commission-identity-email.mjs',
     'install-production-schedules.sh', 'record-monitor-alert-evidence.sh',
+    'verify-app-storage.sh --dry-run', 'verify-app-storage.sh --verify',
     'CONFIRM_MONITOR_ALERT_DELIVERED', 'server-switch-db-transfer.sh', 'support.neryth@gmail.com',
     'açık onay', 'İlk write sonrası', 'restore-target', 'capture-source',
   ]) assert.match(runbook, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
