@@ -3,6 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import { validateAIQueueConfigEnvironment } from './aiConfig';
 import { validateSendGridStartup } from './sendgrid';
+import { loadStorageStartupConfig, validateStorageStartup } from './storage';
 
 const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024;
 const BYTES_PER_MEBIBYTE = 1024 * 1024;
@@ -36,6 +37,8 @@ if (fs.existsSync(envPath)) {
         console.info('No .env file found — using environment variables directly');
     }
 }
+
+const storageConfig = loadStorageStartupConfig(process.env);
 
 export const config = {
     // Server
@@ -79,14 +82,11 @@ export const config = {
     // File Upload
     uploadDir: process.env.UPLOAD_DIR || './uploads',
     maxFileSize: resolveMaxFileSize(),
+    storageProvider: storageConfig.provider,
 
     // S3-compatible object storage (AWS S3, Hetzner Object Storage, MinIO, etc.)
     s3: {
-        bucket: process.env.S3_BUCKET || '',
-        region: process.env.S3_REGION || 'eu-central-1',
-        endpoint: process.env.S3_ENDPOINT || '',         // e.g. https://fsn1.your-objectstorage.com for Hetzner
-        accessKeyId: process.env.S3_ACCESS_KEY_ID || process.env.S3_ACCESS_KEY || '',
-        secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || process.env.S3_SECRET_KEY || '',
+        ...storageConfig.s3,
     },
 
     // Sentry
@@ -179,6 +179,8 @@ export function validateConfig(): void {
             throw new Error('Production auth requires Turnstile secret, expected hostname(s), and expected action.');
         }
     }
+
+    validateStorageStartup(process.env);
 
     // B-16: In production, Sentry is strongly recommended. Warn loudly if missing.
     // Not a throw so self-hosted tenants can opt out, but visibility is critical.

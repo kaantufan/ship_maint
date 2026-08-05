@@ -74,7 +74,12 @@ export class S3StorageService implements IStorageService {
 
     constructor() {
         const s3Config = config.s3;
-        if (!s3Config?.bucket || !s3Config?.region) {
+        if (
+            !s3Config?.bucket
+            || !s3Config?.region
+            || !s3Config?.accessKeyId
+            || !s3Config?.secretAccessKey
+        ) {
             throw new Error('S3 storage configuration is required. Set S3_BUCKET, S3_REGION, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY environment variables.');
         }
 
@@ -387,11 +392,12 @@ let storageInstance: IStorageService | null = null;
 export function getStorageService(): IStorageService {
     if (storageInstance) return storageInstance;
 
-    if (config.s3?.bucket) {
+    if (config.storageProvider === 's3') {
         storageInstance = new S3StorageService();
-    } else {
-        // Using local filesystem storage (set S3_BUCKET for production)
+    } else if (config.storageProvider === 'local' && config.nodeEnv !== 'production') {
         storageInstance = new LocalStorageService();
+    } else {
+        throw new Error('STORAGE_PROVIDER_CONFIGURATION_INVALID');
     }
 
     return storageInstance;
