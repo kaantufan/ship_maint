@@ -23,7 +23,7 @@
   "actions": {
     "openQr": "Varlık QR kodunu tara", "retry": "Yeniden dene", "review": "İncele", "continue": "Devam et", "switchTheme": "Temayı değiştir",
     "qrPreviewUnavailable": "QR önizlemesi kullanılamıyor", "qrUnavailableExplanation": "Kamera ve varlık yetkilendirmesi Görev 6'da gelecek.",
-    "previewRetry": "Yeniden denemeyi önizle", "previewReview": "İncelemeyi önizle"
+    "previewRetry": "Yeniden denemeyi önizle", "previewReview": "İncelemeyi önizle", "cancel": "İptal", "back": "Geri"
   },
   "workspace": {
     "heading": "Çalışma alanı önizlemesi", "domain": "Çalışma alanı adresi", "domainPlaceholder": "sirket.neryth.app",
@@ -45,6 +45,18 @@
     "conflict": { "title": "İnceleme gerekli", "description": "Sunucu bu kaydı yerel kopyandan sonra değiştirdi." },
     "rejected": { "title": "Sunucu değişikliği reddetti", "description": "Yerel kanıtın düzeltme için kullanılabilir durumda." },
     "recovered": { "title": "Kurtarıldı", "description": "Yerel kayıt sağlam ve devam etmeye hazır." }
+  },
+  "workExecution": {
+    "unlock": { "title": "Çevrimdışı işleri aç", "body": "Yerel işler gösterilmeden önce cihaz kasası açılmalıdır.", "action": "Kilidi aç", "unlocking": "Kilit açılıyor", "revokedTitle": "Cihaz erişimi iptal edildi", "revokedBody": "Bağlanıp yeniden giriş yap. Yerel veriler sessizce silinmez.", "keyUnavailableTitle": "Kanıt anahtarı kullanılamıyor", "keyUnavailableBody": "Korumalı kanıt açılamıyor. Kurtarma veya karantina işlemi gerekli." },
+    "card": { "open": "İşi aç", "openHint": "Önbellekteki iş detayını açar" },
+    "camera": { "checkingPermission": "Kamera izni kontrol ediliyor", "permissionBody": "Kamera erişimi yalnızca özel iş kanıtı çekmek için gereklidir.", "permissionRevoked": "Kamera izni kaldırıldı. Kanıt eklemek için cihaz ayarlarından etkinleştir.", "allow": "Kameraya izin ver", "previewLabel": "Çekilen bakım kanıtı önizlemesi", "usePhoto": "Fotoğrafı kullan", "retake": "Yeniden çek", "saving": "Fotoğraf korunuyor", "capture": "Çek", "replace": "Fotoğrafı değiştir", "add": "Fotoğraf kanıtı ekle", "protected": "Fotoğraf şifrelendi ve bu cihaza kaydedildi." },
+    "denied": { "VIEWER": "Görüntüleyici erişimi salt okunurdur. Çevrimdışı değişiklik oluşturulmadı.", "REQUESTER": "Talep sahibi erişimi kendi taleplerinle sınırlıdır. Atanmış iş değiştirilemez." },
+    "actions": { "start": "İşi başlat", "pause": "Duraklat", "resume": "Sürdür", "review": "Tamamlamayı incele", "submit": "Bu cihaza kaydet" },
+    "review": { "title": "İncele ve gönder", "summary": "{{completed}} kontrol maddesi tamam · sayaç {{meter}}" },
+    "checklist": { "item1": "Güvenlik izolasyonu doğrulandı", "item2": "Görsel durum kontrol edildi", "item3": "Alan çalışır durumda bırakıldı", "YES": "Evet", "NO": "Hayır", "answerLabel": "Kontrol maddesi {{item}}: {{answer}}" },
+    "meter": { "label": "Sayaç değeri", "placeholder": "Sayısal değer gir" }, "sync": { "title": "Eşitleme Merkezi" },
+    "receipts": { "LOCAL_DRAFT": { "label": "Yerel taslak", "description": "Yalnızca bu cihazın şifreli kasasına kaydedildi." }, "PENDING_EVIDENCE": { "label": "Kanıt bekliyor", "description": "Bu cihaza kaydedildi; sunucu işlemi sıraya alınmadan önce kanıt yüklenmeli." }, "QUEUED": { "label": "Sırada", "description": "Bu cihaza kalıcı kaydedildi; sunucu henüz teslim almadı." }, "SYNCING": { "label": "Eşitleniyor", "description": "Aktarım sürüyor. Bu, değişikliğin uygulandığı anlamına gelmez." }, "ACCEPTED": { "label": "Sunucu teslim aldı", "description": "Sunucu işlemi kalıcı olarak kabul etti ve hâlâ işliyor." }, "APPLIED": { "label": "Uygulandı", "description": "Sunucu işlemi uyguladı ve yerel görünüm yakınsadı." }, "RETRYABLE": { "label": "Yeniden deneme planlandı", "description": "Yerel veri güvende; izin verildiğinde otomatik denenecek." }, "CONFLICT": { "label": "Çakışma", "description": "Sunucu ve cihaz değişiklikleri görünür bir düzeltme kararı gerektiriyor." }, "REJECTED": { "label": "Reddedildi", "description": "Sunucu işlemi reddetti. Yerel kanıt korunmaya devam ediyor." }, "QUARANTINED": { "label": "Karantinada", "description": "Bütünlük veya yetki incelemesi gerektiği için eşitleme durdu." } },
+    "preview": { "disclaimer": "Geliştirme Önizlemesi — yalnızca örnek veri; production yeteneği iddia edilmez.", "workTitle": "Acil sintine pompasını incele", "assetName": "Sintine pompası BP-04", "facility": "Kuru Havuz 2", "identity": "Mara Chen · Teknisyen" }
   },
   "fixtures": { "facility": "Kuru Havuz 2", "identity": "Mara Chen · Teknisyen" }
 }

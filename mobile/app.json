@@ -13,6 +13,7 @@
       "supportsTablet": true,
       "deploymentTarget": "16.4",
       "infoPlist": {
+        "NSCameraUsageDescription": "Allow Neryth CMMS to capture private maintenance evidence.",
         "UIFileSharingEnabled": false,
         "LSSupportsOpeningDocumentsInPlace": false,
         "NSAppTransportSecurity": {
@@ -48,6 +49,15 @@
     "plugins": [
       "expo-router",
       "expo-dev-client",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Neryth CMMS to capture private maintenance evidence.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": false
+        }
+      ],
       [
         "expo-secure-store",
         {

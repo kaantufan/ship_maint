@@ -53,7 +53,7 @@ final class LaterClass {
   assert.match(patched, /fatalError\("Neryth protected data backup exclusion failed"\)/);
 });
 
-test('excludes SQLite DB/WAL/SHM through its root and exposes a future evidence-root hook', () => {
+test('excludes SQLite DB/WAL/SHM and the exact Paths.document evidence root', () => {
   const source = `class AppDelegate: ExpoAppDelegate {
   override func application(
     _ application: UIApplication,
@@ -65,8 +65,11 @@ test('excludes SQLite DB/WAL/SHM through its root and exposes a future evidence-
 `;
   const patched = plugin.patchSwiftAppDelegate(source, { evidenceRootDirectoryName: 'NerythEvidence' });
   assert.match(patched, /\.documentDirectory, relativePath: "SQLite"/);
-  assert.match(patched, /\.applicationSupportDirectory, relativePath: "NerythEvidence"/);
+  assert.match(patched, /\.documentDirectory, relativePath: "NerythEvidence"/);
   assert.match(patched, /SQLite database, WAL, and SHM files inherit this directory exclusion/);
+  const evidenceAdapter = fs.readFileSync(path.join(root, 'src/evidence/native.ts'), 'utf8');
+  assert.match(evidenceAdapter, /new Directory\(Paths\.document, 'NerythEvidence'/);
+  assert.doesNotMatch(evidenceAdapter, /Paths\.cache|applicationSupport/i);
 });
 
 test('fails config generation when the exact AppDelegate launch injection point is absent', () => {

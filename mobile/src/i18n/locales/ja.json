@@ -23,7 +23,7 @@
   "actions": {
     "openQr": "設備QRをスキャン", "retry": "再試行", "review": "確認", "continue": "続行", "switchTheme": "テーマを切り替え",
     "qrPreviewUnavailable": "QRプレビューは利用不可", "qrUnavailableExplanation": "カメラと設備認可はタスク6で追加されます。",
-    "previewRetry": "再試行をプレビュー", "previewReview": "確認をプレビュー"
+    "previewRetry": "再試行をプレビュー", "previewReview": "確認をプレビュー", "cancel": "キャンセル", "back": "戻る"
   },
   "workspace": {
     "heading": "ワークスペースのプレビュー", "domain": "ワークスペースドメイン", "domainPlaceholder": "company.neryth.app",
@@ -46,5 +46,6 @@
     "rejected": { "title": "サーバーが変更を拒否", "description": "ローカル証拠は修正のため保持されています。" },
     "recovered": { "title": "復旧済み", "description": "ローカル記録は正常で続行できます。" }
   },
+  "workExecution": { "unlock": { "title": "オフライン作業を解除", "body": "ローカル作業を表示する前に端末保管庫を解除します。", "action": "解除", "unlocking": "解除中", "revokedTitle": "端末アクセス取消済み", "revokedBody": "接続して再ログインしてください。ローカルデータは無断で削除されません。", "keyUnavailableTitle": "証跡キーを利用できません", "keyUnavailableBody": "保護された証跡は復旧または隔離が必要です。" }, "card": { "open": "作業を開く", "openHint": "キャッシュ済みの作業詳細を開きます" }, "camera": { "checkingPermission": "カメラ権限を確認中", "permissionBody": "カメラは非公開の作業証跡の撮影にのみ使用します。", "permissionRevoked": "カメラ権限が取り消されました。端末設定で有効にしてください。", "allow": "カメラを許可", "previewLabel": "撮影した保守証跡のプレビュー", "usePhoto": "写真を使用", "retake": "撮り直す", "saving": "写真を保護中", "capture": "撮影", "replace": "写真を交換", "add": "写真証跡を追加", "protected": "写真は暗号化され、この端末に保存されました。" }, "denied": { "VIEWER": "閲覧者は読み取り専用です。オフライン変更は作成されません。", "REQUESTER": "依頼者は自分の依頼のみ操作できます。" }, "actions": { "start": "作業開始", "pause": "一時停止", "resume": "再開", "review": "完了内容を確認", "submit": "この端末に保存" }, "review": { "title": "確認して送信", "summary": "チェック{{completed}}件完了・メーター{{meter}}" }, "checklist": { "item1": "安全隔離を確認", "item2": "外観状態を確認", "item3": "作業区域を稼働可能に復帰", "YES": "はい", "NO": "いいえ", "answerLabel": "チェック{{item}}：{{answer}}" }, "meter": { "label": "メーター値", "placeholder": "数値を入力" }, "sync": { "title": "同期センター" }, "receipts": { "LOCAL_DRAFT": { "label": "ローカル下書き", "description": "この端末の暗号化保管庫だけに保存されています。" }, "PENDING_EVIDENCE": { "label": "証跡待ち", "description": "端末に保存済み。サーバー処理の前に証跡をアップロードします。" }, "QUEUED": { "label": "待機中", "description": "端末に永続保存済みですが、サーバー未受信です。" }, "SYNCING": { "label": "同期中", "description": "転送中であり、適用済みを意味しません。" }, "ACCEPTED": { "label": "サーバー受信済み", "description": "サーバーが処理を永続的に受理しました。" }, "APPLIED": { "label": "適用済み", "description": "サーバーで適用されローカル表示も収束しました。" }, "RETRYABLE": { "label": "再試行予定", "description": "ローカルデータは安全で、自動再試行されます。" }, "CONFLICT": { "label": "競合", "description": "サーバーと端末の変更に修正判断が必要です。" }, "REJECTED": { "label": "拒否", "description": "処理は拒否されましたが証跡は保護されています。" }, "QUARANTINED": { "label": "隔離", "description": "整合性または権限確認のため同期を停止しました。" } }, "preview": { "disclaimer": "開発プレビュー — サンプルデータのみで本番機能を保証しません。", "workTitle": "緊急ビルジポンプを点検", "assetName": "ビルジポンプ BP-04", "facility": "乾ドック2", "identity": "Mara Chen・技術者" } },
   "fixtures": { "facility": "乾ドック2", "identity": "Mara Chen・技術者" }
 }

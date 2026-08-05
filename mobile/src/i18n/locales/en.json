@@ -23,7 +23,7 @@
   "actions": {
     "openQr": "Scan asset QR", "retry": "Retry", "review": "Review", "continue": "Continue", "switchTheme": "Switch theme",
     "qrPreviewUnavailable": "QR preview unavailable", "qrUnavailableExplanation": "Camera and asset authorization arrive in Task 6.",
-    "previewRetry": "Preview retry", "previewReview": "Preview review"
+    "previewRetry": "Preview retry", "previewReview": "Preview review", "cancel": "Cancel", "back": "Back"
   },
   "workspace": {
     "heading": "Workspace preview", "domain": "Workspace domain", "domainPlaceholder": "company.neryth.app",
@@ -45,6 +45,21 @@
     "conflict": { "title": "Review required", "description": "The server changed this record after your local copy." },
     "rejected": { "title": "Server rejected the change", "description": "Your local evidence remains available for correction." },
     "recovered": { "title": "Recovered", "description": "The local record is healthy and ready to continue." }
+  },
+  "workExecution": {
+    "unlock": { "title": "Unlock offline work", "body": "Your device vault must be unlocked before local work is shown.", "action": "Unlock", "unlocking": "Unlocking", "revokedTitle": "Device access revoked", "revokedBody": "Connect and sign in again. Local data will not be silently erased.", "keyUnavailableTitle": "Evidence key unavailable", "keyUnavailableBody": "Protected evidence cannot be opened. Recovery or quarantine is required." },
+    "card": { "open": "Open work", "openHint": "Opens the cached work detail" },
+    "camera": { "checkingPermission": "Checking camera permission", "permissionBody": "Camera access is needed only to capture private work evidence.", "permissionRevoked": "Camera access was revoked. Enable it in device settings to add evidence.", "allow": "Allow camera", "previewLabel": "Captured maintenance evidence preview", "usePhoto": "Use photo", "retake": "Retake", "saving": "Protecting photo", "capture": "Capture", "replace": "Replace photo", "add": "Add photo evidence", "protected": "Photo is encrypted and saved on this device." },
+    "denied": { "VIEWER": "Viewer access is read-only. No offline change was created.", "REQUESTER": "Requester access is limited to your own requests. Assigned work cannot be changed." },
+    "actions": { "start": "Start work", "pause": "Pause", "resume": "Resume", "review": "Review completion", "submit": "Save on this device" },
+    "review": { "title": "Review and submit", "summary": "{{completed}} checklist items complete · meter {{meter}}" },
+    "checklist": { "item1": "Safety isolation confirmed", "item2": "Visual condition checked", "item3": "Area left operational", "YES": "Yes", "NO": "No", "answerLabel": "Checklist item {{item}}: {{answer}}" },
+    "meter": { "label": "Meter reading", "placeholder": "Enter a numeric reading" },
+    "sync": { "title": "Sync Center" },
+    "receipts": {
+      "LOCAL_DRAFT": { "label": "Local draft", "description": "Saved only in this encrypted device vault." }, "PENDING_EVIDENCE": { "label": "Evidence pending", "description": "Saved on this device; evidence must upload before a server operation can be queued." }, "QUEUED": { "label": "Queued", "description": "Durably saved on this device; the server has not received it." }, "SYNCING": { "label": "Syncing", "description": "Transfer is in progress. This does not mean the change was applied." }, "ACCEPTED": { "label": "Server received", "description": "The server durably accepted the operation and is still processing it." }, "APPLIED": { "label": "Applied", "description": "The server applied the operation and the local view converged." }, "RETRYABLE": { "label": "Retry scheduled", "description": "Local data is safe and will retry automatically when allowed." }, "CONFLICT": { "label": "Conflict", "description": "Server and device changes require a visible correction decision." }, "REJECTED": { "label": "Rejected", "description": "The server rejected this operation. Local evidence remains protected." }, "QUARANTINED": { "label": "Quarantined", "description": "Sync stopped because integrity or authorization needs attention." }
+    },
+    "preview": { "disclaimer": "Development Preview — fixture data only; no production capability is claimed.", "workTitle": "Inspect emergency bilge pump", "assetName": "Bilge pump BP-04", "facility": "Drydock 2", "identity": "Mara Chen · Technician" }
   },
   "fixtures": { "facility": "Drydock 2", "identity": "Mara Chen · Technician" }
 }

@@ -76,8 +76,13 @@ test('uses HTTPS-only transport and an explicit minimal permission allowlist', (
     'com.google.android.gms.permission.AD_ID',
   ];
   const permissions = app.android.permissions ?? [];
+  const camera = pluginOptions('expo-camera');
 
   assert.deepEqual(permissions, []);
+  assert.equal(camera.recordAudioAndroid, false);
+  assert.equal(camera.microphonePermission, false);
+  assert.equal(camera.barcodeScannerEnabled, false);
+  assert.match(camera.cameraPermission, /private maintenance evidence/i);
   for (const permission of forbidden) {
     assert.ok(app.android.blockedPermissions.includes(permission));
   }
@@ -87,6 +92,7 @@ test('uses HTTPS-only transport and an explicit minimal permission allowlist', (
   assert.equal(app.ios.infoPlist.NSLocationWhenInUseUsageDescription, undefined);
   assert.equal(app.ios.infoPlist.NSMicrophoneUsageDescription, undefined);
   assert.equal(app.ios.infoPlist.NSUserTrackingUsageDescription, undefined);
+  assert.match(app.ios.infoPlist.NSCameraUsageDescription, /private maintenance evidence/i);
 });
 
 test('removes the legacy prototype dependency surface', () => {

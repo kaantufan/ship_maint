@@ -23,7 +23,7 @@
   "actions": {
     "openQr": "扫描资产二维码", "retry": "重试", "review": "检查", "continue": "继续", "switchTheme": "切换主题",
     "qrPreviewUnavailable": "二维码预览不可用", "qrUnavailableExplanation": "相机和资产授权将在任务 6 中提供。",
-    "previewRetry": "预览重试", "previewReview": "预览检查"
+    "previewRetry": "预览重试", "previewReview": "预览检查", "cancel": "取消", "back": "返回"
   },
   "workspace": {
     "heading": "工作空间预览", "domain": "工作空间域名", "domainPlaceholder": "company.neryth.app",
@@ -46,5 +46,6 @@
     "rejected": { "title": "服务器拒绝了更改", "description": "本地证据仍可用于修正。" },
     "recovered": { "title": "已恢复", "description": "本地记录正常，可以继续。" }
   },
+  "workExecution": { "unlock": { "title": "解锁离线工作", "body": "显示本地工作前必须解锁设备保险库。", "action": "解锁", "unlocking": "正在解锁", "revokedTitle": "设备访问已撤销", "revokedBody": "请联网并重新登录。本地数据不会被静默删除。", "keyUnavailableTitle": "证据密钥不可用", "keyUnavailableBody": "受保护证据需要恢复或隔离。" }, "card": { "open": "打开工作", "openHint": "打开已缓存的工作详情" }, "camera": { "checkingPermission": "正在检查相机权限", "permissionBody": "相机仅用于拍摄私密工作证据。", "permissionRevoked": "相机权限已撤销，请在设备设置中启用。", "allow": "允许相机", "previewLabel": "已拍摄维护证据预览", "usePhoto": "使用照片", "retake": "重新拍摄", "saving": "正在保护照片", "capture": "拍摄", "replace": "替换照片", "add": "添加照片证据", "protected": "照片已加密并保存到此设备。" }, "denied": { "VIEWER": "查看者为只读权限，未创建离线更改。", "REQUESTER": "申请者仅能处理自己的申请。" }, "actions": { "start": "开始工作", "pause": "暂停", "resume": "继续", "review": "检查完成内容", "submit": "保存到此设备" }, "review": { "title": "检查并提交", "summary": "已完成 {{completed}} 项 · 仪表 {{meter}}" }, "checklist": { "item1": "已确认安全隔离", "item2": "已检查外观状态", "item3": "区域已恢复可运行状态", "YES": "是", "NO": "否", "answerLabel": "检查项 {{item}}：{{answer}}" }, "meter": { "label": "仪表读数", "placeholder": "输入数值" }, "sync": { "title": "同步中心" }, "receipts": { "LOCAL_DRAFT": { "label": "本地草稿", "description": "仅保存在此设备的加密保险库中。" }, "PENDING_EVIDENCE": { "label": "等待证据", "description": "已保存到设备；服务器操作前必须上传证据。" }, "QUEUED": { "label": "已排队", "description": "已持久保存到设备，服务器尚未收到。" }, "SYNCING": { "label": "同步中", "description": "正在传输，但不表示已应用更改。" }, "ACCEPTED": { "label": "服务器已接收", "description": "服务器已持久接收该操作。" }, "APPLIED": { "label": "已应用", "description": "服务器已应用操作并完成本地收敛。" }, "RETRYABLE": { "label": "已安排重试", "description": "本地数据安全，将自动重试。" }, "CONFLICT": { "label": "冲突", "description": "服务器与设备更改需要纠正决定。" }, "REJECTED": { "label": "已拒绝", "description": "服务器已拒绝操作，本地证据仍受保护。" }, "QUARANTINED": { "label": "已隔离", "description": "同步因完整性或权限检查而停止。" } }, "preview": { "disclaimer": "开发预览 — 仅示例数据，不代表生产能力。", "workTitle": "检查应急舱底泵", "assetName": "舱底泵 BP-04", "facility": "干船坞 2", "identity": "Mara Chen · 技术员" } },
   "fixtures": { "facility": "干船坞 2", "identity": "Mara Chen · 技术员" }
 }

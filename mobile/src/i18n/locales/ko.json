@@ -23,7 +23,7 @@
   "actions": {
     "openQr": "자산 QR 스캔", "retry": "다시 시도", "review": "검토", "continue": "계속", "switchTheme": "테마 전환",
     "qrPreviewUnavailable": "QR 미리보기 사용 불가", "qrUnavailableExplanation": "카메라와 자산 권한은 작업 6에서 추가됩니다.",
-    "previewRetry": "재시도 미리보기", "previewReview": "검토 미리보기"
+    "previewRetry": "재시도 미리보기", "previewReview": "검토 미리보기", "cancel": "취소", "back": "뒤로"
   },
   "workspace": {
     "heading": "작업공간 미리보기", "domain": "작업공간 도메인", "domainPlaceholder": "company.neryth.app",
@@ -46,5 +46,6 @@
     "rejected": { "title": "서버에서 변경 거부", "description": "로컬 증거는 수정을 위해 계속 보관됩니다." },
     "recovered": { "title": "복구됨", "description": "로컬 기록이 정상이며 계속할 수 있습니다." }
   },
+  "workExecution": { "unlock": { "title": "오프라인 작업 잠금 해제", "body": "로컬 작업을 표시하기 전에 기기 보관함을 열어야 합니다.", "action": "잠금 해제", "unlocking": "해제 중", "revokedTitle": "기기 접근 취소됨", "revokedBody": "연결 후 다시 로그인하세요. 로컬 데이터는 몰래 삭제되지 않습니다.", "keyUnavailableTitle": "증거 키를 사용할 수 없음", "keyUnavailableBody": "보호된 증거는 복구 또는 격리가 필요합니다." }, "card": { "open": "작업 열기", "openHint": "캐시된 작업 상세를 엽니다" }, "camera": { "checkingPermission": "카메라 권한 확인 중", "permissionBody": "카메라는 비공개 작업 증거 촬영에만 사용됩니다.", "permissionRevoked": "카메라 권한이 취소되었습니다. 기기 설정에서 허용하세요.", "allow": "카메라 허용", "previewLabel": "촬영한 유지보수 증거 미리보기", "usePhoto": "사진 사용", "retake": "다시 촬영", "saving": "사진 보호 중", "capture": "촬영", "replace": "사진 교체", "add": "사진 증거 추가", "protected": "사진이 암호화되어 이 기기에 저장되었습니다." }, "denied": { "VIEWER": "뷰어는 읽기 전용입니다. 오프라인 변경이 생성되지 않았습니다.", "REQUESTER": "요청자는 자신의 요청만 처리할 수 있습니다." }, "actions": { "start": "작업 시작", "pause": "일시 중지", "resume": "재개", "review": "완료 검토", "submit": "이 기기에 저장" }, "review": { "title": "검토 및 제출", "summary": "체크 {{completed}}개 완료 · 계기 {{meter}}" }, "checklist": { "item1": "안전 격리 확인", "item2": "외관 상태 확인", "item3": "구역을 작동 가능 상태로 복구", "YES": "예", "NO": "아니요", "answerLabel": "점검 {{item}}: {{answer}}" }, "meter": { "label": "계기 값", "placeholder": "숫자 입력" }, "sync": { "title": "동기화 센터" }, "receipts": { "LOCAL_DRAFT": { "label": "로컬 초안", "description": "이 기기의 암호화 보관함에만 저장되었습니다." }, "PENDING_EVIDENCE": { "label": "증거 대기", "description": "기기에 저장됨. 서버 작업 전에 증거를 업로드해야 합니다." }, "QUEUED": { "label": "대기열", "description": "기기에 영구 저장되었지만 서버는 아직 받지 못했습니다." }, "SYNCING": { "label": "동기화 중", "description": "전송 중이며 적용 완료를 뜻하지 않습니다." }, "ACCEPTED": { "label": "서버 수신", "description": "서버가 작업을 영구 수락했습니다." }, "APPLIED": { "label": "적용됨", "description": "서버 적용과 로컬 수렴이 완료되었습니다." }, "RETRYABLE": { "label": "재시도 예정", "description": "로컬 데이터는 안전하며 자동 재시도됩니다." }, "CONFLICT": { "label": "충돌", "description": "서버와 기기 변경에 수정 결정이 필요합니다." }, "REJECTED": { "label": "거부됨", "description": "서버가 거부했지만 로컬 증거는 보호됩니다." }, "QUARANTINED": { "label": "격리됨", "description": "무결성 또는 권한 검토를 위해 동기화가 중지되었습니다." } }, "preview": { "disclaimer": "개발 미리보기 — 예시 데이터이며 프로덕션 기능을 주장하지 않습니다.", "workTitle": "비상 빌지 펌프 점검", "assetName": "빌지 펌프 BP-04", "facility": "드라이도크 2", "identity": "Mara Chen · 기술자" } },
   "fixtures": { "facility": "드라이도크 2", "identity": "Mara Chen · 기술자" }
 }

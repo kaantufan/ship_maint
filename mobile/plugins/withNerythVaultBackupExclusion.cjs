@@ -169,8 +169,8 @@ ${bodyIndent}}`;
     [
       // SQLite database, WAL, and SHM files inherit this directory exclusion.
       NerythBackupExcludedRoot(directory: .documentDirectory, relativePath: "SQLite"),
-      // Reserved hook for private operational evidence when that feature is enabled.
-      NerythBackupExcludedRoot(directory: .applicationSupportDirectory, relativePath: "${evidenceRootDirectoryName}"),
+      // Matches expo-file-system Paths.document/NerythEvidence exactly.
+      NerythBackupExcludedRoot(directory: .documentDirectory, relativePath: "${evidenceRootDirectoryName}"),
     ]
   }
 
