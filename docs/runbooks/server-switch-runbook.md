@@ -91,10 +91,67 @@ Overlay SHA ayrıca review edilir. Push/deploy ayrı yetki gerektiriyorsa burada
 
 ## 4. Boş Hostinger host bootstrap
 
-Önce inventory dosyası owner-only oluşturulur ve hedef değerleri ikinci kişi doğrular. Sonra:
+Önce inventory dosyası root-owned, owner-only (`0600`) oluşturulur ve hedef değerleri ikinci kişi
+doğrular. Repository checkout'u hedefe güven varsayımı değildir: bootstrap scripti **ve onun
+source ettiği** `scripts/lib/bootstrap-ssh-confirmation.sh`, trusted exact release SHA'dan birlikte
+aktarılıp hedefte checksum ile doğrulanır. Bu aktarım yalnız mevcut ayrıcalıklı console/root SSH
+oturumu üzerinden, SSH sertleştirmesinden önce yapılır:
 
 ```bash
-sudo ./scripts/bootstrap-host.sh --dry-run \
+# Trusted, reviewed exact release checkout'unda; <full-40hex> ile eşleşmezse dur.
+test "$(git rev-parse HEAD)" = <full-40hex>
+git diff --quiet -- scripts/bootstrap-host.sh scripts/lib/bootstrap-ssh-confirmation.sh
+git diff --cached --quiet -- scripts/bootstrap-host.sh scripts/lib/bootstrap-ssh-confirmation.sh
+bootstrap_stage="$(mktemp -d)"
+install -d "$bootstrap_stage/scripts/lib"
+cp scripts/bootstrap-host.sh "$bootstrap_stage/scripts/"
+cp scripts/lib/bootstrap-ssh-confirmation.sh "$bootstrap_stage/scripts/lib/"
+(cd "$bootstrap_stage" && shasum -a 256 \
+  scripts/bootstrap-host.sh scripts/lib/bootstrap-ssh-confirmation.sh > SHA256SUMS)
+tar -C "$bootstrap_stage" -czf "$bootstrap_stage/bootstrap.tar.gz" scripts SHA256SUMS
+
+# Reinstall sonrasında Hostinger hPanel/console'dan bağımsız olarak görülen ED25519
+# fingerprint'i tam yazılır. hPanel/console ile aynı ağdan gelen SSH yanıtı güven kaynağı değildir.
+EXPECTED_ED25519_FINGERPRINT='SHA256:<exact-hpanel-console-ed25519-fingerprint>'
+PINNED_KNOWN_HOSTS=/absolute/owner-only/path/neryth-candidate-known_hosts
+install -d -m 700 "$(dirname "$PINNED_KNOWN_HOSTS")"
+install -m 600 /dev/null "$PINNED_KNOWN_HOSTS"
+# Bu ayrı fetch henüz güvenilir değildir: yalnız exact hPanel/console fingerprint karşılaştırması
+# başarılı olursa dedicated known_hosts olur. TOFU ve host-key accept/update seçenekleri yasaktır.
+ssh-keyscan -p <inventory-ssh-port> -t ed25519 <candidate-ip> > "$PINNED_KNOWN_HOSTS"
+test "$(wc -l < "$PINNED_KNOWN_HOSTS")" -eq 1
+FETCHED_ED25519_FINGERPRINT="$(ssh-keygen -lf "$PINNED_KNOWN_HOSTS" -E sha256 | \
+  awk '$4 == "(ED25519)" { print $2; exit }')"
+test "$FETCHED_ED25519_FINGERPRINT" = "$EXPECTED_ED25519_FINGERPRINT" || {
+  rm -f -- "$PINNED_KNOWN_HOSTS"
+  echo 'Candidate ED25519 fingerprint does not match independent Hostinger hPanel/console value.' >&2
+  exit 1
+}
+chmod 600 "$PINNED_KNOWN_HOSTS"
+
+# Candidate hostta yalnız root-owned staging dizini; aktarım sonunda checksum read-back zorunlu.
+SSH_PINNING_OPTS="-o StrictHostKeyChecking=yes -o UserKnownHostsFile=/absolute/owner-only/path/neryth-candidate-known_hosts"
+ssh $SSH_PINNING_OPTS -p <inventory-ssh-port> root@<candidate-ip> \
+  'install -d -m 700 -o root -g root /root/neryth-bootstrap'
+scp $SSH_PINNING_OPTS -P <inventory-ssh-port> "$bootstrap_stage/bootstrap.tar.gz" \
+  root@<candidate-ip>:/root/neryth-bootstrap/
+ssh $SSH_PINNING_OPTS -p <inventory-ssh-port> root@<candidate-ip> \
+  'cd /root/neryth-bootstrap && tar -xzf bootstrap.tar.gz && sha256sum -c SHA256SUMS'
+```
+
+`sha256sum -c` iki dosya için de `OK` üretmeden devam edilmez. Bu komutlar dışında transfer
+bundle'ına dosya eklenmez; local temporary staging, başarılı doğrulamadan sonra güvenli biçimde
+silinir. Hedefte bundan sonra `/root/neryth-bootstrap/scripts/bootstrap-host.sh` çalıştırılır.
+
+KVM 4 kararının bu planda sayısal CPU/RAM/disk alt sınırı yoktur; bu nedenle script uydurma bir
+eşik uygulamaz. Root dry-run Ubuntu 24.04, interface, effective SSH port, CPU, RAM, root disk ve
+hostname değerlerini salt-okunur JSON receipt olarak basar; operator bunları satın alınan SKU
+receipt'iyle karşılaştırır. Non-root local dry-run yalnız inventory JSON doğrulama sonucu üretir.
+
+Sonra:
+
+```bash
+sudo /root/neryth-bootstrap/scripts/bootstrap-host.sh --dry-run \
   --inventory /etc/neryth/host-bootstrap.inventory.json
 ```
 
@@ -102,18 +159,22 @@ Dry-run yanlış host, disk, OS, interface, yönetim kullanıcısı veya SSH kay
 Apply external mutation’dır; açık onaydan sonra aynı inventory ile ilk faz çalışır:
 
 ```bash
-sudo ./scripts/bootstrap-host.sh --apply \
+sudo /root/neryth-bootstrap/scripts/bootstrap-host.sh --apply \
   --inventory /etc/neryth/host-bootstrap.inventory.json
 ```
 
 Apply preflight inventory’deki `sshPort` değerinin mevcut effective `sshd -T` portlarından biri
 olduğunu zorunlu kılar; bootstrap SSH portu taşımaz. Beklenen `SSH_ACCESS_CONFIRMATION_REQUIRED` ve
-exit `10`dur. Bu faz yalnız deploy user/key’i hazırlar; root login ve firewall’ı değiştirmez. Mevcut
-ayrıcalıklı oturum açıkken farklı
+exit `10`dur. İlk faz state marker/lock oluşturur, hostname'i inventory değerine ayarlar, gerekli
+paketleri (özellikle `sudo`, Docker, UFW ve observability araçları) kurar, deploy user/home/authorized
+keys ile one-time SSH confirmation helper/challenge'ı üretir. **Bu durakta** sudoers policy,
+deploy-user Docker membership, root/password/forwarding SSH ayarları, fail2ban/UFW/Docker firewall,
+daemon ayarı ve baseline timer henüz uygulanmaz. Mevcut ayrıcalıklı oturum açıkken farklı
 terminalde, TTY ayrılmış public-key oturumuyla betiğin verdiği confirmation komutu çalıştırılır:
 
 ```bash
-ssh -p <inventory-ssh-port> -t <deploy-user>@<candidate-ip> /usr/local/sbin/neryth-confirm-ssh-access
+ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/absolute/owner-only/path/neryth-candidate-known_hosts -p <inventory-ssh-port> -t <deploy-user>@<candidate-ip> \
+  /usr/local/sbin/neryth-confirm-ssh-access
 ```
 
 Helper yalnız bağlantının kaynak IP’si inventory’deki `sshAllowedCidrs` ağlarından birine giriyorsa
@@ -122,13 +183,26 @@ bağlanır. Inventory SHA/challenge ve aynı 30 dakikadaki exact başarılı `ss
 görüldükten ve ikinci action-time onay alındıktan sonra:
 
 ```bash
-sudo ./scripts/bootstrap-host.sh --apply --confirm-ssh-access \
+sudo /root/neryth-bootstrap/scripts/bootstrap-host.sh --apply --confirm-ssh-access \
   --inventory /etc/neryth/host-bootstrap.inventory.json
 ```
 
-`APPLY_OK` ve yeni oturum doğrulanmadan mevcut root oturumu kapatılmaz. Dış ağdan scan yapılır: yalnız
-izinli SSH kaynağı ile 80/443 görünür; DB/Redis/worker portu görünmez. Docker `DOCKER-USER`, UFW,
-unattended upgrades, time sync, journal ve timer’lar read-back edilir.
+İkinci apply önce root-owned `0440` NOPASSWD sudoers policy'yi `visudo -cf` ve deploy user altında
+`sudo -n true` ile doğrular; Docker üyeliği zaten root-equivalent olduğundan bu ayrı privileged path,
+root SSH kapatılmadan önce zorunludur. Ardından Docker üyeliği, SSH sertleştirmesi ve diğer host
+mutasyonları uygulanır. SSH read-back'te `DisableForwarding yes` ile TCP/agent/X11/tunnel forwarding
+ve gateway ports kapalı olmalıdır. `APPLY_OK`, deploy user `sudo -n true` ve yeni SSH oturumu
+doğrulanmadan mevcut root oturumu kapatılmaz. Dış ağdan scan yapılır: yalnız izinli SSH kaynağı ile
+80/443 görünür; DB/Redis/worker portu görünmez. Docker `DOCKER-USER`, UFW, unattended upgrades,
+time sync, journal ve timer’lar read-back edilir.
+
+SSH sertleştirmesi sonrası aynı pinned host key ile deploy-user path read-back'i yapılır; farklı
+fingerprint, missing known_hosts veya StrictHostKeyChecking hatası NO-GO'dur:
+
+```bash
+ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/absolute/owner-only/path/neryth-candidate-known_hosts -p <inventory-ssh-port> <deploy-user>@<candidate-ip> \
+  'sudo -n true && /usr/local/sbin/neryth-host-baseline'
+```
 
 Deploy komutu inherited `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG` veya `COMPOSE_*` ile
 çalıştırılmaz; script bunları fail-closed reddeder ve Compose project adını checkout’tan kanonik üretir.
