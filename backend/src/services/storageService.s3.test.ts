@@ -27,6 +27,8 @@ vi.mock('@aws-sdk/s3-request-presigner', () => ({
 
 vi.mock('../config', () => ({
     config: {
+        nodeEnv: 'test',
+        storageProvider: 's3',
         uploadDir: '/tmp/uploads',
         jwtSecret: 'test-secret',
         s3: {
@@ -41,8 +43,15 @@ vi.mock('../config', () => ({
 
 import {
     assertTenantOwnedStorageKey,
+    getStorageService,
     S3StorageService,
 } from './storageService';
+
+describe('storage provider factory', () => {
+    it('selects S3 from the explicit provider instead of bucket presence', () => {
+        expect(getStorageService()).toBeInstanceOf(S3StorageService);
+    });
+});
 
 describe('tenant-owned storage key contract', () => {
     it('accepts only the exact tenant/category/object shape', () => {

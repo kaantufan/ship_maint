@@ -444,6 +444,13 @@ describe('validateConfig', () => {
         process.env.TURNSTILE_SECRET_KEY = 'turnstile-secret';
         process.env.TURNSTILE_EXPECTED_HOSTNAME = 'admin.neryth.com';
         process.env.TURNSTILE_EXPECTED_ACTION = 'admin-login';
+        process.env.STORAGE_PROVIDER = 's3';
+        process.env.S3_BUCKET = 'neryth-app-private';
+        process.env.S3_REGION = 'us-west-004';
+        process.env.S3_ENDPOINT = 'https://s3.us-west-004.backblazeb2.com';
+        process.env.S3_ACCESS_KEY_ID = 'app-key-id';
+        process.env.S3_SECRET_ACCESS_KEY = 'app-secret-key';
+        process.env.B2_BUCKET = 'neryth-backup-private';
 
         const { validateConfig } = await import('./index');
         expect(() => validateConfig()).not.toThrow();
