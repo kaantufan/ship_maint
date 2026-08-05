@@ -29,6 +29,7 @@ npx playwright test 01-login
 
 ## Environment
 - `E2E_BASE_URL` — frontend URL (default: http://localhost:5173)
+- `E2E_ORGANIZATION` — disposable tenant subdomain required when the base URL uses the shared application host
 - `E2E_ADMIN_EMAIL` / `E2E_ADMIN_PASSWORD` — test admin
 - `E2E_TECH_EMAIL` / `E2E_TECH_PASSWORD` — test technician
 

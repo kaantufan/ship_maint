@@ -601,6 +601,7 @@ test('guarded launcher source keeps one owned lifecycle and production artifact 
   assert.match(source, /S3_ENDPOINT=https:\/\/127\.0\.0\.1:1/);
   assert.match(source, /B2_BUCKET=neryth-release-backup/);
   assert.match(source, /SIGNED_URL_SECRET="\$REHEARSAL_SIGNED_URL_SECRET" SMTP_PASS="\$REHEARSAL_SMTP_PASS"/);
+  assert.match(source, /E2E_ORGANIZATION="\$AUDIT_COMPANY_ID"/);
   assert.doesNotMatch(source, /ts-node\/register|npm run dev -- --host/);
   assert.match(source, /TERM_GRACE_SECONDS/);
   assert.match(source, /kill -KILL/);
@@ -1164,6 +1165,7 @@ const baseEnvironment = {
   AUDIT_RUN_NONCE: 'a'.repeat(64),
   AUDIT_DB_FINGERPRINT: 'b'.repeat(64),
   E2E_ADMIN_EMAIL: 'audit.admin.runtime-reader@neryth.test',
+  E2E_ORGANIZATION: 'codex-audit-runtime-reader',
   SENDGRID_INVITATION_SMTP_ENABLED: 'false',
   SENDGRID_EVENT_WEBHOOK_ENABLED: 'false',
   EMAIL_DELIVERY_WEBHOOK_ENABLED: 'false',
