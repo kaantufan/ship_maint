@@ -383,6 +383,9 @@ export const MobileChangePageSchema = z.object({
   schemaVersion: VersionSchema,
   cursor: OpaqueCursorSchema.nullable(),
   nextCursor: OpaqueCursorSchema.nullable(),
+  // Optional only for protocol N-1 compatibility. Current servers always send
+  // it; current clients conservatively infer another page when it is absent.
+  hasMore: z.boolean().optional(),
   changes: z.array(MobileChangeEventSchema),
 }).strict();
 

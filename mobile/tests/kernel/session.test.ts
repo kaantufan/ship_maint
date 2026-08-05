@@ -1,6 +1,7 @@
 import { MemoryAccessSession } from '@/auth/session';
 import { MobileLogoutCoordinator } from '@/auth/logoutCoordinator';
 import type { SqlDatabase } from '@/db/types';
+import * as Crypto from 'expo-crypto';
 
 const scope = {
   companyId: '00000000-0000-4000-8000-000000000001',
@@ -75,6 +76,35 @@ describe('mobile token session', () => {
     expect(session.currentState()).toBe('AUTHENTICATED');
   });
 
+  it('does not let a stale serialized logout removal delete a newer login refresh token', async () => {
+    let releaseLogoutName!: () => void;
+    const logoutNameGate = new Promise<void>((resolve) => { releaseLogoutName = resolve; });
+    const originalDigest = Crypto.digestStringAsync;
+    const digest = jest.spyOn(Crypto, 'digestStringAsync')
+      .mockImplementationOnce(async (...args: Parameters<typeof Crypto.digestStringAsync>) => {
+        await logoutNameGate;
+        return originalDigest(...args);
+      });
+    let stored = 'refresh-old';
+    const store = {
+      get: jest.fn(async () => stored),
+      set: jest.fn(async (_name: string, value: string) => { stored = value; }),
+      remove: jest.fn(async () => { stored = ''; }),
+    };
+    const session = new MemoryAccessSession(scope, store, jest.fn());
+    await session.publishLogin(tokens('old'));
+    const generation = session.captureGeneration();
+    const staleLogout = session.logoutIfGeneration(generation);
+    await Promise.resolve();
+    await session.publishLogin(tokens('new'));
+    releaseLogoutName();
+    await expect(staleLogout).resolves.toBe(false);
+    expect(stored).toBe('refresh-new');
+    expect(store.remove).not.toHaveBeenCalled();
+    expect(session.currentAccessToken()).toBe('access-new');
+    digest.mockRestore();
+  });
+
   it('logs out locally when server revoke is unconfirmed and preserves the pending queue', async () => {
     const runs: { sql: string; params: unknown[] }[] = [];
     const database: SqlDatabase = {
@@ -126,5 +156,71 @@ describe('mobile token session', () => {
     });
     expect(lockVault).toHaveBeenCalledTimes(1);
     expect(session.currentAccessToken()).toBeNull();
+  });
+
+  it('closes local state before a hanging server revoke reaches its timeout', async () => {
+    let releaseServer!: () => void;
+    const hangingServer = new Promise<void>((resolve) => { releaseServer = resolve; });
+    const database = {
+      execAsync: async () => undefined, runAsync: async () => ({ changes: 1, lastInsertRowId: 0 }),
+      getFirstAsync: async () => null, getAllAsync: async () => [],
+      withExclusiveTransactionAsync: async (task: (db: SqlDatabase) => Promise<void>) => task(database as SqlDatabase),
+      closeAsync: async () => undefined,
+    } as SqlDatabase;
+    const session = new MemoryAccessSession(scope, { get: jest.fn(), set: jest.fn(), remove: jest.fn() }, jest.fn());
+    await session.publishLogin(tokens('old'));
+    const lockVault = jest.fn();
+    const coordinator = new MobileLogoutCoordinator({
+      ...scope, database, session, signingKey: { destroy: jest.fn() } as never,
+      serverLogout: () => hangingServer, clearQueryScope: jest.fn(), lockVault,
+    });
+    const result = coordinator.logout();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const closedBeforeNetwork = lockVault.mock.calls.length === 1 && session.currentAccessToken() === null;
+    releaseServer();
+    await result;
+    expect(closedBeforeNetwork).toBe(true);
+  });
+
+  it('bounds a never-returning server revoke and reports the timeout truthfully', async () => {
+    const database = {
+      execAsync: async () => undefined, runAsync: async () => ({ changes: 1, lastInsertRowId: 0 }),
+      getFirstAsync: async () => null, getAllAsync: async () => [],
+      withExclusiveTransactionAsync: async (task: (db: SqlDatabase) => Promise<void>) => task(database as SqlDatabase),
+      closeAsync: async () => undefined,
+    } as SqlDatabase;
+    const session = new MemoryAccessSession(scope, { get: jest.fn(), set: jest.fn(), remove: jest.fn() }, jest.fn());
+    await session.publishLogin(tokens('old'));
+    const lockVault = jest.fn();
+    const coordinator = new MobileLogoutCoordinator({
+      ...scope, database, session, signingKey: { destroy: jest.fn() } as never,
+      serverLogout: () => new Promise(() => undefined), clearQueryScope: jest.fn(), lockVault,
+      serverLogoutTimeoutMs: 5,
+    });
+    await expect(coordinator.logout()).resolves.toEqual({
+      serverRevoked: false, localClosed: true, pendingPreserved: true, errorCode: 'SERVER_LOGOUT_TIMEOUT',
+    });
+    expect(lockVault).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports local close failure while still clearing access, signing and refresh secrets', async () => {
+    const database = {
+      execAsync: async () => undefined, runAsync: async () => ({ changes: 1, lastInsertRowId: 0 }),
+      getFirstAsync: async () => null, getAllAsync: async () => [],
+      withExclusiveTransactionAsync: async (task: (db: SqlDatabase) => Promise<void>) => task(database as SqlDatabase),
+      closeAsync: async () => undefined,
+    } as SqlDatabase;
+    const store = { get: jest.fn(), set: jest.fn(), remove: jest.fn() };
+    const session = new MemoryAccessSession(scope, store, jest.fn());
+    await session.publishLogin(tokens('old'));
+    const signingKey = { destroy: jest.fn() };
+    const coordinator = new MobileLogoutCoordinator({
+      ...scope, database, session, signingKey: signingKey as never, serverLogout: jest.fn(),
+      clearQueryScope: jest.fn(), lockVault: async () => { throw new Error('native handle alive'); },
+    });
+    await expect(coordinator.logout()).resolves.toMatchObject({ localClosed: false, errorCode: 'VAULT_LOCK_FAILED' });
+    expect(session.currentAccessToken()).toBeNull();
+    expect(store.remove).toHaveBeenCalledTimes(1);
+    expect(signingKey.destroy).toHaveBeenCalledTimes(1);
   });
 });

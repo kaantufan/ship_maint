@@ -97,7 +97,9 @@ export type OpenVaultInput = {
 };
 
 const vaultGenerations = new Map<string, number>();
-const activeVaults = new Map<string, { database: SqlDatabase; generation: number }>();
+type ActiveVault = { database: SqlDatabase; generation: number; closeState: 'OPEN' | 'CLOSE_FAILED' };
+const activeVaults = new Map<string, ActiveVault>();
+const confirmedClosedDatabases = new WeakSet<object>();
 const vaultMutexTails = new Map<string, Promise<void>>();
 
 async function withVaultMutex<T>(vaultId: string, task: () => Promise<T>): Promise<T> {
@@ -113,6 +115,19 @@ async function withVaultMutex<T>(vaultId: string, task: () => Promise<T>): Promi
     release();
     if (vaultMutexTails.get(vaultId) === tail) vaultMutexTails.delete(vaultId);
   }
+}
+
+async function confirmNativeVaultClose(vaultId: string, active: ActiveVault): Promise<void> {
+  vaultGenerations.set(vaultId, Math.max(vaultGenerations.get(vaultId) ?? 0, active.generation + 1));
+  try {
+    await active.database.closeAsync();
+  } catch {
+    active.closeState = 'CLOSE_FAILED';
+    activeVaults.set(vaultId, active);
+    throw new VaultError('CLOSE_FAILED', 'The encrypted vault native handle could not be closed');
+  }
+  confirmedClosedDatabases.add(active.database as object);
+  if (activeVaults.get(vaultId)?.database === active.database) activeVaults.delete(vaultId);
 }
 
 function guardedDatabase(database: SqlDatabase, vaultId: string, generation: number, closable = true): SqlDatabase {
@@ -158,9 +173,7 @@ export async function openPrincipalVault(input: OpenVaultInput): Promise<{
     const databaseName = `neryth-${vaultId}.db`;
     const previous = activeVaults.get(vaultId);
     if (previous) {
-      vaultGenerations.set(vaultId, previous.generation + 1);
-      activeVaults.delete(vaultId);
-      await previous.database.closeAsync().catch(() => undefined);
+      await confirmNativeVaultClose(vaultId, previous);
     }
     const databaseExists = await databaseOpener.exists(databaseName);
     const keyName = await scopedSecretName('VAULT_KEY', input.companyId, input.principalId);
@@ -168,6 +181,7 @@ export async function openPrincipalVault(input: OpenVaultInput): Promise<{
     let database: SqlDatabase;
     try {
       database = await databaseOpener.open(databaseName);
+      confirmedClosedDatabases.delete(database as object);
     } catch {
       throw new VaultError('INTEGRITY_FAILED', 'The encrypted vault could not be opened');
     }
@@ -198,23 +212,35 @@ export async function openPrincipalVault(input: OpenVaultInput): Promise<{
       }
       const generation = (vaultGenerations.get(vaultId) ?? 0) + 1;
       vaultGenerations.set(vaultId, generation);
-      activeVaults.set(vaultId, { database, generation });
+      const active: ActiveVault = { database, generation, closeState: 'OPEN' };
+      activeVaults.set(vaultId, active);
       let closed = false;
       return {
-        database: guardedDatabase(database, vaultId, generation), databaseName, vaultId,
+        database: guardedDatabase(database, vaultId, generation, false), databaseName, vaultId,
         lock: async () => withVaultMutex(vaultId, async () => {
           if (closed) return;
-          closed = true;
-          const active = activeVaults.get(vaultId);
-          if (active?.database === database) {
-            activeVaults.delete(vaultId);
-            vaultGenerations.set(vaultId, generation + 1);
+          if (confirmedClosedDatabases.has(database as object)) {
+            closed = true;
+            return;
           }
-          await database.closeAsync().catch(() => undefined);
+          const current = activeVaults.get(vaultId);
+          if (!current || current.database !== database) {
+            throw new VaultError('CLOSE_FAILED', 'The encrypted vault close state is indeterminate');
+          }
+          await confirmNativeVaultClose(vaultId, current);
+          closed = true;
         }),
       };
     } catch (error) {
-      await database.closeAsync().catch(() => undefined);
+      try {
+        await database.closeAsync();
+        confirmedClosedDatabases.add(database as object);
+      } catch {
+        const generation = (vaultGenerations.get(vaultId) ?? 0) + 1;
+        vaultGenerations.set(vaultId, generation);
+        activeVaults.set(vaultId, { database, generation, closeState: 'CLOSE_FAILED' });
+        throw new VaultError('CLOSE_FAILED', 'The failed vault open left an unclosed native handle');
+      }
       throw error;
     }
   });

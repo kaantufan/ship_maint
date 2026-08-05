@@ -31,6 +31,25 @@ export async function freezePendingOperationsForLogout(input: {
   });
 }
 
+type ServerLogoutOutcome = { revoked: boolean; errorCode: string | null };
+
+function boundedServerLogout(task: () => Promise<unknown>, timeoutMs: number): Promise<ServerLogoutOutcome> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (outcome: ServerLogoutOutcome) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(outcome);
+    };
+    const timer = setTimeout(() => finish({ revoked: false, errorCode: 'SERVER_LOGOUT_TIMEOUT' }), timeoutMs);
+    Promise.resolve().then(task).then(
+      () => finish({ revoked: true, errorCode: null }),
+      () => finish({ revoked: false, errorCode: 'SERVER_LOGOUT_UNCONFIRMED' }),
+    );
+  });
+}
+
 export class MobileLogoutCoordinator {
   private flight: Promise<MobileLogoutResult> | null = null;
 
@@ -43,6 +62,7 @@ export class MobileLogoutCoordinator {
     serverLogout: () => Promise<unknown>;
     lockVault: () => Promise<void>;
     clearQueryScope: () => Promise<void> | void;
+    serverLogoutTimeoutMs?: number;
   }) {}
 
   logout(): Promise<MobileLogoutResult> {
@@ -53,25 +73,20 @@ export class MobileLogoutCoordinator {
 
   private async execute(): Promise<MobileLogoutResult> {
     const generation = this.dependencies.session.captureGeneration();
-    let serverRevoked = false;
-    let errorCode: string | null = null;
-    try {
-      await this.dependencies.serverLogout();
-      serverRevoked = true;
-    } catch {
-      errorCode = 'SERVER_LOGOUT_UNCONFIRMED';
-    }
-
-    if (!this.dependencies.session.isGenerationCurrent(generation)) {
-      return { serverRevoked, localClosed: false, pendingPreserved: false, errorCode: 'SESSION_GENERATION_CHANGED' };
-    }
+    // Start revocation immediately, but never let network latency hold the
+    // decrypted vault or in-memory credentials open.
+    const serverOutcome = boundedServerLogout(
+      this.dependencies.serverLogout,
+      this.dependencies.serverLogoutTimeoutMs ?? 3_000,
+    );
 
     let pendingPreserved = true;
+    let localErrorCode: string | null = null;
     try {
       await freezePendingOperationsForLogout(this.dependencies);
     } catch {
       pendingPreserved = false;
-      errorCode = errorCode ?? 'PENDING_QUEUE_FREEZE_FAILED';
+      localErrorCode = 'PENDING_QUEUE_FREEZE_FAILED';
     }
 
     let claimed = false;
@@ -79,27 +94,36 @@ export class MobileLogoutCoordinator {
     try {
       claimed = await this.dependencies.session.logoutIfGeneration(generation);
     } catch {
-      // logoutIfGeneration clears the access token synchronously before the
-      // SecureStore removal. Continue closing every in-memory/native handle.
       claimed = true;
       localClosed = false;
-      errorCode = errorCode ?? 'REFRESH_TOKEN_REMOVE_FAILED';
+      localErrorCode = localErrorCode ?? 'REFRESH_TOKEN_REMOVE_FAILED';
     }
     if (!claimed) {
-      return { serverRevoked, localClosed: false, pendingPreserved, errorCode: 'SESSION_GENERATION_CHANGED' };
+      const server = await serverOutcome;
+      return {
+        serverRevoked: server.revoked, localClosed: false, pendingPreserved,
+        errorCode: 'SESSION_GENERATION_CHANGED',
+      };
     }
     try { this.dependencies.signingKey.destroy(); } catch {
       localClosed = false;
-      errorCode = errorCode ?? 'SIGNING_KEY_LOCK_FAILED';
+      localErrorCode = localErrorCode ?? 'SIGNING_KEY_LOCK_FAILED';
     }
     try { await this.dependencies.clearQueryScope(); } catch {
       localClosed = false;
-      errorCode = errorCode ?? 'QUERY_SCOPE_CLEAR_FAILED';
+      localErrorCode = localErrorCode ?? 'QUERY_SCOPE_CLEAR_FAILED';
     }
     try { await this.dependencies.lockVault(); } catch {
       localClosed = false;
-      errorCode = errorCode ?? 'VAULT_LOCK_FAILED';
+      localErrorCode = localErrorCode ?? 'VAULT_LOCK_FAILED';
     }
-    return { serverRevoked, localClosed, pendingPreserved, errorCode };
+
+    const server = await serverOutcome;
+    return {
+      serverRevoked: server.revoked,
+      localClosed,
+      pendingPreserved,
+      errorCode: localErrorCode ?? server.errorCode,
+    };
   }
 }

@@ -263,6 +263,7 @@ describe('mobile durable batch acceptance', () => {
 
         const first = await service.getChanges(auth(), IDS.facility, { limit: 1 });
         expect(first.changes.map((change: any) => change.entityId)).toEqual([IDS.entity]);
+        expect(first.hasMore).toBe(true);
         state.db.workOrder.findMany.mockResolvedValue([{
             ...firstRows[0],
             id: '00000000-0000-4000-8000-000000000099',
@@ -270,10 +271,12 @@ describe('mobile durable batch acceptance', () => {
         }]);
         const second = await service.getChanges(auth(), IDS.facility, { cursor: first.nextCursor, limit: 1 });
         expect(second.changes.map((change: any) => change.entityId)).toEqual([IDS.entityTwo]);
+        expect(second.hasMore).toBe(false);
         expect(state.db.workOrder.findMany).toHaveBeenCalledTimes(1);
 
         const emptyIncremental = await service.getChanges(auth(), IDS.facility, { cursor: second.nextCursor, limit: 10 });
         expect(emptyIncremental.changes).toEqual([]);
+        expect(emptyIncremental.hasMore).toBe(false);
         expect(emptyIncremental.nextCursor).toBe(second.nextCursor);
     });
 

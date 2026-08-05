@@ -119,10 +119,39 @@ device proof, pilot readiness, or store readiness.
 - Owned kernel source has no console/logger/Sentry surface for tokens, leases,
   PRAGMAs, DB paths, payloads, or principal data.
 
+### Independent re-review remediation
+
+- Native vault close errors are no longer swallowed. A failed close invalidates
+  guarded handles, returns `CLOSE_FAILED`, blocks reopen, and remains retryable
+  only until the native layer confirms closure. Logout reports `localClosed`
+  false while still clearing access, refresh, signing, and query state.
+- Domain receipt terminality is separate from server-shadow convergence.
+  `sync_change_convergence` durably tracks `PENDING`, `CONVERGED`, and
+  `NEEDS_ACTION`; migration 5 backfills existing terminal batches. Restarted
+  workers follow every authoritative cursor page until `hasMore=false`, while
+  local apply failures retry without mutating immutable terminal receipts.
+- Current change responses expose `hasMore`; protocol N-1 responses without it
+  use conservative page-size inference to avoid partial initial snapshots.
+- Logout begins a bounded server revoke concurrently with immediate local
+  freeze/clear/lock. A hanging network call cannot keep decrypted local state
+  open, and timeout versus unconfirmed revoke remains explicit.
+- Serialized refresh-token deletion now performs a generation ownership check
+  inside the secret mutation queue. A stale logout cannot delete a newer login
+  token even when secret-name resolution and mutations interleave.
+- Malformed successful API responses become `MOBILE_PROTOCOL_INVALID` and move
+  mutations to `QUARANTINED` or change convergence to `NEEDS_ACTION`; they are
+  never misclassified as an infinite transport retry.
+- Authenticated device metadata refresh cannot rotate the enrolled Ed25519 key.
+  A differing supplied key returns HTTP 409
+  `MOBILE_DEVICE_KEY_ROTATION_REQUIRES_REENROLLMENT`; an identical key is a
+  metadata-only no-op guarded by the active device session predicate.
+
 ## Files changed
 
 - `shared/types/mobile/signing.ts`, signing tests, and mobile barrel export.
 - `backend/src/services/mobileSyncProtocol.ts` and focused golden tests.
+- `backend/src/services/mobileSyncService.ts`, `mobileAuthService.ts`, and
+  focused receipt/pagination/device-key immutability tests.
 - `backend/src/types/neryth-shared-mobile.d.ts`: only the four exact signing
   bridge exports required by the repository's legacy TypeScript resolver.
 - `mobile/package.json`, `package-lock.json`, `app.json`, and Jest config.
@@ -130,6 +159,7 @@ device proof, pilot readiness, or store readiness.
 - `mobile/src/security/**`, `mobile/src/db/**`, `mobile/src/auth/**`,
   `mobile/src/api/**`, and `mobile/src/sync/**`.
 - `mobile/tests/kernel/**` and kernel security/backup contract tests.
+- `shared/types/mobile/index.ts` change-page pagination contract and tests.
 
 No UI route/component/locale/evidence-camera code, Prisma schema/migrations,
 Task 4 attachment backend, PWA, protected infrastructure, tenant resolver, or
@@ -140,10 +170,10 @@ god-dashboard file was changed.
 - Shared: typecheck PASS; build PASS; legacy barrel PASS; **18/18 tests PASS**.
 - Backend focused mobile protocol/sync: **23/23 PASS**.
 - Backend typecheck, ESLint, build: PASS.
-- Full backend: **213 files / 4,183 tests PASS**, 98 existing environment-policy
+- Full backend: **213 files / 4,185 tests PASS**, 98 existing environment-policy
   skips, 0 failures.
 - Mobile typecheck and ESLint: PASS.
-- Mobile: **2 unit + 38 hostile kernel + 15 component = 55/55 PASS**.
+- Mobile: **2 unit + 48 hostile kernel + 15 component = 65/65 PASS**.
 - Mobile contract: **27/27 PASS**.
 - Expo Doctor: **20/20 PASS**.
 - Expo public config export: PASS.

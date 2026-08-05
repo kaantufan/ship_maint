@@ -126,6 +126,26 @@ describe('SQLCipher vault', () => {
     await second.lock();
   });
 
+  it('blocks reopen and reports lock failure until the native handle confirms close', async () => {
+    const database = new FakeDatabase();
+    let closeFails = true;
+    database.closeAsync = async () => {
+      database.calls.push('close');
+      if (closeFails) throw new Error('native close failed');
+    };
+    const opener = { exists: jest.fn(async () => true), open: jest.fn(async () => database) };
+    const secretStore = { get: async () => 'ba'.repeat(32), set: jest.fn(), remove: jest.fn() };
+    const opened = await openPrincipalVault({ ...scope, secretStore, databaseOpener: opener });
+    await expect(opened.lock()).rejects.toMatchObject({ code: 'CLOSE_FAILED' });
+    await expect(openPrincipalVault({ ...scope, secretStore, databaseOpener: opener }))
+      .rejects.toMatchObject({ code: 'CLOSE_FAILED' });
+    expect(opener.open).toHaveBeenCalledTimes(1);
+    closeFails = false;
+    const reopened = await openPrincipalVault({ ...scope, secretStore, databaseOpener: opener });
+    expect(opener.open).toHaveBeenCalledTimes(2);
+    await reopened.lock();
+  });
+
   it('resumes a durable STARTED migration after a process-kill checkpoint', async () => {
     const database = new FakeDatabase();
     await expect(migrateVault(database, async (name) => {

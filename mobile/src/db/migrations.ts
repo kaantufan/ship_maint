@@ -183,6 +183,23 @@ export const VAULT_MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX IF NOT EXISTS sync_batch_runtime_ready_idx ON sync_batch_runtime(state,retry_at,updated_at)`,
     ],
   },
+  {
+    id: 5,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS sync_change_convergence (
+        batch_id TEXT PRIMARY KEY REFERENCES sync_batch(batch_id) ON DELETE RESTRICT,
+        state TEXT NOT NULL CHECK (state IN ('PENDING','CONVERGED','NEEDS_ACTION')),
+        attempt_count INTEGER NOT NULL DEFAULT 0,
+        retry_at TEXT,
+        last_error_code TEXT,
+        updated_at TEXT NOT NULL
+      ) STRICT`,
+      `CREATE INDEX IF NOT EXISTS sync_change_convergence_ready_idx
+       ON sync_change_convergence(state,retry_at,updated_at)`,
+      `INSERT OR IGNORE INTO sync_change_convergence(batch_id,state,attempt_count,updated_at)
+       SELECT batch_id,'PENDING',0,updated_at FROM sync_batch_runtime WHERE state='TERMINAL'`,
+    ],
+  },
 ];
 
 function checksum(statements: readonly string[]): string {

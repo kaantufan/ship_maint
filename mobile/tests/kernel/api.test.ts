@@ -1,4 +1,4 @@
-import { parseBootstrapResponse, parseMobileMeResponse } from '@/api/client';
+import { MobileApiClient, MobileProtocolError, parseBootstrapResponse, parseMobileMeResponse } from '@/api/client';
 
 const ids = {
   companyId: '00000000-0000-4000-8000-000000000001',
@@ -47,5 +47,22 @@ describe('mobile API schema boundary', () => {
     });
     expect(parsed.leases[0]?.lease.deviceId).toBe(lease.deviceId);
     expect(parseMobileMeResponse(value)).not.toHaveProperty('leases');
+  });
+
+  it('classifies a malformed 2xx receipt as a protocol failure rather than transport retry', async () => {
+    const response = {
+      ok: true, status: 200, headers: { get: () => null },
+      json: async () => ({
+        protocolVersion: 2, schemaVersion: 1,
+        batchId: '00000000-0000-4000-8000-000000000009',
+        status: 'ACCEPTED', operations: [{ hostile: 'not-an-operation-receipt' }],
+      }),
+    } as unknown as Response;
+    const session = {
+      currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn(),
+    };
+    const client = new MobileApiClient('https://api.neryth.test', session as never, jest.fn(async () => response));
+    await expect(client.pollBatch('00000000-0000-4000-8000-000000000009'))
+      .rejects.toBeInstanceOf(MobileProtocolError);
   });
 });

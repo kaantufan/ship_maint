@@ -170,6 +170,9 @@ export type DurableBatch = {
   runtimeState: 'QUEUED' | 'ACCEPTED' | 'RETRYABLE' | 'TERMINAL' | 'QUARANTINED' | 'FROZEN';
   attemptCount: number;
   retryAt: string | null;
+  changeState: 'PENDING' | 'CONVERGED' | 'NEEDS_ACTION' | null;
+  changeAttemptCount: number;
+  changeRetryAt: string | null;
 };
 
 export async function loadDurableBatch(database: SqlDatabase, batchId: string): Promise<DurableBatch> {
@@ -181,10 +184,15 @@ export async function loadDurableBatch(database: SqlDatabase, batchId: string): 
     state: DurableBatch['runtimeState'];
     attempt_count: number;
     retry_at: string | null;
+    change_state: DurableBatch['changeState'];
+    change_attempt_count: number | null;
+    change_retry_at: string | null;
   }>(
     `SELECT w.wire_batch_json,w.wire_sha256,w.operation_order_json,w.client_timestamp,
-      r.state,r.attempt_count,r.retry_at
+      r.state,r.attempt_count,r.retry_at,c.state AS change_state,
+      c.attempt_count AS change_attempt_count,c.retry_at AS change_retry_at
      FROM sync_batch_wire w JOIN sync_batch_runtime r ON r.batch_id=w.batch_id
+     LEFT JOIN sync_change_convergence c ON c.batch_id=w.batch_id
      WHERE w.batch_id=?`,
     batchId,
   );
@@ -211,6 +219,9 @@ export async function loadDurableBatch(database: SqlDatabase, batchId: string): 
     runtimeState: row.state,
     attemptCount: row.attempt_count,
     retryAt: row.retry_at,
+    changeState: row.change_state ?? null,
+    changeAttemptCount: row.change_attempt_count ?? 0,
+    changeRetryAt: row.change_retry_at,
   };
 }
 
@@ -336,6 +347,13 @@ export async function applyReceiptsAtomically(input: {
           new Date().toISOString(),
           input.batchId,
         );
+        if (terminal) {
+          await transaction.runAsync(
+            `INSERT OR IGNORE INTO sync_change_convergence(batch_id,state,attempt_count,updated_at)
+             VALUES (?,'PENDING',0,?)`,
+            input.batchId, new Date().toISOString(),
+          );
+        }
       }
     }
   });

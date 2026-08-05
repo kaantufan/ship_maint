@@ -131,6 +131,7 @@ describe('mobile runtime contracts', () => {
       schemaVersion: 1,
       cursor: null,
       nextCursor: 'opaque-next-cursor',
+      hasMore: false,
       changes: [{
         sequence: '1',
         changeId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
@@ -313,6 +314,7 @@ describe('mobile runtime contracts', () => {
       schemaVersion: 1,
       cursor: null,
       nextCursor: 'opaque-next-cursor',
+      hasMore: false,
       changes,
     }).success).toBe(true);
   });

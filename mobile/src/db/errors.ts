@@ -5,7 +5,8 @@ export type VaultErrorCode =
   | 'SQLCIPHER_UNAVAILABLE'
   | 'INTEGRITY_FAILED'
   | 'MIGRATION_BLOCKED'
-  | 'VAULT_SCOPE_MISMATCH';
+  | 'VAULT_SCOPE_MISMATCH'
+  | 'CLOSE_FAILED';
 
 export class VaultError extends Error {
   public readonly recoveryState: 'KEY_LOST' | 'CORRUPT' | 'MIGRATION_BLOCKED' | 'LOCKED';
@@ -17,7 +18,7 @@ export class VaultError extends Error {
       ? 'KEY_LOST'
       : code === 'MIGRATION_BLOCKED'
         ? 'MIGRATION_BLOCKED'
-        : code === 'VAULT_SCOPE_MISMATCH'
+        : code === 'VAULT_SCOPE_MISMATCH' || code === 'CLOSE_FAILED'
           ? 'LOCKED'
           : 'CORRUPT';
   }

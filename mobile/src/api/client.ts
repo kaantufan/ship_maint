@@ -46,8 +46,14 @@ const BatchReceiptWireSchema = z.object({
 }).strict();
 
 function parseBatchReceipt(value: unknown) {
-  const parsed = BatchReceiptWireSchema.parse(value);
-  return { ...parsed, operations: parsed.operations.map((operation) => MobileOperationResultSchema.parse(operation)) };
+  return parseProtocolBoundary(() => {
+    const parsed = BatchReceiptWireSchema.parse(value);
+    return { ...parsed, operations: parsed.operations.map((operation) => MobileOperationResultSchema.parse(operation)) };
+  });
+}
+
+function parseProtocolBoundary<T>(parser: () => T): T {
+  try { return parser(); } catch { throw new MobileProtocolError(); }
 }
 
 export function parseMobileMeResponse(value: unknown) {
@@ -81,6 +87,22 @@ export class MobileApiError extends Error {
   }
 }
 
+export class MobileProtocolError extends Error {
+  readonly code = 'MOBILE_PROTOCOL_INVALID';
+  constructor() {
+    super('Mobile API response violated the supported protocol');
+    this.name = 'MobileProtocolError';
+  }
+}
+
+export class MobileTransportError extends Error {
+  readonly code = 'MOBILE_TRANSPORT_UNAVAILABLE';
+  constructor() {
+    super('Mobile API transport is unavailable');
+    this.name = 'MobileTransportError';
+  }
+}
+
 export class MobileApiClient {
   constructor(
     private readonly baseUrl: string,
@@ -93,10 +115,15 @@ export class MobileApiClient {
   private async request(path: string, init: RequestInit, retry = true): Promise<{ body: unknown; response: Response }> {
     const accessToken = this.session.currentAccessToken();
     if (!accessToken) throw new MobileApiError(401, 'SIGN_IN_REQUIRED', 'Sign in is required', null);
-    const response = await this.fetcher(`${this.baseUrl}${path}`, {
-      ...init,
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init.headers, Authorization: `Bearer ${accessToken}` },
-    });
+    let response: Response;
+    try {
+      response = await this.fetcher(`${this.baseUrl}${path}`, {
+        ...init,
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init.headers, Authorization: `Bearer ${accessToken}` },
+      });
+    } catch {
+      throw new MobileTransportError();
+    }
     if (response.status === 401 && retry) {
       const replacement = await this.session.accessTokenAfterUnauthorized(accessToken);
       return this.request(path, { ...init, headers: { ...init.headers, Authorization: `Bearer ${replacement}` } }, false);
@@ -127,8 +154,8 @@ export class MobileApiClient {
   }
   async submitBatchWire(wireBatchJson: string) {
     let decoded: unknown;
-    try { decoded = JSON.parse(wireBatchJson); } catch { throw new Error('DURABLE_BATCH_INVALID'); }
-    MobileSyncBatchRequestSchema.parse(decoded);
+    try { decoded = JSON.parse(wireBatchJson); } catch { throw new MobileProtocolError(); }
+    parseProtocolBoundary(() => MobileSyncBatchRequestSchema.parse(decoded));
     return parseBatchReceipt((await this.request('/api/v1/mobile/sync/batches', { method: 'POST', body: wireBatchJson })).body);
   }
   async pollBatch(batchId: string) {
@@ -136,8 +163,10 @@ export class MobileApiClient {
   }
   async changes(facilityId: string, cursor: string | null, limit = 100) {
     const query = new URLSearchParams({ limit: String(limit), ...(cursor ? { cursor } : {}) });
-    return MobileChangePageSchema.parse((await this.request(`/api/v1/mobile/sync/changes?${query.toString()}`, {
+    const body = (await this.request(`/api/v1/mobile/sync/changes?${query.toString()}`, {
       method: 'GET', headers: { 'x-neryth-facility-id': facilityId },
-    })).body);
+    })).body;
+    const page = parseProtocolBoundary(() => MobileChangePageSchema.parse(body));
+    return { ...page, hasMore: page.hasMore ?? page.changes.length >= limit };
   }
 }

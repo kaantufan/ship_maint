@@ -28,9 +28,9 @@ export class MemoryAccessSession {
   captureGeneration(): number { return this.generation; }
   isGenerationCurrent(generation: number): boolean { return generation === this.generation; }
 
-  private mutateSecret(task: () => Promise<void>): Promise<void> {
+  private mutateSecret<T>(task: () => Promise<T>): Promise<T> {
     const mutation = this.secretMutation.then(task, task);
-    this.secretMutation = mutation.catch(() => undefined);
+    this.secretMutation = mutation.then(() => undefined, () => undefined);
     return mutation;
   }
 
@@ -105,8 +105,12 @@ export class MemoryAccessSession {
     this.requireSignIn();
     const logoutGeneration = this.generation;
     const name = await scopedSecretName('REFRESH_TOKEN', this.scope.companyId, this.scope.principalId);
-    await this.mutateSecret(() => this.secretStore.remove(name));
-    if (logoutGeneration === this.generation) this.state = 'ANONYMOUS';
-    return true;
+    const removed = await this.mutateSecret(async () => {
+      if (logoutGeneration !== this.generation) return false;
+      await this.secretStore.remove(name);
+      return true;
+    });
+    if (removed && logoutGeneration === this.generation) this.state = 'ANONYMOUS';
+    return removed;
   }
 }
