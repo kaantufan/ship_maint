@@ -12,7 +12,8 @@ describe('mobile durable sync migration contract', () => {
                 || entry.includes('mobile_attachment_allocation_recovery')
                 || entry.includes('mobile_attachment_cleanup_fencing')
                 || entry.includes('mobile_attachment_completion_fencing')
-                || entry.includes('mobile_attachment_provider_deadline_fencing'))
+                || entry.includes('mobile_attachment_provider_deadline_fencing')
+                || entry.includes('mobile_attachment_claim_phase_fencing'))
             .sort();
         expect(migrations).toEqual([
             '20260805020000_mobile_durable_sync',
@@ -21,6 +22,7 @@ describe('mobile durable sync migration contract', () => {
             '20260805060000_mobile_attachment_cleanup_fencing',
             '20260805070000_mobile_attachment_completion_fencing',
             '20260805080000_mobile_attachment_provider_deadline_fencing',
+            '20260805090000_mobile_attachment_claim_phase_fencing',
         ]);
         const original = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[0], 'migration.sql'));
         expect(crypto.createHash('sha256').update(original).digest('hex'))
@@ -107,6 +109,18 @@ describe('mobile durable sync migration contract', () => {
         expect(deadlineFencing).toContain("NEW.\"cleanupReason\" = 'LATE_INITIALIZATION_RECOVERY'");
         expect(deadlineFencing).toContain('AND NOT late_initialization_recovery');
         expect(deadlineFencing).toContain('clock_timestamp()');
+        const claimPhaseFencing = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[6], 'migration.sql'), 'utf8');
+        expect(claimPhaseFencing).toContain('cleanup claim cannot commit provider result');
+        expect(claimPhaseFencing).toContain('initialization transition changed disallowed fields');
+        expect(claimPhaseFencing).toContain("current_setting('neryth.mobile_attachment_operation', true)");
+        expect(claimPhaseFencing).toContain("late_initialization_claim");
+        expect(claimPhaseFencing).toContain("to_jsonb(OLD) - ARRAY[");
+        expect(claimPhaseFencing).toContain('OLD."detectedMimeType", OLD."observedSha256"');
+        expect(claimPhaseFencing).toContain('detected MIME evidence is immutable');
+        expect(claimPhaseFencing).toContain('observed hash evidence is immutable');
+        expect(claimPhaseFencing).toContain('provider result requires a matching live owner');
+        expect(crypto.createHash('sha256').update(claimPhaseFencing).digest('hex'))
+            .toBe('2a9ae3829ea46169bfcbc7922f7ef777633fff380994fd17b6ca82adf97cbbe4');
     });
 
     it('preserves the immutable squashed baseline checksum', () => {

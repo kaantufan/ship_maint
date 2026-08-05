@@ -53,6 +53,8 @@ function database() {
                 && (where.companyId === undefined || attachment.companyId === where.companyId)
                 && (where.userId === undefined || attachment.userId === where.userId)
                 && (where.deviceId === undefined || attachment.deviceId === where.deviceId)
+                && (where.clientAllocationId === undefined || attachment.clientAllocationId === where.clientAllocationId)
+                && (where.objectKey === undefined || attachment.objectKey === where.objectKey)
                 ? attachment : null),
             update: vi.fn(async ({ data }: any) => { attachment = { ...attachment, ...data }; return attachment; }),
             updateMany: vi.fn(async ({ where, data }: any) => {
@@ -68,6 +70,7 @@ function database() {
         },
         activityLog: { create: vi.fn().mockResolvedValue({}) },
     };
+    db.$executeRaw = vi.fn().mockResolvedValue(1);
     db.$transaction = vi.fn(async (callback: (tx: any) => Promise<unknown>) => callback(db));
     return { db, get attachment() { return attachment; } };
 }
@@ -480,6 +483,9 @@ describe('mobile private attachment workflow', () => {
         });
 
         await expect(service.init(auth(), initRequest, { ipAddress: 'x' })).rejects.toThrow(/timed out/i);
+        const originalCleanupToken = state.attachment.cleanupLeaseToken;
+        state.attachment.cleanupLeaseToken = 'sweeper-replacement-token';
+        state.attachment.cleanupLeaseExpiresAt = new Date(NOW.getTime() + 60_000);
         expect(multipart.abort).toHaveBeenCalledWith(expect.objectContaining({
             attachmentId: state.attachment.id,
             allocationId: state.attachment.clientAllocationId,
@@ -495,11 +501,36 @@ describe('mobile private attachment workflow', () => {
             uploadId: 'late-upload-id',
             signal: expect.any(AbortSignal),
         }));
+        const lateClaimIndex = state.db.mobileAttachmentUpload.updateMany.mock.calls.findIndex(([args]: any[]) => (
+            args.data?.cleanupReason === 'LATE_INITIALIZATION_RECOVERY'
+            && !Object.prototype.hasOwnProperty.call(args.data, 'providerLifecycle')
+        ));
+        const lateClaim = state.db.mobileAttachmentUpload.updateMany.mock.calls[lateClaimIndex][0];
+        const lateReopenIndex = state.db.mobileAttachmentUpload.updateMany.mock.calls.findIndex(([args]: any[]) => (
+            args.data?.cleanupReason === 'LATE_INITIALIZATION_RECOVERY'
+            && args.data?.providerLifecycle === 'MULTIPART'
+        ));
+        const lateReopen = state.db.mobileAttachmentUpload.updateMany.mock.calls[lateReopenIndex][0];
+        expect(lateClaim.where).toMatchObject({
+            clientAllocationId: state.attachment.clientAllocationId,
+            objectKey: state.attachment.objectKey,
+            providerLifecycle: 'ABSENT',
+            cleanupLeaseToken: 'sweeper-replacement-token',
+        });
+        expect(lateClaim.data).not.toHaveProperty('storageDeletedAt');
+        expect(lateClaim.data).not.toHaveProperty('providerAbsentConfirmedAt');
+        expect(lateClaim.data).not.toHaveProperty('providerUploadIdCiphertext');
+        expect(lateReopen.where.cleanupLeaseToken).toBe(lateClaim.data.cleanupLeaseToken);
+        expect(lateReopenIndex).toBeGreaterThan(lateClaimIndex);
+        expect(state.db.mobileAttachmentUpload.updateMany.mock.invocationCallOrder[lateReopenIndex])
+            .toBeLessThan(multipart.abort.mock.invocationCallOrder[1]);
         expect(state.attachment).toMatchObject({
             state: 'REJECTED',
             providerLifecycle: 'ABSENT',
             storageDeletedAt: NOW,
         });
+        expect(originalCleanupToken).not.toBe('sweeper-replacement-token');
+        expect(state.attachment.cleanupLeaseToken).not.toBe('sweeper-replacement-token');
     });
 
     it('reopens the durable ledger when late initialization cleanup fails so the sweeper can retry', async () => {
@@ -541,6 +572,47 @@ describe('mobile private attachment workflow', () => {
             cleanupAvailableAt: new Date(NOW.getTime() + 1_000),
         });
         expect(state.attachment.providerUploadIdCiphertext).not.toContain('late-retry-upload-id');
+    });
+
+    it('preempts a concurrent cleanup owner and persists a late provider handle before retrying cleanup', async () => {
+        const state = database();
+        const multipart = provider() as any;
+        multipart.initialize.mockImplementation(async (input: any) => {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            return {
+                uploadId: 'late-concurrent-upload-id',
+                expiresAt: new Date(NOW.getTime() + 900_000),
+                parts: [{ partNumber: 1, url: `https://uploads.example.invalid/${input.objectKey}?partNumber=1` }],
+            };
+        });
+        multipart.abort
+            .mockRejectedValueOnce(new Error('initial cleanup transport failed'))
+            .mockResolvedValueOnce('ABSENT');
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.db,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: multipart,
+            allowedUploadHosts: ['uploads.example.invalid'],
+            now: () => NOW,
+            providerCallTimeoutMs: 5,
+        });
+
+        await expect(service.init(auth(), initRequest, { ipAddress: 'x' })).rejects.toThrow(/timed out/i);
+        state.attachment.cleanupLeaseToken = 'concurrent-sweeper-token';
+        state.attachment.cleanupLeaseExpiresAt = new Date(NOW.getTime() + 60_000);
+        await vi.waitFor(() => expect(multipart.abort).toHaveBeenCalledTimes(2));
+
+        expect(multipart.abort).toHaveBeenLastCalledWith(expect.objectContaining({
+            allocationId: state.attachment.clientAllocationId,
+            uploadId: 'late-concurrent-upload-id',
+            signal: expect.any(AbortSignal),
+        }));
+        expect(state.attachment).toMatchObject({
+            providerLifecycle: 'ABSENT',
+            storageDeletedAt: NOW,
+            providerUploadIdCiphertext: expect.any(String),
+        });
+        expect(state.attachment.cleanupLeaseToken).not.toBe('concurrent-sweeper-token');
     });
 
     it('bounds malware scanning and safely publishes a PENDING_SCAN row without deleting evidence', async () => {

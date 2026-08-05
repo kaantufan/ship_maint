@@ -465,7 +465,6 @@ export function createMobileAttachmentService(dependencies: {
         cleanupAction: MobileAttachmentCleanupAction,
         cleanupReason: string,
         transientUploadId?: string,
-        onLeaseClaimed?: (leaseToken: string) => void,
     ): Promise<boolean> {
         const scheduledAt = await databaseNow(db);
         const leaseToken = crypto.randomUUID();
@@ -494,7 +493,6 @@ export function createMobileAttachmentService(dependencies: {
             },
         });
         if (scheduled.count !== 1) return false;
-        onLeaseClaimed?.(leaseToken);
         const cleanupRow = {
             ...row,
             state: 'REJECTED',
@@ -617,92 +615,134 @@ export function createMobileAttachmentService(dependencies: {
                     state: 'STAGED',
                     providerLifecycle: 'ALLOCATING',
                     cleanupAction: 'ABORT',
-                    cleanupReason: 'ALLOCATION_INITIALIZATION_PENDING',
+                    cleanupReason: 'PROVIDER_ALLOCATION_RECOVERY',
                 },
             });
         });
-        let settleInitializationCleanup!: (leaseToken: string | null) => void;
-        const initializationCleanupSettled = new Promise<string | null>((resolve) => {
+        let settleInitializationCleanup!: () => void;
+        const initializationCleanupSettled = new Promise<void>((resolve) => {
             settleInitializationCleanup = resolve;
         });
         const cleanupLateInitialization = async (
             late: Awaited<ReturnType<MobileMultipartProvider['initialize']>>,
         ): Promise<void> => {
-            const originalLeaseToken = await initializationCleanupSettled;
-            if (!originalLeaseToken) return;
-            const current = await db.mobileAttachmentUpload.findFirst({
-                where: {
-                    id: attachmentId,
-                    companyId: auth.user.companyId,
-                    clientAllocationId: allocationId,
-                    objectKey,
-                },
-            });
-            if (!current || current.cleanupLeaseToken !== originalLeaseToken || !current.cleanupLeaseExpiresAt) return;
+            await initializationCleanupSettled;
             const lateUploadId = typeof late.uploadId === 'string' && late.uploadId.length > 0 && late.uploadId.length <= 512
                 ? late.uploadId
                 : undefined;
             const lateUploadHash = lateUploadId ? uploadDigest(dependencies.secret, attachmentId, lateUploadId) : null;
             const lateUploadCiphertext = lateUploadId ? encryptUploadId(dependencies.secret, attachmentId, lateUploadId) : null;
-            const recoveryTime = await databaseNow(db);
-            const reopensClosedAllocation = current.providerLifecycle === 'ABSENT'
-                && current.storageDeletedAt !== null
-                && current.providerAbsentConfirmedAt !== null;
-            const recoveredLifecycle = current.providerLifecycle === 'OBJECT'
-                ? 'OBJECT'
-                : lateUploadId ? 'MULTIPART' : current.providerLifecycle === 'ABSENT' ? 'ALLOCATING' : current.providerLifecycle;
-            const recoveredCleanupAction: MobileAttachmentCleanupAction = recoveredLifecycle === 'OBJECT' ? 'DELETE' : 'ABORT';
-            const recoveredCleanupReason = reopensClosedAllocation
-                ? 'LATE_INITIALIZATION_RECOVERY'
-                : recoveredCleanupAction === 'DELETE' ? 'FINALIZED_OBJECT_DELETE_RETRY' : 'MULTIPART_ABORT_RETRY';
-            const recoveryLeaseToken = current.cleanupLeaseExpiresAt <= recoveryTime
-                ? crypto.randomUUID()
-                : originalLeaseToken;
-            const recoveryLeaseUntil = new Date(recoveryTime.getTime() + ATTACHMENT_PROVIDER_LEASE_MS);
-            const lateExpiresAt = late.expiresAt instanceof Date && Number.isFinite(late.expiresAt.getTime())
-                ? late.expiresAt
-                : new Date(recoveryTime.getTime() + ATTACHMENT_RECOVERY_GRACE_MS);
-            const recovered = await db.mobileAttachmentUpload.updateMany({
-                where: {
-                    id: attachmentId,
-                    companyId: auth.user.companyId,
-                    clientAllocationId: allocationId,
-                    objectKey,
-                    state: 'REJECTED',
-                    cleanupLeaseToken: originalLeaseToken,
-                    cleanupLeaseExpiresAt: current.cleanupLeaseExpiresAt <= recoveryTime
-                        ? { lte: recoveryTime }
-                        : { gt: recoveryTime },
-                },
-                data: {
-                    providerLifecycle: recoveredLifecycle,
-                    providerUploadHash: lateUploadHash,
-                    providerUploadIdCiphertext: lateUploadCiphertext,
-                    uploadExpiresAt: lateExpiresAt,
-                    cleanupAction: recoveredCleanupAction,
-                    cleanupReason: recoveredCleanupReason,
-                    cleanupAvailableAt: recoveryTime,
-                    providerAbsentConfirmedAt: reopensClosedAllocation ? null : current.providerAbsentConfirmedAt,
-                    storageDeletedAt: reopensClosedAllocation ? null : current.storageDeletedAt,
-                    cleanupLeaseToken: recoveryLeaseToken,
-                    cleanupLeaseExpiresAt: recoveryLeaseUntil,
-                },
-            });
-            if (recovered.count !== 1) return;
-            await cleanupStoredRow(db, {
-                ...current,
-                providerLifecycle: recoveredLifecycle,
-                providerUploadHash: lateUploadHash,
-                providerUploadIdCiphertext: lateUploadCiphertext,
-                uploadExpiresAt: lateExpiresAt,
-                cleanupAction: recoveredCleanupAction,
-                cleanupReason: recoveredCleanupReason,
-                cleanupAvailableAt: recoveryTime,
-                providerAbsentConfirmedAt: reopensClosedAllocation ? null : current.providerAbsentConfirmedAt,
-                storageDeletedAt: reopensClosedAllocation ? null : current.storageDeletedAt,
-                cleanupLeaseToken: recoveryLeaseToken,
-                cleanupLeaseExpiresAt: recoveryLeaseUntil,
-            }, recoveryLeaseToken, lateUploadId);
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+                const claimed = await db.$transaction(async (tx: any) => {
+                    if (typeof tx.$executeRaw !== 'function') {
+                        throw new Error('late initialization recovery requires transactional database fencing');
+                    }
+                    await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${auth.user.companyId}:${allocationId}:late-initialization`}, 0)) /* companyId late initialization recovery */`);
+                    await tx.$executeRaw(Prisma.sql`SELECT set_config('neryth.mobile_attachment_operation', 'late_initialization_claim', true) /* companyId late initialization phase */`);
+                    const current = await tx.mobileAttachmentUpload.findFirst({
+                        where: {
+                            id: attachmentId,
+                            companyId: auth.user.companyId,
+                            clientAllocationId: allocationId,
+                            objectKey,
+                        },
+                    });
+                    if (!current || current.state !== 'REJECTED'
+                        || !['ALLOCATING', 'MULTIPART', 'OBJECT', 'ABSENT'].includes(current.providerLifecycle)) return null;
+                    const reopensClosedAllocation = current.providerLifecycle === 'ABSENT'
+                        && current.storageDeletedAt !== null
+                        && current.providerAbsentConfirmedAt !== null;
+                    if (current.providerLifecycle === 'ABSENT' && !reopensClosedAllocation) return null;
+                    const recoveryTime = await databaseNow(tx);
+                    const recoveryLeaseToken = crypto.randomUUID();
+                    const recoveryLeaseUntil = new Date(recoveryTime.getTime() + ATTACHMENT_PROVIDER_LEASE_MS);
+                    const lateExpiresAt = late.expiresAt instanceof Date && Number.isFinite(late.expiresAt.getTime())
+                        ? late.expiresAt
+                        : new Date(recoveryTime.getTime() + ATTACHMENT_RECOVERY_GRACE_MS);
+                    const recoveredLifecycle = current.providerLifecycle === 'OBJECT'
+                        ? 'OBJECT'
+                        : lateUploadId ? 'MULTIPART' : current.providerLifecycle === 'ABSENT' ? 'ALLOCATING' : current.providerLifecycle;
+                    const recoveredCleanupAction: MobileAttachmentCleanupAction = recoveredLifecycle === 'OBJECT' ? 'DELETE' : 'ABORT';
+                    const leaseClaimed = await tx.mobileAttachmentUpload.updateMany({
+                        where: {
+                            id: attachmentId,
+                            companyId: auth.user.companyId,
+                            clientAllocationId: allocationId,
+                            objectKey,
+                            state: 'REJECTED',
+                            providerLifecycle: current.providerLifecycle,
+                            storageDeletedAt: current.storageDeletedAt ?? null,
+                            providerAbsentConfirmedAt: current.providerAbsentConfirmedAt ?? null,
+                            cleanupLeaseToken: current.cleanupLeaseToken ?? null,
+                            cleanupLeaseExpiresAt: current.cleanupLeaseExpiresAt ?? null,
+                            cleanupAction: current.cleanupAction ?? null,
+                            cleanupReason: current.cleanupReason ?? null,
+                            cleanupAvailableAt: current.cleanupAvailableAt ?? null,
+                            completionLeaseToken: current.completionLeaseToken ?? null,
+                            completionLeaseExpiresAt: current.completionLeaseExpiresAt ?? null,
+                        },
+                        data: {
+                            cleanupAction: recoveredCleanupAction,
+                            cleanupReason: 'LATE_INITIALIZATION_RECOVERY',
+                            cleanupAvailableAt: recoveryTime,
+                            cleanupLeaseToken: recoveryLeaseToken,
+                            cleanupLeaseExpiresAt: recoveryLeaseUntil,
+                            completionLeaseToken: null,
+                            completionLeaseExpiresAt: null,
+                        },
+                    });
+                    if (leaseClaimed.count !== 1) return null;
+                    const reopened = await tx.mobileAttachmentUpload.updateMany({
+                        where: {
+                            id: attachmentId,
+                            companyId: auth.user.companyId,
+                            clientAllocationId: allocationId,
+                            objectKey,
+                            state: 'REJECTED',
+                            providerLifecycle: current.providerLifecycle,
+                            storageDeletedAt: current.storageDeletedAt ?? null,
+                            providerAbsentConfirmedAt: current.providerAbsentConfirmedAt ?? null,
+                            cleanupLeaseToken: recoveryLeaseToken,
+                            cleanupLeaseExpiresAt: { gt: recoveryTime },
+                        },
+                        data: {
+                            providerLifecycle: recoveredLifecycle,
+                            providerUploadHash: lateUploadHash,
+                            providerUploadIdCiphertext: lateUploadCiphertext,
+                            uploadExpiresAt: lateExpiresAt,
+                            cleanupAction: recoveredCleanupAction,
+                            cleanupReason: 'LATE_INITIALIZATION_RECOVERY',
+                            cleanupAvailableAt: recoveryTime,
+                            providerAbsentConfirmedAt: reopensClosedAllocation ? null : current.providerAbsentConfirmedAt,
+                            storageDeletedAt: reopensClosedAllocation ? null : current.storageDeletedAt,
+                            cleanupLeaseExpiresAt: recoveryLeaseUntil,
+                        },
+                    });
+                    if (reopened.count !== 1) return null;
+                    return {
+                        row: {
+                            ...current,
+                            providerLifecycle: recoveredLifecycle,
+                            providerUploadHash: lateUploadHash,
+                            providerUploadIdCiphertext: lateUploadCiphertext,
+                            uploadExpiresAt: lateExpiresAt,
+                            cleanupAction: recoveredCleanupAction,
+                            cleanupReason: 'LATE_INITIALIZATION_RECOVERY',
+                            cleanupAvailableAt: recoveryTime,
+                            providerAbsentConfirmedAt: reopensClosedAllocation ? null : current.providerAbsentConfirmedAt,
+                            storageDeletedAt: reopensClosedAllocation ? null : current.storageDeletedAt,
+                            cleanupLeaseToken: recoveryLeaseToken,
+                            cleanupLeaseExpiresAt: recoveryLeaseUntil,
+                        },
+                        leaseToken: recoveryLeaseToken,
+                    };
+                });
+                if (claimed) {
+                    await cleanupStoredRow(db, claimed.row, claimed.leaseToken, lateUploadId);
+                    return;
+                }
+                await Promise.resolve();
+            }
         };
         let initialized: Awaited<ReturnType<MobileMultipartProvider['initialize']>>;
         try {
@@ -716,18 +756,15 @@ export function createMobileAttachmentService(dependencies: {
                 signal,
             }), undefined, cleanupLateInitialization);
         } catch (error) {
-            let cleanupLeaseToken: string | null = null;
             try {
                 await scheduleAndCleanup(
                     db,
                     staged,
                     'ABORT',
                     'PROVIDER_INITIALIZATION_FAILED',
-                    undefined,
-                    (leaseToken) => { cleanupLeaseToken = leaseToken; },
                 );
             } finally {
-                settleInitializationCleanup(cleanupLeaseToken);
+                settleInitializationCleanup();
             }
             throw error;
         }
@@ -744,7 +781,7 @@ export function createMobileAttachmentService(dependencies: {
                     state: 'UPLOADING',
                     providerLifecycle: 'MULTIPART',
                     cleanupAction: 'ABORT',
-                    cleanupReason: 'MULTIPART_UPLOAD_EXPIRES',
+                    cleanupReason: 'PROVIDER_ALLOCATION_RECOVERY',
                 },
             });
             if (persisted.count !== 1) throw new Error('attachment allocation persistence conflict');
@@ -762,7 +799,7 @@ export function createMobileAttachmentService(dependencies: {
             state: 'UPLOADING',
             providerLifecycle: 'MULTIPART',
             cleanupAction: 'ABORT',
-            cleanupReason: 'MULTIPART_UPLOAD_EXPIRES',
+            cleanupReason: 'PROVIDER_ALLOCATION_RECOVERY',
         };
         let row: any;
         try {
