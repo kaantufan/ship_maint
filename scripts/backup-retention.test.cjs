@@ -411,6 +411,191 @@ test('local-only backup rejects missing cryptographic identities before plaintex
   }
 });
 
+test('production backup rejects a missing B2 bucket before any local backup work', () => {
+  const harness = createBackupHarness('neryth-backup-production-offsite-required-');
+  const dockerMarker = path.join(harness.projectDirectory, 'docker-was-called');
+  const rcloneMarker = path.join(harness.projectDirectory, 'rclone-was-called');
+
+  try {
+    installSuccessfulLocalBackupCommands(harness.fakeBinDirectory, dockerMarker);
+    writeExecutable(
+      path.join(harness.fakeBinDirectory, 'rclone'),
+      `#!/bin/bash\ntouch "${rcloneMarker}"\nexit 97\n`,
+    );
+    const result = spawnSync('bash', [harness.harnessBackupScript], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        NODE_ENV: 'production',
+        B2_BUCKET: '',
+        S3_ACCESS_KEY_ID: 'application-storage-key-id',
+        PATH: `${harness.fakeBinDirectory}:${process.env.PATH}`,
+      },
+    });
+
+    assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
+    assert.match(`${result.stdout}${result.stderr}`, /B2_BUCKET is required for production backups/);
+    assert.equal(fs.existsSync(dockerMarker), false);
+    assert.equal(fs.existsSync(rcloneMarker), false);
+    assert.equal(fs.existsSync(path.join(harness.projectDirectory, 'backups')), false);
+
+    const missingApplicationIdentity = spawnSync('bash', [harness.harnessBackupScript], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        NODE_ENV: 'production',
+        B2_BUCKET: 'configured-private-bucket',
+        S3_ACCESS_KEY_ID: '',
+        PATH: `${harness.fakeBinDirectory}:${process.env.PATH}`,
+      },
+    });
+    assert.equal(missingApplicationIdentity.status, 1);
+    assert.match(
+      `${missingApplicationIdentity.stdout}${missingApplicationIdentity.stderr}`,
+      /S3_ACCESS_KEY_ID is required to prove production backup credential isolation/,
+    );
+    assert.equal(fs.existsSync(dockerMarker), false);
+    assert.equal(fs.existsSync(rcloneMarker), false);
+    assert.equal(fs.existsSync(path.join(harness.projectDirectory, 'backups')), false);
+  } finally {
+    fs.rmSync(harness.projectDirectory, { force: true, recursive: true });
+  }
+});
+
+test('read-only provider entrypoint verifies live policy and rejects application-key reuse', () => {
+  const harness = createBackupHarness('neryth-backup-provider-verify-');
+  const configFile = path.join(harness.projectDirectory, 'rclone.conf');
+  const authorizationFile = path.join(harness.projectDirectory, 'authorization.json');
+  const responseFile = path.join(harness.projectDirectory, 'bucket-response.json');
+  const providerReadMarker = path.join(harness.projectDirectory, 'provider-read');
+  const providerMutationMarker = path.join(harness.projectDirectory, 'provider-mutation');
+  const dockerMarker = path.join(harness.projectDirectory, 'docker-was-called');
+
+  try {
+    fs.writeFileSync(configFile, [
+      '[b2-backup]',
+      'type = b2',
+      'account = backup-key-id',
+      'key = backup-application-key',
+      'hard_delete = false',
+      '',
+    ].join('\n'));
+    fs.writeFileSync(authorizationFile, JSON.stringify({
+      accountId: 'backup-account-id',
+      authorizationToken: 'backup-authorization-token',
+      apiInfo: {
+        storageApi: {
+          apiUrl: 'https://api001.backblazeb2.com',
+          allowed: {
+            buckets: [{ id: 'bucket-id', name: 'configured-private-bucket' }],
+            capabilities: [
+              'listBuckets', 'listFiles', 'readFiles', 'writeFiles',
+              'readBucketRetentions', 'readBucketEncryption',
+            ],
+            namePrefix: null,
+          },
+        },
+      },
+    }));
+    fs.writeFileSync(responseFile, JSON.stringify({
+      buckets: [{
+        bucketName: 'configured-private-bucket',
+        bucketType: 'allPrivate',
+        defaultServerSideEncryption: {
+          isClientAuthorizedToRead: true,
+          value: { mode: 'SSE-B2', algorithm: 'AES256' },
+        },
+        fileLockConfiguration: {
+          isClientAuthorizedToRead: true,
+          value: {
+            isFileLockEnabled: true,
+            defaultRetention: { mode: 'governance', period: { duration: 90, unit: 'days' } },
+          },
+        },
+        lifecycleRules: ['db/', 'uploads/', 'manifests/'].map((fileNamePrefix) => ({
+          fileNamePrefix,
+          daysFromUploadingToHiding: 90,
+          daysFromHidingToDeleting: 30,
+        })),
+      }],
+    }));
+    writeExecutable(path.join(harness.fakeBinDirectory, 'docker'), `#!/bin/bash\ntouch "${dockerMarker}"\nexit 97\n`);
+    writeExecutable(path.join(harness.fakeBinDirectory, 'rclone'), `#!/bin/bash
+set -euo pipefail
+if [ "\${1:-}" = --config ]; then shift 2; fi
+if [ "\${1:-}" = config ] && [ "\${2:-}" = show ]; then
+  cat "$B2_RCLONE_CONFIG_FILE"
+  exit 0
+fi
+touch "${providerMutationMarker}"
+exit 97
+`);
+    writeExecutable(path.join(harness.fakeBinDirectory, 'curl'), `#!/bin/bash
+set -euo pipefail
+output=''
+url=''
+shift
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o) output="$2"; shift 2; continue ;;
+    http*) url="$1" ;;
+  esac
+  shift
+done
+touch "${providerReadMarker}"
+case "$url" in
+  */b2_authorize_account) cp "$B2_AUTHORIZATION_FILE" "$output" ;;
+  */b2_list_buckets) cp "$B2_RESPONSE_FILE" "$output" ;;
+  *) exit 98 ;;
+esac
+printf '200'
+`);
+
+    const baseEnvironment = {
+      ...process.env,
+      NODE_ENV: 'production',
+      B2_BUCKET: 'configured-private-bucket',
+      B2_REMOTE_RETAIN_DAYS: '90',
+      B2_HIDDEN_VERSION_GRACE_DAYS: '30',
+      B2_RCLONE_CONFIG_FILE: configFile,
+      B2_AUTHORIZATION_FILE: authorizationFile,
+      B2_RESPONSE_FILE: responseFile,
+      PATH: `${harness.fakeBinDirectory}:${process.env.PATH}`,
+    };
+    const verified = spawnSync('bash', [harness.harnessBackupScript, '--verify-provider'], {
+      encoding: 'utf8',
+      env: { ...baseEnvironment, S3_ACCESS_KEY_ID: 'application-storage-key-id' },
+    });
+    assert.equal(verified.status, 0, `${verified.stdout}\n${verified.stderr}`);
+    assert.match(verified.stdout, /Read-only B2 backup provider contract verified/);
+    assert.equal(fs.existsSync(providerReadMarker), true);
+    assert.equal(fs.existsSync(providerMutationMarker), false);
+    assert.equal(fs.existsSync(dockerMarker), false);
+    assert.equal(fs.existsSync(path.join(harness.projectDirectory, 'backups')), false);
+    assert.doesNotMatch(
+      `${verified.stdout}${verified.stderr}`,
+      /backup-key-id|backup-application-key|application-storage-key-id|backup-authorization-token/,
+    );
+
+    fs.rmSync(providerReadMarker, { force: true });
+    const reused = spawnSync('bash', [harness.harnessBackupScript, '--verify-provider'], {
+      encoding: 'utf8',
+      env: { ...baseEnvironment, S3_ACCESS_KEY_ID: 'backup-key-id' },
+    });
+    assert.equal(reused.status, 1, `${reused.stdout}\n${reused.stderr}`);
+    assert.match(
+      `${reused.stdout}${reused.stderr}`,
+      /backup credential must differ from the application storage credential/i,
+    );
+    assert.equal(fs.existsSync(providerReadMarker), false);
+    assert.equal(fs.existsSync(providerMutationMarker), false);
+    assert.equal(fs.existsSync(dockerMarker), false);
+    assert.doesNotMatch(`${reused.stdout}${reused.stderr}`, /backup-key-id/);
+  } finally {
+    fs.rmSync(harness.projectDirectory, { force: true, recursive: true });
+  }
+});
+
 test('requires positive integer retention settings', () => {
   for (const invalidValue of ['', '0', '-1', '1.5', 'seven']) {
     const result = runRetentionShell(
@@ -753,6 +938,7 @@ printf '200'
       config = validConfig,
       authorization = validAuthorization,
       bucket = validBucket,
+      applicationStorageKeyId = 'application-storage-key-id',
       extraEnvironment = {},
     } = {}) => {
       fs.writeFileSync(configFile, config);
@@ -760,7 +946,7 @@ printf '200'
       fs.writeFileSync(responseFile, JSON.stringify({ buckets: [bucket] }));
       return spawnSync(
         'bash',
-        ['-c', 'source "$B2_LIFECYCLE_LIBRARY"; verify_b2_immutable_backup_policy b2-backup configured-private-bucket 90 30'],
+        ['-c', 'source "$B2_LIFECYCLE_LIBRARY"; verify_b2_immutable_backup_policy b2-backup configured-private-bucket 90 30 "" "$APP_STORAGE_KEY_ID"'],
         {
           encoding: 'utf8',
           env: {
@@ -770,6 +956,7 @@ printf '200'
             B2_RCLONE_CONFIG_FILE: configFile,
             B2_AUTHORIZATION_FILE: authorizationFile,
             B2_RESPONSE_FILE: responseFile,
+            APP_STORAGE_KEY_ID: applicationStorageKeyId,
             PATH: `${fakeBinDirectory}:${process.env.PATH}`,
           },
         },
@@ -780,6 +967,14 @@ printf '200'
     assert.equal(valid.status, 0, `${valid.stdout}\n${valid.stderr}`);
     assert.match(valid.stdout, /Immutable B2 backup policy verified/);
     assert.doesNotMatch(`${valid.stdout}${valid.stderr}`, /dummy-(application-key|token)/);
+
+    const reusedApplicationKey = runVerification({ applicationStorageKeyId: 'dummy-key-id' });
+    assert.equal(reusedApplicationKey.status, 1);
+    assert.match(
+      `${reusedApplicationKey.stdout}${reusedApplicationKey.stderr}`,
+      /backup credential must differ from the application storage credential/i,
+    );
+    assert.doesNotMatch(`${reusedApplicationKey.stdout}${reusedApplicationKey.stderr}`, /dummy-key-id/);
 
     const destructiveBackend = runVerification({ config: validConfig.replace('hard_delete = false', 'hard_delete = true') });
     assert.equal(destructiveBackend.status, 1);
