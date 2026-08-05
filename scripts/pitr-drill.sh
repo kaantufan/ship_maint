@@ -116,6 +116,8 @@ PITR_RTO_MAX_SECONDS="${PITR_RTO_MAX_SECONDS:-14400}"
 source "${SCRIPT_DIR}/lib/b2-lifecycle.sh"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/lib/backup-manifest.sh"
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/lib/pitr-app-env.sh"
 
 mkdir -p "$STATE_DIR"
 chmod 700 "$STATE_DIR"
@@ -322,39 +324,30 @@ done
 verification_json=$(docker exec "$DB_CONTAINER" psql \
     -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -Atqc \
     "SELECT json_build_object(
+      'postgres_major', (current_setting('server_version_num')::int / 10000),
       'migrations', (SELECT count(*) FROM \"_prisma_migrations\" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL),
       'extensions', (SELECT count(*) FROM pg_extension WHERE extname IN ('vector','pgcrypto')),
       'companies', (SELECT count(*) FROM companies),
       'users', (SELECT count(*) FROM users),
       'facilities', (SELECT count(*) FROM facilities),
       'work_orders', (SELECT count(*) FROM work_orders),
-      'vector_probe', ((ARRAY[1,0,0]::vector <=> ARRAY[1,0,0]::vector) = 0)
+      'vector_dimensions', vector_dims(array_fill(0::real, ARRAY[1536])::vector),
+      'vector_probe', ((array_fill(0::real, ARRAY[1536])::vector <=> array_fill(0::real, ARRAY[1536])::vector) = 0)
     );")
 echo "$verification_json" | jq -e '
-  (.migrations | type == "number" and . > 0)
-  and (.extensions | type == "number" and . >= 1)
+  .postgres_major == 16
+  and (.migrations | type == "number" and . > 0)
+  and .extensions == 2
   and (.companies | type == "number" and . >= 0)
   and (.users | type == "number" and . >= 0)
   and (.facilities | type == "number" and . >= 0)
   and (.work_orders | type == "number" and . >= 0)
+  and .vector_dimensions == 1536
   and .vector_probe == true
 ' >/dev/null || { echo "PITR data/migration/vector verification failed." >&2; exit 1; }
 
-printf '%s\n' \
-    'NODE_ENV=production' \
-    'PORT=3001' \
-    "DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}@db:5432/${POSTGRES_DB:-neryth}?schema=public" \
-    "DIRECT_URL=postgresql://${POSTGRES_USER:-postgres}@db:5432/${POSTGRES_DB:-neryth}?schema=public" \
-    'JWT_SECRET=pitr-drill-only-jwt-secret-000000000000000000000000' \
-    'ADMIN_JWT_SECRET=pitr-drill-only-admin-jwt-secret-000000000000000000' \
-    'ADMIN_SESSION_HMAC_SECRET=pitr-drill-only-admin-hmac-0000000000000000000' \
-    'APP_DOMAIN=pitr.invalid' \
-    'APP_URL=http://pitr-app:3001' \
-    'ALLOWED_ORIGINS=http://pitr.invalid' \
-    'SMTP_HOST=127.0.0.1' \
-    'EMAIL_FROM=pitr@example.invalid' \
-    'OPENAI_API_KEY=pitr-drill-disabled' \
-    'RUN_BULLMQ_WORKERS=false' > "$APP_ENV_FILE"
+write_pitr_app_env \
+    "$APP_ENV_FILE" "${POSTGRES_USER:-postgres}" "${POSTGRES_DB:-neryth}"
 docker run -d --name "$APP_CONTAINER" --network "$NETWORK_NAME" --network-alias pitr-app \
     --env-file "$APP_ENV_FILE" "$PITR_APP_IMAGE" node dist/index.js >/dev/null
 app_ready=false
