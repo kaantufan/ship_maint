@@ -95,11 +95,10 @@ describe('SetupChecklist RBAC visibility', () => {
     });
 
     it('shows the complete tenant setup checklist to an admin', () => {
-        const { container } = renderFor(makeUser('ADMIN'));
+        renderFor(makeUser('ADMIN'));
 
         expect(document.querySelectorAll('a')).toHaveLength(1);
         expect(document.querySelector('[href="/facilities"]')).not.toBeNull();
-        expect(container.firstElementChild).toHaveClass('card-opaque');
     });
 
     it('does not expose tenant SLA setup to SUPER_ADMIN', () => {

@@ -358,11 +358,7 @@ select option {
     }
 
     .dark .card {
-        background-color: rgb(var(--n-panel) / 0.72);
-    }
-
-    /* Opaque surfaces keep text contrast deterministic over body gradients. */
-    .card.card-opaque {
+        /* Opaque surfaces keep text contrast deterministic over body gradients. */
         background-color: rgb(var(--n-panel));
     }
 
