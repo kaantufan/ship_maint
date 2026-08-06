@@ -37,7 +37,7 @@ test('schedule dry-run validates a complete project without host mutation', () =
     fs.writeFileSync(path.join(project, '.env'), [
       'NODE_ENV=production',
       'ALERT_EMAIL_REQUIRED=true',
-      'SENTRY_PROBE_REQUIRED=true',
+      'SENTRY_CRON_MONITOR_REQUIRED=true',
       'INDEPENDENT_UPTIME_REQUIRED=true',
       '',
     ].join('\n'), { mode: 0o600 });

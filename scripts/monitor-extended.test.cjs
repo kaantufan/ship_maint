@@ -11,7 +11,7 @@ test('production monitor covers release, dependencies, queues, delivery, recover
   for (const required of [
     'release-image-digests.json', 'deployed-sha', 'check_containers', 'check_tls_certificate',
     'check_queue_lag', 'platform_provider_states', 'last-backup.json', 'last-wal-archive.json',
-    'check_sentry_probe', 'send_failure_alert', 'send_uptime_heartbeat',
+    'check_sentry_cron_configuration', 'send_sentry_checkin', 'send_failure_alert', 'send_uptime_heartbeat',
     'last-monitor-success.json', 'write_monitor_success_marker',
   ]) assert.match(source, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
@@ -36,15 +36,19 @@ test('independent uptime heartbeat only runs on the success path', () => {
 test('monitor serializes runs and production required flags cannot be disabled', () => {
   assert.match(source, /flock -n 9/);
   assert.match(source, /Another production monitor run is active/);
-  assert.match(source, /ALERT_EMAIL_REQUIRED SENTRY_PROBE_REQUIRED INDEPENDENT_UPTIME_REQUIRED/);
+  assert.match(source, /ALERT_EMAIL_REQUIRED SENTRY_CRON_MONITOR_REQUIRED INDEPENDENT_UPTIME_REQUIRED/);
   assert.match(source, /must be true in production/);
 });
 
-test('secret probe URLs use an owner-only curl config instead of process arguments', () => {
+test('Sentry Cron check-ins and secret uptime URLs stay out of process arguments', () => {
   assert.match(source, /curl_secret_url/);
   assert.match(source, /chmod 600 "\$config_file"/);
   assert.match(source, /curl --config "\$config_file"/);
-  assert.doesNotMatch(source, /\bcurl\s+--[^\n]*"\$(?:SENTRY_PROBE_URL|INDEPENDENT_UPTIME_HEARTBEAT_URL)"/);
+  assert.match(source, /Content-Type: application\/x-sentry-envelope/);
+  assert.match(source, /check_in/);
+  assert.match(source, /in_progress/);
+  assert.match(source, /sentry_envelope_endpoint/);
+  assert.doesNotMatch(source, /\bcurl\s+--[^\n]*"\$(?:SENTRY_DSN|INDEPENDENT_UPTIME_HEARTBEAT_URL)"/);
 });
 
 test('production template enables fail-closed alert and recovery monitoring', () => {
@@ -55,7 +59,8 @@ test('production template enables fail-closed alert and recovery monitoring', ()
     'PITR_RTO_MAX_SECONDS=14400',
     'ALERT_EMAIL_TO=support.neryth@gmail.com',
     'ALERT_EMAIL_REQUIRED=true',
-    'SENTRY_PROBE_REQUIRED=true',
+    'SENTRY_CRON_MONITOR_REQUIRED=true',
+    'SENTRY_CRON_MONITOR_SLUG=',
     'INDEPENDENT_UPTIME_REQUIRED=true',
   ]) assert.match(productionEnv, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });

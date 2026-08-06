@@ -59,7 +59,7 @@ ENV_FILE="${PROJECT_DIR}/.env"
 [ -f "$ENV_FILE" ] && [ ! -L "$ENV_FILE" ] || { echo 'Production .env is missing or unsafe.' >&2; exit 1; }
 env_mode=$(stat -c '%a' "$ENV_FILE" 2>/dev/null || stat -f '%Lp' "$ENV_FILE")
 [ "$env_mode" = 600 ] || { echo 'Production .env mode must be 0600.' >&2; exit 1; }
-for required_line in NODE_ENV=production ALERT_EMAIL_REQUIRED=true SENTRY_PROBE_REQUIRED=true INDEPENDENT_UPTIME_REQUIRED=true; do
+for required_line in NODE_ENV=production ALERT_EMAIL_REQUIRED=true SENTRY_CRON_MONITOR_REQUIRED=true INDEPENDENT_UPTIME_REQUIRED=true; do
     grep -Fxq "$required_line" "$ENV_FILE" || { echo "Production .env is missing a required fail-closed setting." >&2; exit 1; }
 done
 

@@ -34,11 +34,11 @@ TLS_MIN_VALID_SECONDS="${TLS_MIN_VALID_SECONDS:-604800}"
 ALERT_EMAIL_TO="${ALERT_EMAIL_TO:-}"
 if [ "$NODE_ENV" = production ]; then
     ALERT_EMAIL_REQUIRED="${ALERT_EMAIL_REQUIRED:-true}"
-    SENTRY_PROBE_REQUIRED="${SENTRY_PROBE_REQUIRED:-true}"
+    SENTRY_CRON_MONITOR_REQUIRED="${SENTRY_CRON_MONITOR_REQUIRED:-true}"
     INDEPENDENT_UPTIME_REQUIRED="${INDEPENDENT_UPTIME_REQUIRED:-true}"
 else
     ALERT_EMAIL_REQUIRED="${ALERT_EMAIL_REQUIRED:-false}"
-    SENTRY_PROBE_REQUIRED="${SENTRY_PROBE_REQUIRED:-false}"
+    SENTRY_CRON_MONITOR_REQUIRED="${SENTRY_CRON_MONITOR_REQUIRED:-false}"
     INDEPENDENT_UPTIME_REQUIRED="${INDEPENDENT_UPTIME_REQUIRED:-false}"
 fi
 TIMESTAMP=$(date '+%Y-%m-%d %H:%M:%S')
@@ -411,7 +411,7 @@ check_numeric_configuration() {
         fi
     done
     if [ "$NODE_ENV" = production ]; then
-        for name in ALERT_EMAIL_REQUIRED SENTRY_PROBE_REQUIRED INDEPENDENT_UPTIME_REQUIRED; do
+        for name in ALERT_EMAIL_REQUIRED SENTRY_CRON_MONITOR_REQUIRED INDEPENDENT_UPTIME_REQUIRED; do
             if [ "${!name}" != true ]; then
                 log "❌ Monitor configuration: ${name} must be true in production"
                 return 1
@@ -584,8 +584,9 @@ check_sendgrid_monitor_freshness() {
     log "✅ SendGrid monitor: fresh (${age}s)"
 }
 
-# Probe URLs can carry provider secrets. Put them in a short-lived owner-only
-# curl config so they never appear in the process argument list or monitor log.
+# Independent uptime heartbeat URLs can carry provider secrets. Put them in a
+# short-lived owner-only curl config so they never appear in process arguments
+# or the monitor log.
 curl_secret_url() {
     local secret_url="$1" config_file
     if [[ ! "$secret_url" =~ ^https://[^[:space:]\"\\]+$ ]]; then
@@ -603,20 +604,76 @@ curl_secret_url() {
     return 1
 }
 
-check_sentry_probe() {
-    if [ -z "${SENTRY_PROBE_URL:-}" ]; then
-        if [ "$SENTRY_PROBE_REQUIRED" = true ]; then
-            log "❌ Sentry probe: required URL is missing"
+sentry_envelope_endpoint() {
+    local dsn="$1" without_protocol credentials host_and_path host_path project_id endpoint
+    local host_path_pattern='^[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~!$%&()*+,;=:@-]+)?$'
+    [[ "$dsn" =~ ^https://[^[:space:]@/]+@[^[:space:]/?#]+/[0-9]+$ ]] || return 1
+    without_protocol="${dsn#https://}"
+    credentials="${without_protocol%%@*}"
+    host_and_path="${without_protocol#*@}"
+    [[ "$credentials" =~ ^[A-Za-z0-9_-]+(:[^[:space:]@/?#]+)?$ ]] || return 1
+    project_id="${host_and_path##*/}"
+    host_path="${host_and_path%/*}"
+    [[ "$project_id" =~ ^[0-9]+$ ]] || return 1
+    [[ "$host_path" =~ $host_path_pattern ]] || return 1
+    endpoint="https://${host_path}/api/${project_id}/envelope/?sentry_version=7&sentry_key=${credentials%%:*}&sentry_client=neryth.monitor%2F1.0.0"
+    printf '%s\n' "$endpoint"
+}
+
+check_sentry_cron_configuration() {
+    if [ -z "${SENTRY_DSN:-}" ] || [ -z "${SENTRY_CRON_MONITOR_SLUG:-}" ]; then
+        if [ "$SENTRY_CRON_MONITOR_REQUIRED" = true ]; then
+            log "❌ Sentry Cron: SENTRY_DSN and SENTRY_CRON_MONITOR_SLUG are required"
             return 1
         fi
-        log "ℹ️  Sentry probe: optional probe not configured"
+        log "ℹ️  Sentry Cron: optional monitor is not configured"
         return 0
     fi
-    if ! curl_secret_url "$SENTRY_PROBE_URL"; then
-        log "❌ Sentry probe: failed"
+    if ! sentry_envelope_endpoint "$SENTRY_DSN" >/dev/null; then
+        log "❌ Sentry Cron: SENTRY_DSN is invalid"
         return 1
     fi
-    log "✅ Sentry probe: OK"
+    if [[ ! "$SENTRY_CRON_MONITOR_SLUG" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]]; then
+        log "❌ Sentry Cron: monitor slug is invalid"
+        return 1
+    fi
+    return 0
+}
+
+new_sentry_checkin_id() {
+    local checkin_id
+    checkin_id=$(openssl rand -hex 16 2>/dev/null || true)
+    [[ "$checkin_id" =~ ^[a-f0-9]{32}$ ]] || return 1
+    printf '%s\n' "$checkin_id"
+}
+
+send_sentry_checkin() {
+    local checkin_id="$1" status="$2" endpoint envelope_file config_file sent_at
+    [[ "$checkin_id" =~ ^[a-f0-9]{32}$ ]] || return 1
+    [[ "$status" =~ ^(in_progress|ok|error)$ ]] || return 1
+    endpoint=$(sentry_envelope_endpoint "$SENTRY_DSN") || return 1
+    sent_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    envelope_file=$(mktemp "${TMPDIR:-/tmp}/neryth-sentry-envelope.XXXXXX") || return 1
+    config_file=$(mktemp "${TMPDIR:-/tmp}/neryth-sentry-curl.XXXXXX") || {
+        rm -f -- "$envelope_file"
+        return 1
+    }
+    chmod 600 "$envelope_file" "$config_file"
+    if ! jq -cn --arg sent_at "$sent_at" --arg checkin_id "$checkin_id" \
+        --arg monitor_slug "$SENTRY_CRON_MONITOR_SLUG" --arg status "$status" --arg environment "$NODE_ENV" \
+        '{sent_at:$sent_at,sdk:{name:"neryth.monitor",version:"1.0.0"}}, {type:"check_in"}, {check_in_id:$checkin_id,monitor_slug:$monitor_slug,status:$status,environment:$environment}' \
+        > "$envelope_file"; then
+        rm -f -- "$envelope_file" "$config_file"
+        return 1
+    fi
+    printf 'url = "%s"\nsilent\nshow-error\nfail\nmax-time = 10\noutput = "/dev/null"\n' "$endpoint" > "$config_file"
+    if curl --config "$config_file" --header 'Content-Type: application/x-sentry-envelope' \
+        --data-binary "@${envelope_file}"; then
+        rm -f -- "$envelope_file" "$config_file"
+        return 0
+    fi
+    rm -f -- "$envelope_file" "$config_file"
+    return 1
 }
 
 send_failure_alert() {
@@ -664,6 +721,21 @@ rm -f -- "${STATE_DIR}/last-monitor-success.json"
 
 errors=0
 check_numeric_configuration || errors=$((errors + 1))
+if check_sentry_cron_configuration; then
+    if [ -n "${SENTRY_DSN:-}" ] && [ -n "${SENTRY_CRON_MONITOR_SLUG:-}" ]; then
+        sentry_checkin_id=$(new_sentry_checkin_id || true)
+        if [ -z "$sentry_checkin_id" ] || ! send_sentry_checkin "$sentry_checkin_id" in_progress; then
+            log "❌ Sentry Cron: in-progress check-in failed"
+            errors=$((errors + 1))
+            sentry_checkin_id=""
+        fi
+    else
+        sentry_checkin_id=""
+    fi
+else
+    errors=$((errors + 1))
+    sentry_checkin_id=""
+fi
 check_containers || errors=$((errors + 1))
 check_release_identity || errors=$((errors + 1))
 check_api || errors=$((errors + 1))
@@ -685,20 +757,32 @@ check_queue_lag || errors=$((errors + 1))
 check_sendgrid_monitor_freshness || errors=$((errors + 1))
 check_freshness_marker "Nightly backup" "${STATE_DIR}/last-backup.json" "$BACKUP_MAX_AGE_SECONDS" true || errors=$((errors + 1))
 check_freshness_marker "WAL archive" "${STATE_DIR}/last-wal-archive.json" "$WAL_ARCHIVE_MAX_AGE_SECONDS" false || errors=$((errors + 1))
-check_sentry_probe || errors=$((errors + 1))
-
 if [ $errors -gt 0 ]; then
     log "⚠️  ${errors} issue(s) detected!"
+    if [ -n "$sentry_checkin_id" ]; then
+        send_sentry_checkin "$sentry_checkin_id" error || log "❌ Sentry Cron: error check-in failed"
+    fi
     send_failure_alert "$errors" || true
     exit 1
 else
     if ! send_uptime_heartbeat; then
         log "⚠️  Independent uptime handoff failed"
+        if [ -n "$sentry_checkin_id" ]; then
+            send_sentry_checkin "$sentry_checkin_id" error || log "❌ Sentry Cron: error check-in failed"
+        fi
         send_failure_alert 1 || true
         exit 1
     fi
     if ! write_monitor_success_marker; then
         log "⚠️  Monitor success evidence could not be committed"
+        if [ -n "$sentry_checkin_id" ]; then
+            send_sentry_checkin "$sentry_checkin_id" error || log "❌ Sentry Cron: error check-in failed"
+        fi
+        send_failure_alert 1 || true
+        exit 1
+    fi
+    if [ -n "$sentry_checkin_id" ] && ! send_sentry_checkin "$sentry_checkin_id" ok; then
+        log "⚠️  Sentry Cron: success check-in failed"
         send_failure_alert 1 || true
         exit 1
     fi

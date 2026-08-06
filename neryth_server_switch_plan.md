@@ -350,12 +350,12 @@ yapmaz. Aylık drill ve her altyapı değişikliği sonrası ek drill zorunludur
 - BullMQ waiting/failed/oldest-job lag;
 - SendGrid monitor ready/freshness;
 - nightly off-site backup ve WAL marker yaşı;
-- Sentry probe;
+- Sentry Cron lifecycle check-in (`in_progress` ardından `ok` veya `error`);
 - bütün kontroller geçince bağımsız uptime heartbeat.
 
 Hata halinde owner-only log yazılır ve local mail transport üzerinden `ALERT_EMAIL_TO`ya bildirim
 gönderilir. Üretim değeri `support.neryth@gmail.com`dır ancak adres kodda hardcode değildir.
-`ALERT_EMAIL_REQUIRED`, `SENTRY_PROBE_REQUIRED` ve `INDEPENDENT_UPTIME_REQUIRED` production’da
+`ALERT_EMAIL_REQUIRED`, `SENTRY_CRON_MONITOR_REQUIRED` ve `INDEPENDENT_UPTIME_REQUIRED` production’da
 `true` olmalıdır. Test alarmı gerçek inbox/telefon kanalına ulaşmadan NO-GO’dur.
 
 Production recurring job’larının tek sahibi `NERYTH_SCHEDULE_OWNER=systemd`dır. Monitor, WAL,

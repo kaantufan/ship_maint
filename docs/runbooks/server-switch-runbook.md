@@ -85,7 +85,7 @@ Overlay SHA ayrıca review edilir. Push/deploy ayrı yetki gerektiriyorsa burada
 - Backup policy: private, SSE-B2 AES256, Object Lock, lifecycle ve exact capability allowlist.
 - SMTP ve invitation SendGrid API key farklı.
 - SPF/DKIM/DMARC kayıtları authoritative DNS üzerinden read-only doğrulanmış.
-- Sentry probe ve independent uptime heartbeat URL’leri kasada.
+- Sentry DSN ve oluşturulmuş Cron monitor slug’ı ile independent uptime heartbeat URL’si kasada.
 
 İlk Hostinger/Cloudflare/B2/SendGrid/Sentry değişikliğinden hemen önce owner onayı alınır.
 
@@ -227,7 +227,8 @@ Zorunlu release değerleri:
 - PostgreSQL WAL archive parametreleri;
 - SMTP/SendGrid sender, reply-to, envelope-from, webhook/correlation rotation;
 - `ALERT_EMAIL_TO=support.neryth@gmail.com`;
-- `ALERT_EMAIL_REQUIRED=true`, `SENTRY_PROBE_REQUIRED=true`,
+- `ALERT_EMAIL_REQUIRED=true`, `SENTRY_CRON_MONITOR_REQUIRED=true`,
+  `SENTRY_CRON_MONITOR_SLUG=<created-monitor-slug>`,
   `INDEPENDENT_UPTIME_REQUIRED=true`;
 - pinned `PITR_POSTGRES_IMAGE` ve `PITR_APP_IMAGE` digest’leri.
 
@@ -399,7 +400,7 @@ durur; pending sonuçla başarılı final evidence üretmez.
 ```
 
 Release SHA/image, container, API/SPA, DB/Redis/worker, disk/memory/TLS, queue lag, SendGrid freshness,
-backup/WAL, Sentry ve independent heartbeat green olmalıdır. Ardından kontrollü tek check bozulur;
+backup/WAL, Sentry Cron lifecycle ve independent heartbeat green olmalıdır. Ardından kontrollü tek check bozulur;
 monitor non-zero çıkmalı ve `ALERT_EMAIL_TO` gerçek kanalına alarm ulaşmalıdır. Check eski haline getirilip
 monitor tekrar green çalıştırılır. Secret URL/loglanmaz.
 
