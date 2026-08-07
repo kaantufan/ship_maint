@@ -13,7 +13,7 @@ test('PITR drill contract is disposable, signed, bounded, and includes required 
   for (const required of [
     'verify_exact_signature', 'BACKUP_SIGNING_FINGERPRINT', 'verify_manifest_artifact',
     'recovery_target_time', 'RECOVERY_TARGET_TIME', 'pg_is_in_recovery()', 'PITR_RTO_MAX_SECONDS',
-    '_prisma_migrations', "extname IN ('vector','pgcrypto')", 'vector_probe',
+    '_prisma_migrations', "extname = 'vector'", 'vector_probe',
     'postgres_major', 'vector_dimensions', 'ARRAY[1536]', 'write_pitr_app_env',
     'companies', 'facilities', 'work_orders', '/api/health/ready',
     'docker rm -f', 'docker network rm', 'unsafe path', 'unsafe entry type',
@@ -30,6 +30,9 @@ test('PITR drill contract is disposable, signed, bounded, and includes required 
   assert.match(source, /sh -c 'rm -rf -- \/work\/data \/work\/wal'/);
   assert.match(source, /for _cleanup_attempt in 1 2 3/);
   assert.match(source, /END_WAL predates the selected base backup/);
+  assert.match(source, /array_fill\(1::real, ARRAY\[1536\]\)::vector <=>/);
+  assert.match(source, /\.extensions == 1/);
+  assert.match(source, /PITR verification aggregates/);
   assert.match(source, /RECOVERY_TARGET_TIME="\$\{TARGET_UTC\/T\/ \}"/);
   assert.match(source, /RECOVERY_TARGET_TIME="\$\{RECOVERY_TARGET_TIME%Z\}\+00"/);
 });

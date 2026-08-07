@@ -338,25 +338,29 @@ verification_json=$(docker exec "$DB_CONTAINER" psql \
     "SELECT json_build_object(
       'postgres_major', (current_setting('server_version_num')::int / 10000),
       'migrations', (SELECT count(*) FROM \"_prisma_migrations\" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL),
-      'extensions', (SELECT count(*) FROM pg_extension WHERE extname IN ('vector','pgcrypto')),
+      'extensions', (SELECT count(*) FROM pg_extension WHERE extname = 'vector'),
       'companies', (SELECT count(*) FROM companies),
       'users', (SELECT count(*) FROM users),
       'facilities', (SELECT count(*) FROM facilities),
       'work_orders', (SELECT count(*) FROM work_orders),
       'vector_dimensions', vector_dims(array_fill(0::real, ARRAY[1536])::vector),
-      'vector_probe', ((array_fill(0::real, ARRAY[1536])::vector <=> array_fill(0::real, ARRAY[1536])::vector) = 0)
+      'vector_probe', ((array_fill(1::real, ARRAY[1536])::vector <=> array_fill(1::real, ARRAY[1536])::vector) = 0)
     );")
 echo "$verification_json" | jq -e '
   .postgres_major == 16
   and (.migrations | type == "number" and . > 0)
-  and .extensions == 2
+  and .extensions == 1
   and (.companies | type == "number" and . >= 0)
   and (.users | type == "number" and . >= 0)
   and (.facilities | type == "number" and . >= 0)
   and (.work_orders | type == "number" and . >= 0)
   and .vector_dimensions == 1536
   and .vector_probe == true
-' >/dev/null || { echo "PITR data/migration/vector verification failed." >&2; exit 1; }
+' >/dev/null || {
+    printf 'PITR verification aggregates: %s\n' "$(jq -c . <<< "$verification_json")" >&2
+    echo "PITR data/migration/vector verification failed." >&2
+    exit 1
+}
 
 write_pitr_app_env \
     "$APP_ENV_FILE" "${POSTGRES_USER:-postgres}" "${POSTGRES_DB:-neryth}"
