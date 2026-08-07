@@ -140,8 +140,19 @@ wal_marker="${STATE_DIR}/last-wal-archive.json"
 # backlog. Keep advancing until the immutable, signed boundary reaches the WAL
 # segment required by backup_label; otherwise the committed base is unusable.
 end_wal=""
-for _archive_attempt in 1 2 3 4 5; do
-    "${SCRIPT_DIR}/wal-archive.sh" --archive
+for _archive_attempt in 1 2 3 4 5 6 7 8 9 10; do
+    archive_output=""
+    if archive_output=$("${SCRIPT_DIR}/wal-archive.sh" --archive 2>&1); then
+        printf '%s\n' "$archive_output"
+    else
+        archive_status=$?
+        printf '%s\n' "$archive_output"
+        if ! grep -Fxq 'No completed WAL segment was committed.' <<< "$archive_output"; then
+            exit "$archive_status"
+        fi
+        sleep 1
+        continue
+    fi
     end_wal=$(jq -er '.segment | select(type == "string" and test("^[A-F0-9]{24}$"))' "$wal_marker") || {
         echo "WAL archival did not produce a valid committed boundary." >&2
         exit 1
@@ -149,10 +160,10 @@ for _archive_attempt in 1 2 3 4 5; do
     [[ "$end_wal" < "$start_wal" ]] || break
     sleep 1
 done
-[[ "$end_wal" < "$start_wal" ]] && {
+if [ -z "$end_wal" ] || [[ "$end_wal" < "$start_wal" ]]; then
     echo "WAL archival did not reach the base backup start segment." >&2
     exit 1
-}
+fi
 
 end_lsn=$(docker compose -f "$COMPOSE_FILE" exec -T db \
     psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" \
