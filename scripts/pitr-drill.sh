@@ -220,16 +220,7 @@ rclone --config "$RCLONE_CONTRACT" copyto \
 verify_manifest_artifact "$BASE_MANIFEST" "$BASE_CIPHER" "db/base/${SET_ID}.tar.gpg"
 gpg --batch --yes --output "$BASE_PLAIN" --decrypt "$BASE_CIPHER" >/dev/null 2>&1
 tar -tf "$BASE_PLAIN" >/dev/null || { echo "Decrypted base backup is not a valid tar archive." >&2; exit 1; }
-if ! tar -tf "$BASE_PLAIN" | awk '
-  BEGIN { count = 0 }
-  {
-    count += 1
-    if ($0 ~ /^\// || $0 ~ /\/\//) exit 1
-    parts = split($0, segment, "/")
-    for (i = 1; i <= parts; i += 1) if (segment[i] == ".." || segment[i] == ".") exit 1
-  }
-  END { if (count == 0) exit 1 }
-'; then
+if ! tar -tf "$BASE_PLAIN" | awk -f "${SCRIPT_DIR}/lib/validate-tar-list.awk"; then
     echo "Physical base backup contains an unsafe path." >&2
     exit 1
 fi

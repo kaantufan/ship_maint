@@ -6,6 +6,7 @@ const test = require('node:test');
 
 const root = path.resolve(__dirname, '..');
 const script = path.join(root, 'scripts', 'pitr-drill.sh');
+const tarListValidator = path.join(root, 'scripts', 'lib', 'validate-tar-list.awk');
 
 test('PITR drill contract is disposable, signed, bounded, and includes required probes', () => {
   const source = fs.readFileSync(script, 'utf8');
@@ -23,6 +24,16 @@ test('PITR drill contract is disposable, signed, bounded, and includes required 
   assert.match(source, /trap cleanup EXIT/);
   assert.match(source, /trap 'exit 143' TERM/);
   assert.doesNotMatch(source, /trap cleanup EXIT HUP INT TERM/);
+  assert.match(source, /validate-tar-list\.awk/);
+});
+
+test('PITR tar policy accepts one pg_basebackup dot prefix and rejects traversal', () => {
+  const run = (input) => spawnSync('awk', ['-f', tarListValidator], { input, encoding: 'utf8' });
+  assert.equal(run('backup_label\n./pg_wal/archive_status/\nbase/16384/1\n').status, 0);
+  for (const hostile of [
+    '', '/etc/passwd\n', '../escape\n', 'base/../escape\n',
+    '././escape\n', 'base//escape\n', './\n',
+  ]) assert.notEqual(run(hostile).status, 0, JSON.stringify(hostile));
 });
 
 test('PITR drill dry-run is provider-safe', () => {
