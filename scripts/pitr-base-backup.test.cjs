@@ -19,6 +19,10 @@ test('PITR base backup creates an encrypted signed physical recovery point', () 
     assert.match(source, /last-pitr-base\.json/);
     assert.match(source, /start_wal/);
     assert.match(source, /end_wal/);
+    assert.match(source, /tar -xOf "\$plain_temp" backup_label/);
+    assert.match(source, /START WAL LOCATION/);
+    assert.doesNotMatch(source, /pg_walfile_name\(pg_current_wal_lsn\(\)\)/);
+    assert.match(source, /WAL archival did not reach the base backup start segment/);
     assert.match(source, /trap cleanup EXIT/);
     assert.match(source, /trap 'exit 143' TERM/);
     assert.doesNotMatch(source, /trap cleanup EXIT HUP INT TERM/);

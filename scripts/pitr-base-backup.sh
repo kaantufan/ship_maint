@@ -99,12 +99,10 @@ verify_b2_immutable_backup_policy \
 
 control_json=$(docker compose -f "$COMPOSE_FILE" exec -T db \
     psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -Atqc \
-    "SELECT json_build_object('system_identifier', system_identifier::text, 'timeline', timeline_id, 'start_lsn', pg_current_wal_lsn()::text, 'start_wal', pg_walfile_name(pg_current_wal_lsn())) FROM pg_control_system(), pg_control_checkpoint();")
+    "SELECT json_build_object('system_identifier', system_identifier::text, 'timeline', timeline_id) FROM pg_control_system(), pg_control_checkpoint();")
 echo "$control_json" | jq -e '
   (.system_identifier | type == "string" and test("^[0-9]+$"))
   and (.timeline | type == "number" and . > 0)
-  and (.start_lsn | type == "string" and test("^[0-9A-F]+/[0-9A-F]+$"))
-  and (.start_wal | type == "string" and test("^[A-F0-9]{24}$"))
 ' >/dev/null || { echo "PostgreSQL control metadata is invalid." >&2; exit 1; }
 
 docker compose -f "$COMPOSE_FILE" exec -T db \
@@ -113,17 +111,46 @@ docker compose -f "$COMPOSE_FILE" exec -T db \
 [ -s "$plain_temp" ] || { echo "Physical base backup is empty." >&2; exit 1; }
 tar -tf "$plain_temp" >/dev/null || { echo "Physical base backup tar is invalid." >&2; exit 1; }
 
+# The recovery boundary must come from the base backup itself. Sampling
+# pg_current_wal_lsn() before pg_basebackup races checkpoints and WAL switches,
+# which can record a segment newer than the backup's real START WAL LOCATION.
+backup_label=$(tar -xOf "$plain_temp" backup_label 2>/dev/null) || {
+    echo "Physical base backup is missing backup_label." >&2
+    exit 1
+}
+start_lsn=$(printf '%s\n' "$backup_label" | sed -n \
+    's/^START WAL LOCATION: \([0-9A-F][0-9A-F]*\/[0-9A-F][0-9A-F]*\) (file [A-F0-9][A-F0-9]*).*$/\1/p')
+start_wal=$(printf '%s\n' "$backup_label" | sed -n \
+    's/^START WAL LOCATION: [0-9A-F][0-9A-F]*\/[0-9A-F][0-9A-F]* (file \([A-F0-9][A-F0-9]*\)).*$/\1/p')
+[[ "$start_lsn" =~ ^[0-9A-F]+/[0-9A-F]+$ ]] \
+    && [[ "$start_wal" =~ ^[A-F0-9]{24}$ ]] || {
+        echo "Physical base backup has an invalid START WAL LOCATION." >&2
+        exit 1
+    }
+control_json=$(jq -c --arg start_lsn "$start_lsn" --arg start_wal "$start_wal" \
+    '. + {start_lsn:$start_lsn,start_wal:$start_wal}' <<< "$control_json")
+
 gpg --batch --yes --trust-model always --encrypt -r "${encryption_fingerprint}!" \
     -o "$cipher_path" "$plain_temp"
 rm -f -- "$plain_temp"
 plain_temp=""
 
-# A successful WAL archive after pg_basebackup closes the recovery chain.
-"${SCRIPT_DIR}/wal-archive.sh" --archive
-
 wal_marker="${STATE_DIR}/last-wal-archive.json"
-end_wal=$(jq -er '.segment | select(type == "string" and test("^[A-F0-9]{24}$"))' "$wal_marker") || {
-    echo "WAL archival did not produce a valid committed boundary." >&2
+# A successful archive run can still observe a PostgreSQL archive-command
+# backlog. Keep advancing until the immutable, signed boundary reaches the WAL
+# segment required by backup_label; otherwise the committed base is unusable.
+end_wal=""
+for _archive_attempt in 1 2 3 4 5; do
+    "${SCRIPT_DIR}/wal-archive.sh" --archive
+    end_wal=$(jq -er '.segment | select(type == "string" and test("^[A-F0-9]{24}$"))' "$wal_marker") || {
+        echo "WAL archival did not produce a valid committed boundary." >&2
+        exit 1
+    }
+    [[ "$end_wal" < "$start_wal" ]] || break
+    sleep 1
+done
+[[ "$end_wal" < "$start_wal" ]] && {
+    echo "WAL archival did not reach the base backup start segment." >&2
     exit 1
 }
 
