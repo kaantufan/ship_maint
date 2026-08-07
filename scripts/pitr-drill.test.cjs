@@ -25,6 +25,9 @@ test('PITR drill contract is disposable, signed, bounded, and includes required 
   assert.match(source, /trap 'exit 143' TERM/);
   assert.doesNotMatch(source, /trap cleanup EXIT HUP INT TERM/);
   assert.match(source, /validate-tar-list\.awk/);
+  assert.match(source, /docker rm -f "\$APP_CONTAINER"/);
+  assert.match(source, /docker rm -f "\$DB_CONTAINER"/);
+  assert.match(source, /sh -c 'rm -rf -- \/work\/data \/work\/wal'/);
   assert.match(source, /RECOVERY_TARGET_TIME="\$\{TARGET_UTC\/T\/ \}"/);
   assert.match(source, /RECOVERY_TARGET_TIME="\$\{RECOVERY_TARGET_TIME%Z\}\+00"/);
 });

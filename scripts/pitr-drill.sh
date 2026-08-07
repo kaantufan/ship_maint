@@ -149,8 +149,15 @@ DOCKER_STARTED=false
 
 cleanup() {
     if [ "$DOCKER_STARTED" = true ]; then
-        docker rm -f "$APP_CONTAINER" "$DB_CONTAINER" >/dev/null 2>&1 || true
+        docker rm -f "$APP_CONTAINER" >/dev/null 2>&1 || true
+        docker rm -f "$DB_CONTAINER" >/dev/null 2>&1 || true
         docker network rm "$NETWORK_NAME" >/dev/null 2>&1 || true
+        # The disposable PostgreSQL container owns the recovered data as its
+        # postgres UID. Remove those exact children through the same pinned
+        # image so signal/failure cleanup never leaves undeletable plaintext.
+        docker run --rm --user 0 -v "${WORK_DIR}:/work" \
+            "$PITR_POSTGRES_IMAGE" sh -c 'rm -rf -- /work/data /work/wal' \
+            >/dev/null 2>&1 || true
     fi
     rm -rf -- "$WORK_DIR"
 }
