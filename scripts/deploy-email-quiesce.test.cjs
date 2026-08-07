@@ -205,7 +205,11 @@ if (action === 'config') {
     process.stdout.write('{"services":{},"volumes":{}}\n');
   } else {
     process.stdout.write(JSON.stringify({
+      name: 'neryth',
       services: {
+        backend: { image: 'neryth-app' },
+        worker: { image: 'neryth-app' },
+        frontend: { build: { context: '.' } },
         db: {
           image: 'pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337',
           command: ['postgres', '-c', 'archive_mode=on', '-c', 'archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f', '-c', 'archive_timeout=300s'],
@@ -246,7 +250,7 @@ if (action === 'ps') {
 if (action === 'images') {
   const runtime = readRuntime(runtimePath);
   const service = tail.at(-1);
-  process.stdout.write(runtime.newImages[service] + '\n');
+  if (!scenario.emptyHostComposeImages) process.stdout.write(runtime.newImages[service] + '\n');
   process.exit(0);
 }
 if (action === 'build') process.exit(scenario.buildFail ? 1 : 0);

@@ -702,8 +702,26 @@ SQL
 
 built_service_image_id() {
     local service="$1"
-    local image_ref
+    local image_ref compose_config project_name
     image_ref="$(docker compose -f "$COMPOSE_FILE" images -q "$service" 2>/dev/null)" || return 1
+    [[ "$image_ref" != *$'\n'* ]] || return 1
+
+    # `docker compose images` only reports images attached to existing
+    # containers. A proved-empty first deployment has none yet, even though
+    # `docker compose build` has already created the release images. Resolve
+    # the configured image name (or Compose's deterministic default build tag)
+    # so bootstrap can still pin the exact immutable image ID before startup.
+    if [ -z "$image_ref" ]; then
+        compose_config="$(docker compose -f "$COMPOSE_FILE" config --format json 2>/dev/null)" || return 1
+        image_ref="$(jq -r --arg service "$service" '.services[$service].image // empty' <<< "$compose_config")" || return 1
+        if [ -z "$image_ref" ]; then
+            project_name="$(jq -er '.name | select(type == "string" and length > 0)' <<< "$compose_config")" || return 1
+            [[ "$project_name" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || return 1
+            [[ "$service" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || return 1
+            image_ref="${project_name}-${service}"
+        fi
+    fi
+
     [ -n "$image_ref" ] && [[ "$image_ref" != *$'\n'* ]] || return 1
     docker image inspect --format '{{.Id}}' "$image_ref"
 }
