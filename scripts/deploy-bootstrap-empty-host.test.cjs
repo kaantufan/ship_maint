@@ -34,7 +34,7 @@ test('empty-host preflight refuses every existing Neryth state class', () => {
 
 test('production database contract pins PG16 and an owner-only shared WAL archive spool', () => {
   assert.equal(
-    (compose.match(/image: pgvector\/pgvector:0\.8\.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337/g) || []).length,
+    (compose.match(/image: \$\{NERYTH_POSTGRES_IMAGE:-pgvector\/pgvector:0\.8\.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337\}/g) || []).length,
     2,
   );
   assert.match(compose, /archive_mode=on/);
@@ -44,6 +44,42 @@ test('production database contract pins PG16 and an owner-only shared WAL archiv
   assert.equal((compose.match(/postgres_wal_archive:\/var\/lib\/postgresql\/wal-archive/g) || []).length, 2);
   assert.match(source, /validate_postgres_wal_archive_compose_contract/);
   assert.match(source, /validate_postgres_wal_archive_runtime/);
+});
+
+test('deploy source explicitly gates the digest-pinned PG15 final-capture compatibility line', () => {
+  assert.match(source, /SOURCE_PG15_IMAGE='ankane\/pgvector@sha256:d3a9d8ac27bb7e05e333ef25b634d2625adaa85336ab729954b9e94859bf6fa7'/);
+  assert.match(source, /NERYTH_SOURCE_PG15_COMPAT_MODE:-disabled/);
+  assert.match(source, /final-capture\) expected_image="\$SOURCE_PG15_IMAGE"/);
+  assert.match(source, /Source PG15 compatibility requires the exact audited legacy image digest/);
+  assert.match(source, /Empty-host bootstrap forbids the old-origin PG15 compatibility mode/);
+  assert.match(source, /PG16_IMAGE\|SOURCE_PG15_IMAGE/);
+});
+
+test('normal deploy accepts only the audited PG15 final-capture image and matching runtime', (t) => {
+  const fixture = createFixture(t);
+  fs.appendFileSync(path.join(fixture.dir, '.env'), [
+    'NERYTH_SOURCE_PG15_COMPAT_MODE=final-capture',
+    'NERYTH_POSTGRES_IMAGE=ankane/pgvector@sha256:d3a9d8ac27bb7e05e333ef25b634d2625adaa85336ab729954b9e94859bf6fa7',
+    '',
+  ].join('\n'));
+  const result = spawnSync('bash', [path.join(fixture.dir, 'scripts', 'deploy.sh'), '--branch', 'release-test', '--expected-sha', expectedSha], {
+    cwd: fixture.dir,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PATH: `${path.join(fixture.dir, 'bin')}:${process.env.PATH}`,
+      HOME: fixture.dir,
+      NERYTH_STATE_DIR: path.join(fixture.dir, 'state'),
+      DEPLOY_MIN_FREE_GB: '1',
+      HARNESS_SCENARIO: fixture.scenarioFile,
+      HARNESS_RUNTIME: fixture.runtimeFile,
+      HARNESS_LOG: fixture.logFile,
+      HARNESS_EXPECTED_SHA: expectedSha,
+      HARNESS_MARKER_WRONG_OWNER: 'false',
+    },
+  });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.match(result.stdout, /Deployment complete/);
 });
 
 function runBootstrap(fixture, extraEnv = {}) {
@@ -168,7 +204,7 @@ test('missing WAL archive Compose contract fails before Git or build mutation', 
   fs.rmSync(path.join(fixture.dir, 'state', 'deployed-sha'));
   const result = runBootstrap(fixture);
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr + result.stdout, /missing the exact PG16 owner-only WAL archive contract/);
+  assert.match(result.stderr + result.stdout, /missing the exact release PostgreSQL owner-only WAL archive contract/);
   const commands = fs.readFileSync(fixture.logFile, 'utf8');
   assert.doesNotMatch(commands, /\["git","fetch"/);
   assert.doesNotMatch(commands, /"build"/);
@@ -182,7 +218,7 @@ test('live WAL archive drift fails before migrations and release marker commit',
   fs.rmSync(path.join(fixture.dir, 'state', 'deployed-sha'));
   const result = runBootstrap(fixture);
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr + result.stdout, /Live PostgreSQL WAL archive settings do not match/);
+  assert.match(result.stderr + result.stdout, /Live PostgreSQL version or WAL archive settings do not match/);
   const commands = fs.readFileSync(fixture.logFile, 'utf8');
   assert.doesNotMatch(commands, /"run".*"prisma","migrate","deploy"/);
   assert.equal(fs.existsSync(path.join(fixture.dir, 'state', 'deployed-sha')), false);

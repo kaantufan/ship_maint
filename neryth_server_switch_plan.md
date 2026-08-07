@@ -190,10 +190,15 @@ migrasyonu, ilk deploy veya DNS gate’i açılamaz.
     fail-closed kontrolle yapar. Inherited `DOCKER_HOST`/`DOCKER_CONTEXT`/`DOCKER_CONFIG` ve
     `COMPOSE_*` routing değişkenleri reddedilir; Compose project kimliği checkout’tan kanonik üretilir.
    `deploy.sh --bootstrap-empty-host` ile yapılır.
-11. PostgreSQL ve WAL init image’i aynı immutable
+11. PostgreSQL ve WAL init image'i aynı immutable
    `pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337`
    manifestine sabitlenir. Rol/bootstrap, migration, `vector`/`pgcrypto` extension ve 1536-boyutlu
-   vector probe owner-only one-off container’da çalışır; demo seed kesinlikle çalışmaz.
+   vector probe owner-only one-off container'da çalışır; demo seed kesinlikle çalışmaz.
+   Eski source PostgreSQL 15 ise yerinde major upgrade yapılmaz: yalnız final-capture penceresinde
+   `NERYTH_SOURCE_PG15_COMPAT_MODE=final-capture` ve immutable
+   `ankane/pgvector@sha256:d3a9d8ac27bb7e05e333ef25b634d2625adaa85336ab729954b9e94859bf6fa7`
+   birlikte kabul edilir. WAL contract aynı kalır; son signed PG15 dump hedef PG16'ya ileri-yönlü
+   restore edilir. Bu compatibility modu empty-host/target bootstrap'ta fail-closed reddedilir.
 12. İlk platform admin CLI’si yalnız boş control plane’de, credential’ı stdin/env-file üzerinden
     alarak çalışır. İkinci bootstrap ve concurrent yarış reddedilir. İlk login passkey/recovery
     enrollment tamamlanmadan privileged session açılamaz.

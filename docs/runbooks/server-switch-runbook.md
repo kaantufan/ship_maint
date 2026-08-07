@@ -484,6 +484,38 @@ fingerprint uyuşmazlığı varsa DNS değişimi **NO-GO**dur.
 - `CUTOVER_WRITE_MODE=blocked` test edilir.
 - Signed dış-aday receipt exact SHA/IP/image ID’leriyle tekrar doğrulanır.
 
+### 11.1 Eski PG15 kaynağı exact release'e hizalama
+
+Eski origin PostgreSQL 15 üzerinde kalıyorsa onu yerinde PG16'ya yükseltmek yasaktır. Son capture,
+PG15 `pg_dump` → yeni origin PG16 `pg_restore` ileri-yönlü sınırında yapılır. Kaynakta yalnız aşağıdaki
+immutable imaj ve açık compatibility modu kabul edilir; yeni/target host bu modu kullanamaz:
+
+```dotenv
+NERYTH_SOURCE_PG15_COMPAT_MODE=final-capture
+NERYTH_POSTGRES_IMAGE=ankane/pgvector@sha256:d3a9d8ac27bb7e05e333ef25b634d2625adaa85336ab729954b9e94859bf6fa7
+NERYTH_SCHEDULE_OWNER=legacy-cron
+CUTOVER_WRITE_MODE=enabled
+CUTOVER_CONTROL_PLANE_COMMISSIONING=false
+```
+
+Önce şifreli, imzalı ve immutable provider'a commit edilmiş `BACKUP_KIND=predeploy` seti kanıtlanır.
+Sonra kaynak checkout exact release SHA'ya fast-forward edilir; mevcut uygulama container'ları
+değiştirilmeden yalnız WAL spool ve aynı PG15 digest'li DB config'i etkinleştirilir:
+
+```bash
+docker compose -f docker-compose.prod.yml pull wal-archive-init db
+docker compose -f docker-compose.prod.yml up -d wal-archive-init
+docker compose -f docker-compose.prod.yml up -d db redis
+docker compose -f docker-compose.prod.yml exec -T db pg_isready \
+  -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}"
+```
+
+Container image ID'si değişmemeli; server major `15`, `archive_mode=on`, exact `archive_command`,
+`archive_timeout=300s` ve owner-only `0700` WAL spool read-back edilir. Ardından normal exact-SHA
+`deploy.sh` çalıştırılır. Deploy bu compatibility hattını yalnız exact legacy digest + PG15 runtime
+birlikteyse kabul eder; rastgele tag, PG16 target bootstrap veya sürüm/imaj uyuşmazlığı NO-GO'dur.
+Kaynak yazma modu 01:45 sınırına kadar `enabled` kalır.
+
 ## 12. Pazar 02:00–04:00 cutover
 
 ### 01:45

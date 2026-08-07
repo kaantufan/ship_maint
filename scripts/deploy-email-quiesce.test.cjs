@@ -201,6 +201,7 @@ if (args[0] === 'image' && args[1] === 'inspect') {
 }
 if (args[0] === 'image' || args[0] === 'builder') process.exit(0);
 if (action === 'config') {
+  const postgresImage = process.env.NERYTH_POSTGRES_IMAGE || 'pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337';
   if (scenario.invalidWalConfig) {
     process.stdout.write('{"services":{},"volumes":{}}\n');
   } else {
@@ -211,13 +212,13 @@ if (action === 'config') {
         worker: { image: 'neryth-app' },
         frontend: { build: { context: '.' } },
         db: {
-          image: 'pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337',
+          image: postgresImage,
           command: ['postgres', '-c', 'archive_mode=on', '-c', 'archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f', '-c', 'archive_timeout=300s'],
           depends_on: { 'wal-archive-init': { condition: 'service_completed_successfully' } },
           volumes: [{ type: 'volume', source: 'fixture_postgres_wal_archive', target: '/var/lib/postgresql/wal-archive' }],
         },
         'wal-archive-init': {
-          image: 'pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337',
+          image: postgresImage,
           user: '0:0',
           restart: 'no',
           command: ['install -d -m 0700 -o postgres -g postgres /var/lib/postgresql/wal-archive'],
@@ -272,8 +273,11 @@ if (action === 'exec') {
   if (tail.includes('psql')) {
     if (scenario.psqlFail && !input.includes('neryth:wal-archive-runtime')) process.exit(1);
     if (input.includes('neryth:wal-archive-runtime')) {
-      if (scenario.invalidWalRuntime) process.stdout.write('f|off||0\n');
-      else process.stdout.write('t|on|test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f|300\n');
+      if (scenario.invalidWalRuntime) process.stdout.write('150004|off||0\n');
+      else {
+        const version = process.env.NERYTH_SOURCE_PG15_COMPAT_MODE === 'final-capture' ? '150004' : '160010';
+        process.stdout.write(version + '|on|test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f|300\n');
+      }
     } else if (input.includes('neryth:migration-history')) process.stdout.write(scenario.migrationRows);
     else if (input.includes('neryth:app-sessions')) {
       const values = scenario.sessionCounts || ['0', '0'];

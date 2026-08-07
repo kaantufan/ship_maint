@@ -88,6 +88,8 @@ RECOVERY_COMPOSE_OVERRIDE=""
 RECOVERY_COMPOSE_OVERRIDE_STAGING=""
 MANIFEST_RUNNING_RELEASE_SHA=""
 CLOUDFLARE_AUTH_FILE=""
+PG16_IMAGE='pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337'
+SOURCE_PG15_IMAGE='ankane/pgvector@sha256:d3a9d8ac27bb7e05e333ef25b634d2625adaa85336ab729954b9e94859bf6fa7'
 
 cleanup_rollback_compose_override() {
     if [ -n "$ROLLBACK_COMPOSE_OVERRIDE_STAGING" ]; then
@@ -143,6 +145,7 @@ load_env_file_safely() {
         value="${BASH_REMATCH[2]}"
         case "$key" in
             SCRIPT_DIR|PROJECT_DIR|COMPOSE_FILE|STATE_DIR|DEPLOYED_SHA_FILE|CLOUDFLARE_AUTH_FILE|\
+            PG16_IMAGE|SOURCE_PG15_IMAGE|\
             SKIP_BACKUP|RESUME_FORWARD|BOOTSTRAP_EMPTY_HOST|NORMAL_DEPLOY_OPTION_USED|\
             DEPLOY_BRANCH|DEPLOY_EXPECTED_SHA|EXPECTED_SHA|PREVIOUS_RELEASE_SHA|\
             APP_REPLACEMENT_ATTEMPTED|MAINTENANCE_MODE|MIGRATION_STARTED|OLD_WRITERS_STOPPED|DEPLOY_COMMITTED|\
@@ -390,20 +393,38 @@ owner_psql() {
 }
 
 validate_postgres_wal_archive_compose_contract() {
-    local rendered
+    local rendered expected_image compat_mode
     command -v jq >/dev/null 2>&1 || {
         echo "❌ jq is required to validate the PostgreSQL WAL archive contract."
         return 1
     }
+    compat_mode="${NERYTH_SOURCE_PG15_COMPAT_MODE:-disabled}"
+    case "$compat_mode" in
+        disabled) expected_image="$PG16_IMAGE" ;;
+        final-capture) expected_image="$SOURCE_PG15_IMAGE" ;;
+        *)
+            echo "❌ NERYTH_SOURCE_PG15_COMPAT_MODE must be disabled or final-capture."
+            return 1
+            ;;
+    esac
+    if [ "$compat_mode" = final-capture ] && [ "${NERYTH_POSTGRES_IMAGE:-}" != "$SOURCE_PG15_IMAGE" ]; then
+        echo "❌ Source PG15 compatibility requires the exact audited legacy image digest."
+        return 1
+    fi
+    if [ "$compat_mode" = disabled ] && [ -n "${NERYTH_POSTGRES_IMAGE:-}" ] && \
+       [ "$NERYTH_POSTGRES_IMAGE" != "$PG16_IMAGE" ]; then
+        echo "❌ Production PostgreSQL image override is not the exact PG16 release digest."
+        return 1
+    fi
     rendered="$(docker compose -f "$COMPOSE_FILE" config --format json)" || {
         echo "❌ Production Compose configuration could not be rendered safely."
         return 1
     }
-    jq -e '
+    jq -e --arg expectedImage "$expected_image" '
       def wal_mount($service):
         [.services[$service].volumes[]? |
           select(.type == "volume" and .target == "/var/lib/postgresql/wal-archive")];
-      .services.db.image == "pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337" and
+      .services.db.image == $expectedImage and
       .services["wal-archive-init"].image == .services.db.image and
       .services["wal-archive-init"].user == "0:0" and
       .services["wal-archive-init"].restart == "no" and
@@ -421,25 +442,33 @@ validate_postgres_wal_archive_compose_contract() {
       (wal_mount("db")[0].source == wal_mount("wal-archive-init")[0].source) and
       (.volumes | has("postgres_wal_archive"))
     ' <<<"$rendered" >/dev/null || {
-        echo "❌ Production Compose is missing the exact PG16 owner-only WAL archive contract."
+        echo "❌ Production Compose is missing the exact release PostgreSQL owner-only WAL archive contract."
         return 1
     }
 }
 
 validate_postgres_wal_archive_runtime() {
-    local settings
+    local settings expected_version_pattern
+    case "${NERYTH_SOURCE_PG15_COMPAT_MODE:-disabled}" in
+        disabled) expected_version_pattern='^16[0-9]{4}\|' ;;
+        final-capture) expected_version_pattern='^15[0-9]{4}\|' ;;
+        *)
+            echo "❌ PostgreSQL runtime compatibility mode is invalid."
+            return 1
+            ;;
+    esac
     settings="$(owner_psql <<'SQL'
 /* neryth:wal-archive-runtime */
 SELECT
-  current_setting('server_version_num')::integer >= 160000
-    AND current_setting('server_version_num')::integer < 170000,
+  current_setting('server_version_num'),
   current_setting('archive_mode'),
   current_setting('archive_command'),
   (SELECT setting FROM pg_settings WHERE name = 'archive_timeout');
 SQL
 )" || return 1
-    [ "$settings" = 't|on|test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f|300' ] || {
-        echo "❌ Live PostgreSQL WAL archive settings do not match the PG16 release contract."
+    [[ "$settings" =~ $expected_version_pattern ]] && \
+      [ "${settings#*|}" = 'on|test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f|300' ] || {
+        echo "❌ Live PostgreSQL version or WAL archive settings do not match the exact release contract."
         return 1
     }
     docker compose -f "$COMPOSE_FILE" exec -T --user postgres db sh -eu -c '
@@ -1514,6 +1543,10 @@ fi
 load_env_file_safely .env || exit 1
 validate_and_export_caddy_env
 validate_postgres_wal_archive_compose_contract || exit 1
+if [ "$BOOTSTRAP_EMPTY_HOST" = true ] && [ "${NERYTH_SOURCE_PG15_COMPAT_MODE:-disabled}" != disabled ]; then
+    echo "❌ Empty-host bootstrap forbids the old-origin PG15 compatibility mode."
+    exit 2
+fi
 if [ "$BOOTSTRAP_EMPTY_HOST" = true ] && [ "${CUTOVER_WRITE_MODE:-blocked}" != blocked ]; then
     echo "❌ Empty-host bootstrap requires CUTOVER_WRITE_MODE=blocked."
     exit 2
