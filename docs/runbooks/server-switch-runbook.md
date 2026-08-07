@@ -335,10 +335,13 @@ Seçilen signed base set ve geçmiş bir UTC hedefiyle disposable drill:
 ./scripts/pitr-drill.sh \
   --set-id base_YYYYMMDD_HHMMSS \
   --target-utc YYYY-MM-DDTHH:MM:SSZ \
+  --end-wal TTTTTTTTLLLLLLLLSSSSSSSS \
   --evidence reports/pitr-drill-YYYYMMDD.json
 ```
 
-Evidence `status=passed`, signature/hash/vector/migration/data/application checks green ve süre
+`--end-wal`, hedef transaction sonrasında `wal-archive.sh --archive` ile imzalı olarak commit edilen
+`last-wal-archive.json.segment` değeridir; upload zamanı recovery sınırı olarak kullanılmaz. Evidence
+`status=passed`, signature/hash/vector/migration/data/application checks green ve süre
 14.400 saniyenin altında olmalıdır.
 
 ## 9. Kimlik ve mail commissioning

@@ -130,6 +130,19 @@ start_wal=$(printf '%s\n' "$backup_label" | sed -n \
 control_json=$(jq -c --arg start_lsn "$start_lsn" --arg start_wal "$start_wal" \
     '. + {start_lsn:$start_lsn,start_wal:$start_wal}' <<< "$control_json")
 
+# Freeze the post-backup boundary before any archive retries. The archive
+# worker may advance PostgreSQL repeatedly; sampling end_lsn afterwards would
+# sign an LSN newer than the WAL boundary actually committed off-site.
+end_control_json=$(docker compose -f "$COMPOSE_FILE" exec -T db \
+    psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -Atqc \
+    "WITH boundary AS (SELECT pg_current_wal_lsn() AS lsn) SELECT json_build_object('end_lsn', lsn::text, 'end_wal', pg_walfile_name(lsn)) FROM boundary;")
+echo "$end_control_json" | jq -e '
+  (.end_lsn | type == "string" and test("^[0-9A-F]+/[0-9A-F]+$"))
+  and (.end_wal | type == "string" and test("^[A-F0-9]{24}$"))
+' >/dev/null || { echo "PostgreSQL end-boundary metadata is invalid." >&2; exit 1; }
+required_end_wal=$(jq -r '.end_wal' <<< "$end_control_json")
+control_json=$(jq -c --argjson end_control "$end_control_json" '. + $end_control' <<< "$control_json")
+
 gpg --batch --yes --trust-model always --encrypt -r "${encryption_fingerprint}!" \
     -o "$cipher_path" "$plain_temp"
 rm -f -- "$plain_temp"
@@ -157,21 +170,13 @@ for _archive_attempt in 1 2 3 4 5 6 7 8 9 10; do
         echo "WAL archival did not produce a valid committed boundary." >&2
         exit 1
     }
-    [[ "$end_wal" < "$start_wal" ]] || break
+    [[ "$end_wal" < "$required_end_wal" ]] || break
     sleep 1
 done
-if [ -z "$end_wal" ] || [[ "$end_wal" < "$start_wal" ]]; then
-    echo "WAL archival did not reach the base backup start segment." >&2
+if [ -z "$end_wal" ] || [[ "$end_wal" < "$required_end_wal" ]]; then
+    echo "WAL archival did not reach the frozen base backup end segment." >&2
     exit 1
 fi
-
-end_lsn=$(docker compose -f "$COMPOSE_FILE" exec -T db \
-    psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" \
-    -Atqc 'SELECT pg_current_wal_lsn()::text;')
-[[ "$end_lsn" =~ ^[0-9A-F]+/[0-9A-F]+$ ]] || {
-    echo "PostgreSQL returned an invalid end LSN." >&2
-    exit 1
-}
 
 cipher_hash=$(_backup_manifest_sha256 "$cipher_path")
 cipher_bytes=$(wc -c < "$cipher_path" | tr -d '[:space:]')
@@ -181,11 +186,9 @@ jq -cn \
     --arg created_at "$created_at" \
     --arg path "db/base/${set_id}.tar.gpg" \
     --arg sha256 "$cipher_hash" \
-    --arg end_lsn "$end_lsn" \
-    --arg end_wal "$end_wal" \
     --argjson bytes "$cipher_bytes" \
     --argjson control "$control_json" \
-    '{version:1,kind:"postgresql-base",set_id:$set_id,created_at:$created_at,control:($control + {end_lsn:$end_lsn,end_wal:$end_wal}),artifact:{path:$path,sha256:$sha256,bytes:$bytes}}' \
+    '{version:1,kind:"postgresql-base",set_id:$set_id,created_at:$created_at,control:$control,artifact:{path:$path,sha256:$sha256,bytes:$bytes}}' \
     > "$manifest_path"
 chmod 600 "$cipher_path" "$manifest_path"
 sign_backup_manifest "$manifest_path" "$signature_path" "$BACKUP_SIGNING_FINGERPRINT"

@@ -21,8 +21,10 @@ test('PITR base backup creates an encrypted signed physical recovery point', () 
     assert.match(source, /end_wal/);
     assert.match(source, /tar -xOf "\$plain_temp" backup_label/);
     assert.match(source, /START WAL LOCATION/);
-    assert.doesNotMatch(source, /pg_walfile_name\(pg_current_wal_lsn\(\)\)/);
-    assert.match(source, /WAL archival did not reach the base backup start segment/);
+    assert.doesNotMatch(source, /'start_wal'[^\n]*pg_current_wal_lsn/);
+    assert.match(source, /WITH boundary AS \(SELECT pg_current_wal_lsn\(\) AS lsn\)/);
+    assert.match(source, /required_end_wal/);
+    assert.match(source, /WAL archival did not reach the frozen base backup end segment/);
     assert.match(source, /No completed WAL segment was committed/);
     assert.match(source, /if ! grep -Fxq/);
     assert.match(source, /trap cleanup EXIT/);

@@ -28,6 +28,8 @@ test('PITR drill contract is disposable, signed, bounded, and includes required 
   assert.match(source, /docker rm -f "\$APP_CONTAINER"/);
   assert.match(source, /docker rm -f "\$DB_CONTAINER"/);
   assert.match(source, /sh -c 'rm -rf -- \/work\/data \/work\/wal'/);
+  assert.match(source, /for _cleanup_attempt in 1 2 3/);
+  assert.match(source, /END_WAL predates the selected base backup/);
   assert.match(source, /RECOVERY_TARGET_TIME="\$\{TARGET_UTC\/T\/ \}"/);
   assert.match(source, /RECOVERY_TARGET_TIME="\$\{RECOVERY_TARGET_TIME%Z\}\+00"/);
 });
@@ -44,7 +46,8 @@ test('PITR tar policy accepts one pg_basebackup dot prefix and rejects traversal
 test('PITR drill dry-run is provider-safe', () => {
   const output = execFileSync('bash', [script,
     '--set-id', 'base_20260805_010203',
-    '--target-utc', '2026-08-05T01:30:00Z', '--dry-run',
+    '--target-utc', '2026-08-05T01:30:00Z',
+    '--end-wal', '00000001000000000000000A', '--dry-run',
   ], { encoding: 'utf8' });
   assert.match(output, /DRY RUN/);
   assert.doesNotMatch(output, /rclone|docker run/);
@@ -53,14 +56,16 @@ test('PITR drill dry-run is provider-safe', () => {
 test('PITR drill rejects future and pre-base-shaped targets before provider access', () => {
   const future = spawnSync('bash', [script,
     '--set-id', 'base_20260805_010203',
-    '--target-utc', '2999-01-01T00:00:00Z', '--dry-run',
+    '--target-utc', '2999-01-01T00:00:00Z',
+    '--end-wal', '00000001000000000000000A', '--dry-run',
   ], { encoding: 'utf8' });
   assert.equal(future.status, 2);
   assert.match(future.stderr, /future/);
 
   const invalid = spawnSync('bash', [script,
     '--set-id', 'base_20260805_010203',
-    '--target-utc', '2026-02-30T00:00:00Z', '--dry-run',
+    '--target-utc', '2026-02-30T00:00:00Z',
+    '--end-wal', '00000001000000000000000A', '--dry-run',
   ], { encoding: 'utf8' });
   assert.equal(invalid.status, 2);
   assert.match(invalid.stderr, /real calendar/);

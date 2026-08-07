@@ -10,18 +10,20 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
 SET_ID=""
 TARGET_UTC=""
+END_WAL=""
 EVIDENCE_PATH=""
 DRY_RUN=false
 START_EPOCH=$(date -u +%s)
 
 usage() {
-    echo "Usage: $0 --set-id base_YYYYMMDD_HHMMSS --target-utc YYYY-MM-DDTHH:MM:SSZ [--evidence PATH] [--dry-run]"
+    echo "Usage: $0 --set-id base_YYYYMMDD_HHMMSS --target-utc YYYY-MM-DDTHH:MM:SSZ --end-wal TTTTTTTTLLLLLLLLSSSSSSSS [--evidence PATH] [--dry-run]"
 }
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --set-id) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; SET_ID="$2"; shift ;;
         --target-utc) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; TARGET_UTC="$2"; shift ;;
+        --end-wal) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; END_WAL="$2"; shift ;;
         --evidence) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; EVIDENCE_PATH="$2"; shift ;;
         --dry-run) DRY_RUN=true ;;
         -h|--help) usage; exit 0 ;;
@@ -36,6 +38,10 @@ done
 }
 [[ "$TARGET_UTC" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || {
     echo "TARGET_UTC must be a second-precision UTC timestamp." >&2
+    exit 2
+}
+[[ "$END_WAL" =~ ^[A-F0-9]{24}$ ]] || {
+    echo "END_WAL must be an exact PostgreSQL WAL segment name." >&2
     exit 2
 }
 target_epoch=$(date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$TARGET_UTC" +%s 2>/dev/null \
@@ -84,7 +90,7 @@ if [ -f "${PROJECT_DIR}/.env" ]; then
 fi
 
 if [ "$DRY_RUN" = true ]; then
-    echo "DRY RUN: verify signed base/WAL provenance, restore into disposable PostgreSQL 16/pgvector, run data/vector/migration/application smoke checks, then destroy it."
+    echo "DRY RUN: verify signed base/WAL provenance through the exact end WAL, restore into disposable PostgreSQL 16/pgvector, run data/vector/migration/application smoke checks, then destroy it."
     exit 0
 fi
 
@@ -155,9 +161,14 @@ cleanup() {
         # The disposable PostgreSQL container owns the recovered data as its
         # postgres UID. Remove those exact children through the same pinned
         # image so signal/failure cleanup never leaves undeletable plaintext.
-        docker run --rm --user 0 -v "${WORK_DIR}:/work" \
-            "$PITR_POSTGRES_IMAGE" sh -c 'rm -rf -- /work/data /work/wal' \
-            >/dev/null 2>&1 || true
+        for _cleanup_attempt in 1 2 3; do
+            if docker run --rm --user 0 -v "${WORK_DIR}:/work" \
+                "$PITR_POSTGRES_IMAGE" sh -c 'rm -rf -- /work/data /work/wal' \
+                >/dev/null 2>&1; then
+                break
+            fi
+            sleep 1
+        done
     fi
     rm -rf -- "$WORK_DIR"
 }
@@ -248,6 +259,10 @@ tar -xf "$BASE_PLAIN" -C "$DATA_DIR" --no-same-owner
 rm -f -- "$BASE_PLAIN"
 
 start_wal=$(jq -r '.control.start_wal' "$BASE_MANIFEST")
+[[ "$END_WAL" < "$start_wal" ]] && {
+    echo "END_WAL predates the selected base backup." >&2
+    exit 2
+}
 wal_listing=$(rclone --config "$RCLONE_CONTRACT" lsf \
     "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/wal/" --files-only | LC_ALL=C sort)
 boundary_reached=false
@@ -260,7 +275,7 @@ while IFS= read -r manifest_name; do
     if [[ "$archive_name" =~ ^[A-F0-9]{24}$ ]]; then
         is_segment=true
         [[ "$archive_name" < "$start_wal" ]] && continue
-        [ "$boundary_reached" != true ] || continue
+        [[ "$archive_name" > "$END_WAL" ]] && continue
     fi
     wal_manifest="${WORK_DIR}/${archive_name}.manifest.json"
     wal_signature="${wal_manifest}.asc"
@@ -279,17 +294,11 @@ while IFS= read -r manifest_name; do
     verify_manifest_artifact "$wal_manifest" "$wal_cipher" "db/wal/${archive_name}.gpg"
     gpg --batch --yes --output "${WAL_DIR}/${archive_name}" --decrypt "$wal_cipher" >/dev/null 2>&1
     [ -s "${WAL_DIR}/${archive_name}" ] || { echo "Decrypted PostgreSQL recovery file is empty." >&2; exit 1; }
-    wal_created_at=$(jq -r '.created_at' "$wal_manifest")
-    wal_epoch=$(date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$wal_created_at" +%s 2>/dev/null \
-        || date -u -d "$wal_created_at" +%s 2>/dev/null) || {
-        echo "WAL creation time is invalid." >&2
-        exit 1
-    }
     if [ "$is_segment" = true ]; then
         wal_count=$((wal_count + 1))
         last_wal="$archive_name"
     fi
-    if [ "$is_segment" = true ] && [ "$wal_epoch" -ge "$target_epoch" ]; then
+    if [ "$is_segment" = true ] && [ "$archive_name" = "$END_WAL" ]; then
         boundary_reached=true
     fi
 done <<< "$wal_listing"
@@ -374,11 +383,11 @@ duration_seconds=$((end_epoch - START_EPOCH))
 
 evidence_json=$(jq -cn \
     --arg set_id "$SET_ID" --arg target_utc "$TARGET_UTC" \
-    --arg last_wal "$last_wal" --arg completed_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --arg end_wal "$END_WAL" --arg last_wal "$last_wal" --arg completed_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --argjson duration "$duration_seconds" --argjson wal_count "$wal_count" \
     --argjson rto_limit "$PITR_RTO_MAX_SECONDS" \
     --argjson checks "$verification_json" \
-    '{version:1,kind:"pitr-drill",status:"passed",set_id:$set_id,target_utc:$target_utc,last_wal:$last_wal,wal_segments:$wal_count,duration_seconds:$duration,rto_limit_seconds:$rto_limit,checks:$checks,application_smoke:"passed",completed_at:$completed_at}')
+    '{version:1,kind:"pitr-drill",status:"passed",set_id:$set_id,target_utc:$target_utc,end_wal:$end_wal,last_wal:$last_wal,wal_segments:$wal_count,duration_seconds:$duration,rto_limit_seconds:$rto_limit,checks:$checks,application_smoke:"passed",completed_at:$completed_at}')
 if [ -n "$EVIDENCE_PATH" ]; then
     evidence_temp=$(mktemp "${evidence_parent}/.pitr-evidence.XXXXXX")
     printf '%s\n' "$evidence_json" > "$evidence_temp"
