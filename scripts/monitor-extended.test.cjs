@@ -21,6 +21,7 @@ test('deploy pre-commit monitor proves explicit SHA and images without mutating 
   assert.match(source, /MONITOR_EXPECTED_REPO_SHA/);
   assert.match(source, /MONITOR_EXPECTED_RELEASE_SHA/);
   assert.match(source, /MONITOR_EXPECTED_BACKEND_IMAGE/);
+  assert.match(source, /image digest mismatch \(expected=\$\{marker_image\}, actual=\$\{image_id\}\)/);
   assert.match(source, /External monitor handoffs: skipped during deploy pre-commit/);
   assert.match(source, /\[ "\$MONITOR_MODE" != scheduled \] \|\| rm -f/);
   assert.match(source, /All deploy pre-commit checks passed/);

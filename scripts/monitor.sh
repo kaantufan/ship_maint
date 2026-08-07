@@ -470,7 +470,7 @@ check_release_identity() {
                 frontend) marker_image="$MONITOR_EXPECTED_FRONTEND_IMAGE" ;;
             esac
             [ "$image_id" = "$marker_image" ] || {
-                log "❌ Pre-commit identity: ${service} image digest mismatch"
+                log "❌ Pre-commit identity: ${service} image digest mismatch (expected=${marker_image}, actual=${image_id})"
                 return 1
             }
         done
