@@ -727,11 +727,17 @@ send_failure_alert() {
         return 1
     fi
     if command -v mail >/dev/null 2>&1; then
-        printf 'Neryth monitor detected %s issue(s) at %s. Review the owner-only monitor log.\n' \
-            "$issue_count" "$TIMESTAMP" | mail -s "$subject" "$ALERT_EMAIL_TO"
+        if ! printf 'Neryth monitor detected %s issue(s) at %s. Review the owner-only monitor log.\n' \
+            "$issue_count" "$TIMESTAMP" | mail -s "$subject" "$ALERT_EMAIL_TO"; then
+            log "❌ Alert delivery: local mail transport rejected the notification"
+            return 1
+        fi
     elif command -v sendmail >/dev/null 2>&1; then
-        printf 'To: %s\nSubject: %s\n\nNeryth monitor detected %s issue(s) at %s. Review the owner-only monitor log.\n' \
-            "$ALERT_EMAIL_TO" "$subject" "$issue_count" "$TIMESTAMP" | sendmail -t
+        if ! printf 'To: %s\nSubject: %s\n\nNeryth monitor detected %s issue(s) at %s. Review the owner-only monitor log.\n' \
+            "$ALERT_EMAIL_TO" "$subject" "$issue_count" "$TIMESTAMP" | sendmail -t; then
+            log "❌ Alert delivery: local mail transport rejected the notification"
+            return 1
+        fi
     else
         log "❌ Alert delivery: no local mail transport is installed"
         return 1

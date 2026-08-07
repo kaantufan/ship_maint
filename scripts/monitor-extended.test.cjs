@@ -34,6 +34,9 @@ test('alerts use configuration and do not hardcode the owner mailbox', () => {
   const alertSource = source.slice(alertStart, alertEnd);
 
   assert.match(source, /ALERT_EMAIL_TO="\$\{ALERT_EMAIL_TO:-\}"/);
+  assert.match(alertSource, /local mail transport rejected the notification/);
+  assert.match(alertSource, /if ! printf[\s\S]*\| mail -s/);
+  assert.match(alertSource, /if ! printf[\s\S]*\| sendmail -t/);
   assert.doesNotMatch(alertSource, /support\.neryth@gmail\.com/);
   assert.doesNotMatch(alertSource, /TODO: Send alert/);
 });
