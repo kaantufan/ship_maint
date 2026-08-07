@@ -24,6 +24,7 @@ CHECK_LANDING="${CHECK_LANDING:-true}"
 NODE_ENV="${NODE_ENV:-development}"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
 STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
+MONITOR_MODE="${MONITOR_MODE:-scheduled}"
 BACKUP_MAX_AGE_SECONDS="${BACKUP_MAX_AGE_SECONDS:-93600}"
 WAL_ARCHIVE_MAX_AGE_SECONDS="${WAL_ARCHIVE_MAX_AGE_SECONDS:-3900}"
 QUEUE_WAITING_MAX="${QUEUE_WAITING_MAX:-200}"
@@ -42,6 +43,22 @@ else
     INDEPENDENT_UPTIME_REQUIRED="${INDEPENDENT_UPTIME_REQUIRED:-false}"
 fi
 TIMESTAMP=$(date '+%Y-%m-%d %H:%M:%S')
+
+case "$MONITOR_MODE" in
+    scheduled|deploy-precommit) ;;
+    *) echo 'MONITOR_MODE must be scheduled or deploy-precommit.' >&2; exit 2 ;;
+esac
+if [ "$MONITOR_MODE" = deploy-precommit ]; then
+    for expected in \
+        MONITOR_EXPECTED_REPO_SHA MONITOR_EXPECTED_RELEASE_SHA \
+        MONITOR_EXPECTED_BACKEND_IMAGE MONITOR_EXPECTED_WORKER_IMAGE MONITOR_EXPECTED_FRONTEND_IMAGE; do
+        value="${!expected:-}"
+        case "$expected" in
+            *_SHA) [[ "$value" =~ ^[a-f0-9]{40}$ ]] ;;
+            *_IMAGE) [[ "$value" =~ ^sha256:[a-f0-9]{64}$ ]] ;;
+        esac || { echo "${expected} is invalid for deploy-precommit monitoring." >&2; exit 2; }
+    done
+fi
 
 command -v flock >/dev/null 2>&1 || { echo 'flock is required for monitor serialization.' >&2; exit 1; }
 exec 9>"${PROJECT_DIR}/logs/.monitor.lock"
@@ -437,6 +454,29 @@ write_monitor_success_marker() {
 
 check_release_identity() {
     local expected_sha current_sha service container_id image_id marker_sha marker_image
+    if [ "$MONITOR_MODE" = deploy-precommit ]; then
+        current_sha=$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || true)
+        [ "$current_sha" = "$MONITOR_EXPECTED_REPO_SHA" ] || {
+            log "❌ Pre-commit identity: repository HEAD mismatch"
+            return 1
+        }
+        for service in backend worker frontend; do
+            container_id=$(docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)
+            [ -n "$container_id" ] || { log "❌ Pre-commit identity: ${service} container missing"; return 1; }
+            image_id=$(docker inspect --format '{{.Image}}' "$container_id" 2>/dev/null || true)
+            case "$service" in
+                backend) marker_image="$MONITOR_EXPECTED_BACKEND_IMAGE" ;;
+                worker) marker_image="$MONITOR_EXPECTED_WORKER_IMAGE" ;;
+                frontend) marker_image="$MONITOR_EXPECTED_FRONTEND_IMAGE" ;;
+            esac
+            [ "$image_id" = "$marker_image" ] || {
+                log "❌ Pre-commit identity: ${service} image digest mismatch"
+                return 1
+            }
+        done
+        log "✅ Pre-commit identity: release ${MONITOR_EXPECTED_RELEASE_SHA} and exact container images match"
+        return 0
+    fi
     if [ -L "$STATE_DIR" ] || [ ! -d "$STATE_DIR" ]; then
         log "❌ Release identity: state directory is missing or unsafe"
         return 1
@@ -717,11 +757,14 @@ send_uptime_heartbeat() {
 
 # Main
 log "=== Health Check ==="
-rm -f -- "${STATE_DIR}/last-monitor-success.json"
+[ "$MONITOR_MODE" != scheduled ] || rm -f -- "${STATE_DIR}/last-monitor-success.json"
 
 errors=0
 check_numeric_configuration || errors=$((errors + 1))
-if check_sentry_cron_configuration; then
+if [ "$MONITOR_MODE" = deploy-precommit ]; then
+    log "ℹ️  External monitor handoffs: skipped during deploy pre-commit"
+    sentry_checkin_id=""
+elif check_sentry_cron_configuration; then
     if [ -n "${SENTRY_DSN:-}" ] && [ -n "${SENTRY_CRON_MONITOR_SLUG:-}" ]; then
         sentry_checkin_id=$(new_sentry_checkin_id || true)
         if [ -z "$sentry_checkin_id" ] || ! send_sentry_checkin "$sentry_checkin_id" in_progress; then
@@ -759,12 +802,19 @@ check_freshness_marker "Nightly backup" "${STATE_DIR}/last-backup.json" "$BACKUP
 check_freshness_marker "WAL archive" "${STATE_DIR}/last-wal-archive.json" "$WAL_ARCHIVE_MAX_AGE_SECONDS" false || errors=$((errors + 1))
 if [ $errors -gt 0 ]; then
     log "⚠️  ${errors} issue(s) detected!"
+    if [ "$MONITOR_MODE" = deploy-precommit ]; then
+        exit 1
+    fi
     if [ -n "$sentry_checkin_id" ]; then
         send_sentry_checkin "$sentry_checkin_id" error || log "❌ Sentry Cron: error check-in failed"
     fi
     send_failure_alert "$errors" || true
     exit 1
 else
+    if [ "$MONITOR_MODE" = deploy-precommit ]; then
+        log "✅ All deploy pre-commit checks passed"
+        exit 0
+    fi
     if ! send_uptime_heartbeat; then
         log "⚠️  Independent uptime handoff failed"
         if [ -n "$sentry_checkin_id" ]; then

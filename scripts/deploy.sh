@@ -957,10 +957,22 @@ wait_for_health() {
     local attempts="${2:-12}"
     local check_service_worker="${3:-true}"
     local check_landing="${4:-true}"
+    local expected_repo_sha="${5:-}"
+    local expected_release_sha="${6:-}"
+    local expected_backend_image="${7:-}"
+    local expected_worker_image="${8:-}"
+    local expected_frontend_image="${9:-}"
     local attempt
 
     for attempt in $(seq 1 "$attempts"); do
-        if CHECK_SERVICE_WORKER="$check_service_worker" CHECK_LANDING="$check_landing" "${SCRIPT_DIR}/monitor.sh"; then
+        if MONITOR_MODE=deploy-precommit \
+            MONITOR_EXPECTED_REPO_SHA="$expected_repo_sha" \
+            MONITOR_EXPECTED_RELEASE_SHA="$expected_release_sha" \
+            MONITOR_EXPECTED_BACKEND_IMAGE="$expected_backend_image" \
+            MONITOR_EXPECTED_WORKER_IMAGE="$expected_worker_image" \
+            MONITOR_EXPECTED_FRONTEND_IMAGE="$expected_frontend_image" \
+            CHECK_SERVICE_WORKER="$check_service_worker" CHECK_LANDING="$check_landing" \
+            "${SCRIPT_DIR}/monitor.sh"; then
             return 0
         fi
         echo "   ${label} not healthy yet (${attempt}/${attempts})..."
@@ -1360,7 +1372,9 @@ resume_forward_deployment() {
     NEW_SHA="$EXPECTED_SHA"
     docker compose -f "$COMPOSE_FILE" -f "$RECOVERY_COMPOSE_OVERRIDE" \
         up -d --no-build --no-deps backend worker frontend
-    if ! wait_for_health "Forward recovery" 12; then
+    if ! wait_for_health "Forward recovery" 12 true true \
+        "$EXPECTED_SHA" "$EXPECTED_SHA" \
+        "$NEW_BACKEND_IMAGE_ID" "$NEW_WORKER_IMAGE_ID" "$NEW_FRONTEND_IMAGE_ID"; then
         echo "❌ Forward-recovered services did not become healthy."
         false
     fi
@@ -1451,7 +1465,9 @@ deployment_failed() {
                    [ "$worker_rollback_id" != "$WORKER_IMAGE_ID" ] || \
                    [ "$frontend_rollback_id" != "$FRONTEND_IMAGE_ID" ]; then
                     echo "❌ CRITICAL: rollback containers do not match the snapshotted image IDs."
-                elif wait_for_health "Rollback" 12 false false; then
+                elif wait_for_health "Rollback" 12 false false \
+                    "$EXPECTED_SHA" "$RUNNING_RELEASE_SHA" \
+                    "$BACKEND_IMAGE_ID" "$WORKER_IMAGE_ID" "$FRONTEND_IMAGE_ID"; then
                     echo "✅ Application image rollback is healthy."
                 else
                     echo "❌ Rollback containers started but did not pass health checks."
@@ -1971,7 +1987,9 @@ if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
         false
     fi
 else
-    if ! wait_for_health "Application" 12; then
+    if ! wait_for_health "Application" 12 true true \
+        "$NEW_SHA" "$NEW_SHA" \
+        "$NEW_BACKEND_IMAGE_ID" "$NEW_WORKER_IMAGE_ID" "$NEW_FRONTEND_IMAGE_ID"; then
         echo "❌ Application did not become healthy within 60 seconds."
         false
     fi

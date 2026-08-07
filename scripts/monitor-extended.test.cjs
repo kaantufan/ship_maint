@@ -16,6 +16,16 @@ test('production monitor covers release, dependencies, queues, delivery, recover
   ]) assert.match(source, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
 
+test('deploy pre-commit monitor proves explicit SHA and images without mutating scheduled evidence', () => {
+  assert.match(source, /MONITOR_MODE="\$\{MONITOR_MODE:-scheduled\}"/);
+  assert.match(source, /MONITOR_EXPECTED_REPO_SHA/);
+  assert.match(source, /MONITOR_EXPECTED_RELEASE_SHA/);
+  assert.match(source, /MONITOR_EXPECTED_BACKEND_IMAGE/);
+  assert.match(source, /External monitor handoffs: skipped during deploy pre-commit/);
+  assert.match(source, /\[ "\$MONITOR_MODE" != scheduled \] \|\| rm -f/);
+  assert.match(source, /All deploy pre-commit checks passed/);
+});
+
 test('alerts use configuration and do not hardcode the owner mailbox', () => {
   const alertStart = source.indexOf('send_failure_alert() {');
   const alertEnd = source.indexOf('\nsend_uptime_heartbeat() {', alertStart);
