@@ -104,7 +104,7 @@ test('proved-empty bootstrap proceeds without requiring a historical deployed ma
   assert.equal(JSON.parse(fs.readFileSync(path.join(fixture.dir, 'state', 'release-image-digests.json'), 'utf8')).sha, expectedSha);
 });
 
-test('proved-empty bootstrap resolves built image IDs before any service container exists', (t) => {
+test('deploy resolves newly built image IDs from configured tags rather than attached containers', (t) => {
   const fixture = createFixture(t);
   const scenario = JSON.parse(fs.readFileSync(fixture.scenarioFile, 'utf8'));
   scenario.emptyHostComposeImages = true;
@@ -119,7 +119,7 @@ test('proved-empty bootstrap resolves built image IDs before any service contain
 
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const commands = fs.readFileSync(fixture.logFile, 'utf8');
-  assert.match(commands, /\["docker","compose".*"images","-q","backend"\]/);
+  assert.doesNotMatch(commands, /\["docker","compose".*"images","-q","backend"\]/);
   assert.match(commands, /\["docker","compose".*"config","--format","json"\]/);
   assert.match(commands, /\["docker","image","inspect","--format","\{\{\.Id\}\}","neryth-app"\]/);
   assert.match(commands, /\["docker","image","inspect","--format","\{\{\.Id\}\}","neryth-frontend"\]/);

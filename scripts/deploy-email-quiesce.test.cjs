@@ -250,10 +250,19 @@ if (action === 'ps') {
 if (action === 'images') {
   const runtime = readRuntime(runtimePath);
   const service = tail.at(-1);
-  if (!scenario.emptyHostComposeImages) process.stdout.write(runtime.newImages[service] + '\n');
+  if (!scenario.emptyHostComposeImages && runtime.services[service]) {
+    process.stdout.write(runtime.services[service].image + '\n');
+  }
   process.exit(0);
 }
-if (action === 'build') process.exit(scenario.buildFail ? 1 : 0);
+if (action === 'build') {
+  if (scenario.buildFail) process.exit(1);
+  updateRuntime(runtimePath, runtime => {
+    runtime.imageTags['neryth-app'] = runtime.newImages.backend;
+    runtime.imageTags['neryth-frontend'] = runtime.newImages.frontend;
+  }, runtimeOptions);
+  process.exit(0);
+}
 if (action === 'exec') {
   if (tail.includes('pg_isready')) process.exit(0);
   if (tail.includes('--user') && tail.includes('postgres') && tail.includes('sh')) {
