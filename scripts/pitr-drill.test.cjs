@@ -12,7 +12,7 @@ test('PITR drill contract is disposable, signed, bounded, and includes required 
   const source = fs.readFileSync(script, 'utf8');
   for (const required of [
     'verify_exact_signature', 'BACKUP_SIGNING_FINGERPRINT', 'verify_manifest_artifact',
-    'recovery_target_time', 'pg_is_in_recovery()', 'PITR_RTO_MAX_SECONDS',
+    'recovery_target_time', 'RECOVERY_TARGET_TIME', 'pg_is_in_recovery()', 'PITR_RTO_MAX_SECONDS',
     '_prisma_migrations', "extname IN ('vector','pgcrypto')", 'vector_probe',
     'postgres_major', 'vector_dimensions', 'ARRAY[1536]', 'write_pitr_app_env',
     'companies', 'facilities', 'work_orders', '/api/health/ready',
@@ -25,6 +25,8 @@ test('PITR drill contract is disposable, signed, bounded, and includes required 
   assert.match(source, /trap 'exit 143' TERM/);
   assert.doesNotMatch(source, /trap cleanup EXIT HUP INT TERM/);
   assert.match(source, /validate-tar-list\.awk/);
+  assert.match(source, /RECOVERY_TARGET_TIME="\$\{TARGET_UTC\/T\/ \}"/);
+  assert.match(source, /RECOVERY_TARGET_TIME="\$\{RECOVERY_TARGET_TIME%Z\}\+00"/);
 });
 
 test('PITR tar policy accepts one pg_basebackup dot prefix and rejects traversal', () => {

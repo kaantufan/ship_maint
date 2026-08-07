@@ -52,6 +52,11 @@ normalized_target=$(date -u -r "$target_epoch" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
     echo "TARGET_UTC is not a real calendar timestamp." >&2
     exit 2
 }
+# PostgreSQL 16 does not accept the API-facing RFC 3339 T/Z spelling for
+# recovery_target_time. Preserve the validated instant while rendering the
+# explicit SQL configuration timestamp syntax it accepts.
+RECOVERY_TARGET_TIME="${TARGET_UTC/T/ }"
+RECOVERY_TARGET_TIME="${RECOVERY_TARGET_TIME%Z}+00"
 now_epoch=$(date -u +%s)
 if [ "$target_epoch" -gt "$now_epoch" ]; then
     echo "TARGET_UTC cannot be in the future." >&2
@@ -289,7 +294,7 @@ done <<< "$wal_listing"
 # Recovery uses only disposable paths and an isolated Docker network. Trust auth
 # is deliberately added only to this disposable copy; production is untouched.
 printf '%s\n' "restore_command = 'cp /wal/%f %p'" \
-    "recovery_target_time = '${TARGET_UTC}'" \
+    "recovery_target_time = '${RECOVERY_TARGET_TIME}'" \
     "recovery_target_action = 'promote'" >> "${DATA_DIR}/postgresql.auto.conf"
 touch "${DATA_DIR}/recovery.signal"
 printf '%s\n' 'host all all all trust' >> "${DATA_DIR}/pg_hba.conf"
