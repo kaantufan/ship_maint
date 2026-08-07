@@ -313,7 +313,15 @@ printf '%s\n' "restore_command = 'cp /wal/%f %p'" \
     "recovery_target_time = '${RECOVERY_TARGET_TIME}'" \
     "recovery_target_action = 'promote'" >> "${DATA_DIR}/postgresql.auto.conf"
 touch "${DATA_DIR}/recovery.signal"
-printf '%s\n' 'host all all all trust' >> "${DATA_DIR}/pg_hba.conf"
+[ -f "${DATA_DIR}/pg_hba.conf" ] && [ ! -L "${DATA_DIR}/pg_hba.conf" ] || {
+    echo "Recovered pg_hba.conf is unavailable or unsafe." >&2
+    exit 1
+}
+HBA_TEMP=$(mktemp "${DATA_DIR}/.pg_hba.conf.XXXXXX")
+printf '%s\n' 'host all all all trust' > "$HBA_TEMP"
+cat "${DATA_DIR}/pg_hba.conf" >> "$HBA_TEMP"
+chmod 600 "$HBA_TEMP"
+mv -f -- "$HBA_TEMP" "${DATA_DIR}/pg_hba.conf"
 docker run --rm --user 0 -v "${DATA_DIR}:/data" -v "${WAL_DIR}:/wal" \
     "$PITR_POSTGRES_IMAGE" sh -c 'chown -R postgres:postgres /data /wal && chmod 700 /data' >/dev/null
 docker network create "$NETWORK_NAME" >/dev/null

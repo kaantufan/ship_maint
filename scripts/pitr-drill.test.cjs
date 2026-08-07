@@ -33,6 +33,9 @@ test('PITR drill contract is disposable, signed, bounded, and includes required 
   assert.match(source, /array_fill\(1::real, ARRAY\[1536\]\)::vector <=>/);
   assert.match(source, /\.extensions == 1/);
   assert.match(source, /PITR verification aggregates/);
+  assert.match(source, /HBA_TEMP=\$\(mktemp/);
+  assert.match(source, /printf '%s\\n' 'host all all all trust' > "\$HBA_TEMP"/);
+  assert.match(source, /cat "\$\{DATA_DIR\}\/pg_hba\.conf" >> "\$HBA_TEMP"/);
   assert.match(source, /RECOVERY_TARGET_TIME="\$\{TARGET_UTC\/T\/ \}"/);
   assert.match(source, /RECOVERY_TARGET_TIME="\$\{RECOVERY_TARGET_TIME%Z\}\+00"/);
 });
