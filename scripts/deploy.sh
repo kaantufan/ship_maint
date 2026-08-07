@@ -1384,6 +1384,7 @@ resume_forward_deployment() {
 
 deployment_failed() {
     local exit_code="${1:-1}"
+    local failure_line="${2:-unknown}"
     local marker_sha=""
     local backend_rollback_id
     local worker_rollback_id
@@ -1405,6 +1406,7 @@ deployment_failed() {
 
     echo ""
     echo "❌ Deployment failed (exit ${exit_code})."
+    echo "   Failure line: ${failure_line}"
     echo "   Previous release: ${RUNNING_RELEASE_SHA}"
     echo "   Attempted commit: ${NEW_SHA}"
 
@@ -1467,7 +1469,7 @@ deployment_failed() {
     exit "$exit_code"
 }
 
-trap 'deployment_failed $?' ERR
+trap 'deployment_failed $? "$LINENO"' ERR
 trap 'deployment_failed 130' INT
 trap 'deployment_failed 143' TERM
 trap 'deployment_failed 129' HUP

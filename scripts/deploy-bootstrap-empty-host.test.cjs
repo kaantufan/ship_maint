@@ -219,6 +219,8 @@ test('fresh deployment failure stops writers and preserves state for diagnosis',
   assert.match(failed, /BOOTSTRAP_EMPTY_HOST/);
   assert.match(failed, /stop_current_writers_fail_closed/);
   assert.doesNotMatch(failed, /docker volume (?:rm|prune)/);
+  assert.match(failed, /Failure line/);
+  assert.match(source, /trap 'deployment_failed \$\? "\$LINENO"' ERR/);
 });
 
 test('fresh host requires systemd as the single recurring schedule owner', () => {
