@@ -390,50 +390,57 @@ fixture_command() {
 cleanup() {
   local original_exit=$?
   local cleanup_failed=0
+  local cleanup_failures=""
   local zero_receipt="unavailable"
   [[ "$CLEANUP_RUNNING" == 0 ]] || exit "$original_exit"
   CLEANUP_RUNNING=1
   trap - EXIT INT TERM
   set +e
 
-  terminate_recorded_tree "$ACTIVE_TEST_PID" "$ACTIVE_TEST_PID_MARKER" || cleanup_failed=1
-  terminate_attested_pid "$SIDECAR_PID" "$SIDECAR_PID_MARKER" "$SIDECAR_PORT" || cleanup_failed=1
-  terminate_recorded_pid "$SIDECAR_LAUNCH_PID" "$SIDECAR_LAUNCH_PID_MARKER" || cleanup_failed=1
-  terminate_attested_pid "$BACKEND_PID" "$BACKEND_PID_MARKER" "$BACKEND_PORT" || cleanup_failed=1
-  terminate_recorded_pid "$BACKEND_LAUNCH_PID" "$BACKEND_LAUNCH_PID_MARKER" || cleanup_failed=1
-  reap_recorded_pid "$ACTIVE_TEST_PID" || cleanup_failed=1
-  reap_recorded_pid "$SIDECAR_LAUNCH_PID" || cleanup_failed=1
-  reap_recorded_pid "$BACKEND_LAUNCH_PID" || cleanup_failed=1
-  cleanup_active_process_group || cleanup_failed=1
+  record_cleanup_failure() {
+    local step="$1"
+    cleanup_failed=1
+    cleanup_failures="${cleanup_failures:+${cleanup_failures},}${step}"
+  }
+
+  terminate_recorded_tree "$ACTIVE_TEST_PID" "$ACTIVE_TEST_PID_MARKER" || record_cleanup_failure active-tree
+  terminate_attested_pid "$SIDECAR_PID" "$SIDECAR_PID_MARKER" "$SIDECAR_PORT" || record_cleanup_failure sidecar
+  terminate_recorded_pid "$SIDECAR_LAUNCH_PID" "$SIDECAR_LAUNCH_PID_MARKER" || record_cleanup_failure sidecar-launcher
+  terminate_attested_pid "$BACKEND_PID" "$BACKEND_PID_MARKER" "$BACKEND_PORT" || record_cleanup_failure backend
+  terminate_recorded_pid "$BACKEND_LAUNCH_PID" "$BACKEND_LAUNCH_PID_MARKER" || record_cleanup_failure backend-launcher
+  reap_recorded_pid "$ACTIVE_TEST_PID" || record_cleanup_failure active-reap
+  reap_recorded_pid "$SIDECAR_LAUNCH_PID" || record_cleanup_failure sidecar-reap
+  reap_recorded_pid "$BACKEND_LAUNCH_PID" || record_cleanup_failure backend-reap
+  cleanup_active_process_group || record_cleanup_failure active-group
 
   if [[ "$FIXTURE_CREATED" == 1 && -n "${DATABASE_URL:-}" && -n "${AUDIT_DB_FINGERPRINT:-}" ]]; then
-    fixture_command cleanup >/dev/null 2>&1 || cleanup_failed=1
-    zero_receipt="$(fixture_command verify-zero 2>/dev/null | tail -1)" || cleanup_failed=1
+    fixture_command cleanup >/dev/null 2>&1 || record_cleanup_failure fixture-cleanup
+    zero_receipt="$(fixture_command verify-zero 2>/dev/null | tail -1)" || record_cleanup_failure fixture-zero
   fi
 
-  cleanup_password_reset_database || cleanup_failed=1
+  cleanup_password_reset_database || record_cleanup_failure password-reset
 
   rm -f "$LOAD_SENTINEL_PATH" "$LOAD_IDENTITIES_PATH" "$LOAD_RESULT_PATH"
-  [[ ! -e "$LOAD_SENTINEL_PATH" && ! -e "$LOAD_IDENTITIES_PATH" && ! -e "$LOAD_RESULT_PATH" ]] || cleanup_failed=1
+  [[ ! -e "$LOAD_SENTINEL_PATH" && ! -e "$LOAD_IDENTITIES_PATH" && ! -e "$LOAD_RESULT_PATH" ]] || record_cleanup_failure load-secrets
 
-  cleanup_bootstrap_resources || cleanup_failed=1
-  assert_recorded_pids_dead || cleanup_failed=1
+  cleanup_bootstrap_resources || record_cleanup_failure bootstrap
+  assert_recorded_pids_dead || record_cleanup_failure pids-dead
   for port in "$BACKEND_PORT" "$SIDECAR_PORT" "$POSTGRES_PORT" "$REDIS_PORT"; do
-    [[ -z "$port" ]] || ! lsof -nP -iTCP@127.0.0.1:"$port" -sTCP:LISTEN -t >/dev/null 2>&1 || cleanup_failed=1
+    [[ -z "$port" ]] || ! lsof -nP -iTCP@127.0.0.1:"$port" -sTCP:LISTEN -t >/dev/null 2>&1 || record_cleanup_failure ports-zero
   done
 
   if [[ "$cleanup_failed" == 0 ]]; then
     rm -rf "$RUN_DIR"
-    [[ ! -e "$RUN_DIR" ]] || cleanup_failed=1
+    [[ ! -e "$RUN_DIR" ]] || record_cleanup_failure run-dir
   fi
-  [[ "$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null)" == "$INITIAL_SHA" ]] || cleanup_failed=1
-  [[ -z "$(git -C "$ROOT_DIR" status --porcelain --untracked-files=all 2>/dev/null)" ]] || cleanup_failed=1
+  [[ "$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null)" == "$INITIAL_SHA" ]] || record_cleanup_failure sha
+  [[ -z "$(git -C "$ROOT_DIR" status --porcelain --untracked-files=all 2>/dev/null)" ]] || record_cleanup_failure tree
 
   if [[ "$cleanup_failed" == 0 ]]; then
     printf 'GUARDED_CLEANUP original_exit=%s global_zero=%s password_reset_zero=%s containers=0 owned_volumes=0 owned_ports=0 attested_pids=0 process_groups=0 load_secret_files=0 temp_files=0 recovery_record=consumed sha_unchanged=1 tree_clean=1\n' "$original_exit" "$zero_receipt" "$PASSWORD_RESET_ZERO_RECEIPT"
     exit "$original_exit"
   fi
-  printf 'GUARDED_CLEANUP_FAILED original_exit=%s cleanup_exit=91 recovery_record=%s\n' "$original_exit" "$BOOTSTRAP_PATH" >&2
+  printf 'GUARDED_CLEANUP_FAILED original_exit=%s cleanup_exit=91 recovery_record=%s steps=%s\n' "$original_exit" "$BOOTSTRAP_PATH" "$cleanup_failures" >&2
   exit 91
 }
 trap cleanup EXIT

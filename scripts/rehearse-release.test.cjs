@@ -640,6 +640,8 @@ test('guarded launcher source keeps one owned lifecycle and production artifact 
   assert.match(source, /cleanup_bootstrap_resources/);
   assert.match(source, /guarded-runtime-bootstrap\.cjs" cleanup "\$BOOTSTRAP_PATH"/);
   assert.match(source, /recovery_record=%s/);
+  assert.match(source, /record_cleanup_failure\(\)[\s\S]*cleanup_failures=/);
+  assert.match(source, /GUARDED_CLEANUP_FAILED[^\n]*steps=%s/);
   assert.doesNotMatch(source, /remove_attested_(?:container|volume)/);
   assert.match(source, /containers=0 owned_volumes=0 owned_ports=0/);
   for (const identity of ['BACKEND_LAUNCH_PID', 'SIDECAR_LAUNCH_PID']) {
@@ -1508,8 +1510,8 @@ test('mail-state and password-reset guarded runtimes fail closed without provide
   assert.match(passwordResetTest, /NERYTH_GUARDED_TEST_NETWORK === 'NERYTH_DISPOSABLE_RELEASE'[\s\S]*Boolean\(disposableDatabaseGuard\)/);
   assert.match(guarded, /provision_password_reset_database[\s\S]*release_test_checkpoint password-reset-provisioned[\s\S]*password_reset_db_command attest[\s\S]*run_vitest_phase password-reset[\s\S]*password_reset_db_command attest[\s\S]*cleanup_password_reset_database/);
   assert.ok(
-    guarded.indexOf('cleanup_password_reset_database || cleanup_failed=1')
-      < guarded.indexOf('cleanup_bootstrap_resources || cleanup_failed=1'),
+    guarded.indexOf('cleanup_password_reset_database || record_cleanup_failure password-reset')
+      < guarded.indexOf('cleanup_bootstrap_resources || record_cleanup_failure bootstrap'),
     'Password-reset sibling must be dropped while its attested PostgreSQL owner is still available.',
   );
   assert.doesNotMatch(guarded, /(?:echo|printf)[^\n]*(?:PASSWORD_RESET_PASSWORD|PASSWORD_RESET_SENTINEL)/);
