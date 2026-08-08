@@ -321,10 +321,18 @@ integrationDescribe('tenant/facility hostile REST isolation against disposable P
     }, 30_000);
 
     afterAll(async () => {
-        await owner.company.deleteMany({
-            where: { id: { in: [companyAId, companyBId] } },
-        }).catch(() => undefined);
-        await owner.$disconnect();
+        try {
+            await owner.$transaction(async (tx) => {
+                await tx.notificationOutbox.deleteMany({
+                    where: { companyId: { in: [companyAId, companyBId] } },
+                });
+                await tx.company.deleteMany({
+                    where: { id: { in: [companyAId, companyBId] } },
+                });
+            });
+        } finally {
+            await owner.$disconnect();
+        }
     });
 
     it('keeps tenant-B rows out of tenant-A REST lists and the tenant-scoped Prisma client', async () => {
