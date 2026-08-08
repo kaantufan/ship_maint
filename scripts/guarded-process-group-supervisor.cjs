@@ -89,7 +89,12 @@ function readOwner(ownerPath) {
 function processRows() {
     const psArguments = process.platform === 'darwin'
         ? ['eww', '-axo', 'uid=,pid=,pgid=,command=']
-        : ['-axo', 'uid=,pid=,pgid=,command='];
+        : process.platform === 'linux'
+            ? ['axeww', '-o', 'uid=,pid=,pgid=,command=']
+            : null;
+    if (!psArguments) {
+        throw new Error(`Unsupported process-attestation platform: ${process.platform}`);
+    }
     const output = execFileSync('ps', psArguments, {
         encoding: 'utf8',
         maxBuffer: 16 * 1024 * 1024,
@@ -106,30 +111,22 @@ function listGroupMembers(groupId) {
     return processRows().filter((row) => row.pgid === groupId).map((row) => row.pid);
 }
 
-function processHasToken(pid, token) {
+function rowHasToken(row, token) {
     const assignment = `NERYTH_RELEASE_GROUP_TOKEN=${token}`;
-    if (process.platform === 'linux') {
-        try {
-            return fs.readFileSync(`/proc/${pid}/environ`)
-                .toString('utf8')
-                .split('\0')
-                .includes(assignment);
-        } catch (error) {
-            if (error?.code === 'ENOENT') return false;
-            throw error;
-        }
-    }
-    const environment = execFileSync('ps', ['eww', '-p', String(pid), '-o', 'command='], {
-        encoding: 'utf8',
-        maxBuffer: 4 * 1024 * 1024,
-    });
-    return environment.includes(assignment);
+    return row.command.split(/\s+/).includes(assignment);
+}
+
+function processHasToken(pid, token) {
+    const currentUid = typeof process.getuid === 'function' ? process.getuid() : null;
+    return processRows().some((row) => row.pid === pid
+        && (currentUid === null || row.uid === currentUid)
+        && rowHasToken(row, token));
 }
 
 function listTokenMembers(token) {
     const currentUid = typeof process.getuid === 'function' ? process.getuid() : null;
     return processRows().filter((row) => (currentUid === null || row.uid === currentUid)
-        && processHasToken(row.pid, token));
+        && rowHasToken(row, token));
 }
 
 function processAlive(pid) {
