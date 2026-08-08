@@ -87,6 +87,12 @@ test('receipt gate rejects target drift and stale evidence', () => {
 
 test('receipt gate source pins every release threshold and signature fingerprint', () => {
   const source = fs.readFileSync(script, 'utf8');
+  assert.match(source, /stat -c '%a %u'/);
+  assert.match(source, /stat -f '%Lp %u'/);
+  assert.ok(
+    source.indexOf("stat -c '%a %u'") < source.indexOf("stat -f '%Lp %u'"),
+    'GNU stat must be attempted before the BSD fallback',
+  );
   for (const required of [
     'VALIDSIG', 'soakDurationSeconds == 1800', 'p95Ms < 400', 'failureRate < 0.005',
     'responses429 == 0', 'droppedIterations == 0', 'tenantFailures == 0',

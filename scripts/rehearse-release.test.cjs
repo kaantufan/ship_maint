@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { chmod, cp, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } = require('node:fs/promises');
+const { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
@@ -49,6 +49,17 @@ const SHA = 'a'.repeat(40);
 const HEAD_SHA = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
 
 const VITEST_FACTORY_MODIFIERS = new Set(['each', 'skipIf', 'runIf']);
+
+async function regularFilesUnder(root) {
+  const files = [];
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    const pathname = path.join(root, entry.name);
+    if (entry.isDirectory()) files.push(...await regularFilesUnder(pathname));
+    else if (entry.isFile()) files.push(pathname);
+    else throw new Error(`Refusing unsupported scan entry: ${pathname}`);
+  }
+  return files;
+}
 
 function vitestApiRoot(expression) {
   if (ts.isIdentifier(expression)) return expression.text;
@@ -609,8 +620,20 @@ test('guarded launcher source keeps one owned lifecycle and production artifact 
   const partUpdateGateSource = await readFile(partUpdateGate, 'utf8');
   const publicSource = await readFile(rehearsalSource, 'utf8');
   assert.match(publicSource, /exec env -i[\s\S]*run-guarded-predeploy-acceptance\.sh/);
+  assert.match(source, /^umask 077$/m);
+  assert.ok(
+    source.indexOf('umask 077') < source.indexOf('mktemp -d'),
+    'the restrictive umask must be active before the release run directory is created',
+  );
   assert.match(source, /mktemp -d/);
   assert.match(source, /chmod 700/);
+  assert.match(source, /stat -c '%a' "\$RUN_DIR"/);
+  assert.match(source, /stat -f '%Lp' "\$RUN_DIR"/);
+  assert.ok(
+    source.indexOf("stat -c '%a'") < source.indexOf("stat -f '%Lp'"),
+    'GNU stat must be attempted before the BSD fallback',
+  );
+  assert.match(source, /Unable to verify release run directory mode/);
   assert.match(source, /trap cleanup EXIT/);
   assert.match(source, /NODE_ENV=production/);
   assert.match(source, /env -i/);
@@ -763,8 +786,11 @@ test('release frontend artifact ignores every repository-local Vite env file', {
     timeout: 75_000,
   });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-  const scan = spawnSync('rg', ['-F', '-l', marker, 'dist'], { cwd: isolatedFrontend, encoding: 'utf8' });
-  assert.equal(scan.status, 1, `Hostile ignored Vite env data reached the artifact: ${scan.stdout}`);
+  const markerFiles = [];
+  for (const file of await regularFilesUnder(path.join(isolatedFrontend, 'dist'))) {
+    if ((await readFile(file)).includes(marker)) markerFiles.push(path.relative(isolatedFrontend, file));
+  }
+  assert.deepEqual(markerFiles, [], `Hostile ignored Vite env data reached the artifact: ${markerFiles.join(', ')}`);
 });
 
 test('focused facility flow stays bounded and service-worker routing is spec-scoped', async () => {
@@ -1345,13 +1371,13 @@ test('focused invitation acceptance leaves browser bodies untouched and reads du
   assert.equal((source.match(/guardedReloadResponse\.json\(\)/g) ?? []).length, 1);
   assert.match(source, /outboxId: durableOutboxId/);
 
-  const scoped = spawnSync('rg', [
-    '-l',
-    "test\\.use\\(\\{ serviceWorkers: 'block' \\}\\)",
-    'tests/e2e',
-  ], { cwd: repoRoot, encoding: 'utf8' });
-  assert.equal(scoped.status, 0, scoped.stderr);
-  assert.deepEqual(scoped.stdout.trim().split('\n').sort(), [
+  const scopedFiles = [];
+  for (const file of await regularFilesUnder(path.join(repoRoot, 'tests/e2e'))) {
+    if (/test\.use\(\{ serviceWorkers: 'block' \}\)/.test(await readFile(file, 'utf8'))) {
+      scopedFiles.push(path.relative(repoRoot, file));
+    }
+  }
+  assert.deepEqual(scopedFiles.sort(), [
     'tests/e2e/01-login.spec.ts',
     'tests/e2e/08-selected-facility-assets.spec.ts',
     'tests/e2e/09-personnel-invitation-delivery.spec.ts',

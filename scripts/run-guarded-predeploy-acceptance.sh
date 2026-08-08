@@ -27,13 +27,21 @@ early_cleanup() {
   exit "$original_exit"
 }
 
+umask 077
 RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/neryth-release-rehearsal.XXXXXX")"
 trap early_cleanup EXIT
 trap 'exit 130' INT TERM
 chmod 700 "$RUN_DIR"
 RUN_DIR_REAL="$(cd "$RUN_DIR" && pwd -P)"
 case "$RUN_DIR_REAL" in "$ROOT_DIR"|"$ROOT_DIR"/*) echo "Release run directory must be repository-external." >&2; exit 2 ;; esac
-if [[ "$(stat -f '%Lp' "$RUN_DIR" 2>/dev/null || stat -c '%a' "$RUN_DIR")" != 700 ]]; then
+RUN_DIR_MODE=""
+if ! RUN_DIR_MODE="$(stat -c '%a' "$RUN_DIR" 2>/dev/null)"; then
+  RUN_DIR_MODE="$(stat -f '%Lp' "$RUN_DIR" 2>/dev/null)" || {
+    echo "Unable to verify release run directory mode." >&2
+    exit 2
+  }
+fi
+if [[ "$RUN_DIR_MODE" != 700 ]]; then
   echo "Release run directory is not mode 0700." >&2
   exit 2
 fi

@@ -42,9 +42,19 @@ function collectOutput(child) {
     return () => output;
 }
 
+function assertLauncherStillRunning(child, output, checkpoint) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+        assert.fail(
+            `real launcher exited before ${checkpoint} `
+            + `(code=${child.exitCode} signal=${child.signalCode}): ${output.slice(-4000)}`,
+        );
+    }
+}
+
 async function waitForCheckpoint(child, output, checkpoint) {
     const deadline = Date.now() + 220_000;
     while (!output().includes(`RELEASE_TEST_CHECKPOINT phase=${checkpoint} action=pause`)) {
+        assertLauncherStillRunning(child, output(), checkpoint);
         if (Date.now() > deadline) {
             child.kill('SIGTERM');
             assert.fail(`real launcher did not reach ${checkpoint}: ${output().slice(-4000)}`);
@@ -52,6 +62,15 @@ async function waitForCheckpoint(child, output, checkpoint) {
         await new Promise((resolve) => setTimeout(resolve, 100));
     }
 }
+
+test('checkpoint polling reports an early launcher exit without waiting for the phase deadline', async () => {
+    const startedAt = Date.now();
+    await assert.rejects(
+        waitForCheckpoint({ exitCode: 2, signalCode: null }, () => 'preflight failed', 'active-test'),
+        /real launcher exited before active-test .*preflight failed/,
+    );
+    assert.ok(Date.now() - startedAt < 1_000, 'early launcher exits must fail in under one second');
+});
 
 function assertLoadCleanup(output, originalExit) {
     const match = output.match(LOAD_CLEAN_RECEIPT);
@@ -93,6 +112,7 @@ test('real launcher forwards active-test SIGTERM into exact cleanup ownership', 
     const exit = new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal })));
     const deadline = Date.now() + 170_000;
     while (!output.includes(`RELEASE_TEST_CHECKPOINT phase=${checkpoint} action=pause`)) {
+        assertLauncherStillRunning(child, output, checkpoint);
         if (Date.now() > deadline) {
             child.kill('SIGTERM');
             assert.fail(`real launcher did not reach ${checkpoint}: ${output.slice(-2000)}`);
