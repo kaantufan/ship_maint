@@ -323,6 +323,7 @@ describe('production PDF resource boundary', () => {
         'PDF_EXTRACTION_MAX_TEXT_ITEMS',
         'PDF_EXTRACTION_MAX_RSS_MB',
         'PDF_EXTRACTION_TIMEOUT_MS',
+        'PDF_EXTRACTION_MAX_VIRTUAL_MEMORY_MB',
     ] as const;
     let previousEnvironment: Partial<Record<typeof trackedEnvironment[number], string>>;
 
@@ -354,6 +355,29 @@ describe('production PDF resource boundary', () => {
         expect(result.pageCount).toBe(12);
         expect(result.content.length).toBeGreaterThan(1_000);
         expect(result.chunks.length).toBeGreaterThan(0);
+    }, 20_000);
+
+    it('hard-clamps the configurable virtual-address ceiling', async () => {
+        process.env.PDF_EXTRACTION_MAX_VIRTUAL_MEMORY_MB = '999999';
+        setPdfExtractionChildSourceForTests(String.raw`
+          const limits = JSON.parse(process.env.NERYTH_PDF_LIMITS);
+          const chunks = [];
+          process.stdin.on('data', chunk => chunks.push(chunk));
+          process.stdin.on('end', () => {
+            const content = String(limits.virtualMemoryMb);
+            process.stdout.write(JSON.stringify({
+              ok: true,
+              value: { content, pages: [{ pageNumber: 1, content }], pageCount: 1 },
+            }));
+          });
+        `);
+
+        const result = await processDocument(
+            Buffer.from('%PDF-clamped-virtual-address-limit'),
+            'application/pdf',
+            metadata,
+        );
+        expect(result.content).toBe('1536');
     }, 20_000);
 
     it('terminates extraction when expanded PDF text exceeds the hard-clamped limit', async () => {

@@ -395,7 +395,7 @@ describe('god dashboard backend route behavior', () => {
     expect(res.body.data).toMatchObject({
       totalActions: 3,
       averageDailyActive: 3,
-      peakHours: { start: 12, end: 15 },
+      peakHours: { start: 9, end: 12 },
     });
     expect(mocks.prisma.activityLog.findMany.mock.calls.at(-1)?.[0].where).toEqual({
       createdAt: { gte: new Date(nowMinusDays(days)) },

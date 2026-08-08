@@ -493,7 +493,7 @@ describe('timeEntryService', () => {
       'user-1',
       new Date('2026-07-30T12:00:00.000Z'),
     )).resolves.toEqual({
-      date: '2026-07-29',
+      date: '2026-07-30',
       totalMinutes: 75,
       totalHours: 1.25,
       entryCount: 3,

@@ -613,7 +613,7 @@ router.get('/users/activity-hours',
 
             for (const a of activities) {
                 const d = new Date(a.createdAt);
-                grid[d.getDay()][d.getHours()]++;
+                grid[d.getUTCDay()][d.getUTCHours()]++;
                 const dateKey = d.toISOString().slice(0, 10);
                 dailyCounts[dateKey] = (dailyCounts[dateKey] || 0) + 1;
             }

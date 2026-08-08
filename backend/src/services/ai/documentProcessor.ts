@@ -63,7 +63,7 @@ const PDF_HARD_LIMITS = {
   chunks: 20_000,
   timeoutMs: 30_000,
   rssMb: 256,
-  virtualMemoryMb: 1024,
+  virtualMemoryMb: 1536,
   stdoutBytes: 20 * 1024 * 1024,
   maxOldGenerationSizeMb: 192,
   maxYoungGenerationSizeMb: 32,
