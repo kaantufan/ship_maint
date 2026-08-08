@@ -421,6 +421,30 @@ describe('production PDF resource boundary', () => {
         );
     });
 
+    it('tolerates one transient missing RSS sample while preserving crash classification', async () => {
+        let rssSamples = 0;
+        setPdfExtractionRssReaderForTests(async pid => {
+            rssSamples += 1;
+            if (rssSamples === 1) return null;
+            process.kill(pid, 'SIGKILL');
+            return 0;
+        });
+        setPdfExtractionChildSourceForTests(`
+          process.stdin.resume();
+          setInterval(() => {}, 1000);
+        `);
+
+        await expect(processDocument(
+            Buffer.from('%PDF-transient-rss-gap'),
+            'application/pdf',
+            metadata,
+        )).rejects.toMatchObject({
+            code: 'PDF_LIMIT_EXCEEDED',
+            message: 'PDF extraction resource boundary terminated',
+        });
+        expect(rssSamples).toBe(2);
+    });
+
     it('kills a timed-out child and permits the next small extraction', async () => {
         process.env.PDF_EXTRACTION_TIMEOUT_MS = '50';
         setPdfExtractionChildSourceForTests(`

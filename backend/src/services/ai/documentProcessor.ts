@@ -68,6 +68,7 @@ const PDF_HARD_LIMITS = {
   maxOldGenerationSizeMb: 192,
   maxYoungGenerationSizeMb: 32,
   rssPollMs: 25,
+  missingRssSampleLimit: 2,
 } as const;
 
 function boundedPositiveInteger(name: string, hardMaximum: number): number {
@@ -457,6 +458,7 @@ async function extractPdfInResourceBoundary(content: Buffer): Promise<ExtractedP
     let childExitObserved = false;
     let forcedError: DocumentExtractionError | null = null;
     let rssSampleRunning = false;
+    let missingRssSamples = 0;
     let outputBytes = 0;
     const output: Buffer[] = [];
     const nodeArguments = [
@@ -510,6 +512,22 @@ async function extractPdfInResourceBoundary(content: Buffer): Promise<ExtractedP
       forcedError = error;
       terminateChildProcess(child);
     };
+    const registerMissingRssSample = () => {
+      if (
+        childExitObserved
+        || child.exitCode !== null
+        || child.signalCode !== null
+      ) return;
+      missingRssSamples += 1;
+      // A single Linux sample can race with exec/exit state publication. Keep
+      // the blind window bounded to two polls while RLIMIT_AS and V8 heap caps
+      // remain active, then fail closed if monitoring is still unavailable.
+      if (missingRssSamples < PDF_HARD_LIMITS.missingRssSampleLimit) return;
+      forceTermination(extractionError(
+        DOCUMENT_EXTRACTION_ERROR_CODES.PDF_LIMIT_EXCEEDED,
+        'PDF extraction RSS monitoring unavailable',
+      ));
+    };
     const timeout = setTimeout(() => {
       forceTermination(extractionError(
         DOCUMENT_EXTRACTION_ERROR_CODES.PDF_LIMIT_EXCEEDED,
@@ -522,19 +540,12 @@ async function extractPdfInResourceBoundary(content: Buffer): Promise<ExtractedP
       void pdfExtractionRssReader(child.pid)
         .then(rssBytes => {
           rssSampleRunning = false;
-          if (
-            rssBytes === null
-            && !childExitObserved
-            && child.exitCode === null
-            && child.signalCode === null
-          ) {
-            forceTermination(extractionError(
-              DOCUMENT_EXTRACTION_ERROR_CODES.PDF_LIMIT_EXCEEDED,
-              'PDF extraction RSS monitoring unavailable',
-            ));
+          if (rssBytes === null) {
+            registerMissingRssSample();
             return;
           }
-          if (rssBytes !== null && rssBytes > limits.rssMb * 1024 * 1024) {
+          missingRssSamples = 0;
+          if (rssBytes > limits.rssMb * 1024 * 1024) {
             forceTermination(extractionError(
               DOCUMENT_EXTRACTION_ERROR_CODES.PDF_LIMIT_EXCEEDED,
               'PDF extraction RSS limit exceeded',
@@ -543,16 +554,7 @@ async function extractPdfInResourceBoundary(content: Buffer): Promise<ExtractedP
         })
         .catch(() => {
           rssSampleRunning = false;
-          if (
-            !childExitObserved
-            && child.exitCode === null
-            && child.signalCode === null
-          ) {
-            forceTermination(extractionError(
-              DOCUMENT_EXTRACTION_ERROR_CODES.PDF_LIMIT_EXCEEDED,
-              'PDF extraction RSS monitoring unavailable',
-            ));
-          }
+          registerMissingRssSample();
         });
     }, PDF_HARD_LIMITS.rssPollMs);
 
