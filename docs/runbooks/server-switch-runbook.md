@@ -454,11 +454,27 @@ tamamlayan pre-DNS dış-origin soak’tır. Owner-only (`0600`) manifest şu ex
   --result-dir /absolute/private/candidate-evidence
 ```
 
+Fixed Neryth originleri normalde yalnız Cloudflare peer IP'lerini kabul eder. Host-override soak
+başlamadan hemen önce target secret store'a birlikte ve yalnız bu pencere için şu iki değer yüklenir:
+
+- `SERVER_SWITCH_CANDIDATE_SOURCE_CIDR=<runner-public-ip>/32` — tek IPv4 host CIDR;
+- `SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION=<fresh-base64url-secret>` — 43–128 karakter.
+
+Frontend bu iki değerle yeniden yaratılır. Aynı attestation runner'a güvenli environment injection ile
+`NERYTH_CANDIDATE_ORIGIN_ATTESTATION` adıyla verilir; manifest, argv, log, result veya receipt'e
+yazılmaz. K6 `setup()` önce attested `/api/v1/health` çağrısında exact 200 görmezse 30 dakikalık
+senaryolar başlamaz. CIDR tek başına ya da header tek başına origin kapısını açamaz.
+
 Load testi dış sistem trafiğidir. Tam bu SHA için action-time owner onayı
 `RUN_SERVER_SWITCH_CANDIDATE_LOAD:<full-40hex>` güvenli secret injection ile verildikten sonra aynı
 komut `--apply` ile çalıştırılır. `RELEASE_EVIDENCE_SIGNING_FINGERPRINT` tam 40-hex pinned private-key
-fingerprint’idir. Runner Host override kullanır, strict SSH ile 15 saniyede bir target resource sample
-alır, threshold ihlalinde non-zero çıkar ve receipt’i detached GPG imzasıyla hemen read-back eder.
+fingerprint'idir. Runner Host override kullanır, strict SSH ile 15 saniyede bir target resource sample
+alır, threshold ihlalinde non-zero çıkar ve receipt'i detached GPG imzasıyla hemen read-back eder.
+
+Komut PASS, FAIL, SIGINT veya SIGTERM ile biter bitmez target secret store'dan iki candidate-origin
+değeri de silinir ve frontend normal Compose environment'ıyla yeniden yaratılır. Read-back'te
+no-header ve yanlış-header doğrudan origin istekleri yine bağlantı abort'u almalı; Cloudflare üzerinden
+normal health yeşil kalmalıdır. Bu kapanış yapılmadan receipt DNS/write-enable kanıtı olarak tüketilmez.
 
 DNS onayından hemen önce fresh receipt tekrar tüketilir:
 

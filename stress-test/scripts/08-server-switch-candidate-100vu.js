@@ -8,12 +8,16 @@ import { Counter, Rate, Trend } from 'k6/metrics';
 const PROFILE = 'server-switch-candidate-100vu';
 const manifest = JSON.parse(open(__ENV.NERYTH_CANDIDATE_MANIFEST_FILE));
 const resultPath = __ENV.NERYTH_CANDIDATE_LOAD_RESULT_FILE;
+const originAttestation = __ENV.NERYTH_CANDIDATE_ORIGIN_ATTESTATION;
 
 function fail(reason) {
   throw new Error('Server-switch candidate profile rejected: ' + reason);
 }
 
 if (!resultPath || resultPath[0] !== '/') fail('result path must be absolute and repository-external');
+if (!/^[A-Za-z0-9_-]{43,128}$/.test(originAttestation || '')) {
+  fail('origin attestation must be a bounded base64url secret');
+}
 if (
   !manifest
   || manifest.schemaVersion !== 1
@@ -99,7 +103,21 @@ function requestHeaders(token) {
   return {
     Accept: 'application/json',
     Authorization: 'Bearer ' + token,
+    'X-Neryth-Origin-Attestation': originAttestation,
   };
+}
+
+export function setup() {
+  const response = http.get(manifest.target.origin + '/api/v1/health', {
+    headers: {
+      Accept: 'application/json',
+      'X-Neryth-Origin-Attestation': originAttestation,
+    },
+    redirects: 0,
+    timeout: '5s',
+    tags: { phase: 'preflight', endpoint: 'database_health' },
+  });
+  if (response.status !== 200) fail('attested direct-origin preflight was not exactly 200');
 }
 
 function endpointFor(virtualUserIndex, iteration) {
@@ -113,7 +131,10 @@ export function candidateRead() {
   const virtualUserIndex = (exec.vu.idInTest - 1) % 100;
   const endpoint = endpointFor(virtualUserIndex, exec.scenario.iterationInInstance);
   const response = http.get(manifest.target.origin + endpoint.path, {
-    headers: { Accept: endpoint.tag === 'static' ? 'text/html' : 'application/json' },
+    headers: {
+      Accept: endpoint.tag === 'static' ? 'text/html' : 'application/json',
+      'X-Neryth-Origin-Attestation': originAttestation,
+    },
     redirects: 0,
     timeout: '5s',
     tags: { phase: exec.scenario.name, endpoint: endpoint.tag, virtual_user: String(virtualUserIndex) },

@@ -323,7 +323,7 @@ test('rejects parse-time environment expansion in structural positions', async (
 });
 
 test('allows only the current non-structural environment placeholder contexts', () => {
-  const caddyfile = `{
+  const caddyfile = String.raw`{
     email {$ACME_EMAIL:admin@example.com}
     servers {
         protocols h1 h2
@@ -349,6 +349,20 @@ app.{$APP_DOMAIN:localhost} {
 
 *.{$APP_DOMAIN:localhost} {
     respond "ok"
+}
+
+(cloudflare_origin_only) {
+    route {
+        @direct_origin not remote_ip \
+            173.245.48.0/20 \
+            {$SERVER_SWITCH_CANDIDATE_SOURCE_CIDR:127.0.0.1/32}
+        abort @direct_origin
+        @candidate_without_attestation {
+            remote_ip {$SERVER_SWITCH_CANDIDATE_SOURCE_CIDR:127.0.0.1/32}
+            not header X-Neryth-Origin-Attestation {$SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION:neryth-candidate-origin-access-disabled}
+        }
+        abort @candidate_without_attestation
+    }
 }
 `;
 

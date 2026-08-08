@@ -23,6 +23,7 @@ Usage: run-server-switch-candidate-gate.sh (--dry-run | --apply) --expected-sha 
 --dry-run performs local contract/tool/SSH-target checks only. --apply requires:
   SERVER_SWITCH_ACTION_APPROVAL=RUN_SERVER_SWITCH_CANDIDATE_LOAD:<expected-sha>
   RELEASE_EVIDENCE_SIGNING_FINGERPRINT=<40hex GPG signing fingerprint>
+  NERYTH_CANDIDATE_ORIGIN_ATTESTATION=<43-128 char base64url secret>
 USAGE
 }
 
@@ -120,6 +121,9 @@ fi
 signing_fingerprint="$(printf '%s' "${RELEASE_EVIDENCE_SIGNING_FINGERPRINT:-}" | tr '[:lower:]' '[:upper:]')"
 [[ "$signing_fingerprint" =~ ^[0-9A-F]{40}$ ]] || fail 'A full 40-hex evidence signing fingerprint is required.'
 gpg --batch --list-secret-keys "$signing_fingerprint" >/dev/null 2>&1 || fail 'Pinned evidence signing key is unavailable.'
+origin_attestation="${NERYTH_CANDIDATE_ORIGIN_ATTESTATION:-}"
+[[ "$origin_attestation" =~ ^[A-Za-z0-9_-]{43,128}$ ]] ||
+    fail 'A fresh bounded base64url candidate-origin attestation is required.'
 
 load_result="${RESULT_DIR}/candidate-load-${EXPECTED_SHA}.json"
 resource_result="${RESULT_DIR}/candidate-resources-${EXPECTED_SHA}.jsonl"
@@ -155,7 +159,8 @@ done
 
 NERYTH_CANDIDATE_MANIFEST_FILE="$MANIFEST_PATH" \
 NERYTH_CANDIDATE_LOAD_RESULT_FILE="$load_result" \
-    k6 run --quiet --no-color "$PROFILE" &
+NERYTH_CANDIDATE_ORIGIN_ATTESTATION="$origin_attestation" \
+    k6 run --include-system-env-vars --quiet --no-color "$PROFILE" &
 K6_PID=$!
 if ! wait "$K6_PID"; then
     K6_PID=""

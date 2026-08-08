@@ -304,6 +304,8 @@ services:
       ACME_EMAIL: ${ACME_EMAIL:-admin@${APP_DOMAIN}}
       DNS_PROVIDER: ${DNS_PROVIDER:-cloudflare}
       DNS_API_TOKEN: ${DNS_API_TOKEN:-}
+      SERVER_SWITCH_CANDIDATE_SOURCE_CIDR: ${SERVER_SWITCH_CANDIDATE_SOURCE_CIDR:-127.0.0.1/32}
+      SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION: ${SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION:-neryth-candidate-origin-access-disabled}
     volumes:
       - caddy_data:/data
       - caddy_config:/config

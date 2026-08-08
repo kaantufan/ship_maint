@@ -136,6 +136,8 @@ requireMatch(
 requireMatch(
   caddyEnvGuard.includes('export APP_DOMAIN ACME_EMAIL DNS_PROVIDER DNS_API_TOKEN') &&
     caddyEnvGuard.includes('readonly APP_DOMAIN ACME_EMAIL DNS_PROVIDER DNS_API_TOKEN') &&
+    caddyEnvGuard.includes('export SERVER_SWITCH_CANDIDATE_SOURCE_CIDR SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION') &&
+    caddyEnvGuard.includes('readonly SERVER_SWITCH_CANDIDATE_SOURCE_CIDR SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION') &&
     !caddyEnvGuard.includes('printf \'%s\' "$effective_dns_token"'),
   'Caddy environment guard must export immutable effective values without printing the DNS token',
 );
@@ -281,9 +283,14 @@ const customDomainStart = landingCaddy.indexOf('# 4) ON-DEMAND TLS');
 const customDomainBlock = landingCaddy.slice(customDomainStart);
 requireMatch(
   originGateStart >= 0 &&
-    /route\s*\{[\s\S]*?@direct_origin not remote_ip[\s\S]*?abort @direct_origin[\s\S]*?\}/.test(originGate) &&
+    /route\s*\{[\s\S]*?@direct_origin not remote_ip[\s\S]*?SERVER_SWITCH_CANDIDATE_SOURCE_CIDR[\s\S]*?abort @direct_origin[\s\S]*?@candidate_without_attestation[\s\S]*?remote_ip \{\$SERVER_SWITCH_CANDIDATE_SOURCE_CIDR[\s\S]*?not header X-Neryth-Origin-Attestation \{\$SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION[\s\S]*?abort @candidate_without_attestation[\s\S]*?\}/.test(originGate) &&
     (landingCaddy.match(/import cloudflare_origin_only/g) || []).length === 4,
-  'Apex, www, app, and wildcard Neryth hosts must route direct-origin aborts before content handlers',
+  'Fixed Neryth hosts must keep Cloudflare-only access while requiring exact-CIDR secret attestation during the bounded candidate soak',
+);
+requireMatch(
+  productionCompose.includes('SERVER_SWITCH_CANDIDATE_SOURCE_CIDR: ${SERVER_SWITCH_CANDIDATE_SOURCE_CIDR:-127.0.0.1/32}') &&
+    productionCompose.includes('SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION: ${SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION:-neryth-candidate-origin-access-disabled}'),
+  'Production Caddy must receive both candidate-origin controls with a loopback-only disabled default',
 );
 requireMatch(
   !customDomainBlock.includes('import cloudflare_origin_only'),

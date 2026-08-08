@@ -281,6 +281,7 @@ function caddyLines(raw, masked, offset = 0, initialDepth = 1) {
 function validateCaddyPreprocessors(source, masked, globalStart, globalEnd) {
   const visible = maskCaddy(source, false);
   const lines = caddyLines(visible, masked, 0, 0);
+  const candidateOriginContext = /\(cloudflare_origin_only\) \{[\s\S]*?route \{[\s\S]*?@direct_origin not remote_ip[\s\S]*?\\\n\s*\{\$SERVER_SWITCH_CANDIDATE_SOURCE_CIDR:127\.0\.0\.1\/32\}\s*\n\s*abort @direct_origin[\s\S]*?@candidate_without_attestation \{[\s\S]*?remote_ip \{\$SERVER_SWITCH_CANDIDATE_SOURCE_CIDR:127\.0\.0\.1\/32\}[\s\S]*?not header X-Neryth-Origin-Attestation \{\$SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION:neryth-candidate-origin-access-disabled\}[\s\S]*?abort @candidate_without_attestation[\s\S]*?\}/.test(visible);
   if (lines.some((line) => line.depth === 0 && /^import(?:\s|$)/.test(line.masked.trim()))) {
     fail('Caddy import directives cannot inject global options');
   }
@@ -317,6 +318,15 @@ function validateCaddyPreprocessors(source, masked, globalStart, globalEnd) {
         !insideGlobal &&
         (line.depth === 1 || line.depth === 2) &&
         /^redir https:\/\/(?:app\.)?\{\$APP_DOMAIN\}\{uri\} 301$/.test(directive)
+      ) ||
+      (
+        candidateOriginContext &&
+        !insideGlobal &&
+        (
+          (line.depth === 2 && /^\{\$SERVER_SWITCH_CANDIDATE_SOURCE_CIDR:127\.0\.0\.1\/32\}$/.test(directive)) ||
+          (line.depth === 3 && /^remote_ip \{\$SERVER_SWITCH_CANDIDATE_SOURCE_CIDR:127\.0\.0\.1\/32\}$/.test(directive)) ||
+          (line.depth === 3 && /^not header X-Neryth-Origin-Attestation \{\$SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION:neryth-candidate-origin-access-disabled\}$/.test(directive))
+        )
       );
     if (!allowed) {
       fail('Caddy parse-time environment expansion is not allowlisted in this structural context');

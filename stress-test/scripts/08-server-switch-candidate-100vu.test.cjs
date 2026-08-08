@@ -34,6 +34,16 @@ test('tenant, facility, and viewer RBAC hostile probes require exact negative st
   assert.equal(source.match(/http\.post\(/g), null);
 });
 
+test('direct origin requires a secret attestation and fails before the 30-minute scenarios when denied', () => {
+  assert.match(source, /NERYTH_CANDIDATE_ORIGIN_ATTESTATION/);
+  assert.match(source, /\^\[A-Za-z0-9_-\]\{43,128\}\$/);
+  assert.match(source, /export function setup\(\)/);
+  assert.match(source, /X-Neryth-Origin-Attestation/);
+  assert.match(source, /attested direct-origin preflight was not exactly 200/);
+  const summary = source.slice(source.indexOf('export function handleSummary'));
+  assert.doesNotMatch(summary, /originAttestation|NERYTH_CANDIDATE_ORIGIN_ATTESTATION/);
+});
+
 test('hostile tokens are external manifest inputs and absent from the sanitized summary', () => {
   assert.match(source, /open\(__ENV\.NERYTH_CANDIDATE_MANIFEST_FILE\)/);
   const summary = source.slice(source.indexOf('export function handleSummary'));
@@ -69,6 +79,7 @@ test('installed k6 accepts the immutable external profile contract', (t) => {
       HOME: os.homedir(),
       NERYTH_CANDIDATE_MANIFEST_FILE: manifestPath,
       NERYTH_CANDIDATE_LOAD_RESULT_FILE: resultPath,
+      NERYTH_CANDIDATE_ORIGIN_ATTESTATION: 'e'.repeat(48),
     },
   });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);

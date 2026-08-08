@@ -56,6 +56,9 @@ test('dry-run validates immutable local inputs and pinned SSH target without lau
 test('runner requires action-time approval, pinned signing key, strict SSH, immutable outputs, and immediate signature read-back', () => {
   assert.match(source, /RUN_SERVER_SWITCH_CANDIDATE_LOAD:\$\{EXPECTED_SHA\}/);
   assert.match(source, /RELEASE_EVIDENCE_SIGNING_FINGERPRINT/);
+  assert.match(source, /NERYTH_CANDIDATE_ORIGIN_ATTESTATION/);
+  assert.match(source, /\^\[A-Za-z0-9_-\]\{43,128\}\$/);
+  assert.match(source, /--include-system-env-vars --quiet --no-color/);
   assert.match(source, /StrictHostKeyChecking=yes/);
   assert.match(source, /BatchMode=yes/);
   assert.match(source, /Candidate output already exists; refusing to overwrite/);
@@ -64,4 +67,5 @@ test('runner requires action-time approval, pinned signing key, strict SSH, immu
   assert.match(source, /sample-server-switch-candidate-resources\.sh/);
   assert.match(source, /kill -TERM "\$K6_PID"/);
   assert.match(source, /kill -TERM "\$SAMPLER_PID"/);
+  assert.doesNotMatch(source, /printf[^\n]*origin_attestation|echo[^\n]*origin_attestation/);
 });

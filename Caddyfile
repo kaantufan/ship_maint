@@ -115,8 +115,20 @@
             197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 \
             104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 \
             2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 \
-            2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+            2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32 \
+            {$SERVER_SWITCH_CANDIDATE_SOURCE_CIDR:127.0.0.1/32}
         abort @direct_origin
+
+        # The pre-DNS soak pins app.neryth.com directly to the candidate IP.
+        # Preserve the Cloudflare-only origin boundary by admitting only one
+        # exact /32 runner plus a high-entropy, short-lived attestation header.
+        # Operator-supplied values are absent during normal operation and are
+        # removed as soon as the signed candidate receipt is produced.
+        @candidate_without_attestation {
+            remote_ip {$SERVER_SWITCH_CANDIDATE_SOURCE_CIDR:127.0.0.1/32}
+            not header X-Neryth-Origin-Attestation {$SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION:neryth-candidate-origin-access-disabled}
+        }
+        abort @candidate_without_attestation
     }
 }
 
