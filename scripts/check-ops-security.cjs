@@ -111,6 +111,7 @@ for (const [, actionRef, version] of ciActionUses) {
 }
 
 const deploy = read('scripts/deploy.sh');
+const walArchive = read('scripts/wal-archive.sh');
 const caddyEnvGuard = read('scripts/lib/caddy-env-guard.sh');
 const landingCaddy = read('Caddyfile');
 const landingMonitor = read('scripts/monitor.sh');
@@ -753,6 +754,14 @@ requireMatch(
     deploy.includes('validate_postgres_wal_archive_compose_contract') &&
     deploy.includes('validate_postgres_wal_archive_runtime'),
   'Production must pin PG16 plus pgvector by immutable digest and fail closed on an owner-only shared WAL archive spool contract',
+);
+requireMatch(
+  walArchive.includes('WITH emitted AS MATERIALIZED') &&
+    walArchive.includes("pg_catalog.pg_logical_emit_message(") &&
+    walArchive.includes("false, 'neryth-wal-archive', 'archive-boundary'") &&
+    walArchive.indexOf('pg_catalog.pg_logical_emit_message(') <
+      walArchive.indexOf('pg_catalog.pg_walfile_name(pg_catalog.pg_switch_wal())'),
+  'WAL archival must create a fixed boundary record before switching so idle databases cannot leave stale evidence',
 );
 const directUrls = [...compose.matchAll(/^\s+DIRECT_URL:\s*(.+)$/gm)].map((match) => match[1]);
 requireMatch(directUrls.length === 2, 'Backend and worker must each declare a runtime DIRECT_URL');

@@ -206,9 +206,19 @@ verify_b2_immutable_backup_policy \
         exit 1
     }
 
+# An idle PostgreSQL instance can legally keep pg_switch_wal() at the boundary
+# of a segment that was already archived and removed from the spool. Emit one
+# fixed, non-transactional logical message first so every scheduled run owns a
+# new completed segment instead of timing out on an already-.done filename.
 switched_wal=$(docker compose -f "$COMPOSE_FILE" exec -T db \
     psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" \
-    -Atqc 'SELECT pg_walfile_name(pg_switch_wal());')
+    -Atqc "WITH emitted AS MATERIALIZED (\
+        SELECT pg_catalog.pg_logical_emit_message(\
+            false, 'neryth-wal-archive', 'archive-boundary'\
+        )\
+    )\
+    SELECT pg_catalog.pg_walfile_name(pg_catalog.pg_switch_wal())\
+    FROM emitted;")
 is_safe_wal_name "$switched_wal" || {
     echo "PostgreSQL returned an invalid WAL segment name." >&2
     exit 1

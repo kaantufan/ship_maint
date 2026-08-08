@@ -9,7 +9,13 @@ const script = path.join(__dirname, 'wal-archive.sh');
 const source = fs.readFileSync(script, 'utf8');
 
 test('WAL archive contract is bounded, immutable, encrypted, and signature-committed', () => {
-    assert.match(source, /pg_walfile_name\(pg_switch_wal\(\)\)/);
+    const emitIndex = source.indexOf("pg_catalog.pg_logical_emit_message(");
+    const switchIndex = source.indexOf("pg_catalog.pg_walfile_name(pg_catalog.pg_switch_wal())");
+    assert.notEqual(emitIndex, -1);
+    assert.notEqual(switchIndex, -1);
+    assert.ok(emitIndex < switchIndex, 'idle databases must emit WAL before switching the segment');
+    assert.match(source, /WITH emitted AS MATERIALIZED/);
+    assert.match(source, /false, 'neryth-wal-archive', 'archive-boundary'/);
     assert.match(source, /\^\[A-F0-9\]\{24\}\$/);
     assert.match(source, /\\\.history/);
     assert.match(source, /\\\.backup/);
