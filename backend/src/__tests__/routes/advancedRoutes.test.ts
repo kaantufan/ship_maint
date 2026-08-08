@@ -218,7 +218,8 @@ vi.mock('../../services/workOrderService', () => ({
     }}));
 
 vi.mock('../../utils/urlValidator', () => ({
-    validatePublicUrl: vi.fn().mockResolvedValue(null)}));
+    validatePublicUrl: vi.fn().mockResolvedValue(null),
+    requestPublicUrl: vi.fn().mockResolvedValue({ status: 204 })}));
 
 vi.mock('../../middleware/validators', () => ({
     validateApiKeyCreate: [] as any[],

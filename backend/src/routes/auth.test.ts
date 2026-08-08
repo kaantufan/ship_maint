@@ -655,7 +655,7 @@ describe('Auth Routes', () => {
             expect(res.body.error.message).toBe('Invalid credentials');
         });
 
-        it('should return 401 when company is inactive', async () => {
+        it('does not disclose inactive company state for a wrong password', async () => {
             mockPrisma.user.findUnique.mockResolvedValue(buildMockDbUser({
                 company: { id: 'company-1', name: 'Dead Corp', isActive: false, logoUrl: null, terminology: {} }}));
 
@@ -669,7 +669,89 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(401);
-            expect(res.body.error.message).toBe('Company account is inactive');
+            expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
+            expect(mockAuthService.generateLoginSession).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            {
+                label: 'inactive company',
+                user: buildMockDbUser({
+                    company: { id: 'company-1', name: 'Dead Corp', isActive: false, logoUrl: null, terminology: {} },
+                }),
+                expected: { code: 'COMPANY_INACTIVE', message: 'Company account is inactive' },
+            },
+            {
+                label: 'rejected account',
+                user: buildMockDbUser({ status: 'REJECTED' }),
+                expected: {
+                    code: 'ACCOUNT_REJECTED',
+                    message: 'Account has been rejected. Contact your administrator.',
+                },
+            },
+            {
+                label: 'pending account',
+                user: buildMockDbUser({
+                    status: 'PENDING',
+                    role: 'TECHNICIAN',
+                    invitedById: 'admin-1',
+                    emailVerified: false,
+                    createdAt: new Date('2026-07-15T00:00:00.000Z'),
+                }),
+                expected: {
+                    code: 'ACCOUNT_PENDING',
+                    message: 'Account pending approval. Please verify your email first.',
+                },
+            },
+        ])('reveals $label state only after the password is verified', async ({ user, expected }) => {
+            mockPrisma.user.findUnique.mockResolvedValue(user);
+            mockBcrypt.compare.mockResolvedValue(true);
+
+            const req = createMockReq({
+                method: 'POST',
+                body: { identifier: 'test@example.com', password: 'password123' },
+                tenantId: 'company-1',
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error).toEqual(expected);
+            expect(mockBcrypt.compare).toHaveBeenCalledWith('password123', user.passwordHash);
+            expect(mockAuthService.generateLoginSession).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            buildMockDbUser({
+                company: { id: 'company-1', name: 'Dead Corp', isActive: false, logoUrl: null, terminology: {} },
+            }),
+            buildMockDbUser({ status: 'REJECTED' }),
+            buildMockDbUser({
+                status: 'PENDING',
+                role: 'TECHNICIAN',
+                invitedById: 'admin-1',
+                emailVerified: false,
+                createdAt: new Date('2026-07-15T00:00:00.000Z'),
+            }),
+        ])('keeps lifecycle states enumeration-safe when the password is wrong', async (user) => {
+            mockPrisma.user.findUnique.mockResolvedValue(user);
+            mockBcrypt.compare.mockResolvedValue(false);
+
+            const req = createMockReq({
+                method: 'POST',
+                body: { identifier: 'test@example.com', password: 'wrongpassword' },
+                tenantId: 'company-1',
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
+            expect(mockAuthService.generateLoginSession).not.toHaveBeenCalled();
         });
 
         it('should return 401 for wrong password', async () => {

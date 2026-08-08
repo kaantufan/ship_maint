@@ -5,8 +5,15 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { successResponse, errorResponse, ErrorCode } from '../utils/errors';
 import logger from '../config/logger';
 import * as timeEntryService from '../services/timeEntryService';
+import { FacilityScopeError } from '../services/facilityScopeService';
 
 const router = Router();
+
+function sendFacilityScopeError(res: Response, error: unknown): boolean {
+    if (!(error instanceof FacilityScopeError)) return false;
+    errorResponse(res, error.status, error.message, error.code);
+    return true;
+}
 
 // ============================================
 // POST /api/work-orders/:id/timer/start
@@ -29,22 +36,21 @@ router.post(
 
             const { id: workOrderId } = req.params;
             const { hourlyRate } = req.body;
-            const userId = req.user!.id;
             const companyId = req.user!.companyId;
 
             const prisma = getTenantPrisma(companyId);
 
-            const timeEntry = await timeEntryService.startTimer(prisma, {
+            const timeEntry = await timeEntryService.startTimer(prisma, req.user!, {
                 workOrderId,
-                userId,
-                hourlyRate,
-                companyId});
+                hourlyRate});
 
             return successResponse(res, {
                 timeEntry,
                 message: 'Timer started successfully'});
         } catch (error) {
             logger.error('Failed to start timer', { error, workOrderId: req.params.id });
+
+            if (sendFacilityScopeError(res, error)) return;
 
             if (error instanceof timeEntryService.ActiveTimerExistsError) {
                 return errorResponse(res, 409, error.message, ErrorCode.CONFLICT);
@@ -80,13 +86,12 @@ router.post(
             }
 
             const { id: workOrderId } = req.params;
-            const userId = req.user!.id;
             const companyId = req.user!.companyId;
 
             const prisma = getTenantPrisma(companyId);
 
             // Find the active timer for this work order and user
-            const activeTimer = await timeEntryService.getActiveTimer(prisma, userId, companyId);
+            const activeTimer = await timeEntryService.getActiveTimer(prisma, req.user!);
 
             if (!activeTimer || activeTimer.workOrderId !== workOrderId) {
                 return errorResponse(
@@ -97,15 +102,16 @@ router.post(
                 );
             }
 
-            const timeEntry = await timeEntryService.stopTimer(prisma, {
-                timeEntryId: activeTimer.id,
-                companyId});
+            const timeEntry = await timeEntryService.stopTimer(prisma, req.user!, {
+                timeEntryId: activeTimer.id});
 
             return successResponse(res, {
                 timeEntry,
                 message: 'Timer stopped successfully'});
         } catch (error) {
             logger.error('Failed to stop timer', { error, workOrderId: req.params.id });
+
+            if (sendFacilityScopeError(res, error)) return;
 
             if (error instanceof timeEntryService.TimerNotFoundError) {
                 return errorResponse(res, 404, error.message, ErrorCode.NOT_FOUND);
@@ -141,15 +147,15 @@ router.get(
 
             const timeEntries = await timeEntryService.getTimeEntriesByWorkOrder(
                 prisma,
-                workOrderId,
-                companyId
+                req.user!,
+                workOrderId
             );
 
             // Calculate cost summary
             const costSummary = await timeEntryService.calculateWorkOrderCosts(
                 prisma,
+                req.user!,
                 workOrderId,
-                companyId
             );
 
             return successResponse(res, {
@@ -157,6 +163,7 @@ router.get(
                 summary: costSummary});
         } catch (error) {
             logger.error('Failed to get time entries', { error, workOrderId: req.params.id });
+            if (sendFacilityScopeError(res, error)) return;
             return errorResponse(res, 500, 'Failed to get time entries', ErrorCode.INTERNAL_ERROR);
         }
     }
@@ -171,12 +178,11 @@ router.get(
     authenticate,
     async (req: Request, res: Response) => {
         try {
-            const userId = req.user!.id;
             const companyId = req.user!.companyId;
 
             const prisma = getTenantPrisma(companyId);
 
-            const activeTimer = await timeEntryService.getActiveTimer(prisma, userId, companyId);
+            const activeTimer = await timeEntryService.getActiveTimer(prisma, req.user!);
 
             if (!activeTimer) {
                 return successResponse(res, {
@@ -230,8 +236,8 @@ router.put(
             // Get existing entry to verify ownership
             const existingEntry = await timeEntryService.getTimeEntryById(
                 prisma,
-                timeEntryId,
-                companyId
+                req.user!,
+                timeEntryId
             );
 
             if (!existingEntry) {
@@ -258,8 +264,8 @@ router.put(
 
             const updatedEntry = await timeEntryService.updateTimeEntry(
                 prisma,
+                req.user!,
                 timeEntryId,
-                companyId,
                 input
             );
 
@@ -268,6 +274,8 @@ router.put(
                 message: 'Time entry updated successfully'});
         } catch (error) {
             logger.error('Failed to update time entry', { error, timeEntryId: req.params.id });
+
+            if (sendFacilityScopeError(res, error)) return;
 
             if (error instanceof timeEntryService.OverlappingTimeEntryError) {
                 return errorResponse(res, 409, error.message, ErrorCode.CONFLICT);
@@ -307,8 +315,8 @@ router.delete(
             // Get existing entry to verify ownership
             const existingEntry = await timeEntryService.getTimeEntryById(
                 prisma,
-                timeEntryId,
-                companyId
+                req.user!,
+                timeEntryId
             );
 
             if (!existingEntry) {
@@ -328,12 +336,14 @@ router.delete(
                 );
             }
 
-            await timeEntryService.deleteTimeEntry(prisma, timeEntryId, companyId);
+            await timeEntryService.deleteTimeEntry(prisma, req.user!, timeEntryId);
 
             return successResponse(res, {
                 message: 'Time entry deleted successfully'});
         } catch (error) {
             logger.error('Failed to delete time entry', { error, timeEntryId: req.params.id });
+
+            if (sendFacilityScopeError(res, error)) return;
 
             if (error instanceof Error && error.message.includes('active timer')) {
                 return errorResponse(res, 400, error.message, ErrorCode.BUSINESS_RULE);
@@ -371,20 +381,22 @@ router.get(
 
             const costSummary = await timeEntryService.calculateWorkOrderCosts(
                 prisma,
+                req.user!,
                 workOrderId,
-                companyId,
                 currency
             );
 
             // Get individual entries with costs
             const entries = await timeEntryService.getTimeEntriesByWorkOrder(
                 prisma,
-                workOrderId,
-                companyId
+                req.user!,
+                workOrderId
             );
 
             // Calculate cost by user - fetch user info separately
-            const userIds = [...new Set(entries.map(e => e.userId))];
+            const userIds = [...new Set(
+                entries.map(e => e.userId).filter((id): id is string => id !== null)
+            )];
             const users = await prisma.user.findMany({
                 where: { id: { in: userIds }, companyId },
                 select: { id: true, name: true, email: true }});
@@ -392,6 +404,7 @@ router.get(
 
             const costByUser = new Map<string, { name: string; totalCost: number; totalMinutes: number }>();
             for (const entry of entries) {
+                if (!entry.userId) continue;
                 const user = userMap.get(entry.userId);
                 if (user) {
                     const existing = costByUser.get(entry.userId) || {
@@ -412,6 +425,7 @@ router.get(
                 timeEntries: entries});
         } catch (error) {
             logger.error('Failed to get cost breakdown', { error, workOrderId: req.params.id });
+            if (sendFacilityScopeError(res, error)) return;
             return errorResponse(res, 500, 'Failed to get cost breakdown', ErrorCode.INTERNAL_ERROR);
         }
     }
@@ -440,15 +454,16 @@ router.post(
 
             const prisma = getTenantPrisma(companyId);
 
-            const timeEntry = await timeEntryService.stopTimer(prisma, {
-                timeEntryId,
-                companyId});
+            const timeEntry = await timeEntryService.stopTimer(prisma, req.user!, {
+                timeEntryId});
 
             return successResponse(res, {
                 timeEntry,
                 message: 'Timer stopped successfully'});
         } catch (error) {
             logger.error('Failed to stop timer by ID', { error, timeEntryId: req.params.id });
+
+            if (sendFacilityScopeError(res, error)) return;
 
             if (error instanceof timeEntryService.TimerNotFoundError) {
                 return errorResponse(res, 404, error.message, ErrorCode.NOT_FOUND);
@@ -492,8 +507,8 @@ router.get(
 
             const entries = await timeEntryService.getTimeEntriesByDateRange(
                 prisma,
+                req.user!,
                 userId,
-                companyId,
                 startDate,
                 endDate
             );

@@ -16,6 +16,7 @@ write_pitr_app_env() {
         'ADMIN_JWT_SECRET=pitr-drill-only-admin-jwt-secret-000000000000000000' \
         'ADMIN_SESSION_HMAC_SECRET=pitr-drill-only-admin-hmac-0000000000000000000' \
         'SIGNED_URL_SECRET=pitr-drill-only-signed-url-secret-00000000000000000' \
+        'SECRET_ENCRYPTION_KEY=pitr-drill-only-encryption-secret-00000000000000000' \
         'CUTOVER_WRITE_MODE=blocked' \
         'APP_DOMAIN=pitr.invalid' \
         'APP_URL=http://pitr-app:3001' \

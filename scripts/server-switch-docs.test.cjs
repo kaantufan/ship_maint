@@ -54,9 +54,11 @@ test('operator runbook uses implemented commands and explicit external approval 
     'CONFIRM_MONITOR_ALERT_DELIVERED', 'server-switch-db-transfer.sh', 'support.neryth@gmail.com',
     'açık onay', 'İlk write sonrası', 'restore-target', 'capture-source',
     'set-cutover-write-mode.sh --dry-run', '--approval-token',
+    '<source-full-40hex>', '<target-full-40hex>', 'source_release_sha',
   ]) assert.match(runbook, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
   assert.match(runbook, /--state-dir \/home\/nerythdeploy\/\.local\/state\/neryth/);
   assert.doesNotMatch(runbook, /--state-dir \/var\/lib\/neryth/);
+  assert.doesNotMatch(runbook, /Sonra kaynak checkout exact release SHA'ya fast-forward edilir/i);
 });
 
 test('local Markdown and HTML links resolve inside the repository', () => {

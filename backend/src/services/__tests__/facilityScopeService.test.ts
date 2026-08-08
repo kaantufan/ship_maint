@@ -256,6 +256,7 @@ describe('facilityScopeService', () => {
                 id: 'wo-1',
                 assignedToId: 'user-1',
                 facilityId: 'facility-1',
+                status: 'IN_PROGRESS',
             });
             const db = {
                 facilityAssignment: {
@@ -268,6 +269,7 @@ describe('facilityScopeService', () => {
                 id: 'wo-1',
                 assignedToId: 'user-1',
                 facilityId: 'facility-1',
+                status: 'IN_PROGRESS',
             });
             expect(findFirst).toHaveBeenCalledWith({
                 where: {
@@ -279,7 +281,7 @@ describe('facilityScopeService', () => {
                         isActive: true,
                     },
                 },
-                select: { id: true, assignedToId: true, facilityId: true },
+                select: { id: true, assignedToId: true, facilityId: true, status: true },
             });
         });
 

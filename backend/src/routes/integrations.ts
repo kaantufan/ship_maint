@@ -8,21 +8,20 @@
  * POST   /integrations/webhook/receive           — Receive incoming webhook (public, HMAC-verified)
  */
 import { Router, Request, Response } from 'express';
+import { Prisma } from '@prisma/client';
 import crypto from 'crypto';
 import rateLimit from 'express-rate-limit';
-import { getTenantPrisma } from '../config/tenantPrisma';
+import { getTenantPrisma, type TenantPrismaClient } from '../config/tenantPrisma';
 import { authenticate } from '../middleware/auth';
 import { requireRole } from '../middleware/requireRole';
 import { generateWorkOrderNumber } from '../services/workOrderService';
 import { prisma } from '../config/database';
-import { getRedisConnection } from '../queues';
 import { encryptSecret, decryptSecret } from '../utils/encryption';
 import logger from '../config/logger';
 
 const router = Router();
 
-// ─── H5: incoming-webhook abuse + replay protection ──────────────────────
-// Backward-compatible (no change required from existing integrators).
+// ─── Incoming-webhook abuse protection ───────────────────────────────────
 
 // Rate-limit the public webhook endpoint by source IP.
 const webhookReceiveLimiter = rateLimit({
@@ -34,36 +33,11 @@ const webhookReceiveLimiter = rateLimit({
     message: { success: false, error: 'Too many webhook requests. Please slow down.' }
 });
 
-// Replay guard: a given (integration, signature) pair is accepted at most once
-// within the freshness window. Uses Redis (cross-instance) when available, else a
-// bounded in-memory map. Returns true if this key was already seen (i.e. a replay).
-const REPLAY_TTL_MS = 10 * 60 * 1000;
-const memReplay = new Map<string, number>();
-async function isWebhookReplay(key: string): Promise<boolean> {
-    const redis = getRedisConnection();
-    if (redis) {
-        try {
-            const ok = await redis.set(key, '1', 'PX', REPLAY_TTL_MS, 'NX');
-            return ok === null; // null → key already existed → replay
-        } catch (err) {
-            logger.warn('Webhook replay check via Redis failed, falling back to memory', { error: (err as Error)?.message });
-        }
-    }
-    const now = Date.now();
-    if (memReplay.size > 5000) {
-        for (const [k, exp] of memReplay) if (exp < now) memReplay.delete(k);
-    }
-    const exp = memReplay.get(key);
-    if (exp && exp > now) return true;
-    memReplay.set(key, now + REPLAY_TTL_MS);
-    return false;
-}
-
 // ─── Authenticated + ADMIN routes ──────────────────────────────────
 
 /**
  * POST /facilities/:facilityId/integrations — Register an external system
- * Generates a shared secret, stores it in plaintext for HMAC verification,
+ * Generates a shared secret, stores it encrypted for HMAC verification,
  * and returns the secret ONCE in the response.
  */
 router.post(
@@ -347,21 +321,15 @@ router.post('/webhook/receive', webhookReceiveLimiter, async (req: Request, res:
             return;
         }
 
-        // H5 — optional freshness check: when the (signed) body carries a timestamp,
-        // reject deliveries older than 5 minutes. Backward-compatible: integrators that
-        // do not send a timestamp are unaffected.
-        if (req.body.timestamp !== undefined) {
-            const ts = new Date(req.body.timestamp).getTime();
-            if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > 5 * 60 * 1000) {
-                res.status(401).json({ success: false, error: 'Webhook timestamp expired or invalid' });
-                return;
-            }
+        // The timestamp is part of the signed body and is mandatory. Without it a
+        // captured delivery remains usable indefinitely.
+        if (typeof req.body.timestamp !== 'string') {
+            res.status(400).json({ success: false, error: 'timestamp is required and must be an ISO date string' });
+            return;
         }
-
-        // H5 — replay protection: a verified signature is accepted at most once within
-        // the freshness window, so a captured-and-replayed request is rejected.
-        if (await isWebhookReplay(`webhook:replay:${integration.id}:${signature}`)) {
-            res.status(409).json({ success: false, error: 'Duplicate webhook delivery (replay detected)' });
+        const ts = new Date(req.body.timestamp).getTime();
+        if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > 5 * 60 * 1000) {
+            res.status(401).json({ success: false, error: 'Webhook timestamp expired or invalid' });
             return;
         }
 
@@ -375,6 +343,53 @@ router.post('/webhook/receive', webhookReceiveLimiter, async (req: Request, res:
                     res.status(400).json({
                         success: false,
                         error: 'data.title is required for CREATE_WORK_ORDER'});
+                    return;
+                }
+                if (
+                    typeof data.externalWOId !== 'string'
+                    || data.externalWOId.trim().length === 0
+                    || data.externalWOId.trim().length > 200
+                ) {
+                    res.status(400).json({
+                        success: false,
+                        error: 'data.externalWOId is required and must be at most 200 characters for CREATE_WORK_ORDER'});
+                    return;
+                }
+                const externalWOId = data.externalWOId.trim();
+
+                type CreatedWorkOrder = {
+                    workOrderId: string;
+                    workOrderNumber: string;
+                    replayed: boolean;
+                };
+
+                type PriorResultClient = Pick<TenantPrismaClient, 'externalWorkOrderMapping' | 'workOrder'>;
+                const loadPriorResult = async (client: PriorResultClient): Promise<CreatedWorkOrder | null> => {
+                    const priorMapping = await client.externalWorkOrderMapping.findFirst({
+                        where: { integrationId: integration.id, externalWOId },
+                        select: { nerythWOId: true },
+                    });
+                    if (!priorMapping) return null;
+                    const priorWorkOrder = await client.workOrder.findFirst({
+                        where: { id: priorMapping.nerythWOId },
+                        select: { id: true, workOrderNumber: true },
+                    });
+                    if (!priorWorkOrder) {
+                        throw new Error('External work-order mapping points to a missing work order');
+                    }
+                    return {
+                        workOrderId: priorWorkOrder.id,
+                        workOrderNumber: priorWorkOrder.workOrderNumber,
+                        replayed: true,
+                    };
+                };
+
+                // Return a completed durable receipt before re-evaluating creation-only
+                // dependencies. A retry remains idempotent even if the attributing admin
+                // was later deactivated.
+                const completed = await loadPriorResult(db);
+                if (completed) {
+                    res.status(200).json({ success: true, data: completed });
                     return;
                 }
 
@@ -399,46 +414,70 @@ router.post('/webhook/receive', webhookReceiveLimiter, async (req: Request, res:
                     return;
                 }
 
-                const workOrderNumber = await generateWorkOrderNumber(db, companyId);
+                let result: CreatedWorkOrder;
+                try {
+                    result = await db.$transaction(async (tx) => {
+                        const prior = await loadPriorResult(tx);
+                        if (prior) return prior;
 
-                const workOrder = await db.workOrder.create({
-                    data: {
-                        workOrderNumber,
-                        title: String(data.title).slice(0, 500),
-                        description: data.description
-                            ? String(data.description).slice(0, 5000)
-                            : null,
-                        type: 'CORRECTIVE',
-                        priority: data.priority || 'MEDIUM',
-                        status: 'OPEN',
-                        facilityId,
-                        createdById: systemUser.id,
-                        companyId},
-                    select: {
-                        id: true,
-                        workOrderNumber: true}});
+                        const workOrderNumber = await generateWorkOrderNumber(tx, companyId);
+                        const workOrder = await tx.workOrder.create({
+                            data: {
+                                workOrderNumber,
+                                title: String(data.title).slice(0, 500),
+                                description: data.description
+                                    ? String(data.description).slice(0, 5000)
+                                    : null,
+                                type: 'CORRECTIVE',
+                                priority: data.priority || 'MEDIUM',
+                                status: 'OPEN',
+                                facilityId,
+                                createdById: systemUser.id,
+                                companyId},
+                            select: {
+                                id: true,
+                                workOrderNumber: true}});
 
-                // Create external mapping
-                await db.externalWorkOrderMapping.create({
-                    data: {
-                        nerythWOId: workOrder.id,
-                        externalSystemId,
-                        externalWOId: data.externalWOId || `EXT-${Date.now()}`,
-                        integrationId: integration.id,
-                        facilityId,
-                        companyId}});
+                        // The existing unique(integrationId, externalWOId) claim and
+                        // work-order write now share one transaction. A concurrent
+                        // loser rolls back its work order instead of orphaning it.
+                        await tx.externalWorkOrderMapping.create({
+                            data: {
+                                nerythWOId: workOrder.id,
+                                externalSystemId,
+                                externalWOId,
+                                integrationId: integration.id,
+                                facilityId,
+                                companyId}});
+
+                        return {
+                            workOrderId: workOrder.id,
+                            workOrderNumber: workOrder.workOrderNumber,
+                            replayed: false,
+                        };
+                    });
+                } catch (error) {
+                    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') {
+                        throw error;
+                    }
+                    const prior = await loadPriorResult(db);
+                    if (!prior) throw error;
+                    result = prior;
+                }
 
                 logger.info('Work order created via external webhook', {
-                    workOrderId: workOrder.id,
-                    workOrderNumber: workOrder.workOrderNumber,
+                    workOrderId: result.workOrderId,
+                    workOrderNumber: result.workOrderNumber,
                     integrationId: integration.id,
-                    externalSystemId});
+                    externalSystemId,
+                    replayed: result.replayed});
 
-                res.status(201).json({
+                res.status(result.replayed ? 200 : 201).json({
                     success: true,
                     data: {
-                        workOrderId: workOrder.id,
-                        workOrderNumber: workOrder.workOrderNumber}});
+                        workOrderId: result.workOrderId,
+                        workOrderNumber: result.workOrderNumber,
+                        replayed: result.replayed}});
                 return;
             }
 

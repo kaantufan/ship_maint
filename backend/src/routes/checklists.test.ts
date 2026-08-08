@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+    db: { checklistTemplate: {} },
     service: {
         listTemplates: vi.fn(),
         getTemplate: vi.fn(),
@@ -21,8 +22,12 @@ vi.mock('../middleware', () => ({
     ) => next(),
 }));
 vi.mock('../services/checklistService', () => mocks.service);
+vi.mock('../config/tenantPrisma', () => ({
+    getTenantPrisma: vi.fn(() => mocks.db),
+}));
 
 import router from './checklists';
+import { FacilityScopeError } from '../services/facilityScopeService';
 
 type Method = 'get' | 'post' | 'put';
 
@@ -43,7 +48,7 @@ function response() {
 
 function request(overrides: Record<string, unknown> = {}) {
     return {
-        user: { id: 'user-1', companyId: 'company-1' },
+        user: { id: 'user-1', companyId: 'company-1', role: 'MANAGER' },
         params: {},
         query: {},
         body: {},
@@ -85,9 +90,28 @@ describe('checklist routes', () => {
 
     it('lists templates with optional facility scope', async () => {
         await call('get', '/', request({ query: { facilityId: 'facility-1' } }));
-        expect(mocks.service.listTemplates).toHaveBeenCalledWith('company-1', 'facility-1');
+        expect(mocks.service.listTemplates).toHaveBeenCalledWith(
+            mocks.db,
+            expect.objectContaining({ companyId: 'company-1' }),
+            'facility-1',
+        );
         await call('get', '/');
-        expect(mocks.service.listTemplates).toHaveBeenLastCalledWith('company-1', undefined);
+        expect(mocks.service.listTemplates).toHaveBeenLastCalledWith(
+            mocks.db,
+            expect.objectContaining({ companyId: 'company-1' }),
+            undefined,
+        );
+    });
+
+    it('preserves typed facility and transaction conflicts', async () => {
+        mocks.service.createTemplate.mockRejectedValueOnce(
+            new FacilityScopeError(409, 'CHECKLIST_TRANSACTION_CONFLICT', 'retry'),
+        );
+        const res = await call('post', '/', request({ body: { name: 'Safety' } }));
+        expect(res.statusCode).toBe(409);
+        expect(res.body).toEqual({
+            error: { code: 'CHECKLIST_TRANSACTION_CONFLICT', message: 'retry' },
+        });
     });
 
     it.each([
@@ -109,7 +133,12 @@ describe('checklist routes', () => {
             params: { id: 'template-1', woId: 'wo-1' },
         }));
         expect(res.statusCode).toBe(500);
-        expect(res.body).toEqual({ success: false, error: message });
+        expect(res.body).toEqual({
+            error: {
+                code: expect.any(String),
+                message,
+            },
+        });
     });
 
     it('returns single template success and not-found', async () => {
@@ -124,7 +153,8 @@ describe('checklist routes', () => {
         let res = await call('post', '/', request({ body: { name: 'Safety' } }));
         expect(res.statusCode).toBe(201);
         expect(mocks.service.createTemplate).toHaveBeenCalledWith(
-            'company-1',
+            mocks.db,
+            expect.objectContaining({ companyId: 'company-1' }),
             { name: 'Safety' },
         );
 
@@ -133,7 +163,8 @@ describe('checklist routes', () => {
             body: { name: 'Updated' },
         }));
         expect(mocks.service.updateTemplate).toHaveBeenCalledWith(
-            'company-1',
+            mocks.db,
+            expect.objectContaining({ companyId: 'company-1' }),
             'template-1',
             { name: 'Updated' },
         );
@@ -153,7 +184,8 @@ describe('checklist routes', () => {
         }));
         expect(res.statusCode).toBe(201);
         expect(mocks.service.cloneTemplate).toHaveBeenCalledWith(
-            'company-1',
+            mocks.db,
+            expect.objectContaining({ companyId: 'company-1' }),
             'template-1',
             'Copy 2',
         );
@@ -162,7 +194,8 @@ describe('checklist routes', () => {
             params: { id: 'template-1' },
         }));
         expect(mocks.service.cloneTemplate).toHaveBeenLastCalledWith(
-            'company-1',
+            mocks.db,
+            expect.objectContaining({ companyId: 'company-1' }),
             'template-1',
             'Copy',
         );
@@ -180,16 +213,24 @@ describe('checklist routes', () => {
             body: { answers: [{ value: true }] },
         }));
         expect(res.statusCode).toBe(201);
-        expect(mocks.service.submitResponse).toHaveBeenCalledWith('company-1', {
-            answers: [{ value: true }],
-            templateId: 'template-1',
-            submittedById: 'user-1',
-        });
+        expect(mocks.service.submitResponse).toHaveBeenCalledWith(
+            mocks.db,
+            expect.objectContaining({ companyId: 'company-1' }),
+            {
+                answers: [{ value: true }],
+                templateId: 'template-1',
+                submittedById: 'user-1',
+            },
+        );
 
         res = await call('get', '/work-orders/:woId/responses', request({
             params: { woId: 'wo-1' },
         }));
-        expect(mocks.service.getResponses).toHaveBeenCalledWith('company-1', 'wo-1');
+        expect(mocks.service.getResponses).toHaveBeenCalledWith(
+            mocks.db,
+            expect.objectContaining({ companyId: 'company-1' }),
+            'wo-1',
+        );
         expect(res.body).toEqual({
             success: true,
             data: [{ id: 'response-1' }],

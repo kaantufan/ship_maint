@@ -1,110 +1,29 @@
 import { URL } from 'url';
 import dns from 'dns';
+import http from 'http';
+import type { RequestOptions } from 'http';
+import https from 'https';
 import net from 'net';
 import { promisify } from 'util';
+import ipaddr from 'ipaddr.js';
 
 const dnsResolve4 = promisify(dns.resolve4);
 const dnsResolve6 = promisify(dns.resolve6);
 
-/**
- * Blocked IPv4 ranges for SSRF protection.
- * Prevents requests to internal/private networks and cloud metadata services.
- *
- * Hardened 12 May 2026 (P2-02, P3-07):
- *   - IPv6 resolution added (was IPv4-only — AAAA records could bypass)
- *   - CGNAT 100.64.0.0/10 added
- *   - validatePublicUrl now returns resolved IPs so callers can pin them
- *     (mitigates DNS rebinding TOCTOU on webhook delivery)
- */
-const BLOCKED_V4_PREFIXES = [
-    { prefix: '127.', description: 'loopback' },
-    { prefix: '10.', description: 'private (10.0.0.0/8)' },
-    { prefix: '0.', description: 'reserved (0.0.0.0/8)' },
-    { prefix: '169.254.', description: 'link-local / cloud metadata' },
-];
-
-const BLOCKED_172_MIN = 16;
-const BLOCKED_172_MAX = 31;
-
-// P3-07 — Carrier-grade NAT (RFC 6598)
-const BLOCKED_100_MIN = 64;
-const BLOCKED_100_MAX = 127;
-
 const BLOCKED_HOSTNAMES = ['localhost', '0.0.0.0', '[::1]', '::1'];
 
-function isPrivateIPv4(ip: string): boolean {
-    // Check simple prefix-based ranges
-    for (const range of BLOCKED_V4_PREFIXES) {
-        if (ip.startsWith(range.prefix)) return true;
-    }
-
-    // 172.16.0.0/12
-    if (ip.startsWith('172.')) {
-        const second = parseInt(ip.split('.')[1], 10);
-        if (second >= BLOCKED_172_MIN && second <= BLOCKED_172_MAX) return true;
-    }
-
-    // 192.168.0.0/16
-    if (ip.startsWith('192.168.')) return true;
-
-    // 100.64.0.0/10 (CGNAT, RFC 6598)
-    if (ip.startsWith('100.')) {
-        const second = parseInt(ip.split('.')[1], 10);
-        if (second >= BLOCKED_100_MIN && second <= BLOCKED_100_MAX) return true;
-    }
-
-    return false;
-}
-
 /**
- * Check if an IPv6 address falls into a private/internal/reserved range.
- * Covers: ::1 (loopback), :: (unspecified), fc00::/7 (ULA), fe80::/10 (link-local),
- *         ::ffff:0:0/96 (IPv4-mapped — recursively checks the embedded v4),
- *         64:ff9b::/96 (well-known NAT64).
+ * Webhook destinations must be globally routable unicast addresses. An
+ * explicit allow decision is safer than maintaining a partial private-range
+ * denylist: ipaddr.js also classifies documentation, benchmark, multicast,
+ * reserved, CGNAT, NAT64, 6to4, Teredo, and IPv4-mapped address forms.
  */
-function isPrivateIPv6(ip: string): boolean {
-    const lower = ip.toLowerCase();
-
-    // Loopback + unspecified
-    if (lower === '::1' || lower === '::') return true;
-
-    // Unique local fc00::/7 — first byte is fc or fd
-    if (lower.startsWith('fc') || lower.startsWith('fd')) {
-        // Make sure we're matching the address, not e.g. "fcoo" hex chars in random position
-        // Real addresses start with `fcXX:` or `fdXX:`
-        if (/^f[cd][0-9a-f]{2}:/.test(lower) || /^f[cd][0-9a-f]{2}$/.test(lower)) return true;
+function isNonPublicAddress(ip: string): boolean {
+    try {
+        return ipaddr.process(ip).range() !== 'unicast';
+    } catch {
+        return true;
     }
-
-    // Link-local fe80::/10 — first 10 bits are 1111111010
-    // → 3rd nibble is 8, 9, a, or b → prefixes fe8, fe9, fea, feb
-    if (/^fe[89ab][0-9a-f]?:/.test(lower) || /^fe[89ab][0-9a-f]?$/.test(lower)) return true;
-
-    // IPv4-mapped IPv6 ::ffff:x.x.x.x or ::ffff:HHHH:HHHH
-    if (lower.startsWith('::ffff:')) {
-        const v4Part = lower.substring(7);
-        // Dotted-quad form
-        if (/^(\d{1,3}\.){3}\d{1,3}$/.test(v4Part)) {
-            return isPrivateIPv4(v4Part);
-        }
-        // Hex pair form e.g. ::ffff:0102:0304 → 1.2.3.4
-        const parts = v4Part.split(':');
-        if (parts.length === 2 && /^[0-9a-f]{1,4}$/.test(parts[0]) && /^[0-9a-f]{1,4}$/.test(parts[1])) {
-            const h1 = parseInt(parts[0].padStart(4, '0'), 16);
-            const h2 = parseInt(parts[1].padStart(4, '0'), 16);
-            const v4 = [
-                (h1 >> 8) & 0xff,
-                h1 & 0xff,
-                (h2 >> 8) & 0xff,
-                h2 & 0xff,
-            ].join('.');
-            return isPrivateIPv4(v4);
-        }
-    }
-
-    // Well-known NAT64 prefix 64:ff9b::/96 — defensive
-    if (lower.startsWith('64:ff9b:')) return true;
-
-    return false;
 }
 
 export interface UrlValidationResult {
@@ -112,6 +31,24 @@ export interface UrlValidationResult {
     error: string | null;
     /** Resolved IPs (IPv4 + IPv6) — caller can pin one to mitigate DNS rebinding */
     resolvedIps?: string[];
+}
+
+export interface PublicUrlRequestOptions {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    timeoutMs?: number;
+}
+
+export interface PublicUrlResponse {
+    status: number;
+}
+
+function normalizeRemoteAddress(address: string | undefined): string {
+    if (!address) return '';
+    return address.toLowerCase().startsWith('::ffff:')
+        ? address.slice('::ffff:'.length)
+        : address;
 }
 
 /**
@@ -144,8 +81,8 @@ export async function validatePublicUrlEx(url: string): Promise<UrlValidationRes
 
     // Direct IPv4 literal
     if (net.isIPv4(hostname)) {
-        if (isPrivateIPv4(hostname)) {
-            return { error: 'URL must not point to private or internal IP addresses' };
+        if (isNonPublicAddress(hostname)) {
+            return { error: 'URL must not point to non-public or internal IP addresses' };
         }
         return { error: null, resolvedIps: [hostname] };
     }
@@ -155,8 +92,8 @@ export async function validatePublicUrlEx(url: string): Promise<UrlValidationRes
         ? hostname.slice(1, -1)
         : hostname;
     if (net.isIPv6(v6Literal)) {
-        if (isPrivateIPv6(v6Literal)) {
-            return { error: 'URL must not point to private or internal IPv6 addresses' };
+        if (isNonPublicAddress(v6Literal)) {
+            return { error: 'URL must not point to non-public or internal IPv6 addresses' };
         }
         return { error: null, resolvedIps: [v6Literal] };
     }
@@ -184,14 +121,14 @@ export async function validatePublicUrlEx(url: string): Promise<UrlValidationRes
     }
 
     for (const ip of v4Addresses) {
-        if (isPrivateIPv4(ip)) {
-            return { error: 'URL resolves to a private or internal IPv4 address' };
+        if (isNonPublicAddress(ip)) {
+            return { error: 'URL resolves to a non-public or internal IPv4 address' };
         }
     }
 
     for (const ip of v6Addresses) {
-        if (isPrivateIPv6(ip)) {
-            return { error: 'URL resolves to a private or internal IPv6 address' };
+        if (isNonPublicAddress(ip)) {
+            return { error: 'URL resolves to a non-public or internal IPv6 address' };
         }
     }
 
@@ -205,4 +142,84 @@ export async function validatePublicUrlEx(url: string): Promise<UrlValidationRes
 export async function validatePublicUrl(url: string): Promise<string | null> {
     const result = await validatePublicUrlEx(url);
     return result.error;
+}
+
+/**
+ * Perform a single outbound request to a previously untrusted public URL.
+ *
+ * The DNS result is validated and then pinned into the socket lookup so a
+ * second, attacker-controlled DNS answer cannot redirect the connection to an
+ * internal address. Redirects are deliberately rejected rather than followed;
+ * every supported webhook endpoint must respond directly.
+ */
+export async function requestPublicUrl(
+    url: string,
+    options: PublicUrlRequestOptions,
+): Promise<PublicUrlResponse> {
+    const validation = await validatePublicUrlEx(url);
+    if (validation.error) throw new Error(`URL validation failed: ${validation.error}`);
+
+    const pinnedIp = validation.resolvedIps?.[0];
+    const family = pinnedIp ? net.isIP(pinnedIp) : 0;
+    if (!pinnedIp || (family !== 4 && family !== 6)) {
+        throw new Error('URL validation did not produce a usable public address');
+    }
+
+    const parsedUrl = new URL(url);
+    const request = parsedUrl.protocol === 'https:' ? https.request : http.request;
+    const timeoutMs = options.timeoutMs ?? 10_000;
+
+    return new Promise<PublicUrlResponse>((resolve, reject) => {
+        let settled = false;
+        const fail = (error: Error) => {
+            if (settled) return;
+            settled = true;
+            reject(error);
+        };
+
+        const pinnedLookup: NonNullable<RequestOptions['lookup']> = (
+            _hostname,
+            lookupOptions,
+            callback,
+        ) => {
+            if (lookupOptions.all === true) {
+                callback(null, [{ address: pinnedIp, family }]);
+                return;
+            }
+            callback(null, pinnedIp, family);
+        };
+
+        const req = request(parsedUrl, {
+            method: options.method ?? 'POST',
+            headers: options.headers,
+            // Node may request either one address or an address list. Both
+            // variants are pinned to the same already-vetted address.
+            lookup: pinnedLookup,
+        }, (response) => {
+            response.resume();
+            const remoteAddress = normalizeRemoteAddress(response.socket.remoteAddress);
+            if (remoteAddress !== normalizeRemoteAddress(pinnedIp)) {
+                response.destroy();
+                fail(new Error('Connected peer did not match the validated public address'));
+                return;
+            }
+
+            const status = response.statusCode ?? 0;
+            if (status >= 300 && status < 400) {
+                response.destroy();
+                fail(new Error('Redirect responses are not allowed for webhook requests'));
+                return;
+            }
+
+            if (settled) return;
+            settled = true;
+            resolve({ status });
+        });
+
+        req.setTimeout(timeoutMs, () => {
+            req.destroy(new Error(`Timeout (${Math.ceil(timeoutMs / 1000)}s)`));
+        });
+        req.once('error', (error) => fail(error));
+        req.end(options.body);
+    });
 }

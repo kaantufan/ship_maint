@@ -13,7 +13,7 @@ import crypto from 'crypto';
 import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { enqueueJob, boss } from './jobQueue';
-import { validatePublicUrlEx } from '../utils/urlValidator';
+import { requestPublicUrl } from '../utils/urlValidator';
 import { decryptSecret } from '../utils/encryption';
 import logger from '../config/logger';
 
@@ -159,33 +159,8 @@ async function deliverWebhook(job: WebhookDeliveryJob): Promise<DeliveryResult> 
     const signature = signPayload(bodyStr, decryptSecret(secret));
     const startTime = Date.now();
 
-    // P2-01 hardening (12 May 2026): re-validate the URL right before delivery.
-    // Closes the DNS rebinding TOCTOU window between create-time validation and
-    // actual outbound request. If DNS now resolves to a private/internal IP, abort.
-    const revalidation = await validatePublicUrlEx(url);
-    if (revalidation.error) {
-        const errMsg = `URL revalidation failed: ${revalidation.error}`;
-        await handleFailure(subscriptionId, errMsg, attempt, maxAttempts, payload);
-        logger.warn('Webhook delivery aborted: revalidation failed', {
-            subscriptionId,
-            url,
-            reason: revalidation.error,
-            attempt,
-        });
-        return {
-            subscriptionId,
-            url,
-            success: false,
-            error: errMsg,
-            duration: Date.now() - startTime,
-        };
-    }
-
     try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 10000); // 10s timeout
-
-        const response = await fetch(url, {
+        const response = await requestPublicUrl(url, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -196,10 +171,9 @@ async function deliverWebhook(job: WebhookDeliveryJob): Promise<DeliveryResult> 
                 'User-Agent': 'Neryth-Webhook/1.0',
             },
             body: bodyStr,
-            signal: controller.signal,
+            timeoutMs: 10_000,
         });
 
-        clearTimeout(timeout);
         const duration = Date.now() - startTime;
         const success = response.status >= 200 && response.status < 300;
 

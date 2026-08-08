@@ -8,21 +8,22 @@ import logger from '../config/logger';
  *
  * Encrypted value format:  enc:v1:<iv_b64>:<authTag_b64>:<ciphertext_b64>
  *
- * Key source: env SECRET_ENCRYPTION_KEY (or ENCRYPTION_KEY). A 64-char hex string is
- * used as raw 32 bytes; any other string is hashed to 32 bytes with SHA-256.
+ * Key source: env SECRET_ENCRYPTION_KEY. Development/test environments may use
+ * the historical ENCRYPTION_KEY alias. Production requires the dedicated role.
+ * A 64-char hex string is used as raw 32 bytes; any other string is hashed to
+ * 32 bytes with SHA-256.
  *
- * Backward-compatibility (M6 rollout): if no key is configured, encryptSecret returns
- * the plaintext unchanged (logging a one-time warning) so dev/un-provisioned
- * environments keep working. decryptSecret transparently handles BOTH encrypted and
- * legacy-plaintext values, so existing rows written before encryption was enabled
- * continue to verify/sign correctly. Set the env var to activate at-rest encryption;
- * new writes are then encrypted while old plaintext rows still work until rotated.
+ * Development/test keep the historical plaintext write fallback for local
+ * fixtures. Production fails closed for every new write when the key is absent.
+ * Production reads fail closed on legacy plaintext. The bounded pre-activation
+ * migration encrypts plaintext directly and does not use decryptSecret for it.
  */
 const PREFIX = 'enc:v1:';
 let warnedMissingKey = false;
 
 function getKey(): Buffer | null {
-    const raw = process.env.SECRET_ENCRYPTION_KEY || process.env.ENCRYPTION_KEY;
+    const raw = process.env.SECRET_ENCRYPTION_KEY
+        || (process.env.NODE_ENV === 'production' ? undefined : process.env.ENCRYPTION_KEY);
     if (!raw) return null;
     if (/^[0-9a-fA-F]{64}$/.test(raw)) return Buffer.from(raw, 'hex');
     return crypto.createHash('sha256').update(raw).digest();
@@ -35,8 +36,11 @@ export function isEncrypted(value: string | null | undefined): boolean {
 export function encryptSecret(plain: string): string {
     const key = getKey();
     if (!key) {
+        if (process.env.NODE_ENV === 'production') {
+            throw new Error('SECRET_ENCRYPTION_KEY is required to encrypt production secrets');
+        }
         if (!warnedMissingKey) {
-            logger.warn('SECRET_ENCRYPTION_KEY not set — webhook/integration secrets are stored in PLAINTEXT. Set it to enable at-rest encryption.');
+            logger.warn('SECRET_ENCRYPTION_KEY not set — local webhook/integration secrets are stored in plaintext.');
             warnedMissingKey = true;
         }
         return plain;
@@ -49,7 +53,12 @@ export function encryptSecret(plain: string): string {
 }
 
 export function decryptSecret(stored: string): string {
-    if (!isEncrypted(stored)) return stored; // legacy plaintext — return as-is
+    if (!isEncrypted(stored)) {
+        if (process.env.NODE_ENV === 'production') {
+            throw new Error('Refusing to use a plaintext production secret');
+        }
+        return stored;
+    }
     const key = getKey();
     if (!key) {
         throw new Error('SECRET_ENCRYPTION_KEY is not set but an encrypted secret was found');

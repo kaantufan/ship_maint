@@ -33,6 +33,7 @@ vi.mock('../services/timeEntryService', async (importOriginal) => {
 
 import router from './timeEntries';
 import * as service from '../services/timeEntryService';
+import { FacilityScopeError } from '../services/facilityScopeService';
 
 function handler(method: string, path: string) {
   const layer = (router as any).stack.find(
@@ -83,15 +84,15 @@ describe('time entry routes', () => {
       success: true,
       data: { timeEntry: { id: 'entry-1' }, message: 'Timer started successfully' },
     });
-    expect(service.startTimer).toHaveBeenCalledWith(db, {
-      workOrderId: 'wo-1',
-      userId: 'user-1',
-      hourlyRate: 100,
-      companyId: 'company-1',
-    });
+    expect(service.startTimer).toHaveBeenCalledWith(
+      db,
+      expect.objectContaining({ id: 'user-1', companyId: 'company-1' }),
+      { workOrderId: 'wo-1', hourlyRate: 100 },
+    );
   });
 
   it.each([
+    [new FacilityScopeError(409, 'TIME_ENTRY_TRANSACTION_CONFLICT', 'retry'), 409, 'TIME_ENTRY_TRANSACTION_CONFLICT'],
     [new service.ActiveTimerExistsError('existing'), 409, 'CONFLICT'],
     [new Error('Work order not found'), 404, 'NOT_FOUND'],
     [new Error('Cannot start timer on completed or cancelled work order'), 400, 'BUSINESS_RULE'],
@@ -208,11 +209,16 @@ describe('time entry routes', () => {
       },
     }), res);
     expect(res.statusCode).toBe(200);
-    expect(service.updateTimeEntry).toHaveBeenCalledWith(db, 'entry-1', 'company-1', {
-      startTime: new Date('2026-07-30T08:00:00.000Z'),
-      endTime: new Date('2026-07-30T09:00:00.000Z'),
-      hourlyRate: 75,
-    });
+    expect(service.updateTimeEntry).toHaveBeenCalledWith(
+      db,
+      expect.objectContaining({ role, companyId: 'company-1' }),
+      'entry-1',
+      {
+        startTime: new Date('2026-07-30T08:00:00.000Z'),
+        endTime: new Date('2026-07-30T09:00:00.000Z'),
+        hourlyRate: 75,
+      },
+    );
   });
 
   it('allows owners to clear end time and omit other fields', async () => {
@@ -220,9 +226,12 @@ describe('time entry routes', () => {
     vi.mocked(service.updateTimeEntry).mockResolvedValue({ id: 'entry-1' } as any);
     const res = createMockRes();
     await update(req({ params: { id: 'entry-1' }, body: { endTime: null } }), res);
-    expect(service.updateTimeEntry).toHaveBeenCalledWith(db, 'entry-1', 'company-1', {
-      endTime: null,
-    });
+    expect(service.updateTimeEntry).toHaveBeenCalledWith(
+      db,
+      expect.objectContaining({ id: 'user-1', companyId: 'company-1' }),
+      'entry-1',
+      { endTime: null },
+    );
   });
 
   it.each([
@@ -297,7 +306,13 @@ describe('time entry routes', () => {
     db.user.findMany.mockResolvedValue([]);
     const successRes = createMockRes();
     await costs(req({ params: { id: 'wo-1' } }), successRes);
-    expect(service.calculateWorkOrderCosts).toHaveBeenNthCalledWith(1, db, 'wo-1', 'company-1', 'USD');
+    expect(service.calculateWorkOrderCosts).toHaveBeenNthCalledWith(
+      1,
+      db,
+      expect.objectContaining({ id: 'user-1', companyId: 'company-1' }),
+      'wo-1',
+      'USD',
+    );
     const errorRes = createMockRes();
     await costs(req({ params: { id: 'wo-1' } }), errorRes);
     expect(errorRes.statusCode).toBe(500);

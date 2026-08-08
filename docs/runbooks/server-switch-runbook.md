@@ -499,8 +499,10 @@ CUTOVER_CONTROL_PLANE_COMMISSIONING=false
 ```
 
 Önce şifreli, imzalı ve immutable provider'a commit edilmiş `BACKUP_KIND=predeploy` seti kanıtlanır.
-Sonra kaynak checkout exact release SHA'ya fast-forward edilir; mevcut uygulama container'ları
-değiştirilmeden yalnız WAL spool ve aynı PG15 digest'li DB config'i etkinleştirilir:
+Kaynak host yeni target release'e yükseltilmez; plaintext legacy secret'lar nedeniyle yeni fail-closed
+runtime'ı restore migration'ından önce source'a deploy etmek doğru değildir. Kaynak, capture sözleşmesini
+içeren ve zaten çalışan immutable `<source-full-40hex>` SHA'sında kalır. Yalnız bu source SHA'nın
+onaylı PG15/WAL compatibility config'i mevcut uygulama container'ları değiştirilmeden etkinleştirilir:
 
 ```bash
 docker compose -f docker-compose.prod.yml pull wal-archive-init db
@@ -511,9 +513,9 @@ docker compose -f docker-compose.prod.yml exec -T db pg_isready \
 ```
 
 Container image ID'si değişmemeli; server major `15`, `archive_mode=on`, exact `archive_command`,
-`archive_timeout=300s` ve owner-only `0700` WAL spool read-back edilir. Ardından normal exact-SHA
-`deploy.sh` çalıştırılır. Deploy bu compatibility hattını yalnız exact legacy digest + PG15 runtime
-birlikteyse kabul eder; rastgele tag, PG16 target bootstrap veya sürüm/imaj uyuşmazlığı NO-GO'dur.
+`archive_timeout=300s` ve owner-only `0700` WAL spool read-back edilir. Kaynakta target
+`<target-full-40hex>` için normal `deploy.sh` çalıştırılmaz. Rastgele tag, PG16 target bootstrap veya
+sürüm/imaj uyuşmazlığı NO-GO'dur.
 Kaynak yazma modu 01:45 sınırına kadar `enabled` kalır.
 
 ## 12. Pazar 02:00–04:00 cutover
@@ -524,17 +526,18 @@ Kaynak yazma modu 01:45 sınırına kadar `enabled` kalır.
 
 ```bash
 ./scripts/set-cutover-write-mode.sh --dry-run \
-  --mode blocked --expected-sha <full-40hex>
+  --mode blocked --expected-sha <source-full-40hex>
 
 # Dry-run çıktısı owner tarafından o anda onaylandıktan sonra:
 ./scripts/set-cutover-write-mode.sh --apply \
-  --mode blocked --expected-sha <full-40hex> \
+  --mode blocked --expected-sha <source-full-40hex> \
   --approval-token <fresh-64hex-token>
 ```
 
-Komut iki hostta ayrı çalıştırılır. Kaynakta `CUTOVER_CONTROL_PLANE_COMMISSIONING=false` kalır;
+Bu komut source SHA ile eski hostta çalıştırılır; target zaten yeni SHA'da blocked olduğunu ayrı
+runtime/manifest read-back ile kanıtlar. Kaynakta `CUTOVER_CONTROL_PLANE_COMMISSIONING=false` kalır;
 hedefte admin commissioning gerekiyorsa ayrı onayla yalnız exact admin login/session step-up/passkey/
-recovery allowlist’i için `true` yapılır ve gözlem biter bitmez tekrar `false` read-back edilir. Eski
+recovery allowlist'i için `true` yapılır ve gözlem biter bitmez tekrar `false` read-back edilir. Eski
 origin’in POST/PUT/PATCH/DELETE ve provider callback’lerinde canonical 503 döndürdüğü dışarıdan
 kanıtlanır; old backend read-only kalır, worker yeni iş tüketmez.
 Eski origin hâlâ tek source of truth’tür ancak bu andan itibaren iki DB de write kabul etmez.
@@ -549,13 +552,13 @@ Eski/source hostta önce provider-safe dry-run, ayrı action-time onayından son
 
 ```bash
 ./scripts/server-switch-db-transfer.sh \
-  --capture-source --expected-sha <full-40hex>
+  --capture-source --expected-sha <source-full-40hex>
 
 # Dry-run sonunda basılan exact token, yeniden yazılmadan action-time onay olarak verilir:
-# capture-source:<full-40hex>:<preflight-input-sha256>
+# capture-source:<source-full-40hex>:<preflight-input-sha256>
 # Yetkili secret injection, SERVER_SWITCH_DB_TRANSFER_APPROVAL değerini yalnız bu proses için sağlar.
 ./scripts/server-switch-db-transfer.sh \
-  --capture-source --expected-sha <full-40hex> --apply
+  --capture-source --expected-sha <source-full-40hex> --apply
 ```
 
 Dry-run; owner-only env/state, exact SHA/image digest, runtime write-block, identity şeması, signer/WAL,
@@ -572,17 +575,17 @@ kanalıyla target hosta aktarılır; eski host blocked kalır.
 
 Yeni/target hostta restore dry-run yapılır. Signed checkpoint, exact restore-set availability ve boş hedef
 read-only doğrulandıktan sonra dry-run’ın bastığı
-`restore-target:<full-40hex>:<predeploy-set-id>:<preflight-input-sha256>` token’ı ayrı onayla secret
+`restore-target:<target-full-40hex>:<predeploy-set-id>:<preflight-input-sha256>` token'ı ayrı onayla secret
 injection üzerinden aynen verilir; ardından destructive restore uygulanır:
 
 ```bash
 ./scripts/server-switch-db-transfer.sh \
-  --restore-target --expected-sha <full-40hex> \
+  --restore-target --expected-sha <target-full-40hex> \
   --checkpoint /home/nerythdeploy/.local/state/neryth/server-switch-source-<set-id>.json
 
 # Yetkili secret injection, dry-run çıktısındaki exact token’ı yalnız bu proses için sağlar.
 ./scripts/server-switch-db-transfer.sh \
-  --restore-target --expected-sha <full-40hex> \
+  --restore-target --expected-sha <target-full-40hex> \
   --checkpoint /home/nerythdeploy/.local/state/neryth/server-switch-source-<set-id>.json \
   --apply
 ```
@@ -593,7 +596,9 @@ backend/worker’ı durdurur, `pg_restore`, Prisma migration,
 legacy manual/photo object-storage migration ve source↔target count karşılaştırmasını tamamlar.
 Eski access epoch’larının geçersiz olduğunu ve aktif refresh/device/admin session sayısının sıfır
 kaldığını signed source proof’una karşı yeniden doğrular. Readiness green olduğunda signed target
-evidence üretir; write mode yine blocked kalır. Restore
+evidence v3 üretir; `source_release_sha` signed source checkpoint'in güvenli runtime SHA'sını,
+`release_sha` ise secret migration'ını içeren exact target SHA'yı ayrı ayrı bağlar. Write mode yine
+blocked kalır. Restore
 başladıktan sonraki herhangi bir hata cleanup trap’iyle backend/worker’ı yeniden durdurur; target
 stopped/blocked kalır ve DNS değişmez. Plaintext legacy upload kopyası bu adımda silinmez.
 
@@ -613,17 +618,35 @@ blocked bırakılır ve DNS eski origin’e çevrilir.
 
 ### 03:00
 
-Tüm GO kayıtlarından sonra:
+Tüm GO kayıtlarından sonra, `BACKUP_SIGNING_FINGERPRINT` signed target-restore kanıtının tam
+fingerprint'ine ve `RELEASE_EVIDENCE_SIGNING_FINGERPRINT` 100 VU receipt'inin tam 40-hex
+fingerprint'ine pinlenir. Dört artifact owner-only (`0600`), absolute, canonical ve symlink olmayan
+yollardadır. Dry-run ile apply aynı target IP'yi ve aynı dört artifact'i tüketir; dry-run approval'ı
+bu dosyaların SHA-256 digest'lerini de bağlar:
 
 ```bash
 ./scripts/set-cutover-write-mode.sh --dry-run \
-  --mode enabled --expected-sha <full-40hex>
+  --mode enabled --expected-sha <full-40hex> \
+  --target-ip <candidate-ip> \
+  --target-restore-evidence /home/nerythdeploy/.local/state/neryth/server-switch-target-<predeploy-set-id>.json \
+  --target-restore-signature /home/nerythdeploy/.local/state/neryth/server-switch-target-<predeploy-set-id>.json.asc \
+  --candidate-receipt /absolute/private/candidate-evidence/candidate-gate-<full-40hex>.json \
+  --candidate-signature /absolute/private/candidate-evidence/candidate-gate-<full-40hex>.json.asc
 
 # Dry-run çıktısı ve rollback boundary owner tarafından o anda onaylandıktan sonra:
 ./scripts/set-cutover-write-mode.sh --apply \
   --mode enabled --expected-sha <full-40hex> \
+  --target-ip <candidate-ip> \
+  --target-restore-evidence /home/nerythdeploy/.local/state/neryth/server-switch-target-<predeploy-set-id>.json \
+  --target-restore-signature /home/nerythdeploy/.local/state/neryth/server-switch-target-<predeploy-set-id>.json.asc \
+  --candidate-receipt /absolute/private/candidate-evidence/candidate-gate-<full-40hex>.json \
+  --candidate-signature /absolute/private/candidate-evidence/candidate-gate-<full-40hex>.json.asc \
   --approval-token <fresh-64hex-token>
 ```
+
+Script iki imzayı exact pinned fingerprint ile read-back eder; restore ve receipt'in 24 saatten taze,
+receipt'in restore'dan sonra, SHA/IP/path/image/workload/threshold sözleşmelerinin exact olduğunu
+doğrular. Artifact veya imzası dry-run sonrasında değişirse apply mutasyondan önce fail-close olur.
 
 İlk kontrollü write tenant A test work order’dır. Tenant B erişimi reddedilir. Bu ilk başarılı write
 post-write rollback sınırını başlatır ve timestamp incident belgesine yazılır.
@@ -637,12 +660,13 @@ queue drain doğrulanır. Error rate/p95, DB connections/locks, disk/memory göz
 
 ### İlk write öncesi
 
-Yeni sistem blocked kalır; Cloudflare eski origin’e alınır. Eski origin’in checkpoint sonrası hiç
-write almadığı ve yeni origin’de hiç write açılmadığı kanıtlandıktan sonra eski hostta
-`set-cutover-write-mode.sh --dry-run --mode enabled --expected-sha <full-40hex>` çalıştırılır; fresh
-64-hex token için ayrıca action-time onay alındıktan sonra aynı komut `--apply --approval-token` ile
-çalıştırılır;
-dışarıdan eski health/write doğrulanır. Yeni state/loglar korunur. İki host aynı anda enabled olamaz.
+Yeni sistem blocked kalır; Cloudflare eski origin'e alınır. Eski origin'in checkpoint sonrası hiç
+write almadığı ve yeni origin'de hiç write açılmadığı kanıtlandıktan sonra eski origin read-only
+servis verir. `set-cutover-write-mode.sh` artık kanıtsız hiçbir `enabled` geçişe izin vermez; eski
+hostu yeniden write-enabled yapmak bu target-restore runbook'unun kapsamında değildir ve script
+veya evidence kontrolü bypass edilmez. Incident commander ayrı, imzalı ve hosta bağlı source
+reactivation prosedürü onaylayana kadar iki host da blocked kalır. Yeni state/loglar korunur; iki host
+aynı anda enabled olamaz.
 
 ### İlk write sonrası
 

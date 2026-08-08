@@ -137,7 +137,7 @@ test('maintenance rollback is exact before migration and fail-forward after migr
 test('maintenance rollback never recreates or stops the old frontend', () => {
   const exactRollback = deploySource.slice(
     deploySource.indexOf('restore_exact_old_writers()'),
-    deploySource.indexOf('\ncollect_service_container_ids()', deploySource.indexOf('restore_exact_old_writers()')),
+    deploySource.indexOf('\nredis_container_uses_runtime_identity()', deploySource.indexOf('restore_exact_old_writers()')),
   );
   assert.match(exactRollback, /OLD_BACKEND_CONTAINER_ID/);
   assert.match(exactRollback, /OLD_WORKER_CONTAINER_ID/);

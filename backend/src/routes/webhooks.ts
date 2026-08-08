@@ -16,7 +16,7 @@ import { authenticate } from '../middleware/auth';
 import { requireRole } from '../middleware/requireRole';
 import { planService } from '../services/planService';
 import { WEBHOOK_EVENTS, sendTestWebhook } from '../services/webhookService';
-import { validatePublicUrl } from '../utils/urlValidator';
+import { requestPublicUrl, validatePublicUrl } from '../utils/urlValidator';
 import logger from '../config/logger';
 import { validationResult } from 'express-validator';
 import { validateWebhookCreate } from '../middleware/validators';
@@ -127,10 +127,7 @@ router.post('/', ...validateWebhookCreate, async (req: Request, res: Response) =
         // `skipVerification: true` explicitly.
         if (!skipVerification) {
             try {
-                const controller = new AbortController();
-                const timeout = setTimeout(() => controller.abort(), 5000);
-
-                const testResponse = await fetch(url, {
+                const testResponse = await requestPublicUrl(url, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
@@ -140,11 +137,9 @@ router.post('/', ...validateWebhookCreate, async (req: Request, res: Response) =
                         event: 'verification',
                         timestamp: new Date().toISOString(),
                         data: { message: 'Webhook URL verification' }}),
-                    signal: controller.signal});
+                    timeoutMs: 5_000});
 
-                clearTimeout(timeout);
-
-                if (!testResponse.ok) {
+                if (testResponse.status < 200 || testResponse.status >= 300) {
                     logger.warn('Webhook URL verification failed', { url, status: testResponse.status });
                     res.status(400).json({
                         success: false,

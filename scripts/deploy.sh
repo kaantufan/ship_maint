@@ -62,9 +62,27 @@ OLD_WORKER_CONTAINER_ID=""
 OLD_WORKER_CONFIG_HASH=""
 OLD_FRONTEND_CONTAINER_ID=""
 OLD_FRONTEND_CONFIG_HASH=""
+OLD_REDIS_CONTAINER_ID=""
+OLD_REDIS_CONFIG_HASH=""
+REDIS_IMAGE_ID=""
+REDIS_IMAGE_REF=""
+REDIS_ROLLBACK_IMAGE_REF=""
+NEW_REDIS_IMAGE_ID=""
 NEW_BACKEND_IMAGE_ID=""
 NEW_WORKER_IMAGE_ID=""
 NEW_FRONTEND_IMAGE_ID=""
+CADDY_RUNTIME_UID=10001
+CADDY_RUNTIME_GID=10001
+CADDY_VOLUME_OWNERSHIP_STARTED=false
+CADDY_VOLUME_OWNERSHIP_VERIFIED=false
+CADDY_FRONTEND_REPLACEMENT_STARTED=false
+REDIS_RUNTIME_UID=999
+REDIS_RUNTIME_GID=1000
+REDIS_VOLUME_OWNERSHIP_STARTED=false
+REDIS_VOLUME_OWNERSHIP_VERIFIED=false
+REDIS_REPLACEMENT_STARTED=false
+REDIS_ROLLBACK_COMPOSE_OVERRIDE=""
+REDIS_ROLLBACK_COMPOSE_OVERRIDE_STAGING=""
 EMAIL_MIGRATION_ONE="20260719120000_email_submission_quarantine"
 EMAIL_MIGRATION_TWO="20260719123000_email_submission_quarantine_hardening"
 EMAIL_MIGRATION_ONE_CHECKSUM=""
@@ -90,6 +108,7 @@ MANIFEST_RUNNING_RELEASE_SHA=""
 CLOUDFLARE_AUTH_FILE=""
 PG16_IMAGE='pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337'
 SOURCE_PG15_IMAGE='ankane/pgvector@sha256:d3a9d8ac27bb7e05e333ef25b634d2625adaa85336ab729954b9e94859bf6fa7'
+PINNED_REDIS_IMAGE='redis:7-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2'
 
 cleanup_rollback_compose_override() {
     if [ -n "$ROLLBACK_COMPOSE_OVERRIDE_STAGING" ]; then
@@ -99,6 +118,14 @@ cleanup_rollback_compose_override() {
     if [ -n "$ROLLBACK_COMPOSE_OVERRIDE" ]; then
         rm -f -- "$ROLLBACK_COMPOSE_OVERRIDE"
         ROLLBACK_COMPOSE_OVERRIDE=""
+    fi
+    if [ -n "$REDIS_ROLLBACK_COMPOSE_OVERRIDE_STAGING" ]; then
+        rm -f -- "$REDIS_ROLLBACK_COMPOSE_OVERRIDE_STAGING"
+        REDIS_ROLLBACK_COMPOSE_OVERRIDE_STAGING=""
+    fi
+    if [ -n "$REDIS_ROLLBACK_COMPOSE_OVERRIDE" ]; then
+        rm -f -- "$REDIS_ROLLBACK_COMPOSE_OVERRIDE"
+        REDIS_ROLLBACK_COMPOSE_OVERRIDE=""
     fi
 }
 
@@ -145,13 +172,17 @@ load_env_file_safely() {
         value="${BASH_REMATCH[2]}"
         case "$key" in
             SCRIPT_DIR|PROJECT_DIR|COMPOSE_FILE|STATE_DIR|DEPLOYED_SHA_FILE|CLOUDFLARE_AUTH_FILE|\
-            PG16_IMAGE|SOURCE_PG15_IMAGE|\
+            PG16_IMAGE|SOURCE_PG15_IMAGE|PINNED_REDIS_IMAGE|\
             SKIP_BACKUP|RESUME_FORWARD|BOOTSTRAP_EMPTY_HOST|NORMAL_DEPLOY_OPTION_USED|\
             DEPLOY_BRANCH|DEPLOY_EXPECTED_SHA|EXPECTED_SHA|PREVIOUS_RELEASE_SHA|\
             APP_REPLACEMENT_ATTEMPTED|MAINTENANCE_MODE|MIGRATION_STARTED|OLD_WRITERS_STOPPED|DEPLOY_COMMITTED|\
             RUNNING_RELEASE_SHA|PUBLIC_APP_URL|MIGRATION_DATABASE_URL|MIN_FREE_DISK_GB|AVAILABLE_KB|REQUIRED_KB|\
             OLD_*|NEW_*|BACKEND_IMAGE_*|BACKEND_ROLLBACK_*|WORKER_IMAGE_*|WORKER_ROLLBACK_*|\
             FRONTEND_IMAGE_*|FRONTEND_ROLLBACK_*|EMAIL_MIGRATION_*|ROLLBACK_*|RECOVERY_*|\
+            CADDY_RUNTIME_UID|CADDY_RUNTIME_GID|CADDY_VOLUME_OWNERSHIP_STARTED|\
+            CADDY_VOLUME_OWNERSHIP_VERIFIED|CADDY_FRONTEND_REPLACEMENT_STARTED|\
+            REDIS_RUNTIME_UID|REDIS_RUNTIME_GID|REDIS_VOLUME_OWNERSHIP_STARTED|\
+            REDIS_VOLUME_OWNERSHIP_VERIFIED|REDIS_REPLACEMENT_STARTED|REDIS_IMAGE_*|REDIS_ROLLBACK_*|\
             RELEASE_IMAGE_DIGESTS_*|MANIFEST_RUNNING_RELEASE_SHA|COMPOSE_*|DOCKER_*)
                 echo "❌ .env may not override deploy control variable ${key}."
                 return 1
@@ -338,6 +369,231 @@ restore_exact_old_writers() {
     fi
     OLD_WRITERS_STOPPED=false
     echo "✅ Exact pre-boundary writers restored; frontend was untouched."
+}
+
+redis_container_uses_runtime_identity() {
+    local container_id="$1"
+    local configured_user
+    configured_user="$(docker inspect --format '{{.Config.User}}' "$container_id" 2>/dev/null)" || return 1
+    [ "$configured_user" = "${REDIS_RUNTIME_UID}" ] || \
+        [ "$configured_user" = "${REDIS_RUNTIME_UID}:${REDIS_RUNTIME_GID}" ]
+}
+
+restore_exact_old_redis_before_activation() {
+    [ "$BOOTSTRAP_EMPTY_HOST" = false ] || return 0
+    [ -n "$OLD_REDIS_CONTAINER_ID" ] && [ -n "$REDIS_IMAGE_ID" ] && [ -n "$OLD_REDIS_CONFIG_HASH" ] || return 1
+    if verify_container_tuple "$OLD_REDIS_CONTAINER_ID" "$REDIS_IMAGE_ID" "$OLD_REDIS_CONFIG_HASH" true; then
+        return 0
+    fi
+    verify_container_tuple "$OLD_REDIS_CONTAINER_ID" "$REDIS_IMAGE_ID" "$OLD_REDIS_CONFIG_HASH" false || return 1
+    echo "↩️  Restarting the exact pre-activation Redis container..."
+    docker start "$OLD_REDIS_CONTAINER_ID" >/dev/null
+    verify_container_tuple "$OLD_REDIS_CONTAINER_ID" "$REDIS_IMAGE_ID" "$OLD_REDIS_CONFIG_HASH" true
+}
+
+ensure_redis_volume_ownership() {
+    local compose_override="${1:-}"
+    local -a compose_command=(docker compose -f "$COMPOSE_FILE")
+    REDIS_VOLUME_OWNERSHIP_STARTED=true
+
+    if [ "$BOOTSTRAP_EMPTY_HOST" = false ] && \
+       verify_container_tuple "$OLD_REDIS_CONTAINER_ID" "$REDIS_IMAGE_ID" "$OLD_REDIS_CONFIG_HASH" true; then
+        if redis_container_uses_runtime_identity "$OLD_REDIS_CONTAINER_ID"; then
+            REDIS_VOLUME_OWNERSHIP_VERIFIED=true
+            return 0
+        fi
+        echo "⏸️  Stopping the exact root-era Redis before volume ownership migration..."
+        docker stop "$OLD_REDIS_CONTAINER_ID" >/dev/null
+        verify_container_tuple "$OLD_REDIS_CONTAINER_ID" "$REDIS_IMAGE_ID" "$OLD_REDIS_CONFIG_HASH" false || {
+            echo "❌ Exact Redis identity changed while entering the ownership boundary."
+            return 1
+        }
+    fi
+
+    echo "🔐 Migrating and verifying Redis volume ownership for the non-root runtime..."
+    if [ -n "$compose_override" ]; then
+        compose_command+=(-f "$compose_override")
+    fi
+    if ! "${compose_command[@]}" run --rm --no-deps \
+        --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --entrypoint /bin/sh \
+        -e "REDIS_RUNTIME_UID=${REDIS_RUNTIME_UID}" \
+        -e "REDIS_RUNTIME_GID=${REDIS_RUNTIME_GID}" \
+        redis -ec '
+            # neryth:redis-volume-ownership
+            set -eu
+            [ -d /data ] && [ ! -L /data ] || exit 1
+            grep -Fq " /data " /proc/self/mountinfo || exit 1
+            if find /data -xdev -type l -print -quit | grep -q .; then
+                exit 1
+            fi
+            find /data -xdev -exec chown "${REDIS_RUNTIME_UID}:${REDIS_RUNTIME_GID}" {} +
+            if find /data -xdev \( ! -user "$REDIS_RUNTIME_UID" -o ! -group "$REDIS_RUNTIME_GID" \) -print -quit | grep -q .; then
+                exit 1
+            fi
+        '; then
+        echo "❌ Redis volume ownership migration or verification failed."
+        return 1
+    fi
+    REDIS_VOLUME_OWNERSHIP_VERIFIED=true
+}
+
+prepare_redis_rollback_compose_override() {
+    REDIS_ROLLBACK_COMPOSE_OVERRIDE="${STATE_DIR}/redis-rollback-compose-${ROLLBACK_TAG_SHA}-$$.json"
+    REDIS_ROLLBACK_COMPOSE_OVERRIDE_STAGING="${REDIS_ROLLBACK_COMPOSE_OVERRIDE}.tmp"
+
+    case "$REDIS_ROLLBACK_IMAGE_REF" in
+        ''|*$'\n'*|*$'\r'*) return 1 ;;
+    esac
+    if ! (
+        umask 077
+        set -o noclobber
+        : > "$REDIS_ROLLBACK_COMPOSE_OVERRIDE"
+        : > "$REDIS_ROLLBACK_COMPOSE_OVERRIDE_STAGING"
+    ) || ! chmod 600 "$REDIS_ROLLBACK_COMPOSE_OVERRIDE" "$REDIS_ROLLBACK_COMPOSE_OVERRIDE_STAGING" || \
+       ! jq -n --arg redis "$REDIS_ROLLBACK_IMAGE_REF" \
+           '{ services: { redis: { image: $redis } } }' > "$REDIS_ROLLBACK_COMPOSE_OVERRIDE_STAGING" || \
+       ! mv -f -- "$REDIS_ROLLBACK_COMPOSE_OVERRIDE_STAGING" "$REDIS_ROLLBACK_COMPOSE_OVERRIDE"; then
+        echo "❌ Could not create the owner-only exact Redis rollback override." >&2
+        cleanup_rollback_compose_override
+        return 1
+    fi
+    REDIS_ROLLBACK_COMPOSE_OVERRIDE_STAGING=""
+}
+
+wait_for_redis_ping() {
+    local attempt
+    for attempt in $(seq 1 15); do
+        if docker compose -f "$COMPOSE_FILE" exec -T redis sh -ec '
+            # neryth:redis-ping-proof
+            [ "$(REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --no-auth-warning --raw PING)" = PONG ]
+        ' >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 2
+    done
+    return 1
+}
+
+wait_for_hardened_redis_runtime() {
+    local expected_image_id="${1:-}"
+    local attempt container_id actual_image_id runtime_metadata
+    for attempt in $(seq 1 15); do
+        container_id="$(docker compose -f "$COMPOSE_FILE" ps -q redis 2>/dev/null || true)"
+        if [ -n "$container_id" ] && [[ "$container_id" != *$'\n'* ]]; then
+            actual_image_id="$(docker inspect --format '{{.Image}}' "$container_id" 2>/dev/null || true)"
+            runtime_metadata="$(docker inspect --format '{{.State.Running}}|{{.Config.User}}|{{.HostConfig.ReadonlyRootfs}}|{{json .HostConfig.CapDrop}}|{{json .HostConfig.CapAdd}}|{{json .HostConfig.SecurityOpt}}' "$container_id" 2>/dev/null || true)"
+            if { [ -z "$expected_image_id" ] || [ "$actual_image_id" = "$expected_image_id" ]; } && \
+               [ "$runtime_metadata" = 'true|999:1000|true|["ALL"]|null|["no-new-privileges:true"]' ] && \
+               docker compose -f "$COMPOSE_FILE" exec -T \
+                   -e "REDIS_RUNTIME_UID=${REDIS_RUNTIME_UID}" \
+                   -e "REDIS_RUNTIME_GID=${REDIS_RUNTIME_GID}" \
+                   -e "NERYTH_RUNTIME_PROBE_SHA=${EXPECTED_SHA}" \
+                   redis sh -ec '
+                    # neryth:redis-runtime-proof
+                    set -eu
+                    [ "$(id -u)" = "$REDIS_RUNTIME_UID" ]
+                    [ "$(id -g)" = "$REDIS_RUNTIME_GID" ]
+                    [ "$(awk '\''$1 == "CapEff:" { print $2 }'\'' /proc/1/status)" = 0000000000000000 ]
+                    [ "$(awk '\''$1 == "NoNewPrivs:" { print $2 }'\'' /proc/1/status)" = 1 ]
+                    redis_probe() {
+                        REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --no-auth-warning --raw "$@"
+                    }
+                    [ "$(redis_probe PING)" = PONG ]
+                    [ "$(redis_probe CONFIG GET appendonly | tail -n 1)" = yes ]
+                    probe_key="neryth:deploy:redis-runtime:${NERYTH_RUNTIME_PROBE_SHA}"
+                    [ "$(redis_probe SET "$probe_key" "$NERYTH_RUNTIME_PROBE_SHA" EX 60)" = OK ]
+                    [ "$(redis_probe GET "$probe_key")" = "$NERYTH_RUNTIME_PROBE_SHA" ]
+                    [ "$(redis_probe WAITAOF 1 0 5000 | sed -n 1p)" -ge 1 ]
+                    [ "$(redis_probe DEL "$probe_key")" = 1 ]
+                    [ "$(redis_probe WAITAOF 1 0 5000 | sed -n 1p)" -ge 1 ]
+                ' >/dev/null 2>&1; then
+                return 0
+            fi
+        fi
+        sleep 2
+    done
+    return 1
+}
+
+restore_usable_old_redis() {
+    [ "$BOOTSTRAP_EMPTY_HOST" = false ] || return 0
+    if restore_exact_old_redis_before_activation && wait_for_redis_ping; then
+        return 0
+    fi
+
+    echo "↩️  Recreating Redis from the immutable pre-deploy image..."
+    prepare_redis_rollback_compose_override || return 1
+    if ! docker compose -f "$COMPOSE_FILE" -f "$REDIS_ROLLBACK_COMPOSE_OVERRIDE" \
+        up -d --no-build --no-deps --force-recreate redis; then
+        return 1
+    fi
+    wait_for_hardened_redis_runtime "$REDIS_IMAGE_ID"
+}
+
+frontend_container_uses_caddy_identity() {
+    local container_id="$1"
+    local configured_user
+    configured_user="$(docker inspect --format '{{.Config.User}}' "$container_id" 2>/dev/null)" || return 1
+    [ "$configured_user" = "${CADDY_RUNTIME_UID}" ] || \
+        [ "$configured_user" = "${CADDY_RUNTIME_UID}:${CADDY_RUNTIME_GID}" ]
+}
+
+restore_exact_old_frontend_before_activation() {
+    [ "$BOOTSTRAP_EMPTY_HOST" = false ] || return 0
+    [ -n "$OLD_FRONTEND_CONTAINER_ID" ] && [ -n "$FRONTEND_IMAGE_ID" ] && [ -n "$OLD_FRONTEND_CONFIG_HASH" ] || return 1
+    if verify_container_tuple "$OLD_FRONTEND_CONTAINER_ID" "$FRONTEND_IMAGE_ID" "$OLD_FRONTEND_CONFIG_HASH" true; then
+        return 0
+    fi
+    verify_container_tuple "$OLD_FRONTEND_CONTAINER_ID" "$FRONTEND_IMAGE_ID" "$OLD_FRONTEND_CONFIG_HASH" false || return 1
+    echo "↩️  Restarting the exact pre-activation frontend container..."
+    docker start "$OLD_FRONTEND_CONTAINER_ID" >/dev/null
+    verify_container_tuple "$OLD_FRONTEND_CONTAINER_ID" "$FRONTEND_IMAGE_ID" "$OLD_FRONTEND_CONFIG_HASH" true
+}
+
+ensure_caddy_volume_ownership() {
+    local compose_override="${1:-}"
+    local -a compose_command=(docker compose -f "$COMPOSE_FILE")
+    CADDY_VOLUME_OWNERSHIP_STARTED=true
+
+    if [ "$BOOTSTRAP_EMPTY_HOST" = false ] && \
+       verify_container_tuple "$OLD_FRONTEND_CONTAINER_ID" "$FRONTEND_IMAGE_ID" "$OLD_FRONTEND_CONFIG_HASH" true; then
+        if ! frontend_container_uses_caddy_identity "$OLD_FRONTEND_CONTAINER_ID"; then
+            echo "⏸️  Stopping the exact root-era frontend before Caddy volume ownership migration..."
+            docker stop "$OLD_FRONTEND_CONTAINER_ID" >/dev/null
+            verify_container_tuple "$OLD_FRONTEND_CONTAINER_ID" "$FRONTEND_IMAGE_ID" "$OLD_FRONTEND_CONFIG_HASH" false || {
+                echo "❌ Exact frontend identity changed while entering the Caddy ownership boundary."
+                return 1
+            }
+        fi
+    fi
+
+    echo "🔐 Migrating and verifying Caddy volume ownership for the non-root runtime..."
+    if [ -n "$compose_override" ]; then
+        compose_command+=(-f "$compose_override")
+    fi
+    if ! "${compose_command[@]}" run --rm --no-deps \
+        --user 0:0 --cap-drop ALL --cap-add CHOWN --entrypoint /bin/sh \
+        -e "CADDY_RUNTIME_UID=${CADDY_RUNTIME_UID}" \
+        -e "CADDY_RUNTIME_GID=${CADDY_RUNTIME_GID}" \
+        frontend -ec '
+            # neryth:caddy-volume-ownership
+            set -eu
+            for path in /data /config; do
+                [ -d "$path" ] && [ ! -L "$path" ] || exit 1
+                grep -Fq " ${path} " /proc/self/mountinfo || exit 1
+            done
+            if find /data /config -xdev -type l -print -quit | grep -q .; then
+                exit 1
+            fi
+            find /data /config -xdev -exec chown "${CADDY_RUNTIME_UID}:${CADDY_RUNTIME_GID}" {} +
+            if find /data /config -xdev \( ! -user "$CADDY_RUNTIME_UID" -o ! -group "$CADDY_RUNTIME_GID" \) -print -quit | grep -q .; then
+                exit 1
+            fi
+        '; then
+        echo "❌ Caddy volume ownership migration or verification failed."
+        return 1
+    fi
+    CADDY_VOLUME_OWNERSHIP_VERIFIED=true
 }
 
 collect_service_container_ids() {
@@ -1257,7 +1513,8 @@ prune_old_rollback_images() {
         case "$image_ref" in
             "neryth-rollback-backend:${ROLLBACK_TAG_SHA}"|\
             "neryth-rollback-worker:${ROLLBACK_TAG_SHA}"|\
-            "neryth-rollback-frontend:${ROLLBACK_TAG_SHA}")
+            "neryth-rollback-frontend:${ROLLBACK_TAG_SHA}"|\
+            "neryth-rollback-redis:${ROLLBACK_TAG_SHA}")
                 ;;
             *)
                 docker image rm "$image_ref" >/dev/null 2>&1 || \
@@ -1389,8 +1646,13 @@ resume_forward_deployment() {
         echo "❌ Could not prepare owner-only exact-image recovery override."
         return 1
     }
+    ensure_caddy_volume_ownership "$RECOVERY_COMPOSE_OVERRIDE" || {
+        echo "❌ Forward recovery cannot activate Caddy before its volumes are safely owned."
+        return 1
+    }
     MAINTENANCE_MODE=true
     MIGRATION_STARTED=true
+    CADDY_FRONTEND_REPLACEMENT_STARTED=true
     APP_REPLACEMENT_ATTEMPTED=true
     NEW_SHA="$EXPECTED_SHA"
     docker compose -f "$COMPOSE_FILE" -f "$RECOVERY_COMPOSE_OVERRIDE" \
@@ -1447,6 +1709,19 @@ deployment_failed() {
     echo "   Previous release: ${RUNNING_RELEASE_SHA}"
     echo "   Attempted commit: ${NEW_SHA}"
 
+    if [ "$CADDY_VOLUME_OWNERSHIP_STARTED" = true ] && \
+       [ "$CADDY_FRONTEND_REPLACEMENT_STARTED" = false ]; then
+        if ! restore_exact_old_frontend_before_activation; then
+            echo "❌ CRITICAL: exact pre-activation frontend recovery failed."
+        fi
+    fi
+
+    if [ "$REDIS_VOLUME_OWNERSHIP_STARTED" = true ] && [ "$BOOTSTRAP_EMPTY_HOST" = false ]; then
+        if ! restore_usable_old_redis; then
+            echo "❌ CRITICAL: immutable pre-deploy Redis recovery failed."
+        fi
+    fi
+
     if ! restore_release_image_manifest; then
         echo "❌ CRITICAL: previous release-image manifest could not be restored."
     fi
@@ -1501,6 +1776,8 @@ deployment_failed() {
             cleanup_rollback_compose_override
         fi
     fi
+
+    cleanup_rollback_compose_override
 
     echo "   Inspect containers: docker compose -f ${COMPOSE_FILE} ps"
     echo "   Inspect logs:      docker compose -f ${COMPOSE_FILE} logs --tail=200 backend worker frontend"
@@ -1802,26 +2079,32 @@ if [ "$BOOTSTRAP_EMPTY_HOST" = false ]; then
     BACKEND_SNAPSHOT="$(snapshot_service_tuple backend || true)"
     WORKER_SNAPSHOT="$(snapshot_service_tuple worker || true)"
     FRONTEND_SNAPSHOT="$(snapshot_service_tuple frontend || true)"
+    REDIS_SNAPSHOT="$(snapshot_service_tuple redis || true)"
     IFS='|' read -r OLD_BACKEND_CONTAINER_ID BACKEND_IMAGE_ID OLD_BACKEND_CONFIG_HASH BACKEND_RUNNING BACKEND_IMAGE_REF <<<"$BACKEND_SNAPSHOT"
     IFS='|' read -r OLD_WORKER_CONTAINER_ID WORKER_IMAGE_ID OLD_WORKER_CONFIG_HASH WORKER_RUNNING WORKER_IMAGE_REF <<<"$WORKER_SNAPSHOT"
     IFS='|' read -r OLD_FRONTEND_CONTAINER_ID FRONTEND_IMAGE_ID OLD_FRONTEND_CONFIG_HASH FRONTEND_RUNNING FRONTEND_IMAGE_REF <<<"$FRONTEND_SNAPSHOT"
+    IFS='|' read -r OLD_REDIS_CONTAINER_ID REDIS_IMAGE_ID OLD_REDIS_CONFIG_HASH REDIS_RUNNING REDIS_IMAGE_REF <<<"$REDIS_SNAPSHOT"
 
     if [ -z "$OLD_BACKEND_CONTAINER_ID" ] || [ -z "$BACKEND_IMAGE_ID" ] || [ -z "$OLD_BACKEND_CONFIG_HASH" ] || [ "$BACKEND_RUNNING" != true ] || \
        [ -z "$OLD_WORKER_CONTAINER_ID" ] || [ -z "$WORKER_IMAGE_ID" ] || [ -z "$OLD_WORKER_CONFIG_HASH" ] || [ "$WORKER_RUNNING" != true ] || \
-       [ -z "$OLD_FRONTEND_CONTAINER_ID" ] || [ -z "$FRONTEND_IMAGE_ID" ] || [ -z "$OLD_FRONTEND_CONFIG_HASH" ] || [ "$FRONTEND_RUNNING" != true ]; then
-        echo "❌ Could not snapshot every exact running application identity tuple."
+       [ -z "$OLD_FRONTEND_CONTAINER_ID" ] || [ -z "$FRONTEND_IMAGE_ID" ] || [ -z "$OLD_FRONTEND_CONFIG_HASH" ] || [ "$FRONTEND_RUNNING" != true ] || \
+       [ -z "$OLD_REDIS_CONTAINER_ID" ] || [ -z "$REDIS_IMAGE_ID" ] || [ -z "$OLD_REDIS_CONFIG_HASH" ] || [ "$REDIS_RUNNING" != true ]; then
+        echo "❌ Could not snapshot every exact running application and Redis identity tuple."
         false
     fi
     ROLLBACK_TAG_SHA="${RUNNING_RELEASE_SHA:0:12}"
     BACKEND_ROLLBACK_IMAGE_REF="neryth-rollback-backend:${ROLLBACK_TAG_SHA}"
     WORKER_ROLLBACK_IMAGE_REF="neryth-rollback-worker:${ROLLBACK_TAG_SHA}"
     FRONTEND_ROLLBACK_IMAGE_REF="neryth-rollback-frontend:${ROLLBACK_TAG_SHA}"
+    REDIS_ROLLBACK_IMAGE_REF="neryth-rollback-redis:${ROLLBACK_TAG_SHA}"
     docker image tag "$BACKEND_IMAGE_ID" "$BACKEND_ROLLBACK_IMAGE_REF"
     docker image tag "$WORKER_IMAGE_ID" "$WORKER_ROLLBACK_IMAGE_REF"
     docker image tag "$FRONTEND_IMAGE_ID" "$FRONTEND_ROLLBACK_IMAGE_REF"
+    docker image tag "$REDIS_IMAGE_ID" "$REDIS_ROLLBACK_IMAGE_REF"
     if ! verify_image_ref_id "$BACKEND_ROLLBACK_IMAGE_REF" "$BACKEND_IMAGE_ID" || \
        ! verify_image_ref_id "$WORKER_ROLLBACK_IMAGE_REF" "$WORKER_IMAGE_ID" || \
-       ! verify_image_ref_id "$FRONTEND_ROLLBACK_IMAGE_REF" "$FRONTEND_IMAGE_ID"; then
+       ! verify_image_ref_id "$FRONTEND_ROLLBACK_IMAGE_REF" "$FRONTEND_IMAGE_ID" || \
+       ! verify_image_ref_id "$REDIS_ROLLBACK_IMAGE_REF" "$REDIS_IMAGE_ID"; then
         echo "❌ Immutable rollback tags do not match the running service image IDs."
         false
     fi
@@ -1855,9 +2138,26 @@ if [ -z "$NEW_BACKEND_IMAGE_ID" ] || [ -z "$NEW_WORKER_IMAGE_ID" ] || [ -z "$NEW
     false
 fi
 
+# Transition Redis to its fixed non-root identity before Compose can recreate
+# the service. A root-era instance is stopped only after its exact identity is
+# snapshotted; migration failure restarts that exact container via the ERR trap.
+ensure_redis_volume_ownership || {
+    echo "❌ Refusing non-root Redis activation without verified volume ownership."
+    false
+}
+
 # Keep stateful dependencies online and verify PostgreSQL readiness.
 echo "⏳ Ensuring database and Redis are ready..."
 docker compose -f "$COMPOSE_FILE" up -d db redis
+NEW_REDIS_IMAGE_ID="$(docker image inspect --format '{{.Id}}' "$PINNED_REDIS_IMAGE")" || {
+    echo "❌ Could not resolve the pinned Redis image after activation."
+    false
+}
+if ! wait_for_hardened_redis_runtime "$NEW_REDIS_IMAGE_ID"; then
+    echo "❌ Hardened Redis failed identity, capability, PING, or durable AOF verification."
+    false
+fi
+REDIS_REPLACEMENT_STARTED=true
 db_ready=false
 for attempt in $(seq 1 12); do
     if docker compose -f "$COMPOSE_FILE" exec -T db \
@@ -1994,9 +2294,18 @@ else
   fi
 fi
 
+# The image now declares uid/gid 10001. Stop only a root-era frontend before
+# changing ownership, then verify every existing Caddy volume entry before the
+# first non-root activation. Subsequent hardened releases remain online here.
+ensure_caddy_volume_ownership || {
+    echo "❌ Refusing non-root frontend activation without verified Caddy volume ownership."
+    false
+}
+
 # Recreate only services whose image or configuration changed. This avoids a
 # full-stack outage and preserves healthy database/Redis containers.
 echo "🚀 Starting application services..."
+CADDY_FRONTEND_REPLACEMENT_STARTED=true
 APP_REPLACEMENT_ATTEMPTED=true
 docker compose -f "$COMPOSE_FILE" up -d --remove-orphans
 

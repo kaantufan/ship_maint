@@ -332,8 +332,12 @@ Daily automated backups via cron at 03:00:
 
 ```bash
 ./scripts/backup.sh                              # manual
-./scripts/restore.sh backups/<dump>.tar.gz       # restore
+./scripts/restore-offsite.sh <set-id>             # retrieve + validate only; no DB mutation
 ```
+
+The legacy `scripts/restore.sh` entrypoint is permanently disabled. Production
+restore is allowed only through the signed, exact-SHA and write-fenced workflow
+in [docs/runbooks/server-switch-runbook.md](docs/runbooks/server-switch-runbook.md).
 
 For the full production setup guide, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 

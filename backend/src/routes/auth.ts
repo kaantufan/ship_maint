@@ -282,38 +282,6 @@ router.post('/login',
                 return;
             }
 
-            if (!isCompanyAuthenticationEligible(user.company)) {
-                await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
-                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
-                res.status(401).json(buildErrorResponse('COMPANY_INACTIVE', 'Company account is inactive'));
-                return;
-            }
-
-            // Authentication eligibility must be resolved before any device
-            // session is updated or evicted. Token issuance applies the same
-            // policy as a final TOCTOU guard; keeping the route check generic
-            // prevents APPROVED-but-unverified users from reaching that guard
-            // as a 500 after mutating device state.
-            if (user.status === UserStatus.REJECTED) {
-                await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
-                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
-                res.status(401).json(buildErrorResponse(
-                    'ACCOUNT_REJECTED',
-                    'Account has been rejected. Contact your administrator.',
-                ));
-                return;
-            }
-
-            if (!isUserAuthenticationEligible(user)) {
-                await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
-                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
-                res.status(401).json(buildErrorResponse(
-                    'ACCOUNT_PENDING',
-                    'Account pending approval. Please verify your email first.',
-                ));
-                return;
-            }
-
             const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
             if (!isPasswordValid) {
                 await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
@@ -331,6 +299,38 @@ router.post('/login',
                     metadata: { attemptedEmail: identifier, reason: 'INVALID_PASSWORD' }
                 });
                 res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                return;
+            }
+
+            // Do not disclose company or onboarding state until the caller has
+            // proved knowledge of the account password. Wrong-password responses
+            // must remain indistinguishable from an unknown or inactive user.
+            if (!isCompanyAuthenticationEligible(user.company)) {
+                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
+                res.status(401).json(buildErrorResponse('COMPANY_INACTIVE', 'Company account is inactive'));
+                return;
+            }
+
+            // Authentication eligibility must be resolved before any device
+            // session is updated or evicted. Token issuance applies the same
+            // policy as a final TOCTOU guard; keeping the route check generic
+            // prevents APPROVED-but-unverified users from reaching that guard
+            // as a 500 after mutating device state.
+            if (user.status === UserStatus.REJECTED) {
+                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
+                res.status(401).json(buildErrorResponse(
+                    'ACCOUNT_REJECTED',
+                    'Account has been rejected. Contact your administrator.',
+                ));
+                return;
+            }
+
+            if (!isUserAuthenticationEligible(user)) {
+                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
+                res.status(401).json(buildErrorResponse(
+                    'ACCOUNT_PENDING',
+                    'Account pending approval. Please verify your email first.',
+                ));
                 return;
             }
 

@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockReq, createMockRes, createMockUser } from '../__tests__/helpers';
 
@@ -13,15 +14,14 @@ const mocks = vi.hoisted(() => ({
       delete: vi.fn(),
     },
     user: { findFirst: vi.fn() },
-    workOrder: { create: vi.fn() },
-    externalWorkOrderMapping: { create: vi.fn() },
+    workOrder: { findFirst: vi.fn(), create: vi.fn() },
+    externalWorkOrderMapping: { findFirst: vi.fn(), create: vi.fn() },
+    $transaction: vi.fn(),
   },
   globalPrisma: {
     externalIntegration: { findFirst: vi.fn() },
   },
-  redis: { set: vi.fn() },
   getTenantPrisma: vi.fn(),
-  getRedisConnection: vi.fn(),
   encryptSecret: vi.fn(),
   decryptSecret: vi.fn(),
   generateWorkOrderNumber: vi.fn(),
@@ -30,7 +30,6 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mocks.getTenantPrisma }));
 vi.mock('../config/database', () => ({ prisma: mocks.globalPrisma }));
-vi.mock('../queues', () => ({ getRedisConnection: mocks.getRedisConnection }));
 vi.mock('../utils/encryption', () => ({
   encryptSecret: mocks.encryptSecret,
   decryptSecret: mocks.decryptSecret,
@@ -86,6 +85,7 @@ function webhookBody(overrides: Record<string, unknown> = {}) {
     externalSystemId: 'bridge',
     action: 'CREATE_WORK_ORDER',
     data: { title: 'Inspect pump' },
+    timestamp: '2026-07-30T10:00:00.000Z',
     ...overrides,
   };
 }
@@ -108,8 +108,6 @@ describe('external integration routes', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-07-30T10:00:00.000Z'));
     mocks.getTenantPrisma.mockReturnValue(mocks.db);
-    mocks.getRedisConnection.mockReturnValue(mocks.redis);
-    mocks.redis.set.mockResolvedValue('OK');
     mocks.decryptSecret.mockReturnValue('plain-secret');
     mocks.encryptSecret.mockImplementation((value: string) => `encrypted:${value}`);
     mocks.globalPrisma.externalIntegration.findFirst.mockResolvedValue(integration);
@@ -117,7 +115,10 @@ describe('external integration routes', () => {
     mocks.db.user.findFirst.mockResolvedValue({ id: 'admin-1' });
     mocks.generateWorkOrderNumber.mockResolvedValue('WO-1');
     mocks.db.workOrder.create.mockResolvedValue({ id: 'wo-1', workOrderNumber: 'WO-1' });
+    mocks.db.workOrder.findFirst.mockResolvedValue({ id: 'wo-1', workOrderNumber: 'WO-1' });
+    mocks.db.externalWorkOrderMapping.findFirst.mockResolvedValue(null);
     mocks.db.externalWorkOrderMapping.create.mockResolvedValue({});
+    mocks.db.$transaction.mockImplementation(async (callback: (tx: typeof mocks.db) => unknown) => callback(mocks.db));
   });
 
   it.each([undefined, 123, '   '])('rejects invalid integration systemName %s', async (systemName) => {
@@ -305,35 +306,13 @@ describe('external integration routes', () => {
     expect(res.body.error).toContain('timestamp');
   });
 
-  it('allows a fresh signed timestamp but rejects Redis-detected replay', async () => {
-    const body = webhookBody({ action: 'UNKNOWN', timestamp: '2026-07-30T10:00:00.000Z' });
-    mocks.redis.set.mockResolvedValue(null);
-    const res = createMockRes();
-    await receiveWebhook(signedRequest(body), res);
-    expect(res.statusCode).toBe(409);
-  });
-
-  it('falls back to memory when Redis fails and rejects the second identical delivery', async () => {
-    const body = webhookBody({ action: 'MEMORY_FALLBACK' });
-    mocks.redis.set.mockRejectedValue(new Error('redis unavailable'));
-    const first = createMockRes();
-    await receiveWebhook(signedRequest(body), first);
-    expect(first.statusCode).toBe(400);
-    const replay = createMockRes();
-    await receiveWebhook(signedRequest(body), replay);
-    expect(replay.statusCode).toBe(409);
-    expect(mocks.logger.warn).toHaveBeenCalledWith(
-      'Webhook replay check via Redis failed, falling back to memory',
-      { error: 'redis unavailable' },
-    );
-  });
-
-  it('supports the in-memory replay path when Redis is absent', async () => {
-    const body = webhookBody({ action: 'NO_REDIS' });
-    mocks.getRedisConnection.mockReturnValue(null);
+  it('requires a signed timestamp', async () => {
+    const body = webhookBody();
+    Reflect.deleteProperty(body, 'timestamp');
     const res = createMockRes();
     await receiveWebhook(signedRequest(body), res);
     expect(res.statusCode).toBe(400);
+    expect(res.body.error).toContain('timestamp');
   });
 
   it('rejects CREATE_WORK_ORDER without a title after authentication', async () => {
@@ -344,13 +323,17 @@ describe('external integration routes', () => {
   });
 
   it('rejects webhook work-order creation for missing facility/admin', async () => {
-    const bodyOne = webhookBody({ data: { title: 'Missing facility' } });
+    const bodyOne = webhookBody({
+      data: { title: 'Missing facility', externalWOId: 'EXT-MISSING-FACILITY' },
+    });
     mocks.db.facility.findFirst.mockResolvedValueOnce(null);
     const facilityMissing = createMockRes();
     await receiveWebhook(signedRequest(bodyOne), facilityMissing);
     expect(facilityMissing.statusCode).toBe(404);
 
-    const bodyTwo = webhookBody({ data: { title: 'Missing admin' } });
+    const bodyTwo = webhookBody({
+      data: { title: 'Missing admin', externalWOId: 'EXT-MISSING-ADMIN' },
+    });
     mocks.db.user.findFirst.mockResolvedValueOnce(null);
     const adminMissing = createMockRes();
     await receiveWebhook(signedRequest(bodyTwo), adminMissing);
@@ -368,8 +351,8 @@ describe('external integration routes', () => {
       { priority: 'HIGH', externalWOId: 'EXT-1', descriptionLength: 5000 },
     ],
     [
-      { title: 'Inspect pump' },
-      { priority: 'MEDIUM', externalWOId: 'EXT-1785405600000', descriptionLength: null },
+      { title: 'Inspect pump', externalWOId: 'EXT-2' },
+      { priority: 'MEDIUM', externalWOId: 'EXT-2', descriptionLength: null },
     ],
   ])('creates scoped work order from authenticated webhook %#', async (data, expected) => {
     const body = webhookBody({ data });
@@ -387,6 +370,66 @@ describe('external integration routes', () => {
     expect(workOrderData.description?.length ?? null).toBe(expected.descriptionLength);
     expect(mocks.db.externalWorkOrderMapping.create.mock.calls.at(-1)?.[0].data.externalWOId)
       .toBe(expected.externalWOId);
+    expect(mocks.db.$transaction).toHaveBeenCalledOnce();
+  });
+
+  it('rejects CREATE_WORK_ORDER without a durable external id', async () => {
+    const body = webhookBody({ data: { title: 'Missing delivery id' } });
+    const res = createMockRes();
+    await receiveWebhook(signedRequest(body), res);
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toContain('externalWOId');
+    expect(mocks.db.workOrder.create).not.toHaveBeenCalled();
+  });
+
+  it('returns the prior durable result without creating a duplicate work order', async () => {
+    mocks.db.externalWorkOrderMapping.findFirst.mockResolvedValue({ nerythWOId: 'wo-existing' });
+    mocks.db.workOrder.findFirst.mockResolvedValue({
+      id: 'wo-existing',
+      workOrderNumber: 'WO-EXISTING',
+    });
+    const body = webhookBody({ data: { title: 'Retry', externalWOId: 'EXT-RETRY' } });
+    const res = createMockRes();
+
+    await receiveWebhook(signedRequest(body), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toEqual({
+      workOrderId: 'wo-existing',
+      workOrderNumber: 'WO-EXISTING',
+      replayed: true,
+    });
+    expect(mocks.db.workOrder.create).not.toHaveBeenCalled();
+    expect(mocks.db.externalWorkOrderMapping.create).not.toHaveBeenCalled();
+  });
+
+  it('recovers a concurrent durable-id conflict by returning the committed winner', async () => {
+    mocks.db.externalWorkOrderMapping.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ nerythWOId: 'wo-winner' });
+    mocks.db.workOrder.findFirst.mockResolvedValue({
+      id: 'wo-winner',
+      workOrderNumber: 'WO-WINNER',
+    });
+    mocks.db.externalWorkOrderMapping.create.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('duplicate delivery', {
+        code: 'P2002',
+        clientVersion: '5.22.0',
+      }),
+    );
+    const body = webhookBody({ data: { title: 'Concurrent retry', externalWOId: 'EXT-RACE' } });
+    const res = createMockRes();
+
+    await receiveWebhook(signedRequest(body), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toEqual({
+      workOrderId: 'wo-winner',
+      workOrderNumber: 'WO-WINNER',
+      replayed: true,
+    });
+    expect(mocks.db.$transaction).toHaveBeenCalledOnce();
   });
 
   it('returns supported actions for unknown action', async () => {

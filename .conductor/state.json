@@ -86,7 +86,14 @@
       "now_bundle_approved_at": "2026-05-13T02:45:00+03:00"
     }
   },
-  "decisions_pending": [],
+  "decisions_pending": [
+    {
+      "topic": "god-dashboard-dependency-cves-20260808",
+      "created_at": "2026-08-08T11:26:31+03:00",
+      "track": "sec_auditor_cia",
+      "severity": "P1"
+    }
+  ],
   "decisions_resolved": [],
   "decisions_resolved_history": [
     {

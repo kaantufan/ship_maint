@@ -366,6 +366,26 @@ describe('maintenance photo authorization and compensation', () => {
         expect(stack[2].handle.name).toBe('multerMiddleware');
     });
 
+    it('accepts an authorized multipart image through the real Multer parser', async () => {
+        const result = await postMultipartPhoto(makeUser(), {
+            bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+            type: 'image/jpeg',
+            name: 'authorized.jpg',
+        });
+
+        expect(result.status).toBe(201);
+        expect(result.body).toEqual(expect.objectContaining({
+            success: true,
+            message: '1 photos uploaded successfully',
+        }));
+        expect(mockProcessImage).toHaveBeenCalledWith(
+            expect.any(Buffer),
+            'authorized.jpg',
+            'company-1',
+        );
+        expect(db.photo.create).toHaveBeenCalledOnce();
+    });
+
     it('rejects an unauthorized multipart request before validating its file type', async () => {
         const result = await postMultipartPhoto(makeUser(UserRole.VIEWER), {
             bytes: new TextEncoder().encode('not-an-image'),

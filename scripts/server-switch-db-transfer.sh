@@ -19,6 +19,8 @@ SOURCE_CAPTURE_STARTED=false
 SOURCE_CAPTURE_COMPLETE=false
 DB_TEMP=""
 UPLOADS_TEMP=""
+SOURCE_RELEASE_SHA=""
+SOURCE_CHECKPOINT_MAX_AGE_SECONDS=86400
 # Authorization must arrive in the invoking process. A stale value persisted in
 # production .env is deliberately ignored as an action-time approval.
 ACTION_TIME_APPROVAL="${SERVER_SWITCH_DB_TRANSFER_APPROVAL:-}"
@@ -109,17 +111,28 @@ load_owner_environment() {
         echo "CUTOVER_CONTROL_PLANE_COMMISSIONING must be false during database transfer." >&2
         return 1
     fi
+    local required
     [[ "${APP_DB_USER:-neryth_app}" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || {
         echo "APP_DB_USER is unsafe for database-session verification." >&2
         return 1
     }
-    local required
     for required in curl docker git gpg jq rclone sha256sum tar; do
         command -v "$required" >/dev/null 2>&1 || {
             echo "${required} is required." >&2
             return 1
         }
     done
+}
+
+require_target_secret_encryption_key() {
+    local secret_key_bytes=0
+    if [ -n "${SECRET_ENCRYPTION_KEY:-}" ]; then
+        secret_key_bytes=$(LC_ALL=C printf '%s' "$SECRET_ENCRYPTION_KEY" | wc -c | tr -d '[:space:]')
+    fi
+    if [ "$secret_key_bytes" -lt 32 ]; then
+        echo "SECRET_ENCRYPTION_KEY must be a dedicated 32+ byte secret during target restore." >&2
+        return 1
+    fi
 }
 
 validate_runtime_release() {
@@ -552,7 +565,7 @@ run_protected_media_read_only_preflight() {
 }
 
 validate_source_checkpoint_read_only() {
-    local checkpoint_signature identity
+    local checkpoint_signature identity now captured_epoch
     checkpoint_signature="${CHECKPOINT}.asc"
     for artifact in "$CHECKPOINT" "$checkpoint_signature"; do
         if ! require_owner_file "$artifact"; then
@@ -564,14 +577,20 @@ validate_source_checkpoint_read_only() {
         echo "Source checkpoint signature is invalid." >&2
         return 1
     }
-    jq -e --arg sha "$EXPECTED_SHA" '
-      .version == 2 and .kind == "server-switch-source-checkpoint" and .release_sha == $sha
+    jq -e '
+      type == "object"
+      and keys == ["backup_manifest_sha256","backup_set_id","captured_at","counts","identity_invalidation","kind","release_sha","source_lsn","source_write_counters","version","write_mode"]
+      and .version == 2 and .kind == "server-switch-source-checkpoint"
+      and (.release_sha | test("^[a-f0-9]{40}$"))
       and .write_mode == "blocked"
       and (.backup_set_id | test("^predeploy_[0-9]{8}_[0-9]{6}$"))
       and (.backup_manifest_sha256 | test("^[a-f0-9]{64}$"))
+      and (.captured_at | fromdateiso8601 | type == "number")
       and (.source_lsn | test("^[0-9A-F]+/[0-9A-F]+$"))
+      and (.source_write_counters | keys == ["deleted","inserted","updated"])
       and ([.source_write_counters.inserted,.source_write_counters.updated,.source_write_counters.deleted]
            | all(type == "number" and . >= 0 and . <= 9007199254740991 and floor == .))
+      and (.counts | keys == ["admin_users","companies","documents","facilities","migration_rows","photos","users","work_orders"])
       and ([.counts.companies,.counts.users,.counts.facilities,.counts.work_orders,.counts.documents,
             .counts.photos,.counts.admin_users,.counts.migration_rows]
            | all(type == "number" and . >= 0 and . <= 9007199254740991 and floor == .))' \
@@ -579,11 +598,19 @@ validate_source_checkpoint_read_only() {
         echo "Source checkpoint schema or release identity is invalid." >&2
         return 1
     }
+    now=$(date -u +%s)
+    captured_epoch=$(jq -er '.captured_at | fromdateiso8601' "$CHECKPOINT")
+    [ "$captured_epoch" -le "$now" ] \
+        && [ "$((now - captured_epoch))" -le "$SOURCE_CHECKPOINT_MAX_AGE_SECONDS" ] || {
+        echo "Source checkpoint is stale or future-dated." >&2
+        return 1
+    }
     identity=$(jq -c '.identity_invalidation' "$CHECKPOINT")
     validate_identity_invalidation_proof <<< "$identity" || {
         echo "Source checkpoint identity/session proof is invalid." >&2
         return 1
     }
+    SOURCE_RELEASE_SHA=$(jq -er '.release_sha' "$CHECKPOINT")
     set_id=$(jq -er '.backup_set_id' "$CHECKPOINT")
 }
 
@@ -672,6 +699,9 @@ compute_preflight_input_digest() {
 run_read_only_preflight() {
     require_repository_and_owner_state
     load_owner_environment
+    if [ "$MODE" = restore-target ]; then
+        require_target_secret_encryption_key
+    fi
     for marker in \
         "${STATE_DIR}/deployed-sha" \
         "${STATE_DIR}/release-image-digests.json" \
@@ -845,6 +875,27 @@ docker compose -f "$COMPOSE_FILE" exec -T db \
 MIGRATION_DATABASE_URL="postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD_URL:-${POSTGRES_PASSWORD}}@db:5432/${POSTGRES_DB:-neryth}?schema=public"
 DIRECT_URL="$MIGRATION_DATABASE_URL" docker compose -f "$COMPOSE_FILE" run --rm --no-deps \
     -e DIRECT_URL backend npx prisma migrate deploy
+
+# The restored tables are still unreachable by application writers here. Use
+# the same owner credential as Prisma migrations, encrypt every legacy secret
+# in one locked transaction, and require a machine-verifiable zero-plaintext
+# proof before any backend/worker activation or target evidence signing.
+secret_migration_output=$(
+    DATABASE_URL="$MIGRATION_DATABASE_URL" DIRECT_URL="$MIGRATION_DATABASE_URL" \
+        docker compose -f "$COMPOSE_FILE" run --rm --no-deps \
+        -e DATABASE_URL -e DIRECT_URL -e SECRET_ENCRYPTION_KEY backend \
+        npm run migrate:encrypt-existing-secrets
+)
+secret_migration_summary=$(awk 'NF { line = $0 } END { print line }' <<< "$secret_migration_output")
+jq -e '
+  .version == 1 and .kind == "existing-secret-encryption"
+  and ([.externalIntegrationsEncrypted,.webhookSubscriptionsEncrypted]
+       | all(type == "number" and . >= 0 and floor == .))
+  and .plaintextRemaining == 0' <<< "$secret_migration_summary" >/dev/null || {
+    echo "Existing-secret encryption migration did not prove zero plaintext rows." >&2
+    exit 1
+}
+
 docker compose -f "$COMPOSE_FILE" run --rm --no-deps --entrypoint /bin/sh backend \
     -ec 'tar xzf - -C /' < "$UPLOADS_TEMP"
 docker compose -f "$COMPOSE_FILE" run --rm --no-deps backend \
@@ -880,15 +931,16 @@ evidence_signature="${evidence}.asc"
     exit 1
 }
 evidence_temp=$(mktemp "${STATE_DIR}/.server-switch-target.XXXXXX")
-jq -cn --arg sha "$EXPECTED_SHA" --arg setId "$set_id" \
+jq -cn --arg sha "$EXPECTED_SHA" --arg sourceSha "$SOURCE_RELEASE_SHA" --arg setId "$set_id" \
     --arg checkpointSha "$(_backup_manifest_sha256 "$CHECKPOINT")" \
     --arg restoredAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson counts "$expected_counts" \
-    --argjson identityProof "$restored_identity" \
-    '{version:2,kind:"server-switch-target-restore",release_sha:$sha,backup_set_id:$setId,
+    --argjson identityProof "$restored_identity" --argjson secretEncryption "$secret_migration_summary" \
+    '{version:3,kind:"server-switch-target-restore",release_sha:$sha,source_release_sha:$sourceSha,backup_set_id:$setId,
       source_checkpoint_sha256:$checkpointSha,restored_at:$restoredAt,write_mode:"blocked",counts:$counts,
       identity_invalidation:{access_tokens:"security_version_epoch_verified",
         refresh_tokens:"zero_active",device_sessions:"zero_active",admin_sessions:"zero_active",
         counts_and_epoch_hash:$identityProof},
+      existing_secret_encryption:$secretEncryption,
       protected_media_migration:"passed",application_readiness:"passed"}' > "$evidence_temp"
 chmod 600 "$evidence_temp"; mv "$evidence_temp" "$evidence"
 sign_backup_manifest "$evidence" "$evidence_signature" "$BACKUP_SIGNING_FINGERPRINT"

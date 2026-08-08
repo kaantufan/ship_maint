@@ -1,10 +1,15 @@
 import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
-import { getTenantPrisma } from '../config/tenantPrisma';
+import { getTenantPrisma, type TenantPrismaClient } from '../config/tenantPrisma';
 import { authenticate } from '../middleware';
 import { generateQRPng, generateQRSvg, batchGenerateQR, QREntityType, buildScanUrl } from '../services/qrCodeService';
 import archiver from 'archiver';
 import logger from '../config/logger';
+import {
+    FacilityScopeError,
+    type FacilityScopeUser,
+    assertEntityFacilityAccess,
+} from '../services/facilityScopeService';
 
 const router = Router();
 
@@ -32,28 +37,65 @@ const VALID_ENTITY_TYPES: QREntityType[] = ['facility', 'system', 'part'];
 /**
  * Resolve entity name for labeling (used in batch/labels)
  */
-async function resolveEntityName(db: any, entityType: QREntityType, entityId: string): Promise<string | null> {
-    try {
-        // Use findFirst instead of findUnique to ensure tenant-scoped Prisma extension applies
-        switch (entityType) {
-            case 'facility': {
-                const f = await db.facility.findFirst({ where: { id: entityId }, select: { name: true } });
-                return f?.name || null;
-            }
-            case 'system': {
-                const s = await db.system.findFirst({ where: { id: entityId }, select: { name: true } });
-                return s?.name || null;
-            }
-            case 'part': {
-                const p = await db.part.findFirst({ where: { id: entityId }, select: { name: true } });
-                return p?.name || null;
-            }
-            default:
-                return null;
+async function resolveAuthorizedEntityName(
+    db: TenantPrismaClient,
+    user: FacilityScopeUser,
+    entityType: QREntityType,
+    entityId: string,
+): Promise<string | null> {
+    let entity: { name: string; facilityId: string } | null = null;
+
+    // Use findFirst instead of findUnique to ensure tenant-scoped Prisma extension applies.
+    switch (entityType) {
+        case 'facility': {
+            const facility = await db.facility.findFirst({
+                where: { id: entityId, deletedAt: null, isActive: true },
+                select: { id: true, name: true },
+            });
+            entity = facility ? { name: facility.name, facilityId: facility.id } : null;
+            break;
         }
-    } catch {
-        return null;
+        case 'system': {
+            entity = await db.system.findFirst({
+                where: {
+                    id: entityId,
+                    deletedAt: null,
+                    facility: { deletedAt: null, isActive: true },
+                },
+                select: { name: true, facilityId: true },
+            });
+            break;
+        }
+        case 'part': {
+            const part = await db.part.findFirst({
+                where: {
+                    id: entityId,
+                    deletedAt: null,
+                    system: {
+                        deletedAt: null,
+                        facility: { deletedAt: null, isActive: true },
+                    },
+                },
+                select: { name: true, system: { select: { facilityId: true } } },
+            });
+            entity = part ? { name: part.name, facilityId: part.system.facilityId } : null;
+            break;
+        }
     }
+
+    if (!entity) return null;
+    await assertEntityFacilityAccess(db, user, entity.facilityId);
+    return entity.name;
+}
+
+function sendFacilityScopeError(res: Response, error: unknown): boolean {
+    if (!(error instanceof FacilityScopeError)) return false;
+    sendQrError(res, error.status, error.code, error.message);
+    return true;
+}
+
+function sendQrError(res: Response, status: number, code: string, message: string): Response {
+    return res.status(status).json({ error: { code, message } });
 }
 
 // ==============================
@@ -72,14 +114,14 @@ router.get('/:entityType/:entityId', authenticate, async (req: Request, res: Res
         const { width } = req.query;
 
         if (!VALID_ENTITY_TYPES.includes(entityType as QREntityType)) {
-            return res.status(400).json({ error: `Invalid entity type. Valid types: ${VALID_ENTITY_TYPES.join(', ')}` });
+            return sendQrError(res, 400, 'INVALID_QR_ENTITY_TYPE', `Invalid entity type. Valid types: ${VALID_ENTITY_TYPES.join(', ')}`);
         }
 
         // Verify entity exists
         const db = getTenantPrisma(user.companyId) as any;
-        const name = await resolveEntityName(db, entityType as QREntityType, entityId);
+        const name = await resolveAuthorizedEntityName(db, user, entityType as QREntityType, entityId);
         if (!name) {
-            return res.status(404).json({ error: 'Record not found' });
+            return sendQrError(res, 404, 'QR_ENTITY_NOT_FOUND', 'Record not found');
         }
 
         // Get company subdomain
@@ -101,7 +143,8 @@ router.get('/:entityType/:entityId', authenticate, async (req: Request, res: Res
         res.send(buffer);
     } catch (error) {
         logger.error('Failed to generate QR PNG', { error });
-        res.status(500).json({ error: 'Failed to generate QR code' });
+        if (sendFacilityScopeError(res, error)) return;
+        sendQrError(res, 500, 'QR_GENERATION_FAILED', 'Failed to generate QR code');
     }
 });
 
@@ -116,13 +159,13 @@ router.get('/:entityType/:entityId/svg', authenticate, async (req: Request, res:
         const { entityType, entityId } = req.params;
 
         if (!VALID_ENTITY_TYPES.includes(entityType as QREntityType)) {
-            return res.status(400).json({ error: `Invalid entity type` });
+            return sendQrError(res, 400, 'INVALID_QR_ENTITY_TYPE', 'Invalid entity type');
         }
 
         const db = getTenantPrisma(user.companyId) as any;
-        const name = await resolveEntityName(db, entityType as QREntityType, entityId);
+        const name = await resolveAuthorizedEntityName(db, user, entityType as QREntityType, entityId);
         if (!name) {
-            return res.status(404).json({ error: 'Record not found' });
+            return sendQrError(res, 404, 'QR_ENTITY_NOT_FOUND', 'Record not found');
         }
 
         const company = await db.company.findFirst({
@@ -138,7 +181,8 @@ router.get('/:entityType/:entityId/svg', authenticate, async (req: Request, res:
         res.send(svg);
     } catch (error) {
         logger.error('Failed to generate QR SVG', { error });
-        res.status(500).json({ error: 'Failed to generate QR code' });
+        if (sendFacilityScopeError(res, error)) return;
+        sendQrError(res, 500, 'QR_GENERATION_FAILED', 'Failed to generate QR code');
     }
 });
 
@@ -153,11 +197,11 @@ router.post('/batch', qrBatchLimiter, authenticate, async (req: Request, res: Re
         const { items } = req.body;
 
         if (!items || !Array.isArray(items) || items.length === 0) {
-            return res.status(400).json({ error: 'items array is required' });
+            return sendQrError(res, 400, 'INVALID_QR_BATCH', 'items array is required');
         }
 
         if (items.length > 200) {
-            return res.status(400).json({ error: 'Maximum of 200 QR codes can be generated at once' });
+            return sendQrError(res, 400, 'INVALID_QR_BATCH', 'Maximum of 200 QR codes can be generated at once');
         }
 
         const db = getTenantPrisma(user.companyId) as any;
@@ -165,18 +209,35 @@ router.post('/batch', qrBatchLimiter, authenticate, async (req: Request, res: Re
             where: { id: user.companyId },
             select: { subdomain: true }});
 
-        // Resolve labels
-        const enrichedItems = await Promise.all(
-            items.map(async (item: any) => {
-                const name = await resolveEntityName(db, item.entityType, item.entityId);
-                return {
-                    entityType: item.entityType as QREntityType,
-                    entityId: item.entityId,
-                    label: name || `${item.entityType}-${item.entityId.substring(0, 8)}`};
-            })
-        );
+        for (const item of items) {
+            if (!item || typeof item !== 'object'
+                || !VALID_ENTITY_TYPES.includes(item.entityType)
+                || typeof item.entityId !== 'string'
+                || item.entityId.trim().length === 0) {
+                return sendQrError(res, 400, 'INVALID_QR_BATCH', 'Every item must contain a valid entityType and entityId');
+            }
+        }
 
-        const qrResults = await batchGenerateQR(enrichedItems, company?.subdomain);
+        // Resolve canonical entity facilities before generating any QR output.
+        const validatedItems = items as Array<{ entityType: QREntityType; entityId: string }>;
+        const enrichedItems = await Promise.all(validatedItems.map(async (item) => {
+            const name = await resolveAuthorizedEntityName(db, user, item.entityType, item.entityId);
+            if (!name) return null;
+            return {
+                entityType: item.entityType as QREntityType,
+                entityId: item.entityId,
+                label: name,
+            };
+        }));
+        if (enrichedItems.some((item) => item === null)) {
+            return sendQrError(res, 404, 'QR_ENTITY_NOT_FOUND', 'Record not found');
+        }
+
+        const qrResults = await batchGenerateQR(enrichedItems as Array<{
+            entityType: QREntityType;
+            entityId: string;
+            label: string;
+        }>, company?.subdomain);
 
         // Stream ZIP
         res.set({
@@ -200,7 +261,8 @@ router.post('/batch', qrBatchLimiter, authenticate, async (req: Request, res: Re
     } catch (error) {
         logger.error('Failed to generate batch QR', { error });
         if (!res.headersSent) {
-            res.status(500).json({ error: 'Failed to generate batch QR codes' });
+            if (sendFacilityScopeError(res, error)) return;
+            sendQrError(res, 500, 'QR_BATCH_GENERATION_FAILED', 'Failed to generate batch QR codes');
         } else {
             res.destroy();
         }
@@ -219,11 +281,12 @@ async function getFacilityLabels(req: Request, res: Response) {
         const db = getTenantPrisma(user.companyId) as any;
 
         const facility = await db.facility.findFirst({
-            where: { id: facilityId },
+            where: { id: facilityId, deletedAt: null, isActive: true },
             select: { id: true, name: true, identifier: true }});
         if (!facility) {
-            return res.status(404).json({ error: 'Facility not found' });
+            return sendQrError(res, 404, 'FACILITY_NOT_FOUND', 'Facility not found');
         }
+        await assertEntityFacilityAccess(db, user, facility.id);
 
         const company = await db.company.findFirst({
             where: { id: user.companyId },
@@ -277,7 +340,8 @@ async function getFacilityLabels(req: Request, res: Response) {
             totalCount: labels.length});
     } catch (error) {
         logger.error('Failed to generate QR labels', { error });
-        res.status(500).json({ error: 'Failed to generate QR labels' });
+        if (sendFacilityScopeError(res, error)) return;
+        sendQrError(res, 500, 'QR_LABEL_GENERATION_FAILED', 'Failed to generate QR labels');
     }
 }
 
@@ -292,13 +356,13 @@ router.get('/:entityType/:entityId/info', authenticate, async (req: Request, res
         const { entityType, entityId } = req.params;
 
         if (!VALID_ENTITY_TYPES.includes(entityType as QREntityType)) {
-            return res.status(400).json({ error: `Invalid entity type` });
+            return sendQrError(res, 400, 'INVALID_QR_ENTITY_TYPE', 'Invalid entity type');
         }
 
         const db = getTenantPrisma(user.companyId) as any;
-        const name = await resolveEntityName(db, entityType as QREntityType, entityId);
+        const name = await resolveAuthorizedEntityName(db, user, entityType as QREntityType, entityId);
         if (!name) {
-            return res.status(404).json({ error: 'Record not found' });
+            return sendQrError(res, 404, 'QR_ENTITY_NOT_FOUND', 'Record not found');
         }
 
         const company = await db.company.findFirst({
@@ -325,7 +389,8 @@ router.get('/:entityType/:entityId/info', authenticate, async (req: Request, res
             svgContent});
     } catch (error) {
         logger.error('Failed to get QR info', { error });
-        res.status(500).json({ error: 'Failed to get QR info' });
+        if (sendFacilityScopeError(res, error)) return;
+        sendQrError(res, 500, 'QR_INFO_FAILED', 'Failed to get QR info');
     }
 });
 

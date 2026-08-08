@@ -122,8 +122,12 @@ docker compose -f docker-compose.prod.yml down
 
 ### Restore
 ```bash
-./scripts/restore.sh db_20250101_030000.dump uploads_20250101_030000.tar.gz
+./scripts/restore-offsite.sh <set-id>  # retrieval + validation only
 ```
+
+`scripts/restore.sh` is permanently disabled. A production restore must use the
+signed, exact-SHA, write-fenced `server-switch-db-transfer.sh --restore-target`
+workflow documented in `docs/runbooks/server-switch-runbook.md`.
 
 ### Monitoring
 ```bash

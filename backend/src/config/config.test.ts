@@ -442,6 +442,7 @@ describe('validateConfig', () => {
         process.env.ADMIN_JWT_SECRET = 'a-dedicated-admin-jwt-secret-32chars';
         process.env.ADMIN_SESSION_HMAC_SECRET = 'a-dedicated-admin-hmac-secret-32chars';
         process.env.SIGNED_URL_SECRET = 'a-dedicated-signed-url-secret-32chars';
+        process.env.SECRET_ENCRYPTION_KEY = 'a-dedicated-encryption-key-secret-32chars';
         process.env.SMTP_PASS = 'a-dedicated-production-smtp-password';
         process.env.TURNSTILE_SECRET_KEY = 'turnstile-secret';
         process.env.TURNSTILE_EXPECTED_HOSTNAME = 'admin.neryth.com';

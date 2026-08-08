@@ -20,6 +20,7 @@ vi.mock('bullmq', () => ({
     Worker: class Worker {
         on() { return this; }
     },
+    UnrecoverableError: class UnrecoverableError extends Error {},
 }));
 vi.mock('../queues', () => ({
     queueConnection: {},
@@ -40,6 +41,7 @@ vi.mock('../services/ai/documentProcessor', () => ({
     DOCUMENT_EXTRACTION_ERROR_CODES: {
         EMPTY_DOCUMENT: 'EMPTY_DOCUMENT',
         PDF_EXTRACTION_FAILED: 'PDF_EXTRACTION_FAILED',
+        PDF_LIMIT_EXCEEDED: 'PDF_LIMIT_EXCEEDED',
     },
     processDocument: mockProcessDocument,
 }));
@@ -486,6 +488,40 @@ describe('document worker facility containment', () => {
         expect(db.document.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
             data: expect.objectContaining({ ragStatus: 'PROCESSING' }),
         }));
+    });
+
+    it('persists PDF resource-limit failures immediately and prevents deterministic retries', async () => {
+        db.document.findFirst.mockResolvedValue(canonicalDocument({
+            fileName: 'compressed.pdf',
+            fileType: 'application/pdf',
+            filePath: 'company-1/documents/compressed.pdf',
+        }));
+        mockProcessDocument.mockRejectedValueOnce(
+            new DocumentExtractionError(
+                'PDF_LIMIT_EXCEEDED',
+                'PDF extracted-character limit exceeded',
+            ),
+        );
+
+        await expect(processDocumentJob(job({}, {
+            attemptsMade: 0,
+            opts: { attempts: 3 },
+        }))).rejects.toMatchObject({
+            name: 'Error',
+            message: 'PDF extracted-character limit exceeded',
+        });
+
+        expect(db.document.updateMany).toHaveBeenLastCalledWith({
+            where: {
+                id: 'document-1',
+                ragAttemptToken: 'attempt-1',
+                ragStatus: 'PROCESSING',
+            },
+            data: expect.objectContaining({
+                ragStatus: 'FAILED',
+                ragLastAttemptErrorCode: 'PROCESSING_FAILED',
+            }),
+        });
     });
 
     it('does not overwrite a document invalidated during an in-flight provider failure', async () => {

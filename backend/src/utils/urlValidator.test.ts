@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
+import https from 'https';
+import type { ClientRequest, IncomingMessage } from 'node:http';
 
 const { dnsState } = vi.hoisted(() => ({
   dnsState: {
@@ -29,10 +32,44 @@ vi.mock('dns', () => {
   };
 });
 
-import { validatePublicUrl, validatePublicUrlEx } from './urlValidator';
+import { requestPublicUrl, validatePublicUrl, validatePublicUrlEx } from './urlValidator';
+
+function mockHttpsResponse(statusCode: number, remoteAddress = '93.184.216.34') {
+  let requestOptions: https.RequestOptions | undefined;
+  vi.spyOn(https, 'request').mockImplementation((
+    _url: string | URL,
+    options: https.RequestOptions,
+    callback?: (response: IncomingMessage) => void,
+  ) => {
+    requestOptions = options;
+    const request = new EventEmitter() as EventEmitter & {
+      setTimeout: ReturnType<typeof vi.fn>;
+      destroy: ReturnType<typeof vi.fn>;
+      end: ReturnType<typeof vi.fn>;
+    };
+    request.setTimeout = vi.fn();
+    request.destroy = vi.fn((error?: Error) => {
+      if (error) request.emit('error', error);
+    });
+    request.end = vi.fn(() => {
+      callback?.({
+        statusCode,
+        socket: { remoteAddress },
+        resume: vi.fn(),
+        destroy: vi.fn(),
+      } as unknown as IncomingMessage);
+    });
+    return request as unknown as ClientRequest;
+  });
+  return () => {
+    if (!requestOptions) throw new Error('HTTPS request options were not captured');
+    return requestOptions;
+  };
+}
 
 describe('urlValidator SSRF defenses', () => {
   beforeEach(() => {
+    vi.restoreAllMocks();
     dnsState.v4 = [];
     dnsState.v6 = [];
     dnsState.v4Error = false;
@@ -61,9 +98,15 @@ describe('urlValidator SSRF defenses', () => {
     '192.168.1.1',
     '100.64.0.1',
     '100.127.255.255',
+    '192.0.2.1',
+    '198.18.0.1',
+    '198.51.100.1',
+    '203.0.113.1',
+    '224.0.0.1',
+    '255.255.255.255',
   ])('rejects private IPv4 literal %s', async (ip) => {
     await expect(validatePublicUrlEx(`http://${ip}`)).resolves.toEqual({
-      error: 'URL must not point to private or internal IP addresses',
+      error: 'URL must not point to non-public or internal IP addresses',
     });
   });
 
@@ -87,6 +130,9 @@ describe('urlValidator SSRF defenses', () => {
     '::ffff:127.0.0.1',
     '::ffff:7f00:0001',
     '64:ff9b::808:808',
+    '2001:db8::1',
+    '2002:7f00:1::',
+    'ff02::1',
     '::',
   ])('rejects private/reserved IPv6 literal %s', async (ip) => {
     await expect(validatePublicUrlEx(`http://[${ip}]`)).resolves.toEqual({
@@ -110,11 +156,11 @@ describe('urlValidator SSRF defenses', () => {
   });
 
   it('allows IPv4-only and IPv6-only hostnames', async () => {
-    dnsState.v4 = ['203.0.113.10'];
+    dnsState.v4 = ['93.184.216.34'];
     dnsState.v6Error = true;
     await expect(validatePublicUrlEx('https://v4.example.test')).resolves.toEqual({
       error: null,
-      resolvedIps: ['203.0.113.10'],
+      resolvedIps: ['93.184.216.34'],
     });
 
     dnsState.v4Error = true;
@@ -127,28 +173,79 @@ describe('urlValidator SSRF defenses', () => {
   });
 
   it('rejects a hostname when any A record is private', async () => {
-    dnsState.v4 = ['203.0.113.10', '192.168.1.10'];
+    dnsState.v4 = ['93.184.216.34', '192.168.1.10'];
     dnsState.v6 = ['2001:4860:4860::8888'];
     await expect(validatePublicUrlEx('https://mixed.example.test')).resolves.toEqual({
-      error: 'URL resolves to a private or internal IPv4 address',
+      error: 'URL resolves to a non-public or internal IPv4 address',
     });
   });
 
   it('rejects a hostname when any AAAA record is private', async () => {
-    dnsState.v4 = ['203.0.113.10'];
+    dnsState.v4 = ['93.184.216.34'];
     dnsState.v6 = ['2001:4860:4860::8888', 'fd00::1'];
     await expect(validatePublicUrlEx('https://mixed.example.test')).resolves.toEqual({
-      error: 'URL resolves to a private or internal IPv6 address',
+      error: 'URL resolves to a non-public or internal IPv6 address',
     });
   });
 
   it('returns all public DNS answers and preserves the compatibility API', async () => {
-    dnsState.v4 = ['203.0.113.10', '198.51.100.2'];
+    dnsState.v4 = ['93.184.216.34', '8.8.8.8'];
     dnsState.v6 = ['2001:4860:4860::8888'];
     await expect(validatePublicUrlEx('https://public.example.test')).resolves.toEqual({
       error: null,
-      resolvedIps: ['203.0.113.10', '198.51.100.2', '2001:4860:4860::8888'],
+      resolvedIps: ['93.184.216.34', '8.8.8.8', '2001:4860:4860::8888'],
     });
     await expect(validatePublicUrl('https://public.example.test')).resolves.toBeNull();
+  });
+
+  it('pins the validated DNS answer into the actual HTTPS connection', async () => {
+    dnsState.v4 = ['93.184.216.34'];
+    dnsState.v6Error = true;
+    const getOptions = mockHttpsResponse(204);
+
+    await expect(requestPublicUrl('https://hooks.example.test/delivery', {
+      method: 'POST',
+      body: '{}',
+    })).resolves.toEqual({ status: 204 });
+
+    const lookupResult = await new Promise<{ address: string; family: number }>((resolve, reject) => {
+      const lookup = getOptions().lookup;
+      if (!lookup) {
+        reject(new Error('Pinned lookup callback was not configured'));
+        return;
+      }
+      lookup('hooks.example.test', {}, (error, address, family) => {
+        if (error) {
+          reject(error);
+        } else if (typeof address !== 'string' || typeof family !== 'number') {
+          reject(new Error('Pinned lookup returned an unexpected address shape'));
+        } else {
+          resolve({ address, family });
+        }
+      });
+    });
+    expect(lookupResult).toEqual({ address: '93.184.216.34', family: 4 });
+  });
+
+  it('rejects redirect responses instead of following an unvalidated target', async () => {
+    dnsState.v4 = ['93.184.216.34'];
+    dnsState.v6Error = true;
+    mockHttpsResponse(302);
+
+    await expect(requestPublicUrl('https://hooks.example.test/delivery', {
+      method: 'POST',
+      body: '{}',
+    })).rejects.toThrow('Redirect responses are not allowed');
+  });
+
+  it('rejects a socket whose connected peer differs from the pinned address', async () => {
+    dnsState.v4 = ['93.184.216.34'];
+    dnsState.v6Error = true;
+    mockHttpsResponse(204, '127.0.0.1');
+
+    await expect(requestPublicUrl('https://hooks.example.test/delivery', {
+      method: 'POST',
+      body: '{}',
+    })).rejects.toThrow('Connected peer did not match');
   });
 });

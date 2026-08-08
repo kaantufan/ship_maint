@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
         finalize: vi.fn(),
     },
     archiveErrorHandler: undefined as ((error: Error) => void) | undefined,
+    assertEntityFacilityAccess: vi.fn(),
 }));
 
 vi.mock('express-rate-limit', () => ({
@@ -31,6 +32,19 @@ vi.mock('../middleware', () => ({
 }));
 vi.mock('../config/tenantPrisma', () => ({
     getTenantPrisma: mocks.getTenantPrisma,
+}));
+vi.mock('../services/facilityScopeService', () => ({
+    FacilityScopeError: class FacilityScopeError extends Error {
+        status: number;
+        code: string;
+
+        constructor(status: number, code: string, message: string) {
+            super(message);
+            this.status = status;
+            this.code = code;
+        }
+    },
+    assertEntityFacilityAccess: mocks.assertEntityFacilityAccess,
 }));
 vi.mock('../services/qrCodeService', () => ({
     generateQRPng: mocks.generatePng,
@@ -99,6 +113,7 @@ function request(overrides: Record<string, unknown> = {}) {
         user: {
             id: 'user-1',
             companyId: 'company-1',
+            role: 'TECHNICIAN',
         },
         params: {},
         query: {},
@@ -143,13 +158,16 @@ function database() {
             }),
         },
         system: {
-            findFirst: vi.fn().mockResolvedValue({ name: 'Main Engine' }),
+            findFirst: vi.fn().mockResolvedValue({ name: 'Main Engine', facilityId: 'facility-1' }),
             findMany: vi.fn().mockResolvedValue([
                 { id: 'system-1', name: 'Main Engine' },
             ]),
         },
         part: {
-            findFirst: vi.fn().mockResolvedValue({ name: 'Fuel Filter' }),
+            findFirst: vi.fn().mockResolvedValue({
+                name: 'Fuel Filter',
+                system: { facilityId: 'facility-1' },
+            }),
             findMany: vi.fn().mockResolvedValue([
                 {
                     id: 'part-1',
@@ -182,6 +200,7 @@ describe('QR route branch coverage', () => {
         vi.resetAllMocks();
         const db = database();
         mocks.getTenantPrisma.mockReturnValue(db);
+        mocks.assertEntityFacilityAccess.mockResolvedValue(undefined);
         mocks.generatePng.mockResolvedValue(Buffer.from('png'));
         mocks.generateSvg.mockResolvedValue('<svg />');
         mocks.batchGenerate.mockResolvedValue([
@@ -229,6 +248,25 @@ describe('QR route branch coverage', () => {
             'acme',
             { width: 200 },
         );
+        expect(mocks.assertEntityFacilityAccess).toHaveBeenCalledWith(
+            expect.any(Object),
+            expect.objectContaining({ id: 'user-1', companyId: 'company-1' }),
+            'facility-1',
+        );
+    });
+
+    it('denies a QR for an entity in an unassigned facility before rendering', async () => {
+        const { FacilityScopeError } = await import('../services/facilityScopeService');
+        mocks.assertEntityFacilityAccess.mockRejectedValueOnce(
+            new FacilityScopeError(403, 'FACILITY_ACCESS_DENIED', 'You do not have access to this facility'),
+        );
+
+        const res = await call('get', '/:entityType/:entityId', request({
+            params: { entityType: 'part', entityId: 'part-1' },
+        }));
+
+        expect(res.statusCode).toBe(403);
+        expect(mocks.generatePng).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -256,7 +294,10 @@ describe('QR route branch coverage', () => {
         }));
         expect(res.statusCode).toBe(400);
         expect(res.body).toEqual({
-            error: 'Invalid entity type. Valid types: facility, system, part',
+            error: {
+                code: 'INVALID_QR_ENTITY_TYPE',
+                message: 'Invalid entity type. Valid types: facility, system, part',
+            },
         });
 
         const db = database();
@@ -272,7 +313,7 @@ describe('QR route branch coverage', () => {
         res = await call('get', '/:entityType/:entityId', request({
             params: { entityType: 'part', entityId: 'missing' },
         }));
-        expect(res.statusCode).toBe(404);
+        expect(res.statusCode).toBe(500);
     });
 
     it('maps PNG generation failures without leaking internals', async () => {
@@ -281,7 +322,9 @@ describe('QR route branch coverage', () => {
             params: { entityType: 'part', entityId: 'part-1' },
         }));
         expect(res.statusCode).toBe(500);
-        expect(res.body).toEqual({ error: 'Failed to generate QR code' });
+        expect(res.body).toEqual({
+            error: { code: 'QR_GENERATION_FAILED', message: 'Failed to generate QR code' },
+        });
     });
 
     it('generates SVG and handles validation, lookup, and renderer failures', async () => {
@@ -321,7 +364,9 @@ describe('QR route branch coverage', () => {
             body: items === undefined ? {} : { items },
         }));
         expect(res.statusCode).toBe(400);
-        expect(res.body).toEqual({ error: 'items array is required' });
+        expect(res.body).toEqual({
+            error: { code: 'INVALID_QR_BATCH', message: 'items array is required' },
+        });
     });
 
     it('rejects batches above 200 items', async () => {
@@ -335,15 +380,18 @@ describe('QR route branch coverage', () => {
         }));
         expect(res.statusCode).toBe(400);
         expect(res.body).toEqual({
-            error: 'Maximum of 200 QR codes can be generated at once',
+            error: {
+                code: 'INVALID_QR_BATCH',
+                message: 'Maximum of 200 QR codes can be generated at once',
+            },
         });
     });
 
-    it('enriches batch labels, streams ZIP content, and handles archive errors', async () => {
+    it('enriches authorized batch labels, streams ZIP content, and handles archive errors', async () => {
         const db = database();
         db.part.findFirst
-            .mockResolvedValueOnce({ name: 'Fuel Filter' })
-            .mockResolvedValueOnce(null);
+            .mockResolvedValueOnce({ name: 'Fuel Filter', system: { facilityId: 'facility-1' } })
+            .mockResolvedValueOnce({ name: 'Oil Filter', system: { facilityId: 'facility-1' } });
         mocks.getTenantPrisma.mockReturnValueOnce(db);
         const archiveError = new Error('stream broken');
         const res = await call('post', '/batch', request({
@@ -351,15 +399,13 @@ describe('QR route branch coverage', () => {
                 items: [
                     { entityType: 'part', entityId: 'part-1' },
                     { entityType: 'part', entityId: 'part-abcdefgh' },
-                    { entityType: 'invalid', entityId: 'invalid-12345678' },
                 ],
             },
         }));
 
         expect(mocks.batchGenerate).toHaveBeenCalledWith([
             { entityType: 'part', entityId: 'part-1', label: 'Fuel Filter' },
-            { entityType: 'part', entityId: 'part-abcdefgh', label: 'part-part-abc' },
-            { entityType: 'invalid', entityId: 'invalid-12345678', label: 'invalid-invalid-' },
+            { entityType: 'part', entityId: 'part-abcdefgh', label: 'Oil Filter' },
         ], 'acme');
         expect(mocks.archiveFactory).toHaveBeenCalledWith('zip', {
             zlib: { level: 6 },
@@ -379,13 +425,45 @@ describe('QR route branch coverage', () => {
         );
     });
 
+    it('rejects invalid, missing, and inaccessible batch entities before ZIP generation', async () => {
+        let res = await call('post', '/batch', request({
+            body: { items: [{ entityType: 'invalid', entityId: 'entity-1' }] },
+        }));
+        expect(res.statusCode).toBe(400);
+        expect(mocks.batchGenerate).not.toHaveBeenCalled();
+
+        const db = database();
+        db.part.findFirst.mockResolvedValueOnce(null);
+        mocks.getTenantPrisma.mockReturnValueOnce(db);
+        res = await call('post', '/batch', request({
+            body: { items: [{ entityType: 'part', entityId: 'missing' }] },
+        }));
+        expect(res.statusCode).toBe(404);
+        expect(mocks.batchGenerate).not.toHaveBeenCalled();
+
+        const { FacilityScopeError } = await import('../services/facilityScopeService');
+        mocks.assertEntityFacilityAccess.mockRejectedValueOnce(
+            new FacilityScopeError(403, 'FACILITY_ACCESS_DENIED', 'denied'),
+        );
+        res = await call('post', '/batch', request({
+            body: { items: [{ entityType: 'part', entityId: 'part-1' }] },
+        }));
+        expect(res.statusCode).toBe(403);
+        expect(mocks.batchGenerate).not.toHaveBeenCalled();
+    });
+
     it('returns JSON before headers and destroys streamed responses after batch failures', async () => {
         mocks.batchGenerate.mockRejectedValueOnce(new Error('batch failed'));
         let res = await call('post', '/batch', request({
             body: { items: [{ entityType: 'part', entityId: 'part-1' }] },
         }));
         expect(res.statusCode).toBe(500);
-        expect(res.body).toEqual({ error: 'Failed to generate batch QR codes' });
+        expect(res.body).toEqual({
+            error: {
+                code: 'QR_BATCH_GENERATION_FAILED',
+                message: 'Failed to generate batch QR codes',
+            },
+        });
 
         mocks.batchGenerate.mockRejectedValueOnce(new Error('batch failed'));
         res = await call('post', '/batch', request({
@@ -477,6 +555,8 @@ describe('QR route branch coverage', () => {
             params: { entityType: 'part', entityId: 'part-1' },
         }));
         expect(res.statusCode).toBe(500);
-        expect(res.body).toEqual({ error: 'Failed to get QR info' });
+        expect(res.body).toEqual({
+            error: { code: 'QR_INFO_FAILED', message: 'Failed to get QR info' },
+        });
     });
 });

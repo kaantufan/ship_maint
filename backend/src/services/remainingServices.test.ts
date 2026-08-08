@@ -171,6 +171,10 @@ vi.mock('../utils/urlValidator', async (importOriginal) => {
     return {
         ...actual,
         validatePublicUrlEx: vi.fn(async () => ({ error: null, resolvedIps: ['203.0.113.10'] })),
+        requestPublicUrl: vi.fn(async (url: string, options: Record<string, unknown>) => {
+            const response = await mockFetch(url, options);
+            return { status: response.status };
+        }),
     };
 });
 

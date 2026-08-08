@@ -31,7 +31,8 @@
         "test:rehearse:cp4-work-order-material": "ts-node --transpile-only scripts/rehearse-cp4-work-order-material.ts",
         "eval:rag-manual": "ts-node --transpile-only scripts/run-manual-rag-eval.ts",
         "eval:rag-manual:rescore": "ts-node --transpile-only scripts/run-manual-rag-eval.ts --rescore",
-        "migrate:protected-media": "node dist/scripts/migrateProtectedMedia.js"
+        "migrate:protected-media": "node dist/scripts/migrateProtectedMedia.js",
+        "migrate:encrypt-existing-secrets": "node dist/scripts/encryptExistingSecrets.js"
     },
     "dependencies": {
         "@aws-sdk/client-s3": "^3.990.0",
@@ -57,12 +58,13 @@
         "express-validator": "^7.0.1",
         "helmet": "^8.1.0",
         "ioredis": "^5.6.0",
+        "ipaddr.js": "2.5.0",
         "isomorphic-dompurify": "^3.12.0",
         "jsonwebtoken": "^9.0.2",
         "langchain": "^0.3.21",
         "mammoth": "^1.9.0",
         "mathjs": "^12.0.0",
-        "multer": "^1.4.5-lts.1",
+        "multer": "^2.2.0",
         "nodemailer": "^9.0.1",
         "otplib": "^13.3.0",
         "pdf-parse": "^1.1.1",
@@ -83,7 +85,7 @@
         "@types/cors": "^2.8.17",
         "@types/express": "^4.17.25",
         "@types/jsonwebtoken": "^9.0.5",
-        "@types/multer": "^1.4.11",
+        "@types/multer": "^2.0.0",
         "@types/node": "^22.13.0",
         "@types/nodemailer": "^7.0.10",
         "@types/pdf-parse": "^1.1.4",

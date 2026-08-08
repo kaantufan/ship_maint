@@ -2,7 +2,7 @@
 # Output structure:
 #   /srv/landing/   → landing.html + img/  (served at neryth.com)
 #   /srv/app/       → React SPA dist/      (served at app.neryth.com)
-FROM node:22.22-alpine AS builder
+FROM node:22.22-alpine@sha256:e58326d0d441090181ac150dc2078d3e2cf6a0d42e809aebba3ef5880935ffdd AS builder
 
 WORKDIR /app
 
@@ -39,7 +39,7 @@ RUN npm run build
 # Caddy with Cloudflare DNS plugin (for DNS-01 challenge)
 # Required because Cloudflare proxy (orange cloud) breaks HTTP-01.
 # ============================================
-FROM caddy:2-builder AS caddy-builder
+FROM caddy:2-builder@sha256:198d47eaee306d4d0c38a9960c89ff2c959aa29ad51d3e2dafa3e93ac961782a AS caddy-builder
 
 RUN xcaddy build \
     --with github.com/caddy-dns/cloudflare \
@@ -48,19 +48,27 @@ RUN xcaddy build \
 # ============================================
 # Production image — Caddy serves landing + SPA
 # ============================================
-FROM caddy:2-alpine
+FROM caddy:2-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648
 
 # Replace stock Caddy with our DNS-plugin build
 COPY --from=caddy-builder /usr/bin/caddy /usr/bin/caddy
 
+# Use a repository-owned stable identity. Existing named volumes are migrated
+# and verified by deploy.sh before this user is activated.
+RUN addgroup -S -g 10001 caddy \
+    && adduser -S -D -H -u 10001 -G caddy caddy \
+    && chown 10001:10001 /data /config
+
 # 1) Landing page → /srv/landing/
-COPY landing_page/ /srv/landing/
+COPY --chown=10001:10001 landing_page/ /srv/landing/
 
 # 2) React SPA → /srv/app/
-COPY --from=builder /app/frontend/dist /srv/app
+COPY --chown=10001:10001 --from=builder /app/frontend/dist /srv/app
 
 # 3) Caddyfile (routes root vs app subdomain)
-COPY Caddyfile /etc/caddy/Caddyfile
+COPY --chown=10001:10001 Caddyfile /etc/caddy/Caddyfile
+
+USER 10001:10001
 
 EXPOSE 80 443
 

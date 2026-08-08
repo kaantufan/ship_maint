@@ -1,20 +1,39 @@
 import { Router, Request, Response } from 'express';
 import { authenticate, requireRole } from '../middleware';
 import * as checklistService from '../services/checklistService';
+import { getTenantPrisma } from '../config/tenantPrisma';
+import {
+    FacilityScopeError,
+    parseOptionalFacilitySelector,
+} from '../services/facilityScopeService';
 
 const router = Router();
+
+function sendChecklistError(
+    res: Response,
+    error: unknown,
+    fallbackCode: string,
+    fallbackMessage: string,
+): void {
+    if (error instanceof FacilityScopeError) {
+        res.status(error.status).json({ error: { code: error.code, message: error.message } });
+        return;
+    }
+    res.status(500).json({ error: { code: fallbackCode, message: fallbackMessage } });
+}
 
 // ─── GET / — List checklist templates ─────────────────────────────────
 
 router.get('/', authenticate, async (req: Request, res: Response) => {
     try {
-        const companyId = req.user!.companyId;
-        const facilityId = req.query.facilityId as string | undefined;
+        const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
+        const facilityId = parseOptionalFacilitySelector(req.query.facilityId);
 
-        const templates = await checklistService.listTemplates(companyId, facilityId);
+        const templates = await checklistService.listTemplates(db, user, facilityId);
         res.json({ success: true, data: templates });
-    } catch {
-        res.status(500).json({ success: false, error: 'Failed to fetch checklist templates' });
+    } catch (error) {
+        sendChecklistError(res, error, 'CHECKLIST_TEMPLATE_LIST_FAILED', 'Failed to fetch checklist templates');
     }
 });
 
@@ -22,16 +41,17 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 
 router.get('/:id', authenticate, async (req: Request, res: Response) => {
     try {
-        const companyId = req.user!.companyId;
-        const template = await checklistService.getTemplate(companyId, req.params.id);
+        const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
+        const template = await checklistService.getTemplate(db, user, req.params.id);
 
         if (!template) {
-            return res.status(404).json({ success: false, error: 'Template not found' });
+            return res.status(404).json({ error: { code: 'CHECKLIST_TEMPLATE_NOT_FOUND', message: 'Template not found' } });
         }
 
         res.json({ success: true, data: template });
-    } catch {
-        res.status(500).json({ success: false, error: 'Failed to fetch checklist template' });
+    } catch (error) {
+        sendChecklistError(res, error, 'CHECKLIST_TEMPLATE_FETCH_FAILED', 'Failed to fetch checklist template');
     }
 });
 
@@ -43,11 +63,12 @@ router.post(
     requireRole('MANAGER'),
     async (req: Request, res: Response) => {
         try {
-            const companyId = req.user!.companyId;
-            const template = await checklistService.createTemplate(companyId, req.body);
+            const user = req.user!;
+            const db = getTenantPrisma(user.companyId);
+            const template = await checklistService.createTemplate(db, user, req.body);
             res.status(201).json({ success: true, data: template });
-        } catch {
-            res.status(500).json({ success: false, error: 'Failed to create checklist template' });
+        } catch (error) {
+            sendChecklistError(res, error, 'CHECKLIST_TEMPLATE_CREATE_FAILED', 'Failed to create checklist template');
         }
     }
 );
@@ -60,16 +81,17 @@ router.put(
     requireRole('MANAGER'),
     async (req: Request, res: Response) => {
         try {
-            const companyId = req.user!.companyId;
-            const template = await checklistService.updateTemplate(companyId, req.params.id, req.body);
+            const user = req.user!;
+            const db = getTenantPrisma(user.companyId);
+            const template = await checklistService.updateTemplate(db, user, req.params.id, req.body);
 
             if (!template) {
-                return res.status(404).json({ success: false, error: 'Template not found' });
+                return res.status(404).json({ error: { code: 'CHECKLIST_TEMPLATE_NOT_FOUND', message: 'Template not found' } });
             }
 
             res.json({ success: true, data: template });
-        } catch {
-            res.status(500).json({ success: false, error: 'Failed to update checklist template' });
+        } catch (error) {
+            sendChecklistError(res, error, 'CHECKLIST_TEMPLATE_UPDATE_FAILED', 'Failed to update checklist template');
         }
     }
 );
@@ -82,16 +104,17 @@ router.post(
     requireRole('MANAGER'),
     async (req: Request, res: Response) => {
         try {
-            const companyId = req.user!.companyId;
-            const cloned = await checklistService.cloneTemplate(companyId, req.params.id, req.body.name || 'Copy');
+            const user = req.user!;
+            const db = getTenantPrisma(user.companyId);
+            const cloned = await checklistService.cloneTemplate(db, user, req.params.id, req.body.name || 'Copy');
 
             if (!cloned) {
-                return res.status(404).json({ success: false, error: 'Template not found' });
+                return res.status(404).json({ error: { code: 'CHECKLIST_TEMPLATE_NOT_FOUND', message: 'Template not found' } });
             }
 
             res.status(201).json({ success: true, data: cloned });
-        } catch {
-            res.status(500).json({ success: false, error: 'Failed to clone checklist template' });
+        } catch (error) {
+            sendChecklistError(res, error, 'CHECKLIST_TEMPLATE_CLONE_FAILED', 'Failed to clone checklist template');
         }
     }
 );
@@ -104,12 +127,12 @@ router.post(
     requireRole('TECHNICIAN'),
     async (req: Request, res: Response) => {
         try {
-            const companyId = req.user!.companyId;
-            const userId = req.user!.id;
-            const response = await checklistService.submitResponse(companyId, { ...req.body, templateId: req.params.id, submittedById: userId });
+            const user = req.user!;
+            const db = getTenantPrisma(user.companyId);
+            const response = await checklistService.submitResponse(db, user, { ...req.body, templateId: req.params.id, submittedById: user.id });
             res.status(201).json({ success: true, data: response });
-        } catch {
-            res.status(500).json({ success: false, error: 'Failed to submit checklist response' });
+        } catch (error) {
+            sendChecklistError(res, error, 'CHECKLIST_RESPONSE_SUBMIT_FAILED', 'Failed to submit checklist response');
         }
     }
 );
@@ -121,11 +144,12 @@ router.get(
     authenticate,
     async (req: Request, res: Response) => {
         try {
-            const companyId = req.user!.companyId;
-            const responses = await checklistService.getResponses(companyId, req.params.woId);
+            const user = req.user!;
+            const db = getTenantPrisma(user.companyId);
+            const responses = await checklistService.getResponses(db, user, req.params.woId);
             res.json({ success: true, data: responses });
-        } catch {
-            res.status(500).json({ success: false, error: 'Failed to fetch checklist responses' });
+        } catch (error) {
+            sendChecklistError(res, error, 'CHECKLIST_RESPONSE_LIST_FAILED', 'Failed to fetch checklist responses');
         }
     }
 );

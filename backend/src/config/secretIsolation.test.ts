@@ -7,6 +7,7 @@ const validProductionSecrets = (): NodeJS.ProcessEnv => ({
     ADMIN_JWT_SECRET: 'admin-jwt-value-that-is-at-least-32-bytes',
     ADMIN_SESSION_HMAC_SECRET: 'admin-session-value-that-is-at-least-32-bytes',
     SIGNED_URL_SECRET: 'signed-url-value-that-is-at-least-32-bytes',
+    SECRET_ENCRYPTION_KEY: 'encryption-key-value-that-is-at-least-32-bytes',
     EMAIL_DELIVERY_CORRELATION_SECRET: 'correlation-value-that-is-at-least-32-bytes',
     EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS: 'previous-correlation-value-at-least-32-bytes',
     SMTP_PASS: 'SG.default-mail-provider-key',
@@ -25,6 +26,7 @@ describe('production credential isolation', () => {
         'ADMIN_JWT_SECRET',
         'ADMIN_SESSION_HMAC_SECRET',
         'SIGNED_URL_SECRET',
+        'SECRET_ENCRYPTION_KEY',
         'SMTP_PASS',
     ])('requires %s in production', (role) => {
         const env = validProductionSecrets();
@@ -37,6 +39,13 @@ describe('production credential isolation', () => {
             ...validProductionSecrets(),
             SIGNED_URL_SECRET: 'too-short',
         })).toThrow('SIGNED_URL_SECRET');
+    });
+
+    it('rejects a weak secret-encryption key', () => {
+        expect(() => validateProductionSecretIsolation({
+            ...validProductionSecrets(),
+            SECRET_ENCRYPTION_KEY: 'too-short',
+        })).toThrow('SECRET_ENCRYPTION_KEY');
     });
 
     const roles = Object.keys(validProductionSecrets()).filter((role) => role !== 'NODE_ENV');

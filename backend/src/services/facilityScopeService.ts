@@ -1,4 +1,4 @@
-import { MaintenanceStatus, UserRole } from '@prisma/client';
+import { MaintenanceStatus, UserRole, WorkOrderStatus } from '@prisma/client';
 import type { TenantPrismaClient } from '../config/tenantPrisma';
 
 export type FacilityScopeUser = {
@@ -27,6 +27,7 @@ export type AuthorizedWorkOrderParent = {
     id: string;
     assignedToId: string | null;
     facilityId: string;
+    status?: WorkOrderStatus;
 };
 
 export type DocumentFacilityLinks = {
@@ -375,6 +376,7 @@ export async function resolveWorkOrderParent(
             id: true,
             assignedToId: true,
             facilityId: true,
+            status: true,
         },
     });
 
@@ -390,5 +392,6 @@ export async function resolveWorkOrderParent(
         id: parent.id,
         assignedToId: parent.assignedToId,
         facilityId: parent.facilityId,
+        status: parent.status,
     };
 }

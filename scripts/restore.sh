@@ -1,66 +1,22 @@
-#!/bin/bash
-# restore.sh — Restore database + uploads from backup
-# Usage: ./scripts/restore.sh db_20250101_030000.dump [uploads_20250101_030000.tar.gz]
+#!/usr/bin/env bash
+# Retired legacy restore entrypoint. Production restore must remain inside the
+# signed, exact-SHA, write-fenced server-switch workflow.
 
 set -euo pipefail
+umask 077
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-BACKUP_DIR="${PROJECT_DIR}/backups"
+usage() {
+    printf 'scripts/restore.sh is permanently retired and performs no restore.\n'
+    printf 'Artifact retrieval only: ./scripts/restore-offsite.sh <set-id>\n'
+    printf 'Signed fenced target restore: ./scripts/server-switch-db-transfer.sh --restore-target --expected-sha <40hex> --checkpoint <absolute.json> [--apply]\n'
+    printf 'See docs/runbooks/server-switch-runbook.md for approval and rollback boundaries.\n'
+}
 
-if [ -f "${PROJECT_DIR}/.env" ]; then
-    source "${PROJECT_DIR}/.env"
-fi
-
-POSTGRES_USER="${POSTGRES_USER:-postgres}"
-POSTGRES_DB="${POSTGRES_DB:-neryth}"
-COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
-
-DB_BACKUP="${1:-}"
-UPLOADS_BACKUP="${2:-}"
-
-if [ -z "$DB_BACKUP" ]; then
-    echo "Usage: $0 <db_backup.dump> [uploads_backup.tar.gz]"
-    echo ""
-    echo "Available backups:"
-    ls -la "${BACKUP_DIR}"/*.dump 2>/dev/null || echo "  (none)"
-    exit 1
-fi
-
-DB_FILE="${BACKUP_DIR}/${DB_BACKUP}"
-if [ ! -f "$DB_FILE" ]; then
-    echo "❌ Backup file not found: ${DB_FILE}"
-    exit 1
-fi
-
-echo "⚠️  WARNING: This will overwrite the current database!"
-echo "   Backup: ${DB_BACKUP}"
-read -p "   Continue? (y/N): " confirm
-if [ "$confirm" != "y" ] && [ "$confirm" != "Y" ]; then
-    echo "Cancelled."
+if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
+    usage
     exit 0
 fi
 
-echo "🗄️  Restoring database..."
-docker compose -f "${COMPOSE_FILE}" exec -T db \
-    pg_restore -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" --clean --if-exists \
-    < "${DB_FILE}"
-
-echo "✅ Database restored from ${DB_BACKUP}"
-
-if [ -n "$UPLOADS_BACKUP" ]; then
-    UPLOADS_FILE="${BACKUP_DIR}/${UPLOADS_BACKUP}"
-    if [ -f "$UPLOADS_FILE" ]; then
-        echo "📁 Restoring uploads..."
-        docker compose -f "${COMPOSE_FILE}" exec -T backend \
-            tar xzf - -C / < "${UPLOADS_FILE}"
-        echo "✅ Uploads restored from ${UPLOADS_BACKUP}"
-    else
-        echo "⚠️  Uploads backup not found: ${UPLOADS_FILE}"
-    fi
-fi
-
-echo "🔄 Restarting backend..."
-docker compose -f "${COMPOSE_FILE}" restart backend
-
-echo "✅ Restore complete!"
+printf 'ERROR: legacy direct database restore is disabled; no data was changed.\n' >&2
+usage >&2
+exit 78

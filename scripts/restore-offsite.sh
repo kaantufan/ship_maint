@@ -281,5 +281,6 @@ if [ "$SIGNED_MANIFEST_PRESENT" = true ]; then
     echo "   ${SIGNATURE_OUTPUT}"
 fi
 echo ""
-echo "➡️  To restore: ./scripts/restore.sh db_${SET_ID}.dump"
-echo "   (destination: ${POSTGRES_DB:-neryth} DB, WARNING: overwrites current data)"
+echo "✅ Retrieval and archive validation completed; no database or uploads volume was mutated."
+echo "➡️  Legacy scripts/restore.sh is retired."
+echo "   Signed target restores must use server-switch-db-transfer.sh --restore-target with its exact checkpoint and approval fence."

@@ -59,7 +59,7 @@ describe('QR code routes', () => {
         };
         vi.mocked(getTenantPrisma).mockReturnValue(db as never);
         const req = {
-            user: { companyId: 'company-1' },
+            user: { id: 'admin-1', companyId: 'company-1', role: 'ADMIN' },
             params: { facilityId: 'facility-1' },
         };
         const res = {
@@ -71,7 +71,7 @@ describe('QR code routes', () => {
 
         expect(getTenantPrisma).toHaveBeenCalledWith('company-1');
         expect(db.facility.findFirst).toHaveBeenCalledWith({
-            where: { id: 'facility-1' },
+            where: { id: 'facility-1', deletedAt: null, isActive: true },
             select: { id: true, name: true, identifier: true },
         });
         expect(db.system.findMany).toHaveBeenCalledWith(expect.objectContaining({

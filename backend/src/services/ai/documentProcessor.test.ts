@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const { mockLogger, mockPdfParse } = vi.hoisted(() => ({
     mockLogger: {
@@ -203,4 +205,48 @@ describe('documentProcessor source-level text contract', () => {
             expect(chunk.metadata).not.toHaveProperty('pageEnd');
         }
     });
+});
+
+describe('production PDF resource boundary', () => {
+    const fixturePath = path.resolve(
+        __dirname,
+        '../../../../docs/marketing/Neryth_Pitch_Deck.pdf',
+    );
+
+    it('extracts a normal PDF through the isolated production parser', async () => {
+        const previousNodeEnv = process.env.NODE_ENV;
+        process.env.NODE_ENV = 'production';
+        try {
+            const result = await processDocument(
+                fs.readFileSync(fixturePath),
+                'application/pdf',
+                metadata,
+            );
+            expect(result.pageCount).toBe(12);
+            expect(result.content.length).toBeGreaterThan(1_000);
+            expect(result.chunks.length).toBeGreaterThan(0);
+        } finally {
+            if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+            else process.env.NODE_ENV = previousNodeEnv;
+        }
+    }, 20_000);
+
+    it('terminates extraction when expanded PDF text exceeds the hard-clamped limit', async () => {
+        const previousNodeEnv = process.env.NODE_ENV;
+        const previousCharacterLimit = process.env.PDF_EXTRACTION_MAX_CHARACTERS;
+        process.env.NODE_ENV = 'production';
+        process.env.PDF_EXTRACTION_MAX_CHARACTERS = '128';
+        try {
+            await expect(processDocument(
+                fs.readFileSync(fixturePath),
+                'application/pdf',
+                metadata,
+            )).rejects.toMatchObject({ code: 'PDF_LIMIT_EXCEEDED' });
+        } finally {
+            if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+            else process.env.NODE_ENV = previousNodeEnv;
+            if (previousCharacterLimit === undefined) delete process.env.PDF_EXTRACTION_MAX_CHARACTERS;
+            else process.env.PDF_EXTRACTION_MAX_CHARACTERS = previousCharacterLimit;
+        }
+    }, 20_000);
 });

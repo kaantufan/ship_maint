@@ -17,6 +17,9 @@ const expectedSha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const runningSha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 const oldAppImage = `sha256:${'1'.repeat(64)}`;
 const oldFrontendImage = `sha256:${'2'.repeat(64)}`;
+const oldRedisImage = `sha256:${'5'.repeat(64)}`;
+const newRedisImage = `sha256:${'6'.repeat(64)}`;
+const pinnedRedisRef = 'redis:7-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2';
 const newAppImage = `sha256:${'3'.repeat(64)}`;
 const newFrontendImage = `sha256:${'4'.repeat(64)}`;
 const migrationOne = '20260719120000_email_submission_quarantine';
@@ -82,6 +85,8 @@ function createFixture(t, scenario = {}) {
     queueCount: '0',
     activeLeaseCount: '0',
     expiredLeaseCount: '0',
+    frontendUser: '10001:10001',
+    redisUser: '999:1000',
     ...scenario,
   }));
   fs.writeFileSync(runtimeFile, JSON.stringify({
@@ -89,6 +94,13 @@ function createFixture(t, scenario = {}) {
       backend: { id: 'old-backend-id', image: oldAppImage, configHash: 'old-backend-config', running: true },
       worker: { id: 'old-worker-id', image: oldAppImage, configHash: 'old-worker-config', running: true },
       frontend: { id: 'old-frontend-id', image: oldFrontendImage, configHash: 'old-frontend-config', running: true },
+      redis: {
+        id: 'old-redis-id',
+        image: oldRedisImage,
+        configHash: 'old-redis-config',
+        running: true,
+        user: scenario.redisUser ?? '999:1000',
+      },
     },
     newImages: {
       backend: newAppImage,
@@ -108,6 +120,9 @@ const {
   updateRuntime,
 } = require('../scripts/lib/fake-runtime-state.cjs');
 const args = process.argv.slice(2);
+const newRedisImage = ${JSON.stringify(newRedisImage)};
+const oldRedisImage = ${JSON.stringify(oldRedisImage)};
+const pinnedRedisRef = ${JSON.stringify(pinnedRedisRef)};
 const scenario = JSON.parse(fs.readFileSync(process.env.HARNESS_SCENARIO, 'utf8'));
 const runtimePath = process.env.HARNESS_RUNTIME;
 const runtimeOptions = optionsFromEnvironment(process.env);
@@ -125,11 +140,17 @@ if (args[0] === 'inspect') {
   const runtime = readRuntime(runtimePath);
   const found = serviceForId(runtime, id);
   if (!found) process.exit(1);
-  const [, service] = found;
+  const [serviceName, service] = found;
   const format = args[args.indexOf('--format') + 1] || '';
     if ((scenario.postStopInspectFail && !service.running && id === scenario.postStopInspectFail) ||
         scenario.resumeInspectFail === id) process.exit(1);
-    if (format.includes('.State.Health')) {
+    if (format === '{{.Config.User}}') {
+      if (serviceName === 'frontend') process.stdout.write(scenario.frontendUser);
+      else if (serviceName === 'redis') process.stdout.write(service.user ?? scenario.redisUser);
+    } else if (format.includes('.HostConfig.ReadonlyRootfs')) {
+      const user = serviceName === 'redis' ? (service.user ?? '999:1000') : scenario.frontendUser;
+      process.stdout.write(String(service.running) + '|' + user + '|true|["ALL"]|null|["no-new-privileges:true"]');
+    } else if (format.includes('.State.Health')) {
       process.stdout.write('healthy\n');
     } else if (format === '{{.State.Running}}') {
       process.stdout.write(String(service.running) + '\n');
@@ -195,7 +216,7 @@ if (args[0] === 'image' && args[1] === 'tag') {
 if (args[0] === 'image' && args[1] === 'inspect') {
   const runtime = readRuntime(runtimePath);
   const ref = args.at(-1);
-  const id = runtime.imageTags[ref] || ref;
+  const id = runtime.imageTags[ref] || (ref === pinnedRedisRef ? newRedisImage : ref);
   if (scenario.missingImage === ref || scenario.missingImage === id) process.exit(1);
   process.stdout.write(id + '\n'); process.exit(0);
 }
@@ -265,6 +286,13 @@ if (action === 'build') {
   process.exit(0);
 }
 if (action === 'exec') {
+  const commandText = tail.join(' ');
+  if (commandText.includes('neryth:redis-runtime-proof')) {
+    const runtime = readRuntime(runtimePath);
+    if (scenario.redisRuntimeFailNew && runtime.services.redis.image === newRedisImage) process.exit(1);
+    process.exit(0);
+  }
+  if (commandText.includes('neryth:redis-ping-proof')) process.exit(0);
   if (tail.includes('pg_isready')) process.exit(0);
   if (tail.includes('--user') && tail.includes('postgres') && tail.includes('sh')) {
     process.exit(scenario.invalidWalSpool ? 1 : 0);
@@ -296,7 +324,6 @@ if (action === 'exec') {
   if (tail.join(' ').includes('redis-cli')) {
     if (scenario.redisFail) process.exit(1);
     if (scenario.redisServerError) { process.stdout.write('ERR fixture server failure\n'); process.exit(0); }
-    const commandText = tail.join(' ');
     if (scenario.redisRequirepass && !commandText.includes('REDISCLI_AUTH="$REDIS_PASSWORD"')) {
       process.stdout.write('NOAUTH Authentication required.\n'); process.exit(0);
     }
@@ -305,12 +332,30 @@ if (action === 'exec') {
 }
 if (action === 'run') {
   const command = tail.join(' ');
+  if (command.includes('neryth:redis-volume-ownership')) {
+    process.exit(scenario.redisOwnershipFail ? 1 : 0);
+  }
+  if (command.includes('neryth:caddy-volume-ownership')) {
+    process.exit(scenario.caddyOwnershipFail ? 1 : 0);
+  }
   if (command.includes('ensure-document-embedding-fts-index.cjs')) {
     process.exit(scenario.ftsPreflightFail ? 1 : 0);
   }
   process.exit(scenario.migrationFail ? 1 : 0);
 }
 if (action === 'up') {
+  if (tail.includes('redis')) {
+    updateRuntime(runtimePath, runtime => {
+      const isRollback = args.some((value) => value.includes('redis-rollback-compose-'));
+      runtime.services.redis = {
+        id: isRollback ? 'rollback-redis-id' : 'new-redis-id',
+        image: isRollback ? oldRedisImage : newRedisImage,
+        configHash: isRollback ? 'rollback-redis-config' : 'new-redis-config',
+        running: true,
+        user: '999:1000',
+      };
+    }, runtimeOptions);
+  }
   const mentionsApp = ['backend', 'worker', 'frontend'].some((name) => tail.includes(name)) || tail.includes('--remove-orphans');
   if (mentionsApp) {
     updateRuntime(runtimePath, runtime => {
@@ -866,6 +911,132 @@ function registerTests() {
     assert.equal(entries.some((entry) => entry[0] === 'docker' && entry[1] === 'stop'), false);
     assert.equal(entries.some((entry) => entry[0] === 'sleep' && entry[1] === '120'), false);
     assert.ok(entries.some((entry) => entry.includes('migrate') && entry.includes('deploy')));
+    const ownership = commandIndex(entries, (entry) => (
+      entry.some((value) => value.includes('neryth:caddy-volume-ownership'))
+    ));
+    const appStart = commandIndex(entries, (entry) => entry.includes('up') && entry.includes('--remove-orphans'));
+    assert.ok(ownership >= 0 && appStart > ownership, 'Caddy ownership verification must precede activation');
+    assert.ok(entries[ownership].includes('--user') && entries[ownership].includes('0:0'));
+    assert.ok(entries[ownership].includes('--cap-drop') && entries[ownership].includes('ALL'));
+    assert.ok(entries[ownership].includes('--cap-add') && entries[ownership].includes('CHOWN'));
+  });
+
+  test('already non-root Redis stays online and skips ownership mutation', (t) => {
+    const fixture = createFixture(t, { migrationRows: appliedRows });
+    const result = runDeploy(fixture);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const entries = commands(fixture);
+    assert.equal(entries.some((entry) => (
+      entry[0] === 'docker' && entry[1] === 'stop' && entry[2] === 'old-redis-id'
+    )), false);
+    assert.equal(entries.some((entry) => (
+      entry.some((value) => value.includes('neryth:redis-volume-ownership'))
+    )), false);
+  });
+
+  test('root-era Redis is stopped and redis_data is verified before non-root activation', (t) => {
+    const fixture = createFixture(t, { migrationRows: appliedRows, redisUser: '' });
+    const result = runDeploy(fixture);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const entries = commands(fixture);
+    const stop = commandIndex(entries, (entry) => (
+      entry[0] === 'docker' && entry[1] === 'stop' && entry[2] === 'old-redis-id'
+    ));
+    const ownership = commandIndex(entries, (entry) => (
+      entry.some((value) => value.includes('neryth:redis-volume-ownership'))
+    ));
+    const redisStart = commandIndex(entries, (entry) => (
+      entry.includes('up') && entry.includes('db') && entry.includes('redis')
+    ));
+    assert.ok(stop >= 0 && ownership > stop && redisStart > ownership, 'stop -> ownership verify -> activate order required');
+    assert.ok(entries[ownership].includes('--user') && entries[ownership].includes('0:0'));
+    assert.ok(entries[ownership].includes('--cap-drop') && entries[ownership].includes('ALL'));
+    assert.ok(entries[ownership].filter((value) => value === '--cap-add').length === 2);
+    assert.ok(entries[ownership].includes('CHOWN') && entries[ownership].includes('DAC_OVERRIDE'));
+  });
+
+  test('failed Redis ownership migration restarts the exact old Redis before activation', (t) => {
+    const fixture = createFixture(t, {
+      migrationRows: appliedRows,
+      redisUser: '',
+      redisOwnershipFail: true,
+    });
+    const result = runDeploy(fixture);
+    assert.notEqual(result.status, 0);
+    const entries = commands(fixture);
+    assert.ok(entries.some((entry) => entry[0] === 'docker' && entry[1] === 'stop' && entry[2] === 'old-redis-id'));
+    assert.ok(entries.some((entry) => (
+      entry.some((value) => value.includes('neryth:redis-volume-ownership'))
+    )));
+    assert.ok(entries.some((entry) => entry[0] === 'docker' && entry[1] === 'start' && entry[2] === 'old-redis-id'));
+    assert.equal(entries.some((entry) => entry.includes('up') && entry.includes('db') && entry.includes('redis')), false);
+    assert.equal(entries.some((entry) => entry.includes('up') && entry.includes('--remove-orphans')), false);
+  });
+
+  test('failed hardened Redis runtime proof recreates the immutable old Redis image', (t) => {
+    const fixture = createFixture(t, {
+      migrationRows: appliedRows,
+      redisUser: '',
+      redisRuntimeFailNew: true,
+    });
+    const result = runDeploy(fixture);
+    assert.notEqual(result.status, 0);
+    const entries = commands(fixture);
+    const ownership = commandIndex(entries, (entry) => (
+      entry.some((value) => value.includes('neryth:redis-volume-ownership'))
+    ));
+    const newRuntimeProof = commandIndex(entries, (entry) => (
+      entry.some((value) => value.includes('neryth:redis-runtime-proof'))
+    ));
+    const immutableRollback = commandIndex(entries, (entry) => (
+      entry.includes('up') &&
+      entry.includes('--force-recreate') &&
+      entry.includes('redis') &&
+      entry.some((value) => value.includes('redis-rollback-compose-'))
+    ));
+    assert.ok(ownership >= 0 && newRuntimeProof > ownership && immutableRollback > newRuntimeProof);
+    assert.equal(entries.some((entry) => entry.includes('up') && entry.includes('--remove-orphans')), false);
+    const runtime = JSON.parse(fs.readFileSync(fixture.runtimeFile, 'utf8'));
+    assert.deepEqual(runtime.services.redis, {
+      id: 'rollback-redis-id',
+      image: oldRedisImage,
+      configHash: 'rollback-redis-config',
+      running: true,
+      user: '999:1000',
+    });
+    assert.equal(fs.readdirSync(path.join(fixture.dir, 'state')).some((name) => name.startsWith('redis-rollback-compose-')), false);
+  });
+
+  test('root-era Caddy is stopped before ownership migration and activates only after verification', (t) => {
+    const fixture = createFixture(t, { migrationRows: appliedRows, frontendUser: '' });
+    const result = runDeploy(fixture);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const entries = commands(fixture);
+    const stop = commandIndex(entries, (entry) => (
+      entry[0] === 'docker' && entry[1] === 'stop' && entry[2] === 'old-frontend-id'
+    ));
+    const ownership = commandIndex(entries, (entry) => (
+      entry.some((value) => value.includes('neryth:caddy-volume-ownership'))
+    ));
+    const appStart = commandIndex(entries, (entry) => entry.includes('up') && entry.includes('--remove-orphans'));
+    assert.ok(stop >= 0 && ownership > stop && appStart > ownership, 'stop -> ownership verify -> activate order required');
+  });
+
+  test('failed Caddy ownership migration restarts the exact old frontend before activation', (t) => {
+    const fixture = createFixture(t, {
+      migrationRows: appliedRows,
+      frontendUser: '',
+      caddyOwnershipFail: true,
+    });
+    const result = runDeploy(fixture);
+    assert.notEqual(result.status, 0);
+    const entries = commands(fixture);
+    assert.ok(entries.some((entry) => entry[0] === 'docker' && entry[1] === 'stop' && entry[2] === 'old-frontend-id'));
+    assert.ok(entries.some((entry) => (
+      entry.some((value) => value.includes('neryth:caddy-volume-ownership'))
+    )));
+    assert.ok(entries.some((entry) => entry[0] === 'docker' && entry[1] === 'start' && entry[2] === 'old-frontend-id'));
+    assert.equal(entries.some((entry) => entry.includes('up') && entry.includes('--remove-orphans')), false);
   });
 
   test('FTS preflight uses named owner env before migrate and app replacement', (t) => {

@@ -1,8 +1,10 @@
 import logger from '../../config/logger';
+import { Worker } from 'node:worker_threads';
 
 export const DOCUMENT_EXTRACTION_ERROR_CODES = {
   EMPTY_DOCUMENT: 'EMPTY_DOCUMENT',
   PDF_EXTRACTION_FAILED: 'PDF_EXTRACTION_FAILED',
+  PDF_LIMIT_EXCEEDED: 'PDF_LIMIT_EXCEEDED',
 } as const;
 
 export type DocumentExtractionErrorCode =
@@ -65,6 +67,7 @@ interface PdfPage {
 }
 
 interface PdfParseOptions {
+  max?: number;
   pagerender?(page: PdfPage): Promise<string>;
 }
 
@@ -72,6 +75,140 @@ interface PdfParseResult {
   numpages?: unknown;
   text?: unknown;
 }
+
+const PDF_HARD_LIMITS = {
+  pages: 500,
+  textItems: 250_000,
+  characters: 8 * 1024 * 1024,
+  chunks: 20_000,
+  timeoutMs: 30_000,
+  maxOldGenerationSizeMb: 192,
+} as const;
+
+function boundedPositiveInteger(name: string, hardMaximum: number): number {
+  const configured = Number(process.env[name]);
+  if (!Number.isSafeInteger(configured) || configured <= 0) return hardMaximum;
+  return Math.min(configured, hardMaximum);
+}
+
+function pdfLimits() {
+  return {
+    pages: boundedPositiveInteger('PDF_EXTRACTION_MAX_PAGES', PDF_HARD_LIMITS.pages),
+    textItems: boundedPositiveInteger('PDF_EXTRACTION_MAX_TEXT_ITEMS', PDF_HARD_LIMITS.textItems),
+    characters: boundedPositiveInteger('PDF_EXTRACTION_MAX_CHARACTERS', PDF_HARD_LIMITS.characters),
+    chunks: boundedPositiveInteger('PDF_EXTRACTION_MAX_CHUNKS', PDF_HARD_LIMITS.chunks),
+    timeoutMs: boundedPositiveInteger('PDF_EXTRACTION_TIMEOUT_MS', PDF_HARD_LIMITS.timeoutMs),
+  };
+}
+
+type PdfWorkerMessage =
+  | {
+    ok: true;
+    value: { content: string; pages: ProcessedPage[]; pageCount: number };
+  }
+  | {
+    ok: false;
+    code: typeof DOCUMENT_EXTRACTION_ERROR_CODES.PDF_LIMIT_EXCEEDED
+      | typeof DOCUMENT_EXTRACTION_ERROR_CODES.PDF_EXTRACTION_FAILED
+      | typeof DOCUMENT_EXTRACTION_ERROR_CODES.EMPTY_DOCUMENT;
+    message: string;
+  };
+
+const PDF_EXTRACTION_WORKER_SOURCE = String.raw`
+  const { parentPort, workerData } = require('node:worker_threads');
+
+  const normalize = (value) => value
+    .split('\u0000')
+    .join('')
+    .replace(/\r\n?/g, '\n')
+    .trim();
+  const fail = (code, message) => Object.assign(new Error(message), { code });
+  let limitMessage = null;
+  const limit = (message) => {
+    limitMessage = message;
+    return fail('PDF_LIMIT_EXCEEDED', message);
+  };
+
+  (async () => {
+    const imported = require(workerData.pdfParsePath);
+    const pdfParse = imported.default || imported;
+    const pages = [];
+    let pagerenderCalls = 0;
+    let totalItems = 0;
+    let totalCharacters = 0;
+
+    const result = await pdfParse(Buffer.from(workerData.content), {
+      max: workerData.limits.pages + 1,
+      pagerender: async (page) => {
+        const pageIndex = pagerenderCalls;
+        pagerenderCalls += 1;
+        if (pagerenderCalls > workerData.limits.pages) {
+          throw limit('PDF page limit exceeded');
+        }
+        if (!page || typeof page.getTextContent !== 'function') {
+          throw fail('PDF_EXTRACTION_FAILED', 'PDF page renderer is unavailable');
+        }
+        const textContent = await page.getTextContent({
+          normalizeWhitespace: false,
+          disableCombineTextItems: false,
+        });
+        if (!textContent || !Array.isArray(textContent.items)) {
+          throw fail('PDF_EXTRACTION_FAILED', 'PDF page text content is unavailable');
+        }
+        totalItems += textContent.items.length;
+        if (totalItems > workerData.limits.textItems) {
+          throw limit('PDF text-item limit exceeded');
+        }
+
+        let lastY;
+        let rendered = '';
+        for (const rawItem of textContent.items) {
+          if (!rawItem || typeof rawItem !== 'object') continue;
+          const text = typeof rawItem.str === 'string' ? rawItem.str : '';
+          const transform = Array.isArray(rawItem.transform) ? rawItem.transform : [];
+          const y = typeof transform[5] === 'number' ? transform[5] : undefined;
+          const separator = rendered
+            ? (lastY !== undefined && y !== undefined && y !== lastY ? '\n' : ' ')
+            : '';
+          totalCharacters += separator.length + text.length;
+          if (totalCharacters > workerData.limits.characters) {
+            throw limit('PDF extracted-character limit exceeded');
+          }
+          rendered += separator + text;
+          lastY = y;
+        }
+        pages[pageIndex] = normalize(rendered);
+        return pages[pageIndex];
+      },
+    });
+
+    if (limitMessage) throw limit(limitMessage);
+    const pageCount = result.numpages;
+    if (!Number.isInteger(pageCount) || pageCount <= 0) {
+      throw fail('PDF_EXTRACTION_FAILED', 'PDF page count is invalid');
+    }
+    if (pageCount > workerData.limits.pages) {
+      throw limit('PDF page limit exceeded');
+    }
+    if (pagerenderCalls !== pageCount || pages.length !== pageCount || pages.some(page => page === undefined)) {
+      throw fail('PDF_EXTRACTION_FAILED', 'PDF page extraction did not cover every physical page');
+    }
+
+    const processedPages = pages.map((content, index) => ({ pageNumber: index + 1, content }));
+    const content = processedPages.map(page => page.content).filter(Boolean).join('\n\n');
+    if (!content.trim()) throw fail('EMPTY_DOCUMENT', 'PDF contains no indexable text');
+    parentPort.postMessage({ ok: true, value: { content, pages: processedPages, pageCount } });
+  })().catch((error) => {
+    const supportedCodes = new Set(['PDF_LIMIT_EXCEEDED', 'PDF_EXTRACTION_FAILED', 'EMPTY_DOCUMENT']);
+    parentPort.postMessage({
+      ok: false,
+      code: limitMessage
+        ? 'PDF_LIMIT_EXCEEDED'
+        : (supportedCodes.has(error && error.code) ? error.code : 'PDF_EXTRACTION_FAILED'),
+      message: limitMessage || (error && error.message ? error.message : 'Failed to extract PDF text'),
+    });
+  });
+`;
 
 function extractionError(
   code: DocumentExtractionErrorCode,
@@ -201,11 +338,84 @@ async function extractPdf(content: Buffer): Promise<{
   }
 }
 
+async function extractPdfInResourceBoundary(content: Buffer): Promise<{
+  content: string;
+  pages: ProcessedPage[];
+  pageCount: number;
+}> {
+  const limits = pdfLimits();
+  const pdfParsePath = require.resolve('pdf-parse');
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const worker = new Worker(PDF_EXTRACTION_WORKER_SOURCE, {
+      eval: true,
+      workerData: {
+        content,
+        limits,
+        pdfParsePath,
+      },
+      resourceLimits: {
+        maxOldGenerationSizeMb: PDF_HARD_LIMITS.maxOldGenerationSizeMb,
+        maxYoungGenerationSizeMb: 32,
+        stackSizeMb: 4,
+      },
+    });
+
+    const finish = (callback: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      void worker.terminate();
+      callback();
+    };
+
+    const timer = setTimeout(() => {
+      finish(() => reject(extractionError(
+        DOCUMENT_EXTRACTION_ERROR_CODES.PDF_LIMIT_EXCEEDED,
+        'PDF extraction time limit exceeded',
+      )));
+    }, limits.timeoutMs);
+
+    worker.once('message', (message: PdfWorkerMessage) => {
+      if (message.ok) {
+        finish(() => resolve(message.value));
+        return;
+      }
+      finish(() => reject(extractionError(message.code, message.message)));
+    });
+    worker.once('error', (error) => {
+      const isResourceLimit = (error as NodeJS.ErrnoException).code === 'ERR_WORKER_OUT_OF_MEMORY';
+      finish(() => reject(extractionError(
+        isResourceLimit
+          ? DOCUMENT_EXTRACTION_ERROR_CODES.PDF_LIMIT_EXCEEDED
+          : DOCUMENT_EXTRACTION_ERROR_CODES.PDF_EXTRACTION_FAILED,
+        isResourceLimit ? 'PDF extraction memory limit exceeded' : 'Failed to extract PDF text',
+      )));
+    });
+    worker.once('exit', (code) => {
+      if (code === 0 || settled) return;
+      finish(() => reject(extractionError(
+        DOCUMENT_EXTRACTION_ERROR_CODES.PDF_LIMIT_EXCEEDED,
+        'PDF extraction resource boundary terminated',
+      )));
+    });
+  });
+}
+
+async function extractPdfSafely(content: Buffer) {
+  // Unit tests use an injected parser to cover physical-page semantics. Every
+  // production call crosses the worker-thread heap/time resource boundary.
+  return process.env.NODE_ENV === 'test'
+    ? extractPdf(content)
+    : extractPdfInResourceBoundary(content);
+}
+
 // --- Text extraction ---
 
 export async function extractText(content: Buffer, mimeType: string): Promise<string> {
   if (mimeType === 'application/pdf') {
-    return (await extractPdf(content)).content;
+    return (await extractPdfSafely(content)).content;
   }
 
   if (mimeType === 'text/plain' || mimeType === 'text/markdown') {
@@ -347,12 +557,18 @@ export async function processDocument(
   options?: ChunkOptions,
 ): Promise<ProcessedDocument> {
   if (mimeType === 'application/pdf') {
-    const extracted = await extractPdf(content);
+    const extracted = await extractPdfSafely(content);
     const chunks = buildPageAwareChunks(extracted.pages, metadata, options);
     if (chunks.length === 0) {
       throw extractionError(
         DOCUMENT_EXTRACTION_ERROR_CODES.EMPTY_DOCUMENT,
         'PDF contains no indexable chunks',
+      );
+    }
+    if (chunks.length > pdfLimits().chunks) {
+      throw extractionError(
+        DOCUMENT_EXTRACTION_ERROR_CODES.PDF_LIMIT_EXCEEDED,
+        'PDF chunk limit exceeded',
       );
     }
     return {

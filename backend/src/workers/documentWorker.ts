@@ -1,4 +1,4 @@
-import { Worker, Job } from 'bullmq';
+import { Worker, Job, UnrecoverableError } from 'bullmq';
 import { Prisma } from '@prisma/client';
 import {
     queueConnection,
@@ -578,9 +578,15 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
             processingTimeMs,
         });
 
+        const deterministicPdfLimit = error instanceof DocumentExtractionError
+            && error.code === DOCUMENT_EXTRACTION_ERROR_CODES.PDF_LIMIT_EXCEEDED;
         const maxAttempts = Math.max(1, job.opts.attempts ?? 1);
         const isFinalAttempt = job.attemptsMade + 1 >= maxAttempts;
-        if (!(error instanceof StaleDocumentAttemptError) && isFinalAttempt && attemptToken) {
+        if (
+            !(error instanceof StaleDocumentAttemptError)
+            && (isFinalAttempt || deterministicPdfLimit)
+            && attemptToken
+        ) {
             try {
                 await recordProcessingFailure(companyId, documentId, attemptToken, publicCode);
             } catch (stateError) {
@@ -593,6 +599,9 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
             }
         }
 
+        if (deterministicPdfLimit) {
+            throw new UnrecoverableError(errorMessage);
+        }
         throw error; // Re-throw for BullMQ retry handling
     } finally {
         await quotaReservation?.release();

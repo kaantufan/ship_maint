@@ -11,6 +11,14 @@ const requireMatch = (condition, message) => {
   if (!condition) failures.push(message);
 };
 
+const rootPackage = JSON.parse(read('package.json'));
+const opsSecurityCommand = rootPackage.scripts?.['check:ops-security'] || '';
+requireMatch(
+  opsSecurityCommand.includes('&& node scripts/deploy-email-quiesce.test.cjs &&') &&
+    !/node --test[^&]*deploy-email-quiesce\.test\.cjs/.test(opsSecurityCommand),
+  'The deploy quiescence harness must run directly so CI Node versions cannot silently collect only its top-level helper tests',
+);
+
 const dockerignore = read('.dockerignore');
 for (const entry of [
   'backups',
@@ -21,6 +29,26 @@ for (const entry of [
   'test-results',
 ]) {
   requireMatch(dockerignore.split(/\r?\n/).includes(entry), `.dockerignore must exclude ${entry}`);
+}
+
+const ciWorkflow = read('.github/workflows/ci.yml');
+const approvedActions = new Map([
+  ['actions/checkout', ['11d5960a326750d5838078e36cf38b85af677262', 'v4.4.0']],
+  ['actions/setup-node', ['49933ea5288caeca8642d1e84afbd3f7d6820020', 'v4.4.0']],
+  ['actions/upload-artifact', ['ea165f8d65b6e75b540449e92b4886f43607fa02', 'v4.6.2']],
+  ['aquasecurity/trivy-action', ['ed142fd0673e97e23eac54620cfb913e5ce36c25', 'v0.36.0']],
+]);
+const ciActionUses = [...ciWorkflow.matchAll(/^\s*-?\s*uses:\s+([^\s#]+)(?:\s+#\s+(\S+))?\s*$/gm)];
+requireMatch(ciActionUses.length === 18, 'CI must keep every action reference visible to the immutable-action contract');
+for (const [, actionRef, version] of ciActionUses) {
+  const separator = actionRef.lastIndexOf('@');
+  const action = actionRef.slice(0, separator);
+  const revision = actionRef.slice(separator + 1);
+  const approved = approvedActions.get(action);
+  requireMatch(
+    approved?.[0] === revision && approved?.[1] === version && /^[0-9a-f]{40}$/.test(revision),
+    `CI action ${action} must use its approved immutable commit SHA and matching version comment`,
+  );
 }
 
 const deploy = read('scripts/deploy.sh');
@@ -129,6 +157,26 @@ requireMatch(
     cutoverSwitch.indexOf("rm -f -- \"$APPROVAL_REQUEST_FILE\"") < cutoverSwitch.indexOf('install -m 600 "$ENV_FILE"'),
   'Cutover write-mode switch must be dry-run approved, single-use, exact-release-bound, rollback-safe, and non-evaluating',
 );
+requireMatch(
+  cutoverSwitch.includes('--target-ip') &&
+    cutoverSwitch.includes('--target-restore-evidence') &&
+    cutoverSwitch.includes('--target-restore-signature') &&
+    cutoverSwitch.includes('--candidate-receipt') &&
+    cutoverSwitch.includes('--candidate-signature') &&
+    cutoverSwitch.includes('BACKUP_SIGNING_FINGERPRINT') &&
+    cutoverSwitch.includes('RELEASE_EVIDENCE_SIGNING_FINGERPRINT') &&
+    cutoverSwitch.includes('verify_exact_signature') &&
+    cutoverSwitch.includes('.version == 3') &&
+    cutoverSwitch.includes('.source_release_sha | test("^[a-f0-9]{40}$")') &&
+    cutoverSwitch.includes('Candidate receipt must postdate the verified target restore') &&
+    cutoverSwitch.includes('targetRestoreEvidenceSha256') &&
+    cutoverSwitch.includes('targetRestoreSignatureSha256') &&
+    cutoverSwitch.includes('candidateReceiptSha256') &&
+    cutoverSwitch.includes('candidateSignatureSha256') &&
+    cutoverSwitch.includes("cutover evidence arguments are valid only with --mode enabled") &&
+    cutoverSwitch.includes("if [ \"$REQUESTED_MODE\" = enabled ]; then\n    verify_enable_evidence\nfi"),
+  'Enabled cutover must consume fresh, signed, exact-target restore and 100 VU evidence and bind every artifact digest into approval',
+);
 for (const range of [
   '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22',
   '141.101.64.0/18', '108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20',
@@ -221,12 +269,14 @@ requireMatch(deploy.includes('docker image prune --force') && !deploy.includes('
 requireMatch(!/docker\s+volume\s+prune/.test(deploy), 'Deploy cleanup must never prune named volumes');
 const buildCachePruneCalls = [...deploy.matchAll(/^\s*prune_unused_build_cache\s*$/gm)].map((match) => match.index);
 const buildIndex = deploy.indexOf('docker compose -f "$COMPOSE_FILE" build --no-cache');
-const healthIndex = deploy.indexOf('if ! wait_for_health "Application" 12; then');
+const applicationHealthCall = /if ! wait_for_health "Application" 12 true true \\\r?\n\s*"\$NEW_SHA" "\$NEW_SHA" \\\r?\n\s*"\$NEW_BACKEND_IMAGE_ID" "\$NEW_WORKER_IMAGE_ID" "\$NEW_FRONTEND_IMAGE_ID"; then/.exec(deploy);
+const healthIndex = applicationHealthCall?.index ?? -1;
 const imageCleanupIndex = deploy.indexOf('prune_old_rollback_images', healthIndex);
 const deployedMarkerIndex = deploy.indexOf('write_deployed_marker "$NEW_SHA"', healthIndex);
 requireMatch(
   buildCachePruneCalls.length === 2 &&
     buildCachePruneCalls[0] < buildIndex &&
+    healthIndex >= 0 &&
     healthIndex < buildCachePruneCalls[1] &&
     buildCachePruneCalls[1] < imageCleanupIndex &&
     imageCleanupIndex < deployedMarkerIndex,
@@ -557,6 +607,14 @@ for (const setting of [
 }
 
 const restoreOffsite = read('scripts/restore-offsite.sh');
+const legacyRestore = read('scripts/restore.sh');
+requireMatch(
+  legacyRestore.includes('permanently retired') &&
+    legacyRestore.includes('server-switch-db-transfer.sh --restore-target') &&
+    legacyRestore.includes('exit 78') &&
+    !/docker\s+compose|pg_restore|tar\s+x|source\s+.*\.env/.test(legacyRestore),
+  'Legacy direct restore must remain an inert fail-closed tombstone with no destructive primitives',
+);
 requireMatch(restoreOffsite.includes('Usage: $0 SET_ID'), 'Off-site restore help must request the full backup set ID');
 requireMatch(
   restoreOffsite.includes('scheduled_20260716_030000') &&
@@ -601,6 +659,12 @@ requireMatch(
   'Off-site restore must remove partial final and temporary artifacts on failure',
 );
 requireMatch(
+  restoreOffsite.includes('no database or uploads volume was mutated') &&
+    restoreOffsite.includes('Legacy scripts/restore.sh is retired') &&
+    restoreOffsite.includes('server-switch-db-transfer.sh --restore-target'),
+  'Off-site restore must identify itself as retrieval-only and direct target mutation to the signed fenced workflow',
+);
+requireMatch(
   restoreOffsite.includes('pg_restore --list "$DB_TEMP"') &&
     restoreOffsite.includes('tar -tzf "$archive_path"') &&
     restoreOffsite.includes('tar -tvzf "$archive_path"') &&
@@ -615,8 +679,13 @@ requireMatch(
 const compose = read('docker-compose.prod.yml');
 requireMatch((compose.match(/dockerfile:\s*Dockerfile\.backend/g) || []).length === 1, 'Production must build Dockerfile.backend exactly once');
 requireMatch((compose.match(/^\s+image:\s+neryth-app\s*$/gm) || []).length === 2, 'Backend and worker must reuse the same neryth-app image');
+const pinnedPg16Image = 'pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337';
+const failClosedPg16ComposeImage = `\${NERYTH_POSTGRES_IMAGE:-${pinnedPg16Image}}`;
+const composeImageValues = [...compose.matchAll(/^\s+image:\s*(\S+)\s*$/gm)].map((match) => match[1]);
 requireMatch(
-  (compose.match(/image:\s*pgvector\/pgvector:0\.8\.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337/g) || []).length === 2 &&
+  composeImageValues.filter((image) => image === failClosedPg16ComposeImage).length === 2 &&
+    deploy.includes(`PG16_IMAGE='${pinnedPg16Image}'`) &&
+    deploy.includes('[ "$NERYTH_POSTGRES_IMAGE" != "$PG16_IMAGE" ]') &&
     compose.includes('archive_mode=on') &&
     compose.includes('archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f') &&
     compose.includes('archive_timeout=300s') &&
@@ -632,6 +701,72 @@ requireMatch(directUrls.every((line) => line.includes('APP_DB_USER') && !line.in
 
 const backendDockerfile = read('Dockerfile.backend');
 requireMatch(!/chown -R node:node[^\n]*node_modules/.test(backendDockerfile), 'Backend image must not duplicate node_modules in a recursive chown layer');
+const frontendDockerfile = read('Dockerfile.frontend');
+const pinnedNode22 = 'node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32';
+const pinnedNode2222 = 'node:22.22-alpine@sha256:e58326d0d441090181ac150dc2078d3e2cf6a0d42e809aebba3ef5880935ffdd';
+const pinnedCaddyBuilder = 'caddy:2-builder@sha256:198d47eaee306d4d0c38a9960c89ff2c959aa29ad51d3e2dafa3e93ac961782a';
+const pinnedCaddyRuntime = 'caddy:2-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648';
+const pinnedRedis = 'redis:7-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2';
+const backendBaseImages = [...backendDockerfile.matchAll(/^FROM\s+(\S+)/gm)].map((match) => match[1]);
+const frontendBaseImages = [...frontendDockerfile.matchAll(/^FROM\s+(\S+)/gm)].map((match) => match[1]);
+requireMatch(
+  backendBaseImages.length === 2 && backendBaseImages.every((image) => image === pinnedNode22),
+  'Every backend build stage must pin the approved Node image by immutable digest',
+);
+requireMatch(
+  frontendBaseImages.join('\n') === [pinnedNode2222, pinnedCaddyBuilder, pinnedCaddyRuntime].join('\n'),
+  'Every frontend build stage must pin the approved Node and Caddy images by immutable digest',
+);
+requireMatch(
+  composeImageValues.filter((image) => image === pinnedRedis).length === 1,
+  'Production Redis must use the approved immutable image digest exactly once',
+);
+
+const redisCompose = compose.slice(compose.indexOf('  redis:'), compose.indexOf('\n  backend:'));
+const frontendCompose = compose.slice(compose.indexOf('  frontend:'), compose.indexOf('\nvolumes:'));
+requireMatch(
+  redisCompose.includes('user: "999:1000"') &&
+    redisCompose.includes('read_only: true') &&
+    redisCompose.includes('no-new-privileges:true') &&
+    redisCompose.includes('cap_drop:') && redisCompose.includes('- ALL') &&
+    !redisCompose.includes('cap_add:') &&
+    redisCompose.includes('/tmp:rw,noexec,nosuid,nodev,size=16m'),
+  'Redis must run as its fixed non-root identity with a read-only root filesystem, no-new-privileges, and no capabilities',
+);
+requireMatch(
+  frontendDockerfile.includes('USER 10001:10001') &&
+    frontendCompose.includes('user: "10001:10001"') &&
+    frontendCompose.includes('read_only: true') &&
+    frontendCompose.includes('no-new-privileges:true') &&
+    frontendCompose.includes('cap_drop:') && frontendCompose.includes('- ALL') &&
+    frontendCompose.includes('- NET_BIND_SERVICE') &&
+    frontendCompose.includes('/tmp:rw,noexec,nosuid,nodev,size=16m') &&
+    frontendCompose.includes('- "80:80"') && frontendCompose.includes('- "443:443"') &&
+    frontendCompose.includes('- caddy_data:/data') && frontendCompose.includes('- caddy_config:/config'),
+  'Frontend Caddy must run as the fixed non-root identity with a read-only root filesystem and only the low-port bind capability',
+);
+requireMatch(
+  deploy.includes('ensure_redis_volume_ownership') &&
+    deploy.includes('REDIS_RUNTIME_UID=999') && deploy.includes('REDIS_RUNTIME_GID=1000') &&
+    deploy.includes('--cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE') &&
+    deploy.includes('neryth:redis-volume-ownership') &&
+    deploy.includes(`PINNED_REDIS_IMAGE='${pinnedRedis}'`) &&
+    deploy.includes('neryth:redis-runtime-proof') &&
+    deploy.includes('redis_probe WAITAOF 1 0 5000') &&
+    deploy.includes('prepare_redis_rollback_compose_override') &&
+    deploy.includes('neryth-rollback-redis:${ROLLBACK_TAG_SHA}') &&
+    deploy.includes('restore_usable_old_redis') &&
+    deploy.indexOf('ensure_redis_volume_ownership') < deploy.lastIndexOf('docker compose -f "$COMPOSE_FILE" up -d db redis'),
+  'Deploy must migrate redis_data, prove the hardened PING/AOF runtime, and recover the immutable old Redis image on failure',
+);
+requireMatch(
+  deploy.includes('ensure_caddy_volume_ownership') &&
+    deploy.includes('CADDY_RUNTIME_UID=10001') && deploy.includes('CADDY_RUNTIME_GID=10001') &&
+    deploy.includes('--cap-drop ALL --cap-add CHOWN') &&
+    deploy.includes('restore_exact_old_frontend_before_activation') &&
+    deploy.indexOf('ensure_caddy_volume_ownership') < deploy.lastIndexOf('docker compose -f "$COMPOSE_FILE" up -d --remove-orphans'),
+  'Deploy must migrate and verify existing Caddy volumes before non-root activation with an exact old-frontend recovery path',
+);
 
 const rollbackHelper = read('scripts/lib/deploy-rollback.sh');
 const rollbackPreparation = deploy.slice(deploy.indexOf('prepare_rollback_compose_override()'), deploy.indexOf('\nwait_for_health()'));

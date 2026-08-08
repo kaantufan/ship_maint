@@ -1,5 +1,12 @@
 import { TenantPrismaClient } from '../config/tenantPrisma';
+import { Prisma } from '@prisma/client';
 import logger from '../config/logger';
+import {
+    FacilityScopeError,
+    type FacilityScopeUser,
+    isTenantAdmin,
+    resolveWorkOrderParent,
+} from './facilityScopeService';
 
 // ============================================
 // Types & Interfaces
@@ -9,7 +16,7 @@ export interface TimeEntry {
     id: string;
     companyId: string;
     workOrderId: string;
-    userId: string;
+    userId: string | null;
     startTime: Date;
     endTime: Date | null;
     duration: number | null; // minutes
@@ -19,14 +26,11 @@ export interface TimeEntry {
 
 export interface StartTimerInput {
     workOrderId: string;
-    userId: string;
     hourlyRate?: number;
-    companyId: string;
 }
 
 export interface StopTimerInput {
     timeEntryId: string;
-    companyId: string;
 }
 
 export interface UpdateTimeEntryInput {
@@ -82,6 +86,71 @@ export class OverlappingTimeEntryError extends Error {
     }
 }
 
+function getAccessibleWorkOrderPredicate(
+    actor: FacilityScopeUser
+) {
+    return {
+        companyId: actor.companyId,
+        deletedAt: null,
+        facility: {
+            companyId: actor.companyId,
+            deletedAt: null,
+            isActive: true,
+            ...(isTenantAdmin(actor.role) ? {} : {
+                assignments: {
+                    some: { userId: actor.id, companyId: actor.companyId },
+                },
+            }),
+        },
+    };
+}
+
+async function getAuthorizedTimeEntry(
+    prisma: TenantPrismaClient,
+    actor: FacilityScopeUser,
+    timeEntryId: string
+) {
+    const workOrder = getAccessibleWorkOrderPredicate(actor);
+    return prisma.timeEntry.findFirst({
+        where: {
+            id: timeEntryId,
+            companyId: actor.companyId,
+            workOrder,
+        },
+    });
+}
+
+const isSerializableConflict = (error: unknown): boolean => (
+    typeof error === 'object'
+    && error !== null
+    && 'code' in error
+    && (error as { code?: string }).code === 'P2034'
+);
+
+async function runTimeEntryTransaction<T>(
+    prisma: TenantPrismaClient,
+    operation: (tx: TenantPrismaClient) => Promise<T>
+): Promise<T> {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+            return await prisma.$transaction(
+                (tx) => operation(tx as unknown as TenantPrismaClient),
+                { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+            );
+        } catch (error) {
+            if (!isSerializableConflict(error)) throw error;
+            if (attempt === 2) {
+                throw new FacilityScopeError(
+                    409,
+                    'TIME_ENTRY_TRANSACTION_CONFLICT',
+                    'Time entry data changed concurrently; retry the request'
+                );
+            }
+        }
+    }
+    throw new FacilityScopeError(409, 'TIME_ENTRY_TRANSACTION_CONFLICT', 'Time entry data changed concurrently; retry the request');
+}
+
 // ============================================
 // Timer Operations
 // ============================================
@@ -92,16 +161,36 @@ export class OverlappingTimeEntryError extends Error {
  */
 export async function startTimer(
     prisma: TenantPrismaClient,
+    actor: FacilityScopeUser,
     input: StartTimerInput
 ): Promise<TimeEntry> {
-    const { workOrderId, userId, hourlyRate, companyId } = input;
+    const timeEntry = await runTimeEntryTransaction(
+        prisma,
+        (tx) => startTimerInTransaction(tx, actor, input)
+    );
+
+    logger.info('Timer started', {
+        timeEntryId: timeEntry.id,
+        workOrderId: input.workOrderId,
+        userId: actor.id,
+        companyId: actor.companyId,
+    });
+    return timeEntry;
+}
+
+async function startTimerInTransaction(
+    prisma: TenantPrismaClient,
+    actor: FacilityScopeUser,
+    input: StartTimerInput
+): Promise<TimeEntry> {
+    const { workOrderId, hourlyRate } = input;
 
     // Check for existing active timer
     const activeTimer = await prisma.timeEntry.findFirst({
         where: {
-            userId,
+            userId: actor.id,
             endTime: null,
-            companyId,
+            companyId: actor.companyId,
         },
     });
 
@@ -110,17 +199,7 @@ export async function startTimer(
     }
 
     // Verify work order exists and is not completed/cancelled
-    const workOrder = await prisma.workOrder.findFirst({
-        where: {
-            id: workOrderId,
-            companyId,
-            deletedAt: null,
-        },
-    });
-
-    if (!workOrder) {
-        throw new Error('Work order not found');
-    }
+    const workOrder = await resolveWorkOrderParent(prisma, actor, workOrderId);
 
     if (workOrder.status === 'COMPLETED' || workOrder.status === 'CANCELLED') {
         throw new Error('Cannot start timer on completed or cancelled work order');
@@ -130,18 +209,11 @@ export async function startTimer(
     const timeEntry = await prisma.timeEntry.create({
         data: {
             workOrderId,
-            userId,
+            userId: actor.id,
             startTime: new Date(),
             hourlyRate: hourlyRate ?? null,
-            companyId,
+            companyId: actor.companyId,
         },
-    });
-
-    logger.info('Timer started', {
-        timeEntryId: timeEntry.id,
-        workOrderId,
-        userId,
-        companyId,
     });
 
     return timeEntry as TimeEntry;
@@ -153,16 +225,31 @@ export async function startTimer(
  */
 export async function stopTimer(
     prisma: TenantPrismaClient,
+    actor: FacilityScopeUser,
     input: StopTimerInput
 ): Promise<TimeEntry> {
-    const { timeEntryId, companyId } = input;
+    const timeEntry = await runTimeEntryTransaction(
+        prisma,
+        (tx) => stopTimerInTransaction(tx, actor, input)
+    );
 
-    const timeEntry = await prisma.timeEntry.findFirst({
-        where: {
-            id: timeEntryId,
-            companyId,
-        },
+    logger.info('Timer stopped', {
+        timeEntryId: timeEntry.id,
+        durationMinutes: timeEntry.duration,
+        totalCost: timeEntry.totalCost,
+        companyId: actor.companyId,
     });
+    return timeEntry;
+}
+
+async function stopTimerInTransaction(
+    prisma: TenantPrismaClient,
+    actor: FacilityScopeUser,
+    input: StopTimerInput
+): Promise<TimeEntry> {
+    const { timeEntryId } = input;
+
+    const timeEntry = await getAuthorizedTimeEntry(prisma, actor, timeEntryId);
 
     if (!timeEntry || timeEntry.endTime) {
         throw new TimerNotFoundError();
@@ -180,19 +267,12 @@ export async function stopTimer(
     }
 
     const updatedEntry = await prisma.timeEntry.update({
-        where: { id: timeEntryId },
+        where: { id: timeEntryId, companyId: actor.companyId },
         data: {
             endTime,
             duration: durationMinutes,
             totalCost,
         },
-    });
-
-    logger.info('Timer stopped', {
-        timeEntryId,
-        durationMinutes,
-        totalCost,
-        companyId,
     });
 
     return updatedEntry as TimeEntry;
@@ -203,14 +283,15 @@ export async function stopTimer(
  */
 export async function getActiveTimer(
     prisma: TenantPrismaClient,
-    userId: string,
-    companyId: string
+    actor: FacilityScopeUser
 ): Promise<TimeEntry | null> {
+    const workOrder = getAccessibleWorkOrderPredicate(actor);
     const activeTimer = await prisma.timeEntry.findFirst({
         where: {
-            userId,
+            userId: actor.id,
             endTime: null,
-            companyId,
+            companyId: actor.companyId,
+            workOrder,
         },
     });
 
@@ -226,13 +307,16 @@ export async function getActiveTimer(
  */
 export async function getTimeEntriesByWorkOrder(
     prisma: TenantPrismaClient,
-    workOrderId: string,
-    companyId: string
+    actor: FacilityScopeUser,
+    workOrderId: string
 ): Promise<TimeEntry[]> {
+    await resolveWorkOrderParent(prisma, actor, workOrderId);
+    const workOrder = getAccessibleWorkOrderPredicate(actor);
     const entries = await prisma.timeEntry.findMany({
         where: {
             workOrderId,
-            companyId,
+            companyId: actor.companyId,
+            workOrder,
         },
         orderBy: { startTime: 'desc' },
     });
@@ -245,15 +329,10 @@ export async function getTimeEntriesByWorkOrder(
  */
 export async function getTimeEntryById(
     prisma: TenantPrismaClient,
-    timeEntryId: string,
-    companyId: string
+    actor: FacilityScopeUser,
+    timeEntryId: string
 ): Promise<TimeEntry | null> {
-    const entry = await prisma.timeEntry.findFirst({
-        where: {
-            id: timeEntryId,
-            companyId,
-        },
-    });
+    const entry = await getAuthorizedTimeEntry(prisma, actor, timeEntryId);
 
     return entry as TimeEntry | null;
 }
@@ -264,16 +343,35 @@ export async function getTimeEntryById(
  */
 export async function updateTimeEntry(
     prisma: TenantPrismaClient,
+    actor: FacilityScopeUser,
     timeEntryId: string,
-    companyId: string,
     input: UpdateTimeEntryInput
 ): Promise<TimeEntry> {
-    const existingEntry = await prisma.timeEntry.findFirst({
-        where: {
-            id: timeEntryId,
-            companyId,
-        },
+    const updatedEntry = await runTimeEntryTransaction(
+        prisma,
+        (tx) => updateTimeEntryInTransaction(
+            tx,
+            actor,
+            timeEntryId,
+            input
+        )
+    );
+
+    logger.info('Time entry updated', {
+        timeEntryId,
+        companyId: actor.companyId,
+        changes: Object.keys(input),
     });
+    return updatedEntry;
+}
+
+async function updateTimeEntryInTransaction(
+    prisma: TenantPrismaClient,
+    actor: FacilityScopeUser,
+    timeEntryId: string,
+    input: UpdateTimeEntryInput
+): Promise<TimeEntry> {
+    const existingEntry = await getAuthorizedTimeEntry(prisma, actor, timeEntryId);
 
     if (!existingEntry) {
         throw new Error('Time entry not found');
@@ -295,7 +393,7 @@ export async function updateTimeEntry(
                 newStartTime,
                 newEndTime,
                 timeEntryId,
-                companyId
+                actor.companyId
             );
 
             if (overlap) {
@@ -336,7 +434,7 @@ export async function updateTimeEntry(
     }
 
     const updatedEntry = await prisma.timeEntry.update({
-        where: { id: timeEntryId },
+        where: { id: timeEntryId, companyId: actor.companyId },
         data: {
             ...(input.startTime && { startTime: input.startTime }),
             ...(input.endTime !== undefined && { endTime: input.endTime }),
@@ -344,12 +442,6 @@ export async function updateTimeEntry(
             ...(duration !== undefined && { duration }),
             ...(totalCost !== undefined && { totalCost }),
         },
-    });
-
-    logger.info('Time entry updated', {
-        timeEntryId,
-        companyId,
-        changes: Object.keys(input),
     });
 
     return updatedEntry as TimeEntry;
@@ -360,15 +452,30 @@ export async function updateTimeEntry(
  */
 export async function deleteTimeEntry(
     prisma: TenantPrismaClient,
-    timeEntryId: string,
-    companyId: string
+    actor: FacilityScopeUser,
+    timeEntryId: string
 ): Promise<void> {
-    const existingEntry = await prisma.timeEntry.findFirst({
-        where: {
-            id: timeEntryId,
-            companyId,
-        },
+    await runTimeEntryTransaction(
+        prisma,
+        (tx) => deleteTimeEntryInTransaction(
+            tx,
+            actor,
+            timeEntryId
+        )
+    );
+
+    logger.info('Time entry deleted', {
+        timeEntryId,
+        companyId: actor.companyId,
     });
+}
+
+async function deleteTimeEntryInTransaction(
+    prisma: TenantPrismaClient,
+    actor: FacilityScopeUser,
+    timeEntryId: string
+): Promise<void> {
+    const existingEntry = await getAuthorizedTimeEntry(prisma, actor, timeEntryId);
 
     if (!existingEntry) {
         throw new Error('Time entry not found');
@@ -380,12 +487,7 @@ export async function deleteTimeEntry(
     }
 
     await prisma.timeEntry.delete({
-        where: { id: timeEntryId },
-    });
-
-    logger.info('Time entry deleted', {
-        timeEntryId,
-        companyId,
+        where: { id: timeEntryId, companyId: actor.companyId },
     });
 }
 
@@ -398,15 +500,18 @@ export async function deleteTimeEntry(
  */
 export async function calculateWorkOrderCosts(
     prisma: TenantPrismaClient,
+    actor: FacilityScopeUser,
     workOrderId: string,
-    companyId: string,
     currency: string = 'USD'
 ): Promise<CostSummary> {
+    await resolveWorkOrderParent(prisma, actor, workOrderId);
+    const workOrder = getAccessibleWorkOrderPredicate(actor);
     const entries = await prisma.timeEntry.findMany({
         where: {
             workOrderId,
-            companyId,
+            companyId: actor.companyId,
             endTime: { not: null },
+            workOrder,
         },
     });
 
@@ -436,8 +541,8 @@ export async function calculateWorkOrderCosts(
  */
 export async function calculateBatchCosts(
     prisma: TenantPrismaClient,
+    actor: FacilityScopeUser,
     workOrderIds: string[],
-    companyId: string,
     currency: string = 'USD'
 ): Promise<Map<string, CostSummary>> {
     const results = new Map<string, CostSummary>();
@@ -447,8 +552,8 @@ export async function calculateBatchCosts(
             try {
                 const summary = await calculateWorkOrderCosts(
                     prisma,
+                    actor,
                     workOrderId,
-                    companyId,
                     currency
                 );
                 results.set(workOrderId, summary);
@@ -514,19 +619,21 @@ async function checkTimeOverlap(
  */
 export async function getTimeEntriesByDateRange(
     prisma: TenantPrismaClient,
+    actor: FacilityScopeUser,
     userId: string,
-    companyId: string,
     startDate: Date,
     endDate: Date
 ): Promise<TimeEntry[]> {
+    const workOrder = getAccessibleWorkOrderPredicate(actor);
     const entries = await prisma.timeEntry.findMany({
         where: {
             userId,
-            companyId,
+            companyId: actor.companyId,
             startTime: {
                 gte: startDate,
                 lte: endDate,
             },
+            workOrder,
         },
         orderBy: { startTime: 'desc' },
     });
@@ -539,8 +646,8 @@ export async function getTimeEntriesByDateRange(
  */
 export async function getDailyTimeSummary(
     prisma: TenantPrismaClient,
+    actor: FacilityScopeUser,
     userId: string,
-    companyId: string,
     date: Date
 ): Promise<{
     date: string;
@@ -555,15 +662,17 @@ export async function getDailyTimeSummary(
     const endOfDay = new Date(date);
     endOfDay.setHours(23, 59, 59, 999);
 
+    const workOrder = getAccessibleWorkOrderPredicate(actor);
     const entries = await prisma.timeEntry.findMany({
         where: {
             userId,
-            companyId,
+            companyId: actor.companyId,
             startTime: {
                 gte: startOfDay,
                 lte: endOfDay,
             },
             endTime: { not: null },
+            workOrder,
         },
         select: {
             duration: true,

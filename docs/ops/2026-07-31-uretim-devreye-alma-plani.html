@@ -69,8 +69,9 @@ kapatır, geri alma kütüphanesi içerir. Dağıtımı elle yapmayın, bu beti�
 <tr><td><code>scripts/backup.sh</code></td><td>Veritabanı ve yüklenen dosyaların yedeği, uzak
 depolamaya kopya ve saklama süresi yönetimi. <b>Yedek altyapısı var</b>, kurulacak olan yalnızca
 zamanlayıcı ve doğrulama.</td></tr>
-<tr><td><code>scripts/restore.sh</code>, <code>restore-offsite.sh</code></td><td>Geri yükleme. Prova
-için kullanılacak.</td></tr>
+<tr><td><code>restore-offsite.sh</code>, <code>server-switch-db-transfer.sh</code></td><td>İmzalı
+artifact retrieval ve fenced restore provası. Eski <code>scripts/restore.sh</code> kalıcı olarak
+devre dışıdır.</td></tr>
 <tr><td><code>scripts/monitor.sh</code></td><td>Konteyner sağlığı, arayüz kabuğu ve giriş varlığı
 kontrolü. Beş dakikada bir çalışacak.</td></tr>
 <tr><td><code>stress-test/scripts/</code></td><td>k6 setleri: duman, yük, stres, ani yük, çok
@@ -230,7 +231,8 @@ izlemedir.</p>
 <tr><td>Hata takibi</td><td>Sentry üretim projesi, sürüm etiketiyle</td><td class="c">sürekli</td></tr>
 <tr><td>Sağlık kontrolü</td><td><code>scripts/monitor.sh</code> zamanlayıcıda</td><td class="c">5 dakika</td></tr>
 <tr><td>Yedek</td><td><code>scripts/backup.sh</code> zamanlayıcıda</td><td class="c">gecelik</td></tr>
-<tr><td><b>Geri yükleme provası</b></td><td><code>scripts/restore.sh</code> ile ayrı bir kaba dönüş</td>
+<tr><td><b>Geri yükleme provası</b></td><td>İmzalı, exact-SHA ve write-fenced
+<code>server-switch-db-transfer.sh --restore-target</code> akışı</td>
 <td class="c">aylık</td></tr>
 <tr><td>Disk, bellek, sertifika süresi</td><td>Eşik uyarısı</td><td class="c">sürekli</td></tr>
 <tr><td>Başarısız giriş ve yetki reddi</td><td>Günlükten uyarı</td><td class="c">sürekli</td></tr>
