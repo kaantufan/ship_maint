@@ -67,6 +67,27 @@ function mockHttpsResponse(statusCode: number, remoteAddress = '93.184.216.34') 
   };
 }
 
+function mockHttpsStall() {
+  let request: (EventEmitter & {
+    setTimeout: ReturnType<typeof vi.fn>;
+    destroy: ReturnType<typeof vi.fn>;
+    end: ReturnType<typeof vi.fn>;
+  }) | undefined;
+  vi.spyOn(https, 'request').mockImplementation(() => {
+    request = new EventEmitter() as typeof request & EventEmitter;
+    request.setTimeout = vi.fn();
+    request.destroy = vi.fn((error?: Error) => {
+      if (error) request?.emit('error', error);
+    });
+    request.end = vi.fn();
+    return request as unknown as ClientRequest;
+  });
+  return () => {
+    if (!request) throw new Error('HTTPS request was not captured');
+    return request;
+  };
+}
+
 describe('urlValidator SSRF defenses', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -247,5 +268,53 @@ describe('urlValidator SSRF defenses', () => {
       method: 'POST',
       body: '{}',
     })).rejects.toThrow('Connected peer did not match');
+  });
+
+  it('enforces a total deadline even when peer activity keeps the inactivity timeout alive', async () => {
+    vi.useFakeTimers();
+    try {
+      dnsState.v4 = ['93.184.216.34'];
+      dnsState.v6Error = true;
+      const getRequest = mockHttpsStall();
+
+      const outcome = requestPublicUrl('https://slow-drip.example.test/delivery', {
+        method: 'POST',
+        body: '{}',
+        timeoutMs: 50,
+      }).catch((error: Error) => error.message);
+
+      // Do not invoke the ClientRequest inactivity callback: a peer that sends
+      // periodic bytes continually postpones it. The independent total timer
+      // must still destroy and settle the request.
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(getRequest().setTimeout).toHaveBeenCalledWith(50, expect.any(Function));
+      expect(getRequest().destroy).toHaveBeenCalledWith(expect.objectContaining({
+        message: 'Timeout (1s)',
+      }));
+      await expect(outcome).resolves.toBe('Timeout (1s)');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('clears the total deadline after a legitimate direct response', async () => {
+    vi.useFakeTimers();
+    try {
+      dnsState.v4 = ['93.184.216.34'];
+      dnsState.v6Error = true;
+      mockHttpsResponse(204);
+
+      await expect(requestPublicUrl('https://hooks.example.test/delivery', {
+        method: 'POST',
+        body: '{}',
+        timeoutMs: 50,
+      })).resolves.toEqual({ status: 204 });
+
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -171,10 +171,22 @@ export async function requestPublicUrl(
 
     return new Promise<PublicUrlResponse>((resolve, reject) => {
         let settled = false;
+        let deadline: NodeJS.Timeout | undefined;
+        const clearDeadline = () => {
+            if (deadline) clearTimeout(deadline);
+            deadline = undefined;
+        };
         const fail = (error: Error) => {
             if (settled) return;
             settled = true;
+            clearDeadline();
             reject(error);
+        };
+        const succeed = (response: PublicUrlResponse) => {
+            if (settled) return;
+            settled = true;
+            clearDeadline();
+            resolve(response);
         };
 
         const pinnedLookup: NonNullable<RequestOptions['lookup']> = (
@@ -211,14 +223,20 @@ export async function requestPublicUrl(
                 return;
             }
 
-            if (settled) return;
-            settled = true;
-            resolve({ status });
+            succeed({ status });
         });
 
-        req.setTimeout(timeoutMs, () => {
-            req.destroy(new Error(`Timeout (${Math.ceil(timeoutMs / 1000)}s)`));
-        });
+        const abortForTimeout = () => {
+            const error = new Error(`Timeout (${Math.ceil(timeoutMs / 1000)}s)`);
+            req.destroy(error);
+            fail(error);
+        };
+        // ClientRequest.setTimeout is only an inactivity timeout and can be
+        // kept alive indefinitely by a slow-drip peer. Keep it as a stalled
+        // socket guard, but enforce the public contract with an independent
+        // total wall-clock deadline as well.
+        req.setTimeout(timeoutMs, abortForTimeout);
+        deadline = setTimeout(abortForTimeout, timeoutMs);
         req.once('error', (error) => fail(error));
         req.end(options.body);
     });
