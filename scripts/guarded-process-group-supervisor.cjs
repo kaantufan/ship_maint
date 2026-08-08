@@ -87,13 +87,18 @@ function readOwner(ownerPath) {
 }
 
 function processRows() {
-    const output = execFileSync('ps', ['eww', '-axo', 'pid=,pgid=,command='], {
+    const psArguments = process.platform === 'darwin'
+        ? ['eww', '-axo', 'uid=,pid=,pgid=,command=']
+        : ['-axo', 'uid=,pid=,pgid=,command='];
+    const output = execFileSync('ps', psArguments, {
         encoding: 'utf8',
         maxBuffer: 16 * 1024 * 1024,
     });
     return output.split('\n').map((line) => {
-        const match = line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/);
-        return match ? { pid: Number(match[1]), pgid: Number(match[2]), command: match[3] } : null;
+        const match = line.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/);
+        return match
+            ? { uid: Number(match[1]), pid: Number(match[2]), pgid: Number(match[3]), command: match[4] }
+            : null;
     }).filter(Boolean);
 }
 
@@ -101,9 +106,30 @@ function listGroupMembers(groupId) {
     return processRows().filter((row) => row.pgid === groupId).map((row) => row.pid);
 }
 
+function processHasToken(pid, token) {
+    const assignment = `NERYTH_RELEASE_GROUP_TOKEN=${token}`;
+    if (process.platform === 'linux') {
+        try {
+            return fs.readFileSync(`/proc/${pid}/environ`)
+                .toString('utf8')
+                .split('\0')
+                .includes(assignment);
+        } catch (error) {
+            if (error?.code === 'ENOENT') return false;
+            throw error;
+        }
+    }
+    const environment = execFileSync('ps', ['eww', '-p', String(pid), '-o', 'command='], {
+        encoding: 'utf8',
+        maxBuffer: 4 * 1024 * 1024,
+    });
+    return environment.includes(assignment);
+}
+
 function listTokenMembers(token) {
-    const needle = `NERYTH_RELEASE_GROUP_TOKEN=${token}`;
-    return processRows().filter((row) => row.command.includes(needle));
+    const currentUid = typeof process.getuid === 'function' ? process.getuid() : null;
+    return processRows().filter((row) => (currentUid === null || row.uid === currentUid)
+        && processHasToken(row.pid, token));
 }
 
 function processAlive(pid) {
@@ -124,8 +150,7 @@ function attestMember(pid, owner) {
     if (!processAlive(pid)) return null;
     const pgid = Number(normalize(execFileSync('ps', ['-p', String(pid), '-o', 'pgid='], { encoding: 'utf8' })));
     if (pgid !== owner.groupId) throw new Error('Owned process changed process group before cleanup.');
-    const environment = execFileSync('ps', ['eww', '-p', String(pid), '-o', 'command='], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
-    if (!environment.includes(`NERYTH_RELEASE_GROUP_TOKEN=${owner.token}`)) {
+    if (!processHasToken(pid, owner.token)) {
         throw new Error('Refusing to signal an unattested process-group member.');
     }
     return { pid, marker: marker(pid) };
