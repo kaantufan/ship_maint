@@ -66,6 +66,16 @@ for (const entry of [
 }
 
 const ciWorkflow = read('.github/workflows/ci.yml');
+const securityRootInstall = ciWorkflow.indexOf('- name: Install root test dependencies');
+const securityBrowserInstall = ciWorkflow.indexOf('- name: Install Playwright Chromium', securityRootInstall);
+const securityOpsGate = ciWorkflow.indexOf('- name: Production operations security + lifecycle contracts');
+requireMatch(
+  securityRootInstall >= 0
+    && securityBrowserInstall > securityRootInstall
+    && securityOpsGate > securityBrowserInstall
+    && ciWorkflow.slice(securityBrowserInstall, securityOpsGate).includes('run: npx playwright install --with-deps chromium'),
+  'CI security lifecycle contracts must install the root-owned Playwright Chromium runtime before execution',
+);
 const pinnedCiPgvector = 'pgvector/pgvector@sha256:84a355869251af1a3379cfc9fa7b4dbf962c03f642a4bb7b339a203925071c43';
 requireMatch(
   ciWorkflow.includes(`image: ${pinnedCiPgvector} # pg16 linux/amd64`) &&
