@@ -91,8 +91,14 @@ integrationDescribe('part update CAS against disposable PostgreSQL', () => {
     });
 
     afterAll(async () => {
-        await db?.company.delete({ where: { id: companyId } }).catch(() => undefined);
-        await Promise.all([db?.$disconnect(), secondDb?.$disconnect()]);
+        try {
+            if (db) {
+                await db.company.delete({ where: { id: companyId } });
+                expect(await db.company.count({ where: { id: companyId } })).toBe(0);
+            }
+        } finally {
+            await Promise.all([db?.$disconnect(), secondDb?.$disconnect()]);
+        }
     });
 
     it('persists one edit at version 2 and rejects the competing version-1 edit', async () => {

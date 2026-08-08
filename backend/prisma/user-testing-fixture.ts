@@ -459,10 +459,12 @@ async function verifyZero() {
         procurementAudits: await prisma.procurementAudit.count(),
         inventoryItems: await prisma.inventoryItem.count(),
     };
-    if (Object.values(counts).some((count) => count !== 0)) {
-        throw new Error(`Disposable release database is not globally empty: ${JSON.stringify(counts)}`);
-    }
+    // Keep cleanup diagnostics bounded to aggregate cardinalities. Never print
+    // row values, connection details, fixture identifiers, or credentials.
     console.log(JSON.stringify(counts));
+    if (Object.values(counts).some((count) => count !== 0)) {
+        throw new Error('Disposable release database is not globally empty.');
+    }
 }
 
 async function create() {

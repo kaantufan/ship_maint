@@ -33,8 +33,30 @@ integrationDescribe('material request PO receipt real PostgreSQL contract', () =
   });
 
   afterAll(async () => {
-    await db?.company.delete({ where: { id: companyId } }).catch(() => undefined);
-    await db?.$disconnect();
+    if (!db) return;
+    try {
+      await db.$transaction(async (tx) => {
+        await tx.notification.deleteMany({ where: { companyId } });
+        await tx.purchaseReceiptLine.deleteMany({ where: { companyId } });
+        await tx.purchaseReceipt.deleteMany({ where: { companyId } });
+        await tx.stockMovement.deleteMany({ where: { companyId } });
+        await tx.inventoryCommand.deleteMany({ where: { companyId } });
+        await tx.procurementCommand.deleteMany({ where: { companyId } });
+        await tx.procurementAudit.deleteMany({ where: { companyId } });
+        await tx.purchaseOrderItem.deleteMany({ where: { companyId } });
+        await tx.purchaseOrder.deleteMany({ where: { companyId } });
+        await tx.materialRequestItem.deleteMany({ where: { companyId } });
+        await tx.materialRequest.deleteMany({ where: { companyId } });
+        await tx.emailDeliveryEvent.deleteMany({ where: { companyId } });
+        await tx.notificationOutbox.deleteMany({ where: { companyId } });
+        await tx.company.delete({ where: { id: companyId } });
+      });
+      expect(await db.company.count({ where: { id: companyId } })).toBe(0);
+      expect(await db.stockMovement.count({ where: { companyId } })).toBe(0);
+      expect(await db.purchaseReceipt.count({ where: { companyId } })).toBe(0);
+    } finally {
+      await db.$disconnect();
+    }
   });
 
   it('persists checked STOCK mapping and receives exactly once across idempotent replay', async () => {

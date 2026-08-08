@@ -9,6 +9,10 @@ const repoRoot = path.resolve(__dirname, '..');
 const ts = require(path.join(repoRoot, 'backend/node_modules/typescript'));
 const rehearsalSource = path.join(repoRoot, 'scripts/rehearse-release.sh');
 const guardedSource = path.join(repoRoot, 'scripts/run-guarded-predeploy-acceptance.sh');
+const releaseFixtureSource = path.join(repoRoot, 'backend/prisma/user-testing-fixture.ts');
+const purchaseOrderCancelReceiptGate = path.join(repoRoot, 'backend/src/__tests__/integration/purchase-order-cancel-receipt.postgres.test.ts');
+const materialRequestReceiptGate = path.join(repoRoot, 'backend/src/__tests__/integration/material-request-po-receipt.postgres.test.ts');
+const partUpdateGate = path.join(repoRoot, 'backend/src/__tests__/integration/part-update.postgres.test.ts');
 const loopbackPreload = path.join(repoRoot, 'scripts/force-guarded-loopback-listen.cjs');
 const e2eFixtures = path.join(repoRoot, 'tests/e2e/fixtures.ts');
 const guardedAuditRuntime = path.join(repoRoot, 'tests/e2e/guardedAuditRuntime.ts');
@@ -599,6 +603,10 @@ test('guarded browser fixture keeps local Turnstile injection behind release man
 
 test('guarded launcher source keeps one owned lifecycle and production artifact contract', async () => {
   const source = await readFile(guardedSource, 'utf8');
+  const fixtureSource = await readFile(releaseFixtureSource, 'utf8');
+  const purchaseOrderGateSource = await readFile(purchaseOrderCancelReceiptGate, 'utf8');
+  const materialRequestGateSource = await readFile(materialRequestReceiptGate, 'utf8');
+  const partUpdateGateSource = await readFile(partUpdateGate, 'utf8');
   const publicSource = await readFile(rehearsalSource, 'utf8');
   assert.match(publicSource, /exec env -i[\s\S]*run-guarded-predeploy-acceptance\.sh/);
   assert.match(source, /mktemp -d/);
@@ -641,7 +649,14 @@ test('guarded launcher source keeps one owned lifecycle and production artifact 
   assert.match(source, /guarded-runtime-bootstrap\.cjs" cleanup "\$BOOTSTRAP_PATH"/);
   assert.match(source, /recovery_record=%s/);
   assert.match(source, /record_cleanup_failure\(\)[\s\S]*cleanup_failures=/);
-  assert.match(source, /GUARDED_CLEANUP_FAILED[^\n]*steps=%s/);
+  assert.match(source, /GUARDED_CLEANUP_FAILED[^\n]*steps=%s global_zero=%s/);
+  assert.match(fixtureSource, /console\.log\(JSON\.stringify\(counts\)\);[\s\S]*Disposable release database is not globally empty\./);
+  assert.doesNotMatch(fixtureSource, /Disposable release database is not globally empty:.*JSON\.stringify/);
+  assert.match(purchaseOrderGateSource, /const ownedCompanyIds = new Set\(\[companyId\]\)/);
+  assert.match(purchaseOrderGateSource, /afterAll\([\s\S]*?\$transaction[\s\S]*?notificationOutbox\.deleteMany[\s\S]*?company\.deleteMany/);
+  assert.match(materialRequestGateSource, /afterAll\([\s\S]*?\$transaction[\s\S]*?stockMovement\.deleteMany[\s\S]*?company\.delete/);
+  assert.doesNotMatch(materialRequestGateSource, /company\.delete\([^;]+\.catch\(/);
+  assert.doesNotMatch(partUpdateGateSource, /company\.delete\([^;]+\.catch\(/);
   assert.doesNotMatch(source, /remove_attested_(?:container|volume)/);
   assert.match(source, /containers=0 owned_volumes=0 owned_ports=0/);
   for (const identity of ['BACKEND_LAUNCH_PID', 'SIDECAR_LAUNCH_PID']) {

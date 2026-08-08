@@ -440,7 +440,7 @@ cleanup() {
     printf 'GUARDED_CLEANUP original_exit=%s global_zero=%s password_reset_zero=%s containers=0 owned_volumes=0 owned_ports=0 attested_pids=0 process_groups=0 load_secret_files=0 temp_files=0 recovery_record=consumed sha_unchanged=1 tree_clean=1\n' "$original_exit" "$zero_receipt" "$PASSWORD_RESET_ZERO_RECEIPT"
     exit "$original_exit"
   fi
-  printf 'GUARDED_CLEANUP_FAILED original_exit=%s cleanup_exit=91 recovery_record=%s steps=%s\n' "$original_exit" "$BOOTSTRAP_PATH" "$cleanup_failures" >&2
+  printf 'GUARDED_CLEANUP_FAILED original_exit=%s cleanup_exit=91 recovery_record=%s steps=%s global_zero=%s\n' "$original_exit" "$BOOTSTRAP_PATH" "$cleanup_failures" "$zero_receipt" >&2
   exit 91
 }
 trap cleanup EXIT

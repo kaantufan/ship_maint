@@ -41,6 +41,7 @@ integrationDescribe('purchase-order cancel versus receipt real PostgreSQL race',
   const rejectedRequestId = crypto.randomUUID();
   const draftRequestId = crypto.randomUUID();
   const rejectedPurchaseOrderId = crypto.randomUUID();
+  const ownedCompanyIds = new Set([companyId]);
 
   beforeAll(async () => {
     db = new PrismaClient({ datasources: { db: { url: integrationUrl } } });
@@ -168,7 +169,31 @@ integrationDescribe('purchase-order cancel versus receipt real PostgreSQL race',
   });
 
   afterAll(async () => {
-    await db?.$disconnect();
+    if (!db) return;
+    const companyIds = [...ownedCompanyIds];
+    try {
+      await db.$transaction(async (tx) => {
+        await tx.notification.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.purchaseReceiptLine.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.purchaseReceipt.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.stockMovement.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.inventoryCommand.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.procurementCommand.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.procurementAudit.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.purchaseOrderItem.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.purchaseOrder.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.materialRequestItem.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.materialRequest.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.emailDeliveryEvent.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.notificationOutbox.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.company.deleteMany({ where: { id: { in: companyIds } } });
+      });
+      expect(await db.company.count({ where: { id: { in: companyIds } } })).toBe(0);
+      expect(await db.notificationOutbox.count({ where: { companyId: { in: companyIds } } })).toBe(0);
+      expect(await db.purchaseReceipt.count({ where: { companyId: { in: companyIds } } })).toBe(0);
+    } finally {
+      await db.$disconnect();
+    }
   });
 
   it('commits exactly one side and rolls every losing-side effect back', async () => {
@@ -418,6 +443,7 @@ integrationDescribe('purchase-order cancel versus receipt real PostgreSQL race',
   it('filters cross-tenant/facility recipients, exempts admins, and keeps assigned recipients', async () => {
     const otherFacilityId = crypto.randomUUID();
     const otherCompanyId = crypto.randomUUID();
+    ownedCompanyIds.add(otherCompanyId);
     const wrongFacilityRecipientId = crypto.randomUUID();
     const foreignRecipientId = crypto.randomUUID();
     const adminRecipientId = crypto.randomUUID();
