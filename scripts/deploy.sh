@@ -572,7 +572,8 @@ ensure_caddy_volume_ownership() {
         compose_command+=(-f "$compose_override")
     fi
     if ! "${compose_command[@]}" run --rm --no-deps \
-        --user 0:0 --cap-drop ALL --cap-add CHOWN --entrypoint /bin/sh \
+        --user 0:0 --cap-drop ALL --cap-drop NET_BIND_SERVICE \
+        --cap-add CHOWN --cap-add DAC_OVERRIDE --entrypoint /bin/sh \
         -e "CADDY_RUNTIME_UID=${CADDY_RUNTIME_UID}" \
         -e "CADDY_RUNTIME_GID=${CADDY_RUNTIME_GID}" \
         frontend -ec '

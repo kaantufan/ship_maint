@@ -918,7 +918,9 @@ function registerTests() {
     assert.ok(ownership >= 0 && appStart > ownership, 'Caddy ownership verification must precede activation');
     assert.ok(entries[ownership].includes('--user') && entries[ownership].includes('0:0'));
     assert.ok(entries[ownership].includes('--cap-drop') && entries[ownership].includes('ALL'));
-    assert.ok(entries[ownership].includes('--cap-add') && entries[ownership].includes('CHOWN'));
+    assert.ok(entries[ownership].includes('NET_BIND_SERVICE'));
+    assert.equal(entries[ownership].filter((value) => value === '--cap-add').length, 2);
+    assert.ok(entries[ownership].includes('CHOWN') && entries[ownership].includes('DAC_OVERRIDE'));
   });
 
   test('already non-root Redis stays online and skips ownership mutation', (t) => {
@@ -1020,6 +1022,11 @@ function registerTests() {
     ));
     const appStart = commandIndex(entries, (entry) => entry.includes('up') && entry.includes('--remove-orphans'));
     assert.ok(stop >= 0 && ownership > stop && appStart > ownership, 'stop -> ownership verify -> activate order required');
+    assert.ok(entries[ownership].includes('--user') && entries[ownership].includes('0:0'));
+    assert.ok(entries[ownership].includes('--cap-drop') && entries[ownership].includes('ALL'));
+    assert.ok(entries[ownership].includes('NET_BIND_SERVICE'));
+    assert.equal(entries[ownership].filter((value) => value === '--cap-add').length, 2);
+    assert.ok(entries[ownership].includes('CHOWN') && entries[ownership].includes('DAC_OVERRIDE'));
   });
 
   test('failed Caddy ownership migration restarts the exact old frontend before activation', (t) => {

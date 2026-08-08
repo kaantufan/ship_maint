@@ -836,7 +836,8 @@ requireMatch(
 requireMatch(
   deploy.includes('ensure_caddy_volume_ownership') &&
     deploy.includes('CADDY_RUNTIME_UID=10001') && deploy.includes('CADDY_RUNTIME_GID=10001') &&
-    deploy.includes('--cap-drop ALL --cap-add CHOWN') &&
+    deploy.includes('--cap-drop ALL --cap-drop NET_BIND_SERVICE') &&
+    deploy.includes('--cap-add CHOWN --cap-add DAC_OVERRIDE') &&
     deploy.includes('restore_exact_old_frontend_before_activation') &&
     deploy.indexOf('ensure_caddy_volume_ownership') < deploy.lastIndexOf('docker compose -f "$COMPOSE_FILE" up -d --remove-orphans'),
   'Deploy must migrate and verify existing Caddy volumes before non-root activation with an exact old-frontend recovery path',
