@@ -19,6 +19,40 @@ requireMatch(
   'The deploy quiescence harness must run directly so CI Node versions cannot silently collect only its top-level helper tests',
 );
 
+const backendPackage = JSON.parse(read('backend/package.json'));
+const backendPackageLock = JSON.parse(read('backend/package-lock.json'));
+const pdfJsLock = backendPackageLock.packages?.['node_modules/pdfjs-dist'];
+const documentProcessor = read('backend/src/services/ai/documentProcessor.ts');
+const documentLoader = read('backend/src/services/ai/documentLoader.ts');
+requireMatch(
+  backendPackage.dependencies?.['pdfjs-dist'] === '5.4.296'
+    && backendPackage.dependencies?.['pdf-parse'] === undefined
+    && backendPackage.devDependencies?.['@types/pdf-parse'] === undefined
+    && backendPackageLock.packages?.['']?.dependencies?.['pdfjs-dist'] === '5.4.296'
+    && pdfJsLock?.version === '5.4.296'
+    && pdfJsLock?.resolved === 'https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-5.4.296.tgz'
+    && pdfJsLock?.integrity === 'sha512-DlOzet0HO7OEnmUmB6wWGJrrdvbyJKftI1bhMitK7O2N8W2gc757yyYBbINy9IDafXAV9wmKr9t7xsTaNKRG5Q=='
+    && backendPackageLock.packages?.['node_modules/pdf-parse'] === undefined,
+  'PDF extraction must use the approved exact patched PDF.js artifact without the vulnerable bundled parser',
+);
+requireMatch(
+  documentProcessor.includes("require.resolve('pdfjs-dist/legacy/build/pdf.mjs')")
+    && (documentProcessor.match(/pdfJs\.getDocument\(\{/g) || []).length === 1
+    && documentProcessor.includes('data: new Uint8Array(input)')
+    && documentProcessor.includes('isEvalSupported: false')
+    && documentProcessor.includes('useWorkerFetch: false')
+    && documentProcessor.includes('disableAutoFetch: true')
+    && documentProcessor.includes('disableRange: true')
+    && documentProcessor.includes('disableStream: true')
+    && documentProcessor.includes('useSystemFonts: false')
+    && documentProcessor.includes('useWasm: false')
+    && documentProcessor.includes('enableXfa: false')
+    && !documentProcessor.includes('pdf-parse')
+    && documentLoader.includes("import { extractPdfDocument } from './documentProcessor';")
+    && !documentLoader.includes('pdf-parse'),
+  'Every PDF consumer must use the shared eval-off, fetch-off, resource-bounded PDF.js extractor',
+);
+
 const dockerignore = read('.dockerignore');
 for (const entry of [
   'backups',
@@ -32,6 +66,12 @@ for (const entry of [
 }
 
 const ciWorkflow = read('.github/workflows/ci.yml');
+const pinnedCiPgvector = 'pgvector/pgvector@sha256:84a355869251af1a3379cfc9fa7b4dbf962c03f642a4bb7b339a203925071c43';
+requireMatch(
+  ciWorkflow.includes(`image: ${pinnedCiPgvector} # pg16 linux/amd64`) &&
+    !/^\s*image:\s*pgvector\/pgvector:pg16\s*$/m.test(ciWorkflow),
+  'CI PostgreSQL must use the approved immutable linux/amd64 pgvector image digest',
+);
 const approvedActions = new Map([
   ['actions/checkout', ['11d5960a326750d5838078e36cf38b85af677262', 'v4.4.0']],
   ['actions/setup-node', ['49933ea5288caeca8642d1e84afbd3f7d6820020', 'v4.4.0']],
@@ -706,6 +746,7 @@ const pinnedNode22 = 'node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb85
 const pinnedNode2222 = 'node:22.22-alpine@sha256:e58326d0d441090181ac150dc2078d3e2cf6a0d42e809aebba3ef5880935ffdd';
 const pinnedCaddyBuilder = 'caddy:2-builder@sha256:198d47eaee306d4d0c38a9960c89ff2c959aa29ad51d3e2dafa3e93ac961782a';
 const pinnedCaddyRuntime = 'caddy:2-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648';
+const pinnedCloudflareDnsModule = 'github.com/caddy-dns/cloudflare@a8737d095ad5a48ca031cea6ab704057dbc2d250';
 const pinnedRedis = 'redis:7-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2';
 const backendBaseImages = [...backendDockerfile.matchAll(/^FROM\s+(\S+)/gm)].map((match) => match[1]);
 const frontendBaseImages = [...frontendDockerfile.matchAll(/^FROM\s+(\S+)/gm)].map((match) => match[1]);
@@ -716,6 +757,11 @@ requireMatch(
 requireMatch(
   frontendBaseImages.join('\n') === [pinnedNode2222, pinnedCaddyBuilder, pinnedCaddyRuntime].join('\n'),
   'Every frontend build stage must pin the approved Node and Caddy images by immutable digest',
+);
+requireMatch(
+  frontendDockerfile.includes(`--with ${pinnedCloudflareDnsModule}`) &&
+    (frontendDockerfile.match(/--with\s+github\.com\/caddy-dns\/cloudflare@/g) || []).length === 1,
+  'The production Caddy Cloudflare DNS module must use the approved immutable source commit',
 );
 requireMatch(
   composeImageValues.filter((image) => image === pinnedRedis).length === 1,
@@ -873,6 +919,49 @@ requireMatch(landingMetaMatcher.includes('/.well-known/security.txt'), 'Landing 
 const workerHandlerBlocks = [...caddy.matchAll(/@sw path \/sw\.js \/sw-network-only-v\*\.js \/workbox-\*\.js \/registerSW\.js[\s\S]*?handle @sw \{([\s\S]*?)\n\s*\}/g)].map((match) => match[1]);
 requireMatch(workerHandlerBlocks.length === 3, 'Every app, wildcard, and custom-domain block must match versioned service workers');
 requireMatch(workerHandlerBlocks.every((block) => block.includes('header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"') && block.includes('header CDN-Cache-Control "no-store"')), 'Every service-worker handler must disable browser and CDN storage');
+
+const guardedAcceptance = read('scripts/run-guarded-predeploy-acceptance.sh');
+const guardedNetwork = read('scripts/guarded-loopback-connect-only.cjs');
+const passwordResetDb = read('scripts/guarded-password-reset-db.cjs');
+const passwordResetPhase = read('scripts/guarded-password-reset-phase.cjs');
+const releaseManifest = JSON.parse(read('tests/e2e/release-suite-manifest.json'));
+const hermeticGroups = releaseManifest.groups.filter((group) => (
+  ['postgres-core', 'mail-state', 'password-reset'].includes(group.phase)
+));
+requireMatch(
+  hermeticGroups.reduce((total, group) => total + group.fullTitlePaths.length, 0) === 41
+    && !hermeticGroups.some((group) => group.repoRelativeFile.endsWith('system-production-smoke.test.ts')),
+  'Guarded acceptance must declare exactly 41 hermetic PostgreSQL tests and exclude production smoke tests',
+);
+requireMatch(
+  guardedAcceptance.includes('run_serial_vitest_phase postgres-core')
+    && guardedAcceptance.includes('run_serial_vitest_phase mail-state')
+    && guardedAcceptance.includes('run_vitest_phase password-reset')
+    && guardedAcceptance.includes('NERYTH_GUARDED_LOOPBACK_PORTS="$POSTGRES_PORT"')
+    && guardedAcceptance.includes('NERYTH_GUARDED_LOOPBACK_PORTS="$POSTGRES_PORT,$BACKEND_PORT"'),
+  'Every new PostgreSQL acceptance phase must run serially behind the owned loopback-port guard',
+);
+requireMatch(
+  guardedNetwork.includes("typeof first.path === 'string'")
+    && guardedNetwork.includes('NERYTH_GUARDED_LOOPBACK_PORTS')
+    && guardedNetwork.includes('!allowedPorts.has(port)')
+    && guardedNetwork.includes('net.createConnection = guardedCreateConnection'),
+  'Hermetic test networking must deny Unix sockets, non-loopback hosts, and unowned local ports',
+);
+requireMatch(
+  passwordResetDb.includes('Password-reset ownership record must be a mode-0600 regular file.')
+    && passwordResetDb.includes('Refusing to drop an unattested password-reset database.')
+    && passwordResetDb.includes('PASSWORD_RESET_DB_ZERO databases=0 roles=0')
+    && passwordResetDb.includes('CREATE EXTENSION IF NOT EXISTS "vector";'),
+  'Password-reset sibling provisioning must remain owner-attested, migration-ready, and zero-residue',
+);
+requireMatch(
+  passwordResetPhase.includes("[databaseHelper, 'attest', recordPath]")
+    && passwordResetPhase.includes('helperEnvironment')
+    && passwordResetPhase.includes('NERYTH_PASSWORD_RESET_LIFECYCLE_ONLY')
+    && !/\[databaseHelper, 'attest', recordPath\], \{ env: environment \}/.test(passwordResetPhase),
+  'Password-reset phase must re-attest before migration without forwarding database credentials to the helper',
+);
 
 if (failures.length) {
   console.error('Operational security contract failed:');

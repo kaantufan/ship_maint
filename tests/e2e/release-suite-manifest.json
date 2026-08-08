@@ -180,6 +180,171 @@
       ]
     },
     {
+      "phase": "isolation",
+      "runner": "vitest",
+      "project": "backend",
+      "repoRelativeFile": "backend/src/__tests__/integration/tenant-rest-isolation.postgres.test.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "facility", "rbac"],
+      "fullTitlePaths": [
+        "tenant/facility hostile REST isolation against disposable PostgreSQL (opt-in) > keeps tenant-B rows out of tenant-A REST lists and the tenant-scoped Prisma client",
+        "tenant/facility hostile REST isolation against disposable PostgreSQL (opt-in) > returns generic denial for tenant-A read/update/delete attempts on tenant-B and preserves the row",
+        "tenant/facility hostile REST isolation against disposable PostgreSQL (opt-in) > keeps unassigned A2 and tenant-B rows out of the A1 technician REST list",
+        "tenant/facility hostile REST isolation against disposable PostgreSQL (opt-in) > returns generic denial for the A1 technician read/update/delete attempts on A2 and preserves the row"
+      ]
+    },
+    {
+      "phase": "postgres-core",
+      "runner": "vitest",
+      "project": "backend",
+      "repoRelativeFile": "backend/src/__tests__/integration/inventory-supplier-concurrency.postgres.test.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "facility"],
+      "fullTitlePaths": [
+        "inventory supplier locking against disposable PostgreSQL > rolls inventory unlinking back when the later supplier update fails",
+        "inventory supplier locking against disposable PostgreSQL > lets a locked create finish, then deletes and cleans its new supplier link",
+        "inventory supplier locking against disposable PostgreSQL > rejects an update association after deletion wins the supplier lock",
+        "inventory supplier locking against disposable PostgreSQL > returns one success and one controlled not-found for concurrent deletes",
+        "inventory supplier locking against disposable PostgreSQL > lets a locked demo seed finish, then deletes and cleans its supplier link",
+        "inventory supplier locking against disposable PostgreSQL > rejects demo seed association after deletion wins the supplier lock"
+      ]
+    },
+    {
+      "phase": "postgres-core",
+      "runner": "vitest",
+      "project": "backend",
+      "repoRelativeFile": "backend/src/__tests__/integration/work-order-completion.postgres.test.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "facility"],
+      "fullTitlePaths": [
+        "work order completion transaction visibility > links a maintenance record created earlier in the same transaction",
+        "work order completion transaction visibility > allows exactly one concurrent completion for the same version"
+      ]
+    },
+    {
+      "phase": "postgres-core",
+      "runner": "vitest",
+      "project": "backend",
+      "repoRelativeFile": "backend/src/__tests__/integration/material-request-po-receipt.postgres.test.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "facility", "rbac"],
+      "fullTitlePaths": [
+        "material request PO receipt real PostgreSQL contract > persists checked STOCK mapping and receives exactly once across idempotent replay"
+      ]
+    },
+    {
+      "phase": "postgres-core",
+      "runner": "vitest",
+      "project": "backend",
+      "repoRelativeFile": "backend/src/__tests__/integration/pm-thresholds.postgres.test.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "facility", "rbac"],
+      "fullTitlePaths": [
+        "PM thresholds against disposable PostgreSQL > allows exactly one work order across concurrent checks and turns replay into a no-op",
+        "PM thresholds against disposable PostgreSQL > denies an unassigned facility without creating or updating operational state",
+        "PM thresholds against disposable PostgreSQL > rolls back the threshold claim when work-order creation fails twice",
+        "PM thresholds against disposable PostgreSQL > serializes live role, rank, and assignment revocations before authorizing the check"
+      ]
+    },
+    {
+      "phase": "postgres-core",
+      "runner": "vitest",
+      "project": "backend",
+      "repoRelativeFile": "backend/src/__tests__/integration/part-update.postgres.test.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "facility"],
+      "fullTitlePaths": [
+        "part update CAS against disposable PostgreSQL > persists one edit at version 2 and rejects the competing version-1 edit",
+        "part update CAS against disposable PostgreSQL > waits for a deactivation that locked first, then returns not-found with zero inserts",
+        "part update CAS against disposable PostgreSQL > linearizes create-first while active and makes deactivation wait for its commit"
+      ]
+    },
+    {
+      "phase": "postgres-core",
+      "runner": "vitest",
+      "project": "backend",
+      "repoRelativeFile": "backend/src/__tests__/integration/purchase-order-cancel-receipt.postgres.test.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "facility", "rbac"],
+      "fullTitlePaths": [
+        "purchase-order cancel versus receipt real PostgreSQL race > commits exactly one side and rolls every losing-side effect back",
+        "purchase-order cancel versus receipt real PostgreSQL race > replays MR reopen and cancel exactly once while terminal new keys fail",
+        "purchase-order cancel versus receipt real PostgreSQL race > commits cancellation without writing an outbox row for a recipient revoked before production",
+        "purchase-order cancel versus receipt real PostgreSQL race > filters cross-tenant/facility recipients, exempts admins, and keeps assigned recipients",
+        "purchase-order cancel versus receipt real PostgreSQL race > dead-letters both channels when access is revoked after PENDING and blocks replay",
+        "purchase-order cancel versus receipt real PostgreSQL race > keeps a VIEWER owner out of submit/cancel/reopen service and UI contracts",
+        "purchase-order cancel versus receipt real PostgreSQL race > keeps a REQUESTER owner out of submit/cancel/reopen service and UI contracts",
+        "purchase-order cancel versus receipt real PostgreSQL race > replays PO reopen exactly once, clears only rejection data, and preserves notes"
+      ]
+    },
+    {
+      "phase": "postgres-core",
+      "runner": "vitest",
+      "project": "backend",
+      "repoRelativeFile": "backend/src/__tests__/workOrderMaterialCommandGuardMigrationContract.test.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "facility"],
+      "fullTitlePaths": [
+        "CP3 P0-A PostgreSQL metadata integration (opt-in) > finds the command guard, line guard, and uniqueness index after migrations"
+      ]
+    },
+    {
+      "phase": "mail-state",
+      "runner": "vitest",
+      "project": "backend",
+      "repoRelativeFile": "backend/src/services/sendgridDeliverabilityMonitor.integration.test.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["provider"],
+      "fullTitlePaths": [
+        "SendGrid provider incident PostgreSQL contract (opt-in) > applies the forward schema, deduplicates concurrent signals, and separates ACK from recovery",
+        "SendGrid provider incident PostgreSQL contract (opt-in) > serializes the final submission FOR SHARE gate against incident FOR UPDATE"
+      ]
+    },
+    {
+      "phase": "mail-state",
+      "runner": "vitest",
+      "project": "backend",
+      "repoRelativeFile": "backend/src/services/tenantAccessInvitationMigration.test.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "provider"],
+      "fullTitlePaths": [
+        "tenant invitation PostgreSQL concurrency contract (opt-in) > rejects two active intents and permits another after terminalization",
+        "tenant invitation PostgreSQL concurrency contract (opt-in) > serializes concurrent service-level invitation producers to one active intent",
+        "tenant invitation PostgreSQL concurrency contract (opt-in) > serializes a complaint write behind the recipient submission row lock",
+        "tenant invitation PostgreSQL concurrency contract (opt-in) > rolls back lifecycle state when the outbox transaction fails",
+        "tenant invitation PostgreSQL concurrency contract (opt-in) > rolls back actual confirmation after zero correlation",
+        "tenant invitation PostgreSQL concurrency contract (opt-in) > rolls back actual confirmation after error correlation",
+        "tenant invitation PostgreSQL concurrency contract (opt-in) > retains the cross-tenant recipient trigger",
+        "tenant invitation PostgreSQL concurrency contract (opt-in) > backfills pre-marker complaints and cancels only unsent siblings in a disposable schema",
+        "tenant invitation PostgreSQL concurrency contract (opt-in) > bounds real recipient-row contention before SMTP submission"
+      ]
+    },
+    {
+      "phase": "mail-state",
+      "runner": "vitest",
+      "project": "backend",
+      "repoRelativeFile": "backend/src/services/emailSubmissionQuarantineMigration.test.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "provider"],
+      "fullTitlePaths": [
+        "email submission quarantine PostgreSQL concurrency contract (opt-in) > allows concurrent reconcilers to produce exactly one quarantine transition",
+        "email submission quarantine PostgreSQL concurrency contract (opt-in) > rejects a quarantined row whose delivery status is null",
+        "email submission quarantine PostgreSQL concurrency contract (opt-in) > rejects an incomplete reconciliation decision/reason pair 0",
+        "email submission quarantine PostgreSQL concurrency contract (opt-in) > rejects an incomplete reconciliation decision/reason pair 1"
+      ]
+    },
+    {
+      "phase": "password-reset",
+      "runner": "vitest",
+      "project": "backend",
+      "repoRelativeFile": "backend/src/routes/authPasswordReset.integration.test.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "rbac", "provider"],
+      "fullTitlePaths": [
+        "password reset lifecycle against an owned disposable PostgreSQL database > creates a real reset intent, consumes it once, revokes the prior session, and authenticates only the new password"
+      ]
+    },
+    {
       "phase": "ai-rag",
       "runner": "vitest",
       "project": "backend",

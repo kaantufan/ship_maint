@@ -48,6 +48,7 @@ VITE_ENV_DIR="$RUN_DIR/vite-env"
 LOAD_SENTINEL_PATH="$RUN_DIR/release-load-sentinel"
 LOAD_IDENTITIES_PATH="$RUN_DIR/release-load-identities.json"
 LOAD_RESULT_PATH="$RUN_DIR/release-load-result.json"
+PASSWORD_RESET_RECORD_PATH="$RUN_DIR/password-reset-db.json"
 POSTGRES_ID=""
 POSTGRES_NAME=""
 POSTGRES_VOLUME=""
@@ -75,6 +76,8 @@ ACTIVE_TEST_PID_MARKER=""
 ACTIVE_TEST_OWNER=""
 FIXTURE_CREATED=0
 CLEANUP_RUNNING=0
+PASSWORD_RESET_CLEANUP_REQUIRED=0
+PASSWORD_RESET_ZERO_RECEIPT="not-run"
 RELEASE_TEST_CONTROL="${NERYTH_RELEASE_TEST_CONTROL:-}"
 
 AUDIT_USER_PASSWORD="$(openssl rand -hex 24)"
@@ -92,8 +95,11 @@ REHEARSAL_S3_ACCESS_KEY_ID="local-$(openssl rand -hex 16)"
 REHEARSAL_S3_SECRET_ACCESS_KEY="$(openssl rand -hex 32)"
 REHEARSAL_SIGNED_URL_SECRET="$(openssl rand -hex 32)"
 REHEARSAL_SECRET_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+REHEARSAL_EMAIL_DELIVERY_CORRELATION_SECRET="$(openssl rand -hex 32)"
 REHEARSAL_SMTP_PASS="$(openssl rand -hex 32)"
 PRELOAD_RUN_SENTINEL="$(openssl rand -hex 32)"
+PASSWORD_RESET_PASSWORD="$(openssl rand -hex 32)"
+PASSWORD_RESET_SENTINEL="$(openssl rand -hex 32)"
 RELEASE_LOAD_SENTINEL_HASH=""
 RELEASE_LOAD_IDENTITIES_HASH=""
 RELEASE_LOAD_DIST_DIGEST=""
@@ -277,6 +283,37 @@ cleanup_bootstrap_resources() {
   [[ ! -e "$BOOTSTRAP_PATH" ]]
 }
 
+password_reset_db_command() {
+  env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
+    node "$ROOT_DIR/scripts/guarded-password-reset-db.cjs" "$1" "$PASSWORD_RESET_RECORD_PATH"
+}
+
+write_password_reset_intent() {
+  [[ ! -e "$PASSWORD_RESET_RECORD_PATH" ]] || return 1
+  umask 077
+  printf '{"schemaVersion":1,"state":"intent","postgresId":"%s","bootstrapLabel":"%s","postgresPort":%s,"postgresUser":"%s","postgresDatabase":"%s","database":"neryth_reset_test","user":"neryth_reset_test","ack":"NERYTH_DISPOSABLE_PASSWORD_RESET","password":"%s","sentinel":"%s"}\n' \
+    "$POSTGRES_ID" "$BOOTSTRAP_LABEL" "$POSTGRES_PORT" "$POSTGRES_USER" "$POSTGRES_DATABASE" \
+    "$PASSWORD_RESET_PASSWORD" "$PASSWORD_RESET_SENTINEL" > "$PASSWORD_RESET_RECORD_PATH"
+  chmod 600 "$PASSWORD_RESET_RECORD_PATH"
+}
+
+provision_password_reset_database() {
+  [[ "$PASSWORD_RESET_PASSWORD" =~ ^[0-9a-f]{64}$ && "$PASSWORD_RESET_SENTINEL" =~ ^[0-9a-f]{64}$ ]] || return 1
+  write_password_reset_intent
+  PASSWORD_RESET_CLEANUP_REQUIRED=1
+  password_reset_db_command create
+}
+
+cleanup_password_reset_database() {
+  [[ "$PASSWORD_RESET_CLEANUP_REQUIRED" == 1 || -e "$PASSWORD_RESET_RECORD_PATH" ]] || return 0
+  [[ -s "$PASSWORD_RESET_RECORD_PATH" ]] || return 1
+  PASSWORD_RESET_ZERO_RECEIPT="$(password_reset_db_command drop | tail -1)" || return 1
+  [[ "$PASSWORD_RESET_ZERO_RECEIPT" == "PASSWORD_RESET_DB_ZERO databases=0 roles=0" ]] || return 1
+  rm -f "$PASSWORD_RESET_RECORD_PATH"
+  [[ ! -e "$PASSWORD_RESET_RECORD_PATH" ]] || return 1
+  PASSWORD_RESET_CLEANUP_REQUIRED=0
+}
+
 assert_recorded_pids_dead() {
   local pid
   for pid in "$ACTIVE_TEST_PID" "$SIDECAR_PID" "$SIDECAR_LAUNCH_PID" "$BACKEND_PID" "$BACKEND_LAUNCH_PID"; do
@@ -374,6 +411,8 @@ cleanup() {
     zero_receipt="$(fixture_command verify-zero 2>/dev/null | tail -1)" || cleanup_failed=1
   fi
 
+  cleanup_password_reset_database || cleanup_failed=1
+
   rm -f "$LOAD_SENTINEL_PATH" "$LOAD_IDENTITIES_PATH" "$LOAD_RESULT_PATH"
   [[ ! -e "$LOAD_SENTINEL_PATH" && ! -e "$LOAD_IDENTITIES_PATH" && ! -e "$LOAD_RESULT_PATH" ]] || cleanup_failed=1
 
@@ -391,7 +430,7 @@ cleanup() {
   [[ -z "$(git -C "$ROOT_DIR" status --porcelain --untracked-files=all 2>/dev/null)" ]] || cleanup_failed=1
 
   if [[ "$cleanup_failed" == 0 ]]; then
-    printf 'GUARDED_CLEANUP original_exit=%s global_zero=%s containers=0 owned_volumes=0 owned_ports=0 attested_pids=0 process_groups=0 load_secret_files=0 temp_files=0 recovery_record=consumed sha_unchanged=1 tree_clean=1\n' "$original_exit" "$zero_receipt"
+    printf 'GUARDED_CLEANUP original_exit=%s global_zero=%s password_reset_zero=%s containers=0 owned_volumes=0 owned_ports=0 attested_pids=0 process_groups=0 load_secret_files=0 temp_files=0 recovery_record=consumed sha_unchanged=1 tree_clean=1\n' "$original_exit" "$zero_receipt" "$PASSWORD_RESET_ZERO_RECEIPT"
     exit "$original_exit"
   fi
   printf 'GUARDED_CLEANUP_FAILED original_exit=%s cleanup_exit=91 recovery_record=%s\n' "$original_exit" "$BOOTSTRAP_PATH" >&2
@@ -707,6 +746,32 @@ run_vitest_phase() {
   local runner_exit=0
   local process_title="neryth-release-supervisor-$(openssl rand -hex 12)"
   local runner_title="neryth-release-vitest-$(openssl rand -hex 12)"
+  local phase_environment=()
+  if [[ "$phase" == mail-state ]]; then
+    phase_environment=(
+      NODE_OPTIONS="--require=$ROOT_DIR/scripts/guarded-loopback-connect-only.cjs"
+      NERYTH_GUARDED_TEST_NETWORK=NERYTH_DISPOSABLE_RELEASE
+      NERYTH_GUARDED_LOOPBACK_PORTS="$POSTGRES_PORT"
+      SENDGRID_INVITATION_SMTP_ENABLED=false
+      SENDGRID_EVENT_WEBHOOK_ENABLED=false
+      EMAIL_DELIVERY_WEBHOOK_ENABLED=false
+      NERYTH_TENANT_INVITATION_POSTGRES_ONLY=NERYTH_GUARDED_RELEASE
+      NERYTH_EMAIL_QUARANTINE_POSTGRES_ONLY=NERYTH_GUARDED_RELEASE
+    )
+  elif [[ "$phase" == postgres-core ]]; then
+    phase_environment=(
+      NODE_OPTIONS="--require=$ROOT_DIR/scripts/guarded-loopback-connect-only.cjs"
+      NERYTH_GUARDED_TEST_NETWORK=NERYTH_DISPOSABLE_RELEASE
+      NERYTH_GUARDED_LOOPBACK_PORTS="$POSTGRES_PORT"
+      NERYTH_CP3_POSTGRES_ONLY=NERYTH_GUARDED_RELEASE
+    )
+  elif [[ "$phase" == isolation ]]; then
+    phase_environment=(
+      NODE_OPTIONS="--require=$ROOT_DIR/scripts/guarded-loopback-connect-only.cjs"
+      NERYTH_GUARDED_TEST_NETWORK=NERYTH_DISPOSABLE_RELEASE
+      NERYTH_GUARDED_LOOPBACK_PORTS="$POSTGRES_PORT,$BACKEND_PORT"
+    )
+  fi
   : > "$raw"
   chmod 600 "$raw"
   ACTIVE_TEST_OWNER="$RUN_DIR/${phase}-vitest-process-group.json"
@@ -715,14 +780,38 @@ run_vitest_phase() {
   set +e
   (
     cd "$ROOT_DIR/backend"
-    exec env -i \
-      PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" NODE_ENV=test \
-      DATABASE_URL="$DATABASE_URL" DIRECT_URL="$DIRECT_URL" \
-      NERYTH_TASK5_INTEGRATION_DATABASE_URL="$DATABASE_URL" \
-      NERYTH_SECURITY_OUTBOX_TEST_DATABASE_URL="$DATABASE_URL" \
-      NERYTH_TASK2D_AI_TEST_DATABASE_URL="$DATABASE_URL" \
-      node --title="$process_title" "$ROOT_DIR/scripts/guarded-process-group-supervisor.cjs" run "$ACTIVE_TEST_OWNER" -- \
-      node --title="$runner_title" "$ROOT_DIR/backend/node_modules/vitest/vitest.mjs" run "$@" --reporter=json --outputFile="$raw"
+    if [[ "$phase" == password-reset ]]; then
+      exec env -i \
+        PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" NODE_ENV=test \
+        node --title="$process_title" "$ROOT_DIR/scripts/guarded-process-group-supervisor.cjs" run "$ACTIVE_TEST_OWNER" -- \
+        node --title="$runner_title" "$ROOT_DIR/scripts/guarded-password-reset-phase.cjs" "$PASSWORD_RESET_RECORD_PATH" "$raw"
+    else
+      exec env -i \
+        PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" NODE_ENV=test \
+        DATABASE_URL="$DATABASE_URL" DIRECT_URL="$DIRECT_URL" \
+        JWT_SECRET="$JWT_SECRET" \
+        EMAIL_DELIVERY_CORRELATION_SECRET="$REHEARSAL_EMAIL_DELIVERY_CORRELATION_SECRET" \
+        NERYTH_TASK5_INTEGRATION_DATABASE_URL="$DATABASE_URL" \
+        NERYTH_SECURITY_OUTBOX_TEST_DATABASE_URL="$DATABASE_URL" \
+        NERYTH_TASK2D_AI_TEST_DATABASE_URL="$DATABASE_URL" \
+        NERYTH_TENANT_REST_ISOLATION_TEST_DATABASE_URL="$DATABASE_URL" \
+        NERYTH_TENANT_REST_ISOLATION_TEST_BASE_URL="http://127.0.0.1:${BACKEND_PORT}" \
+        NERYTH_TENANT_REST_ISOLATION_TURNSTILE_TOKEN="$TURNSTILE_USER_TOKEN" \
+        NERYTH_TENANT_REST_ISOLATION_DISPOSABLE_GUARD=NERYTH_DISPOSABLE_RELEASE \
+        NERYTH_INVENTORY_SUPPLIER_TEST_DATABASE_URL="$DATABASE_URL" \
+        NERYTH_WO_COMPLETION_TEST_DATABASE_URL="$DATABASE_URL" \
+        NERYTH_MR_PO_MAPPING_TEST_DATABASE_URL="$DATABASE_URL" \
+        PM_TEST_DATABASE_URL="$DATABASE_URL" \
+        NERYTH_PART_UPDATE_TEST_DATABASE_URL="$DATABASE_URL" \
+        NERYTH_PO_CANCEL_RECEIPT_TEST_DATABASE_URL="$DATABASE_URL" \
+        NERYTH_CP3_INTEGRATION_DATABASE_URL="$DATABASE_URL" \
+        NERYTH_SENDGRID_MONITOR_TEST_DATABASE_URL="$DATABASE_URL" \
+        NERYTH_TASK4_INTEGRATION_DATABASE_URL="$DATABASE_URL" \
+        NERYTH_EMAIL_QUARANTINE_INTEGRATION_DATABASE_URL="$DATABASE_URL" \
+        ${phase_environment[@]+"${phase_environment[@]}"} \
+        node --title="$process_title" "$ROOT_DIR/scripts/guarded-process-group-supervisor.cjs" run "$ACTIVE_TEST_OWNER" -- \
+        node --title="$runner_title" "$ROOT_DIR/backend/node_modules/vitest/vitest.mjs" run "$@" --reporter=json --outputFile="$raw"
+    fi
   ) &
   ACTIVE_TEST_PID=$!
   ACTIVE_TEST_PID_MARKER="$(wait_for_pid_marker "$ACTIVE_TEST_PID" "$process_title")"
@@ -758,6 +847,12 @@ run_vitest_phase() {
   node "$ROOT_DIR/scripts/verify-playwright-release-results.cjs" --wrap --raw "$raw" --output "$envelope" --expected-sha "$EXPECTED_SHA" --suite "$SUITE" --phase "$phase" --runner vitest
   node "$ROOT_DIR/scripts/verify-playwright-release-results.cjs" --manifest "$ROOT_DIR/tests/e2e/release-suite-manifest.json" --result "$envelope" --expected-sha "$EXPECTED_SHA" --suite "$SUITE" --phase "$phase"
   [[ "$runner_exit" == 0 ]] || return "$runner_exit"
+}
+
+run_serial_vitest_phase() {
+  local phase="$1"
+  shift
+  run_vitest_phase "$phase" --no-file-parallelism --maxWorkers=1 "$@"
 }
 
 run_release_load_phase() {
@@ -872,7 +967,30 @@ if [[ "$SUITE" == full || "$SUITE" == all ]]; then
 fi
 if [[ "$SUITE" == isolation || "$SUITE" == all ]]; then
   echo "Release rehearsal phase: isolation"
-  run_vitest_phase isolation src/services/emailDeliveryWebhook.integration.test.ts src/services/securityEventOutboxService.integration.test.ts
+  run_vitest_phase isolation src/services/emailDeliveryWebhook.integration.test.ts src/services/securityEventOutboxService.integration.test.ts src/__tests__/integration/tenant-rest-isolation.postgres.test.ts
+fi
+if [[ "$SUITE" == all ]]; then
+  echo "Release rehearsal phase: postgres-core"
+  run_serial_vitest_phase postgres-core \
+    src/__tests__/integration/inventory-supplier-concurrency.postgres.test.ts \
+    src/__tests__/integration/work-order-completion.postgres.test.ts \
+    src/__tests__/integration/material-request-po-receipt.postgres.test.ts \
+    src/__tests__/integration/pm-thresholds.postgres.test.ts \
+    src/__tests__/integration/part-update.postgres.test.ts \
+    src/__tests__/integration/purchase-order-cancel-receipt.postgres.test.ts \
+    src/__tests__/workOrderMaterialCommandGuardMigrationContract.test.ts
+  echo "Release rehearsal phase: mail-state"
+  run_serial_vitest_phase mail-state \
+    src/services/sendgridDeliverabilityMonitor.integration.test.ts \
+    src/services/tenantAccessInvitationMigration.test.ts \
+    src/services/emailSubmissionQuarantineMigration.test.ts
+  echo "Release rehearsal phase: password-reset"
+  provision_password_reset_database
+  release_test_checkpoint password-reset-provisioned
+  password_reset_db_command attest
+  run_vitest_phase password-reset
+  password_reset_db_command attest
+  cleanup_password_reset_database
 fi
 if [[ "$SUITE" == ai-rag || "$SUITE" == all ]]; then
   echo "Release rehearsal phase: ai-rag"

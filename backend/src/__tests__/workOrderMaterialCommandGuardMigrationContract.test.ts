@@ -7,7 +7,12 @@ const migrationPath = path.resolve(
     '../../prisma/migrations/20260714124500_work_order_material_command_guard/migration.sql',
 );
 
-describe('CP3 P0-A work-order command guard migration contract', () => {
+const postgresOnly = process.env.NERYTH_CP3_POSTGRES_ONLY === 'NERYTH_GUARDED_RELEASE'
+    && process.env.NODE_ENV === 'test'
+    && process.env.NERYTH_GUARDED_TEST_NETWORK === 'NERYTH_DISPOSABLE_RELEASE'
+    && Boolean(process.env.NERYTH_CP3_INTEGRATION_DATABASE_URL);
+
+if (!postgresOnly) describe('CP3 P0-A work-order command guard migration contract', () => {
     it('is a forward-only transactional migration and leaves the baseline untouched', () => {
         expect(existsSync(migrationPath)).toBe(true);
         const sql = readFileSync(migrationPath, 'utf8');

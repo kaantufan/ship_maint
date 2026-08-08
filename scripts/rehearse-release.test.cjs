@@ -29,6 +29,18 @@ const verifier = path.join(repoRoot, 'scripts/verify-playwright-release-results.
 const releaseSuiteManifest = path.join(repoRoot, 'tests/e2e/release-suite-manifest.json');
 const aiRagReleaseGate = path.join(repoRoot, 'backend/src/__tests__/integration/ai-rag-release-gate.test.ts');
 const AI_RAG_SUITE_TITLE = 'AI/RAG real pgvector release gate (opt-in)';
+const tenantRestIsolationGate = path.join(repoRoot, 'backend/src/__tests__/integration/tenant-rest-isolation.postgres.test.ts');
+const TENANT_REST_ISOLATION_SUITE_TITLE = 'tenant/facility hostile REST isolation against disposable PostgreSQL (opt-in)';
+const passwordResetDatabaseHelper = path.join(repoRoot, 'scripts/guarded-password-reset-db.cjs');
+const passwordResetPhaseRunner = path.join(repoRoot, 'scripts/guarded-password-reset-phase.cjs');
+const guardedNetworkPreload = path.join(repoRoot, 'scripts/guarded-loopback-connect-only.cjs');
+const {
+  assertAbsentIdentity: assertPasswordResetIdentityAbsent,
+  assertContainerIdentity: assertPasswordResetContainerIdentity,
+  assertDroppableIdentity: assertPasswordResetDroppableIdentity,
+  expectedComment: expectedPasswordResetComment,
+  readRecord: readPasswordResetRecord,
+} = require(passwordResetDatabaseHelper);
 const SHA = 'a'.repeat(40);
 const HEAD_SHA = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
 
@@ -1348,6 +1360,277 @@ test('AI/RAG release manifest stays in exact source order with the real pgvector
 
   assert.ok(manifestGroup, 'AI/RAG real pgvector release gate must be declared in the release manifest.');
   assert.deepEqual(manifestGroup.fullTitlePaths, sourceTitles);
+});
+
+test('tenant REST isolation gate stays opt-in, guarded, and exact in the isolation manifest', async () => {
+  const [guarded, gateSource, manifestSource] = await Promise.all([
+    readFile(guardedSource, 'utf8'),
+    readFile(tenantRestIsolationGate, 'utf8'),
+    readFile(releaseSuiteManifest, 'utf8'),
+  ]);
+  const manifest = JSON.parse(manifestSource);
+  const sourceTitles = extractVitestTitlePaths(gateSource, TENANT_REST_ISOLATION_SUITE_TITLE);
+  const manifestGroup = manifest.groups.find((group) => (
+    group.phase === 'isolation'
+      && group.runner === 'vitest'
+      && group.project === 'backend'
+      && group.repoRelativeFile === 'backend/src/__tests__/integration/tenant-rest-isolation.postgres.test.ts'
+  ));
+
+  assert.match(gateSource, /process\.env\.NERYTH_TENANT_REST_ISOLATION_TEST_DATABASE_URL/);
+  assert.doesNotMatch(gateSource, /NERYTH_TENANT_REST_ISOLATION_TEST_DATABASE_URL\s*\|\|\s*process\.env\.DATABASE_URL/);
+  assert.match(gateSource, /loopback-only disposable dependencies/);
+  assert.match(guarded, /NERYTH_TENANT_REST_ISOLATION_TEST_DATABASE_URL="\$DATABASE_URL"/);
+  assert.match(guarded, /NERYTH_TENANT_REST_ISOLATION_TEST_BASE_URL="http:\/\/127\.0\.0\.1:\$\{BACKEND_PORT\}"/);
+  assert.match(guarded, /NERYTH_TENANT_REST_ISOLATION_TURNSTILE_TOKEN="\$TURNSTILE_USER_TOKEN"/);
+  assert.match(guarded, /NERYTH_TENANT_REST_ISOLATION_DISPOSABLE_GUARD=NERYTH_DISPOSABLE_RELEASE/);
+  assert.match(gateSource, /disposableRuntimeGuard !== 'NERYTH_DISPOSABLE_RELEASE'/);
+  assert.match(
+    guarded,
+    /run_vitest_phase isolation[^\n]*src\/__tests__\/integration\/tenant-rest-isolation\.postgres\.test\.ts/,
+  );
+  assert.ok(manifestGroup, 'Tenant REST isolation gate must be declared in the isolation manifest.');
+  assert.deepEqual(manifestGroup.criticalTags, ['tenant', 'facility', 'rbac']);
+  assert.deepEqual(manifestGroup.fullTitlePaths, sourceTitles);
+});
+
+test('41 hermetic PostgreSQL release tests stay serial, exact, and separate from external smoke', async (t) => {
+  const manifest = JSON.parse(await readFile(releaseSuiteManifest, 'utf8'));
+  const guarded = await readFile(guardedSource, 'utf8');
+  const verifierSource = await readFile(verifier, 'utf8');
+  const phaseGroups = manifest.groups.filter((group) => (
+    ['postgres-core', 'mail-state', 'password-reset'].includes(group.phase)
+  ));
+  const expectedCounts = { 'postgres-core': 25, 'mail-state': 15, 'password-reset': 1 };
+  for (const [phase, count] of Object.entries(expectedCounts)) {
+    assert.equal(
+      phaseGroups.filter((group) => group.phase === phase)
+        .reduce((total, group) => total + group.fullTitlePaths.length, 0),
+      count,
+    );
+    assert.match(verifierSource, new RegExp(`['"]${phase}['"]`));
+  }
+  assert.equal(phaseGroups.reduce((total, group) => total + group.fullTitlePaths.length, 0), 41);
+  assert.match(verifierSource, /ALL_ONLY_PHASES = new Set\(\['postgres-core', 'mail-state', 'password-reset'\]\)/);
+  assert.match(verifierSource, /assert\.equal\(suite, 'all', `Release phase \$\{phase\} is available only in suite=all\.`\)/);
+  assert.match(guarded, /run_serial_vitest_phase postgres-core[\s\S]*run_serial_vitest_phase mail-state/);
+  assert.match(guarded, /run_vitest_phase "\$phase" --no-file-parallelism --maxWorkers=1/);
+  assert.match(guarded, /elif \[\[ "\$phase" == postgres-core \]\]; then[\s\S]*NODE_OPTIONS="--require=\$ROOT_DIR\/scripts\/guarded-loopback-connect-only\.cjs"[\s\S]*NERYTH_GUARDED_TEST_NETWORK=NERYTH_DISPOSABLE_RELEASE/);
+  assert.match(guarded, /if \[\[ "\$SUITE" == all \]\]; then[\s\S]*Release rehearsal phase: postgres-core[\s\S]*Release rehearsal phase: mail-state[\s\S]*Release rehearsal phase: password-reset/);
+  assert.doesNotMatch(guarded, /system-production-smoke\.test\.ts/);
+  assert.equal(phaseGroups.some((group) => group.repoRelativeFile.endsWith('system-production-smoke.test.ts')), false);
+
+  const suiteByFile = new Map([
+    ['backend/src/__tests__/integration/inventory-supplier-concurrency.postgres.test.ts', 'inventory supplier locking against disposable PostgreSQL'],
+    ['backend/src/__tests__/integration/work-order-completion.postgres.test.ts', 'work order completion transaction visibility'],
+    ['backend/src/__tests__/integration/material-request-po-receipt.postgres.test.ts', 'material request PO receipt real PostgreSQL contract'],
+    ['backend/src/__tests__/integration/pm-thresholds.postgres.test.ts', 'PM thresholds against disposable PostgreSQL'],
+    ['backend/src/__tests__/integration/part-update.postgres.test.ts', 'part update CAS against disposable PostgreSQL'],
+    ['backend/src/__tests__/integration/purchase-order-cancel-receipt.postgres.test.ts', 'purchase-order cancel versus receipt real PostgreSQL race'],
+    ['backend/src/__tests__/workOrderMaterialCommandGuardMigrationContract.test.ts', 'CP3 P0-A PostgreSQL metadata integration (opt-in)'],
+    ['backend/src/services/sendgridDeliverabilityMonitor.integration.test.ts', 'SendGrid provider incident PostgreSQL contract (opt-in)'],
+    ['backend/src/services/tenantAccessInvitationMigration.test.ts', 'tenant invitation PostgreSQL concurrency contract (opt-in)'],
+    ['backend/src/services/emailSubmissionQuarantineMigration.test.ts', 'email submission quarantine PostgreSQL concurrency contract (opt-in)'],
+    ['backend/src/routes/authPasswordReset.integration.test.ts', 'password reset lifecycle against an owned disposable PostgreSQL database'],
+  ]);
+  assert.deepEqual([...new Set(phaseGroups.map((group) => group.repoRelativeFile))].sort(), [...suiteByFile.keys()].sort());
+  for (const file of [
+    'backend/src/__tests__/workOrderMaterialCommandGuardMigrationContract.test.ts',
+    'backend/src/services/tenantAccessInvitationMigration.test.ts',
+    'backend/src/services/emailSubmissionQuarantineMigration.test.ts',
+  ]) {
+    const source = await readFile(path.join(repoRoot, file), 'utf8');
+    assert.match(source, /process\.env\.NODE_ENV === 'test'/);
+    assert.match(source, /process\.env\.NERYTH_GUARDED_TEST_NETWORK === 'NERYTH_DISPOSABLE_RELEASE'/);
+    assert.match(source, /Boolean\(process\.env\.NERYTH_[A-Z0-9_]+(?:DATABASE_URL|INTEGRATION_DATABASE_URL)\)/);
+  }
+
+  const runDir = await mkdtemp(path.join(os.tmpdir(), 'neryth-hermetic-pg-titles-'));
+  t.after(() => rm(runDir, { recursive: true, force: true }));
+  const raw = path.join(runDir, 'titles.json');
+  const collected = spawnSync(process.execPath, [
+    path.join(repoRoot, 'backend/node_modules/vitest/vitest.mjs'), 'run',
+    ...[...suiteByFile.keys()].map((file) => file.replace(/^backend\//, '')),
+    '--no-file-parallelism', '--maxWorkers=1', '--reporter=json', `--outputFile=${raw}`,
+  ], {
+    cwd: path.join(repoRoot, 'backend'),
+    encoding: 'utf8',
+    env: {
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      TMPDIR: process.env.TMPDIR || os.tmpdir(),
+      NODE_ENV: 'test',
+    },
+  });
+  assert.equal(collected.status, 0, `${collected.stdout}\n${collected.stderr}`);
+  const report = JSON.parse(await readFile(raw, 'utf8'));
+  for (const group of phaseGroups) {
+    const fileResult = report.testResults.find((candidate) => (
+      candidate.name.split(path.sep).join('/').endsWith(group.repoRelativeFile)
+    ));
+    assert.ok(fileResult, `Missing source-title collection for ${group.repoRelativeFile}`);
+    const suiteTitle = suiteByFile.get(group.repoRelativeFile);
+    const actualTitles = fileResult.assertionResults
+      .filter((assertion) => assertion.ancestorTitles.includes(suiteTitle))
+      .map((assertion) => [...assertion.ancestorTitles, assertion.title].join(' > '));
+    assert.deepEqual(group.fullTitlePaths, actualTitles);
+  }
+});
+
+test('mail-state and password-reset guarded runtimes fail closed without provider or secret argv exposure', async () => {
+  const [guarded, network, databaseHelper, phaseRunner, passwordResetTest] = await Promise.all([
+    readFile(guardedSource, 'utf8'),
+    readFile(guardedNetworkPreload, 'utf8'),
+    readFile(passwordResetDatabaseHelper, 'utf8'),
+    readFile(passwordResetPhaseRunner, 'utf8'),
+    readFile(path.join(repoRoot, 'backend/src/routes/authPasswordReset.integration.test.ts'), 'utf8'),
+  ]);
+  assert.match(guarded, /NODE_OPTIONS="--require=\$ROOT_DIR\/scripts\/guarded-loopback-connect-only\.cjs"/);
+  assert.match(guarded, /NERYTH_GUARDED_TEST_NETWORK=NERYTH_DISPOSABLE_RELEASE/);
+  assert.match(guarded, /SENDGRID_INVITATION_SMTP_ENABLED=false[\s\S]*SENDGRID_EVENT_WEBHOOK_ENABLED=false[\s\S]*EMAIL_DELIVERY_WEBHOOK_ENABLED=false/);
+  assert.match(guarded, /EMAIL_DELIVERY_CORRELATION_SECRET="\$REHEARSAL_EMAIL_DELIVERY_CORRELATION_SECRET"/);
+  assert.match(network, /Guarded test attempted a non-loopback or unowned-port network connection/);
+  assert.match(network, /Guarded test attempted a non-loopback or unowned-port fetch/);
+  assert.match(guarded, /NERYTH_GUARDED_LOOPBACK_PORTS="\$POSTGRES_PORT"/);
+  assert.match(guarded, /elif \[\[ "\$phase" == isolation \]\]; then[\s\S]*NERYTH_GUARDED_LOOPBACK_PORTS="\$POSTGRES_PORT,\$BACKEND_PORT"/);
+  assert.match(phaseRunner, /NERYTH_GUARDED_LOOPBACK_PORTS: String\(record\.postgresPort\)/);
+  assert.match(databaseHelper, /PASSWORD_RESET_DB_ZERO databases=0 roles=0/);
+  assert.match(databaseHelper, /Refusing to drop an unattested password-reset database/);
+  assert.match(databaseHelper, /COMMENT ON DATABASE \$\{RESET_DATABASE\}/);
+  assert.match(phaseRunner, /NERYTH_PASSWORD_RESET_TEST_ACK: record\.ack/);
+  assert.match(phaseRunner, /NERYTH_PASSWORD_RESET_TEST_SENTINEL: record\.sentinel/);
+  assert.match(phaseRunner, /NERYTH_PASSWORD_RESET_LIFECYCLE_ONLY: 'NERYTH_GUARDED_RELEASE'/);
+  assert.match(phaseRunner, /NERYTH_GUARDED_TEST_NETWORK: 'NERYTH_DISPOSABLE_RELEASE'/);
+  assert.match(phaseRunner, /NODE_OPTIONS: `--require=\$\{networkPreload\}`/);
+  assert.match(phaseRunner, /\[databaseHelper, 'attest', recordPath\]/);
+  assert.match(phaseRunner, /const helperEnvironment = \{[\s\S]*NERYTH_GUARDED_TEST_NETWORK:[\s\S]*NODE_OPTIONS:/);
+  assert.match(phaseRunner, /\[databaseHelper, 'attest', recordPath\], \{ env: helperEnvironment \}/);
+  assert.match(passwordResetTest, /NERYTH_GUARDED_TEST_NETWORK === 'NERYTH_DISPOSABLE_RELEASE'[\s\S]*Boolean\(disposableDatabaseGuard\)/);
+  assert.match(guarded, /provision_password_reset_database[\s\S]*release_test_checkpoint password-reset-provisioned[\s\S]*password_reset_db_command attest[\s\S]*run_vitest_phase password-reset[\s\S]*password_reset_db_command attest[\s\S]*cleanup_password_reset_database/);
+  assert.ok(
+    guarded.indexOf('cleanup_password_reset_database || cleanup_failed=1')
+      < guarded.indexOf('cleanup_bootstrap_resources || cleanup_failed=1'),
+    'Password-reset sibling must be dropped while its attested PostgreSQL owner is still available.',
+  );
+  assert.doesNotMatch(guarded, /(?:echo|printf)[^\n]*(?:PASSWORD_RESET_PASSWORD|PASSWORD_RESET_SENTINEL)/);
+  assert.doesNotMatch(phaseRunner, /spawnSync\([^\n]*databaseUrl/);
+});
+
+test('guarded network preload rejects Unix sockets and every non-loopback TCP target', async () => {
+  const run = (source, allowedPorts = '5432,6379') => spawnSync(process.execPath, ['-r', guardedNetworkPreload, '-e', source], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    env: {
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      NERYTH_GUARDED_TEST_NETWORK: 'NERYTH_DISPOSABLE_RELEASE',
+      NERYTH_GUARDED_LOOPBACK_PORTS: allowedPorts,
+    },
+  });
+  const accepted = run(`
+    const guard = require(${JSON.stringify(guardedNetworkPreload)});
+    const hosts = ['127.0.0.1', 'localhost', '::1', '::ffff:127.0.0.1'];
+    if (!hosts.every(guard.isLoopbackHost)) process.exit(2);
+    if (guard.requestedHost([{ host: '127.0.0.1', port: 5432 }]) !== '127.0.0.1') process.exit(3);
+    if (guard.requestedPort([{ host: '127.0.0.1', port: 5432 }]) !== 5432) process.exit(4);
+    if (guard.requestedPort([5432, 'localhost']) !== 5432) process.exit(5);
+    if (guard.requestedPort([{ host: 'localhost' }]) !== null) process.exit(6);
+  `);
+  assert.equal(accepted.status, 0, accepted.stderr);
+
+  const loopbackPort = await new Promise((resolve, reject) => {
+    const reservation = require('node:net').createServer();
+    reservation.once('error', reject);
+    reservation.listen(0, '127.0.0.1', () => {
+      const address = reservation.address();
+      reservation.close((error) => error ? reject(error) : resolve(address.port));
+    });
+  });
+  const actualLoopback = run(`
+    const net = require('node:net');
+    const port = ${loopbackPort};
+    const server = net.createServer((socket) => socket.end('ok'));
+    server.listen(port, '127.0.0.1', () => {
+      const client = net.connect({ host: '127.0.0.1', port }, () => {});
+      client.on('data', () => {});
+      client.on('end', () => server.close(() => process.exit(0)));
+      client.on('error', () => process.exit(7));
+    });
+  `, String(loopbackPort));
+  assert.equal(actualLoopback.status, 0, actualLoopback.stderr);
+
+  for (const source of [
+    `require('node:net').connect({ path: '/var/run/docker.sock' })`,
+    `require('node:net').connect('/var/run/docker.sock')`,
+    `require('node:net').connect({ host: '8.8.8.8', port: 53 })`,
+    `require('node:net').connect({ host: '2001:4860:4860::8888', port: 53 })`,
+    `require('node:net').connect({ host: 'example.com', port: 443 })`,
+    `require('node:net').connect({ host: '127.0.0.1' })`,
+    `require('node:net').connect({ host: '127.0.0.1', port: 5433 })`,
+  ]) {
+    const rejected = run(source);
+    assert.notEqual(rejected.status, 0);
+    assert.match(rejected.stderr, /Guarded test attempted a non-loopback or unowned-port network connection/);
+  }
+});
+
+test('password-reset ownership record and partial-cleanup identities fail closed', async (t) => {
+  const runDir = await mkdtemp(path.join(os.tmpdir(), 'neryth-password-reset-owner-test-'));
+  t.after(() => rm(runDir, { recursive: true, force: true }));
+  await chmod(runDir, 0o700);
+  const recordPath = path.join(runDir, 'record.json');
+  const record = {
+    schemaVersion: 1,
+    state: 'creating',
+    postgresId: 'a'.repeat(64),
+    bootstrapLabel: 'b'.repeat(48),
+    postgresPort: 6543,
+    postgresUser: 'audit_owner',
+    postgresDatabase: 'audit_database',
+    database: 'neryth_reset_test',
+    user: 'neryth_reset_test',
+    ack: 'NERYTH_DISPOSABLE_PASSWORD_RESET',
+    password: 'c'.repeat(64),
+    sentinel: 'd'.repeat(64),
+  };
+  await writeFile(recordPath, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+  assert.deepEqual(readPasswordResetRecord(recordPath), record);
+
+  const inspect = {
+    Id: record.postgresId,
+    Config: { Image: 'pgvector/pgvector:0.8.2-pg16-bookworm', Labels: { 'com.neryth.guard': record.bootstrapLabel } },
+    NetworkSettings: { Ports: { '5432/tcp': [{ HostIp: '127.0.0.1', HostPort: '6543' }] } },
+  };
+  assert.doesNotThrow(() => assertPasswordResetContainerIdentity(inspect, record));
+  assert.throws(
+    () => assertPasswordResetContainerIdentity({ ...inspect, Config: { ...inspect.Config, Labels: { 'com.neryth.guard': 'e'.repeat(48) } } }, record),
+    /container attestation failed/,
+  );
+  assert.doesNotThrow(() => assertPasswordResetIdentityAbsent({ database: '', role: '' }));
+  assert.throws(() => assertPasswordResetIdentityAbsent({ database: 'preexisting', role: '' }), /already exists/);
+
+  const comment = expectedPasswordResetComment(record);
+  assert.doesNotThrow(() => assertPasswordResetDroppableIdentity(record, {
+    database: 'neryth_reset_test|neryth_reset_test|',
+    role: `neryth_reset_test|${comment}`,
+  }));
+  assert.throws(() => assertPasswordResetDroppableIdentity(record, {
+    database: 'neryth_reset_test|neryth_reset_test|foreign-comment',
+    role: `neryth_reset_test|${comment}`,
+  }), /unattested password-reset database/);
+  assert.throws(() => assertPasswordResetDroppableIdentity({ ...record, state: 'ready' }, {
+    database: 'neryth_reset_test|neryth_reset_test|',
+    role: 'neryth_reset_test|',
+  }), /unattested password-reset database/);
+
+  await chmod(recordPath, 0o644);
+  assert.throws(() => readPasswordResetRecord(recordPath), /mode-0600/);
+  await chmod(recordPath, 0o600);
+  const symlinkPath = path.join(runDir, 'record-link.json');
+  await symlink(recordPath, symlinkPath);
+  assert.throws(() => readPasswordResetRecord(symlinkPath), /mode-0600 regular file/);
+  await chmod(runDir, 0o755);
+  assert.throws(() => readPasswordResetRecord(recordPath), /parent must be private/);
 });
 
 test('AI/RAG source-title extractor preserves quoted, templated, unindented, and parameterized tests', () => {

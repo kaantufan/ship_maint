@@ -20,7 +20,12 @@ vi.mock('bullmq', () => ({
     Worker: class Worker {
         on() { return this; }
     },
-    UnrecoverableError: class UnrecoverableError extends Error {},
+    UnrecoverableError: class UnrecoverableError extends Error {
+        constructor(message: string) {
+            super(message);
+            this.name = 'UnrecoverableError';
+        }
+    },
 }));
 vi.mock('../queues', () => ({
     queueConnection: {},
@@ -507,10 +512,43 @@ describe('document worker facility containment', () => {
             attemptsMade: 0,
             opts: { attempts: 3 },
         }))).rejects.toMatchObject({
-            name: 'Error',
+            name: 'UnrecoverableError',
             message: 'PDF extracted-character limit exceeded',
         });
 
+        expect(db.document.updateMany).toHaveBeenLastCalledWith({
+            where: {
+                id: 'document-1',
+                ragAttemptToken: 'attempt-1',
+                ragStatus: 'PROCESSING',
+            },
+            data: expect.objectContaining({
+                ragStatus: 'FAILED',
+                ragLastAttemptErrorCode: 'PROCESSING_FAILED',
+            }),
+        });
+    });
+
+    it('marks an isolated PDF child crash unrecoverable without BullMQ retries', async () => {
+        db.document.findFirst.mockResolvedValue(canonicalDocument({
+            fileName: 'malformed.pdf',
+            fileType: 'application/pdf',
+            filePath: 'company-1/documents/malformed.pdf',
+        }));
+        mockProcessDocument.mockRejectedValueOnce(
+            new DocumentExtractionError(
+                'PDF_EXTRACTION_FAILED',
+                'Failed to extract PDF text',
+            ),
+        );
+
+        await expect(processDocumentJob(job({}, {
+            attemptsMade: 0,
+            opts: { attempts: 3 },
+        }))).rejects.toMatchObject({
+            name: 'UnrecoverableError',
+            message: 'Failed to extract PDF text',
+        });
         expect(db.document.updateMany).toHaveBeenLastCalledWith({
             where: {
                 id: 'document-1',

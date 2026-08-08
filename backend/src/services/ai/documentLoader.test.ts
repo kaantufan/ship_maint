@@ -5,7 +5,7 @@ import * as path from 'path';
 // ============================================
 // Hoisted mocks
 // ============================================
-const { mockLogger, mockFs, mockPath, mockPdfParse, mockMammoth } = vi.hoisted(() => {
+const { mockLogger, mockFs, mockPath, mockExtractPdfDocument, mockMammoth } = vi.hoisted(() => {
     const mockLogger = {
         info: vi.fn(),
         warn: vi.fn(),
@@ -24,7 +24,7 @@ const { mockLogger, mockFs, mockPath, mockPdfParse, mockMammoth } = vi.hoisted((
         basename: vi.fn(),
     };
 
-    const mockPdfParse = vi.fn();
+    const mockExtractPdfDocument = vi.fn();
     const mockMammoth = {
         extractRawText: vi.fn(),
     };
@@ -33,7 +33,7 @@ const { mockLogger, mockFs, mockPath, mockPdfParse, mockMammoth } = vi.hoisted((
         mockLogger,
         mockFs,
         mockPath,
-        mockPdfParse,
+        mockExtractPdfDocument,
         mockMammoth,
     };
 });
@@ -45,8 +45,8 @@ vi.mock('fs/promises', () => mockFs);
 
 vi.mock('path', () => mockPath);
 
-vi.mock('pdf-parse', () => ({
-    default: mockPdfParse,
+vi.mock('./documentProcessor', () => ({
+    extractPdfDocument: mockExtractPdfDocument,
 }));
 
 vi.mock('mammoth', () => mockMammoth);
@@ -134,13 +134,12 @@ describe('Document Loader Service', () => {
             mockPath.extname.mockReturnValue('.pdf');
             mockPath.basename.mockReturnValue('test.pdf');
 
-            mockPdfParse.mockResolvedValue({
-                text: 'PDF content here',
-                numpages: 5,
-                info: {
-                    Title: 'Test PDF',
-                    Author: 'Test Author',
-                },
+            mockExtractPdfDocument.mockResolvedValue({
+                content: 'PDF content here',
+                pages: [],
+                pageCount: 5,
+                title: 'Test PDF',
+                author: 'Test Author',
             });
 
             mockFs.readFile.mockResolvedValue(Buffer.from('pdf-buffer'));
@@ -153,6 +152,7 @@ describe('Document Loader Service', () => {
             expect(result.metadata.pageCount).toBe(5);
             expect(result.metadata.title).toBe('Test PDF');
             expect(result.metadata.author).toBe('Test Author');
+            expect(mockExtractPdfDocument).toHaveBeenCalledWith(Buffer.from('pdf-buffer'));
         });
 
         it('should load TXT document', async () => {
@@ -195,6 +195,7 @@ describe('Document Loader Service', () => {
 
         it('should throw error for non-existent file', async () => {
             mockFs.stat.mockRejectedValue(new Error('ENOENT'));
+            mockPath.extname.mockReturnValue('.pdf');
 
             await expect(loadDocument('/path/to/nonexistent.pdf')).rejects.toThrow(
                 DocumentLoaderError
@@ -206,6 +207,7 @@ describe('Document Loader Service', () => {
                 isFile: () => false,
             };
             mockFs.stat.mockResolvedValue(mockStats);
+            mockPath.extname.mockReturnValue('');
 
             await expect(loadDocument('/path/to/directory')).rejects.toThrow(
                 DocumentLoaderError
@@ -218,6 +220,7 @@ describe('Document Loader Service', () => {
                 size: 0,
             };
             mockFs.stat.mockResolvedValue(mockStats);
+            mockPath.extname.mockReturnValue('.pdf');
 
             await expect(loadDocument('/path/to/empty.pdf')).rejects.toThrow(
                 DocumentLoaderError
@@ -230,10 +233,44 @@ describe('Document Loader Service', () => {
                 size: 100 * 1024 * 1024, // 100MB
             };
             mockFs.stat.mockResolvedValue(mockStats);
+            mockPath.extname.mockReturnValue('.pdf');
 
             await expect(loadDocument('/path/to/large.pdf')).rejects.toThrow(
                 DocumentLoaderError
             );
+        });
+
+        it('should reject a PDF above 10MB before reading or extracting it', async () => {
+            mockFs.stat.mockResolvedValue({
+                isFile: () => true,
+                size: (10 * 1024 * 1024) + 1,
+            });
+            mockPath.extname.mockReturnValue('.pdf');
+
+            await expect(loadDocument('/path/to/oversized.pdf')).rejects.toMatchObject({
+                code: 'BUSINESS_RULE',
+            });
+            expect(mockFs.stat).toHaveBeenCalledTimes(1);
+            expect(mockFs.readFile).not.toHaveBeenCalled();
+            expect(mockExtractPdfDocument).not.toHaveBeenCalled();
+        });
+
+        it('should keep non-PDF files above 10MB eligible under the 50MB cap', async () => {
+            mockFs.stat.mockResolvedValue({
+                isFile: () => true,
+                size: 20 * 1024 * 1024,
+                mtime: new Date(),
+                birthtime: new Date(),
+            });
+            mockPath.extname.mockReturnValue('.txt');
+            mockPath.basename.mockReturnValue('large.txt');
+            mockFs.readFile.mockResolvedValue('bounded text content');
+
+            const result = await loadDocument('/path/to/large.txt');
+
+            expect(result.content).toBe('bounded text content');
+            expect(result.metadata.fileSize).toBe(20 * 1024 * 1024);
+            expect(mockExtractPdfDocument).not.toHaveBeenCalled();
         });
 
         it('should throw error for unsupported file type', async () => {

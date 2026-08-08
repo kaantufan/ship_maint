@@ -87,8 +87,11 @@ async function readDatabaseIdentity(db: PrismaClient): Promise<DatabaseIdentity 
 
 const disposableDatabaseGuard = validateDisposableDatabaseEnvironment(process.env);
 const integrationDescribe = disposableDatabaseGuard ? describe : describe.skip;
+const lifecycleOnly = process.env.NERYTH_PASSWORD_RESET_LIFECYCLE_ONLY === 'NERYTH_GUARDED_RELEASE'
+    && process.env.NERYTH_GUARDED_TEST_NETWORK === 'NERYTH_DISPOSABLE_RELEASE'
+    && Boolean(disposableDatabaseGuard);
 
-describe('password reset disposable database guard', () => {
+if (!lifecycleOnly) describe('password reset disposable database guard', () => {
     const sentinel = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
     const url = `postgresql://${DISPOSABLE_USER}:password@127.0.0.1:55432/${DISPOSABLE_DATABASE}?schema=public`;
     const validEnvironment: NodeJS.ProcessEnv = {
@@ -323,7 +326,10 @@ integrationDescribe('password reset lifecycle against an owned disposable Postgr
             tenantId: companyId,
             body: { identifier: email, password: oldPassword },
         }), beforeResetLogin);
-        expect(beforeResetLogin.statusCode).toBe(200);
+        expect(
+            beforeResetLogin.statusCode,
+            `pre-reset login response: ${JSON.stringify(beforeResetLogin.body)}`,
+        ).toBe(200);
         const preResetRefreshToken = (
             beforeResetLogin.body as { data: { refreshToken: string } }
         ).data.refreshToken;

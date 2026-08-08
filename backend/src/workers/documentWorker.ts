@@ -578,13 +578,15 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
             processingTimeMs,
         });
 
-        const deterministicPdfLimit = error instanceof DocumentExtractionError
-            && error.code === DOCUMENT_EXTRACTION_ERROR_CODES.PDF_LIMIT_EXCEEDED;
+        // Extraction results are deterministic for the same immutable object.
+        // Retrying a malformed/empty/resource-killed PDF only repeats the same
+        // hostile parse and can starve unrelated tenants in BullMQ.
+        const deterministicExtractionFailure = error instanceof DocumentExtractionError;
         const maxAttempts = Math.max(1, job.opts.attempts ?? 1);
         const isFinalAttempt = job.attemptsMade + 1 >= maxAttempts;
         if (
             !(error instanceof StaleDocumentAttemptError)
-            && (isFinalAttempt || deterministicPdfLimit)
+            && (isFinalAttempt || deterministicExtractionFailure)
             && attemptToken
         ) {
             try {
@@ -599,7 +601,7 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
             }
         }
 
-        if (deterministicPdfLimit) {
+        if (deterministicExtractionFailure) {
             throw new UnrecoverableError(errorMessage);
         }
         throw error; // Re-throw for BullMQ retry handling

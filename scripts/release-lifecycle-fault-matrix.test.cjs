@@ -10,9 +10,9 @@ const test = require('node:test');
 const repoRoot = path.resolve(__dirname, '..');
 const launcher = path.join(repoRoot, 'scripts/run-guarded-predeploy-acceptance.sh');
 const expectedSha = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
-const CLEAN_RECEIPT = /GUARDED_CLEANUP original_exit=\d+ global_zero=(?:unavailable|\{[^\n]+\}) containers=0 owned_volumes=0 owned_ports=0 attested_pids=0 process_groups=0 load_secret_files=0 temp_files=0 recovery_record=consumed sha_unchanged=1 tree_clean=1/;
+const CLEAN_RECEIPT = /GUARDED_CLEANUP original_exit=\d+ global_zero=(?:unavailable|\{[^\n]+\}) password_reset_zero=(?:not-run|PASSWORD_RESET_DB_ZERO databases=0 roles=0) containers=0 owned_volumes=0 owned_ports=0 attested_pids=0 process_groups=0 load_secret_files=0 temp_files=0 recovery_record=consumed sha_unchanged=1 tree_clean=1/;
 const LOAD_ZERO = '{"companies":0,"users":0,"outbox":0,"deliveryEvents":0,"materialRequests":0,"purchaseOrders":0,"purchaseReceipts":0,"procurementAudits":0,"inventoryItems":0}';
-const LOAD_CLEAN_RECEIPT = new RegExp(`GUARDED_CLEANUP original_exit=(\\d+) global_zero=${LOAD_ZERO.replace(/[{}]/g, '\\$&')} containers=0 owned_volumes=0 owned_ports=0 attested_pids=0 process_groups=0 load_secret_files=0 temp_files=0 recovery_record=consumed sha_unchanged=1 tree_clean=1`);
+const LOAD_CLEAN_RECEIPT = new RegExp(`GUARDED_CLEANUP original_exit=(\\d+) global_zero=${LOAD_ZERO.replace(/[{}]/g, '\\$&')} password_reset_zero=not-run containers=0 owned_volumes=0 owned_ports=0 attested_pids=0 process_groups=0 load_secret_files=0 temp_files=0 recovery_record=consumed sha_unchanged=1 tree_clean=1`);
 
 async function controlFor(t, checkpoint, action) {
     const root = await mkdtemp(path.join(os.tmpdir(), 'neryth-release-fault-'));

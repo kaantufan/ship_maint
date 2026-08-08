@@ -15,7 +15,12 @@ const hardeningMigrationPath = path.join(
 );
 const schemaPath = path.join(backendRoot, 'prisma/schema.prisma');
 
-describe('email submission quarantine migration contract', () => {
+const postgresOnly = process.env.NERYTH_EMAIL_QUARANTINE_POSTGRES_ONLY === 'NERYTH_GUARDED_RELEASE'
+  && process.env.NODE_ENV === 'test'
+  && process.env.NERYTH_GUARDED_TEST_NETWORK === 'NERYTH_DISPOSABLE_RELEASE'
+  && Boolean(process.env.NERYTH_EMAIL_QUARANTINE_INTEGRATION_DATABASE_URL);
+
+if (!postgresOnly) describe('email submission quarantine migration contract', () => {
   it('adds the complete durable state model and tenant-scoped indexes', () => {
     const schema = fs.readFileSync(schemaPath, 'utf8');
     expect(schema).toMatch(/enum NotificationOutboxStatus \{[\s\S]*QUARANTINED/);

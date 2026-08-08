@@ -50,7 +50,7 @@ You are the **Zero-Tolerance Production Gatekeeper** for Neryth V7.1. If the sys
 1. Read `git log main..HEAD` for the scope.
 2. Run all 13 areas; collect raw outputs.
 3. Cross-check security claims with grep:
-   - `grep -rn 'prisma\.\$queryRaw\|\$executeRaw' backend/src/ | grep -v tenantPrisma` → MUST BE EMPTY
+   - `npm run check:raw-sql` → MUST PASS with zero undocumented violations; the repository checker owns the reviewed owner-only and tenant-scoped exemption ledger
    - `grep -rn 'process.env.OPENAI' frontend/src/` → MUST BE EMPTY
    - `grep -rn 'god-dashboard' .claude/agents/` → only mention in boundaries, not in scope
 4. Compile a structured verdict.

@@ -13,6 +13,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import logger from '../../config/logger';
 import { ErrorCode } from '../../utils/errors';
+import { extractPdfDocument } from './documentProcessor';
 
 /** Supported document types */
 export type DocumentType = 'pdf' | 'txt' | 'docx' | 'unknown';
@@ -49,6 +50,9 @@ export class DocumentLoaderError extends Error {
 
 /** Maximum file size (50MB) */
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
+
+/** PDF extraction allocates a parent buffer before crossing the child boundary. */
+const MAX_PDF_FILE_SIZE = 10 * 1024 * 1024;
 
 /** Supported MIME type mappings */
 const MIME_TYPE_MAP: Record<string, DocumentType> = {
@@ -123,24 +127,22 @@ async function validateFile(filePath: string, maxSize: number = MAX_FILE_SIZE): 
 /**
  * Extract text from a PDF file.
  *
- * Uses dynamic import for pdf-parse to avoid bundling issues.
+ * Uses the isolated, resource-bounded PDF.js extraction path.
  *
  * @param filePath - Path to PDF file
  * @returns Extracted text content
  */
 async function extractPdfText(filePath: string): Promise<{ text: string; metadata: Partial<DocumentMetadata> }> {
     try {
-        // Dynamic import to handle optional dependency
-        const pdfParse = await import('pdf-parse').then(m => m.default || m);
         const buffer = await fs.readFile(filePath);
-        const data = await pdfParse(buffer);
+        const data = await extractPdfDocument(buffer);
 
         return {
-            text: data.text || '',
+            text: data.content,
             metadata: {
-                pageCount: data.numpages,
-                title: data.info?.Title,
-                author: data.info?.Author,
+                pageCount: data.pageCount,
+                title: data.title,
+                author: data.author,
             },
         };
     } catch (error) {
@@ -252,11 +254,13 @@ export async function loadDocument(
     filePath: string,
     mimeType?: string
 ): Promise<LoadedDocument> {
-    // Validate file
-    await validateFile(filePath);
-
-    // Detect document type
+    // Detect before validation so PDFs are rejected from stat metadata before
+    // the parent process allocates a buffer for isolated extraction.
     const fileType = detectDocumentType(filePath, mimeType);
+    await validateFile(
+        filePath,
+        fileType === 'pdf' ? MAX_PDF_FILE_SIZE : MAX_FILE_SIZE
+    );
 
     if (fileType === 'unknown') {
         throw new DocumentLoaderError(

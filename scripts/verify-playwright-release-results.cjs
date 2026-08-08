@@ -7,8 +7,11 @@ const os = require('node:os');
 const path = require('node:path');
 
 const VALID_RUNNERS = new Set(['playwright', 'vitest']);
-const VALID_PHASES = new Set(['focused', 'full', 'isolation', 'ai-rag']);
+const VALID_PHASES = new Set([
+  'focused', 'full', 'isolation', 'postgres-core', 'mail-state', 'password-reset', 'ai-rag',
+]);
 const VALID_SUITES = new Set(['focused', 'full', 'isolation', 'ai-rag', 'all']);
+const ALL_ONLY_PHASES = new Set(['postgres-core', 'mail-state', 'password-reset']);
 const CRITICAL_TAGS = new Set(['cp4', 'tenant', 'facility', 'rbac', 'provider']);
 
 function parseArgs(argv) {
@@ -145,6 +148,12 @@ function extractTests(envelope, repoRoot) {
   throw new Error(`Unsupported runner metadata: ${metadata.runner}`);
 }
 
+function assertSuitePhaseContract(suite, phase) {
+  if (ALL_ONLY_PHASES.has(phase)) {
+    assert.equal(suite, 'all', `Release phase ${phase} is available only in suite=all.`);
+  }
+}
+
 function verify({ manifest, envelope, expectedSha, suite, phase, repoRoot }) {
   assert.equal(manifest.schemaVersion, 1, 'Unsupported release suite manifest schema.');
   assert.equal(envelope.schemaVersion, 1, 'Unsupported release result envelope schema.');
@@ -154,6 +163,7 @@ function verify({ manifest, envelope, expectedSha, suite, phase, repoRoot }) {
   assert.ok(VALID_RUNNERS.has(envelope.metadata.runner), 'Result runner metadata is unknown.');
   assert.ok(VALID_PHASES.has(phase), 'Result phase is unknown.');
   assert.ok(VALID_SUITES.has(suite), 'Result suite is unknown.');
+  assertSuitePhaseContract(suite, phase);
 
   const groupedTests = (manifest.groups || []).flatMap((group) => (group.fullTitlePaths || []).map((fullTitlePath) => ({
     phase: group.phase,
@@ -212,6 +222,10 @@ function wrap(args) {
     if (!args[key]) throw new Error(`--wrap requires --${key}.`);
   }
   if (!VALID_RUNNERS.has(args.runner)) throw new Error('Invalid runner for result envelope.');
+  if (!VALID_PHASES.has(args.phase) || !VALID_SUITES.has(args.suite)) {
+    throw new Error('Invalid suite or phase for result envelope.');
+  }
+  assertSuitePhaseContract(args.suite, args.phase);
   writePrivateJson(args.output, {
     schemaVersion: 1,
     metadata: {
@@ -328,7 +342,20 @@ function selfTest() {
     result: { success: true, testResults: [{ name: path.join(repoRoot, 'backend/src/example.test.ts'), assertionResults: [{ ancestorTitles: ['AI'], title: 'passes', status: 'passed', meta: {} }] }] },
   };
   assert.deepEqual(verify({ manifest: vitestManifest, envelope: vitestEnvelope, expectedSha: 'a'.repeat(40), suite: 'ai-rag', phase: 'ai-rag', repoRoot }), { expected: 1, observed: 1, skipped: 0 });
-  console.log('SELF_TEST PASS cases=11');
+  const allOnlyEnvelope = clone(vitestEnvelope);
+  allOnlyEnvelope.metadata = { ...allOnlyEnvelope.metadata, suite: 'focused', phase: 'postgres-core' };
+  assert.throws(
+    () => verify({
+      manifest: vitestManifest,
+      envelope: allOnlyEnvelope,
+      expectedSha: 'a'.repeat(40),
+      suite: 'focused',
+      phase: 'postgres-core',
+      repoRoot,
+    }),
+    /available only in suite=all/,
+  );
+  console.log('SELF_TEST PASS cases=12');
 }
 
 function main() {

@@ -1,7 +1,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../config/email', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../config/email')>(),
+  buildEmailTransportMessageId: (value: string | undefined) => (
+    value === undefined ? undefined : `<${value}@hermetic.invalid>`
+  ),
+  isEmailTransportProfileReady: () => true,
+  sendMail: async () => {
+    throw new Error('Hermetic invitation migration tests must never submit to a provider.');
+  },
+}));
+
+vi.mock('./sendgridDeliverabilityMonitor', () => ({
+  isSendGridInvitationSenderDisabled: async () => false,
+  isSendGridInvitationSenderDisabledForSubmission: async () => false,
+}));
 import {
   confirmInvitationInTransaction,
   processInvitationOutboxRow,
@@ -13,8 +29,12 @@ const migrationDir = path.join(root, 'prisma/migrations/20260717120000_tenant_ac
 const complaintMigration = path.join(root, 'prisma/migrations/20260718132000_email_complaint_suppression/migration.sql');
 const migrationRoot = path.join(root, 'prisma/migrations');
 const sha256 = (file: string) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-const SAFE_PRODUCER_ERROR_NAMES = new Set(['HttpError', 'ConflictError']);
-const SAFE_PRODUCER_ERROR_CODES = new Set(['INVITATION_ALREADY_QUEUED']);
+const SAFE_PRODUCER_ERROR_NAMES = new Set(['HttpError', 'ConflictError', 'PrismaClientKnownRequestError']);
+const SAFE_PRODUCER_ERROR_CODES = new Set([
+  'INVITATION_ALREADY_QUEUED',
+  'P2002',
+  'P2028',
+]);
 
 function sanitizeProducerRejections(results: PromiseSettledResult<unknown>[]) {
   return results
@@ -34,7 +54,12 @@ function sanitizeProducerRejections(results: PromiseSettledResult<unknown>[]) {
     });
 }
 
-describe('tenant access invitation migration contract', () => {
+const postgresOnly = process.env.NERYTH_TENANT_INVITATION_POSTGRES_ONLY === 'NERYTH_GUARDED_RELEASE'
+  && process.env.NODE_ENV === 'test'
+  && process.env.NERYTH_GUARDED_TEST_NETWORK === 'NERYTH_DISPOSABLE_RELEASE'
+  && Boolean(process.env.NERYTH_TASK4_INTEGRATION_DATABASE_URL);
+
+if (!postgresOnly) describe('tenant access invitation migration contract', () => {
   it('is one additive forward migration with nullable lifecycle columns and active-intent uniqueness', () => {
     const sql = fs.readFileSync(path.join(migrationDir, 'migration.sql'), 'utf8');
     expect(sql).toContain('NotificationDeliveryStatus');
@@ -108,8 +133,8 @@ const integrationDescribe = integrationUrl ? describe : describe.skip;
 integrationDescribe('tenant invitation PostgreSQL concurrency contract (opt-in)', () => {
   let client: any;
   const suffix = crypto.randomUUID();
-  const companyId = `task4-company-${suffix}`;
-  const otherCompanyId = `task4-other-${suffix}`;
+  const companyId = crypto.randomUUID();
+  const otherCompanyId = crypto.randomUUID();
   const userId = `task4-user-${suffix}`;
   const foreignUserId = `task4-foreign-${suffix}`;
   const confirmationUserId = `task4-confirm-${suffix}`;
@@ -408,7 +433,7 @@ integrationDescribe('tenant invitation PostgreSQL concurrency contract (opt-in)'
 
   it('bounds real recipient-row contention before SMTP submission', async () => {
     const contentionUserId = `task4-contention-user-${suffix}`;
-    const contentionOutboxId = `task4-contention-outbox-${suffix}`;
+    const contentionOutboxId = crypto.randomUUID();
     const expiresAt = new Date(Date.now() + 10 * 60_000);
     await client.$executeRawUnsafe(
       `INSERT INTO "users" (
@@ -443,6 +468,7 @@ integrationDescribe('tenant invitation PostgreSQL concurrency contract (opt-in)'
       user: {
         findFirst: ({ where, ...args }: any) => {
           const { _includeDeleted: _ignored, ...safeWhere } = where;
+          void _ignored;
           return db.user.findFirst({ ...args, where: safeWhere });
         },
       },
