@@ -1533,8 +1533,12 @@ test('guarded network preload rejects Unix sockets and every non-loopback TCP ta
     if (!hosts.every(guard.isLoopbackHost)) process.exit(2);
     if (guard.requestedHost([{ host: '127.0.0.1', port: 5432 }]) !== '127.0.0.1') process.exit(3);
     if (guard.requestedPort([{ host: '127.0.0.1', port: 5432 }]) !== 5432) process.exit(4);
-    if (guard.requestedPort([5432, 'localhost']) !== 5432) process.exit(5);
-    if (guard.requestedPort([{ host: 'localhost' }]) !== null) process.exit(6);
+    if (guard.requestedPort([{ host: '127.0.0.1', port: '5432' }]) !== 5432) process.exit(5);
+    if (guard.requestedPort([5432, 'localhost']) !== 5432) process.exit(6);
+    if (guard.requestedPort([{ host: 'localhost' }]) !== null) process.exit(7);
+    for (const port of ['', '0', '065535', '5432.0', '0x1538', '65536', '999999']) {
+      if (guard.requestedPort([{ host: '127.0.0.1', port }]) !== null) process.exit(8);
+    }
   `);
   assert.equal(accepted.status, 0, accepted.stderr);
 
@@ -1558,6 +1562,24 @@ test('guarded network preload rejects Unix sockets and every non-loopback TCP ta
     });
   `, String(loopbackPort));
   assert.equal(actualLoopback.status, 0, actualLoopback.stderr);
+
+  const actualFetch = run(`
+    const http = require('node:http');
+    const port = ${loopbackPort};
+    const server = http.createServer((_request, response) => response.end('ok'));
+    server.listen(port, '127.0.0.1', async () => {
+      try {
+        const response = await fetch('http://127.0.0.1:' + port + '/');
+        if (response.status !== 200 || await response.text() !== 'ok') process.exitCode = 8;
+      } catch (error) {
+        console.error(error);
+        process.exitCode = 9;
+      } finally {
+        server.close(() => process.exit(process.exitCode ?? 0));
+      }
+    });
+  `, String(loopbackPort));
+  assert.equal(actualFetch.status, 0, actualFetch.stderr);
 
   for (const source of [
     `require('node:net').connect({ path: '/var/run/docker.sock' })`,

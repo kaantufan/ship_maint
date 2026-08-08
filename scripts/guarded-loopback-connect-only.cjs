@@ -21,7 +21,10 @@ function requestedHost(args) {
 function requestedPort(args) {
   const first = args[0];
   const candidate = first && typeof first === 'object' ? first.port : first;
-  return Number.isInteger(candidate) && candidate >= 1 && candidate <= 65535 ? candidate : null;
+  const port = typeof candidate === 'string' && /^[1-9]\d{0,4}$/.test(candidate)
+    ? Number(candidate)
+    : candidate;
+  return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null;
 }
 
 if (process.env.NERYTH_GUARDED_TEST_NETWORK !== 'NERYTH_DISPOSABLE_RELEASE') {
