@@ -68,13 +68,21 @@ for (const entry of [
 const ciWorkflow = read('.github/workflows/ci.yml');
 const securityRootInstall = ciWorkflow.indexOf('- name: Install root test dependencies');
 const securityBrowserInstall = ciWorkflow.indexOf('- name: Install Playwright Chromium', securityRootInstall);
+const securityK6Install = ciWorkflow.indexOf('- name: Install pinned k6', securityBrowserInstall);
 const securityOpsGate = ciWorkflow.indexOf('- name: Production operations security + lifecycle contracts');
+const securityServerSwitchGate = ciWorkflow.indexOf('- name: Server-switch commissioning contracts', securityOpsGate);
 requireMatch(
   securityRootInstall >= 0
     && securityBrowserInstall > securityRootInstall
     && securityOpsGate > securityBrowserInstall
     && ciWorkflow.slice(securityBrowserInstall, securityOpsGate).includes('run: npx playwright install --with-deps chromium'),
   'CI security lifecycle contracts must install the root-owned Playwright Chromium runtime before execution',
+);
+requireMatch(
+  securityK6Install > securityBrowserInstall
+    && securityServerSwitchGate > securityK6Install
+    && ciWorkflow.slice(securityK6Install, securityServerSwitchGate).includes("k6-version: '2.1.0'"),
+  'CI server-switch contracts must install the approved pinned k6 runtime before execution',
 );
 const pinnedCiPgvector = 'pgvector/pgvector@sha256:84a355869251af1a3379cfc9fa7b4dbf962c03f642a4bb7b339a203925071c43';
 requireMatch(
@@ -87,9 +95,10 @@ const approvedActions = new Map([
   ['actions/setup-node', ['49933ea5288caeca8642d1e84afbd3f7d6820020', 'v4.4.0']],
   ['actions/upload-artifact', ['ea165f8d65b6e75b540449e92b4886f43607fa02', 'v4.6.2']],
   ['aquasecurity/trivy-action', ['ed142fd0673e97e23eac54620cfb913e5ce36c25', 'v0.36.0']],
+  ['grafana/setup-k6-action', ['db07bd9765aac508ef18982e52ab937fe633a065', 'v1.2.1']],
 ]);
 const ciActionUses = [...ciWorkflow.matchAll(/^\s*-?\s*uses:\s+([^\s#]+)(?:\s+#\s+(\S+))?\s*$/gm)];
-requireMatch(ciActionUses.length === 18, 'CI must keep every action reference visible to the immutable-action contract');
+requireMatch(ciActionUses.length === 19, 'CI must keep every action reference visible to the immutable-action contract');
 for (const [, actionRef, version] of ciActionUses) {
   const separator = actionRef.lastIndexOf('@');
   const action = actionRef.slice(0, separator);
