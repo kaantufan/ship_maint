@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -8,11 +9,11 @@ const test = require('node:test');
 const root = path.resolve(__dirname, '..');
 const script = path.join(__dirname, 'server-switch-db-transfer.sh');
 const source = fs.readFileSync(script, 'utf8');
-const sha = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim();
 const harnessSha = '1'.repeat(40);
 const sourceHarnessSha = '2'.repeat(40);
 const signerFingerprint = 'A'.repeat(40);
 const recipientFingerprint = 'B'.repeat(40);
+const releaseEvidenceFingerprint = 'C'.repeat(40);
 const setId = 'predeploy_20260805_170000';
 
 function writeExecutable(file, value) {
@@ -77,6 +78,7 @@ function createPreflightHarness() {
     'SECRET_ENCRYPTION_KEY=server-switch-test-secret-key-32-bytes-minimum',
     `BACKUP_SIGNING_FINGERPRINT=${signerFingerprint}`,
     `BACKUP_GPG_RECIPIENT=${recipientFingerprint}`,
+    `RELEASE_EVIDENCE_SIGNING_FINGERPRINT=${releaseEvidenceFingerprint}`,
     'B2_REMOTE_NAME=b2-backup',
     'B2_BUCKET=neryth-backup-private',
     'S3_ACCESS_KEY_ID=application-key-id',
@@ -97,7 +99,7 @@ function createPreflightHarness() {
   }), { mode: 0o600 });
   fs.writeFileSync(path.join(scripts, 'lib', 'backup-manifest.sh'), `
 _backup_manifest_sha256() { sha256sum -- "$1" | awk '{print $1}'; }
-_backup_manifest_has_exact_secret_key() { return 0; }
+_backup_manifest_has_exact_secret_key() { [ "\${FAKE_SOURCE_SIGNING_SECRET:-true}" = true ]; }
 resolve_backup_encryption_recipient() { printf '%s\\t%s\\n' '${recipientFingerprint}' '${recipientFingerprint}'; }
 verify_backup_manifest() { return 0; }
 sign_backup_manifest() { return 0; }
@@ -121,8 +123,28 @@ esac
   writeExecutable(path.join(bin, 'gpg'), `#!/bin/sh
 printf 'READ:gpg\\n' >> "$HARNESS_LOG"
 case "$*" in
+  *'--list-keys '*)
+    fingerprint=''
+    for argument in "$@"; do fingerprint="$argument"; done
+    printf 'pub:u:2048:1:0000000000000000:0:0:::::::\\n'
+    printf 'fpr:::::::::%s:\\n' "$fingerprint"
+    ;;
   *'--verify'*) printf '[GNUPG:] VALIDSIG ${signerFingerprint} 2026-08-05 0 0 0 0 0 0 0\\n' ;;
 esac
+`);
+  writeExecutable(path.join(bin, 'systemctl'), `#!/bin/sh
+printf 'READ:systemctl:%s\\n' "$*" >> "$HARNESS_LOG"
+case "\${1:-}" in
+  status) exit 0 ;;
+  show) printf 'loaded\\n' ;;
+  stop) printf 'MUTATION:systemctl-stop\\n' >> "$HARNESS_LOG"; exit 94 ;;
+  *) exit 95 ;;
+esac
+`);
+  writeExecutable(path.join(bin, 'sudo'), `#!/bin/sh
+[ "\${1:-}" != -n ] || shift
+if [ "\${1:-}" = true ]; then printf 'READ:sudo\\n' >> "$HARNESS_LOG"; exit 0; fi
+exec "$@"
 `);
   writeExecutable(path.join(bin, 'rclone'), `#!/bin/sh
 printf 'READ:rclone:%s\\n' "$*" >> "$HARNESS_LOG"
@@ -138,6 +160,7 @@ printf 'READ:docker:%s\\n' "$*" >> "$HARNESS_LOG"
 if [ "\${1:-}" = inspect ]; then
   case "$*" in
     *Config.Env*) printf 'CUTOVER_WRITE_MODE=blocked\\nCUTOVER_CONTROL_PLANE_COMMISSIONING=false\\n' ;;
+    *State.Running*) printf 'false\\n' ;;
     *container-backend*) printf 'sha256:%s\\n' '${'a'.repeat(64)}' ;;
     *container-worker*) printf 'sha256:%s\\n' '${'b'.repeat(64)}' ;;
     *container-frontend*) printf 'sha256:%s\\n' '${'c'.repeat(64)}' ;;
@@ -164,6 +187,20 @@ esac
   const checkpoint = path.join(state, `server-switch-source-${setId}.json`);
   fs.writeFileSync(checkpoint, JSON.stringify(buildCheckpoint()), { mode: 0o600 });
   fs.writeFileSync(`${checkpoint}.asc`, 'signature\n', { mode: 0o600 });
+  const resetSnapshotName = `server-switch-target-reset-${harnessSha}-20260805_160000.dump.gpg`;
+  const resetSnapshot = path.join(state, resetSnapshotName);
+  fs.writeFileSync(resetSnapshot, 'encrypted target reset snapshot\n', { mode: 0o600 });
+  const resetSnapshotHash = createHash('sha256').update(fs.readFileSync(resetSnapshot)).digest('hex');
+  const resetMarker = path.join(state, `server-switch-target-reset-${harnessSha}.json`);
+  fs.writeFileSync(resetMarker, JSON.stringify({
+    version: 1,
+    kind: 'server-switch-target-reset',
+    release_sha: harnessSha,
+    completed_at: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    snapshot: { file: resetSnapshotName, cipher_sha256: resetSnapshotHash },
+    post_reset_table_counts_sha256: createHash('sha256').update('').digest('hex'),
+    writers: 'stopped',
+  }), { mode: 0o600 });
   const env = {
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
@@ -174,6 +211,8 @@ esac
     project,
     script: path.join(scripts, 'server-switch-db-transfer.sh'),
     checkpoint,
+    resetMarker,
+    resetSnapshot,
     log,
     env,
     cleanup: () => fs.rmSync(project, { recursive: true, force: true }),
@@ -247,6 +286,40 @@ test('target secret migration is owner-bound and runs before any writer activati
   assert.doesNotMatch(migrationInvocation, /APP_DB_USER/);
 });
 
+test('target restore separates source public trust from external release-evidence signing', () => {
+  assert.match(source, /RELEASE_EVIDENCE_SIGNING_FINGERPRINT/);
+  assert.match(source, /Target release evidence and source backup trust must use distinct signers/);
+  assert.match(source, /--ciphertext-only/);
+  assert.match(source, /version:4,kind:"server-switch-target-restore"/);
+  assert.match(source, /source_backup_manifest_sha256:\$manifestSha/);
+  assert.match(source, /evidence_signing_requirement:\{scheme:"openpgp-detached",fingerprint:\$evidenceFingerprint\}/);
+  assert.match(source, /external release-evidence signature required/);
+  assert.doesNotMatch(
+    source.slice(source.indexOf('RESTORE_STARTED=true')),
+    /sign_backup_manifest "\$TARGET_EVIDENCE"/,
+  );
+  assert.match(source, /neryth-server-switch-restore\.XXXXXX/);
+  assert.match(source, /Persistent plaintext restore artifacts are forbidden/);
+});
+
+test('target reset is destructive only behind exact approval and remains fail-closed', () => {
+  for (const expected of [
+    '--reset-target', 'reset-target:${EXPECTED_SHA}:${PREFLIGHT_INPUT_DIGEST}',
+    'neryth-monitor.timer', 'neryth-wal-archive.timer',
+    'Encrypted pre-reset database snapshot', 'DROP DATABASE %I',
+    'npx prisma migrate deploy',
+    'TRUNCATE TABLE "platform_provider_signals", "platform_provider_incidents", "platform_provider_states" CASCADE',
+    'Target reset completed with an encrypted snapshot and zero domain state',
+  ]) assert.match(source, new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  const resetStart = source.indexOf('if [ "$MODE" = reset-target ]; then\n    RESET_STARTED=true');
+  const resetFlow = source.slice(resetStart, source.indexOf('RESTORE_STARTED=true', resetStart));
+  assert.ok(resetStart >= 0);
+  assert.ok(resetFlow.indexOf('systemctl stop') < resetFlow.indexOf('DROP DATABASE %I'));
+  assert.ok(resetFlow.indexOf('stop backend worker') < resetFlow.indexOf('DROP DATABASE %I'));
+  assert.ok(resetFlow.indexOf('pg_dump') < resetFlow.indexOf('DROP DATABASE %I'));
+  assert.ok(resetFlow.indexOf('require_empty_target_database') > resetFlow.indexOf('npx prisma migrate deploy'));
+});
+
 test('signal handlers terminate destructive execution before later commands run', () => {
   for (const [signal, expectedStatus] of [['HUP', 129], ['INT', 130], ['TERM', 143]]) {
     const result = spawnSync('bash', ['-c', [
@@ -306,6 +379,27 @@ test('source preflight neither requires nor references the target secret-encrypt
   }
 });
 
+test('source capture still requires its exact backup signing secret', () => {
+  const harness = createPreflightHarness();
+  try {
+    const result = spawnSync('bash', [
+      harness.script, '--capture-source', '--expected-sha', harnessSha,
+    ], {
+      cwd: harness.project,
+      encoding: 'utf8',
+      env: { ...harness.env, FAKE_SOURCE_SIGNING_SECRET: 'false' },
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /source backup signing secret key is unavailable/);
+    assert.doesNotMatch(
+      fs.existsSync(harness.log) ? fs.readFileSync(harness.log, 'utf8') : '',
+      /MUTATION:/,
+    );
+  } finally {
+    harness.cleanup();
+  }
+});
+
 test('source capture refuses control-plane commissioning before runtime inspection', () => {
   const harness = createPreflightHarness();
   try {
@@ -349,7 +443,7 @@ test('target preflight refuses a missing dedicated secret key before runtime ins
 });
 
 test('target restore dry-run requires an absolute checkpoint path', () => {
-  const invalid = spawnSync('bash', [script, '--restore-target', '--expected-sha', sha, '--checkpoint', 'relative.json'], {
+  const invalid = spawnSync('bash', [script, '--restore-target', '--expected-sha', harnessSha, '--checkpoint', 'relative.json'], {
     cwd: root, encoding: 'utf8', env: process.env,
   });
   assert.equal(invalid.status, 2);
@@ -378,6 +472,72 @@ test('target dry-run verifies checkpoint, remote availability, and empty target 
   }
 });
 
+test('target accepts the source v2 checkpoint using public backup trust without the source signing secret', () => {
+  const harness = createPreflightHarness();
+  try {
+    const result = spawnSync('bash', [
+      harness.script, '--restore-target', '--expected-sha', harnessSha,
+      '--checkpoint', harness.checkpoint,
+    ], {
+      cwd: harness.project,
+      encoding: 'utf8',
+      env: { ...harness.env, FAKE_SOURCE_SIGNING_SECRET: 'false' },
+    });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, /READ-ONLY PREFLIGHT PASSED/);
+    assert.equal(buildCheckpoint().version, 2);
+    assert.doesNotMatch(fs.readFileSync(harness.log, 'utf8'), /--list-secret-keys|MUTATION:/);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('target rejects signer collapse before any mutation', () => {
+  const harness = createPreflightHarness();
+  try {
+    const environmentPath = path.join(harness.project, '.env');
+    fs.writeFileSync(
+      environmentPath,
+      fs.readFileSync(environmentPath, 'utf8').replace(
+        `RELEASE_EVIDENCE_SIGNING_FINGERPRINT=${releaseEvidenceFingerprint}`,
+        `RELEASE_EVIDENCE_SIGNING_FINGERPRINT=${signerFingerprint}`,
+      ),
+      { mode: 0o600 },
+    );
+    const result = spawnSync('bash', [
+      harness.script, '--restore-target', '--expected-sha', harnessSha,
+      '--checkpoint', harness.checkpoint,
+    ], { cwd: harness.project, encoding: 'utf8', env: harness.env });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /must use distinct signers/);
+    assert.doesNotMatch(fs.readFileSync(harness.log, 'utf8'), /MUTATION:/);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('target rejects a locally substituted manifest against the source v2 checkpoint', () => {
+  const harness = createPreflightHarness();
+  try {
+    const backupRoot = path.join(harness.project, 'backups');
+    for (const [fileName, contents] of [
+      [`db_${setId}.dump.gpg`, 'database ciphertext\n'],
+      [`uploads_${setId}.tar.gz.gpg`, 'uploads ciphertext\n'],
+      [`backup_${setId}.manifest.json`, '{"tampered":true}\n'],
+      [`backup_${setId}.manifest.json.asc`, 'signature\n'],
+    ]) fs.writeFileSync(path.join(backupRoot, fileName), contents, { mode: 0o600 });
+    const result = spawnSync('bash', [
+      harness.script, '--restore-target', '--expected-sha', harnessSha,
+      '--checkpoint', harness.checkpoint,
+    ], { cwd: harness.project, encoding: 'utf8', env: harness.env });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Local restore manifest does not match the source checkpoint/);
+    assert.doesNotMatch(fs.readFileSync(harness.log, 'utf8'), /MUTATION:/);
+  } finally {
+    harness.cleanup();
+  }
+});
+
 test('target dry-run rejects stale signed source checkpoints before mutation', () => {
   const harness = createPreflightHarness();
   try {
@@ -396,6 +556,58 @@ test('target dry-run rejects stale signed source checkpoints before mutation', (
       fs.existsSync(harness.log) ? fs.readFileSync(harness.log, 'utf8') : '',
       /MUTATION:/,
     );
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('target reset dry-run binds the exact occupied target and schedule preflight without mutation', () => {
+  const harness = createPreflightHarness();
+  try {
+    fs.rmSync(harness.resetMarker);
+    fs.rmSync(harness.resetSnapshot);
+    const result = spawnSync('bash', [
+      harness.script, '--reset-target', '--expected-sha', harnessSha,
+    ], { cwd: harness.project, encoding: 'utf8', env: harness.env });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, new RegExp(`Approval token: reset-target:${harnessSha}:[a-f0-9]{64}`));
+    const calls = fs.readFileSync(harness.log, 'utf8');
+    assert.match(calls, /READ:sudo/);
+    assert.match(calls, /READ:systemctl:status neryth-monitor\.timer/);
+    assert.match(calls, /READ:target-uploads-empty/);
+    assert.match(calls, /READ:target-redis-empty/);
+    assert.doesNotMatch(calls, /MUTATION:/);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('target reset partial failure leaves writers and schedules stopped before database reset', () => {
+  const harness = createPreflightHarness();
+  try {
+    fs.rmSync(harness.resetMarker);
+    fs.rmSync(harness.resetSnapshot);
+    const dryRun = spawnSync('bash', [
+      harness.script, '--reset-target', '--expected-sha', harnessSha,
+    ], { cwd: harness.project, encoding: 'utf8', env: harness.env });
+    assert.equal(dryRun.status, 0, dryRun.stderr);
+    const approval = dryRun.stdout.match(/Approval token: (reset-target:[^\s]+)/)?.[1];
+    assert.ok(approval);
+    fs.writeFileSync(harness.log, '');
+
+    const applied = spawnSync('bash', [
+      harness.script, '--reset-target', '--expected-sha', harnessSha, '--apply',
+    ], {
+      cwd: harness.project,
+      encoding: 'utf8',
+      env: { ...harness.env, SERVER_SWITCH_DB_TRANSFER_APPROVAL: approval },
+    });
+    assert.equal(applied.status, 94, `${applied.stdout}\n${applied.stderr}`);
+    assert.match(applied.stderr, /Target reset did not complete/);
+    const calls = fs.readFileSync(harness.log, 'utf8');
+    assert.match(calls, /MUTATION:systemctl-stop/);
+    assert.match(calls, /MUTATION:stop/);
+    assert.doesNotMatch(calls, /DROP DATABASE|pg_dump/);
   } finally {
     harness.cleanup();
   }

@@ -436,7 +436,9 @@ Next/last run ve ilk servis çıktıları `journalctl -u <unit>` ile read-back e
 ## 10.1 Dış aday 100 VU / 30 dakika gate
 
 Bu gate, beş dakikalık `07-release-100vu.js` yerel backend/DB regresyon zarfının yerine geçmez; onu
-tamamlayan pre-DNS dış-origin soak’tır. Owner-only (`0600`) manifest şu exact alanları içerir:
+tamamlayan pre-DNS dış-origin soak’tır. Bu bölüm komut sözleşmesini tanımlar; gerçek `--apply` yalnız
+§12.1 target restore + external v4 imza + recovery-key revocation receipt tamamlandıktan sonra koşar.
+Owner-only (`0600`) manifest şu exact alanları içerir:
 
 - release SHA; `https://app.neryth.com`, aday IP ve pinned `neryth-candidate` SSH alias’ı;
 - canonical repo/state yolları ve backend/worker/frontend `sha256:<64hex>` runtime image ID’leri;
@@ -451,30 +453,36 @@ tamamlayan pre-DNS dış-origin soak’tır. Owner-only (`0600`) manifest şu ex
 ./scripts/run-server-switch-candidate-gate.sh --dry-run \
   --expected-sha <full-40hex> \
   --manifest /absolute/private/candidate-manifest.json \
-  --result-dir /absolute/private/candidate-evidence
+  --result-dir /absolute/private/candidate-evidence \
+  --recovery-key-revocation-receipt /home/nerythdeploy/.local/state/neryth/server-switch-recovery-key-revocation-<set-id>.json
 ```
 
-Fixed Neryth originleri normalde yalnız Cloudflare peer IP'lerini kabul eder. Host-override soak
-başlamadan hemen önce target secret store'a birlikte ve yalnız bu pencere için şu iki değer yüklenir:
+Fixed Neryth originleri normalde yalnız Cloudflare peer IP'lerini kabul eder. `--apply` runner'ına
+owner-only environment injection ile birlikte ve yalnız bu pencere için şu iki değer verilir:
 
-- `SERVER_SWITCH_CANDIDATE_SOURCE_CIDR=<runner-public-ip>/32` — tek IPv4 host CIDR;
-- `SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION=<fresh-base64url-secret>` — 43–128 karakter.
+- `NERYTH_CANDIDATE_SOURCE_CIDR=<runner-public-ip>/32` — tek canonical public IPv4 host CIDR;
+- `NERYTH_CANDIDATE_ORIGIN_ATTESTATION=<fresh-base64url-secret>` — 43–128 karakter base64url.
 
-Frontend bu iki değerle yeniden yaratılır. Aynı attestation runner'a güvenli environment injection ile
-`NERYTH_CANDIDATE_ORIGIN_ATTESTATION` adıyla verilir; manifest, argv, log, result veya receipt'e
-yazılmaz. K6 `setup()` önce attested `/api/v1/health` çağrısında exact 200 görmezse 30 dakikalık
-senaryolar başlamaz. CIDR tek başına ya da header tek başına origin kapısını açamaz.
+Runner bu değerleri pinned SSH kanalıyla target frontend'e geçici `SERVER_SWITCH_CANDIDATE_SOURCE_CIDR`
+ve `SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION` olarak uygular. Attestation manifest, argv, log,
+result veya receipt'e yazılmaz. K6 `setup()` önce attested `/api/v1/health` çağrısında exact 200
+görmezse 30 dakikalık senaryolar başlamaz. CIDR tek başına ya da header tek başına origin kapısını
+açamaz.
 
 Load testi dış sistem trafiğidir. Tam bu SHA için action-time owner onayı
 `RUN_SERVER_SWITCH_CANDIDATE_LOAD:<full-40hex>` güvenli secret injection ile verildikten sonra aynı
 komut `--apply` ile çalıştırılır. `RELEASE_EVIDENCE_SIGNING_FINGERPRINT` tam 40-hex pinned private-key
 fingerprint'idir. Runner Host override kullanır, strict SSH ile 15 saniyede bir target resource sample
-alır, threshold ihlalinde non-zero çıkar ve receipt'i detached GPG imzasıyla hemen read-back eder.
+alır, threshold ihlalinde non-zero çıkar ve `candidate-gate-<full-40hex>.json` receipt'ini detached GPG
+imzasıyla hemen read-back eder.
 
 Komut PASS, FAIL, SIGINT veya SIGTERM ile biter bitmez target secret store'dan iki candidate-origin
 değeri de silinir ve frontend normal Compose environment'ıyla yeniden yaratılır. Read-back'te
 no-header ve yanlış-header doğrudan origin istekleri yine bağlantı abort'u almalı; Cloudflare üzerinden
-normal health yeşil kalmalıdır. Bu kapanış yapılmadan receipt DNS/write-enable kanıtı olarak tüketilmez.
+normal health yeşil kalmalıdır. Bu kapanış ayrıca
+`candidate-origin-revocation-<full-40hex>.json` + `.asc` üretir; receipt, bu revocation evidence ve
+imzasının digest'lerini bağlar. Direct-origin revoke receipt oluşmadan candidate receipt DNS veya
+write-enable kanıtı olarak tüketilmez.
 
 DNS onayından hemen önce fresh receipt tekrar tüketilir:
 
@@ -483,12 +491,16 @@ DNS onayından hemen önce fresh receipt tekrar tüketilir:
   --expected-sha <full-40hex> \
   --target-ip <candidate-ip> \
   --receipt /absolute/private/candidate-evidence/candidate-gate-<full-40hex>.json \
-  --signature /absolute/private/candidate-evidence/candidate-gate-<full-40hex>.json.asc
+  --signature /absolute/private/candidate-evidence/candidate-gate-<full-40hex>.json.asc \
+  --revocation-evidence /absolute/private/candidate-evidence/candidate-origin-revocation-<full-40hex>.json \
+  --revocation-signature /absolute/private/candidate-evidence/candidate-origin-revocation-<full-40hex>.json.asc
 ```
 
 Receipt 24 saatten eskiyse; p95 `>=400 ms`; hata `>=%0,5`; herhangi bir 429/drop/hostile failure;
 CPU load/core `>=0,85`; host memory `>=%85`; disk/container sınırı ihlali; SHA/IP/image veya imza
-fingerprint uyuşmazlığı varsa DNS değişimi **NO-GO**dur.
+fingerprint uyuşmazlığı; revocation'ın receipt core'undan eski olması; target env'de geçici key'lerin
+kalması veya direct-origin negatif probe/Cloudflare health read-back'inin bozulması halinde DNS
+değişimi **NO-GO**dur.
 
 ## 11. T-24 saat freeze
 
@@ -544,10 +556,12 @@ Kaynak yazma modu 01:45 sınırına kadar `enabled` kalır.
 ./scripts/set-cutover-write-mode.sh --dry-run \
   --mode blocked --expected-sha <source-full-40hex>
 
-# Dry-run çıktısı owner tarafından o anda onaylandıktan sonra:
+# Dry-run çıktısı owner tarafından o anda onaylandıktan sonra token history'ye yazılmadan okunur:
+read -rsp 'CUTOVER_WRITE_APPROVAL_TOKEN: ' CUTOVER_WRITE_APPROVAL_TOKEN; printf '\n'
 ./scripts/set-cutover-write-mode.sh --apply \
   --mode blocked --expected-sha <source-full-40hex> \
-  --approval-token <fresh-64hex-token>
+  --approval-token "$CUTOVER_WRITE_APPROVAL_TOKEN"
+unset CUTOVER_WRITE_APPROVAL_TOKEN
 ```
 
 Bu komut source SHA ile eski hostta çalıştırılır; target zaten yeni SHA'da blocked olduğunu ayrı
@@ -589,8 +603,33 @@ kaldığını kanıtlar. Owner-only signed checkpoint yalnız bounded sayaçlar�
 içerir; token, credential veya kişisel veri içermez. Checkpoint JSON + `.asc` dosyası güvenli yönetim
 kanalıyla target hosta aktarılır; eski host blocked kalır.
 
-Yeni/target hostta restore dry-run yapılır. Signed checkpoint, exact restore-set availability ve boş hedef
-read-only doğrulandıktan sonra dry-run’ın bastığı
+Yeni/target host her restore denemesinden önce canonical reset akışından geçirilir; "zaten boş" varsayımı
+reset marker'ının yerine geçmez. Target exact SHA'da tracked-clean, `CUTOVER_WRITE_MODE=blocked` ve
+`CUTOVER_CONTROL_PLANE_COMMISSIONING=false` olmalıdır. Redis/uploads sıfır, backend/worker blocked,
+monitor ve WAL systemd unit'leri mevcut değilse reset **NO-GO**dur:
+
+```bash
+./scripts/server-switch-db-transfer.sh \
+  --reset-target --expected-sha <target-full-40hex>
+
+# Dry-run çıktısındaki exact reset-target:<sha>:<preflight-input-sha256> history'ye yazılmadan okunur.
+read -rsp 'SERVER_SWITCH_DB_TRANSFER_APPROVAL: ' SERVER_SWITCH_DB_TRANSFER_APPROVAL; printf '\n'
+export SERVER_SWITCH_DB_TRANSFER_APPROVAL
+./scripts/server-switch-db-transfer.sh \
+  --reset-target --expected-sha <target-full-40hex> --apply
+unset SERVER_SWITCH_DB_TRANSFER_APPROVAL
+```
+
+Apply monitor/WAL schedule'larını ve writer'ları durdurur, app DB session'larını sıfırlar, target DB'nin
+şifreli pre-reset snapshot'ını alır, DB'yi drop/create eder, migration'ları uygular ve migration'ın
+oluşturduğu provider-state satırları dahil tüm domain tablolarını temizler. Başarı receipt'i
+`${NERYTH_STATE_DIR:-$HOME/.local/state/neryth}/server-switch-target-reset-<target-full-40hex>.json`,
+şifreli snapshot ve bunların exact digest'lerini bağlar. Başarıda da hatada da writer, monitor ve WAL
+unit'leri stopped kalır. Aynı SHA için mevcut marker overwrite edilmez; tekrar deneme yeni incelenmiş
+state/incident kararı gerektirir.
+
+Ardından target restore dry-run yapılır. Signed checkpoint, exact restore-set availability, taze target
+reset marker'ı ve boş hedef read-only doğrulandıktan sonra dry-run’ın bastığı
 `restore-target:<target-full-40hex>:<predeploy-set-id>:<preflight-input-sha256>` token'ı ayrı onayla secret
 injection üzerinden aynen verilir; ardından destructive restore uygulanır:
 
@@ -606,39 +645,187 @@ injection üzerinden aynen verilir; ardından destructive restore uygulanır:
   --apply
 ```
 
-Target restore yalnız tüm public domain tabloları, uploads volume’u ve Redis’i boş olan blocked hedefte
-çalışır. Checkpoint imzası ile backup manifest hash’i eşleşmeden decrypt/restore etmez;
+Target restore yalnız tüm public domain tabloları, uploads volume’u ve Redis’i boş olan, canonical reset
+kanıtlı blocked hedefte çalışır. Checkpoint imzası ile backup manifest hash’i eşleşmeden decrypt/restore etmez;
 backend/worker’ı durdurur, `pg_restore`, Prisma migration,
 legacy manual/photo object-storage migration ve source↔target count karşılaştırmasını tamamlar.
 Eski access epoch’larının geçersiz olduğunu ve aktif refresh/device/admin session sayısının sıfır
-kaldığını signed source proof’una karşı yeniden doğrular. Readiness green olduğunda signed target
-evidence v3 üretir; `source_release_sha` signed source checkpoint'in güvenli runtime SHA'sını,
-`release_sha` ise secret migration'ını içeren exact target SHA'yı ayrı ayrı bağlar. Write mode yine
-blocked kalır. Restore
+kaldığını signed source proof’una karşı yeniden doğrular. Readiness green olduğunda targetta **imzasız**
+evidence v4 JSON ve exact `.sha256` sidecar üretir; targetta release-evidence private key bulunmaz ve
+`.asc` üretilmez. `source_release_sha` signed source checkpoint'in güvenli runtime SHA'sını,
+`release_sha` ise secret migration'ını içeren exact target SHA'yı ayrı ayrı bağlar. V4 ayrıca
+`source_backup_manifest_sha256` ve
+`evidence_signing_requirement:{scheme:"openpgp-detached",fingerprint:<RELEASE_EVIDENCE>}` alanlarını
+zorunlu tutar. Write mode yine blocked kalır. Restore
 başladıktan sonraki herhangi bir hata cleanup trap’iyle backend/worker’ı yeniden durdurur; target
 stopped/blocked kalır ve DNS değişmez. Plaintext legacy upload kopyası bu adımda silinmez.
 
-### 02:00
+V4 JSON + `.sha256` pinned SSH ile owner-only trusted workstation'a indirilir. Sidecar'ın digest'i ve
+basename'i read-back edilir; JSON içindeki exact fingerprint yerel
+`RELEASE_EVIDENCE_SIGNING_FINGERPRINT` ile eşleşmelidir. JSON yalnız yerel release-evidence private
+key'le detached-armored imzalanır ve **exactly one** `VALIDSIG` fingerprint read-back edilir. Targeta
+yalnız `.asc` sibling geri yüklenir; targettaki canonical JSON değiştirilmez. Targettaki JSON,
+`.sha256` ve `.asc` deploy-user-owned `0600`, regular ve symlink olmayan dosya değilse candidate/DNS/
+write-enable **NO-GO**dur:
 
-Signed target restore evidence ve source checkpoint birlikte GO almadan bu faz başlamaz. Owner’ın
-Cloudflare mutation onayından hemen önce `verify-server-switch-candidate-receipt.sh` fresh PASS
-vermelidir. Bundan sonra origin exact yeni IP’ye çevrilir. Cache purge yalnız
-scope’u doğrulanmış token ve gereken URL/zone için yapılır. Farklı ağlardan DNS, certificate,
-landing, SPA, API ve blocked-write kontrol edilir.
+```bash
+# Trusted workstation; <set-id> predeploy_YYYYMMDD_HHMMSS biçimindedir.
+scp neryth-candidate:/home/nerythdeploy/.local/state/neryth/server-switch-target-<set-id>.json \
+  /absolute/private/target-evidence/
+scp neryth-candidate:/home/nerythdeploy/.local/state/neryth/server-switch-target-<set-id>.json.sha256 \
+  /absolute/private/target-evidence/
+(cd /absolute/private/target-evidence && sha256sum -c server-switch-target-<set-id>.json.sha256)
+gpg --batch --armor --local-user "$RELEASE_EVIDENCE_SIGNING_FINGERPRINT" \
+  --detach-sign --output /absolute/private/target-evidence/server-switch-target-<set-id>.json.asc \
+  /absolute/private/target-evidence/server-switch-target-<set-id>.json
+gpg --batch --status-fd 1 --verify \
+  /absolute/private/target-evidence/server-switch-target-<set-id>.json.asc \
+  /absolute/private/target-evidence/server-switch-target-<set-id>.json
+scp /absolute/private/target-evidence/server-switch-target-<set-id>.json.asc \
+  neryth-candidate:/home/nerythdeploy/.local/state/neryth/
+ssh neryth-candidate 'chmod 600 "$HOME/.local/state/neryth/server-switch-target-<set-id>.json.asc"'
+```
 
-### 02:00–03:00
+### 12.1 Restore için geçici private key'leri kaldırma
+
+Restore imzası targetta read-back edildikten hemen sonra, candidate/DNS'den **önce**, target
+`BACKUP_SIGNING_FINGERPRINT` değeri source backup signer'dan ayrı, targeta özel backup signer'a
+çevrilmiş olmalıdır. Bu target signer'ın public+secret key'i; source backup signer, recovery recipient/
+encryption subkey ve release-evidence signer'ın yalnız public key'leri target keyring'inde bulunur.
+`RELEASE_EVIDENCE` private key targeta hiçbir anda yüklenmez.
+
+Source backup signer private key targeta yüklenmez. Revocation dry-run/apply, source public key mevcut ve
+secret component sayısı zaten `0` iken geçmelidir. Geçmiş/yanlış provisioning nedeniyle secret component
+varsa script onu temizler; receipt hem `source_backup_secret_components_before` hem de
+`source_backup_secret_components_remaining: 0` değerlerini action-time GPG read-back ile bağlar.
+
+JIT source-signing/decryption secret temizliği canonical script ile yapılır:
+
+```bash
+./scripts/revoke-server-switch-recovery-keys.sh --dry-run \
+  --expected-sha <target-full-40hex> \
+  --target-evidence /home/nerythdeploy/.local/state/neryth/server-switch-target-<set-id>.json \
+  --target-signature /home/nerythdeploy/.local/state/neryth/server-switch-target-<set-id>.json.asc \
+  --source-backup-signer <source-backup-signing-primary-40hex> \
+  --recovery-recipient <recovery-primary-40hex> \
+  --recovery-encryption-subkey <recovery-encryption-subkey-40hex> \
+  --target-backup-signer <target-backup-signing-primary-40hex>
+
+# Dry-run çıktısındaki host/evidence/preflight-bound değer history'ye yazılmadan okunur.
+read -rsp 'SERVER_SWITCH_RECOVERY_KEY_REVOCATION_APPROVAL: ' \
+  SERVER_SWITCH_RECOVERY_KEY_REVOCATION_APPROVAL; printf '\n'
+export SERVER_SWITCH_RECOVERY_KEY_REVOCATION_APPROVAL
+./scripts/revoke-server-switch-recovery-keys.sh --apply \
+  --expected-sha <target-full-40hex> \
+  --target-evidence /home/nerythdeploy/.local/state/neryth/server-switch-target-<set-id>.json \
+  --target-signature /home/nerythdeploy/.local/state/neryth/server-switch-target-<set-id>.json.asc \
+  --source-backup-signer <source-backup-signing-primary-40hex> \
+  --recovery-recipient <recovery-primary-40hex> \
+  --recovery-encryption-subkey <recovery-encryption-subkey-40hex> \
+  --target-backup-signer <target-backup-signing-primary-40hex>
+unset SERVER_SWITCH_RECOVERY_KEY_REVOCATION_APPROVAL
+```
+
+Apply varsa beklenmedik source backup signer secret component'lerini ve recovery recipient/decryption
+secret component'lerini siler; source secret zaten yoksa bunu güvenli/idempotent başlangıç kabul eder.
+Public key'leri ve target backup signer secret'ını korur. Canlı GPG read-back,
+exact host identity, v4 evidence digest+signature, blocked runtime ve commissioning=false tekrar
+doğrulanır. Başarı receipt'i canonical
+`server-switch-recovery-key-revocation-<set-id>.json` + `.sha256` olur. Candidate runner bu receipt'i
+targettan tekrar okur ve signed candidate receipt'e digest/read-back olarak bağlar. Kısmi silme veya
+read-back hatasında backend/worker stopped kalır; PASS receipt üretilmez; candidate/DNS/write-enable
+yasaktır.
+
+### Candidate tamamlandıktan sonra — exact Cloudflare DNS cutover
+
+Externally signed target evidence v4, JIT recovery-key revocation receipt, signed candidate receipt ve
+signed direct-origin revocation birlikte GO almadan bu faz başlamaz. Cloudflare token env dosyası
+owner-only olur ve yalnız Zone DNS edit/read kapsamına sahip exact zone token'ını taşır. Script yalnız
+şu dört proxied `A`, TTL `Auto (1)` kaydını yönetir; CNAME/TXT/MX/CAA dahil başka kayıt yoktur:
+
+Bu zincirde Docker/Compose kullanan bütün local ve pinned-SSH read-back'ler exact `default` Docker
+context'ini, `unix:///var/run/docker.sock` endpoint'ini ve `SkipTLSVerify=false` değerini doğrular.
+`DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, `COMPOSE_PROJECT_NAME` benzeri ambient selector veya
+kalıcı remote context varsa ilk Docker sink'inden önce fail-closed olunur; daemon metadata'sı loglanmaz.
+
+- `neryth.com`
+- `www.neryth.com`
+- `app.neryth.com`
+- `admin.neryth.com`
+
+Önce fresh candidate verifier PASS alınır; ardından Cloudflare script read-only inventory'de zone ID,
+record ID/name/type/content/proxied/TTL ve expected source `86.105.4.3` değerini bağlar. Apply her kayıt
+için ID+before-value compare-and-swap yapar; drift varsa kısmi mutasyonu best-effort source'a geri alıp
+FAIL döner. Inventory ile approval token 15 dakikalık ve target SHA/IP/artifact digest'lerine bağlıdır:
+
+```bash
+./scripts/verify-server-switch-candidate-receipt.sh \
+  --expected-sha <target-full-40hex> --target-ip <candidate-ip> \
+  --receipt /absolute/private/candidate-evidence/candidate-gate-<target-full-40hex>.json \
+  --signature /absolute/private/candidate-evidence/candidate-gate-<target-full-40hex>.json.asc \
+  --revocation-evidence /absolute/private/candidate-evidence/candidate-origin-revocation-<target-full-40hex>.json \
+  --revocation-signature /absolute/private/candidate-evidence/candidate-origin-revocation-<target-full-40hex>.json.asc
+
+./scripts/cloudflare-server-switch-dns.sh --dry-run --direction cutover \
+  --expected-sha <target-full-40hex> --target-ip <candidate-ip> \
+  --token-env-file /absolute/private/cloudflare-dns-token.env \
+  --inventory /absolute/private/cloudflare-dns/cutover-inventory.json \
+  --receipt /absolute/private/cloudflare-dns/cutover-receipt.json \
+  --candidate-receipt /absolute/private/candidate-evidence/candidate-gate-<target-full-40hex>.json \
+  --candidate-signature /absolute/private/candidate-evidence/candidate-gate-<target-full-40hex>.json.asc \
+  --candidate-revocation-evidence /absolute/private/candidate-evidence/candidate-origin-revocation-<target-full-40hex>.json \
+  --candidate-revocation-signature /absolute/private/candidate-evidence/candidate-origin-revocation-<target-full-40hex>.json.asc
+
+# Aynı inventory/artifact'ler ve history'ye yazılmadan okunan fresh dry-run token'ı:
+read -rsp 'CLOUDFLARE_DNS_APPROVAL_TOKEN: ' CLOUDFLARE_DNS_APPROVAL_TOKEN; printf '\n'
+./scripts/cloudflare-server-switch-dns.sh --apply --direction cutover \
+  --expected-sha <target-full-40hex> --target-ip <candidate-ip> \
+  --token-env-file /absolute/private/cloudflare-dns-token.env \
+  --inventory /absolute/private/cloudflare-dns/cutover-inventory.json \
+  --receipt /absolute/private/cloudflare-dns/cutover-receipt.json \
+  --candidate-receipt /absolute/private/candidate-evidence/candidate-gate-<target-full-40hex>.json \
+  --candidate-signature /absolute/private/candidate-evidence/candidate-gate-<target-full-40hex>.json.asc \
+  --candidate-revocation-evidence /absolute/private/candidate-evidence/candidate-origin-revocation-<target-full-40hex>.json \
+  --candidate-revocation-signature /absolute/private/candidate-evidence/candidate-origin-revocation-<target-full-40hex>.json.asc \
+  --approval-token "$CLOUDFLARE_DNS_APPROVAL_TOKEN"
+unset CLOUDFLARE_DNS_APPROVAL_TOKEN
+```
+
+Apply dört kaydı full read-back eder; authoritative ve public resolver sonuçlarını kaydeder ve **imzasız**
+canonical receipt + `.sha256` üretir. Release private key Cloudflare host/token prosesine verilmez.
+Cutover inventory/receipt'inde rollback-only `targetBlockedBindings` alanı exact
+`{attestationSha256:"",signatureSha256:"",observedAt:""}` olur; dolu binding veya rollback
+argümanları cutover yönünde fail-close edilir.
+Trusted workstation sidecar'ı read-back eder, receipt'i local `RELEASE_EVIDENCE` key'iyle detached
+imzalar ve exact-one `VALIDSIG` doğrular:
+
+```bash
+(cd /absolute/private/cloudflare-dns && sha256sum -c cutover-receipt.json.sha256)
+gpg --batch --armor --local-user "$RELEASE_EVIDENCE_SIGNING_FINGERPRINT" \
+  --detach-sign --output /absolute/private/cloudflare-dns/cutover-receipt.json.asc \
+  /absolute/private/cloudflare-dns/cutover-receipt.json
+gpg --batch --status-fd 1 --verify /absolute/private/cloudflare-dns/cutover-receipt.json.asc \
+  /absolute/private/cloudflare-dns/cutover-receipt.json
+```
+
+Farklı ağlardan certificate, landing, SPA, API ve blocked-write kontrol edilir. Bu external imza
+read-back'inin tamamlandığı an `T0`dır; cache purge gerekiyorsa ayrı scoped purge tokenı ve ayrı owner
+onayıyla yapılır, DNS tokenının yetkisi genişletilmez.
+
+### T0–T0+60 dakika — write-blocked observation
 
 Tam 60 dakika yeni sistem blocked kalır. Monitor sürekli green; iki tenant isolation smoke, login,
 read/session, signed webhook retry ve queue observation tamamlanır. Kritik hata varsa yeni sistem
-blocked bırakılır ve DNS eski origin’e çevrilir.
+blocked bırakılır ve yalnız aşağıdaki signed pre-write rollback prosedürü çalıştırılabilir.
 
-### 03:00
+### T0+60 dakika — target write-enable
 
-Tüm GO kayıtlarından sonra, `BACKUP_SIGNING_FINGERPRINT` signed target-restore kanıtının tam
-fingerprint'ine ve `RELEASE_EVIDENCE_SIGNING_FINGERPRINT` 100 VU receipt'inin tam 40-hex
-fingerprint'ine pinlenir. Dört artifact owner-only (`0600`), absolute, canonical ve symlink olmayan
-yollardadır. Dry-run ile apply aynı target IP'yi ve aynı dört artifact'i tüketir; dry-run approval'ı
-bu dosyaların SHA-256 digest'lerini de bağlar:
+Tüm GO kayıtlarından sonra `BACKUP_SIGNING_FINGERPRINT` distinct target backup signer'a,
+`RELEASE_EVIDENCE_SIGNING_FINGERPRINT` ise restore/candidate/revocation/DNS kanıtlarının tam 40-hex
+local signer fingerprint'ine pinlidir. Target restore, candidate, direct-origin revocation ve DNS
+receipt+signature artifact'leri owner-only (`0600`), absolute, canonical ve symlink olmayan yollardadır.
+Canonical recovery-key revocation receipt + `.sha256` target state'te kalır. Dry-run/apply aynı target
+IP'yi ve aynı artifact'leri tüketir; approval bütün digest'leri bağlar:
 
 ```bash
 ./scripts/set-cutover-write-mode.sh --dry-run \
@@ -647,9 +834,14 @@ bu dosyaların SHA-256 digest'lerini de bağlar:
   --target-restore-evidence /home/nerythdeploy/.local/state/neryth/server-switch-target-<predeploy-set-id>.json \
   --target-restore-signature /home/nerythdeploy/.local/state/neryth/server-switch-target-<predeploy-set-id>.json.asc \
   --candidate-receipt /absolute/private/candidate-evidence/candidate-gate-<full-40hex>.json \
-  --candidate-signature /absolute/private/candidate-evidence/candidate-gate-<full-40hex>.json.asc
+  --candidate-signature /absolute/private/candidate-evidence/candidate-gate-<full-40hex>.json.asc \
+  --candidate-revocation-evidence /absolute/private/candidate-evidence/candidate-origin-revocation-<full-40hex>.json \
+  --candidate-revocation-signature /absolute/private/candidate-evidence/candidate-origin-revocation-<full-40hex>.json.asc \
+  --cloudflare-dns-receipt /absolute/private/cloudflare-dns/cutover-receipt.json \
+  --cloudflare-dns-signature /absolute/private/cloudflare-dns/cutover-receipt.json.asc
 
-# Dry-run çıktısı ve rollback boundary owner tarafından o anda onaylandıktan sonra:
+# Dry-run çıktısı ve rollback boundary owner tarafından onaylanır; token history'ye yazılmaz:
+read -rsp 'CUTOVER_WRITE_APPROVAL_TOKEN: ' CUTOVER_WRITE_APPROVAL_TOKEN; printf '\n'
 ./scripts/set-cutover-write-mode.sh --apply \
   --mode enabled --expected-sha <full-40hex> \
   --target-ip <candidate-ip> \
@@ -657,17 +849,26 @@ bu dosyaların SHA-256 digest'lerini de bağlar:
   --target-restore-signature /home/nerythdeploy/.local/state/neryth/server-switch-target-<predeploy-set-id>.json.asc \
   --candidate-receipt /absolute/private/candidate-evidence/candidate-gate-<full-40hex>.json \
   --candidate-signature /absolute/private/candidate-evidence/candidate-gate-<full-40hex>.json.asc \
-  --approval-token <fresh-64hex-token>
+  --candidate-revocation-evidence /absolute/private/candidate-evidence/candidate-origin-revocation-<full-40hex>.json \
+  --candidate-revocation-signature /absolute/private/candidate-evidence/candidate-origin-revocation-<full-40hex>.json.asc \
+  --cloudflare-dns-receipt /absolute/private/cloudflare-dns/cutover-receipt.json \
+  --cloudflare-dns-signature /absolute/private/cloudflare-dns/cutover-receipt.json.asc \
+  --approval-token "$CUTOVER_WRITE_APPROVAL_TOKEN"
+unset CUTOVER_WRITE_APPROVAL_TOKEN
 ```
 
-Script iki imzayı exact pinned fingerprint ile read-back eder; restore ve receipt'in 24 saatten taze,
-receipt'in restore'dan sonra, SHA/IP/path/image/workload/threshold sözleşmelerinin exact olduğunu
-doğrular. Artifact veya imzası dry-run sonrasında değişirse apply mutasyondan önce fail-close olur.
+Script dört detached imzayı exact pinned fingerprint ile read-back eder; restore v4, recovery-key live
+read-back, candidate/direct-origin revocation ve DNS cutover'ın 24 saatten taze ve doğru sırada,
+SHA/IP/path/image/workload/threshold sözleşmelerinin exact olduğunu doğrular. Artifact, canonical JIT
+receipt veya digest dry-run sonrasında değişirse apply mutasyondan önce fail-close olur.
 
-İlk kontrollü write tenant A test work order’dır. Tenant B erişimi reddedilir. Bu ilk başarılı write
-post-write rollback sınırını başlatır ve timestamp incident belgesine yazılır.
+Apply, enabled worker'ı başlatmadan önce target state'te owner-only `0400` canonical
+`server-switch-write-boundary-crossed.json` one-way marker'ını atomik ve overwrite etmeyen biçimde
+yayımlar. `--mode blocked` bu marker'ı silmez. Marker'ın yayımlandığı an post-write rollback sınırıdır;
+worker daha sonra başlatılamasa veya mode tekrar blocked'a alınsa bile target artık pre-write kabul
+edilemez. İlk kontrollü business write tenant A test work order’dır; tenant B erişimi reddedilir.
 
-### 03:00–04:00
+### T0+60 dakika–04:00
 
 Invitation/mail feedback, forgot/reset/change password, work order, photo/manual/RAG, scheduler ve
 queue drain doğrulanır. Error rate/p95, DB connections/locks, disk/memory gözlenir.
@@ -676,17 +877,151 @@ queue drain doğrulanır. Error rate/p95, DB connections/locks, disk/memory göz
 
 ### İlk write öncesi
 
-Yeni sistem blocked kalır; Cloudflare eski origin'e alınır. Eski origin'in checkpoint sonrası hiç
-write almadığı ve yeni origin'de hiç write açılmadığı kanıtlandıktan sonra eski origin read-only
-servis verir. `set-cutover-write-mode.sh` artık kanıtsız hiçbir `enabled` geçişe izin vermez; eski
-hostu yeniden write-enabled yapmak bu target-restore runbook'unun kapsamında değildir ve script
-veya evidence kontrolü bypass edilmez. Incident commander ayrı, imzalı ve hosta bağlı source
-reactivation prosedürü onaylayana kadar iki host da blocked kalır. Yeni state/loglar korunur; iki host
-aynı anda enabled olamaz.
+Bu yol yalnız canonical `server-switch-write-boundary-crossed.json` marker'ı targetta **hiç
+oluşmadıysa** çalışır. Worker'ın o anda stopped olması veya mode'un sonradan blocked yapılması bu
+kanıtın yerine geçmez. Target blocked kalır. DNS'e dokunmadan hemen önce trusted workstation pinned
+SSH üzerinden pre-DNS target-blocked attestation A üretir; script marker varlığında koşulsuz fail eder:
+
+```bash
+./scripts/attest-server-switch-target-blocked.sh \
+  --expected-sha <target-full-40hex> --target-ip <candidate-ip> \
+  --ssh-alias neryth-candidate \
+  --output /absolute/private/prewrite-rollback/target-blocked-pre-dns.json
+```
+
+Attester aynı target deploy lock altında owner-only `0400`
+`/home/nerythdeploy/.local/state/neryth/server-switch-prewrite-rollback-reservation.json` dosyasını
+atomik/non-overwriting yayımlar. Signed attestation reservation path, 64-hex nonce, SHA-256, timestamp ve
+target host-identity digest'ini taşır. Bu rezervasyon mevcutken `set-cutover-write-mode.sh --mode enabled`
+dry-run/apply ve already-enabled fast-path koşulsuz fail eder; symlink veya bozuk reservation incident
+olarak ele alınır, silinerek bypass edilmez.
+
+Cloudflare rollback dry-run/apply attestation A ve detached signature'ını zorunlu alır; her ikisinde de
+canlı target marker-absence/blocked/origin-revoked/SHA/IP ve exact durable reservation read-back yapar.
+Exact dört A kaydını CAS ile
+source `86.105.4.3` değerine döndürür; inventory ve receipt
+`targetBlockedBindings` ile attestation/signature ve reservation tuple'ını bağlar. Cutover yönü bu
+iki argümanı reddeder. Aynı inventory ve action token kullanılır:
+
+```bash
+./scripts/cloudflare-server-switch-dns.sh --dry-run --direction rollback \
+  --expected-sha <target-full-40hex> --target-ip <candidate-ip> \
+  --token-env-file /absolute/private/cloudflare-dns-token.env \
+  --inventory /absolute/private/cloudflare-dns/rollback-inventory.json \
+  --receipt /absolute/private/cloudflare-dns/rollback-receipt.json \
+  --target-blocked-attestation /absolute/private/prewrite-rollback/target-blocked-pre-dns.json \
+  --target-blocked-signature /absolute/private/prewrite-rollback/target-blocked-pre-dns.json.asc
+
+read -rsp 'CLOUDFLARE_DNS_APPROVAL_TOKEN: ' CLOUDFLARE_DNS_APPROVAL_TOKEN; printf '\n'
+./scripts/cloudflare-server-switch-dns.sh --apply --direction rollback \
+  --expected-sha <target-full-40hex> --target-ip <candidate-ip> \
+  --token-env-file /absolute/private/cloudflare-dns-token.env \
+  --inventory /absolute/private/cloudflare-dns/rollback-inventory.json \
+  --receipt /absolute/private/cloudflare-dns/rollback-receipt.json \
+  --target-blocked-attestation /absolute/private/prewrite-rollback/target-blocked-pre-dns.json \
+  --target-blocked-signature /absolute/private/prewrite-rollback/target-blocked-pre-dns.json.asc \
+  --approval-token "$CLOUDFLARE_DNS_APPROVAL_TOKEN"
+unset CLOUDFLARE_DNS_APPROVAL_TOKEN
+
+(cd /absolute/private/cloudflare-dns && sha256sum -c rollback-receipt.json.sha256)
+gpg --batch --armor --local-user "$RELEASE_EVIDENCE_SIGNING_FINGERPRINT" \
+  --detach-sign --output /absolute/private/cloudflare-dns/rollback-receipt.json.asc \
+  /absolute/private/cloudflare-dns/rollback-receipt.json
+gpg --batch --status-fd 1 --verify /absolute/private/cloudflare-dns/rollback-receipt.json.asc \
+  /absolute/private/cloudflare-dns/rollback-receipt.json
+```
+
+DNS rollback receipt external imzasından **sonra** trusted workstation fresh post-DNS attestation B
+üretir. Bu ikinci örnek targetın hâlâ blocked, candidate origin exception'ı kaldırılmış, exact target
+SHA/IP/image'lerde, canonical marker'ı absent ve `targetWriteBoundary` `not-crossed` olduğunu yeniden
+kanıtlar. B ayrıca A/DNS receipt'teki aynı durable reservation tuple'ını yeniden bağlar. A ve B aynı
+dosya olamaz; stale veya farklı reservation taşıyan attestation source reactivation'da kabul edilmez:
+
+```bash
+./scripts/attest-server-switch-target-blocked.sh \
+  --expected-sha <target-full-40hex> --target-ip <candidate-ip> \
+  --ssh-alias neryth-candidate \
+  --output /absolute/private/prewrite-rollback/target-blocked-post-dns.json
+```
+
+Signed DNS rollback + fresh post-DNS target-blocked B artifact'leri source deploy user'a owner-only
+aktarılır. Pre-DNS A yalnız DNS rollback'in güvenlik girdisi ve receipt binding'idir. Source
+reactivation üç ayrı fazdır: source host önce canonical host/env/image/procedure-bound authorization
+JSON üretir; JSON trusted workstation'a çekilip local RELEASE key'le imzalanır; source signed dry-run
+15 dakikalık single-use token üretir; apply ancak aynı digest'lerle bu tokenı tüketir:
+
+```bash
+# Signed rollback evidence'i source owner-only state'e aktar ve 0600 read-back et.
+scp /absolute/private/cloudflare-dns/rollback-receipt.json \
+  /absolute/private/cloudflare-dns/rollback-receipt.json.asc \
+  /absolute/private/prewrite-rollback/target-blocked-post-dns.json \
+  /absolute/private/prewrite-rollback/target-blocked-post-dns.json.asc \
+  neryth:/home/kaan/.local/state/neryth/
+ssh neryth 'chmod 600 "$HOME/.local/state/neryth/rollback-receipt.json" \
+  "$HOME/.local/state/neryth/rollback-receipt.json.asc" \
+  "$HOME/.local/state/neryth/target-blocked-post-dns.json" \
+  "$HOME/.local/state/neryth/target-blocked-post-dns.json.asc"'
+
+# Source host: evidence doğrula ve canonical authorization üret.
+./scripts/reactivate-server-switch-source.sh --prepare \
+  --expected-sha <source-full-40hex> --target-sha <target-full-40hex> --target-ip <candidate-ip> \
+  --dns-rollback-receipt /home/kaan/.local/state/neryth/rollback-receipt.json \
+  --dns-rollback-signature /home/kaan/.local/state/neryth/rollback-receipt.json.asc \
+  --target-blocked-attestation /home/kaan/.local/state/neryth/target-blocked-post-dns.json \
+  --target-blocked-signature /home/kaan/.local/state/neryth/target-blocked-post-dns.json.asc \
+  --authorization /home/kaan/.local/state/neryth/server-switch-source-reactivation-<source-full-40hex>.json
+
+# Trusted workstation: authorization'ı indir, local RELEASE key'le imzala/read-back et, yalnız .asc'yi döndür.
+scp neryth:/home/kaan/.local/state/neryth/server-switch-source-reactivation-<source-full-40hex>.json \
+  /absolute/private/prewrite-rollback/
+gpg --batch --armor --local-user "$RELEASE_EVIDENCE_SIGNING_FINGERPRINT" \
+  --detach-sign --output /absolute/private/prewrite-rollback/server-switch-source-reactivation-<source-full-40hex>.json.asc \
+  /absolute/private/prewrite-rollback/server-switch-source-reactivation-<source-full-40hex>.json
+gpg --batch --status-fd 1 --verify \
+  /absolute/private/prewrite-rollback/server-switch-source-reactivation-<source-full-40hex>.json.asc \
+  /absolute/private/prewrite-rollback/server-switch-source-reactivation-<source-full-40hex>.json
+scp /absolute/private/prewrite-rollback/server-switch-source-reactivation-<source-full-40hex>.json.asc \
+  neryth:/home/kaan/.local/state/neryth/
+
+# Source host: signed dry-run, sonra aynı artifact'ler + fresh token ile apply.
+./scripts/reactivate-server-switch-source.sh --dry-run \
+  --expected-sha <source-full-40hex> --target-sha <target-full-40hex> --target-ip <candidate-ip> \
+  --dns-rollback-receipt /home/kaan/.local/state/neryth/rollback-receipt.json \
+  --dns-rollback-signature /home/kaan/.local/state/neryth/rollback-receipt.json.asc \
+  --target-blocked-attestation /home/kaan/.local/state/neryth/target-blocked-post-dns.json \
+  --target-blocked-signature /home/kaan/.local/state/neryth/target-blocked-post-dns.json.asc \
+  --authorization /home/kaan/.local/state/neryth/server-switch-source-reactivation-<source-full-40hex>.json \
+  --authorization-signature /home/kaan/.local/state/neryth/server-switch-source-reactivation-<source-full-40hex>.json.asc
+
+read -rsp 'SOURCE_REACTIVATION_APPROVAL_TOKEN: ' SOURCE_REACTIVATION_APPROVAL_TOKEN; printf '\n'
+./scripts/reactivate-server-switch-source.sh --apply \
+  --expected-sha <source-full-40hex> --target-sha <target-full-40hex> --target-ip <candidate-ip> \
+  --dns-rollback-receipt /home/kaan/.local/state/neryth/rollback-receipt.json \
+  --dns-rollback-signature /home/kaan/.local/state/neryth/rollback-receipt.json.asc \
+  --target-blocked-attestation /home/kaan/.local/state/neryth/target-blocked-post-dns.json \
+  --target-blocked-signature /home/kaan/.local/state/neryth/target-blocked-post-dns.json.asc \
+  --authorization /home/kaan/.local/state/neryth/server-switch-source-reactivation-<source-full-40hex>.json \
+  --authorization-signature /home/kaan/.local/state/neryth/server-switch-source-reactivation-<source-full-40hex>.json.asc \
+  --approval-token "$SOURCE_REACTIVATION_APPROVAL_TOKEN"
+unset SOURCE_REACTIVATION_APPROVAL_TOKEN
+```
+
+Source apply Caddy ve worker'ı önce fence eder; backend exact source image ile enabled/healthy olmadan
+worker başlamaz. `.env`/backend/worker mutasyonundan hemen önce pinned `neryth-candidate` SSH read-back'i
+exact reservation SHA/nonce/host identity, target blocked mode ve marker absence'i target deploy lock
+altında yeniden doğrular. Worker start source write-boundary'dir; worker sonrası ve Caddy öncesi aynı
+reservation'ın hâlâ kalıcı olduğu tekrar okunur. Reservation target decommission veya imzalı incident
+reconciliation tamamlanana dek kaldırılmaz. Bu noktaya dek hata source'u tekrar blocked'a
+alır; worker başladıktan sonraki hata Caddy'yi fenced tutup forward-fix ister. Script dışı `.env`
+değişikliği veya `set-cutover-write-mode.sh --mode enabled` ile source açmak yasaktır.
+Source ile target hiçbir anda eşzamanlı write kabul etmez.
 
 ### İlk write sonrası
 
-DNS-only rollback **çalıştırılmaz**. Incident commander şu kararlardan birini seçer:
+Canonical write-boundary marker yayımlandıktan sonra `cloudflare-server-switch-dns.sh --direction
+rollback`, target-blocked attestation ve source-reactivation prosedürü **çalıştırılmaz**. Marker worker
+başlamamış, worker tekrar durmuş veya mode yeniden blocked olmuş olsa da kalıcıdır.
+DNS-only rollback yasaktır. Incident commander şu kararlardan birini seçer:
 
 - exact image üzerinde forward-fix;
 - migration/write etkisi analiz edilmiş image rollback;

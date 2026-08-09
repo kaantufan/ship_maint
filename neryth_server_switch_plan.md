@@ -25,7 +25,8 @@ Değişmezler:
 - Üretim sırları Git’e, komut satırına, loga veya commissioning kanıtına yazılmaz.
 - Uygulama dosyaları ve yedekler iki ayrı private B2 kovası ve iki ayrı credential ile çalışır.
 - Üretimde local storage kabul edilmez; bakım fotoğrafları ve manualler object storage’a gider.
-- İlk yeni-sistem yazısından sonra DNS’i tek başına eski sisteme çevirmek rollback değildir.
+- Target one-way write-boundary marker'ı yayımlandıktan sonra DNS’i tek başına eski sisteme çevirmek
+  rollback değildir; marker worker başlamasa veya mode tekrar blocked olsa bile kalıcıdır.
 
 ## 2. Yetki ve durma noktaları
 
@@ -327,6 +328,9 @@ freshness marker atomik yazılır.
 - `last-wal-archive.json` yaşı 3.900 saniyeyi geçerse monitor fail eder. Böylece RPO ≤ 1 saat.
 - `scripts/pitr-base-backup.sh` düzenli physical base, system identifier/timeline/start-end LSN/WAL
   sınırlarını signed manifestte tutar.
+- Base-backup sonrası WAL convergence toplam 900 saniyelik monoton sınırla çalışır; her
+  `wal-archive.sh` çağrısı yalnız kalan süreyle hard-timeout altında koşturulur. Tek bir yavaş B2/rclone
+  çağrısı bu sınırı aşarsa base commit edilmez ve shared backup lock fail-closed bırakılır.
 
 ### 11.3 PITR drill
 
@@ -412,8 +416,13 @@ Dış aday gate’inde p95 `<400 ms`, HTTP/uygulama hata oranı `<%0,5`, `429=0`
 ve isolation/RBAC hata toleransı `0`dır. Yük boyunca en az 118 read-only host örneği toplanır; CPU
 load/core `<0,85`, host memory `<%85`, disk `<%80`, container memory `<%80` kalır. Exact release SHA,
 backend/worker/frontend image ID’leri, target IP, Host override, süre, metrikler ve sanitized hostile
-sonuçları pinned GPG fingerprint ile imzalı receipt’e girer. Taze receipt ve imzası
-`verify-server-switch-candidate-receipt.sh` ile tekrar doğrulanmadan DNS fazı **NO-GO**dur.
+sonuçları pinned GPG fingerprint ile imzalı receipt’e girer. Candidate çalışmadan önce canonical
+`server-switch-recovery-key-revocation-<set-id>.json` + `.sha256` targetta canlı read-back edilir ve
+digest/key inventory signed candidate receipt'e bağlanır. Test biter bitmez transient origin CIDR+
+attestation targettan kaldırılır; direct-origin no-header/wrong-header abort ve Cloudflare health
+kanıtını taşıyan `candidate-origin-revocation-<sha>.json` + `.asc` üretilir. Taze candidate receipt,
+direct-origin revocation evidence ve iki detached imza `verify-server-switch-candidate-receipt.sh`
+ile tekrar doğrulanmadan DNS fazı **NO-GO**dur.
 DB-backed opt-in testler gerçek PostgreSQL 16/pgvector disposable DB’de çalışır.
 
 Her task bağımsız spec ve code review alır. Critical/Important bulgu kapanmadan entegrasyon olmaz.
@@ -463,61 +472,123 @@ parola ve tam email adresi içermez.
   backup, WAL commit, sabit kritik sayımlar + insert/update/delete sayaçları ve yalnız bounded
   sayaçlar/epoch hash’i taşıyan signed source checkpoint üretir. Bu sayede eski origin pre-write
   rollbackte medya açısından da tamdır; restore edilen hedefte eski oturumlar kullanılamaz.
-- Signed checkpoint targeta güvenli kanaldan aktarılır. Targetta ayrı destructive-restore onayıyla
-  `server-switch-db-transfer.sh --restore-target` çalışır: exact manifest/cipher doğrulama, boş-target
-  guard (bütün domain tabloları + uploads volume + Redis), pg_restore, Prisma migration, legacy
+- Signed checkpoint targeta güvenli kanaldan aktarılır. Target, "zaten boş" kabulü yapmadan önce
+  `server-switch-db-transfer.sh --reset-target` dry-run + exact action-time token ile monitor/WAL ve
+  writer'ları durdurur, encrypted pre-reset snapshot alır, DB drop/create+migrate yapar, migration-seeded
+  provider state dahil bütün domain tablolarını sıfırlar ve canonical target-reset receipt üretir.
+  Reset başarı/hatasında writer ve schedule'lar stopped kalır. Ayrı destructive-restore onayıyla
+  `server-switch-db-transfer.sh --restore-target` çalışır: exact manifest/cipher doğrulama, taze reset+
+  boş-target guard (bütün domain tabloları + uploads volume + Redis), pg_restore, Prisma migration, legacy
   protected-media object-storage migration, extension,
   source↔target sayım, sıfır aktif refresh/device/admin session + access epoch ve application readiness
   kanıtı tamamlanır. Her iki modun dry-run’ı ortak read-only preflight’i gerçekten çalıştırır; üretilen
   input-digest token’ı apply sırasında mutation’dan hemen önce aynı girdilerle yeniden doğrulanır.
-- Signed target restore evidence oluşmadan DNS fazı NO-GO’dur; target write mode blocked kalır.
-- Son 24 saat içinde üretilmiş signed external-candidate receipt exact target IP/SHA ve üç runtime
-  image ID’si için yeniden doğrulanmadan Cloudflare mutation onayı istenmez.
+- Restore targetta release private key kullanmaz; canonical **imzasız** target evidence v4 + `.sha256`
+  üretir. V4 source checkpoint+backup manifest digest'lerini, source/target SHA'larını ve exact external
+  `RELEASE_EVIDENCE` fingerprint requirement'ını bağlar. Trusted workstation sidecar'ı read-back edip
+  JSON'u local RELEASE key'le detached imzalar, exact-one `VALIDSIG` doğrular ve yalnız `.asc` sibling'i
+  targeta geri yollar. Bu external imza oluşmadan DNS fazı NO-GO’dur; target blocked kalır.
+- External v4 imza sonrası, candidate/DNS'den önce target `.env` distinct target backup signer'a geçirilir.
+  Targetta source backup signer'ın yalnız public key'i bulunması beklenen güvenli durumdur;
+  `revoke-server-switch-recovery-keys.sh` varsa beklenmedik source signer secret component'lerini ve JIT
+  recovery/decrypt secret'ını siler. Public key'leri, distinct target backup signer secret'ını ve RELEASE
+  public-only durumunu canlı doğrular; receipt source secret `before` ve `remaining=0` sayılarını bağlar.
+  Canonical revocation receipt + `.sha256` yoksa veya kısmi silme olduysa writer stopped kalır ve cutover
+  NO-GO'dur.
+- Son 24 saat içinde, restore ve recovery-key revocation sonrasında üretilmiş signed external-candidate
+  receipt + signed direct-origin revocation exact target IP/SHA ve üç runtime image ID’si için yeniden
+  doğrulanmadan Cloudflare mutation onayı istenmez.
+- Candidate, verifier, target attester, DNS rollback ve write-mode/source-reactivation Docker okumaları
+  yalnız `default` context + `unix:///var/run/docker.sock` + `SkipTLSVerify=false` canlı metadata'sıyla
+  çalışır. Ambient Docker/Compose değişkeni, kalıcı remote context veya farklı endpoint görülürse kanıt
+  üretilmeden fail-closed olunur.
 
-### 02:00–02:15 — DNS origin değişimi
+### Candidate/JIT gate sonrası — exact DNS origin değişimi
 
-- Cloudflare origin exact yeni IP’ye çevrilir; gerekiyorsa ilgili cache exact token’la purge edilir.
+- `cloudflare-server-switch-dns.sh` yalnız `neryth.com`, `www.neryth.com`, `app.neryth.com` ve
+  `admin.neryth.com` proxied A/TTL Auto kayıtlarını exact record ID+before-value CAS ile yeni IP’ye
+  çevirir. Dry-run inventory/15 dakikalık action token exact target SHA/IP, signed candidate ve signed
+  direct-origin revocation digest'lerine bağlıdır; herhangi bir drift/kısmi apply fail-closed rollback
+  dener. CNAME/TXT/MX/CAA mutation kapsam dışıdır.
+- Apply full Cloudflare read-back + authoritative/public DNS evidence sonrası **imzasız** canonical
+  receipt + `.sha256` üretir. Receipt yalnız trusted workstation'daki local RELEASE private key'le
+  detached imzalanır; provider prosesine release private key verilmez. Exact-one `VALIDSIG` read-back
+  tamamlanınca bu an `T0` olarak yazılır. Cutover receipt'inde rollback-only `targetBlockedBindings`
+  üç alanı da exact boş olur; dolu binding veya rollback attestation argümanı fail-close edilir.
+  Gerekiyorsa cache purge ayrı scoped token/onayla yapılır.
 - Farklı ağlardan DNS/TLS/landing/SPA/API/worker doğrulanır.
 - Write istekleri canonical 503 `CUTOVER_WRITES_BLOCKED` dönmeye devam etmelidir.
 
-### 02:15–03:00 — 60 dakikalık blocked gözlem
+### T0–T0+60 dakika — blocked gözlem
 
 - Login read/session bootstrap, tenant çözümü ve health kontrolleri yapılır.
 - Signed SendGrid callback 503 retry davranışı ve provider backlog gözlenir.
 - SHA/image digest, DB/Redis/worker/frontend, queue, cert, disk/memory, Sentry ve uptime green olur.
 - Kimlik/mail commissioning’in destructive olmayan adımları ve iki-tenant isolation smoke tamamlanır.
 
-Bu 60 dakikada yeni sistem business write kabul etmez; eski sistem de blocked kalır. Böylece DNS’i
-eskiye döndürüp yalnız eskiyi yeniden enabled yapmak hâlâ temiz bir pre-write rollback’tir. Eski ve
-yeni origin hiçbir anda eşzamanlı write kabul etmez.
+Bu 60 dakikada yeni sistem business write kabul etmez; eski sistem de blocked kalır. Pre-write rollback
+gerekirse önce targetın exact SHA/IP/image, blocked, origin-revoked ve canonical
+`server-switch-write-boundary-crossed.json` marker-absence ve `targetWriteBoundary=not-crossed`
+durumu target deploy lock altında owner-only `0400`
+`server-switch-prewrite-rollback-reservation.json` atomik yayımlanarak signed pre-DNS attestation A ile
+kanıtlanır. DNS rollback dry-run/apply bu A kanıtı + imzasını ve canlı target read-back'ini zorunlu
+alarak canonical dört-record CAS receipt'i üretir; reservation path/nonce/SHA/time/host-identity tuple'ı
+inventory ve receipt'e bağlanır, receipt external local RELEASE key'le imzalanır. Rezervasyon varken
+target write-enable her durumda fail-closed olur. DNS dönüşünden sonra fresh signed post-DNS attestation
+B aynı kalıcı rezervasyonu yeniden bağlar; source yalnız bu B kanıtı ve
+signed DNS receipt ile
+`reactivate-server-switch-source.sh --prepare` → local signed host-bound authorization → `--dry-run`
+→ fresh tokenlı `--apply` zinciriyle açılır. Apply source writer mutasyonundan hemen önce ve worker
+başladıktan sonra pinned SSH ile aynı rezervasyonu canlı okur; rezervasyon target decommission/reconciliation
+tamamlanana dek silinmez. Script dışı `.env` veya genel write-mode enable bypass'ı
+yasaktır. Eski ve yeni origin hiçbir anda eşzamanlı write kabul etmez.
 Blocked gözlem bitince hedefteki commissioning bayrağı `false` yapılır ve dışarıdan tekrar read-back
 edilir; write-mode enable kararı bundan sonra alınır.
 Enable scripti deploy ile aynı lock’u alır ve release manifestindeki immutable backend/worker image
 ID’lerini override olarak kullanır. Caddy önce durdurulur; backend exact identity/health/mode kontrolleri
-geçmeden worker başlatılmaz. Enabled worker’ın startı post-write sınırıdır; worker green ve tüm identity
-kanıtı exact olmadan Caddy açılmaz. Bu sınırdan sonraki hata otomatik rollback yapılamaz, public edge
-fenced tutularak forward-fix edilir.
+geçmeden worker başlatılmaz. Worker başlamadan hemen önce owner-only `0400` canonical
+`server-switch-write-boundary-crossed.json` one-way marker'ı atomik/non-overwriting yayımlanır. Bu marker
+post-write sınırıdır ve sonraki blocked geçişiyle silinmez; worker start başarısız olsa bile pre-write
+rollback artık yasaktır. Worker green ve tüm identity kanıtı exact olmadan Caddy açılmaz. Bu sınırdan
+sonraki hata otomatik rollback yapılamaz, public edge fenced tutularak forward-fix edilir.
 
-### 03:00 — Yazma açma kararı
+### T0+60 dakika — Yazma açma kararı
 
 Tüm gate sahipleri GO vermeden aşağıdaki komut çalışmaz:
 
 ```bash
 ./scripts/set-cutover-write-mode.sh --dry-run \
-  --mode enabled --expected-sha <tam-sha>
+  --mode enabled --expected-sha <tam-sha> --target-ip <candidate-ip> \
+  --target-restore-evidence <absolute-target-v4.json> \
+  --target-restore-signature <absolute-target-v4.json.asc> \
+  --candidate-receipt <absolute-candidate.json> \
+  --candidate-signature <absolute-candidate.json.asc> \
+  --candidate-revocation-evidence <absolute-origin-revocation.json> \
+  --candidate-revocation-signature <absolute-origin-revocation.json.asc> \
+  --cloudflare-dns-receipt <absolute-cutover-dns.json> \
+  --cloudflare-dns-signature <absolute-cutover-dns.json.asc>
 
 # Dry-run makbuzu incelenip o anda açık onay verildikten sonra:
 ./scripts/set-cutover-write-mode.sh --apply \
-  --mode enabled --expected-sha <tam-sha> \
+  --mode enabled --expected-sha <tam-sha> --target-ip <candidate-ip> \
+  --target-restore-evidence <absolute-target-v4.json> \
+  --target-restore-signature <absolute-target-v4.json.asc> \
+  --candidate-receipt <absolute-candidate.json> \
+  --candidate-signature <absolute-candidate.json.asc> \
+  --candidate-revocation-evidence <absolute-origin-revocation.json> \
+  --candidate-revocation-signature <absolute-origin-revocation.json.asc> \
+  --cloudflare-dns-receipt <absolute-cutover-dns.json> \
+  --cloudflare-dns-signature <absolute-cutover-dns.json.asc> \
   --approval-token <dry-run-tek-kullanimlik-token>
 ```
 
-Token yalnız 15 dakika geçerlidir ve SHA, mevcut/hedef kip, `.env`, release manifesti ve runtime
-image ID’lerine bağlıdır; apply hemen önce TOCTOU recheck yapar. Backend/worker restart, health ve
+Token yalnız 15 dakika geçerlidir ve SHA, mevcut/hedef kip, `.env`, release manifesti, runtime
+image ID’leri, target v4, recovery-key revocation live read-back, candidate, direct-origin revocation
+ve signed DNS receipt digest'lerine bağlıdır; apply hemen önce TOCTOU recheck yapar. Backend/worker restart, health ve
 env atomicity doğrulanır. İlk kontrollü yazma tenant A test iş
 emridir; tenant B’den görünmediği kanıtlanır. Sonra gerçek trafik açılır.
 
-### 03:00–04:00 — Forward validation
+### T0+60 dakika–04:00 — Forward validation
 
 - Tenant-access invitation + gerçek teslim/feedback;
 - login, forgot/reset/change password;
@@ -525,8 +596,9 @@ emridir; tenant B’den görünmediği kanıtlanır. Sonra gerçek trafik açıl
 - queue drain ve scheduler registration;
 - error rate, p95, DB locks/connections ve resource trends izlenir.
 
-İlk yeni-sistem yazısı **rollback boundary**dir. Bu noktadan sonra eski origin’e yalnız DNS dönüşü
-yapılmaz. Karar `forward-fix` veya onaylı veri uzlaştırmalı disaster recovery’dir.
+Canonical one-way marker'ın worker başlamadan hemen önce yayımlanması **rollback boundary**dir. Bu
+noktadan sonra eski origin’e yalnız DNS dönüşü yapılmaz. Karar `forward-fix` veya onaylı veri
+uzlaştırmalı disaster recovery’dir.
 
 ## 16. GO / NO-GO matrisi
 
@@ -553,16 +625,33 @@ Her NO-GO kayıt altına alınır; “şimdilik geçsin” istisnası yoktur.
 
 ### Pre-write rollback
 
-`CUTOVER_WRITE_MODE=blocked` iken:
+`CUTOVER_WRITE_MODE=blocked` ve canonical write-boundary marker **absent** iken:
 
-1. Yeni origin’de write mode blocked kalır.
-2. Cloudflare origin eski IP’ye alınır.
-3. Dışarıdan eski sistem health ve write doğrulanır.
-4. Yeni sistem log/DB/object kanıtı korunur; failure analysis yapılır.
+1. Yeni origin’de write mode blocked kalır. `attest-server-switch-target-blocked.sh` DNS mutasyonundan
+   hemen önce target deploy lock altında owner-only `0400` durable rollback reservation yayımlar ve
+   path/nonce/SHA/time/host-identity tuple'ını pre-DNS attestation A'ya bağlar; marker varsa koşulsuz fail
+   eder. Reservation varken target enable yasaktır.
+2. `cloudflare-server-switch-dns.sh --direction rollback` dry-run/apply A + detached signature'ı
+   zorunlu tüketir, canlı target marker-absence/blocked/origin-revoked/SHA/IP read-back yapar ve exact
+   dört-record CAS uygular. Inventory/receipt `targetBlockedBindings` ile A digest'lerini bağlar; unsigned
+   receipt + `.sha256` trusted workstation'da RELEASE key'le detached imzalanır.
+3. DNS rollback ve receipt imzasından sonra fresh post-DNS attestation B üretilir. A ve B aynı artifact
+   değildir; B targetın hâlâ blocked ve boundary marker absent olduğunu ve aynı durable reservation'ın
+   değişmeden kaldığını yeniden kanıtlar.
+4. Signed DNS receipt ve B source'a owner-only aktarılır. `reactivate-server-switch-source.sh --prepare`
+   canonical source host/env/image/procedure-bound authorization üretir; trusted workstation bunu local
+   RELEASE key'le imzalar. Source `--dry-run` 15 dakikalık token üretir; `--apply` aynı artifact/digest'le
+   backend'i fenced doğrular; source writer mutasyonundan hemen önce pinned target SSH ile exact
+   reservation'ı yeniden okur, ardından source worker write-boundary'yi kontrollü geçer ve Caddy öncesi
+   reservation persistence'ı tekrar kanıtlar.
+5. Yeni sistem log/DB/object kanıtı korunur; failure analysis yapılır. Source ile target hiçbir anda
+   eşzamanlı write kabul etmez.
 
 ### Post-write olay
 
-İlk write sonrası eski sunucu stale’dır. Seçenekler:
+Canonical write-boundary marker yayımlandıktan sonra eski sunucu stale kabul edilir. Worker başlamamış,
+worker durmuş veya mode tekrar blocked olmuş olsa bile `cloudflare-server-switch-dns.sh --direction
+rollback`, target blocked attestation ve source reactivation prosedürü çalıştırılmaz. Seçenekler:
 
 - aynı SHA üzerinde forward-fix;
 - yeni sistemin transaction/object/outbox state’ini koruyarak exact image rollback;
@@ -615,8 +704,11 @@ aldığını teyit eder. Aynı kişi tek başına deploy, doğrulama ve GO imzas
 - [ ] Gerçek invitation/reset teslimi, SPF/DKIM/DMARC ve SendGrid feedback green
 - [ ] Photo/manual private object storage, RAG ve deletion outbox green
 - [ ] Nightly signed backup, WAL RPO ve `<4h` PITR drill green
+- [ ] Target reset receipt + encrypted snapshot, external-signed target evidence v4 green
+- [ ] JIT source/recovery secret revocation receipt + canlı public/target-signer read-back green
 - [ ] Monitor failure alert ve independent uptime handoff green
-- [ ] Full quality/security/E2E/rehearsal/100 VU gate green
+- [ ] Full quality/security/E2E/rehearsal/100 VU + signed direct-origin revocation gate green
+- [ ] Cloudflare exact dört-A CAS receipt + external local RELEASE imzası green
 - [ ] Pazar 02:00–04:00 ekip ve rollback yetkisi hazır
 - [ ] İlk 60 dakika write-blocked tamamlandı
 - [ ] İlk write öncesi son GO kaydı alındı

@@ -1,6 +1,6 @@
 #!/bin/bash
 # restore-offsite.sh — Backblaze B2'dan yedek indir ve restore et
-# Usage: ./scripts/restore-offsite.sh SET_ID
+# Usage: ./scripts/restore-offsite.sh SET_ID [--ciphertext-only]
 # Example: ./scripts/restore-offsite.sh scheduled_20260716_030000
 
 set -euo pipefail
@@ -18,8 +18,15 @@ if [ -f "${PROJECT_DIR}/.env" ]; then
 fi
 
 SET_ID="${1:-}"
+CIPHERTEXT_ONLY=false
+if [ "${2:-}" = --ciphertext-only ] && [ "$#" -eq 2 ]; then
+    CIPHERTEXT_ONLY=true
+elif [ "$#" -gt 1 ]; then
+    echo "Usage: $0 SET_ID [--ciphertext-only]" >&2
+    exit 2
+fi
 if [ -z "$SET_ID" ]; then
-    echo "Usage: $0 SET_ID"
+    echo "Usage: $0 SET_ID [--ciphertext-only]"
     echo ""
     echo "Examples:"
     echo "  $0 scheduled_20260716_030000"
@@ -66,11 +73,18 @@ DB_GPG_OUTPUT="${DB_OUTPUT}.gpg"
 UPLOADS_GPG_OUTPUT="${UPLOADS_OUTPUT}.gpg"
 MANIFEST_OUTPUT="${BACKUP_DIR}/backup_${SET_ID}.manifest.json"
 SIGNATURE_OUTPUT="${MANIFEST_OUTPUT}.asc"
-DB_TEMP="${BACKUP_DIR}/.db_${SET_ID}_$$.dump.tmp"
-UPLOADS_TEMP="${BACKUP_DIR}/.uploads_${SET_ID}_$$.tar.gz.tmp"
-DB_GPG_TEMP="${DB_TEMP}.gpg"
-UPLOADS_GPG_TEMP="${UPLOADS_TEMP}.gpg"
-MANIFEST_TEMP="${BACKUP_DIR}/.backup_${SET_ID}_$$.manifest.json.tmp"
+PRIVATE_TEMP_ROOT="${TMPDIR:-/tmp}"
+if [ -L "$PRIVATE_TEMP_ROOT" ] || [ ! -d "$PRIVATE_TEMP_ROOT" ]; then
+    echo "❌ Private temporary root must be a real directory."
+    exit 1
+fi
+RESTORE_TEMP_DIR=$(mktemp -d "${PRIVATE_TEMP_ROOT%/}/neryth-offsite-restore.XXXXXX")
+chmod 700 "$RESTORE_TEMP_DIR"
+DB_TEMP="${RESTORE_TEMP_DIR}/database.dump"
+UPLOADS_TEMP="${RESTORE_TEMP_DIR}/uploads.tar.gz"
+DB_GPG_TEMP="${RESTORE_TEMP_DIR}/database.dump.gpg"
+UPLOADS_GPG_TEMP="${RESTORE_TEMP_DIR}/uploads.tar.gz.gpg"
+MANIFEST_TEMP="${RESTORE_TEMP_DIR}/backup.manifest.json"
 SIGNATURE_TEMP="${MANIFEST_TEMP}.asc"
 RESTORE_COMPLETE=false
 DB_OUTPUT_CREATED=false
@@ -82,9 +96,10 @@ SIGNATURE_OUTPUT_CREATED=false
 SIGNED_MANIFEST_PRESENT=false
 
 cleanup_restore_partials() {
-    rm -f -- \
-        "$DB_TEMP" "$UPLOADS_TEMP" "$DB_GPG_TEMP" "$UPLOADS_GPG_TEMP" \
-        "$MANIFEST_TEMP" "$SIGNATURE_TEMP"
+    case "$RESTORE_TEMP_DIR" in
+        "${PRIVATE_TEMP_ROOT%/}/neryth-offsite-restore."*) rm -rf -- "$RESTORE_TEMP_DIR" ;;
+        *) echo "❌ Refusing unsafe temporary restore cleanup path." >&2 ;;
+    esac
     if [ "$RESTORE_COMPLETE" != true ]; then
         if [ "$DB_OUTPUT_CREATED" = true ]; then rm -f -- "$DB_OUTPUT"; fi
         if [ "$UPLOADS_OUTPUT_CREATED" = true ]; then rm -f -- "$UPLOADS_OUTPUT"; fi
@@ -96,9 +111,11 @@ cleanup_restore_partials() {
 }
 trap cleanup_restore_partials EXIT
 
-for output_path in \
-    "$DB_OUTPUT" "$UPLOADS_OUTPUT" "$DB_GPG_OUTPUT" "$UPLOADS_GPG_OUTPUT" \
-    "$MANIFEST_OUTPUT" "$SIGNATURE_OUTPUT"; do
+output_paths=(
+    "$DB_OUTPUT" "$UPLOADS_OUTPUT" "$DB_GPG_OUTPUT" "$UPLOADS_GPG_OUTPUT"
+    "$MANIFEST_OUTPUT" "$SIGNATURE_OUTPUT"
+)
+for output_path in "${output_paths[@]}"; do
     if [ -e "$output_path" ] || [ -L "$output_path" ]; then
         echo "❌ Refusing to overwrite existing restore artifact: ${output_path##*/}"
         exit 1
@@ -157,6 +174,9 @@ if [ "$DB_GPG_PRESENT" = true ]; then
     elif [ "$MANIFEST_COUNT" -ne 0 ] || [ "$SIGNATURE_COUNT" -ne 0 ]; then
         echo "❌ Signed backup provenance is incomplete or duplicated; refusing mix-and-match restore."
         exit 1
+    elif [ "$CIPHERTEXT_ONLY" = true ]; then
+        echo "❌ Ciphertext-only retrieval requires complete signed backup provenance."
+        exit 1
     elif [ "${ALLOW_UNSIGNED_ENCRYPTED_RESTORE:-false}" != true ]; then
         echo "❌ Encrypted backup has no signed manifest; legacy restore requires ALLOW_UNSIGNED_ENCRYPTED_RESTORE=true."
         exit 1
@@ -176,10 +196,16 @@ if [ "$DB_GPG_PRESENT" = true ]; then
             "$SET_ID" "$DB_GPG_TEMP" "$UPLOADS_GPG_TEMP"
     fi
 
-    echo "🔓 Decrypting backups (requires GPG private key)..."
-    gpg --batch --yes --output "$DB_TEMP" --decrypt "$DB_GPG_TEMP"
-    gpg --batch --yes --output "$UPLOADS_TEMP" --decrypt "$UPLOADS_GPG_TEMP"
+    if [ "$CIPHERTEXT_ONLY" != true ]; then
+        echo "🔓 Decrypting backups (requires GPG private key)..."
+        gpg --batch --yes --output "$DB_TEMP" --decrypt "$DB_GPG_TEMP"
+        gpg --batch --yes --output "$UPLOADS_TEMP" --decrypt "$UPLOADS_GPG_TEMP"
+    fi
 else
+    if [ "$CIPHERTEXT_ONLY" = true ]; then
+        echo "❌ Ciphertext-only retrieval refuses legacy plaintext off-site sets."
+        exit 1
+    fi
     if [ "${ALLOW_PLAINTEXT_OFFSITE_RESTORE:-false}" != true ]; then
         echo "❌ No encrypted set found; plaintext off-site restore requires ALLOW_PLAINTEXT_OFFSITE_RESTORE=true."
         exit 1
@@ -196,14 +222,16 @@ else
     rclone copyto "${B2_REMOTE_NAME}:${B2_BUCKET}/uploads/uploads_${SET_ID}.tar.gz" "$UPLOADS_TEMP" --progress
 fi
 
-chmod 600 "$DB_TEMP" "$UPLOADS_TEMP"
-if command -v pg_restore >/dev/null 2>&1; then
-    pg_restore --list "$DB_TEMP" >/dev/null
-elif command -v docker >/dev/null 2>&1; then
-    docker compose -f "${PROJECT_DIR}/docker-compose.prod.yml" exec -T db pg_restore --list < "$DB_TEMP" >/dev/null
-else
-    echo "❌ pg_restore or the production Docker stack is required to validate the database archive."
-    exit 1
+if [ "$CIPHERTEXT_ONLY" != true ]; then
+    chmod 600 "$DB_TEMP" "$UPLOADS_TEMP"
+    if command -v pg_restore >/dev/null 2>&1; then
+        pg_restore --list "$DB_TEMP" >/dev/null
+    elif command -v docker >/dev/null 2>&1; then
+        docker compose -f "${PROJECT_DIR}/docker-compose.prod.yml" exec -T db pg_restore --list < "$DB_TEMP" >/dev/null
+    else
+        echo "❌ pg_restore or the production Docker stack is required to validate the database archive."
+        exit 1
+    fi
 fi
 
 validate_uploads_archive_policy() {
@@ -244,7 +272,9 @@ validate_uploads_archive_policy() {
     fi
 }
 
-validate_uploads_archive_policy "$UPLOADS_TEMP"
+if [ "$CIPHERTEXT_ONLY" != true ]; then
+    validate_uploads_archive_policy "$UPLOADS_TEMP"
+fi
 
 commit_restore_artifact() {
     local source_path="$1"
@@ -267,15 +297,22 @@ if [ "$SIGNED_MANIFEST_PRESENT" = true ]; then
     commit_restore_artifact "$SIGNATURE_TEMP" "$SIGNATURE_OUTPUT"
     SIGNATURE_OUTPUT_CREATED=true
 fi
-commit_restore_artifact "$DB_TEMP" "$DB_OUTPUT"
-DB_OUTPUT_CREATED=true
-commit_restore_artifact "$UPLOADS_TEMP" "$UPLOADS_OUTPUT"
-UPLOADS_OUTPUT_CREATED=true
+if [ "$CIPHERTEXT_ONLY" != true ]; then
+    commit_restore_artifact "$DB_TEMP" "$DB_OUTPUT"
+    DB_OUTPUT_CREATED=true
+    commit_restore_artifact "$UPLOADS_TEMP" "$UPLOADS_OUTPUT"
+    UPLOADS_OUTPUT_CREATED=true
+fi
 RESTORE_COMPLETE=true
 
 echo "✅ Downloaded:"
-echo "   ${DB_OUTPUT}"
-echo "   ${UPLOADS_OUTPUT}"
+if [ "$CIPHERTEXT_ONLY" != true ]; then
+    echo "   ${DB_OUTPUT}"
+    echo "   ${UPLOADS_OUTPUT}"
+else
+    echo "   ${DB_GPG_OUTPUT}"
+    echo "   ${UPLOADS_GPG_OUTPUT}"
+fi
 if [ "$SIGNED_MANIFEST_PRESENT" = true ]; then
     echo "   ${MANIFEST_OUTPUT}"
     echo "   ${SIGNATURE_OUTPUT}"

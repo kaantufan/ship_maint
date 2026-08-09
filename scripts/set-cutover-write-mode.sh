@@ -24,9 +24,12 @@ COMPOSE_PROJECT_NAME="$(basename "$PROJECT_DIR" | tr '[:upper:]' '[:lower:]' | s
 export COMPOSE_PROJECT_NAME
 ENV_FILE="$PROJECT_DIR/.env"
 STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
+HOST_IDENTITY_FILE="${NERYTH_SERVER_SWITCH_HOST_IDENTITY_FILE:-/etc/machine-id}"
 DEPLOYED_SHA_FILE="$STATE_DIR/deployed-sha"
 RELEASE_IMAGE_DIGESTS_FILE="$STATE_DIR/release-image-digests.json"
 APPROVAL_REQUEST_FILE="$STATE_DIR/cutover-write-mode-approval.json"
+WRITE_BOUNDARY_MARKER="$STATE_DIR/server-switch-write-boundary-crossed.json"
+ROLLBACK_RESERVATION="$STATE_DIR/server-switch-prewrite-rollback-reservation.json"
 APPROVAL_TTL_SECONDS=900
 EVIDENCE_MAX_AGE_SECONDS=86400
 EXPECTED_SHA=""
@@ -38,13 +41,27 @@ TARGET_RESTORE_EVIDENCE=""
 TARGET_RESTORE_SIGNATURE=""
 CANDIDATE_RECEIPT=""
 CANDIDATE_SIGNATURE=""
+CANDIDATE_REVOCATION_EVIDENCE=""
+CANDIDATE_REVOCATION_SIGNATURE=""
+CLOUDFLARE_DNS_RECEIPT=""
+CLOUDFLARE_DNS_SIGNATURE=""
+RECOVERY_KEY_REVOCATION_RECEIPT=""
+RECOVERY_KEY_REVOCATION_DIGEST=""
 TARGET_RESTORE_EVIDENCE_SHA256=""
 TARGET_RESTORE_SIGNATURE_SHA256=""
 CANDIDATE_RECEIPT_SHA256=""
 CANDIDATE_SIGNATURE_SHA256=""
+CANDIDATE_REVOCATION_EVIDENCE_SHA256=""
+CANDIDATE_REVOCATION_SIGNATURE_SHA256=""
+CLOUDFLARE_DNS_RECEIPT_SHA256=""
+CLOUDFLARE_DNS_SIGNATURE_SHA256=""
+RECOVERY_KEY_REVOCATION_RECEIPT_SHA256=""
+RECOVERY_KEY_REVOCATION_DIGEST_SHA256=""
 BACKUP_FILE=""
 STAGING_FILE=""
 APPROVAL_STAGING=""
+APPROVAL_REQUEST_SHA256=""
+WRITE_BOUNDARY_STAGING=""
 CUTOVER_OVERRIDE_FILE=""
 ENV_APPLIED=false
 ROLLBACK_RUNNING=false
@@ -52,9 +69,19 @@ CADDY_STOPPED=false
 IRREVERSIBLE_ACTIVATION_STARTED=false
 
 fail() { printf 'ERROR: %s\n' "$1" >&2; exit 1; }
+verify_local_docker_daemon() {
+    local context metadata
+    context="$(docker context show 2>/dev/null)" || fail 'Docker context cannot be resolved'
+    [ "$context" = default ] || fail 'Docker context is not the canonical local default'
+    metadata="$(docker context inspect default 2>/dev/null)" || fail 'Docker default context cannot be inspected'
+    jq -e 'type == "array" and length == 1 and .[0].Name == "default"
+      and .[0].Endpoints.docker.Host == "unix:///var/run/docker.sock"
+      and .[0].Endpoints.docker.SkipTLSVerify == false' <<< "$metadata" >/dev/null ||
+      fail 'Docker default context is not bound to the canonical local Unix socket'
+}
 usage() {
     printf 'Usage: %s (--dry-run|--apply) --mode blocked|enabled --expected-sha <full-40-char-sha> [--approval-token <64-hex>]\n' "$0"
-    printf 'Enabled mode additionally requires: --target-ip <ipv4> --target-restore-evidence <absolute.json> --target-restore-signature <absolute.asc> --candidate-receipt <absolute.json> --candidate-signature <absolute.asc>\n'
+    printf 'Target enabled mode additionally requires signed restore, candidate, candidate-revocation and Cloudflare DNS cutover artifacts.\n'
 }
 
 validate_ipv4() {
@@ -95,26 +122,208 @@ verify_exact_signature() {
         fail 'Cutover evidence signature fingerprint mismatch'
 }
 
+key_components() {
+    local kind="$1" fingerprint="$2"
+    if [ "$kind" = secret ]; then
+        gpg --batch --with-colons --fixed-list-mode --fingerprint --list-secret-keys "$fingerprint" 2>/dev/null |
+            awk -F: '$1 == "fpr" {print toupper($10)}' || true
+    else
+        gpg --batch --with-colons --fixed-list-mode --fingerprint --list-keys "$fingerprint" 2>/dev/null |
+            awk -F: '$1 == "fpr" {print toupper($10)}' || true
+    fi
+}
+
+key_component_count() {
+    if [ -z "$1" ]; then printf '0\n'; else grep -c . <<< "$1"; fi
+}
+
+has_exact_key_component() {
+    [ "$(grep -Fxc "$1" <<< "$2" || true)" -eq 1 ]
+}
+
+verify_recovery_key_revocation() {
+    local set_id="$1" release_fingerprint="$2" restore_evidence_sha="$3" restore_signature_sha="$4"
+    local source_signer recovery_recipient recovery_subkey target_signer hostname_value machine_id host_identity_sha
+    local source_public source_secret recovery_public recovery_secret target_public target_secret release_public release_secret
+    local target_secret_count recorded_digest revoked_epoch now
+    RECOVERY_KEY_REVOCATION_RECEIPT="${STATE_DIR}/server-switch-recovery-key-revocation-${set_id}.json"
+    RECOVERY_KEY_REVOCATION_DIGEST="${RECOVERY_KEY_REVOCATION_RECEIPT}.sha256"
+    require_private_artifact "$RECOVERY_KEY_REVOCATION_RECEIPT"
+    require_private_artifact "$RECOVERY_KEY_REVOCATION_DIGEST"
+    RECOVERY_KEY_REVOCATION_RECEIPT_SHA256="$(sha256sum "$RECOVERY_KEY_REVOCATION_RECEIPT" | awk '{print tolower($1)}')"
+    RECOVERY_KEY_REVOCATION_DIGEST_SHA256="$(sha256sum "$RECOVERY_KEY_REVOCATION_DIGEST" | awk '{print tolower($1)}')"
+    recorded_digest="$(awk 'NF == 2 {print tolower($1) " " $2}' "$RECOVERY_KEY_REVOCATION_DIGEST")"
+    [ "$recorded_digest" = "$RECOVERY_KEY_REVOCATION_RECEIPT_SHA256 $(basename "$RECOVERY_KEY_REVOCATION_RECEIPT")" ] ||
+        fail 'Recovery-key revocation digest sibling is invalid'
+    jq -e --arg sha "$EXPECTED_SHA" --arg setId "$set_id" --arg releaseSigner "$release_fingerprint" \
+        --arg restoreEvidenceSha "$restore_evidence_sha" --arg restoreSignatureSha "$restore_signature_sha" '
+      type == "object"
+      and keys == ["backup_set_id","commissioning","host_identity_sha256","kind","readback","recovery_encryption_subkey_fingerprint","recovery_recipient_fingerprint","release_evidence_signer_fingerprint","revoked_at","source_backup_signer_fingerprint","status","target_backup_signer_fingerprint","target_release_sha","target_restore_evidence_sha256","target_restore_signature_sha256","version","write_mode"]
+      and .version == 1 and .kind == "server-switch-recovery-key-revocation" and .status == "passed"
+      and .target_release_sha == $sha and .backup_set_id == $setId
+      and .target_restore_evidence_sha256 == $restoreEvidenceSha and .target_restore_signature_sha256 == $restoreSignatureSha
+      and .write_mode == "blocked" and .commissioning == false
+      and .source_backup_signer_fingerprint == "F34E2739EDB8B735BEE388AED29E117601D4D873"
+      and .release_evidence_signer_fingerprint == $releaseSigner
+      and ([.source_backup_signer_fingerprint,.recovery_recipient_fingerprint,.recovery_encryption_subkey_fingerprint,
+            .target_backup_signer_fingerprint,.release_evidence_signer_fingerprint] as $fps
+           | all($fps[]; test("^[0-9A-F]{40}$")) and (($fps | unique | length) == 5))
+      and .readback == {source_backup_secret_components_before:.readback.source_backup_secret_components_before,
+        source_backup_secret_components_remaining:0,recovery_secret_components_remaining:0,
+        target_backup_secret_components_present:.readback.target_backup_secret_components_present,
+        release_evidence_secret_components_remaining:0,source_backup_public_key_present:true,
+        recovery_public_key_present:true,recovery_encryption_public_subkey_present:true,
+        target_backup_public_key_present:true,release_evidence_public_key_present:true}
+      and (.readback.target_backup_secret_components_present | type == "number" and . > 0 and floor == .)
+      and (.readback.source_backup_secret_components_before | type == "number" and . >= 0 and floor == .)
+    ' "$RECOVERY_KEY_REVOCATION_RECEIPT" >/dev/null || fail 'Recovery-key revocation receipt schema or trust roles are invalid'
+    revoked_epoch="$(jq -er '.revoked_at | fromdateiso8601' "$RECOVERY_KEY_REVOCATION_RECEIPT")" ||
+        fail 'Recovery-key revocation timestamp is invalid'
+    now="$(date -u +%s)"
+    [ "$revoked_epoch" -le "$now" ] && [ "$((now - revoked_epoch))" -le "$EVIDENCE_MAX_AGE_SECONDS" ] ||
+        fail 'Recovery-key revocation receipt is stale or future-dated'
+    hostname_value="$(hostname -f 2>/dev/null || hostname)"
+    hostname_value="$(printf '%s' "$hostname_value" | tr '[:upper:]' '[:lower:]')"
+    [[ "$HOST_IDENTITY_FILE" == /* ]] && [ -f "$HOST_IDENTITY_FILE" ] && [ ! -L "$HOST_IDENTITY_FILE" ] ||
+        fail 'Target machine identity file is invalid'
+    machine_id="$(tr -d '[:space:]' < "$HOST_IDENTITY_FILE" | tr '[:upper:]' '[:lower:]')"
+    [[ "$machine_id" =~ ^[a-f0-9]{32}$ ]] || fail 'Target machine identity is invalid'
+    host_identity_sha="$(printf '%s\n%s\n%s\n' "$machine_id" "$hostname_value" "$EXPECTED_SHA" | sha256sum | awk '{print tolower($1)}')"
+    [ "$(jq -er '.host_identity_sha256' "$RECOVERY_KEY_REVOCATION_RECEIPT")" = "$host_identity_sha" ] ||
+        fail 'Recovery-key revocation receipt is not bound to this target host'
+    source_signer="$(jq -er '.source_backup_signer_fingerprint' "$RECOVERY_KEY_REVOCATION_RECEIPT")"
+    recovery_recipient="$(jq -er '.recovery_recipient_fingerprint' "$RECOVERY_KEY_REVOCATION_RECEIPT")"
+    recovery_subkey="$(jq -er '.recovery_encryption_subkey_fingerprint' "$RECOVERY_KEY_REVOCATION_RECEIPT")"
+    target_signer="$(jq -er '.target_backup_signer_fingerprint' "$RECOVERY_KEY_REVOCATION_RECEIPT")"
+    [ "$(sed -n 's/^BACKUP_SIGNING_FINGERPRINT=//p' "$ENV_FILE" | tr '[:lower:]' '[:upper:]')" = "$target_signer" ] ||
+        fail 'Current target backup signer does not match the revocation receipt'
+    [ "$(sed -n 's/^BACKUP_GPG_RECIPIENT=//p' "$ENV_FILE" | tr '[:lower:]' '[:upper:]')" = "$recovery_recipient" ] ||
+        fail 'Current recovery recipient does not match the revocation receipt'
+    [ "$(sed -n 's/^BACKUP_GPG_ENCRYPTION_SUBKEY_FINGERPRINT=//p' "$ENV_FILE" | tr '[:lower:]' '[:upper:]')" = "$recovery_subkey" ] ||
+        fail 'Current recovery encryption subkey does not match the revocation receipt'
+    source_public="$(key_components public "$source_signer")"; source_secret="$(key_components secret "$source_signer")"
+    recovery_public="$(key_components public "$recovery_recipient")"; recovery_secret="$(key_components secret "$recovery_recipient")"
+    target_public="$(key_components public "$target_signer")"; target_secret="$(key_components secret "$target_signer")"
+    release_public="$(key_components public "$release_fingerprint")"; release_secret="$(key_components secret "$release_fingerprint")"
+    [ "$(key_component_count "$source_secret")" -eq 0 ] && [ "$(key_component_count "$recovery_secret")" -eq 0 ] &&
+        [ "$(key_component_count "$release_secret")" -eq 0 ] || fail 'Forbidden secret key material exists on the target'
+    target_secret_count="$(key_component_count "$target_secret")"
+    [ "$target_secret_count" -gt 0 ] || fail 'Target backup signer secret is absent'
+    has_exact_key_component "$source_signer" "$source_public" &&
+        has_exact_key_component "$recovery_recipient" "$recovery_public" &&
+        has_exact_key_component "$recovery_subkey" "$recovery_public" &&
+        has_exact_key_component "$target_signer" "$target_public" &&
+        has_exact_key_component "$target_signer" "$target_secret" &&
+        has_exact_key_component "$release_fingerprint" "$release_public" ||
+        fail 'Required public key or target backup signer secret is absent'
+    [ "$target_secret_count" -eq "$(jq -er '.readback.target_backup_secret_components_present' "$RECOVERY_KEY_REVOCATION_RECEIPT")" ] ||
+        fail 'Target backup signer secret count changed after recovery-key revocation'
+}
+
+validate_existing_write_boundary_marker() {
+    local mode owner host_identity_sha now
+    [ -f "$WRITE_BOUNDARY_MARKER" ] && [ ! -L "$WRITE_BOUNDARY_MARKER" ] && [ -s "$WRITE_BOUNDARY_MARKER" ] ||
+        fail 'Write-boundary marker is unsafe; keep public traffic fenced'
+    mode="$(stat -c '%a' "$WRITE_BOUNDARY_MARKER" 2>/dev/null || stat -f '%Lp' "$WRITE_BOUNDARY_MARKER")"
+    owner="$(stat -c '%u' "$WRITE_BOUNDARY_MARKER" 2>/dev/null || stat -f '%u' "$WRITE_BOUNDARY_MARKER")"
+    [ "$owner" = "$(id -u)" ] && [ "$mode" = 400 ] ||
+        fail 'Write-boundary marker must be deploy-user-owned and immutable mode 0400'
+    host_identity_sha="$(jq -er '.host_identity_sha256 | select(test("^[a-f0-9]{64}$"))' "$RECOVERY_KEY_REVOCATION_RECEIPT")" ||
+        fail 'Current target host identity is unavailable for write-boundary validation'
+    now="$(date -u +%s)"
+    [[ "$now" =~ ^[1-9][0-9]*$ ]] || fail 'Could not establish write-boundary verification time'
+    jq -e --arg sha "$EXPECTED_SHA" --arg targetIp "$TARGET_IP" --arg hostIdentitySha "$host_identity_sha" \
+        --argjson now "$now" --arg targetRestoreEvidenceSha "$TARGET_RESTORE_EVIDENCE_SHA256" \
+        --arg targetRestoreSignatureSha "$TARGET_RESTORE_SIGNATURE_SHA256" \
+        --arg candidateReceiptSha "$CANDIDATE_RECEIPT_SHA256" --arg candidateSignatureSha "$CANDIDATE_SIGNATURE_SHA256" \
+        --arg candidateRevocationEvidenceSha "$CANDIDATE_REVOCATION_EVIDENCE_SHA256" \
+        --arg candidateRevocationSignatureSha "$CANDIDATE_REVOCATION_SIGNATURE_SHA256" \
+        --arg cloudflareDnsReceiptSha "$CLOUDFLARE_DNS_RECEIPT_SHA256" \
+        --arg cloudflareDnsSignatureSha "$CLOUDFLARE_DNS_SIGNATURE_SHA256" \
+        --arg recoveryReceiptSha "$RECOVERY_KEY_REVOCATION_RECEIPT_SHA256" \
+        --arg recoveryDigestSha "$RECOVERY_KEY_REVOCATION_DIGEST_SHA256" '
+      type == "object"
+      and keys == ["approvalRequestSha256","crossedAt","evidence","hostIdentitySha256","kind","status","targetIp","targetReleaseSha","version","workerStartState","writeMode"]
+      and .version == 1 and .kind == "server-switch-write-boundary-crossed" and .status == "crossed"
+      and .targetReleaseSha == $sha and .writeMode == "enabled" and .workerStartState == "pending"
+      and .targetIp == $targetIp and .hostIdentitySha256 == $hostIdentitySha
+      and (.approvalRequestSha256 | test("^[a-f0-9]{64}$"))
+      and ((.crossedAt | fromdateiso8601) as $crossed | $crossed <= $now)
+      and .evidence == {
+        targetRestoreEvidenceSha256:$targetRestoreEvidenceSha,targetRestoreSignatureSha256:$targetRestoreSignatureSha,
+        candidateReceiptSha256:$candidateReceiptSha,candidateSignatureSha256:$candidateSignatureSha,
+        candidateRevocationEvidenceSha256:$candidateRevocationEvidenceSha,
+        candidateRevocationSignatureSha256:$candidateRevocationSignatureSha,
+        cloudflareDnsReceiptSha256:$cloudflareDnsReceiptSha,cloudflareDnsSignatureSha256:$cloudflareDnsSignatureSha,
+        recoveryKeyRevocationReceiptSha256:$recoveryReceiptSha,recoveryKeyRevocationDigestSha256:$recoveryDigestSha
+      }
+    ' "$WRITE_BOUNDARY_MARKER" >/dev/null || fail 'Write-boundary marker is tampered or belongs to another release'
+}
+
+publish_write_boundary_marker() {
+    local crossed_at host_identity_sha
+    if [ -e "$WRITE_BOUNDARY_MARKER" ] || [ -L "$WRITE_BOUNDARY_MARKER" ]; then
+        validate_existing_write_boundary_marker
+        return 0
+    fi
+    host_identity_sha="$(jq -er '.host_identity_sha256 | select(test("^[a-f0-9]{64}$"))' "$RECOVERY_KEY_REVOCATION_RECEIPT")" ||
+        fail 'Current target host identity is unavailable for the write-boundary marker'
+    crossed_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    WRITE_BOUNDARY_STAGING="$(mktemp "$STATE_DIR/.server-switch-write-boundary.XXXXXX")"
+    jq -n -S --arg sha "$EXPECTED_SHA" --arg targetIp "$TARGET_IP" --arg crossedAt "$crossed_at" \
+        --arg hostIdentitySha "$host_identity_sha" --arg approvalSha "$APPROVAL_REQUEST_SHA256" \
+        --arg targetRestoreEvidenceSha "$TARGET_RESTORE_EVIDENCE_SHA256" \
+        --arg targetRestoreSignatureSha "$TARGET_RESTORE_SIGNATURE_SHA256" \
+        --arg candidateReceiptSha "$CANDIDATE_RECEIPT_SHA256" --arg candidateSignatureSha "$CANDIDATE_SIGNATURE_SHA256" \
+        --arg candidateRevocationEvidenceSha "$CANDIDATE_REVOCATION_EVIDENCE_SHA256" \
+        --arg candidateRevocationSignatureSha "$CANDIDATE_REVOCATION_SIGNATURE_SHA256" \
+        --arg cloudflareDnsReceiptSha "$CLOUDFLARE_DNS_RECEIPT_SHA256" \
+        --arg cloudflareDnsSignatureSha "$CLOUDFLARE_DNS_SIGNATURE_SHA256" \
+        --arg recoveryReceiptSha "$RECOVERY_KEY_REVOCATION_RECEIPT_SHA256" \
+        --arg recoveryDigestSha "$RECOVERY_KEY_REVOCATION_DIGEST_SHA256" '
+      {version:1,kind:"server-switch-write-boundary-crossed",status:"crossed",targetReleaseSha:$sha,
+       targetIp:$targetIp,hostIdentitySha256:$hostIdentitySha,crossedAt:$crossedAt,writeMode:"enabled",
+       workerStartState:"pending",approvalRequestSha256:$approvalSha,
+       evidence:{targetRestoreEvidenceSha256:$targetRestoreEvidenceSha,targetRestoreSignatureSha256:$targetRestoreSignatureSha,
+         candidateReceiptSha256:$candidateReceiptSha,candidateSignatureSha256:$candidateSignatureSha,
+         candidateRevocationEvidenceSha256:$candidateRevocationEvidenceSha,
+         candidateRevocationSignatureSha256:$candidateRevocationSignatureSha,
+         cloudflareDnsReceiptSha256:$cloudflareDnsReceiptSha,cloudflareDnsSignatureSha256:$cloudflareDnsSignatureSha,
+         recoveryKeyRevocationReceiptSha256:$recoveryReceiptSha,recoveryKeyRevocationDigestSha256:$recoveryDigestSha}}
+    ' > "$WRITE_BOUNDARY_STAGING"
+    chmod 400 "$WRITE_BOUNDARY_STAGING"
+    ln "$WRITE_BOUNDARY_STAGING" "$WRITE_BOUNDARY_MARKER" ||
+        fail 'Could not atomically publish the non-overwriting write-boundary marker'
+    rm -f -- "$WRITE_BOUNDARY_STAGING"
+    WRITE_BOUNDARY_STAGING=""
+    validate_existing_write_boundary_marker
+}
+
 verify_enable_evidence() {
-    local backup_fingerprint release_fingerprint now restore_epoch candidate_epoch set_id expected_restore_path release_images
+    local release_fingerprint now restore_epoch recovery_epoch candidate_epoch revoked_epoch dns_epoch set_id expected_restore_path release_images
+    local candidate_core_sha256 revocation_evidence_sha256 revocation_signature_sha256 expected_source_ip
 
     validate_ipv4 "$TARGET_IP" || fail 'Enabled cutover target IP must be an exact canonical IPv4 address'
     [ "$TARGET_RESTORE_SIGNATURE" = "${TARGET_RESTORE_EVIDENCE}.asc" ] ||
         fail 'Target restore signature must be the detached .asc sibling of its evidence'
     [ "$CANDIDATE_SIGNATURE" = "${CANDIDATE_RECEIPT}.asc" ] ||
         fail 'Candidate signature must be the detached .asc sibling of its receipt'
-    for artifact in "$TARGET_RESTORE_EVIDENCE" "$TARGET_RESTORE_SIGNATURE" "$CANDIDATE_RECEIPT" "$CANDIDATE_SIGNATURE"; do
+    [ "$CANDIDATE_REVOCATION_SIGNATURE" = "${CANDIDATE_REVOCATION_EVIDENCE}.asc" ] ||
+        fail 'Candidate revocation signature must be the detached .asc sibling of its evidence'
+    [ "$CLOUDFLARE_DNS_SIGNATURE" = "${CLOUDFLARE_DNS_RECEIPT}.asc" ] ||
+        fail 'Cloudflare DNS signature must be the detached .asc sibling of its receipt'
+    for artifact in "$TARGET_RESTORE_EVIDENCE" "$TARGET_RESTORE_SIGNATURE" "$CANDIDATE_RECEIPT" "$CANDIDATE_SIGNATURE" \
+        "$CANDIDATE_REVOCATION_EVIDENCE" "$CANDIDATE_REVOCATION_SIGNATURE" "$CLOUDFLARE_DNS_RECEIPT" "$CLOUDFLARE_DNS_SIGNATURE"; do
         require_private_artifact "$artifact"
     done
 
-    backup_fingerprint="$(printf '%s' "${BACKUP_SIGNING_FINGERPRINT:-}" | tr '[:lower:]' '[:upper:]')"
     release_fingerprint="$(printf '%s' "${RELEASE_EVIDENCE_SIGNING_FINGERPRINT:-}" | tr '[:lower:]' '[:upper:]')"
-    [[ "$backup_fingerprint" =~ ^([0-9A-F]{40}|[0-9A-F]{64})$ ]] ||
-        fail 'BACKUP_SIGNING_FINGERPRINT must pin the full target-restore signer fingerprint'
     [[ "$release_fingerprint" =~ ^[0-9A-F]{40}$ ]] ||
-        fail 'RELEASE_EVIDENCE_SIGNING_FINGERPRINT must pin the full candidate signer fingerprint'
-    verify_exact_signature "$TARGET_RESTORE_EVIDENCE" "$TARGET_RESTORE_SIGNATURE" "$backup_fingerprint"
+        fail 'RELEASE_EVIDENCE_SIGNING_FINGERPRINT must pin the full release-evidence signer fingerprint'
+    verify_exact_signature "$TARGET_RESTORE_EVIDENCE" "$TARGET_RESTORE_SIGNATURE" "$release_fingerprint"
     verify_exact_signature "$CANDIDATE_RECEIPT" "$CANDIDATE_SIGNATURE" "$release_fingerprint"
+    verify_exact_signature "$CANDIDATE_REVOCATION_EVIDENCE" "$CANDIDATE_REVOCATION_SIGNATURE" "$release_fingerprint"
+    verify_exact_signature "$CLOUDFLARE_DNS_RECEIPT" "$CLOUDFLARE_DNS_SIGNATURE" "$release_fingerprint"
 
     now="$(date -u +%s)"
     [[ "$now" =~ ^[1-9][0-9]*$ ]] || fail 'Could not establish cutover evidence verification time'
@@ -122,26 +331,38 @@ verify_enable_evidence() {
         fail 'Target restore evidence timestamp is invalid'
     candidate_epoch="$(jq -er '.createdAt | fromdateiso8601' "$CANDIDATE_RECEIPT")" ||
         fail 'Candidate receipt timestamp is invalid'
+    revoked_epoch="$(jq -er '.revokedAt | fromdateiso8601' "$CANDIDATE_REVOCATION_EVIDENCE")" ||
+        fail 'Candidate revocation timestamp is invalid'
+    dns_epoch="$(jq -er '.createdAt | fromdateiso8601' "$CLOUDFLARE_DNS_RECEIPT")" ||
+        fail 'Cloudflare DNS receipt timestamp is invalid'
     [ "$restore_epoch" -le "$now" ] && [ "$((now - restore_epoch))" -le "$EVIDENCE_MAX_AGE_SECONDS" ] ||
         fail 'Target restore evidence is stale or future-dated'
     [ "$candidate_epoch" -le "$now" ] && [ "$((now - candidate_epoch))" -le "$EVIDENCE_MAX_AGE_SECONDS" ] ||
         fail 'Candidate receipt is stale or future-dated'
+    [ "$revoked_epoch" -le "$now" ] && [ "$((now - revoked_epoch))" -le "$EVIDENCE_MAX_AGE_SECONDS" ] ||
+        fail 'Candidate revocation evidence is stale or future-dated'
+    [ "$dns_epoch" -le "$now" ] && [ "$((now - dns_epoch))" -le "$EVIDENCE_MAX_AGE_SECONDS" ] ||
+        fail 'Cloudflare DNS receipt is stale or future-dated'
     [ "$candidate_epoch" -ge "$restore_epoch" ] ||
         fail 'Candidate receipt must postdate the verified target restore'
+    [ "$revoked_epoch" -ge "$candidate_epoch" ] || fail 'Candidate revocation must postdate the candidate receipt core'
+    [ "$dns_epoch" -ge "$revoked_epoch" ] || fail 'Cloudflare DNS cutover must postdate candidate-origin revocation'
 
     set_id="$(jq -er '.backup_set_id | select(test("^predeploy_[0-9]{8}_[0-9]{6}$"))' "$TARGET_RESTORE_EVIDENCE")" ||
         fail 'Target restore evidence backup set is invalid'
     expected_restore_path="${STATE_DIR}/server-switch-target-${set_id}.json"
     [ "$TARGET_RESTORE_EVIDENCE" = "$expected_restore_path" ] ||
         fail 'Target restore evidence must be the canonical artifact in the current state directory'
-    jq -e --arg sha "$EXPECTED_SHA" '
+    jq -e --arg sha "$EXPECTED_SHA" --arg releaseFingerprint "$release_fingerprint" '
       type == "object"
-      and keys == ["application_readiness","backup_set_id","counts","existing_secret_encryption","identity_invalidation","kind","protected_media_migration","release_sha","restored_at","source_checkpoint_sha256","source_release_sha","version","write_mode"]
-      and .version == 3 and .kind == "server-switch-target-restore"
+      and keys == ["application_readiness","backup_set_id","counts","evidence_signing_requirement","existing_secret_encryption","identity_invalidation","kind","protected_media_migration","release_sha","restored_at","source_backup_manifest_sha256","source_checkpoint_sha256","source_release_sha","version","write_mode"]
+      and .version == 4 and .kind == "server-switch-target-restore"
       and .release_sha == $sha and .write_mode == "blocked"
       and (.source_release_sha | test("^[a-f0-9]{40}$"))
       and (.backup_set_id | test("^predeploy_[0-9]{8}_[0-9]{6}$"))
       and (.source_checkpoint_sha256 | test("^[a-f0-9]{64}$"))
+      and (.source_backup_manifest_sha256 | test("^[a-f0-9]{64}$"))
+      and .evidence_signing_requirement == {scheme:"openpgp-detached",fingerprint:$releaseFingerprint}
       and .application_readiness == "passed" and .protected_media_migration == "passed"
       and (.counts | keys == ["admin_users","companies","documents","facilities","migration_rows","photos","users","work_orders"])
       and ([.counts[]] | all(type == "number" and . >= 0 and floor == .))
@@ -174,11 +395,36 @@ verify_enable_evidence() {
            | all(type == "number" and . >= 0 and floor == .))
     ' "$TARGET_RESTORE_EVIDENCE" >/dev/null || fail 'Target restore evidence schema or security proof is invalid'
 
+    TARGET_RESTORE_EVIDENCE_SHA256="$(sha256sum "$TARGET_RESTORE_EVIDENCE" | awk '{print tolower($1)}')"
+    TARGET_RESTORE_SIGNATURE_SHA256="$(sha256sum "$TARGET_RESTORE_SIGNATURE" | awk '{print tolower($1)}')"
+    verify_recovery_key_revocation "$set_id" "$release_fingerprint" \
+        "$TARGET_RESTORE_EVIDENCE_SHA256" "$TARGET_RESTORE_SIGNATURE_SHA256"
+    recovery_epoch="$(jq -er '.revoked_at | fromdateiso8601' "$RECOVERY_KEY_REVOCATION_RECEIPT")"
+    [ "$recovery_epoch" -ge "$restore_epoch" ] && [ "$recovery_epoch" -le "$candidate_epoch" ] ||
+        fail 'Recovery-key revocation must follow restore and predate the candidate gate'
+
     release_images="$(jq -c '.images' "$RELEASE_IMAGE_DIGESTS_FILE")"
+    candidate_core_sha256="$(jq -cS 'del(.revocation)' "$CANDIDATE_RECEIPT" | sha256sum | awk '{print tolower($1)}')"
+    revocation_evidence_sha256="$(sha256sum "$CANDIDATE_REVOCATION_EVIDENCE" | awk '{print tolower($1)}')"
+    revocation_signature_sha256="$(sha256sum "$CANDIDATE_REVOCATION_SIGNATURE" | awk '{print tolower($1)}')"
     jq -e --arg sha "$EXPECTED_SHA" --arg ip "$TARGET_IP" \
-        --arg projectDir "$PROJECT_DIR" --arg stateDir "$STATE_DIR" --argjson images "$release_images" '
+        --arg projectDir "$PROJECT_DIR" --arg stateDir "$STATE_DIR" --argjson images "$release_images" \
+        --arg coreSha "$candidate_core_sha256" --arg revocationEvidenceSha "$revocation_evidence_sha256" \
+        --arg revocationSignatureSha "$revocation_signature_sha256" \
+        --arg revokedAt "$(jq -er '.revokedAt' "$CANDIDATE_REVOCATION_EVIDENCE")" \
+        --arg recoveryReceiptSha "$RECOVERY_KEY_REVOCATION_RECEIPT_SHA256" \
+        --arg recoveryDigestSha "$RECOVERY_KEY_REVOCATION_DIGEST_SHA256" \
+        --arg recoverySetId "$set_id" --arg recoveryRevokedAt "$(jq -er '.revoked_at' "$RECOVERY_KEY_REVOCATION_RECEIPT")" \
+        --arg recoveryHostId "$(jq -er '.host_identity_sha256' "$RECOVERY_KEY_REVOCATION_RECEIPT")" \
+        --arg sourceSigner "$(jq -er '.source_backup_signer_fingerprint' "$RECOVERY_KEY_REVOCATION_RECEIPT")" \
+        --arg recoveryRecipient "$(jq -er '.recovery_recipient_fingerprint' "$RECOVERY_KEY_REVOCATION_RECEIPT")" \
+        --arg recoverySubkey "$(jq -er '.recovery_encryption_subkey_fingerprint' "$RECOVERY_KEY_REVOCATION_RECEIPT")" \
+        --arg targetSigner "$(jq -er '.target_backup_signer_fingerprint' "$RECOVERY_KEY_REVOCATION_RECEIPT")" \
+        --arg releaseSigner "$release_fingerprint" \
+        --argjson sourceSecretsBefore "$(jq -er '.readback.source_backup_secret_components_before' "$RECOVERY_KEY_REVOCATION_RECEIPT")" \
+        --argjson targetSecrets "$(jq -er '.readback.target_backup_secret_components_present' "$RECOVERY_KEY_REVOCATION_RECEIPT")" '
       type == "object"
-      and keys == ["createdAt","expectedSha","hostile","images","inputs","kind","metrics","profile","resources","result","schedule","schemaVersion","target","workload"]
+      and keys == ["createdAt","expectedSha","hostile","images","inputs","kind","metrics","profile","recoveryKeyRevocation","resources","result","revocation","schedule","schemaVersion","target","workload"]
       and .schemaVersion == 1 and .kind == "server-switch-candidate-gate"
       and .profile == "server-switch-candidate-100vu" and .result == "PASS" and .expectedSha == $sha
       and (.target | keys == ["deployUser","hostname","ip","origin","repoPath","sshAlias","stateDir"])
@@ -205,12 +451,89 @@ verify_enable_evidence() {
       and .resources.maxDiskUsedPercent < 80 and .resources.maxContainerMemoryUsedPercent < 80
       and (.inputs | keys == ["loadResultSha256","manifestSha256","resourceEvidenceSha256"])
       and ([.inputs[]] | all(type == "string" and test("^[a-f0-9]{64}$")))
+      and .recoveryKeyRevocation == {receiptSha256:$recoveryReceiptSha,digestSha256:$recoveryDigestSha,
+        backupSetId:$recoverySetId,revokedAt:$recoveryRevokedAt,hostIdentitySha256:$recoveryHostId,
+        sourceBackupSignerFingerprint:$sourceSigner,recoveryRecipientFingerprint:$recoveryRecipient,
+        recoveryEncryptionSubkeyFingerprint:$recoverySubkey,targetBackupSignerFingerprint:$targetSigner,
+        releaseEvidenceSignerFingerprint:$releaseSigner,
+        readback:{sourceBackupSecretComponentsBefore:$sourceSecretsBefore,sourceBackupSecretComponentsRemaining:0,
+          recoverySecretComponentsRemaining:0,
+          targetBackupSecretComponentsPresent:$targetSecrets,releaseEvidenceSecretComponentsRemaining:0,
+          sourceBackupPublicKeyPresent:true,recoveryPublicKeyPresent:true,recoveryEncryptionPublicSubkeyPresent:true,
+          targetBackupPublicKeyPresent:true,releaseEvidencePublicKeyPresent:true}}
+      and .revocation == {candidateCoreSha256:$coreSha,evidenceSha256:$revocationEvidenceSha,
+                          revokedAt:$revokedAt,signatureSha256:$revocationSignatureSha}
     ' "$CANDIDATE_RECEIPT" >/dev/null || fail 'Candidate receipt schema, target, runtime, or 100 VU proof is invalid'
 
-    TARGET_RESTORE_EVIDENCE_SHA256="$(sha256sum "$TARGET_RESTORE_EVIDENCE" | awk '{print tolower($1)}')"
-    TARGET_RESTORE_SIGNATURE_SHA256="$(sha256sum "$TARGET_RESTORE_SIGNATURE" | awk '{print tolower($1)}')"
+    jq -e --arg sha "$EXPECTED_SHA" --arg ip "$TARGET_IP" --arg projectDir "$PROJECT_DIR" \
+        --arg coreSha "$candidate_core_sha256" --arg revokedAt "$(jq -er '.revocation.revokedAt' "$CANDIDATE_RECEIPT")" \
+        --argjson images "$release_images" --argjson recoveryKeyRevocation "$(jq -c '.recoveryKeyRevocation' "$CANDIDATE_RECEIPT")" '
+      type == "object"
+      and keys == ["candidateCoreSha256","cloudflareHealth","expectedSha","images","kind","negativeProbes","recoveryKeyRevocation","revokedAt","runResult","runtime","schemaVersion","secretTransferRemoved","target"]
+      and .schemaVersion == 1 and .kind == "server-switch-candidate-origin-revocation"
+      and .expectedSha == $sha and .target.ip == $ip and .target.repoPath == $projectDir and .images == $images
+      and .candidateCoreSha256 == $coreSha and .revokedAt == $revokedAt and .runResult == "PASS"
+      and .runtime == {frontendRecreated:true,envKeysAbsent:true,sourceCidr:"127.0.0.1/32",attestation:"disabled"}
+      and .negativeProbes == {noHeader:"CONNECTION_ABORTED",wrongHeader:"CONNECTION_ABORTED"}
+      and .cloudflareHealth == {status:200,server:"cloudflare",cfRayPresent:true}
+      and .secretTransferRemoved == true
+      and .recoveryKeyRevocation == $recoveryKeyRevocation
+    ' "$CANDIDATE_REVOCATION_EVIDENCE" >/dev/null || fail 'Candidate origin revocation evidence is invalid'
+
+    [ "$(grep -Ec '^SERVER_SWITCH_CANDIDATE_SOURCE_CIDR=' "$ENV_FILE" || true)" -eq 0 ] ||
+        fail 'Candidate source CIDR remains configured in current target .env'
+    [ "$(grep -Ec '^SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION=' "$ENV_FILE" || true)" -eq 0 ] ||
+        fail 'Candidate origin attestation remains configured in current target .env'
+    frontend_runtime_env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$(docker compose -f "$COMPOSE_FILE" ps -q frontend)")" ||
+        fail 'Current frontend environment cannot prove candidate-origin revocation'
+    grep -Fxq 'SERVER_SWITCH_CANDIDATE_SOURCE_CIDR=127.0.0.1/32' <<< "$frontend_runtime_env" ||
+        fail 'Current frontend candidate source CIDR is not disabled'
+    grep -Fxq 'SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION=neryth-candidate-origin-access-disabled' <<< "$frontend_runtime_env" ||
+        fail 'Current frontend candidate attestation is not disabled'
+
+    expected_source_ip='86.105.4.3'
+    jq -e --arg sha "$EXPECTED_SHA" --arg targetIp "$TARGET_IP" --arg sourceIp "$expected_source_ip" \
+        --arg candidateReceiptSha "$(sha256sum "$CANDIDATE_RECEIPT" | awk '{print tolower($1)}')" \
+        --arg candidateSignatureSha "$(sha256sum "$CANDIDATE_SIGNATURE" | awk '{print tolower($1)}')" \
+        --arg revocationEvidenceSha "$revocation_evidence_sha256" --arg revocationSignatureSha "$revocation_signature_sha256" \
+        --arg recoveryReceiptSha "$RECOVERY_KEY_REVOCATION_RECEIPT_SHA256" \
+        --arg recoveryDigestSha "$RECOVERY_KEY_REVOCATION_DIGEST_SHA256" '
+      type == "object"
+      and keys == ["candidateBindings","createdAt","direction","expectedSha","from","inventorySha256","kind","recordsAfter","recordsBefore","result","schemaVersion","sourceIp","targetBlockedBindings","targetIp","to","verification","zone"]
+      and .schemaVersion == 1 and .kind == "cloudflare-server-switch-dns-receipt" and .result == "PASS"
+      and .expectedSha == $sha and .direction == "cutover" and .sourceIp == $sourceIp and .targetIp == $targetIp
+      and .from == $sourceIp and .to == $targetIp and .zone.name == "neryth.com"
+      and (.zone.id | test("^[a-f0-9]{32}$")) and (.inventorySha256 | test("^[a-f0-9]{64}$"))
+      and .candidateBindings == {receiptSha256:$candidateReceiptSha,signatureSha256:$candidateSignatureSha,
+        revocationEvidenceSha256:$revocationEvidenceSha,revocationSignatureSha256:$revocationSignatureSha,
+        recoveryKeyReceiptSha256:$recoveryReceiptSha,recoveryKeyDigestSha256:$recoveryDigestSha}
+      and .targetBlockedBindings == {attestationSha256:"",signatureSha256:"",observedAt:"",
+        rollbackReservation:{path:"",nonce:"",sha256:"",reservedAt:"",targetHostIdentitySha256:""}}
+      and (.recordsBefore | length == 4)
+      and (.recordsAfter | length == 4)
+      and (.recordsBefore | map({id,name}) | sort_by(.name)) == ([
+        {id:"216c5c628b29b8958d7de3db35a6b704",name:"admin.neryth.com"},
+        {id:"ed475d224790ff3232f91e9dddef8608",name:"app.neryth.com"},
+        {id:"ce7f1e4a8a5928ec6ecf57e87776648d",name:"neryth.com"},
+        {id:"b7c987cd3a56113ffceb8051e3f78ac2",name:"www.neryth.com"}] | sort_by(.name))
+      and (.recordsBefore | all(.[]; .type == "A" and .content == $sourceIp and .proxied == true and .ttl == 1))
+      and (.recordsAfter | map({id,name}) | sort_by(.name)) == (.recordsBefore | map({id,name}) | sort_by(.name))
+      and (.recordsAfter | all(.[]; .type == "A" and .content == $targetIp and .proxied == true and .ttl == 1))
+      and (.verification.nameservers | length >= 2 and all(.[]; test("^[a-z0-9-]+\\.ns\\.cloudflare\\.com$")))
+      and .verification.publicResolver == "1.1.1.1"
+      and ((.verification.authoritative | keys) == ["admin.neryth.com","app.neryth.com","neryth.com","www.neryth.com"])
+      and ((.verification.public | keys) == ["admin.neryth.com","app.neryth.com","neryth.com","www.neryth.com"])
+      and ([.verification.authoritative[],.verification.public[]] | all(type == "array" and length >= 1))
+      and ([.verification.authoritative[][],.verification.public[][]]
+           | all(type == "string" and test("^([0-9]{1,3}\\.){3}[0-9]{1,3}$") and . != $sourceIp and . != $targetIp))
+    ' "$CLOUDFLARE_DNS_RECEIPT" >/dev/null || fail 'Cloudflare DNS cutover receipt is invalid'
+
     CANDIDATE_RECEIPT_SHA256="$(sha256sum "$CANDIDATE_RECEIPT" | awk '{print tolower($1)}')"
     CANDIDATE_SIGNATURE_SHA256="$(sha256sum "$CANDIDATE_SIGNATURE" | awk '{print tolower($1)}')"
+    CANDIDATE_REVOCATION_EVIDENCE_SHA256="$revocation_evidence_sha256"
+    CANDIDATE_REVOCATION_SIGNATURE_SHA256="$revocation_signature_sha256"
+    CLOUDFLARE_DNS_RECEIPT_SHA256="$(sha256sum "$CLOUDFLARE_DNS_RECEIPT" | awk '{print tolower($1)}')"
+    CLOUDFLARE_DNS_SIGNATURE_SHA256="$(sha256sum "$CLOUDFLARE_DNS_SIGNATURE" | awk '{print tolower($1)}')"
 }
 
 service_image() {
@@ -298,6 +621,7 @@ rollback_env() {
 cleanup() {
     [ -z "$STAGING_FILE" ] || rm -f -- "$STAGING_FILE"
     [ -z "$APPROVAL_STAGING" ] || rm -f -- "$APPROVAL_STAGING"
+    [ -z "$WRITE_BOUNDARY_STAGING" ] || rm -f -- "$WRITE_BOUNDARY_STAGING"
     [ -z "$CUTOVER_OVERRIDE_FILE" ] || rm -f -- "$CUTOVER_OVERRIDE_FILE"
 }
 
@@ -378,6 +702,30 @@ while [ "$#" -gt 0 ]; do
             CANDIDATE_SIGNATURE="$2"
             shift 2
             ;;
+        --candidate-revocation-evidence)
+            [ "$#" -ge 2 ] || fail '--candidate-revocation-evidence requires a value'
+            [ -z "$CANDIDATE_REVOCATION_EVIDENCE" ] || fail 'duplicate --candidate-revocation-evidence'
+            CANDIDATE_REVOCATION_EVIDENCE="$2"
+            shift 2
+            ;;
+        --candidate-revocation-signature)
+            [ "$#" -ge 2 ] || fail '--candidate-revocation-signature requires a value'
+            [ -z "$CANDIDATE_REVOCATION_SIGNATURE" ] || fail 'duplicate --candidate-revocation-signature'
+            CANDIDATE_REVOCATION_SIGNATURE="$2"
+            shift 2
+            ;;
+        --cloudflare-dns-receipt)
+            [ "$#" -ge 2 ] || fail '--cloudflare-dns-receipt requires a value'
+            [ -z "$CLOUDFLARE_DNS_RECEIPT" ] || fail 'duplicate --cloudflare-dns-receipt'
+            CLOUDFLARE_DNS_RECEIPT="$2"
+            shift 2
+            ;;
+        --cloudflare-dns-signature)
+            [ "$#" -ge 2 ] || fail '--cloudflare-dns-signature requires a value'
+            [ -z "$CLOUDFLARE_DNS_SIGNATURE" ] || fail 'duplicate --cloudflare-dns-signature'
+            CLOUDFLARE_DNS_SIGNATURE="$2"
+            shift 2
+            ;;
         -h|--help) usage; exit 0 ;;
         *) fail 'unknown argument' ;;
     esac
@@ -388,9 +736,11 @@ done
 case "$REQUESTED_MODE" in blocked|enabled) ;; *) fail '--mode must be exactly blocked or enabled' ;; esac
 if [ "$REQUESTED_MODE" = enabled ]; then
     [ -n "$TARGET_IP" ] && [ -n "$TARGET_RESTORE_EVIDENCE" ] && [ -n "$TARGET_RESTORE_SIGNATURE" ] && \
-        [ -n "$CANDIDATE_RECEIPT" ] && [ -n "$CANDIDATE_SIGNATURE" ] ||
-        fail 'enabled mode requires exact target restore and signed 100 VU candidate evidence arguments'
-elif [ -n "$TARGET_IP$TARGET_RESTORE_EVIDENCE$TARGET_RESTORE_SIGNATURE$CANDIDATE_RECEIPT$CANDIDATE_SIGNATURE" ]; then
+        [ -n "$CANDIDATE_RECEIPT" ] && [ -n "$CANDIDATE_SIGNATURE" ] && \
+        [ -n "$CANDIDATE_REVOCATION_EVIDENCE" ] && [ -n "$CANDIDATE_REVOCATION_SIGNATURE" ] && \
+        [ -n "$CLOUDFLARE_DNS_RECEIPT" ] && [ -n "$CLOUDFLARE_DNS_SIGNATURE" ] ||
+        fail 'enabled mode requires signed target restore, candidate, origin-revocation and Cloudflare DNS cutover evidence arguments'
+elif [ -n "$TARGET_IP$TARGET_RESTORE_EVIDENCE$TARGET_RESTORE_SIGNATURE$CANDIDATE_RECEIPT$CANDIDATE_SIGNATURE$CANDIDATE_REVOCATION_EVIDENCE$CANDIDATE_REVOCATION_SIGNATURE$CLOUDFLARE_DNS_RECEIPT$CLOUDFLARE_DNS_SIGNATURE" ]; then
     fail 'cutover evidence arguments are valid only with --mode enabled'
 fi
 EXPECTED_SHA="$(printf '%s' "$EXPECTED_SHA" | tr '[:upper:]' '[:lower:]')"
@@ -403,6 +753,7 @@ command -v realpath >/dev/null 2>&1 || fail 'realpath is required'
 if [ "$REQUESTED_MODE" = enabled ]; then
     command -v gpg >/dev/null 2>&1 || fail 'gpg is required to verify cutover evidence'
 fi
+verify_local_docker_daemon
 [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] || fail 'state directory is missing or unsafe'
 [ "$(stat -c '%u' "$STATE_DIR")" = "$(id -u)" ] || fail 'state directory must be deploy-user-owned'
 [ ! -L "$STATE_DIR/cutover-write-mode.lock" ] || fail 'cutover lock path must not be a symlink'
@@ -410,6 +761,9 @@ exec 9>"/tmp/neryth-deploy.lock"
 flock -n 9 || fail 'a production deploy or cutover mode change is already running'
 exec 8>"$STATE_DIR/cutover-write-mode.lock"
 flock -n 8 || fail 'another cutover write-mode change is running'
+if [ "$REQUESTED_MODE" = enabled ] && { [ -e "$ROLLBACK_RESERVATION" ] || [ -L "$ROLLBACK_RESERVATION" ]; }; then
+    fail 'A durable pre-write rollback reservation exists; target enable is forbidden. Keep both sides fenced and escalate as an incident'
+fi
 
 cd "$PROJECT_DIR"
 [ -f "$ENV_FILE" ] && [ ! -L "$ENV_FILE" ] || fail '.env must be a regular non-symlink file'
@@ -462,6 +816,12 @@ if [ "$REQUESTED_MODE" = enabled ]; then
     verify_enable_evidence
 fi
 if [ "$CURRENT_MODE" = "$REQUESTED_MODE" ]; then
+    if [ "$REQUESTED_MODE" = enabled ]; then
+        if [ ! -e "$WRITE_BOUNDARY_MARKER" ] && [ ! -L "$WRITE_BOUNDARY_MARKER" ]; then
+            fail 'Target is already enabled without the durable write-boundary marker; keep public traffic fenced and treat this as an incident'
+        fi
+        validate_existing_write_boundary_marker
+    fi
     printf '%s: CUTOVER_WRITE_MODE is already %s for %s; no restart required.\n' "$EXECUTION_MODE" "$REQUESTED_MODE" "$EXPECTED_SHA"
     exit 0
 fi
@@ -486,15 +846,27 @@ if [ "$EXECUTION_MODE" = dry-run ]; then
         --arg targetRestoreSignatureSha256 "$TARGET_RESTORE_SIGNATURE_SHA256" \
         --arg candidateReceiptSha256 "$CANDIDATE_RECEIPT_SHA256" \
         --arg candidateSignatureSha256 "$CANDIDATE_SIGNATURE_SHA256" \
+        --arg candidateRevocationEvidenceSha256 "$CANDIDATE_REVOCATION_EVIDENCE_SHA256" \
+        --arg candidateRevocationSignatureSha256 "$CANDIDATE_REVOCATION_SIGNATURE_SHA256" \
+        --arg cloudflareDnsReceiptSha256 "$CLOUDFLARE_DNS_RECEIPT_SHA256" \
+        --arg cloudflareDnsSignatureSha256 "$CLOUDFLARE_DNS_SIGNATURE_SHA256" \
+        --arg recoveryKeyRevocationReceiptSha256 "$RECOVERY_KEY_REVOCATION_RECEIPT_SHA256" \
+        --arg recoveryKeyRevocationDigestSha256 "$RECOVERY_KEY_REVOCATION_DIGEST_SHA256" \
         --argjson issuedAtEpoch "$APPROVAL_ISSUED_AT" \
         --argjson expiresAtEpoch "$APPROVAL_EXPIRES_AT" \
-        '{version: 2, token: $token, sha: $sha, requestedMode: $requestedMode,
+        '{version: 4, token: $token, sha: $sha, requestedMode: $requestedMode,
           currentMode: $currentMode, targetIp: $targetIp, envSha256: $envSha256,
           releaseManifestSha256: $releaseManifestSha256,
           targetRestoreEvidenceSha256: $targetRestoreEvidenceSha256,
           targetRestoreSignatureSha256: $targetRestoreSignatureSha256,
           candidateReceiptSha256: $candidateReceiptSha256,
           candidateSignatureSha256: $candidateSignatureSha256,
+          candidateRevocationEvidenceSha256: $candidateRevocationEvidenceSha256,
+          candidateRevocationSignatureSha256: $candidateRevocationSignatureSha256,
+          cloudflareDnsReceiptSha256: $cloudflareDnsReceiptSha256,
+          cloudflareDnsSignatureSha256: $cloudflareDnsSignatureSha256,
+          recoveryKeyRevocationReceiptSha256: $recoveryKeyRevocationReceiptSha256,
+          recoveryKeyRevocationDigestSha256: $recoveryKeyRevocationDigestSha256,
           issuedAtEpoch: $issuedAtEpoch, expiresAtEpoch: $expiresAtEpoch}' \
         > "$APPROVAL_STAGING"
     chmod 600 "$APPROVAL_STAGING"
@@ -512,6 +884,7 @@ fi
 APPROVAL_NOW="$(date -u +%s)"
 APPROVAL_ISSUED_AT="$(jq -er '.issuedAtEpoch' "$APPROVAL_REQUEST_FILE")" || fail 'approval request issue time is invalid'
 APPROVAL_EXPIRES_AT="$(jq -er '.expiresAtEpoch' "$APPROVAL_REQUEST_FILE")" || fail 'approval request expiry is invalid'
+APPROVAL_REQUEST_SHA256="$(sha256sum "$APPROVAL_REQUEST_FILE" | awk '{print tolower($1)}')"
 [[ "$APPROVAL_NOW" =~ ^[1-9][0-9]*$ ]] && [[ "$APPROVAL_ISSUED_AT" =~ ^[1-9][0-9]*$ ]] && \
     [[ "$APPROVAL_EXPIRES_AT" =~ ^[1-9][0-9]*$ ]] || fail 'approval request timestamps are invalid'
 [ "$APPROVAL_EXPIRES_AT" -eq "$((APPROVAL_ISSUED_AT + APPROVAL_TTL_SECONDS))" ] || fail 'approval request TTL is invalid'
@@ -528,9 +901,15 @@ jq -e \
     --arg targetRestoreSignatureSha256 "$TARGET_RESTORE_SIGNATURE_SHA256" \
     --arg candidateReceiptSha256 "$CANDIDATE_RECEIPT_SHA256" \
     --arg candidateSignatureSha256 "$CANDIDATE_SIGNATURE_SHA256" \
+    --arg candidateRevocationEvidenceSha256 "$CANDIDATE_REVOCATION_EVIDENCE_SHA256" \
+    --arg candidateRevocationSignatureSha256 "$CANDIDATE_REVOCATION_SIGNATURE_SHA256" \
+    --arg cloudflareDnsReceiptSha256 "$CLOUDFLARE_DNS_RECEIPT_SHA256" \
+    --arg cloudflareDnsSignatureSha256 "$CLOUDFLARE_DNS_SIGNATURE_SHA256" \
+    --arg recoveryKeyRevocationReceiptSha256 "$RECOVERY_KEY_REVOCATION_RECEIPT_SHA256" \
+    --arg recoveryKeyRevocationDigestSha256 "$RECOVERY_KEY_REVOCATION_DIGEST_SHA256" \
     'type == "object" and
-     keys == ["candidateReceiptSha256", "candidateSignatureSha256", "currentMode", "envSha256", "expiresAtEpoch", "issuedAtEpoch", "releaseManifestSha256", "requestedMode", "sha", "targetIp", "targetRestoreEvidenceSha256", "targetRestoreSignatureSha256", "token", "version"] and
-     .version == 2 and .token == $token and .sha == $sha and
+     keys == ["candidateReceiptSha256", "candidateRevocationEvidenceSha256", "candidateRevocationSignatureSha256", "candidateSignatureSha256", "cloudflareDnsReceiptSha256", "cloudflareDnsSignatureSha256", "currentMode", "envSha256", "expiresAtEpoch", "issuedAtEpoch", "recoveryKeyRevocationDigestSha256", "recoveryKeyRevocationReceiptSha256", "releaseManifestSha256", "requestedMode", "sha", "targetIp", "targetRestoreEvidenceSha256", "targetRestoreSignatureSha256", "token", "version"] and
+     .version == 4 and .token == $token and .sha == $sha and
      .requestedMode == $requestedMode and .currentMode == $currentMode and
      .targetIp == $targetIp and .envSha256 == $envSha256 and
      .releaseManifestSha256 == $releaseManifestSha256 and
@@ -538,6 +917,12 @@ jq -e \
      .targetRestoreSignatureSha256 == $targetRestoreSignatureSha256 and
      .candidateReceiptSha256 == $candidateReceiptSha256 and
      .candidateSignatureSha256 == $candidateSignatureSha256 and
+     .candidateRevocationEvidenceSha256 == $candidateRevocationEvidenceSha256 and
+     .candidateRevocationSignatureSha256 == $candidateRevocationSignatureSha256 and
+     .cloudflareDnsReceiptSha256 == $cloudflareDnsReceiptSha256 and
+     .cloudflareDnsSignatureSha256 == $cloudflareDnsSignatureSha256 and
+     .recoveryKeyRevocationReceiptSha256 == $recoveryKeyRevocationReceiptSha256 and
+     .recoveryKeyRevocationDigestSha256 == $recoveryKeyRevocationDigestSha256 and
      (.issuedAtEpoch | type == "number" and floor == .) and
      (.expiresAtEpoch | type == "number" and floor == .)' \
     "$APPROVAL_REQUEST_FILE" >/dev/null || fail 'approval request does not match the exact dry-run state'
@@ -552,14 +937,27 @@ if [ "$REQUESTED_MODE" = enabled ]; then
         fail 'candidate receipt changed after verification'
     [ "$(sha256sum "$CANDIDATE_SIGNATURE" | awk '{print tolower($1)}')" = "$CANDIDATE_SIGNATURE_SHA256" ] ||
         fail 'candidate signature changed after verification'
+    [ "$(sha256sum "$CANDIDATE_REVOCATION_EVIDENCE" | awk '{print tolower($1)}')" = "$CANDIDATE_REVOCATION_EVIDENCE_SHA256" ] ||
+        fail 'candidate revocation evidence changed after verification'
+    [ "$(sha256sum "$CANDIDATE_REVOCATION_SIGNATURE" | awk '{print tolower($1)}')" = "$CANDIDATE_REVOCATION_SIGNATURE_SHA256" ] ||
+        fail 'candidate revocation signature changed after verification'
+    [ "$(sha256sum "$CLOUDFLARE_DNS_RECEIPT" | awk '{print tolower($1)}')" = "$CLOUDFLARE_DNS_RECEIPT_SHA256" ] ||
+        fail 'Cloudflare DNS receipt changed after verification'
+    [ "$(sha256sum "$CLOUDFLARE_DNS_SIGNATURE" | awk '{print tolower($1)}')" = "$CLOUDFLARE_DNS_SIGNATURE_SHA256" ] ||
+        fail 'Cloudflare DNS signature changed after verification'
+    [ "$(sha256sum "$RECOVERY_KEY_REVOCATION_RECEIPT" | awk '{print tolower($1)}')" = "$RECOVERY_KEY_REVOCATION_RECEIPT_SHA256" ] ||
+        fail 'recovery-key revocation receipt changed after verification'
+    [ "$(sha256sum "$RECOVERY_KEY_REVOCATION_DIGEST" | awk '{print tolower($1)}')" = "$RECOVERY_KEY_REVOCATION_DIGEST_SHA256" ] ||
+        fail 'recovery-key revocation digest changed after verification'
 fi
 [ "$(service_image backend)" = "$BACKEND_IMAGE_BEFORE" ] || fail 'backend runtime image changed after the approved dry-run'
 [ "$(service_image worker)" = "$WORKER_IMAGE_BEFORE" ] || fail 'worker runtime image changed after the approved dry-run'
 [ "$(service_image frontend)" = "$FRONTEND_IMAGE_BEFORE" ] || fail 'frontend runtime image changed after the approved dry-run'
 rm -f -- "$APPROVAL_REQUEST_FILE"
 
-BACKUP_FILE="$STATE_DIR/env-before-cutover-${EXPECTED_SHA:0:12}-$(date -u +%Y%m%dT%H%M%SZ).env"
-[ ! -e "$BACKUP_FILE" ] && [ ! -L "$BACKUP_FILE" ] || fail 'environment backup path already exists'
+BACKUP_FILE="$(mktemp "$STATE_DIR/env-before-cutover-${EXPECTED_SHA:0:12}-$(date -u +%Y%m%dT%H%M%SZ).env.XXXXXX")" ||
+    fail 'could not allocate a unique owner-only environment backup'
+[ -f "$BACKUP_FILE" ] && [ ! -L "$BACKUP_FILE" ] || fail 'environment backup path is unsafe'
 install -m 600 "$ENV_FILE" "$BACKUP_FILE"
 
 # Fence public traffic before changing the runtime. On enabled activation the
@@ -587,8 +985,9 @@ service_cutover_mode_matches backend "$REQUESTED_MODE" || fail 'backend runtime 
 verify_pre_worker_identity || fail 'runtime identity changed before worker activation'
 
 if [ "$REQUESTED_MODE" = enabled ]; then
-    # Starting the enabled worker is the explicit irreversible write boundary.
-    # All public traffic remains fenced until that exact pinned worker is green.
+    # Publish the durable one-way boundary before the first enabled worker start.
+    # From this point source reactivation remains forbidden even if worker start fails.
+    publish_write_boundary_marker
     IRREVERSIBLE_ACTIVATION_STARTED=true
 fi
 pinned_compose_up worker >/dev/null

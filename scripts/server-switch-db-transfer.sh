@@ -9,17 +9,29 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
 STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
+PRIVATE_TEMP_ROOT="${TMPDIR:-/tmp}"
+PRIVATE_TEMP_ROOT="${PRIVATE_TEMP_ROOT%/}"
 MODE=""
 EXPECTED_SHA=""
 CHECKPOINT=""
 APPLY=false
 RESTORE_STARTED=false
 RESTORE_COMPLETE=false
+RESTORE_RUNTIME_PHASE=preflight
+RESET_STARTED=false
+RESET_COMPLETE=false
 SOURCE_CAPTURE_STARTED=false
 SOURCE_CAPTURE_COMPLETE=false
 DB_TEMP=""
 UPLOADS_TEMP=""
+RESTORE_TEMP_DIR=""
+TARGET_EVIDENCE=""
+TARGET_EVIDENCE_DIGEST=""
+TARGET_EVIDENCE_CREATED=false
+TARGET_EVIDENCE_DIGEST_CREATED=false
 SOURCE_RELEASE_SHA=""
+BACKUP_ENCRYPTION_FINGERPRINT=""
+RELEASE_EVIDENCE_FINGERPRINT=""
 SOURCE_CHECKPOINT_MAX_AGE_SECONDS=86400
 # Authorization must arrive in the invoking process. A stale value persisted in
 # production .env is deliberately ignored as an action-time approval.
@@ -29,6 +41,7 @@ usage() {
     cat <<'USAGE'
 Usage:
   server-switch-db-transfer.sh --capture-source --expected-sha <40hex> [--apply]
+  server-switch-db-transfer.sh --reset-target --expected-sha <40hex> [--apply]
   server-switch-db-transfer.sh --restore-target --expected-sha <40hex> --checkpoint <absolute.json> [--apply]
 
 Without --apply the command performs the full read-only production preflight
@@ -39,6 +52,7 @@ USAGE
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --capture-source) MODE="capture-source" ;;
+        --reset-target) MODE="reset-target" ;;
         --restore-target) MODE="restore-target" ;;
         --expected-sha) EXPECTED_SHA="${2:-}"; shift ;;
         --checkpoint) CHECKPOINT="${2:-}"; shift ;;
@@ -49,7 +63,7 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
-if [ "$MODE" != capture-source ] && [ "$MODE" != restore-target ]; then
+if [ "$MODE" != capture-source ] && [ "$MODE" != reset-target ] && [ "$MODE" != restore-target ]; then
     usage >&2
     exit 2
 fi
@@ -150,23 +164,34 @@ validate_runtime_release() {
 }
 
 require_runtime_write_freeze() {
-    local service env_count commissioning_count probe
+    local service container env_count commissioning_count probe running
     for service in backend worker; do
+        container=$(docker compose -f "$COMPOSE_FILE" ps -aq "$service")
         env_count=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' \
-            "$(docker compose -f "$COMPOSE_FILE" ps -aq "$service")" \
+            "$container" \
             | grep -Fxc 'CUTOVER_WRITE_MODE=blocked' || true)
         [ "$env_count" -eq 1 ] || {
             echo "${service} runtime is not exactly write-blocked." >&2
             return 1
         }
         commissioning_count=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' \
-            "$(docker compose -f "$COMPOSE_FILE" ps -aq "$service")" \
+            "$container" \
             | grep -Fxc 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false' || true)
         [ "$commissioning_count" -eq 1 ] || {
             echo "${service} runtime still permits control-plane commissioning." >&2
             return 1
         }
+        if [ "$MODE" = restore-target ] && [ "$RESTORE_RUNTIME_PHASE" = preflight ]; then
+            running=$(docker inspect --format '{{.State.Running}}' "$container")
+            [ "$running" = false ] || {
+                echo "${service} must remain stopped after the attested target reset." >&2
+                return 1
+            }
+        fi
     done
+    if [ "$MODE" = restore-target ] && [ "$RESTORE_RUNTIME_PHASE" = preflight ]; then
+        return 0
+    fi
     probe=$(docker compose -f "$COMPOSE_FILE" exec -T backend node -e '
       fetch("http://127.0.0.1:3001/api/health", { method: "POST" })
         .then(async (response) => {
@@ -220,8 +245,18 @@ validate_identity_schema_read_only() {
 source "${SCRIPT_DIR}/lib/backup-manifest.sh"
 
 cleanup() {
-    [ -z "$DB_TEMP" ] || rm -f -- "$DB_TEMP"
-    [ -z "$UPLOADS_TEMP" ] || rm -f -- "$UPLOADS_TEMP"
+    if [ -n "$RESTORE_TEMP_DIR" ]; then
+        case "$RESTORE_TEMP_DIR" in
+            "${PRIVATE_TEMP_ROOT}"/neryth-server-switch-restore.*) rm -rf -- "$RESTORE_TEMP_DIR" ;;
+            *) echo "Refusing unsafe server-switch temporary cleanup path." >&2 ;;
+        esac
+    fi
+    if [ "$TARGET_EVIDENCE_CREATED" = true ] && [ "$RESTORE_COMPLETE" != true ]; then
+        rm -f -- "$TARGET_EVIDENCE"
+    fi
+    if [ "$TARGET_EVIDENCE_DIGEST_CREATED" = true ] && [ "$RESTORE_COMPLETE" != true ]; then
+        rm -f -- "$TARGET_EVIDENCE_DIGEST"
+    fi
     if [ "$SOURCE_CAPTURE_STARTED" = true ] && [ "$SOURCE_CAPTURE_COMPLETE" != true ]; then
         docker compose -f "$COMPOSE_FILE" stop backend worker >/dev/null 2>&1 || true
         echo "Source capture did not complete; source writes remain blocked and application writers are stopped." >&2
@@ -229,6 +264,14 @@ cleanup() {
     if [ "$RESTORE_STARTED" = true ] && [ "$RESTORE_COMPLETE" != true ]; then
         docker compose -f "$COMPOSE_FILE" stop backend worker >/dev/null 2>&1 || true
         echo "Target restore did not complete; target writes remain blocked and application writers are stopped." >&2
+    fi
+    if [ "$RESET_STARTED" = true ]; then
+        docker compose -f "$COMPOSE_FILE" stop backend worker >/dev/null 2>&1 || true
+        sudo -n systemctl stop neryth-monitor.timer neryth-monitor.service \
+            neryth-wal-archive.timer neryth-wal-archive.service >/dev/null 2>&1 || true
+        if [ "$RESET_COMPLETE" != true ]; then
+            echo "Target reset did not complete; target writes, application writers, monitor, and WAL timers remain stopped." >&2
+        fi
     fi
 }
 trap cleanup EXIT
@@ -504,12 +547,26 @@ require_empty_target_stateful_volumes_read_only() {
 }
 
 verify_exact_signature() {
-    local signed_file="$1" signature_file="$2" status count fingerprint expected_fingerprint
+    local signed_file="$1" signature_file="$2" expected_fingerprint="$3" status count fingerprint
     status=$(gpg --batch --status-fd=1 --verify "$signature_file" "$signed_file" 2>/dev/null) || return 1
     count=$(awk '$2 == "VALIDSIG" { count += 1 } END { print count + 0 }' <<< "$status")
     fingerprint=$(awk '$2 == "VALIDSIG" { print toupper($3) }' <<< "$status")
-    expected_fingerprint=$(printf '%s' "$BACKUP_SIGNING_FINGERPRINT" | tr '[:lower:]' '[:upper:]')
+    expected_fingerprint=$(printf '%s' "$expected_fingerprint" | tr '[:lower:]' '[:upper:]')
     [ "$count" -eq 1 ] && [ "$fingerprint" = "$expected_fingerprint" ]
+}
+
+has_exact_public_key() {
+    local expected="$1" listing
+    listing=$(gpg --batch --with-colons --fixed-list-mode --fingerprint \
+        --list-keys "$expected" 2>/dev/null) || return 1
+    awk -F: -v expected="$expected" '
+      $1 == "pub" || $1 == "sub" { awaiting = 1; next }
+      awaiting && $1 == "fpr" {
+        if (toupper($10) == expected) found += 1
+        awaiting = 0
+      }
+      END { exit(found == 1 ? 0 : 1) }
+    ' <<< "$listing"
 }
 
 require_owner_file() {
@@ -521,19 +578,41 @@ require_owner_file() {
 }
 
 validate_backup_signer_and_wal() {
-    local normalized_signing_fingerprint
+    local normalized_signing_fingerprint recipient_info
     if [[ ! "${BACKUP_SIGNING_FINGERPRINT:-}" =~ ^([A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]]; then
         echo "BACKUP_SIGNING_FINGERPRINT must be a pinned full fingerprint." >&2
         return 1
     fi
     normalized_signing_fingerprint=$(printf '%s' "$BACKUP_SIGNING_FINGERPRINT" | tr '[:lower:]' '[:upper:]')
-    if ! _backup_manifest_has_exact_secret_key "$normalized_signing_fingerprint"; then
-        echo "The pinned backup signing key is unavailable." >&2
+    if ! has_exact_public_key "$normalized_signing_fingerprint"; then
+        echo "The pinned backup signing public key is unavailable." >&2
         return 1
     fi
-    resolve_backup_encryption_recipient \
+    if [ "$MODE" = capture-source ] \
+        && ! _backup_manifest_has_exact_secret_key "$normalized_signing_fingerprint"; then
+        echo "The pinned source backup signing secret key is unavailable." >&2
+        return 1
+    fi
+    recipient_info=$(resolve_backup_encryption_recipient \
         "${BACKUP_GPG_RECIPIENT:-}" \
-        "${BACKUP_GPG_ENCRYPTION_SUBKEY_FINGERPRINT:-}" >/dev/null
+        "${BACKUP_GPG_ENCRYPTION_SUBKEY_FINGERPRINT:-}") || return 1
+    IFS=$'\t' read -r _backup_primary BACKUP_ENCRYPTION_FINGERPRINT <<< "$recipient_info"
+    if [ "$MODE" != capture-source ]; then
+        RELEASE_EVIDENCE_FINGERPRINT=$(printf '%s' \
+            "${RELEASE_EVIDENCE_SIGNING_FINGERPRINT:-}" | tr '[:lower:]' '[:upper:]')
+        [[ "$RELEASE_EVIDENCE_FINGERPRINT" =~ ^[A-F0-9]{40}$ ]] || {
+            echo "RELEASE_EVIDENCE_SIGNING_FINGERPRINT must be a pinned full 40-character fingerprint on the target." >&2
+            return 1
+        }
+        [ "$RELEASE_EVIDENCE_FINGERPRINT" != "$normalized_signing_fingerprint" ] || {
+            echo "Target release evidence and source backup trust must use distinct signers." >&2
+            return 1
+        }
+        has_exact_public_key "$RELEASE_EVIDENCE_FINGERPRINT" || {
+            echo "The pinned release-evidence signing public key is unavailable." >&2
+            return 1
+        }
+    fi
     "${SCRIPT_DIR}/wal-archive.sh" --status >/dev/null
 }
 
@@ -573,7 +652,7 @@ validate_source_checkpoint_read_only() {
             return 1
         fi
     done
-    verify_exact_signature "$CHECKPOINT" "$checkpoint_signature" || {
+    verify_exact_signature "$CHECKPOINT" "$checkpoint_signature" "$BACKUP_SIGNING_FINGERPRINT" || {
         echo "Source checkpoint signature is invalid." >&2
         return 1
     }
@@ -668,15 +747,112 @@ require_restore_set_available_read_only() {
     done
 }
 
+query_target_table_counts_sha256() {
+    docker compose -f "$COMPOSE_FILE" exec -T db \
+        psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -Atq <<'SQL' \
+        | sha256sum | awk '{print $1}'
+SELECT format(
+  'SELECT %L || ''|'' || count(*)::text FROM %I.%I;',
+  tablename, schemaname, tablename
+)
+FROM pg_tables
+WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'
+ORDER BY tablename;
+\gexec
+SQL
+}
+
+target_reset_marker_path() {
+    printf '%s/server-switch-target-reset-%s.json\n' "$STATE_DIR" "$EXPECTED_SHA"
+}
+
+require_target_reset_candidate_read_only() {
+    local reset_marker
+    reset_marker=$(target_reset_marker_path)
+    [ ! -e "$reset_marker" ] && [ ! -L "$reset_marker" ] || {
+        echo "A target reset marker already exists for this exact release." >&2
+        return 1
+    }
+    command -v sudo >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1 || {
+        echo "sudo and systemctl are required for target reset quiescence." >&2
+        return 1
+    }
+    sudo -n true || {
+        echo "Passwordless bounded sudo is required to quiesce target schedules." >&2
+        return 1
+    }
+    for unit in neryth-monitor.timer neryth-monitor.service \
+        neryth-wal-archive.timer neryth-wal-archive.service; do
+        sudo -n systemctl status "$unit" >/dev/null 2>&1 \
+            || [ "$(sudo -n systemctl show -p LoadState --value "$unit" 2>/dev/null)" = loaded ] || {
+                echo "Required target reset schedule unit is unavailable: ${unit}." >&2
+                return 1
+            }
+    done
+    TARGET_TABLE_COUNTS_SHA256=$(query_target_table_counts_sha256)
+    [[ "$TARGET_TABLE_COUNTS_SHA256" =~ ^[a-f0-9]{64}$ ]] || {
+        echo "Could not bind target table occupancy into reset approval." >&2
+        return 1
+    }
+}
+
+validate_target_reset_marker() {
+    local marker now reset_epoch
+    marker=$(target_reset_marker_path)
+    require_owner_file "$marker" || {
+        echo "Canonical target reset evidence is missing or unsafe." >&2
+        return 1
+    }
+    jq -e --arg sha "$EXPECTED_SHA" '
+      type == "object"
+      and keys == ["completed_at","kind","post_reset_table_counts_sha256","release_sha","snapshot","version","writers"]
+      and .version == 1 and .kind == "server-switch-target-reset"
+      and .release_sha == $sha
+      and (.completed_at | fromdateiso8601 | type == "number")
+      and (.post_reset_table_counts_sha256 | test("^[a-f0-9]{64}$"))
+      and .writers == "stopped"
+      and (.snapshot | keys == ["cipher_sha256","file"])
+      and (.snapshot.file | test("^server-switch-target-reset-[a-f0-9]{40}-[0-9]{8}_[0-9]{6}\\.dump\\.gpg$"))
+      and (.snapshot.cipher_sha256 | test("^[a-f0-9]{64}$"))' "$marker" >/dev/null || {
+        echo "Canonical target reset evidence is invalid." >&2
+        return 1
+    }
+    now=$(date -u +%s)
+    reset_epoch=$(jq -er '.completed_at | fromdateiso8601' "$marker")
+    [ "$reset_epoch" -le "$now" ] && [ "$((now - reset_epoch))" -le 86400 ] || {
+        echo "Canonical target reset evidence is stale or future-dated." >&2
+        return 1
+    }
+    local snapshot_file snapshot_hash
+    snapshot_file="${STATE_DIR}/$(jq -er '.snapshot.file' "$marker")"
+    require_owner_file "$snapshot_file" || {
+        echo "Encrypted pre-reset snapshot is missing or unsafe." >&2
+        return 1
+    }
+    snapshot_hash=$(_backup_manifest_sha256 "$snapshot_file")
+    [ "$snapshot_hash" = "$(jq -er '.snapshot.cipher_sha256' "$marker")" ] || {
+        echo "Encrypted pre-reset snapshot does not match reset evidence." >&2
+        return 1
+    }
+    [ "$(query_target_table_counts_sha256)" = "$(jq -er '.post_reset_table_counts_sha256' "$marker")" ] || {
+        echo "Target table occupancy changed after the reset evidence was committed." >&2
+        return 1
+    }
+}
+
 compute_preflight_input_digest() {
-    local environment_hash release_hash compose_hash wal_marker_hash checkpoint_hash runtime_identity
+    local environment_hash release_hash compose_hash wal_marker_hash checkpoint_hash runtime_identity reset_hash
     environment_hash=$(_backup_manifest_sha256 "${PROJECT_DIR}/.env")
     release_hash=$(_backup_manifest_sha256 "${STATE_DIR}/release-image-digests.json")
     compose_hash=$(_backup_manifest_sha256 "$COMPOSE_FILE")
     wal_marker_hash=$(_backup_manifest_sha256 "${STATE_DIR}/last-wal-archive.json")
     checkpoint_hash=none
+    reset_hash=none
     if [ "$MODE" = restore-target ]; then
         checkpoint_hash=$(_backup_manifest_sha256 "$CHECKPOINT")
+        reset_hash=$(_backup_manifest_sha256 "$(target_reset_marker_path)")
+    elif [ "$MODE" = reset-target ]; then
+        reset_hash="$TARGET_TABLE_COUNTS_SHA256"
     fi
     runtime_identity=$(
         local service container image
@@ -692,6 +868,7 @@ compute_preflight_input_digest() {
             "$environment_hash" "$release_hash" "$compose_hash" "$wal_marker_hash"
         printf 'checkpoint=%s\nprotected_media=%s\nset_id=%s\n' \
             "$checkpoint_hash" "$PROTECTED_MEDIA_PREFLIGHT_SHA256" "${set_id:-none}"
+        printf 'target_reset=%s\n' "$reset_hash"
         printf '%s\n' "$runtime_identity"
     } | sha256sum | awk '{print $1}'
 }
@@ -711,6 +888,9 @@ run_read_only_preflight() {
             return 1
         }
     done
+    if [ "$MODE" = restore-target ]; then
+        validate_target_reset_marker
+    fi
     validate_release_digest_marker
     validate_runtime_release
     require_runtime_write_freeze
@@ -718,7 +898,10 @@ run_read_only_preflight() {
     validate_backup_signer_and_wal
     run_storage_read_only_preflight
     run_protected_media_read_only_preflight
-    if [ "$MODE" = restore-target ]; then
+    if [ "$MODE" = reset-target ]; then
+        require_target_reset_candidate_read_only
+        require_empty_target_stateful_volumes_read_only
+    elif [ "$MODE" = restore-target ]; then
         validate_source_checkpoint_read_only
         require_restore_set_available_read_only
         require_empty_target_database
@@ -730,6 +913,8 @@ run_read_only_preflight() {
 run_read_only_preflight
 if [ "$MODE" = capture-source ]; then
     required_approval="capture-source:${EXPECTED_SHA}:${PREFLIGHT_INPUT_DIGEST}"
+elif [ "$MODE" = reset-target ]; then
+    required_approval="reset-target:${EXPECTED_SHA}:${PREFLIGHT_INPUT_DIGEST}"
 else
     required_approval="restore-target:${EXPECTED_SHA}:${set_id}:${PREFLIGHT_INPUT_DIGEST}"
 fi
@@ -794,7 +979,8 @@ if [ "$MODE" = capture-source ]; then
         echo "Final backup marker does not bind the local manifest." >&2
         exit 1
     }
-    verify_exact_signature "$manifest" "$signature" || { echo "Final backup signature is invalid." >&2; exit 1; }
+    verify_exact_signature "$manifest" "$signature" "$BACKUP_SIGNING_FINGERPRINT" \
+        || { echo "Final backup signature is invalid." >&2; exit 1; }
 
     checkpoint="${STATE_DIR}/server-switch-source-${set_id}.json"
     checkpoint_signature="${checkpoint}.asc"
@@ -826,6 +1012,101 @@ if [ "$MODE" = capture-source ]; then
     exit 0
 fi
 
+if [ "$MODE" = reset-target ]; then
+    RESET_STARTED=true
+    sudo -n systemctl stop neryth-monitor.timer neryth-monitor.service \
+        neryth-wal-archive.timer neryth-wal-archive.service
+    docker compose -f "$COMPOSE_FILE" stop backend worker
+    require_zero_app_sessions
+    require_empty_target_stateful_volumes
+
+    [ -d "$PRIVATE_TEMP_ROOT" ] && [ ! -L "$PRIVATE_TEMP_ROOT" ] || {
+        echo "Private target-reset temporary root is unsafe." >&2
+        exit 1
+    }
+    RESTORE_TEMP_DIR=$(mktemp -d "${PRIVATE_TEMP_ROOT}/neryth-server-switch-restore.XXXXXX")
+    chmod 700 "$RESTORE_TEMP_DIR"
+    reset_timestamp=$(date -u +%Y%m%d_%H%M%S)
+    reset_snapshot_name="server-switch-target-reset-${EXPECTED_SHA}-${reset_timestamp}.dump.gpg"
+    reset_snapshot="${STATE_DIR}/${reset_snapshot_name}"
+    [ ! -e "$reset_snapshot" ] && [ ! -L "$reset_snapshot" ] || {
+        echo "Refusing to overwrite an existing target-reset snapshot." >&2
+        exit 1
+    }
+    reset_snapshot_temp="${RESTORE_TEMP_DIR}/database.dump.gpg"
+    docker compose -f "$COMPOSE_FILE" exec -T db \
+        pg_dump -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" \
+        --format=custom --no-owner --no-privileges \
+        | gpg --batch --yes --trust-model always --encrypt \
+            -r "${BACKUP_ENCRYPTION_FINGERPRINT}!" -o "$reset_snapshot_temp"
+    [ -s "$reset_snapshot_temp" ] || {
+        echo "Encrypted pre-reset database snapshot is empty." >&2
+        exit 1
+    }
+    chmod 600 "$reset_snapshot_temp"
+    if ! mv -n -- "$reset_snapshot_temp" "$reset_snapshot" || [ -e "$reset_snapshot_temp" ]; then
+        echo "Target-reset snapshot destination appeared concurrently." >&2
+        exit 1
+    fi
+
+    docker compose -f "$COMPOSE_FILE" exec -T db \
+        psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d postgres \
+        -v target_db="${POSTGRES_DB:-neryth}" -v target_owner="${POSTGRES_USER:-postgres}" <<'SQL'
+SELECT pg_terminate_backend(pid)
+FROM pg_stat_activity
+WHERE datname = :'target_db' AND pid <> pg_backend_pid();
+SELECT format('DROP DATABASE %I', :'target_db') \gexec
+SELECT format('CREATE DATABASE %I OWNER %I TEMPLATE template0 ENCODING ''UTF8''', :'target_db', :'target_owner') \gexec
+SQL
+
+    MIGRATION_DATABASE_URL="postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD_URL:-${POSTGRES_PASSWORD}}@db:5432/${POSTGRES_DB:-neryth}?schema=public"
+    DIRECT_URL="$MIGRATION_DATABASE_URL" docker compose -f "$COMPOSE_FILE" run --rm --no-deps \
+        -e DIRECT_URL backend npx prisma migrate deploy
+    docker compose -f "$COMPOSE_FILE" exec -T db \
+        psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" \
+        -v app_user="${APP_DB_USER:-neryth_app}" <<'SQL'
+TRUNCATE TABLE "platform_provider_signals", "platform_provider_incidents", "platform_provider_states" CASCADE;
+SELECT format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), :'app_user') \gexec
+SELECT format('GRANT USAGE ON SCHEMA public TO %I', :'app_user') \gexec
+SELECT format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO %I', :'app_user') \gexec
+SELECT format('GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO %I', :'app_user') \gexec
+SELECT format('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO %I', :'app_user') \gexec
+SELECT format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I', :'app_user') \gexec
+SELECT format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO %I', :'app_user') \gexec
+SELECT format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO %I', :'app_user') \gexec
+SQL
+    require_empty_target_database
+    require_empty_target_stateful_volumes
+    post_reset_counts=$(query_target_table_counts_sha256)
+    [[ "$post_reset_counts" =~ ^[a-f0-9]{64}$ ]] || {
+        echo "Target reset could not attest empty table counts." >&2
+        exit 1
+    }
+    reset_snapshot_hash=$(_backup_manifest_sha256 "$reset_snapshot")
+    reset_marker=$(target_reset_marker_path)
+    [ ! -e "$reset_marker" ] && [ ! -L "$reset_marker" ] || {
+        echo "Refusing to overwrite target reset evidence." >&2
+        exit 1
+    }
+    reset_marker_temp=$(mktemp "${STATE_DIR}/.server-switch-target-reset.XXXXXX")
+    jq -cn --arg sha "$EXPECTED_SHA" --arg completedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        --arg snapshotFile "$reset_snapshot_name" --arg snapshotSha "$reset_snapshot_hash" \
+        --arg postResetCounts "$post_reset_counts" \
+        '{version:1,kind:"server-switch-target-reset",release_sha:$sha,completed_at:$completedAt,
+          snapshot:{file:$snapshotFile,cipher_sha256:$snapshotSha},
+          post_reset_table_counts_sha256:$postResetCounts,writers:"stopped"}' > "$reset_marker_temp"
+    chmod 600 "$reset_marker_temp"
+    if ! mv -n -- "$reset_marker_temp" "$reset_marker" || [ -e "$reset_marker_temp" ]; then
+        rm -f -- "$reset_marker_temp"
+        echo "Target reset evidence destination appeared concurrently." >&2
+        exit 1
+    fi
+    RESET_COMPLETE=true
+    echo "Target reset completed with an encrypted snapshot and zero domain state."
+    echo "Application writers, monitor, and WAL schedules remain stopped for the signed restore."
+    exit 0
+fi
+
 RESTORE_STARTED=true
 docker compose -f "$COMPOSE_FILE" stop backend worker
 require_zero_app_sessions
@@ -839,8 +1120,15 @@ db_cipher="${backup_root}/db_${set_id}.dump.gpg"
 uploads_cipher="${backup_root}/uploads_${set_id}.tar.gz.gpg"
 backup_manifest="${backup_root}/backup_${set_id}.manifest.json"
 backup_signature="${backup_manifest}.asc"
+for plaintext_artifact in \
+    "${backup_root}/db_${set_id}.dump" "${backup_root}/uploads_${set_id}.tar.gz"; do
+    if [ -e "$plaintext_artifact" ] || [ -L "$plaintext_artifact" ]; then
+        echo "Persistent plaintext restore artifacts are forbidden on the server-switch target." >&2
+        exit 1
+    fi
+done
 if [ ! -f "$db_cipher" ] && [ ! -f "$uploads_cipher" ] && [ ! -f "$backup_manifest" ] && [ ! -f "$backup_signature" ]; then
-    "${SCRIPT_DIR}/restore-offsite.sh" "$set_id"
+    "${SCRIPT_DIR}/restore-offsite.sh" "$set_id" --ciphertext-only
 fi
 for artifact in "$db_cipher" "$uploads_cipher" "$backup_manifest" "$backup_signature"; do
     [ -f "$artifact" ] && [ ! -L "$artifact" ] || { echo "Verified encrypted restore set is incomplete." >&2; exit 1; }
@@ -853,10 +1141,17 @@ checkpoint_manifest_hash=$(jq -er '.backup_manifest_sha256' "$CHECKPOINT")
 verify_backup_manifest "$backup_manifest" "$backup_signature" "$BACKUP_SIGNING_FINGERPRINT" \
     "$set_id" "$db_cipher" "$uploads_cipher"
 
-DB_TEMP=$(mktemp "${backup_root}/.server-switch-db.XXXXXX")
-UPLOADS_TEMP=$(mktemp "${backup_root}/.server-switch-uploads.XXXXXX")
+[ -d "$PRIVATE_TEMP_ROOT" ] && [ ! -L "$PRIVATE_TEMP_ROOT" ] || {
+    echo "Private restore temporary root is unsafe." >&2
+    exit 1
+}
+RESTORE_TEMP_DIR=$(mktemp -d "${PRIVATE_TEMP_ROOT}/neryth-server-switch-restore.XXXXXX")
+chmod 700 "$RESTORE_TEMP_DIR"
+DB_TEMP="${RESTORE_TEMP_DIR}/database.dump"
+UPLOADS_TEMP="${RESTORE_TEMP_DIR}/uploads.tar.gz"
 gpg --batch --yes --output "$DB_TEMP" --decrypt "$db_cipher"
 gpg --batch --yes --output "$UPLOADS_TEMP" --decrypt "$uploads_cipher"
+chmod 600 "$DB_TEMP" "$UPLOADS_TEMP"
 docker compose -f "$COMPOSE_FILE" exec -T db pg_restore --list < "$DB_TEMP" >/dev/null
 tar -tzf "$UPLOADS_TEMP" | awk '
   BEGIN { count=0 }
@@ -922,28 +1217,51 @@ docker compose -f "$COMPOSE_FILE" exec -T db psql -U "${POSTGRES_USER:-postgres}
 
 docker compose -f "$COMPOSE_FILE" up -d backend worker
 wait_for_local_readiness || { echo "Restored target did not become ready while write-blocked." >&2; exit 1; }
+RESTORE_RUNTIME_PHASE=post-restore
 require_runtime_write_freeze
 
-evidence="${STATE_DIR}/server-switch-target-${set_id}.json"
-evidence_signature="${evidence}.asc"
-[ ! -e "$evidence" ] && [ ! -e "$evidence_signature" ] || {
+TARGET_EVIDENCE="${STATE_DIR}/server-switch-target-${set_id}.json"
+evidence_signature="${TARGET_EVIDENCE}.asc"
+TARGET_EVIDENCE_DIGEST="${TARGET_EVIDENCE}.sha256"
+[ ! -e "$TARGET_EVIDENCE" ] && [ ! -e "$evidence_signature" ] \
+    && [ ! -e "$TARGET_EVIDENCE_DIGEST" ] || {
     echo "Refusing to overwrite target restore evidence." >&2
     exit 1
 }
 evidence_temp=$(mktemp "${STATE_DIR}/.server-switch-target.XXXXXX")
 jq -cn --arg sha "$EXPECTED_SHA" --arg sourceSha "$SOURCE_RELEASE_SHA" --arg setId "$set_id" \
     --arg checkpointSha "$(_backup_manifest_sha256 "$CHECKPOINT")" \
+    --arg manifestSha "$checkpoint_manifest_hash" \
+    --arg evidenceFingerprint "$RELEASE_EVIDENCE_FINGERPRINT" \
     --arg restoredAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson counts "$expected_counts" \
     --argjson identityProof "$restored_identity" --argjson secretEncryption "$secret_migration_summary" \
-    '{version:3,kind:"server-switch-target-restore",release_sha:$sha,source_release_sha:$sourceSha,backup_set_id:$setId,
-      source_checkpoint_sha256:$checkpointSha,restored_at:$restoredAt,write_mode:"blocked",counts:$counts,
+    '{version:4,kind:"server-switch-target-restore",release_sha:$sha,source_release_sha:$sourceSha,backup_set_id:$setId,
+      source_checkpoint_sha256:$checkpointSha,source_backup_manifest_sha256:$manifestSha,
+      evidence_signing_requirement:{scheme:"openpgp-detached",fingerprint:$evidenceFingerprint},
+      restored_at:$restoredAt,write_mode:"blocked",counts:$counts,
       identity_invalidation:{access_tokens:"security_version_epoch_verified",
         refresh_tokens:"zero_active",device_sessions:"zero_active",admin_sessions:"zero_active",
         counts_and_epoch_hash:$identityProof},
       existing_secret_encryption:$secretEncryption,
       protected_media_migration:"passed",application_readiness:"passed"}' > "$evidence_temp"
-chmod 600 "$evidence_temp"; mv "$evidence_temp" "$evidence"
-sign_backup_manifest "$evidence" "$evidence_signature" "$BACKUP_SIGNING_FINGERPRINT"
+chmod 600 "$evidence_temp"
+if ! mv -n -- "$evidence_temp" "$TARGET_EVIDENCE" || [ -e "$evidence_temp" ]; then
+    rm -f -- "$evidence_temp"
+    echo "Target restore evidence destination appeared concurrently." >&2
+    exit 1
+fi
+TARGET_EVIDENCE_CREATED=true
+evidence_hash=$(_backup_manifest_sha256 "$TARGET_EVIDENCE")
+digest_temp=$(mktemp "${STATE_DIR}/.server-switch-target-digest.XXXXXX")
+printf '%s  %s\n' "$evidence_hash" "$(basename -- "$TARGET_EVIDENCE")" > "$digest_temp"
+chmod 600 "$digest_temp"
+if ! mv -n -- "$digest_temp" "$TARGET_EVIDENCE_DIGEST" || [ -e "$digest_temp" ]; then
+    rm -f -- "$digest_temp"
+    echo "Target restore evidence digest destination appeared concurrently." >&2
+    exit 1
+fi
+TARGET_EVIDENCE_DIGEST_CREATED=true
 RESTORE_COMPLETE=true
-echo "Target restore verified and signed: ${evidence}"
+echo "Target restore verified; external release-evidence signature required: ${TARGET_EVIDENCE}"
+echo "Verify ${TARGET_EVIDENCE_DIGEST}, sign the JSON with the pinned release-evidence key on the trusted runner, then return its owner-only .asc sibling."
 echo "Writes remain blocked. DNS cutover still requires a separate explicit approval."

@@ -20,8 +20,14 @@ test('authoritative plan contains every approved cutover decision and honest rol
     'listBuckets', 'readFiles', 'readBucketRetentions', 'readBucketEncryption',
     'verify-app-storage.sh --verify', 'allPrivate', 'SSE-B2 AES-256',
     '08-server-switch-candidate-100vu.js', 'verify-server-switch-candidate-receipt.sh',
+    'server-switch-db-transfer.sh --reset-target', 'target evidence v4',
+    'revoke-server-switch-recovery-keys.sh', 'candidate-origin-revocation',
+    'cloudflare-server-switch-dns.sh', 'attest-server-switch-target-blocked.sh',
+    'reactivate-server-switch-source.sh', 'targetWriteBoundary=not-crossed',
+    'server-switch-write-boundary-crossed.json', 'targetBlockedBindings',
+    'pre-DNS attestation A', 'post-DNS attestation B',
   ]) assert.match(markdown, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
-  assert.doesNotMatch(markdown, /her an tamamen temiz|yalnız yazma yetkili|kullanıcı tarafı kesinti \| saniyeler/i);
+  assert.doesNotMatch(markdown, /her an tamamen temiz|yalnız yazma yetkili|kullanıcı tarafı kesinti \| saniyeler|evidence v3/i);
 });
 
 test('identity and mail commissioning coverage is explicit', () => {
@@ -55,10 +61,55 @@ test('operator runbook uses implemented commands and explicit external approval 
     'açık onay', 'İlk write sonrası', 'restore-target', 'capture-source',
     'set-cutover-write-mode.sh --dry-run', '--approval-token',
     '<source-full-40hex>', '<target-full-40hex>', 'source_release_sha',
+    'server-switch-db-transfer.sh', '--reset-target', 'evidence v4',
+    'evidence_signing_requirement', 'exactly one', 'VALIDSIG',
+    'revoke-server-switch-recovery-keys.sh --dry-run',
+    'SERVER_SWITCH_RECOVERY_KEY_REVOCATION_APPROVAL',
+    'server-switch-recovery-key-revocation-<set-id>.json',
+    'source_backup_secret_components_before',
+    'source_backup_secret_components_remaining: 0',
+    'unix:///var/run/docker.sock', 'SkipTLSVerify=false',
+    '--recovery-key-revocation-receipt', 'candidate-origin-revocation',
+    '--revocation-evidence', '--revocation-signature',
+    'cloudflare-server-switch-dns.sh --dry-run --direction cutover',
+    'cloudflare-server-switch-dns.sh --dry-run --direction rollback',
+    'target-blocked-pre-dns.json', 'target-blocked-post-dns.json',
+    'server-switch-prewrite-rollback-reservation.json',
+    'owner-only `0400`',
+    'server-switch-write-boundary-crossed.json', 'targetBlockedBindings',
+    '--candidate-revocation-evidence', '--candidate-revocation-signature',
+    '--cloudflare-dns-receipt', '--cloudflare-dns-signature',
+    'attest-server-switch-target-blocked.sh',
+    'reactivate-server-switch-source.sh --prepare',
+    'reactivate-server-switch-source.sh --dry-run',
+    'reactivate-server-switch-source.sh --apply',
+    'server-switch-source-reactivation-<source-full-40hex>.json',
   ]) assert.match(runbook, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
   assert.match(runbook, /--state-dir \/home\/nerythdeploy\/\.local\/state\/neryth/);
   assert.doesNotMatch(runbook, /--state-dir \/var\/lib\/neryth/);
   assert.doesNotMatch(runbook, /Sonra kaynak checkout exact release SHA'ya fast-forward edilir/i);
+  assert.doesNotMatch(runbook, /evidence v3|signed target restore evidence|BACKUP_SIGNING_FINGERPRINT[^\n]*target-restore/i);
+});
+
+test('cutover evidence chain is exact, external-signed, and rollback-directional', () => {
+  for (const hostname of ['neryth.com', 'www.neryth.com', 'app.neryth.com', 'admin.neryth.com']) {
+    assert.match(runbook, new RegExp(hostname.replaceAll('.', '\\.'), 'i'));
+  }
+  for (const required of [
+    'imzasız', '.sha256', 'local RELEASE', 'compare-and-swap',
+    '86.105.4.3', 'T0–T0+60', 'DNS-only rollback yasaktır',
+    'Source ile target hiçbir anda', 'one-way marker',
+  ]) assert.match(runbook, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
+
+  const cutoverCommand = /cloudflare-server-switch-dns\.sh --dry-run --direction cutover[\s\S]*?--candidate-receipt[\s\S]*?--candidate-signature[\s\S]*?--candidate-revocation-evidence[\s\S]*?--candidate-revocation-signature/;
+  const rollbackCommand = /cloudflare-server-switch-dns\.sh --dry-run --direction rollback[\s\S]*?--target-blocked-attestation \/absolute\/private\/prewrite-rollback\/target-blocked-pre-dns\.json[\s\S]*?--target-blocked-signature \/absolute\/private\/prewrite-rollback\/target-blocked-pre-dns\.json\.asc/;
+  const enableCommand = /set-cutover-write-mode\.sh --dry-run[\s\S]*?--mode enabled[\s\S]*?--target-restore-evidence[\s\S]*?--target-restore-signature[\s\S]*?--candidate-receipt[\s\S]*?--candidate-signature[\s\S]*?--candidate-revocation-evidence[\s\S]*?--candidate-revocation-signature[\s\S]*?--cloudflare-dns-receipt[\s\S]*?--cloudflare-dns-signature/;
+  assert.match(runbook, cutoverCommand);
+  assert.match(runbook, rollbackCommand);
+  assert.match(runbook, enableCommand);
+  assert.ok(runbook.indexOf('target-blocked-pre-dns.json') < runbook.indexOf('cloudflare-server-switch-dns.sh --dry-run --direction rollback'));
+  assert.ok(runbook.indexOf('rollback-receipt.json.asc') < runbook.indexOf('target-blocked-post-dns.json'));
+  assert.match(runbook, /--mode blocked[^\n]*(?:\n[^\n]*){0,3}bu marker'ı silmez/i);
 });
 
 test('local Markdown and HTML links resolve inside the repository', () => {

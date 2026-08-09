@@ -10,6 +10,9 @@ COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
 STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
 BACKUP_DIR="${PROJECT_DIR}/backups/pitr-base"
 DRY_RUN=false
+PITR_WAL_BOUNDARY_MAX_ATTEMPTS="${PITR_WAL_BOUNDARY_MAX_ATTEMPTS:-120}"
+PITR_WAL_BOUNDARY_MAX_SECONDS="${PITR_WAL_BOUNDARY_MAX_SECONDS:-900}"
+PITR_WAL_BOUNDARY_RETRY_SECONDS="${PITR_WAL_BOUNDARY_RETRY_SECONDS:-1}"
 
 case "${1:-}" in
     "") ;;
@@ -22,6 +25,18 @@ if [ -f "${PROJECT_DIR}/.env" ]; then
     # shellcheck disable=SC1091
     source "${PROJECT_DIR}/.env"
 fi
+
+is_bounded_positive_integer() {
+    local value="${1:-}" maximum="$2"
+    [[ "$value" =~ ^[1-9][0-9]*$ ]] && [ "$value" -le "$maximum" ]
+}
+
+is_bounded_positive_integer "$PITR_WAL_BOUNDARY_MAX_ATTEMPTS" 600 \
+    && is_bounded_positive_integer "$PITR_WAL_BOUNDARY_MAX_SECONDS" 3600 \
+    && is_bounded_positive_integer "$PITR_WAL_BOUNDARY_RETRY_SECONDS" 30 || {
+        echo "PITR WAL boundary limits must be positive bounded integers." >&2
+        exit 2
+    }
 
 if [[ ! "${B2_BUCKET:-}" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{4,48}[A-Za-z0-9]$ ]]; then
     echo "B2_BUCKET must be the validated private backup bucket." >&2
@@ -38,7 +53,7 @@ if [ "$DRY_RUN" = true ]; then
     exit 0
 fi
 
-for required in docker flock gpg jq rclone; do
+for required in docker flock gpg jq rclone timeout; do
     command -v "$required" >/dev/null 2>&1 || {
         echo "${required} is required for PITR base backups." >&2
         exit 1
@@ -153,17 +168,42 @@ wal_marker="${STATE_DIR}/last-wal-archive.json"
 # backlog. Keep advancing until the immutable, signed boundary reaches the WAL
 # segment required by backup_label; otherwise the committed base is unusable.
 end_wal=""
-for _archive_attempt in 1 2 3 4 5 6 7 8 9 10; do
+archive_attempt=0
+archive_started_seconds=$SECONDS
+sleep_within_archive_deadline() {
+    local elapsed remaining sleep_seconds
+    elapsed=$((SECONDS - archive_started_seconds))
+    remaining=$((PITR_WAL_BOUNDARY_MAX_SECONDS - elapsed))
+    [ "$remaining" -gt 0 ] || return 1
+    sleep_seconds="$PITR_WAL_BOUNDARY_RETRY_SECONDS"
+    [ "$sleep_seconds" -le "$remaining" ] || sleep_seconds="$remaining"
+    sleep "$sleep_seconds"
+}
+while [ "$archive_attempt" -lt "$PITR_WAL_BOUNDARY_MAX_ATTEMPTS" ] \
+    && [ "$((SECONDS - archive_started_seconds))" -lt "$PITR_WAL_BOUNDARY_MAX_SECONDS" ]; do
+    archive_attempt=$((archive_attempt + 1))
     archive_output=""
-    if archive_output=$("${SCRIPT_DIR}/wal-archive.sh" --archive 2>&1); then
+    archive_elapsed_seconds=$((SECONDS - archive_started_seconds))
+    archive_remaining_seconds=$((PITR_WAL_BOUNDARY_MAX_SECONDS - archive_elapsed_seconds))
+    [ "$archive_remaining_seconds" -gt 0 ] || break
+    if archive_output=$(timeout --signal=KILL \
+        "${archive_remaining_seconds}s" "${SCRIPT_DIR}/wal-archive.sh" --archive 2>&1); then
+        if [ "$((SECONDS - archive_started_seconds))" -ge "$PITR_WAL_BOUNDARY_MAX_SECONDS" ]; then
+            echo "WAL archival exceeded the total convergence wall-clock deadline." >&2
+            exit 1
+        fi
         printf '%s\n' "$archive_output"
     else
         archive_status=$?
         printf '%s\n' "$archive_output"
+        if [ "$archive_status" -eq 124 ] || [ "$archive_status" -eq 137 ]; then
+            echo "WAL archival exceeded the total convergence wall-clock deadline." >&2
+            exit 1
+        fi
         if ! grep -Fxq 'No completed WAL segment was committed.' <<< "$archive_output"; then
             exit "$archive_status"
         fi
-        sleep 1
+        sleep_within_archive_deadline || break
         continue
     fi
     end_wal=$(jq -er '.segment | select(type == "string" and test("^[A-F0-9]{24}$"))' "$wal_marker") || {
@@ -171,10 +211,10 @@ for _archive_attempt in 1 2 3 4 5 6 7 8 9 10; do
         exit 1
     }
     [[ "$end_wal" < "$required_end_wal" ]] || break
-    sleep 1
+    sleep_within_archive_deadline || break
 done
 if [ -z "$end_wal" ] || [[ "$end_wal" < "$required_end_wal" ]]; then
-    echo "WAL archival did not reach the frozen base backup end segment." >&2
+    echo "WAL archival did not reach the frozen base backup end segment within the bounded convergence window." >&2
     exit 1
 fi
 

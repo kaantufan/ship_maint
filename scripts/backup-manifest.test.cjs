@@ -397,6 +397,89 @@ test('signed encrypted restore verifies provenance before decrypt and commits ow
   }
 });
 
+test('server-switch ciphertext-only retrieval never persists plaintext and removes its one private staging directory', () => {
+  const harness = createRestoreHarness();
+  const privateTempRoot = path.join(harness.projectDirectory, 'private-temp');
+  try {
+    fs.mkdirSync(privateTempRoot, { mode: 0o700 });
+    const restored = spawnSync('bash', [harness.harnessRestoreScript, setId, '--ciphertext-only'], {
+      encoding: 'utf8',
+      env: { ...harness.environment, TMPDIR: privateTempRoot },
+    });
+    assert.equal(restored.status, 0, `${restored.stdout}\n${restored.stderr}`);
+
+    const backupDirectory = path.join(harness.projectDirectory, 'backups');
+    for (const fileName of [
+      `backup_${setId}.manifest.json`,
+      `backup_${setId}.manifest.json.asc`,
+      `db_${setId}.dump.gpg`,
+      `uploads_${setId}.tar.gz.gpg`,
+    ]) {
+      assert.equal(fs.existsSync(path.join(backupDirectory, fileName)), true, fileName);
+    }
+    assert.equal(fs.existsSync(path.join(backupDirectory, `db_${setId}.dump`)), false);
+    assert.equal(fs.existsSync(path.join(backupDirectory, `uploads_${setId}.tar.gz`)), false);
+    assert.doesNotMatch(fs.readFileSync(harness.gpgLog, 'utf8'), /--decrypt/);
+    assert.deepEqual(fs.readdirSync(privateTempRoot), []);
+  } finally {
+    fs.rmSync(harness.projectDirectory, { force: true, recursive: true });
+  }
+});
+
+test('ciphertext-only retrieval rejects a plaintext downgrade before artifact commit', () => {
+  const projectDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-ciphertext-downgrade-'));
+  const scriptsDirectory = path.join(projectDirectory, 'scripts');
+  const fakeBinDirectory = path.join(projectDirectory, 'fake-bin');
+  try {
+    fs.mkdirSync(scriptsDirectory);
+    fs.mkdirSync(fakeBinDirectory);
+    fs.copyFileSync(restoreOffsiteScript, path.join(scriptsDirectory, 'restore-offsite.sh'));
+    writeExecutable(path.join(fakeBinDirectory, 'flock'), '#!/bin/sh\nexit 0\n');
+    writeExecutable(path.join(fakeBinDirectory, 'rclone'), `#!/bin/sh
+case "$1:$2" in
+  lsf:*/db/) printf 'db_${setId}.dump\\n' ;;
+  lsf:*/uploads/) printf 'uploads_${setId}.tar.gz\\n' ;;
+  *) exit 90 ;;
+esac
+`);
+    const result = spawnSync('bash', [
+      path.join(scriptsDirectory, 'restore-offsite.sh'), setId, '--ciphertext-only',
+    ], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        ALLOW_PLAINTEXT_OFFSITE_RESTORE: 'true',
+        B2_BUCKET: 'private-fixture-bucket',
+        PATH: `${fakeBinDirectory}:${process.env.PATH}`,
+      },
+    });
+    assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, /refuses legacy plaintext off-site sets/);
+    const backupFiles = fs.readdirSync(path.join(projectDirectory, 'backups'))
+      .filter((fileName) => fileName !== '.restore.lock');
+    assert.deepEqual(backupFiles, []);
+  } finally {
+    fs.rmSync(projectDirectory, { force: true, recursive: true });
+  }
+});
+
+test('ciphertext-only retrieval cannot downgrade to unsigned encrypted provenance', () => {
+  const harness = createRestoreHarness({ manifests: 'none' });
+  try {
+    const result = spawnSync('bash', [harness.harnessRestoreScript, setId, '--ciphertext-only'], {
+      encoding: 'utf8',
+      env: { ...harness.environment, ALLOW_UNSIGNED_ENCRYPTED_RESTORE: 'true' },
+    });
+    assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, /requires complete signed backup provenance/);
+    const backupFiles = fs.readdirSync(path.join(harness.projectDirectory, 'backups'))
+      .filter((fileName) => fileName !== '.restore.lock');
+    assert.deepEqual(backupFiles, []);
+  } finally {
+    fs.rmSync(harness.projectDirectory, { force: true, recursive: true });
+  }
+});
+
 test('encrypted restore rejects unsigned or partially signed provenance without a downgrade', () => {
   for (const manifests of ['none', 'manifest-only']) {
     const harness = createRestoreHarness({ manifests });

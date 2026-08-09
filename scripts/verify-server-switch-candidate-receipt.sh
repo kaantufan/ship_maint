@@ -8,6 +8,8 @@ EXPECTED_SHA=""
 TARGET_IP=""
 RECEIPT=""
 SIGNATURE=""
+REVOCATION_EVIDENCE=""
+REVOCATION_SIGNATURE=""
 
 fail() {
     printf 'ERROR: %s\n' "$1" >&2
@@ -16,13 +18,15 @@ fail() {
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --expected-sha|--target-ip|--receipt|--signature)
+        --expected-sha|--target-ip|--receipt|--signature|--revocation-evidence|--revocation-signature)
             [ "$#" -ge 2 ] || fail "$1 requires a value."
             case "$1" in
                 --expected-sha) EXPECTED_SHA="$2" ;;
                 --target-ip) TARGET_IP="$2" ;;
                 --receipt) RECEIPT="$2" ;;
                 --signature) SIGNATURE="$2" ;;
+                --revocation-evidence) REVOCATION_EVIDENCE="$2" ;;
+                --revocation-signature) REVOCATION_SIGNATURE="$2" ;;
             esac
             shift 2
             ;;
@@ -32,7 +36,7 @@ done
 
 [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || fail 'Expected SHA must be lowercase 40-hex.'
 node -e 'process.exit(require("node:net").isIP(process.argv[1]) ? 0 : 1)' "$TARGET_IP" || fail 'Target IP is invalid.'
-for input in "$RECEIPT" "$SIGNATURE"; do
+for input in "$RECEIPT" "$SIGNATURE" "$REVOCATION_EVIDENCE" "$REVOCATION_SIGNATURE"; do
     [[ "$input" == /* ]] && [ -f "$input" ] && [ ! -L "$input" ] || fail 'Receipt and signature must be absolute regular files.'
     stat_result=''
     if ! stat_result="$(stat -c '%a %u' "$input" 2>/dev/null)"; then
@@ -42,19 +46,39 @@ for input in "$RECEIPT" "$SIGNATURE"; do
     [ "$owner" = "$(id -u)" ] || fail 'Receipt and signature must be owned by the current user.'
     (( (8#$mode & 8#077) == 0 )) || fail 'Receipt and signature must not grant group or other permissions.'
 done
+[ "$SIGNATURE" = "${RECEIPT}.asc" ] || fail 'Candidate signature must be the detached .asc sibling.'
+[ "$REVOCATION_SIGNATURE" = "${REVOCATION_EVIDENCE}.asc" ] || fail 'Revocation signature must be the detached .asc sibling.'
 
 fingerprint="$(printf '%s' "${RELEASE_EVIDENCE_SIGNING_FINGERPRINT:-}" | tr '[:lower:]' '[:upper:]')"
 [[ "$fingerprint" =~ ^[0-9A-F]{40}$ ]] || fail 'Pinned evidence signing fingerprint is required.'
 valid_fingerprint="$(gpg --batch --status-fd 1 --verify "$SIGNATURE" "$RECEIPT" 2>/dev/null \
     | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print toupper($3); exit }')"
 [ "$valid_fingerprint" = "$fingerprint" ] || fail 'Candidate receipt signature fingerprint mismatch.'
+valid_revocation_fingerprint="$(gpg --batch --status-fd 1 --verify "$REVOCATION_SIGNATURE" "$REVOCATION_EVIDENCE" 2>/dev/null \
+    | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print toupper($3); exit }')"
+[ "$valid_revocation_fingerprint" = "$fingerprint" ] || fail 'Candidate revocation signature fingerprint mismatch.'
 
 now_epoch="$(date -u '+%s')"
 created_epoch="$(jq -er '.createdAt | fromdateiso8601' "$RECEIPT")" || fail 'Candidate receipt timestamp is invalid.'
 age=$((now_epoch - created_epoch))
 [ "$age" -ge 0 ] && [ "$age" -le 86400 ] || fail 'Candidate receipt is stale or future-dated.'
+revoked_epoch="$(jq -er '.revokedAt | fromdateiso8601' "$REVOCATION_EVIDENCE")" || fail 'Candidate revocation timestamp is invalid.'
+revocation_age=$((now_epoch - revoked_epoch))
+[ "$revocation_age" -ge 0 ] && [ "$revocation_age" -le 86400 ] || fail 'Candidate revocation evidence is stale or future-dated.'
+[ "$revoked_epoch" -ge "$created_epoch" ] || fail 'Candidate revocation must postdate the candidate receipt core.'
+recovery_revoked_epoch="$(jq -er '.recoveryKeyRevocation.revokedAt | fromdateiso8601' "$RECEIPT")" ||
+    fail 'Recovery-key revocation timestamp is invalid.'
+[ "$recovery_revoked_epoch" -le "$created_epoch" ] && [ "$((now_epoch - recovery_revoked_epoch))" -le 86400 ] ||
+    fail 'Recovery-key revocation must be fresh and predate the candidate gate.'
+candidate_core_sha256="$(jq -cS 'del(.revocation)' "$RECEIPT" | sha256sum | awk '{print tolower($1)}')"
+revocation_evidence_sha256="$(sha256sum "$REVOCATION_EVIDENCE" | awk '{print tolower($1)}')"
+revocation_signature_sha256="$(sha256sum "$REVOCATION_SIGNATURE" | awk '{print tolower($1)}')"
 
-jq -e --arg sha "$EXPECTED_SHA" --arg ip "$TARGET_IP" '
+jq -e --arg sha "$EXPECTED_SHA" --arg ip "$TARGET_IP" --arg releaseSigner "$fingerprint" \
+  --arg coreSha "$candidate_core_sha256" \
+  --arg revocationEvidenceSha "$revocation_evidence_sha256" \
+  --arg revocationSignatureSha "$revocation_signature_sha256" \
+  --arg revokedAt "$(jq -er '.revokedAt' "$REVOCATION_EVIDENCE")" '
   .schemaVersion == 1
   and .kind == "server-switch-candidate-gate"
   and .profile == "server-switch-candidate-100vu"
@@ -85,16 +109,189 @@ jq -e --arg sha "$EXPECTED_SHA" --arg ip "$TARGET_IP" '
   and .resources.maxContainerMemoryUsedPercent < 80
   and (.images | keys | sort) == (["backend", "frontend", "worker"] | sort)
   and (.images | all(.[]; type == "string" and test("^sha256:[a-f0-9]{64}$")))
-' "$RECEIPT" >/dev/null || fail 'Candidate receipt does not satisfy the DNS gate.'
+  and (.recoveryKeyRevocation | keys == ["backupSetId","digestSha256","hostIdentitySha256","readback","receiptSha256","recoveryEncryptionSubkeyFingerprint","recoveryRecipientFingerprint","releaseEvidenceSignerFingerprint","revokedAt","sourceBackupSignerFingerprint","targetBackupSignerFingerprint"])
+  and ([.recoveryKeyRevocation.receiptSha256,.recoveryKeyRevocation.digestSha256,.recoveryKeyRevocation.hostIdentitySha256]
+       | all(.[]; test("^[a-f0-9]{64}$")))
+  and (.recoveryKeyRevocation.backupSetId | test("^predeploy_[0-9]{8}_[0-9]{6}$"))
+  and ([.recoveryKeyRevocation.sourceBackupSignerFingerprint,.recoveryKeyRevocation.recoveryRecipientFingerprint,
+        .recoveryKeyRevocation.recoveryEncryptionSubkeyFingerprint,.recoveryKeyRevocation.targetBackupSignerFingerprint,
+        .recoveryKeyRevocation.releaseEvidenceSignerFingerprint] as $fps
+       | all($fps[]; test("^[0-9A-F]{40}$")) and (($fps | unique | length) == 5))
+  and .recoveryKeyRevocation.releaseEvidenceSignerFingerprint == $releaseSigner
+  and (.recoveryKeyRevocation.readback.sourceBackupSecretComponentsBefore | type == "number" and . >= 0 and floor == .)
+  and .recoveryKeyRevocation.readback.sourceBackupSecretComponentsRemaining == 0
+  and .recoveryKeyRevocation.readback.recoverySecretComponentsRemaining == 0
+  and .recoveryKeyRevocation.readback.releaseEvidenceSecretComponentsRemaining == 0
+  and (.recoveryKeyRevocation.readback.targetBackupSecretComponentsPresent | type == "number" and . > 0 and floor == .)
+  and ([.recoveryKeyRevocation.readback.sourceBackupPublicKeyPresent,
+        .recoveryKeyRevocation.readback.recoveryPublicKeyPresent,
+        .recoveryKeyRevocation.readback.recoveryEncryptionPublicSubkeyPresent,
+        .recoveryKeyRevocation.readback.targetBackupPublicKeyPresent,
+        .recoveryKeyRevocation.readback.releaseEvidencePublicKeyPresent] | all(.[]; . == true))
+  and (.revocation | keys == ["candidateCoreSha256","evidenceSha256","revokedAt","signatureSha256"])
+  and .revocation.candidateCoreSha256 == $coreSha
+  and .revocation.evidenceSha256 == $revocationEvidenceSha
+  and .revocation.signatureSha256 == $revocationSignatureSha
+  and .revocation.revokedAt == $revokedAt
+' \
+  "$RECEIPT" >/dev/null || fail 'Candidate receipt does not satisfy the DNS gate.'
+
+receipt_images="$(jq -c '.images' "$RECEIPT")"
+recovery_key_sample="$(jq -cS '.recoveryKeyRevocation' "$RECEIPT")"
+jq -e --arg sha "$EXPECTED_SHA" --arg ip "$TARGET_IP" --arg coreSha "$candidate_core_sha256" \
+  --arg revokedAt "$(jq -er '.revocation.revokedAt' "$RECEIPT")" --argjson images "$receipt_images" \
+  --argjson recoveryKeyRevocation "$recovery_key_sample" '
+  type == "object"
+  and keys == ["candidateCoreSha256","cloudflareHealth","expectedSha","images","kind","negativeProbes","recoveryKeyRevocation","revokedAt","runResult","runtime","schemaVersion","secretTransferRemoved","target"]
+  and .schemaVersion == 1 and .kind == "server-switch-candidate-origin-revocation"
+  and .expectedSha == $sha and .target.ip == $ip and .images == $images
+  and .candidateCoreSha256 == $coreSha and .revokedAt == $revokedAt and .runResult == "PASS"
+  and .runtime == {frontendRecreated:true,envKeysAbsent:true,sourceCidr:"127.0.0.1/32",attestation:"disabled"}
+  and .negativeProbes == {noHeader:"CONNECTION_ABORTED",wrongHeader:"CONNECTION_ABORTED"}
+  and .cloudflareHealth == {status:200,server:"cloudflare",cfRayPresent:true}
+  and .secretTransferRemoved == true
+  and .recoveryKeyRevocation == $recoveryKeyRevocation
+' "$REVOCATION_EVIDENCE" >/dev/null || fail 'Candidate revocation evidence contract is invalid.'
 
 ssh_alias="$(jq -er '.target.sshAlias' "$RECEIPT")"
 repo_path="$(jq -er '.target.repoPath' "$RECEIPT")"
 ssh_host="$(ssh -G "$ssh_alias" 2>/dev/null | awk '$1 == "hostname" { print $2; exit }')"
 [ "$ssh_host" = "$TARGET_IP" ] || fail 'Pinned SSH alias no longer resolves to the signed target IP.'
-live_sample="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$ssh_alias" \
-    "cd ${repo_path} && ./scripts/sample-server-switch-candidate-resources.sh --expected-sha ${EXPECTED_SHA}")" ||
+revocation_runtime="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$ssh_alias" bash -s -- \
+    "$repo_path" "$EXPECTED_SHA" \
+    "$(jq -er '.recoveryKeyRevocation.backupSetId' "$RECEIPT")" \
+    "$(jq -er '.recoveryKeyRevocation.receiptSha256' "$RECEIPT")" \
+    "$(jq -er '.recoveryKeyRevocation.digestSha256' "$RECEIPT")" \
+    "$(jq -er '.recoveryKeyRevocation.hostIdentitySha256' "$RECEIPT")" \
+    "$(jq -er '.recoveryKeyRevocation.sourceBackupSignerFingerprint' "$RECEIPT")" \
+    "$(jq -er '.recoveryKeyRevocation.recoveryRecipientFingerprint' "$RECEIPT")" \
+    "$(jq -er '.recoveryKeyRevocation.recoveryEncryptionSubkeyFingerprint' "$RECEIPT")" \
+    "$(jq -er '.recoveryKeyRevocation.targetBackupSignerFingerprint' "$RECEIPT")" \
+    "$(jq -er '.recoveryKeyRevocation.releaseEvidenceSignerFingerprint' "$RECEIPT")" <<'REMOTE_REVOCATION_READBACK'
+set -euo pipefail
+project_dir="$1"
+expected_sha="$2"
+set_id="$3"
+expected_recovery_receipt_sha="$4"
+expected_recovery_digest_sha="$5"
+expected_host_identity_sha="$6"
+source_signer="$7"
+recovery_recipient="$8"
+recovery_subkey="$9"
+target_signer="${10}"
+release_signer="${11}"
+state_dir="${HOME}/.local/state/neryth"
+env_file="${project_dir}/.env"
+manifest_file="${state_dir}/release-image-digests.json"
+deployed_file="${state_dir}/deployed-sha"
+recovery_receipt="${state_dir}/server-switch-recovery-key-revocation-${set_id}.json"
+recovery_digest="${recovery_receipt}.sha256"
+fail() { printf 'ERROR: current candidate readback %s\n' "$1" >&2; exit 1; }
+for ambient in COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PATH_SEPARATOR \
+    DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG DOCKER_CERT_PATH DOCKER_TLS_VERIFY; do
+  [ "${!ambient+x}" != x ] || fail "inherited Docker/Compose routing variable: ${ambient}"
+done
+verify_local_docker_daemon() {
+  local context metadata
+  context="$(docker context show 2>/dev/null)" || fail 'Docker context cannot be resolved'
+  [ "$context" = default ] || fail 'Docker context is not the canonical local default'
+  metadata="$(docker context inspect default 2>/dev/null)" || fail 'Docker default context cannot be inspected'
+  jq -e 'type == "array" and length == 1 and .[0].Name == "default"
+    and .[0].Endpoints.docker.Host == "unix:///var/run/docker.sock"
+    and .[0].Endpoints.docker.SkipTLSVerify == false' <<< "$metadata" >/dev/null ||
+    fail 'Docker default context is not bound to the canonical local Unix socket'
+}
+verify_local_docker_daemon
+components() {
+  local kind="$1" fingerprint="$2"
+  if [ "$kind" = secret ]; then
+    gpg --batch --with-colons --fixed-list-mode --fingerprint --list-secret-keys "$fingerprint" 2>/dev/null |
+      awk -F: '$1 == "fpr" {print toupper($10)}' || true
+  else
+    gpg --batch --with-colons --fixed-list-mode --fingerprint --list-keys "$fingerprint" 2>/dev/null |
+      awk -F: '$1 == "fpr" {print toupper($10)}' || true
+  fi
+}
+has_component() { [ "$(grep -Fxc "$1" <<< "$2" || true)" -eq 1 ]; }
+count_components() { if [ -z "$1" ]; then printf '0\n'; else grep -c . <<< "$1"; fi; }
+[ "$project_dir" = "/home/nerythdeploy/neryth" ]
+[ -f "$recovery_receipt" ] && [ ! -L "$recovery_receipt" ] && [ "$(stat -c '%u' "$recovery_receipt")" = "$(id -u)" ] && [ "$(stat -c '%a' "$recovery_receipt")" = 600 ]
+[ -f "$recovery_digest" ] && [ ! -L "$recovery_digest" ] && [ "$(stat -c '%u' "$recovery_digest")" = "$(id -u)" ] && [ "$(stat -c '%a' "$recovery_digest")" = 600 ]
+actual_recovery_receipt_sha="$(sha256sum "$recovery_receipt" | awk '{print tolower($1)}')"
+actual_recovery_digest_sha="$(sha256sum "$recovery_digest" | awk '{print tolower($1)}')"
+[ "$actual_recovery_receipt_sha" = "$expected_recovery_receipt_sha" ] && [ "$actual_recovery_digest_sha" = "$expected_recovery_digest_sha" ]
+[ "$(awk 'NF == 2 {print tolower($1) " " $2}' "$recovery_digest")" = "$actual_recovery_receipt_sha $(basename "$recovery_receipt")" ]
+[ "$(jq -er '.host_identity_sha256' "$recovery_receipt")" = "$expected_host_identity_sha" ]
+jq -e --arg sha "$expected_sha" --arg setId "$set_id" --arg sourceSigner "$source_signer" \
+  --arg recoveryRecipient "$recovery_recipient" --arg recoverySubkey "$recovery_subkey" \
+  --arg targetSigner "$target_signer" --arg releaseSigner "$release_signer" '
+  .version == 1 and .kind == "server-switch-recovery-key-revocation" and .status == "passed"
+  and .target_release_sha == $sha and .backup_set_id == $setId and .write_mode == "blocked" and .commissioning == false
+  and .source_backup_signer_fingerprint == $sourceSigner and .recovery_recipient_fingerprint == $recoveryRecipient
+  and .recovery_encryption_subkey_fingerprint == $recoverySubkey and .target_backup_signer_fingerprint == $targetSigner
+  and .release_evidence_signer_fingerprint == $releaseSigner
+' "$recovery_receipt" >/dev/null
+[ "$(sed -n 's/^BACKUP_SIGNING_FINGERPRINT=//p' "$env_file" | tr '[:lower:]' '[:upper:]')" = "$target_signer" ]
+[ "$(sed -n 's/^BACKUP_GPG_RECIPIENT=//p' "$env_file" | tr '[:lower:]' '[:upper:]')" = "$recovery_recipient" ]
+[ "$(sed -n 's/^BACKUP_GPG_ENCRYPTION_SUBKEY_FINGERPRINT=//p' "$env_file" | tr '[:lower:]' '[:upper:]')" = "$recovery_subkey" ]
+source_public="$(components public "$source_signer")"; source_secret="$(components secret "$source_signer")"
+recovery_public="$(components public "$recovery_recipient")"; recovery_secret="$(components secret "$recovery_recipient")"
+target_public="$(components public "$target_signer")"; target_secret="$(components secret "$target_signer")"
+release_public="$(components public "$release_signer")"; release_secret="$(components secret "$release_signer")"
+[ "$(count_components "$source_secret")" -eq 0 ] && [ "$(count_components "$recovery_secret")" -eq 0 ] && [ "$(count_components "$release_secret")" -eq 0 ]
+[ "$(count_components "$target_secret")" -gt 0 ]
+has_component "$source_signer" "$source_public" && has_component "$recovery_recipient" "$recovery_public" &&
+  has_component "$recovery_subkey" "$recovery_public" && has_component "$target_signer" "$target_public" &&
+  has_component "$target_signer" "$target_secret" && has_component "$release_signer" "$release_public"
+[ -f "$env_file" ] && [ ! -L "$env_file" ] && [ "$(stat -c '%u' "$env_file")" = "$(id -u)" ] && [ "$(stat -c '%a' "$env_file")" = 600 ]
+[ "$(grep -Ec '^SERVER_SWITCH_CANDIDATE_SOURCE_CIDR=' "$env_file" || true)" -eq 0 ]
+[ "$(grep -Ec '^SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION=' "$env_file" || true)" -eq 0 ]
+[ "$(tr -d '[:space:]' < "$deployed_file")" = "$expected_sha" ]
+cd "$project_dir"
+[ "$(git rev-parse HEAD)" = "$expected_sha" ]
+frontend_image="$(jq -er --arg sha "$expected_sha" 'select(.version == 1 and .sha == $sha) | .images.frontend | select(test("^sha256:[a-f0-9]{64}$"))' "$manifest_file")"
+frontend_id="$(docker compose -f docker-compose.prod.yml ps -q frontend)"
+[ -n "$frontend_id" ] && [ "$(docker inspect --format '{{.Image}}' "$frontend_id")" = "$frontend_image" ]
+runtime_env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$frontend_id")"
+grep -Fxq 'SERVER_SWITCH_CANDIDATE_SOURCE_CIDR=127.0.0.1/32' <<< "$runtime_env"
+grep -Fxq 'SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION=neryth-candidate-origin-access-disabled' <<< "$runtime_env"
+jq -nc --arg sha "$expected_sha" --arg image "$frontend_image" --arg observedAt "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
+  '{schemaVersion:1,kind:"server-switch-candidate-origin-revocation-runtime",expectedSha:$sha,frontendImage:$image,
+    sourceCidr:"127.0.0.1/32",attestation:"disabled",envKeysAbsent:true,observedAt:$observedAt}'
+REMOTE_REVOCATION_READBACK
+)" || fail 'Current target recovery-key revocation proof failed.'
+jq -e --arg sha "$EXPECTED_SHA" --arg image "$(jq -er '.images.frontend' "$RECEIPT")" '
+  .schemaVersion == 1 and .kind == "server-switch-candidate-origin-revocation-runtime"
+  and .expectedSha == $sha and .frontendImage == $image
+  and .sourceCidr == "127.0.0.1/32" and .attestation == "disabled" and .envKeysAbsent == true
+' <<< "$revocation_runtime" >/dev/null || fail 'Current target runtime has not proven candidate-origin revocation.'
+live_sample="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$ssh_alias" bash -s -- \
+    "$repo_path" "$EXPECTED_SHA" <<'REMOTE_CANDIDATE_SAMPLE'
+set -euo pipefail
+project_dir="$1"
+expected_sha="$2"
+fail() { printf 'ERROR: live candidate sample %s\n' "$1" >&2; exit 1; }
+for ambient in COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PATH_SEPARATOR \
+    DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG DOCKER_CERT_PATH DOCKER_TLS_VERIFY; do
+  [ "${!ambient+x}" != x ] || fail "inherited Docker/Compose routing variable: ${ambient}"
+done
+verify_local_docker_daemon() {
+  local context metadata
+  context="$(docker context show 2>/dev/null)" || fail 'Docker context cannot be resolved'
+  [ "$context" = default ] || fail 'Docker context is not the canonical local default'
+  metadata="$(docker context inspect default 2>/dev/null)" || fail 'Docker default context cannot be inspected'
+  jq -e 'type == "array" and length == 1 and .[0].Name == "default"
+    and .[0].Endpoints.docker.Host == "unix:///var/run/docker.sock"
+    and .[0].Endpoints.docker.SkipTLSVerify == false' <<< "$metadata" >/dev/null ||
+    fail 'Docker default context is not bound to the canonical local Unix socket'
+}
+verify_local_docker_daemon
+[ "$project_dir" = '/home/nerythdeploy/neryth' ] || fail 'repository path is not canonical'
+cd "$project_dir"
+./scripts/sample-server-switch-candidate-resources.sh --expected-sha "$expected_sha"
+REMOTE_CANDIDATE_SAMPLE
+)" ||
     fail 'Live candidate release/image read-back failed.'
-receipt_images="$(jq -c '.images' "$RECEIPT")"
 jq -e --arg sha "$EXPECTED_SHA" --argjson images "$receipt_images" '
   .schemaVersion == 1
   and .kind == "server-switch-candidate-resource-sample"
@@ -102,5 +299,5 @@ jq -e --arg sha "$EXPECTED_SHA" --argjson images "$receipt_images" '
   and .images == $images
 ' <<<"$live_sample" >/dev/null || fail 'Live candidate SHA/image IDs differ from the signed receipt.'
 
-printf 'SERVER_SWITCH_CANDIDATE_RECEIPT release=%s target=%s age_seconds=%s result=PASS\n' \
-    "$EXPECTED_SHA" "$TARGET_IP" "$age"
+printf 'SERVER_SWITCH_CANDIDATE_RECEIPT release=%s target=%s age_seconds=%s revocation_age_seconds=%s result=PASS\n' \
+    "$EXPECTED_SHA" "$TARGET_IP" "$age" "$revocation_age"

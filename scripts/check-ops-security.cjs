@@ -13,11 +13,28 @@ const requireMatch = (condition, message) => {
 
 const rootPackage = JSON.parse(read('package.json'));
 const opsSecurityCommand = rootPackage.scripts?.['check:ops-security'] || '';
+const serverSwitchCommand = rootPackage.scripts?.['check:server-switch'] || '';
 requireMatch(
   opsSecurityCommand.includes('&& node scripts/deploy-email-quiesce.test.cjs &&') &&
     !/node --test[^&]*deploy-email-quiesce\.test\.cjs/.test(opsSecurityCommand),
   'The deploy quiescence harness must run directly so CI Node versions cannot silently collect only its top-level helper tests',
 );
+for (const gateEntry of [
+  'scripts/set-cutover-write-mode.sh',
+  'scripts/set-cutover-write-mode.test.cjs',
+  'scripts/revoke-server-switch-recovery-keys.sh',
+  'scripts/cloudflare-server-switch-dns.sh',
+  'scripts/attest-server-switch-target-blocked.sh',
+  'scripts/reactivate-server-switch-source.sh',
+  'scripts/revoke-server-switch-recovery-keys.test.cjs',
+  'scripts/cloudflare-server-switch-dns.test.cjs',
+  'scripts/server-switch-source-reactivation.test.cjs',
+]) {
+  requireMatch(
+    opsSecurityCommand.includes(gateEntry) && serverSwitchCommand.includes(gateEntry),
+    `Both production security gates must execute ${gateEntry}`,
+  );
+}
 
 const backendPackage = JSON.parse(read('backend/package.json'));
 const backendPackageLock = JSON.parse(read('backend/package-lock.json'));
@@ -145,6 +162,29 @@ requireMatch(
 const hostBootstrap = read('scripts/bootstrap-host.sh');
 const sshBootstrapConfirmation = read('scripts/lib/bootstrap-ssh-confirmation.sh');
 const cutoverSwitch = read('scripts/set-cutover-write-mode.sh');
+const serverSwitchTransfer = read('scripts/server-switch-db-transfer.sh');
+const recoveryKeyRevocation = read('scripts/revoke-server-switch-recovery-keys.sh');
+const candidateGate = read('scripts/run-server-switch-candidate-gate.sh');
+const candidateVerifier = read('scripts/verify-server-switch-candidate-receipt.sh');
+const cloudflareDnsSwitch = read('scripts/cloudflare-server-switch-dns.sh');
+const targetBlockedAttestation = read('scripts/attest-server-switch-target-blocked.sh');
+const sourceReactivation = read('scripts/reactivate-server-switch-source.sh');
+for (const [label, source] of [
+  ['candidate gate', candidateGate],
+  ['candidate verifier', candidateVerifier],
+  ['target blocked attester', targetBlockedAttestation],
+  ['Cloudflare DNS switch', cloudflareDnsSwitch],
+  ['cutover write-mode switch', cutoverSwitch],
+  ['source reactivation', sourceReactivation],
+]) {
+  requireMatch(
+    source.includes('docker context show') &&
+      source.includes('docker context inspect default') &&
+      source.includes('unix:///var/run/docker.sock') &&
+      source.includes('SkipTLSVerify'),
+    `${label} must pin the local default Docker daemon before protected runtime operations`,
+  );
+}
 requireMatch(
   productionCompose.includes('--maxmemory-policy noeviction') &&
     !productionCompose.includes('--maxmemory-policy allkeys-lru'),
@@ -225,19 +265,131 @@ requireMatch(
     cutoverSwitch.includes('--target-restore-signature') &&
     cutoverSwitch.includes('--candidate-receipt') &&
     cutoverSwitch.includes('--candidate-signature') &&
+    cutoverSwitch.includes('--candidate-revocation-evidence') &&
+    cutoverSwitch.includes('--candidate-revocation-signature') &&
+    cutoverSwitch.includes('--cloudflare-dns-receipt') &&
+    cutoverSwitch.includes('--cloudflare-dns-signature') &&
     cutoverSwitch.includes('BACKUP_SIGNING_FINGERPRINT') &&
     cutoverSwitch.includes('RELEASE_EVIDENCE_SIGNING_FINGERPRINT') &&
     cutoverSwitch.includes('verify_exact_signature') &&
-    cutoverSwitch.includes('.version == 3') &&
+    cutoverSwitch.includes('.version == 4') &&
+    cutoverSwitch.includes('source_backup_manifest_sha256') &&
+    cutoverSwitch.includes('evidence_signing_requirement') &&
     cutoverSwitch.includes('.source_release_sha | test("^[a-f0-9]{40}$")') &&
+    cutoverSwitch.includes('verify_recovery_key_revocation') &&
+    cutoverSwitch.includes('Recovery-key revocation must follow restore and predate the candidate gate') &&
     cutoverSwitch.includes('Candidate receipt must postdate the verified target restore') &&
+    cutoverSwitch.includes('Cloudflare DNS cutover must postdate candidate-origin revocation') &&
     cutoverSwitch.includes('targetRestoreEvidenceSha256') &&
     cutoverSwitch.includes('targetRestoreSignatureSha256') &&
     cutoverSwitch.includes('candidateReceiptSha256') &&
     cutoverSwitch.includes('candidateSignatureSha256') &&
+    cutoverSwitch.includes('candidateRevocationEvidenceSha256') &&
+    cutoverSwitch.includes('candidateRevocationSignatureSha256') &&
+    cutoverSwitch.includes('cloudflareDnsReceiptSha256') &&
+    cutoverSwitch.includes('cloudflareDnsSignatureSha256') &&
+    cutoverSwitch.includes('recoveryKeyRevocationReceiptSha256') &&
+    cutoverSwitch.includes('recoveryKeyRevocationDigestSha256') &&
     cutoverSwitch.includes("cutover evidence arguments are valid only with --mode enabled") &&
     cutoverSwitch.includes("if [ \"$REQUESTED_MODE\" = enabled ]; then\n    verify_enable_evidence\nfi"),
-  'Enabled cutover must consume fresh, signed, exact-target restore and 100 VU evidence and bind every artifact digest into approval',
+  'Enabled cutover must consume the v4 restore, JIT key revocation, candidate/revocation and signed DNS chain and bind every digest into approval',
+);
+requireMatch(
+  cutoverSwitch.includes('server-switch-write-boundary-crossed.json') &&
+    cutoverSwitch.includes('server-switch-write-boundary-crossed') &&
+    cutoverSwitch.includes('workerStartState:"pending"') &&
+    cutoverSwitch.includes('chmod 400 "$WRITE_BOUNDARY_STAGING"') &&
+    cutoverSwitch.includes('ln "$WRITE_BOUNDARY_STAGING" "$WRITE_BOUNDARY_MARKER"') &&
+    cutoverSwitch.lastIndexOf('publish_write_boundary_marker') < cutoverSwitch.lastIndexOf('pinned_compose_up worker') &&
+    cutoverSwitch.lastIndexOf('publish_write_boundary_marker') < cutoverSwitch.lastIndexOf('IRREVERSIBLE_ACTIVATION_STARTED=true') &&
+    !cutoverSwitch.includes('rm -f -- "$WRITE_BOUNDARY_MARKER"'),
+  'Enabled cutover must publish a durable non-overwriting 0400 write-boundary marker before worker start and never delete it on block',
+);
+requireMatch(
+  serverSwitchTransfer.includes('--reset-target') &&
+    serverSwitchTransfer.includes('reset-target:${EXPECTED_SHA}:${PREFLIGHT_INPUT_DIGEST}') &&
+    serverSwitchTransfer.includes('server-switch-target-reset-${EXPECTED_SHA}') &&
+    serverSwitchTransfer.includes('Encrypted pre-reset database snapshot is empty') &&
+    serverSwitchTransfer.includes('Target reset completed with an encrypted snapshot and zero domain state') &&
+    serverSwitchTransfer.includes("'{version:4,kind:\"server-switch-target-restore\"") &&
+    serverSwitchTransfer.includes('source_backup_manifest_sha256') &&
+    serverSwitchTransfer.includes('evidence_signing_requirement') &&
+    serverSwitchTransfer.includes('external release-evidence signature required') &&
+    !serverSwitchTransfer.includes('sign_backup_manifest "$TARGET_EVIDENCE"'),
+  'Target reset must be destructive-token-bound while restore emits unsigned v4 evidence for external release signing',
+);
+requireMatch(
+  recoveryKeyRevocation.includes('--dry-run|--apply') &&
+    !recoveryKeyRevocation.includes('source "$ENV_FILE"') &&
+    recoveryKeyRevocation.includes('parse_production_dotenv') &&
+    recoveryKeyRevocation.includes('Production .env contains forbidden shell expansion syntax') &&
+    recoveryKeyRevocation.includes('--source-backup-signer') &&
+    recoveryKeyRevocation.includes('--recovery-recipient') &&
+    recoveryKeyRevocation.includes('--recovery-encryption-subkey') &&
+    recoveryKeyRevocation.includes('--target-backup-signer') &&
+    recoveryKeyRevocation.includes('SERVER_SWITCH_RECOVERY_KEY_REVOCATION_APPROVAL') &&
+    recoveryKeyRevocation.includes('RELEASE_EVIDENCE private key must never be present on the target') &&
+    recoveryKeyRevocation.includes('gpg --batch --yes --delete-secret-keys "$SOURCE_BACKUP_SIGNER"') &&
+    recoveryKeyRevocation.includes('gpg --batch --yes --delete-secret-keys "$RECOVERY_RECIPIENT"') &&
+    recoveryKeyRevocation.includes('server-switch-recovery-key-revocation-${BACKUP_SET_ID}.json') &&
+    recoveryKeyRevocation.includes('recovery-key revocation was incomplete; backend and worker remain stopped'),
+  'JIT recovery cleanup must be signed-restore-bound, preserve distinct public/target trust and fail closed on partial deletion',
+);
+requireMatch(
+  candidateGate.includes('--recovery-key-revocation-receipt') &&
+    candidateGate.includes('verify_recovery_key_revocation') &&
+    candidateGate.includes('candidate-origin-revocation-${EXPECTED_SHA}.json') &&
+    candidateGate.includes('NERYTH_CANDIDATE_ORIGIN_ATTESTATION') &&
+    candidateGate.includes('secretTransferRemoved') &&
+    candidateVerifier.includes('--revocation-evidence') &&
+    candidateVerifier.includes('--revocation-signature') &&
+    candidateVerifier.includes('Recovery-key revocation must be fresh and predate the candidate gate') &&
+    candidateVerifier.includes('Current target recovery-key revocation proof failed'),
+  'Candidate proof must bind live JIT-key removal and signed direct-origin exception revocation',
+);
+for (const [recordId, recordName] of [
+  ['216c5c628b29b8958d7de3db35a6b704', 'admin.neryth.com'],
+  ['ed475d224790ff3232f91e9dddef8608', 'app.neryth.com'],
+  ['ce7f1e4a8a5928ec6ecf57e87776648d', 'neryth.com'],
+  ['b7c987cd3a56113ffceb8051e3f78ac2', 'www.neryth.com'],
+]) {
+  requireMatch(
+    cloudflareDnsSwitch.includes(`{"id":"${recordId}","name":"${recordName}"}`),
+    `Cloudflare server-switch CAS must pin ${recordName} to its reviewed record ID`,
+  );
+}
+requireMatch(
+  cloudflareDnsSwitch.includes('--direction cutover|rollback') &&
+    cloudflareDnsSwitch.includes('--candidate-signature') &&
+    cloudflareDnsSwitch.includes('--candidate-revocation-signature') &&
+    cloudflareDnsSwitch.includes('--target-blocked-attestation') &&
+    cloudflareDnsSwitch.includes('--target-blocked-signature') &&
+    cloudflareDnsSwitch.includes('Target-blocked attestation arguments are valid only for rollback direction.') &&
+    cloudflareDnsSwitch.includes('Rollback requires a fresh signed target-blocked attestation.') &&
+    cloudflareDnsSwitch.includes('writeBoundaryMarkerAbsent == true') &&
+    cloudflareDnsSwitch.includes('targetBlockedBindings') &&
+    cloudflareDnsSwitch.includes('Current target is not eligible for pre-write DNS rollback.') &&
+    cloudflareDnsSwitch.includes('Live DNS changed after dry-run; CAS refused') &&
+    cloudflareDnsSwitch.includes('restore_snapshot || fail') &&
+    cloudflareDnsSwitch.includes('public DNS verification') &&
+    cloudflareDnsSwitch.includes('writes an unsigned canonical receipt plus its .sha256 sibling') &&
+    !cloudflareDnsSwitch.includes('gpg --detach-sign'),
+  'Cloudflare cutover/rollback must use exact four-record CAS, direction-bound signed inputs, live target-boundary readback and external receipt signing',
+);
+requireMatch(
+  targetBlockedAttestation.includes('StrictHostKeyChecking=yes') &&
+    targetBlockedAttestation.includes('RELEASE_EVIDENCE_SIGNING_FINGERPRINT') &&
+    targetBlockedAttestation.includes('targetWriteBoundary:"not-crossed"') &&
+    targetBlockedAttestation.includes('server-switch-write-boundary-crossed.json') &&
+    targetBlockedAttestation.includes('writeBoundaryMarkerAbsent:true') &&
+    targetBlockedAttestation.includes('[ ! -e "$write_boundary_marker" ] && [ ! -L "$write_boundary_marker" ]') &&
+    targetBlockedAttestation.includes('candidateOriginRevoked:true') &&
+    sourceReactivation.includes('--prepare|--dry-run|--apply') &&
+    sourceReactivation.includes('decision:"PRE_WRITE_ROLLBACK"') &&
+    sourceReactivation.includes('server-switch-source-reactivation-${EXPECTED_SHA}.json') &&
+    sourceReactivation.includes('Target blocked attestation must follow DNS rollback') &&
+    sourceReactivation.includes('IRREVERSIBLE_WORKER_STARTED=true'),
+  'Pre-write source reactivation must require locally signed DNS rollback, target-blocked and host-bound authorization evidence',
 );
 for (const range of [
   '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22',
