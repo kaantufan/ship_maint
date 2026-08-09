@@ -20,6 +20,37 @@ function writeExecutable(file, value) {
   fs.writeFileSync(file, value, { mode: 0o700 });
 }
 
+function runReadinessFunction({ backendReady }) {
+  const match = source.match(/wait_for_local_readiness\(\) \{[\s\S]*?\n\}/);
+  assert.ok(match, 'wait_for_local_readiness must remain directly testable');
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-readiness-contract-'));
+  const bin = path.join(root, 'bin');
+  fs.mkdirSync(bin);
+  writeExecutable(path.join(bin, 'curl'), `#!/bin/sh
+# Reproduce the production false-positive: curl --fail accepts HTTP 308.
+exit 0
+`);
+  writeExecutable(path.join(bin, 'docker'), `#!/bin/sh
+if [ "${backendReady ? 'true' : 'false'}" = true ]; then
+  printf 'ready'
+  exit 0
+fi
+exit 2
+`);
+  writeExecutable(path.join(bin, 'sleep'), '#!/bin/sh\nexit 0\n');
+
+  try {
+    return spawnSync('bash', ['-c', `${match[0]}\nwait_for_local_readiness`], {
+      cwd: root,
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      encoding: 'utf8',
+    });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
 function buildCheckpoint() {
   return {
     version: 2,
@@ -218,6 +249,16 @@ esac
     cleanup: () => fs.rmSync(project, { recursive: true, force: true }),
   };
 }
+
+test('local readiness rejects an HTTP redirect when the backend is not accepting requests', () => {
+  const result = runReadinessFunction({ backendReady: false });
+  assert.notEqual(result.status, 0, `redirect false-positive was accepted: ${result.stdout}${result.stderr}`);
+});
+
+test('local readiness requires the backend-internal exact ready contract', () => {
+  const result = runReadinessFunction({ backendReady: true });
+  assert.equal(result.status, 0, result.stderr);
+});
 
 test('database transfer contract freezes source and binds independent source and target SHAs to signed evidence', () => {
   for (const expected of [

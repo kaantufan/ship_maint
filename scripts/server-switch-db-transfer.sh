@@ -480,9 +480,20 @@ verify_restored_identity_invalidation() {
 }
 
 wait_for_local_readiness() {
-    local ready=false
+    local ready=false probe
     for _attempt in $(seq 1 24); do
-        if curl --fail --silent --show-error --max-time 5 http://127.0.0.1/api/health/ready >/dev/null; then
+        probe=$(docker compose -f "$COMPOSE_FILE" exec -T backend node -e '
+          fetch("http://127.0.0.1:3001/api/health/ready", {
+            signal: AbortSignal.timeout(4000),
+          })
+            .then(async (response) => {
+              const body = await response.json().catch(() => ({}));
+              if (response.status !== 200 || body?.status !== "ready") process.exit(1);
+              process.stdout.write("ready");
+            })
+            .catch(() => process.exit(2));
+        ' 2>/dev/null) || probe=''
+        if [ "$probe" = ready ]; then
             ready=true
             break
         fi
