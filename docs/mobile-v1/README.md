@@ -1,8 +1,8 @@
 # Neryth Mobile V1 Task 7 commissioning packet
 
 Status: **DRAFT / DO NOT SUBMIT / DO NOT DEPLOY**
-Evidence cut: mobile source commit `6f71179960bc596d4813c8be1217688943f249b1`
-Prepared: 2026-08-05
+Evidence cut: exact committed source and Task 7 tooling at `545abd78406e775d5c3668ae58be87234fe5c04a`. This packet does not include later branch commits, signed binaries, generated-store evidence, or external execution.
+Prepared: 2026-08-09
 
 This directory is the non-runtime half of Task 7. It turns the current source,
 tests and prior task reports into commissioning artifacts without claiming that
@@ -14,10 +14,12 @@ the app, stores, devices or production capacity have been commissioned.
   owners, source anchors and evidence requirements.
 - The store copy has complete English, Turkish and Arabic drafts and a defined
   strategy for the remaining eight shipped locales.
-- The load harness is runnable in a guarded dry-run profile and encodes the
-  intended 25,000-session / 5,000-reconnect-per-minute distributed profile.
+- The load harness statically validates and encodes the intended
+  25,000-session / 5,000-reconnect-per-minute distributed profile. A
+  credentialed dry run and the distributed run are both `NOT RUN`.
 - Local helpers can validate metadata limits, privacy drift, dependency audit,
-  tracked-file secret indicators, SBOM shape and artifact attestation shape.
+  tracked/unignored-file secret indicators, lock-bound SBOM semantics,
+  artifact attestation semantics and committed load-contract identity.
 
 ## What this packet does not prove
 
@@ -30,6 +32,12 @@ the app, stores, devices or production capacity have been commissioned.
   harness evidence. The 25k/5k target needs distributed generators, synthetic
   tenants and production-like infrastructure in an authorized non-production
   environment.
+- Production realtime reachability. Backend/mobile use `/ws`, while protected
+  Caddy configuration currently proxies `/socket.io/*`; the approved ingress
+  change and production-like Caddy/Cloudflare handshake tests are BLOCKED.
+- Resistance to invalid-token handshake storms. A global/trusted-proxy-aware
+  budget and concurrency semaphore must run before JWT verification before
+  `/ws` can be exposed; current claim-scoped controls run after verification.
 
 ## Artifact index
 

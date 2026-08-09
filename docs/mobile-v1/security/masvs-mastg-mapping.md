@@ -1,7 +1,7 @@
 # MASVS 2.1 / MASTG 2.0 evidence mapping
 
 Status: **assessment plan, not certification**.
-Evidence cut: `6f71179960bc596d4813c8be1217688943f249b1`.
+Evidence cut: exact committed source and Task 7 tooling at `545abd78406e775d5c3668ae58be87234fe5c04a`. Later commits and every signed-artifact/device/store/production result are excluded.
 
 OWASP MASVS 2.1 defines the verification controls; MASTG 2.0 supplies atomic
 test techniques. A green source/unit test is not equivalent to running MASTG
@@ -28,7 +28,7 @@ deliberately narrower than `PASS`.
 | `MASVS-AUTH-3` step-up for sensitive operations | PARTIAL | Vault unlock gates offline data; server remains authoritative for attachment/seal/sync | work execution and evidence seal tests | Define which manager/admin actions require fresh server auth in Task 6. No mobile platform/billing/admin action may be added without a step-up decision. |
 | `MASVS-NETWORK-1` secure network traffic | SOURCE-EVIDENCED | `MobileApiClient` rejects non-HTTPS; Android cleartext false; iOS ATS arbitrary/local loads false | `config.contract.test.cjs`, API timeout/error tests, clean prebuild evidence in Task 5A | Android `MASTG-TEST-0019/0020/0021`; iOS network/TLS tests; proxy a signed build and inventory every first/third-party endpoint. |
 | `MASVS-NETWORK-2` endpoint identity pinning | NOT IMPLEMENTED | No certificate/public-key pinning policy or native pin set exists | None | Decide pinning vs platform trust with an emergency rotation path. Run `MASTG-TEST-0022` equivalent on both platforms if adopted. |
-| `MASVS-PLATFORM-1` secure IPC/deep links | PARTIAL | Minimal permissions and custom scheme in `app.json`; no authorized Task 6 dispatcher at evidence cut | config permission contract only | Android intent-filter/exported-component review, iOS URL/universal-link review, foreign record/tenant/facility deep-link tests. |
+| `MASVS-PLATFORM-1` secure IPC/deep links | PARTIAL | Minimal permissions plus `delivery/deepLinks.ts` and `DeliveryBridge.tsx`; targets are syntax-restricted and sent through online server authorization before navigation | config permission contract and `delivery-security.test.ts` malformed/forged-link and authorization regressions | Android intent-filter/exported-component review, iOS URL/universal-link review, universal/app-link ownership and physical foreign-record/tenant/facility tests. Custom scheme remains a partially trusted entry point. |
 | `MASVS-PLATFORM-2` secure WebViews | NOT APPLICABLE | No WebView dependency or mobile WebView source at evidence cut | Dependency/source inventory helper | Reopen immediately if embedded browser, OAuth WebView or HTML content is added. External links must use system browser with allowlisted HTTPS destinations. |
 | `MASVS-PLATFORM-3` secure UI | PARTIAL | Secure unlock, truthful receipt labels, no gallery permission; app does not yet prevent OS screenshots on sensitive screens | work-execution truth tests, UI/accessibility contracts | Physical screenshot/app-switcher snapshot, shoulder-surfing, clipboard, notification and screen-reader privacy review. Decide selective screen capture blocking. |
 | `MASVS-CODE-1` current platform | SOURCE-EVIDENCED | iOS deployment target 16.4; Android min 29, target/compile 36 | `config.contract.test.cjs`; clean prebuild report | Revalidate minimums against release-date vendor support and vulnerability posture; run current-device and oldest-supported-device matrices. |
@@ -39,7 +39,7 @@ deliberately narrower than `PASS`.
 | `MASVS-RESILIENCE-2` anti-tampering | PARTIAL | Store signing will provide distribution integrity; artifact attestation format exists; OTA disabled | Static config and Task 7 attestation validator only | Signed IPA/AAB verification, App Store/Play signing identity, provenance verification, runtime integrity policy and repackaging test. |
 | `MASVS-RESILIENCE-3` anti-static analysis | NOT IMPLEMENTED | No explicit iOS symbol stripping or Android R8/obfuscation evidence is recorded | None | Inspect release binaries, symbols, source maps, strings and secrets. Decide whether obfuscation benefit is proportionate for a B2B client. |
 | `MASVS-RESILIENCE-4` anti-dynamic analysis | NOT IMPLEMENTED | No debugger/root/jailbreak/instrumentation response is source-evidenced | None | Run Frida/debugger/root/jailbreak assessment. Prefer server-side trust reduction; document false-positive and support recovery before adding blocking. |
-| `MASVS-PRIVACY-1` data minimization | SOURCE-EVIDENCED | Camera only; gallery/audio/location/contacts/ad ID blocked; no ads/ATT/analytics SDK declared | config and evidence security contracts; Task 7 permission/dependency diff | Physical runtime permission trace, SDK network inventory and app privacy report. Adding push/crash SDK reopens data inventory. |
+| `MASVS-PRIVACY-1` data minimization | SOURCE-EVIDENCED | Camera and direct notification support only; gallery/audio/location/contacts/ad ID blocked; no ads/ATT/analytics/crash SDK declared | config, delivery and evidence security contracts; Task 7 permission/dependency diff | Physical runtime permission trace, APNs/FCM processor/domain inventory and app privacy report. Adding analytics/crash SDK reopens data inventory. |
 | `MASVS-PRIVACY-2` prevent identification/tracking | PARTIAL | Device/principal identifiers are used for security and tenancy; advertising ID blocked; no tracking SDK declared | config contract and source inventory | Packet capture must prove no tracking domains or repurposed fingerprint. Retention/access controls for IP/device risk metadata need legal review. |
 | `MASVS-PRIVACY-3` transparency | PARTIAL | Task 7 privacy inventory and store disclosure drafts exist | Metadata/privacy static validators | Publish legal-approved privacy policy, Apple Nutrition Label, privacy manifest and Google Data Safety; reconcile with signed binary reports before submission. |
 | `MASVS-PRIVACY-4` user control | PARTIAL | Authenticated deletion API exists in backend Task 4; logout freezes pending local evidence honestly | Backend deletion tests and mobile logout/evidence tests | Public deletion URL, in-app discoverability, retention/legal-hold copy, end-to-end deletion SLA and store-console verification remain BLOCKED. |
@@ -68,6 +68,11 @@ deliberately narrower than `PASS`.
 - `.superpowers/sdd/mobile-task-5b-report.md`: evidence and P0 UI; mobile unit,
   kernel and component 127 total plus 33 contracts; 0 high/critical npm audit
   with 11 moderate advisories recorded.
+- `.superpowers/sdd/mobile-task-5c-report.md`: production offline-runtime wiring
+  and authoritative cache/status reconciliation evidence.
+- `.superpowers/sdd/mobile-task-6-ui-report.md`: bounded role/facility field
+  workflows, authorized deep links, direct push/realtime clients, 238 mobile
+  tests and 41 contracts recorded at Task 6 handoff.
 
 Those reports are evidence inputs, not a substitute for rerunning gates at the
 final immutable release commit.

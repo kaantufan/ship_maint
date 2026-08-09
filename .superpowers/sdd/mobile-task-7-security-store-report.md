@@ -1,14 +1,14 @@
 # Mobile V1 Task 7 — Security, Privacy, Store, Load, and Production-Plan Report
 
-Date: 2026-08-05
+Date: 2026-08-09
 
 Task scope: non-runtime documentation and tooling only
 
-Intake evidence revision: `6f71179960bc596d4813c8be1217688943f249b1`
+Unified Task 7 evidence cut: `545abd78406e775d5c3668ae58be87234fe5c04a`
 
-Base repository HEAD at dependency follow-up: `d1b0a203291fbd0b75880c7c156355988b79ca1d`
+Boundary: that immutable snapshot includes committed Task 6 runtime source plus the Task 7 CI/security/store/load tooling implementation. It excludes this later documentation-only reconciliation commit, every later Task 6 remediation, and all signed/device/store/production evidence. The final release/attestation SHA must be regenerated after Task 6 remediation, E2E and whole-branch quality gates.
 
-Overall state: **ARTIFACTS IMPLEMENTED; RELEASE NOT READY**
+Overall state: **TASK 7 OWNED SCOPE IMPLEMENTED; FINAL BRANCH/RELEASE GATE BLOCKED**
 
 ## What was implemented
 
@@ -30,8 +30,8 @@ Overall state: **ARTIFACTS IMPLEMENTED; RELEASE NOT READY**
 
 ### Supply chain and production planning
 
-- Added immutable commit/artifact SHA-256/SBOM/privacy/store-input attestation schema, generator, and verifier. The helper fails truthfully to `UNSIGNED_DRAFT` unless a proof exists and the tracked tree is clean; it cannot manufacture signature validity.
-- Added dependency audit, CycloneDX SBOM, high-signal secret scan, store metadata, artifact, privacy drift, and aggregate static-check helpers.
+- Added immutable commit/artifact SHA-256/SBOM/privacy/store-input attestation schema, generator, and verifier. Local inventory is always `UNSIGNED_DRAFT`; verified mode rejects tracked or unignored changes, snapshots artifact/SBOM bytes against TOCTOU, verifies both subjects with exact GitHub policy, binds root/shared/mobile lockfiles and committed inputs, uses portable bundle-relative paths, refuses output overwrite, re-runs privacy parity, and immediately invokes the independent live validator. Caller labels remain `UNVERIFIED_LABELS` and cannot authorize rollout.
+- Added dependency audit, lock-bound CycloneDX SBOM, path-and-digest-bound high-signal secret scan, store metadata, artifact, privacy drift, and aggregate static-check helpers. Hostile tests reject missing/unlocked SBOM components, direct-graph/PURL drift, output overwrite, hidden secret values, symlink escape, privacy drift, empty privacy inventories, schema redirection, locale/limit/secret/claim metadata bypasses, and forged attestation states.
 - Applied the Codex security hardening portfolio format to the mobile production state boundary, including integrity-bound context, machine-readable analysis, three fair options, before/after diagrams, a conditional recommendation, and an implementation handoff.
 - Added the separate production plan for stateless replicas, Socket.IO Redis adapter semantics, per-tenant/global budgets, PgBouncer transaction pooling, HA Redis, bounded workers, private versioned object storage, observability, phased delivery, rollback, and explicit unknowns. No infrastructure file was edited.
 
@@ -40,61 +40,66 @@ Overall state: **ARTIFACTS IMPLEMENTED; RELEASE NOT READY**
 - Added a runnable k6 profile with:
   - 25,000 constant authenticated session VUs;
   - 5,000 reconnect arrivals/minute via constant-arrival-rate;
-  - runtime-only, external ephemeral synthetic credentials;
-  - at least ten balanced synthetic tenants and unique principal/device tuples;
+  - disjoint runtime-only session/reconnect credential pools, globally unique connection-bound event IDs, exact alias/company binding, and external ephemeral synthetic credentials;
+  - at least ten independently balanced synthetic tenants per pool and unique principal/device tuples;
   - hard denial of known production hostnames and exact acknowledgements for remote/distributed execution;
   - scoped `/me` and `/sync/changes` assertions for company/facility identity;
   - WebSocket-only Socket.IO `/mobile` namespace authentication without tokens in URLs;
-  - zero cross-scope, duplicate-event, malformed-backpressure, and unexpected-response thresholds;
+  - exact Socket.IO subscribe ACK and PII-free event envelopes, reconnect-specific accept/subscribe/event minima, and zero cross-scope, duplicate-event, malformed-backpressure, dropped-iteration, and unexpected-response thresholds;
   - bounded `429 Retry-After` behavior with no same-iteration retry;
-  - tenant-tagged attempt/acceptance metrics plus sanitized summary fairness analysis;
-  - execution-segment support for multiple generators.
+  - immutable 15-minute/900-second session hold, read/connect/hold budgets, tenant-tagged metrics and fail-closed summary fairness analysis;
+  - clean-commit code/config/tool/target/run identity markers, non-overlapping execution segments, unique raw-summary digests, external composite-key delivery reconciliation, and raw server-side concurrency samples;
+  - runner-inclusive contract SHA derived from `git show <sourceCommit>:<contract file>`, checked against the exact bytes k6 opened;
+  - fail-closed collector provenance requiring digest-bound deployment and independent external-manual verification receipts. The local validator binds these receipts but cannot replace the human review.
 
 ## Files added
 
 - `docs/mobile-v1/**`: 24 security/privacy/store/release/infrastructure documents and machine-readable artifacts.
-- `stress-test/mobile-v1/**`: 8 harness, schema, runner, analyzer, validator, result-policy, and documentation files.
-- `scripts/mobile-security/**`: 9 privacy, metadata, attestation, dependency, SBOM, secret, and aggregate validation helpers.
+- `stress-test/mobile-v1/**`: 12 harness, schemas, runner, analyzers, hostile tests, reconciliation, result-policy, and documentation files.
+- `scripts/mobile-security/**`: 16 privacy, metadata, attestation, dependency, lock-bound SBOM, secret, hostile, and aggregate validation helpers.
 - `.superpowers/sdd/mobile-task-7-security-store-report.md`: this report.
 
-No `mobile/src`, `backend/src`, `shared`, package manifest, lockfile, CI, migration, compose, Caddy, Docker, tenant resolver, or god-dashboard file was edited by Task 7.
+Task 7 edited the root CI workflow, but did not edit `mobile/**`, `backend/**`, `frontend/**`, `shared/**`, package manifests, lockfiles, migrations, Compose, Caddy, Docker, tenant resolver, or god-dashboard files in this closure wave.
 
 ## Verification evidence
 
-| Check | Result | Meaning |
+| Check | Result at Task 7 closure | Meaning |
 |---|---|---|
-| `node scripts/mobile-security/validate-task7-artifacts.mjs` | PASS — 41 artifacts before this report; all JSON parsed, no unapproved placeholder/live-secret pattern | Static artifact shape/content gate |
-| `node scripts/mobile-security/validate-store-metadata.mjs` | PASS | Closed metadata contract, EN/TR/AR completeness, 11-locale strategy, Unicode code-point limits, placeholder and secret checks |
-| Official app-store skill validator, once per EN/TR/AR Apple copy | PASS — all Apple fields under 30/170/100/4000 limits | Independent Apple character-limit confirmation |
-| `node stress-test/mobile-v1/validate-harness.mjs` | PASS | Required target, guards, scoping, duplicate, backpressure, external credential, and tenant metric contracts exist |
-| `k6 inspect stress-test/mobile-v1/mobile-capacity.js` | PASS with k6 v2.1.0 | k6 parses the committed dry profile and scenarios; no traffic/capacity proof |
-| `stress-test/mobile-v1/run.sh dry-run` without credentials | Expected fail-closed, exit 2 | Runner refuses to invent/use embedded credentials |
-| `bash -n scripts/mobile-security/*.sh stress-test/mobile-v1/run.sh` | PASS | Shell syntax |
-| `npx eslint scripts/mobile-security/*.mjs --config scripts/eslint.config.cjs --max-warnings 0` | PASS | Owned Node validator lint; stress-test tooling is intentionally excluded by repository lint config and covered by its contract/k6 parse gates |
-| `plutil -lint docs/mobile-v1/privacy/PrivacyInfo.expected.xcprivacy` | PASS | Expected privacy plist syntax |
-| `npx expo prebuild --clean --no-install && scripts/mobile-security/privacy-diff.sh` | PASS — canonical SHA-256 `b9773a0c19e36bfc9de604451678aed2dd095dd0cc6f9f6ee2a64c002c1e99db` | Source-configured native manifest matches the reviewed inventory; signed-archive reconciliation remains external |
-| `scripts/mobile-security/scan-secrets.sh` | PASS — 2,339 tracked/unignored files; values suppressed | No high-signal live secret; one exact existing synthetic AI-test fixture is hash-allowlisted rather than skipping files |
-| `scripts/mobile-security/generate-sbom.sh <temp>` | PASS — CycloneDX, 1,034 components | Helper creates and validates a non-empty mobile SBOM |
-| Attestation generator + verifier against a temporary test subject | PASS as `UNSIGNED_DRAFT`, 6 input digests | Shape/digest helper works and does not claim signed provenance |
-| Markdown local-link check | PASS — 14 Markdown files | All relative artifact links resolve |
-| `npm --prefix mobile audit --audit-level=high` | PASS threshold — 0 high/critical; 11 moderate | Mobile high/critical gate clean; Expo/xcode→uuid moderate chain remains |
-| `scripts/mobile-security/dependency-audit.sh` | PASS threshold — root/backend 0 vulnerabilities; frontend 0 high/critical plus 2 moderate; mobile 0 high/critical plus 11 moderate | Fresh `d1b0a20` audit confirms all high/critical dependency gates are clean. Remaining frontend React Router remediation requires a major v7 migration; mobile Expo/xcode→uuid remediation also requires a reviewed breaking upgrade |
+| `node scripts/mobile-security/validate-task7-artifacts.mjs` | **PASS** — 52 artifacts; JSON parsed and no unapproved placeholder/live-secret pattern | Static artifact content gate |
+| metadata validator + hostile test | **PASS** | Closed schema, EN/TR/AR, 11-locale strategy, limits, duplicate keywords, schema redirect, secret and unsupported-claim bypasses rejected |
+| privacy diff + hostile test | **PASS** — canonical SHA-256 `b9773a0c19e36bfc9de604451678aed2dd095dd0cc6f9f6ee2a64c002c1e99db` | Current generated native manifest matches reviewed inventory; tracking drift and empty inventory fail |
+| harness validator + `node --test stress-test/mobile-v1/harness-analysis.test.mjs` | **PASS** — 5/5 | Exact 25k/5k/15-minute contracts, all-backpressure rejection, raw reconciliation, git-show committed bytes and external-manual collector gate |
+| `k6 inspect stress-test/mobile-v1/mobile-capacity.js` | **PASS** — k6 v2.1.0 | Parse only; no network traffic or capacity proof |
+| `stress-test/mobile-v1/run.sh dry-run` without credentials | **EXPECTED FAIL-CLOSED**, exit 2 | Credentialed dry run remains `NOT RUN`; no credential was invented |
+| shell syntax + owned MJS syntax/ESLint | **PASS** | Static executable/tooling checks |
+| `scripts/mobile-security/scan-secrets.sh` + hostile test | **PASS** — 2,375 tracked/unignored files; values suppressed | Exact fixture path+digest allowlist, unexpected candidate rejection and no external symlink following |
+| focused SBOM + attestation suite before final aggregate rerun | **PASS** — CycloneDX 1.5, 1,043 components | Missing/unlocked components, graph/PURL drift, overwrite, minimal SBOM and forged attestation paths rejected |
+| post-commit SBOM rerun | **BLOCKED by local ignored install-tree drift** | `npm sbom` rejected duplicate `shared/node_modules/* 2` entries, including `@esbuild/darwin-arm64 2`; source/lockfiles were not changed and Task 7 did not delete or rewrite shared dependencies. Fresh clean-runner `npm ci` evidence is required. |
+| Markdown local links | **PASS** — 14 files | Relative packet links resolve |
+| `scripts/mobile-security/check-task7.sh` | **FAIL at dependency audit** | All preceding metadata/privacy/harness/secret checks passed; aggregate stopped on current high advisories |
+| root/shared dependency audit | **PASS** — 0 vulnerabilities | These graphs meet the high/critical threshold |
+| backend/frontend/mobile dependency audit | **BLOCKED** | Backend: 2 high + 1 moderate; frontend: 2 high + 2 moderate; mobile: 14 high + 8 moderate. No force fix or out-of-scope package edit was made. |
 
-## NOT RUN / BLOCKED
+## External and final gates
 
-- **NOT RUN:** a credentialed local dry run. No approved ephemeral synthetic local credential file/API fixture was supplied. The runner's missing-credential guard was tested instead.
-- **NOT RUN:** 25,000-session / 5,000-reconnect distributed execution. No approved isolated environment, 25,000 synthetic credentials, multiple load generators, topology, thresholds, or cost/on-call authorization was supplied. No capacity claim is made.
-- **NOT RUN:** physical iOS/Android MASVS/MASTG device matrix, SQLCipher-at-rest inspection, SecureStore/key invalidation, backup extraction, camera cleanup, deep-link/push hostility, RTL, accessibility, crash/recovery, or lost-device drill.
-- **NOT RUN:** App Store Connect/Play Console privacy/data-safety forms, TestFlight/Play pilot, screenshots, review demo tenant, deletion URL, listing submission, review, phased/staged rollout, or halt.
-- **NOT RUN:** signed `.ipa`/`.aab`, Apple/Google signing, GitHub artifact attestation generation/verification, notarization/store processing, SBOM retention, or immutable artifact upload. Only an unsigned helper contract test ran.
-- **NOT RUN:** Redis adapter, redundant replicas, PgBouncer, HA Redis, object storage/scanner, worker failover, DB/Redis/object restore, or infrastructure deployment. The output is a reviewed plan only.
-- **NOT RUN:** signed-archive privacy reconciliation. The clean source prebuild matches the expected manifest, but the signed IPA privacy report and embedded SDK manifests remain external evidence.
-- **OPEN MODERATE RISK:** all high/critical dependency gates are clean. Frontend retains two moderate React Router findings requiring a planned major v7 migration; mobile retains 11 moderate Expo/xcode→uuid findings requiring a reviewed breaking upgrade. Task 7 does not own these package migrations.
-- **BLOCKED:** exact data retention periods, APNs/FCM processor classification, public account-deletion URL, fleet-wide kill switch/operator UI, production RPO/RTO/SLOs, provider/topology, and human/legal review.
+| State | Gate | Accountable owner | Required evidence to close |
+|---|---|---|---|
+| `NOT RUN` | Credentialed local dry run | Mobile load-test owner | Approved ephemeral synthetic fixture, owner-only credential file, raw summary and cleanup/revocation receipt |
+| `NOT RUN` | 25,000 held sessions + exactly 5,000 reconnects/min for 15 minutes | Release owner + SRE + security | Isolated topology approval, 30,000 disjoint identities, 100,000 probes, multiple generators, resource metrics, raw summaries, collector bundle and stop decisions |
+| `BLOCKED` | Collector provenance | Collector owner + independent security reviewer | Digest-bound collector artifact/source/deployment receipt and `VERIFIED_FOR_RECONCILIATION` manual-review receipt covering access scope, clocks and retained logs |
+| `NOT RUN` | Physical iOS/Android MASVS/MASTG, privacy, RTL, accessibility, recovery and lost-device matrix | Mobile security + device QA | Signed-candidate device ledger, screenshots/logs, backup/storage/network captures and drill receipts |
+| `NOT RUN` | App Store/Play privacy forms, screenshots, review access, pilot and rollout | Store release + product + privacy/legal | Console exports, public deletion URL, approved copy/screenshots, demo-tenant access receipt, review/pilot/staged-rollout evidence |
+| `NOT RUN` | Signed IPA/AAB and GitHub artifact/SBOM attestations | Release engineering | Clean immutable SHA, signed subjects, live GitHub verification output, retained SBOM/record and store-upload digest match |
+| `NOT RUN` | Signed-archive privacy reconciliation | iOS release + privacy | IPA privacy report, embedded SDK manifests, packet-capture domain inventory and approved App Privacy answers |
+| `BLOCKED` | `/ws` production ingress and invalid-token admission | Infrastructure + backend security | Approved Caddy/Cloudflare change, pre-verification global/trusted-proxy-aware budget and hostile handshake/reconnect/revocation tests |
+| `NOT RUN` | Redis adapter, replicas, PgBouncer, HA Redis, private storage/scanner, failover/restore | Infrastructure + SRE | Approved implementation, topology receipts, failure drills, restore results and production SLO/RPO/RTO decisions |
+| `BLOCKED` | Current high dependency advisories | Backend/frontend/mobile dependency owners | Reviewed non-breaking upgrades or explicit security dispositions; fresh high/critical audits with zero unresolved high/critical findings |
+| `BLOCKED` | Final whole-branch quality/fixer-control/tester and exact release SHA | PM + fixer-control + tester | Task 6 remediation merged, dependency gate green, E2E/full branch gates green, zero unresolved Critical/Important, then regenerate SBOM/privacy/attestation at that clean exact SHA |
+| `BLOCKED` | Retention, APNs/FCM processor, deletion, global kill switch and legal decisions | Product + privacy/legal + operations | Approved policies/contracts, live deletion resource, operator control evidence and named decision receipts |
 
 ## Risks and limits
 
-- Source drift is present: other agents advanced HEAD and changed mobile/backend boundaries after the hardening evidence cut. The portfolio records this and requires a fresh digest/diff review before implementation.
+- This packet is reconciled to `545abd78406e775d5c3668ae58be87234fe5c04a`, not to a future release candidate. Task 6 remediation and dependency fixes must produce a new exact evidence cut.
 - k6 per-tenant fairness is measured from tagged summary submetrics; a multi-generator decision must aggregate all segment outputs rather than accepting each segment in isolation.
 - Socket.IO Redis Pub/Sub is not durable connection-state recovery. Redis interruption can make packets node-local, so the planned design requires explicit degraded-mode rejection/reconciliation.
 - The committed privacy/store inventory is a draft derived from source and policy, not legal advice or store-console truth. The signed binary, SDK manifests, server processing, vendors, and final forms must be reconciled together.
@@ -105,13 +110,14 @@ No `mobile/src`, `backend/src`, `shared`, package manifest, lockfile, CI, migrat
 - Rechecked scope: only the four owned path groups are included; shared dirty work remains untouched.
 - Rechecked claims: local parse/static/helper evidence is labeled separately from device, store, distributed, signing, infrastructure, and production proof.
 - Rechecked destructive/credential behavior: no secrets are committed or printed; distributed credentials must remain outside the repo; known production hosts are denied; no deploy/submission/migration occurred.
-- Rechecked failure semantics: high/critical dependency audits pass; privacy diff still fails on empty or divergent generated manifests and now passes only because app config declares the reviewed inventory.
+- Rechecked failure semantics: dependency audits fail on current high advisories; privacy diff fails on empty/divergent manifests; minimal/unlocked SBOMs and arbitrary/digest-only attestation proof fail closed; harness source/parse alone remains explicitly non-capacity evidence.
 
 ## Required next steps
 
-1. Export the signed IPA privacy report and reconcile embedded SDK manifests, App Privacy answers, packet-capture domains and this reviewed inventory.
-2. Plan the frontend React Router v7 migration and assess the mobile Expo/xcode→uuid moderate chain through a reviewed SDK upgrade; do not apply breaking force fixes blindly.
-3. Refresh hardening evidence hashes/diffs at the implementation commit, approve Option 2 assumptions, and implement through separately approved source/infrastructure changes.
-4. Commission ephemeral synthetic tenants/credentials and a production-like isolated topology; run credentialed dry, distributed, fairness, failover, and recovery gates.
-5. Complete physical-device MASVS/MASTG/privacy/accessibility tests and signed artifact/provenance/SBOM verification.
-6. Obtain privacy/legal/processor/retention/deletion decisions, human-review all 11 locale listings/screenshots, provision review demo access, then run named store pilots and staged release gates.
+1. Close the separately owned Task 6 Important findings and current backend/frontend/mobile high dependency advisories, then run E2E and whole-branch quality/fixer-control/tester gates.
+2. Cut a new immutable release SHA only after those gates pass; regenerate SBOM, privacy and live artifact/SBOM attestations from that exact clean commit. Do not promote the `545abd7` Task 7 snapshot as the final release SHA.
+3. Export the signed IPA privacy report and reconcile embedded SDK manifests, App Privacy answers, packet-capture domains and this reviewed inventory.
+4. Approve the hardening portfolio assumptions and implement the separately owned source/infrastructure changes, including `/ws` ingress and pre-verification admission control.
+5. Commission ephemeral synthetic tenants/credentials and a production-like isolated topology; run credentialed dry, distributed, collector-provenance, fairness, failover and recovery gates.
+6. Complete physical-device MASVS/MASTG/privacy/accessibility tests and signed artifact/provenance/SBOM verification.
+7. Obtain privacy/legal/processor/retention/deletion decisions, human-review all 11 locale listings/screenshots, provision review demo access, then run named store pilots and staged release gates.
