@@ -178,7 +178,7 @@ case "$*" in
     printf '%s\\n' '{"mode":"dry-run","companiesScanned":0,"candidates":0,"migrated":0,"alreadyMigrated":0,"sourceDeleted":0,"failures":[]}' ;;
   *' exec -T db psql '*to_regclass*) printf 'READ:identity-schema\\n' >> "$HARNESS_LOG"; printf 'identity-schema-v2\\n' ;;
   *' exec -T db psql '*) printf 'READ:target-db-empty\\n' >> "$HARNESS_LOG" ;;
-  *' exec -T backend /bin/sh -ec '*) printf 'READ:target-uploads-empty\\n' >> "$HARNESS_LOG" ;;
+  *' run --rm --no-deps --entrypoint /bin/sh backend -ec '*) printf 'READ:target-uploads-empty\\n' >> "$HARNESS_LOG" ;;
   *' exec -T redis /bin/sh -ec '*) printf 'READ:target-redis-empty\\n' >> "$HARNESS_LOG"; printf '0\\n' ;;
   *' stop backend worker'*) printf 'MUTATION:stop\\n' >> "$HARNESS_LOG"; exit 92 ;;
   *' up -d '*|*'pg_restore'*|*'migrate deploy'*) printf 'MUTATION:unexpected\\n' >> "$HARNESS_LOG"; exit 93 ;;
@@ -466,6 +466,8 @@ test('target dry-run verifies checkpoint, remote availability, and empty target 
       'READ:gpg', 'READ:rclone:', 'READ:target-db-empty',
       'READ:target-uploads-empty', 'READ:target-redis-empty',
     ]) assert.match(calls, new RegExp(expected));
+    assert.match(calls, /run --rm --no-deps --entrypoint \/bin\/sh backend -ec/);
+    assert.doesNotMatch(calls, /exec -T backend \/bin\/sh -ec/);
     assert.doesNotMatch(calls, /MUTATION:/);
   } finally {
     harness.cleanup();

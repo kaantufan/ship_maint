@@ -532,7 +532,10 @@ require_empty_target_stateful_volumes() {
 }
 
 require_empty_target_stateful_volumes_read_only() {
-    docker compose -f "$COMPOSE_FILE" exec -T backend /bin/sh -ec \
+    # A successful target reset deliberately leaves backend/worker stopped.
+    # Inspect the uploads volume through an ephemeral, no-dependency container
+    # so restore preflight does not depend on a running application service.
+    docker compose -f "$COMPOSE_FILE" run --rm --no-deps --entrypoint /bin/sh backend -ec \
         'test -z "$(find /app/uploads -mindepth 1 -print -quit)"' || {
             echo "Target uploads volume is not empty." >&2
             return 1
