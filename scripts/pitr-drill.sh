@@ -263,19 +263,92 @@ start_wal=$(jq -r '.control.start_wal' "$BASE_MANIFEST")
     echo "END_WAL predates the selected base backup." >&2
     exit 2
 }
+base_timeline=$(jq -er '
+  .control.timeline
+  | select(type == "number" and floor == . and . >= 1 and . <= 4294967295)
+' "$BASE_MANIFEST") || {
+    echo "Base-backup timeline is invalid." >&2
+    exit 1
+}
+printf -v base_timeline_hex '%08X' "$base_timeline"
+[ "${start_wal:0:8}" = "$base_timeline_hex" ] || {
+    echo "Base-backup start WAL does not match its timeline." >&2
+    exit 1
+}
+[ "${END_WAL:0:8}" = "$base_timeline_hex" ] || {
+    echo "END_WAL must remain on the selected base-backup timeline." >&2
+    exit 2
+}
+
 wal_listing=$(rclone --config "$RCLONE_CONTRACT" lsf \
     "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/wal/" --files-only | LC_ALL=C sort)
+selected_wal_manifests="${WORK_DIR}/selected-wal-manifests"
+: > "$selected_wal_manifests"
+start_boundary_present=false
+end_boundary_present=false
+required_backup_manifest=""
+required_backup_count=0
+required_history_name="${base_timeline_hex}.history"
+required_history_manifest=""
+required_history_count=0
+
+# Select only the immutable archive metadata that can participate in this
+# recovery. Older backup-history files and unrelated timeline histories may be
+# validly signed by a retired server key; authenticating those unrelated files
+# would incorrectly make this selected recovery chain depend on every signer
+# that has ever written to the bucket.
+while IFS= read -r manifest_name; do
+    if [[ "$manifest_name" =~ ^([A-F0-9]{24})\.manifest\.json$ ]]; then
+        archive_name="${BASH_REMATCH[1]}"
+        [[ "$archive_name" < "$start_wal" ]] && continue
+        [[ "$archive_name" > "$END_WAL" ]] && continue
+        printf '%s\n' "$manifest_name" >> "$selected_wal_manifests"
+        [ "$archive_name" != "$start_wal" ] || start_boundary_present=true
+        [ "$archive_name" != "$END_WAL" ] || end_boundary_present=true
+    elif [[ "$manifest_name" =~ ^([A-F0-9]{24})\.([A-F0-9]{8})\.backup\.manifest\.json$ ]]; then
+        backup_start_wal="${BASH_REMATCH[1]}"
+        if [ "$backup_start_wal" = "$start_wal" ]; then
+            required_backup_count=$((required_backup_count + 1))
+            required_backup_manifest="$manifest_name"
+        fi
+    elif [[ "$manifest_name" =~ ^([A-F0-9]{8})\.history\.manifest\.json$ ]]; then
+        archive_name="${BASH_REMATCH[1]}.history"
+        if [ "$base_timeline" -gt 1 ] && [ "$archive_name" = "$required_history_name" ]; then
+            required_history_count=$((required_history_count + 1))
+            required_history_manifest="$manifest_name"
+        fi
+    fi
+done <<< "$wal_listing"
+
+[ "$start_boundary_present" = true ] && [ "$end_boundary_present" = true ] || {
+    echo "Signed WAL chain is missing an exact recovery boundary." >&2
+    exit 1
+}
+case "$required_backup_count" in
+    1) printf '%s\n' "$required_backup_manifest" >> "$selected_wal_manifests" ;;
+    0) echo "Selected base-backup history manifest is missing." >&2; exit 1 ;;
+    *) echo "Selected base-backup history manifest is ambiguous." >&2; exit 1 ;;
+esac
+if [ "$base_timeline" -gt 1 ]; then
+    case "$required_history_count" in
+        1) printf '%s\n' "$required_history_manifest" >> "$selected_wal_manifests" ;;
+        0) echo "Selected base-backup timeline history manifest is missing." >&2; exit 1 ;;
+        *) echo "Selected base-backup timeline history manifest is ambiguous." >&2; exit 1 ;;
+    esac
+fi
+
 boundary_reached=false
 wal_count=0
 last_wal=""
 while IFS= read -r manifest_name; do
-    [[ "$manifest_name" =~ ^((([A-F0-9]{24})|([A-F0-9]{8}\.history)|([A-F0-9]{24}\.[A-F0-9]{8}\.backup)))\.manifest\.json$ ]] || continue
-    archive_name="${BASH_REMATCH[1]}"
+    archive_name="${manifest_name%.manifest.json}"
+    [[ "$archive_name" =~ ^(([A-F0-9]{24})|([A-F0-9]{8}\.history)|([A-F0-9]{24}\.[A-F0-9]{8}\.backup))$ ]] || {
+        echo "Selected recovery manifest name is unsafe." >&2
+        exit 1
+    }
     is_segment=false
     if [[ "$archive_name" =~ ^[A-F0-9]{24}$ ]]; then
         is_segment=true
-        [[ "$archive_name" < "$start_wal" ]] && continue
-        [[ "$archive_name" > "$END_WAL" ]] && continue
     fi
     wal_manifest="${WORK_DIR}/${archive_name}.manifest.json"
     wal_signature="${wal_manifest}.asc"
@@ -301,7 +374,7 @@ while IFS= read -r manifest_name; do
     if [ "$is_segment" = true ] && [ "$archive_name" = "$END_WAL" ]; then
         boundary_reached=true
     fi
-done <<< "$wal_listing"
+done < "$selected_wal_manifests"
 [ "$boundary_reached" = true ] && [ "$wal_count" -gt 0 ] || {
     echo "Signed WAL chain does not reach TARGET_UTC." >&2
     exit 1
@@ -311,6 +384,7 @@ done <<< "$wal_listing"
 # is deliberately added only to this disposable copy; production is untouched.
 printf '%s\n' "restore_command = 'cp /wal/%f %p'" \
     "recovery_target_time = '${RECOVERY_TARGET_TIME}'" \
+    "recovery_target_timeline = '${base_timeline}'" \
     "recovery_target_action = 'promote'" >> "${DATA_DIR}/postgresql.auto.conf"
 touch "${DATA_DIR}/recovery.signal"
 [ -f "${DATA_DIR}/pg_hba.conf" ] && [ ! -L "${DATA_DIR}/pg_hba.conf" ] || {
