@@ -26,6 +26,11 @@ const limits = {
 const requiredLocales = ['en', 'tr', 'ar'];
 const plannedLocales = ['de', 'es', 'fr', 'ja', 'ko', 'pt', 'ru', 'zh'];
 const placeholderPattern = /(?:\bTODO\b|\bTBD\b|\bFIXME\b|\bREPLACE(?:_ME| AT RUNTIME)?\b|example\.com|lorem ipsum|your[_ -]?(?:app|company|url|token))/iu;
+const unsupportedClaimPatterns = [
+  /background synchronization/iu,
+  /arka plan eşitleme/iu,
+  /المزامنة في الخلفية/iu,
+];
 const secretPatterns = [
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/u,
   /\bsk-(?:live|proj)-[A-Za-z0-9_-]{12,}\b/u,
@@ -69,6 +74,8 @@ try {
 
 assert(schema?.$schema === 'https://json-schema.org/draft/2020-12/schema', 'schema must declare JSON Schema draft 2020-12');
 assert(schema?.type === 'object' && schema?.additionalProperties === false, 'schema root must be a closed object');
+validateObject(metadata, 'metadata', ['$schema', 'schemaVersion', 'status', 'productModel', 'localizationStrategy', 'locales']);
+assert(metadata?.$schema === './metadata.schema.json', 'metadata.$schema must bind the committed store metadata schema');
 assert(metadata?.schemaVersion === 1, 'schemaVersion must be 1');
 assert(metadata?.status === 'DRAFT_NOT_SUBMITTED', 'status must remain DRAFT_NOT_SUBMITTED');
 
@@ -79,6 +86,7 @@ for (const key of ['inAppPurchases', 'advertising', 'trackingAuthorization']) {
   assert(metadata?.productModel?.[key] === false, `productModel.${key} must be false`);
 }
 
+validateObject(metadata?.localizationStrategy, 'localizationStrategy', ['submissionReadyDrafts', 'humanTranscreationRequired', 'sourceLocale']);
 assert(sameSet(metadata?.localizationStrategy?.submissionReadyDrafts ?? [], requiredLocales), 'submissionReadyDrafts must contain exactly en, tr, ar');
 assert(sameSet(metadata?.localizationStrategy?.humanTranscreationRequired ?? [], plannedLocales), 'humanTranscreationRequired must contain the other eight supported locales');
 assert(metadata?.localizationStrategy?.sourceLocale === 'en', 'sourceLocale must be en');
@@ -96,6 +104,9 @@ for (const locale of requiredLocales) {
         const length = charCount(value);
         assert(length <= max, `${locale}.${store}.${field} is ${length}/${max} Unicode code points`);
         assert(!placeholderPattern.test(value), `${locale}.${store}.${field} contains placeholder text`);
+        for (const pattern of unsupportedClaimPatterns) {
+          assert(!pattern.test(value), `${locale}.${store}.${field} claims background synchronization without a commissioned background runtime`);
+        }
         for (const pattern of secretPatterns) {
           assert(!pattern.test(value), `${locale}.${store}.${field} resembles a live secret`);
         }

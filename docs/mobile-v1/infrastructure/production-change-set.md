@@ -7,7 +7,7 @@ Selected candidate: [Redundant shared state boundaries](../security/hardening/im
 
 | Boundary | Current source evidence | Planned production boundary | Release evidence |
 |---|---|---|---|
-| API/realtime | One process owns socket indexes | ≥2 stateless replicas behind redundant ingress | Cross-node auth/revocation/room/failover tests |
+| API/realtime | One process owns socket indexes; backend uses `/ws` while committed Caddy proxies only `/socket.io/*` | Approved `/ws` WebSocket upgrade route and ≥2 stateless replicas behind redundant ingress | Production-like Caddy/Cloudflare handshake plus cross-node auth/revocation/room/failover tests |
 | Socket delivery/limits | Process-local state; Redis invalidation only | Socket.IO Redis adapter plus atomic global/company/principal/device budgets | Redis partition, ACL/TLS, fairness, degradation tests |
 | Database connections | Direct Prisma pool | PgBouncer transaction pool; direct migration/admin path | Prisma 5.22 transaction/prepared-statement/failover/pool tests |
 | Redis | Existing cache/queue dependency; HA not proven | Network-isolated HA Redis with ACL/TLS, memory/failover policy | Restore/failover, eviction, credential rotation, split/partition drill |
@@ -24,6 +24,8 @@ Package changes are expected for the reviewed Socket.IO Redis adapter and possib
 
 - Socket.IO adapter Pub/Sub coordinates live delivery; it is not durable storage or connection-state recovery. If Redis is unavailable, cross-node packets can become node-local, so integrity-sensitive operations reject/degrade explicitly and clients reconcile authoritative state after reconnect.
 - Sticky sessions are required if Socket.IO polling remains. WebSocket-only mobile avoids that specific affinity requirement but must pass hostile carrier/proxy/network tests.
+- The mobile engine path is `/ws`. It is currently not routed by the protected Caddy configuration. No pilot may enable realtime until a separate approved ops change proxies that exact upgrade path consistently through Caddy/Cloudflare and the resulting route passes handshake, authorization, reconnect, revocation and bounded-backpressure tests.
+- Admission must begin before cryptographic token verification: add a bounded global concurrency semaphore plus trusted-proxy-aware source budget for token-shaped/invalid handshakes, then retain the post-verification company/principal/device fairness budget. An invalid-signature storm must not monopolize CPU or starve valid tenants.
 - PgBouncer uses transaction pooling only after exact-version proof; migrations and administrative operations use a separate direct URL with tightly controlled credentials.
 - Redis authoritative connection budgets must not use an eviction mode that silently removes counters. Use atomic operations, TTL cleanup, namespaced keys, bounded timeouts, and fail-closed behavior.
 - "Server received" follows the durable mobile sync contract; ingress receipt, Redis publish, queue enqueue, or socket ACK alone is insufficient.
@@ -54,5 +56,6 @@ The target is not met until distributed, non-production, synthetic execution pro
 - No approved infra provider/topology, RPO/RTO, SLOs, pool sizes, Redis memory/failover policy, storage region/retention, or fleet-wide kill switch.
 - No infrastructure edit, deployment, distributed load result, failover/restore drill, signed candidate, or store pilot occurred in Task 7.
 - Protected compose/Caddy files require explicit human approval and a separate reviewed implementation change.
+- The current `/ws` versus `/socket.io/*` ingress mismatch and pre-verification JWT CPU admission gap are release blockers, not deferred polish.
 
 Official references: [Socket.IO Redis adapter](https://socket.io/docs/v4/redis-adapter/), [Socket.IO multiple nodes](https://socket.io/docs/v4/using-multiple-nodes/), [Prisma PgBouncer](https://www.prisma.io/docs/orm/prisma-client/setup-and-configuration/databases-connections/pgbouncer), [BullMQ production](https://docs.bullmq.io/guide/going-to-production), and [k6 distributed testing](https://grafana.com/docs/k6/latest/set-up/set-up-distributed-k6/).

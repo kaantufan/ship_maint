@@ -16,7 +16,7 @@ async function walk(path) {
 for (const path of roots) await walk(join(root, path));
 
 const errors = [];
-const detectorSources = new Set([
+const placeholderDetectorSources = new Set([
   'scripts/mobile-security/validate-store-metadata.mjs',
   'scripts/mobile-security/validate-artifact-attestation.mjs',
   'scripts/mobile-security/scan-secrets.sh',
@@ -31,8 +31,8 @@ for (const file of files) {
   if (extname(file) === '.json') {
     try { JSON.parse(raw); } catch (error) { errors.push(`${rel}: invalid JSON (${error.message})`); }
   }
-  if (!detectorSources.has(rel) && placeholder.test(raw)) errors.push(`${rel}: placeholder text`);
-  if (!detectorSources.has(rel) && secrets.test(raw)) errors.push(`${rel}: resembles a live secret`);
+  if (!placeholderDetectorSources.has(rel) && placeholder.test(raw)) errors.push(`${rel}: placeholder text`);
+  if (secrets.test(raw)) errors.push(`${rel}: resembles a live secret`);
 }
 if (errors.length) {
   console.error(`FAIL: Task 7 artifact validation found ${errors.length} issue(s):`);

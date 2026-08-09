@@ -377,8 +377,12 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
           cache-dependency-path: |
+            package-lock.json
             shared/package-lock.json
             mobile/package-lock.json
+
+      - name: Install root validation tooling
+        run: npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Install shared contracts
         working-directory: shared
@@ -417,16 +421,34 @@ jobs:
           bash ../scripts/mobile-security/privacy-diff.sh
 
       - name: Audit mobile production dependencies (high+)
-        working-directory: mobile
-        run: npm audit --audit-level=high --omit=dev
+        run: |
+          npm --prefix shared audit --audit-level=high
+          npm --prefix mobile audit --audit-level=high
 
       - name: Generate lockfile-derived mobile SBOM
-        run: >-
-          npx --yes @cyclonedx/cyclonedx-npm@6.0.0
-          --package-lock-only
-          --output-reproducible
-          --output-file mobile-sbom.cdx.json
-          mobile
+        run: bash scripts/mobile-security/generate-sbom.sh mobile-sbom.cdx.json
+
+      - name: Install pinned k6 parser
+        uses: grafana/setup-k6-action@70839b2df2ef373adf890a6ce75653774378bffc # v1.2.0
+        with:
+          k6-version: '2.1.0'
+
+      - name: Enforce mobile security, store, load-harness, and attestation contracts
+        run: |
+          node scripts/mobile-security/validate-task7-artifacts.mjs
+          node scripts/mobile-security/validate-store-metadata.mjs
+          node scripts/mobile-security/test-store-metadata.mjs
+          node scripts/mobile-security/validate-sbom.mjs mobile-sbom.cdx.json
+          node scripts/mobile-security/test-sbom.mjs mobile-sbom.cdx.json
+          node scripts/mobile-security/test-privacy-diff.mjs
+          node stress-test/mobile-v1/validate-harness.mjs
+          node --test stress-test/mobile-v1/harness-analysis.test.mjs
+          k6 inspect stress-test/mobile-v1/mobile-capacity.js >/dev/null
+          bash -n scripts/mobile-security/*.sh stress-test/mobile-v1/run.sh
+          ./node_modules/.bin/eslint scripts/mobile-security/*.mjs --config scripts/eslint.config.cjs --max-warnings 0
+          bash scripts/mobile-security/scan-secrets.sh
+          node scripts/mobile-security/test-secret-scan.mjs
+          node scripts/mobile-security/test-artifact-attestation.mjs mobile-sbom.cdx.json
 
       - name: Upload mobile SBOM
         uses: actions/upload-artifact@v4

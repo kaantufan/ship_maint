@@ -7,8 +7,8 @@ EXPECTED="${1:-$REPO_ROOT/docs/mobile-v1/privacy/PrivacyInfo.expected.xcprivacy}
 ACTUAL="${2:-$REPO_ROOT/mobile/ios/NerythCMMS/PrivacyInfo.xcprivacy}"
 
 for manifest_path in "$EXPECTED" "$ACTUAL"; do
-  if [[ ! -f "$manifest_path" ]]; then
-    echo "FAIL: privacy manifest missing: $manifest_path" >&2
+  if [[ ! -f "$manifest_path" || ! -s "$manifest_path" || -L "$manifest_path" ]]; then
+    echo "FAIL: privacy manifest must be a non-empty regular non-symlink file: $manifest_path" >&2
     exit 1
   fi
 done
