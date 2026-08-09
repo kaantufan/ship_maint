@@ -1,4 +1,4 @@
-import { UserRole } from '@prisma/client';
+import { LogAction, UserRole } from '@prisma/client';
 import type {
     MobileAssetSearchQuery,
     MobileContextualQrRequest,
@@ -7,8 +7,11 @@ import type {
     MobileFieldRequestCreate,
     MobileInboxQuery,
     MobileRealtimeSubscription,
+    MobileSyncRecoveryCommand,
     MobileWorkOrderCommand,
+    CanonicalJsonValue,
 } from '@neryth/shared/mobile';
+import { MobileSyncRecoveryCommandResponseSchema } from '@neryth/shared/mobile';
 
 import { getTenantPrisma } from '../config/tenantPrisma';
 import {
@@ -33,6 +36,9 @@ import {
     requireMobileCapability,
     resolveMobileFieldFacility,
 } from './mobileFieldAccessService';
+import { mobileAllowedOperationTypes } from './mobileAuthorizationService';
+import { computeCanonicalPayloadHash } from './mobileSyncProtocol';
+import { parseQuantityDecimalString } from '../lib/decimalString';
 
 const TENANT_ADMIN_ROLES = new Set<UserRole>([UserRole.SUPER_ADMIN, UserRole.ADMIN]);
 const OPERATIONAL_ROLES = new Set<UserRole>([UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER]);
@@ -44,6 +50,7 @@ type DomainDependencies = {
     createWorkOrderCommand?: typeof createWorkOrder;
     updateWaitingCommand?: typeof updateWaitingReason;
     reviewMaintenanceCommand?: typeof reviewMaintenanceRecord;
+    resolveFacility?: typeof resolveMobileFieldFacility;
 };
 
 function asIso(value: unknown): string | null {
@@ -160,11 +167,61 @@ function mapDomainError(error: unknown): never {
     throw error;
 }
 
-function recoveryActions(status: string): string[] {
+const CORRECTABLE_OPERATION_TYPES = new Set([
+    'WORK_ORDER_START',
+    'WORK_ORDER_PAUSE',
+    'WORK_ORDER_COMPLETION_SUBMIT',
+    'CHECKLIST_ITEM_CAS',
+    'MEASUREMENT_APPEND',
+    'INVENTORY_CONSUMPTION_APPEND',
+]);
+
+function recoveryActions(status: string, operationType: string, errorCode: string | null): string[] {
+    if (errorCode === 'MOBILE_OPERATION_OMITTED') return [];
     if (status === 'RETRYABLE') return ['RETRY', 'DEFER'];
-    if (status === 'CONFLICT' || status === 'REJECTED') return ['CORRECT', 'OMIT'];
+    if (status === 'CONFLICT' || status === 'REJECTED') {
+        return CORRECTABLE_OPERATION_TYPES.has(operationType) ? ['CORRECT', 'OMIT'] : ['OMIT'];
+    }
     if (status === 'QUARANTINED') return ['DEFER', 'OMIT'];
     return [];
+}
+
+function objectPayload(value: unknown, allowedKeys: readonly string[]): Record<string, unknown> {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        throw new MobileApiError(409, 'MOBILE_RECOVERY_CORRECTION_UNSUPPORTED', 'Stored operation payload cannot be corrected safely');
+    }
+    const payload = value as Record<string, unknown>;
+    if (Object.keys(payload).some((key) => !allowedKeys.includes(key))) {
+        throw new MobileApiError(409, 'MOBILE_RECOVERY_CORRECTION_UNSUPPORTED', 'Stored operation payload cannot be corrected safely');
+    }
+    return payload;
+}
+
+function optionalRecoveryString(value: unknown, maximum: number): boolean {
+    return value === undefined || value === null
+        || (typeof value === 'string' && value.trim().length > 0 && value.trim().length <= maximum);
+}
+
+function recoveryRequestHash(command: MobileSyncRecoveryCommand): string {
+    return computeCanonicalPayloadHash(command as unknown as CanonicalJsonValue);
+}
+
+function p2034(error: unknown): boolean {
+    return Boolean(error && typeof error === 'object' && (error as { code?: string }).code === 'P2034');
+}
+
+async function serializableRecovery<T>(db: any, work: (tx: any) => Promise<T>): Promise<T> {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+            return await db.$transaction(work, { isolationLevel: 'Serializable' });
+        } catch (error) {
+            if (!p2034(error)) throw error;
+            if (attempt === 2) {
+                throw new MobileApiError(409, 'MOBILE_RECOVERY_CONCURRENT_UPDATE', 'Recovery command raced with another operation update');
+            }
+        }
+    }
+    throw new Error('Unreachable recovery transaction state');
 }
 
 function assertWorkProjectionSize(row: { checklist?: unknown[] | null }): void {
@@ -182,11 +239,12 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
     const createWorkOrderCommand = dependencies.createWorkOrderCommand ?? createWorkOrder;
     const updateWaitingCommand = dependencies.updateWaitingCommand ?? updateWaitingReason;
     const reviewMaintenanceCommand = dependencies.reviewMaintenanceCommand ?? reviewMaintenanceRecord;
+    const resolveFacility = dependencies.resolveFacility ?? resolveMobileFieldFacility;
 
     async function createRequest(auth: MobileAuthContext, input: MobileFieldRequestCreate) {
         assertMobileMutationRole(auth);
         const db = dependencies.tenantDb(auth.user.companyId);
-        const facility = await resolveMobileFieldFacility(db, auth, input.facilityId);
+        const facility = await resolveFacility(db, auth, input.facilityId);
         if (auth.user.role !== UserRole.REQUESTER) {
             requireMobileCapability(facility, MOBILE_FIELD_CAPABILITIES.WORK_WRITE);
         }
@@ -243,7 +301,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
 
     async function listRequests(auth: MobileAuthContext, query: MobileFieldListQuery) {
         const db = dependencies.tenantDb(auth.user.companyId);
-        await resolveMobileFieldFacility(db, auth, query.facilityId);
+        await resolveFacility(db, auth, query.facilityId);
         const rows = await db.workOrder.findMany({
             where: mobileRequestScope(auth, query.facilityId),
             select: {
@@ -258,7 +316,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
 
     async function getRequest(auth: MobileAuthContext, facilityId: string, requestId: string) {
         const db = dependencies.tenantDb(auth.user.companyId);
-        await resolveMobileFieldFacility(db, auth, facilityId);
+        await resolveFacility(db, auth, facilityId);
         const row = await db.workOrder.findFirst({
             where: mobileRequestScope(auth, facilityId, requestId),
             select: {
@@ -273,7 +331,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
     async function searchAssets(auth: MobileAuthContext, query: MobileAssetSearchQuery) {
         assertMobileAssetReadRole(auth);
         const db = dependencies.tenantDb(auth.user.companyId);
-        const facility = await resolveMobileFieldFacility(db, auth, query.facilityId);
+        const facility = await resolveFacility(db, auth, query.facilityId);
         requireMobileCapability(facility, MOBILE_FIELD_CAPABILITIES.ASSET_READ);
         const rows = await db.part.findMany({
             where: {
@@ -300,7 +358,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
     async function getAsset(auth: MobileAuthContext, facilityId: string, assetId: string) {
         assertMobileAssetReadRole(auth);
         const db = dependencies.tenantDb(auth.user.companyId);
-        const facility = await resolveMobileFieldFacility(db, auth, facilityId);
+        const facility = await resolveFacility(db, auth, facilityId);
         requireMobileCapability(facility, MOBILE_FIELD_CAPABILITIES.ASSET_READ);
         const row = await db.part.findFirst({
             where: { id: assetId, deletedAt: null, system: { facilityId, deletedAt: null } },
@@ -323,7 +381,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
     async function authorizeQr(auth: MobileAuthContext, input: MobileContextualQrRequest) {
         assertMobileAssetReadRole(auth);
         const db = dependencies.tenantDb(auth.user.companyId);
-        await resolveMobileFieldFacility(db, auth, input.facilityId);
+        await resolveFacility(db, auth, input.facilityId);
         let parsed: URL;
         try {
             parsed = new URL(input.qrValue, 'https://mobile.invalid');
@@ -352,7 +410,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
     async function loadWorkOrder(auth: MobileAuthContext, facilityId: string, workOrderId: string) {
         assertMobileWorkReadRole(auth);
         const db = dependencies.tenantDb(auth.user.companyId);
-        const facility = await resolveMobileFieldFacility(db, auth, facilityId);
+        const facility = await resolveFacility(db, auth, facilityId);
         requireMobileCapability(facility, MOBILE_FIELD_CAPABILITIES.WORK_READ);
         const row = await db.workOrder.findFirst({
             where: mobileWorkOrderScope(auth, facilityId, workOrderId),
@@ -431,7 +489,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
 
     async function getInbox(auth: MobileAuthContext, query: MobileInboxQuery) {
         const db = dependencies.tenantDb(auth.user.companyId);
-        const facility = await resolveMobileFieldFacility(db, auth, query.facilityId);
+        const facility = await resolveFacility(db, auth, query.facilityId);
         requireMobileCapability(facility, MOBILE_FIELD_CAPABILITIES.WORK_READ);
         const visibility = auth.user.role === UserRole.REQUESTER
             ? { createdById: auth.user.id }
@@ -449,13 +507,34 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                 facilityId: query.facilityId,
                 userId: auth.user.id,
                 status: { in: ['RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED'] },
+                availableAt: { lte: now() },
+                OR: [
+                    { errorCode: null },
+                    { errorCode: { not: 'MOBILE_OPERATION_OMITTED' } },
+                ],
             },
-            select: { id: true, opId: true, entityType: true, entityId: true, status: true, errorCode: true, updatedAt: true },
+            select: {
+                id: true, opId: true, entityType: true, entityId: true, operationType: true,
+                status: true, baseVersion: true, errorCode: true, updatedAt: true,
+            },
             orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
             take: query.limit,
         });
         return {
             items: [
+                ...syncAttention.map((row: any) => ({
+                    kind: 'SYNC_ATTENTION',
+                    recordId: row.opId,
+                    entityType: row.entityType,
+                    entityId: row.entityId,
+                    state: row.status,
+                    baseVersion: row.baseVersion ?? null,
+                    errorCode: row.errorCode ?? null,
+                    updatedAt: asIso(row.updatedAt),
+                    allowedActions: mobileAllowedOperationTypes(auth.user.role, facility.capabilities).includes(row.operationType)
+                        ? recoveryActions(row.status, row.operationType, row.errorCode ?? null)
+                        : [],
+                })),
                 ...work.map((row: any) => ({
                     kind: auth.user.role === UserRole.REQUESTER ? 'OWN_REQUEST' : 'WORK_ORDER',
                     recordId: row.id,
@@ -464,16 +543,6 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                     priority: row.priority,
                     updatedAt: asIso(row.updatedAt),
                     allowedActions: auth.user.role === UserRole.VIEWER ? [] : ['OPEN'],
-                })),
-                ...syncAttention.map((row: any) => ({
-                    kind: 'SYNC_ATTENTION',
-                    recordId: row.opId,
-                    entityType: row.entityType,
-                    entityId: row.entityId,
-                    state: row.status,
-                    errorCode: row.errorCode ?? null,
-                    updatedAt: asIso(row.updatedAt),
-                    allowedActions: auth.user.role === UserRole.VIEWER ? [] : recoveryActions(row.status),
                 })),
             ].slice(0, query.limit),
         };
@@ -484,7 +553,8 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
             throw new MobileApiError(403, 'MOBILE_OPERATIONAL_VIEW_FORBIDDEN', 'Administrator field-operation access is required');
         }
         const db = dependencies.tenantDb(auth.user.companyId);
-        await resolveMobileFieldFacility(db, auth, query.facilityId);
+        const facility = await resolveFacility(db, auth, query.facilityId);
+        requireMobileCapability(facility, MOBILE_FIELD_CAPABILITIES.WORK_READ);
         const [workByStatus, pendingApprovals, syncAttention, lowStock] = await Promise.all([
             db.workOrder.groupBy({
                 by: ['status'],
@@ -511,10 +581,287 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
         };
     }
 
+    async function correctedOperation(tx: any, auth: MobileAuthContext, operation: any) {
+        const technicianScope = auth.user.role === UserRole.TECHNICIAN ? { assignedToId: auth.user.id } : {};
+        if (['WORK_ORDER_START', 'WORK_ORDER_PAUSE', 'WORK_ORDER_COMPLETION_SUBMIT'].includes(operation.operationType)) {
+            const allowed = operation.operationType === 'WORK_ORDER_COMPLETION_SUBMIT'
+                ? ['expectedVersion', 'workDescription', 'actualHours', 'notes']
+                : ['expectedVersion'];
+            const payload = objectPayload(operation.payload, allowed);
+            const workOrder = await tx.workOrder.findFirst({
+                where: { id: operation.entityId, facilityId: operation.facilityId, deletedAt: null, ...technicianScope },
+                select: { id: true, version: true, status: true },
+            });
+            if (!workOrder) throw new MobileApiError(404, 'MOBILE_RECOVERY_ENTITY_NOT_FOUND', 'Recovery target was not found');
+            const requiredStatus = operation.operationType === 'WORK_ORDER_START' ? 'OPEN' : 'IN_PROGRESS';
+            if (workOrder.status !== requiredStatus
+                || !optionalRecoveryString(payload.workDescription, 10_000)
+                || !optionalRecoveryString(payload.notes, 10_000)) {
+                throw new MobileApiError(409, 'MOBILE_RECOVERY_CORRECTION_UNSUPPORTED', 'Stored work-order operation cannot be corrected against current state');
+            }
+            if (payload.actualHours !== undefined) {
+                const hours = Number(payload.actualHours);
+                if (!Number.isFinite(hours) || hours < 0 || hours > 1_000_000) {
+                    throw new MobileApiError(409, 'MOBILE_RECOVERY_CORRECTION_UNSUPPORTED', 'Stored work-order operation cannot be corrected against current state');
+                }
+            }
+            return { baseVersion: String(workOrder.version), payload: { ...payload, expectedVersion: workOrder.version } };
+        }
+        if (operation.operationType === 'MEASUREMENT_APPEND') {
+            const payload = objectPayload(operation.payload, ['reading', 'notes', 'expectedVersion']);
+            const part = await tx.part.findFirst({
+                where: {
+                    id: operation.entityId,
+                    deletedAt: null,
+                    system: { facilityId: operation.facilityId, deletedAt: null },
+                    ...(auth.user.role === UserRole.TECHNICIAN ? {
+                        workOrders: { some: { facilityId: operation.facilityId, assignedToId: auth.user.id, deletedAt: null } },
+                    } : {}),
+                },
+                select: { id: true, version: true, currentRunningHours: true, runningHoursEnabled: true },
+            });
+            const reading = Number(payload.reading);
+            if (!part?.runningHoursEnabled || !Number.isFinite(reading) || reading < 0
+                || reading > Number.MAX_SAFE_INTEGER || reading < part.currentRunningHours
+                || !optionalRecoveryString(payload.notes, 1_000)) {
+                throw new MobileApiError(409, 'MOBILE_RECOVERY_CORRECTION_UNSUPPORTED', 'Stored measurement cannot be corrected against current meter state');
+            }
+            return { baseVersion: String(part.version), payload: { ...payload, expectedVersion: part.version } };
+        }
+        if (operation.operationType === 'CHECKLIST_ITEM_CAS') {
+            const payload = objectPayload(operation.payload, ['workOrderId', 'expectedCompleted', 'newCompleted']);
+            if (typeof payload.workOrderId !== 'string' || typeof payload.newCompleted !== 'boolean') {
+                throw new MobileApiError(409, 'MOBILE_RECOVERY_CORRECTION_UNSUPPORTED', 'Stored checklist change cannot be corrected safely');
+            }
+            const checklist = await tx.workOrderChecklist.findFirst({
+                where: {
+                    id: operation.entityId,
+                    workOrderId: payload.workOrderId,
+                    workOrder: { facilityId: operation.facilityId, deletedAt: null, ...technicianScope },
+                },
+                select: { id: true, isCompleted: true },
+            });
+            if (!checklist) throw new MobileApiError(404, 'MOBILE_RECOVERY_ENTITY_NOT_FOUND', 'Recovery target was not found');
+            return { baseVersion: null, payload: { ...payload, expectedCompleted: checklist.isCompleted } };
+        }
+        if (operation.operationType === 'INVENTORY_CONSUMPTION_APPEND') {
+            const payload = objectPayload(operation.payload, ['items', 'reason']);
+            if (!Array.isArray(payload.items) || payload.items.length < 1 || payload.items.length > 50) {
+                throw new MobileApiError(409, 'MOBILE_RECOVERY_CORRECTION_UNSUPPORTED', 'Stored inventory change cannot be corrected safely');
+            }
+            const workOrder = await tx.workOrder.findFirst({
+                where: { id: operation.entityId, facilityId: operation.facilityId, deletedAt: null, ...technicianScope },
+                select: { id: true, status: true },
+            });
+            if (!workOrder || !['OPEN', 'IN_PROGRESS'].includes(workOrder.status)
+                || !optionalRecoveryString(payload.reason, 1_000)) {
+                throw new MobileApiError(409, 'MOBILE_RECOVERY_CORRECTION_UNSUPPORTED', 'Stored inventory change cannot be corrected safely');
+            }
+            const correctedItems: Array<Record<string, unknown>> = [];
+            const seenItems = new Set<string>();
+            for (const value of payload.items) {
+                const item = objectPayload(value, ['inventoryItemId', 'quantity', 'expectedVersion']);
+                if (typeof item.inventoryItemId !== 'string' || typeof item.quantity !== 'string') {
+                    throw new MobileApiError(409, 'MOBILE_RECOVERY_CORRECTION_UNSUPPORTED', 'Stored inventory change cannot be corrected safely');
+                }
+                try {
+                    parseQuantityDecimalString(item.quantity);
+                } catch {
+                    throw new MobileApiError(409, 'MOBILE_RECOVERY_CORRECTION_UNSUPPORTED', 'Stored inventory change cannot be corrected safely');
+                }
+                if (seenItems.has(item.inventoryItemId)) {
+                    throw new MobileApiError(409, 'MOBILE_RECOVERY_CORRECTION_UNSUPPORTED', 'Stored inventory change cannot be corrected safely');
+                }
+                seenItems.add(item.inventoryItemId);
+                const current = await tx.inventoryItem.findFirst({
+                    where: { id: item.inventoryItemId, facilityId: operation.facilityId, deletedAt: null },
+                    select: { id: true, version: true },
+                });
+                if (!current) throw new MobileApiError(404, 'MOBILE_RECOVERY_ENTITY_NOT_FOUND', 'Recovery target was not found');
+                correctedItems.push({ ...item, expectedVersion: current.version });
+            }
+            return { baseVersion: operation.baseVersion ?? null, payload: { ...payload, items: correctedItems } };
+        }
+        throw new MobileApiError(409, 'MOBILE_RECOVERY_CORRECTION_UNSUPPORTED', 'Stored operation type cannot be corrected safely');
+    }
+
+    async function recoverSyncOperation(auth: MobileAuthContext, command: MobileSyncRecoveryCommand) {
+        assertMobileMutationRole(auth);
+        const db = dependencies.tenantDb(auth.user.companyId);
+        const facility = await resolveFacility(db, auth, command.facilityId);
+        const allowedOperationTypes = mobileAllowedOperationTypes(auth.user.role, facility.capabilities);
+        const requestHash = recoveryRequestHash(command);
+
+        return serializableRecovery(db, async (tx) => {
+            const device = await tx.mobileDevice.findFirst({
+                where: {
+                    id: auth.device.id,
+                    userId: auth.user.id,
+                    sessionId: auth.device.sessionId,
+                    isActive: true,
+                    revokedAt: null,
+                },
+                select: { id: true },
+            });
+            if (!device) throw new MobileApiError(401, 'MOBILE_DEVICE_NOT_AUTHORIZED', 'Mobile device session is not authorized');
+            const operation = await tx.mobileSyncOperation.findFirst({
+                where: {
+                    opId: command.operationId,
+                    facilityId: command.facilityId,
+                    userId: auth.user.id,
+                    deviceId: auth.device.id,
+                },
+                select: {
+                    id: true, opId: true, batchId: true, facilityId: true, userId: true, deviceId: true,
+                    operationType: true, entityId: true, status: true, baseVersion: true,
+                    payload: true, payloadHash: true, availableAt: true, errorCode: true,
+                },
+            });
+            if (!operation) throw new MobileApiError(404, 'MOBILE_SYNC_OPERATION_NOT_FOUND', 'Sync operation was not found');
+            if (!allowedOperationTypes.includes(operation.operationType)) {
+                throw new MobileApiError(403, 'MOBILE_RECOVERY_FORBIDDEN', 'Current role and facility cannot recover this operation');
+            }
+
+            const receipt = await tx.activityLog.findFirst({
+                where: {
+                    entityType: 'MobileSyncOperation',
+                    entityId: operation.opId,
+                    userId: auth.user.id,
+                    facilityId: command.facilityId,
+                    category: 'MOBILE_SYNC_RECOVERY',
+                    metadata: { path: ['idempotencyKey'], equals: command.idempotencyKey },
+                },
+                select: { metadata: true },
+                orderBy: { createdAt: 'desc' },
+            });
+            if (receipt) {
+                const metadata = receipt.metadata && typeof receipt.metadata === 'object' && !Array.isArray(receipt.metadata)
+                    ? receipt.metadata as Record<string, unknown>
+                    : {};
+                if (metadata.idempotencyKey !== command.idempotencyKey) {
+                    throw new MobileApiError(500, 'MOBILE_RECOVERY_RECEIPT_INVALID', 'Recovery receipt is invalid');
+                }
+                if (metadata.requestHash !== requestHash) {
+                    throw new MobileApiError(409, 'IDEMPOTENCY_MISMATCH', 'Recovery idempotency key was already used with different content');
+                }
+                const replay = MobileSyncRecoveryCommandResponseSchema.safeParse(metadata.response);
+                if (!replay.success) throw new MobileApiError(500, 'MOBILE_RECOVERY_RECEIPT_INVALID', 'Recovery receipt is invalid');
+                return { ...replay.data, replayed: true };
+            }
+
+            if (operation.status !== command.expectedState || operation.baseVersion !== command.expectedBaseVersion) {
+                throw new MobileApiError(409, 'MOBILE_RECOVERY_STALE', 'Sync operation state or base version changed before recovery');
+            }
+            const actions = recoveryActions(operation.status, operation.operationType, operation.errorCode ?? null);
+            if (!actions.includes(command.action)) {
+                throw new MobileApiError(409, 'MOBILE_RECOVERY_ACTION_FORBIDDEN', 'Recovery action is not valid for the current operation state');
+            }
+
+            const processedAt = now();
+            let data: Record<string, unknown>;
+            let outcome: 'REQUEUED' | 'DEFERRED' | 'CORRECTED' | 'OMITTED';
+            let state: 'ACCEPTED' | 'RETRYABLE' | 'CONFLICT' | 'REJECTED' | 'QUARANTINED';
+            let baseVersion = operation.baseVersion ?? null;
+            let availableAt = processedAt;
+            let terminal = false;
+            if (command.action === 'RETRY') {
+                outcome = 'REQUEUED';
+                state = 'ACCEPTED';
+                data = {
+                    status: 'ACCEPTED', availableAt, processedAt: null, retryAfterSeconds: null,
+                    lockedAt: null, lockToken: null, errorCode: null, errorMessage: null,
+                };
+            } else if (command.action === 'DEFER') {
+                availableAt = new Date(command.deferUntil);
+                if (availableAt <= processedAt || availableAt.getTime() > processedAt.getTime() + 7 * 24 * 60 * 60_000) {
+                    throw new MobileApiError(400, 'MOBILE_RECOVERY_DEFER_INVALID', 'Recovery deferral must be within the next seven days');
+                }
+                outcome = 'DEFERRED';
+                state = operation.status;
+                data = { availableAt };
+            } else if (command.action === 'CORRECT') {
+                const corrected = await correctedOperation(tx, auth, operation);
+                baseVersion = corrected.baseVersion;
+                outcome = 'CORRECTED';
+                state = 'ACCEPTED';
+                data = {
+                    status: 'ACCEPTED', baseVersion, payload: corrected.payload,
+                    payloadHash: computeCanonicalPayloadHash(corrected.payload as CanonicalJsonValue), availableAt,
+                    processedAt: null, retryAfterSeconds: null, lockedAt: null, lockToken: null,
+                    errorCode: null, errorMessage: null,
+                };
+            } else {
+                outcome = 'OMITTED';
+                state = 'REJECTED';
+                terminal = true;
+                data = {
+                    status: 'REJECTED', processedAt, retryAfterSeconds: null, lockedAt: null, lockToken: null,
+                    errorCode: 'MOBILE_OPERATION_OMITTED', errorMessage: 'Operation was explicitly omitted by its owner',
+                };
+            }
+
+            const updated = await tx.mobileSyncOperation.updateMany({
+                where: {
+                    id: operation.id,
+                    opId: operation.opId,
+                    facilityId: operation.facilityId,
+                    userId: auth.user.id,
+                    deviceId: auth.device.id,
+                    status: command.expectedState,
+                    baseVersion: command.expectedBaseVersion,
+                },
+                data,
+            });
+            if (updated.count !== 1) {
+                throw new MobileApiError(409, 'MOBILE_RECOVERY_STALE', 'Sync operation changed before recovery committed');
+            }
+            if (command.action === 'RETRY' || command.action === 'CORRECT') {
+                await tx.mobileSyncBatch.updateMany({
+                    where: {
+                        id: operation.batchId,
+                        facilityId: operation.facilityId,
+                        userId: auth.user.id,
+                        deviceId: auth.device.id,
+                        status: 'COMPLETED',
+                    },
+                    data: { status: 'ACCEPTED', completedAt: null },
+                });
+            }
+            const response = MobileSyncRecoveryCommandResponseSchema.parse({
+                operationId: operation.opId,
+                action: command.action,
+                outcome,
+                state,
+                baseVersion,
+                availableAt: availableAt.toISOString(),
+                processedAt: processedAt.toISOString(),
+                terminal,
+                replayed: false,
+            });
+            await tx.activityLog.create({
+                data: {
+                    userId: auth.user.id,
+                    userNameSnapshot: auth.user.name,
+                    action: LogAction.UPDATE,
+                    entityType: 'MobileSyncOperation',
+                    entityId: operation.opId,
+                    description: command.action === 'OMIT' ? 'MOBILE_SYNC_OPERATION_OMITTED' : 'MOBILE_SYNC_RECOVERY_COMMAND',
+                    eventCode: command.action === 'OMIT' ? 'MOBILE_SYNC_OPERATION_OMITTED' : 'MOBILE_SYNC_RECOVERY_COMMAND',
+                    category: 'MOBILE_SYNC_RECOVERY',
+                    companyId: auth.user.companyId,
+                    facilityId: command.facilityId,
+                    outcome,
+                    metadata: { idempotencyKey: command.idempotencyKey, requestHash, response },
+                },
+            });
+            return response;
+        });
+    }
+
     async function authorizeDeepLink(auth: MobileAuthContext, input: MobileDeepLinkAuthorizationRequest) {
         if (input.target === 'INBOX') {
             const db = dependencies.tenantDb(auth.user.companyId);
-            await resolveMobileFieldFacility(db, auth, input.facilityId);
+            await resolveFacility(db, auth, input.facilityId);
             return { authorized: true, path: `/inbox?facilityId=${encodeURIComponent(input.facilityId)}` };
         }
         if (input.target === 'WORK_ORDER') {
@@ -562,7 +909,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
     async function authorizeRealtimeSubscription(auth: MobileAuthContext, subscription: MobileRealtimeSubscription) {
         await assertRealtimeEnabled(auth);
         const db = dependencies.tenantDb(auth.user.companyId);
-        await resolveMobileFieldFacility(db, auth, subscription.facilityId);
+        await resolveFacility(db, auth, subscription.facilityId);
         if (subscription.topic === 'WORK_ORDER') {
             await loadWorkOrder(auth, subscription.facilityId, subscription.recordId!);
         }
@@ -582,6 +929,7 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
         getWorkOrder,
         commandWorkOrder,
         getInbox,
+        recoverSyncOperation,
         getOperationalProjection,
         authorizeDeepLink,
         assertRealtimeEnabled,

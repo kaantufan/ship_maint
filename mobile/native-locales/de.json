@@ -1,0 +1,10 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "Erlaube Neryth CMMS, private Wartungsnachweise aufzunehmen.",
+    "NSFaceIDUsageDescription": "Erlaube Neryth CMMS, verschlüsselte Offline-Arbeiten mit Face ID zu entsperren."
+  },
+  "android": {
+    "neryth_camera_permission_reason": "Erlaube Neryth CMMS, private Wartungsnachweise aufzunehmen.",
+    "neryth_biometric_permission_reason": "Erlaube Neryth CMMS, verschlüsselte Offline-Arbeiten mit biometrischer Authentifizierung zu entsperren."
+  }
+}

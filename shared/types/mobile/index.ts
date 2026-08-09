@@ -540,6 +540,34 @@ export const MobileAssetSearchQuerySchema = z.object({
 
 export const MobileInboxQuerySchema = MobileFieldListQuerySchema;
 
+export const MobileSyncRecoveryActionSchema = z.enum(['RETRY', 'DEFER', 'CORRECT', 'OMIT']);
+const MobileSyncRecoveryExpectedStateSchema = z.enum(['RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED']);
+const MobileSyncRecoveryCommandBase = {
+  protocolVersion: VersionSchema,
+  schemaVersion: VersionSchema,
+  facilityId: UUIDSchema,
+  operationId: UUIDSchema,
+  expectedState: MobileSyncRecoveryExpectedStateSchema,
+  expectedBaseVersion: BaseVersionSchema,
+  idempotencyKey: CanonicalIdempotencyKeySchema,
+};
+
+/**
+ * Online-only recovery intent. The client never supplies replacement domain
+ * payloads, role/capability assertions, or ownership fields; the server
+ * revalidates the stored typed operation against current authoritative state.
+ */
+export const MobileSyncRecoveryCommandSchema = z.discriminatedUnion('action', [
+  z.object({ ...MobileSyncRecoveryCommandBase, action: z.literal('RETRY') }).strict(),
+  z.object({
+    ...MobileSyncRecoveryCommandBase,
+    action: z.literal('DEFER'),
+    deferUntil: IsoTimestampSchema,
+  }).strict(),
+  z.object({ ...MobileSyncRecoveryCommandBase, action: z.literal('CORRECT') }).strict(),
+  z.object({ ...MobileSyncRecoveryCommandBase, action: z.literal('OMIT') }).strict(),
+]);
+
 export const MobileMyWorkQuerySchema = z.object({
   facilityId: UUIDSchema,
   cursor: OpaqueCursorSchema.optional(),
@@ -812,6 +840,7 @@ export const MobileInboxItemSchema = z.discriminatedUnion('kind', [
     entityType: NonEmptyStringSchema.max(128),
     entityId: UUIDSchema,
     state: z.enum(['RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED']),
+    baseVersion: BaseVersionSchema,
     errorCode: z.string().max(256).nullable(),
     updatedAt: NullableIsoTimestampSchema,
     allowedActions: z.array(z.enum(['RETRY', 'DEFER', 'CORRECT', 'OMIT'])).max(2),
@@ -820,6 +849,18 @@ export const MobileInboxItemSchema = z.discriminatedUnion('kind', [
 
 export const MobileInboxResponseSchema = z.object({
   items: z.array(MobileInboxItemSchema).max(50),
+}).strict();
+
+export const MobileSyncRecoveryCommandResponseSchema = z.object({
+  operationId: UUIDSchema,
+  action: MobileSyncRecoveryActionSchema,
+  outcome: z.enum(['REQUEUED', 'DEFERRED', 'CORRECTED', 'OMITTED']),
+  state: z.enum(['ACCEPTED', 'RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED']),
+  baseVersion: BaseVersionSchema,
+  availableAt: IsoTimestampSchema,
+  processedAt: IsoTimestampSchema,
+  terminal: z.boolean(),
+  replayed: z.boolean(),
 }).strict();
 
 export const MobileOperationalProjectionSchema = z.object({
@@ -898,6 +939,8 @@ export type MobileFieldRequestCreate = z.infer<typeof MobileFieldRequestCreateSc
 export type MobileFieldListQuery = z.infer<typeof MobileFieldListQuerySchema>;
 export type MobileAssetSearchQuery = z.infer<typeof MobileAssetSearchQuerySchema>;
 export type MobileInboxQuery = z.infer<typeof MobileInboxQuerySchema>;
+export type MobileSyncRecoveryAction = z.infer<typeof MobileSyncRecoveryActionSchema>;
+export type MobileSyncRecoveryCommand = z.infer<typeof MobileSyncRecoveryCommandSchema>;
 export type MobileMyWorkQuery = z.infer<typeof MobileMyWorkQuerySchema>;
 export type MobileMyWorkSnapshotPayload = z.infer<typeof MobileMyWorkSnapshotPayloadSchema>;
 export type MobileContextualQrRequest = z.infer<typeof MobileContextualQrRequestSchema>;
@@ -913,6 +956,7 @@ export type MobileAssetDetail = z.infer<typeof MobileAssetDetailSchema>;
 export type MobileWorkOrderDetailResponse = z.infer<typeof MobileWorkOrderDetailResponseSchema>;
 export type MobileInboxItem = z.infer<typeof MobileInboxItemSchema>;
 export type MobileInboxResponse = z.infer<typeof MobileInboxResponseSchema>;
+export type MobileSyncRecoveryCommandResponse = z.infer<typeof MobileSyncRecoveryCommandResponseSchema>;
 export type MobileOperationalProjection = z.infer<typeof MobileOperationalProjectionSchema>;
 export type MobileQrAuthorizationResponse = z.infer<typeof MobileQrAuthorizationResponseSchema>;
 export type MobileDeepLinkAuthorizationResponse = z.infer<typeof MobileDeepLinkAuthorizationResponseSchema>;

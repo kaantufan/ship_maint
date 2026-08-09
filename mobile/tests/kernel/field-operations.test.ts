@@ -4,6 +4,7 @@ import {
   canReadAssets,
   canReadInbox,
   canReadWork,
+  canRecoverSyncOperation,
   canReviewWork,
   MobileFieldOperationsRuntime,
   MobileFieldRuntimeError,
@@ -65,6 +66,7 @@ test.each([
     expect(canMutateWork(context)).toBe(mutate);
     expect(canReviewWork(context)).toBe(review);
     expect(canReadInbox(context)).toBe(inbox);
+    expect(canRecoverSyncOperation(context)).toBe(!['REQUESTER', 'VIEWER'].includes(role));
     expect(canCreateRequest(context)).toBe(role !== 'VIEWER');
   },
 );
@@ -146,6 +148,35 @@ test('keeps online field commands available when only offline writes are disable
   expect(api.commandWorkOrder).toHaveBeenCalledTimes(1);
 });
 
+test('submits only an online scope-free recovery intent and rejects a late authorization result', async () => {
+  let context = baseContext();
+  let resolve!: (value: { operationId: string }) => void;
+  const pending = new Promise<{ operationId: string }>((done) => { resolve = done; });
+  const api = { recoverSyncOperation: jest.fn(() => pending) };
+  const runtime = new MobileFieldOperationsRuntime({ getApi: () => api as never, getContext: () => context });
+  const operationId = '00000000-0000-4000-8000-000000000010';
+  const result = runtime.recoverSyncOperation({
+    operationId,
+    action: 'RETRY',
+    expectedState: 'RETRYABLE',
+    expectedBaseVersion: '7',
+    idempotencyKey: 'recovery-runtime-0001',
+  });
+  expect(api.recoverSyncOperation).toHaveBeenCalledWith({
+    protocolVersion: 2,
+    schemaVersion: 1,
+    facilityId,
+    operationId,
+    action: 'RETRY',
+    expectedState: 'RETRYABLE',
+    expectedBaseVersion: '7',
+    idempotencyKey: 'recovery-runtime-0001',
+  }, undefined);
+  context = { ...context, principal: { ...context.principal!, authzVersion: 8 } };
+  resolve({ operationId });
+  await expect(result).rejects.toEqual(expect.objectContaining({ code: 'MOBILE_AUTHORIZATION_CHANGED' }));
+});
+
 test('rejects an in-flight result when authorization changes', async () => {
   let context = baseContext();
   let resolve!: (value: { assets: [] }) => void;
@@ -175,7 +206,8 @@ test('all public network operations reject preflight failures as promises before
   const api = {
     listRequests: jest.fn(), getRequest: jest.fn(), createRequest: jest.fn(), searchAssets: jest.fn(),
     getAsset: jest.fn(), authorizeQr: jest.fn(), getWorkOrder: jest.fn(), commandWorkOrder: jest.fn(),
-    inbox: jest.fn(), operationalProjection: jest.fn(), authorizeDeepLink: jest.fn(), registerPushToken: jest.fn(),
+    inbox: jest.fn(), recoverSyncOperation: jest.fn(), operationalProjection: jest.fn(),
+    authorizeDeepLink: jest.fn(), registerPushToken: jest.fn(),
   };
   const runtime = new MobileFieldOperationsRuntime({ getApi: () => api as never, getContext: () => context });
   const recordId = '00000000-0000-4000-8000-000000000010';
@@ -189,6 +221,13 @@ test('all public network operations reject preflight failures as promises before
     () => runtime.getWorkOrder(recordId),
     () => runtime.commandWorkOrder(recordId, { command: 'RESUME', expectedVersion: 1 }),
     () => runtime.inbox(),
+    () => runtime.recoverSyncOperation({
+      operationId: recordId,
+      action: 'RETRY',
+      expectedState: 'RETRYABLE',
+      expectedBaseVersion: '1',
+      idempotencyKey: 'recovery-preflight-0001',
+    }),
     () => runtime.operationalProjection(),
     () => runtime.authorizeDeepLink({ target: 'INBOX' }),
     () => runtime.registerPush({

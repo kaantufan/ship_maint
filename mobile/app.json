@@ -14,6 +14,7 @@
       "deploymentTarget": "16.4",
       "infoPlist": {
         "NSCameraUsageDescription": "Allow Neryth CMMS to capture private maintenance evidence.",
+        "NSFaceIDUsageDescription": "Allow Neryth CMMS to unlock encrypted offline work with Face ID.",
         "UIFileSharingEnabled": false,
         "LSSupportsOpeningDocumentsInPlace": false,
         "NSAppTransportSecurity": {
@@ -103,6 +104,19 @@
         "backgroundColor": "#0F172A"
       }
     },
+    "locales": {
+      "en": "./native-locales/en.json",
+      "tr": "./native-locales/tr.json",
+      "de": "./native-locales/de.json",
+      "es": "./native-locales/es.json",
+      "fr": "./native-locales/fr.json",
+      "ja": "./native-locales/ja.json",
+      "ko": "./native-locales/ko.json",
+      "pt": "./native-locales/pt.json",
+      "ru": "./native-locales/ru.json",
+      "zh": "./native-locales/zh.json",
+      "ar": "./native-locales/ar.json"
+    },
     "plugins": [
       "expo-router",
       [
@@ -132,7 +146,7 @@
         "expo-secure-store",
         {
           "configureAndroidBackup": false,
-          "faceIDPermission": "Allow Neryth CMMS to unlock encrypted offline work."
+          "faceIDPermission": "Allow Neryth CMMS to unlock encrypted offline work with Face ID."
         }
       ],
       [

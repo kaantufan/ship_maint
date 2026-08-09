@@ -1,4 +1,4 @@
-import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Text } from 'react-native';
 
@@ -27,6 +27,7 @@ const mockAssetTransport = {
   getAsset: jest.fn(),
   authorizeQr: jest.fn(),
   inbox: jest.fn(async () => ({ items: [] })),
+  recoverSyncOperation: jest.fn(),
 };
 let mockFieldContext: MobileFieldContext;
 let mockSnapshot: MobileRuntimeSnapshot;
@@ -125,6 +126,10 @@ beforeEach(async () => {
   mockAssetTransport.getAsset.mockClear();
   mockAssetTransport.authorizeQr.mockClear();
   mockAssetTransport.inbox.mockReset().mockResolvedValue({ items: [] });
+  mockAssetTransport.recoverSyncOperation.mockReset().mockResolvedValue({
+    operationId: '00000000-0000-4000-8000-000000000012',
+    outcome: 'CORRECTED',
+  });
   mockRuntime.logout.mockReset().mockResolvedValue(undefined);
   mockRuntime.requestAccountDeletion.mockReset().mockResolvedValue(undefined);
   mockRuntime.resumeOnline.mockReset().mockResolvedValue(undefined);
@@ -232,6 +237,7 @@ test('Inbox hides raw sync errors and localizes recovery actions and states', as
     entityType: 'WorkOrder',
     entityId: '00000000-0000-4000-8000-000000000013',
     state: 'CONFLICT',
+    baseVersion: '7',
     errorCode: 'SECRET_INTERNAL_SYNC_CODE',
     updatedAt: null,
     allowedActions: ['CORRECT', 'OMIT'],
@@ -240,11 +246,58 @@ test('Inbox hides raw sync errors and localizes recovery actions and states', as
   const card = await waitFor(() => view.getByTestId('inbox-00000000-0000-4000-8000-000000000012'));
   expect(within(card).getByText('This device operation needs review before it can continue syncing.')).toBeOnTheScreen();
   expect(within(card).getByText('Review required')).toBeOnTheScreen();
-  expect(within(card).getByText(/Correct local change · Omit local change/)).toBeOnTheScreen();
+  expect(within(card).getByText('Correct local change')).toBeOnTheScreen();
+  expect(within(card).getByText('Omit local change')).toBeOnTheScreen();
   expect(card).not.toHaveTextContent('SECRET_INTERNAL_SYNC_CODE');
   expect(card).not.toHaveTextContent('CORRECT');
   expect(card).not.toHaveTextContent('OMIT');
   expect(card).not.toHaveTextContent('CONFLICT');
+  await act(async () => {
+    fireEvent.press(view.getByTestId('recovery-00000000-0000-4000-8000-000000000012-CORRECT'));
+  });
+  await waitFor(() => expect(mockAssetTransport.recoverSyncOperation).toHaveBeenCalledWith(expect.objectContaining({
+    facilityId,
+    operationId: '00000000-0000-4000-8000-000000000012',
+    action: 'CORRECT',
+    expectedState: 'CONFLICT',
+    expectedBaseVersion: '7',
+    idempotencyKey: expect.stringMatching(/^recovery-/),
+  }), undefined));
+});
+
+test('Inbox reuses the exact defer payload and idempotency key after ambiguous transport loss', async () => {
+  const operationId = '00000000-0000-4000-8000-000000000014';
+  mockAssetTransport.inbox.mockResolvedValueOnce({ items: [{
+    kind: 'SYNC_ATTENTION',
+    recordId: operationId,
+    entityType: 'WorkOrder',
+    entityId: '00000000-0000-4000-8000-000000000015',
+    state: 'QUARANTINED',
+    baseVersion: '7',
+    errorCode: 'MOBILE_ATTACHMENT_NOT_CLEARED',
+    updatedAt: null,
+    allowedActions: ['DEFER', 'OMIT'],
+  }] } as never);
+  mockAssetTransport.recoverSyncOperation
+    .mockRejectedValueOnce(new Error('ambiguous transport loss'))
+    .mockResolvedValueOnce({ operationId, outcome: 'DEFERRED' });
+  const view = renderWithQuery(<InboxBoard />);
+  const action = await waitFor(() => view.getByTestId(`recovery-${operationId}-DEFER`));
+
+  await act(async () => { fireEvent.press(action); });
+  await waitFor(() => expect(view.getByTestId(`recovery-${operationId}-error`)).toBeOnTheScreen());
+  await act(async () => { fireEvent.press(action); });
+  await waitFor(() => expect(mockAssetTransport.recoverSyncOperation).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(mockRuntime.resumeOnline).toHaveBeenCalledTimes(1));
+
+  expect(mockAssetTransport.recoverSyncOperation.mock.calls[1]?.[0])
+    .toEqual(mockAssetTransport.recoverSyncOperation.mock.calls[0]?.[0]);
+  expect(mockAssetTransport.recoverSyncOperation.mock.calls[1]?.[0]).toEqual(expect.objectContaining({
+    action: 'DEFER',
+    deferUntil: expect.any(String),
+    idempotencyKey: expect.stringMatching(/^recovery-/),
+  }));
+  view.unmount();
 });
 
 test('state gallery actions are independent focus targets with observable local results', () => {

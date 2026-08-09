@@ -929,6 +929,16 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 if (featureEnabled(current, 'mobilePushRegistrationDisabled')) {
                     throw new MobileApiError(403, 'MOBILE_PUSH_DISABLED', 'Mobile push registration is disabled');
                 }
+                // A conditional write acquires the same PostgreSQL row lock as
+                // revokeDevice(). Registration first means revoke waits and
+                // revokes the committed token; revocation first makes this CAS
+                // return zero. A revoked device can therefore never be reopened
+                // by a late token registration transaction.
+                const activeDevice = await tx.mobileDevice.updateMany({
+                    where: { id: auth.device.id, userId: auth.user.id, sessionId: auth.device.sessionId, isActive: true, revokedAt: null },
+                    data: { lastSeenAt: now() },
+                });
+                if (activeDevice.count !== 1) throw new MobileApiError(404, 'MOBILE_DEVICE_NOT_FOUND', 'Mobile device not found');
                 const ownedDevice = await tx.mobileDevice.findFirst({
                     where: { id: auth.device.id, userId: auth.user.id, sessionId: auth.device.sessionId, isActive: true, revokedAt: null },
                     select: { id: true, platform: true },

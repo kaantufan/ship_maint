@@ -2,7 +2,9 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { StatusLabel } from './StatusLabel';
 import type { WorkExecutionReceiptState } from '@/features/work-execution';
+import type { MobileInboxItem } from '@neryth/shared/mobile';
 import { useAppTheme } from '@/design/theme';
+import { RecoveryActionButtons } from './RecoveryActionButtons';
 
 const tone = (state: WorkExecutionReceiptState) => {
   if (state === 'APPLIED') return 'success' as const;
@@ -11,7 +13,10 @@ const tone = (state: WorkExecutionReceiptState) => {
   return 'critical' as const;
 };
 
-export function SyncCenter({ state }: { state: WorkExecutionReceiptState }) {
+export function SyncCenter({ state, attention }: {
+  state: WorkExecutionReceiptState;
+  attention?: Extract<MobileInboxItem, { kind: 'SYNC_ATTENTION' }> | undefined;
+}) {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
   return (
@@ -23,6 +28,7 @@ export function SyncCenter({ state }: { state: WorkExecutionReceiptState }) {
       <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]} testID="receipt-description">
         {t(`workExecution.receipts.${state}.description`)}
       </Text>
+      {attention && attention.allowedActions.length > 0 ? <RecoveryActionButtons item={attention} /> : null}
     </View>
   );
 }

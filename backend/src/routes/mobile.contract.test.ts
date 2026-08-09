@@ -8,6 +8,8 @@ import { MOBILE_CHALLENGE_TOKEN_MAX_LENGTH } from '../services/mobileTokenServic
 import { mobileAuthorizationService } from '../services/mobileAuthorizationService';
 import { mobileSyncService } from '../services/mobileSyncService';
 import { mobileAttachmentService } from '../services/mobileAttachmentService';
+import { mobileFieldOperationsService } from '../services/mobileFieldOperationsService';
+import { MobileApiError } from '../services/mobileAuthService';
 
 const servers: Array<ReturnType<ReturnType<typeof express>['listen']>> = [];
 
@@ -125,6 +127,7 @@ describe('mobile route contract', () => {
             'GET /field/work-orders/:workOrderId',
             'POST /field/work-orders/:workOrderId/commands',
             'GET /field/inbox',
+            'POST /field/sync-operations/:operationId/recovery',
             'GET /field/operations',
             'POST /deep-links/authorize',
             'POST /sync/batches',
@@ -266,6 +269,78 @@ describe('mobile route contract', () => {
             { cursor: 'opaque-cursor', limit: 50 },
             2,
         );
+    });
+
+    it('returns canonical capability denial on direct operational HTTP access', async () => {
+        const denied = vi.spyOn(mobileFieldOperationsService, 'getOperationalProjection').mockRejectedValue(
+            new MobileApiError(403, 'MOBILE_CAPABILITY_FORBIDDEN', 'This field operation is not enabled for the current role and facility'),
+        );
+        const res = response();
+        const auth = { user: { id: 'user-1' } } as any;
+        await getHandler('get', '/field/operations')({
+            headers: { 'x-neryth-mobile-protocol-version': '2' },
+            query: { facilityId: '00000000-0000-4000-8000-000000000005', limit: '20' },
+            mobileAuth: auth,
+        }, res);
+
+        expect(denied).toHaveBeenCalledWith(auth, {
+            facilityId: '00000000-0000-4000-8000-000000000005',
+            limit: 20,
+        });
+        expect(res.statusCode).toBe(403);
+        expect(res.body).toEqual({
+            error: {
+                code: 'MOBILE_CAPABILITY_FORBIDDEN',
+                message: 'This field operation is not enabled for the current role and facility',
+            },
+        });
+    });
+
+    it('strictly validates recovery route identity and preserves canonical service errors', async () => {
+        const operationId = '77777777-7777-4777-8777-777777777777';
+        const auth = { user: { id: 'user-1' } } as any;
+        const recover = vi.spyOn(mobileFieldOperationsService, 'recoverSyncOperation')
+            .mockRejectedValue(new MobileApiError(409, 'MOBILE_RECOVERY_STALE', 'Sync operation state changed'));
+        const res = response();
+        await getHandler('post', '/field/sync-operations/:operationId/recovery')({
+            headers: { 'x-neryth-mobile-protocol-version': '2' },
+            params: { operationId },
+            body: {
+                protocolVersion: 2,
+                schemaVersion: 1,
+                facilityId: '00000000-0000-4000-8000-000000000005',
+                operationId,
+                action: 'RETRY',
+                expectedState: 'RETRYABLE',
+                expectedBaseVersion: '7',
+                idempotencyKey: 'recovery-route-0001',
+            },
+            mobileAuth: auth,
+        }, res);
+
+        expect(recover).toHaveBeenCalledOnce();
+        expect(res.statusCode).toBe(409);
+        expect(res.body.error.code).toBe('MOBILE_RECOVERY_STALE');
+
+        const mismatch = response();
+        await getHandler('post', '/field/sync-operations/:operationId/recovery')({
+            headers: { 'x-neryth-mobile-protocol-version': '2' },
+            params: { operationId },
+            body: {
+                protocolVersion: 2,
+                schemaVersion: 1,
+                facilityId: '00000000-0000-4000-8000-000000000005',
+                operationId: '88888888-8888-4888-8888-888888888888',
+                action: 'RETRY',
+                expectedState: 'RETRYABLE',
+                expectedBaseVersion: '7',
+                idempotencyKey: 'recovery-route-0002',
+            },
+            mobileAuth: auth,
+        }, mismatch);
+        expect(mismatch.statusCode).toBe(400);
+        expect(mismatch.body.error.code).toBe('MOBILE_RECOVERY_COMMAND_INVALID');
+        expect(recover).toHaveBeenCalledTimes(1);
     });
 
     it('validates submit protocol headers and rejects header/body ambiguity before the sync service', async () => {

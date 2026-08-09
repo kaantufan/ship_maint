@@ -12,6 +12,7 @@ import { useMobileRuntime } from '@/runtime/context';
 import { useDeliveryStore } from '@/store/deliveryStore';
 import { FieldRecordCard } from './FieldRecordCard';
 import { SyncCenter } from './SyncCenter';
+import { useInbox } from '@/field/queries';
 
 function safeExternalUrl(value: string | undefined): string | null {
   if (!value) return null;
@@ -35,10 +36,13 @@ export function MorePanel() {
   const [actionError, setActionError] = useState(false);
   const facilities = runtime.availableFacilities();
   const privacyUrl = safeExternalUrl(process.env.EXPO_PUBLIC_NERYTH_PRIVACY_URL);
+  const inbox = useInbox();
+  const attention = inbox.query.data?.items.find((item) => item.kind === 'SYNC_ATTENTION');
+  const syncState = snapshot.draft?.status ?? attention?.state;
 
   return (
     <View style={styles.stack}>
-      {snapshot.draft ? <SyncCenter state={snapshot.draft.status} /> : (
+      {syncState ? <SyncCenter attention={attention} state={syncState} /> : (
         <FieldRecordCard detail={t('field.more.noPendingDescription')} status={t('states.saved.label')} testID="sync-center-empty" title={t('workExecution.sync.title')} />
       )}
       <Action label={t('field.more.syncNow')} disabled={!snapshot.online} onError={() => setActionError(true)} onPress={() => runtime.resumeOnline()} testID="sync-now" />

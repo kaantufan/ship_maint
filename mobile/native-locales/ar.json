@@ -1,0 +1,10 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "اسمح لـ Neryth CMMS بالتقاط أدلة صيانة خاصة.",
+    "NSFaceIDUsageDescription": "اسمح لـ Neryth CMMS بفتح العمل المشفّر دون اتصال باستخدام Face ID."
+  },
+  "android": {
+    "neryth_camera_permission_reason": "اسمح لـ Neryth CMMS بالتقاط أدلة صيانة خاصة.",
+    "neryth_biometric_permission_reason": "اسمح لـ Neryth CMMS بفتح العمل المشفّر دون اتصال باستخدام المصادقة البيومترية."
+  }
+}

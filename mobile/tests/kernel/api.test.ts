@@ -294,6 +294,48 @@ describe('mobile API schema boundary', () => {
     expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get('x-neryth-mobile-protocol-version')).toBe('1');
   });
 
+  it('sends a strict recovery command to the operation-scoped endpoint and parses terminal truth', async () => {
+    const operationId = '00000000-0000-4000-8000-000000000077';
+    const command = {
+      protocolVersion: 2 as const,
+      schemaVersion: 1 as const,
+      facilityId: ids.facilityId,
+      operationId,
+      expectedState: 'CONFLICT' as const,
+      expectedBaseVersion: '4',
+      idempotencyKey: 'correct-conflict-v4',
+      action: 'CORRECT' as const,
+    };
+    const fetcher = jest.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: async () => ({
+        operationId,
+        action: 'CORRECT',
+        outcome: 'CORRECTED',
+        state: 'ACCEPTED',
+        baseVersion: '5',
+        availableAt: '2026-08-09T12:00:00.000Z',
+        processedAt: '2026-08-09T12:00:00.000Z',
+        terminal: false,
+        replayed: false,
+      }),
+    } as unknown as Response));
+    const session = { currentAccessToken: () => 'access-token', accessTokenAfterUnauthorized: jest.fn() };
+    const client = new MobileApiClient('https://api.neryth.test', session as never, fetcher as typeof fetch);
+
+    await expect(client.recoverSyncOperation(command)).resolves.toMatchObject({ outcome: 'CORRECTED' });
+    expect(fetcher.mock.calls[0]?.[0]).toBe(
+      `https://api.neryth.test/api/v1/mobile/field/sync-operations/${operationId}/recovery`,
+    );
+    const init = fetcher.mock.calls[0]?.[1];
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(String(init?.body))).toEqual(command);
+    expect(new Headers(init?.headers).get('x-neryth-facility-id')).toBe(ids.facilityId);
+    expect(new Headers(init?.headers).get('x-neryth-mobile-protocol-version')).toBe('2');
+  });
+
   it('keeps the N-1 wire strict and infers one final empty change page locally', async () => {
     const pages = [{
       protocolVersion: 1, schemaVersion: 1, cursor: null, nextCursor: 'opaque-next',

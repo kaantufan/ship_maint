@@ -1,0 +1,10 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "Neryth CMMS'in özel bakım kanıtlarını fotoğraflamasına izin verin.",
+    "NSFaceIDUsageDescription": "Neryth CMMS'in şifrelenmiş çevrimdışı çalışmanın kilidini Face ID ile açmasına izin verin."
+  },
+  "android": {
+    "neryth_camera_permission_reason": "Neryth CMMS'in özel bakım kanıtlarını fotoğraflamasına izin verin.",
+    "neryth_biometric_permission_reason": "Neryth CMMS'in şifrelenmiş çevrimdışı çalışmanın kilidini biyometrik kimlik doğrulamayla açmasına izin verin."
+  }
+}

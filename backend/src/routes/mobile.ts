@@ -16,6 +16,7 @@ import {
     MobileSyncBatchRequestSchema,
     MobileSyncBatchStatusRequestSchema,
     MobileSyncChangesRequestSchema,
+    MobileSyncRecoveryCommandSchema,
     MobileWorkOrderCommandSchema,
 } from '@neryth/shared/mobile';
 import { authenticateMobile, getMobileBearerToken, mobileErrorBody } from '../middleware/mobileAuth';
@@ -325,6 +326,20 @@ router.get('/field/inbox', authenticateMobile, route(async (req, res) => {
     if (!parsed.success) throw new MobileApiError(400, 'MOBILE_INBOX_QUERY_INVALID', 'Inbox query is invalid');
     requestedMobileProtocolVersion(req);
     res.json(await mobileFieldOperationsService.getInbox(req.mobileAuth!, parsed.data));
+}));
+
+router.post('/field/sync-operations/:operationId/recovery', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileSyncRecoveryCommandSchema.safeParse(req.body);
+    const operationId = requiredUuid(
+        req.params.operationId,
+        'MOBILE_RECOVERY_COMMAND_INVALID',
+        'Recovery operation ID is invalid',
+    );
+    if (!parsed.success || parsed.data.operationId !== operationId) {
+        throw new MobileApiError(400, 'MOBILE_RECOVERY_COMMAND_INVALID', 'Recovery command is invalid');
+    }
+    assertMatchingMobileProtocol(requestedMobileProtocolVersion(req), parsed.data.protocolVersion);
+    res.json(await mobileFieldOperationsService.recoverSyncOperation(req.mobileAuth!, parsed.data));
 }));
 
 router.get('/field/operations', authenticateMobile, route(async (req, res) => {

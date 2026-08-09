@@ -1,22 +1,17 @@
 import { useRouter } from 'expo-router';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
-import { useAppTheme } from '@/design/theme';
 import { useInbox } from '@/field/queries';
-import {
-  recoveryActionTranslationKey,
-  syncStateTranslationKey,
-  workStatusTranslationKey,
-} from '@/i18n/fieldLabels';
+import { syncStateTranslationKey, workStatusTranslationKey } from '@/i18n/fieldLabels';
 import { useMobileRuntime } from '@/runtime/context';
 import { canReadInbox } from '@/runtime/fieldOperations';
 import { FieldRecordCard } from './FieldRecordCard';
 import { FieldStatePanel } from './FieldStatePanel';
+import { RecoveryActionButtons } from './RecoveryActionButtons';
 
 export function InboxBoard() {
   const { t } = useTranslation();
-  const { palette } = useAppTheme();
   const router = useRouter();
   const { runtime, snapshot } = useMobileRuntime();
   const inbox = useInbox();
@@ -30,12 +25,6 @@ export function InboxBoard() {
   return (
     <View accessibilityRole="list" style={styles.stack}>
       {items.map((item) => {
-        const recoveryActions = item.kind === 'SYNC_ATTENTION'
-          ? item.allowedActions.flatMap((action) => {
-            const key = recoveryActionTranslationKey(action);
-            return key ? [t(key)] : [];
-          })
-          : [];
         return (
           <FieldRecordCard
           actionLabel={item.kind === 'SYNC_ATTENTION' ? undefined : t('actions.open')}
@@ -54,9 +43,9 @@ export function InboxBoard() {
           testID={`inbox-${item.recordId}`}
           title={item.kind === 'SYNC_ATTENTION' ? t('field.inbox.syncAttention') : item.title}
         >
-          {recoveryActions.length > 0 ? (
-            <Text style={[styles.actions, { color: palette.warning }]}>{t('field.inbox.allowedActions', { actions: recoveryActions.join(' · ') })}</Text>
-          ) : null}
+          {item.kind === 'SYNC_ATTENTION' && item.allowedActions.length > 0
+            ? <RecoveryActionButtons item={item} />
+            : null}
           </FieldRecordCard>
         );
       })}
@@ -65,6 +54,5 @@ export function InboxBoard() {
 }
 
 const styles = StyleSheet.create({
-  actions: { fontSize: 14, fontWeight: '700', textAlign: 'auto', writingDirection: 'auto' },
   stack: { gap: 12 },
 });

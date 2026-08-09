@@ -98,14 +98,91 @@ not physical-device or release-readiness evidence.
 2. Request-photo attachment has no approved purpose/binding contract yet.
 3. Inventory choices are not bootstrapped into a dedicated offline inventory cache; already
    selected draft values persist, but fresh offline lookup is unavailable.
-4. Inbox recovery actions are presented truthfully, but the backend exposes no complete public
-   mobile recovery-action endpoint; Sync Center remains status/retry oriented.
-5. Backend operational projection still needs server-side facility capability enforcement in
-   addition to the current client fail-closed manifest gate.
-6. Production `/ws` ingress, Redis adapter/admission controls, horizontal infrastructure, and
+4. Production `/ws` ingress, Redis adapter/admission controls, horizontal infrastructure, and
    25k/5k distributed capacity proof are outside this unprotected client change set.
-7. APNs/FCM credentials, real-device delivery, signed AAB/IPA, object-storage malware flow,
+5. APNs/FCM credentials, real-device delivery, signed AAB/IPA, object-storage malware flow,
    and store submission remain external release evidence.
 
 The native offline engine remains separate from the web PWA. No production deployment, store
 submission, protected infrastructure mutation, or credential write was performed.
+
+## Task 6 final-review remediation — 2026-08-09
+
+The final-review findings in `/tmp/neryth-mobile-task6-final-review.md` were remediated at the
+source and local-contract level without changing protected infrastructure, dependency versions,
+lockfiles, migrations, test infrastructure, or the original Neryth checkout.
+
+### Closed findings
+
+- Operational projection resolves the authenticated tenant/facility and requires the live
+  `work-orders.read` capability before starting any aggregate query. Direct service and HTTP
+  denial tests prove the aggregate delegates remain untouched and the canonical error envelope
+  is preserved.
+- Shared Zod 3 contracts now define strict `RETRY`, `DEFER`, `CORRECT`, and `OMIT` commands.
+  They intentionally contain no replacement payload, client role, capability, company,
+  principal, or device authority. The backend revalidates tenant client, exact facility,
+  principal, active device session, current role/capability, operation ownership, expected
+  state/base version, and operation-scoped idempotency inside a serializable transaction.
+- `CORRECT` reuses only the stored operation-type payload, rejects unknown/invalid shapes, binds
+  it to current authoritative domain state/version, recomputes its hash, requeues it, and reopens
+  a completed durable batch. `OMIT` writes explicit terminal operation truth plus a dedicated
+  audit event; omitted rows cannot reappear as actionable Inbox entries. Online-only approval
+  remains unchanged and recovery adds no last-write-wins path.
+- The route is wired through the mobile API, authorization-coherent runtime, Inbox, and Sync
+  Center. Visible localized buttons keep one idempotency key across ambiguous retries, are
+  online-only, refresh the runtime/query state after success, and never expose raw backend error
+  codes.
+- Behavioral QueryClient tests use genuinely different Maritime/Aviation sector, capability,
+  and terminology manifests. A deliberately late facility-A result cannot populate/render in
+  facility B, and field caches are removed on facility, `authzVersion`, principal, and revoked
+  access transitions. Tests explicitly resolve pending work, unmount, and clear QueryClient;
+  the focused Jest process exits without an orphan.
+- Expo CNG locale inputs now carry native camera and Face ID/biometric reason copy for all 11
+  locales. The contract runs a real isolated all-platform prebuild, verifies every generated
+  iOS `InfoPlist.strings` and Android locale `strings.xml`, checks EN/TR/AR examples, enforces
+  strict source parity, and proves English config/plugin fallbacks exactly match the English
+  locale. No permission was added.
+- Push registration now conditionally writes the still-active device row before token lookup,
+  taking the same PostgreSQL row lock as device revocation. If registration wins, revoke waits
+  and revokes the committed token; if revoke wins, registration's active-device CAS returns
+  zero before token access. Deterministic production-path ordering and revoked-first tests are
+  green, and an opt-in real-PostgreSQL interleaving suite is committed.
+
+### Canonical verification (Node 22.13.0)
+
+- `npx --yes -p node@22.13.0 -c 'node -v && npm run typecheck'` from `mobile/` — PASS.
+- `npx --yes -p node@22.13.0 -c 'node -v && npm run lint'` from `mobile/` — PASS, zero warnings.
+- `npx --yes -p node@22.13.0 -c 'node -v && npm test'` from `mobile/` — PASS: unit 2/2,
+  kernel 188/188, component 53/53.
+- `npx --yes -p node@22.13.0 -c 'node -v && npm run test:contract'` from `mobile/` — PASS,
+  43/43 including the real isolated CNG prebuild.
+- `npx --yes -p node@22.13.0 -c 'node -v && npm --prefix shared test -- --run types/mobile'`
+  from repository root — PASS, 23/23.
+- `npx --yes -p node@22.13.0 -c 'node -v && npm --prefix backend run lint -- --no-fix'`
+  from repository root — PASS.
+- `npx --yes -p node@22.13.0 -c 'node -v && npm --prefix backend run build'` from repository
+  root — PASS.
+- `npx --yes -p node@22.13.0 -c 'node -v && ./node_modules/.bin/tsc --noEmit &&
+  ./node_modules/.bin/vitest run src/services/mobileFieldOperationsService.test.ts
+  src/routes/mobile.contract.test.ts src/services/mobileAuthService.test.ts
+  src/__tests__/integration/mobile-push-revocation.postgres.test.ts'` from `backend/` — PASS:
+  81/81 active tests; the one real-PostgreSQL test was not executed because its explicit
+  integration URL was absent.
+- `npm --prefix mobile run test:component -- tests/components/field-query-isolation.test.tsx;
+  test -z "$(pgrep -f '/Users/kaantufan/Desktop/neryth-mobile-v1/mobile/node_modules/.bin/jest'
+  || true)"` — PASS: 52/52 and no remaining Jest process.
+- `git diff --check` — PASS.
+
+### Remaining external boundaries and owner
+
+- **Real PostgreSQL push-race gate — not executed locally.** Blocking input:
+  `NERYTH_MOBILE_PUSH_RACE_TEST_DATABASE_URL` pointing to a migrated, disposable loopback
+  PostgreSQL database whose name begins `neryth_mobile_push_race`. Owner: backend/release
+  integration-environment operator. Follow-up command:
+  `NERYTH_MOBILE_PUSH_RACE_TEST_DATABASE_URL='<loopback-disposable-url>' npx --yes -p
+  node@22.13.0 -c './node_modules/.bin/vitest run
+  src/__tests__/integration/mobile-push-revocation.postgres.test.ts'` from `backend/`.
+- APNs/FCM credentials, physical-device permission/push/biometric validation, signed store
+  artifacts, production `/ws` ingress, distributed load evidence, deployment, and store
+  submission remain externally owned release gates. Local CNG/resource contracts do not claim
+  those outcomes.

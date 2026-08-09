@@ -4,6 +4,7 @@ import type {
   MobileDeepLinkAuthorizationRequest,
   MobileFieldRequestCreate,
   MobilePushRegistration,
+  MobileSyncRecoveryCommand,
   MobileWorkOrderCommand,
 } from '@neryth/shared/mobile';
 
@@ -46,6 +47,7 @@ type WithoutWireScope<T> = T extends unknown
   ? Omit<T, 'protocolVersion' | 'schemaVersion' | 'facilityId'>
   : never;
 export type MobileClientWorkOrderCommand = WithoutWireScope<MobileWorkOrderCommand>;
+export type MobileClientSyncRecoveryCommand = WithoutWireScope<MobileSyncRecoveryCommand>;
 
 export class MobileFieldRuntimeError extends Error {
   constructor(readonly code: string) {
@@ -81,6 +83,11 @@ export function canReviewWork(context: MobileFieldContext): boolean {
 
 export function canCreateRequest(context: MobileFieldContext): boolean {
   return context.principal?.role !== 'VIEWER';
+}
+
+export function canRecoverSyncOperation(context: MobileFieldContext): boolean {
+  const role = context.principal?.role;
+  return role !== undefined && !['VIEWER', 'REQUESTER'].includes(role) && Boolean(context.facility);
 }
 
 function fingerprint(context: MobileFieldContext): string {
@@ -182,6 +189,16 @@ export class MobileFieldOperationsRuntime {
   async inbox(limit = 20, signal?: AbortSignal) {
     const { api, context, fingerprint: captured } = this.requireOnline(canReadInbox);
     return this.coherent(captured, api.inbox(context.facility!.id, limit, signal));
+  }
+
+  async recoverSyncOperation(command: MobileClientSyncRecoveryCommand, signal?: AbortSignal) {
+    const { api, context, fingerprint: captured } = this.requireOnline(canRecoverSyncOperation);
+    return this.coherent(captured, api.recoverSyncOperation({
+      protocolVersion: 2,
+      schemaVersion: 1,
+      facilityId: context.facility!.id,
+      ...command,
+    } as MobileSyncRecoveryCommand, signal));
   }
 
   async operationalProjection(signal?: AbortSignal) {

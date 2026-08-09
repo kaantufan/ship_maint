@@ -23,11 +23,14 @@ import {
   MobilePushRegistrationSchema,
   MobileQrAuthorizationResponseSchema,
   MobileSyncBatchRequestSchema,
+  MobileSyncRecoveryCommandResponseSchema,
+  MobileSyncRecoveryCommandSchema,
   MobileWorkOrderCommandResponseSchema,
   MobileWorkOrderCommandSchema,
   MobileWorkOrderDetailResponseSchema,
   OfflineAuthorizationLeaseSchema,
   type MobileSyncBatchRequest,
+  type MobileSyncRecoveryCommand,
   type MobileAttachmentCompleteRequest,
   type MobileAttachmentInitRequest,
   type MobileContextualQrRequest,
@@ -464,6 +467,22 @@ export class MobileApiClient {
         `/api/v1/mobile/field/inbox?${query.toString()}`,
         { method: 'GET', headers: { 'x-neryth-facility-id': facilityId } }, deadlineSignal,
         MobileInboxResponseSchema));
+  }
+
+  async recoverSyncOperation(input: MobileSyncRecoveryCommand, signal?: AbortSignal) {
+    const command = MobileSyncRecoveryCommandSchema.parse(input);
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed(
+      `/api/v1/mobile/field/sync-operations/${encodeURIComponent(command.operationId)}/recovery`,
+      {
+        method: 'POST',
+        body: JSON.stringify(command),
+        headers: { 'x-neryth-facility-id': command.facilityId },
+      },
+      deadlineSignal,
+      MobileSyncRecoveryCommandResponseSchema,
+      true,
+      command.protocolVersion,
+    ));
   }
 
   async operationalProjection(facilityId: string, signal?: AbortSignal) {

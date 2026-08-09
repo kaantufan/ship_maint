@@ -43,6 +43,10 @@ declare module '@neryth/shared/mobile' {
         typeof import('../../../shared/dist/types/mobile/index').MobileAssetSearchQuerySchema;
     export const MobileInboxQuerySchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileInboxQuerySchema;
+    export const MobileSyncRecoveryCommandSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileSyncRecoveryCommandSchema;
+    export const MobileSyncRecoveryCommandResponseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileSyncRecoveryCommandResponseSchema;
     export const MobileMyWorkQuerySchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileMyWorkQuerySchema;
     export const MobileMyWorkSnapshotPayloadSchema:
@@ -75,6 +79,8 @@ declare module '@neryth/shared/mobile' {
         import('../../../shared/dist/types/mobile/index').MobileAssetSearchQuery;
     export type MobileInboxQuery =
         import('../../../shared/dist/types/mobile/index').MobileInboxQuery;
+    export type MobileSyncRecoveryCommand =
+        import('../../../shared/dist/types/mobile/index').MobileSyncRecoveryCommand;
     export type MobileMyWorkQuery =
         import('../../../shared/dist/types/mobile/index').MobileMyWorkQuery;
     export type MobileContextualQrRequest =

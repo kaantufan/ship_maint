@@ -872,7 +872,10 @@ describe('mobile auth service boundaries', () => {
         const current = user();
         const tx = {
             user: { findFirst: vi.fn().mockResolvedValue(current) },
-            mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, platform: 'IOS' }) },
+            mobileDevice: {
+                updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, platform: 'IOS' }),
+            },
             mobilePushToken: {
                 findFirst: vi.fn().mockResolvedValue({ id: 'foreign-token', deviceId: '00000000-0000-4000-8000-000000000099', userId: '00000000-0000-4000-8000-000000000098' }),
                 update: vi.fn(), create: vi.fn(),
@@ -896,7 +899,10 @@ describe('mobile auth service boundaries', () => {
         const update = vi.fn().mockResolvedValue({});
         const tx = {
             user: { findFirst: vi.fn().mockResolvedValue(current) },
-            mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, platform: 'IOS' }) },
+            mobileDevice: {
+                updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, platform: 'IOS' }),
+            },
             mobilePushToken: {
                 findFirst: vi.fn()
                     .mockResolvedValueOnce(null)
@@ -921,6 +927,44 @@ describe('mobile auth service boundaries', () => {
             }),
         });
         expect(JSON.stringify(update.mock.calls)).not.toContain(token);
+        expect(tx.mobileDevice.updateMany).toHaveBeenCalledWith({
+            where: {
+                id: DEVICE_ID,
+                userId: USER_ID,
+                sessionId: SESSION_ID,
+                isActive: true,
+                revokedAt: null,
+            },
+            data: { lastSeenAt: NOW },
+        });
+        expect(tx.mobileDevice.updateMany.mock.invocationCallOrder[0])
+            .toBeLessThan(tx.mobilePushToken.findFirst.mock.invocationCallOrder[0]);
+    });
+
+    it('cannot create an active token when device revocation wins the row-lock race', async () => {
+        const current = user();
+        const tx = {
+            user: { findFirst: vi.fn().mockResolvedValue(current) },
+            mobileDevice: {
+                updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+                findFirst: vi.fn(),
+            },
+            mobilePushToken: { findFirst: vi.fn(), update: vi.fn(), create: vi.fn() },
+            activityLog: { create: vi.fn() },
+        };
+        const service = buildService({ $transaction: (callback: (value: any) => unknown) => callback(tx) });
+
+        await expect(service.registerPushToken(authContext(current), {
+            deviceId: DEVICE_ID,
+            platform: 'APNS',
+            token: 'de'.repeat(32),
+            registeredAt: NOW.toISOString(),
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' }))
+            .rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_DEVICE_NOT_FOUND' });
+        expect(tx.mobileDevice.findFirst).not.toHaveBeenCalled();
+        expect(tx.mobilePushToken.findFirst).not.toHaveBeenCalled();
+        expect(tx.mobilePushToken.update).not.toHaveBeenCalled();
+        expect(tx.mobilePushToken.create).not.toHaveBeenCalled();
     });
 
     it('blocks push registration server-side when the current company kill switch is enabled', async () => {
@@ -928,7 +972,10 @@ describe('mobile auth service boundaries', () => {
         current.company.features = { mobilePushRegistrationDisabled: true };
         const tx = {
             user: { findFirst: vi.fn().mockResolvedValue(current) },
-            mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, platform: 'IOS' }) },
+            mobileDevice: {
+                updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, platform: 'IOS' }),
+            },
             mobilePushToken: { findFirst: vi.fn(), update: vi.fn(), create: vi.fn() },
             activityLog: { create: vi.fn() },
         };

@@ -15,6 +15,8 @@ import {
   MobileQrAuthorizationResponseSchema,
   MobileRealtimeAuthRefreshSchema,
   MobileRealtimeSubscriptionSchema,
+  MobileSyncRecoveryCommandResponseSchema,
+  MobileSyncRecoveryCommandSchema,
   MobileWorkOrderCommandSchema,
   MobileWorkOrderDetailResponseSchema,
 } from './index.js';
@@ -44,6 +46,16 @@ describe('mobile field workflow contracts', () => {
       qrValue: `https://tenant.example/scan/part/${RECORD_ID}`,
     }).success).toBe(true);
     expect(MobileInboxQuerySchema.parse({ facilityId: FACILITY_ID, limit: '1' }).limit).toBe(1);
+    expect(MobileSyncRecoveryCommandSchema.safeParse({
+      protocolVersion: 2,
+      schemaVersion: 1,
+      facilityId: FACILITY_ID,
+      operationId: RECORD_ID,
+      action: 'CORRECT',
+      expectedState: 'CONFLICT',
+      expectedBaseVersion: '7',
+      idempotencyKey: 'recovery-command-0001',
+    }).success).toBe(true);
     expect(MobileMyWorkQuerySchema.parse({ facilityId: FACILITY_ID, limit: '50' }).limit).toBe(50);
     expect(MobileMyWorkSnapshotPayloadSchema.safeParse({
       snapshot: true,
@@ -98,6 +110,17 @@ describe('mobile field workflow contracts', () => {
       command: 'APPROVE',
       expectedVersion: 3,
       reasonCode: 'WAITING_PART',
+    }).success).toBe(false);
+    expect(MobileSyncRecoveryCommandSchema.safeParse({
+      protocolVersion: 2,
+      schemaVersion: 1,
+      facilityId: FACILITY_ID,
+      operationId: RECORD_ID,
+      action: 'CORRECT',
+      expectedState: 'CONFLICT',
+      expectedBaseVersion: '7',
+      idempotencyKey: 'recovery-command-0001',
+      correctedPayload: { role: 'ADMIN' },
     }).success).toBe(false);
     expect(MobileDeepLinkAuthorizationRequestSchema.safeParse({
       protocolVersion: 2,
@@ -160,10 +183,22 @@ describe('mobile field workflow contracts', () => {
       entityType: 'WorkOrder',
       entityId: RECORD_ID,
       state: 'CONFLICT',
+      baseVersion: '7',
       errorCode: 'WORK_ORDER_STATE_CONFLICT',
       updatedAt: '2026-08-05T09:00:00.000Z',
       allowedActions: ['CORRECT', 'OMIT'],
     }] }).success).toBe(true);
+    expect(MobileSyncRecoveryCommandResponseSchema.safeParse({
+      operationId: RECORD_ID,
+      action: 'CORRECT',
+      outcome: 'CORRECTED',
+      state: 'ACCEPTED',
+      baseVersion: '8',
+      availableAt: '2026-08-05T09:00:00.000Z',
+      processedAt: '2026-08-05T09:00:00.000Z',
+      terminal: false,
+      replayed: false,
+    }).success).toBe(true);
     expect(MobileQrAuthorizationResponseSchema.safeParse({
       target: 'ASSET', recordId: RECORD_ID, displayName: 'Pump P-01', authorized: true,
     }).success).toBe(true);
