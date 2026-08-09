@@ -171,7 +171,7 @@ function verifyBundledAssets(root = resolve(__dirname, '..'), options = {}) {
 
 if (require.main === module) {
   const result = verifyBundledAssets();
-  console.log(`PASS: ${result.assets} manifest-bound assets; ${result.appConfigAssets} app-config; ${result.staticImports} static imports; manifest ${result.manifestSha256}`);
+  process.stdout.write(`PASS: ${result.assets} manifest-bound assets; ${result.appConfigAssets} app-config; ${result.staticImports} static imports; manifest ${result.manifestSha256}\n`);
 }
 
 module.exports = { verifyBundledAssets, verifyMagic };

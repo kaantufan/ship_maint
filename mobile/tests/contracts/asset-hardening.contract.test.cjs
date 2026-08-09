@@ -3,6 +3,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { Buffer } = require('node:buffer');
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const {
