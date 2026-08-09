@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
@@ -49,7 +50,8 @@ function encryptionSubkeyFingerprint(home, selector) {
 function createFixture() {
   // GnuPG agent sockets have a small platform path limit; keep the isolated
   // home short so this runs on both macOS and Linux CI workers.
-  const root = fs.mkdtempSync('/private/tmp/nrkt-');
+  const shortTempRoot = ['/private/tmp', '/tmp'].find((candidate) => fs.existsSync(candidate)) ?? os.tmpdir();
+  const root = fs.mkdtempSync(path.join(shortTempRoot, 'nrkt-'));
   const project = path.join(root, 'neryth');
   const scripts = path.join(project, 'scripts');
   const state = path.join(root, 'state');
