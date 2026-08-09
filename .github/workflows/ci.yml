@@ -420,10 +420,10 @@ jobs:
           npx expo prebuild --clean --no-install
           bash ../scripts/mobile-security/privacy-diff.sh
 
-      - name: Audit mobile production dependencies (high+)
+      - name: Audit mobile production dependencies and enforce narrow exception
         run: |
           npm --prefix shared audit --audit-level=high
-          npm --prefix mobile audit --audit-level=high
+          node scripts/mobile-security/validate-npm-audit-exception.mjs
 
       - name: Generate lockfile-derived mobile SBOM
         run: bash scripts/mobile-security/generate-sbom.sh mobile-sbom.cdx.json
@@ -440,8 +440,11 @@ jobs:
           node scripts/mobile-security/test-store-metadata.mjs
           node scripts/mobile-security/validate-sbom.mjs mobile-sbom.cdx.json
           node scripts/mobile-security/test-sbom.mjs mobile-sbom.cdx.json
+          node --test scripts/mobile-security/test-npm-audit-exception.mjs
           node scripts/mobile-security/test-privacy-diff.mjs
+          node mobile/scripts/verify-bundled-assets.cjs
           node stress-test/mobile-v1/validate-harness.mjs
+          node --test stress-test/mobile-v1/target-guard.test.mjs
           node --test stress-test/mobile-v1/harness-analysis.test.mjs
           k6 inspect stress-test/mobile-v1/mobile-capacity.js >/dev/null
           bash -n scripts/mobile-security/*.sh stress-test/mobile-v1/run.sh

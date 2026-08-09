@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { basename, dirname, resolve } from 'node:path';
 import { readFile } from 'node:fs/promises';
+import { parseCanonicalOrigin, validateDnsResolutionReceipt } from './target-guard.mjs';
 
 const reconciliationPath = process.argv[2];
 const collectorPath = process.argv[3];
@@ -38,6 +39,8 @@ const harnessContractFiles = [
   'stress-test/mobile-v1/analyze-summary.mjs',
   'stress-test/mobile-v1/validate-reconciliation.mjs',
   'stress-test/mobile-v1/reconciliation.schema.json',
+  'stress-test/mobile-v1/target-guard.mjs',
+  'stress-test/mobile-v1/dns-resolution-receipt.schema.json',
 ];
 const repositoryRoot = resolve(new URL('../..', import.meta.url).pathname);
 const committedHarnessDigest = (sourceCommit) => {
@@ -72,7 +75,9 @@ const rootKeys = [
   'reconnectWebsocketAccepted', 'reconnectSubscribeAcks', 'reconnectExpectedDeliveries',
   'observedUniqueDeliveries', 'duplicateDeliveries', 'crossScopeDeliveries', 'scopeViolations',
   'unexpectedRealtimeEvents', 'unexpectedResponses', 'malformedBackpressure', 'droppedIterations',
-  'collectorEvidence', 'collectorProvenance', 'peakConcurrentSockets', 'steadyConcurrentSocketsMin', 'segmentSummaries',
+  'dnsResolutionReceipt', 'collectorEvidence', 'collectorProvenance',
+  'steadyIntervalStartMs', 'steadyIntervalEndMs', 'peakSessionSockets',
+  'steadySessionSocketsMin', 'steadySessionSocketsMax', 'peakReconnectSockets', 'segmentSummaries',
 ];
 exactKeys(reconciliation, rootKeys, 'reconciliation');
 if (reconciliation.schemaVersion !== 1) errors.push('schemaVersion must be 1');
@@ -93,12 +98,17 @@ integerAtLeast(reconciliation.reconnectSubscribeAcks, requiredReconnects, 'recon
 integerAtLeast(reconciliation.reconnectExpectedDeliveries, requiredReconnects, 'reconnectExpectedDeliveries');
 integerAtLeast(reconciliation.expectedDeliveries, requiredSockets, 'expectedDeliveries');
 integerAtLeast(reconciliation.observedUniqueDeliveries, requiredSockets, 'observedUniqueDeliveries');
-integerAtLeast(reconciliation.peakConcurrentSockets, 25000, 'peakConcurrentSockets');
-integerAtLeast(reconciliation.steadyConcurrentSocketsMin, 25000, 'steadyConcurrentSocketsMin');
+if (reconciliation.steadyIntervalStartMs !== 30000 || reconciliation.steadyIntervalEndMs !== 890000) errors.push('approved steady interval must be exactly 30000 through 890000 ms');
+integerAtLeast(reconciliation.peakSessionSockets, 25000, 'peakSessionSockets');
+if (reconciliation.steadySessionSocketsMin !== 25000 || reconciliation.steadySessionSocketsMax !== 25000) errors.push('steady session socket range must be exactly 25000');
+integerAtLeast(reconciliation.peakReconnectSockets, 0, 'peakReconnectSockets');
 if (reconciliation.observedUniqueDeliveries !== reconciliation.expectedDeliveries) errors.push('observedUniqueDeliveries must exactly match expectedDeliveries');
 exactKeys(reconciliation.collectorEvidence, ['fileName', 'sha256'], 'collectorEvidence');
 if (!/^[A-Za-z0-9][A-Za-z0-9._-]{1,127}\.json$/u.test(reconciliation.collectorEvidence?.fileName ?? '')) errors.push('collectorEvidence.fileName is invalid');
 if (!/^[0-9a-f]{64}$/u.test(reconciliation.collectorEvidence?.sha256 ?? '')) errors.push('collectorEvidence.sha256 is invalid');
+exactKeys(reconciliation.dnsResolutionReceipt, ['fileName', 'sha256'], 'dnsResolutionReceipt');
+if (!/^[A-Za-z0-9][A-Za-z0-9._-]{1,127}\.json$/u.test(reconciliation.dnsResolutionReceipt?.fileName ?? '')) errors.push('dnsResolutionReceipt.fileName is invalid');
+if (!/^[0-9a-f]{64}$/u.test(reconciliation.dnsResolutionReceipt?.sha256 ?? '')) errors.push('dnsResolutionReceipt.sha256 is invalid');
 exactKeys(reconciliation.collectorProvenance, ['verificationState', 'owner', 'deploymentReceipt', 'verificationReceipt'], 'collectorProvenance');
 if (reconciliation.collectorProvenance?.verificationState !== 'EXTERNAL_MANUAL_VERIFIED') errors.push('BLOCKED: collector provenance requires EXTERNAL_MANUAL_VERIFIED external review');
 if (!/^[A-Za-z0-9][A-Za-z0-9._-]{7,127}$/u.test(reconciliation.collectorProvenance?.owner ?? '') || /T(?:ODO)|T(?:BD)|EX(?:AMPLE)|REPLACE/iu.test(reconciliation.collectorProvenance?.owner ?? '')) errors.push('collectorProvenance.owner must name the accountable external reviewer role');
@@ -123,11 +133,11 @@ if (!Array.isArray(reconciliation.segmentSummaries) || reconciliation.segmentSum
   errors.push('segmentSummaries must be nonempty');
 } else {
   for (const [index, entry] of reconciliation.segmentSummaries.entries()) {
-    exactKeys(entry, ['segmentId', 'executionSegment', 'executionSegmentSequence', 'sourceCommit', 'harnessContractSha256', 'credentialConfigSha256', 'k6VersionSha256', 'targetOrigin', 'protocolVersion', 'reconnectPreallocatedVUs', 'reconnectMaxVUs', 'runIdentitySha256', 'fileName', 'sha256', 'minWsAccepted', 'minSubscribeAcks', 'minRealtimeDeliveries', 'minReconnectAttempts', 'minRunDurationMinutes'], `segmentSummaries[${index}]`);
+    exactKeys(entry, ['segmentId', 'executionSegment', 'executionSegmentSequence', 'sourceCommit', 'harnessContractSha256', 'credentialConfigSha256', 'dnsReceiptSha256', 'k6VersionSha256', 'targetOrigin', 'protocolVersion', 'reconnectPreallocatedVUs', 'reconnectMaxVUs', 'runIdentitySha256', 'fileName', 'sha256', 'minWsAccepted', 'minSubscribeAcks', 'minRealtimeDeliveries', 'minReconnectAttempts', 'minRunDurationMinutes'], `segmentSummaries[${index}]`);
     if (!/^[a-z][a-z0-9-]{2,31}$/u.test(entry.segmentId ?? '')) errors.push(`segmentSummaries[${index}].segmentId is invalid`);
     if (typeof entry.executionSegment !== 'string' || typeof entry.executionSegmentSequence !== 'string') errors.push(`segmentSummaries[${index}] execution segment fields are invalid`);
     if (!/^[0-9a-f]{40}$/u.test(entry.sourceCommit ?? '')) errors.push(`segmentSummaries[${index}].sourceCommit must be an immutable commit SHA`);
-    for (const field of ['credentialConfigSha256', 'k6VersionSha256', 'runIdentitySha256']) {
+    for (const field of ['credentialConfigSha256', 'dnsReceiptSha256', 'k6VersionSha256', 'runIdentitySha256']) {
       if (!/^[0-9a-f]{64}$/u.test(entry[field] ?? '')) errors.push(`segmentSummaries[${index}].${field} is invalid`);
     }
     let targetOrigin;
@@ -148,6 +158,7 @@ if (!Array.isArray(reconciliation.segmentSummaries) || reconciliation.segmentSum
       entry.sourceCommit,
       entry.harnessContractSha256,
       entry.credentialConfigSha256,
+      entry.dnsReceiptSha256,
       entry.k6VersionSha256,
       entry.targetOrigin,
       executionDigest,
@@ -164,7 +175,7 @@ if (!Array.isArray(reconciliation.segmentSummaries) || reconciliation.segmentSum
   if (new Set(reconciliation.segmentSummaries.map((entry) => entry.segmentId)).size !== reconciliation.segmentSummaries.length) errors.push('segmentSummaries segmentId values must be unique');
   if (new Set(reconciliation.segmentSummaries.map((entry) => entry.fileName)).size !== reconciliation.segmentSummaries.length) errors.push('segmentSummaries fileName values must be unique');
   if (new Set(reconciliation.segmentSummaries.map((entry) => entry.sha256)).size !== reconciliation.segmentSummaries.length) errors.push('segmentSummaries SHA-256 values must be unique');
-  for (const field of ['sourceCommit', 'harnessContractSha256', 'credentialConfigSha256', 'k6VersionSha256', 'targetOrigin', 'protocolVersion', 'reconnectPreallocatedVUs', 'reconnectMaxVUs']) {
+  for (const field of ['sourceCommit', 'harnessContractSha256', 'credentialConfigSha256', 'dnsReceiptSha256', 'k6VersionSha256', 'targetOrigin', 'protocolVersion', 'reconnectPreallocatedVUs', 'reconnectMaxVUs']) {
     if (new Set(reconciliation.segmentSummaries.map((entry) => entry[field])).size !== 1) errors.push(`segmentSummaries must share one ${field}`);
   }
   const sourceCommit = reconciliation.segmentSummaries[0]?.sourceCommit;
@@ -213,6 +224,7 @@ try {
 exactKeys(collector, [
   'schemaVersion', 'runId', 'collectorComplete', 'keyAlgorithm',
   'sourceCommit', 'harnessContractSha256', 'credentialConfigSha256', 'k6VersionSha256', 'targetOrigin',
+  'dnsReceiptSha256',
   'collectorArtifactSha256', 'collectorSourceCommit', 'deploymentIdentitySha256',
   'concurrencySamples',
   'sessionExpectedKeys', 'sessionObservedKeys', 'reconnectExpectedKeys', 'reconnectObservedKeys',
@@ -226,24 +238,29 @@ for (const field of ['collectorArtifactSha256', 'deploymentIdentitySha256']) {
 }
 if (!/^[0-9a-f]{40}$/u.test(collector.collectorSourceCommit ?? '')) errors.push('collector evidence collectorSourceCommit is invalid');
 const firstSegment = reconciliation.segmentSummaries?.[0];
-for (const field of ['sourceCommit', 'harnessContractSha256', 'credentialConfigSha256', 'k6VersionSha256', 'targetOrigin']) {
+for (const field of ['sourceCommit', 'harnessContractSha256', 'credentialConfigSha256', 'dnsReceiptSha256', 'k6VersionSha256', 'targetOrigin']) {
   if (collector[field] !== firstSegment?.[field]) errors.push(`collector evidence ${field} must match segment identity`);
 }
 if (!Array.isArray(collector.concurrencySamples) || collector.concurrencySamples.length < 91) {
   errors.push('collector concurrencySamples must cover the full run at no more than 10-second intervals');
 } else {
   for (const [index, sample] of collector.concurrencySamples.entries()) {
-    exactKeys(sample, ['offsetMs', 'activeSockets'], `concurrencySamples[${index}]`);
+    exactKeys(sample, ['offsetMs', 'activeSessionSockets', 'activeReconnectSockets'], `concurrencySamples[${index}]`);
     if (!Number.isInteger(sample.offsetMs) || sample.offsetMs < 0 || sample.offsetMs > 900000) errors.push(`concurrencySamples[${index}].offsetMs is invalid`);
-    if (!Number.isInteger(sample.activeSockets) || sample.activeSockets < 0) errors.push(`concurrencySamples[${index}].activeSockets is invalid`);
+    if (!Number.isInteger(sample.activeSessionSockets) || sample.activeSessionSockets < 0) errors.push(`concurrencySamples[${index}].activeSessionSockets is invalid`);
+    if (!Number.isInteger(sample.activeReconnectSockets) || sample.activeReconnectSockets < 0) errors.push(`concurrencySamples[${index}].activeReconnectSockets is invalid`);
     if (index > 0 && (sample.offsetMs <= collector.concurrencySamples[index - 1].offsetMs || sample.offsetMs - collector.concurrencySamples[index - 1].offsetMs > 10000)) errors.push('concurrencySamples must be strictly ordered with gaps no greater than 10 seconds');
   }
   if (collector.concurrencySamples[0].offsetMs !== 0 || collector.concurrencySamples.at(-1).offsetMs !== 900000) errors.push('concurrencySamples must bind offsets 0 through 900000 exactly');
-  const peak = Math.max(...collector.concurrencySamples.map((sample) => sample.activeSockets));
-  const steadySamples = collector.concurrencySamples.filter((sample) => sample.offsetMs >= 30000 && sample.offsetMs <= 890000);
-  const steadyMinimum = steadySamples.length > 0 ? Math.min(...steadySamples.map((sample) => sample.activeSockets)) : 0;
-  if (peak !== reconciliation.peakConcurrentSockets) errors.push('peakConcurrentSockets does not match raw collector samples');
-  if (steadyMinimum !== reconciliation.steadyConcurrentSocketsMin) errors.push('steadyConcurrentSocketsMin does not match raw collector samples');
+  const peakSession = Math.max(...collector.concurrencySamples.map((sample) => sample.activeSessionSockets));
+  const peakReconnect = Math.max(...collector.concurrencySamples.map((sample) => sample.activeReconnectSockets));
+  const steadySamples = collector.concurrencySamples.filter((sample) => sample.offsetMs >= reconciliation.steadyIntervalStartMs && sample.offsetMs <= reconciliation.steadyIntervalEndMs);
+  const steadyMinimum = steadySamples.length > 0 ? Math.min(...steadySamples.map((sample) => sample.activeSessionSockets)) : 0;
+  const steadyMaximum = steadySamples.length > 0 ? Math.max(...steadySamples.map((sample) => sample.activeSessionSockets)) : 0;
+  if (peakSession !== reconciliation.peakSessionSockets) errors.push('peakSessionSockets does not match raw collector samples');
+  if (peakReconnect !== reconciliation.peakReconnectSockets) errors.push('peakReconnectSockets does not match raw collector samples');
+  if (steadyMinimum !== reconciliation.steadySessionSocketsMin || steadyMaximum !== reconciliation.steadySessionSocketsMax) errors.push('steady session socket range does not match raw collector samples');
+  if (steadySamples.some((sample) => sample.activeSessionSockets !== 25000)) errors.push('collector must show exactly 25000 active session sockets throughout the approved steady interval; reconnect sockets cannot mask session loss');
 }
 const hashArray = (value, path) => {
   if (!Array.isArray(value) || value.some((hash) => !/^[0-9a-f]{64}$/u.test(hash))) {
@@ -303,6 +320,15 @@ const readBoundReceipt = async (reference, label) => {
     return { document: null, digest: '' };
   }
 };
+const dnsResolution = await readBoundReceipt(reconciliation.dnsResolutionReceipt, 'DNS resolution receipt');
+if (dnsResolution.digest !== firstSegment?.dnsReceiptSha256) errors.push('DNS resolution receipt digest must match every segment run identity');
+try {
+  const target = parseCanonicalOrigin(firstSegment?.targetOrigin ?? '');
+  const receiptReviewInstant = Date.parse(dnsResolution.document?.reviewedAt ?? '') + 1;
+  validateDnsResolutionReceipt(dnsResolution.document, target, receiptReviewInstant);
+} catch (error) {
+  errors.push(`DNS resolution receipt is invalid: ${error.message}`);
+}
 const deployment = await readBoundReceipt(reconciliation.collectorProvenance?.deploymentReceipt, 'collector deployment receipt');
 const verification = await readBoundReceipt(reconciliation.collectorProvenance?.verificationReceipt, 'collector verification receipt');
 exactKeys(deployment.document, ['schemaVersion', 'runId', 'collectorArtifactSha256', 'collectorSourceCommit', 'deploymentIdentitySha256', 'deploymentId', 'deployedAt'], 'collector deployment receipt');

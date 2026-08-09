@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "NERYTH-MOB-DEP-001",
+  "owner": "Neryth mobile platform maintainer (Kaan Tufan)",
+  "created": "2026-08-09",
+  "expires": "2026-09-08",
+  "scope": "Metro build-time image metadata parsing only; no runtime application exception",
+  "packages": [
+    "image-size@1.2.1"
+  ],
+  "advisories": [
+    "https://github.com/advisories/GHSA-5p2g-fcmc-qvqq",
+    "https://github.com/advisories/GHSA-w3rx-r6r6-pgpr"
+  ],
+  "mobileLockSha256": "5c3235252c306704a68e8496cbb70bfcb56cbbe18b13a01bf3e8a86436e498b7",
+  "resolvedChain": [
+    {
+      "path": "node_modules/expo",
+      "version": "57.0.10"
+    },
+    {
+      "path": "node_modules/@expo/metro",
+      "version": "56.0.0"
+    },
+    {
+      "path": "node_modules/metro",
+      "version": "0.84.4"
+    },
+    {
+      "path": "node_modules/image-size",
+      "version": "1.2.1"
+    }
+  ],
+  "requiredHardening": [
+    "mobile/metro.config.cjs",
+    "mobile/scripts/verify-bundled-assets.cjs",
+    "mobile/scripts/bundled-assets.manifest.json",
+    "mobile/tests/contracts/asset-hardening.contract.test.cjs"
+  ],
+  "reason": "No patched image-size release exists; repository Metro configuration disables affected parsers before config creation and rejects unreviewed or magic-mismatched assets.",
+  "exitCriteria": "Upgrade to a vetted Expo-compatible release with a patched parser or adopt a deterministic reviewed fork, then remove this exception after clean audit and export evidence.",
+  "renewal": "A named owner must review a fresh audit, Expo/upstream status, exact lock digest, hostile hardening tests, and a new maximum 30-day expiry."
+}

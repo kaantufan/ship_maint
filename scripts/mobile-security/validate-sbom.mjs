@@ -21,16 +21,63 @@ function packageIdentity(path, value) {
     : null;
 }
 
-function resolveDirectIdentity(lock, name) {
-  const entry = lock.packages[`node_modules/${name}`];
-  const resolved = entry?.link === true ? lock.packages[entry.resolved] : entry;
-  return packageIdentity(`node_modules/${name}`, { ...resolved, name });
+function platformAllows(value) {
+  const matches = (rules, current) => {
+    if (!Array.isArray(rules) || rules.length === 0) return true;
+    const denied = rules.filter((rule) => typeof rule === 'string' && rule.startsWith('!')).map((rule) => rule.slice(1));
+    const allowed = rules.filter((rule) => typeof rule === 'string' && !rule.startsWith('!'));
+    return !denied.includes(current) && (allowed.length === 0 || allowed.includes(current));
+  };
+  const linuxLibc = process.platform === 'linux'
+    ? (process.report?.getReport?.()?.header?.glibcVersionRuntime ? 'glibc' : 'musl')
+    : null;
+  return matches(value?.os, process.platform)
+    && matches(value?.cpu, process.arch)
+    && (linuxLibc === null || matches(value?.libc, linuxLibc));
+}
+
+function resolvePackageEntry(lock, fromPath, dependencyName) {
+  let current = fromPath;
+  while (true) {
+    const candidate = current ? `${current}/node_modules/${dependencyName}` : `node_modules/${dependencyName}`;
+    const entry = lock.packages[candidate];
+    if (entry) {
+      if (entry.link === true) {
+        const linked = lock.packages[entry.resolved];
+        return linked ? { path: entry.resolved, value: linked, linkPath: candidate } : null;
+      }
+      return { path: candidate, value: entry, linkPath: null };
+    }
+    const nestedMarker = current.lastIndexOf('/node_modules/');
+    if (nestedMarker >= 0) {
+      current = current.slice(0, nestedMarker);
+    } else if (current.startsWith('node_modules/')) {
+      current = '';
+    } else {
+      return null;
+    }
+  }
+}
+
+function dependencyDeclarations(value, includeDev) {
+  const declarations = new Map();
+  const add = (record, kind) => {
+    for (const name of Object.keys(record ?? {})) declarations.set(name, kind);
+  };
+  add(value?.dependencies, 'required');
+  if (includeDev) add(value?.devDependencies, 'dev');
+  add(value?.optionalDependencies, 'optional');
+  for (const name of Object.keys(value?.peerDependencies ?? {})) {
+    const optionalPeer = value?.peerDependenciesMeta?.[name]?.optional === true;
+    if (!declarations.has(name)) declarations.set(name, optionalPeer ? 'peer-optional' : 'peer');
+  }
+  return declarations;
 }
 
 async function expectedLockContract() {
   const required = new Set();
   const allowed = new Set();
-  const direct = new Map();
+  const edges = new Map();
   for (const [lockPath, includeRoot] of [
     [`${repositoryRoot}/mobile/package-lock.json`, false],
     [`${repositoryRoot}/shared/package-lock.json`, true],
@@ -40,15 +87,8 @@ async function expectedLockContract() {
       throw new Error(`${lockPath} is not a supported package-lock v2/v3 document`);
     }
     const rootPackage = lock.packages[''];
+    if (!rootPackage || typeof rootPackage.name !== 'string' || typeof rootPackage.version !== 'string') throw new Error(`${lockPath} root package identity is invalid`);
     const rootIdentity = `${rootPackage.name}@${rootPackage.version}`;
-    const directNames = Object.keys({
-      ...(rootPackage.dependencies ?? {}),
-      ...(rootPackage.devDependencies ?? {}),
-      ...(rootPackage.optionalDependencies ?? {}),
-    });
-    const directIdentities = directNames.map((name) => resolveDirectIdentity(lock, name));
-    if (directIdentities.some((identity) => !identity)) throw new Error(`${lockPath} cannot resolve every direct dependency identity`);
-    direct.set(rootIdentity, new Set(directIdentities));
     for (const [path, value] of Object.entries(lock.packages)) {
       if (path === '' && !includeRoot) continue;
       if (value?.link === true) continue;
@@ -57,8 +97,36 @@ async function expectedLockContract() {
       allowed.add(identity);
       if (value?.optional !== true) required.add(identity);
     }
+    for (const [path, value] of Object.entries(lock.packages)) {
+      if (value?.link === true || path.startsWith('../')) continue;
+      const sourceIdentity = path === '' ? rootIdentity : packageIdentity(path, value);
+      if (!sourceIdentity) continue;
+      const sourceEdges = edges.get(sourceIdentity) ?? new Set();
+      for (const [dependencyName, kind] of dependencyDeclarations(value, path === '')) {
+        const resolved = resolvePackageEntry(lock, path, dependencyName);
+        const mayBeAbsent = kind === 'optional' || kind === 'peer-optional';
+        if (!resolved) {
+          if (!mayBeAbsent) throw new Error(`${lockPath} cannot resolve ${kind} edge ${sourceIdentity} -> ${dependencyName}`);
+          continue;
+        }
+        if (!platformAllows(resolved.value)) {
+          if (!mayBeAbsent && resolved.value?.optional !== true) throw new Error(`${lockPath} required edge ${sourceIdentity} -> ${dependencyName} is not valid on this platform`);
+          continue;
+        }
+        const targetIdentity = packageIdentity(
+          resolved.path,
+          typeof resolved.value?.name === 'string' ? resolved.value : { ...resolved.value, name: dependencyName },
+        );
+        if (!targetIdentity) {
+          if (!mayBeAbsent) throw new Error(`${lockPath} cannot identify ${kind} edge ${sourceIdentity} -> ${dependencyName}`);
+          continue;
+        }
+        sourceEdges.add(targetIdentity);
+      }
+      edges.set(sourceIdentity, sourceEdges);
+    }
   }
-  return { required, allowed, direct };
+  return { required, allowed, edges };
 }
 
 export async function validateMobileSbom(path) {
@@ -123,18 +191,23 @@ export async function validateMobileSbom(path) {
   }
 
   try {
-    const { required, allowed, direct } = await expectedLockContract();
+    const { required, allowed, edges } = await expectedLockContract();
     const actual = new Set([root?.['bom-ref'], ...componentRefs]);
     const missing = [...required].filter((identity) => !actual.has(identity));
     if (missing.length > 0) errors.push(`CycloneDX omits ${missing.length} mobile/shared lockfile package identity(s); first missing: ${missing.slice(0, 3).join(', ')}`);
     const unexpected = componentRefs.filter((identity) => !allowed.has(identity));
     if (unexpected.length > 0) errors.push(`CycloneDX contains ${unexpected.length} component(s) absent from the mobile/shared lockfiles; first unexpected: ${unexpected.slice(0, 3).join(', ')}`);
-    for (const [rootRef, expectedDirect] of direct) {
-      const entry = dependencyEntries.find((dependency) => dependency?.ref === rootRef);
+    for (const [sourceRef, declaredTargets] of edges) {
+      if (!actual.has(sourceRef)) continue;
+      const expectedTargets = new Set([...declaredTargets].filter((identity) => actual.has(identity)));
+      const entry = dependencyEntries.find((dependency) => dependency?.ref === sourceRef);
       const actualDirect = new Set(entry?.dependsOn ?? []);
-      const missingDirect = [...expectedDirect].filter((identity) => !actualDirect.has(identity));
-      const unexpectedDirect = [...actualDirect].filter((identity) => !expectedDirect.has(identity));
-      if (missingDirect.length > 0 || unexpectedDirect.length > 0) errors.push(`CycloneDX direct dependency graph drift for ${rootRef}`);
+      const missingDirect = [...expectedTargets].filter((identity) => !actualDirect.has(identity));
+      const unexpectedDirect = [...actualDirect].filter((identity) => !expectedTargets.has(identity));
+      if (missingDirect.length > 0 || unexpectedDirect.length > 0) {
+        const edgeKind = sourceRef === root?.['bom-ref'] || sourceRef === '@neryth/shared@1.0.0' ? 'direct' : 'transitive';
+        errors.push(`CycloneDX ${edgeKind} dependency graph drift for ${sourceRef}; missing ${missingDirect.slice(0, 3).join(', ') || 'none'}; unexpected ${unexpectedDirect.slice(0, 3).join(', ') || 'none'}`);
+      }
     }
   } catch (error) {
     errors.push(`lockfile completeness validation failed: ${error.message}`);

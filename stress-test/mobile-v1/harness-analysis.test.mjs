@@ -22,6 +22,8 @@ const committedContractFiles = [
   'stress-test/mobile-v1/analyze-summary.mjs',
   'stress-test/mobile-v1/validate-reconciliation.mjs',
   'stress-test/mobile-v1/reconciliation.schema.json',
+  'stress-test/mobile-v1/target-guard.mjs',
+  'stress-test/mobile-v1/dns-resolution-receipt.schema.json',
 ];
 const committedContractHash = createHash('sha256');
 for (const [index, file] of committedContractFiles.entries()) {
@@ -32,6 +34,26 @@ for (const [index, file] of committedContractFiles.entries()) {
 }
 const harnessContractSha256 = committedContractHash.digest('hex');
 const credentialConfigSha256 = '1'.repeat(64);
+const dnsResolutionReceipt = {
+  schemaVersion: 1,
+  decision: 'APPROVED_SYNTHETIC_NON_PRODUCTION_TARGET',
+  owner: 'mobile-load-security-owner',
+  reviewedAt: '2026-08-05T11:00:00.000Z',
+  expiresAt: '2026-08-05T13:00:00.000Z',
+  targetOrigin: 'https://mobile-load.invalid',
+  hostname: 'mobile-load.invalid',
+  cnameChain: ['mobile-load.invalid'],
+  resolvedAddresses: ['192.0.2.44'],
+  reviewedRequirements: [
+    'DNS_AND_CNAME_RESOLVED_EXTERNALLY',
+    'RESOLVED_ADDRESSES_MATCH_ISOLATED_ENVIRONMENT',
+    'PRODUCTION_DOMAINS_AND_ADDRESSES_DENIED',
+    'TARGET_OWNERSHIP_VERIFIED',
+    'INDEPENDENT_REVIEW_COMPLETED',
+  ],
+};
+const dnsReceiptRaw = `${JSON.stringify(dnsResolutionReceipt)}\n`;
+const dnsReceiptSha256 = createHash('sha256').update(dnsReceiptRaw).digest('hex');
 const k6VersionSha256 = '2'.repeat(64);
 const targetOrigin = 'https://mobile-load.invalid';
 const protocolVersion = '2';
@@ -42,6 +64,7 @@ const runIdentitySha256 = createHash('sha256').update([
   sourceCommit,
   harnessContractSha256,
   credentialConfigSha256,
+  dnsReceiptSha256,
   k6VersionSha256,
   targetOrigin,
   executionDigest,
@@ -80,7 +103,8 @@ function validSummary(overrides = {}) {
       'http_req_duration{endpoint:mobile_me}': { values: { 'p(95)': 100 } },
       'http_req_duration{endpoint:mobile_changes}': { values: { 'p(95)': 100 } },
       mobile_ws_connect_latency: { values: { 'p(95)': 100 } },
-      mobile_ws_duration: { values: { 'p(95)': 900000 } },
+      mobile_session_ws_duration: { values: { min: 900000, 'p(95)': 900000 } },
+      mobile_reconnect_ws_duration: { values: { min: 1900, 'p(95)': 2100 } },
       'mobile_ws_attempts{tenant:tenant-a}': metric(1),
       'mobile_ws_accepted{tenant:tenant-a}': metric(1),
       'mobile_ws_subscribe_acks{tenant:tenant-a}': metric(1),
@@ -153,6 +177,8 @@ test('distributed reconciliation binds raw summaries and rejects duplicate deliv
   const temporary = mkdtempSync(join(tmpdir(), 'neryth-load-reconciliation-test-'));
   try {
     const summaryPath = join(temporary, 'segment-1.json');
+    const dnsReceiptPath = join(temporary, 'dns-resolution-receipt.json');
+    writeFileSync(dnsReceiptPath, dnsReceiptRaw, { mode: 0o600 });
     const summary = validSummary({
       mobile_ws_accepted: metric(100000),
       mobile_ws_subscribe_acks: metric(100000),
@@ -174,12 +200,13 @@ test('distributed reconciliation binds raw summaries and rejects duplicate deliv
       sourceCommit,
       harnessContractSha256,
       credentialConfigSha256,
+      dnsReceiptSha256,
       k6VersionSha256,
       targetOrigin,
       collectorArtifactSha256: '3'.repeat(64),
       collectorSourceCommit: sourceCommit,
       deploymentIdentitySha256: '4'.repeat(64),
-      concurrencySamples: Array.from({ length: 91 }, (_, index) => ({ offsetMs: index * 10000, activeSockets: 25000 })),
+      concurrencySamples: Array.from({ length: 91 }, (_, index) => ({ offsetMs: index * 10000, activeSessionSockets: 25000, activeReconnectSockets: index % 3 })),
       sessionExpectedKeys,
       sessionObservedKeys: sessionExpectedKeys,
       reconnectExpectedKeys,
@@ -246,8 +273,16 @@ test('distributed reconciliation binds raw summaries and rejects duplicate deliv
       reconnectSubscribeAcks: 75000,
       reconnectExpectedDeliveries: 75000,
       droppedIterations: 0,
-      peakConcurrentSockets: 25000,
-      steadyConcurrentSocketsMin: 25000,
+      dnsResolutionReceipt: {
+        fileName: basename(dnsReceiptPath),
+        sha256: dnsReceiptSha256,
+      },
+      steadyIntervalStartMs: 30000,
+      steadyIntervalEndMs: 890000,
+      peakSessionSockets: 25000,
+      steadySessionSocketsMin: 25000,
+      steadySessionSocketsMax: 25000,
+      peakReconnectSockets: 2,
       collectorEvidence: {
         fileName: basename(collectorPath),
         sha256: createHash('sha256').update(collectorRaw).digest('hex'),
@@ -271,6 +306,7 @@ test('distributed reconciliation binds raw summaries and rejects duplicate deliv
         sourceCommit,
         harnessContractSha256,
         credentialConfigSha256,
+        dnsReceiptSha256,
         k6VersionSha256,
         targetOrigin,
         protocolVersion,
@@ -310,6 +346,7 @@ test('distributed reconciliation binds raw summaries and rejects duplicate deliv
       sourceCommit,
       '9'.repeat(64),
       credentialConfigSha256,
+      dnsReceiptSha256,
       k6VersionSha256,
       targetOrigin,
       executionDigest,
@@ -385,6 +422,41 @@ test('distributed reconciliation binds raw summaries and rejects duplicate deliv
     assert.notEqual(tampered.status, 0);
     assert.match(tampered.stderr, /collector is missing|crossScopeDeliveries does not match/u);
 
+    const maskingCollector = {
+      ...collector,
+      concurrencySamples: collector.concurrencySamples.map((sample, index) => (
+        index === 4 ? { ...sample, activeSessionSockets: 24000, activeReconnectSockets: 1000 } : sample
+      )),
+    };
+    const maskingCollectorPath = join(temporary, 'masking-collector.json');
+    const maskingCollectorRaw = `${JSON.stringify(maskingCollector)}\n`;
+    writeFileSync(maskingCollectorPath, maskingCollectorRaw, { mode: 0o600 });
+    const maskingVerificationReceipt = {
+      ...verificationReceipt,
+      collectorEvidenceSha256: createHash('sha256').update(maskingCollectorRaw).digest('hex'),
+    };
+    const maskingVerificationPath = join(temporary, 'masking-verification-receipt.json');
+    const maskingVerificationRaw = `${JSON.stringify(maskingVerificationReceipt)}\n`;
+    writeFileSync(maskingVerificationPath, maskingVerificationRaw, { mode: 0o600 });
+    const maskingRecordPath = join(temporary, 'masking-record.json');
+    writeFileSync(maskingRecordPath, `${JSON.stringify({
+      ...baseRecord,
+      collectorEvidence: {
+        fileName: basename(maskingCollectorPath),
+        sha256: createHash('sha256').update(maskingCollectorRaw).digest('hex'),
+      },
+      collectorProvenance: {
+        ...baseRecord.collectorProvenance,
+        verificationReceipt: {
+          fileName: basename(maskingVerificationPath),
+          sha256: createHash('sha256').update(maskingVerificationRaw).digest('hex'),
+        },
+      },
+    })}\n`, { mode: 0o600 });
+    const masking = spawnSync('node', [reconciliationValidator, maskingRecordPath, maskingCollectorPath, summaryPath], { encoding: 'utf8' });
+    assert.notEqual(masking.status, 0);
+    assert.match(masking.stderr, /exactly 25000 active session sockets.*reconnect sockets cannot mask session loss/u);
+
     const sessionOnlyPath = join(temporary, 'session-only-realtime.json');
     writeFileSync(sessionOnlyPath, `${JSON.stringify(validSummary({
       mobile_ws_accepted: metric(100000),
@@ -399,6 +471,22 @@ test('distributed reconciliation binds raw summaries and rejects duplicate deliv
     const sessionOnly = spawnSync('node', [analyzer, sessionOnlyPath, 'distributed'], { encoding: 'utf8' });
     assert.notEqual(sessionOnly.status, 0);
     assert.match(sessionOnly.stderr, /mobile_reconnect_expected_events must be at least 75000/u);
+
+    const durationMaskPath = join(temporary, 'duration-mask.json');
+    writeFileSync(durationMaskPath, `${JSON.stringify(validSummary({
+      mobile_ws_accepted: metric(100000),
+      mobile_ws_subscribe_acks: metric(100000),
+      mobile_realtime_expected_events: metric(100000),
+      mobile_reconnect_attempts: metric(75000),
+      mobile_reconnect_ws_accepted: metric(75000),
+      mobile_reconnect_subscribe_acks: metric(75000),
+      mobile_reconnect_expected_events: metric(75000),
+      mobile_session_ws_duration: { values: { min: 2000, 'p(95)': 900000 } },
+      mobile_reconnect_ws_duration: { values: { min: 1900, 'p(95)': 2100 } },
+    }))}\n`, { mode: 0o600 });
+    const durationMask = spawnSync('node', [analyzer, durationMaskPath, 'distributed'], { encoding: 'utf8' });
+    assert.notEqual(durationMask.status, 0);
+    assert.match(durationMask.stderr, /mobile_session_ws_duration min must exceed 899000 ms/u);
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }

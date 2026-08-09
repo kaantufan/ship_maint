@@ -5,6 +5,7 @@ PROFILE="${1:-dry-run}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 CREDS="${NERYTH_MOBILE_CREDENTIALS_FILE:-}"
+DNS_RECEIPT="${NERYTH_DNS_RECEIPT_FILE:-}"
 RESULT="${NERYTH_MOBILE_SUMMARY_PATH:-$SCRIPT_DIR/results/summary-${PROFILE}.json}"
 
 if [[ "$PROFILE" != "dry-run" && "$PROFILE" != "distributed" ]]; then
@@ -47,6 +48,28 @@ if [[ "$PROFILE" == "distributed" && "$RESULT_REAL" == "$REPO_REAL"/* ]]; then
   echo "FAIL: distributed summaries must live outside the repository" >&2
   exit 2
 fi
+if [[ -n "$DNS_RECEIPT" ]]; then
+  if [[ ! -f "$DNS_RECEIPT" || -L "$DNS_RECEIPT" ]]; then
+    echo "FAIL: NERYTH_DNS_RECEIPT_FILE must name a regular non-symlink file" >&2
+    exit 2
+  fi
+  export NERYTH_RUNNER_DNS_RECEIPT="$DNS_RECEIPT"
+  node <<'NODE'
+const { lstatSync } = require('node:fs');
+const stat = lstatSync(process.env.NERYTH_RUNNER_DNS_RECEIPT);
+if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('DNS receipt path must be a regular non-symlink file');
+if ((stat.mode & 0o077) !== 0) throw new Error('DNS receipt file must not be group/world accessible');
+NODE
+  DNS_RECEIPT_REAL="$(realpath "$DNS_RECEIPT")"
+  if [[ "$PROFILE" == "distributed" && "$DNS_RECEIPT_REAL" == "$REPO_REAL"/* ]]; then
+    echo "FAIL: distributed DNS resolution receipt must live outside the repository" >&2
+    exit 2
+  fi
+  export NERYTH_DNS_RECEIPT_SHA256="$(shasum -a 256 "$DNS_RECEIPT" | awk '{print $1}')"
+elif [[ "$PROFILE" == "distributed" ]]; then
+  echo "FAIL: distributed execution requires NERYTH_DNS_RECEIPT_FILE external-manual evidence" >&2
+  exit 2
+fi
 
 export NERYTH_MOBILE_LOAD_PROFILE="$PROFILE"
 export NERYTH_LOAD_RUN_ID="${NERYTH_LOAD_RUN_ID:-dry-local}"
@@ -83,6 +106,8 @@ const files = [
   'stress-test/mobile-v1/analyze-summary.mjs',
   'stress-test/mobile-v1/validate-reconciliation.mjs',
   'stress-test/mobile-v1/reconciliation.schema.json',
+  'stress-test/mobile-v1/target-guard.mjs',
+  'stress-test/mobile-v1/dns-resolution-receipt.schema.json',
 ];
 const commit = process.env.NERYTH_SOURCE_COMMIT;
 const root = process.env.NERYTH_HARNESS_REPO_ROOT;

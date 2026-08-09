@@ -5,6 +5,7 @@ import crypto from 'k6/crypto';
 import { check, sleep } from 'k6';
 import { Counter, Rate, Trend } from 'k6/metrics';
 import { assertAliasCompanyBijection, assertGloballyUniqueExpectedEventIds, requiredReconnectEventsPerAccount } from './credential-contract.mjs';
+import { assertNotProductionTarget, isLocalTarget, parseCanonicalOrigin, validateDnsResolutionReceipt } from './target-guard.mjs';
 
 const PROFILE = __ENV.NERYTH_MOBILE_LOAD_PROFILE || 'dry-run';
 const IS_DISTRIBUTED = PROFILE === 'distributed';
@@ -13,6 +14,9 @@ const rawCredentialsText = CREDENTIALS_PATH
   ? open(CREDENTIALS_PATH)
   : JSON.stringify({ schemaVersion: 1, environment: 'missing synthetic non-production credentials', targetBaseUrl: 'http://127.0.0.1:3001', syntheticOnly: true, sessionAccounts: [], reconnectAccounts: [] });
 const rawCredentials = JSON.parse(rawCredentialsText);
+const DNS_RECEIPT_PATH = __ENV.NERYTH_DNS_RECEIPT_FILE || '';
+const rawDnsReceiptText = DNS_RECEIPT_PATH ? open(DNS_RECEIPT_PATH) : '';
+const rawDnsReceipt = rawDnsReceiptText ? JSON.parse(rawDnsReceiptText) : null;
 const sessionAccounts = rawCredentials.sessionAccounts || [];
 const reconnectAccounts = rawCredentials.reconnectAccounts || [];
 const accounts = [...sessionAccounts, ...reconnectAccounts];
@@ -39,11 +43,14 @@ const RUNTIME_HARNESS_CONTRACT_SHA256 = crypto.sha256([
   open('./analyze-summary.mjs'),
   open('./validate-reconciliation.mjs'),
   open('./reconciliation.schema.json'),
+  open('./target-guard.mjs'),
+  open('./dns-resolution-receipt.schema.json'),
 ].join('\0'), 'hex');
 const COMMITTED_HARNESS_CONTRACT_SHA256 = __ENV.NERYTH_COMMITTED_HARNESS_CONTRACT_SHA256
   || (IS_DISTRIBUTED ? '' : RUNTIME_HARNESS_CONTRACT_SHA256);
 const HARNESS_CONTRACT_SHA256 = RUNTIME_HARNESS_CONTRACT_SHA256;
 const CREDENTIAL_CONFIG_SHA256 = crypto.sha256(rawCredentialsText, 'hex');
+const DNS_RECEIPT_SHA256 = rawDnsReceiptText ? crypto.sha256(rawDnsReceiptText, 'hex') : '0'.repeat(64);
 const TARGET = parseCanonicalOrigin(rawCredentials.targetBaseUrl);
 const TARGET_ORIGIN = TARGET.origin;
 const DEFAULT_RECONNECT_TARGET = RECONNECTS_PER_MINUTE * DEFAULT_DURATION_MINUTES;
@@ -60,6 +67,7 @@ const RUN_IDENTITY_SHA256 = crypto.sha256([
   SOURCE_COMMIT,
   HARNESS_CONTRACT_SHA256,
   CREDENTIAL_CONFIG_SHA256,
+  DNS_RECEIPT_SHA256,
   K6_VERSION_SHA256,
   TARGET_ORIGIN,
   EXECUTION_IDENTITY_SHA256,
@@ -82,7 +90,8 @@ const requestBackpressure = new Counter('mobile_http_backpressure');
 const websocketAttempts = new Counter('mobile_ws_attempts');
 const websocketAccepted = new Counter('mobile_ws_accepted');
 const websocketBackpressure = new Counter('mobile_ws_backpressure');
-const websocketDuration = new Trend('mobile_ws_duration', true);
+const sessionWebsocketDuration = new Trend('mobile_session_ws_duration', true);
+const reconnectWebsocketDuration = new Trend('mobile_reconnect_ws_duration', true);
 const websocketConnectLatency = new Trend('mobile_ws_connect_latency', true);
 const websocketSubscribeAttempts = new Counter('mobile_ws_subscribe_attempts');
 const websocketSubscribeAcks = new Counter('mobile_ws_subscribe_acks');
@@ -154,7 +163,10 @@ export const options = {
     'http_req_duration{endpoint:mobile_me}': ['p(95)<400'],
     'http_req_duration{endpoint:mobile_changes}': ['p(95)<400'],
     mobile_ws_connect_latency: ['p(95)<2000'],
-    ...(IS_DISTRIBUTED ? { mobile_ws_duration: ['p(95)>899000'] } : {}),
+    ...(IS_DISTRIBUTED ? {
+      mobile_session_ws_duration: ['min>899000'],
+      mobile_reconnect_ws_duration: ['p(95)<5000'],
+    } : {}),
     dropped_iterations: ['count==0'],
     [`mobile_run_marker{run_id:${LOAD_RUN_ID},run_identity:${RUN_IDENTITY_SHA256},segment_id:${LOAD_SEGMENT_ID}}`]: ['count>0'],
     ...fairnessThresholds,
@@ -163,23 +175,10 @@ export const options = {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ALIAS = /^[a-z][a-z0-9-]{2,31}$/;
-const FORBIDDEN_TARGETS = /(^|\.)(?:neryth\.com|shipmaint\.com|86-105-4-3\.datahost\.net\.tr)$/i;
-const FORBIDDEN_IPS = new Set(['86.105.4.3']);
 const FORBIDDEN_TOKEN = /(?:INVALID|EXAMPLE|PLACEHOLDER|REPLACE|TODO|TBD)/i;
 
 function fail(message) {
   throw new Error(`LOAD_GUARD: ${message}`);
-}
-
-function parseCanonicalOrigin(value) {
-  const match = typeof value === 'string'
-    ? value.match(/^(https?):\/\/(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(?::([1-9][0-9]{0,4}))?$/)
-    : null;
-  if (!match) fail('targetBaseUrl must be the canonical origin only, without credentials, path, query, hash, or trailing slash');
-  const port = match[3] ? Number(match[3]) : null;
-  if (port !== null && port > 65535) fail('targetBaseUrl port is invalid');
-  const hostname = match[2].startsWith('[') ? match[2].slice(1, -1) : match[2].toLowerCase();
-  return { protocol: `${match[1]}:`, hostname, host: `${match[2]}${match[3] ? `:${match[3]}` : ''}`, origin: value };
 }
 
 function exactKeys(value, keys) {
@@ -206,13 +205,18 @@ function validateCredentials() {
   if (!/synthetic/i.test(rawCredentials.environment || '') || !/non-production/i.test(rawCredentials.environment || '')) fail('environment must state synthetic non-production');
   const target = TARGET;
   if (!['http:', 'https:'].includes(target.protocol)) fail('targetBaseUrl must use HTTP(S)');
-  if (FORBIDDEN_TARGETS.test(target.hostname) || FORBIDDEN_IPS.has(target.hostname)) fail('known production target is always forbidden');
-  const localTarget = ['127.0.0.1', 'localhost', '::1'].includes(target.hostname);
+  assertNotProductionTarget(target);
+  const localTarget = isLocalTarget(target);
   if (!localTarget && target.protocol !== 'https:') fail('remote targets require HTTPS');
   if (!localTarget && __ENV.NERYTH_ALLOW_REMOTE_LOAD !== 'I_ACKNOWLEDGE_SYNTHETIC_NON_PRODUCTION_ONLY') fail('remote load requires the exact non-production acknowledgement');
   if (!localTarget) {
     const approvedOrigin = parseCanonicalOrigin(__ENV.NERYTH_APPROVED_NON_PRODUCTION_ORIGIN || '').origin;
     if (approvedOrigin !== target.origin) fail('target must exactly match the canonical owner-approved non-production origin');
+    if (target.ipFamily === null) {
+      if (!DNS_RECEIPT_PATH || !/^[0-9a-f]{64}$/.test(__ENV.NERYTH_DNS_RECEIPT_SHA256 || '')) fail('remote DNS targets require a digest-bound external DNS resolution receipt');
+      if (__ENV.NERYTH_DNS_RECEIPT_SHA256 !== DNS_RECEIPT_SHA256) fail('external DNS resolution receipt digest mismatch');
+      validateDnsResolutionReceipt(rawDnsReceipt, target);
+    }
   }
   if (IS_DISTRIBUTED && __ENV.NERYTH_ALLOW_DISTRIBUTED_LOAD !== 'I_ACKNOWLEDGE_25K_SYNTHETIC_SESSIONS') fail('distributed load requires the exact 25k acknowledgement');
   if (!Array.isArray(sessionAccounts) || sessionAccounts.length < (IS_DISTRIBUTED ? SESSION_TARGET : 1)) fail(`credentials require at least ${IS_DISTRIBUTED ? SESSION_TARGET : 1} session account(s)`);
@@ -431,7 +435,7 @@ function connectRealtime(account, expectedEventId, holdSeconds, reconnect = fals
     });
     socket.setTimeout(() => socket.close(), holdSeconds * 1000);
   });
-  websocketDuration.add(Date.now() - startedAt, tags);
+  (reconnect ? reconnectWebsocketDuration : sessionWebsocketDuration).add(Date.now() - startedAt, tags);
   check(response, { 'websocket upgrade or explicit backpressure': (result) => result?.status === 101 || result?.status === 429 });
   if (response?.status === 429) {
     websocketBackpressure.add(1, tags);

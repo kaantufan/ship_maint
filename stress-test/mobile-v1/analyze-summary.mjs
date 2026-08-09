@@ -15,6 +15,7 @@ const errors = [];
 const counter = (name) => Number(metrics[name]?.values?.count ?? 0);
 const rate = (name) => Number(metrics[name]?.values?.rate ?? Number.NaN);
 const percentile95 = (name) => Number(metrics[name]?.values?.['p(95)'] ?? Number.NaN);
+const minimum = (name) => Number(metrics[name]?.values?.min ?? Number.NaN);
 const requiredPositiveInteger = (name, fallback) => {
   const value = Number(process.env[name] ?? fallback);
   if (!Number.isInteger(value) || value < 1) errors.push(`${name} must be a positive integer`);
@@ -58,8 +59,10 @@ if (counter('dropped_iterations') !== 0) errors.push(`dropped_iterations must be
 if (distributed) {
   const durationMs = Number(summary?.state?.testRunDurationMs ?? Number.NaN);
   if (!Number.isFinite(durationMs) || durationMs < minRunDurationMinutes * 60_000) errors.push(`testRunDurationMs must cover at least ${minRunDurationMinutes} minute(s), received ${Number.isFinite(durationMs) ? durationMs : 'missing'}`);
-  const heldSocketP95 = percentile95('mobile_ws_duration');
-  if (!Number.isFinite(heldSocketP95) || heldSocketP95 <= 899000) errors.push(`mobile_ws_duration p(95) must exceed 899000 ms, received ${Number.isFinite(heldSocketP95) ? heldSocketP95 : 'missing'}`);
+  const heldSessionMinimum = minimum('mobile_session_ws_duration');
+  if (!Number.isFinite(heldSessionMinimum) || heldSessionMinimum <= 899000) errors.push(`mobile_session_ws_duration min must exceed 899000 ms, received ${Number.isFinite(heldSessionMinimum) ? heldSessionMinimum : 'missing'}`);
+  const reconnectP95 = percentile95('mobile_reconnect_ws_duration');
+  if (!Number.isFinite(reconnectP95) || reconnectP95 >= 5000) errors.push(`mobile_reconnect_ws_duration p(95) must be below 5000 ms, received ${Number.isFinite(reconnectP95) ? reconnectP95 : 'missing'}`);
 }
 
 for (const [metric, budget] of [

@@ -62,6 +62,17 @@ try {
     )),
   }, /direct dependency graph drift/u);
 
+  const transitive = original.dependencies.find((entry) => entry.ref === 'metro@0.84.4' && entry.dependsOn.includes('image-size@1.2.1'));
+  assert.ok(transitive, 'fixture must contain the reviewed Metro to image-size transitive edge');
+  expectRejected('transitive-graph-drift', {
+    ...original,
+    dependencies: original.dependencies.map((entry) => (
+      entry.ref === transitive.ref
+        ? { ...entry, dependsOn: entry.dependsOn.filter((ref) => ref !== 'image-size@1.2.1') }
+        : entry
+    )),
+  }, /transitive dependency graph drift for metro@0\.84\.4/u);
+
   expectRejected('identity-purl-drift', {
     ...original,
     components: original.components.map((component, index) => (
@@ -75,7 +86,7 @@ try {
   assert.notEqual(overwrite.status, 0, 'generator must not overwrite an existing evidence path');
   assert.match(overwrite.stderr, /output must be a new non-symlink path/u);
 
-  console.log('PASS: lock-bound CycloneDX accepted; missing, unlocked, graph-drifted, identity-drifted, and overwrite cases fail closed');
+  console.log('PASS: lock-bound CycloneDX accepted; missing, unlocked, direct/transitive graph-drifted, identity-drifted, and overwrite cases fail closed');
 } finally {
   rmSync(temporary, { recursive: true, force: true });
 }

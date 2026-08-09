@@ -3,17 +3,20 @@
 import { readFile } from 'node:fs/promises';
 
 const base = new URL('./', import.meta.url);
-const [script, runner, schema, reconciliationSchema, reconciliationValidator, analyzer, credentialContract] = await Promise.all([
+const [script, runner, schema, reconciliationSchema, dnsReceiptSchema, reconciliationValidator, analyzer, credentialContract, targetGuard] = await Promise.all([
   readFile(new URL('mobile-capacity.js', base), 'utf8'),
   readFile(new URL('run.sh', base), 'utf8'),
   readFile(new URL('credentials.schema.json', base), 'utf8'),
   readFile(new URL('reconciliation.schema.json', base), 'utf8'),
+  readFile(new URL('dns-resolution-receipt.schema.json', base), 'utf8'),
   readFile(new URL('validate-reconciliation.mjs', base), 'utf8'),
   readFile(new URL('analyze-summary.mjs', base), 'utf8'),
   readFile(new URL('credential-contract.mjs', base), 'utf8'),
+  readFile(new URL('target-guard.mjs', base), 'utf8'),
 ]);
 JSON.parse(schema);
 JSON.parse(reconciliationSchema);
+JSON.parse(dnsReceiptSchema);
 const required = [
   ['25k session target', /SESSION_TARGET\s*=\s*25000/],
   ['5k reconnect target', /RECONNECTS_PER_MINUTE\s*=\s*5000/],
@@ -48,14 +51,15 @@ const required = [
   ['HTTP read latency budget', /http_req_duration\{endpoint:mobile_me\}/],
   ['websocket connect latency budget', /mobile_ws_connect_latency/],
   ['immutable 15-minute session hold', /SESSION_HOLD_SECONDS\s*=\s*IS_DISTRIBUTED\s*\?\s*900/],
-  ['held-socket duration evidence', /mobile_ws_duration:\s*\['p\(95\)>899000'\]/],
+  ['session-only held duration evidence', /mobile_session_ws_duration:\s*\['min>899000'\]/],
+  ['reconnect-only duration evidence', /mobile_reconnect_ws_duration:\s*\['p\(95\)<5000'\]/],
   ['minimum HTTP acceptance', /MIN_HTTP_ACCEPTANCE\s*=\s*0\.99/],
   ['exact realtime protocol version', /payload\.protocolVersion\s*!==\s*PROTOCOL_VERSION/],
   ['realtime event type allowlist', /AUTHORIZATION_CHANGED.*DEVICE_REVOKED.*KILL_SWITCH_CHANGED/],
   ['deep-link record UUID validation', /UUID\.test\(hint\?\.recordId/],
   ['capacity event forbids deep-link locator', /payload\.deepLinkHint\s*!==\s*undefined\) scopeViolations/],
 ];
-const harnessSource = `${script}\n${credentialContract}`;
+const harnessSource = `${script}\n${credentialContract}\n${targetGuard}`;
 const errors = required.filter(([, pattern]) => !pattern.test(harnessSource)).map(([name]) => `missing ${name}`);
 if (/\?(?:accessToken|token)=/i.test(script)) errors.push('token appears in a URL query');
 if (!/distributed credentials must live outside the repository/.test(runner)) errors.push('runner does not keep distributed credentials outside repository');
@@ -64,10 +68,13 @@ if (!/credential file must not be group\/world accessible/.test(runner) || !/sum
 if (!/segmented execution requires an explicit positive/.test(runner)) errors.push('runner allows implicit per-segment evidence minima');
 if (!/NERYTH_EXECUTION_IDENTITY_SHA256/.test(runner)) errors.push('runner does not bind execution segment and sequence into a digest marker');
 if (!/NERYTH_COMMITTED_HARNESS_CONTRACT_SHA256/.test(runner) || !/git', \['-C', root, 'show'/.test(runner)) errors.push('runner does not bind executed harness bytes to git-show committed bytes');
+if (!/NERYTH_DNS_RECEIPT_SHA256/.test(script) || !/external DNS resolution receipt digest mismatch/.test(script) || !/DNS resolution receipt must retain every ordered external-manual requirement/.test(targetGuard)) errors.push('remote DNS execution is not bound to external-manual resolution evidence');
+if (!targetGuard.includes("replace(/\\.$/u, '')")) errors.push('target guard does not normalize terminal DNS root dots');
 if (!/observedUniqueDeliveries must exactly match expectedDeliveries/.test(reconciliationValidator)) errors.push('reconciliation does not require exact unique event delivery');
 if (!/summary digest mismatch/.test(reconciliationValidator)) errors.push('reconciliation does not bind raw summary digests');
 if (!/git show <sourceCommit>:<contract file> committed bytes/.test(reconciliationValidator)) errors.push('reconciliation does not bind the harness digest to sourceCommit bytes');
 if (!/EXTERNAL_MANUAL_VERIFIED/.test(reconciliationValidator) || !/collector verification receipt/.test(reconciliationValidator)) errors.push('collector provenance does not fail closed on the external-manual gate');
+if (!/activeSessionSockets/.test(reconciliationValidator) || !/reconnect sockets cannot mask session loss/.test(reconciliationValidator)) errors.push('collector reconciliation does not partition held sessions from reconnect sockets');
 if (!/mobile_http_accepted.*0\.99/s.test(analyzer)) errors.push('summary analyzer does not reject an all-backpressure HTTP run');
 if (!/received no subscription acknowledgement/.test(analyzer)) errors.push('summary analyzer does not require per-tenant subscribe evidence');
 if (errors.length) {
