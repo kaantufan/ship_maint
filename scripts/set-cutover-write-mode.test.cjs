@@ -299,7 +299,13 @@ for last do :; done
 if [ "$2" = "%u" ]; then
   id -u
 elif printf '%s' "$*" | grep -q 'server-switch-write-boundary-crossed.json'; then
-  /usr/bin/stat -f '%Lp' "$last" 2>/dev/null || printf '400\\n'
+  if /usr/bin/stat -c '%a' "$last" 2>/dev/null; then
+    :
+  elif /usr/bin/stat -f '%Lp' "$last" 2>/dev/null; then
+    :
+  else
+    exit 1
+  fi
 else
   printf '600\\n'
 fi
