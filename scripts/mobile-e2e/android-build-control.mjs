@@ -9,12 +9,14 @@ const BUNDLE_CONFIG = 'debuggableVariants = [] // NERYTH_DISPOSABLE_ANDROID_EMBE
 const PATCH_BYTES = Buffer.from(`\n    ${BUNDLE_CONFIG}`, 'utf8');
 const REACT_OPENING = Buffer.from('react {', 'utf8');
 const TEMP_ATTEMPTS = 8;
+const FD_OPERATION_ATTEMPTS = 3;
 const TEMP_PREFIX = '.build.gradle.neryth-e2e-';
 const REPOSITORY_LOCK_NAME = '.neryth-android-e2e.lock';
 const NATIVE_LOCK_NAME = 'android-build-control.lock';
 const BUILD_BINDING_NAME = 'android-build-target.json';
 const RUN_NONCE = /^[0-9a-f]{32,64}$/;
 const SOURCE_COMMIT = /^[0-9a-f]{40}$/;
+const GIT_BINARY = '/usr/bin/git';
 const READ_FLAGS = fs.constants.O_RDONLY
   | (fs.constants.O_NOFOLLOW ?? 0);
 const DIRECTORY_FLAGS = READ_FLAGS
@@ -107,25 +109,66 @@ function writeAll(fd, bytes) {
   }
 }
 
-function closeOnceWithBoundedRetry(fd, label) {
-  try {
-    fs.closeSync(fd);
-    return undefined;
-  } catch (firstError) {
+function fstatWithBoundedRetry(fd, label) {
+  const errors = [];
+  for (let attempt = 0; attempt < FD_OPERATION_ATTEMPTS; attempt += 1) {
+    try {
+      return fs.fstatSync(fd);
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  throw new AggregateError(errors, `Android build control could not identify ${label}`);
+}
+
+function closeWithBoundedVerification(fd, label) {
+  const errors = [];
+  for (let attempt = 0; attempt < FD_OPERATION_ATTEMPTS; attempt += 1) {
     try {
       fs.closeSync(fd);
-    } catch (retryError) {
-      if (!retryError || typeof retryError !== 'object' || retryError.code !== 'EBADF') {
-        throw new AggregateError(
-          [firstError, retryError],
-          `Android build control failed both close attempts for ${label}`,
-        );
+      return { closed: true, warning: errors.length > 0
+        ? new AggregateError(errors, `Android build control recovered close errors for ${label}`)
+        : undefined };
+    } catch (error) {
+      errors.push(error);
+      try {
+        fs.fstatSync(fd);
+      } catch (stateError) {
+        if (stateError && typeof stateError === 'object' && stateError.code === 'EBADF') {
+          return {
+            closed: true,
+            warning: new AggregateError(
+              errors,
+              `Android build control close reported errors but ${label} is confirmed closed`,
+            ),
+          };
+        }
+        errors.push(stateError);
       }
     }
-    return new Error(`Android build control first close attempt failed for ${label}`, {
-      cause: firstError,
-    });
   }
+  let descriptorState = 'UNKNOWN';
+  try {
+    fs.fstatSync(fd);
+    descriptorState = 'OPEN';
+  } catch (stateError) {
+    if (stateError && typeof stateError === 'object' && stateError.code === 'EBADF') {
+      return {
+        closed: true,
+        warning: new AggregateError(
+          errors,
+          `Android build control bounded close failed but ${label} is confirmed closed`,
+        ),
+      };
+    }
+    errors.push(stateError);
+  }
+  const failure = new AggregateError(
+    errors,
+    `Android build control descriptor ${label} remains ${descriptorState} after bounded close`,
+  );
+  failure.descriptorState = descriptorState;
+  throw failure;
 }
 
 function descriptorRegistry() {
@@ -139,18 +182,20 @@ function descriptorRegistry() {
     close(fd) {
       if (fd === undefined || !descriptors.has(fd)) return;
       const label = descriptors.get(fd);
-      descriptors.delete(fd);
-      const warning = closeOnceWithBoundedRetry(fd, label);
-      if (warning) errors.push(warning);
+      const result = closeWithBoundedVerification(fd, label);
+      if (result.closed) descriptors.delete(fd);
+      if (result.warning) errors.push(result.warning);
     },
     closeAll() {
-      for (const [fd, label] of descriptors) {
-        descriptors.delete(fd);
-        try {
-          const warning = closeOnceWithBoundedRetry(fd, label);
-          if (warning) errors.push(warning);
-        } catch (error) {
-          errors.push(error);
+      for (let pass = 0; pass < 2 && descriptors.size > 0; pass += 1) {
+        for (const [fd, label] of descriptors) {
+          try {
+            const result = closeWithBoundedVerification(fd, label);
+            if (result.closed) descriptors.delete(fd);
+            if (result.warning) errors.push(result.warning);
+          } catch (error) {
+            errors.push(error);
+          }
         }
       }
       return errors.splice(0);
@@ -257,6 +302,50 @@ function processStartToken(pid) {
   return sha256(Buffer.from(startedAt, 'utf8'));
 }
 
+function gitOutput(repositoryRoot, args, encoding = 'utf8') {
+  try {
+    return execFileSync(GIT_BINARY, ['-C', repositoryRoot, ...args], {
+      encoding,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      maxBuffer: 1024 * 1024,
+    });
+  } catch {
+    throw new Error('Android build control source worktree verification failed');
+  }
+}
+
+function verifyGitSource(context, repositoryLockMayExist) {
+  const gitStat = fs.lstatSync(GIT_BINARY);
+  if (!gitStat.isFile() || gitStat.isSymbolicLink() || (modeBits(gitStat) & 0o022) !== 0) {
+    throw new Error('Android build control Git binary is unsafe');
+  }
+  const topLevel = gitOutput(context.repositoryRoot, ['rev-parse', '--show-toplevel']).trim();
+  const head = gitOutput(
+    context.repositoryRoot,
+    ['rev-parse', '--verify', 'HEAD^{commit}'],
+  ).trim();
+  if (topLevel !== context.repositoryRoot || head !== context.sourceCommit) {
+    throw new Error('Android build control source commit no longer matches Git HEAD');
+  }
+  gitOutput(context.repositoryRoot, [
+    'diff', '--quiet', '--no-ext-diff', '--ignore-submodules', '--',
+  ]);
+  gitOutput(context.repositoryRoot, [
+    'diff', '--cached', '--quiet', '--no-ext-diff', '--ignore-submodules', '--',
+  ]);
+  const untracked = gitOutput(
+    context.repositoryRoot,
+    ['ls-files', '--others', '--exclude-standard', '-z', '--'],
+    'buffer',
+  ).toString('utf8').split('\0').filter(Boolean);
+  const allowed = repositoryLockMayExist
+    ? [path.relative(context.repositoryRoot, context.repositoryLock)]
+    : [];
+  if (canonical(untracked) !== canonical(allowed)) {
+    throw new Error('Android build control source worktree contains unexpected untracked files');
+  }
+}
+
 function normalizeLockContext(context) {
   if (!context || typeof context !== 'object'
     || !path.isAbsolute(context.repositoryRoot)
@@ -322,16 +411,17 @@ function expectedLockRecord(context) {
 
 function createExclusiveJson(file, value) {
   const bytes = Buffer.from(`${canonical(value)}\n`, 'utf8');
-  let fd;
-  let openedStat;
+  let created;
   let failure;
   try {
-    fd = fs.openSync(file, CREATE_FLAGS, 0o600);
-    openedStat = fs.fstatSync(fd);
+    const fd = fs.openSync(file, CREATE_FLAGS, 0o600);
+    created = { fd, file, stat: undefined };
+    const openedStat = fstatWithBoundedRetry(fd, 'new exclusive lock file');
+    created.stat = openedStat;
     fs.fchmodSync(fd, 0o600);
     writeAll(fd, bytes);
     fs.fsyncSync(fd);
-    const persistedStat = fs.fstatSync(fd);
+    const persistedStat = fstatWithBoundedRetry(fd, 'persisted exclusive lock file');
     const pathStat = fs.lstatSync(file);
     if (!persistedStat.isFile() || persistedStat.isSymbolicLink()
       || !sameIdentity(pathStat, persistedStat)
@@ -341,17 +431,26 @@ function createExclusiveJson(file, value) {
       || sha256(readExact(fd, persistedStat.size)) !== sha256(bytes)) {
       throw new Error('Android build control lock creation failed verification');
     }
-    openedStat = persistedStat;
+    created.stat = persistedStat;
   } catch (error) {
     failure = error;
   }
 
-  if (fd !== undefined) {
+  if (created && !created.stat) {
     try {
-      const closeWarning = closeOnceWithBoundedRetry(fd, 'exclusive lock file');
-      if (closeWarning) failure = failure
-        ? new AggregateError([failure, closeWarning], 'Android build control lock creation failed')
-        : closeWarning;
+      created.stat = fstatWithBoundedRetry(created.fd, 'failed exclusive lock file');
+    } catch (identityError) {
+      failure = failure
+        ? new AggregateError([failure, identityError], 'Android build control lock creation failed')
+        : identityError;
+    }
+  }
+  if (created) {
+    try {
+      const closeResult = closeWithBoundedVerification(created.fd, 'exclusive lock file');
+      if (closeResult.warning) failure = failure
+        ? new AggregateError([failure, closeResult.warning], 'Android build control lock creation failed')
+        : closeResult.warning;
     } catch (closeError) {
       failure = failure
         ? new AggregateError([failure, closeError], 'Android build control lock creation failed')
@@ -361,11 +460,11 @@ function createExclusiveJson(file, value) {
 
   if (failure) {
     const cleanupErrors = [];
-    if (openedStat) {
+    if (created?.stat) {
       try {
         const current = fs.lstatSync(file, { throwIfNoEntry: false });
         if (current !== undefined) {
-          if (!sameIdentity(current, openedStat, false)) {
+          if (!sameIdentity(current, created.stat, false)) {
             throw new Error('Android build control refuses to remove a replaced failed lock');
           }
           fs.unlinkSync(file);
@@ -382,7 +481,7 @@ function createExclusiveJson(file, value) {
     }
     throw failure;
   }
-  return { stat: openedStat, bytes };
+  return { stat: created.stat, bytes };
 }
 
 function readExactJson(file, maximumBytes = 8192) {
@@ -395,6 +494,26 @@ function readExactJson(file, maximumBytes = 8192) {
   const bytes = fs.readFileSync(file);
   if (bytes.length !== stat.size) throw new Error('Android build control lock file changed during read');
   return { stat, bytes, value: JSON.parse(bytes.toString('utf8')) };
+}
+
+function readOptionalExactJson(file, maximumBytes = 8192) {
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  return stat === undefined ? undefined : readExactJson(file, maximumBytes);
+}
+
+function assertExactJsonValue(observed, expected, label) {
+  if (!observed || canonical(observed.value) !== canonical(expected)) {
+    throw new Error(`Android build control ${label} is invalid or foreign`);
+  }
+}
+
+function assertContextIdentities(context, expected) {
+  if (!matchesIdentityRecord(fs.lstatSync(context.repositoryRoot), expected.repositoryIdentity, false)
+    || !matchesIdentityRecord(fs.lstatSync(context.mobileRoot), expected.mobileIdentity, false)
+    || !matchesIdentityRecord(fs.lstatSync(context.runRoot), expected.runRootIdentity, false)
+    || !matchesIdentityRecord(fs.lstatSync(context.nativeRoot), expected.nativeIdentity, false)) {
+    throw new Error('Android build control exclusive run context identity changed');
+  }
 }
 
 function unlinkExactJson(file, expectedValue) {
@@ -415,20 +534,18 @@ function validateRunLocks(rawContext) {
   const expected = expectedLockRecord(context);
   const repository = readExactJson(context.repositoryLock);
   const native = readExactJson(context.nativeLock);
-  if (canonical(repository.value) !== canonical(expected)
-    || canonical(native.value) !== canonical(expected)
-    || !matchesIdentityRecord(fs.lstatSync(context.repositoryRoot), expected.repositoryIdentity, false)
-    || !matchesIdentityRecord(fs.lstatSync(context.mobileRoot), expected.mobileIdentity, false)
-    || !matchesIdentityRecord(fs.lstatSync(context.runRoot), expected.runRootIdentity, false)
-    || !matchesIdentityRecord(fs.lstatSync(context.nativeRoot), expected.nativeIdentity, false)) {
-    throw new Error('Android build control exclusive run lock is invalid or stale');
-  }
+  assertExactJsonValue(repository, expected, 'repository exclusion lock');
+  assertExactJsonValue(native, expected, 'native run lock');
+  assertContextIdentities(context, expected);
+  verifyGitSource(context, true);
   return { context, record: expected };
 }
 
 export function acquireAndroidBuildRunLock(rawContext) {
   const context = normalizeLockContext(rawContext);
   const record = expectedLockRecord(context);
+  const repositoryLockExists = fs.lstatSync(context.repositoryLock, { throwIfNoEntry: false }) !== undefined;
+  verifyGitSource(context, repositoryLockExists);
   let nativeCreated;
   try {
     nativeCreated = createExclusiveJson(context.nativeLock, record);
@@ -495,15 +612,84 @@ function validateBuildBinding(rawContext, buildGradlePath, validateCurrentPaths 
   return { context, record, binding };
 }
 
-export function releaseAndroidBuildRunLock(rawContext) {
-  const { context, record } = validateRunLocks(rawContext);
-  const bindingPathStat = fs.lstatSync(context.buildBinding, { throwIfNoEntry: false });
-  if (bindingPathStat !== undefined) {
-    const binding = validateBuildBinding(context, path.join(context.mobileRoot, 'android', 'app', 'build.gradle'), false);
-    unlinkExactJson(context.buildBinding, binding.binding);
+function validateObservedBuildBinding(context, record, observed) {
+  const binding = observed?.value;
+  if (!binding || binding.schemaVersion !== 1
+    || binding.lockSha256 !== sha256(Buffer.from(canonical(record), 'utf8'))
+    || binding.buildGradlePath !== path.join(context.mobileRoot, 'android', 'app', 'build.gradle')) {
+    throw new Error('Android build control target binding is invalid or foreign');
   }
-  unlinkExactJson(context.nativeLock, record);
+  return binding;
+}
+
+function fsyncExactDirectory(directoryPath, expectedIdentity, label) {
+  let fd;
+  let failure;
+  try {
+    fd = fs.openSync(directoryPath, DIRECTORY_FLAGS);
+    const openedStat = fstatWithBoundedRetry(fd, `${label} directory`);
+    if (!matchesIdentityRecord(openedStat, expectedIdentity, false)) {
+      throw new Error(`Android build control ${label} directory identity changed`);
+    }
+    fs.fsyncSync(fd);
+    const finalPathStat = fs.lstatSync(directoryPath);
+    const finalFdStat = fstatWithBoundedRetry(fd, `${label} directory`);
+    if (!matchesIdentityRecord(finalPathStat, expectedIdentity, false)
+      || !matchesIdentityRecord(finalFdStat, expectedIdentity, false)) {
+      throw new Error(`Android build control ${label} directory changed after fsync`);
+    }
+  } catch (error) {
+    failure = error;
+  }
+  if (fd !== undefined) {
+    try {
+      const closeResult = closeWithBoundedVerification(fd, `${label} directory`);
+      if (closeResult.warning) failure = failure
+        ? new AggregateError([failure, closeResult.warning], `Android build control ${label} fsync failed`)
+        : closeResult.warning;
+    } catch (closeError) {
+      failure = failure
+        ? new AggregateError([failure, closeError], `Android build control ${label} fsync failed`)
+        : closeError;
+    }
+  }
+  if (failure) throw failure;
+}
+
+export function releaseAndroidBuildRunLock(rawContext) {
+  const context = normalizeLockContext(rawContext);
+  const record = expectedLockRecord(context);
+  const repository = readOptionalExactJson(context.repositoryLock);
+  const native = readOptionalExactJson(context.nativeLock);
+  const binding = readOptionalExactJson(context.buildBinding);
+
+  if (!repository) {
+    verifyGitSource(context, false);
+    if (native || binding) {
+      throw new Error('Android build control refuses local release state without global exclusion');
+    }
+    fsyncExactDirectory(context.mobileRoot, record.mobileIdentity, 'mobile root');
+    return { status: 'ALREADY_RELEASED' };
+  }
+
+  // The exact repository record is the durable global exclusion and authenticates
+  // retries after either local file has already been removed. It is always last.
+  assertExactJsonValue(repository, record, 'repository exclusion lock');
+  assertContextIdentities(context, record);
+  verifyGitSource(context, true);
+  if (native) assertExactJsonValue(native, record, 'native run lock');
+  if (binding && !native) {
+    throw new Error('Android build control release state has a binding without its native lock');
+  }
+  const bindingValue = binding
+    ? validateObservedBuildBinding(context, record, binding)
+    : undefined;
+
+  if (bindingValue) unlinkExactJson(context.buildBinding, bindingValue);
+  if (native) unlinkExactJson(context.nativeLock, record);
+  fsyncExactDirectory(context.nativeRoot, record.nativeIdentity, 'native release');
   unlinkExactJson(context.repositoryLock, record);
+  fsyncExactDirectory(context.mobileRoot, record.mobileIdentity, 'mobile root');
   return { status: 'RELEASED' };
 }
 
@@ -515,11 +701,13 @@ function createTemp(parentPath, originalMetadata, parentStat, descriptors, label
     let created;
     try {
       fd = descriptors.track(fs.openSync(tempPath, CREATE_FLAGS, 0o600), label);
-      const openedStat = fs.fstatSync(fd);
-      created = { fd, path: tempPath, stat: openedStat };
+      created = { fd, path: tempPath, stat: undefined };
+      const openedStat = fstatWithBoundedRetry(fd, label);
+      created.stat = openedStat;
       fs.fchownSync(fd, originalMetadata.uid, originalMetadata.gid);
       fs.fchmodSync(fd, originalMetadata.mode);
-      const fdStat = fs.fstatSync(fd);
+      const fdStat = fstatWithBoundedRetry(fd, label);
+      created.stat = fdStat;
       assertOwnedSafe(fdStat, 'file');
       if (fdStat.dev !== parentStat.dev || fdStat.size !== 0
         || modeBits(fdStat) !== originalMetadata.mode
@@ -544,6 +732,13 @@ function createTemp(parentPath, originalMetadata, parentStat, descriptors, label
 function cleanupTemp(temp, descriptors) {
   if (!temp) return;
   const errors = [];
+  if (!temp.stat && temp.fd !== undefined) {
+    try {
+      temp.stat = fstatWithBoundedRetry(temp.fd, 'failed temporary file');
+    } catch (error) {
+      errors.push(error);
+    }
+  }
   try {
     if (temp.fd !== undefined) {
       descriptors.close(temp.fd);
@@ -552,14 +747,18 @@ function cleanupTemp(temp, descriptors) {
   } catch (error) {
     errors.push(error);
   }
-  try {
-    const current = fs.lstatSync(temp.path);
-    if (current.isFile() && !current.isSymbolicLink()
-      && current.dev === temp.stat.dev && current.ino === temp.stat.ino) {
-      fs.unlinkSync(temp.path);
+  if (temp.stat) {
+    try {
+      const current = fs.lstatSync(temp.path);
+      if (current.isFile() && !current.isSymbolicLink()
+        && current.dev === temp.stat.dev && current.ino === temp.stat.ino) {
+        fs.unlinkSync(temp.path);
+      }
+    } catch (error) {
+      if (!error || typeof error !== 'object' || error.code !== 'ENOENT') errors.push(error);
     }
-  } catch (error) {
-    if (!error || typeof error !== 'object' || error.code !== 'ENOENT') errors.push(error);
+  } else {
+    errors.push(new Error('Android build.gradle temporary file ownership is unverified'));
   }
   if (errors.length > 0) throw classifiedFailure(errors, 'UNCHANGED_TEMP_CLEANUP_FAILED');
 }
@@ -719,6 +918,9 @@ export function enableEmbeddedDebugBundle(buildGradlePath, rawLockContext) {
     const source = readExact(originalFd, originalStat.size);
     const sourceDigest = sha256(source);
     if (sourceDigest === EXPO_57_TEMPLATE.patchedSha256) {
+      // ALREADY_PATCHED, like PATCHED below, is only the last verified observation
+      // inside this cooperative run lock. It is not an authorization token or a
+      // durable integrity attestation against another writer running as this UID.
       assertPinnedSemantics(source, true);
       validateRunLocks(rawLockContext);
       assertPathIdentity(parentPath, parent.stat, 'directory');

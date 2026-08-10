@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "expo": {
+    "version": "57.0.11",
+    "resolved": "https://registry.npmjs.org/expo/-/expo-57.0.11.tgz",
+    "integrity": "sha512-R97257N39Dw0kQFuI4/RvYx95GQ+dmePdo8hxcMOjDxAT4VcCckjILJeAWCE19Jxjb92hZ5NDXAfDPkkV1RB9w==",
+    "templateTarball": {
+      "relativePath": "mobile/node_modules/expo/template.tgz",
+      "sha256": "44e48dafabc8a4c251197530b8f9043f5dbe1b97e4e49c6f5d110c1fc84a9289",
+      "entry": "package/android/app/build.gradle",
+      "entryBytes": 8188,
+      "entrySha256": "c5056fedcc8225aae86d3432ca48aa1711130987bac10427e68f4e0d6938bd40"
+    }
+  },
+  "cng": {
+    "command": [
+      "npx",
+      "expo",
+      "prebuild",
+      "--clean",
+      "--platform",
+      "android",
+      "--no-install"
+    ],
+    "environment": {
+      "EXPO_NO_GIT_STATUS": "1"
+    },
+    "inputs": [
+      {
+        "relativePath": "mobile/app.json",
+        "sha256": "802668da58640df4ebe7616727eb0be6008de166e01b62da92488e721e533a5c"
+      },
+      {
+        "relativePath": "mobile/package.json",
+        "sha256": "02a25e2f9a70629149bcf171960b2541b58217dcd9905563168df5ef7616a137"
+      },
+      {
+        "relativePath": "mobile/package-lock.json",
+        "sha256": "86ece856ba164e966d0abc0026229dfed3dbf2b7c51086ebf8c1d2ea7c0d04dc"
+      },
+      {
+        "relativePath": "mobile/plugins/withNerythAndroidNetworkSecurity.cjs",
+        "sha256": "0b471dc5c7057b9cebe7ef5dd36de447087985766d21ad545dd0ec1b359dfcbf"
+      },
+      {
+        "relativePath": "mobile/plugins/withNerythDefaultAndroidStrings.cjs",
+        "sha256": "0668e54ae552017723fa0119f3afb2374ae4ab30093391fe4b5d2c2735292fc4"
+      },
+      {
+        "relativePath": "mobile/plugins/withNerythVaultBackupExclusion.cjs",
+        "sha256": "b564fc8cbc8d32d5573bcc2c8f2805b604d6174c880067be80029c18614e37e3"
+      }
+    ],
+    "transformations": [
+      {
+        "from": "namespace \"com.helloworld\"",
+        "to": "namespace 'com.neryth.cmms'",
+        "occurrences": 1
+      },
+      {
+        "from": "applicationId \"com.helloworld\"",
+        "to": "applicationId 'com.neryth.cmms'",
+        "occurrences": 1
+      },
+      {
+        "from": "versionName \"1.0\"",
+        "to": "versionName \"1.0.0\"",
+        "occurrences": 1
+      }
+    ],
+    "output": {
+      "bytes": 8192,
+      "sha256": "a110a28b5fde94f5a971c5cf7bb8d10dabe80f0b909b1e6888e955f8e29ddbe4",
+      "reactOffset": 379,
+      "openingBraceOffset": 385
+    }
+  },
+  "patch": {
+    "insertAfter": "react {",
+    "bytesUtf8": "\n    debuggableVariants = [] // NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE",
+    "bytes": 73,
+    "marker": "debuggableVariants = [] // NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE",
+    "markerOffset": 391,
+    "outputBytes": 8265,
+    "outputSha256": "507b02cfe39324d99194ec4f1b2bff767419300d220857c6928c2b3e7688e136"
+  }
+}
