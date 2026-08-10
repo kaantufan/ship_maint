@@ -637,4 +637,89 @@ describe('production mobile runtime cold start', () => {
       }
     },
   );
+
+  it('keeps an accepted durable batch moving to applied while foreground and never double-submits', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-08-05T00:00:00.000Z'));
+    try {
+      const runtime = new ProductionMobileRuntime({ ...dependencies({}).dependencies, wallNow: Date.now });
+      const vault = {
+        database: new RuntimeEvidenceDatabase(), databaseName: 'neryth-test.db', vaultId: 'vault',
+        scope: { companyId: ids.companyId, principalId: ids.principalId }, lock: jest.fn(),
+      };
+      const drainReady = jest.fn().mockResolvedValue([]);
+      const nextProgressAt = jest.fn()
+        .mockResolvedValueOnce(Date.parse('2026-08-05T00:00:02.250Z'))
+        .mockResolvedValueOnce(null);
+      const refreshDraftReceipt = jest.spyOn(runtime as never, 'refreshDraftReceipt' as never).mockResolvedValue(undefined as never);
+      Object.assign(runtime as unknown as Record<string, unknown>, {
+        snapshot: { ...runtime.getSnapshot(), phase: 'READY', online: true },
+        vault,
+        syncEngine: { drainReady, nextProgressAt },
+      });
+
+      const scheduler = runtime as unknown as { scheduleSyncProgress(): void };
+      scheduler.scheduleSyncProgress();
+      scheduler.scheduleSyncProgress();
+      await jest.advanceTimersByTimeAsync(250);
+      expect(drainReady).toHaveBeenCalledTimes(1);
+      expect(refreshDraftReceipt).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1_999);
+      expect(drainReady).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(drainReady).toHaveBeenCalledTimes(2);
+      expect(refreshDraftReceipt).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it.each(['offline', 'background', 'lock'] as const)(
+    'stops scheduled sync progress on %s',
+    async (boundary) => {
+      jest.useFakeTimers();
+      try {
+        const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+        const vault = {
+          database: new RuntimeEvidenceDatabase(), databaseName: 'neryth-test.db', vaultId: 'vault',
+          scope: { companyId: ids.companyId, principalId: ids.principalId }, lock: jest.fn(async () => undefined),
+        };
+        const drainReady = jest.fn().mockResolvedValue([]);
+        Object.assign(runtime as unknown as Record<string, unknown>, {
+          snapshot: { ...runtime.getSnapshot(), phase: 'READY', online: true },
+          vault,
+          syncEngine: { drainReady, nextProgressAt: jest.fn().mockResolvedValue(null) },
+        });
+        (runtime as unknown as { scheduleSyncProgress(): void }).scheduleSyncProgress();
+        if (boundary === 'offline') runtime.setOnline(false);
+        else if (boundary === 'background') runtime.setForeground(false);
+        else await runtime.lockVault(vault);
+        await jest.advanceTimersByTimeAsync(10_000);
+        expect(drainReady).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
+  it('resumes a durable queue after a process-style runtime relaunch', async () => {
+    jest.useFakeTimers();
+    try {
+      const drainReady = jest.fn().mockResolvedValue([]);
+      const relaunched = new ProductionMobileRuntime(dependencies({}).dependencies);
+      Object.assign(relaunched as unknown as Record<string, unknown>, {
+        snapshot: { ...relaunched.getSnapshot(), phase: 'READY', online: true },
+        vault: {
+          database: new RuntimeEvidenceDatabase(), databaseName: 'neryth-test.db', vaultId: 'vault',
+          scope: { companyId: ids.companyId, principalId: ids.principalId }, lock: jest.fn(),
+        },
+        syncEngine: { drainReady, nextProgressAt: jest.fn().mockResolvedValue(null) },
+      });
+      (relaunched as unknown as { scheduleSyncProgress(): void }).scheduleSyncProgress();
+      await jest.advanceTimersByTimeAsync(250);
+      expect(drainReady).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

@@ -93,6 +93,20 @@ describe('offline authorization and durable sync', () => {
   it('caps the first full-jitter retry window at two seconds', () => {
     expect(fullJitterDelay(1, () => 0.999)).toBe(1_998);
   });
+  it('reads the earliest durable mutation or convergence retry deadline', async () => {
+    const database = new RecordingDatabase();
+    database.first = (sql) => {
+      expect(sql).toContain("state IN ('QUEUED','RETRYABLE','ACCEPTED')");
+      expect(sql).toContain("state='PENDING'");
+      return { retry_at: '2026-08-05T00:00:02.000Z', updated_at: '2026-08-05T00:00:00.000Z' };
+    };
+    const engine = new MobileSyncEngine(database, {} as never, () => authorization(), () => Date.parse('2026-08-05T00:00:00.000Z'));
+    await expect(engine.nextProgressAt()).resolves.toBe(Date.parse('2026-08-05T00:00:02.000Z'));
+    database.first = () => ({ retry_at: null, updated_at: '2026-08-05T00:00:01.000Z' });
+    await expect(engine.nextProgressAt()).resolves.toBe(Date.parse('2026-08-05T00:00:03.000Z'));
+    database.first = () => null;
+    await expect(engine.nextProgressAt()).resolves.toBeNull();
+  });
   it('fails closed after reboot, clock skew, expiry and for VIEWER', () => {
     const good = new TrustedClock(Date.parse('2026-08-05T00:00:00Z'), 100, () => 200, () => Date.parse('2026-08-05T00:00:00.100Z'));
     expect(() => assertOfflineAuthorized({ principal, lease, clock: good, facilityId: ids.facilityId, operationType: 'WORK_ORDER_START' })).not.toThrow();

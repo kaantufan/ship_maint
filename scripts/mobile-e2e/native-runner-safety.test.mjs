@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+const directory = path.dirname(new URL(import.meta.url).pathname);
+const repository = path.resolve(directory, '../..');
+const read = (relative) => fs.readFileSync(path.join(repository, relative), 'utf8');
+
+test('native runner keeps secrets out of argv and binds all three persistent fault stages', () => {
+  const runner = read('scripts/mobile-e2e/run-ios-simulator.sh');
+  const flows = [
+    read('mobile/e2e/maestro/01-offline-submit.yaml'),
+    read('mobile/e2e/maestro/02-relaunch-recovery.yaml'),
+    read('mobile/e2e/maestro/03-reconnect-applied.yaml'),
+  ].join('\n');
+  assert.doesNotMatch(runner, /-e\s+[^\n]*PASSWORD/);
+  assert.match(runner, /export MAESTRO_E2E_PASSWORD=/);
+  assert.match(flows, /\$\{MAESTRO_E2E_PASSWORD\}/);
+  assert.match(flows, /state=offline/);
+  assert.match(flows, /stopApp/);
+  assert.match(flows, /clearState: false/);
+  assert.match(flows, /state=online/);
+  assert.match(flows, /receipt-APPLIED/);
+});
+
+test('parent lifecycle owns exact simulator and generated CNG cleanup before run-root removal', () => {
+  const runner = read('scripts/mobile-e2e/run-local.sh');
+  const simulatorCleanup = runner.indexOf('simulator-control.mjs" cleanup');
+  const cngCleanup = runner.indexOf('generated-ios-control.mjs" cleanup');
+  const rootRemoval = runner.indexOf('mobile_e2e_remove_run_root');
+  assert.ok(simulatorCleanup > 0 && cngCleanup > simulatorCleanup && rootRemoval > cngCleanup);
+  for (const failpoint of [
+    'after-simulator-create', 'after-simulator-cert', 'after-app-install',
+    'after-offline-submit', 'after-relaunch', 'after-native-attachment',
+  ]) assert.match(read('scripts/mobile-e2e/run-ios-simulator.sh'), new RegExp(failpoint));
+  assert.match(read('scripts/mobile-e2e/simulator-control.mjs'), /Neryth-Mobile-E2E-/);
+  assert.doesNotMatch(read('scripts/mobile-e2e/simulator-control.mjs'), /delete unavailable|delete all|erase all/);
+});
+
+test('generated CNG cleanup deletes only a marked, ignored, run-owned mobile/ios tree', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-native-tree-'));
+  try {
+    fs.mkdirSync(path.join(root, 'mobile', 'ios'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.gitignore'), 'mobile/ios/\n');
+    fs.writeFileSync(path.join(root, 'mobile', 'ios', 'partial-prebuild'), 'owned');
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    const marker = path.join(root, 'marker.json');
+    fs.writeFileSync(marker, JSON.stringify({ schemaVersion: 1, runNonce: 'a'.repeat(32), relativePath: 'mobile/ios' }));
+    const result = JSON.parse(execFileSync(process.execPath, [
+      path.join(directory, 'generated-ios-control.mjs'), 'cleanup', root, marker,
+    ], { encoding: 'utf8' }));
+    assert.equal(result.status, 'DELETED');
+    assert.equal(fs.existsSync(path.join(root, 'mobile', 'ios')), false);
+
+    fs.mkdirSync(path.join(root, 'mobile', 'ios'), { recursive: true });
+    fs.writeFileSync(marker, JSON.stringify({ schemaVersion: 1, runNonce: 'wrong', relativePath: 'mobile/ios' }));
+    const hostile = spawnSync(process.execPath, [
+      path.join(directory, 'generated-ios-control.mjs'), 'cleanup', root, marker,
+    ], { encoding: 'utf8' });
+    assert.notEqual(hostile.status, 0);
+    assert.equal(fs.existsSync(path.join(root, 'mobile', 'ios')), true);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

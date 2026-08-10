@@ -12,6 +12,7 @@ import {
   type WorkExecutionRole,
 } from '@/features/work-execution';
 import type { EvidenceRecord } from '@/evidence';
+import type { CameraCapturedPicture } from 'expo-camera';
 
 export const REPRESENTATIVE_COMPLETION_INTERACTION_BUDGET = 12;
 
@@ -25,6 +26,7 @@ export function WorkExecutionRunner({
   onProtectPhoto,
   onQueue,
   inventoryItems = [],
+  captureOverride,
 }: {
   cachedWork: CachedAssignedWork | null;
   initialDraft?: WorkExecutionDraft | null;
@@ -34,6 +36,7 @@ export function WorkExecutionRunner({
   onCaptureCleanupFailure(uri: string): Promise<void> | void;
   onProtectPhoto(uri: string): Promise<EvidenceRecord>;
   onQueue(draft: WorkExecutionDraft): Promise<WorkExecutionDraft>;
+  captureOverride?(): CameraCapturedPicture | null;
   inventoryItems?: readonly {
     id: string;
     name: string;
@@ -127,6 +130,7 @@ export function WorkExecutionRunner({
   if (draft.status !== 'LOCAL_DRAFT') return <SyncCenter state={draft.status} />;
   if (cameraOpen) {
     return <EvidenceCamera
+      {...(captureOverride ? { captureOverride } : {})}
       onCancel={() => setCameraOpen(false)}
       onPlaintextCleanupFailure={onCaptureCleanupFailure}
       onUsePhoto={async (picture) => {

@@ -32,9 +32,10 @@ openssl req -new -sha256 -key "$tls_dir/leaf.key.pem" -subj "/CN=$hostname" -out
 openssl x509 -req -sha256 -days 1 -in "$tls_dir/leaf.csr.pem" \
   -CA "$tls_dir/ca.cert.pem" -CAkey "$tls_dir/ca.key.pem" \
   -CAserial "$tls_dir/ca.srl" -CAcreateserial \
-  -extfile <(printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\n' "$hostname") \
+  -extfile <(printf 'subjectAltName=DNS:%s,IP:127.0.0.1\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\n' "$hostname") \
   -out "$tls_dir/leaf.cert.pem" >/dev/null 2>&1
 chmod 600 "$tls_dir"/*
 openssl verify -CAfile "$tls_dir/ca.cert.pem" "$tls_dir/leaf.cert.pem" >/dev/null
 openssl x509 -in "$tls_dir/leaf.cert.pem" -text -noout | grep -F "DNS:$hostname" >/dev/null
+openssl x509 -in "$tls_dir/leaf.cert.pem" -text -noout | grep -F 'IP Address:127.0.0.1' >/dev/null
 printf '%s\n' "$tls_dir/ca.cert.pem" "$tls_dir/leaf.cert.pem" "$tls_dir/leaf.key.pem"

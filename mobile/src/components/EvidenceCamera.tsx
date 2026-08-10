@@ -10,11 +10,13 @@ export function EvidenceCamera({
   onUsePhoto,
   onPlaintextCleanupFailure,
   deleteCapturedFile = deleteCapturedPlaintext,
+  captureOverride,
 }: {
   onCancel(): void;
   onUsePhoto(picture: CameraCapturedPicture): Promise<void> | void;
   onPlaintextCleanupFailure(uri: string): Promise<void> | void;
   deleteCapturedFile?(uri: string): Promise<void> | void;
+  captureOverride?(): CameraCapturedPicture | null;
 }) {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
@@ -55,11 +57,14 @@ export function EvidenceCamera({
   }, [deleteCapturedFile, onPlaintextCleanupFailure]);
 
   const capture = async () => {
-    if (!ready || busy || !camera.current) return;
+    const developmentFixture = captureOverride?.() ?? null;
+    if (!developmentFixture) {
+      if (!ready || busy || !camera.current) return;
+    } else if (busy) return;
     setBusy(true);
     setCaptureError(null);
     try {
-      const result = await camera.current.takePictureAsync({
+      const result = developmentFixture ?? await camera.current!.takePictureAsync({
         quality: 0.9,
         base64: false,
         exif: false,
@@ -82,10 +87,11 @@ export function EvidenceCamera({
     }
   };
 
-  if (!permission) {
+  const developmentFixtureEnabled = Boolean(captureOverride);
+  if (!developmentFixtureEnabled && !permission) {
     return <Text accessibilityLiveRegion="polite" style={{ color: palette.text }}>{t('workExecution.camera.checkingPermission')}</Text>;
   }
-  if (!permission.granted) {
+  if (!developmentFixtureEnabled && permission && !permission.granted) {
     return (
       <View style={styles.stack} testID="camera-permission-state">
         <Text accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.text }]}>
@@ -135,9 +141,13 @@ export function EvidenceCamera({
           </Text>
         </View>
       ) : null}
-      <CameraView facing="back" mode="picture" onCameraReady={() => setReady(true)} ref={camera} style={styles.camera} />
+      {developmentFixtureEnabled ? (
+        <View accessibilityLabel={t('workExecution.camera.previewLabel')} style={styles.camera} testID="e2e-camera-fixture" />
+      ) : (
+        <CameraView facing="back" mode="picture" onCameraReady={() => setReady(true)} ref={camera} style={styles.camera} />
+      )}
       <Action
-        disabled={!ready || busy}
+        disabled={(!developmentFixtureEnabled && !ready) || busy}
         label={t(busy ? 'workExecution.camera.saving' : 'workExecution.camera.capture')}
         onPress={capture}
         testID="camera-capture-action"

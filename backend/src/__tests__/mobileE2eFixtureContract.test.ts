@@ -2,6 +2,10 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
+import {
+    assertNativeChangeEventOperationIds,
+    resolveNativeAttachmentObjectPath,
+} from '../services/mobileE2eVerification';
 
 function uuid(runNonce: string) {
     const bytes = crypto.createHash('sha256').update(`${runNonce}\u0000company`).digest().subarray(0, 16);
@@ -51,5 +55,23 @@ describe('mobile E2E fixture environment contract', () => {
         expect(result.status).not.toBe(0);
         expect(result.stderr).toContain(message);
         expect(result.stderr).not.toContain('Can\'t reach database server');
+    });
+
+    it('binds native change events to durable database operation IDs rather than wire opIds', () => {
+        const durableIds = ['durable-operation-1', 'durable-operation-2'];
+        expect(assertNativeChangeEventOperationIds(durableIds, [
+            'durable-operation-1', 'durable-operation-1', 'durable-operation-1',
+            'durable-operation-2', 'durable-operation-2', 'durable-operation-2',
+        ])).toBe(6);
+        expect(() => assertNativeChangeEventOperationIds(durableIds, [
+            'wire-op-id', 'wire-op-id', 'wire-op-id', 'wire-op-id', 'wire-op-id', 'wire-op-id',
+        ])).toThrow(/durable operation identity/);
+    });
+
+    it('resolves only attachment objects beneath the run-owned storage root', () => {
+        expect(resolveNativeAttachmentObjectPath('/private/tmp/run/storage', 'company/attachment.jpg'))
+            .toBe('/private/tmp/run/storage/objects/company/attachment.jpg');
+        expect(() => resolveNativeAttachmentObjectPath('/private/tmp/run/storage', '../../foreign'))
+            .toThrow(/escaped run storage/);
     });
 });

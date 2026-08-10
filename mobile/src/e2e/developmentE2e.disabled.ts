@@ -1,0 +1,34 @@
+import type { CameraCapturedPicture } from 'expo-camera';
+import type { SecureSecretStore } from '@/security/secureStore';
+
+export function isDisposableMobileE2eEnabled(): boolean {
+  return false;
+}
+
+export function isDisposableSimulatorUnlockEnabled(): boolean {
+  return false;
+}
+
+export function isDevelopmentE2eTransportFaultActive(): boolean {
+  return false;
+}
+
+export function setDevelopmentE2eTransportFault(): never {
+  throw new Error('MOBILE_E2E_CONTROL_DISABLED');
+}
+
+export function parseDevelopmentE2eTransportControl(): null {
+  return null;
+}
+
+export function createDevelopmentE2eFetch(input: { fetcher?: typeof fetch }): typeof fetch {
+  return input.fetcher ?? fetch;
+}
+
+export function createDevelopmentE2eSecretStore(): SecureSecretStore | null {
+  return null;
+}
+
+export function createDevelopmentE2eCameraFixture(): CameraCapturedPicture | null {
+  return null;
+}

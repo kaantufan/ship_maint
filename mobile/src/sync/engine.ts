@@ -88,6 +88,22 @@ export class MobileSyncEngine {
     return Promise.allSettled(rows.map(({ batch_id: batchId }) => this.kick(batchId)));
   }
 
+  async nextProgressAt(): Promise<number | null> {
+    const row = await this.database.getFirstAsync<{ retry_at: string | null; updated_at: string }>(
+      `SELECT retry_at,updated_at FROM (
+         SELECT retry_at,updated_at FROM sync_batch_runtime
+          WHERE state IN ('QUEUED','RETRYABLE','ACCEPTED')
+         UNION ALL
+         SELECT retry_at,updated_at FROM sync_change_convergence
+          WHERE state='PENDING'
+       ) ORDER BY COALESCE(retry_at,updated_at) ASC LIMIT 1`,
+    );
+    if (!row) return null;
+    const parsed = Date.parse(row.retry_at ?? row.updated_at);
+    if (!row.retry_at && Number.isFinite(parsed)) return parsed + 2_000;
+    return Number.isFinite(parsed) ? parsed : this.now();
+  }
+
   private async execute(batchId: string): Promise<void> {
     if (this.blockedCorruptBatches.has(batchId)) return;
     const recovery = this.localRecovery.get(batchId);

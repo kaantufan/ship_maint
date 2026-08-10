@@ -15,6 +15,7 @@ import {
   validateReceipt,
   verifySourceInventory,
   writePostgresRaceSummary,
+  writeMaestroJunitSummary,
 } from './evidence-receipt.mjs';
 
 function canonical(value) {
@@ -64,6 +65,53 @@ function fixture() {
   return { root, metadata, receipt: path.join(root, 'receipt.json') };
 }
 
+function addNativeEvidence(state) {
+  const simulator = { schemaVersion: 1, runNonce: 'a'.repeat(32), udid: 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE', name: 'Neryth-Mobile-E2E-aaaaaaaaaaaa', runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-26-1' };
+  const digest = 'd'.repeat(64);
+  fs.writeFileSync(path.join(state.root, 'native-summary.json'), JSON.stringify({
+    status: 'PASS', sourceCommit: 'b'.repeat(40), platform: 'IOS_SIMULATOR',
+    application: { bundleIdentifier: 'com.neryth.cmms', configuration: 'Debug', embeddedBundle: true, binarySha256: digest, jsBundleSha256: digest, privacyManifestSha256: digest },
+    simulator, boundaries: { airplaneModeClaimed: false, biometricAuthenticationClaimed: false, plaintextCameraCacheEmpty: true, transportMarkerCleared: true },
+    cameraFixture: { sourceSha256: digest, expectedSanitizedSha256: digest, exifExpected: false },
+  }));
+  fs.writeFileSync(path.join(state.root, 'native-db-verification.json'), JSON.stringify({
+    status: 'PASS', operations: { applied: 7, uniqueMutations: 7 }, checklist: { revisions: 3 },
+    meter: { reading: 101, appendCount: 1 }, attachment: { state: 'AVAILABLE', scannerStatus: 'CLEAN', exifPresent: false, sha256: digest },
+  }));
+  fs.writeFileSync(path.join(state.root, 'simulator.json'), JSON.stringify(simulator));
+  fs.writeFileSync(path.join(state.root, 'simulator-cleanup.json'), JSON.stringify({ ...simulator, status: 'DELETED' }));
+  fs.writeFileSync(path.join(state.root, 'generated-ios-cleanup.json'), JSON.stringify({ status: 'DELETED' }));
+  fs.writeFileSync(path.join(state.root, 'xcode-build-settings.redacted.log'), 'settings\n');
+  fs.writeFileSync(path.join(state.root, 'ios-final.png'), 'png\n');
+  for (const [stage, flow] of [
+    ['offline', 'P0 offline submit'],
+    ['relaunch', 'P0 durable relaunch recovery'],
+    ['reconnect', 'P0 reconnect to immutable applied receipt'],
+  ]) {
+    const xml = path.join(state.root, `maestro-${stage}.xml`);
+    fs.writeFileSync(xml, `<testsuites><testsuite name="${flow}" tests="1" failures="0" errors="0" skipped="0"><testcase name="${flow}"/></testsuite></testsuites>\n`);
+    writeMaestroJunitSummary(xml, path.join(state.root, `maestro-${stage}-summary.json`), flow);
+  }
+  const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+  metadata.native = { requested: true, status: 'PASS' };
+  fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+}
+
+test('Maestro JUnit parser rejects zero-test, errored and text-decoy false greens', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-maestro-junit-'));
+  try {
+    for (const [name, xml] of [
+      ['zero', '<testsuite name="flow" tests="0" failures="0" errors="0" skipped="0"></testsuite>'],
+      ['error', '<testsuite name="flow" tests="1" failures="0" errors="1" skipped="0"><testcase name="flow"/></testsuite>'],
+      ['decoy', '<testsuite name="flow" tests="1" failures="1" errors="0" skipped="0"><testcase name="flow">failures="0"</testcase></testsuite>'],
+    ]) {
+      const input = path.join(root, `${name}.xml`);
+      fs.writeFileSync(input, xml);
+      assert.throws(() => writeMaestroJunitSummary(input, path.join(root, `${name}.json`), 'flow'));
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('canonical receipt binds all artifacts and exact source commit', () => {
   const state = fixture();
   try {
@@ -71,6 +119,19 @@ test('canonical receipt binds all artifacts and exact source commit', () => {
     assert.equal(validateReceipt(state.receipt, state.root, 'b'.repeat(40), true).status, 'PASS');
     fs.appendFileSync(path.join(state.root, 'verification.json'), 'tampered');
     assert.throws(() => validateReceipt(state.receipt, state.root, 'b'.repeat(40), true), /hashes/);
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('native receipt binds app, simulator, Maestro, database convergence and owned cleanup evidence', () => {
+  const state = fixture();
+  try {
+    addNativeEvidence(state);
+    createReceipt(state.metadata, state.root, state.receipt);
+    assert.equal(validateReceipt(state.receipt, state.root, 'b'.repeat(40), true).native.status, 'PASS');
+    const database = JSON.parse(fs.readFileSync(path.join(state.root, 'native-db-verification.json'), 'utf8'));
+    database.operations.uniqueMutations = 6;
+    fs.writeFileSync(path.join(state.root, 'native-db-verification.json'), JSON.stringify(database));
+    assert.throws(() => validateReceipt(state.receipt, state.root, 'b'.repeat(40), true), /hashes|Native receipt/);
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 

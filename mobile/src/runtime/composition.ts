@@ -43,6 +43,8 @@ import {
 import { DeviceSigningKey } from '@/security/deviceSigning';
 import type { SecureSecretStore } from '@/security/secureStore';
 import { expoSecureSecretStore, scopedSecretName } from '@/security/secureStore';
+import type { EvidenceKeyStore } from '@/evidence/types';
+import type { CameraCapturedPicture } from 'expo-camera';
 import {
   assertOfflineAuthorized,
   loadOfflineAuthorizationContext,
@@ -114,6 +116,8 @@ export type MobileRuntimeDependencies = {
   wallNow?: () => number;
   monotonicNow?: () => number;
   randomId?: () => string;
+  evidenceKeys?: EvidenceKeyStore;
+  captureCameraFixture?(): CameraCapturedPicture | null;
 };
 
 const INITIAL_SNAPSHOT: MobileRuntimeSnapshot = {
@@ -126,6 +130,10 @@ const INITIAL_SNAPSHOT: MobileRuntimeSnapshot = {
   lastSuccessfulSync: null,
   errorCode: null,
 };
+
+const MIN_SYNC_PROGRESS_DELAY_MS = 250;
+const MAX_SYNC_PROGRESS_DELAY_MS = 300_000;
+const MAX_SYNC_PROGRESS_FAILURE_DELAY_MS = 300_000;
 
 function errorCode(error: unknown): string {
   if (error instanceof MobileApiError || error instanceof MobileTransportError || error instanceof VaultError) return error.code;
@@ -148,6 +156,7 @@ export class ProductionMobileRuntime {
   private readonly wallNow: () => number;
   private readonly monotonicNow: () => number;
   private readonly randomId: () => string;
+  private readonly evidenceKeys: EvidenceKeyStore;
   private session: MemoryAccessSession | null = null;
   private api: MobileApiClient | null = null;
   private vault: PrincipalVaultSession | null = null;
@@ -156,6 +165,11 @@ export class ProductionMobileRuntime {
   private authorization: MobileOfflineAuthorizationContext | null = null;
   private syncEngine: MobileSyncEngine | null = null;
   private onlineFlight: Promise<void> | null = null;
+  private syncProgressFlight: Promise<number | null> | null = null;
+  private syncProgressTimer: ReturnType<typeof setTimeout> | null = null;
+  private syncProgressGeneration = 0;
+  private syncProgressFailures = 0;
+  private foreground = true;
   private uploadFlights = new Map<string, Promise<void>>();
   private evidenceRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private loginDeviceId: string | null = null;
@@ -168,6 +182,7 @@ export class ProductionMobileRuntime {
     this.monotonicNow = dependencies.monotonicNow
       ?? (() => globalThis.performance?.now?.() ?? Date.now());
     this.randomId = dependencies.randomId ?? Crypto.randomUUID;
+    this.evidenceKeys = dependencies.evidenceKeys ?? nativeEvidenceKeys;
     this.field = new MobileFieldOperationsRuntime({
       getApi: () => this.api,
       getContext: () => this.fieldContext(),
@@ -179,6 +194,10 @@ export class ProductionMobileRuntime {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   };
+
+  cameraCaptureOverride(): (() => CameraCapturedPicture | null) | undefined {
+    return this.dependencies.captureCameraFixture;
+  }
 
   private publish(patch: Partial<MobileRuntimeSnapshot>): void {
     this.snapshot = { ...this.snapshot, ...patch };
@@ -333,8 +352,10 @@ export class ProductionMobileRuntime {
       throw new Error('MOBILE_FACILITY_NOT_AUTHORIZED');
     }
     this.publish({ activeFacility: { id: facility.id, name: facility.name, manifest: facility.manifest }, cachedWork: null, draft: null });
+    this.stopSyncProgress();
     await this.configureUnlockedRuntime();
     await this.hydrateWork(this.snapshot.online);
+    this.scheduleSyncProgress();
   }
 
   availableFacilities(): readonly { id: string; name: string; manifest: FacilityCapabilityManifest }[] {
@@ -444,6 +465,7 @@ export class ProductionMobileRuntime {
     this.vault = null;
     this.authorization = null;
     this.syncEngine = null;
+    this.stopSyncProgress();
     this.signer?.destroy();
     this.signer = null;
     this.clearEvidenceRetryTimers();
@@ -504,13 +526,30 @@ export class ProductionMobileRuntime {
         },
         this.wallNow,
       );
+      this.scheduleSyncProgress();
     }
   }
 
   setOnline(online: boolean): void {
     this.publish({ online });
-    if (online && this.vault) void this.resumeOnline();
-    if (!online && this.snapshot.phase === 'READY') this.publish({ phase: 'OFFLINE_READY' });
+    if (online && this.vault && this.foreground) void this.resumeOnline();
+    if (!online) {
+      this.stopSyncProgress();
+      if (this.snapshot.phase === 'READY') this.publish({ phase: 'OFFLINE_READY' });
+    }
+  }
+
+  setForeground(foreground: boolean): void {
+    if (this.foreground === foreground) return;
+    this.foreground = foreground;
+    if (!foreground) {
+      this.stopSyncProgress();
+      return;
+    }
+    if (this.snapshot.online && this.vault) {
+      void this.resumeOnline();
+      this.scheduleSyncProgress();
+    }
   }
 
   resumeOnline(): Promise<void> {
@@ -520,19 +559,19 @@ export class ProductionMobileRuntime {
   }
 
   private async executeOnline(): Promise<void> {
-    if (!this.vault || !this.session || !this.dependencies.authGateway) return;
+    if (!this.vault || !this.session || !this.dependencies.authGateway || !this.foreground) return;
     const vault = this.vault;
     try {
       if (!this.session.currentAccessToken()) await this.session.refresh();
       await this.loadAuthoritativeSession();
-      if (this.vault !== vault) return;
+      if (this.vault !== vault || !this.foreground) return;
       if (!this.bootstrap) throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED');
       await persistBootstrapCache({
         database: vault.database,
         bootstrap: this.bootstrap,
         receivedMonotonicMs: this.monotonicNow(),
       });
-      if (this.vault !== vault) return;
+      if (this.vault !== vault || !this.foreground) return;
       await this.configureUnlockedRuntime();
       if (this.snapshot.phase === 'ACCESS_DISABLED') return;
       const principal = this.bootstrap.principal;
@@ -541,6 +580,7 @@ export class ProductionMobileRuntime {
       if (this.api) {
         const puller = new AssignedWorkPuller(vault.database, this.api);
         for (const facility of this.bootstrap.facilities) {
+          if (this.vault !== vault || !this.foreground) return;
           const result = await puller.pull({
             companyId: principal.companyId,
             principalId: principal.principalId,
@@ -551,14 +591,17 @@ export class ProductionMobileRuntime {
           unavailable += result.unavailable;
         }
       }
-      if (this.vault !== vault) return;
+      if (this.vault !== vault || !this.foreground) return;
       await this.hydrateWork(true, unavailable > 0 && projected === 0);
+      if (this.vault !== vault || !this.foreground) return;
       await this.resumePendingEvidence();
-      if (this.vault !== vault) return;
+      if (this.vault !== vault || !this.foreground) return;
       await this.syncEngine?.drainReady();
+      if (this.vault !== vault || !this.foreground) return;
       await this.refreshDraftReceipt();
-      if (this.vault !== vault) return;
+      if (this.vault !== vault || !this.foreground) return;
       this.publish({ lastSuccessfulSync: new Date(this.wallNow()).toISOString() });
+      this.scheduleSyncProgress();
     } catch (error) {
       if (this.vault !== vault) return;
       if (error instanceof MobileTransportError || errorCode(error) === 'REFRESH_AMBIGUOUS') {
@@ -688,7 +731,7 @@ export class ProductionMobileRuntime {
     return protectCapturedEvidence({
       database: vault.database,
       files: nativeEvidenceFiles,
-      keys: nativeEvidenceKeys,
+      keys: this.evidenceKeys,
       crypto: nativeEvidenceCrypto,
       reencodeJpeg: reencodeCapturedJpeg,
       sourceUri,
@@ -720,7 +763,70 @@ export class ProductionMobileRuntime {
     if (this.snapshot.online) void this.resumePendingEvidence().catch((error) => {
       this.publish({ errorCode: errorCode(error) });
     });
+    this.scheduleSyncProgress();
     return queued;
+  }
+
+  private stopSyncProgress(): void {
+    this.syncProgressGeneration += 1;
+    if (this.syncProgressTimer) clearTimeout(this.syncProgressTimer);
+    this.syncProgressTimer = null;
+    this.syncProgressFailures = 0;
+  }
+
+  private canProgressSync(vault: PrincipalVaultSession | null = this.vault): vault is PrincipalVaultSession {
+    return vault !== null
+      && vault === this.vault
+      && this.foreground
+      && this.snapshot.online
+      && this.syncEngine !== null
+      && (this.snapshot.phase === 'READY' || this.snapshot.phase === 'OFFLINE_READY');
+  }
+
+  private scheduleSyncProgress(delayMs = MIN_SYNC_PROGRESS_DELAY_MS): void {
+    const vault = this.vault;
+    if (!this.canProgressSync(vault) || this.syncProgressFlight || this.syncProgressTimer) return;
+    const generation = this.syncProgressGeneration;
+    const boundedDelay = Math.max(
+      MIN_SYNC_PROGRESS_DELAY_MS,
+      Math.min(MAX_SYNC_PROGRESS_FAILURE_DELAY_MS, Math.floor(delayMs)),
+    );
+    this.syncProgressTimer = setTimeout(() => {
+      this.syncProgressTimer = null;
+      if (generation !== this.syncProgressGeneration || !this.canProgressSync(vault)) return;
+      const flight = this.progressSync(vault, generation);
+      this.syncProgressFlight = flight;
+      void flight.then((nextDelay) => {
+        if (this.syncProgressFlight === flight) this.syncProgressFlight = null;
+        if (nextDelay !== null && generation === this.syncProgressGeneration && this.canProgressSync(vault)) {
+          this.scheduleSyncProgress(nextDelay);
+        }
+      });
+    }, boundedDelay);
+  }
+
+  private async progressSync(vault: PrincipalVaultSession, generation: number): Promise<number | null> {
+    try {
+      if (!this.canProgressSync(vault) || generation !== this.syncProgressGeneration) return null;
+      await this.syncEngine!.drainReady();
+      if (!this.canProgressSync(vault) || generation !== this.syncProgressGeneration) return null;
+      await this.refreshDraftReceipt();
+      if (!this.canProgressSync(vault) || generation !== this.syncProgressGeneration) return null;
+      this.syncProgressFailures = 0;
+      const nextAt = await this.syncEngine!.nextProgressAt();
+      return nextAt === null
+        ? null
+        : Math.min(MAX_SYNC_PROGRESS_DELAY_MS, Math.max(0, nextAt - this.wallNow()));
+    } catch (error) {
+      if (!this.canProgressSync(vault) || generation !== this.syncProgressGeneration) return null;
+      this.syncProgressFailures += 1;
+      const delay = Math.min(
+        MAX_SYNC_PROGRESS_FAILURE_DELAY_MS,
+        2_000 * (2 ** Math.min(7, this.syncProgressFailures - 1)),
+      );
+      this.publish({ errorCode: errorCode(error) });
+      return delay;
+    }
   }
 
   private clearEvidenceRetryTimers(): void {
@@ -764,7 +870,7 @@ export class ProductionMobileRuntime {
       const plaintext = await readProtectedEvidence({
         database: vault.database,
         files: nativeEvidenceFiles,
-        keys: nativeEvidenceKeys,
+        keys: this.evidenceKeys,
         crypto: nativeEvidenceCrypto,
         scope: draft.evidence!,
         record: draft.evidence!,
@@ -810,6 +916,7 @@ export class ProductionMobileRuntime {
       this.publish({ draft: sealed });
       await syncEngine?.kick(sealed.batchId!);
       await this.refreshDraftReceipt();
+      this.scheduleSyncProgress();
     })().catch(async (error) => {
       if (this.vault !== vault) return;
       if (!isRetryableEvidenceUploadError(error)) throw error;
@@ -869,6 +976,7 @@ export class ProductionMobileRuntime {
       this.vault = null;
       this.authorization = null;
       this.syncEngine = null;
+      this.stopSyncProgress();
       this.clearEvidenceRetryTimers();
       if (vault) await vault.lock();
       this.signer?.destroy();
@@ -893,7 +1001,7 @@ export class ProductionMobileRuntime {
       evidenceLifecycle: {
         prepareForCredentialPurge: (_reason, isGenerationCurrent) => prepareEvidenceCredentialPurge({
           database: this.vault!.database,
-          keys: nativeEvidenceKeys,
+          keys: this.evidenceKeys,
           scope: principal,
           reason: 'LOGOUT',
           isGenerationCurrent,
@@ -901,6 +1009,7 @@ export class ProductionMobileRuntime {
       },
     });
     await coordinator.logout();
+    this.stopSyncProgress();
     this.clearEvidenceRetryTimers();
     this.vault = null;
     this.bootstrap = null;
@@ -945,15 +1054,21 @@ export function createProductionMobileRuntime(input: {
   deviceName: string;
   osVersion?: string;
   appVersion?: string;
+  secretStore?: SecureSecretStore;
+  evidenceKeys?: EvidenceKeyStore;
+  fetcher?: typeof fetch;
 }): ProductionMobileRuntime {
   let gateway: MobilePublicAuthGateway | null = null;
   if (input.apiOrigin) {
-    try { gateway = new MobilePublicAuthGateway(input.apiOrigin); } catch { gateway = null; }
+    try { gateway = new MobilePublicAuthGateway(input.apiOrigin, input.fetcher); } catch { gateway = null; }
   }
   return new ProductionMobileRuntime({
     authGateway: gateway,
     openVault: input.openVault,
-    createApi: (session) => new MobileApiClient(input.apiOrigin!, session),
+    createApi: (session) => new MobileApiClient(input.apiOrigin!, session, input.fetcher),
+    createAttachmentTransport: (api) => new HttpAttachmentTransport(api, input.fetcher),
+    ...(input.secretStore ? { secretStore: input.secretStore } : {}),
+    ...(input.evidenceKeys ? { evidenceKeys: input.evidenceKeys } : {}),
     platform: input.platform,
     deviceName: input.deviceName,
     ...(input.osVersion ? { osVersion: input.osVersion } : {}),

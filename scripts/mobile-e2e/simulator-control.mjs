@@ -1,0 +1,57 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+
+const NONCE = /^[0-9a-f]{32,64}$/;
+const UDID = /^[0-9A-F]{8}-[0-9A-F-]{27}$/;
+const NAME = /^Neryth-Mobile-E2E-([0-9a-f]{12})$/;
+
+function run(args, options = {}) {
+  return execFileSync('xcrun', ['simctl', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...options }).trim();
+}
+
+function readIdentity(file) {
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4096) throw new Error('Simulator identity file is unsafe');
+  const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (value.schemaVersion !== 1 || !NONCE.test(value.runNonce) || !UDID.test(value.udid)
+      || !NAME.test(value.name) || value.name !== `Neryth-Mobile-E2E-${value.runNonce.slice(0, 12)}`
+      || typeof value.runtime !== 'string' || !value.runtime.startsWith('com.apple.CoreSimulator.SimRuntime.iOS-')) {
+    throw new Error('Simulator identity is invalid');
+  }
+  return value;
+}
+
+function allDevices() {
+  const value = JSON.parse(run(['list', 'devices', '-j']));
+  return Object.values(value.devices).flat();
+}
+
+function cleanup(file) {
+  if (!fs.existsSync(file)) return { status: 'ABSENT' };
+  const identity = readIdentity(file);
+  const device = allDevices().find((candidate) => candidate.udid === identity.udid);
+  if (device && device.name !== identity.name) throw new Error('Refusing simulator cleanup after identity mismatch');
+  if (device) {
+    try { run(['shutdown', identity.udid]); } catch (error) {
+      if (!String(error).includes('current state: Shutdown')) throw error;
+    }
+    run(['delete', identity.udid]);
+  }
+  if (allDevices().some((candidate) => candidate.udid === identity.udid || candidate.name === identity.name)) {
+    throw new Error('Run-owned simulator remains after cleanup');
+  }
+  return { status: device ? 'DELETED' : 'ABSENT', ...identity };
+}
+
+try {
+  const [command, identityPath] = process.argv.slice(2);
+  if (command !== 'cleanup' || !identityPath || !path.isAbsolute(identityPath)) {
+    throw new Error('Usage: simulator-control.mjs cleanup <absolute-identity-file>');
+  }
+  process.stdout.write(`${JSON.stringify(cleanup(identityPath))}\n`);
+} catch (error) {
+  process.stderr.write(`mobile E2E simulator control failed: ${error instanceof Error ? error.message : 'unknown error'}\n`);
+  process.exitCode = 1;
+}

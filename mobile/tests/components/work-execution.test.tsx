@@ -186,6 +186,25 @@ test('camera captures only after ready and deletes owned plaintext after use', a
   expect(deleteCapturedFile).toHaveBeenCalledWith('/camera/photo.jpg');
 });
 
+test('camera capture override remains an injected seam and still transfers plaintext cleanup ownership', async () => {
+  const deleteCapturedFile = jest.fn();
+  const onUsePhoto = jest.fn();
+  const captureOverride = jest.fn(() => ({ uri: '/cache/deterministic-e2e.jpg', width: 16, height: 16, format: 'jpg' as const }));
+  const view = render(<EvidenceCamera
+    captureOverride={captureOverride}
+    deleteCapturedFile={deleteCapturedFile}
+    onCancel={jest.fn()}
+    onPlaintextCleanupFailure={jest.fn()}
+    onUsePhoto={onUsePhoto}
+  />);
+  expect(view.getByTestId('e2e-camera-fixture')).toBeOnTheScreen();
+  fireEvent.press(view.getByTestId('camera-capture-action'));
+  await waitFor(() => expect(view.getByTestId('camera-use-photo')).toBeOnTheScreen());
+  fireEvent.press(view.getByTestId('camera-use-photo'));
+  await waitFor(() => expect(onUsePhoto).toHaveBeenCalledWith(expect.objectContaining({ uri: '/cache/deterministic-e2e.jpg' })));
+  expect(deleteCapturedFile).toHaveBeenCalledWith('/cache/deterministic-e2e.jpg');
+});
+
 test('camera reports low storage without leaving plaintext or an unhandled rejection', async () => {
   const deleteCapturedFile = jest.fn();
   const onUsePhoto = jest.fn(async () => {

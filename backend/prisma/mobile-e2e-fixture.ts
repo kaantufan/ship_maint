@@ -4,6 +4,10 @@ import path from 'node:path';
 
 import bcrypt from 'bcryptjs';
 import { Prisma, PrismaClient, Sector, UserRole, UserStatus } from '@prisma/client';
+import {
+    assertNativeChangeEventOperationIds,
+    resolveNativeAttachmentObjectPath,
+} from '../src/services/mobileE2eVerification';
 
 const prisma = new PrismaClient();
 const MODE_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
@@ -564,6 +568,141 @@ async function scopeState(config: FixtureEnvironment) {
     };
 }
 
+function jpegHasExif(bytes: Buffer): boolean {
+    return bytes.includes(Buffer.from('Exif\0\0', 'binary'))
+        || bytes.includes(Buffer.from('GPSInfo', 'ascii'))
+        || bytes.includes(Buffer.from('GPSLatitude', 'ascii'))
+        || bytes.includes(Buffer.from('GPSLongitude', 'ascii'));
+}
+
+async function verifyNativeConvergence(config: FixtureEnvironment) {
+    const startedAt = new Date(process.env.NERYTH_MOBILE_E2E_NATIVE_STARTED_AT || '');
+    const expectedReading = Number(process.env.NERYTH_MOBILE_E2E_EXPECTED_READING || '');
+    const expectedAttachmentHash = process.env.NERYTH_MOBILE_E2E_EXPECTED_ATTACHMENT_SHA256 || '';
+    if (!Number.isFinite(startedAt.getTime()) || expectedReading !== 101
+        || !/^[0-9a-f]{64}$/.test(expectedAttachmentHash)) {
+        throw new Error('Native convergence verifier inputs are invalid');
+    }
+    const manifest = JSON.parse(fs.readFileSync(config.manifestPath, 'utf8')) as {
+        fixture?: {
+            facilityId?: string;
+            assetId?: string;
+            workOrderId?: string;
+            checklistItemIds?: string[];
+            principalIds?: { technician?: string };
+        };
+    };
+    const fixture = manifest.fixture;
+    if (!fixture?.facilityId || !fixture.assetId || !fixture.workOrderId
+        || fixture.checklistItemIds?.length !== 3 || !fixture.principalIds?.technician) {
+        throw new Error('Native convergence fixture manifest is incomplete');
+    }
+    const operations = await prisma.mobileSyncOperation.findMany({
+        where: {
+            companyId: config.companyId,
+            facilityId: fixture.facilityId,
+            userId: fixture.principalIds.technician,
+            createdAt: { gte: startedAt },
+        },
+        orderBy: [{ createdAt: 'asc' }, { batchOrder: 'asc' }],
+    });
+    const expectedTypes = [
+        'WORK_ORDER_START',
+        'CHECKLIST_ITEM_CAS', 'CHECKLIST_ITEM_CAS', 'CHECKLIST_ITEM_CAS',
+        'MEASUREMENT_APPEND', 'EVIDENCE_DESCRIPTOR_APPEND', 'WORK_ORDER_COMPLETION_SUBMIT',
+    ].sort();
+    if (operations.length !== 7
+        || operations.some((operation) => operation.status !== 'APPLIED' || operation.attemptCount < 1
+            || operation.errorCode !== null || operation.processedAt === null)
+        || JSON.stringify(operations.map(({ operationType }) => operationType).sort()) !== JSON.stringify(expectedTypes)
+        || new Set(operations.map(({ opId }) => opId)).size !== operations.length
+        || new Set(operations.map(({ idempotencyKey }) => idempotencyKey)).size !== operations.length) {
+        throw new Error('Native sync operation convergence is not exact');
+    }
+    const batches = await prisma.mobileSyncBatch.findMany({
+        where: { id: { in: [...new Set(operations.map(({ batchId }) => batchId))] } },
+        include: { operations: { select: { id: true } } },
+    });
+    if (batches.length !== 3 || batches.some((batch) => batch.status !== 'COMPLETED' || batch.operations.length < 1)) {
+        throw new Error('Native staged batch convergence is not exact');
+    }
+    const [workOrder, checklist, part, readings, activityCount] = await Promise.all([
+        prisma.workOrder.findUnique({ where: { id: fixture.workOrderId }, select: {
+            status: true, version: true, assignedToId: true, completedById: true, completedDate: true,
+        } }),
+        prisma.workOrderChecklist.findMany({ where: { id: { in: fixture.checklistItemIds } }, orderBy: { sortOrder: 'asc' } }),
+        prisma.part.findUnique({ where: { id: fixture.assetId }, select: { currentRunningHours: true, version: true } }),
+        prisma.runningHoursLog.findMany({ where: {
+            companyId: config.companyId, partId: fixture.assetId, recordedById: fixture.principalIds.technician,
+            createdAt: { gte: startedAt },
+        } }),
+        prisma.activityLog.count({ where: {
+            companyId: config.companyId, facilityId: fixture.facilityId,
+            userId: fixture.principalIds.technician, category: 'MOBILE_SYNC', outcome: 'APPLIED',
+            createdAt: { gte: startedAt },
+        } }),
+    ]);
+    if (!workOrder || workOrder.status !== 'COMPLETED' || workOrder.version !== 3
+        || workOrder.assignedToId !== fixture.principalIds.technician
+        || workOrder.completedById !== fixture.principalIds.technician || !workOrder.completedDate
+        || checklist.length !== 3 || checklist.some((item) => !item.isCompleted
+            || item.completedById !== fixture.principalIds!.technician || !item.completedAt)
+        || !part || part.currentRunningHours !== expectedReading || part.version !== 2
+        || readings.length !== 1 || readings[0]!.reading !== expectedReading
+        || activityCount !== operations.length) {
+        throw new Error('Native work, checklist, meter or audit mutation is not exact');
+    }
+    const evidenceOperation = operations.find(({ operationType }) => operationType === 'EVIDENCE_DESCRIPTOR_APPEND');
+    const attachmentId = evidenceOperation && typeof (evidenceOperation.payload as Record<string, unknown>).attachmentId === 'string'
+        ? String((evidenceOperation.payload as Record<string, unknown>).attachmentId)
+        : null;
+    if (!attachmentId) throw new Error('Native evidence operation lacks an attachment ID');
+    const attachment = await prisma.mobileAttachmentUpload.findFirst({
+        where: { id: attachmentId, companyId: config.companyId, facilityId: fixture.facilityId,
+            userId: fixture.principalIds.technician },
+    });
+    if (!attachment || attachment.state !== 'AVAILABLE' || attachment.scannerStatus !== 'CLEAN'
+        || attachment.detectedMimeType !== 'image/jpeg' || attachment.declaredMimeType !== 'image/jpeg'
+        || attachment.declaredSha256 !== attachment.observedSha256 || !attachment.observedSha256
+        || attachment.providerLifecycle !== 'OBJECT' || !attachment.finalizedObjectAt) {
+        throw new Error('Native attachment state, scanner or hash is not exact');
+    }
+    const objectPath = resolveNativeAttachmentObjectPath(fs.realpathSync(config.storageRoot), attachment.objectKey);
+    const stat = fs.lstatSync(objectPath);
+    if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o777) !== 0o600) {
+        throw new Error('Native attachment object is unsafe');
+    }
+    const objectBytes = fs.readFileSync(objectPath);
+    const observedHash = crypto.createHash('sha256').update(objectBytes).digest('hex');
+    if (observedHash !== expectedAttachmentHash || observedHash !== attachment.observedSha256
+        || objectBytes[0] !== 0xff || objectBytes[1] !== 0xd8
+        || objectBytes[2] !== 0xff || jpegHasExif(objectBytes)) {
+        throw new Error('Native attachment bytes, hash or EXIF boundary is invalid');
+    }
+    const operationChangeEvents = await prisma.mobileChangeEvent.findMany({
+        where: { companyId: config.companyId, facilityId: fixture.facilityId,
+            operationId: { in: operations.map(({ id }) => id) } },
+        select: { operationId: true },
+    });
+    const operationChangeCount = assertNativeChangeEventOperationIds(
+        operations.map(({ id }) => id), operationChangeEvents.map(({ operationId }) => operationId),
+    );
+    return {
+        schemaVersion: 1,
+        status: 'PASS',
+        batches: { completed: batches.length },
+        operations: { applied: operations.length, uniqueMutations: operations.length },
+        workOrder: { status: workOrder.status, version: workOrder.version },
+        checklist: { completed: checklist.length, revisions: checklist.length },
+        meter: { reading: part.currentRunningHours, version: part.version, appendCount: readings.length },
+        attachment: {
+            id: attachment.id, state: attachment.state, scannerStatus: attachment.scannerStatus,
+            sha256: observedHash, exifPresent: false, plaintextBytes: objectBytes.byteLength,
+        },
+        audit: { applied: activityCount, changeEvents: operationChangeCount },
+    };
+}
+
 async function main(): Promise<void> {
     const mode = process.argv[2];
     if (mode === 'fingerprint') {
@@ -577,9 +716,10 @@ async function main(): Promise<void> {
     else if (mode === 'cleanup') await cleanup(config);
     else if (mode === 'verify-zero') process.stdout.write(`${JSON.stringify(await verifyZero(config))}\n`);
     else if (mode === 'scope-state') process.stdout.write(`${JSON.stringify(await scopeState(config))}\n`);
+    else if (mode === 'verify-native') process.stdout.write(`${JSON.stringify(await verifyNativeConvergence(config))}\n`);
     else if (mode === 'prove-foreign-cleanup-rejection') {
         process.stdout.write(`${JSON.stringify(await proveForeignCompanyCleanupRejection(config))}\n`);
-    } else throw new Error('Usage: ts-node prisma/mobile-e2e-fixture.ts <fingerprint|create|cleanup|verify-zero|scope-state|prove-foreign-cleanup-rejection>');
+    } else throw new Error('Usage: ts-node prisma/mobile-e2e-fixture.ts <fingerprint|create|cleanup|verify-zero|scope-state|verify-native|prove-foreign-cleanup-rejection>');
 }
 
 if (require.main === module) {

@@ -9,8 +9,8 @@ const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
 const IMAGE_PATTERN = /^sha256:[0-9a-f]{64}$/;
 export const CLEANUP_STATUS_KEYS = [
-  'artifact', 'container', 'dockerLogs', 'fixture', 'inventory', 'process',
-  'redaction', 'runRoot', 'scope', 'source', 'verifyZero',
+  'artifact', 'container', 'dockerLogs', 'fixture', 'inventory', 'nativeTree', 'process',
+  'redaction', 'runRoot', 'scope', 'simulator', 'source', 'verifyZero',
 ];
 const SOURCE_PATHS = [
   'backend/package.json',
@@ -22,6 +22,32 @@ const SOURCE_PATHS = [
   'backend/src/services/mobileAttachmentService.ts',
   'backend/src/services/mobileE2eAttachmentProvider.ts',
   'backend/src/services/mobileE2eAttachmentProvider.test.ts',
+  'backend/src/services/mobileE2eVerification.ts',
+  'mobile/e2e',
+  'mobile/app.json',
+  'mobile/assets',
+  'mobile/eas.json',
+  'mobile/metro.config.cjs',
+  'mobile/package-lock.json',
+  'mobile/package.json',
+  'mobile/plugins',
+  'mobile/scripts',
+  'mobile/src/app',
+  'mobile/src/components/EvidenceCamera.tsx',
+  'mobile/src/components/ProductionMyWork.tsx',
+  'mobile/src/components/WorkExecutionRunner.tsx',
+  'mobile/src/e2e',
+  'mobile/src/runtime/composition.ts',
+  'mobile/src/runtime/connectivity.ts',
+  'mobile/src/runtime/context.tsx',
+  'mobile/src/sync/engine.ts',
+  'mobile/tests/contracts/development-e2e-boundary.contract.test.cjs',
+  'mobile/tests/kernel/development-e2e.test.ts',
+  'mobile/tests/kernel/runtime-composition.test.ts',
+  'mobile/tests/kernel/runtime-connectivity.test.ts',
+  'mobile/tests/kernel/sync.test.ts',
+  'shared/package.json',
+  'shared/src/types/mobile',
   'scripts/mobile-e2e',
 ];
 
@@ -112,6 +138,47 @@ export function writePostgresRaceSummary(input, output) {
     throw new Error('Authoritative PostgreSQL push revocation result is not exactly 2/2');
   }
   const summary = { schemaVersion: 1, passed: 2, total: 2, failed: 0, status: 'PASS' };
+  writePrivateJson(output, summary);
+  return summary;
+}
+
+function xmlAttributes(source) {
+  const attributes = {};
+  for (const match of source.matchAll(/\s([A-Za-z_:][A-Za-z0-9_.:-]*)=(?:"([^"]*)"|'([^']*)')/g)) {
+    attributes[match[1]] = match[2] ?? match[3] ?? '';
+  }
+  return attributes;
+}
+
+export function writeMaestroJunitSummary(input, output, expectedFlow) {
+  const stat = fs.lstatSync(input);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 32 || stat.size > 1024 * 1024
+      || !/^[A-Za-z0-9][A-Za-z0-9 ._-]{2,80}$/.test(expectedFlow)) {
+    throw new Error('Maestro JUnit input or expected flow is unsafe');
+  }
+  const xml = fs.readFileSync(input, 'utf8');
+  if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Error('Maestro JUnit cannot contain declarations or entities');
+  const suites = [...xml.matchAll(/<testsuite\b([^>]*)>/g)].map((match) => xmlAttributes(match[1]));
+  const testcases = [...xml.matchAll(/<testcase\b([^>]*)>/g)].map((match) => xmlAttributes(match[1]));
+  if (suites.length === 0 || testcases.length === 0) throw new Error('Maestro JUnit contains no executable tests');
+  let tests = 0;
+  for (const suite of suites) {
+    for (const key of ['tests', 'failures', 'errors', 'skipped']) {
+      if (!/^[0-9]+$/.test(suite[key] ?? '')) throw new Error(`Maestro JUnit lacks strict ${key} status`);
+    }
+    tests += Number(suite.tests);
+    if (Number(suite.failures) !== 0 || Number(suite.errors) !== 0 || Number(suite.skipped) !== 0) {
+      throw new Error('Maestro JUnit contains a failed, errored or skipped test');
+    }
+  }
+  if (tests < 1 || testcases.length < tests
+      || ![...suites, ...testcases].some(({ name }) => name === expectedFlow)) {
+    throw new Error('Maestro JUnit does not bind the expected executed flow');
+  }
+  const summary = {
+    schemaVersion: 1, status: 'PASS', expectedFlow, tests,
+    failures: 0, errors: 0, skipped: 0, junitSha256: fileSha256(input),
+  };
   writePrivateJson(output, summary);
   return summary;
 }
@@ -258,6 +325,67 @@ function validateBoundArtifacts(receipt, artifactDirectory) {
       throw new Error('Receipt PostgreSQL proof is not the authoritative exact 2/2 result');
     }
   }
+  if (receipt.native?.requested === true && (receipt.native.status === 'PASS' || receipt.status === 'PASS')) {
+    const nativeRequired = [
+      'native-summary.json', 'native-db-verification.json', 'simulator.json', 'simulator-cleanup.json',
+      'generated-ios-cleanup.json', 'xcode-build-settings.redacted.log',
+      'maestro-offline.xml', 'maestro-relaunch.xml', 'maestro-reconnect.xml',
+      'maestro-offline-summary.json', 'maestro-relaunch-summary.json', 'maestro-reconnect-summary.json',
+      'ios-final.png',
+    ];
+    for (const name of nativeRequired) {
+      const file = path.join(artifactDirectory, name);
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0) {
+        throw new Error(`Required native receipt artifact is unsafe: ${name}`);
+      }
+    }
+    const summary = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'native-summary.json'), 'utf8'));
+    const database = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'native-db-verification.json'), 'utf8'));
+    const simulator = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'simulator.json'), 'utf8'));
+    const simulatorCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'simulator-cleanup.json'), 'utf8'));
+    const nativeTreeCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'generated-ios-cleanup.json'), 'utf8'));
+    const maestroFlows = [
+      ['offline', 'P0 offline submit'],
+      ['relaunch', 'P0 durable relaunch recovery'],
+      ['reconnect', 'P0 reconnect to immutable applied receipt'],
+    ];
+    const maestroValid = maestroFlows.every(([stage, expectedFlow]) => {
+      const xmlPath = path.join(artifactDirectory, `maestro-${stage}.xml`);
+      const result = JSON.parse(fs.readFileSync(path.join(artifactDirectory, `maestro-${stage}-summary.json`), 'utf8'));
+      return result.status === 'PASS' && result.expectedFlow === expectedFlow && result.tests >= 1
+        && result.failures === 0 && result.errors === 0 && result.skipped === 0
+        && result.junitSha256 === fileSha256(xmlPath);
+    });
+    if (summary.status !== 'PASS' || summary.sourceCommit !== receipt.commit
+        || summary.platform !== 'IOS_SIMULATOR' || summary.application?.bundleIdentifier !== 'com.neryth.cmms'
+        || summary.application?.configuration !== 'Debug' || summary.application?.embeddedBundle !== true
+        || !SHA256_PATTERN.test(summary.application?.binarySha256)
+        || !SHA256_PATTERN.test(summary.application?.jsBundleSha256)
+        || !SHA256_PATTERN.test(summary.application?.privacyManifestSha256)
+        || summary.simulator?.udid !== simulator.udid || summary.simulator?.name !== simulator.name
+        || summary.boundaries?.airplaneModeClaimed !== false
+        || summary.boundaries?.biometricAuthenticationClaimed !== false
+        || summary.boundaries?.plaintextCameraCacheEmpty !== true
+        || summary.boundaries?.transportMarkerCleared !== true
+        || !SHA256_PATTERN.test(summary.cameraFixture?.sourceSha256)
+        || summary.cameraFixture?.expectedSanitizedSha256 !== database.attachment?.sha256
+        || summary.cameraFixture?.exifExpected !== false
+        || database.status !== 'PASS' || database.operations?.applied !== 7
+        || database.operations?.uniqueMutations !== 7 || database.checklist?.revisions !== 3
+        || database.meter?.reading !== 101 || database.meter?.appendCount !== 1
+        || database.attachment?.state !== 'AVAILABLE' || database.attachment?.scannerStatus !== 'CLEAN'
+        || database.attachment?.exifPresent !== false || !SHA256_PATTERN.test(database.attachment?.sha256)
+        || simulatorCleanup.status !== 'DELETED' || simulatorCleanup.udid !== simulator.udid
+        || nativeTreeCleanup.status !== 'DELETED' || !maestroValid) {
+      throw new Error('Native receipt evidence is not exact or internally bound');
+    }
+    if (receipt.status === 'PASS' && receipt.native.status !== 'PASS') {
+      throw new Error('PASS receipt lacks a PASS native evidence contract');
+    }
+  } else if (receipt.status === 'PASS' && receipt.native?.status === 'PASS') {
+    throw new Error('PASS native status is not marked as requested');
+  }
 }
 
 function option(arguments_, name, required = true) {
@@ -285,6 +413,10 @@ if (isMain) {
       });
     } else if (command === 'postgres-race') {
       writePostgresRaceSummary(option(arguments_, '--input'), option(arguments_, '--output'));
+    } else if (command === 'maestro-junit') {
+      writeMaestroJunitSummary(
+        option(arguments_, '--input'), option(arguments_, '--output'), option(arguments_, '--expected-flow'),
+      );
     } else if (command === 'finalize-scope') {
       finalizeScopeVerification(option(arguments_, '--verification'));
     } else if (command === 'create-receipt') {

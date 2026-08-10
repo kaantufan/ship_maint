@@ -17,6 +17,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 "$script_dir/generate-certs.sh" "$run_root" 'neryth-certificate-test.local' >/dev/null
+openssl x509 -in "$run_root/tls/leaf.cert.pem" -text -noout | rg -F 'IP Address:127.0.0.1' >/dev/null
 [[ -f "$run_root/tls/ca.srl" && ! -L "$run_root/tls/ca.srl" ]]
 [[ ! -e "$parent_serial" && ! -L "$parent_serial" ]]
 

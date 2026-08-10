@@ -16,6 +16,7 @@ export function ProductionMyWork() {
   const blocked = snapshot.phase === 'ACCESS_DISABLED' || snapshot.phase === 'STALE_AUTHORIZATION';
   const empty = snapshot.phase === 'READY' && !snapshot.cachedWork && !snapshot.draft;
   const requester = snapshot.principal?.role === 'REQUESTER';
+  const cameraCaptureOverride = runtime.cameraCaptureOverride?.();
   return (
     <>
       {requester ? (
@@ -42,6 +43,7 @@ export function ProductionMyWork() {
             </Text>
           ) : null}
           <WorkExecutionRunner
+            {...(cameraCaptureOverride ? { captureOverride: cameraCaptureOverride } : {})}
             cachedWork={snapshot.cachedWork}
             initialDraft={snapshot.draft}
             inventoryItems={detail.query.data?.inventoryItems ?? []}
