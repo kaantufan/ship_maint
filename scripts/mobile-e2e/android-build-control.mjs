@@ -5,6 +5,28 @@ import { pathToFileURL } from 'node:url';
 
 const BUNDLE_CONFIG = 'debuggableVariants = [] // NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE';
 const ASSIGNMENT_OPERATOR = /^(?:>>>=|>>=|<<=|\*\*=|\+=|-=|\*=|\/=|%=|&=|\|=|\^=|\?=|=)/;
+const EXPO_PACKAGING_OPTIONS_BLOCK = [
+  '["pickFirsts", "excludes", "merges", "doNotStrip"].each { prop ->',
+  "    // Split option: 'foo,bar' -> ['foo', 'bar']",
+  '    def options = (findProperty("android.packagingOptions.$prop") ?: "").split(",");',
+  '    // Trim all elements in place.',
+  '    for (i in 0..<options.size()) options[i] = options[i].trim();',
+  '    // `[] - ""` is essentially `[""].filter(Boolean)` removing all empty strings.',
+  '    options -= ""',
+  '',
+  '    if (options.length > 0) {',
+  '        println "android.packagingOptions.$prop += $options ($options.length)"',
+  "        // Ex: android.packagingOptions.pickFirsts += '**/SCCS/**'",
+  '        options.each {',
+  '            android.packagingOptions[prop] += it',
+  '        }',
+  '    }',
+  '}',
+].join('\n');
+const EXPO_PACKAGING_WRITES = [
+  'options[i] = options[i].trim();',
+  'android.packagingOptions[prop] += it',
+];
 
 function hasAssignmentOperator(source, index) {
   return ASSIGNMENT_OPERATOR.test(source.slice(index, index + 4));
@@ -135,9 +157,44 @@ function activeReactBlock(masked) {
   throw new Error('Android build.gradle React extension is unbalanced');
 }
 
-function assertNoBracketPropertyAssignment(masked, reactBlock) {
+function expoPackagingWriteAllowlist(source, masked) {
+  const activeStarts = [];
+  let cursor = 0;
+  while (cursor < source.length) {
+    const start = source.indexOf(EXPO_PACKAGING_OPTIONS_BLOCK, cursor);
+    if (start === -1) break;
+    if (masked[start] === '[') activeStarts.push(start);
+    cursor = start + 1;
+  }
+  if (activeStarts.length > 1) {
+    throw new Error('Android build.gradle has multiple active Expo packagingOptions traversals');
+  }
+  if (activeStarts.length === 0) return new Set();
+  const blockStart = activeStarts[0];
+  const allowed = new Set();
+  for (const write of EXPO_PACKAGING_WRITES) {
+    const relativeWrite = EXPO_PACKAGING_OPTIONS_BLOCK.indexOf(write);
+    if (relativeWrite === -1 || EXPO_PACKAGING_OPTIONS_BLOCK.indexOf(write, relativeWrite + 1) !== -1) {
+      throw new Error('Pinned Expo packagingOptions write inventory is invalid');
+    }
+    const relativeClosing = write.indexOf(']');
+    const closing = blockStart + relativeWrite + relativeClosing;
+    if (relativeClosing === -1 || masked[closing] !== ']') {
+      throw new Error('Pinned Expo packagingOptions traversal is not active');
+    }
+    allowed.add(closing);
+  }
+  if (allowed.size !== EXPO_PACKAGING_WRITES.length) {
+    throw new Error('Pinned Expo packagingOptions write inventory is ambiguous');
+  }
+  return allowed;
+}
+
+function assertNoBracketPropertyAssignment(source, masked) {
+  const allowedClosings = expoPackagingWriteAllowlist(source, masked);
+  const observedAllowedClosings = new Set();
   const brackets = [];
-  for (let index = reactBlock.opening + 1; index < reactBlock.closing; index += 1) {
+  for (let index = 0; index < masked.length; index += 1) {
     if (masked[index] === '[') {
       brackets.push(index);
     } else if (masked[index] === ']') {
@@ -146,14 +203,21 @@ function assertNoBracketPropertyAssignment(masked, reactBlock) {
       }
       brackets.pop();
       let next = index + 1;
-      while (next < reactBlock.closing && /\s/.test(masked[next])) next += 1;
+      while (next < masked.length && /\s/.test(masked[next])) next += 1;
       if (hasAssignmentOperator(masked, next)) {
-        throw new Error(`Android build.gradle has an active bracket property assignment at ${index}`);
+        if (allowedClosings.has(index)) {
+          observedAllowedClosings.add(index);
+        } else {
+          throw new Error(`Android build.gradle has an active bracket property assignment at ${index}`);
+        }
       }
     }
   }
   if (brackets.length > 0) {
     throw new Error('Android build.gradle React extension has unbalanced brackets');
+  }
+  if (observedAllowedClosings.size !== allowedClosings.size) {
+    throw new Error('Pinned Expo packagingOptions traversal write inventory is incomplete');
   }
 }
 
@@ -166,7 +230,7 @@ export function enableEmbeddedDebugBundle(buildGradlePath) {
   const source = fs.readFileSync(buildGradlePath, 'utf8');
   const masked = maskGroovy(source);
   const reactBlock = activeReactBlock(masked);
-  assertNoBracketPropertyAssignment(masked, reactBlock);
+  assertNoBracketPropertyAssignment(source, masked);
   const assignments = [...masked.matchAll(
     /\bdebuggableVariants[ \t\r\n]*(?:>>>=|>>=|<<=|\*\*=|\+=|-=|\*=|\/=|%=|&=|\|=|\^=|\?=|=)/g,
   )];

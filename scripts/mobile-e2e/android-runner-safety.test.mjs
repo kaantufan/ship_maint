@@ -267,6 +267,10 @@ test('embedded Debug bundle scanner ignores lexical decoys but rejects every act
       'react {\n  delegate[("debuggable" + "Variants")] = []\n}\n',
       "react {\n  def key = 'debuggable' + 'Variants'\n  delegate[key] = []\n}\n",
       "react {\n  delegate[(('debuggable' + 'Variants'))] += []\n}\n",
+      "react['debuggable' + 'Variants'] = []\nreact {\n}\n",
+      "react {\n}\nreact[key] += []\n",
+      "otherObject[key] = []\nreact {\n}\n",
+      "react {\n}\notherObject[('any' + 'key')] **= []\n",
     ]) {
       fs.writeFileSync(file, hostile);
       assert.throws(
@@ -309,6 +313,55 @@ test('embedded Debug bundle scanner fails closed on unterminated comments and st
         fragment,
       );
     }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('embedded Debug bundle scanner allows only the pinned Expo packaging traversal', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-packaging-'));
+  const file = path.join(root, 'build.gradle');
+  const packagingBlock = [
+    '["pickFirsts", "excludes", "merges", "doNotStrip"].each { prop ->',
+    "    // Split option: 'foo,bar' -> ['foo', 'bar']",
+    '    def options = (findProperty("android.packagingOptions.$prop") ?: "").split(",");',
+    '    // Trim all elements in place.',
+    '    for (i in 0..<options.size()) options[i] = options[i].trim();',
+    '    // `[] - ""` is essentially `[""].filter(Boolean)` removing all empty strings.',
+    '    options -= ""',
+    '',
+    '    if (options.length > 0) {',
+    '        println "android.packagingOptions.$prop += $options ($options.length)"',
+    "        // Ex: android.packagingOptions.pickFirsts += '**/SCCS/**'",
+    '        options.each {',
+    '            android.packagingOptions[prop] += it',
+    '        }',
+    '    }',
+    '}',
+  ].join('\n');
+  try {
+    fs.writeFileSync(file, `${packagingBlock}\nreact {\n}\n`);
+    assert.equal(enableEmbeddedDebugBundle(file).status, 'PATCHED');
+    assert.equal(enableEmbeddedDebugBundle(file).status, 'ALREADY_PATCHED');
+
+    for (const hostile of [
+      packagingBlock.replace('options[i].trim()', 'options[i].strip()'),
+      packagingBlock.replace('android.packagingOptions[prop] += it', 'other[prop] += it'),
+      packagingBlock.replace('        options.each {', '        other[i] = value\n        options.each {'),
+      `${packagingBlock}\n${packagingBlock}`,
+    ]) {
+      const source = `${hostile}\nreact {\n}\n`;
+      fs.writeFileSync(file, source);
+      assert.throws(
+        () => enableEmbeddedDebugBundle(file),
+        /active bracket property assignment|multiple active Expo packagingOptions traversals/,
+        hostile,
+      );
+      assert.equal(fs.readFileSync(file, 'utf8'), source, 'packaging traversal drift mutated the file');
+    }
+
+    fs.writeFileSync(file, `def decoy = '''\n${packagingBlock}\n'''\nreact {\n}\n`);
+    assert.equal(enableEmbeddedDebugBundle(file).status, 'PATCHED');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
