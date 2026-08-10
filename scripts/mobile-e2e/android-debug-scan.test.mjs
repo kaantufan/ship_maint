@@ -92,6 +92,7 @@ function fixture() {
     ['res/xml/neryth_network_security_config.xml', 'compiled-debug-network'],
     ['res/raw/neryth_e2e_ca.crt', caBytes],
     ['assets/index.android.bundle', 'NERYTH_DISPOSABLE_ANDROID_EMBEDDED_DEBUG'],
+    ['lib/arm64-v8a/libneryth.so', 'arm64-native-library'],
   ];
   storedZip(apk, entries);
   const xml = { manifest: MANIFEST, network: NETWORK, resources: RESOURCES };
@@ -115,6 +116,9 @@ test('debug scan binds packaged manifest resource table, strict trust config and
     assert.equal(evidence.scan.semantics.manifest.usesCleartextTraffic, false);
     assert.equal(evidence.scan.semantics.network.userCaTrusted, false);
     assert.equal(evidence.scan.semantics.ca.exactBytes, true);
+    assert.deepEqual(evidence.scan.semantics.nativeLibraries, {
+      abis: ['arm64-v8a'], libraryCount: 1,
+    });
     assert.deepEqual(evidence.packagedCa, state.caBytes);
 
     const scan = path.join(state.root, 'scan.json');
@@ -130,6 +134,33 @@ test('debug scan binds packaged manifest resource table, strict trust config and
     }).status, 'PASS');
   } finally {
     fs.rmSync(state.root, { recursive: true, force: true });
+  }
+});
+
+test('debug scan rejects absent, mixed, x86 and 32-bit native library inventories', () => {
+  const cases = [
+    (state) => state.entries.filter(([name]) => !name.startsWith('lib/')),
+    (state) => [...state.entries, ['lib/x86_64/libneryth.so', 'x86-native-library']],
+    (state) => state.entries.map(([name, bytes]) => [
+      name === 'lib/arm64-v8a/libneryth.so' ? 'lib/x86/libneryth.so' : name,
+      bytes,
+    ]),
+    (state) => state.entries.map(([name, bytes]) => [
+      name === 'lib/arm64-v8a/libneryth.so' ? 'lib/armeabi-v7a/libneryth.so' : name,
+      bytes,
+    ]),
+  ];
+  for (const entries of cases) {
+    const state = fixture();
+    try {
+      storedZip(state.apk, entries(state));
+      assert.throws(
+        () => inspectAndroidDebugPackage(state),
+        /native libraries are not exact arm64-v8a-only/,
+      );
+    } finally {
+      fs.rmSync(state.root, { recursive: true, force: true });
+    }
   }
 });
 

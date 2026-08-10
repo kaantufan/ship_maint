@@ -209,6 +209,7 @@ function addAndroidNativeEvidence(state) {
     schemaVersion: 1, status: 'PASS', sourceCommit: 'b'.repeat(40), platform: 'ANDROID_EMULATOR',
     application: {
       package: 'com.neryth.cmms', configuration: 'Debug', embeddedBundle: true,
+      nativeAbis: ['arm64-v8a'],
       apkSha256: digest, jsBundleSha256: digest,
       manifestSha256: sha256(fs.readFileSync(path.join(state.root, 'android-debug-manifest.xml'))),
       networkSecurityConfigSha256: sha256(fs.readFileSync(path.join(state.root, 'android-debug-network-security.xml'))),

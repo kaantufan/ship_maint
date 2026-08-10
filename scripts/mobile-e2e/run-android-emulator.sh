@@ -230,7 +230,8 @@ NODE_BINARY="$(command -v node)"
 export NODE_BINARY
 (
   cd "$repository_root/mobile/android"
-  ./gradlew --no-daemon --stacktrace app:assembleDebug >"$native_dir/android-debug-gradle.log" 2>&1
+  ./gradlew --no-daemon --stacktrace -PreactNativeArchitectures=arm64-v8a \
+    app:assembleDebug >"$native_dir/android-debug-gradle.log" 2>&1
 )
 debug_apk_source="$repository_root/mobile/android/app/build/outputs/apk/debug/app-debug.apk"
 debug_apk="$native_dir/neryth-debug.apk"
@@ -506,6 +507,7 @@ const value = {
   nativeStartedAt: process.env.NERYTH_MOBILE_E2E_NATIVE_STARTED_AT, platform: 'ANDROID_EMULATOR',
   application: {
     package: 'com.neryth.cmms', configuration: 'Debug', embeddedBundle: true,
+    nativeAbis: ['arm64-v8a'],
     apkSha256: process.argv[8], jsBundleSha256: process.argv[9], manifestSha256: process.argv[10],
     networkSecurityConfigSha256: process.argv[11], nativeLibrariesInventorySha256: process.argv[12],
     debugPackageScanSha256: process.argv[16],

@@ -193,6 +193,17 @@ function caContract(entries, expectedCaFile) {
   return { packagedCa, fingerprint };
 }
 
+function nativeLibraryContract(entries) {
+  const libraries = [...entries.keys()]
+    .filter((name) => /^lib\/[^/]+\/[^/]+\.so$/.test(name))
+    .sort((left, right) => left.localeCompare(right));
+  const abis = [...new Set(libraries.map((name) => name.split('/')[1]))].sort();
+  if (libraries.length === 0 || canonicalAndroidEvidence(abis) !== '["arm64-v8a"]') {
+    throw new Error('Debug APK native libraries are not exact arm64-v8a-only evidence');
+  }
+  return { abis, libraryCount: libraries.length };
+}
+
 export function inspectAndroidDebugPackage({ apk, ca, decoders }) {
   const apkStat = assertRegularAndroidArtifact(
     apk,
@@ -211,6 +222,7 @@ export function inspectAndroidDebugPackage({ apk, ca, decoders }) {
     throw new Error('Debug APK contains an alternate network security configuration');
   }
   const { packagedCa, fingerprint } = caContract(archive.entries, ca);
+  const nativeLibraries = nativeLibraryContract(archive.entries);
   const active = decoders ?? defaultDecoders();
   const manifest = active.manifest(apk);
   const manifestSemantics = debugManifestContract(manifest);
@@ -249,6 +261,7 @@ export function inspectAndroidDebugPackage({ apk, ca, decoders }) {
       manifest: manifestSemantics,
       network: networkSemantics,
       ca: { exactPath: CA_ENTRY, exactBytes: true, movedMatches: 0 },
+      nativeLibraries,
     },
   };
   return { scan, manifest, network, packagedCa };

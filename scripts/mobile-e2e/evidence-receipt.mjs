@@ -580,6 +580,8 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
   if (summary.status !== 'PASS' || summary.sourceCommit !== receipt.commit
       || summary.platform !== 'ANDROID_EMULATOR' || summary.application?.package !== 'com.neryth.cmms'
       || summary.application?.configuration !== 'Debug' || summary.application?.embeddedBundle !== true
+      || canonical(summary.application?.nativeAbis)
+        !== canonical(debugScan.semantics.nativeLibraries.abis)
       || summary.application?.apkSha256 !== debugScan.apk.sha256
       || summary.application?.jsBundleSha256 === '0'.repeat(64)
       || summary.application?.jsBundleSha256 !== debugScan.apk.jsBundleSha256
