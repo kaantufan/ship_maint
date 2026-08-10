@@ -38,12 +38,14 @@ test('structured redactor removes headers, JSON, query, Prisma and multiline cre
 test('redaction preserves hash-bound mobile and shared source inventory identifiers', () => {
   const identity = {
     commit: 'a'.repeat(40),
-    files: [
-      { path: 'mobile/scripts/verify-e2e-release-boundary.cjs', sha256: 'b'.repeat(64) },
-      { path: 'mobile/src/app/(tabs)/index.tsx', sha256: 'c'.repeat(64) },
-      { path: 'shared/types/mobile/contracts.ts', sha256: 'd'.repeat(64) },
-    ],
     tree: 'e'.repeat(40),
+    pgImage: `sha256:${'f'.repeat(64)}`,
+    redisImage: `sha256:${'1'.repeat(64)}`,
+    files: [
+      { path: 'mobile/scripts/verify-e2e-release-boundary.cjs', bytes: 1, mode: '644', sha256: 'b'.repeat(64) },
+      { path: 'mobile/src/app/(tabs)/index.tsx', bytes: 2, mode: '644', sha256: 'c'.repeat(64) },
+      { path: 'shared/types/mobile/contracts.ts', bytes: 3, mode: '755', sha256: 'd'.repeat(64) },
+    ],
   };
   const canonical = (value) => JSON.stringify(value, (_key, nested) => {
     if (!nested || Array.isArray(nested) || typeof nested !== 'object') return nested;
@@ -51,7 +53,12 @@ test('redaction preserves hash-bound mobile and shared source inventory identifi
   });
   const sourceSha256 = crypto.createHash('sha256').update(canonical(identity)).digest('hex');
   const input = JSON.stringify({ ...identity, sourceSha256 });
-  const output = redactEvidence(input, [], new Set(identity.files.map((file) => file.path)));
+  const safeIdentifiers = new Set([
+    identity.commit, identity.tree, sourceSha256,
+    ...identity.files.map((file) => file.sha256),
+    identity.pgImage.slice('sha256:'.length), identity.redisImage.slice('sha256:'.length),
+  ]);
+  const output = redactEvidence(input, [], new Set(identity.files.map((file) => file.path)), safeIdentifiers);
   assert.equal(output, input);
   assert.doesNotMatch(output, /REDACTED/);
   const { sourceSha256: observedHash, ...observedIdentity } = JSON.parse(output);
@@ -71,7 +78,7 @@ test('redaction does not trust arbitrary path-shaped high entropy outside an inv
   assert.match(output, /REDACTED_HIGH_ENTROPY/);
 });
 
-test('redaction preserves only schema-labelled hex identities and rejects unknown hex secrets', () => {
+test('redaction never trusts a hash-like field name without an artifact-bound value', () => {
   const unknown = crypto.randomBytes(32).toString('hex');
   const commit = crypto.randomBytes(20).toString('hex');
   const digest = crypto.randomBytes(32).toString('hex');
@@ -81,10 +88,10 @@ test('redaction preserves only schema-labelled hex identities and rejects unknow
   ].join('\n'));
   validateRedactedEvidence(output);
   assert.doesNotMatch(output, new RegExp(unknown, 'g'));
-  assert.match(output, new RegExp(`"commit":"${commit}"`));
-  assert.match(output, new RegExp(`"sourceSha256":"${digest}"`));
-  assert.match(output, new RegExp(`"pgImage":"postgres@sha256:${digest}"`));
+  assert.doesNotMatch(output, new RegExp(commit, 'g'));
+  assert.doesNotMatch(output, new RegExp(digest, 'g'));
   assert.throws(() => validateRedactedEvidence(`unknown=${unknown}`), /High-entropy/);
+  assert.throws(() => validateRedactedEvidence(JSON.stringify({ sha256: unknown })), /High-entropy/);
 });
 
 test('file redaction preserves only paths bound by a valid source inventory self-hash', () => {
@@ -93,8 +100,8 @@ test('file redaction preserves only paths bound by a valid source inventory self
     const identity = {
       commit: 'a'.repeat(40),
       tree: 'b'.repeat(40),
-      pgImage: 'postgres@sha256:' + 'c'.repeat(64),
-      redisImage: 'redis@sha256:' + 'd'.repeat(64),
+      pgImage: 'sha256:' + 'c'.repeat(64),
+      redisImage: 'sha256:' + 'd'.repeat(64),
       files: [{ path: 'mobile/scripts/verify-e2e-release-boundary.cjs', bytes: 10, mode: '644', sha256: 'e'.repeat(64) }],
     };
     const canonical = (value) => {
@@ -131,6 +138,88 @@ test('file redaction fails closed on oversized input and never leaves an output'
     fs.writeFileSync(input, Buffer.alloc((8 * 1024 * 1024) + 1, 65), { mode: 0o600 });
     assert.throws(() => redactEvidenceFile(input, output), /bounded size/);
     assert.equal(fs.existsSync(output), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('raw backend, gateway, build and Maestro logs redact spoofed hash fields', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-redactor-spoof-'));
+  try {
+    for (const name of ['backend.log', 'gateway.log', 'xcode-build-settings.log', 'maestro-offline.raw.log']) {
+      const unknown = crypto.randomBytes(32).toString('hex');
+      const input = path.join(root, name);
+      const output = path.join(root, `${name}.redacted`);
+      fs.writeFileSync(input, JSON.stringify({ sha256: unknown, sourceSha256: unknown, commit: unknown.slice(0, 40) }), { mode: 0o600 });
+      redactEvidenceFile(input, output);
+      const redacted = fs.readFileSync(output, 'utf8');
+      assert.doesNotMatch(redacted, new RegExp(unknown));
+      assert.match(redacted, /REDACTED_HIGH_ENTROPY/);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('known native summary preserves only hashes at its validated schema paths', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-redactor-native-'));
+  try {
+    const trusted = crypto.randomBytes(32).toString('hex');
+    const spoofed = crypto.randomBytes(32).toString('hex');
+    const summary = {
+      schemaVersion: 1,
+      status: 'PASS',
+      sourceCommit: crypto.randomBytes(20).toString('hex'),
+      platform: 'IOS_SIMULATOR',
+      application: {
+        bundleIdentifier: 'com.neryth.cmms',
+        binarySha256: trusted,
+        jsBundleSha256: trusted,
+        privacyManifestSha256: trusted,
+      },
+      cameraFixture: { sourceSha256: trusted, expectedSanitizedSha256: trusted, exifExpected: false },
+      diagnostic: { sha256: spoofed },
+    };
+    const input = path.join(root, 'native-summary.json');
+    const output = path.join(root, 'redacted.json');
+    fs.writeFileSync(input, JSON.stringify(summary), { mode: 0o600 });
+    redactEvidenceFile(input, output);
+    const redacted = fs.readFileSync(output, 'utf8');
+    assert.match(redacted, new RegExp(trusted));
+    assert.doesNotMatch(redacted, new RegExp(spoofed));
+    assert.match(redacted, /REDACTED_HIGH_ENTROPY/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('known manifest and config preserve their receipt-bound identities but redact extra spoof fields', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-redactor-config-'));
+  try {
+    const runNonce = crypto.randomBytes(16).toString('hex');
+    const databaseFingerprint = crypto.randomBytes(32).toString('hex');
+    const spoofed = crypto.randomBytes(32).toString('hex');
+    const commit = crypto.randomBytes(20).toString('hex');
+    const tree = crypto.randomBytes(20).toString('hex');
+    const files = [
+      ['manifest.json', {
+        schemaVersion: 1, runNonce, companyId: '00000000-0000-4000-8000-000000000001',
+        databaseFingerprint, fixture: {}, sha256: spoofed,
+      }, [databaseFingerprint]],
+      ['config.json', {
+        schemaVersion: 1, runNonce, commit, tree, gatewayPort: 41001, backendPort: 41002,
+        sha256: spoofed,
+      }, [commit, tree]],
+    ];
+    for (const [name, value, trusted] of files) {
+      const input = path.join(root, name);
+      const output = path.join(root, `${name}.redacted`);
+      fs.writeFileSync(input, JSON.stringify(value), { mode: 0o600 });
+      redactEvidenceFile(input, output);
+      const redacted = fs.readFileSync(output, 'utf8');
+      for (const identity of trusted) assert.match(redacted, new RegExp(identity));
+      assert.doesNotMatch(redacted, new RegExp(spoofed));
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

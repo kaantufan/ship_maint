@@ -113,16 +113,29 @@ export async function scheduleEvidenceUploadRetry(input: {
   evidence: EvidenceRecord;
   errorCode: string;
   now?: () => Date;
+  isRuntimeCurrent?: () => boolean;
 }): Promise<number> {
+  const assertRuntimeCurrent = () => {
+    if (input.isRuntimeCurrent && !input.isRuntimeCurrent()) {
+      throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+    }
+  };
+  assertRuntimeCurrent();
   const now = input.now?.() ?? new Date();
   const retryAt = new Date(now.getTime() + EVIDENCE_UPLOAD_RETRY_DELAY_MS);
-  const updated = await input.database.runAsync(
-    `UPDATE evidence_upload_attempt SET state='RETRYABLE',retry_at=?,last_error_code=?,updated_at=?
-     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND state<>'COMPLETE'`,
-    retryAt.toISOString(), input.errorCode, now.toISOString(), input.evidence.companyId,
-    input.evidence.principalId, input.evidence.facilityId, input.evidence.localId,
-  );
-  if (updated.changes !== 1) throw new Error('ATTACHMENT_UPLOAD_RETRY_PERSISTENCE_FAILED');
+  await input.database.withExclusiveTransactionAsync(async (transaction) => {
+    assertRuntimeCurrent();
+    const updated = await transaction.runAsync(
+      `UPDATE evidence_upload_attempt SET state='RETRYABLE',retry_at=?,last_error_code=?,updated_at=?
+       WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND state<>'COMPLETE'`,
+      retryAt.toISOString(), input.errorCode, now.toISOString(), input.evidence.companyId,
+      input.evidence.principalId, input.evidence.facilityId, input.evidence.localId,
+    );
+    assertRuntimeCurrent();
+    if (updated.changes !== 1) throw new Error('ATTACHMENT_UPLOAD_RETRY_PERSISTENCE_FAILED');
+    assertRuntimeCurrent();
+  });
+  assertRuntimeCurrent();
   return retryAt.getTime();
 }
 
@@ -155,6 +168,7 @@ export async function uploadSanitizedEvidence(input: {
   maxStatusPolls?: number;
   waitForPoll?: (attempt: number) => Promise<void>;
   checkpoint?: (name: string) => Promise<void>;
+  isRuntimeCurrent?: () => boolean;
 }): Promise<AttachmentCompletionReceipt | AvailableAttachmentReceipt> {
   const request = MobileAttachmentInitRequestSchema.parse(input.request);
   if (request.clientEvidenceId !== input.evidence.clientEvidenceId
@@ -254,6 +268,7 @@ export async function uploadSanitizedEvidence(input: {
     database: input.database,
     evidence: input.evidence,
     errorCode: 'ATTACHMENT_SCAN_PENDING',
+    ...(input.isRuntimeCurrent ? { isRuntimeCurrent: input.isRuntimeCurrent } : {}),
   });
   return receipt;
 }

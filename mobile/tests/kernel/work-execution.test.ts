@@ -28,8 +28,27 @@ class WorkDatabase implements SqlDatabase {
       attachmentId: ids.attachmentId, state: 'AVAILABLE', scannerStatus: 'CLEAN', available: true,
     } }),
   };
+  private deferredRun: {
+    pattern: RegExp;
+    started: () => void;
+    release: Promise<void>;
+  } | null = null;
+  deferNextRun(pattern: RegExp): { started: Promise<void>; release: () => void } {
+    let started!: () => void;
+    let release!: () => void;
+    const startedPromise = new Promise<void>((resolve) => { started = resolve; });
+    const releasePromise = new Promise<void>((resolve) => { release = resolve; });
+    this.deferredRun = { pattern, started, release: releasePromise };
+    return { started: startedPromise, release };
+  }
   async execAsync() {}
   async runAsync(sql: string, ...params: any[]) {
+    if (this.deferredRun?.pattern.test(sql)) {
+      const deferred = this.deferredRun;
+      this.deferredRun = null;
+      deferred.started();
+      await deferred.release;
+    }
     this.runs.push({ sql, params });
     if (sql.includes('INSERT INTO work_item')) this.storedPayload = params[8];
     if (sql.includes('INSERT INTO operation_envelope')) {
@@ -65,7 +84,28 @@ class WorkDatabase implements SqlDatabase {
     }
     return [] as T[];
   }
-  async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>) { await task(this); this.committed = true; }
+  async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>) {
+    const snapshot = {
+      runs: [...this.runs],
+      storedPayload: this.storedPayload,
+      receipt: this.receipt && { ...this.receipt },
+      committed: this.committed,
+      operationRows: this.operationRows.map((row) => ({ ...row })),
+      stages: new Map([...this.stages].map(([key, value]) => [key, { ...value }])),
+    };
+    try {
+      await task(this);
+      this.committed = true;
+    } catch (error) {
+      this.runs = snapshot.runs;
+      this.storedPayload = snapshot.storedPayload;
+      this.receipt = snapshot.receipt;
+      this.committed = snapshot.committed;
+      this.operationRows = snapshot.operationRows;
+      this.stages = snapshot.stages;
+      throw error;
+    }
+  }
   async closeAsync() {}
 }
 
@@ -365,5 +405,46 @@ describe('P0 work execution adapter', () => {
     expect(corrected.correctionForOpId).toBe('00000000-0000-4000-8000-000000000099');
     expect(corrected.submissionOperationIds).toHaveLength(7);
     expect(database.runs.filter(({ sql }) => sql.includes('INSERT INTO operation_envelope'))).toHaveLength(1);
+  });
+
+  it('rolls back a stage transition that resolves after its runtime generation is fenced', async () => {
+    const database = new WorkDatabase();
+    const pending = await queueWorkDraftOffline(database, completeDraft());
+    let current = true;
+    const guardedContext = { ...context(database), isRuntimeCurrent: () => current };
+    const sealed = await sealQueuedWorkForSync(guardedContext, pending, availableAttachment);
+    expect(database.stages.get(0)?.state).toBe('SEALED');
+    const payloadBeforeRace = database.storedPayload;
+    const gate = database.deferNextRun(/UPDATE work_submission_stage SET state='APPLIED'/);
+    const advancement = advanceQueuedWorkForSync(guardedContext, { ...sealed, status: 'APPLIED' });
+    await gate.started;
+
+    current = false;
+    gate.release();
+
+    await expect(advancement).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    expect(database.stages.get(0)?.state).toBe('SEALED');
+    expect(database.storedPayload).toBe(payloadBeforeRace);
+    expect(JSON.parse(database.storedPayload!).status).toBe('QUEUED');
+  });
+
+  it('rolls back a partially inserted journal batch when sealing outlives its runtime generation', async () => {
+    const database = new WorkDatabase();
+    const pending = await queueWorkDraftOffline(database, completeDraft());
+    let current = true;
+    const gate = database.deferNextRun(/INSERT INTO operation_envelope/);
+    const sealing = sealQueuedWorkForSync({
+      ...context(database),
+      isRuntimeCurrent: () => current,
+    }, pending, availableAttachment);
+    await gate.started;
+
+    current = false;
+    gate.release();
+
+    await expect(sealing).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    expect(database.operationRows).toHaveLength(0);
+    expect(database.stages.get(0)?.state).toBe('QUEUED');
+    expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO sync_batch'))).toBe(false);
   });
 });

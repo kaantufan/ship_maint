@@ -44,7 +44,14 @@ export async function sealQueuedBatch(input: {
   authorization: MobileOfflineAuthorizationContext;
   operations: readonly OperationDraft[];
   checkpoint?: (name: string) => Promise<void>;
+  isRuntimeCurrent?: () => boolean;
 }): Promise<MobileSyncBatchRequest> {
+  const assertRuntimeCurrent = () => {
+    if (input.isRuntimeCurrent && !input.isRuntimeCurrent()) {
+      throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+    }
+  };
+  assertRuntimeCurrent();
   if (input.offlineLeaseToken !== input.authorization.leaseToken) throw new Error('OFFLINE_LEASE_TOKEN_MISMATCH');
   if (input.operations.length < 1 || input.operations.length > MOBILE_MAX_BATCH_OPERATIONS) throw new Error('BATCH_SIZE_INVALID');
   const batchId = Crypto.randomUUID();
@@ -117,6 +124,7 @@ export async function sealQueuedBatch(input: {
   const wireBatchJson = JSON.stringify(batch);
   const wireSha256 = computeUtf8Sha256(wireBatchJson);
   await input.database.withExclusiveTransactionAsync(async (transaction) => {
+    assertRuntimeCurrent();
     for (const operation of operations) {
       await transaction.runAsync(
         `INSERT INTO operation_envelope(op_id,batch_id,device_id,principal_id,company_id,facility_id,authz_version,
@@ -129,10 +137,12 @@ export async function sealQueuedBatch(input: {
         operation.clientTimestamp, operation.payloadHash, operation.idempotencyKey, operation.deviceSignature,
         canonicalMobileJson(operation.payload), new Date().toISOString(),
       );
+      assertRuntimeCurrent();
       await transaction.runAsync(
         `INSERT INTO operation_status(op_id,state,updated_at) VALUES (?,'QUEUED',?)`,
         operation.opId, new Date().toISOString(),
       );
+      assertRuntimeCurrent();
     }
     // All parent envelopes exist before dependency edges are inserted. This
     // keeps caller order irrelevant while preserving the signed array order.
@@ -141,6 +151,7 @@ export async function sealQueuedBatch(input: {
         await transaction.runAsync(
           'INSERT INTO operation_dependency(op_id,dependency_op_id) VALUES (?,?)', operation.opId, dependencyId,
         );
+        assertRuntimeCurrent();
       }
     }
     await transaction.runAsync(
@@ -149,18 +160,23 @@ export async function sealQueuedBatch(input: {
       batchId, input.companyId, input.principalId, input.facilityId, input.offlineLeaseToken,
       digest, operations.length, new Date().toISOString(),
     );
+    assertRuntimeCurrent();
     await transaction.runAsync(
       `INSERT INTO sync_batch_wire(batch_id,client_timestamp,operation_order_json,wire_batch_json,wire_sha256,created_at)
        VALUES (?,?,?,?,?,?)`,
       batchId, clientTimestamp, JSON.stringify(operations.map((operation) => operation.opId)),
       wireBatchJson, wireSha256, new Date().toISOString(),
     );
+    assertRuntimeCurrent();
     await transaction.runAsync(
       `INSERT INTO sync_batch_runtime(batch_id,state,attempt_count,updated_at) VALUES (?,'QUEUED',0,?)`,
       batchId, new Date().toISOString(),
     );
+    assertRuntimeCurrent();
   });
+  assertRuntimeCurrent();
   await input.checkpoint?.('journal-batch-durable');
+  assertRuntimeCurrent();
   return batch;
 }
 

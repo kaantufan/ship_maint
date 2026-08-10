@@ -900,6 +900,7 @@ export class ProductionMobileRuntime {
         evidence: draft.evidence!,
         maxStatusPolls: 5,
         waitForPoll: () => new Promise((resolve) => setTimeout(resolve, 2_000)),
+        isRuntimeCurrent: () => !this.logoutFenced && this.vault === vault,
       });
       if (this.logoutFenced || this.vault !== vault) return;
       if (!isAvailableAttachmentReceipt(receipt)) {
@@ -928,6 +929,7 @@ export class ProductionMobileRuntime {
         authzVersion: bootstrap.principal.authzVersion,
         offlineLeaseToken: authorization.leaseToken,
         role: bootstrap.principal.role as WorkExecutionRole,
+        isRuntimeCurrent: () => !this.logoutFenced && this.vault === vault,
       }, draft, receipt);
       if (this.logoutFenced || this.vault !== vault) return;
       this.publish({ draft: sealed });
@@ -944,6 +946,7 @@ export class ProductionMobileRuntime {
           evidence: draft.evidence!,
           errorCode: errorCode(error),
           now: () => new Date(this.wallNow()),
+          isRuntimeCurrent: () => !this.logoutFenced && this.vault === vault,
         });
       } catch (retryError) {
         if (errorCode(retryError) !== 'ATTACHMENT_UPLOAD_RETRY_PERSISTENCE_FAILED') throw retryError;
@@ -975,7 +978,9 @@ export class ProductionMobileRuntime {
         authzVersion: this.bootstrap.principal.authzVersion,
         offlineLeaseToken: this.authorization.leaseToken,
         role: this.bootstrap.principal.role as WorkExecutionRole,
+        isRuntimeCurrent: () => !this.logoutFenced && this.vault === vault,
       }, updated);
+      if (this.logoutFenced || this.vault !== vault) return;
       this.publish({ draft: updated });
       if (!this.logoutFenced && updated.status === 'QUEUED' && updated.batchId) {
         await this.syncEngine?.kick(updated.batchId);

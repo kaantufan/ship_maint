@@ -12,6 +12,7 @@ import {
   buildEvidenceInitRequest,
   isAvailableAttachmentReceipt,
   readEvidenceUploadRetryAt,
+  scheduleEvidenceUploadRetry,
   uploadSanitizedEvidence,
 } from '@/evidence/upload';
 import type { SqlDatabase } from '@/db/types';
@@ -60,8 +61,27 @@ class Database implements SqlDatabase {
     state: string;
     retry_at: string | null;
   } | null = null;
+  private deferredRun: {
+    pattern: RegExp;
+    started: () => void;
+    release: Promise<void>;
+  } | null = null;
+  deferNextRun(pattern: RegExp): { started: Promise<void>; release: () => void } {
+    let started!: () => void;
+    let release!: () => void;
+    const startedPromise = new Promise<void>((resolve) => { started = resolve; });
+    const releasePromise = new Promise<void>((resolve) => { release = resolve; });
+    this.deferredRun = { pattern, started, release: releasePromise };
+    return { started: startedPromise, release };
+  }
   async execAsync() {}
   async runAsync(sql: string, ...params: any[]) {
+    if (this.deferredRun?.pattern.test(sql)) {
+      const deferred = this.deferredRun;
+      this.deferredRun = null;
+      deferred.started();
+      await deferred.release;
+    }
     this.runs.push({ sql, params });
     if (sql.includes('INSERT INTO evidence_upload_attempt')) {
       this.uploadAttempt = {
@@ -86,7 +106,19 @@ class Database implements SqlDatabase {
     return { count: this.count } as T;
   }
   async getAllAsync<T>() { return this.stagingRows as T[]; }
-  async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>) { await task(this); }
+  async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>) {
+    const snapshot = {
+      runs: [...this.runs],
+      uploadAttempt: this.uploadAttempt && { ...this.uploadAttempt },
+    };
+    try {
+      await task(this);
+    } catch (error) {
+      this.runs = snapshot.runs;
+      this.uploadAttempt = snapshot.uploadAttempt;
+      throw error;
+    }
+  }
   async closeAsync() {}
 }
 
@@ -403,6 +435,39 @@ describe('private evidence pipeline', () => {
     expect(retryAt).not.toBeNull();
     expect(database.runs.some(({ sql, params }) => sql.includes("state='RETRYABLE'")
       && params.includes('ATTACHMENT_SCAN_PENDING'))).toBe(true);
+  });
+
+  it('rolls back retry persistence when the owning runtime is fenced during the update', async () => {
+    const evidence = {
+      ...scope, localId: '00000000-0000-4000-8000-000000000094',
+      clientEvidenceId: '00000000-0000-4000-8000-000000000094',
+      idempotencyKey: '00000000-0000-4000-8000-000000000094',
+      opaqueFileName: '00000000-0000-4000-8000-000000000094.bin', mimeType: 'image/jpeg' as const,
+      plaintextSha256: 'd'.repeat(64), plaintextByteSize: 100, ciphertextByteSize: 128,
+      state: 'READY' as const, createdAt: '2026-08-05T00:00:00.000Z',
+    };
+    const database = new Database();
+    database.uploadAttempt = {
+      attachment_id: '00000000-0000-4000-8000-000000000084',
+      upload_id: 'upload-race', completion_json: '{}', state: 'PARTS_UPLOADED', retry_at: null,
+    };
+    let current = true;
+    const gate = database.deferNextRun(/state='RETRYABLE'/);
+    const scheduling = scheduleEvidenceUploadRetry({
+      database,
+      evidence,
+      errorCode: 'ATTACHMENT_UPLOAD_FAILED',
+      now: () => new Date('2026-08-05T00:00:00.000Z'),
+      isRuntimeCurrent: () => current,
+    });
+    await gate.started;
+
+    current = false;
+    gate.release();
+
+    await expect(scheduling).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    expect(database.uploadAttempt).toMatchObject({ state: 'PARTS_UPLOADED', retry_at: null });
+    expect(database.runs.some(({ sql }) => sql.includes("state='RETRYABLE'"))).toBe(false);
   });
 
   it('resumes completion after process loss without persisting or requesting provider URLs again', async () => {

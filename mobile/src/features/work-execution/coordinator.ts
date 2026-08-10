@@ -30,9 +30,32 @@ export type WorkSubmissionContext = {
   randomId?: () => string;
   now?: () => Date;
   checkpoint?: (name: string) => Promise<void>;
+  isRuntimeCurrent?: () => boolean;
 };
 
 const CHECKLIST_OPERATIONS_PER_STAGE = 50;
+
+function assertRuntimeCurrent(context: Pick<WorkSubmissionContext, 'isRuntimeCurrent'>): void {
+  if (context.isRuntimeCurrent && !context.isRuntimeCurrent()) {
+    throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+  }
+}
+
+async function withCurrentSubmissionTransaction(
+  context: WorkSubmissionContext,
+  task: (database: SqlDatabase, assertCurrent: () => void) => Promise<void>,
+): Promise<void> {
+  assertRuntimeCurrent(context);
+  await context.database.withExclusiveTransactionAsync(async (transaction) => {
+    const assertCurrent = () => assertRuntimeCurrent(context);
+    assertCurrent();
+    await task(transaction, assertCurrent);
+    // Throwing before the transaction callback returns makes SQLite roll back
+    // mutations whose owning runtime was fenced while an awaited write ran.
+    assertCurrent();
+  });
+  assertRuntimeCurrent(context);
+}
 
 function finalOperationCount(draft: WorkExecutionDraft): number {
   return 3
@@ -73,12 +96,14 @@ async function persistSubmissionPlan(
   draft: WorkExecutionDraft,
   operationIds: readonly string[],
   now: string,
+  assertCurrent: () => void = () => undefined,
 ): Promise<void> {
   await database.runAsync(
     `DELETE FROM work_submission_stage
      WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=?`,
     draft.companyId, draft.principalId, draft.facilityId, draft.localId,
   );
+  assertCurrent();
   for (let stage = 0; stage < submissionStageCount(draft.checklist.length); stage += 1) {
     await database.runAsync(
       `INSERT INTO work_submission_stage(company_id,principal_id,facility_id,local_id,stage_index,state,
@@ -86,6 +111,7 @@ async function persistSubmissionPlan(
       draft.companyId, draft.principalId, draft.facilityId, draft.localId, stage,
       JSON.stringify(stageOperationIds(draft.checklist.length, operationIds, stage)), now,
     );
+    assertCurrent();
   }
 }
 
@@ -141,6 +167,7 @@ export async function sealQueuedWorkForSync(
   draft: WorkExecutionDraft,
   availableAttachment: AvailableAttachmentReceipt,
 ): Promise<WorkExecutionDraft> {
+  assertRuntimeCurrent(context);
   if (!canExecuteAssignedWork(context.role)) throw new Error('WORK_EXECUTION_FORBIDDEN');
   if (draft.companyId !== context.authorization.principal.companyId
     || draft.principalId !== context.authorization.principal.principalId
@@ -161,6 +188,7 @@ export async function sealQueuedWorkForSync(
      WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND tombstone=0`,
     draft.companyId, draft.principalId, draft.facilityId, draft.evidence.localId,
   );
+  assertRuntimeCurrent(context);
   let durableReceipt: ReturnType<typeof parseAttachmentCompletionReceipt> | null = null;
   let durablePayloadScopeMatches = false;
   try {
@@ -213,14 +241,18 @@ export async function sealQueuedWorkForSync(
     updatedAt: now,
   };
   if (!draft.submissionOperationIds) {
-    await context.database.withExclusiveTransactionAsync(async (transaction) => {
+    await withCurrentSubmissionTransaction(context, async (transaction, assertCurrent) => {
       await persistWorkDraft(transaction, prepared);
-      await persistSubmissionPlan(transaction, prepared, operationIds, now);
+      assertCurrent();
+      await persistSubmissionPlan(transaction, prepared, operationIds, now, assertCurrent);
     });
   } else if (draft.remoteAttachmentId !== prepared.remoteAttachmentId
     || draft.submissionStage !== prepared.submissionStage
     || draft.submissionBatchIds === null) {
-    await persistWorkDraft(context.database, prepared);
+    await withCurrentSubmissionTransaction(context, async (transaction, assertCurrent) => {
+      await persistWorkDraft(transaction, prepared);
+      assertCurrent();
+    });
   }
   const plannedStage = await context.database.getFirstAsync<{
     state: string;
@@ -231,6 +263,7 @@ export async function sealQueuedWorkForSync(
      WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND stage_index=?`,
     prepared.companyId, prepared.principalId, prepared.facilityId, prepared.localId, currentStage,
   );
+  assertRuntimeCurrent(context);
   let plannedIds: unknown;
   try { plannedIds = JSON.parse(plannedStage?.operation_ids_json ?? 'null'); } catch { plannedIds = null; }
   if (!plannedStage || plannedStage.state === 'QUARANTINED'
@@ -242,6 +275,7 @@ export async function sealQueuedWorkForSync(
      WHERE company_id=? AND principal_id=? AND facility_id=? AND op_id IN (${currentOperationIds.map(() => '?').join(',')})`,
     prepared.companyId, prepared.principalId, prepared.facilityId, ...currentOperationIds,
   );
+  assertRuntimeCurrent(context);
   if (recoveredRows.length > 0) {
     const batchIds = new Set(recoveredRows.map((row) => row.batch_id));
     const recoveredIds = new Set(recoveredRows.map((row) => row.op_id));
@@ -256,16 +290,19 @@ export async function sealQueuedWorkForSync(
       submissionBatchIds: [...new Set([...(prepared.submissionBatchIds ?? []), recoveredBatchId])],
       status: 'QUEUED', updatedAt: now,
     };
-    await context.database.withExclusiveTransactionAsync(async (transaction) => {
+    await withCurrentSubmissionTransaction(context, async (transaction, assertCurrent) => {
       const stageUpdate = await transaction.runAsync(
         `UPDATE work_submission_stage SET state='SEALED',batch_id=?,updated_at=?
          WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND stage_index=? AND state IN ('QUEUED','SEALED')`,
         recoveredBatchId, now, recovered.companyId, recovered.principalId, recovered.facilityId,
         recovered.localId, currentStage,
       );
+      assertCurrent();
       if (stageUpdate.changes !== 1) throw new Error('WORK_SUBMISSION_STAGE_UPDATE_FAILED');
       await persistWorkDraft(transaction, recovered);
+      assertCurrent();
     });
+    assertRuntimeCurrent(context);
     return recovered;
   }
   const checklistStages = Math.ceil(draft.checklist.length / CHECKLIST_OPERATIONS_PER_STAGE);
@@ -339,7 +376,9 @@ export async function sealQueuedWorkForSync(
     authorization: context.authorization,
     operations,
     ...(context.checkpoint ? { checkpoint: context.checkpoint } : {}),
+    ...(context.isRuntimeCurrent ? { isRuntimeCurrent: context.isRuntimeCurrent } : {}),
   });
+  assertRuntimeCurrent(context);
   const sealed: WorkExecutionDraft = {
     ...prepared,
     batchId: batch.batchId,
@@ -347,15 +386,18 @@ export async function sealQueuedWorkForSync(
     status: 'QUEUED',
     updatedAt: now,
   };
-  await context.database.withExclusiveTransactionAsync(async (transaction) => {
+  await withCurrentSubmissionTransaction(context, async (transaction, assertCurrent) => {
     const stageUpdate = await transaction.runAsync(
       `UPDATE work_submission_stage SET state='SEALED',batch_id=?,updated_at=?
        WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND stage_index=? AND state='QUEUED'`,
       batch.batchId, now, sealed.companyId, sealed.principalId, sealed.facilityId, sealed.localId, currentStage,
     );
+    assertCurrent();
     if (stageUpdate.changes !== 1) throw new Error('WORK_SUBMISSION_STAGE_UPDATE_FAILED');
     await persistWorkDraft(transaction, sealed);
+    assertCurrent();
   });
+  assertRuntimeCurrent(context);
   return sealed;
 }
 
@@ -363,6 +405,7 @@ export async function advanceQueuedWorkForSync(
   context: WorkSubmissionContext,
   draft: WorkExecutionDraft,
 ): Promise<WorkExecutionDraft> {
+  assertRuntimeCurrent(context);
   if (draft.status !== 'APPLIED' || !draft.batchId || draft.submissionStage === null
     || !draft.submissionOperationIds || !draft.submissionBatchIds) {
     throw new Error('WORK_SUBMISSION_ADVANCE_INVALID');
@@ -370,7 +413,7 @@ export async function advanceQueuedWorkForSync(
   const totalStages = submissionStageCount(draft.checklist.length);
   const now = (context.now?.() ?? new Date()).toISOString();
   if (draft.submissionStage === totalStages - 1) {
-    await context.database.withExclusiveTransactionAsync(async (transaction) => {
+    await withCurrentSubmissionTransaction(context, async (transaction, assertCurrent) => {
       const stageUpdate = await transaction.runAsync(
         `UPDATE work_submission_stage SET state='APPLIED',updated_at=?
          WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND stage_index=?
@@ -378,9 +421,12 @@ export async function advanceQueuedWorkForSync(
         now, draft.companyId, draft.principalId, draft.facilityId, draft.localId,
         draft.submissionStage!, draft.batchId!,
       );
+      assertCurrent();
       if (stageUpdate.changes !== 1) throw new Error('WORK_SUBMISSION_STAGE_UPDATE_FAILED');
       await persistWorkDraft(transaction, draft);
+      assertCurrent();
     });
+    assertRuntimeCurrent(context);
     return draft;
   }
   const pending: WorkExecutionDraft = {
@@ -390,7 +436,7 @@ export async function advanceQueuedWorkForSync(
     status: 'PENDING_EVIDENCE',
     updatedAt: now,
   };
-  await context.database.withExclusiveTransactionAsync(async (transaction) => {
+  await withCurrentSubmissionTransaction(context, async (transaction, assertCurrent) => {
     const stageUpdate = await transaction.runAsync(
       `UPDATE work_submission_stage SET state='APPLIED',updated_at=?
        WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND stage_index=?
@@ -398,9 +444,12 @@ export async function advanceQueuedWorkForSync(
       now, draft.companyId, draft.principalId, draft.facilityId, draft.localId,
       draft.submissionStage!, draft.batchId!,
     );
+    assertCurrent();
     if (stageUpdate.changes !== 1) throw new Error('WORK_SUBMISSION_STAGE_UPDATE_FAILED');
     await persistWorkDraft(transaction, pending);
+    assertCurrent();
   });
+  assertRuntimeCurrent(context);
   if (!draft.remoteAttachmentId) throw new Error('WORK_ATTACHMENT_DURABILITY_MISMATCH');
   return sealQueuedWorkForSync(
     context,

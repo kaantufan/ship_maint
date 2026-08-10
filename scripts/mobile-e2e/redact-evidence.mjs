@@ -8,13 +8,9 @@ const MAX_INPUT_BYTES = 8 * 1024 * 1024;
 const SECRET_KEY = '(?:authorization|cookie|set-cookie|password|passphrase|token|access[_-]?token|refresh[_-]?token|challenge[_-]?token|workspace[_-]?token|lease[_-]?token|jwt|secret|signature|sig|cap(?:ability)?|api[_-]?key|uploadId)';
 const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 const ENTROPY_PATTERN = /\b[A-Za-z0-9+/_=-]{40,512}\b/g;
-const SAFE_COMMIT_FIELDS = new Set(['commit', 'sourceCommit', 'tree']);
-const SAFE_DIGEST_FIELDS = new Set([
-  'binarySha256', 'configSha256', 'databaseFingerprint', 'expectedSanitizedSha256',
-  'jsBundleSha256', 'junitSha256', 'manifestSha256', 'privacyManifestSha256',
-  'receiptSha256', 'scopeDigestSha256', 'sha256', 'sourceSha256', 'startToken',
-]);
-const SAFE_IMAGE_FIELDS = new Set(['pgImage', 'redisImage']);
+const COMMIT_PATTERN = /^[0-9a-f]{40}$/i;
+const SHA256_PATTERN = /^[0-9a-f]{64}$/i;
+const IMAGE_PATTERN = /^sha256:([0-9a-f]{64})$/i;
 
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -31,16 +27,9 @@ function entropy(value) {
   return result;
 }
 
-function isSafeEvidenceIdentifier(value, offset, source, safeRepositoryPaths) {
+function isSafeEvidenceIdentifier(value, offset, source, safeRepositoryPaths, safeIdentifiers) {
+  if (safeIdentifiers.has(value)) return true;
   const before = source.slice(Math.max(0, offset - 96), offset);
-  const after = source.slice(offset + value.length);
-  const field = /"([A-Za-z][A-Za-z0-9]*)"\s*:\s*"([^"\\]*)$/.exec(before);
-  if (/^[0-9a-f]{40}$/i.test(value) && after.startsWith('"')
-      && field && field[2] === '' && SAFE_COMMIT_FIELDS.has(field[1])) return true;
-  if (/^[0-9a-f]{64}$/i.test(value) && after.startsWith('"') && field) {
-    if (field[2] === '' && SAFE_DIGEST_FIELDS.has(field[1])) return true;
-    if (SAFE_IMAGE_FIELDS.has(field[1]) && /^(?:postgres|redis)?@?sha256:$/.test(field[2])) return true;
-  }
   const suffix = /^([A-Za-z0-9._()/-]*)"/.exec(source.slice(offset + value.length));
   const completePath = suffix ? `${value}${suffix[1]}` : '';
   if (/"path"\s*:\s*"$/.test(before) && safeRepositoryPaths.has(completePath)) return true;
@@ -56,30 +45,127 @@ function canonical(value) {
   return JSON.stringify(value);
 }
 
-function validatedSourceInventoryPaths(inputPath, input) {
-  if (path.basename(inputPath) !== 'source-inventory.json') return new Set();
-  let inventory;
-  try {
-    inventory = JSON.parse(input);
-  } catch {
-    throw new Error('Source inventory evidence is not valid JSON');
+function parseJsonObject(input, artifactName) {
+  let value;
+  try { value = JSON.parse(input); } catch {
+    throw new Error(`${artifactName} evidence is not valid JSON`);
   }
-  const { schemaVersion, sourceSha256, ...identity } = inventory;
-  if (schemaVersion !== 1 || !/^[0-9a-f]{64}$/i.test(sourceSha256 ?? '')
-      || crypto.createHash('sha256').update(canonical(identity)).digest('hex') !== sourceSha256
-      || !Array.isArray(identity.files)) {
-    throw new Error('Source inventory evidence failed its self-hash boundary');
+  if (!value || Array.isArray(value) || typeof value !== 'object') {
+    throw new Error(`${artifactName} evidence is not an object`);
   }
-  const paths = new Set();
-  for (const file of identity.files) {
-    if (!file || typeof file.path !== 'string'
-        || !/^(?:backend|mobile|scripts|shared)\/[A-Za-z0-9._()/-]+$/.test(file.path)
-        || path.posix.normalize(file.path) !== file.path) {
-      throw new Error('Source inventory evidence contains an unsafe path');
+  return value;
+}
+
+function addCommit(identifiers, value, artifactName) {
+  if (!COMMIT_PATTERN.test(value ?? '')) throw new Error(`${artifactName} evidence has an invalid commit identity`);
+  identifiers.add(value);
+}
+
+function addSha256(identifiers, value, artifactName) {
+  if (!SHA256_PATTERN.test(value ?? '')) throw new Error(`${artifactName} evidence has an invalid SHA-256 identity`);
+  identifiers.add(value);
+}
+
+function validatedArtifactContext(inputPath, input) {
+  const artifactName = path.basename(inputPath);
+  const context = { paths: new Set(), identifiers: new Set() };
+  if (artifactName === 'source-inventory.json') {
+    const inventory = parseJsonObject(input, 'Source inventory');
+    const { schemaVersion, sourceSha256, ...identity } = inventory;
+    if (schemaVersion !== 1 || !SHA256_PATTERN.test(sourceSha256 ?? '')
+        || crypto.createHash('sha256').update(canonical(identity)).digest('hex') !== sourceSha256
+        || !Array.isArray(identity.files)) {
+      throw new Error('Source inventory evidence failed its self-hash boundary');
     }
-    paths.add(file.path);
+    addCommit(context.identifiers, identity.commit, artifactName);
+    addCommit(context.identifiers, identity.tree, artifactName);
+    addSha256(context.identifiers, sourceSha256, artifactName);
+    for (const image of [identity.pgImage, identity.redisImage]) {
+      const match = IMAGE_PATTERN.exec(image ?? '');
+      if (!match) throw new Error('Source inventory evidence has an invalid image identity');
+      context.identifiers.add(match[1]);
+    }
+    for (const file of identity.files) {
+      if (!file || typeof file.path !== 'string'
+          || !/^(?:backend|mobile|scripts|shared)\/[A-Za-z0-9._()/-]+$/.test(file.path)
+          || path.posix.normalize(file.path) !== file.path
+          || !Number.isSafeInteger(file.bytes) || file.bytes < 0
+          || !/^(?:644|755)$/.test(file.mode ?? '')) {
+        throw new Error('Source inventory evidence contains an unsafe file entry');
+      }
+      addSha256(context.identifiers, file.sha256, artifactName);
+      context.paths.add(file.path);
+    }
+    return context;
   }
-  return paths;
+
+  if (artifactName === 'manifest.json') {
+    const value = parseJsonObject(input, 'Fixture manifest');
+    if (value.schemaVersion !== 1 || !/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '')
+        || typeof value.companyId !== 'string' || !value.fixture || typeof value.fixture !== 'object') {
+      throw new Error('Fixture manifest evidence failed its schema boundary');
+    }
+    addSha256(context.identifiers, value.databaseFingerprint, artifactName);
+    context.identifiers.add(value.runNonce);
+    return context;
+  }
+
+  if (artifactName === 'config.json') {
+    const value = parseJsonObject(input, 'Run configuration');
+    if (value.schemaVersion !== 1 || !/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '')
+        || typeof value.gatewayPort !== 'number' || typeof value.backendPort !== 'number') {
+      throw new Error('Run configuration evidence failed its schema boundary');
+    }
+    context.identifiers.add(value.runNonce);
+    addCommit(context.identifiers, value.commit, artifactName);
+    addCommit(context.identifiers, value.tree, artifactName);
+    return context;
+  }
+
+  if (artifactName === 'native-summary.json') {
+    const value = parseJsonObject(input, 'Native summary');
+    if (value.schemaVersion !== 1 || value.status !== 'PASS' || value.platform !== 'IOS_SIMULATOR'
+        || value.application?.bundleIdentifier !== 'com.neryth.cmms'
+        || value.cameraFixture?.exifExpected !== false) {
+      throw new Error('Native summary evidence failed its schema boundary');
+    }
+    addCommit(context.identifiers, value.sourceCommit, artifactName);
+    for (const digest of [
+      value.application.binarySha256,
+      value.application.jsBundleSha256,
+      value.application.privacyManifestSha256,
+      value.cameraFixture.sourceSha256,
+      value.cameraFixture.expectedSanitizedSha256,
+    ]) addSha256(context.identifiers, digest, artifactName);
+    return context;
+  }
+
+  if (artifactName === 'native-db-verification.json') {
+    const value = parseJsonObject(input, 'Native database verification');
+    if (value.schemaVersion !== 1 || value.status !== 'PASS' || value.attachment?.state !== 'AVAILABLE'
+        || value.attachment?.scannerStatus !== 'CLEAN' || value.attachment?.exifPresent !== false) {
+      throw new Error('Native database verification evidence failed its schema boundary');
+    }
+    addSha256(context.identifiers, value.attachment.sha256, artifactName);
+    return context;
+  }
+
+  const maestro = /^maestro-(offline|relaunch|reconnect)-summary\.json$/.exec(artifactName);
+  if (maestro) {
+    const value = parseJsonObject(input, 'Maestro summary');
+    const flows = {
+      offline: 'P0 offline submit',
+      relaunch: 'P0 durable relaunch recovery',
+      reconnect: 'P0 reconnect to immutable applied receipt',
+    };
+    if (value.schemaVersion !== 1 || value.status !== 'PASS' || value.expectedFlow !== flows[maestro[1]]
+        || !Number.isSafeInteger(value.tests) || value.tests < 1
+        || value.failures !== 0 || value.errors !== 0 || value.skipped !== 0) {
+      throw new Error('Maestro summary evidence failed its schema boundary');
+    }
+    addSha256(context.identifiers, value.junitSha256, artifactName);
+  }
+  return context;
 }
 
 function secretValues(secretFiles) {
@@ -95,7 +181,7 @@ function secretValues(secretFiles) {
   return [...values].sort((left, right) => right.length - left.length);
 }
 
-export function redactEvidence(input, knownSecrets = [], safeRepositoryPaths = new Set()) {
+export function redactEvidence(input, knownSecrets = [], safeRepositoryPaths = new Set(), safeIdentifiers = new Set()) {
   let output = input;
   for (const secret of knownSecrets) {
     const variants = new Set([secret, encodeURIComponent(secret), Buffer.from(secret).toString('base64')]);
@@ -113,7 +199,7 @@ export function redactEvidence(input, knownSecrets = [], safeRepositoryPaths = n
     .replace(/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]')
     .replace(JWT_PATTERN, '[REDACTED_JWT]')
     .replace(ENTROPY_PATTERN, (candidate, offset, source) => {
-      if (isSafeEvidenceIdentifier(candidate, offset, source, safeRepositoryPaths) || /^\[REDACTED_[A-Z_]+\]$/.test(candidate)) return candidate;
+      if (isSafeEvidenceIdentifier(candidate, offset, source, safeRepositoryPaths, safeIdentifiers) || /^\[REDACTED_[A-Z_]+\]$/.test(candidate)) return candidate;
       return /^[0-9a-f]{40,128}$/i.test(candidate) || entropy(candidate) >= 4
         ? '[REDACTED_HIGH_ENTROPY]'
         : candidate;
@@ -121,7 +207,7 @@ export function redactEvidence(input, knownSecrets = [], safeRepositoryPaths = n
   return output;
 }
 
-export function validateRedactedEvidence(output, knownSecrets = [], safeRepositoryPaths = new Set()) {
+export function validateRedactedEvidence(output, knownSecrets = [], safeRepositoryPaths = new Set(), safeIdentifiers = new Set()) {
   for (const secret of knownSecrets) {
     for (const variant of [secret, encodeURIComponent(secret), Buffer.from(secret).toString('base64')]) {
       if (variant.length >= 8 && output.includes(variant)) throw new Error('Known secret remained after redaction');
@@ -137,7 +223,7 @@ export function validateRedactedEvidence(output, knownSecrets = [], safeReposito
   }
   for (const match of output.matchAll(ENTROPY_PATTERN)) {
     const candidate = match[0];
-    if (isSafeEvidenceIdentifier(candidate, match.index ?? 0, output, safeRepositoryPaths) || candidate.startsWith('REDACTED_')) continue;
+    if (isSafeEvidenceIdentifier(candidate, match.index ?? 0, output, safeRepositoryPaths, safeIdentifiers) || candidate.startsWith('REDACTED_')) continue;
     if (/^[0-9a-f]{40,128}$/i.test(candidate) || entropy(candidate) >= 4) {
       throw new Error('High-entropy credential-like value remained after redaction');
     }
@@ -153,9 +239,9 @@ export function redactEvidenceFile(inputPath, outputPath, secretFiles = []) {
   if (!outputParent.isDirectory() || outputParent.isSymbolicLink()) throw new Error('Evidence output directory is unsafe');
   const secrets = secretValues(secretFiles);
   const input = fs.readFileSync(inputPath, 'utf8');
-  const safeRepositoryPaths = validatedSourceInventoryPaths(inputPath, input);
-  const redacted = redactEvidence(input, secrets, safeRepositoryPaths);
-  validateRedactedEvidence(redacted, secrets, safeRepositoryPaths);
+  const artifact = validatedArtifactContext(inputPath, input);
+  const redacted = redactEvidence(input, secrets, artifact.paths, artifact.identifiers);
+  validateRedactedEvidence(redacted, secrets, artifact.paths, artifact.identifiers);
   const descriptor = fs.openSync(outputPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
   try {
     fs.writeFileSync(descriptor, redacted, 'utf8');

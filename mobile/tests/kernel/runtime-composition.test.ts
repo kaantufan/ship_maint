@@ -100,10 +100,32 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
   workQuarantineReason: string | null = null;
   evidenceRetryAt: string | null = null;
   evidenceRetryState: string | null = null;
+  syncReceipt: { state: string; change_state: string | null } | null = null;
+  workStageState: 'SEALED' | 'APPLIED' = 'SEALED';
   runs: { sql: string; params: unknown[] }[] = [];
+  private deferredRun: {
+    pattern: RegExp;
+    started: () => void;
+    release: Promise<void>;
+  } | null = null;
+
+  deferNextRun(pattern: RegExp): { started: Promise<void>; release: () => void } {
+    let started!: () => void;
+    let release!: () => void;
+    const startedPromise = new Promise<void>((resolve) => { started = resolve; });
+    const releasePromise = new Promise<void>((resolve) => { release = resolve; });
+    this.deferredRun = { pattern, started, release: releasePromise };
+    return { started: startedPromise, release };
+  }
 
   async execAsync() {}
   async runAsync(sql: string, ...params: any[]) {
+    if (this.deferredRun?.pattern.test(sql)) {
+      const deferred = this.deferredRun;
+      this.deferredRun = null;
+      deferred.started();
+      await deferred.release;
+    }
     this.runs.push({ sql, params });
     if (sql.includes('INSERT INTO work_item')) {
       this.workSyncState = params[6];
@@ -114,9 +136,11 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
       this.evidenceRetryState = 'RETRYABLE';
       this.evidenceRetryAt = params[0];
     }
+    if (sql.includes("UPDATE work_submission_stage SET state='APPLIED'")) this.workStageState = 'APPLIED';
     return { changes: 1, lastInsertRowId: 0 };
   }
   async getFirstAsync<T>(sql: string) {
+    if (sql.includes('FROM sync_batch_runtime')) return this.syncReceipt as T | null;
     if (sql.includes('FROM evidence_upload_attempt')) {
       return (this.evidenceRetryState
         ? { state: this.evidenceRetryState, retry_at: this.evidenceRetryAt }
@@ -134,7 +158,22 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     const localId = (JSON.parse(this.workPayload) as { localId: string }).localId;
     return [{ local_id: localId, payload_json: this.workPayload }] as T[];
   }
-  async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>) { await task(this); }
+  async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>) {
+    const snapshot = {
+      workPayload: this.workPayload,
+      workSyncState: this.workSyncState,
+      workQuarantineReason: this.workQuarantineReason,
+      evidenceRetryAt: this.evidenceRetryAt,
+      evidenceRetryState: this.evidenceRetryState,
+      workStageState: this.workStageState,
+    };
+    try {
+      await task(this);
+    } catch (error) {
+      Object.assign(this, snapshot);
+      throw error;
+    }
+  }
   async closeAsync() {}
 }
 
@@ -821,6 +860,169 @@ describe('production mobile runtime cold start', () => {
       expect(database.runs.some(({ sql }) => sql === 'LATE_SYNC_WRITE')).toBe(false);
       expect(database.runs.some(({ sql }) => /DELETE FROM (?:sync_batch|operation_envelope)/.test(sql))).toBe(false);
     } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('times out logout and rolls back an APPLIED advancement that resolves after the vault is locked', async () => {
+    jest.useFakeTimers();
+    try {
+      const database = new RuntimeEvidenceDatabase();
+      const batchId = '00000000-0000-4000-8000-000000000030';
+      const draft: WorkExecutionDraft = {
+        ...pendingEvidenceDraft(),
+        status: 'ACCEPTED',
+        batchId,
+        submissionOperationIds: ['00000000-0000-4000-8000-000000000031'],
+        submissionBatchIds: [batchId],
+        submissionStage: 2,
+        remoteAttachmentId: '00000000-0000-4000-8000-000000000032',
+      };
+      database.workPayload = JSON.stringify(draft);
+      database.workSyncState = 'ACCEPTED';
+      database.syncReceipt = { state: 'TERMINAL', change_state: 'CONVERGED' };
+      const gate = database.deferNextRun(/UPDATE work_submission_stage SET state='APPLIED'/);
+      const runtime = new ProductionMobileRuntime({
+        ...dependencies({}).dependencies,
+        logoutQuiescenceTimeoutMs: 20,
+      });
+      let generation = 1;
+      const session = {
+        captureGeneration: () => generation,
+        isGenerationCurrent: (value: number) => value === generation,
+        logoutIfGeneration: jest.fn(async (value: number) => {
+          if (value !== generation) return false;
+          generation += 1;
+          return true;
+        }),
+      };
+      const lock = jest.fn(async () => undefined);
+      const kick = jest.fn(async () => undefined);
+      Object.assign(runtime as unknown as Record<string, unknown>, {
+        snapshot: {
+          ...runtime.getSnapshot(), phase: 'READY', online: true, principal: me.principal, draft,
+        },
+        vault: {
+          database, databaseName: 'neryth-test.db', vaultId: 'vault',
+          scope: { companyId: ids.companyId, principalId: ids.principalId }, lock,
+        },
+        bootstrap,
+        authorization: {
+          principal: bootstrap.principal,
+          lease: bootstrap.leases[0]!.lease,
+          leaseToken: 'signed-lease',
+          deviceId: ids.deviceId,
+        },
+        signer: { destroy: jest.fn() },
+        session,
+        api: { logout: jest.fn(async () => undefined) },
+        syncEngine: { kick },
+      });
+      const publish = jest.spyOn(runtime as never, 'publish' as never);
+      const refresh = (runtime as unknown as { refreshDraftReceipt(): Promise<void> }).refreshDraftReceipt();
+      const observedRefresh = refresh.catch((error) => error);
+      await gate.started;
+      const trackedRefresh = refresh.finally(() => {
+        const state = runtime as unknown as { syncProgressFlight: Promise<void> | null };
+        if (state.syncProgressFlight === trackedRefresh) state.syncProgressFlight = null;
+      });
+      Object.assign(runtime as unknown as Record<string, unknown>, { syncProgressFlight: trackedRefresh });
+
+      const logout = runtime.logout();
+      await jest.advanceTimersByTimeAsync(20);
+      await logout;
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'SIGNED_OUT', draft: null, errorCode: 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT',
+      });
+      const publishCountAtLogout = publish.mock.calls.length;
+
+      gate.release();
+      await expect(observedRefresh).resolves.toEqual(expect.objectContaining({
+        message: 'MOBILE_RUNTIME_GENERATION_STALE',
+      }));
+      await Promise.resolve();
+      expect(database.workStageState).toBe('SEALED');
+      expect(database.workSyncState).toBe('ACCEPTED');
+      expect(database.workPayload).toBe(JSON.stringify(draft));
+      expect(kick).not.toHaveBeenCalled();
+      expect(publish).toHaveBeenCalledTimes(publishCountAtLogout);
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('times out logout and rolls back a late evidence retry without publishing or rescheduling', async () => {
+    jest.useFakeTimers();
+    try {
+      const database = new RuntimeEvidenceDatabase();
+      const draft = pendingEvidenceDraft();
+      database.workPayload = JSON.stringify(draft);
+      database.workSyncState = 'PENDING_EVIDENCE';
+      const gate = database.deferNextRun(/evidence_upload_attempt SET state='RETRYABLE'/);
+      jest.mocked(evidenceRuntime.readProtectedEvidence).mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
+      jest.mocked(evidenceRuntime.uploadSanitizedEvidence).mockRejectedValue(new MobileTransportError());
+      const runtime = new ProductionMobileRuntime({
+        ...dependencies({}).dependencies,
+        createAttachmentTransport: () => ({}) as never,
+        logoutQuiescenceTimeoutMs: 20,
+      });
+      let generation = 1;
+      const session = {
+        captureGeneration: () => generation,
+        isGenerationCurrent: (value: number) => value === generation,
+        logoutIfGeneration: jest.fn(async (value: number) => {
+          if (value !== generation) return false;
+          generation += 1;
+          return true;
+        }),
+      };
+      const lock = jest.fn(async () => undefined);
+      Object.assign(runtime as unknown as Record<string, unknown>, {
+        snapshot: {
+          ...runtime.getSnapshot(), phase: 'READY', online: true, principal: me.principal, draft,
+        },
+        vault: {
+          database, databaseName: 'neryth-test.db', vaultId: 'vault',
+          scope: { companyId: ids.companyId, principalId: ids.principalId }, lock,
+        },
+        bootstrap,
+        authorization: {
+          principal: bootstrap.principal,
+          lease: bootstrap.leases[0]!.lease,
+          leaseToken: 'signed-lease',
+          deviceId: ids.deviceId,
+        },
+        signer: { destroy: jest.fn() },
+        session,
+        api: { logout: jest.fn(async () => undefined) },
+      });
+      const publish = jest.spyOn(runtime as never, 'publish' as never);
+      const upload = (runtime as unknown as { resumePendingEvidence(): Promise<void> }).resumePendingEvidence();
+      const observedUpload = upload.catch((error) => error);
+      await gate.started;
+
+      const logout = runtime.logout();
+      await jest.advanceTimersByTimeAsync(20);
+      await logout;
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'SIGNED_OUT', draft: null, errorCode: 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT',
+      });
+      const publishCountAtLogout = publish.mock.calls.length;
+
+      gate.release();
+      await expect(observedUpload).resolves.toEqual(expect.objectContaining({
+        message: 'MOBILE_RUNTIME_GENERATION_STALE',
+      }));
+      await Promise.resolve();
+      expect(database.evidenceRetryState).toBeNull();
+      expect(database.evidenceRetryAt).toBeNull();
+      expect(publish).toHaveBeenCalledTimes(publishCountAtLogout);
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.resetAllMocks();
       jest.useRealTimers();
     }
   });
