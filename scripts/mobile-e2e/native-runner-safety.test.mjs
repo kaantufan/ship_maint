@@ -71,9 +71,10 @@ test('parent selects exactly one native platform and cleans Android ownership be
   assert.match(hostile.stderr, /at most one exact native platform flag/);
 });
 
-test('Android canonical evidence retains exact release packages and their package-derived scan', () => {
+test('Android canonical evidence retains exact debug and release packages and their package-derived scans', () => {
   const runner = read('scripts/mobile-e2e/run-local.sh');
   for (const artifact of [
+    'android-debug-scan.json', 'neryth-debug.apk',
     'android-release-scan.json', 'neryth-release-boundary.apk', 'neryth-release-boundary.aab',
   ]) {
     const escaped = artifact.replaceAll('.', '\\.');

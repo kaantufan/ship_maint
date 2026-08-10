@@ -2007,10 +2007,15 @@ test('runner statically binds exact Android isolation, build, lifecycle, and no-
   assert.match(runner, /build_lock_acquired=1/);
   assert.match(runner, /\[\[ "\$build_lock_acquired" == 1 \]\]/);
   assert.match(runner, /else\n\s+node "\$script_dir\/android-build-control\.mjs" recover-acquire-failure/);
-  assert.match(runner, /android:debuggable=\"true\"/);
   assert.match(runner, /android:debuggable=\"false\"/);
   assert.match(runner, /index\.android\.release\.bundle/);
   assert.match(runner, /android-release-scan\.mjs" create/);
+  assert.match(runner, /android-debug-scan\.mjs" create/);
+  assert.match(runner, /--manifest-output "\$native_dir\/android-debug-manifest\.xml"/);
+  assert.match(runner, /--network-output "\$native_dir\/android-debug-network-security\.xml"/);
+  assert.match(runner, /--ca-output "\$native_dir\/android-debug-ca\.crt"/);
+  assert.match(runner, /neryth-debug\.apk/);
+  assert.match(read('scripts/mobile-e2e/android-debug-scan.mjs'), /attributes\['android:debuggable'\] !== 'true'/);
   assert.match(runner, /NerythAabXmlDecoder\.java/);
   assert.match(runner, /neryth-release-boundary\.apk/);
   assert.match(runner, /neryth-release-boundary\.aab/);

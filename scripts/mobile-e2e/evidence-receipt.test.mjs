@@ -305,11 +305,11 @@ test('native receipt binds app, simulator, Maestro, database convergence and own
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 
-test('Android receipt rejects arbitrary release hashes without retained package-derived scan evidence', () => {
+test('Android receipt rejects arbitrary package hashes without retained package-derived scan evidence', () => {
   const state = fixture();
   try {
     addAndroidNativeEvidence(state);
-    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /android-release-scan|release package/i);
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /android-(?:debug|release)-scan|package/i);
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 

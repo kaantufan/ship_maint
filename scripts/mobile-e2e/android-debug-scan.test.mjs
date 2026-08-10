@@ -1,0 +1,211 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import {
+  inspectAndroidDebugPackage,
+  validateAndroidDebugScan,
+} from './android-debug-scan.mjs';
+
+const MANIFEST = '<?xml version="1.0"?><manifest package="com.neryth.cmms"><application android:debuggable="true" android:usesCleartextTraffic="false" android:networkSecurityConfig="@ref/0x7f150008"/></manifest>';
+const NETWORK = '<?xml version="1.0"?><network-security-config><base-config cleartextTrafficPermitted="false"><trust-anchors><certificates src="system"/></trust-anchors></base-config><debug-overrides><trust-anchors><certificates src="@raw/neryth_e2e_ca"/></trust-anchors></debug-overrides></network-security-config>';
+const RESOURCES = `
+package 0 id=0x7f name=com.neryth.cmms
+  type xml id=0x15 entryCount=1
+    resource 0x7f150008 xml/neryth_network_security_config
+      () (file) res/xml/neryth_network_security_config.xml type=XML
+`;
+
+const CRC_TABLE = new Uint32Array(256).map((_value, index) => {
+  let crc = index;
+  for (let bit = 0; bit < 8; bit += 1) {
+    crc = (crc & 1) ? (0xedb88320 ^ (crc >>> 1)) : (crc >>> 1);
+  }
+  return crc >>> 0;
+});
+
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function storedZip(file, entries) {
+  const local = [];
+  const central = [];
+  let offset = 0;
+  for (const [name, value] of entries) {
+    const nameBytes = Buffer.from(name);
+    const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value);
+    const crc = crc32(bytes);
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt32LE(crc, 14);
+    localHeader.writeUInt32LE(bytes.length, 18);
+    localHeader.writeUInt32LE(bytes.length, 22);
+    localHeader.writeUInt16LE(nameBytes.length, 26);
+    local.push(localHeader, nameBytes, bytes);
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(0x031e, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt32LE(crc, 16);
+    centralHeader.writeUInt32LE(bytes.length, 20);
+    centralHeader.writeUInt32LE(bytes.length, 24);
+    centralHeader.writeUInt16LE(nameBytes.length, 28);
+    centralHeader.writeUInt32LE((0o100600 << 16) >>> 0, 38);
+    centralHeader.writeUInt32LE(offset, 42);
+    central.push(centralHeader, nameBytes);
+    offset += localHeader.length + nameBytes.length + bytes.length;
+  }
+  const centralBytes = Buffer.concat(central);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralBytes.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  fs.writeFileSync(file, Buffer.concat([...local, centralBytes, eocd]), { mode: 0o600 });
+}
+
+function fixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-debug-scan-'));
+  fs.chmodSync(root, 0o700);
+  const apk = path.join(root, 'debug.apk');
+  const ca = path.join(root, 'run-ca.pem');
+  const key = path.join(root, 'run-ca.key');
+  execFileSync('openssl', [
+    'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-sha256', '-days', '1',
+    '-subj', '/CN=Neryth debug scan test CA',
+    '-addext', 'basicConstraints=critical,CA:TRUE',
+    '-keyout', key, '-out', ca,
+  ], { stdio: 'ignore' });
+  fs.rmSync(key);
+  const caBytes = fs.readFileSync(ca);
+  const entries = [
+    ['AndroidManifest.xml', 'compiled-debug-manifest'],
+    ['res/xml/neryth_network_security_config.xml', 'compiled-debug-network'],
+    ['res/raw/neryth_e2e_ca.crt', caBytes],
+    ['assets/index.android.bundle', 'NERYTH_DISPOSABLE_ANDROID_EMBEDDED_DEBUG'],
+  ];
+  storedZip(apk, entries);
+  const xml = { manifest: MANIFEST, network: NETWORK, resources: RESOURCES };
+  const decoders = {
+    toolchain: { apkanalyzerSha256: 'a'.repeat(64), aapt2Sha256: 'b'.repeat(64) },
+    manifest: () => xml.manifest,
+    resources: () => xml.resources,
+    network: (_apk, resourcePath) => {
+      assert.equal(resourcePath, 'res/xml/neryth_network_security_config.xml');
+      return xml.network;
+    },
+  };
+  return { root, apk, ca, caBytes, entries, xml, decoders };
+}
+
+test('debug scan binds packaged manifest resource table, strict trust config and exact run CA', () => {
+  const state = fixture();
+  try {
+    const evidence = inspectAndroidDebugPackage(state);
+    assert.equal(evidence.scan.status, 'PASS');
+    assert.equal(evidence.scan.semantics.manifest.usesCleartextTraffic, false);
+    assert.equal(evidence.scan.semantics.network.userCaTrusted, false);
+    assert.equal(evidence.scan.semantics.ca.exactBytes, true);
+    assert.deepEqual(evidence.packagedCa, state.caBytes);
+
+    const scan = path.join(state.root, 'scan.json');
+    const manifest = path.join(state.root, 'manifest.xml');
+    const network = path.join(state.root, 'network.xml');
+    const packagedCa = path.join(state.root, 'packaged-ca.crt');
+    fs.writeFileSync(scan, JSON.stringify(evidence.scan), { mode: 0o600 });
+    fs.writeFileSync(manifest, evidence.manifest, { mode: 0o600 });
+    fs.writeFileSync(network, evidence.network, { mode: 0o600 });
+    fs.writeFileSync(packagedCa, evidence.packagedCa, { mode: 0o600 });
+    assert.equal(validateAndroidDebugScan({
+      ...state, scan, manifest, network, packagedCa,
+    }).status, 'PASS');
+  } finally {
+    fs.rmSync(state.root, { recursive: true, force: true });
+  }
+});
+
+test('debug scan rejects cleartext, user trust and a wrong or moved resource reference', () => {
+  const cases = [
+    (state) => { state.xml.manifest = MANIFEST.replace('usesCleartextTraffic="false"', 'usesCleartextTraffic="true"'); },
+    (state) => { state.xml.network = NETWORK.replace('src="system"', 'src="user"'); },
+    (state) => { state.xml.manifest = MANIFEST.replace('0x7f150008', '0x7f150009'); },
+    (state) => { state.xml.resources = RESOURCES.replace('res/xml/neryth_network_security_config.xml', 'res/xml-v35/neryth_network_security_config.xml'); },
+    (state) => {
+      storedZip(state.apk, [
+        ...state.entries,
+        ['res/xml-v35/neryth_network_security_config.xml', 'alternate-network'],
+      ]);
+    },
+  ];
+  for (const mutate of cases) {
+    const state = fixture();
+    try {
+      mutate(state);
+      assert.throws(() => inspectAndroidDebugPackage(state));
+    } finally {
+      fs.rmSync(state.root, { recursive: true, force: true });
+    }
+  }
+});
+
+test('debug scan rejects absent, wrong, renamed, duplicated and moved run CA evidence', () => {
+  const mutations = [
+    (state) => storedZip(state.apk, state.entries.filter(([name]) =>
+      name !== 'res/raw/neryth_e2e_ca.crt')),
+    (state) => storedZip(state.apk, state.entries.map(([name, bytes]) => [
+      name,
+      name === 'res/raw/neryth_e2e_ca.crt' ? 'wrong-ca' : bytes,
+    ])),
+    (state) => storedZip(state.apk, state.entries.map(([name, bytes]) => [
+      name === 'res/raw/neryth_e2e_ca.crt' ? 'res/raw/renamed.crt' : name,
+      bytes,
+    ])),
+    (state) => storedZip(state.apk, [...state.entries, ['res/raw/NERYTH_E2E_CA.pem', state.caBytes]]),
+    (state) => storedZip(state.apk, [...state.entries, ['assets/innocent-copy.bin', state.caBytes]]),
+  ];
+  for (const mutate of mutations) {
+    const state = fixture();
+    try {
+      mutate(state);
+      assert.throws(() => inspectAndroidDebugPackage(state), /CA|run CA/);
+    } finally {
+      fs.rmSync(state.root, { recursive: true, force: true });
+    }
+  }
+});
+
+test('debug scan validation rejects scan hashes and retained package-derived artifact drift', () => {
+  const state = fixture();
+  try {
+    const evidence = inspectAndroidDebugPackage(state);
+    const scan = path.join(state.root, 'scan.json');
+    const manifest = path.join(state.root, 'manifest.xml');
+    const network = path.join(state.root, 'network.xml');
+    const packagedCa = path.join(state.root, 'packaged-ca.crt');
+    const tampered = structuredClone(evidence.scan);
+    tampered.apk.sha256 = 'f'.repeat(64);
+    fs.writeFileSync(scan, JSON.stringify(tampered), { mode: 0o600 });
+    fs.writeFileSync(manifest, evidence.manifest, { mode: 0o600 });
+    fs.writeFileSync(network, evidence.network, { mode: 0o600 });
+    fs.writeFileSync(packagedCa, evidence.packagedCa, { mode: 0o600 });
+    assert.throws(() => validateAndroidDebugScan({
+      ...state, scan, manifest, network, packagedCa,
+    }), /does not match/);
+    fs.writeFileSync(scan, JSON.stringify(evidence.scan), { mode: 0o600 });
+    fs.appendFileSync(network, '<!-- drift -->');
+    assert.throws(() => validateAndroidDebugScan({
+      ...state, scan, manifest, network, packagedCa,
+    }), /differs from package evidence/);
+  } finally {
+    fs.rmSync(state.root, { recursive: true, force: true });
+  }
+});

@@ -372,6 +372,14 @@ function writePrivateJson(file, value) {
   const descriptor = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
   try { fs.writeFileSync(descriptor, `${canonical(value)}\n`); fs.fsyncSync(descriptor); } finally { fs.closeSync(descriptor); }
 }
+
+export {
+  assertRegular as assertRegularAndroidArtifact,
+  canonical as canonicalAndroidEvidence,
+  parseXml as parseDecodedAndroidXml,
+  sha256 as sha256AndroidEvidence,
+  zipEntries as readBoundedAndroidZip,
+};
 export function validateAndroidReleaseScan({ apk, aab, ca, decoderSource, scan, decoders }) {
   assertRegular(scan, 1024 * 1024, 'Android release scan');
   const expected = JSON.parse(fs.readFileSync(scan, 'utf8'));

@@ -12,6 +12,11 @@ const ANDROID_CA_SENTINEL = 'NERYTH_DISPOSABLE_ANDROID_API36_CA';
 const RUN_NONCE = /^[0-9a-f]{32,64}$/;
 const MAIN_CONFIG_NAME = 'neryth_network_security_config';
 const DEBUG_CA_NAME = 'neryth_e2e_ca';
+const DEBUG_BUILD_TYPES = Object.freeze(['debug', 'debugOptimized']);
+const DEBUG_MANIFEST_REPLACE = Object.freeze([
+  'android:usesCleartextTraffic',
+  'android:networkSecurityConfig',
+]);
 
 const MAIN_NETWORK_SECURITY_CONFIG = `<?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
@@ -51,6 +56,17 @@ function requireOwnedPath(target, kind, mode) {
   }
   if (fs.realpathSync(target) !== target) {
     throw new Error(`Neryth Android E2E ${kind} must use its canonical path`);
+  }
+  return stat;
+}
+
+function requireOwnedGeneratedManifest(target) {
+  const stat = fs.lstatSync(target);
+  const mode = stat.mode & 0o777;
+  if (!stat.isFile() || stat.isSymbolicLink() || ![0o600, 0o644].includes(mode)
+      || (typeof process.getuid === 'function' && stat.uid !== process.getuid())
+      || fs.realpathSync(target) !== target) {
+    throw new Error('Neryth Android debug manifest overlay is unsafe');
   }
   return stat;
 }
@@ -184,6 +200,56 @@ function writeNetworkSecurityResources(platformProjectRoot, debugTrust) {
   fs.chmodSync(path.join(debugRawDirectory, `${DEBUG_CA_NAME}.crt`), 0o600);
 }
 
+async function writeDebugManifestOverlays(platformProjectRoot) {
+  for (const buildType of DEBUG_BUILD_TYPES) {
+    const manifestPath = path.join(
+      platformProjectRoot,
+      'app/src',
+      buildType,
+      'AndroidManifest.xml',
+    );
+    const stat = requireOwnedGeneratedManifest(manifestPath);
+    if (stat.size < 64 || stat.size > 65_536) {
+      throw new Error('Neryth Android debug manifest overlay has an invalid size');
+    }
+    const manifest = await AndroidConfig.Manifest.readAndroidManifestAsync(manifestPath);
+    const applications = manifest?.manifest?.application;
+    if (!Array.isArray(applications) || applications.length !== 1
+        || !applications[0].$ || Object.keys(applications[0]).some((key) => key !== '$')) {
+      throw new Error('Neryth Android debug manifest overlay structure drifted');
+    }
+    const attributes = applications[0].$;
+    if (!['true', 'false'].includes(attributes['android:usesCleartextTraffic'])
+        || ![undefined, `@xml/${MAIN_CONFIG_NAME}`].includes(
+          attributes['android:networkSecurityConfig'],
+        )) {
+      throw new Error('Neryth Android debug manifest transport attributes drifted');
+    }
+    const allowedTools = new Set(['tools:targetApi', 'tools:ignore', 'tools:replace']);
+    if (Object.keys(attributes).some((key) => key.startsWith('tools:') && !allowedTools.has(key))) {
+      throw new Error('Neryth Android debug manifest contains an unsupported tools directive');
+    }
+    const replace = String(attributes['tools:replace'] ?? '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean);
+    if (new Set(replace).size !== replace.length
+        || replace.some((value) => !DEBUG_MANIFEST_REPLACE.includes(value))
+        || !replace.includes('android:usesCleartextTraffic')) {
+      throw new Error('Neryth Android debug manifest replacement contract drifted');
+    }
+    attributes['android:usesCleartextTraffic'] = 'false';
+    attributes['android:networkSecurityConfig'] = `@xml/${MAIN_CONFIG_NAME}`;
+    attributes['tools:replace'] = DEBUG_MANIFEST_REPLACE.join(',');
+    await AndroidConfig.Manifest.writeAndroidManifestAsync(manifestPath, manifest);
+    const written = requireOwnedGeneratedManifest(manifestPath);
+    if (written.dev !== stat.dev || written.ino !== stat.ino
+        || (written.mode & 0o777) !== (stat.mode & 0o777)) {
+      throw new Error('Neryth Android debug manifest identity changed during write');
+    }
+  }
+}
+
 function withNerythAndroidNetworkSecurity(config) {
   config = withAndroidManifest(config, (mod) => {
     const application = AndroidConfig.Manifest.getMainApplicationOrThrow(mod.modResults);
@@ -191,8 +257,9 @@ function withNerythAndroidNetworkSecurity(config) {
     application.$['android:networkSecurityConfig'] = `@xml/${MAIN_CONFIG_NAME}`;
     return mod;
   });
-  config = withDangerousMod(config, ['android', (mod) => {
+  config = withDangerousMod(config, ['android', async (mod) => {
     const debugTrust = resolveDebugTrustEnvironment();
+    await writeDebugManifestOverlays(mod.modRequest.platformProjectRoot);
     writeNetworkSecurityResources(mod.modRequest.platformProjectRoot, debugTrust);
     return mod;
   }]);
@@ -202,9 +269,12 @@ function withNerythAndroidNetworkSecurity(config) {
 module.exports = withNerythAndroidNetworkSecurity;
 module.exports.ANDROID_CA_SENTINEL = ANDROID_CA_SENTINEL;
 module.exports.DEBUG_CA_NAME = DEBUG_CA_NAME;
+module.exports.DEBUG_BUILD_TYPES = DEBUG_BUILD_TYPES;
+module.exports.DEBUG_MANIFEST_REPLACE = DEBUG_MANIFEST_REPLACE;
 module.exports.DEBUG_NETWORK_SECURITY_CONFIG = DEBUG_NETWORK_SECURITY_CONFIG;
 module.exports.MAIN_CONFIG_NAME = MAIN_CONFIG_NAME;
 module.exports.MAIN_NETWORK_SECURITY_CONFIG = MAIN_NETWORK_SECURITY_CONFIG;
 module.exports.MODE_SENTINEL = MODE_SENTINEL;
 module.exports.resolveDebugTrustEnvironment = resolveDebugTrustEnvironment;
+module.exports.writeDebugManifestOverlays = writeDebugManifestOverlays;
 module.exports.writeNetworkSecurityResources = writeNetworkSecurityResources;

@@ -44,6 +44,34 @@ function read(projectRoot, relative) {
   return fs.readFileSync(path.join(projectRoot, relative), 'utf8');
 }
 
+function assertDebugManifestOverlay(projectRoot, buildType, androidRoot = 'android') {
+  const manifest = read(
+    projectRoot,
+    path.join(androidRoot, `app/src/${buildType}/AndroidManifest.xml`),
+  );
+  assert.match(manifest, /android:usesCleartextTraffic="false"/);
+  assert.match(
+    manifest,
+    /android:networkSecurityConfig="@xml\/neryth_network_security_config"/,
+  );
+  assert.match(
+    manifest,
+    /tools:replace="android:usesCleartextTraffic,android:networkSecurityConfig"/,
+  );
+  assert.doesNotMatch(manifest, /android:usesCleartextTraffic="true"/);
+  return manifest;
+}
+
+function debugManifestTemplate(applicationAttributes = '') {
+  return `<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <application android:usesCleartextTraffic="true"
+      tools:targetApi="28" tools:ignore="GoogleAppIndexingWarning"
+      tools:replace="android:usesCleartextTraffic" ${applicationAttributes} />
+</manifest>\n`;
+}
+
 function createRunCa() {
   const nonce = crypto.randomBytes(16).toString('hex');
   const runRoot = `/private/tmp/neryth-mobile-e2e.${nonce}`;
@@ -86,6 +114,9 @@ test('clean release CNG trusts system roots only and forbids cleartext', (t) => 
   assert.doesNotMatch(mainConfig, /debug-overrides|src="user"|@raw\//);
   assert.equal(fs.existsSync(path.join(projectRoot, 'android/app/src/debug/res/raw/neryth_e2e_ca.crt')), false);
   assert.equal(fs.existsSync(path.join(projectRoot, 'android/app/src/debug/res/xml/neryth_network_security_config.xml')), false);
+  for (const buildType of plugin.DEBUG_BUILD_TYPES) {
+    assertDebugManifestOverlay(projectRoot, buildType);
+  }
 });
 
 test('clean debug CNG embeds only the exact run CA as an additional debug anchor', (t) => {
@@ -108,6 +139,10 @@ test('clean debug CNG embeds only the exact run CA as an additional debug anchor
   assert.doesNotMatch(debugConfig, /src="user"|cleartextTrafficPermitted="true"/);
   assert.deepEqual(fs.readFileSync(embeddedCa), fs.readFileSync(fixture.caFile));
   assert.equal(fs.lstatSync(embeddedCa).isSymbolicLink(), false);
+  for (const buildType of plugin.DEBUG_BUILD_TYPES) {
+    const manifest = assertDebugManifestOverlay(projectRoot, buildType);
+    assert.match(manifest, /android\.permission\.SYSTEM_ALERT_WINDOW/);
+  }
 });
 
 test('partial sentinels and unsafe CA paths fail closed', (t) => {
@@ -145,4 +180,38 @@ test('resource generation refuses a symlink escape from the generated Android tr
     /escaped the generated project|directory is unsafe/,
   );
   assert.deepEqual(fs.readdirSync(outside), []);
+});
+
+test('debug manifest overlay fails closed on drift and never follows a replaced manifest', async (t) => {
+  const projectRoot = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-manifest-root-')),
+  );
+  const victim = path.join(os.tmpdir(), `neryth-android-manifest-victim-${crypto.randomBytes(8).toString('hex')}`);
+  t.after(() => fs.rmSync(projectRoot, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(victim, { force: true }));
+  for (const buildType of plugin.DEBUG_BUILD_TYPES) {
+    const directory = path.join(projectRoot, 'app/src', buildType);
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, 'AndroidManifest.xml'), debugManifestTemplate());
+  }
+  await plugin.writeDebugManifestOverlays(projectRoot);
+  for (const buildType of plugin.DEBUG_BUILD_TYPES) {
+    assertDebugManifestOverlay(projectRoot, buildType, '');
+  }
+
+  const debugManifest = path.join(projectRoot, 'app/src/debug/AndroidManifest.xml');
+  fs.writeFileSync(
+    debugManifest,
+    debugManifestTemplate('tools:node="replace"'),
+  );
+  await assert.rejects(
+    plugin.writeDebugManifestOverlays(projectRoot),
+    /unsupported tools directive/,
+  );
+
+  fs.writeFileSync(victim, 'victim-bytes\n');
+  fs.rmSync(debugManifest);
+  fs.symlinkSync(victim, debugManifest);
+  await assert.rejects(plugin.writeDebugManifestOverlays(projectRoot), /overlay is unsafe/);
+  assert.equal(fs.readFileSync(victim, 'utf8'), 'victim-bytes\n');
 });
