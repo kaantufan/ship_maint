@@ -206,34 +206,45 @@ test('embedded Debug bundle scanner ignores lexical decoys but rejects every act
   try {
     for (const decoy of [
       `/* ${marker} */`,
-      `def doubleQuoted = "escaped \\\" debuggableVariants = [\\\"debug\\\"]"`,
-      `def singleQuoted = 'escaped \\\' debuggableVariants = [\\\'debug\\\']'`,
-      `def tripleDouble = """escaped \\\" and debuggableVariants = ["debug"]"""`,
-      `def tripleSingle = '''escaped \\\' and debuggableVariants = ['debug']'''`,
+      'def doubleQuoted = "escaped \\\" unrelated token"',
+      "def singleQuoted = 'escaped \\\' unrelated token'",
+      'def tripleDouble = """escaped \\\" and unrelated token"""',
+      "def tripleSingle = '''escaped \\\' and unrelated token'''",
+      String.raw`def slashy = /brace } and escaped \/ slash/`,
+      'def dollarSlashy = $/ brace } and escaped $/ slash /$',
     ]) {
       fs.writeFileSync(file, `${decoy}\nreact {\n}\n`);
       assert.equal(enableEmbeddedDebugBundle(file).status, 'PATCHED', decoy);
     }
 
-    for (const decoy of [
-      `/* ${marker} */`,
-      `def decoy = "${marker}"`,
-      `def decoy = '''${marker}'''`,
+    for (const hostile of [
+      `def decoy = "${marker}"\nreact {\n}\n`,
+      `def decoy = '${marker}'\nreact {\n}\n`,
+      `def decoy = """${marker}"""\nreact {\n}\n`,
+      `def decoy = '''${marker}'''\nreact {\n}\n`,
+      `react {\n  def decoy = /\n    ${marker}\n  /\n}\n`,
+      `react {\n  def decoy = $/\n    ${marker}\n  /$\n}\n`,
+      "react {\n  this.'debuggableVariants' = []\n}\n",
+      `react {\n  ${marker}\n  def hostile = "\${debuggableVariants = ['debug']}"\n}\n`,
     ]) {
-      fs.writeFileSync(file, `${decoy}\nreact {\n  debuggableVariants = ["debug"]\n}\n`);
+      fs.writeFileSync(file, hostile);
       assert.throws(
         () => enableEmbeddedDebugBundle(file),
-        /already owns debuggableVariants/,
-        decoy,
+        /contains the protected ownership token/,
+        hostile,
       );
     }
 
+    fs.writeFileSync(file, `react {\n  /* ${marker} */\n}\n`);
+    assert.equal(enableEmbeddedDebugBundle(file).status, 'PATCHED');
+    fs.writeFileSync(file, `react {\n  /* ${marker} */\n  ${marker}\n}\n`);
+    assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
     fs.writeFileSync(file, `react {\n  ${marker}\n  debuggableVariants = ["debug"]\n}\n`);
     assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
+    fs.writeFileSync(file, `react {\n    ${marker}\n  def first = left / right\n  debuggableVariants = ["debug"]\n  def second = left / right\n}\n`);
+    assert.throws(() => enableEmbeddedDebugBundle(file), /unsupported active slash operator/);
     fs.writeFileSync(file, `react {\n  if (true) {\n    ${marker}\n  }\n}\n`);
     assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
-    fs.writeFileSync(file, `react {\n  ${marker}\n  def hostile = "\${debuggableVariants = ['debug']}"\n}\n`);
-    assert.throws(() => enableEmbeddedDebugBundle(file), /executable interpolation/);
     fs.writeFileSync(file, 'react {\n}\nreact {\n}\n');
     assert.throws(() => enableEmbeddedDebugBundle(file), /exactly one active React/);
   } finally {
@@ -245,11 +256,13 @@ test('embedded Debug bundle scanner fails closed on unterminated comments and st
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-unterminated-'));
   const file = path.join(root, 'build.gradle');
   try {
-    for (const fragment of ['/* open', '"open', "'open", '"""open', "'''open"]) {
+    for (const fragment of [
+      '/* open', '"open', "'open", '"""open', "'''open", 'def x = /open', 'def x = $/open',
+    ]) {
       fs.writeFileSync(file, `react {\n}\n${fragment}`);
       assert.throws(
         () => enableEmbeddedDebugBundle(file),
-        /unterminated (block comment|string)/,
+        /unterminated (block comment|.*string)/,
         fragment,
       );
     }

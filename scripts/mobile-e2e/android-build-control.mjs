@@ -25,29 +25,32 @@ function maskGroovy(source) {
     if (index >= length) throw new Error(`Android build.gradle has an unterminated block comment at ${start}`);
     index += 2;
   };
-  const consumeString = (delimiter) => {
+  const slashyStartsExpression = () => {
+    let previous = index - 1;
+    while (previous >= 0 && /\s/.test(source[previous])) previous -= 1;
+    return previous < 0 || '=([{,:;!?&|+-*%^~<>'.includes(source[previous]);
+  };
+  const consumeLiteral = (opening, closing, escape, label) => {
     const start = index;
-    index += delimiter.length;
+    index += opening.length;
     const contentStart = index;
     while (index < length) {
-      if (source[index] === '\\') {
+      if (source[index] === escape) {
         index += 1;
         if (index < length) index += 1;
         continue;
       }
-      if (source.startsWith(delimiter, index)) {
+      if (source.startsWith(closing, index)) {
         const content = source.slice(contentStart, index);
-        if ((delimiter === '"' || delimiter === '"""')
-            && content.includes('${') && /\bdebuggableVariants\b/.test(content)
-            && content.includes('=')) {
-          throw new Error(`Android build.gradle has an ambiguous executable interpolation at ${start}`);
+        if (content.includes('debuggableVariants')) {
+          throw new Error(`Android build.gradle ${label} contains the protected ownership token at ${start}`);
         }
-        index += delimiter.length;
+        index += closing.length;
         return;
       }
       index += 1;
     }
-    throw new Error(`Android build.gradle has an unterminated string at ${start}`);
+    throw new Error(`Android build.gradle has an unterminated ${label} at ${start}`);
   };
 
   while (index < length) {
@@ -55,14 +58,21 @@ function maskGroovy(source) {
       consumeLineComment();
     } else if (source.startsWith('/*', index)) {
       consumeBlockComment();
+    } else if (source.startsWith('$/', index)) {
+      consumeLiteral('$/', '/$', '$', 'dollar-slashy string');
+    } else if (source[index] === '/') {
+      if (!slashyStartsExpression()) {
+        throw new Error(`Android build.gradle has an unsupported active slash operator at ${index}`);
+      }
+      consumeLiteral('/', '/', '\\', 'slashy string');
     } else if (source.startsWith("'''", index)) {
-      consumeString("'''");
+      consumeLiteral("'''", "'''", '\\', 'triple-single string');
     } else if (source.startsWith('"""', index)) {
-      consumeString('"""');
+      consumeLiteral('"""', '"""', '\\', 'triple-double string');
     } else if (source[index] === "'") {
-      consumeString("'");
+      consumeLiteral("'", "'", '\\', 'single-quoted string');
     } else if (source[index] === '"') {
-      consumeString('"');
+      consumeLiteral('"', '"', '\\', 'double-quoted string');
     } else {
       copyCode();
     }
@@ -107,7 +117,9 @@ export function enableEmbeddedDebugBundle(buildGradlePath) {
     const markerExact = assignments.length === 1
       && source.slice(lineStart, lineEnd).trim() === BUNDLE_CONFIG
       && assignment.index > reactBlock.opening && assignment.index < reactBlock.closing
-      && assignmentDepth === 1;
+      && assignmentDepth === 1
+      && assignment.index === reactBlock.opening + 6
+      && source.startsWith(`\n    ${BUNDLE_CONFIG}`, reactBlock.opening + 1);
     if (markerExact) return { status: 'ALREADY_PATCHED' };
     throw new Error('Android build.gradle already owns debuggableVariants');
   }
