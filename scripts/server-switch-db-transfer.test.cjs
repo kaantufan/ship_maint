@@ -15,6 +15,7 @@ const signerFingerprint = 'A'.repeat(40);
 const recipientFingerprint = 'B'.repeat(40);
 const releaseEvidenceFingerprint = 'C'.repeat(40);
 const setId = 'predeploy_20260805_170000';
+const noRealDataApproval = `CONFIRM_NO_REAL_USER_DATA_SKIP_TARGET_WAL:${harnessSha}`;
 
 function writeExecutable(file, value) {
   fs.writeFileSync(file, value, { mode: 0o700 });
@@ -137,12 +138,14 @@ sign_backup_manifest() { return 0; }
 `, { mode: 0o600 });
   writeExecutable(path.join(scripts, 'backup.sh'), `#!/bin/sh
 printf 'READ:provider\\n' >> "$HARNESS_LOG"
+[ "\${SERVER_SWITCH_NO_REAL_DATA_APPROVAL+x}" != x ] || { printf 'LEAK:no-real-data-approval\\n' >> "$HARNESS_LOG"; exit 96; }
 [ "\${1:-}" = --verify-provider ] || { printf 'MUTATION:backup\\n' >> "$HARNESS_LOG"; exit 90; }
 printf 'provider verified\\n'
 `);
   writeExecutable(path.join(scripts, 'wal-archive.sh'), `#!/bin/sh
 printf 'READ:wal:%s\\n' "\${1:-}" >> "$HARNESS_LOG"
 [ "\${1:-}" = --status ] || { printf 'MUTATION:wal\\n' >> "$HARNESS_LOG"; exit 91; }
+[ "\${FAKE_WAL_STATUS_FAIL:-false}" != true ] || exit 97
 `);
   writeExecutable(path.join(bin, 'git'), `#!/bin/sh
 case "$*" in
@@ -246,6 +249,7 @@ esac
     resetSnapshot,
     log,
     env,
+    targetEnv: { ...env, SERVER_SWITCH_NO_REAL_DATA_APPROVAL: noRealDataApproval },
     cleanup: () => fs.rmSync(project, { recursive: true, force: true }),
   };
 }
@@ -278,6 +282,9 @@ test('database transfer contract freezes source and binds independent source and
     'migrate:encrypt-existing-secrets', 'SECRET_ENCRYPTION_KEY',
     'existing_secret_encryption', 'plaintextRemaining == 0',
     'source_release_sha', 'SOURCE_CHECKPOINT_MAX_AGE_SECONDS',
+    'SERVER_SWITCH_NO_REAL_DATA_APPROVAL',
+    'CONFIRM_NO_REAL_USER_DATA_SKIP_TARGET_WAL:${EXPECTED_SHA}',
+    'contract=server-switch-preflight-v3', 'no_real_data_approval=%s',
   ]) assert.match(source, new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.doesNotMatch(source, /set-cutover-write-mode\.sh[\s\S]*--mode enabled/);
   assert.doesNotMatch(source, /cloudflare|purge_cache|DNS_API_TOKEN/i);
@@ -441,6 +448,116 @@ test('source capture still requires its exact backup signing secret', () => {
   }
 });
 
+test('source capture cannot consume the no-real-data waiver and never skips WAL freshness', () => {
+  const walFailure = createPreflightHarness();
+  try {
+    const result = spawnSync('bash', [
+      walFailure.script, '--capture-source', '--expected-sha', harnessSha,
+    ], {
+      cwd: walFailure.project, encoding: 'utf8',
+      env: { ...walFailure.env, FAKE_WAL_STATUS_FAIL: 'true' },
+    });
+    assert.equal(result.status, 97, result.stderr);
+    const calls = fs.readFileSync(walFailure.log, 'utf8');
+    assert.match(calls, /READ:wal:--status/);
+    assert.doesNotMatch(calls, /READ:provider|MUTATION:/);
+  } finally {
+    walFailure.cleanup();
+  }
+
+  const forbiddenApproval = createPreflightHarness();
+  try {
+    const result = spawnSync('bash', [
+      forbiddenApproval.script, '--capture-source', '--expected-sha', harnessSha,
+    ], {
+      cwd: forbiddenApproval.project, encoding: 'utf8',
+      env: { ...forbiddenApproval.env, SERVER_SWITCH_NO_REAL_DATA_APPROVAL: noRealDataApproval },
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /cannot be used for source capture/);
+    assert.equal(fs.existsSync(forbiddenApproval.log), false);
+  } finally {
+    forbiddenApproval.cleanup();
+  }
+});
+
+test('target WAL waiver rejects missing, wrong and persisted duplicate approval', () => {
+  for (const mode of ['reset-target', 'restore-target']) {
+    for (const [label, approval] of [['missing', undefined], ['wrong', `CONFIRM_NO_REAL_USER_DATA_SKIP_TARGET_WAL:${'f'.repeat(40)}`]]) {
+      const harness = createPreflightHarness();
+      try {
+        const args = [harness.script, `--${mode}`, '--expected-sha', harnessSha];
+        if (mode === 'restore-target') args.push('--checkpoint', harness.checkpoint);
+        const env = { ...harness.env };
+        if (approval !== undefined) env.SERVER_SWITCH_NO_REAL_DATA_APPROVAL = approval;
+        const result = spawnSync('bash', args, { cwd: harness.project, encoding: 'utf8', env });
+        assert.equal(result.status, 1, `${mode} ${label}: ${result.stderr}`);
+        assert.match(result.stderr, /Exact process-only no-real-data approval is required/, `${mode} ${label}`);
+        assert.equal(fs.existsSync(harness.log), false, `${mode} ${label}`);
+      } finally {
+        harness.cleanup();
+      }
+    }
+  }
+
+  const persisted = createPreflightHarness();
+  try {
+    fs.appendFileSync(path.join(persisted.project, '.env'),
+      `SERVER_SWITCH_NO_REAL_DATA_APPROVAL=${noRealDataApproval}\nSERVER_SWITCH_NO_REAL_DATA_APPROVAL=${noRealDataApproval}\n`);
+    const result = spawnSync('bash', [
+      persisted.script, '--reset-target', '--expected-sha', harnessSha,
+    ], { cwd: persisted.project, encoding: 'utf8', env: persisted.targetEnv });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /must be process-only and absent from production \.env/);
+    assert.equal(fs.existsSync(persisted.log), false);
+  } finally {
+    persisted.cleanup();
+  }
+});
+
+test('exact target waiver skips only WAL status while preserving read-only provider and storage checks', () => {
+  const restore = createPreflightHarness();
+  try {
+    const result = spawnSync('bash', [
+      restore.script, '--restore-target', '--expected-sha', harnessSha,
+      '--checkpoint', restore.checkpoint,
+    ], {
+      cwd: restore.project, encoding: 'utf8',
+      env: { ...restore.targetEnv, FAKE_WAL_STATUS_FAIL: 'true' },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const calls = fs.readFileSync(restore.log, 'utf8');
+    for (const required of ['READ:gpg', 'READ:provider', 'READ:storage-config', 'READ:protected-media',
+      'READ:target-db-empty', 'READ:target-uploads-empty', 'READ:target-redis-empty']) {
+      assert.match(calls, new RegExp(required));
+    }
+    assert.doesNotMatch(calls, /READ:wal|LEAK:no-real-data-approval|MUTATION:/);
+  } finally {
+    restore.cleanup();
+  }
+
+  const reset = createPreflightHarness();
+  try {
+    fs.rmSync(reset.resetMarker);
+    fs.rmSync(reset.resetSnapshot);
+    const result = spawnSync('bash', [
+      reset.script, '--reset-target', '--expected-sha', harnessSha,
+    ], {
+      cwd: reset.project, encoding: 'utf8',
+      env: { ...reset.targetEnv, FAKE_WAL_STATUS_FAIL: 'true' },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const calls = fs.readFileSync(reset.log, 'utf8');
+    for (const required of ['READ:gpg', 'READ:provider', 'READ:storage-config', 'READ:protected-media',
+      'READ:sudo', 'READ:target-uploads-empty', 'READ:target-redis-empty']) {
+      assert.match(calls, new RegExp(required));
+    }
+    assert.doesNotMatch(calls, /READ:wal|LEAK:no-real-data-approval|MUTATION:/);
+  } finally {
+    reset.cleanup();
+  }
+});
+
 test('source capture refuses control-plane commissioning before runtime inspection', () => {
   const harness = createPreflightHarness();
   try {
@@ -473,7 +590,7 @@ test('target preflight refuses a missing dedicated secret key before runtime ins
     const result = spawnSync('bash', [
       harness.script, '--restore-target', '--expected-sha', harnessSha,
       '--checkpoint', harness.checkpoint,
-    ], { cwd: harness.project, encoding: 'utf8', env: harness.env });
+    ], { cwd: harness.project, encoding: 'utf8', env: harness.targetEnv });
 
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /SECRET_ENCRYPTION_KEY must be a dedicated 32\+ byte secret/);
@@ -498,7 +615,7 @@ test('target dry-run verifies checkpoint, remote availability, and empty target 
     const result = spawnSync('bash', [
       harness.script, '--restore-target', '--expected-sha', harnessSha,
       '--checkpoint', harness.checkpoint,
-    ], { cwd: harness.project, encoding: 'utf8', env: harness.env });
+    ], { cwd: harness.project, encoding: 'utf8', env: harness.targetEnv });
     assert.equal(result.status, 0, result.stderr);
     assert.notEqual(sourceHarnessSha, harnessSha);
     assert.match(result.stdout, new RegExp(`Approval token: restore-target:${harnessSha}:${setId}:[a-f0-9]{64}`), `${result.stderr}\n${fs.readFileSync(harness.log, 'utf8')}`);
@@ -524,7 +641,7 @@ test('target accepts the source v2 checkpoint using public backup trust without 
     ], {
       cwd: harness.project,
       encoding: 'utf8',
-      env: { ...harness.env, FAKE_SOURCE_SIGNING_SECRET: 'false' },
+      env: { ...harness.targetEnv, FAKE_SOURCE_SIGNING_SECRET: 'false' },
     });
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
     assert.match(result.stdout, /READ-ONLY PREFLIGHT PASSED/);
@@ -550,7 +667,7 @@ test('target rejects signer collapse before any mutation', () => {
     const result = spawnSync('bash', [
       harness.script, '--restore-target', '--expected-sha', harnessSha,
       '--checkpoint', harness.checkpoint,
-    ], { cwd: harness.project, encoding: 'utf8', env: harness.env });
+    ], { cwd: harness.project, encoding: 'utf8', env: harness.targetEnv });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /must use distinct signers/);
     assert.doesNotMatch(fs.readFileSync(harness.log, 'utf8'), /MUTATION:/);
@@ -572,7 +689,7 @@ test('target rejects a locally substituted manifest against the source v2 checkp
     const result = spawnSync('bash', [
       harness.script, '--restore-target', '--expected-sha', harnessSha,
       '--checkpoint', harness.checkpoint,
-    ], { cwd: harness.project, encoding: 'utf8', env: harness.env });
+    ], { cwd: harness.project, encoding: 'utf8', env: harness.targetEnv });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /Local restore manifest does not match the source checkpoint/);
     assert.doesNotMatch(fs.readFileSync(harness.log, 'utf8'), /MUTATION:/);
@@ -591,7 +708,7 @@ test('target dry-run rejects stale signed source checkpoints before mutation', (
     const result = spawnSync('bash', [
       harness.script, '--restore-target', '--expected-sha', harnessSha,
       '--checkpoint', harness.checkpoint,
-    ], { cwd: harness.project, encoding: 'utf8', env: harness.env });
+    ], { cwd: harness.project, encoding: 'utf8', env: harness.targetEnv });
 
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /stale or future-dated/);
@@ -611,7 +728,7 @@ test('target reset dry-run binds the exact occupied target and schedule prefligh
     fs.rmSync(harness.resetSnapshot);
     const result = spawnSync('bash', [
       harness.script, '--reset-target', '--expected-sha', harnessSha,
-    ], { cwd: harness.project, encoding: 'utf8', env: harness.env });
+    ], { cwd: harness.project, encoding: 'utf8', env: harness.targetEnv });
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
     assert.match(result.stdout, new RegExp(`Approval token: reset-target:${harnessSha}:[a-f0-9]{64}`));
     const calls = fs.readFileSync(harness.log, 'utf8');
@@ -632,7 +749,7 @@ test('target reset partial failure leaves writers and schedules stopped before d
     fs.rmSync(harness.resetSnapshot);
     const dryRun = spawnSync('bash', [
       harness.script, '--reset-target', '--expected-sha', harnessSha,
-    ], { cwd: harness.project, encoding: 'utf8', env: harness.env });
+    ], { cwd: harness.project, encoding: 'utf8', env: harness.targetEnv });
     assert.equal(dryRun.status, 0, dryRun.stderr);
     const approval = dryRun.stdout.match(/Approval token: (reset-target:[^\s]+)/)?.[1];
     assert.ok(approval);
@@ -643,7 +760,7 @@ test('target reset partial failure leaves writers and schedules stopped before d
     ], {
       cwd: harness.project,
       encoding: 'utf8',
-      env: { ...harness.env, SERVER_SWITCH_DB_TRANSFER_APPROVAL: approval },
+      env: { ...harness.targetEnv, SERVER_SWITCH_DB_TRANSFER_APPROVAL: approval },
     });
     assert.equal(applied.status, 94, `${applied.stdout}\n${applied.stderr}`);
     assert.match(applied.stderr, /Target reset did not complete/);

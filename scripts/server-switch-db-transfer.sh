@@ -36,6 +36,12 @@ SOURCE_CHECKPOINT_MAX_AGE_SECONDS=86400
 # Authorization must arrive in the invoking process. A stale value persisted in
 # production .env is deliberately ignored as an action-time approval.
 ACTION_TIME_APPROVAL="${SERVER_SWITCH_DB_TRANSFER_APPROVAL:-}"
+# This separately acknowledges that the target contains no real user data. It
+# may waive only the target's own WAL freshness status; capture it once and
+# remove the exported name before any child process can inherit it.
+NO_REAL_DATA_APPROVAL="${SERVER_SWITCH_NO_REAL_DATA_APPROVAL:-}"
+unset SERVER_SWITCH_NO_REAL_DATA_APPROVAL
+TARGET_WAL_FRESHNESS_SKIP_APPROVED=false
 
 usage() {
     cat <<'USAGE'
@@ -46,6 +52,9 @@ Usage:
 
 Without --apply the command performs the full read-only production preflight
 and prints an attested action-time approval token.
+
+Target reset/restore additionally requires the process-only exact approval:
+  SERVER_SWITCH_NO_REAL_DATA_APPROVAL=CONFIRM_NO_REAL_USER_DATA_SKIP_TARGET_WAL:<target-sha>
 USAGE
 }
 
@@ -75,9 +84,21 @@ if [ "$MODE" = restore-target ] && [[ ! "$CHECKPOINT" =~ ^/ ]]; then
     echo "--checkpoint must be an absolute path for target restore." >&2
     exit 2
 fi
+expected_no_real_data_approval="CONFIRM_NO_REAL_USER_DATA_SKIP_TARGET_WAL:${EXPECTED_SHA}"
+if [ "$MODE" = capture-source ]; then
+    if [ -n "$NO_REAL_DATA_APPROVAL" ]; then
+        echo "SERVER_SWITCH_NO_REAL_DATA_APPROVAL cannot be used for source capture." >&2
+        exit 1
+    fi
+elif [ "$NO_REAL_DATA_APPROVAL" != "$expected_no_real_data_approval" ]; then
+    echo "Exact process-only no-real-data approval is required for target WAL waiver: ${expected_no_real_data_approval}" >&2
+    exit 1
+else
+    TARGET_WAL_FRESHNESS_SKIP_APPROVED=true
+fi
 
 require_repository_and_owner_state() {
-    local actual_sha env_mode env_uid state_mode state_uid
+    local actual_sha env_mode env_uid state_mode state_uid persisted_approval_count
     actual_sha=$(git -C "$PROJECT_DIR" rev-parse HEAD)
     if [ "$actual_sha" != "$EXPECTED_SHA" ]; then
         echo "Repository HEAD does not match --expected-sha." >&2
@@ -95,6 +116,11 @@ require_repository_and_owner_state() {
     env_uid=$(stat -c '%u' "${PROJECT_DIR}/.env" 2>/dev/null || stat -f '%u' "${PROJECT_DIR}/.env")
     if [ $((8#$env_mode & 077)) -ne 0 ] || [ "$env_uid" -ne "$(id -u)" ]; then
         echo "Production .env must be owner-owned and grant no group or other permissions." >&2
+        return 1
+    fi
+    persisted_approval_count=$(grep -Ec '^SERVER_SWITCH_NO_REAL_DATA_APPROVAL=' "${PROJECT_DIR}/.env" || true)
+    if [ "$persisted_approval_count" -ne 0 ]; then
+        echo "SERVER_SWITCH_NO_REAL_DATA_APPROVAL must be process-only and absent from production .env." >&2
         return 1
     fi
     if [ ! -d "$STATE_DIR" ] || [ -L "$STATE_DIR" ]; then
@@ -627,6 +653,9 @@ validate_backup_signer_and_wal() {
             return 1
         }
     fi
+    if [ "$MODE" != capture-source ] && [ "$TARGET_WAL_FRESHNESS_SKIP_APPROVED" = true ]; then
+        return 0
+    fi
     "${SCRIPT_DIR}/wal-archive.sh" --status >/dev/null
 }
 
@@ -877,7 +906,8 @@ compute_preflight_input_digest() {
         done
     )
     {
-        printf 'contract=server-switch-preflight-v2\nmode=%s\nrelease=%s\n' "$MODE" "$EXPECTED_SHA"
+        printf 'contract=server-switch-preflight-v3\nmode=%s\nrelease=%s\n' "$MODE" "$EXPECTED_SHA"
+        printf 'no_real_data_approval=%s\n' "${NO_REAL_DATA_APPROVAL:-none}"
         printf 'environment=%s\nrelease_marker=%s\ncompose=%s\nwal_marker=%s\n' \
             "$environment_hash" "$release_hash" "$compose_hash" "$wal_marker_hash"
         printf 'checkpoint=%s\nprotected_media=%s\nset_id=%s\n' \
