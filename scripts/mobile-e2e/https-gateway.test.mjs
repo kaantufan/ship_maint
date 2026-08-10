@@ -4,7 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { uploadCapability, validateUploadRequest } from './https-gateway.mjs';
+import {
+  isAllowedUpgradePath,
+  normalizedForwardHeaders,
+  proxyBodyLengthAllowed,
+  uploadCapability,
+  validateUploadRequest,
+} from './https-gateway.mjs';
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-gateway-test-'));
@@ -66,4 +72,26 @@ test('gateway rejects expiration, tampering, MIME mismatch and traversal-shaped 
       config: state.config, nowSeconds: 1_999_999_000,
     }), /Object path/);
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('gateway restricts WSS upgrades, normalizes forwarding identity and bounds request bodies', () => {
+  assert.equal(isAllowedUpgradePath('/ws/?EIO=4&transport=websocket'), true);
+  assert.equal(isAllowedUpgradePath('/admin?upgrade=websocket'), false);
+  assert.equal(isAllowedUpgradePath('/ws-evil'), false);
+  assert.deepEqual(normalizedForwardHeaders({
+    host: 'attacker.invalid',
+    forwarded: 'for=attacker',
+    'x-forwarded-for': '203.0.113.9',
+    upgrade: 'websocket',
+  }, 3001, 'neryth-e2e.local'), {
+    upgrade: 'websocket',
+    host: '127.0.0.1:3001',
+    'x-forwarded-proto': 'https',
+    'x-forwarded-host': 'neryth-e2e.local',
+    'x-forwarded-for': '127.0.0.1',
+  });
+  assert.equal(proxyBodyLengthAllowed(String(1024 * 1024)), true);
+  assert.equal(proxyBodyLengthAllowed(String((1024 * 1024) + 1)), false);
+  assert.equal(proxyBodyLengthAllowed('-1'), false);
+  assert.equal(proxyBodyLengthAllowed('1e3'), false);
 });

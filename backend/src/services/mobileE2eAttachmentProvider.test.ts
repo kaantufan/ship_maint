@@ -119,7 +119,7 @@ describe('disposable mobile attachment provider', () => {
         fs.unlinkSync(link);
     });
 
-    it('fails closed on expiration, wrong MIME magic, malware markers and aborted calls', async () => {
+    it('fails closed on expiration, exact size mismatch and aborted calls', async () => {
         const root = storageRoot();
         let now = new Date('2026-08-10T00:00:00.000Z');
         const runtime = createMobileE2eAttachmentProvider({
@@ -140,5 +140,82 @@ describe('disposable mobile attachment provider', () => {
         const aborted = new AbortController();
         aborted.abort();
         await expect(runtime.provider.initialize({ ...input(), signal: aborted.signal })).rejects.toThrow('aborted');
+
+        now = new Date('2026-08-10T00:00:00.000Z');
+        const sizeInput = input(Buffer.concat([PNG, Buffer.from('extra')]));
+        const sizeAllocation = await runtime.provider.initialize(sizeInput);
+        const short = PNG;
+        fs.writeFileSync(path.join(root, 'uploads', sizeAllocation.uploadId, 'part-1.bin'), short, { mode: 0o600 });
+        await expect(runtime.provider.complete({
+            attachmentId: ATTACHMENT_ID, allocationId: ALLOCATION_ID, objectKey: OBJECT_KEY,
+            uploadId: sizeAllocation.uploadId,
+            parts: [{ partNumber: 1, etag: `"${crypto.createHash('sha256').update(short).digest('hex')}"` }],
+        })).rejects.toThrow('byte size mismatch');
+    });
+
+    it('reports wrong MIME magic and detects an exact EICAR marker', async () => {
+        const root = storageRoot();
+        const runtime = createMobileE2eAttachmentProvider({
+            runNonce: RUN_NONCE, storageRoot: root,
+            uploadBaseUrl: 'https://neryth-e2e.local:3443/', capabilitySecret: SECRET,
+        });
+        const wrongMagic = Buffer.from('not-a-png');
+        const wrongInput = input(wrongMagic);
+        const wrongAllocation = await runtime.provider.initialize(wrongInput);
+        fs.writeFileSync(path.join(root, 'uploads', wrongAllocation.uploadId, 'part-1.bin'), wrongMagic, { mode: 0o600 });
+        await expect(runtime.provider.complete({
+            attachmentId: ATTACHMENT_ID, allocationId: ALLOCATION_ID, objectKey: OBJECT_KEY,
+            uploadId: wrongAllocation.uploadId,
+            parts: [{ partNumber: 1, etag: `"${crypto.createHash('sha256').update(wrongMagic).digest('hex')}"` }],
+        })).resolves.toMatchObject({ detectedMimeType: 'application/octet-stream', magicBytesVerified: false });
+
+        const eicar = Buffer.concat([PNG, Buffer.from('EICAR-STANDARD-ANTIVIRUS-TEST-FILE')]);
+        const maliciousInput = { ...input(eicar), allocationId: '44444444-4444-4444-8444-444444444444', objectKey: `mobile-private/${'5'.repeat(64)}` };
+        const maliciousAllocation = await runtime.provider.initialize(maliciousInput);
+        fs.writeFileSync(path.join(root, 'uploads', maliciousAllocation.uploadId, 'part-1.bin'), eicar, { mode: 0o600 });
+        const observed = await runtime.provider.complete({
+            attachmentId: ATTACHMENT_ID, allocationId: maliciousInput.allocationId, objectKey: maliciousInput.objectKey,
+            uploadId: maliciousAllocation.uploadId,
+            parts: [{ partNumber: 1, etag: `"${crypto.createHash('sha256').update(eicar).digest('hex')}"` }],
+        });
+        expect(observed.magicBytesVerified).toBe(true);
+        await expect(runtime.scanner.scan({
+            attachmentId: ATTACHMENT_ID, objectKey: maliciousInput.objectKey, sha256: observed.sha256,
+            signal: new AbortController().signal,
+        })).resolves.toBe('MALICIOUS');
+        await expect(runtime.scanner.scan({
+            attachmentId: ATTACHMENT_ID, objectKey: maliciousInput.objectKey, sha256: 'f'.repeat(64),
+            signal: new AbortController().signal,
+        })).resolves.toBe('MALICIOUS');
+    });
+
+    it('rejects child symlinks and cannot finalize a late write after abort cleanup', async () => {
+        const root = storageRoot();
+        const runtime = createMobileE2eAttachmentProvider({
+            runNonce: RUN_NONCE, storageRoot: root,
+            uploadBaseUrl: 'https://neryth-e2e.local:3443/', capabilitySecret: SECRET,
+        });
+        const symlinkAllocation = await runtime.provider.initialize(input());
+        const external = path.join(root, 'external-part');
+        fs.writeFileSync(external, PNG, { mode: 0o600 });
+        fs.symlinkSync(external, path.join(root, 'uploads', symlinkAllocation.uploadId, 'part-1.bin'));
+        await expect(runtime.provider.complete({
+            attachmentId: ATTACHMENT_ID, allocationId: ALLOCATION_ID, objectKey: OBJECT_KEY,
+            uploadId: symlinkAllocation.uploadId,
+            parts: [{ partNumber: 1, etag: `"${crypto.createHash('sha256').update(PNG).digest('hex')}"` }],
+        })).rejects.toThrow('unsafe');
+
+        const lateInput = { ...input(), allocationId: '66666666-6666-4666-8666-666666666666', objectKey: `mobile-private/${'7'.repeat(64)}` };
+        const lateAllocation = await runtime.provider.initialize(lateInput);
+        const abortController = new AbortController();
+        await runtime.provider.abort({
+            attachmentId: ATTACHMENT_ID, allocationId: lateInput.allocationId, objectKey: lateInput.objectKey,
+            uploadId: lateAllocation.uploadId, signal: abortController.signal,
+        });
+        expect(() => fs.writeFileSync(path.join(root, 'uploads', lateAllocation.uploadId, 'part-1.bin'), PNG, { mode: 0o600 })).toThrow();
+        await expect(runtime.provider.reconcile({
+            attachmentId: ATTACHMENT_ID, allocationId: lateInput.allocationId,
+            objectKey: lateInput.objectKey, signal: new AbortController().signal,
+        })).resolves.toBe('ABSENT');
     });
 });

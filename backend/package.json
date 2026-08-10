@@ -26,6 +26,7 @@
         "mobile:e2e:fixture:create": "ts-node prisma/mobile-e2e-fixture.ts create",
         "mobile:e2e:fixture:cleanup": "ts-node prisma/mobile-e2e-fixture.ts cleanup",
         "mobile:e2e:fixture:verify-zero": "ts-node prisma/mobile-e2e-fixture.ts verify-zero",
+        "mobile:e2e:fixture:scope-state": "ts-node prisma/mobile-e2e-fixture.ts scope-state",
         "mobile:e2e:fixture:prove-foreign-cleanup-rejection": "ts-node prisma/mobile-e2e-fixture.ts prove-foreign-cleanup-rejection",
         "verify:security": "ts-node scripts/security-verification.ts",
         "verify:security:verbose": "VERBOSE=1 ts-node scripts/security-verification.ts",

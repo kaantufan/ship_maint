@@ -1,0 +1,246 @@
+#!/usr/bin/env node
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+
+const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
+const IMAGE_PATTERN = /^sha256:[0-9a-f]{64}$/;
+const SOURCE_PATHS = [
+  'backend/package.json',
+  'backend/prisma/mobile-e2e-fixture.ts',
+  'backend/src/__tests__/integration/mobile-push-revocation.postgres.test.ts',
+  'backend/src/__tests__/mobileE2eFixtureContract.test.ts',
+  'backend/src/services/mobileAttachmentRuntime.ts',
+  'backend/src/services/mobileAttachmentRuntime.test.ts',
+  'backend/src/services/mobileAttachmentService.ts',
+  'backend/src/services/mobileE2eAttachmentProvider.ts',
+  'backend/src/services/mobileE2eAttachmentProvider.test.ts',
+  'scripts/mobile-e2e',
+];
+
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function sha256(value) {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function fileSha256(file) {
+  return sha256(fs.readFileSync(file));
+}
+
+function writePrivateJson(file, value) {
+  const parent = fs.lstatSync(path.dirname(file));
+  if (!parent.isDirectory() || parent.isSymbolicLink()) throw new Error('Receipt output parent is unsafe');
+  const descriptor = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+  try {
+    fs.writeFileSync(descriptor, `${canonical(value)}\n`, 'utf8');
+    fs.fsyncSync(descriptor);
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+
+function git(repository, arguments_) {
+  return execFileSync('git', ['-C', repository, ...arguments_], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }).trim();
+}
+
+export function assertCleanRepository(repository) {
+  if (git(repository, ['status', '--porcelain=v1', '--untracked-files=all']) !== '') {
+    throw new Error('Mobile E2E immutable evidence requires a clean committed worktree');
+  }
+}
+
+function sourceInventory(repository, expectedCommit, expectedTree, pgImage, redisImage) {
+  const realRepository = fs.realpathSync(repository);
+  assertCleanRepository(realRepository);
+  const commit = git(realRepository, ['rev-parse', 'HEAD']);
+  const tree = git(realRepository, ['rev-parse', 'HEAD^{tree}']);
+  if (commit !== expectedCommit || tree !== expectedTree || !COMMIT_PATTERN.test(commit) || !COMMIT_PATTERN.test(tree)) {
+    throw new Error('Mobile E2E source commit or tree changed');
+  }
+  if (!IMAGE_PATTERN.test(pgImage) || !IMAGE_PATTERN.test(redisImage)) {
+    throw new Error('Mobile E2E immutable image identity is invalid');
+  }
+  const tracked = execFileSync('git', ['-C', realRepository, 'ls-files', '-z', '--', ...SOURCE_PATHS], {
+    encoding: 'buffer', maxBuffer: 4 * 1024 * 1024,
+  }).toString('utf8').split('\0').filter(Boolean).sort();
+  if (tracked.length < 10) throw new Error('Mobile E2E committed source inventory is incomplete');
+  const files = tracked.map((relativePath) => {
+    const absolute = path.join(realRepository, relativePath);
+    const stat = fs.lstatSync(absolute);
+    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Mobile E2E source inventory contains an unsafe path');
+    return {
+      path: relativePath,
+      bytes: stat.size,
+      mode: (stat.mode & 0o777).toString(8).padStart(3, '0'),
+      sha256: fileSha256(absolute),
+    };
+  });
+  const identity = { commit, tree, pgImage, redisImage, files };
+  return { schemaVersion: 1, ...identity, sourceSha256: sha256(canonical(identity)) };
+}
+
+export function captureSourceInventory(options) {
+  const inventory = sourceInventory(options.repository, options.commit, options.tree, options.pgImage, options.redisImage);
+  writePrivateJson(options.output, inventory);
+  return inventory;
+}
+
+export function verifySourceInventory(options) {
+  const expected = JSON.parse(fs.readFileSync(options.inventory, 'utf8'));
+  const actual = sourceInventory(options.repository, options.commit, options.tree, options.pgImage, options.redisImage);
+  if (canonical(actual) !== canonical(expected)) throw new Error('Mobile E2E committed source inventory changed');
+  return actual;
+}
+
+export function writePostgresRaceSummary(input, output) {
+  const report = JSON.parse(fs.readFileSync(input, 'utf8'));
+  if (report.success !== true || report.numTotalTests !== 2 || report.numPassedTests !== 2 || report.numFailedTests !== 0) {
+    throw new Error('Authoritative PostgreSQL push revocation result is not exactly 2/2');
+  }
+  const summary = { schemaVersion: 1, passed: 2, total: 2, failed: 0, status: 'PASS' };
+  writePrivateJson(output, summary);
+  return summary;
+}
+
+function artifactHashes(directory, receiptName) {
+  const entries = fs.readdirSync(directory, { withFileTypes: true })
+    .filter((entry) => entry.name !== receiptName)
+    .sort((left, right) => left.name.localeCompare(right.name));
+  if (entries.length === 0 || entries.length > 32) throw new Error('Receipt artifact inventory is empty or too large');
+  const artifacts = {};
+  for (const entry of entries) {
+    if (!entry.isFile() || entry.isSymbolicLink() || !/^[a-z0-9][a-z0-9._-]{0,95}$/i.test(entry.name)) {
+      throw new Error('Receipt artifact entry is unsafe');
+    }
+    const file = path.join(directory, entry.name);
+    const stat = fs.lstatSync(file);
+    if (stat.size > 16 * 1024 * 1024) throw new Error('Receipt artifact exceeds bounded size');
+    artifacts[entry.name] = { bytes: stat.size, sha256: fileSha256(file) };
+  }
+  return artifacts;
+}
+
+export function createReceipt(metadataPath, artifactDirectory, outputPath) {
+  const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
+  const requiredHashes = ['commit', 'tree', 'sourceSha256', 'manifestSha256', 'configSha256'];
+  if (!COMMIT_PATTERN.test(metadata.commit) || !COMMIT_PATTERN.test(metadata.tree)
+      || requiredHashes.slice(2).some((key) => !SHA256_PATTERN.test(metadata[key]))
+      || !IMAGE_PATTERN.test(metadata.pgImage) || !IMAGE_PATTERN.test(metadata.redisImage)) {
+    throw new Error('Receipt metadata identity is invalid');
+  }
+  const receiptName = path.basename(outputPath);
+  const body = { schemaVersion: 1, ...metadata, artifacts: artifactHashes(artifactDirectory, receiptName) };
+  validateBoundArtifacts(body, artifactDirectory);
+  if (body.status === 'PASS') {
+    if (body.primaryPhase !== 'complete' || body.cleanupPhase !== 'complete'
+        || body.sourceVerified !== true || body.redactionValidated !== true
+        || body.postgresRace?.passed !== 2 || body.postgresRace?.total !== 2 || body.postgresRace?.failed !== 0
+        || Object.values(body.cleanupStatuses || {}).some((value) => value !== 0)) {
+      throw new Error('PASS receipt metadata does not satisfy the authoritative release contract');
+    }
+  }
+  const receipt = { ...body, receiptSha256: sha256(canonical(body)) };
+  writePrivateJson(outputPath, receipt);
+  return receipt;
+}
+
+export function validateReceipt(receiptPath, artifactDirectory, expectedCommit, requirePass = false) {
+  const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+  const { receiptSha256, artifacts, ...body } = receipt;
+  if (!SHA256_PATTERN.test(receiptSha256) || sha256(canonical({ ...body, artifacts })) !== receiptSha256) {
+    throw new Error('Receipt self-hash is invalid');
+  }
+  if (receipt.commit !== expectedCommit) throw new Error('Receipt commit does not match the required source cut');
+  if (requirePass && receipt.status !== 'PASS') throw new Error('Authoritative receipt is not PASS');
+  const actualArtifacts = artifactHashes(artifactDirectory, path.basename(receiptPath));
+  if (canonical(actualArtifacts) !== canonical(artifacts)) throw new Error('Receipt artifact hashes do not match');
+  validateBoundArtifacts(receipt, artifactDirectory);
+  if (receipt.status === 'PASS') {
+    if (receipt.primaryPhase !== 'complete' || receipt.cleanupPhase !== 'complete'
+        || receipt.sourceVerified !== true || receipt.redactionValidated !== true
+        || receipt.postgresRace?.passed !== 2 || receipt.postgresRace?.total !== 2 || receipt.postgresRace?.failed !== 0
+        || Object.values(receipt.cleanupStatuses || {}).some((value) => value !== 0)) {
+      throw new Error('PASS receipt violates the authoritative release contract');
+    }
+  }
+  return receipt;
+}
+
+function validateBoundArtifacts(receipt, artifactDirectory) {
+  const required = ['manifest.json', 'config.json', 'source-inventory.json', 'postgres-race.json'];
+  for (const name of required) {
+    const file = path.join(artifactDirectory, name);
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`Required receipt artifact is unsafe: ${name}`);
+  }
+  if (fileSha256(path.join(artifactDirectory, 'manifest.json')) !== receipt.manifestSha256
+      || fileSha256(path.join(artifactDirectory, 'config.json')) !== receipt.configSha256) {
+    throw new Error('Receipt manifest or configuration hash is not bound to its artifact');
+  }
+  const source = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'source-inventory.json'), 'utf8'));
+  if (source.commit !== receipt.commit || source.tree !== receipt.tree
+      || source.sourceSha256 !== receipt.sourceSha256
+      || source.pgImage !== receipt.pgImage || source.redisImage !== receipt.redisImage) {
+    throw new Error('Receipt source inventory identity is inconsistent');
+  }
+  const { schemaVersion: sourceSchemaVersion, sourceSha256, ...sourceIdentity } = source;
+  if (sourceSchemaVersion !== 1 || sha256(canonical(sourceIdentity)) !== sourceSha256) {
+    throw new Error('Receipt source inventory self-hash is invalid');
+  }
+  const postgresRace = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'postgres-race.json'), 'utf8'));
+  if (postgresRace.status !== 'PASS' || postgresRace.passed !== 2
+      || postgresRace.total !== 2 || postgresRace.failed !== 0) {
+    throw new Error('Receipt PostgreSQL proof is not the authoritative exact 2/2 result');
+  }
+}
+
+function option(arguments_, name, required = true) {
+  const index = arguments_.indexOf(name);
+  const value = index >= 0 ? arguments_[index + 1] : '';
+  if (required && !value) throw new Error(`Missing ${name}`);
+  return value;
+}
+
+const isMain = process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+if (isMain) {
+  try {
+    const [command, ...arguments_] = process.argv.slice(2);
+    if (command === 'capture-source') {
+      captureSourceInventory({
+        repository: option(arguments_, '--repository'), output: option(arguments_, '--output'),
+        commit: option(arguments_, '--commit'), tree: option(arguments_, '--tree'),
+        pgImage: option(arguments_, '--pg-image'), redisImage: option(arguments_, '--redis-image'),
+      });
+    } else if (command === 'verify-source') {
+      verifySourceInventory({
+        repository: option(arguments_, '--repository'), inventory: option(arguments_, '--inventory'),
+        commit: option(arguments_, '--commit'), tree: option(arguments_, '--tree'),
+        pgImage: option(arguments_, '--pg-image'), redisImage: option(arguments_, '--redis-image'),
+      });
+    } else if (command === 'postgres-race') {
+      writePostgresRaceSummary(option(arguments_, '--input'), option(arguments_, '--output'));
+    } else if (command === 'create-receipt') {
+      createReceipt(option(arguments_, '--metadata'), option(arguments_, '--artifact-dir'), option(arguments_, '--output'));
+    } else if (command === 'validate-receipt') {
+      validateReceipt(
+        option(arguments_, '--receipt'), option(arguments_, '--artifact-dir'), option(arguments_, '--expected-commit'),
+        arguments_.includes('--require-pass'),
+      );
+    } else {
+      throw new Error('Unknown evidence receipt command');
+    }
+  } catch (error) {
+    process.stderr.write(`mobile E2E evidence receipt failed: ${error instanceof Error ? error.message : 'unknown error'}\n`);
+    process.exitCode = 1;
+  }
+}

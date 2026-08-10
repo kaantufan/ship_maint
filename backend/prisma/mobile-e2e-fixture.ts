@@ -13,6 +13,8 @@ const DATABASE_PREFIX = 'neryth_mobile_push_race_';
 type FixtureEnvironment = {
     runNonce: string;
     companyId: string;
+    decoyCompanyId: string;
+    companyIds: string[];
     password: string;
     databaseUrl: string;
     expectedFingerprint: string;
@@ -73,7 +75,11 @@ export function validateMobileE2eFixtureEnvironment(
         || parsedOrigin.pathname !== '/' || parsedOrigin.username || parsedOrigin.password || parsedOrigin.search || parsedOrigin.hash) {
         throw new Error('Mobile E2E fixture upload origin is invalid');
     }
-    return { runNonce, companyId, password, databaseUrl, expectedFingerprint, manifestPath, uploadHostname, uploadOrigin, storageRoot };
+    const decoyCompanyId = deterministicUuid(runNonce, 'decoy-company');
+    return {
+        runNonce, companyId, decoyCompanyId, companyIds: [companyId, decoyCompanyId].sort(),
+        password, databaseUrl, expectedFingerprint, manifestPath, uploadHostname, uploadOrigin, storageRoot,
+    };
 }
 
 async function databaseFingerprint(): Promise<string> {
@@ -121,14 +127,25 @@ function writeManifest(config: FixtureEnvironment, value: unknown): void {
     }
 }
 
-async function ownedCompany(config: FixtureEnvironment) {
-    const company = await prisma.company.findUnique({ where: { id: config.companyId }, select: { features: true } });
-    if (!company) return null;
-    const features = company.features as Record<string, unknown>;
-    if (features.disposableMobileE2e !== true || features.runNonce !== config.runNonce) {
-        throw new Error('Refusing to mutate a company not owned by this mobile E2E run');
+function expectedTenantRole(config: FixtureEnvironment, companyId: string): 'PRIMARY' | 'DECOY' | null {
+    if (companyId === config.companyId) return 'PRIMARY';
+    if (companyId === config.decoyCompanyId) return 'DECOY';
+    return null;
+}
+
+function assertExactOwnedCompanies(config: FixtureEnvironment, companies: Array<{ id: string; features: unknown }>): void {
+    const observedIds = companies.map(({ id }) => id).sort();
+    if (observedIds.length !== config.companyIds.length
+        || observedIds.some((id, index) => id !== config.companyIds[index])) {
+        throw new Error('Refusing cleanup because the disposable database does not contain the exact run-owned company set');
     }
-    return company;
+    for (const company of companies) {
+        const features = company.features as Record<string, unknown>;
+        if (features.disposableMobileE2e !== true || features.runNonce !== config.runNonce
+            || features.mobileE2eTenantRole !== expectedTenantRole(config, company.id)) {
+            throw new Error('Refusing cleanup because a disposable company ownership marker is invalid');
+        }
+    }
 }
 
 async function cleanup(config: FixtureEnvironment): Promise<void> {
@@ -151,24 +168,19 @@ async function cleanup(config: FixtureEnvironment): Promise<void> {
         }
         const companies = await tx.company.findMany({ select: { id: true, features: true } });
         if (companies.length === 0) return;
-        const [company] = companies;
-        const features = company.features as Record<string, unknown>;
-        if (companies.length !== 1 || company.id !== config.companyId
-            || features.disposableMobileE2e !== true || features.runNonce !== config.runNonce) {
-            throw new Error('Refusing cleanup because the disposable database is not exclusively run-owned');
-        }
+        assertExactOwnedCompanies(config, companies);
         const foreignChangeEvents = await tx.mobileChangeEvent.count({
-            where: { companyId: { not: config.companyId } },
+            where: { companyId: { notIn: config.companyIds } },
         });
         if (foreignChangeEvents !== 0) {
             throw new Error('Refusing cleanup because foreign mobile change events exist');
         }
         // Delete feed-producing domain rows while their tenant/facility parents
         // still exist. Their production triggers intentionally append tombstones.
-        await tx.workOrderChecklist.deleteMany({ where: { companyId: config.companyId } });
-        await tx.workOrder.deleteMany({ where: { companyId: config.companyId } });
-        await tx.mobileSyncSnapshotItem.deleteMany({ where: { companyId: config.companyId } });
-        await tx.mobileSyncSnapshot.deleteMany({ where: { companyId: config.companyId } });
+        await tx.workOrderChecklist.deleteMany({ where: { companyId: { in: config.companyIds } } });
+        await tx.workOrder.deleteMany({ where: { companyId: { in: config.companyIds } } });
+        await tx.mobileSyncSnapshotItem.deleteMany({ where: { companyId: { in: config.companyIds } } });
+        await tx.mobileSyncSnapshot.deleteMany({ where: { companyId: { in: config.companyIds } } });
         // The production trigger correctly forbids DELETE on this append-only
         // ledger. TRUNCATE does not weaken or drop that trigger and is permitted
         // only after the atomic fingerprint/exclusivity proof above for this
@@ -178,18 +190,18 @@ async function cleanup(config: FixtureEnvironment): Promise<void> {
         // Mobile durability relations intentionally use RESTRICT in production.
         // This disposable run owns every selected row, so remove them in the
         // dependency order before relying on ordinary tenant cascades.
-        await tx.mobileSyncOperation.deleteMany({ where: { companyId: config.companyId } });
-        await tx.mobileSyncBatch.deleteMany({ where: { companyId: config.companyId } });
-        await tx.mobileAttachmentUpload.deleteMany({ where: { companyId: config.companyId } });
-        await tx.mobileDeletionRequest.deleteMany({ where: { companyId: config.companyId } });
-        await tx.mobilePushToken.deleteMany({ where: { companyId: config.companyId } });
-        await tx.mobileDevice.deleteMany({ where: { companyId: config.companyId } });
-        await tx.company.delete({ where: { id: config.companyId } });
+        await tx.mobileSyncOperation.deleteMany({ where: { companyId: { in: config.companyIds } } });
+        await tx.mobileSyncBatch.deleteMany({ where: { companyId: { in: config.companyIds } } });
+        await tx.mobileAttachmentUpload.deleteMany({ where: { companyId: { in: config.companyIds } } });
+        await tx.mobileDeletionRequest.deleteMany({ where: { companyId: { in: config.companyIds } } });
+        await tx.mobilePushToken.deleteMany({ where: { companyId: { in: config.companyIds } } });
+        await tx.mobileDevice.deleteMany({ where: { companyId: { in: config.companyIds } } });
+        await tx.company.deleteMany({ where: { id: { in: config.companyIds } } });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30_000 });
 }
 
 async function proveForeignCompanyCleanupRejection(config: FixtureEnvironment): Promise<Record<string, number | boolean>> {
-    if (!await ownedCompany(config)) throw new Error('Mobile E2E owned company is missing before hostile cleanup proof');
+    assertExactOwnedCompanies(config, await prisma.company.findMany({ select: { id: true, features: true } }));
     const foreignCompanyId = deterministicUuid(config.runNonce, 'foreign-company');
     await prisma.company.create({
         data: {
@@ -208,14 +220,14 @@ async function proveForeignCompanyCleanupRejection(config: FixtureEnvironment): 
     try {
         await cleanup(config);
     } catch (error) {
-        rejected = error instanceof Error && error.message.includes('not exclusively run-owned');
+        rejected = error instanceof Error && error.message.includes('exact run-owned company set');
     }
     const [ownedAfter, foreignAfter, changeEventsAfter] = await Promise.all([
-        prisma.company.count({ where: { id: config.companyId } }),
+        prisma.company.count({ where: { id: { in: config.companyIds } } }),
         prisma.company.count({ where: { id: foreignCompanyId } }),
         prisma.mobileChangeEvent.count(),
     ]);
-    if (!rejected || ownedAfter !== 1 || foreignAfter !== 1 || changeEventsAfter !== changeEventsBefore) {
+    if (!rejected || ownedAfter !== 2 || foreignAfter !== 1 || changeEventsAfter !== changeEventsBefore) {
         throw new Error('Hostile foreign-company cleanup proof did not preserve all preexisting rows');
     }
     await prisma.company.delete({ where: { id: foreignCompanyId } });
@@ -256,7 +268,10 @@ async function create(config: FixtureEnvironment) {
     }
     const ids = Object.fromEntries([
         'company', 'facilityType', 'facility', 'system', 'part', 'workOrder',
-        'technician', 'requester', 'manager', 'checklist1', 'checklist2', 'checklist3',
+        'unauthorizedFacility', 'unauthorizedSystem', 'unauthorizedPart', 'unauthorizedWorkOrder',
+        'privateWorkOrder', 'technician', 'requester', 'manager', 'otherTechnician', 'otherDevice',
+        'decoyFacilityType', 'decoyFacility', 'decoySystem', 'decoyPart', 'decoyWorkOrder',
+        'decoyTechnician', 'decoyDevice', 'checklist1', 'checklist2', 'checklist3',
     ].map((label) => [label, deterministicUuid(config.runNonce, label)])) as Record<string, string>;
     const passwordHash = await bcrypt.hash(config.password, 12);
     const emailSuffix = config.runNonce.slice(0, 12);
@@ -269,7 +284,19 @@ async function create(config: FixtureEnvironment) {
             plan: 'enterprise',
             maxUsers: 6,
             maxFacilities: 2,
-            features: { disposableMobileE2e: true, runNonce: config.runNonce },
+            features: { disposableMobileE2e: true, runNonce: config.runNonce, mobileE2eTenantRole: 'PRIMARY' },
+        },
+    });
+    await prisma.company.create({
+        data: {
+            id: config.decoyCompanyId,
+            name: 'Neryth Mobile Disposable Decoy',
+            subdomain: config.decoyCompanyId,
+            status: 'trial',
+            plan: 'enterprise',
+            maxUsers: 2,
+            maxFacilities: 1,
+            features: { disposableMobileE2e: true, runNonce: config.runNonce, mobileE2eTenantRole: 'DECOY' },
         },
     });
     const facilityType = await prisma.facilityType.create({
@@ -279,6 +306,7 @@ async function create(config: FixtureEnvironment) {
         { key: 'technician', role: UserRole.TECHNICIAN, name: 'Mobile E2E Technician' },
         { key: 'requester', role: UserRole.REQUESTER, name: 'Mobile E2E Requester' },
         { key: 'manager', role: UserRole.MANAGER, name: 'Mobile E2E Manager' },
+        { key: 'otherTechnician', role: UserRole.TECHNICIAN, name: 'Mobile E2E Other Technician' },
     ].map((spec) => prisma.user.create({
         data: {
             id: ids[spec.key],
@@ -294,6 +322,21 @@ async function create(config: FixtureEnvironment) {
             onboardingCompleted: true,
         },
     })));
+    const decoyTechnician = await prisma.user.create({
+        data: {
+            id: ids.decoyTechnician,
+            companyId: config.decoyCompanyId,
+            email: `decoy.${emailSuffix}@neryth.test`,
+            username: `mobile_e2e_decoy_${emailSuffix}`,
+            passwordHash,
+            name: 'Mobile E2E Decoy Technician',
+            role: UserRole.TECHNICIAN,
+            status: UserStatus.APPROVED,
+            isActive: true,
+            emailVerified: true,
+            onboardingCompleted: true,
+        },
+    });
     const facility = await prisma.facility.create({
         data: {
             id: ids.facility,
@@ -305,9 +348,43 @@ async function create(config: FixtureEnvironment) {
             isActive: true,
         },
     });
-    await prisma.facilityAssignment.createMany({
-        data: users.map((user) => ({ companyId: config.companyId, facilityId: facility.id, userId: user.id })),
+    const unauthorizedFacility = await prisma.facility.create({
+        data: {
+            id: ids.unauthorizedFacility,
+            companyId: config.companyId,
+            facilityTypeId: facilityType.id,
+            name: 'MV Unauthorized Scope',
+            identifier: `IMO-UNAUTH-${emailSuffix}`,
+            sector: Sector.MARITIME,
+            isActive: true,
+        },
     });
+    const decoyFacilityType = await prisma.facilityType.create({
+        data: { id: ids.decoyFacilityType, companyId: config.decoyCompanyId, name: 'Disposable decoy vessel' },
+    });
+    const decoyFacility = await prisma.facility.create({
+        data: {
+            id: ids.decoyFacility,
+            companyId: config.decoyCompanyId,
+            facilityTypeId: decoyFacilityType.id,
+            name: 'MV Tenant Decoy',
+            identifier: `IMO-DECOY-${emailSuffix}`,
+            sector: Sector.MARITIME,
+            isActive: true,
+        },
+    });
+    const userById = new Map(users.map((user) => [user.id, user]));
+    const technician = userById.get(ids.technician)!;
+    const requester = userById.get(ids.requester)!;
+    const manager = userById.get(ids.manager)!;
+    const otherTechnician = userById.get(ids.otherTechnician)!;
+    await prisma.facilityAssignment.createMany({
+        data: [technician, requester, manager].map((user) => ({ companyId: config.companyId, facilityId: facility.id, userId: user.id })),
+    });
+    await prisma.facilityAssignment.createMany({ data: [
+        { companyId: config.companyId, facilityId: unauthorizedFacility.id, userId: otherTechnician.id },
+        { companyId: config.decoyCompanyId, facilityId: decoyFacility.id, userId: decoyTechnician.id },
+    ] });
     const system = await prisma.system.create({
         data: { id: ids.system, companyId: config.companyId, facilityId: facility.id, name: 'Main Engine' },
     });
@@ -323,8 +400,26 @@ async function create(config: FixtureEnvironment) {
             version: 1,
         },
     });
-    const technician = users.find((user) => user.role === UserRole.TECHNICIAN)!;
-    const manager = users.find((user) => user.role === UserRole.MANAGER)!;
+    const unauthorizedSystem = await prisma.system.create({
+        data: { id: ids.unauthorizedSystem, companyId: config.companyId, facilityId: unauthorizedFacility.id, name: 'Unauthorized Main Engine' },
+    });
+    const unauthorizedPart = await prisma.part.create({
+        data: {
+            id: ids.unauthorizedPart, companyId: config.companyId, systemId: unauthorizedSystem.id,
+            name: 'Unauthorized Meter', partNumber: 'E2E-UNAUTH-001', runningHoursEnabled: true,
+            currentRunningHours: 200, version: 1,
+        },
+    });
+    const decoySystem = await prisma.system.create({
+        data: { id: ids.decoySystem, companyId: config.decoyCompanyId, facilityId: decoyFacility.id, name: 'Decoy Main Engine' },
+    });
+    const decoyPart = await prisma.part.create({
+        data: {
+            id: ids.decoyPart, companyId: config.decoyCompanyId, systemId: decoySystem.id,
+            name: 'Decoy Meter', partNumber: 'E2E-DECOY-001', runningHoursEnabled: true,
+            currentRunningHours: 300, version: 1,
+        },
+    });
     const workOrder = await prisma.workOrder.create({
         data: {
             id: ids.workOrder,
@@ -347,6 +442,34 @@ async function create(config: FixtureEnvironment) {
             version: 1,
         },
     });
+    const crossScopeOrders = await Promise.all([
+        prisma.workOrder.create({ data: {
+            id: ids.privateWorkOrder, companyId: config.companyId, facilityId: facility.id,
+            facilityNameSnapshot: facility.name, systemId: system.id, partId: part.id, partNameSnapshot: part.name,
+            assignedToId: otherTechnician.id, assignedToNameSnapshot: otherTechnician.name,
+            createdById: manager.id, createdByNameSnapshot: manager.name,
+            workOrderNumber: `WO-PRIVATE-${emailSuffix}`, type: 'PLANNED', priority: 'LOW', status: 'OPEN',
+            title: 'Other principal private work', description: 'Must not be visible to primary technician', version: 1,
+        } }),
+        prisma.workOrder.create({ data: {
+            id: ids.unauthorizedWorkOrder, companyId: config.companyId, facilityId: unauthorizedFacility.id,
+            facilityNameSnapshot: unauthorizedFacility.name, systemId: unauthorizedSystem.id,
+            partId: unauthorizedPart.id, partNameSnapshot: unauthorizedPart.name,
+            assignedToId: otherTechnician.id, assignedToNameSnapshot: otherTechnician.name,
+            createdById: manager.id, createdByNameSnapshot: manager.name,
+            workOrderNumber: `WO-UNAUTH-${emailSuffix}`, type: 'PLANNED', priority: 'HIGH', status: 'OPEN',
+            title: 'Unauthorized facility private work', description: 'Must not cross facility scope', version: 1,
+        } }),
+        prisma.workOrder.create({ data: {
+            id: ids.decoyWorkOrder, companyId: config.decoyCompanyId, facilityId: decoyFacility.id,
+            facilityNameSnapshot: decoyFacility.name, systemId: decoySystem.id,
+            partId: decoyPart.id, partNameSnapshot: decoyPart.name,
+            assignedToId: decoyTechnician.id, assignedToNameSnapshot: decoyTechnician.name,
+            createdById: decoyTechnician.id, createdByNameSnapshot: decoyTechnician.name,
+            workOrderNumber: `WO-DECOY-${emailSuffix}`, type: 'PLANNED', priority: 'CRITICAL', status: 'OPEN',
+            title: 'Decoy tenant private work', description: 'Must not cross tenant scope', version: 1,
+        } }),
+    ]);
     await prisma.workOrderChecklist.createMany({
         data: [
             { id: ids.checklist1, companyId: config.companyId, workOrderId: workOrder.id, description: 'Verify lubrication', sortOrder: 1 },
@@ -354,7 +477,27 @@ async function create(config: FixtureEnvironment) {
             { id: ids.checklist3, companyId: config.companyId, workOrderId: workOrder.id, description: 'Confirm safety guard', sortOrder: 3 },
         ],
     });
-    const emails = Object.fromEntries(users.map((user) => [user.role.toLowerCase(), user.email]));
+    await prisma.mobileDevice.createMany({ data: [
+        {
+            id: ids.otherDevice, companyId: config.companyId, userId: otherTechnician.id,
+            installationId: `other-${emailSuffix}`, deviceName: 'Other principal iPhone', platform: 'IOS',
+            sessionId: deterministicUuid(config.runNonce, 'other-device-session'), authzFingerprint: 'fixture-not-authenticatable',
+            refreshExpiresAt: new Date('2099-01-01T00:00:00.000Z'), isActive: true,
+        },
+        {
+            id: ids.decoyDevice, companyId: config.decoyCompanyId, userId: decoyTechnician.id,
+            installationId: `decoy-${emailSuffix}`, deviceName: 'Decoy tenant Android', platform: 'ANDROID',
+            sessionId: deterministicUuid(config.runNonce, 'decoy-device-session'), authzFingerprint: 'fixture-not-authenticatable',
+            refreshExpiresAt: new Date('2099-01-01T00:00:00.000Z'), isActive: true,
+        },
+    ] });
+    const emails = {
+        technician: technician.email,
+        requester: requester.email,
+        manager: manager.email,
+        otherTechnician: otherTechnician.email,
+        decoyTechnician: decoyTechnician.email,
+    };
     const manifest = {
         schemaVersion: 1,
         runNonce: config.runNonce,
@@ -369,13 +512,54 @@ async function create(config: FixtureEnvironment) {
             assetId: part.id,
             workOrderId: workOrder.id,
             checklistItemIds: [ids.checklist1, ids.checklist2, ids.checklist3],
-            principalIds: { technician: ids.technician, requester: ids.requester, manager: ids.manager },
+            principalIds: {
+                technician: ids.technician, requester: ids.requester, manager: ids.manager,
+                otherTechnician: ids.otherTechnician, decoyTechnician: ids.decoyTechnician,
+            },
             emails,
             meter: { baseReading: 100, expectedVersion: 1 },
+            scope: {
+                decoyCompanyId: config.decoyCompanyId,
+                unauthorizedFacilityId: unauthorizedFacility.id,
+                otherPrincipalWorkOrderId: crossScopeOrders[0].id,
+                unauthorizedFacilityWorkOrderId: crossScopeOrders[1].id,
+                decoyWorkOrderId: crossScopeOrders[2].id,
+                otherPrincipalId: otherTechnician.id,
+                otherDeviceId: ids.otherDevice,
+                decoyDeviceId: ids.decoyDevice,
+            },
         },
     };
     writeManifest(config, manifest);
     return manifest;
+}
+
+async function scopeState(config: FixtureEnvironment) {
+    const manifest = JSON.parse(fs.readFileSync(config.manifestPath, 'utf8')) as {
+        fixture?: { scope?: Record<string, string> };
+    };
+    const scope = manifest.fixture?.scope;
+    if (!scope) throw new Error('Mobile E2E scope manifest is unavailable');
+    const [decoyWorkOrder, unauthorizedWorkOrder, otherPrincipalWorkOrder, otherDevice, decoyEvents, unauthorizedEvents] = await Promise.all([
+        prisma.workOrder.findUnique({ where: { id: scope.decoyWorkOrderId }, select: { id: true, companyId: true, facilityId: true, assignedToId: true, status: true, version: true, title: true } }),
+        prisma.workOrder.findUnique({ where: { id: scope.unauthorizedFacilityWorkOrderId }, select: { id: true, companyId: true, facilityId: true, assignedToId: true, status: true, version: true, title: true } }),
+        prisma.workOrder.findUnique({ where: { id: scope.otherPrincipalWorkOrderId }, select: { id: true, companyId: true, facilityId: true, assignedToId: true, status: true, version: true, title: true } }),
+        prisma.mobileDevice.findUnique({ where: { id: scope.otherDeviceId }, select: { id: true, companyId: true, userId: true, sessionId: true, isActive: true, revokedAt: true } }),
+        prisma.mobileChangeEvent.aggregate({ where: { companyId: config.decoyCompanyId }, _count: true, _max: { sequence: true } }),
+        prisma.mobileChangeEvent.aggregate({ where: { facilityId: scope.unauthorizedFacilityId }, _count: true, _max: { sequence: true } }),
+    ]);
+    if (!decoyWorkOrder || !unauthorizedWorkOrder || !otherPrincipalWorkOrder || !otherDevice) {
+        throw new Error('Mobile E2E cross-scope sentinel rows are missing');
+    }
+    return {
+        schemaVersion: 1,
+        decoyWorkOrder,
+        unauthorizedWorkOrder,
+        otherPrincipalWorkOrder,
+        otherDevice,
+        decoyChangeFeed: { count: decoyEvents._count, maxSequence: decoyEvents._max.sequence?.toString() ?? '0' },
+        unauthorizedChangeFeed: { count: unauthorizedEvents._count, maxSequence: unauthorizedEvents._max.sequence?.toString() ?? '0' },
+    };
 }
 
 async function main(): Promise<void> {
@@ -390,9 +574,10 @@ async function main(): Promise<void> {
     if (mode === 'create') process.stdout.write(`${JSON.stringify(await create(config))}\n`);
     else if (mode === 'cleanup') await cleanup(config);
     else if (mode === 'verify-zero') process.stdout.write(`${JSON.stringify(await verifyZero(config))}\n`);
+    else if (mode === 'scope-state') process.stdout.write(`${JSON.stringify(await scopeState(config))}\n`);
     else if (mode === 'prove-foreign-cleanup-rejection') {
         process.stdout.write(`${JSON.stringify(await proveForeignCompanyCleanupRejection(config))}\n`);
-    } else throw new Error('Usage: ts-node prisma/mobile-e2e-fixture.ts <fingerprint|create|cleanup|verify-zero|prove-foreign-cleanup-rejection>');
+    } else throw new Error('Usage: ts-node prisma/mobile-e2e-fixture.ts <fingerprint|create|cleanup|verify-zero|scope-state|prove-foreign-cleanup-rejection>');
 }
 
 if (require.main === module) {

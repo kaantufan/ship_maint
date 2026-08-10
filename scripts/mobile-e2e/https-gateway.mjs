@@ -5,11 +5,15 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import path from 'node:path';
+import { Transform } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 
 const OBJECT_PATH_PATTERN = /^\/mobile-private\/[0-9a-f]{64}$/;
 const UPLOAD_ID_PATTERN = /^[0-9a-f]{64}$/;
 const NONCE_PATTERN = /^[0-9a-f]{32,64}$/;
+const MAX_PROXY_BODY_BYTES = 1024 * 1024;
+const MAX_HEADER_BYTES = 16 * 1024;
+const IDLE_TIMEOUT_MS = 15_000;
 
 function safeEqual(left, right) {
   const a = Buffer.from(left);
@@ -97,6 +101,7 @@ export function validateUploadRequest({ method, requestUrl, headers, config, now
 }
 
 async function receiveUpload(request, response, config) {
+  request.setTimeout(IDLE_TIMEOUT_MS, () => request.destroy(new Error('Disposable upload timed out')));
   let validated;
   try {
     validated = validateUploadRequest({ method: request.method, requestUrl: request.url, headers: request.headers, config });
@@ -158,23 +163,81 @@ async function receiveUpload(request, response, config) {
   response.end();
 }
 
+export function normalizedForwardHeaders(headers, backendPort, publicHostname) {
+  const forwarded = {};
+  for (const [name, value] of Object.entries(headers)) {
+    const lower = name.toLowerCase();
+    if (value === undefined || lower === 'host' || lower === 'forwarded' || lower.startsWith('x-forwarded-')
+        || lower.startsWith('proxy-')) continue;
+    forwarded[lower] = value;
+  }
+  return {
+    ...forwarded,
+    host: `127.0.0.1:${backendPort}`,
+    'x-forwarded-proto': 'https',
+    'x-forwarded-host': publicHostname,
+    'x-forwarded-for': '127.0.0.1',
+  };
+}
+
+export function isAllowedUpgradePath(requestUrl) {
+  try {
+    const pathname = new URL(requestUrl, 'https://mobile-e2e.invalid').pathname;
+    return pathname === '/ws' || pathname === '/ws/';
+  } catch {
+    return false;
+  }
+}
+
+export function proxyBodyLengthAllowed(value) {
+  if (value === undefined) return true;
+  if (typeof value !== 'string' || !/^(0|[1-9][0-9]*)$/.test(value)) return false;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed <= MAX_PROXY_BODY_BYTES;
+}
+
 function proxyHttp(request, response, config) {
-  const headers = { ...request.headers, host: `127.0.0.1:${config.backendPort}`, 'x-forwarded-proto': 'https' };
+  const headers = normalizedForwardHeaders(request.headers, config.backendPort, config.hostname);
+  if (!proxyBodyLengthAllowed(request.headers['content-length'])) {
+    request.resume();
+    response.writeHead(413, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    response.end(JSON.stringify({ error: { code: 'MOBILE_E2E_BODY_TOO_LARGE', message: 'Disposable request body exceeded the gateway limit' } }));
+    return;
+  }
   const upstream = http.request({ hostname: '127.0.0.1', port: config.backendPort, method: request.method, path: request.url, headers }, (upstreamResponse) => {
     response.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
     upstreamResponse.pipe(response);
   });
   upstream.on('error', () => {
+    if (response.writableEnded) return;
     if (!response.headersSent) response.writeHead(502, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     response.end(JSON.stringify({ error: { code: 'MOBILE_E2E_UPSTREAM_UNAVAILABLE', message: 'Disposable backend is unavailable' } }));
   });
-  request.pipe(upstream);
+  upstream.setTimeout(IDLE_TIMEOUT_MS, () => upstream.destroy(new Error('Disposable upstream timed out')));
+  let received = 0;
+  const limiter = new Transform({
+    transform(chunk, _encoding, callback) {
+      received += chunk.length;
+      callback(received > MAX_PROXY_BODY_BYTES ? new Error('BODY_LIMIT') : null, chunk);
+    },
+  });
+  limiter.on('error', () => {
+    upstream.destroy();
+    if (!response.headersSent) response.writeHead(413, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    response.end(JSON.stringify({ error: { code: 'MOBILE_E2E_BODY_TOO_LARGE', message: 'Disposable request body exceeded the gateway limit' } }));
+  });
+  request.pipe(limiter).pipe(upstream);
 }
 
 function proxyUpgrade(request, socket, head, config) {
+  if (!isAllowedUpgradePath(request.url || '') || head.length > MAX_HEADER_BYTES) {
+    socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    return;
+  }
   const upstream = net.connect(config.backendPort, '127.0.0.1');
   upstream.on('connect', () => {
-    const headers = Object.entries(request.headers)
+    const normalized = normalizedForwardHeaders(request.headers, config.backendPort, config.hostname);
+    const headers = Object.entries(normalized)
       .filter(([, value]) => value !== undefined)
       .map(([name, value]) => `${name}: ${Array.isArray(value) ? value.join(', ') : value}`)
       .join('\r\n');
@@ -182,6 +245,8 @@ function proxyUpgrade(request, socket, head, config) {
     if (head.length) upstream.write(head);
     socket.pipe(upstream).pipe(socket);
   });
+  upstream.setTimeout(IDLE_TIMEOUT_MS, () => upstream.destroy());
+  socket.setTimeout(IDLE_TIMEOUT_MS, () => socket.destroy());
   upstream.on('error', () => socket.destroy());
   socket.on('error', () => upstream.destroy());
 }
@@ -211,7 +276,9 @@ export function loadGatewayConfig(environment = process.env) {
 }
 
 export function startGateway(config) {
-  const server = https.createServer({ cert: fs.readFileSync(config.certFile), key: fs.readFileSync(config.keyFile) }, (request, response) => {
+  const server = https.createServer({
+    cert: fs.readFileSync(config.certFile), key: fs.readFileSync(config.keyFile), maxHeaderSize: MAX_HEADER_BYTES,
+  }, (request, response) => {
     const pathname = new URL(request.url || '/', config.uploadOrigin).pathname;
     if (OBJECT_PATH_PATTERN.test(pathname)) {
       void receiveUpload(request, response, config).catch(() => {
@@ -223,6 +290,10 @@ export function startGateway(config) {
     proxyHttp(request, response, config);
   });
   server.on('upgrade', (request, socket, head) => proxyUpgrade(request, socket, head, config));
+  server.headersTimeout = 10_000;
+  server.requestTimeout = 20_000;
+  server.keepAliveTimeout = 5_000;
+  server.setTimeout(IDLE_TIMEOUT_MS, (socket) => socket.destroy());
   server.listen(config.port, '127.0.0.1', () => process.stdout.write(`${JSON.stringify({ ready: true, port: config.port, hostname: config.hostname })}\n`));
   return server;
 }

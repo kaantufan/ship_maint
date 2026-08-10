@@ -2,6 +2,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import https from 'node:https';
+import { createRequire } from 'node:module';
+
+const require = createRequire(new URL('../../backend/package.json', import.meta.url));
+const { io } = require('socket.io-client');
 
 function required(name) {
   const value = process.env[name];
@@ -18,7 +22,7 @@ if (!Number.isInteger(port) || port < 1024 || port > 65535 || manifest.runNonce 
   throw new Error('Disposable backend verification identity is invalid');
 }
 
-function request(method, requestPath, body, accessToken) {
+function request(method, requestPath, body, accessToken, allowError = false, additionalHeaders = {}) {
   return new Promise((resolve, reject) => {
     const encoded = body === undefined ? null : Buffer.from(JSON.stringify(body));
     const headers = {
@@ -27,6 +31,7 @@ function request(method, requestPath, body, accessToken) {
       'x-neryth-mobile-protocol-version': '2',
       ...(encoded ? { 'content-type': 'application/json', 'content-length': String(encoded.byteLength) } : {}),
       ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
+      ...additionalHeaders,
     };
     const req = https.request({
       hostname: '127.0.0.1', port, servername: hostname, ca, method, path: requestPath, headers,
@@ -38,7 +43,7 @@ function request(method, requestPath, body, accessToken) {
         const text = Buffer.concat(chunks).toString('utf8');
         let decoded;
         try { decoded = text ? JSON.parse(text) : null; } catch { return reject(new Error(`Non-JSON response from ${requestPath}`)); }
-        if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+        if ((!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) && !allowError) {
           return reject(new Error(`${requestPath} failed with ${res.statusCode}: ${decoded?.error?.code || 'UNKNOWN'}`));
         }
         resolve({ statusCode: res.statusCode, headers: res.headers, body: decoded });
@@ -48,6 +53,47 @@ function request(method, requestPath, body, accessToken) {
     req.on('error', reject);
     if (encoded) req.write(encoded);
     req.end();
+  });
+}
+
+async function expectCanonicalError(method, requestPath, body, accessToken, statusCode, code) {
+  const response = await request(method, requestPath, body, accessToken, true);
+  if (response.statusCode !== statusCode || response.body?.error?.code !== code
+      || typeof response.body?.error?.message !== 'string' || Object.keys(response.body).join(',') !== 'error') {
+    throw new Error(`${requestPath} did not return canonical ${statusCode}/${code}`);
+  }
+}
+
+function realtime(accessToken, expectSuccess) {
+  return new Promise((resolve, reject) => {
+    const socket = io(`https://${hostname}:${port}/mobile`, {
+      path: '/ws',
+      transports: ['websocket'],
+      auth: { accessToken },
+      ca,
+      rejectUnauthorized: true,
+      servername: hostname,
+      lookup: (_host, _options, callback) => callback(null, '127.0.0.1', 4),
+      forceNew: true,
+      reconnection: false,
+      timeout: 5_000,
+    });
+    const timer = setTimeout(() => {
+      socket.close();
+      reject(new Error('WSS verification timed out'));
+    }, 7_000);
+    socket.on('connect', () => {
+      clearTimeout(timer);
+      socket.close();
+      if (!expectSuccess) reject(new Error('Invalid mobile WSS credential connected'));
+      else resolve('CONNECTED');
+    });
+    socket.on('connect_error', (error) => {
+      clearTimeout(timer);
+      socket.close();
+      if (expectSuccess) reject(new Error(`Authenticated mobile WSS failed: ${error.message}`));
+      else resolve('REJECTED');
+    });
   });
 }
 
@@ -109,9 +155,83 @@ async function main() {
   const me = await request('GET', '/api/v1/mobile/me', undefined, accessToken);
   const bootstrap = await request('POST', '/api/v1/mobile/bootstrap', {}, accessToken);
   const facilityId = manifest.fixture.facilityId;
+  const scope = manifest.fixture.scope;
+  if (login.body.deviceId === scope.otherDeviceId || login.body.deviceId === scope.decoyDeviceId
+      || typeof login.body.deviceSessionId !== 'string') {
+    throw new Error('Mobile login device binding is not unique to the active verifier');
+  }
+  if (me.body?.principal?.companyId !== manifest.companyId
+      || me.body.principal.principalId !== manifest.fixture.principalIds.technician
+      || me.body.principal.role !== 'TECHNICIAN'
+      || JSON.stringify(me.body.principal.assignedFacilityIds) !== JSON.stringify([facilityId])
+      || me.body.facilities?.length !== 1
+      || me.body.facilities[0]?.id !== facilityId
+      || me.body.facilities[0]?.manifest?.companyId !== manifest.companyId
+      || me.body.facilities[0]?.manifest?.facilityId !== facilityId
+      || me.body.facilities[0]?.manifest?.sector !== 'MARITIME') {
+    throw new Error('Authoritative /mobile/me principal, role, company or facility snapshot is not exact');
+  }
+  const manifestCapabilities = me.body.facilities[0].manifest.capabilities;
+  if (!manifestCapabilities || manifestCapabilities['work-orders.read'] !== true
+      || manifestCapabilities['work-orders.write'] !== true
+      || Object.keys(manifestCapabilities).length < 8) {
+    throw new Error('Authoritative facility capability manifest is incomplete');
+  }
+  if (bootstrap.body?.principal?.principalId !== manifest.fixture.principalIds.technician
+      || bootstrap.body.principal.companyId !== manifest.companyId
+      || bootstrap.body.facilities?.length !== 1 || bootstrap.body.facilities[0]?.id !== facilityId
+      || bootstrap.body.leases?.length !== 1) {
+    throw new Error('Bootstrap principal/facility/lease shape is not exact');
+  }
+  const lease = bootstrap.body.leases[0].lease;
+  if (lease.companyId !== manifest.companyId || lease.principalId !== manifest.fixture.principalIds.technician
+      || lease.facilityId !== facilityId || lease.deviceId !== login.body.deviceId
+      || lease.authzVersion !== bootstrap.body.principal.authzVersion
+      || !Array.isArray(lease.allowedOperationTypes)
+      || !['WORK_ORDER_START', 'CHECKLIST_ITEM_CAS', 'MEASUREMENT_APPEND'].every((value) => lease.allowedOperationTypes.includes(value))) {
+    throw new Error('Offline lease is not bound to the exact principal, facility, device and capabilities');
+  }
   const myWork = await request('GET', `/api/v1/mobile/field/my-work?facilityId=${encodeURIComponent(facilityId)}&limit=20`, undefined, accessToken);
+  if (myWork.body?.changes?.length !== 1) throw new Error('My Work must contain exactly one assigned work projection');
+  const work = myWork.body.changes[0];
+  if (work.entityType !== 'WorkOrder' || work.entityId !== manifest.fixture.workOrderId
+      || work.payload?.companyId !== manifest.companyId
+      || work.payload?.principalId !== manifest.fixture.principalIds.technician
+      || work.payload?.facilityId !== facilityId
+      || work.payload?.workOrderId !== manifest.fixture.workOrderId
+      || work.payload?.projection !== 'ASSIGNED_WORK'
+      || JSON.stringify(work.payload?.checklistItems?.map((item) => item.id)) !== JSON.stringify(manifest.fixture.checklistItemIds)) {
+    throw new Error('Assigned My Work projection is not exact');
+  }
   const workJson = JSON.stringify(myWork.body);
-  if (!workJson.includes(manifest.fixture.workOrderId)) throw new Error('Assigned mobile work was absent from production projection');
+  for (const forbiddenId of [scope.otherPrincipalWorkOrderId, scope.unauthorizedFacilityWorkOrderId, scope.decoyWorkOrderId]) {
+    if (workJson.includes(forbiddenId)) throw new Error('My Work leaked a cross-scope work record');
+  }
+  const spoofedCompanyWork = await request(
+    'GET', `/api/v1/mobile/field/my-work?facilityId=${encodeURIComponent(facilityId)}&limit=20`,
+    undefined, accessToken, false, { 'x-company-id': scope.decoyCompanyId },
+  );
+  if (JSON.stringify(spoofedCompanyWork.body) !== JSON.stringify(myWork.body)) {
+    throw new Error('Client-supplied company authority changed the mobile tenant scope');
+  }
+
+  await expectCanonicalError(
+    'GET', `/api/v1/mobile/field/my-work?facilityId=${encodeURIComponent(scope.unauthorizedFacilityId)}&limit=20`,
+    undefined, accessToken, 404, 'MOBILE_FACILITY_NOT_FOUND',
+  );
+  await expectCanonicalError(
+    'GET', `/api/v1/mobile/field/work-orders/${scope.otherPrincipalWorkOrderId}?facilityId=${encodeURIComponent(facilityId)}`,
+    undefined, accessToken, 404, 'MOBILE_WORK_ORDER_NOT_FOUND',
+  );
+  await expectCanonicalError(
+    'GET', `/api/v1/mobile/field/work-orders/${scope.decoyWorkOrderId}?facilityId=${encodeURIComponent(facilityId)}`,
+    undefined, accessToken, 404, 'MOBILE_WORK_ORDER_NOT_FOUND',
+  );
+  await expectCanonicalError('DELETE', `/api/v1/mobile/devices/${scope.otherDeviceId}`, undefined, accessToken, 404, 'MOBILE_DEVICE_NOT_FOUND');
+  await expectCanonicalError('DELETE', `/api/v1/mobile/devices/${scope.decoyDeviceId}`, undefined, accessToken, 404, 'MOBILE_DEVICE_NOT_FOUND');
+
+  await realtime(accessToken, true);
+  await realtime('not-a-valid-mobile-access-token', false);
 
   // Minimal valid PNG. It traverses the real init -> HTTPS part -> complete -> CLEAN path.
   const evidence = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
@@ -145,6 +265,8 @@ async function main() {
   await request('POST', '/api/v1/mobile/auth/logout', {}, accessToken);
   process.stdout.write(`${JSON.stringify({
     workspace: 'PASS', challenge: 'PASS', login: 'PASS', me: 'PASS', bootstrap: 'PASS', myWork: 'PASS',
+    isolation: { tenant: 'PASS', facility: 'PASS', principal: 'PASS', device: 'PASS', clientCompanyAuthorityIgnored: 'PASS', unchangedScopeDigest: 'PENDING_RUNNER' },
+    realtime: { authenticatedWss: 'PASS', invalidCredential: 'REJECTED' },
     attachment: { init: 'READY', upload: 'PASS', completion: completed.body.state, scanner: completed.body.scannerStatus },
     facilityCount: Array.isArray(me.body.facilities) ? me.body.facilities.length : null,
     leaseCount: Array.isArray(bootstrap.body.leases) ? bootstrap.body.leases.length : null,

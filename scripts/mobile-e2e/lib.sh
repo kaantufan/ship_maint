@@ -58,27 +58,73 @@ mobile_e2e_assert_container_owned() {
 mobile_e2e_remove_container() {
   local container_name="$1"
   local run_nonce="$2"
-  if docker inspect "$container_name" >/dev/null 2>&1; then
-    mobile_e2e_assert_container_owned "$container_name" "$run_nonce"
-    docker rm --force "$container_name" >/dev/null
-  fi
+  local matches
+  matches="$(docker ps -a --filter "name=^/${container_name}$" --format '{{.Names}}')" || return 1
+  [[ -n "$matches" ]] || return 0
+  [[ "$matches" == "$container_name" ]] || mobile_e2e_die "ambiguous container inventory for $container_name"
+  mobile_e2e_assert_container_owned "$container_name" "$run_nonce" || return 1
+  docker rm --force "$container_name" >/dev/null || return 1
+  matches="$(docker ps -a --filter "name=^/${container_name}$" --format '{{.Names}}')" || return 1
+  [[ -z "$matches" ]] || mobile_e2e_die "container $container_name remained after removal"
+}
+
+mobile_e2e_pid_identity() {
+  local pid="$1"
+  local expected_fragment="$2"
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || mobile_e2e_die 'invalid owned PID'
+  kill -0 "$pid" >/dev/null 2>&1 || return 1
+  local command started pgid token
+  command="$(ps -p "$pid" -o command= 2>/dev/null)" || return 1
+  started="$(ps -p "$pid" -o lstart= 2>/dev/null)" || return 1
+  pgid="$(ps -p "$pid" -o pgid= 2>/dev/null | tr -d ' ')" || return 1
+  [[ "$command" == *"$expected_fragment"* && -n "$started" && "$pgid" =~ ^[1-9][0-9]*$ ]] \
+    || mobile_e2e_die "owned PID identity mismatch for $pid"
+  token="$(printf '%s\0%s\0%s\0%s' "$pid" "$pgid" "$started" "$command" | shasum -a 256 | awk '{print $1}')" || return 1
+  [[ "$token" =~ ^[0-9a-f]{64}$ ]] || mobile_e2e_die 'owned PID start token is invalid'
+  printf '%s:%s\n' "$pgid" "$token"
 }
 
 mobile_e2e_stop_pid() {
   local pid="$1"
-  local expected_fragment="$2"
+  local expected_identity="$2"
+  local expected_fragment="$3"
   [[ -n "$pid" ]] || return 0
-  if kill -0 "$pid" >/dev/null 2>&1; then
-    local command
-    command="$(ps -p "$pid" -o command= 2>/dev/null || true)"
-    [[ "$command" == *"$expected_fragment"* ]] || mobile_e2e_die "refusing to stop unowned PID $pid"
-    kill -TERM "$pid" >/dev/null 2>&1 || true
-    for _ in {1..40}; do
-      kill -0 "$pid" >/dev/null 2>&1 || return 0
-      sleep 0.1
-    done
-    kill -KILL "$pid" >/dev/null 2>&1 || true
+  if ! mobile_e2e_pid_is_alive "$pid"; then
+    wait "$pid" 2>/dev/null || true
+    return 0
   fi
+  local observed
+  observed="$(mobile_e2e_pid_identity "$pid" "$expected_fragment")" || return 1
+  [[ "$observed" == "$expected_identity" ]] || mobile_e2e_die "refusing to stop reused or mismatched PID $pid"
+  kill -TERM "$pid" >/dev/null 2>&1 || return 1
+  for _ in {1..40}; do
+    if ! mobile_e2e_pid_is_alive "$pid"; then
+      wait "$pid" 2>/dev/null || true
+      ! mobile_e2e_pid_is_alive "$pid"
+      return
+    fi
+    sleep 0.1
+  done
+  observed="$(mobile_e2e_pid_identity "$pid" "$expected_fragment")" || return 1
+  [[ "$observed" == "$expected_identity" ]] || mobile_e2e_die "owned PID identity changed before KILL for $pid"
+  kill -KILL "$pid" >/dev/null 2>&1 || return 1
+  for _ in {1..40}; do
+    if ! mobile_e2e_pid_is_alive "$pid"; then
+      wait "$pid" 2>/dev/null || true
+      ! mobile_e2e_pid_is_alive "$pid"
+      return
+    fi
+    sleep 0.1
+  done
+  mobile_e2e_die "owned PID $pid remained alive after KILL"
+}
+
+mobile_e2e_pid_is_alive() {
+  local pid="$1"
+  kill -0 "$pid" >/dev/null 2>&1 || return 1
+  local state
+  state="$(ps -p "$pid" -o state= 2>/dev/null)" || return 0
+  [[ "${state// /}" != Z* ]]
 }
 
 mobile_e2e_remove_run_root() {
@@ -91,7 +137,13 @@ mobile_e2e_remove_run_root() {
   real_repository="$(cd "$repository_root" && pwd -P)"
   [[ "$real_root" == "$run_root" && "$real_root" != "$real_repository" && "$real_root" != "$HOME" && "$real_root" != '/' ]] \
     || mobile_e2e_die 'refusing unsafe run-root cleanup'
-  rm -rf -- "$real_root"
+  rm -rf -- "$real_root" || return 1
+  [[ ! -e "$real_root" && ! -L "$real_root" ]] || mobile_e2e_die 'run root remained after exact cleanup'
+}
+
+mobile_e2e_inventory_owned_containers() {
+  local run_nonce="$1"
+  docker ps -a --filter "label=com.neryth.mobile-e2e.run=$run_nonce" --format '{{.Names}}'
 }
 
 mobile_e2e_failpoint() {
@@ -102,13 +154,10 @@ mobile_e2e_failpoint() {
 }
 
 mobile_e2e_cleanup_exit_status() {
-  local original_status="$1"
-  local fixture_cleanup_status="$2"
-  local verify_zero_status="$3"
-  local residual_status="$4"
-  if [[ "$original_status" -ne 0 || "$fixture_cleanup_status" -ne 0 || "$verify_zero_status" -ne 0 || "$residual_status" -ne 0 ]]; then
-    return 1
-  fi
+  local status
+  for status in "$@"; do
+    [[ "$status" =~ ^[0-9]+$ && "$status" -eq 0 ]] || return 1
+  done
   return 0
 }
 
