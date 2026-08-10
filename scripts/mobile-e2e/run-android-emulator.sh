@@ -133,6 +133,11 @@ cleanup() {
       "$repository_root" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE" \
       "$$" "$NERYTH_MOBILE_E2E_SOURCE_COMMIT" \
       >>"$native_dir/android-cleanup.log" 2>&1 || build_lock_status=1
+  else
+    node "$script_dir/android-build-control.mjs" recover-acquire-failure \
+      "$repository_root" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE" \
+      "$$" "$NERYTH_MOBILE_E2E_SOURCE_COMMIT" \
+      >>"$native_dir/android-cleanup.log" 2>&1 || build_lock_status=1
   fi
   if [[ "$original_status" -ne 0 || "$emulator_status" -ne 0 || "$native_tree_status" -ne 0 \
       || "$build_lock_status" -ne 0 ]]; then return 1; fi
