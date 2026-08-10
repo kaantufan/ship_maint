@@ -128,9 +128,11 @@ function addNativeEvidence(state) {
 function addAndroidNativeEvidence(state) {
   const digest = 'd'.repeat(64);
   const runNonce = 'a'.repeat(32);
-  const port = 5560;
+  const port = 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 65) * 2);
   const serial = `emulator-${port}`;
   const avdName = `neryth_e2e_${runNonce}_phone`;
+  const runRoot = `/private/tmp/neryth-mobile-e2e.${runNonce}`;
+  const avdHome = `${runRoot}/android-avd`;
   const operationIds = Array.from({ length: 7 }, (_value, index) => `durable-operation-${index + 1}`);
   const write = (name, value) => fs.writeFileSync(
     path.join(state.root, name),
@@ -140,7 +142,12 @@ function addAndroidNativeEvidence(state) {
   const config = path.join(state.root, 'config.json');
   fs.writeFileSync(config, JSON.stringify({ schemaVersion: 1, nativePlatform: 'ANDROID_EMULATOR', gatewayPort: 43001 }));
   write('android-emulator.json', {
-    schemaVersion: 1, runNonce, serial, port, avdName,
+    schemaVersion: 1, runNonce, runRoot, serial, port, avdName, avdHome,
+    avdPath: `${avdHome}/${avdName}.avd`,
+    sdkRoot: '/opt/homebrew/share/android-commandlinetools',
+    adbBinary: '/opt/homebrew/share/android-commandlinetools/platform-tools/adb',
+    emulatorBinary: '/opt/homebrew/share/android-commandlinetools/emulator/emulator',
+    emulatorPid: 12345, emulatorProcessIdentity: digest, adbServerOwned: false,
   });
   write('android-emulator-cleanup.json', {
     status: 'DELETED', runNonce, serial, avdName, adbServer: 'PRESERVED',
@@ -250,11 +257,28 @@ test('Maestro JUnit parser rejects zero-test, errored and text-decoy false green
       ['zero', '<testsuite name="flow" tests="0" failures="0" errors="0" skipped="0"></testsuite>'],
       ['error', '<testsuite name="flow" tests="1" failures="0" errors="1" skipped="0"><testcase name="flow"/></testsuite>'],
       ['decoy', '<testsuite name="flow" tests="1" failures="1" errors="0" skipped="0"><testcase name="flow">failures="0"</testcase></testsuite>'],
+      ['failure-node-zero-counter', '<testsuite name="flow" tests="1" failures="0" errors="0" skipped="0"><testcase name="flow"><failure message="boom"/></testcase></testsuite>'],
+      ['skipped-node-zero-counter', '<testsuite name="flow" tests="1" failures="0" errors="0" skipped="0"><testcase name="flow"><skipped/></testcase></testsuite>'],
+      ['error-node-zero-counter', '<testsuite name="flow" tests="1" failures="0" errors="0" skipped="0"><testcase name="flow"><error>boom</error></testcase></testsuite>'],
+      ['suite-name-only', '<testsuite name="flow" tests="1" failures="0" errors="0" skipped="0"><testcase name="different executed testcase"/></testsuite>'],
+      ['counter-without-node', '<testsuite name="flow" tests="1" failures="1" errors="0" skipped="0"><testcase name="flow"/></testsuite>'],
     ]) {
       const input = path.join(root, `${name}.xml`);
       fs.writeFileSync(input, xml);
       assert.throws(() => writeMaestroJunitSummary(input, path.join(root, `${name}.json`), 'flow'));
     }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('Maestro JUnit parser binds the expected flow to an actual clean testcase', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-maestro-structural-'));
+  try {
+    const input = path.join(root, 'pass.xml');
+    const output = path.join(root, 'summary.json');
+    fs.writeFileSync(input, '<testsuites><testsuite name="container" tests="1" failures="0" errors="0" skipped="0"><testcase name="P0 offline submit"></testcase></testsuite></testsuites>');
+    const result = writeMaestroJunitSummary(input, output, 'P0 offline submit');
+    assert.equal(result.tests, 1);
+    assert.equal(result.status, 'PASS');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -291,6 +315,18 @@ test('Android receipt binds API 36, arm64, run CA, reverse, build boundary, Maes
     summary.emulator.api = 35;
     fs.writeFileSync(path.join(state.root, 'native-summary.json'), JSON.stringify(summary));
     assert.throws(() => validateReceipt(state.receipt, state.root, 'b'.repeat(40), true), /hashes|Android native/);
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('Android receipt rejects a self-consistent cleanup artifact with a different AVD identity', () => {
+  const state = fixture();
+  try {
+    addAndroidNativeEvidence(state);
+    const cleanupPath = path.join(state.root, 'android-emulator-cleanup.json');
+    const cleanup = JSON.parse(fs.readFileSync(cleanupPath, 'utf8'));
+    cleanup.avdName = `neryth_e2e_${crypto.randomBytes(16).toString('hex')}_phone`;
+    fs.writeFileSync(cleanupPath, JSON.stringify(cleanup));
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /Android native receipt/);
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 

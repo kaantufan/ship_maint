@@ -232,6 +232,8 @@ test('Android diagnostic evidence preserves only exact platform-bound artifact h
     const trusted = crypto.randomBytes(32).toString('hex');
     const spoofed = crypto.randomBytes(32).toString('hex');
     const zero = '0'.repeat(64);
+    const runNonce = crypto.randomBytes(16).toString('hex');
+    const port = 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 65) * 2);
     const summary = {
       schemaVersion: 1,
       status: 'EXPECTED_HASH_UNPINNED',
@@ -242,7 +244,10 @@ test('Android diagnostic evidence preserves only exact platform-bound artifact h
         manifestSha256: trusted, networkSecurityConfigSha256: trusted,
         nativeLibrariesInventorySha256: trusted,
       },
-      emulator: { configSha256: trusted },
+      emulator: {
+        name: `neryth_e2e_${runNonce}_phone`, serial: `emulator-${port}`, port,
+        api: 36, abi: 'arm64-v8a', owned: true, configSha256: trusted,
+      },
       toolchain: { androidSdkInventorySha256: trusted },
       debugTrust: { runCaResourceSha256: trusted, runCaFingerprintSha256: trusted },
       releaseBoundary: {
@@ -274,6 +279,53 @@ test('Android diagnostic evidence preserves only exact platform-bound artifact h
     const redactedDatabase = fs.readFileSync(databaseOutput, 'utf8');
     assert.match(redactedDatabase, new RegExp(trusted));
     assert.doesNotMatch(redactedDatabase, new RegExp(spoofed));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Android identity redaction preserves exact random AVD semantics and rejects cleanup mismatch', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-redactor-android-identity-'));
+  try {
+    const runNonce = crypto.randomBytes(16).toString('hex');
+    const port = 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 65) * 2);
+    const serial = `emulator-${port}`;
+    const avdName = `neryth_e2e_${runNonce}_phone`;
+    const runRoot = `/private/tmp/neryth-mobile-e2e.${runNonce}`;
+    const avdHome = `${runRoot}/android-avd`;
+    const identity = {
+      schemaVersion: 1, runNonce, runRoot, avdName, avdHome,
+      avdPath: `${avdHome}/${avdName}.avd`, port, serial,
+      sdkRoot: '/opt/homebrew/share/android-commandlinetools',
+      adbBinary: '/opt/homebrew/share/android-commandlinetools/platform-tools/adb',
+      emulatorBinary: '/opt/homebrew/share/android-commandlinetools/emulator/emulator',
+      emulatorPid: 12345, emulatorProcessIdentity: crypto.randomBytes(32).toString('hex'),
+      adbServerOwned: false,
+    };
+    const input = path.join(root, 'android-emulator.json');
+    const output = path.join(root, 'identity.redacted.json');
+    fs.writeFileSync(input, JSON.stringify(identity), { mode: 0o600 });
+    redactEvidenceFile(input, output);
+    const observed = JSON.parse(fs.readFileSync(output, 'utf8'));
+    for (const key of ['runNonce', 'runRoot', 'avdName', 'avdHome', 'avdPath', 'serial']) {
+      assert.equal(observed[key], identity[key]);
+      assert.doesNotMatch(observed[key], /REDACTED/);
+    }
+
+    const cleanupInput = path.join(root, 'android-emulator-cleanup.json');
+    fs.writeFileSync(cleanupInput, JSON.stringify({
+      status: 'DELETED', runNonce, avdName, serial, adbServer: 'PRESERVED',
+    }), { mode: 0o600 });
+    redactEvidenceFile(cleanupInput, path.join(root, 'cleanup.redacted.json'));
+    fs.writeFileSync(cleanupInput, JSON.stringify({
+      status: 'DELETED', runNonce,
+      avdName: `neryth_e2e_${crypto.randomBytes(16).toString('hex')}_phone`,
+      serial, adbServer: 'PRESERVED',
+    }), { mode: 0o600 });
+    assert.throws(
+      () => redactEvidenceFile(cleanupInput, path.join(root, 'hostile.redacted.json')),
+      /cleanup evidence failed/,
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

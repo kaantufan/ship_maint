@@ -66,6 +66,18 @@ function addSha256(identifiers, value, artifactName) {
   identifiers.add(value);
 }
 
+function androidPort(runNonce) {
+  return 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 65) * 2);
+}
+
+function addSemanticIdentifier(identifiers, value, artifactName) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 1024) {
+    throw new Error(`${artifactName} evidence has an invalid semantic identity`);
+  }
+  identifiers.add(value);
+  for (const fragment of value.match(/[A-Za-z0-9+/_=-]{40,512}/g) ?? []) identifiers.add(fragment);
+}
+
 function validatedArtifactContext(inputPath, input) {
   const artifactName = path.basename(inputPath);
   const context = { paths: new Set(), identifiers: new Set() };
@@ -152,6 +164,19 @@ function validatedArtifactContext(inputPath, input) {
     ];
     for (const digest of [...digests, value.cameraFixture.sourceSha256,
       value.cameraFixture.expectedSanitizedSha256]) addSha256(context.identifiers, digest, artifactName);
+    if (android) {
+      const match = /^neryth_e2e_([0-9a-f]{32,64})_phone$/.exec(value.emulator?.name ?? '');
+      const runNonce = match?.[1] ?? '';
+      const expectedPort = /^[0-9a-f]{32,64}$/.test(runNonce) ? androidPort(runNonce) : -1;
+      if (value.emulator?.port !== expectedPort || value.emulator?.serial !== `emulator-${expectedPort}`
+          || value.emulator?.api !== 36 || value.emulator?.abi !== 'arm64-v8a'
+          || value.emulator?.owned !== true) {
+        throw new Error('Native summary Android emulator identity failed its schema boundary');
+      }
+      addSemanticIdentifier(context.identifiers, runNonce, artifactName);
+      addSemanticIdentifier(context.identifiers, value.emulator.name, artifactName);
+      addSemanticIdentifier(context.identifiers, value.emulator.serial, artifactName);
+    }
     return context;
   }
 
@@ -168,23 +193,52 @@ function validatedArtifactContext(inputPath, input) {
 
   if (artifactName === 'android-emulator.json') {
     const value = parseJsonObject(input, 'Android emulator identity');
+    const expectedRoot = `/private/tmp/neryth-mobile-e2e.${value.runNonce}`;
+    const expectedName = `neryth_e2e_${value.runNonce}_phone`;
+    const expectedHome = `${expectedRoot}/android-avd`;
+    const expectedPort = /^[0-9a-f]{32,64}$/.test(value.runNonce ?? '') ? androidPort(value.runNonce) : -1;
+    const processIdentityValid = (value.emulatorPid === null && value.emulatorProcessIdentity === null)
+      || (Number.isInteger(value.emulatorPid) && value.emulatorPid > 0
+        && SHA256_PATTERN.test(value.emulatorProcessIdentity ?? ''));
     if (value.schemaVersion !== 1 || !/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '')
-        || value.runRoot !== `/private/tmp/neryth-mobile-e2e.${value.runNonce}`
-        || value.avdName !== `neryth_e2e_${value.runNonce}_phone`
-        || value.serial !== `emulator-${value.port}` || value.sdkRoot !== '/opt/homebrew/share/android-commandlinetools') {
+        || value.runRoot !== expectedRoot || value.avdName !== expectedName
+        || value.avdHome !== expectedHome || value.avdPath !== `${expectedHome}/${expectedName}.avd`
+        || value.port !== expectedPort || value.serial !== `emulator-${expectedPort}`
+        || value.sdkRoot !== '/opt/homebrew/share/android-commandlinetools'
+        || value.adbBinary !== '/opt/homebrew/share/android-commandlinetools/platform-tools/adb'
+        || value.emulatorBinary !== '/opt/homebrew/share/android-commandlinetools/emulator/emulator'
+        || !processIdentityValid
+        || typeof value.adbServerOwned !== 'boolean') {
       throw new Error('Android emulator identity evidence failed its schema boundary');
     }
-    context.identifiers.add(value.runNonce);
-    if (value.emulatorProcessIdentity !== null) addSha256(context.identifiers, value.emulatorProcessIdentity, artifactName);
+    for (const semantic of [value.runNonce, value.runRoot, value.avdName, value.avdHome, value.avdPath,
+      value.serial, value.sdkRoot, value.adbBinary, value.emulatorBinary]) {
+      addSemanticIdentifier(context.identifiers, semantic, artifactName);
+    }
+    if (value.emulatorProcessIdentity !== null) {
+      addSha256(context.identifiers, value.emulatorProcessIdentity, artifactName);
+    }
     return context;
   }
 
   if (['android-emulator-cleanup.json', 'generated-android-cleanup.json'].includes(artifactName)) {
     const value = parseJsonObject(input, 'Android cleanup');
-    if (value.status !== 'DELETED' || !/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '')) {
+    const expectedName = `neryth_e2e_${value.runNonce}_phone`;
+    const expectedSerial = `emulator-${/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '') ? androidPort(value.runNonce) : -1}`;
+    const emulatorValid = artifactName === 'android-emulator-cleanup.json'
+      && value.avdName === expectedName && value.serial === expectedSerial
+      && ['PRESERVED', 'STOPPED'].includes(value.adbServer);
+    const treeValid = artifactName === 'generated-android-cleanup.json'
+      && value.relativePath === 'mobile/android';
+    if (value.status !== 'DELETED' || !/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '')
+        || (!emulatorValid && !treeValid)) {
       throw new Error('Android cleanup evidence failed its schema boundary');
     }
-    context.identifiers.add(value.runNonce);
+    addSemanticIdentifier(context.identifiers, value.runNonce, artifactName);
+    if (emulatorValid) {
+      addSemanticIdentifier(context.identifiers, value.avdName, artifactName);
+      addSemanticIdentifier(context.identifiers, value.serial, artifactName);
+    }
     return context;
   }
 

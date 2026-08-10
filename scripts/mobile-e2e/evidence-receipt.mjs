@@ -203,21 +203,57 @@ export function writeMaestroJunitSummary(input, output, expectedFlow) {
   }
   const xml = fs.readFileSync(input, 'utf8');
   if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Error('Maestro JUnit cannot contain declarations or entities');
-  const suites = [...xml.matchAll(/<testsuite\b([^>]*)>/g)].map((match) => xmlAttributes(match[1]));
-  const testcases = [...xml.matchAll(/<testcase\b([^>]*)>/g)].map((match) => xmlAttributes(match[1]));
-  if (suites.length === 0 || testcases.length === 0) throw new Error('Maestro JUnit contains no executable tests');
+  const suiteMatches = [...xml.matchAll(/<testsuite\b([^>]*)>([\s\S]*?)<\/testsuite\s*>/g)];
+  const suiteOpenings = [...xml.matchAll(/<testsuite\b/g)].length;
+  const suiteClosings = [...xml.matchAll(/<\/testsuite\s*>/g)].length;
+  if (suiteMatches.length === 0 || suiteMatches.length !== suiteOpenings || suiteMatches.length !== suiteClosings) {
+    throw new Error('Maestro JUnit suite structure is invalid');
+  }
   let tests = 0;
-  for (const suite of suites) {
+  let expectedFlowExecuted = false;
+  for (const suiteMatch of suiteMatches) {
+    const suite = xmlAttributes(suiteMatch[1]);
+    const body = suiteMatch[2];
+    if (/<\/?testsuite\b/.test(body)) throw new Error('Maestro JUnit nested suites are unsupported');
     for (const key of ['tests', 'failures', 'errors', 'skipped']) {
       if (!/^[0-9]+$/.test(suite[key] ?? '')) throw new Error(`Maestro JUnit lacks strict ${key} status`);
     }
-    tests += Number(suite.tests);
-    if (Number(suite.failures) !== 0 || Number(suite.errors) !== 0 || Number(suite.skipped) !== 0) {
+    const testcaseMatches = [...body.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase\s*>)/g)];
+    if (testcaseMatches.length !== [...body.matchAll(/<testcase\b/g)].length
+        || [...body.matchAll(/<\/testcase\s*>/g)].length
+          !== testcaseMatches.filter((match) => match[2] !== undefined).length) {
+      throw new Error('Maestro JUnit testcase structure is invalid');
+    }
+    const observed = { failures: 0, errors: 0, skipped: 0 };
+    for (const testcaseMatch of testcaseMatches) {
+      const testcase = xmlAttributes(testcaseMatch[1]);
+      const testcaseBody = testcaseMatch[2] ?? '';
+      let statusNodes = 0;
+      for (const [tag, counter] of [['failure', 'failures'], ['error', 'errors'], ['skipped', 'skipped']]) {
+        const nodes = [...testcaseBody.matchAll(new RegExp(`<${tag}\\b[^>]*(?:\\/>|>[\\s\\S]*?<\\/${tag}\\s*>)`, 'g'))];
+        if (nodes.length !== [...testcaseBody.matchAll(new RegExp(`<${tag}\\b`, 'g'))].length
+            || nodes.length !== [...testcaseBody.matchAll(new RegExp(`<\\/${tag}\\s*>`, 'g'))].length
+              + [...testcaseBody.matchAll(new RegExp(`<${tag}\\b[^>]*/>`, 'g'))].length) {
+          throw new Error(`Maestro JUnit ${tag} structure is invalid`);
+        }
+        statusNodes += nodes.length;
+        if (nodes.length > 0) observed[counter] += 1;
+      }
+      if (statusNodes > 1) throw new Error('Maestro JUnit testcase has conflicting result nodes');
+      if (testcase.name === expectedFlow && statusNodes === 0) expectedFlowExecuted = true;
+    }
+    if (Number(suite.tests) !== testcaseMatches.length
+        || Number(suite.failures) !== observed.failures
+        || Number(suite.errors) !== observed.errors
+        || Number(suite.skipped) !== observed.skipped) {
+      throw new Error('Maestro JUnit suite counters do not match testcase result nodes');
+    }
+    tests += testcaseMatches.length;
+    if (observed.failures !== 0 || observed.errors !== 0 || observed.skipped !== 0) {
       throw new Error('Maestro JUnit contains a failed, errored or skipped test');
     }
   }
-  if (tests < 1 || testcases.length < tests
-      || ![...suites, ...testcases].some(({ name }) => name === expectedFlow)) {
+  if (tests < 1 || !expectedFlowExecuted) {
     throw new Error('Maestro JUnit does not bind the expected executed flow');
   }
   const summary = {
@@ -331,6 +367,18 @@ function requireNativeArtifacts(artifactDirectory, names) {
   }
 }
 
+function androidRuntimeIdentity(runNonce) {
+  if (!/^[0-9a-f]{32,64}$/.test(runNonce ?? '')) throw new Error('Android receipt run nonce is invalid');
+  const port = 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 65) * 2);
+  const avdName = `neryth_e2e_${runNonce}_phone`;
+  const runRoot = `/private/tmp/neryth-mobile-e2e.${runNonce}`;
+  const avdHome = `${runRoot}/android-avd`;
+  return {
+    port, serial: `emulator-${port}`, avdName, runRoot, avdHome,
+    avdPath: `${avdHome}/${avdName}.avd`,
+  };
+}
+
 function hasExactMaestroEvidence(artifactDirectory) {
   return [
     ['offline', 'P0 offline submit'],
@@ -425,8 +473,14 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
   const reverse = fs.readFileSync(path.join(artifactDirectory, 'android-adb-reverse.txt'), 'utf8').trim();
   const config = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'config.json'), 'utf8'));
   const ca = fs.readFileSync(path.join(artifactDirectory, 'android-debug-ca.crt'));
+  const runtimeIdentity = androidRuntimeIdentity(receipt.runNonce);
   let caFingerprint = '';
-  try { caFingerprint = new crypto.X509Certificate(ca).fingerprint256.replaceAll(':', '').toLowerCase(); } catch { /* rejected below */ }
+  let caIsCertificateAuthority = false;
+  try {
+    const certificate = new crypto.X509Certificate(ca);
+    caFingerprint = certificate.fingerprint256.replaceAll(':', '').toLowerCase();
+    caIsCertificateAuthority = certificate.ca;
+  } catch { /* rejected below */ }
   const expectedSdk = new Map([
     ['platforms;android-36', '2'],
     ['build-tools;36.0.0', '36.0.0'],
@@ -456,8 +510,17 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
       || summary.application?.networkSecurityConfigSha256 !== fileSha256(path.join(artifactDirectory, 'android-debug-network-security.xml'))
       || summary.application?.nativeLibrariesInventorySha256 !== fileSha256(path.join(artifactDirectory, 'android-native-libs-sha256.json'))
       || identity.schemaVersion !== 1 || identity.runNonce !== receipt.runNonce
-      || summary.emulator?.serial !== identity.serial || summary.emulator?.name !== identity.avdName
-      || summary.emulator?.port !== identity.port || summary.emulator?.api !== 36
+      || identity.runRoot !== runtimeIdentity.runRoot || identity.avdName !== runtimeIdentity.avdName
+      || identity.avdHome !== runtimeIdentity.avdHome || identity.avdPath !== runtimeIdentity.avdPath
+      || identity.port !== runtimeIdentity.port || identity.serial !== runtimeIdentity.serial
+      || identity.sdkRoot !== '/opt/homebrew/share/android-commandlinetools'
+      || identity.adbBinary !== '/opt/homebrew/share/android-commandlinetools/platform-tools/adb'
+      || identity.emulatorBinary !== '/opt/homebrew/share/android-commandlinetools/emulator/emulator'
+      || !Number.isInteger(identity.emulatorPid) || identity.emulatorPid < 1
+      || !SHA256_PATTERN.test(identity.emulatorProcessIdentity)
+      || typeof identity.adbServerOwned !== 'boolean'
+      || summary.emulator?.serial !== runtimeIdentity.serial || summary.emulator?.name !== runtimeIdentity.avdName
+      || summary.emulator?.port !== runtimeIdentity.port || summary.emulator?.api !== 36
       || summary.emulator?.abi !== 'arm64-v8a' || summary.emulator?.owned !== true
       || summary.emulator?.configSha256 !== fileSha256(path.join(artifactDirectory, 'android-avd-config.ini'))
       || summary.toolchain?.androidSdkRoot !== sdkInventory.sdkRoot
@@ -466,7 +529,7 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
       || summary.toolchain?.node !== '22.13.0' || !sdkExact || !librariesExact
       || summary.debugTrust?.cleartext !== false || summary.debugTrust?.userCaTrusted !== false
       || summary.debugTrust?.runCaResourceSha256 !== fileSha256(path.join(artifactDirectory, 'android-debug-ca.crt'))
-      || summary.debugTrust?.runCaFingerprintSha256 !== caFingerprint
+      || summary.debugTrust?.runCaFingerprintSha256 !== caFingerprint || !caIsCertificateAuthority
       || summary.releaseBoundary?.nonStoreBoundaryOnly !== true
       || summary.releaseBoundary?.releaseCredentialClaimed !== false
       || summary.releaseBoundary?.cleartext !== false || summary.releaseBoundary?.debugCaPresent !== false
@@ -486,8 +549,8 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
       || summary.boundaries?.plaintextCameraCacheEmpty !== true
       || summary.boundaries?.transportMarkerCleared !== true
       || summary.boundaries?.finalScreenshotSha256 !== fileSha256(path.join(artifactDirectory, 'android-final.png'))
-      || emulatorCleanup.status !== 'DELETED' || emulatorCleanup.runNonce !== identity.runNonce
-      || emulatorCleanup.avdName !== identity.avdName || emulatorCleanup.serial !== identity.serial
+      || emulatorCleanup.status !== 'DELETED' || emulatorCleanup.runNonce !== receipt.runNonce
+      || emulatorCleanup.avdName !== runtimeIdentity.avdName || emulatorCleanup.serial !== runtimeIdentity.serial
       || !['PRESERVED', 'STOPPED'].includes(emulatorCleanup.adbServer)
       || treeCleanup.status !== 'DELETED' || treeCleanup.runNonce !== identity.runNonce
       || treeCleanup.relativePath !== 'mobile/android' || !reverseExact
