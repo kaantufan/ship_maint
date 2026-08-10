@@ -7,7 +7,12 @@ import path from 'node:path';
 import test from 'node:test';
 import zlib from 'node:zlib';
 
-import { enableEmbeddedDebugBundle } from './android-build-control.mjs';
+import {
+  acquireAndroidBuildRunLock,
+  bindAndroidBuildTarget,
+  enableEmbeddedDebugBundle as enableEmbeddedDebugBundleWithLock,
+  releaseAndroidBuildRunLock,
+} from './android-build-control.mjs';
 import { cleanupAndroidEmulator } from './android-emulator-control.mjs';
 
 const directory = path.dirname(new URL(import.meta.url).pathname);
@@ -57,6 +62,54 @@ function expo57BuildGradleFixture() {
 
 function atomicTempNames(root) {
   return fs.readdirSync(root).filter((name) => name.startsWith('.build.gradle.neryth-e2e-'));
+}
+
+const buildLockContexts = new Map();
+
+function enableEmbeddedDebugBundle(file) {
+  return enableEmbeddedDebugBundleWithLock(file, buildLockContexts.get(file));
+}
+
+function makeAndroidBuildHarness(label) {
+  const repository = fs.mkdtempSync(path.join('/private/tmp', `neryth-android-${label}-repository-`));
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const runRoot = `/private/tmp/neryth-mobile-e2e.${nonce}`;
+  const root = path.join(repository, 'mobile/android/app');
+  const file = path.join(root, 'build.gradle');
+  fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(path.join(runRoot, 'native'), { recursive: true, mode: 0o700 });
+  fs.chmodSync(runRoot, 0o700);
+  fs.chmodSync(path.join(runRoot, 'native'), 0o700);
+  fs.writeFileSync(file, expo57BuildGradleFixture(), { mode: 0o644 });
+  const context = {
+    repositoryRoot: repository,
+    runRoot,
+    runNonce: nonce,
+    ownerPid: process.pid,
+    sourceCommit: 'b'.repeat(40),
+  };
+  const bind = () => {
+    acquireAndroidBuildRunLock(context);
+    bindAndroidBuildTarget(context, file);
+    buildLockContexts.set(file, context);
+  };
+  const rebind = () => {
+    releaseAndroidBuildRunLock(context);
+    bind();
+  };
+  const cleanup = () => {
+    buildLockContexts.delete(file);
+    try {
+      releaseAndroidBuildRunLock(context);
+    } catch {
+      // Hostile lock tests may intentionally leave an invalid lock; owned roots
+      // are removed below without touching any external path.
+    }
+    fs.rmSync(repository, { recursive: true, force: true });
+    fs.rmSync(runRoot, { recursive: true, force: true });
+  };
+  bind();
+  return { repository, runRoot, root, file, context, rebind, cleanup };
 }
 
 function makeIdentity() {
@@ -220,9 +273,261 @@ test('generated CNG cleanup deletes only a marked ignored mobile/android tree', 
   }
 });
 
+test('Android build control requires both exclusive locks and rejects a concurrent second run', () => {
+  const harness = makeAndroidBuildHarness('exclusive-lock');
+  const secondNonce = crypto.randomBytes(16).toString('hex');
+  const secondRunRoot = `/private/tmp/neryth-mobile-e2e.${secondNonce}`;
+  fs.mkdirSync(path.join(secondRunRoot, 'native'), { recursive: true, mode: 0o700 });
+  fs.chmodSync(secondRunRoot, 0o700);
+  fs.chmodSync(path.join(secondRunRoot, 'native'), 0o700);
+  const secondContext = {
+    ...harness.context,
+    runRoot: secondRunRoot,
+    runNonce: secondNonce,
+  };
+  try {
+    assert.throws(
+      () => enableEmbeddedDebugBundleWithLock(harness.file, undefined),
+      /lock context is invalid/,
+    );
+    assert.throws(() => acquireAndroidBuildRunLock(harness.context), /EEXIST/);
+    assert.throws(() => acquireAndroidBuildRunLock(secondContext), /EEXIST/);
+    assert.equal(
+      fs.existsSync(path.join(secondRunRoot, 'native/android-build-control.lock')),
+      false,
+      'losing concurrent run retained a native lock',
+    );
+    for (const lock of [
+      path.join(harness.repository, 'mobile/.neryth-android-e2e.lock'),
+      path.join(harness.runRoot, 'native/android-build-control.lock'),
+      path.join(harness.runRoot, 'native/android-build-target.json'),
+    ]) {
+      const stat = fs.lstatSync(lock);
+      assert.equal(stat.isSymbolicLink(), false);
+      assert.equal(stat.mode & 0o777, 0o600);
+    }
+  } finally {
+    harness.cleanup();
+    fs.rmSync(secondRunRoot, { recursive: true, force: true });
+  }
+});
+
+test('Android build control rejects PID, start-token, source, nonce, worktree and mode drift', () => {
+  const cases = [
+    {
+      label: 'pid',
+      mutate: (harness) => ({ ...harness.context, ownerPid: process.ppid }),
+    },
+    {
+      label: 'source',
+      mutate: (harness) => ({ ...harness.context, sourceCommit: 'c'.repeat(40) }),
+    },
+    {
+      label: 'nonce',
+      mutate: (harness) => ({ ...harness.context, runNonce: 'd'.repeat(32) }),
+    },
+  ];
+  for (const scenario of cases) {
+    const harness = makeAndroidBuildHarness(`lock-${scenario.label}`);
+    try {
+      assert.throws(
+        () => enableEmbeddedDebugBundleWithLock(harness.file, scenario.mutate(harness)),
+        /lock paths are not exact|lock owner process|exclusive run lock is invalid or stale/,
+        scenario.label,
+      );
+    } finally {
+      harness.cleanup();
+    }
+  }
+
+  for (const scenario of ['start-token', 'worktree', 'mode']) {
+    const harness = makeAndroidBuildHarness(`lock-${scenario}`);
+    const repositoryLock = path.join(harness.repository, 'mobile/.neryth-android-e2e.lock');
+    try {
+      if (scenario === 'mode') {
+        fs.chmodSync(repositoryLock, 0o644);
+      } else {
+        const value = JSON.parse(fs.readFileSync(repositoryLock, 'utf8'));
+        if (scenario === 'start-token') value.ownerStartToken = '0'.repeat(64);
+        else value.repositoryIdentity.ino = String(BigInt(value.repositoryIdentity.ino) + 1n);
+        fs.writeFileSync(repositoryLock, `${JSON.stringify(value)}\n`, { mode: 0o600 });
+        fs.chmodSync(repositoryLock, 0o600);
+      }
+      assert.throws(
+        () => enableEmbeddedDebugBundle(harness.file),
+        /lock file is unsafe|exclusive run lock is invalid or stale/,
+        scenario,
+      );
+    } finally {
+      harness.cleanup();
+    }
+  }
+});
+
+test('Android build control refuses symlink and mismatched lock cleanup', () => {
+  const symlinkHarness = makeAndroidBuildHarness('lock-symlink');
+  const symlinkLock = path.join(symlinkHarness.repository, 'mobile/.neryth-android-e2e.lock');
+  const parkedLock = `${symlinkLock}.parked`;
+  try {
+    fs.renameSync(symlinkLock, parkedLock);
+    fs.symlinkSync(parkedLock, symlinkLock);
+    assert.throws(() => enableEmbeddedDebugBundle(symlinkHarness.file), /lock file is unsafe/);
+  } finally {
+    symlinkHarness.cleanup();
+  }
+
+  const mismatchHarness = makeAndroidBuildHarness('lock-cleanup-mismatch');
+  const repositoryLock = path.join(mismatchHarness.repository, 'mobile/.neryth-android-e2e.lock');
+  const nativeLock = path.join(mismatchHarness.runRoot, 'native/android-build-control.lock');
+  const binding = path.join(mismatchHarness.runRoot, 'native/android-build-target.json');
+  try {
+    const value = JSON.parse(fs.readFileSync(repositoryLock, 'utf8'));
+    value.sourceCommit = 'e'.repeat(40);
+    fs.writeFileSync(repositoryLock, `${JSON.stringify(value)}\n`, { mode: 0o600 });
+    fs.chmodSync(repositoryLock, 0o600);
+    assert.throws(() => releaseAndroidBuildRunLock(mismatchHarness.context), /invalid or stale/);
+    assert.equal(fs.existsSync(repositoryLock), true);
+    assert.equal(fs.existsSync(nativeLock), true);
+    assert.equal(fs.existsSync(binding), true);
+  } finally {
+    mismatchHarness.cleanup();
+  }
+});
+
+test('Android build control cleanup failure preserves every still-bound lock', (t) => {
+  const harness = makeAndroidBuildHarness('lock-cleanup-failure');
+  const repositoryLock = path.join(harness.repository, 'mobile/.neryth-android-e2e.lock');
+  const nativeLock = path.join(harness.runRoot, 'native/android-build-control.lock');
+  const binding = path.join(harness.runRoot, 'native/android-build-target.json');
+  const originalUnlink = fs.unlinkSync.bind(fs);
+  t.mock.method(fs, 'unlinkSync', (candidate) => {
+    if (candidate === binding) {
+      const error = new Error('injected exact binding cleanup failure');
+      error.code = 'EIO';
+      throw error;
+    }
+    return originalUnlink(candidate);
+  });
+  try {
+    assert.throws(
+      () => releaseAndroidBuildRunLock(harness.context),
+      /injected exact binding cleanup failure/,
+    );
+    for (const file of [repositoryLock, nativeLock, binding]) {
+      assert.equal(fs.existsSync(file), true, `${path.basename(file)} was partially removed`);
+    }
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('Android build control removes only its exact partial lock acquisition files', (t) => {
+  const harness = makeAndroidBuildHarness('lock-partial-acquire');
+  releaseAndroidBuildRunLock(harness.context);
+  const repositoryLock = path.join(harness.repository, 'mobile/.neryth-android-e2e.lock');
+  const nativeLock = path.join(harness.runRoot, 'native/android-build-control.lock');
+  const originalWrite = fs.writeSync.bind(fs);
+  let writeCalls = 0;
+  t.mock.method(fs, 'writeSync', (fd, buffer, offset, length, position) => {
+    writeCalls += 1;
+    if (writeCalls === 2) {
+      const error = new Error('injected repository lock write failure');
+      error.code = 'EIO';
+      throw error;
+    }
+    return originalWrite(fd, buffer, offset, length, position);
+  });
+  try {
+    assert.throws(
+      () => acquireAndroidBuildRunLock(harness.context),
+      /injected repository lock write failure/,
+    );
+    assert.equal(fs.existsSync(repositoryLock), false);
+    assert.equal(fs.existsSync(nativeLock), false);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('Android build control removes an exact lock after a recovered close error', (t) => {
+  const harness = makeAndroidBuildHarness('lock-close-acquire');
+  releaseAndroidBuildRunLock(harness.context);
+  const repositoryLock = path.join(harness.repository, 'mobile/.neryth-android-e2e.lock');
+  const nativeLock = path.join(harness.runRoot, 'native/android-build-control.lock');
+  const originalClose = fs.closeSync.bind(fs);
+  let injected = false;
+  t.mock.method(fs, 'closeSync', (fd) => {
+    if (!injected) {
+      injected = true;
+      const error = new Error('injected native lock close failure');
+      error.code = 'EIO';
+      throw error;
+    }
+    return originalClose(fd);
+  });
+  try {
+    assert.throws(
+      () => acquireAndroidBuildRunLock(harness.context),
+      /first close attempt failed for exclusive lock file/,
+    );
+    assert.equal(fs.existsSync(repositoryLock), false);
+    assert.equal(fs.existsSync(nativeLock), false);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('Android Gradle template provenance binds Expo 57.0.11 and exact CNG source inventory', () => {
+  const expectedSources = new Map([
+    ['mobile/app.json', '802668da58640df4ebe7616727eb0be6008de166e01b62da92488e721e533a5c'],
+    ['mobile/package.json', '02a25e2f9a70629149bcf171960b2541b58217dcd9905563168df5ef7616a137'],
+    ['mobile/package-lock.json', '86ece856ba164e966d0abc0026229dfed3dbf2b7c51086ebf8c1d2ea7c0d04dc'],
+    ['mobile/plugins/withNerythAndroidNetworkSecurity.cjs', '0b471dc5c7057b9cebe7ef5dd36de447087985766d21ad545dd0ec1b359dfcbf'],
+    ['mobile/plugins/withNerythDefaultAndroidStrings.cjs', '0668e54ae552017723fa0119f3afb2374ae4ab30093391fe4b5d2c2735292fc4'],
+    ['mobile/plugins/withNerythVaultBackupExclusion.cjs', 'b564fc8cbc8d32d5573bcc2c8f2805b604d6174c880067be80029c18614e37e3'],
+  ]);
+  assert.deepEqual(
+    fs.readdirSync(path.join(repository, 'mobile/plugins')).sort(),
+    [...expectedSources.keys()]
+      .filter((entry) => entry.startsWith('mobile/plugins/'))
+      .map((entry) => path.basename(entry))
+      .sort(),
+  );
+  for (const [relative, expectedSha256] of expectedSources) {
+    const bytes = fs.readFileSync(path.join(repository, relative));
+    assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'), expectedSha256, relative);
+  }
+
+  const lock = JSON.parse(read('mobile/package-lock.json'));
+  const expo = lock.packages['node_modules/expo'];
+  assert.deepEqual(
+    { version: expo.version, resolved: expo.resolved, integrity: expo.integrity },
+    {
+      version: '57.0.11',
+      resolved: 'https://registry.npmjs.org/expo/-/expo-57.0.11.tgz',
+      integrity: 'sha512-R97257N39Dw0kQFuI4/RvYx95GQ+dmePdo8hxcMOjDxAT4VcCckjILJeAWCE19Jxjb92hZ5NDXAfDPkkV1RB9w==',
+    },
+  );
+  const templateTarball = fs.readFileSync(path.join(repository, 'mobile/node_modules/expo/template.tgz'));
+  assert.equal(
+    crypto.createHash('sha256').update(templateTarball).digest('hex'),
+    '44e48dafabc8a4c251197530b8f9043f5dbe1b97e4e49c6f5d110c1fc84a9289',
+  );
+  const buildControl = read('scripts/mobile-e2e/android-build-control.mjs');
+  for (const value of [
+    'unmodifiedBytes: 8192',
+    "unmodifiedSha256: 'a110a28b5fde94f5a971c5cf7bb8d10dabe80f0b909b1e6888e955f8e29ddbe4'",
+    'patchedBytes: 8265',
+    "patchedSha256: '507b02cfe39324d99194ec4f1b2bff767419300d220857c6928c2b3e7688e136'",
+    'reactOffset: 379',
+    'openingBraceOffset: 385',
+    'markerOffset: 391',
+  ]) assert.match(buildControl, new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+});
+
 test('embedded Debug bundle accepts only the pinned Expo 57 template and is byte-idempotent', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-pinned-'));
-  const file = path.join(root, 'build.gradle');
+  const harness = makeAndroidBuildHarness('pinned');
+  const { root, file } = harness;
   try {
     const original = expo57BuildGradleFixture();
     assert.equal(original.length, 8192);
@@ -246,16 +551,17 @@ test('embedded Debug bundle accepts only the pinned Expo 57 template and is byte
       391,
     );
 
+    harness.rebind();
     assert.equal(enableEmbeddedDebugBundle(file).status, 'ALREADY_PATCHED');
     assert.deepEqual(fs.readFileSync(file), patched);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    harness.cleanup();
   }
 });
 
 test('embedded Debug bundle rejects every template drift without mutation', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-drift-'));
-  const file = path.join(root, 'build.gradle');
+  const harness = makeAndroidBuildHarness('drift');
+  const { root, file } = harness;
   try {
     const original = expo57BuildGradleFixture();
     const patched = Buffer.concat([
@@ -280,27 +586,23 @@ test('embedded Debug bundle rejects every template drift without mutation', () =
 
     for (const hostile of [wrongHash, nearMatch, duplicateReact, foreignOwner, crlf]) {
       fs.writeFileSync(file, hostile);
+      harness.rebind();
       const before = fs.readFileSync(file);
       assert.throws(
         () => enableEmbeddedDebugBundle(file),
-        /unsafe or has an unexpected size|digest does not match the pinned Expo 57 template/,
+        /unsafe or no longer matches its run binding|digest does not match the pinned Expo 57 template/,
       );
       assert.deepEqual(fs.readFileSync(file), before, 'template drift mutated the file');
     }
 
-    const symlinkRoot = path.join(root, 'symlink-root');
-    fs.mkdirSync(symlinkRoot);
-    const symlink = path.join(symlinkRoot, 'build.gradle');
-    fs.symlinkSync(file, symlink);
-    assert.throws(() => enableEmbeddedDebugBundle(symlink), /unsafe/);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    harness.cleanup();
   }
 });
 
 test('embedded Debug bundle completes bounded partial writes before atomic commit', (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-partial-ok-'));
-  const file = path.join(root, 'build.gradle');
+  const harness = makeAndroidBuildHarness('partial-ok');
+  const { root, file } = harness;
   fs.writeFileSync(file, expo57BuildGradleFixture());
   const originalWrite = fs.writeSync.bind(fs);
   t.mock.method(fs, 'writeSync', (fd, buffer, offset, length, position) => (
@@ -314,13 +616,13 @@ test('embedded Debug bundle completes bounded partial writes before atomic commi
     );
     assert.deepEqual(atomicTempNames(root), []);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    harness.cleanup();
   }
 });
 
 test('embedded Debug bundle keeps the original intact after a partial-write failure', (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-partial-fail-'));
-  const file = path.join(root, 'build.gradle');
+  const harness = makeAndroidBuildHarness('partial-fail');
+  const { root, file } = harness;
   const original = expo57BuildGradleFixture();
   fs.writeFileSync(file, original);
   const originalWrite = fs.writeSync.bind(fs);
@@ -337,14 +639,14 @@ test('embedded Debug bundle keeps the original intact after a partial-write fail
     assert.deepEqual(fs.readFileSync(file), original);
     assert.deepEqual(atomicTempNames(root), []);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    harness.cleanup();
   }
 });
 
 test('embedded Debug bundle rejects a commit-time symlink swap without touching its victim', (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-symlink-swap-'));
+  const harness = makeAndroidBuildHarness('symlink-swap');
+  const { root, file } = harness;
   const victimRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-victim-'));
-  const file = path.join(root, 'build.gradle');
   const parked = path.join(root, 'original.gradle');
   const victim = path.join(victimRoot, 'victim.txt');
   const original = expo57BuildGradleFixture();
@@ -370,14 +672,14 @@ test('embedded Debug bundle rejects a commit-time symlink swap without touching 
     assert.equal(fs.lstatSync(file).isSymbolicLink(), true);
     assert.deepEqual(atomicTempNames(root), []);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    harness.cleanup();
     fs.rmSync(victimRoot, { recursive: true, force: true });
   }
 });
 
 test('embedded Debug bundle rejects a commit-time inode replacement', (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-inode-swap-'));
-  const file = path.join(root, 'build.gradle');
+  const harness = makeAndroidBuildHarness('inode-swap');
+  const { root, file } = harness;
   const parked = path.join(root, 'original.gradle');
   const original = expo57BuildGradleFixture();
   fs.writeFileSync(file, original);
@@ -394,19 +696,22 @@ test('embedded Debug bundle rejects a commit-time inode replacement', (t) => {
     return originalLstat(candidate, ...args);
   });
   try {
-    assert.throws(() => enableEmbeddedDebugBundle(file), /file identity changed/);
+    assert.throws(
+      () => enableEmbeddedDebugBundle(file),
+      /file identity changed|unsafe or no longer matches its run binding/,
+    );
     assert.deepEqual(fs.readFileSync(file), original);
     assert.deepEqual(fs.readFileSync(parked), original);
     assert.deepEqual(atomicTempNames(root), []);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    harness.cleanup();
   }
 });
 
 test('embedded Debug bundle rejects parent identity drift and cleans its bound temp', (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-parent-swap-'));
+  const harness = makeAndroidBuildHarness('parent-swap');
+  const { root, file } = harness;
   const other = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-other-parent-'));
-  const file = path.join(root, 'build.gradle');
   const original = expo57BuildGradleFixture();
   fs.writeFileSync(file, original);
   const originalLstat = fs.lstatSync.bind(fs);
@@ -423,14 +728,14 @@ test('embedded Debug bundle rejects parent identity drift and cleans its bound t
     assert.deepEqual(fs.readFileSync(file), original);
     assert.deepEqual(atomicTempNames(root), []);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    harness.cleanup();
     fs.rmSync(other, { recursive: true, force: true });
   }
 });
 
 test('embedded Debug bundle cleans its temp when atomic rename fails', (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-rename-fail-'));
-  const file = path.join(root, 'build.gradle');
+  const harness = makeAndroidBuildHarness('rename-fail');
+  const { root, file } = harness;
   const original = expo57BuildGradleFixture();
   fs.writeFileSync(file, original);
   const originalRename = fs.renameSync.bind(fs);
@@ -447,13 +752,13 @@ test('embedded Debug bundle cleans its temp when atomic rename fails', (t) => {
     assert.deepEqual(fs.readFileSync(file), original);
     assert.deepEqual(atomicTempNames(root), []);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    harness.cleanup();
   }
 });
 
 test('embedded Debug bundle bounds temp collisions without deleting the collision', (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-temp-collision-'));
-  const file = path.join(root, 'build.gradle');
+  const harness = makeAndroidBuildHarness('temp-collision');
+  const { root, file } = harness;
   const original = expo57BuildGradleFixture();
   const nonce = Buffer.alloc(16, 0xa5);
   const collision = path.join(root, `.build.gradle.neryth-e2e-${nonce.toString('hex')}.tmp`);
@@ -470,13 +775,13 @@ test('embedded Debug bundle bounds temp collisions without deleting the collisio
     assert.deepEqual(fs.readFileSync(collision), collisionBytes);
     assert.deepEqual(atomicTempNames(root), [path.basename(collision)]);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    harness.cleanup();
   }
 });
 
 test('embedded Debug bundle restores original bytes when parent fsync fails after rename', (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-dir-fsync-'));
-  const file = path.join(root, 'build.gradle');
+  const harness = makeAndroidBuildHarness('dir-fsync');
+  const { root, file } = harness;
   const original = expo57BuildGradleFixture();
   fs.writeFileSync(file, original);
   const originalFsync = fs.fsyncSync.bind(fs);
@@ -499,15 +804,114 @@ test('embedded Debug bundle restores original bytes when parent fsync fails afte
     assert.deepEqual(fs.readFileSync(file), original);
     assert.deepEqual(atomicTempNames(root), []);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    harness.cleanup();
+  }
+});
+
+test('embedded Debug bundle detects post-parent-fsync mutation and rolls back exactly', (t) => {
+  const harness = makeAndroidBuildHarness('post-fsync-mutation');
+  const { root, file } = harness;
+  const original = expo57BuildGradleFixture();
+  const originalFsync = fs.fsyncSync.bind(fs);
+  let syncCalls = 0;
+  t.mock.method(fs, 'fsyncSync', (fd) => {
+    syncCalls += 1;
+    const result = originalFsync(fd);
+    if (syncCalls === 2) fs.writeFileSync(file, original);
+    return result;
+  });
+  try {
+    assert.throws(
+      () => enableEmbeddedDebugBundle(file),
+      /final post-fsync verification failed|target identity changed/,
+    );
+    assert.equal(syncCalls, 4);
+    assert.deepEqual(fs.readFileSync(file), original);
+    assert.deepEqual(atomicTempNames(root), []);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('embedded Debug bundle preserves exact uid, gid and mode across patch and rollback', (t) => {
+  if (typeof process.getuid !== 'function' || typeof process.getgroups !== 'function') {
+    t.skip('POSIX metadata is unavailable');
+    return;
+  }
+  const alternateGid = process.getgroups().find((gid) => gid !== process.getgid());
+  if (alternateGid === undefined) {
+    t.skip('No permitted alternate group is available');
+    return;
+  }
+
+  const patchedHarness = makeAndroidBuildHarness('metadata-patched');
+  try {
+    fs.chownSync(patchedHarness.file, process.getuid(), alternateGid);
+    fs.chmodSync(patchedHarness.file, 0o640);
+    patchedHarness.rebind();
+    const before = fs.lstatSync(patchedHarness.file);
+    assert.equal(enableEmbeddedDebugBundle(patchedHarness.file).status, 'PATCHED');
+    const after = fs.lstatSync(patchedHarness.file);
+    assert.deepEqual(
+      { uid: after.uid, gid: after.gid, mode: after.mode & 0o777 },
+      { uid: before.uid, gid: before.gid, mode: before.mode & 0o777 },
+    );
+  } finally {
+    patchedHarness.cleanup();
+  }
+
+  const rollbackHarness = makeAndroidBuildHarness('metadata-rollback');
+  fs.chownSync(rollbackHarness.file, process.getuid(), alternateGid);
+  fs.chmodSync(rollbackHarness.file, 0o640);
+  rollbackHarness.rebind();
+  const beforeRollback = fs.lstatSync(rollbackHarness.file);
+  const originalFsync = fs.fsyncSync.bind(fs);
+  let syncCalls = 0;
+  t.mock.method(fs, 'fsyncSync', (fd) => {
+    syncCalls += 1;
+    if (syncCalls === 2) {
+      const error = new Error('injected metadata rollback');
+      error.code = 'EIO';
+      throw error;
+    }
+    return originalFsync(fd);
+  });
+  try {
+    assert.throws(() => enableEmbeddedDebugBundle(rollbackHarness.file), /original bytes were restored/);
+    const afterRollback = fs.lstatSync(rollbackHarness.file);
+    assert.deepEqual(
+      { uid: afterRollback.uid, gid: afterRollback.gid, mode: afterRollback.mode & 0o777 },
+      { uid: beforeRollback.uid, gid: beforeRollback.gid, mode: beforeRollback.mode & 0o777 },
+    );
+    assert.deepEqual(fs.readFileSync(rollbackHarness.file), expo57BuildGradleFixture());
+  } finally {
+    rollbackHarness.cleanup();
+  }
+});
+
+test('embedded Debug bundle fails closed when exact ownership cannot be applied', (t) => {
+  const harness = makeAndroidBuildHarness('metadata-fchown-fail');
+  const original = fs.readFileSync(harness.file);
+  t.mock.method(fs, 'fchownSync', () => {
+    const error = new Error('injected fchown failure');
+    error.code = 'EPERM';
+    throw error;
+  });
+  try {
+    assert.throws(() => enableEmbeddedDebugBundle(harness.file), /injected fchown failure/);
+    assert.deepEqual(fs.readFileSync(harness.file), original);
+    assert.deepEqual(atomicTempNames(harness.root), []);
+  } finally {
+    harness.cleanup();
   }
 });
 
 test('embedded Debug bundle ALREADY path performs no write, temp, rename, or fsync', (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-already-readonly-'));
-  const file = path.join(root, 'build.gradle');
+  const harness = makeAndroidBuildHarness('already-readonly');
+  const { root, file } = harness;
   fs.writeFileSync(file, expo57BuildGradleFixture());
   assert.equal(enableEmbeddedDebugBundle(file).status, 'PATCHED');
+  harness.rebind();
   const patched = fs.readFileSync(file);
   const unexpectedMutation = () => {
     throw new Error('ALREADY attempted a mutation');
@@ -521,7 +925,150 @@ test('embedded Debug bundle ALREADY path performs no write, temp, rename, or fsy
     assert.deepEqual(fs.readFileSync(file), patched);
     assert.deepEqual(atomicTempNames(root), []);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    harness.cleanup();
+  }
+});
+
+for (const closePoint of [1, 2, 3, 4, 5]) {
+  test(`embedded Debug bundle classifies close failure ${closePoint} and closes every descriptor`, (t) => {
+    const harness = makeAndroidBuildHarness(`close-${closePoint}`);
+    const original = expo57BuildGradleFixture();
+    const originalClose = fs.closeSync.bind(fs);
+    const originalFstat = fs.fstatSync.bind(fs);
+    let relevantCloseCalls = 0;
+    let injectedFd;
+    t.mock.method(fs, 'closeSync', (fd) => {
+      const fdStat = originalFstat(fd);
+      const parentStat = fs.lstatSync(harness.root);
+      const targetStat = fs.lstatSync(harness.file);
+      const tempStats = atomicTempNames(harness.root)
+        .map((name) => fs.lstatSync(path.join(harness.root, name)));
+      const relevant = (fdStat.dev === parentStat.dev && fdStat.ino === parentStat.ino)
+        || (fdStat.dev === targetStat.dev && fdStat.ino === targetStat.ino)
+        || tempStats.some((stat) => fdStat.dev === stat.dev && fdStat.ino === stat.ino);
+      if (relevant) relevantCloseCalls += 1;
+      if (relevant && relevantCloseCalls === closePoint) {
+        injectedFd = fd;
+        const error = new Error(`injected close failure ${closePoint}`);
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalClose(fd);
+    });
+    try {
+      let error;
+      try {
+        enableEmbeddedDebugBundle(harness.file);
+        assert.fail('expected the injected descriptor close failure');
+      } catch (caught) {
+        error = caught;
+      }
+      assert.match(
+        String(error),
+        /injected close failure|first close attempt failed|original bytes were restored/,
+      );
+      assert.ok(injectedFd !== undefined);
+      assert.throws(() => fs.fstatSync(injectedFd), /EBADF/);
+      assert.equal(error.finalState, 'PATCHED');
+      assert.equal(
+        crypto.createHash('sha256').update(fs.readFileSync(harness.file)).digest('hex'),
+        '507b02cfe39324d99194ec4f1b2bff767419300d220857c6928c2b3e7688e136',
+      );
+      assert.deepEqual(atomicTempNames(harness.root), []);
+    } finally {
+      harness.cleanup();
+    }
+  });
+}
+
+for (const closePoint of [4, 5, 6, 7]) {
+  test(`embedded Debug rollback classifies close failure ${closePoint} without leaking descriptors`, (t) => {
+    const harness = makeAndroidBuildHarness(`rollback-close-${closePoint}`);
+    const original = expo57BuildGradleFixture();
+    const originalClose = fs.closeSync.bind(fs);
+    const originalFstat = fs.fstatSync.bind(fs);
+    const originalFsync = fs.fsyncSync.bind(fs);
+    let relevantCloseCalls = 0;
+    let syncCalls = 0;
+    let injectedFd;
+    t.mock.method(fs, 'fsyncSync', (fd) => {
+      syncCalls += 1;
+      if (syncCalls === 2) {
+        const error = new Error('injected commit parent fsync failure');
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalFsync(fd);
+    });
+    t.mock.method(fs, 'closeSync', (fd) => {
+      const fdStat = originalFstat(fd);
+      const parentStat = fs.lstatSync(harness.root);
+      const targetStat = fs.lstatSync(harness.file);
+      const tempStats = atomicTempNames(harness.root)
+        .map((name) => fs.lstatSync(path.join(harness.root, name)));
+      const relevant = (fdStat.dev === parentStat.dev && fdStat.ino === parentStat.ino)
+        || (fdStat.dev === targetStat.dev && fdStat.ino === targetStat.ino)
+        || tempStats.some((stat) => fdStat.dev === stat.dev && fdStat.ino === stat.ino);
+      if (relevant) relevantCloseCalls += 1;
+      if (relevant && relevantCloseCalls === closePoint) {
+        injectedFd = fd;
+        const error = new Error(`injected rollback close failure ${closePoint}`);
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalClose(fd);
+    });
+    try {
+      let error;
+      try {
+        enableEmbeddedDebugBundle(harness.file);
+        assert.fail('expected rollback or descriptor close failure');
+      } catch (caught) {
+        error = caught;
+      }
+      assert.match(String(error), /injected rollback close failure|parent fsync failure/);
+      assert.ok(injectedFd !== undefined);
+      assert.throws(() => fs.fstatSync(injectedFd), /EBADF/);
+      assert.match(error.finalState, /^RESTORED_UNMODIFIED/);
+      assert.deepEqual(fs.readFileSync(harness.file), original);
+      assert.deepEqual(atomicTempNames(harness.root), []);
+    } finally {
+      harness.cleanup();
+    }
+  });
+}
+
+test('embedded Debug ALREADY close failure is classified as verified patched state', (t) => {
+  const harness = makeAndroidBuildHarness('already-close');
+  assert.equal(enableEmbeddedDebugBundle(harness.file).status, 'PATCHED');
+  harness.rebind();
+  const targetStat = fs.lstatSync(harness.file);
+  const originalClose = fs.closeSync.bind(fs);
+  const originalFstat = fs.fstatSync.bind(fs);
+  let injectedFd;
+  t.mock.method(fs, 'closeSync', (fd) => {
+    const stat = originalFstat(fd);
+    if (injectedFd === undefined && stat.dev === targetStat.dev && stat.ino === targetStat.ino) {
+      injectedFd = fd;
+      const error = new Error('injected ALREADY close failure');
+      error.code = 'EIO';
+      throw error;
+    }
+    return originalClose(fd);
+  });
+  try {
+    let error;
+    try {
+      enableEmbeddedDebugBundle(harness.file);
+      assert.fail('expected ALREADY descriptor close failure');
+    } catch (caught) {
+      error = caught;
+    }
+    assert.match(String(error), /injected ALREADY close failure/);
+    assert.equal(error.finalState, 'ALREADY_PATCHED');
+    assert.throws(() => fs.fstatSync(injectedFd), /EBADF/);
+  } finally {
+    harness.cleanup();
   }
 });
 
@@ -564,6 +1111,16 @@ test('runner statically binds exact Android isolation, build, lifecycle, and no-
   assert.match(runner, /maestro --device "\$serial"/);
   assert.match(runner, /EXPO_PUBLIC_NERYTH_ANDROID_E2E_EMBEDDED_DEBUG='NERYTH_DISPOSABLE_ANDROID_EMBEDDED_DEBUG'/);
   assert.match(runner, /NERYTH_MOBILE_E2E_ANDROID_BUNDLE_SENTINEL='NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE_BUILD'/);
+  const acquireOffset = runner.indexOf('acquire-run-lock');
+  const prebuildOffset = runner.indexOf('npx expo prebuild --clean --platform android');
+  const bindOffset = runner.indexOf('bind-build-target');
+  const patchOffset = runner.indexOf('enable-embedded-debug');
+  const releaseOffset = runner.indexOf('release-run-lock');
+  assert.ok(acquireOffset > 0 && acquireOffset < prebuildOffset);
+  assert.ok(bindOffset > prebuildOffset && bindOffset < patchOffset);
+  assert.ok(releaseOffset > 0 && releaseOffset < acquireOffset);
+  assert.match(runner, /build_lock_acquired=1/);
+  assert.match(runner, /\[\[ "\$build_lock_acquired" == 1 \]\]/);
   assert.match(runner, /android:debuggable=\"true\"/);
   assert.match(runner, /android:debuggable=\"false\"/);
   assert.match(runner, /index\.android\.release\.bundle/);

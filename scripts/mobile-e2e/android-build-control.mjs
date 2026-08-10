@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,6 +10,11 @@ const PATCH_BYTES = Buffer.from(`\n    ${BUNDLE_CONFIG}`, 'utf8');
 const REACT_OPENING = Buffer.from('react {', 'utf8');
 const TEMP_ATTEMPTS = 8;
 const TEMP_PREFIX = '.build.gradle.neryth-e2e-';
+const REPOSITORY_LOCK_NAME = '.neryth-android-e2e.lock';
+const NATIVE_LOCK_NAME = 'android-build-control.lock';
+const BUILD_BINDING_NAME = 'android-build-target.json';
+const RUN_NONCE = /^[0-9a-f]{32,64}$/;
+const SOURCE_COMMIT = /^[0-9a-f]{40}$/;
 const READ_FLAGS = fs.constants.O_RDONLY
   | (fs.constants.O_NOFOLLOW ?? 0);
 const DIRECTORY_FLAGS = READ_FLAGS
@@ -36,6 +42,26 @@ function sha256(bytes) {
 
 function modeBits(stat) {
   return stat.mode & 0o777;
+}
+
+function identityRecord(stat, includeSize = true) {
+  return {
+    dev: String(stat.dev),
+    ino: String(stat.ino),
+    mode: stat.mode,
+    uid: stat.uid,
+    gid: stat.gid,
+    ...(includeSize ? { size: stat.size } : {}),
+  };
+}
+
+function matchesIdentityRecord(stat, record, includeSize = true) {
+  return record.dev === String(stat.dev)
+    && record.ino === String(stat.ino)
+    && record.mode === stat.mode
+    && record.uid === stat.uid
+    && record.gid === stat.gid
+    && (!includeSize || record.size === stat.size);
 }
 
 function sameIdentity(left, right, includeSize = true) {
@@ -81,6 +107,82 @@ function writeAll(fd, bytes) {
   }
 }
 
+function closeOnceWithBoundedRetry(fd, label) {
+  try {
+    fs.closeSync(fd);
+    return undefined;
+  } catch (firstError) {
+    try {
+      fs.closeSync(fd);
+    } catch (retryError) {
+      if (!retryError || typeof retryError !== 'object' || retryError.code !== 'EBADF') {
+        throw new AggregateError(
+          [firstError, retryError],
+          `Android build control failed both close attempts for ${label}`,
+        );
+      }
+    }
+    return new Error(`Android build control first close attempt failed for ${label}`, {
+      cause: firstError,
+    });
+  }
+}
+
+function descriptorRegistry() {
+  const descriptors = new Map();
+  const errors = [];
+  return {
+    track(fd, label) {
+      descriptors.set(fd, label);
+      return fd;
+    },
+    close(fd) {
+      if (fd === undefined || !descriptors.has(fd)) return;
+      const label = descriptors.get(fd);
+      descriptors.delete(fd);
+      const warning = closeOnceWithBoundedRetry(fd, label);
+      if (warning) errors.push(warning);
+    },
+    closeAll() {
+      for (const [fd, label] of descriptors) {
+        descriptors.delete(fd);
+        try {
+          const warning = closeOnceWithBoundedRetry(fd, label);
+          if (warning) errors.push(warning);
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+      return errors.splice(0);
+    },
+  };
+}
+
+function classifiedFailure(errors, finalState) {
+  const values = [];
+  const seen = new Set();
+  const collect = (error) => {
+    if (error && typeof error === 'object') {
+      if (seen.has(error)) return;
+      seen.add(error);
+    }
+    values.push(error);
+    if (error instanceof AggregateError) {
+      for (const nested of error.errors) collect(nested);
+    } else if (error instanceof Error && error.cause !== undefined) {
+      collect(error.cause);
+    }
+  };
+  for (const error of errors) collect(error);
+  const message = values.map((error) => (error instanceof Error ? error.message : 'unknown error')).join('; ');
+  const failure = new AggregateError(
+    values,
+    `Android build control failed with final state ${finalState}: ${message}`,
+  );
+  failure.finalState = finalState;
+  return failure;
+}
+
 function assertPinnedSemantics(bytes, patched) {
   const expectedBytes = patched ? EXPO_57_TEMPLATE.patchedBytes : EXPO_57_TEMPLATE.unmodifiedBytes;
   if (bytes.length !== expectedBytes) {
@@ -112,21 +214,16 @@ function assertPinnedSemantics(bytes, patched) {
   }
 }
 
-function openBoundDirectory(parentPath) {
+function openBoundDirectory(parentPath, descriptors) {
   const pathStat = fs.lstatSync(parentPath);
   assertOwnedSafe(pathStat, 'directory');
-  const fd = fs.openSync(parentPath, DIRECTORY_FLAGS);
-  try {
-    const fdStat = fs.fstatSync(fd);
-    assertOwnedSafe(fdStat, 'directory');
-    if (!sameIdentity(pathStat, fdStat, false)) {
-      throw new Error('Android build.gradle parent directory identity changed');
-    }
-    return { fd, stat: fdStat };
-  } catch (error) {
-    fs.closeSync(fd);
-    throw error;
+  const fd = descriptors.track(fs.openSync(parentPath, DIRECTORY_FLAGS), 'bound parent directory');
+  const fdStat = fs.fstatSync(fd);
+  assertOwnedSafe(fdStat, 'directory');
+  if (!sameIdentity(pathStat, fdStat, false)) {
+    throw new Error('Android build.gradle parent directory identity changed');
   }
+  return { fd, stat: fdStat };
 }
 
 function assertPathIdentity(targetPath, expected, kind) {
@@ -138,20 +235,295 @@ function assertPathIdentity(targetPath, expected, kind) {
   return current;
 }
 
-function createTemp(parentPath, originalMode, parentStat) {
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function processStartToken(pid) {
+  let startedAt;
+  try {
+    startedAt = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'lstart='], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    throw new Error('Android build control lock owner process is not alive');
+  }
+  if (!startedAt) throw new Error('Android build control lock owner process has no start token');
+  return sha256(Buffer.from(startedAt, 'utf8'));
+}
+
+function normalizeLockContext(context) {
+  if (!context || typeof context !== 'object'
+    || !path.isAbsolute(context.repositoryRoot)
+    || !path.isAbsolute(context.runRoot)
+    || !RUN_NONCE.test(context.runNonce)
+    || !SOURCE_COMMIT.test(context.sourceCommit)
+    || !Number.isInteger(context.ownerPid) || context.ownerPid <= 1) {
+    throw new Error('Android build control lock context is invalid');
+  }
+  const repositoryRoot = fs.realpathSync(context.repositoryRoot);
+  if (repositoryRoot !== context.repositoryRoot
+    || context.runRoot !== `/private/tmp/neryth-mobile-e2e.${context.runNonce}`) {
+    throw new Error('Android build control lock paths are not exact');
+  }
+  const mobileRoot = path.join(repositoryRoot, 'mobile');
+  const nativeRoot = path.join(context.runRoot, 'native');
+  for (const [directoryPath, label, exactMode] of [
+    [repositoryRoot, 'repository', null],
+    [mobileRoot, 'mobile root', null],
+    [context.runRoot, 'run root', 0o700],
+    [nativeRoot, 'native root', 0o700],
+  ]) {
+    const stat = fs.lstatSync(directoryPath);
+    assertOwnedSafe(stat, 'directory');
+    if (exactMode !== null && modeBits(stat) !== exactMode) {
+      throw new Error(`Android build control ${label} permissions are unsafe`);
+    }
+  }
+  return {
+    ...context,
+    repositoryRoot,
+    mobileRoot,
+    nativeRoot,
+    repositoryLock: path.join(mobileRoot, REPOSITORY_LOCK_NAME),
+    nativeLock: path.join(nativeRoot, NATIVE_LOCK_NAME),
+    buildBinding: path.join(nativeRoot, BUILD_BINDING_NAME),
+  };
+}
+
+function expectedLockRecord(context) {
+  const repositoryStat = fs.lstatSync(context.repositoryRoot);
+  const mobileStat = fs.lstatSync(context.mobileRoot);
+  const runRootStat = fs.lstatSync(context.runRoot);
+  const nativeStat = fs.lstatSync(context.nativeRoot);
+  return {
+    schemaVersion: 1,
+    runNonce: context.runNonce,
+    ownerPid: context.ownerPid,
+    ownerStartToken: processStartToken(context.ownerPid),
+    sourceCommit: context.sourceCommit,
+    repositoryRoot: context.repositoryRoot,
+    repositoryIdentity: identityRecord(repositoryStat, false),
+    mobileIdentity: identityRecord(mobileStat, false),
+    runRoot: context.runRoot,
+    runRootIdentity: identityRecord(runRootStat, false),
+    nativeRoot: context.nativeRoot,
+    nativeIdentity: identityRecord(nativeStat, false),
+    repositoryLock: context.repositoryLock,
+    nativeLock: context.nativeLock,
+    buildBinding: context.buildBinding,
+  };
+}
+
+function createExclusiveJson(file, value) {
+  const bytes = Buffer.from(`${canonical(value)}\n`, 'utf8');
+  let fd;
+  let openedStat;
+  let failure;
+  try {
+    fd = fs.openSync(file, CREATE_FLAGS, 0o600);
+    openedStat = fs.fstatSync(fd);
+    fs.fchmodSync(fd, 0o600);
+    writeAll(fd, bytes);
+    fs.fsyncSync(fd);
+    const persistedStat = fs.fstatSync(fd);
+    const pathStat = fs.lstatSync(file);
+    if (!persistedStat.isFile() || persistedStat.isSymbolicLink()
+      || !sameIdentity(pathStat, persistedStat)
+      || persistedStat.dev !== openedStat.dev || persistedStat.ino !== openedStat.ino
+      || modeBits(persistedStat) !== 0o600 || persistedStat.size !== bytes.length
+      || (typeof process.getuid === 'function' && persistedStat.uid !== process.getuid())
+      || sha256(readExact(fd, persistedStat.size)) !== sha256(bytes)) {
+      throw new Error('Android build control lock creation failed verification');
+    }
+    openedStat = persistedStat;
+  } catch (error) {
+    failure = error;
+  }
+
+  if (fd !== undefined) {
+    try {
+      const closeWarning = closeOnceWithBoundedRetry(fd, 'exclusive lock file');
+      if (closeWarning) failure = failure
+        ? new AggregateError([failure, closeWarning], 'Android build control lock creation failed')
+        : closeWarning;
+    } catch (closeError) {
+      failure = failure
+        ? new AggregateError([failure, closeError], 'Android build control lock creation failed')
+        : closeError;
+    }
+  }
+
+  if (failure) {
+    const cleanupErrors = [];
+    if (openedStat) {
+      try {
+        const current = fs.lstatSync(file, { throwIfNoEntry: false });
+        if (current !== undefined) {
+          if (!sameIdentity(current, openedStat, false)) {
+            throw new Error('Android build control refuses to remove a replaced failed lock');
+          }
+          fs.unlinkSync(file);
+        }
+      } catch (cleanupError) {
+        cleanupErrors.push(cleanupError);
+      }
+    }
+    if (cleanupErrors.length > 0) {
+      throw new AggregateError(
+        [failure, ...cleanupErrors],
+        'Android build control lock creation and cleanup both failed',
+      );
+    }
+    throw failure;
+  }
+  return { stat: openedStat, bytes };
+}
+
+function readExactJson(file, maximumBytes = 8192) {
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || modeBits(stat) !== 0o600
+    || stat.size <= 1 || stat.size > maximumBytes
+    || (typeof process.getuid === 'function' && stat.uid !== process.getuid())) {
+    throw new Error('Android build control lock file is unsafe');
+  }
+  const bytes = fs.readFileSync(file);
+  if (bytes.length !== stat.size) throw new Error('Android build control lock file changed during read');
+  return { stat, bytes, value: JSON.parse(bytes.toString('utf8')) };
+}
+
+function unlinkExactJson(file, expectedValue) {
+  const observed = readExactJson(file);
+  if (canonical(observed.value) !== canonical(expectedValue)) {
+    throw new Error('Android build control refuses to remove a mismatched lock');
+  }
+  const current = fs.lstatSync(file);
+  if (!sameIdentity(current, observed.stat)) {
+    throw new Error('Android build control lock identity changed before cleanup');
+  }
+  fs.unlinkSync(file);
+  if (fs.existsSync(file)) throw new Error('Android build control lock remains after cleanup');
+}
+
+function validateRunLocks(rawContext) {
+  const context = normalizeLockContext(rawContext);
+  const expected = expectedLockRecord(context);
+  const repository = readExactJson(context.repositoryLock);
+  const native = readExactJson(context.nativeLock);
+  if (canonical(repository.value) !== canonical(expected)
+    || canonical(native.value) !== canonical(expected)
+    || !matchesIdentityRecord(fs.lstatSync(context.repositoryRoot), expected.repositoryIdentity, false)
+    || !matchesIdentityRecord(fs.lstatSync(context.mobileRoot), expected.mobileIdentity, false)
+    || !matchesIdentityRecord(fs.lstatSync(context.runRoot), expected.runRootIdentity, false)
+    || !matchesIdentityRecord(fs.lstatSync(context.nativeRoot), expected.nativeIdentity, false)) {
+    throw new Error('Android build control exclusive run lock is invalid or stale');
+  }
+  return { context, record: expected };
+}
+
+export function acquireAndroidBuildRunLock(rawContext) {
+  const context = normalizeLockContext(rawContext);
+  const record = expectedLockRecord(context);
+  let nativeCreated;
+  try {
+    nativeCreated = createExclusiveJson(context.nativeLock, record);
+    createExclusiveJson(context.repositoryLock, record);
+  } catch (error) {
+    if (nativeCreated) {
+      try {
+        unlinkExactJson(context.nativeLock, record);
+      } catch (cleanupError) {
+        throw new AggregateError(
+          [error, cleanupError],
+          'Android build control lock acquisition and cleanup both failed',
+        );
+      }
+    }
+    throw error;
+  }
+  return { status: 'ACQUIRED', repositoryLock: context.repositoryLock, nativeLock: context.nativeLock };
+}
+
+export function bindAndroidBuildTarget(rawContext, buildGradlePath) {
+  const { context, record } = validateRunLocks(rawContext);
+  const expectedTarget = path.join(context.mobileRoot, 'android', 'app', 'build.gradle');
+  if (buildGradlePath !== expectedTarget) {
+    throw new Error('Android build control target is outside the exclusive generated tree');
+  }
+  const parentPath = path.dirname(buildGradlePath);
+  const parentStat = fs.lstatSync(parentPath);
+  const targetStat = fs.lstatSync(buildGradlePath);
+  assertOwnedSafe(parentStat, 'directory');
+  assertOwnedSafe(targetStat, 'file');
+  if (parentStat.dev !== targetStat.dev) {
+    throw new Error('Android build control target crosses filesystems');
+  }
+  const binding = {
+    schemaVersion: 1,
+    lockSha256: sha256(Buffer.from(canonical(record), 'utf8')),
+    buildGradlePath,
+    parentIdentity: identityRecord(parentStat, false),
+    targetIdentity: identityRecord(targetStat),
+  };
+  createExclusiveJson(context.buildBinding, binding);
+  return { status: 'BOUND', buildGradlePath };
+}
+
+function validateBuildBinding(rawContext, buildGradlePath, validateCurrentPaths = true) {
+  const { context, record } = validateRunLocks(rawContext);
+  const observed = readExactJson(context.buildBinding);
+  const binding = observed.value;
+  if (binding.schemaVersion !== 1
+    || binding.lockSha256 !== sha256(Buffer.from(canonical(record), 'utf8'))
+    || binding.buildGradlePath !== buildGradlePath
+    || buildGradlePath !== path.join(context.mobileRoot, 'android', 'app', 'build.gradle')) {
+    throw new Error('Android build control target binding is invalid');
+  }
+  if (validateCurrentPaths) {
+    const parentStat = fs.lstatSync(path.dirname(buildGradlePath));
+    const targetStat = fs.lstatSync(buildGradlePath);
+    if (!matchesIdentityRecord(parentStat, binding.parentIdentity, false)
+      || !matchesIdentityRecord(targetStat, binding.targetIdentity)) {
+      throw new Error('Android build control target binding identity changed');
+    }
+  }
+  return { context, record, binding };
+}
+
+export function releaseAndroidBuildRunLock(rawContext) {
+  const { context, record } = validateRunLocks(rawContext);
+  const bindingPathStat = fs.lstatSync(context.buildBinding, { throwIfNoEntry: false });
+  if (bindingPathStat !== undefined) {
+    const binding = validateBuildBinding(context, path.join(context.mobileRoot, 'android', 'app', 'build.gradle'), false);
+    unlinkExactJson(context.buildBinding, binding.binding);
+  }
+  unlinkExactJson(context.nativeLock, record);
+  unlinkExactJson(context.repositoryLock, record);
+  return { status: 'RELEASED' };
+}
+
+function createTemp(parentPath, originalMetadata, parentStat, descriptors, label = 'patch temporary file') {
   for (let attempt = 0; attempt < TEMP_ATTEMPTS; attempt += 1) {
     const nonce = crypto.randomBytes(16).toString('hex');
     const tempPath = path.join(parentPath, `${TEMP_PREFIX}${nonce}.tmp`);
     let fd;
     let created;
     try {
-      fd = fs.openSync(tempPath, CREATE_FLAGS, 0o600);
+      fd = descriptors.track(fs.openSync(tempPath, CREATE_FLAGS, 0o600), label);
       const openedStat = fs.fstatSync(fd);
       created = { fd, path: tempPath, stat: openedStat };
-      fs.fchmodSync(fd, originalMode);
+      fs.fchownSync(fd, originalMetadata.uid, originalMetadata.gid);
+      fs.fchmodSync(fd, originalMetadata.mode);
       const fdStat = fs.fstatSync(fd);
       assertOwnedSafe(fdStat, 'file');
-      if (fdStat.dev !== parentStat.dev || fdStat.size !== 0 || modeBits(fdStat) !== originalMode) {
+      if (fdStat.dev !== parentStat.dev || fdStat.size !== 0
+        || modeBits(fdStat) !== originalMetadata.mode
+        || fdStat.uid !== originalMetadata.uid || fdStat.gid !== originalMetadata.gid) {
         throw new Error('Android build.gradle temporary file identity is unsafe');
       }
       const pathStat = fs.lstatSync(tempPath);
@@ -160,8 +532,8 @@ function createTemp(parentPath, originalMode, parentStat) {
       }
       return { fd, path: tempPath, stat: fdStat };
     } catch (error) {
-      if (created) cleanupTemp(created);
-      else if (fd !== undefined) fs.closeSync(fd);
+      if (created) cleanupTemp(created, descriptors);
+      else if (fd !== undefined) descriptors.close(fd);
       if (error && typeof error === 'object' && error.code === 'EEXIST') continue;
       throw error;
     }
@@ -169,15 +541,16 @@ function createTemp(parentPath, originalMode, parentStat) {
   throw new Error('Android build.gradle could not allocate a unique bounded temporary file');
 }
 
-function cleanupTemp(temp) {
+function cleanupTemp(temp, descriptors) {
   if (!temp) return;
+  const errors = [];
   try {
     if (temp.fd !== undefined) {
-      fs.closeSync(temp.fd);
+      descriptors.close(temp.fd);
       temp.fd = undefined;
     }
-  } catch {
-    // Continue to identity-bound cleanup.
+  } catch (error) {
+    errors.push(error);
   }
   try {
     const current = fs.lstatSync(temp.path);
@@ -186,18 +559,20 @@ function cleanupTemp(temp) {
       fs.unlinkSync(temp.path);
     }
   } catch (error) {
-    if (!error || typeof error !== 'object' || error.code !== 'ENOENT') throw error;
+    if (!error || typeof error !== 'object' || error.code !== 'ENOENT') errors.push(error);
   }
+  if (errors.length > 0) throw classifiedFailure(errors, 'UNCHANGED_TEMP_CLEANUP_FAILED');
 }
 
-function prepareVerifiedTemp(parentPath, originalMode, parentStat, bytes, expectedDigest) {
-  const temp = createTemp(parentPath, originalMode, parentStat);
+function prepareVerifiedTemp(parentPath, originalMetadata, parentStat, bytes, expectedDigest, descriptors, label) {
+  const temp = createTemp(parentPath, originalMetadata, parentStat, descriptors, label);
   try {
     writeAll(temp.fd, bytes);
     fs.fsyncSync(temp.fd);
     const persistedStat = fs.fstatSync(temp.fd);
     if (persistedStat.dev !== temp.stat.dev || persistedStat.ino !== temp.stat.ino
-      || persistedStat.size !== bytes.length || modeBits(persistedStat) !== originalMode) {
+      || persistedStat.size !== bytes.length || modeBits(persistedStat) !== originalMetadata.mode
+      || persistedStat.uid !== originalMetadata.uid || persistedStat.gid !== originalMetadata.gid) {
       throw new Error('Android build.gradle temporary file changed during write');
     }
     const persisted = readExact(temp.fd, persistedStat.size);
@@ -206,7 +581,7 @@ function prepareVerifiedTemp(parentPath, originalMode, parentStat, bytes, expect
     }
     return { ...temp, persistedStat };
   } catch (error) {
-    cleanupTemp(temp);
+    cleanupTemp(temp, descriptors);
     throw error;
   }
 }
@@ -217,82 +592,135 @@ function restoreOriginalAfterCommitFailure({
   parent,
   patchedStat,
   originalBytes,
-  originalMode,
+  originalMetadata,
   commitError,
+  descriptors,
+  state,
 }) {
   let rollback = prepareVerifiedTemp(
     parentPath,
-    originalMode,
+    originalMetadata,
     parent.stat,
     originalBytes,
     EXPO_57_TEMPLATE.unmodifiedSha256,
+    descriptors,
+    'rollback temporary file',
   );
   try {
     assertPathIdentity(parentPath, parent.stat, 'directory');
-    assertPathIdentity(buildGradlePath, patchedStat, 'file');
+    const rollbackTargetStat = fs.lstatSync(buildGradlePath);
+    assertOwnedSafe(rollbackTargetStat, 'file');
+    if (!sameIdentity(rollbackTargetStat, patchedStat, false)) {
+      throw new Error('Android build.gradle rollback target inode or metadata changed');
+    }
     const rollbackPathStat = assertPathIdentity(rollback.path, rollback.persistedStat, 'file');
     if (rollbackPathStat.dev !== parent.stat.dev) {
       throw new Error('Android build.gradle rollback file left the bound parent filesystem');
     }
-    fs.closeSync(rollback.fd);
+    descriptors.close(rollback.fd);
     rollback.fd = undefined;
     fs.renameSync(rollback.path, buildGradlePath);
     const restoredStat = rollback.persistedStat;
     rollback = undefined;
     assertPathIdentity(parentPath, parent.stat, 'directory');
     assertPathIdentity(buildGradlePath, restoredStat, 'file');
-    const restoredFd = fs.openSync(buildGradlePath, READ_FLAGS);
+    const restoredFd = descriptors.track(
+      fs.openSync(buildGradlePath, READ_FLAGS),
+      'restored target verification',
+    );
     try {
       const currentRestoredStat = fs.fstatSync(restoredFd);
       if (!sameIdentity(currentRestoredStat, restoredStat)
         || sha256(readExact(restoredFd, currentRestoredStat.size)) !== EXPO_57_TEMPLATE.unmodifiedSha256) {
         throw new Error('Android build.gradle original-byte restoration failed verification');
       }
+      state.finalState = 'RESTORED_UNMODIFIED_DURABILITY_UNVERIFIED';
     } finally {
-      fs.closeSync(restoredFd);
+      descriptors.close(restoredFd);
     }
     try {
       fs.fsyncSync(parent.fd);
+      assertPathIdentity(parentPath, parent.stat, 'directory');
+      assertPathIdentity(buildGradlePath, restoredStat, 'file');
+      const finalRestoredFd = descriptors.track(
+        fs.openSync(buildGradlePath, READ_FLAGS),
+        'final restored target verification',
+      );
+      try {
+        const finalRestoredStat = fs.fstatSync(finalRestoredFd);
+        if (!sameIdentity(finalRestoredStat, restoredStat)
+          || finalRestoredStat.uid !== originalMetadata.uid
+          || finalRestoredStat.gid !== originalMetadata.gid
+          || modeBits(finalRestoredStat) !== originalMetadata.mode
+          || sha256(readExact(finalRestoredFd, finalRestoredStat.size))
+            !== EXPO_57_TEMPLATE.unmodifiedSha256) {
+          throw new Error('Android build.gradle final restoration verification failed');
+        }
+        state.finalState = 'RESTORED_UNMODIFIED';
+      } finally {
+        descriptors.close(finalRestoredFd);
+      }
     } catch (rollbackSyncError) {
+      if (state.finalState !== 'RESTORED_UNMODIFIED') {
+        state.finalState = 'RESTORED_UNMODIFIED_DURABILITY_UNVERIFIED';
+      }
       throw new AggregateError(
         [commitError, rollbackSyncError],
         'Android build.gradle atomic commit failed; original bytes were restored but durability is unverified',
       );
     }
   } finally {
-    if (rollback) cleanupTemp(rollback);
+    if (rollback) cleanupTemp(rollback, descriptors);
   }
   throw new Error('Android build.gradle atomic commit failed; original bytes were restored', {
     cause: commitError,
   });
 }
 
-export function enableEmbeddedDebugBundle(buildGradlePath) {
-  if (!path.isAbsolute(buildGradlePath) || path.basename(buildGradlePath) !== 'build.gradle') {
-    throw new Error('Android build.gradle path must be an absolute build.gradle path');
-  }
-  const parentPath = path.dirname(buildGradlePath);
-  const parent = openBoundDirectory(parentPath);
+export function enableEmbeddedDebugBundle(buildGradlePath, rawLockContext) {
+  const state = { finalState: 'UNCHANGED_LOCK_UNVERIFIED' };
+  const descriptors = descriptorRegistry();
+  let parent;
   let originalFd;
   let temp;
+  let outcome;
+  let failure;
   try {
+    if (!path.isAbsolute(buildGradlePath) || path.basename(buildGradlePath) !== 'build.gradle') {
+      throw new Error('Android build.gradle path must be an absolute build.gradle path');
+    }
+    const locked = validateBuildBinding(rawLockContext, buildGradlePath, true);
+    state.finalState = 'UNCHANGED_EXCLUSIVE_LOCKED';
+    const parentPath = path.dirname(buildGradlePath);
+    parent = openBoundDirectory(parentPath, descriptors);
+    if (!matchesIdentityRecord(parent.stat, locked.binding.parentIdentity, false)) {
+      throw new Error('Android build.gradle bound parent identity changed during open');
+    }
+
     const pathStat = fs.lstatSync(buildGradlePath);
     assertOwnedSafe(pathStat, 'file');
     if (![EXPO_57_TEMPLATE.unmodifiedBytes, EXPO_57_TEMPLATE.patchedBytes].includes(pathStat.size)
-      || pathStat.dev !== parent.stat.dev) {
-      throw new Error('Android build.gradle is unsafe or has an unexpected size');
+      || pathStat.dev !== parent.stat.dev
+      || !matchesIdentityRecord(pathStat, locked.binding.targetIdentity)) {
+      throw new Error('Android build.gradle is unsafe or no longer matches its run binding');
     }
 
-    originalFd = fs.openSync(buildGradlePath, READ_FLAGS);
+    originalFd = descriptors.track(fs.openSync(buildGradlePath, READ_FLAGS), 'original build.gradle');
     const originalStat = fs.fstatSync(originalFd);
     assertOwnedSafe(originalStat, 'file');
     if (!sameIdentity(pathStat, originalStat)) {
       throw new Error('Android build.gradle file identity changed during open');
     }
+    const originalMetadata = {
+      uid: originalStat.uid,
+      gid: originalStat.gid,
+      mode: modeBits(originalStat),
+    };
     const source = readExact(originalFd, originalStat.size);
     const sourceDigest = sha256(source);
     if (sourceDigest === EXPO_57_TEMPLATE.patchedSha256) {
       assertPinnedSemantics(source, true);
+      validateRunLocks(rawLockContext);
       assertPathIdentity(parentPath, parent.stat, 'directory');
       assertPathIdentity(buildGradlePath, originalStat, 'file');
       const currentPatchedStat = fs.fstatSync(originalFd);
@@ -300,91 +728,180 @@ export function enableEmbeddedDebugBundle(buildGradlePath) {
         || sha256(readExact(originalFd, currentPatchedStat.size)) !== EXPO_57_TEMPLATE.patchedSha256) {
         throw new Error('Android build.gradle patched file changed during read-only verification');
       }
-      return { status: 'ALREADY_PATCHED' };
-    }
-    if (sourceDigest !== EXPO_57_TEMPLATE.unmodifiedSha256) {
-      throw new Error('Android build.gradle digest does not match the pinned Expo 57 template');
-    }
-    assertPinnedSemantics(source, false);
-
-    const insertionOffset = EXPO_57_TEMPLATE.openingBraceOffset + 1;
-    const patched = Buffer.concat([
-      source.subarray(0, insertionOffset),
-      PATCH_BYTES,
-      source.subarray(insertionOffset),
-    ]);
-    if (patched.length !== EXPO_57_TEMPLATE.patchedBytes
-      || sha256(patched) !== EXPO_57_TEMPLATE.patchedSha256) {
-      throw new Error('Pinned Android build.gradle patch did not produce the expected digest');
-    }
-    assertPinnedSemantics(patched, true);
-
-    temp = prepareVerifiedTemp(
-      parentPath,
-      modeBits(originalStat),
-      parent.stat,
-      patched,
-      EXPO_57_TEMPLATE.patchedSha256,
-    );
-
-    assertPathIdentity(parentPath, parent.stat, 'directory');
-    assertPathIdentity(buildGradlePath, originalStat, 'file');
-    const currentOriginalStat = fs.fstatSync(originalFd);
-    if (!sameIdentity(currentOriginalStat, originalStat)
-      || sha256(readExact(originalFd, currentOriginalStat.size)) !== EXPO_57_TEMPLATE.unmodifiedSha256) {
-      throw new Error('Android build.gradle original changed before atomic commit');
-    }
-    fs.closeSync(temp.fd);
-    temp.fd = undefined;
-    const tempPathStat = assertPathIdentity(temp.path, temp.persistedStat, 'file');
-    if (tempPathStat.dev !== parent.stat.dev) {
-      throw new Error('Android build.gradle temporary file left the bound parent filesystem');
-    }
-    fs.renameSync(temp.path, buildGradlePath);
-    const patchedStat = temp.persistedStat;
-    temp = undefined;
-    try {
-      assertPathIdentity(parentPath, parent.stat, 'directory');
-      assertPathIdentity(buildGradlePath, patchedStat, 'file');
-      const committedFd = fs.openSync(buildGradlePath, READ_FLAGS);
-      try {
-        const committedStat = fs.fstatSync(committedFd);
-        if (!sameIdentity(committedStat, patchedStat)
-          || sha256(readExact(committedFd, committedStat.size)) !== EXPO_57_TEMPLATE.patchedSha256) {
-          throw new Error('Android build.gradle atomic commit failed verification');
-        }
-      } finally {
-        fs.closeSync(committedFd);
+      state.finalState = 'ALREADY_PATCHED';
+      outcome = { status: 'ALREADY_PATCHED' };
+    } else {
+      if (sourceDigest !== EXPO_57_TEMPLATE.unmodifiedSha256) {
+        throw new Error('Android build.gradle digest does not match the pinned Expo 57 template');
       }
-      fs.fsyncSync(parent.fd);
-    } catch (commitError) {
-      restoreOriginalAfterCommitFailure({
-        buildGradlePath,
+      assertPinnedSemantics(source, false);
+
+      const insertionOffset = EXPO_57_TEMPLATE.openingBraceOffset + 1;
+      const patched = Buffer.concat([
+        source.subarray(0, insertionOffset),
+        PATCH_BYTES,
+        source.subarray(insertionOffset),
+      ]);
+      if (patched.length !== EXPO_57_TEMPLATE.patchedBytes
+        || sha256(patched) !== EXPO_57_TEMPLATE.patchedSha256) {
+        throw new Error('Pinned Android build.gradle patch did not produce the expected digest');
+      }
+      assertPinnedSemantics(patched, true);
+
+      temp = prepareVerifiedTemp(
         parentPath,
-        parent,
-        patchedStat,
-        originalBytes: source,
-        originalMode: modeBits(originalStat),
-        commitError,
-      });
+        originalMetadata,
+        parent.stat,
+        patched,
+        EXPO_57_TEMPLATE.patchedSha256,
+        descriptors,
+        'patch temporary file',
+      );
+
+      validateBuildBinding(rawLockContext, buildGradlePath, true);
+      assertPathIdentity(parentPath, parent.stat, 'directory');
+      assertPathIdentity(buildGradlePath, originalStat, 'file');
+      const currentOriginalStat = fs.fstatSync(originalFd);
+      if (!sameIdentity(currentOriginalStat, originalStat)
+        || sha256(readExact(originalFd, currentOriginalStat.size)) !== EXPO_57_TEMPLATE.unmodifiedSha256) {
+        throw new Error('Android build.gradle original changed before atomic commit');
+      }
+      descriptors.close(originalFd);
+      originalFd = undefined;
+      descriptors.close(temp.fd);
+      temp.fd = undefined;
+      const tempPathStat = assertPathIdentity(temp.path, temp.persistedStat, 'file');
+      if (tempPathStat.dev !== parent.stat.dev
+        || tempPathStat.uid !== originalMetadata.uid
+        || tempPathStat.gid !== originalMetadata.gid
+        || modeBits(tempPathStat) !== originalMetadata.mode) {
+        throw new Error('Android build.gradle temporary file left the exact metadata contract');
+      }
+      fs.renameSync(temp.path, buildGradlePath);
+      const patchedStat = temp.persistedStat;
+      temp = undefined;
+      state.finalState = 'PATCHED_COMMIT_UNVERIFIED';
+      try {
+        assertPathIdentity(parentPath, parent.stat, 'directory');
+        assertPathIdentity(buildGradlePath, patchedStat, 'file');
+        const committedFd = descriptors.track(
+          fs.openSync(buildGradlePath, READ_FLAGS),
+          'committed target verification',
+        );
+        try {
+          const committedStat = fs.fstatSync(committedFd);
+          if (!sameIdentity(committedStat, patchedStat)
+            || committedStat.uid !== originalMetadata.uid
+            || committedStat.gid !== originalMetadata.gid
+            || modeBits(committedStat) !== originalMetadata.mode
+            || sha256(readExact(committedFd, committedStat.size)) !== EXPO_57_TEMPLATE.patchedSha256) {
+            throw new Error('Android build.gradle atomic commit failed verification');
+          }
+        } finally {
+          descriptors.close(committedFd);
+        }
+        fs.fsyncSync(parent.fd);
+
+        // Node exposes no renameat/openat/unlinkat. Under the declared exclusive,
+        // run-owned local harness boundary, take a final post-fsync observation.
+        // This is not an attestation against a malicious same-UID filesystem racer.
+        try {
+          validateRunLocks(rawLockContext);
+          assertPathIdentity(parentPath, parent.stat, 'directory');
+          assertPathIdentity(buildGradlePath, patchedStat, 'file');
+          const finalCommittedFd = descriptors.track(
+            fs.openSync(buildGradlePath, READ_FLAGS),
+            'final committed target verification',
+          );
+          try {
+            const finalCommittedStat = fs.fstatSync(finalCommittedFd);
+            if (!sameIdentity(finalCommittedStat, patchedStat)
+              || finalCommittedStat.uid !== originalMetadata.uid
+              || finalCommittedStat.gid !== originalMetadata.gid
+              || modeBits(finalCommittedStat) !== originalMetadata.mode
+              || sha256(readExact(finalCommittedFd, finalCommittedStat.size))
+                !== EXPO_57_TEMPLATE.patchedSha256) {
+              throw new Error('Android build.gradle final target bytes or metadata changed');
+            }
+          } finally {
+            descriptors.close(finalCommittedFd);
+          }
+        } catch (finalVerificationError) {
+          throw new Error('Android build.gradle final post-fsync verification failed', {
+            cause: finalVerificationError,
+          });
+        }
+        state.finalState = 'PATCHED';
+        outcome = { status: 'PATCHED' };
+      } catch (commitError) {
+        restoreOriginalAfterCommitFailure({
+          buildGradlePath,
+          parentPath,
+          parent,
+          patchedStat,
+          originalBytes: source,
+          originalMetadata,
+          commitError,
+          descriptors,
+          state,
+        });
+      }
     }
-    return { status: 'PATCHED' };
-  } finally {
-    if (temp) cleanupTemp(temp);
-    if (originalFd !== undefined) fs.closeSync(originalFd);
-    fs.closeSync(parent.fd);
+  } catch (error) {
+    failure = error;
   }
+
+  const finalizationErrors = [];
+  if (temp) {
+    try {
+      cleanupTemp(temp, descriptors);
+    } catch (error) {
+      finalizationErrors.push(error);
+    }
+  }
+  finalizationErrors.push(...descriptors.closeAll());
+  if (failure || finalizationErrors.length > 0) {
+    throw classifiedFailure(
+      [...(failure ? [failure] : []), ...finalizationErrors],
+      state.finalState,
+    );
+  }
+  return outcome;
 }
 
 try {
   if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-    const [command, buildGradlePath] = process.argv.slice(2);
-    if (command !== 'enable-embedded-debug') {
-      throw new Error('Usage: android-build-control.mjs enable-embedded-debug <absolute-build.gradle>');
+    const [command, ...args] = process.argv.slice(2);
+    const contextFrom = (values) => {
+      const [repositoryRoot, runRoot, runNonce, ownerPid, sourceCommit] = values;
+      return {
+        repositoryRoot,
+        runRoot,
+        runNonce,
+        ownerPid: Number(ownerPid),
+        sourceCommit,
+      };
+    };
+    let result;
+    if (command === 'acquire-run-lock' && args.length === 5) {
+      result = acquireAndroidBuildRunLock(contextFrom(args));
+    } else if (command === 'bind-build-target' && args.length === 6) {
+      result = bindAndroidBuildTarget(contextFrom(args.slice(1)), args[0]);
+    } else if (command === 'enable-embedded-debug' && args.length === 6) {
+      result = enableEmbeddedDebugBundle(args[0], contextFrom(args.slice(1)));
+    } else if (command === 'release-run-lock' && args.length === 5) {
+      result = releaseAndroidBuildRunLock(contextFrom(args));
+    } else {
+      throw new Error(
+        'Usage: android-build-control.mjs <acquire-run-lock|bind-build-target|enable-embedded-debug|release-run-lock> <exact arguments>',
+      );
     }
-    process.stdout.write(`${JSON.stringify(enableEmbeddedDebugBundle(buildGradlePath))}\n`);
+    process.stdout.write(`${JSON.stringify(result)}\n`);
   }
 } catch (error) {
-  process.stderr.write(`mobile E2E Android build control failed: ${error instanceof Error ? error.message : 'unknown error'}\n`);
+  const finalState = error && typeof error === 'object' && typeof error.finalState === 'string'
+    ? ` [finalState=${error.finalState}]`
+    : '';
+  process.stderr.write(`mobile E2E Android build control failed${finalState}: ${error instanceof Error ? error.message : 'unknown error'}\n`);
   process.exitCode = 1;
 }

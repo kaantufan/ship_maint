@@ -78,6 +78,8 @@ identity_path="$native_dir/android-emulator.json"
 cleanup_path="$native_dir/android-emulator-cleanup.json"
 generated_marker="$native_dir/generated-android.json"
 generated_cleanup="$native_dir/generated-android-cleanup.json"
+build_lock_acquire="$native_dir/android-build-lock-acquire.json"
+build_lock_bind="$native_dir/android-build-lock-bind.json"
 avd_home="$NERYTH_MOBILE_E2E_RUN_ROOT/android-avd"
 export ANDROID_AVD_HOME="$avd_home"
 avd_name="neryth_e2e_${NERYTH_MOBILE_E2E_RUN_NONCE}_phone"
@@ -114,22 +116,35 @@ printf '{"schemaVersion":1,"runNonce":"%s","relativePath":"mobile/android"}\n' \
 chmod 600 "$generated_marker"
 
 cleanup_started=0
+build_lock_acquired=0
 cleanup() {
   local original_status="$1"
   [[ "$cleanup_started" == 0 ]] || return "$original_status"
   cleanup_started=1
   set +e
-  local emulator_status=0 native_tree_status=0
+  local emulator_status=0 native_tree_status=0 build_lock_status=0
   node "$script_dir/android-emulator-control.mjs" cleanup "$identity_path" \
     >"$cleanup_path" 2>>"$native_dir/android-cleanup.log" || emulator_status=1
   node "$script_dir/generated-android-control.mjs" cleanup "$repository_root" "$generated_marker" \
     >"$generated_cleanup" 2>>"$native_dir/android-cleanup.log" || native_tree_status=1
   [[ ! -e "$repository_root/mobile/android" && ! -L "$repository_root/mobile/android" ]] || native_tree_status=1
-  if [[ "$original_status" -ne 0 || "$emulator_status" -ne 0 || "$native_tree_status" -ne 0 ]]; then return 1; fi
+  if [[ "$build_lock_acquired" == 1 ]]; then
+    node "$script_dir/android-build-control.mjs" release-run-lock \
+      "$repository_root" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE" \
+      "$$" "$NERYTH_MOBILE_E2E_SOURCE_COMMIT" \
+      >>"$native_dir/android-cleanup.log" 2>&1 || build_lock_status=1
+  fi
+  if [[ "$original_status" -ne 0 || "$emulator_status" -ne 0 || "$native_tree_status" -ne 0 \
+      || "$build_lock_status" -ne 0 ]]; then return 1; fi
   return 0
 }
 trap 'original_status=$?; trap - EXIT; cleanup "$original_status"; exit $?' EXIT
 trap 'exit 130' INT TERM
+
+node "$script_dir/android-build-control.mjs" acquire-run-lock \
+  "$repository_root" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE" \
+  "$$" "$NERYTH_MOBILE_E2E_SOURCE_COMMIT" >"$build_lock_acquire"
+build_lock_acquired=1
 
 phase_failpoint() {
   local expected="$1"
@@ -156,8 +171,14 @@ export NERYTH_MOBILE_E2E_ANDROID_BUNDLE_SENTINEL='NERYTH_DISPOSABLE_ANDROID_EMBE
   EXPO_NO_GIT_STATUS=1 npx expo prebuild --clean --platform android --no-install \
     >"$native_dir/android-debug-prebuild.log" 2>&1
 )
+node "$script_dir/android-build-control.mjs" bind-build-target \
+  "$repository_root/mobile/android/app/build.gradle" \
+  "$repository_root" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE" \
+  "$$" "$NERYTH_MOBILE_E2E_SOURCE_COMMIT" >"$build_lock_bind"
 node "$script_dir/android-build-control.mjs" enable-embedded-debug \
-  "$repository_root/mobile/android/app/build.gradle" >"$native_dir/android-debug-bundle-control.json"
+  "$repository_root/mobile/android/app/build.gradle" \
+  "$repository_root" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE" \
+  "$$" "$NERYTH_MOBILE_E2E_SOURCE_COMMIT" >"$native_dir/android-debug-bundle-control.json"
 debug_main_config="$repository_root/mobile/android/app/src/main/res/xml/neryth_network_security_config.xml"
 debug_overlay_config="$repository_root/mobile/android/app/src/debug/res/xml/neryth_network_security_config.xml"
 debug_ca_resource="$repository_root/mobile/android/app/src/debug/res/raw/neryth_e2e_ca.crt"
