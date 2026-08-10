@@ -30,6 +30,38 @@ function maskGroovy(source) {
     while (previous >= 0 && /\s/.test(source[previous])) previous -= 1;
     return previous < 0 || '=([{,:;!?&|+-*%^~<>'.includes(source[previous]);
   };
+  const previousActiveCharacter = (from) => {
+    let previous = from - 1;
+    while (previous >= 0 && /\s/.test(masked[previous])) previous -= 1;
+    return previous >= 0 ? masked[previous] : '';
+  };
+  const skipForwardTrivia = (from) => {
+    let cursor = from;
+    while (cursor < length) {
+      while (cursor < length && /\s/.test(source[cursor])) cursor += 1;
+      if (source.startsWith('//', cursor)) {
+        cursor += 2;
+        while (cursor < length && source[cursor] !== '\n') cursor += 1;
+      } else if (source.startsWith('/*', cursor)) {
+        const closing = source.indexOf('*/', cursor + 2);
+        if (closing === -1) {
+          throw new Error(`Android build.gradle has an unterminated block comment at ${cursor}`);
+        }
+        cursor = closing + 2;
+      } else {
+        break;
+      }
+    }
+    return cursor;
+  };
+  const literalOwnsDynamicProperty = (start, end) => {
+    const previous = previousActiveCharacter(start);
+    let next = skipForwardTrivia(end);
+    if (previous === '.' && source[next] === '=') return true;
+    if (previous !== '[' || source[next] !== ']') return false;
+    next = skipForwardTrivia(next + 1);
+    return source[next] === '=';
+  };
   const consumeLiteral = (opening, closing, escape, label) => {
     const start = index;
     index += opening.length;
@@ -42,10 +74,14 @@ function maskGroovy(source) {
       }
       if (source.startsWith(closing, index)) {
         const content = source.slice(contentStart, index);
+        const end = index + closing.length;
+        if (literalOwnsDynamicProperty(start, end)) {
+          throw new Error(`Android build.gradle ${label} forms an active dynamic property assignment at ${start}`);
+        }
         if (content.includes('debuggableVariants')) {
           throw new Error(`Android build.gradle ${label} contains the protected ownership token at ${start}`);
         }
-        index += closing.length;
+        index = end;
         return;
       }
       index += 1;

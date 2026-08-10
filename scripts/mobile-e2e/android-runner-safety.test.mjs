@@ -230,7 +230,7 @@ test('embedded Debug bundle scanner ignores lexical decoys but rejects every act
       fs.writeFileSync(file, hostile);
       assert.throws(
         () => enableEmbeddedDebugBundle(file),
-        /contains the protected ownership token/,
+        /contains the protected ownership token|active dynamic property assignment/,
         hostile,
       );
     }
@@ -239,6 +239,27 @@ test('embedded Debug bundle scanner ignores lexical decoys but rejects every act
     assert.equal(enableEmbeddedDebugBundle(file).status, 'PATCHED');
     fs.writeFileSync(file, `react {\n  /* ${marker} */\n  ${marker}\n}\n`);
     assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
+    for (const hostile of [
+      `react {\n  delegate."debuggable\${'Variants'}" = []\n}\n`,
+      `react {\n  delegate.'debuggable${'\\u0056'}ariants' = []\n}\n`,
+      'react {\n  delegate."anything" = []\n}\n',
+      "react {\n  delegate.'anything' = []\n}\n",
+      'react {\n  delegate."""anything""" = []\n}\n',
+      "react {\n  delegate.'''anything''' = []\n}\n",
+      'react {\n  delegate["anything"] = []\n}\n',
+      "react {\n  delegate['anything'] = []\n}\n",
+      'react {\n  delegate["""anything"""] = []\n}\n',
+      "react {\n  delegate['''anything'''] = []\n}\n",
+      'react {\n  delegate /* before */ . /* after */ "anything" /* value */ = []\n}\n',
+      'react {\n  delegate[ /* before */ "anything" /* after */ ] /* value */ = []\n}\n',
+    ]) {
+      fs.writeFileSync(file, hostile);
+      assert.throws(
+        () => enableEmbeddedDebugBundle(file),
+        /active dynamic property assignment/,
+        hostile,
+      );
+    }
     fs.writeFileSync(file, `react {\n  ${marker}\n  debuggableVariants = ["debug"]\n}\n`);
     assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
     fs.writeFileSync(file, `react {\n    ${marker}\n  def first = left / right\n  debuggableVariants = ["debug"]\n  def second = left / right\n}\n`);
@@ -247,6 +268,8 @@ test('embedded Debug bundle scanner ignores lexical decoys but rejects every act
     assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
     fs.writeFileSync(file, 'react {\n}\nreact {\n}\n');
     assert.throws(() => enableEmbeddedDebugBundle(file), /exactly one active React/);
+    fs.writeFileSync(file, `react {\r\n    ${marker}\r\n}\r\n`);
+    assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
