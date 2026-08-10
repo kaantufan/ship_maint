@@ -8,6 +8,10 @@ import { pathToFileURL } from 'node:url';
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
 const IMAGE_PATTERN = /^sha256:[0-9a-f]{64}$/;
+export const CLEANUP_STATUS_KEYS = [
+  'artifact', 'container', 'dockerLogs', 'fixture', 'inventory', 'process',
+  'redaction', 'runRoot', 'scope', 'source', 'verifyZero',
+];
 const SOURCE_PATHS = [
   'backend/package.json',
   'backend/prisma/mobile-e2e-fixture.ts',
@@ -152,6 +156,20 @@ function artifactHashes(directory, receiptName) {
   return artifacts;
 }
 
+function assertCleanupStatusSchema(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Receipt cleanup status schema is invalid');
+  }
+  const keys = Object.keys(value).sort();
+  if (keys.length !== CLEANUP_STATUS_KEYS.length
+      || keys.some((key, index) => key !== CLEANUP_STATUS_KEYS[index])) {
+    throw new Error('Receipt cleanup status schema is invalid');
+  }
+  if (keys.some((key) => !Number.isInteger(value[key]) || value[key] < 0)) {
+    throw new Error('Receipt cleanup status schema is invalid');
+  }
+}
+
 export function createReceipt(metadataPath, artifactDirectory, outputPath) {
   const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
   const requiredHashes = ['commit', 'tree', 'sourceSha256', 'manifestSha256', 'configSha256', 'scopeDigestSha256'];
@@ -160,6 +178,7 @@ export function createReceipt(metadataPath, artifactDirectory, outputPath) {
       || !IMAGE_PATTERN.test(metadata.pgImage) || !IMAGE_PATTERN.test(metadata.redisImage)) {
     throw new Error('Receipt metadata identity is invalid');
   }
+  assertCleanupStatusSchema(metadata.cleanupStatuses);
   const receiptName = path.basename(outputPath);
   const body = { schemaVersion: 1, ...metadata, artifacts: artifactHashes(artifactDirectory, receiptName) };
   validateBoundArtifacts(body, artifactDirectory);
@@ -182,6 +201,7 @@ export function validateReceipt(receiptPath, artifactDirectory, expectedCommit, 
   if (!SHA256_PATTERN.test(receiptSha256) || sha256(canonical({ ...body, artifacts })) !== receiptSha256) {
     throw new Error('Receipt self-hash is invalid');
   }
+  assertCleanupStatusSchema(receipt.cleanupStatuses);
   if (receipt.commit !== expectedCommit) throw new Error('Receipt commit does not match the required source cut');
   if (requirePass && receipt.status !== 'PASS') throw new Error('Authoritative receipt is not PASS');
   const actualArtifacts = artifactHashes(artifactDirectory, path.basename(receiptPath));

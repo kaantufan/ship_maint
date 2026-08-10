@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import {
   assertCleanRepository,
+  CLEANUP_STATUS_KEYS,
   captureSourceInventory,
   createReceipt,
   finalizeScopeVerification,
@@ -58,7 +59,7 @@ function fixture() {
     scopeDigestSha256: sha256(fs.readFileSync(path.join(root, 'scope-before.json'))),
     pgImage, redisImage, sourceVerified: true,
     redactionValidated: true, postgresRace: { passed: 2, total: 2, failed: 0 },
-    cleanupStatuses: { process: 0, container: 0, inventory: 0, runRoot: 0 },
+    cleanupStatuses: Object.fromEntries(CLEANUP_STATUS_KEYS.map((key) => [key, 0])),
   }), { mode: 0o600 });
   return { root, metadata, receipt: path.join(root, 'receipt.json') };
 }
@@ -84,7 +85,7 @@ test('receipt refuses PASS without exact PostgreSQL 2/2 and rejects a dirty meta
 });
 
 test('receipt can never claim PASS for any owned cleanup failure class', () => {
-  for (const cleanupKey of ['process', 'container', 'inventory', 'runRoot']) {
+  for (const cleanupKey of CLEANUP_STATUS_KEYS) {
     const state = fixture();
     try {
       const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
@@ -92,6 +93,72 @@ test('receipt can never claim PASS for any owned cleanup failure class', () => {
       fs.writeFileSync(state.metadata, JSON.stringify(metadata));
       assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /release contract/);
       assert.equal(fs.existsSync(state.receipt), false);
+    } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+  }
+});
+
+test('receipt creation rejects every missing cleanup key plus extra and non-integer statuses', () => {
+  for (const cleanupKey of CLEANUP_STATUS_KEYS) {
+    const state = fixture();
+    try {
+      const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+      delete metadata.cleanupStatuses[cleanupKey];
+      fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+      assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /cleanup status schema/);
+    } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+  }
+  for (const mutation of [
+    (statuses) => { statuses.unexpected = 0; },
+    (statuses) => { statuses.process = 0.5; },
+  ]) {
+    const state = fixture();
+    try {
+      const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+      mutation(metadata.cleanupStatuses);
+      fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+      assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /cleanup status schema/);
+    } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+  }
+});
+
+test('receipt validation rejects self-consistently tampered missing and extra cleanup keys', () => {
+  for (const mutation of [
+    (statuses) => { delete statuses.scope; },
+    (statuses) => { statuses.unexpected = 0; },
+  ]) {
+    const state = fixture();
+    try {
+      createReceipt(state.metadata, state.root, state.receipt);
+      const receipt = JSON.parse(fs.readFileSync(state.receipt, 'utf8'));
+      mutation(receipt.cleanupStatuses);
+      const { receiptSha256: _discarded, ...body } = receipt;
+      receipt.receiptSha256 = sha256(canonical(body));
+      fs.writeFileSync(state.receipt, JSON.stringify(receipt));
+      assert.throws(
+        () => validateReceipt(state.receipt, state.root, 'b'.repeat(40), true),
+        /cleanup status schema/,
+      );
+    } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+  }
+});
+
+test('mutating either protected device sentinel breaks the receipt scope proof', () => {
+  for (const deviceKey of ['otherDevice', 'decoyDevice']) {
+    const state = fixture();
+    try {
+      const protectedState = {
+        otherDevice: { id: 'other-device', isActive: true, revokedAt: null },
+        decoyDevice: { id: 'decoy-device', isActive: true, revokedAt: null },
+      };
+      fs.writeFileSync(path.join(state.root, 'scope-before.json'), `${JSON.stringify(protectedState)}\n`);
+      const mutated = structuredClone(protectedState);
+      mutated[deviceKey].isActive = false;
+      mutated[deviceKey].revokedAt = '2026-08-10T00:00:00.000Z';
+      fs.writeFileSync(path.join(state.root, 'scope-after.json'), `${JSON.stringify(mutated)}\n`);
+      const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+      metadata.scopeDigestSha256 = sha256(fs.readFileSync(path.join(state.root, 'scope-before.json')));
+      fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+      assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /cross-scope state digest/);
     } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
   }
 });

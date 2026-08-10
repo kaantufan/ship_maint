@@ -540,15 +540,16 @@ async function scopeState(config: FixtureEnvironment) {
     };
     const scope = manifest.fixture?.scope;
     if (!scope) throw new Error('Mobile E2E scope manifest is unavailable');
-    const [decoyWorkOrder, unauthorizedWorkOrder, otherPrincipalWorkOrder, otherDevice, decoyEvents, unauthorizedEvents] = await Promise.all([
+    const [decoyWorkOrder, unauthorizedWorkOrder, otherPrincipalWorkOrder, otherDevice, decoyDevice, decoyEvents, unauthorizedEvents] = await Promise.all([
         prisma.workOrder.findUnique({ where: { id: scope.decoyWorkOrderId }, select: { id: true, companyId: true, facilityId: true, assignedToId: true, status: true, version: true, title: true } }),
         prisma.workOrder.findUnique({ where: { id: scope.unauthorizedFacilityWorkOrderId }, select: { id: true, companyId: true, facilityId: true, assignedToId: true, status: true, version: true, title: true } }),
         prisma.workOrder.findUnique({ where: { id: scope.otherPrincipalWorkOrderId }, select: { id: true, companyId: true, facilityId: true, assignedToId: true, status: true, version: true, title: true } }),
         prisma.mobileDevice.findUnique({ where: { id: scope.otherDeviceId }, select: { id: true, companyId: true, userId: true, sessionId: true, isActive: true, revokedAt: true } }),
+        prisma.mobileDevice.findUnique({ where: { id: scope.decoyDeviceId }, select: { id: true, companyId: true, userId: true, sessionId: true, isActive: true, revokedAt: true } }),
         prisma.mobileChangeEvent.aggregate({ where: { companyId: config.decoyCompanyId }, _count: true, _max: { sequence: true } }),
         prisma.mobileChangeEvent.aggregate({ where: { facilityId: scope.unauthorizedFacilityId }, _count: true, _max: { sequence: true } }),
     ]);
-    if (!decoyWorkOrder || !unauthorizedWorkOrder || !otherPrincipalWorkOrder || !otherDevice) {
+    if (!decoyWorkOrder || !unauthorizedWorkOrder || !otherPrincipalWorkOrder || !otherDevice || !decoyDevice) {
         throw new Error('Mobile E2E cross-scope sentinel rows are missing');
     }
     return {
@@ -557,6 +558,7 @@ async function scopeState(config: FixtureEnvironment) {
         unauthorizedWorkOrder,
         otherPrincipalWorkOrder,
         otherDevice,
+        decoyDevice,
         decoyChangeFeed: { count: decoyEvents._count, maxSequence: decoyEvents._max.sequence?.toString() ?? '0' },
         unauthorizedChangeFeed: { count: unauthorizedEvents._count, maxSequence: unauthorizedEvents._max.sequence?.toString() ?? '0' },
     };
