@@ -33,6 +33,10 @@ const TOOL_FILES = Object.freeze([
   [AAPT2, 'a8844d4089b442b034aed8953deee1893253053c900e03141ae7173e3edd8157'],
 ]);
 
+function compareEvidencePaths(left, right) {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 function exactAttributes(node, expected) {
   const observed = node?.attributes ?? {};
   return canonicalAndroidEvidence(observed) === canonicalAndroidEvidence(expected);
@@ -225,7 +229,7 @@ function caContract(entries, expectedCaFile) {
 function nativeLibraryContract(entries) {
   const paths = [...entries.keys()]
     .filter((name) => /^lib\/[^/]+\/[^/]+\.so$/.test(name))
-    .sort((left, right) => left.localeCompare(right));
+    .sort(compareEvidencePaths);
   const inventory = paths.map((libraryPath) => {
     const bytes = entries.get(libraryPath);
     return {
@@ -265,7 +269,8 @@ export function nativeLibraryInventoryEvidence(scan) {
         || !/^lib\/arm64-v8a\/lib[A-Za-z0-9._+-]{1,124}\.so$/.test(entry.path ?? '')
         || entry.abi !== 'arm64-v8a' || !Number.isSafeInteger(entry.uncompressedSize)
         || entry.uncompressedSize < 1 || entry.uncompressedSize > MAX_NATIVE_LIBRARY_BYTES
-        || !/^[0-9a-f]{64}$/.test(entry.sha256 ?? '') || entry.path <= previous) {
+        || !/^[0-9a-f]{64}$/.test(entry.sha256 ?? '')
+        || compareEvidencePaths(entry.path, previous) <= 0) {
       throw new Error('Android debug scan native library inventory is invalid');
     }
     previous = entry.path;
@@ -312,7 +317,7 @@ export function inspectAndroidDebugPackage({ apk, ca, decoders }) {
   const networkSemantics = debugNetworkContract(network);
   resolveRunCaPath(resources, networkSemantics.packagedRunCaReference);
   const inventory = [...archive.entries]
-    .sort(([left], [right]) => left.localeCompare(right))
+    .sort(([left], [right]) => compareEvidencePaths(left, right))
     .map(([name, bytes]) => ({ name, bytes: bytes.length, sha256: sha256AndroidEvidence(bytes) }));
   const scan = {
     schemaVersion: 1,

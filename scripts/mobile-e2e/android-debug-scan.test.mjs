@@ -171,6 +171,42 @@ test('debug scan hashes a native library larger than the child-process default b
   }
 });
 
+test('debug scan uses deterministic code-unit ordering for mixed-case and punctuation paths', () => {
+  const state = fixture();
+  try {
+    const libraries = [
+      ['lib/arm64-v8a/liba.so', 'a'],
+      ['lib/arm64-v8a/libB.so', 'B'],
+      ['lib/arm64-v8a/lib_under.so', 'underscore'],
+      ['lib/arm64-v8a/lib+plus.so', 'plus'],
+    ];
+    storedZip(state.apk, [
+      ...state.entries.filter(([name]) => !name.startsWith('lib/')),
+      ...libraries,
+    ]);
+    const evidence = inspectAndroidDebugPackage(state);
+    assert.deepEqual(
+      evidence.scan.semantics.nativeLibraries.inventory.map(({ path: libraryPath }) => libraryPath),
+      [
+        'lib/arm64-v8a/lib+plus.so',
+        'lib/arm64-v8a/libB.so',
+        'lib/arm64-v8a/lib_under.so',
+        'lib/arm64-v8a/liba.so',
+      ],
+    );
+    assert.deepEqual(
+      nativeLibraryInventoryEvidence(evidence.scan).libraries,
+      evidence.scan.semantics.nativeLibraries.inventory,
+    );
+    assert.doesNotMatch(
+      fs.readFileSync(new URL('./android-debug-scan.mjs', import.meta.url), 'utf8'),
+      /localeCompare/,
+    );
+  } finally {
+    fs.rmSync(state.root, { recursive: true, force: true });
+  }
+});
+
 test('debug scan rejects absent, mixed, x86 and 32-bit native library inventories', () => {
   const cases = [
     (state) => state.entries.filter(([name]) => !name.startsWith('lib/')),
@@ -181,6 +217,18 @@ test('debug scan rejects absent, mixed, x86 and 32-bit native library inventorie
     ]),
     (state) => state.entries.map(([name, bytes]) => [
       name === 'lib/arm64-v8a/libneryth.so' ? 'lib/armeabi-v7a/libneryth.so' : name,
+      bytes,
+    ]),
+    (state) => state.entries.map(([name, bytes]) => [
+      name === 'lib/arm64-v8a/libneryth.so' ? 'lib/arm64-v8a/libcaf\u00e9.so' : name,
+      bytes,
+    ]),
+    (state) => state.entries.map(([name, bytes]) => [
+      name === 'lib/arm64-v8a/libneryth.so' ? 'lib/arm64-v8a/libcafe\u0301.so' : name,
+      bytes,
+    ]),
+    (state) => state.entries.map(([name, bytes]) => [
+      name === 'lib/arm64-v8a/libneryth.so' ? 'lib/arm64-v8a/lib!bang.so' : name,
       bytes,
     ]),
   ];
