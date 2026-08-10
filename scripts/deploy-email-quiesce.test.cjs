@@ -144,7 +144,17 @@ if (args[0] === 'inspect') {
   const format = args[args.indexOf('--format') + 1] || '';
     if ((scenario.postStopInspectFail && !service.running && id === scenario.postStopInspectFail) ||
         scenario.resumeInspectFail === id) process.exit(1);
-    if (format === '{{.Config.User}}') {
+    if (format.includes('.Config.Env')) {
+      const runtimeEnv = (
+        runtime.appReplaced
+          ? scenario.runtimeEnvAfterReplacement?.[serviceName]
+          : scenario.runtimeEnv?.[serviceName]
+      ) || scenario.runtimeEnv?.[serviceName] || [
+        'CUTOVER_WRITE_MODE=blocked',
+        'CUTOVER_CONTROL_PLANE_COMMISSIONING=false',
+      ];
+      process.stdout.write(runtimeEnv.join('\n') + '\n');
+    } else if (format === '{{.Config.User}}') {
       if (serviceName === 'frontend') process.stdout.write(scenario.frontendUser);
       else if (serviceName === 'redis') process.stdout.write(service.user ?? scenario.redisUser);
     } else if (format.includes('.HostConfig.ReadonlyRootfs')) {
@@ -401,10 +411,17 @@ exec /usr/bin/stat "$@"
 `);
   writeExecutable(path.join(dir, 'bin', 'mv'), String.raw`#!/usr/bin/env node
 const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
 const args = process.argv.slice(2);
 const target = args.at(-1) || '';
 if (target.endsWith('/deployed-sha') && process.env.HARNESS_DEPLOYED_MARKER_MV_FAIL === 'true') {
   process.exit(1);
+}
+if (target.endsWith('/deployed-sha') && process.env.HARNESS_PROBE_SCHEDULE_LOCK_BEFORE_MARKER === 'true') {
+  const lockPath = process.env.NERYTH_SCHEDULE_LOCK_PROBE_PATH;
+  const activatedPath = process.env.NERYTH_SCHEDULE_ACTIVATED_PATH;
+  const probe = spawnSync('flock', ['-n', lockPath, 'sh', '-c', 'printf activated > "$1"', '_', activatedPath]);
+  fs.appendFileSync(process.env.HARNESS_LOG, JSON.stringify(['schedule-lock-probe', probe.status]) + '\n');
 }
 const result = spawnSync('/bin/mv', args, { stdio: 'inherit' });
 if (result.status !== 0) process.exit(result.status || 1);

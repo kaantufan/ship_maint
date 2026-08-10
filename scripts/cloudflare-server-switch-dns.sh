@@ -142,7 +142,8 @@ if [ "$DIRECTION" = cutover ]; then
     "$VERIFY_CANDIDATE" --expected-sha "$EXPECTED_SHA" --target-ip "$TARGET_IP" \
         --receipt "$CANDIDATE_RECEIPT" --signature "$CANDIDATE_SIGNATURE" \
         --revocation-evidence "$CANDIDATE_REVOCATION_EVIDENCE" \
-        --revocation-signature "$CANDIDATE_REVOCATION_SIGNATURE" >/dev/null ||
+        --revocation-signature "$CANDIDATE_REVOCATION_SIGNATURE" \
+        --commissioning-evidence-dir "$(dirname "$CANDIDATE_RECEIPT")" >/dev/null ||
         fail 'Signed candidate, current origin revocation or recovery-key readback is invalid.'
 else
     require_private_file "$TARGET_BLOCKED_ATTESTATION"

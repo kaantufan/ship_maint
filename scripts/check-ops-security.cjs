@@ -20,11 +20,17 @@ requireMatch(
   'The deploy quiescence harness must run directly so CI Node versions cannot silently collect only its top-level helper tests',
 );
 for (const gateEntry of [
+  'scripts/deploy.sh',
+  'scripts/deploy-server-switch-target.test.cjs',
   'scripts/set-cutover-write-mode.sh',
   'scripts/set-cutover-write-mode.test.cjs',
   'scripts/revoke-server-switch-recovery-keys.sh',
   'scripts/cloudflare-server-switch-dns.sh',
   'scripts/attest-server-switch-target-blocked.sh',
+  'scripts/attest-server-switch-post-dns-soak.sh',
+  'scripts/attest-server-switch-post-dns-soak.test.cjs',
+  'scripts/attest-server-switch-write-activation.sh',
+  'scripts/attest-server-switch-write-activation.test.cjs',
   'scripts/reactivate-server-switch-source.sh',
   'scripts/revoke-server-switch-recovery-keys.test.cjs',
   'scripts/cloudflare-server-switch-dns.test.cjs',
@@ -168,6 +174,8 @@ const candidateGate = read('scripts/run-server-switch-candidate-gate.sh');
 const candidateVerifier = read('scripts/verify-server-switch-candidate-receipt.sh');
 const cloudflareDnsSwitch = read('scripts/cloudflare-server-switch-dns.sh');
 const targetBlockedAttestation = read('scripts/attest-server-switch-target-blocked.sh');
+const postDnsSoakAttestation = read('scripts/attest-server-switch-post-dns-soak.sh');
+const writeActivationAttestation = read('scripts/attest-server-switch-write-activation.sh');
 const sourceReactivation = read('scripts/reactivate-server-switch-source.sh');
 for (const [label, source] of [
   ['candidate gate', candidateGate],
@@ -175,6 +183,7 @@ for (const [label, source] of [
   ['target blocked attester', targetBlockedAttestation],
   ['Cloudflare DNS switch', cloudflareDnsSwitch],
   ['cutover write-mode switch', cutoverSwitch],
+  ['write-activation attester', writeActivationAttestation],
   ['source reactivation', sourceReactivation],
 ]) {
   requireMatch(
@@ -200,6 +209,18 @@ requireMatch(
     deploy.includes('provision_app_database_roles') &&
     deploy.includes('verify_new_runtime_images'),
   'Deploy must expose only the guarded fresh-host bootstrap path',
+);
+requireMatch(
+  deploy.includes('--prepare-server-switch-target') &&
+    deploy.includes('PREPARE_SERVER_SWITCH_TARGET:${EXPECTED_SHA}') &&
+    deploy.includes('CONFIRM_NO_REAL_USER_DATA_SKIP_BACKUP:${EXPECTED_SHA}') &&
+    deploy.includes('acquire_server_switch_target_schedule_fence') &&
+    deploy.includes('verify_server_switch_target_schedule_fence') &&
+    deploy.includes('SERVER_SWITCH_TARGET_SCHEDULE_FENCE_PATHS') &&
+    deploy.includes('verify_server_switch_target_schedule_quiescence') &&
+    deploy.includes('wait_for_local_application_health') &&
+    deploy.includes('release_server_switch_target_schedule_fence'),
+  'Pre-DNS target deploy must be exact-SHA approved, local-only and hold the canonical schedule locks across the durable release commit',
 );
 const releaseManifestCommit = deploy.lastIndexOf('write_release_image_manifest \\\n    "$NEW_SHA"');
 const releaseShaCommit = deploy.lastIndexOf('write_deployed_marker "$NEW_SHA"');
@@ -269,6 +290,8 @@ requireMatch(
     cutoverSwitch.includes('--candidate-revocation-signature') &&
     cutoverSwitch.includes('--cloudflare-dns-receipt') &&
     cutoverSwitch.includes('--cloudflare-dns-signature') &&
+    cutoverSwitch.includes('--post-dns-soak-attestation') &&
+    cutoverSwitch.includes('--post-dns-soak-signature') &&
     cutoverSwitch.includes('BACKUP_SIGNING_FINGERPRINT') &&
     cutoverSwitch.includes('RELEASE_EVIDENCE_SIGNING_FINGERPRINT') &&
     cutoverSwitch.includes('verify_exact_signature') &&
@@ -288,11 +311,51 @@ requireMatch(
     cutoverSwitch.includes('candidateRevocationSignatureSha256') &&
     cutoverSwitch.includes('cloudflareDnsReceiptSha256') &&
     cutoverSwitch.includes('cloudflareDnsSignatureSha256') &&
+    cutoverSwitch.includes('postDnsSoakAttestationSha256') &&
+    cutoverSwitch.includes('postDnsSoakSignatureSha256') &&
+    cutoverSwitch.includes('writeActivationAttestationSha256') &&
+    cutoverSwitch.includes('writeActivationSignatureSha256') &&
+    cutoverSwitch.includes('writeActivationNonce') &&
+    cutoverSwitch.includes('writeActivationExpiresAt') &&
+    cutoverSwitch.includes('commissioningEvidenceSetSha256') &&
     cutoverSwitch.includes('recoveryKeyRevocationReceiptSha256') &&
     cutoverSwitch.includes('recoveryKeyRevocationDigestSha256') &&
     cutoverSwitch.includes("cutover evidence arguments are valid only with --mode enabled") &&
-    cutoverSwitch.includes("if [ \"$REQUESTED_MODE\" = enabled ]; then\n    verify_enable_evidence\nfi"),
-  'Enabled cutover must consume the v4 restore, JIT key revocation, candidate/revocation and signed DNS chain and bind every digest into approval',
+    /if \[ "\$REQUESTED_MODE" = enabled \]; then\n\s+verify_commissioning_disabled_live[\s\S]{0,240}\n\s+verify_enable_evidence\nfi/.test(cutoverSwitch),
+  'Enabled cutover must consume the v4 restore, JIT key revocation, commissioning, candidate/revocation, signed DNS, full post-DNS soak and short-lived activation chain and bind every digest into approval',
+);
+requireMatch(
+  writeActivationAttestation.includes('gpg --batch --status-fd 1 --verify "$POST_DNS_SOAK_SIGNATURE" "$POST_DNS_SOAK"') &&
+    writeActivationAttestation.includes('--header "@$AUTH_FILE"') &&
+    writeActivationAttestation.includes('length == 4 and map({id,name})') &&
+    writeActivationAttestation.includes('.content == $ip and .proxied == true and .ttl == 1') &&
+    writeActivationAttestation.includes('flock -n 9') &&
+    writeActivationAttestation.includes("grep -Fxc 'CUTOVER_WRITE_MODE=blocked'") &&
+    writeActivationAttestation.includes("grep -Fxc 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false'") &&
+    writeActivationAttestation.includes("grep -Ec '^SERVER_SWITCH_CANDIDATE_SOURCE_CIDR='") &&
+    writeActivationAttestation.includes("grep -Ec '^SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION='") &&
+    writeActivationAttestation.includes('server-switch-write-boundary-crossed.json') &&
+    writeActivationAttestation.includes('server-switch-prewrite-rollback-reservation.json') &&
+    writeActivationAttestation.includes('openssl rand -hex 32') &&
+    writeActivationAttestation.includes('expires_epoch="$((observed_epoch + 60))"') &&
+    writeActivationAttestation.includes('postDnsSoak:{attestationSha256:$soakAttestationSha,signatureSha256:$soakSignatureSha') &&
+    writeActivationAttestation.includes('server-switch-write-activation-evidence') &&
+    writeActivationAttestation.includes('< "$TRANSFER_PAYLOAD"') &&
+    !writeActivationAttestation.includes('DNS_API_TOKEN="$2"'),
+  'Write activation must be RELEASE-signed on the trusted workstation and bind fresh exact DNS, blocked target identity, commissioning-off state and a 60-second nonce without sending provider or signing secrets to the target',
+);
+requireMatch(
+  cutoverSwitch.includes('WRITE_ACTIVATION_DIR="$STATE_DIR/server-switch-write-activation-evidence"') &&
+    cutoverSwitch.includes('verify_write_activation_evidence') &&
+    cutoverSwitch.includes('Write-activation validity window must be exactly 60 seconds') &&
+    cutoverSwitch.includes('Write-activation evidence is stale or future-dated') &&
+    cutoverSwitch.includes('consume_write_activation_evidence') &&
+    cutoverSwitch.includes('server-switch-write-activation-consumed-${WRITE_ACTIVATION_NONCE}') &&
+    cutoverSwitch.includes('server-switch-write-activation-consumption') &&
+    cutoverSwitch.includes('mv -T -n -- "$WRITE_ACTIVATION_DIR" "$WRITE_ACTIVATION_CONSUMED_DIR"') &&
+    cutoverSwitch.indexOf('consume_write_activation_evidence') < cutoverSwitch.lastIndexOf('publish_write_boundary_marker') &&
+    !cutoverSwitch.includes('rm -rf -- "$WRITE_ACTIVATION_CONSUMED_DIR"'),
+  'Write enable must verify and atomically consume the one-use 60-second activation nonce while retaining its consumed audit directory',
 );
 requireMatch(
   cutoverSwitch.includes('server-switch-write-boundary-crossed.json') &&
@@ -343,9 +406,22 @@ requireMatch(
     candidateGate.includes('secretTransferRemoved') &&
     candidateVerifier.includes('--revocation-evidence') &&
     candidateVerifier.includes('--revocation-signature') &&
+    candidateVerifier.includes('--commissioning-evidence-dir') &&
+    cloudflareDnsSwitch.includes('--commissioning-evidence-dir "$(dirname "$CANDIDATE_RECEIPT")"') &&
     candidateVerifier.includes('Recovery-key revocation must be fresh and predate the candidate gate') &&
     candidateVerifier.includes('Current target recovery-key revocation proof failed'),
   'Candidate proof must bind live JIT-key removal and signed direct-origin exception revocation',
+);
+requireMatch(
+  postDnsSoakAttestation.includes('SOAK_SECONDS=3600') &&
+    postDnsSoakAttestation.includes('POLL_SECONDS=60') &&
+    postDnsSoakAttestation.includes('MAX_SAMPLE_GAP_SECONDS=120') &&
+    postDnsSoakAttestation.includes('signatureVerifiedAt') &&
+    postDnsSoakAttestation.includes('sample_cloudflare_inventory') &&
+    postDnsSoakAttestation.includes('server-switch-post-dns-soak-attestation') &&
+    postDnsSoakAttestation.includes('commissioningEvidenceSetSha256') &&
+    postDnsSoakAttestation.includes('gpg --batch --armor --local-user "$fingerprint" --detach-sign'),
+  'Post-DNS acceptance must observe the blocked target and exact four-record Cloudflare inventory for a signed full hour before write enable',
 );
 for (const [recordId, recordName] of [
   ['216c5c628b29b8958d7de3db35a6b704', 'admin.neryth.com'],

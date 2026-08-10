@@ -26,6 +26,10 @@ test('authoritative plan contains every approved cutover decision and honest rol
     'reactivate-server-switch-source.sh', 'targetWriteBoundary=not-crossed',
     'server-switch-write-boundary-crossed.json', 'targetBlockedBindings',
     'pre-DNS attestation A', 'post-DNS attestation B',
+    'deploy.sh --prepare-server-switch-target', 'attest-server-switch-post-dns-soak.sh',
+    'attest-server-switch-write-activation.sh', 'server-switch-write-activation-evidence',
+    'server-switch-write-activation-consumed-<nonce>', 'fresh-run-id',
+    '--post-dns-soak-attestation', '--post-dns-soak-signature',
   ]) assert.match(markdown, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
   assert.doesNotMatch(markdown, /her an tamamen temiz|yalnız yazma yetkili|kullanıcı tarafı kesinti \| saniyeler|evidence v3/i);
 });
@@ -36,6 +40,8 @@ test('identity and mail commissioning coverage is explicit', () => {
     'Kullanıcı oluşturma', 'Personel kaydı', '/api/tenant-access',
     'REGISTRATION_DISABLED', 'PASSWORD_REUSE_NOT_ALLOWED', 'SPF', 'DKIM', 'DMARC',
     'SendGrid Event Webhook', 'callback horizon', 'Message-ID',
+    '--commission-only', '--commission-identity-email-phase',
+    'RUN_SERVER_SWITCH_COMMISSIONING:<sha>:<phase>', 'exact SHA-256',
   ]) assert.match(markdown, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
 });
 
@@ -54,9 +60,20 @@ test('operator runbook uses implemented commands and explicit external approval 
     'SSH_ACCESS_CONFIRMATION_REQUIRED', '--confirm-ssh-access',
     'set-cutover-write-mode.sh', 'bootstrap:platform-admin', 'wal-archive.sh',
     'pitr-base-backup.sh', 'pitr-drill.sh', 'commission-identity-email.mjs',
+    '--commission-only', '--commission-identity-email-phase provision',
+    '--commission-identity-email-phase activate', '--commission-identity-email-phase reset',
+    'commission-origin-revocation-<phase>-<sha>.json',
     'install-production-schedules.sh', 'record-monitor-alert-evidence.sh',
     'verify-app-storage.sh --dry-run', 'verify-app-storage.sh --verify',
     'run-server-switch-candidate-gate.sh --dry-run', 'verify-server-switch-candidate-receipt.sh',
+    'deploy.sh --prepare-server-switch-target', 'PREPARE_SERVER_SWITCH_TARGET:<full-40hex>',
+    'CONFIRM_NO_REAL_USER_DATA_SKIP_BACKUP:<full-40hex>',
+    '--commissioning-evidence-dir /absolute/private/candidate-evidence',
+    'attest-server-switch-post-dns-soak.sh', '--post-dns-soak-attestation',
+    '--post-dns-soak-signature', 'sample gap 120 saniye',
+    'attest-server-switch-write-activation.sh', '--post-dns-soak-signature',
+    'server-switch-write-activation-evidence', 'server-switch-write-activation-consumed-<nonce>',
+    'fresh-run-id', '60 saniye dolmadan', 'Cloudflare tokenı', 'RELEASE_EVIDENCE',
     'CONFIRM_MONITOR_ALERT_DELIVERED', 'server-switch-db-transfer.sh', 'support.neryth@gmail.com',
     'açık onay', 'İlk write sonrası', 'restore-target', 'capture-source',
     'set-cutover-write-mode.sh --dry-run', '--approval-token',
@@ -103,10 +120,16 @@ test('cutover evidence chain is exact, external-signed, and rollback-directional
 
   const cutoverCommand = /cloudflare-server-switch-dns\.sh --dry-run --direction cutover[\s\S]*?--candidate-receipt[\s\S]*?--candidate-signature[\s\S]*?--candidate-revocation-evidence[\s\S]*?--candidate-revocation-signature/;
   const rollbackCommand = /cloudflare-server-switch-dns\.sh --dry-run --direction rollback[\s\S]*?--target-blocked-attestation \/absolute\/private\/prewrite-rollback\/target-blocked-pre-dns\.json[\s\S]*?--target-blocked-signature \/absolute\/private\/prewrite-rollback\/target-blocked-pre-dns\.json\.asc/;
-  const enableCommand = /set-cutover-write-mode\.sh --dry-run[\s\S]*?--mode enabled[\s\S]*?--target-restore-evidence[\s\S]*?--target-restore-signature[\s\S]*?--candidate-receipt[\s\S]*?--candidate-signature[\s\S]*?--candidate-revocation-evidence[\s\S]*?--candidate-revocation-signature[\s\S]*?--cloudflare-dns-receipt[\s\S]*?--cloudflare-dns-signature/;
+  const enableCommand = /set-cutover-write-mode\.sh --dry-run[\s\S]*?--mode enabled[\s\S]*?--target-restore-evidence[\s\S]*?--target-restore-signature[\s\S]*?--candidate-receipt[\s\S]*?--candidate-signature[\s\S]*?--candidate-revocation-evidence[\s\S]*?--candidate-revocation-signature[\s\S]*?--cloudflare-dns-receipt[\s\S]*?--cloudflare-dns-signature[\s\S]*?--post-dns-soak-attestation[\s\S]*?--post-dns-soak-signature/;
+  const activationCommand = /attest-server-switch-write-activation\.sh[\s\S]*?--expected-sha[\s\S]*?--target-ip[\s\S]*?--ssh-alias neryth-candidate[\s\S]*?--post-dns-soak[\s\S]*?--post-dns-soak-signature[\s\S]*?--token-env-file[\s\S]*?--output/;
   assert.match(runbook, cutoverCommand);
   assert.match(runbook, rollbackCommand);
+  assert.match(runbook, activationCommand);
   assert.match(runbook, enableCommand);
+  assert.ok(runbook.indexOf('./scripts/attest-server-switch-write-activation.sh') < runbook.lastIndexOf('./scripts/set-cutover-write-mode.sh --dry-run'));
+  assert.match(runbook, /nonce'unu tek kullanımlık[\s\S]*server-switch-write-activation-consumed-<nonce>/i);
+  assert.match(runbook, /Enable tamamlanır tamamlanmaz[\s\S]*proxied=true[\s\S]*ttl=1/i);
+  assert.doesNotMatch(runbook, /(?:rm -rf|sil)[^\n]*server-switch-write-activation-consumed/i);
   assert.ok(runbook.indexOf('target-blocked-pre-dns.json') < runbook.indexOf('cloudflare-server-switch-dns.sh --dry-run --direction rollback'));
   assert.ok(runbook.indexOf('rollback-receipt.json.asc') < runbook.indexOf('target-blocked-post-dns.json'));
   assert.match(runbook, /--mode blocked[^\n]*(?:\n[^\n]*){0,3}bu marker'ı silmez/i);

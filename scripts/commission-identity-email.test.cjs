@@ -8,6 +8,7 @@ const test = require('node:test');
 
 const root = path.resolve(__dirname, '..');
 const script = path.join(root, 'scripts', 'commission-identity-email.mjs');
+const currentSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
 
 test('fixture evidence covers the complete identity and email commissioning contract', () => {
   const output = execFileSync(process.execPath, [script, '--mode', 'fixtures'], { cwd: root, encoding: 'utf8' });
@@ -66,6 +67,113 @@ test('live mode refuses insecure non-local origins before network access', () =>
   assert.match(result.stderr, /requires HTTPS/);
 });
 
+test('live mode rejects arbitrary HTTPS origins and direct IP literals before network access', () => {
+  for (const origin of ['https://commission.invalid', 'https://186.240.150.172']) {
+    const result = spawnSync(process.execPath, [script, '--mode', 'live', '--phase', 'provision'], {
+      cwd: root, encoding: 'utf8', env: { ...process.env, COMMISSION_BASE_URL: origin },
+    });
+    assert.notEqual(result.status, 0, origin);
+    assert.match(result.stderr, /origin must be exactly https:\/\/app\.neryth\.com/, origin);
+  }
+});
+
+test('public live commissioning refuses app.neryth.com before network access without complete candidate bindings', () => {
+  const result = spawnSync(process.execPath, [script, '--mode', 'live', '--phase', 'provision'], {
+    cwd: root, encoding: 'utf8', env: { ...process.env, COMMISSION_BASE_URL: 'https://app.neryth.com' },
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /requires the complete pinned candidate transport binding/);
+});
+
+test('candidate commissioning rejects missing pairs and an unbound manifest before network access', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-commission-candidate-'));
+  const manifest = path.join(directory, 'manifest.json');
+  try {
+    fs.writeFileSync(manifest, JSON.stringify({
+      schemaVersion: 1, profile: 'server-switch-candidate-100vu', expectedSha: '0'.repeat(40),
+      target: { origin: 'https://app.neryth.com', hostname: 'app.neryth.com', ip: '186.240.150.172' },
+    }), { mode: 0o600 });
+    const base = { ...process.env, COMMISSION_BASE_URL: 'https://app.neryth.com' };
+    const missing = spawnSync(process.execPath, [script, '--mode', 'live', '--phase', 'provision'], {
+      cwd: root, encoding: 'utf8', env: { ...base, COMMISSION_CANDIDATE_MANIFEST: manifest },
+    });
+    assert.notEqual(missing.status, 0);
+    assert.match(missing.stderr, /requires manifest, exact SHA, and origin attestation together/);
+    const mismatched = spawnSync(process.execPath, [script, '--mode', 'live', '--phase', 'provision'], {
+      cwd: root, encoding: 'utf8', env: {
+        ...base, COMMISSION_CANDIDATE_MANIFEST: manifest,
+        COMMISSION_CANDIDATE_EXPECTED_SHA: '0'.repeat(40),
+        COMMISSION_CANDIDATE_ORIGIN_ATTESTATION: 'a'.repeat(43),
+      },
+    });
+    assert.notEqual(mismatched.status, 0);
+    assert.match(mismatched.stderr, /expected SHA must exactly match/);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('candidate transport pins app SNI and rejects private source-style targets without TLS weakening', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-commission-candidate-target-'));
+  const manifest = path.join(directory, 'manifest.json');
+  try {
+    fs.writeFileSync(manifest, JSON.stringify({
+      schemaVersion: 1, profile: 'server-switch-candidate-100vu', expectedSha: currentSha,
+      target: { origin: 'https://app.neryth.com', hostname: 'app.neryth.com', ip: '127.0.0.1' },
+    }), { mode: 0o600 });
+    const result = spawnSync(process.execPath, [script, '--mode', 'live', '--phase', 'provision'], {
+      cwd: root, encoding: 'utf8', env: {
+        ...process.env, COMMISSION_BASE_URL: 'https://app.neryth.com',
+        COMMISSION_CANDIDATE_MANIFEST: manifest, COMMISSION_CANDIDATE_EXPECTED_SHA: currentSha,
+        COMMISSION_CANDIDATE_ORIGIN_ATTESTATION: 'a'.repeat(43),
+      },
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /not bound to the exact app\.neryth\.com target/);
+    const source = fs.readFileSync(script, 'utf8');
+    assert.match(source, /servername: candidateTransport\.hostname/);
+    assert.match(source, /rejectUnauthorized: true/);
+    assert.match(source, /peer !== candidateTransport\.targetIp/);
+    assert.match(source, /MAX_CANDIDATE_RESPONSE_BYTES = 1024 \* 1024/);
+    assert.match(source, /responseBytes > MAX_CANDIDATE_RESPONSE_BYTES/);
+    assert.match(source, /getSetCookie: \(\) => \(Array\.isArray\(setCookie\)/);
+    assert.match(source, /get: \(name\) =>/);
+    assert.doesNotMatch(source, /rejectUnauthorized:\s*false/);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('candidate commissioning refuses proxy routing before it can reach the pinned target', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-commission-candidate-proxy-'));
+  const manifest = path.join(directory, 'manifest.json');
+  try {
+    fs.writeFileSync(manifest, JSON.stringify({
+      schemaVersion: 1, profile: 'server-switch-candidate-100vu', expectedSha: currentSha,
+      target: { origin: 'https://app.neryth.com', hostname: 'app.neryth.com', ip: '186.240.150.172' },
+    }), { mode: 0o600 });
+    const result = spawnSync(process.execPath, [script, '--mode', 'live', '--phase', 'provision'], {
+      cwd: root, encoding: 'utf8', env: {
+        ...process.env, COMMISSION_BASE_URL: 'https://app.neryth.com',
+        COMMISSION_CANDIDATE_MANIFEST: manifest, COMMISSION_CANDIDATE_EXPECTED_SHA: currentSha,
+        COMMISSION_CANDIDATE_ORIGIN_ATTESTATION: 'a'.repeat(43), HTTPS_PROXY: 'http://proxy.invalid:3128',
+      },
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /refuses proxy environment configuration/);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('user login verifies Turnstile against its configured hostname and user-login action', () => {
+  const authRoute = fs.readFileSync(path.join(root, 'backend', 'src', 'routes', 'auth.ts'), 'utf8');
+  const turnstileService = fs.readFileSync(path.join(root, 'backend', 'src', 'services', 'turnstileService.ts'), 'utf8');
+  assert.match(authRoute, /verifyTurnstile\(turnstileToken,\s*ipAddress,\s*'user-login'\)/);
+  assert.match(turnstileService, /expectedHostnames\.includes\(data\.hostname\)/);
+  assert.match(turnstileService, /data\.action !== configuredAction/);
+});
+
 test('required manual delivery assertions fail closed while still producing evidence', () => {
   const result = spawnSync(process.execPath, [script, '--mode', 'fixtures'], {
     cwd: root,
@@ -88,7 +196,7 @@ test('live mode requires an owner-only batch of unique single-use Turnstile toke
       encoding: 'utf8',
       env: {
         ...process.env,
-        COMMISSION_BASE_URL: 'https://commission.invalid',
+        COMMISSION_BASE_URL: 'http://127.0.0.1:65534', COMMISSION_ALLOW_HTTP_LOCALHOST: 'true',
         COMMISSION_TURNSTILE_TOKENS_FILE: tokenFile,
       },
     });
@@ -100,7 +208,7 @@ test('live mode requires an owner-only batch of unique single-use Turnstile toke
       encoding: 'utf8',
       env: {
         ...process.env,
-        COMMISSION_BASE_URL: 'https://commission.invalid',
+        COMMISSION_BASE_URL: 'http://127.0.0.1:65534', COMMISSION_ALLOW_HTTP_LOCALHOST: 'true',
         COMMISSION_TURNSTILE_TOKEN: 'reusable-token-must-be-rejected',
         COMMISSION_TURNSTILE_TOKENS_FILE: tokenFile,
       },
@@ -116,7 +224,9 @@ test('live reset fails before network access unless every manual mail assertion 
   const result = spawnSync(process.execPath, [script, '--mode', 'live', '--phase', 'reset'], {
     cwd: root,
     encoding: 'utf8',
-    env: { ...process.env, COMMISSION_BASE_URL: 'https://commission.invalid' },
+    env: {
+      ...process.env, COMMISSION_BASE_URL: 'http://127.0.0.1:65534', COMMISSION_ALLOW_HTTP_LOCALHOST: 'true',
+    },
   });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /requires every manual mail assertion to be pass/);

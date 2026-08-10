@@ -283,6 +283,32 @@ docker compose -f docker-compose.prod.yml exec -T db \
 
 SHA ve backend/worker/frontend running image ID’leri marker ile exact eşleşmezse NO-GO.
 
+### 6.1 Mevcut server-switch targetını pre-DNS exact SHA'ya hazırlama
+
+Boş-host bootstrap bir daha çalıştırılmaz. Yeni release commit'i push edildikten ve yerel kapılar exact
+SHA için green olduktan sonra mevcut blocked target yalnız özel hazırlık kipiyle güncellenir. Dört timer
+`loaded + enabled + inactive`, dört service `inactive`; backend/worker exact `blocked` ve
+`commissioning=false`; Neryth legacy cron'u yok; monitor, shared backup/PITR ve WAL lock dosyaları
+owner-only `0600` regular/non-symlink/nlink=1 olmalıdır. İlgisiz kullanıcı cron'ları silinmez.
+
+Gerçek kullanıcı verisi bulunmadığı owner tarafından ayrıca onaylanmış bu target için backup-skip
+onayı exact SHA'ya bağlanır. İki onay process environment'ta yalnız bu proses için verilir:
+
+```bash
+export SERVER_SWITCH_ACTION_APPROVAL="PREPARE_SERVER_SWITCH_TARGET:<full-40hex>"
+export SERVER_SWITCH_NO_REAL_DATA_APPROVAL="CONFIRM_NO_REAL_USER_DATA_SKIP_BACKUP:<full-40hex>"
+./scripts/deploy.sh --prepare-server-switch-target \
+  --branch <release-branch> --expected-sha <full-40hex> --skip-backup
+unset SERVER_SWITCH_ACTION_APPROVAL SERVER_SWITCH_NO_REAL_DATA_APPROVAL
+```
+
+Bu kip provider backup, public monitor, Cloudflare purge ve schedule reconcile çalıştırmaz; yalnız local
+health ve pinned image read-back yapar. Üç schedule lock'u app mutationından önce exclusive tutulur;
+release-image manifesti, deployed-SHA marker'ı ve postcheck tamamlanmadan bırakılmaz. Rakip timer/lock,
+bozuk lock metadata'sı, barrier drift'i veya health hatasında eski marker/image kanıtı korunur ve deploy
+non-zero biter. Başarı sonunda timer/service durumu değişmeden kalır; schedule aktivasyonu restore
+sonrasındaki kontrollü adımdır.
+
 ## 7. İlk platform admin — yalnız greenfield prova/kurulum
 
 Control plane boşluğu ve bootstrap-policy endpoint’i doğrulandıktan sonra production backend TTY’de:
@@ -304,6 +330,37 @@ control plane gerçekten boşsa bu beklenmeyen durum NO-GO’dur; yeni admin ür
 checkpoint/backup araştırılır. CLI yalnız greenfield prova veya ayrıca onaylanmış yeni kurulum içindir.
 
 ## 8. Backup, WAL ve PITR commissioning
+
+Targetta source restore'dan kalmış flat v1 WAL cache varsa, `.env` içindeki
+`WAL_LEGACY_SOURCE_SIGNING_FINGERPRINT` source backup signer'ın exact 40/64 karakter public-key
+fingerprint'ine pinlenir; bu değer target `BACKUP_SIGNING_FINGERPRINT` ile aynı olamaz. Source signer
+secret key'i targeta yüklenmez. Değer boşken source-signed tek bir triplet görülmesi veya iki pinle de
+eşleşmeyen signer tüm koşuyu provider write öncesinde fail-closed durdurur.
+
+`wal-archive.sh`, flat v1 cache'i upload öncesi tamamen sınıflandırır:
+
+- target-signed setin exact plaintext'i spool'dan veya GPG decrypt ile doğrulanabiliyorsa, current
+  PostgreSQL `system_identifier` namespace'inde yeniden encrypt/sign edilerek v2 commit edilir;
+- target decrypt key artık yoksa, flat B2 cipher/manifest/signature üçlüsü owner-only temp alana
+  read-back edilir; pinned target signer, strict v1 schema/path/hash/bytes ve local-vs-remote exact
+  byte/hash eşleşmesi kanıtlanırsa zaten immutable commit edilmiş sayılır ve target v2'ye yüklenmez;
+- source-signed set yalnız ayrı source public-key pin, strict v1 manifest ve cipher hash/bytes ile
+  doğrulanır; current target namespace'ine hiçbir zaman yüklenmez.
+
+Partial/orphan/symlink, unknown signer, tamper, remote missing/drift/collision veya plaintext-source
+uyuşmazlığı provider write öncesi NO-GO'dur. Bütün current-target v2 batch başarıyla commit edilmeden
+hiçbir flat set taşınmaz. Başarı sonrası recoverable owner-only dizinler şunlardır:
+`legacy-v1-quarantine/<target-system-id>/`,
+`legacy-v1-target-committed-quarantine/<target-signer-fingerprint>/` ve
+`legacy-v1-source-quarantine/<source-signer-fingerprint>/`. Bu dizinler otomatik silinmez.
+İlk rename öncesinde owner-only
+`backups/wal/.legacy-v1-quarantine-journal.json` atomik oluşturulur ve her artifact'in exact
+category/destination/hash/byte sözleşmesini taşır. Signal veya process kaybı üçlü taşımanın ortasında
+olursa sonraki `--archive` koşusu lock'u aldıktan sonra, hiçbir provider erişimi veya yeni cache
+sınıflandırması yapmadan journal'ı tamamlar. Artifact iki konumda birden yalnız iki kopya da journal
+digest'iyle ve byte-for-byte birbiriyle aynıysa güvenli şekilde tekilleştirilir; missing/drift,
+malformed/unsafe journal, traversal, symlink, wrong owner/mode veya farklı filesystem NO-GO'dur.
+Journal elle taşınmaz, düzenlenmez ya da silinmez.
 
 Önce dry-run:
 
@@ -357,6 +414,14 @@ aynı pinned signer altında ve açıkça `--wal-layout legacy-v1` seçilerek re
 Secret/token değerleri yalnız process environment veya güvenli secret injection ile sağlanır.
 Komut history’ye inline assignment yazılmaz.
 
+Pre-DNS canlı commissioning için `commission-identity-email.mjs` doğrudan çağrılmaz; aksi halde
+`https://app.neryth.com` henüz eski origin'e gider. Her faz aşağıdaki canonical wrapper ile ayrı
+çalıştırılır. `RELEASE_SHA`, `CANDIDATE_MANIFEST`, `CANDIDATE_RESULT_DIR` ve
+`RECOVERY_KEY_REVOCATION_RECEIPT` owner-only operasyon ortamında önceden tanımlanır;
+`NERYTH_CANDIDATE_SOURCE_CIDR`, fresh `NERYTH_CANDIDATE_ORIGIN_ATTESTATION`, phase-specific
+`COMMISSION_*` değerleri ve Turnstile dosyası da yalnız process environment üzerinden verilir.
+Public live script, exact manifest/SHA/attestation üçlüsü olmadan ağ isteği yapmaz.
+
 Her login denemesi ayrı ve henüz kullanılmamış bir Turnstile token’ı tüketir. Gerçek tarayıcıdan
 faz başlamadan hemen önce üretilen token’lar, her satırda tek token olacak şekilde mutlak yoldaki
 owner-only (`0600`) dosyaya yazılır; dosya yolu `COMMISSION_TURNSTILE_TOKENS_FILE` ile verilir.
@@ -367,9 +432,13 @@ arasında aynı dosya tekrar kullanılmaz.
 ### Faz 1 — provision
 
 ```bash
-node scripts/commission-identity-email.mjs \
-  --mode live --phase provision \
-  --output reports/commission-identity-email-provision.json
+export SERVER_SWITCH_ACTION_APPROVAL="RUN_SERVER_SWITCH_COMMISSIONING:${RELEASE_SHA}:provision"
+./scripts/run-server-switch-candidate-gate.sh --apply \
+  --expected-sha "$RELEASE_SHA" --manifest "$CANDIDATE_MANIFEST" \
+  --result-dir "$CANDIDATE_RESULT_DIR" \
+  --recovery-key-revocation-receipt "$RECOVERY_KEY_REVOCATION_RECEIPT" \
+  --commission-only --commission-identity-email-phase provision
+unset SERVER_SWITCH_ACTION_APPROVAL
 ```
 
 Bu faz admin login, `/register` 403, legacy personnel create 400, tenant-access create/view ve unknown
@@ -379,9 +448,13 @@ alınır; kanıt dosyasına yazılmaz.
 ### Faz 2 — activate
 
 ```bash
-node scripts/commission-identity-email.mjs \
-  --mode live --phase activate \
-  --output reports/commission-identity-email-activate.json
+export SERVER_SWITCH_ACTION_APPROVAL="RUN_SERVER_SWITCH_COMMISSIONING:${RELEASE_SHA}:activate"
+./scripts/run-server-switch-candidate-gate.sh --apply \
+  --expected-sha "$RELEASE_SHA" --manifest "$CANDIDATE_MANIFEST" \
+  --result-dir "$CANDIDATE_RESULT_DIR" \
+  --recovery-key-revocation-receipt "$RECOVERY_KEY_REVOCATION_RECEIPT" \
+  --commission-only --commission-identity-email-phase activate
+unset SERVER_SWITCH_ACTION_APPROVAL
 ```
 
 Verification consume/replay, ilk parola, member login, wrong-current, reuse, change, eski parola
@@ -394,13 +467,21 @@ testleri ve SPF/DKIM/DMARC header’ları incelendikten sonra manual assertion e
 `pass` ve `COMMISSION_REQUIRE_MANUAL_ASSERTIONS=true` olacak şekilde:
 
 ```bash
-node scripts/commission-identity-email.mjs \
-  --mode live --phase reset \
-  --output reports/commission-identity-email-reset.json
+export SERVER_SWITCH_ACTION_APPROVAL="RUN_SERVER_SWITCH_COMMISSIONING:${RELEASE_SHA}:reset"
+./scripts/run-server-switch-candidate-gate.sh --apply \
+  --expected-sha "$RELEASE_SHA" --manifest "$CANDIDATE_MANIFEST" \
+  --result-dir "$CANDIDATE_RESULT_DIR" \
+  --recovery-key-revocation-receipt "$RECOVERY_KEY_REVOCATION_RECEIPT" \
+  --commission-only --commission-identity-email-phase reset
+unset SERVER_SWITCH_ACTION_APPROVAL
 ```
 
 Evidence yalnız SHA, event hash, status/süre ve redacted domain içerir. Token, parola, bearer header,
 CSRF değeri ve tam email görürsen kanıt geçersizdir ve ilgili secret döndürülür.
+Her fazın `commission-identity-email-<phase>-<sha>.json` çıktısı, ayrı imzalanmış
+`commission-origin-revocation-<phase>-<sha>.json(.asc)` içindeki exact SHA-256 digest'e bağlanır.
+Wrapper başarıda da `EXIT/INT/TERM` hata yolunda da origin exception'ı kaldırır; no-header ve yanlış
+header direct-origin bağlantıları abort, Cloudflare health 200 olmadan faz tamamlanmış sayılmaz.
 Canlı `reset` fazı manual flag eksikse veya tek bir assertion bile `pass` değilse ağ isteği yapmadan
 durur; pending sonuçla başarılı final evidence üretmez.
 
@@ -426,7 +507,22 @@ SHA-256 değeri exact release'e bağlanır; önce dry-run, sonra action-time ona
   --approval CONFIRM_MONITOR_ALERT_DELIVERED
 ```
 
-Bu kanıtlar green olduktan ve host mutation onayı alındıktan sonra schedule’lar etkinleştirilir:
+Server-switch sırasında reset/restore'dan **önce** dört schedule birden başlatılmaz. Target hazırlığı
+timer'ları enabled fakat inactive bırakır; `--reset-target` monitor/WAL timer ve service'lerini ayrıca
+stopped tutar. Restore, external v4 imza ve recovery-key revocation PASS olduktan sonra ilk WAL archive
+ve monitor manuel çalıştırılır. Ardından T0 gözlemi için yalnız monitor+WAL timer'ları başlatılıp exact
+active/read-back alınır; backup ve PITR timer'ları inactive kalır:
+
+```bash
+./scripts/wal-archive.sh --archive
+./scripts/monitor.sh
+sudo systemctl start neryth-monitor.timer neryth-wal-archive.timer
+systemctl show neryth-monitor.timer neryth-wal-archive.timer \
+  --property=LoadState,ActiveState,UnitFileState,NextElapseUSecRealtime
+```
+
+İlk write canary ve forward validation green olduktan sonra full schedule installer dry-run/apply ile
+dört timer'ın canonical sahipliğini devralır:
 
 ```bash
 sudo ./scripts/install-production-schedules.sh --dry-run \
@@ -501,7 +597,8 @@ DNS onayından hemen önce fresh receipt tekrar tüketilir:
   --receipt /absolute/private/candidate-evidence/candidate-gate-<full-40hex>.json \
   --signature /absolute/private/candidate-evidence/candidate-gate-<full-40hex>.json.asc \
   --revocation-evidence /absolute/private/candidate-evidence/candidate-origin-revocation-<full-40hex>.json \
-  --revocation-signature /absolute/private/candidate-evidence/candidate-origin-revocation-<full-40hex>.json.asc
+  --revocation-signature /absolute/private/candidate-evidence/candidate-origin-revocation-<full-40hex>.json.asc \
+  --commissioning-evidence-dir /absolute/private/candidate-evidence
 ```
 
 Receipt 24 saatten eskiyse; p95 `>=400 ms`; hata `>=%0,5`; herhangi bir 429/drop/hostile failure;
@@ -822,9 +919,58 @@ onayıyla yapılır, DNS tokenının yetkisi genişletilmez.
 
 ### T0–T0+60 dakika — write-blocked observation
 
-Tam 60 dakika yeni sistem blocked kalır. Monitor sürekli green; iki tenant isolation smoke, login,
-read/session, signed webhook retry ve queue observation tamamlanır. Kritik hata varsa yeni sistem
+Tam 60 dakika yeni sistem blocked kalır. Bu süre operatör kronometresiyle değil canonical attester ile
+ölçülür. T0, signed DNS receipt'in yerel RELEASE key ile doğrulandığı andır. Her 60 saniyede target
+blocked/runtime/image/marker/reservation/origin-revocation/fresh-monitor, Cloudflare health ve dört sabit
+proxied A kaydının exact target IP içeriği yeniden okunur; sample gap 120 saniyeyi aşamaz. Mid-soak DNS
+drift'i, stale monitor veya tek bir failed read-back imzalı PASS üretmez:
+
+```bash
+./scripts/attest-server-switch-post-dns-soak.sh \
+  --expected-sha <target-full-40hex> --target-ip <candidate-ip> \
+  --ssh-alias neryth-candidate \
+  --dns-receipt /absolute/private/cloudflare-dns/cutover-receipt.json \
+  --dns-signature /absolute/private/cloudflare-dns/cutover-receipt.json.asc \
+  --candidate-receipt /absolute/private/candidate-evidence/candidate-gate-<target-full-40hex>.json \
+  --token-env-file /absolute/private/cloudflare-dns-token.env \
+  --output /absolute/private/cloudflare-dns/post-dns-soak-<target-full-40hex>.json
+```
+
+Çıktı ve `.asc` owner-only olmalı; duration en az 3600 saniye, max gap en çok 120 saniye ve commissioning
+set digesti candidate receipt ile exact eşleşmelidir. Bu sırada iki tenant isolation smoke, login,
+read/session, signed webhook retry ve queue observation da tamamlanır. Kritik hata varsa yeni sistem
 blocked bırakılır ve yalnız aşağıdaki signed pre-write rollback prosedürü çalıştırılabilir.
+
+GO sahipleri, eski kanıt yolları ve tek kullanımlık apply onayı hazır olduktan sonra trusted workstation
+son action-time snapshot'ını üretir. Bu komut signed soak'ı yeniden doğrular, Cloudflare API'den dört
+sabit A kaydını exact ID/name/target-IP/proxied/TTL Auto sözleşmesiyle tekrar okur ve pinned SSH üzerinden
+deploy lock altında target SHA/host identity/images, blocked mode, commissioning=false, candidate exception
+revocation ve marker/reservation yokluğunu yeniden örnekler. Rastgele 64-hex nonce'lu RELEASE-signed
+kanıtı hem local owner-only output'a yazar hem de SSH stdin üzerinden target canonical
+`/home/nerythdeploy/.local/state/neryth/server-switch-write-activation-evidence/` dizinine aktarır:
+
+```bash
+./scripts/attest-server-switch-write-activation.sh \
+  --expected-sha <target-full-40hex> --target-ip <candidate-ip> \
+  --ssh-alias neryth-candidate \
+  --post-dns-soak /absolute/private/cloudflare-dns/post-dns-soak-<target-full-40hex>.json \
+  --post-dns-soak-signature /absolute/private/cloudflare-dns/post-dns-soak-<target-full-40hex>.json.asc \
+  --token-env-file /absolute/private/cloudflare-dns-token.env \
+  --output /absolute/private/cloudflare-dns/write-activation-<target-full-40hex>-<fresh-run-id>.json
+```
+
+Target runtime örneği önce alınır; Cloudflare dört-record inventory read-back'i en son, 10 saniyelik
+total deadline ile tamamlanır. Provider read-back tamamlanma zamanı signed
+`cloudflareDnsInventory.sampledAt` ve `observedAt` değeridir; target örneği bu ana göre en fazla 15
+saniye eski olabilir. Böylece yavaş SSH, eski DNS durumunu taze kanıt gibi gösteremez.
+Cloudflare tokenı ve `RELEASE_EVIDENCE` private key targeta gönderilmez; target yalnız attestation ve
+detached imzanın canonical kopyalarını alır. `observedAt` → `expiresAt` penceresi tam 60 saniyedir.
+Aşağıdaki dry-run ve apply bu 60 saniye dolmadan tamamlanmalıdır; 15 dakikalık approval token süresi bu
+daha kısa gate'i genişletmez. Süre apply'den önce dolarsa attester yeni kanıtı yayınlamadan önce eski
+canonical kanıtın RELEASE imzasını, owner/mode/file-set sözleşmesini ve gerçekten expired olduğunu target
+deploy lock altında doğrular; kanıtı silmeden atomik
+`server-switch-write-activation-expired-<old-nonce>/` audit dizinine taşır. Hâlâ canlı, bozuk, imzasız,
+yanlış signer'lı veya aynı nonce audit hedefi mevcut kanıt overwrite edilmez ve süreç fail-closed durur.
 
 ### T0+60 dakika — target write-enable
 
@@ -833,7 +979,8 @@ Tüm GO kayıtlarından sonra `BACKUP_SIGNING_FINGERPRINT` distinct target backu
 local signer fingerprint'ine pinlidir. Target restore, candidate, direct-origin revocation ve DNS
 receipt+signature artifact'leri owner-only (`0600`), absolute, canonical ve symlink olmayan yollardadır.
 Canonical recovery-key revocation receipt + `.sha256` target state'te kalır. Dry-run/apply aynı target
-IP'yi ve aynı artifact'leri tüketir; approval bütün digest'leri bağlar:
+IP'yi ve aynı artifact'leri tüketir; target canonical write-activation dizini ayrıca CLI argümanı olmadan
+zorunlu okunur ve approval nonce/expiry dahil bütün digest'leri bağlar:
 
 ```bash
 ./scripts/set-cutover-write-mode.sh --dry-run \
@@ -846,7 +993,9 @@ IP'yi ve aynı artifact'leri tüketir; approval bütün digest'leri bağlar:
   --candidate-revocation-evidence /absolute/private/candidate-evidence/candidate-origin-revocation-<full-40hex>.json \
   --candidate-revocation-signature /absolute/private/candidate-evidence/candidate-origin-revocation-<full-40hex>.json.asc \
   --cloudflare-dns-receipt /absolute/private/cloudflare-dns/cutover-receipt.json \
-  --cloudflare-dns-signature /absolute/private/cloudflare-dns/cutover-receipt.json.asc
+  --cloudflare-dns-signature /absolute/private/cloudflare-dns/cutover-receipt.json.asc \
+  --post-dns-soak-attestation /absolute/private/cloudflare-dns/post-dns-soak-<full-40hex>.json \
+  --post-dns-soak-signature /absolute/private/cloudflare-dns/post-dns-soak-<full-40hex>.json.asc
 
 # Dry-run çıktısı ve rollback boundary owner tarafından onaylanır; token history'ye yazılmaz:
 read -rsp 'CUTOVER_WRITE_APPROVAL_TOKEN: ' CUTOVER_WRITE_APPROVAL_TOKEN; printf '\n'
@@ -861,20 +1010,35 @@ read -rsp 'CUTOVER_WRITE_APPROVAL_TOKEN: ' CUTOVER_WRITE_APPROVAL_TOKEN; printf 
   --candidate-revocation-signature /absolute/private/candidate-evidence/candidate-origin-revocation-<full-40hex>.json.asc \
   --cloudflare-dns-receipt /absolute/private/cloudflare-dns/cutover-receipt.json \
   --cloudflare-dns-signature /absolute/private/cloudflare-dns/cutover-receipt.json.asc \
+  --post-dns-soak-attestation /absolute/private/cloudflare-dns/post-dns-soak-<full-40hex>.json \
+  --post-dns-soak-signature /absolute/private/cloudflare-dns/post-dns-soak-<full-40hex>.json.asc \
   --approval-token "$CUTOVER_WRITE_APPROVAL_TOKEN"
 unset CUTOVER_WRITE_APPROVAL_TOKEN
 ```
 
-Script dört detached imzayı exact pinned fingerprint ile read-back eder; restore v4, recovery-key live
-read-back, candidate/direct-origin revocation ve DNS cutover'ın 24 saatten taze ve doğru sırada,
-SHA/IP/path/image/workload/threshold sözleşmelerinin exact olduğunu doğrular. Artifact, canonical JIT
-receipt veya digest dry-run sonrasında değişirse apply mutasyondan önce fail-close olur.
+Script restore, candidate, direct-origin revocation, DNS ve post-DNS soak detached imzalarını exact
+pinned fingerprint ile read-back eder; restore v4, recovery-key live read-back, üç commissioning fazı,
+candidate/direct-origin revocation, DNS cutover ve tam bir saatlik soak'ın 24 saatten taze ve doğru sırada,
+SHA/IP/path/image/workload/threshold sözleşmelerinin exact olduğunu doğrular. Ayrıca canonical activation
+kanıtının RELEASE imzasını, exact 60 saniyelik süresini, signed soak digest'lerini, canlı DNS inventory
+digest'ini, host identity/images ve commissioning=false bağlarını tekrar doğrular. Artifact, canonical JIT
+receipt, activation nonce veya digest dry-run sonrasında değişirse apply mutasyondan önce fail-close olur.
+
+Apply activation nonce'unu tek kullanımlık olarak atomik biçimde
+`server-switch-write-activation-consumed-<nonce>/` audit dizinine taşır ve owner-only consumption marker
+üretir. Snapshot tüketildikten sonra fakat ilk runtime/env mutasyonundan önce hata olursa yeniden deneme
+eski nonce'u kullanmaz: kök neden giderilir, trusted workstation komutu yeni `<fresh-run-id>` ile yeniden
+çalıştırılır ve yeni 60 saniyelik snapshot tüketilir. Consumed audit dizinleri veya önceki local kanıtlar
+silinmez, yeniden adlandırılmaz ve overwrite edilmez.
 
 Apply, enabled worker'ı başlatmadan önce target state'te owner-only `0400` canonical
 `server-switch-write-boundary-crossed.json` one-way marker'ını atomik ve overwrite etmeyen biçimde
 yayımlar. `--mode blocked` bu marker'ı silmez. Marker'ın yayımlandığı an post-write rollback sınırıdır;
 worker daha sonra başlatılamasa veya mode tekrar blocked'a alınsa bile target artık pre-write kabul
 edilemez. İlk kontrollü business write tenant A test work order’dır; tenant B erişimi reddedilir.
+Enable tamamlanır tamamlanmaz trusted workstation Cloudflare API'den aynı dört record ID/name için exact
+target IP, `proxied=true`, `ttl=1` read-back'ini tekrar yapar. Bu post-enable kontrol generic health/TLS
+kontrolünün yerine geçmez; Cloudflare tokenı yine targeta taşınmaz.
 
 ### T0+60 dakika–04:00
 

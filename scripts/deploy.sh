@@ -2,6 +2,7 @@
 # deploy.sh — Production deployment script for Neryth
 # Usage: ./scripts/deploy.sh --expected-sha <full-sha> [--branch <branch>] [--skip-backup]
 #        ./scripts/deploy.sh --bootstrap-empty-host --expected-sha <full-sha> [--branch <branch>]
+#        ./scripts/deploy.sh --prepare-server-switch-target --expected-sha <full-sha> --branch <branch> [--skip-backup]
 #        ./scripts/deploy.sh --resume-forward --expected-sha <full-sha>
 #   --expected-sha Deploy only this exact, previously tested commit (required)
 #   --branch      Deploy this branch (defaults to the currently checked-out branch)
@@ -36,9 +37,25 @@ source "${SCRIPT_DIR}/lib/caddy-env-guard.sh"
 SKIP_BACKUP=false
 RESUME_FORWARD=false
 BOOTSTRAP_EMPTY_HOST=false
+PREPARE_SERVER_SWITCH_TARGET=false
 NORMAL_DEPLOY_OPTION_USED=false
+BRANCH_OPTION_USED=false
+BRANCH_OPTION_COUNT=0
+EXPECTED_SHA_OPTION_COUNT=0
 DEPLOY_BRANCH="${DEPLOY_BRANCH:-}"
 EXPECTED_SHA="${DEPLOY_EXPECTED_SHA:-}"
+SERVER_SWITCH_TARGET_ACTION_APPROVAL="${SERVER_SWITCH_ACTION_APPROVAL:-}"
+SERVER_SWITCH_NO_REAL_DATA_ACTION_APPROVAL="${SERVER_SWITCH_NO_REAL_DATA_APPROVAL:-}"
+unset SERVER_SWITCH_ACTION_APPROVAL SERVER_SWITCH_NO_REAL_DATA_APPROVAL
+SERVER_SWITCH_TARGET_SCHEDULE_FENCE_HELD=false
+SERVER_SWITCH_TARGET_SCHEDULE_FENCE_ACQUIRED_COUNT=0
+SERVER_SWITCH_TARGET_SCHEDULE_FENCE_PATHS=(
+    "${PROJECT_DIR}/logs/.monitor.lock"
+    "${PROJECT_DIR}/backups/.backup.lock"
+    "${PROJECT_DIR}/backups/wal/.wal-archive.lock"
+)
+SERVER_SWITCH_TARGET_SCHEDULE_FENCE_FDS=(20 21 22)
+SERVER_SWITCH_TARGET_SCHEDULE_FENCE_IDENTITIES=("" "" "")
 OLD_SHA="unknown"
 NEW_SHA="unknown"
 IMAGES_SNAPSHOTTED=false
@@ -129,7 +146,17 @@ cleanup_rollback_compose_override() {
     fi
 }
 
+release_server_switch_target_schedule_fence() {
+    if [ "$SERVER_SWITCH_TARGET_SCHEDULE_FENCE_ACQUIRED_COUNT" -ge 3 ]; then exec 22>&-; fi
+    if [ "$SERVER_SWITCH_TARGET_SCHEDULE_FENCE_ACQUIRED_COUNT" -ge 2 ]; then exec 21>&-; fi
+    if [ "$SERVER_SWITCH_TARGET_SCHEDULE_FENCE_ACQUIRED_COUNT" -ge 1 ]; then exec 20>&-; fi
+    SERVER_SWITCH_TARGET_SCHEDULE_FENCE_IDENTITIES=("" "" "")
+    SERVER_SWITCH_TARGET_SCHEDULE_FENCE_ACQUIRED_COUNT=0
+    SERVER_SWITCH_TARGET_SCHEDULE_FENCE_HELD=false
+}
+
 cleanup_deploy_temp_files() {
+    release_server_switch_target_schedule_fence
     if [ -n "$CLOUDFLARE_AUTH_FILE" ]; then
         rm -f -- "$CLOUDFLARE_AUTH_FILE"
         CLOUDFLARE_AUTH_FILE=""
@@ -173,8 +200,9 @@ load_env_file_safely() {
         case "$key" in
             SCRIPT_DIR|PROJECT_DIR|COMPOSE_FILE|STATE_DIR|DEPLOYED_SHA_FILE|CLOUDFLARE_AUTH_FILE|\
             PG16_IMAGE|SOURCE_PG15_IMAGE|PINNED_REDIS_IMAGE|\
-            SKIP_BACKUP|RESUME_FORWARD|BOOTSTRAP_EMPTY_HOST|NORMAL_DEPLOY_OPTION_USED|\
+            SKIP_BACKUP|RESUME_FORWARD|BOOTSTRAP_EMPTY_HOST|PREPARE_SERVER_SWITCH_TARGET|NORMAL_DEPLOY_OPTION_USED|BRANCH_OPTION_USED|BRANCH_OPTION_COUNT|EXPECTED_SHA_OPTION_COUNT|\
             DEPLOY_BRANCH|DEPLOY_EXPECTED_SHA|EXPECTED_SHA|PREVIOUS_RELEASE_SHA|\
+            SERVER_SWITCH_ACTION_APPROVAL|SERVER_SWITCH_NO_REAL_DATA_APPROVAL|SERVER_SWITCH_TARGET_ACTION_APPROVAL|SERVER_SWITCH_NO_REAL_DATA_ACTION_APPROVAL|SERVER_SWITCH_TARGET_SCHEDULE_FENCE_*|\
             APP_REPLACEMENT_ATTEMPTED|MAINTENANCE_MODE|MIGRATION_STARTED|OLD_WRITERS_STOPPED|DEPLOY_COMMITTED|\
             RUNNING_RELEASE_SHA|PUBLIC_APP_URL|MIGRATION_DATABASE_URL|MIN_FREE_DISK_GB|AVAILABLE_KB|REQUIRED_KB|\
             OLD_*|NEW_*|BACKEND_IMAGE_*|BACKEND_ROLLBACK_*|WORKER_IMAGE_*|WORKER_ROLLBACK_*|\
@@ -219,8 +247,10 @@ load_env_file_safely() {
 trap cleanup_deploy_temp_files EXIT
 
 usage() {
-    sed -n '2,9p' "$0" | sed 's/^# //'
+    sed -n '2,10p' "$0" | sed 's/^# //'
     echo "Use --bootstrap-empty-host only for a proved-empty first production deploy."
+    echo "Target mode requires SERVER_SWITCH_ACTION_APPROVAL=PREPARE_SERVER_SWITCH_TARGET:<expected-sha>."
+    echo "Target --skip-backup also requires SERVER_SWITCH_NO_REAL_DATA_APPROVAL=CONFIRM_NO_REAL_USER_DATA_SKIP_BACKUP:<expected-sha>."
 }
 
 while [ "$#" -gt 0 ]; do
@@ -232,6 +262,7 @@ while [ "$#" -gt 0 ]; do
                 exit 2
             fi
             EXPECTED_SHA="$2"
+            EXPECTED_SHA_OPTION_COUNT=$((EXPECTED_SHA_OPTION_COUNT + 1))
             shift 2
             ;;
         --branch)
@@ -242,6 +273,8 @@ while [ "$#" -gt 0 ]; do
             fi
             DEPLOY_BRANCH="$2"
             NORMAL_DEPLOY_OPTION_USED=true
+            BRANCH_OPTION_USED=true
+            BRANCH_OPTION_COUNT=$((BRANCH_OPTION_COUNT + 1))
             shift 2
             ;;
         --skip-backup)
@@ -255,6 +288,14 @@ while [ "$#" -gt 0 ]; do
             ;;
         --bootstrap-empty-host)
             BOOTSTRAP_EMPTY_HOST=true
+            shift
+            ;;
+        --prepare-server-switch-target)
+            if [ "$PREPARE_SERVER_SWITCH_TARGET" = true ]; then
+                echo "❌ --prepare-server-switch-target may be specified only once."
+                exit 2
+            fi
+            PREPARE_SERVER_SWITCH_TARGET=true
             shift
             ;;
         -h|--help)
@@ -271,6 +312,18 @@ done
 
 if [ "$BOOTSTRAP_EMPTY_HOST" = true ] && [ "$RESUME_FORWARD" = true ]; then
     echo "❌ --bootstrap-empty-host and --resume-forward are mutually exclusive."
+    exit 2
+fi
+if [ "$PREPARE_SERVER_SWITCH_TARGET" = true ] && [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
+    echo "❌ --prepare-server-switch-target and --bootstrap-empty-host are mutually exclusive."
+    exit 2
+fi
+if [ "$PREPARE_SERVER_SWITCH_TARGET" = true ] && [ "$RESUME_FORWARD" = true ]; then
+    echo "❌ --prepare-server-switch-target and --resume-forward are mutually exclusive."
+    exit 2
+fi
+if [ "$PREPARE_SERVER_SWITCH_TARGET" = true ] && [ -n "${PREVIOUS_RELEASE_SHA:-}" ]; then
+    echo "❌ PREVIOUS_RELEASE_SHA is forbidden with --prepare-server-switch-target."
     exit 2
 fi
 if [ "$BOOTSTRAP_EMPTY_HOST" = true ] && [ "$SKIP_BACKUP" = true ]; then
@@ -633,7 +686,8 @@ stop_current_writers_fail_closed() {
     worker_ids="$(collect_service_container_ids worker)" || return 1
     combined_ids="$(printf '%s\n%s\n' "$backend_ids" "$worker_ids" | sed '/^$/d')"
     if [ -n "$combined_ids" ]; then
-        # shellcheck disable=SC2086 -- IDs are syntax-validated and intentionally expanded.
+        # IDs are syntax-validated and intentionally expanded.
+        # shellcheck disable=SC2086
         docker stop $combined_ids >/dev/null 2>&1 || return 1
     fi
     verify_collected_containers_stopped "$backend_ids" || return 1
@@ -1284,6 +1338,244 @@ wait_for_local_application_health() {
     return 1
 }
 
+wait_for_rollback_health() {
+    if [ "$PREPARE_SERVER_SWITCH_TARGET" = true ]; then
+        wait_for_local_application_health
+    else
+        wait_for_health "Rollback" 12 false false \
+            "$EXPECTED_SHA" "$RUNNING_RELEASE_SHA" \
+            "$BACKEND_IMAGE_ID" "$WORKER_IMAGE_ID" "$FRONTEND_IMAGE_ID"
+    fi
+}
+
+verify_server_switch_target_runtime_barriers() {
+    local service container_id runtime_env write_mode_count commissioning_count
+
+    for service in backend worker; do
+        container_id="$(docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)"
+        [ -n "$container_id" ] || {
+            echo "❌ Server-switch target ${service} container is missing."
+            return 1
+        }
+        runtime_env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$container_id" 2>/dev/null)" || {
+            echo "❌ Server-switch target ${service} runtime environment could not be inspected."
+            return 1
+        }
+        write_mode_count="$(grep -Fxc 'CUTOVER_WRITE_MODE=blocked' <<<"$runtime_env" || true)"
+        commissioning_count="$(grep -Fxc 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false' <<<"$runtime_env" || true)"
+        [ "$write_mode_count" -eq 1 ] && [ "$commissioning_count" -eq 1 ] || {
+            echo "❌ Server-switch target ${service} is not exactly write-blocked with commissioning disabled."
+            return 1
+        }
+        [ "$(grep -Ec '^CUTOVER_WRITE_MODE=' <<<"$runtime_env" || true)" -eq 1 ] && \
+            [ "$(grep -Ec '^CUTOVER_CONTROL_PLANE_COMMISSIONING=' <<<"$runtime_env" || true)" -eq 1 ] || {
+                echo "❌ Server-switch target ${service} has ambiguous cutover runtime settings."
+                return 1
+            }
+    done
+}
+
+verify_server_switch_target_schedule_quiescence() {
+    local crontab_inventory current_crontab unit state timer
+    local schedule_units=(
+        neryth-monitor.service neryth-monitor.timer
+        neryth-wal-archive.service neryth-wal-archive.timer
+        neryth-backup.service neryth-backup.timer
+        neryth-pitr-base.service neryth-pitr-base.timer
+    )
+    local schedule_timers=(
+        neryth-monitor.timer
+        neryth-wal-archive.timer
+        neryth-backup.timer
+        neryth-pitr-base.timer
+    )
+
+    command -v systemctl >/dev/null 2>&1 || {
+        echo "❌ systemctl is required to prove server-switch target schedule quiescence."
+        return 1
+    }
+    command -v crontab >/dev/null 2>&1 || {
+        echo "❌ crontab is required to prove the server-switch target has no legacy schedule."
+        return 1
+    }
+    if crontab_inventory="$(LC_ALL=C crontab -l 2>&1)"; then
+        current_crontab="$crontab_inventory"
+    else
+        case "$crontab_inventory" in
+            *"no crontab for "*) current_crontab="" ;;
+            *)
+                echo "❌ Existing crontab could not be inventoried safely; target schedule ownership is unknown."
+                return 1
+                ;;
+        esac
+    fi
+    if grep -Eq '/(neryth[^[:space:]]*|ship_maint)/scripts/(backup|monitor|wal-archive|pitr-base-backup)\.sh([[:space:]]|$)' <<<"$current_crontab"; then
+        echo "❌ Server-switch target still has a legacy Neryth cron entry."
+        return 1
+    fi
+
+    for unit in "${schedule_units[@]}"; do
+        state="$(systemctl show "$unit" --property=LoadState --value 2>/dev/null)" || return 1
+        [ "$state" = loaded ] || {
+            echo "❌ Server-switch target schedule unit is not loaded: ${unit}"
+            return 1
+        }
+        state="$(systemctl show "$unit" --property=ActiveState --value 2>/dev/null)" || return 1
+        [ "$state" = inactive ] || {
+            echo "❌ Server-switch target schedule unit is not inactive: ${unit}"
+            return 1
+        }
+    done
+    for timer in "${schedule_timers[@]}"; do
+        state="$(systemctl show "$timer" --property=UnitFileState --value 2>/dev/null)" || return 1
+        [ "$state" = enabled ] || {
+            echo "❌ Server-switch target timer is not enabled for later cutover: ${timer}"
+            return 1
+        }
+    done
+}
+
+server_switch_target_schedule_fence_identity() {
+    local path="$1" identity
+    if stat -Lc '%d:%i:%u:%a:%h' "$path" >/dev/null 2>&1; then
+        identity="$(stat -Lc '%d:%i:%u:%a:%h' "$path")" || return 1
+        printf 'linux:%s\n' "$identity"
+    else
+        # macOS exposes an opened file through a separate fdesc mount, so its
+        # device number differs from the original path even though the inode is
+        # identical. Production Linux retains the stronger device+inode tuple.
+        identity="$(stat -f '%i:%u:%Lp:%l' "$path")" || return 1
+        printf 'bsd:%s\n' "$identity"
+    fi
+}
+
+validate_server_switch_target_schedule_fence_path() {
+    local path="$1" identity platform device inode owner mode links
+    [ -f "$path" ] && [ ! -L "$path" ] || return 1
+    identity="$(server_switch_target_schedule_fence_identity "$path")" || return 1
+    IFS=':' read -r platform device inode owner mode links <<<"$identity"
+    if [ "$platform" = bsd ]; then
+        links="$mode"
+        mode="$owner"
+        owner="$inode"
+        inode="$device"
+        device=0
+    fi
+    { [ "$platform" = linux ] || [ "$platform" = bsd ]; } && \
+        [[ "$device" =~ ^[0-9]+$ ]] && [[ "$inode" =~ ^[0-9]+$ ]] && \
+        [[ "$owner" =~ ^[0-9]+$ ]] && [[ "$mode" =~ ^[0-7]{3,4}$ ]] && \
+        [[ "$links" =~ ^[0-9]+$ ]] && [ "$owner" = "$(id -u)" ] && \
+        [ "$mode" = 600 ] && [ "$links" = 1 ]
+}
+
+verify_server_switch_target_schedule_fence() {
+    local index path fence_fd expected_identity path_identity fd_identity
+    [ "$SERVER_SWITCH_TARGET_SCHEDULE_FENCE_HELD" = true ] || return 1
+    [ "$SERVER_SWITCH_TARGET_SCHEDULE_FENCE_ACQUIRED_COUNT" -eq 3 ] || return 1
+    [ "${#SERVER_SWITCH_TARGET_SCHEDULE_FENCE_PATHS[@]}" -eq 3 ] && \
+        [ "${#SERVER_SWITCH_TARGET_SCHEDULE_FENCE_FDS[@]}" -eq 3 ] && \
+        [ "${#SERVER_SWITCH_TARGET_SCHEDULE_FENCE_IDENTITIES[@]}" -eq 3 ] || return 1
+
+    for index in "${!SERVER_SWITCH_TARGET_SCHEDULE_FENCE_PATHS[@]}"; do
+        path="${SERVER_SWITCH_TARGET_SCHEDULE_FENCE_PATHS[$index]}"
+        fence_fd="${SERVER_SWITCH_TARGET_SCHEDULE_FENCE_FDS[$index]}"
+        expected_identity="${SERVER_SWITCH_TARGET_SCHEDULE_FENCE_IDENTITIES[$index]}"
+        validate_server_switch_target_schedule_fence_path "$path" || return 1
+        path_identity="$(server_switch_target_schedule_fence_identity "$path")" || return 1
+        fd_identity="$(server_switch_target_schedule_fence_identity "/dev/fd/${fence_fd}")" || return 1
+        [ "$path_identity" = "$expected_identity" ] && [ "$fd_identity" = "$expected_identity" ] || return 1
+        flock -n "$fence_fd" || return 1
+    done
+}
+
+acquire_server_switch_target_schedule_fence() {
+    local index path parent mode fence_fd identity
+
+    [ "$PREPARE_SERVER_SWITCH_TARGET" = true ] || return 0
+    [ "$SERVER_SWITCH_TARGET_SCHEDULE_FENCE_HELD" = false ] || return 1
+    command -v flock >/dev/null 2>&1 || return 1
+    for index in 0 1 2; do
+        path="${SERVER_SWITCH_TARGET_SCHEDULE_FENCE_PATHS[$index]}"
+        fence_fd="${SERVER_SWITCH_TARGET_SCHEDULE_FENCE_FDS[$index]}"
+        parent="$(dirname "$path")"
+        [ -d "$parent" ] && [ ! -L "$parent" ] && \
+            [ "$(stat -c '%u' "$parent" 2>/dev/null || stat -f '%u' "$parent")" = "$(id -u)" ] || {
+                echo "❌ Server-switch target schedule lock directory is unsafe."
+                release_server_switch_target_schedule_fence
+                return 1
+            }
+        mode="$(stat -c '%a' "$parent" 2>/dev/null || stat -f '%Lp' "$parent")" || {
+            release_server_switch_target_schedule_fence
+            return 1
+        }
+        [[ "$mode" =~ ^[0-7]{3,4}$ ]] || {
+            echo "❌ Server-switch target schedule lock directory mode is malformed."
+            release_server_switch_target_schedule_fence
+            return 1
+        }
+        (( (8#$mode & 8#022) == 0 )) || {
+            echo "❌ Server-switch target schedule lock directory is group/world writable."
+            release_server_switch_target_schedule_fence
+            return 1
+        }
+        validate_server_switch_target_schedule_fence_path "$path" || {
+            echo "❌ Server-switch target schedule lock is missing or unsafe."
+            release_server_switch_target_schedule_fence
+            return 1
+        }
+        identity="$(server_switch_target_schedule_fence_identity "$path")" || {
+            release_server_switch_target_schedule_fence
+            return 1
+        }
+        case "$fence_fd" in
+            20) exec 20<>"$path" ;;
+            21) exec 21<>"$path" ;;
+            22) exec 22<>"$path" ;;
+            *)
+                release_server_switch_target_schedule_fence
+                return 1
+                ;;
+        esac
+        SERVER_SWITCH_TARGET_SCHEDULE_FENCE_ACQUIRED_COUNT=$((SERVER_SWITCH_TARGET_SCHEDULE_FENCE_ACQUIRED_COUNT + 1))
+        SERVER_SWITCH_TARGET_SCHEDULE_FENCE_IDENTITIES[index]="$identity"
+        flock -n "$fence_fd" || {
+            echo "❌ A scheduled Neryth operation is already running."
+            release_server_switch_target_schedule_fence
+            return 1
+        }
+    done
+    SERVER_SWITCH_TARGET_SCHEDULE_FENCE_HELD=true
+    verify_server_switch_target_schedule_fence || {
+        echo "❌ Server-switch target schedule fence identity changed during acquisition."
+        release_server_switch_target_schedule_fence
+        return 1
+    }
+    verify_server_switch_target_schedule_quiescence || {
+        echo "❌ A target schedule activated while its deploy fence was acquired."
+        release_server_switch_target_schedule_fence
+        return 1
+    }
+}
+
+verify_server_switch_target_existing_runtime() {
+    local backend_image worker_image frontend_image
+
+    backend_image="$(current_service_image backend)" || return 1
+    worker_image="$(current_service_image worker)" || return 1
+    frontend_image="$(current_service_image frontend)" || return 1
+    validate_release_image_manifest_file \
+        "$RELEASE_IMAGE_DIGESTS_FILE" "$RUNNING_RELEASE_SHA" \
+        "$backend_image" "$worker_image" "$frontend_image" || {
+            echo "❌ Existing target runtime does not match its exact release-image manifest."
+            return 1
+        }
+    verify_server_switch_target_runtime_barriers || return 1
+    wait_for_local_application_health || {
+        echo "❌ Existing server-switch target runtime is not locally healthy."
+        return 1
+    }
+}
+
 purge_cloudflare_service_worker_cache() {
     local provider="${DNS_PROVIDER:-cloudflare}"
     local token="${DNS_API_TOKEN:-}"
@@ -1701,6 +1993,18 @@ deployment_failed() {
     fi
     if [ "$DEPLOY_COMMITTED" = true ] || { [ "$NEW_SHA" != "unknown" ] && [ "$marker_sha" = "$NEW_SHA" ]; }; then
         echo "⚠️  Deployment was already committed before interruption; runtime rollback is skipped."
+        if [ "$PREPARE_SERVER_SWITCH_TARGET" = true ]; then
+            if [ "$SERVER_SWITCH_TARGET_SCHEDULE_FENCE_HELD" = true ]; then
+                verify_server_switch_target_schedule_fence || \
+                    echo "❌ CRITICAL: committed target schedule fence is unresolved."
+            else
+                echo "❌ CRITICAL: committed target schedule fence is not held."
+            fi
+            verify_server_switch_target_runtime_barriers || \
+                echo "❌ CRITICAL: committed target runtime barriers are unresolved."
+            verify_server_switch_target_schedule_quiescence || \
+                echo "❌ CRITICAL: committed target schedule quiescence is unresolved."
+        fi
         exit "$exit_code"
     fi
 
@@ -1764,9 +2068,7 @@ deployment_failed() {
                    [ "$worker_rollback_id" != "$WORKER_IMAGE_ID" ] || \
                    [ "$frontend_rollback_id" != "$FRONTEND_IMAGE_ID" ]; then
                     echo "❌ CRITICAL: rollback containers do not match the snapshotted image IDs."
-                elif wait_for_health "Rollback" 12 false false \
-                    "$EXPECTED_SHA" "$RUNNING_RELEASE_SHA" \
-                    "$BACKEND_IMAGE_ID" "$WORKER_IMAGE_ID" "$FRONTEND_IMAGE_ID"; then
+                elif wait_for_rollback_health; then
                     echo "✅ Application image rollback is healthy."
                 else
                     echo "❌ Rollback containers started but did not pass health checks."
@@ -1779,6 +2081,19 @@ deployment_failed() {
     fi
 
     cleanup_rollback_compose_override
+
+    if [ "$PREPARE_SERVER_SWITCH_TARGET" = true ]; then
+        if [ "$SERVER_SWITCH_TARGET_SCHEDULE_FENCE_HELD" = true ]; then
+            verify_server_switch_target_schedule_fence || \
+                echo "❌ CRITICAL: target schedule fence is unresolved."
+        elif [ "$NEW_SHA" != unknown ] || [ "$IMAGES_SNAPSHOTTED" = true ] || [ "$APP_REPLACEMENT_ATTEMPTED" = true ]; then
+            echo "❌ CRITICAL: target schedule fence disappeared after deployment mutation began."
+        fi
+        verify_server_switch_target_runtime_barriers || \
+            echo "❌ CRITICAL: target runtime write or commissioning barriers are unresolved."
+        verify_server_switch_target_schedule_quiescence || \
+            echo "❌ CRITICAL: target schedule quiescence is unresolved."
+    fi
 
     echo "   Inspect containers: docker compose -f ${COMPOSE_FILE} ps"
     echo "   Inspect logs:      docker compose -f ${COMPOSE_FILE} logs --tail=200 backend worker frontend"
@@ -1867,6 +2182,42 @@ if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
     exit 2
 fi
 
+if [ "$PREPARE_SERVER_SWITCH_TARGET" = true ]; then
+    [ "$BRANCH_OPTION_USED" = true ] && [ "$BRANCH_OPTION_COUNT" -eq 1 ] || {
+        echo "❌ --prepare-server-switch-target requires exactly one explicit --branch."
+        exit 2
+    }
+    [ "$EXPECTED_SHA_OPTION_COUNT" -eq 1 ] || {
+        echo "❌ --prepare-server-switch-target requires exactly one explicit --expected-sha."
+        exit 2
+    }
+    [ "$SERVER_SWITCH_TARGET_ACTION_APPROVAL" = "PREPARE_SERVER_SWITCH_TARGET:${EXPECTED_SHA}" ] || {
+        echo "❌ Server-switch target preparation requires exact action-time operator approval."
+        exit 2
+    }
+    if [ "$SKIP_BACKUP" = true ]; then
+        [ "$SERVER_SWITCH_NO_REAL_DATA_ACTION_APPROVAL" = "CONFIRM_NO_REAL_USER_DATA_SKIP_BACKUP:${EXPECTED_SHA}" ] || {
+            echo "❌ Skipping the target backup requires the exact no-real-user-data operator approval."
+            exit 2
+        }
+    elif [ -n "$SERVER_SWITCH_NO_REAL_DATA_ACTION_APPROVAL" ]; then
+        echo "❌ No-real-user-data backup approval is valid only with --skip-backup."
+        exit 2
+    fi
+    [ "$(grep -Fxc 'CUTOVER_WRITE_MODE=blocked' .env || true)" -eq 1 ] || {
+        echo "❌ Target preparation requires exactly CUTOVER_WRITE_MODE=blocked in .env."
+        exit 2
+    }
+    [ "$(grep -Fxc 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false' .env || true)" -eq 1 ] || {
+        echo "❌ Target preparation requires exactly CUTOVER_CONTROL_PLANE_COMMISSIONING=false in .env."
+        exit 2
+    }
+    [ "$(grep -Fxc 'NERYTH_SCHEDULE_OWNER=systemd' .env || true)" -eq 1 ] || {
+        echo "❌ Target preparation requires exactly NERYTH_SCHEDULE_OWNER=systemd in .env."
+        exit 2
+    }
+fi
+
 if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
     require_empty_host_state || exit 2
     RUNNING_RELEASE_SHA="none"
@@ -1919,7 +2270,7 @@ elif [ "$RESUME_FORWARD" = true ]; then
         exit 2
     }
 elif [ -e "$DEPLOYED_SHA_FILE" ] || [ -L "$DEPLOYED_SHA_FILE" ]; then
-    RUNNING_RELEASE_SHA="$(read_deployed_marker false)" || {
+    RUNNING_RELEASE_SHA="$(read_deployed_marker "$PREPARE_SERVER_SWITCH_TARGET")" || {
         echo "❌ Existing deployed marker is unsafe or malformed."
         exit 2
     }
@@ -1939,12 +2290,28 @@ if [ -e "$RELEASE_IMAGE_DIGESTS_FILE" ] || [ -L "$RELEASE_IMAGE_DIGESTS_FILE" ];
         echo "❌ Release-image manifest does not match the deployed SHA marker."
         exit 2
     }
+elif [ "$PREPARE_SERVER_SWITCH_TARGET" = true ]; then
+    echo "❌ Existing target preparation requires an owner-only release-image manifest."
+    exit 2
 fi
 if [ "$BOOTSTRAP_EMPTY_HOST" = false ]; then
     validate_postgres_wal_archive_runtime || {
         echo "❌ Existing production database does not satisfy the PG16 WAL archive prerequisite; refusing every mutation."
         exit 1
     }
+fi
+if [ "$PREPARE_SERVER_SWITCH_TARGET" = true ]; then
+    verify_server_switch_target_schedule_quiescence || {
+        echo "❌ Server-switch target schedules are not safely quiesced."
+        exit 1
+    }
+    verify_server_switch_target_existing_runtime || exit 1
+    if [ "$RUNNING_RELEASE_SHA" = "$EXPECTED_SHA" ]; then
+        acquire_server_switch_target_schedule_fence || {
+            echo "❌ Could not fence scheduled writers while finalizing the existing target release."
+            exit 1
+        }
+    fi
 fi
 
 # A durable expected marker is the commit point. If a signal or unlink failure
@@ -2028,8 +2395,16 @@ if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
 elif [ "$SKIP_BACKUP" = false ]; then
     echo "📦 Creating pre-deploy backup..."
     BACKUP_KIND=predeploy "${SCRIPT_DIR}/backup.sh"
+elif [ "$PREPARE_SERVER_SWITCH_TARGET" = true ]; then
+    echo "ℹ️  Pre-deploy backup skipped under exact no-real-user-data target approval."
 else
     echo "ℹ️  Pre-deploy backup skipped by explicit request."
+fi
+if [ "$PREPARE_SERVER_SWITCH_TARGET" = true ]; then
+    acquire_server_switch_target_schedule_fence || {
+        echo "❌ Could not fence scheduled writers before target deployment mutation."
+        false
+    }
 fi
 
 # Fetch only the explicitly selected branch and require a fast-forward update.
@@ -2070,7 +2445,7 @@ fi
 
 # Reconcile operational schedules before touching application images. A cron
 # failure must never happen after a successful app rollout and trigger rollback.
-if [ "$BOOTSTRAP_EMPTY_HOST" = false ]; then
+if [ "$BOOTSTRAP_EMPTY_HOST" = false ] && [ "$PREPARE_SERVER_SWITCH_TARGET" = false ]; then
     reconcile_cron
 fi
 
@@ -2312,15 +2687,15 @@ docker compose -f "$COMPOSE_FILE" up -d --remove-orphans
 
 # Remove known fixed worker URLs from the edge before the first health probe.
 # This also covers URLs accidentally requested before their release existed.
-if [ "$BOOTSTRAP_EMPTY_HOST" = false ]; then
+if [ "$BOOTSTRAP_EMPTY_HOST" = false ] && [ "$PREPARE_SERVER_SWITCH_TARGET" = false ]; then
     purge_cloudflare_service_worker_cache
 fi
 
 # Health check — never mask a failed deployment.
 echo "🔍 Running health check..."
-if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
+if [ "$BOOTSTRAP_EMPTY_HOST" = true ] || [ "$PREPARE_SERVER_SWITCH_TARGET" = true ]; then
     if ! wait_for_local_application_health; then
-        echo "❌ Fresh application did not become locally healthy within 60 seconds."
+        echo "❌ Application did not become locally healthy within 60 seconds."
         false
     fi
 else
@@ -2335,6 +2710,20 @@ verify_new_runtime_images || {
     echo "❌ Running application containers do not match the immutable built image IDs."
     false
 }
+if [ "$PREPARE_SERVER_SWITCH_TARGET" = true ]; then
+    verify_server_switch_target_schedule_fence || {
+        echo "❌ Target schedule fence was lost during deployment."
+        false
+    }
+    verify_server_switch_target_runtime_barriers || {
+        echo "❌ New target runtime did not preserve the exact write and commissioning barriers."
+        false
+    }
+    verify_server_switch_target_schedule_quiescence || {
+        echo "❌ Target schedules changed during deployment."
+        false
+    }
+fi
 
 # The new release is now the durable runtime state. Keep exactly one complete
 # rollback image set and discard older tags so disk usage cannot grow forever.
@@ -2346,20 +2735,40 @@ else
 fi
 write_release_image_manifest \
     "$NEW_SHA" "$NEW_BACKEND_IMAGE_ID" "$NEW_WORKER_IMAGE_ID" "$NEW_FRONTEND_IMAGE_ID"
+if [ "$PREPARE_SERVER_SWITCH_TARGET" = true ]; then
+    verify_server_switch_target_schedule_fence || {
+        echo "❌ Target schedule fence was lost before release commit."
+        false
+    }
+    verify_server_switch_target_runtime_barriers || {
+        echo "❌ Target runtime barriers changed before release commit."
+        false
+    }
+    verify_server_switch_target_schedule_quiescence || {
+        echo "❌ Target schedule changed before release commit."
+        false
+    }
+fi
 write_deployed_marker "$NEW_SHA"
 DEPLOY_COMMITTED=true
 finalize_release_image_manifest
+if [ "$PREPARE_SERVER_SWITCH_TARGET" = true ]; then
+    verify_server_switch_target_schedule_fence || false
+    verify_server_switch_target_runtime_barriers || false
+    verify_server_switch_target_schedule_quiescence || false
+fi
 if [ "$MAINTENANCE_MODE" = true ]; then
     remove_recovery_manifest || {
         echo "❌ Committed marker is durable but recovery-manifest cleanup is incomplete; rerun the exact command."
         false
     }
 fi
+release_server_switch_target_schedule_fence
 trap - ERR INT TERM HUP
 
 echo ""
 echo "✅ Deployment complete!"
-if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
+if [ "$BOOTSTRAP_EMPTY_HOST" = true ] || [ "$PREPARE_SERVER_SWITCH_TARGET" = true ]; then
     echo "   🧭 Local commissioning health passed; public edge cutover is still pending."
 else
     echo "   🌐 Public health checks passed."

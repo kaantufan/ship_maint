@@ -13,6 +13,8 @@ EXPECTED_SHA=""
 MANIFEST_PATH=""
 RESULT_DIR=""
 RECOVERY_KEY_REVOCATION_RECEIPT=""
+COMMISSION_ONLY=false
+COMMISSION_PHASE=""
 RECOVERY_KEY_SAMPLE=""
 STOP_FILE=""
 SAMPLER_PID=""
@@ -22,18 +24,26 @@ REVOCATION_COMPLETED=false
 REVOCATION_EVIDENCE=""
 REVOCATION_SIGNATURE=""
 CANDIDATE_CORE_SHA256=""
+COMMISSION_EVIDENCE_SHA256=""
 RUN_RESULT="FAILED_BEFORE_RECEIPT"
 
 usage() {
     cat <<'USAGE'
 Usage: run-server-switch-candidate-gate.sh (--dry-run | --apply) --expected-sha <40hex> --manifest <absolute.json> --result-dir <absolute-directory>
   --recovery-key-revocation-receipt <absolute-target-state-json>
+  [--commission-only --commission-identity-email-phase provision|activate|reset]
 
 --dry-run performs local contract/tool/SSH-target checks only. --apply requires:
   SERVER_SWITCH_ACTION_APPROVAL=RUN_SERVER_SWITCH_CANDIDATE_LOAD:<expected-sha>
   RELEASE_EVIDENCE_SIGNING_FINGERPRINT=<40hex GPG signing fingerprint>
   NERYTH_CANDIDATE_SOURCE_CIDR=<single-public-ipv4>/32
   NERYTH_CANDIDATE_ORIGIN_ATTESTATION=<43-128 char base64url secret>
+
+--commission-only runs exactly one identity-email phase while the candidate
+exception is installed, then always revokes it and exits without k6. It requires:
+  SERVER_SWITCH_ACTION_APPROVAL=RUN_SERVER_SWITCH_COMMISSIONING:<expected-sha>:<phase>
+Its COMMISSION_* values remain environment-only, so a freshly captured mail token
+or Turnstile token file can be supplied for each separate invocation.
 USAGE
 }
 
@@ -95,6 +105,15 @@ while [ "$#" -gt 0 ]; do
             esac
             shift 2
             ;;
+        --commission-only)
+            COMMISSION_ONLY=true
+            shift
+            ;;
+        --commission-identity-email-phase)
+            [ "$#" -ge 2 ] || fail "$1 requires a value."
+            COMMISSION_PHASE="$2"
+            shift 2
+            ;;
         -h|--help)
             usage
             exit 0
@@ -105,13 +124,20 @@ done
 
 [ -n "$MODE" ] || fail 'Choose exactly one of --dry-run or --apply.'
 [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || fail 'Expected SHA must be lowercase 40-hex.'
+if [ "$COMMISSION_ONLY" = true ] || [ -n "$COMMISSION_PHASE" ]; then
+    [ "$MODE" = apply ] || fail 'Commissioning-only mode requires --apply.'
+    [ "$COMMISSION_ONLY" = true ] && [ -n "$COMMISSION_PHASE" ] ||
+        fail 'Commissioning-only mode requires both --commission-only and --commission-identity-email-phase.'
+    case "$COMMISSION_PHASE" in provision|activate|reset) ;; *) fail 'Commissioning phase must be provision, activate, or reset.' ;; esac
+fi
 for path_value in "$MANIFEST_PATH" "$RESULT_DIR" "$RECOVERY_KEY_REVOCATION_RECEIPT"; do
     [[ "$path_value" == /* ]] || fail 'Manifest and result-dir paths must be absolute.'
 done
 
-for command_name in node jq k6 ssh gpg curl sha256sum; do
+for command_name in node jq ssh gpg curl sha256sum; do
     command -v "$command_name" >/dev/null 2>&1 || fail "Required command is unavailable: ${command_name}."
 done
+[ "$COMMISSION_ONLY" = true ] || command -v k6 >/dev/null 2>&1 || fail 'Required command is unavailable: k6.'
 [ -f "$MANIFEST_PATH" ] && [ ! -L "$MANIFEST_PATH" ] || fail 'Manifest must be a regular, non-symlink file.'
 read -r manifest_mode manifest_owner < <(file_mode_and_owner "$MANIFEST_PATH")
 [ "$manifest_owner" = "$(id -u)" ] || fail 'Manifest must be owned by the current user.'
@@ -263,8 +289,13 @@ if [ "$MODE" = dry-run ]; then
     exit 0
 fi
 
-[ "${SERVER_SWITCH_ACTION_APPROVAL:-}" = "RUN_SERVER_SWITCH_CANDIDATE_LOAD:${EXPECTED_SHA}" ] ||
-    fail 'Live candidate load requires the exact action-time approval token.'
+if [ "$COMMISSION_ONLY" = true ]; then
+    [ "${SERVER_SWITCH_ACTION_APPROVAL:-}" = "RUN_SERVER_SWITCH_COMMISSIONING:${EXPECTED_SHA}:${COMMISSION_PHASE}" ] ||
+        fail 'Commissioning-only mode requires the exact phase action-time approval token.'
+else
+    [ "${SERVER_SWITCH_ACTION_APPROVAL:-}" = "RUN_SERVER_SWITCH_CANDIDATE_LOAD:${EXPECTED_SHA}" ] ||
+        fail 'Live candidate load requires the exact action-time approval token.'
+fi
 signing_fingerprint="$(printf '%s' "${RELEASE_EVIDENCE_SIGNING_FINGERPRINT:-}" | tr '[:lower:]' '[:upper:]')"
 [[ "$signing_fingerprint" =~ ^[0-9A-F]{40}$ ]] || fail 'A full 40-hex evidence signing fingerprint is required.'
 gpg --batch --list-secret-keys "$signing_fingerprint" >/dev/null 2>&1 || fail 'Pinned evidence signing key is unavailable.'
@@ -289,17 +320,26 @@ node -e '
 first_octet="${candidate_source_cidr%%.*}"
 [ "$first_octet" -ge 1 ] && [ "$first_octet" -le 223 ] || fail 'Candidate source CIDR must be a unicast IPv4 /32.'
 
-load_result="${RESULT_DIR}/candidate-load-${EXPECTED_SHA}.json"
-resource_result="${RESULT_DIR}/candidate-resources-${EXPECTED_SHA}.jsonl"
-receipt="${RESULT_DIR}/candidate-gate-${EXPECTED_SHA}.json"
-signature="${receipt}.asc"
-REVOCATION_EVIDENCE="${RESULT_DIR}/candidate-origin-revocation-${EXPECTED_SHA}.json"
-REVOCATION_SIGNATURE="${REVOCATION_EVIDENCE}.asc"
-for output_path in "$load_result" "$resource_result" "$receipt" "$signature" "$REVOCATION_EVIDENCE" "$REVOCATION_SIGNATURE"; do
-    [ ! -e "$output_path" ] || fail 'Candidate output already exists; refusing to overwrite it.'
-done
-STOP_FILE="${RESULT_DIR}/.candidate-stop-${EXPECTED_SHA}"
-[ ! -e "$STOP_FILE" ] || fail 'Candidate stop marker already exists.'
+if [ "$COMMISSION_ONLY" = true ]; then
+    commission_output="${RESULT_DIR}/commission-identity-email-${COMMISSION_PHASE}-${EXPECTED_SHA}.json"
+    REVOCATION_EVIDENCE="${RESULT_DIR}/commission-origin-revocation-${COMMISSION_PHASE}-${EXPECTED_SHA}.json"
+    REVOCATION_SIGNATURE="${REVOCATION_EVIDENCE}.asc"
+    for output_path in "$commission_output" "$REVOCATION_EVIDENCE" "$REVOCATION_SIGNATURE"; do
+        [ ! -e "$output_path" ] || fail 'Commissioning output already exists; refusing to overwrite it.'
+    done
+else
+    load_result="${RESULT_DIR}/candidate-load-${EXPECTED_SHA}.json"
+    resource_result="${RESULT_DIR}/candidate-resources-${EXPECTED_SHA}.jsonl"
+    receipt="${RESULT_DIR}/candidate-gate-${EXPECTED_SHA}.json"
+    signature="${receipt}.asc"
+    REVOCATION_EVIDENCE="${RESULT_DIR}/candidate-origin-revocation-${EXPECTED_SHA}.json"
+    REVOCATION_SIGNATURE="${REVOCATION_EVIDENCE}.asc"
+    for output_path in "$load_result" "$resource_result" "$receipt" "$signature" "$REVOCATION_EVIDENCE" "$REVOCATION_SIGNATURE"; do
+        [ ! -e "$output_path" ] || fail 'Candidate output already exists; refusing to overwrite it.'
+    done
+    STOP_FILE="${RESULT_DIR}/.candidate-stop-${EXPECTED_SHA}"
+    [ ! -e "$STOP_FILE" ] || fail 'Candidate stop marker already exists.'
+fi
 
 remote_candidate_access() {
     local action="$1"
@@ -336,7 +376,7 @@ verify_local_docker_daemon
 
 [ "$project_dir" = "/home/nerythdeploy/neryth" ] || fail 'repository path is not canonical'
 [[ "$expected_sha" =~ ^[0-9a-f]{40}$ ]] || fail 'release SHA is invalid'
-case "$action" in install|revoke) ;; *) fail 'action is invalid' ;; esac
+case "$action" in install|revoke|commission-install|commission-revoke) ;; *) fail 'action is invalid' ;; esac
 for path in "$env_file" "$manifest_file" "$deployed_file"; do
     [ -f "$path" ] && [ ! -L "$path" ] || fail 'required runtime artifact is missing or unsafe'
     [ "$(stat -c '%u' "$path")" = "$(id -u)" ] || fail 'runtime artifact owner mismatch'
@@ -353,14 +393,38 @@ frontend_image="$(jq -er --arg sha "$expected_sha" '
   | .images.frontend
   | select(test("^sha256:[a-f0-9]{64}$"))
 ' "$manifest_file")" || fail 'release image manifest is invalid'
+backend_image="$(jq -er --arg sha "$expected_sha" '
+  select(.version == 1 and .sha == $sha)
+  | .images.backend
+  | select(test("^sha256:[a-f0-9]{64}$"))
+' "$manifest_file")" || fail 'release backend image manifest is invalid'
+
+if [ "$action" != commission-revoke ]; then
+    [ "$(grep -Ec '^CUTOVER_CONTROL_PLANE_COMMISSIONING=' "$env_file" || true)" -eq 1 ] ||
+        fail 'current .env must contain exactly one commissioning flag before candidate access'
+    [ "$(grep -Fxc 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false' "$env_file" || true)" -eq 1 ] ||
+        fail 'commissioning must be disabled before candidate access'
+    current_backend_id="$(docker compose -f "$compose_file" ps -q backend)"
+    [ -n "$current_backend_id" ] || fail 'backend container is unavailable before candidate access'
+    [ "$(docker inspect --format '{{.Image}}' "$current_backend_id")" = "$backend_image" ] ||
+        fail 'backend image drifted before candidate access'
+    current_backend_env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$current_backend_id")"
+    [ "$(grep -Ec '^CUTOVER_CONTROL_PLANE_COMMISSIONING=' <<< "$current_backend_env" || true)" -eq 1 ] ||
+        fail 'backend runtime must contain exactly one commissioning flag before candidate access'
+    [ "$(grep -Fxc 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false' <<< "$current_backend_env" || true)" -eq 1 ] ||
+        fail 'backend runtime commissioning must be disabled before candidate access'
+fi
 
 candidate_cidr=''
 candidate_attestation=''
-if [ "$action" = install ]; then
+if [ "$action" = install ] || [ "$action" = commission-install ]; then
     [ -f "$secret_file" ] && [ ! -L "$secret_file" ] || fail 'owner-only candidate secret transfer is missing'
     [ "$(stat -c '%u' "$secret_file")" = "$(id -u)" ] && [ "$(stat -c '%a' "$secret_file")" = 600 ] ||
         fail 'candidate secret transfer metadata is unsafe'
-    mapfile -t candidate_values < "$secret_file"
+    candidate_values=()
+    while IFS= read -r candidate_value; do
+        candidate_values+=("$candidate_value")
+    done < "$secret_file"
     [ "${#candidate_values[@]}" -eq 2 ] || fail 'candidate secret transfer contract is invalid'
     candidate_cidr="${candidate_values[0]}"
     candidate_attestation="${candidate_values[1]}"
@@ -375,19 +439,51 @@ fi
 staging="$(mktemp "${project_dir}/.env.candidate.XXXXXX")"
 cleanup_remote() { rm -f -- "$staging" "$secret_file"; }
 trap cleanup_remote EXIT HUP INT TERM
-awk '
-  !/^SERVER_SWITCH_CANDIDATE_SOURCE_CIDR=/ &&
-  !/^SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION=/ { print }
-' "$env_file" > "$staging"
-if [ "$action" = install ]; then
+if [ "$action" = commission-install ] || [ "$action" = commission-revoke ]; then
+  awk '!/^SERVER_SWITCH_CANDIDATE_SOURCE_CIDR=/ && !/^SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION=/ && !/^CUTOVER_CONTROL_PLANE_COMMISSIONING=/ { print }' "$env_file" > "$staging"
+else
+  awk '!/^SERVER_SWITCH_CANDIDATE_SOURCE_CIDR=/ && !/^SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION=/ { print }' "$env_file" > "$staging"
+fi
+if [ "$action" = install ] || [ "$action" = commission-install ]; then
     printf 'SERVER_SWITCH_CANDIDATE_SOURCE_CIDR=%s\n' "$candidate_cidr" >> "$staging"
     printf 'SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION=%s\n' "$candidate_attestation" >> "$staging"
+fi
+if [ "$action" = commission-install ]; then
+    printf 'CUTOVER_CONTROL_PLANE_COMMISSIONING=true\n' >> "$staging"
+elif [ "$action" = commission-revoke ]; then
+    printf 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false\n' >> "$staging"
 fi
 chmod 600 "$staging"
 mv -- "$staging" "$env_file"
 staging=''
 rm -f -- "$secret_file"
 docker compose -f "$compose_file" up -d --no-deps --force-recreate frontend >/dev/null
+if [ "$action" = commission-install ] || [ "$action" = commission-revoke ]; then
+    docker compose -f "$compose_file" up -d --no-deps --force-recreate backend >/dev/null
+    backend_id="$(docker compose -f "$compose_file" ps -q backend)"
+    [ -n "$backend_id" ] || fail 'backend container is unavailable'
+    for _ in $(seq 1 24); do
+        backend_status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$backend_id")"
+        [ "$backend_status" = healthy ] && break
+        sleep 5
+    done
+    [ "${backend_status:-}" = healthy ] || fail 'backend did not become healthy'
+    [ "$(docker inspect --format '{{.Image}}' "$backend_id")" = "$backend_image" ] || fail 'backend image drifted'
+fi
+expected_commissioning='false'
+[ "$action" != commission-install ] || expected_commissioning='true'
+[ "$(grep -Ec '^CUTOVER_CONTROL_PLANE_COMMISSIONING=' "$env_file" || true)" -eq 1 ] ||
+    fail 'current .env must contain exactly one commissioning flag'
+[ "$(grep -Fxc "CUTOVER_CONTROL_PLANE_COMMISSIONING=${expected_commissioning}" "$env_file" || true)" -eq 1 ] ||
+    fail 'current .env commissioning flag does not match the candidate action'
+backend_id="$(docker compose -f "$compose_file" ps -q backend)"
+[ -n "$backend_id" ] || fail 'backend container is unavailable'
+[ "$(docker inspect --format '{{.Image}}' "$backend_id")" = "$backend_image" ] || fail 'backend image drifted'
+backend_env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$backend_id")"
+[ "$(grep -Ec '^CUTOVER_CONTROL_PLANE_COMMISSIONING=' <<< "$backend_env" || true)" -eq 1 ] ||
+    fail 'backend runtime must contain exactly one commissioning flag'
+[ "$(grep -Fxc "CUTOVER_CONTROL_PLANE_COMMISSIONING=${expected_commissioning}" <<< "$backend_env" || true)" -eq 1 ] ||
+    fail 'backend runtime commissioning flag does not match the candidate action'
 frontend_id="$(docker compose -f "$compose_file" ps -q frontend)"
 [ -n "$frontend_id" ] || fail 'frontend container is unavailable'
 for _ in $(seq 1 24); do
@@ -398,7 +494,7 @@ done
 [ "${frontend_status:-}" = healthy ] || fail 'frontend did not become healthy'
 [ "$(docker inspect --format '{{.Image}}' "$frontend_id")" = "$frontend_image" ] || fail 'frontend image drifted'
 runtime_env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$frontend_id")"
-if [ "$action" = install ]; then
+if [ "$action" = install ] || [ "$action" = commission-install ]; then
     grep -Fxq "SERVER_SWITCH_CANDIDATE_SOURCE_CIDR=${candidate_cidr}" <<< "$runtime_env" || fail 'runtime CIDR was not installed'
     grep -Fxq "SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION=${candidate_attestation}" <<< "$runtime_env" || fail 'runtime attestation was not installed'
 else
@@ -418,7 +514,7 @@ install_candidate_exception() {
     printf '%s\n%s\n' "$candidate_source_cidr" "$origin_attestation" |
         ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$ssh_alias" \
             "umask 077; test -d '${repo_path%/neryth}/.local/state/neryth'; test ! -L '${repo_path%/neryth}/.local/state/neryth'; test ! -e '$secret_file'; tmp=\$(mktemp '${repo_path%/neryth}/.local/state/neryth/.candidate-secret.XXXXXX'); cat > \"\$tmp\"; chmod 600 \"\$tmp\"; mv -- \"\$tmp\" '$secret_file'" >/dev/null
-    remote_candidate_access install >/dev/null
+    if [ "$COMMISSION_ONLY" = true ]; then remote_candidate_access commission-install >/dev/null; else remote_candidate_access install >/dev/null; fi
 }
 
 direct_origin_must_abort() {
@@ -461,27 +557,46 @@ cloudflare_health_must_pass() {
 
 revoke_and_attest_candidate_exception() {
     local run_result="$1" core_sha="$2" revoked_at staging valid_fingerprint
-    remote_candidate_access revoke >/dev/null || return 1
+    if [ "$COMMISSION_ONLY" = true ]; then remote_candidate_access commission-revoke >/dev/null; else remote_candidate_access revoke >/dev/null; fi
     CANDIDATE_EXCEPTION_INSTALLED=false
     direct_origin_must_abort || return 1
     direct_origin_must_abort 'invalid-candidate-attestation' || return 1
     cloudflare_health_must_pass || return 1
     revoked_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
     staging="$(mktemp "${RESULT_DIR}/.candidate-revocation.XXXXXX")"
-    jq -n --arg sha "$EXPECTED_SHA" --arg ip "$target_ip" --arg hostname "$hostname" \
-        --arg sshAlias "$ssh_alias" --arg repoPath "$repo_path" --arg revokedAt "$revoked_at" \
-        --arg runResult "$run_result" --arg candidateCoreSha256 "$core_sha" \
-        --argjson recoveryKeyRevocation "$RECOVERY_KEY_SAMPLE" \
-        --argjson images "$(jq -c '.images' "$MANIFEST_PATH")" '
-      {schemaVersion:1, kind:"server-switch-candidate-origin-revocation", expectedSha:$sha,
-       target:{ip:$ip,hostname:$hostname,sshAlias:$sshAlias,repoPath:$repoPath}, images:$images,
-       revokedAt:$revokedAt, runResult:$runResult,
-       candidateCoreSha256:(if $candidateCoreSha256 == "" then null else $candidateCoreSha256 end),
-       runtime:{frontendRecreated:true,envKeysAbsent:true,sourceCidr:"127.0.0.1/32",attestation:"disabled"},
-       negativeProbes:{noHeader:"CONNECTION_ABORTED",wrongHeader:"CONNECTION_ABORTED"},
-       cloudflareHealth:{status:200,server:"cloudflare",cfRayPresent:true}, secretTransferRemoved:true,
-       recoveryKeyRevocation:$recoveryKeyRevocation}
-    ' > "$staging"
+    if [ "$COMMISSION_ONLY" = true ]; then
+        jq -n --arg sha "$EXPECTED_SHA" --arg phase "$COMMISSION_PHASE" --arg ip "$target_ip" --arg hostname "$hostname" \
+            --arg sshAlias "$ssh_alias" --arg repoPath "$repo_path" --arg revokedAt "$revoked_at" \
+            --arg runResult "$run_result" --arg commissionEvidenceSha256 "$COMMISSION_EVIDENCE_SHA256" \
+            --argjson recoveryKeyRevocation "$RECOVERY_KEY_SAMPLE" \
+            --argjson images "$(jq -c '.images' "$MANIFEST_PATH")" '
+          {schemaVersion:1, kind:"server-switch-commissioning-origin-revocation", expectedSha:$sha, phase:$phase,
+           commissioning:false,
+           target:{ip:$ip,hostname:$hostname,sshAlias:$sshAlias,repoPath:$repoPath}, images:$images,
+           revokedAt:$revokedAt, runResult:$runResult,
+           commissionEvidenceSha256:(if $commissionEvidenceSha256 == "" then null else $commissionEvidenceSha256 end),
+           runtime:{frontendRecreated:true,envKeysAbsent:true,sourceCidr:"127.0.0.1/32",attestation:"disabled"},
+           negativeProbes:{noHeader:"CONNECTION_ABORTED",wrongHeader:"CONNECTION_ABORTED"},
+           cloudflareHealth:{status:200,server:"cloudflare",cfRayPresent:true}, secretTransferRemoved:true,
+           recoveryKeyRevocation:$recoveryKeyRevocation}
+        ' > "$staging"
+    else
+        jq -n --arg sha "$EXPECTED_SHA" --arg ip "$target_ip" --arg hostname "$hostname" \
+            --arg sshAlias "$ssh_alias" --arg repoPath "$repo_path" --arg revokedAt "$revoked_at" \
+            --arg runResult "$run_result" --arg candidateCoreSha256 "$core_sha" \
+            --argjson recoveryKeyRevocation "$RECOVERY_KEY_SAMPLE" \
+            --argjson images "$(jq -c '.images' "$MANIFEST_PATH")" '
+          {schemaVersion:1, kind:"server-switch-candidate-origin-revocation", expectedSha:$sha,
+           commissioning:false,
+           target:{ip:$ip,hostname:$hostname,sshAlias:$sshAlias,repoPath:$repoPath}, images:$images,
+           revokedAt:$revokedAt, runResult:$runResult,
+           candidateCoreSha256:(if $candidateCoreSha256 == "" then null else $candidateCoreSha256 end),
+           runtime:{frontendRecreated:true,envKeysAbsent:true,sourceCidr:"127.0.0.1/32",attestation:"disabled"},
+           negativeProbes:{noHeader:"CONNECTION_ABORTED",wrongHeader:"CONNECTION_ABORTED"},
+           cloudflareHealth:{status:200,server:"cloudflare",cfRayPresent:true}, secretTransferRemoved:true,
+           recoveryKeyRevocation:$recoveryKeyRevocation}
+        ' > "$staging"
+    fi
     chmod 600 "$staging"
     mv -- "$staging" "$REVOCATION_EVIDENCE"
     gpg --batch --armor --local-user "$signing_fingerprint" --detach-sign \
@@ -493,7 +608,81 @@ revoke_and_attest_candidate_exception() {
 }
 
 hostname="$(jq -er '.target.hostname' "$MANIFEST_PATH")"
+validate_commissioning_evidence() {
+    local phase evidence revocation signature evidence_sha revocation_sha signature_sha valid revoked_at revoked_epoch previous_epoch=0 now_epoch
+    local result='[]'
+    now_epoch="$(date -u '+%s')"
+    for phase in provision activate reset; do
+        evidence="${RESULT_DIR}/commission-identity-email-${phase}-${EXPECTED_SHA}.json"
+        revocation="${RESULT_DIR}/commission-origin-revocation-${phase}-${EXPECTED_SHA}.json"
+        signature="${revocation}.asc"
+        for input in "$evidence" "$revocation" "$signature"; do
+            [ -f "$input" ] && [ ! -L "$input" ] || fail "Commissioning ${phase} evidence is missing or unsafe."
+            read -r evidence_mode evidence_owner < <(file_mode_and_owner "$input")
+            [ "$evidence_owner" = "$(id -u)" ] && [ "$evidence_mode" = 600 ] || fail "Commissioning ${phase} evidence metadata is unsafe."
+        done
+        valid="$(gpg --batch --status-fd 1 --verify "$signature" "$revocation" 2>/dev/null | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" {print toupper($3); exit}')"
+        [ "$valid" = "$signing_fingerprint" ] || fail "Commissioning ${phase} revocation signature is invalid."
+        evidence_sha="$(sha256sum "$evidence" | awk '{print tolower($1)}')"
+        revocation_sha="$(sha256sum "$revocation" | awk '{print tolower($1)}')"
+        signature_sha="$(sha256sum "$signature" | awk '{print tolower($1)}')"
+        jq -e --arg sha "$EXPECTED_SHA" --arg phase "$phase" --arg ip "$target_ip" --arg host "$hostname" --arg evidenceSha "$evidence_sha" '
+          .schema_version == 1 and .kind == "identity-email-commissioning" and .mode == "live" and .phase == $phase and .status == "passed" and .release_sha == $sha
+        ' "$evidence" >/dev/null || fail "Commissioning ${phase} result binding is invalid."
+        jq -e --arg sha "$EXPECTED_SHA" --arg phase "$phase" --arg ip "$target_ip" --arg host "$hostname" --arg evidenceSha "$evidence_sha" --argjson recovery "$RECOVERY_KEY_SAMPLE" --argjson images "$(jq -c '.images' "$MANIFEST_PATH")" '
+          .schemaVersion == 1 and .kind == "server-switch-commissioning-origin-revocation" and .expectedSha == $sha and .phase == $phase
+          and .commissioning == false
+          and .target.ip == $ip and .target.hostname == $host and .runResult == ("PASSED_COMMISSIONING_" + $phase)
+          and .images == $images and .commissionEvidenceSha256 == $evidenceSha and .recoveryKeyRevocation == $recovery
+          and .runtime == {frontendRecreated:true,envKeysAbsent:true,sourceCidr:"127.0.0.1/32",attestation:"disabled"}
+          and .negativeProbes == {noHeader:"CONNECTION_ABORTED",wrongHeader:"CONNECTION_ABORTED"}
+          and .cloudflareHealth == {status:200,server:"cloudflare",cfRayPresent:true} and .secretTransferRemoved == true
+        ' "$revocation" >/dev/null || fail "Commissioning ${phase} revocation binding is invalid."
+        revoked_at="$(jq -er '.revokedAt' "$revocation")" || fail "Commissioning ${phase} revocation timestamp is invalid."
+        revoked_epoch="$(jq -nr --arg value "$revoked_at" '$value | fromdateiso8601' 2>/dev/null || true)"
+        [[ "$revoked_epoch" =~ ^[0-9]+$ ]] && [ "$revoked_epoch" -le "$now_epoch" ] && [ "$((now_epoch - revoked_epoch))" -le 86400 ] && [ "$revoked_epoch" -ge "$previous_epoch" ] || fail "Commissioning ${phase} revocation time is stale, future, or out of order."
+        previous_epoch="$revoked_epoch"
+        result="$(jq -c --arg phase "$phase" --arg evidenceSha "$evidence_sha" --arg revocationSha "$revocation_sha" --arg signatureSha "$signature_sha" --arg revokedAt "$revoked_at" \
+          '. + [{phase:$phase,evidenceSha256:$evidenceSha,revocationEvidenceSha256:$revocationSha,revocationSignatureSha256:$signatureSha,revokedAt:$revokedAt}]' <<< "$result")"
+    done
+    printf '%s\n' "$result"
+}
+COMMISSIONING_PHASES_JSON='[]'
+if [ "$COMMISSION_ONLY" = false ]; then
+    COMMISSIONING_PHASES_JSON="$(validate_commissioning_evidence)"
+fi
 install_candidate_exception
+
+if [ "$COMMISSION_ONLY" = true ]; then
+    COMMISSION_BASE_URL='https://app.neryth.com' \
+    COMMISSION_CANDIDATE_MANIFEST="$MANIFEST_PATH" \
+    COMMISSION_CANDIDATE_EXPECTED_SHA="$EXPECTED_SHA" \
+    COMMISSION_CANDIDATE_ORIGIN_ATTESTATION="$origin_attestation" \
+        node "${SCRIPT_DIR}/commission-identity-email.mjs" \
+            --mode live --phase "$COMMISSION_PHASE" --output "$commission_output" >/dev/null
+    [ -f "$commission_output" ] && [ ! -L "$commission_output" ] ||
+        fail 'Commissioning evidence is missing or unsafe.'
+    read -r commission_mode commission_owner < <(file_mode_and_owner "$commission_output")
+    [ "$commission_owner" = "$(id -u)" ] && [ "$commission_mode" = 600 ] ||
+        fail 'Commissioning evidence must be owner-owned and 0600.'
+    jq -e --arg sha "$EXPECTED_SHA" --arg phase "$COMMISSION_PHASE" '
+      type == "object"
+      and .schema_version == 1
+      and .kind == "identity-email-commissioning"
+      and .mode == "live"
+      and .phase == $phase
+      and .status == "passed"
+      and .release_sha == $sha
+    ' "$commission_output" >/dev/null || fail 'Commissioning evidence phase, status, or release binding is invalid.'
+    COMMISSION_EVIDENCE_SHA256="$(sha256sum "$commission_output" | awk '{print tolower($1)}')"
+    [[ "$COMMISSION_EVIDENCE_SHA256" =~ ^[a-f0-9]{64}$ ]] || fail 'Commissioning evidence digest is invalid.'
+    RUN_RESULT="PASSED_COMMISSIONING_${COMMISSION_PHASE}"
+    revoke_and_attest_candidate_exception "$RUN_RESULT" '' ||
+        fail 'Commissioning candidate origin exception revocation or negative/public probe proof failed.'
+    printf 'SERVER_SWITCH_COMMISSIONING phase=%s release=%s result=PASSED_REVOKED\n' \
+        "$COMMISSION_PHASE" "$EXPECTED_SHA"
+    exit 0
+fi
 
 sample_resources() {
     while [ ! -e "$STOP_FILE" ]; do
@@ -559,7 +748,10 @@ fi
 SAMPLER_PID=""
 
 node "$CONTRACT" finalize "$MANIFEST_PATH" "$load_result" "$resource_result" "$receipt" "$EXPECTED_SHA" >/dev/null
-jq --argjson recoveryKeyRevocation "$RECOVERY_KEY_SAMPLE" '. + {recoveryKeyRevocation:$recoveryKeyRevocation}' \
+candidate_created_epoch="$(jq -er '.createdAt | fromdateiso8601' "$receipt")" || fail 'Candidate receipt timestamp is invalid.'
+last_commission_epoch="$(jq -er '.[-1].revokedAt | fromdateiso8601' <<< "$COMMISSIONING_PHASES_JSON")" || fail 'Commissioning phase chronology is invalid.'
+[ "$last_commission_epoch" -le "$candidate_created_epoch" ] || fail 'Commissioning phases must predate the candidate receipt.'
+jq --argjson recoveryKeyRevocation "$RECOVERY_KEY_SAMPLE" --argjson commissioning "$COMMISSIONING_PHASES_JSON" '. + {recoveryKeyRevocation:$recoveryKeyRevocation,commissioning:$commissioning}' \
     "$receipt" > "${receipt}.recovery"
 chmod 600 "${receipt}.recovery"
 mv -- "${receipt}.recovery" "$receipt"

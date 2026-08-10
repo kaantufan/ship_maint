@@ -288,6 +288,16 @@ recovery kayıtları final DB setinden taşınır. Restore sonrası beklenmedik 
    password, eski parola reddi ve reset mail dispatch;
 3. `reset`: gerçek inbox reset token’ı, replay reddi ve yeni parola login.
 
+DNS cutover öncesinde bu script doğrudan public URL'ye gönderilmez. Her faz ayrı
+`run-server-switch-candidate-gate.sh --apply --commission-only
+--commission-identity-email-phase <phase>` çağrısıyla çalışır; wrapper exact candidate manifest/SHA,
+pinned target IP, `app.neryth.com` SNI/Host, TLS peer, fresh origin attestation ve faza özgü
+`RUN_SERVER_SWITCH_COMMISSIONING:<sha>:<phase>` onayını zorunlu tutar. Public live mod, bu üç
+candidate binding'i birlikte almadan ağ isteği yapmaz. Her fazdan sonra exception başarı/hata/sinyal
+durumunda kaldırılır; no-header/wrong-header direct-origin abort ve Cloudflare health tekrar kanıtlanır.
+Faza özgü imzalı revocation evidence, commissioning JSON'un exact SHA-256 digest'ini taşır; canonical
+100VU receipt/revocation dosyalarıyla aynı adı kullanmaz.
+
 Token/parolalar yalnız environment/stdin kaynağından gelir ve kanıta yazılmaz. Final evidence için
 inbox, spam-folder dışı teslim, SPF, DKIM, DMARC ve SendGrid feedback assertion’ları `pass` olmalı;
 `COMMISSION_REQUIRE_MANUAL_ASSERTIONS=true` kullanılır.
@@ -373,6 +383,13 @@ cron satırları kaldırılmış sayılmaz; cron ve systemd mixed ownership fail
 installer dry-run → action-time onay → legacy cron kaldırma → installer apply → dört timer read-back
 şeklindedir.
 
+Server-switch target hazırlığında bu final sahiplik adımı erkenden uygulanmaz. Exact-SHA
+`deploy.sh --prepare-server-switch-target`, dört timer'ı `loaded+enabled+inactive`, dört service'i
+inactive ister; monitor/shared-backup-PITR/WAL lock'larını release manifesti ve deployed marker commit
+boyunca exclusive tutar. Reset/restore'dan sonra önce manuel WAL+monitor kanıtı alınır ve yalnız bu iki
+timer T0 gözlemi için başlatılır. Logical backup/PITR timer'ları ilk write canary ve forward validation
+green olduktan sonra canonical installer ile aktive edilir.
+
 ## 13. Aşama H — Kalite, güvenlik ve yük kapıları
 
 Exact release SHA üzerinde temiz dependency install sonrası:
@@ -457,6 +474,11 @@ parola ve tam email adresi içermez.
 
 ### 01:45–02:00 — Başlangıç
 
+- Mevcut target, release branchinin exact SHA'sına yalnız
+  `deploy.sh --prepare-server-switch-target --branch <release-branch> --expected-sha <sha> --skip-backup`
+  ile hazırlanır. `PREPARE_SERVER_SWITCH_TARGET:<sha>` ve kullanıcı verisi bulunmadığına dair
+  `CONFIRM_NO_REAL_USER_DATA_SKIP_BACKUP:<sha>` onayları process-scoped olmalıdır. Bu kip public
+  monitor/Cloudflare/provider backup/schedule reconcile çalıştırmaz ve timer durumunu değiştirmez.
 - Eski **ve** yeni sistem exact release SHA/image digest ile `CUTOVER_WRITE_MODE=blocked` yapılır;
   dışarıdan write/callback 503 ve worker quiescence kanıtlanır. İki host aynı anda enabled olamaz.
 - `CUTOVER_CONTROL_PLANE_COMMISSIONING` kaynakta daima `false` kalır. Yalnız restore edilmiş hedefte,
@@ -521,6 +543,11 @@ parola ve tam email adresi içermez.
 
 ### T0–T0+60 dakika — blocked gözlem
 
+- `attest-server-switch-post-dns-soak.sh`, signed DNS receipt doğrulama anını T0 alarak en az 3600
+  saniye çalışır. En fazla 60 saniye aralıkla target runtime/blocked/image/marker/reservation,
+  candidate-origin revocation, fresh monitor, Cloudflare health ve exact dört proxied A kaydını tekrar
+  okur; sample gap 120 saniyeyi aşamaz. PASS JSON + detached imza exact DNS/candidate/commissioning
+  digestlerini bağlamadan write-enable kanıtı oluşmaz.
 - Login read/session bootstrap, tenant çözümü ve health kontrolleri yapılır.
 - Signed SendGrid callback 503 retry davranışı ve provider backlog gözlenir.
 - SHA/image digest, DB/Redis/worker/frontend, queue, cert, disk/memory, Sentry ve uptime green olur.
@@ -544,6 +571,35 @@ tamamlanana dek silinmez. Script dışı `.env` veya genel write-mode enable byp
 yasaktır. Eski ve yeni origin hiçbir anda eşzamanlı write kabul etmez.
 Blocked gözlem bitince hedefteki commissioning bayrağı `false` yapılır ve dışarıdan tekrar read-back
 edilir; write-mode enable kararı bundan sonra alınır.
+
+60 dakikalık signed soak PASS olduktan ve bütün GO sahipleri hazırlandıktan sonra trusted workstation
+son action-time gate'ini üretir:
+
+```bash
+./scripts/attest-server-switch-write-activation.sh \
+  --expected-sha <tam-sha> --target-ip <candidate-ip> \
+  --ssh-alias neryth-candidate \
+  --post-dns-soak <absolute-post-dns-soak.json> \
+  --post-dns-soak-signature <absolute-post-dns-soak.json.asc> \
+  --token-env-file <absolute-cloudflare-token.env> \
+  --output <absolute-write-activation-fresh-run-id.json>
+```
+
+Attester signed soak'ı yeniden doğrular; Cloudflare API'de exact dört sabit A record ID/name,
+target IP, `proxied=true`, `ttl=1` inventory'sini ve pinned SSH/deploy lock altında target
+SHA/IP/host identity/images, blocked mode, commissioning=false, candidate exception revocation,
+write-boundary marker ve rollback reservation yokluğunu yeniden okur. Rastgele 64-hex nonce'lu local
+RELEASE-signed kanıtı owner-only üretir ve yalnız attestation+detached imzayı SSH stdin ile canonical
+`server-switch-write-activation-evidence/` target dizinine aktarır. Cloudflare tokenı ve RELEASE private
+key targeta gönderilmez. Target runtime örneği önce, Cloudflare inventory en son ve 10 saniye total
+deadline ile alınır; provider read-back tamamlanma zamanı signed `sampledAt/observedAt` olur ve target
+örneği bu ana göre en fazla 15 saniye eski kabul edilir. Snapshot tam 60 saniye geçerlidir;
+dry-run+apply bu pencere içinde bitmelidir.
+Snapshot apply'den önce expire olursa canonical hedef körlemesine silinmez: attester target deploy lock
+altında eski RELEASE imzasını, owner-only dosya sözleşmesini ve expiry'yi doğrular; exact nonce'a bağlı
+`server-switch-write-activation-expired-<nonce>/` audit dizinine atomik/no-clobber taşır ve ancak sonra
+fresh nonce yayınlar. Canlı veya doğrulanamayan canonical kanıt yeni snapshot üretimini fail-closed keser.
+
 Enable scripti deploy ile aynı lock’u alır ve release manifestindeki immutable backend/worker image
 ID’lerini override olarak kullanır. Caddy önce durdurulur; backend exact identity/health/mode kontrolleri
 geçmeden worker başlatılmaz. Worker başlamadan hemen önce owner-only `0400` canonical
@@ -566,7 +622,9 @@ Tüm gate sahipleri GO vermeden aşağıdaki komut çalışmaz:
   --candidate-revocation-evidence <absolute-origin-revocation.json> \
   --candidate-revocation-signature <absolute-origin-revocation.json.asc> \
   --cloudflare-dns-receipt <absolute-cutover-dns.json> \
-  --cloudflare-dns-signature <absolute-cutover-dns.json.asc>
+  --cloudflare-dns-signature <absolute-cutover-dns.json.asc> \
+  --post-dns-soak-attestation <absolute-post-dns-soak.json> \
+  --post-dns-soak-signature <absolute-post-dns-soak.json.asc>
 
 # Dry-run makbuzu incelenip o anda açık onay verildikten sonra:
 ./scripts/set-cutover-write-mode.sh --apply \
@@ -579,14 +637,27 @@ Tüm gate sahipleri GO vermeden aşağıdaki komut çalışmaz:
   --candidate-revocation-signature <absolute-origin-revocation.json.asc> \
   --cloudflare-dns-receipt <absolute-cutover-dns.json> \
   --cloudflare-dns-signature <absolute-cutover-dns.json.asc> \
+  --post-dns-soak-attestation <absolute-post-dns-soak.json> \
+  --post-dns-soak-signature <absolute-post-dns-soak.json.asc> \
   --approval-token <dry-run-tek-kullanimlik-token>
 ```
 
 Token yalnız 15 dakika geçerlidir ve SHA, mevcut/hedef kip, `.env`, release manifesti, runtime
-image ID’leri, target v4, recovery-key revocation live read-back, candidate, direct-origin revocation
-ve signed DNS receipt digest'lerine bağlıdır; apply hemen önce TOCTOU recheck yapar. Backend/worker restart, health ve
+image ID’leri, target v4, recovery-key revocation live read-back, üç commissioning fazı, candidate,
+direct-origin revocation, signed DNS receipt, tam post-DNS soak ve canonical write-activation
+attestation/signature/nonce/expiry digest'lerine bağlıdır; activation gate'in 60 saniyelik süresi approval
+tokenın 15 dakikalık süresinden daha baskındır. Apply hemen önce TOCTOU recheck yapar, nonce'u atomik
+`server-switch-write-activation-consumed-<nonce>/` audit dizinine taşıyarak tek kullanımlık tüketir ve
+consumption marker üretir. Snapshot tüketildikten sonra ilk runtime/env mutasyonundan önce hata olursa
+kök neden giderilir ve trusted workstation attester yeni output/run-id ile fresh nonce üretir; consumed
+audit dizinleri ve önceki local kanıtlar silinmez, yeniden adlandırılmaz veya overwrite edilmez.
+Backend/worker restart, health ve
 env atomicity doğrulanır. İlk kontrollü yazma tenant A test iş
 emridir; tenant B’den görünmediği kanıtlanır. Sonra gerçek trafik açılır.
+
+Enable sonrası trusted workstation aynı dört Cloudflare record ID/name için exact target IP,
+`proxied=true`, `ttl=1` API read-back'ini tekrar tamamlar. Generic health/TLS bu kontrolün yerine geçmez
+ve Cloudflare tokenı targeta taşınmaz.
 
 ### T0+60 dakika–04:00 — Forward validation
 

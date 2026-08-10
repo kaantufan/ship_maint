@@ -4,6 +4,7 @@
 
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import https from 'node:https';
 import {
   existsSync, lstatSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs';
@@ -136,6 +137,125 @@ function nextTurnstileToken() {
 let baseUrl = '';
 let csrfCookie = '';
 let csrfToken = '';
+let candidateTransport = null;
+const PUBLIC_COMMISSION_ORIGIN = 'https://app.neryth.com';
+const MAX_CANDIDATE_RESPONSE_BYTES = 1024 * 1024;
+
+function isCanonicalPublicIpv4(value) {
+  if (typeof value !== 'string') return false;
+  const parts = value.split('.');
+  if (!(parts.length === 4 && parts.every((part) => /^(0|[1-9][0-9]{0,2})$/.test(part) && Number(part) <= 255))) return false;
+  const octets = parts.map(Number);
+  return octets[0] >= 1 && octets[0] <= 223
+    && octets[0] !== 10 && octets[0] !== 127
+    && !(octets[0] === 169 && octets[1] === 254)
+    && !(octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31)
+    && !(octets[0] === 192 && octets[1] === 168);
+}
+
+function validateCandidateTransport() {
+  const manifestPath = process.env.COMMISSION_CANDIDATE_MANIFEST ?? '';
+  const expectedSha = process.env.COMMISSION_CANDIDATE_EXPECTED_SHA ?? '';
+  const attestation = process.env.COMMISSION_CANDIDATE_ORIGIN_ATTESTATION ?? '';
+  const supplied = [manifestPath, expectedSha, attestation].filter(Boolean).length;
+  if (supplied === 0) return null;
+  if (supplied !== 3) throw new Error('Candidate commissioning requires manifest, exact SHA, and origin attestation together.');
+  for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) {
+    if (process.env[name]) throw new Error('Candidate commissioning refuses proxy environment configuration.');
+  }
+  if (!isAbsolute(manifestPath) || !existsSync(manifestPath)) {
+    throw new Error('COMMISSION_CANDIDATE_MANIFEST must be an existing absolute owner-only file.');
+  }
+  const metadata = lstatSync(manifestPath);
+  if (metadata.isSymbolicLink() || !metadata.isFile() || (metadata.mode & 0o077) !== 0
+    || (typeof process.getuid === 'function' && metadata.uid !== process.getuid()) || metadata.size > 128 * 1024) {
+    throw new Error('COMMISSION_CANDIDATE_MANIFEST must be an owner-owned regular owner-only file.');
+  }
+  if (!/^[a-f0-9]{40}$/.test(expectedSha) || expectedSha !== sha) {
+    throw new Error('Candidate commissioning expected SHA must exactly match the checked-out release.');
+  }
+  if (!/^[A-Za-z0-9_-]{43,128}$/.test(attestation)) {
+    throw new Error('Candidate commissioning requires a bounded in-memory origin attestation.');
+  }
+  let manifest;
+  try { manifest = JSON.parse(readFileSync(manifestPath, 'utf8')); } catch { throw new Error('Candidate commissioning manifest is invalid JSON.'); }
+  if (manifest?.schemaVersion !== 1 || manifest?.profile !== 'server-switch-candidate-100vu'
+    || manifest.expectedSha !== sha || manifest.target?.origin !== PUBLIC_COMMISSION_ORIGIN
+    || manifest.target?.hostname !== 'app.neryth.com' || !isCanonicalPublicIpv4(manifest.target?.ip)) {
+    throw new Error('Candidate commissioning manifest is not bound to the exact app.neryth.com target.');
+  }
+  secretValues.push(attestation);
+  return { hostname: manifest.target.hostname, targetIp: manifest.target.ip, attestation };
+}
+
+function candidateHttpsRequest(url, { method, headers, body, signal }) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const parsed = new URL(url);
+    if (!candidateTransport || parsed.origin !== PUBLIC_COMMISSION_ORIGIN || parsed.hostname !== candidateTransport.hostname) {
+      rejectPromise(new Error('Candidate commissioning rejected an unpinned destination.'));
+      return;
+    }
+    let settled = false;
+    const reject = (error) => { if (!settled) { settled = true; rejectPromise(error); } };
+    const request = https.request({
+      protocol: 'https:', hostname: candidateTransport.hostname, port: 443,
+      path: `${parsed.pathname}${parsed.search}`, method, headers,
+      servername: candidateTransport.hostname, rejectUnauthorized: true,
+      lookup(hostname, _options, callback) {
+        if (hostname !== candidateTransport.hostname) {
+          callback(new Error('Candidate commissioning DNS lookup hostname drifted.'));
+          return;
+        }
+        callback(null, candidateTransport.targetIp, 4);
+      },
+    }, (response) => {
+      const contentLength = Number(response.headers['content-length'] ?? 0);
+      if (Number.isFinite(contentLength) && contentLength > MAX_CANDIDATE_RESPONSE_BYTES) {
+        response.resume();
+        reject(new Error('Candidate commissioning response exceeded the size limit.'));
+        return;
+      }
+      const chunks = [];
+      let responseBytes = 0;
+      response.on('data', (chunk) => {
+        responseBytes += chunk.length;
+        if (responseBytes > MAX_CANDIDATE_RESPONSE_BYTES) {
+          response.destroy();
+          reject(new Error('Candidate commissioning response exceeded the size limit.'));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      response.once('error', reject);
+      response.on('end', () => {
+        if (settled) return;
+        settled = true;
+        const setCookie = response.headers['set-cookie'];
+        resolvePromise({
+          status: response.statusCode ?? 0,
+          headers: {
+            getSetCookie: () => (Array.isArray(setCookie) ? setCookie : setCookie ? [setCookie] : []),
+            get: (name) => {
+              const value = response.headers[String(name).toLowerCase()];
+              return Array.isArray(value) ? value.join(', ') : value ?? null;
+            },
+          },
+          json: async () => JSON.parse(Buffer.concat(chunks).toString('utf8')),
+        });
+      });
+    });
+    request.once('socket', (socket) => socket.once('secureConnect', () => {
+      const peer = socket.remoteAddress?.replace(/^::ffff:/, '');
+      if (peer !== candidateTransport.targetIp) request.destroy(new Error('Candidate commissioning TLS peer drifted from the pinned target IP.'));
+    }));
+    request.once('error', reject);
+    const abort = () => request.destroy(new Error('The commissioning request was aborted.'));
+    signal?.addEventListener('abort', abort, { once: true });
+    request.once('close', () => signal?.removeEventListener('abort', abort));
+    if (body !== undefined) request.write(body);
+    request.end();
+  });
+}
 
 function captureCsrf(headers) {
   const raw = typeof headers.getSetCookie === 'function'
@@ -157,6 +277,7 @@ async function request(name, path, {
   const headers = { accept: 'application/json' };
   if (body !== undefined) headers['content-type'] = 'application/json';
   if (token) headers.authorization = `Bearer ${token}`;
+  if (candidateTransport) headers['x-neryth-origin-attestation'] = candidateTransport.attestation;
   if (csrfToken && !['GET', 'HEAD'].includes(method)) {
     headers.cookie = csrfCookie;
     headers['x-csrf-token'] = csrfToken;
@@ -165,13 +286,16 @@ async function request(name, path, {
   const timer = setTimeout(() => controller.abort(), 15_000);
   let response;
   try {
-    response = await fetch(`${baseUrl}${path}`, {
+    const requestInit = {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       redirect: 'manual',
       signal: controller.signal,
-    });
+    };
+    response = candidateTransport
+      ? await candidateHttpsRequest(`${baseUrl}${path}`, requestInit)
+      : await fetch(`${baseUrl}${path}`, requestInit);
   } finally {
     clearTimeout(timer);
   }
@@ -336,6 +460,16 @@ if (mode === 'live') {
   const localHttp = parsed.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(parsed.hostname)
     && process.env.COMMISSION_ALLOW_HTTP_LOCALHOST === 'true';
   if (parsed.protocol !== 'https:' && !localHttp) throw new Error('Live commissioning requires HTTPS.');
+  candidateTransport = validateCandidateTransport();
+  if (!localHttp && parsed.origin !== PUBLIC_COMMISSION_ORIGIN) {
+    throw new Error('Live commissioning origin must be exactly https://app.neryth.com.');
+  }
+  if (!localHttp && !candidateTransport) {
+    throw new Error('Live commissioning requires the complete pinned candidate transport binding.');
+  }
+  if (candidateTransport && (localHttp || parsed.origin !== PUBLIC_COMMISSION_ORIGIN)) {
+    throw new Error('Candidate commissioning requires the exact public app origin with pinned transport.');
+  }
   if (phase === 'reset' && (!requireManualAssertions || !manualAssertionsPass)) {
     throw new Error('Live reset commissioning requires every manual mail assertion to be pass and COMMISSION_REQUIRE_MANUAL_ASSERTIONS=true.');
   }

@@ -16,6 +16,37 @@ function remoteBody(label) {
   return match[1];
 }
 
+function candidateSampleRemoteFixture(t) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-candidate-live-sample-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const project = path.join(dir, 'neryth');
+  const bin = path.join(dir, 'bin');
+  fs.mkdirSync(path.join(project, 'scripts'), { recursive: true });
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(project, 'scripts/sample-server-switch-candidate-resources.sh'), `#!/bin/sh
+printf '%s\\n' '{"schemaVersion":1,"kind":"server-switch-candidate-resource-sample","releaseSha":"${sha}","images":{"backend":"sha256:${'b'.repeat(64)}","frontend":"sha256:${'c'.repeat(64)}","worker":"sha256:${'d'.repeat(64)}"}}'
+`, { mode: 0o700 });
+  fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/sh
+if [ "$1" = context ]; then
+  [ "$2" != show ] || { printf 'default\\n'; exit 0; }
+  printf '[{"Name":"default","Endpoints":{"docker":{"Host":"unix:///var/run/docker.sock","SkipTLSVerify":false}}}]\\n'
+elif [ "$1" = compose ]; then
+  printf 'backend-id\\n'
+elif [ "$1" = inspect ]; then
+  printf '%b' "${'$'}{FAKE_BACKEND_COMMISSIONING_LINES:-CUTOVER_CONTROL_PLANE_COMMISSIONING=false\\n}"
+fi
+`, { mode: 0o700 });
+  const body = remoteBody('REMOTE_CANDIDATE_SAMPLE').split('/home/nerythdeploy/neryth').join(project);
+  const run = (envLines, runtimeLines = 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false\n') => {
+    fs.writeFileSync(path.join(project, '.env'), envLines, { mode: 0o600 });
+    return spawnSync('bash', ['-s', '--', project, sha], {
+      input: body, encoding: 'utf8',
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_BACKEND_COMMISSIONING_LINES: runtimeLines },
+    });
+  };
+  return { run };
+}
+
 function fixture(overrides = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-candidate-receipt-'));
   fs.chmodSync(dir, 0o700);
@@ -32,16 +63,27 @@ fi
 case "$*" in
   *"predeploy_20260809_100000"*)
     cat >/dev/null
-    printf '%s\\n' '{"schemaVersion":1,"kind":"server-switch-candidate-origin-revocation-runtime","expectedSha":"${sha}","frontendImage":"sha256:${'c'.repeat(64)}","sourceCidr":"127.0.0.1/32","attestation":"disabled","envKeysAbsent":true,"observedAt":"2026-08-09T00:00:00Z"}'
+    printf '%s\\n' '{"schemaVersion":1,"kind":"server-switch-candidate-origin-revocation-runtime","expectedSha":"${sha}","frontendImage":"sha256:${'c'.repeat(64)}","backendImage":"sha256:${'b'.repeat(64)}","commissioning":false,"sourceCidr":"127.0.0.1/32","attestation":"disabled","envKeysAbsent":true,"observedAt":"2026-08-09T00:00:00Z"}'
     exit 0 ;;
   *"bash -s"*) cat >/dev/null ;;
 esac
-printf '%s\\n' '{"schemaVersion":1,"kind":"server-switch-candidate-resource-sample","releaseSha":"${sha}","images":{"backend":"sha256:${'b'.repeat(64)}","frontend":"sha256:${'c'.repeat(64)}","worker":"sha256:${'d'.repeat(64)}"}}'
+printf '%s\\n' '{"schemaVersion":1,"kind":"server-switch-candidate-resource-sample","releaseSha":"${sha}","images":{"backend":"sha256:${'b'.repeat(64)}","frontend":"sha256:${'c'.repeat(64)}","worker":"sha256:${'d'.repeat(64)}"},"commissioning":false}'
 `, { mode: 0o700 });
   const receipt = path.join(dir, 'receipt.json');
   const signature = path.join(dir, 'receipt.json.asc');
   const revocationEvidence = path.join(dir, 'revocation.json');
   const revocationSignature = `${revocationEvidence}.asc`;
+  const commissioning = [];
+  for (const phase of ['provision', 'activate', 'reset']) {
+    const evidence = path.join(dir, `commission-identity-email-${phase}-${sha}.json`);
+    const revocation = path.join(dir, `commission-origin-revocation-${phase}-${sha}.json`);
+    fs.writeFileSync(evidence, JSON.stringify({ schema_version: 1, kind: 'identity-email-commissioning', mode: 'live', phase, status: 'passed', release_sha: sha }), { mode: 0o600 });
+    const evidenceSha256 = require('node:crypto').createHash('sha256').update(fs.readFileSync(evidence)).digest('hex');
+    fs.writeFileSync(revocation, JSON.stringify({ schemaVersion: 1, kind: 'server-switch-commissioning-origin-revocation', expectedSha: sha, phase, commissioning: false, target: { ip: '203.0.113.44', hostname: 'app.neryth.com' }, runResult: `PASSED_COMMISSIONING_${phase}`, commissionEvidenceSha256: evidenceSha256 }), { mode: 0o600 });
+    fs.writeFileSync(`${revocation}.asc`, 'phase signature', { mode: 0o600 });
+    const digest = (file) => require('node:crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    commissioning.push({ phase, evidenceSha256, revocationEvidenceSha256: digest(revocation), revocationSignatureSha256: digest(`${revocation}.asc`) });
+  }
   const createdAt = overrides.createdAt || new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
   const revokedAt = overrides.revokedAt || createdAt;
   const recoveryKeyRevocation = {
@@ -59,6 +101,23 @@ printf '%s\\n' '{"schemaVersion":1,"kind":"server-switch-candidate-resource-samp
       releaseEvidencePublicKeyPresent: true,
     },
   };
+  for (const item of commissioning) {
+    const phase = item.phase;
+    const evidence = path.join(dir, `commission-identity-email-${phase}-${sha}.json`);
+    const revocation = path.join(dir, `commission-origin-revocation-${phase}-${sha}.json`);
+    fs.writeFileSync(revocation, JSON.stringify({
+      schemaVersion: 1, kind: 'server-switch-commissioning-origin-revocation', expectedSha: sha, phase, commissioning: false,
+      target: { ip: '203.0.113.44', hostname: 'app.neryth.com' }, images: {
+        backend: `sha256:${'b'.repeat(64)}`, frontend: `sha256:${'c'.repeat(64)}`, worker: `sha256:${'d'.repeat(64)}`,
+      }, revokedAt: createdAt, runResult: `PASSED_COMMISSIONING_${phase}`,
+      commissionEvidenceSha256: require('node:crypto').createHash('sha256').update(fs.readFileSync(evidence)).digest('hex'),
+      runtime: { frontendRecreated: true, envKeysAbsent: true, sourceCidr: '127.0.0.1/32', attestation: 'disabled' },
+      negativeProbes: { noHeader: 'CONNECTION_ABORTED', wrongHeader: 'CONNECTION_ABORTED' },
+      cloudflareHealth: { status: 200, server: 'cloudflare', cfRayPresent: true }, secretTransferRemoved: true, recoveryKeyRevocation,
+    }), { mode: 0o600 });
+    const digest = (file) => require('node:crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    item.evidenceSha256 = digest(evidence); item.revocationEvidenceSha256 = digest(revocation); item.revocationSignatureSha256 = digest(`${revocation}.asc`);
+  }
   const core = {
     schemaVersion: 1,
     kind: 'server-switch-candidate-gate',
@@ -84,6 +143,7 @@ printf '%s\\n' '{"schemaVersion":1,"kind":"server-switch-candidate-resource-samp
       maxMemoryUsedPercent: 60, maxDiskUsedPercent: 50, maxContainerMemoryUsedPercent: 40,
     },
     recoveryKeyRevocation,
+    commissioning,
   };
   const sortValue = (value) => Array.isArray(value) ? value.map(sortValue)
     : value && typeof value === 'object'
@@ -92,7 +152,7 @@ printf '%s\\n' '{"schemaVersion":1,"kind":"server-switch-candidate-resource-samp
   const coreSha = require('node:crypto').createHash('sha256')
     .update(`${JSON.stringify(sortValue(core))}\n`).digest('hex');
   const revocation = {
-    schemaVersion: 1, kind: 'server-switch-candidate-origin-revocation', expectedSha: sha,
+    schemaVersion: 1, kind: 'server-switch-candidate-origin-revocation', expectedSha: sha, commissioning: false,
     target: { ip: '203.0.113.44', hostname: 'app.neryth.com', sshAlias: 'neryth-candidate', repoPath: '/home/nerythdeploy/neryth' },
     images: core.images, revokedAt, runResult: 'PASS', candidateCoreSha256: coreSha,
     runtime: { frontendRecreated: true, envKeysAbsent: true, sourceCidr: '127.0.0.1/32', attestation: 'disabled' },
@@ -114,7 +174,8 @@ printf '%s\\n' '{"schemaVersion":1,"kind":"server-switch-candidate-resource-samp
 function run(item, targetIp = '203.0.113.44') {
   return spawnSync('bash', [script, '--expected-sha', sha, '--target-ip', targetIp,
     '--receipt', item.receipt, '--signature', item.signature,
-    '--revocation-evidence', item.revocationEvidence, '--revocation-signature', item.revocationSignature], {
+    '--revocation-evidence', item.revocationEvidence, '--revocation-signature', item.revocationSignature,
+    '--commissioning-evidence-dir', item.dir], {
     encoding: 'utf8',
     env: {
       ...process.env,
@@ -133,7 +194,7 @@ test('fresh exact signed receipt satisfies the read-only DNS gate', () => {
 test('receipt gate rejects target drift and stale evidence', () => {
   const targetResult = run(fixture(), '203.0.113.45');
   assert.notEqual(targetResult.status, 0);
-  assert.match(targetResult.stderr, /does not satisfy the DNS gate/);
+  assert.match(targetResult.stderr, /does not satisfy the DNS gate|Commissioning .* contract is invalid/);
 
   const stale = fixture({ createdAt: '2026-01-01T00:00:00Z' });
   const staleResult = run(stale);
@@ -200,5 +261,24 @@ test('verifier remote Docker readbacks reject ambient daemon and Compose routing
     });
     assert.notEqual(result.status, 0, label);
     assert.match(result.stderr, /inherited Docker\/Compose routing variable: COMPOSE_PROJECT_NAME/, label);
+  }
+});
+
+test('real verifier live-sample heredoc rejects true, missing and duplicate commissioning state', (t) => {
+  const item = candidateSampleRemoteFixture(t);
+  const valid = item.run('CUTOVER_CONTROL_PLANE_COMMISSIONING=false\n');
+  assert.equal(valid.status, 0, valid.stderr || valid.stdout);
+  assert.equal(JSON.parse(valid.stdout).commissioning, false);
+
+  for (const [label, envLines, runtimeLines] of [
+    ['env true', 'CUTOVER_CONTROL_PLANE_COMMISSIONING=true\n', 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false\n'],
+    ['env missing', 'OTHER=value\n', 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false\n'],
+    ['env duplicate', 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false\nCUTOVER_CONTROL_PLANE_COMMISSIONING=false\n', 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false\n'],
+    ['runtime true', 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false\n', 'CUTOVER_CONTROL_PLANE_COMMISSIONING=true\n'],
+    ['runtime missing', 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false\n', 'OTHER=value\n'],
+    ['runtime duplicate', 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false\n', 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false\nCUTOVER_CONTROL_PLANE_COMMISSIONING=false\n'],
+  ]) {
+    const result = item.run(envLines, runtimeLines);
+    assert.notEqual(result.status, 0, label);
   }
 });

@@ -64,6 +64,27 @@ describe('cutoverWriteGuard', () => {
     });
 
     it.each([
+        '/api/auth/login', '/api/tenant-access', '/api/auth/forgot-password',
+        '/api/register', '/api/personnel',
+        '/api/auth/verify-email', '/api/auth/set-password', '/api/auth/change-password',
+        '/api/auth/reset-password',
+    ])('allows only an exact tenant commissioning POST %s while blocked', (path) => {
+        const next = vi.fn();
+        createCutoverWriteGuard(() => 'blocked', () => true)(
+            { method: 'POST', path } as never, responseDouble() as never, next,
+        );
+        expect(next).toHaveBeenCalledOnce();
+    });
+
+    it.each(['PUT', 'PATCH', 'DELETE'])('keeps tenant commissioning path blocked for %s', (method) => {
+        const response = responseDouble();
+        createCutoverWriteGuard(() => 'blocked', () => true)(
+            { method, path: '/api/auth/login' } as never, response as never, vi.fn(),
+        );
+        expect(response.status).toHaveBeenCalledWith(503);
+    });
+
+    it.each([
         '/api/v1/auth/login',
         '/api/v1/auth/admin/logout',
         '/api/v1/auth/admin/passkeys/credential-1',

@@ -24,10 +24,12 @@ const recoverySubkey = '3'.repeat(40);
 const targetBackupSigner = '4'.repeat(40);
 const setId = 'predeploy_20260808_070000';
 const envForMode = (mode) => `CUTOVER_WRITE_MODE=${mode}
+CUTOVER_CONTROL_PLANE_COMMISSIONING=false
 SECRET_VALUE=never-print-this
 BACKUP_SIGNING_FINGERPRINT=${targetBackupSigner}
 BACKUP_GPG_RECIPIENT=${recoveryRecipient}
 BACKUP_GPG_ENCRYPTION_SUBKEY_FINGERPRINT=${recoverySubkey}
+WAL_LEGACY_SOURCE_SIGNING_FINGERPRINT=${sourceBackupSigner}
 `;
 
 function runtimeHarness(t, failFirstRestart = false, failWorkerRestart = false) {
@@ -49,11 +51,13 @@ function runtimeHarness(t, failFirstRestart = false, failWorkerRestart = false) 
     sha: expectedSha,
     images: { backend: backendImage, worker: workerImage, frontend: frontendImage },
   })}\n`, { mode: 0o600 });
-  const restoredAt = new Date(Date.now() - 180_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
-  const createdAt = new Date(Date.now() - 120_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
-  const recoveryRevokedAt = new Date(Date.now() - 150_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
-  const revokedAt = new Date(Date.now() - 90_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
-  const dnsCreatedAt = new Date(Date.now() - 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const restoredAt = new Date(Date.now() - 7_200_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const createdAt = new Date(Date.now() - 6_600_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const recoveryRevokedAt = new Date(Date.now() - 6_900_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const revokedAt = new Date(Date.now() - 6_000_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const dnsCreatedAt = new Date(Date.now() - 4_500_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const dnsSignatureVerifiedAt = new Date(Date.now() - 4_200_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const soakObservedAt = new Date(Date.now() - 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
   const targetRestoreEvidence = path.join(state, `server-switch-target-${setId}.json`);
   const targetRestoreSignature = `${targetRestoreEvidence}.asc`;
   const candidateReceipt = path.join(state, 'candidate-gate.json');
@@ -62,6 +66,11 @@ function runtimeHarness(t, failFirstRestart = false, failWorkerRestart = false) 
   const candidateRevocationSignature = `${candidateRevocationEvidence}.asc`;
   const cloudflareDnsReceipt = path.join(state, 'cloudflare-dns-cutover.json');
   const cloudflareDnsSignature = `${cloudflareDnsReceipt}.asc`;
+  const postDnsSoakAttestation = path.join(state, 'post-dns-soak.json');
+  const postDnsSoakSignature = `${postDnsSoakAttestation}.asc`;
+  const writeActivationDir = path.join(state, 'server-switch-write-activation-evidence');
+  const writeActivationAttestation = path.join(writeActivationDir, 'attestation.json');
+  const writeActivationSignature = `${writeActivationAttestation}.asc`;
   fs.writeFileSync(targetRestoreEvidence, `${JSON.stringify({
     version: 4,
     kind: 'server-switch-target-restore',
@@ -156,6 +165,31 @@ function runtimeHarness(t, failFirstRestart = false, failWorkerRestart = false) 
       releaseEvidencePublicKeyPresent: true,
     },
   };
+  const commissioning = [];
+  const commissioningFiles = [];
+  for (const phase of ['provision', 'activate', 'reset']) {
+    const evidence = path.join(state, `commission-identity-email-${phase}-${expectedSha}.json`);
+    const revocationEvidence = path.join(state, `commission-origin-revocation-${phase}-${expectedSha}.json`);
+    const revocationSignature = `${revocationEvidence}.asc`;
+    fs.writeFileSync(evidence, `${JSON.stringify({
+      schema_version: 1, kind: 'identity-email-commissioning', mode: 'live', phase,
+      status: 'passed', release_sha: expectedSha,
+    })}\n`, { mode: 0o600 });
+    fs.writeFileSync(revocationEvidence, `${JSON.stringify({
+      schemaVersion: 1, kind: 'server-switch-commissioning-origin-revocation', expectedSha,
+      phase, commissioning: false, target: { ip: targetIp, hostname: 'app.neryth.com' },
+      runResult: `PASSED_COMMISSIONING_${phase}`, commissionEvidenceSha256: fileSha256(evidence),
+    })}\n`, { mode: 0o600 });
+    fs.writeFileSync(revocationSignature, `${phase} commissioning revocation signature\n`, { mode: 0o600 });
+    commissioning.push({
+      phase, evidenceSha256: fileSha256(evidence),
+      revocationEvidenceSha256: fileSha256(revocationEvidence),
+      revocationSignatureSha256: fileSha256(revocationSignature),
+    });
+    commissioningFiles.push(evidence, revocationEvidence, revocationSignature);
+  }
+  const commissioningEvidenceSetSha256 = crypto.createHash('sha256').update(commissioningFiles
+    .map((file) => `${fileSha256(file)}  ${path.basename(file)}\n`).join('')).digest('hex');
   const candidateCore = {
     schemaVersion: 1,
     kind: 'server-switch-candidate-gate',
@@ -201,6 +235,7 @@ function runtimeHarness(t, failFirstRestart = false, failWorkerRestart = false) 
       resourceEvidenceSha256: '8'.repeat(64),
     },
     recoveryKeyRevocation,
+    commissioning,
   };
   const sortValue = (value) => Array.isArray(value) ? value.map(sortValue)
     : value && typeof value === 'object'
@@ -212,6 +247,7 @@ function runtimeHarness(t, failFirstRestart = false, failWorkerRestart = false) 
     schemaVersion: 1,
     kind: 'server-switch-candidate-origin-revocation',
     expectedSha,
+    commissioning: false,
     target: { ip: targetIp, hostname: 'app.neryth.com', sshAlias: 'neryth-candidate', repoPath: project },
     images: { backend: backendImage, worker: workerImage, frontend: frontendImage },
     revokedAt,
@@ -266,6 +302,69 @@ function runtimeHarness(t, failFirstRestart = false, failWorkerRestart = false) 
     },
   })}\n`, { mode: 0o600 });
   fs.writeFileSync(cloudflareDnsSignature, 'cloudflare dns signature\n', { mode: 0o600 });
+  const monitorMarker = path.join(state, 'last-monitor-success.json');
+  const monitorCompletedEpoch = Math.floor((Date.now() - 90_000) / 1000);
+  const monitorCompletedAt = new Date(monitorCompletedEpoch * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  fs.writeFileSync(monitorMarker, `${JSON.stringify({
+    version: 1, status: 'passed', sha: expectedSha,
+    completed_at: monitorCompletedAt, completed_epoch: monitorCompletedEpoch,
+  })}\n`, { mode: 0o600 });
+  fs.writeFileSync(postDnsSoakAttestation, `${JSON.stringify({
+    schemaVersion: 1, kind: 'server-switch-post-dns-soak-attestation', result: 'PASS',
+    observedFrom: dnsSignatureVerifiedAt, observedAt: soakObservedAt,
+    durationSeconds: Math.floor((Date.parse(soakObservedAt) - Date.parse(dnsSignatureVerifiedAt)) / 1000),
+    sampleCount: 70, maxSampleGapSeconds: 60,
+    dns: {
+      receiptSha256: fileSha256(cloudflareDnsReceipt), signatureSha256: fileSha256(cloudflareDnsSignature),
+      receiptCreatedAt: dnsCreatedAt, signatureVerifiedAt: dnsSignatureVerifiedAt,
+      direction: 'cutover', from: '86.105.4.3', to: targetIp,
+    },
+    cloudflareDnsInventory: {
+      zoneId: 'a'.repeat(32),
+      sha256: crypto.createHash('sha256').update(`${JSON.stringify(sortValue(records(targetIp).sort((a, b) => a.name.localeCompare(b.name))))}\n`).digest('hex'),
+      records: records(targetIp).sort((a, b) => a.name.localeCompare(b.name)),
+    },
+    target: {
+      ip: targetIp, expectedSha, hostname: targetHostname, machineIdSha256: fileSha256(machineIdFile),
+      hostIdentitySha256, sshAlias: 'neryth-candidate', repoPath: project,
+    },
+    images: { backend: backendImage, worker: workerImage, frontend: frontendImage },
+    writeMode: 'blocked', targetWriteBoundary: 'not-crossed', writeBoundaryMarkerAbsent: true,
+    rollbackReservationAbsent: true, candidateOriginRevoked: true, commissioning: false,
+    cloudflareHealth: { status: 200, server: 'cloudflare', cfRayPresent: true },
+    monitor: {
+      status: 'passed', sha: expectedSha, completedAt: monitorCompletedAt,
+      completedEpoch: monitorCompletedEpoch, sha256: fileSha256(monitorMarker),
+    },
+    commissioningEvidenceSetSha256,
+  })}\n`, { mode: 0o600 });
+  fs.writeFileSync(postDnsSoakSignature, 'post dns soak signature\n', { mode: 0o600 });
+  fs.mkdirSync(writeActivationDir, { mode: 0o700 });
+  const activationObservedEpoch = Math.floor(Date.now() / 1000) - 1;
+  const activationObservedAt = new Date(activationObservedEpoch * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const activationExpiresAt = new Date((activationObservedEpoch + 60) * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  fs.writeFileSync(writeActivationAttestation, `${JSON.stringify({
+    schemaVersion: 1, kind: 'server-switch-write-activation-attestation', result: 'PASS',
+    expectedSha, targetIp, nonce: 'e'.repeat(64), observedAt: activationObservedAt, expiresAt: activationExpiresAt,
+    postDnsSoak: {
+      attestationSha256: fileSha256(postDnsSoakAttestation), signatureSha256: fileSha256(postDnsSoakSignature),
+      observedAt: soakObservedAt,
+    },
+    cloudflareDnsInventory: {
+      zoneId: 'a'.repeat(32),
+      sampledAt: activationObservedAt,
+      sha256: crypto.createHash('sha256').update(`${JSON.stringify(sortValue(records(targetIp).sort((a, b) => a.name.localeCompare(b.name))))}\n`).digest('hex'),
+      records: records(targetIp).sort((a, b) => a.name.localeCompare(b.name)),
+    },
+    target: {
+      ip: targetIp, expectedSha, hostname: targetHostname, machineIdSha256: fileSha256(machineIdFile),
+      hostIdentitySha256, sshAlias: 'neryth-candidate', repoPath: project,
+    },
+    images: { backend: backendImage, worker: workerImage, frontend: frontendImage },
+    writeMode: 'blocked', commissioning: false, targetWriteBoundary: 'not-crossed',
+    writeBoundaryMarkerAbsent: true, rollbackReservationAbsent: true, candidateOriginRevoked: true,
+  })}\n`, { mode: 0o600 });
+  fs.writeFileSync(writeActivationSignature, 'write activation signature\n', { mode: 0o600 });
 
   const executable = (name, source) => {
     const file = path.join(fakeBin, name);
@@ -273,6 +372,12 @@ function runtimeHarness(t, failFirstRestart = false, failWorkerRestart = false) 
   };
   executable('flock', '#!/bin/sh\nexit 0\n');
   executable('sleep', '#!/bin/sh\nexit 0\n');
+  executable('mv', `#!/bin/bash
+args=()
+for arg do [ "$arg" = -T ] || args+=("$arg"); done
+exec /bin/mv "\${args[@]}"
+`);
+  executable('curl', '#!/bin/sh\nprintf "HTTP/2 200\\r\\nserver: cloudflare\\r\\ncf-ray: test-ray\\r\\n\\r\\n"\n');
   executable('sha256sum', '#!/bin/sh\nif [ "$#" -eq 0 ]; then exec /usr/bin/shasum -a 256; fi\nexec /usr/bin/shasum -a 256 "$1"\n');
   executable('gpg', `#!/bin/sh
 case " $* " in
@@ -305,6 +410,14 @@ elif printf '%s' "$*" | grep -q 'server-switch-write-boundary-crossed.json'; the
     :
   else
     exit 1
+  fi
+elif printf '%s' "$*" | grep -q 'server-switch-write-activation'; then
+  if printf '%s' "$last" | grep -q '/consumed.json$'; then
+    printf '400\n'
+  elif [ -d "$last" ]; then
+    printf '700\n'
+  else
+    printf '600\n'
   fi
 else
   printf '600\\n'
@@ -345,6 +458,8 @@ elif [ "$1" = inspect ]; then
     *".Image"*backend-id*) printf '${backendImage}\\n' ;;
     *".Image"*worker-id*) printf '${workerImage}\\n' ;;
     *".Image"*frontend-id*) printf '${frontendImage}\\n' ;;
+    *".Config.Env"*backend-id*)
+      printf '%b' "${'$'}{FAKE_BACKEND_COMMISSIONING_LINES:-CUTOVER_CONTROL_PLANE_COMMISSIONING=false\\n}" ;;
     *".Config.Env"*frontend-id*)
       printf 'SERVER_SWITCH_CANDIDATE_SOURCE_CIDR=127.0.0.1/32\\nSERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION=neryth-candidate-origin-access-disabled\\n' ;;
     *) printf 'healthy\\n' ;;
@@ -355,7 +470,9 @@ fi
     dir, project, state, fakeBin,
     targetRestoreEvidence, targetRestoreSignature, candidateReceipt, candidateSignature,
     candidateRevocationEvidence, candidateRevocationSignature, cloudflareDnsReceipt, cloudflareDnsSignature,
-    recoveryKeyRevocationReceipt, recoveryKeyRevocationDigest, machineIdFile,
+    postDnsSoakAttestation, postDnsSoakSignature, recoveryKeyRevocationReceipt,
+    recoveryKeyRevocationDigest, machineIdFile, monitorMarker, commissioningFiles,
+    writeActivationDir, writeActivationAttestation, writeActivationSignature,
   };
 }
 
@@ -385,11 +502,22 @@ function evidenceArgs(harness) {
     '--candidate-revocation-signature', harness.candidateRevocationSignature,
     '--cloudflare-dns-receipt', harness.cloudflareDnsReceipt,
     '--cloudflare-dns-signature', harness.cloudflareDnsSignature,
+    '--post-dns-soak-attestation', harness.postDnsSoakAttestation,
+    '--post-dns-soak-signature', harness.postDnsSoakSignature,
   ];
 }
 
 function fileSha256(file) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+function republishConsumedActivation(harness) {
+  const consumedDir = path.join(harness.state, `server-switch-write-activation-consumed-${'e'.repeat(64)}`);
+  fs.mkdirSync(harness.writeActivationDir, { mode: 0o700 });
+  fs.copyFileSync(path.join(consumedDir, 'attestation.json'), harness.writeActivationAttestation);
+  fs.copyFileSync(path.join(consumedDir, 'attestation.json.asc'), harness.writeActivationSignature);
+  fs.chmodSync(harness.writeActivationAttestation, 0o600);
+  fs.chmodSync(harness.writeActivationSignature, 0o600);
 }
 
 function prepareApproval(harness, mode = 'enabled') {
@@ -445,6 +573,40 @@ test('only blocked or enabled are accepted and the env key cannot be duplicated'
   assert.match(source, /CUTOVER_WRITE_MODE/);
   assert.match(source, /duplicate|exactly one/i);
   assert.match(source, /chmod 600/);
+});
+
+test('write-enable preflight rejects true, missing and duplicate commissioning state in .env and backend runtime', (t) => {
+  const falseLine = 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false\n';
+  for (const [label, mutateEnv, runtimeLines] of [
+    ['env true', (value) => value.replace(falseLine, 'CUTOVER_CONTROL_PLANE_COMMISSIONING=true\n'), falseLine],
+    ['env missing', (value) => value.replace(falseLine, ''), falseLine],
+    ['env duplicate', (value) => value.replace(falseLine, falseLine + falseLine), falseLine],
+    ['runtime true', (value) => value, 'CUTOVER_CONTROL_PLANE_COMMISSIONING=true\n'],
+    ['runtime missing', (value) => value, 'OTHER=value\n'],
+    ['runtime duplicate', (value) => value, falseLine + falseLine],
+  ]) {
+    const harness = runtimeHarness(t);
+    fs.writeFileSync(path.join(harness.project, '.env'), mutateEnv(envForMode('blocked')), { mode: 0o600 });
+    const result = runCutover(harness, [
+      '--dry-run', '--mode', 'enabled', '--expected-sha', expectedSha, ...evidenceArgs(harness),
+    ], { FAKE_BACKEND_COMMISSIONING_LINES: runtimeLines });
+    assert.notEqual(result.status, 0, label);
+    assert.match(result.stderr, /exactly one disabled commissioning flag/, label);
+    assert.equal(fs.existsSync(path.join(harness.dir, 'restart-count')), false, label);
+  }
+});
+
+test('apply rechecks backend commissioning state after approval and before mutation', (t) => {
+  const harness = runtimeHarness(t);
+  const token = prepareApproval(harness);
+  const result = runCutover(harness, [
+    '--apply', '--mode', 'enabled', '--expected-sha', expectedSha,
+    ...evidenceArgs(harness), '--approval-token', token,
+  ], { FAKE_BACKEND_COMMISSIONING_LINES: 'CUTOVER_CONTROL_PLANE_COMMISSIONING=true\n' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /exactly one disabled commissioning flag|Commissioning flag changed/);
+  assert.equal(fs.readFileSync(path.join(harness.project, '.env'), 'utf8'), envForMode('blocked'));
+  assert.equal(fs.existsSync(path.join(harness.dir, 'restart-count')), false);
 });
 
 test('inherited environment cannot redirect cutover mutations to another Compose project or daemon', (t) => {
@@ -525,7 +687,20 @@ test('runtime switch changes only the mode, keeps a 0600 backup, and never print
   assert.equal(marker.targetReleaseSha, expectedSha);
   assert.equal(marker.status, 'crossed');
   assert.equal(marker.workerStartState, 'pending');
+  assert.equal(marker.evidence.writeActivationAttestationSha256, fileSha256(
+    path.join(harness.state, `server-switch-write-activation-consumed-${'e'.repeat(64)}`, 'attestation.json'),
+  ));
+  assert.equal(marker.evidence.writeActivationSignatureSha256, fileSha256(
+    path.join(harness.state, `server-switch-write-activation-consumed-${'e'.repeat(64)}`, 'attestation.json.asc'),
+  ));
+  assert.equal(marker.evidence.writeActivationNonce, 'e'.repeat(64));
   assert.equal(fs.statSync(markerPath).mode & 0o777, 0o400);
+  assert.equal(fs.existsSync(harness.writeActivationDir), false);
+  const consumedDir = path.join(harness.state, `server-switch-write-activation-consumed-${'e'.repeat(64)}`);
+  const consumed = JSON.parse(fs.readFileSync(path.join(consumedDir, 'consumed.json'), 'utf8'));
+  assert.equal(consumed.status, 'consumed');
+  assert.equal(consumed.nonce, 'e'.repeat(64));
+  assert.equal(fs.statSync(path.join(consumedDir, 'consumed.json')).mode & 0o777, 0o400);
   assert.doesNotMatch(result.stdout + result.stderr, /never-print-this/);
   const backups = fs.readdirSync(harness.state).filter((name) => name.startsWith('env-before-cutover-'));
   assert.equal(backups.length, 1);
@@ -614,9 +789,9 @@ test('tampered, symlinked or wrong-release boundary markers fail closed', (t) =>
     fs.chmodSync(markerPath, 0o600);
     fs.writeFileSync(markerPath, `${JSON.stringify(marker)}\n`, { mode: 0o400 });
     fs.chmodSync(markerPath, 0o400);
-    const retryToken = prepareApproval(harness);
-    const retried = runCutover(harness, ['--apply', '--mode', 'enabled', '--expected-sha', expectedSha,
-      ...evidenceArgs(harness), '--approval-token', retryToken]);
+    republishConsumedActivation(harness);
+    const retried = runCutover(harness, ['--dry-run', '--mode', 'enabled', '--expected-sha', expectedSha,
+      ...evidenceArgs(harness)]);
     assert.notEqual(retried.status, 0, label);
     assert.match(retried.stderr, /marker is tampered or belongs to another release/, label);
     assert.equal(fs.readFileSync(path.join(harness.project, '.env'), 'utf8'), envForMode('blocked'), label);
@@ -627,9 +802,8 @@ test('tampered, symlinked or wrong-release boundary markers fail closed', (t) =>
   const symlinkTarget = path.join(symlinkHarness.state, 'attacker-controlled-marker.json');
   fs.writeFileSync(symlinkTarget, '{}\n', { mode: 0o400 });
   fs.symlinkSync(symlinkTarget, symlinkMarker);
-  const symlinkToken = prepareApproval(symlinkHarness);
-  const symlinkResult = runCutover(symlinkHarness, ['--apply', '--mode', 'enabled', '--expected-sha', expectedSha,
-    ...evidenceArgs(symlinkHarness), '--approval-token', symlinkToken]);
+  const symlinkResult = runCutover(symlinkHarness, ['--dry-run', '--mode', 'enabled', '--expected-sha', expectedSha,
+    ...evidenceArgs(symlinkHarness)]);
   assert.notEqual(symlinkResult.status, 0);
   assert.match(symlinkResult.stderr, /marker is unsafe/);
   assert.equal(fs.readFileSync(path.join(symlinkHarness.project, '.env'), 'utf8'), envForMode('blocked'));
@@ -661,7 +835,7 @@ test('dry-run creates a fresh exact-state approval without changing env or resta
   assert.equal(fs.existsSync(path.join(harness.dir, 'restart-count')), false);
   const approval = JSON.parse(fs.readFileSync(path.join(harness.state, 'cutover-write-mode-approval.json'), 'utf8'));
   assert.equal(approval.sha, expectedSha);
-  assert.equal(approval.version, 4);
+  assert.equal(approval.version, 6);
   assert.equal(approval.requestedMode, 'enabled');
   assert.equal(approval.currentMode, 'blocked');
   assert.equal(approval.targetIp, targetIp);
@@ -673,6 +847,13 @@ test('dry-run creates a fresh exact-state approval without changing env or resta
   assert.equal(approval.candidateRevocationSignatureSha256, fileSha256(harness.candidateRevocationSignature));
   assert.equal(approval.cloudflareDnsReceiptSha256, fileSha256(harness.cloudflareDnsReceipt));
   assert.equal(approval.cloudflareDnsSignatureSha256, fileSha256(harness.cloudflareDnsSignature));
+  assert.equal(approval.postDnsSoakAttestationSha256, fileSha256(harness.postDnsSoakAttestation));
+  assert.equal(approval.postDnsSoakSignatureSha256, fileSha256(harness.postDnsSoakSignature));
+  assert.equal(approval.writeActivationAttestationSha256, fileSha256(harness.writeActivationAttestation));
+  assert.equal(approval.writeActivationSignatureSha256, fileSha256(harness.writeActivationSignature));
+  assert.equal(approval.writeActivationNonce, 'e'.repeat(64));
+  assert.match(approval.writeActivationExpiresAt, /Z$/);
+  assert.match(approval.commissioningEvidenceSetSha256, /^[a-f0-9]{64}$/);
   assert.equal(approval.recoveryKeyRevocationReceiptSha256, fileSha256(harness.recoveryKeyRevocationReceipt));
   assert.equal(approval.recoveryKeyRevocationDigestSha256, fileSha256(harness.recoveryKeyRevocationDigest));
   assert.equal(approval.expiresAtEpoch - approval.issuedAtEpoch, 900);
@@ -723,7 +904,7 @@ test('enabled mode requires both signed evidence sets while blocked mode remains
     '--dry-run', '--mode', 'enabled', '--expected-sha', expectedSha,
   ]);
   assert.notEqual(missingEvidence.status, 0);
-  assert.match(missingEvidence.stderr, /requires signed target restore, candidate, origin-revocation and Cloudflare DNS cutover evidence/);
+  assert.match(missingEvidence.stderr, /requires signed target restore, candidate, origin-revocation, Cloudflare DNS and post-DNS soak evidence/);
   assert.equal(fs.existsSync(path.join(harness.dir, 'docker.log')), false);
 
   const blocked = runCutover(harness, [
@@ -894,4 +1075,183 @@ test('write enable rejects missing, stale or drifted recovery-key revocation and
     ...evidenceArgs(missingTargetSecret)], { FAKE_TARGET_SECRET_MISSING: '1' });
   assert.notEqual(targetResult.status, 0);
   assert.match(targetResult.stderr, /Target backup signer secret is absent/);
+});
+
+test('write enable requires a fresh signed post-DNS blocked soak of at least 3600 seconds', (t) => {
+  for (const [label, mutate, expectedError] of [
+    ['short soak', (proof) => { proof.durationSeconds = 3599; }, /at least 3600 seconds/],
+    ['future observation', (proof) => {
+      proof.observedAt = new Date(Date.now() + 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      proof.durationSeconds = Math.floor((Date.parse(proof.observedAt) - Date.parse(proof.observedFrom)) / 1000);
+    }, /stale or future-dated/],
+    ['reservation misuse', (proof) => { proof.rollbackReservationAbsent = false; }, /post-DNS soak attestation is invalid/],
+  ]) {
+    const harness = runtimeHarness(t);
+    const proof = JSON.parse(fs.readFileSync(harness.postDnsSoakAttestation, 'utf8'));
+    mutate(proof);
+    fs.writeFileSync(harness.postDnsSoakAttestation, `${JSON.stringify(proof)}\n`, { mode: 0o600 });
+    const result = runCutover(harness, [
+      '--dry-run', '--mode', 'enabled', '--expected-sha', expectedSha, ...evidenceArgs(harness),
+    ]);
+    assert.notEqual(result.status, 0, label);
+    assert.match(result.stderr, expectedError, label);
+  }
+});
+
+test('post-DNS soak is bound to exact DNS artifacts, release, IP and images', (t) => {
+  const cases = [
+    ['DNS receipt digest', (proof) => { proof.dns.receiptSha256 = 'f'.repeat(64); }],
+    ['DNS signature digest', (proof) => { proof.dns.signatureSha256 = 'e'.repeat(64); }],
+    ['release SHA', (proof) => { proof.target.expectedSha = 'd'.repeat(40); }],
+    ['target IP', (proof) => { proof.target.ip = '203.0.113.99'; }],
+    ['runtime image', (proof) => { proof.images.backend = `sha256:${'c'.repeat(64)}`; }],
+    ['Cloudflare inventory', (proof) => { proof.cloudflareDnsInventory.records[0].content = '86.105.4.3'; }],
+  ];
+  for (const [label, mutate] of cases) {
+    const harness = runtimeHarness(t);
+    const proof = JSON.parse(fs.readFileSync(harness.postDnsSoakAttestation, 'utf8'));
+    mutate(proof);
+    fs.writeFileSync(harness.postDnsSoakAttestation, `${JSON.stringify(proof)}\n`, { mode: 0o600 });
+    const result = runCutover(harness, [
+      '--dry-run', '--mode', 'enabled', '--expected-sha', expectedSha, ...evidenceArgs(harness),
+    ]);
+    assert.notEqual(result.status, 0, label);
+    assert.match(result.stderr, /post-DNS soak attestation is invalid/, label);
+  }
+});
+
+test('post-DNS soak is re-read exactly while a newer fresh monitor success remains valid', (t) => {
+  const artifactDrift = runtimeHarness(t);
+  const token = prepareApproval(artifactDrift);
+  fs.appendFileSync(artifactDrift.postDnsSoakAttestation, '\n');
+  const tampered = runCutover(artifactDrift, [
+    '--apply', '--mode', 'enabled', '--expected-sha', expectedSha,
+    ...evidenceArgs(artifactDrift), '--approval-token', token,
+  ]);
+  assert.notEqual(tampered.status, 0);
+  assert.match(tampered.stderr, /Signed write-activation attestation is invalid|approval request does not match the exact dry-run state/);
+
+  const monitorDrift = runtimeHarness(t);
+  const monitorToken = prepareApproval(monitorDrift);
+  const marker = JSON.parse(fs.readFileSync(monitorDrift.monitorMarker, 'utf8'));
+  marker.completed_epoch = Math.floor(Date.now() / 1000);
+  marker.completed_at = new Date(marker.completed_epoch * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  fs.writeFileSync(monitorDrift.monitorMarker, `${JSON.stringify(marker)}\n`, { mode: 0o600 });
+  const drifted = runCutover(monitorDrift, [
+    '--apply', '--mode', 'enabled', '--expected-sha', expectedSha,
+    ...evidenceArgs(monitorDrift), '--approval-token', monitorToken,
+  ]);
+  assert.equal(drifted.status, 0, drifted.stderr || drifted.stdout);
+});
+
+test('write enable requires a fresh exact signed activation snapshot and consumes its nonce once', (t) => {
+  for (const [label, mutate, expectedError] of [
+    ['missing canonical directory', (harness) => fs.rmSync(harness.writeActivationDir, { recursive: true }), /directory is missing or unsafe/],
+    ['commissioning drift', (harness) => {
+      const proof = JSON.parse(fs.readFileSync(harness.writeActivationAttestation, 'utf8'));
+      proof.commissioning = true;
+      fs.writeFileSync(harness.writeActivationAttestation, `${JSON.stringify(proof)}\n`, { mode: 0o600 });
+    }, /attestation is invalid/],
+    ['DNS drift', (harness) => {
+      const proof = JSON.parse(fs.readFileSync(harness.writeActivationAttestation, 'utf8'));
+      proof.cloudflareDnsInventory.records[0].content = '86.105.4.3';
+      fs.writeFileSync(harness.writeActivationAttestation, `${JSON.stringify(proof)}\n`, { mode: 0o600 });
+    }, /attestation is invalid/],
+    ['wrong TTL', (harness) => {
+      const proof = JSON.parse(fs.readFileSync(harness.writeActivationAttestation, 'utf8'));
+      proof.expiresAt = new Date(Date.parse(proof.observedAt) + 61_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      fs.writeFileSync(harness.writeActivationAttestation, `${JSON.stringify(proof)}\n`, { mode: 0o600 });
+    }, /exactly 60 seconds/],
+    ['expired', (harness) => {
+      const proof = JSON.parse(fs.readFileSync(harness.writeActivationAttestation, 'utf8'));
+      proof.observedAt = new Date(Date.now() - 120_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      proof.cloudflareDnsInventory.sampledAt = proof.observedAt;
+      proof.expiresAt = new Date(Date.parse(proof.observedAt) + 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      fs.writeFileSync(harness.writeActivationAttestation, `${JSON.stringify(proof)}\n`, { mode: 0o600 });
+    }, /stale or future-dated/],
+  ]) {
+    const harness = runtimeHarness(t);
+    mutate(harness);
+    const result = runCutover(harness, [
+      '--dry-run', '--mode', 'enabled', '--expected-sha', expectedSha, ...evidenceArgs(harness),
+    ]);
+    assert.notEqual(result.status, 0, label);
+    assert.match(result.stderr, expectedError, label);
+    assert.equal(fs.existsSync(path.join(harness.dir, 'restart-count')), false, label);
+  }
+
+  const collisionHarness = runtimeHarness(t);
+  const token = prepareApproval(collisionHarness);
+  const collision = path.join(collisionHarness.state, `server-switch-write-activation-consumed-${'e'.repeat(64)}`);
+  fs.mkdirSync(collision, { mode: 0o700 });
+  const replay = runCutover(collisionHarness, [
+    '--apply', '--mode', 'enabled', '--expected-sha', expectedSha,
+    ...evidenceArgs(collisionHarness), '--approval-token', token,
+  ]);
+  assert.notEqual(replay.status, 0);
+  assert.match(replay.stderr, /nonce has already been consumed/);
+  assert.match(fs.readFileSync(path.join(collisionHarness.project, '.env'), 'utf8'), /CUTOVER_WRITE_MODE=blocked/);
+  assert.equal(fs.existsSync(path.join(collisionHarness.dir, 'restart-count')), false);
+});
+
+test('apply rejects an activation snapshot changed after its approved dry-run', (t) => {
+  const harness = runtimeHarness(t);
+  const token = prepareApproval(harness);
+  fs.appendFileSync(harness.writeActivationAttestation, '\n');
+  const result = runCutover(harness, [
+    '--apply', '--mode', 'enabled', '--expected-sha', expectedSha,
+    ...evidenceArgs(harness), '--approval-token', token,
+  ]);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /approval request does not match the exact dry-run state/);
+  assert.equal(fs.existsSync(path.join(harness.dir, 'restart-count')), false);
+});
+
+test('source backup signer is pinned by target configuration and must equal recovery evidence', (t) => {
+  const harness = runtimeHarness(t);
+  const env = fs.readFileSync(path.join(harness.project, '.env'), 'utf8')
+    .replace(sourceBackupSigner, 'E'.repeat(40));
+  fs.writeFileSync(path.join(harness.project, '.env'), env, { mode: 0o600 });
+  const result = runCutover(harness, [
+    '--dry-run', '--mode', 'enabled', '--expected-sha', expectedSha, ...evidenceArgs(harness),
+  ]);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Configured source backup signer does not match the revocation receipt/);
+  assert.doesNotMatch(fs.readFileSync(script, 'utf8'), /F34E2739EDB8B735BEE388AED29E117601D4D873/);
+});
+
+test('write enable binds all three commissioning phases into candidate, soak and approval evidence', (t) => {
+  const harness = runtimeHarness(t);
+  fs.appendFileSync(harness.commissioningFiles[0], '\n');
+  const result = runCutover(harness, [
+    '--dry-run', '--mode', 'enabled', '--expected-sha', expectedSha, ...evidenceArgs(harness),
+  ]);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Commissioning provision (revocation contract|receipt digest binding) is invalid/);
+  const source = fs.readFileSync(script, 'utf8');
+  assert.match(source, /commissioningEvidenceSetSha256/);
+  assert.match(source, /commission-identity-email-\$\{phase\}-\$\{EXPECTED_SHA\}\.json/);
+  assert.match(source, /commission-origin-revocation-\$\{phase\}-\$\{EXPECTED_SHA\}\.json/);
+});
+
+test('write enable rejects signed revocation or soak evidence that does not bind commissioning false', (t) => {
+  const revocationHarness = runtimeHarness(t);
+  const revocation = JSON.parse(fs.readFileSync(revocationHarness.candidateRevocationEvidence, 'utf8'));
+  revocation.commissioning = true;
+  fs.writeFileSync(revocationHarness.candidateRevocationEvidence, `${JSON.stringify(revocation)}\n`, { mode: 0o600 });
+  const revocationResult = runCutover(revocationHarness, [
+    '--dry-run', '--mode', 'enabled', '--expected-sha', expectedSha, ...evidenceArgs(revocationHarness),
+  ]);
+  assert.notEqual(revocationResult.status, 0);
+  assert.match(revocationResult.stderr, /Candidate (receipt schema, target, runtime, or 100 VU proof|origin revocation evidence) is invalid/);
+
+  const soakHarness = runtimeHarness(t);
+  const soak = JSON.parse(fs.readFileSync(soakHarness.postDnsSoakAttestation, 'utf8'));
+  delete soak.commissioning;
+  fs.writeFileSync(soakHarness.postDnsSoakAttestation, `${JSON.stringify(soak)}\n`, { mode: 0o600 });
+  const soakResult = runCutover(soakHarness, [
+    '--dry-run', '--mode', 'enabled', '--expected-sha', expectedSha, ...evidenceArgs(soakHarness),
+  ]);
+  assert.notEqual(soakResult.status, 0);
+  assert.match(soakResult.stderr, /Signed post-DNS soak attestation is invalid/);
 });

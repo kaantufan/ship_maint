@@ -289,6 +289,7 @@ test('source pins exact zone inventory, bearer-file handling, authoritative/publ
   assert.match(source, /verify-server-switch-candidate-receipt\.sh/);
   assert.match(source, /--candidate-signature/);
   assert.match(source, /--candidate-revocation-signature/);
+  assert.match(source, /--commissioning-evidence-dir "\$\(dirname "\$CANDIDATE_RECEIPT"\)"/);
   assert.match(source, /recoveryKeyReceiptSha256/);
   assert.match(source, /recoveryKeyDigestSha256/);
   assert.match(source, /--target-blocked-attestation/);

@@ -10,6 +10,7 @@ RECEIPT=""
 SIGNATURE=""
 REVOCATION_EVIDENCE=""
 REVOCATION_SIGNATURE=""
+COMMISSIONING_EVIDENCE_DIR=""
 
 fail() {
     printf 'ERROR: %s\n' "$1" >&2
@@ -18,7 +19,7 @@ fail() {
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --expected-sha|--target-ip|--receipt|--signature|--revocation-evidence|--revocation-signature)
+        --expected-sha|--target-ip|--receipt|--signature|--revocation-evidence|--revocation-signature|--commissioning-evidence-dir)
             [ "$#" -ge 2 ] || fail "$1 requires a value."
             case "$1" in
                 --expected-sha) EXPECTED_SHA="$2" ;;
@@ -27,12 +28,15 @@ while [ "$#" -gt 0 ]; do
                 --signature) SIGNATURE="$2" ;;
                 --revocation-evidence) REVOCATION_EVIDENCE="$2" ;;
                 --revocation-signature) REVOCATION_SIGNATURE="$2" ;;
+                --commissioning-evidence-dir) COMMISSIONING_EVIDENCE_DIR="$2" ;;
             esac
             shift 2
             ;;
         *) fail "Unknown argument: $1" ;;
     esac
 done
+
+[[ "$COMMISSIONING_EVIDENCE_DIR" == /* ]] && [ -d "$COMMISSIONING_EVIDENCE_DIR" ] && [ ! -L "$COMMISSIONING_EVIDENCE_DIR" ] || fail 'Commissioning evidence directory must be an absolute non-symlink directory.'
 
 [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || fail 'Expected SHA must be lowercase 40-hex.'
 node -e 'process.exit(require("node:net").isIP(process.argv[1]) ? 0 : 1)' "$TARGET_IP" || fail 'Target IP is invalid.'
@@ -73,6 +77,51 @@ recovery_revoked_epoch="$(jq -er '.recoveryKeyRevocation.revokedAt | fromdateiso
 candidate_core_sha256="$(jq -cS 'del(.revocation)' "$RECEIPT" | sha256sum | awk '{print tolower($1)}')"
 revocation_evidence_sha256="$(sha256sum "$REVOCATION_EVIDENCE" | awk '{print tolower($1)}')"
 revocation_signature_sha256="$(sha256sum "$REVOCATION_SIGNATURE" | awk '{print tolower($1)}')"
+
+commissioning_expected='["provision","activate","reset"]'
+jq -e --argjson expected "$commissioning_expected" '
+  (.commissioning | type == "array" and length == 3 and map(.phase) == $expected)
+  and (.commissioning | all(.[]; (keys == ["evidenceSha256","phase","revocationEvidenceSha256","revocationSignatureSha256"])
+       and ([.evidenceSha256,.revocationEvidenceSha256,.revocationSignatureSha256] | all(test("^[a-f0-9]{64}$")))))
+' "$RECEIPT" >/dev/null || fail 'Candidate receipt commissioning bindings are invalid.'
+previous_phase_epoch=0
+for phase in provision activate reset; do
+  phase_evidence="${COMMISSIONING_EVIDENCE_DIR}/commission-identity-email-${phase}-${EXPECTED_SHA}.json"
+  phase_revocation="${COMMISSIONING_EVIDENCE_DIR}/commission-origin-revocation-${phase}-${EXPECTED_SHA}.json"
+  phase_signature="${phase_revocation}.asc"
+  for input in "$phase_evidence" "$phase_revocation" "$phase_signature"; do
+    [ -f "$input" ] && [ ! -L "$input" ] || fail "Commissioning ${phase} artifact is missing or unsafe."
+    phase_stat=''
+    phase_stat="$(stat -c '%a %u' "$input" 2>/dev/null || stat -f '%Lp %u' "$input" 2>/dev/null)" || fail "Commissioning ${phase} artifact metadata is unreadable."
+    read -r phase_mode phase_owner <<< "$phase_stat"
+    [ "$phase_owner" = "$(id -u)" ] && [ "$phase_mode" = 600 ] || fail "Commissioning ${phase} artifact metadata is unsafe."
+  done
+  phase_fingerprint="$(gpg --batch --status-fd 1 --verify "$phase_signature" "$phase_revocation" 2>/dev/null | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" {print toupper($3); exit}')"
+  [ "$phase_fingerprint" = "$fingerprint" ] || fail "Commissioning ${phase} signature fingerprint mismatch."
+  phase_evidence_sha="$(sha256sum "$phase_evidence" | awk '{print tolower($1)}')"
+  phase_revocation_sha="$(sha256sum "$phase_revocation" | awk '{print tolower($1)}')"
+  phase_signature_sha="$(sha256sum "$phase_signature" | awk '{print tolower($1)}')"
+  jq -e --arg sha "$EXPECTED_SHA" --arg phase "$phase" --arg ip "$TARGET_IP" --arg evidenceSha "$phase_evidence_sha" \
+    --arg revocationSha "$phase_revocation_sha" --arg signatureSha "$phase_signature_sha" '
+      .schema_version == 1 and .kind == "identity-email-commissioning" and .mode == "live" and .phase == $phase and .status == "passed" and .release_sha == $sha
+    ' "$phase_evidence" >/dev/null || fail "Commissioning ${phase} evidence contract is invalid."
+  phase_revoked_at="$(jq -er '.revokedAt' "$phase_revocation")" || fail "Commissioning ${phase} revocation timestamp is invalid."
+  phase_revoked_epoch="$(jq -nr --arg value "$phase_revoked_at" '$value | fromdateiso8601' 2>/dev/null || true)"
+  [[ "$phase_revoked_epoch" =~ ^[0-9]+$ ]] && [ "$phase_revoked_epoch" -le "$now_epoch" ] && [ "$((now_epoch - phase_revoked_epoch))" -le 86400 ] && [ "$phase_revoked_epoch" -ge "$previous_phase_epoch" ] && [ "$phase_revoked_epoch" -le "$created_epoch" ] || fail "Commissioning ${phase} revocation timestamp is stale, future, or out of order."
+  previous_phase_epoch="$phase_revoked_epoch"
+  jq -e --arg sha "$EXPECTED_SHA" --arg phase "$phase" --arg ip "$TARGET_IP" --arg evidenceSha "$phase_evidence_sha" --argjson images "$(jq -c '.images' "$RECEIPT")" --argjson recovery "$(jq -c '.recoveryKeyRevocation' "$RECEIPT")" '
+    .schemaVersion == 1 and .kind == "server-switch-commissioning-origin-revocation" and .expectedSha == $sha and .phase == $phase
+    and .commissioning == false
+    and .target.ip == $ip and .runResult == ("PASSED_COMMISSIONING_" + $phase) and .commissionEvidenceSha256 == $evidenceSha
+    and .images == $images and .recoveryKeyRevocation == $recovery
+    and .runtime == {frontendRecreated:true,envKeysAbsent:true,sourceCidr:"127.0.0.1/32",attestation:"disabled"}
+    and .negativeProbes == {noHeader:"CONNECTION_ABORTED",wrongHeader:"CONNECTION_ABORTED"}
+    and .cloudflareHealth == {status:200,server:"cloudflare",cfRayPresent:true} and .secretTransferRemoved == true
+  ' "$phase_revocation" >/dev/null || fail "Commissioning ${phase} revocation contract is invalid."
+  jq -e --arg phase "$phase" --arg evidenceSha "$phase_evidence_sha" --arg revocationSha "$phase_revocation_sha" --arg signatureSha "$phase_signature_sha" '
+    .commissioning[] | select(.phase == $phase) | .evidenceSha256 == $evidenceSha and .revocationEvidenceSha256 == $revocationSha and .revocationSignatureSha256 == $signatureSha
+  ' "$RECEIPT" >/dev/null || fail "Commissioning ${phase} receipt digest binding is invalid."
+done
 
 jq -e --arg sha "$EXPECTED_SHA" --arg ip "$TARGET_IP" --arg releaseSigner "$fingerprint" \
   --arg coreSha "$candidate_core_sha256" \
@@ -142,8 +191,9 @@ jq -e --arg sha "$EXPECTED_SHA" --arg ip "$TARGET_IP" --arg coreSha "$candidate_
   --arg revokedAt "$(jq -er '.revocation.revokedAt' "$RECEIPT")" --argjson images "$receipt_images" \
   --argjson recoveryKeyRevocation "$recovery_key_sample" '
   type == "object"
-  and keys == ["candidateCoreSha256","cloudflareHealth","expectedSha","images","kind","negativeProbes","recoveryKeyRevocation","revokedAt","runResult","runtime","schemaVersion","secretTransferRemoved","target"]
+  and keys == ["candidateCoreSha256","cloudflareHealth","commissioning","expectedSha","images","kind","negativeProbes","recoveryKeyRevocation","revokedAt","runResult","runtime","schemaVersion","secretTransferRemoved","target"]
   and .schemaVersion == 1 and .kind == "server-switch-candidate-origin-revocation"
+  and .commissioning == false
   and .expectedSha == $sha and .target.ip == $ip and .images == $images
   and .candidateCoreSha256 == $coreSha and .revokedAt == $revokedAt and .runResult == "PASS"
   and .runtime == {frontendRecreated:true,envKeysAbsent:true,sourceCidr:"127.0.0.1/32",attestation:"disabled"}
@@ -246,23 +296,37 @@ has_component "$source_signer" "$source_public" && has_component "$recovery_reci
 [ -f "$env_file" ] && [ ! -L "$env_file" ] && [ "$(stat -c '%u' "$env_file")" = "$(id -u)" ] && [ "$(stat -c '%a' "$env_file")" = 600 ]
 [ "$(grep -Ec '^SERVER_SWITCH_CANDIDATE_SOURCE_CIDR=' "$env_file" || true)" -eq 0 ]
 [ "$(grep -Ec '^SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION=' "$env_file" || true)" -eq 0 ]
+[ "$(grep -Ec '^CUTOVER_CONTROL_PLANE_COMMISSIONING=' "$env_file" || true)" -eq 1 ]
+[ "$(grep -Fxc 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false' "$env_file" || true)" -eq 1 ]
 [ "$(tr -d '[:space:]' < "$deployed_file")" = "$expected_sha" ]
 cd "$project_dir"
 [ "$(git rev-parse HEAD)" = "$expected_sha" ]
 frontend_image="$(jq -er --arg sha "$expected_sha" 'select(.version == 1 and .sha == $sha) | .images.frontend | select(test("^sha256:[a-f0-9]{64}$"))' "$manifest_file")"
+backend_image="$(jq -er --arg sha "$expected_sha" 'select(.version == 1 and .sha == $sha) | .images.backend | select(test("^sha256:[a-f0-9]{64}$"))' "$manifest_file")"
 frontend_id="$(docker compose -f docker-compose.prod.yml ps -q frontend)"
 [ -n "$frontend_id" ] && [ "$(docker inspect --format '{{.Image}}' "$frontend_id")" = "$frontend_image" ]
 runtime_env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$frontend_id")"
 grep -Fxq 'SERVER_SWITCH_CANDIDATE_SOURCE_CIDR=127.0.0.1/32' <<< "$runtime_env"
 grep -Fxq 'SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION=neryth-candidate-origin-access-disabled' <<< "$runtime_env"
-jq -nc --arg sha "$expected_sha" --arg image "$frontend_image" --arg observedAt "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
-  '{schemaVersion:1,kind:"server-switch-candidate-origin-revocation-runtime",expectedSha:$sha,frontendImage:$image,
+backend_id="$(docker compose -f docker-compose.prod.yml ps -q backend)"
+[ -n "$backend_id" ] && [ "$(docker inspect --format '{{.Image}}' "$backend_id")" = "$backend_image" ]
+backend_env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$backend_id")"
+[ "$(grep -Ec '^CUTOVER_CONTROL_PLANE_COMMISSIONING=' <<< "$backend_env" || true)" -eq 1 ]
+[ "$(grep -Fxc 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false' <<< "$backend_env" || true)" -eq 1 ]
+jq -nc --arg sha "$expected_sha" --arg frontendImage "$frontend_image" --arg backendImage "$backend_image" \
+  --arg observedAt "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
+  '{schemaVersion:1,kind:"server-switch-candidate-origin-revocation-runtime",expectedSha:$sha,
+    frontendImage:$frontendImage,backendImage:$backendImage,commissioning:false,
     sourceCidr:"127.0.0.1/32",attestation:"disabled",envKeysAbsent:true,observedAt:$observedAt}'
 REMOTE_REVOCATION_READBACK
 )" || fail 'Current target recovery-key revocation proof failed.'
-jq -e --arg sha "$EXPECTED_SHA" --arg image "$(jq -er '.images.frontend' "$RECEIPT")" '
-  .schemaVersion == 1 and .kind == "server-switch-candidate-origin-revocation-runtime"
-  and .expectedSha == $sha and .frontendImage == $image
+jq -e --arg sha "$EXPECTED_SHA" --arg frontendImage "$(jq -er '.images.frontend' "$RECEIPT")" \
+  --arg backendImage "$(jq -er '.images.backend' "$RECEIPT")" '
+  type == "object"
+  and keys == ["attestation","backendImage","commissioning","envKeysAbsent","expectedSha","frontendImage","kind","observedAt","schemaVersion","sourceCidr"]
+  and .schemaVersion == 1 and .kind == "server-switch-candidate-origin-revocation-runtime"
+  and .expectedSha == $sha and .frontendImage == $frontendImage and .backendImage == $backendImage
+  and .commissioning == false
   and .sourceCidr == "127.0.0.1/32" and .attestation == "disabled" and .envKeysAbsent == true
 ' <<< "$revocation_runtime" >/dev/null || fail 'Current target runtime has not proven candidate-origin revocation.'
 live_sample="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$ssh_alias" bash -s -- \
@@ -288,7 +352,16 @@ verify_local_docker_daemon() {
 verify_local_docker_daemon
 [ "$project_dir" = '/home/nerythdeploy/neryth' ] || fail 'repository path is not canonical'
 cd "$project_dir"
-./scripts/sample-server-switch-candidate-resources.sh --expected-sha "$expected_sha"
+env_file="${project_dir}/.env"
+[ -f "$env_file" ] && [ ! -L "$env_file" ]
+[ "$(grep -Ec '^CUTOVER_CONTROL_PLANE_COMMISSIONING=' "$env_file" || true)" -eq 1 ]
+[ "$(grep -Fxc 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false' "$env_file" || true)" -eq 1 ]
+backend_id="$(docker compose -f docker-compose.prod.yml ps -q backend)"; [ -n "$backend_id" ]
+backend_env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$backend_id")"
+[ "$(grep -Ec '^CUTOVER_CONTROL_PLANE_COMMISSIONING=' <<< "$backend_env" || true)" -eq 1 ]
+[ "$(grep -Fxc 'CUTOVER_CONTROL_PLANE_COMMISSIONING=false' <<< "$backend_env" || true)" -eq 1 ]
+sample="$(./scripts/sample-server-switch-candidate-resources.sh --expected-sha "$expected_sha")"
+jq -c '. + {commissioning:false}' <<< "$sample"
 REMOTE_CANDIDATE_SAMPLE
 )" ||
     fail 'Live candidate release/image read-back failed.'
@@ -297,6 +370,7 @@ jq -e --arg sha "$EXPECTED_SHA" --argjson images "$receipt_images" '
   and .kind == "server-switch-candidate-resource-sample"
   and .releaseSha == $sha
   and .images == $images
+  and .commissioning == false
 ' <<<"$live_sample" >/dev/null || fail 'Live candidate SHA/image IDs differ from the signed receipt.'
 
 printf 'SERVER_SWITCH_CANDIDATE_RECEIPT release=%s target=%s age_seconds=%s revocation_age_seconds=%s result=PASS\n' \
