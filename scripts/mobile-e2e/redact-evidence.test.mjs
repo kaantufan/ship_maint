@@ -319,9 +319,17 @@ test('Android identity redaction preserves exact random AVD semantics and reject
     }), { mode: 0o600 });
     redactEvidenceFile(cleanupInput, path.join(root, 'cleanup.redacted.json'));
     fs.writeFileSync(cleanupInput, JSON.stringify({
-      status: 'DELETED', runNonce,
+      status: 'ABSENT', runNonce, avdName, serial, adbServer: 'NOT_STARTED',
+    }), { mode: 0o600 });
+    const absentOutput = path.join(root, 'cleanup-absent.redacted.json');
+    redactEvidenceFile(cleanupInput, absentOutput);
+    assert.deepEqual(JSON.parse(fs.readFileSync(absentOutput, 'utf8')), {
+      status: 'ABSENT', runNonce, avdName, serial, adbServer: 'NOT_STARTED',
+    });
+    fs.writeFileSync(cleanupInput, JSON.stringify({
+      status: 'ABSENT', runNonce,
       avdName: `neryth_e2e_${crypto.randomBytes(16).toString('hex')}_phone`,
-      serial, adbServer: 'PRESERVED',
+      serial, adbServer: 'NOT_STARTED',
     }), { mode: 0o600 });
     assert.throws(
       () => redactEvidenceFile(cleanupInput, path.join(root, 'hostile.redacted.json')),

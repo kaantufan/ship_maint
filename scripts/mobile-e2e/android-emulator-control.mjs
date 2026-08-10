@@ -9,6 +9,10 @@ const NONCE = /^[0-9a-f]{32,64}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const SDK_ROOT = '/opt/homebrew/share/android-commandlinetools';
 
+function androidPort(runNonce) {
+  return 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 65) * 2);
+}
+
 function run(file, args, options = {}) {
   return execFileSync(file, args, {
     encoding: 'utf8',
@@ -49,6 +53,29 @@ export function readAndroidIdentity(file) {
     throw new Error('Android identity is invalid');
   }
   return value;
+}
+
+function absentAndroidIdentity(identityFile) {
+  if (!path.isAbsolute(identityFile)) throw new Error('Android identity path must be absolute');
+  const match = /^\/private\/tmp\/neryth-mobile-e2e\.([0-9a-f]{32,64})\/native\/android-emulator\.json$/.exec(identityFile);
+  if (!match) throw new Error('Absent Android identity path is not run-owned');
+  const runNonce = match[1];
+  const runRoot = `/private/tmp/neryth-mobile-e2e.${runNonce}`;
+  const nativeDirectory = path.join(runRoot, 'native');
+  for (const [directory, label] of [[runRoot, 'run root'], [nativeDirectory, 'native directory']]) {
+    const stat = fs.lstatSync(directory);
+    if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o777) !== 0o700
+        || fs.realpathSync(directory) !== directory
+        || (typeof process.getuid === 'function' && stat.uid !== process.getuid())) {
+      throw new Error(`Absent Android identity ${label} is unsafe`);
+    }
+  }
+  const port = androidPort(runNonce);
+  return {
+    status: 'ABSENT', runNonce,
+    avdName: `neryth_e2e_${runNonce}_phone`, serial: `emulator-${port}`,
+    adbServer: 'NOT_STARTED',
+  };
 }
 
 function validateAvdOwnership(identity) {
@@ -134,7 +161,7 @@ const defaultDependencies = {
 };
 
 export function cleanupAndroidEmulator(identityFile, dependencies = defaultDependencies) {
-  if (!fs.existsSync(identityFile)) return { status: 'ABSENT' };
+  if (!fs.existsSync(identityFile)) return absentAndroidIdentity(identityFile);
   const identity = readAndroidIdentity(identityFile);
   const avdHomePresent = fs.existsSync(identity.avdHome);
   if (avdHomePresent) validateAvdOwnership(identity);

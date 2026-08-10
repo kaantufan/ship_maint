@@ -380,6 +380,7 @@ function hasExactNativeChangeCoverage(database) {
 function requireNativeArtifacts(artifactDirectory, names) {
   for (const name of names) {
     const file = path.join(artifactDirectory, name);
+    if (!fs.existsSync(file)) throw new Error(`Required native receipt artifact is unsafe: ${name}`);
     const stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0) {
       throw new Error(`Required native receipt artifact is unsafe: ${name}`);
@@ -423,12 +424,35 @@ function hasExactNativeDatabaseEvidence(database, expectedStatus = 'PASS') {
 }
 
 function validateAndroidCameraHashDiagnostic(receipt, artifactDirectory) {
-  requireNativeArtifacts(artifactDirectory, ['native-summary.json', 'native-db-verification.json']);
+  requireNativeArtifacts(artifactDirectory, [
+    'native-summary.json', 'native-db-verification.json', 'postgres-race.json',
+    'android-emulator.json', 'android-emulator-cleanup.json', 'generated-android-cleanup.json',
+  ]);
   const summary = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'native-summary.json'), 'utf8'));
   const database = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'native-db-verification.json'), 'utf8'));
+  const postgresRace = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'postgres-race.json'), 'utf8'));
+  const emulatorCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'android-emulator-cleanup.json'), 'utf8'));
+  const treeCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'generated-android-cleanup.json'), 'utf8'));
+  const runtimeIdentity = androidRuntimeIdentity(receipt.runNonce);
+  const cleanupExact = receipt.cleanupPhase === 'complete'
+    && Object.values(receipt.cleanupStatuses ?? {}).every((value) => value === 0)
+    && emulatorCleanup.status === 'DELETED' && emulatorCleanup.runNonce === receipt.runNonce
+    && emulatorCleanup.avdName === runtimeIdentity.avdName
+    && emulatorCleanup.serial === runtimeIdentity.serial
+    && ['PRESERVED', 'STOPPED'].includes(emulatorCleanup.adbServer)
+    && treeCleanup.status === 'DELETED' && treeCleanup.runNonce === receipt.runNonce
+    && treeCleanup.relativePath === 'mobile/android'
+    && JSON.stringify(Object.keys(treeCleanup).sort())
+      === JSON.stringify(['relativePath', 'runNonce', 'status']);
+  const postgresExact = postgresRace.schemaVersion === 1 && postgresRace.status === 'PASS'
+    && postgresRace.passed === 2 && postgresRace.total === 2 && postgresRace.failed === 0
+    && receipt.postgresRace?.passed === 2 && receipt.postgresRace?.total === 2
+    && receipt.postgresRace?.failed === 0;
   if (receipt.status !== 'FAILED' || receipt.primaryPhase !== 'native-camera-hash-unpinned'
       || receipt.native.requested !== true || receipt.native.platform !== 'ANDROID_EMULATOR'
-      || receipt.native.status !== 'FAILED' || summary.schemaVersion !== 1
+      || receipt.native.status !== 'FAILED' || receipt.sourceVerified !== true
+      || receipt.redactionValidated !== true || !cleanupExact || !postgresExact
+      || summary.schemaVersion !== 1
       || summary.status !== 'EXPECTED_HASH_UNPINNED' || summary.platform !== 'ANDROID_EMULATOR'
       || summary.sourceCommit !== receipt.commit || summary.application?.package !== 'com.neryth.cmms'
       || summary.cameraFixture?.expectedSanitizedSha256 !== '0'.repeat(64)
@@ -596,6 +620,29 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
   }
 }
 
+function validateAndroidCleanupArtifact(receipt, artifactDirectory) {
+  const cleanupPath = path.join(artifactDirectory, 'android-emulator-cleanup.json');
+  if (!fs.existsSync(cleanupPath)) return;
+  const stat = fs.lstatSync(cleanupPath);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4096) {
+    throw new Error('Android cleanup receipt artifact is unsafe');
+  }
+  const cleanup = JSON.parse(fs.readFileSync(cleanupPath, 'utf8'));
+  const runtimeIdentity = androidRuntimeIdentity(receipt.runNonce);
+  const exactKeys = JSON.stringify(Object.keys(cleanup).sort())
+    === JSON.stringify(['adbServer', 'avdName', 'runNonce', 'serial', 'status']);
+  const identityExact = exactKeys && cleanup.runNonce === receipt.runNonce
+    && cleanup.avdName === runtimeIdentity.avdName && cleanup.serial === runtimeIdentity.serial;
+  const deleted = identityExact && cleanup.status === 'DELETED'
+    && ['PRESERVED', 'STOPPED'].includes(cleanup.adbServer);
+  const absent = identityExact && cleanup.status === 'ABSENT' && cleanup.adbServer === 'NOT_STARTED';
+  if (!deleted && !absent) throw new Error('Android cleanup receipt artifact is invalid');
+  if (absent && (receipt.status === 'PASS' || receipt.native?.status === 'PASS'
+      || fs.existsSync(path.join(artifactDirectory, 'android-emulator.json')))) {
+    throw new Error('ABSENT Android cleanup evidence is forbidden after native identity or for PASS');
+  }
+}
+
 export function createReceipt(metadataPath, artifactDirectory, outputPath) {
   const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
   const requiredHashes = ['commit', 'tree', 'sourceSha256', 'manifestSha256', 'configSha256', 'scopeDigestSha256'];
@@ -661,6 +708,9 @@ function validateBoundArtifacts(receipt, artifactDirectory) {
   const runConfig = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'config.json'), 'utf8'));
   if (runConfig.nativePlatform !== receipt.native.platform) {
     throw new Error('Receipt native platform is not bound to its run configuration');
+  }
+  if (receipt.native.platform === 'ANDROID_EMULATOR') {
+    validateAndroidCleanupArtifact(receipt, artifactDirectory);
   }
   const androidReleaseArtifacts = [
     'android-release-scan.json', 'neryth-release-boundary.apk', 'neryth-release-boundary.aab',

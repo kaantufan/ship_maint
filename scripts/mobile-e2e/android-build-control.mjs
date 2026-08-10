@@ -12,8 +12,22 @@ export function enableEmbeddedDebugBundle(buildGradlePath) {
     throw new Error('Android build.gradle is unsafe');
   }
   const source = fs.readFileSync(buildGradlePath, 'utf8');
-  if (source.includes(BUNDLE_CONFIG)) return { status: 'ALREADY_PATCHED' };
-  if (/\bdebuggableVariants\s*=/.test(source)) {
+  const embeddedBundleLines = source.split(/\r?\n/)
+    .filter((line) => /^[ \t]*debuggableVariants = \[\] \/\/ NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE[ \t]*$/.test(line));
+  const embeddedBundleBlocks = [...source.matchAll(
+    /^react[ \t]*\{[ \t]*\r?\n[ \t]*debuggableVariants = \[\] \/\/ NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE[ \t]*$/gm,
+  )];
+  if (embeddedBundleLines.length > 0) {
+    if (embeddedBundleLines.length === 1 && embeddedBundleBlocks.length === 1) {
+      return { status: 'ALREADY_PATCHED' };
+    }
+    throw new Error('Android build.gradle embedded bundle marker is not exact');
+  }
+  const activeVariantAssignment = source.split(/\r?\n/).some((line) => {
+    const trimmed = line.trimStart();
+    return !trimmed.startsWith('//') && /\bdebuggableVariants\s*=/.test(line);
+  });
+  if (activeVariantAssignment) {
     throw new Error('Android build.gradle already owns debuggableVariants');
   }
   const matches = [...source.matchAll(/^react\s*\{\s*$/gm)];

@@ -54,6 +54,16 @@ test('parent selects exactly one native platform and cleans Android ownership be
   assert.match(runner, /nativePlatform: process\.env\.NERYTH_MOBILE_E2E_NATIVE_PLATFORM === 'NONE'/);
   assert.match(runner, /NERYTH_DISPOSABLE_ANDROID_CAMERA_HASH_DISCOVERY/);
   assert.match(runner, /actual verified hash is preserved in the FAILED receipt/);
+  const diagnosticPending = runner.indexOf('camera_hash_diagnostic_pending=1');
+  const postgresRace = runner.indexOf('NERYTH_MOBILE_PUSH_RACE_TEST_DATABASE_URL');
+  const diagnosticFailure = runner.indexOf("phase='native-camera-hash-unpinned'");
+  const success = runner.lastIndexOf("run_status='PASS'");
+  assert.ok(diagnosticPending > 0 && postgresRace > diagnosticPending
+    && diagnosticFailure > postgresRace && success > diagnosticFailure);
+  assert.doesNotMatch(
+    runner.slice(diagnosticPending, postgresRace),
+    /mobile_e2e_die 'Android camera sanitized hash is unpinned/,
+  );
   const hostile = spawnSync('bash', [
     path.join(directory, 'run-local.sh'), '--ios-simulator', '--android-emulator',
   ], { encoding: 'utf8' });

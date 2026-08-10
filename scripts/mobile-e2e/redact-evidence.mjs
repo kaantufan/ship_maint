@@ -227,17 +227,26 @@ function validatedArtifactContext(inputPath, input) {
     const value = parseJsonObject(input, 'Android cleanup');
     const expectedName = `neryth_e2e_${value.runNonce}_phone`;
     const expectedSerial = `emulator-${/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '') ? androidPort(value.runNonce) : -1}`;
-    const emulatorValid = artifactName === 'android-emulator-cleanup.json'
+    const exactEmulatorKeys = JSON.stringify(Object.keys(value).sort())
+      === JSON.stringify(['adbServer', 'avdName', 'runNonce', 'serial', 'status']);
+    const emulatorDeleted = artifactName === 'android-emulator-cleanup.json'
+      && value.status === 'DELETED' && exactEmulatorKeys
       && value.avdName === expectedName && value.serial === expectedSerial
       && ['PRESERVED', 'STOPPED'].includes(value.adbServer);
+    const emulatorAbsent = artifactName === 'android-emulator-cleanup.json'
+      && value.status === 'ABSENT' && exactEmulatorKeys
+      && value.avdName === expectedName && value.serial === expectedSerial
+      && value.adbServer === 'NOT_STARTED';
     const treeValid = artifactName === 'generated-android-cleanup.json'
-      && value.relativePath === 'mobile/android';
-    if (value.status !== 'DELETED' || !/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '')
-        || (!emulatorValid && !treeValid)) {
+      && value.status === 'DELETED' && value.relativePath === 'mobile/android'
+      && JSON.stringify(Object.keys(value).sort())
+        === JSON.stringify(['relativePath', 'runNonce', 'status']);
+    if (!/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '')
+        || (!emulatorDeleted && !emulatorAbsent && !treeValid)) {
       throw new Error('Android cleanup evidence failed its schema boundary');
     }
     addSemanticIdentifier(context.identifiers, value.runNonce, artifactName);
-    if (emulatorValid) {
+    if (emulatorDeleted || emulatorAbsent) {
       addSemanticIdentifier(context.identifiers, value.avdName, artifactName);
       addSemanticIdentifier(context.identifiers, value.serial, artifactName);
     }

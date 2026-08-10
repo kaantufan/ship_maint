@@ -328,6 +328,41 @@ test('receipt rejects missing AAB evidence and oversized release packages before
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 
+test('failed Android receipt binds pre-AVD ABSENT cleanup and forbids it for PASS', () => {
+  const state = fixture();
+  try {
+    const runNonce = 'a'.repeat(32);
+    const port = 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 65) * 2);
+    const config = path.join(state.root, 'config.json');
+    fs.writeFileSync(config, JSON.stringify({
+      schemaVersion: 1, nativePlatform: 'ANDROID_EMULATOR',
+    }));
+    fs.writeFileSync(path.join(state.root, 'android-emulator-cleanup.json'), JSON.stringify({
+      status: 'ABSENT', runNonce,
+      avdName: `neryth_e2e_${runNonce}_phone`, serial: `emulator-${port}`,
+      adbServer: 'NOT_STARTED',
+    }));
+    const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+    metadata.status = 'FAILED';
+    metadata.primaryPhase = 'native-device';
+    metadata.configSha256 = sha256(fs.readFileSync(config));
+    metadata.native = { requested: true, platform: 'ANDROID_EMULATOR', status: 'FAILED' };
+    fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+    createReceipt(state.metadata, state.root, state.receipt);
+    assert.equal(validateReceipt(state.receipt, state.root, 'b'.repeat(40)).status, 'FAILED');
+
+    fs.rmSync(state.receipt);
+    metadata.status = 'PASS';
+    metadata.primaryPhase = 'complete';
+    metadata.native.status = 'PASS';
+    fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+    assert.throws(
+      () => createReceipt(state.metadata, state.root, state.receipt),
+      /ABSENT Android cleanup evidence is forbidden/,
+    );
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
 test('FAILED Android camera discovery receipt binds a nonzero CLEAN EXIF-free DB hash and never passes', () => {
   const state = fixture();
   try {
@@ -351,6 +386,28 @@ test('FAILED Android camera discovery receipt binds a nonzero CLEAN EXIF-free DB
     assert.equal(receipt.status, 'FAILED');
     assert.equal(database.attachment.sha256, 'd'.repeat(64));
     assert.throws(() => validateReceipt(state.receipt, state.root, 'b'.repeat(40), true), /not PASS/);
+
+    for (const mutate of [
+      (hostile) => { hostile.postgresRace = { passed: 0, total: 0, failed: 1 }; },
+      (hostile) => { hostile.cleanupStatuses.nativeDevice = 1; },
+      (hostile) => { hostile.redactionValidated = false; },
+    ]) {
+      fs.rmSync(state.receipt, { force: true });
+      const hostile = structuredClone(metadata);
+      mutate(hostile);
+      fs.writeFileSync(state.metadata, JSON.stringify(hostile));
+      assert.throws(
+        () => createReceipt(state.metadata, state.root, state.receipt),
+        /camera hash diagnostic evidence is not exact|PostgreSQL proof is not the authoritative/,
+      );
+    }
+    fs.rmSync(state.receipt, { force: true });
+    fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+    fs.rmSync(path.join(state.root, 'postgres-race.json'));
+    assert.throws(
+      () => createReceipt(state.metadata, state.root, state.receipt),
+      /Required native receipt artifact is unsafe: postgres-race\.json/,
+    );
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 

@@ -178,16 +178,46 @@ test('embedded Debug bundle patch is exact, idempotent, and refuses an owned var
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-'));
   try {
     const file = path.join(root, 'build.gradle');
-    fs.writeFileSync(file, 'plugins { id "com.android.application" }\nreact {\n}\n');
+    fs.writeFileSync(file, `plugins { id "com.android.application" }
+react {
+    // By default, debug is debuggable.
+    // debuggableVariants = ["liteDebug", "prodDebug"]
+    // debuggableVariants = [] // NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE
+}
+`);
     assert.equal(enableEmbeddedDebugBundle(file).status, 'PATCHED');
     assert.equal(enableEmbeddedDebugBundle(file).status, 'ALREADY_PATCHED');
     const source = fs.readFileSync(file, 'utf8');
-    assert.equal((source.match(/NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE/g) ?? []).length, 1);
+    assert.equal((source.match(/^\s*debuggableVariants\s*=\s*\[\]\s*\/\/ NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE$/gm) ?? []).length, 1);
+    assert.equal((source.match(/^\s*debuggableVariants\s*=\s*\[\]/gm) ?? []).length, 1);
     fs.writeFileSync(file, 'react {\n  debuggableVariants = ["debug"]\n}\n');
     assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
+    fs.writeFileSync(file, 'debuggableVariants = [] // NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE\nreact {\n}\n');
+    assert.throws(() => enableEmbeddedDebugBundle(file), /marker is not exact/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('pre-AVD cleanup binds ABSENT to the exact run-owned identity path', (t) => {
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const runRoot = `/private/tmp/neryth-mobile-e2e.${nonce}`;
+  const nativeDirectory = path.join(runRoot, 'native');
+  fs.mkdirSync(nativeDirectory, { recursive: true, mode: 0o700 });
+  fs.chmodSync(runRoot, 0o700);
+  fs.chmodSync(nativeDirectory, 0o700);
+  t.after(() => fs.rmSync(runRoot, { recursive: true, force: true }));
+  const cleanup = cleanupAndroidEmulator(path.join(nativeDirectory, 'android-emulator.json'));
+  const port = 5554 + ((Number.parseInt(nonce.slice(0, 8), 16) % 65) * 2);
+  assert.deepEqual(cleanup, {
+    status: 'ABSENT', runNonce: nonce,
+    avdName: `neryth_e2e_${nonce}_phone`, serial: `emulator-${port}`,
+    adbServer: 'NOT_STARTED',
+  });
+  assert.throws(
+    () => cleanupAndroidEmulator(path.join(nativeDirectory, 'other.json')),
+    /not run-owned/,
+  );
 });
 
 test('runner statically binds exact Android isolation, build, lifecycle, and no-secret contracts', () => {

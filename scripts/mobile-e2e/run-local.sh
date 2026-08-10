@@ -48,6 +48,7 @@ api_pid_identity=''
 gateway_pid_identity=''
 fixture_created=0
 cleanup_started=0
+camera_hash_diagnostic_pending=0
 run_status='FAILED'
 phase='initialize'
 manifest_path="$run_root/manifest.json"
@@ -600,8 +601,7 @@ if [[ "$native_mode" == 1 ]]; then
     [[ "$native_platform" == 'ANDROID_EMULATOR' \
         && "$(node -e 'const v=require(process.argv[1]);process.stdout.write(v.status)' "$native_db_verification")" == 'EXPECTED_HASH_UNPINNED' ]] \
       || mobile_e2e_die 'zero camera hash diagnostic did not produce exact Android database evidence'
-    phase='native-camera-hash-unpinned'
-    mobile_e2e_die 'Android camera sanitized hash is unpinned; actual verified hash is preserved in the FAILED receipt'
+    camera_hash_diagnostic_pending=1
   fi
 fi
 
@@ -613,6 +613,11 @@ node "$script_dir/evidence-receipt.mjs" postgres-race \
   --input "$postgres_race_raw" --output "$postgres_race_summary"
 phase='postgres-race-verified'
 mobile_e2e_failpoint after-integration
+
+if [[ "$camera_hash_diagnostic_pending" == 1 ]]; then
+  phase='native-camera-hash-unpinned'
+  mobile_e2e_die 'Android camera sanitized hash is unpinned; actual verified hash is preserved in the FAILED receipt'
+fi
 
 run_status='PASS'
 phase='complete'
