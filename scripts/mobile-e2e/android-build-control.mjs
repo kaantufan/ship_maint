@@ -4,6 +4,11 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const BUNDLE_CONFIG = 'debuggableVariants = [] // NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE';
+const ASSIGNMENT_OPERATOR = /^(?:>>>=|>>=|<<=|\*\*=|\+=|-=|\*=|\/=|%=|&=|\|=|\^=|\?=|=)/;
+
+function hasAssignmentOperator(source, index) {
+  return ASSIGNMENT_OPERATOR.test(source.slice(index, index + 4));
+}
 
 function maskGroovy(source) {
   const masked = source.split('').map((character) => (character === '\n' || character === '\r' ? character : ' '));
@@ -57,10 +62,10 @@ function maskGroovy(source) {
   const literalOwnsDynamicProperty = (start, end) => {
     const previous = previousActiveCharacter(start);
     let next = skipForwardTrivia(end);
-    if (previous === '.' && source[next] === '=') return true;
+    if (previous === '.' && hasAssignmentOperator(source, next)) return true;
     if (previous !== '[' || source[next] !== ']') return false;
     next = skipForwardTrivia(next + 1);
-    return source[next] === '=';
+    return hasAssignmentOperator(source, next);
   };
   const consumeLiteral = (opening, closing, escape, label) => {
     const start = index;
@@ -130,6 +135,28 @@ function activeReactBlock(masked) {
   throw new Error('Android build.gradle React extension is unbalanced');
 }
 
+function assertNoBracketPropertyAssignment(masked, reactBlock) {
+  const brackets = [];
+  for (let index = reactBlock.opening + 1; index < reactBlock.closing; index += 1) {
+    if (masked[index] === '[') {
+      brackets.push(index);
+    } else if (masked[index] === ']') {
+      if (brackets.length === 0) {
+        throw new Error('Android build.gradle React extension has unbalanced brackets');
+      }
+      brackets.pop();
+      let next = index + 1;
+      while (next < reactBlock.closing && /\s/.test(masked[next])) next += 1;
+      if (hasAssignmentOperator(masked, next)) {
+        throw new Error(`Android build.gradle has an active bracket property assignment at ${index}`);
+      }
+    }
+  }
+  if (brackets.length > 0) {
+    throw new Error('Android build.gradle React extension has unbalanced brackets');
+  }
+}
+
 export function enableEmbeddedDebugBundle(buildGradlePath) {
   if (!path.isAbsolute(buildGradlePath)) throw new Error('Android build.gradle path must be absolute');
   const stat = fs.lstatSync(buildGradlePath);
@@ -139,7 +166,10 @@ export function enableEmbeddedDebugBundle(buildGradlePath) {
   const source = fs.readFileSync(buildGradlePath, 'utf8');
   const masked = maskGroovy(source);
   const reactBlock = activeReactBlock(masked);
-  const assignments = [...masked.matchAll(/\bdebuggableVariants[ \t\r\n]*=/g)];
+  assertNoBracketPropertyAssignment(masked, reactBlock);
+  const assignments = [...masked.matchAll(
+    /\bdebuggableVariants[ \t\r\n]*(?:>>>=|>>=|<<=|\*\*=|\+=|-=|\*=|\/=|%=|&=|\|=|\^=|\?=|=)/g,
+  )];
   if (assignments.length > 0) {
     const assignment = assignments[0];
     const lineStart = source.lastIndexOf('\n', assignment.index - 1) + 1;

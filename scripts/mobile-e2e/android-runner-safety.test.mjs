@@ -212,6 +212,8 @@ test('embedded Debug bundle scanner ignores lexical decoys but rejects every act
       "def tripleSingle = '''escaped \\\' and unrelated token'''",
       String.raw`def slashy = /brace } and escaped \/ slash/`,
       'def dollarSlashy = $/ brace } and escaped $/ slash /$',
+      'def quotedDecoy = "delegate[key] = []"',
+      '/* delegate[key] = [] */',
     ]) {
       fs.writeFileSync(file, `${decoy}\nreact {\n}\n`);
       assert.equal(enableEmbeddedDebugBundle(file).status, 'PATCHED', decoy);
@@ -260,6 +262,24 @@ test('embedded Debug bundle scanner ignores lexical decoys but rejects every act
         hostile,
       );
     }
+    for (const hostile of [
+      "react {\n  delegate['debuggable' /* x */ + /* y */ 'Variants'] /* z */ = []\n}\n",
+      'react {\n  delegate[("debuggable" + "Variants")] = []\n}\n',
+      "react {\n  def key = 'debuggable' + 'Variants'\n  delegate[key] = []\n}\n",
+      "react {\n  delegate[(('debuggable' + 'Variants'))] += []\n}\n",
+    ]) {
+      fs.writeFileSync(file, hostile);
+      assert.throws(
+        () => enableEmbeddedDebugBundle(file),
+        /active bracket property assignment/,
+        hostile,
+      );
+      assert.equal(fs.readFileSync(file, 'utf8'), hostile, 'hostile bracket assignment mutated the file');
+    }
+    fs.writeFileSync(file, 'react {\n  debuggableVariants += ["debug"]\n}\n');
+    assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
+    fs.writeFileSync(file, 'react {\n  delegate."anything" += []\n}\n');
+    assert.throws(() => enableEmbeddedDebugBundle(file), /active dynamic property assignment/);
     fs.writeFileSync(file, `react {\n  ${marker}\n  debuggableVariants = ["debug"]\n}\n`);
     assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
     fs.writeFileSync(file, `react {\n    ${marker}\n  def first = left / right\n  debuggableVariants = ["debug"]\n  def second = left / right\n}\n`);
