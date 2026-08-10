@@ -45,10 +45,13 @@ function fixture() {
   fs.writeFileSync(path.join(root, 'postgres-race.json'), JSON.stringify({
     schemaVersion: 1, passed: 2, total: 2, failed: 0, status: 'PASS',
   }), { mode: 0o600 });
+  fs.writeFileSync(path.join(root, 'scope-before.json'), '{"decoy":"unchanged"}\n', { mode: 0o600 });
+  fs.writeFileSync(path.join(root, 'scope-after.json'), '{"decoy":"unchanged"}\n', { mode: 0o600 });
   fs.writeFileSync(metadata, JSON.stringify({
     runNonce: 'a'.repeat(32), status: 'PASS', primaryPhase: 'complete', cleanupPhase: 'complete',
     commit, tree, sourceSha256,
     manifestSha256: sha256(fs.readFileSync(manifest)), configSha256: sha256(fs.readFileSync(config)),
+    scopeDigestSha256: sha256(fs.readFileSync(path.join(root, 'scope-before.json'))),
     pgImage, redisImage, sourceVerified: true,
     redactionValidated: true, postgresRace: { passed: 2, total: 2, failed: 0 },
     cleanupStatuses: { process: 0, container: 0, inventory: 0, runRoot: 0 },

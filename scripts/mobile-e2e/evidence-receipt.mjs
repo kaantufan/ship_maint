@@ -132,7 +132,7 @@ function artifactHashes(directory, receiptName) {
 
 export function createReceipt(metadataPath, artifactDirectory, outputPath) {
   const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
-  const requiredHashes = ['commit', 'tree', 'sourceSha256', 'manifestSha256', 'configSha256'];
+  const requiredHashes = ['commit', 'tree', 'sourceSha256', 'manifestSha256', 'configSha256', 'scopeDigestSha256'];
   if (!COMMIT_PATTERN.test(metadata.commit) || !COMMIT_PATTERN.test(metadata.tree)
       || requiredHashes.slice(2).some((key) => !SHA256_PATTERN.test(metadata[key]))
       || !IMAGE_PATTERN.test(metadata.pgImage) || !IMAGE_PATTERN.test(metadata.redisImage)) {
@@ -177,7 +177,7 @@ export function validateReceipt(receiptPath, artifactDirectory, expectedCommit, 
 }
 
 function validateBoundArtifacts(receipt, artifactDirectory) {
-  const required = ['manifest.json', 'config.json', 'source-inventory.json'];
+  const required = ['manifest.json', 'config.json', 'source-inventory.json', 'scope-before.json', 'scope-after.json'];
   if (receipt.status === 'PASS') required.push('postgres-race.json');
   for (const name of required) {
     const file = path.join(artifactDirectory, name);
@@ -187,6 +187,11 @@ function validateBoundArtifacts(receipt, artifactDirectory) {
   if (fileSha256(path.join(artifactDirectory, 'manifest.json')) !== receipt.manifestSha256
       || fileSha256(path.join(artifactDirectory, 'config.json')) !== receipt.configSha256) {
     throw new Error('Receipt manifest or configuration hash is not bound to its artifact');
+  }
+  const scopeBefore = fs.readFileSync(path.join(artifactDirectory, 'scope-before.json'));
+  const scopeAfter = fs.readFileSync(path.join(artifactDirectory, 'scope-after.json'));
+  if (!scopeBefore.equals(scopeAfter) || sha256(scopeBefore) !== receipt.scopeDigestSha256) {
+    throw new Error('Receipt cross-scope state digest changed during verification');
   }
   const source = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'source-inventory.json'), 'utf8'));
   if (source.commit !== receipt.commit || source.tree !== receipt.tree

@@ -26,7 +26,8 @@ function entropy(value) {
 
 function isSafeEvidenceIdentifier(value) {
   return /^[0-9a-f]{40,128}$/i.test(value)
-    || /^[0-9a-f]{32,64}(?:\/[A-Za-z0-9._-]{1,64})+$/i.test(value);
+    || /^[0-9a-f]{32,64}(?:\/[A-Za-z0-9._-]{1,64})+$/i.test(value)
+    || /^(?:backend|scripts)\/[A-Za-z0-9._/-]+$/.test(value);
 }
 
 function secretValues(secretFiles) {

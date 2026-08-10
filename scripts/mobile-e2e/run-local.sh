@@ -154,11 +154,15 @@ cleanup() {
     done
   fi
 
-  local manifest_sha='0' config_sha='0' source_sha='0'
+  local manifest_sha='0' config_sha='0' source_sha='0' scope_sha='0'
   [[ -f "$manifest_path" ]] && manifest_sha="$(shasum -a 256 "$manifest_path" | awk '{print $1}')"
   [[ -f "$config_path" ]] && config_sha="$(shasum -a 256 "$config_path" | awk '{print $1}')"
   [[ -f "$source_inventory" ]] && source_sha="$(node -e 'const fs=require("fs");process.stdout.write(JSON.parse(fs.readFileSync(process.argv[1],"utf8")).sourceSha256)' "$source_inventory" 2>/dev/null)"
-  [[ "$manifest_sha" =~ ^[0-9a-f]{64}$ && "$config_sha" =~ ^[0-9a-f]{64}$ && "$source_sha" =~ ^[0-9a-f]{64}$ ]] \
+  if [[ -f "$scope_before" && -f "$scope_after" ]] && cmp -s "$scope_before" "$scope_after"; then
+    scope_sha="$(shasum -a 256 "$scope_before" | awk '{print $1}')"
+  fi
+  [[ "$manifest_sha" =~ ^[0-9a-f]{64}$ && "$config_sha" =~ ^[0-9a-f]{64}$ \
+      && "$source_sha" =~ ^[0-9a-f]{64}$ && "$scope_sha" =~ ^[0-9a-f]{64}$ ]] \
     || artifact_status=1
 
   mobile_e2e_remove_run_root "$run_root" "$repository_root" || run_root_status=1
@@ -189,9 +193,9 @@ cleanup() {
       pg_total="$(node -e 'const v=require(process.argv[1]);process.stdout.write(String(v.total))' "$artifact_dir/postgres-race.json" 2>/dev/null)"
       pg_failed="$(node -e 'const v=require(process.argv[1]);process.stdout.write(String(v.failed))' "$artifact_dir/postgres-race.json" 2>/dev/null)"
     fi
-    printf '{"runNonce":"%s","status":"%s","primaryPhase":"%s","cleanupPhase":"%s","commit":"%s","tree":"%s","sourceSha256":"%s","manifestSha256":"%s","configSha256":"%s","pgImage":"%s","redisImage":"%s","sourceVerified":%s,"redactionValidated":%s,"postgresRace":{"passed":%s,"total":%s,"failed":%s},"cleanupStatuses":{"process":%s,"scope":%s,"fixture":%s,"verifyZero":%s,"dockerLogs":%s,"container":%s,"inventory":%s,"source":%s,"redaction":%s,"artifact":%s,"runRoot":%s}}\n' \
+    printf '{"runNonce":"%s","status":"%s","primaryPhase":"%s","cleanupPhase":"%s","commit":"%s","tree":"%s","sourceSha256":"%s","manifestSha256":"%s","configSha256":"%s","scopeDigestSha256":"%s","pgImage":"%s","redisImage":"%s","sourceVerified":%s,"redactionValidated":%s,"postgresRace":{"passed":%s,"total":%s,"failed":%s},"cleanupStatuses":{"process":%s,"scope":%s,"fixture":%s,"verifyZero":%s,"dockerLogs":%s,"container":%s,"inventory":%s,"source":%s,"redaction":%s,"artifact":%s,"runRoot":%s}}\n' \
       "$run_nonce" "$run_status" "$primary_phase" "$cleanup_phase" "$start_commit" "$start_tree" \
-      "$source_sha" "$manifest_sha" "$config_sha" "$pg_image_id" "$redis_image_id" \
+      "$source_sha" "$manifest_sha" "$config_sha" "$scope_sha" "$pg_image_id" "$redis_image_id" \
       "$([[ "$source_status" -eq 0 ]] && printf true || printf false)" \
       "$([[ "$redaction_status" -eq 0 ]] && printf true || printf false)" \
       "$pg_passed" "$pg_total" "$pg_failed" "$process_status" "$scope_status" "$fixture_cleanup_status" \

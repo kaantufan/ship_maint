@@ -22,6 +22,7 @@ test('structured redactor removes headers, JSON, query, Prisma and multiline cre
     'PrismaClientKnownRequestError metadata={"refreshToken":"aaa.bbb.ccc"}',
     'https://neryth.local/upload?signature=aaa.bbb.ccc&token=SecretAa1!',
     `/private/tmp/neryth-mobile-e2e.${'a'.repeat(32)}/storage`,
+    'backend/src/__tests__/integration/mobile-push-revocation.postgres.test.ts',
   ].join('\n');
   const output = redactEvidence(input, [secret, 'aaa.bbb.ccc', 'SecretAa1!']);
   validateRedactedEvidence(output, [secret, 'aaa.bbb.ccc', 'SecretAa1!']);
@@ -29,6 +30,7 @@ test('structured redactor removes headers, JSON, query, Prisma and multiline cre
   assert.doesNotMatch(output, /eyJhbGci/);
   assert.doesNotMatch(output, /aaa\.bbb\.ccc|SecretAa1!/);
   assert.match(output, new RegExp(`${'a'.repeat(32)}/storage`));
+  assert.match(output, /backend\/src\/__tests__\/integration\/mobile-push-revocation\.postgres\.test\.ts/);
   assert.match(output, /REDACTED/);
 });
 
