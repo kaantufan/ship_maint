@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import zlib from 'node:zlib';
 
 import { enableEmbeddedDebugBundle } from './android-build-control.mjs';
 import { cleanupAndroidEmulator } from './android-emulator-control.mjs';
@@ -12,6 +13,47 @@ import { cleanupAndroidEmulator } from './android-emulator-control.mjs';
 const directory = path.dirname(new URL(import.meta.url).pathname);
 const repository = path.resolve(directory, '../..');
 const read = (relative) => fs.readFileSync(path.join(repository, relative), 'utf8');
+const EXPO_57_BUILD_GRADLE_GZIP_BASE64 = [
+  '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',
+  '7yzX5aP3QXNuYeq2oPVZuO4D/wXokrUOACAAAA==',
+].join('');
+
+function expo57BuildGradleFixture() {
+  return zlib.gunzipSync(Buffer.from(EXPO_57_BUILD_GRADLE_GZIP_BASE64, 'base64'));
+}
 
 function makeIdentity() {
   const nonce = crypto.randomBytes(16).toString('hex');
@@ -174,194 +216,77 @@ test('generated CNG cleanup deletes only a marked ignored mobile/android tree', 
   }
 });
 
-test('embedded Debug bundle patch is exact, idempotent, and refuses an owned variant policy', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-'));
+test('embedded Debug bundle accepts only the pinned Expo 57 template and is byte-idempotent', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-pinned-'));
+  const file = path.join(root, 'build.gradle');
   try {
-    const file = path.join(root, 'build.gradle');
-    fs.writeFileSync(file, `plugins { id "com.android.application" }
-react {
-    // By default, debug is debuggable.
-    // debuggableVariants = ["liteDebug", "prodDebug"]
-    // debuggableVariants = [] // NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE
-}
-`);
+    const original = expo57BuildGradleFixture();
+    assert.equal(original.length, 8192);
+    assert.equal(
+      crypto.createHash('sha256').update(original).digest('hex'),
+      'a110a28b5fde94f5a971c5cf7bb8d10dabe80f0b909b1e6888e955f8e29ddbe4',
+    );
+    assert.equal(original.indexOf(Buffer.from('react {')), 379);
+    assert.equal(original.indexOf(Buffer.from('react {'), 380), -1);
+
+    fs.writeFileSync(file, original);
     assert.equal(enableEmbeddedDebugBundle(file).status, 'PATCHED');
+    const patched = fs.readFileSync(file);
+    assert.equal(patched.length, 8265);
+    assert.equal(
+      crypto.createHash('sha256').update(patched).digest('hex'),
+      '507b02cfe39324d99194ec4f1b2bff767419300d220857c6928c2b3e7688e136',
+    );
+    assert.equal(
+      patched.indexOf(Buffer.from('debuggableVariants = [] // NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE')),
+      391,
+    );
+
     assert.equal(enableEmbeddedDebugBundle(file).status, 'ALREADY_PATCHED');
-    const source = fs.readFileSync(file, 'utf8');
-    assert.equal((source.match(/^\s*debuggableVariants\s*=\s*\[\]\s*\/\/ NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE$/gm) ?? []).length, 1);
-    assert.equal((source.match(/^\s*debuggableVariants\s*=\s*\[\]/gm) ?? []).length, 1);
-    fs.writeFileSync(file, 'react {\n  debuggableVariants = ["debug"]\n}\n');
-    assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
-    fs.writeFileSync(file, 'debuggableVariants = [] // NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE\nreact {\n}\n');
-    assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
+    assert.deepEqual(fs.readFileSync(file), patched);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('embedded Debug bundle scanner ignores lexical decoys but rejects every active owner', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-lexical-'));
-  const file = path.join(root, 'build.gradle');
-  const marker = 'debuggableVariants = [] // NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE';
-  try {
-    for (const decoy of [
-      `/* ${marker} */`,
-      'def doubleQuoted = "escaped \\\" unrelated token"',
-      "def singleQuoted = 'escaped \\\' unrelated token'",
-      'def tripleDouble = """escaped \\\" and unrelated token"""',
-      "def tripleSingle = '''escaped \\\' and unrelated token'''",
-      String.raw`def slashy = /brace } and escaped \/ slash/`,
-      'def dollarSlashy = $/ brace } and escaped $/ slash /$',
-      'def quotedDecoy = "delegate[key] = []"',
-      '/* delegate[key] = [] */',
-    ]) {
-      fs.writeFileSync(file, `${decoy}\nreact {\n}\n`);
-      assert.equal(enableEmbeddedDebugBundle(file).status, 'PATCHED', decoy);
-    }
-
-    for (const hostile of [
-      `def decoy = "${marker}"\nreact {\n}\n`,
-      `def decoy = '${marker}'\nreact {\n}\n`,
-      `def decoy = """${marker}"""\nreact {\n}\n`,
-      `def decoy = '''${marker}'''\nreact {\n}\n`,
-      `react {\n  def decoy = /\n    ${marker}\n  /\n}\n`,
-      `react {\n  def decoy = $/\n    ${marker}\n  /$\n}\n`,
-      "react {\n  this.'debuggableVariants' = []\n}\n",
-      `react {\n  ${marker}\n  def hostile = "\${debuggableVariants = ['debug']}"\n}\n`,
-    ]) {
-      fs.writeFileSync(file, hostile);
-      assert.throws(
-        () => enableEmbeddedDebugBundle(file),
-        /contains the protected ownership token|active dynamic property assignment/,
-        hostile,
-      );
-    }
-
-    fs.writeFileSync(file, `react {\n  /* ${marker} */\n}\n`);
-    assert.equal(enableEmbeddedDebugBundle(file).status, 'PATCHED');
-    fs.writeFileSync(file, `react {\n  /* ${marker} */\n  ${marker}\n}\n`);
-    assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
-    for (const hostile of [
-      `react {\n  delegate."debuggable\${'Variants'}" = []\n}\n`,
-      `react {\n  delegate.'debuggable${'\\u0056'}ariants' = []\n}\n`,
-      'react {\n  delegate."anything" = []\n}\n',
-      "react {\n  delegate.'anything' = []\n}\n",
-      'react {\n  delegate."""anything""" = []\n}\n',
-      "react {\n  delegate.'''anything''' = []\n}\n",
-      'react {\n  delegate["anything"] = []\n}\n',
-      "react {\n  delegate['anything'] = []\n}\n",
-      'react {\n  delegate["""anything"""] = []\n}\n',
-      "react {\n  delegate['''anything'''] = []\n}\n",
-      'react {\n  delegate /* before */ . /* after */ "anything" /* value */ = []\n}\n',
-      'react {\n  delegate[ /* before */ "anything" /* after */ ] /* value */ = []\n}\n',
-    ]) {
-      fs.writeFileSync(file, hostile);
-      assert.throws(
-        () => enableEmbeddedDebugBundle(file),
-        /active dynamic property assignment/,
-        hostile,
-      );
-    }
-    for (const hostile of [
-      "react {\n  delegate['debuggable' /* x */ + /* y */ 'Variants'] /* z */ = []\n}\n",
-      'react {\n  delegate[("debuggable" + "Variants")] = []\n}\n',
-      "react {\n  def key = 'debuggable' + 'Variants'\n  delegate[key] = []\n}\n",
-      "react {\n  delegate[(('debuggable' + 'Variants'))] += []\n}\n",
-      "react['debuggable' + 'Variants'] = []\nreact {\n}\n",
-      "react {\n}\nreact[key] += []\n",
-      "otherObject[key] = []\nreact {\n}\n",
-      "react {\n}\notherObject[('any' + 'key')] **= []\n",
-    ]) {
-      fs.writeFileSync(file, hostile);
-      assert.throws(
-        () => enableEmbeddedDebugBundle(file),
-        /active bracket property assignment/,
-        hostile,
-      );
-      assert.equal(fs.readFileSync(file, 'utf8'), hostile, 'hostile bracket assignment mutated the file');
-    }
-    fs.writeFileSync(file, 'react {\n  debuggableVariants += ["debug"]\n}\n');
-    assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
-    fs.writeFileSync(file, 'react {\n  delegate."anything" += []\n}\n');
-    assert.throws(() => enableEmbeddedDebugBundle(file), /active dynamic property assignment/);
-    fs.writeFileSync(file, `react {\n  ${marker}\n  debuggableVariants = ["debug"]\n}\n`);
-    assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
-    fs.writeFileSync(file, `react {\n    ${marker}\n  def first = left / right\n  debuggableVariants = ["debug"]\n  def second = left / right\n}\n`);
-    assert.throws(() => enableEmbeddedDebugBundle(file), /unsupported active slash operator/);
-    fs.writeFileSync(file, `react {\n  if (true) {\n    ${marker}\n  }\n}\n`);
-    assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
-    fs.writeFileSync(file, 'react {\n}\nreact {\n}\n');
-    assert.throws(() => enableEmbeddedDebugBundle(file), /exactly one active React/);
-    fs.writeFileSync(file, `react {\r\n    ${marker}\r\n}\r\n`);
-    assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('embedded Debug bundle scanner fails closed on unterminated comments and strings', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-unterminated-'));
+test('embedded Debug bundle rejects every template drift without mutation', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-drift-'));
   const file = path.join(root, 'build.gradle');
   try {
-    for (const fragment of [
-      '/* open', '"open', "'open", '"""open', "'''open", 'def x = /open', 'def x = $/open',
-    ]) {
-      fs.writeFileSync(file, `react {\n}\n${fragment}`);
+    const original = expo57BuildGradleFixture();
+    const patched = Buffer.concat([
+      original.subarray(0, 386),
+      Buffer.from('\n    debuggableVariants = [] // NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE'),
+      original.subarray(386),
+    ]);
+    assert.equal(
+      crypto.createHash('sha256').update(patched).digest('hex'),
+      '507b02cfe39324d99194ec4f1b2bff767419300d220857c6928c2b3e7688e136',
+    );
+
+    const wrongHash = Buffer.from(original);
+    wrongHash[100] ^= 1;
+    const nearMatch = Buffer.from(patched);
+    nearMatch[391 + 'debuggableVariants'.length - 1] ^= 1;
+    const duplicateReact = Buffer.from(original);
+    Buffer.from('react {').copy(duplicateReact, 1000);
+    const foreignOwner = Buffer.from(original);
+    Buffer.from('debuggableVariants = [').copy(foreignOwner, 1200);
+    const crlf = Buffer.from(original.toString('utf8').replaceAll('\n', '\r\n'));
+
+    for (const hostile of [wrongHash, nearMatch, duplicateReact, foreignOwner, crlf]) {
+      fs.writeFileSync(file, hostile);
+      const before = fs.readFileSync(file);
       assert.throws(
         () => enableEmbeddedDebugBundle(file),
-        /unterminated (block comment|.*string)/,
-        fragment,
+        /unsafe or has an unexpected size|digest does not match the pinned Expo 57 template/,
       );
-    }
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('embedded Debug bundle scanner allows only the pinned Expo packaging traversal', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-packaging-'));
-  const file = path.join(root, 'build.gradle');
-  const packagingBlock = [
-    '["pickFirsts", "excludes", "merges", "doNotStrip"].each { prop ->',
-    "    // Split option: 'foo,bar' -> ['foo', 'bar']",
-    '    def options = (findProperty("android.packagingOptions.$prop") ?: "").split(",");',
-    '    // Trim all elements in place.',
-    '    for (i in 0..<options.size()) options[i] = options[i].trim();',
-    '    // `[] - ""` is essentially `[""].filter(Boolean)` removing all empty strings.',
-    '    options -= ""',
-    '',
-    '    if (options.length > 0) {',
-    '        println "android.packagingOptions.$prop += $options ($options.length)"',
-    "        // Ex: android.packagingOptions.pickFirsts += '**/SCCS/**'",
-    '        options.each {',
-    '            android.packagingOptions[prop] += it',
-    '        }',
-    '    }',
-    '}',
-  ].join('\n');
-  try {
-    fs.writeFileSync(file, `${packagingBlock}\nreact {\n}\n`);
-    assert.equal(enableEmbeddedDebugBundle(file).status, 'PATCHED');
-    assert.equal(enableEmbeddedDebugBundle(file).status, 'ALREADY_PATCHED');
-
-    for (const hostile of [
-      packagingBlock.replace('options[i].trim()', 'options[i].strip()'),
-      packagingBlock.replace('android.packagingOptions[prop] += it', 'other[prop] += it'),
-      packagingBlock.replace('        options.each {', '        other[i] = value\n        options.each {'),
-      `${packagingBlock}\n${packagingBlock}`,
-    ]) {
-      const source = `${hostile}\nreact {\n}\n`;
-      fs.writeFileSync(file, source);
-      assert.throws(
-        () => enableEmbeddedDebugBundle(file),
-        /active bracket property assignment|multiple active Expo packagingOptions traversals/,
-        hostile,
-      );
-      assert.equal(fs.readFileSync(file, 'utf8'), source, 'packaging traversal drift mutated the file');
+      assert.deepEqual(fs.readFileSync(file), before, 'template drift mutated the file');
     }
 
-    fs.writeFileSync(file, `def decoy = '''\n${packagingBlock}\n'''\nreact {\n}\n`);
-    assert.equal(enableEmbeddedDebugBundle(file).status, 'PATCHED');
+    const symlink = path.join(root, 'linked.gradle');
+    fs.symlinkSync(file, symlink);
+    assert.throws(() => enableEmbeddedDebugBundle(symlink), /unsafe/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
