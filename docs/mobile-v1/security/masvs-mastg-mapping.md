@@ -1,7 +1,7 @@
 # MASVS 2.1 / MASTG 2.0 evidence mapping
 
 Status: **assessment plan, not certification**.
-Evidence cut: exact committed source and Task 7 tooling at `545abd78406e775d5c3668ae58be87234fe5c04a`. Later commits and every signed-artifact/device/store/production result are excluded.
+Evidence cut: exact committed source and Task 7 tooling at `35cb3894247033a85c76ca617bb4d8bfd6ab727f`. The later documentation reconciliation commit and every signed-artifact/device/store/production result are excluded.
 
 OWASP MASVS 2.1 defines the verification controls; MASTG 2.0 supplies atomic
 test techniques. A green source/unit test is not equivalent to running MASTG

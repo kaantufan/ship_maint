@@ -1,8 +1,8 @@
 # Neryth Mobile V1 Task 7 commissioning packet
 
 Status: **DRAFT / DO NOT SUBMIT / DO NOT DEPLOY**
-Evidence cut: exact committed source and Task 7 tooling at `545abd78406e775d5c3668ae58be87234fe5c04a`. This packet does not include later branch commits, signed binaries, generated-store evidence, or external execution.
-Prepared: 2026-08-09
+Evidence cut: exact committed source and Task 7 tooling at `35cb3894247033a85c76ca617bb4d8bfd6ab727f`. This packet does not include the later documentation reconciliation commit, signed binaries, generated-store evidence, or external execution.
+Prepared: 2026-08-10
 
 This directory is the non-runtime half of Task 7. It turns the current source,
 tests and prior task reports into commissioning artifacts without claiming that
@@ -20,6 +20,10 @@ the app, stores, devices or production capacity have been commissioned.
 - Local helpers can validate metadata limits, privacy drift, dependency audit,
   tracked/unignored-file secret indicators, lock-bound SBOM semantics,
   artifact attestation semantics and committed load-contract identity.
+- Exact safe dependency overrides are applied. The only accepted mobile
+  high-severity exception is the lock-digest-bound, 30-day
+  `NERYTH-MOB-DEP-001` `image-size` chain; React Router's two moderate
+  advisories remain a separate web major-migration decision.
 
 ## What this packet does not prove
 
