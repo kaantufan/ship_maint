@@ -4,9 +4,14 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const { XML } = require('expo/config-plugins');
 
 const mobileRoot = path.resolve(__dirname, '../..');
 const app = require(path.join(mobileRoot, 'app.json')).expo;
+const defaultAndroidStringsPlugin = require(path.join(
+  mobileRoot,
+  'plugins/withNerythDefaultAndroidStrings.cjs'
+));
 const localeCodes = ['ar', 'de', 'en', 'es', 'fr', 'ja', 'ko', 'pt', 'ru', 'tr', 'zh'];
 const iosKeys = ['NSCameraUsageDescription', 'NSFaceIDUsageDescription'];
 const androidKeys = ['neryth_camera_permission_reason', 'neryth_biometric_permission_reason'];
@@ -40,6 +45,10 @@ test('native permission locale sources have strict 11-locale parity and English 
   const secureStore = app.plugins.find((entry) => Array.isArray(entry) && entry[0] === 'expo-secure-store')[1];
   assert.equal(camera.cameraPermission, english.ios.NSCameraUsageDescription);
   assert.equal(secureStore.faceIDPermission, english.ios.NSFaceIDUsageDescription);
+  assert.equal(app.plugins.filter((entry) =>
+    (Array.isArray(entry) ? entry[0] : entry) === './plugins/withNerythDefaultAndroidStrings.cjs'
+  ).length, 1);
+  assert.deepEqual(defaultAndroidStringsPlugin.readEnglishAndroidStrings(mobileRoot), english.android);
 
   for (const locale of localeCodes) {
     const value = readLocale(locale);
@@ -63,6 +72,48 @@ test('native permission locale sources have strict 11-locale parity and English 
   assert.match(readLocale('ar').ios.NSFaceIDUsageDescription, /العمل المشفّر/);
 });
 
+test('default Android permission strings merge idempotently and reject conflicts', () => {
+  const english = readLocale('en').android;
+  const document = {
+    resources: {
+      string: [{ $: { name: 'app_name' }, _: 'Neryth CMMS' }],
+    },
+  };
+  const merged = defaultAndroidStringsPlugin.mergeDefaultAndroidStrings(document, english);
+  const mergedAgain = defaultAndroidStringsPlugin.mergeDefaultAndroidStrings(merged, english);
+  assert.deepEqual(mergedAgain.resources.string, [
+    { $: { name: 'app_name' }, _: 'Neryth CMMS' },
+    { $: { name: 'neryth_biometric_permission_reason' }, _: english.neryth_biometric_permission_reason },
+    { $: { name: 'neryth_camera_permission_reason' }, _: english.neryth_camera_permission_reason },
+  ]);
+
+  assert.throws(() => defaultAndroidStringsPlugin.mergeDefaultAndroidStrings({
+    resources: {
+      string: [{
+        $: { name: 'neryth_camera_permission_reason' },
+        _: 'A conflicting generated value that must never be overwritten.',
+      }],
+    },
+  }, english), /conflicts with generated resources/);
+  assert.throws(() => defaultAndroidStringsPlugin.mergeDefaultAndroidStrings({
+    resources: {
+      string: [
+        { $: { name: 'neryth_camera_permission_reason' }, _: english.neryth_camera_permission_reason },
+        { $: { name: 'neryth_camera_permission_reason' }, _: english.neryth_camera_permission_reason },
+      ],
+    },
+  }, english), /duplicated/);
+
+  const escaped = XML.format(defaultAndroidStringsPlugin.mergeDefaultAndroidStrings({
+    resources: { string: [] },
+  }, {
+    neryth_biometric_permission_reason: 'Biometric\'s & <locked> "safe" @ vault.',
+    neryth_camera_permission_reason: 'Camera\'s & <private> "safe" @ capture.',
+  }));
+  assert.match(escaped, /Biometric\\'s &amp; &lt;locked&gt; \\"safe\\" \\@ vault\./);
+  assert.match(escaped, /Camera\\'s &amp; &lt;private&gt; \\"safe\\" \\@ capture\./);
+});
+
 test('Expo CNG prebuild emits localized iOS and Android native permission resources', (t) => {
   const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-native-locales-'));
   t.after(() => fs.rmSync(projectRoot, { recursive: true, force: true }));
@@ -79,6 +130,19 @@ test('Expo CNG prebuild emits localized iOS and Android native permission resour
     timeout: 180_000,
   });
   assert.equal(result.status, 0, [result.stdout, result.stderr].filter(Boolean).join('\n'));
+
+  const english = readLocale('en');
+  const defaultAndroidStrings = path.join(
+    projectRoot,
+    'android/app/src/main/res/values/strings.xml'
+  );
+  assert.ok(fs.existsSync(defaultAndroidStrings), 'default Android strings.xml was not generated');
+  const defaultAndroidOutput = fs.readFileSync(defaultAndroidStrings, 'utf8');
+  for (const [key, value] of Object.entries(english.android)) {
+    assert.match(defaultAndroidOutput, new RegExp(`name="${key}"[^>]*>[^<]*${value
+      .replace(/&/g, '&amp;')
+      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+  }
 
   for (const locale of localeCodes) {
     const source = readLocale(locale);

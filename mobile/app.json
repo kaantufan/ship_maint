@@ -201,6 +201,10 @@
       [
         "./plugins/withNerythAndroidNetworkSecurity.cjs",
         {}
+      ],
+      [
+        "./plugins/withNerythDefaultAndroidStrings.cjs",
+        {}
       ]
     ],
     "experiments": {
