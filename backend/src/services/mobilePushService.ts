@@ -1,7 +1,15 @@
 import { MobilePushPayloadSchema, type MobilePushPayload } from '@neryth/shared/mobile';
 
+import { createMobilePushRuntimeConfig } from '../config/mobilePushConfig';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { MobileApiError } from './mobileAuthService';
+import {
+    createNodeMobilePushHttp2Transport,
+    createNodeMobilePushHttpTransport,
+    isMobilePushProviderError,
+} from './mobilePushProviders';
+import { createApnsMobilePushAdapter } from './mobilePushProvidersApns';
+import { createFcmMobilePushAdapter } from './mobilePushProvidersFcm';
 
 export type MobilePushDeliveryIntent = {
     companyId: string;
@@ -31,8 +39,10 @@ export function validateMobilePushPayload(value: unknown): MobilePushPayload {
 export function createMobilePushService(dependencies: {
     tenantDb: (companyId: string) => any;
     adapters?: readonly MobilePushProviderAdapter[];
+    now?: () => Date;
 }) {
     const adapters = new Map((dependencies.adapters ?? []).map((adapter) => [adapter.platform, adapter]));
+    const now = dependencies.now ?? (() => new Date());
 
     async function dispatch(companyId: string, userId: string, value: unknown) {
         const payload = validateMobilePushPayload(value);
@@ -60,19 +70,60 @@ export function createMobilePushService(dependencies: {
                 results.push({ pushTokenId: registration.id, platform: registration.platform, status: 'NOT_CONFIGURED' as const });
                 continue;
             }
-            const sent = await adapter.send({
-                companyId,
-                userId,
-                pushTokenId: registration.id,
-                tokenCiphertext: registration.tokenCiphertext,
-                payload,
-            });
-            results.push({
-                pushTokenId: registration.id,
-                platform: registration.platform,
-                status: 'SUBMITTED' as const,
-                providerMessageId: sent.providerMessageId,
-            });
+            try {
+                const sent = await adapter.send({
+                    companyId,
+                    userId,
+                    pushTokenId: registration.id,
+                    tokenCiphertext: registration.tokenCiphertext,
+                    payload,
+                });
+                results.push({
+                    pushTokenId: registration.id,
+                    platform: registration.platform,
+                    status: 'SUBMITTED' as const,
+                    providerMessageId: sent.providerMessageId,
+                });
+            } catch (error) {
+                if (!isMobilePushProviderError(error)) {
+                    results.push({ pushTokenId: registration.id, platform: registration.platform, status: 'NOT_READY' as const });
+                    continue;
+                }
+                if (error.disposition === 'TERMINAL_TOKEN') {
+                    // Compare the exact ciphertext that was sent. A concurrent
+                    // registration rotation therefore survives a late provider
+                    // rejection for the old token.
+                    const revoked = await db.mobilePushToken.updateMany({
+                        where: {
+                            id: registration.id,
+                            userId,
+                            tokenCiphertext: registration.tokenCiphertext,
+                            revokedAt: null,
+                        },
+                        data: { revokedAt: now() },
+                    });
+                    results.push({
+                        pushTokenId: registration.id,
+                        platform: registration.platform,
+                        status: revoked.count === 1 ? 'TOKEN_REVOKED' as const : 'TOKEN_ROTATED' as const,
+                    });
+                    continue;
+                }
+                if (error.disposition === 'RETRYABLE') {
+                    results.push({
+                        pushTokenId: registration.id,
+                        platform: registration.platform,
+                        status: 'RETRYABLE' as const,
+                        ...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }),
+                    });
+                    continue;
+                }
+                results.push({
+                    pushTokenId: registration.id,
+                    platform: registration.platform,
+                    status: error.disposition === 'NOT_READY' ? 'NOT_READY' as const : 'REJECTED' as const,
+                });
+            }
         }
         return { eventId: payload.eventId, deliveries: results };
     }
@@ -80,4 +131,23 @@ export function createMobilePushService(dependencies: {
     return { dispatch };
 }
 
-export const mobilePushService = createMobilePushService({ tenantDb: getTenantPrisma });
+const productionRuntime = createMobilePushRuntimeConfig(process.env);
+const productionAdapters: MobilePushProviderAdapter[] = [];
+if (productionRuntime.apns) {
+    productionAdapters.push(createApnsMobilePushAdapter({
+        config: productionRuntime.apns,
+        secretResolver: productionRuntime.secretResolver,
+        transport: createNodeMobilePushHttp2Transport(),
+    }));
+}
+if (productionRuntime.fcm) {
+    productionAdapters.push(createFcmMobilePushAdapter({
+        config: productionRuntime.fcm,
+        secretResolver: productionRuntime.secretResolver,
+        transport: createNodeMobilePushHttpTransport(),
+    }));
+}
+
+export const mobilePushProviderReadiness = Object.freeze({ ...productionRuntime.readiness });
+export const mobilePushProviderConfigurationIssues = Object.freeze([...productionRuntime.issues]);
+export const mobilePushService = createMobilePushService({ tenantDb: getTenantPrisma, adapters: productionAdapters });
