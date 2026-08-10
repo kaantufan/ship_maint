@@ -196,3 +196,11 @@ No production credentials or live endpoints were used as a fallback.
 - [x] Final re-review remediation binds both hostile target devices into the before/after scope digest and requires the exact eleven-key cleanup status schema. Authoritative clean source cut `4f5758068fd761b9d6fb8a3f6bd46412ee2c0150`, run `6a47eab6981517918b18ec1356e407f8`, produced a standalone-validated PASS receipt with PostgreSQL 2/2, both devices unchanged, and all cleanup/database counters zero.
 - [x] Node receipt/redactor/gateway hostile tests 15/15, current-cut fixture/provider/attachment/route tests 68/68, lifecycle/TLS containment, backend typecheck/lint/build, raw-SQL and upsert passed. The embedded canonical receipt self-hash and raw receipt-file SHA-256 are reported separately.
 - [x] Final report: `.superpowers/sdd/mobile-task-8a-report.md`. Task8A remains backend disposable integration evidence only, not native device/store/production provider/25k proof.
+
+## 2026-08-10 Neryth Mobile Task 8B
+
+- [x] Production foreground sync progress, relaunch recovery, development-only simulator/camera/transport seams, loopback TLS, strict Maestro/JUnit lane, final native database verifier and exact owned-resource cleanup were implemented in `b828217..4172c1a`.
+- [x] Current source gates pass: mobile typecheck/lint, unit 2/2, kernel 204/204, component 54/54, contract 52/52, receipt/redactor/native-runner 18/18, real production export boundary and Expo Doctor 20/20.
+- [ ] Real native P0 acceptance remains fail-closed. Clean run `d808589204da57433a77ed135b05e646` on source `4172c1a22b930ca9ce69b8991b2288e374c44ad8` failed while Xcode 26.1.1/Swift 6.2.1 compiled ExpoModulesJSI; SDK 57 requires Xcode 26.4+. Its standalone `FAILED` receipt is valid, all cleanup classes are zero, and no simulator/container/DB/run-root/generated-iOS residue remains.
+- [ ] On a compatible toolchain, first pin the normal re-encode path's exact sanitized JPEG hash in a diagnostic commit, then run a completely new clean source cut through all three Maestro stages and exact PostgreSQL convergence. Simulator success will still not prove physical biometrics, airplane mode, signed store artifacts, production provider/infra or 25k capacity.
+- [x] Fail-closed report: `.superpowers/sdd/mobile-task-8b-report.md`.
