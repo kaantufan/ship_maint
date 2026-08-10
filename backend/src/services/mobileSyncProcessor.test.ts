@@ -4,6 +4,7 @@ import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion
 import {
     applyMobileOperation,
     createMobileSyncProcessor,
+    mobileEntitySerializationKey,
     writeOperationChangeEvents,
 } from './mobileSyncProcessor';
 
@@ -31,6 +32,33 @@ function operation(operationType: string, payload: Record<string, unknown>, over
 }
 
 describe('mobile operation processors', () => {
+    it('builds PostgreSQL-safe unambiguous advisory-lock keys for every scope component', () => {
+        const first = mobileEntitySerializationKey(operation('COMMENT_APPEND', { content: 'x' }, {
+            companyId: 'tenant|a',
+            facilityId: 'facility',
+            entityId: 'entity|one\u0000tail',
+        }));
+        const delimiterCollision = mobileEntitySerializationKey(operation('COMMENT_APPEND', { content: 'x' }, {
+            companyId: 'tenant',
+            facilityId: 'a|facility',
+            entityId: 'entity|one\u0000tail',
+        }));
+        const foreignFacility = mobileEntitySerializationKey(operation('COMMENT_APPEND', { content: 'x' }, {
+            companyId: 'tenant|a',
+            facilityId: 'facility-other',
+            entityId: 'entity|one\u0000tail',
+        }));
+
+        expect(first).not.toContain('\u0000');
+        expect(first).not.toBe(delimiterCollision);
+        expect(first).not.toBe(foreignFacility);
+        expect(first).toBe(mobileEntitySerializationKey(operation('COMMENT_APPEND', { content: 'x' }, {
+            companyId: 'tenant|a',
+            facilityId: 'facility',
+            entityId: 'entity|one\u0000tail',
+        })));
+    });
+
     it('rejects every P0 operation when its signed entity type is mismatched', async () => {
         const operationTypes = [
             'WORK_ORDER_START',
@@ -311,7 +339,12 @@ describe('mobile operation processors', () => {
             },
             mobileChangeEvent: { create: vi.fn() },
             activityLog: { create: vi.fn().mockResolvedValue({}) },
-            $queryRaw: vi.fn().mockResolvedValue([{ pg_advisory_xact_lock: null }]),
+            $executeRaw: vi.fn().mockResolvedValue(1),
+            $queryRaw: vi.fn().mockResolvedValue([{
+                id: ENTITY_ID,
+                assignedToId: USER_ID,
+                createdById: null,
+            }]),
         };
         db.$transaction = vi.fn(async (callback: (tx: any) => Promise<unknown>) => {
             const previousLength = partialMaintenanceRows.length;
@@ -330,7 +363,8 @@ describe('mobile operation processors', () => {
         expect(db.mobileSyncOperation.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
             data: expect.objectContaining({ status: 'CONFLICT', errorCode: 'WORK_ORDER_STATE_CONFLICT' }),
         }));
-        expect(db.$queryRaw).toHaveBeenCalledTimes(2);
+        expect(db.$executeRaw).toHaveBeenCalledTimes(1);
+        expect(db.$queryRaw).toHaveBeenCalledTimes(1);
     });
 
     it('commits each claim attempt outside the rolled-back domain transaction and escalates bounded retry backoff', async () => {
@@ -447,13 +481,12 @@ describe('mobile operation processors', () => {
                 },
                 workOrder: { findFirst: workOrderFind },
                 activityLog: { create: vi.fn().mockResolvedValue({}) },
-                $queryRaw: vi.fn()
-                    .mockResolvedValueOnce([{ pg_advisory_xact_lock: null }])
-                    .mockResolvedValueOnce(hostile.parentRows ?? [{
-                        id: ENTITY_ID,
-                        assignedToId: USER_ID,
-                        createdById: null,
-                    }]),
+                $executeRaw: vi.fn().mockResolvedValue(1),
+                $queryRaw: vi.fn().mockResolvedValueOnce(hostile.parentRows ?? [{
+                    id: ENTITY_ID,
+                    assignedToId: USER_ID,
+                    createdById: null,
+                }]),
             };
             db.$transaction = vi.fn(async (callback: (tx: any) => Promise<unknown>) => callback(db));
             const processor = createMobileSyncProcessor({ tenantDb: () => db, now: () => timestamp });

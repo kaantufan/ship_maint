@@ -469,7 +469,12 @@ function expectedOutcome(error: unknown): MobileOperationOutcomeError | null {
     return null;
 }
 
-function entitySerializationKey(operation: any): string {
+function advisoryLockComponent(value: unknown): string {
+    const encoded = Buffer.from(String(value), 'utf8').toString('base64url');
+    return `${encoded.length}:${encoded}`;
+}
+
+export function mobileEntitySerializationKey(operation: any): string {
     const payload = operation.payload && typeof operation.payload === 'object' && !Array.isArray(operation.payload)
         ? operation.payload as Record<string, unknown>
         : {};
@@ -480,7 +485,9 @@ function entitySerializationKey(operation: any): string {
     const parentType = operation.operationType === 'CHECKLIST_ITEM_CAS'
         ? 'WorkOrder'
         : expectedEntityType ?? operation.entityType;
-    return `${operation.companyId}\u0000${operation.facilityId}\u0000${parentType}\u0000${parentId}`;
+    return [operation.companyId, operation.facilityId, parentType, parentId]
+        .map(advisoryLockComponent)
+        .join('|');
 }
 
 type WorkOrderAudience = {
@@ -640,9 +647,9 @@ export function createMobileSyncProcessor(dependencies: {
                         'Operation type does not match its authoritative entity type',
                     );
                 }
-                await tx.$queryRaw(Prisma.sql`
+                await tx.$executeRaw(Prisma.sql`
                     SELECT pg_advisory_xact_lock(
-                        hashtextextended(${entitySerializationKey(operation)}, 0)
+                        hashtextextended(${mobileEntitySerializationKey(operation)}, 0)
                     )
                     WHERE ${companyId} = ${operation.companyId}
                 `);
