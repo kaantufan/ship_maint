@@ -193,7 +193,66 @@ react {
     fs.writeFileSync(file, 'react {\n  debuggableVariants = ["debug"]\n}\n');
     assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
     fs.writeFileSync(file, 'debuggableVariants = [] // NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE\nreact {\n}\n');
-    assert.throws(() => enableEmbeddedDebugBundle(file), /marker is not exact/);
+    assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('embedded Debug bundle scanner ignores lexical decoys but rejects every active owner', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-lexical-'));
+  const file = path.join(root, 'build.gradle');
+  const marker = 'debuggableVariants = [] // NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE';
+  try {
+    for (const decoy of [
+      `/* ${marker} */`,
+      `def doubleQuoted = "escaped \\\" debuggableVariants = [\\\"debug\\\"]"`,
+      `def singleQuoted = 'escaped \\\' debuggableVariants = [\\\'debug\\\']'`,
+      `def tripleDouble = """escaped \\\" and debuggableVariants = ["debug"]"""`,
+      `def tripleSingle = '''escaped \\\' and debuggableVariants = ['debug']'''`,
+    ]) {
+      fs.writeFileSync(file, `${decoy}\nreact {\n}\n`);
+      assert.equal(enableEmbeddedDebugBundle(file).status, 'PATCHED', decoy);
+    }
+
+    for (const decoy of [
+      `/* ${marker} */`,
+      `def decoy = "${marker}"`,
+      `def decoy = '''${marker}'''`,
+    ]) {
+      fs.writeFileSync(file, `${decoy}\nreact {\n  debuggableVariants = ["debug"]\n}\n`);
+      assert.throws(
+        () => enableEmbeddedDebugBundle(file),
+        /already owns debuggableVariants/,
+        decoy,
+      );
+    }
+
+    fs.writeFileSync(file, `react {\n  ${marker}\n  debuggableVariants = ["debug"]\n}\n`);
+    assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
+    fs.writeFileSync(file, `react {\n  if (true) {\n    ${marker}\n  }\n}\n`);
+    assert.throws(() => enableEmbeddedDebugBundle(file), /already owns debuggableVariants/);
+    fs.writeFileSync(file, `react {\n  ${marker}\n  def hostile = "\${debuggableVariants = ['debug']}"\n}\n`);
+    assert.throws(() => enableEmbeddedDebugBundle(file), /executable interpolation/);
+    fs.writeFileSync(file, 'react {\n}\nreact {\n}\n');
+    assert.throws(() => enableEmbeddedDebugBundle(file), /exactly one active React/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('embedded Debug bundle scanner fails closed on unterminated comments and strings', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-unterminated-'));
+  const file = path.join(root, 'build.gradle');
+  try {
+    for (const fragment of ['/* open', '"open', "'open", '"""open', "'''open"]) {
+      fs.writeFileSync(file, `react {\n}\n${fragment}`);
+      assert.throws(
+        () => enableEmbeddedDebugBundle(file),
+        /unterminated (block comment|string)/,
+        fragment,
+      );
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
