@@ -11,9 +11,16 @@ export class TrustedClock {
 
   trustedNowMs(): number | null {
     const monotonic = this.monotonicNow();
-    if (!Number.isFinite(monotonic) || monotonic < this.monotonicAnchorMs) return null;
+    const wall = this.wallNow();
+    if (!Number.isFinite(this.serverEpochMs)
+      || !Number.isFinite(this.monotonicAnchorMs)
+      || !Number.isFinite(monotonic)
+      || !Number.isFinite(wall)
+      || !Number.isFinite(this.maximumWallSkewMs)
+      || this.maximumWallSkewMs < 0
+      || monotonic < this.monotonicAnchorMs) return null;
     const trusted = this.serverEpochMs + (monotonic - this.monotonicAnchorMs);
-    if (Math.abs(this.wallNow() - trusted) > this.maximumWallSkewMs) return null;
+    if (!Number.isFinite(trusted) || Math.abs(wall - trusted) > this.maximumWallSkewMs) return null;
     return trusted;
   }
 

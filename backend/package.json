@@ -29,6 +29,7 @@
         "mobile:e2e:fixture:scope-state": "ts-node prisma/mobile-e2e-fixture.ts scope-state",
         "mobile:e2e:fixture:verify-native": "ts-node prisma/mobile-e2e-fixture.ts verify-native",
         "mobile:e2e:fixture:prove-foreign-cleanup-rejection": "ts-node prisma/mobile-e2e-fixture.ts prove-foreign-cleanup-rejection",
+        "test:mobile-sync-hostile:postgres": "vitest run src/__tests__/integration/mobile-sync-hostile.postgres.test.ts",
         "verify:security": "ts-node scripts/security-verification.ts",
         "verify:security:verbose": "VERBOSE=1 ts-node scripts/security-verification.ts",
         "audit:work-order-assignees": "ts-node scripts/audit-work-order-assignees.ts",
