@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const test = require('node:test');
 
 const root = path.resolve(__dirname, '..');
@@ -133,6 +134,7 @@ test('candidate transport pins app SNI and rejects private source-style targets 
     const source = fs.readFileSync(script, 'utf8');
     assert.match(source, /servername: candidateTransport\.hostname/);
     assert.match(source, /rejectUnauthorized: true/);
+    assert.match(source, /lookup: createPinnedCandidateLookup\(candidateTransport\.hostname, candidateTransport\.targetIp\)/);
     assert.match(source, /peer !== candidateTransport\.targetIp/);
     assert.match(source, /MAX_CANDIDATE_RESPONSE_BYTES = 1024 \* 1024/);
     assert.match(source, /responseBytes > MAX_CANDIDATE_RESPONSE_BYTES/);
@@ -142,6 +144,26 @@ test('candidate transport pins app SNI and rejects private source-style targets 
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('candidate lookup satisfies scalar and all-address Node callback contracts', async () => {
+  const helper = await import(pathToFileURL(path.join(root, 'scripts', 'lib', 'pinned-candidate-lookup.mjs')).href);
+  const lookup = helper.createPinnedCandidateLookup('app.neryth.com', '186.240.150.172');
+
+  const scalar = await new Promise((resolve, reject) => lookup('app.neryth.com', { all: false }, (error, address, family) => {
+    if (error) reject(error);
+    else resolve({ address, family });
+  }));
+  assert.deepEqual(scalar, { address: '186.240.150.172', family: 4 });
+
+  const all = await new Promise((resolve, reject) => lookup('app.neryth.com', { all: true }, (error, addresses) => {
+    if (error) reject(error);
+    else resolve(addresses);
+  }));
+  assert.deepEqual(all, [{ address: '186.240.150.172', family: 4 }]);
+
+  const drift = await new Promise((resolve) => lookup('attacker.invalid', { all: true }, (error) => resolve(error)));
+  assert.match(drift.message, /hostname drifted/);
 });
 
 test('candidate commissioning refuses proxy routing before it can reach the pinned target', () => {

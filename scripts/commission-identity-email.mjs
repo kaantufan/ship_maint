@@ -9,6 +9,7 @@ import {
   existsSync, lstatSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { createPinnedCandidateLookup } from './lib/pinned-candidate-lookup.mjs';
 
 const argv = process.argv.slice(2);
 let mode = 'fixtures';
@@ -201,13 +202,7 @@ function candidateHttpsRequest(url, { method, headers, body, signal }) {
       protocol: 'https:', hostname: candidateTransport.hostname, port: 443,
       path: `${parsed.pathname}${parsed.search}`, method, headers,
       servername: candidateTransport.hostname, rejectUnauthorized: true,
-      lookup(hostname, _options, callback) {
-        if (hostname !== candidateTransport.hostname) {
-          callback(new Error('Candidate commissioning DNS lookup hostname drifted.'));
-          return;
-        }
-        callback(null, candidateTransport.targetIp, 4);
-      },
+      lookup: createPinnedCandidateLookup(candidateTransport.hostname, candidateTransport.targetIp),
     }, (response) => {
       const contentLength = Number(response.headers['content-length'] ?? 0);
       if (Number.isFinite(contentLength) && contentLength > MAX_CANDIDATE_RESPONSE_BYTES) {
