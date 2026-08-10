@@ -184,6 +184,7 @@ cleanup() {
         "$simulator_identity:simulator.json" "$simulator_cleanup:simulator-cleanup.json" \
         "$generated_ios_cleanup:generated-ios-cleanup.json" \
         "$native_dir/xcode-build-settings.log:xcode-build-settings.redacted.log" \
+        "$native_dir/xcodebuild-tail.log:xcodebuild-tail.redacted.log" \
         "$native_dir/maestro-offline.xml:maestro-offline.xml" \
         "$native_dir/maestro-relaunch.xml:maestro-relaunch.xml" \
         "$native_dir/maestro-reconnect.xml:maestro-reconnect.xml" \

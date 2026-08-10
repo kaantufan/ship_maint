@@ -78,10 +78,14 @@ xcodebuild -workspace NerythCMMS.xcworkspace -scheme NerythCMMS \
   -configuration Debug -sdk iphonesimulator -destination "id=$simulator_udid" \
   -derivedDataPath "$native_dir/DerivedData" CODE_SIGNING_ALLOWED=NO \
   -showBuildSettings >"$native_dir/xcode-build-settings.log"
-xcodebuild -workspace NerythCMMS.xcworkspace -scheme NerythCMMS \
+if ! xcodebuild -workspace NerythCMMS.xcworkspace -scheme NerythCMMS \
   -configuration Debug -sdk iphonesimulator -destination "id=$simulator_udid" \
   -derivedDataPath "$native_dir/DerivedData" CODE_SIGNING_ALLOWED=NO \
-  build >"$native_dir/xcodebuild.log" 2>&1
+  build >"$native_dir/xcodebuild.log" 2>&1; then
+  tail -c 4194304 "$native_dir/xcodebuild.log" >"$native_dir/xcodebuild-tail.log"
+  mobile_e2e_die 'Debug Simulator xcodebuild failed; bounded redacted tail retained'
+fi
+tail -c 4194304 "$native_dir/xcodebuild.log" >"$native_dir/xcodebuild-tail.log"
 
 app_path="$native_dir/DerivedData/Build/Products/Debug-iphonesimulator/NerythCMMS.app"
 [[ -d "$app_path" && ! -L "$app_path" && -f "$app_path/NerythCMMS" && -f "$app_path/main.jsbundle" ]] \

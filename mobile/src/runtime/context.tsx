@@ -5,7 +5,7 @@ import { AppState, Platform } from 'react-native';
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type PropsWithChildren } from 'react';
 import { openOpaquePrincipalVault } from '@/db/vault';
 import { createProductionMobileRuntime, type ProductionMobileRuntime } from './composition';
-import { resolveRuntimeConnectivity } from './connectivity';
+import { createRuntimeConnectivityArbiter } from './connectivity';
 import {
   createDevelopmentE2eFetch,
   createDevelopmentE2eCameraFixture,
@@ -64,10 +64,37 @@ export function MobileRuntimeProvider({ children, runtime: injected }: PropsWith
   }, [injected]);
 
   useEffect(() => { void runtime.start(); }, [runtime]);
-  useEffect(() => NetInfo.addEventListener((state) => {
-    const forcedOffline = isDisposableMobileE2eEnabled() && isDevelopmentE2eTransportFaultActive();
-    runtime.setOnline(resolveRuntimeConnectivity(state, forcedOffline));
-  }), [runtime]);
+  useEffect(() => {
+    const disposableE2e = isDisposableMobileE2eEnabled();
+    const arbiter = createRuntimeConnectivityArbiter(
+      (online) => runtime.setOnline(online),
+      () => disposableE2e && isDevelopmentE2eTransportFaultActive(),
+    );
+    const networkSubscription = NetInfo.addEventListener((state) => arbiter.publishNetwork(state));
+    let linkSubscription: ReturnType<typeof Linking.addEventListener> | undefined;
+
+    if (disposableE2e) {
+      if (isDevelopmentE2eTransportFaultActive()) arbiter.forceTransportFault();
+      const apply = (url: string) => {
+        const offline = parseDevelopmentE2eTransportControl(url);
+        if (offline === null) return;
+        setDevelopmentE2eTransportFault(offline);
+        if (offline) {
+          arbiter.forceTransportFault();
+        } else {
+          void arbiter.releaseTransportFault(() => NetInfo.fetch());
+        }
+      };
+      void Linking.getInitialURL().then((url) => { if (url) apply(url); });
+      linkSubscription = Linking.addEventListener('url', ({ url }) => apply(url));
+    }
+
+    return () => {
+      arbiter.dispose();
+      networkSubscription();
+      linkSubscription?.remove();
+    };
+  }, [runtime]);
   useEffect(() => {
     runtime.setForeground(AppState.currentState === 'active');
     const subscription = AppState.addEventListener('change', (state) => {
@@ -75,20 +102,6 @@ export function MobileRuntimeProvider({ children, runtime: injected }: PropsWith
     });
     return () => subscription.remove();
   }, [runtime]);
-  useEffect(() => {
-    if (!isDisposableMobileE2eEnabled()) return undefined;
-    runtime.setOnline(!isDevelopmentE2eTransportFaultActive());
-    const apply = (url: string) => {
-      const offline = parseDevelopmentE2eTransportControl(url);
-      if (offline === null) return;
-      setDevelopmentE2eTransportFault(offline);
-      runtime.setOnline(!offline);
-    };
-    void Linking.getInitialURL().then((url) => { if (url) apply(url); });
-    const subscription = Linking.addEventListener('url', ({ url }) => apply(url));
-    return () => subscription.remove();
-  }, [runtime]);
-
   return <MobileRuntimeContext.Provider value={runtime}>{children}</MobileRuntimeContext.Provider>;
 }
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,6 +33,29 @@ test('structured redactor removes headers, JSON, query, Prisma and multiline cre
   assert.match(output, new RegExp(`${'a'.repeat(32)}/storage`));
   assert.match(output, /backend\/src\/__tests__\/integration\/mobile-push-revocation\.postgres\.test\.ts/);
   assert.match(output, /REDACTED/);
+});
+
+test('redaction preserves hash-bound mobile and shared source inventory identifiers', () => {
+  const identity = {
+    commit: 'a'.repeat(40),
+    files: [
+      { path: 'mobile/scripts/verify-e2e-release-boundary.cjs', sha256: 'b'.repeat(64) },
+      { path: 'mobile/src/app/(tabs)/index.tsx', sha256: 'c'.repeat(64) },
+      { path: 'shared/types/mobile/contracts.ts', sha256: 'd'.repeat(64) },
+    ],
+    tree: 'e'.repeat(40),
+  };
+  const canonical = (value) => JSON.stringify(value, (_key, nested) => {
+    if (!nested || Array.isArray(nested) || typeof nested !== 'object') return nested;
+    return Object.fromEntries(Object.entries(nested).sort(([left], [right]) => left.localeCompare(right)));
+  });
+  const sourceSha256 = crypto.createHash('sha256').update(canonical(identity)).digest('hex');
+  const input = JSON.stringify({ ...identity, sourceSha256 });
+  const output = redactEvidence(input);
+  assert.equal(output, input);
+  assert.doesNotMatch(output, /REDACTED/);
+  const { sourceSha256: observedHash, ...observedIdentity } = JSON.parse(output);
+  assert.equal(crypto.createHash('sha256').update(canonical(observedIdentity)).digest('hex'), observedHash);
 });
 
 test('file redaction fails closed on oversized input and never leaves an output', () => {

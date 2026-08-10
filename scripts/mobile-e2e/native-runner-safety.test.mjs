@@ -38,6 +38,8 @@ test('parent lifecycle owns exact simulator and generated CNG cleanup before run
   ]) assert.match(read('scripts/mobile-e2e/run-ios-simulator.sh'), new RegExp(failpoint));
   assert.match(read('scripts/mobile-e2e/simulator-control.mjs'), /Neryth-Mobile-E2E-/);
   assert.doesNotMatch(read('scripts/mobile-e2e/simulator-control.mjs'), /delete unavailable|delete all|erase all/);
+  assert.match(read('scripts/mobile-e2e/run-ios-simulator.sh'), /tail -c 4194304 .*xcodebuild\.log/);
+  assert.match(runner, /xcodebuild-tail\.log:xcodebuild-tail\.redacted\.log/);
 });
 
 test('generated CNG cleanup deletes only a marked, ignored, run-owned mobile/ios tree', () => {
