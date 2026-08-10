@@ -112,6 +112,28 @@ export function writePostgresRaceSummary(input, output) {
   return summary;
 }
 
+export function finalizeScopeVerification(file) {
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 2 || stat.size > 1024 * 1024) {
+    throw new Error('Mobile E2E verification artifact is unsafe');
+  }
+  const verification = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (verification?.isolation?.unchangedScopeDigest !== 'PENDING_RUNNER') {
+    throw new Error('Mobile E2E verification scope state is not pending runner finalization');
+  }
+  verification.isolation.unchangedScopeDigest = 'PASS';
+  const descriptor = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW);
+  try {
+    const opened = fs.fstatSync(descriptor);
+    if (opened.dev !== stat.dev || opened.ino !== stat.ino) throw new Error('Mobile E2E verification artifact changed before finalization');
+    fs.writeFileSync(descriptor, `${canonical(verification)}\n`, 'utf8');
+    fs.fsyncSync(descriptor);
+  } finally {
+    fs.closeSync(descriptor);
+  }
+  return verification;
+}
+
 function artifactHashes(directory, receiptName) {
   const entries = fs.readdirSync(directory, { withFileTypes: true })
     .filter((entry) => entry.name !== receiptName)
@@ -177,7 +199,7 @@ export function validateReceipt(receiptPath, artifactDirectory, expectedCommit, 
 }
 
 function validateBoundArtifacts(receipt, artifactDirectory) {
-  const required = ['manifest.json', 'config.json', 'source-inventory.json', 'scope-before.json', 'scope-after.json'];
+  const required = ['manifest.json', 'config.json', 'source-inventory.json', 'scope-before.json', 'scope-after.json', 'verification.json'];
   if (receipt.status === 'PASS') required.push('postgres-race.json');
   for (const name of required) {
     const file = path.join(artifactDirectory, name);
@@ -192,6 +214,10 @@ function validateBoundArtifacts(receipt, artifactDirectory) {
   const scopeAfter = fs.readFileSync(path.join(artifactDirectory, 'scope-after.json'));
   if (!scopeBefore.equals(scopeAfter) || sha256(scopeBefore) !== receipt.scopeDigestSha256) {
     throw new Error('Receipt cross-scope state digest changed during verification');
+  }
+  const verification = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'verification.json'), 'utf8'));
+  if (receipt.status === 'PASS' && verification?.isolation?.unchangedScopeDigest !== 'PASS') {
+    throw new Error('Receipt cross-scope verification was not finalized after the unchanged-state proof');
   }
   const source = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'source-inventory.json'), 'utf8'));
   if (source.commit !== receipt.commit || source.tree !== receipt.tree
@@ -239,6 +265,8 @@ if (isMain) {
       });
     } else if (command === 'postgres-race') {
       writePostgresRaceSummary(option(arguments_, '--input'), option(arguments_, '--output'));
+    } else if (command === 'finalize-scope') {
+      finalizeScopeVerification(option(arguments_, '--verification'));
     } else if (command === 'create-receipt') {
       createReceipt(option(arguments_, '--metadata'), option(arguments_, '--artifact-dir'), option(arguments_, '--output'));
     } else if (command === 'validate-receipt') {

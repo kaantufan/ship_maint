@@ -78,6 +78,10 @@ cleanup() {
     (cd "$repository_root" && npm --prefix backend run --silent mobile:e2e:fixture:scope-state >"$scope_after" 2>>"$backend_log")
     scope_status="$?"
     if [[ "$scope_status" -eq 0 ]] && ! cmp -s "$scope_before" "$scope_after"; then scope_status=1; fi
+    if [[ "$scope_status" -eq 0 ]]; then
+      node "$script_dir/evidence-receipt.mjs" finalize-scope --verification "$verification_log" \
+        >>"$backend_log" 2>&1 || scope_status=1
+    fi
     (cd "$repository_root" && npm --prefix backend run mobile:e2e:fixture:cleanup >/dev/null 2>>"$backend_log")
     fixture_cleanup_status="$?"
     (cd "$repository_root" && npm --prefix backend run mobile:e2e:fixture:verify-zero >"$cleanup_log" 2>>"$backend_log")

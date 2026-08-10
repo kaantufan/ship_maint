@@ -10,6 +10,7 @@ import {
   assertCleanRepository,
   captureSourceInventory,
   createReceipt,
+  finalizeScopeVerification,
   validateReceipt,
   verifySourceInventory,
   writePostgresRaceSummary,
@@ -47,6 +48,9 @@ function fixture() {
   }), { mode: 0o600 });
   fs.writeFileSync(path.join(root, 'scope-before.json'), '{"decoy":"unchanged"}\n', { mode: 0o600 });
   fs.writeFileSync(path.join(root, 'scope-after.json'), '{"decoy":"unchanged"}\n', { mode: 0o600 });
+  fs.writeFileSync(path.join(root, 'verification.json'), JSON.stringify({
+    isolation: { unchangedScopeDigest: 'PASS' },
+  }), { mode: 0o600 });
   fs.writeFileSync(metadata, JSON.stringify({
     runNonce: 'a'.repeat(32), status: 'PASS', primaryPhase: 'complete', cleanupPhase: 'complete',
     commit, tree, sourceSha256,
@@ -56,7 +60,6 @@ function fixture() {
     redactionValidated: true, postgresRace: { passed: 2, total: 2, failed: 0 },
     cleanupStatuses: { process: 0, container: 0, inventory: 0, runRoot: 0 },
   }), { mode: 0o600 });
-  fs.writeFileSync(path.join(root, 'verification.json'), '{"status":"PASS"}\n', { mode: 0o600 });
   return { root, metadata, receipt: path.join(root, 'receipt.json') };
 }
 
@@ -122,6 +125,16 @@ test('PostgreSQL summary accepts exactly 2/2 and fails closed otherwise', () => 
     const failed = path.join(root, 'failed.json');
     fs.writeFileSync(failed, JSON.stringify({ success: true, numTotalTests: 1, numPassedTests: 1, numFailedTests: 0 }));
     assert.throws(() => writePostgresRaceSummary(failed, path.join(root, 'bad.json')), /exactly 2\/2/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('scope verification finalizes exactly once after the runner proof', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-scope-finalize-'));
+  try {
+    const file = path.join(root, 'verification.json');
+    fs.writeFileSync(file, JSON.stringify({ isolation: { unchangedScopeDigest: 'PENDING_RUNNER' } }), { mode: 0o600 });
+    assert.equal(finalizeScopeVerification(file).isolation.unchangedScopeDigest, 'PASS');
+    assert.throws(() => finalizeScopeVerification(file), /not pending/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
