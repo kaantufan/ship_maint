@@ -113,7 +113,8 @@ function validatedArtifactContext(inputPath, input) {
   if (artifactName === 'config.json') {
     const value = parseJsonObject(input, 'Run configuration');
     if (value.schemaVersion !== 1 || !/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '')
-        || typeof value.gatewayPort !== 'number' || typeof value.backendPort !== 'number') {
+        || typeof value.gatewayPort !== 'number' || typeof value.backendPort !== 'number'
+        || ![null, 'IOS_SIMULATOR', 'ANDROID_EMULATOR'].includes(value.nativePlatform)) {
       throw new Error('Run configuration evidence failed its schema boundary');
     }
     context.identifiers.add(value.runNonce);
@@ -124,29 +125,86 @@ function validatedArtifactContext(inputPath, input) {
 
   if (artifactName === 'native-summary.json') {
     const value = parseJsonObject(input, 'Native summary');
-    if (value.schemaVersion !== 1 || value.status !== 'PASS' || value.platform !== 'IOS_SIMULATOR'
-        || value.application?.bundleIdentifier !== 'com.neryth.cmms'
-        || value.cameraFixture?.exifExpected !== false) {
+    const ios = value.platform === 'IOS_SIMULATOR' && value.status === 'PASS'
+      && value.application?.bundleIdentifier === 'com.neryth.cmms';
+    const android = value.platform === 'ANDROID_EMULATOR'
+      && ['PASS', 'EXPECTED_HASH_UNPINNED'].includes(value.status)
+      && value.application?.package === 'com.neryth.cmms'
+      && (value.status === 'PASS'
+        ? value.cameraFixture?.expectedSanitizedSha256 !== '0'.repeat(64)
+        : value.cameraFixture?.expectedSanitizedSha256 === '0'.repeat(64));
+    if (value.schemaVersion !== 1 || (!ios && !android) || value.cameraFixture?.exifExpected !== false) {
       throw new Error('Native summary evidence failed its schema boundary');
     }
     addCommit(context.identifiers, value.sourceCommit, artifactName);
-    for (const digest of [
-      value.application.binarySha256,
-      value.application.jsBundleSha256,
+    const digests = ios ? [
+      value.application.binarySha256, value.application.jsBundleSha256,
       value.application.privacyManifestSha256,
-      value.cameraFixture.sourceSha256,
-      value.cameraFixture.expectedSanitizedSha256,
-    ]) addSha256(context.identifiers, digest, artifactName);
+    ] : [
+      value.application.apkSha256, value.application.jsBundleSha256,
+      value.application.manifestSha256, value.application.networkSecurityConfigSha256,
+      value.application.nativeLibrariesInventorySha256, value.emulator?.configSha256,
+      value.toolchain?.androidSdkInventorySha256, value.debugTrust?.runCaResourceSha256,
+      value.debugTrust?.runCaFingerprintSha256, value.releaseBoundary?.manifestSha256,
+      value.releaseBoundary?.networkSecurityConfigSha256, value.releaseBoundary?.jsBundleSha256,
+      value.releaseBoundary?.apkSha256, value.releaseBoundary?.aabSha256,
+      value.connectivity?.reverseReceiptSha256, value.boundaries?.finalScreenshotSha256,
+    ];
+    for (const digest of [...digests, value.cameraFixture.sourceSha256,
+      value.cameraFixture.expectedSanitizedSha256]) addSha256(context.identifiers, digest, artifactName);
     return context;
   }
 
   if (artifactName === 'native-db-verification.json') {
     const value = parseJsonObject(input, 'Native database verification');
-    if (value.schemaVersion !== 1 || value.status !== 'PASS' || value.attachment?.state !== 'AVAILABLE'
+    if (value.schemaVersion !== 1 || !['PASS', 'EXPECTED_HASH_UNPINNED'].includes(value.status)
+        || value.attachment?.state !== 'AVAILABLE'
         || value.attachment?.scannerStatus !== 'CLEAN' || value.attachment?.exifPresent !== false) {
       throw new Error('Native database verification evidence failed its schema boundary');
     }
     addSha256(context.identifiers, value.attachment.sha256, artifactName);
+    return context;
+  }
+
+  if (artifactName === 'android-emulator.json') {
+    const value = parseJsonObject(input, 'Android emulator identity');
+    if (value.schemaVersion !== 1 || !/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '')
+        || value.runRoot !== `/private/tmp/neryth-mobile-e2e.${value.runNonce}`
+        || value.avdName !== `neryth_e2e_${value.runNonce}_phone`
+        || value.serial !== `emulator-${value.port}` || value.sdkRoot !== '/opt/homebrew/share/android-commandlinetools') {
+      throw new Error('Android emulator identity evidence failed its schema boundary');
+    }
+    context.identifiers.add(value.runNonce);
+    if (value.emulatorProcessIdentity !== null) addSha256(context.identifiers, value.emulatorProcessIdentity, artifactName);
+    return context;
+  }
+
+  if (['android-emulator-cleanup.json', 'generated-android-cleanup.json'].includes(artifactName)) {
+    const value = parseJsonObject(input, 'Android cleanup');
+    if (value.status !== 'DELETED' || !/^[0-9a-f]{32,64}$/.test(value.runNonce ?? '')) {
+      throw new Error('Android cleanup evidence failed its schema boundary');
+    }
+    context.identifiers.add(value.runNonce);
+    return context;
+  }
+
+  if (artifactName === 'android-sdk-inventory.json') {
+    const value = parseJsonObject(input, 'Android SDK inventory');
+    if (value.schemaVersion !== 1 || value.sdkRoot !== '/opt/homebrew/share/android-commandlinetools'
+        || !Array.isArray(value.entries) || value.entries.length !== 5) {
+      throw new Error('Android SDK inventory evidence failed its schema boundary');
+    }
+    for (const entry of value.entries) addSha256(context.identifiers, entry.sourcePropertiesSha256, artifactName);
+    return context;
+  }
+
+  if (artifactName === 'android-native-libs-sha256.json') {
+    const value = parseJsonObject(input, 'Android native library inventory');
+    if (value.schemaVersion !== 1 || !Array.isArray(value.libraries) || value.libraries.length === 0
+        || value.libraries.some((entry) => !/^lib\/arm64-v8a\/[^/]+\.so$/.test(entry.entry ?? ''))) {
+      throw new Error('Android native library inventory evidence failed its schema boundary');
+    }
+    for (const entry of value.libraries) addSha256(context.identifiers, entry.sha256, artifactName);
     return context;
   }
 

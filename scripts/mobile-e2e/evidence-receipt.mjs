@@ -9,8 +9,8 @@ const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
 const IMAGE_PATTERN = /^sha256:[0-9a-f]{64}$/;
 export const CLEANUP_STATUS_KEYS = [
-  'artifact', 'container', 'dockerLogs', 'fixture', 'inventory', 'nativeTree', 'process',
-  'redaction', 'runRoot', 'scope', 'simulator', 'source', 'verifyZero',
+  'artifact', 'container', 'dockerLogs', 'fixture', 'inventory', 'nativeDevice', 'nativeTree',
+  'process', 'redaction', 'runRoot', 'scope', 'source', 'verifyZero',
 ];
 export const SOURCE_INPUT_REGISTRY = Object.freeze({
   files: Object.freeze([
@@ -282,6 +282,23 @@ function assertCleanupStatusSchema(value) {
   }
 }
 
+function assertNativeMetadata(native) {
+  if (!native || typeof native !== 'object' || Array.isArray(native)) {
+    throw new Error('Receipt native platform schema is invalid');
+  }
+  if (native.requested === false) {
+    if (native.platform !== null || native.status !== 'NOT_REQUESTED') {
+      throw new Error('Receipt native platform schema is invalid');
+    }
+    return;
+  }
+  if (native.requested !== true
+      || !['IOS_SIMULATOR', 'ANDROID_EMULATOR'].includes(native.platform)
+      || !['PASS', 'FAILED'].includes(native.status)) {
+    throw new Error('Receipt native platform schema is invalid');
+  }
+}
+
 function hasExactNativeChangeCoverage(database) {
   const audit = database?.audit;
   const expected = audit?.expectedOperationIds;
@@ -304,6 +321,193 @@ function hasExactNativeChangeCoverage(database) {
     && audit.changeEvents === 21 && audit.changeEvents === total;
 }
 
+function requireNativeArtifacts(artifactDirectory, names) {
+  for (const name of names) {
+    const file = path.join(artifactDirectory, name);
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0) {
+      throw new Error(`Required native receipt artifact is unsafe: ${name}`);
+    }
+  }
+}
+
+function hasExactMaestroEvidence(artifactDirectory) {
+  return [
+    ['offline', 'P0 offline submit'],
+    ['relaunch', 'P0 durable relaunch recovery'],
+    ['reconnect', 'P0 reconnect to immutable applied receipt'],
+  ].every(([stage, expectedFlow]) => {
+    const xmlPath = path.join(artifactDirectory, `maestro-${stage}.xml`);
+    const result = JSON.parse(fs.readFileSync(path.join(artifactDirectory, `maestro-${stage}-summary.json`), 'utf8'));
+    return result.schemaVersion === 1 && result.status === 'PASS' && result.expectedFlow === expectedFlow
+      && result.tests >= 1 && result.failures === 0 && result.errors === 0 && result.skipped === 0
+      && result.junitSha256 === fileSha256(xmlPath);
+  });
+}
+
+function hasExactNativeDatabaseEvidence(database, expectedStatus = 'PASS') {
+  return database.schemaVersion === 1 && database.status === expectedStatus
+    && database.operations?.applied === 7 && database.operations?.uniqueMutations === 7
+    && database.checklist?.revisions === 3 && hasExactNativeChangeCoverage(database)
+    && database.meter?.reading === 101 && database.meter?.appendCount === 1
+    && database.attachment?.state === 'AVAILABLE' && database.attachment?.scannerStatus === 'CLEAN'
+    && database.attachment?.exifPresent === false && SHA256_PATTERN.test(database.attachment?.sha256);
+}
+
+function validateAndroidCameraHashDiagnostic(receipt, artifactDirectory) {
+  requireNativeArtifacts(artifactDirectory, ['native-summary.json', 'native-db-verification.json']);
+  const summary = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'native-summary.json'), 'utf8'));
+  const database = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'native-db-verification.json'), 'utf8'));
+  if (receipt.status !== 'FAILED' || receipt.primaryPhase !== 'native-camera-hash-unpinned'
+      || receipt.native.requested !== true || receipt.native.platform !== 'ANDROID_EMULATOR'
+      || receipt.native.status !== 'FAILED' || summary.schemaVersion !== 1
+      || summary.status !== 'EXPECTED_HASH_UNPINNED' || summary.platform !== 'ANDROID_EMULATOR'
+      || summary.sourceCommit !== receipt.commit || summary.application?.package !== 'com.neryth.cmms'
+      || summary.cameraFixture?.expectedSanitizedSha256 !== '0'.repeat(64)
+      || summary.cameraFixture?.exifExpected !== false
+      || summary.boundaries?.physicalCameraClaimed !== false
+      || database.status !== 'EXPECTED_HASH_UNPINNED'
+      || !hasExactNativeDatabaseEvidence(database, 'EXPECTED_HASH_UNPINNED')
+      || database.attachment.sha256 === '0'.repeat(64)) {
+    throw new Error('Android camera hash diagnostic evidence is not exact or safely bound');
+  }
+}
+
+function validateIosNativeEvidence(receipt, artifactDirectory, summary, database) {
+  requireNativeArtifacts(artifactDirectory, [
+    'simulator.json', 'simulator-cleanup.json', 'generated-ios-cleanup.json',
+    'xcode-build-settings.redacted.log', 'maestro-offline.xml', 'maestro-relaunch.xml',
+    'maestro-reconnect.xml', 'maestro-offline-summary.json', 'maestro-relaunch-summary.json',
+    'maestro-reconnect-summary.json', 'ios-final.png',
+  ]);
+  const simulator = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'simulator.json'), 'utf8'));
+  const simulatorCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'simulator-cleanup.json'), 'utf8'));
+  const nativeTreeCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'generated-ios-cleanup.json'), 'utf8'));
+  if (summary.status !== 'PASS' || summary.sourceCommit !== receipt.commit
+      || summary.platform !== 'IOS_SIMULATOR' || summary.application?.bundleIdentifier !== 'com.neryth.cmms'
+      || summary.application?.configuration !== 'Debug' || summary.application?.embeddedBundle !== true
+      || !SHA256_PATTERN.test(summary.application?.binarySha256)
+      || !SHA256_PATTERN.test(summary.application?.jsBundleSha256)
+      || !SHA256_PATTERN.test(summary.application?.privacyManifestSha256)
+      || summary.simulator?.udid !== simulator.udid || summary.simulator?.name !== simulator.name
+      || summary.boundaries?.airplaneModeClaimed !== false
+      || summary.boundaries?.biometricAuthenticationClaimed !== false
+      || summary.boundaries?.plaintextCameraCacheEmpty !== true
+      || summary.boundaries?.transportMarkerCleared !== true
+      || !SHA256_PATTERN.test(summary.cameraFixture?.sourceSha256)
+      || summary.cameraFixture?.expectedSanitizedSha256 !== database.attachment?.sha256
+      || summary.cameraFixture?.exifExpected !== false || !hasExactNativeDatabaseEvidence(database)
+      || simulatorCleanup.status !== 'DELETED' || simulatorCleanup.udid !== simulator.udid
+      || nativeTreeCleanup.status !== 'DELETED' || !hasExactMaestroEvidence(artifactDirectory)) {
+    throw new Error('Native receipt evidence is not exact or internally bound');
+  }
+}
+
+function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, database) {
+  requireNativeArtifacts(artifactDirectory, [
+    'android-emulator.json', 'android-emulator-cleanup.json', 'generated-android-cleanup.json',
+    'android-sdk-inventory.json', 'android-debug-manifest.xml', 'android-release-manifest.xml',
+    'android-native-libs-sha256.json', 'android-adb-reverse.txt', 'android-avd-config.ini',
+    'android-debug-network-security.xml', 'android-release-network-security.xml', 'android-debug-ca.crt',
+    'maestro-offline.xml', 'maestro-relaunch.xml', 'maestro-reconnect.xml',
+    'maestro-offline-summary.json', 'maestro-relaunch-summary.json', 'maestro-reconnect-summary.json',
+    'android-final.png',
+  ]);
+  const identity = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'android-emulator.json'), 'utf8'));
+  const emulatorCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'android-emulator-cleanup.json'), 'utf8'));
+  const treeCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'generated-android-cleanup.json'), 'utf8'));
+  const sdkInventory = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'android-sdk-inventory.json'), 'utf8'));
+  const libraryInventory = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'android-native-libs-sha256.json'), 'utf8'));
+  const debugManifest = fs.readFileSync(path.join(artifactDirectory, 'android-debug-manifest.xml'), 'utf8');
+  const releaseManifest = fs.readFileSync(path.join(artifactDirectory, 'android-release-manifest.xml'), 'utf8');
+  const debugNetwork = fs.readFileSync(path.join(artifactDirectory, 'android-debug-network-security.xml'), 'utf8');
+  const releaseNetwork = fs.readFileSync(path.join(artifactDirectory, 'android-release-network-security.xml'), 'utf8');
+  const reverse = fs.readFileSync(path.join(artifactDirectory, 'android-adb-reverse.txt'), 'utf8').trim();
+  const config = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'config.json'), 'utf8'));
+  const ca = fs.readFileSync(path.join(artifactDirectory, 'android-debug-ca.crt'));
+  let caFingerprint = '';
+  try { caFingerprint = new crypto.X509Certificate(ca).fingerprint256.replaceAll(':', '').toLowerCase(); } catch { /* rejected below */ }
+  const expectedSdk = new Map([
+    ['platforms;android-36', '2'],
+    ['build-tools;36.0.0', '36.0.0'],
+    ['system-images;android-36;google_apis;arm64-v8a', '7'],
+    ['ndk;27.1.12297006', '27.1.12297006'],
+    ['cmake;3.30.5', '3.30.5'],
+  ]);
+  const sdkExact = sdkInventory.schemaVersion === 1
+    && sdkInventory.sdkRoot === '/opt/homebrew/share/android-commandlinetools'
+    && Array.isArray(sdkInventory.entries) && sdkInventory.entries.length === expectedSdk.size
+    && sdkInventory.entries.every((entry) => expectedSdk.get(entry.packageId) === entry.revision
+      && SHA256_PATTERN.test(entry.sourcePropertiesSha256));
+  const librariesExact = libraryInventory.schemaVersion === 1 && Array.isArray(libraryInventory.libraries)
+    && libraryInventory.libraries.length > 0
+    && libraryInventory.libraries.every((entry) => /^lib\/arm64-v8a\/[^/]+\.so$/.test(entry.entry)
+      && SHA256_PATTERN.test(entry.sha256));
+  const expectedReverse = `tcp:${config.gatewayPort} tcp:${config.gatewayPort}`;
+  const reverseExact = reverse.split(/\r?\n/).length === 1 && reverse.endsWith(expectedReverse)
+    && (reverse === expectedReverse || reverse.startsWith(`${identity.serial} `));
+  if (summary.status !== 'PASS' || summary.sourceCommit !== receipt.commit
+      || summary.platform !== 'ANDROID_EMULATOR' || summary.application?.package !== 'com.neryth.cmms'
+      || summary.application?.configuration !== 'Debug' || summary.application?.embeddedBundle !== true
+      || !SHA256_PATTERN.test(summary.application?.apkSha256)
+      || summary.application?.jsBundleSha256 === '0'.repeat(64)
+      || !SHA256_PATTERN.test(summary.application?.jsBundleSha256)
+      || summary.application?.manifestSha256 !== fileSha256(path.join(artifactDirectory, 'android-debug-manifest.xml'))
+      || summary.application?.networkSecurityConfigSha256 !== fileSha256(path.join(artifactDirectory, 'android-debug-network-security.xml'))
+      || summary.application?.nativeLibrariesInventorySha256 !== fileSha256(path.join(artifactDirectory, 'android-native-libs-sha256.json'))
+      || identity.schemaVersion !== 1 || identity.runNonce !== receipt.runNonce
+      || summary.emulator?.serial !== identity.serial || summary.emulator?.name !== identity.avdName
+      || summary.emulator?.port !== identity.port || summary.emulator?.api !== 36
+      || summary.emulator?.abi !== 'arm64-v8a' || summary.emulator?.owned !== true
+      || summary.emulator?.configSha256 !== fileSha256(path.join(artifactDirectory, 'android-avd-config.ini'))
+      || summary.toolchain?.androidSdkRoot !== sdkInventory.sdkRoot
+      || summary.toolchain?.androidSdkInventorySha256 !== fileSha256(path.join(artifactDirectory, 'android-sdk-inventory.json'))
+      || summary.toolchain?.maestro !== '2.8.0' || summary.toolchain?.javaMajor !== 17
+      || summary.toolchain?.node !== '22.13.0' || !sdkExact || !librariesExact
+      || summary.debugTrust?.cleartext !== false || summary.debugTrust?.userCaTrusted !== false
+      || summary.debugTrust?.runCaResourceSha256 !== fileSha256(path.join(artifactDirectory, 'android-debug-ca.crt'))
+      || summary.debugTrust?.runCaFingerprintSha256 !== caFingerprint
+      || summary.releaseBoundary?.nonStoreBoundaryOnly !== true
+      || summary.releaseBoundary?.releaseCredentialClaimed !== false
+      || summary.releaseBoundary?.cleartext !== false || summary.releaseBoundary?.debugCaPresent !== false
+      || !SHA256_PATTERN.test(summary.releaseBoundary?.apkSha256)
+      || !SHA256_PATTERN.test(summary.releaseBoundary?.aabSha256)
+      || !SHA256_PATTERN.test(summary.releaseBoundary?.jsBundleSha256)
+      || summary.releaseBoundary?.manifestSha256 !== fileSha256(path.join(artifactDirectory, 'android-release-manifest.xml'))
+      || summary.releaseBoundary?.networkSecurityConfigSha256 !== fileSha256(path.join(artifactDirectory, 'android-release-network-security.xml'))
+      || summary.connectivity?.gatewayHost !== '127.0.0.1'
+      || summary.connectivity?.reverseReceiptSha256 !== fileSha256(path.join(artifactDirectory, 'android-adb-reverse.txt'))
+      || summary.cameraFixture?.expectedSanitizedSha256 !== database.attachment?.sha256
+      || !SHA256_PATTERN.test(summary.cameraFixture?.sourceSha256)
+      || summary.cameraFixture?.exifExpected !== false || !hasExactNativeDatabaseEvidence(database)
+      || summary.boundaries?.airplaneModeClaimed !== false
+      || summary.boundaries?.biometricAuthenticationClaimed !== false
+      || summary.boundaries?.physicalCameraClaimed !== false
+      || summary.boundaries?.plaintextCameraCacheEmpty !== true
+      || summary.boundaries?.transportMarkerCleared !== true
+      || summary.boundaries?.finalScreenshotSha256 !== fileSha256(path.join(artifactDirectory, 'android-final.png'))
+      || emulatorCleanup.status !== 'DELETED' || emulatorCleanup.runNonce !== identity.runNonce
+      || emulatorCleanup.avdName !== identity.avdName || emulatorCleanup.serial !== identity.serial
+      || !['PRESERVED', 'STOPPED'].includes(emulatorCleanup.adbServer)
+      || treeCleanup.status !== 'DELETED' || treeCleanup.runNonce !== identity.runNonce
+      || treeCleanup.relativePath !== 'mobile/android' || !reverseExact
+      || !debugManifest.includes('package="com.neryth.cmms"')
+      || !debugManifest.includes('android:debuggable="true"')
+      || !debugManifest.includes('android:usesCleartextTraffic="false"')
+      || !releaseManifest.includes('android:debuggable="false"')
+      || !releaseManifest.includes('android:usesCleartextTraffic="false"')
+      || !debugNetwork.includes('cleartextTrafficPermitted="false"')
+      || !debugNetwork.includes('certificates src="system"')
+      || !debugNetwork.includes('certificates src="@raw/neryth_e2e_ca"')
+      || /src="user"|cleartextTrafficPermitted="true"/.test(debugNetwork)
+      || !releaseNetwork.includes('cleartextTrafficPermitted="false"')
+      || !releaseNetwork.includes('certificates src="system"')
+      || /debug-overrides|@raw\/|src="user"|cleartextTrafficPermitted="true"/.test(releaseNetwork)
+      || !hasExactMaestroEvidence(artifactDirectory)) {
+    throw new Error('Android native receipt evidence is not exact or internally bound');
+  }
+}
+
 export function createReceipt(metadataPath, artifactDirectory, outputPath) {
   const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
   const requiredHashes = ['commit', 'tree', 'sourceSha256', 'manifestSha256', 'configSha256', 'scopeDigestSha256'];
@@ -313,6 +517,7 @@ export function createReceipt(metadataPath, artifactDirectory, outputPath) {
     throw new Error('Receipt metadata identity is invalid');
   }
   assertCleanupStatusSchema(metadata.cleanupStatuses);
+  assertNativeMetadata(metadata.native);
   const receiptName = path.basename(outputPath);
   const body = { schemaVersion: 1, ...metadata, artifacts: artifactHashes(artifactDirectory, receiptName) };
   validateBoundArtifacts(body, artifactDirectory);
@@ -336,6 +541,7 @@ export function validateReceipt(receiptPath, artifactDirectory, expectedCommit, 
     throw new Error('Receipt self-hash is invalid');
   }
   assertCleanupStatusSchema(receipt.cleanupStatuses);
+  assertNativeMetadata(receipt.native);
   if (receipt.commit !== expectedCommit) throw new Error('Receipt commit does not match the required source cut');
   if (requirePass && receipt.status !== 'PASS') throw new Error('Authoritative receipt is not PASS');
   const actualArtifacts = artifactHashes(artifactDirectory, path.basename(receiptPath));
@@ -363,6 +569,10 @@ function validateBoundArtifacts(receipt, artifactDirectory) {
   if (fileSha256(path.join(artifactDirectory, 'manifest.json')) !== receipt.manifestSha256
       || fileSha256(path.join(artifactDirectory, 'config.json')) !== receipt.configSha256) {
     throw new Error('Receipt manifest or configuration hash is not bound to its artifact');
+  }
+  const runConfig = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'config.json'), 'utf8'));
+  if (runConfig.nativePlatform !== receipt.native.platform) {
+    throw new Error('Receipt native platform is not bound to its run configuration');
   }
   const scopeBefore = fs.readFileSync(path.join(artifactDirectory, 'scope-before.json'));
   const scopeAfter = fs.readFileSync(path.join(artifactDirectory, 'scope-after.json'));
@@ -393,66 +603,31 @@ function validateBoundArtifacts(receipt, artifactDirectory) {
     }
   }
   if (receipt.native?.requested === true && (receipt.native.status === 'PASS' || receipt.status === 'PASS')) {
-    const nativeRequired = [
-      'native-summary.json', 'native-db-verification.json', 'simulator.json', 'simulator-cleanup.json',
-      'generated-ios-cleanup.json', 'xcode-build-settings.redacted.log',
-      'maestro-offline.xml', 'maestro-relaunch.xml', 'maestro-reconnect.xml',
-      'maestro-offline-summary.json', 'maestro-relaunch-summary.json', 'maestro-reconnect-summary.json',
-      'ios-final.png',
-    ];
-    for (const name of nativeRequired) {
-      const file = path.join(artifactDirectory, name);
-      const stat = fs.lstatSync(file);
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0) {
-        throw new Error(`Required native receipt artifact is unsafe: ${name}`);
-      }
-    }
+    requireNativeArtifacts(artifactDirectory, ['native-summary.json', 'native-db-verification.json']);
     const summary = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'native-summary.json'), 'utf8'));
     const database = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'native-db-verification.json'), 'utf8'));
-    const simulator = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'simulator.json'), 'utf8'));
-    const simulatorCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'simulator-cleanup.json'), 'utf8'));
-    const nativeTreeCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'generated-ios-cleanup.json'), 'utf8'));
-    const maestroFlows = [
-      ['offline', 'P0 offline submit'],
-      ['relaunch', 'P0 durable relaunch recovery'],
-      ['reconnect', 'P0 reconnect to immutable applied receipt'],
-    ];
-    const maestroValid = maestroFlows.every(([stage, expectedFlow]) => {
-      const xmlPath = path.join(artifactDirectory, `maestro-${stage}.xml`);
-      const result = JSON.parse(fs.readFileSync(path.join(artifactDirectory, `maestro-${stage}-summary.json`), 'utf8'));
-      return result.status === 'PASS' && result.expectedFlow === expectedFlow && result.tests >= 1
-        && result.failures === 0 && result.errors === 0 && result.skipped === 0
-        && result.junitSha256 === fileSha256(xmlPath);
-    });
-    if (summary.status !== 'PASS' || summary.sourceCommit !== receipt.commit
-        || summary.platform !== 'IOS_SIMULATOR' || summary.application?.bundleIdentifier !== 'com.neryth.cmms'
-        || summary.application?.configuration !== 'Debug' || summary.application?.embeddedBundle !== true
-        || !SHA256_PATTERN.test(summary.application?.binarySha256)
-        || !SHA256_PATTERN.test(summary.application?.jsBundleSha256)
-        || !SHA256_PATTERN.test(summary.application?.privacyManifestSha256)
-        || summary.simulator?.udid !== simulator.udid || summary.simulator?.name !== simulator.name
-        || summary.boundaries?.airplaneModeClaimed !== false
-        || summary.boundaries?.biometricAuthenticationClaimed !== false
-        || summary.boundaries?.plaintextCameraCacheEmpty !== true
-        || summary.boundaries?.transportMarkerCleared !== true
-        || !SHA256_PATTERN.test(summary.cameraFixture?.sourceSha256)
-        || summary.cameraFixture?.expectedSanitizedSha256 !== database.attachment?.sha256
-        || summary.cameraFixture?.exifExpected !== false
-        || database.status !== 'PASS' || database.operations?.applied !== 7
-        || database.operations?.uniqueMutations !== 7 || database.checklist?.revisions !== 3
-        || !hasExactNativeChangeCoverage(database)
-        || database.meter?.reading !== 101 || database.meter?.appendCount !== 1
-        || database.attachment?.state !== 'AVAILABLE' || database.attachment?.scannerStatus !== 'CLEAN'
-        || database.attachment?.exifPresent !== false || !SHA256_PATTERN.test(database.attachment?.sha256)
-        || simulatorCleanup.status !== 'DELETED' || simulatorCleanup.udid !== simulator.udid
-        || nativeTreeCleanup.status !== 'DELETED' || !maestroValid) {
-      throw new Error('Native receipt evidence is not exact or internally bound');
+    if (summary.platform !== receipt.native.platform) throw new Error('Native receipt platform does not match its summary');
+    if (receipt.native.platform === 'IOS_SIMULATOR') {
+      validateIosNativeEvidence(receipt, artifactDirectory, summary, database);
+    } else {
+      validateAndroidNativeEvidence(receipt, artifactDirectory, summary, database);
     }
     if (receipt.status === 'PASS' && receipt.native.status !== 'PASS') {
       throw new Error('PASS receipt lacks a PASS native evidence contract');
     }
   } else if (receipt.status === 'PASS' && receipt.native?.status === 'PASS') {
     throw new Error('PASS native status is not marked as requested');
+  }
+  const diagnosticFilesPresent = fs.existsSync(path.join(artifactDirectory, 'native-summary.json'))
+    && fs.existsSync(path.join(artifactDirectory, 'native-db-verification.json'));
+  if (receipt.primaryPhase === 'native-camera-hash-unpinned') {
+    validateAndroidCameraHashDiagnostic(receipt, artifactDirectory);
+  } else if (diagnosticFilesPresent) {
+    const summary = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'native-summary.json'), 'utf8'));
+    const database = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'native-db-verification.json'), 'utf8'));
+    if (summary.status === 'EXPECTED_HASH_UNPINNED' || database.status === 'EXPECTED_HASH_UNPINNED') {
+      throw new Error('Android camera hash discovery evidence lacks its exact FAILED receipt phase');
+    }
   }
 }
 

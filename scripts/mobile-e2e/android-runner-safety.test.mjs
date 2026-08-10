@@ -108,6 +108,25 @@ test('Android cleanup preserves an owned ADB server when another device remains'
   assert.equal(adbKilled, false);
 });
 
+test('Android cleanup is idempotent only after exact device and PID absence are rechecked', (t) => {
+  const fixture = makeIdentity();
+  t.after(() => fs.rmSync(fixture.runRoot, { recursive: true, force: true }));
+  fs.rmSync(fixture.identity.avdHome, { recursive: true });
+  const calls = [];
+  const result = cleanupAndroidEmulator(fixture.identityFile, {
+    inspectDevice: () => ({ connected: false }),
+    removeReverse: () => calls.push('reverse'),
+    requestEmulatorKill: () => calls.push('emu-kill'),
+    stopProcess: () => calls.push('pid-check'),
+    removeAvdHome: () => calls.push('avd'),
+    listDevices: () => ['gymer-emulator\tdevice'],
+    killAdbServer: () => calls.push('adb-kill'),
+  });
+  assert.deepEqual(calls, ['pid-check']);
+  assert.equal(result.status, 'DELETED');
+  assert.equal(result.adbServer, 'PRESERVED');
+});
+
 test('Android cleanup still removes exact owned resources when emulator console cleanup fails', (t) => {
   const fixture = makeIdentity();
   t.after(() => fs.rmSync(fixture.runRoot, { recursive: true, force: true }));
@@ -193,7 +212,9 @@ test('runner statically binds exact Android isolation, build, lifecycle, and no-
   assert.match(runner, /android:debuggable=\"false\"/);
   assert.match(runner, /index\.android\.release\.bundle/);
   assert.doesNotMatch(runner, /-e\s+[^\n]*PASSWORD|0\.0\.0\.0|<certificates src="user"|writable-system|gymer_api35/);
-  assert.match(runner, /expectedSanitizedSha256===`0`\.repeat\(64\)/);
+  assert.match(runner, /NERYTH_DISPOSABLE_ANDROID_CAMERA_HASH_DISCOVERY/);
+  assert.match(runner, /camera expectedSanitizedSha256 is still the zero placeholder/);
+  assert.match(runner, /camera hash discovery sentinel is forbidden after the fixture hash is pinned/);
   for (const failpoint of [
     'after-android-cng', 'after-android-avd', 'after-android-emulator',
     'after-android-reverse', 'after-android-install', 'after-android-offline',

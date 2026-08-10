@@ -1,5 +1,33 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+
+const ZERO_SHA256 = '0'.repeat(64);
+const ANDROID_CAMERA_HASH_DISCOVERY = 'NERYTH_DISPOSABLE_ANDROID_CAMERA_HASH_DISCOVERY';
+
+export function validateNativeAttachmentHash(input: {
+    expectedSha256: string;
+    observedSha256: string;
+    nativePlatform: string;
+    discoverySentinel?: string;
+}): 'PASS' | 'EXPECTED_HASH_UNPINNED' {
+    if (!/^[0-9a-f]{64}$/.test(input.expectedSha256)
+        || !/^[0-9a-f]{64}$/.test(input.observedSha256)
+        || input.observedSha256 === ZERO_SHA256) {
+        throw new Error('Native attachment hash identity is invalid');
+    }
+    if (input.expectedSha256 === ZERO_SHA256) {
+        if (input.nativePlatform !== 'ANDROID_EMULATOR'
+            || input.discoverySentinel !== ANDROID_CAMERA_HASH_DISCOVERY) {
+            throw new Error('Native attachment expected hash is not pinned');
+        }
+        return 'EXPECTED_HASH_UNPINNED';
+    }
+    if (!crypto.timingSafeEqual(Buffer.from(input.expectedSha256), Buffer.from(input.observedSha256))) {
+        throw new Error('Native attachment hash does not match the pinned fixture');
+    }
+    return 'PASS';
+}
 
 export function resolveNativeAttachmentObjectPath(storageRoot: string, objectKey: string): string {
     if (!objectKey || objectKey.includes('\\') || path.posix.isAbsolute(objectKey) || path.win32.isAbsolute(objectKey)) {

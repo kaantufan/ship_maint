@@ -8,6 +8,7 @@ import {
     assertNativeChangeEventOperationIds,
     readNativeChangeEventsForRun,
     resolveNativeAttachmentObjectPath,
+    validateNativeAttachmentHash,
 } from '../src/services/mobileE2eVerification';
 
 const prisma = new PrismaClient();
@@ -675,11 +676,17 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
     }
     const objectBytes = fs.readFileSync(objectPath);
     const observedHash = crypto.createHash('sha256').update(objectBytes).digest('hex');
-    if (observedHash !== expectedAttachmentHash || observedHash !== attachment.observedSha256
+    if (observedHash !== attachment.observedSha256
         || objectBytes[0] !== 0xff || objectBytes[1] !== 0xd8
         || objectBytes[2] !== 0xff || jpegHasExif(objectBytes)) {
         throw new Error('Native attachment bytes, hash or EXIF boundary is invalid');
     }
+    const hashStatus = validateNativeAttachmentHash({
+        expectedSha256: expectedAttachmentHash,
+        observedSha256: observedHash,
+        nativePlatform: process.env.NERYTH_MOBILE_E2E_NATIVE_PLATFORM || '',
+        discoverySentinel: process.env.NERYTH_MOBILE_E2E_CAMERA_HASH_DISCOVERY,
+    });
     const operationChangeEvents = await readNativeChangeEventsForRun(prisma, {
         companyId: config.companyId,
         facilityId: fixture.facilityId,
@@ -695,7 +702,7 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
     );
     return {
         schemaVersion: 1,
-        status: 'PASS',
+        status: hashStatus,
         batches: { completed: batches.length },
         operations: { applied: operations.length, uniqueMutations: operations.length },
         workOrder: { status: workOrder.status, version: workOrder.version },

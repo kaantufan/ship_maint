@@ -8,6 +8,7 @@ import {
     assertNativeChangeEventOperationIds,
     readNativeChangeEventsForRun,
     resolveNativeAttachmentObjectPath,
+    validateNativeAttachmentHash,
 } from '../services/mobileE2eVerification';
 
 function uuid(runNonce: string) {
@@ -135,5 +136,26 @@ describe('mobile E2E fixture environment contract', () => {
         } finally {
             fs.rmSync(root, { recursive: true, force: true });
         }
+    });
+
+    it('allows camera hash discovery only for the exact disposable Android diagnostic boundary', () => {
+        const zero = '0'.repeat(64);
+        const actual = 'a'.repeat(64);
+        expect(validateNativeAttachmentHash({
+            expectedSha256: actual,
+            observedSha256: actual,
+            nativePlatform: 'ANDROID_EMULATOR',
+        })).toBe('PASS');
+        expect(validateNativeAttachmentHash({
+            expectedSha256: zero,
+            observedSha256: actual,
+            nativePlatform: 'ANDROID_EMULATOR',
+            discoverySentinel: 'NERYTH_DISPOSABLE_ANDROID_CAMERA_HASH_DISCOVERY',
+        })).toBe('EXPECTED_HASH_UNPINNED');
+        for (const input of [
+            { expectedSha256: zero, observedSha256: actual, nativePlatform: 'ANDROID_EMULATOR' },
+            { expectedSha256: zero, observedSha256: actual, nativePlatform: 'IOS_SIMULATOR', discoverySentinel: 'NERYTH_DISPOSABLE_ANDROID_CAMERA_HASH_DISCOVERY' },
+            { expectedSha256: 'b'.repeat(64), observedSha256: actual, nativePlatform: 'ANDROID_EMULATOR' },
+        ]) expect(() => validateNativeAttachmentHash(input)).toThrow(/not pinned|does not match/);
     });
 });

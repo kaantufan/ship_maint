@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -42,6 +43,24 @@ test('parent lifecycle owns exact simulator and generated CNG cleanup before run
   assert.match(runner, /xcodebuild-tail\.log:xcodebuild-tail\.redacted\.log/);
 });
 
+test('parent selects exactly one native platform and cleans Android ownership before removing the run root', () => {
+  const runner = read('scripts/mobile-e2e/run-local.sh');
+  const androidCleanup = runner.indexOf('android-emulator-control.mjs" cleanup');
+  const androidTreeCleanup = runner.indexOf('generated-android-control.mjs" cleanup');
+  const rootRemoval = runner.indexOf('mobile_e2e_remove_run_root');
+  assert.ok(androidCleanup > 0 && androidTreeCleanup > androidCleanup && rootRemoval > androidTreeCleanup);
+  assert.match(runner, /--ios-simulator\|--android-emulator/);
+  assert.match(runner, /native_platform='NONE'/);
+  assert.match(runner, /nativePlatform: process\.env\.NERYTH_MOBILE_E2E_NATIVE_PLATFORM === 'NONE'/);
+  assert.match(runner, /NERYTH_DISPOSABLE_ANDROID_CAMERA_HASH_DISCOVERY/);
+  assert.match(runner, /actual verified hash is preserved in the FAILED receipt/);
+  const hostile = spawnSync('bash', [
+    path.join(directory, 'run-local.sh'), '--ios-simulator', '--android-emulator',
+  ], { encoding: 'utf8' });
+  assert.notEqual(hostile.status, 0);
+  assert.match(hostile.stderr, /at most one exact native platform flag/);
+});
+
 test('generated CNG cleanup deletes only a marked, ignored, run-owned mobile/ios tree', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-native-tree-'));
   try {
@@ -65,4 +84,17 @@ test('generated CNG cleanup deletes only a marked, ignored, run-owned mobile/ios
     assert.notEqual(hostile.status, 0);
     assert.equal(fs.existsSync(path.join(root, 'mobile', 'ios')), true);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('disposable gateway certificate uses an actual CA and covers Android loopback', (t) => {
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const root = `/private/tmp/neryth-mobile-e2e.${nonce}`;
+  fs.mkdirSync(root, { mode: 0o700 });
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  execFileSync(path.join(directory, 'generate-certs.sh'), [root, 'neryth-cert-contract.local']);
+  const ca = new crypto.X509Certificate(fs.readFileSync(path.join(root, 'tls/ca.cert.pem')));
+  const leaf = new crypto.X509Certificate(fs.readFileSync(path.join(root, 'tls/leaf.cert.pem')));
+  assert.equal(ca.ca, true);
+  assert.match(leaf.subjectAltName, /DNS:neryth-cert-contract\.local/);
+  assert.match(leaf.subjectAltName, /IP Address:127\.0\.0\.1/);
 });

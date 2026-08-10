@@ -26,7 +26,10 @@ mkdir -m 700 "$tls_dir"
 umask 077
 openssl genrsa -out "$tls_dir/ca.key.pem" 3072 >/dev/null 2>&1
 openssl req -x509 -new -sha256 -days 1 -key "$tls_dir/ca.key.pem" \
-  -subj "/CN=Neryth Mobile Disposable E2E CA" -out "$tls_dir/ca.cert.pem"
+  -subj "/CN=Neryth Mobile Disposable E2E CA" \
+  -addext 'basicConstraints=critical,CA:TRUE' \
+  -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+  -out "$tls_dir/ca.cert.pem"
 openssl genrsa -out "$tls_dir/leaf.key.pem" 2048 >/dev/null 2>&1
 openssl req -new -sha256 -key "$tls_dir/leaf.key.pem" -subj "/CN=$hostname" -out "$tls_dir/leaf.csr.pem"
 openssl x509 -req -sha256 -days 1 -in "$tls_dir/leaf.csr.pem" \
@@ -36,6 +39,7 @@ openssl x509 -req -sha256 -days 1 -in "$tls_dir/leaf.csr.pem" \
   -out "$tls_dir/leaf.cert.pem" >/dev/null 2>&1
 chmod 600 "$tls_dir"/*
 openssl verify -CAfile "$tls_dir/ca.cert.pem" "$tls_dir/leaf.cert.pem" >/dev/null
+openssl x509 -in "$tls_dir/ca.cert.pem" -text -noout | grep -F 'CA:TRUE' >/dev/null
 openssl x509 -in "$tls_dir/leaf.cert.pem" -text -noout | grep -F "DNS:$hostname" >/dev/null
 openssl x509 -in "$tls_dir/leaf.cert.pem" -text -noout | grep -F 'IP Address:127.0.0.1' >/dev/null
 printf '%s\n' "$tls_dir/ca.cert.pem" "$tls_dir/leaf.cert.pem" "$tls_dir/leaf.key.pem"

@@ -208,6 +208,7 @@ test('known manifest and config preserve their receipt-bound identities but reda
       }, [databaseFingerprint]],
       ['config.json', {
         schemaVersion: 1, runNonce, commit, tree, gatewayPort: 41001, backendPort: 41002,
+        nativePlatform: null,
         sha256: spoofed,
       }, [commit, tree]],
     ];
@@ -220,6 +221,59 @@ test('known manifest and config preserve their receipt-bound identities but reda
       for (const identity of trusted) assert.match(redacted, new RegExp(identity));
       assert.doesNotMatch(redacted, new RegExp(spoofed));
     }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Android diagnostic evidence preserves only exact platform-bound artifact hashes', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-redactor-android-'));
+  try {
+    const trusted = crypto.randomBytes(32).toString('hex');
+    const spoofed = crypto.randomBytes(32).toString('hex');
+    const zero = '0'.repeat(64);
+    const summary = {
+      schemaVersion: 1,
+      status: 'EXPECTED_HASH_UNPINNED',
+      sourceCommit: crypto.randomBytes(20).toString('hex'),
+      platform: 'ANDROID_EMULATOR',
+      application: {
+        package: 'com.neryth.cmms', apkSha256: trusted, jsBundleSha256: trusted,
+        manifestSha256: trusted, networkSecurityConfigSha256: trusted,
+        nativeLibrariesInventorySha256: trusted,
+      },
+      emulator: { configSha256: trusted },
+      toolchain: { androidSdkInventorySha256: trusted },
+      debugTrust: { runCaResourceSha256: trusted, runCaFingerprintSha256: trusted },
+      releaseBoundary: {
+        manifestSha256: trusted, networkSecurityConfigSha256: trusted,
+        jsBundleSha256: trusted, apkSha256: trusted, aabSha256: trusted,
+      },
+      connectivity: { reverseReceiptSha256: trusted },
+      cameraFixture: { sourceSha256: trusted, expectedSanitizedSha256: zero, exifExpected: false },
+      boundaries: { finalScreenshotSha256: trusted },
+      diagnostic: { sha256: spoofed },
+    };
+    const summaryInput = path.join(root, 'native-summary.json');
+    const summaryOutput = path.join(root, 'native-summary.redacted.json');
+    fs.writeFileSync(summaryInput, JSON.stringify(summary), { mode: 0o600 });
+    redactEvidenceFile(summaryInput, summaryOutput);
+    const redactedSummary = fs.readFileSync(summaryOutput, 'utf8');
+    assert.match(redactedSummary, new RegExp(trusted));
+    assert.doesNotMatch(redactedSummary, new RegExp(spoofed));
+
+    const databaseInput = path.join(root, 'native-db-verification.json');
+    const databaseOutput = path.join(root, 'native-db-verification.redacted.json');
+    fs.writeFileSync(databaseInput, JSON.stringify({
+      schemaVersion: 1,
+      status: 'EXPECTED_HASH_UNPINNED',
+      attachment: { state: 'AVAILABLE', scannerStatus: 'CLEAN', exifPresent: false, sha256: trusted },
+      spoofedSha256: spoofed,
+    }), { mode: 0o600 });
+    redactEvidenceFile(databaseInput, databaseOutput);
+    const redactedDatabase = fs.readFileSync(databaseOutput, 'utf8');
+    assert.match(redactedDatabase, new RegExp(trusted));
+    assert.doesNotMatch(redactedDatabase, new RegExp(spoofed));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

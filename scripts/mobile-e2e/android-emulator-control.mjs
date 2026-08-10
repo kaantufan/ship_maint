@@ -136,7 +136,8 @@ const defaultDependencies = {
 export function cleanupAndroidEmulator(identityFile, dependencies = defaultDependencies) {
   if (!fs.existsSync(identityFile)) return { status: 'ABSENT' };
   const identity = readAndroidIdentity(identityFile);
-  validateAvdOwnership(identity);
+  const avdHomePresent = fs.existsSync(identity.avdHome);
+  if (avdHomePresent) validateAvdOwnership(identity);
   const device = dependencies.inspectDevice(identity);
   if (device.connected && device.avdName !== identity.avdName) {
     throw new Error('Refusing Android cleanup after device identity mismatch');
@@ -149,7 +150,9 @@ export function cleanupAndroidEmulator(identityFile, dependencies = defaultDepen
   // A PID identity failure is a hard boundary: do not remove files that may
   // still be in use by a process we cannot prove belongs to this run.
   dependencies.stopProcess(identity);
-  try { dependencies.removeAvdHome(identity); } catch (error) { cleanupErrors.push(error); }
+  if (avdHomePresent) {
+    try { dependencies.removeAvdHome(identity); } catch (error) { cleanupErrors.push(error); }
+  }
   if (fs.existsSync(identity.avdHome)) cleanupErrors.push(new Error('Run-owned Android AVD home remains after cleanup'));
   let adbServer = 'PRESERVED';
   if (identity.adbServerOwned) {

@@ -12,7 +12,7 @@ required_env=(
   NERYTH_MOBILE_E2E_SOURCE_COMMIT NERYTH_MOBILE_E2E_MANIFEST
   NERYTH_MOBILE_E2E_CA_CERT_FILE NERYTH_MOBILE_E2E_GATEWAY_PORT
   NERYTH_MOBILE_E2E_UPLOAD_ORIGIN NERYTH_MOBILE_E2E_NATIVE_STARTED_AT
-  NERYTH_MOBILE_E2E_EXPECTED_ATTACHMENT_SHA256
+  NERYTH_MOBILE_E2E_EXPECTED_ATTACHMENT_SHA256 NERYTH_MOBILE_E2E_NATIVE_PLATFORM
 )
 for name in "${required_env[@]}"; do
   [[ -n "${!name:-}" ]] || mobile_e2e_die "missing Android E2E environment: $name"
@@ -30,11 +30,21 @@ fixture_path="$repository_root/mobile/e2e/fixtures/ios-camera-v1.json"
 # shellcheck disable=SC2016
 fixture_expected_sha="$(node -e '
 const value=require(process.argv[1]);
-if(value.schemaVersion!==1||!/^[0-9a-f]{64}$/.test(value.expectedSanitizedSha256)||value.expectedSanitizedSha256===`0`.repeat(64)||value.exifExpected!==false)process.exit(2);
+if(value.schemaVersion!==1||!/^[0-9a-f]{64}$/.test(value.expectedSanitizedSha256)||value.exifExpected!==false)process.exit(2);
 process.stdout.write(value.expectedSanitizedSha256);' "$fixture_path")" \
-  || mobile_e2e_die 'camera expectedSanitizedSha256 is invalid or still the zero placeholder'
+  || mobile_e2e_die 'camera expectedSanitizedSha256 is invalid'
 [[ "$fixture_expected_sha" == "$NERYTH_MOBILE_E2E_EXPECTED_ATTACHMENT_SHA256" ]] \
   || mobile_e2e_die 'camera sanitized fixture hash does not match the parent run contract'
+[[ "$NERYTH_MOBILE_E2E_NATIVE_PLATFORM" == 'ANDROID_EMULATOR' ]] \
+  || mobile_e2e_die 'Android E2E native platform contract is invalid'
+camera_hash_status='PASS'
+if [[ "$fixture_expected_sha" == '0000000000000000000000000000000000000000000000000000000000000000' ]]; then
+  [[ "${NERYTH_MOBILE_E2E_CAMERA_HASH_DISCOVERY:-}" == 'NERYTH_DISPOSABLE_ANDROID_CAMERA_HASH_DISCOVERY' ]] \
+    || mobile_e2e_die 'camera expectedSanitizedSha256 is still the zero placeholder'
+  camera_hash_status='EXPECTED_HASH_UNPINNED'
+elif [[ -n "${NERYTH_MOBILE_E2E_CAMERA_HASH_DISCOVERY:-}" ]]; then
+  mobile_e2e_die 'camera hash discovery sentinel is forbidden after the fixture hash is pinned'
+fi
 
 sdk_root='/opt/homebrew/share/android-commandlinetools'
 java_home='/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home'
@@ -162,6 +172,9 @@ cmp -s "$NERYTH_MOBILE_E2E_CA_CERT_FILE" "$debug_ca_resource" \
   || mobile_e2e_die 'generated Android debug CA is not the exact run CA'
 debug_network_sha="$(shasum -a 256 "$debug_overlay_config" | awk '{print $1}')"
 debug_ca_resource_sha="$(shasum -a 256 "$debug_ca_resource" | awk '{print $1}')"
+cp "$debug_overlay_config" "$native_dir/android-debug-network-security.xml"
+cp "$debug_ca_resource" "$native_dir/android-debug-ca.crt"
+chmod 600 "$native_dir/android-debug-network-security.xml" "$native_dir/android-debug-ca.crt"
 phase_failpoint after-android-cng
 
 NODE_BINARY="$(command -v node)"
@@ -269,6 +282,8 @@ if unzip -Z1 "$native_dir/neryth-release-boundary.aab" | rg -F 'neryth_e2e_ca' >
   mobile_e2e_die 'release AAB contains the disposable Android CA resource'
 fi
 release_network_sha="$(shasum -a 256 "$release_config" | awk '{print $1}')"
+cp "$release_config" "$native_dir/android-release-network-security.xml"
+chmod 600 "$native_dir/android-release-network-security.xml"
 
 port="$(node -e '
 const nonce=process.argv[1];
@@ -420,15 +435,18 @@ release_apk_sha="$(shasum -a 256 "$native_dir/neryth-release-boundary.apk" | awk
 release_aab_sha="$(shasum -a 256 "$native_dir/neryth-release-boundary.aab" | awk '{print $1}')"
 reverse_sha="$(shasum -a 256 "$native_dir/android-adb-reverse.txt" | awk '{print $1}')"
 avd_config_sha="$(shasum -a 256 "$avd_path/config.ini" | awk '{print $1}')"
+cp "$avd_path/config.ini" "$native_dir/android-avd-config.ini"
+chmod 600 "$native_dir/android-avd-config.ini"
 screenshot_sha="$(shasum -a 256 "$native_dir/android-final.png" | awk '{print $1}')"
 fixture_source_sha="$(node -e 'const v=require(process.argv[1]);process.stdout.write(v.sourceSha256)' "$fixture_path")"
 node - "$native_dir/native-summary.json" "$serial" "$avd_name" "$port" "$guest_api" "$guest_abi" \
   "$debug_apk_sha" "$bundle_sha" "$debug_manifest_sha" "$debug_network_sha" "$native_libraries_inventory_sha" "$sdk_inventory_sha" \
   "$debug_ca_resource_sha" "$ca_fingerprint" "$release_manifest_sha" "$release_network_sha" "$release_bundle_sha" \
-  "$release_apk_sha" "$release_aab_sha" "$reverse_sha" "$avd_config_sha" "$screenshot_sha" "$fixture_source_sha" <<'NODE'
+  "$release_apk_sha" "$release_aab_sha" "$reverse_sha" "$avd_config_sha" "$screenshot_sha" "$fixture_source_sha" \
+  "$camera_hash_status" <<'NODE'
 const fs = require('node:fs');
 const value = {
-  schemaVersion: 1, status: 'PASS', sourceCommit: process.env.NERYTH_MOBILE_E2E_SOURCE_COMMIT,
+  schemaVersion: 1, status: process.argv[25], sourceCommit: process.env.NERYTH_MOBILE_E2E_SOURCE_COMMIT,
   nativeStartedAt: process.env.NERYTH_MOBILE_E2E_NATIVE_STARTED_AT, platform: 'ANDROID_EMULATOR',
   application: {
     package: 'com.neryth.cmms', configuration: 'Debug', embeddedBundle: true,
