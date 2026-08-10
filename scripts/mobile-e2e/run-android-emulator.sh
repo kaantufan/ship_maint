@@ -117,6 +117,33 @@ chmod 600 "$generated_marker"
 
 cleanup_started=0
 build_lock_acquired=0
+release_android_build_lock() {
+  local attempt
+  for attempt in 1 2 3; do
+    printf 'Android build lock authenticated release attempt %s/3\n' "$attempt" \
+      >>"$native_dir/android-cleanup.log"
+    if node "$script_dir/android-build-control.mjs" release-run-lock \
+      "$repository_root" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE" \
+      "$$" "$NERYTH_MOBILE_E2E_SOURCE_COMMIT" \
+      >>"$native_dir/android-cleanup.log" 2>&1; then
+      if [[ ! -e "$repository_root/mobile/.neryth-android-e2e.lock" \
+          && ! -L "$repository_root/mobile/.neryth-android-e2e.lock" \
+          && ! -e "$native_dir/android-build-control.lock" \
+          && ! -L "$native_dir/android-build-control.lock" \
+          && ! -e "$native_dir/android-build-target.json" \
+          && ! -L "$native_dir/android-build-target.json" ]]; then
+        return 0
+      fi
+      printf 'Android build lock release returned success with residual state\n' \
+        >>"$native_dir/android-cleanup.log"
+      return 1
+    fi
+  done
+  printf 'Android build lock authenticated release exhausted 3/3 attempts\n' \
+    >>"$native_dir/android-cleanup.log"
+  return 1
+}
+
 cleanup() {
   local original_status="$1"
   [[ "$cleanup_started" == 0 ]] || return "$original_status"
@@ -129,10 +156,7 @@ cleanup() {
     >"$generated_cleanup" 2>>"$native_dir/android-cleanup.log" || native_tree_status=1
   [[ ! -e "$repository_root/mobile/android" && ! -L "$repository_root/mobile/android" ]] || native_tree_status=1
   if [[ "$build_lock_acquired" == 1 ]]; then
-    node "$script_dir/android-build-control.mjs" release-run-lock \
-      "$repository_root" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE" \
-      "$$" "$NERYTH_MOBILE_E2E_SOURCE_COMMIT" \
-      >>"$native_dir/android-cleanup.log" 2>&1 || build_lock_status=1
+    release_android_build_lock || build_lock_status=1
   else
     node "$script_dir/android-build-control.mjs" recover-acquire-failure \
       "$repository_root" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE" \

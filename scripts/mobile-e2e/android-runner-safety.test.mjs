@@ -66,6 +66,128 @@ function atomicTempNames(root) {
   return fs.readdirSync(root).filter((name) => name.startsWith('.build.gradle.neryth-e2e-'));
 }
 
+function runnerReleaseFunctionSource() {
+  const runner = read('scripts/mobile-e2e/run-android-emulator.sh');
+  const match = runner.match(/\n(release_android_build_lock\(\) \{[\s\S]*?\n\})\n\ncleanup\(\)/);
+  assert.ok(match, 'runner authenticated release function was not extractable');
+  return match[1];
+}
+
+function shellQuote(value) {
+  return `'${String(value).replaceAll("'", `'"'"'`)}'`;
+}
+
+function writeReleaseFaultPreload(harness, label) {
+  const nativeRoot = path.join(harness.runRoot, 'native');
+  const preload = path.join(nativeRoot, `release-fault-${label}.mjs`);
+  fs.writeFileSync(preload, `
+import fs from 'node:fs';
+
+if (process.argv[2] === 'release-run-lock') {
+  const failure = process.env.NERYTH_TEST_RELEASE_FAILURE;
+  const persistent = process.env.NERYTH_TEST_RELEASE_PERSISTENT === '1';
+  const stateFile = process.env.NERYTH_TEST_RELEASE_STATE;
+  const targets = {
+    binding: process.env.NERYTH_TEST_RELEASE_BINDING,
+    native: process.env.NERYTH_TEST_RELEASE_NATIVE_LOCK,
+    repository: process.env.NERYTH_TEST_RELEASE_REPOSITORY_LOCK,
+  };
+  const nativeRoot = process.env.NERYTH_TEST_RELEASE_NATIVE_ROOT;
+  const shouldInject = persistent || !fs.existsSync(stateFile);
+  let recorded = false;
+  const recordAndThrow = () => {
+    if (!recorded) {
+      fs.appendFileSync(stateFile, failure + '\\n', { encoding: 'utf8' });
+      recorded = true;
+    }
+    const error = new Error('injected runner release ' + failure + ' failure');
+    error.code = 'EIO';
+    throw error;
+  };
+
+  if (shouldInject && Object.hasOwn(targets, failure)) {
+    const originalUnlink = fs.unlinkSync.bind(fs);
+    fs.unlinkSync = (candidate, ...args) => {
+      if (candidate === targets[failure]) recordAndThrow();
+      return originalUnlink(candidate, ...args);
+    };
+  } else if (shouldInject && (failure === 'native-fsync' || failure === 'native-close')) {
+    const originalFstat = fs.fstatSync.bind(fs);
+    const nativeIdentity = fs.lstatSync(nativeRoot);
+    const isNativeDirectory = (fd) => {
+      try {
+        const observed = originalFstat(fd);
+        return observed.isDirectory()
+          && observed.dev === nativeIdentity.dev
+          && observed.ino === nativeIdentity.ino;
+      } catch {
+        return false;
+      }
+    };
+    if (failure === 'native-fsync') {
+      const originalFsync = fs.fsyncSync.bind(fs);
+      fs.fsyncSync = (fd, ...args) => {
+        if (isNativeDirectory(fd)) recordAndThrow();
+        return originalFsync(fd, ...args);
+      };
+    } else {
+      const originalClose = fs.closeSync.bind(fs);
+      fs.closeSync = (fd, ...args) => {
+        if (isNativeDirectory(fd)) recordAndThrow();
+        return originalClose(fd, ...args);
+      };
+    }
+  }
+}
+`, { mode: 0o600, flag: 'wx' });
+  return preload;
+}
+
+function runRunnerReleaseSubprocess(harness, failure, persistent = false) {
+  releaseAndroidBuildRunLock(harness.context);
+  const nativeRoot = path.join(harness.runRoot, 'native');
+  const stateFile = path.join(nativeRoot, `release-fault-${failure}.state`);
+  const preload = writeReleaseFaultPreload(harness, failure);
+  const control = path.join(directory, 'android-build-control.mjs');
+  const script = `
+set -euo pipefail
+node() { ${shellQuote(process.execPath)} "$@"; }
+script_dir=${shellQuote(directory)}
+repository_root=${shellQuote(harness.repository)}
+native_dir=${shellQuote(nativeRoot)}
+NERYTH_MOBILE_E2E_RUN_ROOT=${shellQuote(harness.runRoot)}
+NERYTH_MOBILE_E2E_RUN_NONCE=${shellQuote(harness.context.runNonce)}
+NERYTH_MOBILE_E2E_SOURCE_COMMIT=${shellQuote(harness.context.sourceCommit)}
+${runnerReleaseFunctionSource()}
+node ${shellQuote(control)} acquire-run-lock \
+  "$repository_root" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE" \
+  "$$" "$NERYTH_MOBILE_E2E_SOURCE_COMMIT" >/dev/null
+node ${shellQuote(control)} bind-build-target \
+  ${shellQuote(harness.file)} "$repository_root" "$NERYTH_MOBILE_E2E_RUN_ROOT" \
+  "$NERYTH_MOBILE_E2E_RUN_NONCE" "$$" "$NERYTH_MOBILE_E2E_SOURCE_COMMIT" >/dev/null
+release_android_build_lock
+`;
+  const result = spawnSync('/bin/bash', ['-c', script], {
+    encoding: 'utf8',
+    timeout: 10_000,
+    env: {
+      ...process.env,
+      NODE_OPTIONS: `--import=${preload}`,
+      NERYTH_TEST_RELEASE_FAILURE: failure,
+      NERYTH_TEST_RELEASE_PERSISTENT: persistent ? '1' : '0',
+      NERYTH_TEST_RELEASE_STATE: stateFile,
+      NERYTH_TEST_RELEASE_BINDING: path.join(nativeRoot, 'android-build-target.json'),
+      NERYTH_TEST_RELEASE_NATIVE_LOCK: path.join(nativeRoot, 'android-build-control.lock'),
+      NERYTH_TEST_RELEASE_REPOSITORY_LOCK: path.join(
+        harness.repository,
+        'mobile/.neryth-android-e2e.lock',
+      ),
+      NERYTH_TEST_RELEASE_NATIVE_ROOT: nativeRoot,
+    },
+  });
+  return { result, stateFile, nativeRoot };
+}
+
 function injectPersistentInitialFstat(t, matchesPath) {
   const originalOpen = fs.openSync.bind(fs);
   const originalClose = fs.closeSync.bind(fs);
@@ -520,6 +642,73 @@ for (const phase of ['binding', 'native', 'repository']) {
     }
   });
 }
+
+for (const failure of ['binding', 'native', 'native-fsync', 'native-close', 'repository']) {
+  test(`Android runner retries an authenticated ${failure} release failure before its owner exits`, () => {
+    const harness = makeAndroidBuildHarness(`runner-release-${failure}`);
+    const repositoryLock = path.join(harness.repository, 'mobile/.neryth-android-e2e.lock');
+    const nativeLock = path.join(harness.runRoot, 'native/android-build-control.lock');
+    const binding = path.join(harness.runRoot, 'native/android-build-target.json');
+    try {
+      const { result, stateFile, nativeRoot } = runRunnerReleaseSubprocess(
+        harness,
+        failure,
+      );
+      assert.equal(result.signal, null, `${failure}: ${result.stderr}`);
+      assert.equal(result.status, 0, `${failure}: ${result.stderr}`);
+      assert.equal(fs.readFileSync(stateFile, 'utf8'), `${failure}\n`);
+      const cleanupLog = fs.readFileSync(path.join(nativeRoot, 'android-cleanup.log'), 'utf8');
+      assert.match(cleanupLog, /authenticated release attempt 1\/3/);
+      assert.match(cleanupLog, /authenticated release attempt 2\/3/);
+      assert.doesNotMatch(cleanupLog, /authenticated release attempt 3\/3/);
+      assert.match(cleanupLog, /mobile E2E Android build control failed/);
+      assert.match(cleanupLog, /\{"status":"RELEASED"\}/);
+      assert.doesNotMatch(cleanupLog, /exhausted 3\/3 attempts/);
+      for (const lock of [repositoryLock, nativeLock, binding]) {
+        assert.equal(fs.existsSync(lock), false, `${failure}: ${path.basename(lock)} survived`);
+      }
+      assert.equal(
+        acquireAndroidBuildRunLock(harness.context).status,
+        'ACQUIRED',
+        `${failure}: the next exact run could not acquire the repository exclusion`,
+      );
+    } finally {
+      harness.cleanup();
+    }
+  });
+}
+
+test('Android runner keeps persistent authenticated release failure loud without claiming cleanup', () => {
+  const harness = makeAndroidBuildHarness('runner-release-persistent');
+  const repositoryLock = path.join(harness.repository, 'mobile/.neryth-android-e2e.lock');
+  const nativeLock = path.join(harness.runRoot, 'native/android-build-control.lock');
+  const binding = path.join(harness.runRoot, 'native/android-build-target.json');
+  try {
+    const { result, stateFile, nativeRoot } = runRunnerReleaseSubprocess(
+      harness,
+      'native',
+      true,
+    );
+    assert.equal(result.signal, null, result.stderr);
+    assert.notEqual(result.status, 0, 'persistent release failure falsely exited successfully');
+    assert.equal(fs.readFileSync(stateFile, 'utf8'), 'native\nnative\nnative\n');
+    const cleanupLog = fs.readFileSync(path.join(nativeRoot, 'android-cleanup.log'), 'utf8');
+    assert.match(cleanupLog, /authenticated release attempt 1\/3/);
+    assert.match(cleanupLog, /authenticated release attempt 2\/3/);
+    assert.match(cleanupLog, /authenticated release attempt 3\/3/);
+    assert.match(cleanupLog, /authenticated release exhausted 3\/3 attempts/);
+    assert.doesNotMatch(cleanupLog, /\{"status":"RELEASED"\}/);
+    assert.equal(fs.existsSync(repositoryLock), true, 'global exclusion disappeared on failure');
+    assert.equal(fs.existsSync(nativeLock), true, 'failed native lock was silently removed');
+    assert.equal(fs.existsSync(binding), false, 'retryable release did not preserve its exact phase');
+    assert.throws(
+      () => acquireAndroidBuildRunLock(harness.context),
+      /EEXIST|owner process is no longer alive|invalid or foreign/,
+    );
+  } finally {
+    harness.cleanup();
+  }
+});
 
 test('Android build control release recovers when repository unlink succeeds but reports failure', (t) => {
   const harness = makeAndroidBuildHarness('release-repository-post-unlink-failure');
@@ -1799,8 +1988,18 @@ test('runner statically binds exact Android isolation, build, lifecycle, and no-
   assert.ok(exitTrapOffset > releaseOffset && exitTrapOffset < acquireOffset);
   assert.match(
     runner.slice(runner.indexOf('cleanup() {'), exitTrapOffset),
-    /release-run-lock[\s\S]*build_lock_status=1/,
+    /release_android_build_lock \|\| build_lock_status=1/,
   );
+  const releaseFunction = runnerReleaseFunctionSource();
+  assert.match(releaseFunction, /for attempt in 1 2 3/);
+  assert.equal((releaseFunction.match(/release-run-lock/g) ?? []).length, 1);
+  assert.match(releaseFunction, /authenticated release attempt %s\/3/);
+  assert.match(releaseFunction, /authenticated release exhausted 3\/3 attempts/);
+  for (const requiredAbsentPath of [
+    'mobile/.neryth-android-e2e.lock',
+    'android-build-control.lock',
+    'android-build-target.json',
+  ]) assert.match(releaseFunction, new RegExp(requiredAbsentPath.replaceAll('.', '\\.')));
   assert.match(
     runner.slice(acquireOffset),
     /app:assembleDebug[\s\S]*app:assembleRelease app:bundleRelease[\s\S]*android-release-scan\.mjs[\s\S]*maestro --device/,
