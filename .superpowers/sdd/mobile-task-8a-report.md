@@ -1,62 +1,76 @@
-# Mobile Task 8A — Disposable backend E2E foundation report
+# Mobile Task 8A — Security-remediated disposable backend E2E foundation
 
 Date: 2026-08-10
 Branch: `codex/mobile-app-v1`
-Base at execution: `44e31fdb84d13129822c627fad822920b113083b`
+Reviewed source cut: `3ce9603e362139b59d975d041de44b4cf2c5a016`
+Source tree: `c6acf8270aaee4a32cef181057a63645ec5643d5`
 
 ## Outcome
 
-Implemented a fail-closed, disposable backend E2E lane for native mobile auth, bootstrap/My Work projection, HTTPS multipart evidence upload, malware-scan composition, logout, and PostgreSQL push-token revocation serialization. Production attachment composition remains unavailable unless the exact development audit conjunction is present.
+Task 8A now provides a production-safe, development-only disposable backend lane for the mobile P0 protocol. The independent review's four Important and three Minor findings were remediated. Production attachment composition remains unavailable unless the exact disposable development conjunction is present.
 
-## Implemented boundaries
+This is backend integration evidence. It is not native simulator/device, signed IPA/AAB, store submission, production infrastructure, or 25,000-session capacity evidence.
 
-- `scripts/mobile-e2e/run-local.sh` owns exact Docker resources by cryptographic nonce and label, pins cached pgvector PostgreSQL 16 and Redis 7 image IDs/architecture, uses dynamic loopback ports, enforces Node 22.13.0, and tears down exact run-owned processes, containers, and the 0700 run root on EXIT/INT/TERM.
-- PostgreSQL readiness waits for the image entrypoint to complete initialization before accepting `pg_isready`; Redis and published ports use bounded readiness checks with container-liveness enforcement.
-- `backend/prisma/mobile-e2e-fixture.ts` requires all development/audit/E2E sentinels, a loopback database name prefix, database fingerprint, deterministic run-owned company ID, and an external private manifest. It creates one MARITIME company/facility, technician/requester/manager assignments, Main Engine system/meter, one OPEN assigned work order, and exactly three checklist items.
-- Fixture cleanup rechecks the database fingerprint and locks companies/change events in one Serializable transaction. It refuses cleanup unless the database contains exactly the nonce-owned company and no foreign change events. Feed-producing rows emit their production tombstones before the immutable change ledger is truncated in the exclusive disposable database; production triggers are not disabled or changed.
-- A hostile foreign-company proof confirms cleanup is rejected before mutation and preserves the owned company, foreign company, and existing change-event count.
-- `mobileAttachmentRuntime.ts` activates only under the exact development audit/E2E conjunction with matching 0600 manifest/secret files, 0700 current-user non-symlink external storage, matching nonce, and a clean HTTPS `.local` origin. Partial/non-development configuration throws at startup.
-- The disposable attachment provider/gateway binds upload capabilities to method, run nonce, object path, upload ID, part, and expiry using HMAC; it validates path containment, symlinks, allocation ownership, size, MIME magic, ETag/SHA, expiry, replay, and scanner outcome. Upload URLs contain opaque IDs and no secrets other than the expiring capability.
-- The HTTPS gateway uses a run-local CA/leaf pair, proxies API/WSS only to the loopback backend, and stores parts only inside the private run root.
-- The real PostgreSQL integration lane now covers both registration/revocation serialization orders, including revoke-first rejection with zero active-token resurrection.
-- Redacted evidence is written outside the repository. Passwords, JWTs, refresh/access tokens, upload capabilities, vault keys, and evidence bytes are not copied into reports.
+## Security boundaries implemented
 
-## Actual disposable evidence
+- The runner starts only from a clean committed worktree, freezes HEAD/tree and the exact tracked harness source inventory, pins immutable PostgreSQL/Redis image IDs and architecture, and re-verifies source identity and cleanliness at teardown.
+- PostgreSQL 16/pgvector and Redis 7 use cryptographic run names/labels and dynamic loopback-only ports. Cleanup targets only exact run-owned resources; no Compose, prune, wildcard, broad process kill, host-service shutdown, or production endpoint is used.
+- API/gateway PIDs record PID, PGID, command-bound start token and are TERM/KILL/reap verified. Container removal, Docker queries/inventory, source verification, scope verification, run-root removal, and artifact validation are all status-bearing. A cleanup failure cannot produce a PASS receipt.
+- Run roots/storage are 0700 and secrets are 0600. OpenSSL's CA serial is explicitly contained under the run TLS directory; the earlier exact Task8-generated `/private/tmp/neryth-mobile-e2e.srl` residual was moved recoverably to Trash after owner/mode/size/hash provenance verification.
+- Evidence uses a bounded Node redactor for known per-run secrets, authorization/Bearer values, JSON/object/query/URL/Prisma forms, private keys, JWT-like values, and high-entropy credentials. Unsafe/oversized evidence is not copied.
+- The canonical receipt self-hashes, hashes every distributed artifact, binds the exact commit/tree/source inventory, pinned image IDs, redacted manifest/config, exact PostgreSQL 2/2 result, and equal cross-scope before/after digest. The standalone validator rejects mutation, dirty-source attribution, wrong commit, nonzero cleanup, missing PG proof, or an unfinalized scope proof.
 
-Latest successful run:
+## Fixture and isolation proof
 
-- Evidence: `/private/tmp/neryth-mobile-e2e-reports/44e31fdb84d13129822c627fad822920b113083b/7130c6f68aa4b760dca94f576bb27392`
-- Receipt: `PASS / complete`
-- Protocol: workspace, Redis-backed challenge, login, `/me`, bootstrap, assigned My Work, attachment init, CA-validated HTTPS PUT, AVAILABLE/CLEAN completion, logout — PASS.
-- Real PostgreSQL push revocation: 2/2 PASS.
-- Foreign-company cleanup rejection: `rejected=true`; owned/foreign rows and all 12 preexisting change events remained intact before removal of the sentinel.
-- Verify-zero: companies, users, facility types, facilities, assignments, systems, parts, work orders, checklist items, devices, push tokens, sync batches/operations, change events, snapshots, attachments, and deletion requests all `0`.
-- Residual exact-labeled containers, backend/gateway processes, and run root: none.
+- The fixture requires the exact development/audit/E2E sentinels, loopback database prefix, run nonce, database fingerprint, deterministic IDs, private external manifest/storage and HTTPS `.local` upload origin.
+- It creates exactly two marked run-owned companies: a primary MARITIME tenant and a decoy tenant. The primary tenant has one authorized and one unauthorized facility, distinct private work orders/principals, an assigned OPEN work order with exactly three binary checklist items, and a second device session. The decoy has its own facility, principal, work order and device session.
+- Cleanup obtains exclusive company/change-feed locks, rechecks the exact database identity and exact two-company ownership set, rejects any third/foreign company before mutation, preserves production triggers, deletes feed-producing rows while parent scope still exists, truncates only the immutable disposable change ledger, then verifies every owned table is zero.
+- The verifier asserts exact login device binding, `/me` principal/role/company/facility/capability manifest, bootstrap lease/device/authz binding, and the one exact My Work projection. Cross-tenant, cross-facility, cross-principal and cross-device requests must return canonical 403/404 behavior. A spoofed client company header cannot change scope.
+- Scope sentinel rows and their decoy/unauthorized change-feed sequences are captured before the protocol and after shutdown. The runner finalizes `unchangedScopeDigest=PASS` only after byte-identical comparison; the receipt independently binds that digest.
 
-Hostile lifecycle evidence:
+## Attachment and gateway proof
 
-- `after-fixture` injection returned exit 1, receipt `FAILED / after-fixture`, cleanup counts all zero: `.../056d2aeb5d40af85572645d24184205a`.
-- Cleanup-status injection ran the complete protocol, then forced cleanup status 97; process returned exit 1, receipt `FAILED / cleanup-failed`, verify-zero remained all zero, and the artifact recorded the exact failing status: `.../f38d17cab4a63a567dffd91e54abfb72`.
-- Earlier false-green cleanup was reproduced and fixed: EXIT trap now propagates cleanup/verify/residual failure to the process status and cannot emit a PASS receipt.
+- Development-only provider/scanner composition remains fail-closed for production and partial configuration.
+- Upload capabilities are expiring HMACs bound to method, run, path, upload ID, part and expiry. The provider/gateway enforce opaque IDs, containment, non-symlink paths, allocation ownership, size, MIME/magic, ETag/SHA, replay behavior, timeout/abort recovery and scanner outcome.
+- Hostile coverage includes expiration/tampering, wrong MIME/magic, size mismatch, EICAR, SHA mismatch, root/child symlink, traversal, aborted/late write and production non-activation. Existing service tests cover quota and bounded timeout/late cleanup.
+- Gateway forwarding strips untrusted Host/Forwarded headers, limits headers/body/idle time, permits upgrade only at `/ws`, and the actual run proves authenticated mobile WSS connects while an invalid credential receives an explicit Socket.IO rejection.
+
+## Authoritative disposable evidence
+
+- Evidence directory: `/private/tmp/neryth-mobile-e2e-reports/3ce9603e362139b59d975d041de44b4cf2c5a016/8e312f95d556a9e5c31c739b2db0da68`
+- Receipt: `PASS`, source commit `3ce9603e362139b59d975d041de44b4cf2c5a016`
+- Receipt SHA-256: `cf28ff87b6663dadfd772e956a28cb4778bba2d4260770cee7adbecee210731f`
+- Source inventory SHA-256: `783df309c10d6942be250e7c4a1c0e756352ac761540bd65171ed45c04f3c277`
+- Cross-scope digest SHA-256: `1f27f04e904ef47598ed689a144b8de843d5e3fa561621ca847876eea250e6af`
+- Protocol: workspace, Redis challenge, login, `/me`, bootstrap, exact My Work and logout — PASS.
+- Isolation: tenant, facility, principal, device, spoofed company authority and unchanged scope digest — PASS.
+- Realtime: authenticated WSS PASS; invalid credential explicitly REJECTED.
+- Attachment: init READY, CA-validated HTTPS multipart PUT PASS, completion AVAILABLE/CLEAN.
+- Real PostgreSQL push registration/revocation: exactly 2/2 PASS, including revoke-first with zero active-token resurrection.
+- Verify-zero: company/user/facility/assignment/system/part/work/checklist/device/push/sync/change/snapshot/attachment/deletion counters all zero.
+- Cleanup statuses: process, scope, fixture, verify-zero, Docker logs/removal/inventory, source, redaction, artifact and run root all zero. Exact run root, parent CA serial, containers and PIDs are absent.
+
+Intermediate clean-commit runs failed closed while exposing harness defects (missing client package, semantic cursor comparison, Node DNS lookup shape, CA serial location and redaction/receipt binding). Each failed run returned nonzero, removed DB/container/process/run-root state, and did not emit a valid PASS receipt. The final receipt supersedes those diagnostics.
 
 ## Verification
 
 - Node `v22.13.0`: PASS.
-- Backend TypeScript `tsc --noEmit`: PASS.
+- Backend `tsc --noEmit`: PASS.
 - Backend lint: PASS.
 - Backend build: PASS.
-- Focused Vitest: 12/12 PASS.
-- HTTPS gateway Node tests: 2/2 PASS.
-- Lifecycle safety test: PASS.
-- Raw SQL scope: PASS (438 files, 68 callsites, 10 exemptions).
-- Upsert scope: PASS (438 files, 7 callsites).
-- Real PostgreSQL push revocation lane: 2/2 PASS in the disposable run.
-- Full backend Vitest: 4,287 passed, 100 skipped, 3 failed. All three failures are confined to the existing `materialRequestPurchaseOrderMapping.test.ts` CommonJS/ESM dependency-loader error (`Unexpected token 'export'`); no Task 8A focused test failed.
-- `git diff --check`: PASS before final report/commit.
+- Focused mobile attachment/auth/fixture/route tests: 68 passed, 2 ordinary environment-gated PostgreSQL skips; the authoritative disposable PG lane separately passed 2/2.
+- Full backend Vitest with its required ignored artifact parent prepared: 219 files passed, 13 skipped; 4,292 tests passed, 100 skipped, 0 failed.
+- The first canonical full-suite attempt exposed an unrelated test-environment assumption: `ragEvaluator.test.ts` calls `mkdtemp(tmp/rag-eval-artifacts/...)` without creating its ignored parent. After preparing only that bounded parent, the full suite passed; the empty Task8-created `tmp/` tree was removed afterward.
+- Receipt/redactor/gateway Node hostile tests: 12/12 PASS.
+- Lifecycle hostile test: PASS (live-after-KILL, PID reuse, Docker remove/query failure, run-root removal failure).
+- TLS serial containment test: PASS.
+- Raw SQL scope: PASS (438 TypeScript files, 68 callsites, 10 exemptions).
+- Upsert scope: PASS (438 TypeScript files, 7 callsites).
+- `git diff --check`: PASS.
 
-## Explicit boundaries
+## Boundaries and remaining work
 
-- This is backend E2E foundation, not native simulator/device E2E, signed IPA/AAB, store readiness, or 25k distributed capacity proof.
-- The disposable provider/scanner is development audit infrastructure. It is not production object storage or a commissioned malware scanner; production remains fail-closed/unavailable without those providers.
-- No Docker Compose/Caddy/Dockerfile, tenant resolver, baseline migration, frontend, mobile UI/native, production hostname, external store, or deployment state was changed.
-- The three unrelated full-suite ESM failures remain a repository-level pre-existing gate failure and are reported, not hidden or patched outside Task 8A scope.
+- No protected Docker Compose/Caddy/Dockerfile, tenant resolver, baseline migration, frontend, mobile UI/native, production hostname, external store or deploy state changed.
+- The disposable attachment provider/scanner is test infrastructure, not commissioned production object storage/malware scanning.
+- Ordinary backend Vitest intentionally skips database-backed tests without their opt-in URL; Task8A's receipt validator makes the real mobile push 2/2 proof mandatory for an authoritative PASS.
+- The repository-level `ragEvaluator` ignored-parent setup assumption is outside Task8A ownership and should be corrected in its owning lane; it did not block the bounded rerun.
