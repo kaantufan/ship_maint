@@ -8,7 +8,7 @@ const MAX_INPUT_BYTES = 8 * 1024 * 1024;
 const SECRET_KEY = '(?:authorization|cookie|set-cookie|password|passphrase|token|access[_-]?token|refresh[_-]?token|challenge[_-]?token|workspace[_-]?token|lease[_-]?token|jwt|secret|signature|sig|cap(?:ability)?|api[_-]?key|uploadId)';
 const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 const HEX_TOKEN_PATTERN = /(?<![0-9a-f])[0-9a-f]{40,128}(?![0-9a-f])/gi;
-const ENTROPY_PATTERN = /\b[A-Za-z0-9+/_=-]{40,512}\b/g;
+const ENTROPY_PATTERN = /\b[A-Za-z0-9+/_-]{40,512}\b/g;
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/i;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/i;
 const IMAGE_PATTERN = /^sha256:([0-9a-f]{64})$/i;

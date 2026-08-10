@@ -112,6 +112,7 @@ test('unknown hexadecimal tokens are rejected across delimiters regardless of en
     `unknown=${highEntropy}`,
     `unknown=${boundary40}`,
     `unknown=${boundary128}`,
+    `encoded=${'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'}==`,
   ];
   for (const value of cases) {
     assert.throws(
@@ -124,13 +125,32 @@ test('unknown hexadecimal tokens are rejected across delimiters regardless of en
     assert.match(redacted, /REDACTED_HIGH_ENTROPY/, value);
   }
 
-  const trusted = 'd'.repeat(64);
+  const trusted = 'fedcba98765432100123456789abcdef'.repeat(2);
   const unknown = 'e'.repeat(64);
   const identifiers = new Set([trusted]);
-  const redacted = redactEvidence(`trusted=${trusted}\nunknown=${unknown}`, [], new Set(), identifiers);
-  validateRedactedEvidence(redacted, [], new Set(), identifiers);
-  assert.match(redacted, new RegExp(trusted));
-  assert.doesNotMatch(redacted, new RegExp(unknown));
+  const trustedSyntaxes = [
+    `trusted=${trusted}`,
+    `trusted:${trusted}`,
+    `"${trusted}"`,
+    `["${trusted}"]`,
+    `?digest=${trusted}&page=1`,
+    `encoded=${trusted}==`,
+  ];
+  for (const value of trustedSyntaxes) {
+    const redacted = redactEvidence(`${value}\nunknown=${unknown}`, [], new Set(), identifiers);
+    validateRedactedEvidence(redacted, [], new Set(), identifiers);
+    assert.match(redacted, new RegExp(trusted), value);
+    assert.doesNotMatch(redacted, new RegExp(unknown), value);
+
+    assert.throws(
+      () => validateRedactedEvidence(value),
+      /hexadecimal credential-like|High-entropy credential-like/,
+      value,
+    );
+    const untrusted = redactEvidence(value);
+    validateRedactedEvidence(untrusted);
+    assert.doesNotMatch(untrusted, new RegExp(trusted), value);
+  }
 });
 
 test('file redaction preserves only paths bound by a valid source inventory self-hash', () => {
