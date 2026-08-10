@@ -24,6 +24,11 @@ function entropy(value) {
   return result;
 }
 
+function isSafeEvidenceIdentifier(value) {
+  return /^[0-9a-f]{40,128}$/i.test(value)
+    || /^[0-9a-f]{32,64}(?:\/[A-Za-z0-9._-]{1,64})+$/i.test(value);
+}
+
 function secretValues(secretFiles) {
   const values = new Set();
   for (const file of secretFiles) {
@@ -55,7 +60,7 @@ export function redactEvidence(input, knownSecrets = []) {
     .replace(/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]')
     .replace(JWT_PATTERN, '[REDACTED_JWT]')
     .replace(ENTROPY_PATTERN, (candidate) => {
-      if (/^[0-9a-f]{40,128}$/i.test(candidate) || /^\[REDACTED_[A-Z_]+\]$/.test(candidate)) return candidate;
+      if (isSafeEvidenceIdentifier(candidate) || /^\[REDACTED_[A-Z_]+\]$/.test(candidate)) return candidate;
       return entropy(candidate) >= 4 ? '[REDACTED_HIGH_ENTROPY]' : candidate;
     });
   return output;
@@ -77,7 +82,7 @@ export function validateRedactedEvidence(output, knownSecrets = []) {
   }
   for (const match of output.matchAll(ENTROPY_PATTERN)) {
     const candidate = match[0];
-    if (/^[0-9a-f]{40,128}$/i.test(candidate) || candidate.startsWith('REDACTED_')) continue;
+    if (isSafeEvidenceIdentifier(candidate) || candidate.startsWith('REDACTED_')) continue;
     if (entropy(candidate) >= 4) throw new Error('High-entropy credential-like value remained after redaction');
   }
 }
