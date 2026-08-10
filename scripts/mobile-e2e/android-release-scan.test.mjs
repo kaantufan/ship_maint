@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import zlib from 'node:zlib';
 
 import { scanAndroidReleasePackages, validateAndroidReleaseScan } from './android-release-scan.mjs';
 
@@ -26,30 +27,33 @@ function storedZip(file, entries) {
   const local = [];
   const central = [];
   let offset = 0;
-  for (const [name, value] of entries) {
+  for (const [name, value, method = 0] of entries) {
     const nameBytes = Buffer.from(name);
     const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value);
+    const compressedBytes = method === 8 ? zlib.deflateRawSync(bytes) : bytes;
     const crc = crc32(bytes);
     const localHeader = Buffer.alloc(30);
     localHeader.writeUInt32LE(0x04034b50, 0);
     localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(method, 8);
     localHeader.writeUInt32LE(crc, 14);
-    localHeader.writeUInt32LE(bytes.length, 18);
+    localHeader.writeUInt32LE(compressedBytes.length, 18);
     localHeader.writeUInt32LE(bytes.length, 22);
     localHeader.writeUInt16LE(nameBytes.length, 26);
-    local.push(localHeader, nameBytes, bytes);
+    local.push(localHeader, nameBytes, compressedBytes);
     const centralHeader = Buffer.alloc(46);
     centralHeader.writeUInt32LE(0x02014b50, 0);
     centralHeader.writeUInt16LE(0x031e, 4);
     centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(method, 10);
     centralHeader.writeUInt32LE(crc, 16);
-    centralHeader.writeUInt32LE(bytes.length, 20);
+    centralHeader.writeUInt32LE(compressedBytes.length, 20);
     centralHeader.writeUInt32LE(bytes.length, 24);
     centralHeader.writeUInt16LE(nameBytes.length, 28);
     centralHeader.writeUInt32LE((0o100600 << 16) >>> 0, 38);
     centralHeader.writeUInt32LE(offset, 42);
     central.push(centralHeader, nameBytes);
-    offset += localHeader.length + nameBytes.length + bytes.length;
+    offset += localHeader.length + nameBytes.length + compressedBytes.length;
   }
   const centralBytes = Buffer.concat(central);
   const eocd = Buffer.alloc(22);
@@ -167,7 +171,31 @@ test('release scan rejects AAB cleartext, wrong package, bundle drift and altern
 test('release scan fails closed on an oversized package before parsing', () => {
   const state = fixture();
   try {
-    fs.truncateSync(state.apk, (96 * 1024 * 1024) + 1);
+    fs.truncateSync(state.apk, (192 * 1024 * 1024) + 1);
     assert.throws(() => scanAndroidReleasePackages(state), /oversized/);
+    storedZip(state.apk, state.apkEntries);
+    fs.truncateSync(state.apk, 180 * 1024 * 1024);
+    fs.truncateSync(state.aab, 109 * 1024 * 1024);
+    assert.throws(() => scanAndroidReleasePackages(state), /aggregate evidence bound/);
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('release scan rejects excessive entry count and decompression ratio', () => {
+  const countState = fixture();
+  try {
+    storedZip(countState.apk, Array.from({ length: 2_001 }, (_value, index) => [
+      `assets/count-${index}.txt`,
+      'x',
+    ]));
+    assert.throws(() => scanAndroidReleasePackages(countState), /ZIP64, or malformed/);
+  } finally { fs.rmSync(countState.root, { recursive: true, force: true }); }
+
+  const ratioState = fixture();
+  try {
+    storedZip(ratioState.aab, [
+      ...ratioState.aabEntries,
+      ['base/assets/compression-ratio.bin', Buffer.alloc(1024 * 1024), 8],
+    ]);
+    assert.throws(() => scanAndroidReleasePackages(ratioState), /unsafe ZIP entry/);
+  } finally { fs.rmSync(ratioState.root, { recursive: true, force: true }); }
 });

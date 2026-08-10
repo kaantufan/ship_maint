@@ -9,11 +9,15 @@ import { pathToFileURL } from 'node:url';
 
 const PACKAGE_NAME = 'com.neryth.cmms';
 const NETWORK_RESOURCE = 'neryth_network_security_config';
-const MAX_PACKAGE_BYTES = 96 * 1024 * 1024;
-const MAX_PACKAGE_TOTAL_BYTES = 160 * 1024 * 1024;
+const MAX_APK_BYTES = 192 * 1024 * 1024;
+const MAX_AAB_BYTES = 112 * 1024 * 1024;
+const MAX_PACKAGE_TOTAL_BYTES = 288 * 1024 * 1024;
 const MAX_ENTRY_BYTES = 32 * 1024 * 1024;
-const MAX_UNCOMPRESSED_BYTES = 256 * 1024 * 1024;
-const MAX_ENTRIES = 20_000;
+const MAX_APK_UNCOMPRESSED_BYTES = 192 * 1024 * 1024;
+const MAX_AAB_UNCOMPRESSED_BYTES = 320 * 1024 * 1024;
+const MAX_AGGREGATE_UNCOMPRESSED_BYTES = 480 * 1024 * 1024;
+const MAX_ENTRY_COMPRESSION_RATIO = 20;
+const MAX_ENTRIES = 2_000;
 const MARKERS = Object.freeze([
   'NERYTH_DISPOSABLE_MOBILE_E2E',
   'NERYTH_DISPOSABLE_SIMULATOR_UNLOCK',
@@ -25,11 +29,13 @@ const JAVA = '/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home/bin
 const JAVAC = '/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home/bin/javac';
 const APKANALYZER = '/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest/bin/apkanalyzer';
 const APKANALYZER_JAR = '/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest/lib/apkanalyzer-classpath.jar';
+const AAPT2 = '/opt/homebrew/share/android-commandlinetools/build-tools/36.0.0/aapt2';
 const TOOL_FILES = Object.freeze([
   [JAVA, '77ddcbc036c6f6261d2583725018a6a45a2385d5339deea14e53cb8d91086192'],
   [JAVAC, 'b76ea6e6b00b3496160640e1e2b8c5c052d619949b734a7b26d6bd00ed87f57f'],
   [APKANALYZER, '4574a128bdb0b2787008b0bac0cbf63c52b11fb1c8c751c903f31bbc23956eb6'],
   [APKANALYZER_JAR, '6569cf37ed9481aac7b3f6f563fd6cfbe46395dd2d59885ee1174dba9bad063a'],
+  [AAPT2, 'a8844d4089b442b034aed8953deee1893253053c900e03141ae7173e3edd8157'],
   ['/Users/kaantufan/.gradle/caches/modules-2/files-2.1/com.android.tools.build/bundletool/1.17.1/267feb0f9bcff527cdf35a3544d77ad4d3e636dd/bundletool-1.17.1.jar', '392fd3b099bd82b116c8772ab8fc4139984a91108a643f8dfc9ee29648818ad8'],
   ['/Users/kaantufan/.gradle/caches/modules-2/files-2.1/com.android.tools.build/aapt2-proto/8.7.3-12006047/605bc2d642e5812469ff0333df1b65ead289ccd8/aapt2-proto-8.7.3-12006047.jar', 'b32f7d4b2975ac9ee7f06054c18f1fea9da045dc1a61ff436ecf543480036302'],
   ['/Users/kaantufan/.gradle/caches/modules-2/files-2.1/com.google.auto.value/auto-value-annotations/1.6.2/ed193d86e0af90cc2342aedbe73c5d86b03fa09b/auto-value-annotations-1.6.2.jar', 'b48b04ddba40e8ac33bf036f06fc43995fc5084bd94bdaace807ce27d3bea3fb'],
@@ -48,9 +54,10 @@ const TOOL_FILES = Object.freeze([
   ['/Users/kaantufan/.gradle/caches/modules-2/files-2.1/org.bitbucket.b_c/jose4j/0.9.5/e4ca26802488e6f16e24558d74ac8775a955fdd3/jose4j-0.9.5.jar', '808fb3166f3e67dad9811c331029ab1681242fd52b735bc3f33f281167fcc72e'],
   ['/Users/kaantufan/.gradle/caches/modules-2/files-2.1/org.slf4j/slf4j-api/1.7.30/b5a4b6d16ab13e34a88fae84c35cd5d68cac922c/slf4j-api-1.7.30.jar', 'cdba07964d1bb40a0761485c6b1e8c2f8fd9eb1d19c53928ac0d7f9510105c57'],
 ]);
-const AAPT_PROTO = TOOL_FILES[5][0];
-const PROTOBUF = TOOL_FILES[14][0];
-const BUNDLETOOL_CLASSPATH = TOOL_FILES.slice(4).map(([file]) => file).join(':');
+const AAPT_PROTO = TOOL_FILES.find(([file]) => file.includes('/aapt2-proto/'))[0];
+const PROTOBUF = TOOL_FILES.find(([file]) => file.includes('/protobuf-java/'))[0];
+const BUNDLETOOL_FILES = TOOL_FILES.filter(([file]) => file.endsWith('.jar') && file !== APKANALYZER_JAR);
+const BUNDLETOOL_CLASSPATH = BUNDLETOOL_FILES.map(([file]) => file).join(':');
 
 function canonical(value) {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
@@ -76,7 +83,7 @@ function crc32(bytes) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function zipEntries(file) {
+function zipEntries(file, maximumUncompressedBytes) {
   const archive = fs.readFileSync(file);
   let eocd = -1;
   for (let offset = archive.length - 22; offset >= Math.max(0, archive.length - 65_557); offset -= 1) {
@@ -106,6 +113,8 @@ function zipEntries(file) {
     const localOffset = archive.readUInt32LE(offset + 42);
     const name = archive.subarray(offset + 46, offset + 46 + nameLength).toString('utf8');
     if ((flags & 1) !== 0 || ![0, 8].includes(method) || uncompressed > MAX_ENTRY_BYTES
+        || (uncompressed > 0 && (compressed === 0
+          || uncompressed > compressed * MAX_ENTRY_COMPRESSION_RATIO))
         || !name || name.includes('\\') || name.includes('\0') || path.posix.isAbsolute(name)
         || path.posix.normalize(name) !== name || name.split('/').includes('..') || entries.has(name)
         || ((external >>> 16) & 0o170000) === 0o120000) throw new Error('Release package contains an unsafe ZIP entry');
@@ -129,7 +138,7 @@ function zipEntries(file) {
     const bytes = method === 0 ? Buffer.from(compressedBytes) : zlib.inflateRawSync(compressedBytes, { maxOutputLength: MAX_ENTRY_BYTES });
     if (bytes.length !== uncompressed || crc32(bytes) !== expectedCrc) throw new Error('Release package entry digest is invalid');
     total += bytes.length;
-    if (total > MAX_UNCOMPRESSED_BYTES) throw new Error('Release package uncompressed content exceeds its bound');
+    if (total > maximumUncompressedBytes) throw new Error('Release package uncompressed content exceeds its bound');
     entries.set(name, bytes);
     offset += 46 + nameLength + extraLength + commentLength;
   }
@@ -177,14 +186,23 @@ function parseXml(xml) {
   return root.children[0];
 }
 
-function manifestContract(xml) {
+function manifestContract(xml, platform) {
   const root = parseXml(xml);
   const applications = root.children.filter((node) => node.name === 'application');
   if (root.name !== 'manifest' || root.attributes.package !== PACKAGE_NAME || applications.length !== 1) throw new Error('Release manifest package is invalid');
   const attributes = applications[0].attributes;
-  if (attributes['android:debuggable'] !== 'false' || attributes['android:usesCleartextTraffic'] !== 'false'
-      || attributes['android:networkSecurityConfig'] !== `@xml/${NETWORK_RESOURCE}`) throw new Error('Release manifest transport boundary is invalid');
-  return { package: PACKAGE_NAME, debuggable: false, usesCleartextTraffic: false, networkSecurityConfig: `@xml/${NETWORK_RESOURCE}` };
+  const networkReference = attributes['android:networkSecurityConfig'];
+  const validNetworkReference = platform === 'apk'
+    ? networkReference === `@xml/${NETWORK_RESOURCE}` || /^@ref\/0x[0-9a-f]{8}$/.test(networkReference)
+    : networkReference === `@xml/${NETWORK_RESOURCE}`;
+  if (!['false', undefined].includes(attributes['android:debuggable'])
+      || attributes['android:usesCleartextTraffic'] !== 'false' || !validNetworkReference) {
+    throw new Error('Release manifest transport boundary is invalid');
+  }
+  return {
+    package: PACKAGE_NAME, debuggable: false, usesCleartextTraffic: false,
+    networkSecurityConfig: `@xml/${NETWORK_RESOURCE}`, packagedReference: networkReference,
+  };
 }
 function networkContract(xml) {
   const root = parseXml(xml);
@@ -248,14 +266,44 @@ function defaultDecoders(decoderSource, workParent) {
     fs.writeFileSync(input, bytes, { mode: 0o600, flag: 'wx' });
     return execFileSync(JAVA, ['-cp', `${temporary}:${AAPT_PROTO}:${PROTOBUF}`, 'NerythAabXmlDecoder', input], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
   };
+  const apkanalyzer = (arguments_) => execFileSync(APKANALYZER, arguments_, {
+    encoding: 'utf8', maxBuffer: 4 * 1024 * 1024,
+    env: { ...process.env, JAVA_HOME: path.dirname(path.dirname(JAVA)) },
+  });
+  const resolveApkNetwork = (apk, manifest) => {
+    const packagedReference = manifestContract(manifest, 'apk').packagedReference;
+    if (!/^@ref\/0x[0-9a-f]{8}$/.test(packagedReference)) {
+      throw new Error('Release APK manifest lacks its packaged network resource reference');
+    }
+    const resourceId = packagedReference.slice('@ref/'.length);
+    const resources = execFileSync(AAPT2, ['dump', 'resources', apk], {
+      encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
+    }).split(/\r?\n/);
+    const headers = resources
+      .map((line, index) => ({ index, match: /^\s+resource (0x[0-9a-f]{8}) xml\/([A-Za-z0-9._-]+)$/.exec(line) }))
+      .filter(({ match }) => match?.[2] === NETWORK_RESOURCE);
+    if (headers.length !== 1 || headers[0].match[1] !== resourceId) {
+      throw new Error('Release APK manifest network reference is not bound to the reviewed resource');
+    }
+    const files = [];
+    for (let index = headers[0].index + 1; index < resources.length; index += 1) {
+      if (/^\s+(?:resource|type|package)\b/.test(resources[index])) break;
+      const file = /^\s+\(([^)]*)\) \(file\) (res\/[A-Za-z0-9._-]{1,96}\.xml) type=XML$/.exec(resources[index]);
+      if (file) files.push({ configuration: file[1], path: file[2] });
+    }
+    if (files.length !== 1 || files[0].configuration !== '') {
+      throw new Error('Release APK resolves an alternate network security configuration');
+    }
+    return apkanalyzer(['resources', 'xml', '--file', files[0].path, apk]);
+  };
   return {
     toolchain: {
-      apkanalyzerSha256: TOOL_FILES[2][1], bundletoolVersion: '1.17.1',
-      bundletoolClasspathSha256: sha256(canonical(TOOL_FILES.slice(4))),
+      apkanalyzerSha256: TOOL_FILES[2][1], aapt2Sha256: TOOL_FILES[4][1], bundletoolVersion: '1.17.1',
+      bundletoolClasspathSha256: sha256(canonical(BUNDLETOOL_FILES)),
       aabXmlDecoderSha256: sha256(fs.readFileSync(decoderSource)),
     },
-    apkManifest: (apk) => execFileSync(APKANALYZER, ['manifest', 'print', apk], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, env: { ...process.env, JAVA_HOME: path.dirname(path.dirname(JAVA)) } }),
-    apkNetwork: (apk) => execFileSync(APKANALYZER, ['resources', 'xml', '--file', `res/xml/${NETWORK_RESOURCE}.xml`, apk], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, env: { ...process.env, JAVA_HOME: path.dirname(path.dirname(JAVA)) } }),
+    apkManifest: (apk) => apkanalyzer(['manifest', 'print', apk]),
+    apkNetwork: resolveApkNetwork,
     aabManifest: (aab) => execFileSync(JAVA, ['-cp', BUNDLETOOL_CLASSPATH, 'com.android.tools.build.bundletool.BundleToolMain', 'dump', 'manifest', `--bundle=${aab}`, '--module=base'], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }),
     aabNetwork: (_aab, bytes) => decodeAabEntry(bytes),
     cleanup: () => fs.rmSync(temporary, { recursive: true }),
@@ -263,12 +311,15 @@ function defaultDecoders(decoderSource, workParent) {
 }
 
 export function scanAndroidReleasePackages({ apk, aab, ca, decoderSource, decoders }) {
-  const apkStat = assertRegular(apk, MAX_PACKAGE_BYTES, 'Release APK');
-  const aabStat = assertRegular(aab, MAX_PACKAGE_BYTES, 'Release AAB');
+  const apkStat = assertRegular(apk, MAX_APK_BYTES, 'Release APK');
+  const aabStat = assertRegular(aab, MAX_AAB_BYTES, 'Release AAB');
   assertRegular(ca, 64 * 1024, 'Disposable run CA');
   if (apkStat.size + aabStat.size > MAX_PACKAGE_TOTAL_BYTES) throw new Error('Release packages exceed the aggregate evidence bound');
-  const apkZip = zipEntries(apk);
-  const aabZip = zipEntries(aab);
+  const apkZip = zipEntries(apk, MAX_APK_UNCOMPRESSED_BYTES);
+  const aabZip = zipEntries(aab, MAX_AAB_UNCOMPRESSED_BYTES);
+  if (apkZip.total + aabZip.total > MAX_AGGREGATE_UNCOMPRESSED_BYTES) {
+    throw new Error('Release packages exceed the aggregate uncompressed evidence bound');
+  }
   const active = decoders ?? defaultDecoders(decoderSource, path.dirname(apk));
   try {
     const apkBundle = apkZip.entries.get('assets/index.android.bundle');
@@ -279,16 +330,17 @@ export function scanAndroidReleasePackages({ apk, aab, ca, decoderSource, decode
     const apkNetworkEntries = [...apkZip.entries.keys()].filter((name) => name.endsWith(`/${NETWORK_RESOURCE}.xml`));
     const networkEntries = [...aabZip.entries.keys()].filter((name) => name.endsWith(`/${NETWORK_RESOURCE}.xml`));
     const manifestEntries = [...aabZip.entries.keys()].filter((name) => /\/manifest\/AndroidManifest\.xml$/.test(name));
-    if (apkNetworkEntries.length !== 1 || apkNetworkEntries[0] !== `res/xml/${NETWORK_RESOURCE}.xml`
+    if (apkNetworkEntries.length > 1
+        || apkNetworkEntries.some((name) => name !== `res/xml/${NETWORK_RESOURCE}.xml`)
         || networkEntries.length !== 1 || manifestEntries.length !== 1) {
       throw new Error('Release package contains an alternate manifest or network security configuration');
     }
     const apkManifest = active.apkManifest(apk);
-    const apkNetwork = active.apkNetwork(apk);
+    const apkNetwork = active.apkNetwork(apk, apkManifest);
     const aabManifest = active.aabManifest(aab);
     const aabNetwork = active.aabNetwork(aab, aabNetworkBytes);
-    manifestContract(apkManifest);
-    manifestContract(aabManifest);
+    manifestContract(apkManifest, 'apk');
+    manifestContract(aabManifest, 'aab');
     networkContract(apkNetwork);
     networkContract(aabNetwork);
     const bundleSha = sha256(apkBundle);
@@ -298,12 +350,20 @@ export function scanAndroidReleasePackages({ apk, aab, ca, decoderSource, decode
     if (apkInventory.caFingerprintSha256 !== aabInventory.caFingerprintSha256) throw new Error('Release package CA scan identity differs');
     return {
       schemaVersion: 1, status: 'PASS', package: PACKAGE_NAME,
-      limits: { maxPackageBytes: MAX_PACKAGE_BYTES, maxAggregatePackageBytes: MAX_PACKAGE_TOTAL_BYTES, maxEntries: MAX_ENTRIES, maxEntryBytes: MAX_ENTRY_BYTES, maxUncompressedBytes: MAX_UNCOMPRESSED_BYTES },
+      limits: {
+        maxApkBytes: MAX_APK_BYTES, maxAabBytes: MAX_AAB_BYTES,
+        maxAggregatePackageBytes: MAX_PACKAGE_TOTAL_BYTES,
+        maxApkUncompressedBytes: MAX_APK_UNCOMPRESSED_BYTES,
+        maxAabUncompressedBytes: MAX_AAB_UNCOMPRESSED_BYTES,
+        maxAggregateUncompressedBytes: MAX_AGGREGATE_UNCOMPRESSED_BYTES,
+        maxEntryCompressionRatio: MAX_ENTRY_COMPRESSION_RATIO,
+        maxEntries: MAX_ENTRIES, maxEntryBytes: MAX_ENTRY_BYTES,
+      },
       disposable: { markers: MARKERS, runCaFingerprintSha256: apkInventory.caFingerprintSha256, markerMatches: 0, runCaMatches: 0 },
       toolchain: active.toolchain,
       apk: { file: 'neryth-release-boundary.apk', bytes: apkStat.size, sha256: sha256(apkZip.archive), ...apkInventory, manifestSha256: sha256(apkManifest), networkSecurityConfigSha256: sha256(apkNetwork), jsBundleSha256: bundleSha },
       aab: { file: 'neryth-release-boundary.aab', bytes: aabStat.size, sha256: sha256(aabZip.archive), ...aabInventory, manifestSha256: sha256(aabManifest), networkSecurityConfigSha256: sha256(aabNetwork), jsBundleSha256: bundleSha },
-      semantics: { apkManifest: manifestContract(apkManifest), aabManifest: manifestContract(aabManifest), apkNetwork: networkContract(apkNetwork), aabNetwork: networkContract(aabNetwork) },
+      semantics: { apkManifest: manifestContract(apkManifest, 'apk'), aabManifest: manifestContract(aabManifest, 'aab'), apkNetwork: networkContract(apkNetwork), aabNetwork: networkContract(aabNetwork) },
     };
   } finally { active.cleanup?.(); }
 }

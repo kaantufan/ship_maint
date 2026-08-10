@@ -320,8 +320,11 @@ test('receipt rejects missing AAB evidence and oversized release packages before
     fs.writeFileSync(path.join(state.root, 'neryth-release-boundary.apk'), 'PK');
     assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /incomplete/);
     fs.writeFileSync(path.join(state.root, 'neryth-release-boundary.aab'), 'PK');
-    fs.truncateSync(path.join(state.root, 'neryth-release-boundary.apk'), (96 * 1024 * 1024) + 1);
+    fs.truncateSync(path.join(state.root, 'neryth-release-boundary.apk'), (192 * 1024 * 1024) + 1);
     assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /bounded size/);
+    fs.truncateSync(path.join(state.root, 'neryth-release-boundary.apk'), 180 * 1024 * 1024);
+    fs.truncateSync(path.join(state.root, 'neryth-release-boundary.aab'), 109 * 1024 * 1024);
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /aggregate size/);
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 

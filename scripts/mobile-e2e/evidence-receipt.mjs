@@ -311,12 +311,16 @@ function artifactHashes(directory, receiptName) {
     const file = path.join(directory, entry.name);
     const stat = fs.lstatSync(file);
     const releasePackage = /\.a(?:pk|ab)$/.test(entry.name) && releaseNames.has(entry.name);
-    const maximumBytes = releasePackage ? 96 * 1024 * 1024 : 16 * 1024 * 1024;
+    const maximumBytes = entry.name === 'neryth-release-boundary.apk'
+      ? 192 * 1024 * 1024
+      : entry.name === 'neryth-release-boundary.aab'
+        ? 112 * 1024 * 1024
+        : 16 * 1024 * 1024;
     if (stat.size === 0 || stat.size > maximumBytes) throw new Error('Receipt artifact exceeds bounded size');
     if (releasePackage) releasePackageBytes += stat.size;
     artifacts[entry.name] = { bytes: stat.size, sha256: fileSha256(file) };
   }
-  if (releasePackageBytes > 160 * 1024 * 1024) throw new Error('Receipt Android release packages exceed aggregate size');
+  if (releasePackageBytes > 288 * 1024 * 1024) throw new Error('Receipt Android release packages exceed aggregate size');
   return artifacts;
 }
 
