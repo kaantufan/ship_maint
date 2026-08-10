@@ -61,6 +61,7 @@ function startsWith(buffer, bytes, offset = 0) {
 function assertNoDisabledMagic(buffer, path) {
   if (startsWith(buffer, [0x69, 0x63, 0x6e, 0x73])) fail(path, 'ICNS magic is forbidden even under an allowlisted extension');
   if (startsWith(buffer, [0xff, 0x0a])) fail(path, 'JXL stream magic is forbidden even under an allowlisted extension');
+  if (startsWith(buffer, [0x00, 0x00, 0x00, 0x0c, 0x4a, 0x58, 0x4c, 0x20, 0x0d, 0x0a, 0x87, 0x0a])) fail(path, 'JXL container magic is forbidden even under an allowlisted extension');
   if (buffer.length >= 12 && buffer.toString('ascii', 4, 8) === 'ftyp') {
     const brand = buffer.toString('ascii', 8, 12);
     if (new Set(['mif1', 'heic', 'heix', 'hevc', 'hevx', 'jxl ']).has(brand)) fail(path, `forbidden ISO-BMFF ${brand.trim()} brand`);

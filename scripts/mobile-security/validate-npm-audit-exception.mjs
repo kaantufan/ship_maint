@@ -18,7 +18,7 @@ const expectedAdvisories = [
   'https://github.com/advisories/GHSA-w3rx-r6r6-pgpr',
 ];
 const expectedChain = [
-  ['node_modules/expo', '57.0.10'],
+  ['node_modules/expo', '57.0.11'],
   ['node_modules/@expo/metro', '56.0.0'],
   ['node_modules/metro', '0.84.4'],
   ['node_modules/image-size', '1.2.1'],
