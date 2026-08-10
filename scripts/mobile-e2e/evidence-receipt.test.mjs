@@ -68,6 +68,7 @@ function fixture() {
 function addNativeEvidence(state) {
   const simulator = { schemaVersion: 1, runNonce: 'a'.repeat(32), udid: 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE', name: 'Neryth-Mobile-E2E-aaaaaaaaaaaa', runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-26-1' };
   const digest = 'd'.repeat(64);
+  const operationIds = Array.from({ length: 7 }, (_value, index) => `durable-operation-${index + 1}`);
   fs.writeFileSync(path.join(state.root, 'native-summary.json'), JSON.stringify({
     status: 'PASS', sourceCommit: 'b'.repeat(40), platform: 'IOS_SIMULATOR',
     application: { bundleIdentifier: 'com.neryth.cmms', configuration: 'Debug', embeddedBundle: true, binarySha256: digest, jsBundleSha256: digest, privacyManifestSha256: digest },
@@ -77,6 +78,11 @@ function addNativeEvidence(state) {
   fs.writeFileSync(path.join(state.root, 'native-db-verification.json'), JSON.stringify({
     status: 'PASS', operations: { applied: 7, uniqueMutations: 7 }, checklist: { revisions: 3 },
     meter: { reading: 101, appendCount: 1 }, attachment: { state: 'AVAILABLE', scannerStatus: 'CLEAN', exifPresent: false, sha256: digest },
+    audit: {
+      applied: 7, changeEvents: 14, distinctChangeOperationIds: 7,
+      expectedOperationIds: operationIds, observedOperationIds: operationIds,
+      multiplicities: Object.fromEntries(operationIds.map((operationId) => [operationId, 2])),
+    },
   }));
   fs.writeFileSync(path.join(state.root, 'simulator.json'), JSON.stringify(simulator));
   fs.writeFileSync(path.join(state.root, 'simulator-cleanup.json'), JSON.stringify({ ...simulator, status: 'DELETED' }));
@@ -133,6 +139,24 @@ test('native receipt binds app, simulator, Maestro, database convergence and own
     fs.writeFileSync(path.join(state.root, 'native-db-verification.json'), JSON.stringify(database));
     assert.throws(() => validateReceipt(state.receipt, state.root, 'b'.repeat(40), true), /hashes|Native receipt/);
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('native receipt rejects incomplete or duplicate operation-to-change-event coverage', () => {
+  for (const mutate of [
+    (audit) => { audit.observedOperationIds = audit.observedOperationIds.slice(0, 6); audit.distinctChangeOperationIds = 6; },
+    (audit) => { audit.observedOperationIds[6] = audit.observedOperationIds[0]; },
+    (audit) => { audit.multiplicities[audit.expectedOperationIds[0]] = 4; audit.changeEvents = 16; },
+  ]) {
+    const state = fixture();
+    try {
+      addNativeEvidence(state);
+      const file = path.join(state.root, 'native-db-verification.json');
+      const database = JSON.parse(fs.readFileSync(file, 'utf8'));
+      mutate(database.audit);
+      fs.writeFileSync(file, JSON.stringify(database));
+      assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /Native receipt/);
+    } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+  }
 });
 
 test('receipt refuses PASS without exact PostgreSQL 2/2 and rejects a dirty metadata mutation', () => {
@@ -292,7 +316,32 @@ test('source inventory refuses a dirty tree and detects committed source mutatio
       repository: root, output: inventory, commit, tree,
       pgImage: `sha256:${'1'.repeat(64)}`, redisImage: `sha256:${'2'.repeat(64)}`,
     });
-    fs.appendFileSync(path.join(root, sourceFiles[0]), 'mutation\n');
+    const target = path.join(root, sourceFiles[0]);
+    const committedBytes = fs.readFileSync(target);
+    execFileSync('git', ['update-index', '--assume-unchanged', sourceFiles[0]], { cwd: root });
+    fs.writeFileSync(target, Buffer.from(committedBytes.toString().replace('backend', 'BACKEND')));
+    assert.equal(execFileSync('git', ['status', '--porcelain=v1'], { cwd: root, encoding: 'utf8' }), '');
+    assert.throws(() => verifySourceInventory({
+      repository: root, inventory, commit, tree,
+      pgImage: `sha256:${'1'.repeat(64)}`, redisImage: `sha256:${'2'.repeat(64)}`,
+    }), /assume-unchanged|committed HEAD blob/);
+    execFileSync('git', ['update-index', '--no-assume-unchanged', sourceFiles[0]], { cwd: root });
+    fs.writeFileSync(target, committedBytes);
+
+    execFileSync('git', ['update-index', '--skip-worktree', sourceFiles[0]], { cwd: root });
+    fs.appendFileSync(target, 'hidden-skip-worktree\n');
+    assert.equal(execFileSync('git', ['status', '--porcelain=v1'], { cwd: root, encoding: 'utf8' }), '');
+    assert.throws(() => assertCleanRepository(root), /skip-worktree/);
+    execFileSync('git', ['update-index', '--no-skip-worktree', sourceFiles[0]], { cwd: root });
+    fs.writeFileSync(target, committedBytes);
+
+    fs.appendFileSync(target, 'staged-tree-drift\n');
+    execFileSync('git', ['add', sourceFiles[0]], { cwd: root });
+    assert.throws(() => assertCleanRepository(root), /staged index tree drift/);
+    execFileSync('git', ['reset', '-q', 'HEAD', '--', sourceFiles[0]], { cwd: root });
+    fs.writeFileSync(target, committedBytes);
+
+    fs.appendFileSync(target, 'mutation\n');
     assert.throws(() => assertCleanRepository(root), /clean committed worktree/);
     assert.throws(() => verifySourceInventory({
       repository: root, inventory, commit, tree,

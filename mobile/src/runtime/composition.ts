@@ -169,6 +169,8 @@ export class ProductionMobileRuntime {
   private syncProgressTimer: ReturnType<typeof setTimeout> | null = null;
   private syncProgressGeneration = 0;
   private syncProgressFailures = 0;
+  private logoutFenced = false;
+  private logoutFlight: Promise<void> | null = null;
   private foreground = true;
   private uploadFlights = new Map<string, Promise<void>>();
   private evidenceRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -233,6 +235,8 @@ export class ProductionMobileRuntime {
   }
 
   async signIn(input: SignInInput): Promise<void> {
+    if (this.logoutFlight) await this.logoutFlight;
+    this.logoutFenced = false;
     if (!this.dependencies.authGateway) {
       this.publish({ phase: 'SIGNED_OUT', errorCode: 'MOBILE_API_ORIGIN_REQUIRED' });
       return;
@@ -346,7 +350,7 @@ export class ProductionMobileRuntime {
   }
 
   async setActiveFacility(facilityId: string): Promise<void> {
-    if (!this.bootstrap || !this.vault) throw new Error('MOBILE_VAULT_LOCKED');
+    if (this.logoutFenced || !this.bootstrap || !this.vault) throw new Error('MOBILE_VAULT_LOCKED');
     const facility = this.bootstrap.facilities.find((entry) => entry.id === facilityId);
     if (!facility || !this.bootstrap.principal.assignedFacilityIds.includes(facility.id)) {
       throw new Error('MOBILE_FACILITY_NOT_AUTHORIZED');
@@ -532,7 +536,7 @@ export class ProductionMobileRuntime {
 
   setOnline(online: boolean): void {
     this.publish({ online });
-    if (online && this.vault && this.foreground) void this.resumeOnline();
+    if (online && this.vault && this.foreground && !this.logoutFenced) void this.resumeOnline();
     if (!online) {
       this.stopSyncProgress();
       if (this.snapshot.phase === 'READY') this.publish({ phase: 'OFFLINE_READY' });
@@ -553,25 +557,26 @@ export class ProductionMobileRuntime {
   }
 
   resumeOnline(): Promise<void> {
+    if (this.logoutFenced) return Promise.resolve();
     if (this.onlineFlight) return this.onlineFlight;
     this.onlineFlight = this.executeOnline().finally(() => { this.onlineFlight = null; });
     return this.onlineFlight;
   }
 
   private async executeOnline(): Promise<void> {
-    if (!this.vault || !this.session || !this.dependencies.authGateway || !this.foreground) return;
+    if (this.logoutFenced || !this.vault || !this.session || !this.dependencies.authGateway || !this.foreground) return;
     const vault = this.vault;
     try {
       if (!this.session.currentAccessToken()) await this.session.refresh();
       await this.loadAuthoritativeSession();
-      if (this.vault !== vault || !this.foreground) return;
+      if (this.logoutFenced || this.vault !== vault || !this.foreground) return;
       if (!this.bootstrap) throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED');
       await persistBootstrapCache({
         database: vault.database,
         bootstrap: this.bootstrap,
         receivedMonotonicMs: this.monotonicNow(),
       });
-      if (this.vault !== vault || !this.foreground) return;
+      if (this.logoutFenced || this.vault !== vault || !this.foreground) return;
       await this.configureUnlockedRuntime();
       if (this.snapshot.phase === 'ACCESS_DISABLED') return;
       const principal = this.bootstrap.principal;
@@ -580,7 +585,7 @@ export class ProductionMobileRuntime {
       if (this.api) {
         const puller = new AssignedWorkPuller(vault.database, this.api);
         for (const facility of this.bootstrap.facilities) {
-          if (this.vault !== vault || !this.foreground) return;
+          if (this.logoutFenced || this.vault !== vault || !this.foreground) return;
           const result = await puller.pull({
             companyId: principal.companyId,
             principalId: principal.principalId,
@@ -591,19 +596,19 @@ export class ProductionMobileRuntime {
           unavailable += result.unavailable;
         }
       }
-      if (this.vault !== vault || !this.foreground) return;
+      if (this.logoutFenced || this.vault !== vault || !this.foreground) return;
       await this.hydrateWork(true, unavailable > 0 && projected === 0);
-      if (this.vault !== vault || !this.foreground) return;
+      if (this.logoutFenced || this.vault !== vault || !this.foreground) return;
       await this.resumePendingEvidence();
-      if (this.vault !== vault || !this.foreground) return;
+      if (this.logoutFenced || this.vault !== vault || !this.foreground) return;
       await this.syncEngine?.drainReady();
-      if (this.vault !== vault || !this.foreground) return;
+      if (this.logoutFenced || this.vault !== vault || !this.foreground) return;
       await this.refreshDraftReceipt();
-      if (this.vault !== vault || !this.foreground) return;
+      if (this.logoutFenced || this.vault !== vault || !this.foreground) return;
       this.publish({ lastSuccessfulSync: new Date(this.wallNow()).toISOString() });
       this.scheduleSyncProgress();
     } catch (error) {
-      if (this.vault !== vault) return;
+      if (this.logoutFenced || this.vault !== vault) return;
       if (error instanceof MobileTransportError || errorCode(error) === 'REFRESH_AMBIGUOUS') {
         this.publish({ online: false });
         await this.hydrateWork(false);
@@ -682,7 +687,7 @@ export class ProductionMobileRuntime {
     bootstrap: ReturnTypeOfBootstrap;
     authorization: MobileOfflineAuthorizationContext;
   } {
-    if (!this.vault || !this.bootstrap) throw new Error('MOBILE_VAULT_LOCKED');
+    if (this.logoutFenced || !this.vault || !this.bootstrap) throw new Error('MOBILE_VAULT_LOCKED');
     if (this.snapshot.phase !== 'READY' && this.snapshot.phase !== 'OFFLINE_READY') {
       throw new Error('WORK_EXECUTION_AUTHORIZATION_STALE');
     }
@@ -775,7 +780,8 @@ export class ProductionMobileRuntime {
   }
 
   private canProgressSync(vault: PrincipalVaultSession | null = this.vault): vault is PrincipalVaultSession {
-    return vault !== null
+    return !this.logoutFenced
+      && vault !== null
       && vault === this.vault
       && this.foreground
       && this.snapshot.online
@@ -835,12 +841,13 @@ export class ProductionMobileRuntime {
   }
 
   private scheduleEvidenceRetry(key: string, vault: PrincipalVaultSession, retryAt: number): void {
+    if (this.logoutFenced) return;
     const existing = this.evidenceRetryTimers.get(key);
     if (existing) clearTimeout(existing);
     const delay = Math.max(0, Math.min(2_147_483_647, retryAt - this.wallNow()));
     const timer = setTimeout(() => {
       this.evidenceRetryTimers.delete(key);
-      if (this.vault !== vault || !this.snapshot.online) return;
+      if (this.logoutFenced || this.vault !== vault || !this.snapshot.online) return;
       void this.resumePendingEvidence().catch((error) => {
         this.publish({ errorCode: errorCode(error) });
       });
@@ -850,7 +857,7 @@ export class ProductionMobileRuntime {
 
   private async resumePendingEvidence(): Promise<void> {
     const draft = this.snapshot.draft;
-    if (!draft || draft.status !== 'PENDING_EVIDENCE' || !draft.evidence || !this.vault || !this.api
+    if (this.logoutFenced || !draft || draft.status !== 'PENDING_EVIDENCE' || !draft.evidence || !this.vault || !this.api
       || !this.bootstrap || !this.authorization || !this.signer) return;
     const vault = this.vault;
     const api = this.api;
@@ -860,6 +867,7 @@ export class ProductionMobileRuntime {
     const syncEngine = this.syncEngine;
     const key = `${draft.companyId}:${draft.principalId}:${draft.facilityId}:${draft.localId}`;
     const durableRetryAt = await readEvidenceUploadRetryAt(vault.database, draft.evidence);
+    if (this.logoutFenced || this.vault !== vault) return;
     if (durableRetryAt !== null && durableRetryAt > this.wallNow()) {
       this.scheduleEvidenceRetry(key, vault, durableRetryAt);
       return;
@@ -875,6 +883,7 @@ export class ProductionMobileRuntime {
         scope: draft.evidence!,
         record: draft.evidence!,
       });
+      if (this.logoutFenced || this.vault !== vault) return;
       const receipt = await uploadSanitizedEvidence({
         transport: (this.dependencies.createAttachmentTransport ?? ((client) => new HttpAttachmentTransport(client)))(api),
         request: buildEvidenceInitRequest({ protocolVersion: 2, schemaVersion: 1, evidence: draft.evidence! }),
@@ -884,7 +893,7 @@ export class ProductionMobileRuntime {
         maxStatusPolls: 5,
         waitForPoll: () => new Promise((resolve) => setTimeout(resolve, 2_000)),
       });
-      if (this.vault !== vault) return;
+      if (this.logoutFenced || this.vault !== vault) return;
       if (!isAvailableAttachmentReceipt(receipt)) {
         if (receipt.state === 'REJECTED' || receipt.state === 'QUARANTINED') {
           const terminal: WorkExecutionDraft = {
@@ -893,7 +902,7 @@ export class ProductionMobileRuntime {
             updatedAt: new Date(this.wallNow()).toISOString(),
           };
           await persistWorkDraft(vault.database, terminal);
-          if (this.vault === vault) this.publish({ draft: terminal, errorCode: `ATTACHMENT_${receipt.state}` });
+          if (!this.logoutFenced && this.vault === vault) this.publish({ draft: terminal, errorCode: `ATTACHMENT_${receipt.state}` });
           return;
         }
         const retryAt = await readEvidenceUploadRetryAt(vault.database, draft.evidence!);
@@ -912,13 +921,13 @@ export class ProductionMobileRuntime {
         offlineLeaseToken: authorization.leaseToken,
         role: bootstrap.principal.role as WorkExecutionRole,
       }, draft, receipt);
-      if (this.vault !== vault) return;
+      if (this.logoutFenced || this.vault !== vault) return;
       this.publish({ draft: sealed });
       await syncEngine?.kick(sealed.batchId!);
       await this.refreshDraftReceipt();
       this.scheduleSyncProgress();
     })().catch(async (error) => {
-      if (this.vault !== vault) return;
+      if (this.logoutFenced || this.vault !== vault) return;
       if (!isRetryableEvidenceUploadError(error)) throw error;
       let retryAt = this.wallNow() + 30_000;
       try {
@@ -939,11 +948,12 @@ export class ProductionMobileRuntime {
   }
 
   private async refreshDraftReceipt(): Promise<void> {
+    if (this.logoutFenced) return;
     const draft = this.snapshot.draft;
     if (!draft?.batchId || !this.vault) return;
     const vault = this.vault;
     const status = await readWorkReceiptState({ database: vault.database, batchId: draft.batchId });
-    if (this.vault !== vault) return;
+    if (this.logoutFenced || this.vault !== vault) return;
     if (status === draft.status) return;
     let updated = { ...draft, status, updatedAt: new Date(this.wallNow()).toISOString() };
     if (status === 'APPLIED' && this.authorization && this.signer && this.bootstrap) {
@@ -959,25 +969,50 @@ export class ProductionMobileRuntime {
         role: this.bootstrap.principal.role as WorkExecutionRole,
       }, updated);
       this.publish({ draft: updated });
-      if (updated.status === 'QUEUED' && updated.batchId) {
+      if (!this.logoutFenced && updated.status === 'QUEUED' && updated.batchId) {
         await this.syncEngine?.kick(updated.batchId);
         await this.refreshDraftReceipt();
       }
       return;
     }
     await persistWorkDraft(vault.database, updated);
-    if (this.vault !== vault) return;
+    if (this.logoutFenced || this.vault !== vault) return;
     this.publish({ draft: updated });
   }
 
-  async logout(): Promise<void> {
+  private beginLogoutFence(): void {
+    this.logoutFenced = true;
+    this.stopSyncProgress();
+    this.clearEvidenceRetryTimers();
+  }
+
+  private async quiesceLogoutFlights(): Promise<void> {
+    while (true) {
+      const flights: Promise<unknown>[] = [...this.uploadFlights.values()];
+      if (this.syncProgressFlight) flights.push(this.syncProgressFlight);
+      if (this.onlineFlight) flights.push(this.onlineFlight);
+      if (flights.length === 0) return;
+      await Promise.allSettled(flights);
+    }
+  }
+
+  logout(): Promise<void> {
+    this.beginLogoutFence();
+    if (this.logoutFlight) return this.logoutFlight;
+    const flight = this.executeLogout().finally(() => {
+      if (this.logoutFlight === flight) this.logoutFlight = null;
+    });
+    this.logoutFlight = flight;
+    return flight;
+  }
+
+  private async executeLogout(): Promise<void> {
+    await this.quiesceLogoutFlights();
     if (!this.session || !this.vault || !this.bootstrap || !this.signer || !this.api) {
       const vault = this.vault;
       this.vault = null;
       this.authorization = null;
       this.syncEngine = null;
-      this.stopSyncProgress();
-      this.clearEvidenceRetryTimers();
       if (vault) await vault.lock();
       this.signer?.destroy();
       this.signer = null;
@@ -1009,8 +1044,6 @@ export class ProductionMobileRuntime {
       },
     });
     await coordinator.logout();
-    this.stopSyncProgress();
-    this.clearEvidenceRetryTimers();
     this.vault = null;
     this.bootstrap = null;
     this.authorization = null;

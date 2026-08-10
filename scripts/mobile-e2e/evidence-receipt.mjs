@@ -84,9 +84,39 @@ function git(repository, arguments_) {
 }
 
 export function assertCleanRepository(repository) {
+  const head = git(repository, ['rev-parse', 'HEAD']);
+  try {
+    execFileSync('git', ['-C', repository, 'diff-index', '--cached', '--quiet', head, '--'], {
+      stdio: 'ignore', maxBuffer: 4 * 1024 * 1024,
+    });
+  } catch {
+    throw new Error('Mobile E2E immutable evidence rejects staged index tree drift');
+  }
+  const flags = execFileSync('git', ['-C', repository, 'ls-files', '-v', '-z'], {
+    encoding: 'buffer', maxBuffer: 4 * 1024 * 1024,
+  }).toString('utf8').split('\0').filter(Boolean);
+  if (flags.some((entry) => !entry.startsWith('H '))) {
+    throw new Error('Mobile E2E immutable evidence rejects skip-worktree or assume-unchanged index flags');
+  }
   if (git(repository, ['status', '--porcelain=v1', '--untracked-files=all']) !== '') {
     throw new Error('Mobile E2E immutable evidence requires a clean committed worktree');
   }
+}
+
+function committedSourceEntries(repository, commit) {
+  const records = execFileSync(
+    'git', ['-C', repository, 'ls-tree', '-rz', '--full-tree', commit, '--', ...SOURCE_PATHS],
+    { encoding: 'buffer', maxBuffer: 4 * 1024 * 1024 },
+  ).toString('utf8').split('\0').filter(Boolean);
+  return records.map((record) => {
+    const match = /^(100644|100755) blob ([0-9a-f]{40})\t(.+)$/.exec(record);
+    if (!match) throw new Error('Mobile E2E committed source tree contains an unsupported entry');
+    const [, mode, objectId, relativePath] = match;
+    if (path.isAbsolute(relativePath) || relativePath.split('/').some((segment) => segment === '..')) {
+      throw new Error('Mobile E2E committed source tree contains an unsafe path');
+    }
+    return { mode, objectId, relativePath };
+  }).sort((left, right) => left.relativePath.localeCompare(right.relativePath));
 }
 
 function sourceInventory(repository, expectedCommit, expectedTree, pgImage, redisImage) {
@@ -100,19 +130,25 @@ function sourceInventory(repository, expectedCommit, expectedTree, pgImage, redi
   if (!IMAGE_PATTERN.test(pgImage) || !IMAGE_PATTERN.test(redisImage)) {
     throw new Error('Mobile E2E immutable image identity is invalid');
   }
-  const tracked = execFileSync('git', ['-C', realRepository, 'ls-files', '-z', '--', ...SOURCE_PATHS], {
-    encoding: 'buffer', maxBuffer: 4 * 1024 * 1024,
-  }).toString('utf8').split('\0').filter(Boolean).sort();
-  if (tracked.length < 10) throw new Error('Mobile E2E committed source inventory is incomplete');
-  const files = tracked.map((relativePath) => {
+  const committed = committedSourceEntries(realRepository, expectedCommit);
+  if (committed.length < 10) throw new Error('Mobile E2E committed source inventory is incomplete');
+  const files = committed.map(({ mode, objectId, relativePath }) => {
     const absolute = path.join(realRepository, relativePath);
     const stat = fs.lstatSync(absolute);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Mobile E2E source inventory contains an unsafe path');
+    const committedBytes = execFileSync('git', ['-C', realRepository, 'cat-file', 'blob', objectId], {
+      encoding: 'buffer', maxBuffer: 4 * 1024 * 1024,
+    });
+    const workingBytes = fs.readFileSync(absolute);
+    const workingMode = (stat.mode & 0o111) === 0 ? '100644' : '100755';
+    if (workingMode !== mode || stat.size !== committedBytes.byteLength || !workingBytes.equals(committedBytes)) {
+      throw new Error('Mobile E2E working source bytes or mode differ from the committed HEAD blob');
+    }
     return {
       path: relativePath,
-      bytes: stat.size,
-      mode: (stat.mode & 0o777).toString(8).padStart(3, '0'),
-      sha256: fileSha256(absolute),
+      bytes: committedBytes.byteLength,
+      mode: mode.slice(3),
+      sha256: sha256(committedBytes),
     };
   });
   const identity = { commit, tree, pgImage, redisImage, files };
@@ -235,6 +271,27 @@ function assertCleanupStatusSchema(value) {
   if (keys.some((key) => !Number.isInteger(value[key]) || value[key] < 0)) {
     throw new Error('Receipt cleanup status schema is invalid');
   }
+}
+
+function hasExactNativeChangeCoverage(database) {
+  const audit = database?.audit;
+  const expected = audit?.expectedOperationIds;
+  const observed = audit?.observedOperationIds;
+  const multiplicities = audit?.multiplicities;
+  if (!Array.isArray(expected) || !Array.isArray(observed) || expected.length !== 7 || observed.length !== 7
+      || new Set(expected).size !== 7 || new Set(observed).size !== 7
+      || expected.some((operationId) => typeof operationId !== 'string' || operationId.length === 0)
+      || observed.some((operationId) => typeof operationId !== 'string' || operationId.length === 0)
+      || canonical([...expected].sort()) !== canonical(expected)
+      || canonical([...observed].sort()) !== canonical(observed)
+      || canonical(expected) !== canonical(observed)
+      || !multiplicities || typeof multiplicities !== 'object' || Array.isArray(multiplicities)
+      || canonical(Object.keys(multiplicities).sort()) !== canonical(expected)
+      || Object.values(multiplicities).some((count) => !Number.isInteger(count) || count < 1 || count > 3)) {
+    return false;
+  }
+  const total = Object.values(multiplicities).reduce((sum, count) => sum + count, 0);
+  return audit.applied === 7 && audit.distinctChangeOperationIds === 7 && audit.changeEvents === total;
 }
 
 export function createReceipt(metadataPath, artifactDirectory, outputPath) {
@@ -373,6 +430,7 @@ function validateBoundArtifacts(receipt, artifactDirectory) {
         || summary.cameraFixture?.exifExpected !== false
         || database.status !== 'PASS' || database.operations?.applied !== 7
         || database.operations?.uniqueMutations !== 7 || database.checklist?.revisions !== 3
+        || !hasExactNativeChangeCoverage(database)
         || database.meter?.reading !== 101 || database.meter?.appendCount !== 1
         || database.attachment?.state !== 'AVAILABLE' || database.attachment?.scannerStatus !== 'CLEAN'
         || database.attachment?.exifPresent !== false || !SHA256_PATTERN.test(database.attachment?.sha256)

@@ -682,10 +682,10 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
     const operationChangeEvents = await prisma.mobileChangeEvent.findMany({
         where: { companyId: config.companyId, facilityId: fixture.facilityId,
             operationId: { in: operations.map(({ id }) => id) } },
-        select: { operationId: true },
+        select: { operationId: true, audienceType: true, audienceUserId: true },
     });
-    const operationChangeCount = assertNativeChangeEventOperationIds(
-        operations.map(({ id }) => id), operationChangeEvents.map(({ operationId }) => operationId),
+    const changeCoverage = assertNativeChangeEventOperationIds(
+        operations.map(({ id, operationType }) => ({ id, operationType })), operationChangeEvents,
     );
     return {
         schemaVersion: 1,
@@ -699,7 +699,14 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
             id: attachment.id, state: attachment.state, scannerStatus: attachment.scannerStatus,
             sha256: observedHash, exifPresent: false, plaintextBytes: objectBytes.byteLength,
         },
-        audit: { applied: activityCount, changeEvents: operationChangeCount },
+        audit: {
+            applied: activityCount,
+            changeEvents: changeCoverage.totalEvents,
+            distinctChangeOperationIds: changeCoverage.observedOperationIds.length,
+            expectedOperationIds: changeCoverage.expectedOperationIds,
+            observedOperationIds: changeCoverage.observedOperationIds,
+            multiplicities: changeCoverage.multiplicities,
+        },
     };
 }
 

@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
@@ -58,20 +60,50 @@ describe('mobile E2E fixture environment contract', () => {
     });
 
     it('binds native change events to durable database operation IDs rather than wire opIds', () => {
-        const durableIds = ['durable-operation-1', 'durable-operation-2'];
-        expect(assertNativeChangeEventOperationIds(durableIds, [
-            'durable-operation-1', 'durable-operation-1', 'durable-operation-1',
-            'durable-operation-2', 'durable-operation-2', 'durable-operation-2',
-        ])).toBe(6);
-        expect(() => assertNativeChangeEventOperationIds(durableIds, [
-            'wire-op-id', 'wire-op-id', 'wire-op-id', 'wire-op-id', 'wire-op-id', 'wire-op-id',
-        ])).toThrow(/durable operation identity/);
+        const durable = [
+            { id: 'durable-operation-1', operationType: 'WORK_ORDER_START' },
+            { id: 'durable-operation-2', operationType: 'CHECKLIST_ITEM_CAS' },
+        ];
+        const event = (operationId: string | null, audienceType = 'FACILITY', audienceUserId: string | null = null) => (
+            { operationId, audienceType, audienceUserId }
+        );
+        expect(assertNativeChangeEventOperationIds(durable, [
+            event('durable-operation-1'),
+            event('durable-operation-1', 'ASSIGNEE', 'technician-1'),
+            event('durable-operation-1', 'REQUESTER', 'requester-1'),
+            event('durable-operation-2'),
+        ])).toEqual({
+            totalEvents: 4,
+            expectedOperationIds: ['durable-operation-1', 'durable-operation-2'],
+            observedOperationIds: ['durable-operation-1', 'durable-operation-2'],
+            multiplicities: { 'durable-operation-1': 3, 'durable-operation-2': 1 },
+        });
+        for (const invalid of [
+            [event('durable-operation-1'), event('durable-operation-1', 'ASSIGNEE', 'technician-1')],
+            [event('durable-operation-1'), event('wire-op-id')],
+            [event('durable-operation-1'), event(null)],
+            [event('durable-operation-1'), event('durable-operation-1')],
+        ]) expect(() => assertNativeChangeEventOperationIds(durable, invalid)).toThrow(/change feed/);
     });
 
-    it('resolves only attachment objects beneath the run-owned storage root', () => {
-        expect(resolveNativeAttachmentObjectPath('/private/tmp/run/storage', 'company/attachment.jpg'))
-            .toBe('/private/tmp/run/storage/objects/company/attachment.jpg');
-        expect(() => resolveNativeAttachmentObjectPath('/private/tmp/run/storage', '../../foreign'))
-            .toThrow(/escaped run storage/);
+    it('resolves only real non-symlink attachment objects beneath the exact objects root', () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-native-objects-'));
+        try {
+            const nested = path.join(root, 'objects', 'company');
+            fs.mkdirSync(nested, { recursive: true });
+            const valid = path.join(nested, 'attachment.jpg');
+            fs.writeFileSync(valid, 'jpeg');
+            expect(resolveNativeAttachmentObjectPath(root, 'company/attachment.jpg')).toBe(fs.realpathSync(valid));
+            for (const key of ['', '../peer.jpg', '../../foreign', '/private/tmp/foreign', 'company/../attachment.jpg', 'company/%2e%2e/foreign']) {
+                expect(() => resolveNativeAttachmentObjectPath(root, key)).toThrow(/unsafe|escaped/);
+            }
+            const outside = path.join(root, 'outside');
+            fs.mkdirSync(outside);
+            fs.writeFileSync(path.join(outside, 'foreign.jpg'), 'foreign');
+            fs.symlinkSync(outside, path.join(root, 'objects', 'linked'));
+            expect(() => resolveNativeAttachmentObjectPath(root, 'linked/foreign.jpg')).toThrow(/symlink/);
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true });
+        }
     });
 });

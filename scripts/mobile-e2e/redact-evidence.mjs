@@ -24,10 +24,48 @@ function entropy(value) {
   return result;
 }
 
-function isSafeEvidenceIdentifier(value) {
-  return /^[0-9a-f]{40,128}$/i.test(value)
-    || /^[0-9a-f]{32,64}(?:\/[A-Za-z0-9._-]{1,64})+$/i.test(value)
-    || /^(?:backend|mobile|scripts|shared)\/[A-Za-z0-9._()/-]+$/.test(value);
+function isSafeEvidenceIdentifier(value, offset, source, safeRepositoryPaths) {
+  if (/^[0-9a-f]{40,128}$/i.test(value)) return true;
+  const before = source.slice(Math.max(0, offset - 96), offset);
+  const suffix = /^([A-Za-z0-9._()/-]*)"/.exec(source.slice(offset + value.length));
+  const completePath = suffix ? `${value}${suffix[1]}` : '';
+  if (/"path"\s*:\s*"$/.test(before) && safeRepositoryPaths.has(completePath)) return true;
+  return /^[0-9a-f]{32,64}\/storage$/i.test(value)
+    && /\/(?:private\/)?tmp\/neryth-mobile-e2e\.$/.test(before);
+}
+
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function validatedSourceInventoryPaths(inputPath, input) {
+  if (path.basename(inputPath) !== 'source-inventory.json') return new Set();
+  let inventory;
+  try {
+    inventory = JSON.parse(input);
+  } catch {
+    throw new Error('Source inventory evidence is not valid JSON');
+  }
+  const { schemaVersion, sourceSha256, ...identity } = inventory;
+  if (schemaVersion !== 1 || !/^[0-9a-f]{64}$/i.test(sourceSha256 ?? '')
+      || crypto.createHash('sha256').update(canonical(identity)).digest('hex') !== sourceSha256
+      || !Array.isArray(identity.files)) {
+    throw new Error('Source inventory evidence failed its self-hash boundary');
+  }
+  const paths = new Set();
+  for (const file of identity.files) {
+    if (!file || typeof file.path !== 'string'
+        || !/^(?:backend|mobile|scripts|shared)\/[A-Za-z0-9._()/-]+$/.test(file.path)
+        || path.posix.normalize(file.path) !== file.path) {
+      throw new Error('Source inventory evidence contains an unsafe path');
+    }
+    paths.add(file.path);
+  }
+  return paths;
 }
 
 function secretValues(secretFiles) {
@@ -43,7 +81,7 @@ function secretValues(secretFiles) {
   return [...values].sort((left, right) => right.length - left.length);
 }
 
-export function redactEvidence(input, knownSecrets = []) {
+export function redactEvidence(input, knownSecrets = [], safeRepositoryPaths = new Set()) {
   let output = input;
   for (const secret of knownSecrets) {
     const variants = new Set([secret, encodeURIComponent(secret), Buffer.from(secret).toString('base64')]);
@@ -60,14 +98,14 @@ export function redactEvidence(input, knownSecrets = []) {
     .replace(new RegExp(`([?&](?:${SECRET_KEY})=)[^&#\\s]*`, 'gi'), '$1[REDACTED_QUERY]')
     .replace(/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]')
     .replace(JWT_PATTERN, '[REDACTED_JWT]')
-    .replace(ENTROPY_PATTERN, (candidate) => {
-      if (isSafeEvidenceIdentifier(candidate) || /^\[REDACTED_[A-Z_]+\]$/.test(candidate)) return candidate;
+    .replace(ENTROPY_PATTERN, (candidate, offset, source) => {
+      if (isSafeEvidenceIdentifier(candidate, offset, source, safeRepositoryPaths) || /^\[REDACTED_[A-Z_]+\]$/.test(candidate)) return candidate;
       return entropy(candidate) >= 4 ? '[REDACTED_HIGH_ENTROPY]' : candidate;
     });
   return output;
 }
 
-export function validateRedactedEvidence(output, knownSecrets = []) {
+export function validateRedactedEvidence(output, knownSecrets = [], safeRepositoryPaths = new Set()) {
   for (const secret of knownSecrets) {
     for (const variant of [secret, encodeURIComponent(secret), Buffer.from(secret).toString('base64')]) {
       if (variant.length >= 8 && output.includes(variant)) throw new Error('Known secret remained after redaction');
@@ -83,7 +121,7 @@ export function validateRedactedEvidence(output, knownSecrets = []) {
   }
   for (const match of output.matchAll(ENTROPY_PATTERN)) {
     const candidate = match[0];
-    if (isSafeEvidenceIdentifier(candidate) || candidate.startsWith('REDACTED_')) continue;
+    if (isSafeEvidenceIdentifier(candidate, match.index ?? 0, output, safeRepositoryPaths) || candidate.startsWith('REDACTED_')) continue;
     if (entropy(candidate) >= 4) throw new Error('High-entropy credential-like value remained after redaction');
   }
 }
@@ -96,8 +134,10 @@ export function redactEvidenceFile(inputPath, outputPath, secretFiles = []) {
   const outputParent = fs.lstatSync(path.dirname(outputPath));
   if (!outputParent.isDirectory() || outputParent.isSymbolicLink()) throw new Error('Evidence output directory is unsafe');
   const secrets = secretValues(secretFiles);
-  const redacted = redactEvidence(fs.readFileSync(inputPath, 'utf8'), secrets);
-  validateRedactedEvidence(redacted, secrets);
+  const input = fs.readFileSync(inputPath, 'utf8');
+  const safeRepositoryPaths = validatedSourceInventoryPaths(inputPath, input);
+  const redacted = redactEvidence(input, secrets, safeRepositoryPaths);
+  validateRedactedEvidence(redacted, secrets, safeRepositoryPaths);
   const descriptor = fs.openSync(outputPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
   try {
     fs.writeFileSync(descriptor, redacted, 'utf8');
