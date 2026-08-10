@@ -12,44 +12,50 @@ export const CLEANUP_STATUS_KEYS = [
   'artifact', 'container', 'dockerLogs', 'fixture', 'inventory', 'nativeTree', 'process',
   'redaction', 'runRoot', 'scope', 'simulator', 'source', 'verifyZero',
 ];
-const SOURCE_PATHS = [
-  'backend/package.json',
-  'backend/prisma/mobile-e2e-fixture.ts',
-  'backend/src/__tests__/integration/mobile-push-revocation.postgres.test.ts',
-  'backend/src/__tests__/mobileE2eFixtureContract.test.ts',
-  'backend/src/services/mobileAttachmentRuntime.ts',
-  'backend/src/services/mobileAttachmentRuntime.test.ts',
-  'backend/src/services/mobileAttachmentService.ts',
-  'backend/src/services/mobileE2eAttachmentProvider.ts',
-  'backend/src/services/mobileE2eAttachmentProvider.test.ts',
-  'backend/src/services/mobileE2eVerification.ts',
-  'mobile/e2e',
-  'mobile/app.json',
-  'mobile/assets',
-  'mobile/eas.json',
-  'mobile/metro.config.cjs',
-  'mobile/package-lock.json',
-  'mobile/package.json',
-  'mobile/plugins',
-  'mobile/scripts',
-  'mobile/src/app',
-  'mobile/src/components/EvidenceCamera.tsx',
-  'mobile/src/components/ProductionMyWork.tsx',
-  'mobile/src/components/WorkExecutionRunner.tsx',
-  'mobile/src/e2e',
-  'mobile/src/runtime/composition.ts',
-  'mobile/src/runtime/connectivity.ts',
-  'mobile/src/runtime/context.tsx',
-  'mobile/src/sync/engine.ts',
-  'mobile/tests/contracts/development-e2e-boundary.contract.test.cjs',
-  'mobile/tests/kernel/development-e2e.test.ts',
-  'mobile/tests/kernel/runtime-composition.test.ts',
-  'mobile/tests/kernel/runtime-connectivity.test.ts',
-  'mobile/tests/kernel/sync.test.ts',
-  'shared/package.json',
-  'shared/src/types/mobile',
-  'scripts/mobile-e2e',
-];
+export const SOURCE_INPUT_REGISTRY = Object.freeze({
+  files: Object.freeze([
+    'backend/eslint.config.js',
+    'backend/package-lock.json',
+    'backend/package.json',
+    'backend/prisma/mobile-e2e-fixture.ts',
+    'backend/prisma/schema.prisma',
+    'backend/tsconfig.json',
+    'backend/vitest.config.ts',
+    'mobile/app.json',
+    'mobile/eas.json',
+    'mobile/eslint.config.js',
+    'mobile/expo-env.d.ts',
+    'mobile/jest.config.js',
+    'mobile/metro.config.cjs',
+    'mobile/package-lock.json',
+    'mobile/package.json',
+    'mobile/tsconfig.json',
+    'shared/package-lock.json',
+    'shared/package.json',
+    'shared/tsconfig.json',
+  ]),
+  // These are complete tracked input roots, not a hand-picked file list. They
+  // bind backend compilation/tests, Prisma deployment, shared mobile types,
+  // Expo/CNG source and assets, and the disposable native evidence harness.
+  roots: Object.freeze([
+    'backend/prisma/migrations/',
+    'backend/src/',
+    'mobile/assets/',
+    'mobile/e2e/',
+    'mobile/native-locales/',
+    'mobile/plugins/',
+    'mobile/scripts/',
+    'mobile/src/',
+    'mobile/tests/',
+    'scripts/mobile-e2e/',
+    'shared/types/',
+  ]),
+});
+
+export function isConsumedSourcePath(relativePath) {
+  return SOURCE_INPUT_REGISTRY.files.includes(relativePath)
+    || SOURCE_INPUT_REGISTRY.roots.some((root) => relativePath.startsWith(root));
+}
 
 function canonical(value) {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
@@ -105,9 +111,12 @@ export function assertCleanRepository(repository) {
 
 function committedSourceEntries(repository, commit) {
   const records = execFileSync(
-    'git', ['-C', repository, 'ls-tree', '-rz', '--full-tree', commit, '--', ...SOURCE_PATHS],
+    'git', ['-C', repository, 'ls-tree', '-rz', '-r', '--full-tree', commit],
     { encoding: 'buffer', maxBuffer: 4 * 1024 * 1024 },
-  ).toString('utf8').split('\0').filter(Boolean);
+  ).toString('utf8').split('\0').filter(Boolean).filter((record) => {
+    const separator = record.indexOf('\t');
+    return separator >= 0 && isConsumedSourcePath(record.slice(separator + 1));
+  });
   return records.map((record) => {
     const match = /^(100644|100755) blob ([0-9a-f]{40})\t(.+)$/.exec(record);
     if (!match) throw new Error('Mobile E2E committed source tree contains an unsupported entry');
@@ -287,11 +296,12 @@ function hasExactNativeChangeCoverage(database) {
       || canonical(expected) !== canonical(observed)
       || !multiplicities || typeof multiplicities !== 'object' || Array.isArray(multiplicities)
       || canonical(Object.keys(multiplicities).sort()) !== canonical(expected)
-      || Object.values(multiplicities).some((count) => !Number.isInteger(count) || count < 1 || count > 3)) {
+      || Object.values(multiplicities).some((count) => count !== 3)) {
     return false;
   }
   const total = Object.values(multiplicities).reduce((sum, count) => sum + count, 0);
-  return audit.applied === 7 && audit.distinctChangeOperationIds === 7 && audit.changeEvents === total;
+  return audit.applied === 7 && audit.distinctChangeOperationIds === 7
+    && audit.changeEvents === 21 && audit.changeEvents === total;
 }
 
 export function createReceipt(metadataPath, artifactDirectory, outputPath) {

@@ -118,6 +118,7 @@ export type MobileRuntimeDependencies = {
   randomId?: () => string;
   evidenceKeys?: EvidenceKeyStore;
   captureCameraFixture?(): CameraCapturedPicture | null;
+  logoutQuiescenceTimeoutMs?: number;
 };
 
 const INITIAL_SNAPSHOT: MobileRuntimeSnapshot = {
@@ -134,6 +135,7 @@ const INITIAL_SNAPSHOT: MobileRuntimeSnapshot = {
 const MIN_SYNC_PROGRESS_DELAY_MS = 250;
 const MAX_SYNC_PROGRESS_DELAY_MS = 300_000;
 const MAX_SYNC_PROGRESS_FAILURE_DELAY_MS = 300_000;
+const DEFAULT_LOGOUT_QUIESCENCE_TIMEOUT_MS = 15_000;
 
 function errorCode(error: unknown): string {
   if (error instanceof MobileApiError || error instanceof MobileTransportError || error instanceof VaultError) return error.code;
@@ -157,6 +159,7 @@ export class ProductionMobileRuntime {
   private readonly monotonicNow: () => number;
   private readonly randomId: () => string;
   private readonly evidenceKeys: EvidenceKeyStore;
+  private readonly logoutQuiescenceTimeoutMs: number;
   private session: MemoryAccessSession | null = null;
   private api: MobileApiClient | null = null;
   private vault: PrincipalVaultSession | null = null;
@@ -185,6 +188,11 @@ export class ProductionMobileRuntime {
       ?? (() => globalThis.performance?.now?.() ?? Date.now());
     this.randomId = dependencies.randomId ?? Crypto.randomUUID;
     this.evidenceKeys = dependencies.evidenceKeys ?? nativeEvidenceKeys;
+    this.logoutQuiescenceTimeoutMs = dependencies.logoutQuiescenceTimeoutMs
+      ?? DEFAULT_LOGOUT_QUIESCENCE_TIMEOUT_MS;
+    if (!Number.isFinite(this.logoutQuiescenceTimeoutMs) || this.logoutQuiescenceTimeoutMs <= 0) {
+      throw new TypeError('Mobile logout quiescence timeout must be positive');
+    }
     this.field = new MobileFieldOperationsRuntime({
       getApi: () => this.api,
       getContext: () => this.fieldContext(),
@@ -986,7 +994,7 @@ export class ProductionMobileRuntime {
     this.clearEvidenceRetryTimers();
   }
 
-  private async quiesceLogoutFlights(): Promise<void> {
+  private async settleLogoutFlights(): Promise<void> {
     while (true) {
       const flights: Promise<unknown>[] = [...this.uploadFlights.values()];
       if (this.syncProgressFlight) flights.push(this.syncProgressFlight);
@@ -994,6 +1002,16 @@ export class ProductionMobileRuntime {
       if (flights.length === 0) return;
       await Promise.allSettled(flights);
     }
+  }
+
+  private async quiesceLogoutFlights(): Promise<boolean> {
+    let timeout: ReturnType<typeof setTimeout> | null = null;
+    const deadline = new Promise<false>((resolve) => {
+      timeout = setTimeout(() => resolve(false), this.logoutQuiescenceTimeoutMs);
+    });
+    const settled = await Promise.race([this.settleLogoutFlights().then(() => true as const), deadline]);
+    if (timeout) clearTimeout(timeout);
+    return settled;
   }
 
   logout(): Promise<void> {
@@ -1007,7 +1025,17 @@ export class ProductionMobileRuntime {
   }
 
   private async executeLogout(): Promise<void> {
-    await this.quiesceLogoutFlights();
+    const apiAtIntent = this.api;
+    let serverLogoutFlight: Promise<unknown> | null = null;
+    if (apiAtIntent) {
+      try { serverLogoutFlight = Promise.resolve(apiAtIntent.logout()); } catch (error) {
+        serverLogoutFlight = Promise.reject(error);
+      }
+    }
+    // A rejected immediate revocation remains observable by the coordinator,
+    // while this handler prevents an unhandled rejection during quiescence.
+    void serverLogoutFlight?.catch(() => undefined);
+    const quiesced = await this.quiesceLogoutFlights();
     if (!this.session || !this.vault || !this.bootstrap || !this.signer || !this.api) {
       const vault = this.vault;
       this.vault = null;
@@ -1020,7 +1048,12 @@ export class ProductionMobileRuntime {
       this.session = null;
       this.api = null;
       this.bootstrap = null;
-      this.publish({ ...INITIAL_SNAPSHOT, phase: 'SIGNED_OUT', online: this.snapshot.online });
+      this.publish({
+        ...INITIAL_SNAPSHOT,
+        phase: 'SIGNED_OUT',
+        online: this.snapshot.online,
+        errorCode: quiesced ? null : 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT',
+      });
       return;
     }
     const principal = this.bootstrap.principal;
@@ -1030,7 +1063,7 @@ export class ProductionMobileRuntime {
       database: this.vault.database,
       session: this.session,
       signingKey: this.signer,
-      serverLogout: () => this.api!.logout(),
+      serverLogout: () => serverLogoutFlight ?? this.api!.logout(),
       lockVault: () => this.vault!.lock(),
       clearQueryScope: () => this.queryScopeCleaner(),
       evidenceLifecycle: {
@@ -1049,7 +1082,12 @@ export class ProductionMobileRuntime {
     this.authorization = null;
     this.syncEngine = null;
     this.signer = null;
-    this.publish({ ...INITIAL_SNAPSHOT, phase: 'SIGNED_OUT', online: this.snapshot.online });
+    this.publish({
+      ...INITIAL_SNAPSHOT,
+      phase: 'SIGNED_OUT',
+      online: this.snapshot.online,
+      errorCode: quiesced ? null : 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT',
+    });
   }
 
   async requestAccountDeletion(reason?: string): Promise<{

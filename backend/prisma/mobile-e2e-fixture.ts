@@ -6,6 +6,7 @@ import bcrypt from 'bcryptjs';
 import { Prisma, PrismaClient, Sector, UserRole, UserStatus } from '@prisma/client';
 import {
     assertNativeChangeEventOperationIds,
+    readNativeChangeEventsForRun,
     resolveNativeAttachmentObjectPath,
 } from '../src/services/mobileE2eVerification';
 
@@ -589,12 +590,12 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
             assetId?: string;
             workOrderId?: string;
             checklistItemIds?: string[];
-            principalIds?: { technician?: string };
+            principalIds?: { technician?: string; manager?: string };
         };
     };
     const fixture = manifest.fixture;
     if (!fixture?.facilityId || !fixture.assetId || !fixture.workOrderId
-        || fixture.checklistItemIds?.length !== 3 || !fixture.principalIds?.technician) {
+        || fixture.checklistItemIds?.length !== 3 || !fixture.principalIds?.technician || !fixture.principalIds.manager) {
         throw new Error('Native convergence fixture manifest is incomplete');
     }
     const operations = await prisma.mobileSyncOperation.findMany({
@@ -679,13 +680,18 @@ async function verifyNativeConvergence(config: FixtureEnvironment) {
         || objectBytes[2] !== 0xff || jpegHasExif(objectBytes)) {
         throw new Error('Native attachment bytes, hash or EXIF boundary is invalid');
     }
-    const operationChangeEvents = await prisma.mobileChangeEvent.findMany({
-        where: { companyId: config.companyId, facilityId: fixture.facilityId,
-            operationId: { in: operations.map(({ id }) => id) } },
-        select: { operationId: true, audienceType: true, audienceUserId: true },
+    const operationChangeEvents = await readNativeChangeEventsForRun(prisma, {
+        companyId: config.companyId,
+        facilityId: fixture.facilityId,
+        startedAt,
+        workOrderId: fixture.workOrderId,
+        checklistItemIds: fixture.checklistItemIds,
+        assetId: fixture.assetId,
     });
     const changeCoverage = assertNativeChangeEventOperationIds(
-        operations.map(({ id, operationType }) => ({ id, operationType })), operationChangeEvents,
+        operations.map(({ id, operationType }) => ({ id, operationType })),
+        operationChangeEvents,
+        { assigneeUserId: fixture.principalIds.technician, requesterUserId: fixture.principalIds.manager },
     );
     return {
         schemaVersion: 1,

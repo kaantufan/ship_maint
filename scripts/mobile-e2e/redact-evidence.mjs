@@ -8,6 +8,13 @@ const MAX_INPUT_BYTES = 8 * 1024 * 1024;
 const SECRET_KEY = '(?:authorization|cookie|set-cookie|password|passphrase|token|access[_-]?token|refresh[_-]?token|challenge[_-]?token|workspace[_-]?token|lease[_-]?token|jwt|secret|signature|sig|cap(?:ability)?|api[_-]?key|uploadId)';
 const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 const ENTROPY_PATTERN = /\b[A-Za-z0-9+/_=-]{40,512}\b/g;
+const SAFE_COMMIT_FIELDS = new Set(['commit', 'sourceCommit', 'tree']);
+const SAFE_DIGEST_FIELDS = new Set([
+  'binarySha256', 'configSha256', 'databaseFingerprint', 'expectedSanitizedSha256',
+  'jsBundleSha256', 'junitSha256', 'manifestSha256', 'privacyManifestSha256',
+  'receiptSha256', 'scopeDigestSha256', 'sha256', 'sourceSha256', 'startToken',
+]);
+const SAFE_IMAGE_FIELDS = new Set(['pgImage', 'redisImage']);
 
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -25,8 +32,15 @@ function entropy(value) {
 }
 
 function isSafeEvidenceIdentifier(value, offset, source, safeRepositoryPaths) {
-  if (/^[0-9a-f]{40,128}$/i.test(value)) return true;
   const before = source.slice(Math.max(0, offset - 96), offset);
+  const after = source.slice(offset + value.length);
+  const field = /"([A-Za-z][A-Za-z0-9]*)"\s*:\s*"([^"\\]*)$/.exec(before);
+  if (/^[0-9a-f]{40}$/i.test(value) && after.startsWith('"')
+      && field && field[2] === '' && SAFE_COMMIT_FIELDS.has(field[1])) return true;
+  if (/^[0-9a-f]{64}$/i.test(value) && after.startsWith('"') && field) {
+    if (field[2] === '' && SAFE_DIGEST_FIELDS.has(field[1])) return true;
+    if (SAFE_IMAGE_FIELDS.has(field[1]) && /^(?:postgres|redis)?@?sha256:$/.test(field[2])) return true;
+  }
   const suffix = /^([A-Za-z0-9._()/-]*)"/.exec(source.slice(offset + value.length));
   const completePath = suffix ? `${value}${suffix[1]}` : '';
   if (/"path"\s*:\s*"$/.test(before) && safeRepositoryPaths.has(completePath)) return true;
@@ -100,7 +114,9 @@ export function redactEvidence(input, knownSecrets = [], safeRepositoryPaths = n
     .replace(JWT_PATTERN, '[REDACTED_JWT]')
     .replace(ENTROPY_PATTERN, (candidate, offset, source) => {
       if (isSafeEvidenceIdentifier(candidate, offset, source, safeRepositoryPaths) || /^\[REDACTED_[A-Z_]+\]$/.test(candidate)) return candidate;
-      return entropy(candidate) >= 4 ? '[REDACTED_HIGH_ENTROPY]' : candidate;
+      return /^[0-9a-f]{40,128}$/i.test(candidate) || entropy(candidate) >= 4
+        ? '[REDACTED_HIGH_ENTROPY]'
+        : candidate;
     });
   return output;
 }
@@ -122,7 +138,9 @@ export function validateRedactedEvidence(output, knownSecrets = [], safeReposito
   for (const match of output.matchAll(ENTROPY_PATTERN)) {
     const candidate = match[0];
     if (isSafeEvidenceIdentifier(candidate, match.index ?? 0, output, safeRepositoryPaths) || candidate.startsWith('REDACTED_')) continue;
-    if (entropy(candidate) >= 4) throw new Error('High-entropy credential-like value remained after redaction');
+    if (/^[0-9a-f]{40,128}$/i.test(candidate) || entropy(candidate) >= 4) {
+      throw new Error('High-entropy credential-like value remained after redaction');
+    }
   }
 }
 

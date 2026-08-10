@@ -678,12 +678,18 @@ describe('production mobile runtime cold start', () => {
     jest.useFakeTimers();
     try {
       let resolveDrain!: (value: unknown[]) => void;
-      const drainReady = jest.fn(() => new Promise<unknown[]>((resolve) => { resolveDrain = resolve; }));
+      let vaultClosed = false;
+      const database = new RuntimeEvidenceDatabase();
+      const drainReady = jest.fn(async () => {
+        const result = await new Promise<unknown[]>((resolve) => { resolveDrain = resolve; });
+        if (vaultClosed) throw new Error('STALE_VAULT_HANDLE');
+        await database.runAsync('LATE_SYNC_WRITE');
+        return result;
+      });
       const nextProgressAt = jest.fn().mockResolvedValue(Date.now() + 2_000);
       const fixture = dependencies({});
       const runtime = new ProductionMobileRuntime(fixture.dependencies);
-      const database = new RuntimeEvidenceDatabase();
-      const lock = jest.fn(async () => undefined);
+      const lock = jest.fn(async () => { vaultClosed = true; });
       const clearQueryScope = jest.fn(async () => undefined);
       const refreshDraftReceipt = jest.spyOn(runtime as never, 'refreshDraftReceipt' as never).mockResolvedValue(undefined as never);
       let sessionGeneration = 1;
@@ -723,7 +729,7 @@ describe('production mobile runtime cold start', () => {
       expect(drainReady).toHaveBeenCalledTimes(1);
       expect(clearQueryScope).not.toHaveBeenCalled();
       expect(lock).not.toHaveBeenCalled();
-      expect(serverLogout).not.toHaveBeenCalled();
+      expect(serverLogout).toHaveBeenCalledTimes(1);
 
       resolveDrain([]);
       await logout;
@@ -735,6 +741,85 @@ describe('production mobile runtime cold start', () => {
       expect(runtime.getSnapshot().phase).toBe('SIGNED_OUT');
       await jest.advanceTimersByTimeAsync(300_000);
       expect(drainReady).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('bounds a never-resolving sync flight while revoking immediately and blocks all late effects', async () => {
+    jest.useFakeTimers();
+    try {
+      let resolveDrain!: (value: unknown[]) => void;
+      let vaultClosed = false;
+      const database = new RuntimeEvidenceDatabase();
+      const drainReady = jest.fn(async () => {
+        const result = await new Promise<unknown[]>((resolve) => { resolveDrain = resolve; });
+        if (vaultClosed) throw new Error('STALE_VAULT_HANDLE');
+        await database.runAsync('LATE_SYNC_WRITE');
+        return result;
+      });
+      const nextProgressAt = jest.fn().mockResolvedValue(Date.now() + 2_000);
+      const runtime = new ProductionMobileRuntime({
+        ...dependencies({}).dependencies,
+        logoutQuiescenceTimeoutMs: 1_000,
+      });
+      const lock = jest.fn(async () => { vaultClosed = true; });
+      const clearQueryScope = jest.fn(async () => undefined);
+      const refreshDraftReceipt = jest.spyOn(runtime as never, 'refreshDraftReceipt' as never).mockResolvedValue(undefined as never);
+      const publish = jest.spyOn(runtime as never, 'publish' as never);
+      let sessionGeneration = 1;
+      const session = {
+        captureGeneration: () => sessionGeneration,
+        isGenerationCurrent: (generation: number) => generation === sessionGeneration,
+        logoutIfGeneration: jest.fn(async (generation: number) => {
+          if (generation !== sessionGeneration) return false;
+          sessionGeneration += 1;
+          return true;
+        }),
+      };
+      const serverLogout = jest.fn(async () => undefined);
+      Object.assign(runtime as unknown as Record<string, unknown>, {
+        snapshot: { ...runtime.getSnapshot(), phase: 'READY', online: true, principal: me.principal },
+        vault: {
+          database, databaseName: 'neryth-test.db', vaultId: 'vault',
+          scope: { companyId: ids.companyId, principalId: ids.principalId }, lock,
+        },
+        bootstrap,
+        session,
+        api: { logout: serverLogout },
+        signer: { destroy: jest.fn() },
+        syncEngine: { drainReady, nextProgressAt },
+      });
+      runtime.registerQueryScopeCleaner(clearQueryScope);
+      const scheduler = runtime as unknown as { scheduleSyncProgress(): void };
+      scheduler.scheduleSyncProgress();
+      await jest.advanceTimersByTimeAsync(250);
+      expect(drainReady).toHaveBeenCalledTimes(1);
+
+      const logout = runtime.logout();
+      expect(serverLogout).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(999);
+      expect(lock).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      await logout;
+      expect(clearQueryScope).toHaveBeenCalledTimes(1);
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'SIGNED_OUT', errorCode: 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT',
+      });
+      const publishCountAtLogout = publish.mock.calls.length;
+
+      resolveDrain([]);
+      await Promise.resolve();
+      await Promise.resolve();
+      await jest.advanceTimersByTimeAsync(300_000);
+      expect(refreshDraftReceipt).not.toHaveBeenCalled();
+      expect(nextProgressAt).not.toHaveBeenCalled();
+      expect(drainReady).toHaveBeenCalledTimes(1);
+      expect(publish).toHaveBeenCalledTimes(publishCountAtLogout);
+      expect(jest.getTimerCount()).toBe(0);
+      expect(database.runs.some(({ sql }) => sql === 'LATE_SYNC_WRITE')).toBe(false);
+      expect(database.runs.some(({ sql }) => /DELETE FROM (?:sync_batch|operation_envelope)/.test(sql))).toBe(false);
     } finally {
       jest.useRealTimers();
     }

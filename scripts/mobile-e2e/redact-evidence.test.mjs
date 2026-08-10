@@ -71,6 +71,22 @@ test('redaction does not trust arbitrary path-shaped high entropy outside an inv
   assert.match(output, /REDACTED_HIGH_ENTROPY/);
 });
 
+test('redaction preserves only schema-labelled hex identities and rejects unknown hex secrets', () => {
+  const unknown = crypto.randomBytes(32).toString('hex');
+  const commit = crypto.randomBytes(20).toString('hex');
+  const digest = crypto.randomBytes(32).toString('hex');
+  const output = redactEvidence([
+    unknown,
+    JSON.stringify({ diagnostic: unknown, commit, sourceSha256: digest, pgImage: `postgres@sha256:${digest}` }),
+  ].join('\n'));
+  validateRedactedEvidence(output);
+  assert.doesNotMatch(output, new RegExp(unknown, 'g'));
+  assert.match(output, new RegExp(`"commit":"${commit}"`));
+  assert.match(output, new RegExp(`"sourceSha256":"${digest}"`));
+  assert.match(output, new RegExp(`"pgImage":"postgres@sha256:${digest}"`));
+  assert.throws(() => validateRedactedEvidence(`unknown=${unknown}`), /High-entropy/);
+});
+
 test('file redaction preserves only paths bound by a valid source inventory self-hash', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-redactor-inventory-'));
   try {

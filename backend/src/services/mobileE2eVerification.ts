@@ -51,9 +51,50 @@ const NATIVE_CHANGE_EVENT_AUDIENCES = Object.freeze({
 
 type NativeChangeOperationType = keyof typeof NATIVE_CHANGE_EVENT_AUDIENCES;
 
+export type NativeChangeEventRecord = {
+    operationId: string | null;
+    audienceType: string;
+    audienceUserId: string | null;
+};
+
+export function nativeChangeEventRunScope(input: {
+    companyId: string;
+    facilityId: string;
+    startedAt: Date;
+    workOrderId: string;
+    checklistItemIds: readonly string[];
+    assetId: string;
+}) {
+    if (!input.companyId || !input.facilityId || !Number.isFinite(input.startedAt.getTime())
+        || !input.workOrderId || input.checklistItemIds.length !== 3 || !input.assetId) {
+        throw new Error('Native change-event run scope is invalid');
+    }
+    return {
+        companyId: input.companyId,
+        facilityId: input.facilityId,
+        changedAt: { gte: input.startedAt },
+        OR: [
+            { entityType: 'WorkOrder', entityId: input.workOrderId },
+            { entityType: 'WorkOrderChecklist', entityId: { in: [...input.checklistItemIds] } },
+            { entityType: 'Part', entityId: input.assetId },
+        ],
+    };
+}
+
+export async function readNativeChangeEventsForRun(
+    reader: { mobileChangeEvent: { findMany(input: unknown): Promise<NativeChangeEventRecord[]> } },
+    scope: Parameters<typeof nativeChangeEventRunScope>[0],
+): Promise<NativeChangeEventRecord[]> {
+    return reader.mobileChangeEvent.findMany({
+        where: nativeChangeEventRunScope(scope),
+        select: { operationId: true, audienceType: true, audienceUserId: true },
+    });
+}
+
 export function assertNativeChangeEventOperationIds(
     durableOperations: readonly { id: string; operationType: string }[],
-    changeEvents: readonly { operationId: string | null; audienceType: string; audienceUserId: string | null }[],
+    changeEvents: readonly NativeChangeEventRecord[],
+    expectedAudienceUsers: { assigneeUserId: string; requesterUserId: string },
 ): {
     totalEvents: number;
     expectedOperationIds: string[];
@@ -70,6 +111,9 @@ export function assertNativeChangeEventOperationIds(
         durableIds.add(operation.id);
         operationTypes.set(operation.id, operation.operationType as NativeChangeOperationType);
     }
+    if (!expectedAudienceUsers.assigneeUserId || !expectedAudienceUsers.requesterUserId) {
+        throw new Error('Native change feed expected audience identity is invalid');
+    }
     const audiences = new Map<string, Set<string>>();
     for (const event of changeEvents) {
         if (event.operationId === null || !durableIds.has(event.operationId)) {
@@ -77,11 +121,14 @@ export function assertNativeChangeEventOperationIds(
         }
         const operationType = operationTypes.get(event.operationId)!;
         const allowed = NATIVE_CHANGE_EVENT_AUDIENCES[operationType] as readonly string[];
-        const validAudience = allowed.includes(event.audienceType)
-            && (event.audienceType === 'FACILITY' ? event.audienceUserId === null : Boolean(event.audienceUserId));
+        const expectedAudienceKeys = new Set([
+            'FACILITY:',
+            `ASSIGNEE:${expectedAudienceUsers.assigneeUserId}`,
+            `REQUESTER:${expectedAudienceUsers.requesterUserId}`,
+        ]);
         const audienceKey = `${event.audienceType}:${event.audienceUserId ?? ''}`;
         const observed = audiences.get(event.operationId) ?? new Set<string>();
-        if (!validAudience || observed.has(audienceKey)) {
+        if (!allowed.includes(event.audienceType) || !expectedAudienceKeys.has(audienceKey) || observed.has(audienceKey)) {
             throw new Error('Native operation change feed has an invalid or duplicate audience event');
         }
         observed.add(audienceKey);
@@ -92,7 +139,13 @@ export function assertNativeChangeEventOperationIds(
     if (expectedOperationIds.length === 0
         || expectedOperationIds.length !== observedOperationIds.length
         || expectedOperationIds.some((operationId, index) => operationId !== observedOperationIds[index])
-        || expectedOperationIds.some((operationId) => !audiences.get(operationId)?.has('FACILITY:'))) {
+        || expectedOperationIds.some((operationId) => {
+            const observed = audiences.get(operationId);
+            return observed?.size !== 3
+                || !observed.has('FACILITY:')
+                || !observed.has(`ASSIGNEE:${expectedAudienceUsers.assigneeUserId}`)
+                || !observed.has(`REQUESTER:${expectedAudienceUsers.requesterUserId}`);
+        })) {
         throw new Error('Native operation change feed is missing durable operation coverage');
     }
     const multiplicities = Object.fromEntries(expectedOperationIds.map((operationId) => [

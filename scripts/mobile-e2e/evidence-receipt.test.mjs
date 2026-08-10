@@ -10,6 +10,7 @@ import {
   assertCleanRepository,
   CLEANUP_STATUS_KEYS,
   captureSourceInventory,
+  isConsumedSourcePath,
   createReceipt,
   finalizeScopeVerification,
   validateReceipt,
@@ -17,6 +18,23 @@ import {
   writePostgresRaceSummary,
   writeMaestroJunitSummary,
 } from './evidence-receipt.mjs';
+
+test('source registry covers complete Task8C inputs and excludes generated or secret-bearing trees', () => {
+  for (const required of [
+    'backend/src/__tests__/integration/mobile-sync-hostile.postgres.test.ts',
+    'backend/src/__tests__/integration/mobileSyncHostileTestSupport.ts',
+    'backend/src/services/mobileSyncProcessor.ts',
+    'backend/src/services/mobileSyncProcessor.test.ts',
+    'backend/vitest.config.ts',
+    'mobile/src/sync/trustedClock.ts',
+    'mobile/tests/kernel/trusted-clock.test.ts',
+  ]) assert.equal(isConsumedSourcePath(required), true, `missing consumed source: ${required}`);
+  for (const excluded of [
+    'backend/.env', 'backend/security-verification-results.json', 'backend/dist/index.js',
+    'mobile/.env', 'mobile/README.md', 'mobile/ios/Neryth/AppDelegate.swift',
+    'mobile/node_modules/expo/package.json', 'reports/native-e2e.json',
+  ]) assert.equal(isConsumedSourcePath(excluded), false, `unsafe source registry entry: ${excluded}`);
+});
 
 function canonical(value) {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
@@ -79,9 +97,9 @@ function addNativeEvidence(state) {
     status: 'PASS', operations: { applied: 7, uniqueMutations: 7 }, checklist: { revisions: 3 },
     meter: { reading: 101, appendCount: 1 }, attachment: { state: 'AVAILABLE', scannerStatus: 'CLEAN', exifPresent: false, sha256: digest },
     audit: {
-      applied: 7, changeEvents: 14, distinctChangeOperationIds: 7,
+      applied: 7, changeEvents: 21, distinctChangeOperationIds: 7,
       expectedOperationIds: operationIds, observedOperationIds: operationIds,
-      multiplicities: Object.fromEntries(operationIds.map((operationId) => [operationId, 2])),
+      multiplicities: Object.fromEntries(operationIds.map((operationId) => [operationId, 3])),
     },
   }));
   fs.writeFileSync(path.join(state.root, 'simulator.json'), JSON.stringify(simulator));
@@ -145,7 +163,7 @@ test('native receipt rejects incomplete or duplicate operation-to-change-event c
   for (const mutate of [
     (audit) => { audit.observedOperationIds = audit.observedOperationIds.slice(0, 6); audit.distinctChangeOperationIds = 6; },
     (audit) => { audit.observedOperationIds[6] = audit.observedOperationIds[0]; },
-    (audit) => { audit.multiplicities[audit.expectedOperationIds[0]] = 4; audit.changeEvents = 16; },
+    (audit) => { audit.multiplicities[audit.expectedOperationIds[0]] = 2; audit.changeEvents = 20; },
   ]) {
     const state = fixture();
     try {

@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
     assertNativeChangeEventOperationIds,
+    readNativeChangeEventsForRun,
     resolveNativeAttachmentObjectPath,
 } from '../services/mobileE2eVerification';
 
@@ -67,23 +68,52 @@ describe('mobile E2E fixture environment contract', () => {
         const event = (operationId: string | null, audienceType = 'FACILITY', audienceUserId: string | null = null) => (
             { operationId, audienceType, audienceUserId }
         );
+        const audienceUsers = { assigneeUserId: 'technician-1', requesterUserId: 'requester-1' };
         expect(assertNativeChangeEventOperationIds(durable, [
             event('durable-operation-1'),
             event('durable-operation-1', 'ASSIGNEE', 'technician-1'),
             event('durable-operation-1', 'REQUESTER', 'requester-1'),
             event('durable-operation-2'),
-        ])).toEqual({
-            totalEvents: 4,
+            event('durable-operation-2', 'ASSIGNEE', 'technician-1'),
+            event('durable-operation-2', 'REQUESTER', 'requester-1'),
+        ], audienceUsers)).toEqual({
+            totalEvents: 6,
             expectedOperationIds: ['durable-operation-1', 'durable-operation-2'],
             observedOperationIds: ['durable-operation-1', 'durable-operation-2'],
-            multiplicities: { 'durable-operation-1': 3, 'durable-operation-2': 1 },
+            multiplicities: { 'durable-operation-1': 3, 'durable-operation-2': 3 },
         });
         for (const invalid of [
             [event('durable-operation-1'), event('durable-operation-1', 'ASSIGNEE', 'technician-1')],
             [event('durable-operation-1'), event('wire-op-id')],
             [event('durable-operation-1'), event(null)],
             [event('durable-operation-1'), event('durable-operation-1')],
-        ]) expect(() => assertNativeChangeEventOperationIds(durable, invalid)).toThrow(/change feed/);
+        ]) expect(() => assertNativeChangeEventOperationIds(durable, invalid, audienceUsers)).toThrow(/change feed/);
+    });
+
+    it('queries the complete native entity/time scope and exposes a foreign operation event to rejection', async () => {
+        const expected = [
+            { operationId: 'durable-operation-1', audienceType: 'FACILITY', audienceUserId: null },
+            { operationId: 'durable-operation-1', audienceType: 'ASSIGNEE', audienceUserId: 'technician-1' },
+            { operationId: 'durable-operation-1', audienceType: 'REQUESTER', audienceUserId: 'requester-1' },
+        ];
+        const injected = { operationId: 'foreign-operation', audienceType: 'FACILITY', audienceUserId: null };
+        const findMany = vi.fn(async (input: unknown) => {
+            expect(input).toMatchObject({ where: expect.not.objectContaining({ operationId: expect.anything() }) });
+            expect(input).toMatchObject({ where: {
+                companyId: 'company-1', facilityId: 'facility-1', changedAt: { gte: new Date(0) },
+                OR: expect.arrayContaining([{ entityType: 'WorkOrder', entityId: 'work-order-1' }]),
+            } });
+            return [...expected, injected];
+        });
+        const observed = await readNativeChangeEventsForRun({ mobileChangeEvent: { findMany } }, {
+            companyId: 'company-1', facilityId: 'facility-1', startedAt: new Date(0),
+            workOrderId: 'work-order-1', checklistItemIds: ['item-1', 'item-2', 'item-3'], assetId: 'part-1',
+        });
+        expect(observed).toContain(injected);
+        expect(() => assertNativeChangeEventOperationIds(
+            [{ id: 'durable-operation-1', operationType: 'WORK_ORDER_START' }], observed,
+            { assigneeUserId: 'technician-1', requesterUserId: 'requester-1' },
+        )).toThrow(/non-durable operation identity/);
     });
 
     it('resolves only real non-symlink attachment objects beneath the exact objects root', () => {
