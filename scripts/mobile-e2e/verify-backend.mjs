@@ -5,7 +5,7 @@ import https from 'node:https';
 import { createRequire } from 'node:module';
 
 const require = createRequire(new URL('../../backend/package.json', import.meta.url));
-const { io } = require('socket.io-client');
+const WebSocket = require('ws');
 
 function required(name) {
   const value = process.env[name];
@@ -66,34 +66,52 @@ async function expectCanonicalError(method, requestPath, body, accessToken, stat
 
 function realtime(accessToken, expectSuccess) {
   return new Promise((resolve, reject) => {
-    const socket = io(`https://${hostname}:${port}/mobile`, {
-      path: '/ws',
-      transports: ['websocket'],
-      auth: { accessToken },
+    let settled = false;
+    let engineOpened = false;
+    let authSent = false;
+    const socket = new WebSocket(`wss://${hostname}:${port}/ws/?EIO=4&transport=websocket`, {
       ca,
       rejectUnauthorized: true,
       servername: hostname,
       lookup: (_host, _options, callback) => callback(null, '127.0.0.1', 4),
-      forceNew: true,
-      reconnection: false,
-      timeout: 5_000,
+      origin: required('NERYTH_MOBILE_E2E_UPLOAD_ORIGIN').replace(/\/$/, ''),
+      handshakeTimeout: 5_000,
     });
+    const finish = (error, result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.close();
+      if (error) reject(error);
+      else resolve(result);
+    };
     const timer = setTimeout(() => {
-      socket.close();
-      reject(new Error('WSS verification timed out'));
+      finish(new Error('WSS verification timed out'));
     }, 7_000);
-    socket.on('connect', () => {
-      clearTimeout(timer);
-      socket.close();
-      if (!expectSuccess) reject(new Error('Invalid mobile WSS credential connected'));
-      else resolve('CONNECTED');
+    socket.on('message', (data) => {
+      const packet = Buffer.from(data).toString('utf8');
+      if (packet.startsWith('0')) {
+        engineOpened = true;
+        authSent = true;
+        socket.send(`40/mobile,${JSON.stringify({ accessToken })}`);
+      } else if (packet === '2') {
+        socket.send('3');
+      } else if (packet.startsWith('40/mobile,')) {
+        if (!expectSuccess) finish(new Error('Invalid mobile WSS credential connected'));
+        else finish(null, 'CONNECTED');
+      } else if (packet.startsWith('44/mobile,')) {
+        if (expectSuccess) finish(new Error('Authenticated mobile WSS was rejected'));
+        else finish(null, 'REJECTED');
+      }
     });
-    socket.on('connect_error', (error) => {
-      clearTimeout(timer);
-      socket.close();
-      if (expectSuccess) reject(new Error(`Authenticated mobile WSS failed: ${error.message}`));
-      else resolve('REJECTED');
+    socket.on('unexpected-response', (_request, response) => {
+      response.resume();
+      finish(new Error(`Mobile WSS handshake failed before authentication: ${response.statusCode}`));
     });
+    socket.on('close', () => {
+      if (!settled) finish(new Error(`Mobile WSS closed before an explicit authentication result (${engineOpened}/${authSent})`));
+    });
+    socket.on('error', (error) => finish(new Error(`Mobile WSS transport failed: ${error.message}`)));
   });
 }
 
