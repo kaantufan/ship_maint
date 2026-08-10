@@ -90,8 +90,47 @@ test('redaction never trusts a hash-like field name without an artifact-bound va
   assert.doesNotMatch(output, new RegExp(unknown, 'g'));
   assert.doesNotMatch(output, new RegExp(commit, 'g'));
   assert.doesNotMatch(output, new RegExp(digest, 'g'));
-  assert.throws(() => validateRedactedEvidence(`unknown=${unknown}`), /High-entropy/);
-  assert.throws(() => validateRedactedEvidence(JSON.stringify({ sha256: unknown })), /High-entropy/);
+  assert.throws(() => validateRedactedEvidence(`unknown=${unknown}`), /hexadecimal|High-entropy/);
+  assert.throws(
+    () => validateRedactedEvidence(JSON.stringify({ sha256: unknown })),
+    /hexadecimal|High-entropy/,
+  );
+});
+
+test('unknown hexadecimal tokens are rejected across delimiters regardless of entropy', () => {
+  const lowEntropy = 'a'.repeat(64);
+  const highEntropy = '0123456789abcdef'.repeat(4);
+  const boundary40 = 'b'.repeat(40);
+  const boundary128 = 'c'.repeat(128);
+  const cases = [
+    `unknown=${lowEntropy}`,
+    `unknown:${lowEntropy}`,
+    `"${lowEntropy}"`,
+    `["${lowEntropy}"]`,
+    `?digest=${lowEntropy}&page=1`,
+    `encoded=${lowEntropy}==`,
+    `unknown=${highEntropy}`,
+    `unknown=${boundary40}`,
+    `unknown=${boundary128}`,
+  ];
+  for (const value of cases) {
+    assert.throws(
+      () => validateRedactedEvidence(value),
+      /hexadecimal credential-like|High-entropy credential-like/,
+      value,
+    );
+    const redacted = redactEvidence(value);
+    validateRedactedEvidence(redacted);
+    assert.match(redacted, /REDACTED_HIGH_ENTROPY/, value);
+  }
+
+  const trusted = 'd'.repeat(64);
+  const unknown = 'e'.repeat(64);
+  const identifiers = new Set([trusted]);
+  const redacted = redactEvidence(`trusted=${trusted}\nunknown=${unknown}`, [], new Set(), identifiers);
+  validateRedactedEvidence(redacted, [], new Set(), identifiers);
+  assert.match(redacted, new RegExp(trusted));
+  assert.doesNotMatch(redacted, new RegExp(unknown));
 });
 
 test('file redaction preserves only paths bound by a valid source inventory self-hash', () => {

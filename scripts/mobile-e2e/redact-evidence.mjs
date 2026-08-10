@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 const MAX_INPUT_BYTES = 8 * 1024 * 1024;
 const SECRET_KEY = '(?:authorization|cookie|set-cookie|password|passphrase|token|access[_-]?token|refresh[_-]?token|challenge[_-]?token|workspace[_-]?token|lease[_-]?token|jwt|secret|signature|sig|cap(?:ability)?|api[_-]?key|uploadId)';
 const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
+const HEX_TOKEN_PATTERN = /(?<![0-9a-f])[0-9a-f]{40,128}(?![0-9a-f])/gi;
 const ENTROPY_PATTERN = /\b[A-Za-z0-9+/_=-]{40,512}\b/g;
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/i;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/i;
@@ -325,6 +326,11 @@ export function redactEvidence(input, knownSecrets = [], safeRepositoryPaths = n
     .replace(new RegExp(`([?&](?:${SECRET_KEY})=)[^&#\\s]*`, 'gi'), '$1[REDACTED_QUERY]')
     .replace(/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]')
     .replace(JWT_PATTERN, '[REDACTED_JWT]')
+    .replace(HEX_TOKEN_PATTERN, (candidate, offset, source) => (
+      isSafeEvidenceIdentifier(candidate, offset, source, safeRepositoryPaths, safeIdentifiers)
+        ? candidate
+        : '[REDACTED_HIGH_ENTROPY]'
+    ))
     .replace(ENTROPY_PATTERN, (candidate, offset, source) => {
       if (isSafeEvidenceIdentifier(candidate, offset, source, safeRepositoryPaths, safeIdentifiers) || /^\[REDACTED_[A-Z_]+\]$/.test(candidate)) return candidate;
       return /^[0-9a-f]{40,128}$/i.test(candidate) || entropy(candidate) >= 4
@@ -347,6 +353,16 @@ export function validateRedactedEvidence(output, knownSecrets = [], safeReposito
     if (authorization?.[1] && !authorization[1].trim().startsWith('[REDACTED_')) {
       throw new Error('Authorization value remained after redaction');
     }
+  }
+  for (const match of output.matchAll(HEX_TOKEN_PATTERN)) {
+    const candidate = match[0];
+    if (!isSafeEvidenceIdentifier(
+      candidate,
+      match.index ?? 0,
+      output,
+      safeRepositoryPaths,
+      safeIdentifiers,
+    )) throw new Error('Unknown hexadecimal credential-like value remained after redaction');
   }
   for (const match of output.matchAll(ENTROPY_PATTERN)) {
     const candidate = match[0];
