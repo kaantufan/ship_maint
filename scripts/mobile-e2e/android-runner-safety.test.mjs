@@ -55,6 +55,10 @@ function expo57BuildGradleFixture() {
   return zlib.gunzipSync(Buffer.from(EXPO_57_BUILD_GRADLE_GZIP_BASE64, 'base64'));
 }
 
+function atomicTempNames(root) {
+  return fs.readdirSync(root).filter((name) => name.startsWith('.build.gradle.neryth-e2e-'));
+}
+
 function makeIdentity() {
   const nonce = crypto.randomBytes(16).toString('hex');
   const runRoot = `/private/tmp/neryth-mobile-e2e.${nonce}`;
@@ -284,9 +288,238 @@ test('embedded Debug bundle rejects every template drift without mutation', () =
       assert.deepEqual(fs.readFileSync(file), before, 'template drift mutated the file');
     }
 
-    const symlink = path.join(root, 'linked.gradle');
+    const symlinkRoot = path.join(root, 'symlink-root');
+    fs.mkdirSync(symlinkRoot);
+    const symlink = path.join(symlinkRoot, 'build.gradle');
     fs.symlinkSync(file, symlink);
     assert.throws(() => enableEmbeddedDebugBundle(symlink), /unsafe/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('embedded Debug bundle completes bounded partial writes before atomic commit', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-partial-ok-'));
+  const file = path.join(root, 'build.gradle');
+  fs.writeFileSync(file, expo57BuildGradleFixture());
+  const originalWrite = fs.writeSync.bind(fs);
+  t.mock.method(fs, 'writeSync', (fd, buffer, offset, length, position) => (
+    originalWrite(fd, buffer, offset, Math.min(length, 37), position)
+  ));
+  try {
+    assert.equal(enableEmbeddedDebugBundle(file).status, 'PATCHED');
+    assert.equal(
+      crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'),
+      '507b02cfe39324d99194ec4f1b2bff767419300d220857c6928c2b3e7688e136',
+    );
+    assert.deepEqual(atomicTempNames(root), []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('embedded Debug bundle keeps the original intact after a partial-write failure', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-partial-fail-'));
+  const file = path.join(root, 'build.gradle');
+  const original = expo57BuildGradleFixture();
+  fs.writeFileSync(file, original);
+  const originalWrite = fs.writeSync.bind(fs);
+  let writes = 0;
+  t.mock.method(fs, 'writeSync', (fd, buffer, offset, length, position) => {
+    writes += 1;
+    if (writes === 1) return originalWrite(fd, buffer, offset, Math.min(length, 41), position);
+    const error = new Error('injected partial write failure');
+    error.code = 'EIO';
+    throw error;
+  });
+  try {
+    assert.throws(() => enableEmbeddedDebugBundle(file), /injected partial write failure/);
+    assert.deepEqual(fs.readFileSync(file), original);
+    assert.deepEqual(atomicTempNames(root), []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('embedded Debug bundle rejects a commit-time symlink swap without touching its victim', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-symlink-swap-'));
+  const victimRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-victim-'));
+  const file = path.join(root, 'build.gradle');
+  const parked = path.join(root, 'original.gradle');
+  const victim = path.join(victimRoot, 'victim.txt');
+  const original = expo57BuildGradleFixture();
+  const victimBytes = Buffer.from('victim-must-not-change');
+  fs.writeFileSync(file, original);
+  fs.writeFileSync(victim, victimBytes);
+  const originalLstat = fs.lstatSync.bind(fs);
+  let targetChecks = 0;
+  t.mock.method(fs, 'lstatSync', (candidate, ...args) => {
+    if (candidate === file) {
+      targetChecks += 1;
+      if (targetChecks === 2) {
+        fs.renameSync(file, parked);
+        fs.symlinkSync(victim, file);
+      }
+    }
+    return originalLstat(candidate, ...args);
+  });
+  try {
+    assert.throws(() => enableEmbeddedDebugBundle(file), /file is unsafe/);
+    assert.deepEqual(fs.readFileSync(victim), victimBytes);
+    assert.deepEqual(fs.readFileSync(parked), original);
+    assert.equal(fs.lstatSync(file).isSymbolicLink(), true);
+    assert.deepEqual(atomicTempNames(root), []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(victimRoot, { recursive: true, force: true });
+  }
+});
+
+test('embedded Debug bundle rejects a commit-time inode replacement', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-inode-swap-'));
+  const file = path.join(root, 'build.gradle');
+  const parked = path.join(root, 'original.gradle');
+  const original = expo57BuildGradleFixture();
+  fs.writeFileSync(file, original);
+  const originalLstat = fs.lstatSync.bind(fs);
+  let targetChecks = 0;
+  t.mock.method(fs, 'lstatSync', (candidate, ...args) => {
+    if (candidate === file) {
+      targetChecks += 1;
+      if (targetChecks === 2) {
+        fs.renameSync(file, parked);
+        fs.writeFileSync(file, original, { mode: 0o644 });
+      }
+    }
+    return originalLstat(candidate, ...args);
+  });
+  try {
+    assert.throws(() => enableEmbeddedDebugBundle(file), /file identity changed/);
+    assert.deepEqual(fs.readFileSync(file), original);
+    assert.deepEqual(fs.readFileSync(parked), original);
+    assert.deepEqual(atomicTempNames(root), []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('embedded Debug bundle rejects parent identity drift and cleans its bound temp', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-parent-swap-'));
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-other-parent-'));
+  const file = path.join(root, 'build.gradle');
+  const original = expo57BuildGradleFixture();
+  fs.writeFileSync(file, original);
+  const originalLstat = fs.lstatSync.bind(fs);
+  let parentChecks = 0;
+  t.mock.method(fs, 'lstatSync', (candidate, ...args) => {
+    if (candidate === root) {
+      parentChecks += 1;
+      if (parentChecks === 2) return originalLstat(other, ...args);
+    }
+    return originalLstat(candidate, ...args);
+  });
+  try {
+    assert.throws(() => enableEmbeddedDebugBundle(file), /directory identity changed/);
+    assert.deepEqual(fs.readFileSync(file), original);
+    assert.deepEqual(atomicTempNames(root), []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(other, { recursive: true, force: true });
+  }
+});
+
+test('embedded Debug bundle cleans its temp when atomic rename fails', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-rename-fail-'));
+  const file = path.join(root, 'build.gradle');
+  const original = expo57BuildGradleFixture();
+  fs.writeFileSync(file, original);
+  const originalRename = fs.renameSync.bind(fs);
+  t.mock.method(fs, 'renameSync', (source, destination) => {
+    if (path.basename(source).startsWith('.build.gradle.neryth-e2e-')) {
+      const error = new Error('injected atomic rename failure');
+      error.code = 'EIO';
+      throw error;
+    }
+    return originalRename(source, destination);
+  });
+  try {
+    assert.throws(() => enableEmbeddedDebugBundle(file), /injected atomic rename failure/);
+    assert.deepEqual(fs.readFileSync(file), original);
+    assert.deepEqual(atomicTempNames(root), []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('embedded Debug bundle bounds temp collisions without deleting the collision', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-temp-collision-'));
+  const file = path.join(root, 'build.gradle');
+  const original = expo57BuildGradleFixture();
+  const nonce = Buffer.alloc(16, 0xa5);
+  const collision = path.join(root, `.build.gradle.neryth-e2e-${nonce.toString('hex')}.tmp`);
+  const collisionBytes = Buffer.from('preexisting-collision');
+  fs.writeFileSync(file, original);
+  fs.writeFileSync(collision, collisionBytes, { mode: 0o600 });
+  t.mock.method(crypto, 'randomBytes', () => Buffer.from(nonce));
+  try {
+    assert.throws(
+      () => enableEmbeddedDebugBundle(file),
+      /could not allocate a unique bounded temporary file/,
+    );
+    assert.deepEqual(fs.readFileSync(file), original);
+    assert.deepEqual(fs.readFileSync(collision), collisionBytes);
+    assert.deepEqual(atomicTempNames(root), [path.basename(collision)]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('embedded Debug bundle restores original bytes when parent fsync fails after rename', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-dir-fsync-'));
+  const file = path.join(root, 'build.gradle');
+  const original = expo57BuildGradleFixture();
+  fs.writeFileSync(file, original);
+  const originalFsync = fs.fsyncSync.bind(fs);
+  let syncCalls = 0;
+  t.mock.method(fs, 'fsyncSync', (fd) => {
+    syncCalls += 1;
+    if (syncCalls === 2) {
+      const error = new Error('injected parent fsync failure');
+      error.code = 'EIO';
+      throw error;
+    }
+    return originalFsync(fd);
+  });
+  try {
+    assert.throws(
+      () => enableEmbeddedDebugBundle(file),
+      /atomic commit failed; original bytes were restored/,
+    );
+    assert.equal(syncCalls, 4);
+    assert.deepEqual(fs.readFileSync(file), original);
+    assert.deepEqual(atomicTempNames(root), []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('embedded Debug bundle ALREADY path performs no write, temp, rename, or fsync', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-android-gradle-already-readonly-'));
+  const file = path.join(root, 'build.gradle');
+  fs.writeFileSync(file, expo57BuildGradleFixture());
+  assert.equal(enableEmbeddedDebugBundle(file).status, 'PATCHED');
+  const patched = fs.readFileSync(file);
+  const unexpectedMutation = () => {
+    throw new Error('ALREADY attempted a mutation');
+  };
+  t.mock.method(fs, 'writeSync', unexpectedMutation);
+  t.mock.method(fs, 'renameSync', unexpectedMutation);
+  t.mock.method(fs, 'fsyncSync', unexpectedMutation);
+  t.mock.method(crypto, 'randomBytes', unexpectedMutation);
+  try {
+    assert.equal(enableEmbeddedDebugBundle(file).status, 'ALREADY_PATCHED');
+    assert.deepEqual(fs.readFileSync(file), patched);
+    assert.deepEqual(atomicTempNames(root), []);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
