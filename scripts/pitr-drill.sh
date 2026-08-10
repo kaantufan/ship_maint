@@ -12,11 +12,12 @@ SET_ID=""
 TARGET_UTC=""
 END_WAL=""
 EVIDENCE_PATH=""
+WAL_LAYOUT="cluster-v2"
 DRY_RUN=false
 START_EPOCH=$(date -u +%s)
 
 usage() {
-    echo "Usage: $0 --set-id base_YYYYMMDD_HHMMSS --target-utc YYYY-MM-DDTHH:MM:SSZ --end-wal TTTTTTTTLLLLLLLLSSSSSSSS [--evidence PATH] [--dry-run]"
+    echo "Usage: $0 --set-id base_YYYYMMDD_HHMMSS --target-utc YYYY-MM-DDTHH:MM:SSZ --end-wal TTTTTTTTLLLLLLLLSSSSSSSS [--wal-layout cluster-v2|legacy-v1] [--evidence PATH] [--dry-run]"
 }
 
 while [ "$#" -gt 0 ]; do
@@ -24,6 +25,7 @@ while [ "$#" -gt 0 ]; do
         --set-id) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; SET_ID="$2"; shift ;;
         --target-utc) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; TARGET_UTC="$2"; shift ;;
         --end-wal) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; END_WAL="$2"; shift ;;
+        --wal-layout) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; WAL_LAYOUT="$2"; shift ;;
         --evidence) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; EVIDENCE_PATH="$2"; shift ;;
         --dry-run) DRY_RUN=true ;;
         -h|--help) usage; exit 0 ;;
@@ -44,6 +46,10 @@ done
     echo "END_WAL must be an exact PostgreSQL WAL segment name." >&2
     exit 2
 }
+case "$WAL_LAYOUT" in
+    cluster-v2|legacy-v1) ;;
+    *) echo "WAL layout must be cluster-v2 or legacy-v1." >&2; exit 2 ;;
+esac
 target_epoch=$(date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$TARGET_UTC" +%s 2>/dev/null \
     || date -u -d "$TARGET_UTC" +%s 2>/dev/null) || {
     echo "TARGET_UTC is not a real calendar timestamp." >&2
@@ -90,7 +96,7 @@ if [ -f "${PROJECT_DIR}/.env" ]; then
 fi
 
 if [ "$DRY_RUN" = true ]; then
-    echo "DRY RUN: verify signed base/WAL provenance through the exact end WAL, restore into disposable PostgreSQL 16/pgvector, run data/vector/migration/application smoke checks, then destroy it."
+    echo "DRY RUN: verify signed base/WAL provenance using the explicit ${WAL_LAYOUT} layout through the exact end WAL, restore into disposable PostgreSQL 16/pgvector, run data/vector/migration/application smoke checks, then destroy it."
     exit 0
 fi
 
@@ -226,6 +232,31 @@ jq -e --arg set_id "$SET_ID" '
   and (.control.start_wal | type == "string" and test("^[A-F0-9]{24}$"))
   and (.control.end_wal | type == "string" and test("^[A-F0-9]{24}$"))
 ' "$BASE_MANIFEST" >/dev/null || { echo "Base-backup manifest schema is invalid." >&2; exit 1; }
+base_manifest_version=$(jq -er '.version | select(type == "number" and floor == .)' "$BASE_MANIFEST") || {
+    echo "Base-backup manifest version is invalid." >&2
+    exit 1
+}
+base_system_identifier=$(jq -er \
+    '.control.system_identifier
+     | select(type == "string" and test("^[1-9][0-9]{0,19}$"))' \
+    "$BASE_MANIFEST") || {
+        echo "Base-backup system identifier is invalid." >&2
+        exit 1
+    }
+case "$WAL_LAYOUT" in
+    cluster-v2)
+        wal_manifest_remote_prefix="manifests/wal/${base_system_identifier}"
+        wal_artifact_remote_prefix="db/wal/${base_system_identifier}"
+        ;;
+    legacy-v1)
+        [ "$base_manifest_version" -eq 1 ] || {
+            echo "Legacy v1 WAL restore is supported only for signed version-1 base receipts." >&2
+            exit 1
+        }
+        wal_manifest_remote_prefix="manifests/wal"
+        wal_artifact_remote_prefix="db/wal"
+        ;;
+esac
 base_created_at=$(jq -r '.created_at' "$BASE_MANIFEST")
 base_epoch=$(date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$base_created_at" +%s 2>/dev/null \
     || date -u -d "$base_created_at" +%s 2>/dev/null) || {
@@ -281,7 +312,7 @@ printf -v base_timeline_hex '%08X' "$base_timeline"
 }
 
 wal_listing=$(rclone --config "$RCLONE_CONTRACT" lsf \
-    "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/wal/" --files-only | LC_ALL=C sort)
+    "${B2_REMOTE_NAME}:${B2_BUCKET}/${wal_manifest_remote_prefix}/" --files-only | LC_ALL=C sort)
 selected_wal_manifests="${WORK_DIR}/selected-wal-manifests"
 : > "$selected_wal_manifests"
 start_boundary_present=false
@@ -354,17 +385,38 @@ while IFS= read -r manifest_name; do
     wal_signature="${wal_manifest}.asc"
     wal_cipher="${WORK_DIR}/${archive_name}.gpg"
     rclone --config "$RCLONE_CONTRACT" copyto \
-        "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/wal/${manifest_name}" "$wal_manifest"
+        "${B2_REMOTE_NAME}:${B2_BUCKET}/${wal_manifest_remote_prefix}/${manifest_name}" "$wal_manifest"
     rclone --config "$RCLONE_CONTRACT" copyto \
-        "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/wal/${manifest_name}.asc" "$wal_signature"
+        "${B2_REMOTE_NAME}:${B2_BUCKET}/${wal_manifest_remote_prefix}/${manifest_name}.asc" "$wal_signature"
     verify_exact_signature "$wal_manifest" "$wal_signature"
-    jq -e --arg segment "$archive_name" '
-      .version == 1 and .kind == "postgresql-wal" and .segment == $segment
-      and (.created_at | type == "string")
-    ' "$wal_manifest" >/dev/null || { echo "WAL manifest schema is invalid." >&2; exit 1; }
+    if [ "$WAL_LAYOUT" = "cluster-v2" ]; then
+        jq -e \
+            --arg segment "$archive_name" \
+            --arg system_identifier "$base_system_identifier" '
+          .version == 2 and .kind == "postgresql-wal" and .segment == $segment
+          and .cluster.system_identifier == $system_identifier
+          and (.created_at | type == "string")
+        ' "$wal_manifest" >/dev/null || {
+            echo "Cluster-scoped WAL manifest identity is invalid." >&2
+            exit 1
+        }
+    else
+        jq -e --arg segment "$archive_name" '
+          .version == 1 and .kind == "postgresql-wal" and .segment == $segment
+          and (has("cluster") | not)
+          and (.created_at | type == "string")
+        ' "$wal_manifest" >/dev/null || {
+            echo "Legacy v1 WAL manifest schema is invalid." >&2
+            exit 1
+        }
+    fi
     rclone --config "$RCLONE_CONTRACT" copyto \
-        "${B2_REMOTE_NAME}:${B2_BUCKET}/db/wal/${archive_name}.gpg" "$wal_cipher"
-    verify_manifest_artifact "$wal_manifest" "$wal_cipher" "db/wal/${archive_name}.gpg"
+        "${B2_REMOTE_NAME}:${B2_BUCKET}/${wal_artifact_remote_prefix}/${archive_name}.gpg" "$wal_cipher"
+    verify_manifest_artifact \
+        "$wal_manifest" "$wal_cipher" "${wal_artifact_remote_prefix}/${archive_name}.gpg" || {
+            echo "WAL artifact path, hash, or size binding is invalid." >&2
+            exit 1
+        }
     gpg --batch --yes --output "${WAL_DIR}/${archive_name}" --decrypt "$wal_cipher" >/dev/null 2>&1
     [ -s "${WAL_DIR}/${archive_name}" ] || { echo "Decrypted PostgreSQL recovery file is empty." >&2; exit 1; }
     if [ "$is_segment" = true ]; then
@@ -469,11 +521,15 @@ duration_seconds=$((end_epoch - START_EPOCH))
 
 evidence_json=$(jq -cn \
     --arg set_id "$SET_ID" --arg target_utc "$TARGET_UTC" \
+    --arg wal_layout "$WAL_LAYOUT" --arg system_identifier "$base_system_identifier" \
     --arg end_wal "$END_WAL" --arg last_wal "$last_wal" --arg completed_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --argjson duration "$duration_seconds" --argjson wal_count "$wal_count" \
     --argjson rto_limit "$PITR_RTO_MAX_SECONDS" \
     --argjson checks "$verification_json" \
-    '{version:1,kind:"pitr-drill",status:"passed",set_id:$set_id,target_utc:$target_utc,end_wal:$end_wal,last_wal:$last_wal,wal_segments:$wal_count,duration_seconds:$duration,rto_limit_seconds:$rto_limit,checks:$checks,application_smoke:"passed",completed_at:$completed_at}')
+    '{version:2,kind:"pitr-drill",status:"passed",set_id:$set_id,target_utc:$target_utc,
+      wal_layout:$wal_layout,cluster:{system_identifier:$system_identifier},end_wal:$end_wal,
+      last_wal:$last_wal,wal_segments:$wal_count,duration_seconds:$duration,
+      rto_limit_seconds:$rto_limit,checks:$checks,application_smoke:"passed",completed_at:$completed_at}')
 if [ -n "$EVIDENCE_PATH" ]; then
     evidence_temp=$(mktemp "${evidence_parent}/.pitr-evidence.XXXXXX")
     printf '%s\n' "$evidence_json" > "$evidence_temp"

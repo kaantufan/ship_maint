@@ -336,8 +336,16 @@ Seçilen signed base set ve geçmiş bir UTC hedefiyle disposable drill:
   --set-id base_YYYYMMDD_HHMMSS \
   --target-utc YYYY-MM-DDTHH:MM:SSZ \
   --end-wal TTTTTTTTLLLLLLLLSSSSSSSS \
+  --wal-layout cluster-v2 \
   --evidence reports/pitr-drill-YYYYMMDD.json
 ```
+
+`cluster-v2`, signed base receipt içindeki `control.system_identifier` ile hem WAL manifest hem
+ciphertext yollarını aynı PostgreSQL cluster namespace'ine bağlar ve yeni setler için zorunlu
+düzendir. Eski flat WAL arşivleri yalnız geçmişte üretilmiş signed version-1 base receipt ile,
+aynı pinned signer altında ve açıkça `--wal-layout legacy-v1` seçilerek restore edilebilir.
+`cluster-v2` hiçbir zaman flat v1 düzene otomatik fallback yapmaz; yeni target kanıtında
+`legacy-v1` kullanılmaz.
 
 `--end-wal`, hedef transaction sonrasında `wal-archive.sh --archive` ile imzalı olarak commit edilen
 `last-wal-archive.json.segment` değeridir; upload zamanı recovery sınırı olarak kullanılmaz. Evidence

@@ -98,7 +98,7 @@ function walName(timeline, segment) {
   return `${timelineHex(timeline)}00000000${segment.toUpperCase().padStart(8, '0')}`;
 }
 
-function createDrillHarness({ timeline = 1 } = {}) {
+function createDrillHarness({ timeline = 1, walLayout = 'cluster-v2', systemIdentifier = '123' } = {}) {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-pitr-drill-chain-'));
   const scripts = path.join(project, 'scripts');
   const libraries = path.join(scripts, 'lib');
@@ -164,7 +164,7 @@ write_pitr_app_env() { printf '%s\\n' 'NODE_ENV=test' > "$1"; }
     set_id: setId,
     created_at: '2020-01-01T00:00:00Z',
     control: {
-      system_identifier: '123', timeline, start_lsn: '0/98000000',
+      system_identifier: systemIdentifier, timeline, start_lsn: '0/98000000',
       start_wal: startWal, end_lsn: '0/99000000', end_wal: endWal,
     },
     artifact: { path: baseArtifact, sha256: sha256(baseBytes), bytes: baseBytes.length },
@@ -172,12 +172,25 @@ write_pitr_app_env() { printf '%s\\n' 'NODE_ENV=test' > "$1"; }
   writeFixture(`manifests/base/${setId}.manifest.json`, `${JSON.stringify(baseManifest)}\n`);
   writeFixture(`manifests/base/${setId}.manifest.json.asc`, `${pinnedSigner}\n`);
 
-  function addArchive(archiveName, { signer = pinnedSigner, contents, manifestSha256 } = {}) {
+  function addArchive(archiveName, {
+    signer = pinnedSigner,
+    contents,
+    manifestSha256,
+    namespaceSystemIdentifier = systemIdentifier,
+    manifestSystemIdentifier = namespaceSystemIdentifier,
+    omitCluster = false,
+    artifactPathOverride,
+  } = {}) {
     const artifact = contents ?? Buffer.from(`archive:${archiveName}\n`);
-    const artifactPath = `db/wal/${archiveName}.gpg`;
-    writeFixture(artifactPath, artifact);
+    const manifestPrefix = walLayout === 'cluster-v2'
+      ? `manifests/wal/${namespaceSystemIdentifier}` : 'manifests/wal';
+    const artifactPrefix = walLayout === 'cluster-v2'
+      ? `db/wal/${namespaceSystemIdentifier}` : 'db/wal';
+    const remoteArtifactPath = `${artifactPrefix}/${archiveName}.gpg`;
+    const artifactPath = artifactPathOverride ?? remoteArtifactPath;
+    writeFixture(remoteArtifactPath, artifact);
     const manifest = {
-      version: 1,
+      version: walLayout === 'cluster-v2' ? 2 : 1,
       kind: 'postgresql-wal',
       segment: archiveName,
       created_at: '2020-01-01T00:00:30Z',
@@ -187,8 +200,11 @@ write_pitr_app_env() { printf '%s\\n' 'NODE_ENV=test' > "$1"; }
         bytes: artifact.length,
       },
     };
-    writeFixture(`manifests/wal/${archiveName}.manifest.json`, `${JSON.stringify(manifest)}\n`);
-    writeFixture(`manifests/wal/${archiveName}.manifest.json.asc`, `${signer}\n`);
+    if (walLayout === 'cluster-v2' && !omitCluster) {
+      manifest.cluster = { system_identifier: manifestSystemIdentifier };
+    }
+    writeFixture(`${manifestPrefix}/${archiveName}.manifest.json`, `${JSON.stringify(manifest)}\n`);
+    writeFixture(`${manifestPrefix}/${archiveName}.manifest.json.asc`, `${signer}\n`);
   }
 
   writeExecutable(path.join(bin, 'flock'), '#!/bin/sh\nexit 0\n');
@@ -207,7 +223,10 @@ case "$command" in
     cp "$FIXTURE_ROOT/$relative" "$destination"
     ;;
   lsf)
-    for file in "$FIXTURE_ROOT"/manifests/wal/*; do
+    source_path="$1"
+    relative="\${source_path#*:neryth-private-backup/}"
+    relative="\${relative%/}"
+    for file in "$FIXTURE_ROOT/$relative"/*; do
       [ -f "$file" ] || continue
       basename "$file"
     done
@@ -267,15 +286,18 @@ esac
     endWal,
     project,
     rcloneLog,
-    run() {
+    run({ layout = walLayout } = {}) {
       return spawnSync('bash', [path.join(scripts, 'pitr-drill.sh'),
         '--set-id', setId,
         '--target-utc', '2020-01-01T00:01:00Z',
         '--end-wal', endWal,
+        '--wal-layout', layout,
       ], { cwd: project, encoding: 'utf8', env });
     },
     startWal,
+    systemIdentifier,
     timeline,
+    walLayout,
     cleanup() { fs.rmSync(project, { recursive: true, force: true }); },
   };
 }
@@ -395,5 +417,62 @@ test('PITR drill rejects a missing exact start or end WAL boundary', () => {
     } finally {
       harness.cleanup();
     }
+  }
+});
+
+test('PITR drill isolates two clusters that archive the same WAL segment name', () => {
+  const harness = createDrillHarness({ systemIdentifier: '123' });
+  try {
+    addSelectedChain(harness);
+    harness.addArchive(harness.startWal, {
+      namespaceSystemIdentifier: '456',
+      manifestSystemIdentifier: '456',
+      signer: retiredSigner,
+    });
+    const result = harness.run();
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    const copied = fs.readFileSync(harness.rcloneLog, 'utf8');
+    assert.match(copied, /manifests\/wal\/123\//);
+    assert.match(copied, /db\/wal\/123\//);
+    assert.doesNotMatch(copied, /(?:manifests|db)\/wal\/456\//);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+for (const [name, hostileOptions] of [
+  ['wrong cluster identity', { manifestSystemIdentifier: '456' }],
+  ['missing cluster identity', { omitCluster: true }],
+  ['mixed-cluster artifact path', { artifactPathOverride: 'db/wal/456/000000010000000000000098.gpg' }],
+]) {
+  test(`PITR drill rejects ${name} inside the selected namespace`, () => {
+    const harness = createDrillHarness({ systemIdentifier: '123' });
+    try {
+      addSelectedChain(harness);
+      harness.addArchive(harness.startWal, hostileOptions);
+      const result = harness.run();
+      assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
+      assert.match(result.stderr, /cluster|artifact|identity|schema/i);
+    } finally {
+      harness.cleanup();
+    }
+  });
+}
+
+test('legacy v1 restore is explicit, signed-base-only compatibility with no automatic fallback', () => {
+  const harness = createDrillHarness({ walLayout: 'legacy-v1', systemIdentifier: '123' });
+  try {
+    addSelectedChain(harness);
+    const explicitLegacy = harness.run();
+    assert.equal(explicitLegacy.status, 0, `${explicitLegacy.stdout}\n${explicitLegacy.stderr}`);
+    const evidence = JSON.parse(explicitLegacy.stdout.trim().split('\n').at(-1));
+    assert.equal(evidence.wal_layout, 'legacy-v1');
+    assert.equal(evidence.cluster.system_identifier, '123');
+
+    const noFallback = harness.run({ layout: 'cluster-v2' });
+    assert.equal(noFallback.status, 1, `${noFallback.stdout}\n${noFallback.stderr}`);
+    assert.match(noFallback.stderr, /exact recovery boundary/);
+  } finally {
+    harness.cleanup();
   }
 });
