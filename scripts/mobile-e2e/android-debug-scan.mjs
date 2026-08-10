@@ -21,6 +21,7 @@ const CA_ENTRY = `res/raw/${CA_RESOURCE}.crt`;
 const BUNDLE_ENTRY = 'assets/index.android.bundle';
 const MAX_DEBUG_APK_BYTES = 192 * 1024 * 1024;
 const MAX_DEBUG_UNCOMPRESSED_BYTES = 512 * 1024 * 1024;
+const MAX_DEBUG_BUNDLE_BYTES = 32 * 1024 * 1024;
 const MAX_NATIVE_LIBRARY_BYTES = 32 * 1024 * 1024;
 const JAVA = '/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home/bin/java';
 const APKANALYZER = '/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest/bin/apkanalyzer';
@@ -298,6 +299,10 @@ export function inspectAndroidDebugPackage({ apk, ca, decoders }) {
       || !archive.entries.has(BUNDLE_ENTRY)) {
     throw new Error('Debug APK lacks its exact manifest, network, or embedded bundle entry');
   }
+  const bundle = archive.entries.get(BUNDLE_ENTRY);
+  if (bundle.length === 0 || bundle.length > MAX_DEBUG_BUNDLE_BYTES) {
+    throw new Error('Debug APK embedded bundle is empty or oversized');
+  }
   const networkEntries = [...archive.entries.keys()].filter((name) =>
     name.endsWith(`/${NETWORK_RESOURCE}.xml`));
   if (networkEntries.length !== 1 || networkEntries[0] !== NETWORK_ENTRY) {
@@ -325,6 +330,7 @@ export function inspectAndroidDebugPackage({ apk, ca, decoders }) {
     package: PACKAGE_NAME,
     limits: {
       maxApkBytes: MAX_DEBUG_APK_BYTES,
+      maxBundleBytes: MAX_DEBUG_BUNDLE_BYTES,
       maxUncompressedBytes: MAX_DEBUG_UNCOMPRESSED_BYTES,
     },
     toolchain: active.toolchain,
@@ -339,7 +345,8 @@ export function inspectAndroidDebugPackage({ apk, ca, decoders }) {
       networkSecurityConfigSha256: sha256AndroidEvidence(network),
       runCaResourceSha256: sha256AndroidEvidence(packagedCa),
       runCaFingerprintSha256: fingerprint,
-      jsBundleSha256: sha256AndroidEvidence(archive.entries.get(BUNDLE_ENTRY)),
+      jsBundleBytes: bundle.length,
+      jsBundleSha256: sha256AndroidEvidence(bundle),
     },
     semantics: {
       manifest: manifestSemantics,
@@ -348,29 +355,121 @@ export function inspectAndroidDebugPackage({ apk, ca, decoders }) {
       nativeLibraries,
     },
   };
-  return { scan, manifest, network, packagedCa };
+  return { scan, manifest, network, packagedCa, bundle };
 }
 
-function writePrivateFile(file, value) {
-  const parent = fs.lstatSync(path.dirname(file));
-  if (!parent.isDirectory() || parent.isSymbolicLink()) {
-    throw new Error('Android debug scan output parent is unsafe');
-  }
-  const descriptor = fs.openSync(
-    file,
-    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW,
-    0o600,
-  );
+function removeCreatedOutput(file, identity, io) {
+  let current;
   try {
-    fs.writeFileSync(descriptor, value);
-    fs.fsyncSync(descriptor);
-  } finally {
-    fs.closeSync(descriptor);
+    current = io.lstatSync(file);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return;
+    throw error;
   }
+  if (!identity || !current.isFile() || current.isSymbolicLink()
+      || current.dev !== identity.dev || current.ino !== identity.ino) {
+    throw new Error('Android debug scan cannot safely remove a changed output');
+  }
+  io.unlinkSync(file);
+}
+
+export function writePrivateAndroidDebugOutputs(outputs, io = fs) {
+  const normalized = outputs.map(([file, value]) => [file, Buffer.from(value)]);
+  const names = new Set();
+  for (const [file] of normalized) {
+    if (!path.isAbsolute(file) || names.has(file)) {
+      throw new Error('Android debug scan output path is invalid or duplicated');
+    }
+    names.add(file);
+    const parent = io.lstatSync(path.dirname(file));
+    if (!parent.isDirectory() || parent.isSymbolicLink()) {
+      throw new Error('Android debug scan output parent is unsafe');
+    }
+    try {
+      io.lstatSync(file);
+      throw new Error('Android debug scan output already exists');
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+  }
+
+  const created = [];
+  try {
+    for (const [file, value] of normalized) {
+      let descriptor;
+      let identity;
+      try {
+        descriptor = io.openSync(
+          file,
+          io.constants.O_WRONLY | io.constants.O_CREAT | io.constants.O_EXCL
+            | io.constants.O_NOFOLLOW,
+          0o600,
+        );
+        created.push({ file, descriptor, identity });
+        identity = io.fstatSync(descriptor);
+        created.at(-1).identity = identity;
+        if (!identity.isFile() || identity.size !== 0) {
+          throw new Error('Android debug scan output descriptor is unsafe');
+        }
+        io.fchmodSync(descriptor, 0o600);
+        io.writeFileSync(descriptor, value);
+        io.fsyncSync(descriptor);
+        const written = io.fstatSync(descriptor);
+        if (written.dev !== identity.dev || written.ino !== identity.ino
+            || written.size !== value.length || (written.mode & 0o777) !== 0o600) {
+          throw new Error('Android debug scan output write is incomplete');
+        }
+      } finally {
+        if (descriptor !== undefined) {
+          io.closeSync(descriptor);
+          created.at(-1).descriptor = undefined;
+        }
+      }
+      const retained = io.lstatSync(file);
+      if (!retained.isFile() || retained.isSymbolicLink()
+          || retained.dev !== identity.dev || retained.ino !== identity.ino
+          || retained.size !== value.length || (retained.mode & 0o777) !== 0o600
+          || !io.readFileSync(file).equals(value)) {
+        throw new Error('Android debug scan output differs after its durable write');
+      }
+    }
+  } catch (error) {
+    const cleanupErrors = [];
+    for (const record of created.reverse()) {
+      try {
+        if (record.descriptor !== undefined) io.closeSync(record.descriptor);
+      } catch (closeError) {
+        cleanupErrors.push(closeError);
+      }
+      try {
+        removeCreatedOutput(record.file, record.identity, io);
+      } catch (cleanupError) {
+        cleanupErrors.push(cleanupError);
+      }
+    }
+    if (cleanupErrors.length > 0) {
+      throw new AggregateError([error, ...cleanupErrors], 'Android debug scan output cleanup failed');
+    }
+    throw error;
+  }
+}
+
+export function createAndroidDebugEvidence({ apk, ca, decoders, outputs, io = fs }) {
+  const evidence = inspectAndroidDebugPackage({ apk, ca, decoders });
+  writePrivateAndroidDebugOutputs([
+    [outputs.manifest, evidence.manifest],
+    [outputs.network, evidence.network],
+    [outputs.packagedCa, evidence.packagedCa],
+    [outputs.nativeInventory,
+      `${canonicalAndroidEvidence(nativeLibraryInventoryEvidence(evidence.scan))}\n`],
+    [outputs.bundle, evidence.bundle],
+    [outputs.scan, `${canonicalAndroidEvidence(evidence.scan)}\n`],
+  ], io);
+  return evidence.scan;
 }
 
 export function validateAndroidDebugScan({
-  apk, ca, scan, manifest, network, packagedCa, decoders,
+  apk, ca, scan, manifest, network, packagedCa, bundle, decoders,
 }) {
   assertRegularAndroidArtifact(scan, 1024 * 1024, 'Android debug scan');
   const expected = JSON.parse(fs.readFileSync(scan, 'utf8'));
@@ -382,8 +481,10 @@ export function validateAndroidDebugScan({
     [manifest, Buffer.from(actual.manifest), 'manifest'],
     [network, Buffer.from(actual.network), 'network security config'],
     [packagedCa, actual.packagedCa, 'run CA resource'],
+    [bundle, actual.bundle, 'embedded JS bundle'],
   ]) {
-    assertRegularAndroidArtifact(file, 4 * 1024 * 1024, `Retained Debug APK ${label}`);
+    const maximum = label === 'embedded JS bundle' ? MAX_DEBUG_BUNDLE_BYTES : 4 * 1024 * 1024;
+    assertRegularAndroidArtifact(file, maximum, `Retained Debug APK ${label}`);
     if (!fs.readFileSync(file).equals(bytes)) {
       throw new Error(`Retained Debug APK ${label} differs from package evidence`);
     }
@@ -408,18 +509,17 @@ if (isMain) {
       ca: option(arguments_, '--ca'),
     };
     if (command === 'create') {
-      const evidence = inspectAndroidDebugPackage(input);
-      writePrivateFile(option(arguments_, '--manifest-output'), evidence.manifest);
-      writePrivateFile(option(arguments_, '--network-output'), evidence.network);
-      writePrivateFile(option(arguments_, '--ca-output'), evidence.packagedCa);
-      writePrivateFile(
-        option(arguments_, '--native-inventory-output'),
-        `${canonicalAndroidEvidence(nativeLibraryInventoryEvidence(evidence.scan))}\n`,
-      );
-      writePrivateFile(
-        option(arguments_, '--output'),
-        `${canonicalAndroidEvidence(evidence.scan)}\n`,
-      );
+      createAndroidDebugEvidence({
+        ...input,
+        outputs: {
+          manifest: option(arguments_, '--manifest-output'),
+          network: option(arguments_, '--network-output'),
+          packagedCa: option(arguments_, '--ca-output'),
+          nativeInventory: option(arguments_, '--native-inventory-output'),
+          bundle: option(arguments_, '--bundle-output'),
+          scan: option(arguments_, '--output'),
+        },
+      });
     } else if (command === 'validate') {
       validateAndroidDebugScan({
         ...input,
@@ -427,6 +527,7 @@ if (isMain) {
         manifest: option(arguments_, '--manifest'),
         network: option(arguments_, '--network'),
         packagedCa: option(arguments_, '--packaged-ca'),
+        bundle: option(arguments_, '--bundle'),
       });
     } else {
       throw new Error('Expected create or validate');

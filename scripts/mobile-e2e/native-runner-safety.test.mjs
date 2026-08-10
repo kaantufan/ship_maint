@@ -74,12 +74,18 @@ test('parent selects exactly one native platform and cleans Android ownership be
 test('Android canonical evidence retains exact debug and release packages and their package-derived scans', () => {
   const runner = read('scripts/mobile-e2e/run-local.sh');
   for (const artifact of [
-    'android-debug-scan.json', 'neryth-debug.apk',
+    'android-debug-scan.json', 'index.android.bundle', 'neryth-debug.apk',
     'android-release-scan.json', 'neryth-release-boundary.apk', 'neryth-release-boundary.aab',
   ]) {
     const escaped = artifact.replaceAll('.', '\\.');
     assert.match(runner, new RegExp(`${escaped}:${escaped}`));
   }
+  const androidRunner = read('scripts/mobile-e2e/run-android-emulator.sh');
+  const debugScan = androidRunner.indexOf('android-debug-scan.mjs" create');
+  const markerCheck = androidRunner.indexOf('for marker in NERYTH_DISPOSABLE_MOBILE_E2E');
+  assert.ok(debugScan > 0 && markerCheck > debugScan);
+  assert.match(androidRunner.slice(debugScan, markerCheck), /--bundle-output "\$native_dir\/index\.android\.bundle"/);
+  assert.doesNotMatch(androidRunner.slice(0, markerCheck), /unzip -p[^\n]*index\.android\.bundle/);
 });
 
 test('generated CNG cleanup deletes only a marked, ignored, run-owned mobile/ios tree', () => {

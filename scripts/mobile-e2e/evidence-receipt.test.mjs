@@ -213,7 +213,7 @@ function addAndroidNativeEvidence(state) {
     application: {
       package: 'com.neryth.cmms', configuration: 'Debug', embeddedBundle: true,
       nativeAbis: ['arm64-v8a'],
-      apkSha256: digest, jsBundleSha256: digest,
+      apkSha256: digest, jsBundleSha256: digest, jsBundleBytes: 4 * 1024 * 1024,
       manifestSha256: sha256(fs.readFileSync(path.join(state.root, 'android-debug-manifest.xml'))),
       networkSecurityConfigSha256: sha256(fs.readFileSync(path.join(state.root, 'android-debug-network-security.xml'))),
       nativeLibrariesInventorySha256: sha256(fs.readFileSync(path.join(state.root, 'android-native-libs-sha256.json'))),
@@ -329,6 +329,18 @@ test('receipt rejects missing AAB evidence and oversized release packages before
     fs.truncateSync(path.join(state.root, 'neryth-release-boundary.apk'), 180 * 1024 * 1024);
     fs.truncateSync(path.join(state.root, 'neryth-release-boundary.aab'), 109 * 1024 * 1024);
     assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /aggregate size/);
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('receipt requires complete bounded Debug bundle evidence before native validation', () => {
+  const state = fixture();
+  try {
+    fs.writeFileSync(path.join(state.root, 'android-debug-scan.json'), '{}');
+    fs.writeFileSync(path.join(state.root, 'neryth-debug.apk'), 'PK');
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /incomplete/);
+    fs.writeFileSync(path.join(state.root, 'index.android.bundle'), 'bundle');
+    fs.truncateSync(path.join(state.root, 'index.android.bundle'), (32 * 1024 * 1024) + 1);
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /bounded size/);
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 

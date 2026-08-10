@@ -5,8 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import zlib from 'node:zlib';
 
 import {
+  createAndroidDebugEvidence,
   inspectAndroidDebugPackage,
   nativeLibraryInventoryEvidence,
   validateAndroidDebugScan,
@@ -77,6 +79,60 @@ function storedZip(file, entries) {
   fs.writeFileSync(file, Buffer.concat([...local, centralBytes, eocd]), { mode: 0o600 });
 }
 
+function zipWithDeflatedEntries(file, entries, deflatedNames) {
+  const local = [];
+  const central = [];
+  let offset = 0;
+  for (const [name, value] of entries) {
+    const nameBytes = Buffer.from(name);
+    const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value);
+    const method = deflatedNames.has(name) ? 8 : 0;
+    const compressedBytes = method === 8 ? zlib.deflateRawSync(bytes) : bytes;
+    const crc = crc32(bytes);
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(method, 8);
+    localHeader.writeUInt32LE(crc, 14);
+    localHeader.writeUInt32LE(compressedBytes.length, 18);
+    localHeader.writeUInt32LE(bytes.length, 22);
+    localHeader.writeUInt16LE(nameBytes.length, 26);
+    local.push(localHeader, nameBytes, compressedBytes);
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(0x031e, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(method, 10);
+    centralHeader.writeUInt32LE(crc, 16);
+    centralHeader.writeUInt32LE(compressedBytes.length, 20);
+    centralHeader.writeUInt32LE(bytes.length, 24);
+    centralHeader.writeUInt16LE(nameBytes.length, 28);
+    centralHeader.writeUInt32LE((0o100600 << 16) >>> 0, 38);
+    centralHeader.writeUInt32LE(offset, 42);
+    central.push(centralHeader, nameBytes);
+    offset += localHeader.length + nameBytes.length + compressedBytes.length;
+  }
+  const centralBytes = Buffer.concat(central);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralBytes.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  fs.writeFileSync(file, Buffer.concat([...local, centralBytes, eocd]), { mode: 0o600 });
+}
+
+function outputPaths(root) {
+  return {
+    manifest: path.join(root, 'manifest.xml'),
+    network: path.join(root, 'network.xml'),
+    packagedCa: path.join(root, 'packaged-ca.crt'),
+    nativeInventory: path.join(root, 'native-inventory.json'),
+    bundle: path.join(root, 'index.android.bundle'),
+    scan: path.join(root, 'scan.json'),
+  };
+}
+
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-debug-scan-'));
   fs.chmodSync(root, 0o700);
@@ -139,15 +195,135 @@ test('debug scan binds packaged manifest resource table, strict trust config and
     const manifest = path.join(state.root, 'manifest.xml');
     const network = path.join(state.root, 'network.xml');
     const packagedCa = path.join(state.root, 'packaged-ca.crt');
+    const bundle = path.join(state.root, 'index.android.bundle');
     fs.writeFileSync(scan, JSON.stringify(evidence.scan), { mode: 0o600 });
     fs.writeFileSync(manifest, evidence.manifest, { mode: 0o600 });
     fs.writeFileSync(network, evidence.network, { mode: 0o600 });
     fs.writeFileSync(packagedCa, evidence.packagedCa, { mode: 0o600 });
+    fs.writeFileSync(bundle, evidence.bundle, { mode: 0o600 });
     assert.equal(validateAndroidDebugScan({
-      ...state, scan, manifest, network, packagedCa,
+      ...state, scan, manifest, network, packagedCa, bundle,
     }).status, 'PASS');
   } finally {
     fs.rmSync(state.root, { recursive: true, force: true });
+  }
+});
+
+test('debug scan emits the exact validated bundle through private transactional outputs', () => {
+  const state = fixture();
+  try {
+    const outputs = outputPaths(state.root);
+    const scan = createAndroidDebugEvidence({ ...state, outputs });
+    const bundle = fs.readFileSync(outputs.bundle);
+    assert.equal(bundle.toString(), 'NERYTH_DISPOSABLE_ANDROID_EMBEDDED_DEBUG');
+    assert.equal(fs.statSync(outputs.bundle).mode & 0o777, 0o600);
+    assert.equal(scan.apk.jsBundleBytes, bundle.length);
+    assert.equal(scan.apk.jsBundleSha256, crypto.createHash('sha256').update(bundle).digest('hex'));
+    assert.equal(
+      validateAndroidDebugScan({
+        ...state,
+        scan: outputs.scan,
+        manifest: outputs.manifest,
+        network: outputs.network,
+        packagedCa: outputs.packagedCa,
+        bundle: outputs.bundle,
+      }).status,
+      'PASS',
+    );
+  } finally {
+    fs.rmSync(state.root, { recursive: true, force: true });
+  }
+});
+
+test('debug scan rejects unsafe bundles before creating any output', () => {
+  const mutations = [
+    (state) => zipWithDeflatedEntries(
+      state.apk,
+      state.entries.map(([name, value]) => [
+        name, name === 'assets/index.android.bundle' ? Buffer.alloc(4 * 1024 * 1024) : value,
+      ]),
+      new Set(['assets/index.android.bundle']),
+    ),
+    (state) => storedZip(state.apk, state.entries.map(([name, value]) => [
+      name, name === 'assets/index.android.bundle' ? Buffer.alloc((32 * 1024 * 1024) + 1) : value,
+    ])),
+    (state) => storedZip(state.apk, [...state.entries, [
+      'assets/index.android.bundle', 'duplicate-bundle',
+    ]]),
+    (state) => {
+      storedZip(state.apk, state.entries);
+      const archive = fs.readFileSync(state.apk);
+      const marker = archive.indexOf(Buffer.from('NERYTH_DISPOSABLE_ANDROID_EMBEDDED_DEBUG'));
+      archive[marker] ^= 0xff;
+      fs.writeFileSync(state.apk, archive);
+    },
+    (state) => {
+      storedZip(state.apk, state.entries);
+      fs.truncateSync(state.apk, fs.statSync(state.apk).size - 1);
+    },
+  ];
+  for (const mutate of mutations) {
+    const state = fixture();
+    try {
+      mutate(state);
+      const outputs = outputPaths(state.root);
+      assert.throws(() => createAndroidDebugEvidence({ ...state, outputs }));
+      assert.deepEqual(
+        Object.values(outputs).filter((file) => fs.existsSync(file)),
+        [],
+      );
+    } finally {
+      fs.rmSync(state.root, { recursive: true, force: true });
+    }
+  }
+});
+
+test('debug scan rejects a symlink output and cleans a partial transactional write', () => {
+  const symlinkState = fixture();
+  try {
+    const outputs = outputPaths(symlinkState.root);
+    const victim = path.join(symlinkState.root, 'victim');
+    fs.writeFileSync(victim, 'unchanged');
+    fs.symlinkSync(victim, outputs.bundle);
+    assert.throws(
+      () => createAndroidDebugEvidence({ ...symlinkState, outputs }),
+      /output already exists/,
+    );
+    assert.equal(fs.readFileSync(victim, 'utf8'), 'unchanged');
+    assert.deepEqual(
+      Object.values(outputs).filter((file) => file !== outputs.bundle && fs.existsSync(file)),
+      [],
+    );
+  } finally {
+    fs.rmSync(symlinkState.root, { recursive: true, force: true });
+  }
+
+  const partialState = fixture();
+  try {
+    const outputs = outputPaths(partialState.root);
+    let writes = 0;
+    const io = {
+      ...fs,
+      constants: fs.constants,
+      writeFileSync(descriptor, value) {
+        writes += 1;
+        if (writes === 5) {
+          fs.writeSync(descriptor, Buffer.from(value).subarray(0, 8));
+          throw new Error('injected partial bundle write');
+        }
+        fs.writeFileSync(descriptor, value);
+      },
+    };
+    assert.throws(
+      () => createAndroidDebugEvidence({ ...partialState, outputs, io }),
+      /injected partial bundle write/,
+    );
+    assert.deepEqual(
+      Object.values(outputs).filter((file) => fs.existsSync(file)),
+      [],
+    );
+  } finally {
+    fs.rmSync(partialState.root, { recursive: true, force: true });
   }
 });
 
@@ -340,14 +516,16 @@ test('debug scan validation rejects scan hashes and retained package-derived art
     const manifest = path.join(state.root, 'manifest.xml');
     const network = path.join(state.root, 'network.xml');
     const packagedCa = path.join(state.root, 'packaged-ca.crt');
+    const bundle = path.join(state.root, 'index.android.bundle');
     const tampered = structuredClone(evidence.scan);
     tampered.apk.sha256 = 'f'.repeat(64);
     fs.writeFileSync(scan, JSON.stringify(tampered), { mode: 0o600 });
     fs.writeFileSync(manifest, evidence.manifest, { mode: 0o600 });
     fs.writeFileSync(network, evidence.network, { mode: 0o600 });
     fs.writeFileSync(packagedCa, evidence.packagedCa, { mode: 0o600 });
+    fs.writeFileSync(bundle, evidence.bundle, { mode: 0o600 });
     assert.throws(() => validateAndroidDebugScan({
-      ...state, scan, manifest, network, packagedCa,
+      ...state, scan, manifest, network, packagedCa, bundle,
     }), /does not match/);
     for (const mutate of [
       (value) => { value.semantics.nativeLibraries.inventory[0].path = 'lib/arm64-v8a/libother.so'; },
@@ -358,21 +536,26 @@ test('debug scan validation rejects scan hashes and retained package-derived art
       mutate(changed);
       fs.writeFileSync(scan, JSON.stringify(changed), { mode: 0o600 });
       assert.throws(() => validateAndroidDebugScan({
-        ...state, scan, manifest, network, packagedCa,
+        ...state, scan, manifest, network, packagedCa, bundle,
       }), /does not match/);
     }
     fs.writeFileSync(scan, JSON.stringify(evidence.scan), { mode: 0o600 });
     fs.appendFileSync(network, '<!-- drift -->');
     assert.throws(() => validateAndroidDebugScan({
-      ...state, scan, manifest, network, packagedCa,
+      ...state, scan, manifest, network, packagedCa, bundle,
     }), /differs from package evidence/);
     fs.writeFileSync(network, evidence.network);
+    fs.appendFileSync(bundle, 'bundle drift');
+    assert.throws(() => validateAndroidDebugScan({
+      ...state, scan, manifest, network, packagedCa, bundle,
+    }), /differs from package evidence/);
+    fs.writeFileSync(bundle, evidence.bundle);
     storedZip(state.apk, state.entries.map(([name, bytes]) => [
       name,
       name === 'lib/arm64-v8a/libneryth.so' ? 'changed-native-library' : bytes,
     ]));
     assert.throws(() => validateAndroidDebugScan({
-      ...state, scan, manifest, network, packagedCa,
+      ...state, scan, manifest, network, packagedCa, bundle,
     }), /does not match/);
   } finally {
     fs.rmSync(state.root, { recursive: true, force: true });

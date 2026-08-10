@@ -301,6 +301,7 @@ test('Android diagnostic evidence preserves only exact platform-bound artifact h
       platform: 'ANDROID_EMULATOR',
       application: {
         package: 'com.neryth.cmms', apkSha256: trusted, jsBundleSha256: trusted,
+        jsBundleBytes: 4 * 1024 * 1024,
         manifestSha256: trusted, networkSecurityConfigSha256: trusted,
         debugPackageScanSha256: debugPackageScan,
         nativeLibrariesInventorySha256: trusted, nativeAbis: ['arm64-v8a'],

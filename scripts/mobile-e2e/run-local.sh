@@ -274,6 +274,7 @@ cleanup() {
         "$native_dir/android-avd-config.ini:android-avd-config.ini" \
         "$native_dir/android-final.png:android-final.png" \
         "$native_dir/android-debug-scan.json:android-debug-scan.json" \
+        "$native_dir/index.android.bundle:index.android.bundle" \
         "$native_dir/neryth-debug.apk:neryth-debug.apk" \
         "$native_dir/android-release-scan.json:android-release-scan.json" \
         "$native_dir/neryth-release-boundary.apk:neryth-release-boundary.apk" \

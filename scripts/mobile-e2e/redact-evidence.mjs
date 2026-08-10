@@ -146,6 +146,9 @@ function validatedArtifactContext(inputPath, input) {
       && Array.isArray(value.application?.nativeAbis)
       && value.application.nativeAbis.length === 1
       && value.application.nativeAbis[0] === 'arm64-v8a'
+      && Number.isSafeInteger(value.application?.jsBundleBytes)
+      && value.application.jsBundleBytes > 0
+      && value.application.jsBundleBytes <= 32 * 1024 * 1024
       && (value.status === 'PASS'
         ? value.cameraFixture?.expectedSanitizedSha256 !== '0'.repeat(64)
         : value.cameraFixture?.expectedSanitizedSha256 === '0'.repeat(64));

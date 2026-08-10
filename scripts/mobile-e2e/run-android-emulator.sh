@@ -238,8 +238,6 @@ debug_apk="$native_dir/neryth-debug.apk"
 [[ -f "$debug_apk_source" && ! -L "$debug_apk_source" ]] || mobile_e2e_die 'Android Debug APK is missing'
 cp "$debug_apk_source" "$debug_apk"
 chmod 600 "$debug_apk"
-unzip -p "$debug_apk" assets/index.android.bundle >"$native_dir/index.android.bundle"
-[[ -s "$native_dir/index.android.bundle" ]] || mobile_e2e_die 'Android Debug APK has no embedded JS bundle'
 node "$script_dir/android-debug-scan.mjs" create \
   --apk "$debug_apk" \
   --ca "$run_ca_cert_file" \
@@ -247,7 +245,9 @@ node "$script_dir/android-debug-scan.mjs" create \
   --network-output "$native_dir/android-debug-network-security.xml" \
   --ca-output "$native_dir/android-debug-ca.crt" \
   --native-inventory-output "$native_dir/android-native-libs-sha256.json" \
+  --bundle-output "$native_dir/index.android.bundle" \
   --output "$native_dir/android-debug-scan.json"
+[[ -s "$native_dir/index.android.bundle" ]] || mobile_e2e_die 'Android Debug scanner emitted no embedded JS bundle'
 
 for marker in NERYTH_DISPOSABLE_MOBILE_E2E NERYTH_DISPOSABLE_SIMULATOR_UNLOCK \
   NERYTH_DISPOSABLE_ANDROID_EMBEDDED_DEBUG; do
@@ -465,6 +465,7 @@ fi
 
 debug_apk_sha="$(shasum -a 256 "$debug_apk" | awk '{print $1}')"
 bundle_sha="$(shasum -a 256 "$native_dir/index.android.bundle" | awk '{print $1}')"
+bundle_bytes="$(wc -c <"$native_dir/index.android.bundle" | tr -d '[:space:]')"
 debug_manifest_sha="$(shasum -a 256 "$native_dir/android-debug-manifest.xml" | awk '{print $1}')"
 debug_network_sha="$(shasum -a 256 "$native_dir/android-debug-network-security.xml" | awk '{print $1}')"
 debug_ca_resource_sha="$(shasum -a 256 "$native_dir/android-debug-ca.crt" | awk '{print $1}')"
@@ -479,46 +480,46 @@ chmod 600 "$native_dir/android-avd-config.ini"
 screenshot_sha="$(shasum -a 256 "$native_dir/android-final.png" | awk '{print $1}')"
 fixture_source_sha="$(node -e 'const v=require(process.argv[1]);process.stdout.write(v.sourceSha256)' "$fixture_path")"
 node - "$native_dir/native-summary.json" "$serial" "$avd_name" "$port" "$guest_api" "$guest_abi" \
-  "$debug_apk_sha" "$bundle_sha" "$debug_manifest_sha" "$debug_network_sha" "$native_libraries_inventory_sha" "$sdk_inventory_sha" \
+  "$debug_apk_sha" "$bundle_sha" "$bundle_bytes" "$debug_manifest_sha" "$debug_network_sha" "$native_libraries_inventory_sha" "$sdk_inventory_sha" \
   "$debug_ca_resource_sha" "$ca_fingerprint" "$debug_scan_sha" "$native_dir/android-release-scan.json" "$release_scan_sha" \
   "$reverse_sha" "$avd_config_sha" "$screenshot_sha" "$fixture_source_sha" \
   "$camera_hash_status" <<'NODE'
 const fs = require('node:fs');
-const releaseScan = JSON.parse(fs.readFileSync(process.argv[17], 'utf8'));
+const releaseScan = JSON.parse(fs.readFileSync(process.argv[18], 'utf8'));
 const value = {
-  schemaVersion: 1, status: process.argv[23], sourceCommit: process.env.NERYTH_MOBILE_E2E_SOURCE_COMMIT,
+  schemaVersion: 1, status: process.argv[24], sourceCommit: process.env.NERYTH_MOBILE_E2E_SOURCE_COMMIT,
   nativeStartedAt: process.env.NERYTH_MOBILE_E2E_NATIVE_STARTED_AT, platform: 'ANDROID_EMULATOR',
   application: {
     package: 'com.neryth.cmms', configuration: 'Debug', embeddedBundle: true,
     nativeAbis: ['arm64-v8a'],
-    apkSha256: process.argv[8], jsBundleSha256: process.argv[9], manifestSha256: process.argv[10],
-    networkSecurityConfigSha256: process.argv[11], nativeLibrariesInventorySha256: process.argv[12],
-    debugPackageScanSha256: process.argv[16],
+    apkSha256: process.argv[8], jsBundleSha256: process.argv[9], jsBundleBytes: Number(process.argv[10]),
+    manifestSha256: process.argv[11], networkSecurityConfigSha256: process.argv[12],
+    nativeLibrariesInventorySha256: process.argv[13], debugPackageScanSha256: process.argv[17],
   },
   emulator: {
     serial: process.argv[3], name: process.argv[4], port: Number(process.argv[5]),
-    api: Number(process.argv[6]), abi: process.argv[7], owned: true, configSha256: process.argv[20],
+    api: Number(process.argv[6]), abi: process.argv[7], owned: true, configSha256: process.argv[21],
   },
   toolchain: {
-    androidSdkRoot: process.env.ANDROID_SDK_ROOT, androidSdkInventorySha256: process.argv[13],
+    androidSdkRoot: process.env.ANDROID_SDK_ROOT, androidSdkInventorySha256: process.argv[14],
     maestro: '2.8.0', javaMajor: 17, node: '22.13.0',
   },
   debugTrust: {
-    cleartext: false, userCaTrusted: false, runCaResourceSha256: process.argv[14],
-    runCaFingerprintSha256: process.argv[15],
+    cleartext: false, userCaTrusted: false, runCaResourceSha256: process.argv[15],
+    runCaFingerprintSha256: process.argv[16],
   },
   releaseBoundary: {
     nonStoreBoundaryOnly: true, releaseCredentialClaimed: false, cleartext: false, debugCaPresent: false,
-    releaseScanSha256: process.argv[18], manifestSha256: releaseScan.apk.manifestSha256,
+    releaseScanSha256: process.argv[19], manifestSha256: releaseScan.apk.manifestSha256,
     networkSecurityConfigSha256: releaseScan.apk.networkSecurityConfigSha256,
     aabManifestSha256: releaseScan.aab.manifestSha256,
     aabNetworkSecurityConfigSha256: releaseScan.aab.networkSecurityConfigSha256,
     jsBundleSha256: releaseScan.apk.jsBundleSha256,
     apkSha256: releaseScan.apk.sha256, aabSha256: releaseScan.aab.sha256,
   },
-  connectivity: { gatewayHost: '127.0.0.1', reverseReceiptSha256: process.argv[19] },
+  connectivity: { gatewayHost: '127.0.0.1', reverseReceiptSha256: process.argv[20] },
   cameraFixture: {
-    sourceSha256: process.argv[22],
+    sourceSha256: process.argv[23],
     expectedSanitizedSha256: process.env.NERYTH_MOBILE_E2E_EXPECTED_ATTACHMENT_SHA256,
     exifExpected: false,
   },
@@ -526,7 +527,7 @@ const value = {
   boundaries: {
     airplaneModeClaimed: false, biometricAuthenticationClaimed: false,
     physicalCameraClaimed: false, plaintextCameraCacheEmpty: true, transportMarkerCleared: true,
-    finalScreenshotSha256: process.argv[21],
+    finalScreenshotSha256: process.argv[22],
   },
 };
 fs.writeFileSync(process.argv[2], `${JSON.stringify(value)}\n`, { mode: 0o600, flag: 'wx' });

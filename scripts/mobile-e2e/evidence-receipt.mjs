@@ -300,7 +300,9 @@ function artifactHashes(directory, receiptName) {
   const releaseNames = new Set([
     'android-release-scan.json', 'neryth-release-boundary.apk', 'neryth-release-boundary.aab',
   ]);
-  const debugNames = new Set(['android-debug-scan.json', 'neryth-debug.apk']);
+  const debugNames = new Set([
+    'android-debug-scan.json', 'index.android.bundle', 'neryth-debug.apk',
+  ]);
   const releaseEntries = entries.filter((entry) => releaseNames.has(entry.name));
   const debugEntries = entries.filter((entry) => debugNames.has(entry.name));
   if (releaseEntries.length !== 0 && releaseEntries.length !== releaseNames.size) {
@@ -311,7 +313,7 @@ function artifactHashes(directory, receiptName) {
   }
   const maximumEntries = 32
     + (releaseEntries.length === releaseNames.size ? 1 : 0)
-    + (debugEntries.length === debugNames.size ? 2 : 0);
+    + (debugEntries.length === debugNames.size ? 3 : 0);
   if (entries.length === 0 || entries.length > maximumEntries) throw new Error('Receipt artifact inventory is empty or too large');
   const artifacts = {};
   let releasePackageBytes = 0;
@@ -329,6 +331,8 @@ function artifactHashes(directory, receiptName) {
         ? 112 * 1024 * 1024
         : entry.name === 'neryth-debug.apk'
           ? 192 * 1024 * 1024
+          : entry.name === 'index.android.bundle'
+            ? 32 * 1024 * 1024
         : 16 * 1024 * 1024;
     if (stat.size === 0 || stat.size > maximumBytes) throw new Error('Receipt artifact exceeds bounded size');
     if (releasePackage) releasePackageBytes += stat.size;
@@ -518,6 +522,7 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
   requireNativeArtifacts(artifactDirectory, [
     'android-emulator.json', 'android-emulator-cleanup.json', 'generated-android-cleanup.json',
     'android-sdk-inventory.json', 'android-debug-manifest.xml', 'android-debug-scan.json',
+    'index.android.bundle',
     'neryth-debug.apk', 'android-release-scan.json',
     'neryth-release-boundary.apk', 'neryth-release-boundary.aab',
     'android-native-libs-sha256.json', 'android-adb-reverse.txt', 'android-avd-config.ini',
@@ -544,6 +549,7 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
     manifest: path.join(artifactDirectory, 'android-debug-manifest.xml'),
     network: path.join(artifactDirectory, 'android-debug-network-security.xml'),
     packagedCa: path.join(artifactDirectory, 'android-debug-ca.crt'),
+    bundle: path.join(artifactDirectory, 'index.android.bundle'),
   });
   const releaseScanPath = path.join(artifactDirectory, 'android-release-scan.json');
   const releaseScan = validateAndroidReleaseScan({
@@ -586,6 +592,11 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
       || summary.application?.apkSha256 !== debugScan.apk.sha256
       || summary.application?.jsBundleSha256 === '0'.repeat(64)
       || summary.application?.jsBundleSha256 !== debugScan.apk.jsBundleSha256
+      || summary.application?.jsBundleSha256
+        !== fileSha256(path.join(artifactDirectory, 'index.android.bundle'))
+      || summary.application?.jsBundleBytes !== debugScan.apk.jsBundleBytes
+      || summary.application?.jsBundleBytes
+        !== fs.lstatSync(path.join(artifactDirectory, 'index.android.bundle')).size
       || summary.application?.manifestSha256 !== debugScan.apk.manifestSha256
       || summary.application?.networkSecurityConfigSha256 !== debugScan.apk.networkSecurityConfigSha256
       || summary.application?.debugPackageScanSha256 !== fileSha256(debugScanPath)
@@ -743,7 +754,7 @@ function validateBoundArtifacts(receipt, artifactDirectory) {
     validateAndroidCleanupArtifact(receipt, artifactDirectory);
   }
   const androidPackageArtifacts = [
-    'android-debug-scan.json', 'neryth-debug.apk',
+    'android-debug-scan.json', 'index.android.bundle', 'neryth-debug.apk',
     'android-release-scan.json', 'neryth-release-boundary.apk', 'neryth-release-boundary.aab',
   ].filter((name) => fs.existsSync(path.join(artifactDirectory, name)));
   if (androidPackageArtifacts.length > 0 && receipt.native.platform !== 'ANDROID_EMULATOR') {
