@@ -230,6 +230,7 @@ test('Android diagnostic evidence preserves only exact platform-bound artifact h
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-redactor-android-'));
   try {
     const trusted = crypto.randomBytes(32).toString('hex');
+    const debugPackageScan = crypto.randomBytes(32).toString('hex');
     const spoofed = crypto.randomBytes(32).toString('hex');
     const zero = '0'.repeat(64);
     const runNonce = crypto.randomBytes(16).toString('hex');
@@ -242,7 +243,8 @@ test('Android diagnostic evidence preserves only exact platform-bound artifact h
       application: {
         package: 'com.neryth.cmms', apkSha256: trusted, jsBundleSha256: trusted,
         manifestSha256: trusted, networkSecurityConfigSha256: trusted,
-        nativeLibrariesInventorySha256: trusted,
+        debugPackageScanSha256: debugPackageScan,
+        nativeLibrariesInventorySha256: trusted, nativeAbis: ['arm64-v8a'],
       },
       emulator: {
         name: `neryth_e2e_${runNonce}_phone`, serial: `emulator-${port}`, port,
@@ -266,7 +268,19 @@ test('Android diagnostic evidence preserves only exact platform-bound artifact h
     redactEvidenceFile(summaryInput, summaryOutput);
     const redactedSummary = fs.readFileSync(summaryOutput, 'utf8');
     assert.match(redactedSummary, new RegExp(trusted));
+    assert.match(redactedSummary, new RegExp(debugPackageScan));
     assert.doesNotMatch(redactedSummary, new RegExp(spoofed));
+
+    for (const nativeAbis of [undefined, null, [], ['x86_64'], ['arm64-v8a', 'x86_64']]) {
+      fs.writeFileSync(summaryInput, JSON.stringify({
+        ...summary,
+        application: { ...summary.application, nativeAbis },
+      }), { mode: 0o600 });
+      assert.throws(
+        () => redactEvidenceFile(summaryInput, summaryOutput),
+        /Native summary evidence failed its schema boundary/,
+      );
+    }
 
     const databaseInput = path.join(root, 'native-db-verification.json');
     const databaseOutput = path.join(root, 'native-db-verification.redacted.json');

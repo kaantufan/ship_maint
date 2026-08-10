@@ -142,6 +142,9 @@ function validatedArtifactContext(inputPath, input) {
     const android = value.platform === 'ANDROID_EMULATOR'
       && ['PASS', 'EXPECTED_HASH_UNPINNED'].includes(value.status)
       && value.application?.package === 'com.neryth.cmms'
+      && Array.isArray(value.application?.nativeAbis)
+      && value.application.nativeAbis.length === 1
+      && value.application.nativeAbis[0] === 'arm64-v8a'
       && (value.status === 'PASS'
         ? value.cameraFixture?.expectedSanitizedSha256 !== '0'.repeat(64)
         : value.cameraFixture?.expectedSanitizedSha256 === '0'.repeat(64));
@@ -155,6 +158,7 @@ function validatedArtifactContext(inputPath, input) {
     ] : [
       value.application.apkSha256, value.application.jsBundleSha256,
       value.application.manifestSha256, value.application.networkSecurityConfigSha256,
+      value.application.debugPackageScanSha256,
       value.application.nativeLibrariesInventorySha256, value.emulator?.configSha256,
       value.toolchain?.androidSdkInventorySha256, value.debugTrust?.runCaResourceSha256,
       value.debugTrust?.runCaFingerprintSha256, value.releaseBoundary?.manifestSha256,
