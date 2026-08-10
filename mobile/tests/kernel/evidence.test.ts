@@ -93,6 +93,9 @@ class Database implements SqlDatabase {
       this.uploadAttempt.state = 'RETRYABLE';
       this.uploadAttempt.retry_at = params[0];
     }
+    if (this.uploadAttempt && sql.includes("state='COMPLETING'")) {
+      this.uploadAttempt.state = 'COMPLETING';
+    }
     if (this.uploadAttempt && sql.includes("state='COMPLETE'")) {
       this.uploadAttempt.state = 'COMPLETE';
       this.uploadAttempt.retry_at = null;
@@ -128,6 +131,51 @@ const scope = {
   facilityId: '00000000-0000-4000-8000-000000000003',
   workOrderId: '00000000-0000-4000-8000-000000000004',
 };
+
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((resolver) => { resolve = resolver; });
+  return { promise, resolve };
+}
+
+function uploadFixture(localSuffix: string, hashCharacter: string) {
+  const localId = `00000000-0000-4000-8000-${localSuffix}`;
+  const attachmentId = `00000000-0000-4000-8000-${String(Number(localSuffix) + 100).padStart(12, '0')}`;
+  const evidence = {
+    ...scope,
+    localId,
+    clientEvidenceId: localId,
+    idempotencyKey: localId,
+    opaqueFileName: `${localId}.bin`,
+    mimeType: 'image/jpeg' as const,
+    plaintextSha256: hashCharacter.repeat(64),
+    plaintextByteSize: 100,
+    ciphertextByteSize: 128,
+    state: 'READY' as const,
+    createdAt: '2026-08-05T00:00:00.000Z',
+  };
+  const descriptor = {
+    protocolVersion: 2,
+    schemaVersion: 1,
+    attachmentId,
+    companyId: scope.companyId,
+    facilityId: scope.facilityId,
+    entityType: 'WorkOrder',
+    entityId: scope.workOrderId,
+    fileName: 'evidence.jpg',
+    mimeType: 'image/jpeg',
+    byteSize: 100,
+    sha256: hashCharacter.repeat(64),
+    state: 'UPLOADING',
+    createdAt: '2026-08-05T00:00:00.000Z',
+  } as const;
+  return {
+    attachmentId,
+    evidence,
+    descriptor,
+    request: buildEvidenceInitRequest({ protocolVersion: 2, schemaVersion: 1, evidence }),
+  };
+}
 
 describe('private evidence pipeline', () => {
   it('accepts a structurally valid metadata-free JPEG and hashes plaintext', () => {
@@ -382,7 +430,7 @@ describe('private evidence pipeline', () => {
         byteSize: 100, sha256: 'a'.repeat(64),
       },
       plaintext: new Uint8Array(100), maxStatusPolls: 2, waitForPoll: async () => undefined,
-      database, evidence,
+      database, evidence, isRuntimeCurrent: () => true,
       transport: {
         init: async () => ({
           descriptor: descriptor as never,
@@ -414,7 +462,7 @@ describe('private evidence pipeline', () => {
     const database = new Database();
     const result = await uploadSanitizedEvidence({
       request: buildEvidenceInitRequest({ protocolVersion: 2, schemaVersion: 1, evidence }),
-      plaintext: new Uint8Array(100), maxStatusPolls: 1, database, evidence,
+      plaintext: new Uint8Array(100), maxStatusPolls: 1, database, evidence, isRuntimeCurrent: () => true,
       transport: {
         init: async () => ({
           descriptor: {
@@ -470,6 +518,209 @@ describe('private evidence pipeline', () => {
     expect(database.runs.some(({ sql }) => sql.includes("state='RETRYABLE'"))).toBe(false);
   });
 
+  it('does not persist an upload attempt when the runtime is fenced during initialization', async () => {
+    const fixture = uploadFixture('000000000101', '1');
+    const database = new Database();
+    const initStarted = deferred<void>();
+    const initResult = deferred<{
+      descriptor: never;
+      multipartIntent: { uploadId: string; expiresAt: string; parts: { partNumber: number; url: string }[] };
+      initializationStatus: 'READY';
+      retryable: false;
+    }>();
+    const checkpoint = jest.fn(async () => undefined);
+    let current = true;
+    const uploadPart = jest.fn(async () => 'etag-must-not-run');
+    const complete = jest.fn();
+    const uploading = uploadSanitizedEvidence({
+      transport: {
+        init: async () => {
+          initStarted.resolve();
+          return initResult.promise;
+        },
+        uploadPart,
+        complete,
+      },
+      request: fixture.request,
+      plaintext: new Uint8Array(100),
+      database,
+      evidence: fixture.evidence,
+      checkpoint,
+      isRuntimeCurrent: () => current,
+    });
+    const rejection = expect(uploading).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    await initStarted.promise;
+
+    current = false;
+    initResult.resolve({
+      descriptor: fixture.descriptor as never,
+      multipartIntent: {
+        uploadId: 'upload-delayed-init',
+        expiresAt: '2026-08-05T01:00:00.000Z',
+        parts: [{ partNumber: 1, url: 'https://provider.example/init' }],
+      },
+      initializationStatus: 'READY',
+      retryable: false,
+    });
+
+    await rejection;
+    expect(database.runs).toHaveLength(0);
+    expect(database.uploadAttempt).toBeNull();
+    expect(uploadPart).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
+    expect(checkpoint).not.toHaveBeenCalled();
+  });
+
+  it('does not persist an upload attempt or checkpoint when fenced during provider upload', async () => {
+    const fixture = uploadFixture('000000000102', '2');
+    const database = new Database();
+    const partStarted = deferred<void>();
+    const partResult = deferred<string>();
+    const checkpoint = jest.fn(async () => undefined);
+    let current = true;
+    const complete = jest.fn();
+    const uploading = uploadSanitizedEvidence({
+      transport: {
+        init: async () => ({
+          descriptor: fixture.descriptor as never,
+          multipartIntent: {
+            uploadId: 'upload-delayed-part',
+            expiresAt: '2026-08-05T01:00:00.000Z',
+            parts: [{ partNumber: 1, url: 'https://provider.example/part' }],
+          },
+          initializationStatus: 'READY',
+          retryable: false,
+        }),
+        uploadPart: async () => {
+          partStarted.resolve();
+          return partResult.promise;
+        },
+        complete,
+      },
+      request: fixture.request,
+      plaintext: new Uint8Array(100),
+      database,
+      evidence: fixture.evidence,
+      checkpoint,
+      isRuntimeCurrent: () => current,
+    });
+    const rejection = expect(uploading).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    await partStarted.promise;
+
+    current = false;
+    partResult.resolve('etag-after-fence');
+
+    await rejection;
+    expect(database.runs).toHaveLength(0);
+    expect(database.uploadAttempt).toBeNull();
+    expect(complete).not.toHaveBeenCalled();
+    expect(checkpoint).not.toHaveBeenCalled();
+  });
+
+  it('does not persist a late completion receipt or COMPLETE state after fencing', async () => {
+    const fixture = uploadFixture('000000000103', '3');
+    const database = new Database();
+    const completion = {
+      attachmentId: fixture.attachmentId,
+      uploadId: 'upload-delayed-complete',
+      parts: [{ partNumber: 1, etag: 'etag-before-relaunch' }],
+    };
+    database.uploadAttempt = {
+      attachment_id: fixture.attachmentId,
+      upload_id: completion.uploadId,
+      completion_json: JSON.stringify(completion),
+      state: 'PARTS_UPLOADED',
+      retry_at: null,
+    };
+    const completeStarted = deferred<void>();
+    const completeResult = deferred<unknown>();
+    const checkpoint = jest.fn(async () => undefined);
+    let current = true;
+    const uploading = uploadSanitizedEvidence({
+      transport: {
+        init: jest.fn(),
+        uploadPart: jest.fn(),
+        complete: async () => {
+          completeStarted.resolve();
+          return completeResult.promise;
+        },
+      },
+      request: fixture.request,
+      plaintext: new Uint8Array(100),
+      database,
+      evidence: fixture.evidence,
+      checkpoint,
+      isRuntimeCurrent: () => current,
+    });
+    const rejection = expect(uploading).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    await completeStarted.promise;
+    const writesBeforeFence = database.runs.length;
+    expect(database.uploadAttempt.state).toBe('COMPLETING');
+
+    current = false;
+    completeResult.resolve({
+      attachmentId: fixture.attachmentId,
+      state: 'AVAILABLE',
+      scannerStatus: 'CLEAN',
+      available: true,
+    });
+
+    await rejection;
+    expect(database.runs).toHaveLength(writesBeforeFence);
+    expect(database.runs.some(({ sql }) => sql.includes('attachmentReceipt'))).toBe(false);
+    expect(database.runs.some(({ sql }) => sql.includes("state='COMPLETE'"))).toBe(false);
+    expect(database.uploadAttempt).toMatchObject({ state: 'COMPLETING' });
+    expect(checkpoint).not.toHaveBeenCalled();
+  });
+
+  it('rolls back receipt persistence when the runtime is fenced inside the terminal transaction', async () => {
+    const fixture = uploadFixture('000000000104', '4');
+    const database = new Database();
+    const completion = {
+      attachmentId: fixture.attachmentId,
+      uploadId: 'upload-terminal-transaction',
+      parts: [{ partNumber: 1, etag: 'etag-terminal' }],
+    };
+    database.uploadAttempt = {
+      attachment_id: fixture.attachmentId,
+      upload_id: completion.uploadId,
+      completion_json: JSON.stringify(completion),
+      state: 'PARTS_UPLOADED',
+      retry_at: null,
+    };
+    let current = true;
+    const receiptWrite = database.deferNextRun(/attachmentReceipt/);
+    const uploading = uploadSanitizedEvidence({
+      transport: {
+        init: jest.fn(),
+        uploadPart: jest.fn(),
+        complete: async () => ({
+          attachmentId: fixture.attachmentId,
+          state: 'AVAILABLE',
+          scannerStatus: 'CLEAN',
+          available: true,
+        }),
+      },
+      request: fixture.request,
+      plaintext: new Uint8Array(100),
+      database,
+      evidence: fixture.evidence,
+      isRuntimeCurrent: () => current,
+    });
+    const rejection = expect(uploading).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    await receiptWrite.started;
+    const writesBeforeFence = database.runs.length;
+
+    current = false;
+    receiptWrite.release();
+
+    await rejection;
+    expect(database.runs).toHaveLength(writesBeforeFence);
+    expect(database.runs.some(({ sql }) => sql.includes('attachmentReceipt'))).toBe(false);
+    expect(database.runs.some(({ sql }) => sql.includes("state='COMPLETE'"))).toBe(false);
+    expect(database.uploadAttempt).toMatchObject({ state: 'COMPLETING' });
+  });
+
   it('resumes completion after process loss without persisting or requesting provider URLs again', async () => {
     const attachmentId = '00000000-0000-4000-8000-000000000081';
     const evidence = {
@@ -505,6 +756,7 @@ describe('private evidence pipeline', () => {
       plaintext: new Uint8Array(100),
       database,
       evidence,
+      isRuntimeCurrent: () => true,
       checkpoint: async () => { throw new Error('SIMULATED_PROCESS_LOSS'); },
     })).rejects.toThrow('SIMULATED_PROCESS_LOSS');
     expect(database.uploadAttempt).not.toBeNull();
@@ -522,6 +774,7 @@ describe('private evidence pipeline', () => {
       plaintext: new Uint8Array(100),
       database,
       evidence,
+      isRuntimeCurrent: () => true,
     });
     expect(init).toHaveBeenCalledTimes(1);
     expect(uploadPart).toHaveBeenCalledTimes(1);

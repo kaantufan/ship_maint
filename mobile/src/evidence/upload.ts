@@ -168,8 +168,13 @@ export async function uploadSanitizedEvidence(input: {
   maxStatusPolls?: number;
   waitForPoll?: (attempt: number) => Promise<void>;
   checkpoint?: (name: string) => Promise<void>;
-  isRuntimeCurrent?: () => boolean;
+  isRuntimeCurrent: () => boolean;
 }): Promise<AttachmentCompletionReceipt | AvailableAttachmentReceipt> {
+  const assertRuntimeCurrent = () => {
+    if (!input.isRuntimeCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+  };
+
+  assertRuntimeCurrent();
   const request = MobileAttachmentInitRequestSchema.parse(input.request);
   if (request.clientEvidenceId !== input.evidence.clientEvidenceId
     || request.idempotencyKey !== input.evidence.idempotencyKey
@@ -179,6 +184,7 @@ export async function uploadSanitizedEvidence(input: {
     || request.byteSize !== input.evidence.plaintextByteSize) {
     throw new Error('ATTACHMENT_REQUEST_EVIDENCE_MISMATCH');
   }
+  assertRuntimeCurrent();
   const existingAttempt = await input.database.getFirstAsync<{
     attachment_id: string;
     upload_id: string;
@@ -188,6 +194,7 @@ export async function uploadSanitizedEvidence(input: {
      WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=?`,
     input.evidence.companyId, input.evidence.principalId, input.evidence.facilityId, input.evidence.localId,
   );
+  assertRuntimeCurrent();
   let completion: MobileAttachmentCompleteRequest;
   if (existingAttempt) {
     try { completion = MobileAttachmentCompleteRequestSchema.parse(JSON.parse(existingAttempt.completion_json)); } catch {
@@ -198,7 +205,9 @@ export async function uploadSanitizedEvidence(input: {
       throw new Error('ATTACHMENT_UPLOAD_ATTEMPT_SCOPE_MISMATCH');
     }
   } else {
+    assertRuntimeCurrent();
     const initialized = await input.transport.init(request);
+    assertRuntimeCurrent();
     const descriptor = MobileAttachmentDescriptorSchema.parse(initialized.descriptor);
     if (descriptor.companyId !== input.evidence.companyId
       || descriptor.facilityId !== request.facilityId
@@ -221,21 +230,33 @@ export async function uploadSanitizedEvidence(input: {
     // needed to resume the idempotent complete/poll call are durable.
     const completedParts: { partNumber: number; etag: string }[] = [];
     for (const part of orderedParts) {
-      completedParts.push({ partNumber: part.partNumber, etag: await input.transport.uploadPart(part, input.plaintext) });
+      assertRuntimeCurrent();
+      const etag = await input.transport.uploadPart(part, input.plaintext);
+      assertRuntimeCurrent();
+      completedParts.push({ partNumber: part.partNumber, etag });
     }
     completion = MobileAttachmentCompleteRequestSchema.parse({
       attachmentId: descriptor.attachmentId,
       uploadId: initialized.multipartIntent.uploadId,
       parts: completedParts,
     });
-    await input.database.runAsync(
-      `INSERT INTO evidence_upload_attempt(company_id,principal_id,facility_id,local_id,attachment_id,upload_id,
-        completion_json,state,retry_at,last_error_code,updated_at)
-       VALUES (?,?,?,?,?,?,?,'PARTS_UPLOADED',NULL,NULL,?)`,
-      input.evidence.companyId, input.evidence.principalId, input.evidence.facilityId, input.evidence.localId,
-      completion.attachmentId, completion.uploadId, JSON.stringify(completion), new Date().toISOString(),
-    );
+    assertRuntimeCurrent();
+    await input.database.withExclusiveTransactionAsync(async (transaction) => {
+      assertRuntimeCurrent();
+      const inserted = await transaction.runAsync(
+        `INSERT INTO evidence_upload_attempt(company_id,principal_id,facility_id,local_id,attachment_id,upload_id,
+          completion_json,state,retry_at,last_error_code,updated_at)
+         VALUES (?,?,?,?,?,?,?,'PARTS_UPLOADED',NULL,NULL,?)`,
+        input.evidence.companyId, input.evidence.principalId, input.evidence.facilityId, input.evidence.localId,
+        completion.attachmentId, completion.uploadId, JSON.stringify(completion), new Date().toISOString(),
+      );
+      assertRuntimeCurrent();
+      if (inserted.changes !== 1) throw new Error('ATTACHMENT_UPLOAD_ATTEMPT_PERSISTENCE_FAILED');
+      assertRuntimeCurrent();
+    });
+    assertRuntimeCurrent();
     await input.checkpoint?.('attachment-parts-durable');
+    assertRuntimeCurrent();
   }
   const maxStatusPolls = input.maxStatusPolls ?? 1;
   if (!Number.isInteger(maxStatusPolls) || maxStatusPolls < 1 || maxStatusPolls > 100) {
@@ -243,32 +264,64 @@ export async function uploadSanitizedEvidence(input: {
   }
   let receipt: AttachmentCompletionReceipt | AvailableAttachmentReceipt | null = null;
   for (let attempt = 0; attempt < maxStatusPolls; attempt += 1) {
-    if (attempt > 0) await input.waitForPoll?.(attempt);
-    await input.database.runAsync(
-      `UPDATE evidence_upload_attempt SET state='COMPLETING',updated_at=?
-       WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=?`,
-      new Date().toISOString(), input.evidence.companyId, input.evidence.principalId,
-      input.evidence.facilityId, input.evidence.localId,
-    );
-    receipt = parseAttachmentCompletionReceipt(await input.transport.complete(completion));
-    if (receipt.attachmentId !== completion.attachmentId) throw new Error('ATTACHMENT_RECEIPT_SCOPE_MISMATCH');
-    await persistAttachmentCompletionReceipt({ database: input.database, evidence: input.evidence, receipt });
-    if (isAvailableAttachmentReceipt(receipt) || receipt.state === 'REJECTED' || receipt.state === 'QUARANTINED') {
-      await input.database.runAsync(
-        `UPDATE evidence_upload_attempt SET state='COMPLETE',retry_at=NULL,last_error_code=NULL,updated_at=?
+    if (attempt > 0) {
+      assertRuntimeCurrent();
+      await input.waitForPoll?.(attempt);
+      assertRuntimeCurrent();
+    }
+    assertRuntimeCurrent();
+    await input.database.withExclusiveTransactionAsync(async (transaction) => {
+      assertRuntimeCurrent();
+      const updated = await transaction.runAsync(
+        `UPDATE evidence_upload_attempt SET state='COMPLETING',updated_at=?
          WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=?`,
         new Date().toISOString(), input.evidence.companyId, input.evidence.principalId,
         input.evidence.facilityId, input.evidence.localId,
       );
+      assertRuntimeCurrent();
+      if (updated.changes !== 1) throw new Error('ATTACHMENT_UPLOAD_STATE_PERSISTENCE_FAILED');
+      assertRuntimeCurrent();
+    });
+    assertRuntimeCurrent();
+    const completionResponse = await input.transport.complete(completion);
+    assertRuntimeCurrent();
+    receipt = parseAttachmentCompletionReceipt(completionResponse);
+    if (receipt.attachmentId !== completion.attachmentId) throw new Error('ATTACHMENT_RECEIPT_SCOPE_MISMATCH');
+    if (isAvailableAttachmentReceipt(receipt) || receipt.state === 'REJECTED' || receipt.state === 'QUARANTINED') {
+      assertRuntimeCurrent();
+      await input.database.withExclusiveTransactionAsync(async (transaction) => {
+        assertRuntimeCurrent();
+        await persistAttachmentCompletionReceipt({ database: transaction, evidence: input.evidence, receipt: receipt! });
+        assertRuntimeCurrent();
+        const updated = await transaction.runAsync(
+          `UPDATE evidence_upload_attempt SET state='COMPLETE',retry_at=NULL,last_error_code=NULL,updated_at=?
+           WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=?`,
+          new Date().toISOString(), input.evidence.companyId, input.evidence.principalId,
+          input.evidence.facilityId, input.evidence.localId,
+        );
+        assertRuntimeCurrent();
+        if (updated.changes !== 1) throw new Error('ATTACHMENT_UPLOAD_STATE_PERSISTENCE_FAILED');
+        assertRuntimeCurrent();
+      });
+      assertRuntimeCurrent();
       return receipt;
     }
+    assertRuntimeCurrent();
+    await input.database.withExclusiveTransactionAsync(async (transaction) => {
+      assertRuntimeCurrent();
+      await persistAttachmentCompletionReceipt({ database: transaction, evidence: input.evidence, receipt: receipt! });
+      assertRuntimeCurrent();
+    });
+    assertRuntimeCurrent();
   }
   if (!receipt) throw new Error('ATTACHMENT_RECEIPT_MISSING');
+  assertRuntimeCurrent();
   await scheduleEvidenceUploadRetry({
     database: input.database,
     evidence: input.evidence,
     errorCode: 'ATTACHMENT_SCAN_PENDING',
-    ...(input.isRuntimeCurrent ? { isRuntimeCurrent: input.isRuntimeCurrent } : {}),
+    isRuntimeCurrent: input.isRuntimeCurrent,
   });
+  assertRuntimeCurrent();
   return receipt;
 }
