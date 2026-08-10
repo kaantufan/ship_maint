@@ -71,6 +71,7 @@ function debugNetworkContract(xml) {
   const system = baseAnchors?.children?.[0];
   const debugAnchors = overrides?.children?.[0];
   const runCa = debugAnchors?.children?.[0];
+  const packagedRunCaReference = runCa?.attributes?.src;
   if (base?.name !== 'base-config'
       || !exactAttributes(base, { cleartextTrafficPermitted: 'false' })
       || base.children.length !== 1
@@ -82,7 +83,9 @@ function debugNetworkContract(xml) {
       || overrides.children.length !== 1
       || debugAnchors?.name !== 'trust-anchors' || !exactAttributes(debugAnchors, {})
       || debugAnchors.children.length !== 1
-      || runCa?.name !== 'certificates' || !exactAttributes(runCa, { src: `@raw/${CA_RESOURCE}` })
+      || runCa?.name !== 'certificates'
+      || !/^@ref\/0x[0-9a-f]{8}$/.test(packagedRunCaReference ?? '')
+      || !exactAttributes(runCa, { src: packagedRunCaReference })
       || runCa.children.length !== 0) {
     throw new Error('Debug network security trust boundary is invalid');
   }
@@ -90,6 +93,7 @@ function debugNetworkContract(xml) {
     cleartextTrafficPermitted: false,
     trustAnchors: ['system'],
     debugTrustAnchors: [`@raw/${CA_RESOURCE}`],
+    packagedRunCaReference,
     userCaTrusted: false,
   };
 }
@@ -116,6 +120,30 @@ function resolveNetworkPath(resourcesText, packagedReference) {
   }
   if (files.length !== 1 || files[0].configuration !== '' || files[0].path !== NETWORK_ENTRY) {
     throw new Error('Debug APK resolves an alternate network security configuration');
+  }
+  return files[0].path;
+}
+
+function resolveRunCaPath(resourcesText, packagedReference) {
+  const resourceId = packagedReference.slice('@ref/'.length);
+  const lines = resourcesText.split(/\r?\n/);
+  const headers = lines
+    .map((line, index) => ({
+      index,
+      match: /^\s+resource (0x[0-9a-f]{8}) raw\/([A-Za-z0-9._-]+)$/.exec(line),
+    }))
+    .filter(({ match }) => match?.[2] === CA_RESOURCE);
+  if (headers.length !== 1 || headers[0].match[1] !== resourceId) {
+    throw new Error('Debug APK network config run CA reference is not bound to the reviewed resource');
+  }
+  const files = [];
+  for (let index = headers[0].index + 1; index < lines.length; index += 1) {
+    if (/^\s+(?:resource|type|package)\b/.test(lines[index])) break;
+    const file = /^\s+\(([^)]*)\) \(file\) (res\/raw\/[A-Za-z0-9._-]{1,96})$/.exec(lines[index]);
+    if (file) files.push({ configuration: file[1], path: file[2] });
+  }
+  if (files.length !== 1 || files[0].configuration !== '' || files[0].path !== CA_ENTRY) {
+    throw new Error('Debug APK resolves an alternate run CA resource');
   }
   return files[0].path;
 }
@@ -226,12 +254,14 @@ export function inspectAndroidDebugPackage({ apk, ca, decoders }) {
   const active = decoders ?? defaultDecoders();
   const manifest = active.manifest(apk);
   const manifestSemantics = debugManifestContract(manifest);
+  const resources = active.resources(apk);
   const networkPath = resolveNetworkPath(
-    active.resources(apk),
+    resources,
     manifestSemantics.packagedReference,
   );
   const network = active.network(apk, networkPath);
   const networkSemantics = debugNetworkContract(network);
+  resolveRunCaPath(resources, networkSemantics.packagedRunCaReference);
   const inventory = [...archive.entries]
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([name, bytes]) => ({ name, bytes: bytes.length, sha256: sha256AndroidEvidence(bytes) }));

@@ -643,7 +643,6 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
       || !debugManifest.includes('android:usesCleartextTraffic="false"')
       || !debugNetwork.includes('cleartextTrafficPermitted="false"')
       || !debugNetwork.includes('certificates src="system"')
-      || !debugNetwork.includes('certificates src="@raw/neryth_e2e_ca"')
       || /src="user"|cleartextTrafficPermitted="true"/.test(debugNetwork)
       || !hasExactMaestroEvidence(artifactDirectory)) {
     throw new Error('Android native receipt evidence is not exact or internally bound');

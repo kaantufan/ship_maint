@@ -12,12 +12,15 @@ import {
 } from './android-debug-scan.mjs';
 
 const MANIFEST = '<?xml version="1.0"?><manifest package="com.neryth.cmms"><application android:debuggable="true" android:usesCleartextTraffic="false" android:networkSecurityConfig="@ref/0x7f150008"/></manifest>';
-const NETWORK = '<?xml version="1.0"?><network-security-config><base-config cleartextTrafficPermitted="false"><trust-anchors><certificates src="system"/></trust-anchors></base-config><debug-overrides><trust-anchors><certificates src="@raw/neryth_e2e_ca"/></trust-anchors></debug-overrides></network-security-config>';
+const NETWORK = '<?xml version="1.0"?><network-security-config><base-config cleartextTrafficPermitted="false"><trust-anchors><certificates src="system"/></trust-anchors></base-config><debug-overrides><trust-anchors><certificates src="@ref/0x7f110002"/></trust-anchors></debug-overrides></network-security-config>';
 const RESOURCES = `
 package 0 id=0x7f name=com.neryth.cmms
   type xml id=0x15 entryCount=1
     resource 0x7f150008 xml/neryth_network_security_config
       () (file) res/xml/neryth_network_security_config.xml type=XML
+  type raw id=0x11 entryCount=1
+    resource 0x7f110002 raw/neryth_e2e_ca
+      () (file) res/raw/neryth_e2e_ca.crt
 `;
 
 const CRC_TABLE = new Uint32Array(256).map((_value, index) => {
@@ -115,6 +118,7 @@ test('debug scan binds packaged manifest resource table, strict trust config and
     assert.equal(evidence.scan.status, 'PASS');
     assert.equal(evidence.scan.semantics.manifest.usesCleartextTraffic, false);
     assert.equal(evidence.scan.semantics.network.userCaTrusted, false);
+    assert.equal(evidence.scan.semantics.network.packagedRunCaReference, '@ref/0x7f110002');
     assert.equal(evidence.scan.semantics.ca.exactBytes, true);
     assert.deepEqual(evidence.scan.semantics.nativeLibraries, {
       abis: ['arm64-v8a'], libraryCount: 1,
@@ -170,6 +174,8 @@ test('debug scan rejects cleartext, user trust and a wrong or moved resource ref
     (state) => { state.xml.network = NETWORK.replace('src="system"', 'src="user"'); },
     (state) => { state.xml.manifest = MANIFEST.replace('0x7f150008', '0x7f150009'); },
     (state) => { state.xml.resources = RESOURCES.replace('res/xml/neryth_network_security_config.xml', 'res/xml-v35/neryth_network_security_config.xml'); },
+    (state) => { state.xml.network = NETWORK.replace('0x7f110002', '0x7f110003'); },
+    (state) => { state.xml.resources = RESOURCES.replace('res/raw/neryth_e2e_ca.crt', 'res/raw-v35/neryth_e2e_ca.crt'); },
     (state) => {
       storedZip(state.apk, [
         ...state.entries,
