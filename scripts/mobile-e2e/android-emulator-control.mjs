@@ -1,0 +1,187 @@
+#!/usr/bin/env node
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+
+const NONCE = /^[0-9a-f]{32,64}$/;
+const SHA256 = /^[0-9a-f]{64}$/;
+const SDK_ROOT = '/opt/homebrew/share/android-commandlinetools';
+
+function run(file, args, options = {}) {
+  return execFileSync(file, args, {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    ...options,
+  }).trim();
+}
+
+function readOwnedFile(file, maximumSize, label) {
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > maximumSize) {
+    throw new Error(`${label} is unsafe`);
+  }
+  if (typeof process.getuid === 'function' && stat.uid !== process.getuid()) {
+    throw new Error(`${label} is not owned by the current user`);
+  }
+  if ((stat.mode & 0o777) !== 0o600) throw new Error(`${label} must have mode 600`);
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+export function readAndroidIdentity(file) {
+  if (!path.isAbsolute(file)) throw new Error('Android identity path must be absolute');
+  const value = readOwnedFile(file, 8192, 'Android identity file');
+  const expectedRoot = `/private/tmp/neryth-mobile-e2e.${value.runNonce}`;
+  const expectedName = `neryth_e2e_${value.runNonce}_phone`;
+  const expectedHome = path.join(expectedRoot, 'android-avd');
+  if (value.schemaVersion !== 1 || !NONCE.test(value.runNonce ?? '')
+      || value.runRoot !== expectedRoot || value.avdName !== expectedName
+      || value.avdHome !== expectedHome || value.avdPath !== path.join(expectedHome, `${expectedName}.avd`)
+      || value.sdkRoot !== SDK_ROOT
+      || value.adbBinary !== path.join(SDK_ROOT, 'platform-tools/adb')
+      || value.emulatorBinary !== path.join(SDK_ROOT, 'emulator/emulator')
+      || !Number.isInteger(value.port) || value.port < 5554 || value.port > 5682 || value.port % 2 !== 0
+      || value.serial !== `emulator-${value.port}`
+      || (value.emulatorPid !== null && (!Number.isInteger(value.emulatorPid) || value.emulatorPid < 1))
+      || (value.emulatorProcessIdentity !== null && !SHA256.test(value.emulatorProcessIdentity))
+      || typeof value.adbServerOwned !== 'boolean') {
+    throw new Error('Android identity is invalid');
+  }
+  return value;
+}
+
+function validateAvdOwnership(identity) {
+  const homeStat = fs.lstatSync(identity.avdHome);
+  if (!homeStat.isDirectory() || homeStat.isSymbolicLink()
+      || fs.realpathSync(identity.avdHome) !== identity.avdHome) {
+    throw new Error('Android AVD home is unsafe');
+  }
+  if ((homeStat.mode & 0o777) !== 0o700) throw new Error('Android AVD home must have mode 700');
+  if (typeof process.getuid === 'function' && homeStat.uid !== process.getuid()) {
+    throw new Error('Android AVD home is not owned by the current user');
+  }
+  const marker = readOwnedFile(path.join(identity.avdHome, '.neryth-owned.json'), 4096, 'Android AVD marker');
+  if (marker.schemaVersion !== 1 || marker.runNonce !== identity.runNonce
+      || marker.avdName !== identity.avdName || marker.avdPath !== identity.avdPath) {
+    throw new Error('Android AVD ownership marker is invalid');
+  }
+}
+
+function processIdentity(pid) {
+  try {
+    const command = run('/bin/ps', ['-p', String(pid), '-o', 'command=']);
+    const started = run('/bin/ps', ['-p', String(pid), '-o', 'lstart=']);
+    const pgid = run('/bin/ps', ['-p', String(pid), '-o', 'pgid=']).trim();
+    return {
+      command,
+      digest: crypto.createHash('sha256')
+        .update(`${pid}\0${pgid}\0${started}\0${command}`)
+        .digest('hex'),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function defaultInspectDevice(identity) {
+  try {
+    if (run(identity.adbBinary, ['-s', identity.serial, 'get-state']) !== 'device') return { connected: false };
+    const avdName = run(identity.adbBinary, ['-s', identity.serial, 'emu', 'avd', 'name'])
+      .split(/\r?\n/)[0];
+    return { connected: true, avdName };
+  } catch {
+    return { connected: false };
+  }
+}
+
+function defaultStopProcess(identity) {
+  if (identity.emulatorPid === null) return;
+  let observed = processIdentity(identity.emulatorPid);
+  if (!observed) return;
+  if (observed.digest !== identity.emulatorProcessIdentity
+      || !observed.command.includes(identity.emulatorBinary)
+      || !observed.command.includes(`@${identity.avdName}`)
+      || !observed.command.includes(`-port ${identity.port}`)) {
+    throw new Error('Refusing to stop a reused or mismatched Android emulator PID');
+  }
+  process.kill(identity.emulatorPid, 'SIGTERM');
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    if (!processIdentity(identity.emulatorPid)) return;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
+  observed = processIdentity(identity.emulatorPid);
+  if (!observed || observed.digest !== identity.emulatorProcessIdentity) {
+    throw new Error('Android emulator PID identity changed before forced stop');
+  }
+  process.kill(identity.emulatorPid, 'SIGKILL');
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    if (!processIdentity(identity.emulatorPid)) return;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
+  throw new Error('Android emulator PID remained alive after forced stop');
+}
+
+const defaultDependencies = {
+  inspectDevice: defaultInspectDevice,
+  removeReverse: (identity) => run(identity.adbBinary, ['-s', identity.serial, 'reverse', '--remove-all']),
+  requestEmulatorKill: (identity) => run(identity.adbBinary, ['-s', identity.serial, 'emu', 'kill']),
+  stopProcess: defaultStopProcess,
+  removeAvdHome: (identity) => fs.rmSync(identity.avdHome, { recursive: true, force: false }),
+  listDevices: (identity) => run(identity.adbBinary, ['devices']).split(/\r?\n/)
+    .slice(1).filter((line) => line.trim() !== ''),
+  killAdbServer: (identity) => run(identity.adbBinary, ['kill-server']),
+};
+
+export function cleanupAndroidEmulator(identityFile, dependencies = defaultDependencies) {
+  if (!fs.existsSync(identityFile)) return { status: 'ABSENT' };
+  const identity = readAndroidIdentity(identityFile);
+  validateAvdOwnership(identity);
+  const device = dependencies.inspectDevice(identity);
+  if (device.connected && device.avdName !== identity.avdName) {
+    throw new Error('Refusing Android cleanup after device identity mismatch');
+  }
+  const cleanupErrors = [];
+  if (device.connected) {
+    try { dependencies.removeReverse(identity); } catch (error) { cleanupErrors.push(error); }
+    try { dependencies.requestEmulatorKill(identity); } catch (error) { cleanupErrors.push(error); }
+  }
+  // A PID identity failure is a hard boundary: do not remove files that may
+  // still be in use by a process we cannot prove belongs to this run.
+  dependencies.stopProcess(identity);
+  try { dependencies.removeAvdHome(identity); } catch (error) { cleanupErrors.push(error); }
+  if (fs.existsSync(identity.avdHome)) cleanupErrors.push(new Error('Run-owned Android AVD home remains after cleanup'));
+  let adbServer = 'PRESERVED';
+  if (identity.adbServerOwned) {
+    try {
+      const otherDevices = dependencies.listDevices(identity);
+      if (otherDevices.length === 0) {
+        dependencies.killAdbServer(identity);
+        adbServer = 'STOPPED';
+      }
+    } catch (error) { cleanupErrors.push(error); }
+  }
+  if (cleanupErrors.length > 0) {
+    throw new Error(`Android cleanup completed with ${cleanupErrors.length} owned-resource error(s)`);
+  }
+  return {
+    status: 'DELETED',
+    runNonce: identity.runNonce,
+    avdName: identity.avdName,
+    serial: identity.serial,
+    adbServer,
+  };
+}
+
+try {
+  if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    const [command, identityFile] = process.argv.slice(2);
+    if (command !== 'cleanup') {
+      throw new Error('Usage: android-emulator-control.mjs cleanup <absolute-identity-file>');
+    }
+    process.stdout.write(`${JSON.stringify(cleanupAndroidEmulator(identityFile))}\n`);
+  }
+} catch (error) {
+  process.stderr.write(`mobile E2E Android emulator control failed: ${error instanceof Error ? error.message : 'unknown error'}\n`);
+  process.exitCode = 1;
+}

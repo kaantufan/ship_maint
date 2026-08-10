@@ -1,4 +1,8 @@
-import { parseDevelopmentE2eTransportControl } from '@/e2e/developmentE2e';
+import {
+  isDisposableMobileE2eEnabled,
+  isDisposableSimulatorUnlockEnabled,
+  parseDevelopmentE2eTransportControl,
+} from '@/e2e/developmentE2e';
 import * as Linking from 'expo-linking';
 
 jest.mock('expo-constants', () => {
@@ -43,5 +47,38 @@ describe('development E2E deep-link control', () => {
     'neryth://e2e/transport?state=unknown&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E',
   ])('rejects a hostile or inexact control URL: %s', (url) => {
     expect(parseDevelopmentE2eTransportControl(url)).toBeNull();
+  });
+});
+
+describe('embedded Android Debug E2E boundary', () => {
+  const mode = 'NERYTH_DISPOSABLE_MOBILE_E2E';
+  const unlock = 'NERYTH_DISPOSABLE_SIMULATOR_UNLOCK';
+  const embedded = 'NERYTH_DISPOSABLE_ANDROID_EMBEDDED_DEBUG';
+
+  it('permits the exact Android-only embedded conjunction when __DEV__ is false', () => {
+    expect(isDisposableMobileE2eEnabled(false, mode, 'android', unlock, embedded)).toBe(true);
+    expect(isDisposableSimulatorUnlockEnabled(false, mode, unlock, 'android', embedded)).toBe(true);
+  });
+
+  it.each([
+    [undefined, 'android', unlock, embedded],
+    [mode, 'android', 'wrong', embedded],
+    [mode, 'android', unlock, 'wrong'],
+    [mode, 'ios', unlock, embedded],
+  ])('rejects a missing, wrong, or non-Android embedded conjunction', (candidateMode, platform, candidateUnlock, candidateEmbedded) => {
+    expect(isDisposableMobileE2eEnabled(
+      false,
+      candidateMode,
+      platform,
+      candidateUnlock,
+      candidateEmbedded,
+    )).toBe(false);
+    expect(isDisposableSimulatorUnlockEnabled(
+      false,
+      candidateMode,
+      candidateUnlock,
+      platform,
+      candidateEmbedded,
+    )).toBe(false);
   });
 });

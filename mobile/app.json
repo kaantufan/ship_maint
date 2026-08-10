@@ -197,6 +197,10 @@
             "privacyManifestAggregationEnabled": true
           }
         }
+      ],
+      [
+        "./plugins/withNerythAndroidNetworkSecurity.cjs",
+        {}
       ]
     ],
     "experiments": {

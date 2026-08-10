@@ -2,11 +2,13 @@ import * as Linking from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
 import { File, Paths } from 'expo-file-system';
 import type { CameraCapturedPicture } from 'expo-camera';
+import { Platform } from 'react-native';
 import { MobileTransportError } from '@/api/client';
 import type { SecureSecretStore } from '@/security/secureStore';
 
 const MODE_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
 const UNLOCK_SENTINEL = 'NERYTH_DISPOSABLE_SIMULATOR_UNLOCK';
+const ANDROID_EMBEDDED_SENTINEL = 'NERYTH_DISPOSABLE_ANDROID_EMBEDDED_DEBUG';
 const CONTROL_HOST = 'e2e';
 const CONTROL_PATH = 'transport';
 const FAULT_FILE = '.neryth-disposable-mobile-e2e-transport-fault';
@@ -24,16 +26,27 @@ function developmentFlag(): boolean {
 export function isDisposableMobileE2eEnabled(
   development = developmentFlag(),
   sentinel = process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL,
+  platform: string = Platform.OS,
+  unlock = process.env.EXPO_PUBLIC_NERYTH_E2E_SIMULATOR_UNLOCK,
+  androidEmbedded = process.env.EXPO_PUBLIC_NERYTH_ANDROID_E2E_EMBEDDED_DEBUG,
 ): boolean {
-  return development && sentinel === MODE_SENTINEL;
+  const embeddedAndroidDebug = platform === 'android'
+    && unlock === UNLOCK_SENTINEL
+    && androidEmbedded === ANDROID_EMBEDDED_SENTINEL;
+  return sentinel === MODE_SENTINEL && (development || embeddedAndroidDebug);
 }
 
 export function isDisposableSimulatorUnlockEnabled(
   development = developmentFlag(),
   mode = process.env.EXPO_PUBLIC_NERYTH_E2E_SENTINEL,
   unlock = process.env.EXPO_PUBLIC_NERYTH_E2E_SIMULATOR_UNLOCK,
+  platform: string = Platform.OS,
+  androidEmbedded = process.env.EXPO_PUBLIC_NERYTH_ANDROID_E2E_EMBEDDED_DEBUG,
 ): boolean {
-  return development && mode === MODE_SENTINEL && unlock === UNLOCK_SENTINEL;
+  const embeddedAndroidDebug = platform === 'android'
+    && androidEmbedded === ANDROID_EMBEDDED_SENTINEL;
+  return mode === MODE_SENTINEL && unlock === UNLOCK_SENTINEL
+    && (development || embeddedAndroidDebug);
 }
 
 function faultMarker(): File {
