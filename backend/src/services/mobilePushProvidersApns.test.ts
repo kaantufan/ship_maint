@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from 'crypto';
+import { generateKeyPairSync, sign, type KeyObject } from 'crypto';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createApnsMobilePushAdapter } from './mobilePushProvidersApns';
@@ -28,6 +28,11 @@ function fixture(response: { status: number; headers?: Record<string, string>; b
     body: '',
 }) {
     let key = ecPrivateKey();
+    const signer = vi.fn((input: Buffer, signingKey: KeyObject) => sign(
+        'sha256',
+        input,
+        { key: signingKey, dsaEncoding: 'ieee-p1363' },
+    ));
     const secretResolver: MobilePushSecretResolver = {
         resolvePushToken: vi.fn().mockResolvedValue('ab'.repeat(32)),
         resolveProviderPrivateKey: vi.fn(async () => key),
@@ -46,8 +51,16 @@ function fixture(response: { status: number; headers?: Record<string, string>; b
         secretResolver,
         transport,
         now: () => new Date('2026-08-10T12:00:00.000Z'),
+        signer,
     });
-    return { adapter, request, secretResolver, rotateKey: () => { key = ecPrivateKey(); } };
+    return {
+        adapter,
+        request,
+        secretResolver,
+        signer,
+        rotateKey: () => { key = ecPrivateKey(); },
+        replaceKey: (value: string) => { key = value; },
+    };
 }
 
 function decodeJwtPart(value: string): Record<string, unknown> {
@@ -137,12 +150,29 @@ describe('APNs mobile push adapter', () => {
     it('reuses provider JWTs within the safe window and invalidates them on private-key rotation', async () => {
         const state = fixture();
         await state.adapter.send(intent);
+        expect(state.signer).toHaveBeenCalledOnce();
         await state.adapter.send(intent);
         const first = state.request.mock.calls[0][0].headers.authorization;
         expect(state.request.mock.calls[1][0].headers.authorization).toBe(first);
+        expect(state.signer).toHaveBeenCalledOnce();
 
         state.rotateKey();
         await state.adapter.send(intent);
         expect(state.request.mock.calls[2][0].headers.authorization).not.toBe(first);
+        expect(state.signer).toHaveBeenCalledTimes(2);
+    });
+
+    it('validates the provider key before invoking an injected signer', async () => {
+        const state = fixture();
+        const rsaKey = generateKeyPairSync('rsa', { modulusLength: 2048 })
+            .privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+        state.replaceKey(rsaKey);
+
+        await expect(state.adapter.send(intent)).rejects.toMatchObject({
+            code: 'MOBILE_PUSH_APNS_CREDENTIAL_INVALID',
+            disposition: 'NOT_READY',
+        });
+        expect(state.signer).not.toHaveBeenCalled();
+        expect(state.request).not.toHaveBeenCalled();
     });
 });

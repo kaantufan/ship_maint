@@ -1,4 +1,4 @@
-import { createHash, createPrivateKey, sign } from 'crypto';
+import { createHash, createPrivateKey, sign, type KeyObject } from 'crypto';
 
 import type { MobilePushDeliveryIntent, MobilePushProviderAdapter } from './mobilePushService';
 import {
@@ -24,11 +24,25 @@ export type FcmMobilePushConfig = {
 
 type AccessToken = { value: string; fingerprint: string; expiresAtMs: number };
 type RefreshFlight = { fingerprint: string; promise: Promise<AccessToken> };
+type ValidatedFcmCredential = { key: KeyObject; fingerprint: string; signatureLength: number };
+type FcmErrorEnvelope = {
+    valid: boolean;
+    rpcStatus?: string;
+    fcmErrorCodes: readonly string[];
+    detailCount: number;
+};
+export type FcmMobilePushSigner = (input: Buffer, key: KeyObject) => Buffer;
 
 const FCM_SCOPE = 'https://www.googleapis.com/auth/firebase.messaging';
 const PROJECT_ID = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 const PACKAGE_NAME = /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/;
 const SERVICE_ACCOUNT_EMAIL = /^[a-z0-9][a-z0-9._-]{0,62}@[a-z][a-z0-9-]{4,28}[a-z0-9]\.iam\.gserviceaccount\.com$/;
+const FCM_ERROR_DETAIL_TYPE = 'type.googleapis.com/google.firebase.fcm.v1.FcmError';
+const TERMINAL_FCM_PAIRINGS: Readonly<Record<number, Readonly<Record<string, string>>>> = {
+    400: { INVALID_ARGUMENT: 'INVALID_ARGUMENT' },
+    403: { SENDER_ID_MISMATCH: 'PERMISSION_DENIED' },
+    404: { UNREGISTERED: 'NOT_FOUND' },
+};
 
 function assertConfig(config: FcmMobilePushConfig): void {
     if (config.origin !== 'https://fcm.googleapis.com'
@@ -45,17 +59,35 @@ function base64urlJson(value: Record<string, unknown>): string {
     return Buffer.from(JSON.stringify(value)).toString('base64url');
 }
 
-function serviceAccountAssertion(privateKeyPem: string, config: FcmMobilePushConfig, now: Date): { value: string; fingerprint: string } {
+function validateCredential(privateKeyPem: string, config: FcmMobilePushConfig): ValidatedFcmCredential {
     try {
         const key = createPrivateKey(privateKeyPem);
-        if (key.asymmetricKeyType !== 'rsa' || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048) {
+        const modulusLength = key.asymmetricKeyDetails?.modulusLength ?? 0;
+        if (key.asymmetricKeyType !== 'rsa' || modulusLength < 2048 || modulusLength % 8 !== 0) {
             throw new Error('FCM key must be RSA-2048 or stronger');
         }
-        const fingerprint = createHash('sha256')
-            .update(privateKeyPem)
-            .update(config.clientEmail)
-            .update(config.projectId)
-            .digest('base64url');
+        return {
+            key,
+            fingerprint: createHash('sha256')
+                .update(privateKeyPem)
+                .update(config.clientEmail)
+                .update(config.projectId)
+                .digest('base64url'),
+            signatureLength: modulusLength / 8,
+        };
+    } catch (error) {
+        if (isMobilePushProviderError(error)) throw error;
+        throw new MobilePushProviderError('MOBILE_PUSH_FCM_CREDENTIAL_INVALID', 'NOT_READY', 'FCM provider credential is invalid');
+    }
+}
+
+function serviceAccountAssertion(
+    credential: ValidatedFcmCredential,
+    config: FcmMobilePushConfig,
+    now: Date,
+    signer: FcmMobilePushSigner,
+): { value: string; fingerprint: string } {
+    try {
         const issuedAt = Math.floor(now.getTime() / 1_000);
         const header = base64urlJson({ alg: 'RS256', typ: 'JWT' });
         const claims = base64urlJson({
@@ -66,28 +98,53 @@ function serviceAccountAssertion(privateKeyPem: string, config: FcmMobilePushCon
             exp: issuedAt + 3_600,
         });
         const signingInput = `${header}.${claims}`;
-        const signature = sign('RSA-SHA256', Buffer.from(signingInput), key).toString('base64url');
-        return { value: `${signingInput}.${signature}`, fingerprint };
+        const signature = signer(Buffer.from(signingInput), credential.key);
+        if (!Buffer.isBuffer(signature) || signature.length !== credential.signatureLength) {
+            throw new Error('FCM signer returned an invalid signature');
+        }
+        return { value: `${signingInput}.${signature.toString('base64url')}`, fingerprint: credential.fingerprint };
     } catch (error) {
         if (isMobilePushProviderError(error)) throw error;
         throw new MobilePushProviderError('MOBILE_PUSH_FCM_CREDENTIAL_INVALID', 'NOT_READY', 'FCM provider credential is invalid');
     }
 }
 
-function fcmErrorCode(body: string): string | undefined {
+function parseFcmErrorEnvelope(body: string, httpStatus: number): FcmErrorEnvelope {
     const parsed = parseProviderJson(body);
     const error = parsed?.error;
-    if (!error || typeof error !== 'object' || Array.isArray(error)) return undefined;
-    const record = error as Record<string, unknown>;
-    const details = Array.isArray(record.details) ? record.details : [];
-    for (const detail of details) {
-        if (!detail || typeof detail !== 'object' || Array.isArray(detail)) continue;
-        const code = (detail as Record<string, unknown>).errorCode;
-        if (typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(code)) return code;
+    if (!error || typeof error !== 'object' || Array.isArray(error)) {
+        return { valid: false, fcmErrorCodes: [], detailCount: 0 };
     }
-    return typeof record.status === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(record.status)
-        ? record.status
-        : undefined;
+    const record = error as Record<string, unknown>;
+    if (record.code !== httpStatus
+        || typeof record.status !== 'string'
+        || !/^[A-Z][A-Z0-9_]{1,63}$/.test(record.status)
+        || !Array.isArray(record.details)) {
+        return { valid: false, fcmErrorCodes: [], detailCount: 0 };
+    }
+    const details = record.details;
+    const fcmErrorCodes: string[] = [];
+    for (const detail of details) {
+        if (!detail || typeof detail !== 'object' || Array.isArray(detail)) {
+            return { valid: false, fcmErrorCodes: [], detailCount: details.length };
+        }
+        const detailRecord = detail as Record<string, unknown>;
+        if (detailRecord['@type'] !== FCM_ERROR_DETAIL_TYPE) continue;
+        const code = detailRecord.errorCode;
+        if (typeof code !== 'string'
+            || !/^[A-Z][A-Z0-9_]{1,63}$/.test(code)
+            || Object.keys(detailRecord).some((key) => key !== '@type' && key !== 'errorCode')) {
+            return { valid: false, fcmErrorCodes: [], detailCount: details.length };
+        }
+        fcmErrorCodes.push(code);
+    }
+    return { valid: true, rpcStatus: record.status, fcmErrorCodes, detailCount: details.length };
+}
+
+function isCanonicalTerminalFcmError(status: number, envelope: FcmErrorEnvelope): boolean {
+    if (!envelope.valid || envelope.detailCount !== 1 || envelope.fcmErrorCodes.length !== 1) return false;
+    const errorCode = envelope.fcmErrorCodes[0];
+    return TERMINAL_FCM_PAIRINGS[status]?.[errorCode] === envelope.rpcStatus;
 }
 
 function classifyProviderResponse(
@@ -97,16 +154,9 @@ function classifyProviderResponse(
     now: Date,
     phase: 'OAuth' | 'send',
 ): never {
-    const errorCode = fcmErrorCode(body);
-    if (phase === 'send' && ['UNREGISTERED', 'INVALID_ARGUMENT', 'SENDER_ID_MISMATCH'].includes(errorCode ?? '')) {
-        throw new MobilePushProviderError(
-            'MOBILE_PUSH_TOKEN_TERMINAL',
-            'TERMINAL_TOKEN',
-            'FCM token is no longer registered',
-            { providerStatus: status },
-        );
-    }
-    if (status === 429 || errorCode === 'QUOTA_EXCEEDED') {
+    // Transport status has precedence over an untrusted response body. A
+    // transient provider response can never revoke a durable registration.
+    if (status === 429) {
         throw new MobilePushProviderError(
             'MOBILE_PUSH_PROVIDER_RATE_LIMITED',
             'RETRYABLE',
@@ -114,7 +164,7 @@ function classifyProviderResponse(
             { providerStatus: status, retryAfterMs: parseRetryAfter(headers['retry-after'], now) },
         );
     }
-    if ((status >= 500 && status <= 599) || ['UNAVAILABLE', 'INTERNAL'].includes(errorCode ?? '')) {
+    if (status >= 500 && status <= 599) {
         throw new MobilePushProviderError(
             'MOBILE_PUSH_PROVIDER_UNAVAILABLE',
             'RETRYABLE',
@@ -122,7 +172,16 @@ function classifyProviderResponse(
             { providerStatus: status, retryAfterMs: parseRetryAfter(headers['retry-after'], now) },
         );
     }
-    if (status === 401 || status === 403 || errorCode === 'THIRD_PARTY_AUTH_ERROR') {
+    const envelope = parseFcmErrorEnvelope(body, status);
+    if (phase === 'send' && isCanonicalTerminalFcmError(status, envelope)) {
+        throw new MobilePushProviderError(
+            'MOBILE_PUSH_TOKEN_TERMINAL',
+            'TERMINAL_TOKEN',
+            'FCM token is no longer registered',
+            { providerStatus: status },
+        );
+    }
+    if (status === 401 || status === 403 || (phase === 'OAuth' && status >= 400 && status <= 499)) {
         throw new MobilePushProviderError(
             'MOBILE_PUSH_PROVIDER_NOT_READY',
             'NOT_READY',
@@ -130,7 +189,10 @@ function classifyProviderResponse(
             { providerStatus: status },
         );
     }
-    if (!errorCode) {
+    // A syntactically valid generic BadRequest is a permanent request
+    // rejection, but never token evidence. Ambiguous/mixed FCM details and
+    // malformed envelopes fail closed as provider not-ready.
+    if (!envelope.valid || envelope.fcmErrorCodes.length > 0) {
         throw new MobilePushProviderError(
             'MOBILE_PUSH_PROVIDER_RESPONSE_INVALID',
             'NOT_READY',
@@ -151,9 +213,11 @@ export function createFcmMobilePushAdapter(dependencies: {
     secretResolver: MobilePushSecretResolver;
     transport: MobilePushHttpTransport;
     now?: () => Date;
+    signer?: FcmMobilePushSigner;
 }): MobilePushProviderAdapter & { readonly platform: 'FCM' } {
     assertConfig(dependencies.config);
     const now = dependencies.now ?? (() => new Date());
+    const signer = dependencies.signer ?? ((input, key) => sign('RSA-SHA256', input, key));
     let cachedAccessToken: AccessToken | undefined;
     let refreshFlight: RefreshFlight | undefined;
 
@@ -198,17 +262,21 @@ export function createFcmMobilePushAdapter(dependencies: {
     }
 
     async function accessToken(privateKey: string, at: Date): Promise<AccessToken> {
-        const assertion = serviceAccountAssertion(privateKey, dependencies.config, at);
+        const credential = validateCredential(privateKey, dependencies.config);
         if (cachedAccessToken
-            && cachedAccessToken.fingerprint === assertion.fingerprint
+            && cachedAccessToken.fingerprint === credential.fingerprint
             && cachedAccessToken.expiresAtMs - 60_000 > at.getTime()) {
             return cachedAccessToken;
         }
-        if (refreshFlight?.fingerprint === assertion.fingerprint) return refreshFlight.promise;
+        if (refreshFlight?.fingerprint === credential.fingerprint) return refreshFlight.promise;
 
         const flight = {} as RefreshFlight;
-        flight.fingerprint = assertion.fingerprint;
-        flight.promise = exchangeAccessToken(assertion, at)
+        flight.fingerprint = credential.fingerprint;
+        // Defer signing until after publishing the flight. Concurrent cache
+        // misses therefore share both the RSA signature and token exchange.
+        flight.promise = Promise.resolve()
+            .then(() => serviceAccountAssertion(credential, dependencies.config, at, signer))
+            .then((assertion) => exchangeAccessToken(assertion, at))
             .then((token) => {
                 if (refreshFlight === flight) cachedAccessToken = token;
                 return token;

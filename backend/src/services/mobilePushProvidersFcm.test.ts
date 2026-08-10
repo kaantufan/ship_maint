@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from 'crypto';
+import { generateKeyPairSync, sign, type KeyObject } from 'crypto';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createFcmMobilePushAdapter } from './mobilePushProvidersFcm';
@@ -17,6 +17,18 @@ const intent = {
     },
 };
 
+const FCM_ERROR_DETAIL_TYPE = 'type.googleapis.com/google.firebase.fcm.v1.FcmError';
+
+function providerError(status: number, rpcStatus: string, errorCode: string, details?: unknown[]): string {
+    return JSON.stringify({
+        error: {
+            code: status,
+            status: rpcStatus,
+            details: details ?? [{ '@type': FCM_ERROR_DETAIL_TYPE, errorCode }],
+        },
+    });
+}
+
 function rsaPrivateKey(): string {
     return generateKeyPairSync('rsa', { modulusLength: 2048 })
         .privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
@@ -24,6 +36,7 @@ function rsaPrivateKey(): string {
 
 function fixture() {
     let key = rsaPrivateKey();
+    const signer = vi.fn((input: Buffer, signingKey: KeyObject) => sign('RSA-SHA256', input, signingKey));
     const secretResolver: MobilePushSecretResolver = {
         resolvePushToken: vi.fn().mockResolvedValue('fcm-registration-token-value-1234567890'),
         resolveProviderPrivateKey: vi.fn(async () => key),
@@ -44,8 +57,16 @@ function fixture() {
         secretResolver,
         transport,
         now: () => new Date('2026-08-10T12:00:00.000Z'),
+        signer,
     });
-    return { adapter, request, secretResolver, rotateKey: () => { key = rsaPrivateKey(); } };
+    return {
+        adapter,
+        request,
+        secretResolver,
+        signer,
+        rotateKey: () => { key = rsaPrivateKey(); },
+        replaceKey: (value: string) => { key = value; },
+    };
 }
 
 function decodeJwtPart(value: string): Record<string, unknown> {
@@ -102,6 +123,7 @@ describe('FCM HTTP v1 mobile push adapter', () => {
         await Promise.all(sends);
         await state.adapter.send({ ...intent, pushTokenId: 'push-3' });
         expect(state.request.mock.calls.filter(([input]) => input.url.endsWith('/token'))).toHaveLength(1);
+        expect(state.signer).toHaveBeenCalledOnce();
     });
 
     it('invalidates cached OAuth on key rotation and after provider auth revocation', async () => {
@@ -110,27 +132,114 @@ describe('FCM HTTP v1 mobile push adapter', () => {
         state.rotateKey();
         await state.adapter.send(intent);
         expect(state.request.mock.calls.filter(([input]) => input.url.endsWith('/token'))).toHaveLength(2);
+        expect(state.signer).toHaveBeenCalledTimes(2);
 
         state.request.mockResolvedValueOnce({ status: 401, headers: {}, body: JSON.stringify({ error: { status: 'UNAUTHENTICATED' } }) });
         await expect(state.adapter.send(intent)).rejects.toMatchObject({ disposition: 'NOT_READY' });
         await state.adapter.send(intent);
         expect(state.request.mock.calls.filter(([input]) => input.url.endsWith('/token'))).toHaveLength(3);
+        expect(state.signer).toHaveBeenCalledTimes(3);
     });
 
     it.each([
-        [404, 'UNREGISTERED'],
-        [400, 'INVALID_ARGUMENT'],
-        [403, 'SENDER_ID_MISMATCH'],
-    ])('classifies FCM %s/%s as a terminal token rejection', async (status, errorCode) => {
+        [404, 'NOT_FOUND', 'UNREGISTERED'],
+        [400, 'INVALID_ARGUMENT', 'INVALID_ARGUMENT'],
+        [403, 'PERMISSION_DENIED', 'SENDER_ID_MISMATCH'],
+    ])('classifies canonical FCM %s/%s as a terminal token rejection', async (status, rpcStatus, errorCode) => {
         const state = fixture();
         state.request.mockImplementation(async (input: any) => input.url.endsWith('/token')
             ? { status: 200, headers: {}, body: JSON.stringify({ access_token: 'oauth-token', token_type: 'Bearer', expires_in: 3600 }) }
             : {
                 status,
                 headers: {},
-                body: JSON.stringify({ error: { status: errorCode, details: [{ '@type': 'type.googleapis.com/google.firebase.fcm.v1.FcmError', errorCode }] } }),
+                body: providerError(status, rpcStatus, errorCode),
             });
         await expect(state.adapter.send(intent)).rejects.toMatchObject({ disposition: 'TERMINAL_TOKEN' });
+    });
+
+    it('gives 429/5xx status precedence over hostile terminal-looking bodies', async () => {
+        for (const status of [429, 503]) {
+            const state = fixture();
+            state.request.mockImplementation(async (input: any) => input.url.endsWith('/token')
+                ? { status: 200, headers: {}, body: JSON.stringify({ access_token: 'oauth-token', token_type: 'Bearer', expires_in: 3600 }) }
+                : {
+                    status,
+                    headers: { 'retry-after': '7' },
+                    body: providerError(status, status === 429 ? 'RESOURCE_EXHAUSTED' : 'UNAVAILABLE', 'UNREGISTERED'),
+                });
+            await expect(state.adapter.send(intent)).rejects.toMatchObject({
+                disposition: 'RETRYABLE',
+                ...(status === 429 ? { retryAfterMs: 7_000 } : {}),
+            });
+        }
+    });
+
+    it('never revokes for generic BadRequest INVALID_ARGUMENT or malformed mixed FCM details', async () => {
+        const generic = fixture();
+        generic.request.mockImplementation(async (input: any) => input.url.endsWith('/token')
+            ? { status: 200, headers: {}, body: JSON.stringify({ access_token: 'oauth-token', token_type: 'Bearer', expires_in: 3600 }) }
+            : {
+                status: 400,
+                headers: {},
+                body: providerError(400, 'INVALID_ARGUMENT', 'INVALID_ARGUMENT', [{
+                    '@type': 'type.googleapis.com/google.rpc.BadRequest',
+                    errorCode: 'INVALID_ARGUMENT',
+                    fieldViolations: [{ field: 'message.data', description: 'invalid' }],
+                }]),
+            });
+        await expect(generic.adapter.send(intent)).rejects.toMatchObject({
+            code: 'MOBILE_PUSH_PROVIDER_REJECTED',
+            disposition: 'PERMANENT',
+        });
+
+        const mixed = fixture();
+        mixed.request.mockImplementation(async (input: any) => input.url.endsWith('/token')
+            ? { status: 200, headers: {}, body: JSON.stringify({ access_token: 'oauth-token', token_type: 'Bearer', expires_in: 3600 }) }
+            : {
+                status: 400,
+                headers: {},
+                body: providerError(400, 'INVALID_ARGUMENT', 'INVALID_ARGUMENT', [
+                    { '@type': FCM_ERROR_DETAIL_TYPE, errorCode: 'INVALID_ARGUMENT' },
+                    { '@type': FCM_ERROR_DETAIL_TYPE, errorCode: 'UNREGISTERED' },
+                ]),
+            });
+        await expect(mixed.adapter.send(intent)).rejects.toMatchObject({
+            code: 'MOBILE_PUSH_PROVIDER_RESPONSE_INVALID',
+            disposition: 'NOT_READY',
+        });
+    });
+
+    it('keeps generic 401/403 as hard not-ready and malformed 400 as not-ready', async () => {
+        for (const status of [401, 403]) {
+            const state = fixture();
+            state.request.mockImplementation(async (input: any) => input.url.endsWith('/token')
+                ? { status: 200, headers: {}, body: JSON.stringify({ access_token: 'oauth-token', token_type: 'Bearer', expires_in: 3600 }) }
+                : { status, headers: {}, body: providerError(status, status === 401 ? 'UNAUTHENTICATED' : 'PERMISSION_DENIED', 'UNREGISTERED') });
+            await expect(state.adapter.send(intent)).rejects.toMatchObject({ disposition: 'NOT_READY' });
+        }
+
+        const malformed = fixture();
+        malformed.request.mockImplementation(async (input: any) => input.url.endsWith('/token')
+            ? { status: 200, headers: {}, body: JSON.stringify({ access_token: 'oauth-token', token_type: 'Bearer', expires_in: 3600 }) }
+            : { status: 400, headers: {}, body: '{"error":{"code":400,"status":"INVALID_ARGUMENT","details":"wrong-shape"}}' });
+        await expect(malformed.adapter.send(intent)).rejects.toMatchObject({
+            code: 'MOBILE_PUSH_PROVIDER_RESPONSE_INVALID',
+            disposition: 'NOT_READY',
+        });
+    });
+
+    it('validates the provider key before invoking an injected signer', async () => {
+        const state = fixture();
+        const ecKey = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+            .privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+        state.replaceKey(ecKey);
+
+        await expect(state.adapter.send(intent)).rejects.toMatchObject({
+            code: 'MOBILE_PUSH_FCM_CREDENTIAL_INVALID',
+            disposition: 'NOT_READY',
+        });
+        expect(state.signer).not.toHaveBeenCalled();
+        expect(state.request).not.toHaveBeenCalled();
     });
 
     it('classifies 429, 5xx, timeout, and auth failures without leaking provider bodies', async () => {

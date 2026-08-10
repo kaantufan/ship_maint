@@ -1,4 +1,4 @@
-import { createHash, createPrivateKey, sign } from 'crypto';
+import { createHash, createPrivateKey, sign, type KeyObject } from 'crypto';
 
 import type { MobilePushDeliveryIntent, MobilePushProviderAdapter } from './mobilePushService';
 import {
@@ -23,6 +23,8 @@ export type ApnsMobilePushConfig = {
 };
 
 type CachedProviderToken = { value: string; fingerprint: string; expiresAtMs: number };
+type ValidatedApnsCredential = { key: KeyObject; fingerprint: string };
+export type ApnsMobilePushSigner = (input: Buffer, key: KeyObject) => Buffer;
 
 const APNS_ORIGINS = new Set(['https://api.push.apple.com', 'https://api.development.push.apple.com']);
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)+$/;
@@ -42,22 +44,39 @@ function assertConfig(config: ApnsMobilePushConfig): void {
     }
 }
 
-function providerToken(privateKeyPem: string, config: ApnsMobilePushConfig, now: Date): { value: string; fingerprint: string } {
+function validateCredential(privateKeyPem: string, config: ApnsMobilePushConfig): ValidatedApnsCredential {
     try {
         const key = createPrivateKey(privateKeyPem);
         if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
             throw new Error('APNs key must be P-256');
         }
-        const fingerprint = createHash('sha256')
-            .update(privateKeyPem)
-            .update(config.keyId)
-            .update(config.teamId)
-            .digest('base64url');
+        return {
+            key,
+            fingerprint: createHash('sha256')
+                .update(privateKeyPem)
+                .update(config.keyId)
+                .update(config.teamId)
+                .digest('base64url'),
+        };
+    } catch (error) {
+        if (isMobilePushProviderError(error)) throw error;
+        throw new MobilePushProviderError('MOBILE_PUSH_APNS_CREDENTIAL_INVALID', 'NOT_READY', 'APNs provider credential is invalid');
+    }
+}
+
+function providerToken(
+    credential: ValidatedApnsCredential,
+    config: ApnsMobilePushConfig,
+    now: Date,
+    signer: ApnsMobilePushSigner,
+): string {
+    try {
         const header = base64urlJson({ alg: 'ES256', kid: config.keyId });
         const payload = base64urlJson({ iss: config.teamId, iat: Math.floor(now.getTime() / 1_000) });
         const signingInput = `${header}.${payload}`;
-        const signature = sign('sha256', Buffer.from(signingInput), { key, dsaEncoding: 'ieee-p1363' }).toString('base64url');
-        return { value: `${signingInput}.${signature}`, fingerprint };
+        const signature = signer(Buffer.from(signingInput), credential.key);
+        if (!Buffer.isBuffer(signature) || signature.length !== 64) throw new Error('APNs signer returned an invalid signature');
+        return `${signingInput}.${signature.toString('base64url')}`;
     } catch (error) {
         if (isMobilePushProviderError(error)) throw error;
         throw new MobilePushProviderError('MOBILE_PUSH_APNS_CREDENTIAL_INVALID', 'NOT_READY', 'APNs provider credential is invalid');
@@ -126,9 +145,15 @@ export function createApnsMobilePushAdapter(dependencies: {
     secretResolver: MobilePushSecretResolver;
     transport: MobilePushHttp2Transport;
     now?: () => Date;
+    signer?: ApnsMobilePushSigner;
 }): MobilePushProviderAdapter & { readonly platform: 'APNS' } {
     assertConfig(dependencies.config);
     const now = dependencies.now ?? (() => new Date());
+    const signer = dependencies.signer ?? ((input, key) => sign(
+        'sha256',
+        input,
+        { key, dsaEncoding: 'ieee-p1363' },
+    ));
     let cachedProviderToken: CachedProviderToken | undefined;
 
     return {
@@ -153,13 +178,13 @@ export function createApnsMobilePushAdapter(dependencies: {
             const requestBody = JSON.stringify({ aps: { 'content-available': 1 }, neryth: payload });
             assertProviderPayloadSize(requestBody, 'APNs');
             const at = now();
-            const generated = providerToken(privateKey, dependencies.config, at);
+            const credential = validateCredential(privateKey, dependencies.config);
             if (!cachedProviderToken
-                || cachedProviderToken.fingerprint !== generated.fingerprint
+                || cachedProviderToken.fingerprint !== credential.fingerprint
                 || cachedProviderToken.expiresAtMs <= at.getTime()) {
                 cachedProviderToken = {
-                    value: generated.value,
-                    fingerprint: generated.fingerprint,
+                    value: providerToken(credential, dependencies.config, at, signer),
+                    fingerprint: credential.fingerprint,
                     expiresAtMs: at.getTime() + 50 * 60_000,
                 };
             }
