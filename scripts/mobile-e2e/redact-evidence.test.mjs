@@ -358,6 +358,52 @@ test('Android diagnostic evidence preserves only exact platform-bound artifact h
   }
 });
 
+test('Android native library inventory redaction requires exact sorted arm64 scan semantics', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-redactor-native-libs-'));
+  try {
+    const first = '1'.repeat(64);
+    const second = '2'.repeat(64);
+    const value = {
+      schemaVersion: 1,
+      libraries: [
+        {
+          path: 'lib/arm64-v8a/libalpha.so', abi: 'arm64-v8a',
+          uncompressedSize: 1_100_000, sha256: first,
+        },
+        {
+          path: 'lib/arm64-v8a/libbeta.so', abi: 'arm64-v8a',
+          uncompressedSize: 2_200_000, sha256: second,
+        },
+      ],
+    };
+    const input = path.join(root, 'android-native-libs-sha256.json');
+    const output = path.join(root, 'redacted.json');
+    fs.writeFileSync(input, JSON.stringify(value), { mode: 0o600 });
+    redactEvidenceFile(input, output);
+    const redacted = fs.readFileSync(output, 'utf8');
+    assert.match(redacted, new RegExp(first));
+    assert.match(redacted, new RegExp(second));
+
+    for (const mutate of [
+      (next) => { next.libraries[0].path = 'lib/x86_64/libalpha.so'; },
+      (next) => { next.libraries[0].abi = 'x86_64'; },
+      (next) => { next.libraries[0].uncompressedSize = 0; },
+      (next) => { next.libraries[1].path = next.libraries[0].path; },
+      (next) => { next.libraries[0].unexpected = true; },
+    ]) {
+      const next = structuredClone(value);
+      mutate(next);
+      fs.writeFileSync(input, JSON.stringify(next), { mode: 0o600 });
+      assert.throws(
+        () => redactEvidenceFile(input, output),
+        /native library inventory evidence failed/,
+      );
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('Android identity redaction preserves exact random AVD semantics and rejects cleanup mismatch', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-redactor-android-identity-'));
   try {

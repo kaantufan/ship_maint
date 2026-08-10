@@ -270,8 +270,14 @@ function validatedArtifactContext(inputPath, input) {
 
   if (artifactName === 'android-native-libs-sha256.json') {
     const value = parseJsonObject(input, 'Android native library inventory');
-    if (value.schemaVersion !== 1 || !Array.isArray(value.libraries) || value.libraries.length === 0
-        || value.libraries.some((entry) => !/^lib\/arm64-v8a\/[^/]+\.so$/.test(entry.entry ?? ''))) {
+    if (value.schemaVersion !== 1 || canonical(Object.keys(value).sort()) !== '["libraries","schemaVersion"]'
+        || !Array.isArray(value.libraries) || value.libraries.length === 0
+        || value.libraries.some((entry, index) =>
+          canonical(Object.keys(entry ?? {}).sort()) !== '["abi","path","sha256","uncompressedSize"]'
+          || !/^lib\/arm64-v8a\/lib[A-Za-z0-9._+-]{1,124}\.so$/.test(entry.path ?? '')
+          || entry.abi !== 'arm64-v8a' || !Number.isSafeInteger(entry.uncompressedSize)
+          || entry.uncompressedSize < 1 || entry.uncompressedSize > 32 * 1024 * 1024
+          || (index > 0 && entry.path <= value.libraries[index - 1].path))) {
       throw new Error('Android native library inventory evidence failed its schema boundary');
     }
     for (const entry of value.libraries) addSha256(context.identifiers, entry.sha256, artifactName);

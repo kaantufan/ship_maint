@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import {
   inspectAndroidDebugPackage,
+  nativeLibraryInventoryEvidence,
   validateAndroidDebugScan,
 } from './android-debug-scan.mjs';
 
@@ -120,8 +121,17 @@ test('debug scan binds packaged manifest resource table, strict trust config and
     assert.equal(evidence.scan.semantics.network.userCaTrusted, false);
     assert.equal(evidence.scan.semantics.network.packagedRunCaReference, '@ref/0x7f110002');
     assert.equal(evidence.scan.semantics.ca.exactBytes, true);
+    const expectedLibrary = {
+      path: 'lib/arm64-v8a/libneryth.so',
+      abi: 'arm64-v8a',
+      uncompressedSize: Buffer.byteLength('arm64-native-library'),
+      sha256: crypto.createHash('sha256').update('arm64-native-library').digest('hex'),
+    };
     assert.deepEqual(evidence.scan.semantics.nativeLibraries, {
-      abis: ['arm64-v8a'], libraryCount: 1,
+      abis: ['arm64-v8a'], libraryCount: 1, inventory: [expectedLibrary],
+    });
+    assert.deepEqual(nativeLibraryInventoryEvidence(evidence.scan), {
+      schemaVersion: 1, libraries: [expectedLibrary],
     });
     assert.deepEqual(evidence.packagedCa, state.caBytes);
 
@@ -136,6 +146,26 @@ test('debug scan binds packaged manifest resource table, strict trust config and
     assert.equal(validateAndroidDebugScan({
       ...state, scan, manifest, network, packagedCa,
     }).status, 'PASS');
+  } finally {
+    fs.rmSync(state.root, { recursive: true, force: true });
+  }
+});
+
+test('debug scan hashes a native library larger than the child-process default buffer', () => {
+  const state = fixture();
+  try {
+    const bytes = Buffer.alloc((1024 * 1024) + 4096, 0x5a);
+    storedZip(state.apk, state.entries.map(([name, value]) => [
+      name,
+      name === 'lib/arm64-v8a/libneryth.so' ? bytes : value,
+    ]));
+    const evidence = inspectAndroidDebugPackage(state);
+    assert.deepEqual(evidence.scan.semantics.nativeLibraries.inventory, [{
+      path: 'lib/arm64-v8a/libneryth.so',
+      abi: 'arm64-v8a',
+      uncompressedSize: bytes.length,
+      sha256: crypto.createHash('sha256').update(bytes).digest('hex'),
+    }]);
   } finally {
     fs.rmSync(state.root, { recursive: true, force: true });
   }
@@ -165,6 +195,40 @@ test('debug scan rejects absent, mixed, x86 and 32-bit native library inventorie
     } finally {
       fs.rmSync(state.root, { recursive: true, force: true });
     }
+  }
+});
+
+test('debug scan rejects duplicate package paths and malformed native inventory semantics', () => {
+  const state = fixture();
+  try {
+    storedZip(state.apk, [...state.entries, ['lib/arm64-v8a/libneryth.so', 'duplicate']]);
+    assert.throws(() => inspectAndroidDebugPackage(state), /unsafe ZIP entry/);
+
+    storedZip(state.apk, state.entries);
+    const evidence = inspectAndroidDebugPackage(state);
+    const mutations = [
+      (scan) => { scan.semantics.nativeLibraries.inventory[0].path = 'lib/x86_64/libneryth.so'; },
+      (scan) => { scan.semantics.nativeLibraries.inventory[0].abi = 'x86_64'; },
+      (scan) => { scan.semantics.nativeLibraries.inventory[0].uncompressedSize = 0; },
+      (scan) => { scan.semantics.nativeLibraries.inventory[0].sha256 = 'f'.repeat(63); },
+      (scan) => { scan.semantics.nativeLibraries.inventory[0].unexpected = true; },
+      (scan) => {
+        scan.semantics.nativeLibraries.inventory.push(
+          structuredClone(scan.semantics.nativeLibraries.inventory[0]),
+        );
+        scan.semantics.nativeLibraries.libraryCount = 2;
+      },
+    ];
+    for (const mutate of mutations) {
+      const scan = structuredClone(evidence.scan);
+      mutate(scan);
+      assert.throws(
+        () => nativeLibraryInventoryEvidence(scan),
+        /native library inventory is invalid/,
+      );
+    }
+  } finally {
+    fs.rmSync(state.root, { recursive: true, force: true });
   }
 });
 
@@ -237,11 +301,31 @@ test('debug scan validation rejects scan hashes and retained package-derived art
     assert.throws(() => validateAndroidDebugScan({
       ...state, scan, manifest, network, packagedCa,
     }), /does not match/);
+    for (const mutate of [
+      (value) => { value.semantics.nativeLibraries.inventory[0].path = 'lib/arm64-v8a/libother.so'; },
+      (value) => { value.semantics.nativeLibraries.inventory[0].uncompressedSize += 1; },
+      (value) => { value.semantics.nativeLibraries.inventory[0].sha256 = 'e'.repeat(64); },
+    ]) {
+      const changed = structuredClone(evidence.scan);
+      mutate(changed);
+      fs.writeFileSync(scan, JSON.stringify(changed), { mode: 0o600 });
+      assert.throws(() => validateAndroidDebugScan({
+        ...state, scan, manifest, network, packagedCa,
+      }), /does not match/);
+    }
     fs.writeFileSync(scan, JSON.stringify(evidence.scan), { mode: 0o600 });
     fs.appendFileSync(network, '<!-- drift -->');
     assert.throws(() => validateAndroidDebugScan({
       ...state, scan, manifest, network, packagedCa,
     }), /differs from package evidence/);
+    fs.writeFileSync(network, evidence.network);
+    storedZip(state.apk, state.entries.map(([name, bytes]) => [
+      name,
+      name === 'lib/arm64-v8a/libneryth.so' ? 'changed-native-library' : bytes,
+    ]));
+    assert.throws(() => validateAndroidDebugScan({
+      ...state, scan, manifest, network, packagedCa,
+    }), /does not match/);
   } finally {
     fs.rmSync(state.root, { recursive: true, force: true });
   }

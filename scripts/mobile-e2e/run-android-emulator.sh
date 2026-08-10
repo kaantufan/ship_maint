@@ -246,25 +246,8 @@ node "$script_dir/android-debug-scan.mjs" create \
   --manifest-output "$native_dir/android-debug-manifest.xml" \
   --network-output "$native_dir/android-debug-network-security.xml" \
   --ca-output "$native_dir/android-debug-ca.crt" \
+  --native-inventory-output "$native_dir/android-native-libs-sha256.json" \
   --output "$native_dir/android-debug-scan.json"
-unzip -Z1 "$debug_apk" | rg '^lib/arm64-v8a/[^/]+\.so$' >"$native_dir/android-native-libs.txt"
-[[ -s "$native_dir/android-native-libs.txt" ]] || mobile_e2e_die 'Android Debug APK has no arm64 native libraries'
-node - "$debug_apk" "$native_dir/android-native-libs.txt" \
-  "$native_dir/android-native-libs-sha256.json" <<'NODE'
-const crypto = require('node:crypto');
-const fs = require('node:fs');
-const { execFileSync } = require('node:child_process');
-const apk = process.argv[2];
-const libraries = fs.readFileSync(process.argv[3], 'utf8').trim().split('\n').sort();
-const hashes = libraries.map((entry) => ({
-  entry,
-  sha256: crypto.createHash('sha256').update(execFileSync('unzip', ['-p', apk, entry])).digest('hex'),
-}));
-fs.writeFileSync(process.argv[4], `${JSON.stringify({ schemaVersion: 1, libraries: hashes })}\n`, {
-  mode: 0o600,
-  flag: 'wx',
-});
-NODE
 
 for marker in NERYTH_DISPOSABLE_MOBILE_E2E NERYTH_DISPOSABLE_SIMULATOR_UNLOCK \
   NERYTH_DISPOSABLE_ANDROID_EMBEDDED_DEBUG; do

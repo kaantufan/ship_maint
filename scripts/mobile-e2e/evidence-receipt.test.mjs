@@ -168,7 +168,10 @@ function addAndroidNativeEvidence(state) {
   });
   write('android-native-libs-sha256.json', {
     schemaVersion: 1,
-    libraries: [{ entry: 'lib/arm64-v8a/libneryth.so', sha256: digest }],
+    libraries: [{
+      path: 'lib/arm64-v8a/libneryth.so', abi: 'arm64-v8a',
+      uncompressedSize: 4096, sha256: digest,
+    }],
   });
   write('android-debug-manifest.xml', '<manifest package="com.neryth.cmms"><application android:debuggable="true" android:usesCleartextTraffic="false" /></manifest>\n');
   write('android-release-manifest.xml', '<manifest package="com.neryth.cmms"><application android:debuggable="false" android:usesCleartextTraffic="false" /></manifest>\n');

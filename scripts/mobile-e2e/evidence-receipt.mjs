@@ -5,7 +5,10 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { validateAndroidDebugScan } from './android-debug-scan.mjs';
+import {
+  nativeLibraryInventoryEvidence,
+  validateAndroidDebugScan,
+} from './android-debug-scan.mjs';
 import { validateAndroidReleaseScan } from './android-release-scan.mjs';
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
@@ -570,10 +573,8 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
     && Array.isArray(sdkInventory.entries) && sdkInventory.entries.length === expectedSdk.size
     && sdkInventory.entries.every((entry) => expectedSdk.get(entry.packageId) === entry.revision
       && SHA256_PATTERN.test(entry.sourcePropertiesSha256));
-  const librariesExact = libraryInventory.schemaVersion === 1 && Array.isArray(libraryInventory.libraries)
-    && libraryInventory.libraries.length > 0
-    && libraryInventory.libraries.every((entry) => /^lib\/arm64-v8a\/[^/]+\.so$/.test(entry.entry)
-      && SHA256_PATTERN.test(entry.sha256));
+  const librariesExact = canonical(libraryInventory)
+    === canonical(nativeLibraryInventoryEvidence(debugScan));
   const expectedReverse = `tcp:${config.gatewayPort} tcp:${config.gatewayPort}`;
   const reverseExact = reverse.split(/\r?\n/).length === 1 && reverse.endsWith(expectedReverse)
     && (reverse === expectedReverse || reverse.startsWith(`${identity.serial} `));

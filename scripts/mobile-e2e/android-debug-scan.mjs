@@ -21,6 +21,7 @@ const CA_ENTRY = `res/raw/${CA_RESOURCE}.crt`;
 const BUNDLE_ENTRY = 'assets/index.android.bundle';
 const MAX_DEBUG_APK_BYTES = 192 * 1024 * 1024;
 const MAX_DEBUG_UNCOMPRESSED_BYTES = 512 * 1024 * 1024;
+const MAX_NATIVE_LIBRARY_BYTES = 32 * 1024 * 1024;
 const JAVA = '/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home/bin/java';
 const APKANALYZER = '/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest/bin/apkanalyzer';
 const APKANALYZER_JAR = '/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest/lib/apkanalyzer-classpath.jar';
@@ -222,14 +223,62 @@ function caContract(entries, expectedCaFile) {
 }
 
 function nativeLibraryContract(entries) {
-  const libraries = [...entries.keys()]
+  const paths = [...entries.keys()]
     .filter((name) => /^lib\/[^/]+\/[^/]+\.so$/.test(name))
     .sort((left, right) => left.localeCompare(right));
-  const abis = [...new Set(libraries.map((name) => name.split('/')[1]))].sort();
-  if (libraries.length === 0 || canonicalAndroidEvidence(abis) !== '["arm64-v8a"]') {
+  const inventory = paths.map((libraryPath) => {
+    const bytes = entries.get(libraryPath);
+    return {
+      path: libraryPath,
+      abi: libraryPath.split('/')[1],
+      uncompressedSize: bytes.length,
+      sha256: sha256AndroidEvidence(bytes),
+    };
+  });
+  const abis = [...new Set(inventory.map(({ abi }) => abi))].sort();
+  if (inventory.length === 0 || canonicalAndroidEvidence(abis) !== '["arm64-v8a"]'
+      || inventory.some(({ path: libraryPath, abi, uncompressedSize, sha256 }) =>
+        !/^lib\/arm64-v8a\/lib[A-Za-z0-9._+-]{1,124}\.so$/.test(libraryPath)
+        || abi !== 'arm64-v8a' || !Number.isSafeInteger(uncompressedSize)
+        || uncompressedSize < 1 || uncompressedSize > MAX_NATIVE_LIBRARY_BYTES
+        || !/^[0-9a-f]{64}$/.test(sha256))) {
     throw new Error('Debug APK native libraries are not exact arm64-v8a-only evidence');
   }
-  return { abis, libraryCount: libraries.length };
+  return { abis, libraryCount: inventory.length, inventory };
+}
+
+export function nativeLibraryInventoryEvidence(scan) {
+  const native = scan?.semantics?.nativeLibraries;
+  const inventory = native?.inventory;
+  if (scan?.schemaVersion !== 1 || scan?.status !== 'PASS' || scan?.package !== PACKAGE_NAME
+      || canonicalAndroidEvidence(Object.keys(native ?? {}).sort())
+        !== '["abis","inventory","libraryCount"]'
+      || canonicalAndroidEvidence(native?.abis) !== '["arm64-v8a"]'
+      || !Number.isSafeInteger(native?.libraryCount) || native.libraryCount < 1
+      || !Array.isArray(inventory) || inventory.length !== native.libraryCount) {
+    throw new Error('Android debug scan native library inventory is invalid');
+  }
+  let previous = '';
+  for (const entry of inventory) {
+    if (!entry || canonicalAndroidEvidence(Object.keys(entry).sort())
+          !== '["abi","path","sha256","uncompressedSize"]'
+        || !/^lib\/arm64-v8a\/lib[A-Za-z0-9._+-]{1,124}\.so$/.test(entry.path ?? '')
+        || entry.abi !== 'arm64-v8a' || !Number.isSafeInteger(entry.uncompressedSize)
+        || entry.uncompressedSize < 1 || entry.uncompressedSize > MAX_NATIVE_LIBRARY_BYTES
+        || !/^[0-9a-f]{64}$/.test(entry.sha256 ?? '') || entry.path <= previous) {
+      throw new Error('Android debug scan native library inventory is invalid');
+    }
+    previous = entry.path;
+  }
+  return {
+    schemaVersion: 1,
+    libraries: inventory.map((entry) => ({
+      path: entry.path,
+      abi: entry.abi,
+      uncompressedSize: entry.uncompressedSize,
+      sha256: entry.sha256,
+    })),
+  };
 }
 
 export function inspectAndroidDebugPackage({ apk, ca, decoders }) {
@@ -358,6 +407,10 @@ if (isMain) {
       writePrivateFile(option(arguments_, '--manifest-output'), evidence.manifest);
       writePrivateFile(option(arguments_, '--network-output'), evidence.network);
       writePrivateFile(option(arguments_, '--ca-output'), evidence.packagedCa);
+      writePrivateFile(
+        option(arguments_, '--native-inventory-output'),
+        `${canonicalAndroidEvidence(nativeLibraryInventoryEvidence(evidence.scan))}\n`,
+      );
       writePrivateFile(
         option(arguments_, '--output'),
         `${canonicalAndroidEvidence(evidence.scan)}\n`,

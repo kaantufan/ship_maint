@@ -2015,6 +2015,12 @@ test('runner statically binds exact Android isolation, build, lifecycle, and no-
   assert.match(runner, /--manifest-output "\$native_dir\/android-debug-manifest\.xml"/);
   assert.match(runner, /--network-output "\$native_dir\/android-debug-network-security\.xml"/);
   assert.match(runner, /--ca-output "\$native_dir\/android-debug-ca\.crt"/);
+  assert.match(runner, /--native-inventory-output "\$native_dir\/android-native-libs-sha256\.json"/);
+  assert.doesNotMatch(runner, /execFileSync\('unzip'/);
+  const debugScanOffset = runner.indexOf('android-debug-scan.mjs" create');
+  const markerOffset = runner.indexOf('for marker in NERYTH_DISPOSABLE_MOBILE_E2E');
+  assert.ok(debugScanOffset > 0 && markerOffset > debugScanOffset);
+  assert.doesNotMatch(runner.slice(debugScanOffset, markerOffset), /unzip -Z1|unzip -p/);
   assert.match(runner, /neryth-debug\.apk/);
   assert.match(read('scripts/mobile-e2e/android-debug-scan.mjs'), /attributes\['android:debuggable'\] !== 'true'/);
   assert.match(read('scripts/mobile-e2e/android-debug-scan.mjs'), /native libraries are not exact arm64-v8a-only evidence/);
