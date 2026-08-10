@@ -203,7 +203,7 @@ export function validateDnsResolutionReceipt(receipt, target, nowMs = Date.now()
     'hostname', 'cnameChain', 'resolvedAddresses', 'reviewedRequirements',
   ], 'DNS resolution receipt');
   if (receipt.schemaVersion !== 1 || receipt.decision !== 'APPROVED_SYNTHETIC_NON_PRODUCTION_TARGET') guard('DNS resolution receipt decision is not approved');
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{7,127}$/u.test(receipt.owner ?? '') || /T(?:ODO)|TBD|EXAMPLE|REPLACE/iu.test(receipt.owner ?? '')) guard('DNS resolution receipt owner is invalid');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{7,127}$/u.test(receipt.owner ?? '') || /T(?:ODO)|T(?:BD)|EXAMPLE|REPLACE/iu.test(receipt.owner ?? '')) guard('DNS resolution receipt owner is invalid');
   const reviewedAt = Date.parse(receipt.reviewedAt ?? '');
   const expiresAt = Date.parse(receipt.expiresAt ?? '');
   if (!Number.isFinite(reviewedAt) || !Number.isFinite(expiresAt) || expiresAt <= reviewedAt || expiresAt - reviewedAt > 24 * 60 * 60 * 1000) guard('DNS resolution receipt must have a valid review and at most 24-hour expiry');
