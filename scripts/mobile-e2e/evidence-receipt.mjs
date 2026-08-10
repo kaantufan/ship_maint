@@ -177,7 +177,8 @@ export function validateReceipt(receiptPath, artifactDirectory, expectedCommit, 
 }
 
 function validateBoundArtifacts(receipt, artifactDirectory) {
-  const required = ['manifest.json', 'config.json', 'source-inventory.json', 'postgres-race.json'];
+  const required = ['manifest.json', 'config.json', 'source-inventory.json'];
+  if (receipt.status === 'PASS') required.push('postgres-race.json');
   for (const name of required) {
     const file = path.join(artifactDirectory, name);
     const stat = fs.lstatSync(file);
@@ -197,10 +198,14 @@ function validateBoundArtifacts(receipt, artifactDirectory) {
   if (sourceSchemaVersion !== 1 || sha256(canonical(sourceIdentity)) !== sourceSha256) {
     throw new Error('Receipt source inventory self-hash is invalid');
   }
-  const postgresRace = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'postgres-race.json'), 'utf8'));
-  if (postgresRace.status !== 'PASS' || postgresRace.passed !== 2
-      || postgresRace.total !== 2 || postgresRace.failed !== 0) {
-    throw new Error('Receipt PostgreSQL proof is not the authoritative exact 2/2 result');
+  const postgresRacePath = path.join(artifactDirectory, 'postgres-race.json');
+  if (fs.existsSync(postgresRacePath)) {
+    const postgresRace = JSON.parse(fs.readFileSync(postgresRacePath, 'utf8'));
+    if (postgresRace.status !== 'PASS' || postgresRace.passed !== 2
+        || postgresRace.total !== 2 || postgresRace.failed !== 0
+        || receipt.postgresRace?.passed !== 2 || receipt.postgresRace?.total !== 2 || receipt.postgresRace?.failed !== 0) {
+      throw new Error('Receipt PostgreSQL proof is not the authoritative exact 2/2 result');
+    }
   }
 }
 

@@ -73,7 +73,10 @@ function realtime(accessToken, expectSuccess) {
       ca,
       rejectUnauthorized: true,
       servername: hostname,
-      lookup: (_host, _options, callback) => callback(null, '127.0.0.1', 4),
+      lookup: (_host, options, callback) => {
+        if (options?.all) callback(null, [{ address: '127.0.0.1', family: 4 }]);
+        else callback(null, '127.0.0.1', 4);
+      },
       origin: required('NERYTH_MOBILE_E2E_UPLOAD_ORIGIN').replace(/\/$/, ''),
       handshakeTimeout: 5_000,
     });

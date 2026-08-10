@@ -30,7 +30,8 @@ openssl req -x509 -new -sha256 -days 1 -key "$tls_dir/ca.key.pem" \
 openssl genrsa -out "$tls_dir/leaf.key.pem" 2048 >/dev/null 2>&1
 openssl req -new -sha256 -key "$tls_dir/leaf.key.pem" -subj "/CN=$hostname" -out "$tls_dir/leaf.csr.pem"
 openssl x509 -req -sha256 -days 1 -in "$tls_dir/leaf.csr.pem" \
-  -CA "$tls_dir/ca.cert.pem" -CAkey "$tls_dir/ca.key.pem" -CAcreateserial \
+  -CA "$tls_dir/ca.cert.pem" -CAkey "$tls_dir/ca.key.pem" \
+  -CAserial "$tls_dir/ca.srl" -CAcreateserial \
   -extfile <(printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\n' "$hostname") \
   -out "$tls_dir/leaf.cert.pem" >/dev/null 2>&1
 chmod 600 "$tls_dir"/*
