@@ -20,7 +20,8 @@ test('external candidate profile is locked to Host override, 100 VU, and a 30-mi
   assert.match(source, /dropped_iterations\{scenario:soak\}[^\n]*count==0/);
   assert.doesNotMatch(source, /LOAD_VUS|LOAD_DURATION|LOAD_RATE|MAX_VUS/);
   assert.match(source, /virtualUserIndex === 0 && iteration % 10 === 0/);
-  assert.match(source, /['"]\/api\/v1\/health['"]/);
+  assert.match(source, /['"]\/api\/health['"]/);
+  assert.doesNotMatch(source, /['"]\/api\/v1\/health['"]/);
   assert.match(source, /staticPaths\[\(virtualUserIndex \+ iteration\) % 2\]/);
 });
 

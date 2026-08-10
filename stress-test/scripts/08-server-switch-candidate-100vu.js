@@ -108,7 +108,7 @@ function requestHeaders(token) {
 }
 
 export function setup() {
-  const response = http.get(manifest.target.origin + '/api/v1/health', {
+  const response = http.get(manifest.target.origin + '/api/health', {
     headers: {
       Accept: 'application/json',
       'X-Neryth-Origin-Attestation': originAttestation,
@@ -122,7 +122,7 @@ export function setup() {
 
 function endpointFor(virtualUserIndex, iteration) {
   if (virtualUserIndex === 0 && iteration % 10 === 0) {
-    return { tag: 'database_health', path: '/api/v1/health' };
+    return { tag: 'database_health', path: '/api/health' };
   }
   return { tag: 'static', path: manifest.workload.staticPaths[(virtualUserIndex + iteration) % 2] };
 }

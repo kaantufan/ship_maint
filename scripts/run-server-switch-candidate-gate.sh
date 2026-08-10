@@ -530,12 +530,12 @@ direct_origin_must_abort() {
         http_code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
             --connect-timeout 10 --max-time 20 --resolve "${hostname}:443:${target_ip}" \
             --header "X-Neryth-Origin-Attestation: ${header_value}" \
-            "https://${hostname}/api/v1/health" 2>"$output_file")"
+            "https://${hostname}/api/health" 2>"$output_file")"
         exit_code=$?
     else
         http_code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
             --connect-timeout 10 --max-time 20 --resolve "${hostname}:443:${target_ip}" \
-            "https://${hostname}/api/v1/health" 2>"$output_file")"
+            "https://${hostname}/api/health" 2>"$output_file")"
         exit_code=$?
     fi
     set -e
@@ -549,7 +549,7 @@ cloudflare_health_must_pass() {
     body_file="$(mktemp "${RESULT_DIR}/.candidate-cf-body.XXXXXX")"
     if ! http_code="$(curl --silent --show-error --dump-header "$header_file" --output "$body_file" \
         --write-out '%{http_code}' --connect-timeout 10 --max-time 20 \
-        "https://${hostname}/api/v1/health")"; then
+        "https://${hostname}/api/health")"; then
         rm -f -- "$header_file" "$body_file"
         return 1
     fi

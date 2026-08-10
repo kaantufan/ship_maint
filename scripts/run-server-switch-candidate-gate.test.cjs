@@ -216,12 +216,14 @@ test('runner owns the bounded exception lifecycle and signs fail-closed revocati
     "SERVER_SWITCH_CANDIDATE_SOURCE_CIDR=127.0.0.1/32",
     'SERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION=neryth-candidate-origin-access-disabled',
     "direct_origin_must_abort 'invalid-candidate-attestation'",
+    'https://${hostname}/api/health',
     "server:[[:space:]]*cloudflare",
     'candidate-origin-revocation-${EXPECTED_SHA}.json',
     'candidateCoreSha256',
     'evidenceSha256:$evidenceSha',
     'signatureSha256:$signatureSha',
   ]) assert.ok(source.includes(required), required);
+  assert.doesNotMatch(source, /\/api\/v1\/health/);
   assert.ok(source.indexOf('install_candidate_exception') < source.indexOf('k6 run'));
   assert.ok(source.indexOf('revoke_and_attest_candidate_exception "$RUN_RESULT" "$CANDIDATE_CORE_SHA256"')
     < source.indexOf('--detach-sign --output "$signature" "$receipt"'));
