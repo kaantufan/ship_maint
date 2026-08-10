@@ -229,7 +229,10 @@ async function main() {
     'GET', `/api/v1/mobile/field/my-work?facilityId=${encodeURIComponent(facilityId)}&limit=20`,
     undefined, accessToken, false, { 'x-company-id': scope.decoyCompanyId },
   );
-  if (JSON.stringify(spoofedCompanyWork.body) !== JSON.stringify(myWork.body)) {
+  if (spoofedCompanyWork.body?.changes?.length !== 1
+      || spoofedCompanyWork.body.changes[0]?.entityId !== manifest.fixture.workOrderId
+      || spoofedCompanyWork.body.changes[0]?.payload?.companyId !== manifest.companyId
+      || JSON.stringify(spoofedCompanyWork.body).includes(scope.decoyCompanyId)) {
     throw new Error('Client-supplied company authority changed the mobile tenant scope');
   }
 
