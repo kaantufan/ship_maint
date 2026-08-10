@@ -36,6 +36,7 @@ function candidateAccessRemoteFixture(t) {
   fs.writeFileSync(path.join(state, `.candidate-origin-access-${sha}`),
     `203.0.113.9/32\n${'x'.repeat(43)}\n`, { mode: 0o600 });
   fs.writeFileSync(path.join(bin, 'flock'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  fs.writeFileSync(path.join(bin, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
   fs.writeFileSync(path.join(bin, 'stat'), '#!/bin/sh\ncase "$2" in "%u") id -u ;; "%a") printf "600\\n" ;; esac\n', { mode: 0o700 });
   fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh
 if [ "$1" = rev-parse ]; then printf '${sha}\\n'; fi
@@ -60,13 +61,14 @@ elif [ "$1" = inspect ]; then
       else
         printf 'SERVER_SWITCH_CANDIDATE_SOURCE_CIDR=127.0.0.1/32\\nSERVER_SWITCH_CANDIDATE_ORIGIN_ATTESTATION=neryth-candidate-origin-access-disabled\\n'
       fi ;;
+    *frontend-id*) printf '%s\\n' "\${FAKE_FRONTEND_STATUS:-healthy}" ;;
     *) printf 'healthy\\n' ;;
   esac
 fi
 `, { mode: 0o700 });
   const body = remoteBody('REMOTE_CANDIDATE_ACCESS').split('/home/nerythdeploy/neryth').join(project);
-  const run = (action) => spawnSync('bash', ['-s', '--', project, sha, action], {
-    input: body, encoding: 'utf8', env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` },
+  const run = (action, extraEnv = {}) => spawnSync('bash', ['-s', '--', project, sha, action], {
+    input: body, encoding: 'utf8', env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, ...extraEnv },
   });
   return { project, run };
 }
@@ -395,4 +397,17 @@ test('real candidate-access heredoc keeps frontend candidate keys for commission
   const revokedEnv = fs.readFileSync(path.join(item.project, '.env'), 'utf8');
   assert.doesNotMatch(revokedEnv, /^SERVER_SWITCH_CANDIDATE_/m);
   assert.equal((revokedEnv.match(/^CUTOVER_CONTROL_PLANE_COMMISSIONING=false$/gm) || []).length, 1);
+});
+
+test('candidate access accepts running Caddy without a healthcheck but rejects unhealthy frontend state', (t) => {
+  const running = candidateAccessRemoteFixture(t);
+  const installed = running.run('commission-install', { FAKE_FRONTEND_STATUS: 'running' });
+  assert.equal(installed.status, 0, installed.stderr || installed.stdout);
+  const revoked = running.run('commission-revoke', { FAKE_FRONTEND_STATUS: 'running' });
+  assert.equal(revoked.status, 0, revoked.stderr || revoked.stdout);
+
+  const unhealthy = candidateAccessRemoteFixture(t);
+  const rejected = unhealthy.run('commission-install', { FAKE_FRONTEND_STATUS: 'unhealthy' });
+  assert.notEqual(rejected.status, 0);
+  assert.match(rejected.stderr, /frontend did not become ready/);
 });

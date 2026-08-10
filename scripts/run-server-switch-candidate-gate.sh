@@ -488,10 +488,15 @@ frontend_id="$(docker compose -f "$compose_file" ps -q frontend)"
 [ -n "$frontend_id" ] || fail 'frontend container is unavailable'
 for _ in $(seq 1 24); do
     frontend_status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$frontend_id")"
-    [ "$frontend_status" = healthy ] && break
+    # The production Caddy image intentionally has no Docker healthcheck. The
+    # inspect template returns the container state only in that case; when a
+    # healthcheck exists it returns its health status, so starting/unhealthy
+    # can never be mistaken for readiness here.
+    { [ "$frontend_status" = healthy ] || [ "$frontend_status" = running ]; } && break
     sleep 5
 done
-[ "${frontend_status:-}" = healthy ] || fail 'frontend did not become healthy'
+{ [ "${frontend_status:-}" = healthy ] || [ "${frontend_status:-}" = running ]; } ||
+    fail 'frontend did not become ready'
 [ "$(docker inspect --format '{{.Image}}' "$frontend_id")" = "$frontend_image" ] || fail 'frontend image drifted'
 runtime_env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$frontend_id")"
 if [ "$action" = install ] || [ "$action" = commission-install ]; then
