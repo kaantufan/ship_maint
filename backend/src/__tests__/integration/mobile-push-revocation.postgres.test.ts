@@ -181,4 +181,43 @@ integrationDescribe('mobile push registration and revocation serialization on Po
         await expect(setupDb.mobilePushToken.findMany({ where: { deviceId, revokedAt: null } }))
             .resolves.toEqual([]);
     });
+
+    it('rejects registration after revocation commits first and never recreates an active token', async () => {
+        const revokedFirstDeviceId = crypto.randomUUID();
+        const revokedFirstSessionId = crypto.randomUUID();
+        await setupDb.mobileDevice.create({
+            data: {
+                id: revokedFirstDeviceId,
+                companyId,
+                userId,
+                installationId: crypto.randomUUID(),
+                deviceName: 'Revoked-first integration iPhone',
+                platform: 'IOS',
+                sessionId: revokedFirstSessionId,
+                isActive: true,
+            },
+        });
+        const revokedFirstAuth: MobileAuthContext = {
+            ...auth,
+            device: {
+                ...auth.device,
+                id: revokedFirstDeviceId,
+                sessionId: revokedFirstSessionId,
+            },
+        };
+        await expect(service(revocationDb).revokeDevice(
+            revokedFirstAuth,
+            revokedFirstDeviceId,
+            { ipAddress: '127.0.0.1', userAgent: 'integration' },
+        )).resolves.toEqual({ revoked: true });
+        await expect(service(registrationDb).registerPushToken(revokedFirstAuth, {
+            deviceId: revokedFirstDeviceId,
+            platform: 'APNS',
+            token: 'cd'.repeat(32),
+            registeredAt: NOW.toISOString(),
+        }, { ipAddress: '127.0.0.1', userAgent: 'integration' }))
+            .rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_DEVICE_NOT_FOUND' });
+        await expect(setupDb.mobilePushToken.findMany({ where: { deviceId: revokedFirstDeviceId, revokedAt: null } }))
+            .resolves.toEqual([]);
+    });
 });

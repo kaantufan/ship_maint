@@ -18,6 +18,7 @@ import {
     MOBILE_SCHEMA_VERSION,
     assertSupportedMobileProtocol,
 } from './mobileSyncProtocol';
+import { createMobileAttachmentRuntime } from './mobileAttachmentRuntime';
 
 type RequestContext = { ipAddress: string; requestId?: string };
 
@@ -1696,13 +1697,20 @@ export function createMobileAttachmentService(dependencies: {
     return { init, complete, cancel, cleanupExpired };
 }
 
+const mobileAttachmentRuntime = createMobileAttachmentRuntime();
+
 export const mobileAttachmentService = createMobileAttachmentService({
     tenantDb: getTenantPrisma,
     secret: config.jwtSecret || 'unconfigured-mobile-attachment-secret-do-not-use',
+    ...(mobileAttachmentRuntime ? {
+        provider: mobileAttachmentRuntime.provider,
+        scanner: mobileAttachmentRuntime.scanner,
+    } : {}),
     allowedUploadHosts: (() => {
         try {
             return [
                 ...config.mobileAttachmentUploadHosts,
+                ...(mobileAttachmentRuntime?.allowedUploadHosts ?? []),
                 ...(config.s3.endpoint ? [new URL(config.s3.endpoint).hostname] : []),
             ];
         } catch {

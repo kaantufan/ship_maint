@@ -1,0 +1,231 @@
+#!/usr/bin/env node
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const OBJECT_PATH_PATTERN = /^\/mobile-private\/[0-9a-f]{64}$/;
+const UPLOAD_ID_PATTERN = /^[0-9a-f]{64}$/;
+const NONCE_PATTERN = /^[0-9a-f]{32,64}$/;
+
+function safeEqual(left, right) {
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+export function uploadCapability({ secret, runNonce, pathname, uploadId, partNumber, expiresAtSeconds }) {
+  return crypto.createHmac('sha256', secret).update([
+    'PUT', runNonce, pathname, uploadId, String(partNumber), String(expiresAtSeconds),
+  ].join('\u0000')).digest('base64url');
+}
+
+function assertPrivatePath(filePath, expectedMode, kind) {
+  if (!path.isAbsolute(filePath)) throw new Error(`${kind} must be absolute`);
+  const stat = fs.lstatSync(filePath);
+  if (stat.isSymbolicLink() || (stat.mode & 0o777) !== expectedMode
+      || (kind.endsWith('directory') ? !stat.isDirectory() : !stat.isFile())) {
+    throw new Error(`${kind} ownership or mode is invalid`);
+  }
+  if (typeof process.getuid === 'function' && stat.uid !== process.getuid()) {
+    throw new Error(`${kind} must be owned by the current user`);
+  }
+  return fs.realpathSync(filePath);
+}
+
+function safeChild(root, candidate) {
+  const resolved = path.resolve(candidate);
+  const relative = path.relative(root, resolved);
+  if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw new Error('Upload path escaped run storage');
+  }
+  return resolved;
+}
+
+function allocationFor(root, uploadId) {
+  if (!UPLOAD_ID_PATTERN.test(uploadId)) throw new Error('Upload ID is invalid');
+  const filePath = safeChild(root, path.join(root, 'uploads', uploadId, 'allocation.json'));
+  const stat = fs.lstatSync(filePath);
+  if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o777) !== 0o600) {
+    throw new Error('Upload allocation is unsafe');
+  }
+  return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+}
+
+export function validateUploadRequest({ method, requestUrl, headers, config, nowSeconds = Math.floor(Date.now() / 1000) }) {
+  if (method !== 'PUT') throw Object.assign(new Error('Method not allowed'), { statusCode: 405 });
+  const url = new URL(requestUrl, config.uploadOrigin);
+  if (!OBJECT_PATH_PATTERN.test(url.pathname)) throw Object.assign(new Error('Object path is invalid'), { statusCode: 404 });
+  const uploadId = url.searchParams.get('upload') || '';
+  const partRaw = url.searchParams.get('part') || '';
+  const expiresRaw = url.searchParams.get('expires') || '';
+  const capability = url.searchParams.get('cap') || '';
+  if (url.searchParams.size !== 4 || !UPLOAD_ID_PATTERN.test(uploadId)
+      || !/^[1-9][0-9]{0,4}$/.test(partRaw) || !/^[1-9][0-9]{0,11}$/.test(expiresRaw)
+      || !/^[A-Za-z0-9_-]{43}$/.test(capability)) {
+    throw Object.assign(new Error('Upload capability is malformed'), { statusCode: 403 });
+  }
+  const partNumber = Number(partRaw);
+  const expiresAtSeconds = Number(expiresRaw);
+  if (!Number.isSafeInteger(partNumber) || partNumber > 10_000 || expiresAtSeconds < nowSeconds || expiresAtSeconds > nowSeconds + 24 * 60 * 60) {
+    throw Object.assign(new Error('Upload capability expired'), { statusCode: 403 });
+  }
+  const expected = uploadCapability({
+    secret: config.secret,
+    runNonce: config.runNonce,
+    pathname: url.pathname,
+    uploadId,
+    partNumber,
+    expiresAtSeconds,
+  });
+  if (!safeEqual(expected, capability)) throw Object.assign(new Error('Upload capability is invalid'), { statusCode: 403 });
+  const allocation = allocationFor(config.storageRoot, uploadId);
+  const expectedParts = Math.ceil(allocation.byteSize / allocation.partSize);
+  const contentType = String(headers['content-type'] || '').toLowerCase();
+  if (allocation.schemaVersion !== 1 || allocation.runNonce !== config.runNonce
+      || allocation.uploadId !== uploadId || `/${allocation.objectKey}` !== url.pathname
+      || allocation.expiresAt !== new Date(expiresAtSeconds * 1000).toISOString()
+      || partNumber > expectedParts || contentType !== allocation.mimeType) {
+    throw Object.assign(new Error('Upload allocation does not match capability'), { statusCode: 403 });
+  }
+  const remaining = allocation.byteSize - ((partNumber - 1) * allocation.partSize);
+  const maximumBytes = Math.min(allocation.partSize, remaining);
+  return { uploadId, partNumber, maximumBytes };
+}
+
+async function receiveUpload(request, response, config) {
+  let validated;
+  try {
+    validated = validateUploadRequest({ method: request.method, requestUrl: request.url, headers: request.headers, config });
+  } catch (error) {
+    request.resume();
+    response.writeHead(error.statusCode || 400, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    response.end(JSON.stringify({ error: { code: 'MOBILE_E2E_UPLOAD_REJECTED', message: 'Disposable upload was rejected' } }));
+    return;
+  }
+  const uploadDirectory = safeChild(config.storageRoot, path.join(config.storageRoot, 'uploads', validated.uploadId));
+  const directoryStat = fs.lstatSync(uploadDirectory);
+  if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) throw new Error('Upload directory is unsafe');
+  const finalPath = safeChild(config.storageRoot, path.join(uploadDirectory, `part-${validated.partNumber}.bin`));
+  const temporaryPath = safeChild(config.storageRoot, path.join(uploadDirectory, `.part-${validated.partNumber}.${crypto.randomBytes(12).toString('hex')}.tmp`));
+  const descriptor = fs.openSync(temporaryPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+  const hash = crypto.createHash('sha256');
+  let bytes = 0;
+  let failed = false;
+  try {
+    for await (const chunk of request) {
+      const buffer = Buffer.from(chunk);
+      bytes += buffer.byteLength;
+      if (bytes > validated.maximumBytes) {
+        failed = true;
+        break;
+      }
+      hash.update(buffer);
+      fs.writeSync(descriptor, buffer);
+    }
+    if (failed || bytes !== validated.maximumBytes) {
+      request.destroy();
+      response.writeHead(413, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      response.end(JSON.stringify({ error: { code: 'MOBILE_E2E_UPLOAD_SIZE_MISMATCH', message: 'Disposable upload size did not match allocation' } }));
+      return;
+    }
+    fs.fsyncSync(descriptor);
+  } finally {
+    fs.closeSync(descriptor);
+    if (failed || bytes !== validated.maximumBytes) {
+      try { fs.unlinkSync(temporaryPath); } catch { /* run cleanup owns any residual */ }
+    }
+  }
+  const etag = `"${hash.digest('hex')}"`;
+  try {
+    const existing = fs.lstatSync(finalPath);
+    if (!existing.isFile() || existing.isSymbolicLink()) throw new Error('Existing upload part is unsafe');
+    const observed = `"${crypto.createHash('sha256').update(fs.readFileSync(finalPath)).digest('hex')}"`;
+    fs.unlinkSync(temporaryPath);
+    if (!safeEqual(observed, etag)) {
+      response.writeHead(409, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      response.end(JSON.stringify({ error: { code: 'MOBILE_E2E_UPLOAD_REPLAY_MISMATCH', message: 'Disposable upload replay did not match' } }));
+      return;
+    }
+  } catch (error) {
+    if (error.code === 'ENOENT') fs.renameSync(temporaryPath, finalPath);
+    else throw error;
+  }
+  response.writeHead(200, { etag, 'cache-control': 'no-store', 'content-length': '0' });
+  response.end();
+}
+
+function proxyHttp(request, response, config) {
+  const headers = { ...request.headers, host: `127.0.0.1:${config.backendPort}`, 'x-forwarded-proto': 'https' };
+  const upstream = http.request({ hostname: '127.0.0.1', port: config.backendPort, method: request.method, path: request.url, headers }, (upstreamResponse) => {
+    response.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
+    upstreamResponse.pipe(response);
+  });
+  upstream.on('error', () => {
+    if (!response.headersSent) response.writeHead(502, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    response.end(JSON.stringify({ error: { code: 'MOBILE_E2E_UPSTREAM_UNAVAILABLE', message: 'Disposable backend is unavailable' } }));
+  });
+  request.pipe(upstream);
+}
+
+function proxyUpgrade(request, socket, head, config) {
+  const upstream = net.connect(config.backendPort, '127.0.0.1');
+  upstream.on('connect', () => {
+    const headers = Object.entries(request.headers)
+      .filter(([, value]) => value !== undefined)
+      .map(([name, value]) => `${name}: ${Array.isArray(value) ? value.join(', ') : value}`)
+      .join('\r\n');
+    upstream.write(`${request.method} ${request.url} HTTP/${request.httpVersion}\r\n${headers}\r\n\r\n`);
+    if (head.length) upstream.write(head);
+    socket.pipe(upstream).pipe(socket);
+  });
+  upstream.on('error', () => socket.destroy());
+  socket.on('error', () => upstream.destroy());
+}
+
+export function loadGatewayConfig(environment = process.env) {
+  const runNonce = environment.NERYTH_MOBILE_E2E_RUN_NONCE || '';
+  const hostname = (environment.NERYTH_MOBILE_E2E_UPLOAD_HOSTNAME || '').toLowerCase().replace(/\.$/, '');
+  const port = Number(environment.NERYTH_MOBILE_E2E_GATEWAY_PORT);
+  const backendPort = Number(environment.NERYTH_MOBILE_E2E_BACKEND_PORT);
+  if (environment.NODE_ENV !== 'development' || environment.ALLOW_AUDIT_FIXTURE !== 'NERYTH_DISPOSABLE_AUDIT'
+      || environment.NERYTH_MOBILE_E2E_MODE !== 'NERYTH_DISPOSABLE_MOBILE_E2E'
+      || !NONCE_PATTERN.test(runNonce) || !hostname.endsWith('.local')
+      || !Number.isInteger(port) || port < 1024 || port > 65535
+      || !Number.isInteger(backendPort) || backendPort < 1024 || backendPort > 65535) {
+    throw new Error('Disposable HTTPS gateway configuration is incomplete or unsafe');
+  }
+  const storageRoot = assertPrivatePath(environment.NERYTH_MOBILE_E2E_STORAGE_ROOT || '', 0o700, 'storage directory');
+  const secretFile = assertPrivatePath(environment.NERYTH_MOBILE_E2E_CAPABILITY_SECRET_FILE || '', 0o600, 'capability secret file');
+  const certFile = assertPrivatePath(environment.NERYTH_MOBILE_E2E_TLS_CERT_FILE || '', 0o600, 'TLS certificate file');
+  const keyFile = assertPrivatePath(environment.NERYTH_MOBILE_E2E_TLS_KEY_FILE || '', 0o600, 'TLS key file');
+  const secret = fs.readFileSync(secretFile, 'utf8').trim();
+  if (Buffer.byteLength(secret, 'utf8') < 32) throw new Error('Disposable HTTPS gateway secret is too short');
+  return {
+    runNonce, hostname, port, backendPort, storageRoot, secret, certFile, keyFile,
+    uploadOrigin: `https://${hostname}:${port}/`,
+  };
+}
+
+export function startGateway(config) {
+  const server = https.createServer({ cert: fs.readFileSync(config.certFile), key: fs.readFileSync(config.keyFile) }, (request, response) => {
+    const pathname = new URL(request.url || '/', config.uploadOrigin).pathname;
+    if (OBJECT_PATH_PATTERN.test(pathname)) {
+      void receiveUpload(request, response, config).catch(() => {
+        if (!response.headersSent) response.writeHead(500, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        response.end(JSON.stringify({ error: { code: 'MOBILE_E2E_UPLOAD_FAILED', message: 'Disposable upload failed' } }));
+      });
+      return;
+    }
+    proxyHttp(request, response, config);
+  });
+  server.on('upgrade', (request, socket, head) => proxyUpgrade(request, socket, head, config));
+  server.listen(config.port, '127.0.0.1', () => process.stdout.write(`${JSON.stringify({ ready: true, port: config.port, hostname: config.hostname })}\n`));
+  return server;
+}
+
+const isMain = process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+if (isMain) startGateway(loadGatewayConfig());
