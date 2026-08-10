@@ -29,6 +29,9 @@ test('WAL archive contract is bounded, immutable, encrypted, and signature-commi
     assert.match(source, /current spool source/);
     assert.match(source, /--checksum --immutable/);
     assert.match(source, /\.source\.sha256/);
+    assert.match(source, /mapfile -t wal_names/);
+    assert.match(source, /for archive_name in "\$\{wal_names\[@\]\}"/);
+    assert.doesNotMatch(source, /done <<< "\$wal_names"/);
     assert.doesNotMatch(source, /rclone[^\n]*(delete|purge)/);
     assert.match(source, /WAL_ARCHIVE_MAX_AGE_SECONDS:-3900/);
     assert.match(source, /trap cleanup EXIT/);

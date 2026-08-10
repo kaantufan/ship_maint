@@ -237,13 +237,13 @@ docker compose -f "$COMPOSE_FILE" exec -T db \
         exit 1
     }
 
-wal_names=$(docker compose -f "$COMPOSE_FILE" exec -T db \
+mapfile -t wal_names < <(docker compose -f "$COMPOSE_FILE" exec -T db \
     find "$WAL_CONTAINER_DIR" -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort)
-[ -n "$wal_names" ] || { echo "No completed WAL segment is available." >&2; exit 1; }
+[ "${#wal_names[@]}" -gt 0 ] || { echo "No completed WAL segment is available." >&2; exit 1; }
 
 last_wal=""
 last_hash=""
-while IFS= read -r archive_name; do
+for archive_name in "${wal_names[@]}"; do
     [ -n "$archive_name" ] || continue
     is_safe_archive_name "$archive_name" || {
         echo "Unsafe entry found in the WAL spool." >&2
@@ -297,7 +297,7 @@ while IFS= read -r archive_name; do
         last_wal="$archive_name"
         last_hash="$cipher_hash"
     fi
-done <<< "$wal_names"
+done
 
 [ -n "$last_wal" ] || { echo "No completed WAL segment was committed." >&2; exit 1; }
 
