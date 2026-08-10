@@ -61,6 +61,16 @@ test('parent selects exactly one native platform and cleans Android ownership be
   assert.match(hostile.stderr, /at most one exact native platform flag/);
 });
 
+test('Android canonical evidence retains exact release packages and their package-derived scan', () => {
+  const runner = read('scripts/mobile-e2e/run-local.sh');
+  for (const artifact of [
+    'android-release-scan.json', 'neryth-release-boundary.apk', 'neryth-release-boundary.aab',
+  ]) {
+    const escaped = artifact.replaceAll('.', '\\.');
+    assert.match(runner, new RegExp(`${escaped}:${escaped}`));
+  }
+});
+
 test('generated CNG cleanup deletes only a marked, ignored, run-owned mobile/ios tree', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-native-tree-'));
   try {

@@ -141,6 +141,7 @@ phase_failpoint() {
 ca_fingerprint="$(openssl x509 -in "$NERYTH_MOBILE_E2E_CA_CERT_FILE" -noout -fingerprint -sha256 \
   | sed 's/^sha256 Fingerprint=//I;s/://g' | tr '[:upper:]' '[:lower:]')"
 [[ "$ca_fingerprint" =~ ^[0-9a-f]{64}$ ]] || mobile_e2e_die 'Android E2E CA fingerprint is invalid'
+run_ca_cert_file="$NERYTH_MOBILE_E2E_CA_CERT_FILE"
 
 export EXPO_PUBLIC_NERYTH_API_ORIGIN="https://127.0.0.1:$NERYTH_MOBILE_E2E_GATEWAY_PORT/"
 export EXPO_PUBLIC_NERYTH_E2E_ATTACHMENT_ORIGIN="$NERYTH_MOBILE_E2E_UPLOAD_ORIGIN"
@@ -255,6 +256,12 @@ release_aab_source="$repository_root/mobile/android/app/build/outputs/bundle/rel
 cp "$release_apk_source" "$native_dir/neryth-release-boundary.apk"
 cp "$release_aab_source" "$native_dir/neryth-release-boundary.aab"
 chmod 600 "$native_dir/neryth-release-boundary.apk" "$native_dir/neryth-release-boundary.aab"
+node "$script_dir/android-release-scan.mjs" create \
+  --apk "$native_dir/neryth-release-boundary.apk" \
+  --aab "$native_dir/neryth-release-boundary.aab" \
+  --ca "$run_ca_cert_file" \
+  --decoder-source "$script_dir/NerythAabXmlDecoder.java" \
+  --output "$native_dir/android-release-scan.json"
 "$apkanalyzer_binary" manifest print "$native_dir/neryth-release-boundary.apk" \
   >"$native_dir/android-release-manifest.xml"
 rg -F 'package="com.neryth.cmms"' "$native_dir/android-release-manifest.xml" >/dev/null
@@ -281,7 +288,6 @@ fi
 if unzip -Z1 "$native_dir/neryth-release-boundary.aab" | rg -F 'neryth_e2e_ca' >/dev/null; then
   mobile_e2e_die 'release AAB contains the disposable Android CA resource'
 fi
-release_network_sha="$(shasum -a 256 "$release_config" | awk '{print $1}')"
 cp "$release_config" "$native_dir/android-release-network-security.xml"
 chmod 600 "$native_dir/android-release-network-security.xml"
 
@@ -429,10 +435,7 @@ bundle_sha="$(shasum -a 256 "$native_dir/index.android.bundle" | awk '{print $1}
 debug_manifest_sha="$(shasum -a 256 "$native_dir/android-debug-manifest.xml" | awk '{print $1}')"
 native_libraries_inventory_sha="$(shasum -a 256 "$native_dir/android-native-libs-sha256.json" | awk '{print $1}')"
 sdk_inventory_sha="$(shasum -a 256 "$native_dir/android-sdk-inventory.json" | awk '{print $1}')"
-release_manifest_sha="$(shasum -a 256 "$native_dir/android-release-manifest.xml" | awk '{print $1}')"
-release_bundle_sha="$(shasum -a 256 "$native_dir/index.android.release.bundle" | awk '{print $1}')"
-release_apk_sha="$(shasum -a 256 "$native_dir/neryth-release-boundary.apk" | awk '{print $1}')"
-release_aab_sha="$(shasum -a 256 "$native_dir/neryth-release-boundary.aab" | awk '{print $1}')"
+release_scan_sha="$(shasum -a 256 "$native_dir/android-release-scan.json" | awk '{print $1}')"
 reverse_sha="$(shasum -a 256 "$native_dir/android-adb-reverse.txt" | awk '{print $1}')"
 avd_config_sha="$(shasum -a 256 "$avd_path/config.ini" | awk '{print $1}')"
 cp "$avd_path/config.ini" "$native_dir/android-avd-config.ini"
@@ -441,12 +444,13 @@ screenshot_sha="$(shasum -a 256 "$native_dir/android-final.png" | awk '{print $1
 fixture_source_sha="$(node -e 'const v=require(process.argv[1]);process.stdout.write(v.sourceSha256)' "$fixture_path")"
 node - "$native_dir/native-summary.json" "$serial" "$avd_name" "$port" "$guest_api" "$guest_abi" \
   "$debug_apk_sha" "$bundle_sha" "$debug_manifest_sha" "$debug_network_sha" "$native_libraries_inventory_sha" "$sdk_inventory_sha" \
-  "$debug_ca_resource_sha" "$ca_fingerprint" "$release_manifest_sha" "$release_network_sha" "$release_bundle_sha" \
-  "$release_apk_sha" "$release_aab_sha" "$reverse_sha" "$avd_config_sha" "$screenshot_sha" "$fixture_source_sha" \
+  "$debug_ca_resource_sha" "$ca_fingerprint" "$native_dir/android-release-scan.json" "$release_scan_sha" \
+  "$reverse_sha" "$avd_config_sha" "$screenshot_sha" "$fixture_source_sha" \
   "$camera_hash_status" <<'NODE'
 const fs = require('node:fs');
+const releaseScan = JSON.parse(fs.readFileSync(process.argv[16], 'utf8'));
 const value = {
-  schemaVersion: 1, status: process.argv[25], sourceCommit: process.env.NERYTH_MOBILE_E2E_SOURCE_COMMIT,
+  schemaVersion: 1, status: process.argv[22], sourceCommit: process.env.NERYTH_MOBILE_E2E_SOURCE_COMMIT,
   nativeStartedAt: process.env.NERYTH_MOBILE_E2E_NATIVE_STARTED_AT, platform: 'ANDROID_EMULATOR',
   application: {
     package: 'com.neryth.cmms', configuration: 'Debug', embeddedBundle: true,
@@ -455,7 +459,7 @@ const value = {
   },
   emulator: {
     serial: process.argv[3], name: process.argv[4], port: Number(process.argv[5]),
-    api: Number(process.argv[6]), abi: process.argv[7], owned: true, configSha256: process.argv[22],
+    api: Number(process.argv[6]), abi: process.argv[7], owned: true, configSha256: process.argv[19],
   },
   toolchain: {
     androidSdkRoot: process.env.ANDROID_SDK_ROOT, androidSdkInventorySha256: process.argv[13],
@@ -467,12 +471,16 @@ const value = {
   },
   releaseBoundary: {
     nonStoreBoundaryOnly: true, releaseCredentialClaimed: false, cleartext: false, debugCaPresent: false,
-    manifestSha256: process.argv[16], networkSecurityConfigSha256: process.argv[17],
-    jsBundleSha256: process.argv[18], apkSha256: process.argv[19], aabSha256: process.argv[20],
+    releaseScanSha256: process.argv[17], manifestSha256: releaseScan.apk.manifestSha256,
+    networkSecurityConfigSha256: releaseScan.apk.networkSecurityConfigSha256,
+    aabManifestSha256: releaseScan.aab.manifestSha256,
+    aabNetworkSecurityConfigSha256: releaseScan.aab.networkSecurityConfigSha256,
+    jsBundleSha256: releaseScan.apk.jsBundleSha256,
+    apkSha256: releaseScan.apk.sha256, aabSha256: releaseScan.aab.sha256,
   },
-  connectivity: { gatewayHost: '127.0.0.1', reverseReceiptSha256: process.argv[21] },
+  connectivity: { gatewayHost: '127.0.0.1', reverseReceiptSha256: process.argv[18] },
   cameraFixture: {
-    sourceSha256: process.argv[24],
+    sourceSha256: process.argv[21],
     expectedSanitizedSha256: process.env.NERYTH_MOBILE_E2E_EXPECTED_ATTACHMENT_SHA256,
     exifExpected: false,
   },
@@ -480,7 +488,7 @@ const value = {
   boundaries: {
     airplaneModeClaimed: false, biometricAuthenticationClaimed: false,
     physicalCameraClaimed: false, plaintextCameraCacheEmpty: true, transportMarkerCleared: true,
-    finalScreenshotSha256: process.argv[23],
+    finalScreenshotSha256: process.argv[20],
   },
 };
 fs.writeFileSync(process.argv[2], `${JSON.stringify(value)}\n`, { mode: 0o600, flag: 'wx' });

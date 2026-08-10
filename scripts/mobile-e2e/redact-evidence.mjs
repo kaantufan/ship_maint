@@ -160,6 +160,8 @@ function validatedArtifactContext(inputPath, input) {
       value.debugTrust?.runCaFingerprintSha256, value.releaseBoundary?.manifestSha256,
       value.releaseBoundary?.networkSecurityConfigSha256, value.releaseBoundary?.jsBundleSha256,
       value.releaseBoundary?.apkSha256, value.releaseBoundary?.aabSha256,
+      value.releaseBoundary?.releaseScanSha256, value.releaseBoundary?.aabManifestSha256,
+      value.releaseBoundary?.aabNetworkSecurityConfigSha256,
       value.connectivity?.reverseReceiptSha256, value.boundaries?.finalScreenshotSha256,
     ];
     for (const digest of [...digests, value.cameraFixture.sourceSha256,

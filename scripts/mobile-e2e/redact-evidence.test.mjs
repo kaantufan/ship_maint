@@ -252,7 +252,8 @@ test('Android diagnostic evidence preserves only exact platform-bound artifact h
       debugTrust: { runCaResourceSha256: trusted, runCaFingerprintSha256: trusted },
       releaseBoundary: {
         manifestSha256: trusted, networkSecurityConfigSha256: trusted,
-        jsBundleSha256: trusted, apkSha256: trusted, aabSha256: trusted,
+        aabManifestSha256: trusted, aabNetworkSecurityConfigSha256: trusted,
+        releaseScanSha256: trusted, jsBundleSha256: trusted, apkSha256: trusted, aabSha256: trusted,
       },
       connectivity: { reverseReceiptSha256: trusted },
       cameraFixture: { sourceSha256: trusted, expectedSanitizedSha256: zero, exifExpected: false },

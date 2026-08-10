@@ -211,6 +211,10 @@ test('runner statically binds exact Android isolation, build, lifecycle, and no-
   assert.match(runner, /android:debuggable=\"true\"/);
   assert.match(runner, /android:debuggable=\"false\"/);
   assert.match(runner, /index\.android\.release\.bundle/);
+  assert.match(runner, /android-release-scan\.mjs" create/);
+  assert.match(runner, /NerythAabXmlDecoder\.java/);
+  assert.match(runner, /neryth-release-boundary\.apk/);
+  assert.match(runner, /neryth-release-boundary\.aab/);
   assert.doesNotMatch(runner, /-e\s+[^\n]*PASSWORD|0\.0\.0\.0|<certificates src="user"|writable-system|gymer_api35/);
   assert.match(runner, /NERYTH_DISPOSABLE_ANDROID_CAMERA_HASH_DISCOVERY/);
   assert.match(runner, /camera expectedSanitizedSha256 is still the zero placeholder/);

@@ -251,11 +251,9 @@ cleanup() {
         "$generated_android_cleanup:generated-android-cleanup.json" \
         "$native_dir/android-sdk-inventory.json:android-sdk-inventory.json" \
         "$native_dir/android-debug-manifest.xml:android-debug-manifest.xml" \
-        "$native_dir/android-release-manifest.xml:android-release-manifest.xml" \
         "$native_dir/android-native-libs-sha256.json:android-native-libs-sha256.json" \
         "$native_dir/android-adb-reverse.txt:android-adb-reverse.txt" \
         "$native_dir/android-debug-network-security.xml:android-debug-network-security.xml" \
-        "$native_dir/android-release-network-security.xml:android-release-network-security.xml" \
         "$native_dir/maestro-android-offline.xml:maestro-offline.xml" \
         "$native_dir/maestro-android-relaunch.xml:maestro-relaunch.xml" \
         "$native_dir/maestro-android-reconnect.xml:maestro-reconnect.xml" \
@@ -273,7 +271,10 @@ cleanup() {
       for copy_spec in \
         "$native_dir/android-debug-ca.crt:android-debug-ca.crt" \
         "$native_dir/android-avd-config.ini:android-avd-config.ini" \
-        "$native_dir/android-final.png:android-final.png"; do
+        "$native_dir/android-final.png:android-final.png" \
+        "$native_dir/android-release-scan.json:android-release-scan.json" \
+        "$native_dir/neryth-release-boundary.apk:neryth-release-boundary.apk" \
+        "$native_dir/neryth-release-boundary.aab:neryth-release-boundary.aab"; do
         local source_file="${copy_spec%%:*}" target_name="${copy_spec#*:}"
         if [[ -f "$source_file" && ! -L "$source_file" ]]; then
           cp "$source_file" "$artifact_dir/$target_name" || artifact_status=1

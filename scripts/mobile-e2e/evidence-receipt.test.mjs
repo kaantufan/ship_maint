@@ -305,28 +305,23 @@ test('native receipt binds app, simulator, Maestro, database convergence and own
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 
-test('Android receipt binds API 36, arm64, run CA, reverse, build boundary, Maestro, database and cleanup', () => {
+test('Android receipt rejects arbitrary release hashes without retained package-derived scan evidence', () => {
   const state = fixture();
   try {
     addAndroidNativeEvidence(state);
-    createReceipt(state.metadata, state.root, state.receipt);
-    assert.equal(validateReceipt(state.receipt, state.root, 'b'.repeat(40), true).native.platform, 'ANDROID_EMULATOR');
-    const summary = JSON.parse(fs.readFileSync(path.join(state.root, 'native-summary.json'), 'utf8'));
-    summary.emulator.api = 35;
-    fs.writeFileSync(path.join(state.root, 'native-summary.json'), JSON.stringify(summary));
-    assert.throws(() => validateReceipt(state.receipt, state.root, 'b'.repeat(40), true), /hashes|Android native/);
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /android-release-scan|release package/i);
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 
-test('Android receipt rejects a self-consistent cleanup artifact with a different AVD identity', () => {
+test('receipt rejects missing AAB evidence and oversized release packages before validation', () => {
   const state = fixture();
   try {
-    addAndroidNativeEvidence(state);
-    const cleanupPath = path.join(state.root, 'android-emulator-cleanup.json');
-    const cleanup = JSON.parse(fs.readFileSync(cleanupPath, 'utf8'));
-    cleanup.avdName = `neryth_e2e_${crypto.randomBytes(16).toString('hex')}_phone`;
-    fs.writeFileSync(cleanupPath, JSON.stringify(cleanup));
-    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /Android native receipt/);
+    fs.writeFileSync(path.join(state.root, 'android-release-scan.json'), '{}');
+    fs.writeFileSync(path.join(state.root, 'neryth-release-boundary.apk'), 'PK');
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /incomplete/);
+    fs.writeFileSync(path.join(state.root, 'neryth-release-boundary.aab'), 'PK');
+    fs.truncateSync(path.join(state.root, 'neryth-release-boundary.apk'), (96 * 1024 * 1024) + 1);
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /bounded size/);
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 

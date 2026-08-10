@@ -3,11 +3,14 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import { validateAndroidReleaseScan } from './android-release-scan.mjs';
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
 const IMAGE_PATTERN = /^sha256:[0-9a-f]{64}$/;
+const SCRIPT_DIRECTORY = path.dirname(fileURLToPath(import.meta.url));
 export const CLEANUP_STATUS_KEYS = [
   'artifact', 'container', 'dockerLogs', 'fixture', 'inventory', 'nativeDevice', 'nativeTree',
   'process', 'redaction', 'runRoot', 'scope', 'source', 'verifyZero',
@@ -290,17 +293,30 @@ function artifactHashes(directory, receiptName) {
   const entries = fs.readdirSync(directory, { withFileTypes: true })
     .filter((entry) => entry.name !== receiptName)
     .sort((left, right) => left.name.localeCompare(right.name));
-  if (entries.length === 0 || entries.length > 32) throw new Error('Receipt artifact inventory is empty or too large');
+  const releaseNames = new Set([
+    'android-release-scan.json', 'neryth-release-boundary.apk', 'neryth-release-boundary.aab',
+  ]);
+  const releaseEntries = entries.filter((entry) => releaseNames.has(entry.name));
+  if (releaseEntries.length !== 0 && releaseEntries.length !== releaseNames.size) {
+    throw new Error('Receipt Android release package evidence is incomplete');
+  }
+  const maximumEntries = releaseEntries.length === releaseNames.size ? 33 : 32;
+  if (entries.length === 0 || entries.length > maximumEntries) throw new Error('Receipt artifact inventory is empty or too large');
   const artifacts = {};
+  let releasePackageBytes = 0;
   for (const entry of entries) {
     if (!entry.isFile() || entry.isSymbolicLink() || !/^[a-z0-9][a-z0-9._-]{0,95}$/i.test(entry.name)) {
       throw new Error('Receipt artifact entry is unsafe');
     }
     const file = path.join(directory, entry.name);
     const stat = fs.lstatSync(file);
-    if (stat.size > 16 * 1024 * 1024) throw new Error('Receipt artifact exceeds bounded size');
+    const releasePackage = /\.a(?:pk|ab)$/.test(entry.name) && releaseNames.has(entry.name);
+    const maximumBytes = releasePackage ? 96 * 1024 * 1024 : 16 * 1024 * 1024;
+    if (stat.size === 0 || stat.size > maximumBytes) throw new Error('Receipt artifact exceeds bounded size');
+    if (releasePackage) releasePackageBytes += stat.size;
     artifacts[entry.name] = { bytes: stat.size, sha256: fileSha256(file) };
   }
+  if (releasePackageBytes > 160 * 1024 * 1024) throw new Error('Receipt Android release packages exceed aggregate size');
   return artifacts;
 }
 
@@ -454,9 +470,10 @@ function validateIosNativeEvidence(receipt, artifactDirectory, summary, database
 function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, database) {
   requireNativeArtifacts(artifactDirectory, [
     'android-emulator.json', 'android-emulator-cleanup.json', 'generated-android-cleanup.json',
-    'android-sdk-inventory.json', 'android-debug-manifest.xml', 'android-release-manifest.xml',
+    'android-sdk-inventory.json', 'android-debug-manifest.xml', 'android-release-scan.json',
+    'neryth-release-boundary.apk', 'neryth-release-boundary.aab',
     'android-native-libs-sha256.json', 'android-adb-reverse.txt', 'android-avd-config.ini',
-    'android-debug-network-security.xml', 'android-release-network-security.xml', 'android-debug-ca.crt',
+    'android-debug-network-security.xml', 'android-debug-ca.crt',
     'maestro-offline.xml', 'maestro-relaunch.xml', 'maestro-reconnect.xml',
     'maestro-offline-summary.json', 'maestro-relaunch-summary.json', 'maestro-reconnect-summary.json',
     'android-final.png',
@@ -467,12 +484,18 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
   const sdkInventory = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'android-sdk-inventory.json'), 'utf8'));
   const libraryInventory = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'android-native-libs-sha256.json'), 'utf8'));
   const debugManifest = fs.readFileSync(path.join(artifactDirectory, 'android-debug-manifest.xml'), 'utf8');
-  const releaseManifest = fs.readFileSync(path.join(artifactDirectory, 'android-release-manifest.xml'), 'utf8');
   const debugNetwork = fs.readFileSync(path.join(artifactDirectory, 'android-debug-network-security.xml'), 'utf8');
-  const releaseNetwork = fs.readFileSync(path.join(artifactDirectory, 'android-release-network-security.xml'), 'utf8');
   const reverse = fs.readFileSync(path.join(artifactDirectory, 'android-adb-reverse.txt'), 'utf8').trim();
   const config = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'config.json'), 'utf8'));
   const ca = fs.readFileSync(path.join(artifactDirectory, 'android-debug-ca.crt'));
+  const releaseScanPath = path.join(artifactDirectory, 'android-release-scan.json');
+  const releaseScan = validateAndroidReleaseScan({
+    apk: path.join(artifactDirectory, 'neryth-release-boundary.apk'),
+    aab: path.join(artifactDirectory, 'neryth-release-boundary.aab'),
+    ca: path.join(artifactDirectory, 'android-debug-ca.crt'),
+    decoderSource: path.join(SCRIPT_DIRECTORY, 'NerythAabXmlDecoder.java'),
+    scan: releaseScanPath,
+  });
   const runtimeIdentity = androidRuntimeIdentity(receipt.runNonce);
   let caFingerprint = '';
   let caIsCertificateAuthority = false;
@@ -533,11 +556,14 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
       || summary.releaseBoundary?.nonStoreBoundaryOnly !== true
       || summary.releaseBoundary?.releaseCredentialClaimed !== false
       || summary.releaseBoundary?.cleartext !== false || summary.releaseBoundary?.debugCaPresent !== false
-      || !SHA256_PATTERN.test(summary.releaseBoundary?.apkSha256)
-      || !SHA256_PATTERN.test(summary.releaseBoundary?.aabSha256)
-      || !SHA256_PATTERN.test(summary.releaseBoundary?.jsBundleSha256)
-      || summary.releaseBoundary?.manifestSha256 !== fileSha256(path.join(artifactDirectory, 'android-release-manifest.xml'))
-      || summary.releaseBoundary?.networkSecurityConfigSha256 !== fileSha256(path.join(artifactDirectory, 'android-release-network-security.xml'))
+      || summary.releaseBoundary?.releaseScanSha256 !== fileSha256(releaseScanPath)
+      || summary.releaseBoundary?.apkSha256 !== releaseScan.apk.sha256
+      || summary.releaseBoundary?.aabSha256 !== releaseScan.aab.sha256
+      || summary.releaseBoundary?.jsBundleSha256 !== releaseScan.apk.jsBundleSha256
+      || summary.releaseBoundary?.manifestSha256 !== releaseScan.apk.manifestSha256
+      || summary.releaseBoundary?.networkSecurityConfigSha256 !== releaseScan.apk.networkSecurityConfigSha256
+      || summary.releaseBoundary?.aabManifestSha256 !== releaseScan.aab.manifestSha256
+      || summary.releaseBoundary?.aabNetworkSecurityConfigSha256 !== releaseScan.aab.networkSecurityConfigSha256
       || summary.connectivity?.gatewayHost !== '127.0.0.1'
       || summary.connectivity?.reverseReceiptSha256 !== fileSha256(path.join(artifactDirectory, 'android-adb-reverse.txt'))
       || summary.cameraFixture?.expectedSanitizedSha256 !== database.attachment?.sha256
@@ -557,15 +583,10 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
       || !debugManifest.includes('package="com.neryth.cmms"')
       || !debugManifest.includes('android:debuggable="true"')
       || !debugManifest.includes('android:usesCleartextTraffic="false"')
-      || !releaseManifest.includes('android:debuggable="false"')
-      || !releaseManifest.includes('android:usesCleartextTraffic="false"')
       || !debugNetwork.includes('cleartextTrafficPermitted="false"')
       || !debugNetwork.includes('certificates src="system"')
       || !debugNetwork.includes('certificates src="@raw/neryth_e2e_ca"')
       || /src="user"|cleartextTrafficPermitted="true"/.test(debugNetwork)
-      || !releaseNetwork.includes('cleartextTrafficPermitted="false"')
-      || !releaseNetwork.includes('certificates src="system"')
-      || /debug-overrides|@raw\/|src="user"|cleartextTrafficPermitted="true"/.test(releaseNetwork)
       || !hasExactMaestroEvidence(artifactDirectory)) {
     throw new Error('Android native receipt evidence is not exact or internally bound');
   }
@@ -636,6 +657,12 @@ function validateBoundArtifacts(receipt, artifactDirectory) {
   const runConfig = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'config.json'), 'utf8'));
   if (runConfig.nativePlatform !== receipt.native.platform) {
     throw new Error('Receipt native platform is not bound to its run configuration');
+  }
+  const androidReleaseArtifacts = [
+    'android-release-scan.json', 'neryth-release-boundary.apk', 'neryth-release-boundary.aab',
+  ].filter((name) => fs.existsSync(path.join(artifactDirectory, name)));
+  if (androidReleaseArtifacts.length > 0 && receipt.native.platform !== 'ANDROID_EMULATOR') {
+    throw new Error('Android release package evidence is forbidden outside the Android native lane');
   }
   const scopeBefore = fs.readFileSync(path.join(artifactDirectory, 'scope-before.json'));
   const scopeAfter = fs.readFileSync(path.join(artifactDirectory, 'scope-after.json'));
