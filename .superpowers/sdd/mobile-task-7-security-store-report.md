@@ -2,7 +2,7 @@
 
 Date: 2026-08-10
 
-Unified source evidence cut: `35cb3894247033a85c76ca617bb4d8bfd6ab727f`
+Unified source evidence cut: `9f80a077f00acb2f91f97404af059ee23fb1e8fc`
 
 This cut includes Task 6 remediation, Task 7 tooling, dependency overrides, Metro asset hardening, and the hostile tests described below. It excludes this later documentation reconciliation commit. It is not a signed release candidate and does not include device, store-console, collector, or distributed-load evidence.
 
@@ -14,8 +14,9 @@ Overall state: **TASK 7 LOCAL IMPLEMENTATION COMPLETE; EXTERNAL RELEASE GATES BL
 - Long-lived session and reconnect durations are separate metrics. Collector evidence carries `activeSessionSockets` and `activeReconnectSockets`; reconciliation requires exactly 25,000 session sockets throughout the approved 30–890 second steady interval. Reconnect activity cannot replace a dropped session.
 - The SBOM validator derives and compares the full mobile and shared lockfile dependency-edge graph, including link, alias, peer, optional, OS, CPU, and libc semantics. A removed transitive edge fails.
 - Backend safe overrides are exact `js-yaml@4.3.1`, `nanoid@3.3.17`, and `dompurify@3.4.13`; frontend safe overrides are exact `js-yaml@4.3.1` and `nanoid@3.3.17`; mobile pins transitive `uuid@11.1.1`. React Router remains on v6 and its two moderate advisories are a separately owned web-major-migration risk.
-- `image-size@1.2.1` has no patched release. Exception `NERYTH-MOB-DEP-001` is limited to the two exact advisories and exact Expo/Metro chain, bound to mobile lock digest `5c3235252c306704a68e8496cbb70bfcb56cbbe18b13a01bf3e8a86436e498b7`, owned by Kaan Tufan, and expires 2026-09-08. It permits no other high/critical advisory.
-- Metro disables ICNS, HEIF, JXL, and JXL-stream handling before configuration is returned. The repository asset gate requires an exact manifest, canonical regular non-symlink paths, strict extensions and magic, SHA-256, size bounds, and hostile parser timeout checks. CI and EAS pre-install run the gate.
+- `image-size@1.2.1` has no patched release. Exception `NERYTH-MOB-DEP-001` is limited to the two exact advisories and exact Expo/Metro chain, bound to mobile lock digest `86ece856ba164e966d0abc0026229dfed3dbf2b7c51086ebf8c1d2ea7c0d04dc`, owned by Kaan Tufan, and expires 2026-09-08. It permits no other high/critical advisory.
+- Metro disables ICNS, HEIF, JXL, and JXL-stream parsing before Expo creates its configuration while preserving every Expo default asset/source extension. The independent repository asset gate still requires an exact manifest, canonical regular non-symlink paths, strict project extensions and magic, SHA-256, size bounds, and hostile parser timeout checks. CI and EAS pre-install run the gate.
+- The six Expo Doctor SDK 57 patch mismatches are aligned exactly: `expo@57.0.11`, `expo-build-properties@57.0.9`, `expo-file-system@57.0.2`, `expo-image-manipulator@57.0.8`, `expo-notifications@57.0.9`, and `expo-router@57.0.11`. Clean Node 22.13 npm installation and the pinned Doctor command pass.
 - Load contract reconciliation derives committed harness bytes with `git show <sourceCommit>:<contract file>` and compares them with the bytes opened by k6. Collector source/deployment/manual-review provenance is mandatory and digest-bound.
 
 ## Verification evidence
@@ -23,15 +24,16 @@ Overall state: **TASK 7 LOCAL IMPLEMENTATION COMPLETE; EXTERNAL RELEASE GATES BL
 | Check | Result | Boundary |
 | --- | --- | --- |
 | Node `22.13.0` target admission hostile suite | **PASS 4/4** | Dotted production names, IPv4 aliases, IPv6 forms, mapped production IPs, and DNS receipt binding |
-| Node `22.13.0` mobile asset hostile suite | **PASS 3/3** | Exact inventory, forbidden magic/symlink/extension rejection, parser terminates without timeout |
+| Node `22.13.0` mobile asset hostile/compatibility suite | **PASS 4/4** | Exact inventory, forbidden ICNS/HEIF/JXL magic, parser termination, and exact Expo default extension preservation |
 | npm-audit exception hostile suite + live validator | **PASS 2/2 + PASS** | Only 14 paths derived from the two exact `image-size` advisories accepted; exact chain, digest, owner, expiry, and UUID enforced |
 | Harness analyzer/reconciliation hostile suite | **PASS 5/5** | Reconnect masking, false duration, summary tampering, committed-byte drift, and collector provenance rejected |
-| SBOM generation/validation/hostile suite | **PASS** — CycloneDX 1.5, 1,043 components | Full lock-derived node/edge equality; removed transitive edge rejected |
+| SBOM generation/validation/hostile suite | **PASS** — CycloneDX 1.5, 1,046 components | Full lock-derived node/edge equality; removed transitive edge rejected |
+| Node `22.13.0` `expo-doctor@1.20.1` | **PASS 20/20** | The original mandatory-CI failure no longer reproduces; Metro defaults and SDK 57 patch versions are compatible |
 | `k6 inspect stress-test/mobile-v1/mobile-capacity.js` + static harness validator | **PASS** | Parse/static contract only; no load executed |
 | Expo public config, Android production export, and clean no-install prebuild | **PASS** | Source/build feasibility only; no signed IPA/AAB or store artifact |
 | Privacy diff | **PASS** — `b9773a0c19e36bfc9de604451678aed2dd095dd0cc6f9f6ee2a64c002c1e99db` | Generated native manifest equals reviewed inventory |
 | Node `22.13.0` frontend build, lint, full Vitest | **PASS** — 123 files, 2,537 tests | Frontend still has only two moderate React Router advisories |
-| Node `22.13.0` mobile typecheck, lint, unit/kernel/component/contracts | **PASS** — 2 unit, 188 kernel, 53 component, 46 contract | Asset verifier executed through lifecycle/CI boundaries |
+| Node `22.13.0` mobile typecheck, lint, unit/kernel/component/contracts | **PASS** — 2 unit, 188 kernel, 53 component, 47 contract | Asset verifier executed through lifecycle/CI boundaries |
 | Node `22.13.0` backend generate, build, lint | **PASS** | Prisma client was generated after the intentionally script-free install |
 | Node `22.13.0` backend full Vitest | **RESIDUAL FAIL** — 215 files/4,275 tests pass; 3 tests fail | Three Task 6 procurement tests `require()` an ESM TypeScript CLI and fail before assertions with `Unexpected token 'export'`. Focused rerun reproduces 3/9. Vitest/Vite/vite-node/esbuild lock versions are unchanged from `38f212a`; Task 7 overrides did not introduce it. Fix is outside Task 7 ownership. |
 | Dependency high/critical gate | **PASS with exact mobile exception** | Root/shared/backend: no high/critical; frontend: two moderate only; mobile: no high/critical except `NERYTH-MOB-DEP-001` |
@@ -68,13 +70,14 @@ The initial backend build failure after `npm ci --ignore-scripts` was setup-only
 ```text
 node --test stress-test/mobile-v1/target-guard.test.mjs                    PASS 4/4
 node --test stress-test/mobile-v1/harness-analysis.test.mjs               PASS 5/5
-node --test mobile/tests/contracts/asset-hardening.contract.test.cjs      PASS 3/3
+node --test mobile/tests/contracts/asset-hardening.contract.test.cjs      PASS 4/4
 node --test scripts/mobile-security/test-npm-audit-exception.mjs          PASS 2/2
 node scripts/mobile-security/validate-npm-audit-exception.mjs             PASS
-bash scripts/mobile-security/generate-sbom.sh mobile-sbom.cdx.json        PASS, 1,043 components
+bash scripts/mobile-security/generate-sbom.sh mobile-sbom.cdx.json        PASS, 1,046 components
 node scripts/mobile-security/validate-sbom.mjs mobile-sbom.cdx.json       PASS
 node scripts/mobile-security/test-sbom.mjs mobile-sbom.cdx.json           PASS
 k6 inspect stress-test/mobile-v1/mobile-capacity.js                        PASS, no execution
+npx --yes expo-doctor@1.20.1                                              PASS 20/20 on Node 22.13.0
 npx expo config --type public                                              PASS
 NODE_ENV=production npx expo export --platform android ...                 PASS
 npx expo prebuild --clean --no-install                                     PASS
@@ -83,4 +86,4 @@ npx node@22.13.0 --call 'npm run typecheck && npm run lint && npm test'     mobi
 git diff --check                                                           PASS
 ```
 
-Final signed release work must use a later clean whole-branch SHA and regenerate every digest-bound artifact. Do not promote `35cb389` as signed/device/store/distributed-load proof.
+Final signed release work must use a later clean whole-branch SHA and regenerate every digest-bound artifact. Do not promote `9f80a07` as signed/device/store/distributed-load proof.

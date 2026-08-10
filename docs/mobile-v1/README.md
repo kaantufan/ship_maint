@@ -1,7 +1,7 @@
 # Neryth Mobile V1 Task 7 commissioning packet
 
 Status: **DRAFT / DO NOT SUBMIT / DO NOT DEPLOY**
-Evidence cut: exact committed source and Task 7 tooling at `35cb3894247033a85c76ca617bb4d8bfd6ab727f`. This packet does not include the later documentation reconciliation commit, signed binaries, generated-store evidence, or external execution.
+Evidence cut: exact committed source and Task 7 tooling at `9f80a077f00acb2f91f97404af059ee23fb1e8fc`. This packet does not include the later documentation reconciliation commit, signed binaries, generated-store evidence, or external execution.
 Prepared: 2026-08-10
 
 This directory is the non-runtime half of Task 7. It turns the current source,
@@ -24,6 +24,9 @@ the app, stores, devices or production capacity have been commissioned.
   high-severity exception is the lock-digest-bound, 30-day
   `NERYTH-MOB-DEP-001` `image-size` chain; React Router's two moderate
   advisories remain a separate web major-migration decision.
+- Expo Doctor 1.20.1 passes all 20 checks on Node 22.13. Metro preserves Expo's
+  default extension contract while disabling the vulnerable image parsers and
+  independently rejecting unreviewed or magic-mismatched project assets.
 
 ## What this packet does not prove
 
