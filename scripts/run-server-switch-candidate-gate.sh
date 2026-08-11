@@ -988,6 +988,8 @@ if [ "$COMMISSION_ONLY" = true ]; then
 fi
 
 sample_resources() {
+    local sample_started_epoch sample_index=0 next_sample_epoch now_epoch
+    sample_started_epoch="$(date -u '+%s')"
     while [ ! -e "$STOP_FILE" ]; do
         sample="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$ssh_alias" bash -s -- \
             "$repo_path" "$EXPECTED_SHA" <<'REMOTE_CANDIDATE_SAMPLE'
@@ -1017,9 +1019,13 @@ REMOTE_CANDIDATE_SAMPLE
 )" || return 1
         jq -e '.schemaVersion == 1 and .kind == "server-switch-candidate-resource-sample"' <<<"$sample" >/dev/null || return 1
         printf '%s\n' "$sample" >> "$resource_result"
-        for _ in $(seq 1 15); do
+        sample_index=$((sample_index + 1))
+        next_sample_epoch=$((sample_started_epoch + sample_index * 15))
+        now_epoch="$(date -u '+%s')"
+        while [ "$now_epoch" -lt "$next_sample_epoch" ]; do
             [ ! -e "$STOP_FILE" ] || return 0
             sleep 1
+            now_epoch="$(date -u '+%s')"
         done
     done
 }

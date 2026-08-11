@@ -305,6 +305,10 @@ test('runner requires action-time approval, pinned signing key, strict SSH, immu
   assert.equal((source.match(/unix:\/\/\/var\/run\/docker\.sock/g) || []).length, 5);
   assert.equal((source.match(/SkipTLSVerify == false/g) || []).length, 5);
   assert.match(source, /sample-server-switch-candidate-resources\.sh/);
+  assert.match(source, /sample_started_epoch="\$\(date -u '\+%s'\)"/);
+  assert.match(source, /next_sample_epoch=\$\(\(sample_started_epoch \+ sample_index \* 15\)\)/);
+  assert.match(source, /while \[ "\$now_epoch" -lt "\$next_sample_epoch" \]/);
+  assert.doesNotMatch(source, /for _ in \$\(seq 1 15\)/);
   assert.match(source, /kill -TERM "\$K6_PID"/);
   assert.match(source, /kill -TERM "\$SAMPLER_PID"/);
   assert.match(source, /printf '%s\\n%s\\n' "\$candidate_source_cidr" "\$origin_attestation" \|[\s\S]*ssh/);
