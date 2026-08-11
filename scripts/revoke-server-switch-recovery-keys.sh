@@ -29,6 +29,7 @@ TARGET_SIGNATURE=""
 SOURCE_BACKUP_SIGNER=""
 RECOVERY_RECIPIENT=""
 RECOVERY_ENCRYPTION_SUBKEY=""
+RECOVERY_ENCRYPTION_SUBKEY_KEYGRIP=""
 TARGET_BACKUP_SIGNER=""
 RELEASE_EVIDENCE_SIGNER=""
 ENV_CUTOVER_WRITE_MODE=""
@@ -176,9 +177,53 @@ public_components() {
         | awk -F: '$1 == "fpr" { print toupper($10) }'
 }
 
-secret_components() {
+usable_secret_components() {
     gpg --batch --with-colons --fixed-list-mode --fingerprint --list-secret-keys "$1" 2>/dev/null \
-        | awk -F: '$1 == "fpr" { print toupper($10) }' || true
+        | awk -F: '
+            $1 == "sec" || $1 == "ssb" {
+                usable = index($15, "+") > 0
+                next
+            }
+            usable && $1 == "fpr" {
+                print toupper($10)
+                usable = 0
+            }
+        ' || true
+}
+
+# The target intentionally imports only the recovery encryption subkey. GnuPG
+# represents its public primary key as a secret-key stub ("sec#"), so deleting
+# by primary fingerprint is neither reliable nor appropriately scoped. Pair
+# the configured subkey fingerprint with exactly one usable ssb keygrip.
+recovery_encryption_subkey_keygrips() {
+    gpg --batch --with-colons --with-keygrip --fingerprint --list-secret-keys "$RECOVERY_RECIPIENT" 2>/dev/null \
+        | awk -F: -v expected="$RECOVERY_ENCRYPTION_SUBKEY" '
+            $1 == "sec" || $1 == "ssb" {
+                component = $1
+                usable = index($15, "+") > 0
+                waiting_for_keygrip = 0
+                next
+            }
+            $1 == "fpr" {
+                waiting_for_keygrip = component == "ssb" && usable && toupper($10) == expected
+                component = ""
+                usable = 0
+                next
+            }
+            waiting_for_keygrip && $1 == "grp" {
+                print toupper($10)
+                waiting_for_keygrip = 0
+                next
+            }
+            $1 != "grp" { waiting_for_keygrip = 0 }
+        ' || true
+}
+
+validate_recovery_encryption_subkey_keygrip() {
+    RECOVERY_ENCRYPTION_SUBKEY_KEYGRIP="$(recovery_encryption_subkey_keygrips)"
+    [ "$(component_count "$RECOVERY_ENCRYPTION_SUBKEY_KEYGRIP")" -eq 1 ] \
+        && [[ "$RECOVERY_ENCRYPTION_SUBKEY_KEYGRIP" =~ ^[0-9A-F]{40}$ ]] \
+        || fail 'Recovery encryption subkey must map to exactly one usable secret keygrip.'
 }
 
 primary_public_fingerprint() {
@@ -338,13 +383,13 @@ validate_host_identity() {
 validate_key_inventory() {
     local source_public source_secret recovery_public recovery_secret target_public target_secret release_public release_secret
     source_public="$(public_components "$SOURCE_BACKUP_SIGNER")"
-    source_secret="$(secret_components "$SOURCE_BACKUP_SIGNER")"
+    source_secret="$(usable_secret_components "$SOURCE_BACKUP_SIGNER")"
     recovery_public="$(public_components "$RECOVERY_RECIPIENT")"
-    recovery_secret="$(secret_components "$RECOVERY_RECIPIENT")"
+    recovery_secret="$(usable_secret_components "$RECOVERY_RECIPIENT")"
     target_public="$(public_components "$TARGET_BACKUP_SIGNER")"
-    target_secret="$(secret_components "$TARGET_BACKUP_SIGNER")"
+    target_secret="$(usable_secret_components "$TARGET_BACKUP_SIGNER")"
     release_public="$(public_components "$RELEASE_EVIDENCE_SIGNER")"
-    release_secret="$(secret_components "$RELEASE_EVIDENCE_SIGNER")"
+    release_secret="$(usable_secret_components "$RELEASE_EVIDENCE_SIGNER")"
     [ "$(primary_public_fingerprint "$SOURCE_BACKUP_SIGNER")" = "$SOURCE_BACKUP_SIGNER" ] \
         || fail 'Source backup signer must identify a public primary key.'
     [ "$(primary_public_fingerprint "$RECOVERY_RECIPIENT")" = "$RECOVERY_RECIPIENT" ] \
@@ -358,6 +403,7 @@ validate_key_inventory() {
         && has_exact_component "$RECOVERY_ENCRYPTION_SUBKEY" "$recovery_public" \
         && has_exact_component "$RECOVERY_ENCRYPTION_SUBKEY" "$recovery_secret" \
         || fail 'Recovery recipient public/decryption secret material is incomplete.'
+    validate_recovery_encryption_subkey_keygrip
     has_exact_component "$TARGET_BACKUP_SIGNER" "$target_public" \
         && has_exact_component "$TARGET_BACKUP_SIGNER" "$target_secret" \
         || fail 'Distinct target backup signing key is incomplete.'
@@ -370,7 +416,7 @@ calculate_preflight_digest() {
     local inventory runtime
     inventory="$(for fingerprint in "$SOURCE_BACKUP_SIGNER" "$RECOVERY_RECIPIENT" "$TARGET_BACKUP_SIGNER" "$RELEASE_EVIDENCE_SIGNER"; do
         printf 'public:%s:' "$fingerprint"; public_components "$fingerprint" | sort | tr '\n' ','; printf '\n'
-        printf 'secret:%s:' "$fingerprint"; secret_components "$fingerprint" | sort | tr '\n' ','; printf '\n'
+        printf 'usable-secret:%s:' "$fingerprint"; usable_secret_components "$fingerprint" | sort | tr '\n' ','; printf '\n'
     done)"
     runtime="$(for service in backend worker frontend; do
         container="$(docker compose -f "$COMPOSE_FILE" ps -aq "$service")"
@@ -386,7 +432,7 @@ calculate_preflight_digest() {
 
 run_preflight() {
     local required
-    for required in date docker git gpg hostname jq realpath sha256sum stat; do
+    for required in date docker git gpg gpg-connect-agent hostname jq realpath sha256sum stat; do
         command -v "$required" >/dev/null 2>&1 || fail "$required is required."
     done
     validate_repository_and_state
@@ -440,17 +486,20 @@ run_preflight
 [ "$PREFLIGHT_SHA256" = "$original_preflight" ] || fail 'Revocation preflight changed after approval; obtain a fresh token.'
 
 MUTATION_STARTED=true
+# Close the last TOCTOU window while the action is in its fail-closed state:
+# malformed, missing, or ambiguous keygrip data leaves writers stopped.
+validate_recovery_encryption_subkey_keygrip
 if [ "$SOURCE_SECRET_COMPONENTS_BEFORE" -gt 0 ]; then
     gpg --batch --yes --delete-secret-keys "$SOURCE_BACKUP_SIGNER" \
         || fail 'Failed to delete source BACKUP signing secret components.'
 fi
-gpg --batch --yes --delete-secret-keys "$RECOVERY_RECIPIENT" \
-    || fail 'Failed to delete recovery recipient secret components.'
+gpg-connect-agent "DELETE_KEY --force ${RECOVERY_ENCRYPTION_SUBKEY_KEYGRIP}" /bye >/dev/null \
+    || fail 'Failed to delete recovery encryption subkey secret material by keygrip.'
 
-source_secret_after="$(secret_components "$SOURCE_BACKUP_SIGNER")"
-recovery_secret_after="$(secret_components "$RECOVERY_RECIPIENT")"
-target_secret_after="$(secret_components "$TARGET_BACKUP_SIGNER")"
-release_secret_after="$(secret_components "$RELEASE_EVIDENCE_SIGNER")"
+source_secret_after="$(usable_secret_components "$SOURCE_BACKUP_SIGNER")"
+recovery_secret_after="$(usable_secret_components "$RECOVERY_RECIPIENT")"
+target_secret_after="$(usable_secret_components "$TARGET_BACKUP_SIGNER")"
+release_secret_after="$(usable_secret_components "$RELEASE_EVIDENCE_SIGNER")"
 source_public_after="$(public_components "$SOURCE_BACKUP_SIGNER")"
 recovery_public_after="$(public_components "$RECOVERY_RECIPIENT")"
 target_public_after="$(public_components "$TARGET_BACKUP_SIGNER")"
@@ -485,7 +534,8 @@ jq -n -S \
     --arg evidenceSha "$TARGET_EVIDENCE_SHA256" --arg signatureSha "$TARGET_SIGNATURE_SHA256" \
     --arg hostIdentitySha "$HOST_IDENTITY_SHA256" --arg revokedAt "$revoked_at" \
     --arg sourceSigner "$SOURCE_BACKUP_SIGNER" --arg recoveryRecipient "$RECOVERY_RECIPIENT" \
-    --arg recoverySubkey "$RECOVERY_ENCRYPTION_SUBKEY" --arg targetSigner "$TARGET_BACKUP_SIGNER" \
+    --arg recoverySubkey "$RECOVERY_ENCRYPTION_SUBKEY" --arg recoverySubkeyKeygrip "$RECOVERY_ENCRYPTION_SUBKEY_KEYGRIP" \
+    --arg targetSigner "$TARGET_BACKUP_SIGNER" \
     --arg releaseSigner "$RELEASE_EVIDENCE_SIGNER" \
     --argjson sourceSecretsBefore "$SOURCE_SECRET_COMPONENTS_BEFORE" \
     --argjson targetSecrets "$target_secret_count" '
@@ -494,7 +544,8 @@ jq -n -S \
      target_restore_evidence_sha256:$evidenceSha,target_restore_signature_sha256:$signatureSha,
      host_identity_sha256:$hostIdentitySha,revoked_at:$revokedAt,write_mode:"blocked",commissioning:false,
      source_backup_signer_fingerprint:$sourceSigner,recovery_recipient_fingerprint:$recoveryRecipient,
-     recovery_encryption_subkey_fingerprint:$recoverySubkey,target_backup_signer_fingerprint:$targetSigner,
+     recovery_encryption_subkey_fingerprint:$recoverySubkey,
+     recovery_encryption_subkey_keygrip:$recoverySubkeyKeygrip,target_backup_signer_fingerprint:$targetSigner,
      release_evidence_signer_fingerprint:$releaseSigner,
      readback:{source_backup_secret_components_before:$sourceSecretsBefore,
        source_backup_secret_components_remaining:0,recovery_secret_components_remaining:0,

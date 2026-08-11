@@ -8,6 +8,7 @@ const { spawnSync } = require('node:child_process');
 
 const scriptUnderTest = path.join(__dirname, 'revoke-server-switch-recovery-keys.sh');
 const realGpg = spawnSync('sh', ['-c', 'command -v gpg'], { encoding: 'utf8' }).stdout.trim();
+const realGpgConnectAgent = spawnSync('sh', ['-c', 'command -v gpg-connect-agent'], { encoding: 'utf8' }).stdout.trim();
 const expectedSha = 'a'.repeat(40);
 const imageDigest = `sha256:${'b'.repeat(64)}`;
 const setId = 'predeploy_20260809_120000';
@@ -47,6 +48,47 @@ function encryptionSubkeyFingerprint(home, selector) {
   throw new Error('encryption subkey fingerprint missing');
 }
 
+function usableSecretComponents(home, selector) {
+  const result = spawnSync(realGpg, ['--homedir', home, '--batch', '--with-colons', '--fingerprint', '--list-secret-keys', selector], { encoding: 'utf8' });
+  if (result.status !== 0 && result.status !== 2) {
+    throw new Error(`could not list usable secret components: ${result.stderr}`);
+  }
+  const lines = result.stdout.trim().split('\n');
+  const components = [];
+  let usable = false;
+  for (const line of lines) {
+    const fields = line.split(':');
+    if (fields[0] === 'sec' || fields[0] === 'ssb') {
+      usable = fields[14].includes('+');
+    } else if (usable && fields[0] === 'fpr') {
+      components.push(fields[9].toUpperCase());
+      usable = false;
+    }
+  }
+  return components;
+}
+
+function recoverySubkeyKeygrip(home, selector, expectedSubkey) {
+  const lines = gpg(home, ['--with-colons', '--with-keygrip', '--fingerprint', '--list-secret-keys', selector]).split('\n');
+  let usableSubkey = false;
+  let awaitingGrip = false;
+  const keygrips = [];
+  for (const line of lines) {
+    const fields = line.split(':');
+    if (fields[0] === 'ssb') {
+      usableSubkey = fields[14].includes('+');
+    } else if (fields[0] === 'fpr') {
+      awaitingGrip = usableSubkey && fields[9].toUpperCase() === expectedSubkey;
+      usableSubkey = false;
+    } else if (awaitingGrip && fields[0] === 'grp') {
+      keygrips.push(fields[9].toUpperCase());
+      awaitingGrip = false;
+    }
+  }
+  assert.equal(keygrips.length, 1, `expected exactly one recovery subkey keygrip: ${lines.join('\n')}`);
+  return keygrips[0];
+}
+
 function createFixture() {
   // GnuPG agent sockets have a small platform path limit; keep the isolated
   // home short so this runs on both macOS and Linux CI workers.
@@ -57,8 +99,9 @@ function createFixture() {
   const state = path.join(root, 'state');
   const bin = path.join(root, 'bin');
   const targetGpg = path.join(root, 'target-gpg');
+  const recoveryGpg = path.join(root, 'recovery-gpg');
   const runnerGpg = path.join(root, 'runner-gpg');
-  for (const directory of [project, scripts, state, bin, targetGpg, runnerGpg]) {
+  for (const directory of [project, scripts, state, bin, targetGpg, recoveryGpg, runnerGpg]) {
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     fs.chmodSync(directory, 0o700);
   }
@@ -67,18 +110,24 @@ function createFixture() {
   fs.writeFileSync(path.join(project, 'docker-compose.prod.yml'), 'services: {}\n');
 
   gpg(targetGpg, ['--quick-generate-key', 'source-backup@test.invalid', 'rsa1024', 'sign', '1d']);
-  gpg(targetGpg, ['--quick-generate-key', 'recovery@test.invalid', 'rsa1024', 'cert', '1d']);
-  const recovery = primaryFingerprint(targetGpg, 'recovery@test.invalid');
-  gpg(targetGpg, ['--quick-add-key', recovery, 'rsa1024', 'encr', '1d']);
+  gpg(recoveryGpg, ['--quick-generate-key', 'recovery@test.invalid', 'rsa1024', 'cert', '1d']);
+  const recovery = primaryFingerprint(recoveryGpg, 'recovery@test.invalid');
+  gpg(recoveryGpg, ['--quick-add-key', recovery, 'rsa1024', 'encr', '1d']);
   gpg(targetGpg, ['--quick-generate-key', 'target-backup@test.invalid', 'rsa1024', 'sign', '1d']);
   gpg(runnerGpg, ['--quick-generate-key', 'release-evidence@test.invalid', 'rsa1024', 'sign', '1d']);
   const keys = {
     source: primaryFingerprint(targetGpg, 'source-backup@test.invalid'),
     recovery,
-    recoverySubkey: encryptionSubkeyFingerprint(targetGpg, 'recovery@test.invalid'),
+    recoverySubkey: encryptionSubkeyFingerprint(recoveryGpg, 'recovery@test.invalid'),
     target: primaryFingerprint(targetGpg, 'target-backup@test.invalid'),
     release: primaryFingerprint(runnerGpg, 'release-evidence@test.invalid'),
   };
+  // Model the target restore exactly: public recovery primary/subkey plus only
+  // the encryption subkey secret. GnuPG exposes the primary as sec# here.
+  const recoveryPublic = gpg(recoveryGpg, ['--armor', '--export', keys.recovery]);
+  const recoverySecretSubkey = gpg(recoveryGpg, ['--armor', '--export-secret-subkeys', `${keys.recoverySubkey}!`]);
+  gpg(targetGpg, ['--import'], `${recoveryPublic}\n`);
+  gpg(targetGpg, ['--import'], `${recoverySecretSubkey}\n`);
   const releasePublic = gpg(runnerGpg, ['--armor', '--export', keys.release]);
   gpg(targetGpg, ['--import'], `${releasePublic}\n`);
 
@@ -169,9 +218,13 @@ if [ "${'${NOOP_RECOVERY_DELETE:-0}'}" = 1 ]; then
 fi
 exec "$REAL_GPG" "$@"
 `);
+  writeExecutable(path.join(bin, 'gpg-connect-agent'), `#!/bin/sh
+if [ "${'${GPG_CONNECT_AGENT_FAIL:-0}'}" = 1 ]; then exit 1; fi
+exec "$REAL_GPG_CONNECT_AGENT" "$@"
+`);
 
   return {
-    root, project, state, bin, targetGpg, runnerGpg, machineId, evidence, signature, keys,
+    root, project, state, bin, targetGpg, recoveryGpg, runnerGpg, machineId, evidence, signature, keys,
     script: path.join(scripts, path.basename(scriptUnderTest)),
     receipt: path.join(state, `server-switch-recovery-key-revocation-${setId}.json`),
     stopLog: path.join(root, 'docker-stop.log'),
@@ -201,6 +254,7 @@ function invoke(fixture, mode, extraEnv = {}, overrides = {}) {
       NERYTH_STATE_DIR: fixture.state,
       NERYTH_SERVER_SWITCH_HOST_IDENTITY_FILE: fixture.machineId,
       REAL_GPG: realGpg,
+      REAL_GPG_CONNECT_AGENT: realGpgConnectAgent,
       RECOVERY_FINGERPRINT: fixture.keys.recovery,
       DOCKER_STOP_LOG: fixture.stopLog,
       ...extraEnv,
@@ -257,8 +311,14 @@ test('dotenv rejects duplicate and malformed required assignments fail-closed', 
   assert.equal(fs.existsSync(malformedFixture.receipt), false);
 });
 
-test('apply removes only source and recovery secrets and publishes canonical owner-only receipt/hash', () => {
+test('apply deletes the imported recovery encryption subkey by keygrip and preserves public keys', () => {
   const fixture = createFixture();
+  const recoveryPublicBefore = gpg(fixture.targetGpg, ['--with-colons', '--fingerprint', '--list-keys', fixture.keys.recovery]);
+  const recoveryKeygrip = recoverySubkeyKeygrip(fixture.targetGpg, fixture.keys.recovery, fixture.keys.recoverySubkey);
+  assert.match(recoveryKeygrip, /^[0-9A-F]{40}$/);
+  const oldPrimaryDelete = spawnSync(realGpg, ['--homedir', fixture.targetGpg, '--batch', '--yes', '--delete-secret-keys', fixture.keys.recovery], { encoding: 'utf8' });
+  assert.notEqual(oldPrimaryDelete.status, 0, 'primary-fingerprint deletion unexpectedly worked for sec# + ssb');
+  assert.deepEqual(usableSecretComponents(fixture.targetGpg, fixture.keys.recovery), [fixture.keys.recoverySubkey]);
   const approval = approvalFrom(invoke(fixture, '--dry-run'));
   const result = invoke(fixture, '--apply', { SERVER_SWITCH_RECOVERY_KEY_REVOCATION_APPROVAL: approval });
   assert.equal(result.status, 0, result.stderr);
@@ -270,15 +330,17 @@ test('apply removes only source and recovery secrets and publishes canonical own
   assert.ok(receipt.readback.source_backup_secret_components_before > 0);
   assert.equal(receipt.readback.source_backup_secret_components_remaining, 0);
   assert.equal(receipt.readback.recovery_secret_components_remaining, 0);
+  assert.equal(receipt.recovery_encryption_subkey_keygrip, recoveryKeygrip);
   assert.ok(receipt.readback.target_backup_secret_components_present > 0);
   assert.equal(fs.statSync(fixture.receipt).mode & 0o077, 0);
   const digest = fs.readFileSync(`${fixture.receipt}.sha256`, 'utf8').trim();
   assert.equal(digest, `${crypto.createHash('sha256').update(fs.readFileSync(fixture.receipt)).digest('hex')}  ${path.basename(fixture.receipt)}`);
   assert.equal(spawnSync(realGpg, ['--homedir', fixture.targetGpg, '--batch', '--list-secret-keys', fixture.keys.source]).status, 2);
-  assert.equal(spawnSync(realGpg, ['--homedir', fixture.targetGpg, '--batch', '--list-secret-keys', fixture.keys.recovery]).status, 2);
+  assert.deepEqual(usableSecretComponents(fixture.targetGpg, fixture.keys.recovery), []);
   assert.equal(spawnSync(realGpg, ['--homedir', fixture.targetGpg, '--batch', '--list-secret-keys', fixture.keys.target]).status, 0);
   assert.equal(spawnSync(realGpg, ['--homedir', fixture.targetGpg, '--batch', '--list-keys', fixture.keys.source]).status, 0);
   assert.equal(spawnSync(realGpg, ['--homedir', fixture.targetGpg, '--batch', '--list-keys', fixture.keys.recovery]).status, 0);
+  assert.equal(gpg(fixture.targetGpg, ['--with-colons', '--fingerprint', '--list-keys', fixture.keys.recovery]), recoveryPublicBefore);
 });
 
 test('public-only source trust is the preferred revocation state and records before=0 after=0', () => {
@@ -325,18 +387,18 @@ test('wrong expected fingerprint or stale host-bound approval is rejected', () =
   assert.match(stale.stderr, /Missing or stale/);
 });
 
-test('a remaining recovery secret is a fail-closed partial failure with writers stopped and no receipt', () => {
+test('gpg-connect-agent deletion failure fails closed with writers stopped and no receipt', () => {
   const fixture = createFixture();
   const approval = approvalFrom(invoke(fixture, '--dry-run'));
   const result = invoke(fixture, '--apply', {
     SERVER_SWITCH_RECOVERY_KEY_REVOCATION_APPROVAL: approval,
-    NOOP_RECOVERY_DELETE: '1',
+    GPG_CONNECT_AGENT_FAIL: '1',
   });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /Recovery recipient secret components remain/);
+  assert.match(result.stderr, /Failed to delete recovery encryption subkey secret material by keygrip/);
   assert.equal(fs.readFileSync(fixture.stopLog, 'utf8').trim(), 'stopped');
   assert.equal(fs.existsSync(fixture.receipt), false);
   assert.equal(fs.existsSync(`${fixture.receipt}.sha256`), false);
-  assert.equal(spawnSync(realGpg, ['--homedir', fixture.targetGpg, '--batch', '--list-secret-keys', fixture.keys.recovery]).status, 0);
+  assert.deepEqual(usableSecretComponents(fixture.targetGpg, fixture.keys.recovery), [fixture.keys.recoverySubkey]);
   assert.equal(spawnSync(realGpg, ['--homedir', fixture.targetGpg, '--batch', '--list-secret-keys', fixture.keys.target]).status, 0);
 });
