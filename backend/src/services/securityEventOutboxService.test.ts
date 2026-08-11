@@ -5,7 +5,7 @@ import {
   NotificationOutboxStatus,
 } from '@prisma/client';
 
-const { sendMailMock } = vi.hoisted(() => ({
+const { sendMailMock, providerSubmissionDisabledMock } = vi.hoisted(() => ({
   sendMailMock: vi.fn().mockResolvedValue({
     state: 'accepted',
     acceptedRecipientCount: 1,
@@ -13,6 +13,7 @@ const { sendMailMock } = vi.hoisted(() => ({
     attemptCount: 1,
     messageId: 'provider-message-1',
   }),
+  providerSubmissionDisabledMock: vi.fn().mockResolvedValue(false),
 }));
 
 vi.mock('../config', () => ({
@@ -24,6 +25,9 @@ vi.mock('../config', () => ({
 vi.mock('../config/email', () => ({
   sendMail: sendMailMock,
   buildEmailTransportMessageId: (value?: string) => value ? `<${value}@example.test>` : undefined,
+}));
+vi.mock('./sendgridDeliverabilityMonitor', () => ({
+  isSendGridInvitationSenderDisabledForSubmission: providerSubmissionDisabledMock,
 }));
 
 import {
@@ -197,6 +201,7 @@ describe('security outbox consumer', () => {
       state: 'accepted', acceptedRecipientCount: 1, rejectedRecipientCount: 0,
       attemptCount: 1, messageId: 'provider-message-1',
     });
+    providerSubmissionDisabledMock.mockReset().mockResolvedValue(false);
   });
 
   it('loads the live locked recipient and validates the current reset digest before SMTP', async () => {
@@ -237,6 +242,26 @@ describe('security outbox consumer', () => {
     });
   });
 
+  it('defers without SMTP when the provider disables after the commissioning precheck', async () => {
+    providerSubmissionDisabledMock.mockResolvedValue(true);
+    const tenant = db({
+      user: { findFirst: vi.fn()
+        .mockResolvedValueOnce(activeRecipient())
+        .mockResolvedValueOnce(passwordResetState()) },
+    });
+
+    await expect(processSecurityEventOutboxRow(tenant, row(), NOW, () => NOW)).resolves.toBe('retry');
+
+    expect(providerSubmissionDisabledMock).toHaveBeenCalledOnce();
+    expect(providerSubmissionDisabledMock).toHaveBeenCalledWith(tenant);
+    expect(sendMailMock).not.toHaveBeenCalled();
+    expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data).toMatchObject({
+      status: NotificationOutboxStatus.PENDING,
+      deliveryStatus: NotificationDeliveryStatus.DEFERRED,
+      lastError: 'SECURITY_EMAIL_SENDER_DISABLED',
+    });
+  });
+
   it('does not send when the reset state was superseded after queueing', async () => {
     const tenant = db({
       user: { findFirst: vi.fn()
@@ -269,6 +294,7 @@ describe('security outbox consumer', () => {
     });
     await expect(processSecurityEventOutboxRow(tenant, alert, NOW, () => NOW)).resolves.toBe('sent');
     expect(sendMailMock.mock.calls[0][0].html).toContain('203.0.113.10');
+    expect(providerSubmissionDisabledMock).not.toHaveBeenCalled();
   });
 
   it('quarantines an ambiguous SMTP result and never returns it to ordinary retry', async () => {

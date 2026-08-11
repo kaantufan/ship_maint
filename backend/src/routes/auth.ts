@@ -1236,7 +1236,7 @@ router.post('/set-password',
 // FORGOT PASSWORD — sends reset email
 // ============================================
 router.post('/forgot-password',
-    body('email').isEmail().normalizeEmail(),
+    body('email').trim().isEmail(),
     body('organization').optional().isString(),
     async (req: Request, res: Response) => {
         const successMsg = 'If an account exists with this email, a password reset email has been queued.';

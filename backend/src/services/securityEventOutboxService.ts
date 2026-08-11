@@ -659,6 +659,31 @@ export async function processSecurityEventOutboxRow(
     }
     if (lockedAttempt !== 1) return 'retry';
 
+    // Share the invitation stream's final provider-state linearization gate.
+    // The provider row remains share-locked inside the recipient transaction
+    // through the one-shot SMTP call, so an incident cannot race a successful
+    // commissioning precheck and still allow this security email to leave.
+    const providerSubmissionDisabled = row.eventType === SECURITY_PASSWORD_RESET
+      && await import('./sendgridDeliverabilityMonitor')
+        .then(({ isSendGridInvitationSenderDisabledForSubmission }) => (
+          isSendGridInvitationSenderDisabledForSubmission(lockedDb)
+        ));
+    if (providerSubmissionDisabled) {
+      const disabledAt = clock();
+      const finalized = await finalize(lockedDb, armedRow, {
+        status: NotificationOutboxStatus.PENDING,
+        deliveryStatus: NotificationDeliveryStatus.DEFERRED,
+        deliveryStatusAt: disabledAt,
+        availableAt: retryAt(row.attemptCount, disabledAt),
+        processedAt: null,
+        lockExpiresAt: null,
+        lockToken: null,
+        submissionDeadlineAt: null,
+        lastError: 'SECURITY_EMAIL_SENDER_DISABLED',
+      }, armed.attemptId);
+      return finalized ? 'retry' : 'unknown';
+    }
+
     const rendered = renderEmailTemplate(delivery.template, delivery.data);
     let result;
     try {

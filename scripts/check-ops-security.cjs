@@ -393,7 +393,10 @@ requireMatch(
     recoveryKeyRevocation.includes('SERVER_SWITCH_RECOVERY_KEY_REVOCATION_APPROVAL') &&
     recoveryKeyRevocation.includes('RELEASE_EVIDENCE private key must never be present on the target') &&
     recoveryKeyRevocation.includes('gpg --batch --yes --delete-secret-keys "$SOURCE_BACKUP_SIGNER"') &&
-    recoveryKeyRevocation.includes('gpg --batch --yes --delete-secret-keys "$RECOVERY_RECIPIENT"') &&
+    recoveryKeyRevocation.includes('usable_secret_components()') &&
+    recoveryKeyRevocation.includes('validate_recovery_encryption_subkey_keygrip') &&
+    recoveryKeyRevocation.includes('gpg-connect-agent "DELETE_KEY --force ${RECOVERY_ENCRYPTION_SUBKEY_KEYGRIP}"') &&
+    recoveryKeyRevocation.includes('recovery_encryption_subkey_keygrip:$recoverySubkeyKeygrip') &&
     recoveryKeyRevocation.includes('server-switch-recovery-key-revocation-${BACKUP_SET_ID}.json') &&
     recoveryKeyRevocation.includes('recovery-key revocation was incomplete; backend and worker remain stopped'),
   'JIT recovery cleanup must be signed-restore-bound, preserve distinct public/target trust and fail closed on partial deletion',

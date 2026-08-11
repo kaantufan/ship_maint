@@ -298,6 +298,15 @@ durumunda kaldırılır; no-header/wrong-header direct-origin abort ve Cloudflar
 Faza özgü imzalı revocation evidence, commissioning JSON'un exact SHA-256 digest'ini taşır; canonical
 100VU receipt/revocation dosyalarıyla aynı adı kullanmaz.
 
+Blocked modda normal job queue ve worker tüketicileri quiesced kalır. Wrapper `provision` ve `activate`
+sonrasında yalnız exact tenant, recipient, event ve güncel one-time intent'e bağlı tek EMAIL outbox
+satırını atomik claim eden commissioning dispatcher'ını çalıştırır; broad tenant drain veya normal queue
+bootstrap yasaktır. Dispatch exact deploy lock'u, release SHA'sı ve üç image digest'i altında iki kez
+doğrulanır; reset maili SMTP öncesi provider-state kilidinden tekrar geçer. `reset` fazı e-posta göndermez,
+`not-required` receipt üretir. Her fazın PII içermeyen owner-only dispatch receipt digest'i imzalı origin
+revocation evidence'ına bağlanır; provider readiness'in tekrar false/disabled read-back'i veya geçici input
+cleanup kanıtı yoksa faz fail-closed kalır.
+
 Token/parolalar yalnız environment/stdin kaynağından gelir ve kanıta yazılmaz. Final evidence için
 inbox, spam-folder dışı teslim, SPF, DKIM, DMARC ve SendGrid feedback assertion’ları `pass` olmalı;
 `COMMISSION_REQUIRE_MANUAL_ASSERTIONS=true` kullanılır.

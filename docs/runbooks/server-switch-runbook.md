@@ -429,6 +429,16 @@ owner-only (`0600`) dosyaya yazılır; dosya yolu `COMMISSION_TURNSTILE_TOKENS_F
 için 1, activate için 3, reset için 2’dir; token’lar tek kullanımlık ve kısa ömürlü olduğundan fazlar
 arasında aynı dosya tekrar kullanılmaz.
 
+Wrapper, `provision` ve `activate` HTTP kanıtı tamamlandıktan sonra normal pg-boss/BullMQ tüketicilerini
+başlatmadan yalnız exact tenant, recipient, event ve güncel one-time intent ile eşleşen tek EMAIL outbox
+satırını atomik olarak claim edip gönderir. Dispatch canonical deploy lock'u altında exact SHA ve
+backend/worker/frontend image manifesti iki kez doğrulandıktan sonra çalışır; password-reset SMTP sink'i
+provider state'i son kez transaction içinde kilitleyip kontrol eder. `reset` fazında dispatch yapılmaz ve
+`not-required` receipt üretilir. Her fazın owner-only `0600`
+`commission-outbox-dispatch-<phase>-<sha>.json` receipt'i PII içermez; SHA-256 digest'i fazın imzalı origin
+revocation evidence'ına bağlanır. Dispatch, provider reset/read-back veya geçici input cleanup kanıtı
+başarısızsa faz PASS olamaz ve normal mail worker'ı açılarak bypass edilemez.
+
 ### Faz 1 — provision
 
 ```bash

@@ -25,6 +25,12 @@ REVOCATION_EVIDENCE=""
 REVOCATION_SIGNATURE=""
 CANDIDATE_CORE_SHA256=""
 COMMISSION_EVIDENCE_SHA256=""
+COMMISSION_DISPATCH_INPUT=""
+COMMISSION_REMOTE_DISPATCH_INPUT=""
+COMMISSION_DISPATCH_RECEIPT=""
+COMMISSION_DISPATCH_STAGING_RECEIPT=""
+COMMISSION_DISPATCH_RECEIPT_SHA256=""
+COMMISSION_PROVIDER_RESET_REQUIRED=false
 RUN_RESULT="FAILED_BEFORE_RECEIPT"
 
 usage() {
@@ -73,6 +79,18 @@ cleanup() {
         kill -TERM "$SAMPLER_PID" 2>/dev/null || true
         wait "$SAMPLER_PID" 2>/dev/null || true
     fi
+    if [ -n "$COMMISSION_REMOTE_DISPATCH_INPUT" ]; then
+        if ! remove_remote_commissioning_dispatch_input; then
+            printf 'CRITICAL: remote commissioning dispatch input cleanup could not be proven.\n' >&2
+            status=1
+        fi
+    fi
+    if [ "$COMMISSION_PROVIDER_RESET_REQUIRED" = true ]; then
+        if ! reset_remote_sendgrid_monitor_readiness; then
+            printf 'CRITICAL: SendGrid monitor readiness reset could not be proven.\n' >&2
+            status=1
+        fi
+    fi
     if [ "$CANDIDATE_EXCEPTION_INSTALLED" = true ] && [ "$REVOCATION_COMPLETED" = false ]; then
         if ! revoke_and_attest_candidate_exception "$RUN_RESULT" "$CANDIDATE_CORE_SHA256"; then
             printf 'CRITICAL: candidate origin exception revocation could not be proven; DNS and write enable are forbidden.\n' >&2
@@ -80,6 +98,8 @@ cleanup() {
         fi
     fi
     [ -n "$STOP_FILE" ] && rm -f -- "$STOP_FILE"
+    [ -n "$COMMISSION_DISPATCH_INPUT" ] && rm -f -- "$COMMISSION_DISPATCH_INPUT"
+    [ -n "$COMMISSION_DISPATCH_STAGING_RECEIPT" ] && rm -f -- "$COMMISSION_DISPATCH_STAGING_RECEIPT"
     exit "$status"
 }
 
@@ -295,6 +315,15 @@ fi
 if [ "$COMMISSION_ONLY" = true ]; then
     [ "${SERVER_SWITCH_ACTION_APPROVAL:-}" = "RUN_SERVER_SWITCH_COMMISSIONING:${EXPECTED_SHA}:${COMMISSION_PHASE}" ] ||
         fail 'Commissioning-only mode requires the exact phase action-time approval token.'
+    if [ "$COMMISSION_PHASE" != reset ]; then
+        [[ "${COMMISSION_COMPANY_ID:-}" =~ ^[A-Za-z0-9_-]{1,128}$ ]] ||
+            fail 'Commissioning dispatch requires a bounded tenant company id.'
+        [[ "${COMMISSION_MEMBER_EMAIL:-}" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] ||
+            fail 'Commissioning dispatch requires a valid member email.'
+        [ "${COMMISSION_MEMBER_EMAIL}" = "$(printf '%s' "${COMMISSION_MEMBER_EMAIL}" | tr '[:upper:]' '[:lower:]')" ] ||
+            fail 'Commissioning dispatch member email must be normalized lowercase.'
+        [ "${#COMMISSION_MEMBER_EMAIL}" -le 254 ] || fail 'Commissioning dispatch member email is too long.'
+    fi
 else
     [ "${SERVER_SWITCH_ACTION_APPROVAL:-}" = "RUN_SERVER_SWITCH_CANDIDATE_LOAD:${EXPECTED_SHA}" ] ||
         fail 'Live candidate load requires the exact action-time approval token.'
@@ -325,9 +354,10 @@ first_octet="${candidate_source_cidr%%.*}"
 
 if [ "$COMMISSION_ONLY" = true ]; then
     commission_output="${RESULT_DIR}/commission-identity-email-${COMMISSION_PHASE}-${EXPECTED_SHA}.json"
+    COMMISSION_DISPATCH_RECEIPT="${RESULT_DIR}/commission-outbox-dispatch-${COMMISSION_PHASE}-${EXPECTED_SHA}.json"
     REVOCATION_EVIDENCE="${RESULT_DIR}/commission-origin-revocation-${COMMISSION_PHASE}-${EXPECTED_SHA}.json"
     REVOCATION_SIGNATURE="${REVOCATION_EVIDENCE}.asc"
-    for output_path in "$commission_output" "$REVOCATION_EVIDENCE" "$REVOCATION_SIGNATURE"; do
+    for output_path in "$commission_output" "$COMMISSION_DISPATCH_RECEIPT" "$REVOCATION_EVIDENCE" "$REVOCATION_SIGNATURE"; do
         [ ! -e "$output_path" ] || fail 'Commissioning output already exists; refusing to overwrite it.'
     done
 else
@@ -525,6 +555,258 @@ install_candidate_exception() {
     if [ "$COMMISSION_ONLY" = true ]; then remote_candidate_access commission-install >/dev/null; else remote_candidate_access install >/dev/null; fi
 }
 
+remove_remote_commissioning_dispatch_input() {
+    [ -n "$COMMISSION_REMOTE_DISPATCH_INPUT" ] || return 0
+    ssh -o BatchMode=yes -o StrictHostKeyChecking=yes \
+        -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 \
+        "$ssh_alias" bash -s -- \
+        "$EXPECTED_SHA" "$COMMISSION_PHASE" "$COMMISSION_REMOTE_DISPATCH_INPUT" cleanup \
+        <<'REMOTE_COMMISSIONING_INPUT_CLEANUP' || return 1
+set -euo pipefail
+expected_sha="$1"
+phase="$2"
+input_file="$3"
+action="$4"
+fail() { printf 'ERROR: commissioning dispatch input cleanup unavailable\n' >&2; exit 1; }
+[ "$action" = cleanup ] || fail
+[[ "$expected_sha" =~ ^[0-9a-f]{40}$ ]] || fail
+case "$phase" in provision|activate|reset) ;; *) fail ;; esac
+expected="${HOME}/.local/state/neryth/.commissioning-dispatch-input-${expected_sha}-${phase}"
+[ "$input_file" = "$expected" ] || fail
+if [ -e "$input_file" ] || [ -L "$input_file" ]; then
+    [ -f "$input_file" ] && [ ! -L "$input_file" ] || fail
+    [ "$(stat -c '%u' "$input_file")" = "$(id -u)" ] && [ "$(stat -c '%a' "$input_file")" = 600 ] || fail
+    rm -f -- "$input_file"
+fi
+[ ! -e "$input_file" ] && [ ! -L "$input_file" ] || fail
+REMOTE_COMMISSIONING_INPUT_CLEANUP
+    COMMISSION_REMOTE_DISPATCH_INPUT=""
+}
+
+reset_remote_sendgrid_monitor_readiness() {
+    [ "$COMMISSION_PROVIDER_RESET_REQUIRED" = true ] || return 0
+    ssh -o BatchMode=yes -o StrictHostKeyChecking=yes \
+        -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 \
+        "$ssh_alias" bash -s -- \
+        "$repo_path" "$EXPECTED_SHA" provider-reset \
+        <<'REMOTE_COMMISSIONING_PROVIDER_RESET' || return 1
+set -euo pipefail
+umask 077
+project_dir="$1"
+expected_sha="$2"
+action="$3"
+state_dir="${HOME}/.local/state/neryth"
+env_file="${project_dir}/.env"
+compose_file="${project_dir}/docker-compose.prod.yml"
+manifest_file="${state_dir}/release-image-digests.json"
+deployed_file="${state_dir}/deployed-sha"
+fail() { printf 'ERROR: commissioning provider reset %s\n' "${1:-unavailable}" >&2; exit 1; }
+[ "$action" = provider-reset ] || fail
+[ "$project_dir" = /home/nerythdeploy/neryth ] || fail
+[[ "$expected_sha" =~ ^[0-9a-f]{40}$ ]] || fail
+for ambient in COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PATH_SEPARATOR \
+    DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG DOCKER_CERT_PATH DOCKER_TLS_VERIFY; do
+    [ "${!ambient+x}" != x ] || fail "inherited Docker/Compose routing variable: ${ambient}"
+done
+[ -d "$state_dir" ] && [ ! -L "$state_dir" ] && [ "$(stat -c '%u' "$state_dir")" = "$(id -u)" ] || fail
+for artifact in "$env_file" "$manifest_file" "$deployed_file"; do
+    [ -f "$artifact" ] && [ ! -L "$artifact" ] || fail
+    [ "$(stat -c '%u' "$artifact")" = "$(id -u)" ] && [ "$(stat -c '%a' "$artifact")" = 600 ] || fail
+done
+exec 9>"/tmp/neryth-deploy.lock"
+# A terminated SSH session can leave the bounded 130s submission transaction
+# unwinding remotely. Wait through that ceiling, then fail closed rather than
+# racing the exact-image process that must reset provider readiness.
+flock -w 135 9 || fail
+cd "$project_dir"
+[ "$(git rev-parse HEAD)" = "$expected_sha" ] && [ -z "$(git status --porcelain --untracked-files=no)" ] || fail
+[ "$(tr -d '[:space:]' < "$deployed_file")" = "$expected_sha" ] || fail
+images="$(jq -cer --arg sha "$expected_sha" '
+  select(type == "object" and keys == ["images","sha","version"]
+  and .version == 1 and .sha == $sha
+  and (.images | type == "object" and keys == ["backend","frontend","worker"])
+  and ([.images.backend,.images.frontend,.images.worker] | all(type == "string" and test("^sha256:[a-f0-9]{64}$"))))
+  | .images
+' "$manifest_file")" || fail
+[ "$(docker context show)" = default ] || fail
+docker context inspect default | jq -e 'type == "array" and length == 1 and .[0].Name == "default"
+  and .[0].Endpoints.docker.Host == "unix:///var/run/docker.sock"
+  and .[0].Endpoints.docker.SkipTLSVerify == false' >/dev/null || fail
+for service in backend worker frontend; do
+    service_id="$(docker compose -f "$compose_file" ps -q "$service")"
+    [ -n "$service_id" ] || fail
+    [ "$(docker inspect --format '{{.Image}}' "$service_id")" = "$(jq -r --arg service "$service" '.[$service]' <<< "$images")" ] || fail
+done
+backend_id="$(docker compose -f "$compose_file" ps -q backend)"
+runtime_env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$backend_id")"
+[ "$(grep -Fxc 'NODE_ENV=production' <<< "$runtime_env" || true)" -eq 1 ] || fail
+[ "$(grep -Fxc 'CUTOVER_WRITE_MODE=blocked' <<< "$runtime_env" || true)" -eq 1 ] || fail
+[ "$(grep -Fxc 'CUTOVER_CONTROL_PLANE_COMMISSIONING=true' <<< "$runtime_env" || true)" -eq 1 ] || fail
+docker compose -f "$compose_file" exec -e LOG_LEVEL=error -T backend node -e '
+  const monitor = require("./dist/services/sendgridDeliverabilityMonitor");
+  const { prisma } = require("./dist/config/database");
+  const watchdog = setTimeout(() => process.exit(124), 30_000);
+  void (async () => {
+    try {
+      await monitor.setSendGridMonitorReady(false);
+      const state = await monitor.getSendGridProviderState();
+      if (!state || state.monitorReady !== false || state.senderDisabled !== true) throw new Error("provider reset not durable");
+    } finally {
+      await prisma.$disconnect();
+    }
+  })().then(() => {
+    clearTimeout(watchdog);
+    process.exit(0);
+  }).catch(() => { process.exit(1); });
+' >/dev/null 2>&1 || fail
+REMOTE_COMMISSIONING_PROVIDER_RESET
+    COMMISSION_PROVIDER_RESET_REQUIRED=false
+}
+
+dispatch_commissioning_outbox() {
+    local staging_receipt dispatch_status remote_input completed_epoch now_epoch
+    COMMISSION_DISPATCH_INPUT="$(mktemp "${RESULT_DIR}/.commission-dispatch-input.XXXXXX")"
+    if [ "$COMMISSION_PHASE" = reset ]; then
+        jq -n --arg sha "$EXPECTED_SHA" --arg phase "$COMMISSION_PHASE" \
+            '{schemaVersion:1,expectedSha:$sha,phase:$phase}' > "$COMMISSION_DISPATCH_INPUT"
+    else
+        jq -n --arg sha "$EXPECTED_SHA" --arg phase "$COMMISSION_PHASE" \
+            --arg companyId "$COMMISSION_COMPANY_ID" --arg recipientEmail "$COMMISSION_MEMBER_EMAIL" \
+            '{schemaVersion:1,expectedSha:$sha,phase:$phase,companyId:$companyId,recipientEmail:$recipientEmail}' \
+            > "$COMMISSION_DISPATCH_INPUT"
+    fi
+    chmod 600 "$COMMISSION_DISPATCH_INPUT"
+    remote_input="${repo_path%/neryth}/.local/state/neryth/.commissioning-dispatch-input-${EXPECTED_SHA}-${COMMISSION_PHASE}"
+    COMMISSION_REMOTE_DISPATCH_INPUT="$remote_input"
+    ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$ssh_alias" \
+        "umask 077; test ! -e '$remote_input'; tmp=\$(mktemp '${repo_path%/neryth}/.local/state/neryth/.commissioning-dispatch.XXXXXX'); trap 'rm -f -- \"\$tmp\"' EXIT HUP INT TERM; cat > \"\$tmp\"; chmod 600 \"\$tmp\"; mv -- \"\$tmp\" '$remote_input'; trap - EXIT HUP INT TERM" \
+        < "$COMMISSION_DISPATCH_INPUT" >/dev/null
+    rm -f -- "$COMMISSION_DISPATCH_INPUT"
+    COMMISSION_DISPATCH_INPUT=""
+
+    staging_receipt="$(mktemp "${RESULT_DIR}/.commission-dispatch-receipt.XXXXXX")"
+    COMMISSION_DISPATCH_STAGING_RECEIPT="$staging_receipt"
+    COMMISSION_PROVIDER_RESET_REQUIRED=true
+    set +e
+    ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$ssh_alias" bash -s -- \
+        "$repo_path" "$EXPECTED_SHA" "$COMMISSION_PHASE" "$remote_input" > "$staging_receipt" <<'REMOTE_COMMISSIONING_DISPATCH'
+set -euo pipefail
+umask 077
+project_dir="$1"
+expected_sha="$2"
+phase="$3"
+input_file="$4"
+state_dir="${HOME}/.local/state/neryth"
+env_file="${project_dir}/.env"
+compose_file="${project_dir}/docker-compose.prod.yml"
+manifest_file="${state_dir}/release-image-digests.json"
+deployed_file="${state_dir}/deployed-sha"
+fail() { printf 'ERROR: commissioning dispatch %s\n' "${1:-unavailable}" >&2; exit 1; }
+cleanup_dispatch() { rm -f -- "$input_file"; }
+trap cleanup_dispatch EXIT HUP INT TERM
+for ambient in COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PATH_SEPARATOR \
+    DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG DOCKER_CERT_PATH DOCKER_TLS_VERIFY; do
+    [ "${!ambient+x}" != x ] || fail "inherited Docker/Compose routing variable: ${ambient}"
+done
+[ "$project_dir" = /home/nerythdeploy/neryth ] || fail
+[[ "$expected_sha" =~ ^[0-9a-f]{40}$ ]] || fail
+case "$phase" in provision|activate|reset) ;; *) fail ;; esac
+[ "$input_file" = "${HOME}/.local/state/neryth/.commissioning-dispatch-input-${expected_sha}-${phase}" ] || fail
+[ -f "$input_file" ] && [ ! -L "$input_file" ] && [ "$(stat -c '%u' "$input_file")" = "$(id -u)" ] \
+    && [ "$(stat -c '%a' "$input_file")" = 600 ] && [ "$(stat -c '%s' "$input_file")" -le 4096 ] || fail
+verify_dispatch_target() {
+    local images service service_id backend_id runtime_env
+    [ -f "$input_file" ] && [ ! -L "$input_file" ] && [ "$(stat -c '%u' "$input_file")" = "$(id -u)" ] \
+        && [ "$(stat -c '%a' "$input_file")" = 600 ] && [ "$(stat -c '%s' "$input_file")" -le 4096 ] || fail
+    [ -d "$state_dir" ] && [ ! -L "$state_dir" ] && [ "$(stat -c '%u' "$state_dir")" = "$(id -u)" ] || fail
+    for artifact in "$env_file" "$manifest_file" "$deployed_file"; do
+        [ -f "$artifact" ] && [ ! -L "$artifact" ] || fail
+        [ "$(stat -c '%u' "$artifact")" = "$(id -u)" ] && [ "$(stat -c '%a' "$artifact")" = 600 ] || fail
+    done
+    cd "$project_dir"
+    [ "$(git rev-parse HEAD)" = "$expected_sha" ] && [ -z "$(git status --porcelain --untracked-files=no)" ] || fail
+    [ "$(tr -d '[:space:]' < "$deployed_file")" = "$expected_sha" ] || fail
+    images="$(jq -cer --arg sha "$expected_sha" '
+      select(type == "object" and keys == ["images","sha","version"]
+      and .version == 1 and .sha == $sha
+      and (.images | type == "object" and keys == ["backend","frontend","worker"])
+      and ([.images.backend,.images.frontend,.images.worker] | all(type == "string" and test("^sha256:[a-f0-9]{64}$"))))
+      | .images
+    ' "$manifest_file")" || fail
+    [ "$(docker context show)" = default ] || fail
+    docker context inspect default | jq -e 'type == "array" and length == 1 and .[0].Name == "default"
+      and .[0].Endpoints.docker.Host == "unix:///var/run/docker.sock"
+      and .[0].Endpoints.docker.SkipTLSVerify == false' >/dev/null || fail
+    for service in backend worker frontend; do
+        service_id="$(docker compose -f "$compose_file" ps -q "$service")"
+        [ -n "$service_id" ] || fail
+        [ "$(docker inspect --format '{{.Image}}' "$service_id")" = "$(jq -r --arg service "$service" '.[$service]' <<< "$images")" ] || fail
+    done
+    backend_id="$(docker compose -f "$compose_file" ps -q backend)"
+    runtime_env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$backend_id")"
+    [ "$(grep -Fxc 'NODE_ENV=production' <<< "$runtime_env" || true)" -eq 1 ] || fail
+    [ "$(grep -Fxc 'CUTOVER_WRITE_MODE=blocked' <<< "$runtime_env" || true)" -eq 1 ] || fail
+    [ "$(grep -Fxc 'CUTOVER_CONTROL_PLANE_COMMISSIONING=true' <<< "$runtime_env" || true)" -eq 1 ] || fail
+}
+exec 9>"/tmp/neryth-deploy.lock"
+flock -w 15 9 || fail
+verify_dispatch_target
+# Re-read every release/runtime boundary while the canonical deploy lock is
+# still held, immediately before the only SMTP-capable sink.
+verify_dispatch_target
+docker compose -f "$compose_file" exec -e LOG_LEVEL=error -T backend \
+    node dist/scripts/dispatchCommissioningOutbox.js < "$input_file"
+REMOTE_COMMISSIONING_DISPATCH
+    dispatch_status=$?
+    set -e
+    remove_remote_commissioning_dispatch_input || {
+        rm -f -- "$staging_receipt"
+        fail 'Commissioning dispatch input cleanup failed closed.'
+    }
+    reset_remote_sendgrid_monitor_readiness || {
+        rm -f -- "$staging_receipt"
+        COMMISSION_DISPATCH_STAGING_RECEIPT=""
+        fail 'Commissioning provider readiness reset failed closed.'
+    }
+    if [ "$dispatch_status" -ne 0 ]; then
+        rm -f -- "$staging_receipt"
+        COMMISSION_DISPATCH_STAGING_RECEIPT=""
+        fail 'Commissioning outbox dispatch failed closed.'
+    fi
+    chmod 600 "$staging_receipt"
+    jq -e --arg sha "$EXPECTED_SHA" --arg phase "$COMMISSION_PHASE" '
+      type == "object" and keys == ["completedAt","eventType","expectedSha","intentIdentitySha256","kind","outboxIdentitySha256","phase","recipientIdentitySha256","schemaVersion","status"]
+      and .schemaVersion == 1 and .kind == "server-switch-commissioning-outbox-dispatch"
+      and .expectedSha == $sha and .phase == $phase
+      and (.completedAt | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
+      and (if $phase == "reset" then
+        .status == "not-required" and .eventType == null
+        and .recipientIdentitySha256 == null and .outboxIdentitySha256 == null and .intentIdentitySha256 == null
+      else
+        .status == "sent"
+        and .eventType == (if $phase == "provision" then "TENANT_ACCESS_INVITATION" else "SECURITY_PASSWORD_RESET" end)
+        and ([.recipientIdentitySha256,.outboxIdentitySha256,.intentIdentitySha256] | all(.[]; test("^[a-f0-9]{64}$")))
+      end)
+    ' "$staging_receipt" >/dev/null || {
+        rm -f -- "$staging_receipt"
+        COMMISSION_DISPATCH_STAGING_RECEIPT=""
+        fail 'Commissioning dispatch receipt is invalid.'
+    }
+    completed_epoch="$(jq -er '.completedAt | fromdateiso8601' "$staging_receipt" 2>/dev/null || true)"
+    now_epoch="$(date -u '+%s')"
+    [[ "$completed_epoch" =~ ^[0-9]+$ ]] && [ "$completed_epoch" -le "$now_epoch" ] \
+        && [ "$((now_epoch - completed_epoch))" -le 600 ] || {
+        rm -f -- "$staging_receipt"
+        COMMISSION_DISPATCH_STAGING_RECEIPT=""
+        fail 'Commissioning dispatch receipt timestamp is stale or future-dated.'
+    }
+    mv -- "$staging_receipt" "$COMMISSION_DISPATCH_RECEIPT"
+    COMMISSION_DISPATCH_STAGING_RECEIPT=""
+    COMMISSION_DISPATCH_RECEIPT_SHA256="$(sha256sum "$COMMISSION_DISPATCH_RECEIPT" | awk '{print tolower($1)}')"
+    [[ "$COMMISSION_DISPATCH_RECEIPT_SHA256" =~ ^[a-f0-9]{64}$ ]] ||
+        fail 'Commissioning dispatch receipt digest is invalid.'
+}
+
 direct_origin_must_abort() {
     local header_value="${1:-}" output_file exit_code http_code
     output_file="$(mktemp "${RESULT_DIR}/.candidate-origin-probe.XXXXXX")"
@@ -576,6 +858,7 @@ revoke_and_attest_candidate_exception() {
         jq -n --arg sha "$EXPECTED_SHA" --arg phase "$COMMISSION_PHASE" --arg ip "$target_ip" --arg hostname "$hostname" \
             --arg sshAlias "$ssh_alias" --arg repoPath "$repo_path" --arg revokedAt "$revoked_at" \
             --arg runResult "$run_result" --arg commissionEvidenceSha256 "$COMMISSION_EVIDENCE_SHA256" \
+            --arg commissionDispatchReceiptSha256 "$COMMISSION_DISPATCH_RECEIPT_SHA256" \
             --argjson recoveryKeyRevocation "$RECOVERY_KEY_SAMPLE" \
             --argjson images "$(jq -c '.images' "$MANIFEST_PATH")" '
           {schemaVersion:1, kind:"server-switch-commissioning-origin-revocation", expectedSha:$sha, phase:$phase,
@@ -583,6 +866,7 @@ revoke_and_attest_candidate_exception() {
            target:{ip:$ip,hostname:$hostname,sshAlias:$sshAlias,repoPath:$repoPath}, images:$images,
            revokedAt:$revokedAt, runResult:$runResult,
            commissionEvidenceSha256:(if $commissionEvidenceSha256 == "" then null else $commissionEvidenceSha256 end),
+           commissionDispatchReceiptSha256:(if $commissionDispatchReceiptSha256 == "" then null else $commissionDispatchReceiptSha256 end),
            runtime:{frontendRecreated:true,envKeysAbsent:true,sourceCidr:"127.0.0.1/32",attestation:"disabled"},
            negativeProbes:{noHeader:"CONNECTION_ABORTED",wrongHeader:"CONNECTION_ABORTED"},
            cloudflareHealth:{status:200,server:"cloudflare",cfRayPresent:true}, secretTransferRemoved:true,
@@ -617,14 +901,15 @@ revoke_and_attest_candidate_exception() {
 
 hostname="$(jq -er '.target.hostname' "$MANIFEST_PATH")"
 validate_commissioning_evidence() {
-    local phase evidence revocation signature evidence_sha revocation_sha signature_sha valid revoked_at revoked_epoch previous_epoch=0 now_epoch
+    local phase evidence dispatch_receipt revocation signature evidence_sha dispatch_sha revocation_sha signature_sha valid revoked_at revoked_epoch previous_epoch=0 now_epoch
     local result='[]'
     now_epoch="$(date -u '+%s')"
     for phase in provision activate reset; do
         evidence="${RESULT_DIR}/commission-identity-email-${phase}-${EXPECTED_SHA}.json"
+        dispatch_receipt="${RESULT_DIR}/commission-outbox-dispatch-${phase}-${EXPECTED_SHA}.json"
         revocation="${RESULT_DIR}/commission-origin-revocation-${phase}-${EXPECTED_SHA}.json"
         signature="${revocation}.asc"
-        for input in "$evidence" "$revocation" "$signature"; do
+        for input in "$evidence" "$dispatch_receipt" "$revocation" "$signature"; do
             [ -f "$input" ] && [ ! -L "$input" ] || fail "Commissioning ${phase} evidence is missing or unsafe."
             read -r evidence_mode evidence_owner < <(file_mode_and_owner "$input")
             [ "$evidence_owner" = "$(id -u)" ] && [ "$evidence_mode" = 600 ] || fail "Commissioning ${phase} evidence metadata is unsafe."
@@ -632,16 +917,25 @@ validate_commissioning_evidence() {
         valid="$(gpg --batch --status-fd 1 --verify "$signature" "$revocation" 2>/dev/null | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" {print toupper($3); exit}')"
         [ "$valid" = "$signing_fingerprint" ] || fail "Commissioning ${phase} revocation signature is invalid."
         evidence_sha="$(sha256sum "$evidence" | awk '{print tolower($1)}')"
+        dispatch_sha="$(sha256sum "$dispatch_receipt" | awk '{print tolower($1)}')"
         revocation_sha="$(sha256sum "$revocation" | awk '{print tolower($1)}')"
         signature_sha="$(sha256sum "$signature" | awk '{print tolower($1)}')"
         jq -e --arg sha "$EXPECTED_SHA" --arg phase "$phase" --arg ip "$target_ip" --arg host "$hostname" --arg evidenceSha "$evidence_sha" '
           .schema_version == 1 and .kind == "identity-email-commissioning" and .mode == "live" and .phase == $phase and .status == "passed" and .release_sha == $sha
         ' "$evidence" >/dev/null || fail "Commissioning ${phase} result binding is invalid."
-        jq -e --arg sha "$EXPECTED_SHA" --arg phase "$phase" --arg ip "$target_ip" --arg host "$hostname" --arg evidenceSha "$evidence_sha" --argjson recovery "$RECOVERY_KEY_SAMPLE" --argjson images "$(jq -c '.images' "$MANIFEST_PATH")" '
+        jq -e --arg sha "$EXPECTED_SHA" --arg phase "$phase" '
+          type == "object" and .schemaVersion == 1 and .kind == "server-switch-commissioning-outbox-dispatch"
+          and .expectedSha == $sha and .phase == $phase
+          and (.completedAt | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
+          and (if $phase == "reset" then .status == "not-required" and .eventType == null
+               else .status == "sent" and .eventType == (if $phase == "provision" then "TENANT_ACCESS_INVITATION" else "SECURITY_PASSWORD_RESET" end) end)
+        ' "$dispatch_receipt" >/dev/null || fail "Commissioning ${phase} dispatch receipt is invalid."
+        jq -e --arg sha "$EXPECTED_SHA" --arg phase "$phase" --arg ip "$target_ip" --arg host "$hostname" --arg evidenceSha "$evidence_sha" --arg dispatchSha "$dispatch_sha" --argjson recovery "$RECOVERY_KEY_SAMPLE" --argjson images "$(jq -c '.images' "$MANIFEST_PATH")" '
           .schemaVersion == 1 and .kind == "server-switch-commissioning-origin-revocation" and .expectedSha == $sha and .phase == $phase
           and .commissioning == false
           and .target.ip == $ip and .target.hostname == $host and .runResult == ("PASSED_COMMISSIONING_" + $phase)
-          and .images == $images and .commissionEvidenceSha256 == $evidenceSha and .recoveryKeyRevocation == $recovery
+          and .images == $images and .commissionEvidenceSha256 == $evidenceSha
+          and .commissionDispatchReceiptSha256 == $dispatchSha and .recoveryKeyRevocation == $recovery
           and .runtime == {frontendRecreated:true,envKeysAbsent:true,sourceCidr:"127.0.0.1/32",attestation:"disabled"}
           and .negativeProbes == {noHeader:"CONNECTION_ABORTED",wrongHeader:"CONNECTION_ABORTED"}
           and .cloudflareHealth == {status:200,server:"cloudflare",cfRayPresent:true} and .secretTransferRemoved == true
@@ -682,6 +976,7 @@ if [ "$COMMISSION_ONLY" = true ]; then
       and .status == "passed"
       and .release_sha == $sha
     ' "$commission_output" >/dev/null || fail 'Commissioning evidence phase, status, or release binding is invalid.'
+    dispatch_commissioning_outbox
     COMMISSION_EVIDENCE_SHA256="$(sha256sum "$commission_output" | awk '{print tolower($1)}')"
     [[ "$COMMISSION_EVIDENCE_SHA256" =~ ^[a-f0-9]{64}$ ]] || fail 'Commissioning evidence digest is invalid.'
     RUN_RESULT="PASSED_COMMISSIONING_${COMMISSION_PHASE}"

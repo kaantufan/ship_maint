@@ -30,6 +30,7 @@ vi.mock('./sendgridDeliverabilityMonitor', () => ({
 }));
 
 import {
+  claimCommissioningNotificationOutboxRow,
   processNotificationOutboxRow,
   claimNotificationOutboxRows,
   drainNotificationOutbox,
@@ -310,6 +311,109 @@ describe('notification outbox processor', () => {
     expect(sql).toContain("'SUBMISSION_UNKNOWN'");
     expect(tx.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ companyId: 'company-1' }) }));
     expect(claimed[0].lockToken).toEqual(expect.any(String));
+  });
+
+  it('claims exactly one fresh current commissioning invitation with the full identity CAS', async () => {
+    const expiresAt = new Date(Date.now() + 60_000);
+    const candidate = row({
+      id: 'commission-outbox',
+      companyId: 'company-1',
+      recipientId: 'user-1',
+      eventType: 'TENANT_ACCESS_INVITATION',
+      channel: NotificationOutboxChannel.EMAIL,
+      status: NotificationOutboxStatus.PENDING,
+      deliveryStatus: 'QUEUED',
+      attemptCount: 0,
+      invitationId: 'current-intent',
+      invitationExpiresAt: expiresAt,
+      lockToken: null,
+      lockExpiresAt: null,
+    });
+    const claimed = { ...candidate, status: NotificationOutboxStatus.PROCESSING, attemptCount: 1, lockToken: 'claimed-lock' };
+    const queryRaw = vi.fn()
+      .mockResolvedValueOnce([{
+        id: 'user-1', companyId: 'company-1', email: 'member@example.test', status: 'PENDING',
+        isActive: true, deletedAt: null, emailVerified: false,
+        emailVerificationToken: 'signed-token', emailVerificationExpires: expiresAt,
+        emailVerificationInvitationId: 'current-intent', passwordResetToken: null,
+        passwordResetExpires: null,
+      }])
+      .mockResolvedValueOnce([candidate])
+      .mockResolvedValueOnce([claimed]);
+    const tx = { $queryRaw: queryRaw };
+    const tenant = {
+      $transaction: vi.fn(async (run: (value: typeof tx) => Promise<unknown>) => run(tx)),
+    };
+
+    await expect(claimCommissioningNotificationOutboxRow(tenant as never, {
+      phase: 'provision', companyId: 'company-1', recipientEmail: 'member@example.test',
+    })).resolves.toMatchObject({
+      id: 'commission-outbox', companyId: 'company-1', recipientId: 'user-1',
+      eventType: 'TENANT_ACCESS_INVITATION', attemptCount: 1,
+      lockToken: 'claimed-lock', commissioningPhase: 'provision',
+    });
+
+    expect(queryRaw).toHaveBeenCalledTimes(3);
+    const recipientSql = queryRaw.mock.calls[0][0].strings.join('');
+    const candidateSql = queryRaw.mock.calls[1][0].strings.join('');
+    const claimSql = queryRaw.mock.calls[2][0].strings.join('');
+    expect(recipientSql).toContain('FROM "users"');
+    expect(recipientSql).toContain('FOR UPDATE');
+    for (const identity of ['"companyId"', '"recipientId"', '"eventType"', '"invitationId"']) {
+      expect(candidateSql).toContain(identity);
+      expect(claimSql).toContain(identity);
+    }
+    for (const predicate of [
+      '"channel" = \'EMAIL\'', '"status" = \'PENDING\'', '"deliveryStatus" = \'QUEUED\'',
+      '"attemptCount" = 0', '"availableAt" <= CURRENT_TIMESTAMP', '"lockToken" IS NULL',
+      '"submissionAttemptId" IS NULL', '"transportMessageId" IS NULL',
+      '"invitationExpiresAt" > CURRENT_TIMESTAMP',
+    ]) {
+      expect(candidateSql).toContain(predicate);
+      expect(claimSql).toContain(predicate);
+    }
+    expect(claimSql).toContain('"domainEventId"');
+    expect(claimSql).toContain('"attemptCount" = 1');
+    expect(claimSql).toContain('RETURNING');
+  });
+
+  it('fails closed without mutating when the commissioning row is missing, duplicated, or not current', async () => {
+    const expiresAt = new Date(Date.now() + 60_000);
+    const recipient = {
+      id: 'user-1', companyId: 'company-1', email: 'member@example.test', status: 'PENDING',
+      isActive: true, deletedAt: null, emailVerified: false,
+      emailVerificationToken: 'signed-token', emailVerificationExpires: expiresAt,
+      emailVerificationInvitationId: 'current-intent', passwordResetToken: null,
+      passwordResetExpires: null,
+    };
+    const candidate = row({
+      id: 'commission-outbox', companyId: 'company-1', recipientId: 'user-1',
+      eventType: 'TENANT_ACCESS_INVITATION', channel: NotificationOutboxChannel.EMAIL,
+      status: NotificationOutboxStatus.PENDING, deliveryStatus: 'QUEUED', attemptCount: 0,
+      invitationId: 'current-intent', invitationExpiresAt: expiresAt,
+    });
+    for (const candidates of [[], [candidate, { ...candidate, id: 'duplicate' }]]) {
+      const queryRaw = vi.fn().mockResolvedValueOnce([recipient]).mockResolvedValueOnce(candidates);
+      const transaction = { $queryRaw: queryRaw };
+      const tenant = {
+        $transaction: vi.fn(async (run: (value: typeof transaction) => Promise<unknown>) => run(transaction)),
+      };
+      await expect(claimCommissioningNotificationOutboxRow(tenant as never, {
+        phase: 'provision', companyId: 'company-1', recipientEmail: 'member@example.test',
+      })).rejects.toThrow('COMMISSIONING_OUTBOX_NOT_EXACTLY_ONE_CURRENT_ROW');
+      expect(queryRaw).toHaveBeenCalledTimes(2);
+    }
+
+    const foreignRecipient = { ...recipient, companyId: 'foreign-company' };
+    const foreignQuery = vi.fn().mockResolvedValueOnce([foreignRecipient]);
+    const foreignTransaction = { $queryRaw: foreignQuery };
+    const foreignTenant = {
+      $transaction: vi.fn(async (run: (value: typeof foreignTransaction) => Promise<unknown>) => run(foreignTransaction)),
+    };
+    await expect(claimCommissioningNotificationOutboxRow(foreignTenant as never, {
+      phase: 'provision', companyId: 'company-1', recipientEmail: 'member@example.test',
+    })).rejects.toThrow('COMMISSIONING_OUTBOX_NOT_EXACTLY_ONE_CURRENT_ROW');
+    expect(foreignQuery).toHaveBeenCalledTimes(1);
   });
 
   it('never calls SMTP when the committed pre-submit arm fails', async () => {

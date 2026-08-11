@@ -23,8 +23,11 @@ import {
 } from './emailSubmissionQuarantineService';
 import { buildConfiguredEmailDeliveryCorrelation } from './emailDeliveryCorrelation';
 import {
+  buildSecurityActionToken,
+  digestSecurityActionToken,
   isSecurityEventType,
   processSecurityEventOutboxRow,
+  SECURITY_PASSWORD_RESET,
   SECURITY_EVENT_TYPES,
 } from './securityEventOutboxService';
 
@@ -61,6 +64,40 @@ type OutboxRow = {
 };
 
 type ClaimedOutboxRow = OutboxRow & { lockToken: string };
+
+export type CommissioningOutboxPhase = 'provision' | 'activate';
+
+type CommissioningRecipientState = {
+  id: string;
+  companyId: string;
+  email: string;
+  status: string;
+  isActive: boolean;
+  deletedAt: Date | null;
+  emailVerified: boolean;
+  emailVerificationToken: string | null;
+  emailVerificationExpires: Date | null;
+  emailVerificationInvitationId: string | null;
+  passwordResetToken: string | null;
+  passwordResetExpires: Date | null;
+};
+
+export type CommissioningOutboxClaim = ClaimedOutboxRow & {
+  commissioningPhase: CommissioningOutboxPhase;
+};
+
+const COMMISSIONING_CLAIM_ERROR = 'COMMISSIONING_OUTBOX_NOT_EXACTLY_ONE_CURRENT_ROW';
+
+type CommissioningClaimTransaction = {
+  $queryRaw<T>(query: Prisma.Sql): Promise<T>;
+};
+
+type CommissioningClaimDb = {
+  $transaction<T>(
+    run: (transaction: CommissioningClaimTransaction) => Promise<T>,
+    options: { maxWait: number; timeout: number },
+  ): Promise<T>;
+};
 
 type RecipientScopeResult = {
   allowed: true;
@@ -297,6 +334,179 @@ async function claimRows(
       });
     }
     return rows.map((row) => ({ ...row, status: NotificationOutboxStatus.PROCESSING, lockExpiresAt: leaseExpiresAt, lockToken, attemptCount: row.attemptCount + 1 }));
+  });
+}
+
+/**
+ * Claims exactly one commissioning identity-email row while the ordinary
+ * outbox workers remain quiesced. This is deliberately not a general-purpose
+ * drain: the recipient row is locked first, the current one-time intent is
+ * re-derived from live user state, and every pre-submission field is included
+ * in the final CAS.
+ */
+export async function claimCommissioningNotificationOutboxRow(
+  db: TenantPrismaClient,
+  input: {
+    phase: CommissioningOutboxPhase;
+    companyId: string;
+    recipientEmail: string;
+  },
+): Promise<CommissioningOutboxClaim> {
+  const commissioningDb = db as unknown as Partial<CommissioningClaimDb>;
+  if (typeof commissioningDb.$transaction !== 'function') {
+    throw new Error('COMMISSIONING_OUTBOX_TRANSACTION_UNAVAILABLE');
+  }
+  return commissioningDb.$transaction(async (tx) => {
+    const recipients = await tx.$queryRaw<CommissioningRecipientState[]>(Prisma.sql`
+      SELECT "id", "companyId", "email", "status", "isActive", "deletedAt", "emailVerified",
+             "emailVerificationToken", "emailVerificationExpires", "emailVerificationInvitationId",
+             "passwordResetToken", "passwordResetExpires"
+        FROM "users"
+       WHERE "companyId" = ${input.companyId}
+         AND "email" = ${input.recipientEmail}
+       FOR UPDATE
+    `);
+    if (recipients.length !== 1) throw new Error(COMMISSIONING_CLAIM_ERROR);
+    const recipient = recipients[0];
+    if (
+      recipient.companyId !== input.companyId
+      || !recipient.isActive
+      || recipient.deletedAt
+    ) {
+      throw new Error(COMMISSIONING_CLAIM_ERROR);
+    }
+
+    const eventType = input.phase === 'provision'
+      ? TENANT_ACCESS_INVITATION_EVENT
+      : SECURITY_PASSWORD_RESET;
+    const currentExpiresAt = input.phase === 'provision'
+      ? recipient.emailVerificationExpires
+      : recipient.passwordResetExpires;
+    if (
+      !(currentExpiresAt instanceof Date)
+      || (input.phase === 'provision' && (
+        recipient.status !== 'PENDING'
+        || recipient.emailVerified
+        || !recipient.emailVerificationToken
+        || !recipient.emailVerificationInvitationId
+      ))
+      || (input.phase === 'activate' && !recipient.passwordResetToken)
+    ) {
+      throw new Error(COMMISSIONING_CLAIM_ERROR);
+    }
+
+    const currentInvitationId = input.phase === 'provision'
+      ? recipient.emailVerificationInvitationId
+      : null;
+    const candidates = await tx.$queryRaw<OutboxRow[]>(Prisma.sql`
+      SELECT "id", "domainEventId", "companyId", "facilityId", "eventType", "recipientId",
+             "recipientNameSnapshot", "recipientEmailSnapshot", "channel", "actionUrl",
+             "title", "message", "payload", "status", "attemptCount", "availableAt",
+             "lockExpiresAt", "lockToken", "invitationId", "invitationExpiresAt", "deliveryStatus"
+        FROM "notification_outbox"
+       WHERE "companyId" = ${input.companyId}
+         AND "recipientId" = ${recipient.id}
+         AND "eventType" = ${eventType}
+         AND "channel" = 'EMAIL'
+         AND "status" = 'PENDING'
+         AND "deliveryStatus" = 'QUEUED'
+         AND "attemptCount" = 0
+         AND "availableAt" <= CURRENT_TIMESTAMP
+         AND "lockExpiresAt" IS NULL
+         AND "lockToken" IS NULL
+         AND "lastAttemptAt" IS NULL
+         AND "submittedAt" IS NULL
+         AND "acceptedRecipientCount" IS NULL
+         AND "rejectedRecipientCount" IS NULL
+         AND "providerMessageId" IS NULL
+         AND "providerNextRetryAt" IS NULL
+         AND "submissionAttemptId" IS NULL
+         AND "submissionStartedAt" IS NULL
+         AND "submissionDeadlineAt" IS NULL
+         AND "transportMessageId" IS NULL
+         AND "quarantinedAt" IS NULL
+         AND "quarantineReason" IS NULL
+         AND "reconciledAt" IS NULL
+         AND "reconciledById" IS NULL
+         AND "reconciliationDecision" IS NULL
+         AND "reconciliationNote" IS NULL
+         AND "invitationId" IS NOT NULL
+         AND "invitationExpiresAt" = ${currentExpiresAt}
+         AND "invitationExpiresAt" > CURRENT_TIMESTAMP
+         ${currentInvitationId
+           ? Prisma.sql`AND "invitationId" = ${currentInvitationId}`
+           : Prisma.empty}
+       ORDER BY "createdAt" ASC, "id" ASC
+       FOR UPDATE
+    `);
+
+    const currentCandidates = input.phase === 'activate'
+      ? candidates.filter((candidate) => {
+        if (!candidate.invitationId || !candidate.invitationExpiresAt) return false;
+        const token = buildSecurityActionToken({
+          purpose: 'password-reset',
+          companyId: input.companyId,
+          userId: recipient.id,
+          subjectId: recipient.id,
+          intentId: candidate.invitationId,
+          expiresAt: candidate.invitationExpiresAt,
+        });
+        return digestSecurityActionToken(token) === recipient.passwordResetToken;
+      })
+      : candidates;
+    if (currentCandidates.length !== 1) throw new Error(COMMISSIONING_CLAIM_ERROR);
+
+    const candidate = currentCandidates[0];
+    const lockToken = crypto.randomUUID();
+    const claimed = await tx.$queryRaw<ClaimedOutboxRow[]>(Prisma.sql`
+      UPDATE "notification_outbox"
+         SET "status" = 'PROCESSING',
+             "lockExpiresAt" = CURRENT_TIMESTAMP + (${NOTIFICATION_OUTBOX_LEASE_MS} * INTERVAL '1 millisecond'),
+             "lockToken" = ${lockToken},
+             "attemptCount" = 1,
+             "lastAttemptAt" = CURRENT_TIMESTAMP,
+             "updatedAt" = CURRENT_TIMESTAMP
+       WHERE "id" = ${candidate.id}
+         AND "domainEventId" = ${candidate.domainEventId}
+         AND "companyId" = ${input.companyId}
+         AND "recipientId" = ${recipient.id}
+         AND "eventType" = ${eventType}
+         AND "channel" = 'EMAIL'
+         AND "status" = 'PENDING'
+         AND "deliveryStatus" = 'QUEUED'
+         AND "attemptCount" = 0
+         AND "availableAt" <= CURRENT_TIMESTAMP
+         AND "lockExpiresAt" IS NULL
+         AND "lockToken" IS NULL
+         AND "lastAttemptAt" IS NULL
+         AND "submittedAt" IS NULL
+         AND "acceptedRecipientCount" IS NULL
+         AND "rejectedRecipientCount" IS NULL
+         AND "providerMessageId" IS NULL
+         AND "providerNextRetryAt" IS NULL
+         AND "submissionAttemptId" IS NULL
+         AND "submissionStartedAt" IS NULL
+         AND "submissionDeadlineAt" IS NULL
+         AND "transportMessageId" IS NULL
+         AND "quarantinedAt" IS NULL
+         AND "quarantineReason" IS NULL
+         AND "reconciledAt" IS NULL
+         AND "reconciledById" IS NULL
+         AND "reconciliationDecision" IS NULL
+         AND "reconciliationNote" IS NULL
+         AND "invitationId" = ${candidate.invitationId}
+         AND "invitationExpiresAt" = ${candidate.invitationExpiresAt}
+         AND "invitationExpiresAt" > CURRENT_TIMESTAMP
+       RETURNING "id", "domainEventId", "companyId", "facilityId", "eventType", "recipientId",
+                 "recipientNameSnapshot", "recipientEmailSnapshot", "channel", "actionUrl",
+                 "title", "message", "payload", "status", "attemptCount", "availableAt",
+                 "lockExpiresAt", "lockToken", "invitationId", "invitationExpiresAt", "deliveryStatus"
+    `);
+    if (claimed.length !== 1 || !claimed[0].lockToken) throw new Error(COMMISSIONING_CLAIM_ERROR);
+    return { ...claimed[0], commissioningPhase: input.phase };
+  }, {
+    maxWait: EMAIL_RECIPIENT_LOCK_TIMEOUT_MS,
+    timeout: EMAIL_SUBMISSION_TRANSACTION_TIMEOUT_MS,
   });
 }
 

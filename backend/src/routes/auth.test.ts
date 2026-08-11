@@ -2421,6 +2421,116 @@ describe('Auth Routes', () => {
             expect(mockEmailService.sendPasswordResetEmail).not.toHaveBeenCalled();
         });
 
+        it('preserves a Gmail plus alias while keeping a missing account response and timing identical', async () => {
+            vi.useFakeTimers();
+            try {
+                vi.setSystemTime(new Date('2026-08-11T12:00:00.000Z'));
+                const storedEmail = 'kaantufan48+neryth-58d-0811@gmail.com';
+                const existingUser = {
+                    id: 'plus-alias-user',
+                    email: storedEmail,
+                    name: 'Plus Alias User',
+                    isActive: true,
+                    deletedAt: null,
+                    companyId: 'company-1',
+                    updatedAt: new Date('2026-08-11T11:59:00.000Z'),
+                };
+                mockPrisma.user.findFirst.mockImplementation(async ({ where }: {
+                    where?: { email?: string; id?: string };
+                }) => {
+                    if (where?.email !== undefined) {
+                        return where.email === storedEmail ? existingUser : null;
+                    }
+                    if (where?.id === existingUser.id) {
+                        return {
+                            isActive: true,
+                            deletedAt: null,
+                            passwordResetToken: null,
+                            passwordResetExpires: null,
+                            emailDeliveryComplaintAt: null,
+                            updatedAt: existingUser.updatedAt,
+                        };
+                    }
+                    return null;
+                });
+                mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
+                mockPrisma.notificationOutbox.create.mockResolvedValue({ id: 'plus-alias-reset' });
+
+                const aliasReq = createMockReq({
+                    method: 'POST',
+                    body: { email: 'KaanTufan48+Neryth-58D-0811@GMAIL.COM' },
+                    tenantId: 'company-1',
+                });
+                const aliasRes = buildRes();
+                const aliasStartedAt = Date.now();
+                const aliasPending = runRouteStack('post', '/forgot-password', aliasReq, aliasRes);
+
+                await vi.advanceTimersByTimeAsync(799);
+                expect(aliasRes.body).toBeNull();
+                await vi.advanceTimersByTimeAsync(1);
+                await aliasPending;
+
+                const aliasElapsed = Date.now() - aliasStartedAt;
+                expect(aliasElapsed).toBeGreaterThanOrEqual(800);
+                expect(mockPrisma.user.findFirst).toHaveBeenCalledWith({
+                    where: { email: storedEmail, companyId: 'company-1' },
+                });
+                expect(mockPrisma.user.updateMany).toHaveBeenCalledTimes(1);
+                expect(mockPrisma.notificationOutbox.create).toHaveBeenCalledTimes(1);
+                const resetWrite = mockPrisma.user.updateMany.mock.calls[0][0];
+                const outboxWrite = mockPrisma.notificationOutbox.create.mock.calls[0][0];
+                expect(resetWrite).toEqual(expect.objectContaining({
+                    where: {
+                        id: existingUser.id,
+                        updatedAt: existingUser.updatedAt,
+                        passwordResetToken: null,
+                    },
+                    data: expect.objectContaining({
+                        passwordResetToken: expect.stringMatching(/^[a-f0-9]{64}$/),
+                        passwordResetExpires: expect.any(Date),
+                        updatedAt: existingUser.updatedAt,
+                    }),
+                }));
+                expect(outboxWrite).toEqual(expect.objectContaining({
+                    data: expect.objectContaining({
+                        companyId: existingUser.companyId,
+                        recipientId: existingUser.id,
+                        eventType: 'SECURITY_PASSWORD_RESET',
+                        recipientEmailSnapshot: null,
+                        invitationId: expect.any(String),
+                        invitationExpiresAt: resetWrite.data.passwordResetExpires,
+                    }),
+                }));
+                expect(outboxWrite.data.domainEventId).toBe(
+                    `SECURITY_PASSWORD_RESET:${existingUser.id}:${outboxWrite.data.invitationId}`,
+                );
+
+                mockPrisma.user.findFirst.mockResolvedValue(null);
+                const missingReq = createMockReq({
+                    method: 'POST',
+                    body: { email: 'missing+hostile@gmail.com' },
+                    tenantId: 'company-1',
+                });
+                const missingRes = buildRes();
+                const missingStartedAt = Date.now();
+                const missingPending = runRouteStack('post', '/forgot-password', missingReq, missingRes);
+
+                await vi.advanceTimersByTimeAsync(799);
+                expect(missingRes.body).toBeNull();
+                await vi.advanceTimersByTimeAsync(1);
+                await missingPending;
+
+                const missingElapsed = Date.now() - missingStartedAt;
+                expect(missingElapsed).toBe(aliasElapsed);
+                expect(missingRes.statusCode).toBe(aliasRes.statusCode);
+                expect(missingRes.body).toEqual(aliasRes.body);
+                expect(mockPrisma.user.updateMany).toHaveBeenCalledTimes(1);
+                expect(mockPrisma.notificationOutbox.create).toHaveBeenCalledTimes(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
         it('should return success for inactive user without sending email', async () => {
             mockPrisma.user.findFirst.mockResolvedValue({ id: 'user-1', isActive: false });
 
