@@ -133,6 +133,7 @@ function runtimeHarness(t, failFirstRestart = false, failWorkerRestart = false) 
     source_backup_signer_fingerprint: sourceBackupSigner,
     recovery_recipient_fingerprint: recoveryRecipient,
     recovery_encryption_subkey_fingerprint: recoverySubkey,
+    recovery_encryption_subkey_keygrip: 'D'.repeat(40),
     target_backup_signer_fingerprint: targetBackupSigner,
     release_evidence_signer_fingerprint: releaseFingerprint,
     readback: {
@@ -154,6 +155,7 @@ function runtimeHarness(t, failFirstRestart = false, failWorkerRestart = false) 
     sourceBackupSignerFingerprint: sourceBackupSigner,
     recoveryRecipientFingerprint: recoveryRecipient,
     recoveryEncryptionSubkeyFingerprint: recoverySubkey,
+    recoveryEncryptionSubkeyKeygrip: 'D'.repeat(40),
     targetBackupSignerFingerprint: targetBackupSigner,
     releaseEvidenceSignerFingerprint: releaseFingerprint,
     readback: {
@@ -1045,6 +1047,17 @@ test('write enable rejects missing, stale or drifted recovery-key revocation and
     ...evidenceArgs(missing)]);
   assert.notEqual(missingResult.status, 0);
   assert.match(missingResult.stderr, /Cutover evidence artifacts must be non-empty/);
+
+  const missingKeygrip = runtimeHarness(t);
+  const missingKeygripReceipt = JSON.parse(fs.readFileSync(missingKeygrip.recoveryKeyRevocationReceipt, 'utf8'));
+  delete missingKeygripReceipt.recovery_encryption_subkey_keygrip;
+  fs.writeFileSync(missingKeygrip.recoveryKeyRevocationReceipt, `${JSON.stringify(missingKeygripReceipt)}\n`, { mode: 0o600 });
+  fs.writeFileSync(missingKeygrip.recoveryKeyRevocationDigest,
+    `${fileSha256(missingKeygrip.recoveryKeyRevocationReceipt)}  ${path.basename(missingKeygrip.recoveryKeyRevocationReceipt)}\n`, { mode: 0o600 });
+  const missingKeygripResult = runCutover(missingKeygrip, ['--dry-run', '--mode', 'enabled', '--expected-sha', expectedSha,
+    ...evidenceArgs(missingKeygrip)]);
+  assert.notEqual(missingKeygripResult.status, 0);
+  assert.match(missingKeygripResult.stderr, /Recovery-key revocation receipt schema or trust roles are invalid/);
 
   const stale = runtimeHarness(t);
   const staleReceipt = JSON.parse(fs.readFileSync(stale.recoveryKeyRevocationReceipt, 'utf8'));

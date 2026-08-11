@@ -212,7 +212,7 @@ release_signer="$(sed -n 's/^RELEASE_EVIDENCE_SIGNING_FINGERPRINT=//p' "$env_fil
 [[ "$release_signer" =~ ^[0-9A-F]{40}$ ]] || fail 'release evidence signer is not pinned'
 jq -e --arg sha "$expected_sha" --arg releaseSigner "$release_signer" '
   type == "object"
-  and keys == ["backup_set_id","commissioning","host_identity_sha256","kind","readback","recovery_encryption_subkey_fingerprint","recovery_recipient_fingerprint","release_evidence_signer_fingerprint","revoked_at","source_backup_signer_fingerprint","status","target_backup_signer_fingerprint","target_release_sha","target_restore_evidence_sha256","target_restore_signature_sha256","version","write_mode"]
+  and keys == ["backup_set_id","commissioning","host_identity_sha256","kind","readback","recovery_encryption_subkey_fingerprint","recovery_encryption_subkey_keygrip","recovery_recipient_fingerprint","release_evidence_signer_fingerprint","revoked_at","source_backup_signer_fingerprint","status","target_backup_signer_fingerprint","target_release_sha","target_restore_evidence_sha256","target_restore_signature_sha256","version","write_mode"]
   and .version == 1 and .kind == "server-switch-recovery-key-revocation" and .status == "passed"
   and .target_release_sha == $sha and .write_mode == "blocked" and .commissioning == false
   and (.backup_set_id | test("^predeploy_[0-9]{8}_[0-9]{6}$"))
@@ -222,6 +222,7 @@ jq -e --arg sha "$expected_sha" --arg releaseSigner "$release_signer" '
   and ([.source_backup_signer_fingerprint,.recovery_recipient_fingerprint,.recovery_encryption_subkey_fingerprint,.target_backup_signer_fingerprint,.release_evidence_signer_fingerprint] as $fps
        | all($fps[]; test("^[0-9A-F]{40}$")) and (($fps | unique | length) == 5))
   and .release_evidence_signer_fingerprint == $releaseSigner
+  and (.recovery_encryption_subkey_keygrip | test("^[0-9A-F]{40}$"))
   and .readback == {source_backup_secret_components_before:.readback.source_backup_secret_components_before,
     source_backup_secret_components_remaining:0,recovery_secret_components_remaining:0,
     target_backup_secret_components_present:.readback.target_backup_secret_components_present,
@@ -265,10 +266,12 @@ has_exact_component "$source_signer" "$source_public" && has_exact_component "$r
   has_exact_component "$target_signer" "$target_secret" && has_exact_component "$release_signer" "$release_public" ||
   fail 'required public key or target signer secret is absent'
 jq -cS --arg receiptSha "$receipt_sha" --arg digestSha "$digest_sha" --argjson targetSecrets "$target_secret_count" \
+  --arg recoverySubkeyKeygrip "$(jq -er '.recovery_encryption_subkey_keygrip' "$receipt")" \
   --argjson sourceSecretsBefore "$(jq -er '.readback.source_backup_secret_components_before' "$receipt")" '
   {receiptSha256:$receiptSha,digestSha256:$digestSha,backupSetId:.backup_set_id,revokedAt:.revoked_at,
    hostIdentitySha256:.host_identity_sha256,sourceBackupSignerFingerprint:.source_backup_signer_fingerprint,
    recoveryRecipientFingerprint:.recovery_recipient_fingerprint,recoveryEncryptionSubkeyFingerprint:.recovery_encryption_subkey_fingerprint,
+   recoveryEncryptionSubkeyKeygrip:$recoverySubkeyKeygrip,
    targetBackupSignerFingerprint:.target_backup_signer_fingerprint,releaseEvidenceSignerFingerprint:.release_evidence_signer_fingerprint,
    readback:{sourceBackupSecretComponentsBefore:$sourceSecretsBefore,sourceBackupSecretComponentsRemaining:0,
      recoverySecretComponentsRemaining:0,

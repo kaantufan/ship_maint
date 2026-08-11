@@ -158,7 +158,7 @@ jq -e --arg sha "$EXPECTED_SHA" --arg ip "$TARGET_IP" --arg releaseSigner "$fing
   and .resources.maxContainerMemoryUsedPercent < 80
   and (.images | keys | sort) == (["backend", "frontend", "worker"] | sort)
   and (.images | all(.[]; type == "string" and test("^sha256:[a-f0-9]{64}$")))
-  and (.recoveryKeyRevocation | keys == ["backupSetId","digestSha256","hostIdentitySha256","readback","receiptSha256","recoveryEncryptionSubkeyFingerprint","recoveryRecipientFingerprint","releaseEvidenceSignerFingerprint","revokedAt","sourceBackupSignerFingerprint","targetBackupSignerFingerprint"])
+  and (.recoveryKeyRevocation | keys == ["backupSetId","digestSha256","hostIdentitySha256","readback","receiptSha256","recoveryEncryptionSubkeyFingerprint","recoveryEncryptionSubkeyKeygrip","recoveryRecipientFingerprint","releaseEvidenceSignerFingerprint","revokedAt","sourceBackupSignerFingerprint","targetBackupSignerFingerprint"])
   and ([.recoveryKeyRevocation.receiptSha256,.recoveryKeyRevocation.digestSha256,.recoveryKeyRevocation.hostIdentitySha256]
        | all(.[]; test("^[a-f0-9]{64}$")))
   and (.recoveryKeyRevocation.backupSetId | test("^predeploy_[0-9]{8}_[0-9]{6}$"))
@@ -167,6 +167,7 @@ jq -e --arg sha "$EXPECTED_SHA" --arg ip "$TARGET_IP" --arg releaseSigner "$fing
         .recoveryKeyRevocation.releaseEvidenceSignerFingerprint] as $fps
        | all($fps[]; test("^[0-9A-F]{40}$")) and (($fps | unique | length) == 5))
   and .recoveryKeyRevocation.releaseEvidenceSignerFingerprint == $releaseSigner
+  and (.recoveryKeyRevocation.recoveryEncryptionSubkeyKeygrip | test("^[0-9A-F]{40}$"))
   and (.recoveryKeyRevocation.readback.sourceBackupSecretComponentsBefore | type == "number" and . >= 0 and floor == .)
   and .recoveryKeyRevocation.readback.sourceBackupSecretComponentsRemaining == 0
   and .recoveryKeyRevocation.readback.recoverySecretComponentsRemaining == 0
@@ -216,6 +217,7 @@ revocation_runtime="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$ssh_al
     "$(jq -er '.recoveryKeyRevocation.sourceBackupSignerFingerprint' "$RECEIPT")" \
     "$(jq -er '.recoveryKeyRevocation.recoveryRecipientFingerprint' "$RECEIPT")" \
     "$(jq -er '.recoveryKeyRevocation.recoveryEncryptionSubkeyFingerprint' "$RECEIPT")" \
+    "$(jq -er '.recoveryKeyRevocation.recoveryEncryptionSubkeyKeygrip' "$RECEIPT")" \
     "$(jq -er '.recoveryKeyRevocation.targetBackupSignerFingerprint' "$RECEIPT")" \
     "$(jq -er '.recoveryKeyRevocation.releaseEvidenceSignerFingerprint' "$RECEIPT")" <<'REMOTE_REVOCATION_READBACK'
 set -euo pipefail
@@ -228,8 +230,9 @@ expected_host_identity_sha="$6"
 source_signer="$7"
 recovery_recipient="$8"
 recovery_subkey="$9"
-target_signer="${10}"
-release_signer="${11}"
+recovery_subkey_keygrip="${10}"
+target_signer="${11}"
+release_signer="${12}"
 state_dir="${HOME}/.local/state/neryth"
 env_file="${project_dir}/.env"
 manifest_file="${state_dir}/release-image-digests.json"
@@ -273,13 +276,25 @@ actual_recovery_digest_sha="$(sha256sum "$recovery_digest" | awk '{print tolower
 [ "$(awk 'NF == 2 {print tolower($1) " " $2}' "$recovery_digest")" = "$actual_recovery_receipt_sha $(basename "$recovery_receipt")" ]
 [ "$(jq -er '.host_identity_sha256' "$recovery_receipt")" = "$expected_host_identity_sha" ]
 jq -e --arg sha "$expected_sha" --arg setId "$set_id" --arg sourceSigner "$source_signer" \
-  --arg recoveryRecipient "$recovery_recipient" --arg recoverySubkey "$recovery_subkey" \
+  --arg recoveryRecipient "$recovery_recipient" --arg recoverySubkey "$recovery_subkey" --arg recoverySubkeyKeygrip "$recovery_subkey_keygrip" \
   --arg targetSigner "$target_signer" --arg releaseSigner "$release_signer" '
-  .version == 1 and .kind == "server-switch-recovery-key-revocation" and .status == "passed"
+  type == "object"
+  and keys == ["backup_set_id","commissioning","host_identity_sha256","kind","readback","recovery_encryption_subkey_fingerprint","recovery_encryption_subkey_keygrip","recovery_recipient_fingerprint","release_evidence_signer_fingerprint","revoked_at","source_backup_signer_fingerprint","status","target_backup_signer_fingerprint","target_release_sha","target_restore_evidence_sha256","target_restore_signature_sha256","version","write_mode"]
+  and .version == 1 and .kind == "server-switch-recovery-key-revocation" and .status == "passed"
   and .target_release_sha == $sha and .backup_set_id == $setId and .write_mode == "blocked" and .commissioning == false
   and .source_backup_signer_fingerprint == $sourceSigner and .recovery_recipient_fingerprint == $recoveryRecipient
   and .recovery_encryption_subkey_fingerprint == $recoverySubkey and .target_backup_signer_fingerprint == $targetSigner
+  and .recovery_encryption_subkey_keygrip == $recoverySubkeyKeygrip
+  and (.recovery_encryption_subkey_keygrip | test("^[0-9A-F]{40}$"))
   and .release_evidence_signer_fingerprint == $releaseSigner
+  and .readback == {source_backup_secret_components_before:.readback.source_backup_secret_components_before,
+    source_backup_secret_components_remaining:0,recovery_secret_components_remaining:0,
+    target_backup_secret_components_present:.readback.target_backup_secret_components_present,
+    release_evidence_secret_components_remaining:0,source_backup_public_key_present:true,
+    recovery_public_key_present:true,recovery_encryption_public_subkey_present:true,
+    target_backup_public_key_present:true,release_evidence_public_key_present:true}
+  and (.readback.source_backup_secret_components_before | type == "number" and . >= 0 and floor == .)
+  and (.readback.target_backup_secret_components_present | type == "number" and . > 0 and floor == .)
 ' "$recovery_receipt" >/dev/null
 [ "$(sed -n 's/^BACKUP_SIGNING_FINGERPRINT=//p' "$env_file" | tr '[:lower:]' '[:upper:]')" = "$target_signer" ]
 [ "$(sed -n 's/^BACKUP_GPG_RECIPIENT=//p' "$env_file" | tr '[:lower:]' '[:upper:]')" = "$recovery_recipient" ]

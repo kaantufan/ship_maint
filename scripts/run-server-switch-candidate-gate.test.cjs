@@ -190,6 +190,8 @@ test('runner requires action-time approval, pinned signing key, strict SSH, immu
   assert.match(source, /server-switch-recovery-key-revocation-/);
   assert.match(source, /source_backup_secret_components_remaining:0/);
   assert.match(source, /source_backup_secret_components_before/);
+  assert.match(source, /recovery_encryption_subkey_keygrip/);
+  assert.match(source, /recoveryEncryptionSubkeyKeygrip/);
   assert.match(source, /recovery_secret_components_remaining:0/);
   assert.match(source, /target_backup_secret_components_present/);
   assert.match(source, /release_evidence_secret_components_remaining:0/);

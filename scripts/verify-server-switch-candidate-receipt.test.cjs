@@ -91,6 +91,7 @@ printf '%s\\n' '{"schemaVersion":1,"kind":"server-switch-candidate-resource-samp
     backupSetId: 'predeploy_20260809_100000', revokedAt: overrides.recoveryRevokedAt || createdAt,
     hostIdentitySha256: '3'.repeat(64), sourceBackupSignerFingerprint: '1'.repeat(40),
     recoveryRecipientFingerprint: '2'.repeat(40), recoveryEncryptionSubkeyFingerprint: '3'.repeat(40),
+    recoveryEncryptionSubkeyKeygrip: '5'.repeat(40),
     targetBackupSignerFingerprint: '4'.repeat(40), releaseEvidenceSignerFingerprint: fingerprint,
     readback: {
       sourceBackupSecretComponentsBefore: 0,
@@ -202,6 +203,16 @@ test('receipt gate rejects target drift and stale evidence', () => {
   assert.match(staleResult.stderr, /stale or future-dated/);
 });
 
+test('receipt gate rejects a recovery readback missing its exact keygrip binding', () => {
+  const item = fixture();
+  const receipt = JSON.parse(fs.readFileSync(item.receipt, 'utf8'));
+  delete receipt.recoveryKeyRevocation.recoveryEncryptionSubkeyKeygrip;
+  fs.writeFileSync(item.receipt, JSON.stringify(receipt), { mode: 0o600 });
+  const result = run(item);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Commissioning .* revocation contract is invalid|does not satisfy the DNS gate/);
+});
+
 test('receipt gate rejects missing, stale, tampered and unsigned origin-revocation proof', () => {
   const missing = fixture();
   fs.rmSync(missing.revocationEvidence);
@@ -238,8 +249,10 @@ test('receipt gate source pins every release threshold and signature fingerprint
     'Current target runtime has not proven candidate-origin revocation', 'wrongHeader', 'candidateCoreSha256',
     'server-switch-recovery-key-revocation-', 'sourceBackupSecretComponentsRemaining',
     'recoverySecretComponentsRemaining', 'targetBackupSecretComponentsPresent',
+    'recoveryEncryptionSubkeyKeygrip',
     'sourceBackupSecretComponentsBefore', 'inherited Docker/Compose routing variable',
   ]) assert.ok(source.includes(required), required);
+  assert.match(remoteBody('REMOTE_REVOCATION_READBACK'), /\.recovery_encryption_subkey_keygrip == \$recoverySubkeyKeygrip\n  and \(\.recovery_encryption_subkey_keygrip \| test/);
   assert.equal((source.match(/DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG DOCKER_CERT_PATH DOCKER_TLS_VERIFY/g) || []).length, 2);
   assert.equal((source.match(/docker context show/g) || []).length, 2);
   assert.equal((source.match(/docker context inspect default/g) || []).length, 2);
@@ -251,7 +264,7 @@ test('verifier remote Docker readbacks reject ambient daemon and Compose routing
   const cases = [
     ['REMOTE_REVOCATION_READBACK', ['/home/nerythdeploy/neryth', sha, 'predeploy_20260809_100000',
       '1'.repeat(64), '2'.repeat(64), '3'.repeat(64), '1'.repeat(40), '2'.repeat(40),
-      '3'.repeat(40), '4'.repeat(40), fingerprint]],
+      '3'.repeat(40), '5'.repeat(40), '4'.repeat(40), fingerprint]],
     ['REMOTE_CANDIDATE_SAMPLE', ['/home/nerythdeploy/neryth', sha]],
   ];
   for (const [label, args] of cases) {

@@ -176,12 +176,13 @@ verify_recovery_key_revocation() {
     jq -e --arg sha "$EXPECTED_SHA" --arg setId "$set_id" --arg releaseSigner "$release_fingerprint" \
         --arg restoreEvidenceSha "$restore_evidence_sha" --arg restoreSignatureSha "$restore_signature_sha" '
       type == "object"
-      and keys == ["backup_set_id","commissioning","host_identity_sha256","kind","readback","recovery_encryption_subkey_fingerprint","recovery_recipient_fingerprint","release_evidence_signer_fingerprint","revoked_at","source_backup_signer_fingerprint","status","target_backup_signer_fingerprint","target_release_sha","target_restore_evidence_sha256","target_restore_signature_sha256","version","write_mode"]
+      and keys == ["backup_set_id","commissioning","host_identity_sha256","kind","readback","recovery_encryption_subkey_fingerprint","recovery_encryption_subkey_keygrip","recovery_recipient_fingerprint","release_evidence_signer_fingerprint","revoked_at","source_backup_signer_fingerprint","status","target_backup_signer_fingerprint","target_release_sha","target_restore_evidence_sha256","target_restore_signature_sha256","version","write_mode"]
       and .version == 1 and .kind == "server-switch-recovery-key-revocation" and .status == "passed"
       and .target_release_sha == $sha and .backup_set_id == $setId
       and .target_restore_evidence_sha256 == $restoreEvidenceSha and .target_restore_signature_sha256 == $restoreSignatureSha
       and .write_mode == "blocked" and .commissioning == false
       and .release_evidence_signer_fingerprint == $releaseSigner
+      and (.recovery_encryption_subkey_keygrip | test("^[0-9A-F]{40}$"))
       and ([.source_backup_signer_fingerprint,.recovery_recipient_fingerprint,.recovery_encryption_subkey_fingerprint,
             .target_backup_signer_fingerprint,.release_evidence_signer_fingerprint] as $fps
            | all($fps[]; test("^[0-9A-F]{40}$")) and (($fps | unique | length) == 5))
@@ -723,6 +724,7 @@ verify_enable_evidence() {
         --arg sourceSigner "$(jq -er '.source_backup_signer_fingerprint' "$RECOVERY_KEY_REVOCATION_RECEIPT")" \
         --arg recoveryRecipient "$(jq -er '.recovery_recipient_fingerprint' "$RECOVERY_KEY_REVOCATION_RECEIPT")" \
         --arg recoverySubkey "$(jq -er '.recovery_encryption_subkey_fingerprint' "$RECOVERY_KEY_REVOCATION_RECEIPT")" \
+        --arg recoverySubkeyKeygrip "$(jq -er '.recovery_encryption_subkey_keygrip' "$RECOVERY_KEY_REVOCATION_RECEIPT")" \
         --arg targetSigner "$(jq -er '.target_backup_signer_fingerprint' "$RECOVERY_KEY_REVOCATION_RECEIPT")" \
         --arg releaseSigner "$release_fingerprint" \
         --argjson sourceSecretsBefore "$(jq -er '.readback.source_backup_secret_components_before' "$RECOVERY_KEY_REVOCATION_RECEIPT")" \
@@ -759,7 +761,7 @@ verify_enable_evidence() {
       and .recoveryKeyRevocation == {receiptSha256:$recoveryReceiptSha,digestSha256:$recoveryDigestSha,
         backupSetId:$recoverySetId,revokedAt:$recoveryRevokedAt,hostIdentitySha256:$recoveryHostId,
         sourceBackupSignerFingerprint:$sourceSigner,recoveryRecipientFingerprint:$recoveryRecipient,
-        recoveryEncryptionSubkeyFingerprint:$recoverySubkey,targetBackupSignerFingerprint:$targetSigner,
+        recoveryEncryptionSubkeyFingerprint:$recoverySubkey,recoveryEncryptionSubkeyKeygrip:$recoverySubkeyKeygrip,targetBackupSignerFingerprint:$targetSigner,
         releaseEvidenceSignerFingerprint:$releaseSigner,
         readback:{sourceBackupSecretComponentsBefore:$sourceSecretsBefore,sourceBackupSecretComponentsRemaining:0,
           recoverySecretComponentsRemaining:0,
