@@ -13,7 +13,6 @@ TOKEN_ENV_FILE=""
 OUTPUT=""
 AUTH_FILE=""
 STAGING_DIR=""
-TRANSFER_PAYLOAD=""
 PUBLISH_LOCK=""
 
 fail() { printf 'ERROR: %s\n' "$1" >&2; exit 1; }
@@ -88,7 +87,6 @@ chmod 700 "$PUBLISH_LOCK"
 
 cleanup() {
     [ -z "$AUTH_FILE" ] || rm -f -- "$AUTH_FILE"
-    [ -z "$TRANSFER_PAYLOAD" ] || rm -f -- "$TRANSFER_PAYLOAD"
     [ -z "$STAGING_DIR" ] || rm -rf -- "$STAGING_DIR"
     [ -z "$PUBLISH_LOCK" ] || rmdir -- "$PUBLISH_LOCK" 2>/dev/null || true
 }
@@ -219,7 +217,7 @@ done
 cd "$project_dir"
 [ "$(git rev-parse HEAD)" = "$expected_sha" ] && [ -z "$(git status --porcelain --untracked-files=no)" ]
 [ "$(tr -d '[:space:]' < "$deployed")" = "$expected_sha" ]
-images="$(jq -cer --arg sha "$expected_sha" '.version == 1 and .sha == $sha
+images="$(jq -cer --arg sha "$expected_sha" 'select(.version == 1 and .sha == $sha)
   | .images | select(keys == ["backend","frontend","worker"] and all(.[]; test("^sha256:[a-f0-9]{64}$")))' "$manifest")"
 for service in backend worker; do
   service_id="$(docker compose -f "$compose_file" ps -q "$service")"; [ -n "$service_id" ]
@@ -242,7 +240,7 @@ machine_id="$(tr -d '[:space:]' < /etc/machine-id | tr '[:upper:]' '[:lower:]')"
 [[ "$machine_id" =~ ^[a-f0-9]{32}$ ]] || fail 'machine identity is invalid'
 host_identity="$(printf '%s\n%s\n%s\n' "$machine_id" "$hostname_value" "$expected_sha" | sha256sum | awk '{print tolower($1)}')"
 sampled_epoch="$(date -u +%s)"
-sampled_at="$(node -e 'process.stdout.write(new Date(Number(process.argv[1]) * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"))' "$sampled_epoch")"
+sampled_at="$(date -u -d "@${sampled_epoch}" '+%Y-%m-%dT%H:%M:%SZ')"
 jq -nc --arg sha "$expected_sha" --arg ip "$target_ip" --arg sshAlias "$ssh_alias" \
   --arg hostname "$hostname_value" --arg machineSha "$(sha256sum /etc/machine-id | awk '{print tolower($1)}')" \
   --arg hostIdentity "$host_identity" --arg sampledAt "$sampled_at" --argjson sampledEpoch "$sampled_epoch" \
@@ -322,17 +320,17 @@ generated_status="$(gpg --batch --status-fd 1 --verify "$staged_signature" "$sta
 
 attestation_sha="$(sha256sum "$staged_attestation" | awk '{print tolower($1)}')"
 signature_sha="$(sha256sum "$staged_signature" | awk '{print tolower($1)}')"
-TRANSFER_PAYLOAD="$(mktemp "$(dirname "$OUTPUT")/.write-activation-transfer.XXXXXX")"
-jq -n --rawfile attestation "$staged_attestation" --rawfile signature "$staged_signature" '
-  {attestationBase64:($attestation | @base64),signatureBase64:($signature | @base64)}
-' > "$TRANSFER_PAYLOAD"
-chmod 600 "$TRANSFER_PAYLOAD"
+attestation_base64="$(base64 < "$staged_attestation" | tr -d '\r\n')"
+signature_base64="$(base64 < "$staged_signature" | tr -d '\r\n')"
+[[ "$attestation_base64" =~ ^[A-Za-z0-9+/]+=*$ ]] && [[ "$signature_base64" =~ ^[A-Za-z0-9+/]+=*$ ]] ||
+    fail 'Write-activation transfer encoding failed'
 
 # This program is intentionally expanded by the remote shell, not by this workstation shell.
 # shellcheck disable=SC2016
 remote_transfer_script='set -Eeuo pipefail
 umask 077
 expected_sha="$1"; nonce="$2"; attestation_sha="$3"; signature_sha="$4"; release_fingerprint="$5"
+attestation_base64="$6"; signature_base64="$7"
 state_dir="${HOME}/.local/state/neryth"
 canonical="${state_dir}/server-switch-write-activation-evidence"
 boundary_marker="${state_dir}/server-switch-write-boundary-crossed.json"
@@ -380,22 +378,22 @@ if [ -e "$canonical" ] || [ -L "$canonical" ]; then
   [ ! -e "$canonical" ] && [ -d "$expired" ] && [ ! -L "$expired" ] || fail "expired activation archival lost its no-clobber race"
 fi
 staging="$(mktemp -d "${state_dir}/.write-activation-transfer.XXXXXX")"
-payload="${staging}/payload.json"; cat > "$payload"; chmod 600 "$payload"
-jq -e "type == \"object\" and keys == [\"attestationBase64\",\"signatureBase64\"] and all(.[]; type == \"string\")" "$payload" >/dev/null || fail "transfer payload is invalid"
-jq -r .attestationBase64 "$payload" | base64 -d > "${staging}/attestation.json"
-jq -r .signatureBase64 "$payload" | base64 -d > "${staging}/attestation.json.asc"
+printf "%s" "$attestation_base64" | base64 -d > "${staging}/attestation.json"
+printf "%s" "$signature_base64" | base64 -d > "${staging}/attestation.json.asc"
 chmod 600 "${staging}/attestation.json" "${staging}/attestation.json.asc"
-[ "$(sha256sum "${staging}/attestation.json" | awk "{print tolower(\$1)}")" = "$attestation_sha" ] || fail "attestation digest mismatch"
-[ "$(sha256sum "${staging}/attestation.json.asc" | awk "{print tolower(\$1)}")" = "$signature_sha" ] || fail "signature digest mismatch"
+actual_attestation_sha="$(sha256sum "${staging}/attestation.json" | awk "{print tolower(\$1)}")"
+actual_signature_sha="$(sha256sum "${staging}/attestation.json.asc" | awk "{print tolower(\$1)}")"
+[ "$actual_attestation_sha" = "$attestation_sha" ] || fail "attestation digest mismatch expected=${attestation_sha} actual=${actual_attestation_sha}"
+[ "$actual_signature_sha" = "$signature_sha" ] || fail "signature digest mismatch expected=${signature_sha} actual=${actual_signature_sha}"
 jq -e --arg sha "$expected_sha" --arg nonce "$nonce" ".expectedSha == \$sha and .nonce == \$nonce and .commissioning == false" "${staging}/attestation.json" >/dev/null || fail "attestation binding mismatch"
-rm -f -- "$payload"
 [ ! -e "$canonical" ] && [ ! -L "$canonical" ] || fail "canonical activation evidence appeared during transfer"
 mv -T -n -- "$staging" "$canonical"
 [ ! -e "$staging" ] && [ -d "$canonical" ] && [ ! -L "$canonical" ] || fail "canonical activation evidence publication lost its no-clobber race"
 staging=""
 printf "SERVER_SWITCH_WRITE_ACTIVATION_TRANSFER attestation_sha256=%s signature_sha256=%s result=PASS\n" "$attestation_sha" "$signature_sha"'
-transfer_result="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$SSH_ALIAS" bash -c "$remote_transfer_script" -- \
-    "$EXPECTED_SHA" "$nonce" "$attestation_sha" "$signature_sha" "$fingerprint" < "$TRANSFER_PAYLOAD")" ||
+transfer_result="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$SSH_ALIAS" bash -s -- \
+    "$EXPECTED_SHA" "$nonce" "$attestation_sha" "$signature_sha" "$fingerprint" \
+    "$attestation_base64" "$signature_base64" <<< "$remote_transfer_script")" ||
     fail 'Canonical write-activation evidence transfer failed'
 [ "$transfer_result" = "SERVER_SWITCH_WRITE_ACTIVATION_TRANSFER attestation_sha256=${attestation_sha} signature_sha256=${signature_sha} result=PASS" ] ||
     fail 'Canonical write-activation evidence transfer acknowledgement is invalid'

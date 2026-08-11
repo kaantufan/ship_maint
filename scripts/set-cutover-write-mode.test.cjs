@@ -217,7 +217,7 @@ function runtimeHarness(t, failFirstRestart = false, failWorkerRestart = false) 
       apiHealthEveryIterations: 10,
     },
     schedule: { vus: 100, soakDurationSeconds: 1800, observedRunDurationMs: 1800000, hostOverride: true },
-    metrics: { p95Ms: 200, failureRate: 0, httpFailureRate: 0, responses429: 0, droppedIterations: 0 },
+    metrics: { iterations: 180000, p95Ms: 200, failureRate: 0, httpFailureRate: 0, responses429: 0, droppedIterations: 0 },
     hostile: {
       tenantAttempts: 1, tenantFailures: 0,
       facilityAttempts: 1, facilityFailures: 0,
@@ -559,7 +559,7 @@ test('cutover switch is flocked, exact-SHA-bound, atomic and signal-safe', () =>
   assert.match(source, /CUTOVER_OVERRIDE_FILE/);
   assert.match(source, /image: \$BACKEND_IMAGE_BEFORE/);
   assert.match(source, /image: \$WORKER_IMAGE_BEFORE/);
-  assert.match(source, /stop caddy/);
+  assert.match(source, /stop frontend/);
   assert.match(source, /IRREVERSIBLE_ACTIVATION_STARTED=true/);
   assert.match(source, /server-switch-write-boundary-crossed\.json/);
   assert.match(source, /publish_write_boundary_marker/);
@@ -709,12 +709,12 @@ test('runtime switch changes only the mode, keeps a 0600 backup, and never print
   assert.equal(fs.readFileSync(path.join(harness.state, backups[0]), 'utf8'), envForMode('blocked'));
   assert.equal(fs.statSync(path.join(harness.state, backups[0])).mode & 0o777, 0o600);
   const dockerLog = fs.readFileSync(path.join(harness.dir, 'docker.log'), 'utf8');
-  const caddyStop = dockerLog.indexOf('stop caddy');
+  const frontendStop = dockerLog.indexOf('stop frontend');
   const backendStart = dockerLog.indexOf('up -d --no-deps --force-recreate backend');
   const workerStart = dockerLog.indexOf('up -d --no-deps --force-recreate worker');
-  const caddyStart = dockerLog.lastIndexOf('start caddy');
-  assert.ok(caddyStop >= 0 && caddyStop < backendStart);
-  assert.ok(backendStart < workerStart && workerStart < caddyStart);
+  const frontendStart = dockerLog.lastIndexOf('start frontend');
+  assert.ok(frontendStop >= 0 && frontendStop < backendStart);
+  assert.ok(backendStart < workerStart && workerStart < frontendStart);
   assert.match(dockerLog, /\.cutover-images\.[^ ]+\.yml up -d --no-deps --force-recreate backend/);
 });
 
@@ -744,7 +744,7 @@ test('worker start failure remains conservatively crossed and cannot roll the ta
   assert.equal(marker.status, 'crossed');
   assert.equal(marker.workerStartState, 'pending');
   assert.equal(fs.statSync(markerPath).mode & 0o777, 0o400);
-  assert.doesNotMatch(fs.readFileSync(path.join(harness.dir, 'docker.log'), 'utf8'), /start caddy/);
+  assert.doesNotMatch(fs.readFileSync(path.join(harness.dir, 'docker.log'), 'utf8'), /start frontend/);
 });
 
 test('enable then block preserves the one-way marker and makes target attestation ineligible', (t) => {
@@ -931,6 +931,20 @@ test('apply rejects an evidence artifact changed after its approved dry-run', (t
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Candidate receipt schema, target, runtime, or 100 VU proof is invalid/);
   assert.match(fs.readFileSync(path.join(harness.project, '.env'), 'utf8'), /CUTOVER_WRITE_MODE=blocked/);
+  assert.equal(fs.existsSync(path.join(harness.dir, 'restart-count')), false);
+});
+
+test('candidate receipt requires a positive integer iteration count', (t) => {
+  const harness = runtimeHarness(t);
+  const receipt = JSON.parse(fs.readFileSync(harness.candidateReceipt, 'utf8'));
+  receipt.metrics.iterations = 0;
+  fs.writeFileSync(harness.candidateReceipt, `${JSON.stringify(receipt)}\n`, { mode: 0o600 });
+
+  const result = runCutover(harness, [
+    '--dry-run', '--mode', 'enabled', '--expected-sha', expectedSha, ...evidenceArgs(harness),
+  ]);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Candidate receipt schema, target, runtime, or 100 VU proof is invalid/);
   assert.equal(fs.existsSync(path.join(harness.dir, 'restart-count')), false);
 });
 

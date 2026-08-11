@@ -226,9 +226,22 @@ flock -n 9 || fail 'deploy lock is busy'
 [ ! -e "$reservation" ] && [ ! -L "$reservation" ] || fail 'rollback reservation exists'
 [ -d "$state_dir" ] && [ ! -L "$state_dir" ] && [ "$(stat -c '%u' "$state_dir")" = "$(id -u)" ] ||
   fail 'state directory is unsafe'
-for file in "$env_file" "$manifest" "$deployed" "$monitor"; do
+for file in "$env_file" "$manifest" "$deployed"; do
   [ -f "$file" ] && [ ! -L "$file" ] && [ "$(stat -c '%u' "$file")" = "$(id -u)" ] && [ "$(stat -c '%a' "$file")" = 600 ] ||
     fail "unsafe required file: ${file}"
+done
+monitor_wait_deadline="$(($(date -u +%s) + 30))"
+monitor_snapshot=''
+while :; do
+  if [ -f "$monitor" ] && [ ! -L "$monitor" ] \
+      && [ "$(stat -c '%u' "$monitor" 2>/dev/null || true)" = "$(id -u)" ] \
+      && [ "$(stat -c '%a' "$monitor" 2>/dev/null || true)" = 600 ]; then
+    monitor_snapshot="$(cat -- "$monitor" 2>/dev/null || true)"
+    [ -n "$monitor_snapshot" ] && break
+  fi
+  [ "$(date -u +%s)" -lt "$monitor_wait_deadline" ] ||
+    fail 'monitor marker did not return within the bounded scheduled-run window'
+  sleep 1
 done
 [ "$(grep -Ec '^CUTOVER_WRITE_MODE=blocked$' "$env_file" || true)" -eq 1 ]
 [ "$(grep -Ec '^CUTOVER_WRITE_MODE=' "$env_file" || true)" -eq 1 ]
@@ -239,11 +252,11 @@ done
 cd "$project_dir"
 [ "$(git rev-parse HEAD)" = "$expected_sha" ] && [ -z "$(git status --porcelain --untracked-files=no)" ]
 [ "$(tr -d '[:space:]' < "$deployed")" = "$expected_sha" ]
-images="$(jq -cer --arg sha "$expected_sha" '.version == 1 and .sha == $sha
+images="$(jq -cer --arg sha "$expected_sha" 'select(.version == 1 and .sha == $sha)
   | .images | select(keys == ["backend","frontend","worker"] and all(.[]; test("^sha256:[a-f0-9]{64}$")))' "$manifest")"
 for service in backend worker; do
   docker compose -f "$compose_file" exec -T "$service" node -e \
-    'process.exit(process.env.CUTOVER_WRITE_MODE === "blocked" ? 0 : 1)'
+    'process.exit(process.env.CUTOVER_WRITE_MODE === "blocked" ? 0 : 1)' < /dev/null
 done
 for service in backend frontend worker; do
   id="$(docker compose -f "$compose_file" ps -q "$service")"; [ -n "$id" ]
@@ -263,7 +276,7 @@ jq -e --arg sha "$expected_sha" --argjson now "$now" '
   and .version == 1 and .status == "passed" and .sha == $sha
   and (.completed_epoch | type == "number" and floor == . and . <= $now and ($now - .) <= 600)
   and ((.completed_at | fromdateiso8601) == .completed_epoch)
-' "$monitor" >/dev/null || fail 'monitor marker is not fresh, passed and exact-SHA-bound'
+' <<< "$monitor_snapshot" >/dev/null || fail 'monitor marker is not fresh, passed and exact-SHA-bound'
 headers="$(curl --silent --show-error --max-time 20 --dump-header - --output /dev/null 'https://app.neryth.com/api/health' | tr -d '\r')" ||
   fail 'Cloudflare health request failed'
 http_code="$(awk 'toupper($1) ~ /^HTTP\// {code=$2} END {print code}' <<< "$headers")"
@@ -276,9 +289,9 @@ host_identity="$(printf '%s\n%s\n%s\n' "$machine_id" "$hostname_value" "$expecte
 jq -nc --arg sha "$expected_sha" --arg ip "$target_ip" --arg sshAlias "$ssh_alias" \
   --arg hostname "$hostname_value" --arg machineSha "$(sha256sum /etc/machine-id | awk '{print tolower($1)}')" \
   --arg hostIdentity "$host_identity" --argjson images "$images" \
-  --arg monitorCompletedAt "$(jq -er '.completed_at' "$monitor")" \
-  --argjson monitorCompletedEpoch "$(jq -er '.completed_epoch' "$monitor")" \
-  --arg monitorSha "$(sha256sum "$monitor" | awk '{print tolower($1)}')" '
+  --arg monitorCompletedAt "$(jq -er '.completed_at' <<< "$monitor_snapshot")" \
+  --argjson monitorCompletedEpoch "$(jq -er '.completed_epoch' <<< "$monitor_snapshot")" \
+  --arg monitorSha "$(jq -cS . <<< "$monitor_snapshot" | sha256sum | awk '{print tolower($1)}')" '
   {target:{ip:$ip,expectedSha:$sha,hostname:$hostname,machineIdSha256:$machineSha,
      hostIdentitySha256:$hostIdentity,sshAlias:$sshAlias,repoPath:"/home/nerythdeploy/neryth"},images:$images,
    writeMode:"blocked",targetWriteBoundary:"not-crossed",writeBoundaryMarkerAbsent:true,

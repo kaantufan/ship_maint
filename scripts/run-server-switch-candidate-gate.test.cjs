@@ -298,6 +298,7 @@ test('runner requires action-time approval, pinned signing key, strict SSH, immu
   assert.match(source, /target_backup_secret_components_present/);
   assert.match(source, /release_evidence_secret_components_remaining:0/);
   assert.match(source, /recoveryKeyRevocation:\$recoveryKeyRevocation/);
+  assert.match(source, /commissioning:\(\$commissioning \| map\(del\(\.revokedAt\)\)\)/);
   assert.match(source, /inherited Docker\/Compose routing variable/);
   assert.equal((source.match(/DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG DOCKER_CERT_PATH DOCKER_TLS_VERIFY/g) || []).length, 5);
   assert.equal((source.match(/docker context show/g) || []).length, 5);

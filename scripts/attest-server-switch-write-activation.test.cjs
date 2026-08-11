@@ -160,7 +160,9 @@ if (args[0] === '-G') {
   process.exit(0);
 }
 const input = fs.readFileSync(0);
-if (args.includes('-s')) {
+const separator = args.lastIndexOf('--');
+const positionalCount = separator === -1 ? 0 : args.length - separator - 1;
+if (args.includes('-s') && positionalCount === 4) {
   const mode = process.env.FAKE_SSH_MODE || '';
   if (['commission_missing', 'commission_duplicate', 'blocked_missing', 'blocked_duplicate'].includes(mode)) {
     process.stderr.write('remote exact-one runtime check failed\\n');
@@ -180,15 +182,13 @@ if (process.env.FAKE_TRANSFER_FAIL === '1') {
   process.stderr.write('injected transfer failure\\n');
   process.exit(1);
 }
-const separator = args.lastIndexOf('--');
 const expectedSha = args[separator + 1];
 const nonce = args[separator + 2];
 const attestationSha = args[separator + 3];
 const signatureSha = args[separator + 4];
 const fingerprint = args[separator + 5];
-const payload = JSON.parse(input.toString('utf8'));
-const attestation = Buffer.from(payload.attestationBase64, 'base64');
-const signature = Buffer.from(payload.signatureBase64, 'base64');
+const attestation = Buffer.from(args[separator + 6], 'base64');
+const signature = Buffer.from(args[separator + 7], 'base64');
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
 if (digest(attestation) !== attestationSha || digest(signature) !== signatureSha) process.exit(2);
 const receipt = JSON.parse(attestation.toString('utf8'));
@@ -250,6 +250,8 @@ test('write-activation attester shell parses and embeds all exact-one target gat
   assert.match(source, /server-switch-prewrite-rollback-reservation\.json/);
   assert.match(source, /git status --porcelain --untracked-files=no/);
   assert.match(source, /release-image-digests\.json/);
+  assert.match(source, /select\(\.version == 1 and \.sha == \$sha\)[\s\S]*\| \.images/);
+  assert.match(source, /sampled_at="\$\(date -u -d "@\$\{sampled_epoch\}" '\+%Y-%m-%dT%H:%M:%SZ'\)"/);
   assert.match(source, /server-switch-write-activation-expired-/);
   assert.match(source, /existing canonical activation signature is invalid/);
   assert.match(source, /existing canonical activation signer mismatch/);

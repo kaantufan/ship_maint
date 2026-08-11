@@ -340,7 +340,14 @@ requireMatch(
     writeActivationAttestation.includes('expires_epoch="$((observed_epoch + 60))"') &&
     writeActivationAttestation.includes('postDnsSoak:{attestationSha256:$soakAttestationSha,signatureSha256:$soakSignatureSha') &&
     writeActivationAttestation.includes('server-switch-write-activation-evidence') &&
-    writeActivationAttestation.includes('< "$TRANSFER_PAYLOAD"') &&
+    writeActivationAttestation.includes('attestation_base64="$(base64 < "$staged_attestation"') &&
+    writeActivationAttestation.includes('signature_base64="$(base64 < "$staged_signature"') &&
+    writeActivationAttestation.includes('attestation_base64="$6"; signature_base64="$7"') &&
+    writeActivationAttestation.includes('actual_attestation_sha="$(sha256sum "${staging}/attestation.json"') &&
+    writeActivationAttestation.includes('actual_signature_sha="$(sha256sum "${staging}/attestation.json.asc"') &&
+    writeActivationAttestation.includes('ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$SSH_ALIAS" bash -s --') &&
+    writeActivationAttestation.includes('"$attestation_base64" "$signature_base64" <<< "$remote_transfer_script"') &&
+    !writeActivationAttestation.includes('TRANSFER_PAYLOAD') &&
     !writeActivationAttestation.includes('DNS_API_TOKEN="$2"'),
   'Write activation must be RELEASE-signed on the trusted workstation and bind fresh exact DNS, blocked target identity, commissioning-off state and a 60-second nonce without sending provider or signing secrets to the target',
 );

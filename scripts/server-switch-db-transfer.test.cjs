@@ -328,10 +328,34 @@ test('target secret migration is owner-bound and runs before any writer activati
   assert.ok(writerActivation > plaintextProof);
   assert.ok(evidenceWrite > writerActivation);
 
-  const migrationInvocation = source.slice(ownerUrl, plaintextProof);
+  const migrationInvocationStart = source.lastIndexOf('secret_migration_output=$(', secretMigration);
+  const migrationInvocation = source.slice(migrationInvocationStart, plaintextProof);
+  assert.ok(migrationInvocationStart > ownerUrl);
   assert.match(migrationInvocation, /DATABASE_URL="\$MIGRATION_DATABASE_URL"/);
   assert.match(migrationInvocation, /-e DATABASE_URL -e DIRECT_URL -e SECRET_ENCRYPTION_KEY/);
   assert.doesNotMatch(migrationInvocation, /APP_DB_USER/);
+});
+
+test('target restore rebinds only the pg-boss namespace to the application role before runtime use', () => {
+  const restoreStart = source.indexOf('RESTORE_STARTED=true');
+  const restore = source.indexOf('pg_restore -U', restoreStart);
+  const migration = source.indexOf('npx prisma migrate deploy', restore);
+  const repair = source.indexOf("ALTER SCHEMA %I OWNER TO %I", migration);
+  const secretMigration = source.indexOf('npm run migrate:encrypt-existing-secrets', repair);
+
+  assert.ok(restoreStart >= 0);
+  assert.ok(restore > restoreStart);
+  assert.ok(migration > restore);
+  assert.ok(repair > migration);
+  assert.ok(secretMigration > repair);
+  const repairBlock = source.slice(repair, secretMigration);
+  assert.match(repairBlock, /n\.nspname = 'pgboss'/);
+  assert.match(repairBlock, /c\.relkind IN \('r', 'p'\)/);
+  assert.match(repairBlock, /c\.relkind = 'S'/);
+  assert.match(repairBlock, /pg_get_function_identity_arguments/);
+  assert.match(repairBlock, /t\.typtype IN \('e', 'd'\)/);
+  assert.match(repairBlock, /pgboss ownership repair did not converge/);
+  assert.doesNotMatch(repairBlock, /REASSIGN OWNED|ALTER SCHEMA public|GRANT ALL|SUPERUSER/);
 });
 
 test('target restore separates source public trust from external release-evidence signing', () => {

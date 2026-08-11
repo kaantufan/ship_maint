@@ -1060,7 +1060,8 @@ node "$CONTRACT" finalize "$MANIFEST_PATH" "$load_result" "$resource_result" "$r
 candidate_created_epoch="$(jq -er '.createdAt | fromdateiso8601' "$receipt")" || fail 'Candidate receipt timestamp is invalid.'
 last_commission_epoch="$(jq -er '.[-1].revokedAt | fromdateiso8601' <<< "$COMMISSIONING_PHASES_JSON")" || fail 'Commissioning phase chronology is invalid.'
 [ "$last_commission_epoch" -le "$candidate_created_epoch" ] || fail 'Commissioning phases must predate the candidate receipt.'
-jq --argjson recoveryKeyRevocation "$RECOVERY_KEY_SAMPLE" --argjson commissioning "$COMMISSIONING_PHASES_JSON" '. + {recoveryKeyRevocation:$recoveryKeyRevocation,commissioning:$commissioning}' \
+jq --argjson recoveryKeyRevocation "$RECOVERY_KEY_SAMPLE" --argjson commissioning "$COMMISSIONING_PHASES_JSON" \
+    '. + {recoveryKeyRevocation:$recoveryKeyRevocation,commissioning:($commissioning | map(del(.revokedAt)))}' \
     "$receipt" > "${receipt}.recovery"
 chmod 600 "${receipt}.recovery"
 mv -- "${receipt}.recovery" "$receipt"

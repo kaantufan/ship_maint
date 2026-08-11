@@ -1215,6 +1215,49 @@ MIGRATION_DATABASE_URL="postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSW
 DIRECT_URL="$MIGRATION_DATABASE_URL" docker compose -f "$COMPOSE_FILE" run --rm --no-deps \
     -e DIRECT_URL backend npx prisma migrate deploy
 
+# pg_restore --no-owner intentionally restores provider-managed pg-boss objects
+# as the database owner. Re-bind only the isolated pgboss namespace to the
+# unprivileged application role so pg-boss can apply its own version upgrades;
+# tenant tables and the public schema keep their existing ownership boundary.
+docker compose -f "$COMPOSE_FILE" exec -T db \
+    psql --no-psqlrc -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" \
+    -v app_user="${APP_DB_USER:-neryth_app}" <<'SQL'
+SELECT format('ALTER SCHEMA %I OWNER TO %I', n.nspname, :'app_user')
+FROM pg_namespace n WHERE n.nspname = 'pgboss' \gexec
+SELECT format('ALTER TABLE %I.%I OWNER TO %I', n.nspname, c.relname, :'app_user')
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'pgboss' AND c.relkind IN ('r', 'p') ORDER BY c.relname \gexec
+SELECT format('ALTER SEQUENCE %I.%I OWNER TO %I', n.nspname, c.relname, :'app_user')
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'pgboss' AND c.relkind = 'S' ORDER BY c.relname \gexec
+SELECT format('ALTER FUNCTION %I.%I(%s) OWNER TO %I', n.nspname, p.proname,
+              pg_get_function_identity_arguments(p.oid), :'app_user')
+FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = 'pgboss' ORDER BY p.proname, p.oid \gexec
+SELECT format('ALTER TYPE %I.%I OWNER TO %I', n.nspname, t.typname, :'app_user')
+FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+WHERE n.nspname = 'pgboss' AND t.typtype IN ('e', 'd') ORDER BY t.typname \gexec
+SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'pgboss') OR EXISTS (
+    SELECT 1 FROM (
+      SELECT n.nspowner AS owner_oid FROM pg_namespace n WHERE n.nspname = 'pgboss'
+      UNION ALL
+      SELECT c.relowner FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'pgboss' AND c.relkind IN ('r', 'p', 'S')
+      UNION ALL
+      SELECT p.proowner FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'pgboss'
+      UNION ALL
+      SELECT t.typowner FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE n.nspname = 'pgboss' AND t.typtype IN ('e', 'd')
+    ) owned JOIN pg_roles r ON r.oid = owned.owner_oid
+    WHERE r.rolname <> :'app_user'
+  ) THEN 1 ELSE 0 END AS pgboss_owner_mismatch \gset
+\if :pgboss_owner_mismatch
+\echo 'pgboss ownership repair did not converge'
+\quit 1
+\endif
+SQL
+
 # The restored tables are still unreachable by application writers here. Use
 # the same owner credential as Prisma migrations, encrypt every legacy secret
 # in one locked transaction, and require a machine-verifiable zero-plaintext

@@ -78,7 +78,7 @@ WRITE_BOUNDARY_STAGING=""
 CUTOVER_OVERRIDE_FILE=""
 ENV_APPLIED=false
 ROLLBACK_RUNNING=false
-CADDY_STOPPED=false
+FRONTEND_STOPPED=false
 IRREVERSIBLE_ACTIVATION_STARTED=false
 
 fail() { printf 'ERROR: %s\n' "$1" >&2; exit 1; }
@@ -744,7 +744,8 @@ verify_enable_evidence() {
       and (.schedule | keys == ["hostOverride","observedRunDurationMs","soakDurationSeconds","vus"])
       and .schedule.vus == 100 and .schedule.soakDurationSeconds == 1800
       and .schedule.observedRunDurationMs >= 1800000 and .schedule.hostOverride == true
-      and (.metrics | keys == ["droppedIterations","failureRate","httpFailureRate","p95Ms","responses429"])
+      and (.metrics | keys == ["droppedIterations","failureRate","httpFailureRate","iterations","p95Ms","responses429"])
+      and (.metrics.iterations | type == "number" and floor == . and . > 0)
       and .metrics.p95Ms < 400 and .metrics.failureRate < 0.005 and .metrics.httpFailureRate < 0.005
       and .metrics.responses429 == 0 and .metrics.droppedIterations == 0
       and (.hostile | keys == ["facilityAttempts","facilityFailures","rbacAttempts","rbacFailures","tenantAttempts","tenantFailures"])
@@ -892,9 +893,9 @@ pinned_compose_up() {
 }
 
 restore_public_edge() {
-    if [ "$CADDY_STOPPED" = true ]; then
-        docker compose -f "$COMPOSE_FILE" start caddy >/dev/null || return 1
-        CADDY_STOPPED=false
+    if [ "$FRONTEND_STOPPED" = true ]; then
+        docker compose -f "$COMPOSE_FILE" start frontend >/dev/null || return 1
+        FRONTEND_STOPPED=false
     fi
 }
 
@@ -955,7 +956,7 @@ on_exit() {
         fi
     elif [ "$status" -ne 0 ] && [ "$IRREVERSIBLE_ACTIVATION_STARTED" = true ]; then
         printf 'CRITICAL: enabled activation crossed the worker-write boundary; do not roll back automatically. Keep the public edge fenced and forward-fix.\n' >&2
-    elif [ "$status" -ne 0 ] && [ "$CADDY_STOPPED" = true ]; then
+    elif [ "$status" -ne 0 ] && [ "$FRONTEND_STOPPED" = true ]; then
         if ! restore_public_edge; then
             printf 'CRITICAL: public edge could not be restored after a pre-mutation failure.\n' >&2
         fi
@@ -1344,8 +1345,8 @@ install -m 600 "$ENV_FILE" "$BACKUP_FILE"
 # Fence public traffic before changing the runtime. On enabled activation the
 # worker is also stopped, so every reversible postcheck completes before any
 # external request or queued job can commit against the new mode.
-docker compose -f "$COMPOSE_FILE" stop caddy >/dev/null
-CADDY_STOPPED=true
+docker compose -f "$COMPOSE_FILE" stop frontend >/dev/null
+FRONTEND_STOPPED=true
 if [ "$REQUESTED_MODE" = enabled ]; then
     docker compose -f "$COMPOSE_FILE" stop worker >/dev/null
 fi
