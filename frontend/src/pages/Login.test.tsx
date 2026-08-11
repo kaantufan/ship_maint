@@ -238,7 +238,7 @@ describe('Login', () => {
     });
 });
 
-describe('Login organization routing', () => {
+describe('Login tenant routing', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         resetBranding();
@@ -249,12 +249,12 @@ describe('Login organization routing', () => {
 
     afterEach(() => vi.unstubAllGlobals());
 
-    it('requires and submits a normalized organization on app.neryth.com', async () => {
+    it('uses email-only login without an organization field on app.neryth.com', async () => {
         useHostname('app.neryth.com');
         renderLogin();
 
-        fireEvent.change(screen.getByLabelText('auth.organization'), { target: { value: '  ACME-Maritime  ' } });
-        fireEvent.change(screen.getByLabelText('auth.emailOrUsername'), { target: { value: 'user@example.com' } });
+        expect(screen.queryByLabelText('auth.organization')).not.toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('auth.email'), { target: { value: 'user@example.com' } });
         fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: 'password123' } });
         fireEvent.click(screen.getByRole('button', { name: 'auth.signIn' }));
 
@@ -262,8 +262,19 @@ describe('Login organization routing', () => {
             'user@example.com',
             'password123',
             undefined,
-            'acme-maritime',
         ));
+    });
+
+    it('rejects a username on the shared host before the API call', async () => {
+        useHostname('app.neryth.com');
+        renderLogin();
+
+        fireEvent.change(screen.getByLabelText('auth.email'), { target: { value: 'captain' } });
+        fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: 'password123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.signIn' }));
+
+        expect(await screen.findByText('auth.enterValidCredentials')).toBeInTheDocument();
+        expect(authAPI.login).not.toHaveBeenCalled();
     });
 
     it('hides organization on a tenant host and does not send one', async () => {

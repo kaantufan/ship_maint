@@ -13,11 +13,7 @@ import LanguageSelector from '../components/LanguageSelector';
 import toast from 'react-hot-toast';
 import { Link } from 'react-router';
 import { createTurnstileOptions, USER_TURNSTILE_ACTION } from '../lib/turnstile';
-import {
-    isSharedApplicationHost,
-    isValidOrganizationCode,
-    normalizeOrganizationCode,
-} from '../lib/authHost';
+import { isSharedApplicationHost } from '../lib/authHost';
 
 // Cloudflare Turnstile global type
 declare global {
@@ -34,7 +30,6 @@ declare global {
 const TURNSTILE_SITE_KEY = (import.meta as any).env?.VITE_TURNSTILE_SITE_KEY || '';
 
 interface LoginForm {
-    organization: string;
     identifier: string;
     password: string;
 }
@@ -46,14 +41,14 @@ export default function Login() {
     const [showPassword, setShowPassword] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const { branding } = usePublicBranding();
-    const requiresOrganization = isSharedApplicationHost();
+    const sharedApplicationHost = isSharedApplicationHost();
 
     const appTitle = branding.appTitle || 'Neryth';
     const logoUrl = branding.logoUrl;
     const loginBgImage = branding.loginBgImage;
 
     const { register, handleSubmit, reset, formState: { errors } } = useForm<LoginForm>({
-        defaultValues: { organization: '', identifier: '', password: '' },
+        defaultValues: { identifier: '', password: '' },
     });
     const turnstileRef = useRef<HTMLDivElement>(null);
     const turnstileWidgetIdRef = useRef<string | undefined>(undefined);
@@ -63,7 +58,7 @@ export default function Login() {
     // RHF reset() clears in-memory form state on every fresh mount. Standard
     // autocomplete tokens remain enabled so password managers can distinguish fields.
     useEffect(() => {
-        reset({ organization: '', identifier: '', password: '' });
+        reset({ identifier: '', password: '' });
     }, [reset]);
 
     // Load + render Cloudflare Turnstile widget. The action is intentionally
@@ -113,21 +108,11 @@ export default function Login() {
         }
         setIsLoading(true);
         try {
-            const organization = requiresOrganization
-                ? normalizeOrganizationCode(data.organization)
-                : undefined;
-            const response = requiresOrganization
-                ? await authAPI.login(
-                    data.identifier,
-                    data.password,
-                    turnstileToken || undefined,
-                    organization,
-                )
-                : await authAPI.login(
-                    data.identifier,
-                    data.password,
-                    turnstileToken || undefined,
-                );
+            const response = await authAPI.login(
+                data.identifier,
+                data.password,
+                turnstileToken || undefined,
+            );
 
             if (response.success && response.data) {
                 login(response.data.accessToken, response.data.refreshToken, response.data.user);
@@ -213,49 +198,28 @@ export default function Login() {
 
                     {/* Form Card */}
                     <div className="card p-7">
-                        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" autoComplete="on">
-                            {requiresOrganization && (
-                                <div>
-                                    <label className="label" htmlFor="login-organization">
-                                        {t('auth.organization')}
-                                    </label>
-                                    <input
-                                        id="login-organization"
-                                        type="text"
-                                        {...register('organization', {
-                                            required: t('auth.organizationRequired'),
-                                            setValueAs: normalizeOrganizationCode,
-                                            validate: (value) => isValidOrganizationCode(value)
-                                                || t('auth.organizationInvalid'),
-                                        })}
-                                        className="input"
-                                        placeholder={t('auth.organizationPlaceholder')}
-                                        autoComplete="organization"
-                                        autoCapitalize="none"
-                                        spellCheck={false}
-                                        aria-invalid={errors.organization ? 'true' : 'false'}
-                                        aria-describedby={errors.organization ? 'login-organization-error' : undefined}
-                                    />
-                                    {errors.organization && (
-                                        <p id="login-organization-error" className="text-xs text-n-crit mt-1.5 font-medium">
-                                            {errors.organization.message}
-                                        </p>
-                                    )}
-                                </div>
-                            )}
+                        <form
+                            onSubmit={handleSubmit(onSubmit)}
+                            className="space-y-5"
+                            autoComplete="on"
+                            noValidate
+                        >
                             <div>
                                 <label className="label" htmlFor="login-identifier">
-                                    {t('auth.emailOrUsername')}
+                                    {sharedApplicationHost ? t('auth.email') : t('auth.emailOrUsername')}
                                 </label>
                                 <input
                                     id="login-identifier"
-                                    type="text"
+                                    type={sharedApplicationHost ? 'email' : 'text'}
                                     {...register('identifier', {
                                         required: t('auth.emailOrUsernameRequired'),
                                         minLength: {
                                             value: 2,
                                             message: t('auth.enterValidCredentials')
-                                        }
+                                        },
+                                        validate: (value) => !sharedApplicationHost
+                                            || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())
+                                            || t('auth.enterValidCredentials'),
                                     })}
                                     className="input"
                                     placeholder={t('auth.identifierPlaceholder') || 'user@company.com or username'}

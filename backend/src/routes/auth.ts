@@ -72,6 +72,7 @@ const DUMMY_BCRYPT_HASH =
 async function resolveAuthenticationCompanyId(
     req: Request,
     organizationValue: unknown,
+    normalizedIdentifier?: string,
 ): Promise<string | null> {
     const organizationWasProvided = typeof organizationValue === 'string' && organizationValue.trim().length > 0;
     const organization = parseOrganizationCode(organizationValue);
@@ -85,18 +86,48 @@ async function resolveAuthenticationCompanyId(
         return req.tenantId;
     }
 
-    if (!organization) return null;
-    const company = await prisma.company.findUnique({
-        where: { subdomain: organization },
-        select: {
-            id: true,
-            isActive: true,
-            status: true,
-            subscriptionEndDate: true,
-            trialEndsAt: true,
+    const companyAuthenticationSelect = {
+        id: true,
+        isActive: true,
+        status: true,
+        subscriptionEndDate: true,
+        trialEndsAt: true,
+    } satisfies Prisma.CompanySelect;
+
+    if (organizationWasProvided) {
+        if (!organization) return null;
+        const company = await prisma.company.findUnique({
+            where: { subdomain: organization },
+            select: companyAuthenticationSelect,
+        });
+        return company && isCompanyAuthenticationEligible(company) ? company.id : null;
+    }
+
+    // The shared application host cannot derive a tenant from its hostname.
+    // Resolve email-only logins through Company metadata and require exact
+    // cardinality one. This deliberately returns no User row through the
+    // global client: all credential and lifecycle reads still happen through
+    // getTenantPrisma() after the company boundary has been established.
+    // Duplicate emails remain generic/ambiguous instead of selecting a tenant
+    // by ordering or leaking organization membership.
+    if (!normalizedIdentifier?.includes('@')) return null;
+    const companies = await prisma.company.findMany({
+        where: {
+            users: {
+                some: {
+                    email: normalizedIdentifier,
+                    deletedAt: null,
+                },
+            },
         },
+        select: {
+            ...companyAuthenticationSelect,
+        },
+        orderBy: { id: 'asc' },
+        take: 2,
     });
-    return company && isCompanyAuthenticationEligible(company) ? company.id : null;
+    if (companies.length !== 1) return null;
+    return isCompanyAuthenticationEligible(companies[0]) ? companies[0].id : null;
 }
 
 /**
@@ -186,7 +217,11 @@ router.post('/login',
                 return;
             }
 
-            const authenticationCompanyId = await resolveAuthenticationCompanyId(req, organization);
+            const authenticationCompanyId = await resolveAuthenticationCompanyId(
+                req,
+                organization,
+                identifier,
+            );
             if (!authenticationCompanyId) {
                 await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
                 res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));

@@ -31,6 +31,7 @@ const { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailS
             count: vi.fn().mockResolvedValue(0)},
         company: {
             findUnique: vi.fn().mockResolvedValue(null),
+            findMany: vi.fn().mockResolvedValue([]),
             update: vi.fn().mockResolvedValue({})},
         adminUser: {
             findUnique: vi.fn().mockResolvedValue(null),
@@ -419,6 +420,7 @@ describe('Auth Routes', () => {
         mockPrisma.user.findFirst.mockResolvedValue(null);
         mockPrisma.user.updateMany.mockResolvedValue({ count: 0 });
         mockPrisma.company.findUnique.mockResolvedValue(null);
+        mockPrisma.company.findMany.mockResolvedValue([]);
         mockPrisma.adminUser.findUnique.mockResolvedValue(null);
         mockPrisma.refreshToken.findUnique.mockResolvedValue(null);
         mockPrisma.deviceSession.findMany.mockResolvedValue([]);
@@ -508,7 +510,16 @@ describe('Auth Routes', () => {
             expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('test@example.com', 'company-1');
         });
 
-        it('requires an organization before any shared-host user lookup', async () => {
+        it('auto-resolves an unambiguous shared-host email before tenant-scoped authentication', async () => {
+            mockPrisma.company.findMany.mockResolvedValue([{
+                id: 'company-1',
+                isActive: true,
+                status: 'active',
+                subscriptionEndDate: null,
+                trialEndsAt: null,
+            }]);
+            mockPrisma.user.findUnique.mockResolvedValue(buildMockDbUser());
+            mockBcrypt.compare.mockResolvedValue(true);
             const req = createMockReq({
                 method: 'POST',
                 tenantSubdomain: 'app',
@@ -519,10 +530,36 @@ describe('Auth Routes', () => {
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(401);
-            expect(res.body.error.message).toBe('Invalid credentials');
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.company.findMany).toHaveBeenCalledWith({
+                where: {
+                    users: {
+                        some: {
+                            email: 'test@example.com',
+                            deletedAt: null,
+                        },
+                    },
+                },
+                select: {
+                    id: true,
+                    isActive: true,
+                    status: true,
+                    subscriptionEndDate: true,
+                    trialEndsAt: true,
+                },
+                orderBy: { id: 'asc' },
+                take: 2,
+            });
+            expect(getTenantPrisma).toHaveBeenCalledWith('company-1');
             expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
-            expect(mockPrisma.user.findUnique).not.toHaveBeenCalled();
+            expect(mockPrisma.user.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+                where: {
+                    email_companyId: {
+                        email: 'test@example.com',
+                        companyId: 'company-1',
+                    },
+                },
+            }));
         });
 
         // ──────────────────────────────────────────────────────────────
@@ -3100,6 +3137,7 @@ describe('Auth Routes', () => {
         mockAuthService.generateLoginSession.mockResolvedValue(buildMockLoginSession());
         mockBcrypt.compare.mockResolvedValue(true);
         mockPrisma.company.findUnique.mockResolvedValue(null);
+        mockPrisma.company.findMany.mockResolvedValue([]);
         mockPrisma.user.findUnique.mockResolvedValue(null);
         mockPrisma.user.findFirst.mockResolvedValue(null);
         vi.mocked(getTenantPrisma).mockImplementation(() => mockPrisma as never);
@@ -3140,7 +3178,23 @@ describe('Auth Routes', () => {
         expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('test@example.com', 'company-1');
     });
 
-    it('fails shared-host login generically when organization is missing without querying users', async () => {
+    it('fails an ambiguous shared-host email generically without crossing a tenant boundary', async () => {
+        mockPrisma.company.findMany.mockResolvedValue([
+            {
+                id: 'company-1',
+                isActive: true,
+                status: 'active',
+                subscriptionEndDate: null,
+                trialEndsAt: null,
+            },
+            {
+                id: 'company-2',
+                isActive: true,
+                status: 'active',
+                subscriptionEndDate: null,
+                trialEndsAt: null,
+            },
+        ]);
         const req = createMockReq({
             method: 'POST',
             tenantSubdomain: 'app',
@@ -3156,10 +3210,59 @@ describe('Auth Routes', () => {
             success: false,
             error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' },
         });
+        expect(mockPrisma.company.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            take: 2,
+        }));
         expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
         expect(mockPrisma.user.findUnique).not.toHaveBeenCalled();
         expect(mockAuthService.checkAccountLock).not.toHaveBeenCalled();
         expect(mockAuthService.recordLoginAttempt).not.toHaveBeenCalled();
+    });
+
+    it('does not auto-route a shared-host email through an inactive company', async () => {
+        mockPrisma.company.findMany.mockResolvedValue([{
+            id: 'company-suspended',
+            isActive: false,
+            status: 'suspended',
+            subscriptionEndDate: null,
+            trialEndsAt: null,
+        }]);
+        const req = createMockReq({
+            method: 'POST',
+            tenantSubdomain: 'app',
+            body: { identifier: 'captain@example.com', password: 'password123' },
+            headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
+        });
+        const res = buildRes();
+
+        await getHandler('post', '/login')(req, res);
+
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
+        expect(getTenantPrisma).not.toHaveBeenCalledWith('company-suspended');
+        expect(mockPrisma.user.findUnique).not.toHaveBeenCalled();
+        expect(mockBcrypt.compare).toHaveBeenCalledWith(
+            'password123',
+            expect.stringMatching(/^\$2a\$12\$/),
+        );
+    });
+
+    it('does not auto-route a tenant-local username on the shared host', async () => {
+        const req = createMockReq({
+            method: 'POST',
+            tenantSubdomain: 'app',
+            body: { identifier: 'captain', password: 'password123' },
+            headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
+        });
+        const res = buildRes();
+
+        await getHandler('post', '/login')(req, res);
+
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
+        expect(mockPrisma.company.findMany).not.toHaveBeenCalled();
+        expect(mockPrisma.user.findUnique).not.toHaveBeenCalled();
+        expect(mockAuthService.generateLoginSession).not.toHaveBeenCalled();
     });
 
     it('normalizes the identifier and records a failed lookup only in the selected tenant', async () => {
