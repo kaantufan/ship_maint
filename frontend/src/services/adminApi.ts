@@ -294,7 +294,11 @@ export const adminAuthAPI = {
         return extractAdminData<{ loggedOut: boolean }>(data);
     },
     me: async (): Promise<AdminMeResponse> => {
-        const { data } = await adminApi.get('/admin/me');
+        // This identity endpoint intentionally lives under the auth router so
+        // an authenticated admin can finish passkey/recovery-code bootstrap.
+        // The generic /admin router is enrollment-gated and would otherwise
+        // reject the very session that needs to reach /admin/security.
+        const { data } = await adminApi.get('/auth/admin/me');
         const payload = extractAdminData<{
             user: AdminUser;
             authLevel: AdminAuthLevel;

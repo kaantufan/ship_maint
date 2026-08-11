@@ -203,7 +203,7 @@ describe('admin authentication and security APIs', () => {
             { loginId: 'login-1', response: { id: 'credential' } },
         );
         expect(axiosHarness.instance.post).toHaveBeenCalledWith('/auth/admin/session/logout-all');
-        expect(axiosHarness.instance.get).toHaveBeenCalledWith('/admin/me');
+        expect(axiosHarness.instance.get).toHaveBeenCalledWith('/auth/admin/me');
     });
 
     it('performs WebAuthn step-up and upgrades the current admin session', async () => {
