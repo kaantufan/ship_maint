@@ -62,6 +62,19 @@ describe('validateConfig', () => {
         process.env = originalEnv;
     });
 
+    it('keeps the missing dotenv notice off stdout for machine-readable production CLIs', async () => {
+        process.env.NODE_ENV = 'production';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
+        const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+        await import('./index');
+
+        expect(info).not.toHaveBeenCalledWith('No .env file found — using environment variables directly');
+        expect(warn).toHaveBeenCalledWith('No .env file found — using environment variables directly');
+    });
+
     it('throws when DATABASE_URL is missing', async () => {
         process.env.DATABASE_URL = '';
         process.env.JWT_SECRET = 'a-valid-secret-key-1234';

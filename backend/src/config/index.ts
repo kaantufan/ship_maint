@@ -36,7 +36,9 @@ if (fs.existsSync(envPath)) {
     dotenv.config();
 } else {
     if (process.env.NODE_ENV !== 'test') {
-        console.info('No .env file found — using environment variables directly');
+        // Keep stdout machine-readable for production maintenance CLIs that
+        // emit signed or hash-bound JSON receipts.
+        console.warn('No .env file found — using environment variables directly');
     }
 }
 
