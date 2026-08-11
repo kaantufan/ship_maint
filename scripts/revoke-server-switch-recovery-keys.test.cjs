@@ -9,6 +9,7 @@ const { spawnSync } = require('node:child_process');
 const scriptUnderTest = path.join(__dirname, 'revoke-server-switch-recovery-keys.sh');
 const realGpg = spawnSync('sh', ['-c', 'command -v gpg'], { encoding: 'utf8' }).stdout.trim();
 const realGpgConnectAgent = spawnSync('sh', ['-c', 'command -v gpg-connect-agent'], { encoding: 'utf8' }).stdout.trim();
+const realGpgConf = spawnSync('sh', ['-c', 'command -v gpgconf'], { encoding: 'utf8' }).stdout.trim();
 const expectedSha = 'a'.repeat(40);
 const imageDigest = `sha256:${'b'.repeat(64)}`;
 const setId = 'predeploy_20260809_120000';
@@ -89,7 +90,29 @@ function recoverySubkeyKeygrip(home, selector, expectedSubkey) {
   return keygrips[0];
 }
 
-function createFixture() {
+function gpgSocketPaths(home) {
+  return ['agent-socket', 'agent-extra-socket', 'agent-browser-socket', 'agent-ssh-socket']
+    .map((directory) => spawnSync(realGpgConf, ['--homedir', home, '--list-dirs', directory], { encoding: 'utf8' }))
+    .filter((result) => result.status === 0)
+    .map((result) => result.stdout.trim())
+    .filter(Boolean);
+}
+
+function destroyFixture(fixture) {
+  if (fixture.cleaned) return;
+  for (const home of fixture.gpgHomes) {
+    const stop = spawnSync(realGpgConf, ['--homedir', home, '--kill', 'all'], { encoding: 'utf8' });
+    assert.equal(stop.status, 0, `gpgconf cleanup failed for ${home}: ${stop.stderr}`);
+    for (const socket of gpgSocketPaths(home)) {
+      assert.equal(fs.existsSync(socket), false, `GnuPG agent socket remained after cleanup: ${socket}`);
+    }
+  }
+  fs.rmSync(fixture.root, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+  assert.equal(fs.existsSync(fixture.root), false, `fixture root remained after cleanup: ${fixture.root}`);
+  fixture.cleaned = true;
+}
+
+function createFixture(testContext) {
   // GnuPG agent sockets have a small platform path limit; keep the isolated
   // home short so this runs on both macOS and Linux CI workers.
   const shortTempRoot = ['/private/tmp', '/tmp'].find((candidate) => fs.existsSync(candidate)) ?? os.tmpdir();
@@ -101,6 +124,8 @@ function createFixture() {
   const targetGpg = path.join(root, 'target-gpg');
   const recoveryGpg = path.join(root, 'recovery-gpg');
   const runnerGpg = path.join(root, 'runner-gpg');
+  const fixture = { root, gpgHomes: [targetGpg, recoveryGpg, runnerGpg], cleaned: false };
+  testContext.after(() => destroyFixture(fixture));
   for (const directory of [project, scripts, state, bin, targetGpg, recoveryGpg, runnerGpg]) {
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     fs.chmodSync(directory, 0o700);
@@ -224,7 +249,8 @@ exec "$REAL_GPG_CONNECT_AGENT" "$@"
 `);
 
   return {
-    root, project, state, bin, targetGpg, recoveryGpg, runnerGpg, machineId, evidence, signature, keys,
+    ...fixture,
+    project, state, bin, targetGpg, recoveryGpg, runnerGpg, machineId, evidence, signature, keys,
     script: path.join(scripts, path.basename(scriptUnderTest)),
     receipt: path.join(state, `server-switch-recovery-key-revocation-${setId}.json`),
     stopLog: path.join(root, 'docker-stop.log'),
@@ -269,8 +295,8 @@ function approvalFrom(result) {
   return match[1];
 }
 
-test('dry-run binds approval to target SHA, host and signed evidence without deleting secrets', () => {
-  const fixture = createFixture();
+test('dry-run binds approval to target SHA, host and signed evidence without deleting secrets', (t) => {
+  const fixture = createFixture(t);
   const result = invoke(fixture, '--dry-run');
   const approval = approvalFrom(result);
   assert.match(approval, new RegExp(`^revoke-server-switch-recovery-keys:${expectedSha}:[a-f0-9]{64}:[a-f0-9]{64}:[a-f0-9]{64}$`));
@@ -278,15 +304,15 @@ test('dry-run binds approval to target SHA, host and signed evidence without del
   assert.equal(fs.existsSync(fixture.receipt), false);
 });
 
-test('dotenv is parsed as data: quoted spaces work and shell expansion has no side effect', () => {
-  const fixture = createFixture();
+test('dotenv is parsed as data: quoted spaces work and shell expansion has no side effect', (t) => {
+  const fixture = createFixture(t);
   const marker = path.join(fixture.root, 'dotenv-command-executed');
   fs.appendFileSync(path.join(fixture.project, '.env'), `UNUSED_LITERAL="$(touch ${marker})"\n`);
   const result = invoke(fixture, '--dry-run');
   approvalFrom(result);
   assert.equal(fs.existsSync(marker), false, 'dotenv command substitution executed');
 
-  const forbiddenFixture = createFixture();
+  const forbiddenFixture = createFixture(t);
   const forbiddenMarker = path.join(forbiddenFixture.root, 'unquoted-command-executed');
   fs.appendFileSync(path.join(forbiddenFixture.project, '.env'), `UNUSED_EXPANSION=$(touch ${forbiddenMarker})\n`);
   const forbidden = invoke(forbiddenFixture, '--dry-run');
@@ -295,14 +321,14 @@ test('dotenv is parsed as data: quoted spaces work and shell expansion has no si
   assert.equal(fs.existsSync(forbiddenMarker), false, 'rejected dotenv command substitution executed');
 });
 
-test('dotenv rejects duplicate and malformed required assignments fail-closed', () => {
-  const duplicateFixture = createFixture();
+test('dotenv rejects duplicate and malformed required assignments fail-closed', (t) => {
+  const duplicateFixture = createFixture(t);
   fs.appendFileSync(path.join(duplicateFixture.project, '.env'), 'CUTOVER_WRITE_MODE=blocked\n');
   const duplicate = invoke(duplicateFixture, '--dry-run');
   assert.notEqual(duplicate.status, 0);
   assert.match(duplicate.stderr, /assigns CUTOVER_WRITE_MODE more than once/);
 
-  const malformedFixture = createFixture();
+  const malformedFixture = createFixture(t);
   const envPath = path.join(malformedFixture.project, '.env');
   fs.writeFileSync(envPath, fs.readFileSync(envPath, 'utf8').replace('CUTOVER_WRITE_MODE=blocked', 'CUTOVER_WRITE_MODE blocked'), { mode: 0o600 });
   const malformed = invoke(malformedFixture, '--dry-run');
@@ -311,8 +337,8 @@ test('dotenv rejects duplicate and malformed required assignments fail-closed', 
   assert.equal(fs.existsSync(malformedFixture.receipt), false);
 });
 
-test('apply deletes the imported recovery encryption subkey by keygrip and preserves public keys', () => {
-  const fixture = createFixture();
+test('apply deletes the imported recovery encryption subkey by keygrip and preserves public keys', (t) => {
+  const fixture = createFixture(t);
   const recoveryPublicBefore = gpg(fixture.targetGpg, ['--with-colons', '--fingerprint', '--list-keys', fixture.keys.recovery]);
   const recoveryKeygrip = recoverySubkeyKeygrip(fixture.targetGpg, fixture.keys.recovery, fixture.keys.recoverySubkey);
   assert.match(recoveryKeygrip, /^[0-9A-F]{40}$/);
@@ -343,8 +369,8 @@ test('apply deletes the imported recovery encryption subkey by keygrip and prese
   assert.equal(gpg(fixture.targetGpg, ['--with-colons', '--fingerprint', '--list-keys', fixture.keys.recovery]), recoveryPublicBefore);
 });
 
-test('public-only source trust is the preferred revocation state and records before=0 after=0', () => {
-  const fixture = createFixture();
+test('public-only source trust is the preferred revocation state and records before=0 after=0', (t) => {
+  const fixture = createFixture(t);
   gpg(fixture.targetGpg, ['--yes', '--delete-secret-keys', fixture.keys.source]);
   assert.equal(spawnSync(realGpg, ['--homedir', fixture.targetGpg, '--batch', '--list-secret-keys', fixture.keys.source]).status, 2);
   assert.equal(spawnSync(realGpg, ['--homedir', fixture.targetGpg, '--batch', '--list-keys', fixture.keys.source]).status, 0);
@@ -358,9 +384,9 @@ test('public-only source trust is the preferred revocation state and records bef
   assert.equal(spawnSync(realGpg, ['--homedir', fixture.targetGpg, '--batch', '--list-keys', fixture.keys.source]).status, 0);
 });
 
-test('wrong RELEASE signature and tampered target evidence fail before deleting any secret', () => {
+test('wrong RELEASE signature and tampered target evidence fail before deleting any secret', (t) => {
   for (const attack of ['wrong-signature', 'tampered-evidence']) {
-    const fixture = createFixture();
+    const fixture = createFixture(t);
     if (attack === 'wrong-signature') {
       fs.rmSync(fixture.signature);
       gpg(fixture.targetGpg, ['--armor', '--local-user', fixture.keys.source, '--detach-sign', '--output', fixture.signature, fixture.evidence]);
@@ -375,11 +401,11 @@ test('wrong RELEASE signature and tampered target evidence fail before deleting 
   }
 });
 
-test('wrong expected fingerprint or stale host-bound approval is rejected', () => {
-  const wrongFingerprintFixture = createFixture();
+test('wrong expected fingerprint or stale host-bound approval is rejected', (t) => {
+  const wrongFingerprintFixture = createFixture(t);
   const wrong = invoke(wrongFingerprintFixture, '--dry-run', {}, { source: 'F'.repeat(40) });
   assert.notEqual(wrong.status, 0);
-  const staleFixture = createFixture();
+  const staleFixture = createFixture(t);
   const approval = approvalFrom(invoke(staleFixture, '--dry-run'));
   fs.writeFileSync(staleFixture.machineId, `${'9'.repeat(32)}\n`, { mode: 0o600 });
   const stale = invoke(staleFixture, '--apply', { SERVER_SWITCH_RECOVERY_KEY_REVOCATION_APPROVAL: approval });
@@ -387,8 +413,8 @@ test('wrong expected fingerprint or stale host-bound approval is rejected', () =
   assert.match(stale.stderr, /Missing or stale/);
 });
 
-test('gpg-connect-agent deletion failure fails closed with writers stopped and no receipt', () => {
-  const fixture = createFixture();
+test('gpg-connect-agent deletion failure fails closed with writers stopped and no receipt', (t) => {
+  const fixture = createFixture(t);
   const approval = approvalFrom(invoke(fixture, '--dry-run'));
   const result = invoke(fixture, '--apply', {
     SERVER_SWITCH_RECOVERY_KEY_REVOCATION_APPROVAL: approval,
