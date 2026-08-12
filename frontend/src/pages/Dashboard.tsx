@@ -226,15 +226,58 @@ export default function Dashboard() {
         [upcoming]
     );
 
+    const dashboardHeader = (
+        <div data-tour="dashboard-header" className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+            <div className="space-y-1">
+                <div className="flex items-center gap-3">
+                    <h1 className="text-2xl lg:text-3xl font-bold tracking-tight text-[rgb(var(--n-text-0))]">
+                        {pageHeading}
+                    </h1>
+                </div>
+                <p className="text-sm text-[rgb(var(--n-muted))] flex items-center gap-3 flex-wrap">
+                    {currentFacility && (
+                        <>
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[rgb(var(--n-accent)/0.1)] text-[rgb(var(--n-accent))] text-xs font-medium">
+                                {currentFacility.name}
+                                <span className="text-[10px] text-[rgb(var(--n-text-1))]">
+                                    {sectorLabel}
+                                </span>
+                            </span>
+                            <span className="text-[rgb(var(--n-border))]">|</span>
+                            <span className="text-xs">{t('dashboard.scopeThisFacility')}</span>
+                            <span className="text-[rgb(var(--n-border))]">|</span>
+                        </>
+                    )}
+                    <span className="tabular-nums">
+                        {format(new Date(), 'dd MMMM yyyy, HH:mm', { locale: getDateLocale() })}
+                    </span>
+                </p>
+            </div>
+            {canCreateWorkOrder && (
+                <div className="flex items-center gap-3">
+                    <Button
+                        data-action-id="create-workorder"
+                        data-tour="new-workorder"
+                        variant="default"
+                        size="lg"
+                        leftIcon={<Plus size={18} />}
+                        onClick={() => navigate('/work-orders?create=true')}
+                        className="min-w-[44px] flex-shrink-0"
+                    >
+                        {t('dashboard.newWorkOrder')}
+                    </Button>
+                </div>
+            )}
+        </div>
+    );
+
     // ============================================
     // LOADING STATE
     // ============================================
     if (statsLoading) {
         return (
             <div className="dashboard-page space-y-6">
-                <h1 className="text-2xl font-bold tracking-tight text-[rgb(var(--n-text-0))] lg:text-3xl">
-                    {pageHeading}
-                </h1>
+                {dashboardHeader}
                 <div
                     className="space-y-6"
                     role="status"
@@ -258,54 +301,10 @@ export default function Dashboard() {
 
     return (
         <div className="dashboard-page space-y-8 animate-fade-in">
+            {dashboardHeader}
+
             {/* V6: Personal Assistant Greeting (first visit of session) */}
             <PersonalAssistant />
-
-            {/* ==========================================
-               PAGE HEADER — Sector-aware
-               ========================================== */}
-            <div data-tour="dashboard-header" className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-                <div className="space-y-1">
-                    <div className="flex items-center gap-3">
-                        <h1 className="text-2xl lg:text-3xl font-bold tracking-tight text-[rgb(var(--n-text-0))]">
-                            {pageHeading}
-                        </h1>
-                    </div>
-                    <p className="text-sm text-[rgb(var(--n-muted))] flex items-center gap-3 flex-wrap">
-                        {currentFacility && (
-                            <>
-                                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[rgb(var(--n-accent)/0.1)] text-[rgb(var(--n-accent))] text-xs font-medium">
-                                    {currentFacility.name}
-                                    <span className="text-[10px] text-[rgb(var(--n-text-1))]">
-                                        {sectorLabel}
-                                    </span>
-                                </span>
-                                <span className="text-[rgb(var(--n-border))]">|</span>
-                                <span className="text-xs">{t('dashboard.scopeThisFacility')}</span>
-                                <span className="text-[rgb(var(--n-border))]">|</span>
-                            </>
-                        )}
-                        <span className="tabular-nums">
-                            {format(new Date(), 'dd MMMM yyyy, HH:mm', { locale: getDateLocale() })}
-                        </span>
-                    </p>
-                </div>
-                {canCreateWorkOrder && (
-                    <div className="flex items-center gap-3">
-                        <Button
-                            data-action-id="create-workorder"
-                            data-tour="new-workorder"
-                            variant="default"
-                            size="lg"
-                            leftIcon={<Plus size={18} />}
-                            onClick={() => navigate('/work-orders?create=true')}
-                            className="min-w-[44px] flex-shrink-0"
-                        >
-                            {t('dashboard.newWorkOrder')}
-                        </Button>
-                    </div>
-                )}
-            </div>
 
             <QuickActionsBar />
 
