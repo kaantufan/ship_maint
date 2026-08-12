@@ -270,13 +270,12 @@ test.describe('Accessibility core state contract', () => {
                 await login(page, TEST_USERS.admin);
                 await dismissAccessibilityOnboardingOverlay(page);
                 const greeting = page.locator('[role="dialog"][aria-labelledby="personal-assistant-title"]');
-                // The assistant intentionally waits until principal-scoped
-                // onboarding is complete. Dismiss it in that real lifecycle
-                // order so it cannot hide #root while the route matrix runs.
-                await expect(greeting).toBeVisible({ timeout: 3_000 });
-                await greeting.getByRole('button', { name: /go to dashboard/i }).click();
+                // login() deliberately marks the session-scoped greeting as
+                // shown. After onboarding completes, prove it stays suppressed
+                // rather than allowing a late modal to hide the application.
                 await expect(greeting).toBeHidden();
                 await expect(page.locator('#root')).not.toHaveAttribute('aria-hidden', 'true');
+                await expect(page.locator('#root')).not.toHaveAttribute('inert', '');
                 authenticated = true;
             }
             await page.goto(contract.route);
@@ -290,6 +289,8 @@ test.describe('Accessibility core state contract', () => {
             // moving heading tree. Wait for the route's durable page heading.
             await expect(page.locator('h1:not(.sr-only)').first()).toBeVisible();
             await expect(page.locator('#root')).not.toHaveAttribute('aria-hidden', 'true');
+            await expect(page.locator('#root')).not.toHaveAttribute('inert', '');
+            await expect(page.locator('#react-joyride-portal [role="dialog"], #personal-assistant-portal-root [role="dialog"]')).toHaveCount(0);
             const result = await new AxeBuilder({ page }).analyze();
             await expect(page).toHaveURL(new RegExp(`${contract.route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/?$`));
             await expect(page.getByRole('main')).toBeVisible();
