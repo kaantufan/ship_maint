@@ -222,3 +222,167 @@ test('CLI fails when the documented excluded-feature array drifts from the code 
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, /SCOPE_POLICY_DRIFT/);
 });
+
+const semanticExclusionFixtures = [
+    ['WhatsApp webhook naming', 'backend/src/services/whatsAppWebhook.ts', 'export const receiveWhatsApp = () => true;\n', 'EXCLUDED_WHATSAPP'],
+    ['card charging payment service', 'backend/src/services/paymentService.ts', 'export function chargeCard() { return true; }\n', 'EXCLUDED_BILLING_PROVIDER'],
+    ['recurring invoice scheduler', 'backend/src/services/invoiceScheduler.ts', 'export function scheduleRecurringInvoice() { return true; }\n', 'EXCLUDED_INVOICE_AUTOMATION'],
+    ['paid-plan access gate', 'frontend/src/components/AccessGate.tsx', 'const hasPaidPlan = false;\nexport const AccessGate = () => hasPaidPlan ? null : null;\n', 'EXCLUDED_PAYWALL'],
+    ['telemetry webhook receiver', 'backend/src/services/telemetryWebhook.ts', 'export const receiveTelemetry = () => true;\n', 'EXCLUDED_TELEMETRY_INGEST'],
+    ['telemetry client', 'backend/src/services/telemetryClient.ts', 'export const telemetryClient = {};\n', 'EXCLUDED_TELEMETRY_INGEST'],
+    ['AWS Textract OCR client', 'backend/src/services/documents.ts', "import { TextractClient } from '@aws-sdk/client-textract';\n", 'EXCLUDED_OCR_MODEL'],
+    ['generic sensor runtime file', 'backend/src/services/sensor.ts', 'export const poll = () => true;\n', 'EXCLUDED_EDGE_SENSOR_RUNTIME'],
+];
+
+for (const [name, relativePath, source, expectedCode] of semanticExclusionFixtures) {
+    test(`CLI rejects semantic exclusion bypass: ${name}`, () => {
+        const { root, base } = fixture();
+        write(root, relativePath, source);
+
+        const result = runChecker(root, base);
+
+        assert.equal(result.status, 1, result.stdout);
+        assert.match(result.stderr, new RegExp(expectedCode));
+    });
+}
+
+test('claim scanner rejects multiline JSX text and attributes', () => {
+    const { root, base } = fixture();
+    write(
+        root,
+        'frontend/src/pages/MultilineClaim.tsx',
+        [
+            'export const MultilineClaim = () => (',
+            '  <section',
+            '    aria-label="Manage your',
+            '      custom domain"',
+            '  >',
+            '    Works',
+            '    offline with AI',
+            '    predictive maintenance on',
+            '    mobile',
+            '  </section>',
+            ');',
+            '',
+        ].join('\n'),
+    );
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    for (const code of [
+        'UNVERIFIED_CLAIM_OFFLINE',
+        'UNVERIFIED_CLAIM_AI',
+        'UNVERIFIED_CLAIM_PREDICTIVE',
+        'UNVERIFIED_CLAIM_MOBILE',
+        'UNVERIFIED_CLAIM_CUSTOM_DOMAIN',
+    ]) {
+        assert.match(result.stderr, new RegExp(code));
+    }
+});
+
+test('claim scanner rejects JSX children variables and template literals', () => {
+    const { root, base } = fixture();
+    write(
+        root,
+        'frontend/src/pages/VariableClaim.tsx',
+        [
+            'const headline = `Predictive maintenance for ${"mobile"} teams`;',
+            "const childCopy = ['Works offline', 'with AI'].join(' ');",
+            'export const VariableClaim = () => <section>{headline}{childCopy}</section>;',
+            '',
+        ].join('\n'),
+    );
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /UNVERIFIED_CLAIM_OFFLINE/);
+    assert.match(result.stderr, /UNVERIFIED_CLAIM_AI/);
+    assert.match(result.stderr, /UNVERIFIED_CLAIM_PREDICTIVE/);
+    assert.match(result.stderr, /UNVERIFIED_CLAIM_MOBILE/);
+});
+
+test('claim scanner rejects literal copy in public .ts and .js page modules', () => {
+    const { root, base } = fixture();
+    write(root, 'frontend/src/pages/ClaimCopy.ts', "export const heading = 'Use your custom domain on mobile';\n");
+    write(root, 'frontend/src/pages/ClaimCopy.js', "export const summary = 'Works offline with AI predictive maintenance';\n");
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /UNVERIFIED_CLAIM_OFFLINE/);
+    assert.match(result.stderr, /UNVERIFIED_CLAIM_AI/);
+    assert.match(result.stderr, /UNVERIFIED_CLAIM_PREDICTIVE/);
+    assert.match(result.stderr, /UNVERIFIED_CLAIM_MOBILE/);
+    assert.match(result.stderr, /UNVERIFIED_CLAIM_CUSTOM_DOMAIN/);
+});
+
+test('claim scanner rejects locale array values at every nesting level', () => {
+    const { root, base } = fixture();
+    write(
+        root,
+        'frontend/src/i18n/locales/en.json',
+        JSON.stringify({ hero: ['Works offline', { detail: ['AI predictive maintenance on mobile', 'Use your custom domain'] }] }, null, 2),
+    );
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    for (const code of [
+        'UNVERIFIED_CLAIM_OFFLINE',
+        'UNVERIFIED_CLAIM_AI',
+        'UNVERIFIED_CLAIM_PREDICTIVE',
+        'UNVERIFIED_CLAIM_MOBILE',
+        'UNVERIFIED_CLAIM_CUSTOM_DOMAIN',
+    ]) {
+        assert.match(result.stderr, new RegExp(code));
+    }
+});
+
+test('claim scanner covers the landing_page_v7_animation_final_30_07 public tree', () => {
+    const { root, base } = fixture();
+    write(
+        root,
+        'landing_page_v7_animation_final_30_07/assets/copy.js',
+        "export const hero = 'Works offline with AI predictive maintenance on mobile and your custom domain';\n",
+    );
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /UNVERIFIED_CLAIM_OFFLINE/);
+    assert.match(result.stderr, /UNVERIFIED_CLAIM_CUSTOM_DOMAIN/);
+});
+
+test('claim scanner ignores comments and module import specifiers on public source surfaces', () => {
+    const { root, base } = fixture();
+    write(
+        root,
+        'frontend/src/pages/NonClaim.ts',
+        [
+            "import offlineClient from './offline';",
+            "import { mobile } from './mobile';",
+            "export { predictive } from './predictive';",
+            '// Works offline with AI predictive maintenance on mobile and your custom domain.',
+            '/* Another offline AI mobile custom domain note. */',
+            'export const state = { mobile: false, offlineClient };',
+            '',
+        ].join('\n'),
+    );
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+});
+
+test('claim scanner fails closed when a changed public source or locale is unparseable', () => {
+    const { root, base } = fixture();
+    write(root, 'frontend/src/pages/BrokenClaim.ts', "export const heading = 'Works offline;\n");
+    write(root, 'frontend/src/i18n/locales/en.json', '{"hero": ["AI predictive"}\n');
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /UNPARSEABLE_PUBLIC_SURFACE/);
+});

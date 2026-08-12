@@ -18,44 +18,44 @@ const EXCLUDED_FEATURES = Object.freeze([
     Object.freeze({
         id: 'whatsapp-integration',
         code: 'EXCLUDED_WHATSAPP',
-        path: /(?:^|\/)(?:whatsapp|webhooks\/whatsapp)/i,
-        content: /\bwhatsapp\b|\bWHATSAPP_[A-Z0-9_]+\b/i,
+        path: /(?:^|\/)(?:[^/]*whats[-_]?app[^/]*|webhooks\/[^/]*whats[-_]?app[^/]*)(?:$|[./_-])/i,
+        content: /\bwhats[-_]?app(?:[-_]?webhook)?\b|\b(?:send|receive|register)[-_ ]?whats[-_]?app\b|\bWHATSAPP_[A-Z0-9_]+\b/i,
     }),
     Object.freeze({
         id: 'billing-provider-integration',
         code: 'EXCLUDED_BILLING_PROVIDER',
-        path: /(?:^|\/)(?:stripe|paddle|braintree|adyen|iyzico|paytr|paypal|revenuecat|payment[-_]?automation|billing[-_]?workflow)(?:[./_-]|$)/i,
-        content: /\b(?:stripe|paddle|braintree|adyen|iyzico|paytr|paypal|revenuecat)\b|\b(?:payment|billing)[-_ ]?(?:automation|workflow|processor|provider|integration)\b|\b(?:paymentAutomation|billingWorkflow)\b|\b(?:STRIPE|PADDLE|BRAINTREE|ADYEN|IYZICO|PAYTR|PAYPAL|REVENUECAT)_[A-Z0-9_]+\b/i,
+        path: /(?:^|\/)(?:[^/]*(?:stripe|paddle|braintree|adyen|iyzico|paytr|paypal|revenuecat|payment[-_]?(?:automation|service)|billing[-_]?workflow)[^/]*)(?:$|[./_-])/i,
+        content: /\b(?:stripe|paddle|braintree|adyen|iyzico|paytr|paypal|revenuecat)\b|\b(?:payment|billing)[-_ ]?(?:automation|workflow|processor|provider|integration)\b|\b(?:paymentAutomation|billingWorkflow|paymentService|chargeCard|chargePayment|processCardPayment|authorizePayment|capturePayment)\b|\b(?:STRIPE|PADDLE|BRAINTREE|ADYEN|IYZICO|PAYTR|PAYPAL|REVENUECAT)_[A-Z0-9_]+\b/i,
     }),
     Object.freeze({
         id: 'invoice-automation',
         code: 'EXCLUDED_INVOICE_AUTOMATION',
-        path: /(?:^|\/)(?:invoice[-_]?automation|automated[-_]?invoices?)(?:[./_-]|$)/i,
-        content: /\binvoice[-_ ]?automation\b|\bautomate(?:d)?[-_ ]?invoices?\b|\binvoiceAutomation\b/i,
+        path: /(?:^|\/)(?:[^/]*(?:invoice[-_]?(?:automation|scheduler)|automated[-_]?invoices?)[^/]*)(?:$|[./_-])/i,
+        content: /\binvoice[-_ ]?automation\b|\bautomate(?:d)?[-_ ]?invoices?\b|\b(?:invoiceAutomation|scheduleRecurringInvoice|scheduleInvoice|recurringInvoice|autoIssueInvoice)\b/i,
     }),
     Object.freeze({
         id: 'paywall',
         code: 'EXCLUDED_PAYWALL',
-        path: /(?:^|\/)(?:paywall|subscription[-_]?gate)(?:[./_-]|$)/i,
-        content: /\bpaywall\b|\bsubscription[-_ ]?gate\b|\brequireSubscription\b/i,
+        path: /(?:^|\/)(?:[^/]*(?:paywall|subscription[-_]?gate|access[-_]?gate|entitlement[-_]?gate)[^/]*)(?:$|[./_-])/i,
+        content: /\bpaywall\b|\bsubscription[-_ ]?gate\b|\b(?:requireSubscription|subscriptionRequired|hasPaidPlan|paidPlan|premiumAccess|entitlementGate)\b/i,
     }),
     Object.freeze({
         id: 'telemetry-ingest',
         code: 'EXCLUDED_TELEMETRY_INGEST',
-        path: /(?:^|\/)(?:telemetry[-_]?(?:ingest|collector|processor|processing)|external[-_]?telemetry)(?:[./_-]|$)/i,
-        content: /\btelemetry[-_ ]?(?:ingest(?:ion)?|collector|processor|processing)\b|\b(?:ingest|process)[-_ ]?telemetry\b|\b(?:telemetryIngest|telemetryProcessor|externalTelemetry)\b/i,
+        path: /(?:^|\/)(?:[^/]*(?:telemetry|external[-_]?telemetry)[^/]*)(?:$|[./_-])/i,
+        content: /\btelemetry[-_ ]?(?:ingest(?:ion)?|collector|processor|processing|webhook|client)\b|\b(?:ingest|process|receive|forward|push)[-_ ]?telemetry\b|\b(?:telemetryIngest|telemetryProcessor|externalTelemetry|telemetryWebhook|telemetryClient|receiveTelemetry)\b/i,
     }),
     Object.freeze({
         id: 'ocr-model',
         code: 'EXCLUDED_OCR_MODEL',
-        path: /(?:^|\/)(?:ocr[-_]?model|tesseract|paddleocr|easyocr|google[-_]?vision)(?:[./_-]|$)/i,
-        content: /\b(?:tesseract(?:\.js)?|paddleocr|easyocr|google[-_ ]?(?:cloud[-_ ]?)?vision)\b|@google-cloud\/vision\b|\bocr[-_ ]?(?:model|engine)\b/i,
+        path: /(?:^|\/)(?:[^/]*(?:ocr(?:[-_]?model)?|tesseract|paddleocr|easyocr|google[-_]?vision|textract)[^/]*)(?:$|[./_-])/i,
+        content: /\b(?:tesseract(?:\.js)?|paddleocr|easyocr|google[-_ ]?(?:cloud[-_ ]?)?vision|textract(?:client)?)\b|@(?:google-cloud\/vision|aws-sdk\/client-textract)\b|\bocr[-_ ]?(?:model|engine)\b/i,
     }),
     Object.freeze({
         id: 'edge-or-sensor-runtime',
         code: 'EXCLUDED_EDGE_SENSOR_RUNTIME',
-        path: /(?:^|\/)(?:edge[-_]?runtime|sensor[-_]?runtime|sensor[-_]?gateway)(?:[./_-]|$)/i,
-        content: /\b(?:mqtt|modbus|opc[-_ ]?ua)\b|\b(?:edge|sensor)[-_ ]?runtime\b|\bsensor[-_ ]?gateway\b/i,
+        path: /(?:^|\/)(?:[^/]*(?:edge[-_]?runtime|sensor(?:[-_]?(?:runtime|gateway|client|service))?)[^/]*)(?:$|[./_-])/i,
+        content: /\b(?:mqtt|modbus|opc[-_ ]?ua)\b|\b(?:edge|sensor)[-_ ]?(?:runtime|gateway|client)\b|\b(?:sensorRuntime|sensorGateway|sensorClient|readSensor|pollSensor|collectSensorData)\b/i,
     }),
 ]);
 
@@ -125,13 +125,13 @@ function changedEntries(repositoryRoot, base) {
 
 function isProductOrConfigPath(relativePath) {
     return !SELF_SCAN_EXEMPT_PATHS.has(relativePath)
-        && (/^(?:backend|frontend|mobile|shared|landing_page|promotional-site|zapier-integration|scripts)\//.test(relativePath)
+        && (/^(?:backend|frontend|mobile|shared|landing_page|landing_page_v7_animation_final_30_07|promotional-site|zapier-integration|scripts)\//.test(relativePath)
         || /(?:^|\/)(?:\.env(?:\.|$)|docker-compose(?:\.|$)|package\.json$)/.test(relativePath)
         );
 }
 
 function isPublicClaimSurface(relativePath) {
-    return /^(?:landing_page|promotional-site|docs\/marketing)\//.test(relativePath)
+    return /^(?:landing_page|landing_page_v7_animation_final_30_07|promotional-site|docs\/marketing)\//.test(relativePath)
         || /^frontend\/src\/(?:pages|components)\/.+\.(?:[cm]?[jt]sx?|html)$/i.test(relativePath)
         || /^mobile\/src\/(?:screens|components)\/.+\.(?:[cm]?[jt]sx?|html)$/i.test(relativePath)
         || /^frontend\/src\/i18n\/locales\/[^/]+\.json$/i.test(relativePath);
@@ -271,13 +271,136 @@ function collectClaimFindings(repositoryRoot, base, entries) {
     return findings;
 }
 
+// The line-oriented scanner above intentionally remains as a compatibility
+// fallback for old fixtures. The guarded implementation below scans the
+// complete addition, handles multiline/array/template copy, and fails closed
+// when a changed public surface is malformed.
+function stripCommentsAndImports(text) {
+    return text
+        .replace(/\/\/.*$/gm, '')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .split('\n')
+        .filter((line) => {
+            const trimmed = line.trim();
+            return !/^import\b/.test(trimmed)
+                && !/^export\s+\{/.test(trimmed)
+                && !/^export\s+.*\s+from\s+['"]/.test(trimmed);
+        })
+        .join('\n');
+}
+
+function guardedStringLiteralFragments(text) {
+    const fragments = [];
+    const source = stripCommentsAndImports(text);
+    for (const match of source.matchAll(/(['"`])((?:\\.|(?!\1)[\s\S])*?)\1/g)) {
+        fragments.push(match[2]);
+    }
+    return fragments;
+}
+
+function guardedJsxTextFragments(text) {
+    const fragments = guardedStringLiteralFragments(text);
+    const source = stripCommentsAndImports(text);
+    let jsxTextOpen = false;
+    let jsxTagOpen = false;
+    for (const line of source.split('\n')) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        for (const match of line.matchAll(/>([^<>{]+)</g)) fragments.push(match[1]);
+        const closing = /<\s*\//.test(trimmed);
+        const opening = /<\s*[A-Za-z][^>]*>/.test(trimmed) && !/\/\s*>/.test(trimmed);
+        if (/^<\s*[A-Za-z]/.test(trimmed) && !trimmed.includes('>')) jsxTagOpen = true;
+        if (jsxTagOpen && trimmed.includes('>')) {
+            jsxTagOpen = false;
+            if (!/\/\s*>/.test(trimmed)) jsxTextOpen = true;
+        }
+        if (opening) jsxTextOpen = true;
+        if (jsxTextOpen && !/[=;{}]|^</.test(trimmed)) {
+            fragments.push(trimmed.replace(/<[^>]*>/g, ' '));
+        }
+        if (closing) jsxTextOpen = false;
+    }
+    return fragments;
+}
+
+function guardedPublicTextFragments(relativePath, text) {
+    if (/^frontend\/src\/i18n\/locales\/[^/]+\.json$/i.test(relativePath)) {
+        return guardedStringLiteralFragments(text);
+    }
+    if (/\.(?:tsx|jsx)$/i.test(relativePath)) return guardedJsxTextFragments(text);
+    if (/\.(?:[cm]?[jt]s)$/i.test(relativePath)) return guardedStringLiteralFragments(text);
+    if (/\.html?$/i.test(relativePath)) return [stripCommentsAndImports(text).replace(/<[^>]*>/g, ' ')];
+    if (/\.md$/i.test(relativePath)) return [stripCommentsAndImports(text)];
+    return [];
+}
+
+function hasUnterminatedLiteral(text) {
+    const source = stripCommentsAndImports(text);
+    let quote = null;
+    let escaped = false;
+    for (let index = 0; index < source.length; index += 1) {
+        const character = source[index];
+        if (escaped) {
+            escaped = false;
+            continue;
+        }
+        if (character === '\\' && quote) {
+            escaped = true;
+            continue;
+        }
+        if (quote) {
+            if (character === quote) quote = null;
+            continue;
+        }
+        if (character === '`' || character === '"') {
+            quote = character;
+            continue;
+        }
+        if (character === "'") {
+            const previous = source[index - 1] || '';
+            if (/[,=(:\[{]/.test(previous)) quote = character;
+        }
+    }
+    return quote !== null;
+}
+
+function guardedClaimFindings(repositoryRoot, base, entries) {
+    const findings = [];
+    for (const entry of entries) {
+        if (!isPublicClaimSurface(entry.relativePath)) continue;
+        const absolutePath = path.join(repositoryRoot, entry.relativePath);
+        const currentText = fs.existsSync(absolutePath) ? fs.readFileSync(absolutePath, 'utf8') : '';
+        const additions = addedLines(repositoryRoot, base, entry);
+        const addedText = additions.map(({ text }) => text).join('\n');
+        if (/^frontend\/src\/i18n\/locales\/[^/]+\.json$/i.test(entry.relativePath)) {
+            try {
+                JSON.parse(currentText);
+            } catch {
+                findings.push(createFinding('UNPARSEABLE_PUBLIC_SURFACE', entry, 0, 'changed locale JSON could not be parsed; claim scanning fails closed'));
+                continue;
+            }
+        } else if (/\.(?:[cm]?[jt]sx?|html?|md)$/i.test(entry.relativePath) && hasUnterminatedLiteral(currentText)) {
+            findings.push(createFinding('UNPARSEABLE_PUBLIC_SURFACE', entry, 0, 'changed public source contains an unterminated literal; claim scanning fails closed'));
+            continue;
+        }
+        for (const fragment of guardedPublicTextFragments(entry.relativePath, addedText)) {
+            for (const claim of CLAIM_POLICIES) {
+                if (claim.pattern.test(fragment)) {
+                    findings.push(createFinding(claim.code, entry, additions[0]?.line || 0, `new public claim requires ${claim.evidence} before this scope contract may be changed`));
+                }
+            }
+        }
+    }
+    return findings;
+}
+
 function collectScopeFindings({ repositoryRoot = REPOSITORY_ROOT, base }) {
     verifyBase(repositoryRoot, base);
     const entries = changedEntries(repositoryRoot, base);
     return [
         ...collectPolicyDriftFindings(repositoryRoot),
         ...collectFeatureFindings(repositoryRoot, base, entries),
-        ...collectClaimFindings(repositoryRoot, base, entries),
+        ...guardedClaimFindings(repositoryRoot, base, entries),
     ];
 }
 
