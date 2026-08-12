@@ -2,42 +2,20 @@ import { Router } from 'express';
 import { authenticate } from '../middleware/auth';
 import { requireRole } from '../middleware/requireRole';
 import { broadcastComment } from '../socket/socketServer';
-import {
-    createComment,
-    getCommentsByWorkOrder,
-    deleteComment,
-    updateComment
-} from '../services/workOrderCommentService';
 import { UserRole } from '@prisma/client';
-import { assertWorkOrderAccess } from '../middleware/facilityAccess';
-import { getTenantPrisma } from '../config/tenantPrisma';
+import { isAdminRole } from '../config/rbac';
+import { withLockedWorkOrderAccess } from '../socket/middleware/socketAuth';
+import { ForbiddenError, NotFoundError } from '../utils/errors';
 
 const router = Router();
 
 // All routes require authentication
 router.use(authenticate);
 
-// Every comment operation is scoped to a work order. Resolve tenant + facility
-// access once for the shared :id parameter before reading or mutating comments.
-router.param('id', async (req, res, next, workOrderId) => {
-    try {
-        const db = getTenantPrisma(req.user!.companyId);
-        const workOrder = await db.workOrder.findFirst({
-            where: { id: workOrderId, companyId: req.user!.companyId },
-            select: { facilityId: true },
-        });
-        if (!workOrder?.facilityId || !(await assertWorkOrderAccess(req.user!, workOrderId, workOrder.facilityId))) {
-            res.status(404).json({
-                error: { code: 'WORK_ORDER_NOT_FOUND', message: 'Work order not found or inaccessible' }
-            });
-            return;
-        }
-        res.locals.workOrderFacilityId = workOrder.facilityId;
-        next();
-    } catch (error) {
-        next(error);
-    }
-});
+function workOrderIdentity(req: Parameters<typeof authenticate>[0]) {
+    const user = req.user!;
+    return { userId: user.id, companyId: user.companyId, role: user.role };
+}
 
 // GET /api/work-orders/:id/comments — Get comment history
 router.get('/:id/comments', async (req, res, next) => {
@@ -46,13 +24,28 @@ router.get('/:id/comments', async (req, res, next) => {
         const companyId = req.user!.companyId;
 
         // Parse pagination params
-        const limit = Math.min(parseInt(req.query.limit as string) || 50, 100);
-        const offset = parseInt(req.query.offset as string) || 0;
+        const limit = Math.min(Math.max(parseInt(req.query.limit as string) || 50, 1), 100);
+        const offset = Math.max(parseInt(req.query.offset as string) || 0, 0);
 
-        const { comments, total } = await getCommentsByWorkOrder(
-            companyId,
+        const { comments, total } = await withLockedWorkOrderAccess(
+            workOrderIdentity(req),
             workOrderId,
-            { limit, offset }
+            UserRole.REQUESTER,
+            async (tx) => {
+                const [comments, total] = await Promise.all([
+                    tx.workOrderComment.findMany({
+                        where: { companyId, workOrderId },
+                        include: {
+                            user: { select: { id: true, name: true, email: true } },
+                        },
+                        orderBy: { createdAt: 'asc' },
+                        take: limit,
+                        skip: offset,
+                    }),
+                    tx.workOrderComment.count({ where: { companyId, workOrderId } }),
+                ]);
+                return { comments, total };
+            },
         );
 
         res.json({
@@ -81,8 +74,6 @@ router.post(
         try {
             const { id: workOrderId } = req.params;
             const companyId = req.user!.companyId;
-            const userId = req.user!.id;
-
             const { content, attachments } = req.body;
 
             // Validate content
@@ -111,20 +102,34 @@ router.post(
                 return;
             }
 
-            const comment = await createComment({
-                companyId,
+            const result = await withLockedWorkOrderAccess(
+                workOrderIdentity(req),
                 workOrderId,
-                userId,
-                content: content.trim(),
-                attachments: attachments || []
-            });
+                UserRole.TECHNICIAN,
+                async (tx, access) => ({
+                    facilityId: access.facilityId,
+                    comment: await tx.workOrderComment.create({
+                        data: {
+                            companyId,
+                            workOrderId,
+                            userId: access.actor.id,
+                            userNameSnapshot: access.actor.name,
+                            content: content.trim(),
+                            attachments: attachments || [],
+                        },
+                        include: {
+                            user: { select: { id: true, name: true, email: true } },
+                        },
+                    }),
+                }),
+            );
 
             // Broadcast to Socket.io room for real-time updates
-            broadcastComment(companyId, res.locals.workOrderFacilityId, workOrderId, comment);
+            broadcastComment(companyId, result.facilityId, workOrderId, result.comment);
 
             res.status(201).json({
                 success: true,
-                data: comment
+                data: result.comment
             });
         } catch (error) {
             next(error);
@@ -140,9 +145,6 @@ router.put(
         try {
             const { id: workOrderId, commentId } = req.params;
             const companyId = req.user!.companyId;
-            const userId = req.user!.id;
-            const isAdmin = req.user!.role === UserRole.SUPER_ADMIN || req.user!.role === UserRole.ADMIN;
-
             const { content, attachments } = req.body;
 
             // Validate content
@@ -154,22 +156,39 @@ router.put(
                 return;
             }
 
-            const comment = await updateComment(
-                companyId,
+            const result = await withLockedWorkOrderAccess(
+                workOrderIdentity(req),
                 workOrderId,
-                commentId,
-                userId,
-                isAdmin,
-                content.trim(),
-                attachments
+                UserRole.TECHNICIAN,
+                async (tx, access) => {
+                    const existing = await tx.workOrderComment.findFirst({
+                        where: { id: commentId, companyId, workOrderId },
+                        select: { id: true, userId: true, attachments: true },
+                    });
+                    if (!existing) throw new NotFoundError('Comment not found', 'COMMENT_NOT_FOUND');
+                    if (existing.userId !== access.actor.id && !isAdminRole(access.actor.role)) {
+                        throw new ForbiddenError('Not authorized to edit this comment', 'COMMENT_FORBIDDEN');
+                    }
+                    const comment = await tx.workOrderComment.update({
+                        where: { id: existing.id },
+                        data: {
+                            content: content.trim(),
+                            ...(attachments !== undefined ? { attachments } : {}),
+                        },
+                        include: {
+                            user: { select: { id: true, name: true, email: true } },
+                        },
+                    });
+                    return { facilityId: access.facilityId, comment };
+                },
             );
 
             // Broadcast update to Socket.io room
-            broadcastComment(companyId, res.locals.workOrderFacilityId, workOrderId, { ...comment, isUpdate: true });
+            broadcastComment(companyId, result.facilityId, workOrderId, { ...result.comment, isUpdate: true });
 
             res.json({
                 success: true,
-                data: comment
+                data: result.comment
             });
         } catch (error) {
             // Service throws NotFoundError / ForbiddenError — global errorHandler maps them.
@@ -186,13 +205,26 @@ router.delete(
         try {
             const { id: workOrderId, commentId } = req.params;
             const companyId = req.user!.companyId;
-            const userId = req.user!.id;
-            const isAdmin = req.user!.role === UserRole.SUPER_ADMIN || req.user!.role === UserRole.ADMIN;
-
-            await deleteComment(companyId, workOrderId, commentId, userId, isAdmin);
+            const result = await withLockedWorkOrderAccess(
+                workOrderIdentity(req),
+                workOrderId,
+                UserRole.TECHNICIAN,
+                async (tx, access) => {
+                    const existing = await tx.workOrderComment.findFirst({
+                        where: { id: commentId, companyId, workOrderId },
+                        select: { id: true, userId: true },
+                    });
+                    if (!existing) throw new NotFoundError('Comment not found', 'COMMENT_NOT_FOUND');
+                    if (existing.userId !== access.actor.id && !isAdminRole(access.actor.role)) {
+                        throw new ForbiddenError('Not authorized to delete this comment', 'COMMENT_FORBIDDEN');
+                    }
+                    await tx.workOrderComment.delete({ where: { id: existing.id } });
+                    return { facilityId: access.facilityId };
+                },
+            );
 
             // Broadcast deletion to Socket.io room
-            broadcastComment(companyId, res.locals.workOrderFacilityId, workOrderId, { id: commentId, isDeleted: true });
+            broadcastComment(companyId, result.facilityId, workOrderId, { id: commentId, isDeleted: true });
 
             res.json({
                 success: true,

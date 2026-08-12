@@ -1,0 +1,200 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PrismaClient, UserRole } from '@prisma/client';
+import { getTenantPrisma } from '../../config/tenantPrisma';
+import { withLockedWorkOrderAccess } from '../../socket/middleware/socketAuth';
+
+const integrationUrl = process.env.NERYTH_OPERATIONS_REMEDIATION_TEST_DATABASE_URL;
+const integrationDescribe = process.env.RUN_POSTGRES_INTEGRATION === '1' && integrationUrl
+    ? describe.sequential
+    : describe.skip;
+
+integrationDescribe('operations authorization races on real PostgreSQL', () => {
+    let db: PrismaClient;
+    const companyId = randomUUID();
+    const facilityId = randomUUID();
+    const technicianId = randomUUID();
+    const actor = {
+        userId: technicianId,
+        companyId,
+        role: UserRole.TECHNICIAN,
+    };
+
+    beforeAll(async () => {
+        db = new PrismaClient({ datasources: { db: { url: integrationUrl! } } });
+        const [role] = await db.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
+            SELECT "rolsuper", "rolbypassrls"
+            FROM "pg_roles"
+            WHERE "rolname" = CURRENT_USER
+        `;
+        expect(role).toEqual({ rolsuper: false, rolbypassrls: false });
+
+        await db.company.create({
+            data: {
+                id: companyId,
+                name: 'Operations remediation',
+                subdomain: `operations-remediation-${randomUUID()}`,
+            },
+        });
+        await db.facility.create({
+            data: { id: facilityId, companyId, name: 'Operations facility' },
+        });
+        await db.user.create({
+            data: {
+                id: technicianId,
+                companyId,
+                email: `operations-remediation-${randomUUID()}@example.test`,
+                passwordHash: 'not-used',
+                name: 'Operations technician',
+                role: UserRole.TECHNICIAN,
+                status: 'APPROVED',
+            },
+        });
+        await db.facilityAssignment.create({
+            data: { companyId, facilityId, userId: technicianId },
+        });
+    });
+
+    afterAll(async () => {
+        // Work-order writes emit immutable mobile change-feed rows. This suite
+        // therefore runs only against a disposable database whose container is
+        // destroyed by the evidence harness instead of weakening that guard.
+        await db?.$disconnect();
+    });
+
+    async function seedWorkOrder(label: string) {
+        return db.workOrder.create({
+            data: {
+                companyId,
+                facilityId,
+                workOrderNumber: `WO-${label}-${randomUUID()}`,
+                title: `${label} work order`,
+                status: 'IN_PROGRESS',
+                assignedToId: technicianId,
+            },
+        });
+    }
+
+    async function writeComment(workOrderId: string, content: string) {
+        return withLockedWorkOrderAccess(
+            actor,
+            workOrderId,
+            UserRole.TECHNICIAN,
+            (tx, access) => tx.workOrderComment.create({
+                data: {
+                    companyId,
+                    workOrderId,
+                    userId: access.actor.id,
+                    userNameSnapshot: access.actor.name,
+                    content,
+                },
+            }),
+        );
+    }
+
+    function transactionGate() {
+        let started!: () => void;
+        let release!: () => void;
+        return {
+            started: new Promise<void>((resolve) => { started = resolve; }),
+            release: new Promise<void>((resolve) => { release = resolve; }),
+            markStarted: () => started(),
+            continue: () => release(),
+        };
+    }
+
+    async function expectStillPending(promise: Promise<unknown>): Promise<void> {
+        const state = await Promise.race([
+            promise.then(() => 'settled', () => 'settled'),
+            new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'), 100)),
+        ]);
+        expect(state).toBe('pending');
+    }
+
+    it('does not create a comment after a concurrent facility assignment revoke commits', async () => {
+        const workOrder = await seedWorkOrder('assignment-revoke');
+        const gate = transactionGate();
+        const revoke = db.$transaction(async (tx) => {
+            await tx.facilityAssignment.delete({
+                where: { userId_facilityId: { userId: technicianId, facilityId } },
+            });
+            gate.markStarted();
+            await gate.release;
+        });
+        await gate.started;
+
+        const comment = writeComment(workOrder.id, 'must not survive assignment revoke');
+        await expectStillPending(comment);
+        gate.continue();
+        await revoke;
+
+        await expect(comment).rejects.toMatchObject({ code: 'WORK_ORDER_NOT_FOUND' });
+        await expect(db.workOrderComment.count({ where: { companyId, workOrderId: workOrder.id } }))
+            .resolves.toBe(0);
+        await db.facilityAssignment.create({
+            data: { companyId, facilityId, userId: technicianId },
+        });
+    });
+
+    it('does not create a comment after a concurrent role downgrade commits', async () => {
+        const workOrder = await seedWorkOrder('role-downgrade');
+        const gate = transactionGate();
+        const downgrade = db.$transaction(async (tx) => {
+            await tx.user.update({ where: { id: technicianId }, data: { role: UserRole.VIEWER } });
+            gate.markStarted();
+            await gate.release;
+        });
+        await gate.started;
+
+        const comment = writeComment(workOrder.id, 'must not survive role downgrade');
+        await expectStillPending(comment);
+        gate.continue();
+        await downgrade;
+
+        await expect(comment).rejects.toMatchObject({ code: 'WORK_ORDER_COMMENT_FORBIDDEN' });
+        await expect(db.workOrderComment.count({ where: { companyId, workOrderId: workOrder.id } }))
+            .resolves.toBe(0);
+        await db.user.update({ where: { id: technicianId }, data: { role: UserRole.TECHNICIAN } });
+    });
+
+    it('does not create a comment after a concurrent facility deactivation commits', async () => {
+        const workOrder = await seedWorkOrder('facility-deactivate');
+        const gate = transactionGate();
+        const deactivate = db.$transaction(async (tx) => {
+            await tx.facility.update({ where: { id: facilityId }, data: { isActive: false } });
+            gate.markStarted();
+            await gate.release;
+        });
+        await gate.started;
+
+        const comment = writeComment(workOrder.id, 'must not survive facility deactivation');
+        await expectStillPending(comment);
+        gate.continue();
+        await deactivate;
+
+        await expect(comment).rejects.toMatchObject({ code: 'WORK_ORDER_NOT_FOUND' });
+        await expect(db.workOrderComment.count({ where: { companyId, workOrderId: workOrder.id } }))
+            .resolves.toBe(0);
+        await db.facility.update({ where: { id: facilityId }, data: { isActive: true } });
+    });
+
+    it('does not create a comment after a concurrent work-order soft delete commits', async () => {
+        const workOrder = await seedWorkOrder('work-order-delete');
+        const gate = transactionGate();
+        const softDelete = db.$transaction(async (tx) => {
+            await tx.workOrder.update({ where: { id: workOrder.id }, data: { deletedAt: new Date() } });
+            gate.markStarted();
+            await gate.release;
+        });
+        await gate.started;
+
+        const comment = writeComment(workOrder.id, 'must not survive work-order deletion');
+        await expectStillPending(comment);
+        gate.continue();
+        await softDelete;
+
+        await expect(comment).rejects.toMatchObject({ code: 'WORK_ORDER_NOT_FOUND' });
+        await expect(db.workOrderComment.count({ where: { companyId, workOrderId: workOrder.id } }))
+            .resolves.toBe(0);
+    });
+});
