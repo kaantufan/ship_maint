@@ -22,6 +22,11 @@ CREATE TABLE IF NOT EXISTS "shifts" (
   CONSTRAINT "shifts_created_by_company_fkey" FOREIGN KEY ("createdById", "companyId") REFERENCES "users"("id", "companyId") ON DELETE RESTRICT ON UPDATE CASCADE
 );
 
+-- Composite tenant foreign keys below require the referenced unique key to
+-- exist before PostgreSQL parses their CREATE TABLE statements.
+CREATE UNIQUE INDEX IF NOT EXISTS "shifts_id_companyId_key"
+  ON "shifts"("id", "companyId");
+
 CREATE TABLE IF NOT EXISTS "shift_handovers" (
   "id" TEXT NOT NULL,
   "companyId" TEXT NOT NULL,
@@ -48,6 +53,9 @@ CREATE TABLE IF NOT EXISTS "shift_handovers" (
   CONSTRAINT "shift_handovers_acknowledged_company_fkey" FOREIGN KEY ("acknowledgedById", "companyId") REFERENCES "users"("id", "companyId") ON DELETE RESTRICT ON UPDATE CASCADE
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS "shift_handovers_id_companyId_key"
+  ON "shift_handovers"("id", "companyId");
+
 CREATE TABLE IF NOT EXISTS "shift_handover_audits" (
   "id" TEXT NOT NULL,
   "companyId" TEXT NOT NULL,
@@ -67,15 +75,11 @@ CREATE TABLE IF NOT EXISTS "shift_handover_audits" (
   CONSTRAINT "shift_handover_audits_actor_company_fkey" FOREIGN KEY ("actorId", "companyId") REFERENCES "users"("id", "companyId") ON DELETE RESTRICT ON UPDATE CASCADE
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS "shifts_id_companyId_key"
-  ON "shifts"("id", "companyId");
 CREATE INDEX IF NOT EXISTS "shifts_companyId_facilityId_startsAt_idx"
   ON "shifts"("companyId", "facilityId", "startsAt");
 CREATE INDEX IF NOT EXISTS "shifts_companyId_facilityId_status_idx"
   ON "shifts"("companyId", "facilityId", "status");
 
-CREATE UNIQUE INDEX IF NOT EXISTS "shift_handovers_id_companyId_key"
-  ON "shift_handovers"("id", "companyId");
 CREATE UNIQUE INDEX IF NOT EXISTS "shift_handovers_companyId_shiftId_revision_key"
   ON "shift_handovers"("companyId", "shiftId", "revision");
 CREATE UNIQUE INDEX IF NOT EXISTS "shift_handovers_companyId_shiftId_idempotencyKey_key"
