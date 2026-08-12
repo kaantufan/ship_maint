@@ -50,6 +50,20 @@ interface Certificate {
   needsUpdate: boolean;
   createdAt: string;
   updatedAt: string;
+  previousCertificate: {
+    id: string;
+    certificateNo: string | null;
+    issuedDate: string;
+    expiryDate: string;
+    status: string;
+  } | null;
+  renewedCertificate: {
+    id: string;
+    certificateNo: string | null;
+    issuedDate: string;
+    expiryDate: string;
+    status: string;
+  } | null;
 }
 
 const CATEGORY_KEYS: Record<string, string> = {
@@ -170,6 +184,44 @@ export default function CertificateDetail() {
       </div>
 
       {/* Alerts */}
+      <div className="rounded-lg border border-n-border bg-n-panel-alt p-3 text-sm text-n-muted" role="note">
+        {i18t('common.classWorkflowDisclaimer')}
+      </div>
+      {(certificate.previousCertificate || certificate.renewedCertificate) && (
+        <div className="card p-4">
+          <h2 className="font-semibold text-n-text">{i18t('certificates.renewed')}</h2>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            {certificate.previousCertificate && (
+              <button
+                type="button"
+                className="rounded-lg border border-n-border p-3 text-left hover:border-n-accent"
+                onClick={() => navigate(`/certificates/${certificate.previousCertificate!.id}`)}
+              >
+                <p className="text-sm font-medium text-n-text">
+                  {certificate.previousCertificate.certificateNo || certificate.name}
+                </p>
+                <p className="text-xs text-n-muted">
+                  {formatDate(certificate.previousCertificate.issuedDate)} – {formatDate(certificate.previousCertificate.expiryDate)}
+                </p>
+              </button>
+            )}
+            {certificate.renewedCertificate && (
+              <button
+                type="button"
+                className="rounded-lg border border-n-border p-3 text-left hover:border-n-accent"
+                onClick={() => navigate(`/certificates/${certificate.renewedCertificate!.id}`)}
+              >
+                <p className="text-sm font-medium text-n-text">
+                  {certificate.renewedCertificate.certificateNo || certificate.name}
+                </p>
+                <p className="text-xs text-n-muted">
+                  {formatDate(certificate.renewedCertificate.issuedDate)} – {formatDate(certificate.renewedCertificate.expiryDate)}
+                </p>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {certificate.needsUpdate && (
         <div className="flex items-start gap-3 p-3 rounded-lg bg-amber-500/10 border border-amber-500/20">
           <AlertTriangle size={18} className="text-amber-500 flex-shrink-0 mt-0.5" />

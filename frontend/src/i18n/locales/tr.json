@@ -12,6 +12,7 @@
     "back": "Geri",
     "submit": "Gönder",
     "close": "Kapat",
+    "classWorkflowDisclaimer": "Bu ekran yalnız iş akışı takibidir; resmi klas kuruluşu onayı değildir.",
     "yes": "Evet",
     "no": "Hayır",
     "actions": "İşlemler",
@@ -1683,6 +1684,14 @@
     "uploadedReady": "Kılavuz yüklendi ve AI araması için hazır",
     "uploadedIndexFailed": "Kılavuz kaydedildi ancak indeksleme başlatılamadı. Kılavuz kartından yeniden deneyebilirsiniz.",
     "uploadedStorageOnly": "Kılavuz kaydedildi. Şu anda AI aramasında kullanılamıyor.",
+    "revision": "Revizyon {{revision}}",
+    "malwareStatus": {
+      "NOT_SCANNED": "Taranmadı",
+      "PENDING": "Güvenlik taraması bekleniyor",
+      "CLEAN": "Güvenlik taraması geçti",
+      "INFECTED": "Güvensiz dosya algılandı",
+      "FAILED": "Güvenlik taraması başarısız"
+    },
     "rag": {
       "status": {
         "NOT_INDEXED": "İndekslenmedi",
@@ -1703,7 +1712,8 @@
         "QUEUE_ENQUEUE_FAILED": "İndeksleme isteği sıraya alınamadı.",
         "EXTRACTION_EMPTY": "Bu dosyada indekslenebilir metin bulunamadı.",
         "PROCESSING_FAILED": "Son indeksleme denemesi başarısız oldu.",
-        "LEGACY_CITATION_METADATA_INCOMPLETE": "Mevcut indeks kullanılabilir; sayfa atıfları için yeniden indeksleme önerilir."
+        "LEGACY_CITATION_METADATA_INCOMPLETE": "Mevcut indeks kullanılabilir; sayfa atıfları için yeniden indeksleme önerilir.",
+        "MALWARE_SCAN_REQUIRED": "Bu belge indekslenmeden önce güvenlik taramasından geçmelidir."
       }
     },
     "categories": {

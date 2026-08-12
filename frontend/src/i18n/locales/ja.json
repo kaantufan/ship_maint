@@ -12,6 +12,7 @@
     "back": "戻る",
     "submit": "送信",
     "close": "閉じる",
+    "classWorkflowDisclaimer": "これはワークフロー追跡のみで、船級協会の正式承認ではありません。",
     "yes": "はい",
     "no": "いいえ",
     "actions": "操作",
@@ -1707,6 +1708,14 @@
     "uploadedReady": "マニュアルがアップロードされ、AI検索の準備ができました",
     "uploadedIndexFailed": "マニュアルは保存されましたが、インデックス作成を開始できませんでした。マニュアルカードから再試行できます。",
     "uploadedStorageOnly": "マニュアルは保存されました。現在、AI検索では利用できません。",
+    "revision": "改訂 {{revision}}",
+    "malwareStatus": {
+      "NOT_SCANNED": "未スキャン",
+      "PENDING": "セキュリティスキャン待ち",
+      "CLEAN": "セキュリティスキャン合格",
+      "INFECTED": "危険なファイルを検出",
+      "FAILED": "セキュリティスキャン失敗"
+    },
     "rag": {
       "status": {
         "NOT_INDEXED": "未インデックス",
@@ -1727,7 +1736,8 @@
         "QUEUE_ENQUEUE_FAILED": "インデックス要求をキューに追加できませんでした。",
         "EXTRACTION_EMPTY": "このファイルにインデックス化できるテキストがありません。",
         "PROCESSING_FAILED": "直近のインデックス作成に失敗しました。",
-        "LEGACY_CITATION_METADATA_INCOMPLETE": "既存インデックスは利用できますが、ページ引用のため再インデックスを推奨します。"
+        "LEGACY_CITATION_METADATA_INCOMPLETE": "既存インデックスは利用できますが、ページ引用のため再インデックスを推奨します。",
+        "MALWARE_SCAN_REQUIRED": "インデックス作成前にセキュリティスキャンに合格する必要があります。"
       }
     },
     "categories": {

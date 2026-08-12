@@ -12,6 +12,7 @@
     "back": "Zuruck",
     "submit": "Absenden",
     "close": "Schliessen",
+    "classWorkflowDisclaimer": "Nur Workflow-Verfolgung; dies ist keine formelle Klassifikationsgenehmigung.",
     "yes": "Ja",
     "no": "Nein",
     "actions": "Aktionen",
@@ -1536,6 +1537,14 @@
     "uploadedReady": "Handbuch hochgeladen und für die KI-Suche bereit",
     "uploadedIndexFailed": "Handbuch gespeichert, aber die Indexierung konnte nicht gestartet werden. Sie können sie auf der Handbuchkarte erneut versuchen.",
     "uploadedStorageOnly": "Handbuch gespeichert. Es ist derzeit nicht für die KI-Suche verfügbar.",
+    "revision": "Revision {{revision}}",
+    "malwareStatus": {
+      "NOT_SCANNED": "Nicht geprüft",
+      "PENDING": "Sicherheitsprüfung ausstehend",
+      "CLEAN": "Sicherheitsprüfung bestanden",
+      "INFECTED": "Unsichere Datei erkannt",
+      "FAILED": "Sicherheitsprüfung fehlgeschlagen"
+    },
     "rag": {
       "status": {
         "NOT_INDEXED": "Nicht indexiert",
@@ -1556,7 +1565,8 @@
         "QUEUE_ENQUEUE_FAILED": "Die Indexierungsanfrage konnte nicht eingereiht werden.",
         "EXTRACTION_EMPTY": "In dieser Datei wurde kein indexierbarer Text gefunden.",
         "PROCESSING_FAILED": "Der letzte Indexierungsversuch ist fehlgeschlagen.",
-        "LEGACY_CITATION_METADATA_INCOMPLETE": "Der vorhandene Index ist nutzbar; für Seitenangaben wird eine erneute Indexierung empfohlen."
+        "LEGACY_CITATION_METADATA_INCOMPLETE": "Der vorhandene Index ist nutzbar; für Seitenangaben wird eine erneute Indexierung empfohlen.",
+        "MALWARE_SCAN_REQUIRED": "Vor der Indexierung muss die Sicherheitsprüfung bestanden werden."
       }
     },
     "categories": {

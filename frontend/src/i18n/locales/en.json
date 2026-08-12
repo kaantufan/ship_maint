@@ -12,6 +12,7 @@
     "back": "Back",
     "submit": "Submit",
     "close": "Close",
+    "classWorkflowDisclaimer": "Workflow tracking only. This is not formal class-society approval.",
     "yes": "Yes",
     "no": "No",
     "actions": "Actions",
@@ -1832,6 +1833,14 @@
     "uploadedReady": "Manual uploaded and ready for AI search",
     "uploadedIndexFailed": "Manual stored, but indexing could not start. You can retry from the manual card.",
     "uploadedStorageOnly": "Manual stored. It is not currently available to AI search.",
+    "revision": "Revision {{revision}}",
+    "malwareStatus": {
+      "NOT_SCANNED": "Not scanned",
+      "PENDING": "Security scan pending",
+      "CLEAN": "Security scan passed",
+      "INFECTED": "Unsafe file detected",
+      "FAILED": "Security scan failed"
+    },
     "rag": {
       "status": {
         "NOT_INDEXED": "Not indexed",
@@ -1852,7 +1861,8 @@
         "QUEUE_ENQUEUE_FAILED": "The indexing request could not be queued.",
         "EXTRACTION_EMPTY": "No indexable text was found in this file.",
         "PROCESSING_FAILED": "The latest indexing attempt failed.",
-        "LEGACY_CITATION_METADATA_INCOMPLETE": "This existing index is usable, but re-indexing is recommended for page citations."
+      "LEGACY_CITATION_METADATA_INCOMPLETE": "This existing index is usable, but re-indexing is recommended for page citations.",
+      "MALWARE_SCAN_REQUIRED": "A security scan must pass before this document can be indexed."
       }
     },
     "categories": {
