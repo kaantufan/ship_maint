@@ -1,0 +1,210 @@
+import AxeBuilder from '@axe-core/playwright';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test, expect, login, TEST_USERS } from './fixtures';
+
+type StateContract = {
+    name: string;
+    markers: readonly string[];
+};
+
+type AccessibilityRouteContract = {
+    route: string;
+    source: string;
+    sourceTest: string;
+    routeMarker: string;
+    guardMarker?: string;
+    states: readonly StateContract[];
+};
+
+const repoRoot = fs.existsSync(path.join(process.cwd(), 'frontend'))
+    ? process.cwd()
+    : path.resolve(process.cwd(), '../..');
+const source = (relativePath: string): string => fs.readFileSync(path.join(repoRoot, relativePath), 'utf8');
+
+/**
+ * Static contract for the pages that form the core authenticated workflow.
+ *
+ * This is intentionally source-level evidence: it proves that the route and
+ * its state affordances remain wired in the checkout, but it does not claim a
+ * rendered browser result. The guarded browser test below owns that claim.
+ */
+const ACCESSIBILITY_CORE_ROUTES: readonly AccessibilityRouteContract[] = [
+    {
+        route: '/login',
+        source: 'frontend/src/pages/Login.tsx',
+        sourceTest: 'frontend/src/pages/Login.test.tsx',
+        routeMarker: '<Route path="/login"',
+        states: [
+            { name: 'heading-and-form-labels', markers: ['<h1', '<form', 'htmlFor="login-identifier"', 'htmlFor="login-password"'] },
+            { name: 'submit-loading-disabled', markers: ['isLoading', 'disabled={isLoading}'] },
+            { name: 'validation-and-request-error', markers: ['errors.identifier', 'errors.password', 'toast.error'] },
+        ],
+    },
+    {
+        route: '/dashboard',
+        source: 'frontend/src/pages/Dashboard.tsx',
+        sourceTest: 'frontend/src/pages/Dashboard.test.tsx',
+        routeMarker: 'path="dashboard"',
+        guardMarker: '<DashboardRoute>',
+        states: [
+            { name: 'loading-skeleton', markers: ['statsLoading', 'if (statsLoading)', 'skeleton'] },
+            { name: 'heading', markers: ['<h1', 'pageHeading'] },
+        ],
+    },
+    {
+        route: '/work-orders',
+        source: 'frontend/src/pages/WorkOrders.tsx',
+        sourceTest: 'frontend/src/pages/WorkOrders.test.tsx',
+        routeMarker: 'path="work-orders"',
+        guardMarker: '<RequireNavigation navigationId="work-orders">',
+        states: [
+            { name: 'loading-and-empty', markers: ['isLoading', '<EmptyState'] },
+            { name: 'semantic-view-and-filter-controls', markers: ['aria-pressed=', 'aria-expanded=', 'aria-label='] },
+            { name: 'heading', markers: ['<h1'] },
+        ],
+    },
+    {
+        route: '/maintenance',
+        source: 'frontend/src/pages/Maintenance.tsx',
+        sourceTest: 'frontend/src/pages/Maintenance.test.tsx',
+        routeMarker: 'path="maintenance"',
+        guardMarker: '<RequireNavigation navigationId="maintenance">',
+        states: [
+            { name: 'loading-and-error', markers: ['isLoading', 'isError'] },
+            { name: 'scope-change-status', markers: ['role="status"', 'accessChangedLevel'] },
+            { name: 'mutation-disabled', markers: ['disabled=', 'cascadeSubmissionBlocked'] },
+            { name: 'heading-and-filter-labels', markers: ['<h1', 'aria-label='] },
+        ],
+    },
+    {
+        route: '/facilities',
+        source: 'frontend/src/pages/Facilities.tsx',
+        sourceTest: 'frontend/src/pages/Facilities.test.tsx',
+        routeMarker: 'path="facilities"',
+        guardMarker: '<RequireNavigation navigationId="facilities">',
+        states: [
+            { name: 'loading-error-empty', markers: ['isLoading', 'isError', 'facilities.length === 0'] },
+            { name: 'heading-and-action-labels', markers: ['<h1', 'aria-label=', 'disabled='] },
+        ],
+    },
+    {
+        route: '/access-management',
+        source: 'frontend/src/pages/AccessManagement.tsx',
+        sourceTest: 'frontend/src/pages/AccessManagement.test.tsx',
+        routeMarker: 'path="access-management"',
+        guardMarker: '<TenantAccessRoute>',
+        states: [
+            { name: 'loading-and-error', markers: ['usersQuery.isLoading', 'usersQuery.isError', 'role="alert"'] },
+            { name: 'live-and-empty-status', markers: ['aria-live="polite"', 'users.length === 0'] },
+            { name: 'mutation-disabled-and-associated-errors', markers: ['disabled=', 'aria-describedby=', 'aria-invalid='] },
+            { name: 'heading', markers: ['<h1'] },
+        ],
+    },
+    {
+        route: '/slas',
+        source: 'frontend/src/pages/SLAs.tsx',
+        sourceTest: 'frontend/src/pages/SLAs.test.tsx',
+        routeMarker: 'path="slas"',
+        guardMarker: '<RequireFeature feature="SLA">',
+        states: [
+            { name: 'feature-disabled', markers: ['data-testid="sla-disabled-state"', 'unavailableTitle'] },
+            { name: 'loading-error-empty', markers: ['isLoading', 'isError', 'slas.length === 0'] },
+            { name: 'dialog-and-mutation-disabled', markers: ['role="dialog"', 'aria-modal="true"', 'disabled='] },
+            { name: 'heading', markers: ['<h1'] },
+        ],
+    },
+    {
+        route: '/checklists',
+        source: 'frontend/src/pages/Checklists.tsx',
+        sourceTest: 'frontend/src/pages/Checklists.test.tsx',
+        routeMarker: 'path="checklists"',
+        guardMarker: '<RequireNavigation navigationId="checklists">',
+        states: [
+            { name: 'loading-and-empty', markers: ['isLoading', 'templates.length === 0'] },
+            { name: 'dialog-and-field-labels', markers: ['aria-labelledby=', 'aria-label='] },
+            { name: 'mutation-disabled', markers: ['disabled='] },
+            { name: 'heading', markers: ['<h1'] },
+        ],
+    },
+    {
+        route: '/material-requests',
+        source: 'frontend/src/pages/MaterialRequests.tsx',
+        sourceTest: 'frontend/src/pages/MaterialRequests.test.tsx',
+        routeMarker: 'path="material-requests"',
+        guardMarker: '<RequireNavigation navigationId="material-requests">',
+        states: [
+            { name: 'loading-error-empty', markers: ['requestsQuery.isLoading', 'requestsQuery.isError', 'requests.length === 0'] },
+            { name: 'offline-status-and-disabled-mutation', markers: ['role="status"', 'onlineRequired', 'disabled='] },
+            { name: 'semantic-tabs-and-controls', markers: ['role="tablist"', 'aria-selected=', 'aria-label='] },
+            { name: 'heading', markers: ['<h1'] },
+        ],
+    },
+];
+
+function requireLoopbackBrowser(testInfo: { skip: (condition: boolean, description: string) => void }): void {
+    const enabled = process.env.E2E_ENABLE_ACCESSIBILITY_CORE === '1';
+    testInfo.skip(
+        !enabled,
+        'PARTIAL_STATIC_ONLY: set E2E_ENABLE_ACCESSIBILITY_CORE=1 against an approved disposable loopback stack for browser evidence.',
+    );
+
+    const rawBaseUrl = process.env.E2E_BASE_URL ?? 'http://localhost:5173';
+    let url: URL | null = null;
+    try {
+        url = new URL(rawBaseUrl);
+    } catch {
+        url = null;
+    }
+    const safeBaseUrl = Boolean(
+        url
+        && ['http:', 'https:'].includes(url.protocol)
+        && !url.username
+        && !url.password
+        && ['localhost', '127.0.0.1', '::1'].includes(url.hostname.toLowerCase()),
+    );
+    testInfo.skip(
+        !safeBaseUrl,
+        'PARTIAL_STATIC_ONLY: accessibility browser evidence refuses a non-loopback E2E_BASE_URL.',
+    );
+    testInfo.skip(
+        !TEST_USERS.admin.email || !TEST_USERS.admin.password,
+        'PARTIAL_STATIC_ONLY: explicit disposable E2E_ADMIN_EMAIL/E2E_ADMIN_PASSWORD credentials are unavailable.',
+    );
+}
+
+test.describe('Accessibility core state contract', () => {
+    test('critical routes retain guarded state and semantic source contracts', () => {
+        const appSource = source('frontend/src/App.tsx');
+
+        for (const contract of ACCESSIBILITY_CORE_ROUTES) {
+            const pageSource = source(contract.source);
+            expect(fs.existsSync(path.join(repoRoot, contract.sourceTest)), `${contract.route} page test is missing`).toBe(true);
+            expect(appSource, `${contract.route} route is not registered`).toContain(contract.routeMarker);
+            if (contract.guardMarker) {
+                expect(appSource, `${contract.route} guard is missing`).toContain(contract.guardMarker);
+            }
+            for (const state of contract.states) {
+                for (const marker of state.markers) {
+                    expect(pageSource, `${contract.route} missing ${state.name} marker: ${marker}`).toContain(marker);
+                }
+            }
+        }
+    });
+
+    test('guarded browser axe scan covers the core route matrix when explicitly enabled', async ({ page }, testInfo) => {
+        requireLoopbackBrowser(testInfo);
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+
+        for (const contract of ACCESSIBILITY_CORE_ROUTES) {
+            if (contract.route !== '/login') {
+                await login(page, TEST_USERS.admin);
+            }
+            await page.goto(contract.route);
+            await expect(page.locator('body')).toBeVisible();
+            const result = await new AxeBuilder({ page }).analyze();
+            expect(result.incomplete, `${contract.route} axe incomplete`).toEqual([]);
+            expect(result.violations, `${contract.route} axe violations`).toEqual([]);
+        }
+    });
+});
