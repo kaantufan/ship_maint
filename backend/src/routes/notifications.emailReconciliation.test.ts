@@ -1,15 +1,28 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationDeliveryStatus, NotificationOutboxStatus, UserRole } from '@prisma/client';
 
-const { getTenantPrismaMock, reconcileMock } = vi.hoisted(() => ({
+const { getTenantPrismaMock, reconcileMock, authorizeActionMock } = vi.hoisted(() => ({
   getTenantPrismaMock: vi.fn(),
   reconcileMock: vi.fn(),
+  authorizeActionMock: vi.fn(),
 }));
 
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: getTenantPrismaMock }));
 vi.mock('../middleware', () => ({ authenticate: (_req: any, _res: any, next: any) => next() }));
 vi.mock('../services/emailOutboxReconciliationService', () => ({
   reconcileGenericEmailOutbox: reconcileMock,
+}));
+vi.mock('../services/notificationActionAuthorizationService', () => ({
+  authorizeNotificationAction: authorizeActionMock,
+  NotificationActionAuthorizationError: class NotificationActionAuthorizationError extends Error {
+    status: number;
+    code: string;
+    constructor(status: number, code: string, message: string) {
+      super(message);
+      this.status = status;
+      this.code = code;
+    }
+  },
 }));
 vi.mock('../config/logger', () => ({ default: { error: vi.fn() } }));
 
@@ -40,6 +53,31 @@ describe('notification email reconciliation route', () => {
       id: 'outbox-1',
       status: NotificationOutboxStatus.PENDING,
       deliveryStatus: NotificationDeliveryStatus.QUEUED,
+    });
+    authorizeActionMock.mockResolvedValue({
+      notificationId: 'notification-1',
+      actionUrl: '/material-requests/11111111-1111-4111-8111-111111111111',
+    });
+  });
+
+  it('passes only the current tenant actor to action-time deep-link authorization', async () => {
+    const res = response();
+    await routeHandler('post', '/:id/authorize-action')({
+      user: { id: 'user-1', companyId: 'company-1', role: UserRole.TECHNICIAN },
+      params: { id: 'notification-1' },
+    } as any, res);
+
+    expect(authorizeActionMock).toHaveBeenCalledWith(
+      { tenant: true },
+      { id: 'user-1', companyId: 'company-1', role: UserRole.TECHNICIAN },
+      'notification-1',
+    );
+    expect(res.json).toHaveBeenCalledWith({
+      success: true,
+      data: {
+        notificationId: 'notification-1',
+        actionUrl: '/material-requests/11111111-1111-4111-8111-111111111111',
+      },
     });
   });
 

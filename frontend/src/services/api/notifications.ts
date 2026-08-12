@@ -19,6 +19,10 @@ export const notificationsAPI = {
         const { data } = await api.patch(`/notifications/${id}/read`);
         return data;
     },
+    authorizeAction: async (id: string): Promise<{ success: true; data: { notificationId: string; actionUrl: string } }> => {
+        const { data } = await api.post(`/notifications/${id}/authorize-action`);
+        return data;
+    },
     markAllRead: async () => {
         const { data } = await api.patch('/notifications/read-all');
         return data;

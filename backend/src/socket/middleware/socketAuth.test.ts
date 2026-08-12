@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
     isAccessTokenRevokedStrict: vi.fn(),
     isAccessTokenHashRevokedStrict: vi.fn(),
     findRevokedAccessTokenHashes: vi.fn().mockResolvedValue(new Set()),
+    assertWorkOrderAccess: vi.fn().mockResolvedValue(true),
+    workOrderFindFirst: vi.fn(),
 }));
 
 vi.mock('jsonwebtoken', () => ({
@@ -26,7 +28,7 @@ vi.mock('../../config/tenantPrisma', () => ({
 }));
 
 vi.mock('../../middleware/facilityAccess', () => ({
-    assertWorkOrderAccess: vi.fn().mockResolvedValue(true),
+    assertWorkOrderAccess: mocks.assertWorkOrderAccess,
 }));
 
 vi.mock('../../services/authService', () => ({
@@ -39,7 +41,7 @@ vi.mock('../../services/authService', () => ({
     },
 }));
 
-import { refreshSocketUser, verifySocketToken } from './socketAuth';
+import { refreshSocketUser, resolveWorkOrderRealtimeScope, verifySocketToken } from './socketAuth';
 
 function currentUser(overrides: Record<string, unknown> = {}) {
     return {
@@ -80,7 +82,10 @@ describe('socket authorization refresh', () => {
         mocks.isAccessTokenHashRevokedStrict.mockResolvedValue(false);
         mocks.getTenantPrisma.mockReturnValue({
             user: { findFirst: mocks.findFirst },
+            workOrder: { findFirst: mocks.workOrderFindFirst },
         });
+        mocks.assertWorkOrderAccess.mockResolvedValue(true);
+        mocks.workOrderFindFirst.mockResolvedValue({ facilityId: 'facility-1' });
     });
 
     it('returns a durable user revision from the database snapshot', async () => {
@@ -231,5 +236,38 @@ describe('socket authorization refresh', () => {
         await expect(verifySocketToken('logged-out-token')).resolves.toBeNull();
         expect(mocks.verify).toHaveBeenCalledWith('logged-out-token', 'test-secret');
         expect(mocks.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('resolves a tenant and facility scoped realtime room only after current access revalidation', async () => {
+        const user = await refreshSocketUser({ userId: 'user-1', companyId: 'company-1' });
+
+        await expect(resolveWorkOrderRealtimeScope(user!, '11111111-1111-4111-8111-111111111111'))
+            .resolves.toEqual({
+                companyId: 'company-1',
+                facilityId: 'facility-1',
+                userId: 'user-1',
+                workOrderId: '11111111-1111-4111-8111-111111111111',
+            });
+        expect(mocks.getTenantPrisma).toHaveBeenCalledWith('company-1');
+        expect(mocks.workOrderFindFirst).toHaveBeenCalledWith({
+            where: { id: '11111111-1111-4111-8111-111111111111', companyId: 'company-1' },
+            select: { facilityId: true },
+        });
+        expect(mocks.assertWorkOrderAccess).toHaveBeenCalledWith(
+            { id: 'user-1', role: UserRole.TECHNICIAN, companyId: 'company-1' },
+            '11111111-1111-4111-8111-111111111111',
+            'facility-1',
+        );
+    });
+
+    it('fails closed when the work order disappeared or facility membership was revoked', async () => {
+        const user = await refreshSocketUser({ userId: 'user-1', companyId: 'company-1' });
+        mocks.assertWorkOrderAccess.mockResolvedValueOnce(false);
+        await expect(resolveWorkOrderRealtimeScope(user!, '11111111-1111-4111-8111-111111111111'))
+            .resolves.toBeNull();
+
+        mocks.workOrderFindFirst.mockResolvedValueOnce(null);
+        await expect(resolveWorkOrderRealtimeScope(user!, '11111111-1111-4111-8111-111111111111'))
+            .resolves.toBeNull();
     });
 });

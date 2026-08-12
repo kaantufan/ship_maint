@@ -201,15 +201,29 @@ export default function NotificationBell() {
             ? notification.metadata.actionUrl
             : undefined;
         const path = safeNavigationPath(notification?.actionUrl ?? metadataActionUrl);
-        const finish = () => {
+        const finish = (authorizedPath: string | null) => {
             setIsOpen(false);
-            if (path) navigate(path);
+            if (authorizedPath) navigate(authorizedPath);
         };
-        if (!notification.isRead) {
-            markReadMutation.mutate(notification.id, { onSettled: finish });
-        } else {
-            finish();
-        }
+
+        void (async () => {
+            let authorizedPath: string | null = null;
+            if (path) {
+                try {
+                    const authorization = await notificationsAPI.authorizeAction(notification.id);
+                    authorizedPath = safeNavigationPath(authorization?.data?.actionUrl);
+                } catch {
+                    // A stale notification remains readable, but revoked role,
+                    // facility, or target access must fail closed for navigation.
+                }
+            }
+
+            if (!notification.isRead) {
+                markReadMutation.mutate(notification.id, { onSettled: () => finish(authorizedPath) });
+            } else {
+                finish(authorizedPath);
+            }
+        })();
     };
 
     return (
@@ -232,7 +246,7 @@ export default function NotificationBell() {
                 <Bell className="w-5 h-5" />
                 {unreadCount > 0 && (
                     <span className="absolute -top-0.5 -right-0.5 w-4.5 h-4.5 min-w-[18px] min-h-[18px] bg-n-crit text-white text-[9px] font-bold rounded-full flex items-center justify-center shadow-sm">
-                        {unreadCount > 9 ? '9+' : unreadCount}
+                        {unreadCount > 9 ? '\u0039\u002b' : unreadCount}
                     </span>
                 )}
                 {pendingApprovalCount > 0 && (
@@ -240,7 +254,7 @@ export default function NotificationBell() {
                         className="absolute -bottom-1 -right-1 min-w-[16px] min-h-[16px] rounded-full bg-n-warn px-1 text-[9px] font-bold text-n-bg-0"
                         title={`${pendingApprovalCount} ${t('notifications.title')}`}
                     >
-                        {pendingApprovalCount > 9 ? '9+' : pendingApprovalCount}
+                        {pendingApprovalCount > 9 ? '\u0039\u002b' : pendingApprovalCount}
                     </span>
                 )}
             </button>
@@ -322,6 +336,7 @@ export default function NotificationBell() {
                                     <div
                                         key={notif.id}
                                         role="listitem"
+                                        data-notification-id={notif.id}
                                         className={`group relative flex gap-0 transition-colors duration-180 ${!notif.isRead ? '' : ''}`}
                                         style={{
                                             background: !notif.isRead ? 'rgb(var(--n-accent) / 0.05)' : 'transparent',
@@ -418,7 +433,7 @@ function PillTab({
             {label}
             {badge !== undefined && badge > 0 && (
                 <span className="text-[9px] font-bold bg-n-crit/80 text-white px-1 py-0.5 rounded-full leading-none">
-                    {badge > 9 ? '9+' : badge}
+                    {badge > 9 ? '\u0039\u002b' : badge}
                 </span>
             )}
         </button>

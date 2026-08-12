@@ -53,6 +53,9 @@ vi.mock('../services/reporting/reportEngine', () => ({
 }));
 
 vi.mock('../services/reporting/reportExporter', () => ({
+  ReportExportLimitError: class ReportExportLimitError extends Error {
+    readonly code = 'REPORT_EXPORT_TOO_LARGE';
+  },
   exportToCSV: mockExportToCSV,
   exportToJSON: mockExportToJSON,
   exportToPDF: mockExportToPDF,
@@ -64,6 +67,7 @@ vi.mock('../config/logger', () => ({
 
 import reportsRouter from './reports';
 import { FacilityScopeError } from '../services/facilityScopeService';
+import { ReportExportLimitError } from '../services/reporting/reportExporter';
 
 function createReportDb() {
   return {
@@ -835,5 +839,29 @@ describe('saved report isolation', () => {
     expect(res.body).toEqual({
       error: { code: 'REPORT_LIST_FAILED', message: 'Failed to list reports' },
     });
+  });
+
+  it('returns 413 for a bounded export rejection without leaking worker details', async () => {
+    db.report.findFirst.mockResolvedValue(savedReport());
+    mockExportToCSV.mockImplementationOnce(() => {
+      throw new ReportExportLimitError('internal size detail');
+    });
+    const handler = getHandler('get', '/:id/export/:format');
+    const req = createMockReq({
+      user: createMockUser({ role: UserRole.VIEWER }),
+      params: { id: 'report-1', format: 'csv' },
+    });
+    const res = createResponse();
+
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(413);
+    expect(res.body).toEqual({
+      error: {
+        code: 'REPORT_EXPORT_TOO_LARGE',
+        message: 'Report export exceeds the supported size boundary',
+      },
+    });
+    expect(JSON.stringify(res.body)).not.toContain('internal size detail');
   });
 });

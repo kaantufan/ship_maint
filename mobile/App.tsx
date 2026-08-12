@@ -1,12 +1,14 @@
 import 'react-native-gesture-handler';
 import React, { useEffect, useState } from 'react';
+import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PaperProvider, MD3LightTheme, MD3DarkTheme } from 'react-native-paper';
 import { I18nextProvider } from 'react-i18next';
 
 import i18n from './i18n';
-import Navigation from '@navigation/AppNavigator';
+import Navigation, { openAuthorizedNotificationTarget } from '@navigation/AppNavigator';
+import { authorizePushNotificationAction } from '@services/notificationActions';
 import { syncService } from '@services/sync';
 import { socketService } from '@services/socket';
 import { useAuthStore } from '@store/authStore';
@@ -75,6 +77,28 @@ export default function App() {
       socketService.connect();
     }
   }, [isAuthenticated, isConnected]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const handledResponseIds = new Set<string>();
+    const handleResponse = async (response: Notifications.NotificationResponse | null) => {
+      if (!response) return;
+      const responseId = response.notification.request.identifier;
+      if (!responseId || handledResponseIds.has(responseId)) return;
+      handledResponseIds.add(responseId);
+
+      const target = await authorizePushNotificationAction(
+        response.notification.request.content.data,
+      );
+      if (target) openAuthorizedNotificationTarget(target);
+    };
+
+    const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
+      void handleResponse(response);
+    });
+    void Notifications.getLastNotificationResponseAsync().then(handleResponse);
+    return () => subscription.remove();
+  }, [isAuthenticated]);
 
   if (!isReady) {
     return null; // Or return a loading screen

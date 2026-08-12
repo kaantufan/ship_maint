@@ -10,7 +10,12 @@ import {
   resolveInventoryReaderScope,
   type InventoryReaderScope,
 } from '../services/facilityScopeService';
-import { exportToCSV, exportToJSON, exportToPDF } from '../services/reporting/reportExporter';
+import {
+  ReportExportLimitError,
+  exportToCSV,
+  exportToJSON,
+  exportToPDF,
+} from '../services/reporting/reportExporter';
 import logger from '../config/logger';
 
 const router = Router();
@@ -552,6 +557,14 @@ router.get('/:id/export/:format', authenticate, requireRole('VIEWER'), async (re
     res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.json"`);
     return res.send(json);
   } catch (error) {
+    if (error instanceof ReportExportLimitError) {
+      return sendError(
+        res,
+        413,
+        error.code,
+        'Report export exceeds the supported size boundary',
+      );
+    }
     logger.error('Failed to export report', { error });
     return sendError(res, 500, 'REPORT_EXPORT_FAILED', 'Failed to export report');
   }
