@@ -21,6 +21,7 @@ import {
   replayNotificationOutbox,
 } from '../../services/notificationOutboxService';
 import { receivePurchaseOrder } from '../../services/purchaseReceiptService';
+import type { TenantPrismaClient } from '../../config/tenantPrisma';
 
 // This gate is opt-in and accepts only an explicitly supplied disposable
 // database URL. It never falls back to DATABASE_URL or the production tunnel.
@@ -172,31 +173,29 @@ integrationDescribe('purchase-order cancel versus receipt real PostgreSQL race',
   });
 
   it('commits exactly one side and rolls every losing-side effect back', async () => {
+    const tenantDb = db as unknown as TenantPrismaClient;
     const manager = {
       id: managerId,
       companyId,
       name: 'Task9 manager',
       role: UserRole.MANAGER,
     };
-    const technician = {
-      id: technicianId,
-      companyId,
-      name: 'Task9 technician',
-      role: UserRole.TECHNICIAN,
-    };
     const cancelKey = `cancel-${suffix}`;
     const receiptKey = `receipt-${suffix}`;
     const receiptBody = {
+      expectedPurchaseOrderVersion: 1,
       items: [{
         purchaseOrderItemId,
         quantity: '1',
+        expectedReceivedQuantity: '0',
         inventoryItemId,
+        expectedInventoryVersion: 1,
       }],
     };
 
     const [cancel, receipt] = await Promise.allSettled([
       cancelPurchaseOrderDurable(db as any, manager, purchaseOrderId, 1, cancelKey),
-      receivePurchaseOrder(db as any, technician, purchaseOrderId, receiptBody, receiptKey),
+      receivePurchaseOrder(tenantDb, manager, purchaseOrderId, receiptBody, receiptKey),
     ]);
     expect([cancel.status, receipt.status].sort()).toEqual(['fulfilled', 'rejected']);
 
@@ -240,7 +239,7 @@ integrationDescribe('purchase-order cancel versus receipt real PostgreSQL race',
       expect(inventory.currentStock.toString()).toBe('1');
       expect(order.items[0].receivedQuantityDecimal.toString()).toBe('1');
       expect(lifecycleAudits[0].action).toBe('RECEIVE');
-      const replay = await receivePurchaseOrder(db as any, technician, purchaseOrderId, receiptBody, receiptKey);
+      const replay = await receivePurchaseOrder(tenantDb, manager, purchaseOrderId, receiptBody, receiptKey);
       expect(replay).toMatchObject({ replayed: true, commandId: receipt.value.commandId });
     }
   });

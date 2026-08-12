@@ -66,6 +66,7 @@ describe('material request legacy compatibility surface', () => {
             where: expect.objectContaining({
                 companyId: actor.companyId,
                 facilityId: { in: [facilityId] },
+                facility: { is: { isActive: true, deletedAt: null } },
                 requestedById: actor.id,
                 status: MaterialRequestStatus.DRAFT,
             }),

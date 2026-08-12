@@ -149,7 +149,7 @@ export default function PurchaseOrderDetail() {
   });
 
   const receiveMutation = useMutation({
-    mutationFn: ({ id: purchaseOrderId, items }: { id: string; items: Array<{ purchaseOrderItemId: string; quantity: DecimalString; inventoryItemId?: string }> }) =>
+    mutationFn: ({ id: purchaseOrderId, items }: { id: string; items: Array<{ purchaseOrderItemId: string; quantity: DecimalString; expectedReceivedQuantity: DecimalString; inventoryItemId?: string; expectedInventoryVersion?: number }> }) =>
       purchaseOrdersAPI.receiveDurable(purchaseOrderId, items, { expectedVersion: Number(poData?.data?.version ?? 1), idempotencyKey: createProcurementIdempotencyKey('purchase-receipt') }),
     onSuccess: async (response) => {
       await reconcilePurchaseOrderTransition(response, { inventoryChanged: true });
@@ -252,7 +252,7 @@ export default function PurchaseOrderDetail() {
   };
 
   const handleReceive = async () => {
-    const items: Array<{ purchaseOrderItemId: string; quantity: DecimalString; inventoryItemId?: string }> = [];
+    const items: Array<{ purchaseOrderItemId: string; quantity: DecimalString; expectedReceivedQuantity: DecimalString; inventoryItemId?: string; expectedInventoryVersion?: number }> = [];
     for (const item of po.items ?? []) {
       const entry = receivedItems[item.id];
       if (!entry) continue;
@@ -261,7 +261,9 @@ export default function PurchaseOrderDetail() {
         items.push({
           purchaseOrderItemId: item.id,
           quantity: parseQuantityDecimalString(entry.receivedQty),
+          expectedReceivedQuantity: parseQuantityDecimalString(String(item.receivedQuantityDecimal ?? '0'), true),
           ...(item.inventoryDisposition === 'STOCK' && item.inventoryItemId ? { inventoryItemId: item.inventoryItemId } : {}),
+          ...(item.inventoryDisposition === 'STOCK' && item.inventoryItem?.version ? { expectedInventoryVersion: Number(item.inventoryItem.version) } : {}),
         });
       } catch {
         toast.error(t('procurement.invalidQuantity', 'Enter a valid quantity.'));

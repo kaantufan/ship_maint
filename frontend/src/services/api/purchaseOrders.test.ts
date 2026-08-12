@@ -12,6 +12,7 @@ const { mockApi } = vi.hoisted(() => ({
 vi.mock('../client', () => ({ default: mockApi }));
 
 import { purchaseOrdersAPI } from './purchaseOrders';
+import { parseStockDecimalString, parseQuantityDecimalString } from '../../lib/decimalString';
 
 describe('purchase-order commercial decimal wire', () => {
     beforeEach(() => {
@@ -58,5 +59,26 @@ describe('purchase-order commercial decimal wire', () => {
         expect(mockApi.post).toHaveBeenCalledWith('/purchase-orders/po-1/reopen', {
             expectedVersion: 9,
         }, { headers: { 'Idempotency-Key': 'po-reopen-key' } });
+    });
+
+    it('sends receipt optimistic-lock expectations in the command body', async () => {
+        await purchaseOrdersAPI.receiveDurable('po-1', [{
+            purchaseOrderItemId: 'po-item-1',
+            quantity: parseQuantityDecimalString('1.25'),
+            expectedReceivedQuantity: parseStockDecimalString('0.5'),
+            inventoryItemId: 'inventory-1',
+            expectedInventoryVersion: 3,
+        }], { expectedVersion: 4, idempotencyKey: 'receipt-key' });
+
+        expect(mockApi.post).toHaveBeenCalledWith('/purchase-orders/po-1/receive', {
+            expectedPurchaseOrderVersion: 4,
+            items: [{
+                purchaseOrderItemId: 'po-item-1',
+                quantity: '1.25',
+                expectedReceivedQuantity: '0.5',
+                inventoryItemId: 'inventory-1',
+                expectedInventoryVersion: 3,
+            }],
+        }, { headers: { 'Idempotency-Key': 'receipt-key' } });
     });
 });

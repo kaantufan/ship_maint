@@ -241,7 +241,7 @@ export async function resolvePurchaseOrderAllowedActions(
   }
 
   if (order.status === 'SENT' || order.status === 'PARTIALLY_RECEIVED') {
-    if (canWrite) actions.push('RECEIVE');
+    if (canManage) actions.push('RECEIVE');
     if (order.status === 'SENT' && canManage) {
       const receiptCount = typeof order._count?.receipts === 'number'
         ? order._count.receipts

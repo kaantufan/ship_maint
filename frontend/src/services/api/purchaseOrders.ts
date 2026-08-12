@@ -5,7 +5,9 @@ import { createProcurementIdempotencyKey } from './materialRequests';
 export interface PurchaseOrderReceiptItem {
   purchaseOrderItemId: string;
   quantity: DecimalString;
+  expectedReceivedQuantity: DecimalString;
   inventoryItemId?: string;
+  expectedInventoryVersion?: number;
 }
 
 export interface PurchaseOrderMutationOptions {
@@ -168,7 +170,10 @@ export const purchaseOrdersAPI = {
   },
 
   receiveDurable: async (id: string, items: PurchaseOrderReceiptItem[], options: PurchaseOrderMutationOptions = {}) => {
-    const { data } = await api.post(`/purchase-orders/${id}/receive`, { items }, mutationConfig('purchase-receipt', options));
+    const { data } = await api.post(`/purchase-orders/${id}/receive`, {
+      expectedPurchaseOrderVersion: options.expectedVersion,
+      items,
+    }, mutationConfig('purchase-receipt', options));
     return data;
   },
 

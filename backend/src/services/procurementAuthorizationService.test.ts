@@ -173,9 +173,12 @@ describe('procurement approver resolver', () => {
 
     await expect(resolvePurchaseOrderAllowedActions(dbWith(managerRows, technician), technician, {
       companyId: COMPANY_ID, facilityId: FACILITY_ID, status: 'SENT', createdById: 'creator', submittedById: 'submitter',
-    })).resolves.toEqual(['RECEIVE']);
+    })).resolves.toEqual([]);
     await expect(resolvePurchaseOrderAllowedActions(dbWith(managerRows, technician), technician, {
       companyId: COMPANY_ID, facilityId: FACILITY_ID, status: 'PARTIALLY_RECEIVED', createdById: 'creator', submittedById: 'submitter',
+    })).resolves.toEqual([]);
+    await expect(resolvePurchaseOrderAllowedActions(dbWith(managerRows, manager), manager, {
+      companyId: COMPANY_ID, facilityId: FACILITY_ID, status: 'SENT', createdById: 'creator', submittedById: 'submitter',
     })).resolves.toEqual(['RECEIVE']);
     await expect(resolvePurchaseOrderAllowedActions(dbWith(managerRows, manager), manager, {
       companyId: 'other-company', facilityId: FACILITY_ID, status: 'DRAFT', createdById: 'manager', submittedById: null,

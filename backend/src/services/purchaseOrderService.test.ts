@@ -254,6 +254,7 @@ describe('purchaseOrderService read and lifecycle coverage', () => {
     expect(db.purchaseOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
         companyId: COMPANY_ID,
+        facility: { is: { isActive: true, deletedAt: null } },
         facilityId: { in: [FACILITY_ID] },
         vendorName: 'Supplier',
         OR: expect.any(Array),
@@ -263,7 +264,10 @@ describe('purchaseOrderService read and lifecycle coverage', () => {
       take: 10,
     }));
     expect(db.purchaseOrder.count).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ companyId: COMPANY_ID }),
+      where: expect.objectContaining({ companyId: COMPANY_ID, facility: { is: { isActive: true, deletedAt: null } } }),
+    }));
+    expect(db.facility.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { companyId: COMPANY_ID, id: { in: [FACILITY_ID] }, isActive: true, deletedAt: null },
     }));
   });
 
@@ -278,6 +282,12 @@ describe('purchaseOrderService read and lifecycle coverage', () => {
       id: PO_ID,
       facility: { id: FACILITY_ID, name: 'Main facility' },
     });
+    expect(db.purchaseOrder.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: PO_ID, companyId: COMPANY_ID, facility: { is: { isActive: true, deletedAt: null } } },
+    }));
+    expect(db.facility.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: FACILITY_ID, companyId: COMPANY_ID, isActive: true, deletedAt: null },
+    }));
 
     db.purchaseOrder.findFirst.mockResolvedValueOnce(null);
     await expect(purchaseOrderService.getById(db, COMPANY_ID, PO_ID)).rejects.toMatchObject({
@@ -303,7 +313,7 @@ describe('purchaseOrderService read and lifecycle coverage', () => {
       },
     });
     expect(db.purchaseOrder.groupBy).toHaveBeenCalledWith(expect.objectContaining({
-      where: { companyId: COMPANY_ID, facilityId: { in: [FACILITY_ID] } },
+      where: { companyId: COMPANY_ID, facility: { is: { isActive: true, deletedAt: null } }, facilityId: { in: [FACILITY_ID] } },
     }));
   });
 
@@ -345,15 +355,8 @@ describe('purchaseOrderService read and lifecycle coverage', () => {
     });
   });
 
-  it('covers draft deletion and state guards', async () => {
-    const db = lifecycleClient();
-    await expect(purchaseOrderService.delete(db, COMPANY_ID, PO_ID)).resolves.toEqual({ success: true });
-    expect(db.purchaseOrder.delete).toHaveBeenCalledWith({ where: { id: PO_ID } });
-
-    db.purchaseOrder.findFirst.mockResolvedValueOnce(null);
-    await expect(purchaseOrderService.delete(db, COMPANY_ID, PO_ID)).rejects.toMatchObject({ statusCode: 404 });
-    db.purchaseOrder.findFirst.mockResolvedValueOnce({ status: PurchaseOrderStatus.APPROVED });
-    await expect(purchaseOrderService.delete(db, COMPANY_ID, PO_ID)).rejects.toMatchObject({ statusCode: 409 });
+  it('does not expose the legacy unaudited hard-delete mutator', () => {
+    expect(purchaseOrderService).not.toHaveProperty('delete');
   });
 
   it('submits a draft and rejects missing or already submitted orders', async () => {
