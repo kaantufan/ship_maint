@@ -831,6 +831,8 @@ test('accessibility route matrix reuses one authenticated browser session', asyn
   assert.match(flow, /if \(contract\.route !== '\/login' && !authenticated\)/);
   assert.match(flow, /authenticated = true;/);
   assert.equal((flow.match(/await login\(page, TEST_USERS\.admin\)/g) ?? []).length, 1);
+  assert.match(flow, /page\.locator\('h1:not\(\.sr-only\)'\)\.first\(\)/);
+  assert.doesNotMatch(flow, /page\.getByRole\('heading', \{ level: 1 \}\)\.first\(\)/);
 });
 
 test('guarded tenant-access reader rejects missing tokens and unsafe backend targets at runtime', () => {

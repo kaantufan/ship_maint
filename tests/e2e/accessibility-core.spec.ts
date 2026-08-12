@@ -218,12 +218,15 @@ test.describe('Accessibility core state contract', () => {
             // `body` exists before React finishes the guarded route transition.
             // Bind axe to the rendered page state, not the transient empty shell.
             await expect(page.getByRole('main')).toBeVisible();
-            await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
+            // A screen-reader-only h1 can be a legitimate loading label, but
+            // scanning while that shell is being replaced makes axe observe a
+            // moving heading tree. Wait for the route's durable page heading.
+            await expect(page.locator('h1:not(.sr-only)').first()).toBeVisible();
             await expect(page.locator('#root')).not.toHaveAttribute('aria-hidden', 'true');
             const result = await new AxeBuilder({ page }).analyze();
             await expect(page).toHaveURL(new RegExp(`${contract.route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/?$`));
             await expect(page.getByRole('main')).toBeVisible();
-            await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
+            await expect(page.locator('h1:not(.sr-only)').first()).toBeVisible();
             expect(result.incomplete, `${contract.route} axe incomplete`).toEqual([]);
             expect(result.violations, `${contract.route} axe violations`).toEqual([]);
 
