@@ -177,6 +177,14 @@ const ZERO_TOKENS = Object.freeze({ prompt: 0, completion: 0, total: 0 });
 const DEFAULT_SYSTEM_KB_LANGUAGE: SystemKbLanguage = 'en';
 const SYSTEM_KB_VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z._-]{0,31}$/;
 
+function conversationFacilityScope(facilityId?: string): { facilityId: string | null } {
+    // An omitted facility is an organization-wide chat and therefore may only
+    // reuse conversations that are explicitly organization-wide (NULL).
+    // Once a facility is selected, the conversation must belong to that exact
+    // facility before any historic messages reach the provider.
+    return { facilityId: facilityId ?? null };
+}
+
 interface ChatStageTimings {
     retrieval: number;
     provider: number;
@@ -509,18 +517,24 @@ function calculateConfidence(context: RAGContext): number {
  * @param conversationId - Conversation ID
  * @param companyId - Tenant company ID
  * @param userId - User ID for access verification
+ * @param facilityId - Optional facility ID; omitted scopes to organization-wide conversations
  * @returns Array of messages or null if not found
  */
 async function loadConversationHistory(
     conversationId: string,
     companyId: string,
-    userId: string
+    userId: string,
+    facilityId?: string,
 ): Promise<ChatMessage[] | null> {
     const db = getTenantPrisma(companyId);
 
     try {
         const conversation = await db.ragConversation.findFirst({
-            where: { id: conversationId, userId },
+            where: {
+                id: conversationId,
+                userId,
+                ...conversationFacilityScope(facilityId),
+            },
         });
 
         if (!conversation) {
@@ -641,7 +655,7 @@ async function createConversation(
                 chatbotType,
                 companyId,
                 userId,
-                facilityId: facilityId || null,
+                facilityId: facilityId ?? null,
                 messages: [],
             },
         });
@@ -669,6 +683,7 @@ async function createConversation(
  * @param userMessage - User's message
  * @param assistantResponse - Assistant's response
  * @param sources - Source citations
+ * @param facilityId - Optional facility ID; omitted scopes to organization-wide conversations
  */
 async function saveConversationMessages(
     conversationId: string,
@@ -676,13 +691,19 @@ async function saveConversationMessages(
     userId: string,
     userMessage: string,
     assistantResponse: string,
-    sources: SourceCitation[]
+    sources: SourceCitation[],
+    facilityId?: string,
 ): Promise<void> {
     const db = getTenantPrisma(companyId);
 
     try {
         const existing = await db.ragConversation.findFirst({
-            where: { id: conversationId, companyId, userId },
+            where: {
+                id: conversationId,
+                companyId,
+                userId,
+                ...conversationFacilityScope(facilityId),
+            },
         });
 
         if (!existing) {
@@ -786,7 +807,12 @@ export async function chat(
         }
 
         // Load conversation history
-        const history = await loadConversationHistory(conversationId, companyId, userId);
+        const history = await loadConversationHistory(
+            conversationId,
+            companyId,
+            userId,
+            options.facilityId,
+        );
         if (!history && options.conversationId) {
             // Conversation not found, create new one
             conversationId = await createConversation(
@@ -834,6 +860,7 @@ export async function chat(
                     message,
                     INSUFFICIENT_EVIDENCE_MESSAGE,
                     [],
+                    options.facilityId,
                 );
             } finally {
                 stageTimings.persistence = elapsedSince(persistenceStartedAt);
@@ -933,7 +960,8 @@ export async function chat(
                 userId,
                 message,
                 finalContent,
-                responseSources
+                responseSources,
+                options.facilityId,
             );
 
             // A-02: Hard-stop quota paths require durable cost accounting before
@@ -1088,7 +1116,23 @@ export async function* streamChat(
         }
 
         // Load conversation history
-        const history = await loadConversationHistory(conversationId, companyId, userId);
+        const history = await loadConversationHistory(
+            conversationId,
+            companyId,
+            userId,
+            options.facilityId,
+        );
+        if (!history && options.conversationId) {
+            // Treat a conversation outside the selected facility as
+            // unavailable, matching the non-streaming path instead of ever
+            // persisting into the caller's old conversation.
+            conversationId = await createConversation(
+                chatbotType,
+                companyId,
+                userId,
+                options.facilityId,
+            );
+        }
 
         // Retrieve RAG context
         const evidenceBoundChat = chatbotType === 'MANUAL' || chatbotType === 'MAINTENANCE';
@@ -1127,6 +1171,7 @@ export async function* streamChat(
                     message,
                     INSUFFICIENT_EVIDENCE_MESSAGE,
                     [],
+                    options.facilityId,
                 );
             } finally {
                 stageTimings.persistence = elapsedSince(persistenceStartedAt);
@@ -1262,7 +1307,8 @@ export async function* streamChat(
                 userId,
                 message,
                 fullContent,
-                responseSources
+                responseSources,
+                options.facilityId,
             );
 
             const completedModelInfo = getModelInfo();
