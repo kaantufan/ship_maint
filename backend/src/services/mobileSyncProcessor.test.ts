@@ -26,6 +26,7 @@ function operation(operationType: string, payload: Record<string, unknown>, over
         baseVersion: null,
         payloadHash: 'a'.repeat(64),
         clientTimestamp: new Date('2026-08-12T10:00:00.000Z'),
+        dependencyIds: [],
         payload,
         ...overrides,
     };
