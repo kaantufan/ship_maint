@@ -279,15 +279,29 @@ export async function prepareLoginPage(page: Page): Promise<void> {
     }
 }
 
-async function dismissPostLoginGreeting(page: Page): Promise<void> {
+function postLoginGreetingStorageKey(principal: AuthenticatedPrincipal): string {
+    return [
+        'neryth:principal:v1',
+        encodeURIComponent('assistant-greeting:shown'),
+        encodeURIComponent(principal.companyId),
+        encodeURIComponent(principal.id),
+    ].join(':');
+}
+
+async function suppressPostLoginGreeting(
+    page: Page,
+    principal: AuthenticatedPrincipal,
+): Promise<void> {
+    const storageKey = postLoginGreetingStorageKey(principal);
+    await page.evaluate((key) => {
+        window.sessionStorage.setItem(key, JSON.stringify(true));
+    }, storageKey);
+
     const greeting = page.locator('[role="dialog"][aria-labelledby="personal-assistant-title"]');
-    try {
-        await greeting.waitFor({ state: 'visible', timeout: 1_500 });
-    } catch {
-        return;
+    if (await greeting.isVisible()) {
+        await greeting.locator('[data-testid="personal-assistant-continue"]').click();
+        await expect(greeting).toBeHidden();
     }
-    await greeting.locator('[data-testid="personal-assistant-continue"]').click();
-    await expect(greeting).toBeHidden();
 }
 
 export async function login(page: Page, user: TestUser): Promise<AuthenticatedSession> {
@@ -299,12 +313,17 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
     const cached = cachedSessions.get(user.email);
     if (cached) {
         await page.context().addCookies(cached.cookies);
-        await page.addInitScript(({ key, value }) => {
-            window.localStorage.setItem(key, value);
-        }, { key: 'auth-storage', value: cached.persistedAuth });
+        await page.addInitScript(({ authKey, authValue, greetingKey }) => {
+            window.localStorage.setItem(authKey, authValue);
+            window.sessionStorage.setItem(greetingKey, JSON.stringify(true));
+        }, {
+            authKey: 'auth-storage',
+            authValue: cached.persistedAuth,
+            greetingKey: postLoginGreetingStorageKey(cached.principal),
+        });
         await page.goto('/dashboard');
         await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
-        await dismissPostLoginGreeting(page);
+        await suppressPostLoginGreeting(page, cached.principal);
         return { principal: cached.principal, accessToken: cached.accessToken };
     }
 
@@ -337,8 +356,8 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
     }));
     const accessToken = responseBody.data?.accessToken;
     expect(isBoundedJwt(accessToken)).toBe(true);
+    await suppressPostLoginGreeting(page, principal as AuthenticatedPrincipal);
     await expect(page).toHaveURL(/\/(dashboard|facilities|facility-setup)?$/, { timeout: 10_000 });
-    await dismissPostLoginGreeting(page);
     const persistedAuth = await readPersistedAuthenticatedPrincipal(
         page,
         principal as AuthenticatedPrincipal,

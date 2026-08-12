@@ -915,6 +915,23 @@ test('real login cache waits for authenticated persisted principal without stori
   );
 });
 
+test('login fixture suppresses the principal greeting without spending the test timeout budget', async () => {
+  const source = await readFile(e2eFixtures, 'utf8');
+  const loginFlow = source.slice(
+    source.indexOf('export async function login'),
+    source.indexOf('export async function selectAuditFacility'),
+  );
+  assert.match(source, /postLoginGreetingStorageKey[\s\S]*assistant-greeting:shown/);
+  assert.match(source, /window\.sessionStorage\.setItem\(key, JSON\.stringify\(true\)\)/);
+  assert.match(loginFlow, /greetingKey: postLoginGreetingStorageKey\(cached\.principal\)/);
+  assert.ok(
+    loginFlow.indexOf('suppressPostLoginGreeting(page, principal as AuthenticatedPrincipal)')
+      < loginFlow.lastIndexOf('toHaveURL'),
+    'the fresh principal-scoped marker must be written before waiting for routed UI',
+  );
+  assert.doesNotMatch(loginFlow, /greeting\.waitFor|timeout:\s*1_500/);
+});
+
 test('full login acceptance uses the same attested login preparation as cached fixtures', async () => {
   const fixtureSource = await readFile(e2eFixtures, 'utf8');
   const acceptanceSource = await readFile(loginAcceptance, 'utf8');
