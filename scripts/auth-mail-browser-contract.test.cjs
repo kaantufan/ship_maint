@@ -34,6 +34,16 @@ test('auth mail deactivation exercises the PATCH tenant-access state contract', 
     source,
     /const disabled = await browserPost\(page, `\/api\/tenant-access\/\$\{authFixture\.invited\.userId\}\/state`,/,
   );
+  assert.match(
+    source,
+    /async function browserGet<[^]*?credentials: 'omit'/,
+    'explicit bearer probes must not inherit a browser login cookie',
+  );
+  assert.match(
+    source,
+    /expect\(current\.body\.data\?\.id\)\.toBe\(authFixture\.invited\.userId\)/,
+    'the pre-deactivation probe must attest the bearer owner',
+  );
 });
 
 test('guarded runner owns the auth fixture path and enables the browser gate', () => {

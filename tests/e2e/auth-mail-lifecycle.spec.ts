@@ -122,7 +122,9 @@ async function browserPatch<T>(
 async function browserGet<T>(page: Page, route: string, accessToken: string): Promise<ApiResult<T>> {
     return page.evaluate(async ({ route, accessToken }) => {
         const response = await fetch(route, {
-            credentials: 'include',
+            // This helper probes the explicit bearer. Inheriting a login cookie
+            // would exercise the cookie-first browser session instead.
+            credentials: 'omit',
             headers: { authorization: `Bearer ${accessToken}` },
         });
         return { status: response.status, body: await response.json() };
@@ -284,6 +286,14 @@ test.describe('Auth/mail lifecycle staging acceptance', () => {
         const target = access.body.data?.find((candidate) => candidate.id === authFixture.invited.userId);
         expect(target?.version).toBeTruthy();
         expect(target?.companyId).not.toBe(authFixture.workspace.alternateCompanyId);
+
+        const current = await browserGet<{ data?: { id?: string } }>(
+            page,
+            '/api/auth/me',
+            invitedAccessToken,
+        );
+        expect(current.status).toBe(200);
+        expect(current.body.data?.id).toBe(authFixture.invited.userId);
 
         const disabled = await browserPatch(page, `/api/tenant-access/${authFixture.invited.userId}/state`, {
             expectedVersion: target!.version,
