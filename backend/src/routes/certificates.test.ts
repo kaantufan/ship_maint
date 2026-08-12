@@ -35,6 +35,7 @@ vi.mock('../services/certificateService', async (importOriginal) => {
         getCertificateById: vi.fn(),
         createCertificate: vi.fn(),
         updateCertificate: vi.fn(),
+        renewCertificate: vi.fn(),
         deleteCertificate: vi.fn(),
         checkExpiryStatus: vi.fn(),
         getCertificateStats: vi.fn(),
@@ -47,6 +48,7 @@ import {
     deleteCertificate,
     getCertificateById,
     listCertificates,
+    renewCertificate,
     updateCertificate,
 } from '../services/certificateService';
 
@@ -137,6 +139,22 @@ describe('certificate facility isolation', () => {
         expect(res.body.error.code).toBe('CERTIFICATE_FORBIDDEN');
         expect(deleteCertificate).not.toHaveBeenCalled();
     });
+
+    it('blocks renewing a certificate from an unassigned facility', async () => {
+        (getCertificateById as any).mockResolvedValue({ id: 'cert-1', facilityId: 'facility-other' });
+        const req = createMockReq({
+            user: createMockUser({ role: UserRole.MANAGER }),
+            params: { id: 'cert-1' },
+            body: { issuedDate: '2026-01-02', expiryDate: '2027-01-02' },
+        });
+        const res = createMockRes();
+
+        await handler('post', '/:id/renew')(req, res);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('CERTIFICATE_FORBIDDEN');
+        expect(renewCertificate).not.toHaveBeenCalled();
+    });
 });
 
 describe('certificate role floor', () => {
@@ -156,6 +174,19 @@ describe('certificate role floor', () => {
     it('keeps the company-wide expiry reconciliation ADMIN-only', () => {
         const roleGuard = routeStack('post', '/check-expiry')[1];
         const req = createMockReq({ user: createMockUser({ role: UserRole.MANAGER }) });
+        const res = createMockRes();
+        const next = vi.fn();
+
+        roleGuard(req, res, next);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('INSUFFICIENT_ROLE');
+        expect(next).not.toHaveBeenCalled();
+    });
+
+    it('keeps certificate renewal MANAGER-only', () => {
+        const roleGuard = routeStack('post', '/:id/renew')[1];
+        const req = createMockReq({ user: createMockUser({ role: UserRole.TECHNICIAN }) });
         const res = createMockRes();
         const next = vi.fn();
 

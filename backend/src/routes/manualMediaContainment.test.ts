@@ -594,7 +594,7 @@ describe('manual authenticated media containment', () => {
         expect(db.document.update).toHaveBeenCalledOnce();
     });
 
-    it('queues an indirect manual with its effective parent facility', async () => {
+    it('keeps an indirect manual out of RAG until malware scanning passes', async () => {
         db.system.findFirst.mockResolvedValue({ id: 'system-a', facilityId: 'facility-a' });
         db.facility.findFirst.mockResolvedValue({ id: 'facility-a' });
         db.document.create.mockResolvedValue({
@@ -606,6 +606,9 @@ describe('manual authenticated media containment', () => {
             filePath: 'uploads/manuals/system.pdf',
             fileType: 'application/pdf',
             fileName: 'system.pdf',
+            malwareScanStatus: 'NOT_SCANNED',
+            ragStatus: 'NOT_INDEXED',
+            ragLastAttemptErrorCode: 'MALWARE_SCAN_REQUIRED',
         });
         const res = response();
 
@@ -626,13 +629,13 @@ describe('manual authenticated media containment', () => {
         }, res);
 
         expect(res.statusCode).toBe(201);
-        expect(mockScheduleDocumentProcessing).toHaveBeenCalledWith(
-            expect.objectContaining({
-                documentId: 'manual-a',
-                facilityId: 'facility-a',
+        expect(mockScheduleDocumentProcessing).not.toHaveBeenCalled();
+        expect(db.document.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                ragStatus: 'NOT_INDEXED',
+                ragLastAttemptErrorCode: 'MALWARE_SCAN_REQUIRED',
             }),
-            { jobId: expect.stringMatching(/^doc-attempt-[0-9a-f-]{36}$/) },
-        );
+        }));
     });
 
     it('rejects content confusion before object storage or database persistence', async () => {
@@ -769,7 +772,7 @@ describe('manual authenticated media containment', () => {
         expect(res.body.data).not.toHaveProperty('filePath');
     });
 
-    it('returns a QUEUED fallback when the post-create status refresh fails', async () => {
+    it('returns a truthful unscanned fallback when the post-create status refresh fails', async () => {
         db.facility.findFirst.mockResolvedValue({ id: 'facility-a' });
         const created = {
             id: 'manual-refetch-failure',
@@ -781,7 +784,8 @@ describe('manual authenticated media containment', () => {
             fileType: 'application/pdf',
             fileName: 'queued.pdf',
             ragStatus: 'NOT_INDEXED',
-            ragLastAttemptErrorCode: null,
+            ragLastAttemptErrorCode: 'MALWARE_SCAN_REQUIRED',
+            malwareScanStatus: 'NOT_SCANNED',
             ragChunkCount: 0,
             ragPageCount: null,
             ragQueuedAt: null,
@@ -813,10 +817,11 @@ describe('manual authenticated media containment', () => {
         expect(res.statusCode).toBe(201);
         expect(res.body.data).toEqual(expect.objectContaining({
             id: 'manual-refetch-failure',
-            ragStatus: 'QUEUED',
-            ragLastAttemptErrorCode: null,
-            ragQueuedAt: expect.any(Date),
-            ragAttemptCount: 1,
+            ragStatus: 'NOT_INDEXED',
+            ragLastAttemptErrorCode: 'MALWARE_SCAN_REQUIRED',
+            malwareScanStatus: 'NOT_SCANNED',
+            ragQueuedAt: null,
+            ragAttemptCount: 0,
             ragIsStale: false,
         }));
         expect(db.document.create).toHaveBeenCalledTimes(1);

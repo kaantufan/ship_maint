@@ -60,6 +60,19 @@ export interface UpdateCertificateData {
     metadata?: Record<string, any>;
 }
 
+export interface RenewCertificateData {
+    certificateNo?: string;
+    issuedBy?: string;
+    classSociety?: ClassSociety | null;
+    issuedDate: Date;
+    expiryDate: Date;
+    lastEndorsement?: Date | null;
+    nextEndorsement?: Date | null;
+    notes?: string;
+    documentUrl?: string | null;
+    metadata?: Record<string, unknown>;
+}
+
 /**
  * Calculate certificate status based on expiry date
  */
@@ -188,6 +201,24 @@ export async function getCertificateById(
                     name: true,
                 },
             },
+            previousCertificate: {
+                select: {
+                    id: true,
+                    certificateNo: true,
+                    issuedDate: true,
+                    expiryDate: true,
+                    status: true,
+                },
+            },
+            renewedCertificate: {
+                select: {
+                    id: true,
+                    certificateNo: true,
+                    issuedDate: true,
+                    expiryDate: true,
+                    status: true,
+                },
+            },
         },
     });
 
@@ -278,10 +309,14 @@ export async function updateCertificate(
     // Check certificate exists
     const existing = await prisma.certificate.findFirst({
         where: { id, companyId },
+        include: { renewedCertificate: { select: { id: true } } },
     });
 
     if (!existing) {
         throw new CertificateNotFoundError(id);
+    }
+    if (existing.status === CertificateStatus.RENEWED || existing.renewedCertificate) {
+        throw new BusinessRuleError('Renewed certificate history is immutable');
     }
 
     // Validate dates if both provided
@@ -307,7 +342,7 @@ export async function updateCertificate(
     }
 
     // Recalculate status if expiry date changed
-    let newStatus = existing.status;
+    let newStatus: CertificateStatus = existing.status;
     if (data.expiryDate) {
         newStatus = calculateCertificateStatus(data.expiryDate);
     }
@@ -345,6 +380,79 @@ export async function updateCertificate(
 }
 
 /**
+ * Creates a new certificate row for a renewal while preserving the previous
+ * certificate as immutable historical evidence. The source row is locked so
+ * two concurrent renewal requests cannot create competing successors.
+ */
+export async function renewCertificate(
+    prisma: TenantPrismaClient,
+    id: string,
+    companyId: string,
+    data: RenewCertificateData,
+) {
+    if (data.expiryDate <= data.issuedDate) {
+        throw new BusinessRuleError('Expiry date must be after issued date');
+    }
+
+    return prisma.$transaction(async (tx) => {
+        const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+            SELECT "id"
+            FROM "certificates"
+            WHERE "id" = ${id}
+              AND "companyId" = ${companyId}
+            FOR UPDATE
+        `);
+        if (locked.length === 0) throw new CertificateNotFoundError(id);
+
+        const existing = await tx.certificate.findFirst({
+            where: { id, companyId },
+            include: { renewedCertificate: { select: { id: true } } },
+        });
+        if (!existing) throw new CertificateNotFoundError(id);
+        if (existing.status === CertificateStatus.RENEWED || existing.renewedCertificate) {
+            throw new BusinessRuleError('Certificate already has a renewal successor');
+        }
+
+        const successor = await tx.certificate.create({
+            data: {
+                name: existing.name,
+                certificateNo: data.certificateNo,
+                category: existing.category,
+                issuedBy: data.issuedBy ?? existing.issuedBy,
+                classSociety: data.classSociety === undefined
+                    ? existing.classSociety
+                    : data.classSociety,
+                issuedDate: data.issuedDate,
+                expiryDate: data.expiryDate,
+                lastEndorsement: data.lastEndorsement,
+                nextEndorsement: data.nextEndorsement,
+                status: calculateCertificateStatus(data.expiryDate),
+                notes: data.notes,
+                documentUrl: data.documentUrl,
+                metadata: (data.metadata ?? {}) as Prisma.InputJsonValue,
+                previousCertificateId: existing.id,
+                facilityId: existing.facilityId,
+                companyId,
+            },
+            include: {
+                previousCertificate: {
+                    select: { id: true, certificateNo: true, expiryDate: true },
+                },
+                facility: {
+                    select: { id: true, name: true, identifier: true },
+                },
+            },
+        });
+
+        await tx.certificate.update({
+            where: { id: existing.id },
+            data: { status: CertificateStatus.RENEWED },
+        });
+        return successor;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+}
+
+/**
  * Delete certificate
  */
 export async function deleteCertificate(
@@ -354,10 +462,14 @@ export async function deleteCertificate(
 ) {
     const existing = await prisma.certificate.findFirst({
         where: { id, companyId },
+        include: { renewedCertificate: { select: { id: true } } },
     });
 
     if (!existing) {
         throw new CertificateNotFoundError(id);
+    }
+    if (existing.previousCertificateId || existing.renewedCertificate) {
+        throw new BusinessRuleError('Certificate renewal lineage cannot be deleted');
     }
 
     await prisma.certificate.delete({
