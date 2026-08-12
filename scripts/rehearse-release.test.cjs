@@ -529,6 +529,7 @@ test('guarded launcher source keeps one owned lifecycle and production artifact 
 
 test('guarded isolation phase runs the Task 5 PostgreSQL lifecycle with its exact opt-in URL', async () => {
   const source = await readFile(guardedSource, 'utf8');
+  const manifest = JSON.parse(await readFile(path.join(repoRoot, 'tests/e2e/release-suite-manifest.json'), 'utf8'));
   assert.match(
     source,
     /NERYTH_AUTH_EMAIL_LIFECYCLE_DATABASE_URL="\$DATABASE_URL"/,
@@ -539,6 +540,13 @@ test('guarded isolation phase runs the Task 5 PostgreSQL lifecycle with its exac
     /run_vitest_phase isolation[^\n]*src\/__tests__\/integration\/auth-email-lifecycle\.postgres\.test\.ts/,
     'the isolation release phase must execute the Task 5 PostgreSQL lifecycle instead of silently skipping it',
   );
+  const lifecycle = manifest.groups.find(
+    (group) => group.phase === 'isolation'
+      && group.repoRelativeFile === 'backend/src/__tests__/integration/auth-email-lifecycle.postgres.test.ts',
+  );
+  assert.ok(lifecycle, 'the release verifier must bind the Task 5 lifecycle result');
+  assert.equal(lifecycle.expectedStatus, 'passed');
+  assert.deepEqual(lifecycle.criticalTags, ['tenant', 'auth', 'provider']);
 });
 
 test('release-load lifecycle keeps sentinel and tokens out of argv/logs and under the existing signal cleanup owner', async () => {
