@@ -386,3 +386,31 @@ test('claim scanner fails closed when a changed public source or locale is unpar
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, /UNPARSEABLE_PUBLIC_SURFACE/);
 });
+
+test('claim scanner fails closed for malformed JS/TS syntax outside the simple fixture', () => {
+    const { root, base } = fixture();
+    write(
+        root,
+        'frontend/src/pages/BrokenReturn.ts',
+        "export const Page = () => { return 'Works offline; }\n",
+    );
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /UNPARSEABLE_PUBLIC_SURFACE/);
+});
+
+test('claim scanner resolves a joined public string without executing source', () => {
+    const { root, base } = fixture();
+    write(
+        root,
+        'frontend/src/pages/JoinedClaim.tsx',
+        "export const JoinedClaim = () => <p>{['off', 'line'].join('')}</p>;\n",
+    );
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /UNVERIFIED_CLAIM_OFFLINE/);
+});

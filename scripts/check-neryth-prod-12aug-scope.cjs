@@ -295,6 +295,13 @@ function guardedStringLiteralFragments(text) {
     for (const match of source.matchAll(/(['"`])((?:\\.|(?!\1)[\s\S])*?)\1/g)) {
         fragments.push(match[2]);
     }
+    // Resolve the small, non-executing composition pattern commonly used for
+    // public copy (`['off', 'line'].join('')`). This is intentionally narrow:
+    // arbitrary code is never evaluated by a scope gate.
+    for (const match of source.matchAll(/\[\s*([\s\S]*?)\]\s*\.join\(\s*(['"])(.*?)\2\s*\)/g)) {
+        const pieces = [...match[1].matchAll(/(['"])((?:\\.|(?!\1)[\s\S])*?)\1/g)].map((piece) => piece[2]);
+        if (pieces.length > 0) fragments.push(pieces.join(match[3]));
+    }
     return fragments;
 }
 
@@ -364,6 +371,46 @@ function hasUnterminatedLiteral(text) {
     return quote !== null;
 }
 
+let cachedTypeScript;
+function loadTypeScript() {
+    if (cachedTypeScript !== undefined) return cachedTypeScript;
+    for (const candidate of [
+        'typescript',
+        path.join(REPOSITORY_ROOT, 'backend/node_modules/typescript'),
+        path.join(REPOSITORY_ROOT, 'frontend/node_modules/typescript'),
+    ]) {
+        try {
+            cachedTypeScript = require(candidate);
+            return cachedTypeScript;
+        } catch {
+            // Try the next local dependency root; absence is handled fail-closed.
+        }
+    }
+    cachedTypeScript = null;
+    return cachedTypeScript;
+}
+
+function publicSourceSyntaxError(relativePath, text) {
+    if (!/\.(?:[cm]?[jt]sx?)$/i.test(relativePath)) return null;
+    const typescript = loadTypeScript();
+    if (!typescript) return 'TypeScript parser dependency is unavailable';
+    const scriptKind = /\.tsx$/i.test(relativePath)
+        ? typescript.ScriptKind.TSX
+        : /\.jsx$/i.test(relativePath)
+            ? typescript.ScriptKind.JSX
+            : /\.m?js$/i.test(relativePath)
+                ? typescript.ScriptKind.JS
+                : typescript.ScriptKind.TS;
+    const sourceFile = typescript.createSourceFile(
+        relativePath,
+        text,
+        typescript.ScriptTarget.Latest,
+        true,
+        scriptKind,
+    );
+    return sourceFile.parseDiagnostics.length > 0 ? 'public source failed syntax parsing' : null;
+}
+
 function guardedClaimFindings(repositoryRoot, base, entries) {
     const findings = [];
     for (const entry of entries) {
@@ -379,7 +426,7 @@ function guardedClaimFindings(repositoryRoot, base, entries) {
                 findings.push(createFinding('UNPARSEABLE_PUBLIC_SURFACE', entry, 0, 'changed locale JSON could not be parsed; claim scanning fails closed'));
                 continue;
             }
-        } else if (/\.(?:[cm]?[jt]sx?|html?|md)$/i.test(entry.relativePath) && hasUnterminatedLiteral(currentText)) {
+        } else if (publicSourceSyntaxError(entry.relativePath, currentText) || hasUnterminatedLiteral(currentText)) {
             findings.push(createFinding('UNPARSEABLE_PUBLIC_SURFACE', entry, 0, 'changed public source contains an unterminated literal; claim scanning fails closed'));
             continue;
         }
