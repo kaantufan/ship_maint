@@ -204,6 +204,11 @@ test.describe('Accessibility core state contract', () => {
         for (const contract of ACCESSIBILITY_CORE_ROUTES) {
             if (contract.route !== '/login') {
                 await login(page, TEST_USERS.admin);
+                const greeting = page.locator('[role="dialog"][aria-labelledby="personal-assistant-title"]');
+                if (await greeting.isVisible()) {
+                    await greeting.getByRole('button', { name: /go to dashboard/i }).click();
+                    await expect(greeting).toBeHidden();
+                }
             }
             await page.goto(contract.route);
             await expect(page.locator('body')).toBeVisible();
@@ -211,6 +216,7 @@ test.describe('Accessibility core state contract', () => {
             // Bind axe to the rendered page state, not the transient empty shell.
             await expect(page.getByRole('main')).toBeVisible();
             await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
+            await expect(page.locator('#root')).not.toHaveAttribute('aria-hidden', 'true');
             const result = await new AxeBuilder({ page }).analyze();
             expect(result.incomplete, `${contract.route} axe incomplete`).toEqual([]);
             expect(result.violations, `${contract.route} axe violations`).toEqual([]);
