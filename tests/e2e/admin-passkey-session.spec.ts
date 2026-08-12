@@ -11,7 +11,20 @@ const platformAdminPassword = process.env.E2E_PLATFORM_ADMIN_PASSWORD ?? '';
 async function submitCredentials(page: Parameters<typeof attestGuardedAuditRuntime>[0]) {
     await page.getByLabel(/email/i).fill(platformAdminEmail);
     await page.getByLabel(/password/i).fill(platformAdminPassword);
+    const loginResponse = page.waitForResponse((response) => (
+        response.url().includes('/api/auth/admin/login')
+        && response.request().method() === 'POST'
+    ));
     await page.getByRole('button', { name: /sign in/i }).click();
+    const response = await loginResponse;
+    const body = await response.json() as {
+        success?: boolean;
+        data?: { recoveryRestricted?: boolean; requiresPasskey?: boolean };
+        error?: { code?: string; message?: string };
+    };
+    expect(response.status(), `admin password step failed: ${JSON.stringify(body.error ?? body)}`).toBe(200);
+    expect(body.success).toBe(true);
+    return body;
 }
 
 test.describe('admin passkey session bootstrap', () => {
@@ -40,7 +53,8 @@ test.describe('admin passkey session bootstrap', () => {
 
         try {
             await page.goto('/admin/login');
-            await submitCredentials(page);
+            const bootstrap = await submitCredentials(page);
+            expect(bootstrap.data?.recoveryRestricted).toBe(true);
             await expect(page).toHaveURL(/\/admin\/security$/);
 
             await page.getByRole('button', { name: /register a passkey|enroll/i }).click();
@@ -56,7 +70,8 @@ test.describe('admin passkey session bootstrap', () => {
             await page.getByRole('button', { name: /log out/i }).first().click();
             await expect(page).toHaveURL(/\/admin\/login$/);
 
-            await submitCredentials(page);
+            const challenge = await submitCredentials(page);
+            expect(challenge.data?.requiresPasskey).toBe(true);
             await expect(page.getByRole('heading', { name: /confirm your passkey|passkey/i })).toBeVisible();
             const meResponse = page.waitForResponse((response) => (
                 response.url().includes('/api/admin/me')
