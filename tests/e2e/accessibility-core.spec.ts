@@ -157,19 +157,22 @@ async function dismissAccessibilityOnboardingOverlay(
         return;
     }
 
-    const dismiss = tour.getByRole('button', {
-        name: /skip tour|turu atla|turu geç|close|kapat/i,
-    }).first();
-    const portalButtons = portal.locator('button');
-    if (await dismiss.count() > 0 && await dismiss.isVisible().catch(() => false)) {
-        await dismiss.click();
-    } else if (await portalButtons.count() > 0) {
-        // Some translated welcome steps expose an unnamed close icon first.
-        await portalButtons.first().click();
-    } else {
-        await page.keyboard.press('Escape');
-    }
+    const dismiss = portal.locator('button[data-action="close"]').first();
+    await expect(dismiss).toBeVisible();
+
+    const onboardingResult = await new AxeBuilder({ page })
+        .include('#react-joyride-portal')
+        .analyze();
+    expect(onboardingResult.incomplete, 'onboarding axe incomplete').toEqual([]);
+    expect(onboardingResult.violations, 'onboarding axe violations').toEqual([]);
+
+    await dismiss.click();
     await expect(tour).toBeHidden({ timeout: 3_000 });
+    // The auto-run timer is 500 ms. Waiting past it proves the completion
+    // state was persisted synchronously and the same principal cannot reopen
+    // the tour after the close animation settles.
+    await page.waitForTimeout(800);
+    await expect(tour).not.toBeVisible();
 }
 
 function requireLoopbackBrowser(

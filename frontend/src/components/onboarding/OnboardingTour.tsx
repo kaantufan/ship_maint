@@ -120,6 +120,10 @@ export default function OnboardingTour({ run: runProp, onComplete }: OnboardingT
     const handleClose = useCallback(() => {
         setIsRunning(false);
         setIsClosing(true);
+        // Persist completion before any route transition can unmount this
+        // component. The delay below is visual-only; it must never own the
+        // security/principal-scoped lifecycle state.
+        completeOnboarding();
 
         // Clear any existing close timer
         if (closeTimerRef.current) {
@@ -128,7 +132,6 @@ export default function OnboardingTour({ run: runProp, onComplete }: OnboardingT
 
         // Delay before completing to allow animations
         closeTimerRef.current = setTimeout(() => {
-            completeOnboarding();
             setIsClosing(false);
             onComplete?.();
         }, 300);

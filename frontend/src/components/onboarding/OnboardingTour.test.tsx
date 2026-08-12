@@ -99,6 +99,8 @@ describe('OnboardingTour lifecycle', () => {
         expect(warn).toHaveBeenCalledWith('Onboarding: Target not found for step 3, skipping...');
 
         act(() => state.props.onEvent({ action: 'skip', status: 'skipped' }));
+        expect(state.completeOnboarding).toHaveBeenCalledTimes(1);
+        expect(onComplete).not.toHaveBeenCalled();
         act(() => vi.advanceTimersByTime(300));
         expect(state.completeOnboarding).toHaveBeenCalledTimes(1);
         expect(onComplete).toHaveBeenCalledTimes(1);
@@ -117,8 +119,9 @@ describe('OnboardingTour lifecycle', () => {
         act(() => state.props.onEvent({ action: 'stop' }));
         expect(screen.getByTestId('joyride')).toHaveAttribute('data-run', 'false');
         act(() => state.props.onEvent({ status: 'finished' }));
+        expect(state.completeOnboarding).toHaveBeenCalledTimes(1);
         act(() => vi.advanceTimersByTime(300));
-        expect(state.completeOnboarding).toHaveBeenCalled();
+        expect(state.completeOnboarding).toHaveBeenCalledTimes(1);
     });
 
     afterEach(() => {
