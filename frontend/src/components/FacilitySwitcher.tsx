@@ -46,7 +46,7 @@ export default function FacilitySwitcher() {
     }
   }, [open]);
 
-  const { data } = useQuery({
+  const { data, isPending, isError } = useQuery({
     queryKey: queryKeys.facilities.all(),
     queryFn: facilitiesAPI.getAll,
     staleTime: 2 * 60 * 1000,
@@ -115,6 +115,8 @@ export default function FacilitySwitcher() {
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         aria-haspopup="listbox"
+        aria-busy={isPending}
+        disabled={isPending || isError || data === undefined}
         className="min-h-11 flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-sm transition-all duration-200 hover:bg-n-panel-alt/50"
         style={{ background: open ? 'rgb(var(--n-accent) / 0.12)' : 'transparent' }}
       >

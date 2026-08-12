@@ -48,6 +48,13 @@ function renderSwitcher() {
   );
 }
 
+async function openSwitcher() {
+  const trigger = await screen.findByRole('button', { name: /facilities\.selectFacility/i });
+  await waitFor(() => expect(trigger).toBeEnabled());
+  fireEvent.click(trigger);
+  return trigger;
+}
+
 function makeUser(userId: string, companyId: string): User {
   return {
     id: userId,
@@ -95,7 +102,7 @@ describe('FacilitySwitcher facility status boundary', () => {
   it('hides inactive/deleted rows and preserves status metadata on selection', async () => {
     renderSwitcher();
 
-    fireEvent.click(await screen.findByRole('button', { name: /facilities\.selectFacility/i }));
+    await openSwitcher();
     await waitFor(() => expect(screen.getByText('Active Facility')).toBeInTheDocument());
 
     expect(screen.queryByText('Inactive Facility')).not.toBeInTheDocument();
@@ -133,7 +140,7 @@ describe('FacilitySwitcher principal/data hydration ordering', () => {
 
   it('hydrates when facility data resolves before the authenticated principal', async () => {
     renderSwitcher();
-    fireEvent.click(await screen.findByRole('button', { name: /facilities\.selectFacility/i }));
+    await openSwitcher();
     await screen.findByRole('option', { name: /Audit A/i });
     expect(useFacilityStore.getState().currentFacility).toBeNull();
 
@@ -160,6 +167,31 @@ describe('FacilitySwitcher principal/data hydration ordering', () => {
     });
 
     await waitFor(() => expect(useFacilityStore.getState().currentFacilityId).toBe('facility-a'));
+  });
+
+  it('keeps the selector closed until the authoritative facility list is ready', async () => {
+    let resolveFacilities!: (value: { data: typeof facilities }) => void;
+    mockGetAll.mockReturnValue(new Promise((resolve) => {
+      resolveFacilities = resolve;
+    }));
+    act(() => {
+      useAuthStore.getState().login('access-a', 'refresh-a', makeUser('user-a', 'company-a'));
+    });
+
+    renderSwitcher();
+    const trigger = await screen.findByRole('button', { name: /facilities\.selectFacility/i });
+    expect(trigger).toBeDisabled();
+    expect(trigger).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(trigger);
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveFacilities({ data: facilities });
+    });
+    await waitFor(() => expect(trigger).toBeEnabled());
+    expect(trigger).toHaveAttribute('aria-busy', 'false');
+    fireEvent.click(trigger);
+    expect(await screen.findByRole('option', { name: /Audit A/i })).toBeVisible();
   });
 
   it('rehydrates isolated persisted selection when principal switches from A to B', async () => {
@@ -192,7 +224,7 @@ describe('FacilitySwitcher principal/data hydration ordering', () => {
 
   it('does not hydrate any facility while the authenticated principal is null', async () => {
     renderSwitcher();
-    fireEvent.click(await screen.findByRole('button', { name: /facilities\.selectFacility/i }));
+    await openSwitcher();
     await screen.findByRole('option', { name: /Audit A/i });
 
     expect(useAuthStore.getState().user).toBeNull();

@@ -374,6 +374,7 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
 export async function selectAuditFacility(page: Page, sector: string): Promise<string> {
     const trigger = page.locator('button[aria-haspopup="listbox"]').first();
     await expect(trigger).toBeVisible();
+    await expect(trigger).toBeEnabled();
     // One user action owns one state transition. Reading aria-expanded before
     // React commits can otherwise issue a second click that closes the menu.
     await trigger.click();

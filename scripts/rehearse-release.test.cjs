@@ -875,6 +875,7 @@ test('shared facility selector performs one semantic open action', async () => {
   );
   assert.equal((helper.match(/trigger\.click\(\)/g) ?? []).length, 1);
   assert.doesNotMatch(helper, /for \(let attempt|trigger\.getAttribute\('aria-expanded'\)/);
+  assert.ok(helper.indexOf('await expect(trigger).toBeEnabled()') < helper.indexOf('await trigger.click()'));
   assert.match(helper, /await expect\(trigger\)\.toHaveAttribute\('aria-expanded', 'true'\)/);
 });
 
