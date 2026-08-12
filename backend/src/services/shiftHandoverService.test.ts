@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
 import {
@@ -18,8 +19,18 @@ const actor = {
     role: UserRole.MANAGER,
 };
 
+function createRequestFingerprint(expectedVersion: number, criticalNote: string | null = null): string {
+    return createHash('sha256').update(JSON.stringify({
+        shiftId,
+        expectedVersion,
+        incomingUserId: 'incoming-1',
+        criticalNote,
+    })).digest('hex');
+}
+
 function mockDb() {
     const db: any = {
+        lockTrace: [],
         facility: {
             findFirst: vi.fn().mockResolvedValue({
                 id: facilityId,
@@ -76,7 +87,9 @@ function mockDb() {
                 revision: 1,
                 version: 1,
                 incomingUserId: 'incoming-1',
+                requestFingerprint: 'request-fingerprint',
                 acknowledgedAt: null,
+                acknowledgementRequestFingerprint: null,
             }),
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
@@ -89,6 +102,31 @@ function mockDb() {
                 { id: 'wo-2' },
             ]),
         },
+        $queryRaw: vi.fn().mockImplementation(async (query: any) => {
+            const sql = Array.isArray(query) ? query.join(' ') : query?.strings?.join(' ') ?? '';
+            db.lockTrace.push(sql);
+            if (sql.includes('pg_advisory_xact_lock')) return [];
+            if (sql.includes('FROM "facilities"')) {
+                return [await db.facility.findFirst()].filter(Boolean);
+            }
+            if (sql.includes('FROM "users"')) {
+                const incoming = await db.user.findFirst();
+                return [
+                    { id: actor.id, role: actor.role, isActive: true, deletedAt: null },
+                    incoming,
+                ].sort((left, right) => left.id.localeCompare(right.id));
+            }
+            if (sql.includes('FROM "facility_assignments"')) {
+                const assignment = await db.facilityAssignment.findFirst();
+                if (!assignment) return [];
+                return [actor.id, 'incoming-1']
+                    .sort()
+                    .map((userId) => ({ userId }));
+            }
+            if (sql.includes('FROM "shifts"')) return [await db.shift.findFirst()];
+            if (sql.includes('FROM "shift_handovers"')) return [await db.shiftHandover.findFirst()].filter(Boolean);
+            return [];
+        }),
         $transaction: vi.fn().mockImplementation(async (callback: any) => callback(db)),
     };
     return db;
@@ -157,6 +195,21 @@ describe('shift handover service contract', () => {
         expect(db.shift.create).not.toHaveBeenCalled();
     });
 
+    it('serializes facility timezone binding and shift creation in one transaction', async () => {
+        await createShift(db, {
+            facilityId,
+            startsAt: '2026-11-01T00:00:00-04:00',
+            endsAt: '2026-11-01T08:00:00-05:00',
+            timezone: 'America/New_York',
+        }, actor);
+
+        expect(db.$transaction).toHaveBeenCalledTimes(1);
+        expect(db.lockTrace.join('\n')).toContain('pg_advisory_xact_lock');
+        expect(db.lockTrace.join('\n')).toMatch(/FROM "facilities"[\s\S]*FOR UPDATE/);
+        expect(db.shift.findMany.mock.invocationCallOrder[0])
+            .toBeLessThan(db.shift.create.mock.invocationCallOrder[0]);
+    });
+
     it.each([UserRole.VIEWER, UserRole.REQUESTER])(
         'denies %s from creating a shift even when direct service entry bypasses middleware',
         async (role) => {
@@ -187,6 +240,7 @@ describe('shift handover service contract', () => {
     it('denies a technician with no assignment even when the facility is in the same tenant', async () => {
         db.facilityAssignment.findFirst.mockResolvedValue(null);
         await expect(createHandover(db, shiftId, {
+            incomingUserId: 'incoming-1',
             expectedVersion: 4,
             idempotencyKey: 'handover-unassigned',
         }, { ...actor, role: UserRole.TECHNICIAN })).rejects.toMatchObject({
@@ -207,11 +261,18 @@ describe('shift handover service contract', () => {
             id: shiftId,
             companyId,
             facilityId,
-            handovers: [{ id: handoverId, revision: 2 }],
+            handovers: [{
+                id: handoverId,
+                revision: 2,
+                requestFingerprint: 'internal-create-fingerprint',
+                acknowledgementRequestFingerprint: 'internal-ack-fingerprint',
+            }],
         }]);
         const rows = await listShifts(db, actor, { facilityId });
         expect(rows).toEqual([expect.objectContaining({ handover: { id: handoverId, revision: 2 } })]);
         expect(rows[0]).not.toHaveProperty('handovers');
+        expect(rows[0].handover).not.toHaveProperty('requestFingerprint');
+        expect(rows[0].handover).not.toHaveProperty('acknowledgementRequestFingerprint');
     });
 
     it('filters organization-wide shift lists through active, non-deleted facilities', async () => {
@@ -236,8 +297,128 @@ describe('shift handover service contract', () => {
         expect(db.shift.updateMany).not.toHaveBeenCalled();
     });
 
+    it('rejects a null incoming actor before entering the irreversible handover transaction', async () => {
+        await expect(createHandover(db, shiftId, {
+            incomingUserId: null as unknown as string,
+            expectedVersion: 4,
+            idempotencyKey: 'handover-missing-incoming',
+        }, actor)).rejects.toMatchObject({ code: 'HANDOVER_INCOMING_REQUIRED' });
+
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expect(db.shift.updateMany).not.toHaveBeenCalled();
+        expect(db.shiftHandover.create).not.toHaveBeenCalled();
+    });
+
+    it('rechecks locked active users, assignments and shift before the irreversible CAS', async () => {
+        db.$queryRaw.mockImplementation(async (query: any) => {
+            const sql = Array.isArray(query) ? query.join(' ') : query?.strings?.join(' ') ?? '';
+            db.lockTrace.push(sql);
+            if (sql.includes('pg_advisory_xact_lock')) return [];
+            if (sql.includes('FROM "facilities"')) return [{ id: facilityId }];
+            if (sql.includes('FROM "users"')) return [{
+                id: actor.id,
+                role: actor.role,
+                isActive: true,
+                deletedAt: null,
+            }];
+            if (sql.includes('FROM "facility_assignments"')) return [{ userId: actor.id }];
+            if (sql.includes('FROM "shifts"')) return [await db.shift.findFirst()];
+            return [];
+        });
+
+        await expect(createHandover(db, shiftId, {
+            incomingUserId: 'incoming-1',
+            expectedVersion: 4,
+            idempotencyKey: 'handover-revoked-in-transaction',
+        }, actor)).rejects.toMatchObject({ code: 'HANDOVER_INCOMING_NOT_ASSIGNED' });
+
+        expect(db.shift.updateMany).not.toHaveBeenCalled();
+        expect(db.shiftHandover.create).not.toHaveBeenCalled();
+        expect(db.shiftHandoverAudit.create).not.toHaveBeenCalled();
+    });
+
+    it('rechecks the active facility inside the handover transaction', async () => {
+        db.facility.findFirst.mockResolvedValueOnce(null);
+
+        await expect(createHandover(db, shiftId, {
+            incomingUserId: 'incoming-1',
+            expectedVersion: 4,
+            idempotencyKey: 'handover-inactive-facility',
+        }, actor)).rejects.toMatchObject({ code: 'FACILITY_NOT_FOUND' });
+
+        expect(db.$transaction).toHaveBeenCalledTimes(1);
+        expect(db.shift.updateMany).not.toHaveBeenCalled();
+        expect(db.shiftHandover.create).not.toHaveBeenCalled();
+    });
+
+    it('rechecks the outgoing actor role and active state inside the handover transaction', async () => {
+        db.$queryRaw.mockImplementation(async (query: any) => {
+            const sql = Array.isArray(query) ? query.join(' ') : query?.strings?.join(' ') ?? '';
+            if (sql.includes('pg_advisory_xact_lock')) return [];
+            if (sql.includes('FROM "facilities"')) return [{ id: facilityId }];
+            if (sql.includes('FROM "users"')) return [
+                { id: 'incoming-1', role: UserRole.TECHNICIAN, isActive: true, deletedAt: null },
+                { id: actor.id, role: UserRole.VIEWER, isActive: true, deletedAt: null },
+            ];
+            return [];
+        });
+
+        await expect(createHandover(db, shiftId, {
+            incomingUserId: 'incoming-1',
+            expectedVersion: 4,
+            idempotencyKey: 'handover-stale-outgoing-role',
+        }, actor)).rejects.toMatchObject({ code: 'HANDOVER_OUTGOING_INVALID' });
+
+        expect(db.shift.updateMany).not.toHaveBeenCalled();
+        expect(db.shiftHandover.create).not.toHaveBeenCalled();
+    });
+
+    it('rechecks the incoming facility assignment inside the handover transaction', async () => {
+        db.$queryRaw.mockImplementation(async (query: any) => {
+            const sql = Array.isArray(query) ? query.join(' ') : query?.strings?.join(' ') ?? '';
+            if (sql.includes('pg_advisory_xact_lock')) return [];
+            if (sql.includes('FROM "facilities"')) return [{ id: facilityId }];
+            if (sql.includes('FROM "users"')) return [
+                { id: 'incoming-1', role: UserRole.TECHNICIAN, isActive: true, deletedAt: null },
+                { id: actor.id, role: actor.role, isActive: true, deletedAt: null },
+            ];
+            if (sql.includes('FROM "facility_assignments"')) return [{ userId: actor.id }];
+            return [];
+        });
+
+        await expect(createHandover(db, shiftId, {
+            incomingUserId: 'incoming-1',
+            expectedVersion: 4,
+            idempotencyKey: 'handover-revoked-incoming-assignment',
+        }, actor)).rejects.toMatchObject({ code: 'FACILITY_ACCESS_DENIED' });
+
+        expect(db.shift.updateMany).not.toHaveBeenCalled();
+        expect(db.shiftHandover.create).not.toHaveBeenCalled();
+    });
+
+    it('uses the required deterministic lock order before CAS, handover and audit', async () => {
+        await createHandover(db, shiftId, {
+            incomingUserId: 'incoming-1',
+            expectedVersion: 4,
+            idempotencyKey: 'handover-lock-order',
+        }, actor);
+
+        const trace = db.lockTrace.join('\n');
+        expect(trace.indexOf('pg_advisory_xact_lock')).toBeLessThan(trace.indexOf('FROM "facilities"'));
+        expect(trace.indexOf('FROM "facilities"')).toBeLessThan(trace.indexOf('FROM "users"'));
+        expect(trace.indexOf('FROM "users"')).toBeLessThan(trace.indexOf('FROM "facility_assignments"'));
+        expect(trace.indexOf('FROM "facility_assignments"')).toBeLessThan(trace.indexOf('FROM "shifts"'));
+        expect(db.lockTrace.find((sql: string) => sql.includes('FROM "users"'))).toContain('ORDER BY "id"');
+        expect(db.lockTrace.find((sql: string) => sql.includes('FROM "facility_assignments"')))
+            .toContain('ORDER BY "userId"');
+        expect(db.shift.updateMany.mock.invocationCallOrder[0])
+            .toBeLessThan(db.shiftHandover.create.mock.invocationCallOrder[0]);
+        expect(db.shiftHandover.create.mock.invocationCallOrder[0])
+            .toBeLessThan(db.shiftHandoverAudit.create.mock.invocationCallOrder[0]);
+    });
+
     it.each([UserRole.VIEWER, UserRole.REQUESTER])(
-        'rejects an incoming %s who cannot acknowledge before a transaction starts',
+        'rejects an incoming %s who cannot acknowledge inside the locked transaction',
         async (role) => {
             db.user.findFirst.mockResolvedValueOnce({
                 id: 'incoming-1',
@@ -253,18 +434,19 @@ describe('shift handover service contract', () => {
                 idempotencyKey: `handover-role-${role}`,
             }, actor)).rejects.toMatchObject({ code: 'HANDOVER_INCOMING_ROLE_INVALID' });
 
-            expect(db.$transaction).not.toHaveBeenCalled();
+            expect(db.$transaction).toHaveBeenCalledTimes(1);
             expect(db.shift.updateMany).not.toHaveBeenCalled();
         },
     );
 
-    it('rejects a stale handover version before a transaction can make the shift irreversible', async () => {
+    it('rejects a stale handover version inside the transaction before irreversible writes', async () => {
         await expect(createHandover(db, shiftId, {
+            incomingUserId: 'incoming-1',
             expectedVersion: 3,
             idempotencyKey: 'handover-stale-preflight',
         }, actor)).rejects.toMatchObject({ code: 'OPTIMISTIC_LOCK' });
 
-        expect(db.$transaction).not.toHaveBeenCalled();
+        expect(db.$transaction).toHaveBeenCalledTimes(1);
         expect(db.shift.updateMany).not.toHaveBeenCalled();
         expect(db.shiftHandover.create).not.toHaveBeenCalled();
     });
@@ -300,6 +482,7 @@ describe('shift handover service contract', () => {
 
     it('uses a version predicate for handover creation and writes an immutable audit actor', async () => {
         await createHandover(db, shiftId, {
+            incomingUserId: 'incoming-1',
             expectedVersion: 4,
             idempotencyKey: 'handover-key-2',
         }, actor);
@@ -334,11 +517,15 @@ describe('shift handover service contract', () => {
             facilityId,
             shiftId,
             outgoingUserId: actor.id,
+            incomingUserId: 'incoming-1',
+            criticalNote: null,
+            requestFingerprint: createRequestFingerprint(4),
             idempotencyKey: 'handover-replay',
             revision: 1,
             version: 1,
         });
         const replay = await createHandover(db, shiftId, {
+            incomingUserId: 'incoming-1',
             expectedVersion: 4,
             idempotencyKey: 'handover-replay',
         }, actor);
@@ -352,12 +539,79 @@ describe('shift handover service contract', () => {
             facilityId,
             shiftId,
             outgoingUserId: 'other-user',
+            incomingUserId: 'incoming-1',
+            criticalNote: null,
+            requestFingerprint: createRequestFingerprint(4),
             idempotencyKey: 'handover-replay',
         });
         await expect(createHandover(db, shiftId, {
+            incomingUserId: 'incoming-1',
             expectedVersion: 4,
             idempotencyKey: 'handover-replay',
         }, actor)).rejects.toMatchObject({ statusCode: 409, code: 'IDEMPOTENCY_KEY_REUSED' });
+    });
+
+    it('fails closed when a handover idempotency key is reused with different payload', async () => {
+        db.shiftHandover.findFirst.mockResolvedValue({
+            id: handoverId,
+            companyId,
+            facilityId,
+            shiftId,
+            outgoingUserId: actor.id,
+            incomingUserId: 'incoming-1',
+            criticalNote: 'Original note',
+            requestFingerprint: createRequestFingerprint(4, 'Original note'),
+            idempotencyKey: 'handover-payload-key',
+            revision: 1,
+            version: 1,
+        });
+
+        await expect(createHandover(db, shiftId, {
+            incomingUserId: 'incoming-1',
+            criticalNote: 'Different note',
+            expectedVersion: 4,
+            idempotencyKey: 'handover-payload-key',
+        }, actor)).rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_MISMATCH' });
+    });
+
+    it('turns a same-key handover CAS loser into the committed replay', async () => {
+        db.shift.updateMany.mockResolvedValueOnce({ count: 0 });
+        db.shiftHandover.findFirst
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce({
+                id: handoverId,
+                companyId,
+                facilityId,
+                shiftId,
+                outgoingUserId: actor.id,
+                incomingUserId: 'incoming-1',
+                criticalNote: null,
+                requestFingerprint: createRequestFingerprint(4),
+                idempotencyKey: 'handover-cas-replay',
+                revision: 1,
+                version: 1,
+            });
+
+        await expect(createHandover(db, shiftId, {
+            incomingUserId: 'incoming-1',
+            expectedVersion: 4,
+            idempotencyKey: 'handover-cas-replay',
+        }, actor)).resolves.toMatchObject({ id: handoverId, replayed: true });
+    });
+
+    it('propagates a late audit failure so the enclosing transaction can roll back every write', async () => {
+        db.shiftHandoverAudit.create.mockRejectedValueOnce(new Error('injected audit failure'));
+
+        await expect(createHandover(db, shiftId, {
+            incomingUserId: 'incoming-1',
+            expectedVersion: 4,
+            idempotencyKey: 'handover-audit-rollback',
+        }, actor)).rejects.toThrow('injected audit failure');
+
+        expect(db.shift.updateMany).toHaveBeenCalledTimes(1);
+        expect(db.shiftHandover.create).toHaveBeenCalledTimes(1);
+        expect(db.shiftHandoverAudit.create).toHaveBeenCalledTimes(1);
     });
 
     it('rejects a stale handover version before writing or accepting an acknowledgement', async () => {
@@ -412,11 +666,91 @@ describe('shift handover service contract', () => {
             acknowledgementIdempotencyKey: 'ack-key-1',
         });
         const replay = await acknowledgeHandover(db, handoverId, {
-            expectedVersion: 2,
+            expectedVersion: 1,
             idempotencyKey: 'ack-key-1',
         }, { ...actor, id: 'incoming-1', role: UserRole.TECHNICIAN });
         expect(replay.replayed).toBe(true);
         expect(db.shiftHandover.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('turns a same-key acknowledgement CAS loser into the committed replay', async () => {
+        const incomingActor = { ...actor, id: 'incoming-1', role: UserRole.TECHNICIAN };
+        db.shiftHandover.updateMany.mockResolvedValueOnce({ count: 0 });
+        db.shiftHandover.findFirst
+            .mockResolvedValueOnce({
+                id: handoverId,
+                companyId,
+                facilityId,
+                shiftId,
+                incomingUserId: incomingActor.id,
+                version: 1,
+                acknowledgedAt: null,
+                acknowledgementIdempotencyKey: null,
+            })
+            .mockResolvedValueOnce({
+                id: handoverId,
+                companyId,
+                facilityId,
+                shiftId,
+                incomingUserId: incomingActor.id,
+                version: 2,
+                acknowledgedAt: new Date('2026-08-12T10:00:00.000Z'),
+                acknowledgementIdempotencyKey: 'ack-cas-replay',
+                acknowledgementRequestFingerprint: null,
+            });
+
+        await expect(acknowledgeHandover(db, handoverId, {
+            expectedVersion: 1,
+            idempotencyKey: 'ack-cas-replay',
+        }, incomingActor)).resolves.toMatchObject({ id: handoverId, replayed: true });
+    });
+
+    it('locks the handover before ACK authorization and persists audit after its CAS', async () => {
+        const incomingActor = { ...actor, id: 'incoming-1', role: UserRole.TECHNICIAN };
+        db.shiftHandover.findFirst.mockResolvedValue({
+            id: handoverId,
+            companyId,
+            facilityId,
+            shiftId,
+            revision: 1,
+            incomingUserId: incomingActor.id,
+            version: 1,
+            acknowledgedAt: null,
+            acknowledgementIdempotencyKey: null,
+        });
+
+        const result = await acknowledgeHandover(db, handoverId, {
+            expectedVersion: 1,
+            idempotencyKey: 'ack-lock-order',
+        }, incomingActor);
+
+        expect(result).not.toHaveProperty('requestFingerprint');
+        expect(result).not.toHaveProperty('acknowledgementRequestFingerprint');
+        const trace = db.lockTrace.join('\n');
+        expect(trace.indexOf('FROM "shift_handovers"')).toBeLessThan(trace.indexOf('pg_advisory_xact_lock'));
+        expect(db.shiftHandover.updateMany.mock.invocationCallOrder[0])
+            .toBeLessThan(db.shiftHandoverAudit.create.mock.invocationCallOrder[0]);
+    });
+
+    it('fails closed when an acknowledgement key is replayed with another expected version', async () => {
+        const incomingActor = { ...actor, id: 'incoming-1', role: UserRole.TECHNICIAN };
+        db.shiftHandover.findFirst.mockResolvedValue({
+            id: handoverId,
+            companyId,
+            facilityId,
+            shiftId,
+            revision: 1,
+            incomingUserId: incomingActor.id,
+            version: 2,
+            acknowledgedAt: new Date('2026-08-12T10:00:00.000Z'),
+            acknowledgementIdempotencyKey: 'ack-payload-key',
+            acknowledgementRequestFingerprint: null,
+        });
+
+        await expect(acknowledgeHandover(db, handoverId, {
+            expectedVersion: 2,
+            idempotencyKey: 'ack-payload-key',
+        }, incomingActor)).rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_MISMATCH' });
     });
 
     it('does not allow a client to move a shift backwards through an invalid status transition', async () => {

@@ -83,7 +83,7 @@ router.post('/:id/handover', authenticate, requireRole('TECHNICIAN'), async (req
         const actor = req.user!;
         const db = getTenantPrisma(actor.companyId);
         const input: CreateHandoverInput = {
-            incomingUserId: text(req.body?.incomingUserId),
+            incomingUserId: req.body?.incomingUserId,
             criticalNote: text(req.body?.criticalNote),
             expectedVersion: req.body?.expectedVersion,
             idempotencyKey: req.body?.idempotencyKey,

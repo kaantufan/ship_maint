@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../utils/errors';
 
 export type ShiftActor = {
@@ -19,7 +20,7 @@ export type ShiftStatusInput = {
 };
 
 export type CreateHandoverInput = {
-    incomingUserId?: string;
+    incomingUserId: string;
     criticalNote?: string;
     expectedVersion: number;
     idempotencyKey: string;
@@ -89,6 +90,22 @@ function normalizedIdempotencyKey(value: unknown): string {
         throw new ShiftValidationError('idempotencyKey must be between 1 and 128 characters', 'INVALID_IDEMPOTENCY_KEY');
     }
     return key;
+}
+
+function normalizedCriticalNote(value: unknown): string | null {
+    return typeof value === 'string' ? value.trim().slice(0, 5000) || null : null;
+}
+
+function requestFingerprint(value: Record<string, unknown>): string {
+    return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+function publicHandover(handover: any): any {
+    if (!handover) return handover;
+    const publicFields = { ...handover };
+    delete publicFields.requestFingerprint;
+    delete publicFields.acknowledgementRequestFingerprint;
+    return publicFields;
 }
 
 function normalizeTimezone(timezone: unknown): string {
@@ -181,6 +198,134 @@ async function assertFacilityAccess(db: TenantDb, actor: ShiftActor, facilityId:
     if (!assignment) throw new ShiftAccessError();
 }
 
+async function lockFacilityBoundary(tx: TenantDb, companyId: string, facilityId: string): Promise<void> {
+    await tx.$queryRaw`
+        SELECT pg_advisory_xact_lock(hashtextextended(${companyId} || ':' || ${facilityId}, 0))
+    `;
+    const facilities = await tx.$queryRaw`
+        SELECT "id"
+        FROM "facilities"
+        WHERE "companyId" = ${companyId}
+          AND "id" = ${facilityId}
+          AND "isActive" = TRUE
+          AND "deletedAt" IS NULL
+        FOR UPDATE
+    ` as Array<{ id: string }>;
+    if (facilities.length !== 1) {
+        throw new NotFoundError('Facility not found', 'FACILITY_NOT_FOUND');
+    }
+}
+
+type LockedUser = { id: string; role: string; isActive: boolean; deletedAt: Date | null };
+
+async function lockHandoverUsers(
+    tx: TenantDb,
+    companyId: string,
+    outgoingUserId: string,
+    incomingUserId: string,
+): Promise<Map<string, LockedUser>> {
+    const users = await tx.$queryRaw`
+        SELECT "id", "role"::text AS "role", "isActive", "deletedAt"
+        FROM "users"
+        WHERE "companyId" = ${companyId}
+          AND "id" IN (${outgoingUserId}, ${incomingUserId})
+        ORDER BY "id"
+        FOR UPDATE
+    ` as LockedUser[];
+    return new Map(users.map((user) => [user.id, user]));
+}
+
+async function lockSingleUser(tx: TenantDb, companyId: string, userId: string): Promise<LockedUser | null> {
+    const users = await tx.$queryRaw`
+        SELECT "id", "role"::text AS "role", "isActive", "deletedAt"
+        FROM "users"
+        WHERE "companyId" = ${companyId}
+          AND "id" = ${userId}
+        ORDER BY "id"
+        FOR UPDATE
+    ` as LockedUser[];
+    return users[0] ?? null;
+}
+
+async function lockFacilityAssignments(
+    tx: TenantDb,
+    companyId: string,
+    facilityId: string,
+    userIds: string[],
+): Promise<Set<string>> {
+    const ordered = [...userIds].sort();
+    const firstUserId = ordered[0];
+    const secondUserId = ordered[1] ?? ordered[0];
+    const assignments = await tx.$queryRaw`
+        SELECT "userId"
+        FROM "facility_assignments"
+        WHERE "companyId" = ${companyId}
+          AND "facilityId" = ${facilityId}
+          AND "userId" IN (${firstUserId}, ${secondUserId})
+        ORDER BY "userId"
+        FOR UPDATE
+    ` as Array<{ userId: string }>;
+    return new Set(assignments.map((assignment) => assignment.userId));
+}
+
+function isActiveOperator(user: LockedUser | null | undefined): user is LockedUser {
+    return Boolean(user && user.isActive && !user.deletedAt && SHIFT_OPERATOR_ROLES.has(user.role));
+}
+
+async function lockShift(
+    tx: TenantDb,
+    companyId: string,
+    facilityId: string,
+    shiftId: string,
+): Promise<any> {
+    const shifts = await tx.$queryRaw`
+        SELECT "id", "companyId", "facilityId", "startsAt", "endsAt", "timezone",
+               "status"::text AS "status", "version", "createdById", "createdAt", "updatedAt"
+        FROM "shifts"
+        WHERE "companyId" = ${companyId}
+          AND "facilityId" = ${facilityId}
+          AND "id" = ${shiftId}
+        FOR UPDATE
+    ` as any[];
+    if (shifts.length !== 1) throw new NotFoundError('Shift not found', 'SHIFT_NOT_FOUND');
+    return shifts[0];
+}
+
+async function lockHandover(tx: TenantDb, companyId: string, handoverId: string): Promise<any> {
+    const handovers = await tx.$queryRaw`
+        SELECT *
+        FROM "shift_handovers"
+        WHERE "companyId" = ${companyId}
+          AND "id" = ${handoverId}
+        FOR UPDATE
+    ` as any[];
+    if (handovers.length !== 1) throw new NotFoundError('Handover not found', 'HANDOVER_NOT_FOUND');
+    return handovers[0];
+}
+
+function replayHandover(existing: any, actorId: string, fingerprint: string): any {
+    if (existing.outgoingUserId !== actorId) {
+        throw new ShiftConflictError('The idempotency key belongs to another actor', 'IDEMPOTENCY_KEY_REUSED');
+    }
+    if (existing.requestFingerprint !== fingerprint) {
+        throw new ShiftConflictError('The idempotency key was reused with a different payload', 'IDEMPOTENCY_PAYLOAD_MISMATCH');
+    }
+    return { ...publicHandover(existing), replayed: true };
+}
+
+function replayAcknowledgement(existing: any, actorId: string, fingerprint: string, expectedVersion: number): any {
+    if (existing.incomingUserId !== actorId) {
+        throw new ForbiddenError('Only the assigned incoming actor can acknowledge this handover', 'HANDOVER_ACK_ACTOR_REQUIRED');
+    }
+    const payloadMatches = existing.acknowledgementRequestFingerprint
+        ? existing.acknowledgementRequestFingerprint === fingerprint
+        : existing.version === expectedVersion + 1;
+    if (!payloadMatches) {
+        throw new ShiftConflictError('The idempotency key was reused with a different payload', 'IDEMPOTENCY_PAYLOAD_MISMATCH');
+    }
+    return { ...publicHandover(existing), replayed: true };
+}
+
 async function getShiftForActor(db: TenantDb, shiftId: string, actor: ShiftActor): Promise<any> {
     const shift = await db.shift.findFirst({
         where: { id: shiftId, companyId: actor.companyId },
@@ -234,7 +379,7 @@ export async function listShifts(
         const { handovers, ...withoutHistory } = shift;
         return {
             ...withoutHistory,
-            handover: handovers?.[0] ?? null,
+            handover: publicHandover(handovers?.[0] ?? null),
         };
     });
 }
@@ -256,32 +401,43 @@ export async function createShift(
     if (endsAt <= startsAt) {
         throw new ShiftValidationError('endsAt must be after startsAt', 'INVALID_SHIFT_TIME');
     }
-    await assertFacilityAccess(db, actor, input.facilityId);
+    return db.$transaction(async (tx: TenantDb) => {
+        await lockFacilityBoundary(tx, actor.companyId, input.facilityId);
+        if (!ADMIN_ROLES.has(actor.role)) {
+            const assignments = await lockFacilityAssignments(
+                tx,
+                actor.companyId,
+                input.facilityId,
+                [actor.id],
+            );
+            if (!assignments.has(actor.id)) throw new ShiftAccessError();
+        }
 
-    // Facility has no canonical timezone column yet. Bind it fail-closed to the
-    // canonical timezone already used by any shift at that facility.
-    const facilityTimezones = await db.shift.findMany({
-        where: { companyId: actor.companyId, facilityId: input.facilityId },
-        distinct: ['timezone'],
-        select: { timezone: true },
-    });
-    if (facilityTimezones.some((row: { timezone: string }) => normalizeTimezone(row.timezone) !== timezone)) {
-        throw new ShiftValidationError(
-            'Shift timezone does not match the timezone already bound to this facility',
-            'SHIFT_TIMEZONE_MISMATCH',
-        );
-    }
+        // The locked facility row serializes the first binding and every later
+        // check without introducing a second source of timezone truth.
+        const facilityTimezones = await tx.shift.findMany({
+            where: { companyId: actor.companyId, facilityId: input.facilityId },
+            distinct: ['timezone'],
+            select: { timezone: true },
+        });
+        if (facilityTimezones.some((row: { timezone: string }) => normalizeTimezone(row.timezone) !== timezone)) {
+            throw new ShiftValidationError(
+                'Shift timezone does not match the timezone already bound to this facility',
+                'SHIFT_TIMEZONE_MISMATCH',
+            );
+        }
 
-    return db.shift.create({
-        data: {
-            companyId: actor.companyId,
-            facilityId: input.facilityId,
-            startsAt,
-            endsAt,
-            timezone,
-            version: 1,
-            createdById: actor.id,
-        },
+        return tx.shift.create({
+            data: {
+                companyId: actor.companyId,
+                facilityId: input.facilityId,
+                startsAt,
+                endsAt,
+                timezone,
+                version: 1,
+                createdById: actor.id,
+            },
+        });
     });
 }
 
@@ -328,73 +484,100 @@ export async function createHandover(
     assertRole(actor, SHIFT_OPERATOR_ROLES);
     assertPositiveVersion(input?.expectedVersion);
     const idempotencyKey = normalizedIdempotencyKey(input?.idempotencyKey);
-    const shift = await getShiftForActor(db, shiftId, actor);
-
-    const existing = await db.shiftHandover.findFirst({
-        where: { companyId: actor.companyId, shiftId, idempotencyKey },
-    });
-    if (existing) {
-        if (existing.outgoingUserId !== actor.id) {
-            throw new ShiftConflictError('The idempotency key belongs to another actor', 'IDEMPOTENCY_KEY_REUSED');
-        }
-        return { ...existing, replayed: true };
+    if (typeof input?.incomingUserId !== 'string' || !input.incomingUserId.trim()) {
+        throw new ShiftValidationError('incomingUserId is required', 'HANDOVER_INCOMING_REQUIRED');
     }
-
-    if (!['PLANNED', 'ACTIVE'].includes(shift.status)) {
-        throw new ShiftConflictError('Only planned or active shifts can be handed over', 'INVALID_STATUS_TRANSITION');
+    const incomingUserId = input.incomingUserId.trim();
+    if (incomingUserId === actor.id) {
+        throw new ShiftValidationError(
+            'Incoming actor must be different from the outgoing actor',
+            'HANDOVER_INCOMING_SAME_AS_OUTGOING',
+        );
     }
-    if (shift.version !== input.expectedVersion) throw new OptimisticLockError();
-
-    if (input.incomingUserId !== undefined) {
-        if (input.incomingUserId === actor.id) {
-            throw new ShiftValidationError(
-                'Incoming actor must be different from the outgoing actor',
-                'HANDOVER_INCOMING_SAME_AS_OUTGOING',
-            );
-        }
-        const incoming = await db.user.findFirst({
-            where: {
-                id: input.incomingUserId,
-                companyId: actor.companyId,
-                isActive: true,
-                deletedAt: null,
-            },
-            select: { id: true, role: true },
-        });
-        if (!incoming) throw new ShiftValidationError('Incoming actor is not active in this tenant', 'HANDOVER_INCOMING_NOT_ASSIGNED');
-        if (!SHIFT_OPERATOR_ROLES.has(incoming.role)) {
-            throw new ShiftValidationError(
-                'Incoming actor must have at least the technician role to acknowledge',
-                'HANDOVER_INCOMING_ROLE_INVALID',
-            );
-        }
-        const incomingAssignment = await db.facilityAssignment.findFirst({
-            where: { userId: input.incomingUserId, facilityId: shift.facilityId, companyId: actor.companyId },
-            select: { userId: true },
-        });
-        if (!incomingAssignment) throw new ShiftAccessError('Incoming actor is not assigned to this facility');
-    }
-
-    const openWorkOrders = await db.workOrder.findMany({
-        where: {
-            companyId: actor.companyId,
-            facilityId: shift.facilityId,
-            status: { in: [...OPEN_WORK_ORDER_STATUSES] },
-            deletedAt: null,
-        },
-        select: { id: true },
-        orderBy: { dueDate: 'asc' },
+    const criticalNote = normalizedCriticalNote(input.criticalNote);
+    const fingerprint = requestFingerprint({
+        shiftId,
+        expectedVersion: input.expectedVersion,
+        incomingUserId,
+        criticalNote,
     });
-    const openWorkOrderIds = openWorkOrders.map((row: { id: string }) => row.id);
-    const latest = await db.shiftHandover.findFirst({
-        where: { companyId: actor.companyId, shiftId },
-        orderBy: { revision: 'desc' },
-        select: { revision: true },
+    const shiftHint = await db.shift.findFirst({
+        where: { id: shiftId, companyId: actor.companyId },
+        select: { facilityId: true },
     });
-    const revision = (latest?.revision ?? 0) + 1;
+    if (!shiftHint) throw new NotFoundError('Shift not found', 'SHIFT_NOT_FOUND');
 
     try {
         return await db.$transaction(async (tx: TenantDb) => {
+            await lockFacilityBoundary(tx, actor.companyId, shiftHint.facilityId);
+
+            const users = await lockHandoverUsers(
+                tx,
+                actor.companyId,
+                actor.id,
+                incomingUserId,
+            );
+            const outgoing = users.get(actor.id);
+            if (!isActiveOperator(outgoing)) {
+                throw new ForbiddenError('Outgoing actor is not an active shift operator', 'HANDOVER_OUTGOING_INVALID');
+            }
+            const incoming = users.get(incomingUserId);
+            if (!incoming || !incoming.isActive || incoming.deletedAt) {
+                throw new ShiftValidationError(
+                    'Incoming actor is not active in this tenant',
+                    'HANDOVER_INCOMING_NOT_ASSIGNED',
+                );
+            }
+            if (!SHIFT_OPERATOR_ROLES.has(incoming.role)) {
+                throw new ShiftValidationError(
+                    'Incoming actor must have at least the technician role to acknowledge',
+                    'HANDOVER_INCOMING_ROLE_INVALID',
+                );
+            }
+
+            const assignments = await lockFacilityAssignments(
+                tx,
+                actor.companyId,
+                shiftHint.facilityId,
+                [actor.id, incomingUserId],
+            );
+            if (!ADMIN_ROLES.has(outgoing.role) && !assignments.has(actor.id)) {
+                throw new ShiftAccessError();
+            }
+            if (!assignments.has(incomingUserId)) {
+                throw new ShiftAccessError('Incoming actor is not assigned to this facility');
+            }
+
+            const shift = await lockShift(tx, actor.companyId, shiftHint.facilityId, shiftId);
+            const existing = await tx.shiftHandover.findFirst({
+                where: { companyId: actor.companyId, shiftId, idempotencyKey },
+            });
+            if (existing) {
+                return replayHandover(existing, actor.id, fingerprint);
+            }
+            if (!['PLANNED', 'ACTIVE'].includes(shift.status)) {
+                throw new ShiftConflictError('Only planned or active shifts can be handed over', 'INVALID_STATUS_TRANSITION');
+            }
+            if (shift.version !== input.expectedVersion) throw new OptimisticLockError();
+
+            const openWorkOrders = await tx.workOrder.findMany({
+                where: {
+                    companyId: actor.companyId,
+                    facilityId: shift.facilityId,
+                    status: { in: [...OPEN_WORK_ORDER_STATUSES] },
+                    deletedAt: null,
+                },
+                select: { id: true },
+                orderBy: { dueDate: 'asc' },
+            });
+            const openWorkOrderIds = openWorkOrders.map((row: { id: string }) => row.id);
+            const latest = await tx.shiftHandover.findFirst({
+                where: { companyId: actor.companyId, shiftId },
+                orderBy: { revision: 'desc' },
+                select: { revision: true },
+            });
+            const revision = (latest?.revision ?? 0) + 1;
+
             const shifted = await tx.shift.updateMany({
                 where: {
                     id: shiftId,
@@ -415,10 +598,11 @@ export async function createHandover(
                     revision,
                     version: 1,
                     outgoingUserId: actor.id,
-                    incomingUserId: input.incomingUserId ?? null,
+                    incomingUserId,
                     openWorkOrderIds,
-                    criticalNote: typeof input.criticalNote === 'string' ? input.criticalNote.trim().slice(0, 5000) || null : null,
+                    criticalNote,
                     idempotencyKey,
+                    requestFingerprint: fingerprint,
                 },
             });
             await tx.shiftHandoverAudit.create({
@@ -430,18 +614,20 @@ export async function createHandover(
                     revision,
                     action: 'CREATED',
                     actorId: actor.id,
-                    metadata: { openWorkOrderIds, incomingUserId: input.incomingUserId ?? null },
+                    metadata: { openWorkOrderIds, incomingUserId },
                 },
             });
-            return { ...handover, replayed: false };
+            return { ...publicHandover(handover), replayed: false };
         });
     } catch (error) {
-        if ((error as { code?: string })?.code === 'P2002') {
+        if ((error as { code?: string })?.code === 'P2002' || error instanceof OptimisticLockError) {
             const replay = await db.shiftHandover.findFirst({
                 where: { companyId: actor.companyId, shiftId, idempotencyKey },
             });
-            if (replay?.outgoingUserId === actor.id) return { ...replay, replayed: true };
-            throw new ShiftConflictError('The idempotency key belongs to another actor', 'IDEMPOTENCY_KEY_REUSED');
+            if (replay) return replayHandover(replay, actor.id, fingerprint);
+            if ((error as { code?: string })?.code === 'P2002') {
+                throw new ShiftConflictError('The idempotency key belongs to another command', 'IDEMPOTENCY_KEY_REUSED');
+            }
         }
         throw error;
     }
@@ -456,59 +642,95 @@ export async function acknowledgeHandover(
     assertRole(actor, SHIFT_OPERATOR_ROLES);
     assertPositiveVersion(input?.expectedVersion);
     const idempotencyKey = normalizedIdempotencyKey(input?.idempotencyKey);
-    const handover = await db.shiftHandover.findFirst({
-        where: { id: handoverId, companyId: actor.companyId },
-    });
-    if (!handover) throw new NotFoundError('Handover not found', 'HANDOVER_NOT_FOUND');
-    await assertFacilityAccess(db, actor, handover.facilityId);
-    if (handover.incomingUserId !== actor.id) {
-        throw new ForbiddenError('Only the assigned incoming actor can acknowledge this handover', 'HANDOVER_ACK_ACTOR_REQUIRED');
-    }
-    if (handover.acknowledgementIdempotencyKey === idempotencyKey) {
-        return { ...handover, replayed: true };
-    }
-    if (handover.acknowledgedAt) {
-        throw new ShiftConflictError('This handover has already been acknowledged', 'HANDOVER_ALREADY_ACKNOWLEDGED');
-    }
+    const fingerprint = requestFingerprint({ handoverId, expectedVersion: input.expectedVersion });
 
-    const acknowledgedAt = new Date();
-    await db.$transaction(async (tx: TenantDb) => {
-        const update = await tx.shiftHandover.updateMany({
-            where: {
-                id: handoverId,
-                companyId: actor.companyId,
-                facilityId: handover.facilityId,
-                version: input.expectedVersion,
-                acknowledgedAt: null,
-            },
-            data: {
+    try {
+        return await db.$transaction(async (tx: TenantDb) => {
+            const handover = await lockHandover(tx, actor.companyId, handoverId);
+            if (handover.incomingUserId !== actor.id) {
+                throw new ForbiddenError(
+                    'Only the assigned incoming actor can acknowledge this handover',
+                    'HANDOVER_ACK_ACTOR_REQUIRED',
+                );
+            }
+            if (handover.acknowledgementIdempotencyKey === idempotencyKey) {
+                return replayAcknowledgement(handover, actor.id, fingerprint, input.expectedVersion);
+            }
+            if (handover.acknowledgedAt) {
+                throw new ShiftConflictError('This handover has already been acknowledged', 'HANDOVER_ALREADY_ACKNOWLEDGED');
+            }
+
+            await lockFacilityBoundary(tx, actor.companyId, handover.facilityId);
+            const lockedActor = await lockSingleUser(tx, actor.companyId, actor.id);
+            if (!isActiveOperator(lockedActor)) {
+                throw new ForbiddenError('Incoming actor is not an active shift operator', 'HANDOVER_ACK_ACTOR_INVALID');
+            }
+            if (!ADMIN_ROLES.has(lockedActor.role)) {
+                const assignments = await lockFacilityAssignments(
+                    tx,
+                    actor.companyId,
+                    handover.facilityId,
+                    [actor.id],
+                );
+                if (!assignments.has(actor.id)) throw new ShiftAccessError();
+            }
+
+            if (handover.version !== input.expectedVersion) {
+                throw new OptimisticLockError('The handover was modified by another user.');
+            }
+
+            const acknowledgedAt = new Date();
+            const update = await tx.shiftHandover.updateMany({
+                where: {
+                    id: handoverId,
+                    companyId: actor.companyId,
+                    facilityId: handover.facilityId,
+                    version: input.expectedVersion,
+                    acknowledgedAt: null,
+                },
+                data: {
+                    acknowledgedAt,
+                    acknowledgedById: actor.id,
+                    acknowledgementIdempotencyKey: idempotencyKey,
+                    acknowledgementRequestFingerprint: fingerprint,
+                    version: { increment: 1 },
+                },
+            });
+            if (update.count !== 1) throw new OptimisticLockError('The handover was modified by another user.');
+
+            await tx.shiftHandoverAudit.create({
+                data: {
+                    companyId: actor.companyId,
+                    facilityId: handover.facilityId,
+                    shiftId: handover.shiftId,
+                    handoverId,
+                    revision: handover.revision,
+                    action: 'ACKNOWLEDGED',
+                    actorId: actor.id,
+                    metadata: { expectedVersion: input.expectedVersion, idempotencyKey },
+                },
+            });
+            return {
+                ...publicHandover(handover),
                 acknowledgedAt,
                 acknowledgedById: actor.id,
                 acknowledgementIdempotencyKey: idempotencyKey,
-                version: { increment: 1 },
-            },
+                version: input.expectedVersion + 1,
+                replayed: false,
+            };
         });
-        if (update.count !== 1) throw new OptimisticLockError('The handover was modified by another user.');
-
-        await tx.shiftHandoverAudit.create({
-            data: {
-                companyId: actor.companyId,
-                facilityId: handover.facilityId,
-                shiftId: handover.shiftId,
-                handoverId,
-                revision: handover.revision,
-                action: 'ACKNOWLEDGED',
-                actorId: actor.id,
-                metadata: { expectedVersion: input.expectedVersion, idempotencyKey },
-            },
-        });
-    });
-    return {
-        ...handover,
-        acknowledgedAt,
-        acknowledgedById: actor.id,
-        acknowledgementIdempotencyKey: idempotencyKey,
-        version: input.expectedVersion + 1,
-        replayed: false,
-    };
+    } catch (error) {
+        if ((error as { code?: string })?.code === 'P2002' || error instanceof OptimisticLockError) {
+            const replay = await db.shiftHandover.findFirst({
+                where: { id: handoverId, companyId: actor.companyId },
+            });
+            if (replay?.acknowledgementIdempotencyKey === idempotencyKey) {
+                return replayAcknowledgement(replay, actor.id, fingerprint, input.expectedVersion);
+            }
+            if ((error as { code?: string })?.code === 'P2002') {
+                throw new ShiftConflictError('The idempotency key belongs to another command', 'IDEMPOTENCY_KEY_REUSED');
+            }
+        }
+        throw error;
+    }
 }
