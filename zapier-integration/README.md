@@ -1,6 +1,7 @@
 # Neryth Zapier Integration
 
-Connect Neryth CMMS with 5000+ apps via Zapier.
+Connect Neryth CMMS with 5000+ apps via Zapier (private beta only; provider
+review and explicit publish approval are required).
 
 ## Triggers
 
@@ -36,10 +37,8 @@ zapier login
 npm test
 ```
 
-5. Deploy:
-```bash
-zapier push
-```
+5. Do not publish from this repository session. Run the private-beta contract
+review and obtain a separate provider approval before any `zapier push`.
 
 ## API Configuration
 

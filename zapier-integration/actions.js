@@ -15,12 +15,14 @@ const actions = {
         { key: 'partId', label: 'Part ID', type: 'string' },
         { key: 'assignedToId', label: 'Assign To (User ID)', type: 'string' },
         { key: 'dueDate', label: 'Due Date', type: 'datetime' },
+        { key: 'idempotencyKey', label: 'Idempotency Key', type: 'string', required: true, helpText: 'Stable key reused for a retry of the same action.' },
       ],
       perform: async (z, bundle) => {
         const response = await z.request({
           url: `${bundle.authData.apiUrl}/work-orders`,
           method: 'POST',
           body: bundle.inputData,
+          headers: { 'Idempotency-Key': bundle.inputData.idempotencyKey },
         });
         return response.data;
       },
@@ -45,12 +47,14 @@ const actions = {
       inputFields: [
         { key: 'workOrderId', label: 'Work Order ID', type: 'string', required: true },
         { key: 'status', label: 'New Status', type: 'string', required: true, choices: ['OPEN', 'IN_PROGRESS', 'ON_HOLD', 'COMPLETED', 'CANCELLED'] },
+        { key: 'idempotencyKey', label: 'Idempotency Key', type: 'string', required: true, helpText: 'Stable key reused for a retry of the same action.' },
       ],
       perform: async (z, bundle) => {
         const response = await z.request({
           url: `${bundle.authData.apiUrl}/work-orders/${bundle.inputData.workOrderId}/status`,
           method: 'PATCH',
           body: { status: bundle.inputData.status },
+          headers: { 'Idempotency-Key': bundle.inputData.idempotencyKey },
         });
         return response.data;
       },

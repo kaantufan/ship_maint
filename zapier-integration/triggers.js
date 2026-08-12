@@ -1,4 +1,7 @@
 const triggers = {
+  // Webhook payloads must include a stable id; Zapier uses it as the dedupe
+  // cursor. The backend subscription contract must never emit an event without
+  // this key; pagination is intentionally not claimed for hook triggers.
   workOrderCreated: {
     key: 'work_order_created',
     noun: 'Work Order',
@@ -27,7 +30,8 @@ const triggers = {
         return response.data;
       },
       perform: async (z, bundle) => {
-        return [bundle.cleanedRequest];
+        const payload = bundle.cleanedRequest || {};
+        return [{ ...payload, id: payload.id || payload.eventId || payload.workOrderId }];
       },
       sample: {
         id: 'wo-123',
@@ -69,7 +73,8 @@ const triggers = {
         return response.data;
       },
       perform: async (z, bundle) => {
-        return [bundle.cleanedRequest];
+        const payload = bundle.cleanedRequest || {};
+        return [{ ...payload, id: payload.id || payload.eventId || payload.workOrderId }];
       },
       sample: {
         id: 'wo-123',
@@ -109,7 +114,8 @@ const triggers = {
         return response.data;
       },
       perform: async (z, bundle) => {
-        return [bundle.cleanedRequest];
+        const payload = bundle.cleanedRequest || {};
+        return [{ ...payload, id: payload.id || payload.eventId || payload.workOrderId }];
       },
       sample: {
         workOrderId: 'wo-123',
@@ -150,7 +156,8 @@ const triggers = {
         return response.data;
       },
       perform: async (z, bundle) => {
-        return [bundle.cleanedRequest];
+        const payload = bundle.cleanedRequest || {};
+        return [{ ...payload, id: payload.id || payload.eventId || payload.inventoryItemId }];
       },
       sample: {
         inventoryItemId: 'inv-123',
