@@ -45,6 +45,7 @@ PRELOAD_CONTROL_PATH="$RUN_DIR/loopback-preload-control.json"
 BACKEND_LOG="$RUN_DIR/backend.log"
 SIDECAR_LOG="$RUN_DIR/sidecar.log"
 VITE_ENV_DIR="$RUN_DIR/vite-env"
+SHARED_NODE_MODULES="$ROOT_DIR/shared/node_modules"
 LOAD_SENTINEL_PATH="$RUN_DIR/release-load-sentinel"
 LOAD_IDENTITIES_PATH="$RUN_DIR/release-load-identities.json"
 LOAD_RESULT_PATH="$RUN_DIR/release-load-result.json"
@@ -75,6 +76,7 @@ ACTIVE_TEST_PID_MARKER=""
 ACTIVE_TEST_OWNER=""
 FIXTURE_CREATED=0
 CLEANUP_RUNNING=0
+SHARED_INSTALL_OWNED=0
 RELEASE_TEST_CONTROL="${NERYTH_RELEASE_TEST_CONTROL:-}"
 
 AUDIT_USER_PASSWORD="$(openssl rand -hex 24)"
@@ -384,6 +386,15 @@ cleanup() {
   rm -f "$LOAD_SENTINEL_PATH" "$LOAD_IDENTITIES_PATH" "$LOAD_RESULT_PATH"
   [[ ! -e "$LOAD_SENTINEL_PATH" && ! -e "$LOAD_IDENTITIES_PATH" && ! -e "$LOAD_RESULT_PATH" ]] || cleanup_failed=1
 
+  if [[ "$SHARED_INSTALL_OWNED" == 1 ]]; then
+    if [[ ! -L "$SHARED_NODE_MODULES" && -d "$SHARED_NODE_MODULES" ]]; then
+      rm -rf -- "$SHARED_NODE_MODULES" || cleanup_failed=1
+    elif [[ -e "$SHARED_NODE_MODULES" || -L "$SHARED_NODE_MODULES" ]]; then
+      cleanup_failed=1
+    fi
+    [[ ! -e "$SHARED_NODE_MODULES" && ! -L "$SHARED_NODE_MODULES" ]] || cleanup_failed=1
+  fi
+
   cleanup_bootstrap_resources || cleanup_failed=1
   assert_recorded_pids_dead || cleanup_failed=1
   for port in "$BACKEND_PORT" "$SIDECAR_PORT" "$POSTGRES_PORT" "$REDIS_PORT"; do
@@ -424,6 +435,17 @@ done
 mkdir "$VITE_ENV_DIR"
 chmod 700 "$VITE_ENV_DIR"
 [[ -z "$(find "$VITE_ENV_DIR" -mindepth 1 -print -quit)" ]] || { echo "Release Vite env directory must be empty." >&2; exit 1; }
+
+[[ ! -e "$SHARED_NODE_MODULES" && ! -L "$SHARED_NODE_MODULES" ]] || {
+  echo "Release shared dependency install target must be absent." >&2
+  exit 2
+}
+SHARED_INSTALL_OWNED=1
+(
+  cd "$ROOT_DIR/shared"
+  env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" npm_config_cache="$RUN_DIR/npm-cache" \
+    npm ci --ignore-scripts --no-audit --no-fund
+)
 
 echo "Release rehearsal: hermetic backend and frontend build"
 (

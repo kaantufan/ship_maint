@@ -621,6 +621,26 @@ test('phase-separated standard startup expands an empty optional load environmen
   assert.equal(probe.status, 0, probe.stderr);
 });
 
+test('hermetic build owns an exact shared dependency install and removes only that install', async () => {
+  const source = await readFile(guardedSource, 'utf8');
+  assert.match(source, /SHARED_NODE_MODULES="\$ROOT_DIR\/shared\/node_modules"/);
+  assert.match(source, /SHARED_INSTALL_OWNED=0/);
+  assert.match(source, /\[\[ ! -e "\$SHARED_NODE_MODULES" && ! -L "\$SHARED_NODE_MODULES" \]\]/);
+  assert.match(
+    source,
+    /SHARED_INSTALL_OWNED=1[\s\S]*cd "\$ROOT_DIR\/shared"[\s\S]*npm ci --ignore-scripts --no-audit --no-fund/,
+  );
+  assert.ok(
+    source.indexOf('npm ci --ignore-scripts --no-audit --no-fund')
+      < source.indexOf('echo "Release rehearsal: hermetic backend and frontend build"'),
+    'the exact shared install must exist before the backend prebuild compiles shared',
+  );
+  assert.match(
+    source,
+    /\[\[ "\$SHARED_INSTALL_OWNED" == 1 \]\][\s\S]*\[\[ ! -L "\$SHARED_NODE_MODULES" && -d "\$SHARED_NODE_MODULES" \]\][\s\S]*rm -rf -- "\$SHARED_NODE_MODULES"/,
+  );
+});
+
 test('release frontend artifact ignores every repository-local Vite env file', { timeout: 90_000 }, async (t) => {
   const frontendRoot = path.join(repoRoot, 'frontend');
   const isolatedRoot = await mkdtemp(path.join(os.tmpdir(), 'neryth-vite-env-probe-'));
