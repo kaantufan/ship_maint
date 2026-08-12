@@ -31,6 +31,7 @@ import { invalidateUserCache } from '../middleware/auth';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
 import { generateUsername } from '../utils/usernameGenerator';
 import { lockAndCheckTenantQuota } from './tenantQuotaService';
+import { canonicalizeEmail } from '../utils/emailCanonicalization';
 import {
     getInvitationSummary,
     InvitationSummary,
@@ -1234,7 +1235,8 @@ export async function createTenantAccess(
     if (typeof input.name !== 'string' || input.name.trim().length < 2 || input.name.trim().length > 100) {
         throw new BadRequestError('name must be between 2 and 100 characters', 'VALIDATION_ERROR');
     }
-    if (typeof input.email !== 'string' || !/^\S+@\S+\.\S+$/.test(input.email.trim())) {
+    const email = canonicalizeEmail(input.email);
+    if (!email) {
         throw new BadRequestError('A valid email is required', 'VALIDATION_ERROR');
     }
     const accessRole = resolveTenantAccessRole(input.accessRole);
@@ -1243,7 +1245,6 @@ export async function createTenantAccess(
     if (input.operationalRankId !== undefined && input.operationalRankId !== null && typeof input.operationalRankId !== 'string') {
         throw new BadRequestError('operationalRankId must be a string or null', 'INVALID_OPERATIONAL_RANK');
     }
-    const email = input.email.trim().toLowerCase();
     const existing = await db.user.findFirst({
         where: { email, _includeDeleted: true },
         select: { id: true },

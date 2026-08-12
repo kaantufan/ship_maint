@@ -1829,7 +1829,10 @@ describe('Auth Routes', () => {
                 expect.objectContaining({
                     where: expect.objectContaining({
                         id: 'user-new',
-                        emailVerificationToken: 'valid-verification-token-1234567890',
+                        OR: [
+                            expect.objectContaining({ emailVerificationToken: expect.any(String) }),
+                            { emailVerificationToken: 'valid-verification-token-1234567890' },
+                        ],
                         updatedAt: unverifiedUser.updatedAt,
                     }),
                     data: expect.objectContaining({

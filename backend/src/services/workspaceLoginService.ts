@@ -6,6 +6,7 @@ import {
     isCompanyAuthenticationEligible,
     isUserAuthenticationEligible,
 } from '../utils/userAuthorizationVersion';
+import { canonicalizeEmail } from '../utils/emailCanonicalization';
 
 const WORKSPACE_SELECTION_TTL_SECONDS = 300;
 const MAX_PASSWORD_COMPARISONS = 8;
@@ -78,10 +79,12 @@ export class WorkspaceLoginService {
         password: string,
         sessionNonce: string,
     ): Promise<WorkspaceLoginPreparation | null> {
+        const canonicalEmail = canonicalizeEmail(email);
+        if (!canonicalEmail) return null;
         // A bounded + one row overflow query avoids an attacker making the
         // authentication cost grow with duplicate-email memberships.
         const discovered = await prisma.user.findMany({
-            where: { email },
+            where: { email: canonicalEmail },
             take: MAX_PASSWORD_COMPARISONS + 1,
             orderBy: { id: 'asc' },
             select: {

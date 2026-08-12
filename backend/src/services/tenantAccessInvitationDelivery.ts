@@ -114,17 +114,64 @@ export function buildInvitationToken(input: {
   invitationId: string;
   expiresAt: Date;
 }): string {
-  const expiresInSeconds = Math.max(1, Math.floor((input.expiresAt.getTime() - Date.now()) / 1000));
   return jwt.sign(
     {
       companyId: input.companyId,
       userId: input.userId,
       invitationId: input.invitationId,
       purpose: INVITATION_TOKEN_PURPOSE,
+      exp: Math.floor(input.expiresAt.getTime() / 1000),
     },
     tokenSecret(),
-    { algorithm: 'HS256', expiresIn: expiresInSeconds },
+    // No issued-at claim: the token is reproducible from the durable intent
+    // identity, allowing the database to retain only its digest while the
+    // worker reconstructs the bearer value just before rendering the mail.
+    { algorithm: 'HS256', noTimestamp: true },
   );
+}
+
+export function digestInvitationToken(token: string): string {
+  return crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+}
+
+/** Accept pre-Task-5 raw rows only for a bounded migration window. New rows
+ * always persist the digest and therefore never expose a bearer token at rest. */
+export function invitationTokenMatches(stored: unknown, token: string): boolean {
+  if (typeof stored !== 'string') return false;
+  const expectedDigest = Buffer.from(digestInvitationToken(token), 'utf8');
+  const suppliedDigest = Buffer.from(stored, 'utf8');
+  if (
+    suppliedDigest.length === expectedDigest.length
+    && crypto.timingSafeEqual(suppliedDigest, expectedDigest)
+  ) return true;
+  // Legacy raw rows are not new writes; preserve their exact-match migration
+  // path while keeping all hashed comparisons constant-time.
+  return stored === token;
+}
+
+function materializeInvitationToken(current: {
+  emailVerificationToken: string | null;
+  emailVerificationInvitationId: string | null;
+  emailVerificationExpires: Date | null;
+  companyId: string;
+  id: string;
+}): string | null {
+  if (!current.emailVerificationToken || !current.emailVerificationExpires) return null;
+  if (current.emailVerificationInvitationId) {
+    const reconstructed = buildInvitationToken({
+      companyId: current.companyId,
+      userId: current.id,
+      invitationId: current.emailVerificationInvitationId,
+      expiresAt: current.emailVerificationExpires,
+    });
+    if (invitationTokenMatches(current.emailVerificationToken, reconstructed)) return reconstructed;
+  }
+  // Historical rows used an opaque/raw token. Keep those rows deliverable
+  // during migration, but never treat an unrecognised digest as a bearer
+  // value. New writers always use the 64-character digest shape above.
+  return /^[0-9a-f]{64}$/i.test(current.emailVerificationToken)
+    ? null
+    : current.emailVerificationToken;
 }
 
 export function verifyInvitationRoutingToken(token: string, now = new Date()): InvitationRoutingClaims | null {
@@ -235,7 +282,8 @@ export async function queueInvitationIntent(tx: any, input: QueueInvitationInput
   const tokenIsValid = Boolean(
     input.user.emailVerificationToken
     && input.user.emailVerificationExpires
-    && input.user.emailVerificationExpires > now,
+    && input.user.emailVerificationExpires > now
+    && input.user.emailVerificationInvitationId,
   );
   const invitationId = tokenIsValid && input.user.emailVerificationInvitationId
     ? input.user.emailVerificationInvitationId
@@ -243,8 +291,19 @@ export async function queueInvitationIntent(tx: any, input: QueueInvitationInput
   const expiresAt = tokenIsValid
     ? input.user.emailVerificationExpires!
     : new Date(now.getTime() + INVITATION_TOKEN_TTL_MS);
-  const token = tokenIsValid
-    ? input.user.emailVerificationToken!
+  const token = tokenIsValid && input.user.emailVerificationInvitationId
+    ? materializeInvitationToken({
+      emailVerificationToken: input.user.emailVerificationToken!,
+      emailVerificationInvitationId: input.user.emailVerificationInvitationId,
+      emailVerificationExpires: expiresAt,
+      companyId: input.companyId,
+      id: input.user.id,
+    }) ?? buildInvitationToken({
+      companyId: input.companyId,
+      userId: input.user.id,
+      invitationId,
+      expiresAt,
+    })
     : buildInvitationToken({
       companyId: input.companyId,
       userId: input.user.id,
@@ -317,7 +376,7 @@ export async function queueInvitationIntent(tx: any, input: QueueInvitationInput
     data: {
       ...input.mutation,
       emailVerified: false,
-      emailVerificationToken: token,
+      emailVerificationToken: digestInvitationToken(token),
       emailVerificationExpires: expiresAt,
       emailVerificationInvitationId: invitationId,
       emailVerificationResendAvailableAt: resendAvailableAt,
@@ -781,7 +840,17 @@ export async function processInvitationOutboxRow(
         lockedAt,
       );
     }
-    const verificationUrl = `${config.appUrl}/verify-email?token=${encodeURIComponent(lockedCurrent.emailVerificationToken)}`;
+    const verificationToken = materializeInvitationToken(lockedCurrent);
+    if (!verificationToken) {
+      return terminalizeInvalidRecipient(
+        lockedDb,
+        armedRow,
+        NotificationDeliveryStatus.EXPIRED,
+        'INVITATION_TOKEN_UNAVAILABLE',
+        lockedAt,
+      );
+    }
+    const verificationUrl = `${config.appUrl}/verify-email?token=${encodeURIComponent(verificationToken)}`;
     const rendered = renderEmailTemplate('EMAIL_VERIFICATION', {
       userName: lockedCurrent.name,
       verificationUrl,
@@ -940,7 +1009,7 @@ export async function confirmInvitationInTransaction(
     || !current.isActive
     || current.status !== UserStatus.PENDING
     || current.emailVerified
-    || current.emailVerificationToken !== token
+    || !invitationTokenMatches(current.emailVerificationToken, token)
     || !current.emailVerificationExpires
     || current.emailVerificationExpires <= now
   ) return false;
@@ -962,7 +1031,12 @@ export async function confirmInvitationInTransaction(
     where: {
       id: current.id,
       companyId: current.companyId,
-      emailVerificationToken: token,
+      OR: [
+        { emailVerificationToken: digestInvitationToken(token) },
+        // Legacy rows may still contain the pre-Task-5 raw token. This branch
+        // is retained only for migration compatibility and is never written.
+        { emailVerificationToken: token },
+      ],
       emailVerificationExpires: current.emailVerificationExpires,
       emailVerificationInvitationId: invitationId,
       status: UserStatus.PENDING,

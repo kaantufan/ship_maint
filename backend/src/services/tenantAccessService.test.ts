@@ -1025,6 +1025,24 @@ describe('tenant access email and account lifecycle mutations', () => {
             .rejects.toMatchObject({ code: 'INVALID_OPERATIONAL_RANK' });
     });
 
+    it('preserves a plus tag while canonicalizing Unicode and surrounding whitespace', async () => {
+        const db = dbWith();
+        const newUser = target({ id: 'unicode-user', status: UserStatus.PENDING, emailVerified: false });
+        db.user.findFirst.mockReset();
+        db.user.findFirst.mockResolvedValueOnce(null).mockResolvedValue(newUser);
+        db.user.create.mockResolvedValue(newUser);
+        lockForCreate();
+
+        await createTenantAccess(db, actor, {
+            name: 'Unicode Technician',
+            email: '  Üser+Ops@Example.COM  ',
+        });
+
+        expect(db.user.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ email: 'üser+ops@example.com' }),
+        }));
+    });
+
     it('fails the account transaction when durable invitation intent cannot be persisted', async () => {
         const db = dbWith();
         const newUser = target({ id: 'new-user', status: UserStatus.PENDING, emailVerified: false });

@@ -33,6 +33,7 @@ import {
   INVITATION_RESEND_COOLDOWN_MS,
   buildInvitationToken,
   confirmInvitationInTransaction,
+  digestInvitationToken,
   getInvitationSummary,
   isAllowedInvitationDeliveryTransition,
   processInvitationOutboxRow,
@@ -120,6 +121,7 @@ describe('tenant access invitation lifecycle', () => {
       channel: 'EMAIL', payload: Prisma.DbNull, actionUrl: '/verify-email', deliveryStatus: 'QUEUED',
     });
     const persistedToken = db.user.updateMany.mock.calls[0][0].data.emailVerificationToken;
+    expect(persistedToken).toMatch(/^[0-9a-f]{64}$/);
     expect(JSON.stringify(data)).not.toContain(persistedToken);
     expect(JSON.stringify(data)).not.toContain('?token=');
     expect(result.resendAvailableAt.getTime()).toBe(NOW.getTime() + INVITATION_RESEND_COOLDOWN_MS);
@@ -200,7 +202,7 @@ describe('tenant access invitation lifecycle', () => {
     expect(sendMailMock).not.toHaveBeenCalled();
   });
 
-  it('reuses a valid token, including a legacy token with no lifecycle id', async () => {
+  it('rotates a legacy token that has no durable lifecycle id before hashing it', async () => {
     const valid = user({
       emailVerificationToken: 'legacy-valid-token',
       emailVerificationExpires: new Date(NOW.getTime() + 60_000),
@@ -209,9 +211,14 @@ describe('tenant access invitation lifecycle', () => {
     const result = await queueInvitationIntent(db, {
       companyId: 'company-1', user: valid, now: NOW, mutation: {}, enforceCooldown: false,
     });
-    expect(db.user.updateMany.mock.calls[0][0].data.emailVerificationToken).toBe('legacy-valid-token');
-    expect(result.tokenReused).toBe(true);
+    expect(db.user.updateMany.mock.calls[0][0].data.emailVerificationToken)
+      .toMatch(/^[0-9a-f]{64}$/);
+    expect(db.user.updateMany.mock.calls[0][0].data.emailVerificationToken)
+      .not.toBe(digestInvitationToken('legacy-valid-token'));
+    expect(result.tokenReused).toBe(false);
     expect(result.invitationId).toEqual(expect.any(String));
+    expect(db.user.updateMany.mock.calls[0][0].data.emailVerificationToken)
+      .not.toBe('legacy-valid-token');
   });
 
   it('rotates token and lifecycle only after expiry', async () => {
@@ -768,7 +775,13 @@ describe('tenant access invitation lifecycle', () => {
     const db = tx({ user: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) }, notificationOutbox: { updateMany: vi.fn().mockResolvedValue({ count: 2 }) } });
     await expect(confirmInvitationInTransaction(db, current, 'token', NOW)).resolves.toBe(true);
     expect(db.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ id: 'user-1', emailVerificationToken: 'token' }),
+      where: expect.objectContaining({
+        id: 'user-1',
+        OR: [
+          { emailVerificationToken: digestInvitationToken('token') },
+          { emailVerificationToken: 'token' },
+        ],
+      }),
       data: expect.objectContaining({ emailVerified: true, emailVerificationToken: null, emailVerificationInvitationId: null }),
     }));
     expect(db.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({

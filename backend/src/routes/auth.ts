@@ -38,9 +38,11 @@ import {
 } from '../utils/passwordPolicy';
 import { buildErrorResponse } from '../utils/errors';
 import { parseOrganizationCode } from '../utils/organizationCode';
+import { canonicalizeEmail } from '../utils/emailCanonicalization';
 import { workspaceLoginService } from '../services/workspaceLoginService';
 import {
     confirmInvitationInTransaction,
+    invitationTokenMatches,
     verifyInvitationRoutingToken,
 } from '../services/tenantAccessInvitationDelivery';
 import {
@@ -222,8 +224,11 @@ router.post('/login',
                 res.status(400).json(buildErrorResponse('VALIDATION_ERROR', 'Invalid input'));
                 return;
             }
-            const identifier = req.body.identifier.trim().toLowerCase();
-            const isEmail = identifier.includes('@');
+            const identifierInput = req.body.identifier.trim();
+            const isEmail = identifierInput.includes('@');
+            const identifier = isEmail
+                ? canonicalizeEmail(identifierInput) ?? ''
+                : identifierInput.toLowerCase();
             const ipAddress = req.ip || req.socket.remoteAddress || 'unknown';
             const userAgent = req.headers['user-agent'] || '';
 
@@ -1178,7 +1183,7 @@ router.post('/verify-email',
                     || !current.isActive
                     || current.status !== UserStatus.PENDING
                     || current.emailVerified
-                    || current.emailVerificationToken !== token
+                    || !invitationTokenMatches(current.emailVerificationToken, token)
                     || !current.emailVerificationExpires
                     || current.emailVerificationExpires <= lockedAt
                     || (lockedSignedRouting && current.emailVerificationInvitationId !== lockedSignedRouting.invitationId)
@@ -1353,7 +1358,9 @@ router.post('/set-password',
 // FORGOT PASSWORD — sends reset email
 // ============================================
 router.post('/forgot-password',
-    body('email').isEmail().normalizeEmail(),
+    body('email')
+        .custom((value) => canonicalizeEmail(value) !== null)
+        .customSanitizer((value) => canonicalizeEmail(value) ?? value),
     body('organization').optional().isString(),
     async (req: Request, res: Response) => {
         const successMsg = 'If an account exists with this email, a password reset email has been queued.';
@@ -1366,9 +1373,7 @@ router.post('/forgot-password',
         };
         try {
             const errors = validationResult(req);
-            const email = typeof req.body?.email === 'string'
-                ? req.body.email.trim().toLowerCase()
-                : '';
+            const email = canonicalizeEmail(req.body?.email) ?? '';
             if (!errors.isEmpty()) {
                 await finalize();
                 return;
