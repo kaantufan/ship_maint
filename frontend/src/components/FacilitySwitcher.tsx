@@ -132,6 +132,7 @@ export default function FacilitySwitcher() {
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         aria-haspopup="listbox"
+        aria-controls="facility-switcher-listbox"
         aria-busy={isPending || (hasAuthorizationBoundary && !selectorReady)}
         disabled={!selectorReady}
         className="min-h-11 flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-sm transition-all duration-200 hover:bg-n-panel-alt/50"
@@ -180,6 +181,7 @@ export default function FacilitySwitcher() {
 
             {/* Facility list */}
             <div
+              id="facility-switcher-listbox"
               role="listbox"
               aria-label={i18t('facilities.selectFacility')}
               className="max-h-80 overflow-y-auto p-1.5"

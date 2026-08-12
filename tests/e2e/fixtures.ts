@@ -372,14 +372,15 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
 }
 
 export async function selectAuditFacility(page: Page, sector: string): Promise<string> {
-    const trigger = page.locator('button[aria-haspopup="listbox"]').first();
+    const trigger = page.locator('button[aria-controls="facility-switcher-listbox"]');
     await expect(trigger).toBeVisible();
+    await expect(trigger).toHaveAttribute('aria-busy', 'false');
     await expect(trigger).toBeEnabled();
     // One user action owns one state transition. Reading aria-expanded before
     // React commits can otherwise issue a second click that closes the menu.
     await trigger.click();
     await expect(trigger).toHaveAttribute('aria-expanded', 'true');
-    const listbox = page.getByRole('listbox');
+    const listbox = page.locator('#facility-switcher-listbox');
     await expect(listbox).toBeVisible();
 
     const fixtureName = `Audit ${sector.replace(/_/g, ' ')}`;
