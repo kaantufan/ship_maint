@@ -268,12 +268,15 @@ test.describe('Accessibility core state contract', () => {
         for (const contract of ACCESSIBILITY_CORE_ROUTES) {
             if (contract.route !== '/login' && !authenticated) {
                 await login(page, TEST_USERS.admin);
-                const greeting = page.locator('[role="dialog"][aria-labelledby="personal-assistant-title"]');
-                if (await greeting.isVisible()) {
-                    await greeting.getByRole('button', { name: /go to dashboard/i }).click();
-                    await expect(greeting).toBeHidden();
-                }
                 await dismissAccessibilityOnboardingOverlay(page);
+                const greeting = page.locator('[role="dialog"][aria-labelledby="personal-assistant-title"]');
+                // The assistant intentionally waits until principal-scoped
+                // onboarding is complete. Dismiss it in that real lifecycle
+                // order so it cannot hide #root while the route matrix runs.
+                await expect(greeting).toBeVisible({ timeout: 3_000 });
+                await greeting.getByRole('button', { name: /go to dashboard/i }).click();
+                await expect(greeting).toBeHidden();
+                await expect(page.locator('#root')).not.toHaveAttribute('aria-hidden', 'true');
                 authenticated = true;
             }
             await page.goto(contract.route);
