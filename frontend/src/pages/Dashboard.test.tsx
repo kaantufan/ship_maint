@@ -179,14 +179,14 @@ describe('Dashboard exception-first IA and role gates', () => {
         expect(screen.getByTestId('location')).toHaveTextContent('/work-orders?create=true');
     });
 
-    it('announces the transient loading shell without introducing a document heading', () => {
+    it('keeps the page identity stable while announcing the transient loading shell', () => {
         queryState.statsLoading = true;
         renderPage(makeUser('VIEWER'));
 
         const loading = screen.getByRole('status', { name: 'Dashboard: common.loading' });
         expect(loading).toHaveAttribute('aria-busy', 'true');
         expect(loading.querySelectorAll('[aria-hidden="true"]')).toHaveLength(7);
-        expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+        expect(screen.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible();
     });
 
     it('limits a technician action queue to rejected work and hides create without permission', () => {

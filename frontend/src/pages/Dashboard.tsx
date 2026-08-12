@@ -231,21 +231,26 @@ export default function Dashboard() {
     // ============================================
     if (statsLoading) {
         return (
-            <div
-                className="dashboard-page space-y-6"
-                role="status"
-                aria-busy="true"
-                aria-label={`${pageHeading}: ${t('common.loading')}`}
-            >
-                <div className="h-8 w-48 skeleton rounded-lg" aria-hidden="true" />
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                    {[...Array(4)].map((_, i) => (
-                        <div key={i} className="h-28 skeleton rounded-card" aria-hidden="true" />
-                    ))}
-                </div>
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                    <div className="h-96 skeleton rounded-card lg:col-span-2" aria-hidden="true" />
-                    <div className="h-96 skeleton rounded-card" aria-hidden="true" />
+            <div className="dashboard-page space-y-6">
+                <h1 className="text-2xl font-bold tracking-tight text-[rgb(var(--n-text-0))] lg:text-3xl">
+                    {pageHeading}
+                </h1>
+                <div
+                    className="space-y-6"
+                    role="status"
+                    aria-busy="true"
+                    aria-label={`${pageHeading}: ${t('common.loading')}`}
+                >
+                    <div className="h-8 w-48 skeleton rounded-lg" aria-hidden="true" />
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                        {[...Array(4)].map((_, i) => (
+                            <div key={i} className="h-28 skeleton rounded-card" aria-hidden="true" />
+                        ))}
+                    </div>
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                        <div className="h-96 skeleton rounded-card lg:col-span-2" aria-hidden="true" />
+                        <div className="h-96 skeleton rounded-card" aria-hidden="true" />
+                    </div>
                 </div>
             </div>
         );

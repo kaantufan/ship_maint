@@ -293,7 +293,6 @@ test.describe('Accessibility core state contract', () => {
             // scanning while that shell is being replaced makes axe observe a
             // moving heading tree. Wait for the route's durable page heading.
             await expect(page.locator('h1:not(.sr-only)').first()).toBeVisible();
-            await expect(page.locator('.dashboard-page[role="status"][aria-busy="true"]')).toHaveCount(0);
             await expect(page.locator('#root')).not.toHaveAttribute('aria-hidden', 'true');
             await expect(page.locator('#root')).not.toHaveAttribute('inert', '');
             await expect(page.locator('#react-joyride-portal [role="dialog"], #personal-assistant-portal-root [role="dialog"]')).toHaveCount(0);
