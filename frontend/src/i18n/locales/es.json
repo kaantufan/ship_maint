@@ -3027,5 +3027,24 @@
     "substituteNumberPlaceholder": "P/N Alternativo",
     "substituteNote": "Nota de Pieza Sustituta",
     "substituteNotePlaceholder": "Notas de compatibilidad, información del fabricante..."
+  },
+  "shiftHandover": {
+    "eyebrow": "Operaciones",
+    "title": "Relevo de turno",
+    "description": "Revisa el horario del centro, las órdenes abiertas y el relevo que tienes asignado.",
+    "listLabel": "Relevos de turno",
+    "openWorkOrders": "Órdenes de trabajo abiertas",
+    "acknowledge": "Confirmar relevo",
+    "acknowledged": "Relevo confirmado",
+    "empty": "No hay turnos programados para este centro.",
+    "selectFacility": "Selecciona un centro para ver los turnos.",
+    "loadFailed": "No se pudieron cargar los turnos.",
+    "acknowledgeFailed": "No se pudo confirmar este relevo.",
+    "status": {
+      "PLANNED": "Planificado",
+      "ACTIVE": "Activo",
+      "HANDED_OVER": "Entregado",
+      "CLOSED": "Cerrado"
+    }
   }
 }

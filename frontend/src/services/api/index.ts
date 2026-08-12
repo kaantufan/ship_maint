@@ -4,6 +4,8 @@ export { systemsAPI } from './systems';
 export { partsAPI, runningHoursAPI, bomAPI } from './parts';
 export { maintenanceAPI, maintenanceTypesAPI } from './maintenance';
 export { workOrdersAPI } from './workOrders';
+export { shiftsAPI } from './shifts';
+export type { Shift, ShiftHandover, ShiftStatus, CreateShiftInput } from './shifts';
 export { workOrderMaterialsAPI } from './workOrderMaterials';
 export type { WorkOrderMaterialLine, WorkOrderMaterialResponse, ApplyBomInput, ConsumeMaterialInput, ReturnMaterialInput } from './workOrderMaterials';
 export { inventoryAPI, suppliersAPI } from './inventory';

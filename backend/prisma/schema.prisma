@@ -447,6 +447,9 @@ model Company {
   supportMessages          SupportMessage[]
   storageDeletionOutbox    StorageDeletionOutbox[]
   protectedMediaMigrations ProtectedMediaMigration[]
+  shifts                   Shift[]
+  shiftHandovers           ShiftHandover[]
+  shiftHandoverAudits      ShiftHandoverAudit[]
 
   @@map("companies")
 }
@@ -561,6 +564,11 @@ model User {
   procurementAudits         ProcurementAudit[]       @relation("ProcurementAuditActor")
   purchaseReceipts          PurchaseReceipt[]        @relation("PurchaseReceiptReceivedBy")
   notificationOutbox        NotificationOutbox[]     @relation("NotificationOutboxRecipient")
+  createdShifts              Shift[]                  @relation("ShiftCreatedBy")
+  outgoingShiftHandovers     ShiftHandover[]          @relation("ShiftOutgoingUser")
+  incomingShiftHandovers     ShiftHandover[]          @relation("ShiftIncomingUser")
+  acknowledgedHandovers      ShiftHandover[]          @relation("ShiftAcknowledgedBy")
+  shiftHandoverAudits        ShiftHandoverAudit[]     @relation("ShiftAuditActor")
 
   @@unique([email, companyId])
   @@unique([username, companyId])
@@ -673,6 +681,9 @@ model Facility {
   purchaseReceipts            PurchaseReceipt[]
   purchaseReceiptLines        PurchaseReceiptLine[]
   documentEmbeddings          DocumentEmbedding[]
+  shifts                      Shift[]
+  shiftHandovers              ShiftHandover[]
+  shiftHandoverAudits         ShiftHandoverAudit[]
 
   @@unique([identifier, companyId])
   @@unique([id, companyId])
@@ -829,6 +840,13 @@ enum WorkOrderStatus {
   CANCELLED
 }
 
+enum ShiftStatus {
+  PLANNED
+  ACTIVE
+  HANDED_OVER
+  CLOSED
+}
+
 model WorkOrder {
   id              String            @id @default(uuid())
   workOrderNumber String
@@ -912,6 +930,98 @@ model WorkOrder {
   @@index([assignedToId])
   @@index([dueDate])
   @@map("work_orders")
+}
+
+// Facility-scoped operational shift. Instants are stored in UTC; timezone is
+// retained so clients render local wall-clock schedules and DST transitions
+// without guessing the server timezone.
+model Shift {
+  id          String      @id @default(uuid())
+  companyId   String
+  facilityId  String
+  startsAt    DateTime
+  endsAt      DateTime
+  timezone    String
+  status      ShiftStatus @default(PLANNED)
+  version     Int         @default(1)
+  createdById String
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  facility  Facility @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade, map: "shifts_facility_company_fkey")
+  createdBy User     @relation("ShiftCreatedBy", fields: [createdById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: Cascade, map: "shifts_created_by_company_fkey")
+
+  handovers ShiftHandover[]
+  audits    ShiftHandoverAudit[]
+
+  @@unique([id, companyId])
+  @@index([companyId, facilityId, startsAt])
+  @@index([companyId, facilityId, status])
+  @@map("shifts")
+}
+
+// A handover is an immutable revision. Acknowledgement is a separate CAS
+// mutation on the same versioned row; actor and idempotency key are persisted.
+model ShiftHandover {
+  id                            String    @id @default(uuid())
+  companyId                     String
+  facilityId                    String
+  shiftId                       String
+  revision                      Int       @default(1)
+  version                       Int       @default(1)
+  outgoingUserId                String
+  incomingUserId                String?
+  openWorkOrderIds              String[]  @default([])
+  criticalNote                  String?
+  idempotencyKey                String
+  acknowledgementIdempotencyKey String?
+  acknowledgedAt                DateTime?
+  acknowledgedById              String?
+  createdAt                     DateTime  @default(now())
+  updatedAt                     DateTime  @updatedAt
+
+  company        Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  facility       Facility @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade, map: "shift_handovers_facility_company_fkey")
+  shift          Shift    @relation(fields: [shiftId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade, map: "shift_handovers_shift_company_fkey")
+  outgoingUser   User     @relation("ShiftOutgoingUser", fields: [outgoingUserId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: Cascade, map: "shift_handovers_outgoing_company_fkey")
+  incomingUser   User?    @relation("ShiftIncomingUser", fields: [incomingUserId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: Cascade, map: "shift_handovers_incoming_company_fkey")
+  acknowledgedBy User?    @relation("ShiftAcknowledgedBy", fields: [acknowledgedById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: Cascade, map: "shift_handovers_acknowledged_company_fkey")
+
+  audits ShiftHandoverAudit[]
+
+  @@unique([id, companyId])
+  @@unique([companyId, shiftId, revision])
+  @@unique([companyId, shiftId, idempotencyKey])
+  @@unique([companyId, acknowledgementIdempotencyKey])
+  @@index([companyId, facilityId, shiftId])
+  @@index([companyId, facilityId, acknowledgedAt])
+  @@map("shift_handovers")
+}
+
+// Append-only audit trail for handover creation and acknowledgement. There is
+// intentionally no update/delete path in the service.
+model ShiftHandoverAudit {
+  id         String   @id @default(uuid())
+  companyId  String
+  facilityId String
+  shiftId    String
+  handoverId String
+  revision   Int
+  action     String
+  actorId    String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  company  Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  facility Facility      @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade, map: "shift_handover_audits_facility_company_fkey")
+  shift    Shift         @relation(fields: [shiftId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade, map: "shift_handover_audits_shift_company_fkey")
+  handover ShiftHandover @relation(fields: [handoverId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade, map: "shift_handover_audits_handover_company_fkey")
+  actor    User          @relation("ShiftAuditActor", fields: [actorId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: Cascade, map: "shift_handover_audits_actor_company_fkey")
+
+  @@unique([id, companyId])
+  @@index([companyId, facilityId, shiftId, createdAt])
+  @@map("shift_handover_audits")
 }
 
 model WorkOrderChecklist {

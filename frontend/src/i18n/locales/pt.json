@@ -3027,5 +3027,24 @@
     "substituteNumberPlaceholder": "P/N Alternativo",
     "substituteNote": "Nota da Peça Substituta",
     "substituteNotePlaceholder": "Notas de compatibilidade, informações do fabricante..."
+  },
+  "shiftHandover": {
+    "eyebrow": "Operações",
+    "title": "Passagem de turno",
+    "description": "Revise o horário da instalação, as ordens abertas e a passagem atribuída a você.",
+    "listLabel": "Passagens de turno",
+    "openWorkOrders": "Ordens de trabalho abertas",
+    "acknowledge": "Confirmar passagem",
+    "acknowledged": "Passagem confirmada",
+    "empty": "Não há turnos programados para esta instalação.",
+    "selectFacility": "Selecione uma instalação para ver os turnos.",
+    "loadFailed": "Não foi possível carregar os turnos.",
+    "acknowledgeFailed": "Não foi possível confirmar esta passagem.",
+    "status": {
+      "PLANNED": "Planejado",
+      "ACTIVE": "Ativo",
+      "HANDED_OVER": "Passado",
+      "CLOSED": "Fechado"
+    }
   }
 }

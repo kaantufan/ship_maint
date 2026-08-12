@@ -3027,5 +3027,24 @@
     "substituteNumberPlaceholder": "P/N alternatif",
     "substituteNote": "Note sur la pièce de substitution",
     "substituteNotePlaceholder": "Notes de compatibilité, informations sur le fabricant..."
+  },
+  "shiftHandover": {
+    "eyebrow": "Opérations",
+    "title": "Passation de quart",
+    "description": "Consultez le créneau du site, les ordres ouverts et la passation qui vous est attribuée.",
+    "listLabel": "Passations de quart",
+    "openWorkOrders": "Ordres de travail ouverts",
+    "acknowledge": "Accuser réception",
+    "acknowledged": "Passation confirmée",
+    "empty": "Aucun quart n’est planifié pour ce site.",
+    "selectFacility": "Sélectionnez un site pour voir les quarts.",
+    "loadFailed": "Impossible de charger les quarts.",
+    "acknowledgeFailed": "Impossible de confirmer cette passation.",
+    "status": {
+      "PLANNED": "Planifié",
+      "ACTIVE": "Actif",
+      "HANDED_OVER": "Transmis",
+      "CLOSED": "Fermé"
+    }
   }
 }
