@@ -25,8 +25,17 @@ import {
     normalizeOrganizationCode,
 } from '../utils/organizationCode';
 import { isBcryptCompatiblePassword } from '../utils/passwordPolicy';
+import {
+    createOwnershipChallenge,
+    CustomDomainError,
+    normalizeCustomDomain,
+    digestOwnershipChallenge,
+} from '../services/customDomainService';
 
 const resolveCname = promisify(dns.resolveCname);
+const resolveTxt = typeof dns.resolveTxt === 'function'
+    ? promisify(dns.resolveTxt)
+    : async (_hostname: string): Promise<string[][]> => [];
 const router = Router();
 
 // Note: authenticateAdmin is applied at the mount point in routes/index.ts
@@ -748,7 +757,14 @@ router.post('/tenants/:id/domains', requireAuditedAdminPermission('tenant.manage
                 return;
             }
 
-            const { domain } = req.body;
+            let domain: string;
+            try {
+                domain = normalizeCustomDomain(req.body.domain, config.appDomain);
+            } catch (error) {
+                const code = error instanceof CustomDomainError ? error.code : 'DOMAIN_INVALID';
+                res.status(400).json({ success: false, error: { code, message: 'Invalid custom domain' } });
+                return;
+            }
             const companyId = req.params.id;
 
             // Check company exists
@@ -777,17 +793,20 @@ router.post('/tenants/:id/domains', requireAuditedAdminPermission('tenant.manage
                 return;
             }
 
-            // Generate DNS challenge code
-            const dnsChallenge = `verify-${Buffer.from(companyId).toString('base64').substring(0, 16)}`;
+            // Generate a random, tenant/domain-bound challenge. Only its digest
+            // is persisted; the one-time token is returned in the instructions.
+            const challenge = createOwnershipChallenge(companyId, domain);
 
             const tenantDomain = await prisma.$transaction(async (tx) => {
                 const created = await tx.tenantDomain.create({
                     data: {
                         domain,
                         type: 'custom',
+                        status: 'PENDING_OWNERSHIP',
                         isPrimary: false,
                         verified: false,
-                        dnsChallenge,
+                        challengeHash: challenge.digest,
+                        challengeExpiresAt: challenge.expiresAt,
                         companyId,
                     },
                 });
@@ -802,16 +821,28 @@ router.post('/tenants/:id/domains', requireAuditedAdminPermission('tenant.manage
                 return created;
             });
 
+            const { dnsChallenge: _legacyChallenge, challengeHash: _challengeHash, ...safeDomain } = tenantDomain as typeof tenantDomain & {
+                dnsChallenge?: string | null;
+                challengeHash?: string | null;
+            };
+            void _legacyChallenge;
+            void _challengeHash;
             res.status(201).json({
                 success: true,
-                data: tenantDomain,
+                data: safeDomain,
                 instructions: {
                     message: 'Add a CNAME record pointing to your platform domain',
                     record: {
                         type: 'CNAME',
                         name: domain,
                         value: config.appDomain || 'your-platform.com'
-                    }
+                    },
+                    ownershipChallenge: {
+                        type: 'TXT',
+                        name: `_neryth-challenge.${domain}`,
+                        value: challenge.token,
+                        expiresAt: challenge.expiresAt.toISOString(),
+                    },
                 }
             });
         } catch (error) {
@@ -873,6 +904,37 @@ router.post('/tenants/:id/domains/:domainId/verify', requireAuditedAdminPermissi
             return;
         }
 
+        // New lifecycle rows require the tenant/domain-bound TXT challenge
+        // before CNAME verification. Legacy rows without a digest retain the
+        // old CNAME-only compatibility path and are never treated as ACTIVE.
+        if (tenantDomain.challengeHash) {
+            if (!tenantDomain.challengeExpiresAt || tenantDomain.challengeExpiresAt.getTime() <= Date.now()) {
+                if (!await auditCoreAdminFailure(req, {
+                    action: 'DOMAIN_VERIFY', companyId: tenantDomain.companyId, targetId: tenantDomain.id,
+                }, 'OWNERSHIP_CHALLENGE_EXPIRED')) {
+                    respondAdminAuditUnavailable(res);
+                    return;
+                }
+                res.status(400).json({ success: false, error: { code: 'OWNERSHIP_CHALLENGE_EXPIRED', message: 'Ownership challenge expired' } });
+                return;
+            }
+            try {
+                const records = await resolveTxt(`_neryth-challenge.${tenantDomain.domain}`);
+                const values = records.flat().filter((value): value is string => typeof value === 'string');
+                const valid = values.some((value) => digestOwnershipChallenge(value, tenantDomain.companyId, tenantDomain.domain) === tenantDomain.challengeHash);
+                if (!valid) throw new Error('OWNERSHIP_CHALLENGE_MISMATCH');
+            } catch {
+                if (!await auditCoreAdminFailure(req, {
+                    action: 'DOMAIN_VERIFY', companyId: tenantDomain.companyId, targetId: tenantDomain.id,
+                }, 'OWNERSHIP_CHALLENGE_FAILED')) {
+                    respondAdminAuditUnavailable(res);
+                    return;
+                }
+                res.status(400).json({ success: false, error: { code: 'OWNERSHIP_CHALLENGE_FAILED', message: 'Ownership challenge verification failed' } });
+                return;
+            }
+        }
+
         // DNS lookup — check CNAME
         try {
             const records = await resolveCname(tenantDomain.domain);
@@ -927,8 +989,12 @@ router.post('/tenants/:id/domains/:domainId/verify', requireAuditedAdminPermissi
                     verified: false,
                 },
                 data: {
-                    verified: true,
+                    // Ownership and TLS are separate gates. Keep the host
+                    // unavailable to Caddy until a reviewed TLS activation
+                    // action moves it to ACTIVE.
+                    verified: false,
                     verifiedAt: new Date(),
+                    status: 'OWNERSHIP_VERIFIED',
                 },
             });
             if (changed.count !== 1) throw new Error('DOMAIN_VERIFY_RACED');
@@ -942,7 +1008,7 @@ router.post('/tenants/:id/domains/:domainId/verify', requireAuditedAdminPermissi
                 targetId: tenantDomain.id,
                 metadata: { domainId: tenantDomain.id, changed: true },
                 before: { verified: false },
-                after: { verified: true },
+                after: { verified: false, status: 'OWNERSHIP_VERIFIED' },
                 result: { outcome: 'success' },
             }, tx);
             return verified;

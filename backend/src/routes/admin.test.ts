@@ -2,11 +2,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { AdminRole } from '@prisma/client';
 import { validationResult } from 'express-validator';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
+import { digestOwnershipChallenge } from '../services/customDomainService';
 
 // ============================================
 // Hoisted mocks — available inside vi.mock factories
 // ============================================
-const { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockResolveCname, guardBindings } = vi.hoisted(() => {
+const { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockResolveCname, mockResolveTxt, guardBindings } = vi.hoisted(() => {
     const mockPrisma = {
         company: {
             count: vi.fn().mockResolvedValue(0),
@@ -64,9 +65,12 @@ const { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockResolveCname, guardBind
     const mockResolveCname = vi.fn((_domain: string, callback: Function) => {
         callback(null, ['test-platform.com']);
     });
+    const mockResolveTxt = vi.fn((_domain: string, callback: Function) => {
+        callback(null, [['challenge-token']]);
+    });
     const guardBindings = { permission: [] as string[], stepUp: [] as string[] };
 
-    return { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockResolveCname, guardBindings };
+    return { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockResolveCname, mockResolveTxt, guardBindings };
 });
 
 // ============================================
@@ -93,8 +97,9 @@ vi.mock('jsonwebtoken', () => ({
     default: mockJwt}));
 
 vi.mock('dns', () => ({
-    default: { resolveCname: mockResolveCname },
+    default: { resolveCname: mockResolveCname, resolveTxt: mockResolveTxt },
     resolveCname: mockResolveCname,
+    resolveTxt: mockResolveTxt,
 }));
 
 vi.mock('../middleware/auth', () => ({
@@ -1214,6 +1219,28 @@ describe('Admin Routes', () => {
                 }),
             }));
             expect(JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls)).not.toContain('maintenance.acme.com');
+        });
+
+        it('requires the tenant-bound TXT ownership challenge before verification', async () => {
+            mockPrisma.tenantDomain.findUnique.mockResolvedValue({
+                id: 'dom-2', domain: 'maintenance.acme.com', companyId: 't-1', verified: false,
+                challengeHash: digestOwnershipChallenge('challenge-token', 't-1', 'maintenance.acme.com'),
+                challengeExpiresAt: new Date(Date.now() + 60_000),
+                company: { id: 't-1', isActive: true },
+            });
+            mockPrisma.tenantDomain.findFirst.mockResolvedValue({
+                id: 'dom-2', companyId: 't-1', verified: true, status: 'OWNERSHIP_VERIFIED',
+            });
+            const req = buildAdminReq({ method: 'POST', params: { id: 't-1', domainId: 'dom-2' } });
+            const res = createMockRes();
+
+            await getHandler('post', '/tenants/:id/domains/:domainId/verify')(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockResolveTxt).toHaveBeenCalledWith('_neryth-challenge.maintenance.acme.com', expect.any(Function));
+            expect(mockPrisma.tenantDomain.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({ status: 'OWNERSHIP_VERIFIED' }),
+            }));
         });
 
         it('deletes a domain and persists the audit in the same transaction', async () => {

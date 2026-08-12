@@ -456,10 +456,15 @@ model TenantDomain {
   id           String    @id @default(uuid())
   domain       String    @unique // portal.firma1.com
   type         String    @default("custom") // subdomain, custom
+  status       String    @default("PENDING_OWNERSHIP")
   isPrimary    Boolean   @default(false)
   verified     Boolean   @default(false)
   verifiedAt   DateTime?
   dnsChallenge String? // DNS doğrulama kodu
+  challengeHash      String?
+  challengeExpiresAt DateTime?
+  revokedAt          DateTime?
+  failureReason      String?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
