@@ -2,9 +2,11 @@ const { defineConfig } = require('eslint/config');
 const expoConfig = require('eslint-config-expo/flat');
 
 module.exports = defineConfig([
+  {
+    ignores: ['android/**', 'ios/**', 'node_modules/**', 'vendor/**'],
+  },
   expoConfig,
   {
-    ignores: ['android/**', 'ios/**', 'node_modules/**'],
     rules: {
       'no-console': ['error', { allow: ['warn', 'error'] }],
     },
