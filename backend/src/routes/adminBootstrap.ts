@@ -25,6 +25,15 @@ export function createAdminBootstrapEnrollmentGuard(db: EnrollmentDatabase = pri
             res.status(401).json({ error: { code: 'ADMIN_AUTH_REQUIRED', message: 'Admin authentication is required.' } });
             return;
         }
+
+        // A recovery-scoped access token may read only its own immutable
+        // bootstrap identity. The frontend needs this response to preserve the
+        // restricted session while rendering passkey enrollment; every other
+        // control-plane route remains subject to both enrollment factors.
+        if (req.adminAuthLevel === 'RECOVERY' && req.path === '/me') {
+            next();
+            return;
+        }
         try {
             const [passkeyCount, recoveryCodeCount] = await Promise.all([
                 db.adminWebAuthnCredential.count({ where: { adminUserId: req.adminUser.id } }),

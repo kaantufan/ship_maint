@@ -45,6 +45,26 @@ describe('admin bootstrap enrollment gate', () => {
         expect(response.json).toHaveBeenCalledWith({ error: expect.objectContaining({ code: 'ADMIN_BOOTSTRAP_ENROLLMENT_REQUIRED' }) });
     });
 
+    it('allows only the authenticated recovery identity bootstrap before enrollment', async () => {
+        const db = {
+            adminWebAuthnCredential: { count: vi.fn() },
+            adminRecoveryCode: { count: vi.fn() },
+        };
+        const next = vi.fn();
+        await createAdminBootstrapEnrollmentGuard(db as never)(
+            {
+                path: '/me',
+                adminAuthLevel: 'RECOVERY',
+                adminUser: { id: 'admin-1' },
+            } as never,
+            responseDouble() as never,
+            next,
+        );
+        expect(next).toHaveBeenCalledOnce();
+        expect(db.adminWebAuthnCredential.count).not.toHaveBeenCalled();
+        expect(db.adminRecoveryCode.count).not.toHaveBeenCalled();
+    });
+
     it('opens the control plane only after passkey and recovery codes exist', async () => {
         const db = {
             adminWebAuthnCredential: { count: vi.fn().mockResolvedValue(1) },
