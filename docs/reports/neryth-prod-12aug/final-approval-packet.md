@@ -2,7 +2,7 @@
 
 **Scope:** `Neryth_prod_12Aug`
 
-**Tested implementation checkpoint:** `29617c0`
+**Tested implementation checkpoint:** `337d2e32d6893c448919c1bdc440b8f760522833`
 
 **Branch:** `codex/Neryth_prod_12Aug-final-candidate`
 
@@ -28,6 +28,13 @@
 - Bootstrap security tests passed 23/23. Owner and app database passwords are
   absent from command argv; the app role is designed as non-owner,
   non-superuser and non-BYPASSRLS.
+- Protected `tenantResolver.ts` was restored to the immutable baseline; the
+  guarded loopback attestation now lives immediately before it in the normal
+  middleware chain. All new browser gates fail fast instead of conditionally
+  skipping, root lint is clean and the explicit-any delta is zero.
+- Puppeteer is pinned to `25.3.0`; the locked `@puppeteer/browsers@3.0.6`
+  graph contains no `extract-zip`. The offline clean install and production
+  audit reported zero vulnerabilities, and PDF/security tests passed 33/33.
 
 ## What is not proven
 
@@ -41,6 +48,8 @@
 6. Mobile emulator/physical-device convergence, signed artifacts and stores.
 7. 100-VU capacity/fault evidence and a production-like staging
    backup/restore/rollback/provider/Sentry/WAF rehearsal.
+8. A containerized Chromium/PDF smoke proving Puppeteer 25 against the pinned
+   Sparticuz Chromium artifact.
 
 ## Human Owner no-cost closure runbook
 
