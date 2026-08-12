@@ -1,10 +1,11 @@
 import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
-import { getTenantPrisma } from '../config/tenantPrisma';
+import { getTenantPrisma, type TenantPrismaClient } from '../config/tenantPrisma';
 import { authenticate } from '../middleware';
 import { generateQRPng, generateQRSvg, batchGenerateQR, QREntityType, buildScanUrl } from '../services/qrCodeService';
 import archiver from 'archiver';
 import logger from '../config/logger';
+import { getAccessibleFacilityIds, type FacilityScopeUser } from '../services/facilityScopeService';
 
 const router = Router();
 
@@ -32,20 +33,42 @@ const VALID_ENTITY_TYPES: QREntityType[] = ['facility', 'system', 'part'];
 /**
  * Resolve entity name for labeling (used in batch/labels)
  */
-async function resolveEntityName(db: any, entityType: QREntityType, entityId: string): Promise<string | null> {
+async function resolveEntityName(
+    db: TenantPrismaClient,
+    user: FacilityScopeUser,
+    entityType: QREntityType,
+    entityId: string,
+): Promise<string | null> {
     try {
+        const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
+        const facilityScope = accessibleFacilityIds === null
+            ? { isActive: true, deletedAt: null }
+            : { id: { in: accessibleFacilityIds }, isActive: true, deletedAt: null };
         // Use findFirst instead of findUnique to ensure tenant-scoped Prisma extension applies
         switch (entityType) {
             case 'facility': {
-                const f = await db.facility.findFirst({ where: { id: entityId }, select: { name: true } });
+                const f = await db.facility.findFirst({
+                    where: { id: entityId, ...facilityScope },
+                    select: { name: true },
+                });
                 return f?.name || null;
             }
             case 'system': {
-                const s = await db.system.findFirst({ where: { id: entityId }, select: { name: true } });
+                const s = await db.system.findFirst({
+                    where: { id: entityId, deletedAt: null, facility: facilityScope },
+                    select: { name: true },
+                });
                 return s?.name || null;
             }
             case 'part': {
-                const p = await db.part.findFirst({ where: { id: entityId }, select: { name: true } });
+                const p = await db.part.findFirst({
+                    where: {
+                        id: entityId,
+                        deletedAt: null,
+                        system: { deletedAt: null, facility: facilityScope },
+                    },
+                    select: { name: true },
+                });
                 return p?.name || null;
             }
             default:
@@ -76,8 +99,8 @@ router.get('/:entityType/:entityId', authenticate, async (req: Request, res: Res
         }
 
         // Verify entity exists
-        const db = getTenantPrisma(user.companyId) as any;
-        const name = await resolveEntityName(db, entityType as QREntityType, entityId);
+        const db = getTenantPrisma(user.companyId);
+        const name = await resolveEntityName(db, user, entityType as QREntityType, entityId);
         if (!name) {
             return res.status(404).json({ error: 'Record not found' });
         }
@@ -119,8 +142,8 @@ router.get('/:entityType/:entityId/svg', authenticate, async (req: Request, res:
             return res.status(400).json({ error: `Invalid entity type` });
         }
 
-        const db = getTenantPrisma(user.companyId) as any;
-        const name = await resolveEntityName(db, entityType as QREntityType, entityId);
+        const db = getTenantPrisma(user.companyId);
+        const name = await resolveEntityName(db, user, entityType as QREntityType, entityId);
         if (!name) {
             return res.status(404).json({ error: 'Record not found' });
         }
@@ -160,7 +183,7 @@ router.post('/batch', qrBatchLimiter, authenticate, async (req: Request, res: Re
             return res.status(400).json({ error: 'Maximum of 200 QR codes can be generated at once' });
         }
 
-        const db = getTenantPrisma(user.companyId) as any;
+        const db = getTenantPrisma(user.companyId);
         const company = await db.company.findFirst({
             where: { id: user.companyId },
             select: { subdomain: true }});
@@ -168,11 +191,15 @@ router.post('/batch', qrBatchLimiter, authenticate, async (req: Request, res: Re
         // Resolve labels
         const enrichedItems = await Promise.all(
             items.map(async (item: any) => {
-                const name = await resolveEntityName(db, item.entityType, item.entityId);
+                if (!VALID_ENTITY_TYPES.includes(item.entityType) || typeof item.entityId !== 'string') {
+                    throw new Error('Invalid QR entity');
+                }
+                const name = await resolveEntityName(db, user, item.entityType, item.entityId);
+                if (!name) throw new Error('QR entity not found');
                 return {
                     entityType: item.entityType as QREntityType,
                     entityId: item.entityId,
-                    label: name || `${item.entityType}-${item.entityId.substring(0, 8)}`};
+                    label: name};
             })
         );
 
@@ -216,10 +243,15 @@ async function getFacilityLabels(req: Request, res: Response) {
     try {
         const user = req.user!;
         const { facilityId } = req.params;
-        const db = getTenantPrisma(user.companyId) as any;
+        const db = getTenantPrisma(user.companyId);
+
+        const authorizedFacilityName = await resolveEntityName(db, user, 'facility', facilityId);
+        if (!authorizedFacilityName) {
+            return res.status(404).json({ error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' } });
+        }
 
         const facility = await db.facility.findFirst({
-            where: { id: facilityId },
+            where: { id: facilityId, isActive: true, deletedAt: null },
             select: { id: true, name: true, identifier: true }});
         if (!facility) {
             return res.status(404).json({ error: 'Facility not found' });
@@ -295,8 +327,8 @@ router.get('/:entityType/:entityId/info', authenticate, async (req: Request, res
             return res.status(400).json({ error: `Invalid entity type` });
         }
 
-        const db = getTenantPrisma(user.companyId) as any;
-        const name = await resolveEntityName(db, entityType as QREntityType, entityId);
+        const db = getTenantPrisma(user.companyId);
+        const name = await resolveEntityName(db, user, entityType as QREntityType, entityId);
         if (!name) {
             return res.status(404).json({ error: 'Record not found' });
         }

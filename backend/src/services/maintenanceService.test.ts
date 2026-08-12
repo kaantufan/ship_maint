@@ -25,6 +25,7 @@ import {
     updateMaintenanceRecord,
     reviewMaintenanceRecord,
     deleteMaintenanceRecord,
+    calculateNextMaintenanceDate,
 } from './maintenanceService';
 import { BusinessRuleError, OptimisticLockError } from './workOrderService';
 
@@ -100,6 +101,22 @@ function buildApproverUser(overrides: Record<string, any> = {}) {
 }
 
 // ─── Tests ──────────────────────────────────────────────────────────────────
+
+describe('maintenance recurrence calendar contract', () => {
+    it('adds elapsed UTC days without drifting across a DST boundary', () => {
+        expect(calculateNextMaintenanceDate(
+            new Date('2026-03-08T06:30:00.000Z'),
+            1,
+        ).toISOString()).toBe('2026-03-09T06:30:00.000Z');
+    });
+
+    it('defines month-end recurrence as exact configured days', () => {
+        expect(calculateNextMaintenanceDate(
+            new Date('2026-01-31T12:00:00.000Z'),
+            30,
+        ).toISOString()).toBe('2026-03-02T12:00:00.000Z');
+    });
+});
 
 describe('maintenanceService', () => {
     let db: ReturnType<typeof createMockDb>;
