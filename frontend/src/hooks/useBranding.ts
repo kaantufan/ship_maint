@@ -11,13 +11,16 @@ import { useBrandingStore, DEFAULT_BRANDING } from '../store/brandingStore';
 
 // ─── Public branding (Login page, unauthenticated) ────────────────────
 export function usePublicBranding(subdomain?: string) {
-    const { setBranding, applyToDOM, branding } = useBrandingStore();
+    const { setBranding, resetBranding, applyToDOM, branding } = useBrandingStore();
 
     const query = useQuery({
         queryKey: queryKeys.branding.public(subdomain),
         queryFn: () => brandingAPI.getPublic(subdomain),
-        staleTime: 60 * 60 * 1000, // 1 hour
-        gcTime: 2 * 60 * 60 * 1000,
+        // Public responses contain time-bounded signed URLs. Revalidate every
+        // login mount so a tenant identity change is never held in client cache.
+        staleTime: 0,
+        gcTime: 10 * 60 * 1000,
+        refetchOnMount: 'always',
         retry: 1,
     });
 
@@ -26,6 +29,8 @@ export function usePublicBranding(subdomain?: string) {
             const d = query.data;
             setBranding({
                 companyName: d.companyName,
+                subdomain: d.subdomain || subdomain || null,
+                brandingVersion: d.brandingVersion || null,
                 primaryColor: d.primaryColor || DEFAULT_BRANDING.primaryColor,
                 secondaryColor: d.secondaryColor || DEFAULT_BRANDING.secondaryColor,
                 accentColor: d.accentColor || DEFAULT_BRANDING.accentColor,
@@ -36,8 +41,10 @@ export function usePublicBranding(subdomain?: string) {
                 supportEmail: d.supportEmail || null,
                 supportUrl: d.supportUrl || null,
             });
+        } else if (query.isError) {
+            resetBranding();
         }
-    }, [query.data, setBranding]);
+    }, [query.data, query.isError, resetBranding, setBranding, subdomain]);
 
     // Apply stored branding on mount (from persisted store)
     useEffect(() => {
@@ -63,13 +70,15 @@ export function useBranding() {
             const d = query.data;
             setBranding({
                 companyName: d.companyName,
+                subdomain: d.subdomain || null,
+                brandingVersion: d.brandingVersion || null,
                 primaryColor: d.primaryColor || DEFAULT_BRANDING.primaryColor,
                 secondaryColor: d.secondaryColor || DEFAULT_BRANDING.secondaryColor,
                 accentColor: d.accentColor || DEFAULT_BRANDING.accentColor,
                 appTitle: d.appTitle || DEFAULT_BRANDING.appTitle,
-                logoUrl: d.logoUrl || null,
-                faviconUrl: d.faviconUrl || null,
-                loginBgImage: d.loginBgImage || null,
+                logoUrl: d.logoSignedUrl || null,
+                faviconUrl: d.faviconSignedUrl || null,
+                loginBgImage: d.loginBgSignedUrl || null,
                 supportEmail: d.supportEmail || null,
                 supportUrl: d.supportUrl || null,
             });
@@ -87,10 +96,16 @@ export function useBranding() {
 // ─── Branding mutations (Settings page) ──────────────────────────────
 export function useBrandingMutations() {
     const queryClient = useQueryClient();
-    const { setBranding, resetBranding } = useBrandingStore();
+    const { setBranding, resetBranding, branding } = useBrandingStore();
 
     const invalidate = () => {
         queryClient.invalidateQueries({ queryKey: queryKeys.branding.current() });
+    };
+
+    const invalidatePublic = (subdomain: unknown) => {
+        if (typeof subdomain === 'string' && subdomain.length > 0) {
+            queryClient.invalidateQueries({ queryKey: queryKeys.branding.public(subdomain) });
+        }
     };
 
     const updateBranding = useMutation({
@@ -109,30 +124,34 @@ export function useBrandingMutations() {
         onSuccess: (response: any) => {
             setBranding(response);
             invalidate();
+            invalidatePublic(response.subdomain);
         },
     });
 
     const uploadLogo = useMutation({
         mutationFn: (file: File) => brandingAPI.uploadLogo(file),
         onSuccess: (response: any) => {
-            setBranding({ logoUrl: response.logoUrl });
+            setBranding({ logoUrl: response.url || null, subdomain: response.subdomain, brandingVersion: response.brandingVersion });
             invalidate();
+            invalidatePublic(response.subdomain);
         },
     });
 
     const uploadFavicon = useMutation({
         mutationFn: (file: File) => brandingAPI.uploadFavicon(file),
         onSuccess: (response: any) => {
-            setBranding({ faviconUrl: response.faviconUrl });
+            setBranding({ faviconUrl: response.url || null, subdomain: response.subdomain, brandingVersion: response.brandingVersion });
             invalidate();
+            invalidatePublic(response.subdomain);
         },
     });
 
     const uploadLoginBg = useMutation({
         mutationFn: (file: File) => brandingAPI.uploadLoginBg(file),
         onSuccess: (response: any) => {
-            setBranding({ loginBgImage: response.loginBgImage });
+            setBranding({ loginBgImage: response.url || null, subdomain: response.subdomain, brandingVersion: response.brandingVersion });
             invalidate();
+            invalidatePublic(response.subdomain);
         },
     });
 
@@ -141,6 +160,7 @@ export function useBrandingMutations() {
         onSuccess: () => {
             setBranding({ logoUrl: null });
             invalidate();
+            invalidatePublic(branding.subdomain);
         },
     });
 
@@ -149,6 +169,7 @@ export function useBrandingMutations() {
         onSuccess: () => {
             resetBranding();
             invalidate();
+            invalidatePublic(branding.subdomain);
         },
     });
 

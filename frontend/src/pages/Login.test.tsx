@@ -3,11 +3,12 @@ import type { HTMLAttributes, ReactNode } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 
-const { mockAuthAPI, mockLogin, mockBeginWorkspaceSelection, mockClearWorkspaceSelection, mockToast } = vi.hoisted(() => ({
+const { mockAuthAPI, mockLogin, mockBeginWorkspaceSelection, mockClearWorkspaceSelection, mockUsePublicBranding, mockToast } = vi.hoisted(() => ({
     mockAuthAPI: { login: vi.fn() },
     mockLogin: vi.fn(),
     mockBeginWorkspaceSelection: vi.fn(),
     mockClearWorkspaceSelection: vi.fn(),
+    mockUsePublicBranding: vi.fn(),
     mockToast: { success: vi.fn(), error: vi.fn() },
 }));
 
@@ -20,7 +21,7 @@ vi.mock('../store/authStore', () => ({
     }),
 }));
 vi.mock('../hooks/useBranding', () => ({
-    usePublicBranding: () => ({ branding: { appTitle: 'Neryth', logoUrl: null, loginBgImage: null } }),
+    usePublicBranding: (subdomain: string | undefined) => mockUsePublicBranding(subdomain),
 }));
 vi.mock('../components/NerythLogo', () => ({ default: () => <span data-testid="logo" /> }));
 vi.mock('../components/AuthTip', () => ({ default: () => <div data-testid="auth-tip" /> }));
@@ -66,6 +67,7 @@ describe('Login workspace routing', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockAuthAPI.login.mockResolvedValue({ success: false });
+        mockUsePublicBranding.mockReturnValue({ branding: { appTitle: 'Neryth', logoUrl: null, loginBgImage: null } });
     });
 
     afterEach(() => vi.unstubAllGlobals());
@@ -94,6 +96,8 @@ describe('Login workspace routing', () => {
     it('keeps tenant-host username behavior without a workspace hint', async () => {
         useHostname('acme.neryth.com');
         renderPage();
+
+        expect(mockUsePublicBranding).toHaveBeenCalledWith('acme');
 
         fireEvent.change(screen.getByLabelText('Email or Username'), { target: { value: 'chief-engineer' } });
         fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password123' } });

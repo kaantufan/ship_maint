@@ -23,6 +23,7 @@ const mockBrandingData = {
     accentColor: '#00FFAA',
     appTitle: 'Acme Maintenance',
     logoUrl: 'https://example.com/logo.png',
+    logoSignedUrl: 'https://signed.example.com/logo.png?signature=current',
     faviconUrl: null,
     loginBgImage: null,
     supportEmail: 'support@acme.com',
@@ -32,9 +33,9 @@ const mockBrandingData = {
 const mockGetBranding = vi.fn().mockResolvedValue(mockBrandingData);
 const mockGetPublicBranding = vi.fn().mockResolvedValue(mockBrandingData);
 const mockUpdateBranding = vi.fn().mockResolvedValue(mockBrandingData);
-const mockUploadLogo = vi.fn().mockResolvedValue({ logoUrl: 'https://example.com/new-logo.png' });
-const mockUploadFavicon = vi.fn().mockResolvedValue({ faviconUrl: 'https://example.com/fav.ico' });
-const mockUploadLoginBg = vi.fn().mockResolvedValue({ loginBgImage: 'https://example.com/bg.png' });
+const mockUploadLogo = vi.fn().mockResolvedValue({ url: 'https://example.com/new-logo.png', subdomain: 'acme', brandingVersion: 'v2' });
+const mockUploadFavicon = vi.fn().mockResolvedValue({ url: 'https://example.com/fav.ico', subdomain: 'acme', brandingVersion: 'v2' });
+const mockUploadLoginBg = vi.fn().mockResolvedValue({ url: 'https://example.com/bg.png', subdomain: 'acme', brandingVersion: 'v2' });
 const mockDeleteLogo = vi.fn().mockResolvedValue(undefined);
 const mockResetBranding = vi.fn().mockResolvedValue(undefined);
 
@@ -112,6 +113,15 @@ describe('useBranding()', () => {
         });
 
         expect(mockGetBranding).toHaveBeenCalled();
+    });
+
+    it('uses the server-signed media URL instead of the internal storage key', async () => {
+        renderHook(() => useBranding(), { wrapper: createWrapper() });
+
+        await waitFor(() => {
+            expect(useBrandingStore.getState().branding.logoUrl)
+                .toBe('https://signed.example.com/logo.png?signature=current');
+        });
     });
 });
 
@@ -196,6 +206,19 @@ describe('useBrandingMutations()', () => {
         expect(typeof result.current.updateBranding.mutate).toBe('function');
         expect(typeof result.current.uploadLogo.mutate).toBe('function');
         expect(typeof result.current.deleteLogo.mutate).toBe('function');
+    });
+
+    it('maps an upload response URL into the rendered branding state', async () => {
+        const { result } = renderHook(() => useBrandingMutations(), {
+            wrapper: createWrapper(),
+        });
+        const file = new File(['png'], 'logo.png', { type: 'image/png' });
+        result.current.uploadLogo.mutate(file);
+
+        await waitFor(() => {
+            expect(useBrandingStore.getState().branding.logoUrl)
+                .toBe('https://example.com/new-logo.png');
+        });
     });
 });
 

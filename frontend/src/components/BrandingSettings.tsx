@@ -384,6 +384,7 @@ export default function BrandingSettings() {
                                 label="Favicon"
                                 description={t('settings_branding_faviconDesc')}
                                 currentUrl={branding.faviconUrl}
+                                accept="image/png,image/webp,image/svg+xml,image/x-icon,image/vnd.microsoft.icon"
                                 onUpload={(file) =>
                                     uploadFavicon.mutate(file, {
                                         onSuccess: () => toast.success('Favicon uploaded'),

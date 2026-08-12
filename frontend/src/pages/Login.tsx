@@ -13,7 +13,7 @@ import LanguageSelector from '../components/LanguageSelector';
 import toast from 'react-hot-toast';
 import { Link } from 'react-router-dom';
 import { createTurnstileOptions, USER_TURNSTILE_ACTION } from '../lib/turnstile';
-import { isSharedApplicationHost } from '../lib/authHost';
+import { getTenantBrandingSubdomain, isSharedApplicationHost } from '../lib/authHost';
 
 // Cloudflare Turnstile global type
 declare global {
@@ -42,7 +42,7 @@ export default function Login() {
     const clearWorkspaceSelection = useAuthStore((state) => state.clearWorkspaceSelection);
     const [showPassword, setShowPassword] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
-    const { branding } = usePublicBranding();
+    const { branding } = usePublicBranding(getTenantBrandingSubdomain());
     const isSharedHost = isSharedApplicationHost();
 
     const appTitle = branding.appTitle || 'Neryth';

@@ -15,33 +15,19 @@
 import { Router, Request, Response } from 'express';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
+import crypto from 'crypto';
 import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware/auth';
 import { requireRole } from '../middleware/requireRole';
 import { getStorageService } from '../services/storageService';
 import logger from '../config/logger';
-import DOMPurify from 'isomorphic-dompurify';
-
-
-// P0-6: Sanitize SVG uploads — strip <script>, event handlers, javascript: URIs.
-// Returns { ok: false, reason } on rejection or { ok: true, buffer } with cleaned SVG bytes.
-async function sanitizeSvgBuffer(buf: Buffer): Promise<{ ok: true; buffer: Buffer } | { ok: false; reason: string }> {
-    const text = buf.toString('utf8');
-    // Reject if not a real SVG (avoids passing non-SVG xml as image/svg+xml)
-    if (!/^\s*<\?xml|^\s*<svg/i.test(text)) {
-        return { ok: false, reason: 'Not an SVG document' };
-    }
-    const cleaned = DOMPurify.sanitize(text, {
-        USE_PROFILES: { svg: true, svgFilters: true },
-        FORBID_TAGS: ['script', 'foreignObject', 'iframe', 'object', 'embed'],
-        FORBID_ATTR: ['onload', 'onclick', 'onerror', 'onmouseover', 'onmousedown', 'onmouseup', 'onfocus', 'onblur'],
-    });
-    if (!cleaned || cleaned.length === 0) {
-        return { ok: false, reason: 'SVG sanitization produced empty output' };
-    }
-    return { ok: true, buffer: Buffer.from(cleaned, 'utf8') };
-}
+import {
+    BrandingAssetKind,
+    BrandingAssetValidationError,
+    validateBrandingAsset,
+} from '../services/brandingAssetValidation';
+import { parseOrganizationCode } from '../utils/organizationCode';
 
 const router = Router();
 const storageService = getStorageService();
@@ -86,27 +72,136 @@ const DEFAULT_BRANDING = {
     supportEmail: null,
     supportUrl: null};
 
+type BrandingRecord = {
+    id?: string;
+    name?: string;
+    subdomain: string | null;
+    logoUrl: string | null;
+    faviconUrl: string | null;
+    loginBgImage: string | null;
+    emailLogoUrl?: string | null;
+    appTitle: string | null;
+    primaryColor?: string | null;
+    secondaryColor?: string | null;
+    accentColor?: string | null;
+    supportEmail?: string | null;
+    supportUrl?: string | null;
+    updatedAt: Date;
+};
+
+function brandingVersion(company: BrandingRecord): string {
+    return crypto.createHash('sha256').update(JSON.stringify({
+        updatedAt: company.updatedAt.toISOString(),
+        logoUrl: company.logoUrl,
+        faviconUrl: company.faviconUrl,
+        loginBgImage: company.loginBgImage,
+        appTitle: company.appTitle,
+    })).digest('base64url');
+}
+
+function publicCacheHeaders(res: Response, version: string): Response {
+    return res.set({
+        // Signed media URLs are short-lived and each asset key is immutable.
+        // Revalidation keeps a newly uploaded tenant identity from lingering on
+        // the public login page behind a one-hour CDN/browser cache.
+        'Cache-Control': 'public, max-age=0, must-revalidate',
+        ETag: `W/"branding-${version}"`,
+        Vary: 'Host',
+    });
+}
+
+function sendValidationError(res: Response, error: BrandingAssetValidationError): void {
+    res.status(400).json({ success: false, error: { code: error.code, message: error.message } });
+}
+
+async function replaceBrandingAsset(
+    companyId: string,
+    field: 'logoUrl' | 'faviconUrl' | 'loginBgImage',
+    kind: BrandingAssetKind,
+    file: Express.Multer.File,
+): Promise<{ key: string; url: string | null; subdomain: string | null; brandingVersion: string }> {
+    const validated = await validateBrandingAsset({
+        kind,
+        declaredMimeType: file.mimetype,
+        buffer: file.buffer,
+    });
+    const company = getTenantCompany(companyId);
+    const existing = await company.findUnique({
+        where: { id: companyId },
+        select: { [field]: true },
+    }) as Pick<BrandingRecord, typeof field> | null;
+    const key = await storageService.upload(
+        companyId,
+        'branding',
+        `${kind}${validated.extension}`,
+        validated.buffer,
+        validated.contentType,
+    );
+    let updated: BrandingRecord;
+    try {
+        updated = await company.update({
+            where: { id: companyId },
+            data: { [field]: key },
+            select: {
+                subdomain: true,
+                logoUrl: true,
+                faviconUrl: true,
+                loginBgImage: true,
+                appTitle: true,
+                updatedAt: true,
+            },
+        }) as BrandingRecord;
+    } catch (error) {
+        try { await storageService.delete(key); } catch (cleanupError) { logger.warn('Branding upload rollback cleanup failed', { companyId, key, error: cleanupError }); }
+        throw error;
+    }
+
+    const previousKey = existing?.[field];
+    if (previousKey && previousKey !== key) {
+        try { await storageService.delete(previousKey); } catch (error) { logger.warn('Old branding asset cleanup failed', { companyId, key: previousKey, error }); }
+    }
+    let url: string | null = null;
+    try { url = await storageService.getSignedUrl(key, 7200); } catch (error) { logger.warn('Branding asset URL signing failed', { companyId, key, error }); }
+    return { key, url, subdomain: updated.subdomain, brandingVersion: brandingVersion(updated) };
+}
+
 /**
  * GET /branding/public?subdomain=xxx
  * Public endpoint — no auth required.
  * Returns branding data for login page rendering.
- * Cache-Control: 1 hour (branding rarely changes).
+ * Cache-Control: must revalidate (responses contain time-bounded signed URLs).
  */
 router.get('/public', async (req: Request, res: Response) => {
     try {
-        const { subdomain } = req.query;
+        const rawSubdomain = typeof req.query.subdomain === 'string'
+            ? req.query.subdomain
+            : undefined;
+        const requestedSubdomain = rawSubdomain === undefined
+            ? undefined
+            : parseOrganizationCode(rawSubdomain) || undefined;
 
-        if (!subdomain || typeof subdomain !== 'string') {
+        if (
+            req.tenantId
+            && requestedSubdomain
+            && requestedSubdomain !== req.tenantSubdomain?.toLowerCase()
+        ) {
+            // Never let a tenant host render another tenant's identity. This
+            // closes the same branding/phishing boundary as authenticated login.
+            return res.status(404).json({ success: false, error: { code: 'BRANDING_NOT_FOUND', message: 'Branding not found' } });
+        }
+
+        if (!requestedSubdomain && !req.tenantId) {
             // Return default branding
-            return res.set('Cache-Control', 'public, max-age=3600').json({
+            return publicCacheHeaders(res, 'default-v1').json({
                 success: true,
-                data: DEFAULT_BRANDING});
+                data: { ...DEFAULT_BRANDING, brandingVersion: 'default-v1' }});
         }
 
         const company = await prisma.company.findUnique({
-            where: { subdomain: subdomain.toLowerCase() },
+            where: req.tenantId ? { id: req.tenantId } : { subdomain: requestedSubdomain },
             select: {
                 name: true,
+                subdomain: true,
                 logoUrl: true,
                 primaryColor: true,
                 secondaryColor: true,
@@ -115,12 +210,19 @@ router.get('/public', async (req: Request, res: Response) => {
                 faviconUrl: true,
                 appTitle: true,
                 supportEmail: true,
-                supportUrl: true}});
+                supportUrl: true,
+                updatedAt: true}}) as BrandingRecord | null;
 
         if (!company) {
-            return res.set('Cache-Control', 'public, max-age=300').json({
+            return publicCacheHeaders(res, 'default-v1').json({
                 success: true,
-                data: DEFAULT_BRANDING});
+                data: { ...DEFAULT_BRANDING, brandingVersion: 'default-v1' }});
+        }
+
+        const version = brandingVersion(company);
+        if (req.headers['if-none-match'] === `W/"branding-${version}"`) {
+            publicCacheHeaders(res, version).status(304).end();
+            return;
         }
 
         // Generate signed URLs for stored assets
@@ -138,10 +240,11 @@ router.get('/public', async (req: Request, res: Response) => {
             try { loginBgSignedUrl = await storageService.getSignedUrl(company.loginBgImage, 7200); } catch (e) { logger.warn("Storage operation failed", { error: e }); }
         }
 
-        res.set('Cache-Control', 'public, max-age=3600').json({
+        publicCacheHeaders(res, version).json({
             success: true,
             data: {
                 companyName: company.name,
+                subdomain: company.subdomain,
                 primaryColor: company.primaryColor || DEFAULT_BRANDING.primaryColor,
                 secondaryColor: company.secondaryColor || DEFAULT_BRANDING.secondaryColor,
                 accentColor: company.accentColor || DEFAULT_BRANDING.accentColor,
@@ -150,7 +253,8 @@ router.get('/public', async (req: Request, res: Response) => {
                 faviconUrl: faviconSignedUrl,
                 loginBgImage: loginBgSignedUrl,
                 supportEmail: company.supportEmail,
-                supportUrl: company.supportUrl}});
+                supportUrl: company.supportUrl,
+                brandingVersion: version}});
     } catch (error) {
         logger.error('Error fetching public branding:', error);
         res.status(500).json({ success: false, error: 'Could not retrieve branding data' });
@@ -168,6 +272,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             where: { id: user.companyId },
             select: {
                 name: true,
+                subdomain: true,
                 logoUrl: true,
                 primaryColor: true,
                 secondaryColor: true,
@@ -177,7 +282,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                 emailLogoUrl: true,
                 appTitle: true,
                 supportEmail: true,
-                supportUrl: true}});
+                supportUrl: true,
+                updatedAt: true}}) as BrandingRecord | null;
 
         if (!company) {
             return res.status(404).json({ success: false, error: 'Company not found' });
@@ -206,6 +312,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             success: true,
             data: {
                 companyName: company.name,
+                subdomain: company.subdomain,
                 primaryColor: company.primaryColor || DEFAULT_BRANDING.primaryColor,
                 secondaryColor: company.secondaryColor || DEFAULT_BRANDING.secondaryColor,
                 accentColor: company.accentColor || DEFAULT_BRANDING.accentColor,
@@ -219,7 +326,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                 emailLogoUrl: company.emailLogoUrl,
                 emailLogoSignedUrl,
                 supportEmail: company.supportEmail,
-                supportUrl: company.supportUrl}});
+                supportUrl: company.supportUrl,
+                brandingVersion: brandingVersion(company)}});
     } catch (error) {
         logger.error('Error fetching branding:', error);
         res.status(500).json({ success: false, error: 'Could not retrieve branding data' });
@@ -279,10 +387,15 @@ router.put('/', authenticate, requireRole('ADMIN'), async (req: Request, res: Re
                 accentColor: true,
                 appTitle: true,
                 supportEmail: true,
-                supportUrl: true}});
+                supportUrl: true,
+                subdomain: true,
+                logoUrl: true,
+                faviconUrl: true,
+                loginBgImage: true,
+                updatedAt: true}}) as BrandingRecord;
 
         logger.info(`Branding updated for company ${user.companyId}`);
-        res.json({ success: true, data: updated });
+        res.json({ success: true, data: { ...updated, brandingVersion: brandingVersion(updated) } });
     } catch (error) {
         logger.error('Error updating branding:', error);
         res.status(500).json({ success: false, error: 'Could not update branding' });
@@ -296,36 +409,15 @@ router.put('/', authenticate, requireRole('ADMIN'), async (req: Request, res: Re
 router.post('/logo', brandingUploadLimiter, authenticate, requireRole('ADMIN'), upload.single('file'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
-        let file = req.file;
+        const file = req.file;
         if (!file) {
             return res.status(400).json({ success: false, error: 'File is required' });
         }
-        // P0-6: sanitize SVG uploads
-        if (file.mimetype === 'image/svg+xml') {
-            const result = await sanitizeSvgBuffer(file.buffer);
-            if (!result.ok) {
-                return res.status(400).json({ success: false, error: { code: 'INVALID_SVG', message: result.reason } });
-            }
-            file = { ...file, buffer: result.buffer, size: result.buffer.length } as typeof file;
-        }
-
-        // Delete existing logo if any
-        const existing = await getTenantCompany(user.companyId).findUnique({ where: { id: user.companyId }, select: { logoUrl: true } });
-        if (existing?.logoUrl) {
-            try { await storageService.delete(existing.logoUrl); } catch (e) { logger.warn("Storage operation failed", { error: e }); }
-        }
-
-        const key = await storageService.upload(user.companyId, 'branding', `logo${getExtension(file.originalname)}`, file.buffer, file.mimetype);
-
-        await getTenantCompany(user.companyId).update({
-            where: { id: user.companyId },
-            data: { logoUrl: key }});
-
-        const signedUrl = await storageService.getSignedUrl(key, 7200);
-
-        logger.info(`Logo uploaded for company ${user.companyId}: ${key}`);
-        res.json({ success: true, data: { key, url: signedUrl } });
+        const asset = await replaceBrandingAsset(user.companyId, 'logoUrl', 'logo', file);
+        logger.info(`Logo uploaded for company ${user.companyId}: ${asset.key}`);
+        res.json({ success: true, data: asset });
     } catch (error) {
+        if (error instanceof BrandingAssetValidationError) return sendValidationError(res, error);
         logger.error('Error uploading logo:', error);
         res.status(500).json({ success: false, error: 'Could not upload logo' });
     }
@@ -338,33 +430,14 @@ router.post('/logo', brandingUploadLimiter, authenticate, requireRole('ADMIN'), 
 router.post('/favicon', brandingUploadLimiter, authenticate, requireRole('ADMIN'), upload.single('file'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
-        let file = req.file;
+        const file = req.file;
         if (!file) {
             return res.status(400).json({ success: false, error: 'File is required' });
         }
-        // P0-6: sanitize SVG uploads
-        if (file.mimetype === 'image/svg+xml') {
-            const result = await sanitizeSvgBuffer(file.buffer);
-            if (!result.ok) {
-                return res.status(400).json({ success: false, error: { code: 'INVALID_SVG', message: result.reason } });
-            }
-            file = { ...file, buffer: result.buffer, size: result.buffer.length } as typeof file;
-        }
-
-        const existing = await getTenantCompany(user.companyId).findUnique({ where: { id: user.companyId }, select: { faviconUrl: true } });
-        if (existing?.faviconUrl) {
-            try { await storageService.delete(existing.faviconUrl); } catch (e) { logger.warn("Storage operation failed", { error: e }); }
-        }
-
-        const key = await storageService.upload(user.companyId, 'branding', `favicon${getExtension(file.originalname)}`, file.buffer, file.mimetype);
-
-        await getTenantCompany(user.companyId).update({
-            where: { id: user.companyId },
-            data: { faviconUrl: key }});
-
-        const signedUrl = await storageService.getSignedUrl(key, 7200);
-        res.json({ success: true, data: { key, url: signedUrl } });
+        const asset = await replaceBrandingAsset(user.companyId, 'faviconUrl', 'favicon', file);
+        res.json({ success: true, data: asset });
     } catch (error) {
+        if (error instanceof BrandingAssetValidationError) return sendValidationError(res, error);
         logger.error('Error uploading favicon:', error);
         res.status(500).json({ success: false, error: 'Could not upload favicon' });
     }
@@ -377,33 +450,14 @@ router.post('/favicon', brandingUploadLimiter, authenticate, requireRole('ADMIN'
 router.post('/login-bg', brandingUploadLimiter, authenticate, requireRole('ADMIN'), upload.single('file'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
-        let file = req.file;
+        const file = req.file;
         if (!file) {
             return res.status(400).json({ success: false, error: 'File is required' });
         }
-        // P0-6: sanitize SVG uploads
-        if (file.mimetype === 'image/svg+xml') {
-            const result = await sanitizeSvgBuffer(file.buffer);
-            if (!result.ok) {
-                return res.status(400).json({ success: false, error: { code: 'INVALID_SVG', message: result.reason } });
-            }
-            file = { ...file, buffer: result.buffer, size: result.buffer.length } as typeof file;
-        }
-
-        const existing = await getTenantCompany(user.companyId).findUnique({ where: { id: user.companyId }, select: { loginBgImage: true } });
-        if (existing?.loginBgImage) {
-            try { await storageService.delete(existing.loginBgImage); } catch (e) { logger.warn("Storage operation failed", { error: e }); }
-        }
-
-        const key = await storageService.upload(user.companyId, 'branding', `login-bg${getExtension(file.originalname)}`, file.buffer, file.mimetype);
-
-        await getTenantCompany(user.companyId).update({
-            where: { id: user.companyId },
-            data: { loginBgImage: key }});
-
-        const signedUrl = await storageService.getSignedUrl(key, 7200);
-        res.json({ success: true, data: { key, url: signedUrl } });
+        const asset = await replaceBrandingAsset(user.companyId, 'loginBgImage', 'login-background', file);
+        res.json({ success: true, data: asset });
     } catch (error) {
+        if (error instanceof BrandingAssetValidationError) return sendValidationError(res, error);
         logger.error('Error uploading login background:', error);
         res.status(500).json({ success: false, error: 'Could not upload background image' });
     }
@@ -468,10 +522,5 @@ router.put('/reset', authenticate, requireRole('ADMIN'), async (req: Request, re
         res.status(500).json({ success: false, error: 'Could not reset branding' });
     }
 });
-
-function getExtension(filename: string): string {
-    const ext = filename.lastIndexOf('.');
-    return ext >= 0 ? filename.substring(ext) : '.png';
-}
 
 export default router;

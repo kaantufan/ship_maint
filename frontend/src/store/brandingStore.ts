@@ -7,6 +7,8 @@ import { persist } from 'zustand/middleware';
 
 export interface BrandingData {
     companyName?: string;
+    subdomain?: string | null;
+    brandingVersion?: string | null;
     primaryColor: string;
     secondaryColor: string;
     accentColor: string;

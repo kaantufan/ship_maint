@@ -17,3 +17,16 @@ export function normalizeOrganizationCode(value: unknown): string {
 export function isValidOrganizationCode(value: unknown): boolean {
     return ORGANIZATION_CODE_PATTERN.test(normalizeOrganizationCode(value));
 }
+
+/**
+ * Return the tenant label only for the production wildcard domain. Custom
+ * domains intentionally return undefined: the backend resolves those from the
+ * request Host and must not be steered by a client-supplied label.
+ */
+export function getTenantBrandingSubdomain(): string | undefined {
+    if (typeof window === 'undefined' || isSharedApplicationHost()) return undefined;
+    const hostname = window.location.hostname.toLowerCase();
+    if (!hostname.endsWith('.neryth.com')) return undefined;
+    const subdomain = hostname.slice(0, -'.neryth.com'.length);
+    return isValidOrganizationCode(subdomain) ? subdomain : undefined;
+}

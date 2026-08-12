@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
@@ -118,6 +118,16 @@ describe('Settings responsive section navigation', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockFacilityTypesAPI.getAll.mockResolvedValue({ data: [] });
+    });
+
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('exposes branding navigation only when the build-time branding flag is enabled', () => {
+        vi.stubEnv('VITE_ENABLE_BRANDING', 'true');
+        renderSettings('/settings?tab=branding');
+
+        expect(screen.getByRole('combobox', { name: 'Settings' })).toHaveValue('branding');
+        expect(screen.getByText('Branding panel')).toBeInTheDocument();
     });
 
     it('offers every available section in a mobile select while retaining desktop tabs', () => {
