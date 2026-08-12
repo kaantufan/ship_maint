@@ -4,17 +4,20 @@
   "description": "Neryth CMMS Zapier Integration",
   "main": "index.js",
   "scripts": {
-    "test": "zapier test",
-    "validate": "zapier validate",
-    "push": "zapier push"
+    "test": "node --test contract.test.cjs && node validate-local.cjs",
+    "test:contract": "node --test contract.test.cjs",
+    "validate": "node validate-local.cjs"
   },
   "keywords": ["zapier", "neryth", "cmms", "maintenance"],
   "author": "Neryth Team",
   "license": "MIT",
   "dependencies": {
-    "zapier-platform-core": "15.5.1"
+    "zapier-platform-core": "19.1.0"
   },
   "devDependencies": {
-    "zapier-platform-cli": "15.5.1"
+    "zapier-platform-cli": "19.1.0"
+  },
+  "overrides": {
+    "form-data": "4.0.6"
   }
 }

@@ -1,22 +1,52 @@
-# Zapier private beta runbook
+# Zapier private-beta runbook
 
-Durum: `PARTIAL_REVIEW_REQUIRED`; marketplace publish çalıştırılmadı.
+Status: `INTERNAL_READY_PROVIDER_ACTION_REQUIRED`. This runbook does not
+authorize `zapier push`, provider publication or production tenant access.
 
-Connector yalnız Neryth external API key boundary'sini kullanır. API URL ve
-key kullanıcı tarafından sağlanır; secret log/artifact içine yazılmaz. Trigger
-aboneliği HMAC/webhook endpoint'ine, actions work-order external API'ye gider.
+## Internal verification
 
-Private beta öncesi zorunlu açıklar:
+From `zapier-integration/`:
 
-- Action request'leri backend'in durable idempotency-key sözleşmesine bağlanıp
-  aynı key için aynı sonucu döndürmelidir.
-- Trigger event dedupe cursor/pagination sözleşmesi connector ve backend'de
-  birlikte kanıtlanmalıdır.
-- 429/5xx bounded retry ve validation 4xx no-retry davranışı gerçek sandbox'ta
-  ölçülmelidir.
-- Auth test tenantı, least-privilege scope ve PII/secret-redacted log kanıtı
-  üretilmelidir.
+```bash
+npm ci
+npm test
+npm audit --omit=dev --audit-level=high
+```
 
-Bu session `zapier push`, provider publish veya gerçek tenant mutation çalıştırmaz.
-`contract.test.cjs` eksikleri bilinçli fail-closed review sinyalidir; `DONE`
-veya marketplace-ready iddiası değildir.
+Expected internal result:
+
+- contract tests pass;
+- Zapier schema validation reports zero structural failures and zero publishing
+  warnings;
+- production dependency audit reports zero vulnerabilities;
+- `package-lock.json` remains unchanged after the clean install.
+
+## Private-beta key
+
+Create a dedicated Neryth API key with only the permissions and facilities the
+Zap requires. Record the one-time raw value directly in Zapier's encrypted auth
+field; never paste it into tickets, logs or repository files. Authentication
+must return the expected tenant, permissions and non-empty facility IDs from
+`/api/external/auth`.
+
+Rotate the key after staff turnover or suspected exposure. Confirm the old key
+returns `401` and the replacement still returns the same scope. Revoke it when
+the beta ends.
+
+## Connector behavior
+
+- Trigger: polls `GET /api/external/work-orders` in pages of 50 and deduplicates
+  by stable work-order ID.
+- Action: sends `POST /api/external/work-orders` with one immutable
+  `Idempotency-Key` per Zap run. An uncertain retry must reuse the same key and
+  payload; payload changes require a new key.
+- Retry: `429` and transient server errors are bounded/retryable. Validation,
+  permission and facility-scope `4xx` responses require user correction.
+
+## External provider gate
+
+Before customer invitations, the owner must separately review Zapier branding,
+auth help links, dynamic facility/part dropdown warnings, private-beta support
+ownership and provider-side behavior in a disposable sandbox. Store the
+provider receipt outside source control. Publication and production enablement
+remain explicit human approvals.

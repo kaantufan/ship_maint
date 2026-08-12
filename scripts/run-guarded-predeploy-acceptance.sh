@@ -101,6 +101,11 @@ RELEASE_LOAD_HOST_OS=""
 RELEASE_LOAD_HOST_ARCH=""
 RELEASE_LOAD_HOST_CPUS=""
 RELEASE_LOAD_HOST_MEMORY_BYTES=""
+API_WEBHOOK_KEY_ID=""
+API_WEBHOOK_KEY=""
+API_WEBHOOK_FACILITY_ID=""
+API_WEBHOOK_DENIED_FACILITY_ID=""
+SECRET_ENCRYPTION_KEY="$(openssl rand -hex 32)"
 
 random_loopback_port() {
   env -i PATH="$PATH" HOME="${HOME:-}" node -e 'const n=require("node:net");const s=n.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'
@@ -471,12 +476,13 @@ create_fixture() {
   FIXTURE_CREATED=1
   fixture_command create > "$FIXTURE_MANIFEST_PATH"
   chmod 600 "$FIXTURE_MANIFEST_PATH"
-  IFS=$'\t' read -r PLATFORM_ADMIN_EMAIL CP4_MANAGER_EMAIL CP4_TECHNICIAN_EMAIL CP4_REQUESTER_EMAIL CP4_REQUEST_ID CP4_PURCHASE_ORDER_ID CP4_SECOND_FACILITY_ID CP4_SLA_DISABLED_ID CP4_SLA_ENABLED_ID < <(
-    env -i PATH="$PATH" HOME="${HOME:-}" node -e 'const fs=require("node:fs");const p=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const c=p.cp4;console.log([p.platformAdminEmail,c.managerEmail,c.technicianEmail,c.requesterEmail,c.materialRequestId,c.purchaseOrderId,c.secondFacilityId,c.slaDisabledFacilityId,c.slaEnabledFacilityId].join("\t"))' "$FIXTURE_MANIFEST_PATH"
+  IFS=$'\t' read -r PLATFORM_ADMIN_EMAIL CP4_MANAGER_EMAIL CP4_TECHNICIAN_EMAIL CP4_REQUESTER_EMAIL CP4_REQUEST_ID CP4_PURCHASE_ORDER_ID CP4_SECOND_FACILITY_ID CP4_SLA_DISABLED_ID CP4_SLA_ENABLED_ID API_WEBHOOK_KEY_ID API_WEBHOOK_KEY API_WEBHOOK_FACILITY_ID API_WEBHOOK_DENIED_FACILITY_ID < <(
+    env -i PATH="$PATH" HOME="${HOME:-}" node -e 'const fs=require("node:fs");const p=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const c=p.cp4;const a=p.apiWebhook;console.log([p.platformAdminEmail,c.managerEmail,c.technicianEmail,c.requesterEmail,c.materialRequestId,c.purchaseOrderId,c.secondFacilityId,c.slaDisabledFacilityId,c.slaEnabledFacilityId,a.apiKeyId,a.apiKey,a.facilityId,a.deniedFacilityId].join("\t"))' "$FIXTURE_MANIFEST_PATH"
   )
-  for value in "$PLATFORM_ADMIN_EMAIL" "$CP4_MANAGER_EMAIL" "$CP4_TECHNICIAN_EMAIL" "$CP4_REQUESTER_EMAIL" "$CP4_REQUEST_ID" "$CP4_PURCHASE_ORDER_ID" "$CP4_SECOND_FACILITY_ID" "$CP4_SLA_DISABLED_ID" "$CP4_SLA_ENABLED_ID"; do
+  for value in "$PLATFORM_ADMIN_EMAIL" "$CP4_MANAGER_EMAIL" "$CP4_TECHNICIAN_EMAIL" "$CP4_REQUESTER_EMAIL" "$CP4_REQUEST_ID" "$CP4_PURCHASE_ORDER_ID" "$CP4_SECOND_FACILITY_ID" "$CP4_SLA_DISABLED_ID" "$CP4_SLA_ENABLED_ID" "$API_WEBHOOK_KEY_ID" "$API_WEBHOOK_KEY" "$API_WEBHOOK_FACILITY_ID" "$API_WEBHOOK_DENIED_FACILITY_ID"; do
     [[ -n "$value" ]] || { echo "Bounded CP4 fixture manifest is incomplete." >&2; exit 1; }
   done
+  [[ "$API_WEBHOOK_KEY" == gemi_* && "$API_WEBHOOK_KEY" != *$'\n'* ]] || { echo "Bounded API/webhook fixture secret is invalid." >&2; exit 1; }
   if [[ "$ACTIVE_LOAD_PROFILE" == release-100vu ]]; then
     env -i PATH="$PATH" HOME="${HOME:-}" FIXTURE_MANIFEST_PATH="$FIXTURE_MANIFEST_PATH" IDENTITY_PATH="$LOAD_IDENTITIES_PATH" node -e '
 const fs=require("node:fs");
@@ -558,6 +564,7 @@ start_backend() {
       DATABASE_URL="$DATABASE_URL" DIRECT_URL="$DIRECT_URL" \
       REDIS_HOST=127.0.0.1 REDIS_PORT="$REDIS_PORT" REDIS_DB=0 \
       JWT_SECRET="$JWT_SECRET" ADMIN_JWT_SECRET="$ADMIN_JWT_SECRET" ADMIN_SESSION_HMAC_SECRET="$ADMIN_SESSION_HMAC_SECRET" \
+      SECRET_ENCRYPTION_KEY="$SECRET_ENCRYPTION_KEY" \
       ADMIN_WEBAUTHN_RP_ID=localhost ADMIN_WEBAUTHN_ORIGIN="http://localhost:${BACKEND_PORT}" ADMIN_PASSKEY_ENFORCEMENT_MODE=observe \
       TURNSTILE_SECRET_KEY="$TURNSTILE_SECRET_KEY" TURNSTILE_EXPECTED_HOSTNAME=127.0.0.1 TURNSTILE_EXPECTED_ACTION=user-login \
       APP_URL="http://localhost:${BACKEND_PORT}" ALLOWED_ORIGINS="http://localhost:${BACKEND_PORT}" \
@@ -663,6 +670,8 @@ run_playwright_phase() {
       E2E_CP4_REQUEST_ID="$CP4_REQUEST_ID" E2E_CP4_PURCHASE_ORDER_ID="$CP4_PURCHASE_ORDER_ID" E2E_CP4_PARTIAL_RECEIPT_QUANTITY=0.5 \
       E2E_CP4_DENIED_EMAIL="$CP4_REQUESTER_EMAIL" E2E_CP4_DENIED_PASSWORD="$AUDIT_USER_PASSWORD" \
       E2E_CP4_SECOND_FACILITY_ID="$CP4_SECOND_FACILITY_ID" E2E_CP4_SLA_DISABLED_ID="$CP4_SLA_DISABLED_ID" E2E_CP4_SLA_ENABLED_ID="$CP4_SLA_ENABLED_ID" \
+      E2E_API_WEBHOOK_KEY_ID="$API_WEBHOOK_KEY_ID" E2E_API_WEBHOOK_KEY="$API_WEBHOOK_KEY" \
+      E2E_API_WEBHOOK_FACILITY_ID="$API_WEBHOOK_FACILITY_ID" E2E_API_WEBHOOK_DENIED_FACILITY_ID="$API_WEBHOOK_DENIED_FACILITY_ID" \
       SENDGRID_INVITATION_SMTP_ENABLED=false SENDGRID_EVENT_WEBHOOK_ENABLED=false EMAIL_DELIVERY_WEBHOOK_ENABLED=false \
       node --title="$process_title" "$ROOT_DIR/scripts/guarded-process-group-supervisor.cjs" run "$ACTIVE_TEST_OWNER" -- \
       node --title="$runner_title" "$ROOT_DIR/node_modules/@playwright/test/cli.js" test "$@" --workers=1 --retries=0 --forbid-only --reporter=json --output="$RUN_DIR/playwright-${phase}" > "$raw"
@@ -877,7 +886,7 @@ if [[ "$SUITE" == full || "$SUITE" == all ]]; then
 fi
 if [[ "$SUITE" == isolation || "$SUITE" == all ]]; then
   echo "Release rehearsal phase: isolation"
-  run_vitest_phase isolation src/__tests__/integration/auth-email-lifecycle.postgres.test.ts src/services/emailDeliveryWebhook.integration.test.ts src/services/securityEventOutboxService.integration.test.ts
+  run_vitest_phase isolation src/__tests__/integration/auth-email-lifecycle.postgres.test.ts src/services/emailDeliveryWebhook.integration.test.ts src/services/securityEventOutboxService.integration.test.ts src/services/webhookService.test.ts
 fi
 if [[ "$SUITE" == ai-rag || "$SUITE" == all ]]; then
   echo "Release rehearsal phase: ai-rag"

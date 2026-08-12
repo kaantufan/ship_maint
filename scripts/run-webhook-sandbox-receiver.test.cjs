@@ -33,8 +33,9 @@ test('signature is timestamp-bound and replay-safe', async () => {
   const secret = 's'.repeat(32);
   const body = '{"event":"verification"}';
   const timestamp = '1700000000';
-  const signature = signatureFor(secret, timestamp, body);
-  assert.deepEqual(verifyWebhookRequest({ secret, timestamp, signature, body, nowSeconds: 1700000000, replayKeys }), { ok: true, replayKey: `${timestamp}:${signature}` });
-  assert.deepEqual(verifyWebhookRequest({ secret, timestamp, signature, body, nowSeconds: 1700000000, replayKeys }), { ok: false, code: 'REPLAY' });
-  assert.equal(verifyWebhookRequest({ secret, timestamp, signature, body, nowSeconds: 1700001000, replayKeys }).ok, false);
+  const deliveryId = 'delivery-1';
+  const signature = signatureFor(secret, timestamp, deliveryId, body);
+  assert.deepEqual(verifyWebhookRequest({ secret, timestamp, deliveryId, signature: `sha256=${signature}`, body, nowSeconds: 1700000000, replayKeys }), { ok: true, replayKey: deliveryId });
+  assert.deepEqual(verifyWebhookRequest({ secret, timestamp, deliveryId, signature, body, nowSeconds: 1700000000, replayKeys }), { ok: false, code: 'REPLAY' });
+  assert.equal(verifyWebhookRequest({ secret, timestamp, deliveryId: 'delivery-2', signature, body, nowSeconds: 1700001000, replayKeys }).ok, false);
 });

@@ -15,13 +15,18 @@ import { encryptSecret } from '../utils/encryption';
 import { authenticate } from '../middleware/auth';
 import { requireRole } from '../middleware/requireRole';
 import { planService } from '../services/planService';
-import { WEBHOOK_EVENTS, sendTestWebhook } from '../services/webhookService';
+import { WEBHOOK_EVENTS, replayDeadLetter, sendTestWebhook } from '../services/webhookService';
 import { validatePublicUrl } from '../utils/urlValidator';
+import { postToPublicUrl } from '../utils/safeOutboundRequest';
 import logger from '../config/logger';
 import { validationResult } from 'express-validator';
 import { validateWebhookCreate } from '../middleware/validators';
 
 const router = Router();
+
+function reject(res: Response, status: number, code: string, message: string, details?: Record<string, unknown>): void {
+    res.status(status).json({ error: { code, message, ...(details ? { details } : {}) } });
+}
 
 // All routes require authentication + ADMIN
 router.use(authenticate, requireRole('ADMIN'));
@@ -32,10 +37,7 @@ router.use(async (req: Request, res: Response, next) => {
         const companyId = req.user!.companyId;
         const hasAccess = await planService.canUseFeature(companyId, 'apiAccess');
         if (!hasAccess) {
-            res.status(403).json({
-                success: false,
-                error: 'Webhook access is not available on your current plan',
-                upgrade: 'Upgrade to Enterprise plan'});
+            reject(res, 403, 'WEBHOOK_ACCESS_UNAVAILABLE', 'Webhook access is not available on your current plan');
             return;
         }
         next();
@@ -69,7 +71,7 @@ router.get('/', async (req: Request, res: Response) => {
             availableEvents: WEBHOOK_EVENTS});
     } catch (error) {
         logger.error('Failed to list webhooks', { error });
-        res.status(500).json({ success: false, error: 'Failed to list webhooks' });
+        reject(res, 500, 'WEBHOOK_LIST_FAILED', 'Failed to list webhooks');
     }
 });
 
@@ -81,7 +83,7 @@ router.post('/', ...validateWebhookCreate, async (req: Request, res: Response) =
     try {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
-            res.status(400).json({ success: false, error: errors.array()[0].msg });
+            reject(res, 400, 'WEBHOOK_INPUT_INVALID', errors.array()[0].msg);
             return;
         }
 
@@ -90,30 +92,27 @@ router.post('/', ...validateWebhookCreate, async (req: Request, res: Response) =
 
         const urlError = await validatePublicUrl(url);
         if (urlError) {
-            res.status(400).json({ success: false, error: urlError });
+            reject(res, 400, 'WEBHOOK_URL_INVALID', urlError);
             return;
         }
 
         // Validate events
         if (!events || !Array.isArray(events) || events.length === 0) {
-            res.status(400).json({ success: false, error: 'At least one event must be selected' });
+            reject(res, 400, 'WEBHOOK_EVENTS_REQUIRED', 'At least one event must be selected');
             return;
         }
         const validEvents = events.filter((e: string) =>
             (WEBHOOK_EVENTS as readonly string[]).includes(e)
         );
         if (validEvents.length === 0) {
-            res.status(400).json({
-                success: false,
-                error: 'No valid events found',
-                availableEvents: WEBHOOK_EVENTS});
+            reject(res, 400, 'WEBHOOK_EVENTS_INVALID', 'No valid events found', { availableEvents: WEBHOOK_EVENTS });
             return;
         }
 
         // Limit: max 20 subscriptions per company
         const count = await db.webhookSubscription.count({});
         if (count >= 20) {
-            res.status(400).json({ success: false, error: 'Maximum of 20 webhook subscriptions allowed' });
+            reject(res, 409, 'WEBHOOK_LIMIT_REACHED', 'Maximum of 20 webhook subscriptions allowed');
             return;
         }
 
@@ -127,11 +126,7 @@ router.post('/', ...validateWebhookCreate, async (req: Request, res: Response) =
         // `skipVerification: true` explicitly.
         if (!skipVerification) {
             try {
-                const controller = new AbortController();
-                const timeout = setTimeout(() => controller.abort(), 5000);
-
-                const testResponse = await fetch(url, {
-                    method: 'POST',
+                const testResponse = await postToPublicUrl(url, {
                     headers: {
                         'Content-Type': 'application/json',
                         'X-Webhook-Event': 'verification',
@@ -140,24 +135,17 @@ router.post('/', ...validateWebhookCreate, async (req: Request, res: Response) =
                         event: 'verification',
                         timestamp: new Date().toISOString(),
                         data: { message: 'Webhook URL verification' }}),
-                    signal: controller.signal});
+                    totalTimeoutMs: 5_000,
+                    inactivityTimeoutMs: 2_000});
 
-                clearTimeout(timeout);
-
-                if (!testResponse.ok) {
-                    logger.warn('Webhook URL verification failed', { url, status: testResponse.status });
-                    res.status(400).json({
-                        success: false,
-                        error: `Webhook URL returned HTTP ${testResponse.status} on verification. Pass skipVerification: true to register anyway.`,
-                    });
+                if (testResponse.status < 200 || testResponse.status >= 300) {
+                    logger.warn('Webhook URL verification failed', { status: testResponse.status });
+                    reject(res, 400, 'WEBHOOK_VERIFICATION_FAILED', 'Webhook URL did not accept verification', { status: testResponse.status });
                     return;
                 }
             } catch (verifyErr: any) {
-                logger.warn('Webhook URL unreachable during verification', { url, error: verifyErr.message });
-                res.status(400).json({
-                    success: false,
-                    error: `Webhook URL was unreachable during verification (${verifyErr.message}). Pass skipVerification: true to register anyway.`,
-                });
+                logger.warn('Webhook URL unreachable during verification', { errorCode: verifyErr instanceof Error ? verifyErr.name : 'UNKNOWN' });
+                reject(res, 400, 'WEBHOOK_VERIFICATION_UNREACHABLE', 'Webhook URL was unreachable during verification');
                 return;
             }
         }
@@ -177,7 +165,6 @@ router.post('/', ...validateWebhookCreate, async (req: Request, res: Response) =
 
         logger.info('Webhook subscription created', {
             subscriptionId: subscription.id,
-            url,
             companyId: req.user!.companyId,
             eventCount: validEvents.length});
 
@@ -190,7 +177,7 @@ router.post('/', ...validateWebhookCreate, async (req: Request, res: Response) =
             warning: 'The webhook secret will not be shown again. Store it in a safe place.'});
     } catch (error) {
         logger.error('Failed to create webhook', { error });
-        res.status(500).json({ success: false, error: 'Failed to create webhook' });
+        reject(res, 500, 'WEBHOOK_CREATE_FAILED', 'Failed to create webhook');
     }
 });
 
@@ -207,7 +194,7 @@ router.put('/:id', async (req: Request, res: Response) => {
         const existing = await db.webhookSubscription.findFirst({
             where: { id }});
         if (!existing) {
-            res.status(404).json({ success: false, error: 'Webhook not found' });
+            reject(res, 404, 'WEBHOOK_NOT_FOUND', 'Webhook not found');
             return;
         }
 
@@ -217,14 +204,14 @@ router.put('/:id', async (req: Request, res: Response) => {
             try {
                 new URL(url);
             } catch {
-                res.status(400).json({ success: false, error: 'Invalid URL format' });
+                reject(res, 400, 'WEBHOOK_URL_INVALID', 'Invalid URL format');
                 return;
             }
             // run-2 #13/#25 — SSRF: validate the updated URL exactly as POST does so a
             // subscription cannot be repointed at an internal/private address.
             const urlError = await validatePublicUrl(url);
             if (urlError) {
-                res.status(400).json({ success: false, error: urlError });
+                reject(res, 400, 'WEBHOOK_URL_INVALID', urlError);
                 return;
             }
             updateData.url = url;
@@ -263,7 +250,7 @@ router.put('/:id', async (req: Request, res: Response) => {
         res.json({ success: true, data: updated });
     } catch (error) {
         logger.error('Failed to update webhook', { error });
-        res.status(500).json({ success: false, error: 'Failed to update webhook' });
+        reject(res, 500, 'WEBHOOK_UPDATE_FAILED', 'Failed to update webhook');
     }
 });
 
@@ -279,7 +266,7 @@ router.delete('/:id', async (req: Request, res: Response) => {
         const existing = await db.webhookSubscription.findFirst({
             where: { id }});
         if (!existing) {
-            res.status(404).json({ success: false, error: 'Webhook not found' });
+            reject(res, 404, 'WEBHOOK_NOT_FOUND', 'Webhook not found');
             return;
         }
 
@@ -291,7 +278,7 @@ router.delete('/:id', async (req: Request, res: Response) => {
         res.json({ success: true, message: 'Webhook deleted' });
     } catch (error) {
         logger.error('Failed to delete webhook', { error });
-        res.status(500).json({ success: false, error: 'Failed to delete webhook' });
+        reject(res, 500, 'WEBHOOK_DELETE_FAILED', 'Failed to delete webhook');
     }
 });
 
@@ -307,21 +294,49 @@ router.post('/:id/test', async (req: Request, res: Response) => {
         const existing = await db.webhookSubscription.findFirst({
             where: { id }});
         if (!existing) {
-            res.status(404).json({ success: false, error: 'Webhook not found' });
+            reject(res, 404, 'WEBHOOK_NOT_FOUND', 'Webhook not found');
             return;
         }
 
-        const result = await sendTestWebhook(id);
+        const result = await sendTestWebhook(req.user!.companyId, id);
 
         res.json({
             success: result.success,
             data: {
                 statusCode: result.statusCode,
                 duration: result.duration,
-                error: result.error}});
+                error: result.errorCode}});
     } catch (error) {
         logger.error('Failed to send test webhook', { error });
-        res.status(500).json({ success: false, error: 'Failed to send test webhook' });
+        reject(res, 500, 'WEBHOOK_TEST_FAILED', 'Failed to send test webhook');
+    }
+});
+
+/**
+ * POST /webhooks/:id/replay — Replay an archived dead-letter delivery.
+ * The caller supplies only the pg-boss dead-letter id; payload replacement is
+ * deliberately forbidden so replay cannot become a forged event endpoint.
+ */
+router.post('/:id/replay', async (req: Request, res: Response) => {
+    try {
+        const db = getTenantPrisma(req.user!.companyId);
+        const existing = await db.webhookSubscription.findFirst({ where: { id: req.params.id } });
+        if (!existing) {
+            res.status(404).json({ error: { code: 'WEBHOOK_NOT_FOUND', message: 'Webhook not found' } });
+            return;
+        }
+        const deadLetterId = typeof req.body?.deadLetterId === 'string' ? req.body.deadLetterId.trim() : '';
+        if (!deadLetterId || Object.keys(req.body || {}).some((field) => field !== 'deadLetterId')) {
+            res.status(400).json({ error: { code: 'WEBHOOK_REPLAY_INVALID', message: 'deadLetterId is required and payload replacement is not allowed' } });
+            return;
+        }
+        const result = await replayDeadLetter(req.user!.companyId, req.params.id, deadLetterId);
+        res.json({ success: true, data: result });
+    } catch (error) {
+        const code = error instanceof Error ? error.message : 'WEBHOOK_REPLAY_FAILED';
+        const status = code === 'WEBHOOK_DEAD_LETTER_NOT_FOUND' ? 404 : code === 'WEBHOOK_QUEUE_UNAVAILABLE' ? 503 : 500;
+        logger.error('Failed to replay webhook dead letter', { companyId: req.user!.companyId, subscriptionId: req.params.id, errorCode: code });
+        res.status(status).json({ error: { code, message: status === 404 ? 'Webhook dead letter not found' : status === 503 ? 'Webhook queue unavailable' : 'Failed to replay webhook delivery' } });
     }
 });
 

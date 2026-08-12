@@ -645,13 +645,17 @@ export const validateBrandingUpdate = [
 export const validateApiKeyCreate = [
     validateRequiredString('name', 100),
     body('permissions')
-        .optional()
-        .isArray()
-        .withMessage('permissions must be an array'),
+        .isArray({ min: 1, max: 20 })
+        .withMessage('permissions must be a non-empty array'),
+    body('permissions.*').isString().withMessage('permissions must contain strings'),
+    body('facilityIds')
+        .isArray({ min: 1, max: 100 })
+        .withMessage('facilityIds must be a non-empty array'),
+    body('facilityIds.*').isUUID().withMessage('facilityIds must contain UUIDs'),
     body('rateLimit')
         .optional({ values: 'falsy' })
-        .isInt({ min: 1, max: 100000 })
-        .withMessage('rateLimit must be between 1 and 100000')
+        .isInt({ min: 1, max: 10000 })
+        .withMessage('rateLimit must be between 1 and 10000')
         .toInt(),
     body('expiresAt')
         .optional({ values: 'falsy' })

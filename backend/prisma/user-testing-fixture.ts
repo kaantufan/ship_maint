@@ -16,6 +16,7 @@ import fs from 'fs';
 import path from 'path';
 import jwt from 'jsonwebtoken';
 import { buildUserAuthorizationVersion } from '../src/utils/userAuthorizationVersion';
+import { createApiKeyMaterial } from '../src/services/apiKeyScope';
 
 const prisma = new PrismaClient();
 const COMPANY_ID = process.env.AUDIT_COMPANY_ID || '';
@@ -473,6 +474,8 @@ async function verifyZero() {
         users: await prisma.user.count(),
         outbox: await prisma.notificationOutbox.count(),
         deliveryEvents: await prisma.emailDeliveryEvent.count(),
+        apiKeys: await prisma.apiKey.count(),
+        webhookSubscriptions: await prisma.webhookSubscription.count(),
         materialRequests: await prisma.materialRequest.count(),
         purchaseOrders: await prisma.purchaseOrder.count(),
         purchaseReceipts: await prisma.purchaseReceipt.count(),
@@ -628,6 +631,27 @@ async function create() {
         });
     }
 
+    // One run-owned API key crosses into the Playwright process exactly once
+    // through the private fixture manifest. Its stored record contains only a
+    // bcrypt hash and a least-privilege, single-facility scope.
+    const apiKeyMaterial = createApiKeyMaterial(COMPANY_ID);
+    const apiKeyPermissions = ['read:facilities', 'read:work-orders', 'write:work-orders'];
+    const apiKey = await prisma.apiKey.create({
+        data: {
+            name: `Guarded API/Webhook ${RUN_NONCE.slice(0, 12)}`,
+            keyHash: await bcrypt.hash(apiKeyMaterial.rawKey, 12),
+            prefix: apiKeyMaterial.prefix,
+            permissions: {
+                version: 1,
+                permissions: apiKeyPermissions,
+                facilityIds: [facilities[0].id],
+            },
+            expiresAt: new Date(Date.now() + (2 * 60 * 60 * 1000)),
+            rateLimit: 100,
+            companyId: COMPANY_ID,
+        },
+    });
+
     const cp4 = await createCp4Fixture(users, facilityType.id);
     const releaseLoad = await createReleaseLoadFixture(facilities, passwordHash);
 
@@ -636,6 +660,13 @@ async function create() {
         platformAdminEmail: PLATFORM_ADMIN_EMAIL,
         users: users.map((user) => user.email),
         facilityCount: facilities.length + 2,
+        apiWebhook: {
+            apiKeyId: apiKey.id,
+            apiKey: apiKeyMaterial.rawKey,
+            facilityId: facilities[0].id,
+            deniedFacilityId: facilities[1].id,
+            permissions: apiKeyPermissions,
+        },
         cp4,
         ...(releaseLoad ? { releaseLoad } : {}),
     }));

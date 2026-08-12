@@ -91,6 +91,7 @@ async function createQueues(): Promise<void> {
     const allQueues = [
         ...Object.values(JOBS),
         'webhook-delivery',
+        'webhook-delivery-dead',
     ];
 
     for (const queue of allQueues) {
