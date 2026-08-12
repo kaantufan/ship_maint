@@ -30,6 +30,16 @@ const REPORT_TYPES = [
 
 type ReportType = typeof REPORT_TYPES[number];
 
+export const MAX_CLIENT_EXPORT_BYTES = 5 * 1024 * 1024;
+
+export class ClientReportExportLimitError extends Error {
+    constructor() {
+        super('Report export exceeds the supported size boundary');
+        this.name = 'ClientReportExportLimitError';
+        Object.setPrototypeOf(this, new.target.prototype);
+    }
+}
+
 const REPORT_TYPE_API_MAP: Record<ReportType, string> = {
     // v7.3 B5: backend expects WO_SUMMARY — 'WORK_ORDER_SUMMARY' was rejected
     // with 400 "Invalid reportType", so this report could never be generated.
@@ -180,7 +190,9 @@ export function normalizeGeneratedReport(
 }
 
 function escapeCSVCell(value: unknown): string {
-    return `"${formatReportValue(value).replace(/"/g, '""')}"`;
+    const formatted = formatReportValue(value);
+    const neutralized = /^[=+\-@\t\r]/.test(formatted) ? `'${formatted}` : formatted;
+    return `"${neutralized.replace(/"/g, '""')}"`;
 }
 
 export function serializeGeneratedReport(
@@ -188,7 +200,11 @@ export function serializeGeneratedReport(
     format: 'csv' | 'json'
 ): string {
     if (format === 'json') {
-        return JSON.stringify(result, null, 2);
+        const serialized = JSON.stringify(result, null, 2);
+        if (new TextEncoder().encode(serialized).byteLength > MAX_CLIENT_EXPORT_BYTES) {
+            throw new ClientReportExportLimitError();
+        }
+        return serialized;
     }
 
     const columns = result.columns.length > 0
@@ -202,10 +218,14 @@ export function serializeGeneratedReport(
             ? result.metrics
             : [{ title: result.title }];
 
-    return [
+    const serialized = [
         columns.map(escapeCSVCell).join(','),
         ...rows.map((row) => columns.map((column) => escapeCSVCell(row[column])).join(',')),
     ].join('\n');
+    if (new TextEncoder().encode(serialized).byteLength > MAX_CLIENT_EXPORT_BYTES) {
+        throw new ClientReportExportLimitError();
+    }
+    return serialized;
 }
 
 export function formatFileSize(bytes?: number | null): string {
@@ -373,15 +393,18 @@ export default function Reports() {
 
     const handleExport = (format: 'csv' | 'json') => {
         if (!generatedResult) return;
-        const dataStr = serializeGeneratedReport(generatedResult, format);
-
-        const blob = new Blob([dataStr], { type: format === 'json' ? 'application/json' : 'text/csv' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `report-${form.reportType}-${Date.now()}.${format}`;
-        a.click();
-        URL.revokeObjectURL(url);
+        try {
+            const dataStr = serializeGeneratedReport(generatedResult, format);
+            const blob = new Blob([dataStr], { type: format === 'json' ? 'application/json' : 'text/csv' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `report-${form.reportType}-${Date.now()}.${format}`;
+            a.click();
+            URL.revokeObjectURL(url);
+        } catch {
+            toast.error(t('report.generateFailed'));
+        }
     };
 
     const handleDownloadSaved = async (id: string) => {

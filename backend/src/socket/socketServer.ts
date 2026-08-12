@@ -10,7 +10,8 @@ import {
     SocketPrincipalData,
     canViewComments,
     canPostComment,
-    canAccessWorkOrderRoom,
+    resolveWorkOrderRealtimeScope,
+    WorkOrderRealtimeScope,
 } from './middleware/socketAuth';
 import logger from '../config/logger';
 import {
@@ -27,9 +28,17 @@ const connectedUsers = new Map<string, SocketAuthData>();
 const principalSockets = new Map<string, Set<string>>();
 const sessionSockets = new Map<string, Set<string>>();
 
-// Room tracking: workOrderId -> Set of socketIds
+// Room tracking is keyed by the complete tenant + facility + work-order scope.
 const workOrderRooms = new Map<string, Set<string>>();
 const socketWorkOrderRooms = new Map<string, Set<string>>();
+
+function userRoomName(companyId: string, userId: string): string {
+    return `tenant:${companyId}:user:${userId}`;
+}
+
+function workOrderRoomName(scope: Pick<WorkOrderRealtimeScope, 'companyId' | 'facilityId' | 'workOrderId'>): string {
+    return `tenant:${scope.companyId}:facility:${scope.facilityId}:wo:${scope.workOrderId}`;
+}
 
 interface RevocationTombstone {
     recordedAt: number;
@@ -185,11 +194,11 @@ function cleanupRevocationTombstones(now = Date.now()): void {
 }
 
 function removeSocketFromTrackedRooms(socketId: string): void {
-    for (const workOrderId of socketWorkOrderRooms.get(socketId) ?? []) {
-        const sockets = workOrderRooms.get(workOrderId);
+    for (const roomName of socketWorkOrderRooms.get(socketId) ?? []) {
+        const sockets = workOrderRooms.get(roomName);
         if (!sockets) continue;
         sockets.delete(socketId);
-        if (sockets.size === 0) workOrderRooms.delete(workOrderId);
+        if (sockets.size === 0) workOrderRooms.delete(roomName);
     }
     socketWorkOrderRooms.delete(socketId);
 }
@@ -339,11 +348,12 @@ async function requireWorkOrderAccess(
     socket: Socket,
     user: SocketAuthData,
     workOrderId: string,
-): Promise<boolean> {
+): Promise<WorkOrderRealtimeScope | null> {
     try {
-        if (await canAccessWorkOrderRoom(user, workOrderId)) return true;
+        const scope = await resolveWorkOrderRealtimeScope(user, workOrderId);
+        if (scope) return scope;
         socket.emit('error', { code: 'FORBIDDEN', message: 'Cannot access this work order' });
-        return false;
+        return null;
     } catch (error) {
         logger.error('Socket work order access check failed closed', {
             socketId: socket.id,
@@ -353,8 +363,26 @@ async function requireWorkOrderAccess(
             error,
         });
         revokeSocket(socket, 'authorization-check-failed');
-        return false;
+        return null;
     }
+}
+
+function leaveTrackedWorkOrderRoom(socket: Socket, roomName: string): void {
+    socket.leave(roomName);
+    const sockets = workOrderRooms.get(roomName);
+    if (sockets) {
+        sockets.delete(socket.id);
+        if (sockets.size === 0) workOrderRooms.delete(roomName);
+    }
+    const socketRooms = socketWorkOrderRooms.get(socket.id);
+    socketRooms?.delete(roomName);
+    if (socketRooms?.size === 0) socketWorkOrderRooms.delete(socket.id);
+}
+
+function trackedRoomForWorkOrder(socketId: string, workOrderId: string): string | null {
+    const suffix = `:wo:${workOrderId}`;
+    return [...(socketWorkOrderRooms.get(socketId) ?? [])]
+        .find((roomName) => roomName.endsWith(suffix)) ?? null;
 }
 
 function sweepExpiredSockets(): void {
@@ -491,6 +519,7 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
 
         const user = await requireCurrentSocketUser(socket);
         if (!user) return;
+        socket.join(userRoomName(user.companyId, user.userId));
         logger.info(`Socket connected: ${user.email} (${socket.id})`);
 
         const eventBudgets = new Map<string, { startedAt: number; count: number }>();
@@ -529,35 +558,25 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
                 return;
             }
 
-            if (!(await requireWorkOrderAccess(socket, currentUser, workOrderId))) return;
+            const scope = await requireWorkOrderAccess(socket, currentUser, workOrderId);
+            if (!scope) return;
 
             // Leave previous work order rooms
-            socket.rooms.forEach((room) => {
-                if (room.startsWith('wo:')) {
-                    socket.leave(room);
-                    const woId = room.replace('wo:', '');
-                    const roomSet = workOrderRooms.get(woId);
-                    if (roomSet) {
-                        roomSet.delete(socket.id);
-                        if (roomSet.size === 0) {
-                            workOrderRooms.delete(woId);
-                        }
-                    }
-                    socketWorkOrderRooms.get(socket.id)?.delete(woId);
-                }
-            });
+            for (const trackedRoom of [...(socketWorkOrderRooms.get(socket.id) ?? [])]) {
+                leaveTrackedWorkOrderRoom(socket, trackedRoom);
+            }
 
             // Join new room
-            const roomName = `wo:${workOrderId}`;
+            const roomName = workOrderRoomName(scope);
             socket.join(roomName);
 
             // Track room membership
-            if (!workOrderRooms.has(workOrderId)) {
-                workOrderRooms.set(workOrderId, new Set());
+            if (!workOrderRooms.has(roomName)) {
+                workOrderRooms.set(roomName, new Set());
             }
-            workOrderRooms.get(workOrderId)!.add(socket.id);
+            workOrderRooms.get(roomName)!.add(socket.id);
             const socketRooms = socketWorkOrderRooms.get(socket.id) ?? new Set<string>();
-            socketRooms.add(workOrderId);
+            socketRooms.add(roomName);
             socketWorkOrderRooms.set(socket.id, socketRooms);
 
             logger.debug(`User ${currentUser.email} joined room ${roomName}`);
@@ -574,17 +593,9 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
 
         // Leave work order room
         socket.on('leave:workorder', (workOrderId: string) => {
-            const roomName = `wo:${workOrderId}`;
-            socket.leave(roomName);
-
-            const roomSet = workOrderRooms.get(workOrderId);
-            if (roomSet) {
-                roomSet.delete(socket.id);
-                if (roomSet.size === 0) {
-                    workOrderRooms.delete(workOrderId);
-                }
-            }
-            socketWorkOrderRooms.get(socket.id)?.delete(workOrderId);
+            const roomName = trackedRoomForWorkOrder(socket.id, workOrderId);
+            if (!roomName) return;
+            leaveTrackedWorkOrderRoom(socket, roomName);
 
             logger.debug(`User ${user.email} left room ${roomName}`);
             socket.emit('left', { room: roomName, workOrderId });
@@ -603,7 +614,7 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
                 return;
             }
             const { workOrderId, isTyping } = data;
-            const roomName = `wo:${workOrderId}`;
+            const joinedRoom = trackedRoomForWorkOrder(socket.id, workOrderId);
 
             const currentUser = await requireCurrentSocketUser(
                 socket,
@@ -612,20 +623,23 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
             );
             if (!currentUser) return;
 
-            if (!socket.rooms.has(roomName)) {
+            if (!joinedRoom || !socket.rooms.has(joinedRoom)) {
                 socket.emit('error', { code: 'FORBIDDEN', message: 'Join the authorized work order room first' });
                 return;
             }
 
-            if (!(await requireWorkOrderAccess(socket, currentUser, workOrderId))) {
-                socket.leave(roomName);
-                workOrderRooms.get(workOrderId)?.delete(socket.id);
-                socketWorkOrderRooms.get(socket.id)?.delete(workOrderId);
+            const scope = await requireWorkOrderAccess(socket, currentUser, workOrderId);
+            const currentRoom = scope ? workOrderRoomName(scope) : null;
+            if (!currentRoom || currentRoom !== joinedRoom) {
+                leaveTrackedWorkOrderRoom(socket, joinedRoom);
+                if (currentRoom && currentRoom !== joinedRoom) {
+                    socket.emit('error', { code: 'FORBIDDEN', message: 'Work order facility scope changed' });
+                }
                 return;
             }
 
             // Broadcast to all OTHER users in the room
-            socket.to(roomName).emit('user:typing', {
+            socket.to(currentRoom).emit('user:typing', {
                 workOrderId,
                 userId: currentUser.userId,
                 userName: currentUser.name,
@@ -669,17 +683,20 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
                 return;
             }
 
-            const roomName = `wo:${workOrderId}`;
+            const joinedRoom = trackedRoomForWorkOrder(socket.id, workOrderId);
 
-            if (!socket.rooms.has(roomName)) {
+            if (!joinedRoom || !socket.rooms.has(joinedRoom)) {
                 socket.emit('error', { code: 'FORBIDDEN', message: 'Join the authorized work order room first' });
                 return;
             }
 
-            if (!(await requireWorkOrderAccess(socket, currentUser, workOrderId))) {
-                socket.leave(roomName);
-                workOrderRooms.get(workOrderId)?.delete(socket.id);
-                socketWorkOrderRooms.get(socket.id)?.delete(workOrderId);
+            const scope = await requireWorkOrderAccess(socket, currentUser, workOrderId);
+            const currentRoom = scope ? workOrderRoomName(scope) : null;
+            if (!currentRoom || currentRoom !== joinedRoom) {
+                leaveTrackedWorkOrderRoom(socket, joinedRoom);
+                if (currentRoom && currentRoom !== joinedRoom) {
+                    socket.emit('error', { code: 'FORBIDDEN', message: 'Work order facility scope changed' });
+                }
                 return;
             }
 
@@ -703,8 +720,8 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
                     }
                 };
 
-                io!.to(roomName).emit('comment:new', commentPayload);
-                logger.debug(`Comment broadcasted to room ${roomName}`);
+                io!.to(currentRoom).emit('comment:new', commentPayload);
+                logger.debug(`Comment broadcasted to room ${currentRoom}`);
             } catch (error) {
                 logger.error('Failed to create comment via socket', { error });
                 socket.emit('error', { code: 'CREATE_FAILED', message: 'Failed to create comment' });
@@ -726,17 +743,26 @@ export const getIO = (): SocketIOServer => {
 };
 
 // Broadcast comment to all users in a work order room (used by REST API)
-export const broadcastComment = (workOrderId: string, comment: any): void => {
+export const broadcastComment = (
+    companyId: string,
+    facilityId: string,
+    workOrderId: string,
+    comment: any,
+): void => {
     if (!io) return;
 
-    const roomName = `wo:${workOrderId}`;
+    const roomName = workOrderRoomName({ companyId, facilityId, workOrderId });
     io.to(roomName).emit('comment:new', comment);
     logger.debug(`Comment broadcasted via REST to room ${roomName}`);
 };
 
 // Get connected user count for a work order
-export const getWorkOrderConnectedUsers = (workOrderId: string): number => {
-    const sockets = workOrderRooms.get(workOrderId);
+export const getWorkOrderConnectedUsers = (
+    companyId: string,
+    facilityId: string,
+    workOrderId: string,
+): number => {
+    const sockets = workOrderRooms.get(workOrderRoomName({ companyId, facilityId, workOrderId }));
     return sockets ? sockets.size : 0;
 };
 

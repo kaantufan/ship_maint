@@ -10,6 +10,7 @@ import {
 } from '../services/workOrderCommentService';
 import { UserRole } from '@prisma/client';
 import { assertWorkOrderAccess } from '../middleware/facilityAccess';
+import { getTenantPrisma } from '../config/tenantPrisma';
 
 const router = Router();
 
@@ -20,12 +21,18 @@ router.use(authenticate);
 // access once for the shared :id parameter before reading or mutating comments.
 router.param('id', async (req, res, next, workOrderId) => {
     try {
-        if (!(await assertWorkOrderAccess(req.user!, workOrderId))) {
+        const db = getTenantPrisma(req.user!.companyId);
+        const workOrder = await db.workOrder.findFirst({
+            where: { id: workOrderId, companyId: req.user!.companyId },
+            select: { facilityId: true },
+        });
+        if (!workOrder?.facilityId || !(await assertWorkOrderAccess(req.user!, workOrderId, workOrder.facilityId))) {
             res.status(404).json({
                 error: { code: 'WORK_ORDER_NOT_FOUND', message: 'Work order not found or inaccessible' }
             });
             return;
         }
+        res.locals.workOrderFacilityId = workOrder.facilityId;
         next();
     } catch (error) {
         next(error);
@@ -113,7 +120,7 @@ router.post(
             });
 
             // Broadcast to Socket.io room for real-time updates
-            broadcastComment(workOrderId, comment);
+            broadcastComment(companyId, res.locals.workOrderFacilityId, workOrderId, comment);
 
             res.status(201).json({
                 success: true,
@@ -158,7 +165,7 @@ router.put(
             );
 
             // Broadcast update to Socket.io room
-            broadcastComment(workOrderId, { ...comment, isUpdate: true });
+            broadcastComment(companyId, res.locals.workOrderFacilityId, workOrderId, { ...comment, isUpdate: true });
 
             res.json({
                 success: true,
@@ -185,7 +192,7 @@ router.delete(
             await deleteComment(companyId, workOrderId, commentId, userId, isAdmin);
 
             // Broadcast deletion to Socket.io room
-            broadcastComment(workOrderId, { id: commentId, isDeleted: true });
+            broadcastComment(companyId, res.locals.workOrderFacilityId, workOrderId, { id: commentId, isDeleted: true });
 
             res.json({
                 success: true,

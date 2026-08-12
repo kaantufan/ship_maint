@@ -8,6 +8,7 @@ import { Router, Request, Response } from 'express';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware/auth';
 import logger from '../config/logger';
+import { SECURITY_EVENT_TYPES } from '../services/securityEventOutboxService';
 
 const router = Router();
 
@@ -90,6 +91,7 @@ router.get('/preferences', authenticate, async (req: Request, res: Response) => 
             res.json({
                 success: true,
                 data: defaults,
+                mandatorySecurityTypes: [...SECURITY_EVENT_TYPES],
                 isDefault: true});
             return;
         }
@@ -97,6 +99,7 @@ router.get('/preferences', authenticate, async (req: Request, res: Response) => 
         res.json({
             success: true,
             data: preferences,
+            mandatorySecurityTypes: [...SECURITY_EVENT_TYPES],
             isDefault: false});
     } catch (error) {
         logger.error('Failed to fetch notification preferences', { error });
@@ -120,6 +123,20 @@ router.put('/preferences', authenticate, async (req: Request, res: Response) => 
             res.status(400).json({
                 success: false,
                 error: 'preferences must be a non-empty array of { channel, type, enabled }'});
+            return;
+        }
+
+        if (preferences.some((preference) => (
+            preference
+            && typeof preference === 'object'
+            && SECURITY_EVENT_TYPES.includes((preference as { type?: any }).type)
+        ))) {
+            res.status(400).json({
+                error: {
+                    code: 'MANDATORY_SECURITY_NOTIFICATION',
+                    message: 'Mandatory security notifications cannot be disabled',
+                },
+            });
             return;
         }
 

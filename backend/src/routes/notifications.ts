@@ -6,6 +6,10 @@ import { NotificationType } from '@prisma/client';
 import { errorResponse } from '../utils/errors';
 import { HttpError } from '../utils/errors';
 import { reconcileGenericEmailOutbox } from '../services/emailOutboxReconciliationService';
+import {
+    authorizeNotificationAction,
+    NotificationActionAuthorizationError,
+} from '../services/notificationActionAuthorizationService';
 
 const router = Router();
 
@@ -111,6 +115,32 @@ router.post('/outbox/:id/email-reconciliation', authenticate, async (req: Reques
             errorType: error instanceof Error ? error.name : typeof error,
         });
         errorResponse(res, 500, 'Failed to reconcile email delivery', 'EMAIL_RECONCILIATION_FAILED');
+    }
+});
+
+// Re-authorize notification deep links at action time. Push/in-app payloads are
+// snapshots and must never be treated as durable proof of role or facility access.
+router.post('/:id/authorize-action', authenticate, async (req: Request, res: Response) => {
+    try {
+        const user = req.user!;
+        const data = await authorizeNotificationAction(
+            getTenantPrisma(user.companyId),
+            { id: user.id, companyId: user.companyId, role: user.role },
+            req.params.id,
+        );
+        res.json({ success: true, data });
+    } catch (error) {
+        if (error instanceof NotificationActionAuthorizationError) {
+            errorResponse(res, error.status, error.message, error.code);
+            return;
+        }
+        logger.error('Notification action authorization failed', {
+            companyId: req.user?.companyId,
+            userId: req.user?.id,
+            notificationId: req.params.id,
+            errorType: error instanceof Error ? error.name : typeof error,
+        });
+        errorResponse(res, 500, 'Failed to authorize notification action', 'NOTIFICATION_ACTION_FAILED');
     }
 });
 

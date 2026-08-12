@@ -1,9 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { NavigationContainer, DefaultTheme, DarkTheme } from '@react-navigation/native';
+import {
+  NavigationContainer,
+  DefaultTheme,
+  DarkTheme,
+  createNavigationContainerRef,
+} from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useTheme } from 'react-native-paper';
 
-import { useAuth } from '@hooks/useAuth';
 import { useAuthStore } from '@store/authStore';
 
 // Screens
@@ -31,8 +35,19 @@ export type RootStackParamList = {
   App: AppStackParamList;
 };
 
+export const appNavigationRef = createNavigationContainerRef<AppStackParamList>();
+
+export function openAuthorizedNotificationTarget(target: {
+  screen: 'WorkOrderDetail';
+  params: { workOrderId: string };
+}): boolean {
+  if (!appNavigationRef.isReady()) return false;
+  appNavigationRef.navigate(target.screen, target.params);
+  return true;
+}
+
 const AuthStack = createNativeStackNavigator<AuthStackParamList>();
-const AppStack = createNativeStackNavigator<AppStackParamList>;
+const AppStack = createNativeStackNavigator<AppStackParamList>();
 
 const AuthNavigator: React.FC = () => {
   const theme = useTheme();
@@ -125,7 +140,7 @@ const Navigation: React.FC = () => {
   };
 
   return (
-    <NavigationContainer theme={navigationTheme}>
+    <NavigationContainer ref={appNavigationRef} theme={navigationTheme}>
       {isAuthenticated ? <AppNavigator /> : <AuthNavigator />}
     </NavigationContainer>
   );

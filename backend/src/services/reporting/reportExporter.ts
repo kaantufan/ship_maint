@@ -1,6 +1,63 @@
 import { ReportResult } from './reportEngine';
 import { generatePDF, buildReportHtml, PDFOptions } from './pdfGenerator';
 
+export const MAX_EXPORT_BYTES = 5 * 1024 * 1024;
+export const MAX_EXPORT_ROWS = 10_000;
+export const MAX_EXPORT_CELLS = 100_000;
+
+export class ReportExportLimitError extends Error {
+  readonly code = 'REPORT_EXPORT_TOO_LARGE';
+
+  constructor(message = 'Report export exceeds the supported size boundary') {
+    super(message);
+    this.name = 'ReportExportLimitError';
+  }
+}
+
+function assertBoundedReport(report: ReportResult): void {
+  let bytes = 0;
+  let rows = 0;
+  let cells = 0;
+  const seen = new Set<unknown>();
+
+  const visit = (value: unknown, depth: number): void => {
+    if (depth > 12) throw new ReportExportLimitError('Report export nesting is too deep');
+    if (value === null || value === undefined) {
+      bytes += 4;
+    } else if (typeof value === 'string') {
+      bytes += Buffer.byteLength(value, 'utf8');
+    } else if (typeof value === 'number' || typeof value === 'boolean' || value instanceof Date) {
+      bytes += Buffer.byteLength(String(value), 'utf8');
+    } else if (typeof value === 'object') {
+      if (seen.has(value)) throw new ReportExportLimitError('Report export contains a cycle');
+      seen.add(value);
+      if (Array.isArray(value)) {
+        rows += value.length;
+        for (const item of value) visit(item, depth + 1);
+      } else {
+        const entries = Object.entries(value);
+        cells += entries.length;
+        for (const [key, item] of entries) {
+          bytes += Buffer.byteLength(key, 'utf8');
+          visit(item, depth + 1);
+        }
+      }
+      seen.delete(value);
+    }
+
+    if (bytes > MAX_EXPORT_BYTES || rows > MAX_EXPORT_ROWS || cells > MAX_EXPORT_CELLS) {
+      throw new ReportExportLimitError();
+    }
+  };
+
+  visit(report, 0);
+}
+
+function assertBoundedOutput(value: string | Buffer): void {
+  const bytes = typeof value === 'string' ? Buffer.byteLength(value, 'utf8') : value.length;
+  if (bytes > MAX_EXPORT_BYTES) throw new ReportExportLimitError();
+}
+
 /**
  * Export a report result as a PDF Buffer.
  */
@@ -8,16 +65,20 @@ export async function exportToPDF(
   report: ReportResult,
   options: PDFOptions = {}
 ): Promise<Buffer> {
+  assertBoundedReport(report);
   const htmlContent = buildReportHtml({
     title: report.title,
     summary: report.summary,
     content: buildReportContent(report),
   });
 
-  return generatePDF(htmlContent, {
+  assertBoundedOutput(htmlContent);
+  const result = await generatePDF(htmlContent, {
     ...options,
     headerText: options.headerText || `${report.reportType} Report • ${new Date().toLocaleDateString('tr-TR')}`,
   });
+  assertBoundedOutput(result);
+  return result;
 }
 
 /**
@@ -192,8 +253,8 @@ function buildMetricsGrid(summary: Record<string, any>): string {
     <div class="metrics-grid">
       ${metrics.map(([key, value]) => `
         <div class="metric-card">
-          <div class="metric-value">${formatMetric(value)}</div>
-          <div class="metric-label">${toTitleCase(key)}</div>
+          <div class="metric-value">${escapeHtml(formatMetric(value))}</div>
+          <div class="metric-label">${escapeHtml(toTitleCase(key))}</div>
         </div>
       `).join('')}
     </div>
@@ -282,6 +343,7 @@ function formatMetric(value: any): string {
  * Export a report result as a CSV string (UTF-8 BOM included).
  */
 export function exportToCSV(report: ReportResult): string {
+  assertBoundedReport(report);
   const BOM = '\ufeff';
   const lines: string[] = [];
 
@@ -328,23 +390,29 @@ export function exportToCSV(report: ReportResult): string {
     }
   }
 
-  return BOM + lines.join('\r\n');
+  const result = BOM + lines.join('\r\n');
+  assertBoundedOutput(result);
+  return result;
 }
 
 /**
  * Export a report result as a formatted JSON string.
  */
 export function exportToJSON(report: ReportResult): string {
-  return JSON.stringify(report, null, 2);
+  assertBoundedReport(report);
+  const result = JSON.stringify(report, null, 2);
+  assertBoundedOutput(result);
+  return result;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────
 
 function escapeCSV(value: string): string {
-  if (value.includes(',') || value.includes('"') || value.includes('\n') || value.includes('\r')) {
-    return `"${value.replace(/"/g, '""')}"`;
+  const neutralized = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  if (neutralized.includes(',') || neutralized.includes('"') || neutralized.includes('\n') || neutralized.includes('\r')) {
+    return `"${neutralized.replace(/"/g, '""')}"`;
   }
-  return value;
+  return neutralized;
 }
 
 function toTitleCase(str: string): string {

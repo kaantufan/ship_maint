@@ -259,6 +259,43 @@ export const canAccessWorkOrderRoom = async (
     workOrderId
 );
 
+export interface WorkOrderRealtimeScope {
+    companyId: string;
+    facilityId: string;
+    userId: string;
+    workOrderId: string;
+}
+
+/**
+ * Resolve the room's complete authorization scope from current tenant data.
+ * The room name is never derived from a client-supplied facility snapshot.
+ */
+export const resolveWorkOrderRealtimeScope = async (
+    user: SocketAuthData,
+    workOrderId: string,
+): Promise<WorkOrderRealtimeScope | null> => {
+    const db = getTenantPrisma(user.companyId);
+    const workOrder = await db.workOrder.findFirst({
+        where: { id: workOrderId, companyId: user.companyId },
+        select: { facilityId: true },
+    });
+    if (!workOrder?.facilityId) return null;
+
+    const allowed = await assertWorkOrderAccess(
+        { id: user.userId, role: user.role, companyId: user.companyId },
+        workOrderId,
+        workOrder.facilityId,
+    );
+    if (!allowed) return null;
+
+    return {
+        companyId: user.companyId,
+        facilityId: workOrder.facilityId,
+        userId: user.userId,
+        workOrderId,
+    };
+};
+
 // Check if user can delete a comment
 export const canDeleteComment = (user: SocketAuthData, commentUserId: string): boolean => {
     // Users can only delete their own comments

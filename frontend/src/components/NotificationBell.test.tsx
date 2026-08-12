@@ -10,6 +10,7 @@ const { notificationsAPI, procurementInboxAPI, navigate } = vi.hoisted(() => ({
         markAsRead: vi.fn(),
         markAllRead: vi.fn(),
         delete: vi.fn(),
+        authorizeAction: vi.fn(),
     },
     procurementInboxAPI: { count: vi.fn() },
     navigate: vi.fn(),
@@ -41,6 +42,9 @@ describe('NotificationBell', () => {
             unreadCount: 1,
         });
         notificationsAPI.markAsRead.mockResolvedValue({ success: true });
+        notificationsAPI.authorizeAction.mockResolvedValue({
+            data: { actionUrl: '/material-requests/r-1' },
+        });
         procurementInboxAPI.count.mockResolvedValue({ data: { count: 2 } });
     });
 
@@ -56,8 +60,19 @@ describe('NotificationBell', () => {
         fireEvent.click(await screen.findByRole('button', { name: /notifications/i }));
         expect(await screen.findByRole('button', { name: /approval needed/i })).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: /approval needed/i }));
+        await waitFor(() => expect(notificationsAPI.authorizeAction).toHaveBeenCalledWith('n-1'));
         await waitFor(() => expect(notificationsAPI.markAsRead).toHaveBeenCalledWith('n-1'));
         await waitFor(() => expect(navigate).toHaveBeenCalledWith('/material-requests/r-1'));
+    });
+
+    it('does not navigate when action-time token, role or facility authorization is revoked', async () => {
+        notificationsAPI.authorizeAction.mockRejectedValueOnce(new Error('forbidden'));
+        renderBell();
+        fireEvent.click(await screen.findByRole('button', { name: /notifications/i }));
+        fireEvent.click(await screen.findByRole('button', { name: /approval needed/i }));
+
+        await waitFor(() => expect(notificationsAPI.authorizeAction).toHaveBeenCalledWith('n-1'));
+        expect(navigate).not.toHaveBeenCalled();
     });
 
     it('marks a notification without navigating to a hostile server action URL', async () => {
