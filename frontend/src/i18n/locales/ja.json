@@ -2992,5 +2992,24 @@
     "substituteNumberPlaceholder": "代替品番",
     "substituteNote": "代替部品メモ",
     "substituteNotePlaceholder": "互換性情報、メーカー情報など..."
+  },
+  "shiftHandover": {
+    "eyebrow": "運用",
+    "title": "シフト引き継ぎ",
+    "description": "施設のシフト時間、未完了の作業指示、割り当てられた引き継ぎを確認します。",
+    "listLabel": "シフト引き継ぎ",
+    "openWorkOrders": "未完了の作業指示",
+    "acknowledge": "引き継ぎを確認",
+    "acknowledged": "引き継ぎを確認しました",
+    "empty": "この施設に予定されたシフトはありません。",
+    "selectFacility": "シフトを表示する施設を選択してください。",
+    "loadFailed": "シフトを読み込めませんでした。",
+    "acknowledgeFailed": "引き継ぎを確認できませんでした。",
+    "status": {
+      "PLANNED": "予定",
+      "ACTIVE": "進行中",
+      "HANDED_OVER": "引き継ぎ済み",
+      "CLOSED": "終了"
+    }
   }
 }

@@ -40,6 +40,7 @@ export const REQUIRED_AUTHENTICATED_IDENTITY_IDS = [
 export const SUPPLEMENTAL_AUTHENTICATED_IDENTITY_IDS = [
     'support',
     'scan-redirect',
+    'shift-handover',
 ] as const;
 
 export type RequiredAuthenticatedIdentityId =
@@ -74,6 +75,7 @@ export type AuthenticatedPageComponent =
     | 'Manuals'
     | 'WorkOrders'
     | 'WorkOrderDetail'
+    | 'ShiftHandover'
     | 'Certificates'
     | 'CertificateDetail'
     | 'CertificateCreate'
@@ -329,6 +331,16 @@ export const AUTHENTICATED_PAGE_IDENTITIES = [
         primaryPath: '/work-orders/:id',
         routes: [{ pattern: '/work-orders/:id', kind: 'detail' }],
         labels: detailLabels(term('workOrders')),
+        parentId: 'work-orders',
+        semanticPrimaryActionIds: [],
+    },
+    {
+        id: 'shift-handover',
+        auditScope: 'supplemental',
+        ownerComponent: 'ShiftHandover',
+        primaryPath: '/shift-handover',
+        routes: [{ pattern: '/shift-handover', kind: 'collection' }],
+        labels: sharedLabels(i18n('shiftHandover.title')),
         parentId: 'work-orders',
         semanticPrimaryActionIds: [],
     },

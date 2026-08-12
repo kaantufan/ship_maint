@@ -29,6 +29,7 @@ const SettingsPage = lazy(() => import('./pages/Settings'));
 const Manuals = lazy(() => import('./pages/Manuals'));
 const WorkOrders = lazy(() => import('./pages/WorkOrders'));
 const WorkOrderDetail = lazy(() => import('./pages/WorkOrderDetail'));
+const ShiftHandover = lazy(() => import('./pages/ShiftHandover'));
 const Certificates = lazy(() => import('./pages/Certificates'));
 const CertificateDetail = lazy(() => import('./pages/CertificateDetail'));
 const CertificateCreate = lazy(() => import('./pages/CertificateCreate'));
@@ -200,6 +201,7 @@ export function TenantRoutes() {
                 <Route path="facilities/:id" element={<RequireNavigation navigationId="facilities"><AnimatedPage><FacilityDetail /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrders /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders/:id" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrderDetail /></AnimatedPage></RequireNavigation>} />
+                <Route path="shift-handover" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><ShiftHandover /></AnimatedPage></RequireNavigation>} />
                 <Route path="certificates" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><Certificates /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/new" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/:id" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateDetail /></AnimatedPage></RequireFeature>} />
@@ -305,6 +307,7 @@ export function FullRoutes() {
                 <Route path="facilities/:id" element={<RequireNavigation navigationId="facilities"><AnimatedPage><FacilityDetail /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrders /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders/:id" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrderDetail /></AnimatedPage></RequireNavigation>} />
+                <Route path="shift-handover" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><ShiftHandover /></AnimatedPage></RequireNavigation>} />
                 <Route path="certificates" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><Certificates /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/new" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/:id" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateDetail /></AnimatedPage></RequireFeature>} />

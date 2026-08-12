@@ -55,6 +55,7 @@ import materialRequestRoutes from './materialRequests';
 import procurementInboxRoutes from './procurementInbox';
 import procurementReconciliationRoutes from './procurementReconciliation';
 import timeEntryRoutes from './timeEntries';
+import shiftRoutes from './shifts';
 import adminActivityRoutes from './adminActivity';
 import adminUsageRoutes from './adminUsage';
 import adminAiUsageRoutes from './adminAiUsage';
@@ -205,6 +206,7 @@ v1.use('/work-orders', workOrderRoutes);
 v1.use('/work-orders', workOrderMaterialRoutes);
 v1.use('/work-orders', workOrderCommentRoutes);
 v1.use('/time-entries', timeEntryRoutes);
+v1.use('/shifts', shiftRoutes);
 v1.use('/parts', runningHoursRoutes); // Running hours sub-routes under /parts/:partId/running-hours
 v1.use('/parts', bomRoutes); // BOM sub-routes under /parts/:partId/bom
 v1.use(

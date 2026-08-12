@@ -2988,5 +2988,24 @@
     "substituteNumberPlaceholder": "رقم قطعة بديل",
     "substituteNote": "ملاحظة القطعة البديلة",
     "substituteNotePlaceholder": "ملاحظات التوافق، معلومات الشركة المصنّعة..."
+  },
+  "shiftHandover": {
+    "eyebrow": "العمليات",
+    "title": "تسليم المناوبة",
+    "description": "راجع فترة المناوبة في المنشأة وأوامر العمل المفتوحة والتسليم المعيّن لك.",
+    "listLabel": "تسليمات المناوبة",
+    "openWorkOrders": "أوامر العمل المفتوحة",
+    "acknowledge": "تأكيد التسليم",
+    "acknowledged": "تم تأكيد التسليم",
+    "empty": "لا توجد مناوبات مجدولة لهذه المنشأة.",
+    "selectFacility": "اختر منشأة لعرض المناوبات.",
+    "loadFailed": "تعذر تحميل المناوبات.",
+    "acknowledgeFailed": "تعذر تأكيد هذا التسليم.",
+    "status": {
+      "PLANNED": "مجدولة",
+      "ACTIVE": "نشطة",
+      "HANDED_OVER": "تم التسليم",
+      "CLOSED": "مغلقة"
+    }
   }
 }

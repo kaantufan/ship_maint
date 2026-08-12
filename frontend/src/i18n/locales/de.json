@@ -3039,5 +3039,24 @@
     "substituteNumberPlaceholder": "Alternative Teilenummer",
     "substituteNote": "Notiz zum Alternativteil",
     "substituteNotePlaceholder": "Kompatibilitätshinweise, Herstellerinformationen..."
+  },
+  "shiftHandover": {
+    "eyebrow": "Betrieb",
+    "title": "Schichtübergabe",
+    "description": "Prüfen Sie das Schichtfenster, offene Arbeitsaufträge und Ihre zugewiesene Übergabe.",
+    "listLabel": "Schichtübergaben",
+    "openWorkOrders": "Offene Arbeitsaufträge",
+    "acknowledge": "Übergabe bestätigen",
+    "acknowledged": "Übergabe bestätigt",
+    "empty": "Für diese Einrichtung sind keine Schichten geplant.",
+    "selectFacility": "Wählen Sie eine Einrichtung, um Schichten zu sehen.",
+    "loadFailed": "Schichten konnten nicht geladen werden.",
+    "acknowledgeFailed": "Übergabe konnte nicht bestätigt werden.",
+    "status": {
+      "PLANNED": "Geplant",
+      "ACTIVE": "Aktiv",
+      "HANDED_OVER": "Übergeben",
+      "CLOSED": "Geschlossen"
+    }
   }
 }

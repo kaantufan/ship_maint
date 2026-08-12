@@ -3073,5 +3073,24 @@
     "substituteNumberPlaceholder": "Alternatif P/N",
     "substituteNote": "Muadil Parça Notu",
     "substituteNotePlaceholder": "Uyumluluk notları, üretici bilgisi..."
+  },
+  "shiftHandover": {
+    "eyebrow": "Operasyon",
+    "title": "Vardiya devri",
+    "description": "Tesis vardiya aralığını, açık iş emirlerini ve size atanan devri inceleyin.",
+    "listLabel": "Vardiya devirleri",
+    "openWorkOrders": "Açık iş emirleri",
+    "acknowledge": "Devri onayla",
+    "acknowledged": "Vardiya devri onaylandı",
+    "empty": "Bu tesis için planlanmış vardiya yok.",
+    "selectFacility": "Vardiyaları görmek için tesis seçin.",
+    "loadFailed": "Vardiyalar yüklenemedi.",
+    "acknowledgeFailed": "Vardiya devri onaylanamadı.",
+    "status": {
+      "PLANNED": "Planlandı",
+      "ACTIVE": "Aktif",
+      "HANDED_OVER": "Devredildi",
+      "CLOSED": "Kapalı"
+    }
   }
 }

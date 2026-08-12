@@ -3178,5 +3178,24 @@
     "substituteNumberPlaceholder": "Alternative P/N",
     "substituteNote": "Substitute Part Note",
     "substituteNotePlaceholder": "Compatibility notes, manufacturer info..."
+  },
+  "shiftHandover": {
+    "eyebrow": "Operations",
+    "title": "Shift handover",
+    "description": "Review the facility shift window, open work orders, and acknowledge your assigned handover.",
+    "listLabel": "Shift handovers",
+    "openWorkOrders": "Open work orders",
+    "acknowledge": "Acknowledge handover",
+    "acknowledged": "Handover acknowledged",
+    "empty": "No shifts are scheduled for this facility.",
+    "selectFacility": "Select a facility to view shifts.",
+    "loadFailed": "Could not load shifts.",
+    "acknowledgeFailed": "Could not acknowledge this handover.",
+    "status": {
+      "PLANNED": "Planned",
+      "ACTIVE": "Active",
+      "HANDED_OVER": "Handed over",
+      "CLOSED": "Closed"
+    }
   }
 }
