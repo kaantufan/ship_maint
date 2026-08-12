@@ -157,6 +157,33 @@ describe('OnboardingTour lifecycle', () => {
         expect(screen.getByTestId('joyride')).toHaveAttribute('data-run', 'true');
     });
 
+    it('isolates a centered modal step from the app background and restores it before targeted steps', () => {
+        const root = document.createElement('div');
+        root.id = 'root';
+        document.body.appendChild(root);
+        const view = render(
+            <MemoryRouter initialEntries={['/']}>
+                <OnboardingTour run />
+            </MemoryRouter>,
+            { container: root },
+        );
+
+        expect(root).toHaveAttribute('inert');
+        expect(root).toHaveAttribute('aria-hidden', 'true');
+        expect(root.style.visibility).toBe('hidden');
+
+        act(() => state.props.onEvent({ type: 'step:after', index: 0 }));
+        expect(root).toHaveAttribute('inert');
+        expect(root).toHaveAttribute('aria-hidden', 'true');
+        expect(root.style.visibility).toBe('');
+
+        view.unmount();
+        expect(root).not.toHaveAttribute('inert');
+        expect(root).not.toHaveAttribute('aria-hidden');
+        expect(root.style.visibility).toBe('');
+        root.remove();
+    });
+
     afterEach(() => {
         vi.restoreAllMocks();
     });

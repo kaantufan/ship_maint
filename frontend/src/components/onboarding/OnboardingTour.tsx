@@ -164,6 +164,34 @@ export default function OnboardingTour({ run: runProp, onComplete }: OnboardingT
         };
     }, []);
 
+    // Joyride portals the dialog outside #root. While the modal is running,
+    // keep the application shell out of the accessibility tree and pointer
+    // order. Centered welcome/finish steps have no visual target, so hiding
+    // the shell also gives their copy one deterministic opaque backdrop.
+    // Targeted steps restore shell visibility while retaining modal isolation.
+    useEffect(() => {
+        if (!isRunning) return undefined;
+
+        const appRoot = document.getElementById('root');
+        if (!appRoot) return undefined;
+
+        const rootWasInert = appRoot.hasAttribute('inert');
+        const previousAriaHidden = appRoot.getAttribute('aria-hidden');
+        const previousVisibility = appRoot.style.visibility;
+        appRoot.setAttribute('inert', '');
+        appRoot.setAttribute('aria-hidden', 'true');
+        if (steps[currentStep]?.placement === 'center') {
+            appRoot.style.visibility = 'hidden';
+        }
+
+        return () => {
+            if (!rootWasInert) appRoot.removeAttribute('inert');
+            if (previousAriaHidden == null) appRoot.removeAttribute('aria-hidden');
+            else appRoot.setAttribute('aria-hidden', previousAriaHidden);
+            appRoot.style.visibility = previousVisibility;
+        };
+    }, [currentStep, isRunning, steps]);
+
     // Handle graceful closure with delay
     const handleClose = useCallback(() => {
         // A failed principal-scoped write must not create a same-document
