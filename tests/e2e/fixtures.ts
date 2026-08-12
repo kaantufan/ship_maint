@@ -372,18 +372,46 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
 }
 
 export async function selectAuditFacility(page: Page, sector: string): Promise<string> {
+    const fixtureName = `Audit ${sector.replace(/_/g, ' ')}`;
+    const facilitiesResponse = await guardedFacilitiesList(page);
+    expect(facilitiesResponse.status()).toBe(200);
+    const facilitiesBody = await facilitiesResponse.json() as {
+        data?: Array<{
+            name: string;
+            isActive?: boolean;
+            isDeleted?: boolean;
+            deletedAt?: string | null;
+        }>;
+    };
+    const selectableFacilityNames = (facilitiesBody.data ?? [])
+        .filter((facility) => facility.isActive !== false
+            && facility.isDeleted !== true
+            && !facility.deletedAt)
+        .map((facility) => facility.name);
+    expect(selectableFacilityNames).toContain(fixtureName);
+
     const trigger = page.getByTestId('facility-switcher-trigger');
-    await expect(trigger).toBeVisible();
-    await expect(trigger).toHaveAttribute('aria-busy', 'false');
-    await expect(trigger).toBeEnabled();
-    // One user action owns one state transition. Reading aria-expanded before
-    // React commits can otherwise issue a second click that closes the menu.
+    await expect.poll(async () => {
+        if (await trigger.count() !== 1 || !(await trigger.isVisible())) return false;
+        const [busy, expanded, text, enabled] = await Promise.all([
+            trigger.getAttribute('aria-busy'),
+            trigger.getAttribute('aria-expanded'),
+            trigger.textContent(),
+            trigger.isEnabled(),
+        ]);
+        return busy === 'false'
+            && expanded === 'false'
+            && enabled
+            && selectableFacilityNames.some((facilityName) => text?.includes(facilityName));
+    }, {
+        message: 'Facility selector must commit its authoritative principal-bound list before opening.',
+    }).toBe(true);
+
     await trigger.click();
-    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
     const listbox = page.locator('#facility-switcher-listbox');
     await expect(listbox).toBeVisible();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
 
-    const fixtureName = `Audit ${sector.replace(/_/g, ' ')}`;
     const option = listbox.locator('[data-facility-id]').filter({ hasText: fixtureName }).first();
     await expect(option).toBeVisible();
     const facilityId = await option.getAttribute('data-facility-id');

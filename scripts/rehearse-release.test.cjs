@@ -991,11 +991,16 @@ test('shared facility selector performs one semantic open action', async () => {
     source.indexOf('export const test = base.extend'),
   );
   assert.match(helper, /getByTestId\('facility-switcher-trigger'\)/);
+  assert.match(helper, /guardedFacilitiesList\(page\)/);
+  assert.match(helper, /selectableFacilityNames/);
+  assert.match(helper, /expect\.poll/);
   assert.equal((helper.match(/trigger\.click\(\)/g) ?? []).length, 1);
-  assert.doesNotMatch(helper, /for \(let attempt|trigger\.getAttribute\('aria-expanded'\)/);
-  assert.ok(helper.indexOf("toHaveAttribute('aria-busy', 'false')") < helper.indexOf('await trigger.click()'));
-  assert.ok(helper.indexOf('await expect(trigger).toBeEnabled()') < helper.indexOf('await trigger.click()'));
+  assert.doesNotMatch(helper, /for \(let attempt/);
+  assert.doesNotMatch(helper, /waitForTimeout|force:\s*true/);
+  assert.ok(helper.indexOf('selectableFacilityNames') < helper.indexOf('await trigger.click()'));
+  assert.ok(helper.indexOf('expect.poll') < helper.indexOf('await trigger.click()'));
   assert.match(helper, /await expect\(trigger\)\.toHaveAttribute\('aria-expanded', 'true'\)/);
+  assert.ok(helper.indexOf('await expect(listbox).toBeVisible()') < helper.indexOf("toHaveAttribute('aria-expanded', 'true')"));
 });
 
 test('guarded tenant-access reader rejects missing tokens and unsafe backend targets at runtime', () => {
