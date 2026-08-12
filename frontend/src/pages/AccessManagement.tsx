@@ -897,7 +897,7 @@ function AccessManagementContent() {
                     <div className="p-3 md:p-0">
                         <table className="block w-full text-start md:table md:min-w-[960px]">
                             <caption className="sr-only">{t('accessManagement.title', 'Access Management')}</caption>
-                            <thead className="hidden border-b border-n-border bg-n-panel-alt/50 text-xs uppercase tracking-wide text-n-muted md:table-header-group">
+                            <thead className="hidden border-b border-n-border bg-n-panel-alt text-xs uppercase tracking-wide text-n-muted md:table-header-group">
                                 <tr>
                                     <th scope="col" className="px-4 py-3">{t('accessManagement.user', 'User')}</th>
                                     <th scope="col" className="px-4 py-3">{t('accessManagement.accessRole', 'Access role')}</th>

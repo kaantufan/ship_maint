@@ -936,6 +936,8 @@ describe('Access Management', () => {
         const table = await screen.findByRole('table');
         expect(table).toHaveClass('block', 'md:table', 'md:min-w-[960px]');
         expect(table).not.toHaveClass('min-w-[960px]');
+        expect(table.querySelector('thead')).toHaveClass('bg-n-panel-alt');
+        expect(table.querySelector('thead')).not.toHaveClass('bg-n-panel-alt/50');
         expect(screen.getByText('Actions', { selector: 'p' })).toHaveClass('md:hidden');
     });
 
