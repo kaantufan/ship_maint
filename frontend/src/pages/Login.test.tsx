@@ -118,4 +118,15 @@ describe('Login workspace routing', () => {
 
         expect(mockAuthAPI.login).not.toHaveBeenCalled();
     });
+
+    it('renders mobile copyright with the full accessible muted-text token', () => {
+        useHostname('app.neryth.com');
+        renderPage();
+
+        const copyright = screen.getAllByText(new RegExp(`© ${new Date().getFullYear()} Neryth`))
+            .find((element) => element.classList.contains('lg:hidden'));
+        expect(copyright).toBeDefined();
+        expect(copyright).toHaveClass('text-n-muted');
+        expect(copyright).not.toHaveClass('text-n-muted/60');
+    });
 });

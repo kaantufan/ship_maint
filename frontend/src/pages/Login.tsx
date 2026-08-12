@@ -311,7 +311,7 @@ export default function Login() {
                         </p>
                     </div>
 
-                    <p className="text-center text-n-muted/60 text-xs mt-6 lg:hidden">
+                    <p className="text-center text-n-muted text-xs mt-6 lg:hidden">
                         &copy; {new Date().getFullYear()} {appTitle}
                     </p>
                 </motion.div>
