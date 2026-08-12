@@ -35,6 +35,35 @@ declare module '@neryth/shared/mobile' {
         typeof import('../../../shared/dist/types/mobile/index').MobileDeletionRequestCreateSchema;
     export const MobileDeletionRequestQuerySchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileDeletionRequestQuerySchema;
+    export const MobileFieldRequestCreateSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileFieldRequestCreateSchema;
+    export const MobileFieldListQuerySchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileFieldListQuerySchema;
+    export const MobileAssetSearchQuerySchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileAssetSearchQuerySchema;
+    export const MobileInboxQuerySchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileInboxQuerySchema;
+    export const MobileSyncRecoveryCommandSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileSyncRecoveryCommandSchema;
+    export const MobileSyncRecoveryCommandResponseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileSyncRecoveryCommandResponseSchema;
+    export const MobileMyWorkQuerySchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileMyWorkQuerySchema;
+    export const MobileMyWorkSnapshotPayloadSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileMyWorkSnapshotPayloadSchema;
+    export const MobileContextualQrRequestSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileContextualQrRequestSchema;
+    export const MobileWorkOrderCommandSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileWorkOrderCommandSchema;
+    export const MobileDeepLinkAuthorizationRequestSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileDeepLinkAuthorizationRequestSchema;
+    export const MobilePushPayloadSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobilePushPayloadSchema;
+    export const MobileRealtimeAuthRefreshSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileRealtimeAuthRefreshSchema;
+    export const MobileRealtimeSubscriptionSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileRealtimeSubscriptionSchema;
+
     export type MobileSyncBatchRequest =
         import('../../../shared/dist/types/mobile/index').MobileSyncBatchRequest;
     export type MobileOperationEnvelope =
@@ -43,4 +72,26 @@ declare module '@neryth/shared/mobile' {
         import('../../../shared/dist/types/mobile/index').MobileAttachmentInitRequest;
     export type MobileAttachmentCompleteRequest =
         import('../../../shared/dist/types/mobile/index').MobileAttachmentCompleteRequest;
+    export type MobileFieldRequestCreate =
+        import('../../../shared/dist/types/mobile/index').MobileFieldRequestCreate;
+    export type MobileFieldListQuery =
+        import('../../../shared/dist/types/mobile/index').MobileFieldListQuery;
+    export type MobileAssetSearchQuery =
+        import('../../../shared/dist/types/mobile/index').MobileAssetSearchQuery;
+    export type MobileInboxQuery =
+        import('../../../shared/dist/types/mobile/index').MobileInboxQuery;
+    export type MobileSyncRecoveryCommand =
+        import('../../../shared/dist/types/mobile/index').MobileSyncRecoveryCommand;
+    export type MobileMyWorkQuery =
+        import('../../../shared/dist/types/mobile/index').MobileMyWorkQuery;
+    export type MobileContextualQrRequest =
+        import('../../../shared/dist/types/mobile/index').MobileContextualQrRequest;
+    export type MobileWorkOrderCommand =
+        import('../../../shared/dist/types/mobile/index').MobileWorkOrderCommand;
+    export type MobileDeepLinkAuthorizationRequest =
+        import('../../../shared/dist/types/mobile/index').MobileDeepLinkAuthorizationRequest;
+    export type MobilePushPayload =
+        import('../../../shared/dist/types/mobile/index').MobilePushPayload;
+    export type MobileRealtimeSubscription =
+        import('../../../shared/dist/types/mobile/index').MobileRealtimeSubscription;
 }

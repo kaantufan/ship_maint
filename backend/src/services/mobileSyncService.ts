@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { LogAction, Prisma, UserRole, type MobileSyncOperation } from '@prisma/client';
 import {
+    MobileMyWorkSnapshotPayloadSchema,
     MobileSyncBatchRequestSchema,
     type MobileOperationEnvelope,
     type MobileSyncBatchRequest,
@@ -24,10 +25,6 @@ import {
     verifyMobileOperationDeviceSignature,
 } from './mobileSyncProtocol';
 import { processDurableMobileBatch } from '../workers/mobileSyncWorker';
-
-// My Work is server-derived and not a request parser in this durable-sync
-// slice. The final shared response schema lands with field operations.
-const MobileMyWorkSnapshotPayloadSchema = { parse: <T>(value: T): T => value };
 
 type RequestContext = { ipAddress: string; requestId?: string };
 type TenantDb = TenantPrismaClient;
@@ -708,7 +705,33 @@ export function createMobileSyncService(dependencies: {
         };
     }
 
-    return { acceptBatch, getBatch, getChanges };
+    /**
+     * My Work deliberately reuses the durable snapshot cursor rather than
+     * inventing a second change stream. The projection remains server-derived
+     * from the authenticated user, facility and current authorization state.
+     */
+    async function getMyWork(
+        auth: MobileAuthContext,
+        facilityId: string,
+        input: { cursor?: string; limit?: number },
+        protocolVersion = MOBILE_CURRENT_PROTOCOL_VERSION,
+    ) {
+        const db = dependencies.tenantDb(auth.user.companyId);
+        const company = await db.company.findFirst({
+            where: { id: auth.user.companyId },
+            select: { id: true, features: true },
+        });
+        const features = featureRecord(company?.features);
+        if (!company || features.mobileAccessDisabled === true) {
+            throw new MobileApiError(403, 'MOBILE_ACCESS_DISABLED', 'Mobile access is disabled');
+        }
+        if (features.mobileFieldOperationsDisabled === true) {
+            throw new MobileApiError(503, 'MOBILE_FIELD_OPERATIONS_DISABLED', 'Mobile field operations are temporarily disabled');
+        }
+        return getChanges(auth, facilityId, input, protocolVersion);
+    }
+
+    return { acceptBatch, getBatch, getChanges, getMyWork };
 }
 
 export const mobileSyncService = createMobileSyncService({
