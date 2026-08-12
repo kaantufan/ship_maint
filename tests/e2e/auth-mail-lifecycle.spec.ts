@@ -94,6 +94,31 @@ async function browserPost<T>(
     }, { route, data, accessToken });
 }
 
+async function browserPatch<T>(
+    page: Page,
+    route: string,
+    data: Record<string, unknown>,
+    accessToken?: string,
+): Promise<ApiResult<T>> {
+    return page.evaluate(async ({ route, data, accessToken }) => {
+        const csrf = document.cookie
+            .split('; ')
+            .find((entry) => entry.startsWith('csrf-token='))
+            ?.slice('csrf-token='.length);
+        const response = await fetch(route, {
+            method: 'PATCH',
+            credentials: 'include',
+            headers: {
+                'content-type': 'application/json',
+                ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
+                ...(csrf ? { 'x-csrf-token': decodeURIComponent(csrf) } : {}),
+            },
+            body: JSON.stringify(data),
+        });
+        return { status: response.status, body: await response.json() };
+    }, { route, data, accessToken });
+}
+
 async function browserGet<T>(page: Page, route: string, accessToken: string): Promise<ApiResult<T>> {
     return page.evaluate(async ({ route, accessToken }) => {
         const response = await fetch(route, {
@@ -260,7 +285,7 @@ test.describe('Auth/mail lifecycle staging acceptance', () => {
         expect(target?.version).toBeTruthy();
         expect(target?.companyId).not.toBe(authFixture.workspace.alternateCompanyId);
 
-        const disabled = await browserPost(page, `/api/tenant-access/${authFixture.invited.userId}/state`, {
+        const disabled = await browserPatch(page, `/api/tenant-access/${authFixture.invited.userId}/state`, {
             expectedVersion: target!.version,
             action: 'DEACTIVATE',
         }, adminToken);

@@ -23,6 +23,19 @@ test('auth mail Playwright acceptance is a guarded, non-inert lifecycle', () => 
   ]) assert.match(source, new RegExp(route.replaceAll('/', '\\/')));
 });
 
+test('auth mail deactivation exercises the PATCH tenant-access state contract', () => {
+  const source = read('tests/e2e/auth-mail-lifecycle.spec.ts');
+  assert.match(source, /async function browserPatch<[^]*?method: 'PATCH'/);
+  assert.match(
+    source,
+    /const disabled = await browserPatch\(page, `\/api\/tenant-access\/\$\{authFixture\.invited\.userId\}\/state`,/,
+  );
+  assert.doesNotMatch(
+    source,
+    /const disabled = await browserPost\(page, `\/api\/tenant-access\/\$\{authFixture\.invited\.userId\}\/state`,/,
+  );
+});
+
 test('guarded runner owns the auth fixture path and enables the browser gate', () => {
   const source = read('scripts/run-guarded-predeploy-acceptance.sh');
   assert.match(source, /E2E_ENABLE_AUTH_MAIL=1/);
