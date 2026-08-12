@@ -8,6 +8,34 @@ import { installGuardedReleaseTurnstile } from './fixtures';
 const platformAdminEmail = process.env.E2E_PLATFORM_ADMIN_EMAIL ?? '';
 const platformAdminPassword = process.env.E2E_PLATFORM_ADMIN_PASSWORD ?? '';
 
+function requireGuardedAdminBaseUrl(): string {
+    const rawAdminBaseUrl = process.env.E2E_ADMIN_BASE_URL ?? '';
+    const rawAuditBaseUrl = process.env.E2E_BASE_URL ?? '';
+    let adminBaseUrl: URL;
+    let auditBaseUrl: URL;
+    try {
+        adminBaseUrl = new URL(rawAdminBaseUrl);
+        auditBaseUrl = new URL(rawAuditBaseUrl);
+    } catch {
+        throw new Error('The guarded passkey journey requires valid audit and admin loopback origins.');
+    }
+    if (
+        adminBaseUrl.protocol !== 'http:'
+        || adminBaseUrl.hostname !== 'admin.localhost'
+        || adminBaseUrl.port !== auditBaseUrl.port
+        || adminBaseUrl.username
+        || adminBaseUrl.password
+        || adminBaseUrl.pathname !== '/'
+        || adminBaseUrl.search
+        || adminBaseUrl.hash
+        || auditBaseUrl.protocol !== 'http:'
+        || auditBaseUrl.hostname !== '127.0.0.1'
+    ) {
+        throw new Error('The guarded passkey journey refused an unowned admin origin.');
+    }
+    return adminBaseUrl.origin;
+}
+
 async function submitCredentials(page: Parameters<typeof attestGuardedAuditRuntime>[0]) {
     await page.getByLabel(/email/i).fill(platformAdminEmail);
     await page.getByLabel(/password/i).fill(platformAdminPassword);
@@ -32,6 +60,7 @@ test.describe('admin passkey session bootstrap', () => {
 
     test('enrolls a virtual passkey then keeps the protected route after atomic verification and me bootstrap', async ({ page, context }) => {
         requireGuardedAuditEnvironment();
+        const adminBaseUrl = requireGuardedAdminBaseUrl();
         if (!platformAdminEmail || !platformAdminPassword) {
             throw new Error('Disposable platform-admin credentials are required.');
         }
@@ -52,7 +81,7 @@ test.describe('admin passkey session bootstrap', () => {
         });
 
         try {
-            await page.goto('/admin/login');
+            await page.goto(`${adminBaseUrl}/admin/login`);
             const bootstrap = await submitCredentials(page);
             expect(bootstrap.data?.recoveryRestricted).toBe(true);
             await expect(page).toHaveURL(/\/admin\/security$/);
