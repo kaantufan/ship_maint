@@ -646,7 +646,15 @@ test('hermetic build fails closed unless the generated Prisma client matches the
   const source = await readFile(guardedSource, 'utf8');
   assert.match(
     source,
-    /echo "Release rehearsal: verify exact generated Prisma client"[\s\S]*verify-generated-prisma-client\.cjs"[\s\S]*backend\/prisma\/schema\.prisma" "\$ROOT_DIR\/backend\/node_modules\/\.prisma\/client\/schema\.prisma"/,
+    /PRISMA_SOURCE_SCHEMA="\$ROOT_DIR\/backend\/prisma\/schema\.prisma"[\s\S]*PRISMA_GENERATED_SCHEMA="\$ROOT_DIR\/backend\/node_modules\/\.prisma\/client\/schema\.prisma"/,
+  );
+  assert.match(
+    source,
+    /\[\[ -f "\$schema" && ! -L "\$schema" \]\][\s\S]*cp -- "\$PRISMA_SOURCE_SCHEMA" "\$PRISMA_CANONICAL_SOURCE"[\s\S]*cp -- "\$PRISMA_GENERATED_SCHEMA" "\$PRISMA_CANONICAL_GENERATED"[\s\S]*chmod 600 "\$PRISMA_CANONICAL_SOURCE" "\$PRISMA_CANONICAL_GENERATED"/,
+  );
+  assert.match(
+    source,
+    /prisma format --schema "\$PRISMA_CANONICAL_SOURCE"[\s\S]*prisma format --schema "\$PRISMA_CANONICAL_GENERATED"[\s\S]*verify-generated-prisma-client\.cjs"[\s\S]*"\$PRISMA_CANONICAL_SOURCE" "\$PRISMA_CANONICAL_GENERATED"/,
   );
   assert.ok(
     source.indexOf('verify-generated-prisma-client.cjs')
@@ -659,15 +667,39 @@ test('hermetic build fails closed unless the generated Prisma client matches the
   t.after(() => rm(root, { recursive: true, force: true }));
   const committed = path.join(root, 'committed.prisma');
   const generated = path.join(root, 'generated.prisma');
-  await writeFile(committed, 'model Exact { id String @id }\n');
-  await writeFile(generated, 'model Exact { id String @id }\n');
+  const canonicalCommitted = path.join(root, 'canonical-committed.prisma');
+  const canonicalGenerated = path.join(root, 'canonical-generated.prisma');
+  await writeFile(committed, 'model Exact {\n  id   String @id\n}\n');
+  await writeFile(generated, 'model Exact {\n  id String @id\n}\n');
+  const committedBefore = await lstat(committed);
+  const generatedBefore = await lstat(generated);
+  const committedContent = await readFile(committed);
+  const generatedContent = await readFile(generated);
+  await cp(committed, canonicalCommitted);
+  await cp(generated, canonicalGenerated);
+  await chmod(canonicalCommitted, 0o600);
+  await chmod(canonicalGenerated, 0o600);
+  for (const schema of [canonicalCommitted, canonicalGenerated]) {
+    const formatted = spawnSync('npx', ['--no-install', 'prisma', 'format', '--schema', schema], {
+      cwd: path.join(repoRoot, 'backend'),
+      env: { PATH: process.env.PATH, HOME: os.homedir(), TMPDIR: os.tmpdir() },
+      encoding: 'utf8',
+    });
+    assert.equal(formatted.status, 0, formatted.stderr);
+  }
 
-  const matching = spawnSync(process.execPath, [prismaClientVerifier, committed, generated], { encoding: 'utf8' });
+  const matching = spawnSync(process.execPath, [prismaClientVerifier, canonicalCommitted, canonicalGenerated], { encoding: 'utf8' });
   assert.equal(matching.status, 0, matching.stderr);
   assert.match(matching.stdout, /^PRISMA_CLIENT_SCHEMA_MATCH sha256=[0-9a-f]{64}\n$/);
+  assert.deepEqual(await readFile(committed), committedContent);
+  assert.deepEqual(await readFile(generated), generatedContent);
+  assert.equal((await lstat(committed)).mtimeMs, committedBefore.mtimeMs);
+  assert.equal((await lstat(generated)).mtimeMs, generatedBefore.mtimeMs);
+  assert.equal((await lstat(canonicalCommitted)).mode & 0o777, 0o600);
+  assert.equal((await lstat(canonicalGenerated)).mode & 0o777, 0o600);
 
-  await writeFile(generated, 'model Stale { id String @id }\n');
-  const stale = spawnSync(process.execPath, [prismaClientVerifier, committed, generated], { encoding: 'utf8' });
+  await writeFile(canonicalGenerated, 'model Stale {\n  id String @id\n}\n');
+  const stale = spawnSync(process.execPath, [prismaClientVerifier, canonicalCommitted, canonicalGenerated], { encoding: 'utf8' });
   assert.equal(stale.status, 1);
   assert.match(stale.stderr, /generated client schema is stale/);
 });

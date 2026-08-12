@@ -437,8 +437,23 @@ chmod 700 "$VITE_ENV_DIR"
 [[ -z "$(find "$VITE_ENV_DIR" -mindepth 1 -print -quit)" ]] || { echo "Release Vite env directory must be empty." >&2; exit 1; }
 
 echo "Release rehearsal: verify exact generated Prisma client"
+PRISMA_SOURCE_SCHEMA="$ROOT_DIR/backend/prisma/schema.prisma"
+PRISMA_GENERATED_SCHEMA="$ROOT_DIR/backend/node_modules/.prisma/client/schema.prisma"
+PRISMA_CANONICAL_SOURCE="$RUN_DIR/prisma-source.prisma"
+PRISMA_CANONICAL_GENERATED="$RUN_DIR/prisma-generated.prisma"
+for schema in "$PRISMA_SOURCE_SCHEMA" "$PRISMA_GENERATED_SCHEMA"; do
+  [[ -f "$schema" && ! -L "$schema" ]] || { echo "Prisma schema precondition requires regular non-symlink files." >&2; exit 2; }
+done
+cp -- "$PRISMA_SOURCE_SCHEMA" "$PRISMA_CANONICAL_SOURCE"
+cp -- "$PRISMA_GENERATED_SCHEMA" "$PRISMA_CANONICAL_GENERATED"
+chmod 600 "$PRISMA_CANONICAL_SOURCE" "$PRISMA_CANONICAL_GENERATED"
+(
+  cd "$ROOT_DIR/backend"
+  env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" npx --no-install prisma format --schema "$PRISMA_CANONICAL_SOURCE" >/dev/null
+  env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" npx --no-install prisma format --schema "$PRISMA_CANONICAL_GENERATED" >/dev/null
+)
 env -i PATH="$PATH" HOME="${HOME:-}" node "$ROOT_DIR/scripts/verify-generated-prisma-client.cjs" \
-  "$ROOT_DIR/backend/prisma/schema.prisma" "$ROOT_DIR/backend/node_modules/.prisma/client/schema.prisma"
+  "$PRISMA_CANONICAL_SOURCE" "$PRISMA_CANONICAL_GENERATED"
 
 [[ ! -e "$SHARED_NODE_MODULES" && ! -L "$SHARED_NODE_MODULES" ]] || {
   echo "Release shared dependency install target must be absent." >&2
