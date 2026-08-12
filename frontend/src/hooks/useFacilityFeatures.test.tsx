@@ -64,6 +64,15 @@ describe('useFacilityFeatures', () => {
         expect(result.current.features.WORK_ORDERS).toBe(false);
     });
 
+    it('is import-safe with a selector-only facility-store test double', () => {
+        // authStore imports sessionBoundary. Its production-only facility
+        // cleanup subscription must not require getState/subscribe from this
+        // hook's intentionally minimal selector mock.
+        expect(() => renderHook(() => useFacilityFeatures(), {
+            wrapper: makeWrapper(),
+        })).not.toThrow();
+    });
+
     it('fetches features when facility is selected', async () => {
         mockFacilityStore.currentFacilityId = 'facility-1';
         mockApi.get.mockResolvedValueOnce({
