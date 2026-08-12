@@ -12,6 +12,14 @@ const SCOPE_DOCUMENT_PATH = 'docs/specs/NERYTH_PROD_12AUG_SCOPE.md';
 const SELF_SCAN_EXEMPT_PATHS = new Set([
     'scripts/check-neryth-prod-12aug-scope.cjs',
     'scripts/check-neryth-prod-12aug-scope.test.cjs',
+    // These files define negative policy fixtures/checkers. Scanning their
+    // literal forbidden vocabulary would make the guard fail on its own
+    // machine-readable deny list rather than on product runtime code.
+    'scripts/check-core-module-contracts.cjs',
+    'scripts/check-core-module-contracts.test.cjs',
+    'scripts/check-mobile-integration-map.cjs',
+    'scripts/check-mobile-integration-map.test.cjs',
+    'zapier-integration/contract.test.cjs',
 ]);
 
 const EXCLUDED_FEATURES = Object.freeze([
@@ -125,16 +133,22 @@ function changedEntries(repositoryRoot, base) {
 
 function isProductOrConfigPath(relativePath) {
     return !SELF_SCAN_EXEMPT_PATHS.has(relativePath)
+        && !isTestPath(relativePath)
         && (/^(?:backend|frontend|mobile|shared|landing_page|landing_page_v7_animation_final_30_07|promotional-site|zapier-integration|scripts)\//.test(relativePath)
         || /(?:^|\/)(?:\.env(?:\.|$)|docker-compose(?:\.|$)|package\.json$)/.test(relativePath)
         );
 }
 
+function isTestPath(relativePath) {
+    return /(?:^|\/)[^/]+\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(relativePath);
+}
+
 function isPublicClaimSurface(relativePath) {
-    return /^(?:landing_page|landing_page_v7_animation_final_30_07|promotional-site|docs\/marketing)\//.test(relativePath)
+    return !isTestPath(relativePath)
+        && (/^(?:landing_page|landing_page_v7_animation_final_30_07|promotional-site|docs\/marketing)\//.test(relativePath)
         || /^frontend\/src\/(?:pages|components)\/.+\.(?:[cm]?[jt]sx?|html)$/i.test(relativePath)
         || /^mobile\/src\/(?:screens|components)\/.+\.(?:[cm]?[jt]sx?|html)$/i.test(relativePath)
-        || /^frontend\/src\/i18n\/locales\/[^/]+\.json$/i.test(relativePath);
+        || /^frontend\/src\/i18n\/locales\/[^/]+\.json$/i.test(relativePath));
 }
 
 function addedLines(repositoryRoot, base, entry) {
@@ -293,7 +307,12 @@ function guardedStringLiteralFragments(text) {
     const fragments = [];
     const source = stripCommentsAndImports(text);
     for (const match of source.matchAll(/(['"`])((?:\\.|(?!\1)[\s\S])*?)\1/g)) {
-        fragments.push(match[2]);
+        // Translation keys are identifiers, not public copy. Their namespace
+        // may contain a claim word (for example `offline.syncPending`) and
+        // must not be mistaken for a marketing/product assertion.
+        if (!/^[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)+$/i.test(match[2])) {
+            fragments.push(match[2]);
+        }
     }
     // Resolve the small, non-executing composition pattern commonly used for
     // public copy (`['off', 'line'].join('')`). This is intentionally narrow:

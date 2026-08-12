@@ -92,6 +92,17 @@ test('CLI accepts an ordinary product change and untouched allowlisted legacy co
     assert.match(result.stdout, /Neryth_prod_12Aug scope check passed/);
 });
 
+test('CLI does not self-trigger on negative policy vocabulary or test-only copy', () => {
+    const { root, base } = fixture();
+    write(root, 'scripts/check-core-module-contracts.cjs', "const forbidden = 'whatsapp business telemetry ingest';\n");
+    write(root, 'zapier-integration/contract.test.cjs', "assert.match('whatsapp', /whatsapp/);\n");
+    write(root, 'frontend/src/components/OfflineBanner.test.tsx', "expect('Changes require an online connection').toBeTruthy();\n");
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+});
+
 const excludedFeatureFixtures = [
     ['WhatsApp integration', 'backend/src/services/whatsappService.ts', 'export const send = () => true;\n', 'EXCLUDED_WHATSAPP'],
     ['billing provider', 'backend/src/services/billing.ts', "import Stripe from 'stripe';\n", 'EXCLUDED_BILLING_PROVIDER'],
@@ -203,7 +214,7 @@ test('claim scanner ignores comments, identifiers, and imports that are not publ
             "import { offline } from '../lib/offline';",
             '// AI predictive mobile custom domain offline',
             'const mobile = false;',
-            'export const Implementation = () => <main>Ready</main>;',
+            "export const Implementation = () => <main>{t('offline.syncPending')}Ready</main>;",
             '',
         ].join('\n'),
     );
