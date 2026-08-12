@@ -8,6 +8,7 @@ const {
   mockCheckChatHealth,
   mockAssertAiQuotaAvailable,
   mockAssertFacilityAccess,
+  mockResolveWorkOrderCopilotFacility,
   mockGetTenantPrisma,
   mockConversationFindMany,
   mockConversationFindFirst,
@@ -20,6 +21,7 @@ const {
   mockCheckChatHealth: vi.fn(),
   mockAssertAiQuotaAvailable: vi.fn(),
   mockAssertFacilityAccess: vi.fn(),
+  mockResolveWorkOrderCopilotFacility: vi.fn(),
   mockGetTenantPrisma: vi.fn(),
   mockConversationFindMany: vi.fn(),
   mockConversationFindFirst: vi.fn(),
@@ -38,6 +40,19 @@ vi.mock('../services/ai/chatService', () => ({
   chat: mockChat,
   streamChat: mockStreamChat,
   checkChatHealth: mockCheckChatHealth,
+}));
+vi.mock('../services/ai/workOrderCopilotService', () => ({
+  resolveWorkOrderCopilotFacility: mockResolveWorkOrderCopilotFacility,
+  WorkOrderCopilotError: class WorkOrderCopilotError extends Error {
+    statusCode: number;
+    code: string;
+
+    constructor(statusCode: number, code: string, message: string) {
+      super(message);
+      this.statusCode = statusCode;
+      this.code = code;
+    }
+  },
 }));
 vi.mock('../services/ai/quotaService', () => ({
   assertAiQuotaAvailable: mockAssertAiQuotaAvailable,
@@ -128,6 +143,7 @@ describe('AI status and streaming route hardening', () => {
     mockCheckChatHealth.mockReset();
     mockAssertAiQuotaAvailable.mockReset();
     mockAssertFacilityAccess.mockReset();
+    mockResolveWorkOrderCopilotFacility.mockReset();
     mockGetTenantPrisma.mockReset();
     mockConversationFindMany.mockReset();
     mockConversationFindFirst.mockReset();
@@ -141,6 +157,7 @@ describe('AI status and streaming route hardening', () => {
     });
     mockAssertAiQuotaAvailable.mockResolvedValue(null);
     mockAssertFacilityAccess.mockResolvedValue(true);
+    mockResolveWorkOrderCopilotFacility.mockResolvedValue('facility-from-work-order');
     mockGetTenantPrisma.mockReturnValue({
       ragConversation: {
         findMany: mockConversationFindMany,
@@ -308,6 +325,58 @@ describe('AI status and streaming route hardening', () => {
         tokensUsed: { prompt: 0, completion: 0, total: 0 },
       },
     });
+  });
+
+  it('derives work-order copilot RAG scope from the tenant-scoped work order, never from the client', async () => {
+    mockChat.mockResolvedValue({
+      content: 'Cited maintenance guidance.',
+      sources: [{ sourceType: 'SYSTEM_KB', version: '2026.08.12' }],
+      confidence: 0.9,
+      conversationId: 'conversation-1',
+      tokensUsed: { prompt: 1, completion: 1, total: 2 },
+    });
+    const res = jsonResponse();
+
+    await routeHandler('post', '/work-order-copilot')(
+      request({
+        workOrderId: 'work-order-1',
+        message: 'What is the safe next step?',
+        facilityId: 'attacker-controlled-facility',
+      }),
+      res,
+    );
+
+    expect(mockResolveWorkOrderCopilotFacility).toHaveBeenCalledWith(
+      expect.objectContaining({ companyId: 'company-1', id: 'user-1' }),
+      'work-order-1',
+    );
+    expect(mockChat).toHaveBeenCalledWith(
+      'What is the safe next step?',
+      'MAINTENANCE',
+      'company-1',
+      'user-1',
+      { facilityId: 'facility-from-work-order' },
+    );
+    expect(res.body).toMatchObject({
+      success: true,
+      data: { answer: 'Cited maintenance guidance.', sources: [{ sourceType: 'SYSTEM_KB' }] },
+    });
+  });
+
+  it('rejects invalid work-order copilot input before lookup or AI work', async () => {
+    const res = jsonResponse();
+
+    await routeHandler('post', '/work-order-copilot')(
+      request({ workOrderId: 'work-order-1', message: '   ' }),
+      res,
+    );
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({
+      error: { code: 'INVALID_INPUT', message: 'message is required and must be a non-empty string' },
+    });
+    expect(mockResolveWorkOrderCopilotFacility).not.toHaveBeenCalled();
+    expect(mockChat).not.toHaveBeenCalled();
   });
 
   it('forwards only an accepted System KB language to the chat service', async () => {

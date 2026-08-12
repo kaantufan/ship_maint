@@ -28,6 +28,10 @@ import {
   SYSTEM_KB_LANGUAGES,
   type SystemKbLanguage,
 } from '../services/ai/systemKbIngestionService';
+import {
+  WorkOrderCopilotError,
+  resolveWorkOrderCopilotFacility,
+} from '../services/ai/workOrderCopilotService';
 
 const router = Router();
 
@@ -128,6 +132,69 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRa
     }
     res.status(500).json({
       error: { code: 'AI_CHAT_ERROR', message: 'Failed to process AI chat request' }});
+  }
+});
+
+// --- POST /work-order-copilot ---
+// This deliberately accepts no facilityId. The work order is fetched through
+// the tenant client first, then its facility is independently authorized.
+router.post('/work-order-copilot', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
+  try {
+    const { workOrderId, message } = req.body;
+
+    if (!workOrderId || typeof workOrderId !== 'string') {
+      return res.status(400).json({
+        error: { code: 'INVALID_INPUT', message: 'workOrderId is required and must be a string' },
+      });
+    }
+
+    if (!message || typeof message !== 'string' || !message.trim()) {
+      return res.status(400).json({
+        error: { code: 'INVALID_INPUT', message: 'message is required and must be a non-empty string' },
+      });
+    }
+
+    if (message.length > 4000) {
+      return res.status(400).json({
+        error: { code: 'INVALID_INPUT', message: 'message must be 4000 characters or less' },
+      });
+    }
+
+    const facilityId = await resolveWorkOrderCopilotFacility(req.user!, workOrderId);
+    const result = await chat(
+      message,
+      'MAINTENANCE',
+      req.user!.companyId,
+      req.user!.id,
+      { facilityId },
+    );
+
+    return res.json({
+      success: true,
+      data: {
+        answer: result.content,
+        content: result.content,
+        sources: result.sources,
+        confidence: result.confidence,
+        code: result.code,
+        conversationId: result.conversationId,
+        tokensUsed: result.tokensUsed,
+      },
+    });
+  } catch (error) {
+    if (error instanceof WorkOrderCopilotError) {
+      return res.status(error.statusCode).json({
+        error: { code: error.code, message: error.message },
+      });
+    }
+
+    logger.error('Work-order copilot request failed', {
+      event: 'AI_WORK_ORDER_COPILOT_FAILED',
+      companyId: req.user?.companyId,
+    });
+    return res.status(500).json({
+      error: { code: 'AI_WORK_ORDER_COPILOT_ERROR', message: 'Failed to process work-order copilot request' },
+    });
   }
 });
 

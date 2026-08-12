@@ -64,6 +64,11 @@ vi.mock('../components/workorders/CommentInput', () => ({
 vi.mock('../components/workorders/WorkOrderMaterials', () => ({
     default: () => null,
 }));
+vi.mock('../components/workorders/WorkOrderCopilot', () => ({
+    default: ({ workOrderId }: { workOrderId: string }) => (
+        <div data-testid="work-order-copilot">{workOrderId}</div>
+    ),
+}));
 
 import WorkOrderDetail from './WorkOrderDetail';
 import { queryKeys } from '../services/queryKeys';
@@ -133,6 +138,12 @@ describe('WorkOrderDetail', () => {
 
         expect(mockDocumentsAPI.openDownload).toHaveBeenCalledWith('doc-1');
         expect(screen.queryByRole('link', { name: 'Download' })).not.toBeInTheDocument();
+    });
+
+    it('renders the read-only copilot only for roles allowed to view work-order evidence', async () => {
+        renderWorkOrder();
+
+        expect(await screen.findByTestId('work-order-copilot')).toHaveTextContent('wo-1');
     });
 
     it('surfaces a translated failure when the download preflight fails', async () => {
@@ -345,6 +356,9 @@ describe('WorkOrderDetail', () => {
             expect(screen.queryByRole('button', { name: 'Set Waiting Reason' })).not.toBeInTheDocument();
             expect(checklistText.parentElement?.querySelectorAll('button')).toHaveLength(0);
             expect(container.querySelector('button[class*="text-n-crit/60"]')).not.toBeInTheDocument();
+            if (role === 'REQUESTER') {
+                expect(screen.queryByTestId('work-order-copilot')).not.toBeInTheDocument();
+            }
         }
     );
 

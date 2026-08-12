@@ -21,6 +21,7 @@ import StatusBadge from '../components/StatusBadge';
 import { CommentPanel } from '../components/workorders/CommentPanel';
 import { CommentInput } from '../components/workorders/CommentInput';
 import WorkOrderMaterials from '../components/workorders/WorkOrderMaterials';
+import WorkOrderCopilot from '../components/workorders/WorkOrderCopilot';
 import toast from 'react-hot-toast';
 
 interface Comment {
@@ -374,6 +375,10 @@ export default function WorkOrderDetail() {
                             <h3 className="text-sm font-semibold text-n-text mb-2">{i18t('common.description', 'Description')}</h3>
                             <p className="text-sm text-n-text-sub whitespace-pre-line leading-relaxed">{workOrder.description}</p>
                         </div>
+                    )}
+
+                    {isRoleAtLeast(user, 'VIEWER') && (
+                        <WorkOrderCopilot workOrderId={workOrder.id} />
                     )}
 
                     {/* Checklist */}

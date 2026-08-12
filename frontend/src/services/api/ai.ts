@@ -11,6 +11,11 @@ export const aiAPI = {
     return res;
   },
 
+  workOrderCopilot: async (data: { workOrderId: string; message: string }) => {
+    const { data: res } = await api.post('/ai/work-order-copilot', data);
+    return res;
+  },
+
   getConversations: async () => {
     const { data } = await api.get('/ai/conversations');
     return data;
