@@ -862,7 +862,7 @@ reset_fixture() {
 
 if [[ "$SUITE" == focused || "$SUITE" == all ]]; then
   echo "Release rehearsal phase: focused"
-  run_playwright_phase focused tests/e2e/08-selected-facility-assets.spec.ts tests/e2e/09-personnel-invitation-delivery.spec.ts
+  run_playwright_phase focused tests/e2e/08-selected-facility-assets.spec.ts tests/e2e/09-personnel-invitation-delivery.spec.ts tests/e2e/admin-passkey-session.spec.ts
 fi
 if [[ "$SUITE" == all ]]; then
   echo "Release rehearsal phase: fixture-reset"

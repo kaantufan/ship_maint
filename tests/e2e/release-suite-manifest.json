@@ -145,7 +145,7 @@
       ]
     },
     {
-      "phase": "full",
+      "phase": "focused",
       "runner": "playwright",
       "project": "chromium",
       "repoRelativeFile": "tests/e2e/admin-passkey-session.spec.ts",

@@ -36,7 +36,11 @@ test('guarded runner wires the opt-in platform admin without provider access', (
 test('release manifest requires the passkey journey with no skip', () => {
   const group = manifest.groups.find((entry) => entry.repoRelativeFile === 'tests/e2e/admin-passkey-session.spec.ts');
   assert.ok(group);
-  assert.equal(group.phase, 'full');
+  assert.equal(group.phase, 'focused');
   assert.equal(group.expectedStatus, 'passed');
   assert.deepEqual(group.criticalTags, ['admin', 'auth', 'webauthn']);
+});
+
+test('focused guarded phase executes the passkey journey explicitly', () => {
+  assert.match(runner, /run_playwright_phase focused[^\n]*tests\/e2e\/admin-passkey-session\.spec\.ts/);
 });
