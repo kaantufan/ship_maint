@@ -33,6 +33,7 @@ import { mountSendGridEventWebhook } from './routes/sendgridEventWebhook';
 import { getTenantPrisma } from './config/tenantPrisma';
 import { releaseLoadProfile } from './config/releaseLoadProfile';
 import { startMobileSyncRecoveryRuntime, stopMobileSyncRecoveryRuntime } from './workers/mobileSyncWorker';
+import { isAttestedReleaseRehearsalAdminLoopback } from './middleware/releaseRehearsalAdmin';
 
 // Validate configuration
 validateConfig();
@@ -334,6 +335,24 @@ app.use(normalizeErrorResponse);
 // Sentry events, and audit trails (via req.requestId).
 app.use((req, _res, next) => {
     (req as any).requestId = crypto.randomUUID();
+    next();
+});
+
+// The guarded release rehearsal reaches the isolated admin surface through the
+// exact loopback listener. Keep this release-only attestation outside the core
+// tenant resolver so production tenant resolution remains unchanged.
+app.use((req, _res, next) => {
+    if (isAttestedReleaseRehearsalAdminLoopback({
+        nodeEnv: config.nodeEnv,
+        hostname: req.hostname,
+        localPort: req.socket?.localPort,
+        configuredPort: config.port,
+        fixtureSentinel: process.env.ALLOW_RELEASE_REHEARSAL_FIXTURE,
+        guardedBackendPort: process.env.GUARDED_BACKEND_PORT,
+        expectedSha: process.env.NERYTH_RELEASE_EXPECTED_SHA,
+    })) {
+        req.isAdminDomain = true;
+    }
     next();
 });
 
