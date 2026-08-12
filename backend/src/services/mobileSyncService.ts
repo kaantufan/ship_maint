@@ -258,7 +258,9 @@ export function createMobileSyncService(dependencies: {
         const batchPayloadHash = computeCanonicalPayloadHash(
             batch as unknown as Parameters<typeof computeCanonicalPayloadHash>[0],
         );
-        const idempotencyKeys = new Set(batch.operations.map((operation) => operation.idempotencyKey));
+        const idempotencyKeys = new Set(batch.operations.map(
+            (operation: MobileOperationEnvelope) => operation.idempotencyKey,
+        ));
         if (idempotencyKeys.size !== batch.operations.length) {
             throw new MobileApiError(409, 'IDEMPOTENCY_MISMATCH', 'Idempotency key is reused within this batch');
         }
@@ -343,7 +345,11 @@ export function createMobileSyncService(dependencies: {
                     }
                 }
                 const existingOperations = await tx.mobileSyncOperation.findMany({
-                    where: { opId: { in: batch.operations.map((operation) => operation.opId) } },
+                    where: {
+                        opId: {
+                            in: batch.operations.map((operation: MobileOperationEnvelope) => operation.opId),
+                        },
+                    },
                 });
                 if (existingOperations.length > 0) {
                     return {
@@ -367,7 +373,9 @@ export function createMobileSyncService(dependencies: {
                         authzFingerprint: auth.authzFingerprint,
                         leaseId: lease.leaseId,
                         payloadHash: batchPayloadHash,
-                        operationOrder: batch.operations.map((operation) => operation.opId),
+                        operationOrder: batch.operations.map(
+                            (operation: MobileOperationEnvelope) => operation.opId,
+                        ),
                         clientTimestamp: new Date(batch.clientTimestamp),
                     },
                 });
@@ -431,7 +439,9 @@ export function createMobileSyncService(dependencies: {
             batchId: batch.batchId,
             status: publicMobileStatus(accepted.batch.status),
             replayed: accepted.replayed,
-            operations: batch.operations.map((operation) => receipt(byOpId.get(operation.opId), now(), responseProtocolVersion)),
+            operations: batch.operations.map((operation: MobileOperationEnvelope) => (
+                receipt(byOpId.get(operation.opId), now(), responseProtocolVersion)
+            )),
         };
     }
 

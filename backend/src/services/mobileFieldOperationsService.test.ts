@@ -164,4 +164,37 @@ describe('mobile field request boundary', () => {
             }),
         }));
     });
+
+    it('fails closed when a defer request reaches an ineligible stored operation state', async () => {
+        const { service, mocks } = serviceFixture();
+        const operationId = '55555555-5555-4555-8555-555555555555';
+        mocks.mobileSyncOperationFindFirst.mockResolvedValue({
+            id: 'operation-row-id',
+            opId: operationId,
+            batchId: '66666666-6666-4666-8666-666666666666',
+            facilityId: FACILITY_ID,
+            userId: USER_ID,
+            deviceId: 'device-id',
+            operationType: 'WORK_ORDER_START',
+            entityId: REQUEST_ID,
+            status: 'PROCESSING',
+            baseVersion: '3',
+            payload: { expectedVersion: 3 },
+            payloadHash: 'a'.repeat(64),
+            availableAt: new Date('2026-08-12T10:00:00.000Z'),
+            errorCode: null,
+        });
+
+        await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            facilityId: FACILITY_ID,
+            operationId,
+            action: 'DEFER',
+            expectedState: 'RETRYABLE',
+            expectedBaseVersion: '3',
+            deferUntil: '2026-08-12T11:00:00.000Z',
+            idempotencyKey: 'recovery-command-0002',
+        })).rejects.toMatchObject({ statusCode: 409, code: 'MOBILE_RECOVERY_STALE' });
+    });
 });

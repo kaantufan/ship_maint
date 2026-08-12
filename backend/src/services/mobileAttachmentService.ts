@@ -1334,7 +1334,10 @@ export function createMobileAttachmentService(dependencies: {
         return crypto.createHash('sha256').update(JSON.stringify({
             attachmentId: request.attachmentId,
             uploadId: request.uploadId,
-            parts: request.parts.map(({ partNumber, etag }) => ({ partNumber, etag })),
+            parts: request.parts.map((part: { partNumber: number; etag: string }) => ({
+                partNumber: part.partNumber,
+                etag: part.etag,
+            })),
         })).digest('hex');
     }
 

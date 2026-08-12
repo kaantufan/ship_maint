@@ -837,6 +837,13 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                     lockedAt: null, lockToken: null, errorCode: null, errorMessage: null,
                 };
             } else if (command.action === 'DEFER') {
+                if (operation.status !== 'RETRYABLE' && operation.status !== 'QUARANTINED') {
+                    throw new MobileApiError(
+                        409,
+                        'MOBILE_RECOVERY_ACTION_FORBIDDEN',
+                        'Only retryable or quarantined operations can be deferred',
+                    );
+                }
                 availableAt = new Date(command.deferUntil);
                 if (availableAt <= processedAt || availableAt.getTime() > processedAt.getTime() + 7 * 24 * 60 * 60_000) {
                     throw new MobileApiError(400, 'MOBILE_RECOVERY_DEFER_INVALID', 'Recovery deferral must be within the next seven days');
