@@ -68,9 +68,20 @@ test.describe('admin passkey session bootstrap', () => {
 
         try {
             await bounded('open admin login', page.goto('/admin/login'));
+            const securityBootstrapResponses = [
+                page.waitForResponse((response) => response.url().includes('/api/admin/me') && response.request().method() === 'GET'),
+                page.waitForResponse((response) => response.url().includes('/api/auth/admin/passkeys') && response.request().method() === 'GET'),
+                page.waitForResponse((response) => response.url().includes('/api/auth/admin/sessions') && response.request().method() === 'GET'),
+            ];
             const bootstrap = await bounded('bootstrap password login', submitCredentials(page));
             expect(bootstrap.data?.recoveryRestricted).toBe(true);
             await bounded('open recovery security page', expect(page).toHaveURL(/\/admin\/security$/));
+
+            const bootstrapResponses = await bounded('receive atomic recovery bootstrap', Promise.all(securityBootstrapResponses), 30_000);
+            for (const response of bootstrapResponses) {
+                const body = await response.json() as { error?: { code?: string; message?: string } };
+                expect(response.status(), `recovery bootstrap failed for ${response.url()}: ${JSON.stringify(body.error ?? body)}`).toBe(200);
+            }
 
             await bounded('render admin security', expect(page.getByRole('heading', { name: /admin security/i })).toBeVisible());
             const enrollButton = page.getByRole('button', { name: /register(?: a)? passkey|enroll/i });
