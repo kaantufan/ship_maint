@@ -43,8 +43,9 @@ function getSpeechRecognitionConstructor(): SpeechRecognitionConstructor | undef
 }
 
 /**
- * Browser-only speech input. Audio never leaves the browser: final transcript
- * text is handed back to the caller, which still requires an explicit send.
+ * Browser speech input. Neryth never records, uploads, or stores audio: only
+ * final transcript text is handed back to the caller, which still requires an
+ * explicit send. Browser recognition-provider privacy remains browser-specific.
  */
 export function useSpeechInput({ language, onTranscript }: UseSpeechInputOptions) {
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
