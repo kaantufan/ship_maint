@@ -18,6 +18,7 @@ interface WorkspaceCandidate {
     userId: string;
     companyId: string;
     passwordHashDigest: string;
+    email: string;
     displayName: string;
     logoUrl: string | null;
 }
@@ -32,10 +33,12 @@ export interface WorkspaceLoginCandidate {
     userId: string;
     companyId: string;
     passwordHashDigest: string;
+    email: string;
 }
 
 export type WorkspaceLoginPreparation =
     | { kind: 'direct'; candidate: WorkspaceLoginCandidate }
+    | { kind: 'invalid'; companyIds: string[] }
     | {
         kind: 'selection_required';
         workspaceSelectionToken: string;
@@ -61,6 +64,7 @@ function workspaceCandidate(value: unknown): WorkspaceCandidate | null {
         || typeof candidate.userId !== 'string'
         || typeof candidate.companyId !== 'string'
         || typeof candidate.passwordHashDigest !== 'string'
+        || typeof candidate.email !== 'string'
         || typeof candidate.displayName !== 'string'
         || (candidate.logoUrl !== null && typeof candidate.logoUrl !== 'string')
     ) return null;
@@ -122,7 +126,7 @@ export class WorkspaceLoginService {
 
         // Do not allow an overflow condition to reveal that the account has
         // more memberships than the supported bounded authentication window.
-        if (overflow) return null;
+        if (overflow) return { kind: 'invalid', companyIds: candidates.map((candidate) => candidate.companyId) };
 
         const valid = candidates.flatMap((candidate, index): WorkspaceCandidate[] => {
             if (
@@ -137,15 +141,18 @@ export class WorkspaceLoginService {
                 userId: candidate.id,
                 companyId: candidate.companyId,
                 passwordHashDigest: digest(candidate.passwordHash),
+                email: canonicalEmail,
                 displayName: candidate.company.name,
                 logoUrl: candidate.company.logoUrl,
             }];
         });
 
-        if (valid.length === 0) return null;
+        if (valid.length === 0) {
+            return { kind: 'invalid', companyIds: candidates.map((candidate) => candidate.companyId) };
+        }
         if (valid.length === 1) {
             const [{ userId, companyId, passwordHashDigest }] = valid;
-            return { kind: 'direct', candidate: { userId, companyId, passwordHashDigest } };
+            return { kind: 'direct', candidate: { userId, companyId, passwordHashDigest, email: canonicalEmail } };
         }
 
         const token = crypto.randomBytes(48).toString('base64url');
@@ -208,6 +215,7 @@ export class WorkspaceLoginService {
             userId: selected.userId,
             companyId: selected.companyId,
             passwordHashDigest: selected.passwordHashDigest,
+            email: selected.email,
         };
     }
 

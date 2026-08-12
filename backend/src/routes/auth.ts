@@ -262,6 +262,17 @@ router.post('/login',
                     res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
                     return;
                 }
+                if (workspaceLogin.kind === 'invalid') {
+                    await Promise.all(workspaceLogin.companyIds.map((companyId) => authService.recordLoginAttempt(
+                        identifier,
+                        ipAddress,
+                        false,
+                        companyId,
+                        userAgent,
+                    )));
+                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                    return;
+                }
                 if (workspaceLogin.kind === 'selection_required') {
                     setWorkspaceLoginNonceCookie(res, workspaceNonce);
                     res.json({
@@ -276,6 +287,14 @@ router.post('/login',
                     return;
                 }
                 clearWorkspaceLoginNonceCookie(res);
+                const directLock = await authService.checkAccountLock(
+                    workspaceLogin.candidate.email,
+                    workspaceLogin.candidate.companyId,
+                );
+                if (directLock.locked) {
+                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                    return;
+                }
                 const tokens = await authService.generateWorkspaceSelectionLoginSession(
                     workspaceLogin.candidate.userId,
                     workspaceLogin.candidate.companyId,
@@ -495,6 +514,12 @@ router.post('/select-workspace',
                 ? await workspaceLoginService.consume(workspaceSelectionToken, workspaceOpaqueId, workspaceNonce)
                 : null;
             if (!candidate) {
+                clearWorkspaceLoginNonceCookie(res);
+                res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                return;
+            }
+            const selectionLock = await authService.checkAccountLock(candidate.email, candidate.companyId);
+            if (selectionLock.locked) {
                 clearWorkspaceLoginNonceCookie(res);
                 res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
                 return;

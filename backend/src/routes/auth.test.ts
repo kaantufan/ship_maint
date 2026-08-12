@@ -732,7 +732,7 @@ describe('Auth Routes', () => {
         it('uses the workspace preparation path in development without a tenant context', async () => {
             mockWorkspaceLoginService.prepare.mockResolvedValue({
                 kind: 'direct',
-                candidate: { userId: 'user-1', companyId: 'company-1', passwordHashDigest: 'verified-digest' },
+                candidate: { userId: 'user-1', companyId: 'company-1', passwordHashDigest: 'verified-digest', email: 'test@example.com' },
             });
 
             const req = createMockReq({
@@ -2780,6 +2780,57 @@ describe('Auth Routes', () => {
         expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
     });
 
+    it('records shared-host password failures for discovered tenant candidates without exposing them', async () => {
+        mockWorkspaceLoginService.prepare.mockResolvedValue({
+            kind: 'invalid',
+            companyIds: ['company-1', 'company-2'],
+        });
+        const req = createMockReq({
+            method: 'POST',
+            tenantSubdomain: 'app',
+            body: { identifier: 'duplicate@example.com', password: 'wrong-password' },
+            ip: '127.0.0.1',
+            headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
+        });
+        const res = buildRes();
+
+        await getHandler('post', '/login')(req, res);
+
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
+        expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
+            'duplicate@example.com', '127.0.0.1', false, 'company-1', 'vitest/1.0',
+        );
+        expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
+            'duplicate@example.com', '127.0.0.1', false, 'company-2', 'vitest/1.0',
+        );
+        expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
+    });
+
+    it('does not issue a direct shared-host session when the selected tenant is locked', async () => {
+        mockWorkspaceLoginService.prepare.mockResolvedValue({
+            kind: 'direct',
+            candidate: { userId: 'user-1', companyId: 'company-1', passwordHashDigest: 'verified-digest', email: 'user@example.com' },
+        });
+        mockAuthService.checkAccountLock.mockResolvedValue({ locked: true, retryAfterMs: 900000 });
+        mockAuthService.generateWorkspaceSelectionLoginSession.mockResolvedValue(buildMockLoginSession());
+        const req = createMockReq({
+            method: 'POST',
+            tenantSubdomain: 'app',
+            body: { identifier: 'user@example.com', password: 'password123' },
+            ip: '127.0.0.1',
+            headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
+        });
+        const res = buildRes();
+
+        await getHandler('post', '/login')(req, res);
+
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
+        expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('user@example.com', 'company-1');
+        expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
+    });
+
     it('fails shared-host username and organization input generically before workspace discovery', async () => {
         const req = createMockReq({
             method: 'POST',
@@ -2802,7 +2853,7 @@ describe('Auth Routes', () => {
 
     it('completes an exact, one-use workspace selection through the device-bound session path', async () => {
         mockWorkspaceLoginService.consume.mockResolvedValue({
-            userId: 'user-2', companyId: 'company-2', passwordHashDigest: 'verified-snapshot-digest',
+            userId: 'user-2', companyId: 'company-2', passwordHashDigest: 'verified-snapshot-digest', email: 'test@example.com',
         });
         mockAuthService.generateWorkspaceSelectionLoginSession.mockResolvedValue(buildMockLoginSession({
             user: { ...buildMockLoginSession().user, companyId: 'company-2', company: { id: 'company-2', name: 'Fleet Two', terminology: {} } },
@@ -2828,6 +2879,32 @@ describe('Auth Routes', () => {
             'user-2', 'company-2', 'verified-snapshot-digest', expect.anything(),
         );
         expect(mockAuthService.generateLoginSession).not.toHaveBeenCalled();
+    });
+
+    it('does not issue a selected workspace session when the candidate tenant is locked', async () => {
+        mockWorkspaceLoginService.consume.mockResolvedValue({
+            userId: 'user-2', companyId: 'company-2', passwordHashDigest: 'verified-snapshot-digest', email: 'test@example.com',
+        });
+        mockAuthService.checkAccountLock.mockResolvedValue({ locked: true, retryAfterMs: 900000 });
+        mockAuthService.generateWorkspaceSelectionLoginSession.mockResolvedValue(buildMockLoginSession());
+        const req = createMockReq({
+            method: 'POST',
+            cookies: { workspace_login_nonce: 'browser-nonce' },
+            body: {
+                workspaceSelectionToken: 'workspace-selection-token-which-is-long-enough',
+                workspaceOpaqueId: 'opaque-workspace-two',
+            },
+            ip: '127.0.0.1',
+            headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
+        });
+        const res = buildRes();
+
+        await getHandler('post', '/select-workspace')(req, res);
+
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
+        expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('test@example.com', 'company-2');
+        expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
     });
 
     it('does not let one tenant lock the same identifier in another tenant', async () => {
