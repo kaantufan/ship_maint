@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const storage = vi.hoisted(() => ({
     read: vi.fn(),
@@ -40,6 +40,10 @@ function LocationProbe() {
 }
 
 function renderAssistant() {
+    document.getElementById('root')?.remove();
+    const root = document.createElement('div');
+    root.id = 'root';
+    document.body.appendChild(root);
     return render(
         <MemoryRouter
             initialEntries={['/']}
@@ -48,6 +52,7 @@ function renderAssistant() {
                 <Route path="*" element={<><PersonalAssistant /><LocationProbe /></>} />
             </Routes>
         </MemoryRouter>,
+        { container: root },
     );
 }
 
@@ -59,15 +64,24 @@ describe('PersonalAssistant principal-scoped greeting', () => {
         storage.write.mockReturnValue(true);
     });
 
+    afterEach(() => {
+        document.getElementById('personal-assistant-portal-root')?.remove();
+        document.getElementById('root')?.remove();
+    });
+
     it('shows once per principal session and navigates through quick actions', async () => {
         renderAssistant();
 
         expect(await screen.findByText(/welcome\.greeting:Ada/)).toBeInTheDocument();
         expect(screen.getByRole('dialog', { name: /welcome\.greeting:Ada/ })).toHaveAttribute('aria-modal', 'true');
+        expect(document.getElementById('root')).toHaveAttribute('inert');
+        expect(document.getElementById('root')).toHaveAttribute('aria-hidden', 'true');
         expect(storage.write).toHaveBeenCalledWith('assistant-greeting:shown', { companyId: 'company-1', userId: 'user-1' }, true, 'session');
 
         fireEvent.click(screen.getByRole('button', { name: 'welcome.actions.reviewTasks' }));
         await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/work-orders'));
+        expect(document.getElementById('root')).not.toHaveAttribute('inert');
+        expect(document.getElementById('root')).not.toHaveAttribute('aria-hidden');
     });
 
     it('persists the opt-out before returning to the dashboard', async () => {

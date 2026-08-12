@@ -3,7 +3,8 @@
  * Shows on first visit of a session unless the user has opted out.
  * Reads user info from authStore, provides quick-action cards.
  */
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ClipboardText, Users, Buildings } from '@phosphor-icons/react';
@@ -33,6 +34,8 @@ export default function PersonalAssistant() {
     const { t } = useTranslation();
     const [visible, setVisible] = useState(false);
     const [dontShowAgain, setDontShowAgain] = useState(false);
+    const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
+    const dialogRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         setVisible(false);
@@ -59,6 +62,40 @@ export default function PersonalAssistant() {
             );
         }
     }, [principalKey, principal]);
+
+    useEffect(() => {
+        let target = document.getElementById('personal-assistant-portal-root');
+        if (!target) {
+            target = document.createElement('div');
+            target.id = 'personal-assistant-portal-root';
+            document.body.appendChild(target);
+        }
+        setPortalTarget(target);
+    }, []);
+
+    useEffect(() => {
+        if (!visible || !portalTarget) return undefined;
+
+        const appRoot = document.getElementById('root');
+        const rootWasInert = appRoot?.hasAttribute('inert') ?? false;
+        const previousAriaHidden = appRoot?.getAttribute('aria-hidden');
+        appRoot?.setAttribute('inert', '');
+        appRoot?.setAttribute('aria-hidden', 'true');
+        document.body.style.overflow = 'hidden';
+
+        const frame = requestAnimationFrame(() => {
+            dialogRef.current?.querySelector<HTMLElement>('button, input, [href], [tabindex]:not([tabindex="-1"])')?.focus();
+        });
+
+        return () => {
+            cancelAnimationFrame(frame);
+            document.body.style.overflow = '';
+            if (!appRoot) return;
+            if (!rootWasInert) appRoot.removeAttribute('inert');
+            if (previousAriaHidden == null) appRoot.removeAttribute('aria-hidden');
+            else appRoot.setAttribute('aria-hidden', previousAriaHidden);
+        };
+    }, [portalTarget, visible]);
 
     const handleClose = (path?: string) => {
         if (dontShowAgain) {
@@ -92,10 +129,13 @@ export default function PersonalAssistant() {
         },
     ];
 
-    return (
+    if (!portalTarget) return null;
+
+    return createPortal(
         <AnimatePresence>
             {visible && (
                 <motion.div
+                    ref={dialogRef}
                     className="fixed inset-0 z-[100] flex items-center justify-center bg-n-bg/80 backdrop-blur-sm"
                     role="dialog"
                     aria-modal="true"
@@ -164,6 +204,7 @@ export default function PersonalAssistant() {
                     </motion.div>
                 </motion.div>
             )}
-        </AnimatePresence>
+        </AnimatePresence>,
+        portalTarget,
     );
 }
