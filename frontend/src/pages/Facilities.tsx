@@ -24,7 +24,7 @@ import {
     Wrench,
     Check,
 } from '@phosphor-icons/react';
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
 import toast from 'react-hot-toast';
 import HintButton from '../components/HintButton';
 import Modal from '../components/Modal';
@@ -64,6 +64,7 @@ export default function Facilities() {
     const { t: i18t } = useTranslation();
     const queryClient = useQueryClient();
     const canManage = isAdmin(user);
+    const shouldReduceMotion = useReducedMotion();
 
     const [editingFacility, setEditingFacility] = useState<any>(null);
     const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -258,9 +259,9 @@ export default function Facilities() {
                         return (
                             <motion.div
                                 key={facility.id}
-                                initial={{ opacity: 0, y: 12 }}
+                                initial={shouldReduceMotion ? false : { opacity: 0, y: 12 }}
                                 animate={{ opacity: 1, y: 0 }}
-                                transition={{ delay: i * 0.05 }}
+                                transition={shouldReduceMotion ? { duration: 0 } : { delay: i * 0.05 }}
                                 className="group relative rounded-[var(--n-radius-card)] overflow-hidden cursor-default transition-shadow duration-220"
                                 style={{
                                     background: 'rgb(var(--n-panel))',

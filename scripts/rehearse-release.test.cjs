@@ -878,6 +878,14 @@ test('accessibility route matrix reuses one authenticated browser session', asyn
   assert.doesNotMatch(flow, /page\.getByRole\('heading', \{ level: 1 \}\)\.first\(\)/);
 });
 
+test('facility cards do not expose a translucent text state to reduced-motion audits', async () => {
+  const source = await readFile(path.join(repoRoot, 'frontend/src/pages/Facilities.tsx'), 'utf8');
+  assert.match(source, /useReducedMotion/);
+  assert.match(source, /const shouldReduceMotion = useReducedMotion\(\);/);
+  assert.match(source, /initial=\{shouldReduceMotion \? false : \{ opacity: 0, y: 12 \}\}/);
+  assert.match(source, /transition=\{shouldReduceMotion \? \{ duration: 0 \} : \{ delay: i \* 0\.05 \}\}/);
+});
+
 test('shared facility selector performs one semantic open action', async () => {
   const source = await readFile(e2eFixtures, 'utf8');
   const helper = source.slice(
