@@ -860,13 +860,19 @@ test('CP4 responsive audit reuses one authenticated dashboard across named break
 
 test('accessibility route matrix reuses one authenticated browser session', async () => {
   const source = await readFile(path.join(repoRoot, 'tests/e2e/accessibility-core.spec.ts'), 'utf8');
+  assert.match(source, /async function dismissAccessibilityOnboardingOverlay/);
   const flow = source.slice(
     source.indexOf("test('guarded browser axe scan"),
     source.indexOf('testInfo.snapshotSuffix'),
   );
   assert.match(flow, /let authenticated = false;/);
   assert.match(flow, /if \(contract\.route !== '\/login' && !authenticated\)/);
+  assert.match(flow, /await dismissAccessibilityOnboardingOverlay\(page\)/);
   assert.match(flow, /authenticated = true;/);
+  assert.ok(
+    flow.indexOf('await dismissAccessibilityOnboardingOverlay(page)') < flow.indexOf('authenticated = true'),
+    'the onboarding overlay must be dismissed before the authenticated route matrix starts',
+  );
   assert.equal((flow.match(/await login\(page, TEST_USERS\.admin\)/g) ?? []).length, 1);
   assert.match(flow, /page\.locator\('h1:not\(\.sr-only\)'\)\.first\(\)/);
   assert.doesNotMatch(flow, /page\.getByRole\('heading', \{ level: 1 \}\)\.first\(\)/);

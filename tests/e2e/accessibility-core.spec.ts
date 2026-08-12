@@ -142,6 +142,36 @@ const ACCESSIBILITY_CORE_ROUTES: readonly AccessibilityRouteContract[] = [
     },
 ];
 
+async function dismissAccessibilityOnboardingOverlay(
+    page: import('@playwright/test').Page,
+): Promise<void> {
+    // Joyride mounts after the authenticated shell and intentionally dims the
+    // page behind it. Axe must scan the durable product shell, not that
+    // transient onboarding layer. Scope every fallback to Joyride's portal so
+    // a normal page action can never be clicked by mistake.
+    const portal = page.locator('#react-joyride-portal');
+    const tour = portal.locator('[role="dialog"], [role="alertdialog"]').first();
+    try {
+        await tour.waitFor({ state: 'visible', timeout: 4_000 });
+    } catch {
+        return;
+    }
+
+    const dismiss = tour.getByRole('button', {
+        name: /skip tour|turu atla|turu geç|close|kapat/i,
+    }).first();
+    const portalButtons = portal.locator('button');
+    if (await dismiss.count() > 0 && await dismiss.isVisible().catch(() => false)) {
+        await dismiss.click();
+    } else if (await portalButtons.count() > 0) {
+        // Some translated welcome steps expose an unnamed close icon first.
+        await portalButtons.first().click();
+    } else {
+        await page.keyboard.press('Escape');
+    }
+    await expect(tour).toBeHidden({ timeout: 3_000 });
+}
+
 function requireLoopbackBrowser(
     testInfo: { skip: (condition: boolean, description: string) => void },
     requiresCredentials = true,
@@ -205,12 +235,13 @@ test.describe('Accessibility core state contract', () => {
         for (const contract of ACCESSIBILITY_CORE_ROUTES) {
             if (contract.route !== '/login' && !authenticated) {
                 await login(page, TEST_USERS.admin);
-                authenticated = true;
                 const greeting = page.locator('[role="dialog"][aria-labelledby="personal-assistant-title"]');
                 if (await greeting.isVisible()) {
                     await greeting.getByRole('button', { name: /go to dashboard/i }).click();
                     await expect(greeting).toBeHidden();
                 }
+                await dismissAccessibilityOnboardingOverlay(page);
+                authenticated = true;
             }
             await page.goto(contract.route);
             await expect(page).toHaveURL(new RegExp(`${contract.route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/?$`));
