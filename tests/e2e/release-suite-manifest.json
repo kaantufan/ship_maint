@@ -158,6 +158,26 @@
       ]
     },
     {
+      "phase": "full",
+      "runner": "playwright",
+      "project": "chromium",
+      "repoRelativeFile": "tests/e2e/auth-mail-lifecycle.spec.ts",
+      "expectedStatus": "passed",
+      "criticalTags": [
+        "tenant",
+        "auth",
+        "provider"
+      ],
+      "fullTitlePaths": [
+        "Auth/mail lifecycle staging acceptance > register policy and admin invite reach pending → verify → active exactly once",
+        "Auth/mail lifecycle staging acceptance > shared-host login and workspace selection issue only the selected tenant session",
+        "Auth/mail lifecycle staging acceptance > forgot-password stays generic and reset consumes the single current intent",
+        "Auth/mail lifecycle staging acceptance > step-up password change revokes the prior authorization epoch",
+        "Auth/mail lifecycle staging acceptance > deactivation revokes the target session and remains tenant-bound",
+        "Auth/mail lifecycle staging acceptance > disabled provider callbacks fail closed and browser storage contains no fixture bearer"
+      ]
+    },
+    {
       "phase": "focused",
       "runner": "playwright",
       "project": "chromium",

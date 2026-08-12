@@ -16,6 +16,15 @@ import fs from 'fs';
 import path from 'path';
 import jwt from 'jsonwebtoken';
 import { buildUserAuthorizationVersion } from '../src/utils/userAuthorizationVersion';
+import {
+    buildInvitationToken,
+    queueInvitationIntent,
+} from '../src/services/tenantAccessInvitationDelivery';
+import {
+    buildSecurityActionToken,
+    prepareSecurityAction,
+    queuePasswordResetSecurityEvent,
+} from '../src/services/securityEventOutboxService';
 
 const prisma = new PrismaClient();
 const COMPANY_ID = process.env.AUDIT_COMPANY_ID || '';
@@ -23,6 +32,7 @@ const PASSWORD = process.env.AUDIT_USER_PASSWORD || '';
 const RUN_NONCE = process.env.AUDIT_RUN_NONCE || '';
 const EMAIL_SUFFIX = process.env.AUDIT_EMAIL_SUFFIX || '';
 const PLATFORM_ADMIN_EMAIL = `audit.platform.${EMAIL_SUFFIX}@neryth.test`;
+const WORKSPACE_COMPANY_ID = `${COMPANY_ID}-workspace`;
 const RELEASE_LOAD_PROFILE = process.env.NERYTH_RELEASE_LOAD_PROFILE || 'none';
 const RELEASE_LOAD_IDENTITY_COUNT = 100;
 const WORK_ORDERS_PER_LOAD_FACILITY = 20;
@@ -254,13 +264,17 @@ async function createReleaseLoadFixture(
 }
 
 async function cleanup() {
-    const company = await prisma.company.findUnique({
-        where: { id: COMPANY_ID },
-        select: { features: true },
+    const companies = await prisma.company.findMany({
+        where: { id: { in: [COMPANY_ID, WORKSPACE_COMPANY_ID] } },
+        select: { id: true, features: true },
     });
-    if (company) {
+    for (const company of companies) {
         const features = company.features as Record<string, unknown>;
-        if (features.disposableAuditFixture !== true || features.runNonce !== RUN_NONCE) {
+        if (
+            features.disposableAuditFixture !== true
+            || features.runNonce !== RUN_NONCE
+            || (company.id === WORKSPACE_COMPANY_ID && features.parentCompanyId !== COMPANY_ID)
+        ) {
             throw new Error('Refusing cleanup: fixture ownership nonce does not match.');
         }
     }
@@ -271,7 +285,7 @@ async function cleanup() {
     if (platformAdmin && platformAdmin.name !== `Codex Disposable Platform Admin ${RUN_NONCE}`) {
         throw new Error('Refusing cleanup: platform-admin fixture ownership marker does not match.');
     }
-    if (!company && !platformAdmin) return;
+    if (companies.length === 0 && !platformAdmin) return;
     // Delivery evidence intentionally uses RESTRICT relations in production.
     // A disposable fixture owns its synthetic delivery rows, so remove those
     // explicitly before relying on Company cascade relations for business data.
@@ -281,23 +295,153 @@ async function cleanup() {
             await tx.godAuditLog.deleteMany({ where: { adminUserId: platformAdmin.id } });
             await tx.adminUser.delete({ where: { id: platformAdmin.id } });
         }
-        if (!company) return;
-        await tx.notification.deleteMany({ where: { companyId: COMPANY_ID } });
-        await tx.purchaseReceiptLine.deleteMany({ where: { companyId: COMPANY_ID } });
-        await tx.purchaseReceipt.deleteMany({ where: { companyId: COMPANY_ID } });
-        await tx.stockMovement.deleteMany({ where: { companyId: COMPANY_ID } });
-        await tx.inventoryCommand.deleteMany({ where: { companyId: COMPANY_ID } });
-        await tx.procurementCommand.deleteMany({ where: { companyId: COMPANY_ID } });
-        await tx.procurementAudit.deleteMany({ where: { companyId: COMPANY_ID } });
-        await tx.purchaseOrderItem.deleteMany({ where: { companyId: COMPANY_ID } });
-        await tx.purchaseOrder.deleteMany({ where: { companyId: COMPANY_ID } });
-        await tx.materialRequestItem.deleteMany({ where: { companyId: COMPANY_ID } });
-        await tx.materialRequest.deleteMany({ where: { companyId: COMPANY_ID } });
-        await tx.sLAConfig.deleteMany({ where: { companyId: COMPANY_ID } });
-        await tx.emailDeliveryEvent.deleteMany({ where: { companyId: COMPANY_ID } });
-        await tx.notificationOutbox.deleteMany({ where: { companyId: COMPANY_ID } });
-        await tx.company.delete({ where: { id: COMPANY_ID } });
+        if (companies.length === 0) return;
+        const companyIds = companies.map((company) => company.id);
+        await tx.notification.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.purchaseReceiptLine.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.purchaseReceipt.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.stockMovement.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.inventoryCommand.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.procurementCommand.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.procurementAudit.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.purchaseOrderItem.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.purchaseOrder.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.materialRequestItem.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.materialRequest.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.sLAConfig.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.emailDeliveryEvent.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.notificationOutbox.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.company.deleteMany({ where: { id: { in: companyIds } } });
     });
+}
+
+async function createAuthMailFixture(
+    users: Array<{ id: string; email: string; role: UserRole }>,
+    passwordHash: string,
+) {
+    const admin = users.find((user) => user.role === UserRole.ADMIN);
+    if (!admin) throw new Error('Auth/mail release fixture requires an ADMIN user.');
+
+    await prisma.company.create({
+        data: {
+            id: WORKSPACE_COMPANY_ID,
+            name: 'Codex Workspace Selection Target',
+            subdomain: WORKSPACE_COMPANY_ID,
+            status: 'trial',
+            plan: 'enterprise',
+            maxUsers: 5,
+            maxFacilities: 1,
+            features: {
+                disposableAuditFixture: true,
+                runNonce: RUN_NONCE,
+                parentCompanyId: COMPANY_ID,
+            },
+        },
+    });
+    const workspaceUser = await prisma.user.create({
+        data: {
+            email: admin.email,
+            username: 'audit_workspace_admin',
+            passwordHash,
+            name: 'Audit Workspace Admin',
+            role: UserRole.ADMIN,
+            status: UserStatus.APPROVED,
+            isActive: true,
+            emailVerified: true,
+            onboardingCompleted: true,
+            companyId: WORKSPACE_COMPANY_ID,
+        },
+    });
+
+    const invited = await prisma.user.create({
+        data: {
+            email: `audit.lifecycle.invited.${EMAIL_SUFFIX}@neryth.test`,
+            username: 'audit_lifecycle_invited',
+            passwordHash,
+            name: 'Audit Lifecycle Invitee',
+            role: UserRole.TECHNICIAN,
+            status: UserStatus.PENDING,
+            isActive: true,
+            emailVerified: false,
+            onboardingCompleted: false,
+            invitedById: admin.id,
+            companyId: COMPANY_ID,
+        },
+    });
+    const invitation = await prisma.$transaction(async (tx) => {
+        const current = await tx.user.findUniqueOrThrow({ where: { id: invited.id } });
+        return queueInvitationIntent(tx, {
+            companyId: COMPANY_ID,
+            user: current,
+            mutation: {},
+            enforceCooldown: false,
+            reason: 'CREATE',
+        });
+    });
+    const invitationToken = buildInvitationToken({
+        companyId: COMPANY_ID,
+        userId: invited.id,
+        invitationId: invitation.invitationId,
+        expiresAt: invitation.expiresAt,
+    });
+
+    const recovery = await prisma.user.create({
+        data: {
+            email: `audit.lifecycle.recovery.${EMAIL_SUFFIX}@neryth.test`,
+            username: 'audit_lifecycle_recovery',
+            passwordHash,
+            name: 'Audit Lifecycle Recovery',
+            role: UserRole.VIEWER,
+            status: UserStatus.APPROVED,
+            isActive: true,
+            emailVerified: true,
+            onboardingCompleted: true,
+            companyId: COMPANY_ID,
+        },
+    });
+    const reset = prepareSecurityAction({
+        purpose: 'password-reset',
+        companyId: COMPANY_ID,
+        userId: recovery.id,
+        subjectId: recovery.id,
+    });
+    await prisma.$transaction(async (tx) => {
+        await tx.user.update({
+            where: { id: recovery.id },
+            data: {
+                passwordResetToken: reset.tokenDigest,
+                passwordResetExpires: reset.expiresAt,
+            },
+        });
+        await queuePasswordResetSecurityEvent(tx, {
+            companyId: COMPANY_ID,
+            recipientId: recovery.id,
+            intentId: reset.intentId,
+            expiresAt: reset.expiresAt,
+        });
+    });
+    const resetToken = buildSecurityActionToken({
+        purpose: 'password-reset',
+        companyId: COMPANY_ID,
+        userId: recovery.id,
+        subjectId: recovery.id,
+        intentId: reset.intentId,
+        expiresAt: reset.expiresAt,
+    });
+
+    return {
+        expectedSha: process.env.NERYTH_RELEASE_EXPECTED_SHA,
+        runNonce: RUN_NONCE,
+        companyId: COMPANY_ID,
+        invited: { userId: invited.id, email: invited.email, token: invitationToken },
+        recovery: { userId: recovery.id, email: recovery.email, token: resetToken },
+        workspace: {
+            email: admin.email,
+            primaryCompanyId: COMPANY_ID,
+            alternateCompanyId: WORKSPACE_COMPANY_ID,
+            alternateUserId: workspaceUser.id,
+        },
+    };
 }
 
 async function createCp4Fixture(
@@ -629,6 +773,7 @@ async function create() {
     }
 
     const cp4 = await createCp4Fixture(users, facilityType.id);
+    const authMail = await createAuthMailFixture(users, passwordHash);
     const releaseLoad = await createReleaseLoadFixture(facilities, passwordHash);
 
     console.log(JSON.stringify({
@@ -637,6 +782,7 @@ async function create() {
         users: users.map((user) => user.email),
         facilityCount: facilities.length + 2,
         cp4,
+        authMail,
         ...(releaseLoad ? { releaseLoad } : {}),
     }));
 }
