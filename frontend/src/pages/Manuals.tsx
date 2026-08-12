@@ -164,12 +164,15 @@ export default function Manuals() {
     ]);
 
     const isRetryableRagState = (manual: ManualDocument) =>
-        manual.ragIsStale
-        || manual.ragStatus === 'FAILED'
-        || (
-            manual.ragStatus === 'READY'
-            && manual.ragLastAttemptErrorCode !== null
-            && retryableRagErrorCodes.has(manual.ragLastAttemptErrorCode)
+        manual.malwareScanStatus === 'CLEAN'
+        && (
+            manual.ragIsStale
+            || manual.ragStatus === 'FAILED'
+            || (
+                manual.ragStatus === 'READY'
+                && manual.ragLastAttemptErrorCode !== null
+                && retryableRagErrorCodes.has(manual.ragLastAttemptErrorCode)
+            )
         );
 
     const ragBadgeClass = (status: ManualDocument['ragStatus']) => {
@@ -282,6 +285,14 @@ export default function Manuals() {
                                 <span className={`badge text-xs inline-flex items-center gap-1 ${ragBadgeClass(manual.ragStatus)}`}>
                                     {ragStatusIcon(manual.ragStatus)}
                                     {t(`manuals.rag.status.${manual.ragStatus}`)}
+                                </span>
+                                <span
+                                    className={`badge text-xs ${manual.malwareScanStatus === 'CLEAN' ? 'badge-success' : manual.malwareScanStatus === 'INFECTED' ? 'badge-danger' : 'badge-warning'}`}
+                                >
+                                    {t(`manuals.malwareStatus.${manual.malwareScanStatus}`)}
+                                </span>
+                                <span className="badge text-xs">
+                                    {t('manuals.revision', { revision: manual.revision ?? 1 })}
                                 </span>
                             </div>
                             {manual.ragLastAttemptErrorCode && (

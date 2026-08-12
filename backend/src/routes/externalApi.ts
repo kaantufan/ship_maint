@@ -1,7 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { prisma } from '../config/database';
+import crypto from 'crypto';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { generateWorkOrderNumber } from '../services/workOrderService';
 import { authenticateApiKey, requireApiPermission } from '../middleware/apiKeyAuth';
 import logger from '../config/logger';
 
@@ -12,12 +11,57 @@ const router = Router();
 interface ApiKeyContext {
   companyId: string;
   permissions: string[];
+  facilityIds: string[];
   keyId: string;
+  keyName: string;
+}
+
+interface ExternalWorkOrderInput {
+  facilityId: string;
+  title: string;
+  description: string | null;
+  priority: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  equipmentId: string | null;
+  estimatedHours: number | null;
 }
 
 // Store context on locals (avoids global declaration conflicts)
 function getApiCtx(res: Response): ApiKeyContext {
   return res.locals.apiKeyCtx as ApiKeyContext;
+}
+
+function normalizedIdempotencyKey(req: Request): string | null {
+  const raw = req.headers['idempotency-key'];
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim();
+  return /^[A-Za-z0-9._:-]{1,200}$/.test(value) ? value : null;
+}
+
+function idempotentWorkOrderNumber(keyId: string, idempotencyKey: string): string {
+  const digest = crypto.createHash('sha256').update(`${keyId}\0${idempotencyKey}`).digest('hex');
+  return `API-${digest.slice(0, 24).toUpperCase()}`;
+}
+
+function sameExternalWorkOrder(existing: any, input: ExternalWorkOrderInput): boolean {
+  return existing.facilityId === input.facilityId
+    && existing.title === input.title
+    && (existing.description ?? null) === input.description
+    && existing.priority === input.priority
+    && (existing.partId ?? null) === input.equipmentId
+    && (existing.estimatedHours ?? null) === input.estimatedHours;
+}
+
+function externalWorkOrderResponse(workOrder: any, replayed: boolean) {
+  return {
+    success: true,
+    data: {
+      workOrderId: workOrder.id,
+      workOrderNumber: workOrder.workOrderNumber,
+      status: workOrder.status,
+      createdAt: workOrder.createdAt,
+      replayed,
+    },
+  };
 }
 
 // ─── API Key Authentication (unified) ────────────────────────────────────
@@ -37,7 +81,9 @@ async function externalApiKeyAuth(req: Request, res: Response, next: NextFunctio
     res.locals.apiKeyCtx = {
       companyId: req.user!.companyId,
       permissions: req.apiKeyPermissions || [],
-      keyId: req.apiKeyId!} satisfies ApiKeyContext;
+      facilityIds: req.apiKeyFacilityIds || [],
+      keyId: req.apiKeyId!,
+      keyName: req.apiKeyName || 'API key'} satisfies ApiKeyContext;
     next();
   });
 }
@@ -47,9 +93,9 @@ router.use(externalApiKeyAuth);
 
 // ─── Helper: audit log ──────────────────────────────────────────────────
 
-async function logApiCall(companyId: string, userId: string, entityType: string, entityId: string, description: string): Promise<void> {
+async function logApiCall(db: ReturnType<typeof getTenantPrisma>, companyId: string, userId: string, entityType: string, entityId: string, description: string): Promise<void> {
   try {
-    await prisma.activityLog.create({
+    await db.activityLog.create({
       data: {
         action: 'CREATE',
         entityType,
@@ -62,15 +108,39 @@ async function logApiCall(companyId: string, userId: string, entityType: string,
   }
 }
 
+// ─── GET /auth — Scoped API-key identity for connector authentication ─────
+
+router.get('/auth', (req: Request, res: Response) => {
+  const ctx = getApiCtx(res);
+  res.json({
+    success: true,
+    data: {
+      tenantId: ctx.companyId,
+      apiKeyId: ctx.keyId,
+      name: ctx.keyName,
+      permissions: ctx.permissions,
+      facilityIds: ctx.facilityIds,
+    },
+  });
+});
+
 // ─── POST /work-orders — Create Work Order ──────────────────────────────
 
 router.post('/work-orders', requireApiPermission('write:work-orders'), async (req: Request, res: Response) => {
   try {
     const ctx = getApiCtx(res);
     const { facilityId, title, description, priority, equipmentId, estimatedHours } = req.body;
+    const idempotencyKey = normalizedIdempotencyKey(req);
 
     if (!facilityId || !title) {
       return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'facilityId and title are required' } });
+    }
+    if (!idempotencyKey) {
+      return res.status(400).json({ error: { code: 'IDEMPOTENCY_KEY_REQUIRED', message: 'A valid Idempotency-Key header is required' } });
+    }
+
+    if (!ctx.facilityIds.includes(String(facilityId))) {
+      return res.status(403).json({ error: { code: 'FACILITY_SCOPE_DENIED', message: 'Facility is outside this API key scope' } });
     }
 
     // Validate facility belongs to company
@@ -82,9 +152,34 @@ router.post('/work-orders', requireApiPermission('write:work-orders'), async (re
       return res.status(404).json({ error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found or not accessible' } });
     }
 
-    // M8 fix — use the collision-resistant generator (crypto.randomBytes) instead of
-    // a COUNT(*)+1 scheme that races to duplicate numbers under concurrent API load.
-    const workOrderNumber = await generateWorkOrderNumber(db, ctx.companyId);
+    const validPriorities = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const;
+    const normalizedHours = estimatedHours === undefined || estimatedHours === null || estimatedHours === ''
+      ? null
+      : Number(estimatedHours);
+    if (normalizedHours !== null && (!Number.isFinite(normalizedHours) || normalizedHours < 0)) {
+      return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'estimatedHours must be a non-negative number' } });
+    }
+    const input: ExternalWorkOrderInput = {
+      facilityId: String(facilityId),
+      title: String(title).trim(),
+      description: description === undefined || description === null || description === '' ? null : String(description),
+      priority: typeof priority === 'string' && validPriorities.includes(priority as ExternalWorkOrderInput['priority'])
+        ? priority as ExternalWorkOrderInput['priority']
+        : 'MEDIUM',
+      equipmentId: equipmentId ? String(equipmentId) : null,
+      estimatedHours: normalizedHours,
+    };
+    if (!input.title || input.title.length > 255) {
+      return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'title must be between 1 and 255 characters' } });
+    }
+    const workOrderNumber = idempotentWorkOrderNumber(ctx.keyId, idempotencyKey);
+    const existing = await db.workOrder.findFirst({ where: { workOrderNumber } });
+    if (existing) {
+      if (!sameExternalWorkOrder(existing, input)) {
+        return res.status(409).json({ error: { code: 'IDEMPOTENCY_KEY_REUSED', message: 'Idempotency-Key was already used with a different payload' } });
+      }
+      return res.status(200).json(externalWorkOrderResponse(existing, true));
+    }
 
     // Find a default user for createdById (first admin of the company)
     const adminUser = await db.user.findFirst({
@@ -95,32 +190,33 @@ router.post('/work-orders', requireApiPermission('write:work-orders'), async (re
       return res.status(400).json({ error: { code: 'NO_ADMIN_USER', message: 'No admin user found for this company' } });
     }
 
-    const validPriorities = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const;
-    const woPriority = priority && validPriorities.includes(priority) ? priority : 'MEDIUM';
+    let workOrder: any;
+    try {
+      workOrder = await db.workOrder.create({
+        data: {
+          workOrderNumber,
+          title: input.title,
+          description: input.description,
+          priority: input.priority,
+          status: 'OPEN',
+          type: 'CORRECTIVE',
+          facilityId: input.facilityId,
+          partId: input.equipmentId,
+          estimatedHours: input.estimatedHours,
+          createdById: adminUser.id,
+          companyId: ctx.companyId}});
+    } catch (error: any) {
+      if (error?.code !== 'P2002') throw error;
+      const winner = await db.workOrder.findFirst({ where: { workOrderNumber } });
+      if (!winner || !sameExternalWorkOrder(winner, input)) {
+        return res.status(409).json({ error: { code: 'IDEMPOTENCY_KEY_REUSED', message: 'Idempotency-Key was already used with a different payload' } });
+      }
+      return res.status(200).json(externalWorkOrderResponse(winner, true));
+    }
 
-    const workOrder = await db.workOrder.create({
-      data: {
-        workOrderNumber,
-        title: String(title),
-        description: description ? String(description) : null,
-        priority: woPriority,
-        status: 'OPEN',
-        type: 'CORRECTIVE',
-        facilityId,
-        partId: equipmentId || null,
-        estimatedHours: estimatedHours ? Number(estimatedHours) : null,
-        createdById: adminUser.id,
-        companyId: ctx.companyId}});
+    await logApiCall(db, ctx.companyId, adminUser.id, 'WorkOrder', workOrder.id, `External API: Created WO ${workOrder.workOrderNumber}`);
 
-    await logApiCall(ctx.companyId, adminUser.id, 'WorkOrder', workOrder.id, `External API: Created WO ${workOrder.workOrderNumber}`);
-
-    res.status(201).json({
-      success: true,
-      data: {
-        workOrderId: workOrder.id,
-        workOrderNumber: workOrder.workOrderNumber,
-        status: workOrder.status,
-        createdAt: workOrder.createdAt}});
+    res.status(201).json(externalWorkOrderResponse(workOrder, false));
   } catch (error) {
     logger.error('External API: Failed to create work order', { error });
     res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'Failed to create work order' } });
@@ -137,9 +233,14 @@ router.get('/work-orders', requireApiPermission('read:work-orders'), async (req:
     const take = Math.min(Number(limit) || 20, 100);
     const skip = (Math.max(Number(page) || 1, 1) - 1) * take;
 
-    const where: any = { deletedAt: null };
+    const where: any = { deletedAt: null, facilityId: { in: ctx.facilityIds } };
     if (status) where.status = status as string;
-    if (facilityId) where.facilityId = facilityId as string;
+    if (facilityId) {
+      if (!ctx.facilityIds.includes(String(facilityId))) {
+        return res.status(403).json({ error: { code: 'FACILITY_SCOPE_DENIED', message: 'Facility is outside this API key scope' } });
+      }
+      where.facilityId = facilityId as string;
+    }
 
     const [workOrders, total] = await Promise.all([
       db.workOrder.findMany({
@@ -179,7 +280,7 @@ router.get('/work-orders/:id', requireApiPermission('read:work-orders'), async (
     const db = getTenantPrisma(ctx.companyId);
 
     const workOrder = await db.workOrder.findFirst({
-      where: { id: req.params.id, deletedAt: null },
+      where: { id: req.params.id, deletedAt: null, facilityId: { in: ctx.facilityIds } },
       include: {
         facility: { select: { id: true, name: true } },
         part: { select: { id: true, name: true } },
@@ -204,7 +305,7 @@ router.get('/facilities', requireApiPermission('read:facilities'), async (req: R
     const db = getTenantPrisma(ctx.companyId);
 
     const facilities = await db.facility.findMany({
-      where: { deletedAt: null },
+      where: { deletedAt: null, id: { in: ctx.facilityIds } },
       select: {
         id: true,
         name: true,

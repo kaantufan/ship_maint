@@ -2,15 +2,21 @@ import { Prisma, UserRole } from '@prisma/client';
 import { Router, Request, Response } from 'express';
 import { authenticate } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
-import { assertFacilityAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { generateReport, ReportType, ReportFilters } from '../services/reporting/reportEngine';
 import {
   FacilityScopeError,
+  assertEntityFacilityAccess,
+  getAccessibleFacilityIds,
   resolveInventoryReaderScope,
   type InventoryReaderScope,
 } from '../services/facilityScopeService';
-import { exportToCSV, exportToJSON, exportToPDF } from '../services/reporting/reportExporter';
+import {
+  ReportExportLimitError,
+  exportToCSV,
+  exportToJSON,
+  exportToPDF,
+} from '../services/reporting/reportExporter';
 import logger from '../config/logger';
 
 const router = Router();
@@ -276,13 +282,18 @@ async function checkReportScope(
     };
   }
 
-  if (filters.facilityId && !(await assertFacilityAccess(user, filters.facilityId))) {
-    return {
-      ok: false,
-      status: 403,
-      code: 'FACILITY_ACCESS_DENIED',
-      message: 'No access to this facility',
-    };
+  if (filters.facilityId) {
+    try {
+      await assertEntityFacilityAccess(getTenantPrisma(user.companyId), user, filters.facilityId);
+    } catch (error) {
+      if (!(error instanceof FacilityScopeError)) throw error;
+      return {
+        ok: false,
+        status: error.status,
+        code: error.code,
+        message: error.message,
+      };
+    }
   }
 
   return { ok: true };
@@ -358,7 +369,7 @@ router.get('/', authenticate, requireRole('VIEWER'), async (req: Request, res: R
 
     let where: Prisma.ReportWhereInput = { companyId: user.companyId };
     if (!isAdminRole(user.role)) {
-      const facilityIds = await getAssignedFacilityIds(user);
+      const facilityIds = await getAccessibleFacilityIds(db, user) ?? [];
       where = facilityIds.length === 0
         ? { companyId: user.companyId, id: { in: [] } }
         : {
@@ -552,6 +563,14 @@ router.get('/:id/export/:format', authenticate, requireRole('VIEWER'), async (re
     res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.json"`);
     return res.send(json);
   } catch (error) {
+    if (error instanceof ReportExportLimitError) {
+      return sendError(
+        res,
+        413,
+        error.code,
+        'Report export exceeds the supported size boundary',
+      );
+    }
     logger.error('Failed to export report', { error });
     return sendError(res, 500, 'REPORT_EXPORT_FAILED', 'Failed to export report');
   }

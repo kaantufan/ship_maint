@@ -29,10 +29,20 @@ import { cn } from '../lib/utils';
 import {
     SURVEY_STATUS_DEFINITIONS,
     resolveClassSocietyLabel,
+    resolveFindingSeverityLabel,
+    resolveFindingStatusLabel,
     resolveSurveyStatusLabel,
     resolveSurveyTypeLabel,
     surveyStatusColorClass,
 } from '../lib/surveyLabels';
+
+const MALWARE_STATUS_KEYS: Record<string, string> = {
+    NOT_SCANNED: 'manuals.malwareStatus.NOT_SCANNED',
+    PENDING: 'manuals.malwareStatus.PENDING',
+    CLEAN: 'manuals.malwareStatus.CLEAN',
+    INFECTED: 'manuals.malwareStatus.INFECTED',
+    FAILED: 'manuals.malwareStatus.FAILED',
+};
 
 export default function SurveyDetail() {
     const { id } = useParams<{ id: string }>();
@@ -144,6 +154,7 @@ export default function SurveyDetail() {
     const daysUntilDue = getDaysUntilDue(survey.dueDate);
     const dueBadge = getDueDateBadge(daysUntilDue, survey.status);
     const DueIcon = dueBadge.icon;
+    const findingCount = survey.findingRecords?.length ?? survey.findings?.length ?? 0;
 
     return (
         <div className="space-y-6">
@@ -363,19 +374,56 @@ export default function SurveyDetail() {
                             <h2 className="font-semibold flex items-center gap-2">
                                 <AlertTriangle className="w-5 h-5 text-n-accent" />
                                 {i18t('surveys.findings')}
-                                {survey.findings && survey.findings.length > 0 && (
+                                {findingCount > 0 && (
                                     <span className="text-xs bg-n-panel-alt text-n-muted px-2 py-0.5 rounded-full">
-                                        {survey.findings.length}
+                                        {findingCount}
                                     </span>
                                 )}
                             </h2>
                         </div>
                         <div className="p-4">
-                            <FindingsList
-                                findings={survey.findings || []}
-                                onChange={() => {}}
-                                readOnly
-                            />
+                            <p className="mb-3 rounded-lg border border-n-border bg-n-panel-alt p-3 text-xs text-n-muted" role="note">
+                                {i18t('common.classWorkflowDisclaimer')}
+                            </p>
+                            {(survey.findingRecords?.length ?? 0) > 0 ? (
+                                <div className="space-y-3">
+                                    {survey.findingRecords?.map((finding) => (
+                                        <div key={finding.id} className="rounded-lg border border-n-border p-3">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <span className="font-medium text-n-text">{finding.description}</span>
+                                                <span className="badge text-xs">
+                                                    {resolveFindingSeverityLabel(finding.severity.toLowerCase(), i18t)}
+                                                </span>
+                                                <span className="badge text-xs">
+                                                    {resolveFindingStatusLabel(
+                                                        finding.status === 'CLOSED' ? 'resolved' : finding.status.toLowerCase(),
+                                                        i18t,
+                                                    )}
+                                                </span>
+                                            </div>
+                                            <div className="mt-2 grid gap-1 text-xs text-n-muted sm:grid-cols-2">
+                                                <span>{i18t('compliance.assessedBy')}: {finding.owner.name}</span>
+                                                <span>{i18t('surveys.dueDate')}: {formatDateTime(finding.dueDate)}</span>
+                                                <span>{finding.correctiveWorkOrder.workOrderNumber} · {finding.correctiveWorkOrder.title}</span>
+                                                {finding.closureEvidenceDocument && (
+                                                    <span>
+                                                        {finding.closureEvidenceDocument.fileName} · {i18t(
+                                                            MALWARE_STATUS_KEYS[finding.closureEvidenceDocument.malwareScanStatus]
+                                                            ?? 'manuals.malwareStatus.NOT_SCANNED',
+                                                        )}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : (
+                                <FindingsList
+                                    findings={survey.findings || []}
+                                    onChange={() => {}}
+                                    readOnly
+                                />
+                            )}
                         </div>
                     </motion.div>
 

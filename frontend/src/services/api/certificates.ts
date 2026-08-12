@@ -20,6 +20,10 @@ export const certificatesAPI = {
         const { data } = await api.put(`/certificates/${id}`, certificateData);
         return data;
     },
+    renew: async (id: string, renewalData: Record<string, unknown>) => {
+        const { data } = await api.post(`/certificates/${encodeURIComponent(id)}/renew`, renewalData);
+        return data;
+    },
     delete: async (id: string) => {
         const { data } = await api.delete(`/certificates/${id}`);
         return data;

@@ -13,6 +13,7 @@
     "submit": "提交",
     "close": "关闭",
     "skipToContent": "跳转到主要内容",
+    "classWorkflowDisclaimer": "仅用于工作流跟踪，不代表船级社正式批准。",
     "yes": "是",
     "no": "否",
     "actions": "操作",
@@ -1704,6 +1705,14 @@
     "uploadedReady": "手册已上传，可用于 AI 搜索",
     "uploadedIndexFailed": "手册已保存，但无法开始建立索引。您可以在手册卡片上重试。",
     "uploadedStorageOnly": "手册已保存。目前无法用于 AI 搜索。",
+    "revision": "修订 {{revision}}",
+    "malwareStatus": {
+      "NOT_SCANNED": "未扫描",
+      "PENDING": "等待安全扫描",
+      "CLEAN": "安全扫描通过",
+      "INFECTED": "检测到不安全文件",
+      "FAILED": "安全扫描失败"
+    },
     "rag": {
       "status": {
         "NOT_INDEXED": "未建立索引",
@@ -1724,7 +1733,8 @@
         "QUEUE_ENQUEUE_FAILED": "索引请求无法加入队列。",
         "EXTRACTION_EMPTY": "此文件中没有可建立索引的文本。",
         "PROCESSING_FAILED": "最近一次索引失败。",
-        "LEGACY_CITATION_METADATA_INCOMPLETE": "现有索引可用；建议重新建立索引以获得页码引用。"
+        "LEGACY_CITATION_METADATA_INCOMPLETE": "现有索引可用；建议重新建立索引以获得页码引用。",
+        "MALWARE_SCAN_REQUIRED": "文档必须通过安全扫描后才能建立索引。"
       }
     },
     "categories": {
@@ -2979,5 +2989,24 @@
     "substituteNumberPlaceholder": "备用件号",
     "substituteNote": "替代备件备注",
     "substituteNotePlaceholder": "兼容性说明、制造商信息..."
+  },
+  "shiftHandover": {
+    "eyebrow": "运营",
+    "title": "班次交接",
+    "description": "查看设施班次时间、开放工单以及分配给您的交接任务。",
+    "listLabel": "班次交接",
+    "openWorkOrders": "开放工单",
+    "acknowledge": "确认交接",
+    "acknowledged": "交接已确认",
+    "empty": "此设施没有安排的班次。",
+    "selectFacility": "选择设施以查看班次。",
+    "loadFailed": "无法加载班次。",
+    "acknowledgeFailed": "无法确认此交接。",
+    "status": {
+      "PLANNED": "已计划",
+      "ACTIVE": "进行中",
+      "HANDED_OVER": "已交接",
+      "CLOSED": "已关闭"
+    }
   }
 }

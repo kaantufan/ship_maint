@@ -118,6 +118,20 @@ describe('durable material-request creation', () => {
       .rejects.toMatchObject({ code: 'PROCUREMENT_REQUEST_FORBIDDEN' });
   });
 
+  it('rejects unknown root and item fields before opening a transaction', async () => {
+    const rootDb = mockDb();
+    await expect(createMaterialRequestDurable(rootDb, actor, { ...body, unexpected: true }, 'unknown-root'))
+      .rejects.toMatchObject({ code: 'PROCUREMENT_INVALID_INPUT' });
+    expect(rootDb.$transaction).not.toHaveBeenCalled();
+
+    const itemDb = mockDb();
+    await expect(createMaterialRequestDurable(itemDb, actor, {
+      ...body,
+      items: [{ ...body.items[0], unexpected: true }],
+    }, 'unknown-item')).rejects.toMatchObject({ code: 'PROCUREMENT_INVALID_INPUT' });
+    expect(itemDb.$transaction).not.toHaveBeenCalled();
+  });
+
   it('prepares the aggregate before inserting the FK-constrained command', async () => {
     const db = mockDb();
     const order: string[] = [];

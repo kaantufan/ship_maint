@@ -13,6 +13,7 @@
     "submit": "Gönder",
     "close": "Kapat",
     "skipToContent": "Ana içeriğe geç",
+    "classWorkflowDisclaimer": "Bu ekran yalnız iş akışı takibidir; resmi klas kuruluşu onayı değildir.",
     "yes": "Evet",
     "no": "Hayır",
     "actions": "İşlemler",
@@ -1684,6 +1685,14 @@
     "uploadedReady": "Kılavuz yüklendi ve AI araması için hazır",
     "uploadedIndexFailed": "Kılavuz kaydedildi ancak indeksleme başlatılamadı. Kılavuz kartından yeniden deneyebilirsiniz.",
     "uploadedStorageOnly": "Kılavuz kaydedildi. Şu anda AI aramasında kullanılamıyor.",
+    "revision": "Revizyon {{revision}}",
+    "malwareStatus": {
+      "NOT_SCANNED": "Taranmadı",
+      "PENDING": "Güvenlik taraması bekleniyor",
+      "CLEAN": "Güvenlik taraması geçti",
+      "INFECTED": "Güvensiz dosya algılandı",
+      "FAILED": "Güvenlik taraması başarısız"
+    },
     "rag": {
       "status": {
         "NOT_INDEXED": "İndekslenmedi",
@@ -1704,7 +1713,8 @@
         "QUEUE_ENQUEUE_FAILED": "İndeksleme isteği sıraya alınamadı.",
         "EXTRACTION_EMPTY": "Bu dosyada indekslenebilir metin bulunamadı.",
         "PROCESSING_FAILED": "Son indeksleme denemesi başarısız oldu.",
-        "LEGACY_CITATION_METADATA_INCOMPLETE": "Mevcut indeks kullanılabilir; sayfa atıfları için yeniden indeksleme önerilir."
+        "LEGACY_CITATION_METADATA_INCOMPLETE": "Mevcut indeks kullanılabilir; sayfa atıfları için yeniden indeksleme önerilir.",
+        "MALWARE_SCAN_REQUIRED": "Bu belge indekslenmeden önce güvenlik taramasından geçmelidir."
       }
     },
     "categories": {
@@ -3064,5 +3074,24 @@
     "substituteNumberPlaceholder": "Alternatif P/N",
     "substituteNote": "Muadil Parça Notu",
     "substituteNotePlaceholder": "Uyumluluk notları, üretici bilgisi..."
+  },
+  "shiftHandover": {
+    "eyebrow": "Operasyon",
+    "title": "Vardiya devri",
+    "description": "Tesis vardiya aralığını, açık iş emirlerini ve size atanan devri inceleyin.",
+    "listLabel": "Vardiya devirleri",
+    "openWorkOrders": "Açık iş emirleri",
+    "acknowledge": "Devri onayla",
+    "acknowledged": "Vardiya devri onaylandı",
+    "empty": "Bu tesis için planlanmış vardiya yok.",
+    "selectFacility": "Vardiyaları görmek için tesis seçin.",
+    "loadFailed": "Vardiyalar yüklenemedi.",
+    "acknowledgeFailed": "Vardiya devri onaylanamadı.",
+    "status": {
+      "PLANNED": "Planlandı",
+      "ACTIVE": "Aktif",
+      "HANDED_OVER": "Devredildi",
+      "CLOSED": "Kapalı"
+    }
   }
 }

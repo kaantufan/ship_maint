@@ -652,6 +652,14 @@ describe('purchase-order route workflow', () => {
     await run(routeStack(purchaseOrdersRouter, 'post', '/'), request({ body: { ...createBody, items: [{ ...validItem, quantity: 1.5 }] } }), invalidQuantity);
     expect(invalidQuantity.statusCode).toBe(400);
 
+    const numericIntegerQuantity = response();
+    await run(routeStack(purchaseOrdersRouter, 'post', '/'), request({ body: { ...createBody, items: [{ ...validItem, quantity: 1 }] } }), numericIntegerQuantity);
+    expect(numericIntegerQuantity.statusCode).toBe(400);
+
+    const numericMoney = response();
+    await run(routeStack(purchaseOrdersRouter, 'post', '/'), request({ body: { ...createBody, items: [{ ...validItem, unitPrice: 1 }] } }), numericMoney);
+    expect(numericMoney.statusCode).toBe(400);
+
     const updated = response();
     await run(routeStack(purchaseOrdersRouter, 'put', '/:id'), request({ params: { id: TARGET_ID }, body: { expectedVersion: 1, vendorName: 'Changed', items: [validItem] } }), updated);
     expect(updated.body.success).toBe(true);
@@ -672,7 +680,14 @@ describe('purchase-order route workflow', () => {
   it('runs delete, submit, approve, reject, order, cancel, receive, and their guards', async () => {
     const deleted = response();
     await run(routeStack(purchaseOrdersRouter, 'delete', '/:id'), request({ params: { id: TARGET_ID } }), deleted);
-    expect(deleted.body.message).toBe('Purchase order deleted');
+    expect(deleted.statusCode).toBe(410);
+    expect(deleted.body).toEqual({
+      error: {
+        code: 'PROCUREMENT_LEGACY_MUTATOR_DISABLED',
+        message: 'Purchase order deletion is disabled; use the audited cancel transition',
+      },
+    });
+    expect(mocks.purchaseOrderService.delete).not.toHaveBeenCalled();
 
     const submitNoKey = response();
     await run(routeStack(purchaseOrdersRouter, 'post', '/:id/submit'), request({ params: { id: TARGET_ID }, body: { expectedVersion: 1 }, headers: {} }), submitNoKey);
@@ -695,12 +710,18 @@ describe('purchase-order route workflow', () => {
     }
 
     const receiveMissingKey = response();
-    await run(routeStack(purchaseOrdersRouter, 'post', '/:id/receive'), request({ params: { id: TARGET_ID }, body: { items: [{ purchaseOrderItemId: ITEM_ID, quantity: '1' }] }, headers: {} }), receiveMissingKey);
+    await run(routeStack(purchaseOrdersRouter, 'post', '/:id/receive'), request({ params: { id: TARGET_ID }, body: { expectedPurchaseOrderVersion: 1, items: [{ purchaseOrderItemId: ITEM_ID, quantity: '1', expectedReceivedQuantity: '0' }] }, headers: {} }), receiveMissingKey);
     expect(receiveMissingKey.statusCode).toBe(400);
+
+    const technicianDenied = response();
+    await run(routeStack(purchaseOrdersRouter, 'post', '/:id/receive'), request({ user: { ...request().user, role: UserRole.TECHNICIAN }, params: { id: TARGET_ID }, body: { expectedPurchaseOrderVersion: 1, items: [{ purchaseOrderItemId: ITEM_ID, quantity: '1', expectedReceivedQuantity: '0', inventoryItemId: ITEM_ID, expectedInventoryVersion: 1 }] } }), technicianDenied);
+    expect(technicianDenied.statusCode).toBe(403);
+    expect(mocks.receivePurchaseOrder).not.toHaveBeenCalled();
 
     mocks.receivePurchaseOrder.mockResolvedValueOnce(command(receipt));
     const received = response();
-    await run(routeStack(purchaseOrdersRouter, 'post', '/:id/receive'), request({ user: { ...request().user, role: UserRole.TECHNICIAN }, params: { id: TARGET_ID }, body: { items: [{ purchaseOrderItemId: ITEM_ID, quantity: '1', inventoryItemId: ITEM_ID }] } }), received);
+    const receiptBody = { expectedPurchaseOrderVersion: 1, items: [{ purchaseOrderItemId: ITEM_ID, quantity: '1', expectedReceivedQuantity: '0', inventoryItemId: ITEM_ID, expectedInventoryVersion: 1 }] };
+    await run(routeStack(purchaseOrdersRouter, 'post', '/:id/receive'), request({ user: { ...request().user, role: UserRole.MANAGER }, params: { id: TARGET_ID }, body: receiptBody }), received);
     expect(received.body.data).toEqual({
       receiptId: 'receipt-1',
       purchaseOrderId: TARGET_ID,
@@ -711,7 +732,7 @@ describe('purchase-order route workflow', () => {
 
     mocks.receivePurchaseOrder.mockResolvedValueOnce(command(receipt, true));
     const replayedReceipt = response();
-    await run(routeStack(purchaseOrdersRouter, 'post', '/:id/receive'), request({ user: { ...request().user, role: UserRole.TECHNICIAN }, params: { id: TARGET_ID }, body: { items: [{ purchaseOrderItemId: ITEM_ID, quantity: '1', inventoryItemId: ITEM_ID }] } }), replayedReceipt);
+    await run(routeStack(purchaseOrdersRouter, 'post', '/:id/receive'), request({ user: { ...request().user, role: UserRole.MANAGER }, params: { id: TARGET_ID }, body: receiptBody }), replayedReceipt);
     expect(replayedReceipt.body).toEqual({
       success: true,
       data: received.body.data,
@@ -797,7 +818,13 @@ describe('purchase-order route workflow', () => {
 
     mocks.receivePurchaseOrder.mockRejectedValueOnce(new Error('receipt failed'));
     const receive = response();
-    const receiveErrors = await run(routeStack(purchaseOrdersRouter, 'post', '/:id/receive'), request({ params: { id: TARGET_ID }, body: { items: [{ purchaseOrderItemId: ITEM_ID, quantity: '1' }] } }), receive);
+    const receiveErrors = await run(routeStack(purchaseOrdersRouter, 'post', '/:id/receive'), request({
+      params: { id: TARGET_ID },
+      body: {
+        expectedPurchaseOrderVersion: 1,
+        items: [{ purchaseOrderItemId: ITEM_ID, quantity: '1', expectedReceivedQuantity: '0' }],
+      },
+    }), receive);
     expect(receiveErrors).toHaveLength(1);
   });
 });

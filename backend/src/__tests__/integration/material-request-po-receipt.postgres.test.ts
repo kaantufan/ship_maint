@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaClient, UserRole, MaterialRequestStatus } from '@prisma/client';
 import { receivePurchaseOrder } from '../../services/purchaseReceiptService';
 import { approvePurchaseOrderDurable, convertMaterialRequestDurable, sendPurchaseOrderDurable } from '../../services/procurementWorkflowService';
+import type { TenantPrismaClient } from '../../config/tenantPrisma';
 
 // Opt in only with a URL produced by an isolated disposable pgvector:pg16
 // container. This test never reads DATABASE_URL and therefore cannot reach the
@@ -38,15 +39,26 @@ integrationDescribe('material request PO receipt real PostgreSQL contract', () =
   });
 
   it('persists checked STOCK mapping and receives exactly once across idempotent replay', async () => {
+    const tenantDb = db as unknown as TenantPrismaClient;
     const manager = { id: actorId, companyId, name: 'Task4 manager', role: UserRole.MANAGER };
     const admin = { id: adminId, companyId, name: 'Task4 admin', role: UserRole.ADMIN };
-    const converted = await convertMaterialRequestDurable(db as any, manager, requestId, 1, { vendorName: 'isolated' }, `convert-${suffix}`);
-    const poId = (converted.result as any).id;
+    const converted = await convertMaterialRequestDurable(tenantDb, manager, requestId, 1, { vendorName: 'isolated' }, `convert-${suffix}`);
+    const poId = (converted.result as { id: string }).id;
     const convertedLine = await db.purchaseOrderItem.findFirstOrThrow({ where: { purchaseOrderId: poId, companyId } });
     expect(convertedLine).toMatchObject({ inventoryDisposition: 'STOCK', inventoryItemId });
-    const approved = await approvePurchaseOrderDurable(db as any, admin, poId, 1, `approve-${suffix}`);
-    await sendPurchaseOrderDurable(db as any, manager, poId, (approved.result as any).version, `send-${suffix}`);
-    const body = { items: [{ purchaseOrderItemId: convertedLine.id, quantity: '1', inventoryItemId }] };
+    const approved = await approvePurchaseOrderDurable(tenantDb, admin, poId, 1, `approve-${suffix}`);
+    const sent = await sendPurchaseOrderDurable(tenantDb, manager, poId, (approved.result as { version: number }).version, `send-${suffix}`);
+    const inventoryBefore = await db.inventoryItem.findUniqueOrThrow({ where: { id_companyId: { id: inventoryItemId, companyId } } });
+    const body = {
+      expectedPurchaseOrderVersion: (sent.result as { version: number }).version,
+      items: [{
+        purchaseOrderItemId: convertedLine.id,
+        quantity: '1',
+        expectedReceivedQuantity: '0',
+        inventoryItemId,
+        expectedInventoryVersion: inventoryBefore.version,
+      }],
+    };
     const first = await receivePurchaseOrder(db as any, manager, poId, body, `receipt-${suffix}`);
     const replay = await receivePurchaseOrder(db as any, manager, poId, body, `receipt-${suffix}`);
     expect(first.replayed).toBe(false);
@@ -55,7 +67,8 @@ integrationDescribe('material request PO receipt real PostgreSQL contract', () =
     await expect(receivePurchaseOrder(db as any, manager, poId, body, `receipt-other-${suffix}`))
       .rejects.toMatchObject({ statusCode: 409, code: 'PROCUREMENT_RECEIPT_STATE_CONFLICT' });
     await expect(receivePurchaseOrder(db as any, manager, poId, {
-      items: [{ purchaseOrderItemId: convertedLine.id, quantity: '0.5', inventoryItemId }],
+      ...body,
+      items: [{ ...body.items[0], quantity: '0.5' }],
     }, `receipt-${suffix}`)).rejects.toMatchObject({
       statusCode: 409,
       code: 'PROCUREMENT_IDEMPOTENCY_KEY_REUSE',

@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { validationResult } from 'express-validator';
+import { body, validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, hasPermission, requireRole } from '../middleware';
 import { UserRole } from '@prisma/client';
@@ -14,6 +14,7 @@ import {
     getCertificateById,
     createCertificate,
     updateCertificate,
+    renewCertificate,
     deleteCertificate,
     checkExpiryStatus,
     getCertificateStats,
@@ -151,6 +152,64 @@ router.post('/check-expiry', authenticate, requireRole(UserRole.ADMIN), async (r
         res.status(500).json({ success: false, error: 'Failed to check certificate expiry status' });
     }
 });
+
+router.post(
+    '/:id/renew',
+    authenticate,
+    requireRole(UserRole.MANAGER),
+    hasPermission('CERTIFICATE_UPDATE'),
+    validateUUID('id'),
+    body('issuedDate').isISO8601().withMessage('Valid issue date is required'),
+    body('expiryDate').isISO8601().withMessage('Valid expiry date is required'),
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({
+                    error: { code: 'VALIDATION_ERROR', message: 'Invalid renewal data' },
+                });
+                return;
+            }
+            const user = req.user!;
+            const prisma = getTenantPrisma(user.companyId);
+            const existing = await getCertificateById(prisma, req.params.id, user.companyId);
+            if (!(await assertFacilityAccess(user, existing.facilityId))) {
+                res.status(403).json({
+                    error: { code: 'CERTIFICATE_FORBIDDEN', message: 'No access to this certificate' },
+                });
+                return;
+            }
+            const certificate = await renewCertificate(
+                prisma,
+                req.params.id,
+                user.companyId,
+                {
+                    ...req.body,
+                    issuedDate: new Date(req.body.issuedDate),
+                    expiryDate: new Date(req.body.expiryDate),
+                    lastEndorsement: req.body.lastEndorsement
+                        ? new Date(req.body.lastEndorsement)
+                        : undefined,
+                    nextEndorsement: req.body.nextEndorsement
+                        ? new Date(req.body.nextEndorsement)
+                        : undefined,
+                },
+            );
+            res.status(201).json({ success: true, data: certificate });
+        } catch (error) {
+            if (error instanceof CertificateNotFoundError) {
+                res.status(404).json({ error: { code: 'CERTIFICATE_NOT_FOUND', message: 'Certificate not found' } });
+                return;
+            }
+            if (error instanceof BusinessRuleError) {
+                res.status(409).json({ error: { code: 'CERTIFICATE_RENEWAL_CONFLICT', message: error.message } });
+                return;
+            }
+            logger.error('Failed to renew certificate', { error, certificateId: req.params.id });
+            res.status(500).json({ error: { code: 'CERTIFICATE_RENEWAL_FAILED', message: 'Failed to renew certificate' } });
+        }
+    },
+);
 
 // ============================================
 // GET single certificate

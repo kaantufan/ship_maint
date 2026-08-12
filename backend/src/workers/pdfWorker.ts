@@ -7,7 +7,9 @@ import { getStorageService } from '../services/storageService';
 import logger from '../config/logger';
 import { getWorkerConcurrency } from './workerConfig';
 import {
+    assertEntityFacilityAccess,
     FacilityScopeError,
+    isTenantAdmin,
     resolveInventoryReaderScope,
     type InventoryReaderScope,
 } from '../services/facilityScopeService';
@@ -23,13 +25,26 @@ const WORKER_CONFIG = {
     },
 };
 
-// Large report threshold (10MB)
+// Hard resource boundaries. A warning after allocating an oversized buffer is
+// not a safety control; the job must fail before storage or signed URL issue.
 const LARGE_REPORT_THRESHOLD = 10 * 1024 * 1024;
+const MAX_PDF_SOURCE_BYTES = 5 * 1024 * 1024;
+const REPORT_SIGNED_URL_TTL_SECONDS = 15 * 60;
+
+function escapeReportHtml(value: unknown): string {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+}
 
 interface PDFGenerationResult {
     success: boolean;
     fileKey?: string;
     signedUrl?: string;
+    signedUrlExpiresAt?: Date;
     fileSize: number;
     pageCount?: number;
     generatedAt: Date;
@@ -81,7 +96,11 @@ async function generateWorkOrderReport(
     const { companyId, facilityId, filters } = jobData;
 
     // Build query conditions
-    const where: any = { companyId };
+    const where: Prisma.WorkOrderWhereInput = {
+        companyId,
+        deletedAt: null,
+        facility: { is: { deletedAt: null, isActive: true } },
+    };
     if (facilityId) where.facilityId = facilityId;
     if (filters?.status) where.status = filters.status;
     if (filters?.priority) where.priority = filters.priority;
@@ -119,12 +138,12 @@ async function generateWorkOrderReport(
     // Build HTML table
     const rows = workOrders.map(wo => `
         <tr>
-            <td>#${wo.workOrderNumber}</td>
-            <td>${wo.title}</td>
-            <td><span class="badge badge-${wo.status.toLowerCase()}">${wo.status}</span></td>
-            <td><span class="badge badge-${wo.priority.toLowerCase()}">${wo.priority}</span></td>
-            <td>${wo.part?.name || 'N/A'}</td>
-            <td>${wo.facility?.name || 'N/A'}</td>
+            <td>#${escapeReportHtml(wo.workOrderNumber)}</td>
+            <td>${escapeReportHtml(wo.title)}</td>
+            <td><span class="badge badge-${wo.status.toLowerCase()}">${escapeReportHtml(wo.status)}</span></td>
+            <td><span class="badge badge-${wo.priority.toLowerCase()}">${escapeReportHtml(wo.priority)}</span></td>
+            <td>${escapeReportHtml(wo.part?.name || 'N/A')}</td>
+            <td>${escapeReportHtml(wo.facility?.name || 'N/A')}</td>
             <td>${wo.assignedTo ? 'Assigned' : 'Unassigned'}</td>
             <td>${wo.dueDate ? new Date(wo.dueDate).toLocaleDateString('tr-TR') : 'N/A'}</td>
             <td>${wo.totalCost ? `₺${wo.totalCost.toFixed(2)}` : '-'}</td>
@@ -188,10 +207,21 @@ async function generateMaintenanceReport(
 ): Promise<string> {
     const { companyId, facilityId, filters } = jobData;
 
-    const where: any = { companyId };
-    if (facilityId) {
-        where.part = { system: { facilityId } };
-    }
+    const where: Prisma.MaintenanceRecordWhereInput = {
+        companyId,
+        part: {
+            is: {
+                deletedAt: null,
+                system: {
+                    is: {
+                        deletedAt: null,
+                        ...(facilityId ? { facilityId } : {}),
+                        facility: { is: { deletedAt: null, isActive: true } },
+                    },
+                },
+            },
+        },
+    };
     if (filters?.status) where.status = filters.status;
     if (filters?.dateFrom || filters?.dateTo) {
         where.performedDate = {};
@@ -218,10 +248,10 @@ async function generateMaintenanceReport(
 
     const rows = maintenanceRecords.map(mr => `
         <tr>
-            <td>${mr.part?.name || 'N/A'}</td>
-            <td>${mr.part?.partNumber || 'N/A'}</td>
-            <td>${mr.maintenanceType?.name || 'N/A'}</td>
-            <td><span class="badge badge-${mr.status.toLowerCase()}">${mr.status}</span></td>
+            <td>${escapeReportHtml(mr.part?.name || 'N/A')}</td>
+            <td>${escapeReportHtml(mr.part?.partNumber || 'N/A')}</td>
+            <td>${escapeReportHtml(mr.maintenanceType?.name || 'N/A')}</td>
+            <td><span class="badge badge-${mr.status.toLowerCase()}">${escapeReportHtml(mr.status)}</span></td>
             <td>${new Date(mr.performedDate).toLocaleDateString('tr-TR')}</td>
             <td>${mr.performedById || 'N/A'}</td>
             <td>${mr.runningHoursReading || '-'}</td>
@@ -350,13 +380,13 @@ async function generateInventoryReport(
 
         return `
             <tr>
-                <td>${item.name}</td>
-                <td>${item.partNumber || 'N/A'}</td>
+                <td>${escapeReportHtml(item.name)}</td>
+                <td>${escapeReportHtml(item.partNumber || 'N/A')}</td>
                 <td><span class="badge ${stockClass}">${decimalToString(currentStock)}</span></td>
                 <td>${decimalToString(minimumStock)}</td>
-                <td>${item.unit}</td>
-                <td>${item.location || 'N/A'}</td>
-                <td>${item.supplier?.name || 'N/A'}</td>
+                <td>${escapeReportHtml(item.unit)}</td>
+                <td>${escapeReportHtml(item.location || 'N/A')}</td>
+                <td>${escapeReportHtml(item.supplier?.name || 'N/A')}</td>
             </tr>
         `;
     }).join('');
@@ -407,7 +437,7 @@ async function uploadPDFToStorage(
     companyId: string,
     category: string,
     fileName: string
-): Promise<{ fileKey: string; signedUrl: string }> {
+): Promise<{ fileKey: string; signedUrl: string; signedUrlExpiresAt: Date }> {
     const storage = getStorageService();
     const fileKey = await storage.upload(
         companyId,
@@ -417,9 +447,10 @@ async function uploadPDFToStorage(
         'application/pdf'
     );
 
-    const signedUrl = await storage.getSignedUrl(fileKey, 86400); // 24 hours
+    const signedUrlExpiresAt = new Date(Date.now() + REPORT_SIGNED_URL_TTL_SECONDS * 1_000);
+    const signedUrl = await storage.getSignedUrl(fileKey, REPORT_SIGNED_URL_TTL_SECONDS);
 
-    return { fileKey, signedUrl };
+    return { fileKey, signedUrl, signedUrlExpiresAt };
 }
 
 /**
@@ -453,23 +484,42 @@ async function processPDFJob(job: Job<PDFJobData>): Promise<PDFGenerationResult>
         if (!actor) {
             throw new Error('PDF report actor is not active and approved');
         }
+        if (!isRoleAtLeast(actor.role, UserRole.VIEWER)) {
+            throw new FacilityScopeError(
+                403,
+                'INSUFFICIENT_ROLE',
+                'PDF generation requires at least VIEWER role',
+            );
+        }
 
         let inventoryScope: InventoryReaderScope | undefined;
         if (reportType === 'inventory') {
-            if (!isRoleAtLeast(actor.role, UserRole.VIEWER)) {
+            inventoryScope = await resolveInventoryReaderScope(db, actor, facilityId);
+        } else {
+            if (!facilityId && !isTenantAdmin(actor.role)) {
                 throw new FacilityScopeError(
                     403,
-                    'INSUFFICIENT_ROLE',
-                    'Inventory PDF generation requires at least VIEWER role',
+                    'FACILITY_SCOPE_REQUIRED',
+                    'A facility scope is required for this PDF report',
                 );
             }
-            inventoryScope = await resolveInventoryReaderScope(db, actor, facilityId);
+            if (facilityId) await assertEntityFacilityAccess(db, actor, facilityId);
+        }
+
+        if (
+            reportType === 'custom'
+            && Buffer.byteLength(job.data.htmlContent ?? '', 'utf8') > MAX_PDF_SOURCE_BYTES
+        ) {
+            throw new Error('PDF_REPORT_SOURCE_TOO_LARGE');
         }
 
         await job.updateProgress(10);
 
         // Generate report content
         const reportContent = await generateReportContent(job.data, db, inventoryScope);
+        if (Buffer.byteLength(reportContent, 'utf8') > MAX_PDF_SOURCE_BYTES) {
+            throw new Error('PDF_REPORT_SOURCE_TOO_LARGE');
+        }
 
         await job.updateProgress(40);
 
@@ -484,6 +534,9 @@ async function processPDFJob(job: Job<PDFJobData>): Promise<PDFGenerationResult>
                 ...(facilityId && { 'Facility ID': facilityId.substring(0, 8) + '...' }),
             },
         });
+        if (Buffer.byteLength(htmlContent, 'utf8') > MAX_PDF_SOURCE_BYTES) {
+            throw new Error('PDF_REPORT_SOURCE_TOO_LARGE');
+        }
 
         await job.updateProgress(60);
 
@@ -501,19 +554,12 @@ async function processPDFJob(job: Job<PDFJobData>): Promise<PDFGenerationResult>
         await job.updateProgress(80);
 
         const fileSize = pdfBuffer.length;
-        const isLargeReport = fileSize > LARGE_REPORT_THRESHOLD;
-
-        if (isLargeReport) {
-            logger.warn('Large PDF generated', {
-                jobId: job.id,
-                fileSize,
-                reportType,
-            });
-        }
+        if (fileSize > LARGE_REPORT_THRESHOLD) throw new Error('PDF_REPORT_OUTPUT_TOO_LARGE');
 
         // Upload to storage if configured
         let fileKey: string | undefined;
         let signedUrl: string | undefined;
+        let signedUrlExpiresAt: Date | undefined;
 
         if (storageConfig?.saveToStorage !== false) {
             const fileName = storageConfig?.fileName || `${reportType}-report-${Date.now()}.pdf`;
@@ -522,6 +568,7 @@ async function processPDFJob(job: Job<PDFJobData>): Promise<PDFGenerationResult>
             const uploadResult = await uploadPDFToStorage(pdfBuffer, companyId, category, fileName);
             fileKey = uploadResult.fileKey;
             signedUrl = uploadResult.signedUrl;
+            signedUrlExpiresAt = uploadResult.signedUrlExpiresAt;
 
             // Could save report record to database here
         }
@@ -535,7 +582,6 @@ async function processPDFJob(job: Job<PDFJobData>): Promise<PDFGenerationResult>
             reportType,
             fileSize,
             fileKey,
-            isLargeReport,
             processingTimeMs,
         });
 
@@ -543,6 +589,7 @@ async function processPDFJob(job: Job<PDFJobData>): Promise<PDFGenerationResult>
             success: true,
             fileKey,
             signedUrl,
+            signedUrlExpiresAt,
             fileSize,
             generatedAt: new Date(),
             processingTimeMs,
@@ -629,4 +676,6 @@ export {
     generateInventoryReport,
     uploadPDFToStorage,
     LARGE_REPORT_THRESHOLD,
+    MAX_PDF_SOURCE_BYTES,
+    REPORT_SIGNED_URL_TTL_SECONDS,
 };

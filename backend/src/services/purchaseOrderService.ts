@@ -165,7 +165,10 @@ export const purchaseOrderService = {
     },
     pagination: { page: number; limit: number }
   ) {
-    const where: any = { companyId };
+    const where: Prisma.PurchaseOrderWhereInput = {
+      companyId,
+      facility: { is: { isActive: true, deletedAt: null } },
+    };
     
     if (filters.status) where.status = filters.status;
     if (filters.facilityId) where.facilityId = filters.facilityId;
@@ -176,8 +179,10 @@ export const purchaseOrderService = {
     if (filters.vendorName && filters.canSeeCommercial !== false) where.vendorName = filters.vendorName;
     if (filters.search) {
       where.OR = [
-        { poNumber: { contains: filters.search, mode: 'insensitive' } },
-        ...(filters.canSeeCommercial ? [{ vendorName: { contains: filters.search, mode: 'insensitive' } }] : []),
+        { poNumber: { contains: filters.search, mode: 'insensitive' as const } },
+        ...(filters.canSeeCommercial
+          ? [{ vendorName: { contains: filters.search, mode: 'insensitive' as const } }]
+          : []),
       ];
     }
     if (filters.startDate || filters.endDate) {
@@ -223,7 +228,7 @@ export const purchaseOrderService = {
 
     const facilityIds = [...new Set(items.map((item) => item.facilityId))];
     const facilities = await prisma.facility.findMany({
-      where: { id: { in: facilityIds } },
+      where: { companyId, id: { in: facilityIds }, isActive: true, deletedAt: null },
       select: { id: true, name: true },
     });
     const facilityById = new Map(facilities.map((facility) => [facility.id, facility]));
@@ -238,7 +243,7 @@ export const purchaseOrderService = {
 
   async getById(prisma: TenantPrismaClient, companyId: string, id: string) {
     const po = await prisma.purchaseOrder.findFirst({
-      where: { id, companyId },
+      where: { id, companyId, facility: { is: { isActive: true, deletedAt: null } } },
       include: {
         items: {
           include: {
@@ -256,7 +261,7 @@ export const purchaseOrderService = {
     }
 
     const facility = await prisma.facility.findFirst({
-      where: { id: po.facilityId },
+      where: { id: po.facilityId, companyId, isActive: true, deletedAt: null },
       select: { id: true, name: true },
     });
 
@@ -269,7 +274,10 @@ export const purchaseOrderService = {
     facilityId?: string,
     facilityIds?: string[]
   ) {
-    const where: any = { companyId };
+    const where: Prisma.PurchaseOrderWhereInput = {
+      companyId,
+      facility: { is: { isActive: true, deletedAt: null } },
+    };
     if (facilityId) where.facilityId = facilityId;
     if (facilityIds) where.facilityId = { in: facilityIds };
 
@@ -474,26 +482,6 @@ export const purchaseOrderService = {
 
     logger.info('Purchase order updated', { poId: id, companyId });
     return po;
-  },
-
-  async delete(prisma: TenantPrismaClient, companyId: string, id: string) {
-    const existing = await prisma.purchaseOrder.findFirst({
-      where: { id, companyId }
-    });
-
-    if (!existing) {
-      throw new NotFoundError('Purchase order not found', 'PURCHASE_ORDER_NOT_FOUND');
-    }
-
-    // Only DRAFT can be deleted
-    if (existing.status !== PurchaseOrderStatus.DRAFT) {
-      throw new ConflictError('Only draft purchase orders can be deleted');
-    }
-
-    await prisma.purchaseOrder.delete({ where: { id } });
-
-    logger.info('Purchase order deleted', { poId: id, companyId });
-    return { success: true };
   },
 
   async submit(prisma: TenantPrismaClient, companyId: string, id: string) {

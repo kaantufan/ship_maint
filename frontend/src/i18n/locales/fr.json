@@ -13,6 +13,7 @@
     "submit": "Soumettre",
     "close": "Fermer",
     "skipToContent": "Aller au contenu principal",
+    "classWorkflowDisclaimer": "Suivi de flux uniquement ; ceci ne constitue pas une approbation officielle d’une société de classification.",
     "yes": "Oui",
     "no": "Non",
     "actions": "Actions",
@@ -1755,6 +1756,14 @@
     "uploadedReady": "Manuel téléversé et prêt pour la recherche par IA",
     "uploadedIndexFailed": "Le manuel a été enregistré, mais l’indexation n’a pas pu démarrer. Vous pouvez la relancer depuis la carte du manuel.",
     "uploadedStorageOnly": "Manuel enregistré. Il n’est actuellement pas disponible pour la recherche par IA.",
+    "revision": "Révision {{revision}}",
+    "malwareStatus": {
+      "NOT_SCANNED": "Non analysé",
+      "PENDING": "Analyse de sécurité en attente",
+      "CLEAN": "Analyse de sécurité réussie",
+      "INFECTED": "Fichier dangereux détecté",
+      "FAILED": "Échec de l’analyse de sécurité"
+    },
     "rag": {
       "status": {
         "NOT_INDEXED": "Non indexé",
@@ -1775,7 +1784,8 @@
         "QUEUE_ENQUEUE_FAILED": "La demande d’indexation n’a pas pu être mise en attente.",
         "EXTRACTION_EMPTY": "Aucun texte indexable n’a été trouvé dans ce fichier.",
         "PROCESSING_FAILED": "La dernière tentative d’indexation a échoué.",
-        "LEGACY_CITATION_METADATA_INCOMPLETE": "L’index existant est utilisable ; une réindexation est recommandée pour les citations de pages."
+        "LEGACY_CITATION_METADATA_INCOMPLETE": "L’index existant est utilisable ; une réindexation est recommandée pour les citations de pages.",
+        "MALWARE_SCAN_REQUIRED": "Le document doit réussir l’analyse de sécurité avant l’indexation."
       }
     },
     "categories": {
@@ -3030,5 +3040,24 @@
     "substituteNumberPlaceholder": "P/N alternatif",
     "substituteNote": "Note sur la pièce de substitution",
     "substituteNotePlaceholder": "Notes de compatibilité, informations sur le fabricant..."
+  },
+  "shiftHandover": {
+    "eyebrow": "Opérations",
+    "title": "Passation de quart",
+    "description": "Consultez le créneau du site, les ordres ouverts et la passation qui vous est attribuée.",
+    "listLabel": "Passations de quart",
+    "openWorkOrders": "Ordres de travail ouverts",
+    "acknowledge": "Accuser réception",
+    "acknowledged": "Passation confirmée",
+    "empty": "Aucun quart n’est planifié pour ce site.",
+    "selectFacility": "Sélectionnez un site pour voir les quarts.",
+    "loadFailed": "Impossible de charger les quarts.",
+    "acknowledgeFailed": "Impossible de confirmer cette passation.",
+    "status": {
+      "PLANNED": "Planifié",
+      "ACTIVE": "Actif",
+      "HANDED_OVER": "Transmis",
+      "CLOSED": "Fermé"
+    }
   }
 }

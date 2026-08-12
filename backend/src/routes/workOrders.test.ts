@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Request, Response } from 'express';
+import { UserRole } from '@prisma/client';
 
 // ─── Mocks ────────────────────────────────────────────────────────────
 vi.mock('../config/tenantPrisma', () => ({
@@ -71,6 +72,13 @@ vi.mock('../services/workOrderService', () => {
     const _BusinessRuleError = class extends Error {
         constructor(m: string) { super(m); this.name = 'BusinessRuleError'; }
     };
+    const _WorkOrderAuthorizationError = class extends _BusinessRuleError {
+        readonly code = 'WORK_ORDER_FORBIDDEN';
+        constructor(m = 'Work order completion access denied') {
+            super(m);
+            this.name = 'WorkOrderAuthorizationError';
+        }
+    };
     return {
         createWorkOrder: vi.fn(),
         updateWorkOrder: vi.fn(),
@@ -81,9 +89,13 @@ vi.mock('../services/workOrderService', () => {
         updateWaitingReason: vi.fn(),
         findRepeatIssueAlert: vi.fn(),
         getTechnicianSuggestions: vi.fn(),
+        addWorkOrderChecklistItem: vi.fn(),
+        toggleWorkOrderChecklistItem: vi.fn(),
+        deleteWorkOrderChecklistItem: vi.fn(),
         OptimisticLockError: _OptimisticLockError,
         InvalidStatusTransitionError: _InvalidStatusTransitionError,
-        BusinessRuleError: _BusinessRuleError};
+        BusinessRuleError: _BusinessRuleError,
+        WorkOrderAuthorizationError: _WorkOrderAuthorizationError};
 });
 
 import { getTenantPrisma } from '../config/tenantPrisma';
@@ -98,6 +110,9 @@ import {
     updateWaitingReason,
     findRepeatIssueAlert,
     getTechnicianSuggestions,
+    addWorkOrderChecklistItem,
+    toggleWorkOrderChecklistItem,
+    deleteWorkOrderChecklistItem,
     OptimisticLockError,
     InvalidStatusTransitionError,
     BusinessRuleError} from '../services/workOrderService';
@@ -184,6 +199,35 @@ describe('GET / - list work orders', () => {
         expect(res.body.data).toHaveLength(2);
         expect(res.body.pagination).toBeDefined();
         expect(res.body.pagination.total).toBe(2);
+    });
+
+    it('does not expose assignment or cost fields in requester list responses', async () => {
+        mockPrisma.workOrder.findMany.mockResolvedValue([buildWorkOrder({
+            assignedToId: 'tech-1',
+            assignedToNameSnapshot: 'Ada Tech',
+            assignedTo: { id: 'tech-1', name: 'Ada Tech' },
+            laborCost: 100,
+            otherCost: 25,
+            partsSubtotal: 50,
+            totalCost: 175,
+        })]);
+        mockPrisma.workOrder.count.mockResolvedValue(1);
+        const req = createMockReq({
+            user: createMockUser({ role: UserRole.REQUESTER }),
+            query: {},
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data[0]).not.toHaveProperty('assignedTo');
+        expect(res.body.data[0]).not.toHaveProperty('assignedToId');
+        expect(res.body.data[0]).not.toHaveProperty('assignedToNameSnapshot');
+        expect(res.body.data[0]).not.toHaveProperty('laborCost');
+        expect(res.body.data[0]).not.toHaveProperty('otherCost');
+        expect(res.body.data[0]).not.toHaveProperty('partsSubtotal');
+        expect(res.body.data[0]).not.toHaveProperty('totalCost');
     });
 
     it('should apply filter for TECHNICIAN role users', async () => {
@@ -420,7 +464,7 @@ describe('GET /:id - get work order detail', () => {
                 createdAt: new Date(),
             }],
             stockMovements: [],
-        } as any);
+        });
         mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
 
         const req = createMockReq({ user: createMockUser(), params: { id: 'wo-1' } });
@@ -433,6 +477,41 @@ describe('GET /:id - get work order detail', () => {
         expect(JSON.stringify(res.body)).not.toContain('private-storage-key');
         const query = mockPrisma.workOrder.findFirst.mock.calls[0][0];
         expect(query.include.documents.select).not.toHaveProperty('filePath');
+    });
+
+    it('does not expose assignment or cost fields in requester detail responses', async () => {
+        const wo = buildWorkOrder({
+            id: 'wo-1',
+            facilityId: 'facility-1',
+            assignedToId: 'tech-1',
+            assignedToNameSnapshot: 'Ada Tech',
+            assignedTo: { id: 'tech-1', name: 'Ada Tech' },
+            laborCost: 100,
+            otherCost: 25,
+            partsSubtotal: 50,
+            totalCost: 175,
+            checklist: [],
+            documents: [],
+            stockMovements: [],
+        });
+        mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
+        mockPrisma.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+        const req = createMockReq({
+            user: createMockUser({ role: UserRole.REQUESTER }),
+            params: { id: 'wo-1' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data).not.toHaveProperty('assignedTo');
+        expect(res.body.data).not.toHaveProperty('assignedToId');
+        expect(res.body.data).not.toHaveProperty('assignedToNameSnapshot');
+        expect(res.body.data).not.toHaveProperty('laborCost');
+        expect(res.body.data).not.toHaveProperty('otherCost');
+        expect(res.body.data).not.toHaveProperty('partsSubtotal');
+        expect(res.body.data).not.toHaveProperty('totalCost');
     });
 
     it('should return 404 when work order not found', async () => {
@@ -917,11 +996,8 @@ describe('POST /:id/checklist - add checklist item', () => {
     const handler = getRouteHandler(router, 'post', '/:id/checklist');
 
     it('should add checklist item successfully', async () => {
-        const wo = buildWorkOrder({ id: 'wo-1' });
-        mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
-        mockPrisma.workOrderChecklist.findFirst.mockResolvedValue({ sortOrder: 3 });
         const newItem = { id: 'cl-1', description: 'Check valve', sortOrder: 4, isCompleted: false };
-        mockPrisma.workOrderChecklist.create.mockResolvedValue(newItem);
+        vi.mocked(addWorkOrderChecklistItem).mockResolvedValue(newItem as never);
 
         const req = createMockReq({
             user: createMockUser(),
@@ -933,13 +1009,16 @@ describe('POST /:id/checklist - add checklist item', () => {
 
         expect(res.statusCode).toBe(201);
         expect(res.body.data).toEqual(newItem);
+        expect(addWorkOrderChecklistItem).toHaveBeenCalledWith(
+            mockPrisma,
+            'wo-1',
+            'Check valve',
+            expect.any(Object),
+        );
     });
 
     it('should start sort order at 1 when no existing items', async () => {
-        const wo = buildWorkOrder({ id: 'wo-1' });
-        mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
-        mockPrisma.workOrderChecklist.findFirst.mockResolvedValue(null);
-        mockPrisma.workOrderChecklist.create.mockResolvedValue({ id: 'cl-1', sortOrder: 1 });
+        vi.mocked(addWorkOrderChecklistItem).mockResolvedValue({ id: 'cl-1', sortOrder: 1 } as never);
 
         const req = createMockReq({
             user: createMockUser(),
@@ -949,12 +1028,11 @@ describe('POST /:id/checklist - add checklist item', () => {
 
         await handler(req, res);
 
-        const createArgs = mockPrisma.workOrderChecklist.create.mock.calls[0][0];
-        expect(createArgs.data.sortOrder).toBe(1);
+        expect(res.body.data.sortOrder).toBe(1);
     });
 
     it('should return 404 when work order not found', async () => {
-        mockPrisma.workOrder.findFirst.mockResolvedValue(null);
+        vi.mocked(addWorkOrderChecklistItem).mockRejectedValue(new BusinessRuleError('Work order not found'));
 
         const req = createMockReq({
             user: createMockUser(),
@@ -989,11 +1067,12 @@ describe('PATCH /:id/checklist/:checklistId - toggle checklist item', () => {
     const handler = getRouteHandler(router, 'patch', '/:id/checklist/:checklistId');
 
     it('should toggle item from incomplete to complete', async () => {
-        const wo = buildWorkOrder({ id: 'wo-1' });
         const item = { id: 'cl-1', workOrderId: 'wo-1', isCompleted: false, completedById: null };
-        mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
-        mockPrisma.workOrderChecklist.findFirst.mockResolvedValue(item);
-        mockPrisma.workOrderChecklist.update.mockResolvedValue({ ...item, isCompleted: true, completedById: 'user-1' });
+        vi.mocked(toggleWorkOrderChecklistItem).mockResolvedValue({
+            ...item,
+            isCompleted: true,
+            completedById: 'user-1',
+        } as never);
 
         const req = createMockReq({
             user: createMockUser(),
@@ -1003,17 +1082,17 @@ describe('PATCH /:id/checklist/:checklistId - toggle checklist item', () => {
         await handler(req, res);
 
         expect(res.statusCode).toBe(200);
-        const updateArgs = mockPrisma.workOrderChecklist.update.mock.calls[0][0];
-        expect(updateArgs.data.isCompleted).toBe(true);
-        expect(updateArgs.data.completedById).toBe('user-1');
+        expect(res.body.data.isCompleted).toBe(true);
+        expect(res.body.data.completedById).toBe('user-1');
     });
 
     it('should toggle item from complete to incomplete', async () => {
-        const wo = buildWorkOrder({ id: 'wo-1' });
         const item = { id: 'cl-1', workOrderId: 'wo-1', isCompleted: true, completedById: 'user-1' };
-        mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
-        mockPrisma.workOrderChecklist.findFirst.mockResolvedValue(item);
-        mockPrisma.workOrderChecklist.update.mockResolvedValue({ ...item, isCompleted: false, completedById: null });
+        vi.mocked(toggleWorkOrderChecklistItem).mockResolvedValue({
+            ...item,
+            isCompleted: false,
+            completedById: null,
+        } as never);
 
         const req = createMockReq({
             user: createMockUser(),
@@ -1023,13 +1102,12 @@ describe('PATCH /:id/checklist/:checklistId - toggle checklist item', () => {
         await handler(req, res);
 
         expect(res.statusCode).toBe(200);
-        const updateArgs = mockPrisma.workOrderChecklist.update.mock.calls[0][0];
-        expect(updateArgs.data.isCompleted).toBe(false);
-        expect(updateArgs.data.completedById).toBeNull();
+        expect(res.body.data.isCompleted).toBe(false);
+        expect(res.body.data.completedById).toBeNull();
     });
 
     it('should return 404 when work order not found', async () => {
-        mockPrisma.workOrder.findFirst.mockResolvedValue(null);
+        vi.mocked(toggleWorkOrderChecklistItem).mockRejectedValue(new BusinessRuleError('Work order not found'));
 
         const req = createMockReq({
             user: createMockUser(),
@@ -1043,8 +1121,7 @@ describe('PATCH /:id/checklist/:checklistId - toggle checklist item', () => {
     });
 
     it('should return 404 when checklist item not found', async () => {
-        mockPrisma.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ id: 'wo-1' }));
-        mockPrisma.workOrderChecklist.findFirst.mockResolvedValue(null);
+        vi.mocked(toggleWorkOrderChecklistItem).mockRejectedValue(new BusinessRuleError('Checklist item not found'));
 
         const req = createMockReq({
             user: createMockUser(),
@@ -1062,8 +1139,7 @@ describe('DELETE /:id/checklist/:checklistId - delete checklist item', () => {
     const handler = getRouteHandler(router, 'delete', '/:id/checklist/:checklistId');
 
     it('binds the child item to the authorized parent work order', async () => {
-        mockPrisma.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ id: 'wo-1' }));
-        mockPrisma.workOrderChecklist.deleteMany.mockResolvedValue({ count: 1 });
+        vi.mocked(deleteWorkOrderChecklistItem).mockResolvedValue({ count: 1 } as never);
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'wo-1', checklistId: 'cl-1' },
@@ -1072,15 +1148,17 @@ describe('DELETE /:id/checklist/:checklistId - delete checklist item', () => {
 
         await handler(req, res);
 
-        expect(mockPrisma.workOrderChecklist.deleteMany).toHaveBeenCalledWith({
-            where: { id: 'cl-1', workOrderId: 'wo-1' },
-        });
+        expect(deleteWorkOrderChecklistItem).toHaveBeenCalledWith(
+            mockPrisma,
+            'wo-1',
+            'cl-1',
+            expect.any(Object),
+        );
         expect(res.statusCode).toBe(200);
     });
 
     it('does not delete a checklist item from another work order', async () => {
-        mockPrisma.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ id: 'wo-1' }));
-        mockPrisma.workOrderChecklist.deleteMany.mockResolvedValue({ count: 0 });
+        vi.mocked(deleteWorkOrderChecklistItem).mockRejectedValue(new BusinessRuleError('Checklist item not found'));
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'wo-1', checklistId: 'cl-from-other-wo' },
@@ -1090,7 +1168,7 @@ describe('DELETE /:id/checklist/:checklistId - delete checklist item', () => {
         await handler(req, res);
 
         expect(res.statusCode).toBe(404);
-        expect(res.body.error.code).toBe('CHECKLIST_ITEM_NOT_FOUND');
+        expect(res.body.error).toBe('Checklist item not found');
     });
 });
 

@@ -16,7 +16,10 @@ const socketMocks = vi.hoisted(() => ({
     isSocketSessionRevoked: vi.fn().mockResolvedValue(false),
     findRevokedSocketTokenHashes: vi.fn().mockResolvedValue(new Set()),
     isSocketRevocationStoreAvailable: vi.fn().mockReturnValue(true),
-    canAccessWorkOrderRoom: vi.fn().mockResolvedValue(true),
+    resolveWorkOrderRealtimeScope: vi.fn(),
+    withLockedWorkOrderAccess: vi.fn(),
+    commentCreate: vi.fn(),
+    legacyCreateComment: vi.fn(),
     publish: vi.fn().mockResolvedValue(true),
     registerRemoteRevocation: vi.fn(),
 }));
@@ -37,7 +40,12 @@ vi.mock('./middleware/socketAuth', () => ({
     isSocketRevocationStoreAvailable: socketMocks.isSocketRevocationStoreAvailable,
     canViewComments: vi.fn().mockReturnValue(true),
     canPostComment: vi.fn().mockReturnValue(true),
-    canAccessWorkOrderRoom: socketMocks.canAccessWorkOrderRoom,
+    resolveWorkOrderRealtimeScope: socketMocks.resolveWorkOrderRealtimeScope,
+    withLockedWorkOrderAccess: socketMocks.withLockedWorkOrderAccess,
+}));
+
+vi.mock('../services/workOrderCommentService', () => ({
+    createComment: socketMocks.legacyCreateComment,
 }));
 
 vi.mock('../services/cacheInvalidator', () => ({
@@ -142,8 +150,22 @@ describe('disconnectPersonnelSockets', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         socketMocks.io.sockets.sockets.clear();
-        socketMocks.canAccessWorkOrderRoom.mockResolvedValue(true);
+        socketMocks.resolveWorkOrderRealtimeScope.mockImplementation((user, workOrderId) => Promise.resolve({
+            companyId: user.companyId,
+            facilityId: 'facility-1',
+            userId: user.userId,
+            workOrderId,
+        }));
         socketMocks.isSocketSessionRevoked.mockResolvedValue(false);
+        socketMocks.commentCreate.mockResolvedValue({ id: 'comment-1', content: 'locked comment' });
+        socketMocks.legacyCreateComment.mockResolvedValue({ id: 'legacy-comment' });
+        socketMocks.withLockedWorkOrderAccess.mockImplementation((_user, workOrderId, _role, operation) => operation({
+            workOrderComment: { create: socketMocks.commentCreate },
+        }, {
+            workOrderId,
+            facilityId: 'facility-1',
+            actor: { id: 'user-room', name: 'user-room', role: UserRole.TECHNICIAN },
+        }));
         socketMocks.findRevokedSocketTokenHashes.mockResolvedValue(new Set());
         socketMocks.isSocketRevocationStoreAvailable.mockReturnValue(true);
         socketMocks.refreshSocketPrincipals.mockResolvedValue(new Map());
@@ -300,7 +322,7 @@ describe('disconnectPersonnelSockets', () => {
         expect(socket.emit).toHaveBeenCalledWith('auth:revoked', {
             reason: 'authorization-changed',
         });
-        expect(socketMocks.canAccessWorkOrderRoom).not.toHaveBeenCalled();
+        expect(socketMocks.resolveWorkOrderRealtimeScope).not.toHaveBeenCalled();
     });
 
     it('rejects handshakes deterministically while the revocation authority is unavailable', async () => {
@@ -359,5 +381,75 @@ describe('disconnectPersonnelSockets', () => {
         expect(socketMocks.refreshSocketPrincipals).not.toHaveBeenCalled();
         expect(socketMocks.isSocketSessionRevoked).not.toHaveBeenCalled();
         expect(socketMocks.findRevokedSocketTokenHashes).not.toHaveBeenCalled();
+    });
+
+    it('joins company, user and facility scoped rooms without exposing a global work-order room', async () => {
+        const user = authData('user-room');
+        const socket = createSocket('socket-room');
+        await authenticateAndConnect(socket, user);
+
+        expect(socket.join).toHaveBeenCalledWith('tenant:company-1:user:user-room');
+
+        const workOrderId = '11111111-1111-4111-8111-111111111111';
+        await socket.handlers.get('join:workorder')!(workOrderId);
+
+        expect(socket.join).toHaveBeenCalledWith(
+            `tenant:company-1:facility:facility-1:wo:${workOrderId}`,
+        );
+        expect(socket.join).not.toHaveBeenCalledWith(`wo:${workOrderId}`);
+        expect(socket.emit).toHaveBeenCalledWith('joined', {
+            room: `tenant:company-1:facility:facility-1:wo:${workOrderId}`,
+            workOrderId,
+        });
+    });
+
+    it('removes a socket from its scoped work-order room when membership is revoked', async () => {
+        const user = authData('user-revoked');
+        const socket = createSocket('socket-revoked');
+        await authenticateAndConnect(socket, user);
+        const workOrderId = '22222222-2222-4222-8222-222222222222';
+        await socket.handlers.get('join:workorder')!(workOrderId);
+        socketMocks.resolveWorkOrderRealtimeScope.mockResolvedValueOnce(null);
+
+        await socket.handlers.get('comment:typing')!({ workOrderId, isTyping: true });
+
+        const room = `tenant:company-1:facility:facility-1:wo:${workOrderId}`;
+        expect(socket.leave).toHaveBeenCalledWith(room);
+        expect(socket.rooms.has(room)).toBe(false);
+        expect(socket.emit).toHaveBeenCalledWith('error', {
+            code: 'FORBIDDEN',
+            message: 'Cannot access this work order',
+        });
+    });
+
+    it('creates a socket comment only inside the locked live-authorization callback', async () => {
+        const user = authData('user-room');
+        const socket = createSocket('socket-comment');
+        await authenticateAndConnect(socket, user);
+        const workOrderId = '33333333-3333-4333-8333-333333333333';
+        await socket.handlers.get('join:workorder')!(workOrderId);
+
+        await socket.handlers.get('comment:send')!({ workOrderId, content: 'locked comment' });
+
+        expect(socketMocks.withLockedWorkOrderAccess).toHaveBeenCalledWith(
+            expect.objectContaining({ userId: 'user-room', companyId: 'company-1' }),
+            workOrderId,
+            UserRole.TECHNICIAN,
+            expect.any(Function),
+        );
+        expect(socketMocks.commentCreate).toHaveBeenCalledWith({
+            data: {
+                companyId: 'company-1',
+                workOrderId,
+                userId: 'user-room',
+                userNameSnapshot: 'user-room',
+                content: 'locked comment',
+                attachments: [],
+            },
+            include: {
+                user: { select: { id: true, name: true, email: true } },
+            },
+        });
+        expect(socketMocks.legacyCreateComment).not.toHaveBeenCalled();
     });
 });

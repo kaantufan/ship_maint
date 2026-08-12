@@ -13,6 +13,7 @@
     "submit": "إرسال",
     "close": "إغلاق",
     "skipToContent": "الانتقال إلى المحتوى الرئيسي",
+    "classWorkflowDisclaimer": "هذا لتتبع سير العمل فقط، وليس موافقة رسمية من هيئة التصنيف.",
     "yes": "نعم",
     "no": "لا",
     "actions": "إجراءات",
@@ -1704,6 +1705,14 @@
     "uploadedReady": "تم رفع الدليل وأصبح جاهزًا للبحث بالذكاء الاصطناعي",
     "uploadedIndexFailed": "تم حفظ الدليل، لكن تعذر بدء الفهرسة. يمكنك إعادة المحاولة من بطاقة الدليل.",
     "uploadedStorageOnly": "تم حفظ الدليل. وهو غير متاح حاليًا للبحث بالذكاء الاصطناعي.",
+    "revision": "المراجعة {{revision}}",
+    "malwareStatus": {
+      "NOT_SCANNED": "لم يُفحص",
+      "PENDING": "فحص الأمان قيد الانتظار",
+      "CLEAN": "اجتاز فحص الأمان",
+      "INFECTED": "تم اكتشاف ملف غير آمن",
+      "FAILED": "فشل فحص الأمان"
+    },
     "rag": {
       "status": {
         "NOT_INDEXED": "غير مفهرس",
@@ -1724,7 +1733,8 @@
         "QUEUE_ENQUEUE_FAILED": "تعذرت إضافة طلب الفهرسة إلى قائمة الانتظار.",
         "EXTRACTION_EMPTY": "لم يُعثر على نص قابل للفهرسة في هذا الملف.",
         "PROCESSING_FAILED": "فشلت آخر محاولة للفهرسة.",
-        "LEGACY_CITATION_METADATA_INCOMPLETE": "الفهرس الحالي قابل للاستخدام؛ يوصى بإعادة الفهرسة لإظهار مراجع الصفحات."
+        "LEGACY_CITATION_METADATA_INCOMPLETE": "الفهرس الحالي قابل للاستخدام؛ يوصى بإعادة الفهرسة لإظهار مراجع الصفحات.",
+        "MALWARE_SCAN_REQUIRED": "يجب أن يجتاز المستند فحص الأمان قبل فهرسته."
       }
     },
     "categories": {
@@ -2979,5 +2989,24 @@
     "substituteNumberPlaceholder": "رقم قطعة بديل",
     "substituteNote": "ملاحظة القطعة البديلة",
     "substituteNotePlaceholder": "ملاحظات التوافق، معلومات الشركة المصنّعة..."
+  },
+  "shiftHandover": {
+    "eyebrow": "العمليات",
+    "title": "تسليم المناوبة",
+    "description": "راجع فترة المناوبة في المنشأة وأوامر العمل المفتوحة والتسليم المعيّن لك.",
+    "listLabel": "تسليمات المناوبة",
+    "openWorkOrders": "أوامر العمل المفتوحة",
+    "acknowledge": "تأكيد التسليم",
+    "acknowledged": "تم تأكيد التسليم",
+    "empty": "لا توجد مناوبات مجدولة لهذه المنشأة.",
+    "selectFacility": "اختر منشأة لعرض المناوبات.",
+    "loadFailed": "تعذر تحميل المناوبات.",
+    "acknowledgeFailed": "تعذر تأكيد هذا التسليم.",
+    "status": {
+      "PLANNED": "مجدولة",
+      "ACTIVE": "نشطة",
+      "HANDED_OVER": "تم التسليم",
+      "CLOSED": "مغلقة"
+    }
   }
 }

@@ -1,0 +1,97 @@
+/**
+ * The backend still compiles with TypeScript's legacy Node resolver while the
+ * shared runtime package uses modern conditional exports. Keep this bridge as
+ * types-only metadata; runtime code still resolves the reproducible
+ * `@neryth/shared/mobile` file dependency and consumes its actual Zod schemas.
+ */
+declare module '@neryth/shared/mobile' {
+    export const canonicalMobileJson:
+        typeof import('../../../shared/dist/types/mobile/signing').canonicalMobileJson;
+    export const mobileOperationSigningBytes:
+        typeof import('../../../shared/dist/types/mobile/signing').mobileOperationSigningBytes;
+    export const mobileOperationSigningText:
+        typeof import('../../../shared/dist/types/mobile/signing').mobileOperationSigningText;
+    export type CanonicalJsonValue =
+        import('../../../shared/dist/types/mobile/signing').CanonicalJsonValue;
+    export const FacilityCapabilityManifestSchema:
+        typeof import('../../../shared/dist/types/mobile/index').FacilityCapabilityManifestSchema;
+    export const MobilePrincipalSnapshotSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobilePrincipalSnapshotSchema;
+    export const OfflineAuthorizationLeaseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').OfflineAuthorizationLeaseSchema;
+    export const MobilePushRegistrationSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobilePushRegistrationSchema;
+    export const MobileSyncBatchRequestSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileSyncBatchRequestSchema;
+    export const MobileSyncBatchStatusRequestSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileSyncBatchStatusRequestSchema;
+    export const MobileSyncChangesRequestSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileSyncChangesRequestSchema;
+    export const MobileAttachmentInitRequestSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileAttachmentInitRequestSchema;
+    export const MobileAttachmentCompleteRequestSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileAttachmentCompleteRequestSchema;
+    export const MobileDeletionRequestCreateSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileDeletionRequestCreateSchema;
+    export const MobileDeletionRequestQuerySchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileDeletionRequestQuerySchema;
+    export const MobileFieldRequestCreateSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileFieldRequestCreateSchema;
+    export const MobileFieldListQuerySchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileFieldListQuerySchema;
+    export const MobileAssetSearchQuerySchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileAssetSearchQuerySchema;
+    export const MobileInboxQuerySchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileInboxQuerySchema;
+    export const MobileSyncRecoveryCommandSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileSyncRecoveryCommandSchema;
+    export const MobileSyncRecoveryCommandResponseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileSyncRecoveryCommandResponseSchema;
+    export const MobileMyWorkQuerySchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileMyWorkQuerySchema;
+    export const MobileMyWorkSnapshotPayloadSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileMyWorkSnapshotPayloadSchema;
+    export const MobileContextualQrRequestSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileContextualQrRequestSchema;
+    export const MobileWorkOrderCommandSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileWorkOrderCommandSchema;
+    export const MobileDeepLinkAuthorizationRequestSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileDeepLinkAuthorizationRequestSchema;
+    export const MobilePushPayloadSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobilePushPayloadSchema;
+    export const MobileRealtimeAuthRefreshSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileRealtimeAuthRefreshSchema;
+    export const MobileRealtimeSubscriptionSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileRealtimeSubscriptionSchema;
+
+    export type MobileSyncBatchRequest =
+        import('../../../shared/dist/types/mobile/index').MobileSyncBatchRequest;
+    export type MobileOperationEnvelope =
+        import('../../../shared/dist/types/mobile/index').MobileOperationEnvelope;
+    export type MobileAttachmentInitRequest =
+        import('../../../shared/dist/types/mobile/index').MobileAttachmentInitRequest;
+    export type MobileAttachmentCompleteRequest =
+        import('../../../shared/dist/types/mobile/index').MobileAttachmentCompleteRequest;
+    export type MobileFieldRequestCreate =
+        import('../../../shared/dist/types/mobile/index').MobileFieldRequestCreate;
+    export type MobileFieldListQuery =
+        import('../../../shared/dist/types/mobile/index').MobileFieldListQuery;
+    export type MobileAssetSearchQuery =
+        import('../../../shared/dist/types/mobile/index').MobileAssetSearchQuery;
+    export type MobileInboxQuery =
+        import('../../../shared/dist/types/mobile/index').MobileInboxQuery;
+    export type MobileSyncRecoveryCommand =
+        import('../../../shared/dist/types/mobile/index').MobileSyncRecoveryCommand;
+    export type MobileMyWorkQuery =
+        import('../../../shared/dist/types/mobile/index').MobileMyWorkQuery;
+    export type MobileContextualQrRequest =
+        import('../../../shared/dist/types/mobile/index').MobileContextualQrRequest;
+    export type MobileWorkOrderCommand =
+        import('../../../shared/dist/types/mobile/index').MobileWorkOrderCommand;
+    export type MobileDeepLinkAuthorizationRequest =
+        import('../../../shared/dist/types/mobile/index').MobileDeepLinkAuthorizationRequest;
+    export type MobilePushPayload =
+        import('../../../shared/dist/types/mobile/index').MobilePushPayload;
+    export type MobileRealtimeSubscription =
+        import('../../../shared/dist/types/mobile/index').MobileRealtimeSubscription;
+}

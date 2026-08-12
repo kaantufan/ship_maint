@@ -11,6 +11,14 @@ const mocks = vi.hoisted(() => ({
     isAccessTokenRevokedStrict: vi.fn(),
     isAccessTokenHashRevokedStrict: vi.fn(),
     findRevokedAccessTokenHashes: vi.fn().mockResolvedValue(new Set()),
+    assertWorkOrderAccess: vi.fn().mockResolvedValue(true),
+    resolveWorkOrderParent: vi.fn(),
+    workOrderFindFirst: vi.fn(),
+    facilityFindFirst: vi.fn(),
+    liveUserFindFirst: vi.fn(),
+    assignmentFindFirst: vi.fn(),
+    queryRaw: vi.fn(),
+    transaction: vi.fn(),
 }));
 
 vi.mock('jsonwebtoken', () => ({
@@ -26,7 +34,11 @@ vi.mock('../../config/tenantPrisma', () => ({
 }));
 
 vi.mock('../../middleware/facilityAccess', () => ({
-    assertWorkOrderAccess: vi.fn().mockResolvedValue(true),
+    assertWorkOrderAccess: mocks.assertWorkOrderAccess,
+}));
+
+vi.mock('../../services/facilityScopeService', () => ({
+    resolveWorkOrderParent: mocks.resolveWorkOrderParent,
 }));
 
 vi.mock('../../services/authService', () => ({
@@ -39,7 +51,12 @@ vi.mock('../../services/authService', () => ({
     },
 }));
 
-import { refreshSocketUser, verifySocketToken } from './socketAuth';
+import {
+    refreshSocketUser,
+    resolveWorkOrderRealtimeScope,
+    verifySocketToken,
+    withLockedWorkOrderAccess,
+} from './socketAuth';
 
 function currentUser(overrides: Record<string, unknown> = {}) {
     return {
@@ -80,7 +97,34 @@ describe('socket authorization refresh', () => {
         mocks.isAccessTokenHashRevokedStrict.mockResolvedValue(false);
         mocks.getTenantPrisma.mockReturnValue({
             user: { findFirst: mocks.findFirst },
+            workOrder: { findFirst: mocks.workOrderFindFirst },
+            $transaction: mocks.transaction,
         });
+        mocks.assertWorkOrderAccess.mockResolvedValue(true);
+        mocks.workOrderFindFirst.mockResolvedValue({
+            id: '11111111-1111-4111-8111-111111111111',
+            facilityId: 'facility-1',
+        });
+        mocks.resolveWorkOrderParent.mockResolvedValue({
+            id: '11111111-1111-4111-8111-111111111111',
+            facilityId: 'facility-1',
+            assignedToId: 'user-1',
+        });
+        mocks.facilityFindFirst.mockResolvedValue({ id: 'facility-1' });
+        mocks.liveUserFindFirst.mockResolvedValue({
+            id: 'user-1',
+            name: 'User',
+            role: UserRole.TECHNICIAN,
+        });
+        mocks.assignmentFindFirst.mockResolvedValue({ id: 'assignment-1' });
+        mocks.queryRaw.mockResolvedValue([]);
+        mocks.transaction.mockImplementation(async (operation) => operation({
+            $queryRaw: mocks.queryRaw,
+            workOrder: { findFirst: mocks.workOrderFindFirst },
+            facility: { findFirst: mocks.facilityFindFirst },
+            user: { findFirst: mocks.liveUserFindFirst },
+            facilityAssignment: { findFirst: mocks.assignmentFindFirst },
+        }));
     });
 
     it('returns a durable user revision from the database snapshot', async () => {
@@ -231,5 +275,77 @@ describe('socket authorization refresh', () => {
         await expect(verifySocketToken('logged-out-token')).resolves.toBeNull();
         expect(mocks.verify).toHaveBeenCalledWith('logged-out-token', 'test-secret');
         expect(mocks.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('resolves a tenant and facility scoped realtime room only after current access revalidation', async () => {
+        const user = await refreshSocketUser({ userId: 'user-1', companyId: 'company-1' });
+
+        await expect(resolveWorkOrderRealtimeScope(user!, '11111111-1111-4111-8111-111111111111'))
+            .resolves.toEqual({
+                companyId: 'company-1',
+                facilityId: 'facility-1',
+                userId: 'user-1',
+                workOrderId: '11111111-1111-4111-8111-111111111111',
+            });
+        expect(mocks.getTenantPrisma).toHaveBeenCalledWith('company-1');
+        expect(mocks.resolveWorkOrderParent).toHaveBeenCalledWith(
+            expect.any(Object),
+            { id: 'user-1', role: UserRole.TECHNICIAN, companyId: 'company-1' },
+            '11111111-1111-4111-8111-111111111111',
+        );
+        expect(mocks.assertWorkOrderAccess).not.toHaveBeenCalled();
+    });
+
+    it('fails closed when the work order disappeared or facility membership was revoked', async () => {
+        const user = await refreshSocketUser({ userId: 'user-1', companyId: 'company-1' });
+        mocks.resolveWorkOrderParent.mockRejectedValueOnce(new Error('facility revoked'));
+        await expect(resolveWorkOrderRealtimeScope(user!, '11111111-1111-4111-8111-111111111111'))
+            .resolves.toBeNull();
+
+        mocks.resolveWorkOrderParent.mockRejectedValueOnce(new Error('work order deleted'));
+        await expect(resolveWorkOrderRealtimeScope(user!, '11111111-1111-4111-8111-111111111111'))
+            .resolves.toBeNull();
+    });
+
+    it('locks the work-order boundary and rechecks the live writer before its callback', async () => {
+        const user = await refreshSocketUser({ userId: 'user-1', companyId: 'company-1' });
+        const operation = vi.fn().mockResolvedValue('created');
+
+        await expect(withLockedWorkOrderAccess(
+            user!,
+            '11111111-1111-4111-8111-111111111111',
+            UserRole.TECHNICIAN,
+            operation,
+        )).resolves.toBe('created');
+
+        expect(mocks.transaction).toHaveBeenCalledOnce();
+        expect(mocks.queryRaw).toHaveBeenCalledTimes(5);
+        expect(operation).toHaveBeenCalledWith(
+            expect.objectContaining({ workOrder: expect.any(Object) }),
+            expect.objectContaining({
+                workOrderId: '11111111-1111-4111-8111-111111111111',
+                facilityId: 'facility-1',
+                actor: expect.objectContaining({ id: 'user-1', role: UserRole.TECHNICIAN }),
+            }),
+        );
+    });
+
+    it('rejects a live role downgrade inside the same transaction before the callback', async () => {
+        const user = await refreshSocketUser({ userId: 'user-1', companyId: 'company-1' });
+        mocks.liveUserFindFirst.mockResolvedValueOnce({
+            id: 'user-1',
+            name: 'User',
+            role: UserRole.VIEWER,
+        });
+        const operation = vi.fn();
+
+        await expect(withLockedWorkOrderAccess(
+            user!,
+            '11111111-1111-4111-8111-111111111111',
+            UserRole.TECHNICIAN,
+            operation,
+        )).rejects.toMatchObject({ code: 'WORK_ORDER_COMMENT_FORBIDDEN', statusCode: 403 });
+        expect(operation).not.toHaveBeenCalled();
+        expect(mocks.assignmentFindFirst).not.toHaveBeenCalled();
     });
 });

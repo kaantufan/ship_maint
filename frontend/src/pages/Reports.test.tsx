@@ -67,6 +67,8 @@ vi.mock('react-i18next', () => ({
 }));
 
 import Reports, {
+    ClientReportExportLimitError,
+    MAX_CLIENT_EXPORT_BYTES,
     formatFileSize,
     formatSavedReportDate,
     normalizeGeneratedReport,
@@ -213,6 +215,33 @@ describe('Reports response normalization', () => {
         expect(metricsCSV).toBe('"label","value"\n"Status","Ready"');
         expect(titleCSV).toBe('"title"\n"Empty but exportable"');
         expect(`${metricsCSV}${titleCSV}`).not.toContain('NaN');
+    });
+
+    it.each(['=', '+', '-', '@', '\t', '\r'])('neutralizes spreadsheet formulas beginning with %j', (prefix) => {
+        const csv = serializeGeneratedReport({
+            title: 'Formula test',
+            summary: {},
+            reportData: {},
+            metrics: [],
+            rows: [{ value: `${prefix}cmd|calc` }],
+            columns: ['value'],
+        }, 'csv');
+
+        expect(csv).toBe(`"value"\n"'${prefix}cmd|calc"`);
+    });
+
+    it('rejects oversized local CSV and JSON downloads', () => {
+        const result = {
+            title: 'Oversized report',
+            summary: {},
+            reportData: {},
+            metrics: [],
+            rows: [{ value: 'x'.repeat(MAX_CLIENT_EXPORT_BYTES) }],
+            columns: ['value'],
+        };
+
+        expect(() => serializeGeneratedReport(result, 'csv')).toThrow(ClientReportExportLimitError);
+        expect(() => serializeGeneratedReport(result, 'json')).toThrow(ClientReportExportLimitError);
     });
 });
 

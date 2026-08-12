@@ -1,13 +1,12 @@
 import { io, Socket } from 'socket.io-client';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
-import { useAuthStore } from '@store/authStore';
 
 const SOCKET_URL = process.env.EXPO_PUBLIC_SOCKET_URL || 'https://api.neryth.app';
 
 interface ServerToClientEvents {
   'comment:new': (data: CommentEvent) => void;
-  'comment:typing': (data: TypingEvent) => void;
+  'user:typing': (data: TypingEvent) => void;
   'workOrder:updated': (data: WorkOrderUpdateEvent) => void;
   'notification:new': (data: NotificationEvent) => void;
   'user:presence': (data: PresenceEvent) => void;
@@ -17,8 +16,8 @@ interface ServerToClientEvents {
 }
 
 interface ClientToServerEvents {
-  'comment:join': (workOrderId: string) => void;
-  'comment:leave': (workOrderId: string) => void;
+  'join:workorder': (workOrderId: string) => void;
+  'leave:workorder': (workOrderId: string) => void;
   'comment:send': (data: SendCommentData) => void;
   'comment:typing': (data: TypingData) => void;
   'user:presence': (status: 'online' | 'away' | 'offline') => void;
@@ -82,6 +81,13 @@ interface Attachment {
   name: string;
   size?: number;
 }
+
+export const SOCKET_EVENTS = Object.freeze({
+  joinWorkOrder: 'join:workorder',
+  leaveWorkOrder: 'leave:workorder',
+  sendTyping: 'comment:typing',
+  receiveTyping: 'user:typing',
+} as const);
 
 class SocketService {
   private socket: Socket<ServerToClientEvents, ClientToServerEvents> | null = null;
@@ -193,7 +199,7 @@ class SocketService {
   joinWorkOrder(workOrderId: string): void {
     if (!this.socket?.connected) return;
     this.currentWorkOrderId = workOrderId;
-    this.socket.emit('comment:join', workOrderId);
+    this.socket.emit(SOCKET_EVENTS.joinWorkOrder, workOrderId);
   }
 
   leaveWorkOrder(workOrderId: string): void {
@@ -201,7 +207,7 @@ class SocketService {
     if (this.currentWorkOrderId === workOrderId) {
       this.currentWorkOrderId = null;
     }
-    this.socket.emit('comment:leave', workOrderId);
+    this.socket.emit(SOCKET_EVENTS.leaveWorkOrder, workOrderId);
   }
 
   sendComment(data: SendCommentData): void {
@@ -213,7 +219,7 @@ class SocketService {
 
   sendTyping(workOrderId: string, isTyping: boolean): void {
     if (!this.socket?.connected) return;
-    this.socket.emit('comment:typing', { workOrderId, isTyping });
+    this.socket.emit(SOCKET_EVENTS.sendTyping, { workOrderId, isTyping });
   }
 
   onNewComment(callback: (data: CommentEvent) => void): void {
@@ -225,11 +231,11 @@ class SocketService {
   }
 
   onTyping(callback: (data: TypingEvent) => void): void {
-    this.socket?.on('comment:typing', callback);
+    this.socket?.on(SOCKET_EVENTS.receiveTyping, callback);
   }
 
   offTyping(callback: (data: TypingEvent) => void): void {
-    this.socket?.off('comment:typing', callback);
+    this.socket?.off(SOCKET_EVENTS.receiveTyping, callback);
   }
 
   // Presence

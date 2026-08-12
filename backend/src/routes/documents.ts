@@ -1,5 +1,6 @@
 import { NextFunction, Router, Request, Response } from 'express';
 import multer from 'multer';
+import { extname } from 'path';
 import rateLimit from 'express-rate-limit';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, requireRole } from '../middleware';
@@ -18,6 +19,71 @@ import { protectedMediaHeaders } from '../middleware/protectedUploads';
 
 const router = Router();
 const storageService = getStorageService();
+
+const DOCUMENT_DECLARATIONS: Readonly<Record<string, readonly string[]>> = {
+    '.pdf': ['application/pdf'],
+    '.jpg': ['image/jpeg'],
+    '.jpeg': ['image/jpeg'],
+    '.png': ['image/png'],
+    '.gif': ['image/gif'],
+    '.webp': ['image/webp'],
+    '.doc': ['application/msword'],
+    '.docx': ['application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+    '.xls': ['application/vnd.ms-excel'],
+    '.xlsx': ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+};
+
+class DocumentUploadValidationError extends Error {
+    readonly code = 'INVALID_DOCUMENT_CONTENT';
+}
+
+function hasDocumentMagic(extension: string, buffer: Buffer): boolean {
+    if (extension === '.pdf') return buffer.subarray(0, 5).toString('ascii') === '%PDF-';
+    if (extension === '.jpg' || extension === '.jpeg') {
+        return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+    }
+    if (extension === '.png') {
+        return buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    }
+    if (extension === '.gif') {
+        const magic = buffer.subarray(0, 6).toString('ascii');
+        return magic === 'GIF87a' || magic === 'GIF89a';
+    }
+    if (extension === '.webp') {
+        return buffer.subarray(0, 4).toString('ascii') === 'RIFF'
+            && buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+    }
+    if (extension === '.doc' || extension === '.xls') {
+        return buffer.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]));
+    }
+    if (extension === '.docx' || extension === '.xlsx') {
+        return buffer.length >= 4
+            && buffer[0] === 0x50
+            && buffer[1] === 0x4b
+            && [0x03, 0x05, 0x07].includes(buffer[2])
+            && [0x04, 0x06, 0x08].includes(buffer[3]);
+    }
+    return false;
+}
+
+function assertValidDocumentUpload(file: Express.Multer.File): void {
+    const extension = extname(file.originalname).toLowerCase();
+    const allowedMimeTypes = DOCUMENT_DECLARATIONS[extension];
+    if (!allowedMimeTypes?.includes(file.mimetype) || !hasDocumentMagic(extension, file.buffer)) {
+        throw new DocumentUploadValidationError('The file declaration does not match its content');
+    }
+}
+
+function sendDocumentUploadValidationError(res: Response, error: unknown): boolean {
+    if (!(error instanceof DocumentUploadValidationError)) return false;
+    res.status(400).json({
+        error: {
+            code: error.code,
+            message: error.message,
+        },
+    });
+    return true;
+}
 
 function toDocumentUploadResponse<
     T extends { filePath?: unknown; ragAttemptToken?: unknown },
@@ -182,6 +248,8 @@ router.post(
                 return;
             }
 
+            assertValidDocumentUpload(file);
+
             const parent = await resolveMaintenanceParent(db, user, maintenanceRecordId, 'write');
             assertMaintenanceDocumentWrite(user, parent);
 
@@ -241,6 +309,7 @@ router.post(
             if (!documentCreated) {
                 await cleanupFailedUpload(storageKey, 'maintenance-record-document');
             }
+            if (sendDocumentUploadValidationError(res, error)) return;
             if (sendDocumentScopeError(res, error, 'Failed to authorize document upload')) return;
             logger.error('Upload error', { error, userId: req.user?.id, path: req.path, method: req.method });
             res.status(500).json({ success: false, error: 'Failed to upload file' });
@@ -269,6 +338,8 @@ router.post(
                 res.status(400).json({ success: false, error: 'No file uploaded' });
                 return;
             }
+
+            assertValidDocumentUpload(file);
 
             const parent = await resolveWorkOrderParent(db, user, workOrderId);
             assertWorkOrderDocumentWrite(user, parent);
@@ -322,6 +393,7 @@ router.post(
             if (!documentCreated) {
                 await cleanupFailedUpload(storageKey, 'work-order-document');
             }
+            if (sendDocumentUploadValidationError(res, error)) return;
             if (sendDocumentScopeError(res, error, 'Failed to authorize document upload')) return;
             logger.error('Upload error', { error, userId: req.user?.id, path: req.path, method: req.method });
             res.status(500).json({ success: false, error: 'Failed to upload file' });

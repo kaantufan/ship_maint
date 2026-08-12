@@ -1,0 +1,135 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { UserRole } from '@prisma/client';
+
+const mocks = vi.hoisted(() => ({
+    getTenantPrisma: vi.fn(),
+    listShifts: vi.fn(),
+    createShift: vi.fn(),
+    transitionShift: vi.fn(),
+    createHandover: vi.fn(),
+    acknowledgeHandover: vi.fn(),
+}));
+
+vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mocks.getTenantPrisma }));
+vi.mock('../middleware/auth', () => ({
+    authenticate: (_req: any, _res: any, next: any) => next(),
+}));
+vi.mock('../middleware', () => ({
+    authenticate: (_req: any, _res: any, next: any) => next(),
+    requireRole: () => (_req: any, _res: any, next: any) => next(),
+}));
+vi.mock('../services/shiftHandoverService', () => ({
+    listShifts: mocks.listShifts,
+    createShift: mocks.createShift,
+    transitionShift: mocks.transitionShift,
+    createHandover: mocks.createHandover,
+    acknowledgeHandover: mocks.acknowledgeHandover,
+}));
+
+import router from './shifts';
+
+function handler(method: string, path: string): any {
+    for (const layer of (router as any).stack) {
+        if (layer.route && layer.route.path === path && layer.route.methods[method]) {
+            return layer.route.stack[layer.route.stack.length - 1].handle;
+        }
+    }
+    throw new Error(`Route ${method.toUpperCase()} ${path} not found`);
+}
+
+function response() {
+    return {
+        status: vi.fn().mockReturnThis(),
+        json: vi.fn().mockReturnThis(),
+    } as any;
+}
+
+const actor = {
+    id: 'user-1',
+    companyId: 'company-1',
+    role: UserRole.MANAGER,
+};
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getTenantPrisma.mockReturnValue({});
+    mocks.listShifts.mockResolvedValue([]);
+    mocks.createShift.mockResolvedValue({ id: 'shift-1' });
+    mocks.transitionShift.mockResolvedValue({ id: 'shift-1', status: 'ACTIVE', version: 2 });
+    mocks.createHandover.mockResolvedValue({ id: 'handover-1', openWorkOrderIds: ['wo-1'] });
+    mocks.acknowledgeHandover.mockResolvedValue({ id: 'handover-1', acknowledgedById: actor.id });
+});
+
+describe('shift route contract', () => {
+    it('passes the authenticated company into the tenant Prisma boundary', async () => {
+        const res = response();
+        await handler('get', '/')({ user: actor, query: { facilityId: 'facility-1' } }, res);
+        expect(mocks.getTenantPrisma).toHaveBeenCalledWith(actor.companyId);
+        expect(mocks.listShifts).toHaveBeenCalledWith(expect.anything(), actor, { facilityId: 'facility-1' });
+        expect(res.json).toHaveBeenCalledWith({ success: true, data: [] });
+    });
+
+    it('does not accept client actor or open-work-order fields on create/handover', async () => {
+        const createRes = response();
+        await handler('post', '/')({
+            user: actor,
+            body: {
+                facilityId: 'facility-1',
+                startsAt: '2026-11-01T00:00:00-04:00',
+                endsAt: '2026-11-01T08:00:00-05:00',
+                timezone: 'America/New_York',
+                companyId: 'foreign-company',
+                createdById: 'forged-user',
+            },
+        }, createRes);
+        expect(mocks.createShift).toHaveBeenCalledWith(expect.anything(), expect.not.objectContaining({
+            companyId: expect.anything(),
+            createdById: expect.anything(),
+        }), actor);
+
+        const handoverRes = response();
+        await handler('post', '/:id/handover')({
+            user: actor,
+            params: { id: 'shift-1' },
+            body: {
+                expectedVersion: 1,
+                idempotencyKey: 'key-1',
+                openWorkOrderIds: ['foreign-work-order'],
+                outgoingUserId: 'forged-user',
+            },
+        }, handoverRes);
+        expect(mocks.createHandover).toHaveBeenCalledWith(expect.anything(), 'shift-1', expect.not.objectContaining({
+            outgoingUserId: expect.anything(),
+        }), actor);
+    });
+
+    it('uses the expected-version CAS action for status updates', async () => {
+        const res = response();
+        await handler('patch', '/:id/status')({
+            user: actor,
+            params: { id: 'shift-1' },
+            body: { status: 'ACTIVE', expectedVersion: 1 },
+        }, res);
+        expect(mocks.transitionShift).toHaveBeenCalledWith(expect.anything(), 'shift-1', {
+            status: 'ACTIVE',
+            expectedVersion: 1,
+        }, actor);
+        expect(res.json).toHaveBeenCalledWith({
+            success: true,
+            data: { id: 'shift-1', status: 'ACTIVE', version: 2 },
+        });
+    });
+
+    it('routes acknowledgement through the handover service and actor identity', async () => {
+        const res = response();
+        await handler('post', '/handovers/:handoverId/acknowledge')({
+            user: { ...actor, id: 'incoming-1', role: UserRole.TECHNICIAN },
+            params: { handoverId: 'handover-1' },
+            body: { expectedVersion: 1, idempotencyKey: 'ack-1' },
+        }, res);
+        expect(mocks.acknowledgeHandover).toHaveBeenCalledWith(expect.anything(), 'handover-1', {
+            expectedVersion: 1,
+            idempotencyKey: 'ack-1',
+        }, expect.objectContaining({ id: 'incoming-1' }));
+    });
+});

@@ -42,6 +42,10 @@ import {
     aiRateLimitBurst,
     aiRateLimitDaily,
 } from '../middleware/aiRateLimits';
+import {
+    createDocumentRevision,
+    DocumentEvidenceError,
+} from '../services/documentEvidenceService';
 
 const MANUAL_MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MANUAL_STORAGE_CATEGORY = 'manuals';
@@ -592,7 +596,7 @@ router.post(
                     ragLastAttemptErrorCode: !effectiveFacilityId
                         ? DOCUMENT_RAG_ERROR_CODES.FACILITY_REQUIRED
                         : ragEligible
-                            ? null
+                            ? DOCUMENT_RAG_ERROR_CODES.MALWARE_SCAN_REQUIRED
                             : DOCUMENT_RAG_ERROR_CODES.UNSUPPORTED_FORMAT,
                 },
                 include: {
@@ -602,39 +606,14 @@ router.post(
             docCreated = true;
 
             let responseDocument = doc;
-            if (effectiveFacilityId && ragEligible) {
-                try {
-                    const queueResult = await queueDocumentRagIndex({
-                        db,
-                        document: doc,
-                        companyId: req.user!.companyId,
-                        facilityId: effectiveFacilityId,
-                        actorId: req.user!.id,
-                    });
-                    if (queueResult.kind !== 'already_active') {
-                        responseDocument = {
-                            ...doc,
-                            ...queueResult.state,
-                        };
-                    }
-                } catch (error) {
-                    // The durable document and its file have already committed.
-                    // Queue state is ancillary: never turn a successful storage
-                    // write into a retry-inducing upload 500.
-                    logger.error('Post-create document indexing setup failed', {
-                        documentId: doc.id,
-                        companyId: req.user!.companyId,
-                        error: error instanceof Error ? error.message : String(error),
-                    });
-                }
-            } else {
-                logger.info('Document stored without RAG indexing', {
-                    documentId: doc.id,
-                    reason: effectiveFacilityId
-                        ? DOCUMENT_RAG_ERROR_CODES.UNSUPPORTED_FORMAT
-                        : DOCUMENT_RAG_ERROR_CODES.FACILITY_REQUIRED,
-                });
-            }
+            logger.info('Document stored without RAG indexing', {
+                documentId: doc.id,
+                reason: !effectiveFacilityId
+                    ? DOCUMENT_RAG_ERROR_CODES.FACILITY_REQUIRED
+                    : ragEligible
+                        ? DOCUMENT_RAG_ERROR_CODES.MALWARE_SCAN_REQUIRED
+                        : DOCUMENT_RAG_ERROR_CODES.UNSUPPORTED_FORMAT,
+            });
 
             try {
                 const persisted = await db.document.findFirst({
@@ -679,6 +658,81 @@ router.post(
 );
 
 router.post(
+    '/:id/revisions',
+    authenticate,
+    hasPermission('DOCUMENT_MANAGE'),
+    manualUploadLimiter,
+    upload.single('file'),
+    manualUploadErrorMiddleware,
+    async (req: Request, res: Response) => {
+        let storedKey: string | null = null;
+        try {
+            if (!req.file) {
+                sendManualError(res, 400, 'MANUAL_FILE_REQUIRED', 'File is required');
+                return;
+            }
+            const db = getTenantPrisma(req.user!.companyId);
+            const original = await db.document.findFirst({
+                where: { id: req.params.id },
+                include: MANUAL_SCOPE_INCLUDE,
+            });
+            if (!original) {
+                sendManualError(res, 404, 'MANUAL_NOT_FOUND', 'Document not found');
+                return;
+            }
+            if (!(await userCanAccessManual(db, req.user!, original))) {
+                sendManualError(res, 403, 'MANUAL_ACCESS_DENIED', 'No access to this document');
+                return;
+            }
+            assertValidManualFile(req.file.originalname, req.file.mimetype, req.file.buffer);
+            storedKey = await getStorageService().upload(
+                req.user!.companyId,
+                MANUAL_STORAGE_CATEGORY,
+                req.file.originalname,
+                req.file.buffer,
+                req.file.mimetype,
+            );
+            const revision = await createDocumentRevision(
+                db,
+                req.user!.companyId,
+                original.id,
+                {
+                    actorId: req.user!.id,
+                    fileName: req.file.originalname,
+                    filePath: storedKey,
+                    fileType: req.file.mimetype,
+                    fileSize: req.file.size,
+                },
+            );
+            res.status(201).json({ success: true, data: toManualResponse(revision) });
+        } catch (error) {
+            if (storedKey) {
+                try {
+                    await getStorageService().delete(storedKey);
+                } catch (cleanupError) {
+                    logger.warn('Manual revision upload compensation failed', {
+                        companyId: req.user!.companyId,
+                        errorCode: cleanupError instanceof Error
+                            ? cleanupError.name.slice(0, 80)
+                            : 'UNKNOWN',
+                    });
+                }
+            }
+            if (error instanceof DocumentEvidenceError) {
+                sendManualError(res, error.status, error.code, error.message);
+                return;
+            }
+            if (error instanceof InvalidManualFileError) {
+                sendManualError(res, 415, 'MANUAL_FILE_INVALID', error.message);
+                return;
+            }
+            logger.error('Manual revision upload failed', { error, documentId: req.params.id });
+            sendManualError(res, 500, 'MANUAL_REVISION_FAILED', 'Failed to create document revision');
+        }
+    },
+);
+
+router.post(
     '/:id/rag-retry',
     authenticate,
     hasPermission('DOCUMENT_MANAGE'),
@@ -717,6 +771,27 @@ router.post(
                     409,
                     'FACILITY_REQUIRED_FOR_EMBEDDING',
                     'Document must belong to a facility before indexing',
+                );
+                return;
+            }
+            if (document.malwareScanStatus !== 'CLEAN') {
+                await db.document.updateMany({
+                    where: { id: document.id },
+                    data: {
+                        ragStatus: DOCUMENT_RAG_STATUS.NOT_INDEXED,
+                        ragLastAttemptErrorCode: DOCUMENT_RAG_ERROR_CODES.MALWARE_SCAN_REQUIRED,
+                        ragChunkCount: 0,
+                        ragPageCount: null,
+                        ragQueuedAt: null,
+                        ragStartedAt: null,
+                        ragIndexedAt: null,
+                    },
+                });
+                sendManualError(
+                    res,
+                    409,
+                    'MANUAL_MALWARE_SCAN_REQUIRED',
+                    'Document must pass malware scanning before indexing',
                 );
                 return;
             }
@@ -934,14 +1009,30 @@ router.delete('/:id', authenticate, requireRole('ADMIN'),
             const db = getTenantPrisma(req.user!.companyId);
             const deletion = await db.$transaction(async (tx) => {
                 const locked = await tx.$queryRaw(Prisma.sql`
-                    SELECT "id", "filePath"
-                    FROM "documents"
-                    WHERE "id" = ${req.params.id}
-                      AND "companyId" = ${req.user!.companyId}
+                    SELECT d."id", d."filePath",
+                           (
+                             d."supersedesDocumentId" IS NOT NULL
+                             OR EXISTS (
+                               SELECT 1
+                               FROM "documents" successor
+                               WHERE successor."supersedesDocumentId" = d."id"
+                                 AND successor."companyId" = d."companyId"
+                             )
+                           ) AS "inRevisionLineage"
+                    FROM "documents" d
+                    WHERE d."id" = ${req.params.id}
+                      AND d."companyId" = ${req.user!.companyId}
                     FOR UPDATE
-                `) as Array<{ id: string; filePath: string }>;
+                `) as Array<{ id: string; filePath: string; inRevisionLineage: boolean }>;
                 if (locked.length === 0) {
                     throw new ManualRequestError(404, 'MANUAL_NOT_FOUND', 'Document not found');
+                }
+                if (locked[0].inRevisionLineage) {
+                    throw new ManualRequestError(
+                        409,
+                        'DOCUMENT_REVISION_IMMUTABLE',
+                        'Document revision lineage cannot be deleted',
+                    );
                 }
 
                 await tx.documentEmbedding.deleteMany({

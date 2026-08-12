@@ -55,6 +55,8 @@ const {
     const mockTenantDb: any = {
         webhookSubscription: {
             findMany: vi.fn().mockResolvedValue([]),
+            findFirst: vi.fn().mockResolvedValue(null),
+            update: vi.fn().mockResolvedValue({}),
         },
     };
     const mockEnqueueJob = vi.fn().mockResolvedValue('job-1');
@@ -173,6 +175,11 @@ vi.mock('../utils/urlValidator', async (importOriginal) => {
         validatePublicUrlEx: vi.fn(async () => ({ error: null, resolvedIps: ['203.0.113.10'] })),
     };
 });
+
+vi.mock('../utils/safeOutboundRequest', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../utils/safeOutboundRequest')>()),
+    postToPublicUrl: mockFetch,
+}));
 
 // Mock global fetch
 vi.stubGlobal('fetch', mockFetch);
@@ -774,8 +781,8 @@ describe('storageService - LocalStorageService', () => {
 describe('webhookService', () => {
     beforeEach(() => {
         mockTenantDb.webhookSubscription.findMany.mockReset().mockResolvedValue([]);
-        mockPrisma.webhookSubscription.findUnique.mockReset().mockResolvedValue(null);
-        mockPrisma.webhookSubscription.update.mockReset().mockResolvedValue({});
+        mockTenantDb.webhookSubscription.findFirst.mockReset().mockResolvedValue(null);
+        mockTenantDb.webhookSubscription.update.mockReset().mockResolvedValue({});
         mockEnqueueJob.mockReset().mockResolvedValue('job-1');
         mockBossWork.mockReset().mockResolvedValue('worker-1');
         mockFetch.mockReset();
@@ -879,16 +886,16 @@ describe('webhookService', () => {
 
     describe('sendTestWebhook', () => {
         it('returns error result when subscription not found', async () => {
-            mockPrisma.webhookSubscription.findUnique.mockResolvedValue(null);
+            mockTenantDb.webhookSubscription.findFirst.mockResolvedValue(null);
 
-            const result = await sendTestWebhook('nonexistent');
+            const result = await sendTestWebhook('company-1', 'nonexistent');
 
             expect(result.success).toBe(false);
-            expect(result.error).toBe('Subscription not found');
+            expect(result.errorCode).toBe('WEBHOOK_NOT_FOUND');
         });
 
         it('delivers test payload to the subscription URL', async () => {
-            mockPrisma.webhookSubscription.findUnique.mockResolvedValue({
+            mockTenantDb.webhookSubscription.findFirst.mockResolvedValue({
                 id: 'sub-1',
                 url: 'https://hook.test/endpoint',
                 secret: 'my-secret',
@@ -899,13 +906,12 @@ describe('webhookService', () => {
                 ok: true,
             });
 
-            const result = await sendTestWebhook('sub-1');
+            const result = await sendTestWebhook('company-1', 'sub-1');
 
             expect(mockFetch).toHaveBeenCalledTimes(1);
             expect(mockFetch).toHaveBeenCalledWith(
                 'https://hook.test/endpoint',
                 expect.objectContaining({
-                    method: 'POST',
                     headers: expect.objectContaining({
                         'Content-Type': 'application/json',
                         'X-Webhook-Event': 'test',
@@ -917,7 +923,7 @@ describe('webhookService', () => {
         });
 
         it('includes HMAC signature header', async () => {
-            mockPrisma.webhookSubscription.findUnique.mockResolvedValue({
+            mockTenantDb.webhookSubscription.findFirst.mockResolvedValue({
                 id: 'sub-1',
                 url: 'https://hook.test/endpoint',
                 secret: 'webhook-secret-123',
@@ -925,7 +931,7 @@ describe('webhookService', () => {
             });
             mockFetch.mockResolvedValue({ status: 200, ok: true });
 
-            await sendTestWebhook('sub-1');
+            await sendTestWebhook('company-1', 'sub-1');
 
             const fetchCall = mockFetch.mock.calls[0];
             const headers = fetchCall[1].headers;
@@ -933,7 +939,7 @@ describe('webhookService', () => {
         });
 
         it('returns failure result for non-2xx response', async () => {
-            mockPrisma.webhookSubscription.findUnique.mockResolvedValue({
+            mockTenantDb.webhookSubscription.findFirst.mockResolvedValue({
                 id: 'sub-1',
                 url: 'https://hook.test/fail',
                 secret: 's',
@@ -941,14 +947,14 @@ describe('webhookService', () => {
             });
             mockFetch.mockResolvedValue({ status: 500, ok: false });
 
-            const result = await sendTestWebhook('sub-1');
+            const result = await sendTestWebhook('company-1', 'sub-1');
 
             expect(result.success).toBe(false);
             expect(result.statusCode).toBe(500);
         });
 
         it('returns failure on network error (fetch throws)', async () => {
-            mockPrisma.webhookSubscription.findUnique.mockResolvedValue({
+            mockTenantDb.webhookSubscription.findFirst.mockResolvedValue({
                 id: 'sub-1',
                 url: 'https://hook.test/down',
                 secret: 's',
@@ -956,14 +962,14 @@ describe('webhookService', () => {
             });
             mockFetch.mockRejectedValue(new Error('Connection refused'));
 
-            const result = await sendTestWebhook('sub-1');
+            const result = await sendTestWebhook('company-1', 'sub-1');
 
             expect(result.success).toBe(false);
-            expect(result.error).toBe('Connection refused');
+            expect(result.errorCode).toBe('WEBHOOK_NETWORK_ERROR');
         });
 
         it('handles abort timeout error', async () => {
-            mockPrisma.webhookSubscription.findUnique.mockResolvedValue({
+            mockTenantDb.webhookSubscription.findFirst.mockResolvedValue({
                 id: 'sub-1',
                 url: 'https://hook.test/slow',
                 secret: 's',
@@ -973,14 +979,14 @@ describe('webhookService', () => {
             abortError.name = 'AbortError';
             mockFetch.mockRejectedValue(abortError);
 
-            const result = await sendTestWebhook('sub-1');
+            const result = await sendTestWebhook('company-1', 'sub-1');
 
             expect(result.success).toBe(false);
-            expect(result.error).toBe('Timeout (10s)');
+            expect(result.errorCode).toBe('WEBHOOK_NETWORK_ERROR');
         });
 
         it('includes delivery UUID header', async () => {
-            mockPrisma.webhookSubscription.findUnique.mockResolvedValue({
+            mockTenantDb.webhookSubscription.findFirst.mockResolvedValue({
                 id: 'sub-1',
                 url: 'https://hook.test/endpoint',
                 secret: 'sec',
@@ -988,7 +994,7 @@ describe('webhookService', () => {
             });
             mockFetch.mockResolvedValue({ status: 200, ok: true });
 
-            await sendTestWebhook('sub-1');
+            await sendTestWebhook('company-1', 'sub-1');
 
             const headers = mockFetch.mock.calls[0][1].headers;
             expect(headers['X-Webhook-Delivery']).toBeDefined();
@@ -999,7 +1005,7 @@ describe('webhookService', () => {
         });
 
         it('sends with User-Agent header', async () => {
-            mockPrisma.webhookSubscription.findUnique.mockResolvedValue({
+            mockTenantDb.webhookSubscription.findFirst.mockResolvedValue({
                 id: 'sub-1',
                 url: 'https://hook.test/ua',
                 secret: 's',
@@ -1007,7 +1013,7 @@ describe('webhookService', () => {
             });
             mockFetch.mockResolvedValue({ status: 200, ok: true });
 
-            await sendTestWebhook('sub-1');
+            await sendTestWebhook('company-1', 'sub-1');
 
             const headers = mockFetch.mock.calls[0][1].headers;
             expect(headers['User-Agent']).toBe('Neryth-Webhook/1.0');
@@ -1033,7 +1039,9 @@ describe('webhookService', () => {
             ) => Promise<void>;
             await handler([{
                 data: {
+                    companyId: 'company-1',
                     subscriptionId: 'sub-worker',
+                    deliveryId: 'delivery-worker',
                     url: 'https://hook.test/worker',
                     secret: 'legacy-plaintext-secret',
                     payload: {
@@ -1048,7 +1056,11 @@ describe('webhookService', () => {
 
             expect(mockFetch).toHaveBeenCalledWith(
                 'https://hook.test/worker',
-                expect.objectContaining({ method: 'POST' })
+                expect.objectContaining({
+                    body: expect.any(String),
+                    totalTimeoutMs: 10_000,
+                    inactivityTimeoutMs: 3_000,
+                })
             );
         });
     });

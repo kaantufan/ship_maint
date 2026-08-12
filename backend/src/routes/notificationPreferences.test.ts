@@ -73,6 +73,15 @@ describe('notification preference procurement event coverage', () => {
             'COUNTER_THRESHOLD',
             'APPROVAL_REQUESTED',
         ]));
+        expect(res.body.mandatorySecurityTypes).toEqual([
+            'SECURITY_PASSWORD_RESET',
+            'SECURITY_NEW_DEVICE_LOGIN',
+            'SECURITY_DEVICE_DELETION_CONFIRMATION',
+            'SECURITY_PASSWORD_CHANGED',
+            'SECURITY_EMAIL_CHANGE_NEW',
+            'SECURITY_EMAIL_CHANGE_OLD',
+            'SECURITY_ACCOUNT_DEACTIVATED',
+        ]);
     });
 
     it('upserts procurement preferences and preserves partial validation warnings', async () => {
@@ -97,5 +106,28 @@ describe('notification preference procurement event coverage', () => {
                 userId: 'user-1', channel: 'IN_APP', type: 'PURCHASE_ORDER_APPROVED', companyId: 'company-1',
             } },
         }));
+    });
+
+    it('rejects attempts to disable mandatory security delivery without persisting a preference', async () => {
+        const res = response();
+        await handler('put', '/preferences')({
+            user,
+            body: {
+                preferences: [{
+                    channel: 'EMAIL',
+                    type: 'SECURITY_PASSWORD_CHANGED',
+                    enabled: false,
+                }],
+            },
+        }, res);
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body).toEqual({
+            error: {
+                code: 'MANDATORY_SECURITY_NOTIFICATION',
+                message: 'Mandatory security notifications cannot be disabled',
+            },
+        });
+        expect(db.notificationPreference.upsert).not.toHaveBeenCalled();
     });
 });

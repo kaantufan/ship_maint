@@ -13,6 +13,7 @@
     "submit": "제출",
     "close": "닫기",
     "skipToContent": "본문으로 건너뛰기",
+    "classWorkflowDisclaimer": "워크플로 추적용이며 선급의 공식 승인이 아닙니다.",
     "yes": "예",
     "no": "아니오",
     "actions": "작업",
@@ -1704,6 +1705,14 @@
     "uploadedReady": "매뉴얼이 업로드되어 AI 검색에 사용할 준비가 되었습니다",
     "uploadedIndexFailed": "매뉴얼은 저장되었지만 색인을 시작할 수 없습니다. 매뉴얼 카드에서 다시 시도할 수 있습니다.",
     "uploadedStorageOnly": "매뉴얼이 저장되었습니다. 현재 AI 검색에서는 사용할 수 없습니다.",
+    "revision": "개정 {{revision}}",
+    "malwareStatus": {
+      "NOT_SCANNED": "검사 안 됨",
+      "PENDING": "보안 검사 대기 중",
+      "CLEAN": "보안 검사 통과",
+      "INFECTED": "안전하지 않은 파일 감지",
+      "FAILED": "보안 검사 실패"
+    },
     "rag": {
       "status": {
         "NOT_INDEXED": "색인되지 않음",
@@ -1724,7 +1733,8 @@
         "QUEUE_ENQUEUE_FAILED": "색인 요청을 대기열에 추가하지 못했습니다.",
         "EXTRACTION_EMPTY": "이 파일에서 색인할 텍스트를 찾지 못했습니다.",
         "PROCESSING_FAILED": "최근 색인 시도가 실패했습니다.",
-        "LEGACY_CITATION_METADATA_INCOMPLETE": "기존 색인은 사용할 수 있지만 페이지 인용을 위해 재색인을 권장합니다."
+        "LEGACY_CITATION_METADATA_INCOMPLETE": "기존 색인은 사용할 수 있지만 페이지 인용을 위해 재색인을 권장합니다.",
+        "MALWARE_SCAN_REQUIRED": "문서를 색인하기 전에 보안 검사를 통과해야 합니다."
       }
     },
     "categories": {
@@ -2979,5 +2989,24 @@
     "substituteNumberPlaceholder": "대체 부품 번호(P/N)",
     "substituteNote": "대체 부품 메모",
     "substituteNotePlaceholder": "호환성 메모, 제조사 정보..."
+  },
+  "shiftHandover": {
+    "eyebrow": "운영",
+    "title": "교대 인수인계",
+    "description": "시설 교대 시간, 열린 작업 지시, 배정된 인수인계를 확인하세요.",
+    "listLabel": "교대 인수인계",
+    "openWorkOrders": "열린 작업 지시",
+    "acknowledge": "인수인계 확인",
+    "acknowledged": "인수인계를 확인했습니다",
+    "empty": "이 시설에 예정된 교대가 없습니다.",
+    "selectFacility": "교대를 보려면 시설을 선택하세요.",
+    "loadFailed": "교대를 불러오지 못했습니다.",
+    "acknowledgeFailed": "인수인계를 확인하지 못했습니다.",
+    "status": {
+      "PLANNED": "예정",
+      "ACTIVE": "활성",
+      "HANDED_OVER": "인계됨",
+      "CLOSED": "종료"
+    }
   }
 }

@@ -140,13 +140,11 @@ function requireIdempotencyKey(req: Request, res: Response): string | null {
 }
 
 /**
- * Decimal quantities are canonical strings on the HTTP wire. A safe integer
- * number remains accepted for pre-CP3 clients, but fractional numbers are
- * rejected so JavaScript floating-point values cannot enter the commercial
- * boundary. The service owns the final validation and Decimal cast.
+ * Decimal quantities and money are canonical strings on the HTTP wire.
+ * Reject every JSON number so binary floating-point values cannot enter the
+ * commercial command or its idempotency hash.
  */
 const canonicalQuantity = (value: unknown): boolean => {
-  if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 1;
   try {
     parseQuantityDecimalString(value);
     return true;
@@ -156,7 +154,6 @@ const canonicalQuantity = (value: unknown): boolean => {
 };
 
 const canonicalMoney = (value: unknown): boolean => {
-  if (typeof value === 'number') return Number.isFinite(value) && value >= 0;
   try {
     parseMoneyDecimalString(value);
     return true;
@@ -360,28 +357,22 @@ router.put(
   }
 );
 
-// DELETE /api/purchase-orders/:id - Delete PO (only DRAFT)
+// DELETE /api/purchase-orders/:id - Legacy hard-delete is intentionally disabled.
+// Purchase orders are durable commercial records; callers must use the
+// versioned, idempotent and audited cancel transition instead.
 router.delete(
   '/:id',
   authenticate,
   requireRole(UserRole.MANAGER),
   [param('id').isUUID()],
   checkValidation,
-  requirePurchaseOrderAccess,
-  validatePOStatusChange([PurchaseOrderStatus.DRAFT]),
-  async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const db = getTenantPrisma(req.user!.companyId);
-      await purchaseOrderService.delete(
-        db,
-        req.user!.companyId,
-        req.params.id
-      );
-
-      res.json({ success: true, message: 'Purchase order deleted' });
-    } catch (error) {
-      next(error);
-    }
+  (_req: Request, res: Response) => {
+    res.status(410).json({
+      error: {
+        code: 'PROCUREMENT_LEGACY_MUTATOR_DISABLED',
+        message: 'Purchase order deletion is disabled; use the audited cancel transition',
+      },
+    });
   }
 );
 
@@ -567,15 +558,18 @@ router.post(
 router.post(
   '/:id/receive',
   authenticate,
-  requireRole(UserRole.TECHNICIAN),
+  requireRole(UserRole.MANAGER),
   [
     param('id').isUUID(),
+    body('expectedPurchaseOrderVersion').isInt({ min: 1 }).toInt(),
     body('items').isArray({ min: 1 }).withMessage('At least one item is required'),
     body('items.*.purchaseOrderItemId').isUUID().withMessage('Valid purchase-order item ID is required'),
     body('items.*.quantity').isString().matches(/^(0|[1-9]\d*)(?:\.\d*[1-9])?$/).withMessage('Quantity must be a canonical decimal string'),
+    body('items.*.expectedReceivedQuantity').isString().matches(/^(0|[1-9]\d*)(?:\.\d*[1-9])?$/).withMessage('Expected received quantity must be a canonical decimal string'),
     // A part/BOM relationship is not a receipt destination. Operators must
     // select the concrete stock item for every stock-linked PO line.
-    body('items.*.inventoryItemId').optional().isUUID().withMessage('Valid inventory item mapping is required')
+    body('items.*.inventoryItemId').optional().isUUID().withMessage('Valid inventory item mapping is required'),
+    body('items.*.expectedInventoryVersion').optional().isInt({ min: 1 }).toInt(),
   ],
   checkValidation,
   requirePurchaseOrderAccess,

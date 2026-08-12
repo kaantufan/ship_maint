@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
-import { complianceAPI } from '../services/api';
+import { complianceAPI, manualsAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useFacilityStore } from '../store/facilityStore';
 import { useAuthStore, isAdmin } from '../store/authStore';
@@ -30,6 +30,7 @@ import { ComplianceProgressBar } from '../components/compliance/ComplianceProgre
 import Modal from '../components/Modal';
 import { cn } from '../lib/utils';
 import type { CheckStatus } from '../services/api/compliance';
+import type { ManualDocument } from '../services/api/documents';
 
 interface ComplianceNode {
   id: string;
@@ -53,6 +54,7 @@ interface ComplianceCheck {
   assessedBy: string | null;
   nextReviewDate: string | null;
   documentUrl: string | null;
+  evidenceDocumentId: string | null;
   notes: string | null;
   priority: string;
 }
@@ -108,6 +110,14 @@ export default function ComplianceDetail() {
     enabled: !!frameworkId && !!facilityId
   });
 
+  const { data: evidenceData } = useQuery({
+    queryKey: queryKeys.manuals.all('', facilityId || ''),
+    queryFn: () => manualsAPI.getAll({ facilityId: facilityId! }),
+    enabled: !!facilityId,
+  });
+  const evidenceDocuments = ((evidenceData?.data || []) as ManualDocument[])
+    .filter((document) => document.malwareScanStatus === 'CLEAN');
+
   const sections = useMemo<ComplianceNode[]>(
     () => sectionsData?.data || [],
     [sectionsData?.data]
@@ -144,7 +154,15 @@ export default function ComplianceDetail() {
 
   // Update check mutation
   const updateMutation = useMutation({
-    mutationFn: ({ checkId, data }: { checkId: string; data: { status: CheckStatus; notes?: string } }) =>
+    mutationFn: ({ checkId, data }: {
+      checkId: string;
+      data: {
+        status: CheckStatus;
+        notes?: string;
+        evidence?: string;
+        evidenceDocumentId?: string;
+      };
+    }) =>
       complianceAPI.updateCheck(checkId, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.compliance.frameworkSections(frameworkId!) });
@@ -197,6 +215,9 @@ export default function ComplianceDetail() {
 
   return (
     <div className="space-y-6">
+      <div className="rounded-lg border border-[rgb(var(--n-stroke-soft))] bg-[rgb(var(--n-panel-alt))] p-3 text-sm text-[rgb(var(--n-muted))]" role="note">
+        {t('common.classWorkflowDisclaimer')}
+      </div>
       {/* Breadcrumb & Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
@@ -302,9 +323,13 @@ export default function ComplianceDetail() {
         isOpen={!!selectedCheck}
         onClose={() => setSelectedCheck(null)}
         canEdit={canEdit}
-        onUpdate={(status, notes) => {
+        evidenceDocuments={evidenceDocuments}
+        onUpdate={(status, notes, evidence, evidenceDocumentId) => {
           if (selectedCheck) {
-            updateMutation.mutate({ checkId: selectedCheck.id, data: { status, notes } });
+            updateMutation.mutate({
+              checkId: selectedCheck.id,
+              data: { status, notes, evidence, evidenceDocumentId },
+            });
           }
         }}
         isUpdating={updateMutation.isPending}
@@ -463,19 +488,37 @@ interface CheckDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
   canEdit: boolean;
-  onUpdate: (status: CheckStatus, notes: string) => void;
+  evidenceDocuments: ManualDocument[];
+  onUpdate: (
+    status: CheckStatus,
+    notes: string,
+    evidence: string,
+    evidenceDocumentId: string,
+  ) => void;
   isUpdating: boolean;
 }
 
-function CheckDetailModal({ check, isOpen, onClose, canEdit, onUpdate, isUpdating }: CheckDetailModalProps) {
+function CheckDetailModal({
+  check,
+  isOpen,
+  onClose,
+  canEdit,
+  evidenceDocuments,
+  onUpdate,
+  isUpdating,
+}: CheckDetailModalProps) {
   const { t } = useTranslation();
   const [selectedStatus, setSelectedStatus] = useState<CheckStatus>(check?.status || 'not_assessed');
   const [notes, setNotes] = useState(check?.notes || '');
+  const [evidence, setEvidence] = useState(check?.evidence || '');
+  const [evidenceDocumentId, setEvidenceDocumentId] = useState(check?.evidenceDocumentId || '');
 
   // Reset when check changes
   if (check && check.status !== selectedStatus) {
     setSelectedStatus(check.status);
     setNotes(check.notes || '');
+    setEvidence(check.evidence || '');
+    setEvidenceDocumentId(check.evidenceDocumentId || '');
   }
 
   if (!check) return null;
@@ -555,6 +598,35 @@ function CheckDetailModal({ check, isOpen, onClose, canEdit, onUpdate, isUpdatin
         {/* Notes */}
         <div>
           <label className="label flex items-center gap-2">
+            <FileText className="w-4 h-4" />
+            {t('surveys.document')}
+          </label>
+          <select
+            value={evidenceDocumentId}
+            onChange={(event) => setEvidenceDocumentId(event.target.value)}
+            disabled={!canEdit}
+            className="select w-full"
+          >
+            <option value="">{t('common.select')}</option>
+            {evidenceDocuments.map((document) => (
+              <option key={document.id} value={document.id}>
+                {document.title || document.fileName} · {t('manuals.revision', { revision: document.revision })}
+              </option>
+            ))}
+          </select>
+          <textarea
+            value={evidence}
+            onChange={(event) => setEvidence(event.target.value)}
+            disabled={!canEdit}
+            rows={2}
+            className="input mt-2 w-full resize-none"
+            placeholder={t('compliance.notesPlaceholder')}
+          />
+        </div>
+
+        {/* Notes */}
+        <div>
+          <label className="label flex items-center gap-2">
             <MessageSquare className="w-4 h-4" />
             {t('common.notes')}
           </label>
@@ -575,8 +647,17 @@ function CheckDetailModal({ check, isOpen, onClose, canEdit, onUpdate, isUpdatin
               {t('common.cancel')}
             </button>
             <button
-              onClick={() => onUpdate(selectedStatus, notes)}
-              disabled={isUpdating || (selectedStatus === check.status && notes === (check.notes || ''))}
+              onClick={() => onUpdate(selectedStatus, notes, evidence, evidenceDocumentId)}
+              disabled={
+                isUpdating
+                || (selectedStatus === 'compliant' && (!evidence.trim() || !evidenceDocumentId))
+                || (
+                  selectedStatus === check.status
+                  && notes === (check.notes || '')
+                  && evidence === (check.evidence || '')
+                  && evidenceDocumentId === (check.evidenceDocumentId || '')
+                )
+              }
               className="btn-primary"
             >
               {isUpdating ? (

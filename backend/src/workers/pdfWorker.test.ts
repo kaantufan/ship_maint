@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   inventoryFindMany: vi.fn(),
+  workOrderFindMany: vi.fn(),
+  maintenanceFindMany: vi.fn(),
   queryRaw: vi.fn(),
   userFindFirst: vi.fn(),
   assignmentFindMany: vi.fn(),
@@ -10,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   generatePDF: vi.fn(),
   buildReportHtml: vi.fn(),
   getStorageService: vi.fn(),
+  storageUpload: vi.fn(),
+  storageGetSignedUrl: vi.fn(),
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
@@ -25,6 +29,8 @@ vi.mock('../services/reporting/pdfGenerator', () => ({
 vi.mock('../config/tenantPrisma', () => ({
   getTenantPrisma: vi.fn(() => ({
     inventoryItem: { findMany: mocks.inventoryFindMany },
+    workOrder: { findMany: mocks.workOrderFindMany },
+    maintenanceRecord: { findMany: mocks.maintenanceFindMany },
     user: { findFirst: mocks.userFindFirst },
     facilityAssignment: { findMany: mocks.assignmentFindMany },
     facility: { findFirst: mocks.facilityFindFirst },
@@ -35,7 +41,15 @@ vi.mock('../services/storageService', () => ({ getStorageService: mocks.getStora
 vi.mock('../config/logger', () => ({ default: mocks.logger }));
 vi.mock('./workerConfig', () => ({ getWorkerConcurrency: vi.fn(() => 2) }));
 
-import { generateInventoryReport, processPDFJob } from './pdfWorker';
+import {
+  LARGE_REPORT_THRESHOLD,
+  MAX_PDF_SOURCE_BYTES,
+  REPORT_SIGNED_URL_TTL_SECONDS,
+  generateInventoryReport,
+  generateMaintenanceReport,
+  generateWorkOrderReport,
+  processPDFJob,
+} from './pdfWorker';
 
 describe('PDF inventory report low-stock filter', () => {
   beforeEach(() => {
@@ -53,6 +67,8 @@ describe('PDF inventory report low-stock filter', () => {
         supplier: null,
       },
     ]);
+    mocks.workOrderFindMany.mockResolvedValue([]);
+    mocks.maintenanceFindMany.mockResolvedValue([]);
     mocks.userFindFirst.mockResolvedValue({
       id: 'user-a',
       companyId: 'company-a',
@@ -62,6 +78,12 @@ describe('PDF inventory report low-stock filter', () => {
     mocks.facilityFindFirst.mockResolvedValue({ id: 'facility-a' });
     mocks.generatePDF.mockResolvedValue(Buffer.from('pdf'));
     mocks.buildReportHtml.mockReturnValue('<html>report</html>');
+    mocks.storageUpload.mockResolvedValue('company-a/reports/report.pdf');
+    mocks.storageGetSignedUrl.mockResolvedValue('https://storage.test/signed');
+    mocks.getStorageService.mockReturnValue({
+      upload: mocks.storageUpload,
+      getSignedUrl: mocks.storageGetSignedUrl,
+    });
   });
 
   it('uses a valid tenant query then applies the column-to-column comparison in memory', async () => {
@@ -111,6 +133,142 @@ describe('PDF inventory report low-stock filter', () => {
     expect(html).toContain('Low Item');
   });
 
+  it('escapes tenant-controlled inventory values before building PDF HTML', async () => {
+    mocks.inventoryFindMany.mockResolvedValueOnce([{
+      id: 'hostile',
+      name: '<img src=x onerror=alert(1)>',
+      partNumber: '<script>alert(1)</script>',
+      currentStock: 2,
+      minimumStock: 5,
+      unit: '<b>pcs</b>',
+      location: 'A&B',
+      supplier: { name: '<svg onload=alert(1)>' },
+    }]);
+
+    const html = await generateInventoryReport(
+      {
+        reportType: 'inventory',
+        companyId: 'company-a',
+        facilityId: 'facility-a',
+        generatedBy: 'user-a',
+      },
+      { inventoryItem: { findMany: mocks.inventoryFindMany } } as any,
+      { companyId: 'company-a', facilityIds: ['facility-a'] },
+    );
+
+    expect(html).not.toContain('<img src=x');
+    expect(html).not.toContain('<script>');
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(html).toContain('A&amp;B');
+  });
+
+  it('escapes every tenant-controlled work-order identifier and label in PDF HTML', async () => {
+    mocks.workOrderFindMany.mockResolvedValueOnce([{
+      workOrderNumber: '<img src=x onerror=alert(1)>',
+      title: '<script>alert(1)</script>',
+      status: 'OPEN',
+      priority: 'HIGH',
+      part: { name: '<b>unsafe</b>' },
+      facility: { name: 'A&B' },
+      assignedTo: null,
+      dueDate: null,
+      totalCost: null,
+    }]);
+
+    const html = await generateWorkOrderReport(
+      {
+        reportType: 'work-order',
+        companyId: 'company-a',
+        facilityId: 'facility-a',
+        generatedBy: 'user-a',
+      },
+      { workOrder: { findMany: mocks.workOrderFindMany } } as unknown as Parameters<
+        typeof generateWorkOrderReport
+      >[1],
+    );
+
+    expect(html).not.toContain('<img src=x');
+    expect(html).not.toContain('<script>');
+    expect(html).toContain('#&lt;img src=x onerror=alert(1)&gt;');
+    expect(html).toContain('A&amp;B');
+  });
+
+  it('excludes deleted work orders and work orders in inactive facilities', async () => {
+    await generateWorkOrderReport(
+      {
+        reportType: 'work-order',
+        companyId: 'company-a',
+        facilityId: 'facility-a',
+        generatedBy: 'user-a',
+      },
+      { workOrder: { findMany: mocks.workOrderFindMany } } as unknown as Parameters<
+        typeof generateWorkOrderReport
+      >[1],
+    );
+
+    expect(mocks.workOrderFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        companyId: 'company-a',
+        deletedAt: null,
+        facilityId: 'facility-a',
+        facility: { is: { deletedAt: null, isActive: true } },
+      },
+    }));
+  });
+
+  it('keeps tenant-wide work-order PDF reads limited to active facilities', async () => {
+    await generateWorkOrderReport(
+      {
+        reportType: 'work-order',
+        companyId: 'company-a',
+        generatedBy: 'admin-a',
+      },
+      { workOrder: { findMany: mocks.workOrderFindMany } } as unknown as Parameters<
+        typeof generateWorkOrderReport
+      >[1],
+    );
+
+    expect(mocks.workOrderFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        companyId: 'company-a',
+        deletedAt: null,
+        facility: { is: { deletedAt: null, isActive: true } },
+      },
+    }));
+  });
+
+  it('excludes maintenance records whose asset graph is deleted or belongs to an inactive facility', async () => {
+    await generateMaintenanceReport(
+      {
+        reportType: 'maintenance',
+        companyId: 'company-a',
+        facilityId: 'facility-a',
+        generatedBy: 'user-a',
+      },
+      { maintenanceRecord: { findMany: mocks.maintenanceFindMany } } as unknown as Parameters<
+        typeof generateMaintenanceReport
+      >[1],
+    );
+
+    expect(mocks.maintenanceFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        companyId: 'company-a',
+        part: {
+          is: {
+            deletedAt: null,
+            system: {
+              is: {
+                deletedAt: null,
+                facilityId: 'facility-a',
+                facility: { is: { deletedAt: null, isActive: true } },
+              },
+            },
+          },
+        },
+      },
+    }));
+  });
+
   it('reloads and validates generatedBy before trusting a queued inventory job', async () => {
     mocks.userFindFirst.mockResolvedValue(null);
     const job = {
@@ -158,6 +316,94 @@ describe('PDF inventory report low-stock filter', () => {
     await expect(processPDFJob(job)).rejects.toMatchObject({ code: 'FACILITY_ACCESS_DENIED' });
     expect(mocks.queryRaw).not.toHaveBeenCalled();
     expect(mocks.inventoryFindMany).not.toHaveBeenCalled();
+  });
+
+  it('re-authorizes a queued work-order report facility after membership revocation', async () => {
+    mocks.assignmentFindMany.mockResolvedValue([]);
+    const job = {
+      id: 'job-work-order-revoked',
+      data: {
+        reportType: 'work-order',
+        companyId: 'company-a',
+        facilityId: 'facility-a',
+        generatedBy: 'user-a',
+        storageConfig: { saveToStorage: false },
+      },
+      updateProgress: vi.fn(),
+    } as any;
+
+    await expect(processPDFJob(job)).rejects.toMatchObject({ code: 'FACILITY_ACCESS_DENIED' });
+    expect(mocks.generatePDF).not.toHaveBeenCalled();
+  });
+
+  it('rejects a non-admin queued report whose facility snapshot is missing', async () => {
+    const job = {
+      id: 'job-unscoped',
+      data: {
+        reportType: 'work-order',
+        companyId: 'company-a',
+        generatedBy: 'user-a',
+        storageConfig: { saveToStorage: false },
+      },
+      updateProgress: vi.fn(),
+    } as any;
+
+    await expect(processPDFJob(job)).rejects.toMatchObject({ code: 'FACILITY_SCOPE_REQUIRED' });
+    expect(mocks.generatePDF).not.toHaveBeenCalled();
+  });
+
+  it('rejects oversized custom source and generated output before storage', async () => {
+    const customJob = {
+      id: 'job-custom-oversize',
+      data: {
+        reportType: 'custom',
+        companyId: 'company-a',
+        facilityId: 'facility-a',
+        generatedBy: 'user-a',
+        htmlContent: 'x'.repeat(MAX_PDF_SOURCE_BYTES + 1),
+        storageConfig: { saveToStorage: true },
+      },
+      updateProgress: vi.fn(),
+    } as any;
+
+    await expect(processPDFJob(customJob)).rejects.toThrow('PDF_REPORT_SOURCE_TOO_LARGE');
+    expect(mocks.generatePDF).not.toHaveBeenCalled();
+    expect(mocks.storageUpload).not.toHaveBeenCalled();
+
+    mocks.generatePDF.mockResolvedValue(Buffer.alloc(LARGE_REPORT_THRESHOLD + 1));
+    await expect(processPDFJob({
+      ...customJob,
+      id: 'job-output-oversize',
+      data: { ...customJob.data, htmlContent: '<p>bounded</p>' },
+    })).rejects.toThrow('PDF_REPORT_OUTPUT_TOO_LARGE');
+    expect(mocks.storageUpload).not.toHaveBeenCalled();
+  });
+
+  it('uses a short signed-download TTL and returns its expiry boundary', async () => {
+    const before = Date.now();
+    const result = await processPDFJob({
+      id: 'job-signed-expiry',
+      data: {
+        reportType: 'inventory',
+        companyId: 'company-a',
+        facilityId: 'facility-a',
+        generatedBy: 'user-a',
+        storageConfig: { saveToStorage: true },
+      },
+      updateProgress: vi.fn(),
+    } as any);
+    const after = Date.now();
+
+    expect(mocks.storageGetSignedUrl).toHaveBeenCalledWith(
+      'company-a/reports/report.pdf',
+      REPORT_SIGNED_URL_TTL_SECONDS,
+    );
+    expect(result.signedUrlExpiresAt?.getTime()).toBeGreaterThanOrEqual(
+      before + REPORT_SIGNED_URL_TTL_SECONDS * 1_000,
+    );
+    expect(result.signedUrlExpiresAt?.getTime()).toBeLessThanOrEqual(
+      after + REPORT_SIGNED_URL_TTL_SECONDS * 1_000,
+    );
   });
 
   it.each([

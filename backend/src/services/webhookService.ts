@@ -1,352 +1,217 @@
-/**
- * Webhook Service
- * Dispatches event payloads to customer-registered webhook URLs.
- *
- * Features:
- * - HMAC-SHA256 signature (X-Webhook-Signature header)
- * - Async delivery via pg-boss job queue
- * - Retry logic: 3 attempts with exponential backoff (5s, 30s, 120s)
- * - Auto-disable after 5 consecutive failures
- * - Delivery logging
- */
 import crypto from 'crypto';
-import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { enqueueJob, boss } from './jobQueue';
-import { validatePublicUrlEx } from '../utils/urlValidator';
 import { decryptSecret } from '../utils/encryption';
+import { classifyOutboundStatus, postToPublicUrl, SafeOutboundRequestError } from '../utils/safeOutboundRequest';
 import logger from '../config/logger';
+import { signWebhookDelivery } from './webhookSignature';
 
-// B-03 audit note: Global `prisma` is kept ONLY inside internal delivery paths
-// (deliverWebhook, handleFailure, sendTestWebhook). These receive an already-validated
-// `subscriptionId` (UUID, unpredictable). Route-level `/webhooks/:id/test` performs
-// tenant ownership check with `getTenantPrisma(companyId).findFirst` BEFORE calling
-// these functions (see routes/webhooks.ts:305). Dispatch path uses tenant-scoped db.
-// Moving internal calls to getTenantPrisma would require an extra lookup just to obtain
-// companyId for an already-owned record — net-negative on performance with no security gain.
+export { signWebhookDelivery, verifyWebhookDelivery } from './webhookSignature';
 
-// Add webhook job name to JOBS constant
 const WEBHOOK_JOB = 'webhook-delivery';
+const WEBHOOK_DEAD_LETTER_JOB = 'webhook-delivery-dead';
 
-// Available webhook events
 export const WEBHOOK_EVENTS = [
-    'maintenance.created',
-    'maintenance.updated',
-    'maintenance.completed',
-    'maintenance.overdue',
-    'work-order.created',
-    'work-order.assigned',
-    'work-order.completed',
-    'inventory.low-stock',
-    'inventory.movement',
-    'certificate.created',
-    'certificate.expiring',
-    'certificate.expired',
-    'certificate.renewed',
-    'survey.scheduled',
-    'survey.due-soon',
-    'survey.completed',
-    'survey.overdue',
+  'maintenance.created', 'maintenance.updated', 'maintenance.completed', 'maintenance.overdue',
+  'work-order.created', 'work-order.assigned', 'work-order.completed',
+  'inventory.low-stock', 'inventory.movement',
+  'certificate.created', 'certificate.expiring', 'certificate.expired', 'certificate.renewed',
+  'survey.scheduled', 'survey.due-soon', 'survey.completed', 'survey.overdue',
 ] as const;
 
 export type WebhookEvent = typeof WEBHOOK_EVENTS[number];
 
 interface WebhookPayload {
-    event: string;
-    timestamp: string;
-    data: Record<string, any>;
+  event: string;
+  timestamp: string;
+  data: Record<string, unknown>;
 }
 
 interface DeliveryResult {
-    subscriptionId: string;
-    url: string;
-    success: boolean;
-    statusCode?: number;
-    error?: string;
-    duration?: number;
+  subscriptionId: string;
+  success: boolean;
+  statusCode?: number;
+  errorCode?: string;
+  duration?: number;
+  deliveryId: string;
 }
 
 interface WebhookDeliveryJob {
-    subscriptionId: string;
-    url: string;
-    secret: string;
-    payload: WebhookPayload;
-    attempt: number;
-    maxAttempts: number;
+  companyId: string;
+  subscriptionId: string;
+  deliveryId: string;
+  url: string;
+  secret: string;
+  payload: WebhookPayload;
+  attempt: number;
+  maxAttempts: number;
 }
 
-/**
- * Generate HMAC-SHA256 signature for webhook payload.
- */
-function signPayload(payload: string, secret: string): string {
-    return crypto
-        .createHmac('sha256', secret)
-        .update(payload, 'utf8')
-        .digest('hex');
+type WebhookFailure = { statusCode?: number; code?: string };
+
+export function isRetryableWebhookFailure(failure: WebhookFailure): boolean {
+  if (typeof failure.statusCode === 'number') return classifyOutboundStatus(failure.statusCode).retryable;
+  return new Set(['WEBHOOK_TOTAL_TIMEOUT', 'WEBHOOK_INACTIVITY_TIMEOUT', 'WEBHOOK_NETWORK_ERROR', 'WEBHOOK_RATE_LIMITED', 'WEBHOOK_REMOTE_5XX']).has(failure.code || '');
 }
 
-/**
- * Dispatch a webhook event to all active subscriptions for a company.
- * Uses pg-boss for async, non-blocking delivery.
- *
- * @param companyId - The company that triggered the event
- * @param event - Event type (e.g. 'maintenance.created')
- * @param data - Event payload data
- */
-export async function dispatchWebhook(
-    companyId: string,
-    event: string,
-    data: Record<string, any>
-): Promise<void> {
-    try {
-        const db = getTenantPrisma(companyId);
-
-        // Find all active subscriptions for this company that listen to this event
-        const subscriptions = await db.webhookSubscription.findMany({
-            where: {
-                isActive: true,
-            },
-        });
-
-        if (!subscriptions || subscriptions.length === 0) return;
-
-        const payload: WebhookPayload = {
-            event,
-            timestamp: new Date().toISOString(),
-            data,
-        };
-
-        // Filter subscriptions by event match
-        const matching = subscriptions.filter((sub: any) => {
-            const events = sub.events as string[];
-            return events.includes(event) || events.includes('*');
-        });
-
-        if (matching.length === 0) return;
-
-        // Enqueue delivery jobs (one per subscription)
-        for (const sub of matching) {
-            await enqueueJob(WEBHOOK_JOB, {
-                subscriptionId: sub.id,
-                url: sub.url,
-                secret: sub.secret,
-                payload,
-                attempt: 1,
-                maxAttempts: 3,
-            }, {
-                retryLimit: 0, // We handle retries ourselves with increasing delay
-            });
-        }
-
-        logger.info('Webhook events dispatched', {
-            event,
-            companyId,
-            subscriptionCount: matching.length,
-        });
-    } catch (error) {
-        // Never let webhook dispatch failure break the main flow
-        logger.error('Webhook dispatch error', { error, companyId, event });
-    }
+function deliveryIdentity(subscriptionId: string, event: string, data: Record<string, unknown>): string {
+  const eventIdentity = [data.eventId, data.id, data.workOrderId, data.inventoryItemId]
+    .find((value) => typeof value === 'string' && value.length > 0);
+  if (!eventIdentity) return crypto.randomUUID();
+  return crypto.createHash('sha256').update(`${subscriptionId}\0${event}\0${eventIdentity}`).digest('hex');
 }
 
-/**
- * Deliver a single webhook — called by pg-boss worker.
- */
-async function deliverWebhook(job: WebhookDeliveryJob): Promise<DeliveryResult> {
-    const { subscriptionId, url, secret, payload, attempt, maxAttempts } = job;
-    const bodyStr = JSON.stringify(payload);
-    // M6 — the job carries the secret encrypted-at-rest; decrypt only here to sign.
-    const signature = signPayload(bodyStr, decryptSecret(secret));
-    const startTime = Date.now();
-
-    // P2-01 hardening (12 May 2026): re-validate the URL right before delivery.
-    // Closes the DNS rebinding TOCTOU window between create-time validation and
-    // actual outbound request. If DNS now resolves to a private/internal IP, abort.
-    const revalidation = await validatePublicUrlEx(url);
-    if (revalidation.error) {
-        const errMsg = `URL revalidation failed: ${revalidation.error}`;
-        await handleFailure(subscriptionId, errMsg, attempt, maxAttempts, payload);
-        logger.warn('Webhook delivery aborted: revalidation failed', {
-            subscriptionId,
-            url,
-            reason: revalidation.error,
-            attempt,
-        });
-        return {
-            subscriptionId,
-            url,
-            success: false,
-            error: errMsg,
-            duration: Date.now() - startTime,
-        };
-    }
-
-    try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 10000); // 10s timeout
-
-        const response = await fetch(url, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-Webhook-Signature': `sha256=${signature}`,
-                'X-Webhook-Event': payload.event,
-                'X-Webhook-Delivery': crypto.randomUUID(),
-                'X-Webhook-Timestamp': payload.timestamp,
-                'User-Agent': 'Neryth-Webhook/1.0',
-            },
-            body: bodyStr,
-            signal: controller.signal,
-        });
-
-        clearTimeout(timeout);
-        const duration = Date.now() - startTime;
-        const success = response.status >= 200 && response.status < 300;
-
-        if (success) {
-            // Reset fail count on success
-            await prisma.webhookSubscription.update({
-                where: { id: subscriptionId },
-                data: { failCount: 0, lastError: null },
-            });
-        } else {
-            await handleFailure(subscriptionId, `HTTP ${response.status}`, attempt, maxAttempts, payload);
-        }
-
-        logger.info('Webhook delivered', {
-            subscriptionId,
-            event: payload.event,
-            statusCode: response.status,
-            duration,
-            success,
-            attempt,
-        });
-
-        return { subscriptionId, url, success, statusCode: response.status, duration };
-    } catch (error: any) {
-        const duration = Date.now() - startTime;
-        const errorMsg = error.name === 'AbortError' ? 'Timeout (10s)' : error.message;
-
-        await handleFailure(subscriptionId, errorMsg, attempt, maxAttempts, payload);
-
-        logger.warn('Webhook delivery failed', {
-            subscriptionId,
-            event: payload.event,
-            error: errorMsg,
-            attempt,
-            duration,
-        });
-
-        return { subscriptionId, url, success: false, error: errorMsg, duration };
-    }
-}
-
-/**
- * Handle delivery failure — increment failCount, schedule retry or auto-disable.
- */
-async function handleFailure(
-    subscriptionId: string,
-    errorMsg: string,
-    attempt: number,
-    maxAttempts: number,
-    payload: WebhookPayload
-): Promise<void> {
-    try {
-        const sub = await prisma.webhookSubscription.findUnique({
-            where: { id: subscriptionId },
-        });
-
-        if (!sub) return;
-
-        const newFailCount = (sub.failCount || 0) + 1;
-        const shouldDisable = newFailCount >= 5;
-
-        await prisma.webhookSubscription.update({
-            where: { id: subscriptionId },
-            data: {
-                failCount: newFailCount,
-                lastError: errorMsg,
-                ...(shouldDisable ? { isActive: false } : {}),
-            },
-        });
-
-        if (shouldDisable) {
-            logger.warn('Webhook subscription auto-disabled after 5 consecutive failures', {
-                subscriptionId,
-                url: sub.url,
-                companyId: sub.companyId,
-            });
-            return;
-        }
-
-        // Schedule retry with exponential backoff
-        if (attempt < maxAttempts) {
-            const delaySeconds = [5, 30, 120][attempt - 1] || 120;
-            await enqueueJob(WEBHOOK_JOB, {
-                subscriptionId,
-                url: sub.url,
-                secret: sub.secret,
-                payload, // Pass original payload to retry job
-                attempt: attempt + 1,
-                maxAttempts,
-            }, {
-                startAfter: new Date(Date.now() + delaySeconds * 1000),
-            });
-        }
-    } catch (err) {
-        logger.error('Failed to handle webhook failure', { err, subscriptionId });
-    }
-}
-
-/**
- * Send a test event to a specific webhook subscription.
- */
-export async function sendTestWebhook(subscriptionId: string): Promise<DeliveryResult> {
-    const sub = await prisma.webhookSubscription.findUnique({
-        where: { id: subscriptionId },
-    });
-
-    if (!sub) {
-        return { subscriptionId, url: '', success: false, error: 'Subscription not found' };
-    }
-
-    const testPayload: WebhookPayload = {
-        event: 'test',
-        timestamp: new Date().toISOString(),
-        data: {
-            message: 'Bu bir test webhook bildirimidir',
-            subscriptionId: sub.id,
-        },
-    };
-
-    return deliverWebhook({
-        subscriptionId: sub.id,
-        url: sub.url,
-        secret: sub.secret,
-        payload: testPayload,
+export async function dispatchWebhook(companyId: string, event: string, data: Record<string, unknown>): Promise<void> {
+  try {
+    const db = getTenantPrisma(companyId);
+    const subscriptions = await db.webhookSubscription.findMany({ where: { isActive: true } });
+    const payload: WebhookPayload = { event, timestamp: new Date().toISOString(), data };
+    for (const subscription of subscriptions.filter((item: any) => {
+      const events = item.events as string[];
+      return events.includes(event) || events.includes('*');
+    })) {
+      const job: WebhookDeliveryJob = {
+        companyId,
+        subscriptionId: subscription.id,
+        deliveryId: deliveryIdentity(subscription.id, event, data),
+        url: subscription.url,
+        secret: subscription.secret,
+        payload,
         attempt: 1,
-        maxAttempts: 1, // No retry for test
-    });
+        maxAttempts: 3,
+      };
+      await enqueueJob(WEBHOOK_JOB, job as unknown as Record<string, unknown>, { retryLimit: 0 });
+    }
+    logger.info('Webhook events dispatched', { event, companyId, subscriptionCount: subscriptions.length });
+  } catch (error) {
+    logger.error('Webhook dispatch error', { companyId, event, errorCode: error instanceof Error ? error.name : 'UNKNOWN' });
+  }
 }
 
-/**
- * Register webhook delivery worker with pg-boss.
- * Call this from jobQueue.ts during initialization.
- */
-export async function registerWebhookWorker(): Promise<void> {
-    if (!boss) {
-        logger.warn('pg-boss not available — webhook worker not registered');
-        return;
-    }
+async function deadLetter(job: WebhookDeliveryJob, errorCode: string): Promise<string | null> {
+  return enqueueJob(WEBHOOK_DEAD_LETTER_JOB, {
+    ...job,
+    errorCode,
+    deadLetteredAt: new Date().toISOString(),
+  } as unknown as Record<string, unknown>, { retryLimit: 0 });
+}
 
-    await boss.work<WebhookDeliveryJob>(WEBHOOK_JOB, { localConcurrency: 5 }, async ([job]) => {
-        const data = job.data;
-        if (!data.payload) {
-            logger.warn('Webhook job missing payload, skipping', { subscriptionId: data.subscriptionId });
-            return;
-        }
-        await deliverWebhook(data);
+async function recordFailure(job: WebhookDeliveryJob, failure: WebhookFailure): Promise<void> {
+  const db = getTenantPrisma(job.companyId);
+  const subscription = await db.webhookSubscription.findFirst({ where: { id: job.subscriptionId } });
+  if (!subscription) return;
+  const errorCode = failure.code || (failure.statusCode ? classifyOutboundStatus(failure.statusCode).code : 'WEBHOOK_REQUEST_FAILED');
+  const failCount = (subscription.failCount || 0) + 1;
+  const retryable = isRetryableWebhookFailure(failure);
+  let deadLetterId: string | null = null;
+
+  if (retryable && job.attempt < job.maxAttempts && failCount < 5) {
+    const delaySeconds = [5, 30, 120][job.attempt - 1] || 120;
+    await enqueueJob(WEBHOOK_JOB, { ...job, attempt: job.attempt + 1 } as unknown as Record<string, unknown>, {
+      retryLimit: 0,
+      startAfter: new Date(Date.now() + delaySeconds * 1000),
     });
+  } else {
+    deadLetterId = await deadLetter(job, errorCode);
+  }
 
-    logger.info('Webhook delivery worker registered');
+  await db.webhookSubscription.update({
+    where: { id: job.subscriptionId },
+    data: {
+      failCount,
+      lastError: deadLetterId ? `${errorCode};deadLetterId=${deadLetterId}` : errorCode,
+      ...(failCount >= 5 ? { isActive: false } : {}),
+    },
+  });
+  logger.warn('Webhook delivery failed', {
+    companyId: job.companyId,
+    subscriptionId: job.subscriptionId,
+    deliveryId: job.deliveryId,
+    attempt: job.attempt,
+    errorCode,
+    deadLettered: Boolean(deadLetterId),
+  });
+}
+
+async function deliverWebhook(job: WebhookDeliveryJob): Promise<DeliveryResult> {
+  const startedAt = Date.now();
+  const body = JSON.stringify(job.payload);
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = signWebhookDelivery(decryptSecret(job.secret), timestamp, job.deliveryId, body);
+  try {
+    const response = await postToPublicUrl(job.url, {
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Webhook-Signature': `sha256=${signature}`,
+        'X-Webhook-Event': job.payload.event,
+        'X-Webhook-Delivery': job.deliveryId,
+        'X-Webhook-Timestamp': timestamp,
+        'User-Agent': 'Neryth-Webhook/1.0',
+      },
+      body,
+      totalTimeoutMs: 10_000,
+      inactivityTimeoutMs: 3_000,
+    });
+    const classification = classifyOutboundStatus(response.status);
+    if (!classification.ok) {
+      await recordFailure(job, { statusCode: response.status, code: classification.code });
+      return { subscriptionId: job.subscriptionId, deliveryId: job.deliveryId, success: false, statusCode: response.status, errorCode: classification.code, duration: Date.now() - startedAt };
+    }
+    const db = getTenantPrisma(job.companyId);
+    await db.webhookSubscription.update({ where: { id: job.subscriptionId }, data: { failCount: 0, lastError: null } });
+    logger.info('Webhook delivered', { companyId: job.companyId, subscriptionId: job.subscriptionId, deliveryId: job.deliveryId, event: job.payload.event, statusCode: response.status, duration: Date.now() - startedAt, attempt: job.attempt });
+    return { subscriptionId: job.subscriptionId, deliveryId: job.deliveryId, success: true, statusCode: response.status, duration: Date.now() - startedAt };
+  } catch (error) {
+    const failure = error instanceof SafeOutboundRequestError
+      ? { code: error.code }
+      : { code: 'WEBHOOK_NETWORK_ERROR' };
+    await recordFailure(job, failure);
+    return { subscriptionId: job.subscriptionId, deliveryId: job.deliveryId, success: false, errorCode: failure.code, duration: Date.now() - startedAt };
+  }
+}
+
+export async function sendTestWebhook(companyId: string, subscriptionId: string): Promise<DeliveryResult> {
+  const db = getTenantPrisma(companyId);
+  const subscription = await db.webhookSubscription.findFirst({ where: { id: subscriptionId } });
+  if (!subscription) return { subscriptionId, deliveryId: '', success: false, errorCode: 'WEBHOOK_NOT_FOUND' };
+  return deliverWebhook({
+    companyId,
+    subscriptionId,
+    deliveryId: crypto.randomUUID(),
+    url: subscription.url,
+    secret: subscription.secret,
+    payload: { event: 'test', timestamp: new Date().toISOString(), data: { subscriptionId } },
+    attempt: 1,
+    maxAttempts: 1,
+  });
+}
+
+export async function replayDeadLetter(companyId: string, subscriptionId: string, deadLetterId: string): Promise<{ jobId: string; deliveryId: string }> {
+  if (!boss) throw new Error('WEBHOOK_QUEUE_UNAVAILABLE');
+  const db = getTenantPrisma(companyId);
+  const subscription = await db.webhookSubscription.findFirst({ where: { id: subscriptionId, isActive: true } });
+  if (!subscription) throw new Error('WEBHOOK_NOT_FOUND');
+  const archived = await boss.getJobById<WebhookDeliveryJob>(WEBHOOK_DEAD_LETTER_JOB, deadLetterId);
+  const data = archived?.data;
+  if (!data || data.companyId !== companyId || data.subscriptionId !== subscriptionId) throw new Error('WEBHOOK_DEAD_LETTER_NOT_FOUND');
+  const replay: WebhookDeliveryJob = { ...data, url: subscription.url, secret: subscription.secret, attempt: 1 };
+  const jobId = await enqueueJob(WEBHOOK_JOB, replay as unknown as Record<string, unknown>, { retryLimit: 0 });
+  if (!jobId) throw new Error('WEBHOOK_QUEUE_UNAVAILABLE');
+  logger.info('Webhook dead letter replayed', { companyId, subscriptionId, deliveryId: replay.deliveryId, deadLetterId, jobId });
+  return { jobId, deliveryId: replay.deliveryId };
+}
+
+export async function registerWebhookWorker(): Promise<void> {
+  if (!boss) {
+    logger.warn('pg-boss not available — webhook worker not registered');
+    return;
+  }
+  await boss.work<WebhookDeliveryJob>(WEBHOOK_JOB, { localConcurrency: 5 }, async ([job]) => {
+    if (!job.data?.payload) {
+      logger.warn('Webhook job missing payload', { subscriptionId: job.data?.subscriptionId });
+      return;
+    }
+    await deliverWebhook(job.data);
+  });
+  logger.info('Webhook delivery worker registered');
 }

@@ -55,12 +55,14 @@ import materialRequestRoutes from './materialRequests';
 import procurementInboxRoutes from './procurementInbox';
 import procurementReconciliationRoutes from './procurementReconciliation';
 import timeEntryRoutes from './timeEntries';
+import shiftRoutes from './shifts';
 import adminActivityRoutes from './adminActivity';
 import adminUsageRoutes from './adminUsage';
 import adminAiUsageRoutes from './adminAiUsage';
 import supportRoutes from './support';
 import adminSupportRoutes from './adminSupport';
 import adminProviderIncidentRoutes from './adminProviderIncidents';
+import mobileRoutes from './mobile';
 import { authenticateAdmin, requireNonRecoveryAdminSession, authenticate, facilityResolver, checkFacilityFeature } from '../middleware';
 import { prisma } from '../config/database';
 import rateLimit from 'express-rate-limit';
@@ -204,6 +206,7 @@ v1.use('/work-orders', workOrderRoutes);
 v1.use('/work-orders', workOrderMaterialRoutes);
 v1.use('/work-orders', workOrderCommentRoutes);
 v1.use('/time-entries', timeEntryRoutes);
+v1.use('/shifts', shiftRoutes);
 v1.use('/parts', runningHoursRoutes); // Running hours sub-routes under /parts/:partId/running-hours
 v1.use('/parts', bomRoutes); // BOM sub-routes under /parts/:partId/bom
 v1.use(
@@ -244,6 +247,10 @@ router.use('/external', externalApiRoutes);
 
 // Mount v1 at /v1 prefix
 router.use('/v1', v1);
+
+// Native mobile is canonical-version only. Do not expose it through the
+// unversioned compatibility mount below.
+router.use('/v1/mobile', mobileRoutes);
 
 // Backward compatibility: mount same routes without version prefix
 // This will be deprecated in the future

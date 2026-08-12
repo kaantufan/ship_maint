@@ -257,12 +257,13 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
         const detailPayload = await detailResponse.json() as {
             data?: {
                 status?: string;
+                version?: number;
                 items?: Array<{
                     id: string;
                     description?: string;
                     inventoryDisposition?: string;
                     inventoryItemId?: string | null;
-                    inventoryItem?: { id?: string; name?: string } | null;
+                    inventoryItem?: { id?: string; name?: string; version?: number } | null;
                     receivedQuantityDecimal?: string;
                 }>;
             };
@@ -297,17 +298,23 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
         expect(response.ok(), `Purchase-order receipt returned HTTP ${response.status()}`).toBe(true);
         const receiptRequest = response.request();
         const receiptBody = receiptRequest.postDataJSON() as {
+            expectedPurchaseOrderVersion?: number;
             items?: Array<{
                 purchaseOrderItemId?: string;
                 quantity?: string;
+                expectedReceivedQuantity?: string;
                 inventoryItemId?: string;
+                expectedInventoryVersion?: number;
             }>;
         };
         expect(receiptBody).toEqual({
+            expectedPurchaseOrderVersion: detailPayload.data?.version,
             items: [{
                 purchaseOrderItemId: stockLine.id,
                 quantity: receiptQuantity,
+                expectedReceivedQuantity: stockLine.receivedQuantityDecimal,
                 inventoryItemId: stockLine.inventoryItemId,
+                expectedInventoryVersion: stockLine.inventoryItem.version,
             }],
         });
         const idempotencyKey = receiptRequest.headers()['idempotency-key'];

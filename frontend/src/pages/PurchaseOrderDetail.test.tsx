@@ -309,7 +309,7 @@ describe('PurchaseOrderDetail procurement workflow', () => {
         expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument();
         expect(confirm).toBeEnabled();
         await user.click(confirm);
-        await waitFor(() => expect(state.purchaseOrdersAPI.receiveDurable).toHaveBeenCalledWith('po-1', [{ purchaseOrderItemId: 'po-item-1', quantity: '1.25', inventoryItemId: 'inventory-1' }], { expectedVersion: 4, idempotencyKey: 'purchase-receipt:test-key' }));
+        await waitFor(() => expect(state.purchaseOrdersAPI.receiveDurable).toHaveBeenCalledWith('po-1', [{ purchaseOrderItemId: 'po-item-1', quantity: '1.25', expectedReceivedQuantity: '0.5', inventoryItemId: 'inventory-1', expectedInventoryVersion: 3 }], { expectedVersion: 4, idempotencyKey: 'purchase-receipt:test-key' }));
         await waitFor(() => expect(client.getQueryData<{
             data: ReturnType<typeof makeOrder> & {
                 receiptId: string;
@@ -373,7 +373,7 @@ describe('PurchaseOrderDetail procurement workflow', () => {
         expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument();
         await user.type(within(dialog).getByPlaceholderText('0'), '1');
         await user.click(within(dialog).getByRole('button', { name: 'purchaseOrders.receive.confirm' }));
-        await waitFor(() => expect(state.purchaseOrdersAPI.receiveDurable).toHaveBeenCalledWith('po-1', [{ purchaseOrderItemId: 'po-item-1', quantity: '1' }], { expectedVersion: 4, idempotencyKey: 'purchase-receipt:test-key' }));
+        await waitFor(() => expect(state.purchaseOrdersAPI.receiveDurable).toHaveBeenCalledWith('po-1', [{ purchaseOrderItemId: 'po-item-1', quantity: '1', expectedReceivedQuantity: '0.5' }], { expectedVersion: 4, idempotencyKey: 'purchase-receipt:test-key' }));
     });
 
     it('blocks every state-changing action while offline and still allows read-only rendering', async () => {

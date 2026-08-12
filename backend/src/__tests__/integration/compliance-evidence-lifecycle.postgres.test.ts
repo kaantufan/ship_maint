@@ -1,0 +1,350 @@
+import crypto from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PrismaClient, SurveyStatus, WorkOrderStatus } from '@prisma/client';
+import {
+    BusinessRuleError,
+    deleteCertificate,
+    renewCertificate,
+    updateCertificate,
+} from '../../services/certificateService';
+import {
+    SurveyFindingRuleError,
+    closeSurveyFinding,
+    createSurveyFinding,
+} from '../../services/surveyService';
+import {
+    ComplianceEvidenceError,
+    calculateCompliancePercentage,
+    updateCheckStatus,
+} from '../../services/complianceService';
+import {
+    DocumentEvidenceError,
+    createDocumentRevision,
+} from '../../services/documentEvidenceService';
+
+// Opt-in only. The caller must provide a disposable PostgreSQL 16 + pgvector
+// URL with this worktree's migrations already applied. This suite never falls
+// back to DATABASE_URL or a shared developer database.
+const integrationUrl = process.env.NERYTH_COMPLIANCE_EVIDENCE_TEST_DATABASE_URL;
+const integrationDescribe = integrationUrl ? describe : describe.skip;
+
+integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', () => {
+    let db: PrismaClient;
+    const suffix = crypto.randomUUID();
+    const companyId = crypto.randomUUID();
+    const foreignCompanyId = crypto.randomUUID();
+    const facilityId = crypto.randomUUID();
+    const foreignFacilityId = crypto.randomUUID();
+    const actorId = crypto.randomUUID();
+    const ownerId = crypto.randomUUID();
+    const workOrderId = crypto.randomUUID();
+    const surveyId = crypto.randomUUID();
+    const frameworkId = crypto.randomUUID();
+    const sectionId = crypto.randomUUID();
+    const checkId = crypto.randomUUID();
+    const evidenceDocumentId = crypto.randomUUID();
+
+    beforeAll(async () => {
+        db = new PrismaClient({ datasources: { db: { url: integrationUrl! } } });
+        await db.company.create({
+            data: {
+                id: companyId,
+                name: 'Compliance lifecycle tenant',
+                subdomain: `compliance-${suffix}`,
+            },
+        });
+        await db.company.create({
+            data: {
+                id: foreignCompanyId,
+                name: 'Foreign compliance tenant',
+                subdomain: `foreign-compliance-${suffix}`,
+            },
+        });
+        await db.facility.create({
+            data: { id: facilityId, companyId, name: 'Evidence facility' },
+        });
+        await db.facility.create({
+            data: { id: foreignFacilityId, companyId: foreignCompanyId, name: 'Foreign facility' },
+        });
+        await db.user.createMany({
+            data: [
+                {
+                    id: actorId,
+                    companyId,
+                    email: `actor-${suffix}@example.test`,
+                    passwordHash: 'not-used',
+                    name: 'Compliance actor',
+                    role: 'MANAGER',
+                    status: 'APPROVED',
+                },
+                {
+                    id: ownerId,
+                    companyId,
+                    email: `owner-${suffix}@example.test`,
+                    passwordHash: 'not-used',
+                    name: 'Finding owner',
+                    role: 'TECHNICIAN',
+                    status: 'APPROVED',
+                },
+            ],
+        });
+        await db.facilityAssignment.createMany({
+            data: [
+                { companyId, facilityId, userId: ownerId },
+                { companyId, facilityId, userId: actorId },
+            ],
+        });
+        await db.workOrder.create({
+            data: {
+                id: workOrderId,
+                companyId,
+                facilityId,
+                workOrderNumber: `CORR-${suffix}`,
+                title: 'Corrective action',
+                status: WorkOrderStatus.OPEN,
+            },
+        });
+        await db.survey.create({
+            data: {
+                id: surveyId,
+                companyId,
+                facilityId,
+                surveyType: 'ANNUAL',
+                classSociety: 'DNV',
+                dueDate: new Date('2027-04-01T00:00:00.000Z'),
+                status: SurveyStatus.IN_PROGRESS,
+            },
+        });
+        await db.document.create({
+            data: {
+                id: evidenceDocumentId,
+                companyId,
+                facilityId,
+                uploadedById: actorId,
+                title: 'Corrective action evidence',
+                fileName: 'evidence.pdf',
+                filePath: `${companyId}/manuals/evidence.pdf`,
+                fileType: 'application/pdf',
+                fileSize: 128,
+                category: 'GENERAL',
+                malwareScanStatus: 'CLEAN',
+                malwareScannedAt: new Date(),
+                ragStatus: 'NOT_INDEXED',
+            },
+        });
+        await db.complianceFramework.create({
+            data: {
+                id: frameworkId,
+                companyId,
+                code: 'ISM-TEST',
+                version: '1',
+                description: 'Lifecycle test framework',
+            },
+        });
+        await db.complianceSection.create({
+            data: {
+                id: sectionId,
+                frameworkId,
+                sectionNo: '1',
+                title: 'Evidence requirement',
+            },
+        });
+        await db.complianceCheck.create({
+            data: {
+                id: checkId,
+                companyId,
+                facilityId,
+                sectionId,
+                requirement: 'Evidence must be verifiable',
+                status: 'not_assessed',
+            },
+        });
+    });
+
+    afterAll(async () => {
+        if (!db) return;
+        try {
+            await db.company.delete({ where: { id: companyId } });
+            await db.company.delete({ where: { id: foreignCompanyId } });
+        } finally {
+            await db.$disconnect();
+        }
+    });
+
+    it('creates an immutable certificate renewal lineage and rejects a second successor', async () => {
+        const original = await db.certificate.create({
+            data: {
+                companyId,
+                facilityId,
+                name: 'Safety certificate',
+                issuedBy: 'DNV',
+                issuedDate: new Date('2025-01-01T00:00:00.000Z'),
+                expiryDate: new Date('2026-01-01T00:00:00.000Z'),
+            },
+        });
+
+        const renewed = await renewCertificate(db as any, original.id, companyId, {
+            certificateNo: 'CERT-2027',
+            issuedDate: new Date('2026-01-02T00:00:00.000Z'),
+            expiryDate: new Date('2027-01-02T00:00:00.000Z'),
+        });
+
+        expect(renewed.previousCertificateId).toBe(original.id);
+        await expect(db.certificate.findUniqueOrThrow({ where: { id: original.id } }))
+            .resolves.toMatchObject({ status: 'RENEWED' });
+        await expect(updateCertificate(db as any, original.id, companyId, {
+            notes: 'rewrite historical evidence',
+        })).rejects.toBeInstanceOf(BusinessRuleError);
+        await expect(renewCertificate(db as any, original.id, companyId, {
+            issuedDate: new Date('2026-02-01T00:00:00.000Z'),
+            expiryDate: new Date('2027-02-01T00:00:00.000Z'),
+        })).rejects.toBeInstanceOf(BusinessRuleError);
+        await expect(deleteCertificate(db as any, renewed.id, companyId))
+            .rejects.toBeInstanceOf(BusinessRuleError);
+    });
+
+    it('binds a survey finding to an assigned owner and same-facility corrective work order', async () => {
+        const finding = await createSurveyFinding(db as any, companyId, surveyId, {
+            description: 'Emergency lighting evidence missing',
+            severity: 'MAJOR',
+            dueDate: new Date('2027-03-01T00:00:00.000Z'),
+            ownerId,
+            correctiveWorkOrderId: workOrderId,
+        });
+
+        expect(finding).toMatchObject({
+            companyId,
+            facilityId,
+            ownerId,
+            correctiveWorkOrderId: workOrderId,
+            status: 'OPEN',
+        });
+
+        const foreignWorkOrder = await db.workOrder.create({
+            data: {
+                companyId: foreignCompanyId,
+                facilityId: foreignFacilityId,
+                workOrderNumber: `FOREIGN-${suffix}`,
+                title: 'Foreign corrective action',
+                status: WorkOrderStatus.COMPLETED,
+            },
+        });
+        await expect(createSurveyFinding(db as any, companyId, surveyId, {
+            description: 'Must not cross tenant',
+            severity: 'CRITICAL',
+            dueDate: new Date('2027-03-01T00:00:00.000Z'),
+            ownerId,
+            correctiveWorkOrderId: foreignWorkOrder.id,
+        })).rejects.toBeInstanceOf(SurveyFindingRuleError);
+    });
+
+    it('requires completed corrective work and clean same-facility closure evidence', async () => {
+        const finding = await createSurveyFinding(db as any, companyId, surveyId, {
+            description: 'Close only with verifiable evidence',
+            severity: 'CRITICAL',
+            dueDate: new Date('2027-03-02T00:00:00.000Z'),
+            ownerId,
+            correctiveWorkOrderId: workOrderId,
+        });
+
+        await expect(closeSurveyFinding(db as any, companyId, finding.id, {
+            actorId,
+            closureEvidenceDocumentId: evidenceDocumentId,
+        })).rejects.toMatchObject({ code: 'CORRECTIVE_WORK_ORDER_INCOMPLETE' });
+
+        await db.workOrder.update({
+            where: { id: workOrderId },
+            data: { status: WorkOrderStatus.COMPLETED, completedDate: new Date() },
+        });
+        const closed = await closeSurveyFinding(db as any, companyId, finding.id, {
+            actorId,
+            closureEvidenceDocumentId: evidenceDocumentId,
+        });
+        expect(closed).toMatchObject({
+            status: 'CLOSED',
+            closedById: actorId,
+            closureEvidenceDocumentId: evidenceDocumentId,
+        });
+        expect(closed.closedAt).toBeInstanceOf(Date);
+    });
+
+    it('never counts missing compliance evidence as pass', async () => {
+        await expect(updateCheckStatus(checkId, {
+            status: 'compliant',
+        }, actorId, companyId, db as any)).rejects.toBeInstanceOf(ComplianceEvidenceError);
+
+        const unknown = await calculateCompliancePercentage(
+            frameworkId,
+            facilityId,
+            companyId,
+            db as any,
+        );
+        expect(unknown).toMatchObject({
+            totalChecks: 1,
+            compliantChecks: 0,
+            notAssessedChecks: 1,
+            unknownEvidenceChecks: 1,
+            compliancePercentage: 0,
+        });
+
+        await updateCheckStatus(checkId, {
+            status: 'compliant',
+            evidence: 'Signed corrective action record',
+            evidenceDocumentId,
+        }, actorId, companyId, db as any);
+        const verified = await calculateCompliancePercentage(
+            frameworkId,
+            facilityId,
+            companyId,
+            db as any,
+        );
+        expect(verified).toMatchObject({
+            compliantChecks: 1,
+            unknownEvidenceChecks: 0,
+            compliancePercentage: 100,
+        });
+    });
+
+    it('creates immutable document revisions with explicit malware and RAG truth', async () => {
+        const original = await db.document.create({
+            data: {
+                companyId,
+                facilityId,
+                uploadedById: actorId,
+                title: 'Engine manual',
+                fileName: 'engine-v1.pdf',
+                filePath: `${companyId}/manuals/engine-v1.pdf`,
+                fileType: 'application/pdf',
+                fileSize: 256,
+                category: 'TECHNICAL_MANUAL',
+                malwareScanStatus: 'CLEAN',
+                malwareScannedAt: new Date(),
+                ragStatus: 'READY',
+                ragChunkCount: 4,
+                ragIndexedAt: new Date(),
+            },
+        });
+
+        const revision = await createDocumentRevision(db as any, companyId, original.id, {
+            actorId,
+            fileName: 'engine-v2.pdf',
+            filePath: `${companyId}/manuals/engine-v2.pdf`,
+            fileType: 'application/pdf',
+            fileSize: 300,
+        });
+        expect(revision).toMatchObject({
+            revision: 2,
+            supersedesDocumentId: original.id,
+            malwareScanStatus: 'NOT_SCANNED',
+            ragStatus: 'NOT_INDEXED',
+            ragChunkCount: 0,
+        });
+        await expect(createDocumentRevision(db as any, companyId, original.id, {
+            actorId,
+            fileName: 'engine-v3.pdf',
+            filePath: `${companyId}/manuals/engine-v3.pdf`,
+            fileType: 'application/pdf',
+            fileSize: 320,
+        })).rejects.toBeInstanceOf(DocumentEvidenceError);
+    });
+});

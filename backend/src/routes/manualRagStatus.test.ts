@@ -158,6 +158,7 @@ function manual(overrides: Record<string, unknown> = {}) {
         maintenanceRecord: null,
         workOrderId: null,
         workOrder: null,
+        malwareScanStatus: 'CLEAN',
         ragStatus: 'FAILED',
         ragLastAttemptErrorCode: 'PROCESSING_FAILED',
         ragChunkCount: 0,
@@ -177,6 +178,7 @@ function database() {
         $queryRaw: vi.fn().mockResolvedValue([{
             id: 'manual-1',
             filePath: 'company-1/manuals/engine.pdf',
+            inRevisionLineage: false,
         }]),
         documentEmbedding: {
             deleteMany: vi.fn().mockResolvedValue({ count: 3 }),
@@ -568,6 +570,27 @@ describe('manual RAG durable status routes', () => {
             'deletion-1',
         );
         expect(order).toEqual(['embeddings', 'outbox', 'document', 'storage']);
+    });
+
+    it('refuses to delete any document that belongs to an immutable revision lineage', async () => {
+        const { db, tx } = database();
+        tx.$queryRaw.mockResolvedValue([{
+            id: 'manual-1',
+            filePath: 'company-1/manuals/engine.pdf',
+            inRevisionLineage: true,
+        }]);
+        mocks.getTenantPrisma.mockReturnValue(db);
+        const res = response();
+
+        await routeHandler('delete', '/:id')({
+            user: user(),
+            params: { id: 'manual-1' },
+        }, res);
+
+        expect(res.statusCode).toBe(409);
+        expect((res.body as any).error.code).toBe('DOCUMENT_REVISION_IMMUTABLE');
+        expect(tx.document.delete).not.toHaveBeenCalled();
+        expect(mocks.queueStorageDeletion).not.toHaveBeenCalled();
     });
 
     it('never deletes the file when the database transaction fails', async () => {

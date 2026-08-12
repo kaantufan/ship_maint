@@ -19,7 +19,11 @@ import {
     getTechnicianSuggestions,
     OptimisticLockError,
     InvalidStatusTransitionError,
-    BusinessRuleError
+    BusinessRuleError,
+    WorkOrderAuthorizationError,
+    addWorkOrderChecklistItem,
+    toggleWorkOrderChecklistItem,
+    deleteWorkOrderChecklistItem,
 } from '../services/workOrderService';
 import {
     validateWorkOrderCreate,
@@ -34,10 +38,32 @@ import {
 
 const router = Router();
 
+const requesterRestrictedFields = [
+    'assignedTo',
+    'assignedToId',
+    'assignedToNameSnapshot',
+    'laborCost',
+    'otherCost',
+    'partsSubtotal',
+    'totalCost',
+] as const;
+
+function serializeWorkOrderForRole<T extends Record<string, unknown>>(workOrder: T, role: UserRole): T {
+    if (role !== UserRole.REQUESTER) return workOrder;
+
+    const safeWorkOrder = { ...workOrder };
+    for (const field of requesterRestrictedFields) {
+        delete safeWorkOrder[field];
+    }
+    return safeWorkOrder;
+}
+
 // ─── Error helper ──────────────────────────────────────────────────────
 
 function handleServiceError(res: Response, error: unknown, fallbackMessage: string) {
-    if (error instanceof OptimisticLockError) {
+    if (error instanceof WorkOrderAuthorizationError) {
+        res.status(403).json({ error: { code: error.code, message: error.message } });
+    } else if (error instanceof OptimisticLockError) {
         res.status(409).json({ success: false, error: error.message });
     } else if (error instanceof InvalidStatusTransitionError) {
         res.status(400).json({ success: false, error: error.message });
@@ -179,7 +205,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 
         res.json({
             success: true,
-            data: workOrders,
+            data: workOrders.map((workOrder) => serializeWorkOrderForRole(workOrder, user.role)),
             pagination: {
                 page: Number(page),
                 limit: Number(limit),
@@ -404,7 +430,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         });
         res.json({
             success: true,
-            data: { ...workOrder, documents: safeDocuments },
+            data: serializeWorkOrderForRole({ ...workOrder, documents: safeDocuments }, user.role),
         });
     } catch {
         res.status(500).json({ error: { code: 'WORK_ORDER_FETCH_FAILED', message: 'Failed to fetch work order' } });
@@ -606,35 +632,11 @@ router.post('/:id/checklist',
             const user = req.user!;
             const db = getTenantPrisma(user.companyId);
             const { description } = req.body;
-
-            const workOrder = await db.workOrder.findFirst({
-                where: { id: req.params.id, deletedAt: null }
-            });
-
-            if (!workOrder) {
-                res.status(404).json({ success: false, error: 'Work order not found' });
-                return;
-            }
-
-            // Get max sort order
-            const maxSort = await db.workOrderChecklist.findFirst({
-                where: { workOrderId: req.params.id },
-                orderBy: { sortOrder: 'desc' },
-                select: { sortOrder: true }
-            });
-
-            const item = await db.workOrderChecklist.create({
-                data: {
-                    description,
-                    sortOrder: (maxSort?.sortOrder || 0) + 1,
-                    workOrderId: req.params.id,
-                    companyId: user.companyId
-                }
-            });
+            const item = await addWorkOrderChecklistItem(db, req.params.id, description, user);
 
             res.status(201).json({ success: true, data: item });
-        } catch {
-            res.status(500).json({ success: false, error: 'Failed to add checklist item' });
+        } catch (error) {
+            handleServiceError(res, error, 'Failed to add checklist item');
         }
     }
 );
@@ -650,48 +652,16 @@ router.patch('/:id/checklist/:checklistId',
         try {
             const user = req.user!;
             const db = getTenantPrisma(user.companyId);
-
-            const workOrder = await db.workOrder.findFirst({
-                where: { id: req.params.id, deletedAt: null }
-            });
-
-            if (!workOrder) {
-                res.status(404).json({ success: false, error: 'Work order not found' });
-                return;
-            }
-
-            const item = await db.workOrderChecklist.findFirst({
-                where: { id: req.params.checklistId, workOrderId: req.params.id }
-            });
-
-            if (!item) {
-                res.status(404).json({ success: false, error: 'Checklist item not found' });
-                return;
-            }
-
-            let completedByNameSnapshot: string | null = null;
-            if (!item.isCompleted) {
-                // Completing — look up current user's name for the snapshot
-                const completingUser = await db.user.findFirst({ where: { id: user.id }, select: { name: true } });
-                completedByNameSnapshot = completingUser?.name ?? null;
-            }
-
-            const updated = await db.workOrderChecklist.update({
-                where: { id: req.params.checklistId },
-                data: {
-                    isCompleted: !item.isCompleted,
-                    completedById: !item.isCompleted ? user.id : null,
-                    completedByNameSnapshot,
-                    completedAt: !item.isCompleted ? new Date() : null
-                } as any,
-                include: {
-                    completedBy: { select: { id: true, name: true } }
-                }
-            });
+            const updated = await toggleWorkOrderChecklistItem(
+                db,
+                req.params.id,
+                req.params.checklistId,
+                user,
+            );
 
             res.json({ success: true, data: updated });
-        } catch {
-            res.status(500).json({ success: false, error: 'Failed to update checklist item' });
+        } catch (error) {
+            handleServiceError(res, error, 'Failed to update checklist item');
         }
     }
 );
@@ -707,31 +677,11 @@ router.delete('/:id/checklist/:checklistId',
         try {
             const user = req.user!;
             const db = getTenantPrisma(user.companyId);
-
-            const workOrder = await db.workOrder.findFirst({
-                where: { id: req.params.id, deletedAt: null }
-            });
-
-            if (!workOrder) {
-                res.status(404).json({ success: false, error: 'Work order not found' });
-                return;
-            }
-
-            const deleted = await db.workOrderChecklist.deleteMany({
-                where: {
-                    id: req.params.checklistId,
-                    workOrderId: req.params.id,
-                }
-            });
-
-            if (deleted.count === 0) {
-                res.status(404).json({ error: { code: 'CHECKLIST_ITEM_NOT_FOUND', message: 'Checklist item not found' } });
-                return;
-            }
+            await deleteWorkOrderChecklistItem(db, req.params.id, req.params.checklistId, user);
 
             res.json({ success: true, message: 'Checklist item deleted' });
-        } catch {
-            res.status(500).json({ success: false, error: 'Failed to delete checklist item' });
+        } catch (error) {
+            handleServiceError(res, error, 'Failed to delete checklist item');
         }
     }
 );

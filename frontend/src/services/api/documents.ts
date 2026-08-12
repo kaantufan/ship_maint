@@ -1,6 +1,7 @@
 import api, { API_BASE_URL } from '../client';
 
 export type DocumentRagStatus = 'NOT_INDEXED' | 'QUEUED' | 'PROCESSING' | 'READY' | 'FAILED';
+export type DocumentMalwareScanStatus = 'NOT_SCANNED' | 'PENDING' | 'CLEAN' | 'INFECTED' | 'FAILED';
 
 export type ManualCategory =
     | 'MAINTENANCE_RECORD'
@@ -21,6 +22,11 @@ export interface ManualDocument {
     system?: { id: string; name: string } | null;
     part?: { id: string; name: string } | null;
     createdAt: string;
+    revision: number;
+    supersedesDocumentId: string | null;
+    malwareScanStatus: DocumentMalwareScanStatus;
+    malwareScanErrorCode: string | null;
+    malwareScannedAt: string | null;
     ragStatus: DocumentRagStatus;
     ragLastAttemptErrorCode: string | null;
     ragChunkCount: number;
@@ -129,6 +135,14 @@ export const manualsAPI = {
     },
     upload: async (formData: FormData): Promise<ApiSuccess<ManualDocument>> => {
         const { data } = await api.post('/manuals', formData, {
+            headers: { 'Content-Type': 'multipart/form-data' }
+        });
+        return data;
+    },
+    createRevision: async (id: string, file: File): Promise<ApiSuccess<ManualDocument>> => {
+        const formData = new FormData();
+        formData.append('file', file);
+        const { data } = await api.post(`/manuals/${encodeURIComponent(id)}/revisions`, formData, {
             headers: { 'Content-Type': 'multipart/form-data' }
         });
         return data;

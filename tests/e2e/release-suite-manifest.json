@@ -181,15 +181,59 @@
       "phase": "full",
       "runner": "playwright",
       "project": "chromium",
-      "repoRelativeFile": "tests/e2e/api-webhook-lifecycle.spec.ts",
+      "repoRelativeFile": "tests/e2e/api-webhook-acceptance.spec.ts",
       "expectedStatus": "passed",
-      "criticalTags": [
-        "tenant",
-        "auth",
-        "provider"
-      ],
+      "criticalTags": ["tenant", "facility", "provider"],
       "fullTitlePaths": [
-        "API and webhook lifecycle (disposable sandbox only) > API key scope and webhook replay contract are visible at the boundary"
+        "Guarded API key and webhook lifecycle > rotates and revokes the run-owned scoped API key on the canonical external routes",
+        "Guarded API key and webhook lifecycle > rejects webhook SSRF and proves one-time secret plus HMAC freshness and replay controls"
+      ]
+    },
+    {
+      "phase": "full",
+      "runner": "playwright",
+      "project": "chromium",
+      "repoRelativeFile": "tests/e2e/work-execution-lifecycle.spec.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "facility", "auth"],
+      "fullTitlePaths": [
+        "Guarded work execution lifecycle > creates, executes, validates, and completes a checklist-backed work order"
+      ]
+    },
+    {
+      "phase": "full",
+      "runner": "playwright",
+      "project": "chromium",
+      "repoRelativeFile": "tests/e2e/procurement-lifecycle.spec.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "facility", "auth"],
+      "fullTitlePaths": [
+        "Guarded procurement lifecycle > creates a supplier and exact-decimal purchase order, then submits without self-approval"
+      ]
+    },
+    {
+      "phase": "full",
+      "runner": "playwright",
+      "project": "chromium",
+      "repoRelativeFile": "tests/e2e/compliance-evidence-lifecycle.spec.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "facility", "provider"],
+      "fullTitlePaths": [
+        "Compliance evidence lifecycle (guarded disposable fixture) > shows certificate renewal lineage without making a formal class approval claim",
+        "Compliance evidence lifecycle (guarded disposable fixture) > shows finding owner, corrective work and closure evidence from the server lifecycle",
+        "Compliance evidence lifecycle (guarded disposable fixture) > shows manual revision, malware scan and RAG states separately"
+      ]
+    },
+    {
+      "phase": "full",
+      "runner": "playwright",
+      "project": "chromium",
+      "repoRelativeFile": "tests/e2e/notification-report-lifecycle.spec.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "facility", "auth"],
+      "fullTitlePaths": [
+        "notification and report lifecycle > keeps the action-time and bounded-export contracts wired in source",
+        "notification and report lifecycle > revalidates notification navigation and generates a bounded local export"
       ]
     },
     {
@@ -255,6 +299,21 @@
       "fullTitlePaths": [
         "security event outbox PostgreSQL transaction contract (opt-in) > rolls back reset state when the matching outbox transaction cannot commit",
         "security event outbox PostgreSQL transaction contract (opt-in) > keeps identical typed intents isolated by tenant and persists no bearer material"
+      ]
+    },
+    {
+      "phase": "isolation",
+      "runner": "vitest",
+      "project": "backend",
+      "repoRelativeFile": "backend/src/services/webhookService.test.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "provider"],
+      "fullTitlePaths": [
+        "webhook delivery security and reliability contract > binds HMAC to fresh timestamp, stable delivery id and exact body; rejects replay",
+        "webhook delivery security and reliability contract > reuses a deterministic delivery id for duplicate event dispatch and queues encrypted secrets only",
+        "webhook delivery security and reliability contract > retries only transient failures and preserves permanent 4xx as dead-letter candidates",
+        "webhook delivery security and reliability contract > executes transient retry backoff then dead-letters a permanent delivery without leaking the decrypted secret",
+        "webhook delivery security and reliability contract > manual replay validates dead-letter tenant/subscription ownership and reuses the idempotency id"
       ]
     },
     {

@@ -1055,6 +1055,8 @@ test('focused invitation acceptance leaves browser bodies untouched and reads du
   assert.deepEqual(scoped.stdout.trim().split('\n').sort(), [
     'tests/e2e/08-selected-facility-assets.spec.ts',
     'tests/e2e/09-personnel-invitation-delivery.spec.ts',
+    'tests/e2e/procurement-lifecycle.spec.ts',
+    'tests/e2e/work-execution-lifecycle.spec.ts',
   ]);
 });
 
