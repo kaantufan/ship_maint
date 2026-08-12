@@ -24,6 +24,10 @@ import {
   aiRateLimitDaily,
   aiUserRateLimitKey,
 } from '../middleware/aiRateLimits';
+import {
+  SYSTEM_KB_LANGUAGES,
+  type SystemKbLanguage,
+} from '../services/ai/systemKbIngestionService';
 
 const router = Router();
 
@@ -44,9 +48,14 @@ const aiStatusRateLimit = rateLimit({
 
 const VALID_CHATBOT_TYPES = ['HELP', 'MANUAL', 'MAINTENANCE'] as const;
 
+function isSystemKbLanguage(value: unknown): value is SystemKbLanguage {
+  return typeof value === 'string'
+    && SYSTEM_KB_LANGUAGES.includes(value as SystemKbLanguage);
+}
+
 router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
   try {
-    const { message, chatbotType, facilityId, conversationId } = req.body;
+    const { message, chatbotType, facilityId, conversationId, language } = req.body;
 
     if (!message || typeof message !== 'string') {
       return res.status(400).json({
@@ -61,6 +70,12 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRa
     if (!chatbotType || !VALID_CHATBOT_TYPES.includes(chatbotType)) {
       return res.status(400).json({
         error: { code: 'INVALID_INPUT', message: 'chatbotType must be one of: HELP, MANUAL, MAINTENANCE' }});
+    }
+
+    if (language !== undefined && !isSystemKbLanguage(language)) {
+      return res.status(400).json({
+        error: { code: 'INVALID_INPUT', message: 'language must be a supported System KB language' },
+      });
     }
 
     if ((chatbotType === 'MANUAL' || chatbotType === 'MAINTENANCE') && !facilityId) {
@@ -87,7 +102,9 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRa
       req.user!.id,
       {
         facilityId,
-        conversationId}
+        conversationId,
+        ...(language === undefined ? {} : { systemKbLanguage: language }),
+      }
     );
 
     res.json({
@@ -116,13 +133,18 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRa
 
 // --- POST /chat/stream — SSE streaming variant of /chat (B-10) ---
 router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
-  const { message, chatbotType, facilityId, conversationId } = req.body;
+  const { message, chatbotType, facilityId, conversationId, language } = req.body;
 
   if (!message || typeof message !== 'string' || message.length > 4000) {
     return res.status(400).json({ error: { code: 'INVALID_INPUT', message: 'message required (≤4000 chars)' } });
   }
   if (!chatbotType || !VALID_CHATBOT_TYPES.includes(chatbotType)) {
     return res.status(400).json({ error: { code: 'INVALID_INPUT', message: 'chatbotType invalid' } });
+  }
+  if (language !== undefined && !isSystemKbLanguage(language)) {
+    return res.status(400).json({
+      error: { code: 'INVALID_INPUT', message: 'language must be a supported System KB language' },
+    });
   }
   if ((chatbotType === 'MANUAL' || chatbotType === 'MAINTENANCE') && !facilityId) {
     return res.status(400).json({
@@ -202,6 +224,7 @@ router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurs
       {
         facilityId,
         conversationId,
+        ...(language === undefined ? {} : { systemKbLanguage: language }),
         quotaReservation: quotaReservation ?? undefined,
         abortSignal: abortController.signal,
       }

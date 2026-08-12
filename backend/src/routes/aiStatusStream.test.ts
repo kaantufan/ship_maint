@@ -310,6 +310,71 @@ describe('AI status and streaming route hardening', () => {
     });
   });
 
+  it('forwards only an accepted System KB language to the chat service', async () => {
+    mockChat.mockResolvedValue({
+      content: 'Cited system guidance.',
+      sources: [{ sourceType: 'SYSTEM_KB', version: '2026.08.12' }],
+      confidence: 0.9,
+      conversationId: 'conversation-1',
+      tokensUsed: { prompt: 1, completion: 1, total: 2 },
+    });
+    const res = jsonResponse();
+
+    await routeHandler('post', '/chat')(
+      request({
+        message: 'Question?',
+        chatbotType: 'MANUAL',
+        facilityId: 'facility-1',
+        language: 'tr',
+      }),
+      res,
+    );
+
+    expect(mockChat).toHaveBeenCalledWith(
+      'Question?',
+      'MANUAL',
+      'company-1',
+      'user-1',
+      expect.objectContaining({
+        facilityId: 'facility-1',
+        systemKbLanguage: 'tr',
+      }),
+    );
+    expect(res.statusCode).toBe(200);
+  });
+
+  it.each(['/chat', '/chat/stream'] as const)(
+    'rejects an invalid System KB language before AI work on %s',
+    async (path) => {
+      mockChat.mockResolvedValue({
+        content: 'would have been called',
+        sources: [],
+        confidence: 0,
+        conversationId: 'conversation-1',
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      });
+      mockStreamChat.mockImplementation(async function* () {
+        yield { content: '', done: true, sources: [] };
+      });
+      const res = path === '/chat' ? jsonResponse() : streamResponse();
+
+      await routeHandler('post', path)(request({
+        message: 'Question?',
+        chatbotType: 'MANUAL',
+        facilityId: 'facility-1',
+        language: 'xx',
+      }), res);
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body).toEqual({
+        error: { code: 'INVALID_INPUT', message: 'language must be a supported System KB language' },
+      });
+      expect(mockChat).not.toHaveBeenCalled();
+      expect(mockStreamChat).not.toHaveBeenCalled();
+      expect(mockAssertAiQuotaAvailable).not.toHaveBeenCalled();
+    },
+  );
+
   it('rejects facility-less evidence-bound chat before service or quota work', async () => {
     for (const path of ['/chat', '/chat/stream'] as const) {
       for (const chatbotType of ['MANUAL', 'MAINTENANCE'] as const) {

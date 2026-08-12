@@ -15,6 +15,7 @@
 
 import { HumanMessage, SystemMessage, AIMessage, BaseMessage } from '@langchain/core/messages';
 import { getTenantPrisma } from '../../config/tenantPrisma';
+import { prisma } from '../../config/database';
 import {
     createChatModel,
     getSystemPrompt,
@@ -47,6 +48,14 @@ import {
     isProviderContextPrepared,
     markProviderContextPrepared,
 } from './providerContextBoundary';
+import {
+    retrieveSystemKb,
+    type SystemKbResult,
+} from './systemKbRetrievalService';
+import {
+    SYSTEM_KB_LANGUAGES,
+    type SystemKbLanguage,
+} from './systemKbIngestionService';
 import { ErrorCode } from '../../utils/errors';
 import { HttpError } from '../../utils/errors';
 import { assertAiQuotaAvailable, type AiQuotaReservation } from './quotaService';
@@ -69,6 +78,10 @@ export interface SourceCitation {
     pageNumber?: number;
     pageStart?: number;
     pageEnd?: number;
+    /** Present only for platform-owned System KB fallback citations. */
+    sourceType?: 'SYSTEM_KB';
+    /** Immutable System KB document version, never inferred from tenant data. */
+    version?: string;
 }
 
 /** Chat completion result */
@@ -113,6 +126,8 @@ export interface ChatOptions {
     abortSignal?: AbortSignal;
     /** Internal deterministic release-test seam; never populated from an HTTP request. */
     retrievalQueryEmbedding?: readonly number[];
+    /** Validated route language used only if tenant-scoped evidence is insufficient. */
+    systemKbLanguage?: string;
 }
 
 /** Conversation summary */
@@ -159,6 +174,8 @@ export const INSUFFICIENT_EVIDENCE_CODE = 'INSUFFICIENT_EVIDENCE' as const;
 const INSUFFICIENT_EVIDENCE_MESSAGE = 'There is not enough relevant facility evidence to answer this question.';
 const PROVIDER_ABSTENTION_PATTERN = /^\s*INSUFFICIENT_EVIDENCE(?:\s*:|\s*$)/iu;
 const ZERO_TOKENS = Object.freeze({ prompt: 0, completion: 0, total: 0 });
+const DEFAULT_SYSTEM_KB_LANGUAGE: SystemKbLanguage = 'en';
+const SYSTEM_KB_VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z._-]{0,31}$/;
 
 interface ChatStageTimings {
     retrieval: number;
@@ -338,6 +355,128 @@ function enforceProviderContextBoundary(
         sources,
         totalTokens: Math.ceil(content.length / 4),
     });
+}
+
+function resolveSystemKbLanguage(value: string | undefined): SystemKbLanguage {
+    return typeof value === 'string'
+        && SYSTEM_KB_LANGUAGES.includes(value as SystemKbLanguage)
+        ? value as SystemKbLanguage
+        : DEFAULT_SYSTEM_KB_LANGUAGE;
+}
+
+function assembleSystemKbFallbackContext(
+    results: readonly SystemKbResult[],
+    maxContextLength: number,
+    providerContextProjection: ProviderContextProjection,
+): RAGContext {
+    const sources: SourceCitation[] = [];
+    const contextParts: string[] = [];
+    let currentLength = 0;
+
+    for (const result of results) {
+        const title = sanitizeFallbackSourceName(
+            result.title,
+            providerContextProjection,
+        );
+        const version = typeof result.version === 'string'
+            && SYSTEM_KB_VERSION_PATTERN.test(result.version)
+            ? result.version
+            : undefined;
+        const content = providerContextProjection(
+            sanitizeDocumentContext(result.content),
+        );
+        const similarity = Number.isFinite(result.score)
+            ? Math.max(0, Math.min(1, result.score))
+            : 0;
+
+        if (!title || !version || !content || similarity <= 0) continue;
+
+        const sourceMarker = `[Source ${sources.length + 1}: System KB: ${title} (Version ${version})]\n`;
+        const separator = contextParts.length > 0 ? '\n\n' : '';
+        const available = maxContextLength - currentLength - separator.length;
+        if (available <= sourceMarker.length) break;
+
+        const includedContent = content.slice(0, available - sourceMarker.length);
+        if (!includedContent) break;
+
+        const part = `${sourceMarker}${includedContent}`;
+        contextParts.push(part);
+        currentLength += separator.length + part.length;
+        sources.push({
+            content: includedContent,
+            similarity,
+            sourceDocument: title,
+            sourceType: 'SYSTEM_KB',
+            version,
+        });
+        if (includedContent.length < content.length) break;
+    }
+
+    const content = contextParts.join('\n\n');
+    return markProviderContextPrepared({
+        content,
+        sources,
+        totalTokens: Math.ceil(content.length / 4),
+    });
+}
+
+/**
+ * Tenant manual retrieval always runs first with both company and facility
+ * scope. Platform-owned System KB evidence is considered only when that
+ * tenant result is insufficient, never merged with a tenant result.
+ */
+async function retrieveEvidenceContext(
+    message: string,
+    companyId: string,
+    chatbotType: ChatbotType,
+    options: ChatOptions,
+    providerContextBudget: number,
+    providerContextProjection: ProviderContextProjection,
+): Promise<RAGContext> {
+    const tenantContext = enforceProviderContextBoundary(
+        await retrieveContext(message, companyId, {
+            facilityId: options.facilityId!,
+            topK: options.topK || 5,
+            maxContextLength: providerContextBudget,
+            providerContextProjection,
+            ...(options.retrievalQueryEmbedding
+                ? { queryEmbedding: options.retrievalQueryEmbedding }
+                : {}),
+        }),
+        providerContextBudget,
+        providerContextProjection,
+    );
+    if (hasSufficientEvidence(tenantContext)) return tenantContext;
+
+    const language = resolveSystemKbLanguage(options.systemKbLanguage);
+    try {
+        const systemKbContext = assembleSystemKbFallbackContext(
+            await retrieveSystemKb(prisma, {
+                query: message,
+                language,
+                limit: options.topK || 5,
+            }),
+            providerContextBudget,
+            providerContextProjection,
+        );
+        if (hasSufficientEvidence(systemKbContext)) {
+            logger.info('RAG chat selected System KB fallback', {
+                event: 'AI_CHAT_SYSTEM_KB_FALLBACK',
+                chatbotType,
+                language,
+                sourceCount: systemKbContext.sources.length,
+            });
+            return systemKbContext;
+        }
+    } catch {
+        logger.info('RAG chat System KB fallback unavailable', {
+            event: 'AI_CHAT_SYSTEM_KB_FALLBACK_UNAVAILABLE',
+            chatbotType,
+            language,
+        });
+    }
+
+    return tenantContext;
 }
 
 /**
@@ -672,17 +811,11 @@ export async function chat(
             }
             const retrievalStartedAt = Date.now();
             try {
-                context = await retrieveContext(message, companyId, {
-                    facilityId: options.facilityId,
-                    topK: options.topK || 5,
-                    maxContextLength: providerContextBudget,
-                    providerContextProjection,
-                    ...(options.retrievalQueryEmbedding
-                        ? { queryEmbedding: options.retrievalQueryEmbedding }
-                        : {}),
-                });
-                context = enforceProviderContextBoundary(
-                    context,
+                context = await retrieveEvidenceContext(
+                    message,
+                    companyId,
+                    chatbotType,
+                    options,
                     providerContextBudget,
                     providerContextProjection,
                 );
@@ -971,17 +1104,11 @@ export async function* streamChat(
             }
             const retrievalStartedAt = Date.now();
             try {
-                context = await retrieveContext(message, companyId, {
-                    facilityId: options.facilityId,
-                    topK: options.topK || 5,
-                    maxContextLength: providerContextBudget,
-                    providerContextProjection,
-                    ...(options.retrievalQueryEmbedding
-                        ? { queryEmbedding: options.retrievalQueryEmbedding }
-                        : {}),
-                });
-                context = enforceProviderContextBoundary(
-                    context,
+                context = await retrieveEvidenceContext(
+                    message,
+                    companyId,
+                    chatbotType,
+                    options,
                     providerContextBudget,
                     providerContextProjection,
                 );
