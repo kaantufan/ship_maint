@@ -145,6 +145,17 @@
       ]
     },
     {
+      "phase": "full",
+      "runner": "playwright",
+      "project": "chromium",
+      "repoRelativeFile": "tests/e2e/admin-passkey-session.spec.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["admin", "auth", "webauthn"],
+      "fullTitlePaths": [
+        "admin passkey session bootstrap > enrolls a virtual passkey then keeps the protected route after atomic verification and me bootstrap"
+      ]
+    },
+    {
       "phase": "isolation",
       "runner": "vitest",
       "project": "backend",

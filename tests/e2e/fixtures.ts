@@ -57,12 +57,14 @@ const guardedPageAccessTokens = new WeakMap<Page, string>();
 type GuardedReleaseTurnstile = {
     siteKey: string;
     token: string;
+    adminToken: string;
 };
 
 function readGuardedReleaseTurnstile(): GuardedReleaseTurnstile | null {
     const token = process.env.E2E_GUARDED_TURNSTILE_TOKEN ?? '';
+    const adminToken = process.env.E2E_GUARDED_ADMIN_TURNSTILE_TOKEN ?? '';
     const siteKey = process.env.E2E_GUARDED_TURNSTILE_SITE_KEY ?? '';
-    if (!token && !siteKey) return null;
+    if (!token && !adminToken && !siteKey) return null;
 
     const expectedSha = process.env.NERYTH_RELEASE_EXPECTED_SHA ?? '';
     const manifestPath = process.env.AUDIT_LAUNCH_MANIFEST ?? '';
@@ -72,6 +74,8 @@ function readGuardedReleaseTurnstile(): GuardedReleaseTurnstile | null {
         || process.env.ALLOW_RELEASE_REHEARSAL_FIXTURE !== 'NERYTH_DISPOSABLE_RELEASE'
         || !/^[0-9a-f]{40}$/.test(expectedSha)
         || !/^[0-9a-f]{64}$/.test(token)
+        || !/^[0-9a-f]{64}$/.test(adminToken)
+        || token === adminToken
         || !/^local-[0-9a-f]{32}$/.test(siteKey)
         || !path.isAbsolute(manifestPath)
         || path.basename(manifestPath) !== 'audit-launch.json'
@@ -156,16 +160,20 @@ function readGuardedReleaseTurnstile(): GuardedReleaseTurnstile | null {
         if (descriptor !== undefined) fs.closeSync(descriptor);
     }
 
-    return { siteKey, token };
+    return { siteKey, token, adminToken };
 }
 
-async function installGuardedReleaseTurnstile(page: Page): Promise<void> {
+export async function installGuardedReleaseTurnstile(
+    page: Page,
+    action: 'user-login' | 'admin-login' = 'user-login',
+): Promise<void> {
     const guarded = readGuardedReleaseTurnstile();
     if (!guarded) return;
-    await page.addInitScript(({ expectedSiteKey, responseToken }) => {
+    const responseToken = action === 'admin-login' ? guarded.adminToken : guarded.token;
+    await page.addInitScript(({ expectedSiteKey, responseToken, expectedAction }) => {
         (window as any).turnstile = {
             render: (_container: string | HTMLElement, options: any) => {
-                if (options.sitekey !== expectedSiteKey || options.action !== 'user-login') {
+                if (options.sitekey !== expectedSiteKey || options.action !== expectedAction) {
                     options['error-callback']?.();
                     return 'guarded-release-rejected';
                 }
@@ -175,7 +183,7 @@ async function installGuardedReleaseTurnstile(page: Page): Promise<void> {
             reset: () => undefined,
             getResponse: () => responseToken,
         };
-    }, { expectedSiteKey: guarded.siteKey, responseToken: guarded.token });
+    }, { expectedSiteKey: guarded.siteKey, responseToken, expectedAction: action });
 }
 
 function isBoundedJwt(token: unknown): token is string {

@@ -22,6 +22,7 @@ const COMPANY_ID = process.env.AUDIT_COMPANY_ID || '';
 const PASSWORD = process.env.AUDIT_USER_PASSWORD || '';
 const RUN_NONCE = process.env.AUDIT_RUN_NONCE || '';
 const EMAIL_SUFFIX = process.env.AUDIT_EMAIL_SUFFIX || '';
+const PLATFORM_ADMIN_EMAIL = `audit.platform.${EMAIL_SUFFIX}@neryth.test`;
 const RELEASE_LOAD_PROFILE = process.env.NERYTH_RELEASE_LOAD_PROFILE || 'none';
 const RELEASE_LOAD_IDENTITY_COUNT = 100;
 const WORK_ORDERS_PER_LOAD_FACILITY = 20;
@@ -257,15 +258,30 @@ async function cleanup() {
         where: { id: COMPANY_ID },
         select: { features: true },
     });
-    if (!company) return;
-    const features = company.features as Record<string, unknown>;
-    if (features.disposableAuditFixture !== true || features.runNonce !== RUN_NONCE) {
-        throw new Error('Refusing cleanup: fixture ownership nonce does not match.');
+    if (company) {
+        const features = company.features as Record<string, unknown>;
+        if (features.disposableAuditFixture !== true || features.runNonce !== RUN_NONCE) {
+            throw new Error('Refusing cleanup: fixture ownership nonce does not match.');
+        }
     }
+    const platformAdmin = await prisma.adminUser.findUnique({
+        where: { email: PLATFORM_ADMIN_EMAIL },
+        select: { id: true, name: true },
+    });
+    if (platformAdmin && platformAdmin.name !== `Codex Disposable Platform Admin ${RUN_NONCE}`) {
+        throw new Error('Refusing cleanup: platform-admin fixture ownership marker does not match.');
+    }
+    if (!company && !platformAdmin) return;
     // Delivery evidence intentionally uses RESTRICT relations in production.
     // A disposable fixture owns its synthetic delivery rows, so remove those
     // explicitly before relying on Company cascade relations for business data.
     await prisma.$transaction(async (tx) => {
+        if (platformAdmin) {
+            await tx.adminAuditLog.deleteMany({ where: { adminUserId: platformAdmin.id } });
+            await tx.godAuditLog.deleteMany({ where: { adminUserId: platformAdmin.id } });
+            await tx.adminUser.delete({ where: { id: platformAdmin.id } });
+        }
+        if (!company) return;
         await tx.notification.deleteMany({ where: { companyId: COMPANY_ID } });
         await tx.purchaseReceiptLine.deleteMany({ where: { companyId: COMPANY_ID } });
         await tx.purchaseReceipt.deleteMany({ where: { companyId: COMPANY_ID } });
@@ -449,6 +465,10 @@ async function createCp4Fixture(
 
 async function verifyZero() {
     const counts = {
+        adminUsers: await prisma.adminUser.count(),
+        adminSessions: await prisma.adminSession.count(),
+        adminPasskeys: await prisma.adminWebAuthnCredential.count(),
+        adminAuditLogs: await prisma.adminAuditLog.count(),
         companies: await prisma.company.count(),
         users: await prisma.user.count(),
         outbox: await prisma.notificationOutbox.count(),
@@ -468,6 +488,15 @@ async function verifyZero() {
 async function create() {
     await cleanup();
     const passwordHash = await bcrypt.hash(PASSWORD, 12);
+    await prisma.adminUser.create({
+        data: {
+            email: PLATFORM_ADMIN_EMAIL,
+            passwordHash,
+            name: `Codex Disposable Platform Admin ${RUN_NONCE}`,
+            role: 'PLATFORM_ADMIN',
+            isActive: true,
+        },
+    });
     await prisma.company.create({
         data: {
             id: COMPANY_ID,
@@ -604,6 +633,7 @@ async function create() {
 
     console.log(JSON.stringify({
         companyId: COMPANY_ID,
+        platformAdminEmail: PLATFORM_ADMIN_EMAIL,
         users: users.map((user) => user.email),
         facilityCount: facilities.length + 2,
         cp4,
