@@ -100,11 +100,21 @@ test.describe('admin passkey session bootstrap', () => {
             await bounded('enable passkey enrollment action', expect(enrollButton).toBeEnabled());
             await bounded('open passkey enrollment', enrollButton.click());
             await bounded('name passkey', page.getByLabel(/^name$/i).fill('Disposable Chromium passkey'));
+            const enrollmentOptionsResponse = page.waitForResponse((response) => (
+                response.url().includes('/api/auth/admin/passkeys/options')
+                && response.request().method() === 'POST'
+            ));
             const enrollResponse = page.waitForResponse((response) => (
                 response.url().includes('/api/auth/admin/passkeys/verify')
                 && response.request().method() === 'POST'
             ));
             await bounded('submit passkey enrollment', page.getByRole('button', { name: /start registration|confirm enroll/i }).click());
+            const enrollmentOptions = await bounded('receive passkey enrollment options', enrollmentOptionsResponse);
+            const enrollmentOptionsBody = await enrollmentOptions.json() as { error?: { code?: string; message?: string } };
+            expect(
+                enrollmentOptions.status(),
+                `passkey enrollment options failed: ${JSON.stringify(enrollmentOptionsBody.error ?? enrollmentOptionsBody)}`,
+            ).toBe(200);
             expect((await bounded('receive passkey enrollment response', enrollResponse)).status()).toBe(200);
             await bounded('render enrolled passkey', expect(page.getByText('Disposable Chromium passkey')).toBeVisible());
 
