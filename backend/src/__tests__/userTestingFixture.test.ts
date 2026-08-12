@@ -42,7 +42,12 @@ describe('nonce-bound release fixture source contract', () => {
             expect(source).toContain(`tx.${model}.deleteMany`);
         }
         expect(source).toContain("if (mode === 'verify-zero') return verifyZero()");
-        expect(source).toContain('Object.values(counts).some((count) => count !== 0)');
+        expect(source).toContain(
+            '[...Object.values(counts), ...Object.values(complianceCounts)].some((count) => count !== 0)',
+        );
+        expect(source).toContain('surveyFindings: await prisma.surveyFinding.count()');
+        expect(source).toContain('certificates: await prisma.certificate.count()');
+        expect(source).toContain('documents: await prisma.document.count()');
     });
 
     it('owns a disposable platform-admin passkey fixture and removes every admin artifact', () => {
