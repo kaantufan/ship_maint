@@ -975,7 +975,9 @@ model ShiftHandover {
   openWorkOrderIds              String[]  @default([])
   criticalNote                  String?
   idempotencyKey                String
-  acknowledgementIdempotencyKey String?
+  requestFingerprint                String
+  acknowledgementIdempotencyKey     String?
+  acknowledgementRequestFingerprint String?
   acknowledgedAt                DateTime?
   acknowledgedById              String?
   createdAt                     DateTime  @default(now())

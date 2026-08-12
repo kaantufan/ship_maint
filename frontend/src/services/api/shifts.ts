@@ -47,7 +47,7 @@ export const shiftsAPI = {
         return data;
     },
     createHandover: async (id: string, input: {
-        incomingUserId?: string;
+        incomingUserId: string;
         criticalNote?: string;
         expectedVersion: number;
         idempotencyKey: string;
