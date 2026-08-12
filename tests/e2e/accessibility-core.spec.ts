@@ -207,6 +207,10 @@ test.describe('Accessibility core state contract', () => {
             }
             await page.goto(contract.route);
             await expect(page.locator('body')).toBeVisible();
+            // `body` exists before React finishes the guarded route transition.
+            // Bind axe to the rendered page state, not the transient empty shell.
+            await expect(page.getByRole('main')).toBeVisible();
+            await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
             const result = await new AxeBuilder({ page }).analyze();
             expect(result.incomplete, `${contract.route} axe incomplete`).toEqual([]);
             expect(result.violations, `${contract.route} axe violations`).toEqual([]);
