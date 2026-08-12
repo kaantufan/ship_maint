@@ -74,7 +74,7 @@ function debugManifestTemplate(applicationAttributes = '') {
 
 function createRunCa() {
   const nonce = crypto.randomBytes(16).toString('hex');
-  const runRoot = `/private/tmp/neryth-mobile-e2e.${nonce}`;
+  const runRoot = path.join(fs.realpathSync(os.tmpdir()), `neryth-mobile-e2e.${nonce}`);
   const certDirectory = path.join(runRoot, 'certs');
   const caFile = path.join(certDirectory, 'ca-cert.pem');
   const keyFile = path.join(certDirectory, 'ca-key.pem');
@@ -166,6 +166,21 @@ test('partial sentinels and unsafe CA paths fail closed', (t) => {
     NERYTH_MOBILE_E2E_RUN_NONCE: fixture.nonce,
     NERYTH_MOBILE_E2E_RUN_ROOT: fixture.runRoot,
   }), { enabled: false }, 'parent run identity alone must keep release CNG on the system-only policy');
+});
+
+test('debug trust rejects an otherwise valid CA under an unapproved temporary root', (t) => {
+  const fixture = createRunCa();
+  const unsafeRoot = path.join(os.tmpdir(), `neryth-unapproved-e2e.${fixture.nonce}`);
+  fs.renameSync(fixture.runRoot, unsafeRoot);
+  t.after(() => fs.rmSync(unsafeRoot, { recursive: true, force: true }));
+
+  assert.throws(() => plugin.resolveDebugTrustEnvironment({
+    EXPO_PUBLIC_NERYTH_E2E_SENTINEL: plugin.MODE_SENTINEL,
+    NERYTH_MOBILE_E2E_ANDROID_CA_SENTINEL: plugin.ANDROID_CA_SENTINEL,
+    NERYTH_MOBILE_E2E_RUN_NONCE: fixture.nonce,
+    NERYTH_MOBILE_E2E_RUN_ROOT: unsafeRoot,
+    NERYTH_MOBILE_E2E_CA_CERT_FILE: path.join(unsafeRoot, 'certs', 'ca-cert.pem'),
+  }), /run root is not run-owned/);
 });
 
 test('resource generation refuses a symlink escape from the generated Android tree', (t) => {

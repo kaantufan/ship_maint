@@ -1,5 +1,6 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const {
   AndroidConfig,
@@ -89,8 +90,11 @@ function resolveDebugTrustEnvironment(env = process.env) {
   if (!RUN_NONCE.test(values.nonce ?? '')) {
     throw new Error('Neryth Android E2E run nonce is invalid');
   }
-  const expectedRoot = `/private/tmp/neryth-mobile-e2e.${values.nonce}`;
-  if (values.runRoot !== expectedRoot || !path.isAbsolute(values.runRoot)) {
+  const expectedRoots = new Set([
+    `/private/tmp/neryth-mobile-e2e.${values.nonce}`,
+    path.join(fs.realpathSync(os.tmpdir()), `neryth-mobile-e2e.${values.nonce}`),
+  ]);
+  if (!expectedRoots.has(values.runRoot) || !path.isAbsolute(values.runRoot)) {
     throw new Error('Neryth Android E2E run root is not run-owned');
   }
   requireOwnedPath(values.runRoot, 'directory', 0o700);
