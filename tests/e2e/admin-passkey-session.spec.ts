@@ -72,7 +72,11 @@ test.describe('admin passkey session bootstrap', () => {
             expect(bootstrap.data?.recoveryRestricted).toBe(true);
             await bounded('open recovery security page', expect(page).toHaveURL(/\/admin\/security$/));
 
-            await bounded('open passkey enrollment', page.getByRole('button', { name: /register(?: a)? passkey|enroll/i }).click());
+            await bounded('render admin security', expect(page.getByRole('heading', { name: /admin security/i })).toBeVisible());
+            const enrollButton = page.getByRole('button', { name: /register(?: a)? passkey|enroll/i });
+            await bounded('render passkey enrollment action', expect(enrollButton).toBeVisible());
+            await bounded('enable passkey enrollment action', expect(enrollButton).toBeEnabled());
+            await bounded('open passkey enrollment', enrollButton.click());
             await bounded('name passkey', page.getByLabel(/^name$/i).fill('Disposable Chromium passkey'));
             const enrollResponse = page.waitForResponse((response) => (
                 response.url().includes('/api/auth/admin/passkeys/verify')
