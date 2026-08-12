@@ -1,0 +1,32 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+
+const root = path.resolve(__dirname, '..');
+const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), 'utf8');
+const spec = read('tests/e2e/notification-report-lifecycle.spec.ts');
+const manifest = JSON.parse(read('tests/e2e/release-suite-manifest.json'));
+
+test('notification/report browser evidence fails closed under the shared guarded runtime', () => {
+  assert.doesNotMatch(spec, /\btest(?:Info)?\.skip\s*\(/);
+  assert.doesNotMatch(spec, /E2E_ENABLE_NOTIFICATION_REPORT|NERYTH_DISPOSABLE_NOTIFICATION_REPORT/);
+  assert.match(spec, /requireGuardedAuditEnvironment/);
+  assert.match(spec, /attestGuardedAuditRuntime/);
+  assert.match(spec, /throw new Error\('Notification\/report browser evidence/);
+});
+
+test('release manifest still requires both notification/report assertions', () => {
+  const group = manifest.groups.find((candidate) => (
+    candidate.phase === 'full'
+      && candidate.runner === 'playwright'
+      && candidate.repoRelativeFile === 'tests/e2e/notification-report-lifecycle.spec.ts'
+  ));
+
+  assert.ok(group);
+  assert.equal(group.expectedStatus, 'passed');
+  assert.deepEqual(group.fullTitlePaths, [
+    'notification and report lifecycle > keeps the action-time and bounded-export contracts wired in source',
+    'notification and report lifecycle > revalidates notification navigation and generates a bounded local export',
+  ]);
+});

@@ -1,4 +1,8 @@
 import { expect, login, selectAuditFacility, TEST_USERS, test } from './fixtures';
+import {
+  attestGuardedAuditRuntime,
+  requireGuardedAuditEnvironment,
+} from './guardedAuditRuntime';
 
 const fixture = {
   enabled: process.env.E2E_ENABLE_COMPLIANCE_EVIDENCE === '1'
@@ -29,17 +33,17 @@ function isApiResponseFor(responseUrl: string, resource: string): boolean {
     || new URL(responseUrl).pathname.endsWith(`/api/v1/${resource}`);
 }
 
+function requireComplianceEvidenceFixture(): void {
+  requireGuardedAuditEnvironment();
+  if (!fixture.enabled || requiredFixtureIds.some((id) => !id)) {
+    throw new Error('Compliance browser evidence requires a complete guarded disposable fixture.');
+  }
+}
+
 test.describe('Compliance evidence lifecycle (guarded disposable fixture)', () => {
   test.beforeEach(async ({ page }) => {
-    test.skip(
-      !fixture.enabled || requiredFixtureIds.some((id) => !id),
-      'Requires explicitly attested disposable compliance evidence records.',
-    );
-    const base = new URL(process.env.E2E_BASE_URL || 'http://127.0.0.1:5173');
-    test.skip(
-      !['localhost', '127.0.0.1', '::1'].includes(base.hostname),
-      'Non-loopback compliance E2E target refused.',
-    );
+    requireComplianceEvidenceFixture();
+    await attestGuardedAuditRuntime(page);
     await login(page, TEST_USERS.admin);
     await page.goto('/dashboard');
     const selectedFacilityId = await selectAuditFacility(page, 'MARITIME');

@@ -1,24 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, login, TEST_USERS, test } from './fixtures';
+import {
+  attestGuardedAuditRuntime,
+  requireGuardedAuditEnvironment,
+} from './guardedAuditRuntime';
 
 const repoRoot = fs.existsSync(path.join(process.cwd(), 'frontend'))
   ? process.cwd()
   : path.resolve(process.cwd(), '../..');
 
-function guardedLoopbackEnabled(): boolean {
-  if (
-    process.env.E2E_ENABLE_NOTIFICATION_REPORT !== '1'
-    || process.env.E2E_DISPOSABLE_FIXTURE !== 'NERYTH_DISPOSABLE_NOTIFICATION_REPORT'
-  ) return false;
-  try {
-    const url = new URL(process.env.E2E_BASE_URL ?? 'http://127.0.0.1:5173');
-    return ['http:', 'https:'].includes(url.protocol)
-      && !url.username
-      && !url.password
-      && ['localhost', '127.0.0.1', '::1'].includes(url.hostname.toLowerCase());
-  } catch {
-    return false;
+function requireNotificationReportEnvironment(): void {
+  requireGuardedAuditEnvironment();
+  if (!TEST_USERS.admin.email || !TEST_USERS.admin.password) {
+    throw new Error('Notification/report browser evidence requires disposable admin credentials.');
   }
 }
 
@@ -44,16 +39,9 @@ test.describe('notification and report lifecycle', () => {
     expect(exporter).toMatch(/\^\[=\+\\-@\\t\\r\]/);
   });
 
-  test('revalidates notification navigation and generates a bounded local export', async ({ page }, testInfo) => {
-    testInfo.skip(
-      !guardedLoopbackEnabled(),
-      'Requires an explicitly attested disposable loopback notification/report stack.',
-    );
-    testInfo.skip(
-      !TEST_USERS.admin.email || !TEST_USERS.admin.password,
-      'Requires disposable admin credentials.',
-    );
-
+  test('revalidates notification navigation and generates a bounded local export', async ({ page }) => {
+    requireNotificationReportEnvironment();
+    await attestGuardedAuditRuntime(page);
     await login(page, TEST_USERS.admin);
     await page.goto('/dashboard');
 

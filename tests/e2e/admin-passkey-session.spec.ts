@@ -42,14 +42,19 @@ async function submitCredentials(page: Parameters<typeof attestGuardedAuditRunti
 }
 
 test.describe('admin passkey session bootstrap', () => {
-    test.skip(process.env.E2E_ENABLE_ADMIN_PASSKEY !== '1', 'requires disposable admin/WebAuthn test fixture');
     test.setTimeout(90_000);
 
-    test('enrolls a virtual passkey then keeps the protected route after atomic verification and me bootstrap', async ({ page, context }) => {
+    test.beforeAll(() => {
+        if (process.env.E2E_ENABLE_ADMIN_PASSKEY !== '1') {
+            throw new Error('Admin passkey browser evidence requires the guarded release runner.');
+        }
         requireGuardedAuditEnvironment();
         if (!platformAdminEmail || !platformAdminPassword) {
-            throw new Error('Disposable platform-admin credentials are required.');
+            throw new Error('Admin passkey browser evidence requires disposable platform-admin credentials.');
         }
+    });
+
+    test('enrolls a virtual passkey then keeps the protected route after atomic verification and me bootstrap', async ({ page, context }) => {
         await attestGuardedAuditRuntime(page);
         await installGuardedReleaseTurnstile(page, 'admin-login');
 

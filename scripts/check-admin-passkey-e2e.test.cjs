@@ -17,6 +17,8 @@ test('admin passkey journey uses a real Chromium virtual authenticator', () => {
 });
 
 test('journey enrolls, logs out, signs in with the passkey and proves bootstrap', () => {
+  assert.doesNotMatch(spec, /\btest(?:Info)?\.skip\s*\(/);
+  assert.match(spec, /throw new Error\('Admin passkey browser evidence/);
   assert.match(spec, /test\.setTimeout\(90_000\)/);
   assert.match(spec, /admin passkey step timed out/);
   assert.match(spec, /receive recovery me bootstrap/);

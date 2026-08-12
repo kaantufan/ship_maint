@@ -58,6 +58,10 @@ test('guarded runner rejects incomplete compliance manifests and passes only par
 });
 
 test('browser lifecycle selects the fixture facility and verifies server-backed relation fields', () => {
+  assert.doesNotMatch(specSource, /\btest(?:Info)?\.skip\s*\(/);
+  assert.match(specSource, /throw new Error\('Compliance browser evidence/);
+  assert.match(specSource, /requireGuardedAuditEnvironment/);
+  assert.match(specSource, /attestGuardedAuditRuntime/);
   assert.match(specSource, /selectAuditFacility/);
   assert.match(specSource, /selectAuditFacility\(page, 'MARITIME'\)/);
   assert.match(specSource, /expect\(selectedFacilityId\)\.toBe\(fixture\.facilityId\)/);
