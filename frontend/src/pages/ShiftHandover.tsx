@@ -118,7 +118,7 @@ export default function ShiftHandover() {
                             </div>
                             {handover?.criticalNote && <p className="mt-3 rounded-md bg-muted p-3 text-sm">{handover.criticalNote}</p>}
                             {handover?.acknowledgedAt && <p className="mt-3 text-sm text-muted-foreground">{t('shiftHandover.acknowledged')}</p>}
-                            {canAcknowledge && (
+                            {canAcknowledge && handover && (
                                 <button
                                     type="button"
                                     className="mt-4 min-h-[44px] rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
