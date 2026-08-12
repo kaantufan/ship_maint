@@ -428,3 +428,16 @@ test('claim scanner fails closed for a non-literal join separator', () => {
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, /UNPARSEABLE_PUBLIC_SURFACE/);
 });
+
+test('claim scanner fails closed for a template-literal join separator', () => {
+    const { root, base } = fixture();
+    const source = "export const TemplateJoinClaim = () => <p>{['off', 'line'].join("
+        + String.fromCharCode(96) + String.fromCharCode(96)
+        + ")}</p>;\n";
+    write(root, 'frontend/src/pages/TemplateJoinClaim.tsx', source);
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /UNPARSEABLE_PUBLIC_SURFACE/);
+});

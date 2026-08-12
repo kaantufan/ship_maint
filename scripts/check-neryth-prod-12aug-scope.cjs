@@ -415,7 +415,7 @@ function hasAmbiguousPublicComposition(text) {
     const source = stripCommentsAndImports(text);
     // Literal array joins are normalized above. Any other separator is an
     // unevaluated expression and must fail closed rather than hide a claim.
-    if (/\]\s*\.join\(\s*(?!['"\u0060])/.test(source)) return true;
+    if (/\]\s*\.join\(\s*(?!['"])/.test(source)) return true;
     return false;
 }
 
