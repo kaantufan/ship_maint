@@ -105,6 +105,8 @@
         "@langchain/anthropic": {
             "fast-xml-parser": "5.7.3"
         },
+        "dompurify": "3.4.13",
+        "js-yaml": "4.3.1",
         "langsmith": "0.6.0",
         "uuid": "^11.1.1"
     },
