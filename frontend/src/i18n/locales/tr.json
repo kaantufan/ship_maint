@@ -2270,8 +2270,8 @@
     "body": "Yeni bir sürüm hazır. Güncellemek için yeniden başlatın.",
     "update": "Güncelle",
     "notNow": "Şimdi değil",
-    "offlineTitle": "Çevrimdışı Hazır",
-    "offlineBody": "Uygulama internet olmadan da çalışabilir."
+    "offlineTitle": "Güncelleme Mevcut",
+    "offlineBody": "En son sürümü kullanmak için bu güncellemeyi yükleyin."
   },
   "feedback": {
     "title": "Geri Bildirim Gönder",

@@ -9,6 +9,7 @@ const test = require('node:test');
 const root = path.resolve(__dirname, '..');
 const script = path.join(root, 'scripts', 'check-offline-claims.cjs');
 const matrix = path.join(root, 'docs', 'specs', 'OFFLINE_SUPPORT_MATRIX_12AUG.md');
+const { isBroadOfflineUpdateClaim } = require('./check-offline-claims.cjs');
 
 function run(args = []) {
   return spawnSync(process.execPath, [script, ...args], {
@@ -18,17 +19,16 @@ function run(args = []) {
   });
 }
 
-test('current broad web copy keeps the claims guard red until UI wording is narrowed', () => {
+test('current neutral update copy keeps the static offline boundary green', () => {
   const result = run();
-  assert.notEqual(result.status, 0);
+  assert.equal(result.status, 0, result.stdout);
   assert.equal(result.stderr, '', `checker should emit machine-readable evidence: ${result.stderr}`);
   const evidence = JSON.parse(result.stdout);
   assert.equal(evidence.schema_version, 1);
-  assert.equal(evidence.status, 'BLOCKED_UNVERIFIED_CLAIMS');
+  assert.equal(evidence.status, 'PASS_STATIC_GUARDS');
   assert.equal(evidence.matrix.web.mutation, 'NO');
   assert.equal(evidence.matrix.native_mobile.mutation, 'YES');
-  assert.ok(evidence.findings.some((finding) => finding.code === 'UNVERIFIED_WEB_PUBLIC_CLAIM'));
-  assert.ok(evidence.findings.some((finding) => finding.file.endsWith('frontend/src/i18n/locales/en.json')));
+  assert.equal(evidence.findings.length, 0);
 });
 
 test('matrix source declares the seven supported capabilities and the hard web/native mutation boundary', () => {
@@ -43,6 +43,16 @@ test('matrix source declares the seven supported capabilities and the hard web/n
     'Background sync',
   ]) assert.match(source, new RegExp(`\\| ${capability.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\|`));
   assert.match(source, /Work-order\/checklist mutation offline \| No \([^\n]*ONLINE_REQUIRED[^\n]*\) \| Yes \|/);
+});
+
+test('multilingual broad offline update claims remain blocked while neutral update copy is allowed', () => {
+  for (const broadClaim of [
+    'The app can also work without internet.',
+    'Uygulama internet olmadan da çalışabilir.',
+    'Die App funktioniert auch ohne Internet.',
+    '此应用在没有互联网时也可使用。',
+  ]) assert.equal(isBroadOfflineUpdateClaim(broadClaim), true, broadClaim);
+  assert.equal(isBroadOfflineUpdateClaim('Install this update to use the latest version.'), false);
 });
 
 test('checker output is secret-free and identifies warnings separately from blocking web claims', () => {

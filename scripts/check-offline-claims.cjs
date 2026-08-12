@@ -17,6 +17,31 @@ const MATRIX_CAPABILITIES = [
   'Background sync',
 ];
 
+// These exact claims were previously shipped in the eleven supported locales.
+// They promise broad offline operation while the web product only supports
+// bounded read snapshots and non-sensitive drafts. Keep the multilingual set
+// explicit so a translation cannot silently restore the overclaim.
+const BROAD_OFFLINE_UPDATE_CLAIMS = new Set([
+  'يمكن للتطبيق العمل أيضًا دون اتصال بالإنترنت.',
+  'die app funktioniert auch ohne internet.',
+  'the app can also work without internet.',
+  'la aplicación también puede funcionar sin conexión a internet.',
+  "l'application peut également fonctionner sans internet.",
+  'アプリはインターネットなしでも動作します。',
+  '이 앱은 인터넷 없이도 작동할 수 있습니다.',
+  'o aplicativo também pode funcionar sem internet.',
+  'приложение может работать и без интернета.',
+  'uygulama internet olmadan da çalışabilir.',
+  '此应用在没有互联网时也可使用。',
+]);
+
+function isBroadOfflineUpdateClaim(value) {
+  if (typeof value !== 'string') return false;
+  const normalized = value.normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en');
+  return BROAD_OFFLINE_UPDATE_CLAIMS.has(normalized)
+    || /\b(?:app|application)\b[^.]{0,80}\b(?:works?|functions?|available)\b[^.]{0,80}\b(?:offline|without (?:an? )?(?:internet|connection))\b/i.test(normalized);
+}
+
 class SourceReadError extends Error {
   constructor(message) {
     super(message);
@@ -185,7 +210,7 @@ function checkWebGuards(rootDir, findings) {
     const source = readText(rootDir, relativePath);
     const parsed = readJson(rootDir, relativePath);
     const offlineBody = parsed?.updatePrompt?.offlineBody;
-    if (typeof offlineBody === 'string' && offlineBody.trim().length > 0) {
+    if (isBroadOfflineUpdateClaim(offlineBody)) {
       findings.push(finding(
         'UNVERIFIED_WEB_PUBLIC_CLAIM',
         relativePath,
@@ -299,6 +324,7 @@ if (require.main === module) process.exitCode = main();
 
 module.exports = {
   auditOfflineClaims,
+  isBroadOfflineUpdateClaim,
   main,
   parseMatrix,
 };

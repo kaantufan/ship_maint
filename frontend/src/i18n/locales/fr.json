@@ -2236,8 +2236,8 @@
     "body": "Une nouvelle version est prête. Redémarrez pour mettre à jour.",
     "update": "Mettre à jour",
     "notNow": "Pas maintenant",
-    "offlineTitle": "Prêt hors ligne",
-    "offlineBody": "L'application peut également fonctionner sans internet."
+    "offlineTitle": "Mise à jour disponible",
+    "offlineBody": "Installez cette mise à jour pour utiliser la dernière version."
   },
   "feedback": {
     "title": "Envoyer un commentaire",

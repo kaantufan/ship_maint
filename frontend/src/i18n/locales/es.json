@@ -2236,8 +2236,8 @@
     "body": "Hay una nueva versión lista. Reinicie para actualizar.",
     "update": "Actualizar",
     "notNow": "Ahora no",
-    "offlineTitle": "Listo sin conexión",
-    "offlineBody": "La aplicación también puede funcionar sin conexión a internet."
+    "offlineTitle": "Actualización disponible",
+    "offlineBody": "Instala esta actualización para usar la última versión."
   },
   "feedback": {
     "title": "Enviar comentarios",

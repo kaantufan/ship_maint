@@ -2236,8 +2236,8 @@
     "body": "Eine neue Version ist bereit. Neu starten, um zu aktualisieren.",
     "update": "Aktualisieren",
     "notNow": "Nicht jetzt",
-    "offlineTitle": "Offline verfügbar",
-    "offlineBody": "Die App funktioniert auch ohne Internet."
+    "offlineTitle": "Update verfügbar",
+    "offlineBody": "Installieren Sie dieses Update, um die neueste Version zu verwenden."
   },
   "feedback": {
     "title": "Feedback senden",

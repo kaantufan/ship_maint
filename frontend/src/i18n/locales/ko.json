@@ -2185,8 +2185,8 @@
     "body": "새 버전이 준비되었습니다. 업데이트하려면 다시 시작하십시오.",
     "update": "업데이트",
     "notNow": "나중에",
-    "offlineTitle": "오프라인 준비 완료",
-    "offlineBody": "이 앱은 인터넷 없이도 작동할 수 있습니다."
+    "offlineTitle": "업데이트 사용 가능",
+    "offlineBody": "최신 버전을 사용하려면 이 업데이트를 설치하세요."
   },
   "feedback": {
     "title": "피드백 보내기",
