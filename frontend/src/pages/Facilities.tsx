@@ -286,9 +286,9 @@ export default function Facilities() {
                                                 <CategoryIcon size={20} className="text-n-accent" />
                                             </div>
                                             <div>
-                                                <h3 className="font-semibold text-n-text text-sm tracking-tight">
+                                                <h2 className="font-semibold text-n-text text-sm tracking-tight">
                                                     {facility.name}
-                                                </h3>
+                                                </h2>
                                 {facility.sector && <SectorBadge sector={facility.sector} />}
                                                 <p className="text-xs text-n-muted mt-0.5">
                                                     {getCategoryName(facility)}

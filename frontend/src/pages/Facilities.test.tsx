@@ -106,4 +106,21 @@ describe('Facilities create deep-link and RBAC contract', () => {
         fireEvent.click(await screen.findByRole('button', { name: 'Add First Facility' }));
         expect(screen.getByRole('dialog', { name: 'New Facility' })).toBeInTheDocument();
     });
+
+    it('keeps facility card headings directly below the page heading', async () => {
+        api.getAll.mockResolvedValue({
+            data: [{
+                id: 'facility-a',
+                name: 'Audit Agriculture',
+                sector: 'AGRICULTURE',
+                categoryId: 'other',
+                _count: { systems: 0, parts: 0 },
+            }],
+        });
+
+        renderPage(makeUser('ADMIN'));
+
+        expect(await screen.findByRole('heading', { level: 2, name: 'Audit Agriculture' })).toBeVisible();
+        expect(screen.queryByRole('heading', { level: 3, name: 'Audit Agriculture' })).not.toBeInTheDocument();
+    });
 });
