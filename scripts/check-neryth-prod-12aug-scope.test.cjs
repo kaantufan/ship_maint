@@ -414,3 +414,17 @@ test('claim scanner resolves a joined public string without executing source', (
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, /UNVERIFIED_CLAIM_OFFLINE/);
 });
+
+test('claim scanner fails closed for a non-literal join separator', () => {
+    const { root, base } = fixture();
+    write(
+        root,
+        'frontend/src/pages/DynamicJoinClaim.tsx',
+        "export const DynamicJoinClaim = () => <p>{['off', 'line'].join(String())}</p>;\n",
+    );
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /UNPARSEABLE_PUBLIC_SURFACE/);
+});

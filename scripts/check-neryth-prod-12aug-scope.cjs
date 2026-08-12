@@ -411,6 +411,14 @@ function publicSourceSyntaxError(relativePath, text) {
     return sourceFile.parseDiagnostics.length > 0 ? 'public source failed syntax parsing' : null;
 }
 
+function hasAmbiguousPublicComposition(text) {
+    const source = stripCommentsAndImports(text);
+    // Literal array joins are normalized above. Any other separator is an
+    // unevaluated expression and must fail closed rather than hide a claim.
+    if (/\]\s*\.join\(\s*(?!['"\u0060])/.test(source)) return true;
+    return false;
+}
+
 function guardedClaimFindings(repositoryRoot, base, entries) {
     const findings = [];
     for (const entry of entries) {
@@ -419,16 +427,20 @@ function guardedClaimFindings(repositoryRoot, base, entries) {
         const currentText = fs.existsSync(absolutePath) ? fs.readFileSync(absolutePath, 'utf8') : '';
         const additions = addedLines(repositoryRoot, base, entry);
         const addedText = additions.map(({ text }) => text).join('\n');
+        let unparseable = false;
         if (/^frontend\/src\/i18n\/locales\/[^/]+\.json$/i.test(entry.relativePath)) {
             try {
                 JSON.parse(currentText);
             } catch {
                 findings.push(createFinding('UNPARSEABLE_PUBLIC_SURFACE', entry, 0, 'changed locale JSON could not be parsed; claim scanning fails closed'));
-                continue;
+                unparseable = true;
             }
-        } else if (publicSourceSyntaxError(entry.relativePath, currentText) || hasUnterminatedLiteral(currentText)) {
+        } else if (
+            publicSourceSyntaxError(entry.relativePath, currentText)
+            || hasAmbiguousPublicComposition(currentText)
+        ) {
             findings.push(createFinding('UNPARSEABLE_PUBLIC_SURFACE', entry, 0, 'changed public source contains an unterminated literal; claim scanning fails closed'));
-            continue;
+            unparseable = true;
         }
         for (const fragment of guardedPublicTextFragments(entry.relativePath, addedText)) {
             for (const claim of CLAIM_POLICIES) {
@@ -437,6 +449,9 @@ function guardedClaimFindings(repositoryRoot, base, entries) {
                 }
             }
         }
+        // Keep scanning recoverable fragments after a parser warning so the
+        // report contains both the fail-closed reason and any visible claims.
+        void unparseable;
     }
     return findings;
 }
