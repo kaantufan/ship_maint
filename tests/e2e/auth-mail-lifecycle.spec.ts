@@ -16,6 +16,7 @@ interface AuthMailFixture {
     workspace: {
         email: string;
         primaryCompanyId: string;
+        primaryUserId: string;
         alternateCompanyId: string;
         alternateUserId: string;
     };
@@ -246,9 +247,9 @@ test.describe('Auth/mail lifecycle staging acceptance', () => {
     });
 
     test('deactivation revokes the target session and remains tenant-bound', async ({ page }) => {
-        const prepared = await login(page, authFixture.workspace.email, currentPassword);
-        const selected = await selectWorkspace(page, prepared, 'Codex User Testing');
-        const adminToken = selected.body.data?.accessToken ?? '';
+        const authenticatedAdmin = await login(page, process.env.E2E_ADMIN_EMAIL ?? '', currentPassword);
+        expect(authenticatedAdmin.body.data?.status).toBe('authenticated');
+        const adminToken = authenticatedAdmin.body.data?.accessToken ?? '';
         expect(adminToken).toBeTruthy();
 
         const access = await browserGet<{

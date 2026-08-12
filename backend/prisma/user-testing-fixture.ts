@@ -321,6 +321,21 @@ async function createAuthMailFixture(
 ) {
     const admin = users.find((user) => user.role === UserRole.ADMIN);
     if (!admin) throw new Error('Auth/mail release fixture requires an ADMIN user.');
+    const workspaceEmail = `audit.lifecycle.workspace.${EMAIL_SUFFIX}@neryth.test`;
+    const primaryWorkspaceUser = await prisma.user.create({
+        data: {
+            email: workspaceEmail,
+            username: 'audit_primary_workspace_admin',
+            passwordHash,
+            name: 'Audit Primary Workspace Admin',
+            role: UserRole.ADMIN,
+            status: UserStatus.APPROVED,
+            isActive: true,
+            emailVerified: true,
+            onboardingCompleted: true,
+            companyId: COMPANY_ID,
+        },
+    });
 
     await prisma.company.create({
         data: {
@@ -340,7 +355,7 @@ async function createAuthMailFixture(
     });
     const workspaceUser = await prisma.user.create({
         data: {
-            email: admin.email,
+            email: workspaceEmail,
             username: 'audit_workspace_admin',
             passwordHash,
             name: 'Audit Workspace Admin',
@@ -436,8 +451,9 @@ async function createAuthMailFixture(
         invited: { userId: invited.id, email: invited.email, token: invitationToken },
         recovery: { userId: recovery.id, email: recovery.email, token: resetToken },
         workspace: {
-            email: admin.email,
+            email: workspaceEmail,
             primaryCompanyId: COMPANY_ID,
+            primaryUserId: primaryWorkspaceUser.id,
             alternateCompanyId: WORKSPACE_COMPANY_ID,
             alternateUserId: workspaceUser.id,
         },
