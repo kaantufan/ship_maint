@@ -8,6 +8,20 @@ import { installGuardedReleaseTurnstile } from './fixtures';
 const platformAdminEmail = process.env.E2E_PLATFORM_ADMIN_EMAIL ?? '';
 const platformAdminPassword = process.env.E2E_PLATFORM_ADMIN_PASSWORD ?? '';
 
+async function bounded<T>(label: string, action: Promise<T>, timeoutMs = 15_000): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+        return await Promise.race([
+            action,
+            new Promise<never>((_resolve, reject) => {
+                timer = setTimeout(() => reject(new Error(`admin passkey step timed out: ${label}`)), timeoutMs);
+            }),
+        ]);
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
 async function submitCredentials(page: Parameters<typeof attestGuardedAuditRuntime>[0]) {
     await page.getByLabel(/email/i).fill(platformAdminEmail);
     await page.getByLabel(/password/i).fill(platformAdminPassword);
@@ -53,33 +67,33 @@ test.describe('admin passkey session bootstrap', () => {
         });
 
         try {
-            await page.goto('/admin/login');
-            const bootstrap = await submitCredentials(page);
+            await bounded('open admin login', page.goto('/admin/login'));
+            const bootstrap = await bounded('bootstrap password login', submitCredentials(page));
             expect(bootstrap.data?.recoveryRestricted).toBe(true);
-            await expect(page).toHaveURL(/\/admin\/security$/);
+            await bounded('open recovery security page', expect(page).toHaveURL(/\/admin\/security$/));
 
-            await page.getByRole('button', { name: /register a passkey|enroll/i }).click();
-            await page.getByLabel(/^name$/i).fill('Disposable Chromium passkey');
+            await bounded('open passkey enrollment', page.getByRole('button', { name: /register a passkey|enroll/i }).click());
+            await bounded('name passkey', page.getByLabel(/^name$/i).fill('Disposable Chromium passkey'));
             const enrollResponse = page.waitForResponse((response) => (
                 response.url().includes('/api/auth/admin/passkeys/verify')
                 && response.request().method() === 'POST'
             ));
-            await page.getByRole('button', { name: /start registration|confirm enroll/i }).click();
-            expect((await enrollResponse).status()).toBe(200);
-            await expect(page.getByText('Disposable Chromium passkey')).toBeVisible();
+            await bounded('submit passkey enrollment', page.getByRole('button', { name: /start registration|confirm enroll/i }).click());
+            expect((await bounded('receive passkey enrollment response', enrollResponse)).status()).toBe(200);
+            await bounded('render enrolled passkey', expect(page.getByText('Disposable Chromium passkey')).toBeVisible());
 
-            await page.getByRole('button', { name: /log out/i }).first().click();
-            await expect(page).toHaveURL(/\/admin\/login$/);
+            await bounded('logout recovery session', page.getByRole('button', { name: /log out/i }).first().click());
+            await bounded('return to admin login', expect(page).toHaveURL(/\/admin\/login$/));
 
-            const challenge = await submitCredentials(page);
+            const challenge = await bounded('second password login', submitCredentials(page));
             expect(challenge.data?.requiresPasskey).toBe(true);
             await expect(page.getByRole('heading', { name: /confirm your passkey|passkey/i })).toBeVisible();
             const meResponse = page.waitForResponse((response) => (
                 response.url().includes('/api/admin/me')
                 && response.request().method() === 'GET'
             ));
-            await page.getByRole('button', { name: /passkey/i }).click();
-            const me = await meResponse;
+            await bounded('submit passkey assertion', page.getByRole('button', { name: /passkey/i }).click());
+            const me = await bounded('receive atomic admin bootstrap', meResponse);
             expect(me.status()).toBe(200);
             const meBody = await me.json() as { data?: { authLevel?: string; sessionId?: string } };
             expect(meBody.data?.authLevel).toBe('PASSWORD_WEBAUTHN');
