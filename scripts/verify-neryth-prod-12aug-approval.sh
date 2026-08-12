@@ -53,6 +53,8 @@ const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 
 const [repo, approvalPath, evidencePath, imageManifestPath, expectedSha, dryRun, allowedSignersPath] = process.argv.slice(2);
+const MAX_APPROVAL_CLOCK_SKEW_MS = 5 * 60 * 1000;
+const MAX_APPROVAL_LIFETIME_MS = 60 * 60 * 1000;
 const fail = (message) => {
   console.error(`READY_FOR_APPROVAL_NOT_DEPLOYED: ${message}`);
   process.exit(1);
@@ -146,7 +148,10 @@ const parseDate = (value) => {
 };
 const approvedAt = parseDate(approval.approvedAt);
 const expiresAt = parseDate(approval.expiresAt);
-if (expiresAt <= approvedAt || expiresAt <= Date.now()) fail('approval is expired or has invalid expiry');
+const now = Date.now();
+if (approvedAt > now + MAX_APPROVAL_CLOCK_SKEW_MS) fail('approval was issued in the future');
+if (expiresAt - approvedAt > MAX_APPROVAL_LIFETIME_MS) fail('approval lifetime exceeds the one-hour maximum');
+if (expiresAt <= approvedAt || expiresAt <= now) fail('approval is expired or has invalid expiry');
 let evidenceTree;
 try {
   evidenceTree = gitTrimmed('ls-tree', '--full-tree', expectedSha, '--', relativeEvidencePath);

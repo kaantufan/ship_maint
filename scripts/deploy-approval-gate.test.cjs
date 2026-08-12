@@ -15,6 +15,35 @@ const root = path.resolve(__dirname, '..');
 const deploySource = fs.readFileSync(path.join(root, 'scripts/deploy.sh'), 'utf8');
 const approvalVerifier = path.join(root, 'scripts/verify-neryth-prod-12aug-approval.sh');
 
+function wholeSecondUtc(milliseconds) {
+  return new Date(Math.floor(milliseconds / 1000) * 1000).toISOString().replace('.000Z', 'Z');
+}
+
+function createTestSigner(directory, identity = 'fixture-owner') {
+  const privateKey = path.join(directory, `signer-${crypto.randomUUID()}`);
+  const generated = spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', privateKey], {
+    encoding: 'utf8',
+  });
+  assert.equal(generated.status, 0, generated.stderr);
+  const allowedSigners = path.join(directory, `allowed-signers-${crypto.randomUUID()}`);
+  fs.writeFileSync(
+    allowedSigners,
+    `${identity} ${fs.readFileSync(`${privateKey}.pub`, 'utf8').trim()}\n`,
+    { mode: 0o600 },
+  );
+  return { privateKey, allowedSigners };
+}
+
+function signApproval(approvalPath, signer) {
+  const signature = spawnSync(
+    'ssh-keygen',
+    ['-Y', 'sign', '-f', signer.privateKey, '-n', 'neryth-prod-12aug'],
+    { input: fs.readFileSync(approvalPath), encoding: 'buffer' },
+  );
+  assert.equal(signature.status, 0, signature.stderr?.toString());
+  fs.writeFileSync(`${approvalPath}.sig`, signature.stdout, { mode: 0o600 });
+}
+
 function protectedDeploy(fixture, extraArgs = [], extraEnv = {}) {
   const resume = extraArgs.includes('--resume-forward');
   const args = resume
@@ -211,8 +240,9 @@ test('approved protected deploy consumes prepared immutable images without rebui
 
 test('prepared image digest mismatch stops before backup, fetch, build, migration, or marker mutation', (t) => {
   const fixture = createFixture(t);
-  fs.copyFileSync(approvalVerifier, path.join(fixture.dir, 'scripts/verify-neryth-prod-12aug-approval.sh'));
-  fs.chmodSync(path.join(fixture.dir, 'scripts/verify-neryth-prod-12aug-approval.sh'), 0o755);
+  const verifierImplementation = path.join(fixture.dir, 'scripts/verify-neryth-prod-12aug-approval-implementation.sh');
+  fs.copyFileSync(approvalVerifier, verifierImplementation);
+  fs.chmodSync(verifierImplementation, 0o755);
   fs.rmSync(path.join(fixture.dir, 'state', 'deployed-sha'));
   const evidencePath = path.join(fixture.dir, 'evidence.md');
   const evidence = 'prepared image evidence\n';
@@ -225,6 +255,7 @@ test('prepared image digest mismatch stops before backup, fetch, build, migratio
     images: { backend: digest('9'), worker: digest('9'), frontend: digest('9') },
   })}\n`);
   const approvalPath = path.join(fixture.dir, 'approval.json');
+  const now = Date.now();
   fs.writeFileSync(approvalPath, JSON.stringify({
     schemaVersion: 1,
     decision: 'APPROVED_FOR_PRODUCTION',
@@ -232,14 +263,24 @@ test('prepared image digest mismatch stops before backup, fetch, build, migratio
     imageManifestSha256: crypto.createHash('sha256').update(fs.readFileSync(manifestPath)).digest('hex'),
     evidenceIndexSha256: crypto.createHash('sha256').update(evidence).digest('hex'),
     approvedBy: 'fixture-owner',
-    approvedAt: '2099-01-01T00:00:00Z',
-    expiresAt: '2099-01-02T00:00:00Z',
+    approvedAt: wholeSecondUtc(now - 60_000),
+    expiresAt: wholeSecondUtc(now + 15 * 60_000),
     scope: 'Neryth_prod_12Aug',
-  }));
+  }), { mode: 0o600 });
+  fs.chmodSync(manifestPath, 0o600);
+  const signerDirectory = fs.mkdtempSync(path.join(fixture.dir, 'approval-signer-'));
+  const signer = createTestSigner(signerDirectory);
+  signApproval(approvalPath, signer);
+  fs.writeFileSync(
+    path.join(fixture.dir, 'scripts/verify-neryth-prod-12aug-approval.sh'),
+    `#!/bin/sh\nexport NERYTH_REPO_ROOT=${JSON.stringify(fixture.dir)}\nexport NERYTH_APPROVAL_TEST_SENTINEL=NERYTH_APPROVAL_VERIFIER_TEST_ONLY\nexec bash ${JSON.stringify(verifierImplementation)} "$@" --test-allowed-signers ${JSON.stringify(signer.allowedSigners)}\n`,
+    { mode: 0o755 },
+  );
   const fakeGit = path.join(fixture.dir, 'bin/git');
   fs.writeFileSync(fakeGit, `#!/usr/bin/env node
 const fs = require('node:fs');
-const args = process.argv.slice(2);
+let args = process.argv.slice(2);
+if (args[0] === '-C') args = args.slice(2);
 const evidence = ${JSON.stringify(evidence)};
 fs.appendFileSync(process.env.HARNESS_LOG, JSON.stringify(['git', ...args]) + '\\n');
 if (args[0] === 'branch' && args[1] === '--show-current') process.stdout.write('codex/Neryth_prod_12Aug\\n');
@@ -259,7 +300,10 @@ process.exit(0);
   ]);
 
   assert.notEqual(result.status, 0);
-  assert.match(`${result.stdout}\n${result.stderr}`, /READY_FOR_APPROVAL_NOT_DEPLOYED|prepared image.*digest/i);
+  assert.match(
+    `${result.stdout}\n${result.stderr}`,
+    /READY_FOR_APPROVAL_NOT_DEPLOYED: prepared image digest does not match the approved immutable manifest\./i,
+  );
   assert.equal(fs.existsSync(path.join(fixture.dir, 'state', 'deployed-sha')), false);
   assert.equal(fs.existsSync(path.join(fixture.dir, 'state', 'approval-receipt.json')), false);
   assert.equal(fs.existsSync(backupMarker), false);

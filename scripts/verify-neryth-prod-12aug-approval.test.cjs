@@ -10,6 +10,17 @@ const root = path.resolve(__dirname, '..');
 const script = path.join(root, 'scripts/verify-neryth-prod-12aug-approval.sh');
 const TEST_SENTINEL = 'NERYTH_APPROVAL_VERIFIER_TEST_ONLY';
 
+function wholeSecondUtc(milliseconds) {
+  return new Date(Math.floor(milliseconds / 1000) * 1000).toISOString().replace('.000Z', 'Z');
+}
+
+function validApprovalWindow(now = Date.now()) {
+  return {
+    approvedAt: wholeSecondUtc(now - 60_000),
+    expiresAt: wholeSecondUtc(now + 15 * 60_000),
+  };
+}
+
 function fixtureApproval(fixture, evidence, imageManifest, overrides = {}) {
   const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: fixture, encoding: 'utf8' }).trim();
   return {
@@ -19,8 +30,7 @@ function fixtureApproval(fixture, evidence, imageManifest, overrides = {}) {
     imageManifestSha256: crypto.createHash('sha256').update(fs.readFileSync(imageManifest)).digest('hex'),
     evidenceIndexSha256: crypto.createHash('sha256').update(fs.readFileSync(evidence)).digest('hex'),
     approvedBy: 'fixture-owner',
-    approvedAt: '2099-01-01T00:00:00Z',
-    expiresAt: '2099-01-02T00:00:00Z',
+    ...validApprovalWindow(),
     scope: 'Neryth_prod_12Aug',
     ...overrides,
   };
@@ -129,6 +139,70 @@ test('approval requires a trusted detached SSH signature instead of self-authore
   ], verifierTestEnv(fixture));
   assert.equal(drift.status, 1);
   assert.match(drift.stderr, /image manifest hash drift/);
+  fs.rmSync(approval, { force: true });
+  fs.rmSync(`${approval}.sig`, { force: true });
+  fs.rmSync(imageManifest, { force: true });
+  fs.rmSync(fixture, { recursive: true, force: true });
+  fs.rmSync(signerDirectory, { recursive: true, force: true });
+});
+
+test('approval rejects future issuance and approval lifetimes beyond one hour', () => {
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-approval-time-'));
+  const evidence = path.join(fixture, 'evidence.md');
+  const imageManifest = path.join(os.tmpdir(), `neryth-release-image-time-${Date.now()}.json`);
+  fs.writeFileSync(evidence, 'tracked evidence\n');
+  fs.writeFileSync(imageManifest, JSON.stringify({
+    version: 1,
+    sha: 'a'.repeat(40),
+    images: {
+      backend: `sha256:${'1'.repeat(64)}`,
+      worker: `sha256:${'2'.repeat(64)}`,
+      frontend: `sha256:${'3'.repeat(64)}`,
+    },
+  }) + '\n');
+  execFileSync('git', ['init', '-q'], { cwd: fixture });
+  execFileSync('git', ['add', 'evidence.md'], { cwd: fixture });
+  execFileSync('git', ['-c', 'user.name=Approval Test', '-c', 'user.email=approval@example.invalid', 'commit', '-qm', 'fixture'], { cwd: fixture });
+  const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: fixture, encoding: 'utf8' }).trim();
+  const manifest = JSON.parse(fs.readFileSync(imageManifest, 'utf8'));
+  manifest.sha = sha;
+  fs.writeFileSync(imageManifest, JSON.stringify(manifest) + '\n');
+  fs.chmodSync(imageManifest, 0o600);
+  const approval = path.join(os.tmpdir(), `neryth-approval-time-${Date.now()}.json`);
+  const signerDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-approval-time-signer-'));
+  const signer = createTestSigner(signerDirectory);
+  const now = Date.now();
+  const invalidWindows = [
+    {
+      label: 'future issuance',
+      approvedAt: wholeSecondUtc(now + 10 * 60_000),
+      expiresAt: wholeSecondUtc(now + 25 * 60_000),
+      expected: /issued in the future/i,
+    },
+    {
+      label: 'excessive lifetime',
+      approvedAt: wholeSecondUtc(now - 60_000),
+      expiresAt: wholeSecondUtc(now + 2 * 60 * 60_000),
+      expected: /lifetime exceeds/i,
+    },
+  ];
+
+  for (const invalidWindow of invalidWindows) {
+    const { approvedAt, expiresAt } = invalidWindow;
+    fs.writeFileSync(approval, JSON.stringify(fixtureApproval(fixture, evidence, imageManifest, {
+      approvedAt,
+      expiresAt,
+    })));
+    fs.chmodSync(approval, 0o600);
+    signApproval(approval, signer);
+    const result = run([
+      '--dry-run', '--expected-sha', sha, '--approval', approval, '--evidence', evidence,
+      '--image-manifest', imageManifest, '--test-allowed-signers', signer.allowedSigners,
+    ], verifierTestEnv(fixture));
+    assert.equal(result.status, 1, `${invalidWindow.label}: ${result.stdout}`);
+    assert.match(result.stderr, invalidWindow.expected);
+  }
+
   fs.rmSync(approval, { force: true });
   fs.rmSync(`${approval}.sig`, { force: true });
   fs.rmSync(imageManifest, { force: true });
