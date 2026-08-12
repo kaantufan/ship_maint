@@ -75,12 +75,21 @@ test.describe('admin passkey session bootstrap', () => {
             expect(bootstrap.data?.recoveryRestricted).toBe(true);
             await bounded('open recovery security page', expect(page).toHaveURL(/\/admin\/security$/));
 
-            const bootstrapResponses = [
-                await bounded('receive recovery me bootstrap', recoveryMeResponse, 15_000),
-                await bounded('receive recovery passkey inventory', passkeysResponse, 15_000),
-                await bounded('receive recovery session inventory', sessionsResponse, 15_000),
-            ];
-            for (const response of bootstrapResponses) {
+            // Validate the parent layout bootstrap before waiting for child
+            // queries. If `/admin/me` fails, AdminSecurity never mounts and a
+            // later inventory timeout hides the real authentication failure.
+            const meBootstrap = await bounded('receive recovery me bootstrap', recoveryMeResponse, 15_000);
+            const meBootstrapBody = await meBootstrap.json() as { error?: { code?: string; message?: string } };
+            expect(
+                meBootstrap.status(),
+                `recovery bootstrap failed for ${meBootstrap.url()}: ${JSON.stringify(meBootstrapBody.error ?? meBootstrapBody)}`,
+            ).toBe(200);
+
+            const childBootstrapResponses = await Promise.all([
+                bounded('receive recovery passkey inventory', passkeysResponse, 15_000),
+                bounded('receive recovery session inventory', sessionsResponse, 15_000),
+            ]);
+            for (const response of childBootstrapResponses) {
                 const body = await response.json() as { error?: { code?: string; message?: string } };
                 expect(response.status(), `recovery bootstrap failed for ${response.url()}: ${JSON.stringify(body.error ?? body)}`).toBe(200);
             }
