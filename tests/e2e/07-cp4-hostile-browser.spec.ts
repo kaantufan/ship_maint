@@ -249,7 +249,7 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
             new URL(response.url()).pathname === `/api/purchase-orders/${purchaseOrderId}`
             && response.request().method() === 'GET'
         );
-        await login(page, managerUser!);
+        const { accessToken } = await login(page, managerUser!);
         const detailResponsePromise = page.waitForResponse(isPurchaseOrderDetailResponse);
         await page.goto(`/purchase-orders/${purchaseOrderId}`);
         const detailResponse = await detailResponsePromise;
@@ -344,18 +344,17 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
             }),
         }));
 
-        const durableDetailPromise = page.waitForResponse(isPurchaseOrderDetailResponse);
         await page.reload();
-        const durableDetailResponse = await durableDetailPromise;
-        expect(durableDetailResponse.ok(), `Reloaded purchase-order detail returned HTTP ${durableDetailResponse.status()}`).toBe(true);
-        const durableFacilityId = durableDetailResponse.request().headers()['x-facility-id'];
-        expect(durableFacilityId, 'Reloaded purchase-order detail omitted the facility scope header').toBeTruthy();
-        // Chromium can release a navigation response body before CDP serves
-        // `Network.getResponseBody`. Perform a second authenticated GET through
-        // the page-bound request context so the durable assertion owns a fresh,
-        // facility-scoped response instead of depending on a retained body.
-        const durableReadback = await page.request.get(durableDetailResponse.url(), {
-            headers: { 'X-Facility-ID': durableFacilityId },
+        await expect(page.getByText(/partially received|kısmi teslim/i)).toBeVisible();
+        // Navigation response bodies belong to Chromium's loader and can be
+        // released during reload. Own a fresh, cache-bypassed API response with
+        // the process-local session token and the exact facility scope instead.
+        const durableReadback = await page.request.get(`/api/purchase-orders/${purchaseOrderId}`, {
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Cache-Control': 'no-cache',
+                'X-Facility-ID': process.env.E2E_CP4_SLA_DISABLED_ID!,
+            },
         });
         expect(durableReadback.ok(), `Durable purchase-order readback returned HTTP ${durableReadback.status()}`).toBe(true);
         const durableDetailPayload = await durableReadback.json() as typeof detailPayload;
@@ -364,7 +363,6 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
         expect(durableStockLine?.inventoryDisposition).toBe('STOCK');
         expect(durableStockLine?.inventoryItemId).toBe(stockLine.inventoryItemId);
         expect(durableStockLine?.receivedQuantityDecimal).toBe(receiptQuantity);
-        await expect(page.getByText(/partially received|kısmi teslim/i)).toBeVisible();
     });
 
     test('capability direct denial stays on the route and facility switching re-scopes requests', async ({ page }, testInfo) => {

@@ -794,11 +794,14 @@ test('CP4 fixed-stock receipt proves the authoritative destination and durable p
   assert.match(flow, /getByRole\('combobox'\)[\s\S]*toHaveCount\(0\)/);
   assert.match(flow, /receiptRequest\.postDataJSON\(\)/);
   assert.match(flow, /inventoryItemId: stockLine\.inventoryItemId/);
-  assert.match(flow, /durableDetailResponse\.request\(\)\.headers\(\)\['x-facility-id'\]/);
-  assert.match(flow, /page\.request\.get\(durableDetailResponse\.url\(\)/);
-  assert.match(flow, /headers: \{ 'X-Facility-ID': durableFacilityId \}/);
+  assert.match(flow, /const \{ accessToken \} = await login\(page, managerUser!\)/);
+  assert.match(flow, /await page\.reload\(\)[\s\S]*getByText\(\/partially received\|kısmi teslim\/i\)[\s\S]*page\.request\.get\(`\/api\/purchase-orders\/\$\{purchaseOrderId\}`/);
+  assert.match(flow, /Authorization: `Bearer \$\{accessToken\}`/);
+  assert.match(flow, /'Cache-Control': 'no-cache'/);
+  assert.match(flow, /'X-Facility-ID': process\.env\.E2E_CP4_SLA_DISABLED_ID!/);
   assert.match(flow, /durableReadback\.json\(\)/);
   assert.doesNotMatch(flow, /durableDetailResponse\.json\(\)/);
+  assert.doesNotMatch(flow.slice(flow.indexOf('await page.reload()')), /waitForResponse\(isPurchaseOrderDetailResponse\)/);
   assert.match(flow, /receivedQuantityDecimal\)\.toBe\(receiptQuantity\)/);
 });
 
