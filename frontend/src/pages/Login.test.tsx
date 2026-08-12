@@ -99,6 +99,7 @@ describe('Login workspace routing', () => {
         useHostname('acme.neryth.com');
         renderPage();
 
+        expect(screen.getByRole('main')).toBeInTheDocument();
         expect(mockUsePublicBranding).toHaveBeenCalledWith('acme');
 
         fireEvent.change(screen.getByLabelText('Email or Username'), { target: { value: 'chief-engineer' } });

@@ -163,7 +163,7 @@ export default function Login() {
     );
 
     return (
-        <div className="auth-light min-h-screen flex bg-n-bg">
+        <main className="auth-light min-h-screen flex bg-n-bg">
             {/* ── Left — minimal brand panel ── */}
             <div
                 className="hidden lg:flex lg:w-[400px] xl:w-[460px] flex-col p-12 relative border-e border-n-border bg-n-bg-deep overflow-hidden"
@@ -316,6 +316,6 @@ export default function Login() {
                     </p>
                 </motion.div>
             </div>
-        </div>
+        </main>
     );
 }
