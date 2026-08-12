@@ -815,41 +815,55 @@ function AccessManagementContent() {
         reconciliationMutation.mutate(reconciliationDraft);
     };
 
+    const pageHeader = (
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+                <div className="flex items-center gap-2">
+                    <Shield className="h-6 w-6 text-n-accent" aria-hidden="true" />
+                    <h1 className="page-title">{t('accessManagement.title', 'Access Management')}</h1>
+                </div>
+                <p className="page-subtitle">{t('accessManagement.subtitle', 'Manage tenant account access')}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+                <Link to="/personnel" className="btn-secondary min-h-11">
+                    {t('accessManagement.operationalLink', 'Manage operational responsibilities')}
+                </Link>
+                <button type="button" className="btn-primary min-h-11" onClick={openCreate}>
+                    <Plus className="me-2 h-4 w-4" aria-hidden="true" />
+                    {t('accessManagement.create', 'Create user')}
+                </button>
+            </div>
+        </div>
+    );
+
     if (usersQuery.isLoading) {
-        return <div className="card py-16 text-center text-n-muted" role="status">{t('accessManagement.loading', 'Loading tenant access...')}</div>;
+        return (
+            <div className="space-y-6">
+                {pageHeader}
+                <div className="card py-16 text-center text-n-muted" role="status">
+                    {t('accessManagement.loading', 'Loading tenant access...')}
+                </div>
+            </div>
+        );
     }
 
     if (usersQuery.isError) {
         return (
-            <div className="card flex flex-col items-center gap-4 py-16 text-center" role="alert">
-                <p className="text-n-crit">{t('accessManagement.loadError', 'Could not load tenant access')}</p>
-                <button type="button" className="btn-secondary min-h-11" onClick={() => void usersQuery.refetch()}>
-                    {t('common.retry', 'Retry')}
-                </button>
+            <div className="space-y-6">
+                {pageHeader}
+                <div className="card flex flex-col items-center gap-4 py-16 text-center" role="alert">
+                    <p className="text-n-crit">{t('accessManagement.loadError', 'Could not load tenant access')}</p>
+                    <button type="button" className="btn-secondary min-h-11" onClick={() => void usersQuery.refetch()}>
+                        {t('common.retry', 'Retry')}
+                    </button>
+                </div>
             </div>
         );
     }
 
     return (
         <div className="space-y-6">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                <div>
-                    <div className="flex items-center gap-2">
-                        <Shield className="h-6 w-6 text-n-accent" aria-hidden="true" />
-                        <h1 className="page-title">{t('accessManagement.title', 'Access Management')}</h1>
-                    </div>
-                    <p className="page-subtitle">{t('accessManagement.subtitle', 'Manage tenant account access')}</p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                    <Link to="/personnel" className="btn-secondary min-h-11">
-                        {t('accessManagement.operationalLink', 'Manage operational responsibilities')}
-                    </Link>
-                    <button type="button" className="btn-primary min-h-11" onClick={openCreate}>
-                        <Plus className="me-2 h-4 w-4" aria-hidden="true" />
-                        {t('accessManagement.create', 'Create user')}
-                    </button>
-                </div>
-            </div>
+            {pageHeader}
 
             <div className="rounded-card border border-n-border bg-n-panel-alt/40 p-4 text-sm text-n-muted">
                 <p>{t('accessManagement.invitation.truthGuidance', {

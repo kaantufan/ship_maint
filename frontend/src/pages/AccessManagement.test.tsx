@@ -238,6 +238,15 @@ describe('Access Management', () => {
         expect(screen.queryByRole('button', { name: 'Reset password Ada Lovelace' })).not.toBeInTheDocument();
     });
 
+    it('keeps the page heading available while tenant access is loading', () => {
+        mockTenantAccessAPI.getAll.mockReturnValue(new Promise(() => undefined));
+
+        renderPage('ADMIN');
+
+        expect(screen.getByRole('heading', { level: 1, name: 'Access Management' })).toBeVisible();
+        expect(screen.getByRole('status')).toHaveTextContent('Loading tenant access...');
+    });
+
     it.each(['MANAGER', 'SUPER_ADMIN', 'TECHNICIAN', 'VIEWER', 'REQUESTER'] as const)(
         'redirects %s away from the tenant access surface', async (role) => {
             renderPage(role);
@@ -1103,6 +1112,7 @@ describe('Access Management', () => {
         mockTenantAccessAPI.getAll.mockRejectedValueOnce(new Error('server down'));
         const view = renderPage('ADMIN');
         expect(await screen.findByRole('alert')).toHaveTextContent('Could not load tenant access');
+        expect(screen.getByRole('heading', { level: 1, name: 'Access Management' })).toBeVisible();
         mockTenantAccessAPI.getAll.mockResolvedValueOnce({ data: [accessUser] });
         fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
         await waitFor(() => expect(mockTenantAccessAPI.getAll).toHaveBeenCalled());
