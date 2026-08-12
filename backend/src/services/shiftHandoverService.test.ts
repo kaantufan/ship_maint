@@ -484,7 +484,7 @@ describe('shift handover service contract', () => {
             idempotencyKey: 'handover-stale-preflight',
         }, actor)).rejects.toMatchObject({ code: 'OPTIMISTIC_LOCK' });
 
-        expect(db.$transaction).toHaveBeenCalledTimes(1);
+        expect(db.$transaction).toHaveBeenCalledTimes(2);
         expect(db.shift.updateMany).not.toHaveBeenCalled();
         expect(db.shiftHandover.create).not.toHaveBeenCalled();
     });
@@ -636,6 +636,41 @@ describe('shift handover service contract', () => {
             expectedVersion: 4,
             idempotencyKey: 'handover-cas-replay',
         }, actor)).resolves.toMatchObject({ id: handoverId, replayed: true });
+    });
+
+    it('rechecks live facility assignment before returning a handover catch replay', async () => {
+        let transactionCount = 0;
+        db.$transaction.mockImplementation(async (callback: any) => {
+            transactionCount += 1;
+            if (transactionCount === 2) {
+                db.facilityAssignment.findFirst.mockResolvedValue(null);
+            }
+            return callback(db);
+        });
+        db.shift.updateMany.mockResolvedValueOnce({ count: 0 });
+        db.shiftHandover.findFirst
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce({
+                id: handoverId,
+                companyId,
+                facilityId,
+                shiftId,
+                outgoingUserId: actor.id,
+                incomingUserId: 'incoming-1',
+                criticalNote: null,
+                requestFingerprint: createRequestFingerprint(4),
+                idempotencyKey: 'handover-catch-revoked',
+                revision: 1,
+                version: 1,
+            });
+
+        await expect(createHandover(db, shiftId, {
+            incomingUserId: 'incoming-1',
+            expectedVersion: 4,
+            idempotencyKey: 'handover-catch-revoked',
+        }, actor)).rejects.toMatchObject({ code: 'FACILITY_ACCESS_DENIED' });
+        expect(db.$transaction).toHaveBeenCalledTimes(2);
     });
 
     it('propagates a late audit failure so the enclosing transaction can roll back every write', async () => {

@@ -22,19 +22,23 @@ Status: `VALIDATED_LOCAL_SLICE` (browser/native gates remain open)
 - Idempotency: request fingerprints are stored by an additive migration. A
   completed create or ACK replays only for the original actor, key and exact
   payload; different payloads fail closed. ACK locks its handover row before
-  checking replay or applying its versioned mutation. Internal fingerprints are
-  not returned by the API.
+  checking replay or applying its versioned mutation. Create catch replays also
+  reacquire the facility boundary, both user rows, facility assignments and
+  shift row before reading the committed handover. Internal fingerprints are not
+  returned by the API.
 
 ## Verification
 
-- Focused backend: `39/39` unit/route tests passed. All `7/7` real PostgreSQL
+- Focused backend: `58/58` service/route/migration/integration tests passed. All
+  `13/13` real PostgreSQL
   interleaving tests passed against an isolated PostgreSQL 16 database migrated
   by a `NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE` application role.
 - Fresh-database migration: all `50/50` migrations deployed successfully after
   moving the referenced composite unique indexes ahead of their foreign keys;
   the Task 33 shift migration also reapplied idempotently.
-- Full backend: `229` files passed, `4,414` tests passed; `12` files / `78`
-  environment-dependent tests skipped with the shift PostgreSQL suite enabled.
+- Full backend (opt-in database suites disabled and covered separately above):
+  `228` files passed, `4,411` tests passed; `13` files / `91`
+  environment-dependent tests skipped.
 - Backend typecheck, build, full lint, Prisma generation and schema validation:
   passed.
 - Full frontend: `135/135` files and `2,596/2,596` tests passed.
