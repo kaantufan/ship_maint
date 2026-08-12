@@ -238,7 +238,7 @@ body::after {
 
 /* ── Dark mode overrides for glass elements ── */
 .dark .header-glass {
-    background: rgb(var(--n-bg-0) / 0.84);
+    background-color: rgb(var(--n-bg-0));
     border-bottom: 1px solid rgb(var(--n-border) / 0.24);
 }
 
@@ -387,9 +387,12 @@ select option {
 
     /* ── Header Glass (theme-aware) ── */
     .header-glass {
-        background: rgb(var(--n-bg-0) / 0.94);
+        /* Breadcrumb text needs one measurable theme surface. Keeping the
+           sticky header opaque prevents the decorative body gradient from
+           making its real contrast indeterminate. */
+        background-color: rgb(var(--n-bg-0));
         border-bottom: 1px solid rgb(var(--n-border) / 0.26);
-        /* backdrop-filter removed — higher opacity compensates */
+        /* backdrop-filter removed — the surface is fully opaque */
     }
 
     /* ── Sidebar border (theme-aware) ── */

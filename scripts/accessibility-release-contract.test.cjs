@@ -12,6 +12,10 @@ const runner = fs.readFileSync(
   path.join(root, 'scripts/run-guarded-predeploy-acceptance.sh'),
   'utf8',
 );
+const frontendStyles = fs.readFileSync(
+  path.join(root, 'frontend/src/index.css'),
+  'utf8',
+);
 
 test('release manifest requires all RTL and accessibility browser journeys to pass', () => {
   const group = manifest.groups.find((candidate) => (
@@ -34,4 +38,17 @@ test('guarded full rehearsal explicitly enables the loopback accessibility journ
   assert.match(runner, /E2E_ENABLE_ACCESSIBILITY_CORE=1/);
   assert.match(runner, /E2E_BASE_URL="http:\/\/localhost:\$\{BACKEND_PORT\}"/);
   assert.match(runner, /--workers=1 --retries=0 --forbid-only/);
+});
+
+test('authenticated header keeps breadcrumb contrast on an opaque theme surface', () => {
+  const headerRules = Array.from(
+    frontendStyles.matchAll(/(?:\.dark\s+)?\.header-glass\s*\{([^}]*)\}/g),
+    (match) => match[1],
+  );
+
+  assert.equal(headerRules.length, 2, 'light and dark header surface rules must both be explicit');
+  for (const rule of headerRules) {
+    assert.match(rule, /background-color:\s*rgb\(var\(--n-bg-0\)\)\s*;/);
+    assert.doesNotMatch(rule, /background(?:-color)?:[^;]*\/[\s]*0?\./);
+  }
 });
