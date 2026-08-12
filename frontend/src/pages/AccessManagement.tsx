@@ -893,7 +893,7 @@ function AccessManagementContent() {
                     <p className="font-medium text-n-text">{t('accessManagement.noUsers', 'No tenant users')}</p>
                 </div>
             ) : (
-                <div className="card overflow-hidden p-0 md:overflow-x-auto">
+                <div className="card overflow-visible p-0 lg:overflow-x-auto">
                     <div className="p-3 md:p-0">
                         <table className="block w-full text-start md:table md:min-w-[880px]">
                             <caption className="sr-only">{t('accessManagement.title', 'Access Management')}</caption>
