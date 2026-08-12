@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { PrismaClient, UserRole, type User } from '@prisma/client';
+import type { NextFunction, Request, Response } from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MobileSyncBatchRequest } from '@neryth/shared/mobile';
 import { getTenantPrisma } from '../../config/tenantPrisma';
@@ -58,8 +59,17 @@ function vectorAt(index: number): number[] {
     return result;
 }
 
-function roleResponse() {
-    const response: any = { statusCode: 200, body: undefined };
+type CapturedResponse = {
+    statusCode: number;
+    body: unknown;
+    status: (statusCode: number) => CapturedResponse;
+    json: (body: unknown) => CapturedResponse;
+};
+
+function roleResponse(): CapturedResponse {
+    const response = {} as CapturedResponse;
+    response.statusCode = 200;
+    response.body = undefined;
     response.status = (statusCode: number) => { response.statusCode = statusCode; return response; };
     response.json = (body: unknown) => { response.body = body; return response; };
     return response;
@@ -69,19 +79,30 @@ function invokeRole(role: UserRole, minimumRole: UserRole) {
     const response = roleResponse();
     let nextCalls = 0;
     requireRole(minimumRole)(
-        { user: { id: 'role-probe', companyId: 'role-probe', role } } as any,
-        response,
+        { user: { id: 'role-probe', companyId: 'role-probe', role } } as Request,
+        response as unknown as Response,
         () => { nextCalls += 1; },
     );
     return { response, nextCalls };
 }
 
-function workOrderListHandler(): (req: any, res: any, next: () => void) => Promise<void> {
-    const layer = (workOrdersRouter as any).stack.find(
-        (entry: any) => entry.route?.path === '/' && entry.route.methods.get,
+type RouteHandler = (req: Request, res: Response, next: NextFunction) => Promise<void>;
+type RouterLayer = {
+    route?: {
+        path?: unknown;
+        methods?: Record<string, boolean>;
+        stack?: Array<{ handle?: unknown }>;
+    };
+};
+
+function workOrderListHandler(): RouteHandler {
+    const router = workOrdersRouter as unknown as { stack: RouterLayer[] };
+    const layer = router.stack.find(
+        (entry) => entry.route?.path === '/' && entry.route.methods?.get === true,
     );
-    if (!layer) throw new Error('Work-order list route is unavailable.');
-    return layer.route.stack.at(-1).handle;
+    const handler = layer?.route?.stack?.at(-1)?.handle;
+    if (typeof handler !== 'function') throw new Error('Work-order list route is unavailable.');
+    return handler as RouteHandler;
 }
 
 if (!integrationConfigured) {
@@ -317,7 +338,7 @@ if (!integrationConfigured) {
             await facilityResolver({
                 user: requester,
                 params: { facilityId: facilityIds[0][0] }, query: {}, headers: {}, body: {},
-            } as any, facilityResponse, () => undefined);
+            } as unknown as Request, facilityResponse as unknown as Response, () => undefined);
             expect(facilityResponse).toMatchObject({ statusCode: 403, body: { error: { code: 'FACILITY_INACTIVE' } } });
             await client.facility.update({ where: { id: facilityIds[0][0] }, data: { isActive: true } });
         });

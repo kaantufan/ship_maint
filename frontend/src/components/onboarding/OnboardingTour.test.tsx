@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import type { Props as JoyrideProps } from 'react-joyride';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
@@ -7,15 +8,15 @@ const state = vi.hoisted(() => ({
     isOnboardingComplete: false,
     persistStepIndex: vi.fn(),
     completeOnboarding: vi.fn(() => true),
-    props: null as any,
+    props: null as JoyrideProps | null,
 }));
 
 vi.mock('react-joyride', async () => {
     const React = await import('react');
     return {
-        Joyride: (props: any) => {
+        Joyride: (props: JoyrideProps) => {
             const [dismissed, setDismissed] = React.useState(false);
-        state.props = props;
+            state.props = props;
             if (dismissed) return null;
             return (
                 <output data-testid="joyride" data-run={String(props.run)} data-step={String(props.stepIndex)}>
