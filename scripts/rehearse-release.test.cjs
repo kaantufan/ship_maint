@@ -19,6 +19,7 @@ const backendIndex = path.join(repoRoot, 'backend/src/index.ts');
 const viteConfig = path.join(repoRoot, 'frontend/vite.config.ts');
 const cp4HostileBrowser = path.join(repoRoot, 'tests/e2e/07-cp4-hostile-browser.spec.ts');
 const verifier = path.join(repoRoot, 'scripts/verify-playwright-release-results.cjs');
+const prismaClientVerifier = path.join(repoRoot, 'scripts/verify-generated-prisma-client.cjs');
 const frontendStyles = path.join(repoRoot, 'frontend/src/index.css');
 const SHA = 'a'.repeat(40);
 const HEAD_SHA = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
@@ -639,6 +640,36 @@ test('hermetic build owns an exact shared dependency install and removes only th
     source,
     /\[\[ "\$SHARED_INSTALL_OWNED" == 1 \]\][\s\S]*\[\[ ! -L "\$SHARED_NODE_MODULES" && -d "\$SHARED_NODE_MODULES" \]\][\s\S]*rm -rf -- "\$SHARED_NODE_MODULES"/,
   );
+});
+
+test('hermetic build fails closed unless the generated Prisma client matches the exact schema', async (t) => {
+  const source = await readFile(guardedSource, 'utf8');
+  assert.match(
+    source,
+    /echo "Release rehearsal: verify exact generated Prisma client"[\s\S]*verify-generated-prisma-client\.cjs"[\s\S]*backend\/prisma\/schema\.prisma" "\$ROOT_DIR\/backend\/node_modules\/\.prisma\/client\/schema\.prisma"/,
+  );
+  assert.ok(
+    source.indexOf('verify-generated-prisma-client.cjs')
+      < source.indexOf('echo "Release rehearsal: hermetic backend and frontend build"'),
+    'the generated-client precondition must precede the TypeScript build',
+  );
+  assert.doesNotMatch(source, /npx[^\n]*prisma generate/);
+
+  const root = await mkdtemp(path.join(os.tmpdir(), 'neryth-prisma-client-precondition-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const committed = path.join(root, 'committed.prisma');
+  const generated = path.join(root, 'generated.prisma');
+  await writeFile(committed, 'model Exact { id String @id }\n');
+  await writeFile(generated, 'model Exact { id String @id }\n');
+
+  const matching = spawnSync(process.execPath, [prismaClientVerifier, committed, generated], { encoding: 'utf8' });
+  assert.equal(matching.status, 0, matching.stderr);
+  assert.match(matching.stdout, /^PRISMA_CLIENT_SCHEMA_MATCH sha256=[0-9a-f]{64}\n$/);
+
+  await writeFile(generated, 'model Stale { id String @id }\n');
+  const stale = spawnSync(process.execPath, [prismaClientVerifier, committed, generated], { encoding: 'utf8' });
+  assert.equal(stale.status, 1);
+  assert.match(stale.stderr, /generated client schema is stale/);
 });
 
 test('release frontend artifact ignores every repository-local Vite env file', { timeout: 90_000 }, async (t) => {

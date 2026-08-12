@@ -436,6 +436,10 @@ mkdir "$VITE_ENV_DIR"
 chmod 700 "$VITE_ENV_DIR"
 [[ -z "$(find "$VITE_ENV_DIR" -mindepth 1 -print -quit)" ]] || { echo "Release Vite env directory must be empty." >&2; exit 1; }
 
+echo "Release rehearsal: verify exact generated Prisma client"
+env -i PATH="$PATH" HOME="${HOME:-}" node "$ROOT_DIR/scripts/verify-generated-prisma-client.cjs" \
+  "$ROOT_DIR/backend/prisma/schema.prisma" "$ROOT_DIR/backend/node_modules/.prisma/client/schema.prisma"
+
 [[ ! -e "$SHARED_NODE_MODULES" && ! -L "$SHARED_NODE_MODULES" ]] || {
   echo "Release shared dependency install target must be absent." >&2
   exit 2
