@@ -348,7 +348,17 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
         await page.reload();
         const durableDetailResponse = await durableDetailPromise;
         expect(durableDetailResponse.ok(), `Reloaded purchase-order detail returned HTTP ${durableDetailResponse.status()}`).toBe(true);
-        const durableDetailPayload = await durableDetailResponse.json() as typeof detailPayload;
+        const durableFacilityId = durableDetailResponse.request().headers()['x-facility-id'];
+        expect(durableFacilityId, 'Reloaded purchase-order detail omitted the facility scope header').toBeTruthy();
+        // Chromium can release a navigation response body before CDP serves
+        // `Network.getResponseBody`. Perform a second authenticated GET through
+        // the page-bound request context so the durable assertion owns a fresh,
+        // facility-scoped response instead of depending on a retained body.
+        const durableReadback = await page.request.get(durableDetailResponse.url(), {
+            headers: { 'X-Facility-ID': durableFacilityId },
+        });
+        expect(durableReadback.ok(), `Durable purchase-order readback returned HTTP ${durableReadback.status()}`).toBe(true);
+        const durableDetailPayload = await durableReadback.json() as typeof detailPayload;
         expect(durableDetailPayload.data?.status).toBe('PARTIALLY_RECEIVED');
         const durableStockLine = durableDetailPayload.data?.items?.find((item) => item.id === stockLine.id);
         expect(durableStockLine?.inventoryDisposition).toBe('STOCK');

@@ -794,7 +794,11 @@ test('CP4 fixed-stock receipt proves the authoritative destination and durable p
   assert.match(flow, /getByRole\('combobox'\)[\s\S]*toHaveCount\(0\)/);
   assert.match(flow, /receiptRequest\.postDataJSON\(\)/);
   assert.match(flow, /inventoryItemId: stockLine\.inventoryItemId/);
-  assert.match(flow, /durableDetailResponse\.json\(\)/);
+  assert.match(flow, /durableDetailResponse\.request\(\)\.headers\(\)\['x-facility-id'\]/);
+  assert.match(flow, /page\.request\.get\(durableDetailResponse\.url\(\)/);
+  assert.match(flow, /headers: \{ 'X-Facility-ID': durableFacilityId \}/);
+  assert.match(flow, /durableReadback\.json\(\)/);
+  assert.doesNotMatch(flow, /durableDetailResponse\.json\(\)/);
   assert.match(flow, /receivedQuantityDecimal\)\.toBe\(receiptQuantity\)/);
 });
 
