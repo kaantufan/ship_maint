@@ -9,6 +9,7 @@ const test = require('node:test');
 const {
     atomicWriteRecord,
     bootstrap,
+    dockerRunCommand,
     provePostgres,
     provisionAppDatabaseRole,
     readOwnedBootstrap,
@@ -231,6 +232,23 @@ test('provisions and attests the deploy-equivalent non-super application role wi
     assert.match(calls[0].input, /ALTER DEFAULT PRIVILEGES/);
     assert.equal(JSON.stringify(calls[0].args).includes(postgres.appPassword), false);
     assert.equal(calls[0].options.env.APP_DB_PASSWORD, postgres.appPassword);
+});
+
+test('keeps the PostgreSQL owner password out of docker run argv and diagnostic command text', () => {
+    const postgres = {
+        ...spec('postgres'),
+        password: 'owner-secret-that-must-not-reach-argv',
+    };
+    const { args, options } = dockerRunCommand(postgres);
+
+    assert.deepEqual(args.slice(-7), [
+        '-e', 'POSTGRES_USER', '-e', 'POSTGRES_PASSWORD', '-e', 'POSTGRES_DB', postgres.image,
+    ]);
+    assert.equal(JSON.stringify(args).includes(postgres.password), false);
+    assert.equal(args.some((argument) => argument.startsWith('POSTGRES_PASSWORD=')), false);
+    assert.equal(options.env.POSTGRES_PASSWORD, postgres.password);
+    assert.equal(options.env.POSTGRES_USER, postgres.user);
+    assert.equal(options.env.POSTGRES_DB, postgres.database);
 });
 
 test('partial container creation failure cleans only the exact PostgreSQL ID', async () => {

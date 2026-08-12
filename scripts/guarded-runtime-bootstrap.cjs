@@ -257,6 +257,26 @@ function commandWithInput(file, args, input, options = {}) {
     });
 }
 
+function dockerRunCommand(spec) {
+    const args = ['run', '--rm', '-d', '--name', spec.name, '--label', `com.neryth.guard=${spec.label}`,
+        '-p', `127.0.0.1:${spec.hostPort}:${spec.containerPort.split('/')[0]}`,
+        '--mount', `type=volume,src=${spec.volumeName},dst=${spec.volumeDestination}`];
+    const options = { timeout: 60_000 };
+    if (spec.containerPort === '5432/tcp') {
+        args.push(
+            '-e', 'POSTGRES_USER', '-e', 'POSTGRES_PASSWORD', '-e', 'POSTGRES_DB',
+        );
+        options.env = {
+            ...process.env,
+            POSTGRES_USER: spec.user,
+            POSTGRES_PASSWORD: spec.password,
+            POSTGRES_DB: spec.database,
+        };
+    }
+    args.push(spec.image);
+    return { args, options };
+}
+
 const APP_ROLE_PROVISION_SQL = String.raw`\getenv app_user APP_DB_USER
 \getenv app_password APP_DB_PASSWORD
 SELECT format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS', 'app_tenant_role')
@@ -479,15 +499,8 @@ async function realDependencies() {
             await command('docker', ['volume', 'rm', spec.volumeName]);
         },
         create: async (spec) => {
-            const args = ['run', '--rm', '-d', '--name', spec.name, '--label', `com.neryth.guard=${spec.label}`,
-                '-p', `127.0.0.1:${spec.hostPort}:${spec.containerPort.split('/')[0]}`,
-                '--mount', `type=volume,src=${spec.volumeName},dst=${spec.volumeDestination}`];
-            if (spec === postgres || spec.containerPort === '5432/tcp') args.push(
-                '-e', `POSTGRES_USER=${spec.user}`, '-e', `POSTGRES_PASSWORD=${spec.password}`,
-                '-e', `POSTGRES_DB=${spec.database}`,
-            );
-            args.push(spec.image);
-            const { stdout } = await command('docker', args, { timeout: 60_000 });
+            const { args, options } = dockerRunCommand(spec);
+            const { stdout } = await command('docker', args, options);
             const id = stdout.trim();
             if (!/^[a-f0-9]{64}$/.test(id)) throw new Error('Docker did not return an exact container ID.');
             await testPauseAfterCreate(`container-create-${spec.containerPort === '5432/tcp' ? 'postgres' : 'redis'}`, {
@@ -667,6 +680,7 @@ async function main() {
 
 module.exports = {
     assertNoInjectedRuntime, attestContainer, attestVolume, atomicWriteRecord,
-    bootstrap, provePostgres, provisionAppDatabaseRole, readJournal, readOwnedBootstrap, reconcileCleanup,
+    bootstrap, dockerRunCommand, provePostgres, provisionAppDatabaseRole,
+    readJournal, readOwnedBootstrap, reconcileCleanup,
 };
 if (require.main === module) main().catch((error) => { process.stderr.write(`${error.message}\n`); process.exit(1); });
