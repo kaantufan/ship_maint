@@ -188,6 +188,7 @@ describe('FacilitySwitcher principal/data hydration ordering', () => {
     renderSwitcher();
     const trigger = await screen.findByRole('button', { name: /facilities\.selectFacility/i });
     expect(trigger).toHaveAttribute('data-testid', 'facility-switcher-trigger');
+    expect(trigger).toHaveAttribute('data-state', 'loading');
     expect(trigger).not.toHaveAttribute('aria-controls');
     expect(trigger).toBeDisabled();
     expect(trigger).toHaveAttribute('aria-busy', 'true');
@@ -199,8 +200,10 @@ describe('FacilitySwitcher principal/data hydration ordering', () => {
     });
     await waitFor(() => expect(trigger).toBeEnabled());
     expect(trigger).toHaveAttribute('aria-busy', 'false');
+    expect(trigger).toHaveAttribute('data-state', 'closed');
     fireEvent.click(trigger);
     const listbox = await screen.findByRole('listbox');
+    expect(trigger).toHaveAttribute('data-state', 'open');
     expect(listbox).toHaveAttribute('id', 'facility-switcher-listbox');
     expect(await screen.findByRole('option', { name: /Audit A/i })).toBeVisible();
   });

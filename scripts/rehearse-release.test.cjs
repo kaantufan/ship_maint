@@ -991,15 +991,17 @@ test('shared facility selector performs one semantic open action', async () => {
     source.indexOf('export const test = base.extend'),
   );
   assert.match(helper, /getByTestId\('facility-switcher-trigger'\)/);
-  assert.match(helper, /guardedFacilitiesList\(page\)/);
-  assert.match(helper, /selectableFacilityNames/);
+  assert.doesNotMatch(helper, /guardedFacilitiesList\(page\)/);
+  assert.match(helper, /trigger\.getAttribute\('data-state'\)/);
+  assert.match(helper, /text\?\.includes\('Audit '\)/);
   assert.match(helper, /expect\.poll/);
   assert.equal((helper.match(/trigger\.click\(\)/g) ?? []).length, 1);
   assert.doesNotMatch(helper, /for \(let attempt/);
   assert.doesNotMatch(helper, /waitForTimeout|force:\s*true/);
-  assert.ok(helper.indexOf('selectableFacilityNames') < helper.indexOf('await trigger.click()'));
+  assert.ok(helper.indexOf("state === 'closed'") < helper.indexOf('await trigger.click()'));
   assert.ok(helper.indexOf('expect.poll') < helper.indexOf('await trigger.click()'));
   assert.match(helper, /await expect\(trigger\)\.toHaveAttribute\('aria-expanded', 'true'\)/);
+  assert.match(helper, /await expect\(trigger\)\.toHaveAttribute\('data-state', 'open'\)/);
   assert.ok(helper.indexOf('await expect(listbox).toBeVisible()') < helper.indexOf("toHaveAttribute('aria-expanded', 'true')"));
 });
 

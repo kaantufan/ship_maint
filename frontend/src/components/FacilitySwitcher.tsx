@@ -130,6 +130,7 @@ export default function FacilitySwitcher() {
       {/* Trigger button */}
       <button
         data-testid="facility-switcher-trigger"
+        data-state={selectorReady ? (open ? 'open' : 'closed') : 'loading'}
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         aria-haspopup="listbox"
