@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+    clearExpiredReadSnapshots,
     clearReadSnapshots,
     loadReadSnapshot,
     readReadSnapshot,
@@ -11,6 +12,7 @@ const scopeA: OfflineScope = { companyId: 'company-a', userId: 'user-a', facilit
 const scopeB: OfflineScope = { companyId: 'company-b', userId: 'user-b', facilityId: 'facility-b' };
 
 beforeEach(() => {
+    vi.restoreAllMocks();
     localStorage.clear();
     clearReadSnapshots();
 });
@@ -66,6 +68,51 @@ describe('principal-bound read snapshots', () => {
         expect(readReadSnapshot('a', scopeA)).toBeNull();
         expect(readReadSnapshot('b', scopeB)).toBeNull();
         expect(localStorage.getItem('unrelated')).toBe('keep');
+    });
+
+    it('rejects malformed namespaces, array bounds, and invalid clocks', () => {
+        expect(writeReadSnapshot('bad namespace', scopeA, { title: 'A' })).toBe(false);
+        expect(() => writeReadSnapshot('array', scopeA, { items: Array.from({ length: 101 }, () => null) })).toThrow('OFFLINE_SNAPSHOT_VALUE_TOO_LARGE');
+        expect(() => writeReadSnapshot('clock', scopeA, { title: 'A' }, { nowMs: -1 })).toThrow('OFFLINE_SNAPSHOT_CLOCK_INVALID');
+        expect(() => writeReadSnapshot('ttl', scopeA, { title: 'A' }, { ttlMs: 0 })).toThrow('OFFLINE_SNAPSHOT_TTL_INVALID');
+    });
+
+    it('removes malformed and policy-invalid persisted snapshots', () => {
+        writeReadSnapshot('corrupt', scopeA, { title: 'A' });
+        const corruptKey = Object.keys(localStorage)[0];
+        localStorage.setItem(corruptKey, '{not-json');
+        expect(readReadSnapshot('corrupt', scopeA)).toBeNull();
+        expect(localStorage.getItem(corruptKey)).toBeNull();
+
+        writeReadSnapshot('stale', scopeA, { title: 'A' });
+        const staleKey = Object.keys(localStorage)[0];
+        const stale = JSON.parse(localStorage.getItem(staleKey)!);
+        stale.data = { token: 'forbidden' };
+        localStorage.setItem(staleKey, JSON.stringify(stale));
+        expect(readReadSnapshot('stale', scopeA)).toBeNull();
+        expect(localStorage.getItem(staleKey)).toBeNull();
+    });
+
+    it('returns false when browser persistence rejects a snapshot write', () => {
+        vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => {
+            throw new Error('quota exceeded');
+        });
+        expect(writeReadSnapshot('quota', scopeA, { title: 'A' })).toBe(false);
+    });
+
+    it('clears only matching principal snapshots and prunes expired or malformed records', () => {
+        writeReadSnapshot('scope-a', scopeA, { title: 'A' });
+        writeReadSnapshot('scope-b', scopeB, { title: 'B' });
+        clearReadSnapshots(scopeA);
+        expect(readReadSnapshot('scope-a', scopeA)).toBeNull();
+        expect(readReadSnapshot('scope-b', scopeB)).toEqual({ title: 'B' });
+
+        writeReadSnapshot('expired', scopeA, { title: 'Old' }, { nowMs: 100, ttlMs: 100 });
+        const malformedKey = Object.keys(localStorage).find((key) => key.includes('scope-b'))!;
+        localStorage.setItem(malformedKey, '{broken');
+        clearExpiredReadSnapshots(201);
+        expect(readReadSnapshot('expired', scopeA, { nowMs: 201 })).toBeNull();
+        expect(localStorage.getItem(malformedKey)).toBeNull();
     });
 });
 

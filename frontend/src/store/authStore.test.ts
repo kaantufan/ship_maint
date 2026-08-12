@@ -52,6 +52,7 @@ beforeEach(() => {
         refreshToken: null,
         user: null,
         isAuthenticated: false,
+        pendingWorkspaceSelection: null,
         sessionEpoch: 0,
     });
 });
@@ -126,6 +127,28 @@ describe('authStore.setTokens()', () => {
         // user should be unchanged
         expect(state.user?.role).toBe('MANAGER');
         expect(state.isAuthenticated).toBe(true);
+    });
+});
+
+describe('authStore workspace selection challenge', () => {
+    it('keeps the opaque pre-auth challenge in memory and clears it explicitly', () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-08-13T00:00:00.000Z'));
+        useAuthStore.getState().beginWorkspaceSelection(
+            'selection-token',
+            [{ opaqueId: 'workspace-1', displayName: 'Fleet One', logoUrl: null }],
+            90,
+        );
+
+        expect(useAuthStore.getState().pendingWorkspaceSelection).toEqual({
+            workspaceSelectionToken: 'selection-token',
+            workspaces: [{ opaqueId: 'workspace-1', displayName: 'Fleet One', logoUrl: null }],
+            expiresAt: Date.parse('2026-08-13T00:01:30.000Z'),
+        });
+
+        useAuthStore.getState().clearWorkspaceSelection();
+        expect(useAuthStore.getState().pendingWorkspaceSelection).toBeNull();
+        vi.useRealTimers();
     });
 });
 

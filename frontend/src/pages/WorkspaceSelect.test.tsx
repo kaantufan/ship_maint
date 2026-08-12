@@ -101,4 +101,33 @@ describe('WorkspaceSelect', () => {
         expect(mockClearWorkspaceSelection).toHaveBeenCalled();
         expect(screen.getByTestId('location')).toHaveTextContent('/login');
     });
+
+    it('completes an authenticated workspace selection and renders a supplied logo', async () => {
+        pendingWorkspaceSelection.workspaces[0].logoUrl = '/fleet-one.svg';
+        mockAuthAPI.selectWorkspace.mockResolvedValue({
+            success: true,
+            data: {
+                status: 'authenticated',
+                accessToken: 'access-token',
+                refreshToken: 'refresh-token',
+                user: { id: 'user-1' },
+            },
+        });
+        renderPage();
+
+        expect(document.querySelector('img[src="/fleet-one.svg"]')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Fleet One' }));
+
+        await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/'));
+        expect(mockLogin).toHaveBeenCalledWith('access-token', 'refresh-token', { id: 'user-1' });
+        expect(mockToast.success).toHaveBeenCalledWith('Welcome!');
+    });
+
+    it('clears the challenge when the user chooses a different email', async () => {
+        renderPage();
+        fireEvent.click(screen.getByRole('button', { name: 'Use a different email' }));
+
+        await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/login'));
+        expect(mockClearWorkspaceSelection).toHaveBeenCalled();
+    });
 });

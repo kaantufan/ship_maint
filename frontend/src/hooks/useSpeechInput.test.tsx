@@ -4,6 +4,7 @@ import { useSpeechInput } from './useSpeechInput';
 
 class FakeSpeechRecognition {
   static instances: FakeSpeechRecognition[] = [];
+  static throwOnStart = false;
 
   continuous = false;
   interimResults = false;
@@ -11,7 +12,9 @@ class FakeSpeechRecognition {
   onresult: ((event: unknown) => void) | null = null;
   onerror: ((event: unknown) => void) | null = null;
   onend: (() => void) | null = null;
-  start = vi.fn();
+  start = vi.fn(() => {
+    if (FakeSpeechRecognition.throwOnStart) throw new Error('recognition unavailable');
+  });
   stop = vi.fn();
   abort = vi.fn();
 
@@ -23,6 +26,7 @@ class FakeSpeechRecognition {
 describe('useSpeechInput', () => {
   beforeEach(() => {
     FakeSpeechRecognition.instances = [];
+    FakeSpeechRecognition.throwOnStart = false;
     vi.stubGlobal('SpeechRecognition', FakeSpeechRecognition);
   });
 
@@ -79,5 +83,28 @@ describe('useSpeechInput', () => {
     expect(result.current.error).toBe('NOT_ALLOWED');
     expect(result.current.isListening).toBe(false);
     expect(onTranscript).not.toHaveBeenCalled();
+  });
+
+  it('replaces an active recognizer, handles end/stop, and fails closed when start throws', () => {
+    const { result } = renderHook(() => useSpeechInput({ onTranscript: vi.fn() }));
+
+    act(() => result.current.start());
+    const first = FakeSpeechRecognition.instances[0];
+    act(() => result.current.start());
+    expect(first.abort).toHaveBeenCalledOnce();
+    expect(first.onresult).toBeNull();
+    expect(first.onerror).toBeNull();
+    expect(first.onend).toBeNull();
+
+    const second = FakeSpeechRecognition.instances[1];
+    act(() => second.onend?.());
+    expect(result.current.isListening).toBe(false);
+    act(() => result.current.stop());
+    expect(second.stop).toHaveBeenCalledOnce();
+
+    FakeSpeechRecognition.throwOnStart = true;
+    act(() => expect(result.current.start()).toBe(false));
+    expect(result.current.error).toBe('RECOGNITION_FAILED');
+    expect(result.current.isListening).toBe(false);
   });
 });

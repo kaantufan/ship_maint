@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import type { Props as JoyrideProps } from 'react-joyride';
+import type { Props as JoyrideProps, TooltipRenderProps } from 'react-joyride';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
@@ -18,16 +18,33 @@ vi.mock('react-joyride', async () => {
             const [dismissed, setDismissed] = React.useState(false);
             state.props = props;
             if (dismissed) return null;
+            const Tooltip = props.tooltipComponent;
+            const tooltipRenderProps = {
+                backProps: { 'aria-label': 'Back', 'data-action': 'back', onClick: vi.fn(), role: 'button', title: 'Back' },
+                closeProps: { 'aria-label': 'Close', 'data-action': 'close', onClick: vi.fn(), role: 'button', title: 'Close' },
+                continuous: true,
+                controls: {},
+                index: 1,
+                isLastStep: false,
+                primaryProps: { 'aria-label': 'Next', 'data-action': 'primary', onClick: vi.fn(), role: 'button', title: 'Next' },
+                size: 5,
+                skipProps: { 'aria-label': 'Skip', 'data-action': 'skip', onClick: vi.fn(), role: 'button', title: 'Skip' },
+                step: { content: 'Accessible content', placement: 'center', target: 'body', title: 'Accessible title' },
+                tooltipProps: { 'aria-modal': true, role: 'dialog' },
+            } as unknown as TooltipRenderProps;
             return (
-                <output data-testid="joyride" data-run={String(props.run)} data-step={String(props.stepIndex)}>
-                    <button
-                        data-testid="joyride-skip"
-                        onClick={() => {
-                            setDismissed(true);
-                            props.onEvent({ action: 'skip', status: 'skipped' });
-                        }}
-                    />
-                </output>
+                <>
+                    <output data-testid="joyride" data-run={String(props.run)} data-step={String(props.stepIndex)}>
+                        <button
+                            data-testid="joyride-skip"
+                            onClick={() => {
+                                setDismissed(true);
+                                props.onEvent?.({ action: 'skip', status: 'skipped' } as never, {} as never);
+                            }}
+                        />
+                    </output>
+                    {Tooltip && <Tooltip {...tooltipRenderProps} />}
+                </>
             );
         },
     };
@@ -52,6 +69,15 @@ function renderTour(path = '/') {
             <OnboardingTour />
         </MemoryRouter>,
     );
+}
+
+function joyrideProps(): JoyrideProps {
+    if (!state.props) throw new Error('Joyride props were not captured.');
+    return state.props;
+}
+
+function emitEvent(event: Record<string, unknown>): void {
+    joyrideProps().onEvent?.(event as never, {} as never);
 }
 
 describe('OnboardingTour lifecycle', () => {
@@ -80,16 +106,21 @@ describe('OnboardingTour lifecycle', () => {
         const view = renderTour('/');
 
         expect(screen.getByTestId('joyride')).toHaveAttribute('data-run', 'false');
-        expect(state.props.steps).toHaveLength(5);
-        expect(state.props.locale.next).toBe('onboarding.buttons.next');
-        expect(state.props.options.buttons).toEqual(['back', 'primary', 'skip']);
-        expect(state.props.options.buttons).not.toContain('close');
-        expect(typeof state.props.tooltipComponent).toBe('function');
+        const props = joyrideProps();
+        expect(props.steps).toHaveLength(5);
+        expect(props.locale?.next).toBe('onboarding.buttons.next');
+        expect(props.options?.buttons).toEqual(['back', 'primary', 'skip']);
+        expect(props.options?.buttons).not.toContain('close');
+        expect(typeof props.tooltipComponent).toBe('function');
+        expect(screen.getByRole('dialog', { name: 'Accessible title' })).toHaveAttribute('aria-describedby', 'neryth-onboarding-content');
+        expect(screen.getByRole('button', { name: 'Skip' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Next' })).toBeInTheDocument();
 
         act(() => vi.advanceTimersByTime(500));
         expect(screen.getByTestId('joyride')).toHaveAttribute('data-run', 'true');
 
-        act(() => state.props.onEvent({ type: 'tooltip', index: 2 }));
+        act(() => emitEvent({ type: 'tooltip', index: 2 }));
         expect(state.persistStepIndex).toHaveBeenCalledWith(2);
 
         view.unmount();
@@ -111,14 +142,14 @@ describe('OnboardingTour lifecycle', () => {
         );
 
         act(() => {
-            state.props.onEvent({ type: 'step:after', index: 0 });
-            state.props.onEvent({ type: 'error:target_not_found', index: 3 });
+            emitEvent({ type: 'step:after', index: 0 });
+            emitEvent({ type: 'error:target_not_found', index: 3 });
         });
         expect(state.persistStepIndex).toHaveBeenCalledWith(1);
         expect(state.persistStepIndex).toHaveBeenCalledWith(4);
         expect(warn).toHaveBeenCalledWith('Onboarding: Target not found for step 3, skipping...');
 
-        act(() => state.props.onEvent({ action: 'skip', status: 'skipped' }));
+        act(() => emitEvent({ action: 'skip', status: 'skipped' }));
         expect(state.completeOnboarding).toHaveBeenCalledTimes(1);
         expect(onComplete).not.toHaveBeenCalled();
         act(() => vi.advanceTimersByTime(300));
@@ -136,9 +167,9 @@ describe('OnboardingTour lifecycle', () => {
             </MemoryRouter>,
         );
 
-        act(() => state.props.onEvent({ action: 'stop' }));
+        act(() => emitEvent({ action: 'stop' }));
         expect(screen.getByTestId('joyride')).toHaveAttribute('data-run', 'false');
-        act(() => state.props.onEvent({ status: 'finished' }));
+        act(() => emitEvent({ status: 'finished' }));
         expect(state.completeOnboarding).toHaveBeenCalledTimes(1);
         act(() => vi.advanceTimersByTime(300));
         expect(state.completeOnboarding).toHaveBeenCalledTimes(1);
@@ -173,7 +204,7 @@ describe('OnboardingTour lifecycle', () => {
         expect(root).toHaveAttribute('aria-hidden', 'true');
         expect(root.style.visibility).toBe('hidden');
 
-        act(() => state.props.onEvent({ type: 'step:after', index: 0 }));
+        act(() => emitEvent({ type: 'step:after', index: 0 }));
         expect(root).toHaveAttribute('inert');
         expect(root).toHaveAttribute('aria-hidden', 'true');
         expect(root.style.visibility).toBe('');
@@ -182,6 +213,24 @@ describe('OnboardingTour lifecycle', () => {
         expect(root).not.toHaveAttribute('inert');
         expect(root).not.toHaveAttribute('aria-hidden');
         expect(root.style.visibility).toBe('');
+        root.remove();
+    });
+
+    it('restores a pre-existing app-shell aria-hidden value after the tour stops', () => {
+        const root = document.createElement('div');
+        root.id = 'root';
+        root.setAttribute('aria-hidden', 'legacy');
+        document.body.appendChild(root);
+        const view = render(
+            <MemoryRouter initialEntries={['/']}>
+                <OnboardingTour run />
+            </MemoryRouter>,
+            { container: root },
+        );
+
+        expect(root).toHaveAttribute('aria-hidden', 'true');
+        view.unmount();
+        expect(root).toHaveAttribute('aria-hidden', 'legacy');
         root.remove();
     });
 

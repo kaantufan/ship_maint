@@ -1,10 +1,12 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { mockWorkOrderCopilot, mockUseSpeechInput } = vi.hoisted(() => ({
   mockWorkOrderCopilot: vi.fn(),
   mockUseSpeechInput: vi.fn(),
 }));
+
+let speechOptions: { onTranscript: (transcript: string) => void } | null = null;
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -27,7 +29,8 @@ import WorkOrderCopilot from './WorkOrderCopilot';
 
 describe('WorkOrderCopilot', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    mockWorkOrderCopilot.mockReset();
+    mockUseSpeechInput.mockReset();
     mockUseSpeechInput.mockReturnValue({
       isSupported: false,
       isListening: false,
@@ -77,5 +80,54 @@ describe('WorkOrderCopilot', () => {
 
     expect(await screen.findByText('workOrders.copilot.error')).toBeInTheDocument();
     expect(screen.queryByText('private provider failure')).not.toBeInTheDocument();
+  });
+
+  it('supports explicit speech controls and safely normalizes partial provenance', async () => {
+    const start = vi.fn();
+    mockUseSpeechInput.mockImplementation((options) => {
+      speechOptions = options as { onTranscript: (transcript: string) => void };
+      return {
+        isSupported: true,
+        isListening: false,
+        error: 'UNSUPPORTED',
+        start,
+        stop: vi.fn(),
+      };
+    });
+    mockWorkOrderCopilot.mockResolvedValueOnce({
+      data: {
+        answer: 'Use the system procedure.',
+        sources: [
+          null,
+          {},
+          { sourceType: 'SYSTEM_KB', sourceDocument: '   ', version: ' ', pageStart: 2, pageEnd: 2 },
+        ],
+      },
+    });
+    render(<WorkOrderCopilot workOrderId="work-order-voice" />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'workOrders.copilot.startVoice' }));
+    expect(start).toHaveBeenCalledOnce();
+    expect(screen.getByText('workOrders.copilot.voiceUnsupported')).toBeInTheDocument();
+
+    act(() => speechOptions?.onTranscript('Inspect bearings'));
+    const input = screen.getByRole('textbox', { name: 'workOrders.copilot.inputLabel' });
+    expect(input).toHaveValue('Inspect bearings');
+    fireEvent.submit(input.closest('form')!);
+
+    expect(await screen.findByText('Use the system procedure.')).toBeInTheDocument();
+    expect(screen.getAllByText('workOrders.copilot.systemKnowledgeBase')).toHaveLength(2);
+    expect(screen.getByText('chat.citationPage')).toBeInTheDocument();
+  });
+
+  it('rejects a valid envelope with a missing answer', async () => {
+    mockWorkOrderCopilot.mockResolvedValueOnce({ data: { answer: '', sources: 'not-an-array' } });
+    render(<WorkOrderCopilot workOrderId="work-order-invalid" />);
+
+    const input = screen.getByRole('textbox', { name: 'workOrders.copilot.inputLabel' });
+    fireEvent.change(input, { target: { value: 'Question' } });
+    fireEvent.submit(input.closest('form')!);
+
+    expect(await screen.findByText('workOrders.copilot.error')).toBeInTheDocument();
   });
 });
