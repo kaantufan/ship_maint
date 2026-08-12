@@ -139,3 +139,17 @@ Client PR'da commitler sırasıyla review edilmelidir:
 3. `64a0bc0` — shared push wire contract alignment.
 
 Server integration `00563b0` ile client PR ayrı review/merge kapılarıdır. Production, provider, DNS, store veya gerçek kullanıcı mutasyonu yapılmadı.
+
+## 2026-08-12 dependency remediation addendum
+
+`fb86ffa8b56f2fffcdc8631a9eed46cbf4238805` üzerinde Metro build zincirindeki `image-size@1.2.1` için iki HIGH sonsuz döngü bulgusu (`GHSA-w3rx-r6r6-pgpr`, `GHSA-5p2g-fcmc-qvqq`) kapatıldı.
+
+- Gerçek reachability `Metro Assets.js -> image-size` olarak doğrulandı; etki native export/CI build-time DoS, shipped uygulama runtime parserı değil.
+- ICNS ve JXL hostile subprocess testleri yama öncesi 1 saniye sonunda `SIGTERM` ile kırmızıydı.
+- MIT upstream 1.2.1 runtime ağacı `image-size@2.0.3-neryth.0` private fork olarak vendored edildi; pozitif ilerleme ve bounds guardları eklendi.
+- Direct `file:` dependency ve `$image-size` override ile Metro fresh `npm ci` sonrasında aynı fork'a çözüldü.
+- Exception listesi boşaltıldı; full mobil audit `0` total bulgu istiyor. Upstream tarball/license/patched-tree digestleri fail-closed policy ve regression testleriyle bağlı.
+- Node 22.13 fresh install sonrası toplam Task 22 regresyonu `478 PASS`, `0 FAIL`, `0 SKIP`; Android/iOS Expo exportları geçti.
+- Ayrıntılı tehdit, patch ve kanıt raporu: `docs/audits/mobile-image-size-dos-20260812.md`.
+
+Bu addendum fiziksel cihaz, signed build veya store kanıtı üretmez; Task 23/24 sınırı değişmedi.
