@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -7,9 +8,9 @@ const { test } = require('node:test');
 
 const root = path.resolve(__dirname, '..');
 const script = path.join(root, 'scripts/verify-neryth-prod-12aug-approval.sh');
+const TEST_SENTINEL = 'NERYTH_APPROVAL_VERIFIER_TEST_ONLY';
 
 function fixtureApproval(fixture, evidence, imageManifest, overrides = {}) {
-  const crypto = require('node:crypto');
   const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: fixture, encoding: 'utf8' }).trim();
   return {
     schemaVersion: 1,
@@ -33,6 +34,30 @@ function run(args, env = {}) {
   });
 }
 
+function createTestSigner(directory, identity = 'fixture-owner') {
+  const privateKey = path.join(directory, `signer-${crypto.randomUUID()}`);
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', privateKey]);
+  const allowedSigners = path.join(directory, `allowed-signers-${crypto.randomUUID()}`);
+  fs.writeFileSync(allowedSigners, `${identity} ${fs.readFileSync(`${privateKey}.pub`, 'utf8').trim()}\n`, { mode: 0o600 });
+  return { privateKey, allowedSigners };
+}
+
+function signApproval(approvalPath, signer) {
+  fs.rmSync(`${approvalPath}.sig`, { force: true });
+  const signature = execFileSync('ssh-keygen', ['-Y', 'sign', '-f', signer.privateKey, '-n', 'neryth-prod-12aug'], {
+    input: fs.readFileSync(approvalPath),
+  });
+  fs.writeFileSync(`${approvalPath}.sig`, signature, { mode: 0o600 });
+  fs.chmodSync(`${approvalPath}.sig`, 0o600);
+}
+
+function verifierTestEnv(fixture) {
+  return {
+    NERYTH_REPO_ROOT: fixture,
+    NERYTH_APPROVAL_TEST_SENTINEL: TEST_SENTINEL,
+  };
+}
+
 test('missing approval is a hard stop with the required terminal state', () => {
   const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
   const result = run(['--dry-run', '--expected-sha', sha, '--approval', path.join(os.tmpdir(), `neryth-missing-${Date.now()}.json`)]);
@@ -40,7 +65,7 @@ test('missing approval is a hard stop with the required terminal state', () => {
   assert.match(result.stderr, /READY_FOR_APPROVAL_NOT_DEPLOYED/);
 });
 
-test('fixture approval validates only with exact clean SHA and evidence hash', () => {
+test('approval requires a trusted detached SSH signature instead of self-authored JSON', () => {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-approval-'));
   fs.mkdirSync(path.join(fixture, 'docs/reports/neryth-prod-12aug'), { recursive: true });
   const evidence = path.join(fixture, 'docs/reports/neryth-prod-12aug/final-approval-packet.md');
@@ -69,22 +94,46 @@ test('fixture approval validates only with exact clean SHA and evidence hash', (
   // candidate remains clean while the human-owned decision is supplied.
   const approval = path.join(os.tmpdir(), `neryth-approval-${Date.now()}.json`);
   fs.writeFileSync(approval, JSON.stringify(fixtureApproval(fixture, evidence, imageManifest)));
+  fs.chmodSync(approval, 0o600);
+  fs.chmodSync(imageManifest, 0o600);
   const result = run([
     '--dry-run', '--expected-sha', sha, '--approval', approval, '--evidence', evidence,
     '--image-manifest', imageManifest,
   ], { NERYTH_REPO_ROOT: fixture });
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /APPROVAL_VALID_DRY_RUN/);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /detached SSH signature|signature/i);
+  const signerDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-approval-signer-'));
+  const trustedSigner = createTestSigner(signerDirectory);
+  signApproval(approval, trustedSigner);
+  const approved = run([
+    '--dry-run', '--expected-sha', sha, '--approval', approval, '--evidence', evidence,
+    '--image-manifest', imageManifest, '--test-allowed-signers', trustedSigner.allowedSigners,
+  ], verifierTestEnv(fixture));
+  assert.equal(approved.status, 0, approved.stderr);
+  assert.match(approved.stdout, /APPROVAL_VALID_DRY_RUN/);
+
+  const selfSigner = createTestSigner(signerDirectory, 'fixture-owner');
+  signApproval(approval, selfSigner);
+  const selfSigned = run([
+    '--dry-run', '--expected-sha', sha, '--approval', approval, '--evidence', evidence,
+    '--image-manifest', imageManifest, '--test-allowed-signers', trustedSigner.allowedSigners,
+  ], verifierTestEnv(fixture));
+  assert.equal(selfSigned.status, 1, selfSigned.stdout);
+  assert.match(selfSigned.stderr, /detached SSH signature|trusted allowed-signers/i);
+
+  signApproval(approval, trustedSigner);
   fs.appendFileSync(imageManifest, ' ');
   const drift = run([
     '--dry-run', '--expected-sha', sha, '--approval', approval, '--evidence', evidence,
-    '--image-manifest', imageManifest,
-  ], { NERYTH_REPO_ROOT: fixture });
+    '--image-manifest', imageManifest, '--test-allowed-signers', trustedSigner.allowedSigners,
+  ], verifierTestEnv(fixture));
   assert.equal(drift.status, 1);
   assert.match(drift.stderr, /image manifest hash drift/);
   fs.rmSync(approval, { force: true });
+  fs.rmSync(`${approval}.sig`, { force: true });
   fs.rmSync(imageManifest, { force: true });
   fs.rmSync(fixture, { recursive: true, force: true });
+  fs.rmSync(signerDirectory, { recursive: true, force: true });
 });
 
 test('approval rejects a symlink image manifest even when its target hash is approved', () => {
@@ -112,16 +161,22 @@ test('approval rejects a symlink image manifest even when its target hash is app
   fs.symlinkSync(target, link);
   const approval = path.join(os.tmpdir(), `neryth-approval-link-${Date.now()}.json`);
   fs.writeFileSync(approval, JSON.stringify(fixtureApproval(fixture, evidence, target)));
+  fs.chmodSync(approval, 0o600);
+  const signerDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-approval-link-signer-'));
+  const signer = createTestSigner(signerDirectory);
+  signApproval(approval, signer);
   const result = run([
     '--dry-run', '--expected-sha', sha, '--approval', approval, '--evidence', evidence,
-    '--image-manifest', link,
-  ], { NERYTH_REPO_ROOT: fixture });
+    '--image-manifest', link, '--test-allowed-signers', signer.allowedSigners,
+  ], verifierTestEnv(fixture));
   assert.equal(result.status, 1);
   assert.match(result.stderr, /image manifest.*regular|image manifest.*symlink/i);
   fs.rmSync(approval, { force: true });
+  fs.rmSync(`${approval}.sig`, { force: true });
   fs.rmSync(link, { force: true });
   fs.rmSync(target, { force: true });
   fs.rmSync(fixture, { recursive: true, force: true });
+  fs.rmSync(signerDirectory, { recursive: true, force: true });
 });
 
 test('approval rejects an evidence checkpoint that is not the expected commit', () => {
@@ -149,13 +204,20 @@ test('approval rejects an evidence checkpoint that is not the expected commit', 
   fs.writeFileSync(approval, JSON.stringify(fixtureApproval(fixture, evidence, imageManifest, {
     evidenceSourceSha: 'b'.repeat(40),
   })));
+  fs.chmodSync(approval, 0o600);
+  fs.chmodSync(imageManifest, 0o600);
+  const signerDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-approval-checkpoint-signer-'));
+  const signer = createTestSigner(signerDirectory);
+  signApproval(approval, signer);
   const result = run([
     '--dry-run', '--expected-sha', sha, '--approval', approval, '--evidence', evidence,
-    '--image-manifest', imageManifest,
-  ], { NERYTH_REPO_ROOT: fixture });
+    '--image-manifest', imageManifest, '--test-allowed-signers', signer.allowedSigners,
+  ], verifierTestEnv(fixture));
   assert.equal(result.status, 1);
   assert.match(result.stderr, /evidence source checkpoint|evidence.*SHA/i);
   fs.rmSync(approval, { force: true });
+  fs.rmSync(`${approval}.sig`, { force: true });
   fs.rmSync(imageManifest, { force: true });
   fs.rmSync(fixture, { recursive: true, force: true });
+  fs.rmSync(signerDirectory, { recursive: true, force: true });
 });

@@ -23,6 +23,17 @@ for ambient_docker_variable in \
     fi
 done
 
+# The approval verifier exposes a disposable test-only signer seam for its
+# isolated unit tests. A production deploy must never inherit or reinterpret
+# that seam as an approval trust root.
+for approval_test_variable in \
+    NERYTH_APPROVAL_TEST_SENTINEL NERYTH_APPROVAL_TEST_ALLOWED_SIGNERS NERYTH_APPROVAL_ALLOWED_SIGNERS; do
+    if [ "${!approval_test_variable+x}" = x ]; then
+        printf '❌ Refusing approval verifier test/override variable: %s\n' "$approval_test_variable" >&2
+        exit 1
+    fi
+done
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
@@ -158,7 +169,8 @@ verify_release_approval_before_mutation() {
         echo "READY_FOR_APPROVAL_NOT_DEPLOYED: actual image manifest path is required for ${RELEASE_APPROVAL_BRANCH}." >&2
         return 1
     }
-    "${SCRIPT_DIR}/verify-neryth-prod-12aug-approval.sh" \
+    env -u NERYTH_REPO_ROOT -u NERYTH_APPROVAL_TEST_SENTINEL \
+        "${SCRIPT_DIR}/verify-neryth-prod-12aug-approval.sh" \
         --dry-run \
         --expected-sha "$EXPECTED_SHA" \
         --approval "$DEPLOY_APPROVAL_PATH" \
@@ -973,6 +985,12 @@ verify_prepared_images_before_mutation() {
         echo "READY_FOR_APPROVAL_NOT_DEPLOYED: prepared image manifest is missing or unsafe." >&2
         return 1
     }
+    local current_manifest_hash
+    current_manifest_hash="$(sha256_file "$DEPLOY_IMAGE_MANIFEST_PATH")" || return 1
+    [ -n "$APPROVED_IMAGE_MANIFEST_SHA256" ] && [ "$current_manifest_hash" = "$APPROVED_IMAGE_MANIFEST_SHA256" ] || {
+        echo "READY_FOR_APPROVAL_NOT_DEPLOYED: approved image manifest changed between preflight and prepared-image verification." >&2
+        return 1
+    }
     local approved_backend approved_worker approved_frontend
     approved_backend="$(jq -er '.images.backend' "$DEPLOY_IMAGE_MANIFEST_PATH")" || return 1
     approved_worker="$(jq -er '.images.worker' "$DEPLOY_IMAGE_MANIFEST_PATH")" || return 1
@@ -1782,48 +1800,44 @@ trap 'deployment_failed 129' HUP
 
 cd "$PROJECT_DIR"
 
-# Approval is an action-time trust boundary. Resolve only immutable checkout
-# metadata and the caller-supplied artifacts here; do not open a lock, create
-# state, load .env, or synthesize a deployed marker until this gate succeeds.
-PRE_APPROVAL_BRANCH="$DEPLOY_BRANCH"
-if [ -z "$PRE_APPROVAL_BRANCH" ]; then
-    if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
-        PRE_APPROVAL_BRANCH=""
-    else
-        PRE_APPROVAL_BRANCH=""
-    fi
+# Approval is an action-time trust boundary. Resolve the effective branch for
+# every mode (including an empty-host bootstrap with no --branch) before any
+# lock, state, .env, backup, fetch, image, or migration operation.
+if [ ! -d ".git" ]; then
+    echo "❌ ${PROJECT_DIR} is not a Git repository."
+    exit 1
 fi
-if [ "$BOOTSTRAP_EMPTY_HOST" = false ] || [ "$PRE_APPROVAL_BRANCH" = "$RELEASE_APPROVAL_BRANCH" ]; then
-    if [ ! -d ".git" ]; then
-        echo "❌ ${PROJECT_DIR} is not a Git repository."
-        exit 1
-    fi
-    CURRENT_BRANCH="$(git branch --show-current)"
-    if [ -z "$CURRENT_BRANCH" ]; then
-        echo "❌ Refusing to deploy from a detached HEAD."
-        exit 1
-    fi
-    if [ -z "$PRE_APPROVAL_BRANCH" ]; then
-        PRE_APPROVAL_BRANCH="$CURRENT_BRANCH"
-    fi
-    EXPECTED_SHA="$(printf '%s' "$EXPECTED_SHA" | tr '[:upper:]' '[:lower:]')"
-    if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-        echo "❌ A full 40-character --expected-sha is required."
+CURRENT_BRANCH="$(git branch --show-current)"
+if [ -z "$CURRENT_BRANCH" ]; then
+    echo "❌ Refusing to deploy from a detached HEAD."
+    exit 1
+fi
+EXPECTED_SHA="$(printf '%s' "$EXPECTED_SHA" | tr '[:upper:]' '[:lower:]')"
+if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "❌ A full 40-character --expected-sha is required."
+    exit 2
+fi
+if [ "$RESUME_FORWARD" = true ]; then
+    if [ "$NORMAL_DEPLOY_OPTION_USED" = true ] || [ -n "$DEPLOY_BRANCH" ]; then
+        echo "❌ --resume-forward accepts only --expected-sha; normal deploy options are forbidden."
         exit 2
     fi
-    if [ "$RESUME_FORWARD" = true ]; then
-        if [ "$NORMAL_DEPLOY_OPTION_USED" = true ] || [ -n "$DEPLOY_BRANCH" ]; then
-            echo "❌ --resume-forward accepts only --expected-sha; normal deploy options are forbidden."
-            exit 2
-        fi
-        if [ "$CURRENT_BRANCH" = "$RELEASE_APPROVAL_BRANCH" ]; then
-            verify_resume_approval_before_mutation || exit 1
-        fi
-    elif [ "$PRE_APPROVAL_BRANCH" = "$RELEASE_APPROVAL_BRANCH" ]; then
-        if [ "$CURRENT_BRANCH" != "$PRE_APPROVAL_BRANCH" ]; then
-            echo "❌ Checked-out branch '${CURRENT_BRANCH}' does not match requested branch '${PRE_APPROVAL_BRANCH}'."
-            exit 1
-        fi
+    if [ "$CURRENT_BRANCH" = "$RELEASE_APPROVAL_BRANCH" ]; then
+        verify_resume_approval_before_mutation || exit 1
+    fi
+else
+    if [ -z "$DEPLOY_BRANCH" ]; then
+        DEPLOY_BRANCH="$CURRENT_BRANCH"
+    fi
+    if ! git check-ref-format --branch "$DEPLOY_BRANCH" >/dev/null 2>&1; then
+        echo "❌ Invalid deploy branch: ${DEPLOY_BRANCH}"
+        exit 2
+    fi
+    if [ "$CURRENT_BRANCH" != "$DEPLOY_BRANCH" ]; then
+        echo "❌ Checked-out branch '${CURRENT_BRANCH}' does not match requested branch '${DEPLOY_BRANCH}'."
+        exit 1
+    fi
+    if [ "$DEPLOY_BRANCH" = "$RELEASE_APPROVAL_BRANCH" ]; then
         echo "🔐 Verifying external release approval, tracked evidence, and image manifest before deployment state mutation..."
         verify_release_approval_before_mutation || exit 1
     fi

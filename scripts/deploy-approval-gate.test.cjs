@@ -42,6 +42,29 @@ function protectedDeploy(fixture, extraArgs = [], extraEnv = {}) {
   );
 }
 
+function deployWithArgs(fixture, args, extraEnv = {}) {
+  return spawnSync(
+    'bash',
+    [path.join(fixture.dir, 'scripts/deploy.sh'), ...args],
+    {
+      cwd: fixture.dir,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${path.join(fixture.dir, 'bin')}:${process.env.PATH}`,
+        HOME: fixture.dir,
+        NERYTH_STATE_DIR: path.join(fixture.dir, 'state'),
+        DEPLOY_MIN_FREE_GB: '1',
+        HARNESS_SCENARIO: fixture.scenarioFile,
+        HARNESS_RUNTIME: fixture.runtimeFile,
+        HARNESS_LOG: fixture.logFile,
+        HARNESS_EXPECTED_SHA: expectedSha,
+        ...extraEnv,
+      },
+    },
+  );
+}
+
 test('protected release branch binds approval verifier before backup, fetch, build, or migration', () => {
   const verifier = deploySource.indexOf('verify-neryth-prod-12aug-approval.sh');
   const gate = deploySource.indexOf('verify_release_approval_before_mutation || exit 1');
@@ -101,6 +124,30 @@ test('missing external approval stops the protected release before any deploymen
   assert.doesNotMatch(commands, /"migrate","deploy"/);
 });
 
+test('protected empty-host bootstrap resolves an omitted branch before every mutation', (t) => {
+  const fixture = createFixture(t);
+  fs.copyFileSync(approvalVerifier, path.join(fixture.dir, 'scripts/verify-neryth-prod-12aug-approval.sh'));
+  fs.chmodSync(path.join(fixture.dir, 'scripts/verify-neryth-prod-12aug-approval.sh'), 0o755);
+  fs.rmSync(path.join(fixture.dir, 'state'), { recursive: true, force: true });
+  const fakeGit = path.join(fixture.dir, 'bin/git');
+  fs.writeFileSync(fakeGit, fs.readFileSync(fakeGit, 'utf8').replace('release-test\\n', 'codex/Neryth_prod_12Aug\\n'), { mode: 0o755 });
+
+  const result = deployWithArgs(fixture, ['--bootstrap-empty-host', '--expected-sha', expectedSha]);
+
+  assert.notEqual(result.status, 0);
+  assert.match(`${result.stdout}\n${result.stderr}`, /external production approval path is required/);
+  for (const relativePath of [
+    'state',
+    'state/deployed-sha',
+    'state/approval-receipt.json',
+    'backup-called',
+  ]) {
+    assert.equal(fs.existsSync(path.join(fixture.dir, relativePath)), false, `${relativePath} must not be created`);
+  }
+  const commands = fs.existsSync(fixture.logFile) ? fs.readFileSync(fixture.logFile, 'utf8') : '';
+  assert.doesNotMatch(commands, /"fetch"|"build"|"migrate","deploy"/);
+});
+
 test('PREVIOUS_RELEASE_SHA cannot bypass approval or create a marker before the protected gate', (t) => {
   const fixture = createFixture(t);
   fs.copyFileSync(approvalVerifier, path.join(fixture.dir, 'scripts/verify-neryth-prod-12aug-approval.sh'));
@@ -133,6 +180,19 @@ test('protected --resume-forward requires an approval receipt before recovery', 
   assert.match(`${result.stdout}\n${result.stderr}`, /READY_FOR_APPROVAL_NOT_DEPLOYED|approval receipt/i);
   const commands = fs.existsSync(fixture.logFile) ? fs.readFileSync(fixture.logFile, 'utf8') : '';
   assert.doesNotMatch(commands, /"build"|"migrate","deploy"/);
+});
+
+test('deploy rejects the verifier test sentinel before any protected-branch mutation', (t) => {
+  const fixture = createFixture(t);
+  const fakeGit = path.join(fixture.dir, 'bin/git');
+  fs.writeFileSync(fakeGit, fs.readFileSync(fakeGit, 'utf8').replace('release-test\\n', 'codex/Neryth_prod_12Aug\\n'), { mode: 0o755 });
+
+  const result = protectedDeploy(fixture, [], { NERYTH_APPROVAL_TEST_SENTINEL: 'NERYTH_APPROVAL_VERIFIER_TEST_ONLY' });
+
+  assert.notEqual(result.status, 0);
+  assert.match(`${result.stdout}\n${result.stderr}`, /approval verifier test\/override variable/i);
+  const commands = fs.existsSync(fixture.logFile) ? fs.readFileSync(fixture.logFile, 'utf8') : '';
+  assert.doesNotMatch(commands, /"fetch"|"build"|"migrate","deploy"/);
 });
 
 test('approved protected deploy consumes prepared immutable images without rebuilding after approval', () => {
@@ -205,4 +265,53 @@ process.exit(0);
   assert.equal(fs.existsSync(backupMarker), false);
   const commands = fs.readFileSync(fixture.logFile, 'utf8');
   assert.doesNotMatch(commands, /"fetch"|"build"|"migrate","deploy"/);
+});
+
+test('manifest drift after approval preflight stops before prepared-image lookup or any mutation', (t) => {
+  const fixture = createFixture(t);
+  const fakeGit = path.join(fixture.dir, 'bin/git');
+  fs.writeFileSync(fakeGit, fs.readFileSync(fakeGit, 'utf8').replace('release-test\\n', 'codex/Neryth_prod_12Aug\\n'), { mode: 0o755 });
+  const manifestPath = path.join(fixture.dir, 'approved-images.json');
+  fs.writeFileSync(manifestPath, `${JSON.stringify({
+    version: 1,
+    sha: expectedSha,
+    images: {
+      backend: `sha256:${'3'.repeat(64)}`,
+      worker: `sha256:${'3'.repeat(64)}`,
+      frontend: `sha256:${'4'.repeat(64)}`,
+    },
+  })}\n`);
+  const approvalPath = path.join(fixture.dir, 'approval.json');
+  const evidencePath = path.join(fixture.dir, 'evidence.md');
+  fs.writeFileSync(approvalPath, '{}\n');
+  fs.writeFileSync(evidencePath, 'fixture evidence\n');
+  fs.writeFileSync(path.join(fixture.dir, 'scripts/verify-neryth-prod-12aug-approval.sh'), '#!/bin/sh\necho APPROVAL_VALID_DRY_RUN\n', { mode: 0o755 });
+  const realShasum = spawnSync('which', ['shasum'], { encoding: 'utf8' }).stdout.trim();
+  assert.ok(realShasum, 'fixture host must provide shasum');
+  const mutationCountPath = path.join(fixture.dir, 'manifest-hash-count');
+  fs.writeFileSync(path.join(fixture.dir, 'bin/sha256sum'), `#!/bin/sh
+if [ "$1" = "${manifestPath}" ]; then
+  count=0
+  if [ -f "${mutationCountPath}" ]; then count=$(cat "${mutationCountPath}"); fi
+  count=$((count + 1))
+  printf '%s' "$count" > "${mutationCountPath}"
+  if [ "$count" -eq 2 ]; then printf ' ' >> "$1"; fi
+fi
+exec "${realShasum}" -a 256 "$@"
+`, { mode: 0o755 });
+  const backupMarker = path.join(fixture.dir, 'backup-called');
+  fs.writeFileSync(path.join(fixture.dir, 'scripts/backup.sh'), `#!/bin/sh\ntouch "${backupMarker}"\nexit 0\n`, { mode: 0o755 });
+
+  const result = protectedDeploy(fixture, [
+    '--approval', approvalPath,
+    '--evidence', evidencePath,
+    '--image-manifest', manifestPath,
+  ]);
+
+  assert.notEqual(result.status, 0);
+  assert.match(`${result.stdout}\n${result.stderr}`, /approved image manifest changed between preflight and prepared-image verification/i);
+  assert.equal(fs.existsSync(path.join(fixture.dir, 'state', 'approval-receipt.json')), false);
+  assert.equal(fs.existsSync(backupMarker), false);
+  const commands = fs.readFileSync(fixture.logFile, 'utf8');
+  assert.doesNotMatch(commands, /"images"|"fetch"|"build"|"migrate","deploy"/);
 });

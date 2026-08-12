@@ -26,42 +26,49 @@ const EXCLUDED_FEATURES = Object.freeze([
     Object.freeze({
         id: 'whatsapp-integration',
         code: 'EXCLUDED_WHATSAPP',
+        lockPackages: ['whatsapp-web.js', 'whatsapp', '@whiskeysockets/baileys'],
         path: /(?:^|\/)(?:[^/]*whats[-_]?app[^/]*|webhooks\/[^/]*whats[-_]?app[^/]*)(?:$|[./_-])/i,
         content: /\bwhats[-_]?app(?:[-_]?webhook)?\b|\b(?:send|receive|register)[-_ ]?whats[-_]?app\b|\bWHATSAPP_[A-Z0-9_]+\b/i,
     }),
     Object.freeze({
         id: 'billing-provider-integration',
         code: 'EXCLUDED_BILLING_PROVIDER',
+        lockPackages: ['stripe', 'paddle', 'braintree', 'adyen', 'iyzico', 'paytr', 'paypal', 'revenuecat'],
         path: /(?:^|\/)(?:[^/]*(?:stripe|paddle|braintree|adyen|iyzico|paytr|paypal|revenuecat|payment[-_]?(?:automation|service)|billing[-_]?workflow)[^/]*)(?:$|[./_-])/i,
         content: /\b(?:stripe|paddle|braintree|adyen|iyzico|paytr|paypal|revenuecat)\b|\b(?:payment|billing)[-_ ]?(?:automation|workflow|processor|provider|integration)\b|\b(?:paymentAutomation|billingWorkflow|paymentService|chargeCard|chargePayment|processCardPayment|authorizePayment|capturePayment)\b|\b(?:STRIPE|PADDLE|BRAINTREE|ADYEN|IYZICO|PAYTR|PAYPAL|REVENUECAT)_[A-Z0-9_]+\b/i,
     }),
     Object.freeze({
         id: 'invoice-automation',
         code: 'EXCLUDED_INVOICE_AUTOMATION',
+        lockPackages: ['invoice-automation', 'recurring-invoice'],
         path: /(?:^|\/)(?:[^/]*(?:invoice[-_]?(?:automation|scheduler)|automated[-_]?invoices?)[^/]*)(?:$|[./_-])/i,
         content: /\binvoice[-_ ]?automation\b|\bautomate(?:d)?[-_ ]?invoices?\b|\b(?:invoiceAutomation|scheduleRecurringInvoice|scheduleInvoice|recurringInvoice|autoIssueInvoice)\b/i,
     }),
     Object.freeze({
         id: 'paywall',
         code: 'EXCLUDED_PAYWALL',
+        lockPackages: ['paywall', 'subscription-gate', 'entitlement-gate'],
         path: /(?:^|\/)(?:[^/]*(?:paywall|subscription[-_]?gate|access[-_]?gate|entitlement[-_]?gate)[^/]*)(?:$|[./_-])/i,
         content: /\bpaywall\b|\bsubscription[-_ ]?gate\b|\b(?:requireSubscription|subscriptionRequired|hasPaidPlan|paidPlan|premiumAccess|entitlementGate)\b/i,
     }),
     Object.freeze({
         id: 'telemetry-ingest',
         code: 'EXCLUDED_TELEMETRY_INGEST',
+        lockPackages: ['telemetry-client', 'telemetry-webhook', '@neryth/telemetry'],
         path: /(?:^|\/)(?:[^/]*(?:telemetry|external[-_]?telemetry)[^/]*)(?:$|[./_-])/i,
         content: /\btelemetry[-_ ]?(?:ingest(?:ion)?|collector|processor|processing|webhook|client)\b|\b(?:ingest|process|receive|forward|push)[-_ ]?telemetry\b|\b(?:telemetryIngest|telemetryProcessor|externalTelemetry|telemetryWebhook|telemetryClient|receiveTelemetry)\b/i,
     }),
     Object.freeze({
         id: 'ocr-model',
         code: 'EXCLUDED_OCR_MODEL',
+        lockPackages: ['tesseract', 'tesseract.js', 'paddleocr', 'easyocr', '@google-cloud/vision', '@aws-sdk/client-textract'],
         path: /(?:^|\/)(?:[^/]*(?:ocr(?:[-_]?model)?|tesseract|paddleocr|easyocr|google[-_]?vision|textract)[^/]*)(?:$|[./_-])/i,
         content: /\b(?:tesseract(?:\.js)?|paddleocr|easyocr|google[-_ ]?(?:cloud[-_ ]?)?vision|textract(?:client)?)\b|@(?:google-cloud\/vision|aws-sdk\/client-textract)\b|\bocr[-_ ]?(?:model|engine)\b/i,
     }),
     Object.freeze({
         id: 'edge-or-sensor-runtime',
         code: 'EXCLUDED_EDGE_SENSOR_RUNTIME',
+        lockPackages: ['mqtt', 'modbus-serial', 'node-opcua', '@edge-runtime/vm'],
         path: /(?:^|\/)(?:[^/]*(?:edge[-_]?runtime|sensor(?:[-_]?(?:runtime|gateway|client|service))?)[^/]*)(?:$|[./_-])/i,
         content: /\b(?:mqtt|modbus|opc[-_ ]?ua)\b|\b(?:edge|sensor)[-_ ]?(?:runtime|gateway|client)\b|\b(?:sensorRuntime|sensorGateway|sensorClient|readSensor|pollSensor|collectSensorData)\b/i,
     }),
@@ -188,14 +195,21 @@ function lockfileFeatureContent(relativePath, repositoryRoot) {
         const lockfile = JSON.parse(fs.readFileSync(path.join(repositoryRoot, relativePath), 'utf8'));
         const root = lockfile?.packages?.[''] ?? {};
         const directMaps = [root.dependencies, root.devDependencies, root.optionalDependencies];
-        const hasDirectRuntime = directMaps.some((dependencies) => (
-            dependencies && Object.prototype.hasOwnProperty.call(dependencies, '@edge-runtime/vm')
-        ));
-        const hasInstalledRuntime = lockfile?.packages
-            && Object.prototype.hasOwnProperty.call(lockfile.packages, 'node_modules/@edge-runtime/vm');
-        return hasDirectRuntime || hasInstalledRuntime;
+        const directPackages = new Set();
+        for (const dependencies of directMaps) {
+            if (!dependencies || typeof dependencies !== 'object' || Array.isArray(dependencies)) continue;
+            for (const name of Object.keys(dependencies)) directPackages.add(name);
+        }
+        const installedPackages = new Set();
+        for (const packagePath of Object.keys(lockfile?.packages ?? {})) {
+            const nodeModulesIndex = packagePath.lastIndexOf('node_modules/');
+            if (nodeModulesIndex >= 0) installedPackages.add(packagePath.slice(nodeModulesIndex + 'node_modules/'.length));
+        }
+        return EXCLUDED_FEATURES.filter((feature) => feature.lockPackages.some((packageName) => (
+            directPackages.has(packageName) || installedPackages.has(packageName)
+        )));
     } catch {
-        return true;
+        return 'unparseable';
     }
 }
 
@@ -246,13 +260,18 @@ function collectFeatureFindings(repositoryRoot, base, entries) {
                 }
             }
         }
-        if (lockfileFeatureContent(entry.relativePath, repositoryRoot)) {
-            findings.push(createFinding(
-                'EXCLUDED_EDGE_SENSOR_RUNTIME',
-                entry,
-                0,
-                'lockfile resolves @edge-runtime/vm as a direct or installed runtime dependency',
-            ));
+        const lockfileFeatures = lockfileFeatureContent(entry.relativePath, repositoryRoot);
+        if (lockfileFeatures === 'unparseable') {
+            findings.push(createFinding('UNPARSEABLE_PACKAGE_LOCK', entry, 0, 'changed package-lock.json could not be parsed; dependency scope scanning fails closed'));
+        } else if (lockfileFeatures) {
+            for (const feature of lockfileFeatures) {
+                findings.push(createFinding(
+                    feature.code,
+                    entry,
+                    0,
+                    `lockfile resolves excluded ${feature.id} package as a direct or installed dependency`,
+                ));
+            }
         }
     }
     return findings;
@@ -482,6 +501,15 @@ function hasAmbiguousPublicComposition(text) {
     // Literal array joins are normalized above. Any other separator is an
     // unevaluated expression and must fail closed rather than hide a claim.
     if (/\]\s*\.join\(\s*(?!['"])/.test(source)) return true;
+    // A concatenation rendered directly in JSX cannot be safely evaluated by
+    // this non-executing checker unless every operand is a literal. Reject the
+    // ambiguous expression before it can hide a composed public claim.
+    const literalToken = String.raw`(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\`(?:\\.|[^\`\\$]|\$(?!\{))*\`)`;
+    const literalConcatenation = new RegExp(`^\\s*${literalToken}(?:\\s*\\+\\s*${literalToken})+\\s*$`);
+    for (const match of source.matchAll(/>\s*\{\s*([^{}]+?)\s*\}\s*</g)) {
+        const expression = match[1].trim();
+        if (/\+/.test(expression) && !literalConcatenation.test(expression)) return true;
+    }
     // A runtime template/concatenation is only a public-copy ambiguity when
     // its result is actually rendered as JSX children. Class names, DOM ids,
     // URLs, CSS values and internal paths are intentionally not treated as
@@ -493,7 +521,7 @@ function hasAmbiguousPublicComposition(text) {
         if (renderedVariable(match[1])) return true;
     }
     if (/>\s*\{\s*`[\s\S]*?\$\{[\s\S]*?\}[\s\S]*?`\s*\}\s*</.test(source)) return true;
-    const runtimeConcat = /\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\+\s*['"`]|['"`][^\n]*?['"`]\s*\+\s*[A-Za-z_$][A-Za-z0-9_$]*)/g;
+    const runtimeConcat = /\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\+\s*(?:['"`]|[A-Za-z_$])|['"`][^\n]*?['"`]\s*\+\s*[A-Za-z_$][A-Za-z0-9_$]*)/g;
     for (const match of source.matchAll(runtimeConcat)) {
         if (renderedVariable(match[1])) return true;
     }
