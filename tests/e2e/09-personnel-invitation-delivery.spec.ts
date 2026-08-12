@@ -90,7 +90,10 @@ test.describe('Provider-disabled personnel invitation acceptance', () => {
 
         const row = loggedInAdmin.getByRole('row').filter({ hasText: invitationEmail });
         await expect(row).toHaveCount(1);
-        const delivery = row.getByRole('region', { name: 'Invitation delivery', exact: true });
+        const delivery = row.getByRole('region', {
+            name: 'Invitation delivery Audit Invitation Target',
+            exact: true,
+        });
         await expect(delivery).toBeVisible();
         await expect(delivery.getByText('Queued', { exact: true })).toBeVisible();
         await expect(delivery).toContainText('The invitation is queued for processing.');
