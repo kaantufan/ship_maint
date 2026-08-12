@@ -3,6 +3,12 @@
 Status: `VALIDATED_LOCAL_SLICE` (browser/native gates remain open)
 
 - Remediation base checkpoint: `eb46838f56f293e167c19fff452bdb17f2e5789b`.
+- Re-gate SHA chain: `071a2ffab9213dd981654c7b209c29247d17877c`
+  (reviewed parent) -> `2c150114a197f14c9d5c5c7d3bd239c298e9cd9d`
+  (exact tested implementation, `fix(shifts): authorize handover catch replays`).
+- Machine-readable receipt:
+  `docs/reports/neryth-prod-12aug/task-33-shift-handover-regate-evidence.json`.
+  Its detached SHA-256 is recorded in the adjacent `.sha256` sidecar.
 - Tenant/facility boundary: all service queries remain tenant-scoped; list
   queries now require an active, non-deleted facility even for organization-wide
   admin reads. Non-admin access still requires an explicit facility assignment.
