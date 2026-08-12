@@ -1,5 +1,10 @@
 import {
+    CertificateStatus,
+    ClassSociety,
     Department,
+    DocumentCategory,
+    DocumentMalwareScanStatus,
+    DocumentRagStatus,
     InventoryDisposition,
     MaterialRequestStatus,
     NotificationType,
@@ -7,8 +12,15 @@ import {
     PrismaClient,
     PurchaseOrderStatus,
     Sector,
+    SurveyFindingSeverity,
+    SurveyFindingStatus,
+    SurveyStatus,
+    SurveyType,
     UserRole,
     UserStatus,
+    WorkOrderPriority,
+    WorkOrderStatus,
+    WorkOrderType,
 } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
@@ -312,6 +324,16 @@ async function cleanup() {
         await tx.sLAConfig.deleteMany({ where: { companyId: { in: companyIds } } });
         await tx.emailDeliveryEvent.deleteMany({ where: { companyId: { in: companyIds } } });
         await tx.notificationOutbox.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.surveyFinding.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.survey.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.certificate.deleteMany({
+            where: { companyId: { in: companyIds }, previousCertificateId: { not: null } },
+        });
+        await tx.certificate.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.document.deleteMany({
+            where: { companyId: { in: companyIds }, supersedesDocumentId: { not: null } },
+        });
+        await tx.document.deleteMany({ where: { companyId: { in: companyIds } } });
         await tx.company.deleteMany({ where: { id: { in: companyIds } } });
     });
 }
@@ -624,6 +646,174 @@ async function createCp4Fixture(
     };
 }
 
+async function createComplianceEvidenceFixture(
+    users: Array<{ id: string; role: UserRole }>,
+    facility: { id: string; name: string; sector: Sector },
+) {
+    const admin = users.find((user) => user.role === UserRole.ADMIN);
+    const manager = users.find((user) => user.role === UserRole.MANAGER);
+    if (!admin || !manager || facility.sector !== Sector.MARITIME) {
+        throw new Error('Compliance evidence fixture requires ADMIN, MANAGER, and a MARITIME facility.');
+    }
+
+    const now = new Date();
+    const day = 24 * 60 * 60 * 1000;
+    return prisma.$transaction(async (tx) => {
+        const previousManual = await tx.document.create({
+            data: {
+                title: 'Guarded Steering Gear Manual',
+                description: 'Run-owned baseline revision for compliance evidence rehearsal.',
+                fileName: 'guarded-steering-gear-manual-r1.pdf',
+                filePath: `${COMPANY_ID}/manuals/guarded-steering-gear-manual-r1.pdf`,
+                fileType: 'application/pdf',
+                fileSize: 2048,
+                category: DocumentCategory.TECHNICAL_MANUAL,
+                ragStatus: DocumentRagStatus.READY,
+                ragChunkCount: 2,
+                ragPageCount: 1,
+                ragIndexedAt: new Date(now.getTime() - (2 * day)),
+                ragLastAttemptAt: new Date(now.getTime() - (2 * day)),
+                ragAttemptCount: 1,
+                malwareScanStatus: DocumentMalwareScanStatus.CLEAN,
+                malwareScannedAt: new Date(now.getTime() - (2 * day)),
+                revision: 1,
+                createdAt: new Date(now.getTime() - (2 * day)),
+                facilityId: facility.id,
+                uploadedById: admin.id,
+                companyId: COMPANY_ID,
+            },
+        });
+        const manual = await tx.document.create({
+            data: {
+                title: 'Guarded Steering Gear Manual',
+                description: 'Run-owned current revision with clean scan and ready RAG evidence.',
+                fileName: 'guarded-steering-gear-manual-r2.pdf',
+                filePath: `${COMPANY_ID}/manuals/guarded-steering-gear-manual-r2.pdf`,
+                fileType: 'application/pdf',
+                fileSize: 3072,
+                category: DocumentCategory.TECHNICAL_MANUAL,
+                ragStatus: DocumentRagStatus.READY,
+                ragChunkCount: 3,
+                ragPageCount: 2,
+                ragIndexedAt: new Date(now.getTime() - day),
+                ragLastAttemptAt: new Date(now.getTime() - day),
+                ragAttemptCount: 1,
+                malwareScanStatus: DocumentMalwareScanStatus.CLEAN,
+                malwareScannedAt: new Date(now.getTime() - day),
+                revision: 2,
+                supersedesDocumentId: previousManual.id,
+                createdAt: new Date(now.getTime() - day),
+                facilityId: facility.id,
+                uploadedById: admin.id,
+                companyId: COMPANY_ID,
+            },
+        });
+
+        const correctiveWorkOrder = await tx.workOrder.create({
+            data: {
+                workOrderNumber: 'WO-COMP-001',
+                type: WorkOrderType.CORRECTIVE,
+                priority: WorkOrderPriority.HIGH,
+                status: WorkOrderStatus.COMPLETED,
+                title: 'Guarded steering gear corrective work',
+                description: 'Run-owned corrective work linked to the guarded survey finding.',
+                dueDate: new Date(now.getTime() - (3 * day)),
+                completedDate: new Date(now.getTime() - day),
+                facilityId: facility.id,
+                facilityNameSnapshot: facility.name,
+                assignedToId: manager.id,
+                assignedToNameSnapshot: 'Audit Manager',
+                createdById: admin.id,
+                createdByNameSnapshot: 'Audit Admin',
+                completedById: manager.id,
+                completedByNameSnapshot: 'Audit Manager',
+                companyId: COMPANY_ID,
+            },
+        });
+
+        const previousCertificate = await tx.certificate.create({
+            data: {
+                name: 'Guarded Safety Construction Certificate',
+                certificateNo: 'NRY-COMP-2026-R1',
+                category: 'class',
+                issuedBy: 'Guarded Local Class Workflow',
+                classSociety: ClassSociety.DNV,
+                issuedDate: new Date(now.getTime() - (730 * day)),
+                expiryDate: new Date(now.getTime() - day),
+                status: CertificateStatus.RENEWED,
+                notes: 'Historical run-owned certificate; tracking data is not formal class approval.',
+                metadata: { disposableComplianceEvidence: true, runNonce: RUN_NONCE, revision: 1 },
+                facilityId: facility.id,
+                companyId: COMPANY_ID,
+            },
+        });
+        const certificate = await tx.certificate.create({
+            data: {
+                name: 'Guarded Safety Construction Certificate',
+                certificateNo: 'NRY-COMP-2026-R2',
+                category: 'class',
+                issuedBy: 'Guarded Local Class Workflow',
+                classSociety: ClassSociety.DNV,
+                issuedDate: now,
+                expiryDate: new Date(now.getTime() + (365 * day)),
+                status: CertificateStatus.ACTIVE,
+                notes: 'Current run-owned certificate; tracking data is not formal class approval.',
+                metadata: { disposableComplianceEvidence: true, runNonce: RUN_NONCE, revision: 2 },
+                previousCertificateId: previousCertificate.id,
+                facilityId: facility.id,
+                companyId: COMPANY_ID,
+            },
+        });
+
+        const survey = await tx.survey.create({
+            data: {
+                surveyType: SurveyType.SAFETY_CONSTRUCTION,
+                description: 'Guarded annual safety construction evidence review.',
+                classSociety: ClassSociety.DNV,
+                surveyorName: 'Guarded Local Surveyor',
+                surveyorEmail: 'guarded.surveyor@neryth.test',
+                dueDate: new Date(now.getTime() - (5 * day)),
+                windowStart: new Date(now.getTime() - (10 * day)),
+                windowEnd: now,
+                completedDate: new Date(now.getTime() - day),
+                status: SurveyStatus.COMPLETED,
+                conditions: 'Corrective work and clean closure evidence recorded in the local workflow.',
+                notes: 'Run-owned lifecycle evidence; no formal class approval claim.',
+                metadata: { disposableComplianceEvidence: true, runNonce: RUN_NONCE },
+                facilityId: facility.id,
+                companyId: COMPANY_ID,
+            },
+        });
+        const finding = await tx.surveyFinding.create({
+            data: {
+                description: 'Guarded steering gear finding',
+                severity: SurveyFindingSeverity.MAJOR,
+                status: SurveyFindingStatus.CLOSED,
+                dueDate: new Date(now.getTime() - (3 * day)),
+                closedAt: new Date(now.getTime() - day),
+                surveyId: survey.id,
+                ownerId: manager.id,
+                closedById: admin.id,
+                correctiveWorkOrderId: correctiveWorkOrder.id,
+                closureEvidenceDocumentId: manual.id,
+                facilityId: facility.id,
+                companyId: COMPANY_ID,
+            },
+        });
+
+        return {
+            facilityId: facility.id,
+            surveyId: survey.id,
+            certificateId: certificate.id,
+            previousCertificateId: previousCertificate.id,
+            findingId: finding.id,
+            correctiveWorkOrderId: correctiveWorkOrder.id,
+            manualId: manual.id,
+            previousManualId: previousManual.id,
+        };
+    });
+}
+
 async function verifyZero() {
     const counts = {
         adminUsers: await prisma.adminUser.count(),
@@ -642,8 +832,18 @@ async function verifyZero() {
         procurementAudits: await prisma.procurementAudit.count(),
         inventoryItems: await prisma.inventoryItem.count(),
     };
-    if (Object.values(counts).some((count) => count !== 0)) {
-        throw new Error(`Disposable release database is not globally empty: ${JSON.stringify(counts)}`);
+    const complianceCounts = {
+        surveyFindings: await prisma.surveyFinding.count(),
+        surveys: await prisma.survey.count(),
+        certificates: await prisma.certificate.count(),
+        documents: await prisma.document.count(),
+        workOrders: await prisma.workOrder.count(),
+    };
+    if ([...Object.values(counts), ...Object.values(complianceCounts)].some((count) => count !== 0)) {
+        throw new Error(`Disposable release database is not globally empty: ${JSON.stringify({
+            ...counts,
+            ...complianceCounts,
+        })}`);
     }
     console.log(JSON.stringify(counts));
 }
@@ -791,6 +991,10 @@ async function create() {
         });
     }
 
+    const maritimeFacility = facilities.find((facility) => facility.sector === Sector.MARITIME);
+    if (!maritimeFacility) throw new Error('Disposable fixture is missing its MARITIME facility.');
+    const compliance = await createComplianceEvidenceFixture(users, maritimeFacility);
+
     // One run-owned API key crosses into the Playwright process exactly once
     // through the private fixture manifest. Its stored record contains only a
     // bcrypt hash and a least-privilege, single-facility scope.
@@ -828,6 +1032,7 @@ async function create() {
             deniedFacilityId: facilities[1].id,
             permissions: apiKeyPermissions,
         },
+        compliance,
         cp4,
         authMail,
         ...(releaseLoad ? { releaseLoad } : {}),
