@@ -30,7 +30,7 @@ export default function QuickActionsBar() {
     if (actions.length === 0) return null;
 
     return (
-        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 min-[380px]:grid-cols-2 xl:grid-cols-4 gap-3">
             {actions.map((a) => (
                 <Link
                     key={a.to}

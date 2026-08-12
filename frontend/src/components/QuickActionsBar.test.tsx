@@ -66,9 +66,10 @@ describe('QuickActionsBar RBAC visibility', () => {
     });
 
     it('shows all tenant setup actions to an admin', () => {
-        renderFor(makeUser('ADMIN'));
+        const { container } = renderFor(makeUser('ADMIN'));
 
         expect(document.querySelectorAll('a')).toHaveLength(3);
+        expect(container.firstElementChild).toHaveClass('grid-cols-1', 'min-[380px]:grid-cols-2');
         expect(document.querySelector('[href="/work-orders?create=true"]')).toBeNull();
         expect(screen.getByRole('link', { name: 'accessManagement.create' }))
             .toHaveAttribute('href', '/access-management?create=true');
