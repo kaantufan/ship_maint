@@ -19,8 +19,40 @@ const backendIndex = path.join(repoRoot, 'backend/src/index.ts');
 const viteConfig = path.join(repoRoot, 'frontend/vite.config.ts');
 const cp4HostileBrowser = path.join(repoRoot, 'tests/e2e/07-cp4-hostile-browser.spec.ts');
 const verifier = path.join(repoRoot, 'scripts/verify-playwright-release-results.cjs');
+const frontendStyles = path.join(repoRoot, 'frontend/src/index.css');
 const SHA = 'a'.repeat(40);
 const HEAD_SHA = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+
+test('custom select styling remains deterministically scannable for WCAG contrast', async () => {
+  const { chromium } = require('@playwright/test');
+  const axe = require('axe-core');
+  const styles = await readFile(frontendStyles, 'utf8');
+  const selectRule = styles.match(/\.select\s*\{[^}]+\}/)?.[0];
+  const calendarSelectRule = styles.match(/\.calendar-select\s*\{[^}]+\}/)?.[0];
+  assert.ok(selectRule, 'frontend select rule must remain present');
+  assert.ok(calendarSelectRule, 'calendar select rule must remain present');
+
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<style>
+      :root { --n-panel-alt: 19 31 43; --n-text-0: 230 238 245; --n-text-1: 230 238 245; }
+      select { color: rgb(var(--n-text-0)); background-color: rgb(var(--n-panel-alt)); }
+      ${selectRule}
+      ${calendarSelectRule}
+    </style>
+    <label for="status">Status</label><select id="status" class="select"><option>Open</option></select>
+    <label for="period">Period</label><select id="period" class="calendar-select"><option>Week</option></select>`);
+    await page.addScriptTag({ content: axe.source });
+    const result = await page.evaluate(async () => globalThis.axe.run(globalThis.document, {
+      runOnly: { type: 'rule', values: ['color-contrast'] },
+    }));
+    assert.deepEqual(result.incomplete, []);
+    assert.deepEqual(result.violations, []);
+  } finally {
+    await browser.close();
+  }
+});
 
 async function createHarness({ dirty = false, merge = false, pause = false } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'neryth-release-rehearsal-test-'));
