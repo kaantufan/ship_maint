@@ -23,7 +23,7 @@ export function isAttestedReleaseRehearsalAdminLoopback(
     const descriptor = Object.getOwnPropertyDescriptor(target, PROFILE_SYMBOL);
     const profile = descriptor?.value as ReleaseRehearsalProfile | undefined;
     return input.nodeEnv === 'production'
-        && input.hostname === '127.0.0.1'
+        && (input.hostname === '127.0.0.1' || input.hostname === 'localhost')
         && input.localPort === input.configuredPort
         && input.fixtureSentinel === 'NERYTH_DISPOSABLE_RELEASE'
         && input.guardedBackendPort === String(input.configuredPort)

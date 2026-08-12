@@ -34,8 +34,9 @@ test('guarded runner wires the opt-in platform admin without provider access', (
   assert.match(runner, /E2E_ENABLE_ADMIN_PASSKEY=1/);
   assert.match(runner, /E2E_PLATFORM_ADMIN_EMAIL=/);
   assert.match(runner, /E2E_PLATFORM_ADMIN_PASSWORD=/);
-  assert.match(runner, /ADMIN_WEBAUTHN_RP_ID=127\.0\.0\.1/);
-  assert.match(runner, /ADMIN_WEBAUTHN_ORIGIN="http:\/\/127\.0\.0\.1:/);
+  assert.match(runner, /ADMIN_WEBAUTHN_RP_ID=localhost/);
+  assert.match(runner, /ADMIN_WEBAUTHN_ORIGIN="http:\/\/localhost:/);
+  assert.match(runner, /E2E_BASE_URL="http:\/\/localhost:/);
 });
 
 test('release manifest requires the passkey journey with no skip', () => {
