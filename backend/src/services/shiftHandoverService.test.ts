@@ -41,6 +41,7 @@ function mockDb() {
             findFirst: vi.fn().mockResolvedValue({
                 id: 'incoming-1',
                 companyId,
+                role: UserRole.TECHNICIAN,
                 isActive: true,
                 deletedAt: null,
             }),
@@ -131,6 +132,31 @@ describe('shift handover service contract', () => {
         }));
     });
 
+    it('rejects an explicit offset that does not match the IANA timezone at the DST instant', async () => {
+        await expect(createShift(db, {
+            facilityId,
+            // New York is still UTC-04:00 at local midnight before the fall-back.
+            startsAt: '2026-11-01T00:00:00-05:00',
+            endsAt: '2026-11-01T08:00:00-05:00',
+            timezone: 'America/New_York',
+        }, actor)).rejects.toMatchObject({ code: 'INVALID_SHIFT_TIME' });
+
+        expect(db.shift.create).not.toHaveBeenCalled();
+    });
+
+    it('fails closed when a facility already has shifts bound to a different timezone', async () => {
+        db.shift.findMany.mockResolvedValueOnce([{ timezone: 'Europe/Istanbul' }]);
+
+        await expect(createShift(db, {
+            facilityId,
+            startsAt: '2026-11-01T00:00:00-04:00',
+            endsAt: '2026-11-01T08:00:00-05:00',
+            timezone: 'America/New_York',
+        }, actor)).rejects.toMatchObject({ code: 'SHIFT_TIMEZONE_MISMATCH' });
+
+        expect(db.shift.create).not.toHaveBeenCalled();
+    });
+
     it.each([UserRole.VIEWER, UserRole.REQUESTER])(
         'denies %s from creating a shift even when direct service entry bypasses middleware',
         async (role) => {
@@ -188,6 +214,61 @@ describe('shift handover service contract', () => {
         expect(rows[0]).not.toHaveProperty('handovers');
     });
 
+    it('filters organization-wide shift lists through active, non-deleted facilities', async () => {
+        await listShifts(db, { ...actor, role: UserRole.ADMIN });
+
+        expect(db.shift.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                companyId,
+                facility: { isActive: true, deletedAt: null },
+            }),
+        }));
+    });
+
+    it('rejects assigning the outgoing actor as the incoming actor before a transaction starts', async () => {
+        await expect(createHandover(db, shiftId, {
+            incomingUserId: actor.id,
+            expectedVersion: 4,
+            idempotencyKey: 'handover-self',
+        }, actor)).rejects.toMatchObject({ code: 'HANDOVER_INCOMING_SAME_AS_OUTGOING' });
+
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expect(db.shift.updateMany).not.toHaveBeenCalled();
+    });
+
+    it.each([UserRole.VIEWER, UserRole.REQUESTER])(
+        'rejects an incoming %s who cannot acknowledge before a transaction starts',
+        async (role) => {
+            db.user.findFirst.mockResolvedValueOnce({
+                id: 'incoming-1',
+                companyId,
+                role,
+                isActive: true,
+                deletedAt: null,
+            });
+
+            await expect(createHandover(db, shiftId, {
+                incomingUserId: 'incoming-1',
+                expectedVersion: 4,
+                idempotencyKey: `handover-role-${role}`,
+            }, actor)).rejects.toMatchObject({ code: 'HANDOVER_INCOMING_ROLE_INVALID' });
+
+            expect(db.$transaction).not.toHaveBeenCalled();
+            expect(db.shift.updateMany).not.toHaveBeenCalled();
+        },
+    );
+
+    it('rejects a stale handover version before a transaction can make the shift irreversible', async () => {
+        await expect(createHandover(db, shiftId, {
+            expectedVersion: 3,
+            idempotencyKey: 'handover-stale-preflight',
+        }, actor)).rejects.toMatchObject({ code: 'OPTIMISTIC_LOCK' });
+
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expect(db.shift.updateMany).not.toHaveBeenCalled();
+        expect(db.shiftHandover.create).not.toHaveBeenCalled();
+    });
+
     it('computes open work orders from the server facility scope and ignores client work-order ids', async () => {
         const result = await createHandover(db, shiftId, {
             incomingUserId: 'incoming-1',
@@ -240,6 +321,13 @@ describe('shift handover service contract', () => {
     });
 
     it('replays a completed handover only for the same tenant actor and key', async () => {
+        db.shift.findFirst.mockResolvedValue({
+            id: shiftId,
+            companyId,
+            facilityId,
+            status: 'HANDED_OVER',
+            version: 5,
+        });
         db.shiftHandover.findFirst.mockResolvedValue({
             id: handoverId,
             companyId,
@@ -347,5 +435,18 @@ describe('shift handover service contract', () => {
             code: 'INVALID_STATUS_TRANSITION',
         });
         expect(db.shift.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('does not allow the generic status endpoint to bypass handover validation', async () => {
+        await expect(transitionShift(db, shiftId, {
+            status: 'HANDED_OVER',
+            expectedVersion: 4,
+        }, actor)).rejects.toMatchObject({
+            statusCode: 409,
+            code: 'HANDOVER_REQUIRED',
+        });
+
+        expect(db.shift.updateMany).not.toHaveBeenCalled();
+        expect(db.$transaction).not.toHaveBeenCalled();
     });
 });

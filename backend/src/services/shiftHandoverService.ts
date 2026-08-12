@@ -91,16 +91,59 @@ function normalizedIdempotencyKey(value: unknown): string {
     return key;
 }
 
-function assertTimezone(timezone: unknown): asserts timezone is string {
+function normalizeTimezone(timezone: unknown): string {
     if (typeof timezone !== 'string' || !timezone.trim() || timezone.length > 100) {
         throw new ShiftValidationError('A valid IANA timezone is required', 'INVALID_SHIFT_TIME');
     }
     try {
         // Intl is the platform's IANA timezone database. A fixed offset is
         // intentionally not accepted: the facility timezone must model DST.
-        new Intl.DateTimeFormat('en-US', { timeZone: timezone }).format();
+        return new Intl.DateTimeFormat('en-US', { timeZone: timezone.trim() })
+            .resolvedOptions().timeZone;
     } catch {
         throw new ShiftValidationError('A valid IANA timezone is required', 'INVALID_SHIFT_TIME');
+    }
+}
+
+function assertInstantMatchesTimezone(
+    value: string | Date,
+    instant: Date,
+    timezone: string,
+    field: string,
+): void {
+    if (value instanceof Date) return;
+    const match = value.trim().match(
+        /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:[zZ]|[+-]\d{2}:?\d{2})$/,
+    );
+    if (!match) {
+        throw new ShiftValidationError(`${field} must be an ISO timestamp with an explicit UTC offset`, 'INVALID_SHIFT_TIME');
+    }
+
+    const expected = [match[1], match[2], match[3], match[4], match[5], match[6] ?? '00'];
+    const parts = new Intl.DateTimeFormat('en-US-u-ca-iso8601-nu-latn', {
+        timeZone: timezone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hourCycle: 'h23',
+    }).formatToParts(instant);
+    const values = new Map(parts.map((part) => [part.type, part.value]));
+    const actual = [
+        values.get('year'),
+        values.get('month'),
+        values.get('day'),
+        values.get('hour'),
+        values.get('minute'),
+        values.get('second'),
+    ];
+    if (expected.some((part, index) => part !== actual[index])) {
+        throw new ShiftValidationError(
+            `${field} UTC offset does not match timezone ${timezone} at that instant`,
+            'INVALID_SHIFT_TIME',
+        );
     }
 }
 
@@ -150,7 +193,7 @@ async function getShiftForActor(db: TenantDb, shiftId: string, actor: ShiftActor
 function validTransition(from: string, to: string): boolean {
     const allowed: Record<string, Set<string>> = {
         PLANNED: new Set(['ACTIVE', 'CLOSED']),
-        ACTIVE: new Set(['HANDED_OVER', 'CLOSED']),
+        ACTIVE: new Set(['CLOSED']),
         HANDED_OVER: new Set(['CLOSED']),
         CLOSED: new Set(),
     };
@@ -163,7 +206,10 @@ export async function listShifts(
     filters: { facilityId?: string; from?: string; to?: string } = {},
 ): Promise<any[]> {
     assertRole(actor, SHIFT_READ_ROLES, 'INSUFFICIENT_ROLE');
-    const where: Record<string, unknown> = { companyId: actor.companyId };
+    const where: Record<string, unknown> = {
+        companyId: actor.companyId,
+        facility: { isActive: true, deletedAt: null },
+    };
     if (filters.facilityId) {
         await assertFacilityAccess(db, actor, filters.facilityId);
         where.facilityId = filters.facilityId;
@@ -202,13 +248,29 @@ export async function createShift(
     if (!input || typeof input.facilityId !== 'string' || !input.facilityId.trim()) {
         throw new ShiftValidationError('facilityId is required', 'INVALID_SHIFT');
     }
-    assertTimezone(input.timezone);
+    const timezone = normalizeTimezone(input.timezone);
     const startsAt = parseUtcInstant(input.startsAt, 'startsAt');
     const endsAt = parseUtcInstant(input.endsAt, 'endsAt');
+    assertInstantMatchesTimezone(input.startsAt, startsAt, timezone, 'startsAt');
+    assertInstantMatchesTimezone(input.endsAt, endsAt, timezone, 'endsAt');
     if (endsAt <= startsAt) {
         throw new ShiftValidationError('endsAt must be after startsAt', 'INVALID_SHIFT_TIME');
     }
     await assertFacilityAccess(db, actor, input.facilityId);
+
+    // Facility has no canonical timezone column yet. Bind it fail-closed to the
+    // canonical timezone already used by any shift at that facility.
+    const facilityTimezones = await db.shift.findMany({
+        where: { companyId: actor.companyId, facilityId: input.facilityId },
+        distinct: ['timezone'],
+        select: { timezone: true },
+    });
+    if (facilityTimezones.some((row: { timezone: string }) => normalizeTimezone(row.timezone) !== timezone)) {
+        throw new ShiftValidationError(
+            'Shift timezone does not match the timezone already bound to this facility',
+            'SHIFT_TIMEZONE_MISMATCH',
+        );
+    }
 
     return db.shift.create({
         data: {
@@ -216,7 +278,7 @@ export async function createShift(
             facilityId: input.facilityId,
             startsAt,
             endsAt,
-            timezone: input.timezone,
+            timezone,
             version: 1,
             createdById: actor.id,
         },
@@ -233,6 +295,12 @@ export async function transitionShift(
     assertPositiveVersion(input?.expectedVersion);
     if (!['PLANNED', 'ACTIVE', 'HANDED_OVER', 'CLOSED'].includes(input?.status)) {
         throw new ShiftValidationError('Unknown shift status', 'INVALID_SHIFT_STATUS');
+    }
+    if (input.status === 'HANDED_OVER') {
+        throw new ShiftConflictError(
+            'A shift can only enter handed-over state through the handover workflow',
+            'HANDOVER_REQUIRED',
+        );
     }
     const shift = await getShiftForActor(db, shiftId, actor);
     if (!validTransition(shift.status, input.status)) {
@@ -261,9 +329,6 @@ export async function createHandover(
     assertPositiveVersion(input?.expectedVersion);
     const idempotencyKey = normalizedIdempotencyKey(input?.idempotencyKey);
     const shift = await getShiftForActor(db, shiftId, actor);
-    if (!['PLANNED', 'ACTIVE'].includes(shift.status)) {
-        throw new ShiftConflictError('Only planned or active shifts can be handed over', 'INVALID_STATUS_TRANSITION');
-    }
 
     const existing = await db.shiftHandover.findFirst({
         where: { companyId: actor.companyId, shiftId, idempotencyKey },
@@ -275,7 +340,18 @@ export async function createHandover(
         return { ...existing, replayed: true };
     }
 
+    if (!['PLANNED', 'ACTIVE'].includes(shift.status)) {
+        throw new ShiftConflictError('Only planned or active shifts can be handed over', 'INVALID_STATUS_TRANSITION');
+    }
+    if (shift.version !== input.expectedVersion) throw new OptimisticLockError();
+
     if (input.incomingUserId !== undefined) {
+        if (input.incomingUserId === actor.id) {
+            throw new ShiftValidationError(
+                'Incoming actor must be different from the outgoing actor',
+                'HANDOVER_INCOMING_SAME_AS_OUTGOING',
+            );
+        }
         const incoming = await db.user.findFirst({
             where: {
                 id: input.incomingUserId,
@@ -283,9 +359,15 @@ export async function createHandover(
                 isActive: true,
                 deletedAt: null,
             },
-            select: { id: true },
+            select: { id: true, role: true },
         });
         if (!incoming) throw new ShiftValidationError('Incoming actor is not active in this tenant', 'HANDOVER_INCOMING_NOT_ASSIGNED');
+        if (!SHIFT_OPERATOR_ROLES.has(incoming.role)) {
+            throw new ShiftValidationError(
+                'Incoming actor must have at least the technician role to acknowledge',
+                'HANDOVER_INCOMING_ROLE_INVALID',
+            );
+        }
         const incomingAssignment = await db.facilityAssignment.findFirst({
             where: { userId: input.incomingUserId, facilityId: shift.facilityId, companyId: actor.companyId },
             select: { userId: true },
