@@ -471,7 +471,7 @@ done
 
 create_fixture() {
   FIXTURE_CREATED=1
-  fixture_command create > "$FIXTURE_MANIFEST_PATH"
+  fixture_command create | tail -1 > "$FIXTURE_MANIFEST_PATH"
   chmod 600 "$FIXTURE_MANIFEST_PATH"
   IFS=$'\t' read -r PLATFORM_ADMIN_EMAIL CP4_MANAGER_EMAIL CP4_TECHNICIAN_EMAIL CP4_REQUESTER_EMAIL CP4_REQUEST_ID CP4_PURCHASE_ORDER_ID CP4_SECOND_FACILITY_ID CP4_SLA_DISABLED_ID CP4_SLA_ENABLED_ID < <(
     env -i PATH="$PATH" HOME="${HOME:-}" node -e 'const fs=require("node:fs");const p=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const c=p.cp4;console.log([p.platformAdminEmail,c.managerEmail,c.technicianEmail,c.requesterEmail,c.materialRequestId,c.purchaseOrderId,c.secondFacilityId,c.slaDisabledFacilityId,c.slaEnabledFacilityId].join("\t"))' "$FIXTURE_MANIFEST_PATH"
