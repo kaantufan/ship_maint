@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "task": 32,
+  "status": "IMPLEMENTED_LOCAL_EVIDENCE_EXTERNAL_BROWSER_GATE_OPEN",
+  "baseSha": "e40f13737af22380571b7d88a69431b8f5d156b9",
+  "sourceSha": "e0506f6605330bcfbb57b25282828ea54d82e62e",
+  "commits": [
+    "aac0907826ecf18b6f7aa5bee3182219f7a69d14",
+    "e0506f6605330bcfbb57b25282828ea54d82e62e"
+  ],
+  "tests": {
+    "backend": { "passed": 122, "failed": 0, "skipped": 0, "files": 6 },
+    "frontend": { "passed": 18, "failed": 0, "skipped": 0, "files": 3 },
+    "playwright": {
+      "passed": 0,
+      "failed": 0,
+      "skipped": 3,
+      "reason": "Attested disposable login and compliance fixture not supplied"
+    }
+  },
+  "database": {
+    "engine": "PostgreSQL 16",
+    "pgvector": "0.8.2",
+    "migrationsApplied": 50,
+    "secondDeployPending": 0,
+    "applicationRole": {
+      "login": true,
+      "superuser": false,
+      "bypassRls": false
+    },
+    "cleanup": {
+      "companies": 0,
+      "surveyFindings": 0,
+      "containerRemoved": true
+    }
+  },
+  "gates": {
+    "backendTypecheck": "pass",
+    "backendBuild": "pass",
+    "backendLint": "pass",
+    "frontendBuild": "pass",
+    "frontendLint": "pass",
+    "prismaValidate": "pass",
+    "rawSqlScope": "pass",
+    "upsertScope": "pass",
+    "i18nStrictParity": "pass",
+    "i18nLeak": "pass",
+    "exactBaseScope": "pass"
+  },
+  "externalGates": [
+    "approved malware scanner state writer",
+    "staging migration rehearsal and legacy compliant-row impact readback",
+    "attested disposable browser fixture with zero E2E skips",
+    "canonical Node 22.13 combined CI"
+  ]
+}

@@ -43,6 +43,7 @@ const TENANT_SCOPED_MODELS = new Set([
     'billOfMaterial',
     'certificate',
     'survey',
+    'surveyFinding',
     'complianceFramework',
     'complianceCheck',
     'apiKey',

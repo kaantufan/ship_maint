@@ -1,9 +1,9 @@
 import { Router, Request, Response } from 'express';
 import { validationResult, body, param, query } from 'express-validator';
 import {authenticate, requireRole} from '../middleware';
-import { SurveyStatus, SurveyType, ClassSociety } from '@prisma/client';
+import { SurveyFindingSeverity, SurveyStatus, SurveyType, ClassSociety, UserRole } from '@prisma/client';
 import { isAdminRole } from '../config/rbac';
-import { assertFacilityAccess } from '../middleware/facilityAccess';
+import { assertFacilityAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import {
     listSurveys,
@@ -14,6 +14,9 @@ import {
     updateSurveyStatus,
     getSurveyStats,
     getUpcomingSurveys,
+    closeSurveyFinding,
+    createSurveyFinding,
+    SurveyFindingRuleError,
     CreateSurveyInput,
     UpdateSurveyInput} from '../services/surveyService';
 import logger from '../config/logger';
@@ -86,6 +89,7 @@ router.get('/',
 
             const user = req.user!;
             const { facilityId, status, surveyType, classSociety, search, dueDateFrom, dueDateTo } = req.query;
+            let effectiveFacilityId: string | string[] | undefined = facilityId as string | undefined;
 
             // Check facility access for non-admin users
             if (facilityId && !(await hasFacilityAccess(user, facilityId as string))) {
@@ -94,9 +98,12 @@ router.get('/',
                 });
                 return;
             }
+            if (!isAdminRole(user.role) && !effectiveFacilityId) {
+                effectiveFacilityId = await getAssignedFacilityIds(user);
+            }
 
             const filters = {
-                facilityId: facilityId as string | undefined,
+                facilityId: effectiveFacilityId,
                 status: status as SurveyStatus | undefined,
                 surveyType: surveyType as SurveyType | undefined,
                 classSociety: classSociety as ClassSociety | undefined,
@@ -137,6 +144,7 @@ router.get('/stats',
 
             const user = req.user!;
             const { facilityId } = req.query;
+            let effectiveFacilityId: string | string[] | undefined = facilityId as string | undefined;
 
             // run-2 #18 — facility isolation: a non-admin may only request stats for a
             // facility they are assigned to.
@@ -144,8 +152,11 @@ router.get('/stats',
                 res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
                 return;
             }
+            if (!isAdminRole(user.role) && !effectiveFacilityId) {
+                effectiveFacilityId = await getAssignedFacilityIds(user);
+            }
 
-            const stats = await getSurveyStats(user.companyId, facilityId as string | undefined);
+            const stats = await getSurveyStats(user.companyId, effectiveFacilityId);
 
             res.json({ success: true, data: stats });
         } catch (error: any) {
@@ -170,16 +181,20 @@ router.get('/upcoming',
         try {
             const user = req.user!;
             const { facilityId, days } = req.query;
+            let effectiveFacilityId: string | string[] | undefined = facilityId as string | undefined;
 
             // run-2 #18 — facility isolation on upcoming surveys
             if (facilityId && !(await assertFacilityAccess(user, facilityId as string))) {
                 res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
                 return;
             }
+            if (!isAdminRole(user.role) && !effectiveFacilityId) {
+                effectiveFacilityId = await getAssignedFacilityIds(user);
+            }
 
             const surveys = await getUpcomingSurveys(
                 user.companyId,
-                facilityId as string | undefined,
+                effectiveFacilityId,
                 days ? parseInt(days as string, 10) : 90
             );
 
@@ -372,6 +387,105 @@ router.put('/:id',
             });
         }
     }
+);
+
+router.post(
+    '/:id/findings',
+    authenticate,
+    requireRole(UserRole.MANAGER),
+    [
+        param('id').isUUID(),
+        body('description').isString().trim().isLength({ min: 1, max: 4000 }),
+        body('severity').isIn(Object.values(SurveyFindingSeverity)),
+        body('dueDate').isISO8601(),
+        body('ownerId').isUUID(),
+        body('correctiveWorkOrderId').isUUID(),
+    ],
+    async (req: Request, res: Response) => {
+        if (!validationResult(req).isEmpty()) {
+            res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Invalid survey finding' } });
+            return;
+        }
+        try {
+            const user = req.user!;
+            const survey = await getSurveyById(req.params.id, user.companyId);
+            if (!survey) {
+                res.status(404).json({ error: { code: 'SURVEY_NOT_FOUND', message: 'Survey not found' } });
+                return;
+            }
+            if (!(await assertFacilityAccess(user, survey.facilityId))) {
+                res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this survey' } });
+                return;
+            }
+            const finding = await createSurveyFinding(
+                getTenantPrisma(user.companyId),
+                user.companyId,
+                survey.id,
+                {
+                    description: req.body.description,
+                    severity: req.body.severity,
+                    dueDate: new Date(req.body.dueDate),
+                    ownerId: req.body.ownerId,
+                    correctiveWorkOrderId: req.body.correctiveWorkOrderId,
+                },
+            );
+            res.status(201).json({ success: true, data: finding });
+        } catch (error) {
+            if (error instanceof SurveyFindingRuleError) {
+                res.status(error.status).json({ error: { code: error.code, message: error.message } });
+                return;
+            }
+            logger.error('Failed to create survey finding', { error, surveyId: req.params.id });
+            res.status(500).json({ error: { code: 'SURVEY_FINDING_CREATE_FAILED', message: 'Failed to create survey finding' } });
+        }
+    },
+);
+
+router.post(
+    '/:surveyId/findings/:findingId/close',
+    authenticate,
+    requireRole(UserRole.MANAGER),
+    [
+        param('surveyId').isUUID(),
+        param('findingId').isUUID(),
+        body('closureEvidenceDocumentId').isUUID(),
+    ],
+    async (req: Request, res: Response) => {
+        if (!validationResult(req).isEmpty()) {
+            res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Invalid finding closure' } });
+            return;
+        }
+        try {
+            const user = req.user!;
+            const survey = await getSurveyById(req.params.surveyId, user.companyId);
+            if (!survey) {
+                res.status(404).json({ error: { code: 'SURVEY_NOT_FOUND', message: 'Survey not found' } });
+                return;
+            }
+            if (!(await assertFacilityAccess(user, survey.facilityId))) {
+                res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this survey' } });
+                return;
+            }
+            const finding = await closeSurveyFinding(
+                getTenantPrisma(user.companyId),
+                user.companyId,
+                req.params.findingId,
+                {
+                    actorId: user.id,
+                    closureEvidenceDocumentId: req.body.closureEvidenceDocumentId,
+                    surveyId: survey.id,
+                },
+            );
+            res.json({ success: true, data: finding });
+        } catch (error) {
+            if (error instanceof SurveyFindingRuleError) {
+                res.status(error.status).json({ error: { code: error.code, message: error.message } });
+                return;
+            }
+            logger.error('Failed to close survey finding', { error, findingId: req.params.findingId });
+            res.status(500).json({ error: { code: 'SURVEY_FINDING_CLOSE_FAILED', message: 'Failed to close survey finding' } });
+        }
+    },
 );
 
 // ============================================

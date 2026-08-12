@@ -52,6 +52,28 @@ export interface SurveyFinding {
     notes?: string;
 }
 
+export interface SurveyEvidenceFinding {
+    id: string;
+    description: string;
+    severity: 'MINOR' | 'MAJOR' | 'CRITICAL';
+    status: 'OPEN' | 'IN_PROGRESS' | 'CLOSED';
+    dueDate: string;
+    closedAt: string | null;
+    owner: { id: string; name: string };
+    correctiveWorkOrder: {
+        id: string;
+        workOrderNumber: string;
+        title: string;
+        status: string;
+    };
+    closureEvidenceDocument: {
+        id: string;
+        title: string | null;
+        fileName: string;
+        malwareScanStatus: string;
+    } | null;
+}
+
 export interface Survey {
     id: string;
     surveyType: SurveyType;
@@ -65,6 +87,7 @@ export interface Survey {
     completedDate: string | null;
     status: SurveyStatus;
     findings: SurveyFinding[] | null;
+    findingRecords?: SurveyEvidenceFinding[];
     conditions: string | null;
     estimatedCost: number | null;
     actualCost: number | null;
@@ -175,6 +198,25 @@ export const surveysAPI = {
 
     updateStatus: async (id: string, status: SurveyStatus) => {
         const { data } = await api.patch(`/surveys/${id}/status`, { status });
+        return data;
+    },
+
+    createFinding: async (surveyId: string, finding: {
+        description: string;
+        severity: SurveyEvidenceFinding['severity'];
+        dueDate: string;
+        ownerId: string;
+        correctiveWorkOrderId: string;
+    }) => {
+        const { data } = await api.post(`/surveys/${encodeURIComponent(surveyId)}/findings`, finding);
+        return data;
+    },
+
+    closeFinding: async (surveyId: string, findingId: string, closureEvidenceDocumentId: string) => {
+        const { data } = await api.post(
+            `/surveys/${encodeURIComponent(surveyId)}/findings/${encodeURIComponent(findingId)}/close`,
+            { closureEvidenceDocumentId },
+        );
         return data;
     },
 

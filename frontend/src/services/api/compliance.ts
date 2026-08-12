@@ -46,6 +46,7 @@ export const complianceAPI = {
         status: CheckStatus;
         notes?: string;
         evidence?: string;
+        evidenceDocumentId?: string;
         documentUrl?: string;
         nextReviewDate?: string;
     }) => {

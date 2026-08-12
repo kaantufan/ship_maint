@@ -150,14 +150,14 @@ model RefreshToken {
 // and workspace selection. It is not tenant application data and is never
 // exposed through tenant-scoped APIs.
 model WorkspaceLoginChallenge {
-  id         String   @id @default(uuid())
-  tokenHash  String   @unique
+  id         String    @id @default(uuid())
+  tokenHash  String    @unique
   nonceHash  String
   candidates Json
   expiresAt  DateTime
   usedAt     DateTime?
   revokedAt  DateTime?
-  createdAt  DateTime @default(now())
+  createdAt  DateTime  @default(now())
 
   @@index([expiresAt])
   @@index([usedAt])
@@ -407,6 +407,7 @@ model Company {
   billOfMaterials             BillOfMaterial[]
   certificates                Certificate[]
   surveys                     Survey[]
+  surveyFindings              SurveyFinding[]
   complianceFrameworks        ComplianceFramework[]
   complianceChecks            ComplianceCheck[]
   apiKeys                     ApiKey[]
@@ -461,20 +462,20 @@ model Company {
 
 // Tenant Domain tablosu — custom domain yönetimi
 model TenantDomain {
-  id           String    @id @default(uuid())
-  domain       String    @unique // portal.firma1.com
-  type         String    @default("custom") // subdomain, custom
-  status       String    @default("PENDING_OWNERSHIP")
-  isPrimary    Boolean   @default(false)
-  verified     Boolean   @default(false)
-  verifiedAt   DateTime?
-  dnsChallenge String? // DNS doğrulama kodu
+  id                 String    @id @default(uuid())
+  domain             String    @unique // portal.firma1.com
+  type               String    @default("custom") // subdomain, custom
+  status             String    @default("PENDING_OWNERSHIP")
+  isPrimary          Boolean   @default(false)
+  verified           Boolean   @default(false)
+  verifiedAt         DateTime?
+  dnsChallenge       String? // DNS doğrulama kodu
   challengeHash      String?
   challengeExpiresAt DateTime?
   revokedAt          DateTime?
   failureReason      String?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
   companyId String
   company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
@@ -558,6 +559,8 @@ model User {
   activityLogs              ActivityLog[]
   notifications             Notification[]
   uploadedDocuments         Document[]               @relation("UploadedDocuments")
+  ownedSurveyFindings       SurveyFinding[]          @relation("SurveyFindingOwner")
+  closedSurveyFindings      SurveyFinding[]          @relation("SurveyFindingClosedBy")
   assignedWorkOrders        WorkOrder[]              @relation("AssignedTo")
   createdWorkOrders         WorkOrder[]              @relation("CreatedBy")
   completedWorkOrders       WorkOrder[]              @relation("CompletedBy")
@@ -682,6 +685,7 @@ model Facility {
   workOrders                  WorkOrder[]
   certificates                Certificate[]
   surveys                     Survey[]
+  surveyFindings              SurveyFinding[]
   complianceChecks            ComplianceCheck[]
   inventoryItems              InventoryItem[]
   stockMovements              StockMovement[]
@@ -925,16 +929,17 @@ model WorkOrder {
   companyId String
   company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
-  checklist          WorkOrderChecklist[]
-  checklistResponses ChecklistResponse[]
-  sla                WorkOrderSLA?
-  auditTrail         WorkOrderAudit[]
-  timeEntries        TimeEntry[]
-  stockMovements     StockMovement[]         @relation("WorkOrderMovements")
-  materialLines      WorkOrderMaterialLine[]
-  inventoryCommands  InventoryCommand[]      @relation("WorkOrderInventoryCommands")
-  documents          Document[]              @relation("WorkOrderDocuments")
-  comments           WorkOrderComment[]
+  checklist                WorkOrderChecklist[]
+  checklistResponses       ChecklistResponse[]
+  sla                      WorkOrderSLA?
+  auditTrail               WorkOrderAudit[]
+  timeEntries              TimeEntry[]
+  stockMovements           StockMovement[]         @relation("WorkOrderMovements")
+  materialLines            WorkOrderMaterialLine[]
+  inventoryCommands        InventoryCommand[]      @relation("WorkOrderInventoryCommands")
+  documents                Document[]              @relation("WorkOrderDocuments")
+  comments                 WorkOrderComment[]
+  correctiveSurveyFindings SurveyFinding[]
 
   @@unique([workOrderNumber, companyId])
   @@unique([id, companyId])
@@ -1404,26 +1409,42 @@ enum DocumentRagStatus {
   FAILED
 }
 
+enum DocumentMalwareScanStatus {
+  NOT_SCANNED
+  PENDING
+  CLEAN
+  INFECTED
+  FAILED
+}
+
 model Document {
-  id                      String            @id @default(uuid())
+  id                      String                    @id @default(uuid())
   title                   String?
   description             String?
   fileName                String
   filePath                String
   fileType                String
   fileSize                Int
-  category                DocumentCategory  @default(MAINTENANCE_RECORD)
-  ragStatus               DocumentRagStatus @default(NOT_INDEXED)
+  category                DocumentCategory          @default(MAINTENANCE_RECORD)
+  ragStatus               DocumentRagStatus         @default(NOT_INDEXED)
   ragLastAttemptErrorCode String?
-  ragChunkCount           Int               @default(0)
+  ragChunkCount           Int                       @default(0)
   ragPageCount            Int?
   ragQueuedAt             DateTime?
   ragStartedAt            DateTime?
   ragIndexedAt            DateTime?
   ragLastAttemptAt        DateTime?
-  ragAttemptCount         Int               @default(0)
-  ragAttemptToken         String?           @db.Uuid
-  createdAt               DateTime          @default(now())
+  ragAttemptCount         Int                       @default(0)
+  ragAttemptToken         String?                   @db.Uuid
+  malwareScanStatus       DocumentMalwareScanStatus @default(NOT_SCANNED)
+  malwareScanErrorCode    String?
+  malwareScannedAt        DateTime?
+  revision                Int                       @default(1)
+  createdAt               DateTime                  @default(now())
+
+  supersedesDocumentId String?
+  supersedesDocument   Document?  @relation("DocumentRevision", fields: [supersedesDocumentId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  revisions            Document[] @relation("DocumentRevision")
 
   maintenanceRecordId String?
   maintenanceRecord   MaintenanceRecord? @relation(fields: [maintenanceRecordId], references: [id], onDelete: Cascade)
@@ -1446,11 +1467,14 @@ model Document {
   workOrderId String?
   workOrder   WorkOrder? @relation("WorkOrderDocuments", fields: [workOrderId], references: [id], onDelete: SetNull)
 
-  embeddings DocumentEmbedding[]
+  embeddings            DocumentEmbedding[]
+  surveyFindingClosures SurveyFinding[]     @relation("SurveyFindingClosureEvidence")
+  complianceChecks      ComplianceCheck[]   @relation("ComplianceCheckEvidence")
 
   // Required by the same-tenant composite foreign key used by document
   // embeddings. The single-column primary key remains the application key.
   @@unique([id, companyId])
+  @@unique([companyId, supersedesDocumentId])
   @@index([companyId])
   @@index([companyId, facilityId, ragStatus])
   @@map("documents")
@@ -1608,6 +1632,10 @@ model Certificate {
   notes           String?
   metadata        Json?
 
+  previousCertificateId String?
+  previousCertificate   Certificate? @relation("CertificateRenewal", fields: [previousCertificateId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  renewedCertificate    Certificate? @relation("CertificateRenewal")
+
   facilityId String
   facility   Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
 
@@ -1617,6 +1645,8 @@ model Certificate {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@unique([id, companyId])
+  @@unique([previousCertificateId, companyId])
   @@index([companyId])
   @@index([facilityId])
   @@index([expiryDate])
@@ -1625,24 +1655,25 @@ model Certificate {
 }
 
 model Survey {
-  id            String       @id @default(uuid())
-  surveyType    SurveyType
-  description   String?
-  classSociety  ClassSociety
-  surveyorName  String?
-  surveyorEmail String?
-  dueDate       DateTime
-  windowStart   DateTime?
-  windowEnd     DateTime?
-  completedDate DateTime?
-  findings      String?
-  conditions    String?
-  status        SurveyStatus @default(SCHEDULED)
-  documentUrl   String?
-  estimatedCost Decimal?     @db.Decimal(12, 2)
-  actualCost    Decimal?     @db.Decimal(12, 2)
-  notes         String?
-  metadata      Json?
+  id             String          @id @default(uuid())
+  surveyType     SurveyType
+  description    String?
+  classSociety   ClassSociety
+  surveyorName   String?
+  surveyorEmail  String?
+  dueDate        DateTime
+  windowStart    DateTime?
+  windowEnd      DateTime?
+  completedDate  DateTime?
+  findings       String?
+  conditions     String?
+  status         SurveyStatus    @default(SCHEDULED)
+  documentUrl    String?
+  estimatedCost  Decimal?        @db.Decimal(12, 2)
+  actualCost     Decimal?        @db.Decimal(12, 2)
+  notes          String?
+  metadata       Json?
+  findingRecords SurveyFinding[]
 
   facilityId String
   facility   Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
@@ -1653,11 +1684,61 @@ model Survey {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@unique([id, companyId])
   @@index([companyId])
   @@index([facilityId])
   @@index([dueDate])
   @@index([status])
   @@map("surveys")
+}
+
+enum SurveyFindingSeverity {
+  MINOR
+  MAJOR
+  CRITICAL
+}
+
+enum SurveyFindingStatus {
+  OPEN
+  IN_PROGRESS
+  CLOSED
+}
+
+model SurveyFinding {
+  id          String                @id @default(uuid())
+  description String
+  severity    SurveyFindingSeverity
+  status      SurveyFindingStatus   @default(OPEN)
+  dueDate     DateTime
+  closedAt    DateTime?
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+
+  surveyId String
+  survey   Survey @relation(fields: [surveyId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: NoAction)
+
+  ownerId String
+  owner   User   @relation("SurveyFindingOwner", fields: [ownerId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+
+  closedById String?
+  closedBy   User?   @relation("SurveyFindingClosedBy", fields: [closedById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+
+  correctiveWorkOrderId String
+  correctiveWorkOrder   WorkOrder @relation(fields: [correctiveWorkOrderId, facilityId, companyId], references: [id, facilityId, companyId], onDelete: Restrict, onUpdate: NoAction)
+
+  closureEvidenceDocumentId String?
+  closureEvidenceDocument   Document? @relation("SurveyFindingClosureEvidence", fields: [closureEvidenceDocumentId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+
+  facilityId String
+  facility   Facility @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: NoAction)
+
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, facilityId, status])
+  @@index([companyId, ownerId, dueDate])
+  @@index([companyId, correctiveWorkOrderId])
+  @@map("survey_findings")
 }
 
 // ============================================
@@ -1705,18 +1786,20 @@ model ComplianceSection {
 }
 
 model ComplianceCheck {
-  id             String    @id @default(uuid())
-  requirement    String // "Company must establish a safety management system"
-  evidence       String? // "SMS Manual uploaded", "Drill records for last 12 months"
-  status         String    @default("not_assessed") // not_assessed, compliant, non_compliant, partially_compliant, not_applicable
-  assessedDate   DateTime?
-  assessedBy     String?
-  nextReviewDate DateTime?
-  documentUrl    String? // Evidence document URL
-  notes          String?
-  priority       String    @default("medium") // critical, high, medium, low
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  id                 String    @id @default(uuid())
+  requirement        String // "Company must establish a safety management system"
+  evidence           String? // "SMS Manual uploaded", "Drill records for last 12 months"
+  status             String    @default("not_assessed") // not_assessed, compliant, non_compliant, partially_compliant, not_applicable
+  assessedDate       DateTime?
+  assessedBy         String?
+  nextReviewDate     DateTime?
+  documentUrl        String? // Evidence document URL
+  evidenceDocumentId String?
+  evidenceDocument   Document? @relation("ComplianceCheckEvidence", fields: [evidenceDocumentId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  notes              String?
+  priority           String    @default("medium") // critical, high, medium, low
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
   sectionId String
   section   ComplianceSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
@@ -1960,17 +2043,17 @@ model DocumentEmbedding {
 // from DocumentEmbedding so tenant/facility predicates cannot be accidentally
 // dropped when system guidance is used as an explicit fallback source.
 model SystemKbDocument {
-  id            String                 @id @default(uuid())
-  slug          String
-  language      String
-  title         String
-  version       String
-  sourceSha256  String
-  publishedAt   DateTime?
-  status        SystemKbDocumentStatus @default(DRAFT)
-  createdAt     DateTime               @default(now())
-  updatedAt     DateTime               @updatedAt
-  chunks        SystemKbChunk[]
+  id           String                 @id @default(uuid())
+  slug         String
+  language     String
+  title        String
+  version      String
+  sourceSha256 String
+  publishedAt  DateTime?
+  status       SystemKbDocumentStatus @default(DRAFT)
+  createdAt    DateTime               @default(now())
+  updatedAt    DateTime               @updatedAt
+  chunks       SystemKbChunk[]
 
   @@unique([slug, language, version])
   @@index([slug, language, status])
@@ -1978,17 +2061,17 @@ model SystemKbDocument {
 }
 
 model SystemKbChunk {
-  id                 String          @id @default(uuid())
-  documentId         String
-  document           SystemKbDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
-  ordinal            Int
-  content            String          @db.Text
-  heading            String
-  embeddingModel     String          @default("text-embedding-3-small")
-  embeddingDimensions Int            @default(1536)
-  contentSha256      String
-  embedding          Unsupported("vector(1536)")?
-  createdAt          DateTime        @default(now())
+  id                  String                       @id @default(uuid())
+  documentId          String
+  document            SystemKbDocument             @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  ordinal             Int
+  content             String                       @db.Text
+  heading             String
+  embeddingModel      String                       @default("text-embedding-3-small")
+  embeddingDimensions Int                          @default(1536)
+  contentSha256       String
+  embedding           Unsupported("vector(1536)")?
+  createdAt           DateTime                     @default(now())
 
   @@unique([documentId, ordinal])
   @@index([documentId])

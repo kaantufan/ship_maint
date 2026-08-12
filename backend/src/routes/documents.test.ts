@@ -320,7 +320,7 @@ describe('Documents Routes', () => {
                 originalname: 'report.pdf',
                 mimetype: 'application/pdf',
                 size: 1024,
-                buffer: Buffer.from('pdf data')};
+                buffer: Buffer.from('%PDF-1.4')};
             const res = createMockRes();
 
             await handler(req, res);
@@ -346,6 +346,34 @@ describe('Documents Routes', () => {
             expect(res.body.error).toBe('No file uploaded');
         });
 
+        it('rejects a spoofed PDF before writing it to storage', async () => {
+            mockDb.maintenanceRecord.findFirst.mockResolvedValue({
+                id: 'mr-1',
+                companyId: 'company-1',
+                status: 'PENDING',
+                performedById: 'user-1',
+                part: { system: { facilityId: 'facility-1' } },
+            });
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { maintenanceRecordId: 'mr-1' },
+            } as any);
+            (req as any).file = {
+                originalname: 'evidence.pdf',
+                mimetype: 'application/pdf',
+                size: 9,
+                buffer: Buffer.from('not-a-pdf'),
+            };
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('INVALID_DOCUMENT_CONTENT');
+            expect(storageMocks.upload).not.toHaveBeenCalled();
+            expect(mockDb.document.create).not.toHaveBeenCalled();
+        });
+
         it('returns 404 when maintenance record not found', async () => {
             mockDb.maintenanceRecord.findFirst.mockResolvedValue(null);
 
@@ -356,7 +384,7 @@ describe('Documents Routes', () => {
                 originalname: 'report.pdf',
                 mimetype: 'application/pdf',
                 size: 1024,
-                buffer: Buffer.from('pdf data')};
+                buffer: Buffer.from('%PDF-1.4')};
             const res = createMockRes();
 
             await handler(req, res);
@@ -381,7 +409,7 @@ describe('Documents Routes', () => {
                 originalname: 'report.pdf',
                 mimetype: 'application/pdf',
                 size: 1024,
-                buffer: Buffer.from('pdf data'),
+                buffer: Buffer.from('%PDF-1.4'),
             };
             const res = createMockRes();
 
@@ -412,7 +440,7 @@ describe('Documents Routes', () => {
                 originalname: 'report.pdf',
                 mimetype: 'application/pdf',
                 size: 1024,
-                buffer: Buffer.from('pdf data'),
+                buffer: Buffer.from('%PDF-1.4'),
             };
             const res = createMockRes();
 
@@ -445,7 +473,7 @@ describe('Documents Routes', () => {
                 originalname: 'report.pdf',
                 mimetype: 'application/pdf',
                 size: 1024,
-                buffer: Buffer.from('pdf data'),
+                buffer: Buffer.from('%PDF-1.4'),
             };
             const res = createMockRes();
 
@@ -473,7 +501,7 @@ describe('Documents Routes', () => {
                 originalname: 'report.pdf',
                 mimetype: 'application/pdf',
                 size: 1024,
-                buffer: Buffer.from('data')};
+                buffer: Buffer.from('%PDF-1.4')};
             const res = createMockRes();
 
             await handler(req, res);
@@ -512,7 +540,7 @@ describe('Documents Routes', () => {
                 originalname: 'service-report.pdf',
                 mimetype: 'application/pdf',
                 size: 2048,
-                buffer: Buffer.from('pdf data')};
+                buffer: Buffer.from('%PDF-1.4')};
             const res = createMockRes();
 
             await handler(req, res);
@@ -554,7 +582,7 @@ describe('Documents Routes', () => {
                 originalname: 'service-report.pdf',
                 mimetype: 'application/pdf',
                 size: 2048,
-                buffer: Buffer.from('pdf data')};
+                buffer: Buffer.from('%PDF-1.4')};
             const res = createMockRes();
 
             await handler(req, res);
@@ -579,7 +607,7 @@ describe('Documents Routes', () => {
                 originalname: 'report.pdf',
                 mimetype: 'application/pdf',
                 size: 1024,
-                buffer: Buffer.from('pdf data'),
+                buffer: Buffer.from('%PDF-1.4'),
             };
             const res = createMockRes();
 
@@ -603,7 +631,7 @@ describe('Documents Routes', () => {
                 originalname: 'report.pdf',
                 mimetype: 'application/pdf',
                 size: 1024,
-                buffer: Buffer.from('pdf data'),
+                buffer: Buffer.from('%PDF-1.4'),
             };
             const res = createMockRes();
 
@@ -634,7 +662,7 @@ describe('Documents Routes', () => {
                 originalname: 'report.pdf',
                 mimetype: 'application/pdf',
                 size: 1024,
-                buffer: Buffer.from('pdf data'),
+                buffer: Buffer.from('%PDF-1.4'),
             };
             const res = createMockRes();
 
@@ -660,7 +688,7 @@ describe('Documents Routes', () => {
                 originalname: 'report.pdf',
                 mimetype: 'application/pdf',
                 size: 1024,
-                buffer: Buffer.from('pdf data'),
+                buffer: Buffer.from('%PDF-1.4'),
             };
             const res = createMockRes();
 
@@ -682,7 +710,7 @@ describe('Documents Routes', () => {
                 originalname: 'service-report.pdf',
                 mimetype: 'application/pdf',
                 size: 2048,
-                buffer: Buffer.from('pdf data')};
+                buffer: Buffer.from('%PDF-1.4')};
             const res = createMockRes();
 
             await handler(req, res);
@@ -749,7 +777,7 @@ describe('Documents Routes', () => {
                 originalname: 'service-report.pdf',
                 mimetype: 'application/pdf',
                 size: 2048,
-                buffer: Buffer.from('data')};
+                buffer: Buffer.from('%PDF-1.4')};
             const res = createMockRes();
 
             await handler(req, res);

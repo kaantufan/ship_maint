@@ -4,13 +4,15 @@ import { authenticate, requireRole } from '../middleware';
 import { UserRole } from '@prisma/client';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import logger from '../config/logger';
+import { assertFacilityAccess } from '../middleware/facilityAccess';
 import {
   listFrameworks,
   getFrameworkSections,
   getSectionChecks,
   updateCheckStatus,
   calculateCompliancePercentage,
-  CheckStatus
+  CheckStatus,
+  ComplianceEvidenceError,
 } from '../services/complianceService';
 
 const router = Router();
@@ -43,6 +45,11 @@ router.get('/frameworks',
     try {
       const user = req.user!;
       const facilityId = req.query.facilityId as string | undefined;
+
+      if (facilityId && !(await assertFacilityAccess(user, facilityId))) {
+        res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
+        return;
+      }
 
       const frameworks = await listFrameworks(user.companyId, facilityId);
 
@@ -102,6 +109,11 @@ router.get('/frameworks/:id/sections',
       const frameworkId = req.params.id;
       const facilityId = req.query.facilityId as string | undefined;
 
+      if (facilityId && !(await assertFacilityAccess(user, facilityId))) {
+        res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
+        return;
+      }
+
       // Verify framework exists and belongs to tenant
       const db = getTenantPrisma(user.companyId);
       const framework = await db.complianceFramework.findUnique({
@@ -138,6 +150,11 @@ router.get('/frameworks/:id/stats',
       const frameworkId = req.params.id;
       const facilityId = req.query.facilityId as string;
 
+      if (!(await assertFacilityAccess(user, facilityId))) {
+        res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
+        return;
+      }
+
       const stats = await calculateCompliancePercentage(frameworkId, facilityId, user.companyId);
 
       res.json({ success: true, data: stats });
@@ -161,6 +178,11 @@ router.get('/sections/:id/checks',
       const user = req.user!;
       const sectionId = req.params.id;
       const facilityId = req.query.facilityId as string;
+
+      if (!(await assertFacilityAccess(user, facilityId))) {
+        res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
+        return;
+      }
 
       // Verify section exists
       const db = getTenantPrisma(user.companyId);
@@ -202,6 +224,7 @@ router.put('/checks/:id',
   body('notes').optional().isString().trim().isLength({ max: 2000 }),
   body('evidence').optional().isString().trim().isLength({ max: 1000 }),
   body('documentUrl').optional().isString().trim().isLength({ max: 500 }),
+  body('evidenceDocumentId').optional().isUUID(),
   body('nextReviewDate').optional().isISO8601().toDate(),
   async (req: Request, res: Response) => {
     if (!handleValidationErrors(req, res)) return;
@@ -209,7 +232,21 @@ router.put('/checks/:id',
     try {
       const user = req.user!;
       const checkId = req.params.id;
-      const { status, notes, evidence, documentUrl, nextReviewDate } = req.body;
+      const { status, notes, evidence, documentUrl, evidenceDocumentId, nextReviewDate } = req.body;
+
+      const db = getTenantPrisma(user.companyId);
+      const existing = await db.complianceCheck.findFirst({
+        where: { id: checkId },
+        select: { facilityId: true },
+      });
+      if (!existing) {
+        res.status(404).json({ error: { code: 'COMPLIANCE_CHECK_NOT_FOUND', message: 'Compliance check not found' } });
+        return;
+      }
+      if (!(await assertFacilityAccess(user, existing.facilityId))) {
+        res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this compliance check' } });
+        return;
+      }
 
       const updated = await updateCheckStatus(
         checkId,
@@ -218,6 +255,7 @@ router.put('/checks/:id',
           notes,
           evidence,
           documentUrl,
+          evidenceDocumentId,
           nextReviewDate
         },
         user.id,
@@ -227,7 +265,9 @@ router.put('/checks/:id',
       res.json({ success: true, data: updated });
     } catch (error: any) {
       logger.error('Error updating compliance check', { error });
-      if (error.message === 'Compliance check not found') {
+      if (error instanceof ComplianceEvidenceError) {
+        res.status(error.status).json({ error: { code: error.code, message: error.message } });
+      } else if (error.message === 'Compliance check not found') {
         res.status(404).json({ success: false, error: 'Compliance check not found' });
       } else {
         res.status(500).json({ success: false, error: 'Failed to update compliance check' });
@@ -271,6 +311,11 @@ router.get('/checks/:id',
         return;
       }
 
+      if (!(await assertFacilityAccess(user, check.facilityId))) {
+        res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this compliance check' } });
+        return;
+      }
+
       res.json({ success: true, data: check });
     } catch (error) {
       logger.error('Error fetching compliance check', { error });
@@ -290,6 +335,11 @@ router.get('/facility/:facilityId/overview',
     try {
       const user = req.user!;
       const facilityId = req.params.facilityId;
+
+      if (!(await assertFacilityAccess(user, facilityId))) {
+        res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
+        return;
+      }
 
       // Verify facility access
       const db = getTenantPrisma(user.companyId);

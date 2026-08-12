@@ -1,8 +1,18 @@
-import { SurveyType, SurveyStatus, ClassSociety, Prisma } from '@prisma/client';
+import {
+    SurveyType,
+    SurveyStatus,
+    ClassSociety,
+    Prisma,
+    SurveyFindingSeverity,
+    SurveyFindingStatus,
+    UserRole,
+    WorkOrderStatus,
+} from '@prisma/client';
 import { getTenantPrisma } from '../config/tenantPrisma';
+import type { TenantPrismaClient } from '../config/tenantPrisma';
 
 export interface SurveyFilters {
-    facilityId?: string;
+    facilityId?: string | string[];
     status?: SurveyStatus;
     surveyType?: SurveyType;
     classSociety?: ClassSociety;
@@ -52,6 +62,31 @@ export interface SurveyFinding {
     notes?: string;
 }
 
+export class SurveyFindingRuleError extends Error {
+    constructor(
+        public readonly code: string,
+        message: string,
+        public readonly status = 409,
+    ) {
+        super(message);
+        this.name = 'SurveyFindingRuleError';
+    }
+}
+
+export interface CreateSurveyFindingInput {
+    description: string;
+    severity: SurveyFindingSeverity;
+    dueDate: Date;
+    ownerId: string;
+    correctiveWorkOrderId: string;
+}
+
+export interface CloseSurveyFindingInput {
+    actorId: string;
+    closureEvidenceDocumentId: string;
+    surveyId?: string;
+}
+
 /**
  * List surveys with filters
  */
@@ -66,7 +101,9 @@ export async function listSurveys(
     };
 
     if (filters.facilityId) {
-        where.facilityId = filters.facilityId;
+        where.facilityId = Array.isArray(filters.facilityId)
+            ? { in: filters.facilityId }
+            : filters.facilityId;
     }
 
     if (filters.status) {
@@ -142,10 +179,219 @@ export async function getSurveyById(
                     flag: true,
                 },
             },
+            findingRecords: {
+                include: {
+                    owner: { select: { id: true, name: true } },
+                    correctiveWorkOrder: {
+                        select: { id: true, workOrderNumber: true, title: true, status: true },
+                    },
+                    closureEvidenceDocument: {
+                        select: {
+                            id: true,
+                            title: true,
+                            fileName: true,
+                            malwareScanStatus: true,
+                        },
+                    },
+                },
+                orderBy: [{ status: 'asc' }, { dueDate: 'asc' }],
+            },
         },
     });
 
     return survey;
+}
+
+export async function createSurveyFinding(
+    db: TenantPrismaClient,
+    companyId: string,
+    surveyId: string,
+    input: CreateSurveyFindingInput,
+) {
+    if (!input.description.trim()) {
+        throw new SurveyFindingRuleError('FINDING_DESCRIPTION_REQUIRED', 'Finding description is required', 400);
+    }
+    if (!Number.isFinite(input.dueDate.getTime())) {
+        throw new SurveyFindingRuleError('FINDING_DUE_DATE_INVALID', 'Finding due date is invalid', 400);
+    }
+
+    return db.$transaction(async (tx) => {
+        const locked = await tx.$queryRaw<Array<{ id: string; facilityId: string }>>(Prisma.sql`
+            SELECT "id", "facilityId"
+            FROM "surveys"
+            WHERE "id" = ${surveyId}
+              AND "companyId" = ${companyId}
+            FOR UPDATE
+        `);
+        if (locked.length === 0) {
+            throw new SurveyFindingRuleError('SURVEY_NOT_FOUND', 'Survey not found', 404);
+        }
+        const facilityId = locked[0].facilityId;
+
+        const [owner, correctiveWorkOrder] = await Promise.all([
+            tx.user.findFirst({
+                where: { id: input.ownerId, companyId, isActive: true, deletedAt: null },
+                select: {
+                    id: true,
+                    facilityAssignments: {
+                        where: { facilityId, companyId },
+                        select: { id: true },
+                    },
+                },
+            }),
+            tx.workOrder.findFirst({
+                where: {
+                    id: input.correctiveWorkOrderId,
+                    companyId,
+                    facilityId,
+                    deletedAt: null,
+                    status: { not: WorkOrderStatus.CANCELLED },
+                },
+                select: { id: true },
+            }),
+        ]);
+        if (!owner || owner.facilityAssignments.length === 0) {
+            throw new SurveyFindingRuleError(
+                'FINDING_OWNER_FACILITY_MISMATCH',
+                'Finding owner must be assigned to the survey facility',
+                400,
+            );
+        }
+        if (!correctiveWorkOrder) {
+            throw new SurveyFindingRuleError(
+                'CORRECTIVE_WORK_ORDER_SCOPE_INVALID',
+                'Corrective work order must belong to the survey facility',
+                400,
+            );
+        }
+
+        return tx.surveyFinding.create({
+            data: {
+                companyId,
+                facilityId,
+                surveyId,
+                description: input.description.trim(),
+                severity: input.severity,
+                dueDate: input.dueDate,
+                ownerId: input.ownerId,
+                correctiveWorkOrderId: input.correctiveWorkOrderId,
+            },
+            include: {
+                owner: { select: { id: true, name: true } },
+                correctiveWorkOrder: {
+                    select: { id: true, workOrderNumber: true, title: true, status: true },
+                },
+            },
+        });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+}
+
+export async function closeSurveyFinding(
+    db: TenantPrismaClient,
+    companyId: string,
+    findingId: string,
+    input: CloseSurveyFindingInput,
+) {
+    return db.$transaction(async (tx) => {
+        const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+            SELECT "id"
+            FROM "survey_findings"
+            WHERE "id" = ${findingId}
+              AND "companyId" = ${companyId}
+            FOR UPDATE
+        `);
+        if (locked.length === 0) {
+            throw new SurveyFindingRuleError('FINDING_NOT_FOUND', 'Survey finding not found', 404);
+        }
+        const finding = await tx.surveyFinding.findFirst({
+            where: {
+                id: findingId,
+                companyId,
+                ...(input.surveyId ? { surveyId: input.surveyId } : {}),
+            },
+            include: {
+                correctiveWorkOrder: { select: { status: true } },
+            },
+        });
+        if (!finding) {
+            throw new SurveyFindingRuleError('FINDING_NOT_FOUND', 'Survey finding not found', 404);
+        }
+        if (finding.status === SurveyFindingStatus.CLOSED) {
+            if (
+                finding.closedById === input.actorId
+                && finding.closureEvidenceDocumentId === input.closureEvidenceDocumentId
+            ) return finding;
+            throw new SurveyFindingRuleError('FINDING_ALREADY_CLOSED', 'Survey finding is already closed');
+        }
+
+        const actor = await tx.user.findFirst({
+            where: { id: input.actorId, companyId, isActive: true, deletedAt: null },
+            select: {
+                role: true,
+                facilityAssignments: {
+                    where: { facilityId: finding.facilityId, companyId },
+                    select: { id: true },
+                },
+            },
+        });
+        if (
+            !actor
+            || (
+                actor.role !== UserRole.ADMIN
+                && actor.role !== UserRole.SUPER_ADMIN
+                && actor.facilityAssignments.length === 0
+            )
+        ) {
+            throw new SurveyFindingRuleError(
+                'FINDING_CLOSE_FACILITY_FORBIDDEN',
+                'Actor cannot close findings for this facility',
+                403,
+            );
+        }
+        if (finding.correctiveWorkOrder.status !== WorkOrderStatus.COMPLETED) {
+            throw new SurveyFindingRuleError(
+                'CORRECTIVE_WORK_ORDER_INCOMPLETE',
+                'Corrective work order must be completed before finding closure',
+            );
+        }
+
+        const evidence = await tx.document.findFirst({
+            where: {
+                id: input.closureEvidenceDocumentId,
+                companyId,
+                facilityId: finding.facilityId,
+                malwareScanStatus: 'CLEAN',
+            },
+            select: { id: true },
+        });
+        if (!evidence) {
+            throw new SurveyFindingRuleError(
+                'CLOSURE_EVIDENCE_UNVERIFIED',
+                'Clean evidence from the survey facility is required for closure',
+            );
+        }
+
+        const closedAt = new Date();
+        return tx.surveyFinding.update({
+            where: { id: finding.id },
+            data: {
+                status: SurveyFindingStatus.CLOSED,
+                closedAt,
+                closedById: input.actorId,
+                closureEvidenceDocumentId: evidence.id,
+            },
+            include: {
+                owner: { select: { id: true, name: true } },
+                closedBy: { select: { id: true, name: true } },
+                correctiveWorkOrder: {
+                    select: { id: true, workOrderNumber: true, title: true, status: true },
+                },
+                closureEvidenceDocument: {
+                    select: { id: true, title: true, fileName: true, malwareScanStatus: true },
+                },
+            },
+        });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 
 /**
@@ -359,7 +605,7 @@ export async function deleteSurvey(
  */
 export async function getSurveyStats(
     companyId: string,
-    facilityId?: string
+    facilityId?: string | string[]
 ): Promise<any> {
     const db = getTenantPrisma(companyId);
 
@@ -368,7 +614,7 @@ export async function getSurveyStats(
     };
 
     if (facilityId) {
-        where.facilityId = facilityId;
+        where.facilityId = Array.isArray(facilityId) ? { in: facilityId } : facilityId;
     }
 
     const [
@@ -428,7 +674,7 @@ export async function getSurveyStats(
  */
 export async function getUpcomingSurveys(
     companyId: string,
-    facilityId?: string,
+    facilityId?: string | string[],
     days: number = 90
 ): Promise<any[]> {
     const db = getTenantPrisma(companyId);
@@ -442,7 +688,7 @@ export async function getUpcomingSurveys(
     };
 
     if (facilityId) {
-        where.facilityId = facilityId;
+        where.facilityId = Array.isArray(facilityId) ? { in: facilityId } : facilityId;
     }
 
     const surveys = await db.survey.findMany({

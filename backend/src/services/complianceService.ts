@@ -1,4 +1,5 @@
 import { getTenantPrisma } from '../config/tenantPrisma';
+import type { TenantPrismaClient } from '../config/tenantPrisma';
 import logger from '../config/logger';
 
 export type CheckStatus = 'not_assessed' | 'compliant' | 'non_compliant' | 'partially_compliant' | 'not_applicable';
@@ -41,6 +42,7 @@ export interface ComplianceCheckSummary {
   assessedBy: string | null;
   nextReviewDate: Date | null;
   documentUrl: string | null;
+  evidenceDocumentId: string | null;
   notes: string | null;
   priority: string;
   facilityId: string;
@@ -52,7 +54,19 @@ export interface UpdateCheckInput {
   notes?: string;
   evidence?: string;
   documentUrl?: string;
+  evidenceDocumentId?: string;
   nextReviewDate?: Date;
+}
+
+export class ComplianceEvidenceError extends Error {
+  constructor(
+    public readonly code: string,
+    message: string,
+    public readonly status = 409,
+  ) {
+    super(message);
+    this.name = 'ComplianceEvidenceError';
+  }
 }
 
 // ─── Service Functions ─────────────────────────────────────────────────
@@ -77,7 +91,12 @@ export async function listFrameworks(
             },
             checks: facilityId ? {
               where: { facilityId },
-              select: { id: true, status: true }
+              select: {
+                id: true,
+                status: true,
+                evidenceDocumentId: true,
+                evidenceDocument: { select: { malwareScanStatus: true } }
+              }
             } : false
           }
         }
@@ -93,8 +112,13 @@ export async function listFrameworks(
       fw.sections.forEach(section => {
         if (facilityId && 'checks' in section && Array.isArray(section.checks)) {
           totalChecks += section.checks.length;
-          compliantChecks += section.checks.filter(
-            (c: any) => c.status === 'compliant' || c.status === 'not_applicable'
+          compliantChecks += section.checks.filter((c: any) =>
+            c.status === 'not_applicable'
+            || (
+              c.status === 'compliant'
+              && c.evidenceDocumentId
+              && c.evidenceDocument?.malwareScanStatus === 'CLEAN'
+            )
           ).length;
         } else {
           totalChecks += section._count.checks;
@@ -140,7 +164,7 @@ export async function getFrameworkSections(
 
     // Get all sections for this framework
     const allSections = await db.complianceSection.findMany({
-      where: { frameworkId },
+      where: { frameworkId, framework: { companyId } },
       include: {
         _count: {
           select: { checks: true, children: true }
@@ -156,6 +180,7 @@ export async function getFrameworkSections(
             assessedBy: true,
             nextReviewDate: true,
             documentUrl: true,
+            evidenceDocumentId: true,
             notes: true,
             priority: true,
             facilityId: true,
@@ -239,6 +264,7 @@ export async function getSectionChecks(
       assessedBy: check.assessedBy,
       nextReviewDate: check.nextReviewDate,
       documentUrl: check.documentUrl,
+      evidenceDocumentId: check.evidenceDocumentId,
       notes: check.notes,
       priority: check.priority,
       facilityId: check.facilityId,
@@ -257,10 +283,11 @@ export async function updateCheckStatus(
   checkId: string,
   data: UpdateCheckInput,
   userId: string,
-  companyId: string
+  companyId: string,
+  database?: TenantPrismaClient,
 ): Promise<ComplianceCheckSummary> {
   try {
-    const db = getTenantPrisma(companyId);
+    const db = database ?? getTenantPrisma(companyId);
 
     // First verify the check belongs to this tenant
     const existingCheck = await db.complianceCheck.findUnique({
@@ -269,6 +296,42 @@ export async function updateCheckStatus(
 
     if (!existingCheck) {
       throw new Error('Compliance check not found');
+    }
+
+    if (data.status === 'not_applicable' && !data.notes?.trim()) {
+      throw new ComplianceEvidenceError(
+        'NOT_APPLICABLE_JUSTIFICATION_REQUIRED',
+        'A justification is required when a check is not applicable',
+        400,
+      );
+    }
+
+    let verifiedEvidenceDocumentId: string | undefined;
+    if (data.evidenceDocumentId !== undefined || data.status === 'compliant') {
+      if (!data.evidenceDocumentId || !data.evidence?.trim()) {
+        throw new ComplianceEvidenceError(
+          'COMPLIANCE_EVIDENCE_REQUIRED',
+          'A clean evidence document and evidence description are required for compliant status',
+          400,
+        );
+      }
+      const evidenceDocument = await db.document.findFirst({
+        where: {
+          id: data.evidenceDocumentId,
+          companyId,
+          facilityId: existingCheck.facilityId,
+          malwareScanStatus: 'CLEAN',
+        },
+        select: { id: true },
+      });
+      if (!evidenceDocument) {
+        throw new ComplianceEvidenceError(
+          'COMPLIANCE_EVIDENCE_UNVERIFIED',
+          'Evidence must be clean and belong to the compliance check facility',
+          400,
+        );
+      }
+      verifiedEvidenceDocumentId = evidenceDocument.id;
     }
 
     const updateData: any = {
@@ -292,6 +355,10 @@ export async function updateCheckStatus(
 
     if (data.documentUrl !== undefined) {
       updateData.documentUrl = data.documentUrl;
+    }
+
+    if (verifiedEvidenceDocumentId !== undefined) {
+      updateData.evidenceDocumentId = verifiedEvidenceDocumentId;
     }
 
     if (data.nextReviewDate !== undefined) {
@@ -319,6 +386,7 @@ export async function updateCheckStatus(
       assessedBy: updated.assessedBy,
       nextReviewDate: updated.nextReviewDate,
       documentUrl: updated.documentUrl,
+      evidenceDocumentId: updated.evidenceDocumentId,
       notes: updated.notes,
       priority: updated.priority,
       facilityId: updated.facilityId,
@@ -336,7 +404,8 @@ export async function updateCheckStatus(
 export async function calculateCompliancePercentage(
   frameworkId: string,
   facilityId: string,
-  companyId: string
+  companyId: string,
+  database?: TenantPrismaClient,
 ): Promise<{
   frameworkId: string;
   facilityId: string;
@@ -346,14 +415,15 @@ export async function calculateCompliancePercentage(
   partiallyCompliantChecks: number;
   notAssessedChecks: number;
   notApplicableChecks: number;
+  unknownEvidenceChecks: number;
   compliancePercentage: number;
 }> {
   try {
-    const db = getTenantPrisma(companyId);
+    const db = database ?? getTenantPrisma(companyId);
 
     // Get all sections for this framework
     const sections = await db.complianceSection.findMany({
-      where: { frameworkId },
+      where: { frameworkId, framework: { companyId } },
       select: { id: true }
     });
 
@@ -366,21 +436,38 @@ export async function calculateCompliancePercentage(
         facilityId
       },
       select: {
-        status: true
+        status: true,
+        evidenceDocumentId: true,
+        evidenceDocument: { select: { malwareScanStatus: true } },
       }
     });
 
     const totalChecks = checks.length;
-    const compliantChecks = checks.filter(c => c.status === 'compliant').length;
+    const compliantChecks = checks.filter(c =>
+      c.status === 'compliant'
+      && c.evidenceDocumentId !== null
+      && c.evidenceDocument?.malwareScanStatus === 'CLEAN'
+    ).length;
     const nonCompliantChecks = checks.filter(c => c.status === 'non_compliant').length;
     const partiallyCompliantChecks = checks.filter(c => c.status === 'partially_compliant').length;
     const notAssessedChecks = checks.filter(c => c.status === 'not_assessed').length;
     const notApplicableChecks = checks.filter(c => c.status === 'not_applicable').length;
+    const unknownEvidenceChecks = checks.filter(c =>
+      c.status === 'not_assessed'
+      || (
+        c.status === 'compliant'
+        && (
+          c.evidenceDocumentId === null
+          || c.evidenceDocument?.malwareScanStatus !== 'CLEAN'
+        )
+      )
+    ).length;
 
-    // Calculate percentage: (compliant + not_applicable) / total (excluding not_assessed from denominator)
-    const denominator = totalChecks - notAssessedChecks;
+    // Explicitly justified not-applicable checks are excluded. Unknown or
+    // missing evidence remains in the denominator and can never pass.
+    const denominator = totalChecks - notApplicableChecks;
     const compliancePercentage = denominator > 0
-      ? Math.round(((compliantChecks + notApplicableChecks) / denominator) * 100)
+      ? Math.round((compliantChecks / denominator) * 100)
       : 0;
 
     return {
@@ -392,6 +479,7 @@ export async function calculateCompliancePercentage(
       partiallyCompliantChecks,
       notAssessedChecks,
       notApplicableChecks,
+      unknownEvidenceChecks,
       compliancePercentage
     };
   } catch (error) {
@@ -414,7 +502,7 @@ export async function initializeFrameworkChecks(
 
     // Get all sections for this framework
     const sections = await db.complianceSection.findMany({
-      where: { frameworkId },
+      where: { frameworkId, framework: { companyId } },
       include: {
         checks: {
           where: { facilityId },

@@ -212,6 +212,48 @@ describe('SurveyDetail canonical workflow', () => {
         expect(screen.getByText('currency:1250.5')).toBeInTheDocument();
     });
 
+    it('renders normalized finding ownership, corrective work and clean closure evidence', () => {
+        mocks.useQuery.mockReturnValue({
+            data: {
+                data: {
+                    ...survey,
+                    findingRecords: [{
+                        id: 'evidence-finding-1',
+                        description: 'Emergency lighting evidence missing',
+                        severity: 'MAJOR',
+                        status: 'CLOSED',
+                        dueDate: '2030-02-10T00:00:00.000Z',
+                        closedAt: '2030-02-09T00:00:00.000Z',
+                        owner: { id: 'owner-1', name: 'Chief Engineer' },
+                        correctiveWorkOrder: {
+                            id: 'wo-1',
+                            workOrderNumber: 'WO-2030-1',
+                            title: 'Repair emergency lighting',
+                            status: 'COMPLETED',
+                        },
+                        closureEvidenceDocument: {
+                            id: 'doc-1',
+                            title: 'Closure evidence',
+                            fileName: 'closure.pdf',
+                            malwareScanStatus: 'CLEAN',
+                        },
+                    }],
+                },
+            },
+            isLoading: false,
+            isError: false,
+        });
+
+        renderPage();
+
+        expect(screen.getByText('common.classWorkflowDisclaimer')).toBeInTheDocument();
+        expect(screen.getByText('Emergency lighting evidence missing')).toBeInTheDocument();
+        expect(screen.getByText(/Chief Engineer/)).toBeInTheDocument();
+        expect(screen.getByText(/WO-2030-1/)).toBeInTheDocument();
+        expect(screen.getByText(/closure\.pdf/)).toBeInTheDocument();
+        expect(screen.queryByTestId('findings-list')).not.toBeInTheDocument();
+    });
+
     it('contains no duplicate edit modal or update mutation path', () => {
         const source = readFileSync('src/pages/SurveyDetail.tsx', 'utf8');
 

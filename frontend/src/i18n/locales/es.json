@@ -12,6 +12,7 @@
     "back": "Volver",
     "submit": "Enviar",
     "close": "Cerrar",
+    "classWorkflowDisclaimer": "Solo seguimiento del flujo; no constituye aprobación formal de una sociedad de clasificación.",
     "yes": "Si",
     "no": "No",
     "actions": "Acciones",
@@ -1754,6 +1755,14 @@
     "uploadedReady": "Manual subido y listo para la búsqueda con IA",
     "uploadedIndexFailed": "El manual se guardó, pero no se pudo iniciar la indexación. Puede reintentarlo desde la tarjeta del manual.",
     "uploadedStorageOnly": "Manual guardado. Actualmente no está disponible para la búsqueda con IA.",
+    "revision": "Revisión {{revision}}",
+    "malwareStatus": {
+      "NOT_SCANNED": "Sin analizar",
+      "PENDING": "Análisis de seguridad pendiente",
+      "CLEAN": "Análisis de seguridad superado",
+      "INFECTED": "Archivo no seguro detectado",
+      "FAILED": "Falló el análisis de seguridad"
+    },
     "rag": {
       "status": {
         "NOT_INDEXED": "Sin indexar",
@@ -1774,7 +1783,8 @@
         "QUEUE_ENQUEUE_FAILED": "La solicitud de indexación no pudo ponerse en cola.",
         "EXTRACTION_EMPTY": "No se encontró texto indexable en este archivo.",
         "PROCESSING_FAILED": "El último intento de indexación falló.",
-        "LEGACY_CITATION_METADATA_INCOMPLETE": "El índice existente es utilizable; se recomienda reindexar para obtener citas de página."
+        "LEGACY_CITATION_METADATA_INCOMPLETE": "El índice existente es utilizable; se recomienda reindexar para obtener citas de página.",
+        "MALWARE_SCAN_REQUIRED": "El documento debe superar el análisis de seguridad antes de indexarse."
       }
     },
     "categories": {
