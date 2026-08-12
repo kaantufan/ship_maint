@@ -1,16 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaClient, UserRole } from '@prisma/client';
-import { getTenantPrisma } from '../../config/tenantPrisma';
 import { generateReport } from '../../services/reporting/reportEngine';
 import { withLockedWorkOrderAccess } from '../../socket/middleware/socketAuth';
 
+const runPostgresIntegration = process.env.RUN_POSTGRES_INTEGRATION;
 const integrationUrl = process.env.NERYTH_OPERATIONS_REMEDIATION_TEST_DATABASE_URL;
-const integrationDescribe = process.env.RUN_POSTGRES_INTEGRATION === '1' && integrationUrl
-    ? describe.sequential
-    : describe.skip;
+const hasIntegrationUrl = typeof integrationUrl === 'string' && integrationUrl.trim().length > 0;
+const integrationConfigurationAbsent = runPostgresIntegration === undefined && integrationUrl === undefined;
 
-integrationDescribe('operations authorization races on real PostgreSQL', () => {
+const operationsAuthorizationRaceTests = () => {
     let db: PrismaClient;
     const companyId = randomUUID();
     const facilityId = randomUUID();
@@ -308,4 +307,29 @@ integrationDescribe('operations authorization races on real PostgreSQL', () => {
             expect.objectContaining({ name: 'Active part', woCount: 1 }),
         ]);
     });
-});
+};
+
+if (runPostgresIntegration === '1' && hasIntegrationUrl) {
+    describe.sequential(
+        'operations authorization races on real PostgreSQL',
+        operationsAuthorizationRaceTests,
+    );
+} else {
+    describe('operations authorization races PostgreSQL configuration', () => {
+        it('is disabled only when both integration settings are absent', () => {
+            if (integrationConfigurationAbsent) {
+                expect({ runPostgresIntegration, integrationUrl }).toEqual({
+                    runPostgresIntegration: undefined,
+                    integrationUrl: undefined,
+                });
+                return;
+            }
+
+            expect(
+                { runPostgresIntegration, hasIntegrationUrl },
+                'Set both RUN_POSTGRES_INTEGRATION=1 and '
+                + 'NERYTH_OPERATIONS_REMEDIATION_TEST_DATABASE_URL, or leave both unset.',
+            ).toEqual({ runPostgresIntegration: '1', hasIntegrationUrl: true });
+        });
+    });
+}
