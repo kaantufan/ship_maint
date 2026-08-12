@@ -1,0 +1,31 @@
+# Neryth_prod_12Aug — final risk register
+
+**Source checkpoint:** `6c423db7af124986560ed8f62983bde99fb4b2f6`
+**Decision posture:** fail closed; no production approval is implied by this
+register. `accepted-by` is intentionally `NONE` until a human owner supplies a
+matching approval artifact.
+
+| ID | Severity | Likelihood | Impact | Detection / evidence | Mitigation | Rollback | Accepted-by | Revisit |
+|---|---|---:|---|---|---|---|---|---|
+| R-001 | P0 | High | Cross-tenant or cross-facility data exposure | PostgreSQL hostile gate (Task 36) skipped; mobile protocol paths absent | Run disposable two-company/two-facility/all-role readback; keep tenant Prisma and facility predicates mandatory | Restore/disable candidate before any write-enable | NONE | Before any production approval |
+| R-002 | P0 | High | Mobile replay, forged principal or attachment race | Phase-E checker emits `TENANT_SCOPE_UNPROVEN`, `FACILITY_SCOPE_UNPROVEN`, `REPLAY_IDEMPOTENCY_UNPROVEN`, `ATTACHMENT_RACE_UNPROVEN` | Integrate shared/backend protocol selectively; migration replay and race tests first | Do not merge/promote mobile protocol; preserve client branch | NONE | Before mobile integration checkpoint |
+| R-003 | P0 | High | Unsigned or untested native binary reaches users | Phase-G: Java/SDK/ADB/EAS/Fastlane/device/store unavailable; signed AAB/IPA `NOT_READY` | Node 22 clean install, supported JDK/SDK, physical-device matrix, artifact attestation and staged store review | Withdraw unsigned candidate; no store submit | NONE | Before mobile release claim |
+| R-004 | P0 | Medium | Failed migration or deploy cannot be recovered | Phase-H staging rehearsal not run; no image digest/backup/rollback receipt | Disposable staging migration/restore/rollback rehearsal with immutable image digests | Restore backup/PITR and use approved forward-fix; owner confirmation required | NONE | Before deploy session |
+| R-005 | P0 | Medium | Human approval artifact is stale, forged or evidence-drifted | Approval verifier requires exact SHA, clean tree, shape, expiry and evidence hash | Human creates `APPROVAL.json` only after final readback; run verifier dry-run | Hard stop `READY_FOR_APPROVAL_NOT_DEPLOYED` | NONE | At approval time |
+| R-006 | P1 | High | Auth/mail flow appears healthy while provider/browser behavior fails | Mail harness is static/loopback; inbox/provider and WebAuthn browser gates skipped | Disposable inbox, provider feedback states, real browser WebAuthn and lockout tests | Disable feature flag/route and revoke sessions; no provider publish | NONE | Before auth enablement |
+| R-007 | P1 | High | AI gives unsupported or cross-facility answer in live corpus | Local quality/RAG tests pass, but pgvector/provider/hostile corpus unavailable | Run measured retrieval, poisoning, citation and outage tests on disposable DB/provider | Keep AI gate disabled and use deterministic abstention | NONE | Before AI claim/enablement |
+| R-008 | P1 | High | Dependency vulnerability remains in production image | Backend audit: 1 high (`js-yaml`) + 1 moderate (`dompurify`); frontend 2 moderate React Router advisories | Owner-approved remediation or documented risk decision; rebuild and rescan lockfiles | Do not approve candidate; pin/upgrade in a separate change | NONE | Before approval |
+| R-009 | P1 | Medium | Operational security suite false-green or hangs | `npm run check:ops-security` interrupted after hung child tests | Isolate each child with timeout, diagnose `backup-retention`, deploy/email quiesce, forward-recovery and legacy-backup tests | Hold deploy until complete green or explicit owner decision | NONE | Before approval |
+| R-010 | P1 | Medium | Prisma schema validation differs in release environment | `prisma validate` blocked by missing required `DIRECT_URL` | Supply non-secret validation environment and run generate/validate/migration replay | No migration/deploy until validation passes | NONE | Before staging |
+| R-011 | P1 | Medium | Web offline marketing/UI claim overstates support | Offline checker intentionally returns `BLOCKED_UNVERIFIED_CLAIMS` for 11 locale strings | Review/rewrite claims or bind each to native evidence; keep web `ONLINE_REQUIRED` | Keep sensitive mutation disabled on web | NONE | Before offline claim publication |
+| R-012 | P1 | Medium | Browser acceptance hides loading/error/a11y/RTL regressions | E2E manifest static; axe 1 pass/1 skip; Playwright disposable stack absent | Run full guarded browser suite with seeded disposable tenant and zero unexpected skip | Keep release candidate unapproved | NONE | Before approval |
+| R-013 | P1 | Medium | Performance limits are inferred from contracts, not measured | k6 contract 13/13, no live/staging run or p95/p99/queue/DB metrics | Run 100 VU profiles plus reconnect/outage/recovery on production-like staging | No capacity claim; hold release | NONE | Before approval |
+| R-014 | P2 | Medium | Mobile evidence is not reproducible on release Node/toolchain | Node 24.6 drift; shared build TS2688 `chai 2`, `deep-eql 2`, `estree 2` | Clean Node 22.13 checkout and `npm ci` for shared/mobile; rerun hooked gates | Keep mobile `NOT_RELEASE_READY` | NONE | Before mobile checkpoint |
+| R-015 | P2 | Medium | Task 33 shift/handoff promise has no runtime implementation | Core matrix has no shift/handoff route/service; report marks it open | Scope a separate facility-scoped implementation with TDD and DB/browser evidence | Do not advertise or enable shift tracking | NONE | Product planning checkpoint |
+| R-016 | P2 | Low | Mixed-scope evidence commit complicates audit traceability | `c10e865` contains mobile protocol boundary plus Task 28 docs/spec | Preserve history; cite file-level evidence and do not rewrite shared history | No reset/rebase; use follow-up isolated commits | NONE | Before external audit handoff |
+| R-017 | P2 | Medium | Static local tests are mistaken for provider/device/store proof | Reports explicitly label `PARTIAL`, `STATIC_ONLY`, `BLOCKED_EXTERNAL` | Keep terminal status and approval verifier fail-closed; require artifact hashes | Hard stop before deploy/store/provider | NONE | Every checkpoint |
+
+## Risk disposition
+
+P0 and P1 items are release blockers. None is accepted in this session. The
+candidate remains a review packet, not a production authorization.
