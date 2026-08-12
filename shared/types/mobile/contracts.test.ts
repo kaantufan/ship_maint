@@ -164,7 +164,7 @@ describe('mobile runtime contracts', () => {
       schemaVersion: 1,
       deviceId: IDS.deviceId,
       platform: MobilePushPlatform.APNS,
-      token: 'a'.repeat(64),
+      token: 'opaque-device-token',
       registeredAt: TIMESTAMP,
     }).success).toBe(true);
   });

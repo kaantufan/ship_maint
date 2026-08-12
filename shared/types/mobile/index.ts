@@ -491,23 +491,7 @@ export const MobilePushRegistrationSchema = z.object({
   platform: z.nativeEnum(MobilePushPlatform),
   token: NonEmptyStringSchema.max(4_096),
   registeredAt: IsoTimestampSchema,
-}).strict().superRefine((registration, context) => {
-  if (registration.platform === MobilePushPlatform.APNS && !/^[a-fA-F0-9]{64}$/.test(registration.token)) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['token'],
-      message: 'Expected a 64-character APNs device token',
-    });
-  }
-  if (registration.platform === MobilePushPlatform.FCM
-    && (registration.token.length < 32 || !/^[A-Za-z0-9_:.-]+$/.test(registration.token))) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['token'],
-      message: 'Expected an opaque FCM registration token',
-    });
-  }
-});
+}).strict();
 
 const MobileFieldPrioritySchema = z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']);
 const MobileFieldLimitSchema = z.preprocess(
