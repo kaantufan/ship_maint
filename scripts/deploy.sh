@@ -6,6 +6,9 @@
 #   --expected-sha Deploy only this exact, previously tested commit (required)
 #   --branch      Deploy this branch (defaults to the currently checked-out branch)
 #   --skip-backup Skip the pre-deploy backup (intended only when one was just taken)
+#   --approval    External production approval JSON for codex/Neryth_prod_12Aug
+#   --evidence    Tracked evidence packet bound to the approval checkpoint
+#   --image-manifest Actual regular image manifest bound to the approval
 
 set -Eeuo pipefail
 
@@ -37,6 +40,10 @@ BOOTSTRAP_EMPTY_HOST=false
 NORMAL_DEPLOY_OPTION_USED=false
 DEPLOY_BRANCH="${DEPLOY_BRANCH:-}"
 EXPECTED_SHA="${DEPLOY_EXPECTED_SHA:-}"
+DEPLOY_APPROVAL_PATH="${DEPLOY_APPROVAL_PATH:-${NERYTH_APPROVAL_PATH:-}}"
+DEPLOY_EVIDENCE_PATH="${DEPLOY_EVIDENCE_PATH:-${NERYTH_EVIDENCE_INDEX:-}}"
+DEPLOY_IMAGE_MANIFEST_PATH="${DEPLOY_IMAGE_MANIFEST_PATH:-${NERYTH_IMAGE_MANIFEST_PATH:-}}"
+RELEASE_APPROVAL_BRANCH="codex/Neryth_prod_12Aug"
 OLD_SHA="unknown"
 NEW_SHA="unknown"
 IMAGES_SNAPSHOTTED=false
@@ -126,6 +133,27 @@ cleanup_deploy_temp_files() {
     fi
 }
 
+verify_release_approval_before_mutation() {
+    [ -n "$DEPLOY_APPROVAL_PATH" ] || {
+        echo "READY_FOR_APPROVAL_NOT_DEPLOYED: external production approval path is required for ${RELEASE_APPROVAL_BRANCH}." >&2
+        return 1
+    }
+    [ -n "$DEPLOY_EVIDENCE_PATH" ] || {
+        echo "READY_FOR_APPROVAL_NOT_DEPLOYED: tracked evidence path is required for ${RELEASE_APPROVAL_BRANCH}." >&2
+        return 1
+    }
+    [ -n "$DEPLOY_IMAGE_MANIFEST_PATH" ] || {
+        echo "READY_FOR_APPROVAL_NOT_DEPLOYED: actual image manifest path is required for ${RELEASE_APPROVAL_BRANCH}." >&2
+        return 1
+    }
+    "${SCRIPT_DIR}/verify-neryth-prod-12aug-approval.sh" \
+        --dry-run \
+        --expected-sha "$EXPECTED_SHA" \
+        --approval "$DEPLOY_APPROVAL_PATH" \
+        --evidence "$DEPLOY_EVIDENCE_PATH" \
+        --image-manifest "$DEPLOY_IMAGE_MANIFEST_PATH"
+}
+
 load_env_file_safely() {
     local env_file="$1"
     local line key value quote
@@ -142,7 +170,8 @@ load_env_file_safely() {
         case "$key" in
             SCRIPT_DIR|PROJECT_DIR|COMPOSE_FILE|STATE_DIR|DEPLOYED_SHA_FILE|CLOUDFLARE_AUTH_FILE|\
             SKIP_BACKUP|RESUME_FORWARD|BOOTSTRAP_EMPTY_HOST|NORMAL_DEPLOY_OPTION_USED|\
-            DEPLOY_BRANCH|DEPLOY_EXPECTED_SHA|EXPECTED_SHA|PREVIOUS_RELEASE_SHA|\
+            DEPLOY_BRANCH|DEPLOY_EXPECTED_SHA|EXPECTED_SHA|PREVIOUS_RELEASE_SHA|RELEASE_APPROVAL_BRANCH|\
+            DEPLOY_APPROVAL_PATH|DEPLOY_EVIDENCE_PATH|DEPLOY_IMAGE_MANIFEST_PATH|NERYTH_APPROVAL_PATH|NERYTH_EVIDENCE_INDEX|NERYTH_IMAGE_MANIFEST_PATH|\
             APP_REPLACEMENT_ATTEMPTED|MAINTENANCE_MODE|MIGRATION_STARTED|OLD_WRITERS_STOPPED|DEPLOY_COMMITTED|\
             RUNNING_RELEASE_SHA|PUBLIC_APP_URL|MIGRATION_DATABASE_URL|MIN_FREE_DISK_GB|AVAILABLE_KB|REQUIRED_KB|\
             OLD_*|NEW_*|BACKEND_IMAGE_*|BACKEND_ROLLBACK_*|WORKER_IMAGE_*|WORKER_ROLLBACK_*|\
@@ -212,6 +241,24 @@ while [ "$#" -gt 0 ]; do
             SKIP_BACKUP=true
             NORMAL_DEPLOY_OPTION_USED=true
             shift
+            ;;
+        --approval|--approval-path)
+            [ "$#" -ge 2 ] || { echo "❌ $1 requires a path."; usage; exit 2; }
+            DEPLOY_APPROVAL_PATH="$2"
+            NORMAL_DEPLOY_OPTION_USED=true
+            shift 2
+            ;;
+        --evidence|--evidence-path)
+            [ "$#" -ge 2 ] || { echo "❌ $1 requires a path."; usage; exit 2; }
+            DEPLOY_EVIDENCE_PATH="$2"
+            NORMAL_DEPLOY_OPTION_USED=true
+            shift 2
+            ;;
+        --image-manifest|--image-manifest-path)
+            [ "$#" -ge 2 ] || { echo "❌ $1 requires a path."; usage; exit 2; }
+            DEPLOY_IMAGE_MANIFEST_PATH="$2"
+            NORMAL_DEPLOY_OPTION_USED=true
+            shift 2
             ;;
         --resume-forward)
             RESUME_FORWARD=true
@@ -1669,6 +1716,14 @@ if [ -e "$RECOVERY_MANIFEST" ] || [ -L "$RECOVERY_MANIFEST" ]; then
     echo "❌ A forward-recovery manifest exists; normal deploy is forbidden."
     echo "   Use --resume-forward with its exact expected SHA after proving migration state."
     exit 1
+fi
+
+# This release branch is action-time approval protected. Keep the verifier
+# before the first backup, remote fetch, image build, or migration; the
+# recovery mode above intentionally retains its established resume semantics.
+if [ "$DEPLOY_BRANCH" = "$RELEASE_APPROVAL_BRANCH" ] && [ "$RESUME_FORWARD" = false ]; then
+    echo "🔐 Verifying external release approval, tracked evidence, and image manifest..."
+    verify_release_approval_before_mutation || exit 1
 fi
 
 echo "🚀 Deploying Neryth"

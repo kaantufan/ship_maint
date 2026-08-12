@@ -303,6 +303,17 @@ function stripCommentsAndImports(text) {
         .join('\n');
 }
 
+function decodePublicLiteral(text) {
+    return text
+        .replace(/\\u\{([0-9a-f]{1,6})\}/gi, (match, codePoint) => {
+            const value = Number.parseInt(codePoint, 16);
+            return value <= 0x10ffff ? String.fromCodePoint(value) : match;
+        })
+        .replace(/\\u([0-9a-f]{4})/gi, (match, codeUnit) => String.fromCharCode(Number.parseInt(codeUnit, 16)))
+        .replace(/\\x([0-9a-f]{2})/gi, (match, codeUnit) => String.fromCharCode(Number.parseInt(codeUnit, 16)))
+        .replace(/\\(['"`\\])/g, '$1');
+}
+
 function guardedStringLiteralFragments(text) {
     const fragments = [];
     const source = stripCommentsAndImports(text);
@@ -310,16 +321,23 @@ function guardedStringLiteralFragments(text) {
         // Translation keys are identifiers, not public copy. Their namespace
         // may contain a claim word (for example `offline.syncPending`) and
         // must not be mistaken for a marketing/product assertion.
-        if (!/^[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)+$/i.test(match[2])) {
-            fragments.push(match[2]);
+        const decoded = decodePublicLiteral(match[2]);
+        if (!/^[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)+$/i.test(decoded)) {
+            fragments.push(decoded);
         }
+    }
+    // Resolve adjacent literal concatenation without evaluating arbitrary
+    // source (`'off' + 'line'`). This closes the same claim bypass as literal
+    // array joins while keeping the scope checker non-executing.
+    for (const match of source.matchAll(/(['"`])((?:\\.|(?!\1)[\s\S])*?)\1\s*\+\s*(['"`])((?:\\.|(?!\3)[\s\S])*?)\3/g)) {
+        fragments.push(`${decodePublicLiteral(match[2])}${decodePublicLiteral(match[4])}`);
     }
     // Resolve the small, non-executing composition pattern commonly used for
     // public copy (`['off', 'line'].join('')`). This is intentionally narrow:
     // arbitrary code is never evaluated by a scope gate.
     for (const match of source.matchAll(/\[\s*([\s\S]*?)\]\s*\.join\(\s*(['"])(.*?)\2\s*\)/g)) {
         const pieces = [...match[1].matchAll(/(['"])((?:\\.|(?!\1)[\s\S])*?)\1/g)].map((piece) => piece[2]);
-        if (pieces.length > 0) fragments.push(pieces.join(match[3]));
+        if (pieces.length > 0) fragments.push(decodePublicLiteral(pieces.join(match[3])));
     }
     return fragments;
 }
@@ -332,7 +350,7 @@ function guardedJsxTextFragments(text) {
     for (const line of source.split('\n')) {
         const trimmed = line.trim();
         if (!trimmed) continue;
-        for (const match of line.matchAll(/>([^<>{]+)</g)) fragments.push(match[1]);
+        for (const match of line.matchAll(/>([^<>{]+)</g)) fragments.push(decodePublicLiteral(match[1]));
         const closing = /<\s*\//.test(trimmed);
         const opening = /<\s*[A-Za-z][^>]*>/.test(trimmed) && !/\/\s*>/.test(trimmed);
         if (/^<\s*[A-Za-z]/.test(trimmed) && !trimmed.includes('>')) jsxTagOpen = true;
@@ -342,7 +360,7 @@ function guardedJsxTextFragments(text) {
         }
         if (opening) jsxTextOpen = true;
         if (jsxTextOpen && !/[=;{}]|^</.test(trimmed)) {
-            fragments.push(trimmed.replace(/<[^>]*>/g, ' '));
+            fragments.push(decodePublicLiteral(trimmed.replace(/<[^>]*>/g, ' ')));
         }
         if (closing) jsxTextOpen = false;
     }
@@ -355,8 +373,8 @@ function guardedPublicTextFragments(relativePath, text) {
     }
     if (/\.(?:tsx|jsx)$/i.test(relativePath)) return guardedJsxTextFragments(text);
     if (/\.(?:[cm]?[jt]s)$/i.test(relativePath)) return guardedStringLiteralFragments(text);
-    if (/\.html?$/i.test(relativePath)) return [stripCommentsAndImports(text).replace(/<[^>]*>/g, ' ')];
-    if (/\.md$/i.test(relativePath)) return [stripCommentsAndImports(text)];
+    if (/\.html?$/i.test(relativePath)) return [decodePublicLiteral(stripCommentsAndImports(text).replace(/<[^>]*>/g, ' '))];
+    if (/\.md$/i.test(relativePath)) return [decodePublicLiteral(stripCommentsAndImports(text))];
     return [];
 }
 

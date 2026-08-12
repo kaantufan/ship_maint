@@ -426,6 +426,36 @@ test('claim scanner resolves a joined public string without executing source', (
     assert.match(result.stderr, /UNVERIFIED_CLAIM_OFFLINE/);
 });
 
+test('claim scanner decodes Unicode-escaped public claims', () => {
+    const { root, base } = fixture();
+    write(
+        root,
+        'frontend/src/pages/UnicodeClaim.tsx',
+        String.raw`export const UnicodeClaim = () => <p>Works off\u006cine with AI</p>;
+`,
+    );
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /UNVERIFIED_CLAIM_OFFLINE/);
+    assert.match(result.stderr, /UNVERIFIED_CLAIM_AI/);
+});
+
+test('claim scanner resolves literal-concatenated public claims', () => {
+    const { root, base } = fixture();
+    write(
+        root,
+        'frontend/src/pages/ConcatenatedClaim.tsx',
+        "export const ConcatenatedClaim = () => <p>{'off'+'line'}</p>;\n",
+    );
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /UNVERIFIED_CLAIM_OFFLINE/);
+});
+
 test('claim scanner fails closed for a non-literal join separator', () => {
     const { root, base } = fixture();
     write(
