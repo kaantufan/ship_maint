@@ -168,11 +168,21 @@ describe('EmailVerification onboarding', () => {
 
     it('uses explicit POST confirmation for an email-change link and never calls invitation verification', async () => {
         mockAuthAPI.confirmEmailChange.mockResolvedValue({ success: true, message: 'Email address changed' });
-        renderPage('/verify-email?purpose=email-change&token=email-change-token');
+        renderPage('/verify-email?purpose=email-change&token=email-change-token', true);
 
         expect(await screen.findByRole('heading', { name: 'Email address changed' })).toBeInTheDocument();
+        expect(mockAuthAPI.confirmEmailChange).toHaveBeenCalledTimes(1);
         expect(mockAuthAPI.confirmEmailChange).toHaveBeenCalledWith('email-change-token');
         expect(mockAuthAPI.verifyEmail).not.toHaveBeenCalled();
+    });
+
+    it('treats an activated self-registration response as terminal success without password setup', async () => {
+        mockAuthAPI.verifyEmail.mockResolvedValue({ success: true, active: true });
+        renderPage('/verify-email?token=self-registration-token', true);
+
+        expect(await screen.findByRole('heading', { name: 'Account Setup Complete' })).toBeInTheDocument();
+        expect(mockAuthAPI.verifyEmail).toHaveBeenCalledTimes(1);
+        expect(mockAuthAPI.setPassword).not.toHaveBeenCalled();
     });
 
     it('does not claim success when verification returns no setup token', async () => {

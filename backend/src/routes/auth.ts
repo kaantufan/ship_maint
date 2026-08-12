@@ -42,6 +42,7 @@ import { canonicalizeEmail } from '../utils/emailCanonicalization';
 import { workspaceLoginService } from '../services/workspaceLoginService';
 import {
     confirmInvitationInTransaction,
+    digestInvitationToken,
     invitationTokenMatches,
     verifyInvitationRoutingToken,
 } from '../services/tenantAccessInvitationDelivery';
@@ -49,12 +50,14 @@ import {
     buildSecurityActionToken,
     confirmSecurityEventInTransaction,
     digestSecurityActionToken,
+    expireSecurityEventIntentsInTransaction,
     prepareSecurityAction,
     queueEmailChangeSecurityEvents,
     queuePasswordChangedSecurityEvent,
     queuePasswordResetSecurityEvent,
     SECURITY_PASSWORD_RESET,
     SECURITY_EMAIL_CHANGE_NEW,
+    SECURITY_EMAIL_CHANGE_OLD,
     verifySecurityActionToken,
 } from '../services/securityEventOutboxService';
 
@@ -1051,7 +1054,17 @@ router.post('/change-password',
                 `);
                 const current = await tx.user.findFirst({
                     where: { id: user.id, _includeDeleted: true },
-                    select: { passwordHash: true, isActive: true, deletedAt: true },
+                    select: {
+                        passwordHash: true,
+                        isActive: true,
+                        deletedAt: true,
+                        passwordResetToken: true,
+                        passwordResetExpires: true,
+                        pendingEmail: true,
+                        pendingEmailChangeToken: true,
+                        pendingEmailChangeExpires: true,
+                        pendingEmailChangeIntentId: true,
+                    },
                 });
                 if (
                     !current
@@ -1075,8 +1088,34 @@ router.post('/change-password',
 
                 await tx.user.update({
                     where: { id: user.id },
-                    data: { passwordHash: newPasswordHash, securityVersion: { increment: 1 } },
+                    data: {
+                        passwordHash: newPasswordHash,
+                        securityVersion: { increment: 1 },
+                        passwordResetToken: null,
+                        passwordResetExpires: null,
+                        pendingEmail: null,
+                        pendingEmailChangeToken: null,
+                        pendingEmailChangeExpires: null,
+                        pendingEmailChangeIntentId: null,
+                    },
                 });
+                if (current.passwordResetToken) {
+                    await expireSecurityEventIntentsInTransaction(tx, {
+                        companyId: user.companyId,
+                        recipientId: user.id,
+                        eventTypes: [SECURITY_PASSWORD_RESET],
+                        reason: 'IDENTITY_LIFECYCLE_INVALIDATED',
+                    });
+                }
+                if (current.pendingEmailChangeIntentId) {
+                    await expireSecurityEventIntentsInTransaction(tx, {
+                        companyId: user.companyId,
+                        recipientId: user.id,
+                        eventTypes: [SECURITY_EMAIL_CHANGE_NEW, SECURITY_EMAIL_CHANGE_OLD],
+                        intentId: current.pendingEmailChangeIntentId,
+                        reason: 'IDENTITY_LIFECYCLE_INVALIDATED',
+                    });
+                }
                 await tx.refreshToken.updateMany({
                     where: { userId: user.id, companyId: user.companyId, revokedAt: null },
                     data: { revokedAt: new Date() },
@@ -1292,6 +1331,8 @@ router.post('/change-email/confirm',
                         pendingEmailChangeToken: true,
                         pendingEmailChangeExpires: true,
                         pendingEmailChangeIntentId: true,
+                        passwordResetToken: true,
+                        passwordResetExpires: true,
                     },
                 });
                 if (
@@ -1324,9 +1365,19 @@ router.post('/change-email/confirm',
                         pendingEmailChangeToken: null,
                         pendingEmailChangeExpires: null,
                         pendingEmailChangeIntentId: null,
+                        passwordResetToken: null,
+                        passwordResetExpires: null,
                         securityVersion: { increment: 1 },
                     },
                 });
+                if (current.passwordResetToken) {
+                    await expireSecurityEventIntentsInTransaction(tx, {
+                        companyId: current.companyId,
+                        recipientId: current.id,
+                        eventTypes: [SECURITY_PASSWORD_RESET],
+                        reason: 'IDENTITY_LIFECYCLE_INVALIDATED',
+                    });
+                }
                 await tx.refreshToken.updateMany({
                     where: { userId: current.id, companyId: current.companyId, revokedAt: null },
                     data: { revokedAt: new Date() },
@@ -1390,16 +1441,15 @@ router.post('/verify-email',
 
             const now = new Date();
             const signedRouting = verifyInvitationRoutingToken(token, now);
-            // Legacy links issued before durable invitations contain an opaque
-            // raw token. Their only global read is this metadata-minimal tenant
-            // bootstrap. JWT-shaped invalid tokens never reach the fallback.
+            // Pre-tenant discovery is metadata-minimal and keyed by a digest;
+            // the stored value can never be replayed as the bearer token.
             const user = signedRouting
                 ? { id: signedRouting.userId, companyId: signedRouting.companyId }
                 : token.split('.').length === 3
                     ? null
                     : await prisma.user.findFirst({
                         where: {
-                            emailVerificationToken: token,
+                            emailVerificationToken: digestInvitationToken(token),
                             emailVerificationExpires: { gt: now },
                             status: UserStatus.PENDING,
                             emailVerified: false,
@@ -1825,7 +1875,7 @@ router.post('/reset-password',
                 })
                 : await prisma.user.findFirst({
                     where: {
-                        passwordResetToken: token,
+                        passwordResetToken: digestSecurityActionToken(token),
                         passwordResetExpires: { gt: new Date() },
                         ...(req.tenantId ? { companyId: req.tenantId } : {}),
                     },
@@ -1857,13 +1907,17 @@ router.post('/reset-password',
                         passwordResetExpires: true,
                         isActive: true,
                         deletedAt: true,
+                        pendingEmail: true,
+                        pendingEmailChangeToken: true,
+                        pendingEmailChangeExpires: true,
+                        pendingEmailChangeIntentId: true,
                     },
                 });
                 if (
                     !current
                     || !current.isActive
                     || current.deletedAt
-                    || current.passwordResetToken !== (claims ? digestSecurityActionToken(token) : token)
+                    || current.passwordResetToken !== digestSecurityActionToken(token)
                     || !current.passwordResetExpires
                     || current.passwordResetExpires <= new Date()
                     || (claims && (
@@ -1880,8 +1934,21 @@ router.post('/reset-password',
                         passwordHash,
                         passwordResetToken: null,
                         passwordResetExpires: null,
+                        pendingEmail: null,
+                        pendingEmailChangeToken: null,
+                        pendingEmailChangeExpires: null,
+                        pendingEmailChangeIntentId: null,
                     },
                 });
+                if (current.pendingEmailChangeIntentId) {
+                    await expireSecurityEventIntentsInTransaction(tx, {
+                        companyId: user.companyId,
+                        recipientId: user.id,
+                        eventTypes: [SECURITY_EMAIL_CHANGE_NEW, SECURITY_EMAIL_CHANGE_OLD],
+                        intentId: current.pendingEmailChangeIntentId,
+                        reason: 'IDENTITY_LIFECYCLE_INVALIDATED',
+                    });
+                }
                 await tx.refreshToken.updateMany({
                     where: { userId: user.id, companyId: user.companyId, revokedAt: null },
                     data: { revokedAt: new Date() },
