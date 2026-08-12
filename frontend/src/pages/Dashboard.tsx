@@ -231,8 +231,12 @@ export default function Dashboard() {
     // ============================================
     if (statsLoading) {
         return (
-            <div className="dashboard-page space-y-6">
-                <h1 className="sr-only">{pageHeading}</h1>
+            <div
+                className="dashboard-page space-y-6"
+                role="status"
+                aria-busy="true"
+                aria-label={`${pageHeading}: ${t('common.loading')}`}
+            >
                 <div className="h-8 w-48 skeleton rounded-lg" />
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                     {[...Array(4)].map((_, i) => (

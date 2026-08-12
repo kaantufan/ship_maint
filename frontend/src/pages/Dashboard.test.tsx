@@ -13,6 +13,7 @@ const queryState = vi.hoisted(() => ({
     recentActions: undefined as any,
     procurement: undefined as any,
     procurementKeys: [] as unknown[][],
+    statsLoading: false,
 }));
 
 const featureSnapshot = vi.hoisted(() => ({
@@ -33,7 +34,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
             data: queryKey[0] === 'procurement-inbox' && queryKey[1] === 'count'
                 ? (queryState.procurementKeys.push([...queryKey]), queryState.procurement)
                 : queryState[String(queryKey[1]) === 'recent-actions' ? 'recentActions' : String(queryKey[1]) as keyof typeof queryState],
-            isLoading: false,
+            isLoading: String(queryKey[1]) === 'stats' && queryState.statsLoading,
         }),
     };
 });
@@ -150,6 +151,7 @@ describe('Dashboard exception-first IA and role gates', () => {
         queryState.recentActions = { data: [] };
         queryState.procurement = { data: { count: 0 } };
         queryState.procurementKeys = [];
+        queryState.statsLoading = false;
         featureSnapshot.features = { SLA: false };
         featureSnapshot.capabilities = { 'sla.configure': false };
         featureSnapshot.slaEnabled = false;
@@ -175,6 +177,14 @@ describe('Dashboard exception-first IA and role gates', () => {
         expect(document.querySelectorAll('[data-action-id="create-workorder"]')).toHaveLength(1);
         fireEvent.click(createControl);
         expect(screen.getByTestId('location')).toHaveTextContent('/work-orders?create=true');
+    });
+
+    it('announces the transient loading shell without introducing a document heading', () => {
+        queryState.statsLoading = true;
+        renderPage(makeUser('VIEWER'));
+
+        expect(screen.getByRole('status', { name: 'Dashboard: common.loading' })).toHaveAttribute('aria-busy', 'true');
+        expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     });
 
     it('limits a technician action queue to rejected work and hides create without permission', () => {
