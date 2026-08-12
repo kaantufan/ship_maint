@@ -87,6 +87,7 @@ ADMIN_JWT_SECRET="$(openssl rand -hex 32)"
 ADMIN_SESSION_HMAC_SECRET="$(openssl rand -hex 32)"
 TURNSTILE_SECRET_KEY="$(openssl rand -hex 32)"
 TURNSTILE_USER_TOKEN="$(openssl rand -hex 32)"
+TURNSTILE_ADMIN_TOKEN="$(openssl rand -hex 32)"
 TURNSTILE_SITE_KEY="local-$(openssl rand -hex 16)"
 REHEARSAL_S3_ACCESS_KEY_ID="local-$(openssl rand -hex 16)"
 REHEARSAL_S3_SECRET_ACCESS_KEY="$(openssl rand -hex 32)"
@@ -470,10 +471,10 @@ create_fixture() {
   FIXTURE_CREATED=1
   fixture_command create > "$FIXTURE_MANIFEST_PATH"
   chmod 600 "$FIXTURE_MANIFEST_PATH"
-  IFS=$'\t' read -r CP4_MANAGER_EMAIL CP4_TECHNICIAN_EMAIL CP4_REQUESTER_EMAIL CP4_REQUEST_ID CP4_PURCHASE_ORDER_ID CP4_SECOND_FACILITY_ID CP4_SLA_DISABLED_ID CP4_SLA_ENABLED_ID < <(
-    env -i PATH="$PATH" HOME="${HOME:-}" node -e 'const fs=require("node:fs");const p=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const c=p.cp4;console.log([c.managerEmail,c.technicianEmail,c.requesterEmail,c.materialRequestId,c.purchaseOrderId,c.secondFacilityId,c.slaDisabledFacilityId,c.slaEnabledFacilityId].join("\t"))' "$FIXTURE_MANIFEST_PATH"
+  IFS=$'\t' read -r PLATFORM_ADMIN_EMAIL CP4_MANAGER_EMAIL CP4_TECHNICIAN_EMAIL CP4_REQUESTER_EMAIL CP4_REQUEST_ID CP4_PURCHASE_ORDER_ID CP4_SECOND_FACILITY_ID CP4_SLA_DISABLED_ID CP4_SLA_ENABLED_ID < <(
+    env -i PATH="$PATH" HOME="${HOME:-}" node -e 'const fs=require("node:fs");const p=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const c=p.cp4;console.log([p.platformAdminEmail,c.managerEmail,c.technicianEmail,c.requesterEmail,c.materialRequestId,c.purchaseOrderId,c.secondFacilityId,c.slaDisabledFacilityId,c.slaEnabledFacilityId].join("\t"))' "$FIXTURE_MANIFEST_PATH"
   )
-  for value in "$CP4_MANAGER_EMAIL" "$CP4_TECHNICIAN_EMAIL" "$CP4_REQUESTER_EMAIL" "$CP4_REQUEST_ID" "$CP4_PURCHASE_ORDER_ID" "$CP4_SECOND_FACILITY_ID" "$CP4_SLA_DISABLED_ID" "$CP4_SLA_ENABLED_ID"; do
+  for value in "$PLATFORM_ADMIN_EMAIL" "$CP4_MANAGER_EMAIL" "$CP4_TECHNICIAN_EMAIL" "$CP4_REQUESTER_EMAIL" "$CP4_REQUEST_ID" "$CP4_PURCHASE_ORDER_ID" "$CP4_SECOND_FACILITY_ID" "$CP4_SLA_DISABLED_ID" "$CP4_SLA_ENABLED_ID"; do
     [[ -n "$value" ]] || { echo "Bounded CP4 fixture manifest is incomplete." >&2; exit 1; }
   done
   if [[ "$ACTIVE_LOAD_PROFILE" == release-100vu ]]; then
@@ -501,13 +502,13 @@ write_preload_control() {
     PATH="$PATH" HOME="${HOME:-}" CONTROL_PATH="$PRELOAD_CONTROL_PATH" \
     EXPECTED_SHA="$EXPECTED_SHA" RUN_SENTINEL="$PRELOAD_RUN_SENTINEL" \
     BACKEND_PORT="$BACKEND_PORT" REPO_ROOT="$ROOT_DIR" \
-    TURNSTILE_SECRET="$TURNSTILE_SECRET_KEY" TURNSTILE_TOKEN="$TURNSTILE_USER_TOKEN" \
+    TURNSTILE_SECRET="$TURNSTILE_SECRET_KEY" TURNSTILE_TOKEN="$TURNSTILE_USER_TOKEN" TURNSTILE_ADMIN_TOKEN="$TURNSTILE_ADMIN_TOKEN" \
     LOAD_PROFILE="$ACTIVE_LOAD_PROFILE" COMPANY_ID="$AUDIT_COMPANY_ID" RUN_NONCE="$AUDIT_RUN_NONCE" \
     DATABASE_FINGERPRINT="$AUDIT_DB_FINGERPRINT" SENTINEL_HASH="$RELEASE_LOAD_SENTINEL_HASH" IDENTITY_MANIFEST_HASH="$RELEASE_LOAD_IDENTITIES_HASH" \
     node -e '
 const fs=require("node:fs");
 const load=process.env.LOAD_PROFILE==="release-100vu";
-const control={schemaVersion:load?2:1,expectedSha:process.env.EXPECTED_SHA,runSentinel:process.env.RUN_SENTINEL,backendPort:Number(process.env.BACKEND_PORT),repoRoot:fs.realpathSync(process.env.REPO_ROOT),turnstileAction:"user-login",turnstileHostname:"127.0.0.1",turnstileSecret:process.env.TURNSTILE_SECRET,turnstileToken:process.env.TURNSTILE_TOKEN,...(load?{backendHost:"127.0.0.1",loadProfile:"release-100vu",companyId:process.env.COMPANY_ID,runNonce:process.env.RUN_NONCE,databaseFingerprint:process.env.DATABASE_FINGERPRINT,sentinelHash:process.env.SENTINEL_HASH,loadIdentityCount:100,identityManifestHash:process.env.IDENTITY_MANIFEST_HASH}:{})};
+const control={schemaVersion:load?2:1,expectedSha:process.env.EXPECTED_SHA,runSentinel:process.env.RUN_SENTINEL,backendPort:Number(process.env.BACKEND_PORT),repoRoot:fs.realpathSync(process.env.REPO_ROOT),turnstileAction:"user-login",turnstileHostname:"127.0.0.1",turnstileSecret:process.env.TURNSTILE_SECRET,turnstileToken:process.env.TURNSTILE_TOKEN,adminTurnstileAction:"admin-login",adminTurnstileToken:process.env.TURNSTILE_ADMIN_TOKEN,...(load?{backendHost:"127.0.0.1",loadProfile:"release-100vu",companyId:process.env.COMPANY_ID,runNonce:process.env.RUN_NONCE,databaseFingerprint:process.env.DATABASE_FINGERPRINT,sentinelHash:process.env.SENTINEL_HASH,loadIdentityCount:100,identityManifestHash:process.env.IDENTITY_MANIFEST_HASH}:{})};
 fs.writeFileSync(process.env.CONTROL_PATH,`${JSON.stringify(control)}\n`,{flag:"wx",mode:0o600});
 '
   chmod 600 "$PRELOAD_CONTROL_PATH"
@@ -552,10 +553,12 @@ start_backend() {
       ALLOW_RELEASE_REHEARSAL_FIXTURE=NERYTH_DISPOSABLE_RELEASE \
       NERYTH_RELEASE_EXPECTED_SHA="$EXPECTED_SHA" NERYTH_RELEASE_RUN_SENTINEL="$PRELOAD_RUN_SENTINEL" \
       NERYTH_RELEASE_TURNSTILE_TOKEN="$TURNSTILE_USER_TOKEN" \
+      NERYTH_RELEASE_ADMIN_TURNSTILE_TOKEN="$TURNSTILE_ADMIN_TOKEN" \
       NERYTH_RELEASE_CONTROL_FILE="$PRELOAD_CONTROL_PATH" \
       DATABASE_URL="$DATABASE_URL" DIRECT_URL="$DIRECT_URL" \
       REDIS_HOST=127.0.0.1 REDIS_PORT="$REDIS_PORT" REDIS_DB=0 \
       JWT_SECRET="$JWT_SECRET" ADMIN_JWT_SECRET="$ADMIN_JWT_SECRET" ADMIN_SESSION_HMAC_SECRET="$ADMIN_SESSION_HMAC_SECRET" \
+      ADMIN_WEBAUTHN_RP_ID=127.0.0.1 ADMIN_WEBAUTHN_ORIGIN="http://127.0.0.1:${BACKEND_PORT}" ADMIN_PASSKEY_ENFORCEMENT_MODE=observe \
       TURNSTILE_SECRET_KEY="$TURNSTILE_SECRET_KEY" TURNSTILE_EXPECTED_HOSTNAME=127.0.0.1 TURNSTILE_EXPECTED_ACTION=user-login \
       APP_URL="http://127.0.0.1:${BACKEND_PORT}" ALLOWED_ORIGINS="http://127.0.0.1:${BACKEND_PORT}" \
       APP_DOMAIN=127.0.0.1 RUN_BULLMQ_WORKERS=false \
@@ -646,11 +649,13 @@ run_playwright_phase() {
       ALLOW_RELEASE_REHEARSAL_FIXTURE=NERYTH_DISPOSABLE_RELEASE \
       NERYTH_RELEASE_EXPECTED_SHA="$EXPECTED_SHA" AUDIT_LAUNCH_MANIFEST="$MANIFEST_PATH" \
       E2E_GUARDED_TURNSTILE_TOKEN="$TURNSTILE_USER_TOKEN" E2E_GUARDED_TURNSTILE_SITE_KEY="$TURNSTILE_SITE_KEY" \
+      E2E_GUARDED_ADMIN_TURNSTILE_TOKEN="$TURNSTILE_ADMIN_TOKEN" \
       AUDIT_DB_FINGERPRINT="$AUDIT_DB_FINGERPRINT" AUDIT_COMPANY_ID="$AUDIT_COMPANY_ID" AUDIT_EMAIL_SUFFIX="$AUDIT_EMAIL_SUFFIX" AUDIT_RUN_NONCE="$AUDIT_RUN_NONCE" \
       AUDIT_ATTESTATION_URL="http://127.0.0.1:${SIDECAR_PORT}/attest" AUDIT_BACKEND_API_URL="http://127.0.0.1:${BACKEND_PORT}/api" \
       E2E_BASE_URL="http://127.0.0.1:${BACKEND_PORT}" \
       E2E_ORGANIZATION="$AUDIT_COMPANY_ID" \
       E2E_ADMIN_EMAIL="audit.admin.${AUDIT_EMAIL_SUFFIX}@neryth.test" E2E_ADMIN_PASSWORD="$AUDIT_USER_PASSWORD" \
+      E2E_ENABLE_ADMIN_PASSKEY=1 E2E_PLATFORM_ADMIN_EMAIL="$PLATFORM_ADMIN_EMAIL" E2E_PLATFORM_ADMIN_PASSWORD="$AUDIT_USER_PASSWORD" \
       E2E_MANAGER_EMAIL="$CP4_MANAGER_EMAIL" E2E_MANAGER_PASSWORD="$AUDIT_USER_PASSWORD" \
       E2E_TECH_EMAIL="$CP4_TECHNICIAN_EMAIL" E2E_TECH_PASSWORD="$AUDIT_USER_PASSWORD" \
       E2E_REQUESTER_EMAIL="$CP4_REQUESTER_EMAIL" E2E_REQUESTER_PASSWORD="$AUDIT_USER_PASSWORD" \
@@ -857,7 +862,7 @@ reset_fixture() {
 
 if [[ "$SUITE" == focused || "$SUITE" == all ]]; then
   echo "Release rehearsal phase: focused"
-  run_playwright_phase focused tests/e2e/08-selected-facility-assets.spec.ts tests/e2e/09-personnel-invitation-delivery.spec.ts
+  run_playwright_phase focused tests/e2e/08-selected-facility-assets.spec.ts tests/e2e/09-personnel-invitation-delivery.spec.ts tests/e2e/admin-passkey-session.spec.ts
 fi
 if [[ "$SUITE" == all ]]; then
   echo "Release rehearsal phase: fixture-reset"

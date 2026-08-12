@@ -45,6 +45,17 @@ describe('nonce-bound release fixture source contract', () => {
         expect(source).toContain('Object.values(counts).some((count) => count !== 0)');
     });
 
+    it('owns a disposable platform-admin passkey fixture and removes every admin artifact', () => {
+        expect(source).toContain('platformAdminEmail');
+        expect(source).toContain('prisma.adminUser.create');
+        expect(source).toContain('Disposable Platform Admin');
+        expect(source).toContain('tx.adminAuditLog.deleteMany');
+        expect(source).toContain('tx.adminUser.delete');
+        expect(source).toContain('adminUsers: await prisma.adminUser.count()');
+        expect(source).toContain('adminSessions: await prisma.adminSession.count()');
+        expect(source).toContain('adminPasskeys: await prisma.adminWebAuthnCredential.count()');
+    });
+
     it('creates exactly 100 active VIEWER load identities across the 11 sector facilities only in release-100vu mode', () => {
         expect(source).toContain("RELEASE_LOAD_PROFILE === 'release-100vu'");
         expect(source).toContain('RELEASE_LOAD_IDENTITY_COUNT = 100');

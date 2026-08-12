@@ -277,6 +277,8 @@
       "pleaseWait": "しばらくお待ちください。",
       "successTitle": "アカウントのセットアップが完了しました",
       "successDesc": "メールアドレスの確認とパスワードの設定が完了しました。ログインできるようになりました。",
+      "emailChangeSuccessTitle": "メールアドレスを変更しました",
+      "emailChangeSuccessDesc": "新しいメールアドレスが確認されました。もう一度ログインしてください。",
       "goToLogin": "ログイン画面へ",
       "failedTitle": "確認に失敗しました",
       "passwordTitle": "パスワードを作成",
@@ -2189,8 +2191,8 @@
     "body": "新しいバージョンの準備ができました。更新するには再起動してください。",
     "update": "更新",
     "notNow": "後で",
-    "offlineTitle": "オフライン対応完了",
-    "offlineBody": "アプリはインターネットなしでも動作します。"
+    "offlineTitle": "更新があります",
+    "offlineBody": "最新バージョンを使用するには、この更新をインストールしてください。"
   },
   "feedback": {
     "title": "フィードバックを送信",

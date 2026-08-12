@@ -20,15 +20,23 @@ import {
 export const SECURITY_PASSWORD_RESET = 'SECURITY_PASSWORD_RESET' as const;
 export const SECURITY_NEW_DEVICE_LOGIN = 'SECURITY_NEW_DEVICE_LOGIN' as const;
 export const SECURITY_DEVICE_DELETION_CONFIRMATION = 'SECURITY_DEVICE_DELETION_CONFIRMATION' as const;
+export const SECURITY_PASSWORD_CHANGED = 'SECURITY_PASSWORD_CHANGED' as const;
+export const SECURITY_EMAIL_CHANGE_NEW = 'SECURITY_EMAIL_CHANGE_NEW' as const;
+export const SECURITY_EMAIL_CHANGE_OLD = 'SECURITY_EMAIL_CHANGE_OLD' as const;
+export const SECURITY_ACCOUNT_DEACTIVATED = 'SECURITY_ACCOUNT_DEACTIVATED' as const;
 
 export const SECURITY_EVENT_TYPES = [
   SECURITY_PASSWORD_RESET,
   SECURITY_NEW_DEVICE_LOGIN,
   SECURITY_DEVICE_DELETION_CONFIRMATION,
+  SECURITY_PASSWORD_CHANGED,
+  SECURITY_EMAIL_CHANGE_NEW,
+  SECURITY_EMAIL_CHANGE_OLD,
+  SECURITY_ACCOUNT_DEACTIVATED,
 ] as const;
 
 export type SecurityEventType = typeof SECURITY_EVENT_TYPES[number];
-export type SecurityActionPurpose = 'password-reset' | 'device-deletion';
+export type SecurityActionPurpose = 'password-reset' | 'device-deletion' | 'email-change';
 
 const SECURITY_ACTION_TTL_MS = 60 * 60 * 1000;
 const NEW_DEVICE_ALERT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -62,6 +70,7 @@ export interface SecurityEmailRecipient {
   isActive: boolean;
   deletedAt: Date | null;
   emailDeliveryComplaintAt?: Date | null;
+  pendingEmail?: string | null;
 }
 
 export interface SecurityOutboxRow {
@@ -90,6 +99,8 @@ interface SecurityPayload {
   deviceType?: string;
   ipAddress?: string;
   occurredAt?: string;
+  reason?: string;
+  newEmail?: string;
 }
 
 export class SecurityEmailSuppressedError extends ConflictError {
@@ -213,6 +224,7 @@ async function createSecurityOutboxRow(tx: any, input: {
   intentId: string;
   expiresAt: Date;
   payload?: SecurityPayload;
+  recipientEmailSnapshot?: string | null;
   now: Date;
 }): Promise<{ id: string }> {
   return tx.notificationOutbox.create({
@@ -223,7 +235,7 @@ async function createSecurityOutboxRow(tx: any, input: {
       eventType: input.eventType,
       recipientId: input.recipientId,
       recipientNameSnapshot: `template:${input.eventType.toLowerCase()}`,
-      recipientEmailSnapshot: null,
+      recipientEmailSnapshot: input.recipientEmailSnapshot ?? null,
       channel: NotificationOutboxChannel.EMAIL,
       // Security links are reconstructed from live state only at send time.
       // Relative, token-free placeholder required by the durable outbox DB
@@ -311,21 +323,90 @@ export async function queueDeviceDeletionConfirmationSecurityEvent(tx: any, inpu
   });
 }
 
+export async function queuePasswordChangedSecurityEvent(tx: any, input: {
+  companyId: string;
+  recipientId: string;
+  now?: Date;
+}): Promise<{ id: string }> {
+  const now = input.now ?? new Date();
+  return createSecurityOutboxRow(tx, {
+    companyId: input.companyId,
+    recipientId: input.recipientId,
+    eventType: SECURITY_PASSWORD_CHANGED,
+    intentId: crypto.randomUUID(),
+    expiresAt: new Date(now.getTime() + NEW_DEVICE_ALERT_TTL_MS),
+    now,
+  });
+}
+
+export async function queueAccountDeactivatedSecurityEvent(tx: any, input: {
+  companyId: string;
+  recipientId: string;
+  recipientEmailSnapshot: string;
+  now?: Date;
+}): Promise<{ id: string }> {
+  const now = input.now ?? new Date();
+  return createSecurityOutboxRow(tx, {
+    companyId: input.companyId,
+    recipientId: input.recipientId,
+    recipientEmailSnapshot: input.recipientEmailSnapshot,
+    eventType: SECURITY_ACCOUNT_DEACTIVATED,
+    intentId: crypto.randomUUID(),
+    expiresAt: new Date(now.getTime() + NEW_DEVICE_ALERT_TTL_MS),
+    now,
+  });
+}
+
+export async function queueEmailChangeSecurityEvents(tx: any, input: {
+  companyId: string;
+  recipientId: string;
+  oldEmail: string;
+  newEmail: string;
+  intentId: string;
+  expiresAt: Date;
+  now?: Date;
+}): Promise<{ newEmailOutboxId: string; oldEmailOutboxId: string }> {
+  const now = input.now ?? new Date();
+  const newEmail = await createSecurityOutboxRow(tx, {
+    companyId: input.companyId,
+    recipientId: input.recipientId,
+    eventType: SECURITY_EMAIL_CHANGE_NEW,
+    intentId: input.intentId,
+    expiresAt: input.expiresAt,
+    now,
+  });
+  const oldEmail = await createSecurityOutboxRow(tx, {
+    companyId: input.companyId,
+    recipientId: input.recipientId,
+    recipientEmailSnapshot: input.oldEmail,
+    eventType: SECURITY_EMAIL_CHANGE_OLD,
+    intentId: input.intentId,
+    expiresAt: input.expiresAt,
+    payload: { newEmail: input.newEmail },
+    now,
+  });
+  return { newEmailOutboxId: newEmail.id, oldEmailOutboxId: oldEmail.id };
+}
+
 function payloadOf(row: SecurityOutboxRow): SecurityPayload {
   if (!row.payload || typeof row.payload !== 'object' || Array.isArray(row.payload)) return {};
   const input = row.payload as Record<string, unknown>;
-  if (typeof input.sessionId !== 'string' || !OPAQUE_ID.test(input.sessionId)) return {};
   const bounded = (value: unknown, max: number): string | undefined => (
     typeof value === 'string' && value.length > 0 && value.length <= max ? value : undefined
   );
+  const sessionId = typeof input.sessionId === 'string' && OPAQUE_ID.test(input.sessionId)
+    ? input.sessionId
+    : undefined;
   const occurredAt = bounded(input.occurredAt, 64);
   return {
-    sessionId: input.sessionId,
+    sessionId,
     browser: bounded(input.browser, 128),
     os: bounded(input.os, 128),
     deviceType: bounded(input.deviceType, 64),
     ipAddress: bounded(input.ipAddress, 64),
     occurredAt: occurredAt && Number.isFinite(new Date(occurredAt).getTime()) ? occurredAt : undefined,
+    reason: bounded(input.reason, 128),
+    newEmail: bounded(input.newEmail, 320),
   };
 }
 
@@ -477,6 +558,66 @@ async function buildLiveDelivery(
     };
   }
 
+  if (row.eventType === SECURITY_EMAIL_CHANGE_NEW) {
+    const current = await db.user.findFirst({
+      where: { id: recipient.id, companyId: row.companyId, _includeDeleted: true },
+      select: {
+        pendingEmail: true,
+        pendingEmailChangeToken: true,
+        pendingEmailChangeExpires: true,
+        pendingEmailChangeIntentId: true,
+      },
+    });
+    const token = buildSecurityActionToken({
+      purpose: 'email-change',
+      companyId: row.companyId,
+      userId: recipient.id,
+      subjectId: recipient.id,
+      intentId: row.invitationId,
+      expiresAt: row.invitationExpiresAt,
+    });
+    if (
+      !current?.pendingEmail
+      || current.pendingEmailChangeIntentId !== row.invitationId
+      || current.pendingEmailChangeToken !== digestSecurityActionToken(token)
+      || !exactExpiry(current.pendingEmailChangeExpires, row.invitationExpiresAt)
+    ) return null;
+    return {
+      template: SECURITY_EMAIL_CHANGE_NEW,
+      data: {
+        userName: recipient.name,
+        confirmUrl: `${config.appUrl}/verify-email?purpose=email-change&token=${encodeURIComponent(token)}`,
+        expiresIn: '1 hour',
+      },
+      to: current.pendingEmail,
+    } as { template: SecurityEventType; data: Record<string, unknown>; to: string };
+  }
+
+  if (row.eventType === SECURITY_EMAIL_CHANGE_OLD) {
+    return {
+      template: SECURITY_EMAIL_CHANGE_OLD,
+      data: {
+        userName: recipient.name,
+        newEmail: payloadOf(row).newEmail ?? recipient.pendingEmail ?? recipient.email,
+        requestedAt: now.toISOString(),
+      },
+    };
+  }
+
+  if (row.eventType === SECURITY_PASSWORD_CHANGED) {
+    return {
+      template: SECURITY_PASSWORD_CHANGED,
+      data: { userName: recipient.name, occurredAt: now.toISOString() },
+    };
+  }
+
+  if (row.eventType === SECURITY_ACCOUNT_DEACTIVATED) {
+    return {
+      template: SECURITY_ACCOUNT_DEACTIVATED,
+      data: { userName: recipient.name, occurredAt: now.toISOString() },
+    };
+  }
+
   const payload = payloadOf(row);
   if (!payload.sessionId) return null;
   if (row.eventType === SECURITY_NEW_DEVICE_LOGIN) {
@@ -555,7 +696,9 @@ export async function processSecurityEventOutboxRow(
     !isSecurityEventType(row.eventType)
     || row.channel !== NotificationOutboxChannel.EMAIL
     || !row.recipientId
-    || row.recipientEmailSnapshot !== null
+    || (row.recipientEmailSnapshot !== null
+      && row.eventType !== SECURITY_EMAIL_CHANGE_OLD
+      && row.eventType !== SECURITY_ACCOUNT_DEACTIVATED)
     || !row.invitationId
     || !row.invitationExpiresAt
   ) {
@@ -585,13 +728,14 @@ export async function processSecurityEventOutboxRow(
         isActive: true,
         deletedAt: true,
         emailDeliveryComplaintAt: true,
+        pendingEmail: true,
       },
     }) as SecurityEmailRecipient | null;
     if (
       !recipient
       || recipient.companyId !== row.companyId
-      || !recipient.isActive
-      || recipient.deletedAt
+      || ((!recipient.isActive || recipient.deletedAt)
+        && row.eventType !== SECURITY_ACCOUNT_DEACTIVATED)
     ) {
       return terminalize(
         lockedDb,
@@ -663,7 +807,7 @@ export async function processSecurityEventOutboxRow(
     let result;
     try {
       result = await sendMail({
-        to: recipient.email,
+        to: (delivery as { to?: string }).to ?? row.recipientEmailSnapshot ?? recipient.email,
         subject: rendered.subject,
         html: rendered.html,
         text: rendered.text,
@@ -737,7 +881,7 @@ export async function confirmSecurityEventInTransaction(
   input: {
     companyId: string;
     recipientId: string;
-    eventType: typeof SECURITY_PASSWORD_RESET | typeof SECURITY_DEVICE_DELETION_CONFIRMATION;
+    eventType: typeof SECURITY_PASSWORD_RESET | typeof SECURITY_DEVICE_DELETION_CONFIRMATION | typeof SECURITY_EMAIL_CHANGE_NEW;
     intentId: string;
     now?: Date;
   },

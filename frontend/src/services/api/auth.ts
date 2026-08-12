@@ -38,11 +38,20 @@ export interface ForgotPasswordRequest {
     organization?: string;
 }
 
+export interface RegistrationRequest {
+    companyName: string;
+    subdomain: string;
+    name: string;
+    email: string;
+    password: string;
+}
+
 export interface VerifyEmailResponse {
     success: boolean;
     message?: string;
     setupToken?: string;
     expiresIn?: number;
+    active?: boolean;
 }
 
 export interface SetPasswordResponse {
@@ -64,6 +73,10 @@ export const authAPI = {
             ...(organization ? { organization } : {}),
         };
         const { data } = await api.post('/auth/login', payload);
+        return data;
+    },
+    register: async (payload: RegistrationRequest) => {
+        const { data } = await api.post('/register', payload, { skipOnlineGuard: true } as any);
         return data;
     },
     selectWorkspace: async (
@@ -104,6 +117,14 @@ export const authAPI = {
     },
     changePassword: async (currentPassword: string, newPassword: string) => {
         const { data } = await api.post('/auth/change-password', { currentPassword, newPassword });
+        return data;
+    },
+    changeEmail: async (currentPassword: string, newEmail: string) => {
+        const { data } = await api.post('/auth/change-email', { currentPassword, newEmail });
+        return data;
+    },
+    confirmEmailChange: async (token: string) => {
+        const { data } = await api.post('/auth/change-email/confirm', { token });
         return data;
     },
     branding: async () => {

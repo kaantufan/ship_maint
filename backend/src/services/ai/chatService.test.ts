@@ -1183,8 +1183,140 @@ describe('Chat Service', () => {
 
             expect(result.conversationId).toBe('existing-conv');
             expect(mockPrisma.ragConversation.findFirst).toHaveBeenCalledWith({
-                where: { id: 'existing-conv', userId: 'user-1' },
+                where: { id: 'existing-conv', userId: 'user-1', facilityId: null },
             });
+        });
+
+        it('does not carry history from another facility into a selected-facility prompt', async () => {
+            const invoke = vi.fn().mockResolvedValue({ content: 'Current facility answer' });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+            mockPrisma.ragConversation.findFirst.mockImplementation(async ({ where }: any) => {
+                if (where.id === 'old-facility-conversation' && !where.facilityId) {
+                    return {
+                        id: 'old-facility-conversation',
+                        messages: [{
+                            role: 'user',
+                            content: 'Old facility secret',
+                            timestamp: new Date().toISOString(),
+                        }],
+                    };
+                }
+                if (where.id === 'new-facility-conversation') {
+                    return { id: 'new-facility-conversation', messages: [] };
+                }
+                return null;
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'new-facility-conversation' });
+            mockPrisma.ragConversation.update.mockResolvedValue({ id: 'new-facility-conversation' });
+
+            const result = await chat(
+                'New facility question?',
+                'HELP',
+                'company-1',
+                'user-1',
+                {
+                    conversationId: 'old-facility-conversation',
+                    facilityId: 'facility-new',
+                    enableRAG: false,
+                },
+            );
+
+            expect(result.conversationId).toBe('new-facility-conversation');
+            expect(mockPrisma.ragConversation.findFirst).toHaveBeenNthCalledWith(1, {
+                where: {
+                    id: 'old-facility-conversation',
+                    userId: 'user-1',
+                    facilityId: 'facility-new',
+                },
+            });
+            expect(mockPrisma.ragConversation.create).toHaveBeenCalledWith({
+                data: expect.objectContaining({ facilityId: 'facility-new' }),
+            });
+            expect(JSON.stringify(invoke.mock.calls[0][0])).not.toContain('Old facility secret');
+        });
+
+        it('does not carry facility-bound history into an organization-wide prompt', async () => {
+            const invoke = vi.fn().mockResolvedValue({ content: 'Organization-wide answer' });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+            mockPrisma.ragConversation.findFirst.mockImplementation(async ({ where }: any) => {
+                if (where.id === 'facility-bound-conversation' && where.facilityId === undefined) {
+                    return {
+                        id: 'facility-bound-conversation',
+                        facilityId: 'facility-old',
+                        messages: [{
+                            role: 'user',
+                            content: 'Facility-bound secret',
+                            timestamp: new Date().toISOString(),
+                        }],
+                    };
+                }
+                if (where.id === 'organization-wide-conversation' && where.facilityId === null) {
+                    return { id: 'organization-wide-conversation', facilityId: null, messages: [] };
+                }
+                return null;
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'organization-wide-conversation' });
+            mockPrisma.ragConversation.update.mockResolvedValue({ id: 'organization-wide-conversation' });
+
+            const result = await chat(
+                'Organization-wide question?',
+                'HELP',
+                'company-1',
+                'user-1',
+                {
+                    conversationId: 'facility-bound-conversation',
+                    enableRAG: false,
+                },
+            );
+
+            expect(result.conversationId).toBe('organization-wide-conversation');
+            expect(mockPrisma.ragConversation.findFirst).toHaveBeenNthCalledWith(1, {
+                where: {
+                    id: 'facility-bound-conversation',
+                    userId: 'user-1',
+                    facilityId: null,
+                },
+            });
+            expect(mockPrisma.ragConversation.create).toHaveBeenCalledWith({
+                data: expect.objectContaining({ facilityId: null }),
+            });
+            expect(JSON.stringify(invoke.mock.calls[0][0])).not.toContain('Facility-bound secret');
+        });
+
+        it('keeps an explicitly selected facility conversation available after route authorization', async () => {
+            const invoke = vi.fn().mockResolvedValue({ content: 'Authorized facility answer' });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'authorized-facility-conversation',
+                facilityId: 'facility-admin-selected',
+                messages: [{
+                    role: 'user',
+                    content: 'Authorized facility context',
+                    timestamp: new Date().toISOString(),
+                }],
+            });
+            mockPrisma.ragConversation.update.mockResolvedValue({ id: 'authorized-facility-conversation' });
+
+            await chat(
+                'Follow-up question?',
+                'HELP',
+                'company-1',
+                'user-1',
+                {
+                    conversationId: 'authorized-facility-conversation',
+                    facilityId: 'facility-admin-selected',
+                    enableRAG: false,
+                },
+            );
+
+            expect(mockPrisma.ragConversation.findFirst).toHaveBeenNthCalledWith(1, {
+                where: {
+                    id: 'authorized-facility-conversation',
+                    userId: 'user-1',
+                    facilityId: 'facility-admin-selected',
+                },
+            });
+            expect(JSON.stringify(invoke.mock.calls[0][0])).toContain('Authorized facility context');
         });
 
         it('should disable RAG when specified', async () => {
@@ -1413,6 +1545,111 @@ describe('Chat Service', () => {
     // Streaming Chat Tests
     // ==========================================
     describe('streamChat', () => {
+        it('does not carry history from another facility into a selected-facility stream', async () => {
+            const stream = vi.fn().mockResolvedValue((async function* () {
+                yield { content: 'Current facility stream' };
+            })());
+            mockAIProviderService.createChatModel.mockReturnValue({ stream });
+            mockPrisma.ragConversation.findFirst.mockImplementation(async ({ where }: any) => {
+                if (where.id === 'old-stream-conversation' && !where.facilityId) {
+                    return {
+                        id: 'old-stream-conversation',
+                        messages: [{
+                            role: 'assistant',
+                            content: 'Old facility stream secret',
+                            timestamp: new Date().toISOString(),
+                        }],
+                    };
+                }
+                if (where.id === 'new-stream-conversation') {
+                    return { id: 'new-stream-conversation', messages: [] };
+                }
+                return null;
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'new-stream-conversation' });
+            mockPrisma.ragConversation.update.mockResolvedValue({ id: 'new-stream-conversation' });
+
+            const chunks = [];
+            for await (const chunk of streamChat(
+                'New facility stream question?',
+                'HELP',
+                'company-1',
+                'user-1',
+                {
+                    conversationId: 'old-stream-conversation',
+                    facilityId: 'facility-new',
+                    enableRAG: false,
+                },
+            )) chunks.push(chunk);
+
+            expect(chunks.at(-1)).toMatchObject({
+                done: true,
+                conversationId: 'new-stream-conversation',
+            });
+            expect(mockPrisma.ragConversation.findFirst).toHaveBeenNthCalledWith(1, {
+                where: {
+                    id: 'old-stream-conversation',
+                    userId: 'user-1',
+                    facilityId: 'facility-new',
+                },
+            });
+            expect(JSON.stringify(stream.mock.calls[0][0])).not.toContain('Old facility stream secret');
+        });
+
+        it('does not carry facility-bound history into an organization-wide stream', async () => {
+            const stream = vi.fn().mockResolvedValue((async function* () {
+                yield { content: 'Organization-wide stream' };
+            })());
+            mockAIProviderService.createChatModel.mockReturnValue({ stream });
+            mockPrisma.ragConversation.findFirst.mockImplementation(async ({ where }: any) => {
+                if (where.id === 'facility-bound-stream' && where.facilityId === undefined) {
+                    return {
+                        id: 'facility-bound-stream',
+                        facilityId: 'facility-old',
+                        messages: [{
+                            role: 'assistant',
+                            content: 'Facility-bound stream secret',
+                            timestamp: new Date().toISOString(),
+                        }],
+                    };
+                }
+                if (where.id === 'organization-wide-stream' && where.facilityId === null) {
+                    return { id: 'organization-wide-stream', facilityId: null, messages: [] };
+                }
+                return null;
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'organization-wide-stream' });
+            mockPrisma.ragConversation.update.mockResolvedValue({ id: 'organization-wide-stream' });
+
+            const chunks = [];
+            for await (const chunk of streamChat(
+                'Organization-wide stream question?',
+                'HELP',
+                'company-1',
+                'user-1',
+                {
+                    conversationId: 'facility-bound-stream',
+                    enableRAG: false,
+                },
+            )) chunks.push(chunk);
+
+            expect(chunks.at(-1)).toMatchObject({
+                done: true,
+                conversationId: 'organization-wide-stream',
+            });
+            expect(mockPrisma.ragConversation.findFirst).toHaveBeenNthCalledWith(1, {
+                where: {
+                    id: 'facility-bound-stream',
+                    userId: 'user-1',
+                    facilityId: null,
+                },
+            });
+            expect(mockPrisma.ragConversation.create).toHaveBeenCalledWith({
+                data: expect.objectContaining({ facilityId: null }),
+            });
+            expect(JSON.stringify(stream.mock.calls[0][0])).not.toContain('Facility-bound stream secret');
+        });
+
         it('streams cited, versioned System KB evidence only after tenant retrieval is insufficient', async () => {
             const stream = vi.fn().mockResolvedValue((async function* () {
                 yield { content: 'Reset the password from login [Source 1].' };

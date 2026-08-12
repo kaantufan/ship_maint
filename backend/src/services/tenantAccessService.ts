@@ -44,6 +44,7 @@ import {
 } from './emailReconciliationPolicy';
 import {
     prepareSecurityAction,
+    queueAccountDeactivatedSecurityEvent,
     queuePasswordResetSecurityEvent,
     SecurityEmailSuppressedError,
     SECURITY_PASSWORD_RESET,
@@ -811,6 +812,13 @@ export async function changeTenantAccessState(
             });
         }
         await revokePersonnelSessions(tx, [target.id]);
+        if (input.action === 'DEACTIVATE') {
+            await queueAccountDeactivatedSecurityEvent(tx, {
+                companyId: currentActor.companyId,
+                recipientId: target.id,
+                recipientEmailSnapshot: target.email,
+            });
+        }
         const action = input.action === 'DEACTIVATE' ? LogAction.DELETE
             : input.action === 'APPROVE' ? LogAction.APPROVE
                 : LogAction.UPDATE;

@@ -107,6 +107,7 @@ async function createReleasePreloadControl(overrides = {}) {
   const sentinel = 'c'.repeat(64);
   const turnstileSecret = '1'.repeat(64);
   const turnstileToken = '2'.repeat(64);
+  const adminTurnstileToken = '3'.repeat(64);
   const loadProfile = overrides.loadProfile === true;
   const companyId = 'codex-audit-release-preload';
   const runNonce = '4'.repeat(64);
@@ -123,6 +124,8 @@ async function createReleasePreloadControl(overrides = {}) {
     turnstileHostname: '127.0.0.1',
     turnstileSecret,
     turnstileToken,
+    adminTurnstileAction: 'admin-login',
+    adminTurnstileToken,
     ...(loadProfile ? {
       backendHost: '127.0.0.1',
       loadProfile: 'release-100vu',
@@ -149,7 +152,9 @@ async function createReleasePreloadControl(overrides = {}) {
       TURNSTILE_EXPECTED_HOSTNAME: '127.0.0.1',
       TURNSTILE_EXPECTED_ACTION: 'user-login',
       NERYTH_RELEASE_TURNSTILE_TOKEN: turnstileToken,
+      NERYTH_RELEASE_ADMIN_TURNSTILE_TOKEN: adminTurnstileToken,
       E2E_GUARDED_TURNSTILE_TOKEN: turnstileToken,
+      E2E_GUARDED_ADMIN_TURNSTILE_TOKEN: adminTurnstileToken,
       ...(loadProfile ? {
         NERYTH_RELEASE_LOAD_PROFILE: 'release-100vu',
         AUDIT_COMPANY_ID: companyId,
@@ -321,6 +326,11 @@ test('loopback preload requires and consumes one owner-only release attestation'
     },
     async () => {
       const value = await createReleasePreloadControl();
+      delete value.environment.NERYTH_RELEASE_ADMIN_TURNSTILE_TOKEN;
+      return value;
+    },
+    async () => {
+      const value = await createReleasePreloadControl();
       value.environment.TURNSTILE_SECRET_KEY = '3'.repeat(64);
       return value;
     },
@@ -392,6 +402,7 @@ test('attested preload answers only the exact local Turnstile contract without l
   const output = {
     releaseProfile: globalThis[Symbol.for('neryth.releaseRehearsalProfile')] ?? null,
     accepted: await verify('POST', process.env.TURNSTILE_SECRET_KEY, process.env.E2E_GUARDED_TURNSTILE_TOKEN),
+    adminAccepted: await verify('POST', process.env.TURNSTILE_SECRET_KEY, process.env.E2E_GUARDED_ADMIN_TURNSTILE_TOKEN),
     wrongToken: await verify('POST', process.env.TURNSTILE_SECRET_KEY, '9'.repeat(64)),
     wrongSecret: await verify('POST', '8'.repeat(64), process.env.E2E_GUARDED_TURNSTILE_TOKEN),
     wrongMethod: await verify('GET', process.env.TURNSTILE_SECRET_KEY, process.env.E2E_GUARDED_TURNSTILE_TOKEN),
@@ -404,6 +415,7 @@ test('attested preload answers only the exact local Turnstile contract without l
   assert.equal(result.status, 0, result.stderr);
   assert.doesNotMatch(result.stdout, new RegExp(value.environment.TURNSTILE_SECRET_KEY));
   assert.doesNotMatch(result.stdout, new RegExp(value.environment.E2E_GUARDED_TURNSTILE_TOKEN));
+  assert.doesNotMatch(result.stdout, new RegExp(value.environment.E2E_GUARDED_ADMIN_TURNSTILE_TOKEN));
   assert.deepEqual(JSON.parse(result.stdout), {
     releaseProfile: {
       schemaVersion: 1,
@@ -411,6 +423,7 @@ test('attested preload answers only the exact local Turnstile contract without l
       generalRateLimitMax: 10_000,
     },
     accepted: { status: 200, body: { success: true, hostname: '127.0.0.1', action: 'user-login' } },
+    adminAccepted: { status: 200, body: { success: true, hostname: '127.0.0.1', action: 'admin-login' } },
     wrongToken: { status: 200, body: { success: false, 'error-codes': ['invalid-input-response'] } },
     wrongSecret: { status: 200, body: { success: false, 'error-codes': ['invalid-input-response'] } },
     wrongMethod: { status: 405, body: { success: false, 'error-codes': ['invalid-request-method'] } },

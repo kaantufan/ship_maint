@@ -26,6 +26,7 @@ function consumeReleaseAttestation() {
         || !/^[0-9a-f]{64}$/.test(process.env.NERYTH_RELEASE_RUN_SENTINEL ?? '')
         || !/^\d+$/.test(process.env.GUARDED_BACKEND_PORT ?? '')
         || !/^[0-9a-f]{64}$/.test(process.env.NERYTH_RELEASE_TURNSTILE_TOKEN ?? '')
+        || !/^[0-9a-f]{64}$/.test(process.env.NERYTH_RELEASE_ADMIN_TURNSTILE_TOKEN ?? '')
         || !/^[0-9a-f]{64}$/.test(process.env.TURNSTILE_SECRET_KEY ?? '')
     ) return null;
 
@@ -54,6 +55,7 @@ function consumeReleaseAttestation() {
         if (openedStat.dev !== controlStat.dev || openedStat.ino !== controlStat.ino) return null;
         const control = JSON.parse(fs.readFileSync(descriptor, 'utf8'));
         const baseKeys = [
+            'adminTurnstileAction', 'adminTurnstileToken',
             'backendPort', 'expectedSha', 'repoRoot', 'runSentinel', 'schemaVersion',
             'turnstileAction', 'turnstileHostname', 'turnstileSecret', 'turnstileToken',
         ];
@@ -76,10 +78,13 @@ function consumeReleaseAttestation() {
             || control.backendPort !== Number(process.env.GUARDED_BACKEND_PORT)
             || control.turnstileSecret !== process.env.TURNSTILE_SECRET_KEY
             || control.turnstileToken !== process.env.NERYTH_RELEASE_TURNSTILE_TOKEN
+            || control.adminTurnstileToken !== process.env.NERYTH_RELEASE_ADMIN_TURNSTILE_TOKEN
             || control.turnstileHostname !== process.env.TURNSTILE_EXPECTED_HOSTNAME
             || control.turnstileAction !== process.env.TURNSTILE_EXPECTED_ACTION
             || control.turnstileHostname !== '127.0.0.1'
             || control.turnstileAction !== 'user-login'
+            || control.adminTurnstileAction !== 'admin-login'
+            || control.adminTurnstileToken === control.turnstileToken
             || (releaseLoadRequested && (
                 control.loadProfile !== 'release-100vu'
                 || control.backendHost !== '127.0.0.1'
@@ -163,15 +168,18 @@ if (releaseAttestation) {
         if (
             !exactShape
             || params.get('secret') !== releaseAttestation.turnstileSecret
-            || params.get('response') !== releaseAttestation.turnstileToken
+            || ![releaseAttestation.turnstileToken, releaseAttestation.adminTurnstileToken].includes(params.get('response'))
             || (remoteIp !== null && !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remoteIp))
         ) {
             return jsonResponse(200, { success: false, 'error-codes': ['invalid-input-response'] });
         }
+        const requestedAction = params.get('response') === releaseAttestation.adminTurnstileToken
+            ? releaseAttestation.adminTurnstileAction
+            : releaseAttestation.turnstileAction;
         return jsonResponse(200, {
             success: true,
             hostname: releaseAttestation.turnstileHostname,
-            action: releaseAttestation.turnstileAction,
+            action: requestedAction,
         });
     };
 }

@@ -24,14 +24,14 @@ integrationDescribe('auth/email lifecycle PostgreSQL contract (opt-in)', () => {
     const { PrismaClient } = await import('@prisma/client');
     client = new PrismaClient({ datasources: { db: { url: integrationUrl } } });
     await client.$executeRawUnsafe(
-      'INSERT INTO "companies" ("id","name","subdomain","updatedAt") VALUES ($1,$2,$3,CURRENT_TIMESTAMP)',
+      'INSERT INTO "companies" ("id","name","subdomain","status","updatedAt") VALUES ($1,$2,$3,\'pending\',CURRENT_TIMESTAMP)',
       companyId,
       'Auth lifecycle test company',
       `auth-lifecycle-${suffix}`,
     );
     await client.$executeRawUnsafe(
       `INSERT INTO "users" ("id","email","passwordHash","name","role","status","companyId","updatedAt")
-       VALUES ($1,$2,'','Lifecycle User','TECHNICIAN','PENDING',$3,CURRENT_TIMESTAMP)`,
+       VALUES ($1,$2,'self-registration-hash','Lifecycle User','ADMIN','PENDING',$3,CURRENT_TIMESTAMP)`,
       userId,
       email,
       companyId,
@@ -82,6 +82,10 @@ integrationDescribe('auth/email lifecycle PostgreSQL contract (opt-in)', () => {
       return confirmInvitationInTransaction(tx, locked, rawToken, new Date());
     });
     expect(verified).toBe(true);
+    const activated = await client.user.findUnique({ where: { id: userId }, select: { status: true, emailVerified: true } });
+    expect(activated).toEqual({ status: 'APPROVED', emailVerified: true });
+    const company = await client.company.findUnique({ where: { id: companyId }, select: { status: true, isActive: true } });
+    expect(company).toEqual({ status: 'active', isActive: true });
     const replay = await client.$transaction(async (tx: any) => {
       const locked = await tx.user.findUnique({ where: { id: userId } });
       return confirmInvitationInTransaction(tx, locked, rawToken, new Date());

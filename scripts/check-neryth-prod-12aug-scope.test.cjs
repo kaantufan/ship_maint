@@ -456,6 +456,25 @@ test('claim scanner resolves literal-concatenated public claims', () => {
     assert.match(result.stderr, /UNVERIFIED_CLAIM_OFFLINE/);
 });
 
+test('claim scanner fails closed for a direct rendered variable concatenation', () => {
+    const { root, base } = fixture();
+    write(
+        root,
+        'frontend/src/pages/DirectRuntimeConcat.tsx',
+        [
+            'const left = "off";',
+            'const right = "line";',
+            'export const DirectRuntimeConcat = () => <p>{left + right}</p>;',
+            '',
+        ].join('\n'),
+    );
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /UNPARSEABLE_PUBLIC_SURFACE/);
+});
+
 test('claim scanner fails closed for a non-literal join separator', () => {
     const { root, base } = fixture();
     write(
@@ -482,3 +501,151 @@ test('claim scanner fails closed for a template-literal join separator', () => {
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, /UNPARSEABLE_PUBLIC_SURFACE/);
 });
+
+test('claim scanner fails closed for variable and template-expression public composition', () => {
+    const { root, base } = fixture();
+    write(
+        root,
+        'frontend/src/pages/RuntimeComposedClaim.tsx',
+        [
+            'const prefix = "off";',
+            'const suffix = "line";',
+            'const headline = `${prefix}${suffix}`;',
+            'export const RuntimeComposedClaim = () => <p>{headline}</p>;',
+            '',
+        ].join('\n'),
+    );
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /UNPARSEABLE_PUBLIC_SURFACE/);
+});
+
+test('claim scanner permits internal UI templates that are not rendered public copy', () => {
+    const { root, base } = fixture();
+    write(
+        root,
+        'frontend/src/pages/ImplementationTemplate.tsx',
+        [
+            'const prefix = "off";',
+            'const suffix = "line";',
+            'const internalId = `${prefix}-${suffix}`;',
+            'export const ImplementationTemplate = () => <p id={internalId}>Ready</p>;',
+            '',
+        ].join('\n'),
+    );
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+});
+
+test('scope checker ignores optional peer lockfile metadata without an installed edge runtime', () => {
+    const { root, base } = fixture();
+    write(root, 'shared/package-lock.json', JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+            '': {
+                devDependencies: { vitest: '^3.2.6' },
+                peerDependencies: {
+                    '@edge-runtime/vm': '*',
+                    mqtt: '*',
+                    stripe: '*',
+                    'whatsapp-web.js': '*',
+                    'telemetry-client': '*',
+                    '@aws-sdk/client-textract': '*',
+                },
+                peerDependenciesMeta: {
+                    '@edge-runtime/vm': { optional: true },
+                    mqtt: { optional: true },
+                    stripe: { optional: true },
+                    'whatsapp-web.js': { optional: true },
+                    'telemetry-client': { optional: true },
+                    '@aws-sdk/client-textract': { optional: true },
+                },
+            },
+        },
+    }, null, 2));
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+});
+
+test('scope checker rejects a direct lockfile edge runtime dependency', () => {
+    const { root, base } = fixture();
+    write(root, 'shared/package-lock.json', JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+            '': { dependencies: { '@edge-runtime/vm': '^2.0.0' } },
+            'node_modules/@edge-runtime/vm': { version: '2.0.0' },
+        },
+    }, null, 2));
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /EXCLUDED_EDGE_SENSOR_RUNTIME/);
+});
+
+test('scope checker rejects a direct package.json edge runtime dependency', () => {
+    const { root, base } = fixture();
+    write(root, 'shared/package.json', JSON.stringify({ dependencies: { '@edge-runtime/vm': '^2.0.0' } }, null, 2));
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /EXCLUDED_EDGE_SENSOR_RUNTIME/);
+});
+
+test('scope checker rejects an installed lockfile edge runtime even without a direct root dependency', () => {
+    const { root, base } = fixture();
+    write(root, 'shared/package-lock.json', JSON.stringify({
+        lockfileVersion: 3,
+        packages: { '': {}, 'node_modules/@edge-runtime/vm': { version: '2.0.0' } },
+    }, null, 2));
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /EXCLUDED_EDGE_SENSOR_RUNTIME/);
+});
+
+const lockfileExclusionFixtures = [
+    ['WhatsApp', 'whatsapp-web.js', 'EXCLUDED_WHATSAPP'],
+    ['payment provider', 'stripe', 'EXCLUDED_BILLING_PROVIDER'],
+    ['invoice automation', 'invoice-automation', 'EXCLUDED_INVOICE_AUTOMATION'],
+    ['paywall', 'paywall', 'EXCLUDED_PAYWALL'],
+    ['telemetry client', 'telemetry-client', 'EXCLUDED_TELEMETRY_INGEST'],
+    ['Textract OCR', '@aws-sdk/client-textract', 'EXCLUDED_OCR_MODEL'],
+    ['sensor runtime', 'mqtt', 'EXCLUDED_EDGE_SENSOR_RUNTIME'],
+];
+
+for (const [name, packageName, expectedCode] of lockfileExclusionFixtures) {
+    test(`scope checker rejects a direct lockfile ${name} dependency`, () => {
+        const { root, base } = fixture();
+        write(root, 'shared/package-lock.json', JSON.stringify({
+            lockfileVersion: 3,
+            packages: { '': { dependencies: { [packageName]: '^1.0.0' } } },
+        }, null, 2));
+
+        const result = runChecker(root, base);
+
+        assert.equal(result.status, 1, result.stdout);
+        assert.match(result.stderr, new RegExp(expectedCode));
+    });
+
+    test(`scope checker rejects an installed lockfile ${name} dependency`, () => {
+        const { root, base } = fixture();
+        write(root, 'shared/package-lock.json', JSON.stringify({
+            lockfileVersion: 3,
+            packages: { '': {}, [`node_modules/${packageName}`]: { version: '1.0.0' } },
+        }, null, 2));
+
+        const result = runChecker(root, base);
+
+        assert.equal(result.status, 1, result.stdout);
+        assert.match(result.stderr, new RegExp(expectedCode));
+    });
+}

@@ -50,8 +50,11 @@ import {
     confirmSecurityEventInTransaction,
     digestSecurityActionToken,
     prepareSecurityAction,
+    queueEmailChangeSecurityEvents,
+    queuePasswordChangedSecurityEvent,
     queuePasswordResetSecurityEvent,
     SECURITY_PASSWORD_RESET,
+    SECURITY_EMAIL_CHANGE_NEW,
     verifySecurityActionToken,
 } from '../services/securityEventOutboxService';
 
@@ -1072,7 +1075,7 @@ router.post('/change-password',
 
                 await tx.user.update({
                     where: { id: user.id },
-                    data: { passwordHash: newPasswordHash },
+                    data: { passwordHash: newPasswordHash, securityVersion: { increment: 1 } },
                 });
                 await tx.refreshToken.updateMany({
                     where: { userId: user.id, companyId: user.companyId, revokedAt: null },
@@ -1081,6 +1084,10 @@ router.post('/change-password',
                 await tx.deviceSession.updateMany({
                     where: { userId: user.id, companyId: user.companyId, isActive: true },
                     data: { isActive: false },
+                });
+                await queuePasswordChangedSecurityEvent(tx, {
+                    companyId: user.companyId,
+                    recipientId: user.id,
                 });
             });
             invalidateUserCache(user.id);
@@ -1112,15 +1119,255 @@ router.post('/change-password',
 );
 
 // ============================================
+// CHANGE EMAIL — password step-up, pending address, two durable intents
+// ============================================
+router.post('/change-email',
+    authenticate,
+    body('currentPassword').isLength({ min: 8, max: 128 }).custom(isBcryptCompatiblePassword),
+    body('newEmail').isString().isLength({ min: 3, max: 320 }),
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json(buildErrorResponse('INVALID_EMAIL_CHANGE', 'A valid password and email are required'));
+                return;
+            }
+            const { currentPassword } = req.body;
+            const newEmail = canonicalizeEmail(req.body?.newEmail);
+            if (!isBcryptCompatiblePassword(currentPassword) || !newEmail) {
+                res.status(400).json(buildErrorResponse('INVALID_EMAIL_CHANGE', 'A valid password and email are required'));
+                return;
+            }
+
+            const db = getTenantPrisma(req.user!.companyId);
+            const result = await db.$transaction(async (tx: any) => {
+                await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "users"
+                    WHERE "companyId" = ${req.user!.companyId}
+                      AND "id" = ${req.user!.id}
+                    FOR UPDATE
+                `);
+                const current = await tx.user.findFirst({
+                    where: { id: req.user!.id, companyId: req.user!.companyId, _includeDeleted: true },
+                    select: {
+                        id: true,
+                        companyId: true,
+                        email: true,
+                        passwordHash: true,
+                        isActive: true,
+                        deletedAt: true,
+                        updatedAt: true,
+                        pendingEmail: true,
+                        pendingEmailChangeIntentId: true,
+                    },
+                });
+                if (!current || !current.isActive || current.deletedAt !== null) {
+                    throw Object.assign(new Error('Account unavailable'), { code: 'ACCOUNT_UNAVAILABLE' });
+                }
+                if (!(await bcrypt.compare(currentPassword, current.passwordHash))) {
+                    throw Object.assign(new Error('Current password is incorrect'), { code: 'CURRENT_PASSWORD_INVALID' });
+                }
+                if (newEmail === current.email) {
+                    throw Object.assign(new Error('New email must be different'), { code: 'EMAIL_UNCHANGED' });
+                }
+                const existing = await tx.user.findFirst({
+                    where: {
+                        companyId: current.companyId,
+                        email: newEmail,
+                        id: { not: current.id },
+                        _includeDeleted: true,
+                    },
+                    select: { id: true },
+                });
+                if (existing) throw Object.assign(new Error('Email already in use'), { code: 'EMAIL_IN_USE' });
+
+                const now = new Date();
+                const intent = prepareSecurityAction({
+                    purpose: 'email-change',
+                    companyId: current.companyId,
+                    userId: current.id,
+                    subjectId: current.id,
+                    now,
+                });
+                if (current.pendingEmailChangeIntentId) {
+                    await tx.notificationOutbox.updateMany({
+                        where: {
+                            companyId: current.companyId,
+                            recipientId: current.id,
+                            eventType: { in: ['SECURITY_EMAIL_CHANGE_NEW', 'SECURITY_EMAIL_CHANGE_OLD'] },
+                            invitationId: current.pendingEmailChangeIntentId,
+                            status: { in: ['PENDING', 'QUARANTINED'] },
+                        },
+                        data: {
+                            status: 'DEAD_LETTER',
+                            deliveryStatus: 'EXPIRED',
+                            deliveryStatusAt: now,
+                            processedAt: now,
+                            lastError: 'SECURITY_ACTION_SUPERSEDED',
+                        },
+                    });
+                }
+                await tx.user.update({
+                    where: { id: current.id },
+                    data: {
+                        pendingEmail: newEmail,
+                        pendingEmailChangeToken: intent.tokenDigest,
+                        pendingEmailChangeExpires: intent.expiresAt,
+                        pendingEmailChangeIntentId: intent.intentId,
+                    },
+                });
+                const outbox = await queueEmailChangeSecurityEvents(tx, {
+                    companyId: current.companyId,
+                    recipientId: current.id,
+                    oldEmail: current.email,
+                    newEmail,
+                    intentId: intent.intentId,
+                    expiresAt: intent.expiresAt,
+                    now,
+                });
+                return { intent, outbox };
+            });
+
+            res.status(202).json({
+                success: true,
+                message: 'Confirm the new email address to complete the change.',
+                data: {
+                    pendingEmail: newEmail,
+                    delivery: { status: 'QUEUED', intents: 2, outboxIds: result.outbox },
+                },
+            });
+        } catch (error: any) {
+            if (error?.code === 'CURRENT_PASSWORD_INVALID') {
+                res.status(401).json(buildErrorResponse('CURRENT_PASSWORD_INVALID', 'Current password is incorrect'));
+                return;
+            }
+            if (error?.code === 'EMAIL_IN_USE') {
+                res.status(409).json(buildErrorResponse('EMAIL_IN_USE', 'That email is already in use'));
+                return;
+            }
+            if (error?.code === 'EMAIL_UNCHANGED') {
+                res.status(409).json(buildErrorResponse('EMAIL_UNCHANGED', 'New email must be different'));
+                return;
+            }
+            res.status(500).json(buildErrorResponse('CHANGE_EMAIL_FAILED', 'Failed to start email change'));
+        }
+    },
+);
+
+// POST-only confirmation: opening a GET link never mutates identity state.
+router.post('/change-email/confirm',
+    body('token').isLength({ min: 32, max: 4096 }),
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json(buildErrorResponse('EMAIL_CHANGE_TOKEN_INVALID', 'Invalid or expired email change token'));
+                return;
+            }
+            const token = req.body?.token;
+            const claims = verifySecurityActionToken(token, 'email-change');
+            if (!claims || (req.tenantId && req.tenantId !== claims.companyId)) {
+                res.status(400).json(buildErrorResponse('EMAIL_CHANGE_TOKEN_INVALID', 'Invalid or expired email change token'));
+                return;
+            }
+            const db = getTenantPrisma(claims.companyId);
+            const confirmed = await db.$transaction(async (tx: any) => {
+                await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "users"
+                    WHERE "companyId" = ${claims.companyId}
+                      AND "id" = ${claims.userId}
+                    FOR UPDATE
+                `);
+                const current = await tx.user.findFirst({
+                    where: { id: claims.userId, companyId: claims.companyId, _includeDeleted: true },
+                    select: {
+                        id: true,
+                        companyId: true,
+                        email: true,
+                        isActive: true,
+                        deletedAt: true,
+                        pendingEmail: true,
+                        pendingEmailChangeToken: true,
+                        pendingEmailChangeExpires: true,
+                        pendingEmailChangeIntentId: true,
+                    },
+                });
+                if (
+                    !current
+                    || !current.isActive
+                    || current.deletedAt !== null
+                    || !current.pendingEmail
+                    || current.pendingEmailChangeIntentId !== claims.intentId
+                    || current.pendingEmailChangeToken !== digestSecurityActionToken(token)
+                    || !current.pendingEmailChangeExpires
+                    || current.pendingEmailChangeExpires.getTime() !== claims.expiresAt
+                    || current.pendingEmailChangeExpires <= new Date()
+                ) return false;
+                const duplicate = await tx.user.findFirst({
+                    where: {
+                        companyId: current.companyId,
+                        email: current.pendingEmail,
+                        id: { not: current.id },
+                        _includeDeleted: true,
+                    },
+                    select: { id: true },
+                });
+                if (duplicate) return false;
+                await tx.user.update({
+                    where: { id: current.id },
+                    data: {
+                        email: current.pendingEmail,
+                        emailVerified: true,
+                        pendingEmail: null,
+                        pendingEmailChangeToken: null,
+                        pendingEmailChangeExpires: null,
+                        pendingEmailChangeIntentId: null,
+                        securityVersion: { increment: 1 },
+                    },
+                });
+                await tx.refreshToken.updateMany({
+                    where: { userId: current.id, companyId: current.companyId, revokedAt: null },
+                    data: { revokedAt: new Date() },
+                });
+                await tx.deviceSession.updateMany({
+                    where: { userId: current.id, companyId: current.companyId, isActive: true },
+                    data: { isActive: false },
+                });
+                await confirmSecurityEventInTransaction(tx, {
+                    companyId: current.companyId,
+                    recipientId: current.id,
+                    eventType: SECURITY_EMAIL_CHANGE_NEW,
+                    intentId: claims.intentId,
+                });
+                return true;
+            });
+            if (!confirmed) {
+                res.status(400).json(buildErrorResponse('EMAIL_CHANGE_TOKEN_INVALID', 'Invalid or expired email change token'));
+                return;
+            }
+            invalidateUserCache(claims.userId);
+            disconnectPersonnelSockets(claims.companyId, [claims.userId], 'email-changed');
+            res.json({ success: true, message: 'Email address changed successfully. Please sign in again.' });
+        } catch (error) {
+            logger.error('Email change confirmation error', { error });
+            res.status(500).json(buildErrorResponse('CHANGE_EMAIL_FAILED', 'Failed to confirm email change'));
+        }
+    },
+);
+
+// ============================================
 // VERIFY EMAIL (GET) — Redirect to frontend SPA for token handling
 // If a user clicks the email link and it hits the API instead of frontend,
 // redirect them to the correct frontend URL
 // ============================================
 router.get('/verify-email', (req: Request, res: Response) => {
     const token = req.query.token as string;
+    const purpose = req.query.purpose === 'email-change' ? '&purpose=email-change' : '';
     const frontendUrl = process.env.APP_URL || 'http://localhost:5173';
     if (token) {
-        res.redirect(`${frontendUrl}/verify-email?token=${token}`);
+        res.redirect(`${frontendUrl}/verify-email?token=${encodeURIComponent(token)}${purpose}`);
     } else {
         res.redirect(`${frontendUrl}/login`);
     }
@@ -1229,6 +1476,16 @@ router.post('/verify-email',
                 return;
             }
             invalidateUserCache(verifiedState.id);
+
+            if (verifiedState.status === UserStatus.APPROVED) {
+                logger.info('Email verified, self-registration activated', { userId: verifiedState.id });
+                res.json({
+                    success: true,
+                    message: 'Email verified. Your account is now active; please sign in.',
+                    active: true,
+                });
+                return;
+            }
 
             const setupToken = jwt.sign(
                 {

@@ -277,6 +277,8 @@
       "pleaseWait": "Veuillez patienter un instant.",
       "successTitle": "Configuration du compte terminée",
       "successDesc": "Votre adresse e-mail est vérifiée et votre mot de passe est défini. Vous pouvez maintenant vous connecter.",
+      "emailChangeSuccessTitle": "Adresse e-mail modifiée",
+      "emailChangeSuccessDesc": "Votre nouvelle adresse e-mail est confirmée. Veuillez vous reconnecter.",
       "goToLogin": "Accéder à la connexion",
       "failedTitle": "Échec de la vérification",
       "passwordTitle": "Créez votre mot de passe",
@@ -2236,8 +2238,8 @@
     "body": "Une nouvelle version est prête. Redémarrez pour mettre à jour.",
     "update": "Mettre à jour",
     "notNow": "Pas maintenant",
-    "offlineTitle": "Prêt hors ligne",
-    "offlineBody": "L'application peut également fonctionner sans internet."
+    "offlineTitle": "Mise à jour disponible",
+    "offlineBody": "Installez cette mise à jour pour utiliser la dernière version."
   },
   "feedback": {
     "title": "Envoyer un commentaire",

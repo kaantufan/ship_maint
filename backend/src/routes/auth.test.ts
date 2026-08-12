@@ -1711,7 +1711,7 @@ describe('Auth Routes', () => {
             expect(mockPrisma.user.update).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 'user-1' },
-                    data: { passwordHash: 'new-hashed-password' }})
+                    data: expect.objectContaining({ passwordHash: 'new-hashed-password' }) })
             );
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
                 where: { userId: 'user-1', companyId: 'company-1', revokedAt: null },
@@ -1740,6 +1740,59 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(500);
             expect(res.body.error.message).toBe('Failed to change password');
+        });
+    });
+
+    describe('POST /change-email', () => {
+        it('requires password step-up and queues exactly two purpose-bound intents', async () => {
+            const handler = getHandler('post', '/change-email');
+            const user = buildMockDbUser({ email: 'old@example.com', passwordHash: 'old-hash' });
+            mockPrisma.user.findFirst
+                .mockResolvedValueOnce(user)
+                .mockResolvedValueOnce(null);
+            mockBcrypt.compare.mockResolvedValue(true);
+            const req = createMockReq({
+                method: 'POST',
+                user: createMockUser({ id: user.id, companyId: user.companyId }),
+                body: { currentPassword: 'StrongPassword1', newEmail: ' New+Ops@Example.com ' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(202);
+            expect(res.body.data.pendingEmail).toBe('new+ops@example.com');
+            expect(mockPrisma.user.update).toHaveBeenCalledWith(expect.objectContaining({
+                where: { id: user.id },
+                data: expect.objectContaining({
+                    pendingEmail: 'new+ops@example.com',
+                    pendingEmailChangeToken: expect.stringMatching(/^[0-9a-f]{64}$/),
+                    pendingEmailChangeIntentId: expect.any(String),
+                }),
+            }));
+            expect(mockPrisma.notificationOutbox.create).toHaveBeenCalledTimes(2);
+            expect(mockPrisma.notificationOutbox.create.mock.calls.map((call: any[]) => call[0].data.eventType)).toEqual([
+                'SECURITY_EMAIL_CHANGE_NEW',
+                'SECURITY_EMAIL_CHANGE_OLD',
+            ]);
+        });
+
+        it('rejects an email change without a valid step-up password', async () => {
+            const handler = getHandler('post', '/change-email');
+            mockPrisma.user.findFirst.mockResolvedValue(buildMockDbUser());
+            mockBcrypt.compare.mockResolvedValue(false);
+            const req = createMockReq({
+                method: 'POST',
+                user: createMockUser(),
+                body: { currentPassword: 'WrongPassword1', newEmail: 'new@example.com' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error.code).toBe('CURRENT_PASSWORD_INVALID');
+            expect(mockPrisma.notificationOutbox.create).not.toHaveBeenCalled();
         });
     });
 

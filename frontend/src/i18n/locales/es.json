@@ -277,6 +277,8 @@
       "pleaseWait": "Espera un momento.",
       "successTitle": "Configuración de la cuenta completada",
       "successDesc": "Tu correo electrónico está verificado y tu contraseña está configurada. Ya puedes iniciar sesión.",
+      "emailChangeSuccessTitle": "Correo electrónico cambiado",
+      "emailChangeSuccessDesc": "Tu nueva dirección de correo está confirmada. Inicia sesión de nuevo.",
       "goToLogin": "Ir al inicio de sesión",
       "failedTitle": "Verificación fallida",
       "passwordTitle": "Crea tu contraseña",
@@ -2236,8 +2238,8 @@
     "body": "Hay una nueva versión lista. Reinicie para actualizar.",
     "update": "Actualizar",
     "notNow": "Ahora no",
-    "offlineTitle": "Listo sin conexión",
-    "offlineBody": "La aplicación también puede funcionar sin conexión a internet."
+    "offlineTitle": "Actualización disponible",
+    "offlineBody": "Instala esta actualización para usar la última versión."
   },
   "feedback": {
     "title": "Enviar comentarios",

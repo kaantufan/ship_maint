@@ -277,6 +277,8 @@
       "pleaseWait": "Bitte warten Sie einen Moment.",
       "successTitle": "Kontoeinrichtung abgeschlossen",
       "successDesc": "Ihre E-Mail-Adresse wurde bestätigt und Ihr Passwort festgelegt. Sie können sich jetzt anmelden.",
+      "emailChangeSuccessTitle": "E-Mail-Adresse geändert",
+      "emailChangeSuccessDesc": "Ihre neue E-Mail-Adresse ist bestätigt. Bitte melden Sie sich erneut an.",
       "goToLogin": "Zur Anmeldung",
       "failedTitle": "Verifizierung fehlgeschlagen",
       "passwordTitle": "Erstellen Sie Ihr Passwort",
@@ -2236,8 +2238,8 @@
     "body": "Eine neue Version ist bereit. Neu starten, um zu aktualisieren.",
     "update": "Aktualisieren",
     "notNow": "Nicht jetzt",
-    "offlineTitle": "Offline verfügbar",
-    "offlineBody": "Die App funktioniert auch ohne Internet."
+    "offlineTitle": "Update verfügbar",
+    "offlineBody": "Installieren Sie dieses Update, um die neueste Version zu verwenden."
   },
   "feedback": {
     "title": "Feedback senden",

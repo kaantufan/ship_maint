@@ -321,6 +321,8 @@
       "pleaseWait": "Please wait a moment.",
       "successTitle": "Account Setup Complete",
       "successDesc": "Your email is verified and your password is set. You can now sign in.",
+      "emailChangeSuccessTitle": "Email address changed",
+      "emailChangeSuccessDesc": "Your new email address is confirmed. Please sign in again.",
       "goToLogin": "Go to Login",
       "failedTitle": "Verification Failed",
       "passwordTitle": "Create Your Password",
@@ -2270,8 +2272,8 @@
     "body": "A new version is ready. Restart to update.",
     "update": "Update",
     "notNow": "Not Now",
-    "offlineTitle": "Offline Ready",
-    "offlineBody": "The app can also work without internet."
+    "offlineTitle": "Update Available",
+    "offlineBody": "Install this update to use the latest version."
   },
   "feedback": {
     "title": "Send Feedback",

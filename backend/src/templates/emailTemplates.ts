@@ -10,6 +10,10 @@ export type EmailTemplateId =
   | 'SECURITY_PASSWORD_RESET'
   | 'SECURITY_NEW_DEVICE_LOGIN'
   | 'SECURITY_DEVICE_DELETION_CONFIRMATION'
+  | 'SECURITY_PASSWORD_CHANGED'
+  | 'SECURITY_EMAIL_CHANGE_NEW'
+  | 'SECURITY_EMAIL_CHANGE_OLD'
+  | 'SECURITY_ACCOUNT_DEACTIVATED'
   | 'WO_ASSIGNED'
   | 'WO_COMPLETED'
   | 'WO_OVERDUE'
@@ -242,6 +246,37 @@ function renderDeviceDeletionConfirmation(data: Record<string, any>): EmailTempl
     html: wrapHtml(subject, body),
     text: `Hi ${userName}, confirm removal of your ${deviceType} using ${browser} on ${os}: ${confirmUrl}. Expires in ${expiresIn}.`,
   };
+}
+
+function renderPasswordChanged(data: Record<string, any>): EmailTemplateResult {
+  const userName = String(data.userName || 'there');
+  const subject = 'Your Neryth password was changed';
+  const body = `${heading('Password Changed')}${paragraph(`Hi ${escapeHtml(userName)},`)}${paragraph('Your Neryth password was changed and all existing sessions were signed out. If you did not make this change, contact your administrator immediately.')}`;
+  return { subject, html: wrapHtml(subject, body), text: `Hi ${userName}, your Neryth password was changed and existing sessions were signed out. If this was not you, contact your administrator immediately.` };
+}
+
+function renderEmailChangeNew(data: Record<string, any>): EmailTemplateResult {
+  const userName = String(data.userName || 'there');
+  const confirmUrl = String(data.confirmUrl || '');
+  const expiresIn = String(data.expiresIn || '1 hour');
+  const subject = 'Confirm your new Neryth email address';
+  const body = `${heading('Confirm Email Change')}${paragraph(`Hi ${escapeHtml(userName)},`)}${paragraph('Confirm this email address to finish changing the email on your Neryth account.')}${confirmUrl ? actionButton(confirmUrl, 'Confirm New Email') : ''}${paragraph(`This link expires in <strong>${escapeHtml(expiresIn)}</strong>.`)}`;
+  return { subject, html: wrapHtml(subject, body), text: `Hi ${userName}, confirm your new Neryth email address: ${confirmUrl}. Expires in ${expiresIn}.` };
+}
+
+function renderEmailChangeOld(data: Record<string, any>): EmailTemplateResult {
+  const userName = String(data.userName || 'there');
+  const newEmail = String(data.newEmail || 'the requested address');
+  const subject = 'A Neryth email change was requested';
+  const body = `${heading('Email Change Requested')}${paragraph(`Hi ${escapeHtml(userName)},`)}${paragraph(`Someone requested to change the email address on your Neryth account to <strong>${escapeHtml(newEmail)}</strong>. The change will only complete after the new address is confirmed.`)}${paragraph('If you did not request this, reset your password and contact your administrator immediately.')}`;
+  return { subject, html: wrapHtml(subject, body), text: `A Neryth email change to ${newEmail} was requested for your account. If this was not you, reset your password and contact your administrator.` };
+}
+
+function renderAccountDeactivated(data: Record<string, any>): EmailTemplateResult {
+  const userName = String(data.userName || 'there');
+  const subject = 'Your Neryth account was deactivated';
+  const body = `${heading('Account Deactivated')}${paragraph(`Hi ${escapeHtml(userName)},`)}${paragraph('Your Neryth account was deactivated. Existing sessions and devices were signed out. Contact your administrator if you believe this was a mistake.')}`;
+  return { subject, html: wrapHtml(subject, body), text: `Hi ${userName}, your Neryth account was deactivated and existing sessions/devices were signed out. Contact your administrator if this was a mistake.` };
 }
 
 function renderWoAssigned(data: Record<string, any>): EmailTemplateResult {
@@ -735,6 +770,10 @@ const templateRenderers: Record<EmailTemplateId, (data: Record<string, any>) => 
   SECURITY_PASSWORD_RESET: renderPasswordReset,
   SECURITY_NEW_DEVICE_LOGIN: renderNewDeviceLogin,
   SECURITY_DEVICE_DELETION_CONFIRMATION: renderDeviceDeletionConfirmation,
+  SECURITY_PASSWORD_CHANGED: renderPasswordChanged,
+  SECURITY_EMAIL_CHANGE_NEW: renderEmailChangeNew,
+  SECURITY_EMAIL_CHANGE_OLD: renderEmailChangeOld,
+  SECURITY_ACCOUNT_DEACTIVATED: renderAccountDeactivated,
   WO_ASSIGNED: renderWoAssigned,
   WO_COMPLETED: renderWoCompleted,
   WO_OVERDUE: renderWoOverdue,

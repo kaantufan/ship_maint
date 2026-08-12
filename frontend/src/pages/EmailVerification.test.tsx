@@ -7,6 +7,7 @@ const { mockAuthAPI } = vi.hoisted(() => ({
     mockAuthAPI: {
         verifyEmail: vi.fn(),
         setPassword: vi.fn(),
+        confirmEmailChange: vi.fn(),
     },
 }));
 
@@ -28,6 +29,8 @@ const translations: Record<string, string> = {
     'auth.verifyEmail.pleaseWait': 'Please wait a moment.',
     'auth.verifyEmail.successTitle': 'Account Setup Complete',
     'auth.verifyEmail.successDesc': 'Your email is verified and your password is set. You can now sign in.',
+    'auth.verifyEmail.emailChangeSuccessTitle': 'Email address changed',
+    'auth.verifyEmail.emailChangeSuccessDesc': 'Your new email address is confirmed. Please sign in again.',
     'auth.verifyEmail.goToLogin': 'Go to Login',
     'auth.verifyEmail.failedTitle': 'Verification Failed',
     'auth.verifyEmail.passwordTitle': 'Create Your Password',
@@ -108,6 +111,7 @@ describe('EmailVerification onboarding', () => {
             expiresIn: 1800,
         });
         mockAuthAPI.setPassword.mockResolvedValue({ success: true });
+        mockAuthAPI.confirmEmailChange.mockResolvedValue({ success: true });
     });
 
     it('verifies once, requires password completion, and only then shows login success', async () => {
@@ -160,6 +164,15 @@ describe('EmailVerification onboarding', () => {
         expect(screen.getByText('No verification token was provided.')).toBeInTheDocument();
         expect(mockAuthAPI.verifyEmail).not.toHaveBeenCalled();
         expect(screen.queryByLabelText('New password')).not.toBeInTheDocument();
+    });
+
+    it('uses explicit POST confirmation for an email-change link and never calls invitation verification', async () => {
+        mockAuthAPI.confirmEmailChange.mockResolvedValue({ success: true, message: 'Email address changed' });
+        renderPage('/verify-email?purpose=email-change&token=email-change-token');
+
+        expect(await screen.findByRole('heading', { name: 'Email address changed' })).toBeInTheDocument();
+        expect(mockAuthAPI.confirmEmailChange).toHaveBeenCalledWith('email-change-token');
+        expect(mockAuthAPI.verifyEmail).not.toHaveBeenCalled();
     });
 
     it('does not claim success when verification returns no setup token', async () => {

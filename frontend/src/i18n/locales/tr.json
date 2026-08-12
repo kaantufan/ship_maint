@@ -321,6 +321,8 @@
       "pleaseWait": "Lütfen bir an bekleyin.",
       "successTitle": "Hesap Kurulumu Tamamlandı",
       "successDesc": "E-posta adresiniz doğrulandı ve şifreniz ayarlandı. Artık giriş yapabilirsiniz.",
+      "emailChangeSuccessTitle": "E-posta adresi değiştirildi",
+      "emailChangeSuccessDesc": "Yeni e-posta adresiniz doğrulandı. Lütfen tekrar giriş yapın.",
       "goToLogin": "Girişe Git",
       "failedTitle": "Doğrulama Başarısız",
       "passwordTitle": "Şifrenizi Oluşturun",
@@ -2270,8 +2272,8 @@
     "body": "Yeni bir sürüm hazır. Güncellemek için yeniden başlatın.",
     "update": "Güncelle",
     "notNow": "Şimdi değil",
-    "offlineTitle": "Çevrimdışı Hazır",
-    "offlineBody": "Uygulama internet olmadan da çalışabilir."
+    "offlineTitle": "Güncelleme Mevcut",
+    "offlineBody": "En son sürümü kullanmak için bu güncellemeyi yükleyin."
   },
   "feedback": {
     "title": "Geri Bildirim Gönder",
