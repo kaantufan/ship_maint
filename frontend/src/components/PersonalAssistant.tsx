@@ -16,6 +16,7 @@ import {
     toStoragePrincipal,
     writePrincipalValue,
 } from '../lib/principalStorage';
+import { isOnboardingSkipped } from '../hooks/useOnboarding';
 
 interface QuickAction {
     icon: React.ElementType;
@@ -41,6 +42,10 @@ export default function PersonalAssistant() {
         setVisible(false);
         setDontShowAgain(false);
         if (!principal) return;
+        // The dashboard tour and this greeting are both modal experiences.
+        // Never mount them concurrently: overlapping portals break focus,
+        // obscure contrast evaluation, and present two competing dialogs.
+        if (!isOnboardingSkipped(principal)) return;
 
         const skipGreeting = readPrincipalValue<boolean>(
             `${PRINCIPAL_STORAGE_NAMESPACE.assistantGreeting}:skip`,

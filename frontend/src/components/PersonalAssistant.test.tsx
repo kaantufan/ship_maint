@@ -6,6 +6,9 @@ const storage = vi.hoisted(() => ({
     read: vi.fn(),
     write: vi.fn(),
 }));
+const onboarding = vi.hoisted(() => ({
+    isOnboardingComplete: true,
+}));
 
 vi.mock('framer-motion', () => ({
     AnimatePresence: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -20,6 +23,9 @@ vi.mock('react-i18next', () => ({
     useTranslation: () => ({
         t: (key: string, options?: { name?: string }) => options?.name ? `${key}:${options.name}` : key,
     }),
+}));
+vi.mock('../hooks/useOnboarding', () => ({
+    isOnboardingSkipped: () => onboarding.isOnboardingComplete,
 }));
 
 import PersonalAssistant from './PersonalAssistant';
@@ -59,6 +65,7 @@ function renderAssistant() {
 describe('PersonalAssistant principal-scoped greeting', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        onboarding.isOnboardingComplete = true;
         useAuthStore.setState({ user, isAuthenticated: true });
         storage.read.mockImplementation((_namespace: string, _principal: unknown, area?: string) => area === 'session' ? null : null);
         storage.write.mockReturnValue(true);
@@ -108,5 +115,14 @@ describe('PersonalAssistant principal-scoped greeting', () => {
         renderAssistant();
         expect(screen.queryByText(/welcome\.greeting/)).not.toBeInTheDocument();
         expect(storage.read).not.toHaveBeenCalled();
+    });
+
+    it('does not stack the greeting dialog behind an incomplete onboarding tour', () => {
+        onboarding.isOnboardingComplete = false;
+
+        renderAssistant();
+
+        expect(screen.queryByText(/welcome\.greeting/)).not.toBeInTheDocument();
+        expect(storage.write).not.toHaveBeenCalled();
     });
 });
