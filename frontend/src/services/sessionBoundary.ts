@@ -59,8 +59,16 @@ export function clearPrincipalContext(): void {
 // Facility changes are an authorization boundary for browser offline data.
 // Keep this subscription here rather than in the facility store so the store
 // remains a pure selection primitive and the offline cleanup is centralized.
-let observedFacilityId = useFacilityStore.getState().currentFacilityId;
-useFacilityStore.subscribe((state) => {
+// Some isolated consumers (and legacy test doubles) expose the Zustand
+// selector without the imperative API. The runtime store always provides both;
+// feature-detecting here keeps importing the boundary side-effect safe without
+// weakening cleanup when the real store is present.
+const facilityStoreApi = useFacilityStore as typeof useFacilityStore & {
+    getState?: () => { currentFacilityId?: string | null };
+    subscribe?: (listener: (state: { currentFacilityId?: string | null }) => void) => () => void;
+};
+let observedFacilityId = facilityStoreApi.getState?.().currentFacilityId;
+facilityStoreApi.subscribe?.((state) => {
     if (state.currentFacilityId === observedFacilityId) return;
     observedFacilityId = state.currentFacilityId;
     clearReadSnapshots();
