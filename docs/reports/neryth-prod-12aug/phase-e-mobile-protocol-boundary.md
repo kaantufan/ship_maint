@@ -1,123 +1,150 @@
-# Phase E — Mobile sync and attachment protocol boundary
+# Phase E — Mobile server protocol boundary re-gate
 
-**Status:** `BLOCKED_MOBILE_PROTOCOL_NOT_IN_PRODUCT`
+**Status:** `BLOCKED_EVIDENCE_UNAVAILABLE`
 
-This is a source-only audit for Tasks 16–17. No mobile code, migration, route,
-worker, provider, or test was copied or merged into the product branch.
+**Reviewed implementation source:** `017c5cab88fe43e9338c72baceb30d7d68dcbc32`
 
-## Exact revisions audited
+**Scope:** Tasks 16–17 server/shared protocol only
 
-| Repository | Branch | HEAD | Relation |
-| --- | --- | --- | --- |
-| Product | `codex/Neryth_prod_12Aug` | `9b4ce158d4ff8406036f118592c45c649a2d2c43` | audit target |
-| Mobile source | `codex/mobile-app-v1` | `d77d1a242014c0ab76dcab5fffce242cfd13a26a` | `server_switch...mobile`: 46 base-only / 120 mobile-only |
+The earlier absence report is stale: the product now contains all 13 reviewed
+server/shared protocol paths and all 11 mobile migrations. File presence is not
+treated as acceptance. The boundary remains blocked because this repository has
+no tracked, hash-bound receipt for the focused tests and disposable PostgreSQL
+migration/race run.
 
-The mobile worktree also contains the pre-existing untracked duplicate
-`scripts/mobile-e2e/android-build-control 2.mjs`. It was not modified,
-archived, deleted, or used as product evidence.
+No database, Docker, browser, device, provider, remote, or production mutation
+was performed while producing this re-gate. No PASS claim is made here.
 
-## Exact mobile candidate SHAs
+## Reviewed integration lineage
 
-The checker records all 36 commits that touch the Task 16–17 protocol path
-families. A hardening commit cannot be silently omitted from a future partial
-cherry-pick.
+The checker requires every commit below to exist and remain reachable from the
+candidate HEAD. The reviewed implementation source must also remain an ancestor
+of both the tested product revision in the future receipt and the checked HEAD.
 
-```text
-shared:
-1967ddd0bcddce2ca99e2264d903dfd200ab8df1
-9dc995307e4ee439576e0b9f15b44e082ef94c9b
-36c58b34ed3d52a61ad7985044a9e7b5900290d2
-c6602b4d5722637b8d13ae8d81653202a6858dba
-c5005a3dc941bee075f97b7e5ee439f2a7080032
+| Commit | Purpose |
+| --- | --- |
+| `bb20f73e130ae597d5ae788f97d626ce2df8440d` | Shared mobile runtime contracts |
+| `46832e8888e95b587b1cf7d828ab94b0f93a9b08` | Tenant-safe auth/device contract and first mobile migration |
+| `4391e1efedc441e944d61ea698120d156bfed4f5` | Durable tenant sync server and sync migrations |
+| `d3d49d82719d61493f894478a169d1ba470e68d4` | Fenced attachment workflow and attachment migrations |
+| `7d3a449aa678986623545b56b2542d943a55dea0` | Disposable PostgreSQL attachment fencing harness |
+| `00563b0ded6e60601e78e2e091ba1971f09e2267` | Authorized field-operation boundary |
+| `26c71c3dd3ad54960e1c066f5d0ec6f573da572f` | Tenant-safe product integration merge |
 
-auth/device:
-5755ebd4255252b46d77529424ed250569d49f33
-262f2a1354638717c052988661f8be8948d3bec3
-60512c06d9f4de98ee4a05fd38ebe196543833d0
-589bbdc55a98f9cb7a5ee5614632af58bfdccd8d
-4aa0046d2071dabd0d791c9e6197f16d1e6b2ebc
+The source/mobile reference remains read-only at
+`d77d1a242014c0ab76dcab5fffce242cfd13a26a`. Its pre-existing untracked
+`scripts/mobile-e2e/android-build-control 2.mjs` duplicate was not read as
+evidence, modified, moved, deleted, staged, or committed.
 
-sync:
-ff7aa44a68f9a9dfad2dcc384266a711445a496d
-6bba176bf129c0d846760d4808a441dd06688c0b
-173914f21039c7dbd4d5bc9fdcc1bfac4528bb76
-8588522a8c1984859810adb22406be4833903481
-a18db0105f6a8e83e36ae4b75bf1334aaece2e28
-36c5e8dddca7cf86a58d4f16af1bbeaf42d19188
-807f6878b70d5c05cf8cfdcf5c45c7a4f364e5f9
-61ace236bc0240724412e12702e3f5db27c8e909
-74a800e3c0c01352617d3385e9c86d808e979950
-eb37918ad63c0dcf4f7a52ab25d9db8d205c218a
-1c2a7283fba55a0a87aad701aad5fc680dee0b1c
-f77a253a623c8a0c3606138c166c5c484ffbe734
+## Product tree integrity
 
-attachment:
-0ffe71efd04599177d3d5abb219c5994a3fdf88f
-ad402ef1bdad26e5531ee0d33933e492210ee4f2
-78ab982b4263752724a53ecd9ce32ba8f75e040a
-ec68259ec73b164daff207a39e5ed1c5749c7925
-71938b046fa8523973b8cb692a84eac5aa6a1640
-6731094e18dfc169accd8c734b52fa18d98eae9e
-56f286467f0b168115388a16279d9c83ba1e578d
-2895ac3223ca8ddd4271e103a81e159ef1265cad
-69158ba13ea8615f7e94c2ac952b441530508a16
-343320161296e67783251d1f1515798b405558bc
+At the reviewed implementation source the checker independently verifies:
 
-field operations:
-ddb8ca7ed547bd0c10a8112f1a226604c47080f3
-66af94f024a62adc00e6d6b693148f57d50f3e32
-067d2c23bfcd765bf7ad80315c62b4b664721984
-38f212aa7a565cdb91230d6eabda0ebf268ee03e
+| Boundary | Result | Aggregate SHA-256 |
+| --- | --- | --- |
+| 13 protocol source files | 13/13 regular, non-symlink, tracked, clean, exact digest | `b0a69ab59fb6fc24f69518109a21ee49431237497ec0941866dc3e97dc20f8fc` |
+| 11 mobile migration SQL files | 11/11 regular, non-symlink, tracked, clean, exact digest | `728a116036eb9ebd8bef3040a4e09bc480810e76c9143df3d769729ef91d5d85` |
+| Product migration directory | 63 total; the exact 11-entry mobile set is ordered from `20260804231000` through `20260805120000` | exact set/order required |
+
+Each individual path and digest is embedded in
+`scripts/check-mobile-protocol-boundary.cjs`. The gate recomputes the aggregate
+from the ordered `sha256 + two spaces + path + newline` manifest. It also reads
+the same blobs from the future receipt's `testedProductSha`; a receipt cannot
+bless a different historical tree and then pass on a later checkout.
+
+## Durable receipt required for closure
+
+The checker accepts only these tracked files:
+
+- `docs/reports/neryth-prod-12aug/phase-e-mobile-protocol-boundary.receipt.json`
+- `docs/reports/neryth-prod-12aug/phase-e-mobile-protocol-boundary.receipt.json.sha256`
+
+They are intentionally absent now because no durable Task 16–17 PostgreSQL
+receipt exists. Both files must be regular non-symlink Git files, clean at HEAD.
+The sidecar must contain exactly the SHA-256 of the JSON bytes, two spaces, the
+full repository-relative receipt path, and one trailing newline.
+
+The JSON contract is schema version 2 and fails closed unless it contains all of
+the following:
+
+1. `status: "PASS"`, a whole-second UTC `recordedAt`, the exact
+   `implementationSourceSha`, and a full `testedProductSha`. The tested SHA must
+   be a descendant of the reviewed implementation source and an ancestor of the
+   checked HEAD.
+2. The exact seven-commit lineage above, the ordered 13-path source manifest,
+   the ordered 11-path migration manifest, and both aggregate SHA-256 values.
+3. Exact-command receipts for `npm test --prefix shared` and the focused backend
+   mobile protocol suite. Each must be bound to `testedProductSha`, report PASS,
+   have a positive pass count, and have zero failures and zero skips.
+4. PASS receipts for `npm run check:raw-sql` and `npm run check:upsert`.
+5. Disposable `pgvector/pgvector:0.8.2-pg16-bookworm` / PostgreSQL 16 evidence
+   bound to `testedProductSha`; production database use must be false.
+6. Role readback with `rolsuper=false`, `rolbypassrls=false`,
+   `rolcreatedb=false`, and `rolcreaterole=false`.
+7. All 63 migrations applied with zero pending, the exact ordered 11 mobile
+   migrations and migration aggregate checksum, two successful migration
+   replays, a positive attachment-race pass count, and a positive tenant/facility
+   hostile pass count. Every evidence count must have zero failures and skips.
+8. Owner readback with zero foreign-row changes and zero remaining fixture rows;
+   database/container cleanup must both be true with zero owned resources left.
+
+The exact focused and PostgreSQL commands are exported by the checker so the
+receipt producer and validator cannot silently diverge. The PostgreSQL command
+for the existing real-race harness is:
+
+```bash
+cd backend && \
+  RUN_POSTGRES_INTEGRATION=1 \
+  NERYTH_MOBILE_ATTACHMENT_TRIGGER_TEST_DATABASE_URL="$DISPOSABLE_URL" \
+  npx vitest run \
+    src/__tests__/integration/mobile-attachment-trigger.postgres.test.ts \
+    --no-file-parallelism --maxWorkers=1
 ```
 
-## Product absence and external gates
+The future disposable runner must additionally record the role, migration,
+tenant/facility hostile, owner-readback, and cleanup values listed above. A
+console log, exit code, existing files, privileged PostgreSQL role, skipped test,
+or untracked JSON is insufficient.
 
-All 13 server/shared source paths named by the plan are absent from the
-product branch, including `mobile.ts`, the auth/authorization services, sync
-protocol/service/processor/worker, field operations, and attachment runtime /
-service. All 11 mobile migrations from
-`20260804231000_mobile_auth_device` through
-`20260805120000_mobile_attachment_late_recovery_fencing` are also absent.
-The product's generic `DeviceSession` and JSON attachment/evidence fields are
-not evidence of the missing device-bound sync/attachment protocol.
-
-| Gate | Result | Reason |
-| --- | --- | --- |
-| PostgreSQL migration replay / rollback | **SKIPPED** | No disposable PostgreSQL run was authorized or available for this audit |
-| Device/emulator offline convergence | **SKIPPED** | No device/emulator run was authorized or available |
-| Provider late-completion exercise | **SKIPPED** | No provider/runtime integration exists on the product branch |
-
-## Fail-closed risks
-
-- **Tenant isolation:** `TENANT_SCOPE_UNPROVEN` — no product mobile route or
-  service proves tenant-scoped Prisma access and principal re-authorization.
-- **Facility isolation:** `FACILITY_SCOPE_UNPROVEN` — no product integration
-  proves assigned-facility checks, facility revoke handling, or RBAC parity.
-- **Replay/idempotency:** `REPLAY_IDEMPOTENCY_UNPROVEN` — no product queue,
-  `clientMutationId` uniqueness, base-version conflict path, or replay rejection
-  can be exercised.
-- **Attachment races:** `ATTACHMENT_RACE_UNPROVEN` — no product
-  prepare/allocate/upload/complete fencing, provider timeout handling, late
-  completion ownership check, or lease-bounded orphan cleanup exists.
-
-These are blocking contract gaps, not claims that the mobile candidates are
-safe to merge as-is. A future integration must perform a three-way auth /
-tenant / facility diff, replay every migration on disposable PostgreSQL, and
-run the sync/attachment race tests before any route or worker promotion.
-
-## Machine-readable evidence
+After the real run, set `testedProductSha` to the exact clean revision that was
+tested, write the secret-free receipt, create the exact sidecar, commit both, and
+then run:
 
 ```bash
 node --test scripts/check-mobile-protocol-boundary.test.cjs
 node scripts/check-mobile-protocol-boundary.cjs
 ```
 
-The test suite passes. The checker exits non-zero by design and emits JSON with
-`status: "BLOCKED_MOBILE_PROTOCOL_NOT_IN_PRODUCT"`,
-`promotion_allowed: false`, all 36 candidate SHA attestations, 13 missing
-source paths, 11 missing migrations, explicit PostgreSQL/device skips, and the
-four blocking risk codes. Missing source roots or candidate SHAs produce
-`FAILED_GUARD`, never a green result.
+Until then the second command exits 1 with
+`status: "BLOCKED_EVIDENCE_UNAVAILABLE"`, `promotion_allowed: false`, and
+`release_allowed: false`.
 
-No deploy, DNS/provider/store action, database mutation, device mutation, or
-mobile checkout occurred.
+## Current verification
+
+| Gate | Current result |
+| --- | --- |
+| TDD RED checkpoint | EXPECTED FAIL — 4/7 before the evidence contract implementation |
+| Checker TDD suite | PASS — 9/9 |
+| JavaScript syntax | PASS — checker and test |
+| Product source integrity | VERIFIED — 13/13 |
+| Product mobile migration integrity | VERIFIED — 11/11, exact set/order/checksum |
+| Required lineage | VERIFIED — 7/7 reachable |
+| Durable focused-test/PostgreSQL receipt | **MISSING / BLOCKED** |
+| Database/device/provider mutation in this re-gate | NONE |
+
+## Residual native and release gates
+
+Even a future `PASS_SERVER_PROTOCOL_BOUNDARY` result permits only promotion of
+the scoped server protocol. It never sets `release_allowed: true`. The following
+remain external:
+
+- Native offline convergence and reconnect/replay behavior on real iOS and
+  Android devices.
+- Evidence upload/cancel/logout/facility-revoke/provider-late-completion behavior
+  through a real native client and approved disposable storage provider.
+- Clean Node 22.13 mobile/shared install and hooked build; the current mobile
+  runtime report records stale duplicate `@types` directories in the existing
+  checkout.
+- Supported JDK/Android SDK/ADB and clean Gradle/Xcode native builds.
+- Signed AAB/IPA, artifact attestation, physical-device acceptance, capacity,
+  and App Store/Play Store submission/review.
