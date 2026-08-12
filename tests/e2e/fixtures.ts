@@ -372,7 +372,7 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
 }
 
 export async function selectAuditFacility(page: Page, sector: string): Promise<string> {
-    const trigger = page.locator('button[aria-controls="facility-switcher-listbox"]');
+    const trigger = page.getByTestId('facility-switcher-trigger');
     await expect(trigger).toBeVisible();
     await expect(trigger).toHaveAttribute('aria-busy', 'false');
     await expect(trigger).toBeEnabled();

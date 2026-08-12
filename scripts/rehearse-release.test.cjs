@@ -907,7 +907,7 @@ test('shared facility selector performs one semantic open action', async () => {
     source.indexOf('export async function selectAuditFacility'),
     source.indexOf('export const test = base.extend'),
   );
-  assert.match(helper, /button\[aria-controls="facility-switcher-listbox"\]/);
+  assert.match(helper, /getByTestId\('facility-switcher-trigger'\)/);
   assert.equal((helper.match(/trigger\.click\(\)/g) ?? []).length, 1);
   assert.doesNotMatch(helper, /for \(let attempt|trigger\.getAttribute\('aria-expanded'\)/);
   assert.ok(helper.indexOf("toHaveAttribute('aria-busy', 'false')") < helper.indexOf('await trigger.click()'));

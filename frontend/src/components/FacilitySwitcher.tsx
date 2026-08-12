@@ -129,10 +129,10 @@ export default function FacilitySwitcher() {
     <div className="relative" ref={ref}>
       {/* Trigger button */}
       <button
+        data-testid="facility-switcher-trigger"
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         aria-haspopup="listbox"
-        aria-controls="facility-switcher-listbox"
         aria-busy={isPending || (hasAuthorizationBoundary && !selectorReady)}
         disabled={!selectorReady}
         className="min-h-11 flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-sm transition-all duration-200 hover:bg-n-panel-alt/50"
