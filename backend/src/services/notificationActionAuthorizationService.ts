@@ -6,6 +6,7 @@ import {
   resolveWorkOrderParent,
   type FacilityScopeUser,
 } from './facilityScopeService';
+import { assertCanReadMaterialRequest } from './materialRequestService';
 
 const UUID_PATH_SEGMENT = '[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const WORK_ORDER_PATH = new RegExp(`^/work-orders/(${UUID_PATH_SEGMENT})$`, 'i');
@@ -150,7 +151,6 @@ export async function authorizeNotificationAction(
 
   const materialRequestMatch = MATERIAL_REQUEST_PATH.exec(actionUrl);
   if (materialRequestMatch) {
-    requireRole(actor, UserRole.VIEWER);
     const request = await db.materialRequest.findFirst({
       where: { id: materialRequestMatch[1], companyId: actor.companyId },
       select: { id: true, facilityId: true, requestedById: true },
@@ -159,6 +159,14 @@ export async function authorizeNotificationAction(
     assertFacilitySnapshot(request.facilityId, snapshotFacilityId);
     try {
       await assertEntityFacilityAccess(db, actor, request.facilityId);
+    } catch {
+      fail(403, 'NOTIFICATION_ACTION_FORBIDDEN', 'Notification action is no longer available');
+    }
+    try {
+      // Keep action-time authorization identical to GET /material-requests/:id.
+      // Lower roles may open only their own request; managers and admins retain
+      // the broader facility-scoped reader contract.
+      assertCanReadMaterialRequest({ ...actor, name: '' }, request);
     } catch {
       fail(403, 'NOTIFICATION_ACTION_FORBIDDEN', 'Notification action is no longer available');
     }

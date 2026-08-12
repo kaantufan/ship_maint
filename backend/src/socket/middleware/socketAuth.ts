@@ -1,10 +1,12 @@
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { config } from '../../config';
-import { getTenantPrisma } from '../../config/tenantPrisma';
+import { getTenantPrisma, type TenantPrismaClient } from '../../config/tenantPrisma';
 import { UserRole } from '@prisma/client';
-import { assertWorkOrderAccess } from '../../middleware/facilityAccess';
 import { authService } from '../../services/authService';
+import { isAdminRole, isRoleAtLeast } from '../../config/rbac';
+import { resolveWorkOrderParent } from '../../services/facilityScopeService';
+import { ForbiddenError, NotFoundError } from '../../utils/errors';
 import {
     isRedisRevocationStoreAvailable,
     RevocationStoreUnavailableError,
@@ -254,16 +256,152 @@ export const canPostComment = (user: SocketAuthData): boolean => {
 export const canAccessWorkOrderRoom = async (
     user: SocketAuthData,
     workOrderId: string
-): Promise<boolean> => assertWorkOrderAccess(
-    { id: user.userId, role: user.role, companyId: user.companyId },
-    workOrderId
-);
+): Promise<boolean> => {
+    const scope = await resolveWorkOrderRealtimeScope(user, workOrderId);
+    return scope !== null;
+};
 
 export interface WorkOrderRealtimeScope {
     companyId: string;
     facilityId: string;
     userId: string;
     workOrderId: string;
+}
+
+type WorkOrderAccessTransaction = Omit<
+    TenantPrismaClient,
+    '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'
+>;
+
+export type LockedWorkOrderAccess = {
+    workOrderId: string;
+    facilityId: string;
+    actor: {
+        id: string;
+        name: string;
+        role: UserRole;
+    };
+};
+
+/**
+ * Serialize a work-order read/write with the same advisory and row-lock order
+ * as the Task 30 execution lifecycle. Authorization is reloaded only after the
+ * work order, facility, actor and assignment rows are locked, so a concurrent
+ * delete, deactivation, role downgrade or assignment revoke cannot leave a
+ * stale authorization gap before the caller's operation.
+ */
+export async function withLockedWorkOrderAccess<T>(
+    user: Pick<SocketAuthData, 'userId' | 'companyId' | 'role'>,
+    workOrderId: string,
+    minimumRole: UserRole,
+    operation: (
+        tx: WorkOrderAccessTransaction,
+        access: LockedWorkOrderAccess,
+    ) => Promise<T>,
+): Promise<T> {
+    const db = getTenantPrisma(user.companyId);
+    return db.$transaction(async (tx) => {
+        await tx.$queryRaw`
+            SELECT pg_advisory_xact_lock(
+                hashtextextended(${user.companyId} || ':work-execution:' || ${workOrderId}, 0)
+            )::text AS "lock"
+        `;
+        await tx.$queryRaw`
+            SELECT "id"
+            FROM "work_orders"
+            WHERE "id" = ${workOrderId}
+              AND "companyId" = ${user.companyId}
+            FOR UPDATE
+        `;
+        const workOrder = await tx.workOrder.findFirst({
+            where: { id: workOrderId, companyId: user.companyId, deletedAt: null },
+            select: { id: true, facilityId: true },
+        });
+        if (!workOrder?.facilityId) {
+            throw new NotFoundError(
+                'Work order not found or inaccessible',
+                'WORK_ORDER_NOT_FOUND',
+            );
+        }
+
+        await tx.$queryRaw`
+            SELECT "id"
+            FROM "facilities"
+            WHERE "id" = ${workOrder.facilityId}
+              AND "companyId" = ${user.companyId}
+            FOR UPDATE
+        `;
+        const facility = await tx.facility.findFirst({
+            where: {
+                id: workOrder.facilityId,
+                companyId: user.companyId,
+                isActive: true,
+                deletedAt: null,
+            },
+            select: { id: true },
+        });
+        if (!facility) {
+            throw new NotFoundError(
+                'Work order not found or inaccessible',
+                'WORK_ORDER_NOT_FOUND',
+            );
+        }
+
+        await tx.$queryRaw`
+            SELECT "id"
+            FROM "users"
+            WHERE "id" = ${user.userId}
+              AND "companyId" = ${user.companyId}
+            FOR UPDATE
+        `;
+        const actor = await tx.user.findFirst({
+            where: {
+                id: user.userId,
+                companyId: user.companyId,
+                status: 'APPROVED',
+                isActive: true,
+                deletedAt: null,
+            },
+            select: { id: true, name: true, role: true },
+        });
+        if (!actor || !isRoleAtLeast(actor.role, minimumRole)) {
+            throw new ForbiddenError(
+                'Work order comment authorization changed',
+                'WORK_ORDER_COMMENT_FORBIDDEN',
+            );
+        }
+
+        if (!isAdminRole(actor.role)) {
+            await tx.$queryRaw`
+                SELECT "id"
+                FROM "facility_assignments"
+                WHERE "companyId" = ${user.companyId}
+                  AND "facilityId" = ${workOrder.facilityId}
+                  AND "userId" = ${user.userId}
+                FOR UPDATE
+            `;
+            const assignment = await tx.facilityAssignment.findFirst({
+                where: {
+                    companyId: user.companyId,
+                    facilityId: workOrder.facilityId,
+                    userId: user.userId,
+                },
+                select: { id: true },
+            });
+            if (!assignment) {
+                throw new NotFoundError(
+                    'Work order not found or inaccessible',
+                    'WORK_ORDER_NOT_FOUND',
+                );
+            }
+        }
+
+        return operation(tx, {
+            workOrderId: workOrder.id,
+            facilityId: workOrder.facilityId,
+            actor,
+        });
+    });
 }
 
 /**
@@ -275,18 +413,16 @@ export const resolveWorkOrderRealtimeScope = async (
     workOrderId: string,
 ): Promise<WorkOrderRealtimeScope | null> => {
     const db = getTenantPrisma(user.companyId);
-    const workOrder = await db.workOrder.findFirst({
-        where: { id: workOrderId, companyId: user.companyId },
-        select: { facilityId: true },
-    });
-    if (!workOrder?.facilityId) return null;
-
-    const allowed = await assertWorkOrderAccess(
-        { id: user.userId, role: user.role, companyId: user.companyId },
-        workOrderId,
-        workOrder.facilityId,
-    );
-    if (!allowed) return null;
+    let workOrder;
+    try {
+        workOrder = await resolveWorkOrderParent(
+            db,
+            { id: user.userId, role: user.role, companyId: user.companyId },
+            workOrderId,
+        );
+    } catch {
+        return null;
+    }
 
     return {
         companyId: user.companyId,

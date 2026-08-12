@@ -11,9 +11,12 @@ import {
     canViewComments,
     canPostComment,
     resolveWorkOrderRealtimeScope,
+    withLockedWorkOrderAccess,
     WorkOrderRealtimeScope,
 } from './middleware/socketAuth';
 import logger from '../config/logger';
+import { UserRole } from '@prisma/client';
+import { ForbiddenError, HttpError } from '../utils/errors';
 import {
     onRemoteSocketRevocation,
     publishUserSocketRevocation,
@@ -700,29 +703,59 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
                 return;
             }
 
-            // Create comment via service (imported dynamically to avoid circular deps)
             try {
-                const { createComment } = await import('../services/workOrderCommentService');
-                const comment = await createComment({
-                    companyId: currentUser.companyId,
+                const locked = await withLockedWorkOrderAccess(
+                    currentUser,
                     workOrderId,
-                    userId: currentUser.userId,
-                    content: content.trim(),
-                    attachments: attachments || []
-                });
+                    UserRole.TECHNICIAN,
+                    async (tx, access) => {
+                        const lockedRoom = workOrderRoomName({
+                            companyId: currentUser.companyId,
+                            facilityId: access.facilityId,
+                            workOrderId,
+                        });
+                        if (lockedRoom !== joinedRoom) {
+                            throw new ForbiddenError(
+                                'Work order facility scope changed',
+                                'WORK_ORDER_COMMENT_FORBIDDEN',
+                            );
+                        }
+                        const comment = await tx.workOrderComment.create({
+                            data: {
+                                companyId: currentUser.companyId,
+                                workOrderId,
+                                userId: access.actor.id,
+                                userNameSnapshot: access.actor.name,
+                                content: content.trim(),
+                                attachments: attachments || [],
+                            },
+                            include: {
+                                user: { select: { id: true, name: true, email: true } },
+                            },
+                        });
+                        return { comment, room: lockedRoom, actor: access.actor };
+                    },
+                );
 
-                // Broadcast to ALL users in the room (including sender for confirmation)
                 const commentPayload = {
-                    ...comment,
+                    ...locked.comment,
                     user: {
-                        id: currentUser.userId,
-                        name: currentUser.name
+                        id: locked.actor.id,
+                        name: locked.actor.name
                     }
                 };
 
-                io!.to(currentRoom).emit('comment:new', commentPayload);
-                logger.debug(`Comment broadcasted to room ${currentRoom}`);
+                io!.to(locked.room).emit('comment:new', commentPayload);
+                logger.debug(`Comment broadcasted to room ${locked.room}`);
             } catch (error) {
+                if (error instanceof HttpError && [403, 404].includes(error.statusCode)) {
+                    leaveTrackedWorkOrderRoom(socket, joinedRoom);
+                    socket.emit('error', {
+                        code: 'FORBIDDEN',
+                        message: 'Cannot access this work order',
+                    });
+                    return;
+                }
                 logger.error('Failed to create comment via socket', { error });
                 socket.emit('error', { code: 'CREATE_FAILED', message: 'Failed to create comment' });
             }

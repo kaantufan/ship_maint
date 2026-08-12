@@ -17,6 +17,9 @@ const socketMocks = vi.hoisted(() => ({
     findRevokedSocketTokenHashes: vi.fn().mockResolvedValue(new Set()),
     isSocketRevocationStoreAvailable: vi.fn().mockReturnValue(true),
     resolveWorkOrderRealtimeScope: vi.fn(),
+    withLockedWorkOrderAccess: vi.fn(),
+    commentCreate: vi.fn(),
+    legacyCreateComment: vi.fn(),
     publish: vi.fn().mockResolvedValue(true),
     registerRemoteRevocation: vi.fn(),
 }));
@@ -38,6 +41,11 @@ vi.mock('./middleware/socketAuth', () => ({
     canViewComments: vi.fn().mockReturnValue(true),
     canPostComment: vi.fn().mockReturnValue(true),
     resolveWorkOrderRealtimeScope: socketMocks.resolveWorkOrderRealtimeScope,
+    withLockedWorkOrderAccess: socketMocks.withLockedWorkOrderAccess,
+}));
+
+vi.mock('../services/workOrderCommentService', () => ({
+    createComment: socketMocks.legacyCreateComment,
 }));
 
 vi.mock('../services/cacheInvalidator', () => ({
@@ -149,6 +157,15 @@ describe('disconnectPersonnelSockets', () => {
             workOrderId,
         }));
         socketMocks.isSocketSessionRevoked.mockResolvedValue(false);
+        socketMocks.commentCreate.mockResolvedValue({ id: 'comment-1', content: 'locked comment' });
+        socketMocks.legacyCreateComment.mockResolvedValue({ id: 'legacy-comment' });
+        socketMocks.withLockedWorkOrderAccess.mockImplementation((_user, workOrderId, _role, operation) => operation({
+            workOrderComment: { create: socketMocks.commentCreate },
+        }, {
+            workOrderId,
+            facilityId: 'facility-1',
+            actor: { id: 'user-room', name: 'user-room', role: UserRole.TECHNICIAN },
+        }));
         socketMocks.findRevokedSocketTokenHashes.mockResolvedValue(new Set());
         socketMocks.isSocketRevocationStoreAvailable.mockReturnValue(true);
         socketMocks.refreshSocketPrincipals.mockResolvedValue(new Map());
@@ -403,5 +420,36 @@ describe('disconnectPersonnelSockets', () => {
             code: 'FORBIDDEN',
             message: 'Cannot access this work order',
         });
+    });
+
+    it('creates a socket comment only inside the locked live-authorization callback', async () => {
+        const user = authData('user-room');
+        const socket = createSocket('socket-comment');
+        await authenticateAndConnect(socket, user);
+        const workOrderId = '33333333-3333-4333-8333-333333333333';
+        await socket.handlers.get('join:workorder')!(workOrderId);
+
+        await socket.handlers.get('comment:send')!({ workOrderId, content: 'locked comment' });
+
+        expect(socketMocks.withLockedWorkOrderAccess).toHaveBeenCalledWith(
+            expect.objectContaining({ userId: 'user-room', companyId: 'company-1' }),
+            workOrderId,
+            UserRole.TECHNICIAN,
+            expect.any(Function),
+        );
+        expect(socketMocks.commentCreate).toHaveBeenCalledWith({
+            data: {
+                companyId: 'company-1',
+                workOrderId,
+                userId: 'user-room',
+                userNameSnapshot: 'user-room',
+                content: 'locked comment',
+                attachments: [],
+            },
+            include: {
+                user: { select: { id: true, name: true, email: true } },
+            },
+        });
+        expect(socketMocks.legacyCreateComment).not.toHaveBeenCalled();
     });
 });

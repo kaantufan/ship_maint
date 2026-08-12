@@ -113,6 +113,52 @@ describe('notification action-time authorization', () => {
   });
 
   it.each([
+    UserRole.TECHNICIAN,
+    UserRole.VIEWER,
+    UserRole.REQUESTER,
+  ])('applies material-request owner scope after a recipient is downgraded to %s', async (role) => {
+    const tenant = db(notification({
+      type: 'MATERIAL_REQUEST_APPROVED',
+      metadata: {
+        actionUrl: '/material-requests/33333333-3333-4333-8333-333333333333',
+        facilityId: 'facility-1',
+      },
+    }));
+    tenant.materialRequest.findFirst.mockResolvedValue({
+      id: '33333333-3333-4333-8333-333333333333',
+      facilityId: 'facility-1',
+      requestedById: 'request-owner',
+    });
+
+    await expect(authorizeNotificationAction(tenant, { ...actor, role }, 'notification-1'))
+      .rejects.toMatchObject({
+        code: 'NOTIFICATION_ACTION_FORBIDDEN',
+        status: 403,
+      });
+    expect(scope.assertEntityFacilityAccess).toHaveBeenCalledWith(tenant, { ...actor, role }, 'facility-1');
+  });
+
+  it('keeps the material-request owner deep link available to its current owner', async () => {
+    const tenant = db(notification({
+      type: 'MATERIAL_REQUEST_APPROVED',
+      metadata: {
+        actionUrl: '/material-requests/33333333-3333-4333-8333-333333333333',
+        facilityId: 'facility-1',
+      },
+    }));
+    tenant.materialRequest.findFirst.mockResolvedValue({
+      id: '33333333-3333-4333-8333-333333333333',
+      facilityId: 'facility-1',
+      requestedById: actor.id,
+    });
+
+    await expect(authorizeNotificationAction(tenant, actor, 'notification-1')).resolves.toEqual({
+      notificationId: 'notification-1',
+      actionUrl: '/material-requests/33333333-3333-4333-8333-333333333333',
+    });
+  });
+
+  it.each([
     'https://evil.test/path',
     '//evil.test/path',
     '/%2f%2fevil.test/path',
