@@ -200,7 +200,9 @@ async function assertFacilityAccess(db: TenantDb, actor: ShiftActor, facilityId:
 
 async function lockFacilityBoundary(tx: TenantDb, companyId: string, facilityId: string): Promise<void> {
     await tx.$queryRaw`
-        SELECT pg_advisory_xact_lock(hashtextextended(${companyId} || ':' || ${facilityId}, 0))
+        SELECT pg_advisory_xact_lock(
+            hashtextextended(${companyId} || ':' || ${facilityId}, 0)
+        )::text AS "lock"
     `;
     const facilities = await tx.$queryRaw`
         SELECT "id"

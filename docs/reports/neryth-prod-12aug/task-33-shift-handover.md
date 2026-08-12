@@ -1,6 +1,6 @@
 # Task 33 — facility-scoped shift handover remediation
 
-Status: `VALIDATED_LOCAL_SLICE` (live PostgreSQL/browser/native gates remain open)
+Status: `VALIDATED_LOCAL_SLICE` (browser/native gates remain open)
 
 - Remediation base checkpoint: `eb46838f56f293e167c19fff452bdb17f2e5789b`.
 - Tenant/facility boundary: all service queries remain tenant-scoped; list
@@ -27,11 +27,14 @@ Status: `VALIDATED_LOCAL_SLICE` (live PostgreSQL/browser/native gates remain ope
 
 ## Verification
 
-- Focused backend: `39/39` unit/route tests passed; the `7` real PostgreSQL
-  interleaving tests were explicitly skipped because
-  `NERYTH_SHIFT_HANDOVER_TEST_DATABASE_URL` was not supplied.
-- Full backend: `227` files passed, `4,405` tests passed; `13` files / `85`
-  environment-dependent tests skipped.
+- Focused backend: `39/39` unit/route tests passed. All `7/7` real PostgreSQL
+  interleaving tests passed against an isolated PostgreSQL 16 database migrated
+  by a `NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE` application role.
+- Fresh-database migration: all `50/50` migrations deployed successfully after
+  moving the referenced composite unique indexes ahead of their foreign keys;
+  the Task 33 shift migration also reapplied idempotently.
+- Full backend: `229` files passed, `4,414` tests passed; `12` files / `78`
+  environment-dependent tests skipped with the shift PostgreSQL suite enabled.
 - Backend typecheck, build, full lint, Prisma generation and schema validation:
   passed.
 - Full frontend: `135/135` files and `2,596/2,596` tests passed.
@@ -47,9 +50,9 @@ Status: `VALIDATED_LOCAL_SLICE` (live PostgreSQL/browser/native gates remain ope
   derived binding and permits a later shift to establish another timezone.
 - The opt-in PostgreSQL suite covers assignment revoke, facility deactivation,
   incoming-user soft delete, competing first timezones, same-key create/ACK,
-  payload mismatch and audit rollback. It was collected but not executed in
-  this environment; no disposable-DB concurrency receipt or real browser
-  receipt is claimed.
+  payload mismatch and audit rollback. The disposable database and container
+  were removed after the successful receipt; no real browser receipt is
+  claimed.
 - Native/mobile shift writes and offline synchronization remain disabled and
   externally blocked; this change does not open that write boundary.
 - Dependency installation reported pre-existing high-severity audit findings
