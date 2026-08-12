@@ -90,7 +90,26 @@ describe('WorkspaceLoginService', () => {
 
         await expect(service.prepare('chief@example.com', 'wrong-password', 'browser-nonce')).resolves.toEqual({
             kind: 'invalid',
-            companyIds: ['company-1', 'company-2'],
+        });
+        expect(mockBcrypt.compare).toHaveBeenCalledTimes(8);
+        expect(mockPrisma.workspaceLoginChallenge.create).not.toHaveBeenCalled();
+    });
+
+    it('fails closed without exposing tenant targets when candidate discovery overflows', async () => {
+        mockPrisma.user.findMany.mockResolvedValue(Array.from({ length: 9 }, (_, index) => candidate({
+            id: `user-${index + 1}`,
+            companyId: `company-${index + 1}`,
+            passwordHash: `$2a$12$candidate-${index + 1}`,
+            company: {
+                ...activeCompany,
+                id: `company-${index + 1}`,
+                name: `Fleet ${index + 1}`,
+            },
+        })));
+        mockBcrypt.compare.mockResolvedValue(true);
+
+        await expect(service.prepare('chief@example.com', 'password123', 'browser-nonce')).resolves.toEqual({
+            kind: 'invalid',
         });
         expect(mockBcrypt.compare).toHaveBeenCalledTimes(8);
         expect(mockPrisma.workspaceLoginChallenge.create).not.toHaveBeenCalled();

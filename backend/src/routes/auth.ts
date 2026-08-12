@@ -269,13 +269,6 @@ router.post('/login',
                     return;
                 }
                 if (workspaceLogin.kind === 'invalid') {
-                    await Promise.all(workspaceLogin.companyIds.map((companyId) => authService.recordLoginAttempt(
-                        identifier,
-                        ipAddress,
-                        false,
-                        companyId,
-                        userAgent,
-                    )));
                     res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
                     return;
                 }

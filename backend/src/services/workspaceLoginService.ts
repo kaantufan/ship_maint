@@ -38,7 +38,7 @@ export interface WorkspaceLoginCandidate {
 
 export type WorkspaceLoginPreparation =
     | { kind: 'direct'; candidate: WorkspaceLoginCandidate }
-    | { kind: 'invalid'; companyIds: string[] }
+    | { kind: 'invalid' }
     | {
         kind: 'selection_required';
         workspaceSelectionToken: string;
@@ -126,7 +126,7 @@ export class WorkspaceLoginService {
 
         // Do not allow an overflow condition to reveal that the account has
         // more memberships than the supported bounded authentication window.
-        if (overflow) return { kind: 'invalid', companyIds: candidates.map((candidate) => candidate.companyId) };
+        if (overflow) return { kind: 'invalid' };
 
         const valid = candidates.flatMap((candidate, index): WorkspaceCandidate[] => {
             if (
@@ -148,7 +148,7 @@ export class WorkspaceLoginService {
         });
 
         if (valid.length === 0) {
-            return { kind: 'invalid', companyIds: candidates.map((candidate) => candidate.companyId) };
+            return { kind: 'invalid' };
         }
         if (valid.length === 1) {
             const [{ userId, companyId, passwordHashDigest }] = valid;

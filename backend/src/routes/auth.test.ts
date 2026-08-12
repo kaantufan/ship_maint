@@ -2978,31 +2978,77 @@ describe('Auth Routes', () => {
         expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
     });
 
-    it('records shared-host password failures for discovered tenant candidates without exposing them', async () => {
+    it('does not persist tenant lockout failures for repeated wrong-password attempts on the shared host', async () => {
         mockWorkspaceLoginService.prepare.mockResolvedValue({
             kind: 'invalid',
-            companyIds: ['company-1', 'company-2'],
         });
-        const req = createMockReq({
-            method: 'POST',
-            tenantSubdomain: 'app',
-            body: { identifier: 'duplicate@example.com', password: 'wrong-password' },
-            ip: '127.0.0.1',
-            headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
+
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+            const req = createMockReq({
+                method: 'POST',
+                tenantSubdomain: 'app',
+                body: { identifier: 'duplicate@example.com', password: 'wrong-password' },
+                ip: '127.0.0.1',
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
+            });
+            const res = buildRes();
+
+            await getHandler('post', '/login')(req, res);
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
+        }
+
+        expect(mockAuthService.recordLoginAttempt).not.toHaveBeenCalled();
+        expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
+    });
+
+    it('keeps wrong-password recording and lockout scoped to the selected tenant host', async () => {
+        mockPrisma.user.findUnique.mockResolvedValue(buildMockDbUser({
+            companyId: 'company-2',
+            company: {
+                ...buildMockDbUser().company,
+                id: 'company-2',
+            },
+        }));
+        mockBcrypt.compare.mockResolvedValue(false);
+        let selectedTenantFailures = 0;
+        mockAuthService.recordLoginAttempt.mockImplementation(async (
+            _identifier: string,
+            _ipAddress: string,
+            success: boolean,
+            companyId: string,
+        ) => {
+            if (!success && companyId === 'company-2') selectedTenantFailures += 1;
         });
-        const res = buildRes();
+        mockAuthService.checkAccountLock.mockImplementation(async (_identifier: string, companyId: string) => ({
+            locked: companyId === 'company-2' && selectedTenantFailures >= 5,
+            retryAfterMs: 900000,
+        }));
 
-        await getHandler('post', '/login')(req, res);
+        const responses = [];
+        for (let attempt = 0; attempt < 6; attempt += 1) {
+            const req = createMockReq({
+                method: 'POST',
+                tenantId: 'company-2',
+                tenantSubdomain: 'fleet-two',
+                body: { identifier: 'duplicate@example.com', password: 'wrong-password' },
+                ip: '127.0.0.1',
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
+            });
+            const res = buildRes();
+            responses.push(res);
+            await getHandler('post', '/login')(req, res);
+        }
 
-        expect(res.statusCode).toBe(401);
-        expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
-        expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
-            'duplicate@example.com', '127.0.0.1', false, 'company-1', 'vitest/1.0',
-        );
-        expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
+        expect(responses.slice(0, 5).map((response) => response.statusCode)).toEqual([401, 401, 401, 401, 401]);
+        expect(responses[5].statusCode).toBe(429);
+        expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledTimes(5);
+        expect(mockAuthService.recordLoginAttempt).toHaveBeenNthCalledWith(
+            5,
             'duplicate@example.com', '127.0.0.1', false, 'company-2', 'vitest/1.0',
         );
-        expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
+        expect(mockAuthService.recordLoginAttempt.mock.calls.every((call) => call[3] === 'company-2')).toBe(true);
     });
 
     it('does not issue a direct shared-host session when the selected tenant is locked', async () => {
