@@ -4,11 +4,10 @@ import LanguageDetector from 'i18next-browser-languagedetector';
 
 import en from './locales/en.json';
 
-// V7.6: 10 active LTR languages exposed to users (S1-T17's 6 + fr/ja/ko/pt after the
-// full-translation sweep brought all bundles to key+value parity). AR stays maintained at
-// parity but unregistered until an RTL layout pass — exposing half-mirrored RTL would look broken.
+// V7.6: all 11 maintained locale bundles are exposed. Arabic is registered only after
+// the direction metadata and core-flow RTL contract tests are present.
 // LanguageDetector picks from navigator (browser preferred lang); falls back to EN if not in supportedLngs.
-const SUPPORTED_LANGUAGES = ['en', 'tr', 'es', 'zh', 'de', 'ru', 'fr', 'ja', 'ko', 'pt'] as const;
+const SUPPORTED_LANGUAGES = ['en', 'tr', 'es', 'zh', 'de', 'ru', 'fr', 'ja', 'ko', 'pt', 'ar'] as const;
 type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
 export type RemoteLanguage = Exclude<SupportedLanguage, 'en'>;
 type LocaleModule = { default: Record<string, unknown> };
@@ -61,6 +60,7 @@ const localeUrls: Record<RemoteLanguage, string> = {
     ja: new URL('./locales/ja.json', import.meta.url).href,
     ko: new URL('./locales/ko.json', import.meta.url).href,
     pt: new URL('./locales/pt.json', import.meta.url).href,
+    ar: new URL('./locales/ar.json', import.meta.url).href,
 };
 
 async function openLocaleCache(): Promise<Cache | null> {

@@ -10,13 +10,34 @@ import fr from './locales/fr.json';
 import ja from './locales/ja.json';
 import ko from './locales/ko.json';
 import pt from './locales/pt.json';
+import ar from './locales/ar.json';
 
-const activeLocales = { en, tr, es, zh, de, ru, fr, ja, ko, pt } as const;
+const activeLocales = { en, tr, es, zh, de, ru, fr, ja, ko, pt, ar } as const;
 
 describe('i18n locale loading', () => {
     it('renders the bundled English fallback without suspending the React root', () => {
         expect(i18n.options.react?.useSuspense).toBe(false);
         expect(i18n.hasResourceBundle('en', 'translation')).toBe(true);
+    });
+
+    it('sets RTL metadata for Arabic and restores LTR for the next locale', async () => {
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+            new Response(JSON.stringify(ar), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+            })
+        );
+
+        try {
+            await i18n.changeLanguage('ar');
+            expect(document.documentElement.lang).toBe('ar');
+            expect(document.documentElement.dir).toBe('rtl');
+            await i18n.changeLanguage('en');
+            expect(document.documentElement.lang).toBe('en');
+            expect(document.documentElement.dir).toBe('ltr');
+        } finally {
+            fetchSpy.mockRestore();
+        }
     });
 
     it('falls back consistently and retries a failed locale in the same session', async () => {
@@ -250,7 +271,7 @@ describe('locale asset cache resilience', () => {
 
         await expect(primeLocaleCache()).resolves.toBeUndefined();
 
-        expect(fetchSpy).toHaveBeenCalledTimes(9);
+        expect(fetchSpy).toHaveBeenCalledTimes(10);
         expect(cache.keys).not.toHaveBeenCalled();
     });
 
