@@ -186,6 +186,18 @@ vi.mock('../../services/storageService', () => ({
         delete: vi.fn().mockResolvedValue(undefined),
         getSignedUrl: vi.fn().mockResolvedValue('https://signed-url.example.com/logo.png')}))}));
 
+// Branding asset validation has its own focused contract suite. Keep this
+// route fixture a valid, deterministic upload so the route tests exercise the
+// tenant delegate and response contract rather than image codec bytes.
+vi.mock('../../services/brandingAssetValidation', () => ({
+    BrandingAssetValidationError: class BrandingAssetValidationError extends Error {},
+    validateBrandingAsset: vi.fn(async ({ kind, buffer }: { kind: string; buffer: Buffer }) => ({
+        buffer,
+        extension: kind === 'favicon' ? '.ico' : '.png',
+        contentType: kind === 'favicon' ? 'image/x-icon' : 'image/png',
+    })),
+}));
+
 vi.mock('multer', () => {
     const multerInstance = {
         single: vi.fn(() => (_req: any, _res: any, next: any) => next())};
@@ -195,7 +207,15 @@ vi.mock('multer', () => {
 });
 
 vi.mock('crypto', () => ({
+    createHash: vi.fn(() => ({
+        update: vi.fn().mockReturnThis(),
+        digest: vi.fn().mockReturnValue('branding-test-version'),
+    })),
     default: {
+        createHash: vi.fn(() => ({
+            update: vi.fn().mockReturnThis(),
+            digest: vi.fn().mockReturnValue('branding-test-version'),
+        })),
         randomBytes: vi.fn(() => ({
             toString: vi.fn().mockReturnValue('a'.repeat(64))}))},
     randomBytes: vi.fn(() => ({
@@ -643,7 +663,8 @@ describe('Branding Routes', () => {
                 faviconUrl: null,
                 appTitle: 'AcmeMaint',
                 supportEmail: 'support@acme.com',
-                supportUrl: 'https://support.acme.com'});
+                supportUrl: 'https://support.acme.com',
+                updatedAt: new Date('2026-08-12T10:00:00.000Z')});
 
             const req = createMockReq({ params: {}, query: { subdomain: 'acme' } });
             const res = createMockRes();
@@ -701,7 +722,8 @@ describe('Branding Routes', () => {
                 emailLogoUrl: null,
                 appTitle: null,
                 supportEmail: null,
-                supportUrl: null});
+                supportUrl: null,
+                updatedAt: new Date('2026-08-12T10:00:00.000Z')});
 
             const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
             const res = createMockRes();
@@ -751,7 +773,12 @@ describe('Branding Routes', () => {
                 accentColor: '#0000FF',
                 appTitle: 'My App',
                 supportEmail: null,
-                supportUrl: null});
+                supportUrl: null,
+                subdomain: 'company',
+                logoUrl: null,
+                faviconUrl: null,
+                loginBgImage: null,
+                updatedAt: new Date('2026-08-12T10:00:00.000Z')});
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -822,7 +849,10 @@ describe('Branding Routes', () => {
         it('reads and updates logo state through the authenticated tenant company delegate', async () => {
             const tenantCompany = {
                 findUnique: vi.fn().mockResolvedValue({ logoUrl: null }),
-                update: vi.fn().mockResolvedValue({}),
+                update: vi.fn().mockResolvedValue({
+                    subdomain: 'company', logoUrl: 'branding/logo.png', faviconUrl: null,
+                    loginBgImage: null, appTitle: null, updatedAt: new Date('2026-08-12T10:00:00.000Z'),
+                }),
             };
             mockPrisma.company = tenantCompany;
             const globalCompany = (prisma as any).company;
@@ -850,6 +880,14 @@ describe('Branding Routes', () => {
             expect(tenantCompany.update).toHaveBeenCalledWith({
                 where: { id: 'company-1' },
                 data: { logoUrl: 'branding/logo.png' },
+                select: {
+                    subdomain: true,
+                    logoUrl: true,
+                    faviconUrl: true,
+                    loginBgImage: true,
+                    appTitle: true,
+                    updatedAt: true,
+                },
             });
             expect(globalCompany.findUnique).not.toHaveBeenCalled();
             expect(globalCompany.update).not.toHaveBeenCalled();
@@ -862,7 +900,10 @@ describe('Branding Routes', () => {
         it('reads and updates favicon state through the authenticated tenant company delegate', async () => {
             const tenantCompany = {
                 findUnique: vi.fn().mockResolvedValue({ faviconUrl: null }),
-                update: vi.fn().mockResolvedValue({}),
+                update: vi.fn().mockResolvedValue({
+                    subdomain: 'company', logoUrl: null, faviconUrl: 'branding/favicon.ico',
+                    loginBgImage: null, appTitle: null, updatedAt: new Date('2026-08-12T10:00:00.000Z'),
+                }),
             };
             mockPrisma.company = tenantCompany;
             const globalCompany = (prisma as any).company;
@@ -890,6 +931,14 @@ describe('Branding Routes', () => {
             expect(tenantCompany.update).toHaveBeenCalledWith({
                 where: { id: 'company-1' },
                 data: { faviconUrl: 'branding/logo.png' },
+                select: {
+                    subdomain: true,
+                    logoUrl: true,
+                    faviconUrl: true,
+                    loginBgImage: true,
+                    appTitle: true,
+                    updatedAt: true,
+                },
             });
             expect(globalCompany.findUnique).not.toHaveBeenCalled();
             expect(globalCompany.update).not.toHaveBeenCalled();
