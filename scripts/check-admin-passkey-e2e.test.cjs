@@ -17,6 +17,7 @@ test('admin passkey journey uses a real Chromium virtual authenticator', () => {
 });
 
 test('journey enrolls, logs out, signs in with the passkey and proves bootstrap', () => {
+  assert.match(spec, /test\.setTimeout\(90_000\)/);
   assert.match(spec, /E2E_PLATFORM_ADMIN_EMAIL/);
   assert.match(spec, /attestGuardedAuditRuntime/);
   assert.match(spec, /Register a passkey|enroll/i);
