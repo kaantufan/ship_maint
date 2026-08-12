@@ -32,6 +32,7 @@ import { mountEmailDeliveryWebhook } from './routes/emailDeliveryWebhook';
 import { mountSendGridEventWebhook } from './routes/sendgridEventWebhook';
 import { getTenantPrisma } from './config/tenantPrisma';
 import { releaseLoadProfile } from './config/releaseLoadProfile';
+import { startMobileSyncRecoveryRuntime, stopMobileSyncRecoveryRuntime } from './workers/mobileSyncWorker';
 
 // Validate configuration
 validateConfig();
@@ -586,6 +587,7 @@ const startServer = async () => {
             // absent while the cutover gate is blocked.
             initSocketServer(httpServer);
             await initJobQueue();
+            startMobileSyncRecoveryRuntime();
         } else {
             logger.warn('Cutover write mode is blocked; sockets, schedulers, and job consumers are quiesced');
         }
@@ -668,6 +670,7 @@ const shutdownServer = async (signal: 'SIGTERM' | 'SIGINT'): Promise<void> => {
     logger.info(`${signal} received, shutting down...`);
 
     try {
+        await stopMobileSyncRecoveryRuntime();
         await shutdownWorkers();
         await closeQueues();
         await stopJobQueue();

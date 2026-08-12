@@ -12,4 +12,14 @@ declare module '@neryth/shared/mobile' {
         typeof import('../../../shared/dist/types/mobile/index').OfflineAuthorizationLeaseSchema;
     export const MobilePushRegistrationSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobilePushRegistrationSchema;
+    export const MobileSyncBatchRequestSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileSyncBatchRequestSchema;
+    export const MobileSyncBatchStatusRequestSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileSyncBatchStatusRequestSchema;
+    export const MobileSyncChangesRequestSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileSyncChangesRequestSchema;
+    export type MobileOperationEnvelope =
+        import('../../../shared/dist/types/mobile/index').MobileOperationEnvelope;
+    export type MobileSyncBatchRequest =
+        import('../../../shared/dist/types/mobile/index').MobileSyncBatchRequest;
 }

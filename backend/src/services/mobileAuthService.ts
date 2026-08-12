@@ -458,7 +458,14 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         const revoked = await db.$transaction(async (tx) => {
             const tenantTx = tx as unknown as TenantPrismaClient;
             const result = await tx.mobileDevice.updateMany({
-                where: { id: deviceId, companyId: auth.user.companyId, userId: auth.user.id, isActive: true, revokedAt: null },
+                where: {
+                    id: deviceId,
+                    companyId: auth.user.companyId,
+                    userId: auth.user.id,
+                    ...(deviceId === auth.device.id ? { sessionId: auth.device.sessionId } : {}),
+                    isActive: true,
+                    revokedAt: null,
+                },
                 data: { isActive: false, revokedAt: now(), revokeReason: reason, refreshTokenHash: null, previousRefreshTokenHash: null, refreshExpiresAt: null },
             });
             if (result.count !== 1) return false;
@@ -478,9 +485,24 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
         const db = dependencies.tenantDb(auth.user.companyId);
         const updated = await db.$transaction(async (tx) => {
             const tenantTx = tx as unknown as TenantPrismaClient;
+            const currentDevice = await tx.mobileDevice.findFirst({
+                where: {
+                    id: auth.device.id,
+                    companyId: auth.user.companyId,
+                    userId: auth.user.id,
+                    sessionId: auth.device.sessionId,
+                    isActive: true,
+                    revokedAt: null,
+                },
+                select: { id: true, publicKey: true },
+            });
+            if (!currentDevice) return false;
+            if (input.publicKey !== undefined && input.publicKey !== currentDevice.publicKey) {
+                throw new MobileApiError(409, 'MOBILE_DEVICE_KEY_ROTATION_REQUIRES_REENROLLMENT', 'Device signing key changes require re-enrollment');
+            }
             const result = await tx.mobileDevice.updateMany({
                 where: { id: auth.device.id, companyId: auth.user.companyId, userId: auth.user.id, sessionId: auth.device.sessionId, isActive: true, revokedAt: null },
-                data: { deviceName: input.deviceName, osVersion: input.osVersion ?? null, appVersion: input.appVersion ?? null, publicKey: input.publicKey ?? null, lastSeenAt: now() },
+                data: { deviceName: input.deviceName, osVersion: input.osVersion ?? null, appVersion: input.appVersion ?? null, lastSeenAt: now() },
             });
             if (result.count !== 1) return false;
             await writeAudit(tenantTx, auth.user, LogAction.UPDATE, 'MOBILE_DEVICE_REGISTERED', auth.device.id, context);

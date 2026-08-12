@@ -149,4 +149,46 @@ describe('mobile device hardening', () => {
         });
         expect(create).toHaveBeenCalledOnce();
     });
+
+    it('rejects a bearer attempt to replace its enrolled signing key', async () => {
+        const updateMany = vi.fn();
+        const db = {
+            $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
+                mobileDevice: {
+                    findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, publicKey: 'enrolled-device-key' }),
+                    updateMany,
+                },
+                activityLog: { create: vi.fn() },
+            }),
+        };
+        const service = createMobileAuthService({ workspaceDiscoveryDb: { company: { findFirst: vi.fn() } }, tenantDb: () => db as never, tokenSecret: SECRET, checkAccountLock: vi.fn(), recordLoginAttempt: vi.fn(), now: () => NOW });
+
+        await expect(service.registerCurrentDevice(auth(), {
+            deviceId: DEVICE_ID,
+            deviceName: 'Attacker metadata',
+            publicKey: 'attacker-device-key',
+        }, { ipAddress: 'x', userAgent: 'test' })).rejects.toMatchObject({
+            statusCode: 409,
+            code: 'MOBILE_DEVICE_KEY_ROTATION_REQUIRES_REENROLLMENT',
+        });
+        expect(updateMany).not.toHaveBeenCalled();
+    });
+
+    it('binds self-revocation to the authenticated device session', async () => {
+        const updateMany = vi.fn().mockResolvedValue({ count: 0 });
+        const db = {
+            $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
+                mobileDevice: { updateMany },
+                mobilePushToken: { updateMany: vi.fn() },
+                activityLog: { create: vi.fn() },
+            }),
+        };
+        const service = createMobileAuthService({ workspaceDiscoveryDb: { company: { findFirst: vi.fn() } }, tenantDb: () => db as never, tokenSecret: SECRET, checkAccountLock: vi.fn(), recordLoginAttempt: vi.fn(), now: () => NOW });
+
+        await expect(service.revokeDevice(auth(), DEVICE_ID, { ipAddress: 'x', userAgent: 'old-session' }, 'LOGOUT'))
+            .rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_DEVICE_NOT_FOUND' });
+        expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ id: DEVICE_ID, sessionId: SESSION_ID }),
+        }));
+    });
 });
