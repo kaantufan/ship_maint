@@ -178,6 +178,21 @@
       ]
     },
     {
+      "phase": "full",
+      "runner": "playwright",
+      "project": "chromium",
+      "repoRelativeFile": "tests/e2e/api-webhook-lifecycle.spec.ts",
+      "expectedStatus": "passed",
+      "criticalTags": [
+        "tenant",
+        "auth",
+        "provider"
+      ],
+      "fullTitlePaths": [
+        "API and webhook lifecycle (disposable sandbox only) > API key scope and webhook replay contract are visible at the boundary"
+      ]
+    },
+    {
       "phase": "focused",
       "runner": "playwright",
       "project": "chromium",
