@@ -1,12 +1,15 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { useAppTheme } from '@/design/theme';
 import { workStatusTranslationKey } from '@/i18n/fieldLabels';
-import { canMutateWork, canReviewWork } from '@/runtime/fieldOperations';
+import {
+  canMutateWork,
+  canReviewWork,
+  MOBILE_APPROVAL_COMMANDS_AVAILABLE,
+} from '@/runtime/fieldOperations';
 import { useMobileRuntime } from '@/runtime/context';
 import { useInbox, useOperationalProjection, useRequestDetail, useRequests, useWorkDetail } from '@/field/queries';
 import { FieldRecordCard } from './FieldRecordCard';
@@ -25,12 +28,11 @@ function QueryState({ online, pending, error, empty, retry }: {
 
 function WorkDetail({ workOrderId }: { workOrderId: string }) {
   const { t } = useTranslation();
-  const { palette, tokens } = useAppTheme();
+  const { palette } = useAppTheme();
   const { runtime } = useMobileRuntime();
   const queryClient = useQueryClient();
   const detail = useWorkDetail(workOrderId);
   const context = runtime.field.context();
-  const [reviewComment, setReviewComment] = useState('');
   const command = useMutation({
     mutationFn: (value: Parameters<typeof runtime.field.commandWorkOrder>[1]) => runtime.field.commandWorkOrder(workOrderId, value),
     onSuccess: async () => queryClient.invalidateQueries({ queryKey: ['mobile-field'] }),
@@ -40,6 +42,7 @@ function WorkDetail({ workOrderId }: { workOrderId: string }) {
   }
   const work = detail.query.data.workOrder;
   const reviewAllowed = canReviewWork(context) && work.approval?.status === 'PENDING';
+  const approvalUnavailable = reviewAllowed && !MOBILE_APPROVAL_COMMANDS_AVAILABLE;
   const mutateAllowed = canMutateWork(context);
   return (
     <FieldRecordCard detail={work.description} status={t(workStatusTranslationKey(work.status))} testID="work-detail-card" title={work.title}>
@@ -53,20 +56,14 @@ function WorkDetail({ workOrderId }: { workOrderId: string }) {
       {mutateAllowed && !work.waitReasonCode ? (
         <Action label={t('field.work.defer')} busy={command.isPending} onPress={() => command.mutate({ command: 'DEFER', expectedVersion: work.version, reasonCode: 'WAITING_OTHER' })} testID="work-defer" />
       ) : null}
-      {reviewAllowed ? (
+      {approvalUnavailable ? (
         <>
-          <TextInput
-            accessibilityLabel={t('field.work.reviewComment')}
-            maxLength={1_000}
-            onChangeText={setReviewComment}
-            placeholder={t('field.work.reviewCommentPlaceholder')}
-            placeholderTextColor={palette.mutedText}
-            style={[styles.input, { borderColor: palette.border, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
-            value={reviewComment}
-          />
+          <Text accessibilityRole="alert" style={[styles.meta, { color: palette.warning }]} testID="work-approval-unavailable">
+            {t('field.work.approvalUnavailable')}
+          </Text>
           <View style={styles.actions}>
-            <Action label={t('field.work.approve')} busy={command.isPending} onPress={() => command.mutate({ command: 'APPROVE', expectedVersion: work.version, ...(reviewComment.trim() ? { reviewComment: reviewComment.trim() } : {}) })} testID="work-approve" />
-            <Action disabled={!reviewComment.trim()} label={t('field.work.requestCorrection')} busy={command.isPending} onPress={() => command.mutate({ command: 'REQUEST_CORRECTION', expectedVersion: work.version, reviewComment: reviewComment.trim() })} testID="work-correction" />
+            <Action disabled label={t('field.work.approve')} busy={false} onPress={() => undefined} testID="work-approve" />
+            <Action disabled label={t('field.work.requestCorrection')} busy={false} onPress={() => undefined} testID="work-correction" />
           </View>
         </>
       ) : null}
@@ -138,7 +135,6 @@ export function WorkBoard() {
 const styles = StyleSheet.create({
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   button: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
-  input: { borderRadius: 10, borderWidth: 1, fontSize: 16, paddingHorizontal: 12, textAlign: 'auto', writingDirection: 'auto' },
   meta: { fontSize: 15, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
   stack: { gap: 12 },
 });

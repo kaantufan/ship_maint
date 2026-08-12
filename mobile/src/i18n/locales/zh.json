@@ -344,6 +344,7 @@
       "reviewCommentPlaceholder": "请求更正时必填",
       "approve": "批准现场完工",
       "requestCorrection": "请求更正",
+      "approvalUnavailable": "此移动版本不支持批准和更正命令。请使用 Web 工作区；未发送任何更改。",
       "commandFailed": "工单指令未应用。请刷新后再重试。",
       "operationsTitle": "现场作业",
       "operationalSummary": "{{approvals}} 项待审批 · {{sync}} 项同步需要处理 · {{stock}} 项缺货"

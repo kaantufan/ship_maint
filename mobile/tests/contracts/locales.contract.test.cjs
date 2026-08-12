@@ -56,3 +56,11 @@ test('resolves every literal translation call and has no literal Text children',
 
   assert.doesNotMatch(source, /<Text(?:\s[^>]*)?>\s*[A-Za-zÀ-ž][^<{]*<\/Text>/);
 });
+
+test('surfaces the unavailable mobile approval boundary in every locale', () => {
+  for (const locale of localeCodes) {
+    const resource = JSON.parse(fs.readFileSync(path.join(localeRoot, `${locale}.json`), 'utf8'));
+    assert.equal(typeof resource.field?.work?.approvalUnavailable, 'string', `${locale} approval boundary`);
+    assert.ok(resource.field.work.approvalUnavailable.trim().length > 0, `${locale} approval boundary is empty`);
+  }
+});

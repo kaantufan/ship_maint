@@ -344,6 +344,7 @@
       "reviewCommentPlaceholder": "Bei Korrekturanforderung erforderlich",
       "approve": "Feldabschluss genehmigen",
       "requestCorrection": "Korrektur anfordern",
+      "approvalUnavailable": "Genehmigungs- und Korrekturbefehle sind in dieser mobilen Version nicht verfügbar. Verwende den Web-Arbeitsbereich; es wurde keine Änderung gesendet.",
       "commandFailed": "Befehl wurde nicht angewendet. Vor erneutem Versuch aktualisieren.",
       "operationsTitle": "Feldbetrieb",
       "operationalSummary": "{{approvals}} Genehmigungen · {{sync}} Sync-Fälle · {{stock}} nicht vorrätig"

@@ -344,6 +344,7 @@
       "reviewCommentPlaceholder": "修正を依頼する場合は必須です",
       "approve": "現場完了を承認",
       "requestCorrection": "修正を依頼",
+      "approvalUnavailable": "このモバイル版では承認および修正コマンドを利用できません。Webワークスペースを使用してください。変更は送信されていません。",
       "commandFailed": "作業指示の操作を適用できませんでした。更新してから再試行してください。",
       "operationsTitle": "現場作業",
       "operationalSummary": "承認{{approvals}}件 · 要対応の同期{{sync}}件 · 在庫切れ{{stock}}件"

@@ -344,6 +344,7 @@
       "reviewCommentPlaceholder": "Obligatoire pour demander une correction",
       "approve": "Approuver la réalisation sur le terrain",
       "requestCorrection": "Demander une correction",
+      "approvalUnavailable": "Les commandes d’approbation et de correction ne sont pas disponibles dans cette version mobile. Utilisez l’espace de travail web ; aucune modification n’a été envoyée.",
       "commandFailed": "La commande de l’ordre de travail n’a pas été appliquée. Actualisez avant de réessayer.",
       "operationsTitle": "Opérations terrain",
       "operationalSummary": "{{approvals}} approbations · {{sync}} éléments de synchronisation à traiter · {{stock}} en rupture de stock"

@@ -344,6 +344,7 @@
       "reviewCommentPlaceholder": "Obrigatório ao solicitar uma correção",
       "approve": "Aprovar conclusão em campo",
       "requestCorrection": "Solicitar correção",
+      "approvalUnavailable": "Os comandos de aprovação e correção não estão disponíveis nesta versão móvel. Use o espaço de trabalho web; nenhuma alteração foi enviada.",
       "commandFailed": "O comando da ordem de serviço não foi aplicado. Atualize antes de tentar novamente.",
       "operationsTitle": "Operações em campo",
       "operationalSummary": "{{approvals}} aprovações · {{sync}} itens de sincronização precisam de atenção · {{stock}} sem estoque"

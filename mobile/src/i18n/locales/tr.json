@@ -344,6 +344,7 @@
       "reviewCommentPlaceholder": "Düzeltme isterken zorunludur",
       "approve": "Saha tamamlamasını onayla",
       "requestCorrection": "Düzeltme iste",
+      "approvalUnavailable": "Onay ve düzeltme komutları bu mobil sürümde kullanılamıyor. Web çalışma alanını kullan; sunucuya değişiklik gönderilmedi.",
       "commandFailed": "İş emri komutu uygulanmadı. Yeniden denemeden önce görünümü yenile.",
       "operationsTitle": "Saha operasyonları",
       "operationalSummary": "{{approvals}} onay · {{sync}} eşitleme kaydı işlem bekliyor · {{stock}} stokta yok"

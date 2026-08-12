@@ -18,6 +18,8 @@ export const MOBILE_FIELD_CAPABILITIES = {
   inventoryWrite: 'inventory.write',
 } as const;
 
+export const MOBILE_APPROVAL_COMMANDS_AVAILABLE = false;
+
 export type MobileFieldContext = {
   online: boolean;
   phase: string;
@@ -178,6 +180,10 @@ export class MobileFieldOperationsRuntime {
     const required = command.command === 'APPROVE' || command.command === 'REQUEST_CORRECTION'
       ? canReviewWork : canMutateWork;
     const { api, context, fingerprint: captured } = this.requireOnline(required);
+    if (!MOBILE_APPROVAL_COMMANDS_AVAILABLE
+      && (command.command === 'APPROVE' || command.command === 'REQUEST_CORRECTION')) {
+      throw new MobileFieldRuntimeError('MOBILE_APPROVAL_COMMAND_UNAVAILABLE');
+    }
     return this.coherent(captured, api.commandWorkOrder(workOrderId, {
       protocolVersion: 2,
       schemaVersion: 1,

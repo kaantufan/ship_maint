@@ -344,6 +344,7 @@
       "reviewCommentPlaceholder": "수정을 요청할 때 필수입니다",
       "approve": "현장 완료 승인",
       "requestCorrection": "수정 요청",
+      "approvalUnavailable": "이 모바일 릴리스에서는 승인 및 수정 명령을 사용할 수 없습니다. 웹 작업 공간을 사용하세요. 변경 사항은 전송되지 않았습니다.",
       "commandFailed": "작업 지시 명령이 적용되지 않았습니다. 새로고침한 후 다시 시도하세요.",
       "operationsTitle": "현장 작업",
       "operationalSummary": "승인 {{approvals}}건 · 확인이 필요한 동기화 {{sync}}건 · 재고 없음 {{stock}}건"

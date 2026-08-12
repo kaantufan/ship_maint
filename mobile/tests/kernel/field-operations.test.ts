@@ -148,6 +148,39 @@ test('keeps online field commands available when only offline writes are disable
   expect(api.commandWorkOrder).toHaveBeenCalledTimes(1);
 });
 
+test.each([
+  { command: 'APPROVE' as const, expectedVersion: 7 },
+  { command: 'REQUEST_CORRECTION' as const, expectedVersion: 7, reviewComment: 'Evidence is incomplete' },
+])('fails closed before transport while $command is unavailable in the production contract', async (command) => {
+  const context: MobileFieldContext = {
+    ...baseContext(),
+    principal: { ...baseContext().principal!, role: 'MANAGER' },
+  };
+  const api = { commandWorkOrder: jest.fn(async () => ({ review: {} })) };
+  const runtime = new MobileFieldOperationsRuntime({ getApi: () => api as never, getContext: () => context });
+
+  await expect(runtime.commandWorkOrder('00000000-0000-4000-8000-000000000010', command))
+    .rejects.toEqual(new MobileFieldRuntimeError('MOBILE_APPROVAL_COMMAND_UNAVAILABLE'));
+  expect(api.commandWorkOrder).not.toHaveBeenCalled();
+});
+
+test.each(['VIEWER', 'TECHNICIAN'] as const)(
+  'keeps deny-by-default review authorization ahead of the unavailable command boundary for %s',
+  async (role) => {
+    const context: MobileFieldContext = {
+      ...baseContext(),
+      principal: { ...baseContext().principal!, role },
+    };
+    const api = { commandWorkOrder: jest.fn() };
+    const runtime = new MobileFieldOperationsRuntime({ getApi: () => api as never, getContext: () => context });
+
+    await expect(runtime.commandWorkOrder('00000000-0000-4000-8000-000000000010', {
+      command: 'APPROVE', expectedVersion: 7,
+    })).rejects.toEqual(new MobileFieldRuntimeError('MOBILE_FIELD_FORBIDDEN'));
+    expect(api.commandWorkOrder).not.toHaveBeenCalled();
+  },
+);
+
 test('submits only an online scope-free recovery intent and rejects a late authorization result', async () => {
   let context = baseContext();
   let resolve!: (value: { operationId: string }) => void;

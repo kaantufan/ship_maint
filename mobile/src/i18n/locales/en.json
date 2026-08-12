@@ -344,6 +344,7 @@
       "reviewCommentPlaceholder": "Required when requesting a correction",
       "approve": "Approve field completion",
       "requestCorrection": "Request correction",
+      "approvalUnavailable": "Approval and correction commands are unavailable in this mobile release. Use the web workspace; no change was sent.",
       "commandFailed": "The work-order command was not applied. Refresh before retrying.",
       "operationsTitle": "Field operations",
       "operationalSummary": "{{approvals}} approvals · {{sync}} sync items need attention · {{stock}} out of stock"
