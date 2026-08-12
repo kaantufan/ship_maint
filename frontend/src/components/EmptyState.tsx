@@ -11,6 +11,7 @@ import { Tray as Inbox } from "@phosphor-icons/react";
 interface EmptyStateProps {
     icon?: IconType;
     title: string;
+    headingLevel?: 2 | 3;
     description?: string;
     action?: {
         label: string;
@@ -23,13 +24,24 @@ interface EmptyStateProps {
     };
 }
 
-export default function EmptyState({ icon: Icon = Inbox, title, description, action, secondaryLink }: EmptyStateProps) {
+export default function EmptyState({
+    icon: Icon = Inbox,
+    title,
+    headingLevel = 3,
+    description,
+    action,
+    secondaryLink,
+}: EmptyStateProps) {
+    const headingClassName = "text-base font-semibold text-n-text mb-1";
+
     return (
         <div className="flex flex-col items-center justify-center py-16 px-4">
             <div className="p-4 rounded-lg bg-n-panel-alt mb-4">
                 <Icon size={40} className="text-n-muted/40" weight="light" />
             </div>
-            <h3 className="text-base font-semibold text-n-text mb-1">{title}</h3>
+            {headingLevel === 2
+                ? <h2 className={headingClassName}>{title}</h2>
+                : <h3 className={headingClassName}>{title}</h3>}
             {description && (
                 <p className="text-sm text-n-muted text-center max-w-sm">{description}</p>
             )}

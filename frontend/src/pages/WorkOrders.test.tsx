@@ -98,6 +98,15 @@ describe('WorkOrders premium task surface', () => {
             .toBeInTheDocument();
     });
 
+    it('keeps the empty-state heading directly below the page heading', () => {
+        renderFor(makeUser('VIEWER'), '/work-orders');
+
+        expect(screen.getByRole('heading', { level: 2, name: 'workOrders.noWorkOrders' }))
+            .toBeInTheDocument();
+        expect(screen.queryByRole('heading', { level: 3, name: 'workOrders.noWorkOrders' }))
+            .not.toBeInTheDocument();
+    });
+
     it('renders list and kanban work-order cards as real links', () => {
         queryState.workOrders = {
             workOrders: [{

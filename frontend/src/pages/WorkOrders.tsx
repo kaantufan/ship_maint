@@ -342,6 +342,7 @@ export default function WorkOrders() {
                 <EmptyState
                     icon={ClipboardList}
                     title={i18t('workOrders.noWorkOrders')}
+                    headingLevel={2}
                     description={i18t('workOrders.noWorkOrdersDesc')}
                 />
             ) : viewMode === 'list' ? (
