@@ -5,6 +5,7 @@ import {
     acknowledgeHandover,
     createHandover,
     createShift,
+    transitionShift,
 } from '../../services/shiftHandoverService';
 
 // Opt in only with a URL produced by an isolated disposable PostgreSQL 16
@@ -69,6 +70,12 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
     beforeAll(async () => {
         db = new PrismaClient({ datasources: { db: { url: integrationUrl! } } });
         secondDb = new PrismaClient({ datasources: { db: { url: integrationUrl! } } });
+        const [role] = await db.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
+            SELECT "rolsuper", "rolbypassrls"
+            FROM "pg_roles"
+            WHERE "rolname" = CURRENT_USER
+        `;
+        expect(role).toEqual({ rolsuper: false, rolbypassrls: false });
         await db.company.create({
             data: { id: companyId, name: 'Shift handover concurrency', subdomain: suffix },
         });
@@ -264,6 +271,128 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
         await assertNoHandover(seeded.shift.id);
     });
 
+    it('waits for actor assignment revocation before rejecting a shift transition', async () => {
+        const seeded = await seedShift('transition-assignment-revoke');
+        const mutationLocked = deferred();
+        const releaseMutation = deferred();
+        const mutation = secondDb.$transaction(async (tx) => {
+            await tx.facilityAssignment.delete({
+                where: {
+                    userId_facilityId: {
+                        userId: seeded.outgoingUserId,
+                        facilityId: seeded.facilityId,
+                    },
+                },
+            });
+            mutationLocked.resolve();
+            await releaseMutation.promise;
+        });
+        await mutationLocked.promise;
+
+        const transition = transitionShift(db as any, seeded.shift.id, {
+            status: 'CLOSED',
+            expectedVersion: 1,
+        }, seeded.outgoing);
+        try {
+            await expectStillPending(transition);
+        } finally {
+            releaseMutation.resolve();
+        }
+        await mutation;
+        await expect(transition).rejects.toMatchObject({ code: 'FACILITY_ACCESS_DENIED' });
+        expect(await db.shift.findUniqueOrThrow({ where: { id: seeded.shift.id } }))
+            .toMatchObject({ status: 'ACTIVE', version: 1 });
+    });
+
+    it('waits for actor role downgrade before rejecting a shift transition', async () => {
+        const seeded = await seedShift('transition-role-downgrade');
+        const mutationLocked = deferred();
+        const releaseMutation = deferred();
+        const mutation = secondDb.$transaction(async (tx) => {
+            await tx.user.update({
+                where: { id: seeded.outgoingUserId },
+                data: { role: UserRole.VIEWER },
+            });
+            mutationLocked.resolve();
+            await releaseMutation.promise;
+        });
+        await mutationLocked.promise;
+
+        const transition = transitionShift(db as any, seeded.shift.id, {
+            status: 'CLOSED',
+            expectedVersion: 1,
+        }, seeded.outgoing);
+        try {
+            await expectStillPending(transition);
+        } finally {
+            releaseMutation.resolve();
+        }
+        await mutation;
+        await expect(transition).rejects.toMatchObject({ code: 'INSUFFICIENT_ROLE' });
+        expect(await db.shift.findUniqueOrThrow({ where: { id: seeded.shift.id } }))
+            .toMatchObject({ status: 'ACTIVE', version: 1 });
+    });
+
+    it('waits for facility deactivation before rejecting a shift transition', async () => {
+        const seeded = await seedShift('transition-facility-deactivate');
+        const mutationLocked = deferred();
+        const releaseMutation = deferred();
+        const mutation = secondDb.$transaction(async (tx) => {
+            await tx.facility.update({
+                where: { id: seeded.facilityId },
+                data: { isActive: false },
+            });
+            mutationLocked.resolve();
+            await releaseMutation.promise;
+        });
+        await mutationLocked.promise;
+
+        const transition = transitionShift(db as any, seeded.shift.id, {
+            status: 'CLOSED',
+            expectedVersion: 1,
+        }, seeded.outgoing);
+        try {
+            await expectStillPending(transition);
+        } finally {
+            releaseMutation.resolve();
+        }
+        await mutation;
+        await expect(transition).rejects.toMatchObject({ code: 'FACILITY_NOT_FOUND' });
+        expect(await db.shift.findUniqueOrThrow({ where: { id: seeded.shift.id } }))
+            .toMatchObject({ status: 'ACTIVE', version: 1 });
+    });
+
+    it('waits for actor role downgrade before rejecting shift creation', async () => {
+        const seeded = await seedShift('create-role-downgrade');
+        const initialCount = await db.shift.count({ where: { companyId, facilityId: seeded.facilityId } });
+        const mutationLocked = deferred();
+        const releaseMutation = deferred();
+        const mutation = secondDb.$transaction(async (tx) => {
+            await tx.user.update({
+                where: { id: seeded.outgoingUserId },
+                data: { role: UserRole.VIEWER },
+            });
+            mutationLocked.resolve();
+            await releaseMutation.promise;
+        });
+        await mutationLocked.promise;
+
+        const creation = createShift(db as any, {
+            facilityId: seeded.facilityId,
+            startsAt: '2026-11-02T00:00:00-05:00',
+            endsAt: '2026-11-02T08:00:00-05:00',
+            timezone: 'America/New_York',
+        }, seeded.outgoing);
+        try {
+            await expectStillPending(creation);
+        } finally {
+            releaseMutation.resolve();
+        }
+        await mutation;
+        await expect(creation).rejects.toMatchObject({ code: 'INSUFFICIENT_ROLE' });
+        expect(await db.shift.count({ where: { companyId, facilityId: seeded.facilityId } })).toBe(initialCount);
+    });
+
     it('replays concurrent same-key creates once and rejects another payload', async () => {
         const seeded = await seedShift('create-idempotency');
         const idempotencyKey = `create-${randomUUID()}`;
@@ -307,6 +436,51 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
         expect(first.id).toBe(second.id);
         expect(first.acknowledgedAt?.toISOString()).toBe(second.acknowledgedAt?.toISOString());
         expect([first.replayed, second.replayed].sort()).toEqual([false, true]);
+        expect(await db.shiftHandoverAudit.count({
+            where: { companyId, handoverId: handover.id, action: 'ACKNOWLEDGED' },
+        })).toBe(1);
+        for (const response of [first, second]) {
+            expect(response).not.toHaveProperty('idempotencyKey');
+            expect(response).not.toHaveProperty('acknowledgementIdempotencyKey');
+            expect(response).not.toHaveProperty('requestFingerprint');
+            expect(response).not.toHaveProperty('acknowledgementRequestFingerprint');
+        }
+    });
+
+    it('waits for assignment revocation before refusing an acknowledgement replay', async () => {
+        const seeded = await seedShift('ack-replay-revoke');
+        const handover = await createHandover(db as any, seeded.shift.id, {
+            incomingUserId: seeded.incomingUserId,
+            expectedVersion: 1,
+            idempotencyKey: `create-for-replay-${randomUUID()}`,
+        }, seeded.outgoing);
+        const command = { expectedVersion: 1, idempotencyKey: `ack-replay-${randomUUID()}` };
+        await acknowledgeHandover(db as any, handover.id, command, seeded.incoming);
+
+        const mutationLocked = deferred();
+        const releaseMutation = deferred();
+        const mutation = secondDb.$transaction(async (tx) => {
+            await tx.facilityAssignment.delete({
+                where: {
+                    userId_facilityId: {
+                        userId: seeded.incomingUserId,
+                        facilityId: seeded.facilityId,
+                    },
+                },
+            });
+            mutationLocked.resolve();
+            await releaseMutation.promise;
+        });
+        await mutationLocked.promise;
+
+        const replay = acknowledgeHandover(db as any, handover.id, command, seeded.incoming);
+        try {
+            await expectStillPending(replay);
+        } finally {
+            releaseMutation.resolve();
+        }
+        await mutation;
+        await expect(replay).rejects.toMatchObject({ code: 'FACILITY_ACCESS_DENIED' });
         expect(await db.shiftHandoverAudit.count({
             where: { companyId, handoverId: handover.id, action: 'ACKNOWLEDGED' },
         })).toBe(1);
