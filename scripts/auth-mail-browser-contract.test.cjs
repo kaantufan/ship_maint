@@ -27,6 +27,7 @@ test('guarded runner owns the auth fixture path and enables the browser gate', (
   const source = read('scripts/run-guarded-predeploy-acceptance.sh');
   assert.match(source, /E2E_ENABLE_AUTH_MAIL=1/);
   assert.match(source, /E2E_AUTH_MAIL_FIXTURE_PATH="\$FIXTURE_MANIFEST_PATH"/);
+  assert.match(source, /EMAIL_FROM="Neryth Release Rehearsal <rehearsal@neryth\.test>"/);
 });
 
 test('release manifest binds every auth mail browser assertion', () => {
