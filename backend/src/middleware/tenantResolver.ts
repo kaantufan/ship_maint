@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../config/database';
 import { config } from '../config';
 import logger from '../config/logger';
+import { isAttestedReleaseRehearsalAdminLoopback } from './releaseRehearsalAdmin';
 
 // Extend Express Request type to include tenant info
 declare global {
@@ -33,6 +34,20 @@ export const resolveTenant = async (
     try {
         const host = req.hostname; // e.g. "firma1.yourdomain.com" or "localhost"
         const appDomain = config.appDomain; // e.g. "yourdomain.com"
+
+        if (isAttestedReleaseRehearsalAdminLoopback({
+            nodeEnv: config.nodeEnv,
+            hostname: host,
+            localPort: req.socket?.localPort,
+            configuredPort: config.port,
+            fixtureSentinel: process.env.ALLOW_RELEASE_REHEARSAL_FIXTURE,
+            guardedBackendPort: process.env.GUARDED_BACKEND_PORT,
+            expectedSha: process.env.NERYTH_RELEASE_EXPECTED_SHA,
+        })) {
+            req.isAdminDomain = true;
+            next();
+            return;
+        }
 
         // Skip tenant resolution in development or if no domain configured
         if (!appDomain || host === 'localhost' || host === '127.0.0.1' || host.startsWith('192.168.')) {
