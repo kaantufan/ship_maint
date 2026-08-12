@@ -311,13 +311,14 @@ if (!integrationConfigured) {
             await workOrderListHandler()({
                 user: requester,
                 query: { facilityId: facilityIds[0][0], page: '1', limit: '20' },
-            }, listResponse, () => undefined);
+            } as unknown as Request, listResponse as unknown as Response, () => undefined);
             expect(listResponse.statusCode).toBe(200);
-            expect(listResponse.body.data).toHaveLength(1);
-            expect(listResponse.body.data[0]).not.toHaveProperty('laborCost');
-            expect(listResponse.body.data[0]).not.toHaveProperty('totalCost');
-            expect(listResponse.body.data[0]).not.toHaveProperty('assignedTo');
-            expect(listResponse.body.data[0]).not.toHaveProperty('assignedToId');
+            const listBody = listResponse.body as { data: Array<Record<string, unknown>> };
+            expect(listBody.data).toHaveLength(1);
+            expect(listBody.data[0]).not.toHaveProperty('laborCost');
+            expect(listBody.data[0]).not.toHaveProperty('totalCost');
+            expect(listBody.data[0]).not.toHaveProperty('assignedTo');
+            expect(listBody.data[0]).not.toHaveProperty('assignedToId');
 
             await client.facilityAssignment.delete({
                 where: { userId_facilityId: { userId: requester.id, facilityId: facilityIds[0][0] } },
