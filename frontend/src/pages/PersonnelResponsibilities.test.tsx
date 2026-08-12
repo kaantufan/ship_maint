@@ -88,7 +88,7 @@ function renderPage() {
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
     return render(
-        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter>
             <QueryClientProvider client={client}><Personnel /></QueryClientProvider>
         </MemoryRouter>,
     );

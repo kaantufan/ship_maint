@@ -74,7 +74,6 @@ function renderFor(user: User, path = '/work-orders?create=true') {
     return render(
         <MemoryRouter
             initialEntries={[path]}
-            future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
         >
             <Routes>
                 <Route path="/work-orders" element={<><WorkOrders /><LocationProbe /></>} />

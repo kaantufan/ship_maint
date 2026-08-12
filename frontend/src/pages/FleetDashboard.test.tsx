@@ -137,7 +137,7 @@ function createQueryClient(staleTime = 0) {
 function renderPage(client = createQueryClient()) {
     const view = render(
         <QueryClientProvider client={client}>
-            <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter>
                 <FleetDashboard />
             </MemoryRouter>
         </QueryClientProvider>,

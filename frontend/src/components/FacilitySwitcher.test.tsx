@@ -40,7 +40,7 @@ vi.mock('framer-motion', () => ({
 function renderSwitcher() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter>
       <QueryClientProvider client={queryClient}>
         <FacilitySwitcher />
       </QueryClientProvider>

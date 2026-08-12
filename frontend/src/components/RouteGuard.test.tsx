@@ -45,7 +45,7 @@ const makeUser = (role: string, extra: Record<string, unknown> = {}) => ({
 
 function renderWithGuard(guardProps: React.ComponentProps<typeof RouteGuard>) {
     return render(
-        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter>
             <RouteGuard {...guardProps} />
         </MemoryRouter>
     );

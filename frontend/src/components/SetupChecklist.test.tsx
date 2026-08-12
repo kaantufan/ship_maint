@@ -51,7 +51,7 @@ const emptyCounts = {
 function renderFor(user: User, counts = emptyCounts) {
     useAuthStore.setState({ user, isAuthenticated: true });
     return render(
-        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter>
             <SetupChecklist {...counts} />
         </MemoryRouter>,
     );

@@ -91,7 +91,7 @@ const survey: Survey = {
 
 function renderPage() {
     return render(
-        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter>
             <Surveys />
         </MemoryRouter>,
     );
@@ -145,7 +145,7 @@ describe('Surveys canonical workflow', () => {
             isError: true,
         });
         rerender(
-            <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter>
                 <Surveys />
             </MemoryRouter>,
         );

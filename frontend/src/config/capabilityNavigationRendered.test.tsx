@@ -229,7 +229,7 @@ function renderWithProviders(children: React.ReactNode) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     return render(
         <QueryClientProvider client={client}>
-            <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter>
                 {children}
             </MemoryRouter>
         </QueryClientProvider>,

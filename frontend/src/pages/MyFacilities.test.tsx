@@ -48,7 +48,7 @@ describe('MyFacilities facility status boundary', () => {
   it('renders and selects only active, non-deleted facilities', async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
-      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <MemoryRouter>
         <QueryClientProvider client={queryClient}>
           <MyFacilities />
         </QueryClientProvider>

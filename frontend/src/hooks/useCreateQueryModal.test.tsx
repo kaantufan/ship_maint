@@ -38,7 +38,6 @@ describe('useCreateQueryModal', () => {
         render(
             <MemoryRouter
                 initialEntries={['/maintenance?create=true&facility=facility-1']}
-                future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
             >
                 <Harness onOpen={onOpen} onClose={onClose} />
             </MemoryRouter>
@@ -59,7 +58,6 @@ describe('useCreateQueryModal', () => {
             <MemoryRouter
                 initialEntries={['/facilities', '/facilities?create=true']}
                 initialIndex={1}
-                future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
             >
                 <Harness onOpen={onOpen} onClose={onClose} />
             </MemoryRouter>
@@ -81,7 +79,6 @@ describe('useCreateQueryModal', () => {
         render(
             <MemoryRouter
                 initialEntries={['/personnel']}
-                future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
             >
                 <Harness onOpen={onOpen} onClose={onClose} />
             </MemoryRouter>
@@ -102,7 +99,6 @@ describe('useCreateQueryModal', () => {
         render(
             <MemoryRouter
                 initialEntries={['/facilities?create=true']}
-                future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
             >
                 <Harness enabled={false} onOpen={onOpen} onClose={onClose} />
             </MemoryRouter>

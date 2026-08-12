@@ -41,7 +41,7 @@ vi.mock('../hooks/useTerminology', () => ({
 
 function renderPage() {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-    return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/material-requests']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><MaterialRequests /></MemoryRouter></QueryClientProvider>);
+    return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/material-requests']}><MaterialRequests /></MemoryRouter></QueryClientProvider>);
 }
 
 describe('MaterialRequests', () => {

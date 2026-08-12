@@ -87,7 +87,6 @@ function directRouteDecision(item: NavigationItemDef, capabilities: CapabilityMa
     render(
         <MemoryRouter
             initialEntries={[item.href]}
-            future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
         >
             <RequireCapability navigationId={item.id as NavigationItemId} capability={item.capability} facilityContext={item.facilityContext}>
                 <span data-testid="authorized-route">authorized</span>

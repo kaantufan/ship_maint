@@ -56,7 +56,6 @@ function renderPage() {
     return render(
         <MemoryRouter
             initialEntries={['/reset-password?token=signed-test-token']}
-            future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
         >
             <Routes>
                 <Route path="/reset-password" element={<><ResetPassword /><LocationProbe /></>} />

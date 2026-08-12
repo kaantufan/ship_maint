@@ -375,7 +375,7 @@ function App() {
 
     return (
         <ErrorBoundary>
-            <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <BrowserRouter>
                 <AnimatedRoutes />
             </BrowserRouter>
         </ErrorBoundary>

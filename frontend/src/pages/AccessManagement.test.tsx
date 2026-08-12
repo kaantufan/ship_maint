@@ -181,7 +181,6 @@ function renderPage(role: User['role'] = 'ADMIN', initialEntry = '/access-manage
         <QueryClientProvider client={client}>
             <MemoryRouter
                 initialEntries={[initialEntry]}
-                future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
             >
                 <LocationProbe />
                 <Routes>

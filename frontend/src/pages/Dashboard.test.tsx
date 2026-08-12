@@ -122,7 +122,7 @@ function renderPage(user: User, sector: Sector = 'MANUFACTURING', slaEnabled = f
         currentFacility: { id: 'facility-1', name: 'North Plant', sector, slaEnabled },
     });
     return render(
-        <MemoryRouter initialEntries={['/']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter initialEntries={['/']}>
             <Routes>
                 <Route path="/" element={<><Dashboard /><LocationProbe /></>} />
                 <Route path="/work-orders" element={<LocationProbe />} />

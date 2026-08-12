@@ -22,7 +22,7 @@ const upcoming = [
 
 function renderToday(showActionQueue: boolean) {
   return render(
-    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter>
       <DashboardToday
         overdue={overdue}
         actionItems={actions}

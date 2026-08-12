@@ -33,7 +33,7 @@ describe('RequireCapability', () => {
     it('renders children only for an explicit server capability', () => {
         mockCapabilities.capabilities = { [CAPABILITY_KEYS.WORK_ORDERS_READ]: true };
         render(
-            <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter>
                 <RequireCapability capability={CAPABILITY_KEYS.WORK_ORDERS_READ} facilityContext="required">
                     <p>protected content</p>
                 </RequireCapability>
@@ -44,7 +44,7 @@ describe('RequireCapability', () => {
 
     it('renders an accessible denial without redirecting when capability is missing', () => {
         render(
-            <MemoryRouter initialEntries={['/work-orders']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter initialEntries={['/work-orders']}>
                 <RequireCapability capability={CAPABILITY_KEYS.WORK_ORDERS_READ} facilityContext="required">
                     <p>protected content</p>
                 </RequireCapability>
@@ -58,7 +58,7 @@ describe('RequireCapability', () => {
     it('does not render stale protected content while loading', () => {
         mockCapabilities.isLoading = true;
         render(
-            <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter>
                 <RequireCapability capability={CAPABILITY_KEYS.WORK_ORDERS_READ}>
                     <p>protected content</p>
                 </RequireCapability>
