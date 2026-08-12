@@ -103,7 +103,14 @@ async function openTopFacilitySelector(page: Page, requestedFacility: string | n
         });
 
         return test.step('open-selector:selector-open', async () => {
+            // The facilities query can replace its authorization-bound payload
+            // immediately after the first hydrated render. Let the layout
+            // effect commit that replacement before clicking so the user
+            // action cannot land on the trigger's transient disabled node.
+            await page.waitForTimeout(200);
             await expect(selector).toBeEnabled();
+            await expect(selector).toHaveAttribute('aria-busy', 'false');
+            await expect(selector).toHaveAttribute('aria-expanded', 'false');
             await selector.click();
             await expect(selector).toHaveAttribute('aria-expanded', 'true');
             const listbox = page.getByRole('listbox');
