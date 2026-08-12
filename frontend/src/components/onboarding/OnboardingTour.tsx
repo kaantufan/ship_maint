@@ -118,12 +118,15 @@ export default function OnboardingTour({ run: runProp, onComplete }: OnboardingT
 
     // Handle graceful closure with delay
     const handleClose = useCallback(() => {
+        // A failed principal-scoped write must not create a same-document
+        // false completion that reopens after navigation or reload.
+        if (!completeOnboarding()) {
+            setIsRunning(true);
+            setIsClosing(false);
+            return;
+        }
         setIsRunning(false);
         setIsClosing(true);
-        // Persist completion before any route transition can unmount this
-        // component. The delay below is visual-only; it must never own the
-        // security/principal-scoped lifecycle state.
-        completeOnboarding();
 
         // Clear any existing close timer
         if (closeTimerRef.current) {
@@ -228,6 +231,7 @@ export default function OnboardingTour({ run: runProp, onComplete }: OnboardingT
         scrollOffset: 100,
         hideOverlay: false,
         showProgress: true,
+        buttons: ['back', 'primary', 'skip'],
     };
 
     return (
@@ -250,12 +254,6 @@ export default function OnboardingTour({ run: runProp, onComplete }: OnboardingT
                     fontSize: '18px',
                     fontWeight: 600,
                     marginBottom: '8px',
-                },
-                tooltipContainer: {
-                    // The close button is an absolute 44px target. Keep both
-                    // title and body outside its hit area so axe can resolve
-                    // their opaque tooltip background deterministically.
-                    paddingInline: '44px',
                 },
                 tooltipContent: {
                     fontSize: '14px',

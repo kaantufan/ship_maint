@@ -151,13 +151,9 @@ async function dismissAccessibilityOnboardingOverlay(
     // a normal page action can never be clicked by mistake.
     const portal = page.locator('#react-joyride-portal');
     const tour = portal.locator('[role="dialog"], [role="alertdialog"]').first();
-    try {
-        await tour.waitFor({ state: 'visible', timeout: 4_000 });
-    } catch {
-        return;
-    }
+    await expect(tour).toBeVisible({ timeout: 4_000 });
 
-    const dismiss = portal.locator('button[data-action="close"]').first();
+    const dismiss = portal.locator('button[data-action="skip"]');
     await expect(dismiss).toBeVisible();
 
     const onboardingResult = await new AxeBuilder({ page })
@@ -168,9 +164,10 @@ async function dismissAccessibilityOnboardingOverlay(
 
     await dismiss.click();
     await expect(tour).toBeHidden({ timeout: 3_000 });
-    // The auto-run timer is 500 ms. Waiting past it proves the completion
-    // state was persisted synchronously and the same principal cannot reopen
-    // the tour after the close animation settles.
+    await page.reload();
+    await expect(page.getByRole('main')).toBeVisible();
+    // The auto-run timer is 500 ms. A fresh document after that window proves
+    // completion survived principal-scoped storage readback.
     await page.waitForTimeout(800);
     await expect(tour).not.toBeVisible();
 }

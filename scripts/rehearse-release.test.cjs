@@ -874,12 +874,13 @@ test('accessibility route matrix reuses one authenticated browser session', asyn
     'the onboarding overlay must be dismissed before the authenticated route matrix starts',
   );
   assert.equal((flow.match(/await login\(page, TEST_USERS\.admin\)/g) ?? []).length, 1);
-  assert.match(source, /button\[data-action="close"\]/);
+  assert.match(source, /button\[data-action="skip"\]/);
   assert.doesNotMatch(source, /portalButtons\.first\(\)|skip tour\|turu atla/);
   assert.match(source, /include\('#react-joyride-portal'\)/);
   assert.match(source, /onboarding axe incomplete/);
   assert.match(source, /onboarding axe violations/);
   assert.match(source, /waitForTimeout\(800\)/);
+  assert.match(source, /await page\.reload\(\)/);
   assert.match(source, /not\.toBeVisible\(\)/);
   assert.match(flow, /page\.locator\('h1:not\(\.sr-only\)'\)\.first\(\)/);
   assert.doesNotMatch(flow, /page\.getByRole\('heading', \{ level: 1 \}\)\.first\(\)/);

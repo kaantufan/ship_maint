@@ -6,7 +6,7 @@ const state = vi.hoisted(() => ({
     isReady: true,
     isOnboardingComplete: false,
     persistStepIndex: vi.fn(),
-    completeOnboarding: vi.fn(),
+    completeOnboarding: vi.fn(() => true),
     props: null as any,
 }));
 
@@ -45,6 +45,7 @@ describe('OnboardingTour lifecycle', () => {
         state.isReady = true;
         state.isOnboardingComplete = false;
         state.props = null;
+        state.completeOnboarding.mockImplementation(() => true);
     });
 
     it('waits for onboarding hydration and hides completed tours', () => {
@@ -65,7 +66,8 @@ describe('OnboardingTour lifecycle', () => {
         expect(screen.getByTestId('joyride')).toHaveAttribute('data-run', 'false');
         expect(state.props.steps).toHaveLength(5);
         expect(state.props.locale.next).toBe('onboarding.buttons.next');
-        expect(state.props.styles.tooltipContainer.paddingInline).toBe('44px');
+        expect(state.props.options.buttons).toEqual(['back', 'primary', 'skip']);
+        expect(state.props.options.buttons).not.toContain('close');
 
         act(() => vi.advanceTimersByTime(500));
         expect(screen.getByTestId('joyride')).toHaveAttribute('data-run', 'true');
@@ -123,6 +125,20 @@ describe('OnboardingTour lifecycle', () => {
         expect(state.completeOnboarding).toHaveBeenCalledTimes(1);
         act(() => vi.advanceTimersByTime(300));
         expect(state.completeOnboarding).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not visually close when principal-scoped completion cannot persist', () => {
+        state.completeOnboarding.mockImplementationOnce(() => false);
+        render(
+            <MemoryRouter initialEntries={['/']}>
+                <OnboardingTour run />
+            </MemoryRouter>,
+        );
+
+        act(() => state.props.onEvent({ action: 'skip', status: 'skipped' }));
+
+        expect(state.completeOnboarding).toHaveBeenCalledTimes(1);
+        expect(screen.getByTestId('joyride')).toHaveAttribute('data-run', 'true');
     });
 
     afterEach(() => {

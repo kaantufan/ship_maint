@@ -9,7 +9,7 @@
  *  (5) Hydrates from existing localStorage on mount
  *  (6) isOnboardingSkipped() utility function
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { useOnboarding, isOnboardingSkipped } from './useOnboarding';
 import { ONBOARDING_STORAGE_KEY } from '../components/onboarding/tourSteps';
@@ -110,6 +110,22 @@ describe('useOnboarding — completeOnboarding()', () => {
         act(() => { result.current.completeOnboarding(); });
 
         expect(result.current.currentStepIndex).toBe(0);
+    });
+
+    it('keeps onboarding open when principal-scoped storage rejects completion', async () => {
+        const setItem = vi.spyOn(localStorage, 'setItem')
+            .mockImplementationOnce(() => { throw new DOMException('denied'); });
+        const { result } = renderHook(() => useOnboarding());
+
+        await waitFor(() => { expect(result.current.isReady).toBe(true); });
+
+        let persisted = true;
+        act(() => { persisted = result.current.completeOnboarding(); });
+
+        expect(persisted).toBe(false);
+        expect(result.current.isOnboardingComplete).toBe(false);
+        expect(localStorage.getItem(scopedKey())).toBeNull();
+        setItem.mockRestore();
     });
 });
 

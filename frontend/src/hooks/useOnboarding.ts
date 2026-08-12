@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ONBOARDING_STORAGE_KEY } from '../components/onboarding/tourSteps';
 import { useAuthStore } from '../store/authStore';
 import {
@@ -24,48 +24,56 @@ export function useOnboarding() {
     );
     const principalKey = principal ? `${principal.companyId}:${principal.userId}` : null;
     const [isReady, setIsReady] = useState(false);
-    const [state, setState] = useState<OnboardingState>({
+    const initialState: OnboardingState = {
         isComplete: false,
         stepIndex: 0,
-    });
+    };
+    const [state, setState] = useState<OnboardingState>(initialState);
+    const stateRef = useRef<OnboardingState>(initialState);
 
     useEffect(() => {
         setIsReady(false);
         const parsed = readPrincipalValue<Partial<OnboardingState>>(STORAGE_KEY, principal);
         if (parsed) {
             const candidateStep = parsed.stepIndex;
-            setState({
+            const hydratedState = {
                 isComplete: parsed.isComplete === true,
                 stepIndex: typeof candidateStep === 'number'
                     && Number.isInteger(candidateStep)
                     && candidateStep >= 0
                     ? candidateStep
                     : 0,
-            });
+            };
+            stateRef.current = hydratedState;
+            setState(hydratedState);
         } else {
-            setState({ isComplete: false, stepIndex: 0 });
+            const cleanState = { isComplete: false, stepIndex: 0 };
+            stateRef.current = cleanState;
+            setState(cleanState);
         }
         setIsReady(true);
     }, [principalKey, principal]);
 
-    const saveState = useCallback((newState: Partial<OnboardingState>) => {
-        setState((prev) => {
-            const updated = { ...prev, ...newState };
-            writePrincipalValue(STORAGE_KEY, principal, updated);
-            return updated;
-        });
+    const saveState = useCallback((newState: Partial<OnboardingState>): boolean => {
+        const updated = { ...stateRef.current, ...newState };
+        if (!writePrincipalValue(STORAGE_KEY, principal, updated)) {
+            return false;
+        }
+        stateRef.current = updated;
+        setState(updated);
+        return true;
     }, [principal]);
 
     const completeOnboarding = useCallback(() => {
-        saveState({ isComplete: true, stepIndex: 0 });
+        return saveState({ isComplete: true, stepIndex: 0 });
     }, [saveState]);
 
     const restartTour = useCallback(() => {
-        saveState({ isComplete: false, stepIndex: 0 });
+        return saveState({ isComplete: false, stepIndex: 0 });
     }, [saveState]);
 
     const setStepIndex = useCallback((index: number) => {
-        saveState({ stepIndex: index });
+        return saveState({ stepIndex: index });
     }, [saveState]);
 
     return {
