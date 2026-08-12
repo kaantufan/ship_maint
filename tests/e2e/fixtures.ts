@@ -374,13 +374,9 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
 export async function selectAuditFacility(page: Page, sector: string): Promise<string> {
     const trigger = page.locator('button[aria-haspopup="listbox"]').first();
     await expect(trigger).toBeVisible();
-    // The authoritative facility query can hydrate the switcher immediately
-    // after the shell becomes visible. If that hydration replaces the trigger
-    // during the first click, retry only until its semantic open state sticks.
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-        if (await trigger.getAttribute('aria-expanded') === 'true') break;
-        await trigger.click();
-    }
+    // One user action owns one state transition. Reading aria-expanded before
+    // React commits can otherwise issue a second click that closes the menu.
+    await trigger.click();
     await expect(trigger).toHaveAttribute('aria-expanded', 'true');
     const listbox = page.getByRole('listbox');
     await expect(listbox).toBeVisible();

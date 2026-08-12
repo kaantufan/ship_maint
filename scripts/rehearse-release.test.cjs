@@ -835,6 +835,17 @@ test('accessibility route matrix reuses one authenticated browser session', asyn
   assert.doesNotMatch(flow, /page\.getByRole\('heading', \{ level: 1 \}\)\.first\(\)/);
 });
 
+test('shared facility selector performs one semantic open action', async () => {
+  const source = await readFile(e2eFixtures, 'utf8');
+  const helper = source.slice(
+    source.indexOf('export async function selectAuditFacility'),
+    source.indexOf('export const test = base.extend'),
+  );
+  assert.equal((helper.match(/trigger\.click\(\)/g) ?? []).length, 1);
+  assert.doesNotMatch(helper, /for \(let attempt|trigger\.getAttribute\('aria-expanded'\)/);
+  assert.match(helper, /await expect\(trigger\)\.toHaveAttribute\('aria-expanded', 'true'\)/);
+});
+
 test('guarded tenant-access reader rejects missing tokens and unsafe backend targets at runtime', () => {
   const probe = `
 const { guardedTenantAccessList } = require('./tests/e2e/fixtures.ts');
