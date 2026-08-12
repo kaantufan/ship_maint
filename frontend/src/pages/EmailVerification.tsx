@@ -32,8 +32,10 @@ export default function EmailVerification() {
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
     const token = searchParams.get('token');
+    const emailChange = searchParams.get('purpose') === 'email-change';
     const [status, setStatus] = useState<Status>('verifying');
     const [message, setMessage] = useState('');
+    const [emailChangeCompleted, setEmailChangeCompleted] = useState(false);
     const [setupToken, setSetupToken] = useState<string | null>(null);
     const [expiresAt, setExpiresAt] = useState<number | null>(null);
     const [expiryMinutes, setExpiryMinutes] = useState(30);
@@ -67,6 +69,28 @@ export default function EmailVerification() {
 
         verificationCompletedRef.current = false;
         setStatus('verifying');
+        if (emailChange) {
+            let active = true;
+            authAPI.confirmEmailChange(token)
+                .then((response) => {
+                    if (!active) return;
+                    if (!response.success) {
+                        setStatus('error');
+                        setMessage(translationRef.current('auth.verifyEmail.failedMessage'));
+                        return;
+                    }
+                    verificationCompletedRef.current = true;
+                    setEmailChangeCompleted(true);
+                    setStatus('success');
+                    navigate('/verify-email', { replace: true });
+                })
+                .catch(() => {
+                    if (!active) return;
+                    setStatus('error');
+                    setMessage(translationRef.current('auth.verifyEmail.failedMessage'));
+                });
+            return () => { active = false; };
+        }
         if (verificationRequestRef.current?.token !== token) {
             verificationRequestRef.current = {
                 token,
@@ -109,7 +133,7 @@ export default function EmailVerification() {
         return () => {
             active = false;
         };
-    }, [navigate, token]);
+    }, [emailChange, navigate, token]);
 
     useEffect(() => {
         if (status !== 'password' || expiresAt === null) return;
@@ -305,8 +329,8 @@ export default function EmailVerification() {
                             <div className="w-16 h-16 rounded-full bg-n-ok/10 flex items-center justify-center mx-auto mb-4">
                                 <CheckCircle size={32} className="text-n-ok" />
                             </div>
-                            <h2 className="text-lg font-semibold text-n-text">{t('auth.verifyEmail.successTitle')}</h2>
-                            <p className="text-sm text-n-muted mt-2">{t('auth.verifyEmail.successDesc')}</p>
+                            <h2 className="text-lg font-semibold text-n-text">{emailChange || emailChangeCompleted ? t('auth.verifyEmail.emailChangeSuccessTitle', 'Email address changed') : t('auth.verifyEmail.successTitle')}</h2>
+                            <p className="text-sm text-n-muted mt-2">{emailChange || emailChangeCompleted ? t('auth.verifyEmail.emailChangeSuccessDesc', 'Your new email address is confirmed. Please sign in again.') : t('auth.verifyEmail.successDesc')}</p>
                             <Link
                                 to="/login"
                                 className="inline-flex items-center gap-2 mt-6 btn-primary px-6 py-2.5 text-sm"

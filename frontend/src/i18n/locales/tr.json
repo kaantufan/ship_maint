@@ -321,6 +321,8 @@
       "pleaseWait": "Lütfen bir an bekleyin.",
       "successTitle": "Hesap Kurulumu Tamamlandı",
       "successDesc": "E-posta adresiniz doğrulandı ve şifreniz ayarlandı. Artık giriş yapabilirsiniz.",
+      "emailChangeSuccessTitle": "E-posta adresi değiştirildi",
+      "emailChangeSuccessDesc": "Yeni e-posta adresiniz doğrulandı. Lütfen tekrar giriş yapın.",
       "goToLogin": "Girişe Git",
       "failedTitle": "Doğrulama Başarısız",
       "passwordTitle": "Şifrenizi Oluşturun",

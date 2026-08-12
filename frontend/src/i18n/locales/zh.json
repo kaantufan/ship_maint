@@ -277,6 +277,8 @@
       "pleaseWait": "请稍候。",
       "successTitle": "账户设置完成",
       "successDesc": "您的电子邮箱已通过验证，密码也已设置。您现在可以登录。",
+      "emailChangeSuccessTitle": "电子邮件地址已更改",
+      "emailChangeSuccessDesc": "您的新电子邮件地址已确认。请重新登录。",
       "goToLogin": "前往登录",
       "failedTitle": "验证失败",
       "passwordTitle": "创建密码",

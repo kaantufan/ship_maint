@@ -277,6 +277,8 @@
       "pleaseWait": "Aguarde um momento.",
       "successTitle": "Configuração da conta concluída",
       "successDesc": "Seu e-mail foi verificado e sua senha foi definida. Agora você pode entrar.",
+      "emailChangeSuccessTitle": "Endereço de e-mail alterado",
+      "emailChangeSuccessDesc": "Seu novo endereço de e-mail foi confirmado. Entre novamente.",
       "goToLogin": "Ir para o login",
       "failedTitle": "Falha na verificação",
       "passwordTitle": "Crie sua senha",

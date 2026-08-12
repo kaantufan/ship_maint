@@ -277,6 +277,8 @@
       "pleaseWait": "Bitte warten Sie einen Moment.",
       "successTitle": "Kontoeinrichtung abgeschlossen",
       "successDesc": "Ihre E-Mail-Adresse wurde bestätigt und Ihr Passwort festgelegt. Sie können sich jetzt anmelden.",
+      "emailChangeSuccessTitle": "E-Mail-Adresse geändert",
+      "emailChangeSuccessDesc": "Ihre neue E-Mail-Adresse ist bestätigt. Bitte melden Sie sich erneut an.",
       "goToLogin": "Zur Anmeldung",
       "failedTitle": "Verifizierung fehlgeschlagen",
       "passwordTitle": "Erstellen Sie Ihr Passwort",

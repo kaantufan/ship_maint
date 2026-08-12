@@ -321,6 +321,8 @@
       "pleaseWait": "Please wait a moment.",
       "successTitle": "Account Setup Complete",
       "successDesc": "Your email is verified and your password is set. You can now sign in.",
+      "emailChangeSuccessTitle": "Email address changed",
+      "emailChangeSuccessDesc": "Your new email address is confirmed. Please sign in again.",
       "goToLogin": "Go to Login",
       "failedTitle": "Verification Failed",
       "passwordTitle": "Create Your Password",

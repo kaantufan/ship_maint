@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
 
-import router from './registration';
+import router, { isSelfRegistrationAllowed } from './registration';
 
 type RouterLayer = {
     route?: {
@@ -57,12 +57,17 @@ describe('Registration disabled contract', () => {
         });
     });
 
-    it('contains no dormant self-registration implementation or side-effect imports', () => {
-        const source = readFileSync(path.resolve(__dirname, 'registration.ts'), 'utf8');
+    it('is fail-closed unless both the server flag and exact beta allowlist match', () => {
+        expect(isSelfRegistrationAllowed('pilot@example.com')).toBe(false);
+        process.env.ENABLE_SELF_REGISTRATION = 'true';
+        expect(isSelfRegistrationAllowed('pilot@example.com')).toBe(false);
+        process.env.SELF_REGISTRATION_BETA_ALLOWLIST = ' other@example.com , Pilot@Example.com ';
+        expect(isSelfRegistrationAllowed('pilot@example.com')).toBe(true);
+        expect(isSelfRegistrationAllowed('pilot+tag@example.com')).toBe(false);
+    });
 
-        expect(source).not.toMatch(/bcrypt|verifyTurnstile|generateLoginSession|\$transaction|\.create\s*\(/);
-        expect(source).not.toMatch(/check-subdomain|seedCompanyDefaults|trialEndsAt|setRegistrationAuthCookies/);
-        expect(source).not.toMatch(/logger|user-agent|ipAddress/);
-        expect(routerStack()).toHaveLength(1);
+    afterEach(() => {
+        delete process.env.ENABLE_SELF_REGISTRATION;
+        delete process.env.SELF_REGISTRATION_BETA_ALLOWLIST;
     });
 });

@@ -277,6 +277,8 @@
       "pleaseWait": "Veuillez patienter un instant.",
       "successTitle": "Configuration du compte terminée",
       "successDesc": "Votre adresse e-mail est vérifiée et votre mot de passe est défini. Vous pouvez maintenant vous connecter.",
+      "emailChangeSuccessTitle": "Adresse e-mail modifiée",
+      "emailChangeSuccessDesc": "Votre nouvelle adresse e-mail est confirmée. Veuillez vous reconnecter.",
       "goToLogin": "Accéder à la connexion",
       "failedTitle": "Échec de la vérification",
       "passwordTitle": "Créez votre mot de passe",

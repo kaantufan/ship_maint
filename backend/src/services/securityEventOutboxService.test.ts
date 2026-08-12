@@ -33,11 +33,16 @@ import {
   prepareSecurityAction,
   processSecurityEventOutboxRow,
   queueDeviceDeletionConfirmationSecurityEvent,
+  queueEmailChangeSecurityEvents,
   queueNewDeviceLoginSecurityEvent,
+  queuePasswordChangedSecurityEvent,
   queuePasswordResetSecurityEvent,
   SECURITY_DEVICE_DELETION_CONFIRMATION,
+  SECURITY_EMAIL_CHANGE_NEW,
+  SECURITY_EMAIL_CHANGE_OLD,
   SECURITY_NEW_DEVICE_LOGIN,
   SECURITY_PASSWORD_RESET,
+  SECURITY_PASSWORD_CHANGED,
   verifySecurityActionToken,
 } from './securityEventOutboxService';
 
@@ -188,6 +193,22 @@ describe('typed security event producers', () => {
     expect(first.domainEventId).not.toBe(second.domainEventId);
     expect(first.payload).toEqual({ sessionId: 'session-a' });
     expect(second.payload).toEqual({ sessionId: 'session-b' });
+  });
+
+  it('queues password-change and email-change notices without persisting bearer material', async () => {
+    const tx = db();
+    await queuePasswordChangedSecurityEvent(tx, { companyId: 'company-1', recipientId: 'user-1', now: NOW });
+    await queueEmailChangeSecurityEvents(tx, {
+      companyId: 'company-1', recipientId: 'user-1', oldEmail: 'old@example.test',
+      newEmail: 'new@example.test', intentId: 'email-intent-1', expiresAt: EXPIRES, now: NOW,
+    });
+    const rows = tx.notificationOutbox.create.mock.calls.map((call: any[]) => call[0].data);
+    expect(rows.map((entry: any) => entry.eventType)).toEqual([
+      SECURITY_PASSWORD_CHANGED, SECURITY_EMAIL_CHANGE_NEW, SECURITY_EMAIL_CHANGE_OLD,
+    ]);
+    expect(rows[1]).toMatchObject({ recipientEmailSnapshot: null, invitationId: 'email-intent-1' });
+    expect(rows[2]).toMatchObject({ recipientEmailSnapshot: 'old@example.test', payload: { newEmail: 'new@example.test' } });
+    expect(JSON.stringify(rows)).not.toContain('?token=');
   });
 });
 

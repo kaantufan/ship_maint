@@ -50,6 +50,9 @@ export interface InvitationLifecycleUser {
   emailVerificationResendAvailableAt: Date | null;
   emailDeliveryComplaintAt?: Date | null;
   updatedAt: Date;
+  role?: string;
+  invitedById?: string | null;
+  passwordHash?: string;
 }
 
 export interface InvitationRoutingClaims {
@@ -1049,9 +1052,27 @@ export async function confirmInvitationInTransaction(
       emailVerificationExpires: null,
       emailVerificationInvitationId: null,
       emailVerificationResendAvailableAt: null,
+      ...(current.role === 'ADMIN'
+        && current.invitedById === null
+        && typeof current.passwordHash === 'string'
+        && current.passwordHash.length > 0
+        ? { status: UserStatus.APPROVED }
+        : {}),
     },
   });
   if (consumed.count !== 1) return false;
+  if (
+    current.role === 'ADMIN'
+    && current.invitedById === null
+    && typeof current.passwordHash === 'string'
+    && current.passwordHash.length > 0
+    && typeof tx.company?.updateMany === 'function'
+  ) {
+    await tx.company.updateMany({
+      where: { id: current.companyId },
+      data: { status: 'active', isActive: true },
+    });
+  }
   if (invitationId) {
     if (typeof tx.$executeRaw === 'function') {
       const correlated = await tx.$executeRaw(Prisma.sql`
