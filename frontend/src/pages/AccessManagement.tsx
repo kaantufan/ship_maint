@@ -894,10 +894,10 @@ function AccessManagementContent() {
                 </div>
             ) : (
                 <div className="card overflow-visible p-0">
-                    <div className="p-3 md:p-0">
-                        <table className="block w-full text-start md:table">
+                    <div className="p-3 2xl:p-0">
+                        <table className="block w-full text-start 2xl:table">
                             <caption className="sr-only">{t('accessManagement.title', 'Access Management')}</caption>
-                            <thead className="hidden border-b border-n-border bg-n-panel-alt text-xs uppercase tracking-wide text-n-muted md:table-header-group">
+                            <thead className="hidden border-b border-n-border bg-n-panel-alt text-xs uppercase tracking-wide text-n-muted 2xl:table-header-group">
                                 <tr>
                                     <th scope="col" className="px-4 py-3">{t('accessManagement.user', 'User')}</th>
                                     <th scope="col" className="px-4 py-3">{t('accessManagement.accessRole', 'Access role')}</th>
@@ -907,7 +907,7 @@ function AccessManagementContent() {
                                     <th scope="col" className="px-4 py-3">{t('accessManagement.actions', 'Actions')}</th>
                                 </tr>
                             </thead>
-                            <tbody className="block space-y-3 md:table-row-group md:divide-y md:divide-n-border md:space-y-0">
+                            <tbody className="block space-y-3 2xl:table-row-group 2xl:divide-y 2xl:divide-n-border 2xl:space-y-0">
                                 {users.map((user) => {
                                     const pending = isRowPending(user.id);
                                     const roleOptions = user.assignableRoles.length > 0
@@ -930,13 +930,13 @@ function AccessManagementContent() {
                                         && Number.isFinite(resendAvailableAtMs)
                                         && resendAvailableAtMs > nowMs;
                                     return (
-                                        <tr key={user.id} className="block rounded-card border border-n-border p-4 md:table-row md:rounded-none md:border-0 md:p-0" aria-busy={pending}>
-                                            <td className="block py-2 align-top md:table-cell md:px-4 md:py-4">
+                                        <tr key={user.id} className="block rounded-card border border-n-border p-4 2xl:table-row 2xl:rounded-none 2xl:border-0 2xl:p-0" aria-busy={pending}>
+                                            <td className="block py-2 align-top 2xl:table-cell 2xl:px-4 2xl:py-4">
                                                 <p className="font-medium text-n-text">{user.name}</p>
                                                 <p className="mt-1 text-xs text-n-muted">{user.email}</p>
                                             </td>
-                                            <td className="block py-2 align-top md:table-cell md:px-4 md:py-4">
-                                                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-n-muted md:hidden">{t('accessManagement.accessRole', 'Access role')}</p>
+                                            <td className="block py-2 align-top 2xl:table-cell 2xl:px-4 2xl:py-4">
+                                                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-n-muted 2xl:hidden">{t('accessManagement.accessRole', 'Access role')}</p>
                                                 <label className="sr-only" htmlFor={`access-role-${user.id}`}>
                                                     {t('accessManagement.accessRole', 'Access role')} {user.name}
                                                 </label>
@@ -966,12 +966,12 @@ function AccessManagementContent() {
                                                     </p>
                                                 )}
                                             </td>
-                                            <td className="block py-2 align-top md:table-cell md:px-4 md:py-4">
-                                                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-n-muted md:hidden">{t('accessManagement.operationalRank', 'Operational rank')}</p>
+                                            <td className="block py-2 align-top 2xl:table-cell 2xl:px-4 2xl:py-4">
+                                                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-n-muted 2xl:hidden">{t('accessManagement.operationalRank', 'Operational rank')}</p>
                                                 <span>{user.operationalRank?.name ?? t('accessManagement.noRank', 'No operational rank')}</span>
                                             </td>
-                                            <td className="block py-2 align-top md:table-cell md:px-4 md:py-4">
-                                                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-n-muted md:hidden">{t('accessManagement.statusLabel', 'Status')}</p>
+                                            <td className="block py-2 align-top 2xl:table-cell 2xl:px-4 2xl:py-4">
+                                                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-n-muted 2xl:hidden">{t('accessManagement.statusLabel', 'Status')}</p>
                                                 <div className="flex flex-wrap items-center gap-2">
                                                     <span className={`badge ${user.isActive ? 'badge-success' : 'badge-neutral'}`}>
                                                         {user.isActive
@@ -981,8 +981,8 @@ function AccessManagementContent() {
                                                     <span className="badge badge-info">{statusLabel(user.status, translate)}</span>
                                                 </div>
                                             </td>
-                                            <td className="block py-2 align-top text-xs text-n-muted md:table-cell md:px-4 md:py-4">
-                                                <p className="mb-1 font-medium uppercase tracking-wide text-n-muted md:hidden">{t('accessManagement.security', 'Security')}</p>
+                                            <td className="block py-2 align-top text-xs text-n-muted 2xl:table-cell 2xl:px-4 2xl:py-4">
+                                                <p className="mb-1 font-medium uppercase tracking-wide text-n-muted 2xl:hidden">{t('accessManagement.security', 'Security')}</p>
                                                 <p>{user.emailVerified
                                                     ? t('accessManagement.emailVerified', 'Email verified')
                                                     : t('accessManagement.emailUnverified', 'Email not verified')}</p>
@@ -1004,8 +1004,8 @@ function AccessManagementContent() {
                                                     </section>
                                                 )}
                                             </td>
-                                            <td className="block py-2 align-top md:table-cell md:px-4 md:py-4">
-                                                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-n-muted md:hidden">{t('accessManagement.actions', 'Actions')}</p>
+                                            <td className="block py-2 align-top 2xl:table-cell 2xl:px-4 2xl:py-4">
+                                                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-n-muted 2xl:hidden">{t('accessManagement.actions', 'Actions')}</p>
                                                 <div className="flex flex-wrap gap-2">
                                                     {allows(user, 'ACTIVATE') || allows(user, 'DEACTIVATE') ? (
                                                         <button

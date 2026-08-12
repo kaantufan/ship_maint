@@ -937,14 +937,15 @@ describe('Access Management', () => {
         expect(table.parentElement?.parentElement).toHaveClass('overflow-visible');
         expect(table.parentElement?.parentElement).not.toHaveClass('overflow-hidden');
         expect(table.parentElement?.parentElement).not.toHaveClass('overflow-x-auto', 'lg:overflow-x-auto');
-        expect(table).toHaveClass('block', 'md:table');
+        expect(table).toHaveClass('block', '2xl:table');
+        expect(table).not.toHaveClass('md:table');
         expect(table).not.toHaveClass('md:min-w-[880px]');
         expect(table).not.toHaveClass('md:min-w-[960px]');
         expect(table).not.toHaveClass('min-w-[960px]');
         expect(screen.getByText('Actions', { selector: 'p' }).nextElementSibling).not.toHaveClass('md:min-w-56');
         expect(table.querySelector('thead')).toHaveClass('bg-n-panel-alt');
         expect(table.querySelector('thead')).not.toHaveClass('bg-n-panel-alt/50');
-        expect(screen.getByText('Actions', { selector: 'p' })).toHaveClass('md:hidden');
+        expect(screen.getByText('Actions', { selector: 'p' })).toHaveClass('2xl:hidden');
     });
 
     it('reports resend as queued/current state without claiming inbox delivery', async () => {
