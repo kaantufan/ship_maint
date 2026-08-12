@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => {
 
     return {
         t,
-        adminAuthAPI: { login: vi.fn(), me: vi.fn(), refreshSession: vi.fn() },
+        adminAuthAPI: { login: vi.fn(), me: vi.fn(), refreshSession: vi.fn(), logout: vi.fn() },
         analyticsAPI: {
             getOverview: vi.fn(),
             getUsers: vi.fn(),
@@ -278,6 +278,30 @@ describe('Admin authentication shell', () => {
         expect(mocks.adminAuthAPI.refreshSession).not.toHaveBeenCalled();
         expect(useAdminStore.getState().isRecoveryRestricted).toBe(true);
         expect(screen.getByText('security outlet')).toBeInTheDocument();
+    });
+
+    it('keeps an in-memory bootstrap failure recoverable and retries through refresh', async () => {
+        mocks.adminAuthAPI.me.mockRejectedValueOnce(new Error('session race'));
+        mocks.adminAuthAPI.refreshSession.mockResolvedValue({ accessToken: 'renewed-token', user: adminUser });
+
+        renderQuery(
+            <Routes>
+                <Route path="/admin/*" element={<AdminLayout />}>
+                    <Route index element={<p>dashboard outlet</p>} />
+                </Route>
+                <Route path="/admin/login" element={<p>login outlet</p>} />
+            </Routes>,
+            ['/admin'],
+        );
+
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent('common.operationFailed');
+        expect(screen.queryByText('login outlet')).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'common.retry' }));
+        await waitFor(() => expect(mocks.adminAuthAPI.refreshSession).toHaveBeenCalled());
+        await waitFor(() => expect(screen.getByText('dashboard outlet')).toBeInTheDocument());
+        expect(useAdminStore.getState().adminToken).toBe('renewed-token');
     });
 });
 

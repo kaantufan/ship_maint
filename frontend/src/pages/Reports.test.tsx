@@ -383,4 +383,27 @@ describe('Reports facility and role enforcement', () => {
         expect(await screen.findByText('Saved facility-a')).toBeVisible();
         expect(screen.queryByTitle('Delete')).not.toBeInTheDocument();
     });
+
+    it('downloads generated exports and reports a bounded client export failure', async () => {
+        const createObjectURL = vi.fn(() => 'blob:report');
+        const revokeObjectURL = vi.fn();
+        vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL });
+        const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+        renderReports();
+        await waitFor(() => expect(getGenerateAction()).toBeEnabled());
+        fireEvent.click(getGenerateAction());
+
+        const csv = await screen.findByRole('button', { name: 'Export CSV' });
+        fireEvent.click(csv);
+        expect(createObjectURL).toHaveBeenCalled();
+        expect(anchorClick).toHaveBeenCalled();
+        expect(revokeObjectURL).toHaveBeenCalledWith('blob:report');
+
+        createObjectURL.mockImplementationOnce(() => { throw new Error('browser refused blob'); });
+        fireEvent.click(screen.getByRole('button', { name: 'Export JSON' }));
+        expect(mockToast.error).toHaveBeenCalledWith('Failed to generate report');
+
+        anchorClick.mockRestore();
+        vi.unstubAllGlobals();
+    });
 });

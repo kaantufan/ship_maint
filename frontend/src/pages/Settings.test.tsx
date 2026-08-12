@@ -9,13 +9,15 @@ import {
     useNavigate,
 } from 'react-router-dom';
 
-const { mockFacilityTypesAPI, mockAuthState } = vi.hoisted(() => ({
+const { mockFacilityTypesAPI, mockRanksAPI, mockMaintenanceTypesAPI, mockAuthState } = vi.hoisted(() => ({
     mockFacilityTypesAPI: {
         getAll: vi.fn(),
         create: vi.fn(),
         update: vi.fn(),
         delete: vi.fn(),
     },
+    mockRanksAPI: { getAll: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    mockMaintenanceTypesAPI: { getAll: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
     mockAuthState: {
         user: {
             id: 'admin-1',
@@ -31,8 +33,8 @@ const { mockFacilityTypesAPI, mockAuthState } = vi.hoisted(() => ({
 
 vi.mock('../services/api', () => ({
     facilityTypesAPI: mockFacilityTypesAPI,
-    ranksAPI: { getAll: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
-    maintenanceTypesAPI: { getAll: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    ranksAPI: mockRanksAPI,
+    maintenanceTypesAPI: mockMaintenanceTypesAPI,
     authAPI: { updateTerminology: vi.fn() },
     feedbackAPI: { getAll: vi.fn(), update: vi.fn(), delete: vi.fn() },
 }));
@@ -117,6 +119,8 @@ describe('Settings responsive section navigation', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockFacilityTypesAPI.getAll.mockResolvedValue({ data: [] });
+        mockRanksAPI.getAll.mockResolvedValue({ data: [] });
+        mockMaintenanceTypesAPI.getAll.mockResolvedValue({ data: [] });
     });
 
     afterEach(() => vi.unstubAllEnvs());
@@ -183,5 +187,25 @@ describe('Settings responsive section navigation', () => {
             expect(screen.getByTestId('location')).toHaveTextContent(/^\/settings$/);
             expect(screen.getByRole('combobox', { name: 'Settings' })).toHaveValue('facilityTypes');
         });
+    });
+
+    it('renders logical-direction rank and maintenance table controls', async () => {
+        renderSettings();
+        const picker = screen.getByRole('combobox', { name: 'Settings' });
+
+        fireEvent.change(picker, { target: { value: 'ranks' } });
+        await waitFor(() => expect(picker).toHaveValue('ranks'));
+        expect(screen.getByRole('button', { name: 'New Rank' }).querySelector('svg')).toHaveClass('me-1');
+        const rankHeaders = await screen.findAllByRole('columnheader');
+        expect(rankHeaders[0]).toHaveClass('text-start');
+        expect(rankHeaders[rankHeaders.length - 1]).toHaveClass('text-end');
+
+        fireEvent.change(picker, { target: { value: 'maintenanceTypes' } });
+        await waitFor(() => expect(picker).toHaveValue('maintenanceTypes'));
+        expect(screen.getByRole('button', { name: 'New Maintenance Type' }).querySelector('svg')).toHaveClass('me-1');
+        const maintenanceHeaders = await screen.findAllByRole('columnheader');
+        expect(maintenanceHeaders[0]).toHaveClass('text-start');
+        expect(maintenanceHeaders[1]).toHaveClass('text-start');
+        expect(maintenanceHeaders[maintenanceHeaders.length - 1]).toHaveClass('text-end');
     });
 });
