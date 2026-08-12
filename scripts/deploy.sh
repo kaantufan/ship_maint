@@ -1800,9 +1800,34 @@ trap 'deployment_failed 129' HUP
 
 cd "$PROJECT_DIR"
 
+# Parse the environment contract in a subshell before invoking Git, Docker, or
+# any deploy helper. Hostile data must fail before those control-plane calls.
+# The digest closes validation/load drift while keeping application values out
+# of the approval process.
+if [ ! -f ".env" ] || [ -L ".env" ]; then
+    echo "❌ .env file not found!"
+    echo "   Copy .env.production.example to .env and configure it."
+    exit 1
+fi
+if [ "$(stat -c '%u' .env 2>/dev/null || stat -f '%u' .env)" != "$(id -u)" ]; then
+    echo "❌ .env must be owned by the deploy user."
+    exit 1
+fi
+ENV_MODE="$(stat -c '%a' .env 2>/dev/null || stat -f '%Lp' .env)"
+if [ "$ENV_MODE" != 600 ]; then
+    echo "❌ .env must have mode 0600."
+    exit 1
+fi
+( load_env_file_safely .env ) || exit 1
+ENV_PREFLIGHT_SHA256="$(sha256_file .env)"
+[[ "$ENV_PREFLIGHT_SHA256" =~ ^[0-9a-f]{64}$ ]] || {
+    echo "❌ .env preflight digest is unavailable."
+    exit 1
+}
+
 # Approval is an action-time trust boundary. Resolve the effective branch for
 # every mode (including an empty-host bootstrap with no --branch) before any
-# lock, state, .env, backup, fetch, image, or migration operation.
+# lock, state, application-env import, backup, fetch, image, or migration operation.
 if [ ! -d ".git" ]; then
     echo "❌ ${PROJECT_DIR} is not a Git repository."
     exit 1
@@ -1843,19 +1868,8 @@ else
     fi
 fi
 
-# Check .env exists
-if [ ! -f ".env" ] || [ -L ".env" ]; then
-    echo "❌ .env file not found!"
-    echo "   Copy .env.production.example to .env and configure it."
-    exit 1
-fi
-if [ "$(stat -c '%u' .env 2>/dev/null || stat -f '%u' .env)" != "$(id -u)" ]; then
-    echo "❌ .env must be owned by the deploy user."
-    exit 1
-fi
-ENV_MODE="$(stat -c '%a' .env 2>/dev/null || stat -f '%Lp' .env)"
-if [ "$ENV_MODE" != 600 ]; then
-    echo "❌ .env must have mode 0600."
+if [ "$(sha256_file .env)" != "$ENV_PREFLIGHT_SHA256" ]; then
+    echo "❌ .env changed after preflight; refusing a time-of-check/time-of-use drift."
     exit 1
 fi
 load_env_file_safely .env || exit 1
