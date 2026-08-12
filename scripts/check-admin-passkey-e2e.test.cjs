@@ -21,7 +21,7 @@ test('journey enrolls, logs out, signs in with the passkey and proves bootstrap'
   assert.match(spec, /admin passkey step timed out/);
   assert.match(spec, /E2E_PLATFORM_ADMIN_EMAIL/);
   assert.match(spec, /attestGuardedAuditRuntime/);
-  assert.match(spec, /Register a passkey|enroll/i);
+  assert.match(spec, /register\(\?: a\)\? passkey/);
   assert.match(spec, /admin_refresh_token/);
   assert.match(spec, /\/api\/admin\/me/);
   assert.match(spec, /PASSWORD_WEBAUTHN/);
