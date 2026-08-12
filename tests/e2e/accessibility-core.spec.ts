@@ -200,10 +200,12 @@ test.describe('Accessibility core state contract', () => {
     test('guarded browser axe scan covers the core route matrix when explicitly enabled', async ({ page }, testInfo) => {
         requireLoopbackBrowser(testInfo);
         await page.emulateMedia({ reducedMotion: 'reduce' });
+        let authenticated = false;
 
         for (const contract of ACCESSIBILITY_CORE_ROUTES) {
-            if (contract.route !== '/login') {
+            if (contract.route !== '/login' && !authenticated) {
                 await login(page, TEST_USERS.admin);
+                authenticated = true;
                 const greeting = page.locator('[role="dialog"][aria-labelledby="personal-assistant-title"]');
                 if (await greeting.isVisible()) {
                     await greeting.getByRole('button', { name: /go to dashboard/i }).click();
@@ -211,6 +213,7 @@ test.describe('Accessibility core state contract', () => {
                 }
             }
             await page.goto(contract.route);
+            await expect(page).toHaveURL(new RegExp(`${contract.route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/?$`));
             await expect(page.locator('body')).toBeVisible();
             // `body` exists before React finishes the guarded route transition.
             // Bind axe to the rendered page state, not the transient empty shell.
@@ -218,6 +221,9 @@ test.describe('Accessibility core state contract', () => {
             await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
             await expect(page.locator('#root')).not.toHaveAttribute('aria-hidden', 'true');
             const result = await new AxeBuilder({ page }).analyze();
+            await expect(page).toHaveURL(new RegExp(`${contract.route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/?$`));
+            await expect(page.getByRole('main')).toBeVisible();
+            await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
             expect(result.incomplete, `${contract.route} axe incomplete`).toEqual([]);
             expect(result.violations, `${contract.route} axe violations`).toEqual([]);
 

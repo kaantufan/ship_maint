@@ -821,6 +821,18 @@ test('CP4 responsive audit reuses one authenticated dashboard across named break
   assert.match(loop, /setViewportSize[\s\S]*emulateMedia[\s\S]*assertSemanticLinks[\s\S]*scanA11y/);
 });
 
+test('accessibility route matrix reuses one authenticated browser session', async () => {
+  const source = await readFile(path.join(repoRoot, 'tests/e2e/accessibility-core.spec.ts'), 'utf8');
+  const flow = source.slice(
+    source.indexOf("test('guarded browser axe scan"),
+    source.indexOf('testInfo.snapshotSuffix'),
+  );
+  assert.match(flow, /let authenticated = false;/);
+  assert.match(flow, /if \(contract\.route !== '\/login' && !authenticated\)/);
+  assert.match(flow, /authenticated = true;/);
+  assert.equal((flow.match(/await login\(page, TEST_USERS\.admin\)/g) ?? []).length, 1);
+});
+
 test('guarded tenant-access reader rejects missing tokens and unsafe backend targets at runtime', () => {
   const probe = `
 const { guardedTenantAccessList } = require('./tests/e2e/fixtures.ts');
