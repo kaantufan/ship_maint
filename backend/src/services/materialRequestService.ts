@@ -110,6 +110,7 @@ export async function listMaterialRequests(
     return db.materialRequest.findMany({
         where: {
             companyId: actor.companyId,
+            facility: { is: { isActive: true, deletedAt: null } },
             ...(filters.facilityId ? { facilityId: filters.facilityId } : facilityIds ? { facilityId: { in: facilityIds } } : {}),
             ...(filters.status ? { status: filters.status } : {}),
             ...(OWNER_SCOPED_ROLES.includes(actor.role) ? { requestedById: actor.id } : {}),

@@ -231,6 +231,7 @@ function commandBase(
 function requestPayload(body: unknown): { facilityId: string; reason: string; items: Array<{ inventoryItemId: string; quantity: string }> } {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BadRequestError('Request body must be an object', 'PROCUREMENT_INVALID_INPUT');
   const value = body as Record<string, unknown>;
+  assertExactFields(value, new Set(['facilityId', 'reason', 'items']));
   const facilityId = text(value.facilityId, 'facilityId', 100)!;
   const reason = text(value.reason, 'reason', 1000)!;
   if (!Array.isArray(value.items) || value.items.length < 1 || value.items.length > 50) {
@@ -239,6 +240,7 @@ function requestPayload(body: unknown): { facilityId: string; reason: string; it
   const items = value.items.map((raw, index) => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new BadRequestError(`items[${index}] is invalid`, 'PROCUREMENT_INVALID_INPUT');
     const item = raw as Record<string, unknown>;
+    assertExactFields(item, new Set(['inventoryItemId', 'quantity']));
     const inventoryItemId = text(item.inventoryItemId, `items[${index}].inventoryItemId`, 100)!;
     let quantity: string;
     try { quantity = parseQuantityDecimalString(item.quantity); } catch { throw new BadRequestError(`items[${index}].quantity is invalid`, 'INVALID_DECIMAL'); }
