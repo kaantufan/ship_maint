@@ -74,6 +74,7 @@ describe('PersonalAssistant principal-scoped greeting', () => {
 
         expect(await screen.findByText(/welcome\.greeting:Ada/)).toBeInTheDocument();
         expect(screen.getByRole('dialog', { name: /welcome\.greeting:Ada/ })).toHaveAttribute('aria-modal', 'true');
+        expect(screen.getByTestId('personal-assistant-continue')).toBeInTheDocument();
         expect(document.getElementById('root')).toHaveAttribute('inert');
         expect(document.getElementById('root')).toHaveAttribute('aria-hidden', 'true');
         expect(storage.write).toHaveBeenCalledWith('assistant-greeting:shown', { companyId: 'company-1', userId: 'user-1' }, true, 'session');

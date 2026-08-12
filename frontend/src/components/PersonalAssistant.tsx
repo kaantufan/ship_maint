@@ -186,6 +186,7 @@ export default function PersonalAssistant() {
                         {/* Go to Dashboard */}
                         <button
                             onClick={() => handleClose('/')}
+                            data-testid="personal-assistant-continue"
                             className="btn-accent w-full py-2.5 rounded-lg font-medium"
                         >
                             {t('welcome.goToDashboard')}

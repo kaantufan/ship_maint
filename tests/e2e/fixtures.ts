@@ -279,6 +279,17 @@ export async function prepareLoginPage(page: Page): Promise<void> {
     }
 }
 
+async function dismissPostLoginGreeting(page: Page): Promise<void> {
+    const greeting = page.locator('[role="dialog"][aria-labelledby="personal-assistant-title"]');
+    try {
+        await greeting.waitFor({ state: 'visible', timeout: 1_500 });
+    } catch {
+        return;
+    }
+    await greeting.locator('[data-testid="personal-assistant-continue"]').click();
+    await expect(greeting).toBeHidden();
+}
+
 export async function login(page: Page, user: TestUser): Promise<AuthenticatedSession> {
     if (!user.email || !user.password) {
         throw new Error(
@@ -293,6 +304,7 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
         }, { key: 'auth-storage', value: cached.persistedAuth });
         await page.goto('/dashboard');
         await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
+        await dismissPostLoginGreeting(page);
         return { principal: cached.principal, accessToken: cached.accessToken };
     }
 
@@ -326,6 +338,7 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
     const accessToken = responseBody.data?.accessToken;
     expect(isBoundedJwt(accessToken)).toBe(true);
     await expect(page).toHaveURL(/\/(dashboard|facilities|facility-setup)?$/, { timeout: 10_000 });
+    await dismissPostLoginGreeting(page);
     const persistedAuth = await readPersistedAuthenticatedPrincipal(
         page,
         principal as AuthenticatedPrincipal,
