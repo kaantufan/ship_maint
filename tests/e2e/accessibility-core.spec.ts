@@ -159,7 +159,40 @@ async function dismissAccessibilityOnboardingOverlay(
     const onboardingResult = await new AxeBuilder({ page })
         .include('#react-joyride-portal')
         .analyze();
-    expect(onboardingResult.incomplete, 'onboarding axe incomplete').toEqual([]);
+    const onboardingContrastLayers = onboardingResult.incomplete.length === 0
+        ? null
+        : await page.locator('#neryth-onboarding-content').evaluate((element) => {
+            const textNode = Array.from(element.childNodes).find((node) => node.nodeType === Node.TEXT_NODE);
+            if (!textNode) return { error: 'text node missing' };
+            const range = document.createRange();
+            range.selectNodeContents(textNode);
+            return Array.from(range.getClientRects()).map((rect) => ({
+                rect: {
+                    bottom: rect.bottom,
+                    left: rect.left,
+                    right: rect.right,
+                    top: rect.top,
+                },
+                stack: document.elementsFromPoint(
+                    rect.left + Math.min(2, rect.width / 2),
+                    rect.top + rect.height / 2,
+                ).slice(0, 8).map((node) => {
+                    const style = window.getComputedStyle(node);
+                    return {
+                        background: style.backgroundColor,
+                        className: node.className,
+                        id: node.id,
+                        nodeName: node.nodeName,
+                        position: style.position,
+                        zIndex: style.zIndex,
+                    };
+                }),
+            }));
+        });
+    expect(
+        onboardingResult.incomplete,
+        `onboarding axe incomplete layers=${JSON.stringify(onboardingContrastLayers)}`,
+    ).toEqual([]);
     expect(onboardingResult.violations, 'onboarding axe violations').toEqual([]);
 
     await dismiss.click();
