@@ -2,7 +2,7 @@
 
 **Scope:** `Neryth_prod_12Aug`
 
-**Tested implementation checkpoint:** `337d2e32d6893c448919c1bdc440b8f760522833`
+**Tested implementation checkpoint:** `c84c0123085705a8ef90cc7b15d7924be7dd1a26`
 
 **Branch:** `codex/Neryth_prod_12Aug-final-candidate`
 
@@ -22,7 +22,9 @@
 - Node 22.13 exact-candidate backend typecheck/lint, frontend build/lint,
   raw-SQL, upsert, API contract, immutable scope, i18n leak and strict 11-locale
   parity passed.
-- Frontend full suite passed 138 files / 2,653 tests.
+- Frontend full suite passed 142 files / 2,678 tests. Immutable plan-base
+  coverage passed at 1,771/1,875 changed lines (94.45%); every per-file
+  threshold and the anti-gaming gate passed.
 - Manifest collection is 43 groups / 210 titles: focused 5, browser full 47,
   isolation 120 and AI/RAG 38; expected skips are zero.
 - Bootstrap security tests passed 23/23. Owner and app database passwords are
@@ -32,23 +34,25 @@
   guarded loopback attestation now lives immediately before it in the normal
   middleware chain. All new browser gates fail fast instead of conditionally
   skipping, root lint is clean and the explicit-any delta is zero.
+- Exact root, backend and frontend dependency audits reported zero
+  vulnerabilities.
 - Puppeteer is pinned to `25.3.0`; the locked `@puppeteer/browsers@3.0.6`
   graph contains no `extract-zip`. The offline clean install and production
   audit reported zero vulnerabilities, and PDF/security tests passed 33/33.
 
 ## What is not proven
 
-1. Exact-final backend full suite outside the listener-restricted sandbox.
-2. Fresh exact-final backend/frontend LCOV and immutable coverage comparison.
-3. Exact-final root/backend/frontend/mobile/Zapier dependency audits with
-   registry access.
-4. Real Docker PostgreSQL 63 migrations, app-role attestation, all 120
+1. Exact-final backend full coverage outside the listener-restricted sandbox;
+   the restricted run passed 4,542 tests, skipped 121 and produced 51
+   listener-`EPERM`/timeout failures.
+2. Exact-final mobile/Zapier dependency audits with registry access.
+3. Real Docker PostgreSQL 63 migrations, app-role attestation, all 120
    isolation titles, 38 AI/RAG titles and global-zero cleanup.
-5. Exact-final 47/47 Chromium run with zero skips and cleanup zero.
-6. Mobile emulator/physical-device convergence, signed artifacts and stores.
-7. 100-VU capacity/fault evidence and a production-like staging
+4. Exact-final 47/47 Chromium run with zero skips and cleanup zero.
+5. Mobile emulator/physical-device convergence, signed artifacts and stores.
+6. 100-VU capacity/fault evidence and a production-like staging
    backup/restore/rollback/provider/Sentry/WAF rehearsal.
-8. A containerized Chromium/PDF smoke proving Puppeteer 25 against the pinned
+7. A containerized Chromium/PDF smoke proving Puppeteer 25 against the pinned
    Sparticuz Chromium artifact.
 
 ## Human Owner no-cost closure runbook

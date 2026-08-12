@@ -1,6 +1,6 @@
 # Neryth_prod_12Aug — final risk register
 
-**Tested implementation checkpoint:** `337d2e32d6893c448919c1bdc440b8f760522833`
+**Tested implementation checkpoint:** `c84c0123085705a8ef90cc7b15d7924be7dd1a26`
 
 **Disposition:** no P0/P1 is accepted; `accepted-by = NONE`.
 **Review deadline:** before any Task 42 approval artifact is considered.
@@ -11,8 +11,8 @@
 | R-002 | P0 | Medium | Failed migration/deploy cannot recover | No exact-final staging backup/restore/rollback/forward-fix receipt | Production-like non-prod rehearsal with signed backup and immutable image IDs | Restore signed backup or approved forward-fix | NONE |
 | R-003 | P0 | High | Unsigned/unverified native binary reaches users | No emulator/physical-device/signed AAB/IPA/store evidence | Node22 clean build, emulator+physical matrix, signed artifact readback, staged store review | Withdraw build; no submission | NONE |
 | R-004 | P1 | Medium | Browser/auth/a11y/integration regression hidden by static collection | Exact final has 47 collected browser tests but no 47/47 runtime receipt | Guarded `suite all`; require zero skips and exact cleanup | Hold release and discard fixture | NONE |
-| R-005 | P1 | Medium | Coverage regression is undetected | Exact coverage gate exits 2: backend LCOV missing | Fresh backend/frontend coverage on exact clean SHA; run immutable coverage checker | Revert uncovered change or add tests | NONE |
-| R-006 | P1 | Low | Exact dependency state differs from live registry intelligence | Vulnerable `extract-zip` graph was removed; backend offline clean install and production audit are zero, but live registry audit returned `ENOTFOUND` | Networked Node22 full/omit-dev audits for every package; record lock hashes | Pin/revert dependency change | NONE |
+| R-005 | P1 | Medium | Backend coverage or listener-backed regressions remain undetected | Exact frontend coverage is closed at 94.45% changed-line with all file thresholds/anti-gaming PASS; backend coverage run is incomplete because 51 listener tests hit sandbox `EPERM`/timeouts | Run exact backend full coverage in a listener-capable clean environment and retain LCOV plus immutable checker output | Revert uncovered change or add tests | NONE |
+| R-006 | P1 | Low | Satellite dependency state differs from live registry intelligence | Vulnerable `extract-zip` graph was removed; exact root/backend/frontend audits are zero; mobile/Zapier networked audits remain pending | Networked Node22 full/omit-dev audits for every remaining package; record lock hashes | Pin/revert dependency change | NONE |
 | R-007 | P1 | Medium | AI answer crosses facility or becomes unsupported under real corpus/provider | Static/direct gates only at exact final | Non-super pgvector, poisoned/equal-vector corpus, authenticated HTTP abstention and provider outage run | Disable AI and retain abstention | NONE |
 | R-008 | P1 | Medium | Malware/RAG evidence is promoted without an approved scan writer | Compliance reads fail closed, but approved state-writer is absent | Implement/attest scanner writer; prove CLEAN transition and malicious/quarantine paths | Keep evidence non-CLEAN and excluded | NONE |
 | R-009 | P1 | Medium | Capacity/recovery claims are inferred from tests | No p95/p99, pool, queue, CPU/memory, outage or recovery run | Guarded 100-VU local regression plus external production-like capacity/fault rehearsal | No SLA/capacity claim; hold release | NONE |
@@ -20,7 +20,7 @@
 | R-011 | P1 | Low | Approval is mistaken for implementation evidence | No approval exists; candidate branch is not materialized in the product worktree | Keep Task42 separate; only external 0600 signed approval after all blockers close | Hard stop before deploy | NONE |
 | R-012 | P2 | Medium | Native mobile/server contracts drift | Client 472/472 and server contracts passed on separate SHAs, not one device run | Bind exact server/client SHAs; run convergence, replay, attachment and revocation on devices | Keep native write disabled | NONE |
 | R-013 | P2 | Medium | Shift timezone binding disappears when all shifts are removed | Facility has no canonical timezone column; derived binding remains | Product/schema decision plus migration and concurrency tests | Disable shift mutation or require explicit timezone | NONE |
-| R-014 | P2 | Low | Full backend result is misread as a product failure or a green release | 51 failures were listener `EPERM`; stale fixture failure was fixed; no clean unsandboxed rerun | Rerun exact final outside managed sandbox and retain raw JSON | No release claim from this run | NONE |
+| R-014 | P2 | Low | Full backend result is misread as a product failure or a green release | At exact final, 4,542 tests passed and 51 failed only through listener `EPERM` or its timeout cascade; 121 were skipped | Rerun exact final outside managed sandbox and retain raw JSON | No release claim from this run | NONE |
 | R-015 | P1 | Medium | PDF runtime fails after the Puppeteer security upgrade | Typecheck and 31 PDF tests pass, but Puppeteer 25 and the pinned Chromium 143 artifact were not launched together in Docker | Generate and inspect bounded PDFs in the release container; reject crash, timeout, blank output and browser leaks | Revert the pair together or hold PDF worker deployment | NONE |
 
 ## Closed security item
