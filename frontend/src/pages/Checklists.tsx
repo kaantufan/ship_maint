@@ -229,9 +229,9 @@ export default function Checklists() {
       {!isLoading && templates.length === 0 && (
         <div className="rounded-[var(--n-radius-card)] border border-n-border bg-n-panel p-8 text-center">
           <ClipboardCheck className="mx-auto mb-4 text-n-muted" size={48} />
-          <h3 className="text-lg font-semibold mb-2">
+          <h2 className="text-lg font-semibold mb-2">
             {t('checklists.empty')}
-          </h3>
+          </h2>
           <p className="text-n-muted mb-4">
             {t('checklists.emptyHint')}
           </p>
@@ -251,7 +251,7 @@ export default function Checklists() {
               className="rounded-[var(--n-radius-card)] border border-n-border bg-n-panel p-5"
             >
               <div className="flex items-start justify-between mb-2">
-                <h3 className="font-semibold text-lg">{tpl.name}</h3>
+                <h2 className="font-semibold text-lg">{tpl.name}</h2>
                 <span
                   className={`text-xs px-2 py-1 rounded-full ${
                     tpl.isActive

@@ -48,6 +48,8 @@ const translations: Record<string, string> = {
   'checklists.cloneName': 'New name:',
   'checklists.copyName': '{{name}} (copy)',
   'checklists.cloneTemplate': 'Clone {{name}}',
+  'checklists.empty': 'No checklist templates',
+  'checklists.emptyHint': 'Create a reusable checklist template.',
   'checklists.fieldLabel': 'Field label',
   'checklists.fieldType': 'Field type',
   'checklists.options': 'Options',
@@ -115,6 +117,17 @@ describe('Checklists accessible template workflows', () => {
     mockChecklistsAPI.create.mockResolvedValue(template);
     mockChecklistsAPI.update.mockResolvedValue(template);
     mockChecklistsAPI.clone.mockResolvedValue({ ...template, id: 'template-2' });
+  });
+
+  it('keeps empty and template headings directly below the page heading', async () => {
+    const populated = renderChecklists();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Daily inspection' })).toBeVisible();
+    populated.unmount();
+
+    mockChecklistsAPI.list.mockResolvedValue([]);
+    renderChecklists();
+    expect(await screen.findByRole('heading', { level: 2, name: 'No checklist templates' })).toBeVisible();
+    expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument();
   });
 
   it('replaces the native clone prompt with a labelled, keyboard-dismissible dialog', async () => {
