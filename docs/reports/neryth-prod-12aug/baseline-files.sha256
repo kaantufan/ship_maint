@@ -1,0 +1,70 @@
+# Neryth_prod_12Aug server baseline manifest
+# captured_utc=2026-08-12T08:02:52Z
+# git_tree_sha=ac69f99d945a5ce569fd6c62655ce8420b4259bd
+# Report and manifest paths are excluded; file contents and secrets are not recorded.
+# mode|bytes|sha256|path
+-rw-r--r--|43919|b44c3b493254ee7e84900306c7b8a542526fc44fa0be923e9006253573729364|.superpowers/sdd/progress.md
+-rw-------|13703|2b6984631b074f1b8476699b84b5bc206ede01e432a399af6ba86ff0aa4e002e|backend/security-verification-results 2.json
+-rw-r--r--|135470|039b3b29079fb4f201f98103eb574de618dcb86bb2eef1dcc3102d6ce4236ae5|docs/plans/NERYTH_TELEMETRY_MASTER_PLAN_V8.html
+-rw-r--r--|306321|01d6b788428f988f819ee45dc99cc9d5841d2b38f0ca688195cedfc06bf865bb|docs/plans/Neryth_Telemetry_Master_Plan.html
+-rw-r--r--|224190|d83cd302c4c4b350dfcc9e3894f7409454400ef49fab5fe055e842e98d7dde75|docs/plans/Neryth_Telemetry_Master_Plan.md
+-rw-r--r--|47924|aaac0ed8394791ffc0de2ae929b50120f0f84e120c892186b59e61b253803bcf|docs/superpowers/plans/2026-07-28-live-critical-workflow-remediation.md
+-rw-r--r--|69991|d960efab0b74826eb43e1ef545b019ca858f507a9d07742b44ac4345880f9469|docs/superpowers/plans/2026-08-12-neryth-prod-12aug.md
+-rw-------|2714|8ef1f2cdf10b7addb703d405e092b86d6a1452ce1cc649ecc77c248f8e338e53|frontend/src/config/routeLabelRegistry.test 2.tsx
+-rw-------|91623|00a89395e9abc84e57d93dfa8fd0fd5128aaf60e5a119fe70542780868db8ad7|tmp/rag-eval-artifacts/2026-07-29T16-19-25-865Z-5584c14d/question-evidence.json
+-rw-------|252536|5f0971e0bfa416f031fe4df8f585c2c037abab5ad7c70326eb101aa3c20dac36|tmp/rag-eval-artifacts/2026-07-29T16-19-25-865Z-5584c14d/evaluation-report.json
+-rw-------|60339|f79d51da8af2ea54dcca30547e5eb78b028e3aae37853cf4bbb6489b5becf0b2|tmp/rag-eval-artifacts/2026-07-29T16-19-25-865Z-5584c14d/product-chat-evidence.json
+-rw-------|1410|4a87da5a4cd4df2dfac2fa97d335e4207849323da1ba65959f12d447d675264b|tmp/rag-eval-artifacts/2026-07-29T16-19-25-865Z-5584c14d/cleanup-receipt.json
+-rw-------|1259|b3e3f289ae58aeb624c4a04cd2d5ad133b43c5cfbf3cc7ea5047154de8881b49|tmp/rag-eval-artifacts/2026-07-29T16-19-25-865Z-5584c14d/worker-cleanup-receipt.json
+-rw-------|58|8e7108dffbdc1f87bc5ddd556c184a651a7f888165045b18aeae4c410b914c2f|tmp/rag-eval-artifacts/2026-07-29T11-02-22-767Z-7ab4da22/worker-failure.json
+-rw-------|666|d75b9be20329478d381b2ad06727682ef0ec6066a3aafd0ae6e6d7e7a8112dbf|tmp/rag-eval-artifacts/2026-07-29T11-02-22-767Z-7ab4da22/cleanup-receipt.json
+-rw-------|515|32c2d5b3c8006ca6c78bd578ac19a48872f398efaa2f989340462db40d5a2ebb|tmp/rag-eval-artifacts/2026-07-29T11-02-22-767Z-7ab4da22/worker-cleanup-receipt.json
+-rw-------|50604|f057873faa805a48b4b3f77aff8fb21e6ab3709a087f17dd2bc7604b2b9d1fb5|tmp/rag-eval-artifacts/2026-07-29T11-13-06-057Z-8b05b06e/question-evidence.json
+-rw-------|25486|58e19d46d0105ff6afbce6d2aeb30fc2b659760e480a0dc22cdafad351ea9bef|tmp/rag-eval-artifacts/2026-07-29T11-13-06-057Z-8b05b06e/evaluation-rescore-2026-07-29-a0.json
+-rw-------|18103|f044af1efa7212c1632676ae2f64d37ac03b009d8ddfa429a19d13d693ec26c1|tmp/rag-eval-artifacts/2026-07-29T11-13-06-057Z-8b05b06e/evaluation-report.json
+-rw-------|19251|77ed3eab94a4995c1ce45920e3e0909801b5e44584e09944c0792eefc30f5925|tmp/rag-eval-artifacts/2026-07-29T11-13-06-057Z-8b05b06e/evaluation-rescore-2026-07-29-r3.json
+-rw-------|666|f866ddeb3a821bbebd35ddc15f58ce7585bd59a1bb7f16b1ec62b73adae4131a|tmp/rag-eval-artifacts/2026-07-29T11-13-06-057Z-8b05b06e/cleanup-receipt.json
+-rw-------|19251|20c7cf527b199bfee6f1f1fa8e3d460eee03ea20d060a3c22b9d5cb327f17085|tmp/rag-eval-artifacts/2026-07-29T11-13-06-057Z-8b05b06e/evaluation-rescore-2026-07-29-r4.json
+-rw-------|515|32c2d5b3c8006ca6c78bd578ac19a48872f398efaa2f989340462db40d5a2ebb|tmp/rag-eval-artifacts/2026-07-29T11-13-06-057Z-8b05b06e/worker-cleanup-receipt.json
+-rw-------|90961|c833d238f141b40f3dbf4a18ace9e1d90cd2506c7d889e1e625890c829da3fd6|tmp/rag-eval-artifacts/2026-07-29T15-48-51-937Z-3b297e22/question-evidence.json
+-rw-------|252545|baac25dcefcb6229cc57a25ef2cf87d1597830eedc96a54c55b3f20f8f53ff86|tmp/rag-eval-artifacts/2026-07-29T15-48-51-937Z-3b297e22/evaluation-report.json
+-rw-------|86550|7a3c44613349d915899046cc7939668688931b8af9c449cd82474c6bb10e169a|tmp/rag-eval-artifacts/2026-07-29T15-48-51-937Z-3b297e22/product-chat-evidence.json
+-rw-------|1410|f584d409306c90402135a81c4f4453d4b02c6ace35f152490d1cb52a9e4a4d22|tmp/rag-eval-artifacts/2026-07-29T15-48-51-937Z-3b297e22/cleanup-receipt.json
+-rw-------|1259|b3e3f289ae58aeb624c4a04cd2d5ad133b43c5cfbf3cc7ea5047154de8881b49|tmp/rag-eval-artifacts/2026-07-29T15-48-51-937Z-3b297e22/worker-cleanup-receipt.json
+-rw-------|58|8e7108dffbdc1f87bc5ddd556c184a651a7f888165045b18aeae4c410b914c2f|tmp/rag-eval-artifacts/2026-07-29T11-04-17-921Z-84e4dd32/worker-failure.json
+-rw-------|666|2dc3de4e50324f01db2bf73e6b203f87dcb1ce3ea1c3e44e37cdef7ab7b4208e|tmp/rag-eval-artifacts/2026-07-29T11-04-17-921Z-84e4dd32/cleanup-receipt.json
+-rw-------|515|32c2d5b3c8006ca6c78bd578ac19a48872f398efaa2f989340462db40d5a2ebb|tmp/rag-eval-artifacts/2026-07-29T11-04-17-921Z-84e4dd32/worker-cleanup-receipt.json
+-rw-------|50360|8e7eb2b72f17b7dac93b927411cf565429c951a4078b761e0b193798fc1e770c|tmp/rag-eval-artifacts/2026-07-29T11-09-31-581Z-15298107/question-evidence.json
+-rw-------|18122|302a85418951ea9265ceceadb29fe1f78e703faf973e140b5ffa40fcf467a208|tmp/rag-eval-artifacts/2026-07-29T11-09-31-581Z-15298107/evaluation-report.json
+-rw-------|666|cb6954a75d199e8dd132247dbd57ad706953bca2e55cc9f7684456a35eff82a2|tmp/rag-eval-artifacts/2026-07-29T11-09-31-581Z-15298107/cleanup-receipt.json
+-rw-------|515|32c2d5b3c8006ca6c78bd578ac19a48872f398efaa2f989340462db40d5a2ebb|tmp/rag-eval-artifacts/2026-07-29T11-09-31-581Z-15298107/worker-cleanup-receipt.json
+-rw-------|666|48dc0f1c6b80b8bbc71f35ac339945819a656f37770b648502517b62fd9d6caa|tmp/rag-eval-artifacts/2026-07-29T11-01-27-314Z-3b061d60/cleanup-receipt.json
+-rw-------|515|32c2d5b3c8006ca6c78bd578ac19a48872f398efaa2f989340462db40d5a2ebb|tmp/rag-eval-artifacts/2026-07-29T11-01-27-314Z-3b061d60/worker-cleanup-receipt.json
+-rw-------|126|5b506859e7eb9ce5109335954a4ad6cbae0ce1fbcb2a21281c689fdbe9159330|tmp/rag-eval-artifacts/2026-07-29T11-06-11-760Z-fc260100/worker-failure.json
+-rw-------|666|905668498f86afc53bf52ae39c010c8cb13cb9eef367cfb4c605243a2277c321|tmp/rag-eval-artifacts/2026-07-29T11-06-11-760Z-fc260100/cleanup-receipt.json
+-rw-------|515|32c2d5b3c8006ca6c78bd578ac19a48872f398efaa2f989340462db40d5a2ebb|tmp/rag-eval-artifacts/2026-07-29T11-06-11-760Z-fc260100/worker-cleanup-receipt.json
+-rw-------|83|8c7fbdd84d7d8ab804670c08065fec753a22ffbb53efbd3d815dc45e7b42f535|tmp/rag-eval-artifacts/2026-07-29T11-08-36-442Z-54041028/worker-failure.json
+-rw-------|666|d15939dd3aa154287357e6a4207a26a51e2562086127a765d7951e09dcba691d|tmp/rag-eval-artifacts/2026-07-29T11-08-36-442Z-54041028/cleanup-receipt.json
+-rw-------|515|32c2d5b3c8006ca6c78bd578ac19a48872f398efaa2f989340462db40d5a2ebb|tmp/rag-eval-artifacts/2026-07-29T11-08-36-442Z-54041028/worker-cleanup-receipt.json
+-rw-------|153|1baccbecf2db42de4ed010669c8f30b59b06a16e036452d6f76057f124ad46db|tmp/rag-eval-artifacts/2026-07-29T11-06-57-064Z-ed0ee010/worker-failure.json
+-rw-------|666|728cabb5fcfe85de8ef4fdd6bba3c44c5b2eaa46c9f7dc751411cc20f9a77359|tmp/rag-eval-artifacts/2026-07-29T11-06-57-064Z-ed0ee010/cleanup-receipt.json
+-rw-------|515|32c2d5b3c8006ca6c78bd578ac19a48872f398efaa2f989340462db40d5a2ebb|tmp/rag-eval-artifacts/2026-07-29T11-06-57-064Z-ed0ee010/worker-cleanup-receipt.json
+-rw-------|122|1b50c311d1012029ec1f3f375fd69dbab587f4e0c3fc0f39428f8f46aed8afce|tmp/rag-eval-artifacts/2026-07-29T13-38-35-560Z-82729ab4/worker-failure.json
+-rw-------|666|5645f51cb4278de26158398fb50e37c3d30f630f6dd2688fa660ecebf00d5c27|tmp/rag-eval-artifacts/2026-07-29T13-38-35-560Z-82729ab4/cleanup-receipt.json
+-rw-------|515|32c2d5b3c8006ca6c78bd578ac19a48872f398efaa2f989340462db40d5a2ebb|tmp/rag-eval-artifacts/2026-07-29T13-38-35-560Z-82729ab4/worker-cleanup-receipt.json
+-rw-------|90847|616a826fcb0d9593bfb3e4709c682fd49f910cf039d3ba7db76e350409dabd86|tmp/rag-eval-artifacts/2026-07-29T14-35-43-111Z-c995c0be/question-evidence.json
+-rw-------|225859|aa0112c2e284fe55152e761410d960cf42f8d157686ddd269959a6e9c9cfd22e|tmp/rag-eval-artifacts/2026-07-29T14-35-43-111Z-c995c0be/evaluation-report.json
+-rw-------|666|8b6a731f89daad40bf46a537bb0c3980920433d083297ad15ce093317f76b580|tmp/rag-eval-artifacts/2026-07-29T14-35-43-111Z-c995c0be/cleanup-receipt.json
+-rw-------|515|32c2d5b3c8006ca6c78bd578ac19a48872f398efaa2f989340462db40d5a2ebb|tmp/rag-eval-artifacts/2026-07-29T14-35-43-111Z-c995c0be/worker-cleanup-receipt.json
+-rw-------|80|f4248f2f3461f0b564d42eac0d48dca83b62cbc133bf9dffd04fb4c5ba2fa252|tmp/rag-eval-artifacts/2026-07-29T11-04-38-734Z-02d05a97/worker-failure.json
+-rw-------|666|c0986801429cdf139872786fe2f23b39f164bc58f8edda1f3998265c8e616055|tmp/rag-eval-artifacts/2026-07-29T11-04-38-734Z-02d05a97/cleanup-receipt.json
+-rw-------|515|32c2d5b3c8006ca6c78bd578ac19a48872f398efaa2f989340462db40d5a2ebb|tmp/rag-eval-artifacts/2026-07-29T11-04-38-734Z-02d05a97/worker-cleanup-receipt.json
+-rw-------|91757|5f5b59e698795ade468f043c9b7b992ec8258c83f42a501a15a05f921f03108c|tmp/rag-eval-artifacts/2026-07-29T16-28-56-937Z-08eee741/question-evidence.json
+-rw-------|252539|e1ab05651f9d770b97090d0c79dd069899ee723bc31851091a63a0600cf956b4|tmp/rag-eval-artifacts/2026-07-29T16-28-56-937Z-08eee741/evaluation-report.json
+-rw-------|60359|0414598c56068261c8c29e7659253dca4235bf4a338ce557cd496d2f3bf9cad3|tmp/rag-eval-artifacts/2026-07-29T16-28-56-937Z-08eee741/product-chat-evidence.json
+-rw-------|1410|9bf7f60aae6a7f2e3fe2605edd61c8f902b5ac7f56117aee948bb2cc407fd68c|tmp/rag-eval-artifacts/2026-07-29T16-28-56-937Z-08eee741/cleanup-receipt.json
+-rw-------|1259|b3e3f289ae58aeb624c4a04cd2d5ad133b43c5cfbf3cc7ea5047154de8881b49|tmp/rag-eval-artifacts/2026-07-29T16-28-56-937Z-08eee741/worker-cleanup-receipt.json
+-rw-------|153|1baccbecf2db42de4ed010669c8f30b59b06a16e036452d6f76057f124ad46db|tmp/rag-eval-artifacts/2026-07-29T11-07-42-549Z-aae55e83/worker-failure.json
+-rw-------|666|523896ede312eb15ddf5669551586694ddef2dcf9f4b77a958dbb93400979e13|tmp/rag-eval-artifacts/2026-07-29T11-07-42-549Z-aae55e83/cleanup-receipt.json
+-rw-------|515|32c2d5b3c8006ca6c78bd578ac19a48872f398efaa2f989340462db40d5a2ebb|tmp/rag-eval-artifacts/2026-07-29T11-07-42-549Z-aae55e83/worker-cleanup-receipt.json
+
