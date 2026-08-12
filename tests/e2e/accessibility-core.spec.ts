@@ -142,7 +142,10 @@ const ACCESSIBILITY_CORE_ROUTES: readonly AccessibilityRouteContract[] = [
     },
 ];
 
-function requireLoopbackBrowser(testInfo: { skip: (condition: boolean, description: string) => void }): void {
+function requireLoopbackBrowser(
+    testInfo: { skip: (condition: boolean, description: string) => void },
+    requiresCredentials = true,
+): void {
     const enabled = process.env.E2E_ENABLE_ACCESSIBILITY_CORE === '1';
     testInfo.skip(
         !enabled,
@@ -167,10 +170,12 @@ function requireLoopbackBrowser(testInfo: { skip: (condition: boolean, descripti
         !safeBaseUrl,
         'PARTIAL_STATIC_ONLY: accessibility browser evidence refuses a non-loopback E2E_BASE_URL.',
     );
-    testInfo.skip(
-        !TEST_USERS.admin.email || !TEST_USERS.admin.password,
-        'PARTIAL_STATIC_ONLY: explicit disposable E2E_ADMIN_EMAIL/E2E_ADMIN_PASSWORD credentials are unavailable.',
-    );
+    if (requiresCredentials) {
+        testInfo.skip(
+            !TEST_USERS.admin.email || !TEST_USERS.admin.password,
+            'PARTIAL_STATIC_ONLY: explicit disposable E2E_ADMIN_EMAIL/E2E_ADMIN_PASSWORD credentials are unavailable.',
+        );
+    }
 }
 
 test.describe('Accessibility core state contract', () => {
@@ -205,6 +210,46 @@ test.describe('Accessibility core state contract', () => {
             const result = await new AxeBuilder({ page }).analyze();
             expect(result.incomplete, `${contract.route} axe incomplete`).toEqual([]);
             expect(result.violations, `${contract.route} axe violations`).toEqual([]);
+
+            // A 640 CSS-pixel viewport is the 200% reflow equivalent of the
+            // 1280-pixel desktop acceptance width. Scrollable data regions may
+            // overflow internally, but the document itself must not.
+            await page.setViewportSize({ width: 640, height: 720 });
+            const documentOverflow = await page.evaluate(() => (
+                document.documentElement.scrollWidth - document.documentElement.clientWidth
+            ));
+            expect(documentOverflow, `${contract.route} creates page-level overflow at 200% reflow`).toBeLessThanOrEqual(1);
+
+            await page.keyboard.press('Tab');
+            const activeTag = await page.evaluate(() => document.activeElement?.tagName ?? '');
+            expect(activeTag, `${contract.route} keyboard focus remained on the document body`).not.toBe('BODY');
+            await page.setViewportSize({ width: 1280, height: 720 });
         }
+    });
+
+    test('Arabic selection drives a keyboard-safe RTL login layout in a real browser', async ({ page }, testInfo) => {
+        requireLoopbackBrowser(testInfo, false);
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await page.setViewportSize({ width: 640, height: 720 });
+        await page.goto('/login');
+
+        const languageTrigger = page.locator('button[aria-haspopup="menu"]').first();
+        await languageTrigger.focus();
+        await expect(languageTrigger).toBeFocused();
+        await languageTrigger.click();
+        await page.getByRole('menuitemradio', { name: /العربية/ }).click();
+
+        await expect(page.locator('html')).toHaveAttribute('lang', 'ar');
+        await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+        await expect(languageTrigger).toBeFocused();
+
+        const documentOverflow = await page.evaluate(() => (
+            document.documentElement.scrollWidth - document.documentElement.clientWidth
+        ));
+        expect(documentOverflow, 'Arabic login creates page-level overflow at 200% reflow').toBeLessThanOrEqual(1);
+
+        const result = await new AxeBuilder({ page }).analyze();
+        expect(result.incomplete, 'Arabic login axe incomplete').toEqual([]);
+        expect(result.violations, 'Arabic login axe violations').toEqual([]);
     });
 });

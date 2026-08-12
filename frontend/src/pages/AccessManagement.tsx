@@ -845,7 +845,7 @@ function AccessManagementContent() {
                         {t('accessManagement.operationalLink', 'Manage operational responsibilities')}
                     </Link>
                     <button type="button" className="btn-primary min-h-11" onClick={openCreate}>
-                        <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
+                        <Plus className="me-2 h-4 w-4" aria-hidden="true" />
                         {t('accessManagement.create', 'Create user')}
                     </button>
                 </div>
@@ -881,7 +881,7 @@ function AccessManagementContent() {
             ) : (
                 <div className="card overflow-hidden p-0 md:overflow-x-auto">
                     <div className="p-3 md:p-0">
-                        <table className="block w-full text-left md:table md:min-w-[960px]">
+                        <table className="block w-full text-start md:table md:min-w-[960px]">
                             <caption className="sr-only">{t('accessManagement.title', 'Access Management')}</caption>
                             <thead className="hidden border-b border-n-border bg-n-panel-alt/50 text-xs uppercase tracking-wide text-n-muted md:table-header-group">
                                 <tr>
@@ -1020,7 +1020,7 @@ function AccessManagementContent() {
                                                             aria-label={`${t('accessManagement.approve', 'Approve')} ${user.name}`}
                                                             onClick={() => rowMutation.mutate({ kind: 'approve', userId: user.id, expectedVersion: user.version })}
                                                         >
-                                                            <Check className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+                                                            <Check className="me-1 h-3.5 w-3.5" aria-hidden="true" />
                                                             {t('accessManagement.approve', 'Approve')}
                                                         </button>
                                                     )}
@@ -1044,7 +1044,7 @@ function AccessManagementContent() {
                                                             aria-label={`${t('accessManagement.resetPassword', 'Reset password')} ${user.name}`}
                                                             onClick={() => rowMutation.mutate({ kind: 'reset', userId: user.id, expectedVersion: user.version })}
                                                         >
-                                                            <KeyRound className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+                                                            <KeyRound className="me-1 h-3.5 w-3.5" aria-hidden="true" />
                                                             {t('accessManagement.resetPassword', 'Reset password')}
                                                         </button>
                                                     )}
@@ -1062,7 +1062,7 @@ function AccessManagementContent() {
                                                             aria-describedby={`invitation-${user.id}`}
                                                             onClick={() => rowMutation.mutate({ kind: 'resend', userId: user.id, expectedVersion: user.version })}
                                                         >
-                                                            <Mail className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+                                                            <Mail className="me-1 h-3.5 w-3.5" aria-hidden="true" />
                                                             {user.invitation
                                                                 ? t('accessManagement.resendConfirmation', 'Resend confirmation')
                                                                 : t('accessManagement.invitation.queueInvitation', { defaultValue: 'Queue invitation' })}
@@ -1081,7 +1081,7 @@ function AccessManagementContent() {
                                                             aria-label={`${t('accessManagement.resendConfirmation', 'Resend confirmation')} ${user.name}`}
                                                             aria-describedby={`invitation-${user.id}`}
                                                         >
-                                                            <Mail className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+                                                            <Mail className="me-1 h-3.5 w-3.5" aria-hidden="true" />
                                                             {t('accessManagement.resendConfirmation', 'Resend confirmation')}
                                                         </button>
                                                     )}
@@ -1155,7 +1155,7 @@ function AccessManagementContent() {
                     <div className="flex justify-end gap-3 pt-2">
                         <button type="button" className="btn-secondary min-h-11" onClick={closeCreate}>{t('common.cancel', 'Cancel')}</button>
                         <button type="submit" className="btn-primary min-h-11" disabled={createMutation.isPending}>
-                            {createMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
+                            {createMutation.isPending && <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" />}
                             {t('accessManagement.create', 'Create user')}
                         </button>
                     </div>
@@ -1249,7 +1249,7 @@ function AccessManagementContent() {
                                 disabled={reconciliationMutation.isPending}
                             >
                                 {reconciliationMutation.isPending && (
-                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+                                    <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" />
                                 )}
                                 {reconciliationDraft.decision === 'CANCELLED'
                                     ? t('accessManagement.invitation.reconciliation.cancelAction', {

@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, startTransition } from 'react';
+import { useState, useRef, useEffect, useId, startTransition } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CaretDown as ChevronDown, Globe } from '@phosphor-icons/react';
 
@@ -37,6 +37,8 @@ export default function LanguageSelector({ variant = 'default', className = '' }
     const { i18n } = useTranslation();
     const [isOpen, setIsOpen] = useState(false);
     const ref = useRef<HTMLDivElement>(null);
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    const menuId = useId();
 
     const currentLang = LANGUAGES.find((l) => l.code === i18n.language) || LANGUAGES[0];
 
@@ -50,6 +52,18 @@ export default function LanguageSelector({ variant = 'default', className = '' }
         return () => document.removeEventListener('mousedown', handler);
     }, []);
 
+    useEffect(() => {
+        if (!isOpen) return undefined;
+        const handleEscape = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            setIsOpen(false);
+            triggerRef.current?.focus();
+        };
+        document.addEventListener('keydown', handleEscape);
+        return () => document.removeEventListener('keydown', handleEscape);
+    }, [isOpen]);
+
     const handleSelect = (code: string) => {
         setIsOpen(false);
         // v7.4 A2: language change re-renders the whole tree at once; mark it as
@@ -57,13 +71,20 @@ export default function LanguageSelector({ variant = 'default', className = '' }
         startTransition(() => {
             i18n.changeLanguage(code);
         });
+        globalThis.queueMicrotask(() => triggerRef.current?.focus());
     };
 
     if (variant === 'compact') {
         return (
             <div className={`relative ${className}`} ref={ref}>
                 <button
+                    ref={triggerRef}
+                    type="button"
                     onClick={() => setIsOpen(!isOpen)}
+                    aria-label={currentLang.name}
+                    aria-expanded={isOpen}
+                    aria-haspopup="menu"
+                    aria-controls={isOpen ? menuId : undefined}
                     className="flex items-center gap-1.5 p-2 rounded-btn text-n-muted hover:text-n-text hover:bg-n-panel-alt/50 transition-all duration-200"
                     title={currentLang.name}
                 >
@@ -71,11 +92,14 @@ export default function LanguageSelector({ variant = 'default', className = '' }
                     <span className="text-xs font-medium">{currentLang.code.toUpperCase()}</span>
                 </button>
                 {isOpen && (
-                    <div className="absolute right-0 top-full mt-1 w-48 rounded-lg overflow-hidden shadow-dropdown dropdown-glass z-50">
+                    <div id={menuId} className="absolute end-0 top-full mt-1 w-48 rounded-lg overflow-hidden shadow-dropdown dropdown-glass z-50" role="menu">
                         <div className="p-1.5 max-h-[320px] overflow-y-auto">
                             {LANGUAGES.map((lang) => (
                                 <button
                                     key={lang.code}
+                                    type="button"
+                                    role="menuitemradio"
+                                    aria-checked={lang.code === i18n.language}
                                     onClick={() => handleSelect(lang.code)}
                                     className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors duration-180 ${
                                         lang.code === i18n.language
@@ -97,19 +121,27 @@ export default function LanguageSelector({ variant = 'default', className = '' }
     return (
         <div className={`relative ${className}`} ref={ref}>
             <button
+                ref={triggerRef}
+                type="button"
                 onClick={() => setIsOpen(!isOpen)}
+                aria-expanded={isOpen}
+                aria-haspopup="menu"
+                aria-controls={isOpen ? menuId : undefined}
                 className="flex items-center gap-2 px-3 py-2 rounded-btn border border-n-border bg-n-panel hover:bg-n-panel-alt transition-all duration-200 min-w-[180px]"
             >
                 <span className="text-base">{getFlagEmoji(currentLang.flag)}</span>
-                <span className="text-sm font-medium text-n-text flex-1 text-left">{currentLang.name}</span>
+                <span className="text-sm font-medium text-n-text flex-1 text-start">{currentLang.name}</span>
                 <ChevronDown size={14} className={`text-n-muted transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
             </button>
             {isOpen && (
-                <div className="absolute left-0 top-full mt-1 w-full rounded-lg overflow-hidden shadow-dropdown dropdown-glass z-50">
+                <div id={menuId} className="absolute start-0 top-full mt-1 w-full rounded-lg overflow-hidden shadow-dropdown dropdown-glass z-50" role="menu">
                     <div className="p-1.5 max-h-[320px] overflow-y-auto">
                         {LANGUAGES.map((lang) => (
                             <button
                                 key={lang.code}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={lang.code === i18n.language}
                                 onClick={() => handleSelect(lang.code)}
                                 className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors duration-180 ${
                                     lang.code === i18n.language

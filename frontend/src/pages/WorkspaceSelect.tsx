@@ -88,7 +88,7 @@ export default function WorkspaceSelect() {
                                 type="button"
                                 disabled={isLoading}
                                 onClick={() => void selectWorkspace(workspace.opaqueId)}
-                                className="flex w-full items-center gap-3 rounded-btn border border-n-border bg-n-bg p-4 text-left transition hover:border-n-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent disabled:cursor-wait disabled:opacity-60"
+                                className="flex w-full items-center gap-3 rounded-btn border border-n-border bg-n-bg p-4 text-start transition hover:border-n-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent disabled:cursor-wait disabled:opacity-60"
                             >
                                 <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-card bg-n-accent/10 text-n-accent">
                                     {workspace.logoUrl ? (

@@ -59,7 +59,7 @@ export default function Register() {
 
     return (
         <div className="auth-light min-h-screen flex items-center justify-center bg-n-bg px-4 py-12 relative">
-            <div className="absolute top-6 right-6 z-10">
+            <div className="absolute top-6 end-6 z-10">
                 <LanguageSelector />
             </div>
 

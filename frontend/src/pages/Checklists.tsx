@@ -303,7 +303,7 @@ export default function Checklists() {
             onSubmit={submit}
             className="flex max-h-[90vh] flex-col"
           >
-            <DialogHeader className="border-b border-n-border pr-16 pb-4">
+            <DialogHeader className="border-b border-n-border pe-16 pb-4">
               <DialogTitle id="checklist-builder-title">
                 {editingId
                   ? t('checklists.editTitle')
@@ -499,7 +499,7 @@ export default function Checklists() {
       >
         <DialogContent aria-labelledby="checklist-clone-title">
           <form onSubmit={submitClone}>
-            <DialogHeader className="pr-16">
+            <DialogHeader className="pe-16">
               <DialogTitle id="checklist-clone-title">{t('checklists.clone')}</DialogTitle>
             </DialogHeader>
             <div className="px-6 py-4">

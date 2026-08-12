@@ -36,7 +36,7 @@ function ConfidenceBadge({ confidence }: { confidence?: number }) {
         : 'bg-n-crit';
   return (
     <span
-      className={`inline-block w-2 h-2 rounded-full ${color} ml-2`}
+      className={`inline-block w-2 h-2 rounded-full ${color} ms-2`}
       title={t('chat.confidenceTooltip', { percent: Math.round(confidence * 100) })}
     />
   );
@@ -173,7 +173,7 @@ export default function ChatPanel({
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 40, scale: 0.95 }}
           transition={{ duration: 0.2, ease: 'easeOut' }}
-          className="fixed bottom-20 right-4 sm:bottom-6 sm:right-6 z-50
+          className="fixed bottom-20 end-4 sm:bottom-6 sm:end-6 z-50
             w-[calc(100vw-2rem)] sm:w-[380px] max-h-[calc(100vh-6rem)] sm:max-h-[600px]
             bg-n-panel border border-n-border rounded-2xl shadow-dropdown
             flex flex-col overflow-hidden"

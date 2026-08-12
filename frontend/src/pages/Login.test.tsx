@@ -85,12 +85,14 @@ describe('Login workspace routing', () => {
         fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password123' } });
         fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
 
-        await waitFor(() => expect(mockAuthAPI.login).toHaveBeenCalledWith('user@example.com', 'password123', undefined));
-        expect(mockBeginWorkspaceSelection).toHaveBeenCalledWith(
-            'selection-token', [{ opaqueId: 'opaque-one', displayName: 'Fleet One', logoUrl: null }], 300,
-        );
+        await waitFor(() => {
+            expect(mockAuthAPI.login).toHaveBeenCalledWith('user@example.com', 'password123', undefined);
+            expect(mockBeginWorkspaceSelection).toHaveBeenCalledWith(
+                'selection-token', [{ opaqueId: 'opaque-one', displayName: 'Fleet One', logoUrl: null }], 300,
+            );
+            expect(screen.getByTestId('location')).toHaveTextContent('/select-workspace');
+        });
         expect(mockLogin).not.toHaveBeenCalled();
-        expect(screen.getByTestId('location')).toHaveTextContent('/select-workspace');
     });
 
     it('keeps tenant-host username behavior without a workspace hint', async () => {

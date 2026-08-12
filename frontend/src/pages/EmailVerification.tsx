@@ -282,7 +282,7 @@ export default function EmailVerification() {
                                 {t('auth.verifyEmail.passwordDesc', { minutes: expiryMinutes })}
                             </p>
 
-                            <form className="mt-6 space-y-4 text-left" onSubmit={handlePasswordSubmit} noValidate>
+                            <form className="mt-6 space-y-4 text-start" onSubmit={handlePasswordSubmit} noValidate>
                                 <div>
                                     <label htmlFor="verification-new-password" className="label">
                                         {t('auth.verifyEmail.newPassword')}

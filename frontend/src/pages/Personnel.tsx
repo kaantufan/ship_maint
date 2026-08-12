@@ -372,7 +372,7 @@ export default function Personnel() {
                                                 type="button"
                                                 onClick={() => setValue('rankId', rank.id)}
                                                 className={cn(
-                                                    'flex items-center gap-3 p-3 rounded-lg text-left transition-all',
+                                                    'flex items-center gap-3 p-3 rounded-lg text-start transition-all',
                                                     'border border-[rgb(var(--n-border))]/50',
                                                     isSelected
                                                         ? 'bg-[rgb(var(--n-accent))]/10 border-[rgb(var(--n-accent))]/50 ring-1 ring-[rgb(var(--n-accent))]/30'
@@ -527,7 +527,7 @@ export default function Personnel() {
                             disabled={updateMutation.isPending || !responsibilitySelectionValid}
                             className="btn-primary"
                         >
-                            {updateMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
+                            {updateMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin me-2" /> : null}
                             {i18t('common.update')}
                         </button>
                     </div>

@@ -354,7 +354,7 @@ export default function WorkOrders() {
                             <Link
                                 key={wo.id}
                                 to={`/work-orders/${wo.id}`}
-                                className="card block p-4 border-l-[3px] hover:shadow-panel-hover transition-shadow duration-120 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-n-bg"
+                                className="card block p-4 border-s-[3px] hover:shadow-panel-hover transition-shadow duration-120 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-n-bg"
                                 style={{
                                     borderLeftColor: overdue
                                         ? 'rgb(var(--n-crit))'
@@ -412,7 +412,7 @@ export default function WorkOrders() {
                                         </div>
                                     </div>
                                     {progress && (
-                                        <div className="text-right flex-shrink-0">
+                                        <div className="text-end flex-shrink-0">
                                             <p className="text-xs text-n-muted mb-1">{progress.completed}/{progress.total}</p>
                                             <div className="w-20 h-1.5 bg-n-border/40 rounded-full overflow-hidden">
                                                 <div

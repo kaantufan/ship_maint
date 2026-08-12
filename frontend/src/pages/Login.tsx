@@ -166,7 +166,7 @@ export default function Login() {
         <div className="auth-light min-h-screen flex bg-n-bg">
             {/* ── Left — minimal brand panel ── */}
             <div
-                className="hidden lg:flex lg:w-[400px] xl:w-[460px] flex-col p-12 relative border-r border-n-border bg-n-bg-deep overflow-hidden"
+                className="hidden lg:flex lg:w-[400px] xl:w-[460px] flex-col p-12 relative border-e border-n-border bg-n-bg-deep overflow-hidden"
                 style={loginBgImage
                     ? { backgroundImage: `url(${loginBgImage})`, backgroundSize: 'cover', backgroundPosition: 'center' }
                     : undefined}
@@ -189,7 +189,7 @@ export default function Login() {
             {/* ── Right — form ── */}
             <div className="flex-1 flex items-center justify-center p-6 relative bg-n-bg">
                 {/* Mobile brand */}
-                <div className="absolute top-6 left-6 lg:hidden z-10">
+                <div className="absolute top-6 start-6 lg:hidden z-10">
                     <Brand size={32} text={false} />
                 </div>
 
@@ -257,14 +257,14 @@ export default function Login() {
                                                 message: t('auth.passwordPolicy')
                                             }
                                         })}
-                                        className="input pr-10"
+                                        className="input pe-10"
                                         placeholder="••••••••"
                                         autoComplete="current-password"
                                     />
                                     <button
                                         type="button"
                                         onClick={() => setShowPassword(!showPassword)}
-                                        className="absolute right-3 top-1/2 -translate-y-1/2 text-n-muted hover:text-n-accent transition-colors duration-200"
+                                        className="absolute end-3 top-1/2 -translate-y-1/2 text-n-muted hover:text-n-accent transition-colors duration-200"
                                         aria-label={showPassword ? t('common.hide', 'Hide') : t('common.show', 'Show')}
                                     >
                                         {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -294,7 +294,7 @@ export default function Login() {
                             >
                                 {isLoading ? (
                                     <>
-                                        <Loader2 size={16} className="mr-2 animate-spin" />
+                                        <Loader2 size={16} className="me-2 animate-spin" />
                                         {t('auth.signingIn')}
                                     </>
                                 ) : (

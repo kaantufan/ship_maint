@@ -388,7 +388,7 @@ export default function WorkOrderDetail() {
                                 {i18t('workOrders.checklist', 'Checklist')}
                                 <HintButton hint={i18t('workOrders.checklistHint', 'This is the step-by-step checklist for the work order. Mark each step as you complete it. The progress percentage helps you track how much of the work order is done.')} />
                                 {checklistTotal > 0 && (
-                                    <span className="ml-2 text-xs font-normal text-n-muted">
+                                    <span className="ms-2 text-xs font-normal text-n-muted">
                                         {checklistCompleted}/{checklistTotal} ({checklistPercent}%)
                                     </span>
                                 )}
@@ -566,7 +566,7 @@ export default function WorkOrderDetail() {
                                     ({comments.length})
                                 </span>
                                 {isConnected && (
-                                    <span className="ml-auto flex items-center gap-1 text-xs text-n-ok">
+                                    <span className="ms-auto flex items-center gap-1 text-xs text-n-ok">
                                         <span className="w-2 h-2 rounded-full bg-n-ok animate-pulse" />
                                         {i18t('common.live', 'Live')}
                                     </span>

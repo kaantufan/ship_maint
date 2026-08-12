@@ -59,7 +59,7 @@ export default function ChatLauncher({ hideTrigger = false }: { hideTrigger?: bo
           transition={{ duration: 0.15 }}
           type="button"
           onClick={handleToggle}
-          className="fixed z-50 bottom-20 sm:bottom-6 right-4 sm:right-6
+          className="fixed z-50 bottom-20 sm:bottom-6 end-4 sm:end-6
             w-12 h-12 sm:w-14 sm:h-14 rounded-full
             btn-accent shadow-lg
             flex items-center justify-center
@@ -74,7 +74,7 @@ export default function ChatLauncher({ hideTrigger = false }: { hideTrigger?: bo
 
           {/* Unread indicator — shown when panel is closed and user has interacted */}
           {!isOpen && hasInteracted && (
-            <span className="absolute -top-0.5 -right-0.5 w-3 h-3 bg-red-500 rounded-full border-2 border-n-panel" />
+            <span className="absolute -top-0.5 -end-0.5 w-3 h-3 bg-red-500 rounded-full border-2 border-n-panel" />
           )}
         </motion.button>
       </AnimatePresence>

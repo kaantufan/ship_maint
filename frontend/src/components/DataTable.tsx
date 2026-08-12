@@ -118,7 +118,7 @@ export default function DataTable<T extends Record<string, any>>({
                             {columns.map((col) => (
                                 <th
                                     key={col.key}
-                                    className={`${headerPadding} text-left font-mono text-[10px] font-semibold text-n-muted uppercase tracking-[0.1em] ${
+                                    className={`${headerPadding} text-start font-mono text-[10px] font-semibold text-n-muted uppercase tracking-[0.1em] ${
                                         col.sortable ? 'cursor-pointer select-none hover:text-n-text-sub transition-colors duration-180' : ''
                                     } ${col.headerClassName || ''}`}
                                     onClick={col.sortable ? () => handleSort(col.key) : undefined}
@@ -203,7 +203,7 @@ export default function DataTable<T extends Record<string, any>>({
                             onMouseEnter={e => { if (page !== 1) (e.currentTarget as HTMLButtonElement).style.background = 'var(--n-stroke-soft)'; }}
                             onMouseLeave={e => (e.currentTarget as HTMLButtonElement).style.background = 'transparent'}
                         >
-                            <ChevronLeft size={16} />
+                            <ChevronLeft size={16} className="rtl:rotate-180" />
                         </button>
                         {generatePageNumbers(page, totalPages).map((p, i) => (
                             p === '...' ? (
@@ -236,7 +236,7 @@ export default function DataTable<T extends Record<string, any>>({
                             onMouseEnter={e => { if (page !== totalPages) (e.currentTarget as HTMLButtonElement).style.background = 'var(--n-stroke-soft)'; }}
                             onMouseLeave={e => (e.currentTarget as HTMLButtonElement).style.background = 'transparent'}
                         >
-                            <ChevronRight size={16} />
+                            <ChevronRight size={16} className="rtl:rotate-180" />
                         </button>
                     </div>
                 </div>

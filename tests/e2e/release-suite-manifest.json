@@ -145,6 +145,19 @@
       ]
     },
     {
+      "phase": "full",
+      "runner": "playwright",
+      "project": "chromium",
+      "repoRelativeFile": "tests/e2e/accessibility-core.spec.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["a11y", "rtl"],
+      "fullTitlePaths": [
+        "Accessibility core state contract > critical routes retain guarded state and semantic source contracts",
+        "Accessibility core state contract > guarded browser axe scan covers the core route matrix when explicitly enabled",
+        "Accessibility core state contract > Arabic selection drives a keyboard-safe RTL login layout in a real browser"
+      ]
+    },
+    {
       "phase": "focused",
       "runner": "playwright",
       "project": "chromium",

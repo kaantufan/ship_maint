@@ -221,7 +221,7 @@ function FacilityTypesTab() {
                     <HintButton hint={i18t('settings.facilityTypes.hint', 'Define {{facility}} categories such as Ship, Workshop, {{facilityUpper}}. These types are offered as options when creating a new {{facility}}.', { facility: t.facility.toLowerCase(), facilityUpper: t.facility })} />
                 </div>
                 <button className="btn-primary btn-sm" onClick={() => open()}>
-                    <Plus className="w-4 h-4 mr-1" /> {i18t('settings.facilityTypes.new', 'New Type')}
+                    <Plus className="w-4 h-4 me-1" /> {i18t('settings.facilityTypes.new', 'New Type')}
                 </button>
             </div>
 
@@ -232,9 +232,9 @@ function FacilityTypesTab() {
                     <table className="w-full">
                         <thead>
                             <tr className="bg-n-bg-0 border-b border-n-border">
-                                <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.name')}</th>
-                                <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.description', 'Description')}</th>
-                                <th className="text-right px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.actions')}</th>
+                                <th className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.name')}</th>
+                                <th className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.description', 'Description')}</th>
+                                <th className="text-end px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.actions')}</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-n-border">
@@ -383,7 +383,7 @@ function RanksTab() {
                     <HintButton hint={i18t('settings.ranks.hint', 'Define personnel ranks and authority levels. Select permissions by ticking checkboxes for each rank. Higher level ranks inherit permissions from lower levels.')} />
                 </div>
                 <button className="btn-primary btn-sm" onClick={() => open()}>
-                    <Plus className="w-4 h-4 mr-1" /> {i18t('settings.ranks.new', 'New Rank')}
+                    <Plus className="w-4 h-4 me-1" /> {i18t('settings.ranks.new', 'New Rank')}
                 </button>
             </div>
 
@@ -394,10 +394,10 @@ function RanksTab() {
                     <table className="w-full">
                         <thead>
                             <tr className="bg-n-bg-0 border-b border-n-border">
-                                <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.name')}</th>
+                                <th className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.name')}</th>
                                 <th className="text-center px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.level')}</th>
-                                <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.permissions')}</th>
-                                <th className="text-right px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.actions')}</th>
+                                <th className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.permissions')}</th>
+                                <th className="text-end px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.actions')}</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-n-border">
@@ -563,7 +563,7 @@ function MaintenanceTypesTab() {
                     <HintButton hint={i18t('settings.maintenanceTypes.hint', 'Define maintenance categories such as Periodic Maintenance, Troubleshooting, Overhaul. These types can be selected when creating a maintenance record.')} />
                 </div>
                 <button className="btn-primary btn-sm" onClick={() => open()}>
-                    <Plus className="w-4 h-4 mr-1" /> {i18t('settings.maintenanceTypes.new', 'New Maintenance Type')}
+                    <Plus className="w-4 h-4 me-1" /> {i18t('settings.maintenanceTypes.new', 'New Maintenance Type')}
                 </button>
             </div>
 
@@ -574,10 +574,10 @@ function MaintenanceTypesTab() {
                     <table className="w-full">
                         <thead>
                             <tr className="bg-n-bg-0 border-b border-n-border">
-                                <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.name')}</th>
-                                <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.description', 'Description')}</th>
+                                <th className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.name')}</th>
+                                <th className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.description', 'Description')}</th>
                                 <th className="text-center px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.color')}</th>
-                                <th className="text-right px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.actions')}</th>
+                                <th className="text-end px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.actions')}</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-n-border">
@@ -707,7 +707,7 @@ function TerminologyTab() {
                         {i18t("settings.terminologyTab.resetToDefault", "Reset to Default")}
                     </button>
                     <button onClick={handleSave} disabled={saving} className="btn-primary">
-                        {saving && <Loader2 className="w-4 h-4 animate-spin mr-2" />}
+                        {saving && <Loader2 className="w-4 h-4 animate-spin me-2" />}
                         {i18t("common.save", "Save")}
                     </button>
                 </div>

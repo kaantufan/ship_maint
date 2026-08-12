@@ -125,14 +125,14 @@ export default function ResetPassword() {
                                                 validate: (value) =>
                                                     satisfiesPasswordPolicy(value) || t('auth.passwordPolicy'),
                                             })}
-                                            className="input pr-10"
+                                            className="input pe-10"
                                             placeholder="••••••••"
                                             autoComplete="new-password"
                                         />
                                         <button
                                             type="button"
                                             onClick={() => setShowPassword(!showPassword)}
-                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-n-muted hover:text-n-text-sub transition-colors duration-200"
+                                            className="absolute end-3 top-1/2 -translate-y-1/2 text-n-muted hover:text-n-text-sub transition-colors duration-200"
                                         >
                                             {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                                         </button>
@@ -170,7 +170,7 @@ export default function ResetPassword() {
                                 >
                                     {isLoading ? (
                                         <>
-                                            <Loader2 size={16} className="mr-2 animate-spin" />
+                                            <Loader2 size={16} className="me-2 animate-spin" />
                                             {t('auth_resetPassword_resetting')}
                                         </>
                                     ) : (
