@@ -32,6 +32,7 @@
         "test:fixture:cp4": "ts-node --transpile-only scripts/seed-cp4-hostile-fixture.ts",
         "test:rehearse:cp4-worker": "ts-node --transpile-only scripts/rehearse-cp4-procurement-worker.ts",
         "test:rehearse:cp4-work-order-material": "ts-node --transpile-only scripts/rehearse-cp4-work-order-material.ts",
+        "test:security:puppeteer-deps": "node --test scripts/puppeteer-dependency-security.test.cjs",
         "eval:rag-manual": "ts-node --transpile-only scripts/run-manual-rag-eval.ts",
         "eval:rag-manual:rescore": "ts-node --transpile-only scripts/run-manual-rag-eval.ts --rescore",
         "migrate:protected-media": "node dist/scripts/migrateProtectedMedia.js"
@@ -72,7 +73,7 @@
         "pdf-parse": "^1.1.1",
         "pg-boss": "12.11.2",
         "pgvector": "^0.1.8",
-        "puppeteer-core": "^24.40.0",
+        "puppeteer-core": "25.3.0",
         "qrcode": "^1.5.4",
         "sharp": "^0.35.3",
         "socket.io": "^4.8.3",

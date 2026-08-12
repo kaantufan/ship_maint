@@ -52,9 +52,10 @@ export async function generatePDF(htmlContent: string, options: PDFOptions = {})
     const page = await browser.newPage();
 
     await page.setContent(htmlContent, {
-      waitUntil: ['networkidle0', 'load', 'domcontentloaded'],
+      waitUntil: ['load', 'domcontentloaded'],
       timeout: 30000,
     });
+    await page.waitForNetworkIdle({ timeout: 30000 });
 
     const pdfBuffer = await page.pdf({
       format: pageFormat,
