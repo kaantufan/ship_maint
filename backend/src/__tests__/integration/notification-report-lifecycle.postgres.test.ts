@@ -36,6 +36,7 @@ integrationDescribe('notification and report lifecycle on real PostgreSQL', () =
   const technicianId = crypto.randomUUID();
   const materialRequestId = crypto.randomUUID();
   const inAppOutboxId = crypto.randomUUID();
+  const notificationId = crypto.randomUUID();
   const actor = {
     id: technicianId,
     companyId,
