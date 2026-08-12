@@ -350,8 +350,8 @@ app.use(csrfProtection);
 // Audit middleware — logs all mutating requests
 app.use(auditMiddleware);
 
-// Sensitive auth limiter — very tight for password reset / forgot password
-const sensitiveAuthLimiter = rateLimit({
+// Sensitive auth limiter factory — very tight for one-time credential flows
+const createSensitiveAuthLimiter = () => rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 5,
     message: { success: false, error: 'Too many requests, please try again later' },
@@ -360,6 +360,15 @@ const sensitiveAuthLimiter = rateLimit({
     keyGenerator: tenantKeyGenerator,
     validate: false,
 });
+
+// Keep each sensitive lifecycle isolated so a legitimate invitation flow cannot
+// consume a password-reset quota (or vice versa). Both public aliases for the
+// same logical endpoint intentionally reuse one instance, preventing callers
+// from alternating /api and /api/v1 to double their allowance.
+const forgotPasswordLimiter = createSensitiveAuthLimiter();
+const resetPasswordLimiter = createSensitiveAuthLimiter();
+const verifyEmailLimiter = createSensitiveAuthLimiter();
+const setPasswordLimiter = createSensitiveAuthLimiter();
 
 // Token refresh limiter — moderate
 const refreshLimiter = rateLimit({
@@ -386,19 +395,19 @@ app.use('/api/auth/select-workspace', authLimiter);
 app.use('/api/v1/auth/select-workspace', authLimiter);
 app.use('/api/auth/admin/login', authLimiter);
 app.use('/api/v1/auth/admin/login', authLimiter);
-app.use('/api/auth/forgot-password', sensitiveAuthLimiter);
-app.use('/api/v1/auth/forgot-password', sensitiveAuthLimiter);
-app.use('/api/auth/reset-password', sensitiveAuthLimiter);
-app.use('/api/v1/auth/reset-password', sensitiveAuthLimiter);
+app.use('/api/auth/forgot-password', forgotPasswordLimiter);
+app.use('/api/v1/auth/forgot-password', forgotPasswordLimiter);
+app.use('/api/auth/reset-password', resetPasswordLimiter);
+app.use('/api/v1/auth/reset-password', resetPasswordLimiter);
 app.use('/api/auth/refresh', refreshLimiter);
 app.use('/api/v1/auth/refresh', refreshLimiter);
 // run-3 #4/#12 — brute-force protection for admin TOTP 2FA and email-verify / set-password
 app.use('/api/auth/admin/2fa', authLimiter);
 app.use('/api/v1/auth/admin/2fa', authLimiter);
-app.use('/api/auth/verify-email', sensitiveAuthLimiter);
-app.use('/api/v1/auth/verify-email', sensitiveAuthLimiter);
-app.use('/api/auth/set-password', sensitiveAuthLimiter);
-app.use('/api/v1/auth/set-password', sensitiveAuthLimiter);
+app.use('/api/auth/verify-email', verifyEmailLimiter);
+app.use('/api/v1/auth/verify-email', verifyEmailLimiter);
+app.use('/api/auth/set-password', setPasswordLimiter);
+app.use('/api/v1/auth/set-password', setPasswordLimiter);
 
 // CSRF token endpoint — frontend pings this to get/refresh the cookie.
 // csrfTokenSetter middleware (above) already sets the cookie on every request,

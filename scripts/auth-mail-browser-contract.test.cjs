@@ -31,6 +31,35 @@ test('guarded runner owns the auth fixture path and enables the browser gate', (
   assert.match(source, /fixture_command create \| tail -1 > "\$FIXTURE_MANIFEST_PATH"/);
 });
 
+test('sensitive auth endpoints isolate counters without opening an alias bypass', () => {
+  const source = read('backend/src/index.ts');
+  assert.match(source, /const createSensitiveAuthLimiter = \(\) => rateLimit\(\{[\s\S]*?max: 5,/);
+
+  const endpoints = ['forgot-password', 'reset-password', 'verify-email', 'set-password'];
+  const limiterNames = endpoints.map((endpoint) => {
+    const legacy = source.match(new RegExp(
+      `app\\.use\\('/api/auth/${endpoint}', ([A-Za-z][A-Za-z0-9]*)\\);`,
+    ));
+    const canonical = source.match(new RegExp(
+      `app\\.use\\('/api/v1/auth/${endpoint}', ([A-Za-z][A-Za-z0-9]*)\\);`,
+    ));
+    assert.ok(legacy, `missing legacy limiter for ${endpoint}`);
+    assert.ok(canonical, `missing canonical limiter for ${endpoint}`);
+    assert.equal(
+      legacy[1],
+      canonical[1],
+      `${endpoint} aliases must share one counter`,
+    );
+    return legacy[1];
+  });
+
+  assert.equal(
+    new Set(limiterNames).size,
+    endpoints.length,
+    'unrelated sensitive auth lifecycles must not consume each other\'s quota',
+  );
+});
+
 test('release manifest binds every auth mail browser assertion', () => {
   const manifest = JSON.parse(read('tests/e2e/release-suite-manifest.json'));
   const group = manifest.groups.find((candidate) => (
