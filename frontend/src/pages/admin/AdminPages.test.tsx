@@ -118,7 +118,7 @@ function LocationProbe() {
 function renderQuery(ui: ReactNode, initialEntries = ['/']) {
     return render(
         <QueryClientProvider client={freshClient()}>
-            <MemoryRouter initialEntries={initialEntries} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter initialEntries={initialEntries}>
                 {ui}
             </MemoryRouter>
         </QueryClientProvider>,

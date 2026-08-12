@@ -43,7 +43,6 @@ function renderPage() {
     render(
         <MemoryRouter
             initialEntries={['/select-workspace']}
-            future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
         >
             <WorkspaceSelect /><LocationProbe />
         </MemoryRouter>,

@@ -43,7 +43,7 @@ function LocationProbe() {
 
 function renderPage() {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-    const rendered = render(<QueryClientProvider client={client}><MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }} initialEntries={['/material-requests/request-1']}><Routes><Route path="/material-requests/:id" element={<><MaterialRequestDetail /><LocationProbe /></>} /><Route path="/material-requests" element={<LocationProbe />} /><Route path="/purchase-orders/:id" element={<LocationProbe />} /></Routes></MemoryRouter></QueryClientProvider>);
+    const rendered = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/material-requests/request-1']}><Routes><Route path="/material-requests/:id" element={<><MaterialRequestDetail /><LocationProbe /></>} /><Route path="/material-requests" element={<LocationProbe />} /><Route path="/purchase-orders/:id" element={<LocationProbe />} /></Routes></MemoryRouter></QueryClientProvider>);
     return { ...rendered, client };
 }
 

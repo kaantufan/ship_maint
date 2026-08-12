@@ -115,7 +115,7 @@ function renderPage() {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     const rendered = render(
         <QueryClientProvider client={client}>
-            <MemoryRouter initialEntries={['/purchase-orders/po-1']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter initialEntries={['/purchase-orders/po-1']}>
                 <Routes>
                     <Route path="/purchase-orders/:id" element={<PurchaseOrderDetail />} />
                     <Route path="/purchase-orders" element={<div data-testid="purchase-orders-list" />} />

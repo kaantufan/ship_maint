@@ -97,7 +97,7 @@ import SurveyDetail from './SurveyDetail';
 
 function renderPage() {
     return render(
-        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter>
             <SurveyDetail />
         </MemoryRouter>,
     );
@@ -154,7 +154,7 @@ describe('SurveyDetail canonical workflow', () => {
             isError: true,
         });
         rerender(
-            <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter>
                 <SurveyDetail />
             </MemoryRouter>,
         );

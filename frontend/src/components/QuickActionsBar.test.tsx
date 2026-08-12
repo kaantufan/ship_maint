@@ -25,7 +25,7 @@ const makeUser = (role: UserRole, rank: User['rank'] = null): User => ({
 function renderFor(user: User) {
     useAuthStore.setState({ user, isAuthenticated: true });
     return render(
-        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter>
             <QuickActionsBar />
         </MemoryRouter>,
     );

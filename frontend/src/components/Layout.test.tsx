@@ -217,7 +217,7 @@ function renderLayout(role: string, user = makeUser(role)) {
     useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
 
     return render(
-        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter>
             <QueryClientProvider client={qc}>
                 <Layout />
             </QueryClientProvider>

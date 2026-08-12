@@ -144,7 +144,6 @@ function renderPage() {
         <QueryClientProvider client={queryClient}>
             <MemoryRouter
                 initialEntries={['/facilities/facility-1']}
-                future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
             >
                 <Routes>
                     <Route path="/facilities/:id" element={<FacilityRoute />} />

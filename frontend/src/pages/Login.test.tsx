@@ -60,7 +60,7 @@ function LocationProbe() {
 }
 
 function renderPage() {
-    render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><Login /><LocationProbe /></MemoryRouter>);
+    render(<MemoryRouter><Login /><LocationProbe /></MemoryRouter>);
 }
 
 describe('Login workspace routing', () => {

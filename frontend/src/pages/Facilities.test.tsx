@@ -63,7 +63,7 @@ function renderPage(user: User, path = '/facilities') {
     });
     return render(
         <QueryClientProvider client={client}>
-            <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter initialEntries={[path]}>
                 <Routes>
                     <Route path="/facilities" element={<><Facilities /><LocationProbe /></>} />
                 </Routes>

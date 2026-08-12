@@ -43,7 +43,6 @@ function renderAssistant() {
     return render(
         <MemoryRouter
             initialEntries={['/']}
-            future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
         >
             <Routes>
                 <Route path="*" element={<><PersonalAssistant /><LocationProbe /></>} />

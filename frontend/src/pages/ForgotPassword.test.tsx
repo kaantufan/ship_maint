@@ -56,7 +56,7 @@ async function renderPage(language: 'en' | 'tr', hostname = 'tenant.neryth.com')
 
     render(
         <I18nextProvider i18n={instance}>
-            <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter>
                 <ForgotPassword />
             </MemoryRouter>
         </I18nextProvider>,

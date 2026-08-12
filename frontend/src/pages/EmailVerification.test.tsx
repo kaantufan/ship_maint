@@ -68,7 +68,6 @@ function renderPage(path = '/verify-email?token=email-token', strict = false) {
     const page = (
         <MemoryRouter
             initialEntries={[path]}
-            future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
         >
             <EmailVerification />
         </MemoryRouter>
@@ -79,7 +78,7 @@ function renderPage(path = '/verify-email?token=email-token', strict = false) {
 function renderBrowserPage(path = '/verify-email?token=email-token') {
     window.history.replaceState({}, '', path);
     return render(
-        <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <BrowserRouter>
             <EmailVerification />
         </BrowserRouter>,
     );

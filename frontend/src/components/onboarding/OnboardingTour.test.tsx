@@ -32,7 +32,6 @@ function renderTour(path = '/') {
     return render(
         <MemoryRouter
             initialEntries={[path]}
-            future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
         >
             <OnboardingTour />
         </MemoryRouter>,
@@ -86,7 +85,6 @@ describe('OnboardingTour lifecycle', () => {
         render(
             <MemoryRouter
                 initialEntries={['/']}
-                future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
             >
                 <OnboardingTour run onComplete={onComplete} />
             </MemoryRouter>,
@@ -111,7 +109,6 @@ describe('OnboardingTour lifecycle', () => {
         render(
             <MemoryRouter
                 initialEntries={['/']}
-                future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
             >
                 <OnboardingTour run />
             </MemoryRouter>,

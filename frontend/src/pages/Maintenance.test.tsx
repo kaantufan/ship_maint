@@ -84,7 +84,7 @@ function renderPage(user: User, path = '/maintenance', providedClient?: QueryCli
     });
     const rendered = render(
         <QueryClientProvider client={client}>
-            <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter initialEntries={[path]}>
                 <Routes>
                     <Route path="/maintenance" element={<><Maintenance /><LocationProbe /></>} />
                 </Routes>

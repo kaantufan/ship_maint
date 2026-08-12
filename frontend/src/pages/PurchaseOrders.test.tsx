@@ -64,7 +64,7 @@ function renderPage() {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     const rendered = render(
         <QueryClientProvider client={client}>
-            <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <MemoryRouter>
                 <PurchaseOrders />
             </MemoryRouter>
         </QueryClientProvider>,
