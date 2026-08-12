@@ -5,6 +5,7 @@ import {
     acknowledgeHandover,
     createHandover,
     createShift,
+    OptimisticLockError,
     transitionShift,
 } from '../../services/shiftHandoverService';
 
@@ -54,6 +55,25 @@ function failHandoverAudit(db: PrismaClient) {
                             return typeof value === 'function' ? value.bind(txTarget) : value;
                         },
                     })), options);
+            }
+            const value = Reflect.get(target, property);
+            return typeof value === 'function' ? value.bind(target) : value;
+        },
+    });
+}
+
+function forceHandoverCatch(db: PrismaClient) {
+    let transactionCount = 0;
+    return new Proxy(db as any, {
+        get(target, property) {
+            if (property === '$transaction') {
+                return (callback: (tx: any) => unknown, options?: unknown) => {
+                    transactionCount += 1;
+                    if (transactionCount === 1) {
+                        return Promise.reject(new OptimisticLockError());
+                    }
+                    return target.$transaction(callback, options);
+                };
             }
             const value = Reflect.get(target, property);
             return typeof value === 'function' ? value.bind(target) : value;
@@ -483,6 +503,52 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
         await expect(replay).rejects.toMatchObject({ code: 'FACILITY_ACCESS_DENIED' });
         expect(await db.shiftHandoverAudit.count({
             where: { companyId, handoverId: handover.id, action: 'ACKNOWLEDGED' },
+        })).toBe(1);
+    });
+
+    it('waits for assignment revocation before refusing a handover catch replay', async () => {
+        const seeded = await seedShift('handover-catch-replay-revoke');
+        const command = {
+            incomingUserId: seeded.incomingUserId,
+            expectedVersion: 1,
+            idempotencyKey: `handover-catch-replay-${randomUUID()}`,
+        };
+        const handover = await createHandover(db as any, seeded.shift.id, command, seeded.outgoing);
+
+        const mutationLocked = deferred();
+        const releaseMutation = deferred();
+        const mutation = secondDb.$transaction(async (tx) => {
+            await tx.facilityAssignment.delete({
+                where: {
+                    userId_facilityId: {
+                        userId: seeded.incomingUserId,
+                        facilityId: seeded.facilityId,
+                    },
+                },
+            });
+            mutationLocked.resolve();
+            await releaseMutation.promise;
+        });
+        await mutationLocked.promise;
+
+        const replay = createHandover(
+            forceHandoverCatch(db),
+            seeded.shift.id,
+            command,
+            seeded.outgoing,
+        );
+        try {
+            await expectStillPending(replay);
+        } finally {
+            releaseMutation.resolve();
+        }
+        await mutation;
+        await expect(replay).rejects.toMatchObject({ code: 'FACILITY_ACCESS_DENIED' });
+        expect(await db.shiftHandover.count({
+            where: { companyId, id: handover.id },
+        })).toBe(1);
+        expect(await db.shiftHandoverAudit.count({
+            where: { companyId, handoverId: handover.id, action: 'CREATED' },
         })).toBe(1);
     });
 

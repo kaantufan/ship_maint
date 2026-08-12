@@ -344,6 +344,65 @@ function replayHandover(existing: any, actorId: string, fingerprint: string): an
     return { ...publicHandover(existing), replayed: true };
 }
 
+async function authorizeLockedHandoverActors(
+    tx: TenantDb,
+    actor: ShiftActor,
+    facilityId: string,
+    incomingUserId: string,
+): Promise<void> {
+    await lockFacilityBoundary(tx, actor.companyId, facilityId);
+    const users = await lockHandoverUsers(tx, actor.companyId, actor.id, incomingUserId);
+    const outgoing = users.get(actor.id);
+    if (!isActiveOperator(outgoing)) {
+        throw new ForbiddenError('Outgoing actor is not an active shift operator', 'HANDOVER_OUTGOING_INVALID');
+    }
+    const incoming = users.get(incomingUserId);
+    if (!incoming || !incoming.isActive || incoming.deletedAt) {
+        throw new ShiftValidationError(
+            'Incoming actor is not active in this tenant',
+            'HANDOVER_INCOMING_NOT_ASSIGNED',
+        );
+    }
+    if (!SHIFT_OPERATOR_ROLES.has(incoming.role)) {
+        throw new ShiftValidationError(
+            'Incoming actor must have at least the technician role to acknowledge',
+            'HANDOVER_INCOMING_ROLE_INVALID',
+        );
+    }
+
+    const assignments = await lockFacilityAssignments(
+        tx,
+        actor.companyId,
+        facilityId,
+        [actor.id, incomingUserId],
+    );
+    if (!ADMIN_ROLES.has(outgoing.role) && !assignments.has(actor.id)) {
+        throw new ShiftAccessError();
+    }
+    if (!assignments.has(incomingUserId)) {
+        throw new ShiftAccessError('Incoming actor is not assigned to this facility');
+    }
+}
+
+async function replayHandoverWithLiveAuthorization(
+    db: TenantDb,
+    shiftId: string,
+    facilityId: string,
+    incomingUserId: string,
+    idempotencyKey: string,
+    fingerprint: string,
+    actor: ShiftActor,
+): Promise<any | null> {
+    return db.$transaction(async (tx: TenantDb) => {
+        await authorizeLockedHandoverActors(tx, actor, facilityId, incomingUserId);
+        await lockShift(tx, actor.companyId, facilityId, shiftId);
+        const replay = await tx.shiftHandover.findFirst({
+            where: { companyId: actor.companyId, shiftId, idempotencyKey },
+        });
+        return replay ? replayHandover(replay, actor.id, fingerprint) : null;
+    });
+}
+
 function replayAcknowledgement(existing: any, actorId: string, fingerprint: string, expectedVersion: number): any {
     if (existing.incomingUserId !== actorId) {
         throw new ForbiddenError('Only the assigned incoming actor can acknowledge this handover', 'HANDOVER_ACK_ACTOR_REQUIRED');
@@ -578,45 +637,7 @@ export async function createHandover(
 
     try {
         return await db.$transaction(async (tx: TenantDb) => {
-            await lockFacilityBoundary(tx, actor.companyId, shiftHint.facilityId);
-
-            const users = await lockHandoverUsers(
-                tx,
-                actor.companyId,
-                actor.id,
-                incomingUserId,
-            );
-            const outgoing = users.get(actor.id);
-            if (!isActiveOperator(outgoing)) {
-                throw new ForbiddenError('Outgoing actor is not an active shift operator', 'HANDOVER_OUTGOING_INVALID');
-            }
-            const incoming = users.get(incomingUserId);
-            if (!incoming || !incoming.isActive || incoming.deletedAt) {
-                throw new ShiftValidationError(
-                    'Incoming actor is not active in this tenant',
-                    'HANDOVER_INCOMING_NOT_ASSIGNED',
-                );
-            }
-            if (!SHIFT_OPERATOR_ROLES.has(incoming.role)) {
-                throw new ShiftValidationError(
-                    'Incoming actor must have at least the technician role to acknowledge',
-                    'HANDOVER_INCOMING_ROLE_INVALID',
-                );
-            }
-
-            const assignments = await lockFacilityAssignments(
-                tx,
-                actor.companyId,
-                shiftHint.facilityId,
-                [actor.id, incomingUserId],
-            );
-            if (!ADMIN_ROLES.has(outgoing.role) && !assignments.has(actor.id)) {
-                throw new ShiftAccessError();
-            }
-            if (!assignments.has(incomingUserId)) {
-                throw new ShiftAccessError('Incoming actor is not assigned to this facility');
-            }
-
+            await authorizeLockedHandoverActors(tx, actor, shiftHint.facilityId, incomingUserId);
             const shift = await lockShift(tx, actor.companyId, shiftHint.facilityId, shiftId);
             const existing = await tx.shiftHandover.findFirst({
                 where: { companyId: actor.companyId, shiftId, idempotencyKey },
@@ -690,10 +711,16 @@ export async function createHandover(
         });
     } catch (error) {
         if ((error as { code?: string })?.code === 'P2002' || error instanceof OptimisticLockError) {
-            const replay = await db.shiftHandover.findFirst({
-                where: { companyId: actor.companyId, shiftId, idempotencyKey },
-            });
-            if (replay) return replayHandover(replay, actor.id, fingerprint);
+            const replay = await replayHandoverWithLiveAuthorization(
+                db,
+                shiftId,
+                shiftHint.facilityId,
+                incomingUserId,
+                idempotencyKey,
+                fingerprint,
+                actor,
+            );
+            if (replay) return replay;
             if ((error as { code?: string })?.code === 'P2002') {
                 throw new ShiftConflictError('The idempotency key belongs to another command', 'IDEMPOTENCY_KEY_REUSED');
             }
