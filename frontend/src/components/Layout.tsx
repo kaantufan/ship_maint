@@ -265,6 +265,12 @@ export default function Layout() {
 
     return (
         <div className="min-h-[100dvh] overflow-x-hidden relative">
+            <a
+                href="#main-content"
+                className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-n-accent focus:px-4 focus:py-3 focus:text-white"
+            >
+                {i18t('common.skipToContent')}
+            </a>
             {/* Solid theme background — no video/animation */}
             <div className="fixed inset-0 z-[-1] bg-n-bg pointer-events-none transition-colors duration-500" />
 
@@ -560,7 +566,7 @@ export default function Layout() {
                 </header>
 
                 {/* Page content */}
-                <main className="bg-n-bg p-4 lg:p-6 xl:p-8 pb-24 lg:pb-8">
+                <main id="main-content" tabIndex={-1} className="bg-n-bg p-4 lg:p-6 xl:p-8 pb-24 lg:pb-8">
                     <Outlet />
                 </main>
             </div>

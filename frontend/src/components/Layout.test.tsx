@@ -279,6 +279,16 @@ describe('Layout — network subscription lifecycle', () => {
     });
 });
 
+describe('Layout — repeated navigation bypass', () => {
+    it('provides a keyboard skip link to the main route content', () => {
+        renderLayout('ADMIN');
+
+        expect(screen.getByRole('link', { name: 'common.skipToContent' }))
+            .toHaveAttribute('href', '#main-content');
+        expect(screen.getByRole('main')).toHaveAttribute('id', 'main-content');
+    });
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Mobile off-canvas navigation accessibility
 // ─────────────────────────────────────────────────────────────────────────────
