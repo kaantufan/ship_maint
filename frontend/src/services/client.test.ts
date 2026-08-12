@@ -145,6 +145,20 @@ describe('axios client instance', () => {
             logoutSpy.mockRestore();
         }
     });
+
+    it('leaves workspace selection expiry to its screen instead of attempting a refresh', async () => {
+        const client = await import('./client');
+        const handlers = (client.default.interceptors.response as any).handlers;
+        const rejected = handlers.find(Boolean)?.rejected as (error: unknown) => Promise<never>;
+        const logoutSpy = vi.spyOn(useAuthStore.getState(), 'logout');
+        const error = {
+            config: { url: '/auth/select-workspace' },
+            response: { status: 401 },
+        };
+
+        await expect(rejected(error)).rejects.toBe(error);
+        expect(logoutSpy).not.toHaveBeenCalled();
+    });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

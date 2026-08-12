@@ -4,7 +4,7 @@ import { createMockReq, createMockRes, createMockUser, createMockPersonnel } fro
 // ============================================
 // Hoisted mocks — available inside vi.mock factories
 // ============================================
-const { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailService, mockPasswordUtil, mockDisconnectPersonnelSockets, mockInvalidateUserCache, MockDeviceLimitReachedError, MockRefreshAlreadyRotatedError } = vi.hoisted(() => {
+const { mockPrisma, mockAuthService, mockWorkspaceLoginService, mockBcrypt, mockJwt, mockLogger, mockEmailService, mockPasswordUtil, mockDisconnectPersonnelSockets, mockInvalidateUserCache, MockDeviceLimitReachedError, MockRefreshAlreadyRotatedError } = vi.hoisted(() => {
     class MockDeviceLimitReachedError extends Error {
         readonly code = 'DEVICE_LIMIT_REACHED';
         constructor(readonly maxDevices: number) {
@@ -73,9 +73,14 @@ const { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailS
                 deviceName: 'Chrome 120 on Windows',
             },
         }),
+        generateWorkspaceSelectionLoginSession: vi.fn().mockResolvedValue(null),
         refreshTokens: vi.fn().mockResolvedValue(null),
         revokeAccessToken: vi.fn(),
         revokeToken: vi.fn().mockResolvedValue(true),
+    };
+    const mockWorkspaceLoginService = {
+        prepare: vi.fn().mockResolvedValue(null),
+        consume: vi.fn().mockResolvedValue(null),
     };
 
     const mockBcrypt = {
@@ -105,6 +110,7 @@ const { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailS
     return {
         mockPrisma,
         mockAuthService,
+        mockWorkspaceLoginService,
         mockBcrypt,
         mockJwt,
         mockLogger,
@@ -147,6 +153,10 @@ vi.mock('../services/authService', () => ({
     authService: mockAuthService,
     DeviceLimitReachedError: MockDeviceLimitReachedError,
     RefreshAlreadyRotatedError: MockRefreshAlreadyRotatedError,
+}));
+
+vi.mock('../services/workspaceLoginService', () => ({
+    workspaceLoginService: mockWorkspaceLoginService,
 }));
 
 vi.mock('../socket/socketServer', () => ({
@@ -355,6 +365,9 @@ describe('Auth Routes', () => {
         mockAuthService.recordLoginAttempt.mockResolvedValue(undefined);
         mockAuthService.generateTokenPair.mockResolvedValue({ accessToken: 'mock-access-token', refreshToken: 'mock-refresh-token' });
         mockAuthService.generateLoginSession.mockResolvedValue(buildMockLoginSession());
+        mockAuthService.generateWorkspaceSelectionLoginSession.mockResolvedValue(buildMockLoginSession());
+        mockWorkspaceLoginService.prepare.mockResolvedValue(null);
+        mockWorkspaceLoginService.consume.mockResolvedValue(null);
         mockAuthService.refreshTokens.mockResolvedValue(null);
         mockAuthService.revokeToken.mockResolvedValue(true);
         mockBcrypt.compare.mockResolvedValue(false);
@@ -541,15 +554,7 @@ describe('Auth Routes', () => {
             expect((res as any).cookies?.refreshToken).toBeFalsy();
         });
 
-        it('P1-1: shared host resolves one organization and does not use findFirst', async () => {
-            mockPrisma.company.findUnique.mockResolvedValue({
-                id: 'company-1',
-                isActive: true,
-                status: 'active',
-                subscriptionEndDate: null,
-                trialEndsAt: null,
-            });
-            mockPrisma.user.findUnique.mockResolvedValue(null);
+        it('P1-1: shared host rejects organization hints without discovering another tenant', async () => {
             const req = createMockReq({
                 method: 'POST',
                 tenantSubdomain: 'app',
@@ -565,7 +570,8 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(401);
-            expect(mockPrisma.user.findUnique).toHaveBeenCalled();
+            expect(mockWorkspaceLoginService.prepare).not.toHaveBeenCalled();
+            expect(mockPrisma.user.findUnique).not.toHaveBeenCalled();
             expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
         });
 
@@ -723,25 +729,17 @@ describe('Auth Routes', () => {
             );
         });
 
-        it('should resolve an organization in development mode without tenant', async () => {
-            const user = buildMockDbUser();
-            mockPrisma.company.findUnique.mockResolvedValue({
-                id: 'company-1',
-                isActive: true,
-                status: 'active',
-                subscriptionEndDate: null,
-                trialEndsAt: null,
+        it('uses the workspace preparation path in development without a tenant context', async () => {
+            mockWorkspaceLoginService.prepare.mockResolvedValue({
+                kind: 'direct',
+                candidate: { userId: 'user-1', companyId: 'company-1', passwordHashDigest: 'verified-digest' },
             });
-            mockPrisma.user.findUnique.mockResolvedValue(user);
-            mockBcrypt.compare.mockResolvedValue(true);
-            mockPrisma.refreshToken.findUnique.mockResolvedValue({ id: 'rt-1' });
 
             const req = createMockReq({
                 method: 'POST',
                 body: {
                     identifier: 'test@example.com',
                     password: 'password123',
-                    organization: 'company-one',
                 },
                 // No tenantId
                 headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
@@ -750,7 +748,10 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
-            expect(mockPrisma.user.findUnique).toHaveBeenCalled();
+            expect(mockWorkspaceLoginService.prepare).toHaveBeenCalledWith('test@example.com', 'password123', expect.any(String));
+            expect(mockAuthService.generateWorkspaceSelectionLoginSession).toHaveBeenCalledWith(
+                'user-1', 'company-1', 'verified-digest', expect.anything(),
+            );
             expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
         });
 
@@ -2546,15 +2547,8 @@ describe('Auth Routes', () => {
     // Additional edge case tests
     // ==========================================
     describe('Edge cases', () => {
-        it('login should scope a username to the selected organization without tenant context', async () => {
+        it('login keeps username support on a tenant host', async () => {
             const user = buildMockDbUser();
-            mockPrisma.company.findUnique.mockResolvedValue({
-                id: 'company-1',
-                isActive: true,
-                status: 'active',
-                subscriptionEndDate: null,
-                trialEndsAt: null,
-            });
             mockPrisma.user.findUnique.mockResolvedValue(user);
             mockBcrypt.compare.mockResolvedValue(true);
             mockPrisma.refreshToken.findUnique.mockResolvedValue({ id: 'rt-1' });
@@ -2563,8 +2557,8 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { identifier: 'myusername', password: 'password123', organization: 'company-one' },
-                // No tenantId, dev mode
+                body: { identifier: 'myusername', password: 'password123' },
+                tenantId: 'company-1',
                 headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
             const res = buildRes();
 
@@ -2749,22 +2743,22 @@ describe('Auth Routes', () => {
         vi.mocked(getTenantPrisma).mockImplementation(() => mockPrisma as never);
     });
 
-    it('normalizes the shared-host organization and never performs a tenantless user fallback', async () => {
-        mockPrisma.company.findUnique.mockResolvedValue({
-            id: 'company-1',
-            isActive: true,
-            status: 'active',
-            subscriptionEndDate: null,
-            trialEndsAt: null,
+    it('requires email-only shared-host login and returns workspace selection without issuing a session', async () => {
+        mockWorkspaceLoginService.prepare.mockResolvedValue({
+            kind: 'selection_required',
+            workspaceSelectionToken: 'workspace-selection-token-which-is-long-enough',
+            workspaces: [
+                { opaqueId: 'opaque-workspace-one', displayName: 'Fleet One', logoUrl: null },
+                { opaqueId: 'opaque-workspace-two', displayName: 'Fleet Two', logoUrl: 'https://example.test/logo.png' },
+            ],
+            expiresInSeconds: 300,
         });
-        mockPrisma.user.findUnique.mockResolvedValue(buildMockDbUser());
         const req = createMockReq({
             method: 'POST',
             tenantSubdomain: 'app',
             body: {
                 identifier: 'test@example.com',
                 password: 'password123',
-                organization: '  ACME-Maritime  ',
             },
             headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
         });
@@ -2773,22 +2767,21 @@ describe('Auth Routes', () => {
         await getHandler('post', '/login')(req, res);
 
         expect(res.statusCode).toBe(200);
-        expect(mockPrisma.company.findUnique).toHaveBeenCalledWith(expect.objectContaining({
-            where: { subdomain: 'acme-maritime' },
-        }));
-        expect(getTenantPrisma).toHaveBeenCalledWith('company-1');
-        expect(mockPrisma.user.findUnique).toHaveBeenCalledWith(expect.objectContaining({
-            where: { email_companyId: { email: 'test@example.com', companyId: 'company-1' } },
-        }));
-        expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
-        expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('test@example.com', 'company-1');
+        expect(res.body).toEqual({ success: true, data: expect.objectContaining({
+            status: 'workspace_selection_required',
+            workspaces: expect.arrayContaining([expect.objectContaining({ displayName: 'Fleet One' })]),
+        }) });
+        expect(mockWorkspaceLoginService.prepare).toHaveBeenCalledWith('test@example.com', 'password123', expect.any(String));
+        expect(res.cookie).toHaveBeenCalledWith('workspace_login_nonce', expect.any(String), expect.objectContaining({ httpOnly: true }));
+        expect(mockAuthService.generateLoginSession).not.toHaveBeenCalled();
+        expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
     });
 
-    it('fails shared-host login generically when organization is missing without querying users', async () => {
+    it('fails shared-host username and organization input generically before workspace discovery', async () => {
         const req = createMockReq({
             method: 'POST',
             tenantSubdomain: 'app',
-            body: { identifier: 'duplicate@example.com', password: 'password123' },
+            body: { identifier: 'chief-engineer', password: 'password123', organization: 'fleet-one' },
             headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
         });
         const res = buildRes();
@@ -2800,46 +2793,38 @@ describe('Auth Routes', () => {
             success: false,
             error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' },
         });
-        expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
-        expect(mockPrisma.user.findUnique).not.toHaveBeenCalled();
-        expect(mockAuthService.checkAccountLock).not.toHaveBeenCalled();
-        expect(mockAuthService.recordLoginAttempt).not.toHaveBeenCalled();
+        expect(mockWorkspaceLoginService.prepare).not.toHaveBeenCalled();
+        expect(mockAuthService.generateLoginSession).not.toHaveBeenCalled();
     });
 
-    it('normalizes the identifier and records a failed lookup only in the selected tenant', async () => {
-        mockPrisma.company.findUnique.mockResolvedValue({
-            id: 'company-2',
-            isActive: true,
-            status: 'active',
-            subscriptionEndDate: null,
-            trialEndsAt: null,
+    it('completes an exact, one-use workspace selection through the device-bound session path', async () => {
+        mockWorkspaceLoginService.consume.mockResolvedValue({
+            userId: 'user-2', companyId: 'company-2', passwordHashDigest: 'verified-snapshot-digest',
         });
+        mockAuthService.generateWorkspaceSelectionLoginSession.mockResolvedValue(buildMockLoginSession({
+            user: { ...buildMockLoginSession().user, companyId: 'company-2', company: { id: 'company-2', name: 'Fleet Two', terminology: {} } },
+        }));
         const req = createMockReq({
             method: 'POST',
-            tenantSubdomain: 'app',
+            cookies: { workspace_login_nonce: 'browser-nonce' },
             body: {
-                identifier: '  Duplicate@Example.COM  ',
-                password: 'password123',
-                organization: 'fleet-two',
+                workspaceSelectionToken: 'workspace-selection-token-which-is-long-enough',
+                workspaceOpaqueId: 'opaque-workspace-two',
             },
             headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
         });
         const res = buildRes();
 
-        await getHandler('post', '/login')(req, res);
+        await getHandler('post', '/select-workspace')(req, res);
 
-        expect(res.statusCode).toBe(401);
-        expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith(
-            'duplicate@example.com',
-            'company-2',
+        expect(res.statusCode).toBe(200);
+        expect(mockWorkspaceLoginService.consume).toHaveBeenCalledWith(
+            'workspace-selection-token-which-is-long-enough', 'opaque-workspace-two', 'browser-nonce',
         );
-        expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
-            'duplicate@example.com',
-            '127.0.0.1',
-            false,
-            'company-2',
-            'vitest/1.0',
+        expect(mockAuthService.generateWorkspaceSelectionLoginSession).toHaveBeenCalledWith(
+            'user-2', 'company-2', 'verified-snapshot-digest', expect.anything(),
         );
+        expect(mockAuthService.generateLoginSession).not.toHaveBeenCalled();
     });
 
     it('does not let one tenant lock the same identifier in another tenant', async () => {

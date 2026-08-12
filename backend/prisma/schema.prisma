@@ -144,6 +144,26 @@ model RefreshToken {
   @@map("refresh_tokens")
 }
 
+// Shared-host authentication is the one deliberate cross-tenant pre-session
+// flow. This server-side, short-lived record prevents the browser from
+// carrying a password or tenant/user identifiers between credential validation
+// and workspace selection. It is not tenant application data and is never
+// exposed through tenant-scoped APIs.
+model WorkspaceLoginChallenge {
+  id         String   @id @default(uuid())
+  tokenHash  String   @unique
+  nonceHash  String
+  candidates Json
+  expiresAt  DateTime
+  usedAt     DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime @default(now())
+
+  @@index([expiresAt])
+  @@index([usedAt])
+  @@map("workspace_login_challenges")
+}
+
 // Login attempt tracking for brute-force protection
 model LoginAttempt {
   id        String   @id @default(uuid())

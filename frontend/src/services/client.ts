@@ -47,7 +47,8 @@ api.interceptors.request.use(
         // to reach the server so their existing session handling can decide
         // how to recover locally.
         const skipOnlineGuard = (config as typeof config & { skipOnlineGuard?: boolean }).skipOnlineGuard;
-        const authBootstrap = ['/auth/login', '/auth/refresh', '/auth/logout'].some((path) => config.url?.includes(path));
+        const authBootstrap = ['/auth/login', '/auth/select-workspace', '/auth/refresh', '/auth/logout']
+            .some((path) => config.url?.includes(path));
         if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !skipOnlineGuard && !authBootstrap) {
             assertOnlineForMutation(typeof navigator === 'undefined' || navigator.onLine);
         }
@@ -103,7 +104,10 @@ api.interceptors.response.use(
         if (error.response?.status === 401 && !originalRequest._retry) {
             // Invalid login credentials are an expected form error. Preserve the current
             // page so Login can display the backend message instead of reloading it away.
-            if (originalRequest.url?.includes('/auth/login')) {
+            if (
+                originalRequest.url?.includes('/auth/login')
+                || originalRequest.url?.includes('/auth/select-workspace')
+            ) {
                 return Promise.reject(error);
             }
 

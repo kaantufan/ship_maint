@@ -177,7 +177,7 @@ const releaseGeneralRateLimitMax = (
 ) ? 10_000 : 500;
 
 const isDedicatedAuthRateLimitPath = (requestUrl: string): boolean =>
-    /^\/api(?:\/v1)?\/auth\/(?:login|admin\/login|forgot-password|reset-password|refresh|admin\/2fa(?:\/|$)|verify-email|set-password)(?:\/|\?|$)/.test(requestUrl);
+    /^\/api(?:\/v1)?\/auth\/(?:login|select-workspace|admin\/login|forgot-password|reset-password|refresh|admin\/2fa(?:\/|$)|verify-email|set-password)(?:\/|\?|$)/.test(requestUrl);
 
 const generalLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
@@ -382,6 +382,8 @@ const refreshLimiter = rateLimit({
 app.use('/api', generalLimiter);
 app.use('/api/auth/login', authLimiter);
 app.use('/api/v1/auth/login', authLimiter);
+app.use('/api/auth/select-workspace', authLimiter);
+app.use('/api/v1/auth/select-workspace', authLimiter);
 app.use('/api/auth/admin/login', authLimiter);
 app.use('/api/v1/auth/admin/login', authLimiter);
 app.use('/api/auth/forgot-password', sensitiveAuthLimiter);

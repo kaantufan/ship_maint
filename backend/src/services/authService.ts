@@ -76,6 +76,13 @@ interface AccessTokenPayload {
     securityVersion: number;
 }
 
+function samePasswordHashDigest(left: string, passwordHash: string): boolean {
+    const right = crypto.createHash('sha256').update(passwordHash).digest('hex');
+    const leftBytes = Buffer.from(left);
+    const rightBytes = Buffer.from(right);
+    return leftBytes.length === rightBytes.length && crypto.timingSafeEqual(leftBytes, rightBytes);
+}
+
 // Longer than the browser refresh client's 30s request timeout. A second tab
 // may observe the committed DB rotation before the winner's Set-Cookie reaches
 // the browser; it must remain retryable throughout that delivery window.
@@ -310,8 +317,9 @@ export class AuthService {
         companyId: string,
         password: string,
         req?: { ip?: string; headers?: { 'user-agent'?: string } },
+        passwordHashDigest?: string,
     ): Promise<LoginSessionResult | null> {
-        if (!isBcryptCompatiblePassword(password)) return null;
+        if (!passwordHashDigest && !isBcryptCompatiblePassword(password)) return null;
         const tenantDb = getTenantPrisma(companyId);
         const userAgent = req?.headers?.['user-agent'] || '';
         const ipAddress = req?.ip || 'unknown';
@@ -355,7 +363,11 @@ export class AuthService {
                 || authorizationState.deletedAt !== null
                 || !isUserAuthenticationEligible(authorizationState)
                 || !isCompanyAuthenticationEligible(authorizationState.company)
-                || !(await bcrypt.compare(password, authorizationState.passwordHash))
+                || !(
+                    passwordHashDigest
+                        ? samePasswordHashDigest(passwordHashDigest, authorizationState.passwordHash)
+                        : await bcrypt.compare(password, authorizationState.passwordHash)
+                )
             ) return null;
 
             const sessions = await tx.deviceSession.findMany({
@@ -466,6 +478,28 @@ export class AuthService {
                 },
             };
         });
+    }
+
+    /**
+     * Complete a shared-host workspace selection without retaining or passing
+     * the plaintext password. The bcrypt-hash digest was captured only after
+     * verification and is rechecked under the same user-row lock that commits
+     * refresh/device state.
+     */
+    async generateWorkspaceSelectionLoginSession(
+        userId: string,
+        companyId: string,
+        passwordHashDigest: string,
+        req?: { ip?: string; headers?: { 'user-agent'?: string } },
+    ): Promise<LoginSessionResult | null> {
+        if (!passwordHashDigest) return null;
+        return this.generateLoginSession(
+            userId,
+            companyId,
+            '',
+            req,
+            passwordHashDigest,
+        );
     }
 
     /**

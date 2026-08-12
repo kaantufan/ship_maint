@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { body, validationResult } from 'express-validator';
 import { prisma } from '../config/database';
@@ -37,6 +38,7 @@ import {
 } from '../utils/passwordPolicy';
 import { buildErrorResponse } from '../utils/errors';
 import { parseOrganizationCode } from '../utils/organizationCode';
+import { workspaceLoginService } from '../services/workspaceLoginService';
 import {
     confirmInvitationInTransaction,
     verifyInvitationRoutingToken,
@@ -54,6 +56,8 @@ import {
 const router = Router();
 const REFRESH_COOKIE_PATH = '/api';
 const LEGACY_REFRESH_COOKIE_PATH = '/api/auth';
+const WORKSPACE_LOGIN_NONCE_COOKIE = 'workspace_login_nonce';
+const WORKSPACE_LOGIN_NONCE_TTL_MS = 5 * 60 * 1000;
 
 /**
  * SECURITY: constant-time login.
@@ -147,6 +151,57 @@ function clearAuthCookies(res: Response) {
     res.clearCookie('refresh_token', { ...baseOpts, path: LEGACY_REFRESH_COOKIE_PATH });
 }
 
+function setWorkspaceLoginNonceCookie(res: Response, nonce: string) {
+    res.cookie(WORKSPACE_LOGIN_NONCE_COOKIE, nonce, {
+        httpOnly: true,
+        secure: config.cookieSecure,
+        sameSite: 'strict' as const,
+        maxAge: WORKSPACE_LOGIN_NONCE_TTL_MS,
+        path: REFRESH_COOKIE_PATH,
+    });
+}
+
+function clearWorkspaceLoginNonceCookie(res: Response) {
+    res.clearCookie(WORKSPACE_LOGIN_NONCE_COOKIE, {
+        httpOnly: true,
+        secure: config.cookieSecure,
+        sameSite: 'strict' as const,
+        path: REFRESH_COOKIE_PATH,
+    });
+}
+
+function sendAuthenticatedLoginResponse(res: Response, tokens: Awaited<ReturnType<typeof authService.generateLoginSession>>) {
+    if (!tokens) return;
+    const { isNewDevice, user: currentUser } = tokens;
+    setAuthCookies(res, tokens.accessToken, tokens.refreshToken);
+    logger.info('User logged in', {
+        userId: currentUser.id,
+        tenantId: currentUser.companyId,
+        isNewDevice,
+    });
+    res.json({
+        success: true,
+        data: {
+            status: 'authenticated',
+            accessToken: tokens.accessToken,
+            refreshToken: tokens.refreshToken,
+            user: {
+                id: currentUser.id,
+                email: currentUser.email,
+                username: currentUser.username,
+                name: currentUser.name,
+                role: currentUser.role,
+                rankId: currentUser.rankId,
+                rank: currentUser.rank,
+                companyId: currentUser.companyId,
+                companyName: currentUser.company.name,
+                terminology: currentUser.company.terminology || {},
+                emailVerified: currentUser.emailVerified,
+            },
+        },
+    });
+}
+
 // ============================================
 // LOGIN (tenant-scoped) — supports email or username
 // ============================================
@@ -183,6 +238,51 @@ router.post('/login',
                     'TURNSTILE_FAILED',
                     'Bot verification failed. Refresh the page and try again.',
                 ));
+                return;
+            }
+
+            // The shared host is the sole pre-tenant authentication surface.
+            // It accepts email only and delegates duplicate-email handling to a
+            // durable, one-use workspace challenge. Tenant hosts retain the
+            // existing username/email and optional matching organization rules.
+            if (!req.tenantId) {
+                if (!isEmail || (typeof organization === 'string' && organization.trim().length > 0)) {
+                    await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
+                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                    return;
+                }
+                const workspaceNonce = crypto.randomBytes(32).toString('base64url');
+                const workspaceLogin = await workspaceLoginService.prepare(identifier, password, workspaceNonce);
+                if (!workspaceLogin) {
+                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                    return;
+                }
+                if (workspaceLogin.kind === 'selection_required') {
+                    setWorkspaceLoginNonceCookie(res, workspaceNonce);
+                    res.json({
+                        success: true,
+                        data: {
+                            status: 'workspace_selection_required',
+                            workspaceSelectionToken: workspaceLogin.workspaceSelectionToken,
+                            workspaces: workspaceLogin.workspaces,
+                            expiresInSeconds: workspaceLogin.expiresInSeconds,
+                        },
+                    });
+                    return;
+                }
+                clearWorkspaceLoginNonceCookie(res);
+                const tokens = await authService.generateWorkspaceSelectionLoginSession(
+                    workspaceLogin.candidate.userId,
+                    workspaceLogin.candidate.companyId,
+                    workspaceLogin.candidate.passwordHashDigest,
+                    req,
+                );
+                if (!tokens) {
+                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                    return;
+                }
+                await authService.recordLoginAttempt(identifier, ipAddress, true, tokens.user.companyId, userAgent);
+                sendAuthenticatedLoginResponse(res, tokens);
                 return;
             }
 
@@ -355,46 +455,9 @@ router.post('/login',
                 res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
                 return;
             }
-            const { isNewDevice, user: currentUser } = tokens;
-
             // Record successful login
             await authService.recordLoginAttempt(identifier, ipAddress, true, user.companyId, userAgent);
-
-            // Set httpOnly cookies
-            setAuthCookies(res, tokens.accessToken, tokens.refreshToken);
-
-            logger.info('User logged in', {
-                userId: currentUser.id,
-                tenantId: currentUser.companyId,
-                isNewDevice,
-            });
-
-            res.json({
-                success: true,
-                data: {
-                    // Tokens still returned in body so the SPA can populate
-                    // the in-memory authStore (kept for the Bearer fallback
-                    // path in services/client.ts). They are also delivered as
-                    // httpOnly cookies — frontend never persists them to
-                    // localStorage. To fully drop body-tokens the SPA would
-                    // need to be refactored to be 100% cookie-driven.
-                    accessToken: tokens.accessToken,
-                    refreshToken: tokens.refreshToken,
-                    user: {
-                        id: currentUser.id,
-                        email: currentUser.email,
-                        username: currentUser.username,
-                        name: currentUser.name,
-                        role: currentUser.role,
-                        rankId: currentUser.rankId,
-                        rank: currentUser.rank,
-                        companyId: currentUser.companyId,
-                        companyName: currentUser.company.name,
-                        terminology: currentUser.company.terminology || {},
-                        emailVerified: currentUser.emailVerified
-                    }
-                }
-            });
+            sendAuthenticatedLoginResponse(res, tokens);
         } catch (error) {
             if (error instanceof DeviceLimitReachedError) {
                 res.status(409).json({
@@ -409,6 +472,54 @@ router.post('/login',
             res.status(500).json(buildErrorResponse('LOGIN_FAILED', 'Login failed'));
         }
     }
+);
+
+router.post('/select-workspace',
+    body('workspaceSelectionToken').isString().isLength({ min: 32, max: 256 }),
+    body('workspaceOpaqueId').isString().isLength({ min: 16, max: 128 }),
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                return;
+            }
+            const { workspaceSelectionToken, workspaceOpaqueId } = req.body;
+            const workspaceNonce = req.cookies?.[WORKSPACE_LOGIN_NONCE_COOKIE];
+            const candidate = typeof workspaceNonce === 'string'
+                ? await workspaceLoginService.consume(workspaceSelectionToken, workspaceOpaqueId, workspaceNonce)
+                : null;
+            if (!candidate) {
+                clearWorkspaceLoginNonceCookie(res);
+                res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                return;
+            }
+            const tokens = await authService.generateWorkspaceSelectionLoginSession(
+                candidate.userId,
+                candidate.companyId,
+                candidate.passwordHashDigest,
+                req,
+            );
+            if (!tokens) {
+                clearWorkspaceLoginNonceCookie(res);
+                res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                return;
+            }
+            const ipAddress = req.ip || req.socket.remoteAddress || 'unknown';
+            const userAgent = req.headers['user-agent'] || '';
+            await authService.recordLoginAttempt(tokens.user.email, ipAddress, true, tokens.user.companyId, userAgent);
+            clearWorkspaceLoginNonceCookie(res);
+            sendAuthenticatedLoginResponse(res, tokens);
+        } catch (error) {
+            if (error instanceof DeviceLimitReachedError) {
+                clearWorkspaceLoginNonceCookie(res);
+                res.status(409).json({ error: { code: error.code, message: `Active device limit reached (${error.maxDevices}). Remove a device and try again.` } });
+                return;
+            }
+            logger.error('Workspace selection login error', { error });
+            res.status(500).json(buildErrorResponse('LOGIN_FAILED', 'Login failed'));
+        }
+    },
 );
 
 // ============================================

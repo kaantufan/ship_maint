@@ -311,6 +311,37 @@ describe('AuthService', () => {
         });
     });
 
+    describe('generateWorkspaceSelectionLoginSession', () => {
+        const request = {
+            ip: '10.0.0.5',
+            headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0) Chrome/120.0' },
+        };
+
+        it('uses the verified password-hash snapshot under the user lock without a plaintext bcrypt comparison', async () => {
+            mockPrisma.refreshToken.create.mockResolvedValue({ id: 'refresh-new' });
+            mockPrisma.deviceSession.findMany.mockResolvedValue([]);
+
+            const result = await service.generateWorkspaceSelectionLoginSession(
+                'user-1', 'company-1', hashToken('hashed-password'), request,
+            );
+
+            expect(result).toEqual(expect.objectContaining({ accessToken: 'mock-jwt-access-token' }));
+            expect(mockBcryptCompare).not.toHaveBeenCalled();
+            expect(mockPrisma.$queryRaw).toHaveBeenCalled();
+            expect(mockPrisma.deviceSession.create).toHaveBeenCalledOnce();
+        });
+
+        it('refuses session issuance when a password changed after workspace selection', async () => {
+            mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState({ passwordHash: 'changed-hash' }));
+
+            await expect(service.generateWorkspaceSelectionLoginSession(
+                'user-1', 'company-1', hashToken('hashed-password'), request,
+            )).resolves.toBeNull();
+            expect(mockPrisma.refreshToken.create).not.toHaveBeenCalled();
+            expect(mockPrisma.deviceSession.create).not.toHaveBeenCalled();
+        });
+    });
+
     // ═══════════════════════════════════════════════════════════════════════
     // generateTokenPair
     // ═══════════════════════════════════════════════════════════════════════

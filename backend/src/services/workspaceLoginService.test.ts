@@ -1,0 +1,131 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import crypto from 'crypto';
+
+const { mockPrisma, mockBcrypt } = vi.hoisted(() => ({
+    mockPrisma: {
+        user: { findMany: vi.fn() },
+        workspaceLoginChallenge: {
+            create: vi.fn(),
+            findUnique: vi.fn(),
+            updateMany: vi.fn(),
+        },
+    },
+    mockBcrypt: { compare: vi.fn() },
+}));
+
+vi.mock('../config/database', () => ({ prisma: mockPrisma }));
+vi.mock('bcryptjs', () => ({ default: mockBcrypt }));
+
+import { WorkspaceLoginService } from './workspaceLoginService';
+
+const activeCompany = {
+    id: 'company-1', name: 'North Sea Fleet', logoUrl: null,
+    isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null,
+};
+
+function candidate(overrides: Record<string, unknown> = {}) {
+    return {
+        id: 'user-1', companyId: 'company-1', email: 'chief@example.com',
+        passwordHash: '$2a$12$first', isActive: true, deletedAt: null,
+        status: 'APPROVED', emailVerified: true, company: activeCompany,
+        ...overrides,
+    };
+}
+
+describe('WorkspaceLoginService', () => {
+    let service: WorkspaceLoginService;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        service = new WorkspaceLoginService();
+        mockPrisma.user.findMany.mockResolvedValue([]);
+        mockPrisma.workspaceLoginChallenge.create.mockResolvedValue({ id: 'challenge-1' });
+        mockPrisma.workspaceLoginChallenge.findUnique.mockResolvedValue(null);
+        mockPrisma.workspaceLoginChallenge.updateMany.mockResolvedValue({ count: 1 });
+        mockBcrypt.compare.mockResolvedValue(false);
+    });
+
+    it('returns a direct candidate for one eligible password match without creating a challenge', async () => {
+        mockPrisma.user.findMany.mockResolvedValue([candidate()]);
+        mockBcrypt.compare.mockResolvedValueOnce(true);
+
+        await expect(service.prepare('chief@example.com', 'password123', 'browser-nonce')).resolves.toEqual({
+            kind: 'direct',
+            candidate: expect.objectContaining({ userId: 'user-1', companyId: 'company-1', passwordHashDigest: crypto.createHash('sha256').update('$2a$12$first').digest('hex') }),
+        });
+        expect(mockPrisma.workspaceLoginChallenge.create).not.toHaveBeenCalled();
+        expect(mockBcrypt.compare).toHaveBeenCalledTimes(8);
+    });
+
+    it('creates opaque, one-use workspace selection only after two password matches', async () => {
+        mockPrisma.user.findMany.mockResolvedValue([
+            candidate(),
+            candidate({ id: 'user-2', companyId: 'company-2', passwordHash: '$2a$12$second', company: { ...activeCompany, id: 'company-2', name: 'Baltic Fleet' } }),
+        ]);
+        mockBcrypt.compare.mockResolvedValueOnce(true).mockResolvedValueOnce(true);
+
+        const result = await service.prepare('chief@example.com', 'password123', 'browser-nonce');
+
+        expect(result).toEqual({
+            kind: 'selection_required',
+            workspaceSelectionToken: expect.any(String),
+            workspaces: [
+                expect.objectContaining({ displayName: 'North Sea Fleet', opaqueId: expect.any(String) }),
+                expect.objectContaining({ displayName: 'Baltic Fleet', opaqueId: expect.any(String) }),
+            ],
+            expiresInSeconds: 300,
+        });
+        expect(mockPrisma.workspaceLoginChallenge.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                tokenHash: expect.not.stringMatching(/password123/),
+                candidates: expect.arrayContaining([expect.objectContaining({ userId: 'user-1', companyId: 'company-1' })]),
+            }),
+        }));
+        expect(JSON.stringify(mockPrisma.workspaceLoginChallenge.create.mock.calls[0][0]))
+            .not.toContain('$2a$12$');
+    });
+
+    it('does bounded comparisons and does not leak workspaces on wrong passwords', async () => {
+        mockPrisma.user.findMany.mockResolvedValue([candidate(), candidate({ id: 'user-2', companyId: 'company-2' })]);
+
+        await expect(service.prepare('chief@example.com', 'wrong-password', 'browser-nonce')).resolves.toBeNull();
+        expect(mockBcrypt.compare).toHaveBeenCalledTimes(8);
+        expect(mockPrisma.workspaceLoginChallenge.create).not.toHaveBeenCalled();
+    });
+
+    it('atomically consumes only an unexpired, exact opaque workspace selection', async () => {
+        mockPrisma.workspaceLoginChallenge.findUnique.mockResolvedValue({
+            id: 'challenge-1', nonceHash: crypto.createHash('sha256').update('browser-nonce').digest('hex'), expiresAt: new Date(Date.now() + 60_000), usedAt: null,
+            candidates: [{ opaqueId: 'opaque-1', userId: 'user-1', companyId: 'company-1', passwordHashDigest: crypto.createHash('sha256').update('$2a$12$first').digest('hex'), displayName: 'Fleet One', logoUrl: null }],
+        });
+        await expect(service.consume('selection-token', 'opaque-1', 'browser-nonce')).resolves.toEqual({
+            userId: 'user-1', companyId: 'company-1', passwordHashDigest: crypto.createHash('sha256').update('$2a$12$first').digest('hex'),
+        });
+        expect(mockPrisma.workspaceLoginChallenge.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ id: 'challenge-1', usedAt: null }),
+        }));
+    });
+
+    it.each([
+        ['expired', { expiresAt: new Date(Date.now() - 1), usedAt: null }],
+        ['replayed', { expiresAt: new Date(Date.now() + 60_000), usedAt: new Date() }],
+        ['tampered workspace', { expiresAt: new Date(Date.now() + 60_000), usedAt: null }, 'other-opaque'],
+    ])('rejects %s selection tokens', async (_name, state, opaqueId = 'opaque-1') => {
+        mockPrisma.workspaceLoginChallenge.findUnique.mockResolvedValue({
+            id: 'challenge-1', nonceHash: crypto.createHash('sha256').update('browser-nonce').digest('hex'), candidates: [{ opaqueId: 'opaque-1', userId: 'user-1', companyId: 'company-1', passwordHashDigest: crypto.createHash('sha256').update('$2a$12$first').digest('hex'), displayName: 'Fleet One', logoUrl: null }], ...state,
+        });
+
+        await expect(service.consume('selection-token', opaqueId, 'browser-nonce')).resolves.toBeNull();
+    });
+
+    it('rejects a selection token from a different browser nonce', async () => {
+        mockPrisma.workspaceLoginChallenge.findUnique.mockResolvedValue({
+            id: 'challenge-1', nonceHash: crypto.createHash('sha256').update('browser-nonce').digest('hex'),
+            expiresAt: new Date(Date.now() + 60_000), usedAt: null,
+            candidates: [{ opaqueId: 'opaque-1', userId: 'user-1', companyId: 'company-1', passwordHashDigest: crypto.createHash('sha256').update('$2a$12$first').digest('hex'), displayName: 'Fleet One', logoUrl: null }],
+        });
+
+        await expect(service.consume('selection-token', 'opaque-1', 'other-browser-nonce')).resolves.toBeNull();
+        expect(mockPrisma.workspaceLoginChallenge.updateMany).not.toHaveBeenCalled();
+    });
+});

@@ -11,6 +11,7 @@ import { CAPABILITY_KEYS } from './config/capabilityRegistry';
 
 // Eagerly loaded pages (auth entry points)
 import Login from './pages/Login';
+const WorkspaceSelect = lazy(() => import('./pages/WorkspaceSelect'));
 import Register from './pages/Register';
 import NotFound from './pages/NotFound';
 
@@ -173,6 +174,7 @@ export function TenantRoutes() {
     return (
         <Routes location={location}>
             <Route path="/login" element={<AnimatedPage><Login /></AnimatedPage>} />
+            <Route path="/select-workspace" element={<AnimatedPage><WorkspaceSelect /></AnimatedPage>} />
             <Route path="/register" element={<AnimatedPage><Register /></AnimatedPage>} />
             <Route path="/verify-email" element={<AnimatedPage><EmailVerification /></AnimatedPage>} />
             <Route path="/forgot-password" element={<AnimatedPage><ForgotPassword /></AnimatedPage>} />
@@ -277,6 +279,7 @@ export function FullRoutes() {
     return (
         <Routes location={location}>
             <Route path="/login" element={<AnimatedPage><Login /></AnimatedPage>} />
+            <Route path="/select-workspace" element={<AnimatedPage><WorkspaceSelect /></AnimatedPage>} />
             <Route path="/register" element={<AnimatedPage><Register /></AnimatedPage>} />
             <Route path="/verify-email" element={<AnimatedPage><EmailVerification /></AnimatedPage>} />
             <Route path="/forgot-password" element={<AnimatedPage><ForgotPassword /></AnimatedPage>} />

@@ -1,4 +1,5 @@
 import api from '../client';
+import type { User } from '../../store/authStore';
 
 export interface LoginRequest {
     identifier: string;
@@ -6,6 +7,31 @@ export interface LoginRequest {
     turnstileToken?: string;
     organization?: string;
 }
+
+export interface WorkspaceOption {
+    opaqueId: string;
+    displayName: string;
+    logoUrl: string | null;
+}
+
+export interface AuthenticatedLoginData {
+    status: 'authenticated';
+    accessToken: string;
+    refreshToken: string;
+    user: User;
+}
+
+export interface WorkspaceSelectionRequiredData {
+    status: 'workspace_selection_required';
+    workspaceSelectionToken: string;
+    workspaces: WorkspaceOption[];
+    expiresInSeconds: 300;
+}
+
+export type LoginResponse = {
+    success: boolean;
+    data?: AuthenticatedLoginData | WorkspaceSelectionRequiredData;
+};
 
 export interface ForgotPasswordRequest {
     email: string;
@@ -30,7 +56,7 @@ export const authAPI = {
         password: string,
         turnstileToken?: string,
         organization?: string,
-    ) => {
+    ): Promise<LoginResponse> => {
         const payload: LoginRequest = {
             identifier,
             password,
@@ -38,6 +64,16 @@ export const authAPI = {
             ...(organization ? { organization } : {}),
         };
         const { data } = await api.post('/auth/login', payload);
+        return data;
+    },
+    selectWorkspace: async (
+        workspaceSelectionToken: string,
+        workspaceOpaqueId: string,
+    ): Promise<LoginResponse> => {
+        const { data } = await api.post('/auth/select-workspace', {
+            workspaceSelectionToken,
+            workspaceOpaqueId,
+        });
         return data;
     },
     refresh: async (refreshToken?: string) => {

@@ -12,6 +12,7 @@ import {
     publishSessionReplaced,
     subscribeToSessionEvents,
 } from '../services/sessionCoordination';
+import type { WorkspaceOption } from '../services/api/auth';
 
 export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TECHNICIAN' | 'VIEWER' | 'REQUESTER';
 
@@ -117,12 +118,19 @@ export interface User {
     partAssignments?: UserPartAssignment[];
 }
 
+export interface PendingWorkspaceSelection {
+    workspaceSelectionToken: string;
+    workspaces: WorkspaceOption[];
+    expiresAt: number;
+}
+
 interface AuthState {
     token: string | null;
     refreshToken: string | null;
     user: User | null;
     isAuthenticated: boolean;
     sessionEpoch: number;
+    pendingWorkspaceSelection: PendingWorkspaceSelection | null;
     login: (accessToken: string, refreshToken: string, user: User) => void;
     setTokens: (accessToken: string, refreshToken: string) => void;
     applyHydratedSession: (
@@ -133,6 +141,12 @@ interface AuthState {
     ) => boolean;
     logout: () => void;
     updateUser: (user: Partial<User>) => void;
+    beginWorkspaceSelection: (
+        workspaceSelectionToken: string,
+        workspaces: WorkspaceOption[],
+        expiresInSeconds: number,
+    ) => void;
+    clearWorkspaceSelection: () => void;
 }
 
 const AUTH_STORAGE_KEY = 'auth-storage';
@@ -252,6 +266,7 @@ export const useAuthStore = create<AuthState>()(
             user: null,
             isAuthenticated: false,
             sessionEpoch: 0,
+            pendingWorkspaceSelection: null,
 
             login: (accessToken, refreshToken, user) => {
                 // Login can replace an existing principal without a full page
@@ -263,6 +278,7 @@ export const useAuthStore = create<AuthState>()(
                     refreshToken,
                     user,
                     isAuthenticated: true,
+                    pendingWorkspaceSelection: null,
                     sessionEpoch: state.sessionEpoch + 1,
                 }));
                 publishCurrentPrincipal(user);
@@ -323,6 +339,7 @@ export const useAuthStore = create<AuthState>()(
                     refreshToken: null,
                     user: null,
                     isAuthenticated: false,
+                    pendingWorkspaceSelection: null,
                     sessionEpoch: state.sessionEpoch + 1,
                 }));
                 resetSessionScopedClientState();
@@ -357,7 +374,21 @@ export const useAuthStore = create<AuthState>()(
                     if (samePrincipal) publishCurrentAuthorization(nextUser);
                     else publishCurrentPrincipal(nextUser);
                 }
-            }
+            },
+
+            beginWorkspaceSelection: (workspaceSelectionToken, workspaces, expiresInSeconds) => {
+                set({
+                    pendingWorkspaceSelection: {
+                        workspaceSelectionToken,
+                        workspaces,
+                        expiresAt: Date.now() + expiresInSeconds * 1000,
+                    },
+                });
+            },
+
+            clearWorkspaceSelection: () => {
+                set({ pendingWorkspaceSelection: null });
+            },
         }),
         {
             name: 'auth-storage',
@@ -391,6 +422,8 @@ export const useAuthStore = create<AuthState>()(
                       }
                     : null,
                 isAuthenticated: state.isAuthenticated,
+                // Deliberately excluded: workspaceSelectionToken and workspace
+                // metadata are an in-memory, pre-auth continuation only.
             }),
             onRehydrateStorage: () => (state) => {
                 if (state?.isAuthenticated && state.user) {
