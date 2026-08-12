@@ -9,6 +9,8 @@ const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
 test('auth mail Playwright acceptance is a guarded, non-inert lifecycle', () => {
   const source = read('tests/e2e/auth-mail-lifecycle.spec.ts');
   assert.doesNotMatch(source, /requireLiveAcceptance|LIVE_ACCEPTANCE_NOT_INSTALLED|PARTIAL_STATIC_ONLY/);
+  assert.doesNotMatch(source, /\btest(?:Info)?\.skip\s*\(/);
+  assert.match(source, /throw new Error\('Auth\/mail browser evidence/);
   assert.match(source, /requireGuardedAuditEnvironment/);
   assert.match(source, /attestGuardedAuditRuntime/);
   assert.match(source, /E2E_AUTH_MAIL_FIXTURE_PATH/);

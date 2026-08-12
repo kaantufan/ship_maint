@@ -205,15 +205,10 @@ async function dismissAccessibilityOnboardingOverlay(
     await expect(tour).not.toBeVisible();
 }
 
-function requireLoopbackBrowser(
-    testInfo: { skip: (condition: boolean, description: string) => void },
-    requiresCredentials = true,
-): void {
-    const enabled = process.env.E2E_ENABLE_ACCESSIBILITY_CORE === '1';
-    testInfo.skip(
-        !enabled,
-        'PARTIAL_STATIC_ONLY: set E2E_ENABLE_ACCESSIBILITY_CORE=1 against an approved disposable loopback stack for browser evidence.',
-    );
+function requireLoopbackBrowser(requiresCredentials = true): void {
+    if (process.env.E2E_ENABLE_ACCESSIBILITY_CORE !== '1') {
+        throw new Error('Accessibility browser evidence requires the guarded release runner.');
+    }
 
     const rawBaseUrl = process.env.E2E_BASE_URL ?? 'http://localhost:5173';
     let url: URL | null = null;
@@ -229,15 +224,11 @@ function requireLoopbackBrowser(
         && !url.password
         && ['localhost', '127.0.0.1', '::1'].includes(url.hostname.toLowerCase()),
     );
-    testInfo.skip(
-        !safeBaseUrl,
-        'PARTIAL_STATIC_ONLY: accessibility browser evidence refuses a non-loopback E2E_BASE_URL.',
-    );
-    if (requiresCredentials) {
-        testInfo.skip(
-            !TEST_USERS.admin.email || !TEST_USERS.admin.password,
-            'PARTIAL_STATIC_ONLY: explicit disposable E2E_ADMIN_EMAIL/E2E_ADMIN_PASSWORD credentials are unavailable.',
-        );
+    if (!safeBaseUrl) {
+        throw new Error('Accessibility browser evidence refuses a non-loopback E2E_BASE_URL.');
+    }
+    if (requiresCredentials && (!TEST_USERS.admin.email || !TEST_USERS.admin.password)) {
+        throw new Error('Accessibility browser evidence requires explicit disposable admin credentials.');
     }
 }
 
@@ -260,8 +251,8 @@ test.describe('Accessibility core state contract', () => {
         }
     });
 
-    test('guarded browser axe scan covers the core route matrix when explicitly enabled', async ({ page }, testInfo) => {
-        requireLoopbackBrowser(testInfo);
+    test('guarded browser axe scan covers the core route matrix when explicitly enabled', async ({ page }) => {
+        requireLoopbackBrowser();
         await page.emulateMedia({ reducedMotion: 'reduce' });
         let authenticated = false;
 
@@ -364,8 +355,8 @@ test.describe('Accessibility core state contract', () => {
         }
     });
 
-    test('Arabic selection drives a keyboard-safe RTL login layout in a real browser', async ({ page }, testInfo) => {
-        requireLoopbackBrowser(testInfo, false);
+    test('Arabic selection drives a keyboard-safe RTL login layout in a real browser', async ({ page }) => {
+        requireLoopbackBrowser(false);
         await page.emulateMedia({ reducedMotion: 'reduce' });
         await page.setViewportSize({ width: 640, height: 720 });
         await page.goto('/login');

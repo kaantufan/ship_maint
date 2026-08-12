@@ -160,10 +160,12 @@ async function selectWorkspace(page: Page, loginResult: Awaited<ReturnType<typeo
 
 test.describe('Auth/mail lifecycle staging acceptance', () => {
     test.describe.configure({ mode: 'serial' });
-    test.skip(process.env.E2E_ENABLE_AUTH_MAIL !== '1', 'requires the guarded disposable auth/mail fixture');
     test.setTimeout(45_000);
 
     test.beforeAll(() => {
+        if (process.env.E2E_ENABLE_AUTH_MAIL !== '1') {
+            throw new Error('Auth/mail browser evidence requires the guarded release runner.');
+        }
         requireGuardedAuditEnvironment();
         authFixture = readOwnedFixture();
         if (!turnstileToken || !currentPassword) throw new Error('Guarded auth credentials are incomplete.');

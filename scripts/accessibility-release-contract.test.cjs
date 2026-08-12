@@ -59,9 +59,16 @@ test('release manifest requires all RTL and accessibility browser journeys to pa
 });
 
 test('guarded full rehearsal explicitly enables the loopback accessibility journey', () => {
+  const source = fs.readFileSync(
+    path.join(root, 'tests/e2e/accessibility-core.spec.ts'),
+    'utf8',
+  );
+
   assert.match(runner, /E2E_ENABLE_ACCESSIBILITY_CORE=1/);
   assert.match(runner, /E2E_BASE_URL="http:\/\/localhost:\$\{BACKEND_PORT\}"/);
   assert.match(runner, /--workers=1 --retries=0 --forbid-only/);
+  assert.doesNotMatch(source, /\btest(?:Info)?\.skip\s*\(/);
+  assert.match(source, /throw new Error\('Accessibility browser evidence/);
 });
 
 test('authenticated header keeps breadcrumb contrast on an opaque theme surface', () => {
