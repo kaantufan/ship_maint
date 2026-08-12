@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 1,
+  "task": "Task 33 shift handover re-gate",
+  "recordedAt": "2026-08-12T18:32:00+03:00",
+  "source": {
+    "branch": "codex/Neryth_prod_12Aug-shifts",
+    "reviewedParentSha": "071a2ffab9213dd981654c7b209c29247d17877c",
+    "testedImplementationSha": "2c150114a197f14c9d5c5c7d3bd239c298e9cd9d",
+    "commitSubject": "fix(shifts): authorize handover catch replays"
+  },
+  "tdd": {
+    "unitRed": {
+      "command": "cd backend && npx vitest run src/services/shiftHandoverService.test.ts --reporter=verbose",
+      "result": "FAIL",
+      "counts": { "passed": 38, "failed": 1 },
+      "failure": "createHandover catch replay resolved after live facility assignment revocation instead of rejecting FACILITY_ACCESS_DENIED"
+    },
+    "postgresRed": {
+      "command": "cd backend && RUN_POSTGRES_INTEGRATION=1 NERYTH_SHIFT_HANDOVER_TEST_DATABASE_URL=$DISPOSABLE_URL npx vitest run src/__tests__/integration/shift-handover.postgres.test.ts -t 'handover catch replay' --reporter=verbose",
+      "result": "FAIL",
+      "counts": { "failed": 1, "skipped": 12 },
+      "failure": "replay settled before the held assignment-revocation transaction was released"
+    }
+  },
+  "verification": [
+    {
+      "name": "focused shift suite with real PostgreSQL",
+      "command": "cd backend && RUN_POSTGRES_INTEGRATION=1 NERYTH_SHIFT_HANDOVER_TEST_DATABASE_URL=$DISPOSABLE_URL npx vitest run src/services/shiftHandoverService.test.ts src/routes/shifts.test.ts src/__tests__/shiftHandoverMigrationContract.test.ts src/__tests__/integration/shift-handover.postgres.test.ts",
+      "result": "PASS",
+      "counts": { "filesPassed": 4, "testsPassed": 58, "testsFailed": 0, "testsSkipped": 0 }
+    },
+    {
+      "name": "real PostgreSQL interleaving suite",
+      "command": "cd backend && RUN_POSTGRES_INTEGRATION=1 NERYTH_SHIFT_HANDOVER_TEST_DATABASE_URL=$DISPOSABLE_URL npx vitest run src/__tests__/integration/shift-handover.postgres.test.ts",
+      "result": "PASS",
+      "counts": { "filesPassed": 1, "testsPassed": 13, "testsFailed": 0, "testsSkipped": 0 }
+    },
+    {
+      "name": "full backend regression",
+      "command": "cd backend && npm test -- --reporter=default",
+      "result": "PASS",
+      "counts": { "filesPassed": 228, "filesSkipped": 13, "testsPassed": 4411, "testsSkipped": 91 }
+    },
+    {
+      "name": "backend typecheck",
+      "command": "cd backend && npx tsc --noEmit",
+      "result": "PASS"
+    },
+    {
+      "name": "backend build",
+      "command": "cd backend && npm run build",
+      "result": "PASS"
+    },
+    {
+      "name": "backend lint",
+      "command": "cd backend && npm run lint",
+      "result": "PASS"
+    },
+    {
+      "name": "raw SQL scope",
+      "command": "npm run check:raw-sql",
+      "result": "PASS",
+      "counts": { "typescriptFiles": 454, "rawSqlCallsites": 68, "exemptions": 10 }
+    },
+    {
+      "name": "upsert scope",
+      "command": "npm run check:upsert",
+      "result": "PASS",
+      "counts": { "typescriptFiles": 454, "upsertCallsites": 7, "exemptions": 0 }
+    },
+    {
+      "name": "API contract",
+      "command": "npm run check:api-contract",
+      "result": "PASS",
+      "counts": { "clientCalls": 320, "backendRoutes": 399 }
+    },
+    {
+      "name": "production task scope",
+      "command": "npm run check:neryth-prod-12aug-scope -- --base c7f46730124da8e7cc761c78037b5774c160ca6f",
+      "result": "PASS"
+    }
+  ],
+  "databaseReceipt": {
+    "image": "pgvector/pgvector:0.8.2-pg16-bookworm",
+    "database": "neryth_task33",
+    "role": "neryth_task33_runner",
+    "roleFlags": {
+      "rolsuper": false,
+      "rolbypassrls": false,
+      "createdb": false,
+      "createrole": false,
+      "inherit": false
+    },
+    "migrationCommand": "cd backend && DATABASE_URL=$DISPOSABLE_URL DIRECT_URL=$DISPOSABLE_URL npx prisma migrate deploy",
+    "migrationsApplied": 50,
+    "cleanupReadback": {
+      "command": "psql $DISPOSABLE_URL -Atc SELECT-current-user-role-flags-migration-count-company-count",
+      "output": "neryth_task33_runner|false:false|50|0",
+      "remainingFixtureCompanies": 0
+    },
+    "containerCleanup": {
+      "command": "docker rm -f neryth-task33-catch-pg-0812",
+      "result": "removed",
+      "postCheck": "container name absent from docker ps -a"
+    },
+    "productionDatabaseUsed": false
+  },
+  "residualBoundaries": [
+    "Facility has no canonical timezone column; an empty shift history can establish a new derived timezone binding.",
+    "Browser and native shift write gates remain external; native/offline shift writes remain disabled."
+  ]
+}
