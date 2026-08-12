@@ -89,6 +89,14 @@ RELEASE_IMAGE_DIGESTS_CHANGED=false
 RELEASE_IMAGE_DIGESTS_HAD_PREVIOUS=false
 RECOVERY_MANIFEST="${STATE_DIR}/email-quarantine-forward-recovery.json"
 RECOVERY_MANIFEST_STAGING=""
+APPROVAL_RECEIPT_PATH="${STATE_DIR}/approval-receipt.json"
+APPROVAL_RECEIPT_STAGING=""
+APPROVAL_RECEIPT_SHA256=""
+APPROVED_IMAGE_MANIFEST_SHA256=""
+USE_PREPARED_IMAGES=false
+PREPARED_BACKEND_IMAGE_ID=""
+PREPARED_WORKER_IMAGE_ID=""
+PREPARED_FRONTEND_IMAGE_ID=""
 RECOVERY_COMPOSE_OVERRIDE=""
 RECOVERY_COMPOSE_OVERRIDE_STAGING=""
 MANIFEST_RUNNING_RELEASE_SHA=""
@@ -114,6 +122,10 @@ cleanup_deploy_temp_files() {
     if [ -n "$RECOVERY_MANIFEST_STAGING" ]; then
         rm -f -- "$RECOVERY_MANIFEST_STAGING"
         RECOVERY_MANIFEST_STAGING=""
+    fi
+    if [ -n "$APPROVAL_RECEIPT_STAGING" ]; then
+        rm -f -- "$APPROVAL_RECEIPT_STAGING"
+        APPROVAL_RECEIPT_STAGING=""
     fi
     if [ -n "$RECOVERY_COMPOSE_OVERRIDE_STAGING" ]; then
         rm -f -- "$RECOVERY_COMPOSE_OVERRIDE_STAGING"
@@ -151,7 +163,9 @@ verify_release_approval_before_mutation() {
         --expected-sha "$EXPECTED_SHA" \
         --approval "$DEPLOY_APPROVAL_PATH" \
         --evidence "$DEPLOY_EVIDENCE_PATH" \
-        --image-manifest "$DEPLOY_IMAGE_MANIFEST_PATH"
+        --image-manifest "$DEPLOY_IMAGE_MANIFEST_PATH" || return 1
+    APPROVED_IMAGE_MANIFEST_SHA256="$(sha256_file "$DEPLOY_IMAGE_MANIFEST_PATH")"
+    [[ "$APPROVED_IMAGE_MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]
 }
 
 load_env_file_safely() {
@@ -168,7 +182,7 @@ load_env_file_safely() {
         key="${BASH_REMATCH[1]}"
         value="${BASH_REMATCH[2]}"
         case "$key" in
-            SCRIPT_DIR|PROJECT_DIR|COMPOSE_FILE|STATE_DIR|DEPLOYED_SHA_FILE|CLOUDFLARE_AUTH_FILE|\
+            SCRIPT_DIR|PROJECT_DIR|COMPOSE_FILE|STATE_DIR|DEPLOYED_SHA_FILE|APPROVAL_RECEIPT_PATH|CLOUDFLARE_AUTH_FILE|\
             SKIP_BACKUP|RESUME_FORWARD|BOOTSTRAP_EMPTY_HOST|NORMAL_DEPLOY_OPTION_USED|\
             DEPLOY_BRANCH|DEPLOY_EXPECTED_SHA|EXPECTED_SHA|PREVIOUS_RELEASE_SHA|RELEASE_APPROVAL_BRANCH|\
             DEPLOY_APPROVAL_PATH|DEPLOY_EVIDENCE_PATH|DEPLOY_IMAGE_MANIFEST_PATH|NERYTH_APPROVAL_PATH|NERYTH_EVIDENCE_INDEX|NERYTH_IMAGE_MANIFEST_PATH|\
@@ -176,7 +190,7 @@ load_env_file_safely() {
             RUNNING_RELEASE_SHA|PUBLIC_APP_URL|MIGRATION_DATABASE_URL|MIN_FREE_DISK_GB|AVAILABLE_KB|REQUIRED_KB|\
             OLD_*|NEW_*|BACKEND_IMAGE_*|BACKEND_ROLLBACK_*|WORKER_IMAGE_*|WORKER_ROLLBACK_*|\
             FRONTEND_IMAGE_*|FRONTEND_ROLLBACK_*|EMAIL_MIGRATION_*|ROLLBACK_*|RECOVERY_*|\
-            RELEASE_IMAGE_DIGESTS_*|MANIFEST_RUNNING_RELEASE_SHA|COMPOSE_*|DOCKER_*)
+            RELEASE_IMAGE_DIGESTS_*|MANIFEST_RUNNING_RELEASE_SHA|APPROVAL_RECEIPT_*|APPROVED_IMAGE_MANIFEST_SHA256|USE_PREPARED_IMAGES|PREPARED_*|COMPOSE_*|DOCKER_*)
                 echo "❌ .env may not override deploy control variable ${key}."
                 return 1
                 ;;
@@ -309,6 +323,168 @@ sha256_file() {
     else
         shasum -a 256 "$file" | awk '{print $1}'
     fi
+}
+
+validate_approval_receipt() {
+    local receipt="$1"
+    local mode owner
+    local receipt_expected receipt_approval receipt_evidence receipt_manifest receipt_hash
+
+    [ -f "$receipt" ] && [ ! -L "$receipt" ] || return 1
+    mode="$(stat -c '%a' "$receipt" 2>/dev/null || stat -f '%Lp' "$receipt")" || return 1
+    owner="$(stat -c '%u' "$receipt" 2>/dev/null || stat -f '%u' "$receipt")" || return 1
+    [ "$mode" = 600 ] && [ "$owner" = "$(id -u)" ] || return 1
+    jq -e '
+      type == "object" and
+      keys == ["approvalPath", "approvalSha256", "evidencePath", "evidenceSha256", "expiresAt", "expectedSha", "imageManifestPath", "imageManifestSha256", "receiptPath", "scope", "sourceSha", "version"] and
+      .version == 1 and .scope == "Neryth_prod_12Aug" and
+      (.expectedSha | type == "string" and test("^[0-9a-f]{40}$")) and
+      (.sourceSha | type == "string" and test("^[0-9a-f]{40}$")) and
+      (.approvalPath | type == "string" and startswith("/")) and
+      (.evidencePath | type == "string" and startswith("/")) and
+      (.imageManifestPath | type == "string" and startswith("/")) and
+      (.receiptPath | type == "string" and startswith("/")) and
+      (.approvalSha256 | type == "string" and test("^[0-9a-f]{64}$")) and
+      (.evidenceSha256 | type == "string" and test("^[0-9a-f]{64}$")) and
+      (.imageManifestSha256 | type == "string" and test("^[0-9a-f]{64}$")) and
+      (.expiresAt | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
+    ' "$receipt" >/dev/null || return 1
+
+    receipt_expected="$(jq -r '.expectedSha' "$receipt")"
+    [ "$receipt_expected" = "$EXPECTED_SHA" ] || return 1
+    [ "$(jq -r '.sourceSha' "$receipt")" = "$EXPECTED_SHA" ] || return 1
+    [ "$(jq -r '.receiptPath' "$receipt")" = "$(cd "$(dirname "$receipt")" && pwd)/$(basename "$receipt")" ] || return 1
+    receipt_approval="$(jq -r '.approvalPath' "$receipt")"
+    receipt_evidence="$(jq -r '.evidencePath' "$receipt")"
+    receipt_manifest="$(jq -r '.imageManifestPath' "$receipt")"
+    [ -f "$receipt_approval" ] && [ ! -L "$receipt_approval" ] || return 1
+    [ -f "$receipt_evidence" ] && [ ! -L "$receipt_evidence" ] || return 1
+    [ -f "$receipt_manifest" ] && [ ! -L "$receipt_manifest" ] || return 1
+    [ "$(sha256_file "$receipt_approval")" = "$(jq -r '.approvalSha256' "$receipt")" ] || return 1
+    [ "$(sha256_file "$receipt_evidence")" = "$(jq -r '.evidenceSha256' "$receipt")" ] || return 1
+    receipt_hash="$(sha256_file "$receipt_manifest")"
+    [ "$receipt_hash" = "$(jq -r '.imageManifestSha256' "$receipt")" ] || return 1
+
+    "$SCRIPT_DIR/verify-neryth-prod-12aug-approval.sh" \
+        --dry-run \
+        --expected-sha "$EXPECTED_SHA" \
+        --approval "$receipt_approval" \
+        --evidence "$receipt_evidence" \
+        --image-manifest "$receipt_manifest" || return 1
+    APPROVED_IMAGE_MANIFEST_SHA256="$receipt_hash"
+    return 0
+}
+
+write_approval_receipt() {
+    local receipt="$APPROVAL_RECEIPT_PATH"
+    local staging="${receipt}.tmp.$$"
+    if [ -e "$receipt" ] || [ -L "$receipt" ]; then
+        validate_approval_receipt "$receipt" || {
+            echo "❌ Existing approval receipt is unsafe, stale, or bound to different artifacts." >&2
+            return 1
+        }
+        return 0
+    fi
+    [ ! -e "$staging" ] && [ ! -L "$staging" ] || return 1
+    APPROVAL_RECEIPT_STAGING="$staging"
+    if ! node - "$DEPLOY_APPROVAL_PATH" "$DEPLOY_EVIDENCE_PATH" "$DEPLOY_IMAGE_MANIFEST_PATH" "$EXPECTED_SHA" "$staging" <<'NODE'
+const fs = require('node:fs');
+const crypto = require('node:crypto');
+const path = require('node:path');
+
+const [approvalPath, evidencePath, imageManifestPath, expectedSha, staging] = process.argv.slice(2);
+const fail = (message) => { console.error(`READY_FOR_APPROVAL_NOT_DEPLOYED: ${message}`); process.exit(1); };
+const regular = (file) => {
+  try { const stat = fs.lstatSync(file); return stat.isFile() && !stat.isSymbolicLink(); }
+  catch { return false; }
+};
+if (!regular(approvalPath) || !regular(evidencePath) || !regular(imageManifestPath)) fail('approval receipt source must contain regular non-symlink files');
+let approval;
+try { approval = JSON.parse(fs.readFileSync(approvalPath, 'utf8')); }
+catch { fail('approval receipt source approval JSON is invalid'); }
+const hash = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const approvalHash = hash(approvalPath);
+const evidenceHash = hash(evidencePath);
+const manifestHash = hash(imageManifestPath);
+if (approval.evidenceIndexSha256 !== evidenceHash) fail('approval receipt evidence hash drift');
+if (approval.imageManifestSha256 !== manifestHash) fail('approval receipt image manifest hash drift');
+if (approval.releaseSha.toLowerCase() !== expectedSha.toLowerCase()) fail('approval receipt release SHA drift');
+const receiptPath = path.resolve(staging.replace(/\.tmp\.[^/]+$/, ''));
+const receipt = {
+  version: 1,
+  expectedSha: expectedSha.toLowerCase(),
+  sourceSha: expectedSha.toLowerCase(),
+  scope: 'Neryth_prod_12Aug',
+  receiptPath,
+  approvalPath: path.resolve(approvalPath),
+  approvalSha256: approvalHash,
+  evidencePath: path.resolve(evidencePath),
+  evidenceSha256: evidenceHash,
+  imageManifestPath: path.resolve(imageManifestPath),
+  imageManifestSha256: manifestHash,
+  expiresAt: approval.expiresAt,
+};
+try { fs.writeFileSync(staging, `${JSON.stringify(receipt)}\n`, { mode: 0o600, flag: 'wx' }); }
+catch { fail('approval receipt staging path already exists'); }
+try { fs.chmodSync(staging, 0o600); } catch { fail('approval receipt mode could not be hardened'); }
+NODE
+    then
+        return 1
+    fi
+    mv -f -- "$staging" "$receipt" || return 1
+    APPROVAL_RECEIPT_STAGING=""
+    chmod 600 "$receipt" || return 1
+    validate_approval_receipt "$receipt"
+}
+
+validate_recovery_approval_context() {
+    local receipt_hash receipt_path
+    [ -f "$RECOVERY_MANIFEST" ] && [ ! -L "$RECOVERY_MANIFEST" ] || return 1
+    [ -f "$APPROVAL_RECEIPT_PATH" ] && [ ! -L "$APPROVAL_RECEIPT_PATH" ] || return 1
+    receipt_hash="$(sha256_file "$APPROVAL_RECEIPT_PATH")" || return 1
+    receipt_path="$(jq -r '.receiptPath' "$APPROVAL_RECEIPT_PATH")" || return 1
+    jq -e \
+        --arg expected "$EXPECTED_SHA" \
+        --arg receiptPath "$receipt_path" \
+        --arg receiptSha256 "$receipt_hash" \
+        '.expectedSha == $expected and
+         .approval.receiptPath == $receiptPath and
+         .approval.receiptSha256 == $receiptSha256 and
+         .approval.sourceSha == $expected' \
+        "$RECOVERY_MANIFEST" >/dev/null || return 1
+    validate_approval_receipt "$APPROVAL_RECEIPT_PATH" || return 1
+    jq -e \
+        --slurpfile receipt "$APPROVAL_RECEIPT_PATH" \
+        '($receipt[0] | {
+          approvalPath: .approvalPath,
+          approvalSha256: .approvalSha256,
+          evidencePath: .evidencePath,
+          evidenceSha256: .evidenceSha256,
+          sourceSha: .sourceSha,
+          imageManifestPath: .imageManifestPath,
+          imageManifestSha256: .imageManifestSha256
+        }) == (.approval | del(.receiptPath, .receiptSha256))' \
+        "$RECOVERY_MANIFEST" >/dev/null
+}
+
+verify_resume_approval_before_mutation() {
+    if [ -L "$STATE_DIR" ]; then
+        echo "READY_FOR_APPROVAL_NOT_DEPLOYED: resume state directory must not be a symbolic link." >&2
+        return 1
+    fi
+    if [ ! -f "$RECOVERY_MANIFEST" ] || [ -L "$RECOVERY_MANIFEST" ]; then
+        echo "READY_FOR_APPROVAL_NOT_DEPLOYED: --resume-forward requires a recorded recovery manifest bound to an approval receipt." >&2
+        return 1
+    fi
+    if [ ! -f "$APPROVAL_RECEIPT_PATH" ] || [ -L "$APPROVAL_RECEIPT_PATH" ]; then
+        echo "READY_FOR_APPROVAL_NOT_DEPLOYED: --resume-forward requires an owner-only approval receipt." >&2
+        return 1
+    fi
+    validate_recovery_approval_context || {
+        echo "READY_FOR_APPROVAL_NOT_DEPLOYED: recovery manifest approval receipt/hash/source context is stale or invalid." >&2
+        return 1
+    }
+    echo "🔐 Verified recovery approval receipt and immutable source/image context."
 }
 
 snapshot_service_tuple() {
@@ -753,7 +929,77 @@ built_service_image_id() {
     docker image inspect --format '{{.Id}}' "$image_ref"
 }
 
+verify_built_images_match_approved_manifest() {
+    [ "$DEPLOY_BRANCH" = "$RELEASE_APPROVAL_BRANCH" ] || return 0
+    [ "$RESUME_FORWARD" = false ] || return 0
+    [ -n "$DEPLOY_IMAGE_MANIFEST_PATH" ] && [ -f "$DEPLOY_IMAGE_MANIFEST_PATH" ] && [ ! -L "$DEPLOY_IMAGE_MANIFEST_PATH" ] || {
+        echo "❌ Approved image manifest is unavailable after the build." >&2
+        return 1
+    }
+    local current_manifest_hash
+    current_manifest_hash="$(sha256_file "$DEPLOY_IMAGE_MANIFEST_PATH")" || return 1
+    [ -n "$APPROVED_IMAGE_MANIFEST_SHA256" ] && [ "$current_manifest_hash" = "$APPROVED_IMAGE_MANIFEST_SHA256" ] || {
+        echo "❌ Approved image manifest changed between preflight and post-build verification." >&2
+        return 1
+    }
+    jq -e \
+        --arg sha "$EXPECTED_SHA" \
+        --arg backend "$NEW_BACKEND_IMAGE_ID" \
+        --arg worker "$NEW_WORKER_IMAGE_ID" \
+        --arg frontend "$NEW_FRONTEND_IMAGE_ID" '
+      type == "object" and .version == 1 and .sha == $sha and
+      (.images | type == "object" and
+        .backend == $backend and .worker == $worker and .frontend == $frontend)
+    ' "$DEPLOY_IMAGE_MANIFEST_PATH" >/dev/null || {
+        echo "❌ Built application image IDs do not match the approved immutable image manifest." >&2
+        return 1
+    }
+}
+
+prepared_service_image_id() {
+    local service="$1"
+    local image_ref image_id
+    image_ref="$(docker compose -f "$COMPOSE_FILE" images -q "$service" 2>/dev/null)" || return 1
+    [ -n "$image_ref" ] && [[ "$image_ref" != *$'\n'* ]] || return 1
+    image_id="$(docker image inspect --format '{{.Id}}' "$image_ref" 2>/dev/null)" || return 1
+    [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+    printf '%s\n' "$image_id"
+}
+
+verify_prepared_images_before_mutation() {
+    [ "$DEPLOY_BRANCH" = "$RELEASE_APPROVAL_BRANCH" ] || return 0
+    [ "$RESUME_FORWARD" = false ] || return 0
+    [ -n "$DEPLOY_IMAGE_MANIFEST_PATH" ] && [ -f "$DEPLOY_IMAGE_MANIFEST_PATH" ] && [ ! -L "$DEPLOY_IMAGE_MANIFEST_PATH" ] || {
+        echo "READY_FOR_APPROVAL_NOT_DEPLOYED: prepared image manifest is missing or unsafe." >&2
+        return 1
+    }
+    local approved_backend approved_worker approved_frontend
+    approved_backend="$(jq -er '.images.backend' "$DEPLOY_IMAGE_MANIFEST_PATH")" || return 1
+    approved_worker="$(jq -er '.images.worker' "$DEPLOY_IMAGE_MANIFEST_PATH")" || return 1
+    approved_frontend="$(jq -er '.images.frontend' "$DEPLOY_IMAGE_MANIFEST_PATH")" || return 1
+    PREPARED_BACKEND_IMAGE_ID="$(prepared_service_image_id backend)" || {
+        echo "READY_FOR_APPROVAL_NOT_DEPLOYED: prepared backend image is missing or unreadable." >&2
+        return 1
+    }
+    PREPARED_WORKER_IMAGE_ID="$(prepared_service_image_id worker)" || {
+        echo "READY_FOR_APPROVAL_NOT_DEPLOYED: prepared worker image is missing or unreadable." >&2
+        return 1
+    }
+    PREPARED_FRONTEND_IMAGE_ID="$(prepared_service_image_id frontend)" || {
+        echo "READY_FOR_APPROVAL_NOT_DEPLOYED: prepared frontend image is missing or unreadable." >&2
+        return 1
+    }
+    [ "$PREPARED_BACKEND_IMAGE_ID" = "$approved_backend" ] &&
+        [ "$PREPARED_WORKER_IMAGE_ID" = "$approved_worker" ] &&
+        [ "$PREPARED_FRONTEND_IMAGE_ID" = "$approved_frontend" ] || {
+        echo "READY_FOR_APPROVAL_NOT_DEPLOYED: prepared image digest does not match the approved immutable manifest." >&2
+        return 1
+    }
+    USE_PREPARED_IMAGES=true
+}
+
 write_recovery_manifest() {
+    local approval_context='null'
     RECOVERY_MANIFEST_STAGING="${RECOVERY_MANIFEST}.tmp.$$"
     if [ -e "$RECOVERY_MANIFEST" ] || [ -L "$RECOVERY_MANIFEST" ] || [ -e "$RECOVERY_MANIFEST_STAGING" ]; then
         echo "❌ Forward-recovery state already exists; refusing to overwrite it."
@@ -765,6 +1011,22 @@ write_recovery_manifest() {
         : > "$RECOVERY_MANIFEST_STAGING"
     ) || ! chmod 600 "$RECOVERY_MANIFEST_STAGING"; then
         return 1
+    fi
+    if [ -f "$APPROVAL_RECEIPT_PATH" ] && [ ! -L "$APPROVAL_RECEIPT_PATH" ]; then
+        APPROVAL_RECEIPT_SHA256="$(sha256_file "$APPROVAL_RECEIPT_PATH")"
+        approval_context="$(jq -cS \
+            --arg receiptSha256 "$APPROVAL_RECEIPT_SHA256" \
+            '{
+              receiptPath: .receiptPath,
+              receiptSha256: $receiptSha256,
+              approvalPath: .approvalPath,
+              approvalSha256: .approvalSha256,
+              evidencePath: .evidencePath,
+              evidenceSha256: .evidenceSha256,
+              sourceSha: .sourceSha,
+              imageManifestPath: .imageManifestPath,
+              imageManifestSha256: .imageManifestSha256
+            }' "$APPROVAL_RECEIPT_PATH")" || return 1
     fi
     if ! jq -n \
         --arg expectedSha "$EXPECTED_SHA" \
@@ -785,6 +1047,7 @@ write_recovery_manifest() {
         --arg newBackendImage "$NEW_BACKEND_IMAGE_ID" \
         --arg newWorkerImage "$NEW_WORKER_IMAGE_ID" \
         --arg newFrontendImage "$NEW_FRONTEND_IMAGE_ID" \
+        --argjson approval "$approval_context" \
         '{
           version: 1,
           expectedSha: $expectedSha,
@@ -803,7 +1066,7 @@ write_recovery_manifest() {
             worker: {imageId: $newWorkerImage},
             frontend: {imageId: $newFrontendImage}
           }
-        }' > "$RECOVERY_MANIFEST_STAGING"; then
+        } | if $approval == null then . else . + {approval: $approval} end' > "$RECOVERY_MANIFEST_STAGING"; then
         return 1
     fi
     mv -f -- "$RECOVERY_MANIFEST_STAGING" "$RECOVERY_MANIFEST"
@@ -1273,7 +1536,8 @@ load_and_validate_recovery_manifest() {
 
     jq -e '
       type == "object" and
-      keys == ["expectedSha", "migrations", "new", "old", "runningReleaseSha", "version"] and
+      (keys == ["expectedSha", "migrations", "new", "old", "runningReleaseSha", "version"] or
+       keys == ["approval", "expectedSha", "migrations", "new", "old", "runningReleaseSha", "version"]) and
       .version == 1 and
       (.expectedSha | type == "string") and
       (.runningReleaseSha | type == "string") and
@@ -1291,7 +1555,20 @@ load_and_validate_recovery_manifest() {
       ([.new.backend, .new.worker, .new.frontend] | all(
         type == "object" and keys == ["imageId"] and
         (.imageId | type == "string" and length > 0)
-      ))
+      )) and
+      (if has("approval") then
+        (.approval | type == "object" and
+          keys == ["approvalPath", "approvalSha256", "evidencePath", "evidenceSha256", "imageManifestPath", "imageManifestSha256", "receiptPath", "receiptSha256", "sourceSha"] and
+          (.approvalPath | type == "string" and startswith("/")) and
+          (.evidencePath | type == "string" and startswith("/")) and
+          (.imageManifestPath | type == "string" and startswith("/")) and
+          (.receiptPath | type == "string" and startswith("/")) and
+          (.approvalSha256 | type == "string" and test("^[0-9a-f]{64}$")) and
+          (.evidenceSha256 | type == "string" and test("^[0-9a-f]{64}$")) and
+          (.imageManifestSha256 | type == "string" and test("^[0-9a-f]{64}$")) and
+          (.receiptSha256 | type == "string" and test("^[0-9a-f]{64}$")) and
+          (.sourceSha | type == "string" and test("^[0-9a-f]{40}$")))
+      else true end)
     ' "$RECOVERY_MANIFEST" >/dev/null || return 1
 
     [ "$(jq -r '.expectedSha' "$RECOVERY_MANIFEST")" = "$EXPECTED_SHA" ] || return 1
@@ -1301,6 +1578,10 @@ load_and_validate_recovery_manifest() {
     [ "$(jq -r '.migrations[0].checksum' "$RECOVERY_MANIFEST")" = "$EMAIL_MIGRATION_ONE_CHECKSUM" ] || return 1
     [ "$(jq -r '.migrations[1].name' "$RECOVERY_MANIFEST")" = "$EMAIL_MIGRATION_TWO" ] || return 1
     [ "$(jq -r '.migrations[1].checksum' "$RECOVERY_MANIFEST")" = "$EMAIL_MIGRATION_TWO_CHECKSUM" ] || return 1
+
+    if jq -e 'has("approval")' "$RECOVERY_MANIFEST" >/dev/null; then
+        validate_recovery_approval_context || return 1
+    fi
 
     OLD_BACKEND_CONTAINER_ID="$(jq -r '.old.backend.containerId' "$RECOVERY_MANIFEST")"
     BACKEND_IMAGE_ID="$(jq -r '.old.backend.imageId' "$RECOVERY_MANIFEST")"
@@ -1501,14 +1782,51 @@ trap 'deployment_failed 129' HUP
 
 cd "$PROJECT_DIR"
 
-if ! command -v flock >/dev/null 2>&1; then
-    echo "❌ flock is required for concurrency-safe production deployments."
-    exit 1
+# Approval is an action-time trust boundary. Resolve only immutable checkout
+# metadata and the caller-supplied artifacts here; do not open a lock, create
+# state, load .env, or synthesize a deployed marker until this gate succeeds.
+PRE_APPROVAL_BRANCH="$DEPLOY_BRANCH"
+if [ -z "$PRE_APPROVAL_BRANCH" ]; then
+    if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
+        PRE_APPROVAL_BRANCH=""
+    else
+        PRE_APPROVAL_BRANCH=""
+    fi
 fi
-exec 9>"/tmp/neryth-deploy.lock"
-if ! flock -n 9; then
-    echo "❌ Another Neryth deployment is already running."
-    exit 1
+if [ "$BOOTSTRAP_EMPTY_HOST" = false ] || [ "$PRE_APPROVAL_BRANCH" = "$RELEASE_APPROVAL_BRANCH" ]; then
+    if [ ! -d ".git" ]; then
+        echo "❌ ${PROJECT_DIR} is not a Git repository."
+        exit 1
+    fi
+    CURRENT_BRANCH="$(git branch --show-current)"
+    if [ -z "$CURRENT_BRANCH" ]; then
+        echo "❌ Refusing to deploy from a detached HEAD."
+        exit 1
+    fi
+    if [ -z "$PRE_APPROVAL_BRANCH" ]; then
+        PRE_APPROVAL_BRANCH="$CURRENT_BRANCH"
+    fi
+    EXPECTED_SHA="$(printf '%s' "$EXPECTED_SHA" | tr '[:upper:]' '[:lower:]')"
+    if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+        echo "❌ A full 40-character --expected-sha is required."
+        exit 2
+    fi
+    if [ "$RESUME_FORWARD" = true ]; then
+        if [ "$NORMAL_DEPLOY_OPTION_USED" = true ] || [ -n "$DEPLOY_BRANCH" ]; then
+            echo "❌ --resume-forward accepts only --expected-sha; normal deploy options are forbidden."
+            exit 2
+        fi
+        if [ "$CURRENT_BRANCH" = "$RELEASE_APPROVAL_BRANCH" ]; then
+            verify_resume_approval_before_mutation || exit 1
+        fi
+    elif [ "$PRE_APPROVAL_BRANCH" = "$RELEASE_APPROVAL_BRANCH" ]; then
+        if [ "$CURRENT_BRANCH" != "$PRE_APPROVAL_BRANCH" ]; then
+            echo "❌ Checked-out branch '${CURRENT_BRANCH}' does not match requested branch '${PRE_APPROVAL_BRANCH}'."
+            exit 1
+        fi
+        echo "🔐 Verifying external release approval, tracked evidence, and image manifest before deployment state mutation..."
+        verify_release_approval_before_mutation || exit 1
+    fi
 fi
 
 # Check .env exists
@@ -1593,6 +1911,20 @@ fi
 if [ -n "$(git status --porcelain)" ]; then
     echo "❌ Refusing to deploy from a dirty working tree."
     git status --short
+    exit 1
+fi
+
+if [ "$DEPLOY_BRANCH" = "$RELEASE_APPROVAL_BRANCH" ] && [ "$RESUME_FORWARD" = false ]; then
+    verify_prepared_images_before_mutation || exit 1
+fi
+
+if ! command -v flock >/dev/null 2>&1; then
+    echo "❌ flock is required for concurrency-safe production deployments."
+    exit 1
+fi
+exec 9>"/tmp/neryth-deploy.lock"
+if ! flock -n 9; then
+    echo "❌ Another Neryth deployment is already running."
     exit 1
 fi
 
@@ -1718,12 +2050,8 @@ if [ -e "$RECOVERY_MANIFEST" ] || [ -L "$RECOVERY_MANIFEST" ]; then
     exit 1
 fi
 
-# This release branch is action-time approval protected. Keep the verifier
-# before the first backup, remote fetch, image build, or migration; the
-# recovery mode above intentionally retains its established resume semantics.
 if [ "$DEPLOY_BRANCH" = "$RELEASE_APPROVAL_BRANCH" ] && [ "$RESUME_FORWARD" = false ]; then
-    echo "🔐 Verifying external release approval, tracked evidence, and image manifest..."
-    verify_release_approval_before_mutation || exit 1
+    write_approval_receipt || exit 1
 fi
 
 echo "🚀 Deploying Neryth"
@@ -1833,16 +2161,26 @@ if [ "$AVAILABLE_KB" -lt "$REQUIRED_KB" ]; then
 fi
 echo "   Free disk: $((AVAILABLE_KB / 1024 / 1024)) GB"
 
-# Build images
-echo "🔨 Building Docker images..."
-docker compose -f "$COMPOSE_FILE" build --no-cache
-NEW_BACKEND_IMAGE_ID="$(built_service_image_id backend)"
-NEW_WORKER_IMAGE_ID="$(built_service_image_id worker)"
-NEW_FRONTEND_IMAGE_ID="$(built_service_image_id frontend)"
+# Build or consume images. Protected releases must consume the exact local
+# image set that was hashed in the approval manifest; rebuilding after human
+# approval would make the approved digest non-reproducible.
+echo "🔨 Preparing Docker images..."
+if [ "$USE_PREPARED_IMAGES" = true ]; then
+    echo "📦 Consuming the already-approved immutable image set; no rebuild is permitted."
+    NEW_BACKEND_IMAGE_ID="$PREPARED_BACKEND_IMAGE_ID"
+    NEW_WORKER_IMAGE_ID="$PREPARED_WORKER_IMAGE_ID"
+    NEW_FRONTEND_IMAGE_ID="$PREPARED_FRONTEND_IMAGE_ID"
+else
+    docker compose -f "$COMPOSE_FILE" build --no-cache
+    NEW_BACKEND_IMAGE_ID="$(built_service_image_id backend)"
+    NEW_WORKER_IMAGE_ID="$(built_service_image_id worker)"
+    NEW_FRONTEND_IMAGE_ID="$(built_service_image_id frontend)"
+fi
 if [ -z "$NEW_BACKEND_IMAGE_ID" ] || [ -z "$NEW_WORKER_IMAGE_ID" ] || [ -z "$NEW_FRONTEND_IMAGE_ID" ]; then
     echo "❌ Could not snapshot exact newly built application image IDs."
     false
 fi
+verify_built_images_match_approved_manifest || false
 
 # Keep stateful dependencies online and verify PostgreSQL readiness.
 echo "⏳ Ensuring database and Redis are ready..."

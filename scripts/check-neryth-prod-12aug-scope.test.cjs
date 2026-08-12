@@ -482,3 +482,95 @@ test('claim scanner fails closed for a template-literal join separator', () => {
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, /UNPARSEABLE_PUBLIC_SURFACE/);
 });
+
+test('claim scanner fails closed for variable and template-expression public composition', () => {
+    const { root, base } = fixture();
+    write(
+        root,
+        'frontend/src/pages/RuntimeComposedClaim.tsx',
+        [
+            'const prefix = "off";',
+            'const suffix = "line";',
+            'const headline = `${prefix}${suffix}`;',
+            'export const RuntimeComposedClaim = () => <p>{headline}</p>;',
+            '',
+        ].join('\n'),
+    );
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /UNPARSEABLE_PUBLIC_SURFACE/);
+});
+
+test('claim scanner permits internal UI templates that are not rendered public copy', () => {
+    const { root, base } = fixture();
+    write(
+        root,
+        'frontend/src/pages/ImplementationTemplate.tsx',
+        [
+            'const prefix = "off";',
+            'const suffix = "line";',
+            'const internalId = `${prefix}-${suffix}`;',
+            'export const ImplementationTemplate = () => <p id={internalId}>Ready</p>;',
+            '',
+        ].join('\n'),
+    );
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+});
+
+test('scope checker ignores optional peer lockfile metadata without an installed edge runtime', () => {
+    const { root, base } = fixture();
+    write(root, 'shared/package-lock.json', JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+            '': { devDependencies: { vitest: '^3.2.6' }, peerDependencies: { '@edge-runtime/vm': '*' }, peerDependenciesMeta: { '@edge-runtime/vm': { optional: true } } },
+        },
+    }, null, 2));
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+});
+
+test('scope checker rejects a direct lockfile edge runtime dependency', () => {
+    const { root, base } = fixture();
+    write(root, 'shared/package-lock.json', JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+            '': { dependencies: { '@edge-runtime/vm': '^2.0.0' } },
+            'node_modules/@edge-runtime/vm': { version: '2.0.0' },
+        },
+    }, null, 2));
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /EXCLUDED_EDGE_SENSOR_RUNTIME/);
+});
+
+test('scope checker rejects a direct package.json edge runtime dependency', () => {
+    const { root, base } = fixture();
+    write(root, 'shared/package.json', JSON.stringify({ dependencies: { '@edge-runtime/vm': '^2.0.0' } }, null, 2));
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /EXCLUDED_EDGE_SENSOR_RUNTIME/);
+});
+
+test('scope checker rejects an installed lockfile edge runtime even without a direct root dependency', () => {
+    const { root, base } = fixture();
+    write(root, 'shared/package-lock.json', JSON.stringify({
+        lockfileVersion: 3,
+        packages: { '': {}, 'node_modules/@edge-runtime/vm': { version: '2.0.0' } },
+    }, null, 2));
+
+    const result = runChecker(root, base);
+
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /EXCLUDED_EDGE_SENSOR_RUNTIME/);
+});

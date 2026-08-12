@@ -182,6 +182,23 @@ function createFinding(code, entry, line, message) {
     return { code, file: entry.relativePath, line, message };
 }
 
+function lockfileFeatureContent(relativePath, repositoryRoot) {
+    if (!/(?:^|\/)package-lock\.json$/i.test(relativePath)) return null;
+    try {
+        const lockfile = JSON.parse(fs.readFileSync(path.join(repositoryRoot, relativePath), 'utf8'));
+        const root = lockfile?.packages?.[''] ?? {};
+        const directMaps = [root.dependencies, root.devDependencies, root.optionalDependencies];
+        const hasDirectRuntime = directMaps.some((dependencies) => (
+            dependencies && Object.prototype.hasOwnProperty.call(dependencies, '@edge-runtime/vm')
+        ));
+        const hasInstalledRuntime = lockfile?.packages
+            && Object.prototype.hasOwnProperty.call(lockfile.packages, 'node_modules/@edge-runtime/vm');
+        return hasDirectRuntime || hasInstalledRuntime;
+    } catch {
+        return true;
+    }
+}
+
 function documentedExcludedFeatureIds(repositoryRoot) {
     const documentPath = path.join(repositoryRoot, SCOPE_DOCUMENT_PATH);
     const document = fs.readFileSync(documentPath, 'utf8');
@@ -219,11 +236,23 @@ function collectFeatureFindings(repositoryRoot, base, entries) {
             }
         }
         for (const added of addedLines(repositoryRoot, base, entry)) {
+            // npm lockfiles may carry optional peer metadata from Vitest. That
+            // metadata is not an installed/runtime feature; only a direct
+            // dependency or resolved node_modules entry is actionable.
+            if (/(?:^|\/)package-lock\.json$/i.test(entry.relativePath)) continue;
             for (const feature of EXCLUDED_FEATURES) {
                 if (feature.content.test(added.text)) {
                     findings.push(createFinding(feature.code, entry, added.line, `new excluded feature usage: ${feature.id}`));
                 }
             }
+        }
+        if (lockfileFeatureContent(entry.relativePath, repositoryRoot)) {
+            findings.push(createFinding(
+                'EXCLUDED_EDGE_SENSOR_RUNTIME',
+                entry,
+                0,
+                'lockfile resolves @edge-runtime/vm as a direct or installed runtime dependency',
+            ));
         }
     }
     return findings;
@@ -453,6 +482,21 @@ function hasAmbiguousPublicComposition(text) {
     // Literal array joins are normalized above. Any other separator is an
     // unevaluated expression and must fail closed rather than hide a claim.
     if (/\]\s*\.join\(\s*(?!['"])/.test(source)) return true;
+    // A runtime template/concatenation is only a public-copy ambiguity when
+    // its result is actually rendered as JSX children. Class names, DOM ids,
+    // URLs, CSS values and internal paths are intentionally not treated as
+    // public claims; this keeps the fail-closed rule precise instead of
+    // rejecting ordinary UI implementation templates.
+    const renderedVariable = (name) => new RegExp(`>\\s*\\{\\s*${name}\\s*\\}\\s*<`).test(source);
+    const runtimeTemplate = /\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*`[\s\S]*?\$\{[\s\S]*?\}[\s\S]*?`/g;
+    for (const match of source.matchAll(runtimeTemplate)) {
+        if (renderedVariable(match[1])) return true;
+    }
+    if (/>\s*\{\s*`[\s\S]*?\$\{[\s\S]*?\}[\s\S]*?`\s*\}\s*</.test(source)) return true;
+    const runtimeConcat = /\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\+\s*['"`]|['"`][^\n]*?['"`]\s*\+\s*[A-Za-z_$][A-Za-z0-9_$]*)/g;
+    for (const match of source.matchAll(runtimeConcat)) {
+        if (renderedVariable(match[1])) return true;
+    }
     return false;
 }
 
