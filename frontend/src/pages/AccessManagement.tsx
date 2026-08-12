@@ -895,7 +895,7 @@ function AccessManagementContent() {
             ) : (
                 <div className="card overflow-hidden p-0 md:overflow-x-auto">
                     <div className="p-3 md:p-0">
-                        <table className="block w-full text-start md:table md:min-w-[960px]">
+                        <table className="block w-full text-start md:table md:min-w-[880px]">
                             <caption className="sr-only">{t('accessManagement.title', 'Access Management')}</caption>
                             <thead className="hidden border-b border-n-border bg-n-panel-alt text-xs uppercase tracking-wide text-n-muted md:table-header-group">
                                 <tr>

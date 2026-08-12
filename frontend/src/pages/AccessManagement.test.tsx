@@ -934,7 +934,8 @@ describe('Access Management', () => {
     it('uses one responsive row presenter instead of an always-wide mobile table', async () => {
         renderPage('ADMIN');
         const table = await screen.findByRole('table');
-        expect(table).toHaveClass('block', 'md:table', 'md:min-w-[960px]');
+        expect(table).toHaveClass('block', 'md:table', 'md:min-w-[880px]');
+        expect(table).not.toHaveClass('md:min-w-[960px]');
         expect(table).not.toHaveClass('min-w-[960px]');
         expect(table.querySelector('thead')).toHaveClass('bg-n-panel-alt');
         expect(table.querySelector('thead')).not.toHaveClass('bg-n-panel-alt/50');
