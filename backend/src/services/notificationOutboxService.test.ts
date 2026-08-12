@@ -2,6 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationOutboxChannel, NotificationOutboxStatus, UserRole } from '@prisma/client';
 import { buildEmailDeliveryCorrelation, verifyEmailDeliveryCorrelation } from './emailDeliveryCorrelation';
 import { reconcileExpiredEmailSubmissions } from './emailSubmissionQuarantineService';
+import {
+  buildInvitationToken,
+  digestInvitationToken,
+} from './tenantAccessInvitationDelivery';
 
 const {
   sendMailMock, sseMock, companyFindManyMock, getTenantPrismaMock,
@@ -554,6 +558,13 @@ describe('notification outbox processor', () => {
   it('dispatches account-security invitations without procurement preferences or snapshots', async () => {
     const companyId = '11111111-1111-4111-8111-111111111111';
     const outboxId = '22222222-2222-4222-8222-222222222222';
+    const invitationExpiresAt = new Date(Date.now() + 60_000);
+    const invitationToken = buildInvitationToken({
+      companyId,
+      userId: 'user-1',
+      invitationId: 'invitation-1',
+      expiresAt: invitationExpiresAt,
+    });
     const secret = 'notification-outbox-correlation-secret-at-least-32-bytes';
     process.env.EMAIL_DELIVERY_CORRELATION_SECRET = secret;
     const correlationToken = buildEmailDeliveryCorrelation(companyId, outboxId, secret);
@@ -563,8 +574,8 @@ describe('notification outbox processor', () => {
       user: { findFirst: vi.fn().mockResolvedValue({
         id: 'user-1', companyId, email: 'current@example.test', name: 'Current Name',
         status: 'PENDING', isActive: true, deletedAt: null, emailVerified: false,
-        emailVerificationToken: 'current-signed-token',
-        emailVerificationExpires: new Date(Date.now() + 60_000),
+        emailVerificationToken: digestInvitationToken(invitationToken),
+        emailVerificationExpires: invitationExpiresAt,
         emailVerificationInvitationId: 'invitation-1',
       }) },
     });
@@ -576,7 +587,7 @@ describe('notification outbox processor', () => {
       channel: NotificationOutboxChannel.EMAIL,
       actionUrl: '/verify-email',
       invitationId: 'invitation-1',
-      invitationExpiresAt: new Date(Date.now() + 60_000),
+      invitationExpiresAt,
       deliveryStatus: 'QUEUED',
       recipientEmailSnapshot: null,
     }));
@@ -596,6 +607,13 @@ describe('notification outbox processor', () => {
   it('does not report invitation acceptance after losing the finalization lease', async () => {
     const companyId = '11111111-1111-4111-8111-111111111111';
     const outboxId = '22222222-2222-4222-8222-222222222222';
+    const invitationExpiresAt = new Date(Date.now() + 60_000);
+    const invitationToken = buildInvitationToken({
+      companyId,
+      userId: 'user-1',
+      invitationId: 'invitation-1',
+      expiresAt: invitationExpiresAt,
+    });
     process.env.EMAIL_DELIVERY_CORRELATION_SECRET = 'notification-outbox-correlation-secret-at-least-32-bytes';
     const updateMany = vi.fn()
       .mockResolvedValueOnce({ count: 1 })
@@ -605,8 +623,8 @@ describe('notification outbox processor', () => {
       user: { findFirst: vi.fn().mockResolvedValue({
         id: 'user-1', companyId, email: 'current@example.test', name: 'Current Name',
         status: 'PENDING', isActive: true, deletedAt: null, emailVerified: false,
-        emailVerificationToken: 'current-signed-token',
-        emailVerificationExpires: new Date(Date.now() + 60_000),
+        emailVerificationToken: digestInvitationToken(invitationToken),
+        emailVerificationExpires: invitationExpiresAt,
         emailVerificationInvitationId: 'invitation-1',
       }) },
     });
@@ -616,7 +634,7 @@ describe('notification outbox processor', () => {
       facilityId: null,
       eventType: 'TENANT_ACCESS_INVITATION', channel: NotificationOutboxChannel.EMAIL,
       actionUrl: '/verify-email', invitationId: 'invitation-1',
-      invitationExpiresAt: new Date(Date.now() + 60_000), deliveryStatus: 'QUEUED',
+      invitationExpiresAt, deliveryStatus: 'QUEUED',
     }))).resolves.toBe('retry');
     expect(sendMailMock).not.toHaveBeenCalled();
     expect(updateMany).toHaveBeenCalledTimes(2);
