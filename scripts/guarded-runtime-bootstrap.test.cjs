@@ -6,7 +6,14 @@ const { chmod, mkdtemp, rm, symlink, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { atomicWriteRecord, bootstrap, provePostgres, readOwnedBootstrap, reconcileCleanup } = require('./guarded-runtime-bootstrap.cjs');
+const {
+    atomicWriteRecord,
+    bootstrap,
+    provePostgres,
+    provisionAppDatabaseRole,
+    readOwnedBootstrap,
+    reconcileCleanup,
+} = require('./guarded-runtime-bootstrap.cjs');
 
 function spec(kind) {
     const postgres = kind === 'postgres';
@@ -201,6 +208,31 @@ test('retries timed-out target-database probes and fails after the bounded readi
     assert.equal(calls.some((entry) => JSON.stringify(entry.args).includes(postgres.password)), false);
 });
 
+test('provisions and attests the deploy-equivalent non-super application role without putting its password in argv', async () => {
+    const calls = [];
+    const postgres = {
+        ...spec('postgres'),
+        id: 'a'.repeat(64),
+        appUser: 'neryth_app',
+        appPassword: 'app-secret-that-must-not-reach-argv',
+    };
+    await provisionAppDatabaseRole(postgres, {
+        commandWithInput: async (file, args, input, options) => {
+            calls.push({ file, args, input, options });
+            return { stdout: 'neryth_app|t|f|f|f|f|t|f\n', stderr: '' };
+        },
+    });
+
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].file, 'docker');
+    assert.deepEqual(calls[0].args.slice(0, 4), ['exec', '-i', '-e', 'APP_DB_USER']);
+    assert.match(calls[0].input, /NOSUPERUSER NOCREATEDB NOCREATEROLE/);
+    assert.match(calls[0].input, /NOBYPASSRLS/);
+    assert.match(calls[0].input, /ALTER DEFAULT PRIVILEGES/);
+    assert.equal(JSON.stringify(calls[0].args).includes(postgres.appPassword), false);
+    assert.equal(calls[0].options.env.APP_DB_PASSWORD, postgres.appPassword);
+});
+
 test('partial container creation failure cleans only the exact PostgreSQL ID', async () => {
     const base = harness({
         create: async (value) => {
@@ -269,9 +301,10 @@ test('recovers only an owner-private exact bootstrap ownership record', async (t
     await chmod(root, 0o700);
     const file = path.join(root, 'runtime-bootstrap.json');
     const payload = {
-        schemaVersion: 2, state: 'ready',
+        schemaVersion: 3, state: 'ready',
         postgresId: 'a'.repeat(64), postgresName: `neryth-audit-pg-${'1'.repeat(24)}`, postgresPort: 45431,
         postgresPassword: 'secret', postgresDatabase: 'owned', postgresUser: 'audit',
+        postgresAppPassword: 'a'.repeat(64), postgresAppUser: 'neryth_app',
         postgresContainerState: 'present', postgresVolumeState: 'present',
         redisId: 'b'.repeat(64), redisName: `neryth-audit-redis-${'1'.repeat(24)}`, redisPort: 45432,
         redisContainerState: 'present', redisVolumeState: 'present',

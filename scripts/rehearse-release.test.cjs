@@ -566,12 +566,12 @@ test('guarded isolation phase runs the Task 5 PostgreSQL lifecycle with its exac
   const manifest = JSON.parse(await readFile(path.join(repoRoot, 'tests/e2e/release-suite-manifest.json'), 'utf8'));
   assert.match(
     source,
-    /NERYTH_AUTH_EMAIL_LIFECYCLE_DATABASE_URL="\$DATABASE_URL"/,
+    /NERYTH_AUTH_EMAIL_LIFECYCLE_DATABASE_URL="\$APP_DATABASE_URL"/,
     'the disposable database URL must reach the Task 5 lifecycle test under its documented name',
   );
   assert.match(
     source,
-    /run_vitest_phase isolation[^\n]*src\/__tests__\/integration\/auth-email-lifecycle\.postgres\.test\.ts/,
+    /run_vitest_phase isolation\s+\\\s+src\/__tests__\/integration\/auth-email-lifecycle\.postgres\.test\.ts/,
     'the isolation release phase must execute the Task 5 PostgreSQL lifecycle instead of silently skipping it',
   );
   const lifecycle = manifest.groups.find(
@@ -581,6 +581,100 @@ test('guarded isolation phase runs the Task 5 PostgreSQL lifecycle with its exac
   assert.ok(lifecycle, 'the release verifier must bind the Task 5 lifecycle result');
   assert.equal(lifecycle.expectedStatus, 'passed');
   assert.deepEqual(lifecycle.criticalTags, ['tenant', 'auth', 'provider']);
+});
+
+test('guarded PostgreSQL release phases expose only the attested non-owner app URL and execute every real integration guard sequentially', async () => {
+  const source = await readFile(guardedSource, 'utf8');
+  const manifest = JSON.parse(await readFile(path.join(repoRoot, 'tests/e2e/release-suite-manifest.json'), 'utf8'));
+  assert.match(source, /OWNER_DATABASE_URL=.*POSTGRES_USER.*POSTGRES_PASSWORD/);
+  assert.match(source, /APP_DATABASE_URL=.*POSTGRES_APP_USER.*POSTGRES_APP_PASSWORD/);
+  assert.match(source, /guarded-runtime-bootstrap\.cjs" provision-app-role "\$BOOTSTRAP_PATH"/);
+  assert.match(source, /No pending migrations to apply/);
+  assert.match(source, /OWNER_MIGRATION_PENDING0 migration_directories=63/);
+  assert.match(source, /unset POSTGRES_USER POSTGRES_PASSWORD OWNER_DATABASE_URL OWNER_DIRECT_URL/);
+  assert.match(source, /CURRENT_USER.*rolsuper.*rolbypassrls.*rolcreatedb.*rolcreaterole.*table_owner/s);
+  assert.ok(
+    source.lastIndexOf('DATABASE_URL="$OWNER_DATABASE_URL"') < source.indexOf('unset POSTGRES_USER POSTGRES_PASSWORD OWNER_DATABASE_URL OWNER_DIRECT_URL'),
+    'owner URL use must end before runtime and test processes become reachable',
+  );
+
+  const environmentNames = [
+    'NERYTH_AUTH_EMAIL_LIFECYCLE_DATABASE_URL',
+    'NERYTH_TASK5_INTEGRATION_DATABASE_URL',
+    'NERYTH_EMAIL_QUARANTINE_INTEGRATION_DATABASE_URL',
+    'NERYTH_SECURITY_OUTBOX_TEST_DATABASE_URL',
+    'NERYTH_SENDGRID_MONITOR_TEST_DATABASE_URL',
+    'NERYTH_CP3_INTEGRATION_DATABASE_URL',
+    'NERYTH_PART_UPDATE_TEST_DATABASE_URL',
+    'NERYTH_INVENTORY_SUPPLIER_TEST_DATABASE_URL',
+    'NERYTH_MR_PO_MAPPING_TEST_DATABASE_URL',
+    'NERYTH_PROCUREMENT_LIFECYCLE_TEST_DATABASE_URL',
+    'NERYTH_PO_CANCEL_RECEIPT_TEST_DATABASE_URL',
+    'NERYTH_WO_COMPLETION_TEST_DATABASE_URL',
+    'NERYTH_WORK_EXECUTION_TEST_DATABASE_URL',
+    'PM_TEST_DATABASE_URL',
+    'NERYTH_SHIFT_HANDOVER_TEST_DATABASE_URL',
+    'NERYTH_COMPLIANCE_EVIDENCE_TEST_DATABASE_URL',
+    'NERYTH_NOTIFICATION_REPORT_TEST_DATABASE_URL',
+    'NERYTH_OPERATIONS_REMEDIATION_TEST_DATABASE_URL',
+    'NERYTH_MOBILE_ATTACHMENT_TRIGGER_TEST_DATABASE_URL',
+    'NERYTH_HOSTILE_ISOLATION_RELEASE_GATE_DATABASE_URL',
+  ];
+  for (const name of environmentNames) {
+    assert.match(source, new RegExp(`${name}="\\$APP_DATABASE_URL"`));
+  }
+  assert.match(source, /RUN_POSTGRES_INTEGRATION=1/);
+  assert.match(
+    source,
+    /BLOCKED_OWNER_LEGACY_REPLAY test=backend\/src\/services\/tenantAccessInvitationMigration\.test\.ts reason=requires-create-drop-schema-and-table owner_url_exposed_to_tests=false/,
+  );
+  assert.match(
+    source,
+    /if \[\[ "\$SUITE" == isolation \|\| "\$SUITE" == all \]\]; then\s+echo "RELEASE_REHEARSAL_BLOCKED reason=owner_legacy_replay_unproven test=backend\/src\/services\/tenantAccessInvitationMigration\.test\.ts" >&2\s+exit 78\s+fi\s+echo "RELEASE_REHEARSAL_PASS/,
+    'an unproven owner-only legacy replay must terminate the isolation/all release gate before PASS',
+  );
+  assert.doesNotMatch(source, /NERYTH_TASK4_INTEGRATION_DATABASE_URL="\$APP_DATABASE_URL"/);
+
+  const expectedFiles = [
+    'src/__tests__/integration/auth-email-lifecycle.postgres.test.ts',
+    'src/services/emailDeliveryWebhook.integration.test.ts',
+    'src/services/emailSubmissionQuarantineMigration.test.ts',
+    'src/services/securityEventOutboxService.integration.test.ts',
+    'src/services/sendgridDeliverabilityMonitor.integration.test.ts',
+    'src/__tests__/workOrderMaterialCommandGuardMigrationContract.test.ts',
+    'src/__tests__/integration/part-update.postgres.test.ts',
+    'src/__tests__/integration/inventory-supplier-concurrency.postgres.test.ts',
+    'src/__tests__/integration/material-request-po-receipt.postgres.test.ts',
+    'src/__tests__/integration/procurement-lifecycle.postgres.test.ts',
+    'src/__tests__/integration/purchase-order-cancel-receipt.postgres.test.ts',
+    'src/__tests__/integration/work-order-completion.postgres.test.ts',
+    'src/__tests__/integration/work-execution-lifecycle.postgres.test.ts',
+    'src/__tests__/integration/pm-thresholds.postgres.test.ts',
+    'src/__tests__/integration/shift-handover.postgres.test.ts',
+    'src/__tests__/integration/compliance-evidence-lifecycle.postgres.test.ts',
+    'src/__tests__/integration/notification-report-lifecycle.postgres.test.ts',
+    'src/__tests__/integration/operations-authorization-races.postgres.test.ts',
+    'src/__tests__/integration/mobile-attachment-trigger.postgres.test.ts',
+    'src/__tests__/integration/hostile-isolation-release-gate.postgres.test.ts',
+  ];
+  let previous = source.indexOf('run_vitest_phase isolation');
+  for (const file of expectedFiles) {
+    const index = source.indexOf(file, previous);
+    assert.ok(index > previous, `${file} must be present in the bounded sequential PostgreSQL phase`);
+    previous = index;
+  }
+  const hostile = manifest.groups.find((group) => (
+    group.phase === 'isolation'
+      && group.repoRelativeFile === 'backend/src/__tests__/integration/hostile-isolation-release-gate.postgres.test.ts'
+  ));
+  assert.ok(hostile);
+  assert.equal(hostile.expectedStatus, 'passed');
+  assert.deepEqual(hostile.criticalTags, ['tenant', 'facility', 'rbac', 'mobile', 'pgvector', 'app-role']);
+  assert.equal(
+    manifest.groups.some((group) => group.repoRelativeFile === 'backend/src/services/tenantAccessInvitationMigration.test.ts'),
+    false,
+    'the owner-only legacy replay must not be represented as a passing app-role Vitest result',
+  );
 });
 
 test('release-load lifecycle keeps sentinel and tokens out of argv/logs and under the existing signal cleanup owner', async () => {

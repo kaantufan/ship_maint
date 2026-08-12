@@ -61,6 +61,8 @@ REDIS_PORT=""
 POSTGRES_USER=""
 POSTGRES_PASSWORD=""
 POSTGRES_DATABASE=""
+POSTGRES_APP_USER=""
+POSTGRES_APP_PASSWORD=""
 BACKEND_PORT=""
 SIDECAR_PORT=""
 BACKEND_PID=""
@@ -265,10 +267,12 @@ recover_bootstrap_ownership() {
   local recovered=""
   recovered="$(env -i PATH="$PATH" HOME="${HOME:-}" node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" recover "$BOOTSTRAP_PATH")" || return 1
   local recovered_postgres_id recovered_postgres_name recovered_postgres_port recovered_postgres_user
-  local recovered_postgres_password recovered_postgres_database recovered_redis_id recovered_redis_name recovered_redis_port recovered_label
+  local recovered_postgres_password recovered_postgres_database recovered_postgres_app_user recovered_postgres_app_password
+  local recovered_redis_id recovered_redis_name recovered_redis_port recovered_label
   local recovered_postgres_volume recovered_redis_volume
   IFS=$'\t' read -r recovered_postgres_id recovered_postgres_name recovered_postgres_port recovered_postgres_user \
-    recovered_postgres_password recovered_postgres_database recovered_redis_id recovered_redis_name recovered_redis_port recovered_label \
+    recovered_postgres_password recovered_postgres_database recovered_postgres_app_user recovered_postgres_app_password \
+    recovered_redis_id recovered_redis_name recovered_redis_port recovered_label \
     recovered_postgres_volume recovered_redis_volume <<<"$recovered"
   [[ -z "$POSTGRES_ID" || "$POSTGRES_ID" == "$recovered_postgres_id" ]] || return 1
   [[ -z "$REDIS_ID" || "$REDIS_ID" == "$recovered_redis_id" ]] || return 1
@@ -278,6 +282,8 @@ recover_bootstrap_ownership() {
   POSTGRES_USER="$recovered_postgres_user"
   POSTGRES_PASSWORD="$recovered_postgres_password"
   POSTGRES_DATABASE="$recovered_postgres_database"
+  POSTGRES_APP_USER="$recovered_postgres_app_user"
+  POSTGRES_APP_PASSWORD="$recovered_postgres_app_password"
   REDIS_ID="$recovered_redis_id"
   REDIS_NAME="$recovered_redis_name"
   REDIS_PORT="$recovered_redis_port"
@@ -502,14 +508,71 @@ env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
   node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" create "$BOOTSTRAP_PATH"
 release_test_checkpoint before-bootstrap-adoption
 recover_bootstrap_ownership
-DATABASE_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/${POSTGRES_DATABASE}?schema=public"
-DIRECT_URL="$DATABASE_URL"
+OWNER_DATABASE_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/${POSTGRES_DATABASE}?schema=public"
+OWNER_DIRECT_URL="$OWNER_DATABASE_URL"
+APP_DATABASE_URL="postgresql://${POSTGRES_APP_USER}:${POSTGRES_APP_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/${POSTGRES_DATABASE}?schema=public"
 
-echo "Release rehearsal: migrate owned PostgreSQL"
+MIGRATION_DIRECTORY_COUNT="$(find "$ROOT_DIR/backend/prisma/migrations" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+[[ "$MIGRATION_DIRECTORY_COUNT" == 63 ]] || { echo "Guarded PostgreSQL gate requires the exact 63-migration candidate." >&2; exit 1; }
+
+echo "Release rehearsal: owner-stage migrate owned PostgreSQL"
 (
   cd "$ROOT_DIR/backend"
-  env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" DATABASE_URL="$DATABASE_URL" DIRECT_URL="$DIRECT_URL" npx prisma migrate deploy
+  env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" DATABASE_URL="$OWNER_DATABASE_URL" DIRECT_URL="$OWNER_DIRECT_URL" npx prisma migrate deploy
 )
+env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
+  node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" provision-app-role "$BOOTSTRAP_PATH"
+
+SECOND_MIGRATION_OUTPUT="$(
+  cd "$ROOT_DIR/backend"
+  env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" DATABASE_URL="$OWNER_DATABASE_URL" DIRECT_URL="$OWNER_DIRECT_URL" npx prisma migrate deploy 2>&1
+)"
+[[ "$SECOND_MIGRATION_OUTPUT" == *"No pending migrations to apply"* ]] || {
+  echo "Second owner-stage migration did not attest pending0." >&2
+  exit 1
+}
+echo "OWNER_MIGRATION_PENDING0 migration_directories=63"
+env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
+  node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" provision-app-role "$BOOTSTRAP_PATH"
+
+unset POSTGRES_USER POSTGRES_PASSWORD OWNER_DATABASE_URL OWNER_DIRECT_URL
+DATABASE_URL="$APP_DATABASE_URL"
+DIRECT_URL="$APP_DATABASE_URL"
+
+APP_ROLE_RECEIPT="$(
+  cd "$ROOT_DIR/backend"
+  env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" DATABASE_URL="$APP_DATABASE_URL" EXPECTED_APP_USER="$POSTGRES_APP_USER" node - <<'NODE'
+const { PrismaClient } = require('@prisma/client');
+const prisma = new PrismaClient();
+(async () => {
+  const rows = await prisma.$queryRawUnsafe(`
+    SELECT CURRENT_USER AS current_user,
+           role.rolsuper, role.rolbypassrls, role.rolcreatedb, role.rolcreaterole,
+           role.rolcanlogin,
+           db.datdba = role.oid AS database_owner,
+           EXISTS (SELECT 1 FROM pg_namespace WHERE nspowner = role.oid) AS schema_owner,
+           EXISTS (SELECT 1 FROM pg_class WHERE relowner = role.oid) AS table_owner,
+           EXISTS (SELECT 1 FROM pg_proc WHERE proowner = role.oid) AS function_owner
+      FROM pg_roles role
+      JOIN pg_database db ON db.datname = current_database()
+     WHERE role.rolname = CURRENT_USER
+  `);
+  const row = rows[0];
+  if (!row
+      || row.current_user !== process.env.EXPECTED_APP_USER
+      || row.rolsuper || row.rolbypassrls || row.rolcreatedb || row.rolcreaterole
+      || !row.rolcanlogin || row.database_owner || row.schema_owner || row.table_owner || row.function_owner) {
+    throw new Error('Runtime application role attestation failed');
+  }
+  process.stdout.write('CURRENT_USER=app rolsuper=false rolbypassrls=false rolcreatedb=false rolcreaterole=false database_owner=false schema_owner=false table_owner=false function_owner=false');
+})().finally(() => prisma.$disconnect());
+NODE
+)"
+[[ "$APP_ROLE_RECEIPT" == "CURRENT_USER=app rolsuper=false rolbypassrls=false rolcreatedb=false rolcreaterole=false database_owner=false schema_owner=false table_owner=false function_owner=false" ]] || {
+  echo "Runtime application role receipt is invalid." >&2
+  exit 1
+}
+echo "$APP_ROLE_RECEIPT"
 AUDIT_DB_FINGERPRINT="$(
   cd "$ROOT_DIR/backend"
   env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" DATABASE_URL="$DATABASE_URL" DIRECT_URL="$DIRECT_URL" \
@@ -797,11 +860,29 @@ run_vitest_phase() {
     cd "$ROOT_DIR/backend"
     exec env -i \
       PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" NODE_ENV=test \
-      DATABASE_URL="$DATABASE_URL" DIRECT_URL="$DIRECT_URL" \
-      NERYTH_TASK5_INTEGRATION_DATABASE_URL="$DATABASE_URL" \
-      NERYTH_AUTH_EMAIL_LIFECYCLE_DATABASE_URL="$DATABASE_URL" \
-      NERYTH_SECURITY_OUTBOX_TEST_DATABASE_URL="$DATABASE_URL" \
-      NERYTH_TASK2D_AI_TEST_DATABASE_URL="$DATABASE_URL" \
+      DATABASE_URL="$APP_DATABASE_URL" DIRECT_URL="$APP_DATABASE_URL" \
+      RUN_POSTGRES_INTEGRATION=1 \
+      NERYTH_AUTH_EMAIL_LIFECYCLE_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_TASK5_INTEGRATION_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_EMAIL_QUARANTINE_INTEGRATION_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_SECURITY_OUTBOX_TEST_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_SENDGRID_MONITOR_TEST_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_CP3_INTEGRATION_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_PART_UPDATE_TEST_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_INVENTORY_SUPPLIER_TEST_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_MR_PO_MAPPING_TEST_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_PROCUREMENT_LIFECYCLE_TEST_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_PO_CANCEL_RECEIPT_TEST_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_WO_COMPLETION_TEST_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_WORK_EXECUTION_TEST_DATABASE_URL="$APP_DATABASE_URL" \
+      PM_TEST_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_SHIFT_HANDOVER_TEST_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_COMPLIANCE_EVIDENCE_TEST_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_NOTIFICATION_REPORT_TEST_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_OPERATIONS_REMEDIATION_TEST_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_MOBILE_ATTACHMENT_TRIGGER_TEST_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_HOSTILE_ISOLATION_RELEASE_GATE_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_TASK2D_AI_TEST_DATABASE_URL="$APP_DATABASE_URL" \
       node --title="$process_title" "$ROOT_DIR/scripts/guarded-process-group-supervisor.cjs" run "$ACTIVE_TEST_OWNER" -- \
       node --title="$runner_title" "$ROOT_DIR/backend/node_modules/vitest/vitest.mjs" run "$@" --reporter=json --outputFile="$raw"
   ) &
@@ -953,7 +1034,28 @@ if [[ "$SUITE" == full || "$SUITE" == all ]]; then
 fi
 if [[ "$SUITE" == isolation || "$SUITE" == all ]]; then
   echo "Release rehearsal phase: isolation"
-  run_vitest_phase isolation src/__tests__/integration/auth-email-lifecycle.postgres.test.ts src/services/emailDeliveryWebhook.integration.test.ts src/services/securityEventOutboxService.integration.test.ts src/services/webhookService.test.ts
+  echo "BLOCKED_OWNER_LEGACY_REPLAY test=backend/src/services/tenantAccessInvitationMigration.test.ts reason=requires-create-drop-schema-and-table owner_url_exposed_to_tests=false"
+  run_vitest_phase isolation \
+    src/__tests__/integration/auth-email-lifecycle.postgres.test.ts \
+    src/services/emailDeliveryWebhook.integration.test.ts \
+    src/services/emailSubmissionQuarantineMigration.test.ts \
+    src/services/securityEventOutboxService.integration.test.ts \
+    src/services/sendgridDeliverabilityMonitor.integration.test.ts \
+    src/__tests__/workOrderMaterialCommandGuardMigrationContract.test.ts \
+    src/__tests__/integration/part-update.postgres.test.ts \
+    src/__tests__/integration/inventory-supplier-concurrency.postgres.test.ts \
+    src/__tests__/integration/material-request-po-receipt.postgres.test.ts \
+    src/__tests__/integration/procurement-lifecycle.postgres.test.ts \
+    src/__tests__/integration/purchase-order-cancel-receipt.postgres.test.ts \
+    src/__tests__/integration/work-order-completion.postgres.test.ts \
+    src/__tests__/integration/work-execution-lifecycle.postgres.test.ts \
+    src/__tests__/integration/pm-thresholds.postgres.test.ts \
+    src/__tests__/integration/shift-handover.postgres.test.ts \
+    src/__tests__/integration/compliance-evidence-lifecycle.postgres.test.ts \
+    src/__tests__/integration/notification-report-lifecycle.postgres.test.ts \
+    src/__tests__/integration/operations-authorization-races.postgres.test.ts \
+    src/__tests__/integration/mobile-attachment-trigger.postgres.test.ts \
+    src/__tests__/integration/hostile-isolation-release-gate.postgres.test.ts
 fi
 if [[ "$SUITE" == ai-rag || "$SUITE" == all ]]; then
   echo "Release rehearsal phase: ai-rag"
@@ -967,6 +1069,11 @@ if [[ "$LOAD_PROFILE" == release-100vu ]]; then
   restart_attested_backend
   echo "Release rehearsal phase: release-100vu local regression envelope"
   run_release_load_phase
+fi
+
+if [[ "$SUITE" == isolation || "$SUITE" == all ]]; then
+  echo "RELEASE_REHEARSAL_BLOCKED reason=owner_legacy_replay_unproven test=backend/src/services/tenantAccessInvitationMigration.test.ts" >&2
+  exit 78
 fi
 
 echo "RELEASE_REHEARSAL_PASS sha=$EXPECTED_SHA suite=$SUITE load_profile=$LOAD_PROFILE"

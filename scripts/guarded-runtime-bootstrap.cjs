@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
 
 const execFileAsync = promisify(execFile);
@@ -62,7 +62,7 @@ function atomicWriteRecord(outputPath, payload) {
 function readJournal(outputPath) {
     privateRecord(outputPath);
     const payload = JSON.parse(fs.readFileSync(outputPath, 'utf8'));
-    if (payload.schemaVersion !== 2 || !['intent', 'partial', 'ready', 'cleanup_failed'].includes(payload.state)) {
+    if (![2, 3].includes(payload.schemaVersion) || !['intent', 'partial', 'ready', 'cleanup_failed'].includes(payload.state)) {
         throw new Error('Bootstrap ownership journal has an invalid state.');
     }
     for (const key of ['postgresId', 'redisId']) {
@@ -81,6 +81,7 @@ function readJournal(outputPath) {
 
 function readOwnedBootstrap(outputPath) {
     const payload = readJournal(outputPath);
+    if (payload.schemaVersion !== 3) throw new Error('Bootstrap ownership journal does not contain isolated application-role credentials.');
     if (payload.state !== 'ready' || !payload.postgresId || !payload.redisId) throw new Error('Bootstrap ownership journal is not ready.');
     for (const key of ['postgresVolumeState', 'redisVolumeState', 'postgresContainerState', 'redisContainerState']) {
         if (payload[key] !== 'present') throw new Error('Bootstrap ownership journal is not ready.');
@@ -90,6 +91,10 @@ function readOwnedBootstrap(outputPath) {
     }
     for (const key of ['postgresPassword', 'postgresDatabase', 'postgresUser']) {
         if (typeof payload[key] !== 'string' || payload[key].length === 0) throw new Error(`Bootstrap ${key} is invalid.`);
+    }
+    if (!/^[a-z_][a-z0-9_]{0,62}$/.test(payload.postgresAppUser ?? '')) throw new Error('Bootstrap postgresAppUser is invalid.');
+    if (typeof payload.postgresAppPassword !== 'string' || payload.postgresAppPassword.length < 32) {
+        throw new Error('Bootstrap postgresAppPassword is invalid.');
     }
     return payload;
 }
@@ -206,6 +211,98 @@ async function command(file, args, options = {}) {
     return execFileAsync(file, args, { maxBuffer: 1024 * 1024, ...options });
 }
 
+function commandWithInput(file, args, input, options = {}) {
+    return new Promise((resolve, reject) => {
+        const child = spawn(file, args, {
+            env: options.env,
+            stdio: ['pipe', 'pipe', 'pipe'],
+        });
+        let stdout = '';
+        let stderr = '';
+        let settled = false;
+        const finish = (error, value) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            if (error) reject(error);
+            else resolve(value);
+        };
+        const timer = setTimeout(() => {
+            child.kill('SIGKILL');
+            finish(new Error(`${file} timed out.`));
+        }, options.timeout ?? 30_000);
+        child.stdout.setEncoding('utf8');
+        child.stderr.setEncoding('utf8');
+        child.stdout.on('data', (chunk) => {
+            stdout += chunk;
+            if (stdout.length > 1024 * 1024) {
+                child.kill('SIGKILL');
+                finish(new Error(`${file} stdout exceeded the bounded buffer.`));
+            }
+        });
+        child.stderr.on('data', (chunk) => {
+            stderr += chunk;
+            if (stderr.length > 1024 * 1024) {
+                child.kill('SIGKILL');
+                finish(new Error(`${file} stderr exceeded the bounded buffer.`));
+            }
+        });
+        child.once('error', (error) => finish(error));
+        child.stdin.once('error', (error) => finish(error));
+        child.once('close', (code, signal) => {
+            if (code === 0) finish(null, { stdout, stderr });
+            else finish(new Error(`${file} exited with ${code ?? signal}: ${stderr.trim()}`));
+        });
+        child.stdin.end(input);
+    });
+}
+
+const APP_ROLE_PROVISION_SQL = String.raw`\getenv app_user APP_DB_USER
+\getenv app_password APP_DB_PASSWORD
+SELECT format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS', 'app_tenant_role')
+ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_tenant_role') \gexec
+SELECT format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS', :'app_user')
+ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app_user') \gexec
+SELECT format('ALTER ROLE %I WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS PASSWORD %L', :'app_user', :'app_password') \gexec
+SELECT format('GRANT %I TO %I', 'app_tenant_role', :'app_user') \gexec
+SELECT format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), :'app_user') \gexec
+SELECT format('GRANT USAGE ON SCHEMA public TO %I', :'app_user') \gexec
+SELECT format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO %I', :'app_user') \gexec
+SELECT format('GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO %I', :'app_user') \gexec
+SELECT format('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO %I', :'app_user') \gexec
+SELECT format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I', :'app_user') \gexec
+SELECT format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO %I', :'app_user') \gexec
+SELECT format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO %I', :'app_user') \gexec
+SELECT role.rolname || '|' || role.rolcanlogin || '|' || role.rolsuper || '|' || role.rolbypassrls || '|' || role.rolcreatedb || '|' || role.rolcreaterole
+  || '|' || pg_has_role(role.rolname, 'app_tenant_role', 'member')
+  || '|' || (
+    db.datdba = role.oid
+    OR EXISTS (SELECT 1 FROM pg_namespace WHERE nspowner = role.oid)
+    OR EXISTS (SELECT 1 FROM pg_class WHERE relowner = role.oid)
+    OR EXISTS (SELECT 1 FROM pg_proc WHERE proowner = role.oid)
+  )
+FROM pg_roles role
+JOIN pg_database db ON db.datname = current_database()
+WHERE role.rolname = :'app_user';
+`;
+
+async function provisionAppDatabaseRole(spec, dependencies = {}) {
+    if (!/^[a-z_][a-z0-9_]{0,62}$/.test(spec.appUser ?? '')) throw new Error('Application database user is invalid.');
+    if (typeof spec.appPassword !== 'string' || spec.appPassword.length < 32) throw new Error('Application database password is invalid.');
+    const runCommandWithInput = dependencies.commandWithInput ?? commandWithInput;
+    const result = await runCommandWithInput('docker', [
+        'exec', '-i', '-e', 'APP_DB_USER', '-e', 'APP_DB_PASSWORD', spec.id,
+        'psql', '--no-psqlrc', '-v', 'ON_ERROR_STOP=1', '-qAt', '-U', spec.user, '-d', spec.database,
+    ], APP_ROLE_PROVISION_SQL, {
+        timeout: 30_000,
+        env: { ...process.env, APP_DB_USER: spec.appUser, APP_DB_PASSWORD: spec.appPassword },
+    });
+    const receipt = result.stdout.trim().split('\n').filter(Boolean).at(-1);
+    if (receipt !== `${spec.appUser}|t|f|f|f|f|t|f`) {
+        throw new Error('Application database role attestation failed.');
+    }
+}
+
 async function testPauseAfterCreate(checkpoint, details) {
     if (process.env.NODE_ENV !== 'test' || process.env.NERYTH_BOOTSTRAP_TEST_PAUSE_AT !== checkpoint) return;
     const checkpointPath = process.env.NERYTH_BOOTSTRAP_TEST_CHECKPOINT_FILE;
@@ -299,7 +396,7 @@ async function realDependencies() {
     let redisPort = await randomPort();
     while (redisPort === postgresPort) redisPort = await randomPort();
     const postgresPassword = crypto.randomBytes(32).toString('hex');
-    const database = `neryth_audit_${crypto.randomBytes(8).toString('hex')}`;
+    const database = `neryth_mobile_attachment_trigger_${crypto.randomBytes(8).toString('hex')}`;
     const postgres = {
         name: `neryth-audit-pg-${token}`,
         label,
@@ -311,6 +408,8 @@ async function realDependencies() {
         password: postgresPassword,
         database,
         user: 'neryth_audit',
+        appPassword: crypto.randomBytes(32).toString('hex'),
+        appUser: 'neryth_app',
     };
     const redis = {
         name: `neryth-audit-redis-${token}`,
@@ -419,8 +518,8 @@ async function realDependencies() {
 
 async function main() {
     const operation = process.argv[2];
-    if (!['create', 'cleanup', 'recover', 'attest-container', 'attest-volume'].includes(operation) || !process.argv[3]) {
-        throw new Error('Usage: guarded-runtime-bootstrap.cjs <create|cleanup|recover|attest-container|attest-volume> <mode-0600-output> [postgres|redis] [id]');
+    if (!['create', 'cleanup', 'recover', 'provision-app-role', 'attest-container', 'attest-volume'].includes(operation) || !process.argv[3]) {
+        throw new Error('Usage: guarded-runtime-bootstrap.cjs <create|cleanup|recover|provision-app-role|attest-container|attest-volume> <mode-0600-output> [postgres|redis] [id]');
     }
     const outputPath = process.argv[3];
     if (operation === 'cleanup') {
@@ -431,10 +530,25 @@ async function main() {
         const payload = readOwnedBootstrap(outputPath);
         process.stdout.write([
             payload.postgresId, payload.postgresName, payload.postgresPort, payload.postgresUser,
-            payload.postgresPassword, payload.postgresDatabase, payload.redisId, payload.redisName,
+            payload.postgresPassword, payload.postgresDatabase, payload.postgresAppUser, payload.postgresAppPassword,
+            payload.redisId, payload.redisName,
             payload.redisPort, payload.label,
             payload.postgresVolume, payload.redisVolume,
         ].join('\t'));
+        return;
+    }
+    if (operation === 'provision-app-role') {
+        const payload = readOwnedBootstrap(outputPath);
+        const expected = containerExpected(payload, 'postgres', payload.postgresId);
+        const inspect = JSON.parse((await command('docker', ['inspect', payload.postgresId])).stdout)[0];
+        if (!attestContainer(inspect, expected)) throw new Error('PostgreSQL ownership attestation failed before role provision.');
+        await provisionAppDatabaseRole({
+            ...expected,
+            user: payload.postgresUser,
+            database: payload.postgresDatabase,
+            appUser: payload.postgresAppUser,
+            appPassword: payload.postgresAppPassword,
+        });
         return;
     }
     if (operation === 'attest-container') {
@@ -463,7 +577,7 @@ async function main() {
     const postgres = deps.postgresSpec();
     const redis = deps.redisSpec();
     const journal = {
-        schemaVersion: 2,
+        schemaVersion: 3,
         state: 'intent',
         postgresId: null,
         postgresName: postgres.name,
@@ -471,6 +585,8 @@ async function main() {
         postgresPassword: postgres.password,
         postgresDatabase: postgres.database,
         postgresUser: postgres.user,
+        postgresAppPassword: postgres.appPassword,
+        postgresAppUser: postgres.appUser,
         postgresVolume: postgres.volumeName,
         postgresVolumeState: 'intent',
         postgresContainerState: 'intent',
@@ -551,6 +667,6 @@ async function main() {
 
 module.exports = {
     assertNoInjectedRuntime, attestContainer, attestVolume, atomicWriteRecord,
-    bootstrap, provePostgres, readJournal, readOwnedBootstrap, reconcileCleanup,
+    bootstrap, provePostgres, provisionAppDatabaseRole, readJournal, readOwnedBootstrap, reconcileCleanup,
 };
 if (require.main === module) main().catch((error) => { process.stderr.write(`${error.message}\n`); process.exit(1); });

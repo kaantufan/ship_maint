@@ -7,8 +7,6 @@ import { describe, expect, it } from 'vitest';
 const integrationUrl = process.env.NERYTH_MOBILE_ATTACHMENT_TRIGGER_TEST_DATABASE_URL;
 const integrationDescribe = integrationUrl ? describe : describe.skip;
 const backendRoot = path.resolve(__dirname, '../../..');
-const prismaCli = path.join(backendRoot, 'node_modules/prisma/build/index.js');
-const schemaPath = path.join(backendRoot, 'prisma/schema.prisma');
 
 function disposableDatabase(urlValue: string): URL {
     const parsed = new URL(urlValue);
@@ -485,23 +483,8 @@ SELECT 'HOSTILE_ATTACHMENT_TRIGGER_PROBE_PASS';
 `;
 
 integrationDescribe('mobile attachment fencing against disposable PostgreSQL', () => {
-    it('applies migrations and proves trigger plus real-table concurrency fencing', async () => {
+    it('proves migrated trigger plus real-table concurrency fencing with the application role', async () => {
         const parsed = disposableDatabase(integrationUrl!);
-        runOrThrow(process.execPath, [
-            prismaCli,
-            'migrate',
-            'deploy',
-            '--schema',
-            schemaPath,
-        ], {
-            env: {
-                ...process.env,
-                DATABASE_URL: integrationUrl!,
-                DIRECT_URL: integrationUrl!,
-            },
-            timeout: 120_000,
-        });
-
         const output = runOrThrow('psql', ['--no-psqlrc', '--set', 'ON_ERROR_STOP=1'], {
             env: {
                 ...process.env,
