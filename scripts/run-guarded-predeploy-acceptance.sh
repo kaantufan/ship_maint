@@ -723,6 +723,7 @@ run_vitest_phase() {
       PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" NODE_ENV=test \
       DATABASE_URL="$DATABASE_URL" DIRECT_URL="$DIRECT_URL" \
       NERYTH_TASK5_INTEGRATION_DATABASE_URL="$DATABASE_URL" \
+      NERYTH_AUTH_EMAIL_LIFECYCLE_DATABASE_URL="$DATABASE_URL" \
       NERYTH_SECURITY_OUTBOX_TEST_DATABASE_URL="$DATABASE_URL" \
       NERYTH_TASK2D_AI_TEST_DATABASE_URL="$DATABASE_URL" \
       node --title="$process_title" "$ROOT_DIR/scripts/guarded-process-group-supervisor.cjs" run "$ACTIVE_TEST_OWNER" -- \
@@ -876,7 +877,7 @@ if [[ "$SUITE" == full || "$SUITE" == all ]]; then
 fi
 if [[ "$SUITE" == isolation || "$SUITE" == all ]]; then
   echo "Release rehearsal phase: isolation"
-  run_vitest_phase isolation src/services/emailDeliveryWebhook.integration.test.ts src/services/securityEventOutboxService.integration.test.ts
+  run_vitest_phase isolation src/__tests__/integration/auth-email-lifecycle.postgres.test.ts src/services/emailDeliveryWebhook.integration.test.ts src/services/securityEventOutboxService.integration.test.ts
 fi
 if [[ "$SUITE" == ai-rag || "$SUITE" == all ]]; then
   echo "Release rehearsal phase: ai-rag"
