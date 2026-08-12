@@ -1,0 +1,12 @@
+# Task 19 mobile-worktree dirty-file digest receipt
+# captured_utc=2026-08-12T10:12:08Z
+# source_worktree=/Users/kaantufan/Desktop/neryth-mobile-v1
+# source_branch=codex/mobile-app-v1
+# source_base=f0c52956038410dc9b7d45fbf89f680a74ccb1d4
+# source_commit=d77d1a242014c0ab76dcab5fffce242cfd13a26a
+# source_commit_tree=4d1590aecf861c527b270c74fb5f21a828f3756e
+# Hashes were read from the mobile worktree; this receipt does not copy source contents.
+e60dc3269a1488d1dd0a82f5cada74a6e7a1233f5c753e519b0d6e7770abbec7  scripts/mobile-e2e/android-build-control.mjs
+ce3ee6df63797868297caa7eb98b9630145068dda63c41fc22bb4272b1697049  scripts/mobile-e2e/android-debug-scan.mjs
+5d55813f48a99feb20d407aa5051a8e191a45fbf82b7bc265026c004bcf044b6  scripts/mobile-e2e/android-debug-scan.test.mjs
+8c724019c6e2324c9d549f16df67ac509b18b060bd3899e54d19f7c4ef685c1b  scripts/mobile-e2e/android-build-control 2.mjs
