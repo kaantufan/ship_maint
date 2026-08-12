@@ -277,66 +277,8 @@ function collectFeatureFindings(repositoryRoot, base, entries) {
     return findings;
 }
 
-function jsonValueFragments(line) {
-    const match = /^\s*"(?:\\.|[^"\\])*"\s*:\s*("(?:\\.|[^"\\])*")\s*[,}]?\s*$/.exec(line);
-    if (!match) return [];
-    try {
-        return [JSON.parse(match[1])];
-    } catch {
-        return [];
-    }
-}
-
-function htmlTextFragments(line) {
-    return [line.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, ' ')];
-}
-
-function jsxTextFragments(line) {
-    const fragments = [];
-    for (const match of line.matchAll(/>([^<>{]+)</g)) fragments.push(match[1]);
-    for (const match of line.matchAll(/\b(?:title|aria-label|placeholder|alt|label|description)\s*=\s*(?:{\s*)?(["'])(.*?)\1/g)) {
-        fragments.push(match[2]);
-    }
-    for (const match of line.matchAll(/\b(?:alert|confirm|prompt|toast\.(?:success|error|info|warning))\s*\(\s*(["'])(.*?)\1/g)) {
-        fragments.push(match[2]);
-    }
-    return fragments;
-}
-
-function publicTextFragments(relativePath, line) {
-    if (/^frontend\/src\/i18n\/locales\/[^/]+\.json$/i.test(relativePath)) return jsonValueFragments(line);
-    if (/\.(?:tsx|jsx)$/i.test(relativePath)) return jsxTextFragments(line);
-    if (/\.html?$/i.test(relativePath)) return htmlTextFragments(line);
-    if (/\.md$/i.test(relativePath)) return [line.replace(/<!--.*?-->/g, '')];
-    return [];
-}
-
-function collectClaimFindings(repositoryRoot, base, entries) {
-    const findings = [];
-    for (const entry of entries) {
-        if (!isPublicClaimSurface(entry.relativePath)) continue;
-        for (const added of addedLines(repositoryRoot, base, entry)) {
-            for (const fragment of publicTextFragments(entry.relativePath, added.text)) {
-                for (const claim of CLAIM_POLICIES) {
-                    if (claim.pattern.test(fragment)) {
-                        findings.push(createFinding(
-                            claim.code,
-                            entry,
-                            added.line,
-                            `new public claim requires ${claim.evidence} before this scope contract may be changed`,
-                        ));
-                    }
-                }
-            }
-        }
-    }
-    return findings;
-}
-
-// The line-oriented scanner above intentionally remains as a compatibility
-// fallback for old fixtures. The guarded implementation below scans the
-// complete addition, handles multiline/array/template copy, and fails closed
-// when a changed public surface is malformed.
+// Scan the complete addition, handle multiline/array/template copy, and fail
+// closed when a changed public surface is malformed.
 function stripCommentsAndImports(text) {
     return text
         .replace(/\/\/.*$/gm, '')
@@ -424,36 +366,6 @@ function guardedPublicTextFragments(relativePath, text) {
     if (/\.html?$/i.test(relativePath)) return [decodePublicLiteral(stripCommentsAndImports(text).replace(/<[^>]*>/g, ' '))];
     if (/\.md$/i.test(relativePath)) return [decodePublicLiteral(stripCommentsAndImports(text))];
     return [];
-}
-
-function hasUnterminatedLiteral(text) {
-    const source = stripCommentsAndImports(text);
-    let quote = null;
-    let escaped = false;
-    for (let index = 0; index < source.length; index += 1) {
-        const character = source[index];
-        if (escaped) {
-            escaped = false;
-            continue;
-        }
-        if (character === '\\' && quote) {
-            escaped = true;
-            continue;
-        }
-        if (quote) {
-            if (character === quote) quote = null;
-            continue;
-        }
-        if (character === '`' || character === '"') {
-            quote = character;
-            continue;
-        }
-        if (character === "'") {
-            const previous = source[index - 1] || '';
-            if (/[,=(:\[{]/.test(previous)) quote = character;
-        }
-    }
-    return quote !== null;
 }
 
 let cachedTypeScript;

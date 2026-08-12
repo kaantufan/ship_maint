@@ -66,10 +66,6 @@ function parseArguments(argv) {
   return { help: false, rootDir };
 }
 
-function relative(rootDir, file) {
-  return path.relative(rootDir, file).split(path.sep).join('/');
-}
-
 function readText(rootDir, relativePath) {
   const absolute = path.join(rootDir, relativePath);
   try {
