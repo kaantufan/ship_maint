@@ -1,16 +1,17 @@
 # Task 39 — Performance, capacity and recovery boundary
 
-- Candidate SHA: `6c423db7af124986560ed8f62983bde99fb4b2f6`
-- Status: `STATIC_CONTRACT_ONLY`
+- Final implementation SHA: `1356eb9fef93a4547819d1cccffa6ddc1dc302ea`
+- Status: `CONTRACTS_PRESENT / RUNTIME_NOT_RUN`
 
-The locked k6 profiles were checked with their Node contract suites:
+The guarded runner contains the release-100vu profile and lifecycle-fault
+contracts. Existing contract tests validate bounded identities, tenant/facility
+hostile probes, external token inputs, threshold fields and redacted receipts.
+The exact final profile contract checkpoint passed 9/9: release-100vu 5/5 and
+server-switch-candidate-100vu 4/4. This is source-contract evidence only.
 
-- `stress-test/scripts/07-release-100vu.test.cjs`: 8/8 passed.
-- `stress-test/scripts/08-server-switch-candidate-100vu.test.cjs`: 5/5 passed.
-- Combined contract command: **13/13 passed**.
-
-The contracts enforce 100 VU/30-minute scenarios, p95/error/429/drop gates,
-tenant/facility/RBAC hostile probes, external token inputs and redacted receipts.
-No k6 run was pointed at a live or staging target; therefore there is no measured
-p95/p99, DB-pool, queue-lag, memory/CPU, provider-outage or recovery evidence.
-Telemetry/sensor/OCR/payment load remains out of scope.
+No k6 profile or recovery drill was run against a live or staging target in this
+sandbox. There is no measured p95/p99, DB-pool, Redis/queue-lag, CPU/memory,
+provider-outage, queue-drain or recovery evidence. The existing GET-heavy local
+profile is a regression envelope, not a production capacity or SLA proof. Write,
+mobile reconnect, webhook slow-drip, AI concurrency and provider/worker outage
+workloads require a production-like disposable target and explicit observability.

@@ -1,6 +1,8 @@
 # Neryth_prod_12Aug — final risk register
 
-**Tested implementation checkpoint:** `c84c0123085705a8ef90cc7b15d7924be7dd1a26`
+**Final implementation checkpoint:** `1356eb9fef93a4547819d1cccffa6ddc1dc302ea`
+
+**Full frontend coverage checkpoint:** `c84c0123085705a8ef90cc7b15d7924be7dd1a26`
 
 **Disposition:** no P0/P1 is accepted; `accepted-by = NONE`.
 **Review deadline:** before any Task 42 approval artifact is considered.
@@ -17,17 +19,25 @@
 | R-008 | P1 | Medium | Malware/RAG evidence is promoted without an approved scan writer | Compliance reads fail closed, but approved state-writer is absent | Implement/attest scanner writer; prove CLEAN transition and malicious/quarantine paths | Keep evidence non-CLEAN and excluded | NONE |
 | R-009 | P1 | Medium | Capacity/recovery claims are inferred from tests | No p95/p99, pool, queue, CPU/memory, outage or recovery run | Guarded 100-VU local regression plus external production-like capacity/fault rehearsal | No SLA/capacity claim; hold release | NONE |
 | R-010 | P1 | Medium | Custom-domain/provider behavior fails outside unit contracts | No DNS/TLS/object-store/SendGrid/WAF readback | Disposable staging provider paths, TTL/cache/origin and rollback evidence | Disable provider feature and restore pointer | NONE |
-| R-011 | P1 | Low | Approval is mistaken for implementation evidence | No approval exists; candidate branch is not materialized in the product worktree | Keep Task42 separate; only external 0600 signed approval after all blockers close | Hard stop before deploy | NONE |
+| R-011 | P1 | Low | Approval is mistaken for implementation evidence | No approval exists; candidate branch is not materialized in the product worktree; signed verifier and time bounds are code-proven only | Keep Task42 separate; only external 0600 signed approval after all blockers close; max +5m clock skew and 1h lifetime | Hard stop before deploy | NONE |
 | R-012 | P2 | Medium | Native mobile/server contracts drift | Client 472/472 and server contracts passed on separate SHAs, not one device run | Bind exact server/client SHAs; run convergence, replay, attachment and revocation on devices | Keep native write disabled | NONE |
 | R-013 | P2 | Medium | Shift timezone binding disappears when all shifts are removed | Facility has no canonical timezone column; derived binding remains | Product/schema decision plus migration and concurrency tests | Disable shift mutation or require explicit timezone | NONE |
 | R-014 | P2 | Low | Full backend result is misread as a product failure or a green release | At exact final, 4,542 tests passed and 51 failed only through listener `EPERM` or its timeout cascade; 121 were skipped | Rerun exact final outside managed sandbox and retain raw JSON | No release claim from this run | NONE |
-| R-015 | P1 | Medium | PDF runtime fails after the Puppeteer security upgrade | Typecheck and 31 PDF tests pass, but Puppeteer 25 and the pinned Chromium 143 artifact were not launched together in Docker | Generate and inspect bounded PDFs in the release container; reject crash, timeout, blank output and browser leaks | Revert the pair together or hold PDF worker deployment | NONE |
+| R-015 | P1 | Medium | PDF runtime fails after the Puppeteer security upgrade | Typecheck and selected PDF/dependency security contracts pass, but Puppeteer 25 and the pinned Chromium 143 artifact were not launched together in Docker | Generate and inspect bounded PDFs in the release container; reject crash, timeout, blank output and browser leaks | Revert the pair together or hold PDF worker deployment | NONE |
 
-## Closed security item
+## Closed security items
 
 `csf_fd0a6c6f8041330cc2346709` (Medium/P2 shared-host lockout fan-out)
 is closed by `12ff91b`. Focused tests passed and an independent security re-gate
 returned SPEC/SECURITY/QUALITY PASS. It is not carried as an open risk.
+
+`csf_7bef060ddf94eb3954cbafed` (Low/P3 self-asserted release approval)
+is closed by the detached SSH signer allowlist, deploy-user-owned 0600 approval
+and image manifest binding, pre-mutation deploy integration, and the final
+future-issuance/one-hour-lifetime checks in `1356eb9`. The exact focused matrix
+passed 14/14 and the independent final re-gate returned
+SPEC/SECURITY/QUALITY PASS. This closes the code finding; it does not create or
+authorize a real Task 42 approval.
 
 ## Decision
 

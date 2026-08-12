@@ -1,38 +1,40 @@
 # Faz I — Repository kalite, security ve release evidence checkpoint
 
-- Candidate source SHA: `6c423db7af124986560ed8f62983bde99fb4b2f6`
-- Terminal boundary: `READY_FOR_APPROVAL_NOT_DEPLOYED`
-- Status: `PARTIAL_WITH_EXTERNAL_BLOCKERS`
+- Final implementation SHA: `1356eb9fef93a4547819d1cccffa6ddc1dc302ea`
+- Full frontend coverage SHA: `c84c0123085705a8ef90cc7b15d7924be7dd1a26`
+- Terminal boundary: `NOT_PROD_READY` / `APPROVAL_FORBIDDEN`
+- Status: `CODE_GATES_PARTIAL_GREEN / RUNTIME_BLOCKED`
 
-## Exact checks
+## Proven gates
 
 | Gate | Result |
 |---|---|
-| Backend full Vitest | 225 files, 4,361 passed, 78 opt-in skipped |
-| Frontend full Vitest | 134 files, 2,593 passed |
-| Backend `tsc --noEmit` / lint | passed |
-| Frontend `tsc --noEmit` / build / lint | passed; Vite/PWA build completed |
-| Raw SQL scope | passed: 448 files, 68 callsites, all scoped |
-| Upsert scope | passed: 448 files, 7 callsites, all scoped |
-| i18n strict/leak | passed: 11 locales, 2,849 keys, no leak |
-| Neryth scope guard | passed against immutable `a6e9ad24cc10c7eddc79c5607b00a7fc3ddd5054` |
-| Root production audit | 0 vulnerabilities |
-| Backend audit | blocked: 1 high + 1 moderate dependency advisory |
-| Frontend audit | 2 moderate React Router advisories (high threshold command exited 0) |
-| Mobile/Zapier audit | blocked: no lockfile in product checkout |
-| Prisma validate | blocked: required `DIRECT_URL` absent |
+| Corrected exact-diff security scan | 160/160 paths, 6/6 complete candidate ledgers, 2 findings |
+| Security remediation | Medium/P2 lockout and Low/P3 approval findings independently re-gated PASS |
+| Frontend full Vitest | 142 files / 2,678 tests passed |
+| Frontend immutable coverage | 1,771/1,875 changed lines = 94.45%; all per-file and anti-gaming gates passed |
+| Backend/frontend typecheck | passed in a normal-path exact candidate checkout |
+| Frontend production build | passed |
+| Root/backend/frontend lint | passed |
+| Raw SQL / upsert / API / scope | passed |
+| i18n strict/leak | 11 locales × 2,875 keys; passed |
+| Root/backend/frontend audit | zero vulnerabilities |
+| Approval/deploy contracts | 14/14 passed at final implementation SHA |
+| Operational security | 176/176 passed on the final implementation content |
 
-## Ops gate boundary
+## Environment-blocked gates
 
-`npm run check:ops-security` passed shell syntax and several read-only contract
-tests, but the combined suite was interrupted after child tests hung in the
-host environment. The command is therefore not a green release gate; no deploy
-or provider action was attempted.
+- Backend full run reached 4,542 passed, 121 skipped and 51 failures. Every
+  failure was a listener `EPERM` or its timeout/server-not-running cascade. The
+  failed run emitted no backend LCOV, so backend immutable coverage is not
+  measurable in this sandbox.
+- The sandbox rejects loopback and Unix-socket listen/connect operations and
+  Docker API access. The guarded release runner cannot create its owned
+  PostgreSQL, Redis, backend, sidecar or Chromium runtime.
+- Therefore the 63-migration non-owner app-role run, 120 isolation titles, 38
+  AI/RAG titles, 47 browser titles, cleanup-zero receipt and positive container
+  PDF smoke are not proven at the final SHA.
 
-## Open release blockers
-
-- Disposable PostgreSQL hostile tenant/facility/RBAC readback was not available.
-- Live provider, browser acceptance, native device/emulator, signed build/store,
-  staging image/rollback and load-soak evidence remain external.
-- Dependency advisories require owner-approved remediation/risk decision before
-  production approval.
+No production, provider, DNS, store or real-user mutation was performed. These
+blocks are release blocks, not permission to weaken or bypass the guarded
+runner.

@@ -2,7 +2,9 @@
 
 **Scope:** `Neryth_prod_12Aug`
 
-**Tested implementation checkpoint:** `c84c0123085705a8ef90cc7b15d7924be7dd1a26`
+**Final implementation checkpoint:** `1356eb9fef93a4547819d1cccffa6ddc1dc302ea`
+
+**Full frontend coverage checkpoint:** `c84c0123085705a8ef90cc7b15d7924be7dd1a26`
 
 **Branch:** `codex/Neryth_prod_12Aug-final-candidate`
 
@@ -13,9 +15,13 @@
 
 ## What is proven
 
-- Exact diff security scan `a6e9ad24..53aa1b31` covered 101/101 worklist
-  files. It produced one Medium workspace-login lockout finding, fixed by
-  `12ff91b` and independently re-gated PASS.
+- The corrected, sealed exact-diff security scan `a6e9ad24..53aa1b31`
+  reconciled all 160/160 changed paths, six candidates and six complete
+  discovery/validation/attack-path ledgers. It produced two reportable
+  findings: the Medium/P2 shared-host lockout fan-out, fixed by `12ff91b`, and
+  the Low/P3 self-asserted release approval boundary, closed by the signed
+  manifest/signer chain plus the final time-bound hardening in `1356eb9`.
+  Both remediations received independent SPEC/SECURITY/QUALITY PASS verdicts.
 - Compliance browser fixture, app-role PostgreSQL harness, 2×2×6 hostile test,
   mobile/pgvector seams, 63-migration count, pending-zero check, cleanup journal,
   secret argv boundary and invitation scratch-schema gate are implemented.
@@ -38,7 +44,14 @@
   vulnerabilities.
 - Puppeteer is pinned to `25.3.0`; the locked `@puppeteer/browsers@3.0.6`
   graph contains no `extract-zip`. The offline clean install and production
-  audit reported zero vulnerabilities, and PDF/security tests passed 33/33.
+  audit reported zero vulnerabilities. The selected PDF and dependency
+  security contracts passed; positive Chromium rendering remains explicitly
+  unproven until the container smoke below.
+- At final implementation content, the approval/deploy regression matrix passed
+  14/14 and the operational security matrix passed 176/176. Approvals issued
+  more than five minutes in the future or valid for more than one hour are
+  rejected; the prepared-image mismatch test now crosses the real signed
+  verifier boundary and accepts only the exact digest-mismatch error.
 
 ## What is not proven
 
@@ -75,7 +88,7 @@ test -z "$(git status --porcelain --untracked-files=all)"
 ### 2. Fresh Node22 dependency, build, test and coverage gates
 
 ```bash
-export PATH=/Users/kaantufan/.npm/_npx/1bd81ab945294a66/node_modules/node/bin:$PATH
+export PATH=/absolute/path/to/node-v22.13.x/bin:$PATH
 node --version                         # must be v22.13.x
 npm ci
 npm ci --prefix backend
@@ -160,8 +173,9 @@ Do not create approval now. After every blocker above is green, the human owner
 must use repository-external owner-only `0600` approval, signature and image
 manifest paths, plus the root-owned allowed-signers file. The in-repository
 default approval path conflicts with the clean-tree requirement and must not be
-used. Task 42 verification and any deploy belong to a separate authorized
-session.
+used. The signed approval must be current (at most five minutes of positive
+clock skew) and expire no later than one hour after `approvedAt`. Task 42
+verification and any deploy belong to a separate authorized session.
 
 No production deploy, DNS change, provider publish, store submit or real-user
 data mutation was performed.
