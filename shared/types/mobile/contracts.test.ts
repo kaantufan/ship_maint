@@ -5,6 +5,7 @@ import {
   FacilityCapabilityManifestSchema,
   MOBILE_MAX_PAYLOAD_BYTES,
   MobileAttachmentDescriptorSchema,
+  MobileAttachmentInitRequestSchema,
   MobileAttachmentState,
   MobileChangePageSchema,
   MobileOperationEnvelopeSchema,
@@ -265,6 +266,32 @@ describe('mobile runtime contracts', () => {
 
     expect(MobileAttachmentDescriptorSchema.safeParse({ ...attachment, byteSize: MOBILE_MAX_PAYLOAD_BYTES + 1 }).success).toBe(true);
     expect(MobileAttachmentDescriptorSchema.safeParse({ ...attachment, byteSize: 0 }).success).toBe(false);
+  });
+
+  it('requires immutable client evidence identity for protocol-v2 attachment initialization', () => {
+    const baseRequest = {
+      protocolVersion: 2,
+      schemaVersion: 1,
+      facilityId: IDS.facilityId,
+      entityType: 'WorkOrder',
+      entityId: '88888888-8888-4888-8888-888888888888',
+      fileName: 'evidence.jpg',
+      mimeType: 'image/jpeg',
+      byteSize: 1,
+      sha256: SHA256,
+    };
+
+    expect(MobileAttachmentInitRequestSchema.safeParse(baseRequest).success).toBe(false);
+    expect(MobileAttachmentInitRequestSchema.safeParse({
+      ...baseRequest,
+      clientEvidenceId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      idempotencyKey: 'evidence-upload-00000001',
+    }).success).toBe(true);
+    expect(MobileAttachmentInitRequestSchema.safeParse({
+      ...baseRequest,
+      clientEvidenceId: 'CCCCCCCC-CCCC-4CCC-8CCC-CCCCCCCCCCCC',
+      idempotencyKey: 'evidence-upload-00000001',
+    }).success).toBe(false);
   });
 
   it('allows more than 50 entries for non-batch collections', () => {

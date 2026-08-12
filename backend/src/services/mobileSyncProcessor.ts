@@ -64,6 +64,13 @@ function featureRecord(value: unknown): Record<string, unknown> {
         : {};
 }
 
+function durableDependencyIds(value: Prisma.JsonValue): string[] {
+    if (!Array.isArray(value) || value.some((dependencyId) => typeof dependencyId !== 'string')) {
+        fail('QUARANTINED', 'MOBILE_DEPENDENCY_INVALID', 'Durable operation dependencies are invalid');
+    }
+    return value as string[];
+}
+
 function boundedString(value: unknown, label: string, maximum: number, required = true): string | null {
     if (value === undefined || value === null) {
         if (required) fail('REJECTED', 'MOBILE_OPERATION_PAYLOAD_INVALID', `${label} is required`);
@@ -638,6 +645,9 @@ export function createMobileSyncProcessor(dependencies: {
 
         try {
             return await db.$transaction(async (tx) => {
+                // Prisma's interactive transaction preserves the tenant
+                // extension at runtime but exposes an omitted-client type.
+                const tenantTransaction = tx as unknown as TenantPrismaClient;
                 const operation = await tx.mobileSyncOperation.findFirst({
                     where: { id: operationId, companyId, status: 'PROCESSING', lockToken: claimToken },
                     include: { batch: true },
@@ -656,7 +666,7 @@ export function createMobileSyncProcessor(dependencies: {
                     )
                     WHERE ${companyId} = ${operation.companyId}
                 `);
-                const dependencyIds = Array.isArray(operation.dependencyIds) ? operation.dependencyIds : [];
+                const dependencyIds = durableDependencyIds(operation.dependencyIds);
                 if (dependencyIds.length > 0) {
                     const dependenciesFound = await tx.mobileSyncOperation.findMany({
                         where: { batchId: operation.batchId, companyId, opId: { in: dependencyIds } },
@@ -711,11 +721,11 @@ export function createMobileSyncProcessor(dependencies: {
                     throw new MobileOperationOutcomeError('QUARANTINED', 'MOBILE_AUTHORIZATION_STALE', 'Role or facility authorization changed after acceptance');
                 }
                 const actor = { id: user.id, companyId, name: user.name ?? 'Mobile principal', role: user.role };
-                const parentWorkOrders = await lockAuthoritativeParentWorkOrders(tx, operation, actor);
-                const result = await applyMobileOperation(tx, operation, actor);
+                const parentWorkOrders = await lockAuthoritativeParentWorkOrders(tenantTransaction, operation, actor);
+                const result = await applyMobileOperation(tenantTransaction, operation, actor);
                 const changeId = DATABASE_CDC_OPERATION_TYPES.has(operation.operationType)
                     ? null
-                    : await writeOperationChangeEvents(tx, operation, result, parentWorkOrders);
+                    : await writeOperationChangeEvents(tenantTransaction, operation, result, parentWorkOrders);
                 await tx.activityLog.create({
                     data: {
                         userId: user.id,
@@ -815,7 +825,7 @@ export function createMobileSyncProcessor(dependencies: {
             const selected = [];
             const entityKeys = new Set<string>();
             for (const operation of pending.values()) {
-                const dependencyIds = Array.isArray(operation.dependencyIds) ? operation.dependencyIds : [];
+                const dependencyIds = durableDependencyIds(operation.dependencyIds);
                 if (dependencyIds.some((id: string) => !['APPLIED', 'CONFLICT', 'REJECTED', 'QUARANTINED'].includes(String(states.get(id))))) continue;
                 const entityKey = `${operation.entityType}\u0000${operation.entityId}`;
                 if (entityKeys.has(entityKey)) continue;
@@ -827,7 +837,11 @@ export function createMobileSyncProcessor(dependencies: {
             const results = await Promise.all(selected.map((operation) => processOperation(companyId, operation.id)));
             for (let index = 0; index < selected.length; index += 1) {
                 pending.delete(selected[index].opId);
-                states.set(selected[index].opId, results[index]?.state ?? 'RETRYABLE');
+                const nextState = results[index]?.state ?? 'RETRYABLE';
+                if (!['ACCEPTED', 'APPLIED', 'RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED'].includes(nextState)) {
+                    throw new Error('Durable mobile operation returned an unknown state');
+                }
+                states.set(selected[index].opId, nextState as MobileSyncOperation['status']);
                 processed += 1;
             }
         }

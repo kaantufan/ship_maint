@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+export * from './signing.js';
+
 export const MOBILE_MAX_BATCH_OPERATIONS = 50;
 export const MOBILE_MAX_PAYLOAD_BYTES = 1_048_576;
 export const MOBILE_MAX_SIGNATURE_LENGTH = 512;
@@ -7,11 +9,16 @@ export const MOBILE_MAX_OFFLINE_LEASE_TOKEN_LENGTH = 8_192;
 export const MOBILE_MAX_CURSOR_LENGTH = 4_096;
 
 const UUIDSchema = z.string().uuid();
+const CanonicalUUIDSchema = UUIDSchema.refine((value) => value === value.toLowerCase(), 'Expected a lowercase UUID');
 const SHA256Schema = z.string().regex(/^[a-f0-9]{64}$/, 'Expected a lowercase SHA-256 hash');
 const NonEmptyStringSchema = z.string().trim().min(1);
 const VersionSchema = z.number().int().min(1).max(2_147_483_647);
 const BaseVersionSchema = NonEmptyStringSchema.max(256).nullable();
 const OpaqueIdentifierSchema = z.string().min(1).max(512).regex(/^[\x21-\x7e]+$/, 'Expected an opaque identifier');
+const CanonicalIdempotencyKeySchema = z.string()
+  .min(16)
+  .max(256)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/, 'Expected a canonical idempotency token');
 const OpaqueCursorSchema = z.string()
   .min(1)
   .max(MOBILE_MAX_CURSOR_LENGTH)
@@ -398,6 +405,8 @@ export enum MobileAttachmentState {
 export const MobileAttachmentInitRequestSchema = z.object({
   protocolVersion: VersionSchema,
   schemaVersion: VersionSchema,
+  clientEvidenceId: CanonicalUUIDSchema.optional(),
+  idempotencyKey: CanonicalIdempotencyKeySchema.optional(),
   facilityId: UUIDSchema,
   entityType: NonEmptyStringSchema.max(128),
   entityId: UUIDSchema,
@@ -405,7 +414,24 @@ export const MobileAttachmentInitRequestSchema = z.object({
   mimeType: MimeTypeSchema,
   byteSize: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   sha256: SHA256Schema,
-}).strict();
+}).strict().superRefine((request, context) => {
+  if (request.protocolVersion >= 2) {
+    if (!request.clientEvidenceId) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['clientEvidenceId'],
+        message: 'Protocol v2 requires a client evidence ID',
+      });
+    }
+    if (!request.idempotencyKey) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['idempotencyKey'],
+        message: 'Protocol v2 requires an idempotency key',
+      });
+    }
+  }
+});
 
 const MobileCompletedPartSchema = z.object({
   partNumber: z.number().int().min(1).max(10_000),

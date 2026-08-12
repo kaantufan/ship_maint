@@ -1,22 +1,10 @@
 import crypto from 'crypto';
+import {
+    canonicalMobileJson,
+    mobileOperationSigningBytes as sharedMobileOperationSigningBytes,
+    type CanonicalJsonValue,
+} from '@neryth/shared/mobile';
 import { MobileApiError } from './mobileAuthService';
-
-type CanonicalJsonValue = null | boolean | number | string | CanonicalJsonValue[] | { [key: string]: CanonicalJsonValue };
-
-function canonicalMobileJson(value: CanonicalJsonValue): string {
-    if (value === null || typeof value !== 'object') {
-        const encoded = JSON.stringify(value);
-        if (encoded === undefined) throw new TypeError('Unsupported canonical JSON scalar');
-        return encoded;
-    }
-    if (Array.isArray(value)) return '[' + value.map(canonicalMobileJson).join(',') + ']';
-    return '{' + Object.keys(value).sort().map((key) => JSON.stringify(key) + ':' + canonicalMobileJson(value[key])).join(',') + '}';
-}
-function mobileOperationSigningText(operation: Record<string, unknown>): string {
-    const unsigned = { ...operation };
-    delete unsigned.deviceSignature;
-    return canonicalMobileJson(unsigned as CanonicalJsonValue);
-}
 
 export const MOBILE_CURRENT_PROTOCOL_VERSION = 2;
 export const MOBILE_MINIMUM_PROTOCOL_VERSION = MOBILE_CURRENT_PROTOCOL_VERSION - 1;
@@ -131,7 +119,7 @@ export function sortMobileOperations<T extends OrderableOperation>(operations: r
  * identifier is accepted: the authenticated MobileDevice row is the binding.
  */
 export function mobileOperationSigningBytes(operation: Record<string, unknown>): Buffer {
-    return Buffer.from(new TextEncoder().encode(mobileOperationSigningText(operation)));
+    return Buffer.from(sharedMobileOperationSigningBytes(operation));
 }
 
 function decodeCanonicalBase64(value: string, label: string): Buffer {
