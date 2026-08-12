@@ -61,6 +61,7 @@ import adminAiUsageRoutes from './adminAiUsage';
 import supportRoutes from './support';
 import adminSupportRoutes from './adminSupport';
 import adminProviderIncidentRoutes from './adminProviderIncidents';
+import mobileRoutes from './mobile';
 import { authenticateAdmin, requireNonRecoveryAdminSession, authenticate, facilityResolver, checkFacilityFeature } from '../middleware';
 import { prisma } from '../config/database';
 import rateLimit from 'express-rate-limit';
@@ -244,6 +245,10 @@ router.use('/external', externalApiRoutes);
 
 // Mount v1 at /v1 prefix
 router.use('/v1', v1);
+
+// Native mobile is canonical-version only. Do not expose it through the
+// unversioned compatibility mount below.
+router.use('/v1/mobile', mobileRoutes);
 
 // Backward compatibility: mount same routes without version prefix
 // This will be deprecated in the future

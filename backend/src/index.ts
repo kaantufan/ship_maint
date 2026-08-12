@@ -16,6 +16,7 @@ import routes from './routes';
 import { cutoverWriteGuard, errorHandler, errorTracker, notFoundHandler, resolveTenant, auditMiddleware, usageMeteringMiddleware, sanitizeInput, enforceJsonContentType, validatePayloadStructure } from './middleware';
 import { normalizeErrorResponse } from './middleware/errorFormat';
 import { csrfTokenSetter, csrfProtection } from './middleware/csrf';
+import { apiRateLimitHandler, mobileMutationLimiter } from './middleware/mobileMutationRateLimit';
 import { cspNonce, injectNonceIntoHtml } from './middleware/cspNonce';
 import { checkMaintenanceNotifications } from './utils/notifications';
 import { generatePlannedWorkOrders } from './utils/workOrderScheduler';
@@ -31,6 +32,7 @@ import { mountEmailDeliveryWebhook } from './routes/emailDeliveryWebhook';
 import { mountSendGridEventWebhook } from './routes/sendgridEventWebhook';
 import { getTenantPrisma } from './config/tenantPrisma';
 import { releaseLoadProfile } from './config/releaseLoadProfile';
+import { startMobileSyncRecoveryRuntime, stopMobileSyncRecoveryRuntime } from './workers/mobileSyncWorker';
 
 // Validate configuration
 validateConfig();
@@ -186,7 +188,7 @@ const generalLimiter = rateLimit({
     // during legitimate multi-page sessions and accessibility audits. Keep a
     // production abuse ceiling while allowing deterministic local/E2E runs.
     max: config.nodeEnv === 'production' ? releaseGeneralRateLimitMax : 10_000,
-    message: { success: false, error: 'Too many requests, please try again later' },
+    handler: apiRateLimitHandler,
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: tenantKeyGenerator,
@@ -344,6 +346,9 @@ app.use(resolveTenant);
 app.use(usageMeteringMiddleware);
 
 // CSRF protection — set token cookie and validate on state-changing requests
+// Apply the IP partitioned limiter before the mobile DB authorization that
+// grants a native request its CSRF exemption.
+app.use('/api/v1/mobile', mobileMutationLimiter);
 app.use(csrfTokenSetter);
 app.use(csrfProtection);
 
@@ -582,6 +587,7 @@ const startServer = async () => {
             // absent while the cutover gate is blocked.
             initSocketServer(httpServer);
             await initJobQueue();
+            startMobileSyncRecoveryRuntime();
         } else {
             logger.warn('Cutover write mode is blocked; sockets, schedulers, and job consumers are quiesced');
         }
@@ -664,6 +670,7 @@ const shutdownServer = async (signal: 'SIGTERM' | 'SIGINT'): Promise<void> => {
     logger.info(`${signal} received, shutting down...`);
 
     try {
+        await stopMobileSyncRecoveryRuntime();
         await shutdownWorkers();
         await closeQueues();
         await stopJobQueue();

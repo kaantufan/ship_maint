@@ -14,6 +14,7 @@ export interface UserAuthorizationState {
     securityVersion: number;
     emailVerified: boolean;
     deletedAt: Date | null;
+    mobileDeletionRequestedAt?: Date | null;
     createdAt: Date;
     updatedAt: Date;
     rank: {
@@ -57,6 +58,7 @@ export const USER_AUTHORIZATION_STATE_SELECT = {
     securityVersion: true,
     emailVerified: true,
     deletedAt: true,
+    mobileDeletionRequestedAt: true,
     createdAt: true,
     updatedAt: true,
     rank: {
@@ -120,6 +122,7 @@ export function buildUserAuthorizationVersion(state: UserAuthorizationState): st
         isActive: state.isActive,
         emailVerified: state.emailVerified,
         deletedAt: state.deletedAt?.toISOString() ?? null,
+        mobileDeletionRequestedAt: state.mobileDeletionRequestedAt?.toISOString() ?? null,
         createdAt: state.createdAt.toISOString(),
         userUpdatedAt: state.updatedAt.toISOString(),
         rank: state.rank ? {

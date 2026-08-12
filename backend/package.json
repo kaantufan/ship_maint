@@ -4,6 +4,9 @@
     "description": "Neryth — Backend API",
     "main": "dist/index.js",
     "scripts": {
+        "prepare:shared": "tsc -p ../shared/tsconfig.json",
+        "prebuild": "npm run prepare:shared",
+        "pretest": "npm run prepare:shared",
         "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
         "build": "tsc",
         "start": "node dist/index.js",
@@ -41,6 +44,7 @@
         "@langchain/core": "^0.3.42",
         "@langchain/ollama": "^0.2.2",
         "@langchain/openai": "^0.5.2",
+        "@neryth/shared": "file:../shared",
         "@prisma/client": "^5.22.0",
         "@sentry/node": "^10.38.0",
         "@simplewebauthn/server": "^13.3.2",
