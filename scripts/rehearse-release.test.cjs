@@ -18,6 +18,7 @@ const loginAcceptance = path.join(repoRoot, 'tests/e2e/01-login.spec.ts');
 const backendIndex = path.join(repoRoot, 'backend/src/index.ts');
 const viteConfig = path.join(repoRoot, 'frontend/vite.config.ts');
 const cp4HostileBrowser = path.join(repoRoot, 'tests/e2e/07-cp4-hostile-browser.spec.ts');
+const apiWebhookAcceptance = path.join(repoRoot, 'tests/e2e/api-webhook-acceptance.spec.ts');
 const verifier = path.join(repoRoot, 'scripts/verify-playwright-release-results.cjs');
 const prismaClientVerifier = path.join(repoRoot, 'scripts/verify-generated-prisma-client.cjs');
 const frontendStyles = path.join(repoRoot, 'frontend/src/index.css');
@@ -1003,6 +1004,20 @@ test('shared facility selector performs one semantic open action', async () => {
   assert.match(helper, /await expect\(trigger\)\.toHaveAttribute\('aria-expanded', 'true'\)/);
   assert.match(helper, /await expect\(trigger\)\.toHaveAttribute\('data-state', 'open'\)/);
   assert.ok(helper.indexOf('await expect(listbox).toBeVisible()') < helper.indexOf("toHaveAttribute('aria-expanded', 'true')"));
+});
+
+test('API management mutations stay on the authenticated browser cookie origin', async () => {
+  const source = await readFile(apiWebhookAcceptance, 'utf8');
+  assert.match(source, /const browserApi = `\$\{new URL\(page\.url\(\)\)\.origin\}\/api`/);
+  for (const route of [
+    /page\.request\.post\(`\$\{browserApi\}\/api-keys\/\$\{keyId\}\/rotate`/,
+    /page\.request\.get\(`\$\{browserApi\}\/api-keys`/,
+    /page\.request\.delete\(`\$\{browserApi\}\/api-keys\/\$\{keyId\}`/,
+    /page\.request\.post\(`\$\{browserApi\}\/webhooks`/,
+    /page\.request\.get\(`\$\{browserApi\}\/webhooks`/,
+    /page\.request\.delete\(`\$\{browserApi\}\/webhooks\/\$\{subscriptionId\}`/,
+  ]) assert.match(source, route);
+  assert.doesNotMatch(source, /backendApiUrl\}\/api-keys|backendApiUrl\}\/webhooks/);
 });
 
 test('guarded tenant-access reader rejects missing tokens and unsafe backend targets at runtime', () => {
