@@ -4,6 +4,8 @@ import {
     isMutationAllowed,
     isOfflineMutationError,
     offlineMutationMessage,
+    offlineMutationOutcome,
+    OFFLINE_MOBILE_HANDOFF,
     OfflineMutationError,
     ONLINE_REQUIRED,
 } from './offlinePolicy';
@@ -31,5 +33,10 @@ describe('offline mutation policy', () => {
         expect(offlineMutationMessage(new OfflineMutationError(), (key, fallback) => `${key}:${fallback}`))
             .toBe('offline.onlineRequired:An internet connection is required to make changes.');
         expect(offlineMutationMessage(new Error('server'), (key) => key)).toBeNull();
+        expect(offlineMutationOutcome(new OfflineMutationError())).toEqual({
+            code: ONLINE_REQUIRED,
+            mobileHandoff: OFFLINE_MOBILE_HANDOFF,
+        });
+        expect(offlineMutationOutcome(new Error('server'))).toBeNull();
     });
 });

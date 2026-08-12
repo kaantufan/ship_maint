@@ -16,6 +16,7 @@ vi.mock('react-i18next', () => ({
         t: (key: string) => ({
             'offline.offline': 'Offline',
             'offline.readsOnly': 'Cached reads only',
+            'offline.syncPending': 'Changes require an online connection; nothing is replayed automatically',
             'offline.reconnected': 'Connection re-established',
         }[key] ?? key),
     }),
@@ -31,7 +32,9 @@ describe('OfflineBanner', () => {
         render(<OfflineBanner />);
         expect(screen.getByRole('status')).toHaveTextContent('Offline');
         expect(screen.getByText('Cached reads only')).toBeInTheDocument();
-        expect(screen.queryByText(/waiting|sync/i)).not.toBeInTheDocument();
+        expect(screen.getByRole('status')).toHaveAttribute('data-offline-code', 'ONLINE_REQUIRED');
+        expect(screen.getByRole('status')).toHaveAttribute('data-offline-handoff', 'MOBILE_DEEP_LINK_OR_QR');
+        expect(screen.getByText(/nothing is replayed automatically/i)).toBeInTheDocument();
     });
 
     it('shows a reconnected status and no authenticated queue details', () => {

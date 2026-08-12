@@ -9,6 +9,10 @@ import {
 } from '../services/api';
 import { assertOnlineForMutation } from './offlinePolicy';
 
+// Browser snapshots/drafts are local read state only. This module remains an
+// online mutation dispatcher and never consumes them as a replay queue.
+export const BROWSER_OFFLINE_REPLAY = false as const;
+
 function currentOnlineState(): boolean {
   return typeof navigator === 'undefined' || navigator.onLine;
 }

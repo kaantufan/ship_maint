@@ -67,6 +67,8 @@ export default defineConfig(({ mode }) => ({
                         // Authenticated API responses must never enter a shared
                         // URL-only service-worker cache. Tenant, user, and
                         // facility scope live in cookies/headers, not the URL.
+                        // Safe read snapshots/drafts use principal-bound stores;
+                        // they are not service-worker API cache entries.
                         urlPattern: /\/api\/.*/i,
                         handler: 'NetworkOnly',
                     },

@@ -3,6 +3,7 @@ import { WifiSlash as WifiOff, WifiHigh as Wifi } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { Card } from './ui';
+import { OFFLINE_MOBILE_HANDOFF, ONLINE_REQUIRED } from '../db/offlinePolicy';
 
 /**
  * The browser release supports cached reads only. The banner therefore never
@@ -27,10 +28,17 @@ export default function OfflineBanner() {
                     exit={{ y: 100, opacity: 0 }}
                 >
                     <Card variant="elevated" className="border-l-4 border-l-n-crit">
-                        <div className="flex items-center gap-2 p-4" role="status" aria-live="polite">
+                        <div
+                            className="flex items-center gap-2 p-4"
+                            role="status"
+                            aria-live="polite"
+                            data-offline-code={ONLINE_REQUIRED}
+                            data-offline-handoff={OFFLINE_MOBILE_HANDOFF}
+                        >
                             <WifiOff className="h-5 w-5 flex-shrink-0 text-n-crit" aria-hidden="true" />
                             <span className="font-medium text-n-crit">{t('offline.offline')}</span>
                             <span className="text-xs text-n-muted">{t('offline.readsOnly')}</span>
+                            <span className="sr-only">{t('offline.syncPending')}</span>
                         </div>
                     </Card>
                 </motion.div>

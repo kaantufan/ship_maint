@@ -28,6 +28,25 @@ function requireElectron(): ElectronAPI {
     return assertElectronOfflineUnavailable();
 }
 
+// Safe browser-only read/draft helpers. They are deliberately separate from
+// the retired Electron adapter below: snapshots/drafts never become an API
+// queue and are validated/scoped by their own stores.
+export {
+    clearExpiredReadSnapshots,
+    clearReadSnapshots,
+    loadReadSnapshot,
+    readReadSnapshot,
+    saveReadSnapshot,
+    writeReadSnapshot,
+} from '../db/readSnapshotStore';
+export {
+    clearExpiredLocalDrafts,
+    clearLocalDraft,
+    clearLocalDrafts,
+    loadLocalDraft,
+    saveLocalDraft,
+} from '../db/localDraftStore';
+
 /**
  * Safely parse auth data from localStorage.
  */

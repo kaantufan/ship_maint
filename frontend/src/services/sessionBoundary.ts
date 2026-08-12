@@ -4,6 +4,8 @@ import { useChatStore } from '../store/chatStore';
 import { useFacilityStore } from '../store/facilityStore';
 import { useSelectionStore } from '../store/selectionStore';
 import { clearInventoryCommandRegistry } from './inventoryCommandRegistry';
+import { clearReadSnapshots } from '../db/readSnapshotStore';
+import { clearLocalDrafts } from '../db/localDraftStore';
 import {
     clearActivePrincipal,
     cleanupLegacyUnscopedStorage,
@@ -19,6 +21,8 @@ import {
  */
 export function resetAuthorizationScopedClientState(): void {
     resetSessionQueryCache();
+    clearReadSnapshots();
+    clearLocalDrafts();
     useFacilityStore.getState().clearCurrentFacility();
     useSelectionStore.getState().setSelectionMode(false);
     useChatStore.getState().setChatOpen(false);
@@ -51,3 +55,14 @@ export function hydratePrincipalScopedClientState(principal: StoragePrincipal | 
 export function clearPrincipalContext(): void {
     clearActivePrincipal();
 }
+
+// Facility changes are an authorization boundary for browser offline data.
+// Keep this subscription here rather than in the facility store so the store
+// remains a pure selection primitive and the offline cleanup is centralized.
+let observedFacilityId = useFacilityStore.getState().currentFacilityId;
+useFacilityStore.subscribe((state) => {
+    if (state.currentFacilityId === observedFacilityId) return;
+    observedFacilityId = state.currentFacilityId;
+    clearReadSnapshots();
+    clearLocalDrafts();
+});

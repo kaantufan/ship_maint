@@ -14,6 +14,8 @@ import {
     findInventoryCommand,
     getInventoryCommand,
 } from './inventoryCommandRegistry';
+import { loadReadSnapshot, writeReadSnapshot } from '../db/readSnapshotStore';
+import { loadLocalDraft, saveLocalDraft } from '../db/localDraftStore';
 
 const userA: User = {
     id: 'user-a',
@@ -74,6 +76,7 @@ describe('frontend session boundary', () => {
         useChatStore.getState().setChatOpen(false);
         useBrandingStore.getState().resetBranding();
         clearInventoryCommandRegistry();
+        localStorage.clear();
     });
 
     it('does not expose tenant A personnel data after logout and tenant B login in the same SPA', async () => {
@@ -133,6 +136,54 @@ describe('frontend session boundary', () => {
         expect(document.title).toBe('Neryth');
         expect(document.querySelector<HTMLLinkElement>('link[rel~="icon"]')?.getAttribute('href'))
             .toBe('/favicon.svg');
+    });
+
+    it('clears offline snapshots and drafts across logout and principal replacement', () => {
+        act(() => {
+            useAuthStore.getState().login('access-a', 'refresh-a', userA);
+        });
+        const scopeA = { companyId: userA.companyId, userId: userA.id, facilityId: 'facility-a' };
+        writeReadSnapshot('dashboard', scopeA, { title: 'Tenant A' });
+        saveLocalDraft('work-order', scopeA, { title: 'Tenant A draft' });
+        expect(loadReadSnapshot('dashboard', scopeA)).toEqual({ title: 'Tenant A' });
+        expect(loadLocalDraft('work-order', scopeA)).toEqual({ title: 'Tenant A draft' });
+
+        act(() => {
+            useAuthStore.getState().logout();
+            useAuthStore.getState().login('access-b', 'refresh-b', userB);
+        });
+
+        expect(loadReadSnapshot('dashboard', scopeA)).toBeNull();
+        expect(loadLocalDraft('work-order', scopeA)).toBeNull();
+    });
+
+    it('clears offline snapshots and drafts when the active facility changes', () => {
+        act(() => {
+            useAuthStore.getState().login('access-a', 'refresh-a', userA);
+            useFacilityStore.getState().setCurrentFacility({
+                id: 'facility-a',
+                name: 'Tenant A Facility',
+                sector: 'MARITIME',
+                isActive: true,
+                isDeleted: false,
+            });
+        });
+        const scopeA = { companyId: userA.companyId, userId: userA.id, facilityId: 'facility-a' };
+        writeReadSnapshot('dashboard', scopeA, { title: 'Facility A' });
+        saveLocalDraft('work-order', scopeA, { title: 'Facility A draft' });
+
+        act(() => {
+            useFacilityStore.getState().setCurrentFacility({
+                id: 'facility-b',
+                name: 'Tenant A Workshop',
+                sector: 'MANUFACTURING',
+                isActive: true,
+                isDeleted: false,
+            });
+        });
+
+        expect(loadReadSnapshot('dashboard', scopeA)).toBeNull();
+        expect(loadLocalDraft('work-order', scopeA)).toBeNull();
     });
 
     it('cancels an old tenant query so its late response cannot repopulate the cache', async () => {

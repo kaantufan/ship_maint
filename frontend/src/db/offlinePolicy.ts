@@ -4,6 +4,12 @@
  * queued payload can outlive its principal, facility assignment, or tenant.
  */
 export const ONLINE_REQUIRED = 'ONLINE_REQUIRED' as const;
+export const OFFLINE_MOBILE_HANDOFF = 'MOBILE_DEEP_LINK_OR_QR' as const;
+
+export interface OfflineMutationOutcome {
+    code: typeof ONLINE_REQUIRED;
+    mobileHandoff: typeof OFFLINE_MOBILE_HANDOFF;
+}
 
 export class OfflineMutationError extends Error {
     readonly code = ONLINE_REQUIRED;
@@ -43,6 +49,16 @@ export function offlineMutationMessage(
 ): string | null {
     return isOfflineMutationError(error)
         ? translate('offline.onlineRequired', 'An internet connection is required to make changes.')
+        : null;
+}
+
+/**
+ * Stable guidance for forms that want to offer a native mobile handoff (deep
+ * link or QR) without pretending that the browser queued a mutation.
+ */
+export function offlineMutationOutcome(error: unknown): OfflineMutationOutcome | null {
+    return isOfflineMutationError(error)
+        ? { code: ONLINE_REQUIRED, mobileHandoff: OFFLINE_MOBILE_HANDOFF }
         : null;
 }
 
