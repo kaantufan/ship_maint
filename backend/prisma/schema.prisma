@@ -1871,6 +1871,12 @@ enum ChatbotType {
   MAINTENANCE
 }
 
+enum SystemKbDocumentStatus {
+  DRAFT
+  ACTIVE
+  RETIRED
+}
+
 // ============================================
 // V7 PHASE 2: SENSOR & PREDICTION SYSTEM
 // ============================================
@@ -1917,6 +1923,46 @@ model DocumentEmbedding {
   @@index([companyId, facilityId])
   @@index([companyId, sourceKey])
   @@map("document_embeddings")
+}
+
+// Platform-owned, tenant-independent knowledge. It is deliberately separate
+// from DocumentEmbedding so tenant/facility predicates cannot be accidentally
+// dropped when system guidance is used as an explicit fallback source.
+model SystemKbDocument {
+  id            String                 @id @default(uuid())
+  slug          String
+  language      String
+  title         String
+  version       String
+  sourceSha256  String
+  publishedAt   DateTime?
+  status        SystemKbDocumentStatus @default(DRAFT)
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+  chunks        SystemKbChunk[]
+
+  @@unique([slug, language, version])
+  @@index([slug, language, status])
+  @@map("system_kb_documents")
+}
+
+model SystemKbChunk {
+  id                 String          @id @default(uuid())
+  documentId         String
+  document           SystemKbDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  ordinal            Int
+  content            String          @db.Text
+  heading            String
+  embeddingModel     String          @default("text-embedding-3-small")
+  embeddingDimensions Int            @default(1536)
+  contentSha256      String
+  embedding          Unsupported("vector(1536)")?
+  createdAt          DateTime        @default(now())
+
+  @@unique([documentId, ordinal])
+  @@index([documentId])
+  @@index([documentId, ordinal])
+  @@map("system_kb_chunks")
 }
 
 model RagConversation {
