@@ -156,12 +156,12 @@ test.describe('admin passkey session bootstrap', () => {
 
             const challenge = await bounded('second password login', submitCredentials(page));
             expect(challenge.data?.requiresPasskey).toBe(true);
-            await expect(page.getByRole('heading', { name: /confirm your passkey|passkey/i })).toBeVisible();
+            await expect(page.getByRole('heading', { level: 2, name: /confirm your passkey/i })).toBeVisible();
             const meResponse = page.waitForResponse((response) => (
                 response.url().includes('/api/admin/me')
                 && response.request().method() === 'GET'
             ));
-            await bounded('submit passkey assertion', page.getByRole('button', { name: /passkey/i }).click());
+            await bounded('submit passkey assertion', page.getByRole('button', { name: /verify passkey/i }).click());
             const me = await bounded('receive atomic admin bootstrap', meResponse);
             expect(me.status()).toBe(200);
             const meBody = await me.json() as { data?: { authLevel?: string; sessionId?: string } };
