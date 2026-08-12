@@ -151,6 +151,19 @@ test.describe('admin passkey session bootstrap', () => {
             expect(enrollmentOutcome.response.status()).toBe(200);
             await bounded('render enrolled passkey', expect(page.getByText('Disposable Chromium passkey')).toBeVisible());
 
+            const recoveryCodesResponse = page.waitForResponse((response) => (
+                response.url().includes('/api/auth/admin/recovery-codes/regenerate')
+                && response.request().method() === 'POST'
+            ));
+            await bounded('generate recovery codes', page.getByRole('button', { name: /regenerate codes/i }).click());
+            const recoveryCodes = await bounded('receive recovery code generation', recoveryCodesResponse);
+            const recoveryCodesBody = await recoveryCodes.json() as { error?: { code?: string; message?: string } };
+            expect(
+                recoveryCodes.status(),
+                `recovery code setup failed: ${JSON.stringify(recoveryCodesBody.error ?? { status: recoveryCodes.status() })}`,
+            ).toBe(200);
+            await bounded('render one-time recovery state', expect(page.getByText(/save these codes now/i)).toBeVisible());
+
             await bounded('logout recovery session', page.getByRole('button', { name: /log out/i }).first().click());
             await bounded('return to admin login', expect(page).toHaveURL(/\/admin\/login$/));
 
