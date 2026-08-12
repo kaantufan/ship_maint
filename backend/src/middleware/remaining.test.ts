@@ -25,7 +25,17 @@ vi.mock('../config/database', () => ({
 }));
 
 vi.mock('../config/tenantPrisma', () => ({
-    getTenantPrisma: vi.fn(),
+    getTenantPrisma: vi.fn(() => mockPrisma),
+}));
+
+vi.mock('../services/apiKeyScope', () => ({
+    companyIdFromApiKey: (rawKey: string) => rawKey.startsWith('gemi_') ? 'c-1' : null,
+    prefixFromApiKey: (rawKey: string) => rawKey.startsWith('gemi_') ? 'gemi_abc1234' : null,
+    normalizeApiKeyScope: (value: unknown) => ({
+        version: 1,
+        permissions: Array.isArray(value) ? value : [],
+        facilityIds: [],
+    }),
 }));
 
 vi.mock('../config/logger', () => ({
@@ -405,7 +415,7 @@ describe('authenticateApiKey middleware', () => {
         await authenticateApiKey(req, res as any, next);
 
         expect(res.statusCode).toBe(401);
-        expect(res.body.error).toContain('API key required');
+        expect(res.body.error.message).toContain('API key required');
     });
 
     it('returns 401 when authorization header does not start with Bearer gemi_', async () => {
@@ -418,7 +428,7 @@ describe('authenticateApiKey middleware', () => {
         await authenticateApiKey(req, res as any, next);
 
         expect(res.statusCode).toBe(401);
-        expect(res.body.error).toContain('API key required');
+        expect(res.body.error.message).toContain('API key required');
     });
 
     it('returns 401 when API key not found in database', async () => {
@@ -433,7 +443,7 @@ describe('authenticateApiKey middleware', () => {
         await authenticateApiKey(req, res as any, next);
 
         expect(res.statusCode).toBe(401);
-        expect(res.body.error).toBe('Invalid API key');
+        expect(res.body.error.message).toBe('Invalid API key');
     });
 
     it('returns 403 when company is inactive', async () => {
@@ -458,7 +468,7 @@ describe('authenticateApiKey middleware', () => {
         await authenticateApiKey(req, res as any, next);
 
         expect(res.statusCode).toBe(403);
-        expect(res.body.error).toContain('suspended');
+        expect(res.body.error.message).toContain('suspended');
     });
 
     it('returns 403 when plan does not include apiAccess feature', async () => {
@@ -478,7 +488,7 @@ describe('authenticateApiKey middleware', () => {
         await authenticateApiKey(req, res as any, next);
 
         expect(res.statusCode).toBe(403);
-        expect(res.body.error).toContain('API access is not available');
+        expect(res.body.error.message).toContain('API access is not available');
     });
 
     it('returns 401 when API key has expired', async () => {
@@ -501,7 +511,7 @@ describe('authenticateApiKey middleware', () => {
         await authenticateApiKey(req, res as any, next);
 
         expect(res.statusCode).toBe(401);
-        expect(res.body.error).toContain('expired');
+        expect(res.body.error.message).toContain('expired');
     });
 
     it('returns 401 when bcrypt compare fails (key hash mismatch)', async () => {
@@ -522,7 +532,7 @@ describe('authenticateApiKey middleware', () => {
         await authenticateApiKey(req, res as any, next);
 
         expect(res.statusCode).toBe(401);
-        expect(res.body.error).toBe('Invalid API key');
+        expect(res.body.error.message).toBe('Invalid API key');
     });
 
     it('passes authentication with valid API key and sets req.user', async () => {
@@ -653,8 +663,8 @@ describe('authenticateApiKey middleware', () => {
         await authenticateApiKey(req2, res2 as any, next2);
 
         expect(res2.statusCode).toBe(429);
-        expect(res2.body.error).toContain('Rate limit exceeded');
-        expect(res2.body.retryAfter).toBe('1 hour');
+        expect(res2.body.error.message).toContain('Rate limit exceeded');
+        expect(res2.body.error.details.retryAfterSeconds).toBe(3600);
     });
 
     it('returns 500 when an unexpected error occurs', async () => {
@@ -669,7 +679,7 @@ describe('authenticateApiKey middleware', () => {
         await authenticateApiKey(req, res as any, next);
 
         expect(res.statusCode).toBe(500);
-        expect(res.body.error).toBe('Authentication error');
+        expect(res.body.error.message).toBe('Authentication error');
     });
 
     it('synthesizes correct email from company name', async () => {
@@ -689,7 +699,7 @@ describe('authenticateApiKey middleware', () => {
 
         await authenticateApiKey(req, res as any, next);
 
-        expect(req.user!.email).toBe('api@Acme Corp');
+        expect(req.user!.email).toBe('api-key@neryth.invalid');
     });
 
     it('handles null permissions gracefully', async () => {
@@ -824,7 +834,7 @@ describe('requireApiPermission middleware', () => {
         requireApiPermission('read:facilities', 'write:facilities')(req, res as any, next);
 
         expect(res.statusCode).toBe(403);
-        expect(res.body.missing).toEqual(['write:facilities']);
+        expect(res.body.error.details.missing).toEqual(['write:facilities']);
     });
 
     it('returns 403 with all missing permissions listed', () => {
@@ -837,8 +847,8 @@ describe('requireApiPermission middleware', () => {
         requireApiPermission('read:facilities', 'write:facilities', 'read:systems')(req, res as any, next);
 
         expect(res.statusCode).toBe(403);
-        expect(res.body.missing).toEqual(['read:facilities', 'write:facilities', 'read:systems']);
-        expect(res.body.required).toEqual(['read:facilities', 'write:facilities', 'read:systems']);
+        expect(res.body.error.details.missing).toEqual(['read:facilities', 'write:facilities', 'read:systems']);
+        expect(res.body.error.details.required).toEqual(['read:facilities', 'write:facilities', 'read:systems']);
     });
 
     it('handles undefined apiKeyPermissions gracefully', () => {

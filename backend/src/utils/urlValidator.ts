@@ -33,6 +33,8 @@ const BLOCKED_100_MAX = 127;
 const BLOCKED_HOSTNAMES = ['localhost', '0.0.0.0', '[::1]', '::1'];
 
 function isPrivateIPv4(ip: string): boolean {
+    const octets = ip.split('.').map(Number);
+    if (octets.length !== 4 || octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)) return true;
     // Check simple prefix-based ranges
     for (const range of BLOCKED_V4_PREFIXES) {
         if (ip.startsWith(range.prefix)) return true;
@@ -46,6 +48,15 @@ function isPrivateIPv4(ip: string): boolean {
 
     // 192.168.0.0/16
     if (ip.startsWith('192.168.')) return true;
+
+    // IETF protocol assignments, documentation and benchmarking networks are
+    // non-public even though they are not RFC1918 private ranges.
+    if (octets[0] === 192 && octets[1] === 0 && octets[2] <= 2) return true;
+    if (octets[0] === 198 && (octets[1] === 18 || octets[1] === 19 || (octets[1] === 51 && octets[2] === 100))) return true;
+    if (octets[0] === 203 && octets[1] === 0 && octets[2] === 113) return true;
+
+    // Multicast, reserved and limited broadcast space.
+    if (octets[0] >= 224) return true;
 
     // 100.64.0.0/10 (CGNAT, RFC 6598)
     if (ip.startsWith('100.')) {
@@ -104,6 +115,10 @@ function isPrivateIPv6(ip: string): boolean {
     // Well-known NAT64 prefix 64:ff9b::/96 — defensive
     if (lower.startsWith('64:ff9b:')) return true;
 
+    // Multicast and documentation ranges are not public unicast targets.
+    if (lower.startsWith('ff')) return true;
+    if (/^2001:0?db8(?::|$)/.test(lower)) return true;
+
     return false;
 }
 
@@ -134,6 +149,9 @@ export async function validatePublicUrlEx(url: string): Promise<UrlValidationRes
     if (!['https:', 'http:'].includes(parsedUrl.protocol)) {
         return { error: 'URL must use https or http protocol' };
     }
+    if (parsedUrl.username || parsedUrl.password) {
+        return { error: 'URL credentials are not allowed' };
+    }
 
     const hostname = parsedUrl.hostname.toLowerCase();
 
@@ -145,7 +163,7 @@ export async function validatePublicUrlEx(url: string): Promise<UrlValidationRes
     // Direct IPv4 literal
     if (net.isIPv4(hostname)) {
         if (isPrivateIPv4(hostname)) {
-            return { error: 'URL must not point to private or internal IP addresses' };
+            return { error: 'URL must point to a public IPv4 address, not a private or special-use address' };
         }
         return { error: null, resolvedIps: [hostname] };
     }
@@ -156,7 +174,7 @@ export async function validatePublicUrlEx(url: string): Promise<UrlValidationRes
         : hostname;
     if (net.isIPv6(v6Literal)) {
         if (isPrivateIPv6(v6Literal)) {
-            return { error: 'URL must not point to private or internal IPv6 addresses' };
+            return { error: 'URL must point to a public IPv6 address, not an internal or special-use address' };
         }
         return { error: null, resolvedIps: [v6Literal] };
     }

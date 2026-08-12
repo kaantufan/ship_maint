@@ -13,8 +13,9 @@
  */
 import { Request, Response, NextFunction } from 'express';
 import bcrypt from 'bcryptjs';
-import { prisma } from '../config/database';
+import { getTenantPrisma } from '../config/tenantPrisma';
 import { planService } from '../services/planService';
+import { companyIdFromApiKey, normalizeApiKeyScope, prefixFromApiKey } from '../services/apiKeyScope';
 import logger from '../config/logger';
 
 // Extend Express Request for API key auth
@@ -23,6 +24,8 @@ declare global {
         interface Request {
             apiKeyId?: string;
             apiKeyPermissions?: string[];
+            apiKeyFacilityIds?: string[];
+            apiKeyName?: string;
         }
     }
 }
@@ -97,18 +100,26 @@ export const authenticateApiKey = async (
     res: Response,
     next: NextFunction
 ): Promise<void> => {
+    const reject = (status: number, code: string, message: string, details?: Record<string, unknown>) => {
+        res.status(status).json({ error: { code, message, ...(details ? { details } : {}) } });
+    };
     try {
         const authHeader = req.headers.authorization;
         if (!authHeader || !authHeader.startsWith('Bearer gemi_')) {
-            res.status(401).json({ error: 'API key required. Format: Bearer gemi_xxxx' });
+            reject(401, 'API_KEY_REQUIRED', 'API key required. Format: Bearer gemi_xxxx');
             return;
         }
 
         const rawKey = authHeader.slice(7); // Remove "Bearer "
-        const prefix = rawKey.substring(0, 12); // "gemi_" + first 7 chars of key
+        const companyId = companyIdFromApiKey(rawKey);
+        const prefix = prefixFromApiKey(rawKey);
+        if (!companyId || !prefix || (req.tenantId && req.tenantId !== companyId)) {
+            reject(401, 'API_KEY_INVALID', 'Invalid API key');
+            return;
+        }
+        const db = getTenantPrisma(companyId);
 
-        // Find API key by prefix
-        const apiKey = await prisma.apiKey.findFirst({
+        const apiKey = await db.apiKey.findFirst({
             where: { prefix, isActive: true },
             include: {
                 company: {
@@ -124,45 +135,41 @@ export const authenticateApiKey = async (
         });
 
         if (!apiKey) {
-            res.status(401).json({ error: 'Invalid API key' });
+            reject(401, 'API_KEY_INVALID', 'Invalid API key');
             return;
         }
 
         // Check company is active
         if (!apiKey.company.isActive) {
-            res.status(403).json({ error: 'Company account is suspended' });
+            reject(403, 'TENANT_SUSPENDED', 'Company account is suspended');
             return;
         }
 
         // Check apiAccess feature flag
         const hasApiAccess = await planService.canUseFeature(apiKey.companyId, 'apiAccess');
         if (!hasApiAccess) {
-            res.status(403).json({ error: 'API access is not available on your current plan. Upgrade to Enterprise.' });
+            reject(403, 'API_ACCESS_UNAVAILABLE', 'API access is not available on your current plan');
             return;
         }
 
         // Check expiration
-        if (apiKey.expiresAt && new Date(apiKey.expiresAt) < new Date()) {
-            res.status(401).json({ error: 'API key has expired' });
+        if (apiKey.expiresAt && new Date(apiKey.expiresAt).getTime() <= Date.now()) {
+            reject(401, 'API_KEY_EXPIRED', 'API key has expired');
             return;
         }
 
         // Verify full key against hash
         const isValid = await bcrypt.compare(rawKey, apiKey.keyHash);
         if (!isValid) {
-            res.status(401).json({ error: 'Invalid API key' });
+            reject(401, 'API_KEY_INVALID', 'Invalid API key');
             return;
         }
 
         // Rate limit check
         if (!checkRateLimit(apiKey.id, apiKey.rateLimit)) {
             const remaining = getRemainingRequests(apiKey.id, apiKey.rateLimit);
-            res.status(429).json({
-                error: 'Rate limit exceeded',
-                limit: apiKey.rateLimit,
-                remaining,
-                retryAfter: '1 hour',
-            });
+            res.setHeader('Retry-After', '3600');
+            reject(429, 'API_RATE_LIMITED', 'Rate limit exceeded', { limit: apiKey.rateLimit, remaining, retryAfterSeconds: 3600 });
             return;
         }
 
@@ -172,7 +179,7 @@ export const authenticateApiKey = async (
         res.setHeader('X-RateLimit-Remaining', remaining);
 
         // Update lastUsedAt (fire-and-forget)
-        prisma.apiKey.update({
+        db.apiKey.update({
             where: { id: apiKey.id },
             data: { lastUsedAt: new Date() },
         }).catch((err: any) => {
@@ -181,22 +188,23 @@ export const authenticateApiKey = async (
 
         // Synthesize req.user for downstream route handlers
         // API keys should NOT get blanket ADMIN — use the stored role or default to USER
-        const permissions = (apiKey.permissions as string[]) || [];
-        const apiKeyRole = (apiKey as any).role || 'USER';
+        const scope = normalizeApiKeyScope(apiKey.permissions);
         req.user = {
             id: `apikey:${apiKey.id}`,
-            email: `api@${apiKey.company.name}`,
+            email: 'api-key@neryth.invalid',
             name: apiKey.name,
-            role: apiKeyRole as any,
+            role: 'VIEWER',
             companyId: apiKey.companyId,
         };
         req.apiKeyId = apiKey.id;
-        req.apiKeyPermissions = permissions;
+        req.apiKeyPermissions = scope.permissions;
+        req.apiKeyFacilityIds = scope.facilityIds;
+        req.apiKeyName = apiKey.name;
 
         next();
     } catch (error) {
-        logger.error('API key authentication error', { error });
-        res.status(500).json({ error: 'Authentication error' });
+        logger.error('API key authentication error', { errorCode: error instanceof Error ? error.name : 'UNKNOWN' });
+        reject(500, 'API_KEY_AUTH_FAILED', 'Authentication error');
     }
 };
 
@@ -240,9 +248,11 @@ export function requireApiPermission(...permissions: string[]) {
 
         if (missing.length > 0) {
             res.status(403).json({
-                error: 'Yetersiz API iznleri',
-                required: permissions,
-                missing,
+                error: {
+                    code: 'API_PERMISSION_DENIED',
+                    message: 'API key lacks the required permission',
+                    details: { required: permissions, missing },
+                },
             });
             return;
         }
