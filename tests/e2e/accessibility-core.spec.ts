@@ -297,7 +297,8 @@ test.describe('Accessibility core state contract', () => {
             await expect(page.locator('#root')).not.toHaveAttribute('inert', '');
             await expect(page.locator('#react-joyride-portal [role="dialog"], #personal-assistant-portal-root [role="dialog"]')).toHaveCount(0);
             if (contract.route === '/access-management') {
-                const actionButtons = page.locator('table tbody tr:first-child td:last-child button:visible');
+                const actionButtons = page.locator('table tbody td:last-child button:visible');
+                await expect(actionButtons.first()).toBeVisible();
                 const actionButtonCount = await actionButtons.count();
                 expect(actionButtonCount, 'access management must expose at least one row action').toBeGreaterThan(0);
                 for (let index = 0; index < actionButtonCount; index += 1) {
