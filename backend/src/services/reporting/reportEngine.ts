@@ -87,13 +87,15 @@ async function generateWOSummary(filters: ReportFilters): Promise<ReportResult> 
     Prisma.sql`
       SELECT
         COUNT(*)::int AS "totalWOs",
-        COUNT(*) FILTER (WHERE status = 'COMPLETED')::int AS "completedCount"
-      FROM work_orders
-      WHERE "companyId" = ${companyId} AND "deletedAt" IS NULL
-        ${filters.facilityId ? Prisma.sql`AND "facilityId" = ${filters.facilityId}` : Prisma.empty}
-        ${filters.dateFrom ? Prisma.sql`AND "createdAt" >= ${filters.dateFrom}` : Prisma.empty}
-        ${filters.dateTo ? Prisma.sql`AND "createdAt" <= ${filters.dateTo}` : Prisma.empty}
-        ${filters.technicianId ? Prisma.sql`AND "assignedToId" = ${filters.technicianId}` : Prisma.empty}
+        COUNT(*) FILTER (WHERE wo.status = 'COMPLETED')::int AS "completedCount"
+      FROM work_orders wo
+      JOIN facilities f ON f.id = wo."facilityId" AND f."companyId" = wo."companyId"
+      WHERE wo."companyId" = ${companyId} AND wo."deletedAt" IS NULL
+        AND f."companyId" = ${companyId} AND f."deletedAt" IS NULL AND f."isActive" = true
+        ${filters.facilityId ? Prisma.sql`AND wo."facilityId" = ${filters.facilityId}` : Prisma.empty}
+        ${filters.dateFrom ? Prisma.sql`AND wo."createdAt" >= ${filters.dateFrom}` : Prisma.empty}
+        ${filters.dateTo ? Prisma.sql`AND wo."createdAt" <= ${filters.dateTo}` : Prisma.empty}
+        ${filters.technicianId ? Prisma.sql`AND wo."assignedToId" = ${filters.technicianId}` : Prisma.empty}
     `
   );
   const totalWOs = totals[0]?.totalWOs ?? 0;
@@ -104,13 +106,16 @@ async function generateWOSummary(filters: ReportFilters): Promise<ReportResult> 
   const avgRes: any[] = await db.$queryRaw(
     Prisma.sql`
       SELECT
-        COALESCE(AVG(EXTRACT(EPOCH FROM ("completedDate" - "createdAt")) / 3600), 0)::float AS "avgResolutionHours"
-      FROM work_orders
-      WHERE "companyId" = ${companyId} AND "deletedAt" IS NULL AND status = 'COMPLETED' AND "completedDate" IS NOT NULL
-        ${filters.facilityId ? Prisma.sql`AND "facilityId" = ${filters.facilityId}` : Prisma.empty}
-        ${filters.dateFrom ? Prisma.sql`AND "createdAt" >= ${filters.dateFrom}` : Prisma.empty}
-        ${filters.dateTo ? Prisma.sql`AND "createdAt" <= ${filters.dateTo}` : Prisma.empty}
-        ${filters.technicianId ? Prisma.sql`AND "assignedToId" = ${filters.technicianId}` : Prisma.empty}
+        COALESCE(AVG(EXTRACT(EPOCH FROM (wo."completedDate" - wo."createdAt")) / 3600), 0)::float AS "avgResolutionHours"
+      FROM work_orders wo
+      JOIN facilities f ON f.id = wo."facilityId" AND f."companyId" = wo."companyId"
+      WHERE wo."companyId" = ${companyId} AND wo."deletedAt" IS NULL
+        AND wo.status = 'COMPLETED' AND wo."completedDate" IS NOT NULL
+        AND f."companyId" = ${companyId} AND f."deletedAt" IS NULL AND f."isActive" = true
+        ${filters.facilityId ? Prisma.sql`AND wo."facilityId" = ${filters.facilityId}` : Prisma.empty}
+        ${filters.dateFrom ? Prisma.sql`AND wo."createdAt" >= ${filters.dateFrom}` : Prisma.empty}
+        ${filters.dateTo ? Prisma.sql`AND wo."createdAt" <= ${filters.dateTo}` : Prisma.empty}
+        ${filters.technicianId ? Prisma.sql`AND wo."assignedToId" = ${filters.technicianId}` : Prisma.empty}
     `
   );
   const avgResolutionHours = Math.round((avgRes[0]?.avgResolutionHours ?? 0) * 100) / 100;
@@ -118,14 +123,16 @@ async function generateWOSummary(filters: ReportFilters): Promise<ReportResult> 
   // By status
   const byStatusRows: any[] = await db.$queryRaw(
     Prisma.sql`
-      SELECT status, COUNT(*)::int AS count
-      FROM work_orders
-      WHERE "companyId" = ${companyId} AND "deletedAt" IS NULL
-        ${filters.facilityId ? Prisma.sql`AND "facilityId" = ${filters.facilityId}` : Prisma.empty}
-        ${filters.dateFrom ? Prisma.sql`AND "createdAt" >= ${filters.dateFrom}` : Prisma.empty}
-        ${filters.dateTo ? Prisma.sql`AND "createdAt" <= ${filters.dateTo}` : Prisma.empty}
-        ${filters.technicianId ? Prisma.sql`AND "assignedToId" = ${filters.technicianId}` : Prisma.empty}
-      GROUP BY status ORDER BY count DESC
+      SELECT wo.status, COUNT(*)::int AS count
+      FROM work_orders wo
+      JOIN facilities f ON f.id = wo."facilityId" AND f."companyId" = wo."companyId"
+      WHERE wo."companyId" = ${companyId} AND wo."deletedAt" IS NULL
+        AND f."companyId" = ${companyId} AND f."deletedAt" IS NULL AND f."isActive" = true
+        ${filters.facilityId ? Prisma.sql`AND wo."facilityId" = ${filters.facilityId}` : Prisma.empty}
+        ${filters.dateFrom ? Prisma.sql`AND wo."createdAt" >= ${filters.dateFrom}` : Prisma.empty}
+        ${filters.dateTo ? Prisma.sql`AND wo."createdAt" <= ${filters.dateTo}` : Prisma.empty}
+        ${filters.technicianId ? Prisma.sql`AND wo."assignedToId" = ${filters.technicianId}` : Prisma.empty}
+      GROUP BY wo.status ORDER BY count DESC
     `
   );
   const byStatus: Record<string, number> = {};
@@ -134,14 +141,16 @@ async function generateWOSummary(filters: ReportFilters): Promise<ReportResult> 
   // By priority
   const byPriorityRows: any[] = await db.$queryRaw(
     Prisma.sql`
-      SELECT priority, COUNT(*)::int AS count
-      FROM work_orders
-      WHERE "companyId" = ${companyId} AND "deletedAt" IS NULL
-        ${filters.facilityId ? Prisma.sql`AND "facilityId" = ${filters.facilityId}` : Prisma.empty}
-        ${filters.dateFrom ? Prisma.sql`AND "createdAt" >= ${filters.dateFrom}` : Prisma.empty}
-        ${filters.dateTo ? Prisma.sql`AND "createdAt" <= ${filters.dateTo}` : Prisma.empty}
-        ${filters.technicianId ? Prisma.sql`AND "assignedToId" = ${filters.technicianId}` : Prisma.empty}
-      GROUP BY priority ORDER BY count DESC
+      SELECT wo.priority, COUNT(*)::int AS count
+      FROM work_orders wo
+      JOIN facilities f ON f.id = wo."facilityId" AND f."companyId" = wo."companyId"
+      WHERE wo."companyId" = ${companyId} AND wo."deletedAt" IS NULL
+        AND f."companyId" = ${companyId} AND f."deletedAt" IS NULL AND f."isActive" = true
+        ${filters.facilityId ? Prisma.sql`AND wo."facilityId" = ${filters.facilityId}` : Prisma.empty}
+        ${filters.dateFrom ? Prisma.sql`AND wo."createdAt" >= ${filters.dateFrom}` : Prisma.empty}
+        ${filters.dateTo ? Prisma.sql`AND wo."createdAt" <= ${filters.dateTo}` : Prisma.empty}
+        ${filters.technicianId ? Prisma.sql`AND wo."assignedToId" = ${filters.technicianId}` : Prisma.empty}
+      GROUP BY wo.priority ORDER BY count DESC
     `
   );
   const byPriority: Record<string, number> = {};
@@ -157,8 +166,10 @@ async function generateWOSummary(filters: ReportFilters): Promise<ReportResult> 
         COALESCE(AVG(EXTRACT(EPOCH FROM (wo."completedDate" - wo."createdAt")) / 3600) FILTER (WHERE wo.status = 'COMPLETED'), 0)::float AS "avgHours"
       FROM work_orders wo
       JOIN users u ON u.id = wo."assignedToId"
+      JOIN facilities f ON f.id = wo."facilityId" AND f."companyId" = wo."companyId"
       WHERE wo."companyId" = ${companyId} AND wo."deletedAt" IS NULL
         AND u."companyId" = ${companyId} AND u."deletedAt" IS NULL
+        AND f."companyId" = ${companyId} AND f."deletedAt" IS NULL AND f."isActive" = true
         ${filters.facilityId ? Prisma.sql`AND wo."facilityId" = ${filters.facilityId}` : Prisma.empty}
         ${filters.dateFrom ? Prisma.sql`AND wo."createdAt" >= ${filters.dateFrom}` : Prisma.empty}
         ${filters.dateTo ? Prisma.sql`AND wo."createdAt" <= ${filters.dateTo}` : Prisma.empty}
@@ -183,15 +194,17 @@ async function generateMaintenanceCost(filters: ReportFilters): Promise<ReportRe
   const costs: any[] = await db.$queryRaw(
     Prisma.sql`
       SELECT
-        COALESCE(SUM("totalCost"), 0)::float AS "totalCost",
-        COALESCE(SUM("laborCost"), 0)::float AS "laborCost",
-        COALESCE(SUM("partsSubtotal"), 0)::float AS "partsCost",
-        COALESCE(SUM("otherCost"), 0)::float AS "otherCost"
-      FROM work_orders
-      WHERE "companyId" = ${companyId} AND "deletedAt" IS NULL
-        ${filters.facilityId ? Prisma.sql`AND "facilityId" = ${filters.facilityId}` : Prisma.empty}
-        ${filters.dateFrom ? Prisma.sql`AND "createdAt" >= ${filters.dateFrom}` : Prisma.empty}
-        ${filters.dateTo ? Prisma.sql`AND "createdAt" <= ${filters.dateTo}` : Prisma.empty}
+        COALESCE(SUM(wo."totalCost"), 0)::float AS "totalCost",
+        COALESCE(SUM(wo."laborCost"), 0)::float AS "laborCost",
+        COALESCE(SUM(wo."partsSubtotal"), 0)::float AS "partsCost",
+        COALESCE(SUM(wo."otherCost"), 0)::float AS "otherCost"
+      FROM work_orders wo
+      JOIN facilities f ON f.id = wo."facilityId" AND f."companyId" = wo."companyId"
+      WHERE wo."companyId" = ${companyId} AND wo."deletedAt" IS NULL
+        AND f."companyId" = ${companyId} AND f."deletedAt" IS NULL AND f."isActive" = true
+        ${filters.facilityId ? Prisma.sql`AND wo."facilityId" = ${filters.facilityId}` : Prisma.empty}
+        ${filters.dateFrom ? Prisma.sql`AND wo."createdAt" >= ${filters.dateFrom}` : Prisma.empty}
+        ${filters.dateTo ? Prisma.sql`AND wo."createdAt" <= ${filters.dateTo}` : Prisma.empty}
     `
   );
   const { totalCost, laborCost, partsCost, otherCost } = costs[0] ?? { totalCost: 0, laborCost: 0, partsCost: 0, otherCost: 0 };
@@ -205,8 +218,10 @@ async function generateMaintenanceCost(filters: ReportFilters): Promise<ReportRe
         COUNT(*)::int AS "woCount"
       FROM work_orders wo
       JOIN parts p ON p.id = wo."partId"
+      JOIN facilities f ON f.id = wo."facilityId" AND f."companyId" = wo."companyId"
       WHERE wo."companyId" = ${companyId} AND wo."deletedAt" IS NULL
         AND p."companyId" = ${companyId} AND p."deletedAt" IS NULL
+        AND f."companyId" = ${companyId} AND f."deletedAt" IS NULL AND f."isActive" = true
         ${filters.facilityId ? Prisma.sql`AND wo."facilityId" = ${filters.facilityId}` : Prisma.empty}
         ${filters.dateFrom ? Prisma.sql`AND wo."createdAt" >= ${filters.dateFrom}` : Prisma.empty}
         ${filters.dateTo ? Prisma.sql`AND wo."createdAt" <= ${filters.dateTo}` : Prisma.empty}
@@ -218,14 +233,16 @@ async function generateMaintenanceCost(filters: ReportFilters): Promise<ReportRe
   const byMonth: any[] = await db.$queryRaw(
     Prisma.sql`
       SELECT
-        TO_CHAR("createdAt", 'YYYY-MM') AS month,
-        COALESCE(SUM("totalCost"), 0)::float AS cost
-      FROM work_orders
-      WHERE "companyId" = ${companyId} AND "deletedAt" IS NULL
-        ${filters.facilityId ? Prisma.sql`AND "facilityId" = ${filters.facilityId}` : Prisma.empty}
-        ${filters.dateFrom ? Prisma.sql`AND "createdAt" >= ${filters.dateFrom}` : Prisma.empty}
-        ${filters.dateTo ? Prisma.sql`AND "createdAt" <= ${filters.dateTo}` : Prisma.empty}
-      GROUP BY month ORDER BY month
+        TO_CHAR(wo."createdAt", 'YYYY-MM') AS month,
+        COALESCE(SUM(wo."totalCost"), 0)::float AS cost
+      FROM work_orders wo
+      JOIN facilities f ON f.id = wo."facilityId" AND f."companyId" = wo."companyId"
+      WHERE wo."companyId" = ${companyId} AND wo."deletedAt" IS NULL
+        AND f."companyId" = ${companyId} AND f."deletedAt" IS NULL AND f."isActive" = true
+        ${filters.facilityId ? Prisma.sql`AND wo."facilityId" = ${filters.facilityId}` : Prisma.empty}
+        ${filters.dateFrom ? Prisma.sql`AND wo."createdAt" >= ${filters.dateFrom}` : Prisma.empty}
+        ${filters.dateTo ? Prisma.sql`AND wo."createdAt" <= ${filters.dateTo}` : Prisma.empty}
+      GROUP BY TO_CHAR(wo."createdAt", 'YYYY-MM') ORDER BY month
     `
   );
 
@@ -333,8 +350,10 @@ async function generateSLAPerformance(filters: ReportFilters): Promise<ReportRes
           OR ws."resolvedAt" IS NOT NULL AND ws."resolvedAt" > ws."resolutionDeadline")::int AS "breachedSLA"
       FROM work_order_sla ws
       JOIN work_orders wo ON wo.id = ws."workOrderId"
+      JOIN facilities f ON f.id = wo."facilityId" AND f."companyId" = wo."companyId"
       WHERE ws."companyId" = ${companyId}
         AND wo."companyId" = ${companyId} AND wo."deletedAt" IS NULL
+        AND f."companyId" = ${companyId} AND f."deletedAt" IS NULL AND f."isActive" = true
         ${filters.facilityId ? Prisma.sql`AND wo."facilityId" = ${filters.facilityId}` : Prisma.empty}
         ${filters.dateFrom ? Prisma.sql`AND ws."createdAt" >= ${filters.dateFrom}` : Prisma.empty}
         ${filters.dateTo ? Prisma.sql`AND ws."createdAt" <= ${filters.dateTo}` : Prisma.empty}
@@ -353,8 +372,10 @@ async function generateSLAPerformance(filters: ReportFilters): Promise<ReportRes
         COALESCE(AVG(EXTRACT(EPOCH FROM (ws."resolvedAt" - ws."createdAt")) / 3600) FILTER (WHERE ws."resolvedAt" IS NOT NULL), 0)::float AS "avgResolutionTime"
       FROM work_order_sla ws
       JOIN work_orders wo ON wo.id = ws."workOrderId"
+      JOIN facilities f ON f.id = wo."facilityId" AND f."companyId" = wo."companyId"
       WHERE ws."companyId" = ${companyId}
         AND wo."companyId" = ${companyId} AND wo."deletedAt" IS NULL
+        AND f."companyId" = ${companyId} AND f."deletedAt" IS NULL AND f."isActive" = true
         ${filters.facilityId ? Prisma.sql`AND wo."facilityId" = ${filters.facilityId}` : Prisma.empty}
         ${filters.dateFrom ? Prisma.sql`AND ws."createdAt" >= ${filters.dateFrom}` : Prisma.empty}
         ${filters.dateTo ? Prisma.sql`AND ws."createdAt" <= ${filters.dateTo}` : Prisma.empty}
@@ -378,7 +399,7 @@ async function generateSLAPerformance(filters: ReportFilters): Promise<ReportRes
       JOIN facilities f ON f.id = wo."facilityId"
       WHERE ws."companyId" = ${companyId}
         AND wo."companyId" = ${companyId} AND wo."deletedAt" IS NULL
-        AND f."companyId" = ${companyId} AND f."deletedAt" IS NULL
+        AND f."companyId" = ${companyId} AND f."deletedAt" IS NULL AND f."isActive" = true
         ${filters.facilityId ? Prisma.sql`AND wo."facilityId" = ${filters.facilityId}` : Prisma.empty}
         ${filters.dateFrom ? Prisma.sql`AND ws."createdAt" >= ${filters.dateFrom}` : Prisma.empty}
         ${filters.dateTo ? Prisma.sql`AND ws."createdAt" <= ${filters.dateTo}` : Prisma.empty}
@@ -401,7 +422,13 @@ async function generateEquipmentHealth(filters: ReportFilters): Promise<ReportRe
   const allParts = await db.part.findMany({
     where: {
       deletedAt: null,
-      ...(filters.facilityId ? { system: { facilityId: filters.facilityId } } : {}),
+      system: {
+        is: {
+          deletedAt: null,
+          ...(filters.facilityId ? { facilityId: filters.facilityId } : {}),
+          facility: { is: { deletedAt: null, isActive: true } },
+        },
+      },
     },
     select: { id: true, name: true, criticality: true },
   });
@@ -410,14 +437,16 @@ async function generateEquipmentHealth(filters: ReportFilters): Promise<ReportRe
   // Parts with active (non-completed, non-cancelled) work orders
   const activeWOs: any[] = await db.$queryRaw(
     Prisma.sql`
-      SELECT DISTINCT "partId"
-      FROM work_orders
-      WHERE "companyId" = ${companyId} AND "deletedAt" IS NULL
-        AND status NOT IN ('COMPLETED', 'CANCELLED')
-        AND "partId" IS NOT NULL
-        ${filters.facilityId ? Prisma.sql`AND "facilityId" = ${filters.facilityId}` : Prisma.empty}
-        ${filters.dateFrom ? Prisma.sql`AND "createdAt" >= ${filters.dateFrom}` : Prisma.empty}
-        ${filters.dateTo ? Prisma.sql`AND "createdAt" <= ${filters.dateTo}` : Prisma.empty}
+      SELECT DISTINCT wo."partId"
+      FROM work_orders wo
+      JOIN facilities f ON f.id = wo."facilityId" AND f."companyId" = wo."companyId"
+      WHERE wo."companyId" = ${companyId} AND wo."deletedAt" IS NULL
+        AND f."companyId" = ${companyId} AND f."deletedAt" IS NULL AND f."isActive" = true
+        AND wo.status NOT IN ('COMPLETED', 'CANCELLED')
+        AND wo."partId" IS NOT NULL
+        ${filters.facilityId ? Prisma.sql`AND wo."facilityId" = ${filters.facilityId}` : Prisma.empty}
+        ${filters.dateFrom ? Prisma.sql`AND wo."createdAt" >= ${filters.dateFrom}` : Prisma.empty}
+        ${filters.dateTo ? Prisma.sql`AND wo."createdAt" <= ${filters.dateTo}` : Prisma.empty}
     `
   );
   const withActiveWOs = activeWOs.length;
@@ -433,8 +462,10 @@ async function generateEquipmentHealth(filters: ReportFilters): Promise<ReportRe
         MAX(wo."createdAt") AS "lastFailure"
       FROM work_orders wo
       JOIN parts p ON p.id = wo."partId"
+      JOIN facilities f ON f.id = wo."facilityId" AND f."companyId" = wo."companyId"
       WHERE wo."companyId" = ${companyId} AND wo."deletedAt" IS NULL
         AND p."companyId" = ${companyId} AND p."deletedAt" IS NULL
+        AND f."companyId" = ${companyId} AND f."deletedAt" IS NULL AND f."isActive" = true
         AND wo.type = 'CORRECTIVE' AND wo."partId" IS NOT NULL
         ${filters.facilityId ? Prisma.sql`AND wo."facilityId" = ${filters.facilityId}` : Prisma.empty}
         ${filters.dateFrom ? Prisma.sql`AND wo."createdAt" >= ${filters.dateFrom}` : Prisma.empty}
@@ -448,15 +479,17 @@ async function generateEquipmentHealth(filters: ReportFilters): Promise<ReportRe
     Prisma.sql`
       WITH ordered_wo AS (
         SELECT
-          "partId",
-          "createdAt",
-          LAG("createdAt") OVER (PARTITION BY "partId" ORDER BY "createdAt") AS prev
-        FROM work_orders
-        WHERE "companyId" = ${companyId} AND "deletedAt" IS NULL
-          AND type = 'CORRECTIVE' AND "partId" IS NOT NULL
-          ${filters.facilityId ? Prisma.sql`AND "facilityId" = ${filters.facilityId}` : Prisma.empty}
-          ${filters.dateFrom ? Prisma.sql`AND "createdAt" >= ${filters.dateFrom}` : Prisma.empty}
-          ${filters.dateTo ? Prisma.sql`AND "createdAt" <= ${filters.dateTo}` : Prisma.empty}
+          wo."partId",
+          wo."createdAt",
+          LAG(wo."createdAt") OVER (PARTITION BY wo."partId" ORDER BY wo."createdAt") AS prev
+        FROM work_orders wo
+        JOIN facilities f ON f.id = wo."facilityId" AND f."companyId" = wo."companyId"
+        WHERE wo."companyId" = ${companyId} AND wo."deletedAt" IS NULL
+          AND f."companyId" = ${companyId} AND f."deletedAt" IS NULL AND f."isActive" = true
+          AND wo.type = 'CORRECTIVE' AND wo."partId" IS NOT NULL
+          ${filters.facilityId ? Prisma.sql`AND wo."facilityId" = ${filters.facilityId}` : Prisma.empty}
+          ${filters.dateFrom ? Prisma.sql`AND wo."createdAt" >= ${filters.dateFrom}` : Prisma.empty}
+          ${filters.dateTo ? Prisma.sql`AND wo."createdAt" <= ${filters.dateTo}` : Prisma.empty}
       )
       SELECT COALESCE(AVG(EXTRACT(EPOCH FROM ("createdAt" - prev)) / 86400), 0)::float AS "avgMTBF"
       FROM ordered_wo WHERE prev IS NOT NULL
