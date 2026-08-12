@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Joyride, type Step, type Locale, type EventData, type Options } from 'react-joyride';
+import {
+    Joyride,
+    type Step,
+    type Locale,
+    type EventData,
+    type Options,
+    type TooltipRenderProps,
+} from 'react-joyride';
 import { tourSteps, joyrideLocale } from './tourSteps';
 import { useOnboarding } from '../../hooks/useOnboarding';
 
@@ -39,6 +46,44 @@ const EVENTS = {
 interface OnboardingTourProps {
     run?: boolean;
     onComplete?: () => void;
+}
+
+function AccessibleOnboardingTooltip({
+    backProps,
+    index,
+    isLastStep,
+    primaryProps,
+    skipProps,
+    step,
+    tooltipProps,
+}: TooltipRenderProps) {
+    return (
+        <section
+            {...tooltipProps}
+            aria-labelledby="neryth-onboarding-title"
+            aria-describedby="neryth-onboarding-content"
+            className="w-[min(400px,calc(100vw-32px))] overflow-hidden rounded-xl border border-n-border bg-n-panel p-5 text-n-text"
+            style={{ isolation: 'isolate' }}
+        >
+            {step.title && (
+                <h2 id="neryth-onboarding-title" className="text-lg font-semibold text-n-text">
+                    {step.title}
+                </h2>
+            )}
+            <div id="neryth-onboarding-content" className="mt-2 text-sm leading-6 text-n-text">
+                {step.content}
+            </div>
+            <div className="mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-n-border pt-4">
+                {!isLastStep && (
+                    <button type="button" {...skipProps} className="btn-ghost min-h-11 px-3 text-sm" />
+                )}
+                {index > 0 && (
+                    <button type="button" {...backProps} className="btn-secondary min-h-11 px-3 text-sm" />
+                )}
+                <button type="button" {...primaryProps} className="btn-primary min-h-11 px-4 text-sm" />
+            </div>
+        </section>
+    );
 }
 
 export default function OnboardingTour({ run: runProp, onComplete }: OnboardingTourProps) {
@@ -248,8 +293,12 @@ export default function OnboardingTour({ run: runProp, onComplete }: OnboardingT
             steps={steps}
             scrollToFirstStep
             locale={locale}
+            tooltipComponent={AccessibleOnboardingTooltip}
             options={joyrideOptions}
             styles={{
+                floater: {
+                    filter: 'none',
+                },
                 tooltip: {
                     backgroundColor: 'rgb(var(--n-panel))',
                     borderRadius: '12px',
