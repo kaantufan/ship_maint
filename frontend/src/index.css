@@ -51,6 +51,8 @@
     /* #92400E — light warning chips üzerinde WCAG AA */
     --n-crit: 220 38 38;
     --n-ok: 15 157 110;
+    --n-ok-strong: 4 120 87;
+    /* #047857 — AA text on the soft success tint */
 
     --color-brand-50: 236 254 255;
     --color-brand-100: 207 250 254;
@@ -137,6 +139,7 @@
     /* #FB7185 - Rose 400 */
     --n-ok: 52 211 153;
     /* #34D399 - Emerald 400 */
+    --n-ok-strong: 52 211 153;
 
     --color-brand-950: 207 250 254;
     --color-brand-900: 165 243 252;
@@ -672,7 +675,7 @@ select option {
 
 .badge-success {
     @apply badge;
-    color: rgb(var(--n-ok));
+    color: rgb(var(--n-ok-strong));
     background: rgb(var(--n-ok) / 0.1);
     border-color: rgb(var(--n-ok) / 0.35);
 }
@@ -1068,6 +1071,7 @@ select option {
     --n-warn: 146 64 14;
     --n-crit: 220 38 38;
     --n-ok: 15 157 110;
+    --n-ok-strong: 4 120 87;
     --n-inset: inset 0 2px 5px rgba(20, 36, 56, 0.10);
     --n-stroke-soft: rgba(20, 36, 56, 0.12);
     --n-shadow-panel: none;

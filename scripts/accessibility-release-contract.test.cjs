@@ -17,6 +17,30 @@ const frontendStyles = fs.readFileSync(
   'utf8',
 );
 
+const lightTheme = frontendStyles.match(/:root\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+const lightToken = (name) => {
+  const value = lightTheme.match(new RegExp(`--${name}:\\s*(\\d+)\\s+(\\d+)\\s+(\\d+)\\s*;`));
+  assert.ok(value, `light theme token --${name} is missing or is not an RGB triplet`);
+  return value.slice(1).map(Number);
+};
+const composite = (foreground, background, alpha) => foreground.map((channel, index) => (
+  (channel * alpha) + (background[index] * (1 - alpha))
+));
+const luminance = (rgb) => {
+  const [red, green, blue] = rgb.map((channel) => {
+    const normalized = channel / 255;
+    return normalized <= 0.04045
+      ? normalized / 12.92
+      : ((normalized + 0.055) / 1.055) ** 2.4;
+  });
+  return (0.2126 * red) + (0.7152 * green) + (0.0722 * blue);
+};
+const contrast = (first, second) => {
+  const lighter = Math.max(luminance(first), luminance(second));
+  const darker = Math.min(luminance(first), luminance(second));
+  return (lighter + 0.05) / (darker + 0.05);
+};
+
 test('release manifest requires all RTL and accessibility browser journeys to pass', () => {
   const group = manifest.groups.find((candidate) => (
     candidate.phase === 'full'
@@ -51,4 +75,16 @@ test('authenticated header keeps breadcrumb contrast on an opaque theme surface'
     assert.match(rule, /background-color:\s*rgb\(var\(--n-bg-0\)\)\s*;/);
     assert.doesNotMatch(rule, /background(?:-color)?:[^;]*\/[\s]*0?\./);
   }
+});
+
+test('light success badges retain AA text contrast on their semantic tint', () => {
+  const surface = lightToken('n-panel');
+  const success = lightToken('n-ok');
+  const successText = lightToken('n-ok-strong');
+  const tintedSurface = composite(success, surface, 0.1);
+
+  assert.ok(
+    contrast(successText, tintedSurface) >= 4.5,
+    'success badge text must retain at least 4.5:1 contrast on its tinted surface',
+  );
 });
