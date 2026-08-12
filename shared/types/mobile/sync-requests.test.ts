@@ -171,6 +171,8 @@ describe('mobile Task 4 request contracts', () => {
     const initRequest = {
       protocolVersion: 2,
       schemaVersion: 1,
+      clientEvidenceId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      idempotencyKey: 'evidence-upload-00000001',
       facilityId: IDS.facilityId,
       entityType: 'workOrder',
       entityId: IDS.entityId,
