@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { UserRole } from '@prisma/client';
+import { UserRole, WorkOrderStatus } from '@prisma/client';
 import {
     createWorkOrder,
     updateWorkOrder,
@@ -14,9 +14,12 @@ import {
     OptimisticLockError,
     InvalidStatusTransitionError,
     BusinessRuleError,
+    WorkOrderCompletionRequiredError,
+    WorkOrderAuthorizationError,
     CreateWorkOrderInput,
     UpdateWorkOrderInput,
     CompleteWorkOrderInput,
+    addWorkOrderChecklistItem,
 } from './workOrderService';
 import { buildWorkOrder } from '../__tests__/helpers/factories';
 import { createNotification } from '../utils/notifications';
@@ -42,6 +45,15 @@ function createMockDb() {
             update: vi.fn().mockResolvedValue({}),
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
             count: vi.fn().mockResolvedValue(0),
+        },
+        workOrderChecklist: {
+            findFirst: vi.fn().mockResolvedValue(null),
+            create: vi.fn().mockResolvedValue({}),
+            update: vi.fn().mockResolvedValue({}),
+            deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+        },
+        timeEntry: {
+            findFirst: vi.fn().mockResolvedValue(null),
         },
         facility: {
             findFirst: vi.fn().mockResolvedValue(null),
@@ -602,12 +614,12 @@ describe('changeWorkOrderStatus', () => {
         ).rejects.toThrow(OptimisticLockError);
     });
 
-    it('throws InvalidStatusTransitionError for DRAFT -> COMPLETED', async () => {
+    it('routes DRAFT -> COMPLETED through the guarded completion workflow', async () => {
         db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'DRAFT', version: 0 }));
 
         await expect(
             changeWorkOrderStatus(db, 'wo-1', 'COMPLETED' as any, 0, testUser)
-        ).rejects.toThrow(InvalidStatusTransitionError);
+        ).rejects.toThrow(WorkOrderCompletionRequiredError);
     });
 
     it('throws InvalidStatusTransitionError for COMPLETED -> OPEN', async () => {
@@ -653,15 +665,14 @@ describe('changeWorkOrderStatus', () => {
         expect(db.workOrder.updateMany).toHaveBeenCalled();
     });
 
-    it('sets completedDate and completedById when transitioning to COMPLETED', async () => {
+    it('does not let the generic status command write completion fields', async () => {
         const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 2 });
         db.workOrder.findFirst.mockResolvedValue(existing);
 
-        await changeWorkOrderStatus(db, existing.id, 'COMPLETED' as any, 2, testUser);
+        await expect(changeWorkOrderStatus(db, existing.id, WorkOrderStatus.COMPLETED, 2, testUser))
+            .rejects.toThrow(WorkOrderCompletionRequiredError);
 
-        const updateCall = db.workOrder.updateMany.mock.calls[0][0];
-        expect(updateCall.data.completedDate).toBeInstanceOf(Date);
-        expect(updateCall.data.completedById).toBe(testUser.id);
+        expect(db.workOrder.updateMany).not.toHaveBeenCalled();
     });
 
     it('does not set completedDate for non-COMPLETED transitions', async () => {
@@ -713,6 +724,14 @@ describe('completeWorkOrder', () => {
 
     beforeEach(() => {
         db = createMockDb();
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+        db.user.findFirst.mockResolvedValue({
+            id: testUser.id,
+            name: 'Admin user',
+            role: UserRole.ADMIN,
+            isActive: true,
+            deletedAt: null,
+        });
     });
 
     it('throws BusinessRuleError when work order not found', async () => {
@@ -753,6 +772,7 @@ describe('completeWorkOrder', () => {
         const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 2, partId: null });
         db.workOrder.findFirst
             .mockResolvedValueOnce(existing)
+            .mockResolvedValueOnce({ ...existing, checklist: [] })
             .mockResolvedValueOnce({ ...existing, status: 'COMPLETED', actualHours: 6, version: 3 });
 
         const result = await completeWorkOrder(
@@ -852,6 +872,76 @@ describe('completeWorkOrder', () => {
                 version: 1,
             }),
         }));
+    });
+
+    it('rechecks the live actor role before completing inside the transaction', async () => {
+        const existing = buildWorkOrder({
+            status: 'IN_PROGRESS',
+            version: 1,
+            facilityId: 'facility-1',
+            partId: null,
+        });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.user.findFirst.mockResolvedValue({
+            id: testUser.id,
+            role: UserRole.VIEWER,
+            isActive: true,
+            deletedAt: null,
+            name: 'Downgraded user',
+        });
+
+        await expect(completeWorkOrder(db, existing.id, { version: 1 }, testUser))
+            .rejects.toBeInstanceOf(WorkOrderAuthorizationError);
+
+        expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+        expect(db.maintenanceRecord.create).not.toHaveBeenCalled();
+    });
+
+    it('rechecks that the facility is active before completing inside the transaction', async () => {
+        const existing = buildWorkOrder({
+            status: 'IN_PROGRESS',
+            version: 1,
+            facilityId: 'facility-1',
+            partId: null,
+        });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.user.findFirst.mockResolvedValue({
+            id: testUser.id,
+            role: UserRole.ADMIN,
+            isActive: true,
+            deletedAt: null,
+            name: 'Admin user',
+        });
+        db.facility.findFirst.mockResolvedValue(null);
+
+        await expect(completeWorkOrder(db, existing.id, { version: 1 }, testUser))
+            .rejects.toBeInstanceOf(WorkOrderAuthorizationError);
+
+        expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+        expect(db.maintenanceRecord.create).not.toHaveBeenCalled();
+    });
+});
+
+describe('work-order checklist execution boundary', () => {
+    it('does not add a checklist item after a work order is completed', async () => {
+        const db = createMockDb();
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({
+            status: 'COMPLETED',
+            facilityId: 'facility-1',
+        }));
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+        db.user.findFirst.mockResolvedValue({
+            id: testUser.id,
+            name: 'Admin user',
+            role: UserRole.ADMIN,
+            isActive: true,
+            deletedAt: null,
+        });
+
+        await expect(addWorkOrderChecklistItem(db, 'wo-1', 'Late requirement', testUser))
+            .rejects.toThrow('Cannot modify checklist on completed or cancelled work order');
+
+        expect(db.workOrderChecklist.create).not.toHaveBeenCalled();
     });
 });
 

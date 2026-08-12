@@ -66,10 +66,133 @@ export class BusinessRuleError extends Error {
     }
 }
 
+export class WorkOrderCompletionRequiredError extends BusinessRuleError {
+    readonly code = 'WORK_ORDER_COMPLETION_REQUIRED';
+
+    constructor(message = 'Use the completion workflow to complete a work order') {
+        super(message);
+        this.name = 'WorkOrderCompletionRequiredError';
+    }
+}
+
+export class WorkOrderAuthorizationError extends BusinessRuleError {
+    readonly code = 'WORK_ORDER_FORBIDDEN';
+
+    constructor(message = 'Work order completion access denied') {
+        super(message);
+        this.name = 'WorkOrderAuthorizationError';
+    }
+}
+
 type WorkOrderActor = { id: string; companyId: string; role: UserRole };
+type WorkOrderExecutionActor = Pick<WorkOrderActor, 'id' | 'companyId'> &
+    Partial<Pick<WorkOrderActor, 'role'>>;
+type WorkOrderTransactionClient = Omit<
+    TenantPrismaClient,
+    '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'
+>;
 
 const isAdminRole = (role: UserRole): boolean =>
     role === UserRole.SUPER_ADMIN || role === UserRole.ADMIN;
+
+const WORK_EXECUTION_ROLES = new Set<UserRole>([
+    UserRole.TECHNICIAN,
+    UserRole.MANAGER,
+    UserRole.ADMIN,
+    UserRole.SUPER_ADMIN,
+]);
+
+async function lockAuthorizedWorkOrderExecution(
+    tx: WorkOrderTransactionClient,
+    id: string,
+    user: WorkOrderExecutionActor,
+) {
+    await tx.$queryRaw`
+        SELECT pg_advisory_xact_lock(
+            hashtextextended(${user.companyId} || ':work-execution:' || ${id}, 0)
+        )::text AS "lock"
+    `;
+    await tx.$queryRaw`
+        SELECT "id"
+        FROM "work_orders"
+        WHERE "id" = ${id}
+          AND "companyId" = ${user.companyId}
+        FOR UPDATE
+    `;
+    const liveWorkOrder = await tx.workOrder.findFirst({
+        where: { id, companyId: user.companyId, deletedAt: null },
+        include: { part: true, checklist: true },
+    });
+    if (!liveWorkOrder) throw new BusinessRuleError('Work order not found');
+
+    if (liveWorkOrder.facilityId) {
+        await tx.$queryRaw`
+            SELECT "id"
+            FROM "facilities"
+            WHERE "id" = ${liveWorkOrder.facilityId}
+              AND "companyId" = ${user.companyId}
+            FOR UPDATE
+        `;
+        const liveFacility = await tx.facility.findFirst({
+            where: {
+                id: liveWorkOrder.facilityId,
+                isActive: true,
+                deletedAt: null,
+            },
+            select: { id: true },
+        });
+        if (!liveFacility) throw new WorkOrderAuthorizationError();
+    }
+
+    await tx.$queryRaw`
+        SELECT "id"
+        FROM "users"
+        WHERE "id" = ${user.id}
+          AND "companyId" = ${user.companyId}
+        FOR UPDATE
+    `;
+    const liveActor = await tx.user.findFirst({
+        where: {
+            id: user.id,
+            status: 'APPROVED',
+            isActive: true,
+            deletedAt: null,
+        },
+        select: { id: true, name: true, role: true },
+    });
+    if (!liveActor || !WORK_EXECUTION_ROLES.has(liveActor.role)) {
+        throw new WorkOrderAuthorizationError();
+    }
+
+    if (!isAdminRole(liveActor.role)) {
+        if (!liveWorkOrder.facilityId) throw new WorkOrderAuthorizationError();
+        await tx.$queryRaw`
+            SELECT "id"
+            FROM "facility_assignments"
+            WHERE "companyId" = ${user.companyId}
+              AND "facilityId" = ${liveWorkOrder.facilityId}
+              AND "userId" = ${user.id}
+            FOR UPDATE
+        `;
+        const liveAssignment = await tx.facilityAssignment.findFirst({
+            where: {
+                companyId: user.companyId,
+                facilityId: liveWorkOrder.facilityId,
+                userId: user.id,
+            },
+            select: { id: true },
+        });
+        if (!liveAssignment) throw new WorkOrderAuthorizationError();
+    }
+
+    return { liveWorkOrder, liveActor };
+}
+
+function assertChecklistMutable(status: WorkOrderStatus): void {
+    if (status === WorkOrderStatus.COMPLETED || status === WorkOrderStatus.CANCELLED) {
+        throw new BusinessRuleError('Cannot modify checklist on completed or cancelled work order');
+    }
+}
 
 /**
  * Validate both authorization and referential consistency for client-supplied
@@ -453,6 +576,9 @@ export async function changeWorkOrderStatus(
     expectedVersion: number,
     user: { id: string; companyId: string }
 ) {
+    if (newStatus === 'COMPLETED') {
+        throw new WorkOrderCompletionRequiredError();
+    }
     const existing = await db.workOrder.findFirst({
         where: { id, deletedAt: null },
         include: { part: true }
@@ -476,13 +602,6 @@ export async function changeWorkOrderStatus(
         status: newStatus,
         version: { increment: 1 }
     };
-
-    if (newStatus === 'COMPLETED') {
-        const completor = await db.user.findFirst({ where: { id: user.id }, select: { name: true } });
-        updateData.completedDate = new Date();
-        updateData.completedById = user.id;
-        updateData.completedByNameSnapshot = completor?.name ?? null;
-    }
 
     const updated = await db.$transaction(async (tx: any) => {
         const claimed = await tx.workOrder.updateMany({
@@ -510,17 +629,6 @@ export async function changeWorkOrderStatus(
     });
 
     // Notify creator when completed by someone else
-    if (newStatus === 'COMPLETED' && existing.createdById && existing.createdById !== user.id) {
-        sendNotificationSafe(
-            existing.createdById,
-            'WORK_ORDER_COMPLETED',
-            'Work Order Completed',
-            `${existing.workOrderNumber} - ${existing.title}`,
-            { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
-            user.companyId
-        );
-    }
-
     return updated;
 }
 
@@ -536,7 +644,7 @@ export async function completeWorkOrder(
     db: TenantPrismaClient,
     id: string,
     input: CompleteWorkOrderInput,
-    user: { id: string; companyId: string }
+    user: WorkOrderExecutionActor
 ) {
     const existing = await db.workOrder.findFirst({
         where: { id, deletedAt: null },
@@ -555,21 +663,41 @@ export async function completeWorkOrder(
         throw new OptimisticLockError();
     }
 
-    // Atomic transaction: maintenance record + work order update
+    // Atomic transaction: completion validation + maintenance record + work order update.
     const result = await db.$transaction(async (tx: any) => {
+        const { liveWorkOrder, liveActor } = await lockAuthorizedWorkOrderExecution(tx, id, user);
+
+        if (liveWorkOrder.status !== 'IN_PROGRESS') {
+            throw new BusinessRuleError('Work order must be IN_PROGRESS to complete');
+        }
+        if (liveWorkOrder.version !== input.version) throw new OptimisticLockError();
+        if ((liveWorkOrder.checklist ?? []).some((item: { isCompleted: boolean }) => !item.isCompleted)) {
+            throw new WorkOrderCompletionRequiredError(
+                'Complete every checklist item before completing the work order'
+            );
+        }
+        const activeTimer = await tx.timeEntry.findFirst({
+            where: { workOrderId: id, companyId: user.companyId, endTime: null },
+            select: { id: true },
+        });
+        if (activeTimer) {
+            throw new WorkOrderCompletionRequiredError(
+                'Stop every active timer before completing the work order'
+            );
+        }
+
         let maintenanceRecordId: string | null = null;
 
         // Create maintenance record if part is linked
-        if (existing.partId) {
-            const performer = await tx.user.findFirst({ where: { id: user.id }, select: { name: true } });
+        if (liveWorkOrder.partId) {
             const record = await tx.maintenanceRecord.create({
                 data: {
-                    partId: existing.partId,
+                    partId: liveWorkOrder.partId,
                     performedDate: new Date(),
-                    workDescription: input.workDescription || existing.title,
-                    notes: input.notes || existing.description,
+                    workDescription: input.workDescription || liveWorkOrder.title,
+                    notes: input.notes || liveWorkOrder.description,
                     performedById: user.id,
-                    performedByNameSnapshot: performer?.name ?? null,
+                    performedByNameSnapshot: liveActor.name,
                     status: 'PENDING',
                     companyId: user.companyId
                 }
@@ -578,8 +706,6 @@ export async function completeWorkOrder(
         }
 
         // Snapshot of completor
-        const completor = await tx.user.findFirst({ where: { id: user.id }, select: { name: true } });
-
         // Claim exactly the version and status that were validated above.
         // A loser throws so its just-created maintenance record is rolled back.
         const claimed = await tx.workOrder.updateMany({
@@ -594,9 +720,9 @@ export async function completeWorkOrder(
                 status: 'COMPLETED',
                 completedDate: new Date(),
                 completedById: user.id,
-                completedByNameSnapshot: completor?.name ?? null,
+                completedByNameSnapshot: liveActor.name,
                 actualHours: input.actualHours ? parseFloat(String(input.actualHours)) : null,
-                notes: input.notes || existing.notes,
+                notes: input.notes || liveWorkOrder.notes,
                 maintenanceRecordId,
                 version: { increment: 1 }
             }
@@ -629,6 +755,74 @@ export async function completeWorkOrder(
     }
 
     return result;
+}
+
+export async function addWorkOrderChecklistItem(
+    db: TenantPrismaClient,
+    workOrderId: string,
+    description: string,
+    user: WorkOrderExecutionActor,
+) {
+    return db.$transaction(async (tx) => {
+        const { liveWorkOrder } = await lockAuthorizedWorkOrderExecution(tx, workOrderId, user);
+        assertChecklistMutable(liveWorkOrder.status);
+        const maxSort = await tx.workOrderChecklist.findFirst({
+            where: { workOrderId },
+            orderBy: { sortOrder: 'desc' },
+            select: { sortOrder: true },
+        });
+        return tx.workOrderChecklist.create({
+            data: {
+                description,
+                sortOrder: (maxSort?.sortOrder || 0) + 1,
+                workOrderId,
+                companyId: user.companyId,
+            },
+        });
+    });
+}
+
+export async function toggleWorkOrderChecklistItem(
+    db: TenantPrismaClient,
+    workOrderId: string,
+    checklistId: string,
+    user: WorkOrderExecutionActor,
+) {
+    return db.$transaction(async (tx) => {
+        const { liveWorkOrder, liveActor } = await lockAuthorizedWorkOrderExecution(tx, workOrderId, user);
+        assertChecklistMutable(liveWorkOrder.status);
+        const item = await tx.workOrderChecklist.findFirst({
+            where: { id: checklistId, workOrderId },
+        });
+        if (!item) throw new BusinessRuleError('Checklist item not found');
+        return tx.workOrderChecklist.update({
+            where: { id: checklistId },
+            data: {
+                isCompleted: !item.isCompleted,
+                completedById: !item.isCompleted ? user.id : null,
+                completedByNameSnapshot: !item.isCompleted ? liveActor.name : null,
+                completedAt: !item.isCompleted ? new Date() : null,
+            },
+            include: { completedBy: { select: { id: true, name: true } } },
+        });
+    });
+}
+
+export async function deleteWorkOrderChecklistItem(
+    db: TenantPrismaClient,
+    workOrderId: string,
+    checklistId: string,
+    user: WorkOrderExecutionActor,
+) {
+    return db.$transaction(async (tx) => {
+        const { liveWorkOrder } = await lockAuthorizedWorkOrderExecution(tx, workOrderId, user);
+        assertChecklistMutable(liveWorkOrder.status);
+        const deleted = await tx.workOrderChecklist.deleteMany({
+            where: { id: checklistId, workOrderId },
+        });
+        if (deleted.count === 0) throw new BusinessRuleError('Checklist item not found');
+        return deleted;
+    });
 }
 
 /**

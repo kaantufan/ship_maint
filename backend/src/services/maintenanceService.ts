@@ -163,6 +163,16 @@ async function lockMaintenanceRecord(
     await (tx as any).$queryRaw`SELECT "id" FROM "maintenance_records" WHERE "id" = ${recordId} AND "companyId" = ${companyId} FOR UPDATE`;
 }
 
+/**
+ * Maintenance intervals are elapsed-day contracts, not calendar-month rules.
+ * UTC arithmetic keeps the stored instant stable across host timezones and DST.
+ */
+export function calculateNextMaintenanceDate(performedDate: Date, intervalDays: number): Date {
+    const nextDate = new Date(performedDate.getTime());
+    nextDate.setUTCDate(nextDate.getUTCDate() + intervalDays);
+    return nextDate;
+}
+
 // ─── Service ───────────────────────────────────────────────────────────
 
 /**
@@ -411,8 +421,10 @@ export async function reviewMaintenanceRecord(
 
         if (input.status === 'APPROVED') {
             const part = existing.part;
-            const nextDate = new Date(existing.performedDate);
-            nextDate.setDate(nextDate.getDate() + part.maintenanceIntervalDays);
+            const nextDate = calculateNextMaintenanceDate(
+                existing.performedDate,
+                part.maintenanceIntervalDays,
+            );
             const partUpdateData: any = {
                 lastMaintenanceDate: existing.performedDate,
                 nextMaintenanceDate: nextDate,
@@ -452,8 +464,10 @@ export async function reviewMaintenanceRecord(
         if (input.status === 'REJECTED') {
             const part = existing.part;
             if (part.lastMaintenanceDate) {
-                const correctedNextDate = new Date(part.lastMaintenanceDate);
-                correctedNextDate.setDate(correctedNextDate.getDate() + part.maintenanceIntervalDays);
+                const correctedNextDate = calculateNextMaintenanceDate(
+                    part.lastMaintenanceDate,
+                    part.maintenanceIntervalDays,
+                );
                 const rejectedPartUpdate = await tx.part.updateMany({
                     where: {
                         id: existing.partId,

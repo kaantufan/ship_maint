@@ -50,6 +50,9 @@ describe('QR code routes', () => {
 
     it('returns tenant-scoped facility label data from the labels handler', async () => {
         const db = {
+            facilityAssignment: {
+                findMany: vi.fn().mockResolvedValue([{ facilityId: 'facility-1' }]),
+            },
             facility: {
                 findFirst: vi.fn().mockResolvedValue({ id: 'facility-1', name: 'Plant A', identifier: 'A-1' }),
             },
@@ -59,7 +62,7 @@ describe('QR code routes', () => {
         };
         vi.mocked(getTenantPrisma).mockReturnValue(db as never);
         const req = {
-            user: { companyId: 'company-1' },
+            user: { id: 'user-1', companyId: 'company-1', role: 'MANAGER' },
             params: { facilityId: 'facility-1' },
         };
         const res = {
@@ -70,8 +73,8 @@ describe('QR code routes', () => {
         await routeHandler('/labels/:facilityId')(req, res);
 
         expect(getTenantPrisma).toHaveBeenCalledWith('company-1');
-        expect(db.facility.findFirst).toHaveBeenCalledWith({
-            where: { id: 'facility-1' },
+        expect(db.facility.findFirst).toHaveBeenLastCalledWith({
+            where: { id: 'facility-1', isActive: true, deletedAt: null },
             select: { id: true, name: true, identifier: true },
         });
         expect(db.system.findMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -84,5 +87,35 @@ describe('QR code routes', () => {
             facility: { id: 'facility-1', name: 'Plant A', identifier: 'A-1' },
             totalCount: 1,
         }));
+    });
+
+    it('returns nondisclosing not-found for a foreign-facility label request', async () => {
+        const db = {
+            facilityAssignment: {
+                findMany: vi.fn().mockResolvedValue([{ facilityId: 'facility-assigned' }]),
+            },
+            facility: { findFirst: vi.fn().mockResolvedValue(null) },
+            company: { findFirst: vi.fn() },
+            system: { findMany: vi.fn() },
+            part: { findMany: vi.fn() },
+        };
+        vi.mocked(getTenantPrisma).mockReturnValue(db as never);
+        const req = {
+            user: { id: 'user-1', companyId: 'company-1', role: 'VIEWER' },
+            params: { facilityId: 'facility-foreign' },
+        };
+        const res = {
+            json: vi.fn(),
+            status: vi.fn().mockReturnThis(),
+        };
+
+        await routeHandler('/labels/:facilityId')(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(404);
+        expect(res.json).toHaveBeenCalledWith({
+            error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
+        });
+        expect(db.system.findMany).not.toHaveBeenCalled();
+        expect(db.part.findMany).not.toHaveBeenCalled();
     });
 });
