@@ -66,10 +66,12 @@ export default function RequireCapability({
     // authoritative snapshot explicitly instead of accidentally fail-open.
     if (isLoading || isFetching) {
         return (
-            <div role="status" aria-busy="true" className="min-h-16">
-                <h1 className="sr-only">{t('common.loading')}</h1>
-                <span className="sr-only">{t('common.loading')}</span>
-            </div>
+            <div
+                role="status"
+                aria-busy="true"
+                aria-label={t('common.loading')}
+                className="min-h-16"
+            />
         );
     }
     if (!item || hasAuthoritativeSnapshot !== true) {
