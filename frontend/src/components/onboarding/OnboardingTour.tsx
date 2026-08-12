@@ -251,6 +251,12 @@ export default function OnboardingTour({ run: runProp, onComplete }: OnboardingT
                     fontWeight: 600,
                     marginBottom: '8px',
                 },
+                tooltipContainer: {
+                    // The close button is an absolute 44px target. Keep both
+                    // title and body outside its hit area so axe can resolve
+                    // their opaque tooltip background deterministically.
+                    paddingInline: '44px',
+                },
                 tooltipContent: {
                     fontSize: '14px',
                     lineHeight: '1.5',

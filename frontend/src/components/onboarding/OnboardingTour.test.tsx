@@ -65,6 +65,7 @@ describe('OnboardingTour lifecycle', () => {
         expect(screen.getByTestId('joyride')).toHaveAttribute('data-run', 'false');
         expect(state.props.steps).toHaveLength(5);
         expect(state.props.locale.next).toBe('onboarding.buttons.next');
+        expect(state.props.styles.tooltipContainer.paddingInline).toBe('44px');
 
         act(() => vi.advanceTimersByTime(500));
         expect(screen.getByTestId('joyride')).toHaveAttribute('data-run', 'true');
