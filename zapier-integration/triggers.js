@@ -1,3 +1,10 @@
+function withStableDedupeId(payload, fallbackKeys) {
+  const id = [payload.id, payload.eventId, ...fallbackKeys.map((key) => payload[key])]
+    .find((value) => typeof value === 'string' && value.trim().length > 0);
+  if (!id) throw new Error('Webhook payload is missing a stable dedupe id.');
+  return { ...payload, id };
+}
+
 const triggers = {
   // Webhook payloads must include a stable id; Zapier uses it as the dedupe
   // cursor. The backend subscription contract must never emit an event without
@@ -31,7 +38,7 @@ const triggers = {
       },
       perform: async (z, bundle) => {
         const payload = bundle.cleanedRequest || {};
-        return [{ ...payload, id: payload.id || payload.eventId || payload.workOrderId }];
+        return [withStableDedupeId(payload, ['workOrderId'])];
       },
       sample: {
         id: 'wo-123',
@@ -74,7 +81,7 @@ const triggers = {
       },
       perform: async (z, bundle) => {
         const payload = bundle.cleanedRequest || {};
-        return [{ ...payload, id: payload.id || payload.eventId || payload.workOrderId }];
+        return [withStableDedupeId(payload, ['workOrderId'])];
       },
       sample: {
         id: 'wo-123',
@@ -115,7 +122,7 @@ const triggers = {
       },
       perform: async (z, bundle) => {
         const payload = bundle.cleanedRequest || {};
-        return [{ ...payload, id: payload.id || payload.eventId || payload.workOrderId }];
+        return [withStableDedupeId(payload, ['workOrderId'])];
       },
       sample: {
         workOrderId: 'wo-123',
@@ -157,7 +164,7 @@ const triggers = {
       },
       perform: async (z, bundle) => {
         const payload = bundle.cleanedRequest || {};
-        return [{ ...payload, id: payload.id || payload.eventId || payload.inventoryItemId }];
+        return [withStableDedupeId(payload, ['inventoryItemId'])];
       },
       sample: {
         inventoryItemId: 'inv-123',

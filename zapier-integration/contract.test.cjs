@@ -5,6 +5,7 @@ const test = require('node:test');
 
 const root = __dirname;
 const read = (name) => fs.readFileSync(path.join(root, name), 'utf8');
+const triggers = require('./triggers');
 
 test('Zapier connector uses the scoped API-key boundary and keeps publish manual', () => {
   const auth = read('authentication.js');
@@ -23,4 +24,26 @@ test('connector contract exposes explicit gaps instead of claiming idempotency o
   const triggers = read('triggers.js');
   assert.match(actions, /idempotency/i);
   assert.match(triggers, /dedup|cursor|pagination/i);
+});
+
+test('hook triggers reject payloads without a stable dedupe id', async () => {
+  for (const trigger of Object.values(triggers)) {
+    await assert.rejects(
+      trigger.operation.perform({}, { cleanedRequest: { event: trigger.key } }),
+      /stable dedupe id/i,
+    );
+  }
+});
+
+test('hook triggers preserve a stable resource id for Zapier dedupe', async () => {
+  const fixtures = [
+    ['workOrderCreated', { workOrderId: 'wo-created' }, 'wo-created'],
+    ['workOrderCompleted', { eventId: 'evt-completed' }, 'evt-completed'],
+    ['slaViolation', { id: 'sla-event' }, 'sla-event'],
+    ['stockLow', { inventoryItemId: 'stock-item' }, 'stock-item'],
+  ];
+  for (const [name, payload, expectedId] of fixtures) {
+    const [result] = await triggers[name].operation.perform({}, { cleanedRequest: payload });
+    assert.equal(result.id, expectedId);
+  }
 });
