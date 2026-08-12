@@ -183,7 +183,9 @@ describe('Dashboard exception-first IA and role gates', () => {
         queryState.statsLoading = true;
         renderPage(makeUser('VIEWER'));
 
-        expect(screen.getByRole('status', { name: 'Dashboard: common.loading' })).toHaveAttribute('aria-busy', 'true');
+        const loading = screen.getByRole('status', { name: 'Dashboard: common.loading' });
+        expect(loading).toHaveAttribute('aria-busy', 'true');
+        expect(loading.querySelectorAll('[aria-hidden="true"]')).toHaveLength(7);
         expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     });
 

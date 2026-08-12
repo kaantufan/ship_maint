@@ -237,15 +237,15 @@ export default function Dashboard() {
                 aria-busy="true"
                 aria-label={`${pageHeading}: ${t('common.loading')}`}
             >
-                <div className="h-8 w-48 skeleton rounded-lg" />
+                <div className="h-8 w-48 skeleton rounded-lg" aria-hidden="true" />
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                     {[...Array(4)].map((_, i) => (
-                        <div key={i} className="h-28 skeleton rounded-card" />
+                        <div key={i} className="h-28 skeleton rounded-card" aria-hidden="true" />
                     ))}
                 </div>
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                    <div className="h-96 skeleton rounded-card lg:col-span-2" />
-                    <div className="h-96 skeleton rounded-card" />
+                    <div className="h-96 skeleton rounded-card lg:col-span-2" aria-hidden="true" />
+                    <div className="h-96 skeleton rounded-card" aria-hidden="true" />
                 </div>
             </div>
         );

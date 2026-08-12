@@ -281,6 +281,11 @@ test.describe('Accessibility core state contract', () => {
             await page.goto(contract.route);
             await expect(page).toHaveURL(new RegExp(`${contract.route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/?$`));
             await expect(page.locator('body')).toBeVisible();
+            if (contract.route !== '/login') {
+                const facilitySelector = page.locator('button[aria-haspopup="listbox"]').first();
+                await expect(facilitySelector).toBeEnabled();
+                await expect(facilitySelector).not.toHaveAttribute('aria-busy', 'true');
+            }
             // `body` exists before React finishes the guarded route transition.
             // Bind axe to the rendered page state, not the transient empty shell.
             await expect(page.getByRole('main')).toBeVisible();
@@ -288,6 +293,7 @@ test.describe('Accessibility core state contract', () => {
             // scanning while that shell is being replaced makes axe observe a
             // moving heading tree. Wait for the route's durable page heading.
             await expect(page.locator('h1:not(.sr-only)').first()).toBeVisible();
+            await expect(page.locator('.dashboard-page[role="status"][aria-busy="true"]')).toHaveCount(0);
             await expect(page.locator('#root')).not.toHaveAttribute('aria-hidden', 'true');
             await expect(page.locator('#root')).not.toHaveAttribute('inert', '');
             await expect(page.locator('#react-joyride-portal [role="dialog"], #personal-assistant-portal-root [role="dialog"]')).toHaveCount(0);
