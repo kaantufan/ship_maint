@@ -327,6 +327,48 @@ test('debug scan rejects a symlink output and cleans a partial transactional wri
   }
 });
 
+test('debug scan removes a created output after persistent initial fstat failure', () => {
+  const state = fixture();
+  try {
+    const outputs = outputPaths(state.root);
+    const originalOpen = fs.openSync.bind(fs);
+    const originalFstat = fs.fstatSync.bind(fs);
+    let outputFd;
+    let failures = 0;
+    const io = {
+      ...fs,
+      constants: fs.constants,
+      openSync(candidate, ...args) {
+        const fd = originalOpen(candidate, ...args);
+        if (candidate === outputs.manifest) outputFd = fd;
+        return fd;
+      },
+      fstatSync(fd, ...args) {
+        if (fd === outputFd && failures < 3) {
+          failures += 1;
+          const error = new Error(`injected initial manifest fstat failure ${failures}`);
+          error.code = 'EIO';
+          throw error;
+        }
+        return originalFstat(fd, ...args);
+      },
+    };
+    assert.throws(
+      () => createAndroidDebugEvidence({ ...state, outputs, io }),
+      /could not identify new Android debug scan output/,
+    );
+    assert.equal(failures, 3, 'the bounded initial fstat window did not fail');
+    assert.throws(() => originalFstat(outputFd), /EBADF/);
+    assert.deepEqual(
+      Object.values(outputs).filter((file) => fs.existsSync(file)),
+      [],
+      'created-but-unverified output survived cleanup',
+    );
+  } finally {
+    fs.rmSync(state.root, { recursive: true, force: true });
+  }
+});
+
 test('debug scan hashes a native library larger than the child-process default buffer', () => {
   const state = fixture();
   try {

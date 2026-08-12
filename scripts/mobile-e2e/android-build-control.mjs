@@ -85,11 +85,11 @@ function assertOwnedSafe(stat, kind) {
   }
 }
 
-function readExact(fd, size) {
+function readExact(fd, size, io = fs) {
   const bytes = Buffer.alloc(size);
   let offset = 0;
   while (offset < size) {
-    const count = fs.readSync(fd, bytes, offset, size - offset, offset);
+    const count = io.readSync(fd, bytes, offset, size - offset, offset);
     if (!Number.isInteger(count) || count <= 0 || count > size - offset) {
       throw new Error('Android build.gradle exact read failed');
     }
@@ -109,11 +109,11 @@ function writeAll(fd, bytes) {
   }
 }
 
-function fstatWithBoundedRetry(fd, label) {
+export function fstatWithBoundedRetry(fd, label, io = fs) {
   const errors = [];
   for (let attempt = 0; attempt < FD_OPERATION_ATTEMPTS; attempt += 1) {
     try {
-      return fs.fstatSync(fd);
+      return io.fstatSync(fd);
     } catch (error) {
       errors.push(error);
     }
@@ -121,18 +121,18 @@ function fstatWithBoundedRetry(fd, label) {
   throw new AggregateError(errors, `Android build control could not identify ${label}`);
 }
 
-function closeWithBoundedVerification(fd, label) {
+function closeWithBoundedVerification(fd, label, io = fs) {
   const errors = [];
   for (let attempt = 0; attempt < FD_OPERATION_ATTEMPTS; attempt += 1) {
     try {
-      fs.closeSync(fd);
+      io.closeSync(fd);
       return { closed: true, warning: errors.length > 0
         ? new AggregateError(errors, `Android build control recovered close errors for ${label}`)
         : undefined };
     } catch (error) {
       errors.push(error);
       try {
-        fs.fstatSync(fd);
+        io.fstatSync(fd);
       } catch (stateError) {
         if (stateError && typeof stateError === 'object' && stateError.code === 'EBADF') {
           return {
@@ -149,7 +149,7 @@ function closeWithBoundedVerification(fd, label) {
   }
   let descriptorState = 'UNKNOWN';
   try {
-    fs.fstatSync(fd);
+    io.fstatSync(fd);
     descriptorState = 'OPEN';
   } catch (stateError) {
     if (stateError && typeof stateError === 'object' && stateError.code === 'EBADF') {
@@ -171,7 +171,7 @@ function closeWithBoundedVerification(fd, label) {
   throw failure;
 }
 
-function descriptorRegistry() {
+function descriptorRegistry(io = fs) {
   // Production invokes one build-control command per Node process. An FD that
   // remains OPEN_OR_UNKNOWN after every bounded close attempt always fails the
   // command; process exit is the final OS-owned close boundary. Direct module
@@ -186,7 +186,7 @@ function descriptorRegistry() {
     close(fd) {
       if (fd === undefined || !descriptors.has(fd)) return;
       const label = descriptors.get(fd);
-      const result = closeWithBoundedVerification(fd, label);
+      const result = closeWithBoundedVerification(fd, label, io);
       if (result.closed) descriptors.delete(fd);
       if (result.warning) errors.push(result.warning);
     },
@@ -194,7 +194,7 @@ function descriptorRegistry() {
       for (let pass = 0; pass < 2 && descriptors.size > 0; pass += 1) {
         for (const [fd, label] of descriptors) {
           try {
-            const result = closeWithBoundedVerification(fd, label);
+            const result = closeWithBoundedVerification(fd, label, io);
             if (result.closed) descriptors.delete(fd);
             if (result.warning) errors.push(result.warning);
           } catch (error) {
@@ -416,12 +416,12 @@ function expectedLockRecord(context) {
   };
 }
 
-function unlinkAuthenticatedCreatedPath(file, expectedBytes, metadata, label) {
-  const descriptors = descriptorRegistry();
+export function unlinkAuthenticatedCreatedPath(file, expectedBytes, metadata, label, io = fs) {
+  const descriptors = descriptorRegistry(io);
   const errors = [];
   let authenticatedStat;
   try {
-    const pathStat = fs.lstatSync(file);
+    const pathStat = io.lstatSync(file);
     if (!pathStat.isFile() || pathStat.isSymbolicLink()
       || modeBits(pathStat) !== metadata.mode
       || pathStat.size !== expectedBytes.length
@@ -429,10 +429,10 @@ function unlinkAuthenticatedCreatedPath(file, expectedBytes, metadata, label) {
       || (metadata.gid !== undefined && pathStat.gid !== metadata.gid)) {
       throw new Error(`Android build control ${label} recovery path is unsafe`);
     }
-    const fd = descriptors.track(fs.openSync(file, READ_FLAGS), `${label} recovery file`);
-    const fdStat = fstatWithBoundedRetry(fd, `${label} recovery file`);
+    const fd = descriptors.track(io.openSync(file, READ_FLAGS), `${label} recovery file`);
+    const fdStat = fstatWithBoundedRetry(fd, `${label} recovery file`, io);
     if (!sameIdentity(pathStat, fdStat)
-      || sha256(readExact(fd, fdStat.size)) !== sha256(expectedBytes)) {
+      || sha256(readExact(fd, fdStat.size, io)) !== sha256(expectedBytes)) {
       throw new Error(`Android build control ${label} recovery record is not exact`);
     }
     authenticatedStat = fdStat;
@@ -444,12 +444,12 @@ function unlinkAuthenticatedCreatedPath(file, expectedBytes, metadata, label) {
 
   if (authenticatedStat) {
     try {
-      const current = fs.lstatSync(file);
+      const current = io.lstatSync(file);
       if (!sameIdentity(current, authenticatedStat)) {
         throw new Error(`Android build control ${label} recovery identity changed`);
       }
-      fs.unlinkSync(file);
-      if (fs.existsSync(file)) {
+      io.unlinkSync(file);
+      if (io.existsSync(file)) {
         throw new Error(`Android build control ${label} recovery path remains`);
       }
     } catch (error) {

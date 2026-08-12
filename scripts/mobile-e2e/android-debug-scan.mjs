@@ -12,6 +12,10 @@ import {
   readBoundedAndroidZip,
   sha256AndroidEvidence,
 } from './android-release-scan.mjs';
+import {
+  fstatWithBoundedRetry,
+  unlinkAuthenticatedCreatedPath,
+} from './android-build-control.mjs';
 
 const PACKAGE_NAME = 'com.neryth.cmms';
 const NETWORK_RESOURCE = 'neryth_network_security_config';
@@ -398,6 +402,7 @@ export function writePrivateAndroidDebugOutputs(outputs, io = fs) {
     for (const [file, value] of normalized) {
       let descriptor;
       let identity;
+      let record;
       try {
         descriptor = io.openSync(
           file,
@@ -405,16 +410,51 @@ export function writePrivateAndroidDebugOutputs(outputs, io = fs) {
             | io.constants.O_NOFOLLOW,
           0o600,
         );
-        created.push({ file, descriptor, identity });
-        identity = io.fstatSync(descriptor);
-        created.at(-1).identity = identity;
+        record = { file, descriptor, identity, expectedBytes: value, removed: false };
+        created.push(record);
+        io.fchmodSync(descriptor, 0o600);
+        try {
+          identity = fstatWithBoundedRetry(descriptor, 'new Android debug scan output', io);
+          record.identity = identity;
+        } catch (error) {
+          const recoveryErrors = [error];
+          try {
+            io.closeSync(descriptor);
+            descriptor = undefined;
+            record.descriptor = undefined;
+          } catch (closeError) {
+            recoveryErrors.push(closeError);
+          }
+          if (descriptor === undefined) {
+            try {
+              unlinkAuthenticatedCreatedPath(
+                file,
+                Buffer.alloc(0),
+                {
+                  mode: 0o600,
+                  uid: typeof process.getuid === 'function' ? process.getuid() : undefined,
+                },
+                'created-but-unverified debug scan output',
+                io,
+              );
+              record.removed = true;
+            } catch (cleanupError) {
+              recoveryErrors.push(cleanupError);
+            }
+          }
+          throw recoveryErrors.length === 1
+            ? error
+            : new AggregateError(
+              recoveryErrors,
+              'Android debug scan could not recover a created-but-unverified output',
+            );
+        }
         if (!identity.isFile() || identity.size !== 0) {
           throw new Error('Android debug scan output descriptor is unsafe');
         }
-        io.fchmodSync(descriptor, 0o600);
         io.writeFileSync(descriptor, value);
         io.fsyncSync(descriptor);
-        const written = io.fstatSync(descriptor);
+        const written = fstatWithBoundedRetry(descriptor, 'persisted Android debug scan output', io);
         if (written.dev !== identity.dev || written.ino !== identity.ino
             || written.size !== value.length || (written.mode & 0o777) !== 0o600) {
           throw new Error('Android debug scan output write is incomplete');
@@ -422,7 +462,7 @@ export function writePrivateAndroidDebugOutputs(outputs, io = fs) {
       } finally {
         if (descriptor !== undefined) {
           io.closeSync(descriptor);
-          created.at(-1).descriptor = undefined;
+          record.descriptor = undefined;
         }
       }
       const retained = io.lstatSync(file);
@@ -436,6 +476,7 @@ export function writePrivateAndroidDebugOutputs(outputs, io = fs) {
   } catch (error) {
     const cleanupErrors = [];
     for (const record of created.reverse()) {
+      if (record.removed) continue;
       try {
         if (record.descriptor !== undefined) io.closeSync(record.descriptor);
       } catch (closeError) {
