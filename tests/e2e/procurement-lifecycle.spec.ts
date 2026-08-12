@@ -67,7 +67,7 @@ test.describe('Guarded procurement lifecycle', () => {
         const submitResponsePromise = page.waitForResponse((response) => (
             isMutation(response, 'POST', new RegExp(`^/api(?:/v1)?/purchase-orders/${created.data!.id}/submit$`))
         ));
-        await page.getByRole('button', { name: /^submit$|^gönder$/i }).click();
+        await page.getByRole('button', { name: /submit for approval|onaya gönder/i }).click();
         const submitResponse = await submitResponsePromise;
         expect(submitResponse.status()).toBe(200);
         expect(submitResponse.request().postDataJSON()).toEqual({ expectedVersion: 1 });
