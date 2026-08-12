@@ -8,6 +8,11 @@ const { execFileSync } = require('node:child_process');
 
 const REPOSITORY_ROOT = path.resolve(__dirname, '..');
 const FULL_SHA = /^[0-9a-f]{40}$/i;
+const SCOPE_DOCUMENT_PATH = 'docs/specs/NERYTH_PROD_12AUG_SCOPE.md';
+const SELF_SCAN_EXEMPT_PATHS = new Set([
+    'scripts/check-neryth-prod-12aug-scope.cjs',
+    'scripts/check-neryth-prod-12aug-scope.test.cjs',
+]);
 
 const EXCLUDED_FEATURES = Object.freeze([
     Object.freeze({
@@ -19,8 +24,8 @@ const EXCLUDED_FEATURES = Object.freeze([
     Object.freeze({
         id: 'billing-provider-integration',
         code: 'EXCLUDED_BILLING_PROVIDER',
-        path: /(?:^|\/)(?:stripe|paddle|braintree|adyen|iyzico|paytr|paypal|revenuecat)(?:[./_-]|$)/i,
-        content: /\b(?:stripe|paddle|braintree|adyen|iyzico|paytr|paypal|revenuecat)\b|\b(?:STRIPE|PADDLE|BRAINTREE|ADYEN|IYZICO|PAYTR|PAYPAL|REVENUECAT)_[A-Z0-9_]+\b/i,
+        path: /(?:^|\/)(?:stripe|paddle|braintree|adyen|iyzico|paytr|paypal|revenuecat|payment[-_]?automation|billing[-_]?workflow)(?:[./_-]|$)/i,
+        content: /\b(?:stripe|paddle|braintree|adyen|iyzico|paytr|paypal|revenuecat)\b|\b(?:payment|billing)[-_ ]?(?:automation|workflow|processor|provider|integration)\b|\b(?:paymentAutomation|billingWorkflow)\b|\b(?:STRIPE|PADDLE|BRAINTREE|ADYEN|IYZICO|PAYTR|PAYPAL|REVENUECAT)_[A-Z0-9_]+\b/i,
     }),
     Object.freeze({
         id: 'invoice-automation',
@@ -37,14 +42,14 @@ const EXCLUDED_FEATURES = Object.freeze([
     Object.freeze({
         id: 'telemetry-ingest',
         code: 'EXCLUDED_TELEMETRY_INGEST',
-        path: /(?:^|\/)(?:telemetry[-_]?ingest|telemetry[-_]?collector)(?:[./_-]|$)/i,
-        content: /\btelemetry[-_ ]?ingest(?:ion)?\b|\bingest[-_ ]?telemetry\b|\btelemetryIngest\b/i,
+        path: /(?:^|\/)(?:telemetry[-_]?(?:ingest|collector|processor|processing)|external[-_]?telemetry)(?:[./_-]|$)/i,
+        content: /\btelemetry[-_ ]?(?:ingest(?:ion)?|collector|processor|processing)\b|\b(?:ingest|process)[-_ ]?telemetry\b|\b(?:telemetryIngest|telemetryProcessor|externalTelemetry)\b/i,
     }),
     Object.freeze({
         id: 'ocr-model',
         code: 'EXCLUDED_OCR_MODEL',
-        path: /(?:^|\/)(?:ocr[-_]?model|tesseract|paddleocr|easyocr)(?:[./_-]|$)/i,
-        content: /\b(?:tesseract(?:\.js)?|paddleocr|easyocr)\b|\bocr[-_ ]?(?:model|engine)\b/i,
+        path: /(?:^|\/)(?:ocr[-_]?model|tesseract|paddleocr|easyocr|google[-_]?vision)(?:[./_-]|$)/i,
+        content: /\b(?:tesseract(?:\.js)?|paddleocr|easyocr|google[-_ ]?(?:cloud[-_ ]?)?vision)\b|@google-cloud\/vision\b|\bocr[-_ ]?(?:model|engine)\b/i,
     }),
     Object.freeze({
         id: 'edge-or-sensor-runtime',
@@ -119,14 +124,17 @@ function changedEntries(repositoryRoot, base) {
 }
 
 function isProductOrConfigPath(relativePath) {
-    return /^(?:backend|frontend|mobile|landing_page|promotional-site)\//.test(relativePath)
-        || /(?:^|\/)(?:\.env(?:\.|$)|docker-compose(?:\.|$)|package\.json$)/.test(relativePath);
+    return !SELF_SCAN_EXEMPT_PATHS.has(relativePath)
+        && (/^(?:backend|frontend|mobile|shared|landing_page|promotional-site|zapier-integration|scripts)\//.test(relativePath)
+        || /(?:^|\/)(?:\.env(?:\.|$)|docker-compose(?:\.|$)|package\.json$)/.test(relativePath)
+        );
 }
 
 function isPublicClaimSurface(relativePath) {
     return /^(?:landing_page|promotional-site|docs\/marketing)\//.test(relativePath)
         || /^frontend\/src\/(?:pages|components)\/.+\.(?:[cm]?[jt]sx?|html)$/i.test(relativePath)
-        || /^mobile\/src\/(?:screens|components)\/.+\.(?:[cm]?[jt]sx?|html)$/i.test(relativePath);
+        || /^mobile\/src\/(?:screens|components)\/.+\.(?:[cm]?[jt]sx?|html)$/i.test(relativePath)
+        || /^frontend\/src\/i18n\/locales\/[^/]+\.json$/i.test(relativePath);
 }
 
 function addedLines(repositoryRoot, base, entry) {
@@ -160,6 +168,32 @@ function createFinding(code, entry, line, message) {
     return { code, file: entry.relativePath, line, message };
 }
 
+function documentedExcludedFeatureIds(repositoryRoot) {
+    const documentPath = path.join(repositoryRoot, SCOPE_DOCUMENT_PATH);
+    const document = fs.readFileSync(documentPath, 'utf8');
+    const match = /```json\s*(\[[\s\S]*?\])\s*```/.exec(document);
+    if (!match) throw new Error(`${SCOPE_DOCUMENT_PATH} must contain an excluded-feature JSON array.`);
+    const ids = JSON.parse(match[1]);
+    if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) {
+        throw new Error(`${SCOPE_DOCUMENT_PATH} excluded-feature JSON must be an array of strings.`);
+    }
+    return ids;
+}
+
+function collectPolicyDriftFindings(repositoryRoot) {
+    const documentedIds = documentedExcludedFeatureIds(repositoryRoot);
+    const codeIds = EXCLUDED_FEATURES.map((feature) => feature.id);
+    if (documentedIds.length === codeIds.length && documentedIds.every((id, index) => id === codeIds[index])) {
+        return [];
+    }
+    return [{
+        code: 'SCOPE_POLICY_DRIFT',
+        file: SCOPE_DOCUMENT_PATH,
+        line: 0,
+        message: 'documented excluded-feature JSON array must exactly match the executable policy IDs',
+    }];
+}
+
 function collectFeatureFindings(repositoryRoot, base, entries) {
     const findings = [];
     for (const entry of entries) {
@@ -181,19 +215,55 @@ function collectFeatureFindings(repositoryRoot, base, entries) {
     return findings;
 }
 
+function jsonValueFragments(line) {
+    const match = /^\s*"(?:\\.|[^"\\])*"\s*:\s*("(?:\\.|[^"\\])*")\s*[,}]?\s*$/.exec(line);
+    if (!match) return [];
+    try {
+        return [JSON.parse(match[1])];
+    } catch {
+        return [];
+    }
+}
+
+function htmlTextFragments(line) {
+    return [line.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, ' ')];
+}
+
+function jsxTextFragments(line) {
+    const fragments = [];
+    for (const match of line.matchAll(/>([^<>{]+)</g)) fragments.push(match[1]);
+    for (const match of line.matchAll(/\b(?:title|aria-label|placeholder|alt|label|description)\s*=\s*(?:{\s*)?(["'])(.*?)\1/g)) {
+        fragments.push(match[2]);
+    }
+    for (const match of line.matchAll(/\b(?:alert|confirm|prompt|toast\.(?:success|error|info|warning))\s*\(\s*(["'])(.*?)\1/g)) {
+        fragments.push(match[2]);
+    }
+    return fragments;
+}
+
+function publicTextFragments(relativePath, line) {
+    if (/^frontend\/src\/i18n\/locales\/[^/]+\.json$/i.test(relativePath)) return jsonValueFragments(line);
+    if (/\.(?:tsx|jsx)$/i.test(relativePath)) return jsxTextFragments(line);
+    if (/\.html?$/i.test(relativePath)) return htmlTextFragments(line);
+    if (/\.md$/i.test(relativePath)) return [line.replace(/<!--.*?-->/g, '')];
+    return [];
+}
+
 function collectClaimFindings(repositoryRoot, base, entries) {
     const findings = [];
     for (const entry of entries) {
         if (!isPublicClaimSurface(entry.relativePath)) continue;
         for (const added of addedLines(repositoryRoot, base, entry)) {
-            for (const claim of CLAIM_POLICIES) {
-                if (claim.pattern.test(added.text)) {
-                    findings.push(createFinding(
-                        claim.code,
-                        entry,
-                        added.line,
-                        `new public claim requires ${claim.evidence} before this scope contract may be changed`,
-                    ));
+            for (const fragment of publicTextFragments(entry.relativePath, added.text)) {
+                for (const claim of CLAIM_POLICIES) {
+                    if (claim.pattern.test(fragment)) {
+                        findings.push(createFinding(
+                            claim.code,
+                            entry,
+                            added.line,
+                            `new public claim requires ${claim.evidence} before this scope contract may be changed`,
+                        ));
+                    }
                 }
             }
         }
@@ -205,6 +275,7 @@ function collectScopeFindings({ repositoryRoot = REPOSITORY_ROOT, base }) {
     verifyBase(repositoryRoot, base);
     const entries = changedEntries(repositoryRoot, base);
     return [
+        ...collectPolicyDriftFindings(repositoryRoot),
         ...collectFeatureFindings(repositoryRoot, base, entries),
         ...collectClaimFindings(repositoryRoot, base, entries),
     ];
