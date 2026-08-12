@@ -1017,6 +1017,8 @@ describe('Branding Routes', () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe('API Keys Routes', () => {
+    const facilityId = '22222222-2222-4222-8222-222222222222';
+
     describe('GET /', () => {
         const handler = getRouteHandlerFromUseRouter(apiKeysRouter, 'get', '/');
 
@@ -1054,7 +1056,10 @@ describe('API Keys Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Could not list API keys');
+            expect(res.body.error).toEqual({
+                code: 'API_KEY_LIST_FAILED',
+                message: 'Could not list API keys',
+            });
         });
     });
 
@@ -1063,18 +1068,24 @@ describe('API Keys Routes', () => {
 
         it('creates a new API key and returns plain key once', async () => {
             mockPrisma.apiKey.count.mockResolvedValue(2);
+            mockPrisma.facility.findMany.mockResolvedValue([{ id: facilityId }]);
             mockPrisma.apiKey.create.mockResolvedValue({
                 id: 'k-new',
                 name: 'New Key',
                 prefix: 'gemi_aaaaaaa',
-                permissions: ['read:facilities'],
+                permissions: { version: 1, permissions: ['read:facilities'], facilityIds: [facilityId] },
                 expiresAt: null,
                 rateLimit: 1000,
                 createdAt: new Date()});
 
             const req = createMockReq({
                 user: createMockUser(),
-                body: { name: 'New Key', permissions: ['read:facilities'] },
+                body: {
+                    name: 'New Key',
+                    permissions: ['read:facilities'],
+                    facilityIds: [facilityId],
+                    expiresAt: '2099-01-01T00:00:00.000Z',
+                },
                 params: {},
                 query: {}});
             const res = createMockRes();
@@ -1103,32 +1114,50 @@ describe('API Keys Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('name is required');
+            expect(res.body.error).toEqual({
+                code: 'API_KEY_INPUT_INVALID',
+                message: 'name is required',
+            });
         });
 
-        it('returns 400 when max 10 active keys reached', async () => {
+        it('returns 409 when max 10 active keys reached', async () => {
             mockPrisma.apiKey.count.mockResolvedValue(10);
+            mockPrisma.facility.findMany.mockResolvedValue([{ id: facilityId }]);
 
             const req = createMockReq({
                 user: createMockUser(),
-                body: { name: 'One Too Many' },
+                body: {
+                    name: 'One Too Many',
+                    permissions: ['read:facilities'],
+                    facilityIds: [facilityId],
+                    expiresAt: '2099-01-01T00:00:00.000Z',
+                },
                 params: {},
                 query: {}});
             const res = createMockRes();
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(400);
-            expect(res.body.error).toContain('Maximum 10');
+            expect(res.statusCode).toBe(409);
+            expect(res.body.error).toEqual({
+                code: 'API_KEY_LIMIT_REACHED',
+                message: 'Maximum 10 active API keys can be created',
+            });
         });
 
         it('returns 500 on database error', async () => {
             mockPrisma.apiKey.count.mockResolvedValue(0);
+            mockPrisma.facility.findMany.mockResolvedValue([{ id: facilityId }]);
             mockPrisma.apiKey.create.mockRejectedValue(new Error('DB error'));
 
             const req = createMockReq({
                 user: createMockUser(),
-                body: { name: 'Key' },
+                body: {
+                    name: 'Key',
+                    permissions: ['read:facilities'],
+                    facilityIds: [facilityId],
+                    expiresAt: '2099-01-01T00:00:00.000Z',
+                },
                 params: {},
                 query: {}});
             const res = createMockRes();
@@ -1136,7 +1165,10 @@ describe('API Keys Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Could not create API key');
+            expect(res.body.error).toEqual({
+                code: 'API_KEY_CREATE_FAILED',
+                message: 'Could not create API key',
+            });
         });
     });
 
@@ -1177,7 +1209,10 @@ describe('API Keys Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('API key not found');
+            expect(res.body.error).toEqual({
+                code: 'API_KEY_NOT_FOUND',
+                message: 'API key not found',
+            });
         });
 
         it('returns 500 on database error', async () => {
@@ -1194,7 +1229,10 @@ describe('API Keys Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Could not update API key');
+            expect(res.body.error).toEqual({
+                code: 'API_KEY_UPDATE_FAILED',
+                message: 'Could not update API key',
+            });
         });
     });
 
@@ -1234,7 +1272,10 @@ describe('API Keys Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('API key not found');
+            expect(res.body.error).toEqual({
+                code: 'API_KEY_NOT_FOUND',
+                message: 'API key not found',
+            });
         });
 
         it('returns 500 on database error', async () => {
@@ -1250,7 +1291,10 @@ describe('API Keys Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Could not revoke API key');
+            expect(res.body.error).toEqual({
+                code: 'API_KEY_REVOKE_FAILED',
+                message: 'Could not revoke API key',
+            });
         });
     });
 
@@ -1273,8 +1317,9 @@ describe('API Keys Routes', () => {
             expect(res.body.success).toBe(true);
             expect(res.body.data).toHaveProperty('key');
             expect(res.body.data).toHaveProperty('usage');
-            expect(res.body.data.usage).toHaveLength(30); // last 30 days
-            expect(res.body.data.totalRequests).toBe(0);
+            expect(res.body.data.usage).toEqual([]);
+            expect(res.body.data.totalRequests).toBeNull();
+            expect(res.body.warning).toBe('Durable API usage analytics are not enabled.');
         });
 
         it('returns 404 when key not found', async () => {
@@ -1289,7 +1334,10 @@ describe('API Keys Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('API key not found');
+            expect(res.body.error).toEqual({
+                code: 'API_KEY_NOT_FOUND',
+                message: 'API key not found',
+            });
         });
 
         it('returns 500 on database error', async () => {
@@ -1304,7 +1352,10 @@ describe('API Keys Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Could not retrieve usage data');
+            expect(res.body.error).toEqual({
+                code: 'API_KEY_USAGE_FAILED',
+                message: 'Could not retrieve usage data',
+            });
         });
     });
 });
@@ -1346,7 +1397,10 @@ describe('Webhooks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to list webhooks');
+            expect(res.body.error).toEqual({
+                code: 'WEBHOOK_LIST_FAILED',
+                message: 'Failed to list webhooks',
+            });
         });
     });
 
@@ -1391,7 +1445,10 @@ describe('Webhooks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Invalid URL format');
+            expect(res.body.error).toEqual({
+                code: 'WEBHOOK_URL_INVALID',
+                message: 'Invalid URL format',
+            });
         });
 
         it('returns 400 when URL is invalid', async () => {
@@ -1407,7 +1464,10 @@ describe('Webhooks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Invalid URL format');
+            expect(res.body.error).toEqual({
+                code: 'WEBHOOK_URL_INVALID',
+                message: 'Invalid URL format',
+            });
         });
 
         it('returns 400 when events are empty', async () => {
@@ -1421,10 +1481,13 @@ describe('Webhooks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('At least one event must be selected');
+            expect(res.body.error).toEqual({
+                code: 'WEBHOOK_EVENTS_REQUIRED',
+                message: 'At least one event must be selected',
+            });
         });
 
-        it('returns 400 when max 20 subscriptions reached', async () => {
+        it('returns 409 when max 20 subscriptions reached', async () => {
             mockPrisma.webhookSubscription.count.mockResolvedValue(20);
 
             const req = createMockReq({
@@ -1439,8 +1502,11 @@ describe('Webhooks Routes', () => {
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(400);
-            expect(res.body.error).toContain('Maximum of 20');
+            expect(res.statusCode).toBe(409);
+            expect(res.body.error).toEqual({
+                code: 'WEBHOOK_LIMIT_REACHED',
+                message: 'Maximum of 20 webhook subscriptions allowed',
+            });
         });
 
         it('returns 400 when no valid events found', async () => {
@@ -1457,7 +1523,11 @@ describe('Webhooks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('No valid events found');
+            expect(res.body.error).toEqual({
+                code: 'WEBHOOK_EVENTS_INVALID',
+                message: 'No valid events found',
+                details: { availableEvents: expect.any(Array) },
+            });
         });
 
         it('returns 500 on database error', async () => {
@@ -1477,7 +1547,10 @@ describe('Webhooks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to create webhook');
+            expect(res.body.error).toEqual({
+                code: 'WEBHOOK_CREATE_FAILED',
+                message: 'Failed to create webhook',
+            });
         });
     });
 
@@ -1544,7 +1617,10 @@ describe('Webhooks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Webhook not found');
+            expect(res.body.error).toEqual({
+                code: 'WEBHOOK_NOT_FOUND',
+                message: 'Webhook not found',
+            });
         });
 
         it('returns 400 on invalid URL format', async () => {
@@ -1560,7 +1636,10 @@ describe('Webhooks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Invalid URL format');
+            expect(res.body.error).toEqual({
+                code: 'WEBHOOK_URL_INVALID',
+                message: 'Invalid URL format',
+            });
         });
 
         it('returns 500 on database error', async () => {
@@ -1577,7 +1656,10 @@ describe('Webhooks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to update webhook');
+            expect(res.body.error).toEqual({
+                code: 'WEBHOOK_UPDATE_FAILED',
+                message: 'Failed to update webhook',
+            });
         });
     });
 
@@ -1612,7 +1694,10 @@ describe('Webhooks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Webhook not found');
+            expect(res.body.error).toEqual({
+                code: 'WEBHOOK_NOT_FOUND',
+                message: 'Webhook not found',
+            });
         });
 
         it('returns 500 on database error', async () => {
@@ -1628,7 +1713,10 @@ describe('Webhooks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to delete webhook');
+            expect(res.body.error).toEqual({
+                code: 'WEBHOOK_DELETE_FAILED',
+                message: 'Failed to delete webhook',
+            });
         });
     });
 
@@ -1649,7 +1737,7 @@ describe('Webhooks Routes', () => {
             expect(res.body.success).toBe(true);
             expect(res.body.data.statusCode).toBe(200);
             expect(res.body.data.duration).toBe(150);
-            expect(sendTestWebhook).toHaveBeenCalledWith('wh-1');
+            expect(sendTestWebhook).toHaveBeenCalledWith('company-1', 'wh-1');
         });
 
         it('returns 404 when webhook not found for test', async () => {
@@ -1664,7 +1752,10 @@ describe('Webhooks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Webhook not found');
+            expect(res.body.error).toEqual({
+                code: 'WEBHOOK_NOT_FOUND',
+                message: 'Webhook not found',
+            });
         });
 
         it('returns 500 on send test error', async () => {
@@ -1680,7 +1771,10 @@ describe('Webhooks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to send test webhook');
+            expect(res.body.error).toEqual({
+                code: 'WEBHOOK_TEST_FAILED',
+                message: 'Failed to send test webhook',
+            });
         });
     });
 });
