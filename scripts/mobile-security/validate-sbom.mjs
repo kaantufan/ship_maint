@@ -9,6 +9,7 @@ const repositoryRoot = resolve(new URL('../..', import.meta.url).pathname);
 
 function packageNameFromLockPath(path, value) {
   if (typeof value?.name === 'string' && value.name.length > 0) return value.name;
+  if (path.startsWith('vendor/')) return path.slice('vendor/'.length);
   const marker = 'node_modules/';
   const index = path.lastIndexOf(marker);
   return index >= 0 ? path.slice(index + marker.length) : null;
@@ -51,7 +52,7 @@ function resolvePackageEntry(lock, fromPath, dependencyName) {
     const nestedMarker = current.lastIndexOf('/node_modules/');
     if (nestedMarker >= 0) {
       current = current.slice(0, nestedMarker);
-    } else if (current.startsWith('node_modules/')) {
+    } else if (current.startsWith('node_modules/') || current.startsWith('vendor/')) {
       current = '';
     } else {
       return null;

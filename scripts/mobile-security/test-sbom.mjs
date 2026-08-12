@@ -62,13 +62,13 @@ try {
     )),
   }, /direct dependency graph drift/u);
 
-  const transitive = original.dependencies.find((entry) => entry.ref === 'metro@0.84.4' && entry.dependsOn.includes('image-size@1.2.1'));
+  const transitive = original.dependencies.find((entry) => entry.ref === 'metro@0.84.4' && entry.dependsOn.includes('image-size@2.0.3-neryth.0'));
   assert.ok(transitive, 'fixture must contain the reviewed Metro to image-size transitive edge');
   expectRejected('transitive-graph-drift', {
     ...original,
     dependencies: original.dependencies.map((entry) => (
       entry.ref === transitive.ref
-        ? { ...entry, dependsOn: entry.dependsOn.filter((ref) => ref !== 'image-size@1.2.1') }
+        ? { ...entry, dependsOn: entry.dependsOn.filter((ref) => ref !== 'image-size@2.0.3-neryth.0') }
         : entry
     )),
   }, /transitive dependency graph drift for metro@0\.84\.4/u);

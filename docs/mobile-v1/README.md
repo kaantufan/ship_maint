@@ -20,13 +20,14 @@ the app, stores, devices or production capacity have been commissioned.
 - Local helpers can validate metadata limits, privacy drift, dependency audit,
   tracked/unignored-file secret indicators, lock-bound SBOM semantics,
   artifact attestation semantics and committed load-contract identity.
-- Exact safe dependency overrides are applied. The only accepted mobile
-  high-severity exception is the lock-digest-bound, 30-day
-  `NERYTH-MOB-DEP-001` `image-size` chain; React Router's two moderate
-  advisories remain a separate web major-migration decision.
+- Exact safe dependency overrides are applied. `NERYTH-MOB-DEP-001` is
+  remediated without an audit exception by a provenance-bound vendored
+  `image-size@2.0.3-neryth.0` fork; Node 22.13 `npm audit` is fully clean.
+  React Router's web-only migration history remains outside this mobile graph.
 - Expo Doctor 1.20.1 passes all 20 checks on Node 22.13. Metro preserves Expo's
-  default extension contract while disabling the vulnerable image parsers and
-  independently rejecting unreviewed or magic-mismatched project assets.
+  default extension contract while disabling the affected formats as defense
+  in depth. The fork rejects zero-progress ICNS/HEIF/JXL metadata and project
+  assets remain independently manifest- and magic-bound.
 
 ## What this packet does not prove
 

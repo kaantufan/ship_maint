@@ -1,43 +1,45 @@
 {
-  "schemaVersion": 1,
-  "id": "NERYTH-MOB-DEP-001",
-  "owner": "Neryth mobile platform maintainer (Kaan Tufan)",
-  "created": "2026-08-09",
-  "expires": "2026-09-08",
-  "scope": "Metro build-time image metadata parsing only; no runtime application exception",
-  "packages": [
-    "image-size@1.2.1"
-  ],
-  "advisories": [
-    "https://github.com/advisories/GHSA-5p2g-fcmc-qvqq",
-    "https://github.com/advisories/GHSA-w3rx-r6r6-pgpr"
-  ],
-  "mobileLockSha256": "86ece856ba164e966d0abc0026229dfed3dbf2b7c51086ebf8c1d2ea7c0d04dc",
-  "resolvedChain": [
-    {
-      "path": "node_modules/expo",
-      "version": "57.0.11"
-    },
-    {
-      "path": "node_modules/@expo/metro",
-      "version": "56.0.0"
-    },
-    {
-      "path": "node_modules/metro",
-      "version": "0.84.4"
-    },
-    {
-      "path": "node_modules/image-size",
-      "version": "1.2.1"
-    }
-  ],
-  "requiredHardening": [
-    "mobile/metro.config.cjs",
-    "mobile/scripts/verify-bundled-assets.cjs",
-    "mobile/scripts/bundled-assets.manifest.json",
-    "mobile/tests/contracts/asset-hardening.contract.test.cjs"
-  ],
-  "reason": "No patched image-size release exists; repository Metro configuration disables affected parsers before config creation and rejects unreviewed or magic-mismatched assets.",
-  "exitCriteria": "Upgrade to a vetted Expo-compatible release with a patched parser or adopt a deterministic reviewed fork, then remove this exception after clean audit and export evidence.",
-  "renewal": "A named owner must review a fresh audit, Expo/upstream status, exact lock digest, hostile hardening tests, and a new maximum 30-day expiry."
+  "schemaVersion": 2,
+  "exceptions": [],
+  "remediation": {
+    "id": "NERYTH-MOB-DEP-001-REMEDIATED",
+    "owner": "Neryth mobile platform maintainer (Kaan Tufan)",
+    "remediated": "2026-08-12",
+    "scope": "Metro build-time image metadata parsing; no shipped application runtime parser",
+    "package": "image-size@2.0.3-neryth.0",
+    "upstreamVersion": "1.2.1",
+    "advisories": [
+      "GHSA-w3rx-r6r6-pgpr",
+      "GHSA-5p2g-fcmc-qvqq"
+    ],
+    "mobileLockSha256": "94422f55b5553fbf2c8c3c97de81aad2a17c8820ca08a43fea3c01e4ad26daeb",
+    "patchedTreeSha256": "77bd35eaf11b1d1c39f361048f68135af7b6ac18236cf5499ea5edd13e7a2d39",
+    "resolvedChain": [
+      {
+        "path": "node_modules/expo",
+        "version": "57.0.11"
+      },
+      {
+        "path": "node_modules/@expo/metro",
+        "version": "56.0.0"
+      },
+      {
+        "path": "node_modules/metro",
+        "version": "0.84.4"
+      },
+      {
+        "path": "vendor/image-size",
+        "version": "2.0.3-neryth.0"
+      }
+    ],
+    "requiredControls": [
+      "mobile/vendor/image-size/PROVENANCE.json",
+      "mobile/metro.config.cjs",
+      "mobile/scripts/verify-bundled-assets.cjs",
+      "mobile/scripts/bundled-assets.manifest.json",
+      "mobile/tests/contracts/asset-hardening.contract.test.cjs",
+      "mobile/tests/contracts/image-size-remediation.contract.test.cjs"
+    ],
+    "strategy": "Repository-vendored MIT upstream 1.2.1 runtime files with explicit positive-progress and bounds guards; direct file dependency plus transitive npm override; fail-closed hostile subprocess tests and clean npm audit are mandatory."
+  }
 }
