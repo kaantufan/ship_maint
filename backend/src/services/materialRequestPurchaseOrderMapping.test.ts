@@ -34,6 +34,10 @@ import {
   mapPurchaseOrderItemInventoryDurable,
 } from './procurementWorkflowService';
 
+const loadReconciliationCli = () => import(
+  /* @vite-ignore */ `${process.cwd()}/scripts/reconcile-material-request-po-mappings.ts`
+);
+
 const actor = { id: 'manager', companyId: 'company', name: 'Manager', role: UserRole.MANAGER } as const;
 const request = {
   id: 'request', companyId: 'company', facilityId: 'facility', requestedById: 'requester',
@@ -151,10 +155,10 @@ describe('material request purchase-order inventory mappings', () => {
     expect(db.purchaseOrderItem.updateMany).not.toHaveBeenCalled();
   });
 
-  it('keeps reconciliation dry-run candidates unmatched or ambiguous instead of guessing', () => {
-    // require keeps the CLI outside backend/src's production rootDir while
-    // exercising the exported dry-run decision seam directly.
-    const { decideLegacyMapping, parseReconciliationCliArgs } = require(`${process.cwd()}/scripts/reconcile-material-request-po-mappings.ts`);
+  it('keeps reconciliation dry-run candidates unmatched or ambiguous instead of guessing', async () => {
+    // Vitest transforms the TypeScript CLI seam through ESM import. Native
+    // require cannot parse its exported TypeScript in a clean Node runtime.
+    const { decideLegacyMapping, parseReconciliationCliArgs } = await loadReconciliationCli();
     const line = { description: 'Filter (F-1)', quantityDecimal: '1.000' };
     expect(decideLegacyMapping(line, [])).toEqual({ kind: 'NO_MATCH' });
     expect(decideLegacyMapping(line, [
@@ -168,7 +172,7 @@ describe('material request purchase-order inventory mappings', () => {
   });
 
   it('runs reconciliation through an injected tenant DB: dry-run is write-free and apply uses CAS plus audit', async () => {
-    const { executeMaterialRequestPoReconciliation } = require(`${process.cwd()}/scripts/reconcile-material-request-po-mappings.ts`);
+    const { executeMaterialRequestPoReconciliation } = await loadReconciliationCli();
     const candidate = (overrides: Record<string, unknown> = {}) => ({
       id: 'line', purchaseOrderId: 'po', companyId: 'company', facilityId: 'facility', description: 'Filter (F-1)', quantityDecimal: '1', version: 1,
       purchaseOrder: { id: 'po', facilityId: 'facility', status: 'SENT', materialRequest: { id: 'request', facilityId: 'facility', items: [{ inventoryItemId: 'inventory', itemNameSnapshot: 'Filter', partNumberSnapshot: 'F-1', quantity: '1' }] } },
@@ -225,7 +229,7 @@ describe('material request purchase-order inventory mappings', () => {
   });
 
   it('re-reads the locked parent during APPLY and fails closed on terminal, source drift, or unavailable targets', async () => {
-    const { executeMaterialRequestPoReconciliation } = require(`${process.cwd()}/scripts/reconcile-material-request-po-mappings.ts`);
+    const { executeMaterialRequestPoReconciliation } = await loadReconciliationCli();
     const candidate = (overrides: Record<string, unknown> = {}) => ({
       id: 'line', purchaseOrderId: 'po', companyId: 'company', facilityId: 'facility', description: 'Filter (F-1)', quantityDecimal: '1', version: 1,
       purchaseOrder: { id: 'po', facilityId: 'facility', status: 'SENT', materialRequest: { id: 'request', facilityId: 'facility', items: [{ inventoryItemId: 'inventory', itemNameSnapshot: 'Filter', partNumberSnapshot: 'F-1', quantity: '1' }] } },
