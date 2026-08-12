@@ -318,10 +318,14 @@ integrationDescribe('tenant invitation PostgreSQL concurrency contract (opt-in)'
   });
 
   it('backfills pre-marker complaints and cancels only unsent siblings in a disposable schema', async () => {
-    const schema = `task4_complaint_${crypto.randomUUID().replace(/-/g, '')}`;
+    const suppliedSchema = process.env.NERYTH_TASK4_COMPLAINT_SCHEMA || '';
+    const schema = suppliedSchema || `task4_complaint_${crypto.randomUUID().replace(/-/g, '')}`;
+    if (!/^task4_complaint_[a-f0-9]{24,32}$/.test(schema)) {
+      throw new Error('Task 4 complaint scratch schema is invalid');
+    }
     const migrationSql = fs.readFileSync(complaintMigration, 'utf8');
     try {
-      await client.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+      if (!suppliedSchema) await client.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
       await client.$executeRawUnsafe(`
         CREATE TABLE "${schema}"."users" (
           "id" TEXT PRIMARY KEY,
@@ -402,7 +406,13 @@ integrationDescribe('tenant invitation PostgreSQL concurrency contract (opt-in)'
         expect(row.processedAt.getTime()).toBe(row.deliveryStatusAt.getTime());
       }
     } finally {
-      await client.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      if (suppliedSchema) {
+        await client.$executeRawUnsafe(`DROP TABLE IF EXISTS "${schema}"."email_delivery_events" CASCADE`);
+        await client.$executeRawUnsafe(`DROP TABLE IF EXISTS "${schema}"."notification_outbox" CASCADE`);
+        await client.$executeRawUnsafe(`DROP TABLE IF EXISTS "${schema}"."users" CASCADE`);
+      } else {
+        await client.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      }
     }
   });
 
@@ -442,7 +452,8 @@ integrationDescribe('tenant invitation PostgreSQL concurrency contract (opt-in)'
       $queryRaw: db.$queryRaw?.bind(db),
       user: {
         findFirst: ({ where, ...args }: any) => {
-          const { _includeDeleted: _ignored, ...safeWhere } = where;
+          const safeWhere = { ...where };
+          delete safeWhere._includeDeleted;
           return db.user.findFirst({ ...args, where: safeWhere });
         },
       },

@@ -117,6 +117,7 @@ COMPLIANCE_FINDING_ID=""
 COMPLIANCE_CORRECTIVE_WORK_ORDER_ID=""
 COMPLIANCE_MANUAL_ID=""
 COMPLIANCE_PREVIOUS_MANUAL_ID=""
+TASK4_COMPLAINT_SCHEMA=""
 SECRET_ENCRYPTION_KEY="$(openssl rand -hex 32)"
 
 random_loopback_port() {
@@ -535,6 +536,25 @@ echo "OWNER_MIGRATION_PENDING0 migration_directories=63"
 env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
   node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" provision-app-role "$BOOTSTRAP_PATH"
 
+TASK4_COMPLAINT_SCHEMA="task4_complaint_$(openssl rand -hex 12)"
+(
+  cd "$ROOT_DIR/backend"
+  env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
+    DATABASE_URL="$OWNER_DATABASE_URL" TASK4_COMPLAINT_SCHEMA="$TASK4_COMPLAINT_SCHEMA" \
+    APP_DB_USER="$POSTGRES_APP_USER" node - <<'NODE'
+const { PrismaClient } = require('@prisma/client');
+const prisma = new PrismaClient();
+(async () => {
+  const schema = process.env.TASK4_COMPLAINT_SCHEMA || '';
+  const appUser = process.env.APP_DB_USER || '';
+  if (!/^task4_complaint_[a-f0-9]{24}$/.test(schema)) throw new Error('Task 4 scratch schema name is invalid');
+  if (!/^[a-z_][a-z0-9_]{0,62}$/.test(appUser)) throw new Error('Task 4 app role name is invalid');
+  await prisma.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+  await prisma.$executeRawUnsafe(`GRANT USAGE, CREATE ON SCHEMA "${schema}" TO "${appUser}"`);
+})().finally(() => prisma.$disconnect());
+NODE
+)
+
 unset POSTGRES_USER POSTGRES_PASSWORD OWNER_DATABASE_URL OWNER_DIRECT_URL
 DATABASE_URL="$APP_DATABASE_URL"
 DIRECT_URL="$APP_DATABASE_URL"
@@ -864,6 +884,8 @@ run_vitest_phase() {
       RUN_POSTGRES_INTEGRATION=1 \
       NERYTH_AUTH_EMAIL_LIFECYCLE_DATABASE_URL="$APP_DATABASE_URL" \
       NERYTH_TASK5_INTEGRATION_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_TASK4_INTEGRATION_DATABASE_URL="$APP_DATABASE_URL" \
+      NERYTH_TASK4_COMPLAINT_SCHEMA="$TASK4_COMPLAINT_SCHEMA" \
       NERYTH_EMAIL_QUARANTINE_INTEGRATION_DATABASE_URL="$APP_DATABASE_URL" \
       NERYTH_SECURITY_OUTBOX_TEST_DATABASE_URL="$APP_DATABASE_URL" \
       NERYTH_SENDGRID_MONITOR_TEST_DATABASE_URL="$APP_DATABASE_URL" \
@@ -1034,9 +1056,9 @@ if [[ "$SUITE" == full || "$SUITE" == all ]]; then
 fi
 if [[ "$SUITE" == isolation || "$SUITE" == all ]]; then
   echo "Release rehearsal phase: isolation"
-  echo "BLOCKED_OWNER_LEGACY_REPLAY test=backend/src/services/tenantAccessInvitationMigration.test.ts reason=requires-create-drop-schema-and-table owner_url_exposed_to_tests=false"
   run_vitest_phase isolation \
     src/__tests__/integration/auth-email-lifecycle.postgres.test.ts \
+    src/services/tenantAccessInvitationMigration.test.ts \
     src/services/emailDeliveryWebhook.integration.test.ts \
     src/services/emailSubmissionQuarantineMigration.test.ts \
     src/services/securityEventOutboxService.integration.test.ts \
@@ -1069,11 +1091,6 @@ if [[ "$LOAD_PROFILE" == release-100vu ]]; then
   restart_attested_backend
   echo "Release rehearsal phase: release-100vu local regression envelope"
   run_release_load_phase
-fi
-
-if [[ "$SUITE" == isolation || "$SUITE" == all ]]; then
-  echo "RELEASE_REHEARSAL_BLOCKED reason=owner_legacy_replay_unproven test=backend/src/services/tenantAccessInvitationMigration.test.ts" >&2
-  exit 78
 fi
 
 echo "RELEASE_REHEARSAL_PASS sha=$EXPECTED_SHA suite=$SUITE load_profile=$LOAD_PROFILE"

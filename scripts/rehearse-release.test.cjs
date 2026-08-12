@@ -619,24 +619,20 @@ test('guarded PostgreSQL release phases expose only the attested non-owner app U
     'NERYTH_OPERATIONS_REMEDIATION_TEST_DATABASE_URL',
     'NERYTH_MOBILE_ATTACHMENT_TRIGGER_TEST_DATABASE_URL',
     'NERYTH_HOSTILE_ISOLATION_RELEASE_GATE_DATABASE_URL',
+    'NERYTH_TASK4_INTEGRATION_DATABASE_URL',
   ];
   for (const name of environmentNames) {
     assert.match(source, new RegExp(`${name}="\\$APP_DATABASE_URL"`));
   }
   assert.match(source, /RUN_POSTGRES_INTEGRATION=1/);
-  assert.match(
-    source,
-    /BLOCKED_OWNER_LEGACY_REPLAY test=backend\/src\/services\/tenantAccessInvitationMigration\.test\.ts reason=requires-create-drop-schema-and-table owner_url_exposed_to_tests=false/,
-  );
-  assert.match(
-    source,
-    /if \[\[ "\$SUITE" == isolation \|\| "\$SUITE" == all \]\]; then\s+echo "RELEASE_REHEARSAL_BLOCKED reason=owner_legacy_replay_unproven test=backend\/src\/services\/tenantAccessInvitationMigration\.test\.ts" >&2\s+exit 78\s+fi\s+echo "RELEASE_REHEARSAL_PASS/,
-    'an unproven owner-only legacy replay must terminate the isolation/all release gate before PASS',
-  );
-  assert.doesNotMatch(source, /NERYTH_TASK4_INTEGRATION_DATABASE_URL="\$APP_DATABASE_URL"/);
+  assert.match(source, /TASK4_COMPLAINT_SCHEMA="task4_complaint_\$\(openssl rand -hex 12\)"/);
+  assert.match(source, /GRANT USAGE, CREATE ON SCHEMA/);
+  assert.match(source, /NERYTH_TASK4_COMPLAINT_SCHEMA="\$TASK4_COMPLAINT_SCHEMA"/);
+  assert.doesNotMatch(source, /BLOCKED_OWNER_LEGACY_REPLAY|owner_legacy_replay_unproven|exit 78/);
 
   const expectedFiles = [
     'src/__tests__/integration/auth-email-lifecycle.postgres.test.ts',
+    'src/services/tenantAccessInvitationMigration.test.ts',
     'src/services/emailDeliveryWebhook.integration.test.ts',
     'src/services/emailSubmissionQuarantineMigration.test.ts',
     'src/services/securityEventOutboxService.integration.test.ts',
@@ -670,11 +666,13 @@ test('guarded PostgreSQL release phases expose only the attested non-owner app U
   assert.ok(hostile);
   assert.equal(hostile.expectedStatus, 'passed');
   assert.deepEqual(hostile.criticalTags, ['tenant', 'facility', 'rbac', 'mobile', 'pgvector', 'app-role']);
-  assert.equal(
-    manifest.groups.some((group) => group.repoRelativeFile === 'backend/src/services/tenantAccessInvitationMigration.test.ts'),
-    false,
-    'the owner-only legacy replay must not be represented as a passing app-role Vitest result',
-  );
+  const invitation = manifest.groups.find((group) => (
+    group.phase === 'isolation'
+      && group.repoRelativeFile === 'backend/src/services/tenantAccessInvitationMigration.test.ts'
+  ));
+  assert.ok(invitation);
+  assert.equal(invitation.expectedStatus, 'passed');
+  assert.deepEqual(invitation.criticalTags, ['tenant', 'auth', 'provider', 'app-role']);
 });
 
 test('release-load lifecycle keeps sentinel and tokens out of argv/logs and under the existing signal cleanup owner', async () => {
