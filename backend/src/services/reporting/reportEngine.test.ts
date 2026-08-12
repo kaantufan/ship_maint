@@ -45,6 +45,14 @@ function expectFacilityScope(query: Prisma.Sql, facilityId: string): void {
   expect(query.values).toContain(facilityId);
 }
 
+function expectActiveFacilityJoin(query: Prisma.Sql): void {
+  const sql = queryText(query);
+  expect(sql).toContain('JOIN facilities f');
+  expect(sql).toContain('f."companyId" =');
+  expect(sql).toContain('f."deletedAt" IS NULL');
+  expect(sql).toContain('f."isActive" = true');
+}
+
 const filters: ReportFilters = {
   companyId: 'company-1',
   facilityId: 'facility-a',
@@ -73,7 +81,7 @@ describe('report engine tenant and facility query contracts', () => {
     const technicianBreakdown = rawQueries(db)[4];
     expect(queryText(technicianBreakdown)).toContain('u."companyId" =');
     expect(queryText(technicianBreakdown)).toContain('u."deletedAt" IS NULL');
-    expect(technicianBreakdown.values.filter((value) => value === 'company-1')).toHaveLength(2);
+    expect(technicianBreakdown.values.filter((value) => value === 'company-1')).toHaveLength(3);
   });
 
   it('applies technician scope to the technician breakdown as well as summary queries', async () => {
@@ -97,7 +105,7 @@ describe('report engine tenant and facility query contracts', () => {
     const byEquipment = rawQueries(db)[1];
     expect(queryText(byEquipment)).toContain('p."companyId" =');
     expect(queryText(byEquipment)).toContain('p."deletedAt" IS NULL');
-    expect(byEquipment.values.filter((value) => value === 'company-1')).toHaveLength(2);
+    expect(byEquipment.values.filter((value) => value === 'company-1')).toHaveLength(3);
   });
 
   it('joins work orders and applies facility scope to SLA totals, averages, and by-facility data', async () => {
@@ -126,7 +134,13 @@ describe('report engine tenant and facility query contracts', () => {
     expect(db.part.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: {
         deletedAt: null,
-        system: { facilityId: 'facility-a' },
+        system: {
+          is: {
+            deletedAt: null,
+            facilityId: 'facility-a',
+            facility: { is: { deletedAt: null, isActive: true } },
+          },
+        },
       },
     }));
     expect(rawQueries(db)).toHaveLength(3);
@@ -137,7 +151,7 @@ describe('report engine tenant and facility query contracts', () => {
     const topFailures = rawQueries(db)[1];
     expect(queryText(topFailures)).toContain('p."companyId" =');
     expect(queryText(topFailures)).toContain('p."deletedAt" IS NULL');
-    expect(topFailures.values.filter((value) => value === 'company-1')).toHaveLength(2);
+    expect(topFailures.values.filter((value) => value === 'company-1')).toHaveLength(3);
     expect(queryText(rawQueries(db)[2])).toContain('WITH ordered_wo');
   });
 
@@ -219,7 +233,42 @@ describe('report engine tenant and facility query contracts', () => {
     }
     if (reportType === 'EQUIPMENT_HEALTH') {
       expect(db.part.findMany).toHaveBeenCalledWith(expect.objectContaining({
-        where: { deletedAt: null },
+        where: {
+          deletedAt: null,
+          system: {
+            is: {
+              deletedAt: null,
+              facility: { is: { deletedAt: null, isActive: true } },
+            },
+          },
+        },
+      }));
+    }
+  });
+
+  it.each<ReportType>([
+    'WO_SUMMARY',
+    'MAINTENANCE_COST',
+    'SLA_PERFORMANCE',
+    'EQUIPMENT_HEALTH',
+  ])('keeps administrator org-wide %s data inside active non-deleted facilities', async (reportType) => {
+    await generateReport(reportType, { companyId: 'company-1' });
+
+    for (const query of rawQueries(db)) {
+      expectActiveFacilityJoin(query);
+      expect(query.values).toContain('company-1');
+    }
+    if (reportType === 'EQUIPMENT_HEALTH') {
+      expect(db.part.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: {
+          deletedAt: null,
+          system: {
+            is: {
+              deletedAt: null,
+              facility: { is: { deletedAt: null, isActive: true } },
+            },
+          },
+        },
       }));
     }
   });

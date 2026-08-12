@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaClient, UserRole } from '@prisma/client';
 import { getTenantPrisma } from '../../config/tenantPrisma';
+import { generateReport } from '../../services/reporting/reportEngine';
 import { withLockedWorkOrderAccess } from '../../socket/middleware/socketAuth';
 
 const integrationUrl = process.env.NERYTH_OPERATIONS_REMEDIATION_TEST_DATABASE_URL;
@@ -196,5 +197,115 @@ integrationDescribe('operations authorization races on real PostgreSQL', () => {
         await expect(comment).rejects.toMatchObject({ code: 'WORK_ORDER_NOT_FOUND' });
         await expect(db.workOrderComment.count({ where: { companyId, workOrderId: workOrder.id } }))
             .resolves.toBe(0);
+    });
+
+    it('excludes inactive-facility rows from every administrator org-wide report family', async () => {
+        const reportCompany = await db.company.create({
+            data: {
+                name: 'Operations org-wide report scope',
+                subdomain: `operations-report-${randomUUID()}`,
+            },
+        });
+        const [activeFacility, inactiveFacility] = await Promise.all([
+            db.facility.create({
+                data: { companyId: reportCompany.id, name: 'Active report facility' },
+            }),
+            db.facility.create({
+                data: {
+                    companyId: reportCompany.id,
+                    name: 'Inactive report facility',
+                    isActive: false,
+                },
+            }),
+        ]);
+        const [activeSystem, inactiveSystem] = await Promise.all([
+            db.system.create({
+                data: { companyId: reportCompany.id, facilityId: activeFacility.id, name: 'Active system' },
+            }),
+            db.system.create({
+                data: { companyId: reportCompany.id, facilityId: inactiveFacility.id, name: 'Inactive system' },
+            }),
+        ]);
+        const [activePart, inactivePart] = await Promise.all([
+            db.part.create({
+                data: { companyId: reportCompany.id, systemId: activeSystem.id, name: 'Active part' },
+            }),
+            db.part.create({
+                data: { companyId: reportCompany.id, systemId: inactiveSystem.id, name: 'Inactive part' },
+            }),
+        ]);
+        const [activeWorkOrder, inactiveWorkOrder] = await Promise.all([
+            db.workOrder.create({
+                data: {
+                    companyId: reportCompany.id,
+                    facilityId: activeFacility.id,
+                    partId: activePart.id,
+                    workOrderNumber: `WO-ACTIVE-${randomUUID()}`,
+                    title: 'Active report work order',
+                    status: 'IN_PROGRESS',
+                    type: 'CORRECTIVE',
+                    totalCost: 10,
+                },
+            }),
+            db.workOrder.create({
+                data: {
+                    companyId: reportCompany.id,
+                    facilityId: inactiveFacility.id,
+                    partId: inactivePart.id,
+                    workOrderNumber: `WO-INACTIVE-${randomUUID()}`,
+                    title: 'Inactive report work order',
+                    status: 'IN_PROGRESS',
+                    type: 'CORRECTIVE',
+                    totalCost: 999,
+                },
+            }),
+        ]);
+        const [activeSlaConfig, inactiveSlaConfig] = await Promise.all([
+            db.sLAConfig.create({
+                data: { companyId: reportCompany.id, facilityId: activeFacility.id },
+            }),
+            db.sLAConfig.create({
+                data: { companyId: reportCompany.id, facilityId: inactiveFacility.id },
+            }),
+        ]);
+        const deadline = new Date(Date.now() + 60_000);
+        await Promise.all([
+            db.workOrderSLA.create({
+                data: {
+                    companyId: reportCompany.id,
+                    facilityId: activeFacility.id,
+                    workOrderId: activeWorkOrder.id,
+                    slaConfigId: activeSlaConfig.id,
+                    responseDeadline: deadline,
+                    resolutionDeadline: deadline,
+                },
+            }),
+            db.workOrderSLA.create({
+                data: {
+                    companyId: reportCompany.id,
+                    facilityId: inactiveFacility.id,
+                    workOrderId: inactiveWorkOrder.id,
+                    slaConfigId: inactiveSlaConfig.id,
+                    responseDeadline: deadline,
+                    resolutionDeadline: deadline,
+                },
+            }),
+        ]);
+
+        const reportFilters = { companyId: reportCompany.id };
+        const [workOrders, maintenance, sla, equipment] = await Promise.all([
+            generateReport('WO_SUMMARY', reportFilters),
+            generateReport('MAINTENANCE_COST', reportFilters),
+            generateReport('SLA_PERFORMANCE', reportFilters),
+            generateReport('EQUIPMENT_HEALTH', reportFilters),
+        ]);
+
+        expect(workOrders.summary.totalWOs).toBe(1);
+        expect(maintenance.summary.totalCost).toBe(10);
+        expect(sla.summary.totalTracked).toBe(1);
+        expect(equipment.summary).toMatchObject({ totalEquipment: 1, withActiveWOs: 1 });
+        expect(equipment.data.topFailures).toEqual([
+            expect.objectContaining({ name: 'Active part', woCount: 1 }),
+        ]);
     });
 });
