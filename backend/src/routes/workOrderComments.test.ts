@@ -43,7 +43,7 @@ vi.mock('../services/workOrderCommentService', () => ({
 
 import workOrderCommentsRouter from './workOrderComments';
 
-type Handler = (...args: any[]) => any;
+type Handler = (req: Request, res: Response, next: NextFunction) => unknown;
 type RouterLayer = {
     route?: {
         path: string;
@@ -57,6 +57,16 @@ function handler(method: string, path: string): Handler {
     const layer = layers.find((candidate) => candidate.route?.path === path && candidate.route.methods[method]);
     if (!layer?.route) throw new Error(`Route ${method.toUpperCase()} ${path} not found`);
     return layer.route.stack[layer.route.stack.length - 1].handle;
+}
+
+async function invoke(
+    method: string,
+    path: string,
+    req: unknown,
+    res: unknown,
+    next: NextFunction,
+): Promise<unknown> {
+    return handler(method, path)(req as Request, res as Response, next);
 }
 
 function transactionClient() {
@@ -100,7 +110,7 @@ describe('work-order comment live authorization boundary', () => {
         const res = createMockRes();
         const next = vi.fn();
 
-        await handler('get', '/:id/comments')(req, res, next);
+        await invoke('get', '/:id/comments', req, res, next);
 
         expect(mocks.withLockedWorkOrderAccess).toHaveBeenCalledWith(
             expect.objectContaining({ userId: 'user-1', companyId: 'company-1' }),
@@ -123,7 +133,7 @@ describe('work-order comment live authorization boundary', () => {
         const res = createMockRes();
         const next = vi.fn();
 
-        await handler('post', '/:id/comments')(req, res, next);
+        await invoke('post', '/:id/comments', req, res, next);
 
         expect(mocks.commentCreate).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({
@@ -154,7 +164,7 @@ describe('work-order comment live authorization boundary', () => {
         const res = createMockRes();
         const next = vi.fn();
 
-        await handler('post', '/:id/comments')(req, res, next);
+        await invoke('post', '/:id/comments', req, res, next);
 
         expect(next).toHaveBeenCalledWith(expect.objectContaining({ message: 'assignment revoked' }));
         expect(mocks.commentCreate).not.toHaveBeenCalled();
@@ -174,7 +184,7 @@ describe('work-order comment live authorization boundary', () => {
         const res = createMockRes();
         const next = vi.fn();
 
-        await handler('put', '/:id/comments/:commentId')(req, res, next);
+        await invoke('put', '/:id/comments/:commentId', req, res, next);
 
         expect(next).toHaveBeenCalledWith(expect.objectContaining({
             code: 'COMMENT_FORBIDDEN',
@@ -206,7 +216,7 @@ describe('work-order comment live authorization boundary', () => {
         const res = createMockRes();
         const next = vi.fn();
 
-        await handler('delete', '/:id/comments/:commentId')(req, res, next);
+        await invoke('delete', '/:id/comments/:commentId', req, res, next);
 
         expect(mocks.commentDelete).toHaveBeenCalledWith({ where: { id: 'comment-1' } });
         expect(mocks.broadcastComment).toHaveBeenCalledWith(

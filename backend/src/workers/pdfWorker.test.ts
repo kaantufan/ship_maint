@@ -182,7 +182,9 @@ describe('PDF inventory report low-stock filter', () => {
         facilityId: 'facility-a',
         generatedBy: 'user-a',
       },
-      { workOrder: { findMany: mocks.workOrderFindMany } } as any,
+      { workOrder: { findMany: mocks.workOrderFindMany } } as unknown as Parameters<
+        typeof generateWorkOrderReport
+      >[1],
     );
 
     expect(html).not.toContain('<img src=x');
@@ -199,7 +201,9 @@ describe('PDF inventory report low-stock filter', () => {
         facilityId: 'facility-a',
         generatedBy: 'user-a',
       },
-      { workOrder: { findMany: mocks.workOrderFindMany } } as any,
+      { workOrder: { findMany: mocks.workOrderFindMany } } as unknown as Parameters<
+        typeof generateWorkOrderReport
+      >[1],
     );
 
     expect(mocks.workOrderFindMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -219,7 +223,9 @@ describe('PDF inventory report low-stock filter', () => {
         companyId: 'company-a',
         generatedBy: 'admin-a',
       },
-      { workOrder: { findMany: mocks.workOrderFindMany } } as any,
+      { workOrder: { findMany: mocks.workOrderFindMany } } as unknown as Parameters<
+        typeof generateWorkOrderReport
+      >[1],
     );
 
     expect(mocks.workOrderFindMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -239,7 +245,9 @@ describe('PDF inventory report low-stock filter', () => {
         facilityId: 'facility-a',
         generatedBy: 'user-a',
       },
-      { maintenanceRecord: { findMany: mocks.maintenanceFindMany } } as any,
+      { maintenanceRecord: { findMany: mocks.maintenanceFindMany } } as unknown as Parameters<
+        typeof generateMaintenanceReport
+      >[1],
     );
 
     expect(mocks.maintenanceFindMany).toHaveBeenCalledWith(expect.objectContaining({
