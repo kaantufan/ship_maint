@@ -59,6 +59,9 @@ export default function OnboardingTour({ run: runProp, onComplete }: OnboardingT
     const [isClosing, setIsClosing] = useState(false);
     // Current step index (controlled mode)
     const [currentStep, setCurrentStep] = useState(0);
+    // A denied principal-scoped persistence write must restart Joyride's own
+    // internal state machine after it has transitioned to SKIPPED.
+    const [tourInstanceKey, setTourInstanceKey] = useState(0);
     // Track if tour was manually started
     const manuallyStartedRef = useRef(false);
     // Timer refs for proper cleanup (browser timer type is number)
@@ -123,6 +126,7 @@ export default function OnboardingTour({ run: runProp, onComplete }: OnboardingT
         if (!completeOnboarding()) {
             setIsRunning(true);
             setIsClosing(false);
+            setTourInstanceKey((key) => key + 1);
             return;
         }
         setIsRunning(false);
@@ -236,6 +240,7 @@ export default function OnboardingTour({ run: runProp, onComplete }: OnboardingT
 
     return (
         <Joyride
+            key={tourInstanceKey}
             onEvent={handleEvent}
             continuous
             run={isRunning}

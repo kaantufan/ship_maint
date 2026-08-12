@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,12 +10,27 @@ const state = vi.hoisted(() => ({
     props: null as any,
 }));
 
-vi.mock('react-joyride', () => ({
-    Joyride: (props: any) => {
+vi.mock('react-joyride', async () => {
+    const React = await import('react');
+    return {
+        Joyride: (props: any) => {
+            const [dismissed, setDismissed] = React.useState(false);
         state.props = props;
-        return <output data-testid="joyride" data-run={String(props.run)} data-step={String(props.stepIndex)} />;
-    },
-}));
+            if (dismissed) return null;
+            return (
+                <output data-testid="joyride" data-run={String(props.run)} data-step={String(props.stepIndex)}>
+                    <button
+                        data-testid="joyride-skip"
+                        onClick={() => {
+                            setDismissed(true);
+                            props.onEvent({ action: 'skip', status: 'skipped' });
+                        }}
+                    />
+                </output>
+            );
+        },
+    };
+});
 vi.mock('../../hooks/useOnboarding', () => ({
     useOnboarding: () => ({
         isReady: state.isReady,
@@ -135,7 +150,7 @@ describe('OnboardingTour lifecycle', () => {
             </MemoryRouter>,
         );
 
-        act(() => state.props.onEvent({ action: 'skip', status: 'skipped' }));
+        fireEvent.click(screen.getByTestId('joyride-skip'));
 
         expect(state.completeOnboarding).toHaveBeenCalledTimes(1);
         expect(screen.getByTestId('joyride')).toHaveAttribute('data-run', 'true');
