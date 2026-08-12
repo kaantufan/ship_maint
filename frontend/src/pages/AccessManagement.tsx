@@ -893,9 +893,9 @@ function AccessManagementContent() {
                     <p className="font-medium text-n-text">{t('accessManagement.noUsers', 'No tenant users')}</p>
                 </div>
             ) : (
-                <div className="card overflow-visible p-0 lg:overflow-x-auto">
+                <div className="card overflow-visible p-0">
                     <div className="p-3 md:p-0">
-                        <table className="block w-full text-start md:table md:min-w-[880px]">
+                        <table className="block w-full text-start md:table">
                             <caption className="sr-only">{t('accessManagement.title', 'Access Management')}</caption>
                             <thead className="hidden border-b border-n-border bg-n-panel-alt text-xs uppercase tracking-wide text-n-muted md:table-header-group">
                                 <tr>
@@ -1006,7 +1006,7 @@ function AccessManagementContent() {
                                             </td>
                                             <td className="block py-2 align-top md:table-cell md:px-4 md:py-4">
                                                 <p className="mb-1 text-xs font-medium uppercase tracking-wide text-n-muted md:hidden">{t('accessManagement.actions', 'Actions')}</p>
-                                                <div className="flex flex-wrap gap-2 md:min-w-56">
+                                                <div className="flex flex-wrap gap-2">
                                                     {allows(user, 'ACTIVATE') || allows(user, 'DEACTIVATE') ? (
                                                         <button
                                                             type="button"

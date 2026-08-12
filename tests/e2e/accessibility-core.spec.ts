@@ -291,6 +291,45 @@ test.describe('Accessibility core state contract', () => {
             await expect(page.locator('#root')).not.toHaveAttribute('aria-hidden', 'true');
             await expect(page.locator('#root')).not.toHaveAttribute('inert', '');
             await expect(page.locator('#react-joyride-portal [role="dialog"], #personal-assistant-portal-root [role="dialog"]')).toHaveCount(0);
+            if (contract.route === '/access-management') {
+                const actionButtons = page.locator('table tbody tr:first-child td:last-child button:visible');
+                const actionButtonCount = await actionButtons.count();
+                expect(actionButtonCount, 'access management must expose at least one row action').toBeGreaterThan(0);
+                for (let index = 0; index < actionButtonCount; index += 1) {
+                    await actionButtons.nth(index).scrollIntoViewIfNeeded();
+                    const geometry = await actionButtons.nth(index).evaluate((button) => {
+                        const rect = button.getBoundingClientRect();
+                        const points = [
+                            [rect.left + 1, rect.top + 1],
+                            [rect.right - 1, rect.top + 1],
+                            [rect.left + 1, rect.bottom - 1],
+                            [rect.right - 1, rect.bottom - 1],
+                            [rect.left + rect.width / 2, rect.top + rect.height / 2],
+                        ] as const;
+                        const ownsPoint = ([x, y]: readonly [number, number]) => {
+                            const hit = document.elementFromPoint(x, y);
+                            return Boolean(hit && (hit === button || button.contains(hit)));
+                        };
+                        const card = button.closest('.card');
+                        const cardStyle = card ? window.getComputedStyle(card) : null;
+                        return {
+                            cardOverflowX: cardStyle?.overflowX ?? null,
+                            height: rect.height,
+                            ownsAllPoints: points.every(ownsPoint),
+                            viewportContained: rect.left >= 0
+                                && rect.top >= 0
+                                && rect.right <= window.innerWidth
+                                && rect.bottom <= window.innerHeight,
+                            width: rect.width,
+                        };
+                    });
+                    expect(geometry.cardOverflowX, `row action ${index} has a clipping ancestor`).toBe('visible');
+                    expect(geometry.width, `row action ${index} has no rendered width`).toBeGreaterThan(0);
+                    expect(geometry.height, `row action ${index} has no rendered height`).toBeGreaterThan(0);
+                    expect(geometry.viewportContained, `row action ${index} leaves the viewport`).toBe(true);
+                    expect(geometry.ownsAllPoints, `row action ${index} is partially obscured`).toBe(true);
+                }
+            }
             const result = await new AxeBuilder({ page }).analyze();
             await expect(page).toHaveURL(new RegExp(`${contract.route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/?$`));
             await expect(page.getByRole('main')).toBeVisible();
