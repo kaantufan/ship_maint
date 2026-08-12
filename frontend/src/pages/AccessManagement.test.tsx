@@ -238,6 +238,27 @@ describe('Access Management', () => {
         expect(screen.queryByRole('button', { name: 'Reset password Ada Lovelace' })).not.toBeInTheDocument();
     });
 
+    it('gives each invitation delivery landmark a unique visible owner name', async () => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({
+            data: [
+                accessUser,
+                {
+                    ...accessUser,
+                    id: 'user-3',
+                    name: 'Grace Hopper',
+                    email: 'grace@example.com',
+                    invitation: { ...accessUser.invitation, outboxId: 'outbox-2' },
+                },
+            ],
+        });
+
+        renderPage('ADMIN');
+
+        expect(await screen.findByRole('region', { name: 'Invitation delivery Ada Lovelace' })).toBeVisible();
+        expect(screen.getByRole('region', { name: 'Invitation delivery Grace Hopper' })).toBeVisible();
+        expect(screen.queryByRole('region', { name: 'Invitation delivery' })).not.toBeInTheDocument();
+    });
+
     it('keeps the page heading available while tenant access is loading', () => {
         mockTenantAccessAPI.getAll.mockReturnValue(new Promise(() => undefined));
 

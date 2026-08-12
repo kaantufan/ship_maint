@@ -312,11 +312,13 @@ function invitationQueuedMessage(response: TenantAccessMutationResponse, t: Tran
 
 function InvitationDetails({
     id,
+    ownerLabelId,
     invitation,
     nowMs,
     t,
 }: {
     id: string;
+    ownerLabelId: string;
     invitation: TenantInvitationSummary;
     nowMs: number;
     t: Translate;
@@ -399,10 +401,10 @@ function InvitationDetails({
         <section
             id={id}
             className="mt-3 max-w-80 border-t border-n-border pt-3"
-            aria-label={t('accessManagement.invitation.title', { defaultValue: 'Invitation delivery' })}
+            aria-labelledby={`${id}-title ${ownerLabelId}`}
             role={invitation.status === 'SUBMISSION_UNKNOWN' ? 'alert' : undefined}
         >
-            <p className="font-medium text-n-text">{t('accessManagement.invitation.title', { defaultValue: 'Invitation delivery' })}</p>
+            <p id={`${id}-title`} className="font-medium text-n-text">{t('accessManagement.invitation.title', { defaultValue: 'Invitation delivery' })}</p>
             <div className="mt-1 flex items-center gap-2" role="status" aria-live="polite">
                 <span className={`badge ${invitationTone(invitation)}`}>
                     {t(presentation.labelKey, { defaultValue: presentation.label })}
@@ -932,7 +934,7 @@ function AccessManagementContent() {
                                     return (
                                         <tr key={user.id} className="block rounded-card border border-n-border p-4 2xl:table-row 2xl:rounded-none 2xl:border-0 2xl:p-0" aria-busy={pending}>
                                             <td className="block py-2 align-top 2xl:table-cell 2xl:px-4 2xl:py-4">
-                                                <p className="font-medium text-n-text">{user.name}</p>
+                                                <p id={`access-user-${user.id}`} className="font-medium text-n-text">{user.name}</p>
                                                 <p className="mt-1 text-xs text-n-muted">{user.email}</p>
                                             </td>
                                             <td className="block py-2 align-top 2xl:table-cell 2xl:px-4 2xl:py-4">
@@ -993,11 +995,21 @@ function AccessManagementContent() {
                                                     ? formatDateTime(user.lastActiveAt)
                                                     : t('accessManagement.neverActive', 'No recorded activity')}</p>
                                                 {user.invitation && (
-                                                    <InvitationDetails id={`invitation-${user.id}`} invitation={user.invitation} nowMs={nowMs} t={t} />
+                                                    <InvitationDetails
+                                                        id={`invitation-${user.id}`}
+                                                        ownerLabelId={`access-user-${user.id}`}
+                                                        invitation={user.invitation}
+                                                        nowMs={nowMs}
+                                                        t={t}
+                                                    />
                                                 )}
                                                 {!user.emailVerified && !user.invitation && (
-                                                    <section id={`invitation-${user.id}`} className="mt-3 max-w-80 border-t border-n-border pt-3" aria-label={t('accessManagement.invitation.title', { defaultValue: 'Invitation delivery' })}>
-                                                        <p className="font-medium text-n-text">{t('accessManagement.invitation.title', { defaultValue: 'Invitation delivery' })}</p>
+                                                    <section
+                                                        id={`invitation-${user.id}`}
+                                                        className="mt-3 max-w-80 border-t border-n-border pt-3"
+                                                        aria-labelledby={`invitation-${user.id}-title access-user-${user.id}`}
+                                                    >
+                                                        <p id={`invitation-${user.id}-title`} className="font-medium text-n-text">{t('accessManagement.invitation.title', { defaultValue: 'Invitation delivery' })}</p>
                                                         <p className="mt-1 text-n-muted">{t('accessManagement.invitation.noStatus', {
                                                             defaultValue: 'No invitation delivery status is available. This may be a legacy account; no delivery outcome is inferred.',
                                                         })}</p>
