@@ -1,0 +1,152 @@
+import crypto from 'crypto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createMobileAuthService, MobileApiError, type MobileAuthContext } from './mobileAuthService';
+import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
+import { UserRole } from '@prisma/client';
+import type { MobileAccessClaims } from './mobileTokenService';
+
+const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
+const USER_ID = '00000000-0000-4000-8000-000000000002';
+const DEVICE_ID = '00000000-0000-4000-8000-000000000003';
+const OTHER_DEVICE_ID = '00000000-0000-4000-8000-000000000004';
+const SESSION_ID = '00000000-0000-4000-8000-000000000005';
+const NOW = new Date('2026-08-12T10:00:00.000Z');
+const SECRET = 'mobile-auth-hardening-test-secret-that-is-long-enough-for-contracts';
+
+function auth(): MobileAuthContext {
+    return {
+        claims: {
+            type: 'mobile_access', clientType: 'MOBILE', companyId: COMPANY_ID, userId: USER_ID, email: 'crew@example.com', role: UserRole.TECHNICIAN,
+            deviceId: DEVICE_ID, deviceSessionId: SESSION_ID, authzVersion: 'a'.repeat(64), authzWireVersion: 1, iat: 0, exp: 1,
+        } satisfies MobileAccessClaims,
+        accessToken: 'access',
+        authzFingerprint: 'a'.repeat(64),
+        device: { id: DEVICE_ID, sessionId: SESSION_ID, userId: USER_ID, companyId: COMPANY_ID, platform: 'IOS' },
+        user: { id: USER_ID, companyId: COMPANY_ID, email: 'crew@example.com', name: 'Crew', role: UserRole.TECHNICIAN, rank: null },
+    };
+}
+
+function eligibleUser() {
+    return {
+        id: USER_ID,
+        companyId: COMPANY_ID,
+        email: 'crew@example.com',
+        passwordHash: 'hash',
+        role: 'TECHNICIAN',
+        invitedById: null,
+        rankId: null,
+        status: 'APPROVED',
+        isActive: true,
+        securityVersion: 1,
+        emailVerified: true,
+        deletedAt: null,
+        createdAt: new Date('2026-08-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-08-01T00:00:00.000Z'),
+        rank: null,
+        name: 'Crew',
+        company: { isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null, features: {} },
+    };
+}
+
+describe('mobile device hardening', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it('does not allow a caller to revoke a device outside its tenant-principal scope', async () => {
+        const updateMany = vi.fn().mockResolvedValue({ count: 0 });
+        const db = {
+            $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
+                mobileDevice: { updateMany }, mobilePushToken: { updateMany: vi.fn() }, activityLog: { create: vi.fn() },
+            }),
+        };
+        const service = createMobileAuthService({ workspaceDiscoveryDb: { company: { findFirst: vi.fn() } }, tenantDb: () => db as never, tokenSecret: SECRET, checkAccountLock: vi.fn(), recordLoginAttempt: vi.fn(), now: () => NOW });
+
+        await expect(service.revokeDevice(auth(), OTHER_DEVICE_ID, { ipAddress: 'x', userAgent: 'test' }))
+            .rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_DEVICE_NOT_FOUND' });
+        expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ id: OTHER_DEVICE_ID, companyId: COMPANY_ID, userId: USER_ID }),
+        }));
+    });
+
+    it('revokes the device when a concurrent valid refresh loses its compare-and-swap', async () => {
+        const currentUser = eligibleUser();
+        const authzVersion = buildUserAuthorizationVersion(currentUser);
+        const device = {
+            id: DEVICE_ID, companyId: COMPANY_ID, userId: USER_ID, sessionId: SESSION_ID,
+            refreshTokenHash: '',
+            refreshGeneration: 1, authzFingerprint: authzVersion, isActive: true, revokedAt: null,
+        };
+        const updateMany = vi.fn()
+            .mockResolvedValueOnce({ count: 0 })
+            .mockResolvedValueOnce({ count: 1 });
+        const db = {
+            $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
+                mobileDevice: { findFirst: vi.fn().mockResolvedValue(device), updateMany },
+                mobilePushToken: { updateMany: vi.fn() },
+                activityLog: { create: vi.fn() },
+                user: { findFirst: vi.fn().mockResolvedValue(currentUser) },
+            }),
+        };
+        const service = createMobileAuthService({ workspaceDiscoveryDb: { company: { findFirst: vi.fn() } }, tenantDb: () => db as never, tokenSecret: SECRET, checkAccountLock: vi.fn(), recordLoginAttempt: vi.fn(), now: () => NOW });
+        const token = service.tokenService.issueRefreshToken({
+            companyId: COMPANY_ID, userId: USER_ID, deviceId: DEVICE_ID, deviceSessionId: SESSION_ID, authzVersion, refreshGeneration: 1,
+        }, Math.floor(NOW.getTime() / 1_000));
+        device.refreshTokenHash = crypto.createHash('sha256').update(token).digest('hex');
+
+        await expect(service.refresh(token, { ipAddress: 'x', userAgent: 'test' }))
+            .rejects.toBeInstanceOf(MobileApiError);
+        expect(updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ isActive: false, revokeReason: 'REFRESH_CAS_LOSS' }),
+        }));
+    });
+
+    it('rotates a valid refresh with a generation CAS and a distinct next token', async () => {
+        const currentUser = eligibleUser();
+        const authzVersion = buildUserAuthorizationVersion(currentUser);
+        const device = {
+            id: DEVICE_ID, companyId: COMPANY_ID, userId: USER_ID, sessionId: SESSION_ID,
+            refreshTokenHash: '', refreshGeneration: 1, authzFingerprint: authzVersion, isActive: true, revokedAt: null,
+        };
+        const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+        const db = {
+            $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
+                mobileDevice: { findFirst: vi.fn().mockResolvedValue(device), updateMany },
+                mobilePushToken: { updateMany: vi.fn() }, activityLog: { create: vi.fn().mockResolvedValue({}) },
+                user: { findFirst: vi.fn().mockResolvedValue(currentUser) },
+            }),
+        };
+        const service = createMobileAuthService({ workspaceDiscoveryDb: { company: { findFirst: vi.fn() } }, tenantDb: () => db as never, tokenSecret: SECRET, checkAccountLock: vi.fn(), recordLoginAttempt: vi.fn(), now: () => NOW });
+        const token = service.tokenService.issueRefreshToken({
+            companyId: COMPANY_ID, userId: USER_ID, deviceId: DEVICE_ID, deviceSessionId: SESSION_ID, authzVersion, refreshGeneration: 1,
+        }, Math.floor(NOW.getTime() / 1_000));
+        device.refreshTokenHash = crypto.createHash('sha256').update(token).digest('hex');
+
+        const rotated = await service.refresh(token, { ipAddress: 'x', userAgent: 'test' });
+
+        expect(rotated.refreshToken).not.toBe(token);
+        expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ companyId: COMPANY_ID, userId: USER_ID, refreshGeneration: 1 }),
+            data: expect.objectContaining({ refreshGeneration: 2, previousRefreshTokenHash: device.refreshTokenHash }),
+        }));
+    });
+
+    it('does not disclose a competing tenant when a push-token hash uniqueness race loses', async () => {
+        const create = vi.fn().mockRejectedValue({ code: 'P2002' });
+        const db = {
+            $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
+                user: { findFirst: vi.fn().mockResolvedValue(eligibleUser()) },
+                mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID }) },
+                mobilePushToken: { findFirst: vi.fn().mockResolvedValue(null), create },
+                activityLog: { create: vi.fn() },
+            }),
+        };
+        const service = createMobileAuthService({ workspaceDiscoveryDb: { company: { findFirst: vi.fn() } }, tenantDb: () => db as never, tokenSecret: SECRET, checkAccountLock: vi.fn(), recordLoginAttempt: vi.fn(), now: () => NOW });
+
+        await expect(service.registerPushToken(auth(), {
+            deviceId: DEVICE_ID, platform: 'APNS', token: 'push-token', registeredAt: NOW.toISOString(),
+        }, { ipAddress: 'x', userAgent: 'test' })).rejects.toMatchObject({
+            statusCode: 404,
+            code: 'MOBILE_DEVICE_NOT_FOUND',
+        });
+        expect(create).toHaveBeenCalledOnce();
+    });
+});

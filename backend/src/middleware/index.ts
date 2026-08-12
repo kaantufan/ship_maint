@@ -12,4 +12,6 @@ export { facilityResolver } from './facilityResolver';
 export { requireAdminPermission, requireAdminStepUp as requireFreshAdminStepUp, requireNonRecoveryAdminSession } from './adminAuthorization';
 export { usageMeteringMiddleware } from './usageMetering';
 export { cutoverWriteGuard, createCutoverWriteGuard } from './cutoverWriteGuard';
+export { authenticateMobile } from './mobileAuth';
+export { mobileMutationLimiter } from './mobileMutationRateLimit';
 export * from './validators';

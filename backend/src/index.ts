@@ -16,6 +16,7 @@ import routes from './routes';
 import { cutoverWriteGuard, errorHandler, errorTracker, notFoundHandler, resolveTenant, auditMiddleware, usageMeteringMiddleware, sanitizeInput, enforceJsonContentType, validatePayloadStructure } from './middleware';
 import { normalizeErrorResponse } from './middleware/errorFormat';
 import { csrfTokenSetter, csrfProtection } from './middleware/csrf';
+import { apiRateLimitHandler, mobileMutationLimiter } from './middleware/mobileMutationRateLimit';
 import { cspNonce, injectNonceIntoHtml } from './middleware/cspNonce';
 import { checkMaintenanceNotifications } from './utils/notifications';
 import { generatePlannedWorkOrders } from './utils/workOrderScheduler';
@@ -186,7 +187,7 @@ const generalLimiter = rateLimit({
     // during legitimate multi-page sessions and accessibility audits. Keep a
     // production abuse ceiling while allowing deterministic local/E2E runs.
     max: config.nodeEnv === 'production' ? releaseGeneralRateLimitMax : 10_000,
-    message: { success: false, error: 'Too many requests, please try again later' },
+    handler: apiRateLimitHandler,
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: tenantKeyGenerator,
@@ -344,6 +345,9 @@ app.use(resolveTenant);
 app.use(usageMeteringMiddleware);
 
 // CSRF protection — set token cookie and validate on state-changing requests
+// Apply the IP partitioned limiter before the mobile DB authorization that
+// grants a native request its CSRF exemption.
+app.use('/api/v1/mobile', mobileMutationLimiter);
 app.use(csrfTokenSetter);
 app.use(csrfProtection);
 

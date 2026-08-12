@@ -424,6 +424,8 @@ model Company {
   emailDeliveryEvents         EmailDeliveryEvent[]
   purchaseReceipts            PurchaseReceipt[]
   purchaseReceiptLines        PurchaseReceiptLine[]
+  mobileDevices               MobileDevice[]
+  mobilePushTokens            MobilePushToken[]
 
   // V7 Phase 2: Sensor & Prediction
   sensorReadings   SensorReading[]
@@ -569,6 +571,8 @@ model User {
   procurementAudits         ProcurementAudit[]       @relation("ProcurementAuditActor")
   purchaseReceipts          PurchaseReceipt[]        @relation("PurchaseReceiptReceivedBy")
   notificationOutbox        NotificationOutbox[]     @relation("NotificationOutboxRecipient")
+  mobileDevices             MobileDevice[]
+  mobilePushTokens          MobilePushToken[]
 
   @@unique([email, companyId])
   @@unique([username, companyId])
@@ -2483,6 +2487,68 @@ model DeviceSession {
   @@index([userId, isActive])
   @@index([companyId])
   @@map("device_sessions")
+}
+
+// Native mobile trust is intentionally separate from browser DeviceSession so
+// browser refresh credentials cannot be replayed as a device-bound session.
+model MobileDevice {
+  id                       String   @id @default(uuid())
+  companyId                String
+  userId                   String
+  installationId           String
+  deviceName               String
+  platform                 String
+  osVersion                String?
+  appVersion               String?
+  publicKey                String?
+  sessionId                String?  @unique
+  refreshTokenHash         String?  @unique
+  previousRefreshTokenHash String?
+  refreshGeneration        Int      @default(0)
+  refreshExpiresAt         DateTime?
+  authzFingerprint         String?
+  integritySignals         Json?
+  integrityVerified        Boolean  @default(false)
+  riskLevel                String   @default("UNVERIFIED")
+  isActive                 Boolean  @default(false)
+  revokedAt                DateTime?
+  revokeReason             String?
+  lastSeenAt               DateTime?
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  company    Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user       User              @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade, map: "mobile_devices_user_company_fkey")
+  pushTokens MobilePushToken[]
+
+  @@unique([id, companyId, userId])
+  @@unique([companyId, userId, installationId])
+  @@index([companyId, userId, isActive])
+  @@map("mobile_devices")
+}
+
+model MobilePushToken {
+  id              String   @id @default(uuid())
+  companyId       String
+  userId          String
+  deviceId        String
+  platform        String
+  tokenCiphertext String
+  tokenHash       String   @unique
+  registeredAt    DateTime
+  lastSeenAt      DateTime @default(now())
+  revokedAt       DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  company Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User         @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade, map: "mobile_push_tokens_user_company_fkey")
+  device  MobileDevice @relation(fields: [deviceId, companyId, userId], references: [id, companyId, userId], onDelete: Cascade, onUpdate: Cascade, map: "mobile_push_tokens_device_company_user_fkey")
+
+  @@unique([deviceId, platform])
+  @@index([companyId, userId])
+  @@index([companyId, deviceId, revokedAt])
+  @@map("mobile_push_tokens")
 }
 
 // ============================================
