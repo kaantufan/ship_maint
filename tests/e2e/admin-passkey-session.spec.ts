@@ -67,6 +67,27 @@ test.describe('admin passkey session bootstrap', () => {
         });
 
         try {
+            await page.addInitScript(() => {
+                const credentials = navigator.credentials;
+                const create = credentials.create.bind(credentials);
+                Object.defineProperty(credentials, 'create', {
+                    configurable: true,
+                    value: async (options: CredentialCreationOptions) => {
+                        try {
+                            return await create(options);
+                        } catch (error) {
+                            const safeError = error instanceof Error
+                                ? { name: error.name, message: error.message }
+                                : { name: 'UnknownError', message: 'Unknown WebAuthn failure' };
+                            Object.defineProperty(window, '__nerythWebAuthnDiagnostic', {
+                                configurable: true,
+                                value: safeError,
+                            });
+                            throw error;
+                        }
+                    },
+                });
+            });
             await bounded('open admin login', page.goto('/admin/login'));
             const recoveryMeResponse = page.waitForResponse((response) => response.url().includes('/api/admin/me') && response.request().method() === 'GET');
             const passkeysResponse = page.waitForResponse((response) => response.url().includes('/api/auth/admin/passkeys') && response.request().method() === 'GET');
@@ -115,20 +136,45 @@ test.describe('admin passkey session bootstrap', () => {
                 enrollmentOptions.status(),
                 `passkey enrollment options failed: ${JSON.stringify(enrollmentOptionsBody.error ?? enrollmentOptionsBody)}`,
             ).toBe(200);
-            expect((await bounded('receive passkey enrollment response', enrollResponse)).status()).toBe(200);
+            const enrollmentOutcome = await bounded('complete passkey credential creation', Promise.race([
+                enrollResponse.then((response) => ({ response })),
+                page.getByRole('alert').waitFor({ state: 'visible' }).then(async () => ({
+                    diagnostic: await page.evaluate(() => (
+                        (window as typeof window & { __nerythWebAuthnDiagnostic?: { name: string; message: string } })
+                            .__nerythWebAuthnDiagnostic
+                    )),
+                })),
+            ]));
+            if ('diagnostic' in enrollmentOutcome) {
+                throw new Error(`passkey credential creation failed: ${JSON.stringify(enrollmentOutcome.diagnostic ?? { name: 'UnknownError' })}`);
+            }
+            expect(enrollmentOutcome.response.status()).toBe(200);
             await bounded('render enrolled passkey', expect(page.getByText('Disposable Chromium passkey')).toBeVisible());
+
+            const recoveryCodesResponse = page.waitForResponse((response) => (
+                response.url().includes('/api/auth/admin/recovery-codes/regenerate')
+                && response.request().method() === 'POST'
+            ));
+            await bounded('generate recovery codes', page.getByRole('button', { name: /regenerate codes/i }).click());
+            const recoveryCodes = await bounded('receive recovery code generation', recoveryCodesResponse);
+            const recoveryCodesBody = await recoveryCodes.json() as { error?: { code?: string; message?: string } };
+            expect(
+                recoveryCodes.status(),
+                `recovery code setup failed: ${JSON.stringify(recoveryCodesBody.error ?? { status: recoveryCodes.status() })}`,
+            ).toBe(200);
+            await bounded('render one-time recovery state', expect(page.getByText(/save these codes now/i)).toBeVisible());
 
             await bounded('logout recovery session', page.getByRole('button', { name: /log out/i }).first().click());
             await bounded('return to admin login', expect(page).toHaveURL(/\/admin\/login$/));
 
             const challenge = await bounded('second password login', submitCredentials(page));
             expect(challenge.data?.requiresPasskey).toBe(true);
-            await expect(page.getByRole('heading', { name: /confirm your passkey|passkey/i })).toBeVisible();
+            await expect(page.getByRole('heading', { level: 2, name: /confirm your passkey/i })).toBeVisible();
             const meResponse = page.waitForResponse((response) => (
                 response.url().includes('/api/admin/me')
                 && response.request().method() === 'GET'
             ));
-            await bounded('submit passkey assertion', page.getByRole('button', { name: /passkey/i }).click());
+            await bounded('submit passkey assertion', page.getByRole('button', { name: /verify passkey/i }).click());
             const me = await bounded('receive atomic admin bootstrap', meResponse);
             expect(me.status()).toBe(200);
             const meBody = await me.json() as { data?: { authLevel?: string; sessionId?: string } };

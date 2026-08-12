@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -77,7 +77,7 @@ export default function FacilitySwitcher() {
   // Restore the persisted ID only after the server's current assignment list is
   // available. This prevents a revoked/deleted/inactive facility from flashing
   // into the store and being sent as X-Facility-ID during bootstrap.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!data || !principalCompanyId || !principalUserId) return;
     useFacilityStore.getState().hydrateForPrincipal({
       companyId: principalCompanyId,

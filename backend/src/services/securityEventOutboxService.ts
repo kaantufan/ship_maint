@@ -914,3 +914,67 @@ export async function confirmSecurityEventInTransaction(
   if (result.count > 1) throw new Error('SECURITY_EVENT_CONFIRMATION_AMBIGUOUS');
   return result.count;
 }
+
+/**
+ * Expire an identity action without stealing an in-flight provider lease.
+ * Pending rows become terminal; processing rows retain their worker-owned
+ * status/lock and are made unusable by the delivery lifecycle immediately.
+ */
+export async function expireSecurityEventIntentsInTransaction(
+  tx: any,
+  input: {
+    companyId: string;
+    recipientId: string;
+    eventTypes: readonly SecurityEventType[];
+    intentId?: string | null;
+    reason: 'SECURITY_ACTION_SUPERSEDED' | 'IDENTITY_LIFECYCLE_INVALIDATED';
+    now?: Date;
+  },
+): Promise<void> {
+  if (input.eventTypes.length === 0) return;
+  const now = input.now ?? new Date();
+  const eventType = input.eventTypes.length === 1
+    ? input.eventTypes[0]
+    : { in: [...input.eventTypes] };
+  const lifecycle = {
+    companyId: input.companyId,
+    recipientId: input.recipientId,
+    eventType,
+    ...(input.intentId ? { invitationId: input.intentId } : {}),
+  };
+
+  await tx.notificationOutbox.updateMany({
+    where: {
+      ...lifecycle,
+      status: { in: [NotificationOutboxStatus.PENDING, NotificationOutboxStatus.QUARANTINED] },
+      deliveryStatus: { notIn: [
+        NotificationDeliveryStatus.CONFIRMED,
+        NotificationDeliveryStatus.EXPIRED,
+      ] },
+    },
+    data: {
+      status: NotificationOutboxStatus.DEAD_LETTER,
+      deliveryStatus: NotificationDeliveryStatus.EXPIRED,
+      deliveryStatusAt: now,
+      processedAt: now,
+      lockExpiresAt: null,
+      lockToken: null,
+      lastError: input.reason,
+    },
+  });
+  await tx.notificationOutbox.updateMany({
+    where: {
+      ...lifecycle,
+      status: NotificationOutboxStatus.PROCESSING,
+      deliveryStatus: { notIn: [
+        NotificationDeliveryStatus.CONFIRMED,
+        NotificationDeliveryStatus.EXPIRED,
+      ] },
+    },
+    data: {
+      deliveryStatus: NotificationDeliveryStatus.EXPIRED,
+      deliveryStatusAt: now,
+      lastError: input.reason,
+    },
+  });
+}

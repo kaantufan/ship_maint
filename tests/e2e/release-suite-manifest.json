@@ -159,6 +159,17 @@
       "phase": "isolation",
       "runner": "vitest",
       "project": "backend",
+      "repoRelativeFile": "backend/src/__tests__/integration/auth-email-lifecycle.postgres.test.ts",
+      "expectedStatus": "passed",
+      "criticalTags": ["tenant", "auth", "provider"],
+      "fullTitlePaths": [
+        "auth/email lifecycle PostgreSQL contract (opt-in) > stores only a hashed, purpose-bound invitation and consumes it once"
+      ]
+    },
+    {
+      "phase": "isolation",
+      "runner": "vitest",
+      "project": "backend",
       "repoRelativeFile": "backend/src/services/emailDeliveryWebhook.integration.test.ts",
       "expectedStatus": "passed",
       "criticalTags": ["tenant", "provider"],

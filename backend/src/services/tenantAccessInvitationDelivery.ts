@@ -137,19 +137,14 @@ export function digestInvitationToken(token: string): string {
   return crypto.createHash('sha256').update(token, 'utf8').digest('hex');
 }
 
-/** Accept pre-Task-5 raw rows only for a bounded migration window. New rows
- * always persist the digest and therefore never expose a bearer token at rest. */
 export function invitationTokenMatches(stored: unknown, token: string): boolean {
   if (typeof stored !== 'string') return false;
   const expectedDigest = Buffer.from(digestInvitationToken(token), 'utf8');
   const suppliedDigest = Buffer.from(stored, 'utf8');
-  if (
+  return (
     suppliedDigest.length === expectedDigest.length
     && crypto.timingSafeEqual(suppliedDigest, expectedDigest)
-  ) return true;
-  // Legacy raw rows are not new writes; preserve their exact-match migration
-  // path while keeping all hashed comparisons constant-time.
-  return stored === token;
+  );
 }
 
 function materializeInvitationToken(current: {
@@ -169,12 +164,7 @@ function materializeInvitationToken(current: {
     });
     if (invitationTokenMatches(current.emailVerificationToken, reconstructed)) return reconstructed;
   }
-  // Historical rows used an opaque/raw token. Keep those rows deliverable
-  // during migration, but never treat an unrecognised digest as a bearer
-  // value. New writers always use the 64-character digest shape above.
-  return /^[0-9a-f]{64}$/i.test(current.emailVerificationToken)
-    ? null
-    : current.emailVerificationToken;
+  return null;
 }
 
 export function verifyInvitationRoutingToken(token: string, now = new Date()): InvitationRoutingClaims | null {
@@ -1017,6 +1007,28 @@ export async function confirmInvitationInTransaction(
     || current.emailVerificationExpires <= now
   ) return false;
   const invitationId = current.emailVerificationInvitationId;
+  const isSelfRegistration = current.role === 'ADMIN'
+    && current.invitedById === null
+    && typeof current.passwordHash === 'string'
+    && current.passwordHash.length > 0;
+  if (isSelfRegistration) {
+    if (
+      typeof tx.$queryRaw !== 'function'
+      || typeof tx.company?.findFirst !== 'function'
+      || typeof tx.company?.updateMany !== 'function'
+    ) return false;
+    await tx.$queryRaw(Prisma.sql`
+      SELECT "id"
+      FROM "companies"
+      WHERE "id" = ${current.companyId}
+      FOR UPDATE
+    `);
+    const company = await tx.company.findFirst({
+      where: { id: current.companyId },
+      select: { id: true, status: true, isActive: true },
+    });
+    if (!company || company.status !== 'pending' || company.isActive !== true) return false;
+  }
   if (invitationId && typeof tx.notificationOutbox.findFirst === 'function') {
     const terminal = await tx.notificationOutbox.findFirst({
       where: {
@@ -1034,12 +1046,7 @@ export async function confirmInvitationInTransaction(
     where: {
       id: current.id,
       companyId: current.companyId,
-      OR: [
-        { emailVerificationToken: digestInvitationToken(token) },
-        // Legacy rows may still contain the pre-Task-5 raw token. This branch
-        // is retained only for migration compatibility and is never written.
-        { emailVerificationToken: token },
-      ],
+      emailVerificationToken: digestInvitationToken(token),
       emailVerificationExpires: current.emailVerificationExpires,
       emailVerificationInvitationId: invitationId,
       status: UserStatus.PENDING,
@@ -1052,26 +1059,20 @@ export async function confirmInvitationInTransaction(
       emailVerificationExpires: null,
       emailVerificationInvitationId: null,
       emailVerificationResendAvailableAt: null,
-      ...(current.role === 'ADMIN'
-        && current.invitedById === null
-        && typeof current.passwordHash === 'string'
-        && current.passwordHash.length > 0
+      ...(isSelfRegistration
         ? { status: UserStatus.APPROVED }
         : {}),
     },
   });
   if (consumed.count !== 1) return false;
   if (
-    current.role === 'ADMIN'
-    && current.invitedById === null
-    && typeof current.passwordHash === 'string'
-    && current.passwordHash.length > 0
-    && typeof tx.company?.updateMany === 'function'
+    isSelfRegistration
   ) {
-    await tx.company.updateMany({
-      where: { id: current.companyId },
-      data: { status: 'active', isActive: true },
+    const activated = await tx.company.updateMany({
+      where: { id: current.companyId, status: 'pending', isActive: true },
+      data: { status: 'active' },
     });
+    if (activated.count !== 1) throw new Error('SELF_REGISTRATION_COMPANY_STATE_CHANGED');
   }
   if (invitationId) {
     if (typeof tx.$executeRaw === 'function') {

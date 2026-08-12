@@ -27,11 +27,15 @@ const input = {
 describe('isAttestedReleaseRehearsalAdminLoopback', () => {
     it('accepts only the frozen preload-owned release profile on the exact loopback port', () => {
         expect(isAttestedReleaseRehearsalAdminLoopback(input, attestedGlobal())).toBe(true);
+        expect(isAttestedReleaseRehearsalAdminLoopback(
+            { ...input, hostname: 'localhost' },
+            attestedGlobal(),
+        )).toBe(true);
     });
 
     it.each([
         ['development runtime', { nodeEnv: 'development' }],
-        ['non-loopback hostname', { hostname: 'localhost' }],
+        ['non-loopback hostname', { hostname: 'admin.example.com' }],
         ['different listener port', { localPort: 4174 }],
         ['different configured port', { configuredPort: 4174 }],
         ['missing fixture sentinel', { fixtureSentinel: undefined }],

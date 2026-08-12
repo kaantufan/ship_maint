@@ -798,23 +798,64 @@ describe('tenant access state, scope, and rank mutations', () => {
             status: UserStatus.PENDING,
             emailVerified: false,
             emailVerificationInvitationId: 'invitation-1',
+            passwordResetToken: 'reset-digest',
+            passwordResetExpires: new Date('2099-07-18T10:00:00.000Z'),
+            pendingEmail: 'new@example.com',
+            pendingEmailChangeToken: 'email-change-digest',
+            pendingEmailChangeExpires: new Date('2099-07-18T10:00:00.000Z'),
+            pendingEmailChangeIntentId: 'email-change-intent-1',
         });
         const db = dbWith(row);
         lockFor(row);
 
         await changeTenantAccessState(db, actor, row.id, updatedAt.toISOString(), { action: 'DEACTIVATE' });
 
-        expect(db.notificationOutbox.updateMany).toHaveBeenCalledTimes(2);
-        expect(db.notificationOutbox.updateMany.mock.calls[0][0]).toMatchObject({
+        expect(db.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                passwordResetToken: null,
+                passwordResetExpires: null,
+                pendingEmail: null,
+                pendingEmailChangeToken: null,
+                pendingEmailChangeExpires: null,
+                pendingEmailChangeIntentId: null,
+            }),
+        }));
+        const pendingInvitation = db.notificationOutbox.updateMany.mock.calls
+            .map((call: any[]) => call[0])
+            .find((input: any) => input.where?.eventType === 'TENANT_ACCESS_INVITATION'
+                && input.where?.status?.in);
+        expect(pendingInvitation).toMatchObject({
             where: { status: { in: ['PENDING', 'QUARANTINED'] }, invitationId: 'invitation-1' },
             data: { status: 'DEAD_LETTER', deliveryStatus: 'EXPIRED' },
         });
-        const processing = db.notificationOutbox.updateMany.mock.calls[1][0];
+        const processing = db.notificationOutbox.updateMany.mock.calls
+            .map((call: any[]) => call[0])
+            .find((input: any) => input.where?.eventType === 'TENANT_ACCESS_INVITATION'
+                && input.where?.status === 'PROCESSING');
         expect(processing.where).toMatchObject({ status: 'PROCESSING', invitationId: 'invitation-1' });
         expect(processing.data).toMatchObject({ deliveryStatus: 'EXPIRED' });
         expect(processing.data).not.toHaveProperty('status');
         expect(processing.data).not.toHaveProperty('lockToken');
         expect(processing.data).not.toHaveProperty('lockExpiresAt');
+        expect(db.notificationOutbox.updateMany.mock.calls).toEqual(expect.arrayContaining([
+            [expect.objectContaining({
+                where: expect.objectContaining({
+                    companyId: actor.companyId,
+                    recipientId: row.id,
+                    eventType: 'SECURITY_PASSWORD_RESET',
+                }),
+                data: expect.objectContaining({ deliveryStatus: 'EXPIRED' }),
+            })],
+            [expect.objectContaining({
+                where: expect.objectContaining({
+                    companyId: actor.companyId,
+                    recipientId: row.id,
+                    eventType: { in: ['SECURITY_EMAIL_CHANGE_NEW', 'SECURITY_EMAIL_CHANGE_OLD'] },
+                    invitationId: 'email-change-intent-1',
+                }),
+                data: expect.objectContaining({ deliveryStatus: 'EXPIRED' }),
+            })],
+        ]));
     });
 
     it('replaces facility scope with tenant-scoped assignments and validates inputs', async () => {

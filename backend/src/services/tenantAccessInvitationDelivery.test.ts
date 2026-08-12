@@ -35,6 +35,7 @@ import {
   confirmInvitationInTransaction,
   digestInvitationToken,
   getInvitationSummary,
+  invitationTokenMatches,
   isAllowedInvitationDeliveryTransition,
   processInvitationOutboxRow,
   queueInvitationIntent,
@@ -44,7 +45,7 @@ import {
 const NOW = new Date('2026-07-17T10:00:00.000Z');
 
 function user(overrides: Record<string, unknown> = {}) {
-  return {
+  const current = {
     id: 'user-1', companyId: 'company-1', email: 'invitee@example.test', name: 'Invitee',
     status: 'PENDING', isActive: true, deletedAt: null, emailVerified: false,
     emailVerificationToken: null, emailVerificationExpires: null,
@@ -52,6 +53,19 @@ function user(overrides: Record<string, unknown> = {}) {
     updatedAt: new Date('2026-07-17T09:00:00.000Z'),
     ...overrides,
   } as any;
+  if (
+    current.emailVerificationToken === 'signed-token'
+    && current.emailVerificationInvitationId
+    && current.emailVerificationExpires instanceof Date
+  ) {
+    current.emailVerificationToken = digestInvitationToken(buildInvitationToken({
+      companyId: current.companyId,
+      userId: current.id,
+      invitationId: current.emailVerificationInvitationId,
+      expiresAt: current.emailVerificationExpires,
+    }));
+  }
+  return current;
 }
 
 function tx(overrides: Record<string, any> = {}) {
@@ -105,6 +119,16 @@ describe('tenant access invitation lifecycle', () => {
       companyId: 'company-1', userId: 'user-1', invitationId: 'invitation-1', purpose: 'tenant-access-invitation',
     });
     expect(verifyInvitationRoutingToken(`${token}x`, NOW)).toBeNull();
+  });
+
+  it('never accepts a persisted invitation digest as the bearer token', () => {
+    const token = buildInvitationToken({
+      companyId: 'company-1', userId: 'user-1', invitationId: 'invitation-1', expiresAt: new Date(NOW.getTime() + 60_000),
+    });
+    const digest = digestInvitationToken(token);
+
+    expect(invitationTokenMatches(digest, token)).toBe(true);
+    expect(invitationTokenMatches(digest, digest)).toBe(false);
   });
 
   it('persists lifecycle user state and non-secret outbox intent together', async () => {
@@ -769,7 +793,7 @@ describe('tenant access invitation lifecycle', () => {
 
   it('consumes the exact token and confirms only its lifecycle in one transaction', async () => {
     const current = user({
-      emailVerificationToken: 'token', emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationToken: digestInvitationToken('token'), emailVerificationExpires: new Date(NOW.getTime() + 60_000),
       emailVerificationInvitationId: 'invitation-1',
     });
     const db = tx({ user: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) }, notificationOutbox: { updateMany: vi.fn().mockResolvedValue({ count: 2 }) } });
@@ -777,16 +801,64 @@ describe('tenant access invitation lifecycle', () => {
     expect(db.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
         id: 'user-1',
-        OR: [
-          { emailVerificationToken: digestInvitationToken('token') },
-          { emailVerificationToken: 'token' },
-        ],
+        emailVerificationToken: digestInvitationToken('token'),
       }),
       data: expect.objectContaining({ emailVerified: true, emailVerificationToken: null, emailVerificationInvitationId: null }),
     }));
     expect(db.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ companyId: 'company-1', recipientId: 'user-1', invitationId: 'invitation-1' }),
       data: expect.objectContaining({ deliveryStatus: 'CONFIRMED' }),
+    }));
+  });
+
+  it('does not activate a suspended company when a self-registration invitation is confirmed', async () => {
+    const token = 'self-registration-token';
+    const current = user({
+      role: 'ADMIN',
+      invitedById: null,
+      passwordHash: 'already-chosen-password-hash',
+      emailVerificationToken: digestInvitationToken(token),
+      emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'self-registration-invitation',
+    });
+    const db = tx({
+      $queryRaw: vi.fn().mockResolvedValue([{ id: 'company-1' }]),
+      company: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'company-1', status: 'suspended', isActive: false }),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+    });
+
+    await expect(confirmInvitationInTransaction(db, current, token, NOW)).resolves.toBe(false);
+    expect(db.user.updateMany).not.toHaveBeenCalled();
+    expect(db.company.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('activates only the locked active pending company for self-registration', async () => {
+    const token = 'self-registration-token';
+    const current = user({
+      role: 'ADMIN',
+      invitedById: null,
+      passwordHash: 'already-chosen-password-hash',
+      emailVerificationToken: digestInvitationToken(token),
+      emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'self-registration-invitation',
+    });
+    const db = tx({
+      $queryRaw: vi.fn().mockResolvedValue([{ id: 'company-1' }]),
+      company: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'company-1', status: 'pending', isActive: true }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+    });
+
+    await expect(confirmInvitationInTransaction(db, current, token, NOW)).resolves.toBe(true);
+    expect(db.company.updateMany).toHaveBeenCalledWith({
+      where: { id: 'company-1', status: 'pending', isActive: true },
+      data: { status: 'active' },
+    });
+    expect(db.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'APPROVED' }),
     }));
   });
 
@@ -798,7 +870,7 @@ describe('tenant access invitation lifecycle', () => {
       },
     });
     const current = user({
-      emailVerificationToken: 'token',
+      emailVerificationToken: digestInvitationToken('token'),
       emailVerificationExpires: new Date(NOW.getTime() + 60_000),
       emailVerificationInvitationId: 'invitation-1',
     });
@@ -818,7 +890,7 @@ describe('tenant access invitation lifecycle', () => {
     ))).toBe(false);
   });
 
-  it('keeps legacy null-lifecycle token consumption valid without correlation', async () => {
+  it('rejects legacy raw null-lifecycle tokens without treating stored state as a bearer', async () => {
     const current = user({
       emailVerificationToken: 'legacy-token',
       emailVerificationExpires: new Date(NOW.getTime() + 60_000),
@@ -829,7 +901,8 @@ describe('tenant access invitation lifecycle', () => {
       notificationOutbox: { findFirst: vi.fn(), updateMany: vi.fn() },
     });
 
-    await expect(confirmInvitationInTransaction(db, current, 'legacy-token', NOW)).resolves.toBe(true);
+    await expect(confirmInvitationInTransaction(db, current, 'legacy-token', NOW)).resolves.toBe(false);
+    expect(db.user.updateMany).not.toHaveBeenCalled();
     expect(db.$executeRaw).not.toHaveBeenCalled();
     expect(db.notificationOutbox.findFirst).not.toHaveBeenCalled();
     expect(db.notificationOutbox.updateMany).not.toHaveBeenCalled();
@@ -837,7 +910,7 @@ describe('tenant access invitation lifecycle', () => {
 
   it('does not consume a token whose durable lifecycle is already expired', async () => {
     const current = user({
-      emailVerificationToken: 'token', emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationToken: digestInvitationToken('token'), emailVerificationExpires: new Date(NOW.getTime() + 60_000),
       emailVerificationInvitationId: 'invitation-1',
     });
     const db = tx({ notificationOutbox: {
@@ -850,7 +923,7 @@ describe('tenant access invitation lifecycle', () => {
 
   it('uses one tenant-predicated conditional SQL statement for production confirmation', async () => {
     const current = user({
-      emailVerificationToken: 'token', emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationToken: digestInvitationToken('token'), emailVerificationExpires: new Date(NOW.getTime() + 60_000),
       emailVerificationInvitationId: 'invitation-1',
     });
     const executeRaw = vi.fn().mockResolvedValue(2);
@@ -869,7 +942,7 @@ describe('tenant access invitation lifecycle', () => {
 
   it.each([1, 2])('accepts %i production correlation row(s)', async (affectedRows) => {
     const current = user({
-      emailVerificationToken: 'token', emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationToken: digestInvitationToken('token'), emailVerificationExpires: new Date(NOW.getTime() + 60_000),
       emailVerificationInvitationId: 'invitation-1',
     });
     const db = tx({
@@ -881,7 +954,7 @@ describe('tenant access invitation lifecycle', () => {
 
   it('rejects zero production correlation rows after token consumption', async () => {
     const current = user({
-      emailVerificationToken: 'token', emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationToken: digestInvitationToken('token'), emailVerificationExpires: new Date(NOW.getTime() + 60_000),
       emailVerificationInvitationId: 'invitation-1',
     });
     const db = tx({
@@ -895,7 +968,7 @@ describe('tenant access invitation lifecycle', () => {
 
   it.each([1, 2])('accepts %i combined fallback correlation row(s)', async (affectedRows) => {
     const current = user({
-      emailVerificationToken: 'token', emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationToken: digestInvitationToken('token'), emailVerificationExpires: new Date(NOW.getTime() + 60_000),
       emailVerificationInvitationId: 'invitation-1',
     });
     const updateMany = vi.fn()
@@ -907,7 +980,7 @@ describe('tenant access invitation lifecycle', () => {
 
   it('rejects zero combined fallback correlation rows', async () => {
     const current = user({
-      emailVerificationToken: 'token', emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationToken: digestInvitationToken('token'), emailVerificationExpires: new Date(NOW.getTime() + 60_000),
       emailVerificationInvitationId: 'invitation-1',
     });
     const updateMany = vi.fn().mockResolvedValue({ count: 0 });
@@ -918,7 +991,7 @@ describe('tenant access invitation lifecycle', () => {
 
   it('propagates production confirmation correlation failure for transaction rollback', async () => {
     const current = user({
-      emailVerificationToken: 'token', emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationToken: digestInvitationToken('token'), emailVerificationExpires: new Date(NOW.getTime() + 60_000),
       emailVerificationInvitationId: 'invitation-1',
     });
     const db = tx({

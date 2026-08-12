@@ -241,6 +241,7 @@ import {
     buildSecurityActionToken,
     digestSecurityActionToken,
 } from '../services/securityEventOutboxService';
+import { digestInvitationToken } from '../services/tenantAccessInvitationDelivery';
 import { PASSWORD_POLICY_MESSAGE } from '../utils/passwordPolicy';
 
 // ============================================
@@ -1689,7 +1690,15 @@ describe('Auth Routes', () => {
         });
 
         it('should change password successfully and revoke all tokens', async () => {
-            mockPrisma.user.findFirst.mockResolvedValue(buildMockDbUser());
+            const user = buildMockDbUser({
+                passwordResetToken: 'reset-digest',
+                passwordResetExpires: new Date('2099-01-01T00:00:00.000Z'),
+                pendingEmail: 'pending@example.com',
+                pendingEmailChangeToken: 'email-change-digest',
+                pendingEmailChangeExpires: new Date('2099-01-01T00:00:00.000Z'),
+                pendingEmailChangeIntentId: 'email-change-intent-1',
+            });
+            mockPrisma.user.findFirst.mockResolvedValue(user);
             mockBcrypt.compare
                 .mockResolvedValueOnce(true)
                 .mockResolvedValueOnce(true)
@@ -1711,8 +1720,35 @@ describe('Auth Routes', () => {
             expect(mockPrisma.user.update).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 'user-1' },
-                    data: expect.objectContaining({ passwordHash: 'new-hashed-password' }) })
+                    data: expect.objectContaining({
+                        passwordHash: 'new-hashed-password',
+                        passwordResetToken: null,
+                        passwordResetExpires: null,
+                        pendingEmail: null,
+                        pendingEmailChangeToken: null,
+                        pendingEmailChangeExpires: null,
+                        pendingEmailChangeIntentId: null,
+                    }) })
             );
+            expect(mockPrisma.notificationOutbox.updateMany.mock.calls).toEqual(expect.arrayContaining([
+                [expect.objectContaining({
+                    where: expect.objectContaining({
+                        companyId: user.companyId,
+                        recipientId: user.id,
+                        eventType: 'SECURITY_PASSWORD_RESET',
+                    }),
+                    data: expect.objectContaining({ deliveryStatus: 'EXPIRED' }),
+                })],
+                [expect.objectContaining({
+                    where: expect.objectContaining({
+                        companyId: user.companyId,
+                        recipientId: user.id,
+                        eventType: { in: ['SECURITY_EMAIL_CHANGE_NEW', 'SECURITY_EMAIL_CHANGE_OLD'] },
+                        invitationId: 'email-change-intent-1',
+                    }),
+                    data: expect.objectContaining({ deliveryStatus: 'EXPIRED' }),
+                })],
+            ]));
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
                 where: { userId: 'user-1', companyId: 'company-1', revokedAt: null },
                 data: { revokedAt: expect.any(Date) },
@@ -1796,6 +1832,55 @@ describe('Auth Routes', () => {
         });
     });
 
+    describe('POST /change-email/confirm', () => {
+        it('invalidates an old-address reset intent when the email changes', async () => {
+            const handler = getHandler('post', '/change-email/confirm');
+            const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+            const token = buildSecurityActionToken({
+                purpose: 'email-change',
+                companyId: 'company-1',
+                userId: 'user-1',
+                subjectId: 'user-1',
+                intentId: 'email-change-intent-1',
+                expiresAt,
+            });
+            const current = buildMockDbUser({
+                email: 'old@example.com',
+                pendingEmail: 'new@example.com',
+                pendingEmailChangeToken: digestSecurityActionToken(token),
+                pendingEmailChangeExpires: expiresAt,
+                pendingEmailChangeIntentId: 'email-change-intent-1',
+                passwordResetToken: 'old-address-reset-digest',
+                passwordResetExpires: new Date('2099-01-01T00:00:00.000Z'),
+            });
+            mockPrisma.user.findFirst
+                .mockResolvedValueOnce(current)
+                .mockResolvedValueOnce(null);
+            const req = createMockReq({ method: 'POST', body: { token } });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.user.update).toHaveBeenCalledWith(expect.objectContaining({
+                where: { id: current.id },
+                data: expect.objectContaining({
+                    email: 'new@example.com',
+                    passwordResetToken: null,
+                    passwordResetExpires: null,
+                }),
+            }));
+            expect(mockPrisma.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({
+                    companyId: current.companyId,
+                    recipientId: current.id,
+                    eventType: 'SECURITY_PASSWORD_RESET',
+                }),
+                data: expect.objectContaining({ deliveryStatus: 'EXPIRED' }),
+            }));
+        });
+    });
+
     // ==========================================
     // POST /verify-email
     // ==========================================
@@ -1835,6 +1920,7 @@ describe('Auth Routes', () => {
 
         it('should verify email and issue a setup token (P0-3: no password generated, no credential email)', async () => {
             const createdAt = new Date('2025-01-15T10:00:00Z');
+            const verificationToken = 'valid-verification-token-1234567890';
             const unverifiedUser = buildMockDbUser({
                 id: 'user-new',
                 companyId: 'company-1',
@@ -1842,10 +1928,11 @@ describe('Auth Routes', () => {
                 username: 'newuser',
                 name: 'New User',
                 emailVerified: false,
-                emailVerificationToken: 'valid-verification-token-1234567890',
+                emailVerificationToken: digestInvitationToken(verificationToken),
                 emailVerificationExpires: new Date(Date.now() + 3600000),
                 createdAt,
                 status: 'PENDING',
+                invitedById: 'admin-2',
             });
             const verifiedUser = {
                 ...unverifiedUser,
@@ -1863,7 +1950,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { token: 'valid-verification-token-1234567890' }});
+                body: { token: verificationToken }});
             const res = buildRes();
 
             await handler(req, res);
@@ -1882,10 +1969,7 @@ describe('Auth Routes', () => {
                 expect.objectContaining({
                     where: expect.objectContaining({
                         id: 'user-new',
-                        OR: [
-                            expect.objectContaining({ emailVerificationToken: expect.any(String) }),
-                            { emailVerificationToken: 'valid-verification-token-1234567890' },
-                        ],
+                        emailVerificationToken: digestInvitationToken(verificationToken),
                         updatedAt: unverifiedUser.updatedAt,
                     }),
                     data: expect.objectContaining({
@@ -1930,10 +2014,11 @@ describe('Auth Routes', () => {
                 status: 'PENDING',
                 isActive: true,
                 emailVerified: false,
-                emailVerificationToken: token,
+                emailVerificationToken: digestInvitationToken(token),
                 emailVerificationExpires: new Date(Date.now() + 60_000),
                 emailVerificationInvitationId: 'invitation-1',
                 emailVerificationResendAvailableAt: new Date(Date.now() + 30_000),
+                invitedById: 'admin-2',
             });
             const verified = { ...current, emailVerified: true, emailVerificationToken: null };
             mockJwt.verify.mockReturnValue({
@@ -2534,7 +2619,8 @@ describe('Auth Routes', () => {
             });
         });
 
-        it('should reset password, revoke tokens, and deactivate device sessions', async () => {
+        it('rejects a persisted reset digest when it is supplied as the bearer token', async () => {
+            const leakedDigest = 'a'.repeat(64);
             const userWithResetToken = {
                 id: 'user-1',
                 companyId: 'company-1',
@@ -2542,8 +2628,51 @@ describe('Auth Routes', () => {
                 name: 'Test User',
                 isActive: true,
                 deletedAt: null,
-                passwordResetToken: 'valid-reset-token-that-is-long-enough',
-                passwordResetExpires: new Date(Date.now() + 3600000)};
+                passwordResetToken: leakedDigest,
+                passwordResetExpires: new Date(Date.now() + 3600000),
+            };
+            mockPrisma.user.findFirst.mockResolvedValue(userWithResetToken);
+            const req = createMockReq({
+                method: 'POST',
+                body: { token: leakedDigest, newPassword: 'NewPassword123' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(mockPrisma.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({
+                    passwordResetToken: digestSecurityActionToken(leakedDigest),
+                }),
+            }));
+            expect(mockPrisma.user.update).not.toHaveBeenCalled();
+        });
+
+        it('should reset password, revoke tokens, deactivate devices, and cancel email change', async () => {
+            const expiresAt = new Date(Date.now() + 3600000);
+            const token = buildSecurityActionToken({
+                purpose: 'password-reset',
+                companyId: 'company-1',
+                userId: 'user-1',
+                subjectId: 'user-1',
+                intentId: 'reset-intent-1',
+                expiresAt,
+            });
+            const userWithResetToken = {
+                id: 'user-1',
+                companyId: 'company-1',
+                email: 'test@example.com',
+                name: 'Test User',
+                isActive: true,
+                deletedAt: null,
+                passwordResetToken: digestSecurityActionToken(token),
+                passwordResetExpires: expiresAt,
+                pendingEmail: 'pending@example.com',
+                pendingEmailChangeToken: 'email-change-digest',
+                pendingEmailChangeExpires: new Date('2099-01-01T00:00:00.000Z'),
+                pendingEmailChangeIntentId: 'email-change-intent-1',
+            };
             mockPrisma.user.findFirst
                 .mockResolvedValueOnce(userWithResetToken)
                 .mockResolvedValueOnce(userWithResetToken);
@@ -2551,7 +2680,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { token: 'valid-reset-token-that-is-long-enough', newPassword: 'NewPassword123' }});
+                body: { token, newPassword: 'NewPassword123' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -2566,8 +2695,22 @@ describe('Auth Routes', () => {
                     data: expect.objectContaining({
                         passwordHash: 'new-hashed-password',
                         passwordResetToken: null,
-                        passwordResetExpires: null})})
+                        passwordResetExpires: null,
+                        pendingEmail: null,
+                        pendingEmailChangeToken: null,
+                        pendingEmailChangeExpires: null,
+                        pendingEmailChangeIntentId: null,
+                    })})
             );
+            expect(mockPrisma.notificationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({
+                    companyId: 'company-1',
+                    recipientId: 'user-1',
+                    eventType: { in: ['SECURITY_EMAIL_CHANGE_NEW', 'SECURITY_EMAIL_CHANGE_OLD'] },
+                    invitationId: 'email-change-intent-1',
+                }),
+                data: expect.objectContaining({ deliveryStatus: 'EXPIRED' }),
+            }));
             // All tokens revoked
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
                 where: { userId: 'user-1', companyId: 'company-1', revokedAt: null },
@@ -2716,6 +2859,7 @@ describe('Auth Routes', () => {
 
         it('verify-email succeeds when username is null (P0-3 setup-token flow)', async () => {
             const createdAt = new Date('2025-01-15T10:00:00Z');
+            const verificationToken = 'long-enough-verification-token';
             const unverifiedUser = buildMockDbUser({
                 id: 'user-nousername',
                 companyId: 'company-1',
@@ -2723,10 +2867,11 @@ describe('Auth Routes', () => {
                 username: null,
                 name: 'No Username',
                 emailVerified: false,
-                emailVerificationToken: 'long-enough-verification-token',
+                emailVerificationToken: digestInvitationToken(verificationToken),
                 emailVerificationExpires: new Date(Date.now() + 3600000),
                 createdAt,
                 status: 'PENDING',
+                invitedById: 'admin-2',
             });
             const verifiedUser = {
                 ...unverifiedUser,
@@ -2746,7 +2891,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { token: 'long-enough-verification-token' }});
+                body: { token: verificationToken }});
             const res = buildRes();
 
             await verifyHandler(req, res);

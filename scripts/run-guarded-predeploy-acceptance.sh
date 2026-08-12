@@ -558,9 +558,9 @@ start_backend() {
       DATABASE_URL="$DATABASE_URL" DIRECT_URL="$DIRECT_URL" \
       REDIS_HOST=127.0.0.1 REDIS_PORT="$REDIS_PORT" REDIS_DB=0 \
       JWT_SECRET="$JWT_SECRET" ADMIN_JWT_SECRET="$ADMIN_JWT_SECRET" ADMIN_SESSION_HMAC_SECRET="$ADMIN_SESSION_HMAC_SECRET" \
-      ADMIN_WEBAUTHN_RP_ID=127.0.0.1 ADMIN_WEBAUTHN_ORIGIN="http://127.0.0.1:${BACKEND_PORT}" ADMIN_PASSKEY_ENFORCEMENT_MODE=observe \
+      ADMIN_WEBAUTHN_RP_ID=localhost ADMIN_WEBAUTHN_ORIGIN="http://localhost:${BACKEND_PORT}" ADMIN_PASSKEY_ENFORCEMENT_MODE=observe \
       TURNSTILE_SECRET_KEY="$TURNSTILE_SECRET_KEY" TURNSTILE_EXPECTED_HOSTNAME=127.0.0.1 TURNSTILE_EXPECTED_ACTION=user-login \
-      APP_URL="http://127.0.0.1:${BACKEND_PORT}" ALLOWED_ORIGINS="http://127.0.0.1:${BACKEND_PORT}" \
+      APP_URL="http://localhost:${BACKEND_PORT}" ALLOWED_ORIGINS="http://localhost:${BACKEND_PORT}" \
       APP_DOMAIN=127.0.0.1 RUN_BULLMQ_WORKERS=false \
       CUTOVER_WRITE_MODE=enabled CUTOVER_CONTROL_PLANE_COMMISSIONING=false \
       STORAGE_PROVIDER=s3 S3_BUCKET=neryth-release-app S3_REGION=local \
@@ -652,7 +652,7 @@ run_playwright_phase() {
       E2E_GUARDED_ADMIN_TURNSTILE_TOKEN="$TURNSTILE_ADMIN_TOKEN" \
       AUDIT_DB_FINGERPRINT="$AUDIT_DB_FINGERPRINT" AUDIT_COMPANY_ID="$AUDIT_COMPANY_ID" AUDIT_EMAIL_SUFFIX="$AUDIT_EMAIL_SUFFIX" AUDIT_RUN_NONCE="$AUDIT_RUN_NONCE" \
       AUDIT_ATTESTATION_URL="http://127.0.0.1:${SIDECAR_PORT}/attest" AUDIT_BACKEND_API_URL="http://127.0.0.1:${BACKEND_PORT}/api" \
-      E2E_BASE_URL="http://127.0.0.1:${BACKEND_PORT}" \
+      E2E_BASE_URL="http://localhost:${BACKEND_PORT}" \
       E2E_ORGANIZATION="$AUDIT_COMPANY_ID" \
       E2E_ADMIN_EMAIL="audit.admin.${AUDIT_EMAIL_SUFFIX}@neryth.test" E2E_ADMIN_PASSWORD="$AUDIT_USER_PASSWORD" \
       E2E_ENABLE_ADMIN_PASSKEY=1 E2E_PLATFORM_ADMIN_EMAIL="$PLATFORM_ADMIN_EMAIL" E2E_PLATFORM_ADMIN_PASSWORD="$AUDIT_USER_PASSWORD" \
@@ -723,6 +723,7 @@ run_vitest_phase() {
       PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" NODE_ENV=test \
       DATABASE_URL="$DATABASE_URL" DIRECT_URL="$DIRECT_URL" \
       NERYTH_TASK5_INTEGRATION_DATABASE_URL="$DATABASE_URL" \
+      NERYTH_AUTH_EMAIL_LIFECYCLE_DATABASE_URL="$DATABASE_URL" \
       NERYTH_SECURITY_OUTBOX_TEST_DATABASE_URL="$DATABASE_URL" \
       NERYTH_TASK2D_AI_TEST_DATABASE_URL="$DATABASE_URL" \
       node --title="$process_title" "$ROOT_DIR/scripts/guarded-process-group-supervisor.cjs" run "$ACTIVE_TEST_OWNER" -- \
@@ -876,7 +877,7 @@ if [[ "$SUITE" == full || "$SUITE" == all ]]; then
 fi
 if [[ "$SUITE" == isolation || "$SUITE" == all ]]; then
   echo "Release rehearsal phase: isolation"
-  run_vitest_phase isolation src/services/emailDeliveryWebhook.integration.test.ts src/services/securityEventOutboxService.integration.test.ts
+  run_vitest_phase isolation src/__tests__/integration/auth-email-lifecycle.postgres.test.ts src/services/emailDeliveryWebhook.integration.test.ts src/services/securityEventOutboxService.integration.test.ts
 fi
 if [[ "$SUITE" == ai-rag || "$SUITE" == all ]]; then
   echo "Release rehearsal phase: ai-rag"

@@ -43,11 +43,14 @@ import {
     isEmailReconciliationReasonCodeAllowed,
 } from './emailReconciliationPolicy';
 import {
+    expireSecurityEventIntentsInTransaction,
     prepareSecurityAction,
     queueAccountDeactivatedSecurityEvent,
     queuePasswordResetSecurityEvent,
     SecurityEmailSuppressedError,
     SECURITY_PASSWORD_RESET,
+    SECURITY_EMAIL_CHANGE_NEW,
+    SECURITY_EMAIL_CHANGE_OLD,
 } from './securityEventOutboxService';
 
 /** Canonical tenant roles. SUPER_ADMIN is deliberately not part of this set. */
@@ -750,6 +753,15 @@ export async function changeTenantAccessState(
 
         await ensureActiveAdminRemains(tx, currentActor.companyId, [target.id], changes as any);
         const updateData = { ...changes };
+        const identityLifecycle = updateData.isActive === false
+            ? await tx.user.findFirst({
+                where: { id: target.id, _includeDeleted: true },
+                select: {
+                    passwordResetToken: true,
+                    pendingEmailChangeIntentId: true,
+                },
+            })
+            : null;
         if (input.action === 'APPROVE') {
             updateData.emailVerified = false;
             updateData.passwordResetToken = null;
@@ -758,10 +770,31 @@ export async function changeTenantAccessState(
         if (updateData.isActive === false) {
             updateData.passwordResetToken = null;
             updateData.passwordResetExpires = null;
+            updateData.pendingEmail = null;
+            updateData.pendingEmailChangeToken = null;
+            updateData.pendingEmailChangeExpires = null;
+            updateData.pendingEmailChangeIntentId = null;
             updateData.emailVerificationToken = null;
             updateData.emailVerificationExpires = null;
             updateData.emailVerificationInvitationId = null;
             updateData.emailVerificationResendAvailableAt = null;
+        }
+        if (updateData.isActive === false && identityLifecycle?.passwordResetToken) {
+            await expireSecurityEventIntentsInTransaction(tx, {
+                companyId: currentActor.companyId,
+                recipientId: target.id,
+                eventTypes: [SECURITY_PASSWORD_RESET],
+                reason: 'IDENTITY_LIFECYCLE_INVALIDATED',
+            });
+        }
+        if (updateData.isActive === false && identityLifecycle?.pendingEmailChangeIntentId) {
+            await expireSecurityEventIntentsInTransaction(tx, {
+                companyId: currentActor.companyId,
+                recipientId: target.id,
+                eventTypes: [SECURITY_EMAIL_CHANGE_NEW, SECURITY_EMAIL_CHANGE_OLD],
+                intentId: identityLifecycle.pendingEmailChangeIntentId,
+                reason: 'IDENTITY_LIFECYCLE_INVALIDATED',
+            });
         }
         const shouldQueueInvitation = input.action === 'APPROVE'
             || (input.action === 'RESTORE' && target.status === UserStatus.PENDING && !target.emailVerified);

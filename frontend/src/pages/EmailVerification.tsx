@@ -10,6 +10,7 @@ import { satisfiesPasswordPolicy } from '../lib/passwordPolicy';
 
 type Status = 'verifying' | 'password' | 'saving' | 'success' | 'error';
 type VerificationRequest = ReturnType<typeof authAPI.verifyEmail>;
+type EmailChangeRequest = ReturnType<typeof authAPI.confirmEmailChange>;
 
 const DEFAULT_SETUP_EXPIRY_SECONDS = 30 * 60;
 function getApiErrorCode(error: unknown): string | undefined {
@@ -43,6 +44,7 @@ export default function EmailVerification() {
     const [confirmPassword, setConfirmPassword] = useState('');
     const [formError, setFormError] = useState('');
     const verificationRequestRef = useRef<{ token: string; request: VerificationRequest } | null>(null);
+    const emailChangeRequestRef = useRef<{ token: string; request: EmailChangeRequest } | null>(null);
     const verificationCompletedRef = useRef(false);
     const translationRef = useRef(t);
     translationRef.current = t;
@@ -62,6 +64,7 @@ export default function EmailVerification() {
 
         if (!token) {
             verificationRequestRef.current = null;
+            emailChangeRequestRef.current = null;
             setStatus('error');
             setMessage(translationRef.current('auth.verifyEmail.noToken'));
             return;
@@ -70,8 +73,14 @@ export default function EmailVerification() {
         verificationCompletedRef.current = false;
         setStatus('verifying');
         if (emailChange) {
+            if (emailChangeRequestRef.current?.token !== token) {
+                emailChangeRequestRef.current = {
+                    token,
+                    request: authAPI.confirmEmailChange(token),
+                };
+            }
             let active = true;
-            authAPI.confirmEmailChange(token)
+            emailChangeRequestRef.current.request
                 .then((response) => {
                     if (!active) return;
                     if (!response.success) {
@@ -102,6 +111,12 @@ export default function EmailVerification() {
         verificationRequestRef.current.request
             .then((response) => {
                 if (!active) return;
+                if (response.success && response.active === true) {
+                    verificationCompletedRef.current = true;
+                    setStatus('success');
+                    navigate('/verify-email', { replace: true });
+                    return;
+                }
                 const nextSetupToken = typeof response.setupToken === 'string'
                     ? response.setupToken.trim()
                     : '';

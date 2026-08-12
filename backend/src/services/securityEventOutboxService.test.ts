@@ -30,6 +30,7 @@ import {
   buildSecurityActionToken,
   confirmSecurityEventInTransaction,
   digestSecurityActionToken,
+  expireSecurityEventIntentsInTransaction,
   prepareSecurityAction,
   processSecurityEventOutboxRow,
   queueDeviceDeletionConfirmationSecurityEvent,
@@ -535,6 +536,47 @@ describe('security outbox consumer', () => {
 });
 
 describe('security action confirmation', () => {
+  it('expires exact sibling intents without stealing a processing lease', async () => {
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    await expireSecurityEventIntentsInTransaction({ notificationOutbox: { updateMany } }, {
+      companyId: 'company-1',
+      recipientId: 'user-1',
+      eventTypes: [SECURITY_EMAIL_CHANGE_NEW, SECURITY_EMAIL_CHANGE_OLD],
+      intentId: 'email-change-intent-1',
+      reason: 'IDENTITY_LIFECYCLE_INVALIDATED',
+      now: NOW,
+    });
+
+    expect(updateMany).toHaveBeenCalledTimes(2);
+    expect(updateMany.mock.calls[0][0]).toMatchObject({
+      where: {
+        companyId: 'company-1',
+        recipientId: 'user-1',
+        eventType: { in: [SECURITY_EMAIL_CHANGE_NEW, SECURITY_EMAIL_CHANGE_OLD] },
+        invitationId: 'email-change-intent-1',
+        status: { in: [NotificationOutboxStatus.PENDING, NotificationOutboxStatus.QUARANTINED] },
+      },
+      data: {
+        status: NotificationOutboxStatus.DEAD_LETTER,
+        deliveryStatus: NotificationDeliveryStatus.EXPIRED,
+        lockToken: null,
+      },
+    });
+    expect(updateMany.mock.calls[1][0]).toMatchObject({
+      where: {
+        companyId: 'company-1',
+        recipientId: 'user-1',
+        eventType: { in: [SECURITY_EMAIL_CHANGE_NEW, SECURITY_EMAIL_CHANGE_OLD] },
+        invitationId: 'email-change-intent-1',
+        status: NotificationOutboxStatus.PROCESSING,
+      },
+      data: { deliveryStatus: NotificationDeliveryStatus.EXPIRED },
+    });
+    expect(updateMany.mock.calls[1][0].data).not.toHaveProperty('status');
+    expect(updateMany.mock.calls[1][0].data).not.toHaveProperty('lockToken');
+    expect(updateMany.mock.calls[1][0].data).not.toHaveProperty('lockExpiresAt');
+  });
+
   it('confirms exactly one matching row and preserves legacy no-row compatibility', async () => {
     const updateMany = vi.fn()
       .mockResolvedValueOnce({ count: 1 })
