@@ -88,6 +88,9 @@ describe('FacilitySwitcher facility status boundary', () => {
         { id: 'deleted', name: 'Deleted Facility', sector: 'MARITIME', isActive: true, isDeleted: true },
       ],
     });
+    act(() => {
+      useAuthStore.getState().login('access-a', 'refresh-a', makeUser('user-a', 'company-a'));
+    });
     useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
   });
 
@@ -103,7 +106,7 @@ describe('FacilitySwitcher facility status boundary', () => {
     renderSwitcher();
 
     await openSwitcher();
-    await waitFor(() => expect(screen.getByText('Active Facility')).toBeInTheDocument());
+    await screen.findByRole('option', { name: /Active Facility/i });
 
     expect(screen.queryByText('Inactive Facility')).not.toBeInTheDocument();
     expect(screen.queryByText('Deleted Facility')).not.toBeInTheDocument();
@@ -140,8 +143,9 @@ describe('FacilitySwitcher principal/data hydration ordering', () => {
 
   it('hydrates when facility data resolves before the authenticated principal', async () => {
     renderSwitcher();
-    await openSwitcher();
-    await screen.findByRole('option', { name: /Audit A/i });
+    const trigger = await screen.findByRole('button', { name: /facilities\.selectFacility/i });
+    await waitFor(() => expect(mockGetAll).toHaveBeenCalled());
+    expect(trigger).toBeDisabled();
     expect(useFacilityStore.getState().currentFacility).toBeNull();
 
     act(() => {
@@ -149,6 +153,9 @@ describe('FacilitySwitcher principal/data hydration ordering', () => {
     });
 
     await waitFor(() => expect(useFacilityStore.getState().currentFacilityId).toBe('facility-a'));
+    await waitFor(() => expect(trigger).toBeEnabled());
+    fireEvent.click(trigger);
+    await screen.findByRole('option', { name: /Audit A/i });
   });
 
   it('hydrates when the authenticated principal exists before facility data resolves', async () => {
@@ -224,9 +231,11 @@ describe('FacilitySwitcher principal/data hydration ordering', () => {
 
   it('does not hydrate any facility while the authenticated principal is null', async () => {
     renderSwitcher();
-    await openSwitcher();
-    await screen.findByRole('option', { name: /Audit A/i });
+    const trigger = await screen.findByRole('button', { name: /facilities\.selectFacility/i });
+    await waitFor(() => expect(mockGetAll).toHaveBeenCalled());
 
+    expect(trigger).toBeDisabled();
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
     expect(useAuthStore.getState().user).toBeNull();
     expect(useFacilityStore.getState().currentFacility).toBeNull();
   });

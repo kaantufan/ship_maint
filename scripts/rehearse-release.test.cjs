@@ -696,6 +696,11 @@ test('focused facility flow stays bounded and service-worker routing is spec-sco
     selectorHelper.indexOf('guardedFacilitiesList(page)') < selectorHelper.indexOf('selector.click()'),
     'facility/principal readiness must be proven before the first selector click',
   );
+  assert.match(selectorHelper, /await expect\(selector\)\.toBeEnabled\(\)/);
+  assert.ok(
+    selectorHelper.indexOf('await expect(selector).toBeEnabled()') < selectorHelper.indexOf('selector.click()'),
+    'the hydrated selector must be actionable before the sole open click',
+  );
   assert.equal((selectorHelper.match(/selector\.click\(\)/g) ?? []).length, 1);
   assert.doesNotMatch(selectorHelper, /for \(let attempt|setTimeout/);
   const terminologyHelper = source.slice(

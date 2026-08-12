@@ -103,6 +103,7 @@ async function openTopFacilitySelector(page: Page, requestedFacility: string | n
         });
 
         return test.step('open-selector:selector-open', async () => {
+            await expect(selector).toBeEnabled();
             await selector.click();
             await expect(selector).toHaveAttribute('aria-expanded', 'true');
             const listbox = page.getByRole('listbox');

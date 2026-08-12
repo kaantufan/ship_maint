@@ -51,6 +51,11 @@ export default function FacilitySwitcher() {
     queryFn: facilitiesAPI.getAll,
     staleTime: 2 * 60 * 1000,
   });
+  const [hydratedBoundary, setHydratedBoundary] = useState<{
+    data: unknown;
+    companyId: string;
+    userId: string;
+  } | null>(null);
 
   // B-08: Robust response parsing — missing facilities bug root cause was
   // naive `data?.data ?? data ?? []` — if backend returns { data: {...paginated} }
@@ -62,6 +67,7 @@ export default function FacilitySwitcher() {
     if (Array.isArray(data?.data?.facilities)) return data.data.facilities;
     return [];
   })();
+  const hasAuthorizationBoundary = data !== undefined && principalCompanyId !== null && principalUserId !== null;
 
   // Close on outside click
   useEffect(() => {
@@ -78,14 +84,25 @@ export default function FacilitySwitcher() {
   // available. This prevents a revoked/deleted/inactive facility from flashing
   // into the store and being sent as X-Facility-ID during bootstrap.
   useLayoutEffect(() => {
-    if (!data || !principalCompanyId || !principalUserId) return;
+    if (!hasAuthorizationBoundary || !principalCompanyId || !principalUserId) {
+      setHydratedBoundary(null);
+      return;
+    }
     useFacilityStore.getState().hydrateForPrincipal({
       companyId: principalCompanyId,
       userId: principalUserId,
     }, facilities);
+    setHydratedBoundary({ data, companyId: principalCompanyId, userId: principalUserId });
     // `data` is the query identity; `facilities` is derived from that payload.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, principalCompanyId, principalUserId]);
+  }, [data, hasAuthorizationBoundary, principalCompanyId, principalUserId]);
+
+  const selectorReady = hasAuthorizationBoundary
+    && hydratedBoundary?.data === data
+    && hydratedBoundary?.companyId === principalCompanyId
+    && hydratedBoundary?.userId === principalUserId
+    && !isPending
+    && !isError;
 
   const selectableFacilities = facilities.filter(isSelectableFacility);
 
@@ -115,8 +132,8 @@ export default function FacilitySwitcher() {
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         aria-haspopup="listbox"
-        aria-busy={isPending}
-        disabled={isPending || isError || data === undefined}
+        aria-busy={isPending || (hasAuthorizationBoundary && !selectorReady)}
+        disabled={!selectorReady}
         className="min-h-11 flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-sm transition-all duration-200 hover:bg-n-panel-alt/50"
         style={{ background: open ? 'rgb(var(--n-accent) / 0.12)' : 'transparent' }}
       >
