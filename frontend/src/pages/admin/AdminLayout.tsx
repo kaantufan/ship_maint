@@ -57,6 +57,8 @@ export default function AdminLayout() {
     const [mobileOpen, setMobileOpen] = useState(false);
     const [search, setSearch] = useState('');
     const [bootstrapping, setBootstrapping] = useState(true);
+    const [bootstrapError, setBootstrapError] = useState<string | null>(null);
+    const [bootstrapAttempt, setBootstrapAttempt] = useState(0);
     const [logoutPending, setLogoutPending] = useState(false);
     const mobileMenuRef = useRef<HTMLElement>(null);
     const mobileCloseRef = useRef<HTMLButtonElement>(null);
@@ -65,6 +67,7 @@ export default function AdminLayout() {
 
     useEffect(() => {
         let cancelled = false;
+        const hadInMemorySession = initialSessionRef.current;
 
         const bootstrap = async () => {
             try {
@@ -84,6 +87,7 @@ export default function AdminLayout() {
                     me = await adminAuthAPI.me();
                 }
                 if (cancelled) return;
+                setBootstrapError(null);
                 adminSyncSession({
                     adminUser: me.user ?? me,
                     adminAuthLevel: me.authLevel ?? null,
@@ -93,18 +97,20 @@ export default function AdminLayout() {
             } catch {
                 if (!cancelled) {
                     adminLogout();
+                    if (hadInMemorySession) {
+                        setBootstrapError(t('common.operationFailed'));
+                    } else {
+                        navigate('/admin/login', { replace: true });
+                    }
                 }
             } finally {
-                if (!cancelled) {
-                    setBootstrapping(false);
-                }
+                if (!cancelled) setBootstrapping(false);
             }
         };
 
         void bootstrap();
-
         return () => { cancelled = true; };
-    }, [adminLogin, adminLogout, adminSyncSession]);
+    }, [adminLogin, adminLogout, adminSyncSession, bootstrapAttempt, navigate, t]);
 
     useEffect(() => {
         setMobileOpen(false);
@@ -197,6 +203,33 @@ export default function AdminLayout() {
                     <div>
                         <p className="text-sm font-semibold text-n-text">{t('admin.security.states.refreshingSessionTitle')}</p>
                         <p className="mt-1 text-sm text-n-muted">{t('admin.security.states.refreshingSessionBody')}</p>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    if (bootstrapError) {
+        return (
+            <div className="flex min-h-screen items-center justify-center bg-n-bg px-6 text-n-text">
+                <div className="card w-full max-w-md p-6" role="alert">
+                    <p className="text-sm font-semibold text-n-text">{bootstrapError}</p>
+                    <p className="mt-2 text-sm text-n-muted">{t('admin.security.states.refreshingSessionBody')}</p>
+                    <div className="mt-5 flex flex-wrap gap-3">
+                        <Button
+                            type="button"
+                            onClick={() => {
+                                initialSessionRef.current = false;
+                                setBootstrapError(null);
+                                setBootstrapping(true);
+                                setBootstrapAttempt((attempt) => attempt + 1);
+                            }}
+                        >
+                            {t('common.retry')}
+                        </Button>
+                        <Button type="button" variant="outline" onClick={() => navigate('/admin/login', { replace: true })}>
+                            {t('auth.signIn')}
+                        </Button>
                     </div>
                 </div>
             </div>

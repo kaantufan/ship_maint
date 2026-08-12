@@ -132,7 +132,7 @@ function redirectToAdminLogin() {
     window.location.assign('/admin/login');
 }
 
-function isAdminBootstrapRoute(url?: string) {
+export function isAdminBootstrapRoute(url?: string) {
     return Boolean(url && [
         '/auth/admin/login',
         '/auth/admin/login/passkey/verify',
@@ -140,6 +140,7 @@ function isAdminBootstrapRoute(url?: string) {
         '/auth/admin/session/refresh',
         '/auth/admin/session/step-up/options',
         '/auth/admin/session/step-up/verify',
+        '/admin/me',
     ].some((route) => url.includes(route)));
 }
 
@@ -244,7 +245,10 @@ adminApi.interceptors.response.use(
             }
         }
 
-        if (status === 401) {
+        // Bootstrap probes must be handled by their owning state machine. A
+        // generic interceptor redirect here turns an expired `/admin/me`
+        // probe into a refresh/login loop and hides the actual failure.
+        if (status === 401 && !isAdminBootstrapRoute(originalRequest?.url)) {
             useAdminStore.getState().adminLogout();
             redirectToAdminLogin();
         }
