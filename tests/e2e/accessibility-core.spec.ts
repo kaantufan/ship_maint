@@ -305,11 +305,16 @@ test.describe('Accessibility core state contract', () => {
                     await actionButtons.nth(index).scrollIntoViewIfNeeded();
                     const geometry = await actionButtons.nth(index).evaluate((button) => {
                         const rect = button.getBoundingClientRect();
+                        // Rounded controls do not own the extreme corners of
+                        // their rectangular box. Probe each interior edge and
+                        // the center so clipping/overlays are detected without
+                        // treating the border-radius cutout as an obstruction.
+                        const edgeInset = Math.min(8, rect.width / 4, rect.height / 4);
                         const points = [
-                            [rect.left + 1, rect.top + 1],
-                            [rect.right - 1, rect.top + 1],
-                            [rect.left + 1, rect.bottom - 1],
-                            [rect.right - 1, rect.bottom - 1],
+                            [rect.left + edgeInset, rect.top + rect.height / 2],
+                            [rect.right - edgeInset, rect.top + rect.height / 2],
+                            [rect.left + rect.width / 2, rect.top + edgeInset],
+                            [rect.left + rect.width / 2, rect.bottom - edgeInset],
                             [rect.left + rect.width / 2, rect.top + rect.height / 2],
                         ] as const;
                         const ownsPoint = ([x, y]: readonly [number, number]) => {
