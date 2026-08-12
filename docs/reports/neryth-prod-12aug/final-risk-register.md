@@ -1,31 +1,34 @@
 # Neryth_prod_12Aug — final risk register
 
-**Source checkpoint:** `6c423db7af124986560ed8f62983bde99fb4b2f6`
-**Decision posture:** fail closed; no production approval is implied by this
-register. `accepted-by` is intentionally `NONE` until a human owner supplies a
-matching approval artifact.
+**Tested implementation checkpoint:** `29617c0`
 
-| ID | Severity | Likelihood | Impact | Detection / evidence | Mitigation | Rollback | Accepted-by | Revisit |
-|---|---|---:|---|---|---|---|---|---|
-| R-001 | P0 | High | Cross-tenant or cross-facility data exposure | PostgreSQL hostile gate (Task 36) skipped; mobile protocol paths absent | Run disposable two-company/two-facility/all-role readback; keep tenant Prisma and facility predicates mandatory | Restore/disable candidate before any write-enable | NONE | Before any production approval |
-| R-002 | P0 | High | Mobile replay, forged principal or attachment race | Phase-E checker emits `TENANT_SCOPE_UNPROVEN`, `FACILITY_SCOPE_UNPROVEN`, `REPLAY_IDEMPOTENCY_UNPROVEN`, `ATTACHMENT_RACE_UNPROVEN` | Integrate shared/backend protocol selectively; migration replay and race tests first | Do not merge/promote mobile protocol; preserve client branch | NONE | Before mobile integration checkpoint |
-| R-003 | P0 | High | Unsigned or untested native binary reaches users | Phase-G: Java/SDK/ADB/EAS/Fastlane/device/store unavailable; signed AAB/IPA `NOT_READY` | Node 22 clean install, supported JDK/SDK, physical-device matrix, artifact attestation and staged store review | Withdraw unsigned candidate; no store submit | NONE | Before mobile release claim |
-| R-004 | P0 | Medium | Failed migration or deploy cannot be recovered | Phase-H staging rehearsal not run; no image digest/backup/rollback receipt | Disposable staging migration/restore/rollback rehearsal with immutable image digests | Restore backup/PITR and use approved forward-fix; owner confirmation required | NONE | Before deploy session |
-| R-005 | P0 | Medium | Human approval artifact is stale, forged or evidence-drifted | Approval verifier requires exact SHA, clean tree, shape, expiry and evidence hash | Human creates `APPROVAL.json` only after final readback; run verifier dry-run | Hard stop `READY_FOR_APPROVAL_NOT_DEPLOYED` | NONE | At approval time |
-| R-006 | P1 | High | Auth/mail flow appears healthy while provider/browser behavior fails | Mail harness is static/loopback; inbox/provider and WebAuthn browser gates skipped | Disposable inbox, provider feedback states, real browser WebAuthn and lockout tests | Disable feature flag/route and revoke sessions; no provider publish | NONE | Before auth enablement |
-| R-007 | P1 | High | AI gives unsupported or cross-facility answer in live corpus | Local quality/RAG tests pass, but pgvector/provider/hostile corpus unavailable | Run measured retrieval, poisoning, citation and outage tests on disposable DB/provider | Keep AI gate disabled and use deterministic abstention | NONE | Before AI claim/enablement |
-| R-008 | P1 | High | Dependency vulnerability remains in production image | Backend audit: 1 high (`js-yaml`) + 1 moderate (`dompurify`); frontend 2 moderate React Router advisories | Owner-approved remediation or documented risk decision; rebuild and rescan lockfiles | Do not approve candidate; pin/upgrade in a separate change | NONE | Before approval |
-| R-009 | P1 | Medium | Operational security suite false-green or hangs | `npm run check:ops-security` interrupted after hung child tests | Isolate each child with timeout, diagnose `backup-retention`, deploy/email quiesce, forward-recovery and legacy-backup tests | Hold deploy until complete green or explicit owner decision | NONE | Before approval |
-| R-010 | P1 | Medium | Prisma schema validation differs in release environment | `prisma validate` blocked by missing required `DIRECT_URL` | Supply non-secret validation environment and run generate/validate/migration replay | No migration/deploy until validation passes | NONE | Before staging |
-| R-011 | P1 | Medium | Web offline marketing/UI claim overstates support | Offline checker intentionally returns `BLOCKED_UNVERIFIED_CLAIMS` for 11 locale strings | Review/rewrite claims or bind each to native evidence; keep web `ONLINE_REQUIRED` | Keep sensitive mutation disabled on web | NONE | Before offline claim publication |
-| R-012 | P1 | Medium | Browser acceptance hides loading/error/a11y/RTL regressions | E2E manifest static; axe 1 pass/1 skip; Playwright disposable stack absent | Run full guarded browser suite with seeded disposable tenant and zero unexpected skip | Keep release candidate unapproved | NONE | Before approval |
-| R-013 | P1 | Medium | Performance limits are inferred from contracts, not measured | k6 contract 13/13, no live/staging run or p95/p99/queue/DB metrics | Run 100 VU profiles plus reconnect/outage/recovery on production-like staging | No capacity claim; hold release | NONE | Before approval |
-| R-014 | P2 | Medium | Mobile evidence is not reproducible on release Node/toolchain | Node 24.6 drift; shared build TS2688 `chai 2`, `deep-eql 2`, `estree 2` | Clean Node 22.13 checkout and `npm ci` for shared/mobile; rerun hooked gates | Keep mobile `NOT_RELEASE_READY` | NONE | Before mobile checkpoint |
-| R-015 | P2 | Medium | Task 33 shift/handoff promise has no runtime implementation | Core matrix has no shift/handoff route/service; report marks it open | Scope a separate facility-scoped implementation with TDD and DB/browser evidence | Do not advertise or enable shift tracking | NONE | Product planning checkpoint |
-| R-016 | P2 | Low | Mixed-scope evidence commit complicates audit traceability | `c10e865` contains mobile protocol boundary plus Task 28 docs/spec | Preserve history; cite file-level evidence and do not rewrite shared history | No reset/rebase; use follow-up isolated commits | NONE | Before external audit handoff |
-| R-017 | P2 | Medium | Static local tests are mistaken for provider/device/store proof | Reports explicitly label `PARTIAL`, `STATIC_ONLY`, `BLOCKED_EXTERNAL` | Keep terminal status and approval verifier fail-closed; require artifact hashes | Hard stop before deploy/store/provider | NONE | Every checkpoint |
+**Disposition:** no P0/P1 is accepted; `accepted-by = NONE`.
+**Review deadline:** before any Task 42 approval artifact is considered.
 
-## Risk disposition
+| ID | Severity | Likelihood | Impact | Detection / current evidence | Mitigation / closure | Rollback | Accepted-by |
+|---|---|---:|---|---|---|---|---|
+| R-001 | P0 | Medium | Cross-tenant/facility/RBAC leak on the integrated schema | Task36 code gate exists, but exact 63-migration non-super PG execution was blocked by Docker sandbox | Run `suite isolation`/`suite all`; require app-role receipt, 120/120, foreign rows unchanged and cleanup zero | Destroy disposable DB; do not approve | NONE |
+| R-002 | P0 | Medium | Failed migration/deploy cannot recover | No exact-final staging backup/restore/rollback/forward-fix receipt | Production-like non-prod rehearsal with signed backup and immutable image IDs | Restore signed backup or approved forward-fix | NONE |
+| R-003 | P0 | High | Unsigned/unverified native binary reaches users | No emulator/physical-device/signed AAB/IPA/store evidence | Node22 clean build, emulator+physical matrix, signed artifact readback, staged store review | Withdraw build; no submission | NONE |
+| R-004 | P1 | Medium | Browser/auth/a11y/integration regression hidden by static collection | Exact final has 47 collected browser tests but no 47/47 runtime receipt | Guarded `suite all`; require zero skips and exact cleanup | Hold release and discard fixture | NONE |
+| R-005 | P1 | Medium | Coverage regression is undetected | Exact coverage gate exits 2: backend LCOV missing | Fresh backend/frontend coverage on exact clean SHA; run immutable coverage checker | Revert uncovered change or add tests | NONE |
+| R-006 | P1 | Medium | Dependency advisory in exact lockfiles is missed | Audit endpoint unavailable (`ENOTFOUND`) for root/backend/frontend full and prod scans | Networked Node22 `npm ci` + full/omit-dev audits for every package; record lock hashes | Pin/revert dependency change | NONE |
+| R-007 | P1 | Medium | AI answer crosses facility or becomes unsupported under real corpus/provider | Static/direct gates only at exact final | Non-super pgvector, poisoned/equal-vector corpus, authenticated HTTP abstention and provider outage run | Disable AI and retain abstention | NONE |
+| R-008 | P1 | Medium | Malware/RAG evidence is promoted without an approved scan writer | Compliance reads fail closed, but approved state-writer is absent | Implement/attest scanner writer; prove CLEAN transition and malicious/quarantine paths | Keep evidence non-CLEAN and excluded | NONE |
+| R-009 | P1 | Medium | Capacity/recovery claims are inferred from tests | No p95/p99, pool, queue, CPU/memory, outage or recovery run | Guarded 100-VU local regression plus external production-like capacity/fault rehearsal | No SLA/capacity claim; hold release | NONE |
+| R-010 | P1 | Medium | Custom-domain/provider behavior fails outside unit contracts | No DNS/TLS/object-store/SendGrid/WAF readback | Disposable staging provider paths, TTL/cache/origin and rollback evidence | Disable provider feature and restore pointer | NONE |
+| R-011 | P1 | Low | Approval is mistaken for implementation evidence | No approval exists; candidate branch is not materialized in the product worktree | Keep Task42 separate; only external 0600 signed approval after all blockers close | Hard stop before deploy | NONE |
+| R-012 | P2 | Medium | Native mobile/server contracts drift | Client 472/472 and server contracts passed on separate SHAs, not one device run | Bind exact server/client SHAs; run convergence, replay, attachment and revocation on devices | Keep native write disabled | NONE |
+| R-013 | P2 | Medium | Shift timezone binding disappears when all shifts are removed | Facility has no canonical timezone column; derived binding remains | Product/schema decision plus migration and concurrency tests | Disable shift mutation or require explicit timezone | NONE |
+| R-014 | P2 | Low | Full backend result is misread as a product failure or a green release | 51 failures were listener `EPERM`; stale fixture failure was fixed; no clean unsandboxed rerun | Rerun exact final outside managed sandbox and retain raw JSON | No release claim from this run | NONE |
 
-P0 and P1 items are release blockers. None is accepted in this session. The
-candidate remains a review packet, not a production authorization.
+## Closed security item
+
+`csf_fd0a6c6f8041330cc2346709` (Medium/P2 shared-host lockout fan-out)
+is closed by `12ff91b`. Focused tests passed and an independent security re-gate
+returned SPEC/SECURITY/QUALITY PASS. It is not carried as an open risk.
+
+## Decision
+
+P0/P1 release risks remain. The candidate is **not eligible for production
+approval** and no risk is accepted by implication.

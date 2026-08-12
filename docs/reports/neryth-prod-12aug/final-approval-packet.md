@@ -1,99 +1,154 @@
 # Neryth_prod_12Aug — final approval packet
 
 **Scope:** `Neryth_prod_12Aug`
-**Implementation source checkpoint:** `6c423db7af124986560ed8f62983bde99fb4b2f6`
-**Branch:** `codex/Neryth_prod_12Aug`
-**Terminal status:** `READY_FOR_APPROVAL_NOT_DEPLOYED`
-**Approval state:** `NOT SUPPLIED`
 
-## What this packet proves
+**Tested implementation checkpoint:** `29617c0`
 
-- The requested web/backend slices were implemented in an exact-SHA isolated
-  worktree with conventional commits and focused TDD evidence.
-- Tenant/facility isolation, deny-by-default role checks, auth replay/lockout,
-  AI citation/abstention and web offline mutation boundaries have local guards.
-- The protected mobile scanner lifecycle was fixed on the exact mobile commit
-  `d77d1a242014c0ab76dcab5fffce242cfd13a26a`; the original scanner files and
-  untracked `android-build-control 2.mjs` remain protected in the mobile tree.
-- Full local backend/frontend suites, typecheck, lint, build, raw SQL/upsert and
-  strict i18n checks were run and recorded in `phase-i-quality-gates.md`.
-- The machine-readable approval verifier is present and rejects missing,
-  expired, wrong-SHA, dirty-tree and evidence-drift approval artifacts.
+**Branch:** `codex/Neryth_prod_12Aug-final-candidate`
 
-## What this packet does not prove
+**Current product worktree:** clean `017c5cab88fe43e9338c72baceb30d7d68dcbc32`
 
-The following are deliberately **not** claimed as complete:
+**Decision:** `NOT_PROD_READY` / `APPROVAL_FORBIDDEN`
+**Approval artifact:** not created.
 
-1. Disposable PostgreSQL tenant/facility/RBAC and mobile sync hostile readback.
-2. Real browser/WebAuthn, provider/inbox, custom-domain DNS/TLS, or live API
-   callback acceptance.
-3. Native emulator/physical-device offline convergence, supported Node 22
-   clean mobile build, signed AAB/IPA, App Store/Play Console review or submit.
-4. Staging image/migration/backup/rollback, Sentry/provider and WAF readback.
-5. Live k6 capacity/recovery metrics, queue lag, DB pool, p95/p99 or outage
-   recovery evidence.
-6. Dependency advisory remediation, complete ops-security suite, or Prisma
-   validation without the required `DIRECT_URL`.
+## What is proven
 
-## Evidence index
+- Exact diff security scan `a6e9ad24..53aa1b31` covered 101/101 worklist
+  files. It produced one Medium workspace-login lockout finding, fixed by
+  `12ff91b` and independently re-gated PASS.
+- Compliance browser fixture, app-role PostgreSQL harness, 2×2×6 hostile test,
+  mobile/pgvector seams, 63-migration count, pending-zero check, cleanup journal,
+  secret argv boundary and invitation scratch-schema gate are implemented.
+- Node 22.13 exact-candidate backend typecheck/lint, frontend build/lint,
+  raw-SQL, upsert, API contract, immutable scope, i18n leak and strict 11-locale
+  parity passed.
+- Frontend full suite passed 138 files / 2,653 tests.
+- Manifest collection is 43 groups / 210 titles: focused 5, browser full 47,
+  isolation 120 and AI/RAG 38; expected skips are zero.
+- Bootstrap security tests passed 23/23. Owner and app database passwords are
+  absent from command argv; the app role is designed as non-owner,
+  non-superuser and non-BYPASSRLS.
 
-| Evidence | Exact source / result | Status |
-|---|---|---|
-| Baseline and protected hashes | `phase-00-baseline.md`, `baseline-files.sha256`, `mobile-baseline-files.sha256` | PASS |
-| Scope guard | `368a247` and follow-up scope commits; `node --test scripts/check-neryth-prod-12aug-scope.test.cjs` 40/40 | PASS |
-| Backend full suite | 225 files, 4,361 passed, 78 opt-in skipped | PASS WITH EXPLICIT SKIPS |
-| Frontend full suite | 134 files, 2,593 passed | PASS |
-| Build/type/lint | Backend and frontend typecheck/lint; frontend Vite/PWA build | PASS |
-| Tenant scope checks | Raw SQL 68/68 scoped; upsert 7/7 scoped; strict i18n 2,849 keys; leak check | PASS |
-| Auth/mail/admin/branding/AI | Task reports and commits listed in `final-feature-matrix.md` | PARTIAL_STATIC_AND_UNIT |
-| Offline/PWA | `phase-d-offline-matrix.md`, `phase-d-offline-pwa.md` | WEB SAFE SLICE; NATIVE BLOCKED |
-| Mobile protocol/runtime | `phase-e-mobile-protocol-boundary.md`, `phase-g-mobile-runtime-boundary.md` | BLOCKED / NOT RELEASE READY |
-| Browser/E2E | `task-37-e2e-manifest.md`, accessibility 1 pass / 1 guarded skip | PARTIAL_STATIC_ONLY |
-| Security/dependency | `phase-i-quality-gates.md`: backend 1 high + 1 moderate, frontend 2 moderate; ops interrupted | BLOCKED |
-| Load/recovery | `task-39-performance-recovery.md`, contract 13/13 | STATIC_CONTRACT_ONLY |
-| Staging | `phase-h-staging-rehearsal.md` | BLOCKED_EXTERNAL_NOT_RUN |
+## What is not proven
 
-## Excluded and must-remain-disabled scope
+1. Exact-final backend full suite outside the listener-restricted sandbox.
+2. Fresh exact-final backend/frontend LCOV and immutable coverage comparison.
+3. Exact-final root/backend/frontend/mobile/Zapier dependency audits with
+   registry access.
+4. Real Docker PostgreSQL 63 migrations, app-role attestation, all 120
+   isolation titles, 38 AI/RAG titles and global-zero cleanup.
+5. Exact-final 47/47 Chromium run with zero skips and cleanup zero.
+6. Mobile emulator/physical-device convergence, signed artifacts and stores.
+7. 100-VU capacity/fault evidence and a production-like staging
+   backup/restore/rollback/provider/Sentry/WAF rehearsal.
 
-The following are explicit `OUT_OF_SCOPE` and must not be enabled, migrated,
-published or added to marketing claims by this candidate:
+## Human Owner no-cost closure runbook
 
-- automatic payment,
-- automatic billing,
-- paywall or payment-based plan enforcement,
-- WhatsApp Business,
-- sensors/edge device management,
-- external telemetry integration or telemetry processing,
-- OCR or automatic value extraction from meter/gauge photographs.
+Run this only on a trusted workstation with Docker, network access and Node
+22.13. It does not deploy or touch production.
 
-## Approval artifact contract
-
-The human owner must create `docs/reports/neryth-prod-12aug/APPROVAL.json`
-outside this implementation step, after independently reading the final clean
-HEAD and evidence hash. Its `releaseSha` must equal the final branch HEAD, its
-`evidenceIndexSha256` must equal the SHA-256 of this file, and its scope must be
-`Neryth_prod_12Aug`. The implementation session does not create or simulate
-that file.
-
-Validation command (still non-deploying):
+### 1. Materialize the candidate in the normal product worktree
 
 ```bash
-node --test scripts/verify-neryth-prod-12aug-approval.test.cjs
-./scripts/verify-neryth-prod-12aug-approval.sh --dry-run --expected-sha "$(git rev-parse HEAD)"
+cd /Users/kaantufan/Desktop/neryth-prod-12aug
+test -z "$(git status --porcelain --untracked-files=all)"
+git fetch /Users/kaantufan/Desktop/neryth/node_modules/.codex-final-candidate \
+  codex/Neryth_prod_12Aug-final-candidate
+git merge --ff-only FETCH_HEAD
+SHA="$(git rev-parse HEAD)"
+test -z "$(git status --porcelain --untracked-files=all)"
 ```
 
-Without the human artifact the second command must fail with
-`READY_FOR_APPROVAL_NOT_DEPLOYED`.
+### 2. Fresh Node22 dependency, build, test and coverage gates
 
-## Next approval step
+```bash
+export PATH=/Users/kaantufan/.npm/_npx/1bd81ab945294a66/node_modules/node/bin:$PATH
+node --version                         # must be v22.13.x
+npm ci
+npm ci --prefix backend
+npm ci --prefix frontend
+npm ci --prefix shared
+npm ci --prefix mobile
 
-1. Review `final-feature-matrix.md`, `final-risk-register.md` and every phase
-   report against the exact clean branch HEAD.
-2. Resolve or explicitly accept the P0/P1 risks with a named human owner and
-   expiry date; supply the image manifest and evidence hashes.
-3. In a separate approved session, run the verifier with the human-owned
-   `APPROVAL.json`. Only then may a separately authorized deploy session consider
-   backup, staging readback and `scripts/deploy.sh`.
+npm run build --prefix backend
+npm run build --prefix frontend
+npm test --prefix backend
+npm test --prefix frontend
+npm run test:coverage --prefix backend
+npm run test:coverage --prefix frontend
+node scripts/check-coverage.cjs \
+  --base a6e9ad24cc10c7eddc79c5607b00a7fc3ddd5054 --head "$SHA"
 
-No deploy, DNS mutation, write-enable, provider publish, store submit or real
-   user-data mutation was performed for this packet.
+npm run lint --prefix backend
+npm run lint --prefix frontend
+npm run check:raw-sql
+npm run check:upsert
+npm run check:api-contract
+npm run check:i18n-leak
+node scripts/check-i18n-parity.js --strict
+node scripts/check-neryth-prod-12aug-scope.cjs \
+  --base a6e9ad24cc10c7eddc79c5607b00a7fc3ddd5054
+```
+
+### 3. Dependency and operational security
+
+```bash
+npm audit --audit-level=high
+npm audit --prefix backend --audit-level=high
+npm audit --prefix frontend --audit-level=high
+npm audit --prefix mobile --omit=dev --audit-level=high
+npm audit --prefix zapier-integration --omit=dev --audit-level=high
+npm run check:ops-security
+```
+
+Required: no HIGH/CRITICAL production advisory; any remaining dev-tool finding
+must have an explicit owner and expiry.
+
+### 4. Guarded exact-SHA database/browser/AI gate
+
+```bash
+npm run test:release:rehearsal -- \
+  --expected-sha "$SHA" --suite all --load-profile none
+```
+
+Required terminal markers:
+
+- focused `5/5`, full browser `47/47`, isolation `120/120`, AI/RAG `38/38`;
+- `skipped=0` in every verifier receipt;
+- app role: superuser/bypassRLS/create/owner flags all false;
+- 63 migrations and second deploy `pending0`;
+- `RELEASE_REHEARSAL_PASS sha=$SHA suite=all load_profile=none`;
+- `GUARDED_CLEANUP original_exit=0 ... global_zero ... sha_unchanged=1 tree_clean=1`.
+
+### 5. Performance and recovery
+
+```bash
+npm run test:release:rehearsal -- \
+  --expected-sha "$SHA" --suite all --load-profile release-100vu
+node --test scripts/release-lifecycle-fault-matrix.test.cjs
+```
+
+This is a local regression envelope, not production capacity evidence. Record
+p95/p99, error/drop/429, DB pool, Redis/queue lag, CPU/memory and every recovery
+timestamp on a production-like non-prod host before making an SLA claim.
+
+### 6. External staging and mobile gates
+
+- Build immutable backend/worker/frontend image digests and read them back.
+- Run signed backup/isolated restore, failed-deploy rollback, migration
+  forward-fix, queue drain, provider outage, secret rotation, Sentry and WAF
+  readbacks on a non-production target.
+- Run Android/iOS emulator and physical camera/QR/biometric/offline/reconnect
+  scenarios; attest signed AAB/IPA. Do not submit to stores in this closure.
+
+## Task 42 boundary
+
+Do not create approval now. After every blocker above is green, the human owner
+must use repository-external owner-only `0600` approval, signature and image
+manifest paths, plus the root-owned allowed-signers file. The in-repository
+default approval path conflicts with the clean-tree requirement and must not be
+used. Task 42 verification and any deploy belong to a separate authorized
+session.
+
+No production deploy, DNS change, provider publish, store submit or real-user
+data mutation was performed.
