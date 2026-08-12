@@ -96,7 +96,11 @@ async function generateWorkOrderReport(
     const { companyId, facilityId, filters } = jobData;
 
     // Build query conditions
-    const where: any = { companyId };
+    const where: Prisma.WorkOrderWhereInput = {
+        companyId,
+        deletedAt: null,
+        facility: { is: { deletedAt: null, isActive: true } },
+    };
     if (facilityId) where.facilityId = facilityId;
     if (filters?.status) where.status = filters.status;
     if (filters?.priority) where.priority = filters.priority;
@@ -203,10 +207,21 @@ async function generateMaintenanceReport(
 ): Promise<string> {
     const { companyId, facilityId, filters } = jobData;
 
-    const where: any = { companyId };
-    if (facilityId) {
-        where.part = { system: { facilityId } };
-    }
+    const where: Prisma.MaintenanceRecordWhereInput = {
+        companyId,
+        part: {
+            is: {
+                deletedAt: null,
+                system: {
+                    is: {
+                        deletedAt: null,
+                        ...(facilityId ? { facilityId } : {}),
+                        facility: { is: { deletedAt: null, isActive: true } },
+                    },
+                },
+            },
+        },
+    };
     if (filters?.status) where.status = filters.status;
     if (filters?.dateFrom || filters?.dateTo) {
         where.performedDate = {};

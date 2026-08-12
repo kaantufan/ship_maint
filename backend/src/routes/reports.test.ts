@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockReq, createMockRes, createMockUser } from '../__tests__/helpers/mockExpress';
 
 const {
-  mockAssertFacilityAccess,
-  mockGetAssignedFacilityIds,
+  mockAssertEntityFacilityAccess,
+  mockGetAccessibleFacilityIds,
   mockGetTenantPrisma,
   mockGenerateReport,
   mockExportToCSV,
@@ -12,8 +12,8 @@ const {
   mockExportToPDF,
   mockResolveInventoryReaderScope,
 } = vi.hoisted(() => ({
-  mockAssertFacilityAccess: vi.fn(),
-  mockGetAssignedFacilityIds: vi.fn(),
+  mockAssertEntityFacilityAccess: vi.fn(),
+  mockGetAccessibleFacilityIds: vi.fn(),
   mockGetTenantPrisma: vi.fn(),
   mockGenerateReport: vi.fn(),
   mockExportToCSV: vi.fn(),
@@ -24,11 +24,6 @@ const {
 
 vi.mock('../middleware', () => ({
   authenticate: (_req: unknown, _res: unknown, next: () => void) => next(),
-}));
-
-vi.mock('../middleware/facilityAccess', () => ({
-  assertFacilityAccess: mockAssertFacilityAccess,
-  getAssignedFacilityIds: mockGetAssignedFacilityIds,
 }));
 
 vi.mock('../config/tenantPrisma', () => ({
@@ -45,6 +40,8 @@ vi.mock('../services/facilityScopeService', () => ({
       this.code = code;
     }
   },
+  assertEntityFacilityAccess: mockAssertEntityFacilityAccess,
+  getAccessibleFacilityIds: mockGetAccessibleFacilityIds,
   resolveInventoryReaderScope: mockResolveInventoryReaderScope,
 }));
 
@@ -133,8 +130,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   db = createReportDb();
   mockGetTenantPrisma.mockReturnValue(db);
-  mockAssertFacilityAccess.mockResolvedValue(true);
-  mockGetAssignedFacilityIds.mockResolvedValue(['facility-a']);
+  mockAssertEntityFacilityAccess.mockResolvedValue(undefined);
+  mockGetAccessibleFacilityIds.mockResolvedValue(['facility-a']);
   mockGenerateReport.mockResolvedValue(generatedResult);
   mockExportToCSV.mockReturnValue('name,count\nopen,1');
   mockExportToJSON.mockReturnValue('{"ok":true}');
@@ -273,7 +270,9 @@ describe('reports route access control', () => {
   });
 
   it('rejects a cross-facility generation request', async () => {
-    mockAssertFacilityAccess.mockResolvedValue(false);
+    mockAssertEntityFacilityAccess.mockRejectedValueOnce(
+      new FacilityScopeError(403, 'FACILITY_ACCESS_DENIED', 'No access to this facility'),
+    );
     const handler = getHandler('post', '/generate');
     const req = createMockReq({
       user: createMockUser({ role: UserRole.MANAGER }),
@@ -283,7 +282,7 @@ describe('reports route access control', () => {
 
     await handler(req, res);
 
-    expect(mockAssertFacilityAccess).toHaveBeenCalledWith(req.user, 'facility-b');
+    expect(mockAssertEntityFacilityAccess).toHaveBeenCalledWith(db, req.user, 'facility-b');
     expect(res.statusCode).toBe(403);
     expect(res.body.error.code).toBe('FACILITY_ACCESS_DENIED');
     expect(mockGenerateReport).not.toHaveBeenCalled();
@@ -603,7 +602,7 @@ describe('saved report isolation', () => {
 
   it('lists only canonical assigned-facility reports for non-admin users', async () => {
     const generatedAt = new Date('2026-07-11T10:00:00.000Z');
-    mockGetAssignedFacilityIds.mockResolvedValue(['facility-a', 'facility-b']);
+    mockGetAccessibleFacilityIds.mockResolvedValue(['facility-a', 'facility-b']);
     db.report.findMany.mockResolvedValue([{
       id: 'report-1',
       reportType: 'WO_SUMMARY',
@@ -641,7 +640,7 @@ describe('saved report isolation', () => {
   });
 
   it('returns no reports for a non-admin with no assigned facilities', async () => {
-    mockGetAssignedFacilityIds.mockResolvedValue([]);
+    mockGetAccessibleFacilityIds.mockResolvedValue([]);
     const handler = getHandler('get', '/');
     const req = createMockReq({ user: createMockUser({ role: UserRole.VIEWER }) });
     const res = createResponse();
@@ -693,7 +692,9 @@ describe('saved report isolation', () => {
     ['get', '/:id/export/:format', { id: 'report-1', format: 'json' }],
   ])('re-checks current assignment before %s %s', async (method, path, params) => {
     db.report.findFirst.mockResolvedValue(savedReport());
-    mockAssertFacilityAccess.mockResolvedValue(false);
+    mockAssertEntityFacilityAccess.mockRejectedValueOnce(
+      new FacilityScopeError(403, 'FACILITY_ACCESS_DENIED', 'No access to this facility'),
+    );
     const handler = getHandler(method, path);
     const req = createMockReq({
       user: createMockUser({ role: UserRole.MANAGER }),
@@ -703,7 +704,27 @@ describe('saved report isolation', () => {
 
     await handler(req, res);
 
-    expect(mockAssertFacilityAccess).toHaveBeenCalledWith(req.user, 'facility-a');
+    expect(mockAssertEntityFacilityAccess).toHaveBeenCalledWith(db, req.user, 'facility-a');
+    expect(res.statusCode).toBe(403);
+    expect(res.body.error.code).toBe('FACILITY_ACCESS_DENIED');
+    expect(mockGenerateReport).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when an assigned saved-report facility is now inactive', async () => {
+    db.report.findFirst.mockResolvedValue(savedReport());
+    mockAssertEntityFacilityAccess.mockRejectedValueOnce(
+      new FacilityScopeError(403, 'FACILITY_ACCESS_DENIED', 'No access to this facility'),
+    );
+    const handler = getHandler('get', '/:id');
+    const req = createMockReq({
+      user: createMockUser({ role: UserRole.MANAGER }),
+      params: { id: 'report-1' },
+    });
+    const res = createResponse();
+
+    await handler(req, res);
+
+    expect(mockAssertEntityFacilityAccess).toHaveBeenCalledWith(db, req.user, 'facility-a');
     expect(res.statusCode).toBe(403);
     expect(res.body.error.code).toBe('FACILITY_ACCESS_DENIED');
     expect(mockGenerateReport).not.toHaveBeenCalled();

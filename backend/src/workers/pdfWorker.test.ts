@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   inventoryFindMany: vi.fn(),
   workOrderFindMany: vi.fn(),
+  maintenanceFindMany: vi.fn(),
   queryRaw: vi.fn(),
   userFindFirst: vi.fn(),
   assignmentFindMany: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock('../config/tenantPrisma', () => ({
   getTenantPrisma: vi.fn(() => ({
     inventoryItem: { findMany: mocks.inventoryFindMany },
     workOrder: { findMany: mocks.workOrderFindMany },
+    maintenanceRecord: { findMany: mocks.maintenanceFindMany },
     user: { findFirst: mocks.userFindFirst },
     facilityAssignment: { findMany: mocks.assignmentFindMany },
     facility: { findFirst: mocks.facilityFindFirst },
@@ -44,6 +46,7 @@ import {
   MAX_PDF_SOURCE_BYTES,
   REPORT_SIGNED_URL_TTL_SECONDS,
   generateInventoryReport,
+  generateMaintenanceReport,
   generateWorkOrderReport,
   processPDFJob,
 } from './pdfWorker';
@@ -64,6 +67,8 @@ describe('PDF inventory report low-stock filter', () => {
         supplier: null,
       },
     ]);
+    mocks.workOrderFindMany.mockResolvedValue([]);
+    mocks.maintenanceFindMany.mockResolvedValue([]);
     mocks.userFindFirst.mockResolvedValue({
       id: 'user-a',
       companyId: 'company-a',
@@ -184,6 +189,76 @@ describe('PDF inventory report low-stock filter', () => {
     expect(html).not.toContain('<script>');
     expect(html).toContain('#&lt;img src=x onerror=alert(1)&gt;');
     expect(html).toContain('A&amp;B');
+  });
+
+  it('excludes deleted work orders and work orders in inactive facilities', async () => {
+    await generateWorkOrderReport(
+      {
+        reportType: 'work-order',
+        companyId: 'company-a',
+        facilityId: 'facility-a',
+        generatedBy: 'user-a',
+      },
+      { workOrder: { findMany: mocks.workOrderFindMany } } as any,
+    );
+
+    expect(mocks.workOrderFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        companyId: 'company-a',
+        deletedAt: null,
+        facilityId: 'facility-a',
+        facility: { is: { deletedAt: null, isActive: true } },
+      },
+    }));
+  });
+
+  it('keeps tenant-wide work-order PDF reads limited to active facilities', async () => {
+    await generateWorkOrderReport(
+      {
+        reportType: 'work-order',
+        companyId: 'company-a',
+        generatedBy: 'admin-a',
+      },
+      { workOrder: { findMany: mocks.workOrderFindMany } } as any,
+    );
+
+    expect(mocks.workOrderFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        companyId: 'company-a',
+        deletedAt: null,
+        facility: { is: { deletedAt: null, isActive: true } },
+      },
+    }));
+  });
+
+  it('excludes maintenance records whose asset graph is deleted or belongs to an inactive facility', async () => {
+    await generateMaintenanceReport(
+      {
+        reportType: 'maintenance',
+        companyId: 'company-a',
+        facilityId: 'facility-a',
+        generatedBy: 'user-a',
+      },
+      { maintenanceRecord: { findMany: mocks.maintenanceFindMany } } as any,
+    );
+
+    expect(mocks.maintenanceFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        companyId: 'company-a',
+        part: {
+          is: {
+            deletedAt: null,
+            system: {
+              is: {
+                deletedAt: null,
+                facilityId: 'facility-a',
+                facility: { is: { deletedAt: null, isActive: true } },
+              },
+            },
+          },
+        },
+      },
+    }));
   });
 
   it('reloads and validates generatedBy before trusting a queued inventory job', async () => {
