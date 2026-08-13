@@ -2,7 +2,8 @@ import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import rateLimit from 'express-rate-limit';
 import { validationResult } from 'express-validator';
-import { getTenantPrisma } from '../config/tenantPrisma';
+import type { ApiKey } from '@prisma/client';
+import { getTenantPrisma, type TenantPrismaClient } from '../config/tenantPrisma';
 import { authenticate } from '../middleware/auth';
 import { requireRole } from '../middleware/requireRole';
 import { planService } from '../services/planService';
@@ -13,6 +14,8 @@ import { validateApiKeyCreate } from '../middleware/validators';
 
 const router = Router();
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+type FacilityLookupDb = Pick<TenantPrismaClient, 'facility'>;
+type PublicApiKeyRecord = Pick<ApiKey, 'permissions'>;
 
 const apiKeyLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
@@ -35,15 +38,18 @@ function expiration(value: unknown): Date | null | undefined {
 
 function validatedPermissions(value: unknown): string[] | null {
   if (!Array.isArray(value) || value.length === 0) return null;
-  const unique = [...new Set(value)];
-  if (unique.some((permission) => typeof permission !== 'string' || !(API_PERMISSIONS as readonly string[]).includes(permission))) return null;
-  return unique as string[];
+  const permissions = value.filter((permission): permission is string => typeof permission === 'string');
+  if (permissions.length !== value.length) return null;
+  const unique = [...new Set(permissions)];
+  if (unique.some((permission) => !API_PERMISSIONS.some((allowed) => allowed === permission))) return null;
+  return unique;
 }
 
-async function validatedFacilityIds(db: any, value: unknown): Promise<string[] | null> {
+async function validatedFacilityIds(db: FacilityLookupDb, value: unknown): Promise<string[] | null> {
   if (!Array.isArray(value) || value.length === 0 || value.length > 100) return null;
-  if (value.some((id) => typeof id !== 'string' || !UUID_PATTERN.test(id))) return null;
-  const ids = [...new Set(value as string[])];
+  const validIds = value.filter((id): id is string => typeof id === 'string' && UUID_PATTERN.test(id));
+  if (validIds.length !== value.length) return null;
+  const ids = [...new Set(validIds)];
   const facilities = await db.facility.findMany({
     where: { id: { in: ids }, isActive: true, deletedAt: null },
     select: { id: true },
@@ -51,10 +57,9 @@ async function validatedFacilityIds(db: any, value: unknown): Promise<string[] |
   return facilities.length === ids.length ? ids : null;
 }
 
-function publicKey(key: any) {
-  const scope = normalizeApiKeyScope(key.permissions);
-  const rest = { ...key };
-  delete rest.permissions;
+function publicKey<T extends PublicApiKeyRecord>(key: T) {
+  const { permissions, ...rest } = key;
+  const scope = normalizeApiKeyScope(permissions);
   return { ...rest, permissions: scope.permissions, facilityIds: scope.facilityIds };
 }
 

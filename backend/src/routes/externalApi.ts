@@ -1,5 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
+import { WorkOrderStatus, type Prisma, type WorkOrder } from '@prisma/client';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticateApiKey, requireApiPermission } from '../middleware/apiKeyAuth';
 import logger from '../config/logger';
@@ -25,9 +26,31 @@ interface ExternalWorkOrderInput {
   estimatedHours: number | null;
 }
 
+type ExternalComparableWorkOrder = Pick<WorkOrder,
+  'facilityId' | 'title' | 'description' | 'priority' | 'partId' | 'estimatedHours'>;
+type ExternalWorkOrderResult = Pick<WorkOrder,
+  'id' | 'workOrderNumber' | 'status' | 'createdAt'>;
+
+const EXTERNAL_WORK_ORDER_PRIORITIES: readonly ExternalWorkOrderInput['priority'][] = [
+  'LOW', 'MEDIUM', 'HIGH', 'CRITICAL',
+];
+
 // Store context on locals (avoids global declaration conflicts)
+function isApiKeyContext(value: unknown): value is ApiKeyContext {
+  return typeof value === 'object' && value !== null
+    && 'companyId' in value && typeof value.companyId === 'string'
+    && 'permissions' in value && Array.isArray(value.permissions)
+    && value.permissions.every((permission) => typeof permission === 'string')
+    && 'facilityIds' in value && Array.isArray(value.facilityIds)
+    && value.facilityIds.every((facilityId) => typeof facilityId === 'string')
+    && 'keyId' in value && typeof value.keyId === 'string'
+    && 'keyName' in value && typeof value.keyName === 'string';
+}
+
 function getApiCtx(res: Response): ApiKeyContext {
-  return res.locals.apiKeyCtx as ApiKeyContext;
+  const value: unknown = res.locals.apiKeyCtx;
+  if (!isApiKeyContext(value)) throw new Error('API key context is malformed');
+  return value;
 }
 
 function normalizedIdempotencyKey(req: Request): string | null {
@@ -42,7 +65,7 @@ function idempotentWorkOrderNumber(keyId: string, idempotencyKey: string): strin
   return `API-${digest.slice(0, 24).toUpperCase()}`;
 }
 
-function sameExternalWorkOrder(existing: any, input: ExternalWorkOrderInput): boolean {
+function sameExternalWorkOrder(existing: ExternalComparableWorkOrder, input: ExternalWorkOrderInput): boolean {
   return existing.facilityId === input.facilityId
     && existing.title === input.title
     && (existing.description ?? null) === input.description
@@ -51,7 +74,7 @@ function sameExternalWorkOrder(existing: any, input: ExternalWorkOrderInput): bo
     && (existing.estimatedHours ?? null) === input.estimatedHours;
 }
 
-function externalWorkOrderResponse(workOrder: any, replayed: boolean) {
+function externalWorkOrderResponse(workOrder: ExternalWorkOrderResult, replayed: boolean) {
   return {
     success: true,
     data: {
@@ -62,6 +85,21 @@ function externalWorkOrderResponse(workOrder: any, replayed: boolean) {
       replayed,
     },
   };
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === 'object' && error !== null
+    && 'code' in error && error.code === code;
+}
+
+function isExternalWorkOrderPriority(value: unknown): value is ExternalWorkOrderInput['priority'] {
+  return typeof value === 'string'
+    && EXTERNAL_WORK_ORDER_PRIORITIES.some((priority) => priority === value);
+}
+
+function isWorkOrderStatus(value: unknown): value is WorkOrderStatus {
+  return typeof value === 'string'
+    && Object.values(WorkOrderStatus).some((status) => status === value);
 }
 
 // ─── API Key Authentication (unified) ────────────────────────────────────
@@ -152,7 +190,6 @@ router.post('/work-orders', requireApiPermission('write:work-orders'), async (re
       return res.status(404).json({ error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found or not accessible' } });
     }
 
-    const validPriorities = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const;
     const normalizedHours = estimatedHours === undefined || estimatedHours === null || estimatedHours === ''
       ? null
       : Number(estimatedHours);
@@ -163,8 +200,8 @@ router.post('/work-orders', requireApiPermission('write:work-orders'), async (re
       facilityId: String(facilityId),
       title: String(title).trim(),
       description: description === undefined || description === null || description === '' ? null : String(description),
-      priority: typeof priority === 'string' && validPriorities.includes(priority as ExternalWorkOrderInput['priority'])
-        ? priority as ExternalWorkOrderInput['priority']
+      priority: isExternalWorkOrderPriority(priority)
+        ? priority
         : 'MEDIUM',
       equipmentId: equipmentId ? String(equipmentId) : null,
       estimatedHours: normalizedHours,
@@ -173,7 +210,12 @@ router.post('/work-orders', requireApiPermission('write:work-orders'), async (re
       return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'title must be between 1 and 255 characters' } });
     }
     const workOrderNumber = idempotentWorkOrderNumber(ctx.keyId, idempotencyKey);
-    const existing = await db.workOrder.findFirst({ where: { workOrderNumber } });
+    const idempotentWhere: Prisma.WorkOrderWhereInput = {
+      workOrderNumber,
+      deletedAt: null,
+      facilityId: { in: ctx.facilityIds },
+    };
+    const existing = await db.workOrder.findFirst({ where: idempotentWhere });
     if (existing) {
       if (!sameExternalWorkOrder(existing, input)) {
         return res.status(409).json({ error: { code: 'IDEMPOTENCY_KEY_REUSED', message: 'Idempotency-Key was already used with a different payload' } });
@@ -190,7 +232,7 @@ router.post('/work-orders', requireApiPermission('write:work-orders'), async (re
       return res.status(400).json({ error: { code: 'NO_ADMIN_USER', message: 'No admin user found for this company' } });
     }
 
-    let workOrder: any;
+    let workOrder: WorkOrder;
     try {
       workOrder = await db.workOrder.create({
         data: {
@@ -205,9 +247,9 @@ router.post('/work-orders', requireApiPermission('write:work-orders'), async (re
           estimatedHours: input.estimatedHours,
           createdById: adminUser.id,
           companyId: ctx.companyId}});
-    } catch (error: any) {
-      if (error?.code !== 'P2002') throw error;
-      const winner = await db.workOrder.findFirst({ where: { workOrderNumber } });
+    } catch (error: unknown) {
+      if (!hasErrorCode(error, 'P2002')) throw error;
+      const winner = await db.workOrder.findFirst({ where: idempotentWhere });
       if (!winner || !sameExternalWorkOrder(winner, input)) {
         return res.status(409).json({ error: { code: 'IDEMPOTENCY_KEY_REUSED', message: 'Idempotency-Key was already used with a different payload' } });
       }
@@ -233,13 +275,21 @@ router.get('/work-orders', requireApiPermission('read:work-orders'), async (req:
     const take = Math.min(Number(limit) || 20, 100);
     const skip = (Math.max(Number(page) || 1, 1) - 1) * take;
 
-    const where: any = { deletedAt: null, facilityId: { in: ctx.facilityIds } };
-    if (status) where.status = status as string;
-    if (facilityId) {
-      if (!ctx.facilityIds.includes(String(facilityId))) {
+    const where: Prisma.WorkOrderWhereInput = {
+      deletedAt: null,
+      facilityId: { in: ctx.facilityIds },
+    };
+    if (status !== undefined) {
+      if (!isWorkOrderStatus(status)) {
+        return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'status is invalid' } });
+      }
+      where.status = status;
+    }
+    if (facilityId !== undefined) {
+      if (typeof facilityId !== 'string' || !ctx.facilityIds.includes(facilityId)) {
         return res.status(403).json({ error: { code: 'FACILITY_SCOPE_DENIED', message: 'Facility is outside this API key scope' } });
       }
-      where.facilityId = facilityId as string;
+      where.facilityId = facilityId;
     }
 
     const [workOrders, total] = await Promise.all([

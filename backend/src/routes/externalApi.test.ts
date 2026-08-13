@@ -113,6 +113,40 @@ describe('external API facility boundary', () => {
     expect(mismatch.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
   });
 
+  it('facility-scopes a P2002 winner lookup and never returns a foreign winner', async () => {
+    const foreignWinner = {
+      id: 'wo-foreign', workOrderNumber: 'API-RACE', facilityId: 'facility-b', title: 'Inspect pump',
+      description: null, priority: 'HIGH', partId: null, estimatedHours: null,
+      status: 'OPEN', createdAt: new Date('2026-08-12T10:00:00Z'),
+    };
+    mocks.db.facility.findFirst.mockResolvedValue({ id: 'facility-a' });
+    mocks.db.user.findFirst.mockResolvedValue({ id: 'admin-1' });
+    mocks.db.workOrder.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(foreignWinner);
+    mocks.db.workOrder.create.mockRejectedValue({ code: 'P2002' });
+    const res = response();
+
+    await handler('post', '/work-orders')({
+      headers: { 'idempotency-key': 'race-foreign-winner' },
+      body: { facilityId: 'facility-a', title: 'Inspect pump', priority: 'HIGH' },
+    }, res);
+
+    expect(res.statusCode).toBe(409);
+    expect(res.body).toEqual({
+      error: {
+        code: 'IDEMPOTENCY_KEY_REUSED',
+        message: 'Idempotency-Key was already used with a different payload',
+      },
+    });
+    expect(mocks.db.workOrder.findFirst).toHaveBeenLastCalledWith({
+      where: {
+        workOrderNumber: expect.any(String),
+        deletedAt: null,
+        facilityId: { in: ['facility-a'] },
+      },
+    });
+    expect(res.body).not.toHaveProperty('data');
+  });
+
   it('requires a bounded Idempotency-Key before accepting an external mutation', async () => {
     const res = response();
     await handler('post', '/work-orders')({ headers: {}, body: { facilityId: 'facility-a', title: 'No key' } } as any, res);

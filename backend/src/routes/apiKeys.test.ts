@@ -88,6 +88,18 @@ describe('API key lifecycle', () => {
     expect(mocks.db.apiKey.create).not.toHaveBeenCalled();
   });
 
+  it('rejects a malformed public key record with the standard error envelope', async () => {
+    mocks.db.apiKey.findMany.mockResolvedValue([null]);
+    const res = response();
+
+    await routeHandler('get', '/')({ user: { companyId } }, res);
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({
+      error: { code: 'API_KEY_LIST_FAILED', message: 'Could not list API keys' },
+    });
+  });
+
   it('rotates atomically, reveals the replacement once, and revokes without deleting audit history', async () => {
     const storedScope = { version: 1, permissions: ['read:facilities'], facilityIds: [facilityId] };
     mocks.db.apiKey.findFirst.mockResolvedValue({ id: 'key-1', isActive: true, permissions: storedScope });
