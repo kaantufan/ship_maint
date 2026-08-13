@@ -40,7 +40,15 @@ export async function generatePDF(htmlContent: string, options: PDFOptions = {})
     });
     const execPath = systemPath || (await chromium.executablePath());
     const launchArgs = systemPath
-      ? ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--font-render-hinting=none"]
+      ? [
+        "--no-sandbox",
+        "--disable-setuid-sandbox",
+        "--disable-dev-shm-usage",
+        "--disable-gpu",
+        "--disable-crash-reporter",
+        "--disable-crashpad-for-testing",
+        "--font-render-hinting=none",
+      ]
       : chromium.args;
 
     browser = await puppeteer.launch({

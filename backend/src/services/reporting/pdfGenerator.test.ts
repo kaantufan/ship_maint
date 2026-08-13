@@ -6,11 +6,12 @@ const mocks = vi.hoisted(() => ({
   launch: vi.fn(),
   pagePdf: vi.fn(),
   setContent: vi.fn(),
+  systemChromiumExists: vi.fn(),
   waitForNetworkIdle: vi.fn(),
 }));
 
 vi.mock('fs', () => ({
-  existsSync: vi.fn(() => false),
+  existsSync: mocks.systemChromiumExists,
 }));
 
 vi.mock('@sparticuz/chromium', () => ({
@@ -39,6 +40,7 @@ describe('generatePDF', () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
+    mocks.systemChromiumExists.mockReturnValue(false);
     mocks.executablePath.mockResolvedValue('/tmp/chromium');
     mocks.pagePdf.mockResolvedValue(new Uint8Array(Buffer.from('%PDF-test')));
     mocks.launch.mockResolvedValue({
@@ -66,5 +68,20 @@ describe('generatePDF', () => {
       .toBeLessThan(mocks.waitForNetworkIdle.mock.invocationCallOrder[0]);
     expect(result.subarray(0, 5).toString()).toBe('%PDF-');
     expect(mocks.browserClose).toHaveBeenCalledOnce();
+  });
+
+  it('disables Alpine crashpad when launching the packaged system Chromium', async () => {
+    mocks.systemChromiumExists.mockImplementation((candidate: string) => candidate === '/usr/bin/chromium');
+
+    await generatePDF('<html><body>Neryth</body></html>');
+
+    expect(mocks.executablePath).not.toHaveBeenCalled();
+    expect(mocks.launch).toHaveBeenCalledWith(expect.objectContaining({
+      executablePath: '/usr/bin/chromium',
+      args: expect.arrayContaining([
+        '--disable-crash-reporter',
+        '--disable-crashpad-for-testing',
+      ]),
+    }));
   });
 });
