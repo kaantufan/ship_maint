@@ -46,63 +46,67 @@ test.describe('notification and report lifecycle', () => {
     await page.goto('/dashboard');
     await selectAuditFacility(page, 'DEFAULT');
 
-    const notificationListResponse = page.waitForResponse((response) => (
-      new URL(response.url()).pathname === '/api/notifications'
-      && response.request().method() === 'GET'
-    ));
-    await page.getByRole('button', { name: /notifications|bildirimler/i }).click();
-    const listResponse = await notificationListResponse;
-    const listPayload = await listResponse.json() as { data?: unknown };
-    expect(listResponse.status(), 'Notification list must authorize the exact browser principal').toBe(200);
-    expect(Array.isArray(listPayload.data), 'Notification list response must preserve its bounded array contract').toBe(true);
-    expect((listPayload.data as unknown[]).length, 'Disposable admin notification evidence is missing').toBeGreaterThan(0);
-    const notificationRows = page.locator('[role="listitem"][data-notification-id]');
-    await expect(notificationRows.first()).toBeVisible();
-    const notificationIds = await notificationRows.evaluateAll((rows) => (
-      rows.map((row) => row.getAttribute('data-notification-id'))
-    ));
-    expect(new Set(notificationIds).size).toBe(notificationIds.length);
+    await test.step('notification-list-and-action-time-authorization', async () => {
+      const notificationListResponse = page.waitForResponse((response) => (
+        new URL(response.url()).pathname === '/api/notifications'
+        && response.request().method() === 'GET'
+      ));
+      await page.getByRole('button', { name: /notifications|bildirimler/i }).click();
+      const listResponse = await notificationListResponse;
+      const listPayload = await listResponse.json() as { data?: unknown };
+      expect(listResponse.status(), 'Notification list must authorize the exact browser principal').toBe(200);
+      expect(Array.isArray(listPayload.data), 'Notification list response must preserve its bounded array contract').toBe(true);
+      expect((listPayload.data as unknown[]).length, 'Disposable admin notification evidence is missing').toBeGreaterThan(0);
+      const notificationRows = page.locator('[role="listitem"][data-notification-id]');
+      await expect(notificationRows.first()).toBeVisible();
+      const notificationIds = await notificationRows.evaluateAll((rows) => (
+        rows.map((row) => row.getAttribute('data-notification-id'))
+      ));
+      expect(new Set(notificationIds).size).toBe(notificationIds.length);
 
-    const authorizationResponse = page.waitForResponse((response) => (
-      /\/api\/notifications\/[^/]+\/authorize-action$/.test(new URL(response.url()).pathname)
-      && response.request().method() === 'POST'
-    ));
-    await notificationRows.first().locator('button').first().click();
-    const actionResponse = await authorizationResponse;
-    expect([200, 403, 404, 422]).toContain(actionResponse.status());
-    const actionBody = await actionResponse.json();
-    if (actionResponse.ok()) {
-      expect(actionBody).toMatchObject({
-        success: true,
-        data: { notificationId: expect.any(String), actionUrl: expect.stringMatching(/^\/(?!\/)/) },
-      });
-    } else {
-      expect(actionBody).toMatchObject({
-        success: false,
-        error: { code: expect.any(String), message: expect.any(String) },
-      });
-    }
+      const authorizationResponse = page.waitForResponse((response) => (
+        /\/api\/notifications\/[^/]+\/authorize-action$/.test(new URL(response.url()).pathname)
+        && response.request().method() === 'POST'
+      ));
+      await notificationRows.first().locator('button').first().click();
+      const actionResponse = await authorizationResponse;
+      expect([200, 403, 404, 422]).toContain(actionResponse.status());
+      const actionBody = await actionResponse.json();
+      if (actionResponse.ok()) {
+        expect(actionBody).toMatchObject({
+          success: true,
+          data: { notificationId: expect.any(String), actionUrl: expect.stringMatching(/^\/(?!\/)/) },
+        });
+      } else {
+        expect(actionBody).toMatchObject({
+          success: false,
+          error: { code: expect.any(String), message: expect.any(String) },
+        });
+      }
+    });
 
-    await page.goto('/reports');
-    await expect(page.locator('h1')).toBeVisible();
-    const generateButton = page.locator('button.btn-accent').first();
-    await expect(generateButton).toBeEnabled();
-    const generatedResponse = page.waitForResponse((response) => (
-      new URL(response.url()).pathname.endsWith('/api/reports/generate')
-      && response.request().method() === 'POST'
-    ));
-    await generateButton.click();
-    expect((await generatedResponse).status()).toBe(200);
+    await test.step('bounded-report-generate-and-csv-download', async () => {
+      await page.goto('/reports');
+      await expect(page.locator('h1')).toBeVisible();
+      const generateButton = page.locator('button.btn-accent').first();
+      await expect(generateButton).toBeEnabled();
+      const generatedResponse = page.waitForResponse((response) => (
+        new URL(response.url()).pathname.endsWith('/api/reports/generate')
+        && response.request().method() === 'POST'
+      ));
+      await generateButton.click();
+      expect((await generatedResponse).status()).toBe(200);
 
-    const csvButton = page.getByRole('button', { name: /csv/i });
-    await expect(csvButton).toBeVisible();
-    const download = page.waitForEvent('download');
-    await csvButton.click();
-    const downloaded = await download;
-    const downloadPath = await downloaded.path();
-    expect(downloadPath).toBeTruthy();
-    const size = fs.statSync(downloadPath!).size;
-    expect(size).toBeGreaterThan(0);
-    expect(size).toBeLessThanOrEqual(5 * 1024 * 1024);
+      const csvButton = page.getByRole('button', { name: /csv/i });
+      await expect(csvButton).toBeVisible();
+      const download = page.waitForEvent('download');
+      await csvButton.click();
+      const downloaded = await download;
+      const downloadPath = await downloaded.path();
+      expect(downloadPath).toBeTruthy();
+      const size = fs.statSync(downloadPath!).size;
+      expect(size).toBeGreaterThan(0);
+      expect(size).toBeLessThanOrEqual(5 * 1024 * 1024);
+    });
   });
 });
