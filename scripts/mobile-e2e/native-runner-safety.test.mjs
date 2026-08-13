@@ -37,6 +37,11 @@ test('native runner keeps secrets out of argv and binds all three persistent fau
     relaunchFlow.indexOf('text: Load embedded bundle') < relaunchFlow.indexOf('id: secure-unlock-action'),
     'a cold relaunch must reload the retained embedded bundle before recovery assertions',
   );
+  assert.equal(
+    offlineFlow.split('- hideKeyboard').length - 1,
+    3,
+    'each credential field must dismiss the keyboard before locating the next bounded control',
+  );
 });
 
 test('parent lifecycle owns exact simulator and generated CNG cleanup before run-root removal', () => {
@@ -81,6 +86,11 @@ test('parent pins audited disposable images and cleanup supports empty secret ar
   ], { encoding: 'utf8' });
   assert.equal(populatedArray.status, 0, populatedArray.stderr);
   assert.equal(populatedArray.stdout, '<--secret-file></tmp/one><--secret-file></tmp/two>');
+  assert.match(runner, /npm --prefix backend run --silent mobile:e2e:fixture:verify-zero/);
+  assert.match(
+    runner,
+    /android-emulator-control\.mjs" cleanup "\$android_emulator_identity"[\s\S]{0,160}2>>"\$backend_log"/,
+  );
 });
 
 test('parent selects exactly one native platform and cleans Android ownership before removing the run root', () => {

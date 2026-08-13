@@ -106,13 +106,13 @@ cleanup() {
     mkdir -p "$native_dir" || native_device_status=1
     chmod 700 "$native_dir" 2>/dev/null || native_device_status=1
     if node "$script_dir/android-emulator-control.mjs" cleanup "$android_emulator_identity" \
-      >"$android_emulator_cleanup.outer" 2>>"$cleanup_log"; then
+      >"$android_emulator_cleanup.outer" 2>>"$backend_log"; then
       mv "$android_emulator_cleanup.outer" "$android_emulator_cleanup" || native_device_status=1
     else
       native_device_status=1
     fi
     if node "$script_dir/generated-android-control.mjs" cleanup "$repository_root" "$generated_android_marker" \
-      >"$generated_android_cleanup.outer" 2>>"$cleanup_log"; then
+      >"$generated_android_cleanup.outer" 2>>"$backend_log"; then
       mv "$generated_android_cleanup.outer" "$generated_android_cleanup" || native_tree_status=1
     else
       native_tree_status=1
@@ -133,7 +133,7 @@ cleanup() {
     fi
     (cd "$repository_root" && npm --prefix backend run mobile:e2e:fixture:cleanup >/dev/null 2>>"$backend_log")
     fixture_cleanup_status="$?"
-    (cd "$repository_root" && npm --prefix backend run mobile:e2e:fixture:verify-zero >"$cleanup_log" 2>>"$backend_log")
+    (cd "$repository_root" && npm --prefix backend run --silent mobile:e2e:fixture:verify-zero >"$cleanup_log" 2>>"$backend_log")
     verify_zero_status="$?"
     if [[ "${NERYTH_MOBILE_E2E_TEST_CLEANUP_FAILURE:-}" == 'NERYTH_DISPOSABLE_CLEANUP_FAILURE' ]]; then
       fixture_cleanup_status=97

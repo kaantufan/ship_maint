@@ -16,12 +16,15 @@ name: P0 offline submit
 - tapOn:
     id: sign-in-workspace
 - inputText: ${MAESTRO_E2E_WORKSPACE}
+- hideKeyboard
 - tapOn:
     id: sign-in-identifier
 - inputText: ${MAESTRO_E2E_IDENTIFIER}
+- hideKeyboard
 - tapOn:
     id: sign-in-password
 - inputText: ${MAESTRO_E2E_PASSWORD}
+- hideKeyboard
 - tapOn:
     id: sign-in-submit
 - extendedWaitUntil:
