@@ -6,6 +6,8 @@ import type { MobileAuthContext } from './mobileAuthService';
 import { createMobileFieldOperationsService } from './mobileFieldOperationsService';
 import type { MobileAuthorizedFacility } from './mobileFieldAccessService';
 import { type CapabilityMap, emptyCapabilityMap } from './capabilityService';
+import { computeCanonicalPayloadHash } from './mobileSyncProtocol';
+import { buildUserAuthorizationVersion, type UserAuthorizationState } from '../utils/userAuthorizationVersion';
 
 const COMPANY_ID = '11111111-1111-4111-8111-111111111111';
 const USER_ID = '22222222-2222-4222-8222-222222222222';
@@ -269,6 +271,107 @@ describe('mobile field request boundary', () => {
         }));
     });
 
+    it('replays a validated recovery receipt without mutating the durable operation again', async () => {
+        const { service, db, mocks } = serviceFixture();
+        const operationId = '55555555-5555-4555-8555-555555555555';
+        const command = {
+            protocolVersion: 2 as const,
+            schemaVersion: 1 as const,
+            facilityId: FACILITY_ID,
+            operationId,
+            action: 'RETRY' as const,
+            expectedState: 'RETRYABLE' as const,
+            expectedBaseVersion: '3',
+            idempotencyKey: 'receipt-replay-0001',
+        };
+        mocks.mobileSyncOperationFindFirst.mockResolvedValue({
+            id: 'operation-row-id', opId: operationId, batchId: 'batch-id', facilityId: FACILITY_ID,
+            userId: USER_ID, deviceId: 'device-id', operationType: 'WORK_ORDER_START', entityId: REQUEST_ID,
+            status: 'RETRYABLE', baseVersion: '3', payload: { expectedVersion: 3 }, payloadHash: 'a'.repeat(64),
+            availableAt: new Date('2026-08-12T10:00:00Z'), errorCode: 'MOBILE_TRANSIENT_FAILURE',
+        });
+        vi.mocked(db.activityLog.findFirst).mockResolvedValue({
+            metadata: {
+                idempotencyKey: command.idempotencyKey,
+                requestHash: computeCanonicalPayloadHash(command as never),
+                response: {
+                    operationId,
+                    action: 'RETRY',
+                    outcome: 'REQUEUED',
+                    state: 'ACCEPTED',
+                    baseVersion: '3',
+                    availableAt: '2026-08-12T10:00:00.000Z',
+                    processedAt: '2026-08-12T10:00:00.000Z',
+                    terminal: false,
+                    replayed: false,
+                },
+            },
+        } as never);
+        await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), command)).resolves.toMatchObject({
+            operationId, outcome: 'REQUEUED', replayed: true,
+        });
+        expect(mocks.mobileSyncOperationUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects mismatched recovery receipts, invalid deferrals and a lost operation CAS', async () => {
+        const operationId = '55555555-5555-4555-8555-555555555555';
+        const command = {
+            protocolVersion: 2 as const, schemaVersion: 1 as const, facilityId: FACILITY_ID, operationId,
+            action: 'RETRY' as const, expectedState: 'RETRYABLE' as const, expectedBaseVersion: '3',
+            idempotencyKey: 'recovery-negative-0001',
+        };
+        const { service, db, mocks } = serviceFixture();
+        const stored = {
+            id: 'operation-row-id', opId: operationId, batchId: 'batch-id', facilityId: FACILITY_ID,
+            userId: USER_ID, deviceId: 'device-id', operationType: 'WORK_ORDER_START', entityId: REQUEST_ID,
+            status: 'RETRYABLE', baseVersion: '3', payload: { expectedVersion: 3 }, payloadHash: 'a'.repeat(64),
+            availableAt: new Date('2026-08-12T10:00:00Z'), errorCode: 'MOBILE_TRANSIENT_FAILURE',
+        };
+        mocks.mobileSyncOperationFindFirst.mockResolvedValue(stored);
+        vi.mocked(db.activityLog.findFirst).mockResolvedValueOnce({
+            metadata: { idempotencyKey: command.idempotencyKey, requestHash: 'different', response: {} },
+        } as never);
+        await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), command))
+            .rejects.toMatchObject({ code: 'IDEMPOTENCY_MISMATCH' });
+
+        vi.mocked(db.activityLog.findFirst).mockResolvedValue(null);
+        await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), {
+            ...command,
+            action: 'DEFER',
+            deferUntil: new Date(Date.now() + 8 * 24 * 60 * 60_000).toISOString(),
+            idempotencyKey: 'recovery-negative-0002',
+        })).rejects.toMatchObject({ code: 'MOBILE_RECOVERY_DEFER_INVALID' });
+
+        mocks.mobileSyncOperationUpdateMany.mockResolvedValueOnce({ count: 0 });
+        await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), {
+            ...command, idempotencyKey: 'recovery-negative-0003',
+        })).rejects.toMatchObject({ code: 'MOBILE_RECOVERY_STALE' });
+    });
+
+    it('rejects role-ineligible recovery, invalid actions and malformed receipts', async () => {
+        const operationId = '55555555-5555-4555-8555-555555555555';
+        const command = {
+            protocolVersion: 2 as const, schemaVersion: 1 as const, facilityId: FACILITY_ID, operationId,
+            action: 'CORRECT' as const, expectedState: 'QUARANTINED' as const, expectedBaseVersion: '3',
+            idempotencyKey: 'recovery-denial-0001',
+        };
+        const { service, db, mocks } = serviceFixture();
+        const stored = {
+            id: 'operation-row-id', opId: operationId, batchId: 'batch-id', facilityId: FACILITY_ID,
+            userId: USER_ID, deviceId: 'device-id', operationType: 'WORK_ORDER_START', entityId: REQUEST_ID,
+            status: 'QUARANTINED', baseVersion: '3', payload: { expectedVersion: 3 }, payloadHash: 'a'.repeat(64),
+            availableAt: new Date(), errorCode: null,
+        };
+        mocks.mobileSyncOperationFindFirst.mockResolvedValue(stored);
+        await expect(service.recoverSyncOperation(mobileAuth(UserRole.REQUESTER), command))
+            .rejects.toMatchObject({ code: 'MOBILE_RECOVERY_FORBIDDEN' });
+        await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), command))
+            .rejects.toMatchObject({ code: 'MOBILE_RECOVERY_ACTION_FORBIDDEN' });
+        vi.mocked(db.activityLog.findFirst).mockResolvedValueOnce({ metadata: {} } as never);
+        await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), command))
+            .rejects.toMatchObject({ code: 'MOBILE_RECOVERY_RECEIPT_INVALID' });
+    });
+
     it.each([
         {
             operationType: 'WORK_ORDER_START',
@@ -492,6 +595,48 @@ describe('mobile field request boundary', () => {
         await expect(service.authorizeDeepLink(admin, { target: 'ASSET', facilityId: FACILITY_ID, recordId: asset.id } as never))
             .resolves.toEqual({ authorized: true, path: `/assets/${asset.id}` });
         await expect(service.assertRealtimeEnabled(admin)).rejects.toMatchObject({ code: 'MOBILE_DEVICE_NOT_AUTHORIZED' });
+    });
+
+    it('authorizes realtime rooms only with current device and user authorization state', async () => {
+        const timestamp = new Date('2026-08-12T10:00:00Z');
+        const user: UserAuthorizationState = {
+            id: USER_ID,
+            companyId: COMPANY_ID,
+            email: 'crew@example.test',
+            passwordHash: 'hash',
+            role: UserRole.ADMIN,
+            invitedById: null,
+            rankId: null,
+            status: 'APPROVED',
+            isActive: true,
+            securityVersion: 1,
+            emailVerified: true,
+            deletedAt: null,
+            mobileDeletionRequestedAt: null,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            rank: null,
+        };
+        const fingerprint = buildUserAuthorizationVersion(user);
+        const db = {
+            company: { findFirst: vi.fn().mockResolvedValue({ id: COMPANY_ID, features: {} }) },
+            mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: 'device-id', authzFingerprint: fingerprint }) },
+            user: { findFirst: vi.fn().mockResolvedValue(user) },
+            workOrder: { findFirst: vi.fn().mockResolvedValue(null) },
+        } as unknown as TenantPrismaClient;
+        const service = createMobileFieldOperationsService({
+            tenantDb: () => db,
+            resolveFacility: (async () => ({ ...facility, capabilities: { ...capabilities, 'work-orders.read': true } })) as unknown as typeof import('./mobileFieldAccessService').resolveMobileFieldFacility,
+            now: () => timestamp,
+        });
+        const auth = { ...mobileAuth(UserRole.ADMIN), authzFingerprint: fingerprint };
+        await expect(service.assertRealtimeEnabled(auth)).resolves.toBeUndefined();
+        await expect(service.authorizeRealtimeSubscription(auth, {
+            protocolVersion: 2, schemaVersion: 1, topic: 'INBOX', facilityId: FACILITY_ID,
+        } as never)).resolves.toEqual({ room: `mobile:${COMPANY_ID}:${FACILITY_ID}:inbox:${USER_ID}` });
+
+        vi.mocked(db.mobileDevice.findFirst).mockResolvedValueOnce({ id: 'device-id', authzFingerprint: 'stale' } as never);
+        await expect(service.assertRealtimeEnabled(auth)).rejects.toMatchObject({ code: 'MOBILE_AUTHORIZATION_CHANGED' });
     });
 
     it('fails closed on missing records, malformed QR, stale work versions, oversized projections and non-admin operations', async () => {
