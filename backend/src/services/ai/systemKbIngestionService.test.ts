@@ -1,13 +1,28 @@
-import { describe, expect, it, vi } from 'vitest';
+import type { Prisma } from '@prisma/client';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import {
   chunkSystemKbMarkdown,
   ingestSystemKbDocument,
   sha256Text,
+  type SystemKbDocumentCreateRow,
+  type SystemKbDocumentRow,
+  type SystemKbIngestionDb,
 } from './systemKbIngestionService';
 
 const markdown = `# Neryth Guide\n\n## Login\nUse the safe login flow.\n\n## Offline\nWeb mutations require a connection.`;
 
 describe('system KB ingestion', () => {
+  it('exposes narrow Prisma result types for ingestion delegates', () => {
+    expectTypeOf<SystemKbIngestionDb['systemKbDocument']['findUnique']>()
+      .returns.resolves.toMatchTypeOf<SystemKbDocumentRow | null>();
+    expectTypeOf<SystemKbIngestionDb['systemKbDocument']['create']>()
+      .returns.resolves.toMatchTypeOf<SystemKbDocumentCreateRow>();
+    expectTypeOf<SystemKbIngestionDb['systemKbDocument']['updateMany']>()
+      .returns.resolves.toMatchTypeOf<Prisma.BatchPayload>();
+    expectTypeOf<SystemKbIngestionDb['systemKbChunk']['createMany']>()
+      .returns.resolves.toMatchTypeOf<Prisma.BatchPayload>();
+  });
+
   it('chunks markdown by headings and preserves source anchors', () => {
     expect(chunkSystemKbMarkdown(markdown)).toEqual([
       { ordinal: 0, heading: 'Login', content: '## Login\nUse the safe login flow.' },

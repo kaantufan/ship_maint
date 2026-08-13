@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { SYSTEM_KB_LANGUAGES, type SystemKbLanguage } from './systemKbIngestionService';
 
 export class SystemKbRetrievalError extends Error {
@@ -24,11 +25,40 @@ export type SystemKbResult = {
   score: number;
 };
 
-type SystemKbRetrievalDb = {
-  systemKbChunk: {
-    findMany(args: unknown): Promise<any[]>;
-  };
+const systemKbChunkSelect = {
+  id: true,
+  ordinal: true,
+  heading: true,
+  content: true,
+  document: {
+    select: {
+      id: true,
+      slug: true,
+      title: true,
+      version: true,
+      language: true,
+      status: true,
+    },
+  },
+} satisfies Prisma.SystemKbChunkSelect;
+
+export type SystemKbRetrievedRow = Prisma.SystemKbChunkGetPayload<{
+  select: typeof systemKbChunkSelect;
+}>;
+
+type SystemKbFindManyArgs = Pick<Prisma.SystemKbChunkFindManyArgs, 'where'> & {
+  select: typeof systemKbChunkSelect;
 };
+
+export interface SystemKbRetrievalDb {
+  systemKbChunk: {
+    findMany(args: SystemKbFindManyArgs): Promise<SystemKbRetrievedRow[]>;
+  };
+}
+
+function isSystemKbLanguage(value: string): value is SystemKbLanguage {
+  return (SYSTEM_KB_LANGUAGES as readonly string[]).includes(value);
+}
 
 function tokens(value: string): string[] {
   return value.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -50,29 +80,33 @@ export async function retrieveSystemKb(
   db: SystemKbRetrievalDb,
   input: { query: string; language: string; limit?: number },
 ): Promise<SystemKbResult[]> {
-  if (!SYSTEM_KB_LANGUAGES.includes(input.language as SystemKbLanguage)) {
+  if (!isSystemKbLanguage(input.language)) {
     throw new SystemKbRetrievalError('SYSTEM_KB_LANGUAGE_INVALID');
   }
+  const language = input.language;
   if (!input.query.trim()) return [];
   const limit = Math.max(1, Math.min(Math.floor(input.limit ?? 5), 20));
   const rows = await db.systemKbChunk.findMany({
-    where: { document: { language: input.language, status: 'ACTIVE' } },
-    select: {
-      id: true, ordinal: true, heading: true, content: true,
-      document: { select: { id: true, slug: true, title: true, version: true, language: true, status: true } },
-    },
+    where: { document: { language, status: 'ACTIVE' } },
+    select: systemKbChunkSelect,
   });
-  return rows.filter((row) => row.document?.status === 'ACTIVE' && row.document?.language === input.language).map((row) => ({
-    sourceType: 'SYSTEM_KB' as const,
-    documentId: row.document.id,
-    documentSlug: row.document.slug,
-    title: row.document.title,
-    version: row.document.version,
-    language: row.document.language as SystemKbLanguage,
-    chunkId: row.id,
-    ordinal: row.ordinal,
-    heading: row.heading,
-    content: row.content,
-    score: lexicalScore(input.query, `${row.heading}\n${row.content}`),
-  })).filter((row) => row.score > 0).sort((a, b) => b.score - a.score || a.ordinal - b.ordinal).slice(0, limit);
+  return rows.flatMap((row): SystemKbResult[] => {
+    const document = row.document;
+    if (!document || document.status !== 'ACTIVE' || document.language !== language) return [];
+    const score = lexicalScore(input.query, `${row.heading}\n${row.content}`);
+    if (score <= 0) return [];
+    return [{
+      sourceType: 'SYSTEM_KB',
+      documentId: document.id,
+      documentSlug: document.slug,
+      title: document.title,
+      version: document.version,
+      language,
+      chunkId: row.id,
+      ordinal: row.ordinal,
+      heading: row.heading,
+      content: row.content,
+      score,
+    }];
+  }).sort((a, b) => b.score - a.score || a.ordinal - b.ordinal).slice(0, limit);
 }

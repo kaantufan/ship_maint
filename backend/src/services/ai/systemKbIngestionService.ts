@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { Prisma, SystemKbDocument } from '@prisma/client';
 
 export const SYSTEM_KB_LANGUAGES = ['en', 'tr', 'de', 'es', 'fr', 'ja', 'ko', 'pt', 'ru', 'zh', 'ar'] as const;
 export type SystemKbLanguage = typeof SYSTEM_KB_LANGUAGES[number];
@@ -29,17 +30,20 @@ export type SystemKbIngestionInput = {
   embeddingModel?: string;
 };
 
-export type SystemKbDatabase = {
+export type SystemKbDocumentRow = Pick<SystemKbDocument, 'id' | 'sourceSha256'>;
+export type SystemKbDocumentCreateRow = Pick<SystemKbDocument, 'id'>;
+
+export interface SystemKbIngestionDb {
   systemKbDocument: {
-    findUnique(args: unknown): Promise<any>;
-    create(args: unknown): Promise<any>;
-    updateMany(args: unknown): Promise<any>;
+    findUnique(args: Prisma.SystemKbDocumentFindUniqueArgs): Promise<SystemKbDocumentRow | null>;
+    create(args: Prisma.SystemKbDocumentCreateArgs): Promise<SystemKbDocumentCreateRow>;
+    updateMany(args: Prisma.SystemKbDocumentUpdateManyArgs): Promise<Prisma.BatchPayload>;
   };
   systemKbChunk: {
-    createMany(args: unknown): Promise<any>;
+    createMany(args: Prisma.SystemKbChunkCreateManyArgs): Promise<Prisma.BatchPayload>;
   };
-  $transaction?<T>(callback: (tx: SystemKbDatabase) => Promise<T>): Promise<T>;
-};
+  $transaction?<T>(callback: (tx: SystemKbIngestionDb) => Promise<T>): Promise<T>;
+}
 
 export function sha256Text(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
@@ -72,11 +76,11 @@ export function chunkSystemKbMarkdown(markdown: string): SystemKbChunkInput[] {
   }).filter((chunk) => chunk.content.length > 0);
 }
 
-function runTransaction<T>(db: SystemKbDatabase, callback: (tx: SystemKbDatabase) => Promise<T>): Promise<T> {
+function runTransaction<T>(db: SystemKbIngestionDb, callback: (tx: SystemKbIngestionDb) => Promise<T>): Promise<T> {
   return db.$transaction ? db.$transaction(callback) : callback(db);
 }
 
-export async function ingestSystemKbDocument(db: SystemKbDatabase, input: SystemKbIngestionInput): Promise<{ id: string; unchanged: boolean; chunkCount: number }> {
+export async function ingestSystemKbDocument(db: SystemKbIngestionDb, input: SystemKbIngestionInput): Promise<{ id: string; unchanged: boolean; chunkCount: number }> {
   validateMetadata(input);
   const sourceSha256 = sha256Text(input.markdown);
   if (input.sourceSha256 && input.sourceSha256 !== sourceSha256) {

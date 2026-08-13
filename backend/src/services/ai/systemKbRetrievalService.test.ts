@@ -1,7 +1,16 @@
-import { describe, expect, it, vi } from 'vitest';
-import { retrieveSystemKb } from './systemKbRetrievalService';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
+import {
+  retrieveSystemKb,
+  type SystemKbRetrievalDb,
+  type SystemKbRetrievedRow,
+} from './systemKbRetrievalService';
 
 describe('system KB retrieval', () => {
+  it('exposes the exact selected Prisma row type', () => {
+    expectTypeOf<SystemKbRetrievalDb['systemKbChunk']['findMany']>()
+      .returns.resolves.toMatchTypeOf<SystemKbRetrievedRow[]>();
+  });
+
   it('returns only active language-matched system sources with provenance', async () => {
     const db = {
       systemKbChunk: {
@@ -15,6 +24,17 @@ describe('system KB retrieval', () => {
     expect(results).toHaveLength(1);
     expect(results[0]).toMatchObject({ sourceType: 'SYSTEM_KB', documentSlug: 'guide', version: '1.0.0', heading: 'Login' });
     expect(results[0]).not.toHaveProperty('companyId');
+  });
+
+  it('abstains when storage returns a malformed nullable document relation', async () => {
+    const db = {
+      systemKbChunk: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: 'chunk-1', ordinal: 0, heading: 'Login', content: 'Reset your password.', document: null },
+        ]),
+      },
+    };
+    await expect(retrieveSystemKb(db as never, { query: 'password', language: 'en' })).resolves.toEqual([]);
   });
 
   it('fails closed for empty query and invalid language', async () => {
