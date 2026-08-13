@@ -25,6 +25,15 @@ describe('nonce-bound release fixture source contract', () => {
 
     it('explicitly removes CP4 RESTRICT relations and exposes a global-zero receipt', () => {
         for (const model of [
+            'mobileChangeEvent',
+            'mobileSyncOperation',
+            'mobileSyncBatch',
+            'mobileAttachmentUpload',
+            'mobileDeletionRequest',
+            'documentEmbedding',
+            'workOrderMaterialLine',
+            'inventoryBalanceCheckpoint',
+            'billOfMaterial',
             'purchaseReceiptLine',
             'purchaseReceipt',
             'stockMovement',
@@ -48,6 +57,11 @@ describe('nonce-bound release fixture source contract', () => {
         expect(source).toContain('surveyFindings: await prisma.surveyFinding.count()');
         expect(source).toContain('certificates: await prisma.certificate.count()');
         expect(source).toContain('documents: await prisma.document.count()');
+        expect(source).toContain('mobileChangeEvents: await prisma.mobileChangeEvent.count()');
+        expect(source).toContain('mobileSyncOperations: await prisma.mobileSyncOperation.count()');
+        expect(source).toContain('mobileSyncBatches: await prisma.mobileSyncBatch.count()');
+        expect(source).toContain('mobileAttachmentUploads: await prisma.mobileAttachmentUpload.count()');
+        expect(source).toContain('mobileDeletionRequests: await prisma.mobileDeletionRequest.count()');
     });
 
     it('owns a disposable platform-admin passkey fixture and removes every admin artifact', () => {

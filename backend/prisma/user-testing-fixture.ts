@@ -310,6 +310,19 @@ async function cleanup() {
         }
         if (companies.length === 0) return;
         const companyIds = companies.map((company) => company.id);
+        // Mobile sync and attachment evidence deliberately uses RESTRICT
+        // relations so production data cannot disappear through a broad
+        // Company cascade. The disposable fixture must therefore unwind the
+        // child graph explicitly, from event/operation leaves to batches.
+        await tx.mobileChangeEvent.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.mobileSyncOperation.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.mobileSyncBatch.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.mobileAttachmentUpload.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.mobileDeletionRequest.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.documentEmbedding.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.workOrderMaterialLine.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.inventoryBalanceCheckpoint.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.billOfMaterial.deleteMany({ where: { companyId: { in: companyIds } } });
         await tx.notification.deleteMany({ where: { companyId: { in: companyIds } } });
         await tx.purchaseReceiptLine.deleteMany({ where: { companyId: { in: companyIds } } });
         await tx.purchaseReceipt.deleteMany({ where: { companyId: { in: companyIds } } });
@@ -831,6 +844,11 @@ async function verifyZero() {
         purchaseReceipts: await prisma.purchaseReceipt.count(),
         procurementAudits: await prisma.procurementAudit.count(),
         inventoryItems: await prisma.inventoryItem.count(),
+        mobileChangeEvents: await prisma.mobileChangeEvent.count(),
+        mobileSyncOperations: await prisma.mobileSyncOperation.count(),
+        mobileSyncBatches: await prisma.mobileSyncBatch.count(),
+        mobileAttachmentUploads: await prisma.mobileAttachmentUpload.count(),
+        mobileDeletionRequests: await prisma.mobileDeletionRequest.count(),
     };
     const complianceCounts = {
         surveyFindings: await prisma.surveyFinding.count(),
