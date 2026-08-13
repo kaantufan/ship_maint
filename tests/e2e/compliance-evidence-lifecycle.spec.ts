@@ -46,12 +46,13 @@ test.describe('Compliance evidence lifecycle (guarded disposable fixture)', () =
   test.setTimeout(45_000);
 
   test.beforeEach(async ({ page }) => {
-    requireComplianceEvidenceFixture();
-    await attestGuardedAuditRuntime(page);
-    await login(page, TEST_USERS.admin);
-    await page.goto('/dashboard');
-    const selectedFacilityId = await selectAuditFacility(page, 'MARITIME');
-    expect(selectedFacilityId).toBe(fixture.facilityId);
+    await test.step('compliance-login-and-facility-setup', async () => {
+      requireComplianceEvidenceFixture();
+      await attestGuardedAuditRuntime(page);
+      await login(page, TEST_USERS.admin);
+      const selectedFacilityId = await selectAuditFacility(page, 'MARITIME');
+      expect(selectedFacilityId).toBe(fixture.facilityId);
+    });
   });
 
   test('shows certificate renewal lineage without making a formal class approval claim', async ({ page }) => {
