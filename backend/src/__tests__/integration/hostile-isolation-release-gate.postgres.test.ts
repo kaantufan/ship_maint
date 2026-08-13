@@ -369,7 +369,14 @@ if (!integrationConfigured) {
                 cursorSecret: 'task-36-cursor-secret-that-is-long-enough',
                 now: () => now,
             });
-            const buildBatch = (batchId = crypto.randomUUID(), operationId = crypto.randomUUID()): MobileSyncBatchRequest => {
+            const buildBatch = (options: {
+                batchId?: string;
+                operationId?: string;
+                companyId?: string;
+            } = {}): MobileSyncBatchRequest => {
+                const batchId = options.batchId ?? crypto.randomUUID();
+                const operationId = options.operationId ?? crypto.randomUUID();
+                const assertedCompanyId = options.companyId ?? companyIds[0];
                 const operation: Record<string, unknown> = {
                     protocolVersion: 2,
                     schemaVersion: 1,
@@ -377,7 +384,7 @@ if (!integrationConfigured) {
                     batchId,
                     deviceId,
                     principalId: technician.id,
-                    companyId: companyIds[0],
+                    companyId: assertedCompanyId,
                     facilityId: facilityIds[0][0],
                     authzVersion: toMobileWireAuthzVersion(fingerprint),
                     operationType: 'COMMENT_APPEND',
@@ -404,7 +411,7 @@ if (!integrationConfigured) {
                     batchId,
                     deviceId,
                     principalId: technician.id,
-                    companyId: companyIds[0],
+                    companyId: assertedCompanyId,
                     facilityId: facilityIds[0][0],
                     authzVersion: toMobileWireAuthzVersion(fingerprint),
                     offlineLeaseToken: tokenService.issueLeaseToken({
@@ -423,8 +430,8 @@ if (!integrationConfigured) {
                 };
             };
 
-            const forgedPrincipal = buildBatch();
-            await expect(service.acceptBatch(auth, { ...forgedPrincipal, companyId: companyIds[1] }, { ipAddress: '127.0.0.1' }))
+            const forgedPrincipal = buildBatch({ companyId: companyIds[1] });
+            await expect(service.acceptBatch(auth, forgedPrincipal, { ipAddress: '127.0.0.1' }))
                 .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_BATCH_SCOPE_MISMATCH' });
             const forgedSignature = buildBatch();
             forgedSignature.operations[0].deviceSignature = Buffer.alloc(64, 7).toString('base64url');

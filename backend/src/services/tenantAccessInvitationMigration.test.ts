@@ -17,6 +17,7 @@ const deliveryBoundaryMocks = vi.hoisted(() => {
 
 vi.mock('../config/email', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../config/email')>()),
+  buildEmailTransportMessageId: (value?: string) => value ? `<${value}@example.test>` : undefined,
   isEmailTransportProfileReady: () => true,
   sendMail: deliveryBoundaryMocks.sendMail,
 }));
