@@ -629,7 +629,7 @@ async function createCp4Fixture(
             },
         },
     });
-    await prisma.notification.create({
+    const adminNotification = await prisma.notification.create({
         data: {
             userId: admin.id,
             companyId: COMPANY_ID,
@@ -699,6 +699,7 @@ async function createCp4Fixture(
         managerEmail: manager.email,
         technicianEmail: technician.email,
         requesterEmail: requester.email,
+        adminNotificationId: adminNotification.id,
         materialRequestId: materialRequest.id,
         purchaseOrderId: purchaseOrder.id,
         secondFacilityId: enabledFacility.id,

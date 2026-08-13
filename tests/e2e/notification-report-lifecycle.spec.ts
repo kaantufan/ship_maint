@@ -9,11 +9,18 @@ import {
 const repoRoot = fs.existsSync(path.join(process.cwd(), 'frontend'))
   ? process.cwd()
   : path.resolve(process.cwd(), '../..');
+const notificationId = process.env.E2E_NOTIFICATION_ID ?? '';
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+const fixture = { notificationId };
 
 function requireNotificationReportEnvironment(): void {
   requireGuardedAuditEnvironment();
   if (!TEST_USERS.admin.email || !TEST_USERS.admin.password) {
     throw new Error('Notification/report browser evidence requires disposable admin credentials.');
+  }
+  if (!UUID_PATTERN.test(fixture.notificationId)) {
+    throw new Error('Notification/report browser evidence requires an exact disposable notification UUID.');
   }
 }
 
@@ -56,26 +63,33 @@ test.describe('notification and report lifecycle', () => {
       const listPayload = await listResponse.json() as { data?: unknown };
       expect(listResponse.status(), 'Notification list must authorize the exact browser principal').toBe(200);
       expect(Array.isArray(listPayload.data), 'Notification list response must preserve its bounded array contract').toBe(true);
-      expect((listPayload.data as unknown[]).length, 'Disposable admin notification evidence is missing').toBeGreaterThan(0);
+      const listData = listPayload.data as Array<{ id?: unknown }>;
+      expect(
+        listData.some((notification) => notification.id === fixture.notificationId),
+        'Exact disposable admin notification evidence is missing',
+      ).toBe(true);
       const notificationRows = page.locator('[role="listitem"][data-notification-id]');
-      await expect(notificationRows.first()).toBeVisible();
       const notificationIds = await notificationRows.evaluateAll((rows) => (
         rows.map((row) => row.getAttribute('data-notification-id'))
       ));
       expect(new Set(notificationIds).size).toBe(notificationIds.length);
+      const notificationRow = page.locator(
+        `[role="listitem"][data-notification-id="${fixture.notificationId}"]`,
+      );
+      await expect(notificationRow).toBeVisible();
 
       const authorizationResponse = page.waitForResponse((response) => (
-        /\/api\/notifications\/[^/]+\/authorize-action$/.test(new URL(response.url()).pathname)
+        new URL(response.url()).pathname === `/api/notifications/${fixture.notificationId}/authorize-action`
         && response.request().method() === 'POST'
       ));
-      await notificationRows.first().locator('button').first().click();
+      await notificationRow.locator('button').first().click();
       const actionResponse = await authorizationResponse;
       expect([200, 403, 404, 422]).toContain(actionResponse.status());
       const actionBody = await actionResponse.json();
       if (actionResponse.ok()) {
         expect(actionBody).toMatchObject({
           success: true,
-          data: { notificationId: expect.any(String), actionUrl: expect.stringMatching(/^\/(?!\/)/) },
+          data: { notificationId: fixture.notificationId, actionUrl: expect.stringMatching(/^\/(?!\/)/) },
         });
       } else {
         expect(actionBody).toMatchObject({

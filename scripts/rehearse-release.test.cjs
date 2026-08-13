@@ -19,6 +19,7 @@ const backendIndex = path.join(repoRoot, 'backend/src/index.ts');
 const viteConfig = path.join(repoRoot, 'frontend/vite.config.ts');
 const cp4HostileBrowser = path.join(repoRoot, 'tests/e2e/07-cp4-hostile-browser.spec.ts');
 const apiWebhookAcceptance = path.join(repoRoot, 'tests/e2e/api-webhook-acceptance.spec.ts');
+const notificationReportAcceptance = path.join(repoRoot, 'tests/e2e/notification-report-lifecycle.spec.ts');
 const verifier = path.join(repoRoot, 'scripts/verify-playwright-release-results.cjs');
 const prismaClientVerifier = path.join(repoRoot, 'scripts/verify-generated-prisma-client.cjs');
 const frontendStyles = path.join(repoRoot, 'frontend/src/index.css');
@@ -495,6 +496,19 @@ test('guarded browser fixture keeps local Turnstile injection behind release man
   assert.match(auditSource, /Authorization: `Bearer \$\{accessToken\}`/);
   assert.doesNotMatch(source, /setExtraHTTPHeaders/);
   assert.doesNotMatch(auditSource, /setExtraHTTPHeaders/);
+});
+
+test('notification browser evidence is bound to the exact run-owned fixture row', async () => {
+  const runner = await readFile(guardedSource, 'utf8');
+  const flow = await readFile(notificationReportAcceptance, 'utf8');
+
+  assert.match(runner, /NOTIFICATION_ID=""/);
+  assert.match(runner, /c\.adminNotificationId/);
+  assert.match(runner, /E2E_NOTIFICATION_ID="\$NOTIFICATION_ID"/);
+  assert.match(flow, /E2E_NOTIFICATION_ID/);
+  assert.match(flow, /data-notification-id="\$\{fixture\.notificationId\}"/);
+  assert.match(flow, /notificationId:\s*fixture\.notificationId/);
+  assert.doesNotMatch(flow, /notificationRows\.first\(\)\.locator\('button'\)/);
 });
 
 test('guarded launcher source keeps one owned lifecycle and production artifact contract', async () => {

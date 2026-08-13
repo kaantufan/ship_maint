@@ -109,6 +109,7 @@ API_WEBHOOK_KEY_ID=""
 API_WEBHOOK_KEY=""
 API_WEBHOOK_FACILITY_ID=""
 API_WEBHOOK_DENIED_FACILITY_ID=""
+NOTIFICATION_ID=""
 COMPLIANCE_FACILITY_ID=""
 COMPLIANCE_SURVEY_ID=""
 COMPLIANCE_CERTIFICATE_ID=""
@@ -692,12 +693,16 @@ create_fixture() {
   FIXTURE_CREATED=1
   fixture_command create | tail -1 > "$FIXTURE_MANIFEST_PATH"
   chmod 600 "$FIXTURE_MANIFEST_PATH"
-  IFS=$'\t' read -r PLATFORM_ADMIN_EMAIL CP4_MANAGER_EMAIL CP4_TECHNICIAN_EMAIL CP4_REQUESTER_EMAIL CP4_REQUEST_ID CP4_PURCHASE_ORDER_ID CP4_SECOND_FACILITY_ID CP4_SLA_DISABLED_ID CP4_SLA_ENABLED_ID API_WEBHOOK_KEY_ID API_WEBHOOK_KEY API_WEBHOOK_FACILITY_ID API_WEBHOOK_DENIED_FACILITY_ID < <(
-    env -i PATH="$PATH" HOME="${HOME:-}" node -e 'const fs=require("node:fs");const p=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const c=p.cp4;const a=p.apiWebhook;console.log([p.platformAdminEmail,c.managerEmail,c.technicianEmail,c.requesterEmail,c.materialRequestId,c.purchaseOrderId,c.secondFacilityId,c.slaDisabledFacilityId,c.slaEnabledFacilityId,a.apiKeyId,a.apiKey,a.facilityId,a.deniedFacilityId].join("\t"))' "$FIXTURE_MANIFEST_PATH"
+  IFS=$'\t' read -r PLATFORM_ADMIN_EMAIL CP4_MANAGER_EMAIL CP4_TECHNICIAN_EMAIL CP4_REQUESTER_EMAIL NOTIFICATION_ID CP4_REQUEST_ID CP4_PURCHASE_ORDER_ID CP4_SECOND_FACILITY_ID CP4_SLA_DISABLED_ID CP4_SLA_ENABLED_ID API_WEBHOOK_KEY_ID API_WEBHOOK_KEY API_WEBHOOK_FACILITY_ID API_WEBHOOK_DENIED_FACILITY_ID < <(
+    env -i PATH="$PATH" HOME="${HOME:-}" node -e 'const fs=require("node:fs");const p=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const c=p.cp4;const a=p.apiWebhook;console.log([p.platformAdminEmail,c.managerEmail,c.technicianEmail,c.requesterEmail,c.adminNotificationId,c.materialRequestId,c.purchaseOrderId,c.secondFacilityId,c.slaDisabledFacilityId,c.slaEnabledFacilityId,a.apiKeyId,a.apiKey,a.facilityId,a.deniedFacilityId].join("\t"))' "$FIXTURE_MANIFEST_PATH"
   )
-  for value in "$PLATFORM_ADMIN_EMAIL" "$CP4_MANAGER_EMAIL" "$CP4_TECHNICIAN_EMAIL" "$CP4_REQUESTER_EMAIL" "$CP4_REQUEST_ID" "$CP4_PURCHASE_ORDER_ID" "$CP4_SECOND_FACILITY_ID" "$CP4_SLA_DISABLED_ID" "$CP4_SLA_ENABLED_ID" "$API_WEBHOOK_KEY_ID" "$API_WEBHOOK_KEY" "$API_WEBHOOK_FACILITY_ID" "$API_WEBHOOK_DENIED_FACILITY_ID"; do
+  for value in "$PLATFORM_ADMIN_EMAIL" "$CP4_MANAGER_EMAIL" "$CP4_TECHNICIAN_EMAIL" "$CP4_REQUESTER_EMAIL" "$NOTIFICATION_ID" "$CP4_REQUEST_ID" "$CP4_PURCHASE_ORDER_ID" "$CP4_SECOND_FACILITY_ID" "$CP4_SLA_DISABLED_ID" "$CP4_SLA_ENABLED_ID" "$API_WEBHOOK_KEY_ID" "$API_WEBHOOK_KEY" "$API_WEBHOOK_FACILITY_ID" "$API_WEBHOOK_DENIED_FACILITY_ID"; do
     [[ -n "$value" ]] || { echo "Bounded CP4 fixture manifest is incomplete." >&2; exit 1; }
   done
+  [[ "$NOTIFICATION_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]] || {
+    echo "Bounded notification fixture identity is invalid." >&2
+    exit 1
+  }
   [[ "$API_WEBHOOK_KEY" == gemi_* && "$API_WEBHOOK_KEY" != *$'\n'* ]] || { echo "Bounded API/webhook fixture secret is invalid." >&2; exit 1; }
   IFS=$'\t' read -r COMPLIANCE_FACILITY_ID COMPLIANCE_SURVEY_ID COMPLIANCE_CERTIFICATE_ID COMPLIANCE_PREVIOUS_CERTIFICATE_ID COMPLIANCE_FINDING_ID COMPLIANCE_CORRECTIVE_WORK_ORDER_ID COMPLIANCE_MANUAL_ID COMPLIANCE_PREVIOUS_MANUAL_ID < <(
     env -i PATH="$PATH" HOME="${HOME:-}" node -e 'const fs=require("node:fs");const p=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const c=p.compliance;console.log([c.facilityId,c.surveyId,c.certificateId,c.previousCertificateId,c.findingId,c.correctiveWorkOrderId,c.manualId,c.previousManualId].join("\t"))' "$FIXTURE_MANIFEST_PATH"
@@ -900,6 +905,7 @@ run_playwright_phase() {
       E2E_CP4_DENIED_EMAIL="$CP4_REQUESTER_EMAIL" E2E_CP4_DENIED_PASSWORD="$AUDIT_USER_PASSWORD" \
       E2E_CP4_SECOND_FACILITY_ID="$CP4_SECOND_FACILITY_ID" E2E_CP4_SLA_DISABLED_ID="$CP4_SLA_DISABLED_ID" E2E_CP4_SLA_ENABLED_ID="$CP4_SLA_ENABLED_ID" \
       E2E_ENABLE_ACCESSIBILITY_CORE=1 \
+      E2E_NOTIFICATION_ID="$NOTIFICATION_ID" \
       E2E_ENABLE_COMPLIANCE_EVIDENCE=1 E2E_DISPOSABLE_FIXTURE=NERYTH_DISPOSABLE_COMPLIANCE_EVIDENCE \
       E2E_COMPLIANCE_FACILITY_ID="$COMPLIANCE_FACILITY_ID" E2E_COMPLIANCE_SURVEY_ID="$COMPLIANCE_SURVEY_ID" \
       E2E_COMPLIANCE_CERTIFICATE_ID="$COMPLIANCE_CERTIFICATE_ID" E2E_COMPLIANCE_PREVIOUS_CERTIFICATE_ID="$COMPLIANCE_PREVIOUS_CERTIFICATE_ID" \
