@@ -104,6 +104,23 @@ describe('mobile authorization service hostile scope boundaries', () => {
         });
     });
 
+    it.each([
+        ['mobileAccessDisabled', { mobileAccessDisabled: true, offlineWritesDisabled: false, pushRegistrationDisabled: false, pushDeliveryDisabled: false, fieldOperationsDisabled: false, realtimeDisabled: false }],
+        ['mobileOfflineWritesDisabled', { mobileAccessDisabled: false, offlineWritesDisabled: true, pushRegistrationDisabled: false, pushDeliveryDisabled: false, fieldOperationsDisabled: false, realtimeDisabled: false }],
+        ['mobilePushRegistrationDisabled', { mobileAccessDisabled: false, offlineWritesDisabled: false, pushRegistrationDisabled: true, pushDeliveryDisabled: false, fieldOperationsDisabled: false, realtimeDisabled: false }],
+        ['mobilePushDeliveryDisabled', { mobileAccessDisabled: false, offlineWritesDisabled: false, pushRegistrationDisabled: false, pushDeliveryDisabled: true, fieldOperationsDisabled: false, realtimeDisabled: false }],
+        ['mobileFieldOperationsDisabled', { mobileAccessDisabled: false, offlineWritesDisabled: false, pushRegistrationDisabled: false, pushDeliveryDisabled: false, fieldOperationsDisabled: true, realtimeDisabled: false }],
+        ['mobileRealtimeDisabled', { mobileAccessDisabled: false, offlineWritesDisabled: false, pushRegistrationDisabled: false, pushDeliveryDisabled: false, fieldOperationsDisabled: false, realtimeDisabled: true }],
+    ])('maps only %s to its matching mobile client kill switch', async (featureFlag, expectedKillSwitches) => {
+        const db = database();
+        db.company.findFirst.mockResolvedValue({ id: COMPANY_ID, features: { [featureFlag]: true } });
+
+        const snapshot = await createMobileAuthorizationService({ tenantDb: () => db as never, now: () => NOW })
+            .getSnapshot(auth(UserRole.TECHNICIAN));
+
+        expect(snapshot.killSwitches).toEqual(expectedKillSwitches);
+    });
+
     it('issues a bounded offline lease, records its audit and bootstraps every eligible facility', async () => {
         const db = database();
         db.company.findFirst.mockResolvedValue({ id: COMPANY_ID, features: { mobile: { offlineLeaseDays: 3 } } });
