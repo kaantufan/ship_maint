@@ -124,27 +124,35 @@ test.describe('notification and report lifecycle', () => {
     });
 
     await test.step('bounded-report-generate-and-csv-download', async () => {
-      await page.goto('/reports');
-      await expect(page.locator('h1')).toBeVisible();
-      const generateButton = page.locator('button.btn-accent').first();
-      await expect(generateButton).toBeEnabled();
-      const generatedResponse = page.waitForResponse((response) => (
-        new URL(response.url()).pathname.endsWith('/api/reports/generate')
-        && response.request().method() === 'POST'
-      ));
-      await generateButton.click();
-      expect((await generatedResponse).status()).toBe(200);
+      const generateButton = await test.step('report-route-ready', async () => {
+        await page.goto('/reports', { waitUntil: 'domcontentloaded', timeout: 10_000 });
+        await expect(page.locator('h1')).toBeVisible();
+        const button = page.locator('button.btn-accent').first();
+        await expect(button).toBeEnabled();
+        return button;
+      });
 
-      const csvButton = page.getByRole('button', { name: /csv/i });
-      await expect(csvButton).toBeVisible();
-      const download = page.waitForEvent('download');
-      await csvButton.click();
-      const downloaded = await download;
-      const downloadPath = await downloaded.path();
-      expect(downloadPath).toBeTruthy();
-      const size = fs.statSync(downloadPath!).size;
-      expect(size).toBeGreaterThan(0);
-      expect(size).toBeLessThanOrEqual(5 * 1024 * 1024);
+      await test.step('report-generate-response', async () => {
+        const generatedResponse = page.waitForResponse((response) => (
+          new URL(response.url()).pathname.endsWith('/api/reports/generate')
+          && response.request().method() === 'POST'
+        ));
+        await generateButton.click();
+        expect((await generatedResponse).status()).toBe(200);
+      });
+
+      await test.step('report-csv-download', async () => {
+        const csvButton = page.getByRole('button', { name: /csv/i });
+        await expect(csvButton).toBeVisible();
+        const download = page.waitForEvent('download');
+        await csvButton.click();
+        const downloaded = await download;
+        const downloadPath = await downloaded.path();
+        expect(downloadPath).toBeTruthy();
+        const size = fs.statSync(downloadPath!).size;
+        expect(size).toBeGreaterThan(0);
+        expect(size).toBeLessThanOrEqual(5 * 1024 * 1024);
+      });
     });
   });
 });
