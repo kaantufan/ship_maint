@@ -667,10 +667,10 @@ export async function completeWorkOrder(
     const result = await db.$transaction(async (tx: any) => {
         const { liveWorkOrder, liveActor } = await lockAuthorizedWorkOrderExecution(tx, id, user);
 
+        if (liveWorkOrder.version !== input.version) throw new OptimisticLockError();
         if (liveWorkOrder.status !== 'IN_PROGRESS') {
             throw new BusinessRuleError('Work order must be IN_PROGRESS to complete');
         }
-        if (liveWorkOrder.version !== input.version) throw new OptimisticLockError();
         if ((liveWorkOrder.checklist ?? []).some((item: { isCompleted: boolean }) => !item.isCompleted)) {
             throw new WorkOrderCompletionRequiredError(
                 'Complete every checklist item before completing the work order'

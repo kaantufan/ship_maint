@@ -163,12 +163,9 @@ integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', ()
 
     afterAll(async () => {
         if (!db) return;
-        try {
-            await db.company.delete({ where: { id: companyId } });
-            await db.company.delete({ where: { id: foreignCompanyId } });
-        } finally {
-            await db.$disconnect();
-        }
+        // Corrective work orders emit immutable mobile change-feed evidence.
+        // The guarded owner cleanup resets the attested disposable database.
+        await db.$disconnect();
     });
 
     it('creates an immutable certificate renewal lineage and rejects a second successor', async () => {

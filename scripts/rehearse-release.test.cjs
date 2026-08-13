@@ -655,6 +655,11 @@ test('guarded PostgreSQL release phases expose only the attested non-owner app U
   );
   assert.match(
     source,
+    /purge_owned_disposable_database_rows\(\)[\s\S]*TRUNCATE TABLE "companies", "admin_users" CASCADE/,
+    'the attested owner must reset integration rows without granting the application role an immutable-evidence bypass',
+  );
+  assert.match(
+    source,
     /stop_attested_backend[\s\S]*cleanup_owned_fixture_graph[\s\S]*create_fixture[\s\S]*start_backend/,
     'fixture reset must quiesce the backend around the guarded owner cleanup',
   );

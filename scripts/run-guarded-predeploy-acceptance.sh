@@ -376,6 +376,50 @@ cleanup_owned_fixture_graph() {
   fixture_command cleanup-companies || return 1
 }
 
+purge_owned_disposable_database_rows() {
+  [[ -s "$BOOTSTRAP_PATH" ]] || return 1
+  recover_bootstrap_ownership || return 1
+  [[ "$POSTGRES_DATABASE" =~ ^neryth_mobile_attachment_trigger_[a-f0-9]{16}$ ]] || return 1
+  local owner_database_url="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/${POSTGRES_DATABASE}?schema=public"
+  (
+    cd "$ROOT_DIR/backend"
+    exec env -i \
+      PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
+      DATABASE_URL="$owner_database_url" \
+      EXPECTED_DATABASE="$POSTGRES_DATABASE" EXPECTED_OWNER="$POSTGRES_USER" \
+      node - <<'NODE'
+const { PrismaClient } = require('@prisma/client');
+const prisma = new PrismaClient();
+
+(async () => {
+  const identity = await prisma.$queryRawUnsafe(
+    `SELECT current_database() AS database, CURRENT_USER AS owner,
+            db.datdba = role.oid AS database_owner
+       FROM pg_database db
+       JOIN pg_roles role ON role.rolname = CURRENT_USER
+      WHERE db.datname = current_database()`,
+  );
+  if (identity.length !== 1
+      || identity[0].database !== process.env.EXPECTED_DATABASE
+      || identity[0].owner !== process.env.EXPECTED_OWNER
+      || identity[0].database_owner !== true) {
+    throw new Error('Disposable database owner reset attestation failed');
+  }
+  await prisma.$executeRawUnsafe('TRUNCATE TABLE "companies", "admin_users" CASCADE');
+  const [companies, adminUsers] = await Promise.all([
+    prisma.company.count(),
+    prisma.adminUser.count(),
+  ]);
+  if (companies !== 0 || adminUsers !== 0) {
+    throw new Error('Disposable database owner reset readback failed');
+  }
+  process.stdout.write('DISPOSABLE_DATABASE_RESET companies=0 admin_users=0');
+})().finally(() => prisma.$disconnect());
+NODE
+  )
+  unset POSTGRES_USER POSTGRES_PASSWORD OWNER_DATABASE_URL OWNER_DIRECT_URL
+}
+
 cleanup_bootstrap_resources() {
   [[ -s "$BOOTSTRAP_PATH" ]] || return 0
   env -i PATH="$PATH" HOME="${HOME:-}" node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" cleanup "$BOOTSTRAP_PATH" || return 1
@@ -478,6 +522,7 @@ cleanup() {
 
   if [[ "$FIXTURE_CREATED" == 1 && -n "${DATABASE_URL:-}" && -n "${AUDIT_DB_FINGERPRINT:-}" ]]; then
     cleanup_owned_fixture_graph >/dev/null 2>&1 || cleanup_failed=1
+    purge_owned_disposable_database_rows >/dev/null 2>&1 || cleanup_failed=1
     zero_receipt="$(fixture_command verify-zero 2>/dev/null | tail -1)" || cleanup_failed=1
   fi
 

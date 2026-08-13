@@ -147,9 +147,8 @@ describeWithDatabase('PM thresholds against disposable PostgreSQL', () => {
     }, 30_000);
 
     afterAll(async () => {
-        if (companyId) {
-            await prisma.company.delete({ where: { id: companyId } });
-        }
+        // PM work orders emit immutable mobile change-feed evidence. The
+        // guarded owner cleanup resets the attested disposable database.
         await prisma.$disconnect();
     }, 30_000);
 

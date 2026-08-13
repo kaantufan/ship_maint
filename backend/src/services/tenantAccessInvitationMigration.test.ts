@@ -1,9 +1,36 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+const deliveryBoundaryMocks = vi.hoisted(() => {
+  let correlationScope: { companyId: string; outboxId: string } | null = null;
+  return {
+    sendMail: vi.fn(async () => { throw new Error('SMTP must remain unreachable during recipient lock contention'); }),
+    buildCorrelation: vi.fn((companyId: string, outboxId: string) => {
+      correlationScope = { companyId, outboxId };
+      return `${'a'.repeat(43)}.${'b'.repeat(43)}`;
+    }),
+    verifyCorrelation: vi.fn(() => correlationScope),
+  };
+});
+
+vi.mock('../config/email', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../config/email')>()),
+  isEmailTransportProfileReady: () => true,
+  sendMail: deliveryBoundaryMocks.sendMail,
+}));
+vi.mock('./emailDeliveryCorrelation', () => ({
+  buildConfiguredEmailDeliveryCorrelation: deliveryBoundaryMocks.buildCorrelation,
+  verifyEmailDeliveryCorrelation: deliveryBoundaryMocks.verifyCorrelation,
+}));
+vi.mock('./sendgridDeliverabilityMonitor', () => ({
+  isSendGridInvitationSenderDisabled: vi.fn(async () => false),
+  isSendGridInvitationSenderDisabledForSubmission: vi.fn(async () => false),
+}));
 import {
   confirmInvitationInTransaction,
+  digestInvitationToken,
   processInvitationOutboxRow,
   queueInvitationIntent,
 } from './tenantAccessInvitationDelivery';
@@ -139,7 +166,7 @@ integrationDescribe('tenant invitation PostgreSQL concurrency contract (opt-in)'
       '',
       'Confirmation User',
       companyId,
-      confirmationToken,
+      digestInvitationToken(confirmationToken),
       confirmationInvitationId,
     );
   });
@@ -308,7 +335,7 @@ integrationDescribe('tenant invitation PostgreSQL concurrency contract (opt-in)'
     });
     expect(persisted).toEqual({
       emailVerified: false,
-      emailVerificationToken: confirmationToken,
+      emailVerificationToken: digestInvitationToken(confirmationToken),
       emailVerificationInvitationId: confirmationInvitationId,
     });
   });
@@ -508,6 +535,7 @@ integrationDescribe('tenant invitation PostgreSQL concurrency contract (opt-in)'
     expect(outcome).toBe('retry');
     expect(elapsedMs).toBeGreaterThanOrEqual(4_500);
     expect(elapsedMs).toBeLessThan(8_000);
+    expect(deliveryBoundaryMocks.sendMail).not.toHaveBeenCalled();
     expect((await client.notificationOutbox.findFirst({
       where: { id: contentionOutboxId, companyId },
     }))).toEqual(expect.objectContaining({

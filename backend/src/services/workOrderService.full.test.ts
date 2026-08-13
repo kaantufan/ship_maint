@@ -874,6 +874,19 @@ describe('completeWorkOrder', () => {
         }));
     });
 
+    it('reports a stale concurrent completion as an optimistic lock conflict', async () => {
+        const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 1, partId: null });
+        db.workOrder.findFirst
+            .mockResolvedValueOnce(existing)
+            .mockResolvedValueOnce({ ...existing, status: 'COMPLETED', version: 2, checklist: [] });
+
+        await expect(completeWorkOrder(db, existing.id, { version: 1 }, testUser))
+            .rejects.toThrow(OptimisticLockError);
+
+        expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+        expect(db.maintenanceRecord.create).not.toHaveBeenCalled();
+    });
+
     it('rechecks the live actor role before completing inside the transaction', async () => {
         const existing = buildWorkOrder({
             status: 'IN_PROGRESS',

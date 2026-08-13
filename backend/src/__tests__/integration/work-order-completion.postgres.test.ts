@@ -28,9 +28,8 @@ describeWithDatabase('work order completion transaction visibility', () => {
     });
 
     afterAll(async () => {
-        if (prisma && companyId) {
-            await prisma.company.delete({ where: { id: companyId } });
-        }
+        // Work-order writes emit immutable mobile change-feed evidence. The
+        // guarded owner cleanup resets the entire attested disposable database.
         await prisma?.$disconnect();
     });
 
@@ -47,6 +46,9 @@ describeWithDatabase('work order completion transaction visibility', () => {
         });
         const facility = await prisma.facility.create({
             data: { name: 'Regression Facility', companyId },
+        });
+        await prisma.facilityAssignment.create({
+            data: { companyId, facilityId: facility.id, userId: user.id },
         });
         const system = await prisma.system.create({
             data: {
@@ -110,6 +112,9 @@ describeWithDatabase('work order completion transaction visibility', () => {
         });
         const facility = await prisma.facility.create({
             data: { name: 'CAS Regression Facility', companyId },
+        });
+        await prisma.facilityAssignment.create({
+            data: { companyId, facilityId: facility.id, userId: user.id },
         });
         const system = await prisma.system.create({
             data: {

@@ -241,27 +241,36 @@ if (!integrationConfigured) {
                     isActive: true,
                 },
             });
+            const documentIds = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()] as const;
+            await client.document.createMany({
+                data: [
+                    { id: documentIds[0], companyId: companyIds[0], facilityId: facilityIds[0][0] },
+                    { id: documentIds[1], companyId: companyIds[0], facilityId: facilityIds[0][1] },
+                    { id: documentIds[2], companyId: companyIds[1], facilityId: facilityIds[1][0] },
+                ].map((document, index) => ({
+                    ...document,
+                    title: `Task 36 scoped evidence ${index + 1}`,
+                    fileName: `task-36-${index + 1}.pdf`,
+                    filePath: `${document.companyId}/task-36-${index + 1}.pdf`,
+                    fileType: 'application/pdf',
+                    fileSize: 128,
+                    malwareScanStatus: 'CLEAN' as const,
+                    malwareScannedAt: now,
+                })),
+            });
             const vectors = [vectorAt(0), vectorAt(0), vectorAt(0)].map((value) => `[${value.join(',')}]`);
             await client.$executeRawUnsafe(
-                `INSERT INTO "document_embeddings" ("id","sourceKey","chunkIndex","content","embedding","companyId","facilityId")
-                 VALUES ($1,$2,0,$3,$4::vector,$5,$6),($7,$8,0,$9,$10::vector,$11,$12),($13,$14,0,$15,$16::vector,$17,$18)`,
-                crypto.randomUUID(), `task36:a:target:${suffix}`, `TARGET:${suffix}`, vectors[0], companyIds[0], facilityIds[0][0],
-                crypto.randomUUID(), `task36:a:sibling:${suffix}`, `SIBLING:${suffix}`, vectors[1], companyIds[0], facilityIds[0][1],
-                crypto.randomUUID(), `task36:b:foreign:${suffix}`, `FOREIGN:${suffix}`, vectors[2], companyIds[1], facilityIds[1][0],
+                `INSERT INTO "document_embeddings" ("id","documentId","sourceKey","chunkIndex","content","embedding","companyId","facilityId")
+                 VALUES ($1,$2,$3,0,$4,$5::vector,$6,$7),($8,$9,$10,0,$11,$12::vector,$13,$14),($15,$16,$17,0,$18,$19::vector,$20,$21)`,
+                crypto.randomUUID(), documentIds[0], `doc:${documentIds[0]}`, `TARGET:${suffix}`, vectors[0], companyIds[0], facilityIds[0][0],
+                crypto.randomUUID(), documentIds[1], `doc:${documentIds[1]}`, `SIBLING:${suffix}`, vectors[1], companyIds[0], facilityIds[0][1],
+                crypto.randomUUID(), documentIds[2], `doc:${documentIds[2]}`, `FOREIGN:${suffix}`, vectors[2], companyIds[1], facilityIds[1][0],
             );
         }, 60_000);
 
         afterAll(async () => {
-            await client.mobileSyncOperation.deleteMany({ where: { companyId: { in: [...companyIds] } } });
-            await client.mobileSyncBatch.deleteMany({ where: { companyId: { in: [...companyIds] } } });
-            await client.activityLog.deleteMany({ where: { companyId: { in: [...companyIds] } } });
-            await client.documentEmbedding.deleteMany({ where: { companyId: { in: [...companyIds] } } });
-            await client.mobileDevice.deleteMany({ where: { companyId: { in: [...companyIds] } } });
-            await client.workOrder.deleteMany({ where: { companyId: { in: [...companyIds] } } });
-            await client.facilityAssignment.deleteMany({ where: { companyId: { in: [...companyIds] } } });
-            await client.user.deleteMany({ where: { companyId: { in: [...companyIds] } } });
-            await client.facility.deleteMany({ where: { companyId: { in: [...companyIds] } } });
-            await client.company.deleteMany({ where: { id: { in: [...companyIds] } } });
+            // This suite intentionally proves immutable sync/change evidence.
+            // Only the guarded owner cleanup may reset the disposable database.
             await client.$disconnect();
         }, 60_000);
 
