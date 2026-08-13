@@ -86,14 +86,20 @@ test.describe('notification and report lifecycle', () => {
       await expect(notificationRow).toBeVisible();
       const actionButton = notificationRow.getByRole('button', { name: seededNotification.title });
       await expect(actionButton).toBeVisible();
+      expect(await page.evaluate(() => navigator.onLine), 'Notification action requires an online browser').toBe(true);
 
-      const actionResponse = await test.step('exact-notification-authorize-request', async () => {
-        const authorizationResponse = page.waitForResponse((response) => (
-          new URL(response.url()).pathname === `/api/notifications/${fixture.notificationId}/authorize-action`
-          && response.request().method() === 'POST'
+      const actionRequest = await test.step('exact-notification-authorize-request', async () => {
+        const authorizationRequest = page.waitForRequest((request) => (
+          new URL(request.url()).pathname === `/api/notifications/${fixture.notificationId}/authorize-action`
+          && request.method() === 'POST'
         ));
-        await actionButton.click();
-        return authorizationResponse;
+        await actionButton.click({ noWaitAfter: true });
+        return authorizationRequest;
+      });
+      const actionResponse = await test.step('exact-notification-authorize-response', async () => {
+        const response = await actionRequest.response();
+        expect(response, 'Notification authorization request did not receive a response').not.toBeNull();
+        return response!;
       });
       expect([200, 403, 404, 422]).toContain(actionResponse.status());
       const actionBody = await actionResponse.json();
