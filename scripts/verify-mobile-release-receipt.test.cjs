@@ -280,6 +280,39 @@ test('safe reader rejects relative paths, symlinks, permissive modes and unsafe 
   );
 });
 
+test('safe reader rejects an owner-only receipt with a second hard link', (t) => {
+  const item = fixture(t);
+  const secondLink = path.join(item.directory, 'receipt-second-link.json');
+  fs.linkSync(item.receiptPath, secondLink);
+  assert.throws(
+    () => verifier.readPrivateReceipt(item.receiptPath),
+    /link count|single link|nlink/i,
+  );
+});
+
+test('safe reader detects an in-place pathname mutation after descriptor readback', (t) => {
+  const item = fixture(t);
+  const originalReadFileSync = fs.readFileSync.bind(fs);
+  const originalWriteFileSync = fs.writeFileSync.bind(fs);
+  let injected = false;
+  t.mock.method(fs, 'readFileSync', (target, ...args) => {
+    const bytes = originalReadFileSync(target, ...args);
+    if (!injected && typeof target === 'number') {
+      injected = true;
+      const changed = Buffer.from(bytes);
+      changed[0] ^= 1;
+      originalWriteFileSync(item.receiptPath, changed, { mode: 0o600 });
+    }
+    return bytes;
+  });
+
+  assert.throws(
+    () => verifier.readPrivateReceipt(item.receiptPath),
+    /metadata changed|pathname changed|descriptor.*changed/i,
+  );
+  assert.equal(injected, true);
+});
+
 test('CLI returns PASS evidence without granting release or performing external mutations', (t) => {
   const item = fixture(t);
   const result = spawnSync(process.execPath, [script, '--receipt', item.receiptPath], {

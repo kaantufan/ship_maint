@@ -251,54 +251,74 @@ function validateMobileReleaseReceipt({ receiptBytes, expectedSha, nowMs = Date.
 }
 
 function assertPrivateDirectory(directory) {
-  const stat = fs.lstatSync(directory);
+  const stat = fs.lstatSync(directory, { bigint: true });
   invariant(stat.isDirectory() && !stat.isSymbolicLink(), 'receipt directory is unsafe');
   invariant(
     fs.realpathSync(directory) === path.resolve(directory),
     'receipt directory path may not traverse a symlink',
   );
   if (typeof process.getuid === 'function') {
-    invariant(stat.uid === process.getuid(), 'receipt directory must be owned by the verifier user');
+    invariant(stat.uid === BigInt(process.getuid()), 'receipt directory must be owned by the verifier user');
   }
-  invariant((stat.mode & 0o777) === 0o700, 'receipt directory must use owner-only mode 0700');
+  invariant((stat.mode & 0o777n) === 0o700n, 'receipt directory must use owner-only mode 0700');
   return stat;
+}
+
+const FILE_STABILITY_FIELDS = [
+  'dev', 'ino', 'mode', 'uid', 'gid', 'nlink', 'size', 'mtimeNs', 'ctimeNs',
+];
+
+function assertPrivateReceiptStat(stat, label) {
+  invariant(stat.isFile() && !stat.isSymbolicLink(), `${label} must be a regular non-symlink file`);
+  if (typeof process.getuid === 'function') {
+    invariant(stat.uid === BigInt(process.getuid()), `${label} must be owned by the verifier user`);
+  }
+  invariant((stat.mode & 0o777n) === 0o600n, `${label} must use owner-only mode 0600`);
+  invariant(stat.nlink === 1n, `${label} must have a single link count`);
+  invariant(
+    stat.size > 0n && stat.size <= BigInt(MAX_RECEIPT_BYTES),
+    `${label} size is unsafe`,
+  );
+}
+
+function assertStableReceiptStat(expected, observed, label) {
+  for (const field of FILE_STABILITY_FIELDS) {
+    invariant(observed[field] === expected[field], `${label} metadata changed at ${field}`);
+  }
 }
 
 function readPrivateReceipt(receiptPath) {
   invariant(typeof receiptPath === 'string' && path.isAbsolute(receiptPath), 'receipt path must be absolute');
   const parentPath = path.dirname(receiptPath);
-  const before = fs.lstatSync(receiptPath);
+  const before = fs.lstatSync(receiptPath, { bigint: true });
   const parentBefore = assertPrivateDirectory(parentPath);
-  invariant(before.isFile() && !before.isSymbolicLink(), 'receipt must be a regular non-symlink file');
-  if (typeof process.getuid === 'function') {
-    invariant(before.uid === process.getuid(), 'receipt must be owned by the verifier user');
-  }
-  invariant((before.mode & 0o777) === 0o600, 'receipt must use owner-only mode 0600');
-  invariant(before.size > 0 && before.size <= MAX_RECEIPT_BYTES, 'receipt size is unsafe');
+  assertPrivateReceiptStat(before, 'receipt');
 
   const descriptor = fs.openSync(receiptPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-  let opened;
   let bytes;
   try {
-    opened = fs.fstatSync(descriptor);
-    invariant(
-      opened.isFile() && opened.dev === before.dev && opened.ino === before.ino,
-      'receipt changed while opening',
-    );
+    const opened = fs.fstatSync(descriptor, { bigint: true });
+    assertPrivateReceiptStat(opened, 'opened receipt');
+    assertStableReceiptStat(before, opened, 'receipt changed while opening');
     bytes = fs.readFileSync(descriptor);
+    const openedAfterRead = fs.fstatSync(descriptor, { bigint: true });
+    assertPrivateReceiptStat(openedAfterRead, 'read receipt');
+    assertStableReceiptStat(opened, openedAfterRead, 'receipt changed through descriptor while reading');
+    invariant(BigInt(bytes.length) === openedAfterRead.size, 'receipt byte count changed while reading');
   } finally {
     fs.closeSync(descriptor);
   }
-  const after = fs.lstatSync(receiptPath);
-  const parentAfter = fs.lstatSync(parentPath);
+  const after = fs.lstatSync(receiptPath, { bigint: true });
+  assertPrivateReceiptStat(after, 'receipt after read');
+  assertStableReceiptStat(before, after, 'receipt pathname changed while reading');
+  const parentAfter = fs.lstatSync(parentPath, { bigint: true });
   invariant(
-    after.isFile() && !after.isSymbolicLink()
-      && after.dev === before.dev && after.ino === before.ino
-      && after.size === bytes.length,
-    'receipt changed while reading',
-  );
-  invariant(
-    parentAfter.dev === parentBefore.dev && parentAfter.ino === parentBefore.ino,
+    parentAfter.isDirectory() && !parentAfter.isSymbolicLink()
+      && parentAfter.dev === parentBefore.dev
+      && parentAfter.ino === parentBefore.ino
+      && parentAfter.mode === parentBefore.mode
+      && parentAfter.uid === parentBefore.uid
+      && parentAfter.gid === parentBefore.gid,
     'receipt directory changed while reading',
   );
   return bytes;
