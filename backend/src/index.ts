@@ -700,7 +700,6 @@ const shutdownServer = async (signal: 'SIGTERM' | 'SIGINT'): Promise<void> => {
     try {
         await stopMobileSyncRecoveryRuntime();
         await shutdownWorkers();
-        await stopMobileSyncRecoveryRuntime();
         await closeQueues();
         await stopJobQueue();
         await closeCacheInvalidator();

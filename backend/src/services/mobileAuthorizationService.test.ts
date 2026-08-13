@@ -77,6 +77,33 @@ describe('mobile authorization service hostile scope boundaries', () => {
         )).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_OFFLINE_DISABLED' });
     });
 
+    it('returns the exact six mobile client kill switches from their tenant feature flags', async () => {
+        const db = database();
+        db.company.findFirst.mockResolvedValue({
+            id: COMPANY_ID,
+            features: {
+                mobileAccessDisabled: true,
+                mobileOfflineWritesDisabled: true,
+                mobilePushRegistrationDisabled: true,
+                mobilePushDeliveryDisabled: true,
+                mobileFieldOperationsDisabled: true,
+                mobileRealtimeDisabled: true,
+            },
+        });
+
+        const snapshot = await createMobileAuthorizationService({ tenantDb: () => db as never, now: () => NOW })
+            .getSnapshot(auth(UserRole.TECHNICIAN));
+
+        expect(snapshot.killSwitches).toEqual({
+            mobileAccessDisabled: true,
+            offlineWritesDisabled: true,
+            pushRegistrationDisabled: true,
+            pushDeliveryDisabled: true,
+            fieldOperationsDisabled: true,
+            realtimeDisabled: true,
+        });
+    });
+
     it('issues a bounded offline lease, records its audit and bootstraps every eligible facility', async () => {
         const db = database();
         db.company.findFirst.mockResolvedValue({ id: COMPANY_ID, features: { mobile: { offlineLeaseDays: 3 } } });
