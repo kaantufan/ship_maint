@@ -97,6 +97,7 @@ export class WorkspaceLoginService {
                 passwordHash: true,
                 isActive: true,
                 deletedAt: true,
+                mobileDeletionRequestedAt: true,
                 status: true,
                 emailVerified: true,
                 role: true,

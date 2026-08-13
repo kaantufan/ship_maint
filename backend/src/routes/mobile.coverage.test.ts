@@ -178,7 +178,10 @@ describe('mobile route behavior coverage', () => {
     expect((await invoke('post', '/auth/workspace', { body: [] })).res.status).toHaveBeenCalledWith(400);
     expect((await invoke('post', '/auth/workspace', { body: { workspace: 'ok', extra: true } })).res.status).toHaveBeenCalledWith(400);
     expect((await invoke('post', '/auth/challenge', { body: { platform: 'WINDOWS' } })).res.status).toHaveBeenCalledWith(400);
-    expect((await invoke('get', '/field/requests/:requestId', { params: { requestId: 'not-a-uuid' } })).res.status).toHaveBeenCalledWith(400);
+    expect((await invoke('get', '/field/requests/:requestId', {
+      headers: { 'x-neryth-mobile-protocol-version': '2' },
+      params: { requestId: 'not-a-uuid' },
+    })).res.status).toHaveBeenCalledWith(400);
     expect((await invoke('get', '/me', { headers: { 'x-neryth-mobile-protocol-version': ['2'] } })).res.status).toHaveBeenCalledWith(426);
     expect((await invoke('get', '/sync/changes', { headers: { 'x-neryth-mobile-protocol-version': '2' } })).res.status).toHaveBeenCalledWith(400);
     expect((await invoke('post', '/attachments/init', { headers: {} })).res.status).toHaveBeenCalledWith(426);

@@ -27,6 +27,7 @@ function candidate(overrides: Record<string, unknown> = {}) {
     return {
         id: 'user-1', companyId: 'company-1', email: 'chief@example.com',
         passwordHash: '$2a$12$first', isActive: true, deletedAt: null,
+        mobileDeletionRequestedAt: null,
         status: 'APPROVED', emailVerified: true, company: activeCompany,
         ...overrides,
     };
@@ -54,6 +55,9 @@ describe('WorkspaceLoginService', () => {
             candidate: expect.objectContaining({ userId: 'user-1', companyId: 'company-1', passwordHashDigest: crypto.createHash('sha256').update('$2a$12$first').digest('hex'), email: 'chief@example.com' }),
         });
         expect(mockPrisma.workspaceLoginChallenge.create).not.toHaveBeenCalled();
+        expect(mockPrisma.user.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            select: expect.objectContaining({ mobileDeletionRequestedAt: true }),
+        }));
         expect(mockBcrypt.compare).toHaveBeenCalledTimes(8);
     });
 
@@ -89,6 +93,17 @@ describe('WorkspaceLoginService', () => {
         mockPrisma.user.findMany.mockResolvedValue([candidate(), candidate({ id: 'user-2', companyId: 'company-2' })]);
 
         await expect(service.prepare('chief@example.com', 'wrong-password', 'browser-nonce')).resolves.toEqual({
+            kind: 'invalid',
+        });
+        expect(mockBcrypt.compare).toHaveBeenCalledTimes(8);
+        expect(mockPrisma.workspaceLoginChallenge.create).not.toHaveBeenCalled();
+    });
+
+    it('does not expose a workspace selection for an account pending mobile deletion', async () => {
+        mockPrisma.user.findMany.mockResolvedValue([candidate({ mobileDeletionRequestedAt: new Date() })]);
+        mockBcrypt.compare.mockResolvedValueOnce(true);
+
+        await expect(service.prepare('chief@example.com', 'password123', 'browser-nonce')).resolves.toEqual({
             kind: 'invalid',
         });
         expect(mockBcrypt.compare).toHaveBeenCalledTimes(8);

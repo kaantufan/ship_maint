@@ -870,10 +870,10 @@ describe('webhookService', () => {
 
         it('includes timestamp in the payload', async () => {
             mockTenantDb.webhookSubscription.findMany.mockResolvedValue([
-                { id: 'sub-1', url: 'https://hook.test/a', secret: 's', events: ['test'], isActive: true },
+                { id: 'sub-1', url: 'https://hook.test/a', secret: 's', events: ['maintenance.created'], isActive: true },
             ]);
 
-            await dispatchWebhook('company-1', 'test', { foo: 'bar' });
+            await dispatchWebhook('company-1', 'maintenance.created', { foo: 'bar' });
 
             const enqueuedPayload = mockEnqueueJob.mock.calls[0][1].payload;
             expect(enqueuedPayload.timestamp).toBeDefined();

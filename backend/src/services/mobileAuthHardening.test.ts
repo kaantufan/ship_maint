@@ -40,6 +40,7 @@ function eligibleUser() {
         securityVersion: 1,
         emailVerified: true,
         deletedAt: null,
+        mobileDeletionRequestedAt: null,
         createdAt: new Date('2026-08-01T00:00:00.000Z'),
         updatedAt: new Date('2026-08-01T00:00:00.000Z'),
         rank: null,
@@ -134,7 +135,10 @@ describe('mobile device hardening', () => {
         const db = {
             $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
                 user: { findFirst: vi.fn().mockResolvedValue(eligibleUser()) },
-                mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID }) },
+                mobileDevice: {
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                    findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, platform: 'IOS' }),
+                },
                 mobilePushToken: { findFirst: vi.fn().mockResolvedValue(null), create },
                 activityLog: { create: vi.fn() },
             }),
@@ -142,7 +146,7 @@ describe('mobile device hardening', () => {
         const service = createMobileAuthService({ workspaceDiscoveryDb: { company: { findFirst: vi.fn() } }, tenantDb: () => db as never, tokenSecret: SECRET, checkAccountLock: vi.fn(), recordLoginAttempt: vi.fn(), now: () => NOW });
 
         await expect(service.registerPushToken(auth(), {
-            deviceId: DEVICE_ID, platform: 'APNS', token: 'push-token', registeredAt: NOW.toISOString(),
+            deviceId: DEVICE_ID, platform: 'APNS', token: 'a'.repeat(64), registeredAt: NOW.toISOString(),
         }, { ipAddress: 'x', userAgent: 'test' })).rejects.toMatchObject({
             statusCode: 404,
             code: 'MOBILE_DEVICE_NOT_FOUND',
