@@ -14,6 +14,7 @@ const {
     mockStorageDelete,
     mockQueueStorageDeletion,
     mockProcessStorageDeletion,
+    mockCreateDocumentRevision,
 } = vi.hoisted(() => ({
     mockGetTenantPrisma: vi.fn(),
     mockExistsSync: vi.fn().mockReturnValue(true),
@@ -34,6 +35,7 @@ const {
     mockStorageDelete: vi.fn().mockResolvedValue(undefined),
     mockQueueStorageDeletion: vi.fn().mockResolvedValue({ id: 'deletion-1' }),
     mockProcessStorageDeletion: vi.fn().mockResolvedValue(true),
+    mockCreateDocumentRevision: vi.fn(),
 }));
 
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mockGetTenantPrisma }));
@@ -69,6 +71,10 @@ vi.mock('../services/storageDeletionOutboxService', () => ({
     queueStorageDeletion: mockQueueStorageDeletion,
     processStorageDeletion: mockProcessStorageDeletion,
 }));
+vi.mock('../services/documentEvidenceService', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../services/documentEvidenceService')>();
+    return { ...actual, createDocumentRevision: mockCreateDocumentRevision };
+});
 vi.mock('../middleware', () => ({
     authenticate: (_req: unknown, _res: unknown, next: () => void) => next(),
     requireRole: () => (_req: unknown, _res: unknown, next: () => void) => next(),
@@ -188,6 +194,49 @@ describe('manual authenticated media containment', () => {
         db = database();
         mockGetTenantPrisma.mockReturnValue(db);
         mockScheduleDocumentProcessing.mockResolvedValue({ id: 'doc-manual-a' });
+        mockCreateDocumentRevision.mockResolvedValue({
+            id: 'manual-revision-2',
+            revision: 2,
+            fileName: 'pump-v2.pdf',
+            filePath: 'company-1/manuals/stored.pdf',
+        });
+    });
+
+    it('creates an authorized immutable revision without exposing its storage key', async () => {
+        const original = {
+            id: 'manual-1',
+            facilityId: null,
+            systemId: null,
+            partId: null,
+            maintenanceRecordId: null,
+            workOrderId: null,
+        };
+        db.document.findFirst.mockResolvedValue(original);
+        const res = response();
+
+        await routeHandler('post', '/:id/revisions')({
+            user: user(UserRole.ADMIN),
+            params: { id: 'manual-1' },
+            file: {
+                originalname: 'pump-v2.pdf',
+                mimetype: 'application/pdf',
+                size: 1024,
+                buffer: Buffer.from('%PDF-1.7'),
+            },
+        } as any, res);
+
+        expect(res.statusCode).toBe(201);
+        expect(mockStorageUpload).toHaveBeenCalledWith(
+            'company-1', 'manuals', 'pump-v2.pdf', Buffer.from('%PDF-1.7'), 'application/pdf',
+        );
+        expect(mockCreateDocumentRevision).toHaveBeenCalledWith(db, 'company-1', 'manual-1', {
+            actorId: 'user-1',
+            fileName: 'pump-v2.pdf',
+            filePath: 'company-1/manuals/stored.pdf',
+            fileType: 'application/pdf',
+            fileSize: 1024,
+        });
+        expect(res.body.data).not.toHaveProperty('filePath');
     });
 
     it('removes raw storage paths from manual list and detail responses', async () => {

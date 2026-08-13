@@ -73,4 +73,19 @@ describe('webhook management route', () => {
     expect(mocks.replayDeadLetter).toHaveBeenCalledWith('company-1', 'sub-1', 'dead-1');
     expect(res.body.data).toEqual({ jobId: 'retry-1', deliveryId: 'delivery-1' });
   });
+
+  it('does not reveal or replay a subscription outside the current tenant', async () => {
+    mocks.db.webhookSubscription.findFirst.mockResolvedValue(null);
+    const res = response();
+
+    await handler('post', '/:id/replay')({
+      user: { companyId: 'company-1' },
+      params: { id: 'foreign-subscription' },
+      body: { deadLetterId: 'dead-1' },
+    } as any, res);
+
+    expect(res.statusCode).toBe(404);
+    expect(res.body.error.code).toBe('WEBHOOK_NOT_FOUND');
+    expect(mocks.replayDeadLetter).not.toHaveBeenCalled();
+  });
 });

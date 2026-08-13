@@ -24,6 +24,7 @@ vi.mock('../config/logger', () => ({
 }));
 
 import { getTenantPrisma } from '../config/tenantPrisma';
+import { generateQRPng } from '../services/qrCodeService';
 import qrCodesRouter from './qrCodes';
 
 const routeIndex = (path: string) => qrCodesRouter.stack.findIndex(
@@ -117,5 +118,43 @@ describe('QR code routes', () => {
         });
         expect(db.system.findMany).not.toHaveBeenCalled();
         expect(db.part.findMany).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['system', 'system-1'],
+        ['part', 'part-1'],
+    ])('generates a PNG only after resolving an assigned-facility %s', async (entityType, entityId) => {
+        const db = {
+            facilityAssignment: {
+                findMany: vi.fn().mockResolvedValue([{ facilityId: 'facility-1' }]),
+            },
+            facility: { findFirst: vi.fn() },
+            system: { findFirst: vi.fn().mockResolvedValue(entityType === 'system' ? { name: 'Main Engine' } : null) },
+            part: { findFirst: vi.fn().mockResolvedValue(entityType === 'part' ? { name: 'Fuel Pump' } : null) },
+            company: { findFirst: vi.fn().mockResolvedValue({ subdomain: 'acme' }) },
+        };
+        vi.mocked(getTenantPrisma).mockReturnValue(db as never);
+        vi.mocked(generateQRPng).mockResolvedValue(Buffer.from('png') as never);
+        const req = {
+            user: { id: 'user-1', companyId: 'company-1', role: 'MANAGER' },
+            params: { entityType, entityId },
+            query: { width: '250' },
+        };
+        const res = {
+            status: vi.fn().mockReturnThis(),
+            json: vi.fn().mockReturnThis(),
+            set: vi.fn().mockReturnThis(),
+            send: vi.fn().mockReturnThis(),
+        };
+
+        await routeHandler('/:entityType/:entityId')(req, res);
+
+        expect(generateQRPng).toHaveBeenCalledWith(entityType, entityId, 'acme', { width: 250 });
+        expect(res.set).toHaveBeenCalledWith(expect.objectContaining({ 'Content-Type': 'image/png' }));
+        expect(res.send).toHaveBeenCalledWith(Buffer.from('png'));
+        const resolver = entityType === 'system' ? db.system.findFirst : db.part.findFirst;
+        expect(resolver).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ id: entityId }),
+        }));
     });
 });

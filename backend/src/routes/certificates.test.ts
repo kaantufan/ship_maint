@@ -155,6 +155,37 @@ describe('certificate facility isolation', () => {
         expect(res.body.error.code).toBe('CERTIFICATE_FORBIDDEN');
         expect(renewCertificate).not.toHaveBeenCalled();
     });
+
+    it('renews an assigned certificate with normalized dates', async () => {
+        db.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+        (getCertificateById as any).mockResolvedValue({ id: 'cert-1', facilityId: 'facility-a' });
+        (renewCertificate as any).mockResolvedValue({ id: 'cert-2', previousCertificateId: 'cert-1' });
+        const req = createMockReq({
+            user: createMockUser({ role: UserRole.MANAGER }),
+            params: { id: 'cert-1' },
+            body: {
+                issuedDate: '2026-01-02T00:00:00.000Z',
+                expiryDate: '2027-01-02T00:00:00.000Z',
+                lastEndorsement: '2026-06-01T00:00:00.000Z',
+                nextEndorsement: '2026-12-01T00:00:00.000Z',
+            },
+        });
+        const res = createMockRes();
+
+        await handler('post', '/:id/renew')(req, res);
+
+        expect(res.statusCode).toBe(201);
+        expect(res.body).toEqual({
+            success: true,
+            data: { id: 'cert-2', previousCertificateId: 'cert-1' },
+        });
+        expect(renewCertificate).toHaveBeenCalledWith(db, 'cert-1', req.user!.companyId, expect.objectContaining({
+            issuedDate: new Date('2026-01-02T00:00:00.000Z'),
+            expiryDate: new Date('2027-01-02T00:00:00.000Z'),
+            lastEndorsement: new Date('2026-06-01T00:00:00.000Z'),
+            nextEndorsement: new Date('2026-12-01T00:00:00.000Z'),
+        }));
+    });
 });
 
 describe('certificate role floor', () => {

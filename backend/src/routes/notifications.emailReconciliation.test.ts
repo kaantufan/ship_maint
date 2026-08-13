@@ -27,6 +27,7 @@ vi.mock('../services/notificationActionAuthorizationService', () => ({
 vi.mock('../config/logger', () => ({ default: { error: vi.fn() } }));
 
 import router from './notifications';
+import { NotificationActionAuthorizationError } from '../services/notificationActionAuthorizationService';
 
 function routeHandler(method: string, path: string) {
   const layer = (router as any).stack.find((candidate: any) => (
@@ -130,5 +131,37 @@ describe('notification email reconciliation route', () => {
     expect(res.status).toHaveBeenCalledWith(400);
     expect(getTenantPrismaMock).not.toHaveBeenCalled();
     expect(reconcileMock).not.toHaveBeenCalled();
+  });
+
+  it('maps a typed action authorization rejection to its stable contract', async () => {
+    authorizeActionMock.mockRejectedValue(
+      new NotificationActionAuthorizationError(403, 'NOTIFICATION_ACTION_FORBIDDEN', 'No action access'),
+    );
+    const res = response();
+
+    await routeHandler('post', '/:id/authorize-action')({
+      user: { id: 'user-1', companyId: 'company-1', role: UserRole.TECHNICIAN },
+      params: { id: 'notification-1' },
+    } as any, res);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      error: expect.objectContaining({ code: 'NOTIFICATION_ACTION_FORBIDDEN' }),
+    }));
+  });
+
+  it('does not leak an unknown action authorization failure', async () => {
+    authorizeActionMock.mockRejectedValue(new Error('database detail'));
+    const res = response();
+
+    await routeHandler('post', '/:id/authorize-action')({
+      user: { id: 'user-1', companyId: 'company-1', role: UserRole.TECHNICIAN },
+      params: { id: 'notification-1' },
+    } as any, res);
+
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      error: expect.objectContaining({ code: 'NOTIFICATION_ACTION_FAILED' }),
+    }));
   });
 });

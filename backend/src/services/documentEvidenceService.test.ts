@@ -1,0 +1,97 @@
+import { describe, expect, it, vi } from 'vitest';
+import { UserRole } from '@prisma/client';
+import {
+  createDocumentRevision,
+  DocumentEvidenceError,
+} from './documentEvidenceService';
+
+const original = {
+  id: 'document-1',
+  title: 'Engine manual',
+  description: 'Approved source',
+  category: 'MANUAL',
+  facilityId: 'facility-1',
+  systemId: null,
+  partId: null,
+  maintenanceRecordId: null,
+  workOrderId: null,
+  revision: 2,
+  revisions: [],
+};
+
+const input = {
+  actorId: 'user-1',
+  fileName: 'engine-v3.pdf',
+  filePath: 'tenant/document-1/engine-v3.pdf',
+  fileType: 'application/pdf',
+  fileSize: 512,
+};
+
+function tx(overrides: Record<string, any> = {}) {
+  return {
+    $queryRaw: vi.fn().mockResolvedValue([{ id: original.id }]),
+    document: {
+      findFirst: vi.fn().mockResolvedValue(original),
+      create: vi.fn().mockResolvedValue({ id: 'document-2', revision: 3 }),
+    },
+    user: {
+      findFirst: vi.fn().mockResolvedValue({
+        role: UserRole.TECHNICIAN,
+        facilityAssignments: [{ id: 'assignment-1' }],
+      }),
+    },
+    ...overrides,
+  };
+}
+
+function db(client: Record<string, any>) {
+  return {
+    $transaction: vi.fn(async (callback: (transaction: any) => unknown) => callback(client)),
+  } as any;
+}
+
+describe('createDocumentRevision', () => {
+  it('creates an immutable successor that remains blocked on malware scanning', async () => {
+    const client = tx();
+
+    await expect(createDocumentRevision(
+      db(client), 'company-1', original.id, input,
+    )).resolves.toEqual({ id: 'document-2', revision: 3 });
+
+    expect(client.document.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        companyId: 'company-1',
+        facilityId: 'facility-1',
+        uploadedById: 'user-1',
+        revision: 3,
+        supersedesDocumentId: 'document-1',
+        malwareScanStatus: 'NOT_SCANNED',
+        ragStatus: 'NOT_INDEXED',
+        ragLastAttemptErrorCode: 'MALWARE_SCAN_REQUIRED',
+      }),
+    }));
+  });
+
+  it('rejects invalid files before opening a transaction', async () => {
+    const database = db(tx());
+    await expect(createDocumentRevision(database, 'company-1', original.id, {
+      ...input,
+      fileSize: 0,
+    })).rejects.toMatchObject({
+      code: 'DOCUMENT_REVISION_FILE_INVALID', status: 400,
+    } satisfies Partial<DocumentEvidenceError>);
+    expect(database.$transaction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['missing locked parent', { $queryRaw: vi.fn().mockResolvedValue([]) }, 'DOCUMENT_NOT_FOUND'],
+    ['missing fetched parent', { document: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn() } }, 'DOCUMENT_NOT_FOUND'],
+    ['work evidence parent', { document: { findFirst: vi.fn().mockResolvedValue({ ...original, workOrderId: 'wo-1' }), create: vi.fn() } }, 'DOCUMENT_REVISION_PARENT_UNSUPPORTED'],
+    ['stale revision parent', { document: { findFirst: vi.fn().mockResolvedValue({ ...original, revisions: [{ id: 'newer' }] }), create: vi.fn() } }, 'DOCUMENT_REVISION_ALREADY_EXISTS'],
+    ['unassigned actor', { user: { findFirst: vi.fn().mockResolvedValue({ role: UserRole.TECHNICIAN, facilityAssignments: [] }) } }, 'DOCUMENT_REVISION_FACILITY_FORBIDDEN'],
+  ])('rejects %s', async (_label, overrides, code) => {
+    await expect(createDocumentRevision(
+      db(tx(overrides as Record<string, any>)), 'company-1', original.id, input,
+    )).rejects.toMatchObject({ code });
+  });
+});

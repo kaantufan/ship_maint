@@ -333,6 +333,34 @@ describe('Documents Routes', () => {
             expect(mockDb.document.create).toHaveBeenCalled();
         });
 
+        it('accepts an Office Open XML declaration only with ZIP magic bytes', async () => {
+            mockDb.maintenanceRecord.findFirst.mockResolvedValue({
+                id: 'mr-1',
+                companyId: 'company-1',
+                status: 'PENDING',
+                performedById: 'user-1',
+                part: { system: { facilityId: 'facility-1' } },
+            });
+            mockDb.document.create.mockResolvedValue({ id: 'doc-1', filePath: 'private-key' });
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { maintenanceRecordId: 'mr-1' },
+            } as any);
+            (req as any).file = {
+                originalname: 'inspection.docx',
+                mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                size: 8,
+                buffer: Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00]),
+            };
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(201);
+            expect(storageMocks.upload).toHaveBeenCalled();
+            expect(mockDb.document.create).toHaveBeenCalled();
+        });
+
         it('returns 400 when no file is uploaded', async () => {
             const req = createMockReq({
                 user: createMockUser(),

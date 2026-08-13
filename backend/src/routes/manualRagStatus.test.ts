@@ -329,6 +329,47 @@ describe('manual RAG durable status routes', () => {
         }));
     });
 
+    it('keeps an unscanned document out of RAG and clears stale index counters', async () => {
+        const { db } = database();
+        db.document.findFirst.mockResolvedValue(manual({
+            malwareScanStatus: 'NOT_SCANNED',
+            ragStatus: 'FAILED',
+            ragChunkCount: 4,
+            ragPageCount: 2,
+            ragQueuedAt: new Date('2026-07-29T08:00:00.000Z'),
+            ragStartedAt: new Date('2026-07-29T08:01:00.000Z'),
+            ragIndexedAt: new Date('2026-07-29T08:02:00.000Z'),
+        }));
+        mocks.getTenantPrisma.mockReturnValue(db);
+        const res = response();
+
+        await routeHandler('post', '/:id/rag-retry')({
+            user: user(),
+            params: { id: 'manual-1' },
+        }, res);
+
+        expect(res.statusCode).toBe(409);
+        expect(res.body).toEqual({
+            error: {
+                code: 'MANUAL_MALWARE_SCAN_REQUIRED',
+                message: 'Document must pass malware scanning before indexing',
+            },
+        });
+        expect(db.document.updateMany).toHaveBeenCalledWith({
+            where: { id: 'manual-1' },
+            data: {
+                ragStatus: 'NOT_INDEXED',
+                ragLastAttemptErrorCode: 'MALWARE_SCAN_REQUIRED',
+                ragChunkCount: 0,
+                ragPageCount: null,
+                ragQueuedAt: null,
+                ragStartedAt: null,
+                ragIndexedAt: null,
+            },
+        });
+        expect(mocks.scheduleDocumentProcessing).not.toHaveBeenCalled();
+    });
+
     it('rejects retry while a recent QUEUED attempt is still active', async () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date('2026-07-29T10:00:00.000Z'));

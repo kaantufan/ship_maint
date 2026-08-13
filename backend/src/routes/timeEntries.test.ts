@@ -1,0 +1,151 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { UserRole } from '@prisma/client';
+import { createMockReq, createMockRes, createMockUser } from '../__tests__/helpers';
+
+const database = {
+  user: { findMany: vi.fn() },
+};
+
+vi.mock('../middleware', () => ({
+  authenticate: (_req: unknown, _res: unknown, next: () => void) => next(),
+  requireRole: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
+vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: vi.fn(() => database) }));
+vi.mock('../config/logger', () => ({
+  default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
+}));
+vi.mock('../services/timeEntryService', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../services/timeEntryService')>();
+  return {
+    ...actual,
+    startTimer: vi.fn(),
+    stopTimer: vi.fn(),
+    getActiveTimer: vi.fn(),
+    getTimeEntriesByWorkOrder: vi.fn(),
+    calculateWorkOrderCosts: vi.fn(),
+    getTimeEntryById: vi.fn(),
+    updateTimeEntry: vi.fn(),
+    deleteTimeEntry: vi.fn(),
+    getTimeEntriesByDateRange: vi.fn(),
+  };
+});
+
+import router from './timeEntries';
+import * as service from '../services/timeEntryService';
+
+function handler(method: string, path: string) {
+  const layer = (router as any).stack.find((entry: any) =>
+    entry.route?.path === path && entry.route.methods[method]
+  );
+  if (!layer) throw new Error(`Missing route ${method} ${path}`);
+  return layer.route.stack.at(-1).handle;
+}
+
+function request(overrides: Record<string, any> = {}) {
+  return createMockReq({
+    user: createMockUser({ role: UserRole.MANAGER }),
+    ...overrides,
+  });
+}
+
+describe('time-entry route scope propagation', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (service.startTimer as any).mockResolvedValue({ id: 'entry-1', workOrderId: 'wo-1' });
+    (service.getActiveTimer as any).mockResolvedValue({ id: 'entry-1', workOrderId: 'wo-1', startTime: new Date() });
+    (service.stopTimer as any).mockResolvedValue({ id: 'entry-1', endTime: new Date() });
+    (service.getTimeEntriesByWorkOrder as any).mockResolvedValue([]);
+    (service.calculateWorkOrderCosts as any).mockResolvedValue({ totalCost: 0 });
+    (service.getTimeEntryById as any).mockResolvedValue({ id: 'entry-1', userId: 'user-1', workOrderId: 'wo-1' });
+    (service.updateTimeEntry as any).mockResolvedValue({ id: 'entry-1' });
+    (service.deleteTimeEntry as any).mockResolvedValue({ id: 'entry-1' });
+    (service.getTimeEntriesByDateRange as any).mockResolvedValue([]);
+    database.user.findMany.mockResolvedValue([]);
+  });
+
+  it('passes the authenticated actor and tenant scope through timer start and stop', async () => {
+    const startReq = request({ params: { id: 'wo-1' }, body: { hourlyRate: 35 } });
+    const startRes = createMockRes();
+    await handler('post', '/work-orders/:id/timer/start')(startReq, startRes);
+    expect(startRes.body.success).toBe(true);
+    expect(service.startTimer).toHaveBeenCalledWith(database, {
+      workOrderId: 'wo-1', userId: 'user-1', hourlyRate: 35, companyId: 'company-1',
+    });
+
+    const stopReq = request({ params: { id: 'wo-1' } });
+    const stopRes = createMockRes();
+    await handler('post', '/work-orders/:id/timer/stop')(stopReq, stopRes);
+    expect(stopRes.body.success).toBe(true);
+    expect(service.getActiveTimer).toHaveBeenCalledWith(database, 'user-1', 'company-1', stopReq.user);
+    expect(service.stopTimer).toHaveBeenCalledWith(database, {
+      timeEntryId: 'entry-1', companyId: 'company-1',
+    }, stopReq.user);
+  });
+
+  it('passes actor scope through work-order entry and active-timer reads', async () => {
+    const workReq = request({ params: { id: 'wo-1' } });
+    const workRes = createMockRes();
+    await handler('get', '/work-orders/:id/time-entries')(workReq, workRes);
+    expect(workRes.body.success).toBe(true);
+    expect(service.getTimeEntriesByWorkOrder).toHaveBeenCalledWith(database, 'wo-1', 'company-1', workReq.user);
+    expect(service.calculateWorkOrderCosts).toHaveBeenCalledWith(database, 'wo-1', 'company-1', undefined, workReq.user);
+
+    const activeReq = request();
+    const activeRes = createMockRes();
+    await handler('get', '/time-entries/active')(activeReq, activeRes);
+    expect(activeRes.body.data.hasActiveTimer).toBe(true);
+    expect(service.getActiveTimer).toHaveBeenCalledWith(database, 'user-1', 'company-1', activeReq.user);
+  });
+
+  it('passes actor scope through entry update and deletion', async () => {
+    const updateReq = request({
+      params: { id: 'entry-1' },
+      body: { startTime: '2026-08-01T08:00:00.000Z', endTime: '2026-08-01T09:00:00.000Z', hourlyRate: 25 },
+    });
+    const updateRes = createMockRes();
+    await handler('put', '/time-entries/:id')(updateReq, updateRes);
+    expect(updateRes.body.success).toBe(true);
+    expect(service.getTimeEntryById).toHaveBeenCalledWith(database, 'entry-1', 'company-1', updateReq.user);
+    expect(service.updateTimeEntry).toHaveBeenCalledWith(database, 'entry-1', 'company-1', expect.objectContaining({ hourlyRate: 25 }), updateReq.user);
+
+    const deleteReq = request({ params: { id: 'entry-1' } });
+    const deleteRes = createMockRes();
+    await handler('delete', '/time-entries/:id')(deleteReq, deleteRes);
+    expect(deleteRes.body.success).toBe(true);
+    expect(service.deleteTimeEntry).toHaveBeenCalledWith(database, 'entry-1', 'company-1', deleteReq.user);
+  });
+
+  it('keeps cost, stop-by-id, and summary queries inside actor scope', async () => {
+    const costsReq = request({ params: { id: 'wo-1' }, query: { currency: 'EUR' } });
+    const costsRes = createMockRes();
+    await handler('get', '/work-orders/:id/time-entries/costs')(costsReq, costsRes);
+    expect(costsRes.body.success).toBe(true);
+    expect(service.calculateWorkOrderCosts).toHaveBeenCalledWith(database, 'wo-1', 'company-1', 'EUR', costsReq.user);
+    expect(service.getTimeEntriesByWorkOrder).toHaveBeenCalledWith(database, 'wo-1', 'company-1', costsReq.user);
+
+    const stopReq = request({ params: { id: 'entry-1' } });
+    const stopRes = createMockRes();
+    await handler('post', '/time-entries/:id/stop')(stopReq, stopRes);
+    expect(stopRes.body.success).toBe(true);
+    expect(service.stopTimer).toHaveBeenCalledWith(database, { timeEntryId: 'entry-1', companyId: 'company-1' }, stopReq.user);
+
+    const summaryReq = request({ query: { startDate: '2026-08-01', endDate: '2026-08-02' } });
+    const summaryRes = createMockRes();
+    await handler('get', '/time-entries/user/summary')(summaryReq, summaryRes);
+    expect(summaryRes.body.success).toBe(true);
+    expect(service.getTimeEntriesByDateRange).toHaveBeenCalledWith(
+      database, 'user-1', 'company-1', new Date('2026-08-01'), new Date('2026-08-02'), summaryReq.user,
+    );
+  });
+
+  it('maps facility scope failures to the canonical forbidden response', async () => {
+    (service.startTimer as any).mockRejectedValue(new service.TimeEntryAccessError());
+    const req = request({ params: { id: 'wo-1' } });
+    const res = createMockRes();
+
+    await handler('post', '/work-orders/:id/timer/start')(req, res);
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body.error.code).toBe('FORBIDDEN');
+  });
+});
