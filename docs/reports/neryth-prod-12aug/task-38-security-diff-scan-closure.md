@@ -2,8 +2,8 @@
 
 - Base: `a6e9ad24cc10c7eddc79c5607b00a7fc3ddd5054`
 - Target: `53aa1b31b0894869d32f7d2f15c1db37b66a7dd8`
-- Final remediation implementation: `1356eb9fef93a4547819d1cccffa6ddc1dc302ea`
-- Status: `SCAN_COMPLETE / FINDINGS_CODE_CLOSED / RELEASE_RUNTIME_BLOCKED`
+- Final remediation implementation: `14efdd674b57d282a1585b3059f91cc2099481d2`
+- Status: `SCAN_COMPLETE / FINDINGS_CODE_CLOSED / LOCAL_RUNTIME_PASS / EXTERNAL_RELEASE_BLOCKED`
 
 ## Coverage and artifact integrity
 
@@ -40,6 +40,9 @@ Canonical artifact SHA-256 values:
    lifetime over one hour. The exact regression matrix passed 14/14 and the
    independent SPEC/SECURITY/QUALITY re-gate passed.
 
-These findings are code-closed. This report does not claim a production
-approval, live PostgreSQL/browser/provider execution, PDF runtime success or
+These findings are code-closed. Exact `14efdd6` subsequently passed the complete
+local guarded PostgreSQL/browser/AI envelope (211/211, zero skips, app-role and
+cleanup-zero) and a non-root, network-disabled, read-only production-image PDF
+smoke. This report still does not claim a production approval, live external
+provider, physical device/store, production-like backup/restore/rollback or
 release readiness.

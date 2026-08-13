@@ -2,13 +2,17 @@
 
 **Scope:** `Neryth_prod_12Aug`
 
-**Final implementation checkpoint:** `1356eb9fef93a4547819d1cccffa6ddc1dc302ea`
+**Final implementation checkpoint:** `14efdd674b57d282a1585b3059f91cc2099481d2`
+
+**Guarded all-suite checkpoint:** `14efdd674b57d282a1585b3059f91cc2099481d2`
+
+**Local 100-VU regression checkpoint:** `ca07aa3b67e625966ee2808167aef20c9862ac7d`
 
 **Full frontend coverage checkpoint:** `c84c0123085705a8ef90cc7b15d7924be7dd1a26`
 
-**Branch:** `codex/Neryth_prod_12Aug-final-candidate`
+**Branch:** `codex/Neryth_prod_12Aug`
 
-**Current product worktree:** clean `017c5cab88fe43e9338c72baceb30d7d68dcbc32`
+**Candidate worktree:** clean `14efdd674b57d282a1585b3059f91cc2099481d2`
 
 **Decision:** `NOT_PROD_READY` / `APPROVAL_FORBIDDEN`
 **Approval artifact:** not created.
@@ -31,7 +35,7 @@
 - Frontend full suite passed 142 files / 2,678 tests. Immutable plan-base
   coverage passed at 1,771/1,875 changed lines (94.45%); every per-file
   threshold and the anti-gaming gate passed.
-- Manifest collection is 43 groups / 210 titles: focused 5, browser full 47,
+- Manifest collection is 43 groups / 211 titles: focused 5, browser full 48,
   isolation 120 and AI/RAG 38; expected skips are zero.
 - Bootstrap security tests passed 23/23. Owner and app database passwords are
   absent from command argv; the app role is designed as non-owner,
@@ -44,29 +48,41 @@
   vulnerabilities.
 - Puppeteer is pinned to `25.3.0`; the locked `@puppeteer/browsers@3.0.6`
   graph contains no `extract-zip`. The offline clean install and production
-  audit reported zero vulnerabilities. The selected PDF and dependency
-  security contracts passed; positive Chromium rendering remains explicitly
-  unproven until the container smoke below.
+  audit reported zero vulnerabilities. `eaa2dbb` repaired the backend image's
+  shared-package and production Prisma CLI layout; `14efdd6` added the Alpine
+  Chromium crashpad boundary. The exact production Dockerfile built as a
+  non-root image and the network-disabled/read-only container generated a
+  33,413-byte, one-page PDF with `%PDF-` magic and a Turkish text readback.
+  Image ID was
+  `sha256:3096058966e17aebb34f1eaf24ab14ac2abf00aa55613927ea81304907928f37`;
+  the 0600 local artifact is
+  `/private/tmp/neryth-pdf-smoke.G3cWwH/smoke.pdf`, SHA-256
+  `f8a31a20ded6d6c181936d7d7044ebef29059357367a22774638961444b41578`.
 - At final implementation content, the approval/deploy regression matrix passed
   14/14 and the operational security matrix passed 176/176. Approvals issued
   more than five minutes in the future or valid for more than one hour are
   rejected; the prepared-image mismatch test now crosses the real signed
   verifier boundary and accepts only the exact digest-mismatch error.
+- Exact `14efdd6` guarded acceptance passed focused 5/5, browser 48/48,
+  PostgreSQL isolation 120/120 and AI/RAG 38/38 with zero skips. It applied all
+  63 migrations, proved pending-zero and a non-owner/non-super/non-BYPASSRLS
+  app role, and ended with global fixture zero plus zero owned
+  containers/volumes/ports/PIDs/temp files.
+- The `ca07aa3` local release-100vu envelope completed 30,000 scheduled reads at
+  100 RPS for five minutes across 100 identities and 11 facilities: dropped=0,
+  failure rate=0, HTTP 429=0 and p95=11.978 ms. This is regression evidence,
+  not a production capacity or SLA result.
 
 ## What is not proven
 
-1. Exact-final backend full coverage outside the listener-restricted sandbox;
-   the restricted run passed 4,542 tests, skipped 121 and produced 51
-   listener-`EPERM`/timeout failures.
+1. A fresh immutable backend coverage-policy receipt after the final PDF and
+   image-build changes; their focused tests and exact Docker build passed.
 2. Exact-final mobile/Zapier dependency audits with registry access.
-3. Real Docker PostgreSQL 63 migrations, app-role attestation, all 120
-   isolation titles, 38 AI/RAG titles and global-zero cleanup.
-4. Exact-final 47/47 Chromium run with zero skips and cleanup zero.
-5. Mobile emulator/physical-device convergence, signed artifacts and stores.
-6. 100-VU capacity/fault evidence and a production-like staging
+3. Mobile emulator/physical-device convergence, signed artifacts and stores.
+4. Production capacity/fault evidence and a production-like staging
    backup/restore/rollback/provider/Sentry/WAF rehearsal.
-7. A containerized Chromium/PDF smoke proving Puppeteer 25 against the pinned
-   Sparticuz Chromium artifact.
+5. Live provider delivery/outage recovery and an approved malware-scanner
+   state writer. The local AI gate uses a deterministic guarded provider.
 
 ## Human Owner no-cost closure runbook
 
@@ -139,7 +155,7 @@ npm run test:release:rehearsal -- \
 
 Required terminal markers:
 
-- focused `5/5`, full browser `47/47`, isolation `120/120`, AI/RAG `38/38`;
+- focused `5/5`, full browser `48/48`, isolation `120/120`, AI/RAG `38/38`;
 - `skipped=0` in every verifier receipt;
 - app role: superuser/bypassRLS/create/owner flags all false;
 - 63 migrations and second deploy `pending0`;
