@@ -224,8 +224,8 @@ describe('disconnectPersonnelSockets', () => {
     it('replaces stale principal indexes when the same socket id is re-authenticated', () => {
         const socket = createSocket('socket-reused');
         socketMocks.io.sockets.sockets.set(socket.id, socket);
-        _trackConnectedSocketForTesting(socket as any, authData('old-user'));
-        _trackConnectedSocketForTesting(socket as any, authData('new-user'));
+        _trackConnectedSocketForTesting(socket as never, authData('old-user'));
+        _trackConnectedSocketForTesting(socket as never, authData('new-user'));
 
         expect(disconnectPersonnelSockets(
             'company-1',

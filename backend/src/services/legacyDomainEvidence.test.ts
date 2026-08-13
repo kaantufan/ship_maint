@@ -6,6 +6,7 @@ import {
   UserRole,
   WorkOrderStatus,
 } from '@prisma/client';
+import type { TenantPrismaClient } from '../config/tenantPrisma';
 
 const { tenantDbMock, accessibleFacilityIdsMock, resolveWorkOrderParentMock } = vi.hoisted(() => ({
   tenantDbMock: { survey: { findFirst: vi.fn() } },
@@ -46,10 +47,10 @@ import {
   TimeEntryAccessError,
 } from './timeEntryService';
 
-function transactionalDb(tx: Record<string, any>) {
+function transactionalDb<T extends object>(tx: T): TenantPrismaClient {
   return {
-    $transaction: vi.fn(async (callback: (client: any) => unknown) => callback(tx)),
-  } as any;
+    $transaction: vi.fn(async (callback: (client: T) => unknown) => callback(tx)),
+  } as unknown as TenantPrismaClient;
 }
 
 describe('certificate renewal lineage', () => {
@@ -102,7 +103,9 @@ describe('certificate renewal lineage', () => {
 
   it('returns a tenant-scoped certificate with renewal relations', async () => {
     const certificate = { ...existing, expiryDate: new Date('2028-01-01') };
-    const database = { certificate: { findFirst: vi.fn().mockResolvedValue(certificate) } } as any;
+    const database = {
+      certificate: { findFirst: vi.fn().mockResolvedValue(certificate) },
+    } as unknown as TenantPrismaClient;
 
     await expect(getCertificateById(database, existing.id, 'company-1')).resolves.toMatchObject({
       id: existing.id, calculatedStatus: CertificateStatus.ACTIVE,
@@ -129,7 +132,7 @@ describe('compliance evidence truthfulness', () => {
         update: vi.fn().mockResolvedValue(updated),
       },
       document: { findFirst: vi.fn().mockResolvedValue({ id: 'document-1' }) },
-    } as any;
+    } as unknown as TenantPrismaClient;
 
     await expect(updateCheckStatus('check-1', {
       status: 'compliant', evidence: 'Signed inspection', evidenceDocumentId: 'document-1',
@@ -140,7 +143,9 @@ describe('compliance evidence truthfulness', () => {
   });
 
   it('rejects missing compliant evidence and unjustified not-applicable status', async () => {
-    const database = { complianceCheck: { findUnique: vi.fn().mockResolvedValue(updated) } } as any;
+    const database = {
+      complianceCheck: { findUnique: vi.fn().mockResolvedValue(updated) },
+    } as unknown as TenantPrismaClient;
     await expect(updateCheckStatus('check-1', { status: 'compliant' }, 'user-1', 'company-1', database))
       .rejects.toMatchObject({ code: 'COMPLIANCE_EVIDENCE_REQUIRED' });
     await expect(updateCheckStatus('check-1', { status: 'not_applicable' }, 'user-1', 'company-1', database))
@@ -158,7 +163,7 @@ describe('compliance evidence truthfulness', () => {
         { status: 'not_assessed', evidenceDocumentId: null, evidenceDocument: null },
         { status: 'not_applicable', evidenceDocumentId: null, evidenceDocument: null },
       ]) },
-    } as any;
+    } as unknown as TenantPrismaClient;
 
     await expect(calculateCompliancePercentage('framework-1', 'facility-1', 'company-1', database))
       .resolves.toMatchObject({
@@ -278,7 +283,9 @@ describe('time entry tenant and facility scope', () => {
 
   it('filters date-range reads to the actor accessible facilities', async () => {
     accessibleFacilityIdsMock.mockResolvedValue(['facility-1', 'facility-2']);
-    const database = { timeEntry: { findMany: vi.fn().mockResolvedValue([{ id: 'entry-1' }]) } } as any;
+    const database = {
+      timeEntry: { findMany: vi.fn().mockResolvedValue([{ id: 'entry-1' }]) },
+    } as unknown as TenantPrismaClient;
     const actor = { id: 'manager-1', companyId: 'company-1', role: UserRole.MANAGER };
 
     await expect(getTimeEntriesByDateRange(
@@ -294,7 +301,9 @@ describe('time entry tenant and facility scope', () => {
 
   it('authorizes an active timer through the work-order parent boundary', async () => {
     const activeTimer = { id: 'entry-1', workOrderId: 'wo-1' };
-    const database = { timeEntry: { findFirst: vi.fn().mockResolvedValue(activeTimer) } } as any;
+    const database = {
+      timeEntry: { findFirst: vi.fn().mockResolvedValue(activeTimer) },
+    } as unknown as TenantPrismaClient;
     const actor = { id: 'tech-1', companyId: 'company-1', role: UserRole.TECHNICIAN };
 
     await expect(getActiveTimer(database, 'tech-1', 'company-1', actor)).resolves.toEqual(activeTimer);
@@ -303,7 +312,9 @@ describe('time entry tenant and facility scope', () => {
 
   it('normalizes a parent-scope rejection to the time-entry access contract', async () => {
     const activeTimer = { id: 'entry-1', workOrderId: 'wo-other' };
-    const database = { timeEntry: { findFirst: vi.fn().mockResolvedValue(activeTimer) } } as any;
+    const database = {
+      timeEntry: { findFirst: vi.fn().mockResolvedValue(activeTimer) },
+    } as unknown as TenantPrismaClient;
     const actor = { id: 'tech-1', companyId: 'company-1', role: UserRole.TECHNICIAN };
     resolveWorkOrderParentMock.mockRejectedValue(new Error('hidden scope detail'));
 

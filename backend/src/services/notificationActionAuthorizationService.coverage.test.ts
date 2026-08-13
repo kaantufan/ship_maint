@@ -1,5 +1,6 @@
 import { UserRole } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TenantPrismaClient } from '../config/tenantPrisma';
 
 const scope = vi.hoisted(() => ({ assertEntityFacilityAccess: vi.fn(), resolveWorkOrderParent: vi.fn() }));
 vi.mock('./facilityScopeService', () => ({
@@ -13,12 +14,18 @@ const actor = { id: 'manager-1', companyId: 'company-1', role: UserRole.MANAGER 
 const PO_ID = '22222222-2222-4222-8222-222222222222';
 const REQUEST_ID = '33333333-3333-4333-8333-333333333333';
 
-function tenant(metadata: unknown) {
+type NotificationActionTestDb = {
+  notification: { findFirst: ReturnType<typeof vi.fn> };
+  materialRequest: { findFirst: ReturnType<typeof vi.fn> };
+  purchaseOrder: { findFirst: ReturnType<typeof vi.fn> };
+};
+
+function tenant(metadata: unknown): NotificationActionTestDb & TenantPrismaClient {
   return {
     notification: { findFirst: vi.fn().mockResolvedValue({ id: 'notification-1', userId: actor.id, companyId: actor.companyId, type: 'ACTION', metadata }) },
     materialRequest: { findFirst: vi.fn() },
     purchaseOrder: { findFirst: vi.fn() },
-  } as any;
+  } as unknown as NotificationActionTestDb & TenantPrismaClient;
 }
 
 describe('notification action authorization branch coverage', () => {

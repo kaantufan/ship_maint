@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
+import type { TenantPrismaClient } from '../config/tenantPrisma';
 import {
   createDocumentRevision,
   DocumentEvidenceError,
@@ -27,7 +28,16 @@ const input = {
   fileSize: 512,
 };
 
-function tx(overrides: Record<string, any> = {}) {
+type DocumentRevisionTx = {
+  $queryRaw: ReturnType<typeof vi.fn>;
+  document: {
+    findFirst: ReturnType<typeof vi.fn>;
+    create: ReturnType<typeof vi.fn>;
+  };
+  user: { findFirst: ReturnType<typeof vi.fn> };
+};
+
+function tx(overrides: Partial<DocumentRevisionTx> = {}): DocumentRevisionTx {
   return {
     $queryRaw: vi.fn().mockResolvedValue([{ id: original.id }]),
     document: {
@@ -44,10 +54,10 @@ function tx(overrides: Record<string, any> = {}) {
   };
 }
 
-function db(client: Record<string, any>) {
+function db(client: DocumentRevisionTx): TenantPrismaClient {
   return {
-    $transaction: vi.fn(async (callback: (transaction: any) => unknown) => callback(client)),
-  } as any;
+    $transaction: vi.fn(async (callback: (transaction: DocumentRevisionTx) => unknown) => callback(client)),
+  } as unknown as TenantPrismaClient;
 }
 
 describe('createDocumentRevision', () => {
@@ -91,7 +101,7 @@ describe('createDocumentRevision', () => {
     ['unassigned actor', { user: { findFirst: vi.fn().mockResolvedValue({ role: UserRole.TECHNICIAN, facilityAssignments: [] }) } }, 'DOCUMENT_REVISION_FACILITY_FORBIDDEN'],
   ])('rejects %s', async (_label, overrides, code) => {
     await expect(createDocumentRevision(
-      db(tx(overrides as Record<string, any>)), 'company-1', original.id, input,
+      db(tx(overrides as Partial<DocumentRevisionTx>)), 'company-1', original.id, input,
     )).rejects.toMatchObject({ code });
   });
 });

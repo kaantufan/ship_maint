@@ -1,6 +1,13 @@
 import { EventEmitter } from 'node:events';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+type MockIncomingResponse = {
+  statusCode: number;
+  socket: { remoteAddress: string };
+  resume: ReturnType<typeof vi.fn>;
+  destroy: ReturnType<typeof vi.fn>;
+};
+
 const mocks = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('node:https', () => ({ default: { request: mocks.request } }));
 
@@ -69,7 +76,7 @@ describe('safe outbound request fail-closed branches', () => {
 
   it('rejects peer rebinding and wraps generic network errors without double settlement', async () => {
     const rebound = requestDouble();
-    mocks.request.mockImplementationOnce((_options: unknown, callback: (value: any) => void) => {
+    mocks.request.mockImplementationOnce((_options: unknown, callback: (value: MockIncomingResponse) => void) => {
       queueMicrotask(() => callback({ statusCode: 200, socket: { remoteAddress: '10.0.0.1' }, resume: vi.fn(), destroy: vi.fn() }));
       return rebound;
     });
