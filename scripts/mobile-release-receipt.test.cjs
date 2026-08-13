@@ -13,6 +13,7 @@ const boundaryModule = require('./check-mobile-protocol-boundary.cjs');
 const boundary = boundaryModule.auditBoundary(root);
 const expectedSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
 const script = path.join(root, 'scripts/mobile-release-receipt.cjs');
+const safeTemporaryRoot = fs.realpathSync(os.tmpdir());
 
 function commandResults() {
   return receipt.COMMANDS.map((entry) => ({
@@ -53,7 +54,7 @@ test('receipt rejects wrong SHA before its clean-tree guard', () => {
 test('receipt rejects Node24, dirty input, unsafe lockfiles and symlink outputs', () => {
   assert.throws(() => receipt.assertNodeVersion('24.0.0'), /22\.13/);
   assert.throws(() => receipt.assertCleanStatus(' M mobile/src/api/client.ts\n'), /clean/);
-  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-receipt-'));
+  const temporary = fs.mkdtempSync(path.join(safeTemporaryRoot, 'neryth-receipt-'));
   try {
     assert.throws(() => receipt.lockfileEvidence(path.join(temporary, 'missing.json')), /ENOENT/);
     const target = path.join(temporary, 'target.json');
@@ -67,6 +68,25 @@ test('receipt rejects Node24, dirty input, unsafe lockfiles and symlink outputs'
     assert.equal(fs.statSync(output).mode & 0o777, 0o600);
     assert.throws(() => receipt.writeReceiptOutput(output, {}));
   } finally { fs.rmSync(temporary, { recursive: true, force: true }); }
+});
+
+test('receipt rejects a symlink in any output ancestor component', () => {
+  const temporary = fs.mkdtempSync(path.join(safeTemporaryRoot, 'neryth-receipt-ancestor-'));
+  try {
+    const real = path.join(temporary, 'real');
+    const subdirectory = path.join(real, 'sub');
+    fs.mkdirSync(subdirectory, { recursive: true });
+    const alias = path.join(temporary, 'alias');
+    fs.symlinkSync(real, alias);
+
+    assert.throws(
+      () => receipt.writeReceiptOutput(path.join(alias, 'sub', 'receipt.json'), { ok: true }),
+      /ancestor|unsafe/,
+    );
+    assert.equal(fs.existsSync(path.join(subdirectory, 'receipt.json')), false);
+  } finally {
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
 });
 
 test('receipt rejects altered server/shared SHA and exact lock evidence', () => {

@@ -32,11 +32,24 @@ function assertLockfile(input) {
 function readLockfile(file, root = ROOT, expectedSha) { const before = fs.lstatSync(file); if (!before.isFile() || before.isSymbolicLink()) throw new Error('Mobile receipt lockfile evidence is unsafe or absent'); const descriptor = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); let bytes; try { const opened = fs.fstatSync(descriptor); if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) throw new Error('Mobile receipt lockfile changed while opening'); bytes = fs.readFileSync(descriptor); } finally { fs.closeSync(descriptor); } const after = fs.lstatSync(file); if (after.dev !== before.dev || after.ino !== before.ino || after.isSymbolicLink()) throw new Error('Mobile receipt lockfile changed while reading'); const value = { exists: true, isFile: true, isSymbolicLink: false, sha256: sha256(bytes) }; assertLockfile(value); const relative = path.relative(root, file); if (expectedSha) { const committed = git(root, ['show', `${expectedSha}:${relative}`], 'buffer'); if (!bytes.equals(committed)) throw new Error(`Mobile receipt lockfile differs from ${expectedSha}`); } const parsed = JSON.parse(bytes); if (parsed.lockfileVersion !== 3) throw new Error('Mobile receipt requires lockfileVersion 3'); return { evidence: { path: relative, sha256: value.sha256 }, parsed }; }
 function lockfileEvidence(file, root = ROOT, expectedSha) { return readLockfile(file, root, expectedSha).evidence; }
 function assertSafeReceiptOutput(input) { if (!input || !input.isFile || input.isSymbolicLink) throw new Error('Mobile receipt output must be a regular non-symlink file'); }
+function assertSafeOutputAncestors(output) {
+  const parentPath = path.dirname(output);
+  const parsed = path.parse(parentPath);
+  let current = parsed.root;
+  const components = parentPath.slice(parsed.root.length).split(path.sep).filter(Boolean);
+
+  const rootStat = fs.lstatSync(current);
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw new Error('Mobile receipt output ancestor is unsafe');
+  for (const component of components) {
+    current = path.join(current, component);
+    const stat = fs.lstatSync(current);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Mobile receipt output ancestor is unsafe');
+  }
+  return { parentPath, parent: fs.lstatSync(parentPath) };
+}
 function writeReceiptOutput(output, value) {
   if (!path.isAbsolute(output)) throw new Error('Mobile receipt output must be absolute');
-  const parentPath = path.dirname(output); const resolvedParent = fs.realpathSync(parentPath); if (resolvedParent !== fs.realpathSync(path.resolve(parentPath))) throw new Error('Mobile receipt output parent is unsafe');
-  const parent = fs.lstatSync(parentPath);
-  if (!parent.isDirectory() || parent.isSymbolicLink()) throw new Error('Mobile receipt output path is unsafe');
+  const { parentPath, parent } = assertSafeOutputAncestors(output);
   const descriptor = fs.openSync(output, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
   let opened; try { opened = fs.fstatSync(descriptor); assertSafeReceiptOutput({ isFile: opened.isFile(), isSymbolicLink: false }); if ((opened.mode & 0o777) !== 0o600) throw new Error('Mobile receipt output mode is unsafe'); fs.writeFileSync(descriptor, `${JSON.stringify(value)}\n`); fs.fsyncSync(descriptor); const parentAfter = fs.lstatSync(parentPath); if (parentAfter.dev !== parent.dev || parentAfter.ino !== parent.ino) throw new Error('Mobile receipt output parent changed while writing'); } finally { fs.closeSync(descriptor); }
   const final = fs.lstatSync(output); if (!final.isFile() || final.isSymbolicLink() || final.dev !== opened.dev || final.ino !== opened.ino) throw new Error('Mobile receipt output changed while writing');
