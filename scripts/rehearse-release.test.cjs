@@ -520,7 +520,8 @@ test('guarded launcher source keeps one owned lifecycle and production artifact 
   assert.match(source, /verify-zero/);
   assert.match(source, /status --porcelain --untracked-files=all/);
   assert.match(source, /restart_attested_backend[\s\S]*terminate_attested_pid[\s\S]*start_backend/);
-  assert.match(source, /if \[\[ "\$SUITE" == focused \|\| "\$SUITE" == all \]\][\s\S]*run_playwright_phase focused[\s\S]*reset_fixture[\s\S]*restart_attested_backend[\s\S]*run_playwright_phase full/);
+  assert.match(source, /reset_fixture\(\)[\s\S]*stop_attested_backend[\s\S]*purge_owned_immutable_fixture_rows[\s\S]*start_backend/);
+  assert.match(source, /if \[\[ "\$SUITE" == focused \|\| "\$SUITE" == all \]\][\s\S]*run_playwright_phase focused[\s\S]*reset_fixture[\s\S]*run_playwright_phase full/);
   assert.match(source, /write_preload_control[\s\S]*flag:"wx"/);
   assert.match(source, /write_backend_manifest[\s\S]*backendPid:Number\(process\.env\.BACKEND_PID\)/);
   assert.match(source, /start_backend[\s\S]*write_preload_control[\s\S]*write_backend_manifest/);
@@ -593,9 +594,35 @@ test('guarded PostgreSQL release phases expose only the attested non-owner app U
   assert.match(source, /OWNER_MIGRATION_PENDING0 migration_directories=63/);
   assert.match(source, /unset POSTGRES_USER POSTGRES_PASSWORD OWNER_DATABASE_URL OWNER_DIRECT_URL/);
   assert.match(source, /CURRENT_USER.*rolsuper.*rolbypassrls.*rolcreatedb.*rolcreaterole.*table_owner/s);
-  assert.ok(
-    source.lastIndexOf('DATABASE_URL="$OWNER_DATABASE_URL"') < source.indexOf('unset POSTGRES_USER POSTGRES_PASSWORD OWNER_DATABASE_URL OWNER_DIRECT_URL'),
-    'owner URL use must end before runtime and test processes become reachable',
+  assert.match(
+    source,
+    /purge_owned_immutable_fixture_rows\(\)[\s\S]*LOCK TABLE "mobile_change_events" IN ACCESS EXCLUSIVE MODE[\s\S]*triggerBefore[\s\S]*ALTER TABLE "mobile_change_events" DISABLE TRIGGER "mobile_change_event_immutable_trigger"[\s\S]*ALTER TABLE "mobile_change_events" ENABLE TRIGGER "mobile_change_event_immutable_trigger"/,
+    'immutable fixture evidence must be removed only by the guarded owner transaction',
+  );
+  assert.match(
+    source,
+    /purge_owned_immutable_fixture_rows\(\)[\s\S]*features\.disposableAuditFixture !== true[\s\S]*features\.runNonce !== runNonce/,
+    'the owner cleanup must re-attest the disposable company nonce',
+  );
+  assert.match(
+    source,
+    /purge_owned_immutable_fixture_rows\(\)[\s\S]*compgen -e[\s\S]*export DATABASE_URL="\$owner_database_url"[\s\S]*node - <<'NODE'/,
+    'the owner credential must reach only the Node child environment, never an env utility argument',
+  );
+  assert.doesNotMatch(
+    source,
+    /env -i[^\n]*DATABASE_URL="\$owner_database_url"/,
+    'the owner credential must not be exposed through process arguments',
+  );
+  assert.doesNotMatch(
+    source,
+    /(?:start_backend|run_playwright_phase|run_vitest_phase)\(\)[\s\S]{0,2500}DATABASE_URL="\$OWNER_DATABASE_URL"/,
+    'the owner URL must never enter backend, browser, or Vitest processes',
+  );
+  assert.match(
+    source,
+    /stop_attested_backend[\s\S]*purge_owned_immutable_fixture_rows[\s\S]*fixture_command cleanup[\s\S]*create_fixture[\s\S]*start_backend/,
+    'fixture reset must quiesce the backend around the guarded owner cleanup',
   );
 
   const environmentNames = [
@@ -695,7 +722,7 @@ test('release-load lifecycle keeps sentinel and tokens out of argv/logs and unde
   assert.match(source, /ACTIVE_LOAD_PROFILE="none"/);
   assert.match(source, /NERYTH_RELEASE_LOAD_PROFILE="\$ACTIVE_LOAD_PROFILE"/);
   assert.match(source, /NERYTH_RELEASE_LOAD_IDENTITIES_HASH="\$RELEASE_LOAD_IDENTITIES_HASH"/);
-  assert.match(source, /ACTIVE_LOAD_PROFILE=release-100vu[\s\S]*reset_fixture[\s\S]*restart_attested_backend[\s\S]*run_release_load_phase/);
+  assert.match(source, /ACTIVE_LOAD_PROFILE=release-100vu[\s\S]*reset_fixture[\s\S]*run_release_load_phase/);
   assert.match(source, /\[\[ "\$runner_exit" == 0 \]\] \|\| return "\$runner_exit"/);
   assert.match(source, /m\.warmupIterations!==500[\s\S]*m\.mainIterations!==30000[\s\S]*m\.main429s!==0/);
   assert.match(source, /s\.requestWindow!=="5m"[\s\S]*s\.schedulerDuration!=="5m10ms"[\s\S]*s\.scheduledRps!==100[\s\S]*s\.requestIterations!==30000/);

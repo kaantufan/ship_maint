@@ -293,6 +293,81 @@ recover_bootstrap_ownership() {
   REDIS_VOLUME="$recovered_redis_volume"
 }
 
+purge_owned_immutable_fixture_rows() {
+  [[ -s "$BOOTSTRAP_PATH" ]] || return 1
+  recover_bootstrap_ownership || return 1
+  local owner_database_url="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/${POSTGRES_DATABASE}?schema=public"
+  local purge_exit=0
+  (
+    local child_path="$PATH"
+    local child_home="${HOME:-}"
+    local child_tmpdir="${TMPDIR:-/tmp}"
+    local env_name=""
+    while IFS= read -r env_name; do
+      unset "$env_name"
+    done < <(compgen -e)
+    export PATH="$child_path" HOME="$child_home" TMPDIR="$child_tmpdir"
+    export DATABASE_URL="$owner_database_url"
+    export AUDIT_COMPANY_ID AUDIT_RUN_NONCE
+    cd "$ROOT_DIR/backend"
+    node - <<'NODE'
+const { PrismaClient } = require('@prisma/client');
+const prisma = new PrismaClient();
+
+(async () => {
+  const companyId = process.env.AUDIT_COMPANY_ID || '';
+  const runNonce = process.env.AUDIT_RUN_NONCE || '';
+  if (!/^codex-audit-[0-9]{14}-[a-f0-9]{8}$/.test(companyId) || !/^[a-f0-9]{64}$/.test(runNonce)) {
+    throw new Error('Immutable fixture cleanup identity is invalid');
+  }
+  const companyIds = [companyId, `${companyId}-workspace`];
+  const deleted = await prisma.$transaction(async (tx) => {
+    const companies = await tx.company.findMany({
+      where: { id: { in: companyIds } },
+      select: { id: true, features: true },
+    });
+    for (const company of companies) {
+      const features = company.features || {};
+      if (features.disposableAuditFixture !== true
+          || features.runNonce !== runNonce
+          || (company.id.endsWith('-workspace') && features.parentCompanyId !== companyId)) {
+        throw new Error('Immutable fixture cleanup ownership attestation failed');
+      }
+    }
+    await tx.$executeRawUnsafe('LOCK TABLE "mobile_change_events" IN ACCESS EXCLUSIVE MODE');
+    const triggerBefore = await tx.$queryRawUnsafe(`
+      SELECT tgenabled
+        FROM pg_trigger
+       WHERE tgrelid = 'public.mobile_change_events'::regclass
+         AND tgname = 'mobile_change_event_immutable_trigger'
+         AND NOT tgisinternal
+    `);
+    if (triggerBefore.length !== 1 || triggerBefore[0].tgenabled !== 'O') {
+      throw new Error('Immutable fixture cleanup trigger precondition failed');
+    }
+    await tx.$executeRawUnsafe('ALTER TABLE "mobile_change_events" DISABLE TRIGGER "mobile_change_event_immutable_trigger"');
+    const result = await tx.mobileChangeEvent.deleteMany({ where: { companyId: { in: companyIds } } });
+    await tx.$executeRawUnsafe('ALTER TABLE "mobile_change_events" ENABLE TRIGGER "mobile_change_event_immutable_trigger"');
+    const triggerAfter = await tx.$queryRawUnsafe(`
+      SELECT tgenabled
+        FROM pg_trigger
+       WHERE tgrelid = 'public.mobile_change_events'::regclass
+         AND tgname = 'mobile_change_event_immutable_trigger'
+         AND NOT tgisinternal
+    `);
+    if (triggerAfter.length !== 1 || triggerAfter[0].tgenabled !== 'O') {
+      throw new Error('Immutable fixture cleanup trigger readback failed');
+    }
+    return result.count;
+  });
+  process.stdout.write(`IMMUTABLE_FIXTURE_PURGE deleted=${deleted}`);
+})().finally(() => prisma.$disconnect());
+NODE
+  ) || purge_exit=$?
+  unset POSTGRES_USER POSTGRES_PASSWORD OWNER_DATABASE_URL OWNER_DIRECT_URL
+  return "$purge_exit"
+}
+
 cleanup_bootstrap_resources() {
   [[ -s "$BOOTSTRAP_PATH" ]] || return 0
   env -i PATH="$PATH" HOME="${HOME:-}" node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" cleanup "$BOOTSTRAP_PATH" || return 1
@@ -394,6 +469,7 @@ cleanup() {
   cleanup_active_process_group || cleanup_failed=1
 
   if [[ "$FIXTURE_CREATED" == 1 && -n "${DATABASE_URL:-}" && -n "${AUDIT_DB_FINGERPRINT:-}" ]]; then
+    purge_owned_immutable_fixture_rows >/dev/null 2>&1 || cleanup_failed=1
     fixture_command cleanup >/dev/null 2>&1 || cleanup_failed=1
     zero_receipt="$(fixture_command verify-zero 2>/dev/null | tail -1)" || cleanup_failed=1
   fi
@@ -744,13 +820,17 @@ start_backend() {
 }
 
 restart_attested_backend() {
+  stop_attested_backend
+  start_backend
+}
+
+stop_attested_backend() {
   terminate_attested_pid "$BACKEND_PID" "$BACKEND_PID_MARKER" "$BACKEND_PORT"
   reap_recorded_pid "$BACKEND_LAUNCH_PID"
   BACKEND_PID=""
   BACKEND_PID_MARKER=""
   BACKEND_LAUNCH_PID=""
   BACKEND_LAUNCH_PID_MARKER=""
-  start_backend
 }
 
 echo "Release rehearsal: start production backend and built SPA"
@@ -1035,9 +1115,12 @@ process.stdout.write([m.mainP95Ms,m.mainFailureRate,m.mainSchedulerPadding,h.os,
 }
 
 reset_fixture() {
+  stop_attested_backend
+  purge_owned_immutable_fixture_rows >/dev/null
   fixture_command cleanup >/dev/null
   env -i PATH="$PATH" HOME="${HOME:-}" docker exec "$REDIS_ID" redis-cli FLUSHDB >/dev/null
   create_fixture
+  start_backend
 }
 
 if [[ "$SUITE" == focused || "$SUITE" == all ]]; then
@@ -1047,8 +1130,6 @@ fi
 if [[ "$SUITE" == all ]]; then
   echo "Release rehearsal phase: fixture-reset"
   reset_fixture
-  echo "Release rehearsal phase: backend-restart"
-  restart_attested_backend
 fi
 if [[ "$SUITE" == full || "$SUITE" == all ]]; then
   echo "Release rehearsal phase: full"
@@ -1087,8 +1168,6 @@ if [[ "$LOAD_PROFILE" == release-100vu ]]; then
   ACTIVE_LOAD_PROFILE=release-100vu
   echo "Release rehearsal phase: release-load-fixture-reset"
   reset_fixture
-  echo "Release rehearsal phase: release-load-backend-restart"
-  restart_attested_backend
   echo "Release rehearsal phase: release-100vu local regression envelope"
   run_release_load_phase
 fi

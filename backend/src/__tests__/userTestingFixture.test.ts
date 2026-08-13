@@ -25,7 +25,6 @@ describe('nonce-bound release fixture source contract', () => {
 
     it('explicitly removes CP4 RESTRICT relations and exposes a global-zero receipt', () => {
         for (const model of [
-            'mobileChangeEvent',
             'mobileSyncOperation',
             'mobileSyncBatch',
             'mobileAttachmentUpload',
@@ -50,6 +49,7 @@ describe('nonce-bound release fixture source contract', () => {
         ]) {
             expect(source).toContain(`tx.${model}.deleteMany`);
         }
+        expect(source).not.toContain('tx.mobileChangeEvent.deleteMany');
         expect(source).toContain("if (mode === 'verify-zero') return verifyZero()");
         expect(source).toContain(
             '[...Object.values(counts), ...Object.values(complianceCounts)].some((count) => count !== 0)',

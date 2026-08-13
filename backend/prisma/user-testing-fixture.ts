@@ -314,7 +314,6 @@ async function cleanup() {
         // relations so production data cannot disappear through a broad
         // Company cascade. The disposable fixture must therefore unwind the
         // child graph explicitly, from event/operation leaves to batches.
-        await tx.mobileChangeEvent.deleteMany({ where: { companyId: { in: companyIds } } });
         await tx.mobileSyncOperation.deleteMany({ where: { companyId: { in: companyIds } } });
         await tx.mobileSyncBatch.deleteMany({ where: { companyId: { in: companyIds } } });
         await tx.mobileAttachmentUpload.deleteMany({ where: { companyId: { in: companyIds } } });
