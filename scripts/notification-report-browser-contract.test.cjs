@@ -14,6 +14,8 @@ test('notification/report browser evidence fails closed under the shared guarded
   assert.match(spec, /requireGuardedAuditEnvironment/);
   assert.match(spec, /attestGuardedAuditRuntime/);
   assert.match(spec, /throw new Error\('Notification\/report browser evidence/);
+  assert.match(spec, /test\.setTimeout\(45_000\)/);
+  assert.doesNotMatch(spec, /test\.setTimeout\((?:[5-9]\d_000|\d{3,}_000)\)/);
 });
 
 test('release manifest still requires both notification/report assertions', () => {

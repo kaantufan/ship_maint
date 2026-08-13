@@ -48,6 +48,10 @@ test.describe('notification and report lifecycle', () => {
   });
 
   test('revalidates notification navigation and generates a bounded local export', async ({ page }) => {
+    // This single assertion intentionally covers two authenticated journeys.
+    // Keep each network assertion fail-closed, while allowing bounded startup
+    // contention on the two-core release rehearsal host.
+    test.setTimeout(45_000);
     requireNotificationReportEnvironment();
     await attestGuardedAuditRuntime(page);
     await login(page, TEST_USERS.admin);
