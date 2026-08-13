@@ -1,4 +1,12 @@
 import { createHash } from 'node:crypto';
+import type {
+    Facility,
+    FacilityAssignment,
+    Shift,
+    ShiftHandover,
+    User,
+} from '@prisma/client';
+import type { TenantPrismaClient } from '../config/tenantPrisma';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../utils/errors';
 
 export type ShiftActor = {
@@ -67,7 +75,47 @@ export class OptimisticLockError extends ShiftConflictError {
     }
 }
 
-type TenantDb = any;
+type ShiftTransaction = Pick<
+    TenantPrismaClient,
+    '$queryRaw' | 'shift' | 'shiftHandover' | 'shiftHandoverAudit' | 'workOrder'
+>;
+
+export type ShiftDb = Pick<
+    TenantPrismaClient,
+    '$transaction' | 'facility' | 'facilityAssignment' | 'shift'
+>;
+
+export type LockedShift = Pick<
+    Shift,
+    | 'id'
+    | 'companyId'
+    | 'facilityId'
+    | 'startsAt'
+    | 'endsAt'
+    | 'timezone'
+    | 'status'
+    | 'version'
+    | 'createdById'
+    | 'createdAt'
+    | 'updatedAt'
+>;
+
+export type PublicHandover = Omit<
+    ShiftHandover,
+    | 'requestFingerprint'
+    | 'acknowledgementRequestFingerprint'
+    | 'idempotencyKey'
+    | 'acknowledgementIdempotencyKey'
+>;
+
+export type HandoverReplay = PublicHandover & { replayed: boolean };
+
+export type ShiftListItem = Shift & { handover: PublicHandover | null };
+
+type AdvisoryLockRow = { lock: string };
+type LockedFacility = Pick<Facility, 'id'>;
+type LockedUser = Pick<User, 'id' | 'role' | 'isActive' | 'deletedAt'>;
+type LockedFacilityAssignment = Pick<FacilityAssignment, 'userId'>;
 
 function assertRole(actor: ShiftActor, roles: Set<string>, code = 'INSUFFICIENT_ROLE'): void {
     if (!roles.has(actor.role)) {
@@ -76,9 +124,16 @@ function assertRole(actor: ShiftActor, roles: Set<string>, code = 'INSUFFICIENT_
 }
 
 function assertPositiveVersion(value: unknown): asserts value is number {
-    if (!Number.isInteger(value) || (value as number) < 1) {
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
         throw new ShiftValidationError('expectedVersion must be a positive integer', 'INVALID_SHIFT_VERSION');
     }
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+    return typeof error === 'object'
+        && error !== null
+        && 'code' in error
+        && error.code === code;
 }
 
 function normalizedIdempotencyKey(value: unknown): string {
@@ -100,14 +155,23 @@ function requestFingerprint(value: Record<string, unknown>): string {
     return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-function publicHandover(handover: any): any {
-    if (!handover) return handover;
-    const publicFields = { ...handover };
-    delete publicFields.requestFingerprint;
-    delete publicFields.acknowledgementRequestFingerprint;
-    delete publicFields.idempotencyKey;
-    delete publicFields.acknowledgementIdempotencyKey;
-    return publicFields;
+function publicHandover(handover: ShiftHandover): PublicHandover {
+    return {
+        id: handover.id,
+        companyId: handover.companyId,
+        facilityId: handover.facilityId,
+        shiftId: handover.shiftId,
+        revision: handover.revision,
+        version: handover.version,
+        outgoingUserId: handover.outgoingUserId,
+        incomingUserId: handover.incomingUserId,
+        openWorkOrderIds: handover.openWorkOrderIds,
+        criticalNote: handover.criticalNote,
+        acknowledgedAt: handover.acknowledgedAt,
+        acknowledgedById: handover.acknowledgedById,
+        createdAt: handover.createdAt,
+        updatedAt: handover.updatedAt,
+    };
 }
 
 function normalizeTimezone(timezone: unknown): string {
@@ -183,7 +247,7 @@ function parseUtcInstant(value: string | Date, field: string): Date {
     return instant;
 }
 
-async function assertFacilityAccess(db: TenantDb, actor: ShiftActor, facilityId: string): Promise<void> {
+async function assertFacilityAccess(db: ShiftDb, actor: ShiftActor, facilityId: string): Promise<void> {
     const facility = await db.facility.findFirst({
         where: { id: facilityId, companyId: actor.companyId, isActive: true, deletedAt: null },
         select: { id: true },
@@ -200,13 +264,13 @@ async function assertFacilityAccess(db: TenantDb, actor: ShiftActor, facilityId:
     if (!assignment) throw new ShiftAccessError();
 }
 
-async function lockFacilityBoundary(tx: TenantDb, companyId: string, facilityId: string): Promise<void> {
-    await tx.$queryRaw`
+async function lockFacilityBoundary(tx: ShiftTransaction, companyId: string, facilityId: string): Promise<void> {
+    await tx.$queryRaw<AdvisoryLockRow[]>`
         SELECT pg_advisory_xact_lock(
             hashtextextended(${companyId} || ':' || ${facilityId}, 0)
         )::text AS "lock"
     `;
-    const facilities = await tx.$queryRaw`
+    const facilities = await tx.$queryRaw<LockedFacility[]>`
         SELECT "id"
         FROM "facilities"
         WHERE "companyId" = ${companyId}
@@ -214,45 +278,43 @@ async function lockFacilityBoundary(tx: TenantDb, companyId: string, facilityId:
           AND "isActive" = TRUE
           AND "deletedAt" IS NULL
         FOR UPDATE
-    ` as Array<{ id: string }>;
+    `;
     if (facilities.length !== 1) {
         throw new NotFoundError('Facility not found', 'FACILITY_NOT_FOUND');
     }
 }
 
-type LockedUser = { id: string; role: string; isActive: boolean; deletedAt: Date | null };
-
 async function lockHandoverUsers(
-    tx: TenantDb,
+    tx: ShiftTransaction,
     companyId: string,
     outgoingUserId: string,
     incomingUserId: string,
 ): Promise<Map<string, LockedUser>> {
-    const users = await tx.$queryRaw`
+    const users = await tx.$queryRaw<LockedUser[]>`
         SELECT "id", "role"::text AS "role", "isActive", "deletedAt"
         FROM "users"
         WHERE "companyId" = ${companyId}
           AND "id" IN (${outgoingUserId}, ${incomingUserId})
         ORDER BY "id"
         FOR UPDATE
-    ` as LockedUser[];
+    `;
     return new Map(users.map((user) => [user.id, user]));
 }
 
-async function lockSingleUser(tx: TenantDb, companyId: string, userId: string): Promise<LockedUser | null> {
-    const users = await tx.$queryRaw`
+async function lockSingleUser(tx: ShiftTransaction, companyId: string, userId: string): Promise<LockedUser | null> {
+    const users = await tx.$queryRaw<LockedUser[]>`
         SELECT "id", "role"::text AS "role", "isActive", "deletedAt"
         FROM "users"
         WHERE "companyId" = ${companyId}
           AND "id" = ${userId}
         ORDER BY "id"
         FOR UPDATE
-    ` as LockedUser[];
+    `;
     return users[0] ?? null;
 }
 
 async function lockFacilityAssignments(
-    tx: TenantDb,
+    tx: ShiftTransaction,
     companyId: string,
     facilityId: string,
     userIds: string[],
@@ -260,7 +322,7 @@ async function lockFacilityAssignments(
     const ordered = [...userIds].sort();
     const firstUserId = ordered[0];
     const secondUserId = ordered[1] ?? ordered[0];
-    const assignments = await tx.$queryRaw`
+    const assignments = await tx.$queryRaw<LockedFacilityAssignment[]>`
         SELECT "userId"
         FROM "facility_assignments"
         WHERE "companyId" = ${companyId}
@@ -268,7 +330,7 @@ async function lockFacilityAssignments(
           AND "userId" IN (${firstUserId}, ${secondUserId})
         ORDER BY "userId"
         FOR UPDATE
-    ` as Array<{ userId: string }>;
+    `;
     return new Set(assignments.map((assignment) => assignment.userId));
 }
 
@@ -283,7 +345,7 @@ function assertActiveRole(user: LockedUser | null, roles: Set<string>): asserts 
 }
 
 async function authorizeLockedActor(
-    tx: TenantDb,
+    tx: ShiftTransaction,
     actor: ShiftActor,
     facilityId: string,
     roles: Set<string>,
@@ -304,12 +366,12 @@ async function authorizeLockedActor(
 }
 
 async function lockShift(
-    tx: TenantDb,
+    tx: ShiftTransaction,
     companyId: string,
     facilityId: string,
     shiftId: string,
-): Promise<any> {
-    const shifts = await tx.$queryRaw`
+): Promise<LockedShift> {
+    const shifts = await tx.$queryRaw<LockedShift[]>`
         SELECT "id", "companyId", "facilityId", "startsAt", "endsAt", "timezone",
                "status"::text AS "status", "version", "createdById", "createdAt", "updatedAt"
         FROM "shifts"
@@ -317,24 +379,32 @@ async function lockShift(
           AND "facilityId" = ${facilityId}
           AND "id" = ${shiftId}
         FOR UPDATE
-    ` as any[];
+    `;
     if (shifts.length !== 1) throw new NotFoundError('Shift not found', 'SHIFT_NOT_FOUND');
     return shifts[0];
 }
 
-async function lockHandover(tx: TenantDb, companyId: string, handoverId: string): Promise<any> {
-    const handovers = await tx.$queryRaw`
+async function lockHandover(
+    tx: ShiftTransaction,
+    companyId: string,
+    handoverId: string,
+): Promise<ShiftHandover> {
+    const handovers = await tx.$queryRaw<ShiftHandover[]>`
         SELECT *
         FROM "shift_handovers"
         WHERE "companyId" = ${companyId}
           AND "id" = ${handoverId}
         FOR UPDATE
-    ` as any[];
+    `;
     if (handovers.length !== 1) throw new NotFoundError('Handover not found', 'HANDOVER_NOT_FOUND');
     return handovers[0];
 }
 
-function replayHandover(existing: any, actorId: string, fingerprint: string): any {
+function replayHandover(
+    existing: ShiftHandover,
+    actorId: string,
+    fingerprint: string,
+): HandoverReplay {
     if (existing.outgoingUserId !== actorId) {
         throw new ShiftConflictError('The idempotency key belongs to another actor', 'IDEMPOTENCY_KEY_REUSED');
     }
@@ -345,7 +415,7 @@ function replayHandover(existing: any, actorId: string, fingerprint: string): an
 }
 
 async function authorizeLockedHandoverActors(
-    tx: TenantDb,
+    tx: ShiftTransaction,
     actor: ShiftActor,
     facilityId: string,
     incomingUserId: string,
@@ -385,15 +455,15 @@ async function authorizeLockedHandoverActors(
 }
 
 async function replayHandoverWithLiveAuthorization(
-    db: TenantDb,
+    db: ShiftDb,
     shiftId: string,
     facilityId: string,
     incomingUserId: string,
     idempotencyKey: string,
     fingerprint: string,
     actor: ShiftActor,
-): Promise<any | null> {
-    return db.$transaction(async (tx: TenantDb) => {
+): Promise<HandoverReplay | null> {
+    return db.$transaction(async (tx) => {
         await authorizeLockedHandoverActors(tx, actor, facilityId, incomingUserId);
         await lockShift(tx, actor.companyId, facilityId, shiftId);
         const replay = await tx.shiftHandover.findFirst({
@@ -403,7 +473,12 @@ async function replayHandoverWithLiveAuthorization(
     });
 }
 
-function replayAcknowledgement(existing: any, actorId: string, fingerprint: string, expectedVersion: number): any {
+function replayAcknowledgement(
+    existing: ShiftHandover,
+    actorId: string,
+    fingerprint: string,
+    expectedVersion: number,
+): HandoverReplay {
     if (existing.incomingUserId !== actorId) {
         throw new ForbiddenError('Only the assigned incoming actor can acknowledge this handover', 'HANDOVER_ACK_ACTOR_REQUIRED');
     }
@@ -417,8 +492,8 @@ function replayAcknowledgement(existing: any, actorId: string, fingerprint: stri
 }
 
 async function authorizeLockedAcknowledgementActor(
-    tx: TenantDb,
-    handover: any,
+    tx: ShiftTransaction,
+    handover: ShiftHandover,
     actor: ShiftActor,
 ): Promise<void> {
     await lockFacilityBoundary(tx, actor.companyId, handover.facilityId);
@@ -438,14 +513,14 @@ async function authorizeLockedAcknowledgementActor(
 }
 
 async function replayAcknowledgementWithLiveAuthorization(
-    db: TenantDb,
+    db: ShiftDb,
     handoverId: string,
     idempotencyKey: string,
     fingerprint: string,
     expectedVersion: number,
     actor: ShiftActor,
-): Promise<any | null> {
-    return db.$transaction(async (tx: TenantDb) => {
+): Promise<HandoverReplay | null> {
+    return db.$transaction(async (tx) => {
         const handover = await lockHandover(tx, actor.companyId, handoverId);
         if (handover.incomingUserId !== actor.id) {
             throw new ForbiddenError(
@@ -460,7 +535,7 @@ async function replayAcknowledgementWithLiveAuthorization(
     });
 }
 
-function validTransition(from: string, to: string): boolean {
+function validTransition(from: Shift['status'], to: Shift['status']): boolean {
     const allowed: Record<string, Set<string>> = {
         PLANNED: new Set(['ACTIVE', 'CLOSED']),
         ACTIVE: new Set(['CLOSED']),
@@ -471,10 +546,10 @@ function validTransition(from: string, to: string): boolean {
 }
 
 export async function listShifts(
-    db: TenantDb,
+    db: ShiftDb,
     actor: ShiftActor,
     filters: { facilityId?: string; from?: string; to?: string } = {},
-): Promise<any[]> {
+): Promise<ShiftListItem[]> {
     assertRole(actor, SHIFT_READ_ROLES, 'INSUFFICIENT_ROLE');
     const where: Record<string, unknown> = {
         companyId: actor.companyId,
@@ -500,20 +575,20 @@ export async function listShifts(
         orderBy: { startsAt: 'asc' },
         include: { handovers: { orderBy: { revision: 'desc' }, take: 1 } },
     });
-    return rows.map((shift: any) => {
+    return rows.map((shift) => {
         const { handovers, ...withoutHistory } = shift;
         return {
             ...withoutHistory,
-            handover: publicHandover(handovers?.[0] ?? null),
+            handover: handovers[0] ? publicHandover(handovers[0]) : null,
         };
     });
 }
 
 export async function createShift(
-    db: TenantDb,
+    db: ShiftDb,
     input: CreateShiftInput,
     actor: ShiftActor,
-): Promise<any> {
+): Promise<Shift> {
     assertRole(actor, SHIFT_MANAGER_ROLES);
     if (!input || typeof input.facilityId !== 'string' || !input.facilityId.trim()) {
         throw new ShiftValidationError('facilityId is required', 'INVALID_SHIFT');
@@ -526,7 +601,7 @@ export async function createShift(
     if (endsAt <= startsAt) {
         throw new ShiftValidationError('endsAt must be after startsAt', 'INVALID_SHIFT_TIME');
     }
-    return db.$transaction(async (tx: TenantDb) => {
+    return db.$transaction(async (tx) => {
         await authorizeLockedActor(tx, actor, input.facilityId, SHIFT_MANAGER_ROLES);
 
         // The locked facility row serializes the first binding and every later
@@ -558,11 +633,11 @@ export async function createShift(
 }
 
 export async function transitionShift(
-    db: TenantDb,
+    db: ShiftDb,
     shiftId: string,
     input: ShiftStatusInput,
     actor: ShiftActor,
-): Promise<any> {
+): Promise<LockedShift> {
     assertRole(actor, SHIFT_MANAGER_ROLES);
     assertPositiveVersion(input?.expectedVersion);
     if (!['PLANNED', 'ACTIVE', 'HANDED_OVER', 'CLOSED'].includes(input?.status)) {
@@ -580,7 +655,7 @@ export async function transitionShift(
     });
     if (!shiftHint) throw new NotFoundError('Shift not found', 'SHIFT_NOT_FOUND');
 
-    return db.$transaction(async (tx: TenantDb) => {
+    return db.$transaction(async (tx) => {
         await authorizeLockedActor(tx, actor, shiftHint.facilityId, SHIFT_MANAGER_ROLES);
         const shift = await lockShift(tx, actor.companyId, shiftHint.facilityId, shiftId);
         if (!validTransition(shift.status, input.status)) {
@@ -604,11 +679,11 @@ export async function transitionShift(
 }
 
 export async function createHandover(
-    db: TenantDb,
+    db: ShiftDb,
     shiftId: string,
     input: CreateHandoverInput,
     actor: ShiftActor,
-): Promise<any> {
+): Promise<HandoverReplay> {
     assertRole(actor, SHIFT_OPERATOR_ROLES);
     assertPositiveVersion(input?.expectedVersion);
     const idempotencyKey = normalizedIdempotencyKey(input?.idempotencyKey);
@@ -636,7 +711,7 @@ export async function createHandover(
     if (!shiftHint) throw new NotFoundError('Shift not found', 'SHIFT_NOT_FOUND');
 
     try {
-        return await db.$transaction(async (tx: TenantDb) => {
+        return await db.$transaction(async (tx) => {
             await authorizeLockedHandoverActors(tx, actor, shiftHint.facilityId, incomingUserId);
             const shift = await lockShift(tx, actor.companyId, shiftHint.facilityId, shiftId);
             const existing = await tx.shiftHandover.findFirst({
@@ -710,7 +785,7 @@ export async function createHandover(
             return { ...publicHandover(handover), replayed: false };
         });
     } catch (error) {
-        if ((error as { code?: string })?.code === 'P2002' || error instanceof OptimisticLockError) {
+        if (hasErrorCode(error, 'P2002') || error instanceof OptimisticLockError) {
             const replay = await replayHandoverWithLiveAuthorization(
                 db,
                 shiftId,
@@ -721,7 +796,7 @@ export async function createHandover(
                 actor,
             );
             if (replay) return replay;
-            if ((error as { code?: string })?.code === 'P2002') {
+            if (hasErrorCode(error, 'P2002')) {
                 throw new ShiftConflictError('The idempotency key belongs to another command', 'IDEMPOTENCY_KEY_REUSED');
             }
         }
@@ -730,18 +805,18 @@ export async function createHandover(
 }
 
 export async function acknowledgeHandover(
-    db: TenantDb,
+    db: ShiftDb,
     handoverId: string,
     input: AcknowledgeHandoverInput,
     actor: ShiftActor,
-): Promise<any> {
+): Promise<HandoverReplay> {
     assertRole(actor, SHIFT_OPERATOR_ROLES);
     assertPositiveVersion(input?.expectedVersion);
     const idempotencyKey = normalizedIdempotencyKey(input?.idempotencyKey);
     const fingerprint = requestFingerprint({ handoverId, expectedVersion: input.expectedVersion });
 
     try {
-        return await db.$transaction(async (tx: TenantDb) => {
+        return await db.$transaction(async (tx) => {
             const handover = await lockHandover(tx, actor.companyId, handoverId);
             if (handover.incomingUserId !== actor.id) {
                 throw new ForbiddenError(
@@ -792,17 +867,20 @@ export async function acknowledgeHandover(
                     metadata: { expectedVersion: input.expectedVersion, idempotencyKey },
                 },
             });
-            return publicHandover({
-                ...handover,
-                acknowledgedAt,
-                acknowledgedById: actor.id,
-                acknowledgementIdempotencyKey: idempotencyKey,
-                version: input.expectedVersion + 1,
+            return {
+                ...publicHandover({
+                    ...handover,
+                    acknowledgedAt,
+                    acknowledgedById: actor.id,
+                    acknowledgementIdempotencyKey: idempotencyKey,
+                    acknowledgementRequestFingerprint: fingerprint,
+                    version: input.expectedVersion + 1,
+                }),
                 replayed: false,
-            });
+            };
         });
     } catch (error) {
-        if ((error as { code?: string })?.code === 'P2002' || error instanceof OptimisticLockError) {
+        if (hasErrorCode(error, 'P2002') || error instanceof OptimisticLockError) {
             const replay = await replayAcknowledgementWithLiveAuthorization(
                 db,
                 handoverId,
@@ -812,7 +890,7 @@ export async function acknowledgeHandover(
                 actor,
             );
             if (replay) return replay;
-            if ((error as { code?: string })?.code === 'P2002') {
+            if (hasErrorCode(error, 'P2002')) {
                 throw new ShiftConflictError('The idempotency key belongs to another command', 'IDEMPOTENCY_KEY_REUSED');
             }
         }

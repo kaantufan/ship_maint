@@ -1,12 +1,17 @@
 import { createHash } from 'node:crypto';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { UserRole } from '@prisma/client';
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { type Shift, type ShiftHandover, UserRole } from '@prisma/client';
 import {
     acknowledgeHandover,
     createHandover,
     createShift,
     listShifts,
     transitionShift,
+    type HandoverReplay,
+    type LockedShift,
+    type PublicHandover,
+    type ShiftDb,
+    type ShiftListItem,
 } from './shiftHandoverService';
 
 const companyId = 'company-1';
@@ -26,6 +31,13 @@ function createRequestFingerprint(expectedVersion: number, criticalNote: string 
         incomingUserId: 'incoming-1',
         criticalNote,
     })).digest('hex');
+}
+
+function expectPublicHandoverShape(value: unknown): void {
+    expect(value).not.toHaveProperty('requestFingerprint');
+    expect(value).not.toHaveProperty('acknowledgementRequestFingerprint');
+    expect(value).not.toHaveProperty('idempotencyKey');
+    expect(value).not.toHaveProperty('acknowledgementIdempotencyKey');
 }
 
 function mockDb() {
@@ -87,8 +99,10 @@ function mockDb() {
                 revision: 1,
                 version: 1,
                 incomingUserId: 'incoming-1',
+                idempotencyKey: 'internal-create-key',
                 requestFingerprint: 'request-fingerprint',
                 acknowledgedAt: null,
+                acknowledgementIdempotencyKey: null,
                 acknowledgementRequestFingerprint: null,
             }),
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -146,6 +160,22 @@ describe('shift handover service contract', () => {
 
     beforeEach(() => {
         db = mockDb();
+    });
+
+    it('publishes concrete database and public result contracts for every entry point', () => {
+        expectTypeOf<Parameters<typeof listShifts>[0]>().toEqualTypeOf<ShiftDb>();
+        expectTypeOf(listShifts).returns.resolves.toEqualTypeOf<ShiftListItem[]>();
+        expectTypeOf(createShift).returns.resolves.toEqualTypeOf<Shift>();
+        expectTypeOf(transitionShift).returns.resolves.toEqualTypeOf<LockedShift>();
+        expectTypeOf(createHandover).returns.resolves.toEqualTypeOf<HandoverReplay>();
+        expectTypeOf(acknowledgeHandover).returns.resolves.toEqualTypeOf<HandoverReplay>();
+        expectTypeOf<PublicHandover>().toEqualTypeOf<Omit<
+            ShiftHandover,
+            | 'requestFingerprint'
+            | 'acknowledgementRequestFingerprint'
+            | 'idempotencyKey'
+            | 'acknowledgementIdempotencyKey'
+        >>();
     });
 
     it('rejects a timezone-less local timestamp instead of guessing the server timezone', async () => {
@@ -499,6 +529,7 @@ describe('shift handover service contract', () => {
         } as any, actor);
 
         expect(result).toEqual(expect.objectContaining({ id: handoverId }));
+        expectPublicHandoverShape(result);
         expect(db.workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({
                 companyId,
@@ -559,6 +590,8 @@ describe('shift handover service contract', () => {
             criticalNote: null,
             requestFingerprint: createRequestFingerprint(4),
             idempotencyKey: 'handover-replay',
+            acknowledgementRequestFingerprint: 'internal-ack-fingerprint',
+            acknowledgementIdempotencyKey: 'internal-ack-key',
             revision: 1,
             version: 1,
         });
@@ -568,6 +601,7 @@ describe('shift handover service contract', () => {
             idempotencyKey: 'handover-replay',
         }, actor);
         expect(replay.replayed).toBe(true);
+        expectPublicHandoverShape(replay);
         expect(db.workOrder.findMany).not.toHaveBeenCalled();
         expect(db.shiftHandover.create).not.toHaveBeenCalled();
 
@@ -736,13 +770,20 @@ describe('shift handover service contract', () => {
             incomingUserId: 'incoming-1',
             version: 2,
             acknowledgedAt: new Date('2026-08-12T10:00:00.000Z'),
+            idempotencyKey: 'internal-create-key',
+            requestFingerprint: 'internal-create-fingerprint',
             acknowledgementIdempotencyKey: 'ack-key-1',
+            acknowledgementRequestFingerprint: createHash('sha256').update(JSON.stringify({
+                handoverId,
+                expectedVersion: 1,
+            })).digest('hex'),
         });
         const replay = await acknowledgeHandover(db, handoverId, {
             expectedVersion: 1,
             idempotencyKey: 'ack-key-1',
         }, { ...actor, id: 'incoming-1', role: UserRole.TECHNICIAN });
         expect(replay.replayed).toBe(true);
+        expectPublicHandoverShape(replay);
         expect(db.shiftHandover.updateMany).not.toHaveBeenCalled();
     });
 
@@ -818,10 +859,7 @@ describe('shift handover service contract', () => {
             idempotencyKey: 'ack-lock-order',
         }, incomingActor);
 
-        expect(result).not.toHaveProperty('requestFingerprint');
-        expect(result).not.toHaveProperty('acknowledgementRequestFingerprint');
-        expect(result).not.toHaveProperty('idempotencyKey');
-        expect(result).not.toHaveProperty('acknowledgementIdempotencyKey');
+        expectPublicHandoverShape(result);
         const trace = db.lockTrace.join('\n');
         expect(trace.indexOf('FROM "shift_handovers"')).toBeLessThan(trace.indexOf('pg_advisory_xact_lock'));
         expect(db.shiftHandover.updateMany.mock.invocationCallOrder[0])

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
+import type { HandoverReplay } from '../services/shiftHandoverService';
 
 const mocks = vi.hoisted(() => ({
     getTenantPrisma: vi.fn(),
@@ -42,6 +43,13 @@ function response() {
         status: vi.fn().mockReturnThis(),
         json: vi.fn().mockReturnThis(),
     } as any;
+}
+
+function expectPublicHandoverShape(value: unknown): void {
+    expect(value).not.toHaveProperty('requestFingerprint');
+    expect(value).not.toHaveProperty('acknowledgementRequestFingerprint');
+    expect(value).not.toHaveProperty('idempotencyKey');
+    expect(value).not.toHaveProperty('acknowledgementIdempotencyKey');
 }
 
 const actor = {
@@ -151,6 +159,55 @@ describe('shift route contract', () => {
             expectedVersion: 1,
             idempotencyKey: 'ack-1',
         }, expect.objectContaining({ id: 'incoming-1' }));
+    });
+
+    it('serializes only the public handover shape on first execution and replay', async () => {
+        const first: HandoverReplay = {
+            id: 'handover-1',
+            companyId: actor.companyId,
+            facilityId: 'facility-1',
+            shiftId: 'shift-1',
+            revision: 1,
+            version: 1,
+            outgoingUserId: actor.id,
+            incomingUserId: 'incoming-1',
+            openWorkOrderIds: ['wo-1'],
+            criticalNote: null,
+            acknowledgedAt: null,
+            acknowledgedById: null,
+            createdAt: new Date('2026-08-13T08:00:00.000Z'),
+            updatedAt: new Date('2026-08-13T08:00:00.000Z'),
+            replayed: false,
+        };
+        mocks.createHandover.mockResolvedValueOnce(first);
+        const firstResponse = response();
+        await handler('post', '/:id/handover')({
+            user: actor,
+            params: { id: 'shift-1' },
+            body: {
+                incomingUserId: 'incoming-1',
+                expectedVersion: 1,
+                idempotencyKey: 'handover-key',
+            },
+        }, firstResponse);
+        const firstPayload = firstResponse.json.mock.calls[0][0].data;
+        expect(firstPayload).toMatchObject({ id: 'handover-1', replayed: false });
+        expectPublicHandoverShape(firstPayload);
+
+        mocks.createHandover.mockResolvedValueOnce({ ...first, replayed: true });
+        const replayResponse = response();
+        await handler('post', '/:id/handover')({
+            user: actor,
+            params: { id: 'shift-1' },
+            body: {
+                incomingUserId: 'incoming-1',
+                expectedVersion: 1,
+                idempotencyKey: 'handover-key',
+            },
+        }, replayResponse);
+        const replayPayload = replayResponse.json.mock.calls[0][0].data;
+        expect(replayPayload).toMatchObject({ id: 'handover-1', replayed: true });
+        expectPublicHandoverShape(replayPayload);
     });
 
     it.each([

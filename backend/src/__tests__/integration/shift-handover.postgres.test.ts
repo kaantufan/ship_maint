@@ -31,6 +31,13 @@ async function expectStillPending(promise: Promise<unknown>) {
     expect(state).toBe('pending');
 }
 
+function expectPublicHandoverShape(value: unknown): void {
+    expect(value).not.toHaveProperty('requestFingerprint');
+    expect(value).not.toHaveProperty('acknowledgementRequestFingerprint');
+    expect(value).not.toHaveProperty('idempotencyKey');
+    expect(value).not.toHaveProperty('acknowledgementIdempotencyKey');
+}
+
 function failHandoverAudit(db: PrismaClient) {
     return new Proxy(db as any, {
         get(target, property) {
@@ -429,6 +436,8 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
 
         expect(first.id).toBe(second.id);
         expect([first.replayed, second.replayed].sort()).toEqual([false, true]);
+        expectPublicHandoverShape(first);
+        expectPublicHandoverShape(second);
         expect(await db.shiftHandover.count({ where: { companyId, shiftId: seeded.shift.id } })).toBe(1);
         expect(await db.shiftHandoverAudit.count({
             where: { companyId, shiftId: seeded.shift.id, action: 'CREATED' },
@@ -460,10 +469,7 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
             where: { companyId, handoverId: handover.id, action: 'ACKNOWLEDGED' },
         })).toBe(1);
         for (const response of [first, second]) {
-            expect(response).not.toHaveProperty('idempotencyKey');
-            expect(response).not.toHaveProperty('acknowledgementIdempotencyKey');
-            expect(response).not.toHaveProperty('requestFingerprint');
-            expect(response).not.toHaveProperty('acknowledgementRequestFingerprint');
+            expectPublicHandoverShape(response);
         }
     });
 
