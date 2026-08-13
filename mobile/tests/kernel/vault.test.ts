@@ -1,6 +1,31 @@
 import { migrateVault } from '@/db/migrations';
-import { openOpaquePrincipalVault, openPrincipalVault } from '@/db/vault';
+import { expoSqlDatabaseOpener, openOpaquePrincipalVault, openPrincipalVault } from '@/db/vault';
 import type { SqlDatabase } from '@/db/types';
+import { openDatabaseAsync } from 'expo-sqlite';
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+function nativeSqliteDouble() {
+  const calls: string[] = [];
+  const database = {
+    execAsync: jest.fn(async (sql: string) => { calls.push(`exec:${sql}`); }),
+    runAsync: jest.fn(async (sql: string) => {
+      calls.push(`run:${sql}`);
+      return { changes: 1, lastInsertRowId: 1 };
+    }),
+    getFirstAsync: jest.fn(async (sql: string) => { calls.push(`first:${sql}`); return null; }),
+    getAllAsync: jest.fn(async (sql: string) => { calls.push(`all:${sql}`); return []; }),
+    withExclusiveTransactionAsync: jest.fn(async () => {
+      throw new Error('UNKEYED_EXCLUSIVE_CHILD_CONNECTION');
+    }),
+    closeAsync: jest.fn(async () => { calls.push('close'); }),
+  };
+  return { calls, database };
+}
 
 class FakeDatabase implements SqlDatabase {
   calls: string[] = [];
@@ -38,6 +63,136 @@ const scope = {
 };
 
 describe('SQLCipher vault', () => {
+  it('opens a dedicated native connection and transacts on the same keyed handle', async () => {
+    const native = nativeSqliteDouble();
+    const openMock = openDatabaseAsync as jest.MockedFunction<typeof openDatabaseAsync>;
+    openMock.mockReset();
+    openMock.mockResolvedValue(native.database as never);
+
+    const database = await expoSqlDatabaseOpener.open('encrypted.db');
+    await database.execAsync('PRAGMA key = REDACTED');
+    await database.withExclusiveTransactionAsync(async (transaction) => {
+      await transaction.runAsync('INSERT INTO evidence(id) VALUES (?)', 'evidence-1');
+    });
+
+    expect(openMock).toHaveBeenCalledWith('encrypted.db', { useNewConnection: true });
+    expect(native.database.withExclusiveTransactionAsync).not.toHaveBeenCalled();
+    expect(native.calls).toEqual([
+      'exec:PRAGMA key = REDACTED',
+      'exec:BEGIN IMMEDIATE',
+      'run:INSERT INTO evidence(id) VALUES (?)',
+      'exec:COMMIT',
+    ]);
+  });
+
+  it('serializes outside operations behind a same-handle transaction without self-deadlock', async () => {
+    const native = nativeSqliteDouble();
+    const transactionStarted = deferred();
+    const releaseTransaction = deferred();
+    native.database.runAsync.mockImplementation(async (sql: string) => {
+      native.calls.push(`run:${sql}`);
+      transactionStarted.resolve();
+      await releaseTransaction.promise;
+      return { changes: 1, lastInsertRowId: 1 };
+    });
+    const openMock = openDatabaseAsync as jest.MockedFunction<typeof openDatabaseAsync>;
+    openMock.mockReset();
+    openMock.mockResolvedValue(native.database as never);
+    const database = await expoSqlDatabaseOpener.open('serialized.db');
+
+    const transaction = database.withExclusiveTransactionAsync(async (handle) => {
+      await handle.runAsync('UPDATE evidence SET state=?', 'COMMITTED');
+    });
+    await transactionStarted.promise;
+    const outsideRead = database.getFirstAsync('SELECT state FROM evidence');
+    await Promise.resolve();
+    expect(native.calls).not.toContain('first:SELECT state FROM evidence');
+
+    releaseTransaction.resolve();
+    await transaction;
+    await outsideRead;
+    expect(native.calls).toEqual([
+      'exec:BEGIN IMMEDIATE',
+      'run:UPDATE evidence SET state=?',
+      'exec:COMMIT',
+      'first:SELECT state FROM evidence',
+    ]);
+  });
+
+  it('queues native close behind an active transaction and rejects new work after close admission', async () => {
+    const native = nativeSqliteDouble();
+    const transactionStarted = deferred();
+    const releaseTransaction = deferred();
+    native.database.runAsync.mockImplementation(async (sql: string) => {
+      native.calls.push(`run:${sql}`);
+      transactionStarted.resolve();
+      await releaseTransaction.promise;
+      return { changes: 1, lastInsertRowId: 1 };
+    });
+    const openMock = openDatabaseAsync as jest.MockedFunction<typeof openDatabaseAsync>;
+    openMock.mockReset();
+    openMock.mockResolvedValue(native.database as never);
+    const database = await expoSqlDatabaseOpener.open('close-serialized.db');
+
+    const transaction = database.withExclusiveTransactionAsync(async (handle) => {
+      await handle.runAsync('UPDATE evidence SET state=?', 'COMMITTED');
+    });
+    await transactionStarted.promise;
+    const close = database.closeAsync();
+    await expect(database.getFirstAsync('SELECT 1')).rejects.toThrow('SQLITE_CONNECTION_CLOSING');
+    expect(native.calls).not.toContain('close');
+
+    releaseTransaction.resolve();
+    await transaction;
+    await close;
+    expect(native.calls).toEqual([
+      'exec:BEGIN IMMEDIATE',
+      'run:UPDATE evidence SET state=?',
+      'exec:COMMIT',
+      'close',
+    ]);
+  });
+
+  it('rolls back a failed same-handle transaction and preserves the task failure', async () => {
+    const native = nativeSqliteDouble();
+    const openMock = openDatabaseAsync as jest.MockedFunction<typeof openDatabaseAsync>;
+    openMock.mockReset();
+    openMock.mockResolvedValue(native.database as never);
+    const database = await expoSqlDatabaseOpener.open('rollback.db');
+    const taskFailure = new Error('WRITE_REJECTED');
+
+    await expect(database.withExclusiveTransactionAsync(async (transaction) => {
+      await transaction.runAsync('INSERT INTO evidence(id) VALUES (?)', 'evidence-2');
+      throw taskFailure;
+    })).rejects.toBe(taskFailure);
+
+    expect(native.calls).toEqual([
+      'exec:BEGIN IMMEDIATE',
+      'run:INSERT INTO evidence(id) VALUES (?)',
+      'exec:ROLLBACK',
+    ]);
+  });
+
+  it('poisons a handle after rollback failure while still allowing bounded native close', async () => {
+    const native = nativeSqliteDouble();
+    native.database.execAsync.mockImplementation(async (sql: string) => {
+      native.calls.push(`exec:${sql}`);
+      if (sql === 'ROLLBACK') throw new Error('native failure may contain sensitive SQL');
+    });
+    const openMock = openDatabaseAsync as jest.MockedFunction<typeof openDatabaseAsync>;
+    openMock.mockReset();
+    openMock.mockResolvedValue(native.database as never);
+    const database = await expoSqlDatabaseOpener.open('poisoned.db');
+
+    await expect(database.withExclusiveTransactionAsync(async () => {
+      throw new Error('TASK_FAILED');
+    })).rejects.toThrow('SQLITE_TRANSACTION_ROLLBACK_FAILED');
+    await expect(database.getFirstAsync('SELECT 1')).rejects.toThrow('SQLITE_TRANSACTION_STATE_INDETERMINATE');
+    await database.closeAsync();
+
+    expect(native.calls).toEqual(['exec:BEGIN IMMEDIATE', 'exec:ROLLBACK', 'close']);
+  });
+
   it('isolates two tenant principals behind unrelated opaque vault slots without scope metadata in secret names', async () => {
     const firstScope = scope;
     const secondScope = {

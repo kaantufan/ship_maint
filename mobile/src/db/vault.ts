@@ -8,21 +8,92 @@ import { migrateVault, VAULT_MIGRATIONS } from './migrations';
 import type { SqlDatabase, SqlDatabaseOpener, SqlValue } from './types';
 
 function sqliteAdapter(database: SQLiteDatabase): SqlDatabase {
-  return {
+  let queueTail = Promise.resolve();
+  let poisoned = false;
+  let closeState: 'OPEN' | 'CLOSING' | 'CLOSED' = 'OPEN';
+
+  const append = <T>(task: () => Promise<T>): Promise<T> => {
+    const scheduled = queueTail.then(task);
+    queueTail = scheduled.then(() => undefined, () => undefined);
+    return scheduled;
+  };
+  const assertUsable = () => {
+    if (poisoned) throw new Error('SQLITE_TRANSACTION_STATE_INDETERMINATE');
+    if (closeState !== 'OPEN') throw new Error(`SQLITE_CONNECTION_${closeState}`);
+  };
+  const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
+    try {
+      assertUsable();
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return append(async () => {
+      // Operations admitted before close may finish ahead of the queued close,
+      // but a failed rollback invalidates every operation already waiting.
+      if (poisoned) throw new Error('SQLITE_TRANSACTION_STATE_INDETERMINATE');
+      if (closeState === 'CLOSED') throw new Error('SQLITE_CONNECTION_CLOSED');
+      return task();
+    });
+  };
+  const transactionAdapter = (): SqlDatabase => ({
     execAsync: (sql) => database.execAsync(sql),
     runAsync: (sql, ...params) => database.runAsync(sql, ...(params as never[])),
     getFirstAsync: (sql, ...params) => database.getFirstAsync(sql, ...(params as never[])),
     getAllAsync: (sql, ...params) => database.getAllAsync(sql, ...(params as never[])),
-    withExclusiveTransactionAsync: async (task) => {
-      await database.withExclusiveTransactionAsync(async (transaction) => task(sqliteAdapter(transaction)));
+    withExclusiveTransactionAsync: async () => {
+      throw new Error('NESTED_SQLITE_TRANSACTION_FORBIDDEN');
     },
-    closeAsync: () => database.closeAsync(),
+    closeAsync: async () => {
+      throw new Error('TRANSACTION_HANDLE_CLOSE_FORBIDDEN');
+    },
+  });
+
+  return {
+    execAsync: (sql) => enqueue(() => database.execAsync(sql)),
+    runAsync: (sql, ...params) => enqueue(() => database.runAsync(sql, ...(params as never[]))),
+    getFirstAsync: (sql, ...params) => enqueue(() => database.getFirstAsync(sql, ...(params as never[]))),
+    getAllAsync: (sql, ...params) => enqueue(() => database.getAllAsync(sql, ...(params as never[]))),
+    withExclusiveTransactionAsync: (task) => enqueue(async () => {
+      await database.execAsync('BEGIN IMMEDIATE');
+      try {
+        await task(transactionAdapter());
+      } catch (taskError) {
+        try {
+          await database.execAsync('ROLLBACK');
+        } catch {
+          poisoned = true;
+          throw new Error('SQLITE_TRANSACTION_ROLLBACK_FAILED');
+        }
+        throw taskError;
+      }
+      try {
+        await database.execAsync('COMMIT');
+      } catch {
+        poisoned = true;
+        throw new Error('SQLITE_TRANSACTION_COMMIT_FAILED');
+      }
+    }),
+    closeAsync: async () => {
+      if (closeState === 'CLOSED') return;
+      if (closeState === 'CLOSING') throw new Error('SQLITE_CONNECTION_CLOSING');
+      closeState = 'CLOSING';
+      try {
+        await append(() => database.closeAsync());
+        closeState = 'CLOSED';
+      } catch (error) {
+        closeState = 'OPEN';
+        throw error;
+      }
+    },
   };
 }
 
 export const expoSqlDatabaseOpener: SqlDatabaseOpener = {
   exists: async (databaseName) => new File(Paths.document, 'SQLite', databaseName).exists,
-  open: async (databaseName) => sqliteAdapter(await openDatabaseAsync(databaseName)),
+  // The encrypted vault owns one native connection for its entire lifetime.
+  // Expo's cached connection and exclusive transaction helper can otherwise
+  // create an unkeyed sibling handle for the same SQLCipher database.
+  open: async (databaseName) => sqliteAdapter(await openDatabaseAsync(databaseName, { useNewConnection: true })),
 };
 
 async function vaultIdentity(companyId: string, principalId: string): Promise<string> {
