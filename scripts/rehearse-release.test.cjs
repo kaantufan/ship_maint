@@ -645,7 +645,7 @@ test('guarded PostgreSQL release phases expose only the attested non-owner app U
   );
   assert.match(
     source,
-    /vitest\.mjs" run "\$@" --no-file-parallelism --maxWorkers=1 --reporter=json/,
+    /vitest\.mjs" run "\$@" --no-file-parallelism --maxWorkers=1[\s\\]+--reporter=default --reporter=json --outputFile\.json="\$raw"/,
     'real PostgreSQL suites must run in one deterministic worker against the shared disposable database',
   );
   assert.match(
