@@ -92,7 +92,7 @@ export interface SecurityOutboxRow {
   submissionAttemptId?: string | null;
 }
 
-interface SecurityPayload {
+interface SecurityPayload extends Prisma.InputJsonObject {
   sessionId?: string;
   browser?: string;
   os?: string;
@@ -101,6 +101,21 @@ interface SecurityPayload {
   occurredAt?: string;
   reason?: string;
   newEmail?: string;
+}
+
+export interface SecurityOutboxMutationDb {
+  notificationOutbox: SecurityOutboxUpdateDb['notificationOutbox'] & {
+    create(args: {
+      data: Prisma.NotificationOutboxUncheckedCreateInput;
+      select: { id: true };
+    }): PromiseLike<{ id: string }>;
+  };
+}
+
+export interface SecurityOutboxUpdateDb {
+  notificationOutbox: {
+    updateMany(args: Prisma.NotificationOutboxUpdateManyArgs): Promise<{ count: number }>;
+  };
 }
 
 export class SecurityEmailSuppressedError extends ConflictError {
@@ -217,7 +232,7 @@ function securityDomainEventId(eventType: SecurityEventType, recipientId: string
   return `${eventType}:${recipientId}:${intentId}`;
 }
 
-async function createSecurityOutboxRow(tx: any, input: {
+async function createSecurityOutboxRow(tx: SecurityOutboxMutationDb, input: {
   companyId: string;
   recipientId: string;
   eventType: SecurityEventType;
@@ -255,7 +270,7 @@ async function createSecurityOutboxRow(tx: any, input: {
   });
 }
 
-export async function queuePasswordResetSecurityEvent(tx: any, input: {
+export async function queuePasswordResetSecurityEvent(tx: SecurityOutboxMutationDb, input: {
   companyId: string;
   recipientId: string;
   intentId: string;
@@ -269,7 +284,7 @@ export async function queuePasswordResetSecurityEvent(tx: any, input: {
   });
 }
 
-export async function queueNewDeviceLoginSecurityEvent(tx: any, input: {
+export async function queueNewDeviceLoginSecurityEvent(tx: SecurityOutboxMutationDb, input: {
   companyId: string;
   recipientId: string;
   deviceSessionId: string;
@@ -304,7 +319,7 @@ export async function queueNewDeviceLoginSecurityEvent(tx: any, input: {
   });
 }
 
-export async function queueDeviceDeletionConfirmationSecurityEvent(tx: any, input: {
+export async function queueDeviceDeletionConfirmationSecurityEvent(tx: SecurityOutboxMutationDb, input: {
   companyId: string;
   recipientId: string;
   deviceSessionId: string;
@@ -323,7 +338,7 @@ export async function queueDeviceDeletionConfirmationSecurityEvent(tx: any, inpu
   });
 }
 
-export async function queuePasswordChangedSecurityEvent(tx: any, input: {
+export async function queuePasswordChangedSecurityEvent(tx: SecurityOutboxMutationDb, input: {
   companyId: string;
   recipientId: string;
   now?: Date;
@@ -339,7 +354,7 @@ export async function queuePasswordChangedSecurityEvent(tx: any, input: {
   });
 }
 
-export async function queueAccountDeactivatedSecurityEvent(tx: any, input: {
+export async function queueAccountDeactivatedSecurityEvent(tx: SecurityOutboxMutationDb, input: {
   companyId: string;
   recipientId: string;
   recipientEmailSnapshot: string;
@@ -357,7 +372,7 @@ export async function queueAccountDeactivatedSecurityEvent(tx: any, input: {
   });
 }
 
-export async function queueEmailChangeSecurityEvents(tx: any, input: {
+export async function queueEmailChangeSecurityEvents(tx: SecurityOutboxMutationDb, input: {
   companyId: string;
   recipientId: string;
   oldEmail: string;
@@ -877,7 +892,7 @@ export async function processSecurityEventOutboxRow(
 }
 
 export async function confirmSecurityEventInTransaction(
-  tx: any,
+  tx: SecurityOutboxUpdateDb,
   input: {
     companyId: string;
     recipientId: string;
@@ -921,7 +936,7 @@ export async function confirmSecurityEventInTransaction(
  * status/lock and are made unusable by the delivery lifecycle immediately.
  */
 export async function expireSecurityEventIntentsInTransaction(
-  tx: any,
+  tx: SecurityOutboxUpdateDb,
   input: {
     companyId: string;
     recipientId: string;

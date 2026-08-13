@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
 
 // ============================================
@@ -235,6 +235,7 @@ vi.mock('../middleware', () => ({
 // Import the router under test
 // ============================================
 import router from './auth';
+import type { IdentityTransaction } from './auth';
 import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import {
@@ -1642,6 +1643,12 @@ describe('Auth Routes', () => {
     describe('POST /change-password', () => {
         const handler = getHandler('post', '/change-password');
 
+        it('publishes the narrow identity transaction contract', () => {
+            expectTypeOf<keyof IdentityTransaction>().toEqualTypeOf<
+                '$queryRaw' | 'user' | 'refreshToken' | 'deviceSession' | 'notificationOutbox'
+            >();
+        });
+
         it('should reject a weak new password before user lookup', async () => {
             mockPrisma.user.findUnique.mockResolvedValue(null);
 
@@ -1829,6 +1836,41 @@ describe('Auth Routes', () => {
             expect(res.statusCode).toBe(401);
             expect(res.body.error.code).toBe('CURRENT_PASSWORD_INVALID');
             expect(mockPrisma.notificationOutbox.create).not.toHaveBeenCalled();
+        });
+
+        it('keeps a non-object transaction failure on the generic fail-closed path', async () => {
+            const handler = getHandler('post', '/change-email');
+            mockPrisma.$transaction.mockRejectedValueOnce('primitive transaction failure');
+            const req = createMockReq({
+                method: 'POST',
+                user: createMockUser(),
+                body: { currentPassword: 'StrongPassword1', newEmail: 'new@example.com' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toEqual({
+                code: 'CHANGE_EMAIL_FAILED',
+                message: 'Failed to start email change',
+            });
+        });
+
+        it('maps a structural identity error code without requiring an Error instance', async () => {
+            const handler = getHandler('post', '/change-email');
+            mockPrisma.$transaction.mockRejectedValueOnce({ code: 'EMAIL_IN_USE' });
+            const req = createMockReq({
+                method: 'POST',
+                user: createMockUser(),
+                body: { currentPassword: 'StrongPassword1', newEmail: 'new@example.com' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body.error.code).toBe('EMAIL_IN_USE');
         });
     });
 

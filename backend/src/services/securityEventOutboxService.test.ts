@@ -46,6 +46,7 @@ import {
   SECURITY_PASSWORD_CHANGED,
   verifySecurityActionToken,
 } from './securityEventOutboxService';
+import type { SecurityOutboxMutationDb } from './securityEventOutboxService';
 
 const NOW = new Date('2026-07-19T10:00:00.000Z');
 const EXPIRES = new Date('2026-07-19T11:00:00.000Z');
@@ -133,6 +134,26 @@ describe('security action routing tokens', () => {
 });
 
 describe('typed security event producers', () => {
+  it('accepts a mutation-only outbox transaction fake', async () => {
+    const mutationDb = {
+      notificationOutbox: {
+        create: vi.fn().mockResolvedValue({ id: 'outbox-1' }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+    } satisfies SecurityOutboxMutationDb;
+
+    await queuePasswordResetSecurityEvent(mutationDb, {
+      companyId: 'company-1',
+      recipientId: 'user-1',
+      intentId: 'intent-1',
+      expiresAt: EXPIRES,
+      now: NOW,
+    });
+
+    expect(mutationDb.notificationOutbox.create).toHaveBeenCalledOnce();
+    expect(mutationDb.notificationOutbox.updateMany).not.toHaveBeenCalled();
+  });
+
   it('persists no recipient snapshot, bearer token, or bearer URL', async () => {
     const tx = db();
     const prepared = prepareSecurityAction({

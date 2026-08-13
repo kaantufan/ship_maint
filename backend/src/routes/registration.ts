@@ -10,6 +10,20 @@ import { queueInvitationIntent } from '../services/tenantAccessInvitationDeliver
 
 const router = Router();
 
+export interface RegistrationTransaction {
+    company: Pick<Prisma.TransactionClient['company'], 'findUnique' | 'create'>;
+    user: Pick<Prisma.TransactionClient['user'], 'create' | 'updateMany'>;
+    notificationOutbox: Pick<
+        Prisma.TransactionClient['notificationOutbox'],
+        'findFirst' | 'create' | 'updateMany'
+    >;
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+    return typeof error === 'object' && error !== null
+        && 'code' in error && error.code === code;
+}
+
 function betaAllowlist(): Set<string> {
     return new Set(
         String(process.env.SELF_REGISTRATION_BETA_ALLOWLIST || '')
@@ -59,7 +73,7 @@ router.post('/', async (req: Request, res: Response) => {
     }
 
     try {
-        const result = await prisma.$transaction(async (tx: any) => {
+        const result = await prisma.$transaction(async (tx: RegistrationTransaction) => {
             const existingCompany = await tx.company.findUnique({ where: { subdomain }, select: { id: true } });
             if (existingCompany) {
                 throw Object.assign(new Error('Workspace code already exists'), { code: 'SUBDOMAIN_TAKEN' });
@@ -88,7 +102,7 @@ router.post('/', async (req: Request, res: Response) => {
             });
             const invitation = await queueInvitationIntent(tx, {
                 companyId: company.id,
-                user: user as any,
+                user,
                 mutation: {},
                 enforceCooldown: false,
                 reason: 'CREATE',
@@ -111,8 +125,8 @@ router.post('/', async (req: Request, res: Response) => {
             },
             message: 'Registration received. Check your email to verify the account.',
         });
-    } catch (error: any) {
-        if (error?.code === 'SUBDOMAIN_TAKEN' || error?.code === 'P2002') {
+    } catch (error: unknown) {
+        if (hasErrorCode(error, 'SUBDOMAIN_TAKEN') || hasErrorCode(error, 'P2002')) {
             res.status(409).json(buildErrorResponse('REGISTRATION_CONFLICT', 'The workspace or email is already registered.'));
             return;
         }

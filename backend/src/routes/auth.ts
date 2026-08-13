@@ -67,6 +67,27 @@ const LEGACY_REFRESH_COOKIE_PATH = '/api/auth';
 const WORKSPACE_LOGIN_NONCE_COOKIE = 'workspace_login_nonce';
 const WORKSPACE_LOGIN_NONCE_TTL_MS = 5 * 60 * 1000;
 
+type TenantIdentityClient = ReturnType<typeof getTenantPrisma>;
+
+export interface IdentityTransaction {
+    $queryRaw: TenantIdentityClient['$queryRaw'];
+    user: Pick<TenantIdentityClient['user'], 'findFirst' | 'update'>;
+    refreshToken: Pick<TenantIdentityClient['refreshToken'], 'updateMany'>;
+    deviceSession: Pick<TenantIdentityClient['deviceSession'], 'updateMany'>;
+    notificationOutbox: Pick<TenantIdentityClient['notificationOutbox'], 'create' | 'updateMany'>;
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+    return typeof error === 'object' && error !== null
+        && 'code' in error && error.code === code;
+}
+
+function includeDeletedUserWhere<T extends Prisma.UserWhereInput>(
+    where: T,
+): T & { _includeDeleted: true } {
+    return { ...where, _includeDeleted: true };
+}
+
 /**
  * SECURITY: constant-time login.
  *
@@ -1037,7 +1058,7 @@ router.post('/change-password',
                 return;
             }
 
-            await db.$transaction(async (tx: any) => {
+            await db.$transaction(async (tx: IdentityTransaction) => {
                 await tx.$queryRaw(Prisma.sql`
                     SELECT "id"
                     FROM "users"
@@ -1046,7 +1067,7 @@ router.post('/change-password',
                     FOR UPDATE
                 `);
                 const current = await tx.user.findFirst({
-                    where: { id: user.id, _includeDeleted: true },
+                    where: includeDeletedUserWhere({ id: user.id }),
                     select: {
                         passwordHash: true,
                         isActive: true,
@@ -1130,15 +1151,15 @@ router.post('/change-password',
             );
 
             res.json({ success: true, message: 'Password changed successfully' });
-        } catch (error: any) {
-            if (error?.code === 'CURRENT_PASSWORD_INVALID') {
+        } catch (error: unknown) {
+            if (hasErrorCode(error, 'CURRENT_PASSWORD_INVALID')) {
                 res.status(401).json(buildErrorResponse(
                     'CURRENT_PASSWORD_INVALID',
                     'Current password is incorrect',
                 ));
                 return;
             }
-            if (error?.code === 'PASSWORD_REUSE_NOT_ALLOWED') {
+            if (hasErrorCode(error, 'PASSWORD_REUSE_NOT_ALLOWED')) {
                 res.status(409).json(buildErrorResponse(
                     'PASSWORD_REUSE_NOT_ALLOWED',
                     'New password must be different from the current password',
@@ -1172,7 +1193,7 @@ router.post('/change-email',
             }
 
             const db = getTenantPrisma(req.user!.companyId);
-            const result = await db.$transaction(async (tx: any) => {
+            const result = await db.$transaction(async (tx: IdentityTransaction) => {
                 await tx.$queryRaw(Prisma.sql`
                     SELECT "id"
                     FROM "users"
@@ -1181,7 +1202,7 @@ router.post('/change-email',
                     FOR UPDATE
                 `);
                 const current = await tx.user.findFirst({
-                    where: { id: req.user!.id, companyId: req.user!.companyId, _includeDeleted: true },
+                    where: includeDeletedUserWhere({ id: req.user!.id, companyId: req.user!.companyId }),
                     select: {
                         id: true,
                         companyId: true,
@@ -1204,12 +1225,11 @@ router.post('/change-email',
                     throw Object.assign(new Error('New email must be different'), { code: 'EMAIL_UNCHANGED' });
                 }
                 const existing = await tx.user.findFirst({
-                    where: {
+                    where: includeDeletedUserWhere({
                         companyId: current.companyId,
                         email: newEmail,
                         id: { not: current.id },
-                        _includeDeleted: true,
-                    },
+                    }),
                     select: { id: true },
                 });
                 if (existing) throw Object.assign(new Error('Email already in use'), { code: 'EMAIL_IN_USE' });
@@ -1269,16 +1289,16 @@ router.post('/change-email',
                     delivery: { status: 'QUEUED', intents: 2, outboxIds: result.outbox },
                 },
             });
-        } catch (error: any) {
-            if (error?.code === 'CURRENT_PASSWORD_INVALID') {
+        } catch (error: unknown) {
+            if (hasErrorCode(error, 'CURRENT_PASSWORD_INVALID')) {
                 res.status(401).json(buildErrorResponse('CURRENT_PASSWORD_INVALID', 'Current password is incorrect'));
                 return;
             }
-            if (error?.code === 'EMAIL_IN_USE') {
+            if (hasErrorCode(error, 'EMAIL_IN_USE')) {
                 res.status(409).json(buildErrorResponse('EMAIL_IN_USE', 'That email is already in use'));
                 return;
             }
-            if (error?.code === 'EMAIL_UNCHANGED') {
+            if (hasErrorCode(error, 'EMAIL_UNCHANGED')) {
                 res.status(409).json(buildErrorResponse('EMAIL_UNCHANGED', 'New email must be different'));
                 return;
             }
@@ -1304,7 +1324,7 @@ router.post('/change-email/confirm',
                 return;
             }
             const db = getTenantPrisma(claims.companyId);
-            const confirmed = await db.$transaction(async (tx: any) => {
+            const confirmed = await db.$transaction(async (tx: IdentityTransaction) => {
                 await tx.$queryRaw(Prisma.sql`
                     SELECT "id"
                     FROM "users"
@@ -1313,7 +1333,7 @@ router.post('/change-email/confirm',
                     FOR UPDATE
                 `);
                 const current = await tx.user.findFirst({
-                    where: { id: claims.userId, companyId: claims.companyId, _includeDeleted: true },
+                    where: includeDeletedUserWhere({ id: claims.userId, companyId: claims.companyId }),
                     select: {
                         id: true,
                         companyId: true,
@@ -1340,12 +1360,11 @@ router.post('/change-email/confirm',
                     || current.pendingEmailChangeExpires <= new Date()
                 ) return false;
                 const duplicate = await tx.user.findFirst({
-                    where: {
+                    where: includeDeletedUserWhere({
                         companyId: current.companyId,
                         email: current.pendingEmail,
                         id: { not: current.id },
-                        _includeDeleted: true,
-                    },
+                    }),
                     select: { id: true },
                 });
                 if (duplicate) return false;
