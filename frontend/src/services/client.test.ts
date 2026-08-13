@@ -213,7 +213,7 @@ describe('axios client instance', () => {
         api.defaults.adapter = vi.fn<AxiosAdapter>(async (config) => ({ ...response, config }));
 
         try {
-            await expect(api.get('/facilities/current')).rejects.toMatchObject({
+            await expect(api.get('/facilities')).rejects.toMatchObject({
                 message: 'Facility access denied',
                 code: 'FACILITY_FORBIDDEN',
                 response: expect.objectContaining({ data: response.data }),
@@ -236,7 +236,7 @@ describe('axios client instance', () => {
         }));
 
         try {
-            await expect(api.get('/rejected')).rejects.toMatchObject({
+            await expect(api.get('/facilities')).rejects.toMatchObject({
                 message: 'Request was rejected',
                 code: undefined,
             });
