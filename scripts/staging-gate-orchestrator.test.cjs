@@ -26,10 +26,12 @@ function fixture(t) {
   const scripts = path.join(repo, 'scripts');
   const external = path.join(root, 'owner-only', 'staging');
   const evidenceDir = path.join(external, 'evidence', '20260813T120000Z-test');
+  const stagingStateDir = path.join(external, 'neryth-staging-state');
   const bin = path.join(root, 'bin');
   const toolLog = path.join(root, 'network-tool.log');
   fs.mkdirSync(scripts, { recursive: true, mode: 0o700 });
   fs.mkdirSync(evidenceDir, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(stagingStateDir, { mode: 0o700 });
   fs.mkdirSync(bin, { mode: 0o700 });
   fs.chmodSync(external, 0o700);
   fs.chmodSync(path.dirname(evidenceDir), 0o700);
@@ -50,11 +52,6 @@ function fixture(t) {
 
   const approval = path.join(external, 'APPROVAL.json');
   const imageManifest = path.join(external, 'images.json');
-  fs.writeFileSync(approval, '{"decision":"STAGING_REHEARSAL_APPROVED"}\n', { mode: 0o600 });
-  fs.writeFileSync(imageManifest, '{"schemaVersion":1,"images":{"backend":"sha256:fixture"}}\n', { mode: 0o600 });
-  fs.chmodSync(approval, 0o600);
-  fs.chmodSync(imageManifest, 0o600);
-
   execFileSync('git', ['init', '-q'], { cwd: repo });
   execFileSync('git', ['config', 'user.name', 'Task 8 Test'], { cwd: repo });
   execFileSync('git', ['config', 'user.email', 'task8@example.invalid'], { cwd: repo });
@@ -62,6 +59,25 @@ function fixture(t) {
   execFileSync('git', ['add', '.'], { cwd: repo });
   execFileSync('git', ['commit', '-qm', 'fixture'], { cwd: repo });
   const expectedSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim();
+  const digest = `sha256:${'a'.repeat(64)}`;
+  const manifestBytes = `${JSON.stringify({
+    version: 1,
+    sha: expectedSha,
+    images: { backend: digest, frontend: digest, worker: digest },
+  })}\n`;
+  const manifestHash = require('node:crypto').createHash('sha256').update(manifestBytes).digest('hex');
+  fs.writeFileSync(imageManifest, manifestBytes, { mode: 0o600 });
+  fs.writeFileSync(approval, `${JSON.stringify({
+    schemaVersion: 1,
+    decision: 'STAGING_REHEARSAL_APPROVED',
+    scope: 'neryth-production-like-staging',
+    target: 'staging',
+    sourceSha: expectedSha,
+    runId: '20260813T120000Z-test',
+    imageManifestSha256: manifestHash,
+  })}\n`, { mode: 0o600 });
+  fs.chmodSync(approval, 0o600);
+  fs.chmodSync(imageManifest, 0o600);
 
   const args = [
     '--target', 'staging',
@@ -80,7 +96,7 @@ function fixture(t) {
     PATH: `${bin}:${process.env.PATH}`,
     TMPDIR: root,
   };
-  return { args, approval, bin, env, evidenceDir, expectedSha, imageManifest, repo, runner, toolLog };
+  return { args, approval, bin, env, evidenceDir, expectedSha, imageManifest, repo, runner, stagingStateDir: fs.realpathSync(stagingStateDir), toolLog };
 }
 
 function run(item, { args = item.args, env = {}, mode } = {}) {
@@ -96,6 +112,105 @@ function run(item, { args = item.args, env = {}, mode } = {}) {
 function assertNoExternalToolCall(item) {
   assert.equal(fs.existsSync(item.toolLog), false, 'external tool fake must not be invoked');
 }
+
+function validContext(item) {
+  return {
+    NERYTH_STAGING_HOSTNAME: 'api.staging.example.invalid',
+    NERYTH_STAGING_TARGET_IP: '192.0.2.44',
+    NERYTH_STAGING_STATE_DIR: item.stagingStateDir,
+    NERYTH_STAGING_COMPOSE_PROJECT: 'neryth-staging-test',
+    NERYTH_STAGING_CLOUDFLARE_ZONE: 'staging-zone-test',
+  };
+}
+
+test('hostile context and option-looking values fail closed in every mode', (t) => {
+  const hostileCases = [
+    { env: { NERYTH_STAGING_HOSTNAME: 'API.Staging.example.invalid' }, expected: /hostname/i },
+    { env: { NERYTH_STAGING_HOSTNAME: 'api.staging_example.invalid' }, expected: /hostname/i },
+    { env: { NERYTH_STAGING_TARGET_IP: '999.999.999.999' }, expected: /IP/i },
+    { env: { NERYTH_STAGING_TARGET_IP: '192.0.2.044' }, expected: /IP/i },
+    { env: { NERYTH_STAGING_TARGET_IP: '::ffff:86.105.4.3' }, expected: /production.*IP|IP.*production/i },
+    { env: { NERYTH_STAGING_STATE_DIR: '/srv/staging/../production/state' }, expected: /state/i },
+  ];
+  for (const mode of ['--dry-run', '--execute']) {
+    for (const hostile of hostileCases) {
+      const item = fixture(t);
+      const result = run(item, { env: { ...validContext(item), ...hostile.env }, mode });
+      assert.notEqual(result.status, 0, `${mode} ${JSON.stringify(hostile.env)}`);
+      assert.match(`${result.stdout}${result.stderr}`, hostile.expected);
+      assertNoExternalToolCall(item);
+    }
+  }
+
+  const optionValue = fixture(t);
+  const args = [...optionValue.args];
+  args[args.indexOf('--run-id') + 1] = '--execute';
+  const result = run(optionValue, { args });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /requires a value|option/i);
+  assertNoExternalToolCall(optionValue);
+});
+
+test('staging target context is all-or-none in dry-run and execute modes', (t) => {
+  for (const mode of ['--dry-run', '--execute']) {
+    const item = fixture(t);
+    const result = run(item, {
+      mode,
+      env: { NERYTH_STAGING_HOSTNAME: 'api.staging.example.invalid' },
+    });
+    assert.notEqual(result.status, 0, mode);
+    assert.match(`${result.stdout}${result.stderr}`, /incomplete_staging_target_context/i);
+    assertNoExternalToolCall(item);
+  }
+});
+
+test('state directory identity is canonical and symlink-safe', (t) => {
+  const item = fixture(t);
+  const productionState = path.join(path.dirname(item.evidenceDir), 'production-state');
+  const deceptiveLink = path.join(path.dirname(item.evidenceDir), 'staging-state');
+  fs.mkdirSync(productionState, { mode: 0o700 });
+  fs.symlinkSync(productionState, deceptiveLink);
+  const result = run(item, {
+    env: { ...validContext(item), NERYTH_STAGING_STATE_DIR: deceptiveLink },
+    mode: '--dry-run',
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /state.*canonical|state.*symlink|state.*production/i);
+  assertNoExternalToolCall(item);
+});
+
+test('approval and image manifest require exact bound schemas and bounded bytes', (t) => {
+  const invalidCases = [
+    { key: 'approval', content: '{}\n' },
+    { key: 'approval', content: '{"decision":"STAGING_REHEARSAL_APPROVED","sourceSha":"f"}\n' },
+    { key: 'approval', content: '{"decision":"STAGING_REHEARSAL_APPROVED","extra":true}\n' },
+    { key: 'approval', content: ' {"decision":"STAGING_REHEARSAL_APPROVED"}\n' },
+    { key: 'imageManifest', content: '{}\n' },
+    { key: 'imageManifest', content: '{"schemaVersion":1,"images":{"backend":"latest"}}\n' },
+    { key: 'imageManifest', content: '{"schemaVersion":1,"images":{"backend":"sha256:fixture"},"extra":true}\n' },
+    { key: 'approval', content: `${' '.repeat(65536)}\n` },
+    { key: 'imageManifest', content: `${' '.repeat(262144)}\n` },
+  ];
+  for (const invalid of invalidCases) {
+    const item = fixture(t);
+    fs.writeFileSync(item[invalid.key], invalid.content, { mode: 0o600 });
+    const result = run(item);
+    assert.notEqual(result.status, 0, `${invalid.key}: ${invalid.content.slice(0, 80)}`);
+    assert.match(result.stderr, /approval|image manifest|schema|size|JSON/i);
+    assertNoExternalToolCall(item);
+  }
+});
+
+test('approval and image manifest reject hard links before parsing', (t) => {
+  for (const key of ['approval', 'imageManifest']) {
+    const item = fixture(t);
+    fs.linkSync(item[key], `${item[key]}.second-link`);
+    const result = run(item);
+    assert.notEqual(result.status, 0, key);
+    assert.match(result.stderr, /one link|approval|image manifest/i);
+    assertNoExternalToolCall(item);
+  }
+});
 
 test('no mode defaults to a read-only dry-run preflight', (t) => {
   const item = fixture(t);
@@ -119,13 +234,7 @@ test('execute without configured adapters is nonzero BLOCKED_EXTERNAL_INPUT and 
   const item = fixture(t);
   const result = run(item, {
     mode: '--execute',
-    env: {
-      NERYTH_STAGING_HOSTNAME: 'api.staging.example.invalid',
-      NERYTH_STAGING_TARGET_IP: '192.0.2.44',
-      NERYTH_STAGING_STATE_DIR: '/srv/neryth-staging/state',
-      NERYTH_STAGING_COMPOSE_PROJECT: 'neryth-staging-test',
-      NERYTH_STAGING_CLOUDFLARE_ZONE: 'staging-zone-test',
-    },
+    env: validContext(item),
   });
   assert.notEqual(result.status, 0);
   assert.match(`${result.stdout}${result.stderr}`, /BLOCKED_EXTERNAL_INPUT/);
@@ -146,7 +255,7 @@ test('production target and production ambient context fail before any external 
     const item = fixture(t);
     const result = run(item, {
       args: itemCase.args ? itemCase.args(item) : item.args,
-      env: itemCase.env,
+      env: { ...validContext(item), ...itemCase.env },
     });
     assert.notEqual(result.status, 0, itemCase.label);
     assert.match(`${result.stdout}${result.stderr}`, itemCase.expected, itemCase.label);

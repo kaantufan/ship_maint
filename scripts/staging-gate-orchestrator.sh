@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Preflight production-like staging evidence gates without ever targeting production.
+# shellcheck disable=SC2329 # Trap callbacks and future gate adapters are indirect by design.
 
 set -euo pipefail
 umask 077
@@ -61,15 +62,6 @@ stat_mode() {
     stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"
 }
 
-require_private_file() {
-    local file="$1"
-    local label="$2"
-    [[ "$file" == /* ]] || fail_preflight "$label path must be absolute."
-    [ -f "$file" ] && [ ! -L "$file" ] || fail_preflight "$label must be a regular non-symlink file."
-    [ "$(stat_uid "$file")" = "$(id -u)" ] || fail_preflight "$label must be owned by the current user."
-    [ "$(stat_mode "$file")" = 600 ] || fail_preflight "$label must be owner-only mode 0600."
-}
-
 require_private_directory() {
     local directory="$1"
     [[ "$directory" == /* ]] || fail_preflight 'Evidence directory path must be absolute.'
@@ -115,6 +107,7 @@ while [ "$#" -gt 0 ]; do
             ;;
         --target|--expected-sha|--run-id|--approval|--evidence-dir|--image-manifest|--gates)
             [ "$#" -ge 2 ] || fail_argument "$1 requires a value."
+            [[ "$2" != -* ]] || fail_argument "$1 requires a value; option-looking values are forbidden."
             case "$1" in
                 --target) [ -z "$TARGET" ] || fail_argument '--target may be supplied only once.'; TARGET="$2" ;;
                 --expected-sha) [ -z "$EXPECTED_SHA" ] || fail_argument '--expected-sha may be supplied only once.'; EXPECTED_SHA="$2" ;;
@@ -148,45 +141,15 @@ STAGING_STATE_DIR="${NERYTH_STAGING_STATE_DIR:-}"
 STAGING_COMPOSE_PROJECT="${NERYTH_STAGING_COMPOSE_PROJECT:-}"
 STAGING_CLOUDFLARE_ZONE="${NERYTH_STAGING_CLOUDFLARE_ZONE:-}"
 
-if [ -n "$STAGING_HOSTNAME" ]; then
-    [[ "$STAGING_HOSTNAME" =~ (^|[.-])staging([.-]|$) ]] \
-        && [[ ! "$STAGING_HOSTNAME" =~ ^(neryth\.com|app\.neryth\.com|admin\.neryth\.com)$ ]] \
-        || fail_preflight 'Staging hostname identifies a production hostname or lacks a staging marker.'
-fi
-if [ -n "$STAGING_TARGET_IP" ] && [ "$STAGING_TARGET_IP" = '86.105.4.3' ]; then
-    fail_preflight 'Staging IP matches the production IP.'
-fi
-if [ -n "$STAGING_TARGET_IP" ] \
-    && [[ ! "$STAGING_TARGET_IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] \
-    && [[ ! "$STAGING_TARGET_IP" =~ ^[0-9A-Fa-f:]+$ ]]; then
-    fail_preflight 'Staging IP must be a literal IPv4 or IPv6 address.'
-fi
-if [ -n "$STAGING_STATE_DIR" ]; then
-    [[ "$STAGING_STATE_DIR" == /*staging* ]] \
-        && [ "$STAGING_STATE_DIR" != '/home/nerythdeploy/.local/state/neryth' ] \
-        && [[ ! "$STAGING_STATE_DIR" =~ prod(uction)? ]] \
-        || fail_preflight 'Staging state directory matches production or lacks a staging marker.'
-fi
-if [ -n "$STAGING_COMPOSE_PROJECT" ]; then
-    [[ "$STAGING_COMPOSE_PROJECT" =~ ^neryth-staging-[a-z0-9][a-z0-9_-]{0,62}$ ]] \
-        && [[ ! "$STAGING_COMPOSE_PROJECT" =~ prod(uction)? ]] \
-        || fail_preflight 'Staging Compose project is not staging-only or contains a production marker.'
-fi
-if [ -n "$STAGING_CLOUDFLARE_ZONE" ]; then
-    [[ "$STAGING_CLOUDFLARE_ZONE" =~ staging ]] \
-        && [[ ! "$STAGING_CLOUDFLARE_ZONE" =~ prod(uction)? ]] \
-        || fail_preflight 'Staging Cloudflare zone contains a production marker or lacks a staging marker.'
-fi
-
-require_private_file "$APPROVAL" 'Approval'
-require_private_file "$IMAGE_MANIFEST" 'Image manifest'
-require_private_directory "$EVIDENCE_DIR"
-
-RECEIPT="${EVIDENCE_DIR}/staging-gate.json"
-SIGNATURE="${RECEIPT}.sig"
-for output in "$RECEIPT" "$SIGNATURE"; do
-    [ ! -e "$output" ] && [ ! -L "$output" ] || fail_preflight 'Staging gate output already exists; refusing to overwrite it.'
+CONTEXT_COUNT=0
+for context_value in \
+    "$STAGING_HOSTNAME" "$STAGING_TARGET_IP" "$STAGING_STATE_DIR" \
+    "$STAGING_COMPOSE_PROJECT" "$STAGING_CLOUDFLARE_ZONE"; do
+    [ -z "$context_value" ] || CONTEXT_COUNT=$((CONTEXT_COUNT + 1))
 done
+if [ "$CONTEXT_COUNT" -ne 0 ] && [ "$CONTEXT_COUNT" -ne 5 ]; then
+    fail_preflight 'incomplete_staging_target_context: staging target context must be all-or-none.'
+fi
 
 git -C "$PROJECT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
     || fail_preflight 'Orchestrator must run from a Git worktree.'
@@ -194,6 +157,145 @@ HEAD_SHA="$(git -C "$PROJECT_DIR" rev-parse HEAD)"
 [ "$HEAD_SHA" = "$EXPECTED_SHA" ] || fail_preflight 'Current HEAD does not match the exact expected SHA.'
 [ -z "$(git -C "$PROJECT_DIR" status --porcelain --untracked-files=all)" ] \
     || fail_preflight 'Orchestrator requires an exact clean tracked and untracked worktree.'
+
+# Validate target identity and bind the exact external approval/manifest bytes in
+# one process. The validator opens files with O_NOFOLLOW and compares identity
+# metadata before and after reads so path replacement and write races fail shut.
+node - \
+    "$APPROVAL" "$IMAGE_MANIFEST" "$EXPECTED_SHA" "$RUN_ID" \
+    "$STAGING_HOSTNAME" "$STAGING_TARGET_IP" "$STAGING_STATE_DIR" \
+    "$STAGING_COMPOSE_PROJECT" "$STAGING_CLOUDFLARE_ZONE" <<'NODE' \
+    || fail_preflight 'Approval, image manifest, or staging target identity validation failed.'
+'use strict';
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const net = require('node:net');
+const path = require('node:path');
+
+const [approvalPath, manifestPath, expectedSha, runId, hostname, targetIp,
+  stateDir, composeProject, cloudflareZone] = process.argv.slice(2);
+const fail = (message) => { console.error(`STAGING_IDENTITY_INVALID: ${message}`); process.exit(1); };
+const exactKeys = (value, keys) => value && typeof value === 'object' && !Array.isArray(value)
+  && Object.keys(value).sort().join(',') === [...keys].sort().join(',');
+const sameStat = (left, right) => left.dev === right.dev && left.ino === right.ino
+  && left.uid === right.uid && left.gid === right.gid && left.mode === right.mode
+  && left.nlink === right.nlink && left.size === right.size
+  && left.mtimeNs === right.mtimeNs && left.ctimeNs === right.ctimeNs;
+
+function readBoundPrivateFile(file, label, maxBytes) {
+  if (!path.isAbsolute(file)) fail(`${label} path must be absolute`);
+  let before;
+  try { before = fs.lstatSync(file, { bigint: true }); } catch { fail(`${label} is unavailable`); }
+  if (!before.isFile() || before.isSymbolicLink()) fail(`${label} must be a regular non-symlink file`);
+  if (before.uid !== BigInt(process.getuid()) || (before.mode & 0o777n) !== 0o600n || before.nlink !== 1n) {
+    fail(`${label} must be current-user-owned mode 0600 with one link`);
+  }
+  if (before.size < 2n || before.size > BigInt(maxBytes)) fail(`${label} size is outside its byte bound`);
+  let fd;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    const opened = fs.fstatSync(fd, { bigint: true });
+    if (!sameStat(before, opened)) fail(`${label} identity changed before read`);
+    const bytes = fs.readFileSync(fd);
+    const readback = fs.fstatSync(fd, { bigint: true });
+    const after = fs.lstatSync(file, { bigint: true });
+    if (bytes.length !== Number(before.size) || !sameStat(opened, readback) || !sameStat(readback, after)) {
+      fail(`${label} changed during bound read`);
+    }
+    return bytes;
+  } catch (error) {
+    fail(`${label} could not be read safely: ${error.code || 'read_failure'}`);
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+function parseJson(bytes, label) {
+  let parsed;
+  try { parsed = JSON.parse(bytes.toString('utf8')); } catch { fail(`${label} JSON is invalid`); }
+  if (!bytes.equals(Buffer.from(`${JSON.stringify(parsed)}\n`, 'utf8'))) {
+    fail(`${label} JSON bytes must be canonical with one trailing newline`);
+  }
+  return parsed;
+}
+
+const manifestBytes = readBoundPrivateFile(manifestPath, 'image manifest', 262143);
+const manifest = parseJson(manifestBytes, 'image manifest');
+if (!exactKeys(manifest, ['version', 'sha', 'images']) || manifest.version !== 1
+  || manifest.sha !== expectedSha || !exactKeys(manifest.images, ['backend', 'frontend', 'worker'])
+  || !Object.values(manifest.images).every((image) => typeof image === 'string'
+    && /^sha256:[0-9a-f]{64}$/.test(image))) {
+  fail('image manifest schema or source SHA binding is invalid');
+}
+
+const approvalBytes = readBoundPrivateFile(approvalPath, 'approval', 65535);
+const approval = parseJson(approvalBytes, 'approval');
+if (!exactKeys(approval, ['schemaVersion', 'decision', 'scope', 'target', 'sourceSha', 'runId', 'imageManifestSha256'])
+  || approval.schemaVersion !== 1 || approval.decision !== 'STAGING_REHEARSAL_APPROVED'
+  || approval.scope !== 'neryth-production-like-staging' || approval.target !== 'staging'
+  || approval.sourceSha !== expectedSha || approval.runId !== runId
+  || approval.imageManifestSha256 !== crypto.createHash('sha256').update(manifestBytes).digest('hex')) {
+  fail('approval schema or immutable run binding is invalid');
+}
+
+const context = [hostname, targetIp, stateDir, composeProject, cloudflareZone];
+if (context.every((value) => value === '')) process.exit(0);
+if (context.some((value) => value === '')) fail('incomplete_staging_target_context');
+
+if (hostname.length > 253 || hostname !== hostname.toLowerCase() || !hostname.includes('.')
+  || hostname.split('.').some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+  || !hostname.split('.').some((label) => label === 'staging' || label.startsWith('staging-'))
+  || ['neryth.com', 'app.neryth.com', 'admin.neryth.com'].includes(hostname)) {
+  fail('staging hostname must be a strict lowercase staging FQDN');
+}
+
+const ipVersion = net.isIP(targetIp);
+if (ipVersion === 0) fail('staging IP must be an unambiguous literal address');
+let canonicalIp = targetIp;
+if (ipVersion === 4) {
+  canonicalIp = targetIp.split('.').map((part) => String(Number(part))).join('.');
+} else {
+  try { canonicalIp = new URL(`http://[${targetIp}]/`).hostname.slice(1, -1); }
+  catch { fail('staging IP must be an unambiguous literal address'); }
+}
+if (canonicalIp === '86.105.4.3' || canonicalIp === '::ffff:5669:403') {
+  fail('staging IP resolves to the production IP');
+}
+if (targetIp !== canonicalIp) fail('staging IP must use its lowercase canonical spelling');
+
+if (!path.isAbsolute(stateDir)) fail('staging state directory must be absolute');
+let stateStat;
+let canonicalState;
+try {
+  stateStat = fs.lstatSync(stateDir);
+  canonicalState = fs.realpathSync.native(stateDir);
+} catch { fail('staging state directory must already exist'); }
+if (!stateStat.isDirectory() || stateStat.isSymbolicLink() || canonicalState !== path.resolve(stateDir)) {
+  fail('staging state directory must be a canonical non-symlink directory');
+}
+const stateSegments = canonicalState.toLowerCase().split(path.sep).filter(Boolean);
+if (!stateSegments.some((segment) => segment === 'staging' || segment.includes('staging'))
+  || stateSegments.some((segment) => /^(?:prod|production)$/.test(segment)
+    || segment.includes('production'))
+  || canonicalState === '/home/nerythdeploy/.local/state/neryth') {
+  fail('staging state directory identifies production or lacks a staging marker');
+}
+
+if (!/^neryth-staging-[a-z0-9][a-z0-9_-]{0,62}$/.test(composeProject)
+  || /prod(?:uction)?/.test(composeProject)) fail('staging Compose project is invalid');
+if (!/^[a-z0-9][a-z0-9_-]{0,127}$/.test(cloudflareZone)
+  || !cloudflareZone.includes('staging') || /prod(?:uction)?/.test(cloudflareZone)) {
+  fail('staging Cloudflare zone is invalid');
+}
+NODE
+
+require_private_directory "$EVIDENCE_DIR"
+
+RECEIPT="${EVIDENCE_DIR}/staging-gate.json"
+SIGNATURE="${RECEIPT}.sig"
+for output in "$RECEIPT" "$SIGNATURE"; do
+    [ ! -e "$output" ] && [ ! -L "$output" ] || fail_preflight 'Staging gate output already exists; refusing to overwrite it.'
+done
 
 if [ "$MODE" = dry-run ]; then
     printf 'STAGING_GATE_PREFLIGHT mode=dry-run target=staging sourceSha=%s runId=%s result=READY\n' \

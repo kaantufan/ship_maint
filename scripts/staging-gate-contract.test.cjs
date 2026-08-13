@@ -54,6 +54,20 @@ test('production CLI contains no mutation shortcut or test-only trust seam', () 
   assert.doesNotMatch(body, /\beval\b/);
 });
 
+test('external input validator is race-resistant and binds exact staging schemas', () => {
+  const body = source();
+  assert.match(body, /O_NOFOLLOW/);
+  assert.match(body, /lstatSync/);
+  assert.match(body, /fstatSync/);
+  assert.match(body, /sameStat\(before, opened\)/);
+  assert.match(body, /sameStat\(opened, readback\)/);
+  assert.match(body, /sameStat\(readback, after\)/);
+  assert.match(body, /imageManifestSha256/);
+  assert.match(body, /STAGING_REHEARSAL_APPROVED/);
+  assert.match(body, /neryth-production-like-staging/);
+  assert.match(body, /incomplete_staging_target_context/);
+});
+
 test('package aliases expose only dry-run orchestration, read-only verification, and contract tests', () => {
   const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
   assert.equal(
