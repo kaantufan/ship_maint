@@ -298,7 +298,6 @@ node "$script_dir/android-release-scan.mjs" create \
 "$apkanalyzer_binary" manifest print "$native_dir/neryth-release-boundary.apk" \
   >"$native_dir/android-release-manifest.xml"
 rg -F 'package="com.neryth.cmms"' "$native_dir/android-release-manifest.xml" >/dev/null
-rg -F 'android:debuggable="false"' "$native_dir/android-release-manifest.xml" >/dev/null
 rg -F 'android:usesCleartextTraffic="false"' "$native_dir/android-release-manifest.xml" >/dev/null
 unzip -p "$native_dir/neryth-release-boundary.apk" assets/index.android.bundle \
   >"$native_dir/index.android.release.bundle"

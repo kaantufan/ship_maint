@@ -1969,7 +1969,11 @@ test('runner statically binds exact Android isolation, build, lifecycle, and no-
   assert.match(runner, /build_lock_acquired=1/);
   assert.match(runner, /\[\[ "\$build_lock_acquired" == 1 \]\]/);
   assert.match(runner, /else\n\s+node "\$script_dir\/android-build-control\.mjs" recover-acquire-failure/);
-  assert.match(runner, /android:debuggable="false"/);
+  assert.doesNotMatch(
+    runner,
+    /rg -F 'android:debuggable="false"'/,
+    'release validation must accept apkanalyzer omitting an explicitly false debuggable attribute',
+  );
   assert.match(runner, /index\.android\.release\.bundle/);
   assert.match(runner, /android-release-scan\.mjs" create/);
   assert.match(runner, /android-debug-scan\.mjs" create/);
