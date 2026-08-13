@@ -74,9 +74,10 @@ name: P0 offline submit
     timeout: 30000
 - tapOn:
     id: camera-use-photo
-- extendedWaitUntil:
-    visible:
+- scrollUntilVisible:
+    element:
       id: evidence-ready
+    direction: DOWN
     timeout: 60000
 - openLink:
     link: "neryth://e2e/transport?state=offline&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"

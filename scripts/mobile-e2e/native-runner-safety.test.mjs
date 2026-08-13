@@ -47,6 +47,11 @@ test('native runner keeps secrets out of argv and binds all three persistent fau
     /id: meter-input[\s\S]*?inputText: \$\{MAESTRO_E2E_METER_READING\}[\s\S]*?- hideKeyboard[\s\S]*?id: add-evidence/,
     'the numeric keyboard must be dismissed before Maestro scrolls to photo evidence',
   );
+  assert.match(
+    offlineFlow,
+    /id: camera-use-photo[\s\S]*?- scrollUntilVisible:[\s\S]*?id: evidence-ready[\s\S]*?direction: DOWN[\s\S]*?timeout: 60000[\s\S]*?- openLink:/,
+    'the remounted work form must scroll back to the protected-evidence confirmation before asserting visibility',
+  );
 });
 
 test('parent lifecycle owns exact simulator and generated CNG cleanup before run-root removal', () => {
