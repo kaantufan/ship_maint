@@ -1,25 +1,21 @@
-# Faz H — Staging release rehearsal boundary
+# Faz H — staging release rehearsal boundary
 
-- Final implementation SHA: `14efdd674b57d282a1585b3059f91cc2099481d2`
-- Guarded local runtime SHA: `14efdd674b57d282a1585b3059f91cc2099481d2`
-- Local load SHA: `ca07aa3b67e625966ee2808167aef20c9862ac7d`
-- Status: `LOCAL_DISPOSABLE_PASS / EXTERNAL_STAGING_BLOCKED`
+- Tested code SHA: `6ac0d5566cf5876a9d8a26a18e304433da90b927`
+- Local guarded runtime SHA: `533d42cb00ee8fb4e568a82366a7f769af8e1dec`
+- Status: `LOCAL_DISPOSABLE_PASS / EXECUTION_ADAPTERS_UNIMPLEMENTED / BLOCKED_EXTERNAL_INPUT`
 
-The local guarded runtime is no longer blocked. Exact `14efdd6` passed the
-hermetic production build, 63 migrations and pending-zero, focused 5/5,
-browser 48/48, PostgreSQL isolation 120/120 and AI/RAG 38/38 with zero skips,
-non-owner/non-super app-role attestation and global/resource cleanup zero. The
-same exact Dockerfile built a non-root production image; a network-disabled,
-read-only container generated and text-verified a bounded PDF. `ca07aa3` also
-passed the five-minute local 100-RPS regression profile with zero dropped,
-failed or 429 requests. These are local disposable receipts, not staging.
+The exact local guarded rehearsal passed focused 5/5, browser 48/48,
+PostgreSQL isolation 120/120 and AI/RAG 38/38 with zero skips. It applied all
+63 migrations, proved pending-zero and a non-owner/non-super/non-BYPASSRLS
+application role, and completed global plus owned-resource cleanup at zero.
 
-No external disposable staging host, signed backup and isolated restore,
-rollback/forward-fix, provider outage, Sentry readback, Cloudflare staging host
-or mobile signed artifact was available or authorized.
+This is not external staging. The orchestrator currently validates staging
+identity, path, gate order and signed evidence boundaries, but all eight
+execution adapters remain explicit stubs. Execute mode stops at the first
+adapter with exit 78, performs no mutation and emits no PASS receipt.
 
-Before Task 42 can be considered, a production-like non-production target must
-prove immutable image-digest readback, health/auth/mail/AI/mobile journeys,
-signed backup restore, rollback or forward-fix, queue drain, secret rotation,
-provider recovery and cleanup zero. `scripts/deploy.sh`, DNS mutation, provider
-publish, store submission and production data were not touched.
+Before Task 42, a separate implementation/review tranche must add the adapters
+and prove immutable image readback, signed backup/isolated restore,
+rollback/forward-fix, queue drain, provider outage/recovery, secret rotation,
+Sentry/WAF readback and cleanup zero on an authorized non-production target.
+No staging or production system was touched in this closure.

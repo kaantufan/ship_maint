@@ -1,0 +1,160 @@
+{
+  "schemaVersion": 1,
+  "kind": "neryth-final-blocker-closure-evidence",
+  "generatedAt": "2026-08-13T17:34:02Z",
+  "branch": "codex/Neryth_prod_12Aug",
+  "baseSha": "a6e9ad24cc10c7eddc79c5607b00a7fc3ddd5054",
+  "testedCodeSha": "6ac0d5566cf5876a9d8a26a18e304433da90b927",
+  "guardedRuntimeSha": "533d42cb00ee8fb4e568a82366a7f769af8e1dec",
+  "decision": "NOT_PROD_READY",
+  "approval": "APPROVAL_FORBIDDEN",
+  "releaseAllowed": false,
+  "localQuality": {
+    "node": "22.13.0",
+    "build": "PASS",
+    "lint": "PASS",
+    "backendTypecheck": "PASS",
+    "frontendTypecheck": "PASS",
+    "explicitAnyDelta": 0,
+    "rawSql": {
+      "status": "PASS",
+      "calls": 71,
+      "exemptions": 10
+    },
+    "upsert": {
+      "status": "PASS",
+      "calls": 8,
+      "exemptions": 0
+    },
+    "apiContract": {
+      "status": "PASS",
+      "clientCalls": 332,
+      "backendRoutes": 441
+    },
+    "i18n": {
+      "status": "PASS",
+      "locales": 11,
+      "keysPerLocale": 2875,
+      "missing": 0,
+      "extra": 0,
+      "empty": 0
+    }
+  },
+  "coverage": {
+    "status": "PASS",
+    "measurementSha": "533d42cb00ee8fb4e568a82366a7f769af8e1dec",
+    "governanceHeadSha": "6ac0d5566cf5876a9d8a26a18e304433da90b927",
+    "backend": {
+      "testsPassed": 5138,
+      "testsSkippedOptIn": 129,
+      "lines": "62897/74992",
+      "linePercent": 83.87,
+      "functions": "2227/2461",
+      "functionPercent": 90.49,
+      "branches": "14557/18049",
+      "branchPercent": 80.65,
+      "changedLines": "13442/14717",
+      "changedLinePercent": 91.34,
+      "lcovSha256": "35ee511485cea9346c4d485aa74b0d9f39aef0cc35d64e5f732079d32c613473"
+    },
+    "frontend": {
+      "testsPassed": 2683,
+      "testsSkipped": 0,
+      "lines": "27562/43729",
+      "linePercent": 63.03,
+      "functions": "1332/2305",
+      "functionPercent": 57.79,
+      "branches": "6019/7596",
+      "branchPercent": 79.24,
+      "changedLines": "1819/1923",
+      "changedLinePercent": 94.59,
+      "lcovSha256": "b90159391b55ee9cd55792107284b950f7f659e7f8ded17e0a584f05a5415fcb"
+    },
+    "perFilePolicy": "PASS",
+    "antiGaming": "PASS"
+  },
+  "guardedRehearsal": {
+    "status": "PASS",
+    "focused": "5/5",
+    "browser": "48/48",
+    "isolation": "120/120",
+    "aiRag": "38/38",
+    "skipped": 0,
+    "migrations": 63,
+    "pendingMigrations": 0,
+    "appRole": {
+      "owner": false,
+      "superuser": false,
+      "bypassRls": false
+    },
+    "cleanup": "ZERO"
+  },
+  "dependencyAudits": {
+    "root": 0,
+    "backend": 0,
+    "frontend": 0,
+    "mobile": 0,
+    "zapier": 0
+  },
+  "mobile": {
+    "status": "BLOCKED_DEVICE",
+    "releaseAllowed": false,
+    "typecheck": "PASS",
+    "lint": "PASS",
+    "unit": "2/2",
+    "kernel": "231/231",
+    "kernelSuites": 14,
+    "component": "55/55",
+    "componentSuites": 6,
+    "contract": "69/69",
+    "staticConvergence": "LOCAL_STATIC_CONVERGENCE_PASS",
+    "externalGates": {
+      "device": "BLOCKED_EXTERNAL_INPUT",
+      "artifact": "BLOCKED_EXTERNAL_INPUT",
+      "signing": "BLOCKED_EXTERNAL_INPUT",
+      "store": "BLOCKED_EXTERNAL_INPUT"
+    }
+  },
+  "security": {
+    "historicalSealedTarget": "53aa1b31b0894869d32f7d2f15c1db37b66a7dd8",
+    "historicalSealedPaths": 160,
+    "historicalFindings": 2,
+    "historicalFindingsCodeClosed": 2,
+    "currentIndependentReview": "PASS",
+    "currentWorkbenchScan": "UNSEALED_NOT_CLAIMED"
+  },
+  "staging": {
+    "preflight": "IMPLEMENTED",
+    "receiptVerifier": "IMPLEMENTED",
+    "executionAdapters": "UNIMPLEMENTED",
+    "status": "BLOCKED_EXTERNAL_INPUT",
+    "passReceiptPossible": false
+  },
+  "historicalPerformance": {
+    "checkpoint": "ca07aa3b67e625966ee2808167aef20c9862ac7d",
+    "requests": 30000,
+    "rps": 100,
+    "durationSeconds": 300,
+    "p95Ms": 11.978,
+    "failures": 0,
+    "dropped": 0,
+    "http429": 0,
+    "currentHeadRerun": false,
+    "capacityClaim": false
+  },
+  "externalBlockers": [
+    "STAGING_EXECUTION_ADAPTERS_UNIMPLEMENTED",
+    "PRODUCTION_LIKE_BACKUP_RESTORE_ROLLBACK_UNPROVEN",
+    "PHYSICAL_DEVICE_SIGNING_STORE_EVIDENCE_ABSENT",
+    "LIVE_PROVIDER_AND_SCANNER_RECOVERY_UNPROVEN",
+    "PRODUCTION_CAPACITY_AND_FAULT_RECOVERY_UNPROVEN"
+  ],
+  "mutations": {
+    "production": false,
+    "externalStaging": false,
+    "dns": false,
+    "providerPublish": false,
+    "storeSubmit": false,
+    "realUserData": false
+  }
+}

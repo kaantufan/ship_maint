@@ -1,20 +1,23 @@
-# Task 37 — Browser/mobile/integration E2E manifest
+# Task 37 — browser/mobile/integration E2E manifest
 
-- Final implementation SHA: `14efdd674b57d282a1585b3059f91cc2099481d2`
-- Collection checkpoint: `c84c0123085705a8ef90cc7b15d7924be7dd1a26`
-- Runtime checkpoint: `14efdd674b57d282a1585b3059f91cc2099481d2`
+- Guarded runtime checkpoint: `533d42cb00ee8fb4e568a82366a7f769af8e1dec`
+- Mobile receipt checkpoint: `6ac0d5566cf5876a9d8a26a18e304433da90b927`
 - Status: `LOCAL_RUNTIME_PASS / NATIVE_EXTERNAL`
 
-`tests/e2e/release-suite-manifest.json` contains 43 groups and 211 exact test
-identities: focused 5, browser full 48, PostgreSQL isolation 120 and AI/RAG 38.
-Every expected status is passed; allowed skips are zero. Conditional Playwright
-skips introduced in the release diff were removed in favor of fail-fast guarded
-preconditions.
+The release manifest contains 43 groups and 211 identities:
 
-The exact guarded runtime passed 5/5 focused, 48/48 browser, 120/120 isolation
-and 38/38 AI/RAG with `skipped=0` in every phase. It applied 63 migrations,
-proved pending-zero and a non-owner/non-super/non-BYPASSRLS application role,
-then emitted global fixture zero and zero owned containers, volumes, ports,
-PIDs, process groups and temp files. This proves the local disposable envelope;
-it is not staging/provider/device evidence. Native convergence, signed builds
-and store journeys remain external Task 22–24 gates.
+- focused: 5/5
+- browser: 48/48
+- PostgreSQL isolation: 120/120
+- AI/RAG: 38/38
+- expected skips: 0
+
+The guarded run also proved 63 migrations, pending-zero, the constrained
+application role and cleanup zero. Facility selector and login settlement use
+bounded 10-second fail-closed assertions with one click; there is no retry
+loop, forced click, sleep or conditional skip.
+
+The separate exact mobile receipt passed local type/lint and 2 unit,
+231 kernel, 55 component and 69 contract tests. It deliberately remains
+`BLOCKED_DEVICE` with `releaseAllowed:false`; physical devices, signed
+artifacts and stores are external.

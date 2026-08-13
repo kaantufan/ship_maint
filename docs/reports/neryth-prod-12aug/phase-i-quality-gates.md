@@ -1,53 +1,43 @@
-# Faz I — Repository kalite, security ve release evidence checkpoint
+# Faz I — repository quality and release-evidence checkpoint
 
-- Final implementation SHA: `14efdd674b57d282a1585b3059f91cc2099481d2`
-- Final backend/frontend coverage SHA: `6cd5a89f1c2424f5ebd74b2cb47a7f7f20d1c6e2`
-- Terminal boundary: `NOT_PROD_READY` / `APPROVAL_FORBIDDEN`
-- Status: `LOCAL_CODE_AND_RUNTIME_GREEN / EXTERNAL_RELEASE_BLOCKED`
+- Tested code SHA: `6ac0d5566cf5876a9d8a26a18e304433da90b927`
+- Guarded runtime SHA: `533d42cb00ee8fb4e568a82366a7f769af8e1dec`
+- Terminal boundary: `NOT_PROD_READY / APPROVAL_FORBIDDEN`
 
-## Proven gates
-
-| Gate | Result |
+| Gate | Exact result |
 |---|---|
-| Corrected exact-diff security scan | 160/160 paths, 6/6 complete candidate ledgers, 2 findings |
-| Security remediation | Medium/P2 lockout and Low/P3 approval findings independently re-gated PASS |
-| Backend immutable coverage | 60,330/72,761 lines = 82.92%; 11,283/12,387 changed lines = 91.09%; all per-file and anti-gaming gates passed |
-| Frontend full Vitest | 144 files / 2,680 tests passed |
-| Frontend immutable coverage | 27,554/43,724 lines = 63.02%; 1,806/1,909 changed lines = 94.60%; all per-file and anti-gaming gates passed |
-| Backend/frontend typecheck | passed in a normal-path exact candidate checkout |
-| Frontend production build | passed |
-| Root/backend/frontend lint | passed |
-| Raw SQL / upsert / API / scope | passed |
-| i18n strict/leak | 11 locales × 2,875 keys; passed |
-| Root/backend/frontend audit | zero vulnerabilities |
-| Explicit-any delta | `WARN/OPEN`: plan-base checker reports 185 additions; both typechecks still pass |
-| Approval/deploy contracts | 14/14 passed at final implementation SHA |
-| Operational security | 176/176 passed on the final implementation content |
-| Exact guarded all-suite | 5/5 focused, 48/48 browser, 120/120 isolation, 38/38 AI/RAG; zero skips |
-| Database/runtime role | 63 migrations, second deploy pending0; app role is non-owner/non-super/non-BYPASSRLS/non-create |
-| Guarded cleanup | global fixture zero; containers, volumes, ports, PIDs, process groups, temp and recovery record all zero |
-| Production image build | exact `14efdd6` Dockerfile build passed as configured `USER node` |
-| Positive PDF runtime | 33,413 bytes, `%PDF-`, one page, Turkish text readback; network none/read-only/capabilities dropped |
-| Local 100-VU regression | `ca07aa3`: 30,000 scheduled reads, 100 RPS/5m, p95 11.978 ms, zero dropped/failure/429 |
+| Node/build | Node 22.13.0; shared/backend TypeScript and frontend Vite/PWA PASS, 6,626 modules |
+| Backend full coverage run | `533d42c`: 5,138 passed; 129 opt-in skipped |
+| Frontend full coverage run | `533d42c`: 2,683/2,683 passed |
+| Backend governance | lines 83.87%, functions 90.49%, branches 80.65%, changed lines 91.34%; all file/anti-gaming gates PASS |
+| Frontend governance | lines 63.03%, functions 57.79%, branches 79.24%, changed lines 94.59%; all file/anti-gaming gates PASS |
+| Type/lint/no-any | backend/frontend typecheck PASS; root lint PASS; plan-base explicit-any delta 0 |
+| Tenant-scope contracts | raw SQL 71 calls/10 exemptions PASS; upsert 8/0 PASS; API 332 clients/441 routes PASS |
+| i18n | leak PASS; 11 locales × 2,875 keys, missing/extra/empty 0 |
+| Dependencies | root/backend/frontend/mobile/Zapier full audits: 0 vulnerabilities |
+| Zapier | 7/7 contracts; `ZAPIER_SCHEMA_VALID errors=0` |
+| Guarded all-suite | focused 5/5, browser 48/48, isolation 120/120, AI/RAG 38/38; zero skips |
+| DB/runtime identity | 63 migrations, pending-zero; app role non-owner/non-super/non-BYPASSRLS |
+| Cleanup | global fixture and owned containers/volumes/ports/PIDs/temp resources all zero |
+| Mobile receipt | type/lint 1/1; unit 2/2; kernel 231/231; component 55/55; contract 69/69; status `BLOCKED_DEVICE` |
+| Security | historical sealed scan findings closed; independent current review PASS; no current-head sealed scan claimed |
 
-Machine-readable coverage receipt:
-`docs/reports/neryth-prod-12aug/final-coverage-evidence.json`.
+LCOV SHA-256:
 
-## Remaining release gates
+- backend: `35ee511485cea9346c4d485aa74b0d9f39aef0cc35d64e5f732079d32c613473`
+- frontend: `b90159391b55ee9cd55792107284b950f7f659e7f8ded17e0a584f05a5415fcb`
 
-- Replace the remaining 185 plan-base explicit-any additions with bounded
-  interfaces, prioritizing production auth, tenant, shift, AI and outbox
-  boundaries; keep the checker visible rather than claiming a zero delta.
-- Networked mobile/Zapier dependency audit, emulator/physical-device
-  convergence, signed AAB/IPA and store readback remain external.
-- Production-like signed backup/restore, failed-deploy rollback/forward-fix,
-  queue/provider outage and recovery, Sentry/Cloudflare/WAF readbacks and
-  secret rotation remain external.
-- The local load profile is not an SLA/capacity result; it lacks p99, DB pool,
-  queue lag and fault/recovery observability on a production-like target.
-- An approved malware-scanner state writer and live provider recovery are not
-  implemented/attested.
+The LCOV files were generated at `533d42c`. The only later code-checkpoint
+delta is the tested mobile boundary identity rebind; immutable governance was
+rerun successfully with head `6ac0d55`.
 
-No production, provider, DNS, store or real-user mutation was performed. These
-blocks are release blocks, not permission to weaken or bypass the guarded
-runner.
+Warnings and hard boundaries:
+
+- Frontend global line/function/branch coverage remains below the long-term 80%
+  target even though its ratchet, changed-line and per-file policies pass.
+- PostgreSQL opt-in tests skipped outside the guarded DB run are not counted as
+  live external evidence.
+- Staging execution adapters, physical mobile/signing/store, live providers
+  and production-like recovery/capacity remain blocking.
+
+No production, staging, provider, DNS, store or real-user mutation occurred.

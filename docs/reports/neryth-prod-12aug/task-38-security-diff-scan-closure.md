@@ -1,48 +1,39 @@
-# Task 38 — Corrected exact-diff security scan closure
+# Task 38 — security diff closure and evidence boundary
 
-- Base: `a6e9ad24cc10c7eddc79c5607b00a7fc3ddd5054`
-- Target: `53aa1b31b0894869d32f7d2f15c1db37b66a7dd8`
-- Final remediation implementation: `14efdd674b57d282a1585b3059f91cc2099481d2`
-- Status: `SCAN_COMPLETE / FINDINGS_CODE_CLOSED / LOCAL_RUNTIME_PASS / EXTERNAL_RELEASE_BLOCKED`
+- Immutable base: `a6e9ad24cc10c7eddc79c5607b00a7fc3ddd5054`
+- Historical sealed target: `53aa1b31b0894869d32f7d2f15c1db37b66a7dd8`
+- Tested code checkpoint: `6ac0d5566cf5876a9d8a26a18e304433da90b927`
+- Tested-code diff inventory: 929 paths (616 added, 281 modified, 32 deleted)
+- Status: `HISTORICAL_SCAN_COMPLETE / FINDINGS_CODE_CLOSED / CURRENT_INDEPENDENT_REVIEW_PASS / CURRENT_WORKBENCH_UNSEALED`
 
-## Coverage and artifact integrity
+## Sealed historical artifact
 
-The corrected immutable scan reconciled the Git diff to 160 unique changed
-paths (93 added, 67 modified). Rank, full-diff inventory, deep-review worklist
-and completion ledger have exact set equality: 160/160, zero missing and zero
-extra. All six candidates have discovery, validation and attack-path receipts;
-coverage is `complete` with no deferred candidate.
+The corrected sealed scan covers exactly `a6e9ad24..53aa1b31`: 160/160
+changed paths, six complete discovery/validation/attack-path ledgers and two
+reportable findings. Its artifact directory and hashes remain historical
+evidence; they are not relabeled as a scan of the 929-path current diff.
 
-The sealed local artifact directory is:
+Both findings are code-closed:
 
-`/private/tmp/codex-security-scans/neryth-prod-12aug/53aa1b31b0894869d32f7d2f15c1db37b66a7dd8_20260813T014900Z`
+1. Medium/P2 shared-host lockout fan-out — tenant IDs no longer escape the
+   invalid pre-tenant result, so invalid workspace login cannot fan lock writes
+   across candidate companies.
+2. Low/P3 self-asserted release approval — trusted detached signer, owner-only
+   receipt/signature/manifest, evidence-byte binding, pre-mutation gate and
+   issuance/lifetime limits are enforced.
 
-Canonical artifact SHA-256 values:
+## Current branch review
 
-- `report.md`: `f83bc5e60ce16c27055dcd77bc5b855c8b35e6043376df9d10d2d9cde70d6800`
-- `scan-manifest.json`: `0d9c0bafd3d78d5354fac7f91f54c978c209db9617dd7c3ad0fb0aac01e18dcd`
-- `coverage.json`: `26dd9e982b34f48f0e9c059a897045029fd07f3c9638160f48538b252666021c`
-- `findings.json`: `570e51746d1d4abba60e0fdacdaaed5d7c5ded9839d5a4ed228d3aa9a809a7c9`
-- `exports/results.sarif`: `93e2676b03d4e64146c29e3b3abf5f5ed49a10cdc38b70fe4fd20b7d98cc1e70`
+An independent read-only whole-branch review through `533d42c` examined
+tenant/facility/RBAC, mobile deletion/sync/attachment/realtime, AI/System KB,
+webhook SSRF, E2E seams and dependency changes. The Zapier dev-CLI supply-chain
+finding discovered during that review was fixed by removing the CLI graph,
+using the runtime core validator and adding a full Zapier CI audit. Five current
+audits are zero. The only `533d42c..6ac0d55` delta is a tested mobile backend
+tree-identity rebind.
 
-## Findings and closure
-
-1. `csf_fd0a6c6f8041330cc2346709` — Medium/P2, high confidence: shared-host
-   invalid logins fanned account-lock writes across every discovered tenant.
-   `12ff91b` removed tenant IDs from the invalid pre-tenant result and eliminated
-   the fan-out. Focused tests and an independent security re-gate passed.
-2. `csf_7bef060ddf94eb3954cbafed` — Low/P3, high confidence: the initial approval
-   verifier accepted a self-asserted approver and unbound image evidence. The
-   candidate now requires a detached SSH signature against a trusted signer
-   identity, deploy-user-owned 0600 approval/signature/manifest files, actual
-   image-manifest byte binding and pre-mutation deploy enforcement. `1356eb9`
-   additionally rejects issuance more than five minutes in the future and a
-   lifetime over one hour. The exact regression matrix passed 14/14 and the
-   independent SPEC/SECURITY/QUALITY re-gate passed.
-
-These findings are code-closed. Exact `14efdd6` subsequently passed the complete
-local guarded PostgreSQL/browser/AI envelope (211/211, zero skips, app-role and
-cleanup-zero) and a non-root, network-disabled, read-only production-image PDF
-smoke. This report still does not claim a production approval, live external
-provider, physical device/store, production-like backup/restore/rollback or
-release readiness.
+The Codex Security workbench scan opened for an earlier checkpoint remains
+running/unsealed and lacks a canonical 929/929 receipt. This packet therefore
+claims an independent current review, not a sealed current-head workbench scan.
+No reportable current product vulnerability remains known, but external
+staging/device/recovery gates still block release.
