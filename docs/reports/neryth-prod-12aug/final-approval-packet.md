@@ -8,7 +8,7 @@
 
 **Local 100-VU regression checkpoint:** `ca07aa3b67e625966ee2808167aef20c9862ac7d`
 
-**Full frontend coverage checkpoint:** `c84c0123085705a8ef90cc7b15d7924be7dd1a26`
+**Final backend/frontend coverage checkpoint:** `6cd5a89f1c2424f5ebd74b2cb47a7f7f20d1c6e2`
 
 **Branch:** `codex/Neryth_prod_12Aug`
 
@@ -32,9 +32,12 @@
 - Node 22.13 exact-candidate backend typecheck/lint, frontend build/lint,
   raw-SQL, upsert, API contract, immutable scope, i18n leak and strict 11-locale
   parity passed.
-- Frontend full suite passed 142 files / 2,678 tests. Immutable plan-base
-  coverage passed at 1,771/1,875 changed lines (94.45%); every per-file
-  threshold and the anti-gaming gate passed.
+- The final backend coverage run passed its immutable plan-base policy at
+  60,330/72,761 lines (82.92%) and 11,283/12,387 changed lines (91.09%). The
+  final frontend run passed 144 files / 2,680 tests and its policy at
+  27,554/43,724 lines (63.02%) and 1,806/1,909 changed lines (94.60%). Every
+  per-file threshold and both anti-gaming gates passed. The machine-readable
+  receipt is `docs/reports/neryth-prod-12aug/final-coverage-evidence.json`.
 - Manifest collection is 43 groups / 211 titles: focused 5, browser full 48,
   isolation 120 and AI/RAG 38; expected skips are zero.
 - Bootstrap security tests passed 23/23. Owner and app database passwords are
@@ -75,13 +78,11 @@
 
 ## What is not proven
 
-1. A fresh immutable backend coverage-policy receipt after the final PDF and
-   image-build changes; their focused tests and exact Docker build passed.
-2. Exact-final mobile/Zapier dependency audits with registry access.
-3. Mobile emulator/physical-device convergence, signed artifacts and stores.
-4. Production capacity/fault evidence and a production-like staging
+1. Exact-final mobile/Zapier dependency audits with registry access.
+2. Mobile emulator/physical-device convergence, signed artifacts and stores.
+3. Production capacity/fault evidence and a production-like staging
    backup/restore/rollback/provider/Sentry/WAF rehearsal.
-5. Live provider delivery/outage recovery and an approved malware-scanner
+4. Live provider delivery/outage recovery and an approved malware-scanner
    state writer. The local AI gate uses a deterministic guarded provider.
 
 ## Human Owner no-cost closure runbook

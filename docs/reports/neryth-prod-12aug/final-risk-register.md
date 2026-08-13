@@ -2,7 +2,7 @@
 
 **Final implementation checkpoint:** `14efdd674b57d282a1585b3059f91cc2099481d2`
 
-**Full frontend coverage checkpoint:** `c84c0123085705a8ef90cc7b15d7924be7dd1a26`
+**Final backend/frontend coverage checkpoint:** `6cd5a89f1c2424f5ebd74b2cb47a7f7f20d1c6e2`
 
 **Disposition:** no P0/P1 is accepted; `accepted-by = NONE`.
 **Review deadline:** before any Task 42 approval artifact is considered.
@@ -13,7 +13,7 @@
 | R-002 | P0 | Medium | Failed migration/deploy cannot recover | No exact-final staging backup/restore/rollback/forward-fix receipt | Production-like non-prod rehearsal with signed backup and immutable image IDs | Restore signed backup or approved forward-fix | NONE |
 | R-003 | P0 | High | Unsigned/unverified native binary reaches users | No emulator/physical-device/signed AAB/IPA/store evidence | Node22 clean build, emulator+physical matrix, signed artifact readback, staged store review | Withdraw build; no submission | NONE |
 | R-004 | P1 gate closed locally | Low | Browser/auth/a11y/integration regression hidden by static collection | Exact `14efdd6` browser runtime passed 48/48 with zero skips and global/resource cleanup zero | Keep guarded exact-SHA browser execution mandatory; physical assistive-tech remains external | Hold release and discard fixture on regression | NONE |
-| R-005 | P1 | Low | Final PDF/image deltas outpace the last full coverage receipt | Frontend immutable coverage is closed at 94.45% changed-line and all file thresholds; backend passed the full policy before the final two focused production changes, which have 32/32 focused PDF/export/worker tests | Produce fresh final-head backend LCOV plus immutable checker output | Revert uncovered change or add tests | NONE |
+| R-005 | P1 gate closed locally | Low | Final production deltas outpace the immutable coverage receipt | Exact `6cd5a89` backend coverage passed at 82.92% global lines and 91.09% changed lines; frontend passed at 94.60% changed lines; all per-file and anti-gaming gates passed | Regenerate both LCOV files and immutable policy receipts for every new candidate | Revert uncovered change or add tests | NONE |
 | R-006 | P1 | Low | Satellite dependency state differs from live registry intelligence | Vulnerable `extract-zip` graph was removed; exact root/backend/frontend audits are zero; mobile/Zapier networked audits remain pending | Networked Node22 full/omit-dev audits for every remaining package; record lock hashes | Pin/revert dependency change | NONE |
 | R-007 | P1 | Low | AI answer crosses facility or becomes unsupported under a live provider/corpus | Exact `14efdd6` passed 38/38 AI/RAG including real pgvector facility isolation and guarded deterministic-provider abstention; live provider/outage evidence is absent | Run production-like poisoned/equal-vector corpus and provider-outage recovery | Disable AI and retain abstention | NONE |
 | R-008 | P1 | Medium | Malware/RAG evidence is promoted without an approved scan writer | Compliance reads fail closed, but approved state-writer is absent | Implement/attest scanner writer; prove CLEAN transition and malicious/quarantine paths | Keep evidence non-CLEAN and excluded | NONE |

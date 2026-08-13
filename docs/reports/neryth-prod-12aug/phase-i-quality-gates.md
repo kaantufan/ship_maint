@@ -1,7 +1,7 @@
 # Faz I — Repository kalite, security ve release evidence checkpoint
 
 - Final implementation SHA: `14efdd674b57d282a1585b3059f91cc2099481d2`
-- Full frontend coverage SHA: `c84c0123085705a8ef90cc7b15d7924be7dd1a26`
+- Final backend/frontend coverage SHA: `6cd5a89f1c2424f5ebd74b2cb47a7f7f20d1c6e2`
 - Terminal boundary: `NOT_PROD_READY` / `APPROVAL_FORBIDDEN`
 - Status: `LOCAL_CODE_AND_RUNTIME_GREEN / EXTERNAL_RELEASE_BLOCKED`
 
@@ -11,8 +11,9 @@
 |---|---|
 | Corrected exact-diff security scan | 160/160 paths, 6/6 complete candidate ledgers, 2 findings |
 | Security remediation | Medium/P2 lockout and Low/P3 approval findings independently re-gated PASS |
-| Frontend full Vitest | 142 files / 2,678 tests passed |
-| Frontend immutable coverage | 1,771/1,875 changed lines = 94.45%; all per-file and anti-gaming gates passed |
+| Backend immutable coverage | 60,330/72,761 lines = 82.92%; 11,283/12,387 changed lines = 91.09%; all per-file and anti-gaming gates passed |
+| Frontend full Vitest | 144 files / 2,680 tests passed |
+| Frontend immutable coverage | 27,554/43,724 lines = 63.02%; 1,806/1,909 changed lines = 94.60%; all per-file and anti-gaming gates passed |
 | Backend/frontend typecheck | passed in a normal-path exact candidate checkout |
 | Frontend production build | passed |
 | Root/backend/frontend lint | passed |
@@ -28,12 +29,11 @@
 | Positive PDF runtime | 33,413 bytes, `%PDF-`, one page, Turkish text readback; network none/read-only/capabilities dropped |
 | Local 100-VU regression | `ca07aa3`: 30,000 scheduled reads, 100 RPS/5m, p95 11.978 ms, zero dropped/failure/429 |
 
+Machine-readable coverage receipt:
+`docs/reports/neryth-prod-12aug/final-coverage-evidence.json`.
+
 ## Remaining release gates
 
-- Refresh the immutable backend LCOV/checker receipt at the final documentation
-  head. The final production deltas are limited to the Docker packaging and PDF
-  launch boundary and have focused 32/32 coverage plus a real image/runtime
-  smoke, but the policy receipt must still bind the final head.
 - Networked mobile/Zapier dependency audit, emulator/physical-device
   convergence, signed AAB/IPA and store readback remain external.
 - Production-like signed backup/restore, failed-deploy rollback/forward-fix,
