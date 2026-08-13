@@ -345,7 +345,7 @@ describe('Documents Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { maintenanceRecordId: 'mr-1' },
-            } as never);
+            });
             (req as unknown as { file: { originalname: string; mimetype: string; size: number; buffer: Buffer } }).file = {
                 originalname: 'inspection.docx',
                 mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -385,8 +385,8 @@ describe('Documents Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { maintenanceRecordId: 'mr-1' },
-            } as any);
-            (req as any).file = {
+            });
+            (req as unknown as { file: { originalname: string; mimetype: string; size: number; buffer: Buffer } }).file = {
                 originalname: 'evidence.pdf',
                 mimetype: 'application/pdf',
                 size: 9,

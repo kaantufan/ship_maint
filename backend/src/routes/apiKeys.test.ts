@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Request } from 'express';
 
 const mocks = vi.hoisted(() => ({
   db: {
@@ -23,19 +24,48 @@ vi.mock('bcryptjs', () => ({ default: { hash: mocks.hash } }));
 
 import apiKeysRouter from './apiKeys';
 
-function routeHandler(method: string, path: string) {
-  const layer = (apiKeysRouter as any).stack.find((entry: any) => entry.route?.path === path && entry.route.methods[method]);
-  if (!layer) throw new Error(`Route ${method.toUpperCase()} ${path} not found`);
-  return layer.route.stack.at(-1).handle;
+type ApiKeyRequest = Pick<Request, 'body'> & {
+  params?: Request['params'];
+  user: { companyId: string };
+};
+type ApiKeyResponseBody = {
+  data?: { key?: string };
+  error?: { code: string; message: string };
+  success?: boolean;
+  message?: string;
+};
+type ApiKeyResponse = {
+  statusCode: number;
+  body: ApiKeyResponseBody | undefined;
+  status: (code: number) => ApiKeyResponse;
+  json: (body: ApiKeyResponseBody) => ApiKeyResponse;
+};
+type ApiKeyRouteHandler = (req: ApiKeyRequest, res: ApiKeyResponse) => Promise<void> | void;
+type RouteLayer = {
+  route?: {
+    path: string;
+    methods: Record<string, boolean>;
+    stack: Array<{ handle: ApiKeyRouteHandler }>;
+  };
+};
+
+function routeHandler(method: string, path: string): ApiKeyRouteHandler {
+  const router = apiKeysRouter as unknown as { stack: RouteLayer[] };
+  const layer = router.stack.find((entry) => entry.route?.path === path && entry.route.methods[method]);
+  const route = layer?.route;
+  const routeHandler = route?.stack.at(-1)?.handle;
+  if (!routeHandler) throw new Error(`Route ${method.toUpperCase()} ${path} not found`);
+  return routeHandler;
 }
 
-function response() {
-  return {
+function response(): ApiKeyResponse {
+  const res: ApiKeyResponse = {
     statusCode: 200,
-    body: undefined as any,
+    body: undefined,
     status(code: number) { this.statusCode = code; return this; },
-    json(body: unknown) { this.body = body; return this; },
+    json(body: ApiKeyResponseBody) { this.body = body; return this; },
   };
+  return res;
 }
 
 const companyId = '11111111-1111-4111-8111-111111111111';
@@ -50,21 +80,21 @@ describe('API key lifecycle', () => {
   });
 
   it('creates a one-time-reveal key with a versioned least-privilege facility scope', async () => {
-    mocks.db.apiKey.create.mockImplementation(async ({ data }: any) => ({
+    mocks.db.apiKey.create.mockImplementation(async ({ data }: { data: { name: string; prefix: string; permissions: unknown; expiresAt: Date | null; rateLimit: number } }) => ({
       id: 'key-1', name: data.name, prefix: data.prefix, permissions: data.permissions,
       expiresAt: data.expiresAt, rateLimit: data.rateLimit, createdAt: new Date('2026-08-12T10:00:00Z'),
     }));
     const req = {
       user: { companyId },
       body: { name: 'Zapier', permissions: ['read:facilities'], facilityIds: [facilityId], expiresAt: '2026-09-01T00:00:00Z' },
-    } as any;
+    };
     const res = response();
 
     await routeHandler('post', '/')(req, res);
 
     expect(res.statusCode).toBe(201);
-    expect(res.body.data.key).toMatch(/^gemi_[A-Za-z0-9_-]+_[a-f0-9]{64}$/);
-    expect(res.body.data).not.toHaveProperty('keyHash');
+    expect(res.body?.data?.key).toMatch(/^gemi_[A-Za-z0-9_-]+_[a-f0-9]{64}$/);
+    expect(res.body?.data).not.toHaveProperty('keyHash');
     expect(mocks.db.apiKey.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
         keyHash: 'bcrypt-hash-only',
@@ -82,7 +112,7 @@ describe('API key lifecycle', () => {
     ]) {
       if (body.facilityIds.length) mocks.db.facility.findMany.mockResolvedValueOnce(body.name === 'Foreign scope' ? [] : [{ id: facilityId }]);
       const res = response();
-      await handler({ user: { companyId }, body } as any, res);
+      await handler({ user: { companyId }, body }, res);
       expect(res.statusCode).toBe(400);
     }
     expect(mocks.db.apiKey.create).not.toHaveBeenCalled();
@@ -92,7 +122,7 @@ describe('API key lifecycle', () => {
     mocks.db.apiKey.findMany.mockResolvedValue([null]);
     const res = response();
 
-    await routeHandler('get', '/')({ user: { companyId } }, res);
+    await routeHandler('get', '/')({ user: { companyId }, body: {}, params: {} }, res);
 
     expect(res.statusCode).toBe(500);
     expect(res.body).toEqual({
@@ -106,16 +136,16 @@ describe('API key lifecycle', () => {
     mocks.db.apiKey.update.mockResolvedValue({ id: 'key-1', prefix: 'replacement', updatedAt: new Date() });
 
     const rotateRes = response();
-    await routeHandler('post', '/:id/rotate')({ user: { companyId }, params: { id: 'key-1' }, body: {} } as any, rotateRes);
+    await routeHandler('post', '/:id/rotate')({ user: { companyId }, params: { id: 'key-1' }, body: {} }, rotateRes);
     expect(rotateRes.statusCode).toBe(200);
-    expect(rotateRes.body.data.key).toMatch(/^gemi_/);
+    expect(rotateRes.body?.data?.key).toMatch(/^gemi_/);
     expect(mocks.db.apiKey.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 'key-1' },
       data: expect.objectContaining({ keyHash: 'bcrypt-hash-only', prefix: expect.any(String), lastUsedAt: null }),
     }));
 
     const revokeRes = response();
-    await routeHandler('delete', '/:id')({ user: { companyId }, params: { id: 'key-1' } } as any, revokeRes);
+    await routeHandler('delete', '/:id')({ user: { companyId }, params: { id: 'key-1' }, body: {} }, revokeRes);
     expect(mocks.db.apiKey.update).toHaveBeenLastCalledWith({ where: { id: 'key-1' }, data: { isActive: false } });
     expect(revokeRes.body).toEqual({ success: true, message: 'API key revoked' });
   });

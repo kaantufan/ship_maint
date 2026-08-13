@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaClient, SurveyStatus, WorkOrderStatus } from '@prisma/client';
+import type { TenantPrismaClient } from '../../config/tenantPrisma';
 import {
     BusinessRuleError,
     deleteCertificate,
@@ -43,6 +44,8 @@ integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', ()
     const sectionId = crypto.randomUUID();
     const checkId = crypto.randomUUID();
     const evidenceDocumentId = crypto.randomUUID();
+
+    const tenantDb = (): TenantPrismaClient => db as unknown as TenantPrismaClient;
 
     beforeAll(async () => {
         db = new PrismaClient({ datasources: { db: { url: integrationUrl! } } });
@@ -180,7 +183,7 @@ integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', ()
             },
         });
 
-        const renewed = await renewCertificate(db as any, original.id, companyId, {
+        const renewed = await renewCertificate(tenantDb(), original.id, companyId, {
             certificateNo: 'CERT-2027',
             issuedDate: new Date('2026-01-02T00:00:00.000Z'),
             expiryDate: new Date('2027-01-02T00:00:00.000Z'),
@@ -189,19 +192,19 @@ integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', ()
         expect(renewed.previousCertificateId).toBe(original.id);
         await expect(db.certificate.findUniqueOrThrow({ where: { id: original.id } }))
             .resolves.toMatchObject({ status: 'RENEWED' });
-        await expect(updateCertificate(db as any, original.id, companyId, {
+        await expect(updateCertificate(tenantDb(), original.id, companyId, {
             notes: 'rewrite historical evidence',
         })).rejects.toBeInstanceOf(BusinessRuleError);
-        await expect(renewCertificate(db as any, original.id, companyId, {
+        await expect(renewCertificate(tenantDb(), original.id, companyId, {
             issuedDate: new Date('2026-02-01T00:00:00.000Z'),
             expiryDate: new Date('2027-02-01T00:00:00.000Z'),
         })).rejects.toBeInstanceOf(BusinessRuleError);
-        await expect(deleteCertificate(db as any, renewed.id, companyId))
+        await expect(deleteCertificate(tenantDb(), renewed.id, companyId))
             .rejects.toBeInstanceOf(BusinessRuleError);
     });
 
     it('binds a survey finding to an assigned owner and same-facility corrective work order', async () => {
-        const finding = await createSurveyFinding(db as any, companyId, surveyId, {
+        const finding = await createSurveyFinding(tenantDb(), companyId, surveyId, {
             description: 'Emergency lighting evidence missing',
             severity: 'MAJOR',
             dueDate: new Date('2027-03-01T00:00:00.000Z'),
@@ -226,7 +229,7 @@ integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', ()
                 status: WorkOrderStatus.COMPLETED,
             },
         });
-        await expect(createSurveyFinding(db as any, companyId, surveyId, {
+        await expect(createSurveyFinding(tenantDb(), companyId, surveyId, {
             description: 'Must not cross tenant',
             severity: 'CRITICAL',
             dueDate: new Date('2027-03-01T00:00:00.000Z'),
@@ -236,7 +239,7 @@ integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', ()
     });
 
     it('requires completed corrective work and clean same-facility closure evidence', async () => {
-        const finding = await createSurveyFinding(db as any, companyId, surveyId, {
+        const finding = await createSurveyFinding(tenantDb(), companyId, surveyId, {
             description: 'Close only with verifiable evidence',
             severity: 'CRITICAL',
             dueDate: new Date('2027-03-02T00:00:00.000Z'),
@@ -244,7 +247,7 @@ integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', ()
             correctiveWorkOrderId: workOrderId,
         });
 
-        await expect(closeSurveyFinding(db as any, companyId, finding.id, {
+        await expect(closeSurveyFinding(tenantDb(), companyId, finding.id, {
             actorId,
             closureEvidenceDocumentId: evidenceDocumentId,
         })).rejects.toMatchObject({ code: 'CORRECTIVE_WORK_ORDER_INCOMPLETE' });
@@ -253,7 +256,7 @@ integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', ()
             where: { id: workOrderId },
             data: { status: WorkOrderStatus.COMPLETED, completedDate: new Date() },
         });
-        const closed = await closeSurveyFinding(db as any, companyId, finding.id, {
+        const closed = await closeSurveyFinding(tenantDb(), companyId, finding.id, {
             actorId,
             closureEvidenceDocumentId: evidenceDocumentId,
         });
@@ -268,13 +271,13 @@ integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', ()
     it('never counts missing compliance evidence as pass', async () => {
         await expect(updateCheckStatus(checkId, {
             status: 'compliant',
-        }, actorId, companyId, db as any)).rejects.toBeInstanceOf(ComplianceEvidenceError);
+        }, actorId, companyId, tenantDb())).rejects.toBeInstanceOf(ComplianceEvidenceError);
 
         const unknown = await calculateCompliancePercentage(
             frameworkId,
             facilityId,
             companyId,
-            db as any,
+            tenantDb(),
         );
         expect(unknown).toMatchObject({
             totalChecks: 1,
@@ -288,12 +291,12 @@ integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', ()
             status: 'compliant',
             evidence: 'Signed corrective action record',
             evidenceDocumentId,
-        }, actorId, companyId, db as any);
+        }, actorId, companyId, tenantDb());
         const verified = await calculateCompliancePercentage(
             frameworkId,
             facilityId,
             companyId,
-            db as any,
+            tenantDb(),
         );
         expect(verified).toMatchObject({
             compliantChecks: 1,
@@ -322,7 +325,7 @@ integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', ()
             },
         });
 
-        const revision = await createDocumentRevision(db as any, companyId, original.id, {
+        const revision = await createDocumentRevision(tenantDb(), companyId, original.id, {
             actorId,
             fileName: 'engine-v2.pdf',
             filePath: `${companyId}/manuals/engine-v2.pdf`,
@@ -336,7 +339,7 @@ integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', ()
             ragStatus: 'NOT_INDEXED',
             ragChunkCount: 0,
         });
-        await expect(createDocumentRevision(db as any, companyId, original.id, {
+        await expect(createDocumentRevision(tenantDb(), companyId, original.id, {
             actorId,
             fileName: 'engine-v3.pdf',
             filePath: `${companyId}/manuals/engine-v3.pdf`,

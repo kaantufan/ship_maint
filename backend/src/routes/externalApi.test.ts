@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Request } from 'express';
 
 const mocks = vi.hoisted(() => ({
   db: {
@@ -19,20 +20,46 @@ vi.mock('../middleware/apiKeyAuth', () => ({
 
 import externalApiRouter from './externalApi';
 
-function handler(method: string, path: string) {
-  const layer = (externalApiRouter as any).stack.find((entry: any) => entry.route?.path === path && entry.route.methods[method]);
-  if (!layer) throw new Error(`Missing ${method} ${path}`);
-  return layer.route.stack.at(-1).handle;
+type ExternalApiRequest = Partial<Pick<Request, 'body' | 'headers' | 'params' | 'query'>>;
+type ExternalApiResponseBody = {
+  success?: boolean;
+  data?: Record<string, unknown>;
+  error?: { code: string; message: string };
+};
+type ExternalApiResponse = {
+  locals: { apiKeyCtx: { companyId: string; permissions: string[]; facilityIds: string[]; keyId: string; keyName: string } };
+  statusCode: number;
+  body: ExternalApiResponseBody | undefined;
+  status: (code: number) => ExternalApiResponse;
+  json: (body: ExternalApiResponseBody) => ExternalApiResponse;
+};
+type ExternalApiRouteHandler = (req: ExternalApiRequest, res: ExternalApiResponse) => Promise<void> | void;
+type ExternalApiRouteLayer = {
+  route?: {
+    path: string;
+    methods: Record<string, boolean>;
+    stack: Array<{ handle: ExternalApiRouteHandler }>;
+  };
+};
+
+function handler(method: string, path: string): ExternalApiRouteHandler {
+  const router = externalApiRouter as unknown as { stack: ExternalApiRouteLayer[] };
+  const layer = router.stack.find((entry) => entry.route?.path === path && entry.route.methods[method]);
+  const route = layer?.route;
+  const routeHandler = route?.stack.at(-1)?.handle;
+  if (!routeHandler) throw new Error(`Missing ${method} ${path}`);
+  return routeHandler;
 }
 
-function response() {
-  return {
+function response(): ExternalApiResponse {
+  const res: ExternalApiResponse = {
     locals: { apiKeyCtx: { companyId: 'company-1', permissions: ['read:facilities', 'read:work-orders', 'write:work-orders'], facilityIds: ['facility-a'], keyId: 'key-1', keyName: 'Zapier' } },
     statusCode: 200,
-    body: undefined as any,
+    body: undefined,
     status(code: number) { this.statusCode = code; return this; },
-    json(body: unknown) { this.body = body; return this; },
+    json(body: ExternalApiResponseBody) { this.body = body; return this; },
   };
+  return res;
 }
 
 describe('external API facility boundary', () => {
@@ -40,7 +67,7 @@ describe('external API facility boundary', () => {
 
   it('authenticates against a scoped endpoint and returns identity/scopes without secrets', async () => {
     const res = response();
-    await handler('get', '/auth')({} as any, res);
+    await handler('get', '/auth')({}, res);
     expect(res.body).toEqual({ success: true, data: {
       tenantId: 'company-1', apiKeyId: 'key-1', name: 'Zapier',
       permissions: ['read:facilities', 'read:work-orders', 'write:work-orders'], facilityIds: ['facility-a'],
@@ -51,7 +78,7 @@ describe('external API facility boundary', () => {
   it('filters facility and work-order list/detail predicates by the API key facility scope', async () => {
     mocks.db.facility.findMany.mockResolvedValue([]);
     const facilityRes = response();
-    await handler('get', '/facilities')({} as any, facilityRes);
+    await handler('get', '/facilities')({}, facilityRes);
     expect(mocks.db.facility.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ id: { in: ['facility-a'] } }),
     }));
@@ -59,14 +86,14 @@ describe('external API facility boundary', () => {
     mocks.db.workOrder.findMany.mockResolvedValue([]);
     mocks.db.workOrder.count.mockResolvedValue(0);
     const listRes = response();
-    await handler('get', '/work-orders')({ query: {} } as any, listRes);
+    await handler('get', '/work-orders')({ query: {} }, listRes);
     expect(mocks.db.workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ facilityId: { in: ['facility-a'] } }),
     }));
 
     mocks.db.workOrder.findFirst.mockResolvedValue(null);
     const detailRes = response();
-    await handler('get', '/work-orders/:id')({ params: { id: 'wo-foreign' } } as any, detailRes);
+    await handler('get', '/work-orders/:id')({ params: { id: 'wo-foreign' } }, detailRes);
     expect(mocks.db.workOrder.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ id: 'wo-foreign', facilityId: { in: ['facility-a'] } }),
     }));
@@ -74,9 +101,9 @@ describe('external API facility boundary', () => {
 
   it('rejects a mutation outside facility scope before any database write', async () => {
     const res = response();
-    await handler('post', '/work-orders')({ headers: { 'idempotency-key': 'foreign-1' }, body: { facilityId: 'facility-b', title: 'Foreign write' } } as any, res);
+    await handler('post', '/work-orders')({ headers: { 'idempotency-key': 'foreign-1' }, body: { facilityId: 'facility-b', title: 'Foreign write' } }, res);
     expect(res.statusCode).toBe(403);
-    expect(res.body.error.code).toBe('FACILITY_SCOPE_DENIED');
+    expect(res.body?.error?.code).toBe('FACILITY_SCOPE_DENIED');
     expect(mocks.db.workOrder.create).not.toHaveBeenCalled();
   });
 
@@ -90,27 +117,27 @@ describe('external API facility boundary', () => {
     mocks.db.user.findFirst.mockResolvedValue({ id: 'admin-1' });
     mocks.db.activityLog.create.mockResolvedValue({});
     mocks.db.workOrder.findFirst.mockResolvedValueOnce(null).mockResolvedValue(created);
-    mocks.db.workOrder.create.mockImplementation(async ({ data }: any) => ({ ...created, ...data }));
+    mocks.db.workOrder.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ ...created, ...data }));
     const request = {
       headers: { 'idempotency-key': 'zap-run-immutable-1' },
       body: { facilityId: 'facility-a', title: 'Inspect pump', priority: 'HIGH' },
-    } as any;
+    };
 
     const first = response();
     await handler('post', '/work-orders')(request, first);
     expect(first.statusCode).toBe(201);
-    expect(first.body.data.replayed).toBe(false);
+    expect(first.body?.data?.replayed).toBe(false);
 
     const replay = response();
     await handler('post', '/work-orders')(request, replay);
     expect(replay.statusCode).toBe(200);
-    expect(replay.body.data).toEqual(expect.objectContaining({ workOrderId: 'wo-1', replayed: true }));
+    expect(replay.body?.data).toEqual(expect.objectContaining({ workOrderId: 'wo-1', replayed: true }));
     expect(mocks.db.workOrder.create).toHaveBeenCalledTimes(1);
 
     const mismatch = response();
     await handler('post', '/work-orders')({ ...request, body: { ...request.body, title: 'Different command' } }, mismatch);
     expect(mismatch.statusCode).toBe(409);
-    expect(mismatch.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
+    expect(mismatch.body?.error?.code).toBe('IDEMPOTENCY_KEY_REUSED');
   });
 
   it('facility-scopes a P2002 winner lookup and never returns a foreign winner', async () => {
@@ -149,9 +176,9 @@ describe('external API facility boundary', () => {
 
   it('requires a bounded Idempotency-Key before accepting an external mutation', async () => {
     const res = response();
-    await handler('post', '/work-orders')({ headers: {}, body: { facilityId: 'facility-a', title: 'No key' } } as any, res);
+    await handler('post', '/work-orders')({ headers: {}, body: { facilityId: 'facility-a', title: 'No key' } }, res);
     expect(res.statusCode).toBe(400);
-    expect(res.body.error.code).toBe('IDEMPOTENCY_KEY_REQUIRED');
+    expect(res.body?.error?.code).toBe('IDEMPOTENCY_KEY_REQUIRED');
     expect(mocks.db.workOrder.create).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { ReportResult } from './reportEngine';
 
 const { generatePDF } = vi.hoisted(() => ({ generatePDF: vi.fn() }));
 
@@ -16,14 +17,15 @@ import {
 } from './reportExporter';
 
 function report(values: unknown[]) {
-  return {
+  const result: ReportResult = {
     reportType: 'WO_SUMMARY' as const,
     title: '=HYPERLINK("https://attacker.test")',
     generatedAt: new Date('2026-08-12T10:00:00.000Z'),
     filters: { companyId: 'company-1', facilityId: '+SUM(A1:A2)' },
     summary: { owner: '@external', safe: 'plain' },
     data: { rows: values.map((value) => ({ value })) },
-  } as any;
+  };
+  return result;
 }
 
 describe('report export security boundaries', () => {

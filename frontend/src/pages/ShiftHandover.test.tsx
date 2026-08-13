@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import ShiftHandover from './ShiftHandover';
 import { useAuthStore } from '../store/authStore';
+import type { User } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 
 const api = vi.hoisted(() => ({
@@ -28,7 +29,7 @@ const user = {
     role: 'TECHNICIAN',
     companyId: 'company-1',
     companyName: 'Neryth',
-} as any;
+} satisfies User;
 
 beforeEach(() => {
     vi.clearAllMocks();

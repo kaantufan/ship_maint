@@ -73,6 +73,20 @@ const actor = {
 
 const updatedAt = new Date('2026-07-14T10:00:00.000Z');
 
+interface NotificationUpdateInput {
+    where?: {
+        eventType?: string;
+        status?: string | { in?: string[] };
+        [key: string]: unknown;
+    };
+    data?: Record<string, unknown>;
+}
+
+function notificationUpdateInputs(db: ReturnType<typeof dbWith>): NotificationUpdateInput[] {
+    const calls = db.notificationOutbox.updateMany.mock.calls as Array<[NotificationUpdateInput]>;
+    return calls.map(([input]) => input);
+}
+
 function target(overrides: Record<string, unknown> = {}) {
     return {
         id: 'user-2',
@@ -820,18 +834,19 @@ describe('tenant access state, scope, and rank mutations', () => {
                 pendingEmailChangeIntentId: null,
             }),
         }));
-        const pendingInvitation = db.notificationOutbox.updateMany.mock.calls
-            .map((call: any[]) => call[0])
-            .find((input: any) => input.where?.eventType === 'TENANT_ACCESS_INVITATION'
-                && input.where?.status?.in);
+        const pendingInvitation = notificationUpdateInputs(db)
+            .find((input) => input.where?.eventType === 'TENANT_ACCESS_INVITATION'
+                && typeof input.where.status === 'object'
+                && input.where.status.in);
         expect(pendingInvitation).toMatchObject({
             where: { status: { in: ['PENDING', 'QUARANTINED'] }, invitationId: 'invitation-1' },
             data: { status: 'DEAD_LETTER', deliveryStatus: 'EXPIRED' },
         });
-        const processing = db.notificationOutbox.updateMany.mock.calls
-            .map((call: any[]) => call[0])
-            .find((input: any) => input.where?.eventType === 'TENANT_ACCESS_INVITATION'
+        const processing = notificationUpdateInputs(db)
+            .find((input) => input.where?.eventType === 'TENANT_ACCESS_INVITATION'
                 && input.where?.status === 'PROCESSING');
+        expect(processing).toBeDefined();
+        if (!processing) throw new Error('Expected processing invitation update');
         expect(processing.where).toMatchObject({ status: 'PROCESSING', invitationId: 'invitation-1' });
         expect(processing.data).toMatchObject({ deliveryStatus: 'EXPIRED' });
         expect(processing.data).not.toHaveProperty('status');

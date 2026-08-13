@@ -30,6 +30,21 @@ import {
   verifyWebhookDelivery,
 } from './webhookService';
 
+interface WebhookDeliveryFixture {
+  companyId: string;
+  subscriptionId: string;
+  deliveryId: string;
+  url: string;
+  secret: string;
+  payload: {
+    event: string;
+    timestamp: string;
+    data: Record<string, unknown>;
+  };
+  attempt: number;
+  maxAttempts: number;
+}
+
 describe('webhook delivery security and reliability contract', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -84,7 +99,7 @@ describe('webhook delivery security and reliability contract', () => {
   });
 
   it('executes transient retry backoff then dead-letters a permanent delivery without leaking the decrypted secret', async () => {
-    let worker: ((jobs: Array<{ data: any }>) => Promise<void>) | undefined;
+    let worker: ((jobs: Array<{ data: WebhookDeliveryFixture }>) => Promise<void>) | undefined;
     mocks.work.mockImplementation(async (_name: string, _options: unknown, handler: typeof worker) => { worker = handler; });
     mocks.db.webhookSubscription.findFirst.mockResolvedValue({ id: 'sub-1', failCount: 0 });
     mocks.db.webhookSubscription.update.mockResolvedValue({});

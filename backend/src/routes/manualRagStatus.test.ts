@@ -629,7 +629,7 @@ describe('manual RAG durable status routes', () => {
         }, res);
 
         expect(res.statusCode).toBe(409);
-        expect((res.body as any).error.code).toBe('DOCUMENT_REVISION_IMMUTABLE');
+        expect(res.body).toMatchObject({ error: { code: 'DOCUMENT_REVISION_IMMUTABLE' } });
         expect(tx.document.delete).not.toHaveBeenCalled();
         expect(mocks.queueStorageDeletion).not.toHaveBeenCalled();
     });

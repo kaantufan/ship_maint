@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
+import type { Request, Response } from 'express';
 import type { HandoverReplay } from '../services/shiftHandoverService';
 
 const mocks = vi.hoisted(() => ({
@@ -11,13 +12,34 @@ const mocks = vi.hoisted(() => ({
     acknowledgeHandover: vi.fn(),
 }));
 
+type TestMiddleware = (req: Partial<Request>, res: Partial<Response>, next: (error?: unknown) => void) => void;
+type ShiftActor = {
+    id: string;
+    companyId: string;
+    role: UserRole;
+};
+type ShiftQuery = Record<string, string | string[] | number | undefined>;
+type ShiftRequest = Partial<Pick<Request, 'body' | 'params'>> & { query?: ShiftQuery; user: ShiftActor };
+type ShiftResponse = {
+    status: ReturnType<typeof vi.fn>;
+    json: ReturnType<typeof vi.fn>;
+};
+type ShiftRouteHandler = (req: ShiftRequest, res: ShiftResponse) => Promise<void> | void;
+type ShiftRouteLayer = {
+    route?: {
+        path: string;
+        methods: Record<string, boolean>;
+        stack: Array<{ handle: ShiftRouteHandler }>;
+    };
+};
+
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mocks.getTenantPrisma }));
 vi.mock('../middleware/auth', () => ({
-    authenticate: (_req: any, _res: any, next: any) => next(),
+    authenticate: ((_req, _res, next) => next()) as TestMiddleware,
 }));
 vi.mock('../middleware', () => ({
-    authenticate: (_req: any, _res: any, next: any) => next(),
-    requireRole: () => (_req: any, _res: any, next: any) => next(),
+    authenticate: ((_req, _res, next) => next()) as TestMiddleware,
+    requireRole: () => ((_req, _res, next) => next()) as TestMiddleware,
 }));
 vi.mock('../services/shiftHandoverService', () => ({
     listShifts: mocks.listShifts,
@@ -29,8 +51,9 @@ vi.mock('../services/shiftHandoverService', () => ({
 
 import router from './shifts';
 
-function handler(method: string, path: string): any {
-    for (const layer of (router as any).stack) {
+function handler(method: string, path: string): ShiftRouteHandler {
+    const expressRouter = router as unknown as { stack: ShiftRouteLayer[] };
+    for (const layer of expressRouter.stack) {
         if (layer.route && layer.route.path === path && layer.route.methods[method]) {
             return layer.route.stack[layer.route.stack.length - 1].handle;
         }
@@ -38,11 +61,11 @@ function handler(method: string, path: string): any {
     throw new Error(`Route ${method.toUpperCase()} ${path} not found`);
 }
 
-function response() {
+function response(): ShiftResponse {
     return {
         status: vi.fn().mockReturnThis(),
         json: vi.fn().mockReturnThis(),
-    } as any;
+    };
 }
 
 function expectPublicHandoverShape(value: unknown): void {

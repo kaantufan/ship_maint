@@ -48,6 +48,13 @@ import {
 } from './securityEventOutboxService';
 import type { SecurityOutboxMutationDb } from './securityEventOutboxService';
 
+type SecurityOutboxCreateArgs = Parameters<SecurityOutboxMutationDb['notificationOutbox']['create']>[0];
+
+function createdOutboxRows(tx: ReturnType<typeof db>) {
+  const calls = tx.notificationOutbox.create.mock.calls as Array<[SecurityOutboxCreateArgs]>;
+  return calls.map(([input]) => input.data);
+}
+
 const NOW = new Date('2026-07-19T10:00:00.000Z');
 const EXPIRES = new Date('2026-07-19T11:00:00.000Z');
 
@@ -211,7 +218,7 @@ describe('typed security event producers', () => {
       companyId: 'company-1', recipientId: 'user-1', deviceSessionId: 'session-b',
       intentId: 'intent-b', expiresAt: EXPIRES, now: NOW,
     });
-    const [first, second] = tx.notificationOutbox.create.mock.calls.map((call: any[]) => call[0].data);
+    const [first, second] = createdOutboxRows(tx);
     expect(first.domainEventId).not.toBe(second.domainEventId);
     expect(first.payload).toEqual({ sessionId: 'session-a' });
     expect(second.payload).toEqual({ sessionId: 'session-b' });
@@ -224,8 +231,8 @@ describe('typed security event producers', () => {
       companyId: 'company-1', recipientId: 'user-1', oldEmail: 'old@example.test',
       newEmail: 'new@example.test', intentId: 'email-intent-1', expiresAt: EXPIRES, now: NOW,
     });
-    const rows = tx.notificationOutbox.create.mock.calls.map((call: any[]) => call[0].data);
-    expect(rows.map((entry: any) => entry.eventType)).toEqual([
+    const rows = createdOutboxRows(tx);
+    expect(rows.map((entry) => entry.eventType)).toEqual([
       SECURITY_PASSWORD_CHANGED, SECURITY_EMAIL_CHANGE_NEW, SECURITY_EMAIL_CHANGE_OLD,
     ]);
     expect(rows[1]).toMatchObject({ recipientEmailSnapshot: null, invitationId: 'email-intent-1' });

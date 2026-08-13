@@ -40,9 +40,28 @@ function expectPublicHandoverShape(value: unknown): void {
     expect(value).not.toHaveProperty('acknowledgementIdempotencyKey');
 }
 
+function sqlText(query: unknown): string {
+    if (Array.isArray(query) && query.every((part) => typeof part === 'string')) {
+        return query.join(' ');
+    }
+    if (typeof query === 'object' && query !== null) {
+        const strings = Reflect.get(query, 'strings');
+        if (Array.isArray(strings) && strings.every((part) => typeof part === 'string')) {
+            return strings.join(' ');
+        }
+    }
+    throw new TypeError('Expected a Prisma SQL fixture');
+}
+
+function sqlValue(query: unknown, index: number): unknown {
+    if (typeof query !== 'object' || query === null) return undefined;
+    const values = Reflect.get(query, 'values');
+    return Array.isArray(values) ? values[index] : undefined;
+}
+
 function mockDb() {
-    const db: any = {
-        lockTrace: [],
+    const db = {
+        lockTrace: [] as string[],
         facility: {
             findFirst: vi.fn().mockResolvedValue({
                 id: facilityId,
@@ -116,8 +135,11 @@ function mockDb() {
                 { id: 'wo-2' },
             ]),
         },
-        $queryRaw: vi.fn().mockImplementation(async (query: any) => {
-            const sql = Array.isArray(query) ? query.join(' ') : query?.strings?.join(' ') ?? '';
+        $queryRaw: vi.fn(),
+        $transaction: vi.fn(),
+    };
+    db.$queryRaw.mockImplementation(async (query: unknown) => {
+            const sql = sqlText(query);
             db.lockTrace.push(sql);
             if (sql.includes('pg_advisory_xact_lock')) return [];
             if (sql.includes('FROM "facilities"')) {
@@ -125,7 +147,7 @@ function mockDb() {
             }
             if (sql.includes('FROM "users"')) {
                 if (sql.includes('AND "id" =')) {
-                    const userId = query?.values?.[1] ?? actor.id;
+                    const userId = sqlValue(query, 1) ?? actor.id;
                     return [{
                         id: userId,
                         role: userId === 'incoming-1' ? UserRole.TECHNICIAN : actor.role,
@@ -149,14 +171,15 @@ function mockDb() {
             if (sql.includes('FROM "shifts"')) return [await db.shift.findFirst()];
             if (sql.includes('FROM "shift_handovers"')) return [await db.shiftHandover.findFirst()].filter(Boolean);
             return [];
-        }),
-        $transaction: vi.fn().mockImplementation(async (callback: any) => callback(db)),
-    };
-    return db;
+        });
+    db.$transaction.mockImplementation(async (callback: (transaction: ShiftDb) => unknown) => (
+        callback(db as unknown as ShiftDb)
+    ));
+    return db as typeof db & ShiftDb;
 }
 
 describe('shift handover service contract', () => {
-    let db: any;
+    let db: ReturnType<typeof mockDb>;
 
     beforeEach(() => {
         db = mockDb();
@@ -250,8 +273,8 @@ describe('shift handover service contract', () => {
     });
 
     it('rechecks the creating actor live role under a user row lock before inserting', async () => {
-        db.$queryRaw.mockImplementation(async (query: any) => {
-            const sql = Array.isArray(query) ? query.join(' ') : query?.strings?.join(' ') ?? '';
+        db.$queryRaw.mockImplementation(async (query: unknown) => {
+            const sql = sqlText(query);
             db.lockTrace.push(sql);
             if (sql.includes('pg_advisory_xact_lock')) return [];
             if (sql.includes('FROM "facilities"')) return [{ id: facilityId }];
@@ -378,8 +401,8 @@ describe('shift handover service contract', () => {
     });
 
     it('rechecks locked active users, assignments and shift before the irreversible CAS', async () => {
-        db.$queryRaw.mockImplementation(async (query: any) => {
-            const sql = Array.isArray(query) ? query.join(' ') : query?.strings?.join(' ') ?? '';
+        db.$queryRaw.mockImplementation(async (query: unknown) => {
+            const sql = sqlText(query);
             db.lockTrace.push(sql);
             if (sql.includes('pg_advisory_xact_lock')) return [];
             if (sql.includes('FROM "facilities"')) return [{ id: facilityId }];
@@ -420,8 +443,8 @@ describe('shift handover service contract', () => {
     });
 
     it('rechecks the outgoing actor role and active state inside the handover transaction', async () => {
-        db.$queryRaw.mockImplementation(async (query: any) => {
-            const sql = Array.isArray(query) ? query.join(' ') : query?.strings?.join(' ') ?? '';
+        db.$queryRaw.mockImplementation(async (query: unknown) => {
+            const sql = sqlText(query);
             if (sql.includes('pg_advisory_xact_lock')) return [];
             if (sql.includes('FROM "facilities"')) return [{ id: facilityId }];
             if (sql.includes('FROM "users"')) return [
@@ -442,8 +465,8 @@ describe('shift handover service contract', () => {
     });
 
     it('rechecks the incoming facility assignment inside the handover transaction', async () => {
-        db.$queryRaw.mockImplementation(async (query: any) => {
-            const sql = Array.isArray(query) ? query.join(' ') : query?.strings?.join(' ') ?? '';
+        db.$queryRaw.mockImplementation(async (query: unknown) => {
+            const sql = sqlText(query);
             if (sql.includes('pg_advisory_xact_lock')) return [];
             if (sql.includes('FROM "facilities"')) return [{ id: facilityId }];
             if (sql.includes('FROM "users"')) return [
@@ -526,7 +549,7 @@ describe('shift handover service contract', () => {
             expectedVersion: 4,
             idempotencyKey: 'handover-key-1',
             openWorkOrderIds: ['foreign-client-id'],
-        } as any, actor);
+        } as unknown as Parameters<typeof createHandover>[2], actor);
 
         expect(result).toEqual(expect.objectContaining({ id: handoverId }));
         expectPublicHandoverShape(result);
@@ -674,7 +697,7 @@ describe('shift handover service contract', () => {
 
     it('rechecks live facility assignment before returning a handover catch replay', async () => {
         let transactionCount = 0;
-        db.$transaction.mockImplementation(async (callback: any) => {
+        db.$transaction.mockImplementation(async (callback: (transaction: ShiftDb) => unknown) => {
             transactionCount += 1;
             if (transactionCount === 2) {
                 db.facilityAssignment.findFirst.mockResolvedValue(null);
@@ -888,8 +911,8 @@ describe('shift handover service contract', () => {
     });
 
     it('rechecks the transitioning actor live role under the facility and user locks', async () => {
-        db.$queryRaw.mockImplementation(async (query: any) => {
-            const sql = Array.isArray(query) ? query.join(' ') : query?.strings?.join(' ') ?? '';
+        db.$queryRaw.mockImplementation(async (query: unknown) => {
+            const sql = sqlText(query);
             db.lockTrace.push(sql);
             if (sql.includes('pg_advisory_xact_lock')) return [];
             if (sql.includes('FROM "facilities"')) return [{ id: facilityId }];

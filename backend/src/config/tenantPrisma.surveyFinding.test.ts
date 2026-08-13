@@ -5,25 +5,41 @@ const { findManyMock, createMock } = vi.hoisted(() => ({
     createMock: vi.fn(),
 }));
 
+type QueryArgs = Record<string, unknown>;
+type QueryHandler = (input: {
+    model: string;
+    args: QueryArgs;
+    query: (args: QueryArgs) => unknown;
+}) => unknown;
+
+interface PrismaExtensionFixture {
+    query: {
+        $allModels: {
+            findMany: QueryHandler;
+            create: QueryHandler;
+        };
+    };
+}
+
 vi.mock('./database', () => {
-    const fakePrisma: any = {
+    const fakePrisma = {
         surveyFinding: {
             findMany: findManyMock,
             create: createMock,
         },
-        $extends: (extension: any) => {
+        $extends: (extension: PrismaExtensionFixture) => {
             const handlers = extension.query.$allModels;
             return {
                 surveyFinding: {
-                    findMany: (args: any) => handlers.findMany({
+                    findMany: (args: QueryArgs) => handlers.findMany({
                         model: 'SurveyFinding',
                         args,
-                        query: (scopedArgs: any) => findManyMock(scopedArgs),
+                        query: (scopedArgs: QueryArgs) => findManyMock(scopedArgs),
                     }),
-                    create: (args: any) => handlers.create({
+                    create: (args: QueryArgs) => handlers.create({
                         model: 'SurveyFinding',
                         args,
-                        query: (scopedArgs: any) => createMock(scopedArgs),
+                        query: (scopedArgs: QueryArgs) => createMock(scopedArgs),
                     }),
                 },
             };

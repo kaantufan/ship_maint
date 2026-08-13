@@ -1,5 +1,7 @@
 import { UserRole } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Job } from 'bullmq';
+import type { PDFJobData } from '../queues';
 
 const mocks = vi.hoisted(() => ({
   inventoryFindMany: vi.fn(),
@@ -50,6 +52,15 @@ import {
   generateWorkOrderReport,
   processPDFJob,
 } from './pdfWorker';
+
+function pdfJob(id: string, data: PDFJobData): Job<PDFJobData> {
+  const fixture: Pick<Job<PDFJobData>, 'id' | 'data' | 'updateProgress'> = {
+    id,
+    data,
+    updateProgress: vi.fn(),
+  };
+  return fixture as unknown as Job<PDFJobData>;
+}
 
 describe('PDF inventory report low-stock filter', () => {
   beforeEach(() => {
@@ -152,7 +163,9 @@ describe('PDF inventory report low-stock filter', () => {
         facilityId: 'facility-a',
         generatedBy: 'user-a',
       },
-      { inventoryItem: { findMany: mocks.inventoryFindMany } } as any,
+      { inventoryItem: { findMany: mocks.inventoryFindMany } } as unknown as Parameters<
+        typeof generateInventoryReport
+      >[1],
       { companyId: 'company-a', facilityIds: ['facility-a'] },
     );
 
@@ -320,78 +333,61 @@ describe('PDF inventory report low-stock filter', () => {
 
   it('re-authorizes a queued work-order report facility after membership revocation', async () => {
     mocks.assignmentFindMany.mockResolvedValue([]);
-    const job = {
-      id: 'job-work-order-revoked',
-      data: {
+    const job = pdfJob('job-work-order-revoked', {
         reportType: 'work-order',
         companyId: 'company-a',
         facilityId: 'facility-a',
         generatedBy: 'user-a',
         storageConfig: { saveToStorage: false },
-      },
-      updateProgress: vi.fn(),
-    } as any;
+    });
 
     await expect(processPDFJob(job)).rejects.toMatchObject({ code: 'FACILITY_ACCESS_DENIED' });
     expect(mocks.generatePDF).not.toHaveBeenCalled();
   });
 
   it('rejects a non-admin queued report whose facility snapshot is missing', async () => {
-    const job = {
-      id: 'job-unscoped',
-      data: {
+    const job = pdfJob('job-unscoped', {
         reportType: 'work-order',
         companyId: 'company-a',
         generatedBy: 'user-a',
         storageConfig: { saveToStorage: false },
-      },
-      updateProgress: vi.fn(),
-    } as any;
+    });
 
     await expect(processPDFJob(job)).rejects.toMatchObject({ code: 'FACILITY_SCOPE_REQUIRED' });
     expect(mocks.generatePDF).not.toHaveBeenCalled();
   });
 
   it('rejects oversized custom source and generated output before storage', async () => {
-    const customJob = {
-      id: 'job-custom-oversize',
-      data: {
+    const customJob = pdfJob('job-custom-oversize', {
         reportType: 'custom',
         companyId: 'company-a',
         facilityId: 'facility-a',
         generatedBy: 'user-a',
         htmlContent: 'x'.repeat(MAX_PDF_SOURCE_BYTES + 1),
         storageConfig: { saveToStorage: true },
-      },
-      updateProgress: vi.fn(),
-    } as any;
+    });
 
     await expect(processPDFJob(customJob)).rejects.toThrow('PDF_REPORT_SOURCE_TOO_LARGE');
     expect(mocks.generatePDF).not.toHaveBeenCalled();
     expect(mocks.storageUpload).not.toHaveBeenCalled();
 
     mocks.generatePDF.mockResolvedValue(Buffer.alloc(LARGE_REPORT_THRESHOLD + 1));
-    await expect(processPDFJob({
-      ...customJob,
-      id: 'job-output-oversize',
-      data: { ...customJob.data, htmlContent: '<p>bounded</p>' },
-    })).rejects.toThrow('PDF_REPORT_OUTPUT_TOO_LARGE');
+    await expect(processPDFJob(pdfJob(
+      'job-output-oversize',
+      { ...customJob.data, htmlContent: '<p>bounded</p>' },
+    ))).rejects.toThrow('PDF_REPORT_OUTPUT_TOO_LARGE');
     expect(mocks.storageUpload).not.toHaveBeenCalled();
   });
 
   it('uses a short signed-download TTL and returns its expiry boundary', async () => {
     const before = Date.now();
-    const result = await processPDFJob({
-      id: 'job-signed-expiry',
-      data: {
+    const result = await processPDFJob(pdfJob('job-signed-expiry', {
         reportType: 'inventory',
         companyId: 'company-a',
         facilityId: 'facility-a',
         generatedBy: 'user-a',
         storageConfig: { saveToStorage: true },
-      },
-      updateProgress: vi.fn(),
-    } as any);
+    }));
     const after = Date.now();
 
     expect(mocks.storageGetSignedUrl).toHaveBeenCalledWith(

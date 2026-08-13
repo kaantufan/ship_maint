@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PrismaClient, type Prisma } from '@prisma/client';
 import {
   buildInvitationToken,
   confirmInvitationInTransaction,
@@ -14,14 +15,13 @@ const integrationUrl = process.env.NERYTH_AUTH_EMAIL_LIFECYCLE_DATABASE_URL;
 const integrationDescribe = integrationUrl ? describe : describe.skip;
 
 integrationDescribe('auth/email lifecycle PostgreSQL contract (opt-in)', () => {
-  let client: any;
+  let client: PrismaClient;
   const suffix = crypto.randomUUID();
   const companyId = crypto.randomUUID();
   const userId = crypto.randomUUID();
   const email = `member+${suffix}@example.test`;
 
   beforeAll(async () => {
-    const { PrismaClient } = await import('@prisma/client');
     client = new PrismaClient({ datasources: { db: { url: integrationUrl } } });
     await client.$executeRawUnsafe(
       'INSERT INTO "companies" ("id","name","subdomain","status","updatedAt") VALUES ($1,$2,$3,\'pending\',CURRENT_TIMESTAMP)',
@@ -49,7 +49,8 @@ integrationDescribe('auth/email lifecycle PostgreSQL contract (opt-in)', () => {
   it('stores only a hashed, purpose-bound invitation and consumes it once', async () => {
     const now = new Date();
     const current = await client.user.findUnique({ where: { id: userId } });
-    const queued = await client.$transaction((tx: any) => queueInvitationIntent(tx, {
+    if (!current) throw new Error('Invitation lifecycle fixture user was not created');
+    const queued = await client.$transaction((tx: Prisma.TransactionClient) => queueInvitationIntent(tx, {
       companyId,
       user: current,
       now,
@@ -58,6 +59,7 @@ integrationDescribe('auth/email lifecycle PostgreSQL contract (opt-in)', () => {
     }));
 
     const stored = await client.user.findUnique({ where: { id: userId } });
+    if (!stored) throw new Error('Invitation lifecycle fixture user disappeared');
     expect(stored.emailVerificationToken).toMatch(/^[0-9a-f]{64}$/);
     expect(stored.emailVerificationToken).not.toContain(email);
     expect(stored.emailVerificationToken).not.toBe(
@@ -77,8 +79,9 @@ integrationDescribe('auth/email lifecycle PostgreSQL contract (opt-in)', () => {
     });
     expect(stored.emailVerificationToken).toBe(digestInvitationToken(rawToken));
 
-    const verified = await client.$transaction(async (tx: any) => {
+    const verified = await client.$transaction(async (tx: Prisma.TransactionClient) => {
       const locked = await tx.user.findUnique({ where: { id: userId } });
+      if (!locked) throw new Error('Invitation lifecycle fixture user disappeared during confirmation');
       return confirmInvitationInTransaction(tx, locked, rawToken, new Date());
     });
     expect(verified).toBe(true);
@@ -86,8 +89,9 @@ integrationDescribe('auth/email lifecycle PostgreSQL contract (opt-in)', () => {
     expect(activated).toEqual({ status: 'APPROVED', emailVerified: true });
     const company = await client.company.findUnique({ where: { id: companyId }, select: { status: true, isActive: true } });
     expect(company).toEqual({ status: 'active', isActive: true });
-    const replay = await client.$transaction(async (tx: any) => {
+    const replay = await client.$transaction(async (tx: Prisma.TransactionClient) => {
       const locked = await tx.user.findUnique({ where: { id: userId } });
+      if (!locked) throw new Error('Invitation lifecycle fixture user disappeared during replay');
       return confirmInvitationInTransaction(tx, locked, rawToken, new Date());
     });
     expect(replay).toBe(false);

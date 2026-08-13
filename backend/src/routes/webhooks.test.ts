@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Request } from 'express';
 
 const mocks = vi.hoisted(() => ({
   db: { webhookSubscription: { count: vi.fn(), create: vi.fn(), findFirst: vi.fn(), update: vi.fn() } },
@@ -24,14 +25,43 @@ vi.mock('../config/logger', () => ({ default: { info: vi.fn(), error: vi.fn(), w
 
 import webhooksRouter from './webhooks';
 
-function handler(method: string, path: string) {
-  const layer = (webhooksRouter as any).stack.find((entry: any) => entry.route?.path === path && entry.route.methods[method]);
-  if (!layer) throw new Error(`Missing ${method} ${path}`);
-  return layer.route.stack.at(-1).handle;
+type WebhookRequest = Partial<Pick<Request, 'body' | 'params'>> & { user: { companyId: string } };
+type WebhookResponseBody = {
+  data?: { secret?: string; jobId?: string; deliveryId?: string };
+  error?: { code: string; message: string };
+};
+type WebhookResponse = {
+  statusCode: number;
+  body: WebhookResponseBody | undefined;
+  status: (code: number) => WebhookResponse;
+  json: (body: WebhookResponseBody) => WebhookResponse;
+};
+type WebhookRouteHandler = (req: WebhookRequest, res: WebhookResponse) => Promise<void> | void;
+type WebhookRouteLayer = {
+  route?: {
+    path: string;
+    methods: Record<string, boolean>;
+    stack: Array<{ handle: WebhookRouteHandler }>;
+  };
+};
+
+function handler(method: string, path: string): WebhookRouteHandler {
+  const router = webhooksRouter as unknown as { stack: WebhookRouteLayer[] };
+  const layer = router.stack.find((entry) => entry.route?.path === path && entry.route.methods[method]);
+  const route = layer?.route;
+  const routeHandler = route?.stack.at(-1)?.handle;
+  if (!routeHandler) throw new Error(`Missing ${method} ${path}`);
+  return routeHandler;
 }
 
-function response() {
-  return { statusCode: 200, body: undefined as any, status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; } };
+function response(): WebhookResponse {
+  const res: WebhookResponse = {
+    statusCode: 200,
+    body: undefined,
+    status(code: number) { this.statusCode = code; return this; },
+    json(body: WebhookResponseBody) { this.body = body; return this; },
+  };
+  return res;
 }
 
 describe('webhook management route', () => {
@@ -45,10 +75,10 @@ describe('webhook management route', () => {
     mocks.db.webhookSubscription.create.mockResolvedValue({ id: 'sub-1', url: 'https://hooks.example.test/neryth', events: ['work-order.created'], isActive: true, createdAt: new Date() });
     mocks.postToPublicUrl.mockResolvedValue({ status: 204 });
     const res = response();
-    await handler('post', '/')({ user: { companyId: 'company-1' }, body: { url: 'https://hooks.example.test/neryth', events: ['work-order.created'] } } as any, res);
+    await handler('post', '/')({ user: { companyId: 'company-1' }, body: { url: 'https://hooks.example.test/neryth', events: ['work-order.created'] } }, res);
     expect(res.statusCode).toBe(201);
     expect(mocks.postToPublicUrl).toHaveBeenCalledWith('https://hooks.example.test/neryth', expect.objectContaining({ totalTimeoutMs: 5_000, inactivityTimeoutMs: 2_000 }));
-    const rawSecret = res.body.data.secret;
+    const rawSecret = res.body?.data?.secret;
     expect(mocks.db.webhookSubscription.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ secret: `encrypted:${rawSecret}` }),
     }));
@@ -58,9 +88,9 @@ describe('webhook management route', () => {
   it('rejects a private target before verification or persistence even when skipVerification is requested', async () => {
     mocks.validatePublicUrl.mockResolvedValue('Private/internal URLs are not allowed');
     const res = response();
-    await handler('post', '/')({ user: { companyId: 'company-1' }, body: { url: 'https://127.0.0.1/internal', events: ['work-order.created'], skipVerification: true } } as any, res);
+    await handler('post', '/')({ user: { companyId: 'company-1' }, body: { url: 'https://127.0.0.1/internal', events: ['work-order.created'], skipVerification: true } }, res);
     expect(res.statusCode).toBe(400);
-    expect(res.body.error.code).toBe('WEBHOOK_URL_INVALID');
+    expect(res.body?.error?.code).toBe('WEBHOOK_URL_INVALID');
     expect(mocks.postToPublicUrl).not.toHaveBeenCalled();
     expect(mocks.db.webhookSubscription.create).not.toHaveBeenCalled();
   });
@@ -69,9 +99,9 @@ describe('webhook management route', () => {
     mocks.db.webhookSubscription.findFirst.mockResolvedValue({ id: 'sub-1' });
     mocks.replayDeadLetter.mockResolvedValue({ jobId: 'retry-1', deliveryId: 'delivery-1' });
     const res = response();
-    await handler('post', '/:id/replay')({ user: { companyId: 'company-1' }, params: { id: 'sub-1' }, body: { deadLetterId: 'dead-1' } } as any, res);
+    await handler('post', '/:id/replay')({ user: { companyId: 'company-1' }, params: { id: 'sub-1' }, body: { deadLetterId: 'dead-1' } }, res);
     expect(mocks.replayDeadLetter).toHaveBeenCalledWith('company-1', 'sub-1', 'dead-1');
-    expect(res.body.data).toEqual({ jobId: 'retry-1', deliveryId: 'delivery-1' });
+    expect(res.body?.data).toEqual({ jobId: 'retry-1', deliveryId: 'delivery-1' });
   });
 
   it('does not reveal or replay a subscription outside the current tenant', async () => {
@@ -82,10 +112,10 @@ describe('webhook management route', () => {
       user: { companyId: 'company-1' },
       params: { id: 'foreign-subscription' },
       body: { deadLetterId: 'dead-1' },
-    } as never, res);
+    }, res);
 
     expect(res.statusCode).toBe(404);
-    expect(res.body.error.code).toBe('WEBHOOK_NOT_FOUND');
+    expect(res.body?.error?.code).toBe('WEBHOOK_NOT_FOUND');
     expect(mocks.replayDeadLetter).not.toHaveBeenCalled();
   });
 });

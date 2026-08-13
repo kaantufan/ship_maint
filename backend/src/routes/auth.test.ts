@@ -1814,7 +1814,18 @@ describe('Auth Routes', () => {
                 }),
             }));
             expect(mockPrisma.notificationOutbox.create).toHaveBeenCalledTimes(2);
-            expect(mockPrisma.notificationOutbox.create.mock.calls.map((call: any[]) => call[0].data.eventType)).toEqual([
+            const eventTypes = mockPrisma.notificationOutbox.create.mock.calls.map((call: readonly unknown[]) => {
+                const input = call[0];
+                if (typeof input !== 'object' || input === null || !('data' in input)) {
+                    throw new Error('Notification outbox create call is malformed');
+                }
+                const data = input.data;
+                if (typeof data !== 'object' || data === null || !('eventType' in data) || typeof data.eventType !== 'string') {
+                    throw new Error('Notification outbox create payload is malformed');
+                }
+                return data.eventType;
+            });
+            expect(eventTypes).toEqual([
                 'SECURITY_EMAIL_CHANGE_NEW',
                 'SECURITY_EMAIL_CHANGE_OLD',
             ]);

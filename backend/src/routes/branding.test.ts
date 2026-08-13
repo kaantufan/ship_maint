@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Request } from 'express';
 
 const { mockPrisma, mockStorage } = vi.hoisted(() => ({
     mockPrisma: {
@@ -20,17 +21,53 @@ vi.mock('../config/logger', () => ({ default: { warn: vi.fn(), error: vi.fn(), i
 
 import router from './branding';
 
-function publicHandler() {
-    const layer = (router as any).stack.find((candidate: any) => (
+type BrandingRequest = Pick<Request, 'query' | 'headers'> & {
+    tenantId: string;
+    tenantSubdomain: string;
+};
+type BrandingResponseBody = {
+    data: {
+        companyName?: string;
+        subdomain?: string;
+        logoUrl?: string;
+        brandingVersion?: string;
+    };
+    success?: boolean;
+};
+type BrandingResponse = {
+    headers: Record<string, string>;
+    statusCode: number;
+    body: BrandingResponseBody | undefined;
+    set: (values: Record<string, string>) => BrandingResponse;
+    status: (statusCode: number) => BrandingResponse;
+    json: (body: BrandingResponseBody) => BrandingResponse;
+    end: ReturnType<typeof vi.fn>;
+};
+type BrandingRouteHandler = (req: BrandingRequest, res: BrandingResponse) => Promise<void> | void;
+type BrandingRouteLayer = {
+    route?: {
+        path: string;
+        methods: Record<string, boolean>;
+        stack: Array<{ handle: BrandingRouteHandler }>;
+    };
+};
+
+function publicHandler(): BrandingRouteHandler {
+    const expressRouter = router as unknown as { stack: BrandingRouteLayer[] };
+    const layer = expressRouter.stack.find((candidate) => (
         candidate.route?.path === '/public' && candidate.route?.methods.get
     ));
-    return layer.route.stack.at(-1).handle;
+    const route = layer?.route;
+    const routeHandler = route?.stack.at(-1)?.handle;
+    if (!routeHandler) throw new Error('Public branding route not found');
+    return routeHandler;
 }
 
-function response() {
-    const res: any = {
+function response(): BrandingResponse {
+    const res: BrandingResponse = {
         headers: {} as Record<string, string>,
         statusCode: 200,
+        body: undefined,
         set: vi.fn(function (values: Record<string, string>) {
             Object.assign(res.headers, values);
             return res;
@@ -39,7 +76,7 @@ function response() {
             res.statusCode = statusCode;
             return res;
         }),
-        json: vi.fn(function (body: unknown) {
+        json: vi.fn(function (body: BrandingResponseBody) {
             res.body = body;
             return res;
         }),
@@ -71,14 +108,14 @@ describe('public branding route', () => {
     });
 
     it('resolves tenant-host branding from req.tenantId when Login has no query label', async () => {
-        const req: any = { query: {}, tenantId: 'tenant-1', tenantSubdomain: 'acme', headers: {} };
+        const req: BrandingRequest = { query: {}, tenantId: 'tenant-1', tenantSubdomain: 'acme', headers: {} };
         const res = response();
 
         await publicHandler()(req, res);
 
         expect(mockPrisma.company.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'tenant-1' } }));
-        expect(res.body.data).toMatchObject({ companyName: 'Acme Maritime', subdomain: 'acme', logoUrl: 'https://signed.example/logo.png' });
-        expect(res.body.data.brandingVersion).toMatch(/^[A-Za-z0-9_-]{20,}$/);
+        expect(res.body?.data).toMatchObject({ companyName: 'Acme Maritime', subdomain: 'acme', logoUrl: 'https://signed.example/logo.png' });
+        expect(res.body?.data.brandingVersion).toMatch(/^[A-Za-z0-9_-]{20,}$/);
         expect(res.headers['Cache-Control']).toBe('public, max-age=0, must-revalidate');
         expect(res.headers.ETag).toMatch(/^W\/"branding-/);
     });
@@ -100,7 +137,7 @@ describe('public branding route', () => {
     });
 
     it('rejects a query label that conflicts with the tenant host before lookup', async () => {
-        const req: any = { query: { subdomain: 'other-tenant' }, tenantId: 'tenant-1', tenantSubdomain: 'acme', headers: {} };
+        const req: BrandingRequest = { query: { subdomain: 'other-tenant' }, tenantId: 'tenant-1', tenantSubdomain: 'acme', headers: {} };
         const res = response();
 
         await publicHandler()(req, res);

@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import type { IncomingMessage } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ request: vi.fn() }));
@@ -44,7 +45,7 @@ describe('safe outbound webhook request primitives', () => {
   });
 
   it('pins the connection, rejects redirects, and never follows Location', async () => {
-    mocks.request.mockImplementation((_options: unknown, callback: (response: any) => void) => {
+    mocks.request.mockImplementation((_options: unknown, callback: (response: IncomingMessage) => void) => {
       const request = pendingRequest();
       queueMicrotask(() => callback({
         statusCode: 302,
@@ -52,7 +53,7 @@ describe('safe outbound webhook request primitives', () => {
         headers: { location: 'https://10.0.0.1/internal' },
         resume: vi.fn(),
         destroy: vi.fn(),
-      }));
+      } as unknown as IncomingMessage));
       return request;
     });
     await expect(postToPublicUrl('https://8.8.8.8/hook', { body: '{}' })).rejects.toMatchObject({

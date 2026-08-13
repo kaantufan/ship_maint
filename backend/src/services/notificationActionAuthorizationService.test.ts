@@ -1,5 +1,6 @@
 import { UserRole } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TenantPrismaClient } from '../config/tenantPrisma';
 
 const scope = vi.hoisted(() => ({
   assertEntityFacilityAccess: vi.fn(),
@@ -37,11 +38,12 @@ function notification(overrides: Record<string, unknown> = {}) {
 }
 
 function db(row: unknown = notification()) {
-  return {
+  const fake = {
     notification: { findFirst: vi.fn().mockResolvedValue(row) },
     materialRequest: { findFirst: vi.fn() },
     purchaseOrder: { findFirst: vi.fn() },
-  } as any;
+  };
+  return fake as typeof fake & TenantPrismaClient;
 }
 
 describe('notification action-time authorization', () => {

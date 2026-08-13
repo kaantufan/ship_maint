@@ -7,6 +7,9 @@ import {
   PrismaClient,
   UserRole,
 } from '@prisma/client';
+import type { Job } from 'bullmq';
+import type { TenantPrismaClient } from '../../config/tenantPrisma';
+import type { PDFJobData } from '../../queues';
 import {
   authorizeNotificationAction,
 } from '../../services/notificationActionAuthorizationService';
@@ -42,6 +45,8 @@ integrationDescribe('notification and report lifecycle on real PostgreSQL', () =
     companyId,
     role: UserRole.TECHNICIAN,
   };
+
+  const tenantDb = (): TenantPrismaClient => db as unknown as TenantPrismaClient;
 
   beforeAll(async () => {
     db = new PrismaClient({ datasources: { db: { url: integrationUrl } } });
@@ -168,13 +173,13 @@ integrationDescribe('notification and report lifecycle on real PostgreSQL', () =
         message: 'Review the durable request',
       },
     });
-    const claimed = await claimNotificationOutboxRows(db as any, companyId, 100);
+    const claimed = await claimNotificationOutboxRows(tenantDb(), companyId, 100);
     const row = claimed.find(({ id }) => id === inAppOutboxId);
     expect(row).toBeDefined();
 
     const outcomes = await Promise.all([
-      processNotificationOutboxRow(db as any, row!),
-      processNotificationOutboxRow(db as any, row!),
+      processNotificationOutboxRow(tenantDb(), row!),
+      processNotificationOutboxRow(tenantDb(), row!),
     ]);
     expect(outcomes).toContain('sent');
     await expect(db.notification.count({ where: { companyId, outboxId: inAppOutboxId } }))
@@ -212,18 +217,18 @@ integrationDescribe('notification and report lifecycle on real PostgreSQL', () =
       where: { companyId_outboxId: { companyId, outboxId: inAppOutboxId } },
     });
 
-    await expect(authorizeNotificationAction(db as any, actor, notification.id)).resolves.toEqual({
+    await expect(authorizeNotificationAction(tenantDb(), actor, notification.id)).resolves.toEqual({
       notificationId: notification.id,
       actionUrl: `/material-requests/${materialRequestId}`,
     });
 
     await db.facilityAssignment.deleteMany({ where: { companyId, facilityId, userId: technicianId } });
-    await expect(authorizeNotificationAction(db as any, actor, notification.id)).rejects.toMatchObject({
+    await expect(authorizeNotificationAction(tenantDb(), actor, notification.id)).rejects.toMatchObject({
       code: 'NOTIFICATION_ACTION_FORBIDDEN',
       status: 403,
     });
 
-    await expect(processPDFJob({
+    const revokedReportJob = {
       id: 'task34-revoked-report',
       data: {
         reportType: 'custom',
@@ -234,7 +239,8 @@ integrationDescribe('notification and report lifecycle on real PostgreSQL', () =
         storageConfig: { saveToStorage: false },
       },
       updateProgress: async () => undefined,
-    } as any)).rejects.toMatchObject({
+    } satisfies Pick<Job<PDFJobData>, 'id' | 'data' | 'updateProgress'>;
+    await expect(processPDFJob(revokedReportJob as unknown as Job<PDFJobData>)).rejects.toMatchObject({
       code: 'FACILITY_ACCESS_DENIED',
       status: 403,
     });

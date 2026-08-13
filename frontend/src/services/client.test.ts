@@ -150,7 +150,9 @@ describe('axios client instance', () => {
 
     it('leaves workspace selection expiry to its screen instead of attempting a refresh', async () => {
         const client = await import('./client');
-        const handlers = (client.default.interceptors.response as any).handlers;
+        const handlers = (client.default.interceptors.response as unknown as {
+            handlers: Array<{ rejected?: (error: unknown) => Promise<never> } | null>;
+        }).handlers;
         const rejected = handlers.find(Boolean)?.rejected as (error: unknown) => Promise<never>;
         const logoutSpy = vi.spyOn(useAuthStore.getState(), 'logout');
         const error = {

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
+import type { PendingWorkspaceSelection } from '../store/authStore';
 
 const { mockAuthAPI, mockLogin, mockClearWorkspaceSelection, mockToast } = vi.hoisted(() => ({
     mockAuthAPI: { selectWorkspace: vi.fn() },
@@ -9,7 +10,12 @@ const { mockAuthAPI, mockLogin, mockClearWorkspaceSelection, mockToast } = vi.ho
     mockToast: { success: vi.fn(), error: vi.fn() },
 }));
 
-let pendingWorkspaceSelection: any = null;
+let pendingWorkspaceSelection: PendingWorkspaceSelection | null = null;
+
+function pendingSelection(): PendingWorkspaceSelection {
+    if (!pendingWorkspaceSelection) throw new Error('Expected a pending workspace selection fixture');
+    return pendingWorkspaceSelection;
+}
 
 vi.mock('../services/api', () => ({ authAPI: mockAuthAPI }));
 vi.mock('../store/authStore', () => ({
@@ -92,7 +98,7 @@ describe('WorkspaceSelect', () => {
 
     it('clears memory and returns to login when the selection expires while open', async () => {
         vi.useFakeTimers();
-        pendingWorkspaceSelection = { ...pendingWorkspaceSelection, expiresAt: Date.now() + 1_000 };
+        pendingWorkspaceSelection = { ...pendingSelection(), expiresAt: Date.now() + 1_000 };
         renderPage();
 
         await act(async () => {
@@ -103,7 +109,7 @@ describe('WorkspaceSelect', () => {
     });
 
     it('completes an authenticated workspace selection and renders a supplied logo', async () => {
-        pendingWorkspaceSelection.workspaces[0].logoUrl = '/fleet-one.svg';
+        pendingSelection().workspaces[0].logoUrl = '/fleet-one.svg';
         mockAuthAPI.selectWorkspace.mockResolvedValue({
             success: true,
             data: {

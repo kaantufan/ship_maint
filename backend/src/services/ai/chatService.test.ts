@@ -1,5 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
+interface ConversationLookupArgs {
+    where: {
+        id?: string;
+        userId?: string;
+        facilityId?: string | null;
+    };
+}
+
 // ============================================
 // Hoisted mocks
 // ============================================
@@ -1190,7 +1198,7 @@ describe('Chat Service', () => {
         it('does not carry history from another facility into a selected-facility prompt', async () => {
             const invoke = vi.fn().mockResolvedValue({ content: 'Current facility answer' });
             mockAIProviderService.createChatModel.mockReturnValue({ invoke });
-            mockPrisma.ragConversation.findFirst.mockImplementation(async ({ where }: any) => {
+            mockPrisma.ragConversation.findFirst.mockImplementation(async ({ where }: ConversationLookupArgs) => {
                 if (where.id === 'old-facility-conversation' && !where.facilityId) {
                     return {
                         id: 'old-facility-conversation',
@@ -1238,7 +1246,7 @@ describe('Chat Service', () => {
         it('does not carry facility-bound history into an organization-wide prompt', async () => {
             const invoke = vi.fn().mockResolvedValue({ content: 'Organization-wide answer' });
             mockAIProviderService.createChatModel.mockReturnValue({ invoke });
-            mockPrisma.ragConversation.findFirst.mockImplementation(async ({ where }: any) => {
+            mockPrisma.ragConversation.findFirst.mockImplementation(async ({ where }: ConversationLookupArgs) => {
                 if (where.id === 'facility-bound-conversation' && where.facilityId === undefined) {
                     return {
                         id: 'facility-bound-conversation',
@@ -1550,7 +1558,7 @@ describe('Chat Service', () => {
                 yield { content: 'Current facility stream' };
             })());
             mockAIProviderService.createChatModel.mockReturnValue({ stream });
-            mockPrisma.ragConversation.findFirst.mockImplementation(async ({ where }: any) => {
+            mockPrisma.ragConversation.findFirst.mockImplementation(async ({ where }: ConversationLookupArgs) => {
                 if (where.id === 'old-stream-conversation' && !where.facilityId) {
                     return {
                         id: 'old-stream-conversation',
@@ -1601,7 +1609,7 @@ describe('Chat Service', () => {
                 yield { content: 'Organization-wide stream' };
             })());
             mockAIProviderService.createChatModel.mockReturnValue({ stream });
-            mockPrisma.ragConversation.findFirst.mockImplementation(async ({ where }: any) => {
+            mockPrisma.ragConversation.findFirst.mockImplementation(async ({ where }: ConversationLookupArgs) => {
                 if (where.id === 'facility-bound-stream' && where.facilityId === undefined) {
                     return {
                         id: 'facility-bound-stream',
