@@ -6,6 +6,12 @@ name: P0 reconnect to immutable applied receipt
 - back
 - extendedWaitUntil:
     visible:
+      id: secure-unlock-action
+    timeout: 60000
+- tapOn:
+    id: secure-unlock-action
+- extendedWaitUntil:
+    visible:
       id: receipt-APPLIED
     timeout: 240000
 - assertVisible: "Applied"

@@ -82,6 +82,12 @@ name: P0 offline submit
 - openLink:
     link: "neryth://e2e/transport?state=offline&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"
 - back
+- extendedWaitUntil:
+    visible:
+      id: secure-unlock-action
+    timeout: 60000
+- tapOn:
+    id: secure-unlock-action
 - assertVisible:
     id: offline-cached-work-label
 - scrollUntilVisible:
