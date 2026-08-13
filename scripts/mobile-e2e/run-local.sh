@@ -269,6 +269,7 @@ cleanup() {
         "$native_dir/maestro-android-reconnect-summary.json:maestro-reconnect-summary.json" \
         "$native_dir/maestro-android-failure-stage.json:maestro-failure-stage.json" \
         "$native_dir/maestro-android-failure-ui.xml:maestro-failure-ui.xml" \
+        "$native_dir/android-failure-logcat.raw.log:android-failure-logcat.redacted.log" \
         "$native_dir/maestro-android-offline.raw.log:maestro-offline.redacted.log" \
         "$native_dir/maestro-android-relaunch.raw.log:maestro-relaunch.redacted.log" \
         "$native_dir/maestro-android-reconnect.raw.log:maestro-reconnect.redacted.log"; do
@@ -313,8 +314,14 @@ cleanup() {
       && "$source_sha" =~ ^[0-9a-f]{64}$ && "$scope_sha" =~ ^[0-9a-f]{64}$ ]] \
     || artifact_status=1
 
-  mobile_e2e_remove_run_root "$run_root" "$repository_root" || run_root_status=1
-  [[ ! -e "$run_root" && ! -L "$run_root" ]] || run_root_status=1
+  if [[ "$native_device_status" -eq 0 && "$native_tree_status" -eq 0 && "$process_status" -eq 0 ]]; then
+    mobile_e2e_remove_run_root "$run_root" "$repository_root" || run_root_status=1
+    [[ ! -e "$run_root" && ! -L "$run_root" ]] || run_root_status=1
+  else
+    printf 'Preserving the private run root because owned runtime cleanup could not be attested\n' \
+      >>"$cleanup_log"
+    run_root_status=1
+  fi
   if [[ -n "$gateway_pid" ]] && kill -0 "$gateway_pid" >/dev/null 2>&1; then process_status=1; fi
   if [[ -n "$api_pid" ]] && kill -0 "$api_pid" >/dev/null 2>&1; then process_status=1; fi
   residual="$(mobile_e2e_inventory_owned_containers "$run_nonce" 2>/dev/null)"

@@ -142,6 +142,16 @@ function errorCode(error: unknown): string {
   return error instanceof Error ? error.message : 'MOBILE_RUNTIME_ERROR';
 }
 
+function vaultUnlockErrorCode(error: unknown): string {
+  if (error instanceof VaultError) return error.code;
+  const code = errorCode(error);
+  return [
+    'ACTIVE_VAULT_SLOT_MISSING',
+    'ACTIVE_VAULT_SLOT_GENERATION_FAILED',
+    'MOBILE_VAULT_UNLOCK_FORBIDDEN',
+  ].includes(code) ? code : 'MOBILE_VAULT_UNLOCK_FAILED';
+}
+
 function isRetryableEvidenceUploadError(error: unknown): boolean {
   const code = errorCode(error);
   return code === 'MOBILE_TRANSPORT_UNAVAILABLE'
@@ -392,7 +402,21 @@ export class ProductionMobileRuntime {
       if (this.vault) return this.vault;
       throw new Error('MOBILE_VAULT_UNLOCK_FORBIDDEN');
     }
+    const lockedPhase = this.snapshot.phase;
     this.publish({ phase: 'UNLOCKING', errorCode: null });
+    try {
+      return await this.unlockActiveVault();
+    } catch (error) {
+      const code = vaultUnlockErrorCode(error);
+      this.publish({ phase: lockedPhase, errorCode: code });
+      // This intentionally logs only a bounded classification. Native and
+      // SQLCipher errors may contain key material or full PRAGMA statements.
+      console.error('NERYTH_MOBILE_VAULT_UNLOCK_FAILED', code);
+      throw error;
+    }
+  }
+
+  private async unlockActiveVault(): Promise<PrincipalVaultSession> {
     let slot = await loadActiveVaultSlot(this.secrets);
     if (!slot && this.bootstrap) {
       slot = { version: 1, slot: null, slots: [] };

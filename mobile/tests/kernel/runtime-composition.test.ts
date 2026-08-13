@@ -290,6 +290,28 @@ describe('production mobile runtime cold start', () => {
     expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
   });
 
+  it('restores the locked phase and publishes only a safe vault failure code', async () => {
+    const fixture = dependencies({});
+    fixture.dependencies.openVault.mockRejectedValue(
+      new VaultError('SQLCIPHER_UNAVAILABLE', 'native details must not be published'),
+    );
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    await runtime.start();
+
+    await expect(runtime.unlock()).rejects.toMatchObject({ code: 'SQLCIPHER_UNAVAILABLE' });
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'LOCKED',
+      errorCode: 'SQLCIPHER_UNAVAILABLE',
+    });
+    expect(consoleError).toHaveBeenCalledWith(
+      'NERYTH_MOBILE_VAULT_UNLOCK_FAILED',
+      'SQLCIPHER_UNAVAILABLE',
+    );
+    expect(JSON.stringify(consoleError.mock.calls)).not.toContain('native details');
+    consoleError.mockRestore();
+  });
+
   it('offers biometric offline unlock only when an opaque active vault slot already exists', async () => {
     const secrets = new Map([
       [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],

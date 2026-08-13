@@ -174,11 +174,12 @@ export function cleanupAndroidEmulator(identityFile, dependencies = defaultDepen
   const avdHomePresent = fs.existsSync(identity.avdHome);
   if (avdHomePresent) validateAvdOwnership(identity);
   const device = dependencies.inspectDevice(identity);
-  if (device.connected && device.avdName !== identity.avdName) {
-    throw new Error('Refusing Android cleanup after device identity mismatch');
-  }
+  const exactDeviceConnected = device.connected && device.avdName === identity.avdName;
   const cleanupErrors = [];
-  if (device.connected) {
+  // A serial can be reused after the run-owned emulator exits. Never send
+  // console or reverse commands to a device whose AVD identity does not match;
+  // the separately pinned QEMU PID and marked AVD home remain safe to clean.
+  if (exactDeviceConnected) {
     try { dependencies.removeReverse(identity); } catch (error) { cleanupErrors.push(error); }
     try { dependencies.requestEmulatorKill(identity); } catch (error) { cleanupErrors.push(error); }
   }

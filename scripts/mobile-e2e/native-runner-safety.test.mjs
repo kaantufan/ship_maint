@@ -99,8 +99,11 @@ test('parent pins audited disposable images and cleanup supports empty secret ar
   assert.match(androidRunner, /tail -c 4194304 "\$log" >&2/);
   assert.match(androidRunner, /maestro-android-failure-ui\.xml/);
   assert.match(androidRunner, /maestro-android-failure\.png/);
+  assert.match(androidRunner, /logcat -d -t 2000/);
+  assert.match(androidRunner, /android-failure-logcat\.raw\.log/);
   assert.match(runner, /maestro-android-failure-ui\.xml:maestro-failure-ui\.xml/);
   assert.match(runner, /maestro-android-failure\.png:maestro-failure\.png/);
+  assert.match(runner, /android-failure-logcat\.raw\.log:android-failure-logcat\.redacted\.log/);
 });
 
 test('parent selects exactly one native platform and cleans Android ownership before removing the run root', () => {
@@ -109,6 +112,10 @@ test('parent selects exactly one native platform and cleans Android ownership be
   const androidTreeCleanup = runner.indexOf('generated-android-control.mjs" cleanup');
   const rootRemoval = runner.indexOf('mobile_e2e_remove_run_root');
   assert.ok(androidCleanup > 0 && androidTreeCleanup > androidCleanup && rootRemoval > androidTreeCleanup);
+  assert.match(
+    runner,
+    /if \[\[ "\$native_device_status" -eq 0 && "\$native_tree_status" -eq 0 && "\$process_status" -eq 0 \]\]; then[\s\S]*?mobile_e2e_remove_run_root[\s\S]*?else[\s\S]*?Preserving the private run root/,
+  );
   assert.match(runner, /--ios-simulator\|--android-emulator/);
   assert.match(runner, /native_platform='NONE'/);
   assert.match(runner, /nativePlatform: process\.env\.NERYTH_MOBILE_E2E_NATIVE_PLATFORM === 'NONE'/);

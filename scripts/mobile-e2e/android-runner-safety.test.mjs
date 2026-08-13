@@ -319,23 +319,33 @@ test('Android cleanup removes only an exact marked AVD and conditionally stops i
   assert.equal(result.adbServer, 'STOPPED');
 });
 
-test('Android cleanup refuses mismatched device and marker identities before side effects', (t) => {
+test('Android cleanup preserves a mismatched serial while deleting only exact owned resources', (t) => {
+  const fixture = makeIdentity();
+  t.after(() => fs.rmSync(fixture.runRoot, { recursive: true, force: true }));
+  const effects = [];
+  const dependencies = {
+    inspectDevice: () => ({ connected: true, avdName: 'gymer_api35' }),
+    removeReverse: () => effects.push('reverse'),
+    requestEmulatorKill: () => effects.push('emu-kill'),
+    stopProcess: () => effects.push('pid'),
+    removeAvdHome: ({ avdHome }) => {
+      effects.push('avd');
+      fs.rmSync(avdHome, { recursive: true });
+    },
+    listDevices: () => ['foreign-device\tdevice'],
+    killAdbServer: () => effects.push('adb-kill'),
+  };
+  const result = cleanupAndroidEmulator(fixture.identityFile, dependencies);
+  assert.deepEqual(effects, ['pid', 'avd']);
+  assert.equal(result.status, 'DELETED');
+  assert.equal(result.adbServer, 'PRESERVED');
+  assert.equal(fs.existsSync(fixture.identity.avdHome), false);
+});
+
+test('Android cleanup refuses a mismatched ownership marker before side effects', (t) => {
   const fixture = makeIdentity();
   t.after(() => fs.rmSync(fixture.runRoot, { recursive: true, force: true }));
   let effects = 0;
-  const dependencies = {
-    inspectDevice: () => ({ connected: true, avdName: 'gymer_api35' }),
-    removeReverse: () => { effects += 1; },
-    requestEmulatorKill: () => { effects += 1; },
-    stopProcess: () => { effects += 1; },
-    removeAvdHome: () => { effects += 1; },
-    listDevices: () => [],
-    killAdbServer: () => { effects += 1; },
-  };
-  assert.throws(() => cleanupAndroidEmulator(fixture.identityFile, dependencies), /device identity mismatch/);
-  assert.equal(effects, 0);
-  assert.equal(fs.existsSync(fixture.identity.avdHome), true);
-
   const markerPath = path.join(fixture.identity.avdHome, '.neryth-owned.json');
   fs.writeFileSync(markerPath, JSON.stringify({
     schemaVersion: 1,
@@ -343,7 +353,15 @@ test('Android cleanup refuses mismatched device and marker identities before sid
     avdName: 'gymer_api35',
     avdPath: fixture.identity.avdPath,
   }));
-  assert.throws(() => cleanupAndroidEmulator(fixture.identityFile, dependencies), /ownership marker is invalid/);
+  assert.throws(() => cleanupAndroidEmulator(fixture.identityFile, {
+    inspectDevice: () => ({ connected: false }),
+    removeReverse: () => { effects += 1; },
+    requestEmulatorKill: () => { effects += 1; },
+    stopProcess: () => { effects += 1; },
+    removeAvdHome: () => { effects += 1; },
+    listDevices: () => [],
+    killAdbServer: () => { effects += 1; },
+  }), /ownership marker is invalid/);
   assert.equal(effects, 0);
 });
 
