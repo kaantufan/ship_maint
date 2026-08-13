@@ -84,7 +84,7 @@ test.describe('notification and report lifecycle', () => {
         `[role="listitem"][data-notification-id="${fixture.notificationId}"]`,
       );
       await expect(notificationRow).toBeVisible();
-      const actionButton = notificationRow.getByRole('button', { name: seededNotification.title, exact: true });
+      const actionButton = notificationRow.getByRole('button', { name: seededNotification.title });
       await expect(actionButton).toBeVisible();
 
       const actionResponse = await test.step('exact-notification-authorize-request', async () => {

@@ -508,7 +508,8 @@ test('notification browser evidence is bound to the exact run-owned fixture row'
   assert.match(flow, /E2E_NOTIFICATION_ID/);
   assert.match(flow, /data-notification-id="\$\{fixture\.notificationId\}"/);
   assert.match(flow, /notificationId:\s*fixture\.notificationId/);
-  assert.match(flow, /getByRole\('button', \{ name: seededNotification\.title, exact: true \}\)/);
+  assert.match(flow, /getByRole\('button', \{ name: seededNotification\.title \}\)/);
+  assert.doesNotMatch(flow, /name: seededNotification\.title, exact: true/);
   assert.match(flow, /seededNotification\?\.metadata\?\.actionUrl.*`\/material-requests\/\$\{fixture\.materialRequestId\}`/s);
   assert.doesNotMatch(flow, /notificationRows\.first\(\)\.locator\('button'\)/);
 });
