@@ -152,6 +152,11 @@ describe('mobile E2E fixture environment contract', () => {
             nativePlatform: 'ANDROID_EMULATOR',
             discoverySentinel: 'NERYTH_DISPOSABLE_ANDROID_CAMERA_HASH_DISCOVERY',
         })).toBe('EXPECTED_HASH_UNPINNED');
+        expect(() => validateNativeAttachmentHash({
+            expectedSha256: 'not-a-sha256',
+            observedSha256: actual,
+            nativePlatform: 'ANDROID_EMULATOR',
+        })).toThrow(/hash identity is invalid/);
         for (const input of [
             { expectedSha256: zero, observedSha256: actual, nativePlatform: 'ANDROID_EMULATOR' },
             { expectedSha256: zero, observedSha256: actual, nativePlatform: 'IOS_SIMULATOR', discoverySentinel: 'NERYTH_DISPOSABLE_ANDROID_CAMERA_HASH_DISCOVERY' },
