@@ -99,9 +99,11 @@ test('parent pins audited disposable images and cleanup supports empty secret ar
   assert.match(androidRunner, /tail -c 4194304 "\$log" >&2/);
   assert.match(androidRunner, /maestro-android-failure-ui\.xml/);
   assert.match(androidRunner, /maestro-android-failure\.png/);
-  assert.match(androidRunner, /logcat -d -t 4000/);
+  assert.match(androidRunner, /pidof com\.neryth\.cmms/);
+  assert.match(androidRunner, /application_pid.*\^\[1-9\]\[0-9\]\{0,9\}\$/s);
+  assert.match(androidRunner, /logcat --pid="\$application_pid" -d -t 4000/);
   assert.match(androidRunner, /tail -c 4194304/);
-  assert.match(androidRunner, /NERYTH_MOBILE_LOGCAT_(?:CAPTURE_FAILED|NO_MATCH)/);
+  assert.match(androidRunner, /NERYTH_MOBILE_LOGCAT_(?:APP_PID_UNAVAILABLE|CAPTURE_FAILED|NO_MATCH)/);
   assert.match(androidRunner, /android-failure-logcat\.raw\.log/);
   assert.match(runner, /maestro-android-failure-ui\.xml:maestro-failure-ui\.xml/);
   assert.match(runner, /maestro-android-failure\.png:maestro-failure\.png/);

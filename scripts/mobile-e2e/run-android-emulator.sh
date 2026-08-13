@@ -437,7 +437,7 @@ export MAESTRO_E2E_PASSWORD="$password"
 export MAESTRO_E2E_METER_READING='101'
 
 run_maestro() {
-  local stage="$1" flow="$2" expected_flow="$3"
+  local stage="$1" flow="$2" expected_flow="$3" application_pid
   if ! maestro --device "$serial" test --no-ansi --format JUNIT \
       --output "$native_dir/maestro-android-$stage.xml" \
       --debug-output "$native_dir/maestro-debug/android-$stage" --flatten-debug-output \
@@ -453,7 +453,12 @@ run_maestro() {
       "$adb_binary" -s "$serial" shell rm -f /sdcard/neryth-maestro-failure.xml \
         >>"$native_dir/android-cleanup.log" 2>&1 || true
     fi
-    if ! "$adb_binary" -s "$serial" logcat -d -t 4000 \
+    application_pid="$("$adb_binary" -s "$serial" shell pidof com.neryth.cmms 2>/dev/null \
+      | tr -d '\r[:space:]')"
+    if [[ ! "$application_pid" =~ ^[1-9][0-9]{0,9}$ ]]; then
+      printf 'NERYTH_MOBILE_LOGCAT_APP_PID_UNAVAILABLE\n' \
+        >"$native_dir/android-failure-logcat.raw.log"
+    elif ! "$adb_binary" -s "$serial" logcat --pid="$application_pid" -d -t 4000 \
         2>>"$native_dir/android-cleanup.log" \
         | tail -c 4194304 >"$native_dir/android-failure-logcat.raw.log"; then
       printf 'NERYTH_MOBILE_LOGCAT_CAPTURE_FAILED\n' \
