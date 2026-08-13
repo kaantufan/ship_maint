@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaClient, type Prisma, UserRole } from '@prisma/client';
+import { getTenantPrisma } from '../../config/tenantPrisma';
 import {
     acknowledgeHandover,
     createHandover,
@@ -45,21 +46,15 @@ type TransactionOptions = {
     isolationLevel?: Prisma.TransactionIsolationLevel;
 };
 
-type TransactionRunner = {
-    $transaction<T>(
-        callback: (tx: Prisma.TransactionClient) => Promise<T>,
-        options?: TransactionOptions,
-    ): Promise<T>;
-};
+type ShiftTransactionCallback = Parameters<ShiftDb['$transaction']>[0];
+type ShiftTransactionClient = Parameters<ShiftTransactionCallback>[0];
 
-function failHandoverAudit(db: PrismaClient): ShiftDb {
-    const targetDb = db as unknown as ShiftDb;
-    const transactionRunner = targetDb as unknown as TransactionRunner;
-    return new Proxy<ShiftDb>(targetDb, {
+function failHandoverAudit(db: ShiftDb): ShiftDb {
+    return new Proxy<ShiftDb>(db, {
         get(target, property) {
             if (property === '$transaction') {
-                return <T>(callback: (tx: Prisma.TransactionClient) => Promise<T>, options?: TransactionOptions) =>
-                    transactionRunner.$transaction(async (tx) => callback(new Proxy(tx, {
+                return <T>(callback: (tx: ShiftTransactionClient) => Promise<T>, options?: TransactionOptions) =>
+                    db.$transaction(async (tx) => callback(new Proxy(tx, {
                         get(txTarget, txProperty) {
                             if (txProperty === 'shiftHandoverAudit') {
                                 return new Proxy(txTarget.shiftHandoverAudit, {
@@ -85,19 +80,17 @@ function failHandoverAudit(db: PrismaClient): ShiftDb {
     });
 }
 
-function forceHandoverCatch(db: PrismaClient): ShiftDb {
+function forceHandoverCatch(db: ShiftDb): ShiftDb {
     let transactionCount = 0;
-    const targetDb = db as unknown as ShiftDb;
-    const transactionRunner = targetDb as unknown as TransactionRunner;
-    return new Proxy<ShiftDb>(targetDb, {
+    return new Proxy<ShiftDb>(db, {
         get(target, property) {
             if (property === '$transaction') {
-                return <T>(callback: (tx: Prisma.TransactionClient) => Promise<T>, options?: TransactionOptions) => {
+                return <T>(callback: (tx: ShiftTransactionClient) => Promise<T>, options?: TransactionOptions) => {
                     transactionCount += 1;
                     if (transactionCount === 1) {
                         return Promise.reject(new OptimisticLockError());
                     }
-                    return transactionRunner.$transaction(callback, options);
+                    return db.$transaction(callback, options);
                 };
             }
             const value = Reflect.get(target, property);
@@ -109,13 +102,21 @@ function forceHandoverCatch(db: PrismaClient): ShiftDb {
 integrationDescribe('shift handover PostgreSQL lock and idempotency contract (opt-in)', () => {
     let db: PrismaClient;
     let secondDb: PrismaClient;
-    const shiftDb = (client: PrismaClient): ShiftDb => client as unknown as ShiftDb;
+    let shiftDb: ShiftDb;
+    let secondShiftDb: ShiftDb;
     const companyId = randomUUID();
     const suffix = `shift-handover-${Date.now()}-${randomUUID()}`;
 
     beforeAll(async () => {
+        if (process.env.DATABASE_URL !== integrationUrl) {
+            throw new Error(
+                'NERYTH_SHIFT_HANDOVER_TEST_DATABASE_URL must exactly match DATABASE_URL',
+            );
+        }
         db = new PrismaClient({ datasources: { db: { url: integrationUrl! } } });
         secondDb = new PrismaClient({ datasources: { db: { url: integrationUrl! } } });
+        shiftDb = getTenantPrisma(companyId);
+        secondShiftDb = getTenantPrisma(companyId);
         const [role] = await db.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
             SELECT "rolsuper", "rolbypassrls"
             FROM "pg_roles"
@@ -202,13 +203,13 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
         await db.shift.delete({ where: { id: seeded.shift.id } });
 
         const attempts = await Promise.allSettled([
-            createShift(shiftDb(db), {
+            createShift(shiftDb, {
                 facilityId: seeded.facilityId,
                 startsAt: '2026-11-01T00:00:00-04:00',
                 endsAt: '2026-11-01T08:00:00-05:00',
                 timezone: 'America/New_York',
             }, seeded.outgoing),
-            createShift(shiftDb(secondDb), {
+            createShift(secondShiftDb, {
                 facilityId: seeded.facilityId,
                 startsAt: '2026-11-01T00:00:00+03:00',
                 endsAt: '2026-11-01T08:00:00+03:00',
@@ -244,7 +245,7 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
         });
         await mutationLocked.promise;
 
-        const handover = createHandover(shiftDb(db), seeded.shift.id, {
+        const handover = createHandover(shiftDb, seeded.shift.id, {
             incomingUserId: seeded.incomingUserId,
             expectedVersion: 1,
             idempotencyKey: `revoke-${randomUUID()}`,
@@ -273,7 +274,7 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
         });
         await mutationLocked.promise;
 
-        const handover = createHandover(shiftDb(db), seeded.shift.id, {
+        const handover = createHandover(shiftDb, seeded.shift.id, {
             incomingUserId: seeded.incomingUserId,
             expectedVersion: 1,
             idempotencyKey: `deactivate-${randomUUID()}`,
@@ -302,7 +303,7 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
         });
         await mutationLocked.promise;
 
-        const handover = createHandover(shiftDb(db), seeded.shift.id, {
+        const handover = createHandover(shiftDb, seeded.shift.id, {
             incomingUserId: seeded.incomingUserId,
             expectedVersion: 1,
             idempotencyKey: `delete-${randomUUID()}`,
@@ -335,7 +336,7 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
         });
         await mutationLocked.promise;
 
-        const transition = transitionShift(shiftDb(db), seeded.shift.id, {
+        const transition = transitionShift(shiftDb, seeded.shift.id, {
             status: 'CLOSED',
             expectedVersion: 1,
         }, seeded.outgoing);
@@ -364,7 +365,7 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
         });
         await mutationLocked.promise;
 
-        const transition = transitionShift(shiftDb(db), seeded.shift.id, {
+        const transition = transitionShift(shiftDb, seeded.shift.id, {
             status: 'CLOSED',
             expectedVersion: 1,
         }, seeded.outgoing);
@@ -393,7 +394,7 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
         });
         await mutationLocked.promise;
 
-        const transition = transitionShift(shiftDb(db), seeded.shift.id, {
+        const transition = transitionShift(shiftDb, seeded.shift.id, {
             status: 'CLOSED',
             expectedVersion: 1,
         }, seeded.outgoing);
@@ -423,7 +424,7 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
         });
         await mutationLocked.promise;
 
-        const creation = createShift(shiftDb(db), {
+        const creation = createShift(shiftDb, {
             facilityId: seeded.facilityId,
             startsAt: '2026-11-02T00:00:00-05:00',
             endsAt: '2026-11-02T08:00:00-05:00',
@@ -449,8 +450,8 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
             idempotencyKey,
         };
         const [first, second] = await Promise.all([
-            createHandover(shiftDb(db), seeded.shift.id, command, seeded.outgoing),
-            createHandover(shiftDb(secondDb), seeded.shift.id, command, seeded.outgoing),
+            createHandover(shiftDb, seeded.shift.id, command, seeded.outgoing),
+            createHandover(secondShiftDb, seeded.shift.id, command, seeded.outgoing),
         ]);
 
         expect(first.id).toBe(second.id);
@@ -461,7 +462,7 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
         expect(await db.shiftHandoverAudit.count({
             where: { companyId, shiftId: seeded.shift.id, action: 'CREATED' },
         })).toBe(1);
-        await expect(createHandover(shiftDb(db), seeded.shift.id, {
+        await expect(createHandover(shiftDb, seeded.shift.id, {
             ...command,
             criticalNote: 'Changed payload',
         }, seeded.outgoing)).rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_MISMATCH' });
@@ -469,7 +470,7 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
 
     it('replays concurrent same-key acknowledgements with one audit row', async () => {
         const seeded = await seedShift('ack-idempotency');
-        const handover = await createHandover(shiftDb(db), seeded.shift.id, {
+        const handover = await createHandover(shiftDb, seeded.shift.id, {
             incomingUserId: seeded.incomingUserId,
             expectedVersion: 1,
             idempotencyKey: `create-for-ack-${randomUUID()}`,
@@ -477,8 +478,8 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
         const command = { expectedVersion: 1, idempotencyKey: `ack-${randomUUID()}` };
 
         const [first, second] = await Promise.all([
-            acknowledgeHandover(shiftDb(db), handover.id, command, seeded.incoming),
-            acknowledgeHandover(shiftDb(secondDb), handover.id, command, seeded.incoming),
+            acknowledgeHandover(shiftDb, handover.id, command, seeded.incoming),
+            acknowledgeHandover(secondShiftDb, handover.id, command, seeded.incoming),
         ]);
 
         expect(first.id).toBe(second.id);
@@ -494,13 +495,13 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
 
     it('waits for assignment revocation before refusing an acknowledgement replay', async () => {
         const seeded = await seedShift('ack-replay-revoke');
-        const handover = await createHandover(shiftDb(db), seeded.shift.id, {
+        const handover = await createHandover(shiftDb, seeded.shift.id, {
             incomingUserId: seeded.incomingUserId,
             expectedVersion: 1,
             idempotencyKey: `create-for-replay-${randomUUID()}`,
         }, seeded.outgoing);
         const command = { expectedVersion: 1, idempotencyKey: `ack-replay-${randomUUID()}` };
-        await acknowledgeHandover(shiftDb(db), handover.id, command, seeded.incoming);
+        await acknowledgeHandover(shiftDb, handover.id, command, seeded.incoming);
 
         const mutationLocked = deferred();
         const releaseMutation = deferred();
@@ -518,7 +519,7 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
         });
         await mutationLocked.promise;
 
-        const replay = acknowledgeHandover(shiftDb(db), handover.id, command, seeded.incoming);
+        const replay = acknowledgeHandover(shiftDb, handover.id, command, seeded.incoming);
         try {
             await expectStillPending(replay);
         } finally {
@@ -538,7 +539,7 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
             expectedVersion: 1,
             idempotencyKey: `handover-catch-replay-${randomUUID()}`,
         };
-        const handover = await createHandover(shiftDb(db), seeded.shift.id, command, seeded.outgoing);
+        const handover = await createHandover(shiftDb, seeded.shift.id, command, seeded.outgoing);
 
         const mutationLocked = deferred();
         const releaseMutation = deferred();
@@ -557,7 +558,7 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
         await mutationLocked.promise;
 
         const replay = createHandover(
-            forceHandoverCatch(db),
+            forceHandoverCatch(shiftDb),
             seeded.shift.id,
             command,
             seeded.outgoing,
@@ -580,7 +581,7 @@ integrationDescribe('shift handover PostgreSQL lock and idempotency contract (op
     it('rolls the shift CAS and handover row back when audit creation fails', async () => {
         const seeded = await seedShift('audit-rollback');
 
-        await expect(createHandover(failHandoverAudit(db), seeded.shift.id, {
+        await expect(createHandover(failHandoverAudit(shiftDb), seeded.shift.id, {
             incomingUserId: seeded.incomingUserId,
             expectedVersion: 1,
             idempotencyKey: `audit-failure-${randomUUID()}`,

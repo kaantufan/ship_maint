@@ -10,6 +10,7 @@ import {
     type HandoverReplay,
     type LockedShift,
     type PublicHandover,
+    type CreateHandoverInput,
     type ShiftDb,
     type ShiftListItem,
 } from './shiftHandoverService';
@@ -543,13 +544,14 @@ describe('shift handover service contract', () => {
     });
 
     it('computes open work orders from the server facility scope and ignores client work-order ids', async () => {
-        const result = await createHandover(db, shiftId, {
+        const input = {
             incomingUserId: 'incoming-1',
             criticalNote: 'Keep pump watch.',
             expectedVersion: 4,
             idempotencyKey: 'handover-key-1',
             openWorkOrderIds: ['foreign-client-id'],
-        } as unknown as Parameters<typeof createHandover>[2], actor);
+        } satisfies CreateHandoverInput;
+        const result = await createHandover(db, shiftId, input, actor);
 
         expect(result).toEqual(expect.objectContaining({ id: handoverId }));
         expectPublicHandoverShape(result);

@@ -8,7 +8,7 @@ import {
   UserRole,
 } from '@prisma/client';
 import type { Job } from 'bullmq';
-import type { TenantPrismaClient } from '../../config/tenantPrisma';
+import { getTenantPrisma, type TenantPrismaClient } from '../../config/tenantPrisma';
 import type { PDFJobData } from '../../queues';
 import {
   authorizeNotificationAction,
@@ -45,11 +45,16 @@ integrationDescribe('notification and report lifecycle on real PostgreSQL', () =
     companyId,
     role: UserRole.TECHNICIAN,
   };
-
-  const tenantDb = (): TenantPrismaClient => db as unknown as TenantPrismaClient;
+  let tenantDb: TenantPrismaClient;
 
   beforeAll(async () => {
+    if (process.env.DATABASE_URL !== integrationUrl) {
+      throw new Error(
+        'NERYTH_NOTIFICATION_REPORT_TEST_DATABASE_URL must exactly match DATABASE_URL',
+      );
+    }
     db = new PrismaClient({ datasources: { db: { url: integrationUrl } } });
+    tenantDb = getTenantPrisma(companyId);
     const [databaseRole] = await db.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
       SELECT rolsuper, rolbypassrls
         FROM pg_roles
@@ -173,13 +178,13 @@ integrationDescribe('notification and report lifecycle on real PostgreSQL', () =
         message: 'Review the durable request',
       },
     });
-    const claimed = await claimNotificationOutboxRows(tenantDb(), companyId, 100);
+    const claimed = await claimNotificationOutboxRows(tenantDb, companyId, 100);
     const row = claimed.find(({ id }) => id === inAppOutboxId);
     expect(row).toBeDefined();
 
     const outcomes = await Promise.all([
-      processNotificationOutboxRow(tenantDb(), row!),
-      processNotificationOutboxRow(tenantDb(), row!),
+      processNotificationOutboxRow(tenantDb, row!),
+      processNotificationOutboxRow(tenantDb, row!),
     ]);
     expect(outcomes).toContain('sent');
     await expect(db.notification.count({ where: { companyId, outboxId: inAppOutboxId } }))
@@ -217,13 +222,13 @@ integrationDescribe('notification and report lifecycle on real PostgreSQL', () =
       where: { companyId_outboxId: { companyId, outboxId: inAppOutboxId } },
     });
 
-    await expect(authorizeNotificationAction(tenantDb(), actor, notification.id)).resolves.toEqual({
+    await expect(authorizeNotificationAction(tenantDb, actor, notification.id)).resolves.toEqual({
       notificationId: notification.id,
       actionUrl: `/material-requests/${materialRequestId}`,
     });
 
     await db.facilityAssignment.deleteMany({ where: { companyId, facilityId, userId: technicianId } });
-    await expect(authorizeNotificationAction(tenantDb(), actor, notification.id)).rejects.toMatchObject({
+    await expect(authorizeNotificationAction(tenantDb, actor, notification.id)).rejects.toMatchObject({
       code: 'NOTIFICATION_ACTION_FORBIDDEN',
       status: 403,
     });
