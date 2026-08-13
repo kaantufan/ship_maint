@@ -1157,6 +1157,7 @@ export function createProductionMobileRuntime(input: {
   secretStore?: SecureSecretStore;
   evidenceKeys?: EvidenceKeyStore;
   fetcher?: typeof fetch;
+  captureCameraFixture?: MobileRuntimeDependencies['captureCameraFixture'];
 }): ProductionMobileRuntime {
   let gateway: MobilePublicAuthGateway | null = null;
   if (input.apiOrigin) {
@@ -1169,6 +1170,7 @@ export function createProductionMobileRuntime(input: {
     createAttachmentTransport: (api) => new HttpAttachmentTransport(api, input.fetcher),
     ...(input.secretStore ? { secretStore: input.secretStore } : {}),
     ...(input.evidenceKeys ? { evidenceKeys: input.evidenceKeys } : {}),
+    ...(input.captureCameraFixture ? { captureCameraFixture: input.captureCameraFixture } : {}),
     platform: input.platform,
     deviceName: input.deviceName,
     ...(input.osVersion ? { osVersion: input.osVersion } : {}),

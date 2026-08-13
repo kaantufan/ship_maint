@@ -1,4 +1,5 @@
 import { MobileApiError, MobileTransportError } from '@/api/client';
+import type { CameraCapturedPicture } from 'expo-camera';
 import { VaultError } from '@/db/errors';
 import type { SqlDatabase } from '@/db/types';
 import * as evidenceRuntime from '@/evidence';
@@ -9,7 +10,7 @@ import {
   startDraft,
   type WorkExecutionDraft,
 } from '@/features/work-execution';
-import { ProductionMobileRuntime } from '@/runtime/composition';
+import { createProductionMobileRuntime, ProductionMobileRuntime } from '@/runtime/composition';
 import { ACTIVE_REFRESH_TOKEN_KEY } from '@/runtime/sessionLocator';
 import { DeviceSigningKey } from '@/security/deviceSigning';
 import { scopedSecretName } from '@/security/secureStore';
@@ -250,6 +251,24 @@ function armEvidenceRuntime(
 }
 
 describe('production mobile runtime cold start', () => {
+  it('forwards the disposable camera fixture through the production factory', () => {
+    const captureCameraFixture = jest.fn<CameraCapturedPicture, []>(() => ({
+      uri: 'file:///fixture.jpg',
+      width: 16,
+      height: 16,
+      format: 'jpg',
+    }));
+    const runtime = createProductionMobileRuntime({
+      apiOrigin: undefined,
+      openVault: async () => { throw new Error('unused'); },
+      platform: 'ANDROID',
+      deviceName: 'Android E2E',
+      captureCameraFixture,
+    });
+
+    expect(runtime.cameraCaptureOverride()).toBe(captureCameraFixture);
+  });
+
   it('commits the scoped signing key before publishing a recoverable refresh session', async () => {
     const fixture = dependencies({});
     const login = {
