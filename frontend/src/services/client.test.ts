@@ -195,6 +195,33 @@ describe('axios client instance', () => {
             if (onlineDescriptor) Object.defineProperty(navigator, 'onLine', onlineDescriptor);
         }
     });
+
+    it('rejects a 2xx structured failure envelope with its stable error code', async () => {
+        const client = await import('./client');
+        const api = client.default;
+        const originalAdapter = api.defaults.adapter;
+        const response = {
+            data: {
+                success: false,
+                error: { code: 'FACILITY_FORBIDDEN', message: 'Facility access denied' },
+            },
+            status: 200,
+            statusText: 'OK',
+            headers: {},
+            config: { headers: {} },
+        };
+        api.defaults.adapter = vi.fn<AxiosAdapter>(async (config) => ({ ...response, config }));
+
+        try {
+            await expect(api.get('/facilities/current')).rejects.toMatchObject({
+                message: 'Facility access denied',
+                code: 'FACILITY_FORBIDDEN',
+                response: expect.objectContaining({ data: response.data }),
+            });
+        } finally {
+            api.defaults.adapter = originalAdapter;
+        }
+    });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
