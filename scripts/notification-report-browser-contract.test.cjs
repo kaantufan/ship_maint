@@ -21,9 +21,16 @@ test('notification/report browser evidence fails closed under the shared guarded
   assert.match(spec, /page\.goto\('\/reports', \{ waitUntil: 'domcontentloaded', timeout: 10_000 \}\)/);
   assert.equal((spec.match(/test\.setTimeout\(45_000\)/g) ?? []).length, 2);
   assert.equal((spec.match(/test\.step\('guarded-login-and-facility-setup'/g) ?? []).length, 2);
-  for (const step of ['report-route-ready', 'report-generate-response', 'report-csv-download']) {
+  for (const step of [
+    'report-route-ready',
+    'report-generate-request',
+    'report-generate-response',
+    'report-csv-download',
+  ]) {
     assert.match(spec, new RegExp(`test\\.step\\('${step}'`));
   }
+  assert.match(spec, /page\.waitForResponse\([\s\S]*\{ timeout: 10_000 \}\)/);
+  assert.match(spec, /page\.locator\('#report-facility'\)\.selectOption\(''\)/);
 });
 
 test('release manifest requires independent notification and report runtime assertions', () => {

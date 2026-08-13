@@ -127,13 +127,13 @@ test.describe('notification and report lifecycle', () => {
       requireNotificationReportEnvironment();
       await attestGuardedAuditRuntime(page);
       await login(page, TEST_USERS.admin);
-      await selectAuditFacility(page, 'DEFAULT');
     });
 
     await test.step('bounded-report-generate-and-csv-download', async () => {
       const generateButton = await test.step('report-route-ready', async () => {
         await page.goto('/reports', { waitUntil: 'domcontentloaded', timeout: 10_000 });
         await expect(page.locator('h1')).toBeVisible();
+        await page.locator('#report-facility').selectOption('');
         const button = page.locator('button.btn-accent').first();
         await expect(button).toBeEnabled();
         return button;
@@ -143,8 +143,19 @@ test.describe('notification and report lifecycle', () => {
         const generatedResponse = page.waitForResponse((response) => (
           new URL(response.url()).pathname.endsWith('/api/reports/generate')
           && response.request().method() === 'POST'
-        ));
-        await generateButton.click();
+        ), { timeout: 10_000 });
+        void generatedResponse.catch(() => undefined);
+        await test.step('report-generate-request', async () => {
+          const generatedRequest = page.waitForRequest((request) => (
+            new URL(request.url()).pathname.endsWith('/api/reports/generate')
+            && request.method() === 'POST'
+          ), { timeout: 10_000 });
+          await generateButton.click();
+          expect((await generatedRequest).postDataJSON()).toEqual({
+            reportType: 'WO_SUMMARY',
+            filters: {},
+          });
+        });
         expect((await generatedResponse).status()).toBe(200);
       });
 
