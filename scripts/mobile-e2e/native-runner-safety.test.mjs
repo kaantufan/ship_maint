@@ -110,6 +110,61 @@ test('parent pins audited disposable images and cleanup supports empty secret ar
   assert.match(runner, /android-failure-logcat\.raw\.log:android-failure-logcat\.redacted\.log/);
 });
 
+test('Android failure evidence survives an absent application PID with only a bounded crash buffer', (t) => {
+  const root = fs.mkdtempSync('/private/tmp/neryth-android-pid-evidence-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const nativeDir = path.join(root, 'native');
+  fs.mkdirSync(nativeDir, { mode: 0o700 });
+
+  const fakeAdb = path.join(root, 'adb');
+  fs.writeFileSync(fakeAdb, `#!/usr/bin/env bash
+set -euo pipefail
+: "\${NERYTH_FAKE_ADB_CALLS:?}"
+printf '%s\\n' "$*" >>"$NERYTH_FAKE_ADB_CALLS"
+case " $* " in
+  *" shell pidof com.neryth.cmms "*) exit 1 ;;
+  *" logcat -b crash -d -t 400 "*) printf '08-14 12:00:00.000 F DEBUG : neryth-test-crash-marker\\n' ;;
+  *" exec-out screencap -p "*) printf '\\211PNG\\r\\n\\032\\n' ;;
+  *" shell uiautomator dump "*) exit 1 ;;
+  *) exit 0 ;;
+esac
+`, { mode: 0o700 });
+
+  const androidRunner = read('scripts/mobile-e2e/run-android-emulator.sh');
+  const functionStart = androidRunner.indexOf('run_maestro() {');
+  const functionEnd = androidRunner.indexOf('\n\nrun_maestro offline', functionStart);
+  assert.ok(functionStart >= 0 && functionEnd > functionStart, 'run_maestro function must be extractable');
+  const runMaestro = androidRunner.slice(functionStart, functionEnd);
+  const harness = path.join(root, 'harness.sh');
+  fs.writeFileSync(harness, `#!/usr/bin/env bash
+set -euo pipefail
+native_dir="$1"
+adb_binary="$2"
+serial='emulator-5554'
+repository_root="$3"
+script_dir="$3/scripts/mobile-e2e"
+maestro() { return 1; }
+${runMaestro}
+run_maestro offline 01-offline-submit.yaml 'P0 offline submit'
+`, { mode: 0o700 });
+
+  const result = spawnSync('/bin/bash', [harness, nativeDir, fakeAdb, repository], {
+    encoding: 'utf8',
+    env: { ...process.env, NERYTH_FAKE_ADB_CALLS: path.join(root, 'adb-calls.log') },
+  });
+  assert.notEqual(result.status, 0, 'the simulated Maestro failure must remain a failure');
+  const evidencePath = path.join(nativeDir, 'android-failure-logcat.raw.log');
+  assert.equal(fs.existsSync(evidencePath), true, result.stderr);
+  const evidence = fs.readFileSync(evidencePath, 'utf8');
+  assert.match(evidence, /^NERYTH_MOBILE_LOGCAT_APP_PID_UNAVAILABLE$/m);
+  assert.match(evidence, /neryth-test-crash-marker/);
+  assert.ok(fs.statSync(evidencePath).size <= 4194400, 'crash evidence must remain bounded');
+  const logcatCalls = fs.readFileSync(path.join(root, 'adb-calls.log'), 'utf8')
+    .split('\n')
+    .filter((line) => line.includes(' logcat '));
+  assert.deepEqual(logcatCalls, ['-s emulator-5554 logcat -b crash -d -t 400']);
+});
+
 test('parent selects exactly one native platform and cleans Android ownership before removing the run root', () => {
   const runner = read('scripts/mobile-e2e/run-local.sh');
   const androidCleanup = runner.indexOf('android-emulator-control.mjs" "$android_cleanup_command"');
