@@ -46,6 +46,8 @@ describe('nonce-bound release fixture source contract', () => {
             'sLAConfig',
             'emailDeliveryEvent',
             'notificationOutbox',
+            'workOrderChecklist',
+            'workOrder',
         ]) {
             expect(source).toContain(`tx.${model}.deleteMany`);
         }

@@ -351,6 +351,13 @@ async function cleanupChildren() {
             where: { companyId: { in: companyIds }, supersedesDocumentId: { not: null } },
         });
         await tx.document.deleteMany({ where: { companyId: { in: companyIds } } });
+        // Company cascade would fire the mobile change-feed triggers inside
+        // the same DELETE statement and recreate immutable events before the
+        // parent FK can disappear. Delete feed-producing rows while the owned
+        // company still exists; the guarded runner purges those tombstones in
+        // its second owner-only phase before deleting the companies.
+        await tx.workOrderChecklist.deleteMany({ where: { companyId: { in: companyIds } } });
+        await tx.workOrder.deleteMany({ where: { companyId: { in: companyIds } } });
     });
 }
 
