@@ -11,7 +11,6 @@ const root = path.resolve(__dirname, '..');
 const receipt = require('./mobile-release-receipt.cjs');
 const boundaryModule = require('./check-mobile-protocol-boundary.cjs');
 const boundary = boundaryModule.auditBoundary(root);
-const expectedSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
 const script = path.join(root, 'scripts/mobile-release-receipt.cjs');
 const safeTemporaryRoot = fs.realpathSync(os.tmpdir());
 
@@ -28,9 +27,11 @@ function validReceipt(sourceBoundary = boundary) {
   return {
     schema_version: 1, kind: 'mobile-release-receipt', status: 'BLOCKED_DEVICE', releaseAllowed: false,
     expected_sha: sourceBoundary.expected_sha, static_convergence: 'LOCAL_STATIC_CONVERGENCE_PASS',
-    product: structuredClone(sourceBoundary.product), client: structuredClone(sourceBoundary.client),
-    server: structuredClone(sourceBoundary.server), shared: structuredClone(sourceBoundary.shared),
-    migrations: structuredClone(sourceBoundary.migrations),
+    product: globalThis.structuredClone(sourceBoundary.product),
+    client: globalThis.structuredClone(sourceBoundary.client),
+    server: globalThis.structuredClone(sourceBoundary.server),
+    shared: globalThis.structuredClone(sourceBoundary.shared),
+    migrations: globalThis.structuredClone(sourceBoundary.migrations),
     lockfile: { mobile: { path: mobileLock.path, sha256: mobileLock.sha256 }, shared: { path: sharedLock.path, sha256: sharedLock.sha256 } },
     node: { version: process.versions.node, family: '22.13.x' }, test_commands: commandResults(),
     external_gates: Object.fromEntries(['device', 'artifact', 'signing', 'store'].map((gate) => [gate, { status: 'BLOCKED_EXTERNAL_INPUT' }])),

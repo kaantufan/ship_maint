@@ -480,13 +480,13 @@ test('debug scan rejects duplicate package paths and malformed native inventory 
       (scan) => { scan.semantics.nativeLibraries.inventory[0].unexpected = true; },
       (scan) => {
         scan.semantics.nativeLibraries.inventory.push(
-          structuredClone(scan.semantics.nativeLibraries.inventory[0]),
+          globalThis.structuredClone(scan.semantics.nativeLibraries.inventory[0]),
         );
         scan.semantics.nativeLibraries.libraryCount = 2;
       },
     ];
     for (const mutate of mutations) {
-      const scan = structuredClone(evidence.scan);
+      const scan = globalThis.structuredClone(evidence.scan);
       mutate(scan);
       assert.throws(
         () => nativeLibraryInventoryEvidence(scan),
@@ -559,7 +559,7 @@ test('debug scan validation rejects scan hashes and retained package-derived art
     const network = path.join(state.root, 'network.xml');
     const packagedCa = path.join(state.root, 'packaged-ca.crt');
     const bundle = path.join(state.root, 'index.android.bundle');
-    const tampered = structuredClone(evidence.scan);
+    const tampered = globalThis.structuredClone(evidence.scan);
     tampered.apk.sha256 = 'f'.repeat(64);
     fs.writeFileSync(scan, JSON.stringify(tampered), { mode: 0o600 });
     fs.writeFileSync(manifest, evidence.manifest, { mode: 0o600 });
@@ -574,7 +574,7 @@ test('debug scan validation rejects scan hashes and retained package-derived art
       (value) => { value.semantics.nativeLibraries.inventory[0].uncompressedSize += 1; },
       (value) => { value.semantics.nativeLibraries.inventory[0].sha256 = 'e'.repeat(64); },
     ]) {
-      const changed = structuredClone(evidence.scan);
+      const changed = globalThis.structuredClone(evidence.scan);
       mutate(changed);
       fs.writeFileSync(scan, JSON.stringify(changed), { mode: 0o600 });
       assert.throws(() => validateAndroidDebugScan({

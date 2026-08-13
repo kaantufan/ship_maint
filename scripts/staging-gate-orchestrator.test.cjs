@@ -45,7 +45,7 @@ function fixture(t) {
   for (const command of ['curl', 'docker', 'k6', 'kubectl', 'psql', 'redis-cli', 'ssh']) {
     fs.writeFileSync(
       path.join(bin, command),
-      `#!/bin/sh\nprintf '%s\\n' '${command}' >> \"$NERYTH_TEST_TOOL_LOG\"\nexit 97\n`,
+      `#!/bin/sh\nprintf '%s\\n' '${command}' >> "$NERYTH_TEST_TOOL_LOG"\nexit 97\n`,
       { mode: 0o700 },
     );
   }

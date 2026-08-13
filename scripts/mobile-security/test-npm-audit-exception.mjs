@@ -24,7 +24,7 @@ test('clean audit and exact vendored image-size chain are accepted without an ex
 });
 
 test('advisory, exception, lock, override, and patched-tree drift each fail closed', () => {
-  const injectedAudit = structuredClone(audit);
+  const injectedAudit = globalThis.structuredClone(audit);
   injectedAudit.vulnerabilities['unreviewed-high'] = { name: 'unreviewed-high', severity: 'high', via: [] };
   injectedAudit.metadata.vulnerabilities.high = 1;
   injectedAudit.metadata.vulnerabilities.total = 1;

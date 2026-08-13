@@ -489,7 +489,11 @@ export function writePrivateAndroidDebugOutputs(outputs, io = fs) {
       }
     }
     if (cleanupErrors.length > 0) {
-      throw new AggregateError([error, ...cleanupErrors], 'Android debug scan output cleanup failed');
+      throw new AggregateError(
+        [error, ...cleanupErrors],
+        'Android debug scan output cleanup failed',
+        { cause: error },
+      );
     }
     throw error;
   }

@@ -79,7 +79,7 @@ test('checker rejects server and shared identities that differ from the reviewed
     (value) => { value.shared.digest_sha256 = '0'.repeat(64); },
     (value) => { value.migrations.tree_sha = '0'.repeat(40); },
   ]) {
-    const forged = structuredClone(evidence);
+    const forged = globalThis.structuredClone(evidence);
     mutate(forged);
     assert.throws(() => checker.validateEvidence(forged), /differs from reviewed integration/);
   }

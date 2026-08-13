@@ -409,7 +409,7 @@ test('FAILED Android camera discovery receipt binds a nonzero CLEAN EXIF-free DB
       (hostile) => { hostile.redactionValidated = false; },
     ]) {
       fs.rmSync(state.receipt, { force: true });
-      const hostile = structuredClone(metadata);
+      const hostile = globalThis.structuredClone(metadata);
       mutate(hostile);
       fs.writeFileSync(state.metadata, JSON.stringify(hostile));
       assert.throws(
@@ -524,7 +524,8 @@ test('receipt validation rejects self-consistently tampered missing and extra cl
       createReceipt(state.metadata, state.root, state.receipt);
       const receipt = JSON.parse(fs.readFileSync(state.receipt, 'utf8'));
       mutation(receipt.cleanupStatuses);
-      const { receiptSha256: _discarded, ...body } = receipt;
+      const body = { ...receipt };
+      delete body.receiptSha256;
       receipt.receiptSha256 = sha256(canonical(body));
       fs.writeFileSync(state.receipt, JSON.stringify(receipt));
       assert.throws(
@@ -544,7 +545,7 @@ test('mutating either protected device sentinel breaks the receipt scope proof',
         decoyDevice: { id: 'decoy-device', isActive: true, revokedAt: null },
       };
       fs.writeFileSync(path.join(state.root, 'scope-before.json'), `${JSON.stringify(protectedState)}\n`);
-      const mutated = structuredClone(protectedState);
+      const mutated = globalThis.structuredClone(protectedState);
       mutated[deviceKey].isActive = false;
       mutated[deviceKey].revokedAt = '2026-08-10T00:00:00.000Z';
       fs.writeFileSync(path.join(state.root, 'scope-after.json'), `${JSON.stringify(mutated)}\n`);

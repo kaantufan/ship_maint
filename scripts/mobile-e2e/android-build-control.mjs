@@ -642,6 +642,7 @@ export function acquireAndroidBuildRunLock(rawContext) {
         throw new AggregateError(
           [error, cleanupError],
           'Android build control lock acquisition and cleanup both failed',
+          { cause: cleanupError },
         );
       }
     }
@@ -981,6 +982,7 @@ function restoreOriginalAfterCommitFailure({
       throw new AggregateError(
         [commitError, rollbackSyncError],
         'Android build.gradle atomic commit failed; original bytes were restored but durability is unverified',
+        { cause: rollbackSyncError },
       );
     }
   } finally {

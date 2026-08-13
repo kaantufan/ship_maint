@@ -392,7 +392,7 @@ test('Android native library inventory redaction requires exact sorted arm64 sca
       (next) => { next.libraries[1].path = next.libraries[0].path; },
       (next) => { next.libraries[0].unexpected = true; },
     ]) {
-      const next = structuredClone(value);
+      const next = globalThis.structuredClone(value);
       mutate(next);
       fs.writeFileSync(input, JSON.stringify(next), { mode: 0o600 });
       assert.throws(
