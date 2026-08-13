@@ -1215,6 +1215,20 @@ describe('updateWaitingReason', () => {
         ).rejects.toThrow('Cannot set waiting reason on completed or cancelled work order');
     });
 
+    it('rejects a stale expected version before writing a waiting reason', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN', version: 4 });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+
+        await expect(updateWaitingReason(
+            db,
+            existing.id,
+            { waitReasonCode: 'PARTS', expectedVersion: 3 },
+            testUser,
+        )).rejects.toBeInstanceOf(OptimisticLockError);
+        expect(db.workOrder.update).not.toHaveBeenCalled();
+        expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+    });
+
     it('sets waitReasonCode, waitReasonNote and waitingSince when code provided', async () => {
         const existing = buildWorkOrder({ status: 'IN_PROGRESS', waitingSince: null });
         db.workOrder.findFirst.mockResolvedValue(existing);
