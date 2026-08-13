@@ -84,9 +84,11 @@ Contract constraints:
   tenant/company/facility IDs, zone IDs and raw provider responses are rejected
   recursively. Store only the prescribed hashes and aggregate PASS values.
 
-The optional `--image-manifest` verifier input binds the external manifest bytes
-to `imageManifestSha256`. Use it when the manifest is present on the verification
-host. The manifest itself remains owner-only and outside the repository.
+The verifier requires both `--approval` and `--image-manifest`. It reads their
+exact external bytes and binds them to `approvalSha256` and
+`imageManifestSha256`. Both inputs must be regular, non-symlink files owned by
+the verifier user with exact mode `0600`; they remain outside the repository.
+Missing inputs or hash drift fail before any success marker.
 
 ## Canonical signing
 
@@ -121,8 +123,9 @@ test -z "$(git status --porcelain --untracked-files=all)"
   --expected-sha "$SHA" \
   --receipt "$RECEIPT" \
   --signature "${RECEIPT}.sig" \
-  --allowed-signers /etc/neryth/staging-gate/allowed_signers \
-  --image-manifest /absolute/owner-only/staging/images.json
+  --approval /absolute/owner-only/staging/APPROVAL.json \
+  --image-manifest /absolute/owner-only/staging/images.json \
+  --allowed-signers /etc/neryth/staging-gate/allowed_signers
 ```
 
 The only success marker is:
@@ -131,12 +134,16 @@ The only success marker is:
 STAGING_GATE_RECEIPT_VALID sourceSha=<40hex> runId=<run-id> ageSeconds=<seconds>
 ```
 
-The verifier reads each file with no-follow semantics and compares device,
-inode, owner, group, link count, mode, size and timestamps before and after the
-read. It verifies private copies of the already-read receipt signature and
-allowed-signers bytes in an owner-only temporary directory, then deletes that
-directory. Any readback drift, signature failure, schema deviation, stale or
-future time, missing gate, incomplete cleanup or hash mismatch fails closed.
+The verifier reads the receipt, signature, approval, image manifest and trust
+root with no-follow semantics and compares device, inode, owner, group, link
+count, mode, size and timestamps before and after each read. The allowed-signers
+trust root is always required to be root-owned and non-writable by group or
+other; there is no test or environment override in the production CLI. It
+verifies private copies of the already-read receipt signature and allowed-signers
+bytes in an owner-only temporary directory, then deletes that directory. Any
+readback drift, signature failure, schema deviation, stale or future time,
+missing gate, incomplete cleanup or approval/manifest hash mismatch fails
+closed.
 
 Absence of the success marker leaves the release `APPROVAL_FORBIDDEN`. A valid
 marker closes only this staging-evidence gate; it never upgrades the candidate
