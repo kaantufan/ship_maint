@@ -75,6 +75,7 @@ function fixture(t) {
     sourceSha: expectedSha,
     runId: '20260813T120000Z-test',
     imageManifestSha256: manifestHash,
+    gates: canonicalGates.split(','),
   })}\n`, { mode: 0o600 });
   fs.chmodSync(approval, 0o600);
   fs.chmodSync(imageManifest, 0o600);
@@ -177,6 +178,57 @@ test('state directory identity is canonical and symlink-safe', (t) => {
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /state.*canonical|state.*symlink|state.*production/i);
   assertNoExternalToolCall(item);
+});
+
+test('state directory rejects the production root and component-boundary ancestors or descendants', (t) => {
+  const productionRoot = '/home/nerythdeploy/.local/state/neryth';
+  const unsafeStates = [
+    productionRoot,
+    `${productionRoot}/staging-run-not-created`,
+    path.dirname(productionRoot),
+  ];
+  for (const stateDir of unsafeStates) {
+    const item = fixture(t);
+    const result = run(item, {
+      env: { ...validContext(item), NERYTH_STAGING_STATE_DIR: stateDir },
+      mode: '--dry-run',
+    });
+    assert.notEqual(result.status, 0, stateDir);
+    assert.match(result.stderr, /state.*production|production.*state/i);
+    assertNoExternalToolCall(item);
+  }
+});
+
+test('nonexistent staging descendants under a canonical staging parent are valid in dry-run', (t) => {
+  const item = fixture(t);
+  const prospectiveState = path.join(item.stagingStateDir, 'future', 'run-state');
+  assert.equal(fs.existsSync(prospectiveState), false);
+  const result = run(item, {
+    env: { ...validContext(item), NERYTH_STAGING_STATE_DIR: prospectiveState },
+    mode: '--dry-run',
+  });
+  assert.equal(result.status, 0, result.stderr || result.error?.message);
+  assert.match(result.stdout, /result=READY/);
+  assertNoExternalToolCall(item);
+});
+
+test('approval binds the exact canonical gate list without omission, reorder, or extras', (t) => {
+  const mutations = [
+    (gates) => gates.slice(0, -1),
+    (gates) => [...gates].reverse(),
+    (gates) => [...gates, 'extra-gate'],
+    (gates) => [...gates, gates[0]],
+  ];
+  for (const mutate of mutations) {
+    const item = fixture(t);
+    const approval = JSON.parse(fs.readFileSync(item.approval, 'utf8'));
+    approval.gates = mutate(approval.gates);
+    fs.writeFileSync(item.approval, `${JSON.stringify(approval)}\n`, { mode: 0o600 });
+    const result = run(item);
+    assert.notEqual(result.status, 0, JSON.stringify(approval.gates));
+    assert.match(result.stderr, /approval.*gate|gate.*approval|immutable run binding/i);
+    assertNoExternalToolCall(item);
+  }
 });
 
 test('approval and image manifest require exact bound schemas and bounded bytes', (t) => {

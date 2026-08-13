@@ -63,9 +63,14 @@ test('external input validator is race-resistant and binds exact staging schemas
   assert.match(body, /sameStat\(opened, readback\)/);
   assert.match(body, /sameStat\(readback, after\)/);
   assert.match(body, /imageManifestSha256/);
+  assert.match(body, /approval\.gates\.every\(\(gate, index\) => gate === canonicalGates\[index\]\)/);
   assert.match(body, /STAGING_REHEARSAL_APPROVED/);
   assert.match(body, /neryth-production-like-staging/);
   assert.match(body, /incomplete_staging_target_context/);
+  assert.match(body, /candidate === productionRoot/);
+  assert.match(body, /candidate\.startsWith\(`\$\{productionRoot\}\$\{path\.sep\}`\)/);
+  assert.match(body, /productionRoot\.startsWith\(`\$\{candidate\}\$\{path\.sep\}`\)/);
+  assert.match(body, /missingTail/);
 });
 
 test('package aliases expose only dry-run orchestration, read-only verification, and contract tests', () => {

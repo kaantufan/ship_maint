@@ -162,7 +162,7 @@ HEAD_SHA="$(git -C "$PROJECT_DIR" rev-parse HEAD)"
 # one process. The validator opens files with O_NOFOLLOW and compares identity
 # metadata before and after reads so path replacement and write races fail shut.
 node - \
-    "$APPROVAL" "$IMAGE_MANIFEST" "$EXPECTED_SHA" "$RUN_ID" \
+    "$APPROVAL" "$IMAGE_MANIFEST" "$EXPECTED_SHA" "$RUN_ID" "$GATES" \
     "$STAGING_HOSTNAME" "$STAGING_TARGET_IP" "$STAGING_STATE_DIR" \
     "$STAGING_COMPOSE_PROJECT" "$STAGING_CLOUDFLARE_ZONE" <<'NODE' \
     || fail_preflight 'Approval, image manifest, or staging target identity validation failed.'
@@ -172,7 +172,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
 
-const [approvalPath, manifestPath, expectedSha, runId, hostname, targetIp,
+const [approvalPath, manifestPath, expectedSha, runId, canonicalGateList, hostname, targetIp,
   stateDir, composeProject, cloudflareZone] = process.argv.slice(2);
 const fail = (message) => { console.error(`STAGING_IDENTITY_INVALID: ${message}`); process.exit(1); };
 const exactKeys = (value, keys) => value && typeof value === 'object' && !Array.isArray(value)
@@ -230,10 +230,13 @@ if (!exactKeys(manifest, ['version', 'sha', 'images']) || manifest.version !== 1
 
 const approvalBytes = readBoundPrivateFile(approvalPath, 'approval', 65535);
 const approval = parseJson(approvalBytes, 'approval');
-if (!exactKeys(approval, ['schemaVersion', 'decision', 'scope', 'target', 'sourceSha', 'runId', 'imageManifestSha256'])
+const canonicalGates = canonicalGateList.split(',');
+if (!exactKeys(approval, ['schemaVersion', 'decision', 'scope', 'target', 'sourceSha', 'runId', 'imageManifestSha256', 'gates'])
   || approval.schemaVersion !== 1 || approval.decision !== 'STAGING_REHEARSAL_APPROVED'
   || approval.scope !== 'neryth-production-like-staging' || approval.target !== 'staging'
   || approval.sourceSha !== expectedSha || approval.runId !== runId
+  || !Array.isArray(approval.gates) || approval.gates.length !== canonicalGates.length
+  || !approval.gates.every((gate, index) => gate === canonicalGates[index])
   || approval.imageManifestSha256 !== crypto.createHash('sha256').update(manifestBytes).digest('hex')) {
   fail('approval schema or immutable run binding is invalid');
 }
@@ -263,21 +266,46 @@ if (canonicalIp === '86.105.4.3' || canonicalIp === '::ffff:5669:403') {
 }
 if (targetIp !== canonicalIp) fail('staging IP must use its lowercase canonical spelling');
 
-if (!path.isAbsolute(stateDir)) fail('staging state directory must be absolute');
-let stateStat;
-let canonicalState;
-try {
-  stateStat = fs.lstatSync(stateDir);
-  canonicalState = fs.realpathSync.native(stateDir);
-} catch { fail('staging state directory must already exist'); }
-if (!stateStat.isDirectory() || stateStat.isSymbolicLink() || canonicalState !== path.resolve(stateDir)) {
-  fail('staging state directory must be a canonical non-symlink directory');
+if (!path.isAbsolute(stateDir) || path.normalize(stateDir) !== stateDir) {
+  fail('staging state directory must be an absolute normalized path');
 }
+const productionRoot = '/home/nerythdeploy/.local/state/neryth';
+const candidate = path.resolve(stateDir);
+const relatedToProduction = candidate === productionRoot
+  || candidate.startsWith(`${productionRoot}${path.sep}`)
+  || productionRoot.startsWith(`${candidate}${path.sep}`);
+if (relatedToProduction) fail('staging state directory overlaps the production state root');
+
+// Resolve through the closest existing ancestor so the same canonical and
+// symlink rules apply to both pre-created and prospective staging directories.
+const missingTail = [];
+let existingAncestor = candidate;
+let ancestorStat;
+while (true) {
+  try {
+    ancestorStat = fs.lstatSync(existingAncestor);
+    break;
+  } catch (error) {
+    if (error.code !== 'ENOENT') fail('staging state directory identity could not be inspected');
+    const parent = path.dirname(existingAncestor);
+    if (parent === existingAncestor) fail('staging state directory has no existing ancestor');
+    missingTail.unshift(path.basename(existingAncestor));
+    existingAncestor = parent;
+  }
+}
+if (!ancestorStat.isDirectory() || ancestorStat.isSymbolicLink()) {
+  fail('staging state directory must have a real non-symlink directory ancestor');
+}
+const canonicalState = path.join(fs.realpathSync.native(existingAncestor), ...missingTail);
+if (canonicalState !== candidate) fail('staging state directory must be canonical and symlink-free');
+const canonicalRelatedToProduction = canonicalState === productionRoot
+  || canonicalState.startsWith(`${productionRoot}${path.sep}`)
+  || productionRoot.startsWith(`${canonicalState}${path.sep}`);
+if (canonicalRelatedToProduction) fail('staging state directory overlaps the production state root');
 const stateSegments = canonicalState.toLowerCase().split(path.sep).filter(Boolean);
 if (!stateSegments.some((segment) => segment === 'staging' || segment.includes('staging'))
   || stateSegments.some((segment) => /^(?:prod|production)$/.test(segment)
-    || segment.includes('production'))
-  || canonicalState === '/home/nerythdeploy/.local/state/neryth') {
+    || segment.includes('production'))) {
   fail('staging state directory identifies production or lacks a staging marker');
 }
 
