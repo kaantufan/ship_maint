@@ -20,6 +20,7 @@
 | Raw SQL / upsert / API / scope | passed |
 | i18n strict/leak | 11 locales × 2,875 keys; passed |
 | Root/backend/frontend audit | zero vulnerabilities |
+| Explicit-any delta | `WARN/OPEN`: plan-base checker reports 185 additions; both typechecks still pass |
 | Approval/deploy contracts | 14/14 passed at final implementation SHA |
 | Operational security | 176/176 passed on the final implementation content |
 | Exact guarded all-suite | 5/5 focused, 48/48 browser, 120/120 isolation, 38/38 AI/RAG; zero skips |
@@ -34,6 +35,9 @@ Machine-readable coverage receipt:
 
 ## Remaining release gates
 
+- Replace the remaining 185 plan-base explicit-any additions with bounded
+  interfaces, prioritizing production auth, tenant, shift, AI and outbox
+  boundaries; keep the checker visible rather than claiming a zero delta.
 - Networked mobile/Zapier dependency audit, emulator/physical-device
   convergence, signed AAB/IPA and store readback remain external.
 - Production-like signed backup/restore, failed-deploy rollback/forward-fix,

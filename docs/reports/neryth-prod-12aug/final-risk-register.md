@@ -24,6 +24,7 @@
 | R-013 | P2 | Medium | Shift timezone binding disappears when all shifts are removed | Facility has no canonical timezone column; derived binding remains | Product/schema decision plus migration and concurrency tests | Disable shift mutation or require explicit timezone | NONE |
 | R-014 | P2 gate closed locally | Low | Guarded runtime result is mistaken for production readiness | Exact `14efdd6` all-suite runtime passed 211/211 with zero skip and cleanup zero | Preserve local-vs-staging wording; do not infer provider/device/rollback proof | No release claim beyond the measured envelope | NONE |
 | R-015 | P1 gate closed locally | Low | PDF runtime fails after the Puppeteer security upgrade | Exact `14efdd6` production image, default `USER node`, network none/read-only/capability-free runtime generated a bounded one-page PDF and Turkish text readback; artifact SHA-256 is `f8a31a20…b41578` | Retain the positive smoke for future Puppeteer/Chromium/image changes | Revert Puppeteer/Chromium/build pair together on regression | NONE |
+| R-016 | P2 quality debt | Medium | Broad explicit-any use weakens compile-time boundary checking | Plan-base checker reports 185 additions; backend/frontend typecheck, runtime isolation and coverage gates pass, so this is not represented as a zero-delta or security PASS | Replace production-boundary occurrences first and then test-fixture casts with typed fakes | Hold any new unbounded additions; fail the checker on regression | NONE |
 
 ## Closed security items
 

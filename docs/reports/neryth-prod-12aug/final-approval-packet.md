@@ -46,7 +46,7 @@
 - Protected `tenantResolver.ts` was restored to the immutable baseline; the
   guarded loopback attestation now lives immediately before it in the normal
   middleware chain. All new browser gates fail fast instead of conditionally
-  skipping, root lint is clean and the explicit-any delta is zero.
+  skipping, and root lint is clean.
 - Exact root, backend and frontend dependency audits reported zero
   vulnerabilities.
 - Puppeteer is pinned to `25.3.0`; the locked `@puppeteer/browsers@3.0.6`
@@ -78,11 +78,14 @@
 
 ## What is not proven
 
-1. Exact-final mobile/Zapier dependency audits with registry access.
-2. Mobile emulator/physical-device convergence, signed artifacts and stores.
-3. Production capacity/fault evidence and a production-like staging
+1. The plan-base explicit-any checker reports 185 additions, including test
+   fixtures and production typing debt. Typecheck is clean, but this debt is
+   not represented as a zero-delta gate.
+2. Exact-final mobile/Zapier dependency audits with registry access.
+3. Mobile emulator/physical-device convergence, signed artifacts and stores.
+4. Production capacity/fault evidence and a production-like staging
    backup/restore/rollback/provider/Sentry/WAF rehearsal.
-4. Live provider delivery/outage recovery and an approved malware-scanner
+5. Live provider delivery/outage recovery and an approved malware-scanner
    state writer. The local AI gate uses a deterministic guarded provider.
 
 ## Human Owner no-cost closure runbook
