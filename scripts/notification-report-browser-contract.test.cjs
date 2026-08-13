@@ -19,12 +19,14 @@ test('notification/report browser evidence fails closed under the shared guarded
   assert.match(spec, /test\.step\('guarded-login-and-facility-setup'/);
   assert.doesNotMatch(spec, /await login\(page, TEST_USERS\.admin\);\s*await page\.goto\('\/dashboard'\)/);
   assert.match(spec, /page\.goto\('\/reports', \{ waitUntil: 'domcontentloaded', timeout: 10_000 \}\)/);
+  assert.equal((spec.match(/test\.setTimeout\(45_000\)/g) ?? []).length, 2);
+  assert.equal((spec.match(/test\.step\('guarded-login-and-facility-setup'/g) ?? []).length, 2);
   for (const step of ['report-route-ready', 'report-generate-response', 'report-csv-download']) {
     assert.match(spec, new RegExp(`test\\.step\\('${step}'`));
   }
 });
 
-test('release manifest still requires both notification/report assertions', () => {
+test('release manifest requires independent notification and report runtime assertions', () => {
   const group = manifest.groups.find((candidate) => (
     candidate.phase === 'full'
       && candidate.runner === 'playwright'
@@ -35,6 +37,7 @@ test('release manifest still requires both notification/report assertions', () =
   assert.equal(group.expectedStatus, 'passed');
   assert.deepEqual(group.fullTitlePaths, [
     'notification and report lifecycle > keeps the action-time and bounded-export contracts wired in source',
-    'notification and report lifecycle > revalidates notification navigation and generates a bounded local export',
+    'notification and report lifecycle > revalidates notification navigation at action time',
+    'notification and report lifecycle > generates a bounded local report export',
   ]);
 });

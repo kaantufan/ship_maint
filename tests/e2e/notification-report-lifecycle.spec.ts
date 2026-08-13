@@ -47,10 +47,7 @@ test.describe('notification and report lifecycle', () => {
     expect(exporter).toMatch(/\^\[=\+\\-@\\t\\r\]/);
   });
 
-  test('revalidates notification navigation and generates a bounded local export', async ({ page }) => {
-    // This single assertion intentionally covers two authenticated journeys.
-    // Keep each network assertion fail-closed, while allowing bounded startup
-    // contention on the two-core release rehearsal host.
+  test('revalidates notification navigation at action time', async ({ page }) => {
     test.setTimeout(45_000);
     await test.step('guarded-login-and-facility-setup', async () => {
       requireNotificationReportEnvironment();
@@ -121,6 +118,16 @@ test.describe('notification and report lifecycle', () => {
           error: { code: expect.any(String), message: expect.any(String) },
         });
       }
+    });
+  });
+
+  test('generates a bounded local report export', async ({ page }) => {
+    test.setTimeout(45_000);
+    await test.step('guarded-login-and-facility-setup', async () => {
+      requireNotificationReportEnvironment();
+      await attestGuardedAuditRuntime(page);
+      await login(page, TEST_USERS.admin);
+      await selectAuditFacility(page, 'DEFAULT');
     });
 
     await test.step('bounded-report-generate-and-csv-download', async () => {

@@ -233,7 +233,8 @@
       "criticalTags": ["tenant", "facility", "auth"],
       "fullTitlePaths": [
         "notification and report lifecycle > keeps the action-time and bounded-export contracts wired in source",
-        "notification and report lifecycle > revalidates notification navigation and generates a bounded local export"
+        "notification and report lifecycle > revalidates notification navigation at action time",
+        "notification and report lifecycle > generates a bounded local report export"
       ]
     },
     {
