@@ -52,11 +52,12 @@ test.describe('notification and report lifecycle', () => {
     // Keep each network assertion fail-closed, while allowing bounded startup
     // contention on the two-core release rehearsal host.
     test.setTimeout(45_000);
-    requireNotificationReportEnvironment();
-    await attestGuardedAuditRuntime(page);
-    await login(page, TEST_USERS.admin);
-    await page.goto('/dashboard');
-    await selectAuditFacility(page, 'DEFAULT');
+    await test.step('guarded-login-and-facility-setup', async () => {
+      requireNotificationReportEnvironment();
+      await attestGuardedAuditRuntime(page);
+      await login(page, TEST_USERS.admin);
+      await selectAuditFacility(page, 'DEFAULT');
+    });
 
     await test.step('notification-list-and-action-time-authorization', async () => {
       const notificationListResponse = page.waitForResponse((response) => (
