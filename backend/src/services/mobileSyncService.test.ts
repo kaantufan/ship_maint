@@ -147,6 +147,98 @@ function database(publicKey: string, options: { assigned?: boolean; failCreate?:
     return { db: db as never, batches, operations, audit, batchModel, operationModel };
 }
 
+function workOrder(id: string, overrides: Record<string, unknown> = {}) {
+    return {
+        id,
+        version: 3,
+        title: `Work ${id.slice(-4)}`,
+        updatedAt: NOW,
+        part: null,
+        checklist: [],
+        ...overrides,
+    };
+}
+
+function changesDatabase(options: {
+    assigned?: boolean;
+    company?: Record<string, unknown> | null;
+    workOrders?: Array<Record<string, unknown>>;
+    previousItems?: Array<Record<string, unknown>>;
+    delta?: Array<Record<string, unknown>>;
+} = {}) {
+    const snapshots: Array<Record<string, unknown>> = [];
+    const snapshotItems: Array<Record<string, unknown>> = [];
+    const orders = options.workOrders ?? [workOrder(ids.workOrder)];
+    const previousItems = options.previousItems ?? [];
+    if (previousItems.length > 0) {
+        snapshots.push({
+            id: '00000000-0000-4000-8000-000000000020',
+            facilityId: ids.facility,
+            userId: ids.user,
+            authzFingerprint: FINGERPRINT,
+            watermark: 5n,
+            expiresAt: new Date(NOW.getTime() + 60_000),
+            createdAt: new Date(NOW.getTime() - 1_000),
+        });
+        snapshotItems.push(...previousItems.map((item) => ({
+            snapshotId: snapshots[0].id,
+            ...item,
+        })));
+    }
+    const delta = options.delta ?? [];
+    const db: Record<string, unknown> = {
+        company: { findFirst: vi.fn().mockResolvedValue(options.company === undefined ? { id: ids.company, features: {} } : options.company) },
+        facility: { findFirst: vi.fn().mockResolvedValue({ id: ids.facility }) },
+        facilityAssignment: { findFirst: vi.fn().mockResolvedValue(options.assigned === false ? null : { id: 'assigned' }) },
+        mobileChangeEvent: {
+            aggregate: vi.fn().mockResolvedValue({ _max: { sequence: 7n } }),
+            findMany: vi.fn(async (input: unknown) => {
+                const take = Number(record(input).take ?? delta.length);
+                return delta.slice(0, take);
+            }),
+        },
+        workOrder: { findMany: vi.fn().mockResolvedValue(orders) },
+        mobileSyncSnapshot: {
+            deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+            findFirst: vi.fn(async (input: unknown) => {
+                const where = record(record(input).where);
+                if (where.id) return snapshots.find((snapshot) => snapshot.id === where.id) ?? null;
+                return snapshots.at(-1) ?? null;
+            }),
+            create: vi.fn(async (input: unknown) => {
+                const row = { ...record(record(input).data), createdAt: NOW };
+                snapshots.push(row);
+                return row;
+            }),
+        },
+        mobileSyncSnapshotItem: {
+            createMany: vi.fn(async (input: unknown) => {
+                const data = record(input).data;
+                if (Array.isArray(data)) snapshotItems.push(...data as Array<Record<string, unknown>>);
+                return { count: Array.isArray(data) ? data.length : 0 };
+            }),
+            findMany: vi.fn(async (input: unknown) => {
+                const query = record(input);
+                const where = record(query.where);
+                if (record(query.select).entityType) {
+                    return snapshotItems.filter((item) => item.snapshotId === where.snapshotId)
+                        .map(({ entityType, entityId, payload }) => ({ entityType, entityId, payload }));
+                }
+                const lastKey = String(record(where.sortKey).gt ?? '');
+                return snapshotItems
+                    .filter((item) => item.snapshotId === where.snapshotId && String(item.sortKey) > lastKey)
+                    .sort((left, right) => String(left.sortKey).localeCompare(String(right.sortKey)))
+                    .slice(0, Number(query.take ?? snapshotItems.length));
+            }),
+        },
+    };
+    db.$transaction = vi.fn(async (work: unknown) => {
+        if (typeof work !== 'function') throw new TypeError('transaction callback required');
+        return (work as (transaction: Record<string, unknown>) => Promise<unknown>)(db);
+    });
+    return { db: db as never, snapshots, snapshotItems };
+}
+
 describe('mobile durable-sync batch acceptance', () => {
     it('writes a complete signed ledger atomically and returns the original receipt on retry', async () => {
         const fixture = buildBatch();
@@ -213,5 +305,175 @@ describe('mobile durable-sync batch acceptance', () => {
         await expect(service.acceptBatch(context(), { ...previous.batch, offlineLeaseToken: fixture.batch.offlineLeaseToken }, { ipAddress: 'x' }))
             .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_LEASE_STALE' });
         expect(state.batches).toHaveLength(0);
+    });
+});
+
+describe('mobile durable-sync reads', () => {
+    it('returns an ordered durable batch, normalizes processing and wakes incomplete work', async () => {
+        const wakeBatch = vi.fn().mockRejectedValue(new Error('best-effort wake'));
+        const stored = {
+            id: ids.batch,
+            userId: ids.user,
+            deviceId: ids.device,
+            protocolVersion: 2,
+            status: 'PROCESSING',
+            operationOrder: [ids.operation],
+        };
+        const operationRow = {
+            id: '00000000-0000-4000-8000-000000000030',
+            opId: ids.operation,
+            status: 'RETRYABLE',
+            serverVersion: null,
+            retryAfterSeconds: 9,
+            errorCode: 'MOBILE_OPERATION_RETRYABLE',
+            errorMessage: null,
+            processedAt: null,
+            createdAt: NOW,
+        };
+        const db = {
+            mobileSyncBatch: { findFirst: vi.fn().mockResolvedValue(stored) },
+            mobileSyncOperation: { findMany: vi.fn().mockResolvedValue([operationRow]) },
+        };
+        const fixture = buildBatch();
+        const service = createMobileSyncService({
+            tenantDb: () => db as never,
+            tokenService: fixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+            wakeBatch,
+        });
+
+        await expect(service.getBatch(context(), ids.batch, 2)).resolves.toMatchObject({
+            status: 'ACCEPTED',
+            operations: [{
+                opId: ids.operation,
+                state: 'RETRYABLE',
+                retryAfterSeconds: 9,
+                error: { code: 'MOBILE_OPERATION_RETRYABLE', message: 'Mobile operation could not be applied' },
+            }],
+        });
+        expect(wakeBatch).toHaveBeenCalledWith(ids.company, ids.batch);
+    });
+
+    it('fails closed for missing batches, invalid operation order and malformed applied receipts', async () => {
+        const fixture = buildBatch();
+        const batchModel = { findFirst: vi.fn() };
+        const operationModel = { findMany: vi.fn() };
+        const service = createMobileSyncService({
+            tenantDb: () => ({ mobileSyncBatch: batchModel, mobileSyncOperation: operationModel }) as never,
+            tokenService: fixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+
+        batchModel.findFirst.mockResolvedValueOnce(null);
+        await expect(service.getBatch(context(), ids.batch)).rejects.toMatchObject({ code: 'MOBILE_BATCH_NOT_FOUND' });
+
+        batchModel.findFirst.mockResolvedValueOnce({ protocolVersion: 2, status: 'COMPLETED', operationOrder: [7] });
+        operationModel.findMany.mockResolvedValueOnce([]);
+        await expect(service.getBatch(context(), ids.batch)).rejects.toMatchObject({ code: 'MOBILE_RECEIPT_INVALID' });
+
+        batchModel.findFirst.mockResolvedValueOnce({ protocolVersion: 2, status: 'COMPLETED', operationOrder: [ids.operation] });
+        operationModel.findMany.mockResolvedValueOnce([{ id: 'receipt', opId: ids.operation, status: 'APPLIED', serverVersion: null, createdAt: NOW }]);
+        await expect(service.getBatch(context(), ids.batch)).rejects.toMatchObject({ code: 'MOBILE_RECEIPT_INVALID' });
+    });
+
+    it('creates, pages and drains a signed snapshot before switching to scoped deltas', async () => {
+        const secondWorkOrder = '00000000-0000-4000-8000-000000000040';
+        const state = changesDatabase({
+            workOrders: [
+                workOrder(ids.workOrder, {
+                    part: { id: '00000000-0000-4000-8000-000000000041', name: 'Pump', version: 4, runningHoursEnabled: true },
+                    checklist: [{ id: '00000000-0000-4000-8000-000000000042', description: 'Inspect', isCompleted: false, sortOrder: 0 }],
+                }),
+                workOrder(secondWorkOrder),
+            ],
+            delta: [{
+                sequence: 8n,
+                id: '00000000-0000-4000-8000-000000000043',
+                companyId: ids.company,
+                facilityId: ids.facility,
+                entityType: 'WorkOrder',
+                entityId: ids.workOrder,
+                serverVersion: '4',
+                tombstone: false,
+                payload: { status: 'IN_PROGRESS' },
+                changedAt: NOW,
+            }],
+        });
+        const fixture = buildBatch();
+        const service = createMobileSyncService({
+            tenantDb: () => state.db,
+            tokenService: fixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+
+        const first = await service.getChanges(context(), ids.facility, { limit: 1 });
+        expect(first.changes).toHaveLength(1);
+        expect(first.changes[0]).toMatchObject({ entityType: 'WorkOrder', tombstone: false });
+        expect(first.changes[0].payload).toMatchObject({ snapshot: true, projection: 'ASSIGNED_WORK', assetName: 'Pump' });
+
+        const second = await service.getChanges(context(), ids.facility, { cursor: first.nextCursor, limit: 1 });
+        expect(second.changes).toHaveLength(1);
+        expect(second.changes[0].entityId).toBe(secondWorkOrder);
+
+        const delta = await service.getChanges(context(), ids.facility, { cursor: second.nextCursor, limit: 10 });
+        expect(delta.changes).toEqual([expect.objectContaining({ sequence: '8', changeId: '00000000-0000-4000-8000-000000000043' })]);
+    });
+
+    it('materializes removals as tombstones and enforces facility and snapshot integrity', async () => {
+        const removed = '00000000-0000-4000-8000-000000000050';
+        const state = changesDatabase({
+            workOrders: [],
+            previousItems: [{
+                entityType: 'WorkOrder',
+                entityId: removed,
+                sortKey: `WorkOrder:${removed}`,
+                payload: { serverVersion: '9', tombstone: false },
+            }],
+        });
+        const fixture = buildBatch();
+        const service = createMobileSyncService({ tenantDb: () => state.db, tokenService: fixture.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+
+        const page = await service.getChanges(context(UserRole.ADMIN), ids.facility, {});
+        expect(page.changes).toEqual([expect.objectContaining({ entityId: removed, tombstone: true, serverVersion: '9' })]);
+
+        const denied = changesDatabase({ assigned: false });
+        const deniedService = createMobileSyncService({ tenantDb: () => denied.db, tokenService: fixture.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+        await expect(deniedService.getChanges(context(), ids.facility, {})).rejects.toMatchObject({ code: 'MOBILE_FACILITY_NOT_FOUND' });
+
+        state.snapshotItems[0].payload = { sequence: '7' };
+        await expect(service.getChanges(context(UserRole.ADMIN), ids.facility, { cursor: page.nextCursor })).resolves.toMatchObject({ changes: expect.any(Array) });
+    });
+
+    it('rejects oversized projections and disabled My Work while allowing requester-owned work', async () => {
+        const oversized = changesDatabase({
+            workOrders: [workOrder(ids.workOrder, {
+                checklist: Array.from({ length: 501 }, (_, index) => ({
+                    id: crypto.randomUUID(), description: `Item ${index}`, isCompleted: false, sortOrder: index,
+                })),
+            })],
+        });
+        const fixture = buildBatch();
+        const oversizedService = createMobileSyncService({ tenantDb: () => oversized.db, tokenService: fixture.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+        await expect(oversizedService.getChanges(context(), ids.facility, {})).rejects.toMatchObject({ code: 'MOBILE_WORK_PROJECTION_TOO_LARGE' });
+
+        for (const [company, code] of [
+            [null, 'MOBILE_ACCESS_DISABLED'],
+            [{ id: ids.company, features: { mobileAccessDisabled: true } }, 'MOBILE_ACCESS_DISABLED'],
+            [{ id: ids.company, features: { mobileFieldOperationsDisabled: true } }, 'MOBILE_FIELD_OPERATIONS_DISABLED'],
+        ] as const) {
+            const state = changesDatabase({ company });
+            const service = createMobileSyncService({ tenantDb: () => state.db, tokenService: fixture.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+            await expect(service.getMyWork(context(), ids.facility, {})).rejects.toMatchObject({ code });
+        }
+
+        const requesterState = changesDatabase();
+        const requesterService = createMobileSyncService({ tenantDb: () => requesterState.db, tokenService: fixture.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+        await expect(requesterService.getMyWork(context(UserRole.REQUESTER), ids.facility, {})).resolves.toMatchObject({ changes: expect.any(Array) });
+        expect((requesterState.db as unknown as { workOrder: { findMany: ReturnType<typeof vi.fn> } }).workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ createdById: ids.user }),
+        }));
     });
 });
