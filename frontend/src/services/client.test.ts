@@ -222,6 +222,28 @@ describe('axios client instance', () => {
             api.defaults.adapter = originalAdapter;
         }
     });
+
+    it('rejects a 2xx string failure envelope without inventing an error code', async () => {
+        const client = await import('./client');
+        const api = client.default;
+        const originalAdapter = api.defaults.adapter;
+        api.defaults.adapter = vi.fn<AxiosAdapter>(async (config) => ({
+            data: { success: false, error: 'Request was rejected' },
+            status: 200,
+            statusText: 'OK',
+            headers: {},
+            config,
+        }));
+
+        try {
+            await expect(api.get('/rejected')).rejects.toMatchObject({
+                message: 'Request was rejected',
+                code: undefined,
+            });
+        } finally {
+            api.defaults.adapter = originalAdapter;
+        }
+    });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
