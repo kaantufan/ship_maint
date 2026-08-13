@@ -9,7 +9,7 @@ import {
     type MobileAttachmentInitRequest,
 } from '@neryth/shared/mobile';
 import { config } from '../config';
-import { getTenantPrisma, type TenantPrismaClient } from '../config/tenantPrisma';
+import { getTenantPrisma } from '../config/tenantPrisma';
 import { MobileApiError, type MobileAuthContext } from './mobileAuthService';
 import { getFacilityCapabilities } from './capabilityService';
 import { mobileAllowedOperationTypes } from './mobileAuthorizationService';
@@ -77,6 +77,50 @@ export const MOBILE_ATTACHMENT_ACTIVE_RESERVATION_LIMIT = 5;
 export type MobileMalwareScanner = {
     scan(input: { attachmentId: string; objectKey: string; sha256: string; signal: AbortSignal }): Promise<'CLEAN' | 'MALICIOUS' | 'PENDING' | 'UNAVAILABLE'>;
 };
+
+type MobileAttachmentFacility = { id: string; sector: unknown; slaEnabled: boolean };
+
+/** The tenant-scoped database surface used by mobile attachment workflows. */
+export interface MobileAttachmentStore {
+    $queryRaw?(query: Prisma.Sql): Promise<unknown>;
+    $executeRaw?(query: Prisma.Sql): Promise<number>;
+    mobileAttachmentUpload: {
+        findFirst(args: Prisma.MobileAttachmentUploadFindFirstArgs): Promise<MobileAttachmentUpload | null>;
+        findMany(args: Prisma.MobileAttachmentUploadFindManyArgs): Promise<MobileAttachmentUpload[]>;
+        count(args: Prisma.MobileAttachmentUploadCountArgs): Promise<number>;
+        aggregate(args: {
+            where?: Prisma.MobileAttachmentUploadWhereInput;
+            _sum: { byteSize: true };
+        }): Promise<{ _sum: { byteSize: bigint | null } }>;
+        create(args: Prisma.MobileAttachmentUploadCreateArgs): Promise<MobileAttachmentUpload>;
+        updateMany(args: Prisma.MobileAttachmentUploadUpdateManyArgs): Promise<{ count: number }>;
+    };
+    facility: {
+        findFirst(args: Prisma.FacilityFindFirstArgs): Promise<MobileAttachmentFacility | null>;
+    };
+    facilityAssignment: {
+        findFirst(args: Prisma.FacilityAssignmentFindFirstArgs): Promise<{ id: string } | null>;
+    };
+    workOrder: {
+        findFirst(args: Prisma.WorkOrderFindFirstArgs): Promise<{ id: string } | null>;
+    };
+    part: {
+        findFirst(args: Prisma.PartFindFirstArgs): Promise<{ id: string } | null>;
+    };
+    mobileDevice: {
+        findFirst(args: Prisma.MobileDeviceFindFirstArgs): Promise<{ id: string } | null>;
+    };
+    activityLog: {
+        create(args: Prisma.ActivityLogCreateArgs): Promise<unknown>;
+    };
+}
+
+export interface MobileAttachmentDataClient extends MobileAttachmentStore {
+    $transaction<T>(
+        callback: (tx: MobileAttachmentStore) => Promise<T>,
+        options?: { isolationLevel?: Prisma.TransactionIsolationLevel },
+    ): Promise<T>;
+}
 
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'application/pdf', 'video/mp4']);
 const ATTACHMENT_RECOVERY_GRACE_MS = 15 * 60_000;
@@ -167,7 +211,7 @@ function attachmentInitRequestHash(
 }
 
 async function assertEntityScope(
-    db: TenantPrismaClient,
+    db: MobileAttachmentStore,
     auth: MobileAuthContext,
     facilityId: string,
     entityType: string,
@@ -257,7 +301,7 @@ function assertProviderIntent(
 }
 
 export function createMobileAttachmentService(dependencies: {
-    tenantDb: (companyId: string) => TenantPrismaClient;
+    tenantDb: (companyId: string) => MobileAttachmentDataClient;
     secret: string;
     provider?: MobileMultipartProvider;
     scanner?: MobileMalwareScanner;
@@ -302,7 +346,7 @@ export function createMobileAttachmentService(dependencies: {
         return dependencies.provider!;
     }
 
-    async function databaseNow(db: TenantPrismaClient): Promise<Date> {
+    async function databaseNow(db: MobileAttachmentStore): Promise<Date> {
         if (typeof db.$queryRaw === 'function') {
             const rows = await db.$queryRaw(Prisma.sql`SELECT clock_timestamp() AS "currentTime" /* companyId mobile attachment lease clock */`);
             const currentTime = Array.isArray(rows) ? rows[0]?.currentTime : undefined;
@@ -375,7 +419,7 @@ export function createMobileAttachmentService(dependencies: {
     }
 
     async function claimCleanupLease(
-        db: TenantPrismaClient,
+        db: MobileAttachmentStore,
         row: MobileAttachmentUpload,
     ): Promise<{ row: MobileAttachmentUpload; token: string } | null> {
         const currentTime = await databaseNow(db);
@@ -412,7 +456,7 @@ export function createMobileAttachmentService(dependencies: {
     }
 
     async function cleanupStoredRow(
-        db: TenantPrismaClient,
+        db: MobileAttachmentStore,
         row: MobileAttachmentUpload,
         leaseToken: string,
         transientUploadId?: string,
@@ -545,7 +589,7 @@ export function createMobileAttachmentService(dependencies: {
     }
 
     async function scheduleAndCleanup(
-        db: TenantPrismaClient,
+        db: MobileAttachmentStore,
         row: MobileAttachmentUpload,
         cleanupAction: MobileAttachmentCleanupAction,
         cleanupReason: string,
@@ -663,7 +707,7 @@ export function createMobileAttachmentService(dependencies: {
     }
 
     async function writeInitSecurityAudit(
-        db: TenantPrismaClient,
+        db: MobileAttachmentStore,
         auth: MobileAuthContext,
         context: RequestContext,
         attachmentId: string | undefined,
@@ -713,7 +757,7 @@ export function createMobileAttachmentService(dependencies: {
         const requestHash = attachmentInitRequestHash(request, auth.user.companyId, auth.device.id);
 
         const allocation = await db.$transaction(async (rawTx) => {
-            const tx = rawTx as unknown as TenantPrismaClient;
+            const tx = rawTx;
             // One lock serializes both the evidence identity and the shared device cap.
             if (typeof tx.$executeRaw === 'function') {
                 await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${auth.user.companyId}:${auth.device.id}:${request.clientEvidenceId}`}, 0)) /* companyId device client evidence */`);
@@ -881,7 +925,7 @@ export function createMobileAttachmentService(dependencies: {
                     && current.storageDeletedAt && current.providerAbsentConfirmedAt) {
                     if (!lateUploadId || !lateUploadHash || !lateUploadCiphertext) return;
                     const reopened = await db.$transaction(async (rawTx) => {
-                        const tx = rawTx as unknown as TenantPrismaClient;
+                        const tx = rawTx;
                         const recoveryTime = await databaseNow(tx);
                         const latest = await tx.mobileAttachmentUpload.findFirst({
                             where: {
@@ -1226,7 +1270,7 @@ export function createMobileAttachmentService(dependencies: {
 
         try {
             row = await db.$transaction(async (rawTx) => {
-                const tx = rawTx as unknown as TenantPrismaClient;
+                const tx = rawTx;
                 const transactionTime = await databaseNow(tx);
                 const facility = await tx.facility.findFirst({
                     where: { id: request.facilityId, isActive: true, deletedAt: null },
@@ -1499,7 +1543,7 @@ export function createMobileAttachmentService(dependencies: {
                 }
             }
             result = await db.$transaction(async (rawTx) => {
-                const tx = rawTx as unknown as TenantPrismaClient;
+                const tx = rawTx;
                 const transactionTime = await databaseNow(tx);
                 const current = await tx.mobileAttachmentUpload.findFirst({
                     where: { id: attachmentId, userId: auth.user.id, deviceId: auth.device.id, facilityId: staged.facilityId, state: 'UPLOADED' },
@@ -1733,8 +1777,38 @@ export function createMobileAttachmentService(dependencies: {
 
 const mobileAttachmentRuntime = createMobileAttachmentRuntime();
 
+function mobileAttachmentStore(tx: MobileAttachmentStore): MobileAttachmentStore {
+    return tx;
+}
+
+function mobileAttachmentTenantDb(companyId: string): MobileAttachmentDataClient {
+    const db = getTenantPrisma(companyId);
+    return {
+        $queryRaw: async (query) => db.$queryRaw(query),
+        $executeRaw: async (query) => db.$executeRaw(query),
+        $transaction: async (callback, options) => db.$transaction(
+            async (tx) => callback(mobileAttachmentStore(tx)),
+            options,
+        ),
+        mobileAttachmentUpload: {
+            findFirst: async (args) => db.mobileAttachmentUpload.findFirst(args),
+            findMany: async (args) => db.mobileAttachmentUpload.findMany(args),
+            count: async (args) => db.mobileAttachmentUpload.count(args),
+            aggregate: async (args) => db.mobileAttachmentUpload.aggregate(args),
+            create: async (args) => db.mobileAttachmentUpload.create(args),
+            updateMany: async (args) => db.mobileAttachmentUpload.updateMany(args),
+        },
+        facility: { findFirst: async (args) => db.facility.findFirst(args) },
+        facilityAssignment: { findFirst: async (args) => db.facilityAssignment.findFirst(args) },
+        workOrder: { findFirst: async (args) => db.workOrder.findFirst(args) },
+        part: { findFirst: async (args) => db.part.findFirst(args) },
+        mobileDevice: { findFirst: async (args) => db.mobileDevice.findFirst(args) },
+        activityLog: { create: async (args) => db.activityLog.create(args) },
+    };
+}
+
 export const mobileAttachmentService = createMobileAttachmentService({
-    tenantDb: getTenantPrisma,
+    tenantDb: mobileAttachmentTenantDb,
     secret: config.jwtSecret || 'unconfigured-mobile-attachment-secret-do-not-use',
     ...(mobileAttachmentRuntime ? {
         provider: mobileAttachmentRuntime.provider,

@@ -2,7 +2,9 @@ import { Prisma, UserRole, type MobileAttachmentUpload } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { type MobileAuthContext } from './mobileAuthService';
 import {
-    createMobileAttachmentService as createMobileAttachmentServiceRuntime,
+    createMobileAttachmentService,
+    type MobileAttachmentDataClient,
+    type MobileAttachmentStore,
     type MobileMalwareScanner,
     type MobileMultipartInitializationInput,
     type MobileMultipartProvider,
@@ -30,9 +32,6 @@ function auth(): MobileAuthContext {
 
 type MutableAttachment = Partial<MobileAttachmentUpload> & Record<string, unknown>;
 type AttachmentUpdateManyArgs = Prisma.MobileAttachmentUploadUpdateManyArgs;
-type MobileAttachmentTestOptions = Omit<Parameters<typeof createMobileAttachmentServiceRuntime>[0], 'tenantDb'> & {
-    tenantDb: () => object;
-};
 type ProviderMock = MobileMultipartProvider & {
     recoverInitialization: ReturnType<typeof vi.fn<MobileMultipartProvider['recoverInitialization']>>;
     initialize: ReturnType<typeof vi.fn<MobileMultipartProvider['initialize']>>;
@@ -50,6 +49,56 @@ function applyData(row: MutableAttachment | null, data: Record<string, unknown>)
             ? Number(row?.[key] ?? 0) + Number(value.increment)
             : value,
     ]));
+}
+
+function attachmentRow(overrides: MutableAttachment = {}): MobileAttachmentUpload {
+    return {
+        id: IDS.entity,
+        companyId: IDS.company,
+        facilityId: IDS.facility,
+        userId: IDS.user,
+        deviceId: IDS.device,
+        clientEvidenceId: '00000000-0000-4000-8000-000000000007',
+        initIdempotencyKey: 'evidence-upload-00000007',
+        initRequestHash: 'request-hash',
+        clientUploadTokenHash: null,
+        entityType: 'WorkOrder',
+        entityId: IDS.entity,
+        fileName: 'evidence.jpg',
+        declaredMimeType: 'image/jpeg',
+        detectedMimeType: null,
+        byteSize: 128n,
+        declaredSha256: 'b'.repeat(64),
+        observedSha256: null,
+        objectKey: 'mobile-private/object-key',
+        clientAllocationId: '00000000-0000-4000-8000-000000000008',
+        providerUploadHash: null,
+        providerUploadIdCiphertext: null,
+        uploadExpiresAt: new Date(NOW.getTime() + 900_000),
+        state: 'STAGED',
+        scannerStatus: 'UNAVAILABLE',
+        quarantineReason: null,
+        completedAt: null,
+        finalizedObjectAt: null,
+        providerLifecycle: 'ALLOCATING',
+        cleanupAction: 'ABORT',
+        cleanupReason: 'PROVIDER_ALLOCATION_RECOVERY',
+        cleanupAttemptedAt: null,
+        cleanupAttemptCount: 0,
+        cleanupAvailableAt: null,
+        cleanupLeaseToken: null,
+        cleanupLeaseExpiresAt: null,
+        completionRequestHash: null,
+        completionLeaseToken: null,
+        completionLeaseExpiresAt: null,
+        initializationLeaseToken: null,
+        initializationLeaseExpiresAt: null,
+        providerAbsentConfirmedAt: null,
+        storageDeletedAt: null,
+        createdAt: NOW,
+        updatedAt: NOW,
+        ...overrides,
+    };
 }
 
 function database() {
@@ -103,15 +152,46 @@ function database() {
         },
         activityLog: { create: vi.fn().mockResolvedValue({}) },
     };
+    async function runTransaction<T>(callback: (tx: typeof db) => Promise<T>): Promise<T> {
+        return callback(db);
+    }
     const databaseWithRuntime = Object.assign(db, {
         $executeRaw: vi.fn().mockResolvedValue(1),
-        $transaction: vi.fn(async (callback: (tx: typeof db) => Promise<unknown>) => callback(db)),
+        $transaction: vi.fn(runTransaction),
     });
-    return { db: databaseWithRuntime, get attachment() { return attachment!; } };
-}
-
-function createMobileAttachmentService(options: MobileAttachmentTestOptions): ReturnType<typeof createMobileAttachmentServiceRuntime> {
-    return Reflect.apply(createMobileAttachmentServiceRuntime, undefined, [options]);
+    const store: MobileAttachmentStore = {
+        $executeRaw: async (query) => databaseWithRuntime.$executeRaw(query),
+        mobileAttachmentUpload: {
+            findFirst: async (args) => {
+                const row = await databaseWithRuntime.mobileAttachmentUpload.findFirst(args);
+                return row ? attachmentRow(row) : null;
+            },
+            findMany: async (args) => (await databaseWithRuntime.mobileAttachmentUpload.findMany(args)).map(attachmentRow),
+            count: async (args) => databaseWithRuntime.mobileAttachmentUpload.count(args),
+            aggregate: async (args) => databaseWithRuntime.mobileAttachmentUpload.aggregate(args),
+            create: async (args) => attachmentRow(await databaseWithRuntime.mobileAttachmentUpload.create(args)),
+            updateMany: async (args) => databaseWithRuntime.mobileAttachmentUpload.updateMany(args),
+        },
+        facility: { findFirst: async (args) => databaseWithRuntime.facility.findFirst(args) },
+        facilityAssignment: { findFirst: async (args) => databaseWithRuntime.facilityAssignment.findFirst(args) },
+        workOrder: { findFirst: async (args) => databaseWithRuntime.workOrder.findFirst(args) },
+        part: { findFirst: async (args) => databaseWithRuntime.part.findFirst(args) },
+        mobileDevice: { findFirst: async (args) => databaseWithRuntime.mobileDevice.findFirst(args) },
+        activityLog: { create: async (args) => databaseWithRuntime.activityLog.create(args) },
+    };
+    const client: MobileAttachmentDataClient = {
+        ...store,
+        $transaction: async (callback) => {
+            const outcome: { promise?: ReturnType<typeof callback> } = {};
+            await databaseWithRuntime.$transaction(async () => {
+                outcome.promise = callback(store);
+                return outcome.promise;
+            });
+            if (!outcome.promise) throw new Error('attachment transaction callback was not invoked');
+            return outcome.promise;
+        },
+    };
+    return { db: databaseWithRuntime, client, get attachment() { return attachment!; } };
 }
 
 function provider(): ProviderMock {
@@ -173,7 +253,7 @@ describe('mobile private attachment workflow', () => {
         const state = database();
         const multipart = provider();
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -211,7 +291,7 @@ describe('mobile private attachment workflow', () => {
         const multipart = provider();
         multipart.recoverInitialization.mockResolvedValueOnce({ status: 'AMBIGUOUS' });
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -255,7 +335,7 @@ describe('mobile private attachment workflow', () => {
         const multipart = provider();
         multipart.recoverInitialization.mockResolvedValue({ status: 'AMBIGUOUS' });
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -299,7 +379,7 @@ describe('mobile private attachment workflow', () => {
             multipart.pendingInput = input;
         }));
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -336,7 +416,7 @@ describe('mobile private attachment workflow', () => {
         const state = database();
         const multipart = provider();
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -382,7 +462,7 @@ describe('mobile private attachment workflow', () => {
         const state = database();
         const multipart = provider();
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -421,7 +501,7 @@ describe('mobile private attachment workflow', () => {
         multipart.abort.mockImplementation(async () => { callOrder.push('abort'); return 'ABSENT'; });
         multipart.delete.mockImplementation(async () => { callOrder.push('delete'); return 'ABSENT'; });
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -447,7 +527,7 @@ describe('mobile private attachment workflow', () => {
         const multipart = provider();
         multipart.delete.mockResolvedValue('ABSENT');
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -469,7 +549,7 @@ describe('mobile private attachment workflow', () => {
         const state = database();
         const multipart = provider();
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -488,7 +568,7 @@ describe('mobile private attachment workflow', () => {
         const state = database();
         const multipart = provider();
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -528,7 +608,7 @@ describe('mobile private attachment workflow', () => {
             releaseProvider = resolve;
         }));
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -583,7 +663,7 @@ describe('mobile private attachment workflow', () => {
         const state = database();
         const multipart = provider();
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -627,7 +707,7 @@ describe('mobile private attachment workflow', () => {
             return 'ABSENT';
         });
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -646,7 +726,7 @@ describe('mobile private attachment workflow', () => {
         const state = database();
         const multipart = provider();
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -695,7 +775,7 @@ describe('mobile private attachment workflow', () => {
             return 'MULTIPART';
         });
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -745,7 +825,7 @@ describe('mobile private attachment workflow', () => {
             return 'OBJECT';
         });
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -772,7 +852,7 @@ describe('mobile private attachment workflow', () => {
             });
         });
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -803,7 +883,7 @@ describe('mobile private attachment workflow', () => {
             };
         });
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -858,7 +938,7 @@ describe('mobile private attachment workflow', () => {
         });
         multipart.abort.mockResolvedValue('ABSENT');
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -907,7 +987,7 @@ describe('mobile private attachment workflow', () => {
                 throw new Error('late abort transport failed');
             });
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -946,7 +1026,7 @@ describe('mobile private attachment workflow', () => {
             .mockRejectedValueOnce(new Error('initial cleanup transport failed'))
             .mockResolvedValueOnce('ABSENT');
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -982,7 +1062,7 @@ describe('mobile private attachment workflow', () => {
             .mockRejectedValueOnce(new Error('initial cleanup transport failed'))
             .mockResolvedValueOnce('ABSENT');
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -1022,7 +1102,7 @@ describe('mobile private attachment workflow', () => {
             }),
         };
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -1073,7 +1153,7 @@ describe('mobile private attachment workflow', () => {
             return 'ABSENT';
         });
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -1092,7 +1172,7 @@ describe('mobile private attachment workflow', () => {
         const state = database();
         const multipart = provider();
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -1123,7 +1203,7 @@ describe('mobile private attachment workflow', () => {
         multipart.abort.mockRejectedValueOnce(new Error('abort unavailable'));
         let clock = NOW;
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -1156,7 +1236,7 @@ describe('mobile private attachment workflow', () => {
         multipart.reconcile.mockResolvedValueOnce('OBJECT');
         multipart.delete.mockRejectedValueOnce(new Error('delete unavailable'));
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -1198,7 +1278,7 @@ describe('mobile private attachment workflow', () => {
             .mockResolvedValueOnce({ count: 1 })
             .mockResolvedValueOnce({ count: 0 });
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -1217,7 +1297,7 @@ describe('mobile private attachment workflow', () => {
         state.db.mobileAttachmentUpload.count.mockResolvedValue(5);
         const multipart = provider();
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -1247,7 +1327,7 @@ describe('mobile private attachment workflow', () => {
         state.db.mobileAttachmentUpload.updateMany.mockResolvedValue({ count: 1 });
         multipart.abort.mockRejectedValueOnce(new Error('first abort unavailable'));
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -1283,7 +1363,7 @@ describe('mobile private attachment workflow', () => {
             .mockRejectedValueOnce(new Error('ledger write unavailable'));
         multipart.abort.mockRejectedValueOnce(new Error('provider abort unavailable'));
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -1308,7 +1388,7 @@ describe('mobile private attachment workflow', () => {
     it('returns only an opaque ID and private multipart intent without bucket/key/credentials', async () => {
         const state = database();
         const multipart = provider();
-        const service = createMobileAttachmentService({ tenantDb: () => state.db, secret: 'attachment-secret-at-least-32-characters', provider: multipart, allowedUploadHosts: ['uploads.example.invalid'], now: () => NOW });
+        const service = createMobileAttachmentService({ tenantDb: () => state.client, secret: 'attachment-secret-at-least-32-characters', provider: multipart, allowedUploadHosts: ['uploads.example.invalid'], now: () => NOW });
         const result = await service.init(auth(), initRequest, { ipAddress: 'x' });
         expect(result.descriptor).toMatchObject({ attachmentId: expect.any(String), state: 'UPLOADING', sha256: 'b'.repeat(64) });
         expect(result.multipartIntent).toEqual({
@@ -1329,12 +1409,12 @@ describe('mobile private attachment workflow', () => {
 
     it('fails closed when no private provider exists or quota is exceeded', async () => {
         const state = database();
-        const unavailable = createMobileAttachmentService({ tenantDb: () => state.db, secret: 'attachment-secret-at-least-32-characters', now: () => NOW });
+        const unavailable = createMobileAttachmentService({ tenantDb: () => state.client, secret: 'attachment-secret-at-least-32-characters', now: () => NOW });
         await expect(unavailable.init(auth(), initRequest, { ipAddress: 'x' }))
             .rejects.toMatchObject({ statusCode: 503, code: 'MOBILE_ATTACHMENT_PROVIDER_UNAVAILABLE' });
 
         state.db.mobileAttachmentUpload.aggregate.mockResolvedValue({ _sum: { byteSize: 250n } });
-        const quota = createMobileAttachmentService({ tenantDb: () => state.db, secret: 'attachment-secret-at-least-32-characters', provider: provider(), allowedUploadHosts: ['uploads.example.invalid'], facilityQuotaBytes: 300, now: () => NOW });
+        const quota = createMobileAttachmentService({ tenantDb: () => state.client, secret: 'attachment-secret-at-least-32-characters', provider: provider(), allowedUploadHosts: ['uploads.example.invalid'], facilityQuotaBytes: 300, now: () => NOW });
         await expect(quota.init(auth(), initRequest, { ipAddress: 'x' }))
             .rejects.toMatchObject({ statusCode: 413, code: 'MOBILE_ATTACHMENT_QUOTA_EXCEEDED' });
         expect(state.db.mobileAttachmentUpload.aggregate).toHaveBeenCalledWith(expect.objectContaining({
@@ -1345,7 +1425,7 @@ describe('mobile private attachment workflow', () => {
     it('rechecks ownership/hash/MIME/magic and stays PENDING_SCAN when scanner evidence is absent', async () => {
         const state = database();
         const multipart = provider();
-        const service = createMobileAttachmentService({ tenantDb: () => state.db, secret: 'attachment-secret-at-least-32-characters', provider: multipart, allowedUploadHosts: ['uploads.example.invalid'], now: () => NOW });
+        const service = createMobileAttachmentService({ tenantDb: () => state.client, secret: 'attachment-secret-at-least-32-characters', provider: multipart, allowedUploadHosts: ['uploads.example.invalid'], now: () => NOW });
         const initialized = await service.init(auth(), initRequest, { ipAddress: 'x' });
         const attachmentId = initialized.descriptor.attachmentId;
         const result = await service.complete(auth(), attachmentId, {
@@ -1373,7 +1453,7 @@ describe('mobile private attachment workflow', () => {
             detectedMimeType: 'application/pdf',
             magicBytesVerified: false,
         });
-        const service = createMobileAttachmentService({ tenantDb: () => state.db, secret: 'attachment-secret-at-least-32-characters', provider: multipart, allowedUploadHosts: ['uploads.example.invalid'], now: () => NOW });
+        const service = createMobileAttachmentService({ tenantDb: () => state.client, secret: 'attachment-secret-at-least-32-characters', provider: multipart, allowedUploadHosts: ['uploads.example.invalid'], now: () => NOW });
         const initialized = await service.init(auth(), initRequest, { ipAddress: 'x' });
         const attachmentId = initialized.descriptor.attachmentId;
         const result = await service.complete(auth(), attachmentId, {
@@ -1392,7 +1472,7 @@ describe('mobile private attachment workflow', () => {
         const forbiddenAuth = { ...auth(), user: { ...auth().user, role: UserRole.VIEWER } };
         const forbiddenProvider = provider();
         const forbiddenService = createMobileAttachmentService({
-            tenantDb: () => forbiddenState.db,
+            tenantDb: () => forbiddenState.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: forbiddenProvider,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -1414,7 +1494,7 @@ describe('mobile private attachment workflow', () => {
             }],
         });
         const invalidService = createMobileAttachmentService({
-            tenantDb: () => invalidState.db,
+            tenantDb: () => invalidState.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: invalidProvider,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -1428,7 +1508,7 @@ describe('mobile private attachment workflow', () => {
         const maliciousState = database();
         const maliciousProvider = provider();
         const maliciousService = createMobileAttachmentService({
-            tenantDb: () => maliciousState.db,
+            tenantDb: () => maliciousState.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: maliciousProvider,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -1472,7 +1552,7 @@ describe('mobile private attachment workflow', () => {
                 };
             });
             const service = createMobileAttachmentService({
-                tenantDb: () => state.db,
+                tenantDb: () => state.client,
                 secret: 'attachment-secret-at-least-32-characters',
                 provider: multipart,
                 allowedUploadHosts: ['uploads.example.invalid'],
@@ -1494,7 +1574,7 @@ describe('mobile private attachment workflow', () => {
             .mockImplementationOnce(async (callback: (tx: typeof state.db) => Promise<unknown>) => callback(state.db))
             .mockRejectedValueOnce(new Error('authorization changed before persistence'));
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -1524,7 +1604,7 @@ describe('mobile private attachment workflow', () => {
         }));
         (multipart.abort as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('provider unavailable'));
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -1551,7 +1631,7 @@ describe('mobile private attachment workflow', () => {
         const scannerState = database();
         const scannerProvider = provider();
         const scannerService = createMobileAttachmentService({
-            tenantDb: () => scannerState.db,
+            tenantDb: () => scannerState.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: scannerProvider,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -1581,7 +1661,7 @@ describe('mobile private attachment workflow', () => {
         });
         (retryProvider.delete as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('delete unavailable'));
         const retryService = createMobileAttachmentService({
-            tenantDb: () => retryState.db,
+            tenantDb: () => retryState.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: retryProvider,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -1610,7 +1690,7 @@ describe('mobile private attachment workflow', () => {
         const multipart = provider();
         let clock = NOW;
         const service = createMobileAttachmentService({
-            tenantDb: () => state.db,
+            tenantDb: () => state.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
@@ -1629,7 +1709,7 @@ describe('mobile private attachment workflow', () => {
         const cancelState = database();
         const cancelProvider = provider();
         const cancelService = createMobileAttachmentService({
-            tenantDb: () => cancelState.db,
+            tenantDb: () => cancelState.client,
             secret: 'attachment-secret-at-least-32-characters',
             provider: cancelProvider,
             allowedUploadHosts: ['uploads.example.invalid'],

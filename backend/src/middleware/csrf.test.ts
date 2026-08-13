@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import express, { type Response } from 'express';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
 import { _setMobileMutationAuthorizerForTesting, csrfProtection, csrfTokenSetter } from './csrf';
 
@@ -25,6 +26,19 @@ const PUBLIC_POST_PATHS = [
     '/api/v1/mobile/auth/login',
     '/api/v1/mobile/auth/refresh',
 ] as const;
+
+function expressResponse(response: ReturnType<typeof createMockRes>): Response {
+    const adapter: Response = Object.create(express.response);
+    adapter.status = (code) => {
+        response.status(code);
+        return adapter;
+    };
+    adapter.json = (body) => {
+        response.json(body);
+        return adapter;
+    };
+    return adapter;
+}
 
 describe('csrfTokenSetter', () => {
     it('sets one readable, strict CSRF cookie when the request has none', () => {
@@ -215,7 +229,7 @@ describe('csrfProtection', () => {
         const res = createMockRes();
         const next = vi.fn();
 
-        await Reflect.apply(csrfProtection, undefined, [req, res, next]);
+        await csrfProtection(req, expressResponse(res), next);
 
         expect(authorizer).toHaveBeenCalledWith(req);
         expect(next).toHaveBeenCalledOnce();
@@ -233,7 +247,7 @@ describe('csrfProtection', () => {
         const res = createMockRes();
         const next = vi.fn();
 
-        await Reflect.apply(csrfProtection, undefined, [req, res, next]);
+        await csrfProtection(req, expressResponse(res), next);
 
         expect(next).not.toHaveBeenCalled();
         expect(res.statusCode).toBe(403);

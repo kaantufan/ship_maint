@@ -1,7 +1,7 @@
 import { UserRole } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createMobileRealtimeRegistry } from './mobileRealtime';
+import { createMobileRealtimeRegistry, type MobileRealtimeServer, type MobileRealtimeSocket } from './mobileRealtime';
 import { type MobileAuthContext } from '../services/mobileAuthService';
 import { createMobileTokenService } from '../services/mobileTokenService';
 
@@ -31,14 +31,16 @@ function principal(overrides: Partial<MobileAuthContext> = {}): MobileAuthContex
 }
 
 function harness() {
-    const middleware: Function[] = [];
-    const handlers = new Map<string, Function>();
+    type Middleware = (socket: MobileRealtimeSocket, next: (error?: Error) => void) => void | Promise<void>;
+    type ConnectionHandler = (socket: MobileRealtimeSocket) => void | Promise<void>;
+    const middleware: Middleware[] = [];
+    const handlers = new Map<string, ConnectionHandler>();
     const namespace = {
-        use: vi.fn((fn: Function) => middleware.push(fn)),
-        on: vi.fn((event: string, fn: Function) => handlers.set(event, fn)),
+        use: vi.fn((fn: Middleware) => middleware.push(fn)),
+        on: vi.fn((event: string, fn: ConnectionHandler) => handlers.set(event, fn)),
         to: vi.fn(() => ({ emit: vi.fn() })),
     };
-    const io = { of: vi.fn(() => namespace) };
+    const io: MobileRealtimeServer = { of: vi.fn(() => namespace) };
     const verifyAccessToken = vi.fn((token: string) => ({
         ...principal().claims,
         companyId: token.startsWith('c') ? 'company-2' : 'company-1',
@@ -68,7 +70,7 @@ function harness() {
         authorizeRealtimeSubscription: vi.fn().mockResolvedValue({ room: 'mobile:company-1:facility-1:work:record-1' }),
     };
     const registry = createMobileRealtimeRegistry({ authService, fieldService });
-    Reflect.apply(registry.register, undefined, [io]);
+    registry.register(io);
     return { middleware, handlers, namespace, authService, fieldService, registry, verifyAccessToken };
 }
 

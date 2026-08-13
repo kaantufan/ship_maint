@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import jwt from 'jsonwebtoken';
+import express, { type Response } from 'express';
 import { createMockReq, createMockRes, createMockNext, createMockUser } from '../__tests__/helpers';
 
 // Use vi.hoisted so mock objects are available in vi.mock factories
@@ -63,6 +64,19 @@ import {
     invalidateUserCache,
 } from './auth';
 import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
+
+function expressResponse(response: ReturnType<typeof createMockRes>): Response {
+    const adapter: Response = Object.create(express.response);
+    adapter.status = (code) => {
+        response.status(code);
+        return adapter;
+    };
+    adapter.json = (body) => {
+        response.json(body);
+        return adapter;
+    };
+    return adapter;
+}
 
 function buildAuthDbUser(overrides: Record<string, unknown> = {}) {
     return {
@@ -297,7 +311,7 @@ describe('authenticate middleware', () => {
         const { next } = createMockNext();
         mockPrisma.user.findFirst.mockResolvedValue(current);
 
-        await Reflect.apply(authenticate, undefined, [req, res, next]);
+        await authenticate(req, expressResponse(res), next);
 
         expect(res.statusCode).toBe(401);
         expect(res.body.error.code).toBe('ACCOUNT_NOT_ELIGIBLE');

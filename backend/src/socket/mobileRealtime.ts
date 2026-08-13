@@ -1,4 +1,4 @@
-import type { Server as SocketIOServer, Socket } from 'socket.io';
+import type { Server as SocketIOServer } from 'socket.io';
 import {
     MobilePushPayloadSchema,
     MobileRealtimeAuthRefreshSchema,
@@ -36,6 +36,26 @@ type RealtimeSocketState = {
     auth: StoredMobilePrincipal;
     rooms: Map<string, MobileRealtimeSubscription>;
 };
+
+export interface MobileRealtimeServer {
+    of(path: '/mobile'): {
+        use(handler: (socket: MobileRealtimeSocket, next: (error?: Error) => void) => void | Promise<void>): unknown;
+        on(event: 'connection', handler: (socket: MobileRealtimeSocket) => void | Promise<void>): unknown;
+    };
+}
+
+export interface MobileRealtimeSocket {
+    id: string;
+    connected: boolean;
+    conn: { transport: { name: string } };
+    handshake: { auth: Record<string, unknown>; address: string };
+    data: Record<string, unknown>;
+    on(event: string, handler: (...args: never[]) => unknown): unknown;
+    emit(event: string, value: unknown): unknown;
+    join(room: string): unknown;
+    leave(room: string): unknown;
+    disconnect(close?: boolean): unknown;
+}
 
 function safePrincipal(auth: MobileAuthContext): StoredMobilePrincipal {
     return {
@@ -75,8 +95,8 @@ function deviceKey(auth: Pick<MobileAuthContext, 'device' | 'user'>): string {
 export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies) {
     const now = dependencies.now ?? Date.now;
     const handshakeBudgets = new Map<string, { startedAt: number; count: number }>();
-    const deviceSockets = new Map<string, Set<Socket>>();
-    const socketStates = new Map<Socket, RealtimeSocketState>();
+    const deviceSockets = new Map<string, Set<MobileRealtimeSocket>>();
+    const socketStates = new Map<MobileRealtimeSocket, RealtimeSocketState>();
     let activeAuthorizations = 0;
 
     function consumeHandshakeBudget(key: string): boolean {
@@ -100,15 +120,15 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
         return current.count <= HANDSHAKE_LIMIT;
     }
 
-    function track(socket: Socket, auth: MobileAuthContext): void {
+    function track(socket: MobileRealtimeSocket, auth: MobileAuthContext): void {
         const key = deviceKey(auth);
-        const sockets = deviceSockets.get(key) ?? new Set<Socket>();
+        const sockets = deviceSockets.get(key) ?? new Set<MobileRealtimeSocket>();
         sockets.add(socket);
         deviceSockets.set(key, sockets);
         socket.data.mobileDeviceKey = key;
     }
 
-    function untrack(socket: Socket): void {
+    function untrack(socket: MobileRealtimeSocket): void {
         socketStates.delete(socket);
         const key = socket.data.mobileDeviceKey as string | undefined;
         if (!key) return;
@@ -118,19 +138,19 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
         delete socket.data.mobileDeviceKey;
     }
 
-    function revoke(socket: Socket, reason: string): void {
+    function revoke(socket: MobileRealtimeSocket, reason: string): void {
         untrack(socket);
         socket.emit('auth:revoked', { reason });
         socket.disconnect(true);
     }
 
-    async function removeRoom(socket: Socket, state: RealtimeSocketState, room: string): Promise<void> {
+    async function removeRoom(socket: MobileRealtimeSocket, state: RealtimeSocketState, room: string): Promise<void> {
         state.rooms.delete(room);
         await socket.leave(room);
     }
 
     async function reauthorizeRoom(
-        socket: Socket,
+        socket: MobileRealtimeSocket,
         state: RealtimeSocketState,
         room: string,
         auth: StoredMobilePrincipal = state.auth,
@@ -154,9 +174,9 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
         }
     }
 
-    function register(io: SocketIOServer): void {
+    function register(io: MobileRealtimeServer): void {
         const namespace = io.of('/mobile');
-        namespace.use(async (socket: Socket, next: (error?: Error) => void) => {
+        namespace.use(async (socket: MobileRealtimeSocket, next: (error?: Error) => void) => {
             if (socket.conn.transport.name !== 'websocket') {
                 next(new Error('MOBILE_WEBSOCKET_REQUIRED'));
                 return;
@@ -198,7 +218,7 @@ export function createMobileRealtimeRegistry(dependencies: RealtimeDependencies)
             }
         });
 
-        namespace.on('connection', async (socket: Socket) => {
+        namespace.on('connection', async (socket: MobileRealtimeSocket) => {
             let auth = socket.data.mobileAuth as StoredMobilePrincipal;
             if (!auth) {
                 socket.disconnect(true);
