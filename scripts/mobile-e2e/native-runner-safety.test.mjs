@@ -43,6 +43,34 @@ test('parent lifecycle owns exact simulator and generated CNG cleanup before run
   assert.match(runner, /xcodebuild-tail\.log:xcodebuild-tail\.redacted\.log/);
 });
 
+test('parent pins audited disposable images and cleanup supports empty secret argv on Bash 3', () => {
+  const runner = read('scripts/mobile-e2e/run-local.sh');
+  assert.match(
+    runner,
+    /pg_image_id='sha256:1d533553fefe4f12e5d80c7b80622ba0c382abb5758856f52983d8789179f0fb'/,
+  );
+  assert.match(
+    runner,
+    /redis_image_id='sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99'/,
+  );
+  assert.equal(
+    runner.split('"${redactor_secret_args[@]+"${redactor_secret_args[@]}"}"').length - 1,
+    6,
+  );
+  const emptyArray = spawnSync('/bin/bash', [
+    '-c',
+    'set -u; redactor_secret_args=(); printf ok "${redactor_secret_args[@]+"${redactor_secret_args[@]}"}"',
+  ], { encoding: 'utf8' });
+  assert.equal(emptyArray.status, 0, emptyArray.stderr);
+  assert.equal(emptyArray.stdout, 'ok');
+  const populatedArray = spawnSync('/bin/bash', [
+    '-c',
+    'set -u; redactor_secret_args=(--secret-file /tmp/one --secret-file /tmp/two); printf "<%s>" "${redactor_secret_args[@]+"${redactor_secret_args[@]}"}"',
+  ], { encoding: 'utf8' });
+  assert.equal(populatedArray.status, 0, populatedArray.stderr);
+  assert.equal(populatedArray.stdout, '<--secret-file></tmp/one><--secret-file></tmp/two>');
+});
+
 test('parent selects exactly one native platform and cleans Android ownership before removing the run root', () => {
   const runner = read('scripts/mobile-e2e/run-local.sh');
   const androidCleanup = runner.indexOf('android-emulator-control.mjs" cleanup');

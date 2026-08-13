@@ -189,9 +189,9 @@ cleanup() {
     [[ -f "$secret_file" && ! -L "$secret_file" ]] && redactor_secret_args+=(--secret-file "$secret_file")
   done
   if [[ "$artifact_status" -eq 0 ]]; then
-    node "$script_dir/redact-evidence.mjs" --input "$backend_log" --output "$artifact_dir/backend.redacted.log" "${redactor_secret_args[@]}" \
+    node "$script_dir/redact-evidence.mjs" --input "$backend_log" --output "$artifact_dir/backend.redacted.log" "${redactor_secret_args[@]+"${redactor_secret_args[@]}"}" \
       || redaction_status=1
-    node "$script_dir/redact-evidence.mjs" --input "$gateway_log" --output "$artifact_dir/gateway.redacted.log" "${redactor_secret_args[@]}" \
+    node "$script_dir/redact-evidence.mjs" --input "$gateway_log" --output "$artifact_dir/gateway.redacted.log" "${redactor_secret_args[@]+"${redactor_secret_args[@]}"}" \
       || redaction_status=1
     for copy_spec in \
       "$verification_log:verification.json" "$cleanup_log:cleanup.json" "$source_inventory:source-inventory.json" \
@@ -199,7 +199,7 @@ cleanup() {
       "$postgres_race_summary:postgres-race.json"; do
       local source_file="${copy_spec%%:*}" target_name="${copy_spec#*:}"
       if [[ -f "$source_file" && ! -L "$source_file" ]]; then
-        node "$script_dir/redact-evidence.mjs" --input "$source_file" --output "$artifact_dir/$target_name" "${redactor_secret_args[@]}" \
+        node "$script_dir/redact-evidence.mjs" --input "$source_file" --output "$artifact_dir/$target_name" "${redactor_secret_args[@]+"${redactor_secret_args[@]}"}" \
           || redaction_status=1
       elif [[ "$primary_phase" == 'complete' ]]; then
         artifact_status=1
@@ -208,7 +208,7 @@ cleanup() {
     if [[ "$native_platform" != 'ANDROID_EMULATOR' ]]; then
       if [[ -f "$process_identity_path" && ! -L "$process_identity_path" ]]; then
         node "$script_dir/redact-evidence.mjs" --input "$process_identity_path" \
-          --output "$artifact_dir/process-identity.json" "${redactor_secret_args[@]}" || redaction_status=1
+          --output "$artifact_dir/process-identity.json" "${redactor_secret_args[@]+"${redactor_secret_args[@]}"}" || redaction_status=1
       elif [[ "$primary_phase" == 'complete' ]]; then
         artifact_status=1
       fi
@@ -232,7 +232,7 @@ cleanup() {
         "$native_dir/prebuild.log:prebuild.redacted.log" "$native_dir/pods.log:pods.redacted.log"; do
         local source_file="${copy_spec%%:*}" target_name="${copy_spec#*:}"
         if [[ -f "$source_file" && ! -L "$source_file" ]]; then
-          node "$script_dir/redact-evidence.mjs" --input "$source_file" --output "$artifact_dir/$target_name" "${redactor_secret_args[@]}" \
+          node "$script_dir/redact-evidence.mjs" --input "$source_file" --output "$artifact_dir/$target_name" "${redactor_secret_args[@]+"${redactor_secret_args[@]}"}" \
             || redaction_status=1
         elif [[ "$primary_phase" == 'complete' ]]; then
           artifact_status=1
@@ -263,7 +263,7 @@ cleanup() {
         "$native_dir/maestro-android-reconnect-summary.json:maestro-reconnect-summary.json"; do
         local source_file="${copy_spec%%:*}" target_name="${copy_spec#*:}"
         if [[ -f "$source_file" && ! -L "$source_file" ]]; then
-          node "$script_dir/redact-evidence.mjs" --input "$source_file" --output "$artifact_dir/$target_name" "${redactor_secret_args[@]}" \
+          node "$script_dir/redact-evidence.mjs" --input "$source_file" --output "$artifact_dir/$target_name" "${redactor_secret_args[@]+"${redactor_secret_args[@]}"}" \
             || redaction_status=1
         elif [[ "$primary_phase" == 'complete' ]]; then
           artifact_status=1
