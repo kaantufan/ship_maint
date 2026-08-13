@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
-import { useTranslation } from 'react-i18next';
 import { useCapabilities } from '../hooks/useCapabilities';
 import { useFacilityStore } from '../store/facilityStore';
 import {
@@ -15,6 +14,7 @@ import {
     type NavigationItemDef,
 } from '../config/capabilityRegistry';
 import AccessDenied from './AccessDenied';
+import RouteLoadingState from './RouteLoadingState';
 
 /**
  * Direct-route guard backed by the same capability registry as navigation.
@@ -34,7 +34,6 @@ export default function RequireCapability({
     facilityContext?: 'none' | 'optional' | 'required';
     children: ReactNode;
 }) {
-    const { t } = useTranslation();
     const location = useLocation();
     const currentSector = useFacilityStore((state) => state.currentFacility?.sector);
     const candidate = navigationId
@@ -65,14 +64,7 @@ export default function RequireCapability({
     // omitted value as untrusted too: isolated tests/mocks must opt in to an
     // authoritative snapshot explicitly instead of accidentally fail-open.
     if (isLoading || isFetching) {
-        return (
-            <div
-                role="status"
-                aria-busy="true"
-                aria-label={t('common.loading')}
-                className="min-h-16"
-            />
-        );
+        return <RouteLoadingState />;
     }
     if (!item || hasAuthoritativeSnapshot !== true) {
         return <AccessDenied />;

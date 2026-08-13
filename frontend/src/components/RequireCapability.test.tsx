@@ -67,6 +67,6 @@ describe('RequireCapability', () => {
         expect(screen.queryByText('protected content')).not.toBeInTheDocument();
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
         expect(screen.getByRole('status')).toHaveAccessibleName('common.loading');
-        expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+        expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('common.loading');
     });
 });

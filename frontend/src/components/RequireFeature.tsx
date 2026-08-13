@@ -15,6 +15,7 @@ import {
     isNavigationItemVisibleForSector,
 } from '../config/capabilityRegistry';
 import AccessDenied from './AccessDenied';
+import RouteLoadingState from './RouteLoadingState';
 
 export default function RequireFeature({
     feature,
@@ -33,9 +34,11 @@ export default function RequireFeature({
         hasAuthoritativeSnapshot,
     } = useCapabilities();
 
-    // No facility context yet (first load) or still fetching — render nothing
-    // to avoid a flash of forbidden content or a premature redirect.
-    if (!facilityId || isLoading || isFetching || isCapabilityLoading || isCapabilityFetching) return null;
+    // No facility context yet (first load) or still fetching: keep protected
+    // content hidden, but preserve the page-level loading semantics.
+    if (!facilityId || isLoading || isFetching || isCapabilityLoading || isCapabilityFetching) {
+        return <RouteLoadingState />;
+    }
 
     if (
         !navigationItem
