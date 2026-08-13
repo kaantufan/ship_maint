@@ -738,7 +738,85 @@ export function createMobileSyncService(dependencies: {
         if (features.mobileFieldOperationsDisabled === true) {
             throw new MobileApiError(503, 'MOBILE_FIELD_OPERATIONS_DISABLED', 'Mobile field operations are temporarily disabled');
         }
-        return getChanges(auth, facilityId, input, protocolVersion);
+
+        const cursorState = input.cursor
+            ? cursorCodec.verify(input.cursor, {
+                companyId: auth.user.companyId,
+                principalId: auth.user.id,
+                facilityId,
+            })
+            : null;
+        const page = await getChanges(auth, facilityId, input, protocolVersion);
+        if (!cursorState || cursorState.snapshotId) return page;
+        if (page.changes.length === 0) {
+            const refreshed = await getChanges(auth, facilityId, { limit: input.limit }, protocolVersion);
+            return { ...refreshed, cursor: input.cursor ?? null };
+        }
+        const incremental = page.changes.filter((change) => featureRecord(change.payload).snapshot !== true);
+
+        const directWorkOrderIds = new Set<string>();
+        const partIds = new Set<string>();
+        for (const change of incremental) {
+            if (change.entityType === 'WorkOrder') {
+                directWorkOrderIds.add(change.entityId);
+                continue;
+            }
+            if (change.entityType === 'Part') {
+                partIds.add(change.entityId);
+                continue;
+            }
+            const payload = featureRecord(change.payload);
+            if (typeof payload.workOrderId === 'string') directWorkOrderIds.add(payload.workOrderId);
+        }
+
+        const workOrders: MyWorkOrder[] = directWorkOrderIds.size === 0 && partIds.size === 0
+            ? []
+            : await db.workOrder.findMany({
+                where: {
+                    facilityId,
+                    deletedAt: null,
+                    status: { notIn: ['COMPLETED', 'CANCELLED'] },
+                    ...myWorkVisibility(auth),
+                    OR: [
+                        ...(directWorkOrderIds.size > 0 ? [{ id: { in: [...directWorkOrderIds] } }] : []),
+                        ...(partIds.size > 0 ? [{ partId: { in: [...partIds] } }] : []),
+                    ],
+                },
+                select: MY_WORK_ORDER_SELECT,
+                orderBy: { id: 'asc' },
+            });
+        const workOrdersById = new Map(workOrders.map((workOrder) => [workOrder.id, workOrder]));
+
+        const projectedChanges: typeof page.changes = [];
+        for (const change of incremental) {
+            const payload = featureRecord(change.payload);
+            let targetIds: string[] = [];
+            if (change.entityType === 'WorkOrder') {
+                targetIds = [change.entityId];
+            } else if (change.entityType === 'Part') {
+                targetIds = workOrders
+                    .filter((workOrder) => workOrder.part?.id === change.entityId)
+                    .map((workOrder) => workOrder.id);
+            } else if (typeof payload.workOrderId === 'string') {
+                targetIds = [payload.workOrderId];
+            }
+
+            for (const workOrderId of targetIds) {
+                const workOrder = workOrdersById.get(workOrderId);
+                projectedChanges.push({
+                    ...change,
+                    changeId: deterministicSnapshotId(`${change.changeId}:my-work:${workOrderId}`),
+                    entityType: 'WorkOrder',
+                    entityId: workOrderId,
+                    serverVersion: workOrder ? String(workOrder.version) : change.serverVersion,
+                    tombstone: !workOrder,
+                    payload: workOrder
+                        ? myWorkProjection(auth, facilityId, workOrder, new Date(change.changedAt))
+                        : {},
+                });
+            }
+        }
+        return { ...page, changes: projectedChanges };
     }
 
     return { acceptBatch, getBatch, getChanges, getMyWork };

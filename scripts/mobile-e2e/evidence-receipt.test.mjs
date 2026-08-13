@@ -1,0 +1,662 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import {
+  assertCleanRepository,
+  CLEANUP_STATUS_KEYS,
+  captureSourceInventory,
+  isConsumedSourcePath,
+  createReceipt,
+  finalizeScopeVerification,
+  validateReceipt,
+  verifySourceInventory,
+  writePostgresRaceSummary,
+  writeMaestroJunitSummary,
+} from './evidence-receipt.mjs';
+
+test('source registry covers complete Task8C inputs and excludes generated or secret-bearing trees', () => {
+  for (const required of [
+    'backend/src/__tests__/integration/mobile-sync-hostile.postgres.test.ts',
+    'backend/src/__tests__/integration/mobileSyncHostileTestSupport.ts',
+    'backend/src/services/mobileSyncProcessor.ts',
+    'backend/src/services/mobileSyncProcessor.test.ts',
+    'backend/vitest.config.ts',
+    'mobile/src/sync/trustedClock.ts',
+    'mobile/tests/kernel/trusted-clock.test.ts',
+  ]) assert.equal(isConsumedSourcePath(required), true, `missing consumed source: ${required}`);
+  for (const excluded of [
+    'backend/.env', 'backend/security-verification-results.json', 'backend/dist/index.js',
+    'mobile/.env', 'mobile/README.md', 'mobile/ios/Neryth/AppDelegate.swift',
+    'mobile/node_modules/expo/package.json', 'reports/native-e2e.json',
+  ]) assert.equal(isConsumedSourcePath(excluded), false, `unsafe source registry entry: ${excluded}`);
+});
+
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function sha256(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
+
+function fixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-receipt-'));
+  fs.chmodSync(root, 0o700);
+  const metadata = path.join(root, 'run-metadata.json');
+  const commit = 'b'.repeat(40);
+  const tree = 'c'.repeat(40);
+  const pgImage = `sha256:${'1'.repeat(64)}`;
+  const redisImage = `sha256:${'2'.repeat(64)}`;
+  const manifest = path.join(root, 'manifest.json');
+  const config = path.join(root, 'config.json');
+  fs.writeFileSync(manifest, '{"schemaVersion":1}\n', { mode: 0o600 });
+  fs.writeFileSync(config, '{"schemaVersion":1,"nativePlatform":null}\n', { mode: 0o600 });
+  const sourceIdentity = { commit, tree, pgImage, redisImage, files: [] };
+  const sourceSha256 = sha256(canonical(sourceIdentity));
+  fs.writeFileSync(path.join(root, 'source-inventory.json'), JSON.stringify({
+    schemaVersion: 1, ...sourceIdentity, sourceSha256,
+  }), { mode: 0o600 });
+  fs.writeFileSync(path.join(root, 'postgres-race.json'), JSON.stringify({
+    schemaVersion: 1, passed: 2, total: 2, failed: 0, status: 'PASS',
+  }), { mode: 0o600 });
+  fs.writeFileSync(path.join(root, 'scope-before.json'), '{"decoy":"unchanged"}\n', { mode: 0o600 });
+  fs.writeFileSync(path.join(root, 'scope-after.json'), '{"decoy":"unchanged"}\n', { mode: 0o600 });
+  fs.writeFileSync(path.join(root, 'verification.json'), JSON.stringify({
+    isolation: { unchangedScopeDigest: 'PASS' },
+  }), { mode: 0o600 });
+  fs.writeFileSync(metadata, JSON.stringify({
+    runNonce: 'a'.repeat(32), status: 'PASS', primaryPhase: 'complete', cleanupPhase: 'complete',
+    commit, tree, sourceSha256,
+    manifestSha256: sha256(fs.readFileSync(manifest)), configSha256: sha256(fs.readFileSync(config)),
+    scopeDigestSha256: sha256(fs.readFileSync(path.join(root, 'scope-before.json'))),
+    pgImage, redisImage, sourceVerified: true,
+    native: { requested: false, platform: null, status: 'NOT_REQUESTED' },
+    redactionValidated: true, postgresRace: { passed: 2, total: 2, failed: 0 },
+    cleanupStatuses: Object.fromEntries(CLEANUP_STATUS_KEYS.map((key) => [key, 0])),
+  }), { mode: 0o600 });
+  return { root, metadata, receipt: path.join(root, 'receipt.json') };
+}
+
+function addNativeEvidence(state) {
+  const simulator = { schemaVersion: 1, runNonce: 'a'.repeat(32), udid: 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE', name: 'Neryth-Mobile-E2E-aaaaaaaaaaaa', runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-26-1' };
+  const digest = 'd'.repeat(64);
+  const operationIds = Array.from({ length: 7 }, (_value, index) => `durable-operation-${index + 1}`);
+  fs.writeFileSync(path.join(state.root, 'native-summary.json'), JSON.stringify({
+    schemaVersion: 1, status: 'PASS', sourceCommit: 'b'.repeat(40), platform: 'IOS_SIMULATOR',
+    application: { bundleIdentifier: 'com.neryth.cmms', configuration: 'Debug', embeddedBundle: true, binarySha256: digest, jsBundleSha256: digest, privacyManifestSha256: digest },
+    simulator, boundaries: { airplaneModeClaimed: false, biometricAuthenticationClaimed: false, plaintextCameraCacheEmpty: true, transportMarkerCleared: true },
+    cameraFixture: { sourceSha256: digest, expectedSanitizedSha256: digest, exifExpected: false },
+  }));
+  fs.writeFileSync(path.join(state.root, 'native-db-verification.json'), JSON.stringify({
+    schemaVersion: 1, status: 'PASS', operations: { applied: 7, uniqueMutations: 7 }, checklist: { revisions: 3 },
+    meter: { reading: 101, appendCount: 1 }, attachment: { state: 'AVAILABLE', scannerStatus: 'CLEAN', exifPresent: false, sha256: digest },
+    audit: {
+      applied: 7, changeEvents: 21, distinctChangeOperationIds: 7,
+      expectedOperationIds: operationIds, observedOperationIds: operationIds,
+      multiplicities: Object.fromEntries(operationIds.map((operationId) => [operationId, 3])),
+    },
+  }));
+  fs.writeFileSync(path.join(state.root, 'simulator.json'), JSON.stringify(simulator));
+  fs.writeFileSync(path.join(state.root, 'simulator-cleanup.json'), JSON.stringify({ ...simulator, status: 'DELETED' }));
+  fs.writeFileSync(path.join(state.root, 'generated-ios-cleanup.json'), JSON.stringify({ status: 'DELETED' }));
+  fs.writeFileSync(path.join(state.root, 'xcode-build-settings.redacted.log'), 'settings\n');
+  fs.writeFileSync(path.join(state.root, 'ios-final.png'), 'png\n');
+  for (const [stage, flow] of [
+    ['offline', 'P0 offline submit'],
+    ['relaunch', 'P0 durable relaunch recovery'],
+    ['reconnect', 'P0 reconnect to immutable applied receipt'],
+  ]) {
+    const xml = path.join(state.root, `maestro-${stage}.xml`);
+    fs.writeFileSync(xml, `<testsuites><testsuite name="${flow}" tests="1" failures="0" errors="0" skipped="0"><testcase name="${flow}"/></testsuite></testsuites>\n`);
+    writeMaestroJunitSummary(xml, path.join(state.root, `maestro-${stage}-summary.json`), flow);
+  }
+  const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+  const config = path.join(state.root, 'config.json');
+  fs.writeFileSync(config, '{"schemaVersion":1,"nativePlatform":"IOS_SIMULATOR"}\n');
+  metadata.configSha256 = sha256(fs.readFileSync(config));
+  metadata.native = { requested: true, platform: 'IOS_SIMULATOR', status: 'PASS' };
+  fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+}
+
+function addAndroidNativeEvidence(state) {
+  const digest = 'd'.repeat(64);
+  const runNonce = 'a'.repeat(32);
+  const port = 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 65) * 2);
+  const serial = `emulator-${port}`;
+  const avdName = `neryth_e2e_${runNonce}_phone`;
+  const runRoot = `/private/tmp/neryth-mobile-e2e.${runNonce}`;
+  const avdHome = `${runRoot}/android-avd`;
+  const operationIds = Array.from({ length: 7 }, (_value, index) => `durable-operation-${index + 1}`);
+  const write = (name, value) => fs.writeFileSync(
+    path.join(state.root, name),
+    typeof value === 'string' ? value : JSON.stringify(value),
+    { mode: 0o600 },
+  );
+  const config = path.join(state.root, 'config.json');
+  fs.writeFileSync(config, JSON.stringify({ schemaVersion: 1, nativePlatform: 'ANDROID_EMULATOR', gatewayPort: 43001 }));
+  write('android-emulator.json', {
+    schemaVersion: 1, runNonce, runRoot, serial, port, avdName, avdHome,
+    avdPath: `${avdHome}/${avdName}.avd`,
+    sdkRoot: '/opt/homebrew/share/android-commandlinetools',
+    adbBinary: '/opt/homebrew/share/android-commandlinetools/platform-tools/adb',
+    emulatorBinary: '/opt/homebrew/share/android-commandlinetools/emulator/emulator',
+    emulatorPid: 12345, emulatorProcessIdentity: digest, adbServerOwned: false,
+  });
+  write('android-emulator-cleanup.json', {
+    status: 'DELETED', runNonce, serial, avdName, adbServer: 'PRESERVED',
+  });
+  write('generated-android-cleanup.json', {
+    status: 'DELETED', runNonce, relativePath: 'mobile/android',
+  });
+  write('android-sdk-inventory.json', {
+    schemaVersion: 1,
+    sdkRoot: '/opt/homebrew/share/android-commandlinetools',
+    entries: [
+      ['platforms;android-36', '2'],
+      ['build-tools;36.0.0', '36.0.0'],
+      ['system-images;android-36;google_apis;arm64-v8a', '7'],
+      ['ndk;27.1.12297006', '27.1.12297006'],
+      ['cmake;3.30.5', '3.30.5'],
+    ].map(([packageId, revision]) => ({ packageId, revision, sourcePropertiesSha256: digest })),
+  });
+  write('android-native-libs-sha256.json', {
+    schemaVersion: 1,
+    libraries: [{
+      path: 'lib/arm64-v8a/libneryth.so', abi: 'arm64-v8a',
+      uncompressedSize: 4096, sha256: digest,
+    }],
+  });
+  write('android-debug-manifest.xml', '<manifest package="com.neryth.cmms"><application android:debuggable="true" android:usesCleartextTraffic="false" /></manifest>\n');
+  write('android-release-manifest.xml', '<manifest package="com.neryth.cmms"><application android:debuggable="false" android:usesCleartextTraffic="false" /></manifest>\n');
+  write('android-debug-network-security.xml', '<network-security-config><base-config cleartextTrafficPermitted="false"><trust-anchors><certificates src="system" /></trust-anchors></base-config><debug-overrides><trust-anchors><certificates src="@raw/neryth_e2e_ca" /></trust-anchors></debug-overrides></network-security-config>\n');
+  write('android-release-network-security.xml', '<network-security-config><base-config cleartextTrafficPermitted="false"><trust-anchors><certificates src="system" /></trust-anchors></base-config></network-security-config>\n');
+  write('android-adb-reverse.txt', `${serial} tcp:43001 tcp:43001\n`);
+  write('android-avd-config.ini', 'hw.device.name=pixel_8\n');
+  write('android-final.png', 'png\n');
+  const caKey = path.join(state.root, 'android-debug-ca.key');
+  execFileSync('openssl', [
+    'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-sha256', '-days', '1',
+    '-subj', '/CN=Neryth receipt test CA', '-addext', 'basicConstraints=critical,CA:TRUE',
+    '-keyout', caKey, '-out', path.join(state.root, 'android-debug-ca.crt'),
+  ], { stdio: 'ignore' });
+  fs.rmSync(caKey);
+  const caBytes = fs.readFileSync(path.join(state.root, 'android-debug-ca.crt'));
+  const caFingerprint = new crypto.X509Certificate(caBytes).fingerprint256.replaceAll(':', '').toLowerCase();
+  for (const [stage, flow] of [
+    ['offline', 'P0 offline submit'],
+    ['relaunch', 'P0 durable relaunch recovery'],
+    ['reconnect', 'P0 reconnect to immutable applied receipt'],
+  ]) {
+    const xml = path.join(state.root, `maestro-${stage}.xml`);
+    fs.writeFileSync(xml, `<testsuites><testsuite name="${flow}" tests="1" failures="0" errors="0" skipped="0"><testcase name="${flow}"/></testsuite></testsuites>\n`);
+    writeMaestroJunitSummary(xml, path.join(state.root, `maestro-${stage}-summary.json`), flow);
+  }
+  write('native-db-verification.json', {
+    schemaVersion: 1, status: 'PASS', operations: { applied: 7, uniqueMutations: 7 },
+    checklist: { revisions: 3 }, meter: { reading: 101, appendCount: 1 },
+    attachment: { state: 'AVAILABLE', scannerStatus: 'CLEAN', exifPresent: false, sha256: digest },
+    audit: {
+      applied: 7, changeEvents: 21, distinctChangeOperationIds: 7,
+      expectedOperationIds: operationIds, observedOperationIds: operationIds,
+      multiplicities: Object.fromEntries(operationIds.map((operationId) => [operationId, 3])),
+    },
+  });
+  write('native-summary.json', {
+    schemaVersion: 1, status: 'PASS', sourceCommit: 'b'.repeat(40), platform: 'ANDROID_EMULATOR',
+    application: {
+      package: 'com.neryth.cmms', configuration: 'Debug', embeddedBundle: true,
+      nativeAbis: ['arm64-v8a'],
+      apkSha256: digest, jsBundleSha256: digest, jsBundleBytes: 4 * 1024 * 1024,
+      manifestSha256: sha256(fs.readFileSync(path.join(state.root, 'android-debug-manifest.xml'))),
+      networkSecurityConfigSha256: sha256(fs.readFileSync(path.join(state.root, 'android-debug-network-security.xml'))),
+      nativeLibrariesInventorySha256: sha256(fs.readFileSync(path.join(state.root, 'android-native-libs-sha256.json'))),
+    },
+    emulator: {
+      serial, name: avdName, port, api: 36, abi: 'arm64-v8a', owned: true,
+      configSha256: sha256(fs.readFileSync(path.join(state.root, 'android-avd-config.ini'))),
+    },
+    toolchain: {
+      androidSdkRoot: '/opt/homebrew/share/android-commandlinetools',
+      androidSdkInventorySha256: sha256(fs.readFileSync(path.join(state.root, 'android-sdk-inventory.json'))),
+      maestro: '2.8.0', javaMajor: 17, node: '22.13.0',
+    },
+    debugTrust: {
+      cleartext: false, userCaTrusted: false,
+      runCaResourceSha256: sha256(caBytes), runCaFingerprintSha256: caFingerprint,
+    },
+    releaseBoundary: {
+      nonStoreBoundaryOnly: true, releaseCredentialClaimed: false, cleartext: false, debugCaPresent: false,
+      manifestSha256: sha256(fs.readFileSync(path.join(state.root, 'android-release-manifest.xml'))),
+      networkSecurityConfigSha256: sha256(fs.readFileSync(path.join(state.root, 'android-release-network-security.xml'))),
+      jsBundleSha256: digest, apkSha256: digest, aabSha256: digest,
+    },
+    connectivity: {
+      gatewayHost: '127.0.0.1',
+      reverseReceiptSha256: sha256(fs.readFileSync(path.join(state.root, 'android-adb-reverse.txt'))),
+    },
+    cameraFixture: { sourceSha256: digest, expectedSanitizedSha256: digest, exifExpected: false },
+    boundaries: {
+      airplaneModeClaimed: false, biometricAuthenticationClaimed: false, physicalCameraClaimed: false,
+      plaintextCameraCacheEmpty: true, transportMarkerCleared: true,
+      finalScreenshotSha256: sha256(fs.readFileSync(path.join(state.root, 'android-final.png'))),
+    },
+  });
+  const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+  metadata.configSha256 = sha256(fs.readFileSync(config));
+  metadata.native = { requested: true, platform: 'ANDROID_EMULATOR', status: 'PASS' };
+  fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+}
+
+test('Maestro JUnit parser rejects zero-test, errored and text-decoy false greens', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-maestro-junit-'));
+  try {
+    for (const [name, xml] of [
+      ['zero', '<testsuite name="flow" tests="0" failures="0" errors="0" skipped="0"></testsuite>'],
+      ['error', '<testsuite name="flow" tests="1" failures="0" errors="1" skipped="0"><testcase name="flow"/></testsuite>'],
+      ['decoy', '<testsuite name="flow" tests="1" failures="1" errors="0" skipped="0"><testcase name="flow">failures="0"</testcase></testsuite>'],
+      ['failure-node-zero-counter', '<testsuite name="flow" tests="1" failures="0" errors="0" skipped="0"><testcase name="flow"><failure message="boom"/></testcase></testsuite>'],
+      ['skipped-node-zero-counter', '<testsuite name="flow" tests="1" failures="0" errors="0" skipped="0"><testcase name="flow"><skipped/></testcase></testsuite>'],
+      ['error-node-zero-counter', '<testsuite name="flow" tests="1" failures="0" errors="0" skipped="0"><testcase name="flow"><error>boom</error></testcase></testsuite>'],
+      ['suite-name-only', '<testsuite name="flow" tests="1" failures="0" errors="0" skipped="0"><testcase name="different executed testcase"/></testsuite>'],
+      ['counter-without-node', '<testsuite name="flow" tests="1" failures="1" errors="0" skipped="0"><testcase name="flow"/></testsuite>'],
+    ]) {
+      const input = path.join(root, `${name}.xml`);
+      fs.writeFileSync(input, xml);
+      assert.throws(() => writeMaestroJunitSummary(input, path.join(root, `${name}.json`), 'flow'));
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('Maestro JUnit parser binds the expected flow to an actual clean testcase', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-maestro-structural-'));
+  try {
+    const input = path.join(root, 'pass.xml');
+    const output = path.join(root, 'summary.json');
+    fs.writeFileSync(input, '<testsuites><testsuite name="container" tests="1" failures="0" errors="0" skipped="0"><testcase name="P0 offline submit"></testcase></testsuite></testsuites>');
+    const result = writeMaestroJunitSummary(input, output, 'P0 offline submit');
+    assert.equal(result.tests, 1);
+    assert.equal(result.status, 'PASS');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('canonical receipt binds all artifacts and exact source commit', () => {
+  const state = fixture();
+  try {
+    createReceipt(state.metadata, state.root, state.receipt);
+    assert.equal(validateReceipt(state.receipt, state.root, 'b'.repeat(40), true).status, 'PASS');
+    fs.appendFileSync(path.join(state.root, 'verification.json'), 'tampered');
+    assert.throws(() => validateReceipt(state.receipt, state.root, 'b'.repeat(40), true), /hashes/);
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('native receipt binds app, simulator, Maestro, database convergence and owned cleanup evidence', () => {
+  const state = fixture();
+  try {
+    addNativeEvidence(state);
+    createReceipt(state.metadata, state.root, state.receipt);
+    assert.equal(validateReceipt(state.receipt, state.root, 'b'.repeat(40), true).native.status, 'PASS');
+    const database = JSON.parse(fs.readFileSync(path.join(state.root, 'native-db-verification.json'), 'utf8'));
+    database.operations.uniqueMutations = 6;
+    fs.writeFileSync(path.join(state.root, 'native-db-verification.json'), JSON.stringify(database));
+    assert.throws(() => validateReceipt(state.receipt, state.root, 'b'.repeat(40), true), /hashes|Native receipt/);
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('Android receipt rejects arbitrary package hashes without retained package-derived scan evidence', () => {
+  const state = fixture();
+  try {
+    addAndroidNativeEvidence(state);
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /android-(?:debug|release)-scan|package/i);
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('receipt rejects missing AAB evidence and oversized release packages before validation', () => {
+  const state = fixture();
+  try {
+    fs.writeFileSync(path.join(state.root, 'android-release-scan.json'), '{}');
+    fs.writeFileSync(path.join(state.root, 'neryth-release-boundary.apk'), 'PK');
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /incomplete/);
+    fs.writeFileSync(path.join(state.root, 'neryth-release-boundary.aab'), 'PK');
+    fs.truncateSync(path.join(state.root, 'neryth-release-boundary.apk'), (192 * 1024 * 1024) + 1);
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /bounded size/);
+    fs.truncateSync(path.join(state.root, 'neryth-release-boundary.apk'), 180 * 1024 * 1024);
+    fs.truncateSync(path.join(state.root, 'neryth-release-boundary.aab'), 109 * 1024 * 1024);
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /aggregate size/);
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('receipt requires complete bounded Debug bundle evidence before native validation', () => {
+  const state = fixture();
+  try {
+    fs.writeFileSync(path.join(state.root, 'android-debug-scan.json'), '{}');
+    fs.writeFileSync(path.join(state.root, 'neryth-debug.apk'), 'PK');
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /incomplete/);
+    fs.writeFileSync(path.join(state.root, 'index.android.bundle'), 'bundle');
+    fs.truncateSync(path.join(state.root, 'index.android.bundle'), (32 * 1024 * 1024) + 1);
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /bounded size/);
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('failed Android receipt binds pre-AVD ABSENT cleanup and forbids it for PASS', () => {
+  const state = fixture();
+  try {
+    const runNonce = 'a'.repeat(32);
+    const port = 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 65) * 2);
+    const config = path.join(state.root, 'config.json');
+    fs.writeFileSync(config, JSON.stringify({
+      schemaVersion: 1, nativePlatform: 'ANDROID_EMULATOR',
+    }));
+    fs.writeFileSync(path.join(state.root, 'android-emulator-cleanup.json'), JSON.stringify({
+      status: 'ABSENT', runNonce,
+      avdName: `neryth_e2e_${runNonce}_phone`, serial: `emulator-${port}`,
+      adbServer: 'NOT_STARTED',
+    }));
+    const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+    metadata.status = 'FAILED';
+    metadata.primaryPhase = 'native-device';
+    metadata.configSha256 = sha256(fs.readFileSync(config));
+    metadata.native = { requested: true, platform: 'ANDROID_EMULATOR', status: 'FAILED' };
+    fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+    createReceipt(state.metadata, state.root, state.receipt);
+    assert.equal(validateReceipt(state.receipt, state.root, 'b'.repeat(40)).status, 'FAILED');
+
+    fs.rmSync(state.receipt);
+    metadata.status = 'PASS';
+    metadata.primaryPhase = 'complete';
+    metadata.native.status = 'PASS';
+    fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+    assert.throws(
+      () => createReceipt(state.metadata, state.root, state.receipt),
+      /ABSENT Android cleanup evidence is forbidden/,
+    );
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('FAILED Android camera discovery receipt binds a nonzero CLEAN EXIF-free DB hash and never passes', () => {
+  const state = fixture();
+  try {
+    addAndroidNativeEvidence(state);
+    const summaryPath = path.join(state.root, 'native-summary.json');
+    const databasePath = path.join(state.root, 'native-db-verification.json');
+    const summary = JSON.parse(fs.readFileSync(summaryPath, 'utf8'));
+    summary.status = 'EXPECTED_HASH_UNPINNED';
+    summary.cameraFixture.expectedSanitizedSha256 = '0'.repeat(64);
+    fs.writeFileSync(summaryPath, JSON.stringify(summary));
+    const database = JSON.parse(fs.readFileSync(databasePath, 'utf8'));
+    database.status = 'EXPECTED_HASH_UNPINNED';
+    fs.writeFileSync(databasePath, JSON.stringify(database));
+    const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+    metadata.status = 'FAILED';
+    metadata.primaryPhase = 'native-camera-hash-unpinned';
+    metadata.native.status = 'FAILED';
+    fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+    createReceipt(state.metadata, state.root, state.receipt);
+    const receipt = validateReceipt(state.receipt, state.root, 'b'.repeat(40));
+    assert.equal(receipt.status, 'FAILED');
+    assert.equal(database.attachment.sha256, 'd'.repeat(64));
+    assert.throws(() => validateReceipt(state.receipt, state.root, 'b'.repeat(40), true), /not PASS/);
+
+    for (const mutate of [
+      (hostile) => { hostile.postgresRace = { passed: 0, total: 0, failed: 1 }; },
+      (hostile) => { hostile.cleanupStatuses.nativeDevice = 1; },
+      (hostile) => { hostile.redactionValidated = false; },
+    ]) {
+      fs.rmSync(state.receipt, { force: true });
+      const hostile = structuredClone(metadata);
+      mutate(hostile);
+      fs.writeFileSync(state.metadata, JSON.stringify(hostile));
+      assert.throws(
+        () => createReceipt(state.metadata, state.root, state.receipt),
+        /camera hash diagnostic evidence is not exact|PostgreSQL proof is not the authoritative/,
+      );
+    }
+    fs.rmSync(state.receipt, { force: true });
+    fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+    fs.rmSync(path.join(state.root, 'postgres-race.json'));
+    assert.throws(
+      () => createReceipt(state.metadata, state.root, state.receipt),
+      /Required native receipt artifact is unsafe: postgres-race\.json/,
+    );
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('Android camera discovery status is rejected outside its exact FAILED phase', () => {
+  const state = fixture();
+  try {
+    addAndroidNativeEvidence(state);
+    const summaryPath = path.join(state.root, 'native-summary.json');
+    const databasePath = path.join(state.root, 'native-db-verification.json');
+    const summary = JSON.parse(fs.readFileSync(summaryPath, 'utf8'));
+    summary.status = 'EXPECTED_HASH_UNPINNED';
+    summary.cameraFixture.expectedSanitizedSha256 = '0'.repeat(64);
+    fs.writeFileSync(summaryPath, JSON.stringify(summary));
+    const database = JSON.parse(fs.readFileSync(databasePath, 'utf8'));
+    database.status = 'EXPECTED_HASH_UNPINNED';
+    fs.writeFileSync(databasePath, JSON.stringify(database));
+    const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+    metadata.status = 'FAILED';
+    metadata.primaryPhase = 'native-database-verified';
+    metadata.native.status = 'FAILED';
+    fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /lacks its exact FAILED receipt phase/);
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('native receipt rejects incomplete or duplicate operation-to-change-event coverage', () => {
+  for (const mutate of [
+    (audit) => { audit.observedOperationIds = audit.observedOperationIds.slice(0, 6); audit.distinctChangeOperationIds = 6; },
+    (audit) => { audit.observedOperationIds[6] = audit.observedOperationIds[0]; },
+    (audit) => { audit.multiplicities[audit.expectedOperationIds[0]] = 2; audit.changeEvents = 20; },
+  ]) {
+    const state = fixture();
+    try {
+      addNativeEvidence(state);
+      const file = path.join(state.root, 'native-db-verification.json');
+      const database = JSON.parse(fs.readFileSync(file, 'utf8'));
+      mutate(database.audit);
+      fs.writeFileSync(file, JSON.stringify(database));
+      assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /Native receipt/);
+    } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+  }
+});
+
+test('receipt refuses PASS without exact PostgreSQL 2/2 and rejects a dirty metadata mutation', () => {
+  const state = fixture();
+  try {
+    const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+    metadata.postgresRace = { passed: 1, total: 2, failed: 1 };
+    fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /release contract|authoritative exact 2\/2/);
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('receipt can never claim PASS for any owned cleanup failure class', () => {
+  for (const cleanupKey of CLEANUP_STATUS_KEYS) {
+    const state = fixture();
+    try {
+      const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+      metadata.cleanupStatuses[cleanupKey] = 1;
+      fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+      assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /release contract/);
+      assert.equal(fs.existsSync(state.receipt), false);
+    } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+  }
+});
+
+test('receipt creation rejects every missing cleanup key plus extra and non-integer statuses', () => {
+  for (const cleanupKey of CLEANUP_STATUS_KEYS) {
+    const state = fixture();
+    try {
+      const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+      delete metadata.cleanupStatuses[cleanupKey];
+      fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+      assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /cleanup status schema/);
+    } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+  }
+  for (const mutation of [
+    (statuses) => { statuses.unexpected = 0; },
+    (statuses) => { statuses.process = 0.5; },
+  ]) {
+    const state = fixture();
+    try {
+      const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+      mutation(metadata.cleanupStatuses);
+      fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+      assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /cleanup status schema/);
+    } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+  }
+});
+
+test('receipt validation rejects self-consistently tampered missing and extra cleanup keys', () => {
+  for (const mutation of [
+    (statuses) => { delete statuses.scope; },
+    (statuses) => { statuses.unexpected = 0; },
+  ]) {
+    const state = fixture();
+    try {
+      createReceipt(state.metadata, state.root, state.receipt);
+      const receipt = JSON.parse(fs.readFileSync(state.receipt, 'utf8'));
+      mutation(receipt.cleanupStatuses);
+      const { receiptSha256: _discarded, ...body } = receipt;
+      receipt.receiptSha256 = sha256(canonical(body));
+      fs.writeFileSync(state.receipt, JSON.stringify(receipt));
+      assert.throws(
+        () => validateReceipt(state.receipt, state.root, 'b'.repeat(40), true),
+        /cleanup status schema/,
+      );
+    } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+  }
+});
+
+test('mutating either protected device sentinel breaks the receipt scope proof', () => {
+  for (const deviceKey of ['otherDevice', 'decoyDevice']) {
+    const state = fixture();
+    try {
+      const protectedState = {
+        otherDevice: { id: 'other-device', isActive: true, revokedAt: null },
+        decoyDevice: { id: 'decoy-device', isActive: true, revokedAt: null },
+      };
+      fs.writeFileSync(path.join(state.root, 'scope-before.json'), `${JSON.stringify(protectedState)}\n`);
+      const mutated = structuredClone(protectedState);
+      mutated[deviceKey].isActive = false;
+      mutated[deviceKey].revokedAt = '2026-08-10T00:00:00.000Z';
+      fs.writeFileSync(path.join(state.root, 'scope-after.json'), `${JSON.stringify(mutated)}\n`);
+      const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+      metadata.scopeDigestSha256 = sha256(fs.readFileSync(path.join(state.root, 'scope-before.json')));
+      fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+      assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /cross-scope state digest/);
+    } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+  }
+});
+
+test('self-hashed FAILED receipt preserves primary and cleanup diagnosis before PostgreSQL proof', () => {
+  const state = fixture();
+  try {
+    fs.rmSync(path.join(state.root, 'postgres-race.json'));
+    const metadata = JSON.parse(fs.readFileSync(state.metadata, 'utf8'));
+    metadata.status = 'FAILED';
+    metadata.primaryPhase = 'runtime-ready';
+    metadata.cleanupPhase = 'complete';
+    metadata.postgresRace = { passed: 0, total: 0, failed: 1 };
+    fs.writeFileSync(state.metadata, JSON.stringify(metadata));
+    createReceipt(state.metadata, state.root, state.receipt);
+    const receipt = validateReceipt(state.receipt, state.root, 'b'.repeat(40));
+    assert.equal(receipt.status, 'FAILED');
+    assert.equal(receipt.primaryPhase, 'runtime-ready');
+    assert.equal(receipt.cleanupPhase, 'complete');
+    assert.throws(() => validateReceipt(state.receipt, state.root, 'b'.repeat(40), true), /not PASS/);
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
+test('PostgreSQL summary accepts exactly 2/2 and fails closed otherwise', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-pg-receipt-'));
+  try {
+    const input = path.join(root, 'vitest.json');
+    fs.writeFileSync(input, JSON.stringify({ success: true, numTotalTests: 2, numPassedTests: 2, numFailedTests: 0 }));
+    const output = path.join(root, 'summary.json');
+    assert.equal(writePostgresRaceSummary(input, output).passed, 2);
+    const failed = path.join(root, 'failed.json');
+    fs.writeFileSync(failed, JSON.stringify({ success: true, numTotalTests: 1, numPassedTests: 1, numFailedTests: 0 }));
+    assert.throws(() => writePostgresRaceSummary(failed, path.join(root, 'bad.json')), /exactly 2\/2/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('scope verification finalizes exactly once after the runner proof', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-scope-finalize-'));
+  try {
+    const file = path.join(root, 'verification.json');
+    fs.writeFileSync(file, JSON.stringify({ isolation: { unchangedScopeDigest: 'PENDING_RUNNER' } }), { mode: 0o600 });
+    assert.equal(finalizeScopeVerification(file).isolation.unchangedScopeDigest, 'PASS');
+    assert.throws(() => finalizeScopeVerification(file), /not pending/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('source inventory refuses a dirty tree and detects committed source mutation', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-source-receipt-'));
+  const sourceFiles = [
+    'backend/package.json', 'backend/prisma/mobile-e2e-fixture.ts',
+    'backend/src/__tests__/integration/mobile-push-revocation.postgres.test.ts',
+    'backend/src/__tests__/mobileE2eFixtureContract.test.ts',
+    'backend/src/services/mobileAttachmentRuntime.ts', 'backend/src/services/mobileAttachmentRuntime.test.ts',
+    'backend/src/services/mobileAttachmentService.ts', 'backend/src/services/mobileE2eAttachmentProvider.ts',
+    'backend/src/services/mobileE2eAttachmentProvider.test.ts', 'scripts/mobile-e2e/test.sh',
+  ];
+  try {
+    for (const relativePath of sourceFiles) {
+      const absolute = path.join(root, relativePath);
+      fs.mkdirSync(path.dirname(absolute), { recursive: true });
+      fs.writeFileSync(absolute, `${relativePath}\n`);
+    }
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    execFileSync('git', ['add', '.'], { cwd: root });
+    execFileSync('git', ['-c', 'user.name=Neryth E2E', '-c', 'user.email=e2e@neryth.test', 'commit', '-qm', 'fixture'], { cwd: root });
+    const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+    const tree = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { cwd: root, encoding: 'utf8' }).trim();
+    const inventory = `${root}.inventory.json`;
+    captureSourceInventory({
+      repository: root, output: inventory, commit, tree,
+      pgImage: `sha256:${'1'.repeat(64)}`, redisImage: `sha256:${'2'.repeat(64)}`,
+    });
+    const target = path.join(root, sourceFiles[0]);
+    const committedBytes = fs.readFileSync(target);
+    execFileSync('git', ['update-index', '--assume-unchanged', sourceFiles[0]], { cwd: root });
+    fs.writeFileSync(target, Buffer.from(committedBytes.toString().replace('backend', 'BACKEND')));
+    assert.equal(execFileSync('git', ['status', '--porcelain=v1'], { cwd: root, encoding: 'utf8' }), '');
+    assert.throws(() => verifySourceInventory({
+      repository: root, inventory, commit, tree,
+      pgImage: `sha256:${'1'.repeat(64)}`, redisImage: `sha256:${'2'.repeat(64)}`,
+    }), /assume-unchanged|committed HEAD blob/);
+    execFileSync('git', ['update-index', '--no-assume-unchanged', sourceFiles[0]], { cwd: root });
+    fs.writeFileSync(target, committedBytes);
+
+    execFileSync('git', ['update-index', '--skip-worktree', sourceFiles[0]], { cwd: root });
+    fs.appendFileSync(target, 'hidden-skip-worktree\n');
+    assert.equal(execFileSync('git', ['status', '--porcelain=v1'], { cwd: root, encoding: 'utf8' }), '');
+    assert.throws(() => assertCleanRepository(root), /skip-worktree/);
+    execFileSync('git', ['update-index', '--no-skip-worktree', sourceFiles[0]], { cwd: root });
+    fs.writeFileSync(target, committedBytes);
+
+    fs.appendFileSync(target, 'staged-tree-drift\n');
+    execFileSync('git', ['add', sourceFiles[0]], { cwd: root });
+    assert.throws(() => assertCleanRepository(root), /staged index tree drift/);
+    execFileSync('git', ['reset', '-q', 'HEAD', '--', sourceFiles[0]], { cwd: root });
+    fs.writeFileSync(target, committedBytes);
+
+    fs.appendFileSync(target, 'mutation\n');
+    assert.throws(() => assertCleanRepository(root), /clean committed worktree/);
+    assert.throws(() => verifySourceInventory({
+      repository: root, inventory, commit, tree,
+      pgImage: `sha256:${'1'.repeat(64)}`, redisImage: `sha256:${'2'.repeat(64)}`,
+    }), /clean committed worktree/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(`${root}.inventory.json`, { force: true });
+  }
+});

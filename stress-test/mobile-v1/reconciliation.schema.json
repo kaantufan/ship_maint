@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neryth.example/schemas/mobile-load-reconciliation-v1.json",
+  "title": "Neryth Mobile V1 distributed load reconciliation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "runId",
+    "profile",
+    "collectorComplete",
+    "sessionTarget",
+    "reconnectsPerMinute",
+    "durationMinutes",
+    "websocketAccepted",
+    "subscribeAcks",
+    "reconnectWebsocketAccepted",
+    "reconnectSubscribeAcks",
+    "reconnectExpectedDeliveries",
+    "expectedDeliveries",
+    "observedUniqueDeliveries",
+    "duplicateDeliveries",
+    "crossScopeDeliveries",
+    "scopeViolations",
+    "unexpectedRealtimeEvents",
+    "unexpectedResponses",
+    "malformedBackpressure",
+    "droppedIterations",
+    "dnsResolutionReceipt",
+    "collectorEvidence",
+    "collectorProvenance",
+    "steadyIntervalStartMs",
+    "steadyIntervalEndMs",
+    "peakSessionSockets",
+    "steadySessionSocketsMin",
+    "steadySessionSocketsMax",
+    "peakReconnectSockets",
+    "segmentSummaries"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "runId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{7,127}$" },
+    "profile": { "const": "distributed" },
+    "collectorComplete": { "const": true },
+    "sessionTarget": { "const": 25000 },
+    "reconnectsPerMinute": { "const": 5000 },
+    "durationMinutes": { "const": 15 },
+    "websocketAccepted": { "type": "integer", "minimum": 100000 },
+    "subscribeAcks": { "type": "integer", "minimum": 100000 },
+    "reconnectWebsocketAccepted": { "type": "integer", "minimum": 75000 },
+    "reconnectSubscribeAcks": { "type": "integer", "minimum": 75000 },
+    "reconnectExpectedDeliveries": { "type": "integer", "minimum": 75000 },
+    "expectedDeliveries": { "type": "integer", "minimum": 100000 },
+    "observedUniqueDeliveries": { "type": "integer", "minimum": 100000 },
+    "duplicateDeliveries": { "const": 0 },
+    "crossScopeDeliveries": { "const": 0 },
+    "scopeViolations": { "const": 0 },
+    "unexpectedRealtimeEvents": { "const": 0 },
+    "unexpectedResponses": { "const": 0 },
+    "malformedBackpressure": { "const": 0 },
+    "droppedIterations": { "const": 0 },
+    "dnsResolutionReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fileName", "sha256"],
+      "properties": {
+        "fileName": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{1,127}\\.json$" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "collectorEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fileName", "sha256"],
+      "properties": {
+        "fileName": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{1,127}\\.json$" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "collectorProvenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verificationState", "owner", "deploymentReceipt", "verificationReceipt"],
+      "properties": {
+        "verificationState": { "const": "EXTERNAL_MANUAL_VERIFIED" },
+        "owner": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{7,127}$" },
+        "deploymentReceipt": { "$ref": "#/$defs/digestFile" },
+        "verificationReceipt": { "$ref": "#/$defs/digestFile" }
+      }
+    },
+    "steadyIntervalStartMs": { "const": 30000 },
+    "steadyIntervalEndMs": { "const": 890000 },
+    "peakSessionSockets": { "type": "integer", "minimum": 25000 },
+    "steadySessionSocketsMin": { "const": 25000 },
+    "steadySessionSocketsMax": { "const": 25000 },
+    "peakReconnectSockets": { "type": "integer", "minimum": 0 },
+    "segmentSummaries": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["segmentId", "executionSegment", "executionSegmentSequence", "sourceCommit", "harnessContractSha256", "credentialConfigSha256", "dnsReceiptSha256", "k6VersionSha256", "targetOrigin", "protocolVersion", "reconnectPreallocatedVUs", "reconnectMaxVUs", "runIdentitySha256", "fileName", "sha256", "minWsAccepted", "minSubscribeAcks", "minRealtimeDeliveries", "minReconnectAttempts", "minRunDurationMinutes"],
+        "properties": {
+          "segmentId": { "type": "string", "pattern": "^[a-z][a-z0-9-]{2,31}$" },
+          "executionSegment": { "type": "string", "pattern": "^(?:0|(?:[1-9][0-9]*/[1-9][0-9]*)):(?:1|(?:[1-9][0-9]*/[1-9][0-9]*))$" },
+          "executionSegmentSequence": { "type": "string", "minLength": 3, "maxLength": 512 },
+          "sourceCommit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "harnessContractSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "credentialConfigSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "dnsReceiptSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "k6VersionSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "targetOrigin": { "type": "string", "format": "uri", "pattern": "^https://" },
+          "protocolVersion": { "const": "2" },
+          "reconnectPreallocatedVUs": { "type": "integer", "minimum": 1 },
+          "reconnectMaxVUs": { "type": "integer", "minimum": 1 },
+          "runIdentitySha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "fileName": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{1,127}\\.json$" },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "minWsAccepted": { "type": "integer", "minimum": 1 },
+          "minSubscribeAcks": { "type": "integer", "minimum": 1 },
+          "minRealtimeDeliveries": { "type": "integer", "minimum": 1 },
+          "minReconnectAttempts": { "type": "integer", "minimum": 1 },
+          "minRunDurationMinutes": { "type": "integer", "minimum": 15 }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "digestFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fileName", "sha256"],
+      "properties": {
+        "fileName": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{1,127}\\.json$" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    }
+  }
+}

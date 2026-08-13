@@ -1,0 +1,161 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { describe, expect, it, vi } from 'vitest';
+import {
+    assertNativeChangeEventOperationIds,
+    readNativeChangeEventsForRun,
+    resolveNativeAttachmentObjectPath,
+    validateNativeAttachmentHash,
+} from '../services/mobileE2eVerification';
+
+function uuid(runNonce: string) {
+    const bytes = crypto.createHash('sha256').update(`${runNonce}\u0000company`).digest().subarray(0, 16);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = bytes.toString('hex');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function validEnvironment(): NodeJS.ProcessEnv {
+    const nonce = 'a'.repeat(32);
+    return {
+        ...process.env,
+        NODE_ENV: 'development',
+        ALLOW_AUDIT_FIXTURE: 'NERYTH_DISPOSABLE_AUDIT',
+        NERYTH_MOBILE_E2E_MODE: 'NERYTH_DISPOSABLE_MOBILE_E2E',
+        NERYTH_MOBILE_E2E_RUN_NONCE: nonce,
+        AUDIT_COMPANY_ID: uuid(nonce),
+        AUDIT_USER_PASSWORD: 'disposable-password-Aa1!',
+        DATABASE_URL: 'postgresql://e2e:secret@127.0.0.1:55432/neryth_mobile_push_race_test',
+        AUDIT_DB_FINGERPRINT: 'b'.repeat(64),
+        NERYTH_MOBILE_E2E_MANIFEST: '/private/tmp/neryth-mobile-e2e.test/manifest.json',
+        NERYTH_MOBILE_E2E_STORAGE_ROOT: '/private/tmp/neryth-mobile-e2e.test/storage',
+        NERYTH_MOBILE_E2E_UPLOAD_HOSTNAME: 'neryth-e2e.local',
+        NERYTH_MOBILE_E2E_UPLOAD_ORIGIN: 'https://neryth-e2e.local:3443/',
+    };
+}
+
+function execute(change: NodeJS.ProcessEnv) {
+    return spawnSync(
+        process.execPath,
+        [path.resolve(__dirname, '../../node_modules/ts-node/dist/bin.js'), 'prisma/mobile-e2e-fixture.ts', 'create'],
+        { cwd: path.resolve(__dirname, '../..'), env: { ...validEnvironment(), ...change }, encoding: 'utf8', timeout: 10_000 },
+    );
+}
+
+describe('mobile E2E fixture environment contract', () => {
+    it.each([
+        ['production', { NODE_ENV: 'production' }, 'sentinels'],
+        ['sentinel', { ALLOW_AUDIT_FIXTURE: 'yes' }, 'sentinels'],
+        ['database host', { DATABASE_URL: 'postgresql://e2e:secret@db.internal:5432/neryth_mobile_push_race_test' }, 'loopback'],
+        ['database name', { DATABASE_URL: 'postgresql://e2e:secret@127.0.0.1:5432/neryth' }, 'loopback'],
+        ['company', { AUDIT_COMPANY_ID: crypto.randomUUID() }, 'run-owned'],
+        ['origin', { NERYTH_MOBILE_E2E_UPLOAD_ORIGIN: 'http://neryth-e2e.local:3443/' }, 'origin'],
+    ])('rejects unsafe %s configuration before database access', (_label, change, message) => {
+        const result = execute(change);
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain(message);
+        expect(result.stderr).not.toContain('Can\'t reach database server');
+    });
+
+    it('binds native change events to durable database operation IDs rather than wire opIds', () => {
+        const durable = [
+            { id: 'durable-operation-1', operationType: 'WORK_ORDER_START' },
+            { id: 'durable-operation-2', operationType: 'CHECKLIST_ITEM_CAS' },
+        ];
+        const event = (operationId: string | null, audienceType = 'FACILITY', audienceUserId: string | null = null) => (
+            { operationId, audienceType, audienceUserId }
+        );
+        const audienceUsers = { assigneeUserId: 'technician-1', requesterUserId: 'requester-1' };
+        expect(assertNativeChangeEventOperationIds(durable, [
+            event('durable-operation-1'),
+            event('durable-operation-1', 'ASSIGNEE', 'technician-1'),
+            event('durable-operation-1', 'REQUESTER', 'requester-1'),
+            event('durable-operation-2'),
+            event('durable-operation-2', 'ASSIGNEE', 'technician-1'),
+            event('durable-operation-2', 'REQUESTER', 'requester-1'),
+        ], audienceUsers)).toEqual({
+            totalEvents: 6,
+            expectedOperationIds: ['durable-operation-1', 'durable-operation-2'],
+            observedOperationIds: ['durable-operation-1', 'durable-operation-2'],
+            multiplicities: { 'durable-operation-1': 3, 'durable-operation-2': 3 },
+        });
+        for (const invalid of [
+            [event('durable-operation-1'), event('durable-operation-1', 'ASSIGNEE', 'technician-1')],
+            [event('durable-operation-1'), event('wire-op-id')],
+            [event('durable-operation-1'), event(null)],
+            [event('durable-operation-1'), event('durable-operation-1')],
+        ]) expect(() => assertNativeChangeEventOperationIds(durable, invalid, audienceUsers)).toThrow(/change feed/);
+    });
+
+    it('queries the complete native entity/time scope and exposes a foreign operation event to rejection', async () => {
+        const expected = [
+            { operationId: 'durable-operation-1', audienceType: 'FACILITY', audienceUserId: null },
+            { operationId: 'durable-operation-1', audienceType: 'ASSIGNEE', audienceUserId: 'technician-1' },
+            { operationId: 'durable-operation-1', audienceType: 'REQUESTER', audienceUserId: 'requester-1' },
+        ];
+        const injected = { operationId: 'foreign-operation', audienceType: 'FACILITY', audienceUserId: null };
+        const findMany = vi.fn(async (input: unknown) => {
+            expect(input).toMatchObject({ where: expect.not.objectContaining({ operationId: expect.anything() }) });
+            expect(input).toMatchObject({ where: {
+                companyId: 'company-1', facilityId: 'facility-1', changedAt: { gte: new Date(0) },
+                OR: expect.arrayContaining([{ entityType: 'WorkOrder', entityId: 'work-order-1' }]),
+            } });
+            return [...expected, injected];
+        });
+        const observed = await readNativeChangeEventsForRun({ mobileChangeEvent: { findMany } }, {
+            companyId: 'company-1', facilityId: 'facility-1', startedAt: new Date(0),
+            workOrderId: 'work-order-1', checklistItemIds: ['item-1', 'item-2', 'item-3'], assetId: 'part-1',
+        });
+        expect(observed).toContain(injected);
+        expect(() => assertNativeChangeEventOperationIds(
+            [{ id: 'durable-operation-1', operationType: 'WORK_ORDER_START' }], observed,
+            { assigneeUserId: 'technician-1', requesterUserId: 'requester-1' },
+        )).toThrow(/non-durable operation identity/);
+    });
+
+    it('resolves only real non-symlink attachment objects beneath the exact objects root', () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-native-objects-'));
+        try {
+            const nested = path.join(root, 'objects', 'company');
+            fs.mkdirSync(nested, { recursive: true });
+            const valid = path.join(nested, 'attachment.jpg');
+            fs.writeFileSync(valid, 'jpeg');
+            expect(resolveNativeAttachmentObjectPath(root, 'company/attachment.jpg')).toBe(fs.realpathSync(valid));
+            for (const key of ['', '../peer.jpg', '../../foreign', '/private/tmp/foreign', 'company/../attachment.jpg', 'company/%2e%2e/foreign']) {
+                expect(() => resolveNativeAttachmentObjectPath(root, key)).toThrow(/unsafe|escaped/);
+            }
+            const outside = path.join(root, 'outside');
+            fs.mkdirSync(outside);
+            fs.writeFileSync(path.join(outside, 'foreign.jpg'), 'foreign');
+            fs.symlinkSync(outside, path.join(root, 'objects', 'linked'));
+            expect(() => resolveNativeAttachmentObjectPath(root, 'linked/foreign.jpg')).toThrow(/symlink/);
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    it('allows camera hash discovery only for the exact disposable Android diagnostic boundary', () => {
+        const zero = '0'.repeat(64);
+        const actual = 'a'.repeat(64);
+        expect(validateNativeAttachmentHash({
+            expectedSha256: actual,
+            observedSha256: actual,
+            nativePlatform: 'ANDROID_EMULATOR',
+        })).toBe('PASS');
+        expect(validateNativeAttachmentHash({
+            expectedSha256: zero,
+            observedSha256: actual,
+            nativePlatform: 'ANDROID_EMULATOR',
+            discoverySentinel: 'NERYTH_DISPOSABLE_ANDROID_CAMERA_HASH_DISCOVERY',
+        })).toBe('EXPECTED_HASH_UNPINNED');
+        for (const input of [
+            { expectedSha256: zero, observedSha256: actual, nativePlatform: 'ANDROID_EMULATOR' },
+            { expectedSha256: zero, observedSha256: actual, nativePlatform: 'IOS_SIMULATOR', discoverySentinel: 'NERYTH_DISPOSABLE_ANDROID_CAMERA_HASH_DISCOVERY' },
+            { expectedSha256: 'b'.repeat(64), observedSha256: actual, nativePlatform: 'ANDROID_EMULATOR' },
+        ]) expect(() => validateNativeAttachmentHash(input)).toThrow(/not pinned|does not match/);
+    });
+});

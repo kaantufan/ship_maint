@@ -5,6 +5,7 @@
     "main": "dist/index.js",
     "scripts": {
         "prepare:shared": "tsc -p ../shared/tsconfig.json",
+        "postinstall": "npm run prepare:shared",
         "prebuild": "npm run prepare:shared",
         "pretest": "npm run prepare:shared",
         "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
@@ -21,6 +22,14 @@
         "test:fixture:fingerprint": "ts-node prisma/user-testing-fixture.ts fingerprint",
         "test:fixture:create": "ts-node prisma/user-testing-fixture.ts create",
         "test:fixture:cleanup": "ts-node prisma/user-testing-fixture.ts cleanup",
+        "mobile:e2e:fixture:fingerprint": "ts-node prisma/mobile-e2e-fixture.ts fingerprint",
+        "mobile:e2e:fixture:create": "ts-node prisma/mobile-e2e-fixture.ts create",
+        "mobile:e2e:fixture:cleanup": "ts-node prisma/mobile-e2e-fixture.ts cleanup",
+        "mobile:e2e:fixture:verify-zero": "ts-node prisma/mobile-e2e-fixture.ts verify-zero",
+        "mobile:e2e:fixture:scope-state": "ts-node prisma/mobile-e2e-fixture.ts scope-state",
+        "mobile:e2e:fixture:verify-native": "ts-node prisma/mobile-e2e-fixture.ts verify-native",
+        "mobile:e2e:fixture:prove-foreign-cleanup-rejection": "ts-node prisma/mobile-e2e-fixture.ts prove-foreign-cleanup-rejection",
+        "test:mobile-sync-hostile:postgres": "vitest run src/__tests__/integration/mobile-sync-hostile.postgres.test.ts",
         "verify:security": "ts-node scripts/security-verification.ts",
         "verify:security:verbose": "VERBOSE=1 ts-node scripts/security-verification.ts",
         "audit:work-order-assignees": "ts-node scripts/audit-work-order-assignees.ts",
@@ -113,6 +122,7 @@
         "dompurify": "3.4.13",
         "js-yaml": "4.3.1",
         "langsmith": "0.6.0",
+        "nanoid": "3.3.17",
         "uuid": "^11.1.1"
     },
     "engines": {

@@ -1,0 +1,160 @@
+{
+  "documentType": "codex-security.hardening-analysis",
+  "schemaVersion": "1.0",
+  "analysisId": "hardening_20260805_mobile_production_state_boundaries",
+  "sourceEvidence": {
+    "kind": "document_collection",
+    "label": "Neryth mobile production state-boundary source and task evidence",
+    "collectionSha256": "53bfb6356c0aa2b323f8a02deef547540a6542861fe7bf4c30820141d492574e",
+    "artifactCount": 8,
+    "sourceDrift": "present",
+    "targetRevision": "6f71179960bc596d4813c8be1217688943f249b1"
+  },
+  "assessment": {
+    "outcome": "opportunities_identified",
+    "summary": "Process-local realtime state, direct database pools, and uncommissioned shared storage/HA boundaries form one replica-sensitive mobile production hardening opportunity."
+  },
+  "constraints": {
+    "profile": "balanced",
+    "changeHorizons": ["incremental", "medium_term", "foundational"],
+    "nonNegotiables": [
+      "Company and facility isolation remain fail-closed at every asynchronous and replica boundary.",
+      "Backpressure cannot be reported as a successful durable acknowledgement.",
+      "Production attachment storage cannot fall back to replica-local disk.",
+      "Infrastructure implementation is outside this task."
+    ],
+    "assumptions": [
+      "No measured latency, memory, connection, Redis, database, queue, or object-storage budget was supplied.",
+      "Prisma 5.22 and the selected PgBouncer release require a dedicated compatibility rehearsal.",
+      "The 25,000-session and 5,000-reconnect-per-minute targets apply only to an isolated synthetic non-production environment until formally approved."
+    ]
+  },
+  "opportunities": [
+    {
+      "opportunityId": "mobile-production-state-boundaries",
+      "title": "Move mobile continuity state behind redundant scoped production boundaries",
+      "summary": "Align realtime delivery, rate/fairness limits, database pooling, queue execution, and attachment durability with a redundant mobile deployment.",
+      "diagnosis": "Observed process-local Socket.IO ownership and direct database pooling are coherent for one process but can fragment authorization-adjacent state and overload dependencies when replicas or reconnect volume increase.",
+      "evidence": [
+        { "claimType": "observed", "sourceKind": "source", "evidenceId": "E001", "path": "backend/src/socket/socketServer.ts", "claim": "Socket, principal, session, room, handshake, and concurrent-auth indexes are process-local in the inspected source." },
+        { "claimType": "observed", "sourceKind": "source", "evidenceId": "E002", "path": "backend/src/config/database.ts", "claim": "The inspected Prisma configuration opens a direct database pool." },
+        { "claimType": "observed", "sourceKind": "source", "evidenceId": "E003", "path": "backend/src/services/storageService.ts", "claim": "S3-compatible storage has a local fallback; production object-store commissioning is not proven." },
+        { "claimType": "observed", "sourceKind": "source", "evidenceId": "E004", "path": "backend/src/services/cacheInvalidator.ts", "claim": "Redis Pub/Sub distributes cache and revocation invalidation but is not a Socket.IO adapter boundary." },
+        { "claimType": "inferred", "sourceKind": "document", "evidenceId": "E006", "path": "docs/superpowers/plans/2026-08-04-neryth-mobile-v1-implementation.md", "claim": "Replica-safe shared boundaries and distributed failure tests are required before the stated capacity target can be supported." }
+      ],
+      "desiredInvariants": [
+        "Every replica and asynchronous consumer revalidates company, principal, facility, device, authorization version, and lease context.",
+        "Revocation and connection budgets apply across replicas within approved bounded intervals.",
+        "Overload returns explicit bounded backpressure and never false success.",
+        "Retry and failover produce zero cross-scope delivery and zero duplicate apply.",
+        "Attachment durability and integrity are independent of API replica."
+      ],
+      "proposalPath": "proposals/mobile-production-state-boundaries.md",
+      "options": [
+        {
+          "optionId": "single-replica",
+          "title": "Hardened single replica",
+          "kind": "baseline",
+          "summary": "Keep one process, enforce a measured pilot cap, require private object storage, and add bounded per-tenant backpressure.",
+          "diagramPaths": {
+            "before": "diagrams/mobile-production-state-boundaries-before.mmd",
+            "after": "diagrams/mobile-production-state-boundaries-single-replica-after.mmd"
+          },
+          "evidenceCoverage": [
+            { "evidenceId": "E001", "effect": "contains", "tacticalFixRequired": true, "rationale": "One process avoids cross-node fragmentation but remains a single failure/capacity boundary." },
+            { "evidenceId": "E002", "effect": "contains", "tacticalFixRequired": true, "rationale": "One bounded direct pool reduces connection multiplication without providing redundancy." },
+            { "evidenceId": "E003", "effect": "mitigates", "tacticalFixRequired": true, "rationale": "Production must reject local storage fallback." }
+          ],
+          "tradeoffs": [
+            { "dimension": "security", "direction": "improves", "confidence": "medium", "basis": "source-derived", "assessment": "Explicit pilot caps, per-tenant budgets, and private storage narrow overload and evidence ambiguity, but all authorization-adjacent live state remains in one process.", "validationPlan": "Run cross-scope, revocation, overload, attachment, and duplicate-apply tests below and above the approved cap." },
+            { "dimension": "performance", "direction": "neutral", "confidence": "low", "basis": "hypothetical", "assessment": "No new network hop is added, but the single process has an unknown ceiling.", "validationPlan": "Measure connection establishment, API latency, event-loop delay, CPU, and throughput against a fixed pilot workload." },
+            { "dimension": "memory", "direction": "neutral", "confidence": "low", "basis": "hypothetical", "assessment": "Fixed infrastructure memory stays low while socket/index memory grows in one process.", "validationPlan": "Measure peak RSS and bytes per authenticated idle/active socket through soak and reconnect tests." },
+            { "dimension": "reliability", "direction": "improves", "confidence": "low", "basis": "hypothetical", "assessment": "Fail-closed storage and bounded retries improve integrity, but process maintenance or crash disconnects all clients.", "validationPlan": "Kill the process during accepted and pending work and prove deterministic client recovery without false receipt." },
+            { "dimension": "operability", "direction": "improves", "confidence": "medium", "basis": "source-derived", "assessment": "Few components and explicit caps are easy to operate for a small pilot.", "validationPlan": "Rehearse cap change, tenant switch, alert, process recovery, and support runbook." },
+            { "dimension": "migration", "direction": "improves", "confidence": "high", "basis": "source-derived", "assessment": "The application topology stays stable and rollback is focused.", "validationPlan": "Deploy to a synthetic cohort, drain it, and confirm protocol-compatible rollback." }
+          ],
+          "residualRisks": ["Single process and direct pool remain failure/capacity boundaries.", "The stated production concurrency cannot be claimed."],
+          "implementationReadiness": {
+            "affectedComponents": ["backend/src/socket/socketServer.ts", "backend/src/config/database.ts", "backend/src/services/storageService.ts"],
+            "workPackages": ["Add measured caps and tenant fairness.", "Require private object storage in production.", "Add failure and recovery evidence."],
+            "acceptanceCriteria": ["The pilot refuses traffic above its validated ceiling.", "Zero cross-scope and duplicate apply in the pilot workload."],
+            "migrationNotes": ["Do not use this option to claim the Task 7 target."],
+            "rollback": "Drain the pilot and revert focused cap/telemetry changes without restoring local production attachment storage."
+          }
+        },
+        {
+          "optionId": "redundant-shared-boundaries",
+          "title": "Redundant shared state boundaries",
+          "kind": "medium_term",
+          "summary": "Use redundant stateless API/realtime replicas with scoped Socket.IO Redis coordination, PgBouncer transaction pooling, HA Redis, private object storage, and redundant bounded workers.",
+          "diagramPaths": {
+            "before": "diagrams/mobile-production-state-boundaries-before.mmd",
+            "after": "diagrams/mobile-production-state-boundaries-redundant-shared-boundaries-after.mmd"
+          },
+          "evidenceCoverage": [
+            { "evidenceId": "E001", "effect": "mitigates", "tacticalFixRequired": true, "rationale": "Cross-node delivery/global budgets address fragmented ownership while consumers still re-authorize every event." },
+            { "evidenceId": "E002", "effect": "mitigates", "tacticalFixRequired": true, "rationale": "Transaction pooling bounds database connections independent of replica count." },
+            { "evidenceId": "E003", "effect": "mitigates", "tacticalFixRequired": true, "rationale": "Private object storage removes replica-local evidence durability." },
+            { "evidenceId": "E004", "effect": "extends", "tacticalFixRequired": true, "rationale": "Existing invalidation concepts extend to cross-replica delivery but require explicit adapter failure semantics." },
+            { "evidenceId": "E005", "effect": "mitigates", "tacticalFixRequired": true, "rationale": "Redundant bounded workers share an HA queue boundary with idempotent jobs." }
+          ],
+          "tradeoffs": [
+            { "dimension": "security", "direction": "improves", "confidence": "medium", "basis": "source-derived", "assessment": "Global scoped budgets, cross-replica revocation, bounded pools, and replica-independent storage narrow overload and inconsistent-delivery paths; Redis/pool/object store become high-value trusted boundaries.", "validationPlan": "Run forged-event, stale-authz, cross-scope, Redis ACL/TLS, pool-exhaustion, object-integrity, revocation, and duplicate-apply tests." },
+            { "dimension": "performance", "direction": "mixed", "confidence": "low", "basis": "hypothetical", "assessment": "Redis and PgBouncer add hops while replicas add concurrency headroom; net effect is unmeasured.", "validationPlan": "Compare baseline and candidate latency, handshake rate, Redis ops, DB waits, and throughput under the same distributed workload and thresholds." },
+            { "dimension": "memory", "direction": "degrades", "confidence": "medium", "basis": "source-derived", "assessment": "Multiple replicas, adapter clients, pooler, HA Redis, and redundant workers add fixed memory while distributing socket state.", "validationPlan": "Measure aggregate and per-component RSS, Redis memory, per-socket bytes, and queue buffers through soak/failover." },
+            { "dimension": "reliability", "direction": "improves", "confidence": "low", "basis": "hypothetical", "assessment": "Replica/process failure can be contained, but adapter or pool partial failure needs fail-closed degradation and no false receipt.", "validationPlan": "Inject API, Redis primary, pooler, worker, network, and object-store failures and verify bounded recovery." },
+            { "dimension": "operability", "direction": "degrades", "confidence": "high", "basis": "source-derived", "assessment": "HA Redis, PgBouncer, private object storage, redundant workers, and ingress require monitoring, upgrades, backups, and drills.", "validationPlan": "Complete operator runbooks, access reviews, failover/restore drills, and on-call acceptance." },
+            { "dimension": "migration", "direction": "degrades", "confidence": "medium", "basis": "source-derived", "assessment": "Transport affinity/WebSocket, pool compatibility, adapter degradation, and data-store commissioning require a phased compatibility window.", "validationPlan": "Canary each shared boundary with synthetic tenants, retain a compatible rollback path, then add the second replica." }
+          ],
+          "residualRisks": ["Socket.IO Redis adapter does not provide durable connection-state recovery.", "Redis, pooler, object-store, and database HA products/topologies are unselected.", "No distributed capacity/failover result exists."],
+          "implementationReadiness": {
+            "affectedComponents": ["backend/src/socket/socketServer.ts", "backend/src/config/database.ts", "backend/src/services/storageService.ts", "backend/src/services/cacheInvalidator.ts", "backend/src/queues/index.ts", "approved deployment configuration"],
+            "workPackages": ["Freeze security contracts and telemetry.", "Commission object storage.", "Rehearse PgBouncer.", "Commission HA Redis and adapter.", "Make replicas/workers stateless and idempotent.", "Run distributed capacity and failure gates."],
+            "acceptanceCriteria": ["25,000 synthetic authenticated sessions and 5,000 reconnect arrivals/minute meet approved SLOs in the distributed environment.", "Cross-scope and duplicate apply counters remain zero.", "Failover and backpressure drills pass without false server acknowledgement."],
+            "migrationNotes": ["Use WebSocket-only mobile transport or tested ingress affinity when polling remains.", "Use a direct administrative database URL for migrations after exact-version validation."],
+            "rollback": "Drain added replicas and return traffic to the previous compatible adapter/pool path; retain durable object storage and authorization protections."
+          }
+        },
+        {
+          "optionId": "realtime-gateway",
+          "title": "Dedicated realtime gateway",
+          "kind": "foundational",
+          "summary": "Separate socket ownership from REST/domain processing and scale the least-capability gateway independently.",
+          "diagramPaths": {
+            "before": "diagrams/mobile-production-state-boundaries-before.mmd",
+            "after": "diagrams/mobile-production-state-boundaries-realtime-gateway-after.mmd"
+          },
+          "evidenceCoverage": [
+            { "evidenceId": "E001", "effect": "mitigates", "tacticalFixRequired": true, "rationale": "A dedicated redundant gateway owns cross-node socket lifecycle under a narrow capability contract." },
+            { "evidenceId": "E002", "effect": "mitigates", "tacticalFixRequired": true, "rationale": "API database capability remains behind PgBouncer and is not required by the gateway fast path." },
+            { "evidenceId": "E004", "effect": "extends", "tacticalFixRequired": true, "rationale": "API-to-gateway revocation/event protocols extend the existing invalidation concept with stronger service identity/versioning." }
+          ],
+          "tradeoffs": [
+            { "dimension": "security", "direction": "mixed", "confidence": "medium", "basis": "source-derived", "assessment": "Least-capability gateway and failure isolation improve containment while a new authenticated internal protocol creates an additional attack surface.", "validationPlan": "Threat-model and test service identity, protocol version, forged/replayed envelopes, stale authorization, and gateway capability denial." },
+            { "dimension": "performance", "direction": "mixed", "confidence": "low", "basis": "hypothetical", "assessment": "An extra event hop and serialization add latency, while independent socket scaling can relieve API contention.", "validationPlan": "Compare end-to-end delivery, API latency, CPU, event-loop delay, and reconnect throughput with Option 2 at fixed workload." },
+            { "dimension": "memory", "direction": "degrades", "confidence": "medium", "basis": "source-derived", "assessment": "A separate gateway fleet and dual-run migration add the highest fixed footprint.", "validationPlan": "Measure aggregate RSS and per-connection memory during steady state, reconnect, and dual-run." },
+            { "dimension": "reliability", "direction": "mixed", "confidence": "low", "basis": "hypothetical", "assessment": "Realtime failures can be isolated from API mutations, but protocol/backbone/deployment ordering add failure modes.", "validationPlan": "Inject independent gateway, API, backbone, and version-skew failures and prove bounded degradation." },
+            { "dimension": "operability", "direction": "degrades", "confidence": "high", "basis": "source-derived", "assessment": "A new service needs ownership, SLOs, on-call, deployments, capacity, secrets, observability, and incident runbooks.", "validationPlan": "Complete an operational readiness review and 24-hour dual-run drill before cohort routing." },
+            { "dimension": "migration", "direction": "degrades", "confidence": "high", "basis": "source-derived", "assessment": "Shadowing, dual protocol support, cohort routing, version compatibility, and rollback make this the longest migration.", "validationPlan": "Compare shadow decisions, move synthetic cohorts, rehearse rollback, then expand only after evidence parity." }
+          ],
+          "residualRisks": ["New service-auth and event-protocol vulnerabilities.", "Event durability and recovery semantics remain a separate decision.", "No evidence yet proves independent scaling is necessary."],
+          "implementationReadiness": {
+            "affectedComponents": ["new realtime gateway", "backend socket/event boundary", "mobile realtime client", "approved deployment configuration"],
+            "workPackages": ["Specify service identity/event schema.", "Build least-capability gateway.", "Shadow decisions/delivery.", "Route synthetic cohorts.", "Run comparative distributed gates."],
+            "acceptanceCriteria": ["Gateway has no unnecessary tenant-data database capability.", "Shadow and active delivery/revocation decisions match with zero cross-scope/duplicate apply.", "Measured isolation benefit justifies the service cost."],
+            "migrationNotes": ["Option 2 shared data boundaries remain prerequisites.", "Maintain compatible in-process socket rollback during dual-run."],
+            "rollback": "Route sockets back to the compatible in-process server and drain gateway replicas without reverting shared durable boundaries."
+          }
+        }
+      ],
+      "recommendedOptionId": "redundant-shared-boundaries",
+      "recommendation": "Select redundant shared boundaries only after source drift review, exact-version compatibility rehearsal, and isolated distributed capacity/failover evidence; retain the single replica for a capped pilot and the gateway for a measured scale-isolation trigger."
+    }
+  ],
+  "openQuestions": [
+    "Which managed or self-operated HA products/topologies are approved?",
+    "Can every supported mobile network use WebSocket-only transport?",
+    "What numeric SLO, fairness, failure, and stop thresholds are approved?",
+    "Who owns the current fleet-wide kill-switch gap?"
+  ]
+}

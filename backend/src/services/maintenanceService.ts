@@ -28,6 +28,13 @@ export interface ReviewMaintenanceInput {
     reviewComment?: string;
 }
 
+export interface ReviewWorkOrderPrecondition {
+    workOrderId: string;
+    expectedVersion: number;
+    expectedAssignedToId: string | null;
+    expectedStatus: string;
+}
+
 interface UserContext {
     id: string;
     companyId: string;
@@ -342,7 +349,8 @@ export async function reviewMaintenanceRecord(
     db: TenantPrismaClient,
     id: string,
     input: ReviewMaintenanceInput,
-    user: UserContext
+    user: UserContext,
+    workOrderPrecondition?: ReviewWorkOrderPrecondition,
 ) {
     const hasApprovalRights =
         isTenantAdmin(user.role) ||
@@ -403,6 +411,38 @@ export async function reviewMaintenanceRecord(
         if (!approver) throw new BusinessRuleError('No approval rights');
         if (approver.role !== user.role || (!isTenantAdmin(user.role) && approver.rank?.canApprove !== true)) {
             throw new BusinessRuleError('No approval rights');
+        }
+
+        if (workOrderPrecondition) {
+            if (existing.workOrder?.id !== workOrderPrecondition.workOrderId) {
+                throw new OptimisticLockError('Work order changed before review; refresh and retry.');
+            }
+            const lockedRows = await tx.$queryRaw`
+                SELECT "id", "version", "assignedToId", "status", "maintenanceRecordId"
+                FROM "work_orders"
+                WHERE "id" = ${workOrderPrecondition.workOrderId}
+                  AND "companyId" = ${user.companyId}
+                  AND "facilityId" = ${facility.id}
+                  AND "deletedAt" IS NULL
+                FOR UPDATE
+            ` as Array<{
+                id: string;
+                version: number;
+                assignedToId: string | null;
+                status: string;
+                maintenanceRecordId: string | null;
+            }>;
+            const locked = lockedRows[0];
+            if (
+                lockedRows.length !== 1
+                || locked.id !== workOrderPrecondition.workOrderId
+                || locked.version !== workOrderPrecondition.expectedVersion
+                || locked.assignedToId !== workOrderPrecondition.expectedAssignedToId
+                || locked.status !== workOrderPrecondition.expectedStatus
+                || locked.maintenanceRecordId !== id
+            ) {
+                throw new OptimisticLockError('Work order changed before review; refresh and retry.');
+            }
         }
 
         const reviewUpdate = await tx.maintenanceRecord.updateMany({

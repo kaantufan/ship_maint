@@ -1,0 +1,314 @@
+import * as Crypto from 'expo-crypto';
+import { File, Paths } from 'expo-file-system';
+import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
+import { createRandomHex, scopedSecretName, type SecureSecretStore } from '@/security/secureStore';
+import { expoSecureSecretStore } from '@/security/secureStore';
+import { VaultError } from './errors';
+import { migrateVault, VAULT_MIGRATIONS } from './migrations';
+import type { SqlDatabase, SqlDatabaseOpener, SqlValue } from './types';
+
+function sqliteAdapter(database: SQLiteDatabase): SqlDatabase {
+  return {
+    execAsync: (sql) => database.execAsync(sql),
+    runAsync: (sql, ...params) => database.runAsync(sql, ...(params as never[])),
+    getFirstAsync: (sql, ...params) => database.getFirstAsync(sql, ...(params as never[])),
+    getAllAsync: (sql, ...params) => database.getAllAsync(sql, ...(params as never[])),
+    withExclusiveTransactionAsync: async (task) => {
+      await database.withExclusiveTransactionAsync(async (transaction) => task(sqliteAdapter(transaction)));
+    },
+    closeAsync: () => database.closeAsync(),
+  };
+}
+
+export const expoSqlDatabaseOpener: SqlDatabaseOpener = {
+  exists: async (databaseName) => new File(Paths.document, 'SQLite', databaseName).exists,
+  open: async (databaseName) => sqliteAdapter(await openDatabaseAsync(databaseName)),
+};
+
+async function vaultIdentity(companyId: string, principalId: string): Promise<string> {
+  return Crypto.digestStringAsync(
+    Crypto.CryptoDigestAlgorithm.SHA256,
+    `neryth-vault-v1\u0000${companyId.toLowerCase()}\u0000${principalId.toLowerCase()}`,
+    { encoding: Crypto.CryptoEncoding.HEX },
+  );
+}
+
+async function loadVaultKey(input: {
+  databaseExists: boolean;
+  keyName: string;
+  secretStore: SecureSecretStore;
+}): Promise<{ key: string; created: boolean }> {
+  let key: string | null;
+  try {
+    key = await input.secretStore.get(input.keyName, 'VAULT_KEY');
+  } catch {
+    throw new VaultError('KEY_INVALIDATED', 'The device vault key is unavailable');
+  }
+  if (key === null) {
+    if (input.databaseExists) throw new VaultError('KEY_MISSING', 'The existing vault key is missing');
+    key = await createRandomHex(32);
+    try {
+      await input.secretStore.set(input.keyName, key, 'VAULT_KEY');
+    } catch {
+      throw new VaultError('KEY_INVALIDATED', 'The device vault key could not be stored');
+    }
+    return { key, created: true };
+  }
+  if (!/^[a-f0-9]{64}$/.test(key)) throw new VaultError('KEY_INVALIDATED', 'The device vault key is invalid');
+  if (!input.databaseExists) {
+    throw new VaultError('INTEGRITY_FAILED', 'The vault key exists but its encrypted database is missing');
+  }
+  return { key, created: false };
+}
+
+async function hardenOpenedVault(database: SqlDatabase, key: string): Promise<void> {
+  try {
+    // key is generated/read as exactly 64 lowercase hex characters above. No
+    // caller-controlled text reaches this first SQL statement.
+    await database.execAsync(`PRAGMA key = "x'${key}'"`);
+    await database.getFirstAsync('SELECT count(*) AS table_count FROM sqlite_master');
+    const cipher = await database.getFirstAsync<Record<string, SqlValue>>('PRAGMA cipher_version');
+    const cipherVersion = cipher && Object.values(cipher)[0];
+    if (typeof cipherVersion !== 'string' || cipherVersion.trim() === '') {
+      throw new VaultError('SQLCIPHER_UNAVAILABLE', 'SQLCipher is unavailable in this native build');
+    }
+    const integrity = await database.getAllAsync<Record<string, SqlValue>>('PRAGMA cipher_integrity_check');
+    if (integrity.length > 0 && integrity.some((row) => Object.values(row)[0] !== 'ok')) {
+      throw new VaultError('INTEGRITY_FAILED', 'The encrypted vault failed its integrity check');
+    }
+    await database.execAsync('PRAGMA foreign_keys = ON');
+    await database.execAsync('PRAGMA journal_mode = WAL');
+    await database.execAsync('PRAGMA synchronous = FULL');
+    await database.execAsync('PRAGMA busy_timeout = 5000');
+  } catch (error) {
+    if (error instanceof VaultError) throw error;
+    // Never retain the native error as `cause`: SQLCipher errors may echo the
+    // complete PRAGMA key statement.
+    throw new VaultError('INVALID_KEY', 'SQLCipher could not unlock the device vault');
+  }
+}
+
+export type OpenVaultInput = {
+  companyId: string;
+  principalId: string;
+  secretStore?: SecureSecretStore;
+  databaseOpener?: SqlDatabaseOpener;
+  checkpoint?: (name: string) => Promise<void>;
+};
+
+export type PrincipalVaultSession = {
+  database: SqlDatabase;
+  databaseName: string;
+  vaultId: string;
+  scope: { companyId: string; principalId: string };
+  lock: () => Promise<void>;
+};
+
+const vaultGenerations = new Map<string, number>();
+type ActiveVault = { database: SqlDatabase; generation: number; closeState: 'OPEN' | 'CLOSE_FAILED' };
+const activeVaults = new Map<string, ActiveVault>();
+const confirmedClosedDatabases = new WeakSet<object>();
+const vaultMutexTails = new Map<string, Promise<void>>();
+
+async function withVaultMutex<T>(vaultId: string, task: () => Promise<T>): Promise<T> {
+  const prior = vaultMutexTails.get(vaultId) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => { release = resolve; });
+  const tail = prior.then(() => current);
+  vaultMutexTails.set(vaultId, tail);
+  await prior;
+  try {
+    return await task();
+  } finally {
+    release();
+    if (vaultMutexTails.get(vaultId) === tail) vaultMutexTails.delete(vaultId);
+  }
+}
+
+async function confirmNativeVaultClose(vaultId: string, active: ActiveVault): Promise<void> {
+  vaultGenerations.set(vaultId, Math.max(vaultGenerations.get(vaultId) ?? 0, active.generation + 1));
+  try {
+    await active.database.closeAsync();
+  } catch {
+    active.closeState = 'CLOSE_FAILED';
+    activeVaults.set(vaultId, active);
+    throw new VaultError('CLOSE_FAILED', 'The encrypted vault native handle could not be closed');
+  }
+  confirmedClosedDatabases.add(active.database as object);
+  if (activeVaults.get(vaultId)?.database === active.database) activeVaults.delete(vaultId);
+}
+
+function guardedDatabase(database: SqlDatabase, vaultId: string, generation: number, closable = true): SqlDatabase {
+  const assertCurrent = () => {
+    if (vaultGenerations.get(vaultId) !== generation) throw new Error('STALE_VAULT_HANDLE');
+  };
+  const guarded = async <T>(task: () => Promise<T>): Promise<T> => {
+    assertCurrent();
+    const result = await task();
+    assertCurrent();
+    return result;
+  };
+  return {
+    execAsync: (sql) => guarded(() => database.execAsync(sql)),
+    runAsync: (sql, ...params) => guarded(() => database.runAsync(sql, ...params)),
+    getFirstAsync: (sql, ...params) => guarded(() => database.getFirstAsync(sql, ...params)),
+    getAllAsync: (sql, ...params) => guarded(() => database.getAllAsync(sql, ...params)),
+    withExclusiveTransactionAsync: async (task) => {
+      assertCurrent();
+      return database.withExclusiveTransactionAsync(async (transaction) => {
+        assertCurrent();
+        await task(guardedDatabase(transaction, vaultId, generation, false));
+        assertCurrent();
+      });
+    },
+    closeAsync: async () => {
+      if (!closable) throw new Error('TRANSACTION_HANDLE_CLOSE_FORBIDDEN');
+      return guarded(() => database.closeAsync());
+    },
+  };
+}
+
+async function openResolvedVault(input: {
+  vaultId: string;
+  databaseName: string;
+  keyName: string;
+  expectedScope?: { companyId: string; principalId: string };
+  secretStore: SecureSecretStore;
+  databaseOpener: SqlDatabaseOpener;
+  checkpoint?: (name: string) => Promise<void>;
+}): Promise<PrincipalVaultSession> {
+  const { vaultId, databaseName, secretStore, databaseOpener } = input;
+  return withVaultMutex(vaultId, async () => {
+    const previous = activeVaults.get(vaultId);
+    if (previous) {
+      await confirmNativeVaultClose(vaultId, previous);
+    }
+    const databaseExists = await databaseOpener.exists(databaseName);
+    if (!databaseExists && !input.expectedScope) {
+      throw new VaultError('KEY_MISSING', 'The active encrypted vault is unavailable');
+    }
+    const { key } = await loadVaultKey({ databaseExists, keyName: input.keyName, secretStore });
+    let database: SqlDatabase;
+    try {
+      database = await databaseOpener.open(databaseName);
+      confirmedClosedDatabases.delete(database as object);
+    } catch {
+      throw new VaultError('INTEGRITY_FAILED', 'The encrypted vault could not be opened');
+    }
+    try {
+      await hardenOpenedVault(database, key);
+      const metaTable = await database.getFirstAsync<{ table_count: number }>(
+        "SELECT count(*) AS table_count FROM sqlite_master WHERE type='table' AND name='vault_meta'",
+      );
+      let scope = (metaTable?.table_count ?? 0) > 0
+        ? await database.getFirstAsync<{
+          company_id: string;
+          principal_id: string;
+          vault_id: string;
+          schema_version: number;
+        }>('SELECT company_id, principal_id, vault_id, schema_version FROM vault_meta WHERE singleton = 1')
+        : null;
+      if (scope && (scope.vault_id !== vaultId
+        || (input.expectedScope && (scope.company_id !== input.expectedScope.companyId
+          || scope.principal_id !== input.expectedScope.principalId)))) {
+        // Scope must be verified before migrations. Candidate scanning may open
+        // another principal's opaque slot, but it must never mutate that vault.
+        throw new VaultError('VAULT_SCOPE_MISMATCH', 'The encrypted vault belongs to another principal scope');
+      }
+      await migrateVault(database, input.checkpoint);
+      scope ??= await database.getFirstAsync<{
+        company_id: string;
+        principal_id: string;
+        vault_id: string;
+        schema_version: number;
+      }>('SELECT company_id, principal_id, vault_id, schema_version FROM vault_meta WHERE singleton = 1');
+      if (scope === null) {
+        if (!input.expectedScope) throw new VaultError('VAULT_SCOPE_MISMATCH', 'The active vault scope is unavailable');
+        const now = new Date().toISOString();
+        await database.runAsync(
+          `INSERT INTO vault_meta(singleton, vault_id, company_id, principal_id, schema_version, created_at, updated_at)
+           VALUES (1, ?, ?, ?, ?, ?, ?)`,
+          vaultId, input.expectedScope.companyId, input.expectedScope.principalId, VAULT_MIGRATIONS.length, now, now,
+        );
+      } else if (scope.schema_version > VAULT_MIGRATIONS.length) {
+        throw new VaultError('MIGRATION_BLOCKED', 'The vault schema is newer than this application');
+      } else if (scope.schema_version < VAULT_MIGRATIONS.length) {
+        await database.runAsync(
+          'UPDATE vault_meta SET schema_version=?, updated_at=? WHERE singleton=1 AND schema_version=?',
+          VAULT_MIGRATIONS.length, new Date().toISOString(), scope.schema_version,
+        );
+      }
+      const generation = (vaultGenerations.get(vaultId) ?? 0) + 1;
+      vaultGenerations.set(vaultId, generation);
+      const active: ActiveVault = { database, generation, closeState: 'OPEN' };
+      activeVaults.set(vaultId, active);
+      let closed = false;
+      return {
+        database: guardedDatabase(database, vaultId, generation, false), databaseName, vaultId,
+        scope: scope
+          ? { companyId: scope.company_id, principalId: scope.principal_id }
+          : input.expectedScope!,
+        lock: async () => withVaultMutex(vaultId, async () => {
+          if (closed) return;
+          if (confirmedClosedDatabases.has(database as object)) {
+            closed = true;
+            return;
+          }
+          const current = activeVaults.get(vaultId);
+          if (!current || current.database !== database) {
+            throw new VaultError('CLOSE_FAILED', 'The encrypted vault close state is indeterminate');
+          }
+          await confirmNativeVaultClose(vaultId, current);
+          closed = true;
+        }),
+      };
+    } catch (error) {
+      try {
+        await database.closeAsync();
+        confirmedClosedDatabases.add(database as object);
+      } catch {
+        const generation = (vaultGenerations.get(vaultId) ?? 0) + 1;
+        vaultGenerations.set(vaultId, generation);
+        activeVaults.set(vaultId, { database, generation, closeState: 'CLOSE_FAILED' });
+        throw new VaultError('CLOSE_FAILED', 'The failed vault open left an unclosed native handle');
+      }
+      throw error;
+    }
+  });
+}
+
+export async function openPrincipalVault(input: OpenVaultInput): Promise<PrincipalVaultSession> {
+  const secretStore = input.secretStore ?? expoSecureSecretStore;
+  const databaseOpener = input.databaseOpener ?? expoSqlDatabaseOpener;
+  const vaultId = await vaultIdentity(input.companyId, input.principalId);
+  return openResolvedVault({
+    vaultId,
+    databaseName: `neryth-${vaultId}.db`,
+    keyName: await scopedSecretName('VAULT_KEY', input.companyId, input.principalId),
+    expectedScope: { companyId: input.companyId, principalId: input.principalId },
+    secretStore,
+    databaseOpener,
+    ...(input.checkpoint ? { checkpoint: input.checkpoint } : {}),
+  });
+}
+
+export async function openOpaquePrincipalVault(input: {
+  slot: string;
+  expectedScope?: { companyId: string; principalId: string };
+  secretStore?: SecureSecretStore;
+  databaseOpener?: SqlDatabaseOpener;
+  checkpoint?: (name: string) => Promise<void>;
+}): Promise<PrincipalVaultSession> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.slot)) {
+    throw new VaultError('VAULT_SCOPE_MISMATCH', 'The opaque vault slot is invalid');
+  }
+  return openResolvedVault({
+    vaultId: input.slot,
+    databaseName: `neryth-slot-${input.slot}.db`,
+    keyName: `neryth.vault-slot.${input.slot}`,
+    ...(input.expectedScope ? { expectedScope: input.expectedScope } : {}),
+    secretStore: input.secretStore ?? expoSecureSecretStore,
+    databaseOpener: input.databaseOpener ?? expoSqlDatabaseOpener,
+    ...(input.checkpoint ? { checkpoint: input.checkpoint } : {}),
+  });
+}

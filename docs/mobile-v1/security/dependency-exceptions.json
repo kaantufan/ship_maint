@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 2,
+  "exceptions": [],
+  "remediation": {
+    "id": "NERYTH-MOB-DEP-001-REMEDIATED",
+    "owner": "Neryth mobile platform maintainer (Kaan Tufan)",
+    "remediated": "2026-08-12",
+    "scope": "Metro build-time image metadata parsing; no shipped application runtime parser",
+    "package": "image-size@2.0.3-neryth.0",
+    "upstreamVersion": "1.2.1",
+    "advisories": [
+      "GHSA-w3rx-r6r6-pgpr",
+      "GHSA-5p2g-fcmc-qvqq"
+    ],
+    "mobileLockSha256": "94422f55b5553fbf2c8c3c97de81aad2a17c8820ca08a43fea3c01e4ad26daeb",
+    "patchedTreeSha256": "77bd35eaf11b1d1c39f361048f68135af7b6ac18236cf5499ea5edd13e7a2d39",
+    "resolvedChain": [
+      {
+        "path": "node_modules/expo",
+        "version": "57.0.11"
+      },
+      {
+        "path": "node_modules/@expo/metro",
+        "version": "56.0.0"
+      },
+      {
+        "path": "node_modules/metro",
+        "version": "0.84.4"
+      },
+      {
+        "path": "vendor/image-size",
+        "version": "2.0.3-neryth.0"
+      }
+    ],
+    "requiredControls": [
+      "mobile/vendor/image-size/PROVENANCE.json",
+      "mobile/metro.config.cjs",
+      "mobile/scripts/verify-bundled-assets.cjs",
+      "mobile/scripts/bundled-assets.manifest.json",
+      "mobile/tests/contracts/asset-hardening.contract.test.cjs",
+      "mobile/tests/contracts/image-size-remediation.contract.test.cjs"
+    ],
+    "strategy": "Repository-vendored MIT upstream 1.2.1 runtime files with explicit positive-progress and bounds guards; direct file dependency plus transitive npm override; fail-closed hostile subprocess tests and clean npm audit are mandatory."
+  }
+}

@@ -1,0 +1,450 @@
+import type { SqlDatabase } from '@/db/types';
+import {
+  advanceQueuedWorkForSync,
+  pauseOrResumeDraft,
+  queueWorkDraftOffline,
+  readWorkReceiptState,
+  restoreWorkDraft,
+  sealQueuedWorkForSync,
+  startDraft,
+  submitConflictCorrection,
+  type CachedAssignedWork,
+  type WorkExecutionDraft,
+} from '@/features/work-execution';
+import { parseAttachmentCompletionReceipt } from '@/evidence/upload';
+import { TrustedClock } from '@/sync/trustedClock';
+
+class WorkDatabase implements SqlDatabase {
+  runs: { sql: string; params: any[] }[] = [];
+  storedPayload: string | null = null;
+  receipt: { state: string; change_state: string | null } | null = null;
+  committed = false;
+  operationRows: { op_id: string; batch_id: string }[] = [];
+  stages = new Map<number, { state: string; operation_ids_json: string; batch_id: string | null }>();
+  durableEvidence: { server_id: string | null; sync_state: string; payload_json: string } | null = {
+    server_id: ids.attachmentId,
+    sync_state: 'REMOTE_AVAILABLE',
+    payload_json: JSON.stringify({ ...ids, attachmentReceipt: {
+      attachmentId: ids.attachmentId, state: 'AVAILABLE', scannerStatus: 'CLEAN', available: true,
+    } }),
+  };
+  private deferredRun: {
+    pattern: RegExp;
+    started: () => void;
+    release: Promise<void>;
+  } | null = null;
+  deferNextRun(pattern: RegExp): { started: Promise<void>; release: () => void } {
+    let started!: () => void;
+    let release!: () => void;
+    const startedPromise = new Promise<void>((resolve) => { started = resolve; });
+    const releasePromise = new Promise<void>((resolve) => { release = resolve; });
+    this.deferredRun = { pattern, started, release: releasePromise };
+    return { started: startedPromise, release };
+  }
+  async execAsync() {}
+  async runAsync(sql: string, ...params: any[]) {
+    if (this.deferredRun?.pattern.test(sql)) {
+      const deferred = this.deferredRun;
+      this.deferredRun = null;
+      deferred.started();
+      await deferred.release;
+    }
+    this.runs.push({ sql, params });
+    if (sql.includes('INSERT INTO work_item')) this.storedPayload = params[8];
+    if (sql.includes('INSERT INTO operation_envelope')) {
+      this.operationRows.push({ op_id: params[0], batch_id: params[1] });
+    }
+    if (sql.includes('DELETE FROM work_submission_stage')) this.stages.clear();
+    if (sql.includes('INSERT INTO work_submission_stage')) {
+      this.stages.set(params[4], { state: 'QUEUED', operation_ids_json: params[5], batch_id: null });
+    }
+    if (sql.includes("UPDATE work_submission_stage SET state='SEALED'")) {
+      const stage = this.stages.get(params[6]);
+      if (stage) this.stages.set(params[6], { ...stage, state: 'SEALED', batch_id: params[0] });
+    }
+    if (sql.includes("UPDATE work_submission_stage SET state='APPLIED'")) {
+      const stage = this.stages.get(params[5]);
+      if (stage) this.stages.set(params[5], { ...stage, state: 'APPLIED' });
+    }
+    return { changes: 1, lastInsertRowId: 0 };
+  }
+  async getFirstAsync<T>(sql: string, ...params: any[]) {
+    if (sql.includes('FROM evidence_metadata')) return this.durableEvidence as T;
+    if (sql.includes('FROM sync_batch_runtime')) return this.receipt as T;
+    if (sql.includes('FROM work_submission_stage')) {
+      return (this.stages.get(params[4]) ?? null) as T | null;
+    }
+    if (sql.includes('FROM work_item') && this.storedPayload) return { payload_json: this.storedPayload } as T;
+    return null;
+  }
+  async getAllAsync<T>(sql: string, ...params: any[]) {
+    if (sql.includes('FROM operation_envelope')) {
+      const requested = new Set(params.slice(3));
+      return this.operationRows.filter((row) => requested.has(row.op_id)) as T[];
+    }
+    return [] as T[];
+  }
+  async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>) {
+    const snapshot = {
+      runs: [...this.runs],
+      storedPayload: this.storedPayload,
+      receipt: this.receipt && { ...this.receipt },
+      committed: this.committed,
+      operationRows: this.operationRows.map((row) => ({ ...row })),
+      stages: new Map([...this.stages].map(([key, value]) => [key, { ...value }])),
+    };
+    try {
+      await task(this);
+      this.committed = true;
+    } catch (error) {
+      this.runs = snapshot.runs;
+      this.storedPayload = snapshot.storedPayload;
+      this.receipt = snapshot.receipt;
+      this.committed = snapshot.committed;
+      this.operationRows = snapshot.operationRows;
+      this.stages = snapshot.stages;
+      throw error;
+    }
+  }
+  async closeAsync() {}
+}
+
+const ids = {
+  companyId: '00000000-0000-4000-8000-000000000001', principalId: '00000000-0000-4000-8000-000000000002',
+  facilityId: '00000000-0000-4000-8000-000000000003', deviceId: '00000000-0000-4000-8000-000000000004',
+  workOrderId: '00000000-0000-4000-8000-000000000005', localId: '00000000-0000-4000-8000-000000000006',
+  partId: '00000000-0000-4000-8000-000000000007', attachmentId: '00000000-0000-4000-8000-000000000008',
+  checklist: ['00000000-0000-4000-8000-000000000011', '00000000-0000-4000-8000-000000000012', '00000000-0000-4000-8000-000000000013'] as const,
+};
+const work: CachedAssignedWork = {
+  ...ids,
+  checklistItems: ids.checklist.map((id, index) => ({ id, description: `Checklist ${index + 1}`, expectedCompleted: false })),
+  meteredPartId: ids.partId, meterExpectedVersion: 4,
+  baseVersion: '7', title: 'Server-provided work', assetName: 'Server-provided asset', updatedAt: '2026-08-05T00:00:00.000Z',
+};
+const evidence = {
+  ...ids, clientEvidenceId: ids.localId, idempotencyKey: ids.localId, opaqueFileName: `${ids.localId}.bin`, mimeType: 'image/jpeg' as const,
+  plaintextSha256: 'a'.repeat(64), plaintextByteSize: 100, ciphertextByteSize: 128, state: 'READY' as const,
+  createdAt: '2026-08-05T00:00:00.000Z',
+};
+const availableAttachment = parseAttachmentCompletionReceipt({
+  attachmentId: ids.attachmentId, state: 'AVAILABLE', scannerStatus: 'CLEAN', available: true,
+});
+function completeDraft(): WorkExecutionDraft {
+  const draft = startDraft(work, '2026-08-05T00:00:00.000Z');
+  return {
+    ...draft,
+    checklist: draft.checklist.map((item) => ({ ...item, answer: 'YES' as const })) as unknown as WorkExecutionDraft['checklist'],
+    meter: { ...draft.meter, value: '901.5' }, evidence,
+  };
+}
+
+function context(database: SqlDatabase, role: 'TECHNICIAN' | 'VIEWER' | 'REQUESTER' = 'TECHNICIAN') {
+  let id = 20;
+  const principal = {
+    protocolVersion: 2, schemaVersion: 1, companyId: ids.companyId, principalId: ids.principalId,
+    email: 'tech@example.com', displayName: 'Tech', role,
+    assignedFacilityIds: [ids.facilityId], authzVersion: 7, issuedAt: '2026-08-05T00:00:00.000Z',
+  };
+  const lease = {
+    protocolVersion: 2, schemaVersion: 1, leaseId: '00000000-0000-4000-8000-000000000014',
+    companyId: ids.companyId, principalId: ids.principalId, facilityId: ids.facilityId, deviceId: ids.deviceId,
+    authzVersion: 7, issuedAt: '2026-08-05T00:00:00.000Z', expiresAt: '2026-08-12T00:00:00.000Z',
+    allowedOperationTypes: ['WORK_ORDER_START', 'CHECKLIST_ITEM_CAS', 'MEASUREMENT_APPEND', 'EVIDENCE_DESCRIPTOR_APPEND', 'WORK_ORDER_COMPLETION_SUBMIT'],
+  };
+  return {
+    database,
+    signer: { signOperation: () => 'A'.repeat(86) } as never,
+    authorization: {
+      principal, lease, leaseToken: 'signed-lease', deviceId: ids.deviceId,
+      clock: new TrustedClock(Date.parse('2026-08-05T00:00:00Z'), 1, () => 2, () => Date.parse('2026-08-05T00:00:00.001Z')),
+      killSwitches: { mobileAccessDisabled: false, offlineWritesDisabled: false },
+    },
+    protocolVersion: 2, schemaVersion: 1, deviceId: ids.deviceId, authzVersion: 7,
+    offlineLeaseToken: 'signed-lease', role,
+    randomId: () => `00000000-0000-4000-8000-${String(id++).padStart(12, '0')}`,
+    now: () => new Date('2026-08-05T01:00:00.000Z'),
+  };
+}
+
+describe('P0 work execution adapter', () => {
+  it('counts only active timer segments across a hostile long pause', () => {
+    const before = completeDraft();
+    const paused = pauseOrResumeDraft(before, '2026-08-05T00:01:00.000Z');
+    const resumed = pauseOrResumeDraft(paused, '2026-08-05T08:01:00.000Z');
+    const pausedAgain = pauseOrResumeDraft(resumed, '2026-08-05T08:01:30.000Z');
+    expect(paused.pausedAt).not.toBeNull();
+    expect(resumed.pausedAt).toBeNull();
+    expect(paused.elapsedSeconds).toBe(60);
+    expect(resumed.elapsedSeconds).toBe(60);
+    expect(pausedAgain.elapsedSeconds).toBe(90);
+    expect(resumed.checklist).toEqual(before.checklist);
+    expect(resumed.meter).toEqual(before.meter);
+    expect(resumed.evidence).toEqual(before.evidence);
+  });
+
+  it('durably saves offline submit as PENDING_EVIDENCE before returning and restores it after relaunch', async () => {
+    const database = new WorkDatabase();
+    const queued = await queueWorkDraftOffline(database, completeDraft(), new Date('2026-08-05T00:02:00.000Z'));
+    expect(database.committed).toBe(true);
+    expect(queued.status).toBe('PENDING_EVIDENCE');
+    expect(queued.batchId).toBeNull();
+    const restored = await restoreWorkDraft({ database, ...ids });
+    expect(restored).toMatchObject({ status: 'PENDING_EVIDENCE', meter: { value: '901.5' } });
+  });
+
+  it('does not infer ACCEPTED or APPLIED from connectivity and keeps those receipts distinct', async () => {
+    const database = new WorkDatabase();
+    database.receipt = { state: 'ACCEPTED', change_state: null };
+    await expect(readWorkReceiptState({ database, batchId: 'batch' })).resolves.toBe('ACCEPTED');
+    database.receipt = { state: 'TERMINAL', change_state: 'PENDING' };
+    await expect(readWorkReceiptState({ database, batchId: 'batch' })).resolves.toBe('ACCEPTED');
+    database.receipt = { state: 'TERMINAL', change_state: 'CONVERGED' };
+    await expect(readWorkReceiptState({ database, batchId: 'batch' })).resolves.toBe('APPLIED');
+  });
+
+  it('seals the durable submission chain in dependency-safe batches only after an opaque attachment is available', async () => {
+    const database = new WorkDatabase();
+    const pending = await queueWorkDraftOffline(database, completeDraft(), new Date('2026-08-05T00:02:00.000Z'));
+    const submissionContext = context(database);
+    let sealed = await sealQueuedWorkForSync(submissionContext, pending, availableAttachment);
+    expect(sealed).toMatchObject({ status: 'QUEUED', submissionStage: 0 });
+    sealed = await advanceQueuedWorkForSync(submissionContext, { ...sealed, status: 'APPLIED' });
+    expect(sealed).toMatchObject({ status: 'QUEUED', submissionStage: 1 });
+    sealed = await advanceQueuedWorkForSync(submissionContext, { ...sealed, status: 'APPLIED' });
+    expect(sealed).toMatchObject({ status: 'QUEUED', submissionStage: 2 });
+    sealed = await advanceQueuedWorkForSync(submissionContext, { ...sealed, status: 'APPLIED' });
+    expect(sealed).toMatchObject({ status: 'APPLIED', submissionStage: 2 });
+    const batches = database.runs
+      .filter(({ sql }) => sql.includes('INSERT INTO sync_batch_wire'))
+      .map(({ params }) => JSON.parse(params[3]));
+    expect(batches.map((batch) => batch.operations.length)).toEqual([1, 3, 3]);
+    expect(batches[0].operations[0].operationType).toBe('WORK_ORDER_START');
+    expect(batches[1].operations.every((entry: any) => entry.operationType === 'CHECKLIST_ITEM_CAS')).toBe(true);
+    expect(batches[2].operations.find((entry: any) => entry.operationType === 'EVIDENCE_DESCRIPTOR_APPEND').payload)
+      .toEqual({ attachmentId: ids.attachmentId });
+    expect(batches[2].operations.find((entry: any) => entry.operationType === 'MEASUREMENT_APPEND'))
+      .toMatchObject({ entityId: ids.partId, payload: { reading: 901.5, expectedVersion: 4 } });
+    const completion = batches[2].operations.find((entry: any) => entry.operationType === 'WORK_ORDER_COMPLETION_SUBMIT');
+    expect(completion).toMatchObject({ baseVersion: '8', payload: { expectedVersion: 8 } });
+    expect(completion.payload.actualHours).toBeCloseTo(2 / 60);
+  });
+
+  it('fails before persistence when a cached work order carries a non-numeric base version', async () => {
+    const database = new WorkDatabase();
+    await expect(queueWorkDraftOffline(database, { ...completeDraft(), baseVersion: 'hostile-version' }))
+      .rejects.toThrow('WORK_BASE_VERSION_INVALID');
+    expect(database.runs).toHaveLength(0);
+  });
+
+  it('never seals from a pending scan receipt or connectivity alone', async () => {
+    const database = new WorkDatabase();
+    const pending = await queueWorkDraftOffline(database, completeDraft());
+    const pendingScan = parseAttachmentCompletionReceipt({
+      attachmentId: ids.attachmentId, state: 'PENDING_SCAN', scannerStatus: 'PENDING', available: false,
+    });
+    await expect(sealQueuedWorkForSync(context(database), pending, pendingScan as never))
+      .rejects.toThrow('WORK_ATTACHMENT_NOT_AVAILABLE');
+    expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO operation_envelope'))).toBe(false);
+  });
+
+  it('appends optional time, comment and inventory consumption without blind overwrites', async () => {
+    const database = new WorkDatabase();
+    const enriched: WorkExecutionDraft = {
+      ...completeDraft(),
+      captureTimeEntry: true,
+      comment: 'Seal replaced and area cleaned.',
+      inventoryConsumptions: [{
+        inventoryItemId: '00000000-0000-4000-8000-000000000031',
+        name: 'Seal kit',
+        quantity: '1.5',
+        expectedVersion: 6,
+      }],
+    };
+    const pending = await queueWorkDraftOffline(database, enriched, new Date('2026-08-05T00:02:00.000Z'));
+    expect(pending).toMatchObject({ activeSegmentStartedAt: null, elapsedSeconds: 120 });
+    expect(pending.submissionOperationIds).toHaveLength(10);
+    const submissionContext = context(database);
+    submissionContext.authorization.lease.allowedOperationTypes.push(
+      'TIME_ENTRY_APPEND', 'COMMENT_APPEND', 'INVENTORY_CONSUMPTION_APPEND',
+    );
+    let current = await sealQueuedWorkForSync(submissionContext, pending, availableAttachment);
+    while (current.status !== 'APPLIED') {
+      current = await advanceQueuedWorkForSync(submissionContext, { ...current, status: 'APPLIED' });
+    }
+    const finalBatch = database.runs
+      .filter(({ sql }) => sql.includes('INSERT INTO sync_batch_wire'))
+      .map(({ params }) => JSON.parse(params[3]))
+      .at(-1);
+    const operationTypes = finalBatch.operations.map((entry: any) => entry.operationType);
+    expect(operationTypes).toHaveLength(6);
+    expect(operationTypes).toEqual(expect.arrayContaining([
+      'MEASUREMENT_APPEND', 'TIME_ENTRY_APPEND', 'COMMENT_APPEND',
+      'INVENTORY_CONSUMPTION_APPEND', 'EVIDENCE_DESCRIPTOR_APPEND', 'WORK_ORDER_COMPLETION_SUBMIT',
+    ]));
+    expect(operationTypes.slice(-2)).toEqual(['EVIDENCE_DESCRIPTOR_APPEND', 'WORK_ORDER_COMPLETION_SUBMIT']);
+    expect(finalBatch.operations.find((entry: any) => entry.operationType === 'COMMENT_APPEND').payload)
+      .toEqual({ content: 'Seal replaced and area cleaned.' });
+    expect(finalBatch.operations.find((entry: any) => entry.operationType === 'TIME_ENTRY_APPEND').payload)
+      .toEqual({ startTime: '2026-08-05T00:58:00.000Z', endTime: '2026-08-05T01:00:00.000Z' });
+    expect(finalBatch.operations.find((entry: any) => entry.operationType === 'INVENTORY_CONSUMPTION_APPEND').payload.items)
+      .toEqual([{ inventoryItemId: '00000000-0000-4000-8000-000000000031', quantity: '1.5', expectedVersion: 6 }]);
+  });
+
+  it('never seals from an in-memory AVAILABLE brand without an exact scoped durable receipt', async () => {
+    const database = new WorkDatabase();
+    const pending = await queueWorkDraftOffline(database, completeDraft());
+    database.durableEvidence = {
+      server_id: '00000000-0000-4000-8000-000000000099',
+      sync_state: 'REMOTE_AVAILABLE',
+      payload_json: JSON.stringify({ attachmentReceipt: {
+        attachmentId: ids.attachmentId, state: 'AVAILABLE', scannerStatus: 'CLEAN', available: true,
+      } }),
+    };
+    await expect(sealQueuedWorkForSync(context(database), pending, availableAttachment))
+      .rejects.toThrow('WORK_ATTACHMENT_DURABILITY_MISMATCH');
+    expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO operation_envelope'))).toBe(false);
+  });
+
+  it('recovers the same sealed batch after a process kill before the draft receipt update', async () => {
+    const database = new WorkDatabase();
+    const pending = await queueWorkDraftOffline(database, completeDraft());
+    await expect(sealQueuedWorkForSync({
+      ...context(database),
+      checkpoint: async (name: string) => {
+        if (name === 'journal-batch-durable') throw new Error('PROCESS_KILLED');
+      },
+    }, pending, availableAttachment)).rejects.toThrow('PROCESS_KILLED');
+
+    const afterRelaunch = await restoreWorkDraft({ database, ...ids });
+    expect(afterRelaunch).toMatchObject({
+      status: 'PENDING_EVIDENCE', batchId: null, remoteAttachmentId: ids.attachmentId,
+    });
+    expect(afterRelaunch?.submissionOperationIds).toHaveLength(7);
+    const insertionCount = database.runs.filter(({ sql }) => sql.includes('INSERT INTO operation_envelope')).length;
+    const durableBatchId = database.operationRows[0]!.batch_id;
+
+    const recovered = await sealQueuedWorkForSync(context(database), afterRelaunch!, availableAttachment);
+    expect(recovered).toMatchObject({ status: 'QUEUED', batchId: durableBatchId });
+    expect(database.runs.filter(({ sql }) => sql.includes('INSERT INTO operation_envelope'))).toHaveLength(insertionCount);
+  });
+
+  it('fails closed when only part of a prepared operation set exists', async () => {
+    const database = new WorkDatabase();
+    const pending = await queueWorkDraftOffline(database, completeDraft());
+    const submissionContext = context(database);
+    const startBatch = await sealQueuedWorkForSync(submissionContext, pending, availableAttachment);
+    await expect(advanceQueuedWorkForSync({
+      ...submissionContext,
+      checkpoint: async () => { throw new Error('PROCESS_KILLED'); },
+    }, { ...startBatch, status: 'APPLIED' })).rejects.toThrow('PROCESS_KILLED');
+    const afterRelaunch = await restoreWorkDraft({ database, ...ids });
+    database.operationRows.pop();
+    await expect(sealQueuedWorkForSync(submissionContext, afterRelaunch!, availableAttachment))
+      .rejects.toThrow('WORK_BATCH_RECOVERY_INTEGRITY_FAILED');
+  });
+
+  it.each(['VIEWER', 'REQUESTER'] as const)('prevents %s from creating a work mutation', async (role) => {
+    const database = new WorkDatabase();
+    const pending = { ...completeDraft(), status: 'PENDING_EVIDENCE' as const };
+    await expect(sealQueuedWorkForSync(context(database, role), pending, availableAttachment)).rejects.toThrow('WORK_EXECUTION_FORBIDDEN');
+    expect(database.runs).toHaveLength(0);
+  });
+
+  it('durably plans 500 checklist items offline, survives relaunch, and converges sequential batches', async () => {
+    const uuid = (index: number) => `10000000-0000-4000-8000-${index.toString(16).padStart(12, '0')}`;
+    const largeWork: CachedAssignedWork = {
+      ...work,
+      checklistItems: Array.from({ length: 500 }, (_, index) => ({
+        id: uuid(index + 1),
+        description: `Server checklist ${index + 1}`,
+        expectedCompleted: false,
+      })),
+    };
+    const started = startDraft(largeWork, '2026-08-05T00:00:00.000Z');
+    const largeDraft: WorkExecutionDraft = {
+      ...started,
+      checklist: started.checklist.map((item) => ({ ...item, answer: 'YES' as const })),
+      meter: { ...started.meter, value: '901.5' },
+      evidence,
+    };
+    const database = new WorkDatabase();
+    let nextOperationId = 1_000;
+    const queued = await queueWorkDraftOffline(
+      database,
+      largeDraft,
+      new Date('2026-08-05T00:02:00.000Z'),
+      () => uuid(nextOperationId++),
+    );
+    expect(queued).toMatchObject({ status: 'PENDING_EVIDENCE', submissionStage: 0 });
+    expect(queued.submissionOperationIds).toHaveLength(504);
+    expect(database.stages.size).toBe(12);
+    expect(database.operationRows).toHaveLength(0);
+
+    const relaunched = await restoreWorkDraft({ database, ...ids });
+    expect(relaunched?.submissionOperationIds).toEqual(queued.submissionOperationIds);
+    const submissionContext = context(database);
+    let current = await sealQueuedWorkForSync(submissionContext, relaunched!, availableAttachment);
+    while (current.status !== 'APPLIED') {
+      current = await advanceQueuedWorkForSync(submissionContext, { ...current, status: 'APPLIED' });
+    }
+    const batchSizes = database.runs
+      .filter(({ sql }) => sql.includes('INSERT INTO sync_batch_wire'))
+      .map(({ params }) => JSON.parse(params[3]).operations.length);
+    expect(batchSizes).toEqual([1, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 3]);
+    expect(current.submissionBatchIds).toHaveLength(12);
+    expect(database.operationRows).toHaveLength(504);
+    expect([...database.stages.values()].every(({ state }) => state === 'APPLIED')).toBe(true);
+  });
+
+  it('creates a new immutable operation set for conflict correction', async () => {
+    const database = new WorkDatabase();
+    const conflicted = { ...completeDraft(), status: 'CONFLICT' as const, batchId: 'old-batch' };
+    const corrected = await submitConflictCorrection(context(database), conflicted, '00000000-0000-4000-8000-000000000099', availableAttachment);
+    expect(corrected.batchId).not.toBe('old-batch');
+    expect(corrected.correctionForOpId).toBe('00000000-0000-4000-8000-000000000099');
+    expect(corrected.submissionOperationIds).toHaveLength(7);
+    expect(database.runs.filter(({ sql }) => sql.includes('INSERT INTO operation_envelope'))).toHaveLength(1);
+  });
+
+  it('rolls back a stage transition that resolves after its runtime generation is fenced', async () => {
+    const database = new WorkDatabase();
+    const pending = await queueWorkDraftOffline(database, completeDraft());
+    let current = true;
+    const guardedContext = { ...context(database), isRuntimeCurrent: () => current };
+    const sealed = await sealQueuedWorkForSync(guardedContext, pending, availableAttachment);
+    expect(database.stages.get(0)?.state).toBe('SEALED');
+    const payloadBeforeRace = database.storedPayload;
+    const gate = database.deferNextRun(/UPDATE work_submission_stage SET state='APPLIED'/);
+    const advancement = advanceQueuedWorkForSync(guardedContext, { ...sealed, status: 'APPLIED' });
+    await gate.started;
+
+    current = false;
+    gate.release();
+
+    await expect(advancement).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    expect(database.stages.get(0)?.state).toBe('SEALED');
+    expect(database.storedPayload).toBe(payloadBeforeRace);
+    expect(JSON.parse(database.storedPayload!).status).toBe('QUEUED');
+  });
+
+  it('rolls back a partially inserted journal batch when sealing outlives its runtime generation', async () => {
+    const database = new WorkDatabase();
+    const pending = await queueWorkDraftOffline(database, completeDraft());
+    let current = true;
+    const gate = database.deferNextRun(/INSERT INTO operation_envelope/);
+    const sealing = sealQueuedWorkForSync({
+      ...context(database),
+      isRuntimeCurrent: () => current,
+    }, pending, availableAttachment);
+    await gate.started;
+
+    current = false;
+    gate.release();
+
+    await expect(sealing).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    expect(database.operationRows).toHaveLength(0);
+    expect(database.stages.get(0)?.state).toBe('QUEUED');
+    expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO sync_batch'))).toBe(false);
+  });
+});

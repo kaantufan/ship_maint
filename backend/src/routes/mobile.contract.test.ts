@@ -1,48 +1,493 @@
+import express from 'express';
 import fs from 'fs';
 import path from 'path';
-import { describe, expect, it } from 'vitest';
-import router from './mobile';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MobilePushRegistrationSchema } from '@neryth/shared/mobile';
+import router, { createMobilePublicLimiter } from './mobile';
 import { MOBILE_CHALLENGE_TOKEN_MAX_LENGTH } from '../services/mobileTokenService';
+import { mobileAuthorizationService } from '../services/mobileAuthorizationService';
+import { mobileSyncService } from '../services/mobileSyncService';
+import { mobileAttachmentService } from '../services/mobileAttachmentService';
+import { mobileFieldOperationsService } from '../services/mobileFieldOperationsService';
+import { MobileApiError } from '../services/mobileAuthService';
+
+const servers: Array<ReturnType<ReturnType<typeof express>['listen']>> = [];
+
+afterEach(async () => {
+    vi.restoreAllMocks();
+    await Promise.all(servers.splice(0).map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
+});
+
+function getHandler(method: string, routePath: string): Function {
+    const layer = (router as any).stack.find((entry: any) =>
+        entry.route?.path === routePath && entry.route?.methods[method],
+    );
+    if (!layer) throw new Error(`No route found for ${method.toUpperCase()} ${routePath}`);
+    return layer.route.stack.at(-1).handle;
+}
+
+function response() {
+    const res: any = {
+        statusCode: 200,
+        body: undefined,
+        status: vi.fn((statusCode: number) => {
+            res.statusCode = statusCode;
+            return res;
+        }),
+        json: vi.fn((body: unknown) => {
+            res.body = body;
+            return res;
+        }),
+    };
+    return res;
+}
+
+function syncBatchRequest(protocolVersion: 1 | 2) {
+    const batchId = '11111111-1111-4111-8111-111111111111';
+    const companyId = '22222222-2222-4222-8222-222222222222';
+    const principalId = '33333333-3333-4333-8333-333333333333';
+    const facilityId = '44444444-4444-4444-8444-444444444444';
+    const deviceId = '55555555-5555-4555-8555-555555555555';
+    return {
+        protocolVersion,
+        schemaVersion: 1,
+        batchId,
+        deviceId,
+        principalId,
+        companyId,
+        facilityId,
+        authzVersion: 7,
+        offlineLeaseToken: 'lease.v1.opaque-signed-token',
+        clientTimestamp: '2026-08-05T09:30:00.000Z',
+        operations: [{
+            protocolVersion,
+            schemaVersion: 1,
+            opId: '77777777-7777-4777-8777-777777777777',
+            batchId,
+            deviceId,
+            principalId,
+            companyId,
+            facilityId,
+            authzVersion: 7,
+            operationType: 'WORK_ORDER_START',
+            entityType: 'WorkOrder',
+            entityId: '88888888-8888-4888-8888-888888888888',
+            baseVersion: null,
+            clientTimestamp: '2026-08-05T09:30:00.000Z',
+            payloadHash: 'a'.repeat(64),
+            dependencyIds: [],
+            idempotencyKey: 'mobile-op-77777777',
+            deviceSignature: 'A'.repeat(86),
+            payload: { workOrderId: '88888888-8888-4888-8888-888888888888' },
+            state: 'QUEUED',
+        }],
+    };
+}
+
+function attachmentInitRequest(protocolVersion = 2) {
+    return {
+        protocolVersion,
+        schemaVersion: 1,
+        clientEvidenceId: '77777777-7777-4777-8777-777777777777',
+        idempotencyKey: 'attachment-route-77777777',
+        facilityId: '44444444-4444-4444-8444-444444444444',
+        entityType: 'WorkOrder',
+        entityId: '88888888-8888-4888-8888-888888888888',
+        fileName: 'evidence.jpg',
+        mimeType: 'image/jpeg',
+        byteSize: 128,
+        sha256: 'a'.repeat(64),
+    };
+}
 
 describe('mobile route contract', () => {
-    it('exposes only the versioned auth/device, field, sync and attachment route set', () => {
-        type RouteLayer = { route?: { methods: Record<string, boolean>; path: string } };
-        const routes = (router as unknown as { stack: RouteLayer[] }).stack.filter((entry) => entry.route)
-            .map((entry) => `${Object.keys(entry.route!.methods)[0].toUpperCase()} ${entry.route!.path}`);
+    it('exposes the exact versioned auth, field, sync and privacy route pairs', () => {
+        const routes = (router as any).stack
+            .filter((entry: any) => entry.route)
+            .map((entry: any) => `${Object.keys(entry.route.methods)[0].toUpperCase()} ${entry.route.path}`);
         expect(routes).toEqual([
-            'POST /auth/workspace', 'POST /auth/challenge', 'POST /auth/login', 'POST /auth/refresh', 'POST /auth/logout',
-            'GET /me', 'POST /devices', 'DELETE /devices/:deviceId', 'PUT /devices/:deviceId/push-token', 'POST /bootstrap', 'POST /offline-lease/refresh',
-            'POST /field/requests', 'GET /field/requests', 'GET /field/requests/:requestId', 'GET /field/my-work',
-            'GET /field/assets', 'GET /field/assets/:assetId', 'POST /field/qr/authorize',
-            'GET /field/work-orders/:workOrderId', 'POST /field/work-orders/:workOrderId/commands',
-            'GET /field/inbox', 'POST /field/sync-operations/:operationId/recovery', 'GET /field/operations',
+            'POST /auth/workspace',
+            'POST /auth/challenge',
+            'POST /auth/login',
+            'POST /auth/refresh',
+            'POST /auth/logout',
+            'GET /me',
+            'POST /devices',
+            'DELETE /devices/:deviceId',
+            'PUT /devices/:deviceId/push-token',
+            'POST /bootstrap',
+            'POST /offline-lease/refresh',
+            'POST /field/requests',
+            'GET /field/requests',
+            'GET /field/requests/:requestId',
+            'GET /field/my-work',
+            'GET /field/assets',
+            'GET /field/assets/:assetId',
+            'POST /field/qr/authorize',
+            'GET /field/work-orders/:workOrderId',
+            'POST /field/work-orders/:workOrderId/commands',
+            'GET /field/inbox',
+            'POST /field/sync-operations/:operationId/recovery',
+            'GET /field/operations',
             'POST /deep-links/authorize',
-            'POST /sync/batches', 'GET /sync/batches/:batchId', 'GET /sync/changes',
-            'POST /attachments/init', 'POST /attachments/:attachmentId/complete', 'DELETE /attachments/:attachmentId',
+            'POST /sync/batches',
+            'GET /sync/batches/:batchId',
+            'GET /sync/changes',
+            'POST /attachments/init',
+            'POST /attachments/:attachmentId/complete',
+            'DELETE /attachments/:attachmentId',
+            'POST /privacy/deletion-requests',
+            'GET /privacy/deletion-requests/current',
         ]);
         const routeIndex = fs.readFileSync(path.resolve(__dirname, 'index.ts'), 'utf8');
         expect(routeIndex).toContain("router.use('/v1/mobile', mobileRoutes)");
         expect(routeIndex).not.toContain("v1.use('/mobile', mobileRoutes)");
     });
 
-    it('uses the token-service ceiling rather than an ad-hoc login bound', () => {
-        const source = fs.readFileSync(path.resolve(__dirname, 'mobile.ts'), 'utf8');
+    it('keeps the privacy-status credential route-isolated from ordinary mobile authorization', () => {
+        const routeSource = fs.readFileSync(path.resolve(__dirname, 'mobile.ts'), 'utf8');
+        expect(routeSource).toContain("router.get('/privacy/deletion-requests/current', route(");
+        expect(routeSource).not.toContain("router.get('/privacy/deletion-requests/current', authenticateMobile");
+        expect(routeSource).toContain("disconnectPersonnelSockets(auth.user.companyId, [auth.user.id], 'account-deletion-requested')");
+        expect(routeSource).toContain('invalidateUserCache(auth.user.id)');
+        for (const routePath of ['/me', '/sync/batches/:batchId', '/sync/changes']) {
+            expect(routeSource).toContain(`router.get('${routePath}', authenticateMobile`);
+        }
+        expect(routeSource).toContain("router.post('/auth/refresh', mobileRefreshLimiter");
+    });
+
+    it('loads and executes the real @neryth/shared/mobile runtime schema from the file dependency', () => {
+        const registration = {
+            protocolVersion: 1,
+            schemaVersion: 1,
+            deviceId: '00000000-0000-4000-8000-000000000003',
+            platform: 'APNS',
+            token: 'a'.repeat(64),
+            registeredAt: '2026-08-04T20:00:00.000Z',
+        };
+        expect(MobilePushRegistrationSchema.parse(registration)).toEqual(registration);
+        expect(() => MobilePushRegistrationSchema.parse({ ...registration, companyId: 'client-authority' })).toThrow();
+    });
+
+    it('uses the token service challenge ceiling at the login route boundary', () => {
+        const routeSource = fs.readFileSync(path.resolve(__dirname, 'mobile.ts'), 'utf8');
         expect(MOBILE_CHALLENGE_TOKEN_MAX_LENGTH).toBeGreaterThan(0);
-        expect(source).toContain("requiredString(body, 'challengeToken', MOBILE_CHALLENGE_TOKEN_MAX_LENGTH)");
+        expect(routeSource).toContain("requiredString(body, 'challengeToken', MOBILE_CHALLENGE_TOKEN_MAX_LENGTH)");
+        expect(routeSource).not.toContain("requiredString(body, 'challengeToken', 12_288)");
     });
 
-    it('requires the protocol version to be checked before durable-sync input is accepted', () => {
-        const source = fs.readFileSync(path.resolve(__dirname, 'mobile.ts'), 'utf8');
-        expect(source).toContain('assertSupportedMobileProtocol(version)');
-        expect(source).toContain('assertMatchingMobileProtocol(requestedMobileProtocolVersion(req), parsed.data.protocolVersion)');
-        expect(source).toContain("'x-neryth-facility-id'");
+    it('passes a validated N-1 protocol header through every negotiated mobile response boundary', async () => {
+        const auth = { user: { id: 'user-1' }, device: { id: 'device-1' } } as any;
+        const snapshot = vi.spyOn(mobileAuthorizationService, 'getSnapshot').mockResolvedValue({} as any);
+        const bootstrap = vi.spyOn(mobileAuthorizationService, 'bootstrap').mockResolvedValue({} as any);
+        const issueLease = vi.spyOn(mobileAuthorizationService, 'issueLease').mockResolvedValue({} as any);
+        const changes = vi.spyOn(mobileSyncService, 'getChanges').mockResolvedValue({} as any);
+
+        await getHandler('get', '/me')({ headers: { 'x-neryth-mobile-protocol-version': '1' }, mobileAuth: auth }, response());
+        await getHandler('post', '/bootstrap')({
+            headers: { 'x-neryth-mobile-protocol-version': '1' }, body: {}, mobileAuth: auth,
+        }, response());
+        await getHandler('post', '/offline-lease/refresh')({
+            headers: { 'x-neryth-mobile-protocol-version': '1' },
+            body: { facilityId: '00000000-0000-4000-8000-000000000005' },
+            mobileAuth: auth,
+        }, response());
+        await getHandler('get', '/sync/changes')({
+            headers: {
+                'x-neryth-mobile-protocol-version': '1',
+                'x-neryth-facility-id': '00000000-0000-4000-8000-000000000005',
+            },
+            query: {},
+            mobileAuth: auth,
+        }, response());
+
+        expect(snapshot).toHaveBeenCalledWith(auth, 1);
+        expect(bootstrap).toHaveBeenCalledWith(auth, expect.any(Object), 1);
+        expect(issueLease).toHaveBeenCalledWith(
+            auth,
+            '00000000-0000-4000-8000-000000000005',
+            undefined,
+            expect.any(Object),
+            1,
+        );
+        expect(changes).toHaveBeenCalledWith(
+            auth,
+            '00000000-0000-4000-8000-000000000005',
+            {},
+            1,
+        );
     });
 
-    it('keeps field and attachment identifiers fenced at the route boundary', () => {
-        const source = fs.readFileSync(path.resolve(__dirname, 'mobile.ts'), 'utf8');
-        expect(source).toContain("requiredUuid(req.params.operationId, 'MOBILE_RECOVERY_COMMAND_INVALID'");
-        expect(source).toContain('parsed.data.operationId !== operationId');
-        expect(source).toContain('requiredAttachmentProtocolVersion(req)');
-        expect(source).toContain('parsed.data.attachmentId !== attachmentId');
+    it('rejects missing, malformed or unsupported protocol headers canonically', async () => {
+        const auth = {} as any;
+        const snapshot = vi.spyOn(mobileAuthorizationService, 'getSnapshot').mockResolvedValue({} as any);
+
+        for (const header of [undefined, '0', '3', '1.0', ' 1', ['1', '2']]) {
+            const res = response();
+            await getHandler('get', '/me')({
+                headers: header === undefined ? {} : { 'x-neryth-mobile-protocol-version': header },
+                mobileAuth: auth,
+            }, res);
+            expect(res.statusCode).toBe(426);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'MOBILE_PROTOCOL_UNSUPPORTED',
+                    message: 'Mobile protocol is unsupported; use version 1 or 2',
+                },
+            });
+        }
+        expect(snapshot).not.toHaveBeenCalled();
+    });
+
+    it('requires canonical protocol v2 before every public or authenticated mobile route', async () => {
+        const app = express();
+        app.use(express.json());
+        app.use('/api/v1/mobile', router);
+        const server = app.listen(0);
+        servers.push(server);
+        await new Promise<void>((resolve) => server.once('listening', resolve));
+        const address = server.address();
+        if (!address || typeof address === 'string') throw new Error('test server failed');
+        const url = `http://127.0.0.1:${address.port}/api/v1/mobile/auth/workspace`;
+
+        for (const header of [undefined, '1', '3', 'invalid']) {
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: {
+                    'content-type': 'application/json',
+                    ...(header === undefined ? {} : { 'x-neryth-mobile-protocol-version': header }),
+                },
+                body: JSON.stringify({ workspace: 'fleet.example.com' }),
+            });
+            expect(response.status).toBe(426);
+            expect(await response.json()).toMatchObject({ error: { code: 'MOBILE_PROTOCOL_UNSUPPORTED' } });
+        }
+    });
+
+    it('adapts the facility-scoped My Work snapshot and opaque cursor to the existing durable change service', async () => {
+        const auth = { user: { id: 'user-1' } } as any;
+        const getMyWork = vi.spyOn(mobileSyncService, 'getMyWork').mockResolvedValue({
+            protocolVersion: 2,
+            schemaVersion: 1,
+            cursor: 'opaque-cursor',
+            nextCursor: 'opaque-next',
+            changes: [],
+        } as any);
+        const res = response();
+        await getHandler('get', '/field/my-work')({
+            headers: { 'x-neryth-mobile-protocol-version': '2' },
+            query: {
+                facilityId: '00000000-0000-4000-8000-000000000005',
+                cursor: 'opaque-cursor',
+                limit: '50',
+            },
+            mobileAuth: auth,
+        }, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(getMyWork).toHaveBeenCalledWith(
+            auth,
+            '00000000-0000-4000-8000-000000000005',
+            { cursor: 'opaque-cursor', limit: 50 },
+            2,
+        );
+    });
+
+    it('returns canonical capability denial on direct operational HTTP access', async () => {
+        const denied = vi.spyOn(mobileFieldOperationsService, 'getOperationalProjection').mockRejectedValue(
+            new MobileApiError(403, 'MOBILE_CAPABILITY_FORBIDDEN', 'This field operation is not enabled for the current role and facility'),
+        );
+        const res = response();
+        const auth = { user: { id: 'user-1' } } as any;
+        await getHandler('get', '/field/operations')({
+            headers: { 'x-neryth-mobile-protocol-version': '2' },
+            query: { facilityId: '00000000-0000-4000-8000-000000000005', limit: '20' },
+            mobileAuth: auth,
+        }, res);
+
+        expect(denied).toHaveBeenCalledWith(auth, {
+            facilityId: '00000000-0000-4000-8000-000000000005',
+            limit: 20,
+        });
+        expect(res.statusCode).toBe(403);
+        expect(res.body).toEqual({
+            error: {
+                code: 'MOBILE_CAPABILITY_FORBIDDEN',
+                message: 'This field operation is not enabled for the current role and facility',
+            },
+        });
+    });
+
+    it('strictly validates recovery route identity and preserves canonical service errors', async () => {
+        const operationId = '77777777-7777-4777-8777-777777777777';
+        const auth = { user: { id: 'user-1' } } as any;
+        const recover = vi.spyOn(mobileFieldOperationsService, 'recoverSyncOperation')
+            .mockRejectedValue(new MobileApiError(409, 'MOBILE_RECOVERY_STALE', 'Sync operation state changed'));
+        const res = response();
+        await getHandler('post', '/field/sync-operations/:operationId/recovery')({
+            headers: { 'x-neryth-mobile-protocol-version': '2' },
+            params: { operationId },
+            body: {
+                protocolVersion: 2,
+                schemaVersion: 1,
+                facilityId: '00000000-0000-4000-8000-000000000005',
+                operationId,
+                action: 'RETRY',
+                expectedState: 'RETRYABLE',
+                expectedBaseVersion: '7',
+                idempotencyKey: 'recovery-route-0001',
+            },
+            mobileAuth: auth,
+        }, res);
+
+        expect(recover).toHaveBeenCalledOnce();
+        expect(res.statusCode).toBe(409);
+        expect(res.body.error.code).toBe('MOBILE_RECOVERY_STALE');
+
+        const mismatch = response();
+        await getHandler('post', '/field/sync-operations/:operationId/recovery')({
+            headers: { 'x-neryth-mobile-protocol-version': '2' },
+            params: { operationId },
+            body: {
+                protocolVersion: 2,
+                schemaVersion: 1,
+                facilityId: '00000000-0000-4000-8000-000000000005',
+                operationId: '88888888-8888-4888-8888-888888888888',
+                action: 'RETRY',
+                expectedState: 'RETRYABLE',
+                expectedBaseVersion: '7',
+                idempotencyKey: 'recovery-route-0002',
+            },
+            mobileAuth: auth,
+        }, mismatch);
+        expect(mismatch.statusCode).toBe(400);
+        expect(mismatch.body.error.code).toBe('MOBILE_RECOVERY_COMMAND_INVALID');
+        expect(recover).toHaveBeenCalledTimes(1);
+    });
+
+    it('validates submit protocol headers and rejects header/body ambiguity before the sync service', async () => {
+        const auth = {} as any;
+        const acceptBatch = vi.spyOn(mobileSyncService, 'acceptBatch').mockResolvedValue({ status: 'ACCEPTED' } as any);
+        const handler = getHandler('post', '/sync/batches');
+
+        for (const version of [1, 2] as const) {
+            const res = response();
+            await handler({
+                headers: { 'x-neryth-mobile-protocol-version': String(version) },
+                body: syncBatchRequest(version),
+                mobileAuth: auth,
+            }, res);
+            expect(res.statusCode).toBe(202);
+            expect(acceptBatch).toHaveBeenLastCalledWith(auth, expect.objectContaining({ protocolVersion: version }), expect.any(Object));
+        }
+
+        for (const header of ['3', '1.0', ' 1']) {
+            const res = response();
+            await handler({
+                headers: { 'x-neryth-mobile-protocol-version': header },
+                body: syncBatchRequest(2),
+                mobileAuth: auth,
+            }, res);
+            expect(res.statusCode).toBe(426);
+            expect(res.body.error.code).toBe('MOBILE_PROTOCOL_UNSUPPORTED');
+        }
+
+        const mismatch = response();
+        await handler({
+            headers: { 'x-neryth-mobile-protocol-version': '1' },
+            body: syncBatchRequest(2),
+            mobileAuth: auth,
+        }, mismatch);
+        expect(mismatch.statusCode).toBe(426);
+        expect(mismatch.body.error.code).toBe('MOBILE_PROTOCOL_UNSUPPORTED');
+        expect(acceptBatch).toHaveBeenCalledTimes(2);
+    });
+
+    it('requires an exact protocol-v2 attachment header/body match before durable or provider work', async () => {
+        const auth = {} as any;
+        const init = vi.spyOn(mobileAttachmentService, 'init').mockResolvedValue({ initializationStatus: 'READY' } as any);
+        const handler = getHandler('post', '/attachments/init');
+
+        const accepted = response();
+        await handler({
+            headers: { 'x-neryth-mobile-protocol-version': '2' },
+            body: attachmentInitRequest(2),
+            mobileAuth: auth,
+        }, accepted);
+        expect(accepted.statusCode).toBe(201);
+        expect(init).toHaveBeenCalledTimes(1);
+
+        for (const { header, body } of [
+            { header: undefined, body: attachmentInitRequest(2) },
+            { header: 'invalid', body: attachmentInitRequest(2) },
+            { header: '1', body: attachmentInitRequest(1) },
+            { header: '3', body: attachmentInitRequest(2) },
+            { header: '2', body: attachmentInitRequest(1) },
+            { header: '2', body: attachmentInitRequest(3) },
+            { header: ['2'], body: attachmentInitRequest(2) },
+        ]) {
+            const res = response();
+            await handler({
+                headers: header === undefined ? {} : { 'x-neryth-mobile-protocol-version': header },
+                body,
+                mobileAuth: auth,
+            }, res);
+            expect(res.statusCode).toBe(426);
+            expect(res.body.error.code).toBe('MOBILE_PROTOCOL_UNSUPPORTED');
+        }
+        expect(init).toHaveBeenCalledTimes(1);
+    });
+
+    it('strictly validates poll protocol headers and passes the expected version to the ownership-scoped service read', async () => {
+        const auth = {} as any;
+        const getBatch = vi.spyOn(mobileSyncService, 'getBatch').mockResolvedValue({ status: 'ACCEPTED' } as any);
+        const handler = getHandler('get', '/sync/batches/:batchId');
+        const batchId = '11111111-1111-4111-8111-111111111111';
+
+        for (const version of [1, 2] as const) {
+            const res = response();
+            await handler({
+                headers: { 'x-neryth-mobile-protocol-version': String(version) },
+                params: { batchId },
+                mobileAuth: auth,
+            }, res);
+            expect(res.statusCode).toBe(200);
+            expect(getBatch).toHaveBeenLastCalledWith(auth, batchId, version);
+        }
+
+        for (const header of ['3', '1.0', ' 1']) {
+            const res = response();
+            await handler({
+                headers: { 'x-neryth-mobile-protocol-version': header },
+                params: { batchId },
+                mobileAuth: auth,
+            }, res);
+            expect(res.statusCode).toBe(426);
+            expect(res.body.error.code).toBe('MOBILE_PROTOCOL_UNSUPPORTED');
+        }
+        expect(getBatch).toHaveBeenCalledTimes(2);
+    });
+
+    it('enforces the dedicated limiter with a canonical error shape', async () => {
+        const app = express();
+        app.set('trust proxy', 1);
+        app.post('/login', createMobilePublicLimiter(2), (_req, res) => res.json({ ok: true }));
+        const server = app.listen(0);
+        servers.push(server);
+        await new Promise<void>((resolve) => server.once('listening', resolve));
+        const address = server.address();
+        if (!address || typeof address === 'string') throw new Error('test server failed');
+        const url = `http://127.0.0.1:${address.port}/login`;
+
+        expect((await fetch(url, { method: 'POST' })).status).toBe(200);
+        expect((await fetch(url, { method: 'POST' })).status).toBe(200);
+        const limited = await fetch(url, { method: 'POST' });
+        expect(limited.status).toBe(429);
+        expect(await limited.json()).toEqual({
+            error: {
+                code: 'MOBILE_AUTH_RATE_LIMITED',
+                message: 'Mobile authentication is temporarily unavailable',
+            },
+        });
     });
 });

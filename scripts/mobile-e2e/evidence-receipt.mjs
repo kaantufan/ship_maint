@@ -1,0 +1,865 @@
+#!/usr/bin/env node
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import {
+  nativeLibraryInventoryEvidence,
+  validateAndroidDebugScan,
+} from './android-debug-scan.mjs';
+import { validateAndroidReleaseScan } from './android-release-scan.mjs';
+
+const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
+const IMAGE_PATTERN = /^sha256:[0-9a-f]{64}$/;
+const SCRIPT_DIRECTORY = path.dirname(fileURLToPath(import.meta.url));
+export const CLEANUP_STATUS_KEYS = [
+  'artifact', 'container', 'dockerLogs', 'fixture', 'inventory', 'nativeDevice', 'nativeTree',
+  'process', 'redaction', 'runRoot', 'scope', 'source', 'verifyZero',
+];
+export const SOURCE_INPUT_REGISTRY = Object.freeze({
+  files: Object.freeze([
+    'backend/eslint.config.js',
+    'backend/package-lock.json',
+    'backend/package.json',
+    'backend/prisma/mobile-e2e-fixture.ts',
+    'backend/prisma/schema.prisma',
+    'backend/tsconfig.json',
+    'backend/vitest.config.ts',
+    'mobile/app.json',
+    'mobile/eas.json',
+    'mobile/eslint.config.js',
+    'mobile/expo-env.d.ts',
+    'mobile/jest.config.js',
+    'mobile/metro.config.cjs',
+    'mobile/package-lock.json',
+    'mobile/package.json',
+    'mobile/tsconfig.json',
+    'shared/package-lock.json',
+    'shared/package.json',
+    'shared/tsconfig.json',
+  ]),
+  // These are complete tracked input roots, not a hand-picked file list. They
+  // bind backend compilation/tests, Prisma deployment, shared mobile types,
+  // Expo/CNG source and assets, and the disposable native evidence harness.
+  roots: Object.freeze([
+    'backend/prisma/migrations/',
+    'backend/src/',
+    'mobile/assets/',
+    'mobile/e2e/',
+    'mobile/native-locales/',
+    'mobile/plugins/',
+    'mobile/scripts/',
+    'mobile/src/',
+    'mobile/tests/',
+    'scripts/mobile-e2e/',
+    'shared/types/',
+  ]),
+});
+
+export function isConsumedSourcePath(relativePath) {
+  return SOURCE_INPUT_REGISTRY.files.includes(relativePath)
+    || SOURCE_INPUT_REGISTRY.roots.some((root) => relativePath.startsWith(root));
+}
+
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function sha256(value) {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function fileSha256(file) {
+  return sha256(fs.readFileSync(file));
+}
+
+function writePrivateJson(file, value) {
+  const parent = fs.lstatSync(path.dirname(file));
+  if (!parent.isDirectory() || parent.isSymbolicLink()) throw new Error('Receipt output parent is unsafe');
+  const descriptor = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+  try {
+    fs.writeFileSync(descriptor, `${canonical(value)}\n`, 'utf8');
+    fs.fsyncSync(descriptor);
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+
+function git(repository, arguments_) {
+  return execFileSync('git', ['-C', repository, ...arguments_], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }).trim();
+}
+
+export function assertCleanRepository(repository) {
+  const head = git(repository, ['rev-parse', 'HEAD']);
+  try {
+    execFileSync('git', ['-C', repository, 'diff-index', '--cached', '--quiet', head, '--'], {
+      stdio: 'ignore', maxBuffer: 4 * 1024 * 1024,
+    });
+  } catch {
+    throw new Error('Mobile E2E immutable evidence rejects staged index tree drift');
+  }
+  const flags = execFileSync('git', ['-C', repository, 'ls-files', '-v', '-z'], {
+    encoding: 'buffer', maxBuffer: 4 * 1024 * 1024,
+  }).toString('utf8').split('\0').filter(Boolean);
+  if (flags.some((entry) => !entry.startsWith('H '))) {
+    throw new Error('Mobile E2E immutable evidence rejects skip-worktree or assume-unchanged index flags');
+  }
+  if (git(repository, ['status', '--porcelain=v1', '--untracked-files=all']) !== '') {
+    throw new Error('Mobile E2E immutable evidence requires a clean committed worktree');
+  }
+}
+
+function committedSourceEntries(repository, commit) {
+  const records = execFileSync(
+    'git', ['-C', repository, 'ls-tree', '-rz', '-r', '--full-tree', commit],
+    { encoding: 'buffer', maxBuffer: 4 * 1024 * 1024 },
+  ).toString('utf8').split('\0').filter(Boolean).filter((record) => {
+    const separator = record.indexOf('\t');
+    return separator >= 0 && isConsumedSourcePath(record.slice(separator + 1));
+  });
+  return records.map((record) => {
+    const match = /^(100644|100755) blob ([0-9a-f]{40})\t(.+)$/.exec(record);
+    if (!match) throw new Error('Mobile E2E committed source tree contains an unsupported entry');
+    const [, mode, objectId, relativePath] = match;
+    if (path.isAbsolute(relativePath) || relativePath.split('/').some((segment) => segment === '..')) {
+      throw new Error('Mobile E2E committed source tree contains an unsafe path');
+    }
+    return { mode, objectId, relativePath };
+  }).sort((left, right) => left.relativePath.localeCompare(right.relativePath));
+}
+
+function sourceInventory(repository, expectedCommit, expectedTree, pgImage, redisImage) {
+  const realRepository = fs.realpathSync(repository);
+  assertCleanRepository(realRepository);
+  const commit = git(realRepository, ['rev-parse', 'HEAD']);
+  const tree = git(realRepository, ['rev-parse', 'HEAD^{tree}']);
+  if (commit !== expectedCommit || tree !== expectedTree || !COMMIT_PATTERN.test(commit) || !COMMIT_PATTERN.test(tree)) {
+    throw new Error('Mobile E2E source commit or tree changed');
+  }
+  if (!IMAGE_PATTERN.test(pgImage) || !IMAGE_PATTERN.test(redisImage)) {
+    throw new Error('Mobile E2E immutable image identity is invalid');
+  }
+  const committed = committedSourceEntries(realRepository, expectedCommit);
+  if (committed.length < 10) throw new Error('Mobile E2E committed source inventory is incomplete');
+  const files = committed.map(({ mode, objectId, relativePath }) => {
+    const absolute = path.join(realRepository, relativePath);
+    const stat = fs.lstatSync(absolute);
+    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Mobile E2E source inventory contains an unsafe path');
+    const committedBytes = execFileSync('git', ['-C', realRepository, 'cat-file', 'blob', objectId], {
+      encoding: 'buffer', maxBuffer: 4 * 1024 * 1024,
+    });
+    const workingBytes = fs.readFileSync(absolute);
+    const workingMode = (stat.mode & 0o111) === 0 ? '100644' : '100755';
+    if (workingMode !== mode || stat.size !== committedBytes.byteLength || !workingBytes.equals(committedBytes)) {
+      throw new Error('Mobile E2E working source bytes or mode differ from the committed HEAD blob');
+    }
+    return {
+      path: relativePath,
+      bytes: committedBytes.byteLength,
+      mode: mode.slice(3),
+      sha256: sha256(committedBytes),
+    };
+  });
+  const identity = { commit, tree, pgImage, redisImage, files };
+  return { schemaVersion: 1, ...identity, sourceSha256: sha256(canonical(identity)) };
+}
+
+export function captureSourceInventory(options) {
+  const inventory = sourceInventory(options.repository, options.commit, options.tree, options.pgImage, options.redisImage);
+  writePrivateJson(options.output, inventory);
+  return inventory;
+}
+
+export function verifySourceInventory(options) {
+  const expected = JSON.parse(fs.readFileSync(options.inventory, 'utf8'));
+  const actual = sourceInventory(options.repository, options.commit, options.tree, options.pgImage, options.redisImage);
+  if (canonical(actual) !== canonical(expected)) throw new Error('Mobile E2E committed source inventory changed');
+  return actual;
+}
+
+export function writePostgresRaceSummary(input, output) {
+  const report = JSON.parse(fs.readFileSync(input, 'utf8'));
+  if (report.success !== true || report.numTotalTests !== 2 || report.numPassedTests !== 2 || report.numFailedTests !== 0) {
+    throw new Error('Authoritative PostgreSQL push revocation result is not exactly 2/2');
+  }
+  const summary = { schemaVersion: 1, passed: 2, total: 2, failed: 0, status: 'PASS' };
+  writePrivateJson(output, summary);
+  return summary;
+}
+
+function xmlAttributes(source) {
+  const attributes = {};
+  for (const match of source.matchAll(/\s([A-Za-z_:][A-Za-z0-9_.:-]*)=(?:"([^"]*)"|'([^']*)')/g)) {
+    attributes[match[1]] = match[2] ?? match[3] ?? '';
+  }
+  return attributes;
+}
+
+export function writeMaestroJunitSummary(input, output, expectedFlow) {
+  const stat = fs.lstatSync(input);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 32 || stat.size > 1024 * 1024
+      || !/^[A-Za-z0-9][A-Za-z0-9 ._-]{2,80}$/.test(expectedFlow)) {
+    throw new Error('Maestro JUnit input or expected flow is unsafe');
+  }
+  const xml = fs.readFileSync(input, 'utf8');
+  if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Error('Maestro JUnit cannot contain declarations or entities');
+  const suiteMatches = [...xml.matchAll(/<testsuite\b([^>]*)>([\s\S]*?)<\/testsuite\s*>/g)];
+  const suiteOpenings = [...xml.matchAll(/<testsuite\b/g)].length;
+  const suiteClosings = [...xml.matchAll(/<\/testsuite\s*>/g)].length;
+  if (suiteMatches.length === 0 || suiteMatches.length !== suiteOpenings || suiteMatches.length !== suiteClosings) {
+    throw new Error('Maestro JUnit suite structure is invalid');
+  }
+  let tests = 0;
+  let expectedFlowExecuted = false;
+  for (const suiteMatch of suiteMatches) {
+    const suite = xmlAttributes(suiteMatch[1]);
+    const body = suiteMatch[2];
+    if (/<\/?testsuite\b/.test(body)) throw new Error('Maestro JUnit nested suites are unsupported');
+    for (const key of ['tests', 'failures', 'errors', 'skipped']) {
+      if (!/^[0-9]+$/.test(suite[key] ?? '')) throw new Error(`Maestro JUnit lacks strict ${key} status`);
+    }
+    const testcaseMatches = [...body.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase\s*>)/g)];
+    if (testcaseMatches.length !== [...body.matchAll(/<testcase\b/g)].length
+        || [...body.matchAll(/<\/testcase\s*>/g)].length
+          !== testcaseMatches.filter((match) => match[2] !== undefined).length) {
+      throw new Error('Maestro JUnit testcase structure is invalid');
+    }
+    const observed = { failures: 0, errors: 0, skipped: 0 };
+    for (const testcaseMatch of testcaseMatches) {
+      const testcase = xmlAttributes(testcaseMatch[1]);
+      const testcaseBody = testcaseMatch[2] ?? '';
+      let statusNodes = 0;
+      for (const [tag, counter] of [['failure', 'failures'], ['error', 'errors'], ['skipped', 'skipped']]) {
+        const nodes = [...testcaseBody.matchAll(new RegExp(`<${tag}\\b[^>]*(?:\\/>|>[\\s\\S]*?<\\/${tag}\\s*>)`, 'g'))];
+        if (nodes.length !== [...testcaseBody.matchAll(new RegExp(`<${tag}\\b`, 'g'))].length
+            || nodes.length !== [...testcaseBody.matchAll(new RegExp(`<\\/${tag}\\s*>`, 'g'))].length
+              + [...testcaseBody.matchAll(new RegExp(`<${tag}\\b[^>]*/>`, 'g'))].length) {
+          throw new Error(`Maestro JUnit ${tag} structure is invalid`);
+        }
+        statusNodes += nodes.length;
+        if (nodes.length > 0) observed[counter] += 1;
+      }
+      if (statusNodes > 1) throw new Error('Maestro JUnit testcase has conflicting result nodes');
+      if (testcase.name === expectedFlow && statusNodes === 0) expectedFlowExecuted = true;
+    }
+    if (Number(suite.tests) !== testcaseMatches.length
+        || Number(suite.failures) !== observed.failures
+        || Number(suite.errors) !== observed.errors
+        || Number(suite.skipped) !== observed.skipped) {
+      throw new Error('Maestro JUnit suite counters do not match testcase result nodes');
+    }
+    tests += testcaseMatches.length;
+    if (observed.failures !== 0 || observed.errors !== 0 || observed.skipped !== 0) {
+      throw new Error('Maestro JUnit contains a failed, errored or skipped test');
+    }
+  }
+  if (tests < 1 || !expectedFlowExecuted) {
+    throw new Error('Maestro JUnit does not bind the expected executed flow');
+  }
+  const summary = {
+    schemaVersion: 1, status: 'PASS', expectedFlow, tests,
+    failures: 0, errors: 0, skipped: 0, junitSha256: fileSha256(input),
+  };
+  writePrivateJson(output, summary);
+  return summary;
+}
+
+export function finalizeScopeVerification(file) {
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 2 || stat.size > 1024 * 1024) {
+    throw new Error('Mobile E2E verification artifact is unsafe');
+  }
+  const verification = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (verification?.isolation?.unchangedScopeDigest !== 'PENDING_RUNNER') {
+    throw new Error('Mobile E2E verification scope state is not pending runner finalization');
+  }
+  verification.isolation.unchangedScopeDigest = 'PASS';
+  const descriptor = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW);
+  try {
+    const opened = fs.fstatSync(descriptor);
+    if (opened.dev !== stat.dev || opened.ino !== stat.ino) throw new Error('Mobile E2E verification artifact changed before finalization');
+    fs.writeFileSync(descriptor, `${canonical(verification)}\n`, 'utf8');
+    fs.fsyncSync(descriptor);
+  } finally {
+    fs.closeSync(descriptor);
+  }
+  return verification;
+}
+
+function artifactHashes(directory, receiptName) {
+  const entries = fs.readdirSync(directory, { withFileTypes: true })
+    .filter((entry) => entry.name !== receiptName)
+    .sort((left, right) => left.name.localeCompare(right.name));
+  const releaseNames = new Set([
+    'android-release-scan.json', 'neryth-release-boundary.apk', 'neryth-release-boundary.aab',
+  ]);
+  const debugNames = new Set([
+    'android-debug-scan.json', 'index.android.bundle', 'neryth-debug.apk',
+  ]);
+  const releaseEntries = entries.filter((entry) => releaseNames.has(entry.name));
+  const debugEntries = entries.filter((entry) => debugNames.has(entry.name));
+  if (releaseEntries.length !== 0 && releaseEntries.length !== releaseNames.size) {
+    throw new Error('Receipt Android release package evidence is incomplete');
+  }
+  if (debugEntries.length !== 0 && debugEntries.length !== debugNames.size) {
+    throw new Error('Receipt Android debug package evidence is incomplete');
+  }
+  const maximumEntries = 32
+    + (releaseEntries.length === releaseNames.size ? 1 : 0)
+    + (debugEntries.length === debugNames.size ? 3 : 0);
+  if (entries.length === 0 || entries.length > maximumEntries) throw new Error('Receipt artifact inventory is empty or too large');
+  const artifacts = {};
+  let releasePackageBytes = 0;
+  let debugPackageBytes = 0;
+  for (const entry of entries) {
+    if (!entry.isFile() || entry.isSymbolicLink() || !/^[a-z0-9][a-z0-9._-]{0,95}$/i.test(entry.name)) {
+      throw new Error('Receipt artifact entry is unsafe');
+    }
+    const file = path.join(directory, entry.name);
+    const stat = fs.lstatSync(file);
+    const releasePackage = /\.a(?:pk|ab)$/.test(entry.name) && releaseNames.has(entry.name);
+    const maximumBytes = entry.name === 'neryth-release-boundary.apk'
+      ? 192 * 1024 * 1024
+      : entry.name === 'neryth-release-boundary.aab'
+        ? 112 * 1024 * 1024
+        : entry.name === 'neryth-debug.apk'
+          ? 192 * 1024 * 1024
+          : entry.name === 'index.android.bundle'
+            ? 32 * 1024 * 1024
+        : 16 * 1024 * 1024;
+    if (stat.size === 0 || stat.size > maximumBytes) throw new Error('Receipt artifact exceeds bounded size');
+    if (releasePackage) releasePackageBytes += stat.size;
+    if (entry.name === 'neryth-debug.apk') debugPackageBytes += stat.size;
+    artifacts[entry.name] = { bytes: stat.size, sha256: fileSha256(file) };
+  }
+  if (releasePackageBytes > 288 * 1024 * 1024) throw new Error('Receipt Android release packages exceed aggregate size');
+  if (debugPackageBytes > 192 * 1024 * 1024) throw new Error('Receipt Android debug package exceeds aggregate size');
+  if (releasePackageBytes + debugPackageBytes > 480 * 1024 * 1024) {
+    throw new Error('Receipt Android package evidence exceeds aggregate size');
+  }
+  return artifacts;
+}
+
+function assertCleanupStatusSchema(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Receipt cleanup status schema is invalid');
+  }
+  const keys = Object.keys(value).sort();
+  if (keys.length !== CLEANUP_STATUS_KEYS.length
+      || keys.some((key, index) => key !== CLEANUP_STATUS_KEYS[index])) {
+    throw new Error('Receipt cleanup status schema is invalid');
+  }
+  if (keys.some((key) => !Number.isInteger(value[key]) || value[key] < 0)) {
+    throw new Error('Receipt cleanup status schema is invalid');
+  }
+}
+
+function assertNativeMetadata(native) {
+  if (!native || typeof native !== 'object' || Array.isArray(native)) {
+    throw new Error('Receipt native platform schema is invalid');
+  }
+  if (native.requested === false) {
+    if (native.platform !== null || native.status !== 'NOT_REQUESTED') {
+      throw new Error('Receipt native platform schema is invalid');
+    }
+    return;
+  }
+  if (native.requested !== true
+      || !['IOS_SIMULATOR', 'ANDROID_EMULATOR'].includes(native.platform)
+      || !['PASS', 'FAILED'].includes(native.status)) {
+    throw new Error('Receipt native platform schema is invalid');
+  }
+}
+
+function hasExactNativeChangeCoverage(database) {
+  const audit = database?.audit;
+  const expected = audit?.expectedOperationIds;
+  const observed = audit?.observedOperationIds;
+  const multiplicities = audit?.multiplicities;
+  if (!Array.isArray(expected) || !Array.isArray(observed) || expected.length !== 7 || observed.length !== 7
+      || new Set(expected).size !== 7 || new Set(observed).size !== 7
+      || expected.some((operationId) => typeof operationId !== 'string' || operationId.length === 0)
+      || observed.some((operationId) => typeof operationId !== 'string' || operationId.length === 0)
+      || canonical([...expected].sort()) !== canonical(expected)
+      || canonical([...observed].sort()) !== canonical(observed)
+      || canonical(expected) !== canonical(observed)
+      || !multiplicities || typeof multiplicities !== 'object' || Array.isArray(multiplicities)
+      || canonical(Object.keys(multiplicities).sort()) !== canonical(expected)
+      || Object.values(multiplicities).some((count) => count !== 3)) {
+    return false;
+  }
+  const total = Object.values(multiplicities).reduce((sum, count) => sum + count, 0);
+  return audit.applied === 7 && audit.distinctChangeOperationIds === 7
+    && audit.changeEvents === 21 && audit.changeEvents === total;
+}
+
+function requireNativeArtifacts(artifactDirectory, names) {
+  for (const name of names) {
+    const file = path.join(artifactDirectory, name);
+    if (!fs.existsSync(file)) throw new Error(`Required native receipt artifact is unsafe: ${name}`);
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0) {
+      throw new Error(`Required native receipt artifact is unsafe: ${name}`);
+    }
+  }
+}
+
+function androidRuntimeIdentity(runNonce) {
+  if (!/^[0-9a-f]{32,64}$/.test(runNonce ?? '')) throw new Error('Android receipt run nonce is invalid');
+  const port = 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 65) * 2);
+  const avdName = `neryth_e2e_${runNonce}_phone`;
+  const runRoot = `/private/tmp/neryth-mobile-e2e.${runNonce}`;
+  const avdHome = `${runRoot}/android-avd`;
+  return {
+    port, serial: `emulator-${port}`, avdName, runRoot, avdHome,
+    avdPath: `${avdHome}/${avdName}.avd`,
+  };
+}
+
+function hasExactMaestroEvidence(artifactDirectory) {
+  return [
+    ['offline', 'P0 offline submit'],
+    ['relaunch', 'P0 durable relaunch recovery'],
+    ['reconnect', 'P0 reconnect to immutable applied receipt'],
+  ].every(([stage, expectedFlow]) => {
+    const xmlPath = path.join(artifactDirectory, `maestro-${stage}.xml`);
+    const result = JSON.parse(fs.readFileSync(path.join(artifactDirectory, `maestro-${stage}-summary.json`), 'utf8'));
+    return result.schemaVersion === 1 && result.status === 'PASS' && result.expectedFlow === expectedFlow
+      && result.tests >= 1 && result.failures === 0 && result.errors === 0 && result.skipped === 0
+      && result.junitSha256 === fileSha256(xmlPath);
+  });
+}
+
+function hasExactNativeDatabaseEvidence(database, expectedStatus = 'PASS') {
+  return database.schemaVersion === 1 && database.status === expectedStatus
+    && database.operations?.applied === 7 && database.operations?.uniqueMutations === 7
+    && database.checklist?.revisions === 3 && hasExactNativeChangeCoverage(database)
+    && database.meter?.reading === 101 && database.meter?.appendCount === 1
+    && database.attachment?.state === 'AVAILABLE' && database.attachment?.scannerStatus === 'CLEAN'
+    && database.attachment?.exifPresent === false && SHA256_PATTERN.test(database.attachment?.sha256);
+}
+
+function validateAndroidCameraHashDiagnostic(receipt, artifactDirectory) {
+  requireNativeArtifacts(artifactDirectory, [
+    'native-summary.json', 'native-db-verification.json', 'postgres-race.json',
+    'android-emulator.json', 'android-emulator-cleanup.json', 'generated-android-cleanup.json',
+  ]);
+  const summary = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'native-summary.json'), 'utf8'));
+  const database = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'native-db-verification.json'), 'utf8'));
+  const postgresRace = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'postgres-race.json'), 'utf8'));
+  const emulatorCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'android-emulator-cleanup.json'), 'utf8'));
+  const treeCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'generated-android-cleanup.json'), 'utf8'));
+  const runtimeIdentity = androidRuntimeIdentity(receipt.runNonce);
+  const cleanupExact = receipt.cleanupPhase === 'complete'
+    && Object.values(receipt.cleanupStatuses ?? {}).every((value) => value === 0)
+    && emulatorCleanup.status === 'DELETED' && emulatorCleanup.runNonce === receipt.runNonce
+    && emulatorCleanup.avdName === runtimeIdentity.avdName
+    && emulatorCleanup.serial === runtimeIdentity.serial
+    && ['PRESERVED', 'STOPPED'].includes(emulatorCleanup.adbServer)
+    && treeCleanup.status === 'DELETED' && treeCleanup.runNonce === receipt.runNonce
+    && treeCleanup.relativePath === 'mobile/android'
+    && JSON.stringify(Object.keys(treeCleanup).sort())
+      === JSON.stringify(['relativePath', 'runNonce', 'status']);
+  const postgresExact = postgresRace.schemaVersion === 1 && postgresRace.status === 'PASS'
+    && postgresRace.passed === 2 && postgresRace.total === 2 && postgresRace.failed === 0
+    && receipt.postgresRace?.passed === 2 && receipt.postgresRace?.total === 2
+    && receipt.postgresRace?.failed === 0;
+  if (receipt.status !== 'FAILED' || receipt.primaryPhase !== 'native-camera-hash-unpinned'
+      || receipt.native.requested !== true || receipt.native.platform !== 'ANDROID_EMULATOR'
+      || receipt.native.status !== 'FAILED' || receipt.sourceVerified !== true
+      || receipt.redactionValidated !== true || !cleanupExact || !postgresExact
+      || summary.schemaVersion !== 1
+      || summary.status !== 'EXPECTED_HASH_UNPINNED' || summary.platform !== 'ANDROID_EMULATOR'
+      || summary.sourceCommit !== receipt.commit || summary.application?.package !== 'com.neryth.cmms'
+      || summary.cameraFixture?.expectedSanitizedSha256 !== '0'.repeat(64)
+      || summary.cameraFixture?.exifExpected !== false
+      || summary.boundaries?.physicalCameraClaimed !== false
+      || database.status !== 'EXPECTED_HASH_UNPINNED'
+      || !hasExactNativeDatabaseEvidence(database, 'EXPECTED_HASH_UNPINNED')
+      || database.attachment.sha256 === '0'.repeat(64)) {
+    throw new Error('Android camera hash diagnostic evidence is not exact or safely bound');
+  }
+}
+
+function validateIosNativeEvidence(receipt, artifactDirectory, summary, database) {
+  requireNativeArtifacts(artifactDirectory, [
+    'simulator.json', 'simulator-cleanup.json', 'generated-ios-cleanup.json',
+    'xcode-build-settings.redacted.log', 'maestro-offline.xml', 'maestro-relaunch.xml',
+    'maestro-reconnect.xml', 'maestro-offline-summary.json', 'maestro-relaunch-summary.json',
+    'maestro-reconnect-summary.json', 'ios-final.png',
+  ]);
+  const simulator = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'simulator.json'), 'utf8'));
+  const simulatorCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'simulator-cleanup.json'), 'utf8'));
+  const nativeTreeCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'generated-ios-cleanup.json'), 'utf8'));
+  if (summary.status !== 'PASS' || summary.sourceCommit !== receipt.commit
+      || summary.platform !== 'IOS_SIMULATOR' || summary.application?.bundleIdentifier !== 'com.neryth.cmms'
+      || summary.application?.configuration !== 'Debug' || summary.application?.embeddedBundle !== true
+      || !SHA256_PATTERN.test(summary.application?.binarySha256)
+      || !SHA256_PATTERN.test(summary.application?.jsBundleSha256)
+      || !SHA256_PATTERN.test(summary.application?.privacyManifestSha256)
+      || summary.simulator?.udid !== simulator.udid || summary.simulator?.name !== simulator.name
+      || summary.boundaries?.airplaneModeClaimed !== false
+      || summary.boundaries?.biometricAuthenticationClaimed !== false
+      || summary.boundaries?.plaintextCameraCacheEmpty !== true
+      || summary.boundaries?.transportMarkerCleared !== true
+      || !SHA256_PATTERN.test(summary.cameraFixture?.sourceSha256)
+      || summary.cameraFixture?.expectedSanitizedSha256 !== database.attachment?.sha256
+      || summary.cameraFixture?.exifExpected !== false || !hasExactNativeDatabaseEvidence(database)
+      || simulatorCleanup.status !== 'DELETED' || simulatorCleanup.udid !== simulator.udid
+      || nativeTreeCleanup.status !== 'DELETED' || !hasExactMaestroEvidence(artifactDirectory)) {
+    throw new Error('Native receipt evidence is not exact or internally bound');
+  }
+}
+
+function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, database) {
+  requireNativeArtifacts(artifactDirectory, [
+    'android-emulator.json', 'android-emulator-cleanup.json', 'generated-android-cleanup.json',
+    'android-sdk-inventory.json', 'android-debug-manifest.xml', 'android-debug-scan.json',
+    'index.android.bundle',
+    'neryth-debug.apk', 'android-release-scan.json',
+    'neryth-release-boundary.apk', 'neryth-release-boundary.aab',
+    'android-native-libs-sha256.json', 'android-adb-reverse.txt', 'android-avd-config.ini',
+    'android-debug-network-security.xml', 'android-debug-ca.crt',
+    'maestro-offline.xml', 'maestro-relaunch.xml', 'maestro-reconnect.xml',
+    'maestro-offline-summary.json', 'maestro-relaunch-summary.json', 'maestro-reconnect-summary.json',
+    'android-final.png',
+  ]);
+  const identity = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'android-emulator.json'), 'utf8'));
+  const emulatorCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'android-emulator-cleanup.json'), 'utf8'));
+  const treeCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'generated-android-cleanup.json'), 'utf8'));
+  const sdkInventory = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'android-sdk-inventory.json'), 'utf8'));
+  const libraryInventory = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'android-native-libs-sha256.json'), 'utf8'));
+  const debugManifest = fs.readFileSync(path.join(artifactDirectory, 'android-debug-manifest.xml'), 'utf8');
+  const debugNetwork = fs.readFileSync(path.join(artifactDirectory, 'android-debug-network-security.xml'), 'utf8');
+  const reverse = fs.readFileSync(path.join(artifactDirectory, 'android-adb-reverse.txt'), 'utf8').trim();
+  const config = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'config.json'), 'utf8'));
+  const ca = fs.readFileSync(path.join(artifactDirectory, 'android-debug-ca.crt'));
+  const debugScanPath = path.join(artifactDirectory, 'android-debug-scan.json');
+  const debugScan = validateAndroidDebugScan({
+    apk: path.join(artifactDirectory, 'neryth-debug.apk'),
+    ca: path.join(artifactDirectory, 'android-debug-ca.crt'),
+    scan: debugScanPath,
+    manifest: path.join(artifactDirectory, 'android-debug-manifest.xml'),
+    network: path.join(artifactDirectory, 'android-debug-network-security.xml'),
+    packagedCa: path.join(artifactDirectory, 'android-debug-ca.crt'),
+    bundle: path.join(artifactDirectory, 'index.android.bundle'),
+  });
+  const releaseScanPath = path.join(artifactDirectory, 'android-release-scan.json');
+  const releaseScan = validateAndroidReleaseScan({
+    apk: path.join(artifactDirectory, 'neryth-release-boundary.apk'),
+    aab: path.join(artifactDirectory, 'neryth-release-boundary.aab'),
+    ca: path.join(artifactDirectory, 'android-debug-ca.crt'),
+    decoderSource: path.join(SCRIPT_DIRECTORY, 'NerythAabXmlDecoder.java'),
+    scan: releaseScanPath,
+  });
+  const runtimeIdentity = androidRuntimeIdentity(receipt.runNonce);
+  let caFingerprint = '';
+  let caIsCertificateAuthority = false;
+  try {
+    const certificate = new crypto.X509Certificate(ca);
+    caFingerprint = certificate.fingerprint256.replaceAll(':', '').toLowerCase();
+    caIsCertificateAuthority = certificate.ca;
+  } catch { /* rejected below */ }
+  const expectedSdk = new Map([
+    ['platforms;android-36', '2'],
+    ['build-tools;36.0.0', '36.0.0'],
+    ['system-images;android-36;google_apis;arm64-v8a', '7'],
+    ['ndk;27.1.12297006', '27.1.12297006'],
+    ['cmake;3.30.5', '3.30.5'],
+  ]);
+  const sdkExact = sdkInventory.schemaVersion === 1
+    && sdkInventory.sdkRoot === '/opt/homebrew/share/android-commandlinetools'
+    && Array.isArray(sdkInventory.entries) && sdkInventory.entries.length === expectedSdk.size
+    && sdkInventory.entries.every((entry) => expectedSdk.get(entry.packageId) === entry.revision
+      && SHA256_PATTERN.test(entry.sourcePropertiesSha256));
+  const librariesExact = canonical(libraryInventory)
+    === canonical(nativeLibraryInventoryEvidence(debugScan));
+  const expectedReverse = `tcp:${config.gatewayPort} tcp:${config.gatewayPort}`;
+  const reverseExact = reverse.split(/\r?\n/).length === 1 && reverse.endsWith(expectedReverse)
+    && (reverse === expectedReverse || reverse.startsWith(`${identity.serial} `));
+  if (summary.status !== 'PASS' || summary.sourceCommit !== receipt.commit
+      || summary.platform !== 'ANDROID_EMULATOR' || summary.application?.package !== 'com.neryth.cmms'
+      || summary.application?.configuration !== 'Debug' || summary.application?.embeddedBundle !== true
+      || canonical(summary.application?.nativeAbis)
+        !== canonical(debugScan.semantics.nativeLibraries.abis)
+      || summary.application?.apkSha256 !== debugScan.apk.sha256
+      || summary.application?.jsBundleSha256 === '0'.repeat(64)
+      || summary.application?.jsBundleSha256 !== debugScan.apk.jsBundleSha256
+      || summary.application?.jsBundleSha256
+        !== fileSha256(path.join(artifactDirectory, 'index.android.bundle'))
+      || summary.application?.jsBundleBytes !== debugScan.apk.jsBundleBytes
+      || summary.application?.jsBundleBytes
+        !== fs.lstatSync(path.join(artifactDirectory, 'index.android.bundle')).size
+      || summary.application?.manifestSha256 !== debugScan.apk.manifestSha256
+      || summary.application?.networkSecurityConfigSha256 !== debugScan.apk.networkSecurityConfigSha256
+      || summary.application?.debugPackageScanSha256 !== fileSha256(debugScanPath)
+      || summary.application?.nativeLibrariesInventorySha256 !== fileSha256(path.join(artifactDirectory, 'android-native-libs-sha256.json'))
+      || identity.schemaVersion !== 1 || identity.runNonce !== receipt.runNonce
+      || identity.runRoot !== runtimeIdentity.runRoot || identity.avdName !== runtimeIdentity.avdName
+      || identity.avdHome !== runtimeIdentity.avdHome || identity.avdPath !== runtimeIdentity.avdPath
+      || identity.port !== runtimeIdentity.port || identity.serial !== runtimeIdentity.serial
+      || identity.sdkRoot !== '/opt/homebrew/share/android-commandlinetools'
+      || identity.adbBinary !== '/opt/homebrew/share/android-commandlinetools/platform-tools/adb'
+      || identity.emulatorBinary !== '/opt/homebrew/share/android-commandlinetools/emulator/emulator'
+      || !Number.isInteger(identity.emulatorPid) || identity.emulatorPid < 1
+      || !SHA256_PATTERN.test(identity.emulatorProcessIdentity)
+      || typeof identity.adbServerOwned !== 'boolean'
+      || summary.emulator?.serial !== runtimeIdentity.serial || summary.emulator?.name !== runtimeIdentity.avdName
+      || summary.emulator?.port !== runtimeIdentity.port || summary.emulator?.api !== 36
+      || summary.emulator?.abi !== 'arm64-v8a' || summary.emulator?.owned !== true
+      || summary.emulator?.configSha256 !== fileSha256(path.join(artifactDirectory, 'android-avd-config.ini'))
+      || summary.toolchain?.androidSdkRoot !== sdkInventory.sdkRoot
+      || summary.toolchain?.androidSdkInventorySha256 !== fileSha256(path.join(artifactDirectory, 'android-sdk-inventory.json'))
+      || summary.toolchain?.maestro !== '2.8.0' || summary.toolchain?.javaMajor !== 17
+      || summary.toolchain?.node !== '22.13.0' || !sdkExact || !librariesExact
+      || summary.debugTrust?.cleartext !== false || summary.debugTrust?.userCaTrusted !== false
+      || summary.debugTrust?.runCaResourceSha256 !== debugScan.apk.runCaResourceSha256
+      || summary.debugTrust?.runCaFingerprintSha256 !== debugScan.apk.runCaFingerprintSha256
+      || summary.debugTrust?.runCaFingerprintSha256 !== caFingerprint || !caIsCertificateAuthority
+      || summary.releaseBoundary?.nonStoreBoundaryOnly !== true
+      || summary.releaseBoundary?.releaseCredentialClaimed !== false
+      || summary.releaseBoundary?.cleartext !== false || summary.releaseBoundary?.debugCaPresent !== false
+      || summary.releaseBoundary?.releaseScanSha256 !== fileSha256(releaseScanPath)
+      || summary.releaseBoundary?.apkSha256 !== releaseScan.apk.sha256
+      || summary.releaseBoundary?.aabSha256 !== releaseScan.aab.sha256
+      || summary.releaseBoundary?.jsBundleSha256 !== releaseScan.apk.jsBundleSha256
+      || summary.releaseBoundary?.manifestSha256 !== releaseScan.apk.manifestSha256
+      || summary.releaseBoundary?.networkSecurityConfigSha256 !== releaseScan.apk.networkSecurityConfigSha256
+      || summary.releaseBoundary?.aabManifestSha256 !== releaseScan.aab.manifestSha256
+      || summary.releaseBoundary?.aabNetworkSecurityConfigSha256 !== releaseScan.aab.networkSecurityConfigSha256
+      || summary.connectivity?.gatewayHost !== '127.0.0.1'
+      || summary.connectivity?.reverseReceiptSha256 !== fileSha256(path.join(artifactDirectory, 'android-adb-reverse.txt'))
+      || summary.cameraFixture?.expectedSanitizedSha256 !== database.attachment?.sha256
+      || !SHA256_PATTERN.test(summary.cameraFixture?.sourceSha256)
+      || summary.cameraFixture?.exifExpected !== false || !hasExactNativeDatabaseEvidence(database)
+      || summary.boundaries?.airplaneModeClaimed !== false
+      || summary.boundaries?.biometricAuthenticationClaimed !== false
+      || summary.boundaries?.physicalCameraClaimed !== false
+      || summary.boundaries?.plaintextCameraCacheEmpty !== true
+      || summary.boundaries?.transportMarkerCleared !== true
+      || summary.boundaries?.finalScreenshotSha256 !== fileSha256(path.join(artifactDirectory, 'android-final.png'))
+      || emulatorCleanup.status !== 'DELETED' || emulatorCleanup.runNonce !== receipt.runNonce
+      || emulatorCleanup.avdName !== runtimeIdentity.avdName || emulatorCleanup.serial !== runtimeIdentity.serial
+      || !['PRESERVED', 'STOPPED'].includes(emulatorCleanup.adbServer)
+      || treeCleanup.status !== 'DELETED' || treeCleanup.runNonce !== identity.runNonce
+      || treeCleanup.relativePath !== 'mobile/android' || !reverseExact
+      || !debugManifest.includes('package="com.neryth.cmms"')
+      || !debugManifest.includes('android:debuggable="true"')
+      || !debugManifest.includes('android:usesCleartextTraffic="false"')
+      || !debugNetwork.includes('cleartextTrafficPermitted="false"')
+      || !debugNetwork.includes('certificates src="system"')
+      || /src="user"|cleartextTrafficPermitted="true"/.test(debugNetwork)
+      || !hasExactMaestroEvidence(artifactDirectory)) {
+    throw new Error('Android native receipt evidence is not exact or internally bound');
+  }
+}
+
+function validateAndroidCleanupArtifact(receipt, artifactDirectory) {
+  const cleanupPath = path.join(artifactDirectory, 'android-emulator-cleanup.json');
+  if (!fs.existsSync(cleanupPath)) return;
+  const stat = fs.lstatSync(cleanupPath);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4096) {
+    throw new Error('Android cleanup receipt artifact is unsafe');
+  }
+  const cleanup = JSON.parse(fs.readFileSync(cleanupPath, 'utf8'));
+  const runtimeIdentity = androidRuntimeIdentity(receipt.runNonce);
+  const exactKeys = JSON.stringify(Object.keys(cleanup).sort())
+    === JSON.stringify(['adbServer', 'avdName', 'runNonce', 'serial', 'status']);
+  const identityExact = exactKeys && cleanup.runNonce === receipt.runNonce
+    && cleanup.avdName === runtimeIdentity.avdName && cleanup.serial === runtimeIdentity.serial;
+  const deleted = identityExact && cleanup.status === 'DELETED'
+    && ['PRESERVED', 'STOPPED'].includes(cleanup.adbServer);
+  const absent = identityExact && cleanup.status === 'ABSENT' && cleanup.adbServer === 'NOT_STARTED';
+  if (!deleted && !absent) throw new Error('Android cleanup receipt artifact is invalid');
+  if (absent && (receipt.status === 'PASS' || receipt.native?.status === 'PASS'
+      || fs.existsSync(path.join(artifactDirectory, 'android-emulator.json')))) {
+    throw new Error('ABSENT Android cleanup evidence is forbidden after native identity or for PASS');
+  }
+}
+
+export function createReceipt(metadataPath, artifactDirectory, outputPath) {
+  const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
+  const requiredHashes = ['commit', 'tree', 'sourceSha256', 'manifestSha256', 'configSha256', 'scopeDigestSha256'];
+  if (!COMMIT_PATTERN.test(metadata.commit) || !COMMIT_PATTERN.test(metadata.tree)
+      || requiredHashes.slice(2).some((key) => !SHA256_PATTERN.test(metadata[key]))
+      || !IMAGE_PATTERN.test(metadata.pgImage) || !IMAGE_PATTERN.test(metadata.redisImage)) {
+    throw new Error('Receipt metadata identity is invalid');
+  }
+  assertCleanupStatusSchema(metadata.cleanupStatuses);
+  assertNativeMetadata(metadata.native);
+  const receiptName = path.basename(outputPath);
+  const body = { schemaVersion: 1, ...metadata, artifacts: artifactHashes(artifactDirectory, receiptName) };
+  validateBoundArtifacts(body, artifactDirectory);
+  if (body.status === 'PASS') {
+    if (body.primaryPhase !== 'complete' || body.cleanupPhase !== 'complete'
+        || body.sourceVerified !== true || body.redactionValidated !== true
+        || body.postgresRace?.passed !== 2 || body.postgresRace?.total !== 2 || body.postgresRace?.failed !== 0
+        || Object.values(body.cleanupStatuses || {}).some((value) => value !== 0)) {
+      throw new Error('PASS receipt metadata does not satisfy the authoritative release contract');
+    }
+  }
+  const receipt = { ...body, receiptSha256: sha256(canonical(body)) };
+  writePrivateJson(outputPath, receipt);
+  return receipt;
+}
+
+export function validateReceipt(receiptPath, artifactDirectory, expectedCommit, requirePass = false) {
+  const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+  const { receiptSha256, artifacts, ...body } = receipt;
+  if (!SHA256_PATTERN.test(receiptSha256) || sha256(canonical({ ...body, artifacts })) !== receiptSha256) {
+    throw new Error('Receipt self-hash is invalid');
+  }
+  assertCleanupStatusSchema(receipt.cleanupStatuses);
+  assertNativeMetadata(receipt.native);
+  if (receipt.commit !== expectedCommit) throw new Error('Receipt commit does not match the required source cut');
+  if (requirePass && receipt.status !== 'PASS') throw new Error('Authoritative receipt is not PASS');
+  const actualArtifacts = artifactHashes(artifactDirectory, path.basename(receiptPath));
+  if (canonical(actualArtifacts) !== canonical(artifacts)) throw new Error('Receipt artifact hashes do not match');
+  validateBoundArtifacts(receipt, artifactDirectory);
+  if (receipt.status === 'PASS') {
+    if (receipt.primaryPhase !== 'complete' || receipt.cleanupPhase !== 'complete'
+        || receipt.sourceVerified !== true || receipt.redactionValidated !== true
+        || receipt.postgresRace?.passed !== 2 || receipt.postgresRace?.total !== 2 || receipt.postgresRace?.failed !== 0
+        || Object.values(receipt.cleanupStatuses || {}).some((value) => value !== 0)) {
+      throw new Error('PASS receipt violates the authoritative release contract');
+    }
+  }
+  return receipt;
+}
+
+function validateBoundArtifacts(receipt, artifactDirectory) {
+  const required = ['manifest.json', 'config.json', 'source-inventory.json', 'scope-before.json', 'scope-after.json', 'verification.json'];
+  if (receipt.status === 'PASS') required.push('postgres-race.json');
+  for (const name of required) {
+    const file = path.join(artifactDirectory, name);
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`Required receipt artifact is unsafe: ${name}`);
+  }
+  if (fileSha256(path.join(artifactDirectory, 'manifest.json')) !== receipt.manifestSha256
+      || fileSha256(path.join(artifactDirectory, 'config.json')) !== receipt.configSha256) {
+    throw new Error('Receipt manifest or configuration hash is not bound to its artifact');
+  }
+  const runConfig = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'config.json'), 'utf8'));
+  if (runConfig.nativePlatform !== receipt.native.platform) {
+    throw new Error('Receipt native platform is not bound to its run configuration');
+  }
+  if (receipt.native.platform === 'ANDROID_EMULATOR') {
+    validateAndroidCleanupArtifact(receipt, artifactDirectory);
+  }
+  const androidPackageArtifacts = [
+    'android-debug-scan.json', 'index.android.bundle', 'neryth-debug.apk',
+    'android-release-scan.json', 'neryth-release-boundary.apk', 'neryth-release-boundary.aab',
+  ].filter((name) => fs.existsSync(path.join(artifactDirectory, name)));
+  if (androidPackageArtifacts.length > 0 && receipt.native.platform !== 'ANDROID_EMULATOR') {
+    throw new Error('Android package evidence is forbidden outside the Android native lane');
+  }
+  const scopeBefore = fs.readFileSync(path.join(artifactDirectory, 'scope-before.json'));
+  const scopeAfter = fs.readFileSync(path.join(artifactDirectory, 'scope-after.json'));
+  if (!scopeBefore.equals(scopeAfter) || sha256(scopeBefore) !== receipt.scopeDigestSha256) {
+    throw new Error('Receipt cross-scope state digest changed during verification');
+  }
+  const verification = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'verification.json'), 'utf8'));
+  if (receipt.status === 'PASS' && verification?.isolation?.unchangedScopeDigest !== 'PASS') {
+    throw new Error('Receipt cross-scope verification was not finalized after the unchanged-state proof');
+  }
+  const source = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'source-inventory.json'), 'utf8'));
+  if (source.commit !== receipt.commit || source.tree !== receipt.tree
+      || source.sourceSha256 !== receipt.sourceSha256
+      || source.pgImage !== receipt.pgImage || source.redisImage !== receipt.redisImage) {
+    throw new Error('Receipt source inventory identity is inconsistent');
+  }
+  const { schemaVersion: sourceSchemaVersion, sourceSha256, ...sourceIdentity } = source;
+  if (sourceSchemaVersion !== 1 || sha256(canonical(sourceIdentity)) !== sourceSha256) {
+    throw new Error('Receipt source inventory self-hash is invalid');
+  }
+  const postgresRacePath = path.join(artifactDirectory, 'postgres-race.json');
+  if (fs.existsSync(postgresRacePath)) {
+    const postgresRace = JSON.parse(fs.readFileSync(postgresRacePath, 'utf8'));
+    if (postgresRace.status !== 'PASS' || postgresRace.passed !== 2
+        || postgresRace.total !== 2 || postgresRace.failed !== 0
+        || receipt.postgresRace?.passed !== 2 || receipt.postgresRace?.total !== 2 || receipt.postgresRace?.failed !== 0) {
+      throw new Error('Receipt PostgreSQL proof is not the authoritative exact 2/2 result');
+    }
+  }
+  if (receipt.native?.requested === true && (receipt.native.status === 'PASS' || receipt.status === 'PASS')) {
+    requireNativeArtifacts(artifactDirectory, ['native-summary.json', 'native-db-verification.json']);
+    const summary = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'native-summary.json'), 'utf8'));
+    const database = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'native-db-verification.json'), 'utf8'));
+    if (summary.platform !== receipt.native.platform) throw new Error('Native receipt platform does not match its summary');
+    if (receipt.native.platform === 'IOS_SIMULATOR') {
+      validateIosNativeEvidence(receipt, artifactDirectory, summary, database);
+    } else {
+      validateAndroidNativeEvidence(receipt, artifactDirectory, summary, database);
+    }
+    if (receipt.status === 'PASS' && receipt.native.status !== 'PASS') {
+      throw new Error('PASS receipt lacks a PASS native evidence contract');
+    }
+  } else if (receipt.status === 'PASS' && receipt.native?.status === 'PASS') {
+    throw new Error('PASS native status is not marked as requested');
+  }
+  const diagnosticFilesPresent = fs.existsSync(path.join(artifactDirectory, 'native-summary.json'))
+    && fs.existsSync(path.join(artifactDirectory, 'native-db-verification.json'));
+  if (receipt.primaryPhase === 'native-camera-hash-unpinned') {
+    validateAndroidCameraHashDiagnostic(receipt, artifactDirectory);
+  } else if (diagnosticFilesPresent) {
+    const summary = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'native-summary.json'), 'utf8'));
+    const database = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'native-db-verification.json'), 'utf8'));
+    if (summary.status === 'EXPECTED_HASH_UNPINNED' || database.status === 'EXPECTED_HASH_UNPINNED') {
+      throw new Error('Android camera hash discovery evidence lacks its exact FAILED receipt phase');
+    }
+  }
+}
+
+function option(arguments_, name, required = true) {
+  const index = arguments_.indexOf(name);
+  const value = index >= 0 ? arguments_[index + 1] : '';
+  if (required && !value) throw new Error(`Missing ${name}`);
+  return value;
+}
+
+const isMain = process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+if (isMain) {
+  try {
+    const [command, ...arguments_] = process.argv.slice(2);
+    if (command === 'capture-source') {
+      captureSourceInventory({
+        repository: option(arguments_, '--repository'), output: option(arguments_, '--output'),
+        commit: option(arguments_, '--commit'), tree: option(arguments_, '--tree'),
+        pgImage: option(arguments_, '--pg-image'), redisImage: option(arguments_, '--redis-image'),
+      });
+    } else if (command === 'verify-source') {
+      verifySourceInventory({
+        repository: option(arguments_, '--repository'), inventory: option(arguments_, '--inventory'),
+        commit: option(arguments_, '--commit'), tree: option(arguments_, '--tree'),
+        pgImage: option(arguments_, '--pg-image'), redisImage: option(arguments_, '--redis-image'),
+      });
+    } else if (command === 'postgres-race') {
+      writePostgresRaceSummary(option(arguments_, '--input'), option(arguments_, '--output'));
+    } else if (command === 'maestro-junit') {
+      writeMaestroJunitSummary(
+        option(arguments_, '--input'), option(arguments_, '--output'), option(arguments_, '--expected-flow'),
+      );
+    } else if (command === 'finalize-scope') {
+      finalizeScopeVerification(option(arguments_, '--verification'));
+    } else if (command === 'create-receipt') {
+      createReceipt(option(arguments_, '--metadata'), option(arguments_, '--artifact-dir'), option(arguments_, '--output'));
+    } else if (command === 'validate-receipt') {
+      validateReceipt(
+        option(arguments_, '--receipt'), option(arguments_, '--artifact-dir'), option(arguments_, '--expected-commit'),
+        arguments_.includes('--require-pass'),
+      );
+    } else {
+      throw new Error('Unknown evidence receipt command');
+    }
+  } catch (error) {
+    process.stderr.write(`mobile E2E evidence receipt failed: ${error instanceof Error ? error.message : 'unknown error'}\n`);
+    process.exitCode = 1;
+  }
+}

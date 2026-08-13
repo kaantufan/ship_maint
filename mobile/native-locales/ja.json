@@ -1,0 +1,10 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "Neryth CMMSによる非公開のメンテナンス証拠の撮影を許可します。",
+    "NSFaceIDUsageDescription": "Neryth CMMSがFace IDで暗号化されたオフライン作業のロックを解除することを許可します。"
+  },
+  "android": {
+    "neryth_camera_permission_reason": "Neryth CMMSによる非公開のメンテナンス証拠の撮影を許可します。",
+    "neryth_biometric_permission_reason": "Neryth CMMSが生体認証で暗号化されたオフライン作業のロックを解除することを許可します。"
+  }
+}

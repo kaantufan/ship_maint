@@ -6,6 +6,7 @@ const MOBILE_AUDIENCE = 'neryth-mobile';
 const WORKSPACE_TTL_SECONDS = 5 * 60;
 const CHALLENGE_TTL_SECONDS = 2 * 60;
 const ACCESS_TTL_SECONDS = 15 * 60;
+const PRIVACY_STATUS_TTL_SECONDS = 15 * 60;
 const REFRESH_TTL_SECONDS = 30 * 24 * 60 * 60;
 const MOBILE_TENANT_ROLES = new Set(['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER']);
 export const MOBILE_CHALLENGE_PUBLIC_KEY_MAX_LENGTH = 4_096;
@@ -16,7 +17,7 @@ const MOBILE_PUBLIC_KEY_PATTERN = /^[A-Za-z0-9+/_-]+={0,2}$/;
 type TenantRole = 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TECHNICIAN' | 'VIEWER' | 'REQUESTER';
 
 type OpaqueEnvelope = {
-    type: 'mobile_workspace' | 'mobile_challenge';
+    type: 'mobile_workspace' | 'mobile_challenge' | 'mobile_privacy_status';
     exp: number;
     iat: number;
     jti: string;
@@ -32,6 +33,7 @@ export type MobileAccessClaims = {
     role: TenantRole;
     deviceId: string;
     deviceSessionId: string;
+    /** Full server authorization fingerprint. This, never authzWireVersion, is authoritative. */
     authzVersion: string;
     authzWireVersion: number;
     iat: number;
@@ -88,12 +90,18 @@ export interface ChallengeTokenClaims extends OpaqueEnvelope {
     publicKey: string | null;
 }
 
+export interface MobilePrivacyStatusClaims extends OpaqueEnvelope {
+    type: 'mobile_privacy_status';
+    companyId: string;
+    userId: string;
+    deletionRequestId: string;
+}
+
 type SerializedWorkspaceTokenClaims = OpaqueEnvelope & {
     type: 'mobile_workspace';
     companyId: string;
     eligible: 0 | 1;
 };
-
 type SerializedChallengeTokenClaims = OpaqueEnvelope & {
     type: 'mobile_challenge';
     companyId: string;
@@ -131,14 +139,23 @@ export function assertMobileChallengeTokenLength(token: string): void {
     }
 }
 
+/**
+ * Shared mobile DTOs require a positive signed 32-bit version. This is a stable
+ * cache/mismatch signal only. Authorization always compares the complete
+ * SHA-256 fingerprint carried in signed server tokens and current DB state.
+ */
 export function toMobileWireAuthzVersion(fingerprint: string): number {
-    if (!/^[a-f0-9]{64}$/.test(fingerprint)) throw new MobileTokenError('Invalid authorization fingerprint');
+    if (!/^[a-f0-9]{64}$/.test(fingerprint)) {
+        throw new MobileTokenError('Invalid authorization fingerprint');
+    }
     const value = Buffer.from(fingerprint, 'hex').readUInt32BE(0) & 0x7fffffff;
     return value || 1;
 }
 
 function assertString(value: unknown, field: string): asserts value is string {
-    if (typeof value !== 'string' || value.length === 0) throw new MobileTokenError(`Invalid ${field}`);
+    if (typeof value !== 'string' || value.length === 0) {
+        throw new MobileTokenError(`Invalid ${field}`);
+    }
 }
 
 function assertFingerprint(value: unknown): asserts value is string {
@@ -148,15 +165,24 @@ function assertFingerprint(value: unknown): asserts value is string {
 }
 
 export function createMobileTokenService(secret: string) {
+    // Production secret strength is enforced by validateConfig(). Deriving
+    // fixed-size, purpose-separated keys here keeps test/dev boot compatible.
     if (!secret) throw new Error('Mobile token secret is required');
     const encryptionKey = crypto.createHash('sha256').update(`neryth-mobile-encryption:${secret}`).digest();
     const signingKey = crypto.createHash('sha256').update(`neryth-mobile-signing:${secret}`).digest();
 
     function issueOpaque(payload: Omit<OpaqueEnvelope, 'iat' | 'jti'>, nowSeconds: number): string {
-        const envelope = { ...payload, iat: nowSeconds, jti: crypto.randomUUID() } as OpaqueEnvelope;
+        const envelope = {
+            ...payload,
+            iat: nowSeconds,
+            jti: crypto.randomUUID(),
+        } as OpaqueEnvelope;
         const iv = crypto.randomBytes(12);
         const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey, iv);
-        const ciphertext = Buffer.concat([cipher.update(JSON.stringify(envelope), 'utf8'), cipher.final()]);
+        const ciphertext = Buffer.concat([
+            cipher.update(JSON.stringify(envelope), 'utf8'),
+            cipher.final(),
+        ]);
         const tag = cipher.getAuthTag();
         const unsigned = ['v1', iv.toString('base64url'), ciphertext.toString('base64url'), tag.toString('base64url')].join('.');
         const signature = crypto.createHmac('sha256', signingKey).update(unsigned).digest('base64url');
@@ -164,8 +190,10 @@ export function createMobileTokenService(secret: string) {
     }
 
     function verifyOpaque<T extends OpaqueEnvelope>(token: string, expectedType: T['type'], nowSeconds: number): T {
-        const max = expectedType === 'mobile_challenge' ? MOBILE_CHALLENGE_TOKEN_MAX_LENGTH : MOBILE_WORKSPACE_TOKEN_MAX_LENGTH;
-        if (typeof token !== 'string' || token.length < 32 || token.length > max) throw new MobileTokenError();
+        const maximumLength = expectedType === 'mobile_challenge'
+            ? MOBILE_CHALLENGE_TOKEN_MAX_LENGTH
+            : MOBILE_WORKSPACE_TOKEN_MAX_LENGTH;
+        if (typeof token !== 'string' || token.length < 32 || token.length > maximumLength) throw new MobileTokenError();
         const parts = token.split('.');
         if (parts.length !== 6 || parts[0] !== 'v1' || parts[5] !== 'm') throw new MobileTokenError();
         const unsigned = parts.slice(0, 4).join('.');
@@ -175,11 +203,14 @@ export function createMobileTokenService(secret: string) {
         try {
             const decipher = crypto.createDecipheriv('aes-256-gcm', encryptionKey, Buffer.from(parts[1], 'base64url'));
             decipher.setAuthTag(Buffer.from(parts[3], 'base64url'));
-            const payload = JSON.parse(Buffer.concat([
+            const plaintext = Buffer.concat([
                 decipher.update(Buffer.from(parts[2], 'base64url')),
                 decipher.final(),
-            ]).toString('utf8')) as T;
-            if (payload.type !== expectedType || !Number.isInteger(payload.exp) || payload.exp <= nowSeconds) throw new MobileTokenError();
+            ]).toString('utf8');
+            const payload = JSON.parse(plaintext) as T;
+            if (payload.type !== expectedType || !Number.isInteger(payload.exp) || payload.exp <= nowSeconds) {
+                throw new MobileTokenError();
+            }
             return payload;
         } catch (error) {
             if (error instanceof MobileTokenError) throw error;
@@ -187,16 +218,26 @@ export function createMobileTokenService(secret: string) {
         }
     }
 
-    function signJwt(payload: Record<string, unknown>, nowSeconds: number, ttl: number): string {
-        return jwt.sign({ ...payload, iat: nowSeconds, exp: nowSeconds + ttl }, secret, {
-            algorithm: 'HS256', issuer: MOBILE_ISSUER, audience: MOBILE_AUDIENCE, jwtid: crypto.randomUUID(),
+    function signJwt(payload: Record<string, unknown>, nowSeconds: number, expiresInSeconds: number): string {
+        return jwt.sign({
+            ...payload,
+            iat: nowSeconds,
+            exp: nowSeconds + expiresInSeconds,
+        }, secret, {
+            algorithm: 'HS256',
+            issuer: MOBILE_ISSUER,
+            audience: MOBILE_AUDIENCE,
+            jwtid: crypto.randomUUID(),
         });
     }
 
     function verifyJwt<T extends Record<string, unknown>>(token: string, expectedType: string, nowSeconds: number): T {
         try {
             const payload = jwt.verify(token, secret, {
-                algorithms: ['HS256'], issuer: MOBILE_ISSUER, audience: MOBILE_AUDIENCE, clockTimestamp: nowSeconds,
+                algorithms: ['HS256'],
+                issuer: MOBILE_ISSUER,
+                audience: MOBILE_AUDIENCE,
+                clockTimestamp: nowSeconds,
             }) as T;
             if (payload.type !== expectedType || payload.clientType !== 'MOBILE') throw new MobileTokenError();
             assertString(payload.companyId, 'companyId');
@@ -214,7 +255,12 @@ export function createMobileTokenService(secret: string) {
     return {
         issueWorkspaceToken(companyId: string, eligible: boolean, nowSeconds = Math.floor(Date.now() / 1_000)): string {
             const payload: Omit<SerializedWorkspaceTokenClaims, 'iat' | 'jti'> = {
-                type: 'mobile_workspace', companyId, eligible: eligible ? 1 : 0, exp: nowSeconds + WORKSPACE_TTL_SECONDS,
+                type: 'mobile_workspace',
+                companyId,
+                // Fixed-width encoding prevents token length from becoming an
+                // existence oracle (`true` and `false` differ by one byte).
+                eligible: eligible ? 1 : 0,
+                exp: nowSeconds + WORKSPACE_TTL_SECONDS,
             };
             return issueOpaque(payload, nowSeconds);
         },
@@ -223,8 +269,13 @@ export function createMobileTokenService(secret: string) {
             if (payload.eligible !== 0 && payload.eligible !== 1) throw new MobileTokenError();
             return { ...payload, eligible: payload.eligible === 1 };
         },
-        issueChallengeToken(claims: Omit<ChallengeTokenClaims, 'type' | 'iat' | 'exp' | 'jti'>, nowSeconds = Math.floor(Date.now() / 1_000)): string {
-            if (claims.publicKey !== null && !isValidMobileChallengePublicKey(claims.publicKey)) throw new MobileTokenError('Invalid publicKey');
+        issueChallengeToken(
+            claims: Omit<ChallengeTokenClaims, 'type' | 'iat' | 'exp' | 'jti'>,
+            nowSeconds = Math.floor(Date.now() / 1_000),
+        ): string {
+            if (claims.publicKey !== null && !isValidMobileChallengePublicKey(claims.publicKey)) {
+                throw new MobileTokenError('Invalid publicKey');
+            }
             const payload: Omit<SerializedChallengeTokenClaims, 'iat' | 'jti'> = {
                 ...claims,
                 eligible: claims.eligible ? 1 : 0,
@@ -244,21 +295,64 @@ export function createMobileTokenService(secret: string) {
                 || !/^[0-9a-f-]{36}$/i.test(payload.deviceId)
                 || !/^[a-f0-9]{64}$/.test(payload.identifierHash)
                 || !/^[a-f0-9]{64}$/.test(payload.challengeDigest)
-                || typeof payload.deviceName !== 'string' || payload.deviceName.length < 1 || payload.deviceName.length > 160
+                || !/^[0-9a-f-]{36}$/i.test(payload.installationId)
+                || typeof payload.deviceName !== 'string'
+                || payload.deviceName.length < 1
+                || payload.deviceName.length > 160
                 || (payload.platform !== 'IOS' && payload.platform !== 'ANDROID')
+                || (payload.osVersion !== null && (typeof payload.osVersion !== 'string' || payload.osVersion.length > 80))
+                || (payload.appVersion !== null && (typeof payload.appVersion !== 'string' || payload.appVersion.length > 80))
                 || (payload.publicKey !== null && !isValidMobileChallengePublicKey(payload.publicKey))
             ) throw new MobileTokenError();
             return { ...payload, eligible: payload.eligible === 1 };
         },
-        issueAccessToken(claims: Omit<MobileAccessClaims, 'type' | 'clientType' | 'authzWireVersion' | 'iat' | 'exp'>, nowSeconds = Math.floor(Date.now() / 1_000)): string {
-            return signJwt({ ...claims, type: 'mobile_access', clientType: 'MOBILE', authzWireVersion: toMobileWireAuthzVersion(claims.authzVersion) }, nowSeconds, ACCESS_TTL_SECONDS);
+        issuePrivacyStatusToken(
+            claims: Omit<MobilePrivacyStatusClaims, 'type' | 'iat' | 'exp' | 'jti'>,
+            nowSeconds = Math.floor(Date.now() / 1_000),
+        ): string {
+            return issueOpaque({
+                ...claims,
+                type: 'mobile_privacy_status',
+                exp: nowSeconds + PRIVACY_STATUS_TTL_SECONDS,
+            }, nowSeconds);
+        },
+        verifyPrivacyStatusToken(
+            token: string,
+            nowSeconds = Math.floor(Date.now() / 1_000),
+        ): MobilePrivacyStatusClaims {
+            const payload = verifyOpaque<MobilePrivacyStatusClaims>(token, 'mobile_privacy_status', nowSeconds);
+            assertString(payload.companyId, 'companyId');
+            assertString(payload.userId, 'userId');
+            assertString(payload.deletionRequestId, 'deletionRequestId');
+            return payload;
+        },
+        issueAccessToken(
+            claims: Omit<MobileAccessClaims, 'type' | 'clientType' | 'authzWireVersion' | 'iat' | 'exp'>,
+            nowSeconds = Math.floor(Date.now() / 1_000),
+        ): string {
+            return signJwt({
+                ...claims,
+                type: 'mobile_access',
+                clientType: 'MOBILE',
+                authzWireVersion: toMobileWireAuthzVersion(claims.authzVersion),
+            }, nowSeconds, ACCESS_TTL_SECONDS);
         },
         verifyAccessToken(token: string, nowSeconds = Math.floor(Date.now() / 1_000)): MobileAccessClaims {
             const claims = verifyJwt<MobileAccessClaims>(token, 'mobile_access', nowSeconds);
-            if (typeof claims.email !== 'string' || typeof claims.role !== 'string' || !MOBILE_TENANT_ROLES.has(claims.role) || claims.authzWireVersion !== toMobileWireAuthzVersion(claims.authzVersion)) throw new MobileTokenError();
+            if (
+                typeof claims.email !== 'string'
+                || typeof claims.role !== 'string'
+                || !MOBILE_TENANT_ROLES.has(claims.role)
+                || claims.authzWireVersion !== toMobileWireAuthzVersion(claims.authzVersion)
+            ) {
+                throw new MobileTokenError();
+            }
             return claims;
         },
-        issueRefreshToken(claims: Omit<MobileRefreshClaims, 'type' | 'clientType' | 'iat' | 'exp'>, nowSeconds = Math.floor(Date.now() / 1_000)): string {
+        issueRefreshToken(
+            claims: Omit<MobileRefreshClaims, 'type' | 'clientType' | 'iat' | 'exp'>,
+            nowSeconds = Math.floor(Date.now() / 1_000),
+        ): string {
             return signJwt({ ...claims, type: 'mobile_refresh', clientType: 'MOBILE' }, nowSeconds, REFRESH_TTL_SECONDS);
         },
         verifyRefreshToken(token: string, nowSeconds = Math.floor(Date.now() / 1_000)): MobileRefreshClaims {
@@ -266,7 +360,10 @@ export function createMobileTokenService(secret: string) {
             if (!Number.isInteger(claims.refreshGeneration) || claims.refreshGeneration < 1) throw new MobileTokenError();
             return claims;
         },
-        issueLeaseToken(claims: Omit<MobileLeaseClaims, 'type' | 'clientType' | 'iat' | 'exp'> & { expiresAtSeconds: number }, nowSeconds = Math.floor(Date.now() / 1_000)): string {
+        issueLeaseToken(
+            claims: Omit<MobileLeaseClaims, 'type' | 'clientType' | 'iat' | 'exp'> & { expiresAtSeconds: number },
+            nowSeconds = Math.floor(Date.now() / 1_000),
+        ): string {
             const { expiresAtSeconds, ...payload } = claims;
             if (!Number.isInteger(expiresAtSeconds) || expiresAtSeconds <= nowSeconds) throw new MobileTokenError();
             return signJwt({ ...payload, type: 'mobile_offline_lease', clientType: 'MOBILE' }, nowSeconds, expiresAtSeconds - nowSeconds);

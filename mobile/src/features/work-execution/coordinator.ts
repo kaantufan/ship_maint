@@ -1,0 +1,485 @@
+import * as Crypto from 'expo-crypto';
+import type { MobileOfflineAuthorizationContext } from '@/sync/authorization';
+import { sealQueuedBatch, type OperationDraft } from '@/sync/journal';
+import type { SqlDatabase } from '@/db/types';
+import type { DeviceSigningKey } from '@/security/deviceSigning';
+import {
+  isAvailableAttachmentReceipt,
+  parseAttachmentCompletionReceipt,
+  type AvailableAttachmentReceipt,
+} from '@/evidence/upload';
+import { persistWorkDraft } from './repository';
+import {
+  canExecuteAssignedWork,
+  activeElapsedSecondsAt,
+  validateCompletionDraft,
+  type WorkExecutionDraft,
+  type WorkExecutionRole,
+} from './types';
+
+export type WorkSubmissionContext = {
+  database: SqlDatabase;
+  signer: DeviceSigningKey;
+  authorization: MobileOfflineAuthorizationContext;
+  protocolVersion: number;
+  schemaVersion: number;
+  deviceId: string;
+  authzVersion: number;
+  offlineLeaseToken: string;
+  role: WorkExecutionRole;
+  randomId?: () => string;
+  now?: () => Date;
+  checkpoint?: (name: string) => Promise<void>;
+  isRuntimeCurrent?: () => boolean;
+};
+
+const CHECKLIST_OPERATIONS_PER_STAGE = 50;
+
+function assertRuntimeCurrent(context: Pick<WorkSubmissionContext, 'isRuntimeCurrent'>): void {
+  if (context.isRuntimeCurrent && !context.isRuntimeCurrent()) {
+    throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+  }
+}
+
+async function withCurrentSubmissionTransaction(
+  context: WorkSubmissionContext,
+  task: (database: SqlDatabase, assertCurrent: () => void) => Promise<void>,
+): Promise<void> {
+  assertRuntimeCurrent(context);
+  await context.database.withExclusiveTransactionAsync(async (transaction) => {
+    const assertCurrent = () => assertRuntimeCurrent(context);
+    assertCurrent();
+    await task(transaction, assertCurrent);
+    // Throwing before the transaction callback returns makes SQLite roll back
+    // mutations whose owning runtime was fenced while an awaited write ran.
+    assertCurrent();
+  });
+  assertRuntimeCurrent(context);
+}
+
+function finalOperationCount(draft: WorkExecutionDraft): number {
+  return 3
+    + (draft.captureTimeEntry && draft.elapsedSeconds > 0 ? 1 : 0)
+    + (draft.comment.trim() ? 1 : 0)
+    + (draft.inventoryConsumptions.length > 0 ? 1 : 0);
+}
+
+function workOrderVersion(draft: WorkExecutionDraft): number {
+  const version = Number(draft.baseVersion);
+  if (!Number.isSafeInteger(version) || version < 1 || version >= 2_147_483_647) {
+    throw new Error('WORK_BASE_VERSION_INVALID');
+  }
+  return version;
+}
+
+function submissionStageCount(checklistCount: number): number {
+  return Math.ceil(checklistCount / CHECKLIST_OPERATIONS_PER_STAGE) + 2;
+}
+
+function stageOperationIds(
+  checklistCount: number,
+  operationIds: readonly string[],
+  stage: number,
+): readonly string[] {
+  const checklistStages = Math.ceil(checklistCount / CHECKLIST_OPERATIONS_PER_STAGE);
+  if (stage === 0) return operationIds.slice(0, 1);
+  if (stage <= checklistStages) {
+    const start = 1 + ((stage - 1) * CHECKLIST_OPERATIONS_PER_STAGE);
+    return operationIds.slice(start, Math.min(1 + checklistCount, start + CHECKLIST_OPERATIONS_PER_STAGE));
+  }
+  if (stage === checklistStages + 1) return operationIds.slice(1 + checklistCount);
+  throw new Error('WORK_SUBMISSION_STAGE_INVALID');
+}
+
+async function persistSubmissionPlan(
+  database: SqlDatabase,
+  draft: WorkExecutionDraft,
+  operationIds: readonly string[],
+  now: string,
+  assertCurrent: () => void = () => undefined,
+): Promise<void> {
+  await database.runAsync(
+    `DELETE FROM work_submission_stage
+     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=?`,
+    draft.companyId, draft.principalId, draft.facilityId, draft.localId,
+  );
+  assertCurrent();
+  for (let stage = 0; stage < submissionStageCount(draft.checklist.length); stage += 1) {
+    await database.runAsync(
+      `INSERT INTO work_submission_stage(company_id,principal_id,facility_id,local_id,stage_index,state,
+        operation_ids_json,batch_id,updated_at) VALUES (?,?,?,?,?,'QUEUED',?,NULL,?)`,
+      draft.companyId, draft.principalId, draft.facilityId, draft.localId, stage,
+      JSON.stringify(stageOperationIds(draft.checklist.length, operationIds, stage)), now,
+    );
+    assertCurrent();
+  }
+}
+
+function operation(
+  randomId: () => string,
+  now: string,
+  draft: WorkExecutionDraft,
+  operationType: string,
+  entityType: string,
+  payload: OperationDraft['payload'],
+  dependencyIds: string[],
+  baseVersion = draft.baseVersion,
+): OperationDraft {
+  return {
+    opId: randomId(), operationType, entityType, entityId: draft.workOrderId,
+    baseVersion, payload, dependencyIds, clientTimestamp: now,
+  };
+}
+
+export async function queueWorkDraftOffline(
+  database: SqlDatabase,
+  draft: WorkExecutionDraft,
+  now: Date = new Date(),
+  randomId: () => string = Crypto.randomUUID,
+): Promise<WorkExecutionDraft> {
+  workOrderVersion(draft);
+  const queuedAt = now.toISOString();
+  const completed: WorkExecutionDraft = {
+    ...draft,
+    activeSegmentStartedAt: null,
+    elapsedSeconds: activeElapsedSecondsAt(draft, queuedAt),
+    updatedAt: queuedAt,
+  };
+  validateCompletionDraft(completed);
+  const operationIds = Array.from({
+    length: completed.checklist.length + 1 + finalOperationCount(completed),
+  }, () => randomId());
+  if (new Set(operationIds).size !== operationIds.length) throw new Error('WORK_OPERATION_IDS_INVALID');
+  const queued: WorkExecutionDraft = {
+    ...completed, batchId: null, submissionOperationIds: operationIds,
+    submissionBatchIds: [], submissionStage: 0, remoteAttachmentId: null,
+    status: 'PENDING_EVIDENCE',
+  };
+  await database.withExclusiveTransactionAsync(async (transaction) => {
+    await persistWorkDraft(transaction, queued);
+    await persistSubmissionPlan(transaction, queued, operationIds, queuedAt);
+  });
+  return queued;
+}
+
+export async function sealQueuedWorkForSync(
+  context: WorkSubmissionContext,
+  draft: WorkExecutionDraft,
+  availableAttachment: AvailableAttachmentReceipt,
+): Promise<WorkExecutionDraft> {
+  assertRuntimeCurrent(context);
+  if (!canExecuteAssignedWork(context.role)) throw new Error('WORK_EXECUTION_FORBIDDEN');
+  if (draft.companyId !== context.authorization.principal.companyId
+    || draft.principalId !== context.authorization.principal.principalId
+    || draft.facilityId !== context.authorization.lease.facilityId) {
+    throw new Error('WORK_EXECUTION_SCOPE_MISMATCH');
+  }
+  if (draft.status !== 'PENDING_EVIDENCE' || draft.batchId) throw new Error('WORK_DRAFT_NOT_READY_TO_SEAL');
+  if (!isAvailableAttachmentReceipt(availableAttachment)) throw new Error('WORK_ATTACHMENT_NOT_AVAILABLE');
+  const availableAttachmentId = availableAttachment.attachmentId;
+  validateCompletionDraft(draft);
+  if (!draft.evidence) throw new Error('WORK_ATTACHMENT_DURABILITY_MISMATCH');
+  const durableEvidence = await context.database.getFirstAsync<{
+    server_id: string | null;
+    sync_state: string;
+    payload_json: string;
+  }>(
+    `SELECT server_id,sync_state,payload_json FROM evidence_metadata
+     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND tombstone=0`,
+    draft.companyId, draft.principalId, draft.facilityId, draft.evidence.localId,
+  );
+  assertRuntimeCurrent(context);
+  let durableReceipt: ReturnType<typeof parseAttachmentCompletionReceipt> | null = null;
+  let durablePayloadScopeMatches = false;
+  try {
+    const payload = JSON.parse(durableEvidence?.payload_json ?? '{}') as {
+      attachmentReceipt?: unknown;
+      companyId?: unknown;
+      principalId?: unknown;
+      facilityId?: unknown;
+      workOrderId?: unknown;
+      localId?: unknown;
+    };
+    durableReceipt = parseAttachmentCompletionReceipt(payload.attachmentReceipt);
+    durablePayloadScopeMatches = payload.companyId === draft.companyId
+      && payload.principalId === draft.principalId
+      && payload.facilityId === draft.facilityId
+      && payload.workOrderId === draft.workOrderId
+      && payload.localId === draft.evidence.localId;
+  } catch {
+    durableReceipt = null;
+  }
+  if (!durableEvidence
+    || durableEvidence.server_id !== availableAttachmentId
+    || durableEvidence.sync_state !== 'REMOTE_AVAILABLE'
+    || !durablePayloadScopeMatches
+    || !durableReceipt
+    || !isAvailableAttachmentReceipt(durableReceipt)
+    || durableReceipt.attachmentId !== availableAttachmentId) {
+    throw new Error('WORK_ATTACHMENT_DURABILITY_MISMATCH');
+  }
+  const randomId = context.randomId ?? Crypto.randomUUID;
+  const now = (context.now?.() ?? new Date()).toISOString();
+  const startingWorkOrderVersion = workOrderVersion(draft);
+  const expectedOperationCount = draft.checklist.length + 1 + finalOperationCount(draft);
+  const operationIds = draft.submissionOperationIds ?? Array.from({ length: expectedOperationCount }, () => randomId());
+  if (operationIds.length !== expectedOperationCount
+    || new Set(operationIds).size !== expectedOperationCount) throw new Error('WORK_OPERATION_IDS_INVALID');
+  const currentStage = draft.submissionStage ?? 0;
+  const totalStages = submissionStageCount(draft.checklist.length);
+  if (currentStage < 0 || currentStage >= totalStages) throw new Error('WORK_SUBMISSION_STAGE_INVALID');
+  const currentOperationIds = stageOperationIds(draft.checklist.length, operationIds, currentStage);
+  if (draft.remoteAttachmentId && draft.remoteAttachmentId !== availableAttachmentId) {
+    throw new Error('WORK_ATTACHMENT_ID_MISMATCH');
+  }
+  const prepared: WorkExecutionDraft = {
+    ...draft,
+    submissionOperationIds: operationIds,
+    submissionBatchIds: draft.submissionBatchIds ?? [],
+    submissionStage: currentStage,
+    remoteAttachmentId: availableAttachmentId,
+    updatedAt: now,
+  };
+  if (!draft.submissionOperationIds) {
+    await withCurrentSubmissionTransaction(context, async (transaction, assertCurrent) => {
+      await persistWorkDraft(transaction, prepared);
+      assertCurrent();
+      await persistSubmissionPlan(transaction, prepared, operationIds, now, assertCurrent);
+    });
+  } else if (draft.remoteAttachmentId !== prepared.remoteAttachmentId
+    || draft.submissionStage !== prepared.submissionStage
+    || draft.submissionBatchIds === null) {
+    await withCurrentSubmissionTransaction(context, async (transaction, assertCurrent) => {
+      await persistWorkDraft(transaction, prepared);
+      assertCurrent();
+    });
+  }
+  const plannedStage = await context.database.getFirstAsync<{
+    state: string;
+    operation_ids_json: string;
+    batch_id: string | null;
+  }>(
+    `SELECT state,operation_ids_json,batch_id FROM work_submission_stage
+     WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND stage_index=?`,
+    prepared.companyId, prepared.principalId, prepared.facilityId, prepared.localId, currentStage,
+  );
+  assertRuntimeCurrent(context);
+  let plannedIds: unknown;
+  try { plannedIds = JSON.parse(plannedStage?.operation_ids_json ?? 'null'); } catch { plannedIds = null; }
+  if (!plannedStage || plannedStage.state === 'QUARANTINED'
+    || JSON.stringify(plannedIds) !== JSON.stringify(currentOperationIds)) {
+    throw new Error('WORK_SUBMISSION_PLAN_INTEGRITY_FAILED');
+  }
+  const recoveredRows = await context.database.getAllAsync<{ op_id: string; batch_id: string }>(
+    `SELECT op_id,batch_id FROM operation_envelope
+     WHERE company_id=? AND principal_id=? AND facility_id=? AND op_id IN (${currentOperationIds.map(() => '?').join(',')})`,
+    prepared.companyId, prepared.principalId, prepared.facilityId, ...currentOperationIds,
+  );
+  assertRuntimeCurrent(context);
+  if (recoveredRows.length > 0) {
+    const batchIds = new Set(recoveredRows.map((row) => row.batch_id));
+    const recoveredIds = new Set(recoveredRows.map((row) => row.op_id));
+    if (recoveredRows.length !== currentOperationIds.length || batchIds.size !== 1
+      || currentOperationIds.some((id) => !recoveredIds.has(id))) {
+      throw new Error('WORK_BATCH_RECOVERY_INTEGRITY_FAILED');
+    }
+    const recoveredBatchId = recoveredRows[0]!.batch_id;
+    const recovered: WorkExecutionDraft = {
+      ...prepared,
+      batchId: recoveredBatchId,
+      submissionBatchIds: [...new Set([...(prepared.submissionBatchIds ?? []), recoveredBatchId])],
+      status: 'QUEUED', updatedAt: now,
+    };
+    await withCurrentSubmissionTransaction(context, async (transaction, assertCurrent) => {
+      const stageUpdate = await transaction.runAsync(
+        `UPDATE work_submission_stage SET state='SEALED',batch_id=?,updated_at=?
+         WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND stage_index=? AND state IN ('QUEUED','SEALED')`,
+        recoveredBatchId, now, recovered.companyId, recovered.principalId, recovered.facilityId,
+        recovered.localId, currentStage,
+      );
+      assertCurrent();
+      if (stageUpdate.changes !== 1) throw new Error('WORK_SUBMISSION_STAGE_UPDATE_FAILED');
+      await persistWorkDraft(transaction, recovered);
+      assertCurrent();
+    });
+    assertRuntimeCurrent(context);
+    return recovered;
+  }
+  const checklistStages = Math.ceil(draft.checklist.length / CHECKLIST_OPERATIONS_PER_STAGE);
+  let operations: OperationDraft[];
+  if (currentStage === 0) {
+    operations = [operation(() => currentOperationIds[0]!, now, prepared, 'WORK_ORDER_START', 'WorkOrder', {
+      expectedVersion: startingWorkOrderVersion,
+    }, [])];
+  } else if (currentStage <= checklistStages) {
+    const checklistStart = (currentStage - 1) * CHECKLIST_OPERATIONS_PER_STAGE;
+    operations = draft.checklist
+      .slice(checklistStart, checklistStart + CHECKLIST_OPERATIONS_PER_STAGE)
+      .map((item, index) => ({
+        ...operation(() => currentOperationIds[index]!, now, prepared, 'CHECKLIST_ITEM_CAS', 'WorkOrderChecklist', {
+          workOrderId: draft.workOrderId,
+          expectedCompleted: item.expectedCompleted,
+          newCompleted: item.answer === 'YES',
+        }, []),
+        entityId: item.id,
+      }));
+  } else {
+    let nextId = 0;
+    const measurement = {
+      ...operation(() => currentOperationIds[nextId++]!, now, prepared, 'MEASUREMENT_APPEND', 'Part', {
+        reading: Number(draft.meter.value.replace(',', '.')),
+        expectedVersion: draft.meter.expectedVersion,
+      }, []),
+      entityId: draft.meter.partId,
+    };
+    const appendOnly: OperationDraft[] = [measurement];
+    if (draft.captureTimeEntry && draft.elapsedSeconds > 0) {
+      const end = new Date(now);
+      const start = new Date(end.getTime() - (draft.elapsedSeconds * 1_000));
+      appendOnly.push(operation(() => currentOperationIds[nextId++]!, now, prepared, 'TIME_ENTRY_APPEND', 'WorkOrder', {
+        startTime: start.toISOString(), endTime: end.toISOString(),
+      }, []));
+    }
+    if (draft.comment.trim()) {
+      appendOnly.push(operation(() => currentOperationIds[nextId++]!, now, prepared, 'COMMENT_APPEND', 'WorkOrder', {
+        content: draft.comment.trim(),
+      }, []));
+    }
+    if (draft.inventoryConsumptions.length > 0) {
+      appendOnly.push(operation(() => currentOperationIds[nextId++]!, now, prepared, 'INVENTORY_CONSUMPTION_APPEND', 'WorkOrder', {
+        items: draft.inventoryConsumptions.map(({ inventoryItemId, quantity, expectedVersion }) => ({
+          inventoryItemId, quantity, expectedVersion,
+        })),
+        reason: 'Work order field consumption',
+      }, []));
+    }
+    const evidence = operation(() => currentOperationIds[nextId++]!, now, prepared, 'EVIDENCE_DESCRIPTOR_APPEND', 'WorkOrder', {
+      attachmentId: availableAttachmentId,
+    }, appendOnly.map((entry) => entry.opId!));
+    const completion = operation(() => currentOperationIds[nextId++]!, now, prepared, 'WORK_ORDER_COMPLETION_SUBMIT', 'WorkOrder', {
+      expectedVersion: startingWorkOrderVersion + 1,
+      actualHours: Math.max(0, draft.elapsedSeconds / 3600),
+    }, [evidence.opId!], String(startingWorkOrderVersion + 1));
+    operations = [...appendOnly, evidence, completion];
+  }
+  const batch = await sealQueuedBatch({
+    database: context.database,
+    signer: context.signer,
+    protocolVersion: context.protocolVersion,
+    schemaVersion: context.schemaVersion,
+    deviceId: context.deviceId,
+    principalId: draft.principalId,
+    companyId: draft.companyId,
+    facilityId: draft.facilityId,
+    authzVersion: context.authzVersion,
+    offlineLeaseToken: context.offlineLeaseToken,
+    authorization: context.authorization,
+    operations,
+    ...(context.checkpoint ? { checkpoint: context.checkpoint } : {}),
+    ...(context.isRuntimeCurrent ? { isRuntimeCurrent: context.isRuntimeCurrent } : {}),
+  });
+  assertRuntimeCurrent(context);
+  const sealed: WorkExecutionDraft = {
+    ...prepared,
+    batchId: batch.batchId,
+    submissionBatchIds: [...(prepared.submissionBatchIds ?? []), batch.batchId],
+    status: 'QUEUED',
+    updatedAt: now,
+  };
+  await withCurrentSubmissionTransaction(context, async (transaction, assertCurrent) => {
+    const stageUpdate = await transaction.runAsync(
+      `UPDATE work_submission_stage SET state='SEALED',batch_id=?,updated_at=?
+       WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND stage_index=? AND state='QUEUED'`,
+      batch.batchId, now, sealed.companyId, sealed.principalId, sealed.facilityId, sealed.localId, currentStage,
+    );
+    assertCurrent();
+    if (stageUpdate.changes !== 1) throw new Error('WORK_SUBMISSION_STAGE_UPDATE_FAILED');
+    await persistWorkDraft(transaction, sealed);
+    assertCurrent();
+  });
+  assertRuntimeCurrent(context);
+  return sealed;
+}
+
+export async function advanceQueuedWorkForSync(
+  context: WorkSubmissionContext,
+  draft: WorkExecutionDraft,
+): Promise<WorkExecutionDraft> {
+  assertRuntimeCurrent(context);
+  if (draft.status !== 'APPLIED' || !draft.batchId || draft.submissionStage === null
+    || !draft.submissionOperationIds || !draft.submissionBatchIds) {
+    throw new Error('WORK_SUBMISSION_ADVANCE_INVALID');
+  }
+  const totalStages = submissionStageCount(draft.checklist.length);
+  const now = (context.now?.() ?? new Date()).toISOString();
+  if (draft.submissionStage === totalStages - 1) {
+    await withCurrentSubmissionTransaction(context, async (transaction, assertCurrent) => {
+      const stageUpdate = await transaction.runAsync(
+        `UPDATE work_submission_stage SET state='APPLIED',updated_at=?
+         WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND stage_index=?
+           AND state='SEALED' AND batch_id=?`,
+        now, draft.companyId, draft.principalId, draft.facilityId, draft.localId,
+        draft.submissionStage!, draft.batchId!,
+      );
+      assertCurrent();
+      if (stageUpdate.changes !== 1) throw new Error('WORK_SUBMISSION_STAGE_UPDATE_FAILED');
+      await persistWorkDraft(transaction, draft);
+      assertCurrent();
+    });
+    assertRuntimeCurrent(context);
+    return draft;
+  }
+  const pending: WorkExecutionDraft = {
+    ...draft,
+    batchId: null,
+    submissionStage: draft.submissionStage + 1,
+    status: 'PENDING_EVIDENCE',
+    updatedAt: now,
+  };
+  await withCurrentSubmissionTransaction(context, async (transaction, assertCurrent) => {
+    const stageUpdate = await transaction.runAsync(
+      `UPDATE work_submission_stage SET state='APPLIED',updated_at=?
+       WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND stage_index=?
+         AND state='SEALED' AND batch_id=?`,
+      now, draft.companyId, draft.principalId, draft.facilityId, draft.localId,
+      draft.submissionStage!, draft.batchId!,
+    );
+    assertCurrent();
+    if (stageUpdate.changes !== 1) throw new Error('WORK_SUBMISSION_STAGE_UPDATE_FAILED');
+    await persistWorkDraft(transaction, pending);
+    assertCurrent();
+  });
+  assertRuntimeCurrent(context);
+  if (!draft.remoteAttachmentId) throw new Error('WORK_ATTACHMENT_DURABILITY_MISMATCH');
+  return sealQueuedWorkForSync(
+    context,
+    pending,
+    parseAttachmentCompletionReceipt({
+      attachmentId: draft.remoteAttachmentId,
+      state: 'AVAILABLE',
+      scannerStatus: 'CLEAN',
+      available: true,
+    }),
+  );
+}
+
+export async function submitConflictCorrection(
+  context: WorkSubmissionContext,
+  draft: WorkExecutionDraft,
+  conflictedOpId: string,
+  availableAttachment: AvailableAttachmentReceipt,
+): Promise<WorkExecutionDraft> {
+  if (draft.status !== 'CONFLICT') throw new Error('CORRECTION_NOT_REQUIRED');
+  const queued = await queueWorkDraftOffline(context.database, {
+    ...draft,
+    batchId: null,
+    submissionOperationIds: null,
+    submissionBatchIds: null,
+    submissionStage: null,
+    remoteAttachmentId: null,
+    correctionForOpId: conflictedOpId,
+    status: 'LOCAL_DRAFT',
+    updatedAt: (context.now?.() ?? new Date()).toISOString(),
+  });
+  return sealQueuedWorkForSync(context, queued, availableAttachment);
+}

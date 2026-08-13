@@ -1,0 +1,57 @@
+import { Redirect, Tabs } from 'expo-router';
+import { useTranslation } from 'react-i18next';
+
+import { SecureUnlockGate } from '@/components/SecureUnlockGate';
+import { useAppTheme } from '@/design/theme';
+import { getNativeTabRoutes } from '@/navigation/tabRoutes';
+import { isDevelopmentPreviewEnabled, useMobileRuntime } from '@/runtime/context';
+
+export default function TabLayout() {
+  const { t } = useTranslation();
+  const { palette, tokens } = useAppTheme();
+  const tabRoutes = getNativeTabRoutes();
+  const { runtime, snapshot } = useMobileRuntime();
+
+  if (!isDevelopmentPreviewEnabled(__DEV__) && ['STARTING', 'SIGNED_OUT', 'AUTHENTICATING'].includes(snapshot.phase)) {
+    return <Redirect href="/sign-in" />;
+  }
+
+  const blocked = snapshot.phase === 'ACCESS_DISABLED' || snapshot.phase === 'STALE_AUTHORIZATION'
+    || snapshot.phase === 'ERROR';
+  return (
+    <SecureUnlockGate
+      initialState={blocked ? 'REVOKED' : 'LOCKED'}
+      lock={(session) => runtime.lockVault(session)}
+      unlock={() => runtime.unlock()}
+    >
+    <Tabs
+      backBehavior="history"
+      screenOptions={{
+        headerShown: false,
+        tabBarActiveTintColor: palette.text,
+        tabBarInactiveTintColor: palette.mutedText,
+        tabBarItemStyle: { minHeight: tokens.size.minimumTouchTarget },
+        tabBarLabelStyle: { fontSize: 12, fontWeight: '700' },
+        tabBarStyle: {
+          backgroundColor: palette.surface,
+          borderTopColor: palette.border,
+          minHeight: 68,
+          paddingBottom: 8,
+          paddingTop: 8,
+        },
+      }}
+    >
+      {tabRoutes.map((route) => (
+        <Tabs.Screen
+          key={route.id}
+          name={route.route}
+          options={{
+            tabBarAccessibilityLabel: t(route.accessibilityLabelKey),
+            title: t(route.labelKey),
+          }}
+        />
+      ))}
+    </Tabs>
+    </SecureUnlockGate>
+  );
+}

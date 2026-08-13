@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neryth.example/schemas/mobile-artifact-attestation-record-v1.json",
+  "title": "Neryth Mobile Artifact Attestation Record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "recordState", "subject", "source", "build", "inputs", "provenance"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "recordState": { "enum": ["UNSIGNED_DRAFT", "VERIFIED_SIGNED_ATTESTATION"] },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "sizeBytes", "sha256"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "sizeBytes": { "type": "integer", "minimum": 1 },
+        "sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "commit", "treeState"],
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "treeState": { "enum": ["CLEAN", "DIRTY"] }
+      }
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verificationState", "platform", "version", "buildNumber", "builderId", "workflow", "runId", "createdAt"],
+      "properties": {
+        "verificationState": { "const": "UNVERIFIED_LABELS" },
+        "platform": { "enum": ["ios", "android"] },
+        "version": { "type": "string", "minLength": 1 },
+        "buildNumber": { "type": "string", "minLength": 1 },
+        "builderId": { "type": "string", "minLength": 1 },
+        "workflow": { "type": "string", "minLength": 1 },
+        "runId": { "type": "string", "minLength": 1 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lockfiles", "sbom", "storeMetadata", "expectedPrivacyManifest", "nativePrivacyManifest"],
+      "properties": {
+        "lockfiles": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "$ref": "#/$defs/digestFile" } },
+        "sbom": { "$ref": "#/$defs/digestFile" },
+        "storeMetadata": { "$ref": "#/$defs/digestFile" },
+        "expectedPrivacyManifest": { "$ref": "#/$defs/digestFile" },
+        "nativePrivacyManifest": { "$ref": "#/$defs/digestFile" }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "verificationState", "proof", "policy"],
+      "properties": {
+        "provider": { "enum": ["none", "github-artifact-attestation"] },
+        "verificationState": { "enum": ["NOT_VERIFIED", "VERIFIED"] },
+        "proof": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/digestFile" }] },
+        "policy": {
+          "anyOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["repository", "signerWorkflow", "sourceRef", "sourceDigest", "predicateType", "denySelfHostedRunners"],
+              "properties": {
+                "repository": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" },
+                "signerWorkflow": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[.]github/workflows/[A-Za-z0-9_.-]+$" },
+                "sourceRef": { "type": "string", "pattern": "^refs/(heads|tags)/\\S+$" },
+                "sourceDigest": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+                "predicateType": { "const": "https://slsa.dev/provenance/v1" },
+                "denySelfHostedRunners": { "const": true }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "recordState": { "const": "UNSIGNED_DRAFT" } } },
+      "then": {
+        "properties": {
+          "provenance": {
+            "properties": {
+              "provider": { "const": "none" },
+              "verificationState": { "const": "NOT_VERIFIED" },
+              "proof": { "type": "null" },
+              "policy": { "type": "null" }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "source": { "properties": { "treeState": { "const": "CLEAN" } } },
+          "provenance": {
+            "properties": {
+              "provider": { "const": "github-artifact-attestation" },
+              "verificationState": { "const": "VERIFIED" },
+              "proof": { "$ref": "#/$defs/digestFile" },
+              "policy": { "type": "object" }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "digestFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+$" },
+        "sha256": { "$ref": "#/$defs/sha256" }
+      }
+    }
+  }
+}

@@ -140,6 +140,21 @@ describe('disposable mobile attachment provider', () => {
         const aborted = new AbortController();
         aborted.abort();
         await expect(runtime.provider.initialize({ ...input(), signal: aborted.signal })).rejects.toThrow('aborted');
+
+        now = new Date('2026-08-10T00:00:00.000Z');
+        const sizeInput = input(Buffer.concat([PNG, Buffer.from('extra')]));
+        const sizeAllocation = await runtime.provider.initialize(sizeInput);
+        fs.writeFileSync(path.join(root, 'uploads', sizeAllocation.uploadId, 'part-1.bin'), PNG, { mode: 0o600 });
+        await expect(runtime.provider.complete({
+            attachmentId: ATTACHMENT_ID,
+            allocationId: ALLOCATION_ID,
+            objectKey: OBJECT_KEY,
+            uploadId: sizeAllocation.uploadId,
+            parts: [{
+                partNumber: 1,
+                etag: `"${crypto.createHash('sha256').update(PNG).digest('hex')}"`,
+            }],
+        })).rejects.toThrow('byte size mismatch');
     });
 
     it('reconciles, aborts and deletes only its exact run-owned allocation and object', async () => {

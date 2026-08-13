@@ -1,0 +1,18 @@
+flowchart LR
+  M[Untrusted mobile clients] -->|rate limited HTTPS and WS| I[Single ingress]
+  I --> A[Hardened single API and realtime replica]
+  A -->|bounded process-local state| P[(Process memory)]
+  A -->|bounded direct pool| D[(PostgreSQL)]
+  A -->|ACL TLS and health checks| R[(Single Redis boundary)]
+  A -->|private bucket only| O[(Object storage)]
+  A -->|bounded concurrency| Q[Queue workers]
+  A -->|429 Retry-After| M
+  subgraph TB[Single failure domain remains]
+    I
+    A
+    P
+    D
+    R
+    O
+    Q
+  end

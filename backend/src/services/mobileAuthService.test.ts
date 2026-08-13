@@ -24,6 +24,7 @@ function user(passwordHash: string) {
         securityVersion: 1,
         emailVerified: true,
         deletedAt: null,
+        mobileDeletionRequestedAt: null,
         createdAt: new Date('2026-08-01T00:00:00.000Z'),
         updatedAt: new Date('2026-08-01T00:00:00.000Z'),
         rank: null,
@@ -60,7 +61,7 @@ describe('mobile auth service hostile boundaries', () => {
         const tx = {
             user: { findFirst: vi.fn().mockResolvedValue(user(passwordHash)) },
             mobileDevice: {
-                findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, publicKey: null }),
+                findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, publicKey: null, platform: 'IOS' }),
                 updateMany: vi.fn().mockResolvedValue({ count: 1 }),
             },
             mobilePushToken: {
@@ -70,6 +71,7 @@ describe('mobile auth service hostile boundaries', () => {
                 update: vi.fn().mockResolvedValue({}),
             },
             activityLog: { create: vi.fn().mockResolvedValue({}) },
+            $queryRaw: vi.fn().mockResolvedValue([{ id: USER_ID }]),
             ...overrides,
         };
         const db = { ...tx, $transaction: async (work: (value: typeof tx) => Promise<unknown>) => work(tx) };
@@ -100,6 +102,7 @@ describe('mobile auth service hostile boundaries', () => {
                 },
                 mobilePushToken: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
                 activityLog: { create: vi.fn().mockResolvedValue({}) },
+                $queryRaw: vi.fn().mockResolvedValue([{ id: USER_ID }]),
             }),
         };
         const workspaceDiscoveryDb = {
@@ -136,6 +139,7 @@ describe('mobile auth service hostile boundaries', () => {
             integritySignals: { provider: 'UNAVAILABLE', verdict: 'not-configured', generatedAt: NOW.toISOString() },
         }, { ipAddress: '127.0.0.1', userAgent: 'test' });
 
+        if (!('accessToken' in login)) throw new Error('expected a full mobile session');
         expect(login.deviceId).toBe(DEVICE_ID);
         const accessClaims = service.tokenService.verifyAccessToken(login.accessToken, Math.floor(NOW.getTime() / 1_000));
         tenantDb.mobileDevice.findFirst.mockResolvedValue({
@@ -163,6 +167,61 @@ describe('mobile auth service hostile boundaries', () => {
             statusCode: 401,
             code: 'MOBILE_AUTH_FAILED',
         });
+    });
+
+    it('never resurrects a deletion-pending principal and issues only a restricted privacy-status credential', async () => {
+        const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
+        const deletionPending = { ...user(passwordHash), mobileDeletionRequestedAt: NOW };
+        const upsert = vi.fn();
+        const transaction = {
+            user: { findFirst: vi.fn().mockResolvedValue(deletionPending) },
+            mobileDeletionRequest: {
+                findFirst: vi.fn().mockResolvedValue({ id: '00000000-0000-4000-8000-000000000090' }),
+            },
+            mobileDevice: { upsert, updateMany: vi.fn() },
+            activityLog: { create: vi.fn().mockResolvedValue({}) },
+            $queryRaw: vi.fn().mockResolvedValue([{ id: USER_ID }]),
+        };
+        const db = {
+            user: { findFirst: vi.fn().mockResolvedValue(deletionPending) },
+            $transaction: async (work: (value: typeof transaction) => Promise<unknown>) => work(transaction),
+        };
+        const service = createMobileAuthService({
+            workspaceDiscoveryDb: { company: { findFirst: vi.fn() } },
+            tenantDb: () => db as never,
+            tokenSecret: SECRET,
+            challengeStore: challengeStore(),
+            now: () => NOW,
+            minimumPublicLatencyMs: 0,
+            checkAccountLock: vi.fn().mockResolvedValue({ locked: false }),
+            recordLoginAttempt: vi.fn().mockResolvedValue(undefined),
+        });
+        const issued = await service.issueChallenge({
+            workspaceToken: service.tokenService.issueWorkspaceToken(COMPANY_ID, true, Math.floor(NOW.getTime() / 1_000)),
+            identifier: deletionPending.email,
+            installationId: '00000000-0000-4000-8000-000000000010',
+            deviceName: 'Deleted Account iPhone',
+            platform: 'IOS',
+        });
+
+        const result = await service.login({
+            challengeToken: issued.challengeToken,
+            identifier: deletionPending.email,
+            password: 'correct-horse-battery-staple',
+            integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' });
+
+        expect(result).toMatchObject({
+            access: 'PRIVACY_STATUS_ONLY',
+            privacyStatusToken: expect.any(String),
+            expiresInSeconds: 900,
+        });
+        expect(result).not.toHaveProperty('accessToken');
+        expect(result).not.toHaveProperty('refreshToken');
+        expect(upsert).not.toHaveBeenCalled();
+        if (typeof result.privacyStatusToken !== 'string') throw new Error('expected a privacy-status credential');
+        expect(() => service.tokenService.verifyAccessToken(result.privacyStatusToken!, Math.floor(NOW.getTime() / 1_000))).toThrow();
+        expect(() => service.tokenService.verifyRefreshToken(result.privacyStatusToken!, Math.floor(NOW.getTime() / 1_000))).toThrow();
     });
 
     it('revokes the active device when a replayed refresh token fails its stored hash or CAS generation', async () => {
@@ -283,7 +342,7 @@ describe('mobile auth service hostile boundaries', () => {
         }));
 
         const registered = await service.registerPushToken(auth, {
-            deviceId: DEVICE_ID, platform: 'APNS', token: 'push-token', registeredAt: NOW.toISOString(),
+            deviceId: DEVICE_ID, platform: 'APNS', token: 'a'.repeat(64), registeredAt: NOW.toISOString(),
         }, { ipAddress: '127.0.0.1', userAgent: 'test' });
         expect(registered).toEqual({ deviceId: DEVICE_ID, platform: 'APNS', status: 'REGISTERED' });
         expect(tx.mobilePushToken.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -305,7 +364,7 @@ describe('mobile auth service hostile boundaries', () => {
 
         tx.mobilePushToken.findFirst.mockRejectedValueOnce({ code: 'P2002' });
         await expect(service.registerPushToken(auth, {
-            deviceId: DEVICE_ID, platform: 'FCM', token: 'duplicate', registeredAt: NOW.toISOString(),
+            deviceId: DEVICE_ID, platform: 'APNS', token: 'b'.repeat(64), registeredAt: NOW.toISOString(),
         }, { ipAddress: 'x', userAgent: 'test' })).rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_DEVICE_NOT_FOUND' });
     });
 });

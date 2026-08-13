@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "assets": [
+    {
+      "path": "assets/adaptive-icon.png",
+      "sha256": "79c683de4ac3049ccc92544b75399842ff8097f7ed6f436c906dfba71379eee5",
+      "usage": "app-config"
+    },
+    {
+      "path": "assets/icon.png",
+      "sha256": "00d39b4d46be30f0476de252646bada7ca8bcf9fe123f166d7d469dd23b247a7",
+      "usage": "app-config"
+    },
+    {
+      "path": "assets/monochrome-icon.png",
+      "sha256": "ab7de538b16908fd09bb5394c5b98de7f328e2f095f9ff483c8a2f0af2b24d6c",
+      "usage": "app-config"
+    },
+    {
+      "path": "assets/source/adaptive-icon.svg",
+      "sha256": "73a5eed7798c83d24e7979c8907ae131ba37da482b20fc3f7255781d400cee83",
+      "usage": "source-only"
+    },
+    {
+      "path": "assets/source/icon.svg",
+      "sha256": "d20cf46a055bb767878629b47d3b520aa5075cb1bf0f45bc766cc85bcfabb55c",
+      "usage": "source-only"
+    },
+    {
+      "path": "assets/source/monochrome-icon.svg",
+      "sha256": "365ae5479c1543df08b7ff30cc1a8adf82560f08762cc99bf0c4ed53513c450c",
+      "usage": "source-only"
+    },
+    {
+      "path": "assets/source/splash-dark.svg",
+      "sha256": "5caae9ad2a58c82647e82bd790b35aa1d1baaa69032f5da3f3d368a06b59dda1",
+      "usage": "source-only"
+    },
+    {
+      "path": "assets/source/splash.svg",
+      "sha256": "7214222ee01ee4e03e812838f98e18d5e5b8056b3a0c76c961f9f508d7f39beb",
+      "usage": "source-only"
+    },
+    {
+      "path": "assets/splash-dark.png",
+      "sha256": "74db1a7b86dabcfda17c276602de68627ece07254fbd3072ee1fbb9e53cbfcda",
+      "usage": "app-config"
+    },
+    {
+      "path": "assets/splash.png",
+      "sha256": "ff3dbde65f79c900ee33ebb9bbb170a6d42016f188f4e85582b094fecd86762a",
+      "usage": "app-config"
+    }
+  ]
+}

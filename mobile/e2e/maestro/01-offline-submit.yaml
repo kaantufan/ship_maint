@@ -1,0 +1,91 @@
+appId: com.neryth.cmms
+name: P0 offline submit
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible:
+      id: production-sign-in
+    timeout: 30000
+- tapOn:
+    id: sign-in-workspace
+- inputText: ${MAESTRO_E2E_WORKSPACE}
+- tapOn:
+    id: sign-in-identifier
+- inputText: ${MAESTRO_E2E_IDENTIFIER}
+- tapOn:
+    id: sign-in-password
+- inputText: ${MAESTRO_E2E_PASSWORD}
+- tapOn:
+    id: sign-in-submit
+- extendedWaitUntil:
+    visible:
+      id: secure-unlock-action
+    timeout: 60000
+- tapOn:
+    id: secure-unlock-action
+- extendedWaitUntil:
+    visible:
+      id: assigned-work-card
+    timeout: 60000
+- tapOn:
+    id: assigned-work-card
+- tapOn:
+    id: start-work
+- tapOn:
+    id: checklist-0-YES
+- tapOn:
+    id: checklist-1-YES
+- tapOn:
+    id: checklist-2-YES
+- scrollUntilVisible:
+    element:
+      id: meter-input
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: meter-input
+- eraseText
+- inputText: ${MAESTRO_E2E_METER_READING}
+- scrollUntilVisible:
+    element:
+      id: add-evidence
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: add-evidence
+- assertVisible:
+    id: e2e-camera-fixture
+- tapOn:
+    id: camera-capture-action
+- extendedWaitUntil:
+    visible:
+      id: camera-use-photo
+    timeout: 30000
+- tapOn:
+    id: camera-use-photo
+- extendedWaitUntil:
+    visible:
+      id: evidence-ready
+    timeout: 60000
+- openLink:
+    link: "neryth://e2e/transport?state=offline&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"
+- assertVisible:
+    id: offline-cached-work-label
+- scrollUntilVisible:
+    element:
+      id: review-completion
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: review-completion
+- assertVisible:
+    id: completion-review
+- tapOn:
+    id: offline-submit
+- extendedWaitUntil:
+    visible:
+      id: receipt-PENDING_EVIDENCE
+    timeout: 30000
+- assertNotVisible: "Server received"
+- stopApp

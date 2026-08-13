@@ -1,147 +1,426 @@
 {
-  "common": {
-    "loading": "Loading...",
-    "save": "Save",
-    "cancel": "Cancel",
-    "delete": "Delete",
-    "edit": "Edit",
-    "create": "Create",
-    "close": "Close",
-    "retry": "Retry",
-    "ok": "OK",
-    "success": "Success",
-    "error": "Error",
-    "warning": "Warning",
-    "info": "Info",
-    "confirm": "Confirm",
-    "pending": "Pending",
-    "synced": "Synced",
-    "offline": "Offline",
+  "app": {
+    "name": "Neryth CMMS"
+  },
+  "direction": {
+    "restartRequired": "Restart the app to apply the selected reading direction."
+  },
+  "navigation": {
+    "myWork": "My Work",
+    "work": "Work",
+    "assets": "Assets",
+    "inbox": "Inbox",
+    "more": "More"
+  },
+  "accessibility": {
+    "myWorkTab": "Open My Work tab",
+    "workTab": "Open Work tab",
+    "assetsTab": "Open Assets tab",
+    "inboxTab": "Open Inbox tab",
+    "moreTab": "Open More tab",
+    "themeButton": "Change color theme",
+    "openQr": "Open contextual QR scanner",
+    "stateGallery": "Foundation state gallery"
+  },
+  "context": {
+    "facility": "Facility",
+    "identity": "Signed in",
+    "connection": "Connection",
     "online": "Online",
-    "later": "Later"
+    "offline": "Offline",
+    "connectionUnknown": "Connection unknown",
+    "lastSync": "Last successful sync",
+    "lastSyncValue": "Last successful sync: {{time}}",
+    "noActiveFacility": "No active facility",
+    "notSignedIn": "Not signed in",
+    "neverSynced": "Never synced",
+    "noActiveRecord": "No active record",
+    "saveState": "Record status",
+    "heading": "Operational context"
   },
-  "login": {
-    "title": "Sign In",
-    "email": "Email",
-    "password": "Password",
-    "companyDomain": "Company Domain",
-    "signIn": "Sign In",
-    "forgotPassword": "Forgot Password",
-    "rememberMe": "Remember Me",
-    "biometricLogin": "Biometric Login",
-    "biometricPrompt": "Verify your identity",
-    "emailRequired": "Email address is required",
-    "passwordRequired": "Password is required",
-    "invalidCredentials": "Invalid email or password",
-    "tagline": "Facility Management System"
+  "screens": {
+    "myWorkTitle": "My Work",
+    "myWorkSubtitle": "Assigned work, ready for the field",
+    "workTitle": "Work",
+    "workSubtitle": "Facility-scoped work overview",
+    "assetsTitle": "Assets",
+    "assetsSubtitle": "Find equipment before taking action",
+    "inboxTitle": "Inbox",
+    "inboxSubtitle": "Operational updates that need attention",
+    "moreTitle": "More",
+    "moreSubtitle": "Preferences and foundation states"
   },
-  "workOrders": {
-    "title": "Work Orders",
-    "create": "New Work Order",
-    "search": "Search work orders...",
-    "empty": "No work orders found",
-    "offlineHint": "You are offline. New work orders will be stored on your device.",
-    "scanQR": "Scan QR",
-    "settings": "Settings",
+  "actions": {
+    "open": "Open",
+    "openQr": "Scan asset QR",
+    "retry": "Retry",
+    "review": "Review",
+    "continue": "Continue",
+    "switchTheme": "Switch theme",
+    "qrPreviewUnavailable": "QR preview unavailable",
+    "qrUnavailableExplanation": "Camera and asset authorization arrive in Task 6.",
+    "previewRetry": "Preview retry",
+    "previewReview": "Preview review",
+    "cancel": "Cancel",
+    "back": "Back"
+  },
+  "workspace": {
+    "heading": "Workspace preview",
+    "domain": "Workspace domain",
+    "domainPlaceholder": "company.neryth.app",
+    "required": "Enter a workspace domain",
+    "invalid": "Use a valid workspace domain",
+    "submit": "Validate locally",
+    "validPreview": "{{domain}} was validated locally. No connection was made."
+  },
+  "states": {
+    "saved": {
+      "label": "Saved"
+    },
+    "pending": {
+      "label": "Pending"
+    },
+    "syncing": {
+      "label": "Syncing"
+    },
+    "needsAction": {
+      "label": "Needs action"
+    },
+    "previewUpdated": "Preview updated locally. No server action occurred.",
+    "loading": {
+      "title": "Loading",
+      "description": "Preparing the latest local view."
+    },
+    "empty": {
+      "title": "Nothing assigned",
+      "description": "No records are available for this view."
+    },
+    "offlineNoCache": {
+      "title": "Offline, no local copy",
+      "description": "Connect once to make this view available offline."
+    },
+    "stale": {
+      "title": "Local copy may be stale",
+      "description": "You can review it while the app waits to reconnect."
+    },
+    "permissionDenied": {
+      "title": "Access not available",
+      "description": "Your role or facility assignment does not allow this view."
+    },
+    "interruptedDraft": {
+      "title": "Draft recovered",
+      "description": "Unsaved input from the interrupted session is available."
+    },
+    "queued": {
+      "title": "Queued on this device",
+      "description": "Saved locally and not yet received by the server."
+    },
+    "partialUpload": {
+      "title": "Upload incomplete",
+      "description": "Local evidence is safe; the remaining upload needs a connection."
+    },
+    "conflict": {
+      "title": "Review required",
+      "description": "The server changed this record after your local copy."
+    },
+    "rejected": {
+      "title": "Server rejected the change",
+      "description": "Your local evidence remains available for correction."
+    },
+    "recovered": {
+      "title": "Recovered",
+      "description": "The local record is healthy and ready to continue."
+    }
+  },
+  "workExecution": {
+    "unlock": {
+      "title": "Unlock offline work",
+      "body": "Your device vault must be unlocked before local work is shown.",
+      "action": "Unlock",
+      "unlocking": "Unlocking",
+      "revokedTitle": "Device access revoked",
+      "revokedBody": "Connect and sign in again. Local data will not be silently erased.",
+      "keyUnavailableTitle": "Evidence key unavailable",
+      "keyUnavailableBody": "Protected evidence cannot be opened. Recovery or quarantine is required."
+    },
+    "card": {
+      "open": "Open work",
+      "openHint": "Opens the cached work detail"
+    },
+    "camera": {
+      "checkingPermission": "Checking camera permission",
+      "permissionBody": "Camera access is needed only to capture private work evidence.",
+      "permissionRevoked": "Camera access was revoked. Enable it in device settings to add evidence.",
+      "allow": "Allow camera",
+      "previewLabel": "Captured maintenance evidence preview",
+      "usePhoto": "Use photo",
+      "retake": "Retake",
+      "saving": "Protecting photo",
+      "capture": "Capture",
+      "replace": "Replace photo",
+      "add": "Add photo evidence",
+      "protected": "Photo is encrypted and saved on this device."
+    },
+    "denied": {
+      "VIEWER": "Viewer access is read-only. No offline change was created.",
+      "REQUESTER": "Requester access is limited to your own requests. Assigned work cannot be changed."
+    },
+    "actions": {
+      "start": "Start work",
+      "pause": "Pause",
+      "resume": "Resume",
+      "review": "Review completion",
+      "submit": "Save on this device"
+    },
+    "review": {
+      "title": "Review and submit",
+      "summary": "{{completed}} checklist items complete · meter {{meter}}"
+    },
+    "checklist": {
+      "item1": "Safety isolation confirmed",
+      "item2": "Visual condition checked",
+      "item3": "Area left operational",
+      "YES": "Yes",
+      "NO": "No",
+      "answerLabel": "Checklist item {{item}}: {{answer}}"
+    },
+    "meter": {
+      "label": "Meter reading",
+      "placeholder": "Enter a numeric reading"
+    },
+    "time": {
+      "capture": "Add active work time to the time ledger"
+    },
+    "comment": {
+      "label": "Optional field comment",
+      "placeholder": "Add a concise operational note"
+    },
+    "inventory": {
+      "label": "Parts consumed",
+      "description": "Choose only parts actually used. Quantities are appended to the inventory ledger after sync.",
+      "item": "{{name}} · {{stock}} {{unit}} available",
+      "quantity": "Quantity used for {{name}}",
+      "quantityPlaceholder": "Quantity"
+    },
+    "sync": {
+      "title": "Sync Center"
+    },
+    "receipts": {
+      "LOCAL_DRAFT": {
+        "label": "Local draft",
+        "description": "Saved only in this encrypted device vault."
+      },
+      "PENDING_EVIDENCE": {
+        "label": "Evidence pending",
+        "description": "Saved on this device; evidence must upload before a server operation can be queued."
+      },
+      "QUEUED": {
+        "label": "Queued",
+        "description": "Durably saved on this device; the server has not received it."
+      },
+      "SYNCING": {
+        "label": "Syncing",
+        "description": "Transfer is in progress. This does not mean the change was applied."
+      },
+      "ACCEPTED": {
+        "label": "Server received",
+        "description": "The server durably accepted the operation and is still processing it."
+      },
+      "APPLIED": {
+        "label": "Applied",
+        "description": "The server applied the operation and the local view converged."
+      },
+      "RETRYABLE": {
+        "label": "Retry scheduled",
+        "description": "Local data is safe and will retry automatically when allowed."
+      },
+      "CONFLICT": {
+        "label": "Conflict",
+        "description": "Server and device changes require a visible correction decision."
+      },
+      "REJECTED": {
+        "label": "Rejected",
+        "description": "The server rejected this operation. Local evidence remains protected."
+      },
+      "QUARANTINED": {
+        "label": "Quarantined",
+        "description": "Sync stopped because integrity or authorization needs attention."
+      }
+    },
+    "preview": {
+      "disclaimer": "Development Preview — fixture data only; no production capability is claimed.",
+      "workTitle": "Inspect emergency bilge pump",
+      "assetName": "Bilge pump BP-04",
+      "facility": "Drydock 2",
+      "identity": "Mara Chen · Technician"
+    }
+  },
+  "fixtures": {
+    "facility": "Drydock 2",
+    "identity": "Mara Chen · Technician"
+  },
+  "runtime": {
+    "signIn": {
+      "title": "Sign in to Neryth",
+      "description": "Use your workspace and account credentials. Device access is verified before offline work is unlocked.",
+      "workspace": "Workspace",
+      "identifier": "Email or username",
+      "password": "Password",
+      "error": "Sign-in failed ({{code}}).",
+      "working": "Signing in",
+      "action": "Sign in"
+    },
+    "assignedWorkUnavailable": {
+      "title": "Assigned work unavailable",
+      "description": "The server did not provide an executable assigned-work projection. No sample work was substituted."
+    },
+    "authorizationBlocked": {
+      "title": "Authorization refresh required",
+      "description": "Work is locked because device, facility, or authorization access changed. Reconnect and sign in again."
+    },
+    "offlineCachedWork": "Offline — showing authorized work cached in this device vault."
+  },
+  "field": {
+    "sectors": {
+      "DEFAULT": "General",
+      "MARITIME": "Maritime",
+      "AVIATION": "Aviation",
+      "MANUFACTURING": "Manufacturing",
+      "FACILITY_MANAGEMENT": "Facility management",
+      "TRANSPORTATION": "Transportation",
+      "ENERGY": "Energy",
+      "TELECOMMUNICATIONS": "Telecommunications",
+      "AGRICULTURE": "Agriculture",
+      "CONSTRUCTION": "Construction",
+      "WATER_WASTEWATER": "Water and wastewater",
+      "unknown": "Other sector"
+    },
     "status": {
-      "ALL": "All",
+      "DRAFT": "Draft",
       "OPEN": "Open",
-      "IN_PROGRESS": "In Progress",
-      "ON_HOLD": "On Hold",
+      "IN_PROGRESS": "In progress",
+      "ON_HOLD": "On hold",
       "COMPLETED": "Completed",
-      "CANCELLED": "Cancelled"
+      "CANCELLED": "Cancelled",
+      "unknown": "Status unavailable"
+    },
+    "criticality": {
+      "unknown": "Criticality unavailable"
+    },
+    "syncState": {
+      "RETRYABLE": "Retry available",
+      "CONFLICT": "Review required",
+      "REJECTED": "Rejected by the server",
+      "QUARANTINED": "Held for review",
+      "unknown": "Sync status unavailable"
     },
     "priority": {
       "LOW": "Low",
       "MEDIUM": "Medium",
       "HIGH": "High",
       "CRITICAL": "Critical"
+    },
+    "requests": {
+      "createTitle": "Create a request",
+      "onlineRequired": "Request creation requires a connection in this protocol version. Nothing will be queued silently.",
+      "titleLabel": "Issue title",
+      "titlePlaceholder": "What needs attention?",
+      "descriptionLabel": "Description",
+      "descriptionPlaceholder": "Describe the issue and location",
+      "priorityLabel": "Priority",
+      "create": "Create request",
+      "creating": "Creating request",
+      "createFailed": "The request was not created. Review the connection and try again.",
+      "created": "Request created and received by the server."
+    },
+    "work": {
+      "priorityValue": "Priority: {{priority}}",
+      "assetValue": "Asset: {{asset}}",
+      "timerRunning": "Timer running since {{time}}",
+      "inventoryAvailable": "{{count}} inventory items are available for this work order.",
+      "resume": "Resume work",
+      "defer": "Defer work",
+      "reviewComment": "Review comment",
+      "reviewCommentPlaceholder": "Required when requesting a correction",
+      "approve": "Approve field completion",
+      "requestCorrection": "Request correction",
+      "approvalUnavailable": "Approval and correction commands are unavailable in this mobile release. Use the web workspace; no change was sent.",
+      "commandFailed": "The work-order command was not applied. Refresh before retrying.",
+      "operationsTitle": "Field operations",
+      "operationalSummary": "{{approvals}} approvals · {{sync}} sync items need attention · {{stock}} out of stock"
+    },
+    "assets": {
+      "searchLabel": "Search assets",
+      "searchPlaceholder": "Name or part number",
+      "search": "Search",
+      "allowCamera": "Allow camera",
+      "qrCameraLabel": "QR scanner camera",
+      "qrInstructions": "Place an authorized Neryth QR code inside the frame.",
+      "authorizingQr": "Authorizing QR against the active facility",
+      "qrRejected": "This QR code is invalid or is not authorized for the active facility.",
+      "systemValue": "System: {{system}}",
+      "partNumberValue": "Part number: {{number}}",
+      "meterValue": "Meter: {{value}}",
+      "notAvailable": "Not available"
+    },
+    "inbox": {
+      "updatedAt": "Updated {{time}}",
+      "syncAttention": "Sync needs attention",
+      "syncAttentionDescription": "This device operation needs review before it can continue syncing.",
+      "recoveryActions": {
+        "RETRY": "Retry sync",
+        "DEFER": "Review later",
+        "CORRECT": "Correct local change",
+        "OMIT": "Omit local change"
+      },
+      "allowedActions": "Available recovery actions: {{actions}}"
+    },
+    "more": {
+      "noPendingDescription": "No active device operation needs attention.",
+      "syncNow": "Sync now",
+      "facilityTitle": "Active facility",
+      "facilityDescription": "Changing facility reloads capability, work and authorization scope.",
+      "languageTitle": "Language and direction",
+      "languageDescription": "Arabic switches the native interface to RTL after restart.",
+      "accessibilityTitle": "Accessibility",
+      "accessibilityDescription": "System text scaling, screen readers, switch control, reduced motion and high contrast are respected.",
+      "deviceRecoveryTitle": "Offline recovery limits",
+      "deviceRecoveryDescription": "Work saved after the last successful sync exists only on this device. If the device is lost or becomes unusable while fully offline, that unsynced work cannot be recovered.",
+      "lowStorageTitle": "Low device storage",
+      "lowStorageDescription": "Free device storage before capturing or syncing more evidence. Existing local work remains on this device; do not delete app data.",
+      "actionFailed": "The action could not be completed. No local data was silently removed.",
+      "deliveryTitle": "Notifications and realtime",
+      "deliveryDescription": "Push: {{push}} · Realtime: {{realtime}}",
+      "enablePush": "Enable operational notifications",
+      "pushEnabled": "Operational notifications enabled",
+      "notificationChannel": "Neryth operational updates",
+      "privacyTitle": "Privacy and account",
+      "privacyDescription": "Review the privacy policy or submit an authenticated deletion request.",
+      "openPrivacy": "Open privacy policy",
+      "requestDeletion": "Request account deletion",
+      "deletionWarning": "This revokes account and device access. Contractually required maintenance audit records may be pseudonymized and retained.",
+      "confirmDeletion": "Confirm deletion request",
+      "deletionFailed": "The deletion request was not accepted. No local data was silently removed.",
+      "signOut": "Sign out"
+    },
+    "delivery": {
+      "disabled": "Disabled",
+      "connecting": "Connecting",
+      "ready": "Ready",
+      "needsAction": "Needs action"
+    },
+    "locales": {
+      "en": "English",
+      "tr": "Turkish",
+      "de": "German",
+      "es": "Spanish",
+      "fr": "French",
+      "ja": "Japanese",
+      "ko": "Korean",
+      "pt": "Portuguese",
+      "ru": "Russian",
+      "zh": "Chinese",
+      "ar": "Arabic"
     }
-  },
-  "workOrder": {
-    "title": "Work Order",
-    "details": "Details",
-    "comments": "Comments",
-    "photos": "Photos",
-    "description": "Description",
-    "facility": "Facility",
-    "assignedTo": "Assigned To",
-    "unassigned": "Unassigned",
-    "createdAt": "Created At",
-    "updatedAt": "Updated At",
-    "syncError": "Sync Error"
-  },
-  "validation": {
-    "titleRequired": "Title is required",
-    "facilityRequired": "Facility selection is required",
-    "descriptionRequired": "Description is required"
-  },
-  "comments": {
-    "placeholder": "Write a comment...",
-    "typing": "typing...",
-    "send": "Send",
-    "empty": "No comments yet",
-    "attachment": "Attach file"
-  },
-  "photos": {
-    "capture": "Take Photo",
-    "empty": "No photos yet",
-    "pending": "Uploading",
-    "uploadError": "Upload failed"
-  },
-  "qr": {
-    "scanHint": "Place QR code within the frame",
-    "scanAgain": "Scan Again",
-    "permissionDenied": "Camera permission denied",
-    "requestingPermission": "Requesting camera permission...",
-    "equipmentFound": "Equipment found. Would you like to create a work order?",
-    "notFound": "Equipment Not Found",
-    "notFoundMessage": "No equipment found with this QR code. You can still create a work order.",
-    "createWorkOrder": "Create Work Order",
-    "offlineTitle": "Offline Mode",
-    "offlineMessage": "No internet connection. Work order will be created offline.",
-    "createOffline": "Create Offline",
-    "error": "Scan Error",
-    "scanError": "An error occurred while scanning the QR code"
-  },
-  "offline": {
-    "offline": "Offline - Changes will sync when connected",
-    "syncing": "Syncing...",
-    "pending": "{{count}} items pending sync"
-  },
-  "settings": {
-    "title": "Settings",
-    "account": "Account",
-    "guest": "Guest",
-    "sync": "Synchronization",
-    "manualSync": "Manual Sync",
-    "allSynced": "All items synced",
-    "pendingItems": "{{count}} items pending",
-    "offlineMode": "Offline Mode",
-    "online": "Online",
-    "offline": "Offline",
-    "offlineSyncError": "Cannot sync while offline",
-    "syncSuccess": "{{count}} items synced",
-    "syncError": "Sync failed",
-    "security": "Security",
-    "biometricAuth": "Biometric Authentication",
-    "biometricDescription": "Login with fingerprint or face recognition",
-    "biometricSetupPrompt": "Set up biometric authentication",
-    "changePassword": "Change Password",
-    "language": "Language",
-    "turkish": "Türkçe",
-    "english": "English",
-    "app": "Application",
-    "version": "Version",
-    "checkUpdate": "Check for Updates",
-    "upToDate": "App is up to date",
-    "updateAvailable": "Update Available",
-    "updatePrompt": "A new update is available. Would you like to restart?",
-    "updateError": "Failed to check for updates",
-    "privacyPolicy": "Privacy Policy",
-    "terms": "Terms of Service",
-    "logout": "Logout",
-    "logoutConfirm": "Are you sure you want to logout?",
-    "logoutMessage": "Your session will be closed and local data will be cleared."
   }
 }

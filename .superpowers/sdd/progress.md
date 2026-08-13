@@ -1,3 +1,18 @@
+# Neryth Mobile V1 implementation progress
+
+- **Base:** `6e1b3c7c734cb05f498f5a1dcf87a24813c8d9b3`
+- **Branch:** `codex/mobile-app-v1`
+- **Plan:** `docs/superpowers/plans/2026-08-04-neryth-mobile-v1-implementation.md`
+- [x] Task 1: shared runtime-valid mobile contracts — commits `cede164..b3a55de`; spec and quality review clean with zero Critical/Important/Minor findings
+- [x] Task 2: Expo 57 store and design foundation — commits `6574d41..e9c7665`; Doctor 20/20, native config/Metro proof, independent spec and quality review clean with zero findings
+- [x] Task 3: mobile auth, device trust, bootstrap, authorization snapshot — commits `6cd5224..60512c0`; 4,095 backend tests passed, independent cybersec/spec/quality review clean with zero findings
+- [x] Task 4: durable sync, change feed, attachments, deletion requests — commits `ff7aa44..51acb69`; final backend 4,182 active tests passed (98 policy/environment skips), focused hostile/migration 35/35 plus disposable PostgreSQL 16/pgvector trigger harness 1/1 passed; lint/typecheck/build/Prisma/raw-SQL/upsert/i18n/diff gates green; baseline and every committed migration remained byte-identical while forward-only hardening migrations closed provider lifecycle, lease, completion, cleanup and hostile-SQL races; independent final review APPROVED with zero Critical/Important/Minor findings
+- [ ] Task 5: SQLCipher offline kernel and P0 vertical slice — encrypted kernel and bounded P0 UI/evidence slice through `6f71179`; independent security rereview APPROVED with no remaining HIGH/MEDIUM finding; production auth/vault/cache/upload/sync composition remains in progress and store/device readiness is not claimed
+- [x] Task 6: remaining field workflows, inbox, push, realtime contracts — bounded role/facility-scoped client slice plus 2026-08-09 final-review remediation are locally complete: server-authoritative recovery commands, pre-aggregate facility capability enforcement, behavioral cache-race/purge proof, 11-locale native CNG permission resources, and serialized push registration/revocation. Canonical Node 22.13 mobile/shared/backend gates pass; the opt-in real-PostgreSQL push-race run still needs its migrated disposable loopback database, and production ingress/device credentials/physical-device/store/scale evidence remain external release gates
+- [ ] Task 7: CI, security, store commissioning artifacts, release evidence — mandatory lockfile-cached Expo quality/SBOM job and root mobile commands landed in `87bffae`; security/store/runbook/load evidence package remains in progress
+
+The historical ledger below belongs to earlier branches and is preserved as-is.
+
 # CP2–CP4 maintenance implementation progress
 
 Base branch: `codex/maintenance-inventory-procurement-audit-plan` at `be108fa`.
@@ -174,3 +189,18 @@ No production credentials or live endpoints were used as a fallback.
 - [x] Production functionality Task 0B complete (`a5bde36..d9723b0`, formal full-range review clean): three-sector Assets terminology and A-to-B retry/late-response behavior plus durable invitation/Spam truth browser acceptance are covered. The test-only launcher owns and attests disposable PostgreSQL/pgvector and Redis before any fixture mutation; bootstrap+sidecar 19/19, migrations 40/40, Chromium 4/4, cleanup zero, and independent Critical/Important/Minor findings zero. Provider delivery/mailbox evidence remains external and pending.
 - [x] Production functionality Task 1 complete (`d9723b0..ac6906f`, independent review clean): the retired BullMQ email producer/type/worker/log-helper surface is gone at compile time, historical queue name remains read-only inventory only, and the production active registry is exactly document/prediction/PDF with factory/run/close lifecycle coverage. Focused 4/4, lint, backend typecheck, reference scans and diff check passed.
 - [x] Production functionality Task 1A complete (`ac6906f..b5fb6aa`, independent review clean): AI cost forecast no longer imports or constructs a global Prisma client; direct/dashboard routes inject the authorized tenant client and raw SQL retains explicit company/facility predicates. AST escape-path tests plus behavior coverage passed 49/49 with lint, typecheck, raw-SQL and diff/source gates green.
+
+## 2026-08-10 Neryth Mobile Task 8A
+
+- [x] Independent security review remediation closed all four Important and three Minor findings: resource cleanup is identity/death/absence verified; evidence is clean-commit/source/artifact bound; structured redaction is hostile-tested; and the fixture/verifier proves tenant/facility/principal/device isolation with an unchanged foreign-state digest.
+- [x] Final re-review remediation binds both hostile target devices into the before/after scope digest and requires the exact eleven-key cleanup status schema. Authoritative clean source cut `4f5758068fd761b9d6fb8a3f6bd46412ee2c0150`, run `6a47eab6981517918b18ec1356e407f8`, produced a standalone-validated PASS receipt with PostgreSQL 2/2, both devices unchanged, and all cleanup/database counters zero.
+- [x] Node receipt/redactor/gateway hostile tests 15/15, current-cut fixture/provider/attachment/route tests 68/68, lifecycle/TLS containment, backend typecheck/lint/build, raw-SQL and upsert passed. The embedded canonical receipt self-hash and raw receipt-file SHA-256 are reported separately.
+- [x] Final report: `.superpowers/sdd/mobile-task-8a-report.md`. Task8A remains backend disposable integration evidence only, not native device/store/production provider/25k proof.
+
+## 2026-08-10 Neryth Mobile Task 8B
+
+- [x] Production foreground sync progress, relaunch recovery, development-only simulator/camera/transport seams, loopback TLS, strict Maestro/JUnit lane, final native database verifier and exact owned-resource cleanup were implemented in `b828217..4172c1a`.
+- [x] Current source gates pass: mobile typecheck/lint, unit 2/2, kernel 204/204, component 54/54, contract 52/52, receipt/redactor/native-runner 18/18, real production export boundary and Expo Doctor 20/20.
+- [ ] Real native P0 acceptance remains fail-closed. Clean run `d808589204da57433a77ed135b05e646` on source `4172c1a22b930ca9ce69b8991b2288e374c44ad8` failed while Xcode 26.1.1/Swift 6.2.1 compiled ExpoModulesJSI; SDK 57 requires Xcode 26.4+. Its standalone `FAILED` receipt is valid, all cleanup classes are zero, and no simulator/container/DB/run-root/generated-iOS residue remains.
+- [ ] On a compatible toolchain, first pin the normal re-encode path's exact sanitized JPEG hash in a diagnostic commit, then run a completely new clean source cut through all three Maestro stages and exact PostgreSQL convergence. Simulator success will still not prove physical biometrics, airplane mode, signed store artifacts, production provider/infra or 25k capacity.
+- [x] Fail-closed report: `.superpowers/sdd/mobile-task-8b-report.md`.

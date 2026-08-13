@@ -172,7 +172,7 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-latest
-    needs: [lint-and-typecheck, test-backend, frontend-test, i18n-parity]
+    needs: [lint-and-typecheck, test-backend, frontend-test, mobile-quality, i18n-parity]
     steps:
       - uses: actions/checkout@v4
 
@@ -368,6 +368,100 @@ jobs:
           name: frontend-coverage
           path: frontend/coverage/
           retention-days: 7
+
+  mobile-quality:
+    name: Mobile Quality (Expo 57)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            shared/package-lock.json
+            mobile/package-lock.json
+
+      - name: Install root validation tooling
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Install shared contracts
+        working-directory: shared
+        run: npm ci
+
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: npm ci
+
+      - name: Type check mobile
+        working-directory: mobile
+        run: npm run typecheck
+
+      - name: Lint mobile
+        working-directory: mobile
+        run: npm run lint
+
+      - name: Run mobile unit, kernel, and component tests
+        working-directory: mobile
+        run: npm test
+
+      - name: Run mobile-backend contract and locale gates
+        working-directory: mobile
+        run: npm run test:contract
+
+      - name: Validate Expo dependency and native configuration
+        working-directory: mobile
+        run: |
+          npx --yes expo-doctor@1.20.1
+          npx expo config --type public >/dev/null
+
+      - name: Generate native projects and verify Apple privacy manifest
+        working-directory: mobile
+        run: |
+          npx expo prebuild --clean --no-install
+          bash ../scripts/mobile-security/privacy-diff.sh
+
+      - name: Audit mobile production dependencies and enforce narrow exception
+        run: |
+          npm --prefix shared audit --audit-level=high
+          node scripts/mobile-security/validate-npm-audit-exception.mjs
+
+      - name: Generate lockfile-derived mobile SBOM
+        run: bash scripts/mobile-security/generate-sbom.sh mobile-sbom.cdx.json
+
+      - name: Install pinned k6 parser
+        uses: grafana/setup-k6-action@70839b2df2ef373adf890a6ce75653774378bffc # v1.2.0
+        with:
+          k6-version: '2.1.0'
+
+      - name: Enforce mobile security, store, load-harness, and attestation contracts
+        run: |
+          node scripts/mobile-security/validate-task7-artifacts.mjs
+          node scripts/mobile-security/validate-store-metadata.mjs
+          node scripts/mobile-security/test-store-metadata.mjs
+          node scripts/mobile-security/validate-sbom.mjs mobile-sbom.cdx.json
+          node scripts/mobile-security/test-sbom.mjs mobile-sbom.cdx.json
+          node --test scripts/mobile-security/test-npm-audit-exception.mjs
+          node scripts/mobile-security/test-privacy-diff.mjs
+          node mobile/scripts/verify-bundled-assets.cjs
+          node stress-test/mobile-v1/validate-harness.mjs
+          node --test stress-test/mobile-v1/target-guard.test.mjs
+          node --test stress-test/mobile-v1/harness-analysis.test.mjs
+          k6 inspect stress-test/mobile-v1/mobile-capacity.js >/dev/null
+          bash -n scripts/mobile-security/*.sh stress-test/mobile-v1/run.sh
+          ./node_modules/.bin/eslint scripts/mobile-security/*.mjs --config scripts/eslint.config.cjs --max-warnings 0
+          bash scripts/mobile-security/scan-secrets.sh
+          node scripts/mobile-security/test-secret-scan.mjs
+          node scripts/mobile-security/test-artifact-attestation.mjs mobile-sbom.cdx.json
+
+      - name: Upload mobile SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-sbom-${{ github.sha }}
+          path: mobile-sbom.cdx.json
+          retention-days: 30
 
   landing-quality:
     name: Landing Quality (SEO, budget, browser)

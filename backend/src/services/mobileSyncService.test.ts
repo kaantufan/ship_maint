@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { UserRole } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import type { MobileSyncBatchRequest } from '@neryth/shared/mobile';
+import { MobileMyWorkSnapshotPayloadSchema, type MobileSyncBatchRequest } from '@neryth/shared/mobile';
 import type { MobileAuthContext } from './mobileAuthService';
 import { createMobileTokenService, toMobileWireAuthzVersion } from './mobileTokenService';
 import { computeCanonicalPayloadHash, mobileOperationSigningBytes } from './mobileSyncProtocol';
@@ -475,5 +475,80 @@ describe('mobile durable-sync reads', () => {
         expect((requesterState.db as unknown as { workOrder: { findMany: ReturnType<typeof vi.fn> } }).workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({ createdById: ids.user }),
         }));
+    });
+
+    it('reprojects incremental operation events into strict My Work payloads and truthful tombstones', async () => {
+        const assignedWork = workOrder(ids.workOrder, {
+            part: {
+                id: '00000000-0000-4000-8000-000000000060',
+                name: 'Pump P-01',
+                version: 7,
+                runningHoursEnabled: true,
+            },
+        });
+        const state = changesDatabase({ workOrders: [assignedWork] });
+        const fixture = buildBatch();
+        const service = createMobileSyncService({
+            tenantDb: () => state.db,
+            tokenService: fixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+        const initial = await service.getMyWork(context(), ids.facility, { limit: 50 });
+        const workOrderModel = (state.db as unknown as {
+            workOrder: { findMany: ReturnType<typeof vi.fn> };
+        }).workOrder.findMany;
+        const changeModel = (state.db as unknown as {
+            mobileChangeEvent: { findMany: ReturnType<typeof vi.fn> };
+        }).mobileChangeEvent.findMany;
+
+        changeModel.mockResolvedValueOnce([{
+            sequence: 13n,
+            id: '00000000-0000-4000-8000-000000000061',
+            companyId: ids.company,
+            facilityId: ids.facility,
+            entityType: 'WorkOrder',
+            entityId: ids.workOrder,
+            serverVersion: '4',
+            tombstone: false,
+            payload: { status: 'IN_PROGRESS', version: 4, actorId: ids.user },
+            changedAt: NOW,
+        }]);
+        workOrderModel.mockResolvedValueOnce([{ ...assignedWork, version: 4 }]);
+        const incremental = await service.getMyWork(context(), ids.facility, {
+            cursor: initial.nextCursor,
+            limit: 50,
+        });
+        expect(incremental.changes).toHaveLength(1);
+        expect(MobileMyWorkSnapshotPayloadSchema.safeParse(incremental.changes[0].payload).success).toBe(true);
+        expect(incremental.changes[0]).toMatchObject({
+            entityType: 'WorkOrder',
+            entityId: ids.workOrder,
+            serverVersion: '4',
+            tombstone: false,
+        });
+        expect(incremental.changes[0].payload).not.toHaveProperty('actorId');
+        expect(incremental.changes[0].payload).not.toHaveProperty('status');
+
+        changeModel.mockResolvedValueOnce([{
+            sequence: 14n,
+            id: '00000000-0000-4000-8000-000000000062',
+            companyId: ids.company,
+            facilityId: ids.facility,
+            entityType: 'WorkOrder',
+            entityId: ids.workOrder,
+            serverVersion: '5',
+            tombstone: false,
+            payload: { status: 'COMPLETED', version: 5 },
+            changedAt: NOW,
+        }]);
+        workOrderModel.mockResolvedValueOnce([]);
+        const completed = await service.getMyWork(context(), ids.facility, {
+            cursor: incremental.nextCursor,
+            limit: 50,
+        });
+        expect(completed.changes).toEqual([
+            expect.objectContaining({ entityId: ids.workOrder, tombstone: true, payload: {} }),
+        ]);
     });
 });

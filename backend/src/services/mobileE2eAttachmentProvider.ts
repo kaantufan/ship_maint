@@ -274,6 +274,7 @@ export function createMobileE2eAttachmentProvider(options: MobileE2eAttachmentPr
                 buffers.push(bytes);
             }
             const body = Buffer.concat(buffers);
+            if (body.byteLength !== record.byteSize) throw new Error('Disposable attachment byte size mismatch');
             const sha256 = crypto.createHash('sha256').update(body).digest('hex');
             const detectedMimeType = detectMimeType(body) ?? 'application/octet-stream';
             const objectPath = assertChild(root, path.join(root, 'objects', input.objectKey));

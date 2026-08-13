@@ -95,6 +95,10 @@ export const config = {
     s3: {
         ...storageConfig.s3,
     },
+    mobileAttachmentUploadHosts: (process.env.MOBILE_ATTACHMENT_UPLOAD_HOSTS || '')
+        .split(',')
+        .map((hostname) => hostname.trim())
+        .filter(Boolean),
 
     // Sentry
     sentryDsn: process.env.SENTRY_DSN || '',

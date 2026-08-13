@@ -1,0 +1,1078 @@
+import { MobileApiError, MobileTransportError } from '@/api/client';
+import { VaultError } from '@/db/errors';
+import type { SqlDatabase } from '@/db/types';
+import * as evidenceRuntime from '@/evidence';
+import {
+  loadCachedAssignedWork,
+  persistWorkDraft,
+  restoreWorkDraft,
+  startDraft,
+  type WorkExecutionDraft,
+} from '@/features/work-execution';
+import { ProductionMobileRuntime } from '@/runtime/composition';
+import { ACTIVE_REFRESH_TOKEN_KEY } from '@/runtime/sessionLocator';
+import { DeviceSigningKey } from '@/security/deviceSigning';
+import { scopedSecretName } from '@/security/secureStore';
+
+jest.mock('@/evidence', () => {
+  const actual = jest.requireActual('@/evidence');
+  return {
+    ...actual,
+    readProtectedEvidence: jest.fn(),
+    uploadSanitizedEvidence: jest.fn(),
+  };
+});
+
+const ids = {
+  companyId: '00000000-0000-4000-8000-000000000001',
+  principalId: '00000000-0000-4000-8000-000000000002',
+  facilityId: '00000000-0000-4000-8000-000000000003',
+  leaseId: '00000000-0000-4000-8000-000000000004',
+  deviceId: '00000000-0000-4000-8000-000000000005',
+};
+
+const me = {
+  principal: {
+    protocolVersion: 2, schemaVersion: 1, companyId: ids.companyId, principalId: ids.principalId,
+    email: 'tech@example.com', displayName: 'Tech', role: 'TECHNICIAN' as const,
+    assignedFacilityIds: [ids.facilityId], authzVersion: 7, issuedAt: '2026-08-05T00:00:00.000Z',
+  },
+  facilities: [{
+    id: ids.facilityId, name: 'Vessel A', manifest: {
+      protocolVersion: 2, schemaVersion: 1, companyId: ids.companyId, facilityId: ids.facilityId,
+      sector: 'MARITIME', capabilities: { WORK_ORDERS_READ: true }, terminology: { asset: 'Equipment' },
+      authzVersion: 7, issuedAt: '2026-08-05T00:00:00.000Z',
+    },
+  }],
+  authorizationRevision: 'fingerprint',
+  protocolSupport: { current: 2, minimum: 1, supported: [1, 2] },
+  killSwitches: {
+    mobileAccessDisabled: false, offlineWritesDisabled: false, pushRegistrationDisabled: false,
+    pushDeliveryDisabled: false, fieldOperationsDisabled: false, realtimeDisabled: false,
+  },
+  deliveryReadiness: { pushProviderVerified: false, integrityProviderVerified: false },
+  offlineLeasePolicy: { defaultDays: 7, maximumDays: 30, requiresCurrentAuthorization: true },
+};
+
+const bootstrap = {
+  ...me,
+  leases: [{
+    lease: {
+      protocolVersion: 2, schemaVersion: 1, leaseId: ids.leaseId,
+      companyId: ids.companyId, principalId: ids.principalId, facilityId: ids.facilityId, deviceId: ids.deviceId,
+      authzVersion: 7, issuedAt: '2026-08-05T00:00:00.000Z', expiresAt: '2026-08-12T00:00:00.000Z',
+      allowedOperationTypes: ['WORK_ORDER_START'],
+    },
+    leaseToken: 'signed-lease', authorizationRevision: 'fingerprint',
+  }],
+};
+
+function dependencies(input: {
+  secrets?: Map<string, string>;
+  refresh?: () => Promise<unknown>;
+}) {
+  const secrets = input.secrets ?? new Map([[ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old']]);
+  const writes: { key: string; value: string }[] = [];
+  const secretStore = {
+    get: async (key: string) => secrets.get(key) ?? null,
+    set: async (key: string, value: string) => { writes.push({ key, value }); secrets.set(key, value); },
+    remove: async (key: string) => { secrets.delete(key); },
+  };
+  const refresh = input.refresh ?? (async () => ({
+    accessToken: 'access-rotated', refreshToken: 'refresh-rotated', tokenType: 'Bearer', expiresInSeconds: 900,
+  }));
+  return {
+    writes,
+    dependencies: {
+      authGateway: { refresh } as never,
+      secretStore,
+      openVault: jest.fn(),
+      createApi: () => ({ me: async () => me, bootstrap: async () => bootstrap }) as never,
+      platform: 'IOS' as const,
+      deviceName: 'Test iPhone',
+    },
+  };
+}
+
+class RuntimeEvidenceDatabase implements SqlDatabase {
+  workPayload: string | null = null;
+  workSyncState: string | null = null;
+  workQuarantineReason: string | null = null;
+  evidenceRetryAt: string | null = null;
+  evidenceRetryState: string | null = null;
+  syncReceipt: { state: string; change_state: string | null } | null = null;
+  workStageState: 'SEALED' | 'APPLIED' = 'SEALED';
+  runs: { sql: string; params: unknown[] }[] = [];
+  private deferredRun: {
+    pattern: RegExp;
+    started: () => void;
+    release: Promise<void>;
+  } | null = null;
+
+  deferNextRun(pattern: RegExp): { started: Promise<void>; release: () => void } {
+    let started!: () => void;
+    let release!: () => void;
+    const startedPromise = new Promise<void>((resolve) => { started = resolve; });
+    const releasePromise = new Promise<void>((resolve) => { release = resolve; });
+    this.deferredRun = { pattern, started, release: releasePromise };
+    return { started: startedPromise, release };
+  }
+
+  async execAsync() {}
+  async runAsync(sql: string, ...params: any[]) {
+    if (this.deferredRun?.pattern.test(sql)) {
+      const deferred = this.deferredRun;
+      this.deferredRun = null;
+      deferred.started();
+      await deferred.release;
+    }
+    this.runs.push({ sql, params });
+    if (sql.includes('INSERT INTO work_item')) {
+      this.workSyncState = params[6];
+      this.workQuarantineReason = params[7];
+      this.workPayload = params[8];
+    }
+    if (sql.includes("evidence_upload_attempt SET state='RETRYABLE'")) {
+      this.evidenceRetryState = 'RETRYABLE';
+      this.evidenceRetryAt = params[0];
+    }
+    if (sql.includes("UPDATE work_submission_stage SET state='APPLIED'")) this.workStageState = 'APPLIED';
+    return { changes: 1, lastInsertRowId: 0 };
+  }
+  async getFirstAsync<T>(sql: string) {
+    if (sql.includes('FROM sync_batch_runtime')) return this.syncReceipt as T | null;
+    if (sql.includes('FROM evidence_upload_attempt')) {
+      return (this.evidenceRetryState
+        ? { state: this.evidenceRetryState, retry_at: this.evidenceRetryAt }
+        : null) as T | null;
+    }
+    if (sql.includes('FROM work_item') && this.workPayload) return { payload_json: this.workPayload } as T;
+    return null;
+  }
+  async getAllAsync<T>(sql: string) {
+    if (!sql.includes('FROM work_item') || !this.workPayload) return [] as T[];
+    const terminalEvidence = this.workSyncState === 'QUARANTINED'
+      && this.workQuarantineReason === 'WORK_TERMINAL';
+    if (this.workSyncState === 'FROZEN'
+      || this.workSyncState === 'QUARANTINED' && !terminalEvidence) return [] as T[];
+    const localId = (JSON.parse(this.workPayload) as { localId: string }).localId;
+    return [{ local_id: localId, payload_json: this.workPayload }] as T[];
+  }
+  async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>) {
+    const snapshot = {
+      workPayload: this.workPayload,
+      workSyncState: this.workSyncState,
+      workQuarantineReason: this.workQuarantineReason,
+      evidenceRetryAt: this.evidenceRetryAt,
+      evidenceRetryState: this.evidenceRetryState,
+      workStageState: this.workStageState,
+    };
+    try {
+      await task(this);
+    } catch (error) {
+      Object.assign(this, snapshot);
+      throw error;
+    }
+  }
+  async closeAsync() {}
+}
+
+function pendingEvidenceDraft(): WorkExecutionDraft {
+  const now = '2026-08-05T00:00:00.000Z';
+  const localId = '00000000-0000-4000-8000-000000000020';
+  return {
+    ...startDraft({
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      facilityId: ids.facilityId,
+      localId,
+      workOrderId: localId,
+      baseVersion: '7',
+      title: 'Restart-safe evidence work',
+      assetName: 'Bilge pump',
+      checklistItems: [{
+        id: '00000000-0000-4000-8000-000000000021',
+        description: 'Verify isolation',
+        expectedCompleted: false,
+      }],
+      meteredPartId: '00000000-0000-4000-8000-000000000022',
+      meterExpectedVersion: 3,
+      updatedAt: now,
+    }, now),
+    status: 'PENDING_EVIDENCE',
+    evidence: {
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      facilityId: ids.facilityId,
+      workOrderId: localId,
+      localId: '00000000-0000-4000-8000-000000000023',
+      clientEvidenceId: '00000000-0000-4000-8000-000000000023',
+      idempotencyKey: '00000000-0000-4000-8000-000000000023',
+      opaqueFileName: '00000000-0000-4000-8000-000000000023.bin',
+      mimeType: 'image/jpeg',
+      plaintextSha256: 'a'.repeat(64),
+      plaintextByteSize: 4,
+      ciphertextByteSize: 32,
+      state: 'READY',
+      createdAt: now,
+    },
+  };
+}
+
+function armEvidenceRuntime(
+  runtime: ProductionMobileRuntime,
+  database: RuntimeEvidenceDatabase,
+  draft: WorkExecutionDraft,
+) {
+  const vault = {
+    database,
+    databaseName: 'neryth-test.db',
+    vaultId: '10000000-0000-4000-8000-000000000001',
+    scope: { companyId: ids.companyId, principalId: ids.principalId },
+    lock: jest.fn(async () => undefined),
+  };
+  Object.assign(runtime as unknown as Record<string, unknown>, {
+    snapshot: {
+      ...runtime.getSnapshot(),
+      phase: 'READY',
+      online: true,
+      principal: me.principal,
+      activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+      draft,
+    },
+    vault,
+    api: {},
+    bootstrap,
+    authorization: { deviceId: ids.deviceId, leaseToken: 'signed-lease' },
+    signer: { destroy: jest.fn() },
+  });
+  return vault;
+}
+
+describe('production mobile runtime cold start', () => {
+  it('commits the scoped signing key before publishing a recoverable refresh session', async () => {
+    const fixture = dependencies({});
+    const login = {
+      accessToken: 'access-login', refreshToken: 'refresh-login', tokenType: 'Bearer' as const,
+      expiresInSeconds: 900, deviceId: ids.deviceId,
+      deviceSessionId: '00000000-0000-4000-8000-000000000099', integrityVerification: 'METADATA_ONLY' as const,
+    };
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: {
+        discoverWorkspace: async () => ({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' }),
+        challenge: async () => ({ challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
+        login: async () => login,
+        me: async () => me,
+        bootstrap: async () => bootstrap,
+        refresh: async () => ({ accessToken: 'access-rotated', refreshToken: 'refresh-rotated', tokenType: 'Bearer', expiresInSeconds: 900 }),
+      } as never,
+      randomId: () => '10000000-0000-4000-8000-000000000001',
+    });
+    await runtime.signIn({ workspace: 'acme', identifier: 'tech@example.com', password: 'secret' });
+    expect(runtime.getSnapshot().phase).toBe('LOCKED');
+    const signingKeyWrite = fixture.writes.findIndex(({ key }) => key.startsWith('neryth.signing_key.'));
+    const refreshWrite = fixture.writes.findIndex(({ key }) => key === ACTIVE_REFRESH_TOKEN_KEY);
+    expect(signingKeyWrite).toBeGreaterThanOrEqual(0);
+    expect(refreshWrite).toBeGreaterThan(signingKeyWrite);
+  });
+
+  it('rotates the fixed refresh slot, keeps access memory-only, and locks before opening tenant data', async () => {
+    const fixture = dependencies({});
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    await runtime.start();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'LOCKED', online: true, principal: { companyId: ids.companyId, principalId: ids.principalId },
+      activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+    });
+    expect(fixture.writes).toEqual([{ key: ACTIVE_REFRESH_TOKEN_KEY, value: 'refresh-rotated' }]);
+    expect(JSON.stringify(fixture.writes)).not.toContain('access-rotated');
+    expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+  });
+
+  it('offers biometric offline unlock only when an opaque active vault slot already exists', async () => {
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 1, slot: '10000000-0000-4000-8000-000000000001' })],
+    ]);
+    const fixture = dependencies({ secrets, refresh: async () => { throw new MobileTransportError(); } });
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    await runtime.start();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'LOCKED_OFFLINE', online: false, principal: null, errorCode: 'MOBILE_TRANSPORT_UNAVAILABLE',
+    });
+    expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+  });
+
+  it('recovers the original encrypted vault after an A to B to A principal switch using opaque slots only', async () => {
+    const slotA = '10000000-0000-4000-8000-000000000001';
+    const slotB = '20000000-0000-4000-8000-000000000002';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 1, slot: slotB, slots: [slotB, slotA] })],
+    ]);
+    const fixture = dependencies({ secrets });
+    const provisionedSigner = await DeviceSigningKey.loadOrCreate({
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      secretStore: fixture.dependencies.secretStore,
+      allowCreate: true,
+    });
+    provisionedSigner.destroy();
+    const database: SqlDatabase = {
+      execAsync: async () => undefined,
+      runAsync: async () => ({ changes: 1, lastInsertRowId: 0 }),
+      getFirstAsync: async () => null,
+      getAllAsync: async () => [],
+      withExclusiveTransactionAsync: async (task) => task(database),
+      closeAsync: async () => undefined,
+    };
+    fixture.dependencies.openVault.mockImplementation(async ({ slot }: { slot: string }) => {
+      if (slot === slotB) throw new VaultError('VAULT_SCOPE_MISMATCH', 'Different principal');
+      return {
+        database,
+        databaseName: `neryth-slot-${slot}.db`,
+        vaultId: slot,
+        scope: { companyId: ids.companyId, principalId: ids.principalId },
+        lock: async () => undefined,
+      };
+    });
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    await runtime.start();
+    runtime.setOnline(false);
+    await runtime.unlock();
+    expect(fixture.dependencies.openVault.mock.calls.map(([input]) => input.slot)).toEqual([slotB, slotA]);
+    expect(JSON.parse(secrets.get('neryth.active-vault-slot.v1')!)).toEqual({
+      version: 1,
+      slot: slotA,
+      slots: [slotA, slotB],
+    });
+  });
+
+  it('deactivates A before publishing B refresh credentials so an offline cold start cannot open A', async () => {
+    const slotA = '10000000-0000-4000-8000-000000000001';
+    const companyB = '00000000-0000-4000-8000-000000000101';
+    const principalB = '00000000-0000-4000-8000-000000000102';
+    const facilityB = '00000000-0000-4000-8000-000000000103';
+    const deviceB = '00000000-0000-4000-8000-000000000104';
+    const meB = {
+      ...me,
+      principal: { ...me.principal, companyId: companyB, principalId: principalB, assignedFacilityIds: [facilityB] },
+      facilities: [{
+        id: facilityB,
+        name: 'Vessel B',
+        manifest: {
+          ...me.facilities[0]!.manifest,
+          companyId: companyB,
+          facilityId: facilityB,
+        },
+      }],
+    };
+    const bootstrapB = {
+      ...meB,
+      leases: [{
+        lease: {
+          ...bootstrap.leases[0]!.lease,
+          leaseId: '00000000-0000-4000-8000-000000000105',
+          companyId: companyB,
+          principalId: principalB,
+          facilityId: facilityB,
+          deviceId: deviceB,
+        },
+        leaseToken: 'signed-lease-b',
+        authorizationRevision: 'fingerprint-b',
+      }],
+    };
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-a'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 1, slot: slotA, slots: [slotA] })],
+    ]);
+    const fixture = dependencies({ secrets });
+    const loginB = {
+      accessToken: 'access-b', refreshToken: 'refresh-b', tokenType: 'Bearer' as const,
+      expiresInSeconds: 900, deviceId: deviceB,
+      deviceSessionId: '00000000-0000-4000-8000-000000000106', integrityVerification: 'METADATA_ONLY' as const,
+    };
+    const onlineB = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: {
+        discoverWorkspace: async () => ({ workspaceToken: 'workspace-b', expiresInSeconds: 60, next: 'CHALLENGE' }),
+        challenge: async () => ({ challenge: 'challenge-b', challengeToken: 'challenge-token-b', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
+        login: async () => loginB,
+        me: async () => meB,
+        bootstrap: async () => bootstrapB,
+        refresh: async () => ({ accessToken: 'access-b2', refreshToken: 'refresh-b2', tokenType: 'Bearer', expiresInSeconds: 900 }),
+      } as never,
+      randomId: () => '30000000-0000-4000-8000-000000000003',
+    });
+    await onlineB.signIn({ workspace: 'company-b', identifier: 'tech-b@example.com', password: 'secret' });
+    expect(onlineB.getSnapshot()).toMatchObject({ phase: 'LOCKED', principal: { companyId: companyB, principalId: principalB } });
+    expect(JSON.parse(secrets.get('neryth.active-vault-slot.v1')!)).toEqual({
+      version: 1,
+      slot: null,
+      slots: [slotA],
+    });
+
+    const coldB = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: { refresh: async () => { throw new MobileTransportError(); } } as never,
+    });
+    await coldB.start();
+    expect(coldB.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', principal: null });
+    expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+  });
+
+  it('deactivates A before the first B network exchange so process death mid-sign-in cannot reopen A offline', async () => {
+    const slotA = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-a'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 1, slot: slotA, slots: [slotA] })],
+    ]);
+    const fixture = dependencies({ secrets });
+    const interrupted = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: {
+        discoverWorkspace: async () => { throw new Error('SIMULATED_PROCESS_DEATH'); },
+      } as never,
+    });
+    await interrupted.signIn({ workspace: 'company-b', identifier: 'tech-b@example.com', password: 'secret' });
+    expect(JSON.parse(secrets.get('neryth.active-vault-slot.v1')!)).toEqual({
+      version: 1,
+      slot: null,
+      slots: [slotA],
+    });
+
+    const coldStart = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: { refresh: async () => { throw new MobileTransportError(); } } as never,
+    });
+    await coldStart.start();
+    expect(coldStart.getSnapshot().phase).toBe('SIGNED_OUT');
+    expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [401, 'MOBILE_AUTHORIZATION_CHANGED'],
+    [403, 'MOBILE_ACCESS_DISABLED'],
+  ])('never converts an explicit %s refresh rejection into offline unlock', async (status, code) => {
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 1, slot: '10000000-0000-4000-8000-000000000001' })],
+    ]);
+    const fixture = dependencies({
+      secrets,
+      refresh: async () => { throw new MobileApiError(status, code, 'Access rejected', null); },
+    });
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    await runtime.start();
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', errorCode: code });
+    expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+  });
+
+  it('fails closed as signed out when no API origin is configured', async () => {
+    const fixture = dependencies({});
+    const runtime = new ProductionMobileRuntime({ ...fixture.dependencies, authGateway: null });
+    await runtime.start();
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', errorCode: 'MOBILE_API_ORIGIN_REQUIRED' });
+  });
+
+  it('quarantines cached authorization when an unlocked device session is revoked online', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const fixture = dependencies({});
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      createApi: () => ({
+        me: async () => { throw new MobileApiError(401, 'MOBILE_DEVICE_NOT_AUTHORIZED', 'revoked detail', null); },
+        bootstrap: async () => bootstrap,
+      }) as never,
+    });
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: {
+        ...runtime.getSnapshot(), phase: 'READY', online: true, principal: me.principal,
+        activeFacility: { ...me.facilities[0], manifest: me.facilities[0]!.manifest },
+      },
+      vault: {
+        database,
+        databaseName: 'neryth-test.db',
+        vaultId: '10000000-0000-4000-8000-000000000001',
+        scope: { companyId: ids.companyId, principalId: ids.principalId },
+        lock: jest.fn(),
+      },
+      bootstrap,
+      session: { currentAccessToken: () => 'mobile-access-token', refresh: jest.fn() },
+    });
+
+    await runtime.resumeOnline();
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'STALE_AUTHORIZATION', errorCode: 'MOBILE_DEVICE_NOT_AUTHORIZED',
+    });
+    expect(database.runs.some(({ sql }) => sql.includes("sync_state='QUARANTINED'"))).toBe(true);
+  });
+
+  it('requires an unlocked READY vault and a fresh biometric secret read before account deletion', async () => {
+    const keyName = await scopedSecretName('VAULT_KEY', ids.companyId, ids.principalId);
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [keyName, 'a'.repeat(64)],
+    ]);
+    const fixture = dependencies({ secrets });
+    const createDeletionRequest = jest.fn(async () => ({
+      deletionRequestId: '00000000-0000-4000-8000-000000000030',
+      status: 'PSEUDONYMIZATION_PENDING',
+      requestedAt: '2026-08-05T00:00:00.000Z',
+    }));
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: { ...runtime.getSnapshot(), phase: 'LOCKED', online: true, principal: me.principal },
+      api: { createDeletionRequest },
+      session: { currentAccessToken: () => 'mobile-access-token' },
+      bootstrap,
+    });
+    await expect(runtime.requestAccountDeletion()).rejects.toThrow('MOBILE_DELETION_UNLOCKED_ONLINE_REQUIRED');
+    expect(createDeletionRequest).not.toHaveBeenCalled();
+
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: { ...runtime.getSnapshot(), phase: 'READY', online: true },
+      vault: {
+        database: new RuntimeEvidenceDatabase(), databaseName: 'neryth-test.db', vaultId: 'vault',
+        scope: { companyId: ids.companyId, principalId: ids.principalId }, lock: jest.fn(),
+      },
+    });
+    secrets.delete(keyName);
+    await expect(runtime.requestAccountDeletion()).rejects.toThrow('MOBILE_DELETION_REAUTHENTICATION_REQUIRED');
+    expect(createDeletionRequest).not.toHaveBeenCalled();
+    secrets.set(keyName, 'a'.repeat(64));
+    const logout = jest.spyOn(runtime, 'logout').mockResolvedValue(undefined);
+    await expect(runtime.requestAccountDeletion()).resolves.toMatchObject({ status: 'PSEUDONYMIZATION_PENDING' });
+    expect(createDeletionRequest).toHaveBeenCalledWith(expect.objectContaining({ confirmation: 'DELETE_MY_ACCOUNT' }));
+    expect(logout).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['role downgrade', 'READY', 'VIEWER', true, 'WORK_EXECUTION_ROLE_FORBIDDEN'],
+    ['stale phase', 'STALE_AUTHORIZATION', 'TECHNICIAN', true, 'WORK_EXECUTION_AUTHORIZATION_STALE'],
+    ['missing authorization context', 'READY', 'TECHNICIAN', false, 'WORK_EXECUTION_AUTHORIZATION_STALE'],
+  ] as const)('rejects a stale mounted draft after %s without touching its durable row', async (
+    _scenario,
+    phase,
+    role,
+    hasAuthorization,
+    expectedError,
+  ) => {
+    const database = new RuntimeEvidenceDatabase();
+    const draft = { ...pendingEvidenceDraft(), status: 'LOCAL_DRAFT' as const };
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: {
+        ...runtime.getSnapshot(), phase, online: true, principal: { ...me.principal, role }, draft,
+      },
+      vault: {
+        database,
+        databaseName: 'neryth-test.db',
+        vaultId: '10000000-0000-4000-8000-000000000001',
+        scope: { companyId: ids.companyId, principalId: ids.principalId },
+        lock: jest.fn(),
+      },
+      bootstrap: {
+        ...bootstrap,
+        principal: { ...bootstrap.principal, role },
+      },
+      authorization: hasAuthorization ? {
+        principal: { ...bootstrap.principal, role },
+        lease: bootstrap.leases[0]!.lease,
+        leaseToken: 'signed-lease',
+        deviceId: ids.deviceId,
+        clock: { permits: () => true },
+        killSwitches: bootstrap.killSwitches,
+      } : null,
+    });
+
+    await expect(runtime.persistDraft(draft)).rejects.toThrow(expectedError);
+    expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO work_item'))).toBe(false);
+  });
+
+  it.each(['REJECTED', 'QUARANTINED'] as const)(
+    'rehydrates a durable evidence retry after process loss and publishes terminal %s only after its timer fires',
+    async (terminalState) => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2026-08-05T00:00:00.000Z'));
+      try {
+        const database = new RuntimeEvidenceDatabase();
+        const draft = pendingEvidenceDraft();
+        await persistWorkDraft(database, draft);
+        const readProtected = jest.mocked(evidenceRuntime.readProtectedEvidence);
+        const upload = jest.mocked(evidenceRuntime.uploadSanitizedEvidence);
+        readProtected.mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
+        upload
+          .mockImplementationOnce(async (input) => {
+            await evidenceRuntime.scheduleEvidenceUploadRetry({
+              database: input.database,
+              evidence: input.evidence,
+              errorCode: 'ATTACHMENT_SCAN_PENDING',
+            });
+            return {
+              attachmentId: '00000000-0000-4000-8000-000000000024',
+              state: 'PENDING_SCAN',
+              scannerStatus: 'PENDING',
+              available: false,
+            };
+          })
+          .mockResolvedValueOnce({
+            attachmentId: '00000000-0000-4000-8000-000000000024',
+            state: terminalState,
+            scannerStatus: terminalState === 'REJECTED' ? 'MALICIOUS' : 'UNAVAILABLE',
+            available: false,
+          });
+
+        const first = new ProductionMobileRuntime({
+          ...dependencies({}).dependencies,
+          createAttachmentTransport: () => ({}) as never,
+          wallNow: Date.now,
+        });
+        const firstVault = armEvidenceRuntime(first, database, draft);
+        await (first as unknown as { resumePendingEvidence(): Promise<void> }).resumePendingEvidence();
+        expect(upload).toHaveBeenCalledTimes(1);
+        expect(database.evidenceRetryAt).toBe('2026-08-05T00:00:30.000Z');
+        expect(first.getSnapshot().draft?.status).toBe('PENDING_EVIDENCE');
+        await first.lockVault(firstVault);
+
+        const cached = await loadCachedAssignedWork({
+          database,
+          companyId: ids.companyId,
+          principalId: ids.principalId,
+          facilityId: ids.facilityId,
+        });
+        const restored = await restoreWorkDraft({
+          database,
+          companyId: ids.companyId,
+          principalId: ids.principalId,
+          facilityId: ids.facilityId,
+          localId: cached[0]!.localId,
+        });
+        expect(restored?.status).toBe('PENDING_EVIDENCE');
+
+        const relaunched = new ProductionMobileRuntime({
+          ...dependencies({}).dependencies,
+          createAttachmentTransport: () => ({}) as never,
+          wallNow: Date.now,
+        });
+        armEvidenceRuntime(relaunched, database, restored!);
+        await (relaunched as unknown as { resumePendingEvidence(): Promise<void> }).resumePendingEvidence();
+        expect(upload).toHaveBeenCalledTimes(1);
+        await jest.advanceTimersByTimeAsync(29_999);
+        expect(upload).toHaveBeenCalledTimes(1);
+        await jest.advanceTimersByTimeAsync(1);
+        expect(upload).toHaveBeenCalledTimes(2);
+        expect(relaunched.getSnapshot()).toMatchObject({
+          draft: { status: terminalState },
+          errorCode: `ATTACHMENT_${terminalState}`,
+        });
+        expect(database.workSyncState).toBe(terminalState);
+        expect(database.workQuarantineReason).toBe(terminalState === 'QUARANTINED' ? 'WORK_TERMINAL' : null);
+      } finally {
+        jest.useRealTimers();
+        jest.resetAllMocks();
+      }
+    },
+  );
+
+  it('keeps an accepted durable batch moving to applied while foreground and never double-submits', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-08-05T00:00:00.000Z'));
+    try {
+      const runtime = new ProductionMobileRuntime({ ...dependencies({}).dependencies, wallNow: Date.now });
+      const vault = {
+        database: new RuntimeEvidenceDatabase(), databaseName: 'neryth-test.db', vaultId: 'vault',
+        scope: { companyId: ids.companyId, principalId: ids.principalId }, lock: jest.fn(),
+      };
+      const drainReady = jest.fn().mockResolvedValue([]);
+      const nextProgressAt = jest.fn()
+        .mockResolvedValueOnce(Date.parse('2026-08-05T00:00:02.250Z'))
+        .mockResolvedValueOnce(null);
+      const refreshDraftReceipt = jest.spyOn(runtime as never, 'refreshDraftReceipt' as never).mockResolvedValue(undefined as never);
+      Object.assign(runtime as unknown as Record<string, unknown>, {
+        snapshot: { ...runtime.getSnapshot(), phase: 'READY', online: true },
+        vault,
+        syncEngine: { drainReady, nextProgressAt },
+      });
+
+      const scheduler = runtime as unknown as { scheduleSyncProgress(): void };
+      scheduler.scheduleSyncProgress();
+      scheduler.scheduleSyncProgress();
+      await jest.advanceTimersByTimeAsync(250);
+      expect(drainReady).toHaveBeenCalledTimes(1);
+      expect(refreshDraftReceipt).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1_999);
+      expect(drainReady).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(drainReady).toHaveBeenCalledTimes(2);
+      expect(refreshDraftReceipt).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('fences logout at intent and quiesces a started sync flight before cache purge and vault lock', async () => {
+    jest.useFakeTimers();
+    try {
+      let resolveDrain!: (value: unknown[]) => void;
+      let vaultClosed = false;
+      const database = new RuntimeEvidenceDatabase();
+      const drainReady = jest.fn(async () => {
+        const result = await new Promise<unknown[]>((resolve) => { resolveDrain = resolve; });
+        if (vaultClosed) throw new Error('STALE_VAULT_HANDLE');
+        await database.runAsync('LATE_SYNC_WRITE');
+        return result;
+      });
+      const nextProgressAt = jest.fn().mockResolvedValue(Date.now() + 2_000);
+      const fixture = dependencies({});
+      const runtime = new ProductionMobileRuntime(fixture.dependencies);
+      const lock = jest.fn(async () => { vaultClosed = true; });
+      const clearQueryScope = jest.fn(async () => undefined);
+      const refreshDraftReceipt = jest.spyOn(runtime as never, 'refreshDraftReceipt' as never).mockResolvedValue(undefined as never);
+      let sessionGeneration = 1;
+      const session = {
+        captureGeneration: () => sessionGeneration,
+        isGenerationCurrent: (generation: number) => generation === sessionGeneration,
+        logoutIfGeneration: jest.fn(async (generation: number) => {
+          if (generation !== sessionGeneration) return false;
+          sessionGeneration += 1;
+          return true;
+        }),
+      };
+      const serverLogout = jest.fn(async () => undefined);
+      Object.assign(runtime as unknown as Record<string, unknown>, {
+        snapshot: { ...runtime.getSnapshot(), phase: 'READY', online: true, principal: me.principal },
+        vault: {
+          database, databaseName: 'neryth-test.db', vaultId: 'vault',
+          scope: { companyId: ids.companyId, principalId: ids.principalId }, lock,
+        },
+        bootstrap,
+        session,
+        api: { logout: serverLogout },
+        signer: { destroy: jest.fn() },
+        syncEngine: { drainReady, nextProgressAt },
+      });
+      runtime.registerQueryScopeCleaner(clearQueryScope);
+
+      const scheduler = runtime as unknown as { scheduleSyncProgress(): void };
+      scheduler.scheduleSyncProgress();
+      await jest.advanceTimersByTimeAsync(250);
+      expect(drainReady).toHaveBeenCalledTimes(1);
+
+      const logout = runtime.logout();
+      await Promise.resolve();
+      scheduler.scheduleSyncProgress();
+      await jest.advanceTimersByTimeAsync(10_000);
+      expect(drainReady).toHaveBeenCalledTimes(1);
+      expect(clearQueryScope).not.toHaveBeenCalled();
+      expect(lock).not.toHaveBeenCalled();
+      expect(serverLogout).toHaveBeenCalledTimes(1);
+
+      resolveDrain([]);
+      await logout;
+      expect(refreshDraftReceipt).not.toHaveBeenCalled();
+      expect(nextProgressAt).not.toHaveBeenCalled();
+      expect(clearQueryScope).toHaveBeenCalledTimes(1);
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(serverLogout).toHaveBeenCalledTimes(1);
+      expect(runtime.getSnapshot().phase).toBe('SIGNED_OUT');
+      await jest.advanceTimersByTimeAsync(300_000);
+      expect(drainReady).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('bounds a never-resolving sync flight while revoking immediately and blocks all late effects', async () => {
+    jest.useFakeTimers();
+    try {
+      let resolveDrain!: (value: unknown[]) => void;
+      let vaultClosed = false;
+      const database = new RuntimeEvidenceDatabase();
+      const drainReady = jest.fn(async () => {
+        const result = await new Promise<unknown[]>((resolve) => { resolveDrain = resolve; });
+        if (vaultClosed) throw new Error('STALE_VAULT_HANDLE');
+        await database.runAsync('LATE_SYNC_WRITE');
+        return result;
+      });
+      const nextProgressAt = jest.fn().mockResolvedValue(Date.now() + 2_000);
+      const runtime = new ProductionMobileRuntime({
+        ...dependencies({}).dependencies,
+        logoutQuiescenceTimeoutMs: 1_000,
+      });
+      const lock = jest.fn(async () => { vaultClosed = true; });
+      const clearQueryScope = jest.fn(async () => undefined);
+      const refreshDraftReceipt = jest.spyOn(runtime as never, 'refreshDraftReceipt' as never).mockResolvedValue(undefined as never);
+      const publish = jest.spyOn(runtime as never, 'publish' as never);
+      let sessionGeneration = 1;
+      const session = {
+        captureGeneration: () => sessionGeneration,
+        isGenerationCurrent: (generation: number) => generation === sessionGeneration,
+        logoutIfGeneration: jest.fn(async (generation: number) => {
+          if (generation !== sessionGeneration) return false;
+          sessionGeneration += 1;
+          return true;
+        }),
+      };
+      const serverLogout = jest.fn(async () => undefined);
+      Object.assign(runtime as unknown as Record<string, unknown>, {
+        snapshot: { ...runtime.getSnapshot(), phase: 'READY', online: true, principal: me.principal },
+        vault: {
+          database, databaseName: 'neryth-test.db', vaultId: 'vault',
+          scope: { companyId: ids.companyId, principalId: ids.principalId }, lock,
+        },
+        bootstrap,
+        session,
+        api: { logout: serverLogout },
+        signer: { destroy: jest.fn() },
+        syncEngine: { drainReady, nextProgressAt },
+      });
+      runtime.registerQueryScopeCleaner(clearQueryScope);
+      const scheduler = runtime as unknown as { scheduleSyncProgress(): void };
+      scheduler.scheduleSyncProgress();
+      await jest.advanceTimersByTimeAsync(250);
+      expect(drainReady).toHaveBeenCalledTimes(1);
+
+      const logout = runtime.logout();
+      expect(serverLogout).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(999);
+      expect(lock).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      await logout;
+      expect(clearQueryScope).toHaveBeenCalledTimes(1);
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'SIGNED_OUT', errorCode: 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT',
+      });
+      const publishCountAtLogout = publish.mock.calls.length;
+
+      resolveDrain([]);
+      await Promise.resolve();
+      await Promise.resolve();
+      await jest.advanceTimersByTimeAsync(300_000);
+      expect(refreshDraftReceipt).not.toHaveBeenCalled();
+      expect(nextProgressAt).not.toHaveBeenCalled();
+      expect(drainReady).toHaveBeenCalledTimes(1);
+      expect(publish).toHaveBeenCalledTimes(publishCountAtLogout);
+      expect(jest.getTimerCount()).toBe(0);
+      expect(database.runs.some(({ sql }) => sql === 'LATE_SYNC_WRITE')).toBe(false);
+      expect(database.runs.some(({ sql }) => /DELETE FROM (?:sync_batch|operation_envelope)/.test(sql))).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('times out logout and rolls back an APPLIED advancement that resolves after the vault is locked', async () => {
+    jest.useFakeTimers();
+    try {
+      const database = new RuntimeEvidenceDatabase();
+      const batchId = '00000000-0000-4000-8000-000000000030';
+      const draft: WorkExecutionDraft = {
+        ...pendingEvidenceDraft(),
+        status: 'ACCEPTED',
+        batchId,
+        submissionOperationIds: ['00000000-0000-4000-8000-000000000031'],
+        submissionBatchIds: [batchId],
+        submissionStage: 2,
+        remoteAttachmentId: '00000000-0000-4000-8000-000000000032',
+      };
+      database.workPayload = JSON.stringify(draft);
+      database.workSyncState = 'ACCEPTED';
+      database.syncReceipt = { state: 'TERMINAL', change_state: 'CONVERGED' };
+      const gate = database.deferNextRun(/UPDATE work_submission_stage SET state='APPLIED'/);
+      const runtime = new ProductionMobileRuntime({
+        ...dependencies({}).dependencies,
+        logoutQuiescenceTimeoutMs: 20,
+      });
+      let generation = 1;
+      const session = {
+        captureGeneration: () => generation,
+        isGenerationCurrent: (value: number) => value === generation,
+        logoutIfGeneration: jest.fn(async (value: number) => {
+          if (value !== generation) return false;
+          generation += 1;
+          return true;
+        }),
+      };
+      const lock = jest.fn(async () => undefined);
+      const kick = jest.fn(async () => undefined);
+      Object.assign(runtime as unknown as Record<string, unknown>, {
+        snapshot: {
+          ...runtime.getSnapshot(), phase: 'READY', online: true, principal: me.principal, draft,
+        },
+        vault: {
+          database, databaseName: 'neryth-test.db', vaultId: 'vault',
+          scope: { companyId: ids.companyId, principalId: ids.principalId }, lock,
+        },
+        bootstrap,
+        authorization: {
+          principal: bootstrap.principal,
+          lease: bootstrap.leases[0]!.lease,
+          leaseToken: 'signed-lease',
+          deviceId: ids.deviceId,
+        },
+        signer: { destroy: jest.fn() },
+        session,
+        api: { logout: jest.fn(async () => undefined) },
+        syncEngine: { kick },
+      });
+      const publish = jest.spyOn(runtime as never, 'publish' as never);
+      const refresh = (runtime as unknown as { refreshDraftReceipt(): Promise<void> }).refreshDraftReceipt();
+      const observedRefresh = refresh.catch((error) => error);
+      await gate.started;
+      const trackedRefresh = refresh.finally(() => {
+        const state = runtime as unknown as { syncProgressFlight: Promise<void> | null };
+        if (state.syncProgressFlight === trackedRefresh) state.syncProgressFlight = null;
+      });
+      Object.assign(runtime as unknown as Record<string, unknown>, { syncProgressFlight: trackedRefresh });
+
+      const logout = runtime.logout();
+      await jest.advanceTimersByTimeAsync(20);
+      await logout;
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'SIGNED_OUT', draft: null, errorCode: 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT',
+      });
+      const publishCountAtLogout = publish.mock.calls.length;
+
+      gate.release();
+      await expect(observedRefresh).resolves.toEqual(expect.objectContaining({
+        message: 'MOBILE_RUNTIME_GENERATION_STALE',
+      }));
+      await Promise.resolve();
+      expect(database.workStageState).toBe('SEALED');
+      expect(database.workSyncState).toBe('ACCEPTED');
+      expect(database.workPayload).toBe(JSON.stringify(draft));
+      expect(kick).not.toHaveBeenCalled();
+      expect(publish).toHaveBeenCalledTimes(publishCountAtLogout);
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('times out logout and rolls back a late evidence retry without publishing or rescheduling', async () => {
+    jest.useFakeTimers();
+    try {
+      const database = new RuntimeEvidenceDatabase();
+      const draft = pendingEvidenceDraft();
+      database.workPayload = JSON.stringify(draft);
+      database.workSyncState = 'PENDING_EVIDENCE';
+      const gate = database.deferNextRun(/evidence_upload_attempt SET state='RETRYABLE'/);
+      jest.mocked(evidenceRuntime.readProtectedEvidence).mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
+      jest.mocked(evidenceRuntime.uploadSanitizedEvidence).mockRejectedValue(new MobileTransportError());
+      const runtime = new ProductionMobileRuntime({
+        ...dependencies({}).dependencies,
+        createAttachmentTransport: () => ({}) as never,
+        logoutQuiescenceTimeoutMs: 20,
+      });
+      let generation = 1;
+      const session = {
+        captureGeneration: () => generation,
+        isGenerationCurrent: (value: number) => value === generation,
+        logoutIfGeneration: jest.fn(async (value: number) => {
+          if (value !== generation) return false;
+          generation += 1;
+          return true;
+        }),
+      };
+      const lock = jest.fn(async () => undefined);
+      Object.assign(runtime as unknown as Record<string, unknown>, {
+        snapshot: {
+          ...runtime.getSnapshot(), phase: 'READY', online: true, principal: me.principal, draft,
+        },
+        vault: {
+          database, databaseName: 'neryth-test.db', vaultId: 'vault',
+          scope: { companyId: ids.companyId, principalId: ids.principalId }, lock,
+        },
+        bootstrap,
+        authorization: {
+          principal: bootstrap.principal,
+          lease: bootstrap.leases[0]!.lease,
+          leaseToken: 'signed-lease',
+          deviceId: ids.deviceId,
+        },
+        signer: { destroy: jest.fn() },
+        session,
+        api: { logout: jest.fn(async () => undefined) },
+      });
+      const publish = jest.spyOn(runtime as never, 'publish' as never);
+      const upload = (runtime as unknown as { resumePendingEvidence(): Promise<void> }).resumePendingEvidence();
+      const observedUpload = upload.catch((error) => error);
+      await gate.started;
+
+      const logout = runtime.logout();
+      await jest.advanceTimersByTimeAsync(20);
+      await logout;
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'SIGNED_OUT', draft: null, errorCode: 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT',
+      });
+      const publishCountAtLogout = publish.mock.calls.length;
+
+      gate.release();
+      await expect(observedUpload).resolves.toEqual(expect.objectContaining({
+        message: 'MOBILE_RUNTIME_GENERATION_STALE',
+      }));
+      await Promise.resolve();
+      expect(database.evidenceRetryState).toBeNull();
+      expect(database.evidenceRetryAt).toBeNull();
+      expect(publish).toHaveBeenCalledTimes(publishCountAtLogout);
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.resetAllMocks();
+      jest.useRealTimers();
+    }
+  });
+
+  it.each(['offline', 'background', 'lock'] as const)(
+    'stops scheduled sync progress on %s',
+    async (boundary) => {
+      jest.useFakeTimers();
+      try {
+        const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+        const vault = {
+          database: new RuntimeEvidenceDatabase(), databaseName: 'neryth-test.db', vaultId: 'vault',
+          scope: { companyId: ids.companyId, principalId: ids.principalId }, lock: jest.fn(async () => undefined),
+        };
+        const drainReady = jest.fn().mockResolvedValue([]);
+        Object.assign(runtime as unknown as Record<string, unknown>, {
+          snapshot: { ...runtime.getSnapshot(), phase: 'READY', online: true },
+          vault,
+          syncEngine: { drainReady, nextProgressAt: jest.fn().mockResolvedValue(null) },
+        });
+        (runtime as unknown as { scheduleSyncProgress(): void }).scheduleSyncProgress();
+        if (boundary === 'offline') runtime.setOnline(false);
+        else if (boundary === 'background') runtime.setForeground(false);
+        else await runtime.lockVault(vault);
+        await jest.advanceTimersByTimeAsync(10_000);
+        expect(drainReady).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
+  it('resumes a durable queue after a process-style runtime relaunch', async () => {
+    jest.useFakeTimers();
+    try {
+      const drainReady = jest.fn().mockResolvedValue([]);
+      const relaunched = new ProductionMobileRuntime(dependencies({}).dependencies);
+      Object.assign(relaunched as unknown as Record<string, unknown>, {
+        snapshot: { ...relaunched.getSnapshot(), phase: 'READY', online: true },
+        vault: {
+          database: new RuntimeEvidenceDatabase(), databaseName: 'neryth-test.db', vaultId: 'vault',
+          scope: { companyId: ids.companyId, principalId: ids.principalId }, lock: jest.fn(),
+        },
+        syncEngine: { drainReady, nextProgressAt: jest.fn().mockResolvedValue(null) },
+      });
+      (relaunched as unknown as { scheduleSyncProgress(): void }).scheduleSyncProgress();
+      await jest.advanceTimersByTimeAsync(250);
+      expect(drainReady).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});

@@ -79,6 +79,7 @@ function buildAuthDbUser(overrides: Record<string, unknown> = {}) {
         securityVersion: 1,
         emailVerified: true,
         deletedAt: null,
+        mobileDeletionRequestedAt: null,
         createdAt: new Date('2026-07-01T00:00:00.000Z'),
         updatedAt: new Date('2026-07-14T00:00:00.123Z'),
         company: {
@@ -279,6 +280,28 @@ describe('authenticate middleware', () => {
 
         expect(res.statusCode).toBe(401);
         expect(res.body.error.code).toBe('ACCOUNT_NOT_ELIGIBLE');
+    });
+
+    it('rejects an otherwise valid existing access token after a deletion request', async () => {
+        const beforeDeletion = buildAuthDbUser();
+        const token = signUserToken(beforeDeletion);
+        const current = buildAuthDbUser({
+            mobileDeletionRequestedAt: new Date('2026-08-05T03:00:00.000Z'),
+            updatedAt: new Date('2026-08-05T03:00:00.001Z'),
+        });
+        const req = createMockReq({
+            headers: { authorization: `Bearer ${token}` },
+            cookies: {},
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+        mockPrisma.user.findFirst.mockResolvedValue(current);
+
+        await authenticate(req, res as any, next);
+
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error.code).toBe('ACCOUNT_NOT_ELIGIBLE');
+        expect(next).not.toHaveBeenCalled();
     });
 
     it('returns 403 when tenant-token cross-validation fails', async () => {

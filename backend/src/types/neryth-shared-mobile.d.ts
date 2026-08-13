@@ -63,7 +63,6 @@ declare module '@neryth/shared/mobile' {
         typeof import('../../../shared/dist/types/mobile/index').MobileRealtimeAuthRefreshSchema;
     export const MobileRealtimeSubscriptionSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileRealtimeSubscriptionSchema;
-
     export type MobileSyncBatchRequest =
         import('../../../shared/dist/types/mobile/index').MobileSyncBatchRequest;
     export type MobileOperationEnvelope =

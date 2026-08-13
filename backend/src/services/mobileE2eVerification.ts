@@ -1,0 +1,183 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const ZERO_SHA256 = '0'.repeat(64);
+const ANDROID_CAMERA_HASH_DISCOVERY = 'NERYTH_DISPOSABLE_ANDROID_CAMERA_HASH_DISCOVERY';
+
+export function validateNativeAttachmentHash(input: {
+    expectedSha256: string;
+    observedSha256: string;
+    nativePlatform: string;
+    discoverySentinel?: string;
+}): 'PASS' | 'EXPECTED_HASH_UNPINNED' {
+    if (!/^[0-9a-f]{64}$/.test(input.expectedSha256)
+        || !/^[0-9a-f]{64}$/.test(input.observedSha256)
+        || input.observedSha256 === ZERO_SHA256) {
+        throw new Error('Native attachment hash identity is invalid');
+    }
+    if (input.expectedSha256 === ZERO_SHA256) {
+        if (input.nativePlatform !== 'ANDROID_EMULATOR'
+            || input.discoverySentinel !== ANDROID_CAMERA_HASH_DISCOVERY) {
+            throw new Error('Native attachment expected hash is not pinned');
+        }
+        return 'EXPECTED_HASH_UNPINNED';
+    }
+    if (!crypto.timingSafeEqual(Buffer.from(input.expectedSha256), Buffer.from(input.observedSha256))) {
+        throw new Error('Native attachment hash does not match the pinned fixture');
+    }
+    return 'PASS';
+}
+
+export function resolveNativeAttachmentObjectPath(storageRoot: string, objectKey: string): string {
+    if (!objectKey || objectKey.includes('\\') || path.posix.isAbsolute(objectKey) || path.win32.isAbsolute(objectKey)) {
+        throw new Error('Native attachment object key is unsafe');
+    }
+    const segments = objectKey.split('/');
+    if (segments.some((segment) => {
+        if (!segment || segment === '.' || segment === '..') return true;
+        try {
+            const decoded = decodeURIComponent(segment);
+            return decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\');
+        } catch {
+            return true;
+        }
+    })) {
+        throw new Error('Native attachment object key is unsafe');
+    }
+    const root = fs.realpathSync(storageRoot);
+    const objectsEntry = path.join(root, 'objects');
+    const objectsStat = fs.lstatSync(objectsEntry);
+    if (!objectsStat.isDirectory() || objectsStat.isSymbolicLink()) {
+        throw new Error('Native attachment objects root is unsafe');
+    }
+    const objectsRoot = fs.realpathSync(objectsEntry);
+    const objectPath = path.resolve(objectsRoot, ...segments);
+    if (!objectPath.startsWith(`${objectsRoot}${path.sep}`)) {
+        throw new Error('Native attachment object escaped objects root');
+    }
+    let current = objectsRoot;
+    for (const segment of segments) {
+        current = path.join(current, segment);
+        const stat = fs.lstatSync(current);
+        if (stat.isSymbolicLink()) throw new Error('Native attachment object path contains a symlink');
+    }
+    const resolved = fs.realpathSync(objectPath);
+    if (!resolved.startsWith(`${objectsRoot}${path.sep}`)) {
+        throw new Error('Native attachment object escaped objects root');
+    }
+    return resolved;
+}
+
+const NATIVE_CHANGE_EVENT_AUDIENCES = Object.freeze({
+    WORK_ORDER_START: ['FACILITY', 'ASSIGNEE', 'REQUESTER'],
+    CHECKLIST_ITEM_CAS: ['FACILITY', 'ASSIGNEE', 'REQUESTER'],
+    MEASUREMENT_APPEND: ['FACILITY', 'ASSIGNEE', 'REQUESTER'],
+    EVIDENCE_DESCRIPTOR_APPEND: ['FACILITY', 'ASSIGNEE', 'REQUESTER'],
+    WORK_ORDER_COMPLETION_SUBMIT: ['FACILITY', 'ASSIGNEE', 'REQUESTER'],
+} as const);
+
+type NativeChangeOperationType = keyof typeof NATIVE_CHANGE_EVENT_AUDIENCES;
+
+export type NativeChangeEventRecord = {
+    operationId: string | null;
+    audienceType: string;
+    audienceUserId: string | null;
+};
+
+export function nativeChangeEventRunScope(input: {
+    companyId: string;
+    facilityId: string;
+    startedAt: Date;
+    workOrderId: string;
+    checklistItemIds: readonly string[];
+    assetId: string;
+}) {
+    if (!input.companyId || !input.facilityId || !Number.isFinite(input.startedAt.getTime())
+        || !input.workOrderId || input.checklistItemIds.length !== 3 || !input.assetId) {
+        throw new Error('Native change-event run scope is invalid');
+    }
+    return {
+        companyId: input.companyId,
+        facilityId: input.facilityId,
+        changedAt: { gte: input.startedAt },
+        OR: [
+            { entityType: 'WorkOrder', entityId: input.workOrderId },
+            { entityType: 'WorkOrderChecklist', entityId: { in: [...input.checklistItemIds] } },
+            { entityType: 'Part', entityId: input.assetId },
+        ],
+    };
+}
+
+export async function readNativeChangeEventsForRun(
+    reader: { mobileChangeEvent: { findMany(input: unknown): Promise<NativeChangeEventRecord[]> } },
+    scope: Parameters<typeof nativeChangeEventRunScope>[0],
+): Promise<NativeChangeEventRecord[]> {
+    return reader.mobileChangeEvent.findMany({
+        where: nativeChangeEventRunScope(scope),
+        select: { operationId: true, audienceType: true, audienceUserId: true },
+    });
+}
+
+export function assertNativeChangeEventOperationIds(
+    durableOperations: readonly { id: string; operationType: string }[],
+    changeEvents: readonly NativeChangeEventRecord[],
+    expectedAudienceUsers: { assigneeUserId: string; requesterUserId: string },
+): {
+    totalEvents: number;
+    expectedOperationIds: string[];
+    observedOperationIds: string[];
+    multiplicities: Record<string, number>;
+} {
+    const durableIds = new Set<string>();
+    const operationTypes = new Map<string, NativeChangeOperationType>();
+    for (const operation of durableOperations) {
+        if (!operation.id || durableIds.has(operation.id)
+            || !(operation.operationType in NATIVE_CHANGE_EVENT_AUDIENCES)) {
+            throw new Error('Native durable operation identity or change-event mapping is invalid');
+        }
+        durableIds.add(operation.id);
+        operationTypes.set(operation.id, operation.operationType as NativeChangeOperationType);
+    }
+    if (!expectedAudienceUsers.assigneeUserId || !expectedAudienceUsers.requesterUserId) {
+        throw new Error('Native change feed expected audience identity is invalid');
+    }
+    const audiences = new Map<string, Set<string>>();
+    for (const event of changeEvents) {
+        if (event.operationId === null || !durableIds.has(event.operationId)) {
+            throw new Error('Native operation change feed uses a non-durable operation identity');
+        }
+        const operationType = operationTypes.get(event.operationId)!;
+        const allowed = NATIVE_CHANGE_EVENT_AUDIENCES[operationType] as readonly string[];
+        const expectedAudienceKeys = new Set([
+            'FACILITY:',
+            `ASSIGNEE:${expectedAudienceUsers.assigneeUserId}`,
+            `REQUESTER:${expectedAudienceUsers.requesterUserId}`,
+        ]);
+        const audienceKey = `${event.audienceType}:${event.audienceUserId ?? ''}`;
+        const observed = audiences.get(event.operationId) ?? new Set<string>();
+        if (!allowed.includes(event.audienceType) || !expectedAudienceKeys.has(audienceKey) || observed.has(audienceKey)) {
+            throw new Error('Native operation change feed has an invalid or duplicate audience event');
+        }
+        observed.add(audienceKey);
+        audiences.set(event.operationId, observed);
+    }
+    const expectedOperationIds = [...durableIds].sort();
+    const observedOperationIds = [...audiences.keys()].sort();
+    if (expectedOperationIds.length === 0
+        || expectedOperationIds.length !== observedOperationIds.length
+        || expectedOperationIds.some((operationId, index) => operationId !== observedOperationIds[index])
+        || expectedOperationIds.some((operationId) => {
+            const observed = audiences.get(operationId);
+            return observed?.size !== 3
+                || !observed.has('FACILITY:')
+                || !observed.has(`ASSIGNEE:${expectedAudienceUsers.assigneeUserId}`)
+                || !observed.has(`REQUESTER:${expectedAudienceUsers.requesterUserId}`);
+        })) {
+        throw new Error('Native operation change feed is missing durable operation coverage');
+    }
+    const multiplicities = Object.fromEntries(expectedOperationIds.map((operationId) => [
+        operationId, audiences.get(operationId)!.size,
+    ]));
+    return { totalEvents: changeEvents.length, expectedOperationIds, observedOperationIds, multiplicities };
+}

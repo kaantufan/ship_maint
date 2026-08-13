@@ -1,7 +1,10 @@
 import express from 'express';
+import fs from 'fs';
+import path from 'path';
+import rateLimit from 'express-rate-limit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { _setMobileMutationAuthorizerForTesting, csrfProtection } from './csrf';
-import { createMobileMutationLimiter } from './mobileMutationRateLimit';
+import { apiRateLimitHandler, createMobileMutationLimiter } from './mobileMutationRateLimit';
 
 const servers: Array<ReturnType<ReturnType<typeof express>['listen']>> = [];
 
@@ -51,5 +54,44 @@ describe('mobile mutation boundary', () => {
         expect(await response.json()).toEqual({
             error: { code: 'MOBILE_CSRF_BOUNDARY_REJECTED', message: 'Verified mobile device authorization is required' },
         });
+    });
+
+    it('makes the global limiter canonical for mobile and keeps its legacy response elsewhere', async () => {
+        const mobileApp = express();
+        mobileApp.use('/api', rateLimit({
+            windowMs: 60_000,
+            max: 1,
+            validate: false,
+            handler: apiRateLimitHandler,
+        }));
+        mobileApp.post('/api/v1/mobile/bootstrap', (_req, res) => res.json({ ok: true }));
+        const mobileBase = await listen(mobileApp);
+        expect((await fetch(`${mobileBase}/api/v1/mobile/bootstrap`, { method: 'POST' })).status).toBe(200);
+        expect(await (await fetch(`${mobileBase}/api/v1/mobile/bootstrap`, { method: 'POST' })).json()).toEqual({
+            error: { code: 'MOBILE_RATE_LIMITED', message: 'Too many mobile requests; try again later' },
+        });
+
+        const legacyApp = express();
+        legacyApp.use('/api', rateLimit({
+            windowMs: 60_000,
+            max: 1,
+            validate: false,
+            handler: apiRateLimitHandler,
+        }));
+        legacyApp.post('/api/legacy', (_req, res) => res.json({ ok: true }));
+        const legacyBase = await listen(legacyApp);
+
+        expect((await fetch(`${legacyBase}/api/legacy`, { method: 'POST' })).status).toBe(200);
+        const limited = await fetch(`${legacyBase}/api/legacy`, { method: 'POST' });
+        expect(await limited.json()).toEqual({ success: false, error: 'Too many requests, please try again later' });
+    });
+
+    it('mounts the exact mobile limiter before CSRF and excludes mobile from the legacy global limiter', () => {
+        const source = fs.readFileSync(path.resolve(__dirname, '../index.ts'), 'utf8');
+        const limiterMount = source.indexOf("app.use('/api/v1/mobile', mobileMutationLimiter)");
+        const csrfMount = source.indexOf('app.use(csrfProtection)');
+        expect(limiterMount).toBeGreaterThan(-1);
+        expect(limiterMount).toBeLessThan(csrfMount);
+        expect(source).toContain('handler: apiRateLimitHandler');
     });
 });

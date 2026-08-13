@@ -3,6 +3,8 @@ import rateLimit from 'express-rate-limit';
 import {
     MobileAttachmentCompleteRequestSchema,
     MobileAttachmentInitRequestSchema,
+    MobileDeletionRequestCreateSchema,
+    MobileDeletionRequestQuerySchema,
     MobileAssetSearchQuerySchema,
     MobileContextualQrRequestSchema,
     MobileDeepLinkAuthorizationRequestSchema,
@@ -17,14 +19,18 @@ import {
     MobileSyncRecoveryCommandSchema,
     MobileWorkOrderCommandSchema,
 } from '@neryth/shared/mobile';
-import { authenticateMobile, mobileErrorBody } from '../middleware/mobileAuth';
+import { authenticateMobile, getMobileBearerToken, mobileErrorBody } from '../middleware/mobileAuth';
 import { mobileAuthService, MobileApiError } from '../services/mobileAuthService';
 import { mobileAuthorizationService } from '../services/mobileAuthorizationService';
 import { MOBILE_CHALLENGE_TOKEN_MAX_LENGTH } from '../services/mobileTokenService';
 import logger from '../config/logger';
 import { mobileSyncService } from '../services/mobileSyncService';
 import { mobileAttachmentService } from '../services/mobileAttachmentService';
+import { mobileDeletionService } from '../services/mobileDeletionService';
 import { mobileFieldOperationsService } from '../services/mobileFieldOperationsService';
+import { invalidateUserCache } from '../middleware/auth';
+import { disconnectPersonnelSockets } from '../socket/socketServer';
+import { disconnectMobileDeviceSockets } from '../socket/mobileRealtime';
 import {
     MOBILE_CURRENT_PROTOCOL_VERSION,
     assertMatchingMobileProtocol,
@@ -60,7 +66,7 @@ function requiredUuid(value: unknown, code: string, message: string): string {
 
 function requestedMobileProtocolVersion(req: Request): number {
     const header = req.headers['x-neryth-mobile-protocol-version'];
-    if (header === undefined) return MOBILE_CURRENT_PROTOCOL_VERSION;
+    if (header === undefined) assertSupportedMobileProtocol(Number.NaN);
     if (typeof header !== 'string' || !/^[1-9][0-9]*$/.test(header)) assertSupportedMobileProtocol(Number.NaN);
     const version = Number(header);
     assertSupportedMobileProtocol(version);
@@ -99,6 +105,25 @@ function route(handler: (req: Request, res: Response) => Promise<void>) {
     };
 }
 
+router.use((req, res, next) => {
+    try {
+        assertMatchingMobileProtocol(MOBILE_CURRENT_PROTOCOL_VERSION, requestedMobileProtocolVersion(req));
+        next();
+    } catch (error) {
+        if (error instanceof MobileApiError) {
+            res.status(error.statusCode).json(mobileErrorBody(error.code, error.message));
+            return;
+        }
+        logger.error('Mobile protocol validation failed', {
+            path: req.path,
+            method: req.method,
+            requestId: req.requestId,
+            error,
+        });
+        res.status(500).json(mobileErrorBody('MOBILE_INTERNAL_ERROR', 'Mobile request could not be completed'));
+    }
+});
+
 router.post('/auth/workspace', mobileWorkspaceLimiter, route(async (req, res) => {
     const body = exactObject(req.body, ['workspace']);
     res.json(await mobileAuthService.discoverWorkspace(requiredString(body, 'workspace', 255)));
@@ -131,7 +156,10 @@ router.post('/auth/refresh', mobileRefreshLimiter, route(async (req, res) => {
 }));
 
 router.post('/auth/logout', authenticateMobile, route(async (req, res) => {
-    res.json(await mobileAuthService.revokeDevice(req.mobileAuth!, req.mobileAuth!.device.id, requestContext(req), 'LOGOUT'));
+    const auth = req.mobileAuth!;
+    const result = await mobileAuthService.revokeDevice(auth, auth.device.id, requestContext(req), 'LOGOUT');
+    disconnectMobileDeviceSockets(auth.user.companyId, auth.user.id, auth.device.id, 'logout');
+    res.json(result);
 }));
 
 router.get('/me', authenticateMobile, route(async (req, res) => { res.json(await mobileAuthorizationService.getSnapshot(req.mobileAuth!, requestedMobileProtocolVersion(req))); }));
@@ -147,7 +175,10 @@ router.post('/devices', authenticateMobile, route(async (req, res) => {
 }));
 
 router.delete('/devices/:deviceId', authenticateMobile, route(async (req, res) => {
-    res.json(await mobileAuthService.revokeDevice(req.mobileAuth!, req.params.deviceId, requestContext(req)));
+    const auth = req.mobileAuth!;
+    const result = await mobileAuthService.revokeDevice(auth, req.params.deviceId, requestContext(req));
+    disconnectMobileDeviceSockets(auth.user.companyId, auth.user.id, req.params.deviceId, 'device-revoked');
+    res.json(result);
 }));
 
 router.put('/devices/:deviceId/push-token', authenticateMobile, route(async (req, res) => {
@@ -326,6 +357,30 @@ router.post('/attachments/:attachmentId/complete', authenticateMobile, route(asy
 router.delete('/attachments/:attachmentId', authenticateMobile, route(async (req, res) => {
     const attachmentId = requiredUuid(req.params.attachmentId, 'MOBILE_ATTACHMENT_INVALID', 'Attachment ID is invalid');
     res.json(await mobileAttachmentService.cancel(req.mobileAuth!, attachmentId));
+}));
+
+router.post('/privacy/deletion-requests', authenticateMobile, route(async (req, res) => {
+    const parsed = MobileDeletionRequestCreateSchema.safeParse(req.body);
+    if (!parsed.success) throw new MobileApiError(400, 'MOBILE_DELETION_REQUEST_INVALID', 'Deletion request is invalid');
+    const auth = req.mobileAuth!;
+    const result = await mobileDeletionService.create(auth, parsed.data, requestContext(req));
+    invalidateUserCache(auth.user.id);
+    disconnectPersonnelSockets(auth.user.companyId, [auth.user.id], 'account-deletion-requested');
+    res.status(202).json(result);
+}));
+
+router.get('/privacy/deletion-requests/current', route(async (req, res) => {
+    const parsed = MobileDeletionRequestQuerySchema.safeParse(req.query);
+    if (!parsed.success) throw new MobileApiError(400, 'MOBILE_DELETION_REQUEST_INVALID', 'Deletion request query is invalid');
+    const token = getMobileBearerToken(req);
+    if (!token) throw new MobileApiError(401, 'MOBILE_TOKEN_REQUIRED', 'Mobile access token is required');
+    try {
+        const auth = await mobileAuthService.authenticate(token);
+        res.json({ deletionRequest: await mobileDeletionService.current(auth) });
+    } catch (error) {
+        if (!(error instanceof MobileApiError) || error.statusCode >= 500) throw error;
+        res.json({ deletionRequest: await mobileDeletionService.currentWithPrivacyToken(token) });
+    }
 }));
 
 export default router;

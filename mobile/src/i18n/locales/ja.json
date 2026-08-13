@@ -1,0 +1,426 @@
+{
+  "app": {
+    "name": "Neryth CMMS"
+  },
+  "direction": {
+    "restartRequired": "選択した文字方向を適用するにはアプリを再起動してください。"
+  },
+  "navigation": {
+    "myWork": "自分の作業",
+    "work": "作業",
+    "assets": "設備",
+    "inbox": "受信箱",
+    "more": "その他"
+  },
+  "accessibility": {
+    "myWorkTab": "自分の作業タブを開く",
+    "workTab": "作業タブを開く",
+    "assetsTab": "設備タブを開く",
+    "inboxTab": "受信箱タブを開く",
+    "moreTab": "その他タブを開く",
+    "themeButton": "配色テーマを変更",
+    "openQr": "設備用QRスキャナーを開く",
+    "stateGallery": "基本状態ギャラリー"
+  },
+  "context": {
+    "facility": "施設",
+    "identity": "サインイン中",
+    "connection": "接続",
+    "online": "オンライン",
+    "offline": "オフライン",
+    "connectionUnknown": "接続状態不明",
+    "lastSync": "最終同期成功",
+    "lastSyncValue": "最終同期成功：{{time}}",
+    "noActiveFacility": "有効な施設なし",
+    "notSignedIn": "未サインイン",
+    "neverSynced": "同期履歴なし",
+    "noActiveRecord": "有効な記録なし",
+    "saveState": "記録状態",
+    "heading": "運用コンテキスト"
+  },
+  "screens": {
+    "myWorkTitle": "自分の作業",
+    "myWorkSubtitle": "現場で実行できる割り当て済み作業",
+    "workTitle": "作業",
+    "workSubtitle": "施設範囲の作業概要",
+    "assetsTitle": "設備",
+    "assetsSubtitle": "操作前に設備を検索",
+    "inboxTitle": "受信箱",
+    "inboxSubtitle": "対応が必要な運用更新",
+    "moreTitle": "その他",
+    "moreSubtitle": "設定と基本状態"
+  },
+  "actions": {
+    "open": "開く",
+    "openQr": "設備QRをスキャン",
+    "retry": "再試行",
+    "review": "確認",
+    "continue": "続行",
+    "switchTheme": "テーマを切り替え",
+    "qrPreviewUnavailable": "QRプレビューは利用不可",
+    "qrUnavailableExplanation": "カメラと設備認可はタスク6で追加されます。",
+    "previewRetry": "再試行をプレビュー",
+    "previewReview": "確認をプレビュー",
+    "cancel": "キャンセル",
+    "back": "戻る"
+  },
+  "workspace": {
+    "heading": "ワークスペースのプレビュー",
+    "domain": "ワークスペースドメイン",
+    "domainPlaceholder": "company.neryth.app",
+    "required": "ワークスペースドメインを入力",
+    "invalid": "有効なドメインを使用",
+    "submit": "端末内で検証",
+    "validPreview": "{{domain}}を端末内で検証しました。接続は行われていません。"
+  },
+  "states": {
+    "saved": {
+      "label": "保存済み"
+    },
+    "pending": {
+      "label": "保留中"
+    },
+    "syncing": {
+      "label": "同期中"
+    },
+    "needsAction": {
+      "label": "対応が必要"
+    },
+    "previewUpdated": "プレビューを端末内で更新しました。サーバー操作は行われていません。",
+    "loading": {
+      "title": "読み込み中",
+      "description": "最新のローカル表示を準備しています。"
+    },
+    "empty": {
+      "title": "割り当てなし",
+      "description": "この表示に利用できる記録はありません。"
+    },
+    "offlineNoCache": {
+      "title": "オフライン、ローカルコピーなし",
+      "description": "一度接続するとオフラインで利用できます。"
+    },
+    "stale": {
+      "title": "ローカルコピーが古い可能性",
+      "description": "再接続を待つ間も確認できます。"
+    },
+    "permissionDenied": {
+      "title": "アクセス不可",
+      "description": "役割または施設割り当てでこの表示は許可されていません。"
+    },
+    "interruptedDraft": {
+      "title": "下書きを復元",
+      "description": "中断されたセッションの未保存入力を利用できます。"
+    },
+    "queued": {
+      "title": "この端末で待機中",
+      "description": "端末に保存済みで、サーバーはまだ受信していません。"
+    },
+    "partialUpload": {
+      "title": "アップロード未完了",
+      "description": "ローカル証拠は安全です。残りには接続が必要です。"
+    },
+    "conflict": {
+      "title": "確認が必要",
+      "description": "ローカルコピー後にサーバー側で変更されました。"
+    },
+    "rejected": {
+      "title": "サーバーが変更を拒否",
+      "description": "ローカル証拠は修正のため保持されています。"
+    },
+    "recovered": {
+      "title": "復旧済み",
+      "description": "ローカル記録は正常で続行できます。"
+    }
+  },
+  "workExecution": {
+    "unlock": {
+      "title": "オフライン作業を解除",
+      "body": "ローカル作業を表示する前に端末保管庫を解除します。",
+      "action": "解除",
+      "unlocking": "解除中",
+      "revokedTitle": "端末アクセス取消済み",
+      "revokedBody": "接続して再ログインしてください。ローカルデータは無断で削除されません。",
+      "keyUnavailableTitle": "証跡キーを利用できません",
+      "keyUnavailableBody": "保護された証跡は復旧または隔離が必要です。"
+    },
+    "card": {
+      "open": "作業を開く",
+      "openHint": "キャッシュ済みの作業詳細を開きます"
+    },
+    "camera": {
+      "checkingPermission": "カメラ権限を確認中",
+      "permissionBody": "カメラは非公開の作業証跡の撮影にのみ使用します。",
+      "permissionRevoked": "カメラ権限が取り消されました。端末設定で有効にしてください。",
+      "allow": "カメラを許可",
+      "previewLabel": "撮影した保守証跡のプレビュー",
+      "usePhoto": "写真を使用",
+      "retake": "撮り直す",
+      "saving": "写真を保護中",
+      "capture": "撮影",
+      "replace": "写真を交換",
+      "add": "写真証跡を追加",
+      "protected": "写真は暗号化され、この端末に保存されました。"
+    },
+    "denied": {
+      "VIEWER": "閲覧者は読み取り専用です。オフライン変更は作成されません。",
+      "REQUESTER": "依頼者は自分の依頼のみ操作できます。"
+    },
+    "actions": {
+      "start": "作業開始",
+      "pause": "一時停止",
+      "resume": "再開",
+      "review": "完了内容を確認",
+      "submit": "この端末に保存"
+    },
+    "review": {
+      "title": "確認して送信",
+      "summary": "チェック{{completed}}件完了・メーター{{meter}}"
+    },
+    "checklist": {
+      "item1": "安全隔離を確認",
+      "item2": "外観状態を確認",
+      "item3": "作業区域を稼働可能に復帰",
+      "YES": "はい",
+      "NO": "いいえ",
+      "answerLabel": "チェック{{item}}：{{answer}}"
+    },
+    "meter": {
+      "label": "メーター値",
+      "placeholder": "数値を入力"
+    },
+    "time": {
+      "capture": "現在時刻を記録"
+    },
+    "comment": {
+      "label": "作業コメント",
+      "placeholder": "任意の作業状況を入力"
+    },
+    "inventory": {
+      "label": "在庫消費",
+      "description": "この作業で使用した部品を記録します。",
+      "item": "{{name}}・在庫：{{stock}} {{unit}}",
+      "quantity": "{{name}}の数量",
+      "quantityPlaceholder": "0"
+    },
+    "sync": {
+      "title": "同期センター"
+    },
+    "receipts": {
+      "LOCAL_DRAFT": {
+        "label": "ローカル下書き",
+        "description": "この端末の暗号化保管庫だけに保存されています。"
+      },
+      "PENDING_EVIDENCE": {
+        "label": "証跡待ち",
+        "description": "端末に保存済み。サーバー処理の前に証跡をアップロードします。"
+      },
+      "QUEUED": {
+        "label": "待機中",
+        "description": "端末に永続保存済みですが、サーバー未受信です。"
+      },
+      "SYNCING": {
+        "label": "同期中",
+        "description": "転送中であり、適用済みを意味しません。"
+      },
+      "ACCEPTED": {
+        "label": "サーバー受信済み",
+        "description": "サーバーが処理を永続的に受理しました。"
+      },
+      "APPLIED": {
+        "label": "適用済み",
+        "description": "サーバーで適用されローカル表示も収束しました。"
+      },
+      "RETRYABLE": {
+        "label": "再試行予定",
+        "description": "ローカルデータは安全で、自動再試行されます。"
+      },
+      "CONFLICT": {
+        "label": "競合",
+        "description": "サーバーと端末の変更に修正判断が必要です。"
+      },
+      "REJECTED": {
+        "label": "拒否",
+        "description": "処理は拒否されましたが証跡は保護されています。"
+      },
+      "QUARANTINED": {
+        "label": "隔離",
+        "description": "整合性または権限確認のため同期を停止しました。"
+      }
+    },
+    "preview": {
+      "disclaimer": "開発プレビュー — サンプルデータのみで本番機能を保証しません。",
+      "workTitle": "緊急ビルジポンプを点検",
+      "assetName": "ビルジポンプ BP-04",
+      "facility": "乾ドック2",
+      "identity": "Mara Chen・技術者"
+    }
+  },
+  "fixtures": {
+    "facility": "乾ドック2",
+    "identity": "Mara Chen・技術者"
+  },
+  "runtime": {
+    "signIn": {
+      "title": "Nerythにログイン",
+      "description": "ワークスペースとアカウント情報を使用します。オフライン作業の解除前に端末アクセスを確認します。",
+      "workspace": "ワークスペース",
+      "identifier": "メールまたはユーザー名",
+      "password": "パスワード",
+      "error": "ログインに失敗しました（{{code}}）。",
+      "working": "ログイン中",
+      "action": "ログイン"
+    },
+    "assignedWorkUnavailable": {
+      "title": "割り当て作業を利用できません",
+      "description": "サーバーから実行可能な割り当て作業が提供されませんでした。サンプル作業には置き換えていません。"
+    },
+    "authorizationBlocked": {
+      "title": "権限の更新が必要です",
+      "description": "端末、施設、または権限の変更により作業がロックされています。再接続してログインしてください。"
+    },
+    "offlineCachedWork": "オフライン — この端末保管庫に保存された承認済み作業を表示しています。"
+  },
+  "field": {
+    "sectors": {
+      "DEFAULT": "一般",
+      "MARITIME": "海事",
+      "AVIATION": "航空",
+      "MANUFACTURING": "製造",
+      "FACILITY_MANAGEMENT": "施設管理",
+      "TRANSPORTATION": "運輸",
+      "ENERGY": "エネルギー",
+      "TELECOMMUNICATIONS": "通信",
+      "AGRICULTURE": "農業",
+      "CONSTRUCTION": "建設",
+      "WATER_WASTEWATER": "上下水道",
+      "unknown": "その他の業種"
+    },
+    "status": {
+      "DRAFT": "下書き",
+      "OPEN": "未着手",
+      "IN_PROGRESS": "進行中",
+      "ON_HOLD": "保留中",
+      "COMPLETED": "完了",
+      "CANCELLED": "キャンセル済み",
+      "unknown": "状態を取得できません"
+    },
+    "criticality": {
+      "unknown": "重要度を取得できません"
+    },
+    "syncState": {
+      "RETRYABLE": "再試行可能",
+      "CONFLICT": "確認が必要",
+      "REJECTED": "サーバーにより拒否",
+      "QUARANTINED": "確認のため保留",
+      "unknown": "同期状態を取得できません"
+    },
+    "priority": {
+      "LOW": "低",
+      "MEDIUM": "中",
+      "HIGH": "高",
+      "CRITICAL": "緊急"
+    },
+    "requests": {
+      "createTitle": "依頼を作成",
+      "onlineRequired": "このプロトコルバージョンでは依頼の作成に接続が必要です。通知せずにキューへ入れることはありません。",
+      "titleLabel": "問題の件名",
+      "titlePlaceholder": "対応が必要な内容を入力",
+      "descriptionLabel": "説明",
+      "descriptionPlaceholder": "問題と場所を説明してください",
+      "priorityLabel": "優先度",
+      "create": "依頼を作成",
+      "creating": "依頼を作成中",
+      "createFailed": "依頼を作成できませんでした。接続を確認して再試行してください。",
+      "created": "依頼が作成され、サーバーで受信されました。"
+    },
+    "work": {
+      "priorityValue": "優先度：{{priority}}",
+      "assetValue": "設備：{{asset}}",
+      "timerRunning": "{{time}}から計時中",
+      "inventoryAvailable": "この作業指示で使用可能な在庫品は{{count}}件です。",
+      "resume": "作業を再開",
+      "defer": "作業を延期",
+      "reviewComment": "確認コメント",
+      "reviewCommentPlaceholder": "修正を依頼する場合は必須です",
+      "approve": "現場完了を承認",
+      "requestCorrection": "修正を依頼",
+      "approvalUnavailable": "このモバイル版では承認および修正コマンドを利用できません。Webワークスペースを使用してください。変更は送信されていません。",
+      "commandFailed": "作業指示の操作を適用できませんでした。更新してから再試行してください。",
+      "operationsTitle": "現場作業",
+      "operationalSummary": "承認{{approvals}}件 · 要対応の同期{{sync}}件 · 在庫切れ{{stock}}件"
+    },
+    "assets": {
+      "searchLabel": "設備を検索",
+      "searchPlaceholder": "名前または部品番号",
+      "search": "検索",
+      "allowCamera": "カメラを許可",
+      "qrCameraLabel": "QRスキャナーカメラ",
+      "qrInstructions": "承認済みのNeryth QRコードを枠内に収めてください。",
+      "authorizingQr": "現在の施設に対してQRを認証中",
+      "qrRejected": "このQRコードは無効か、現在の施設では許可されていません。",
+      "systemValue": "システム：{{system}}",
+      "partNumberValue": "部品番号：{{number}}",
+      "meterValue": "メーター：{{value}}",
+      "notAvailable": "利用できません"
+    },
+    "inbox": {
+      "updatedAt": "{{time}}に更新",
+      "syncAttention": "同期に対応が必要です",
+      "syncAttentionDescription": "同期を続行するには、この端末上の処理を確認する必要があります。",
+      "recoveryActions": {
+        "RETRY": "同期を再試行",
+        "DEFER": "後で確認",
+        "CORRECT": "ローカル変更を修正",
+        "OMIT": "ローカル変更を除外"
+      },
+      "allowedActions": "利用可能な復旧操作：{{actions}}"
+    },
+    "more": {
+      "noPendingDescription": "対応が必要な端末操作はありません。",
+      "syncNow": "今すぐ同期",
+      "facilityTitle": "現在の施設",
+      "facilityDescription": "施設を変更すると、機能、作業、権限範囲が再読み込みされます。",
+      "languageTitle": "言語と文字方向",
+      "languageDescription": "アラビア語では再起動後にネイティブ画面がRTLへ切り替わります。",
+      "accessibilityTitle": "アクセシビリティ",
+      "accessibilityDescription": "システムの文字拡大、スクリーンリーダー、スイッチコントロール、視差効果を減らす設定、高コントラストに対応します。",
+      "deviceRecoveryTitle": "オフライン復旧の制限",
+      "deviceRecoveryDescription": "最後に同期が成功した後に保存した作業は、この端末にしかありません。完全にオフラインの間に端末を紛失したり使用できなくなったりした場合、未同期の作業は復旧できません。",
+      "lowStorageTitle": "端末の空き容量が不足しています",
+      "lowStorageDescription": "証拠を追加で撮影または同期する前に空き容量を確保してください。既存のローカル作業はこの端末に残るため、アプリのデータを削除しないでください。",
+      "actionFailed": "操作を完了できませんでした。ローカルデータが通知なく削除されることはありません。",
+      "deliveryTitle": "通知とリアルタイム",
+      "deliveryDescription": "プッシュ：{{push}} · リアルタイム：{{realtime}}",
+      "enablePush": "作業通知を有効にする",
+      "pushEnabled": "作業通知は有効です",
+      "notificationChannel": "Neryth作業更新",
+      "privacyTitle": "プライバシーとアカウント",
+      "privacyDescription": "プライバシーポリシーの確認、または認証済みの削除依頼を送信できます。",
+      "openPrivacy": "プライバシーポリシーを開く",
+      "requestDeletion": "アカウント削除を依頼",
+      "deletionWarning": "アカウントと端末のアクセスが取り消されます。契約上必要な保守監査記録は仮名化して保持される場合があります。",
+      "confirmDeletion": "削除依頼を確定",
+      "deletionFailed": "削除依頼は受理されませんでした。ローカルデータが無断で削除されることはありません。",
+      "signOut": "ログアウト"
+    },
+    "delivery": {
+      "disabled": "無効",
+      "connecting": "接続中",
+      "ready": "準備完了",
+      "needsAction": "対応が必要"
+    },
+    "locales": {
+      "en": "英語",
+      "tr": "トルコ語",
+      "de": "ドイツ語",
+      "es": "スペイン語",
+      "fr": "フランス語",
+      "ja": "日本語",
+      "ko": "韓国語",
+      "pt": "ポルトガル語",
+      "ru": "ロシア語",
+      "zh": "中国語",
+      "ar": "アラビア語"
+    }
+  }
+}

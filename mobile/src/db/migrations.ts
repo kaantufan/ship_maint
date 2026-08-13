@@ -1,0 +1,316 @@
+import { sha256 } from '@noble/hashes/sha256';
+import type { SqlDatabase } from './types';
+import { VaultError } from './errors';
+
+type Migration = { id: number; statements: readonly string[] };
+
+export const VAULT_MIGRATIONS: readonly Migration[] = [
+  {
+    id: 1,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS vault_meta (
+        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+        vault_id TEXT NOT NULL UNIQUE,
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        schema_version INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT`,
+      `CREATE TABLE IF NOT EXISTS authorization_snapshot (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        authz_version INTEGER NOT NULL,
+        role TEXT NOT NULL,
+        snapshot_json TEXT NOT NULL,
+        trusted_issued_at TEXT NOT NULL,
+        received_monotonic_ms INTEGER NOT NULL,
+        PRIMARY KEY (company_id, principal_id)
+      ) STRICT`,
+      `CREATE TABLE IF NOT EXISTS offline_lease (
+        lease_id TEXT PRIMARY KEY,
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        facility_id TEXT NOT NULL,
+        device_id TEXT NOT NULL,
+        authz_version INTEGER NOT NULL,
+        issued_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        lease_token TEXT NOT NULL,
+        allowed_operations_json TEXT NOT NULL,
+        quarantined_at TEXT
+      ) STRICT`,
+    ],
+  },
+  {
+    id: 2,
+    statements: [
+      ...['work_item', 'checklist_item', 'measurement', 'evidence_metadata'].map((table) => `CREATE TABLE IF NOT EXISTS ${table} (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        facility_id TEXT NOT NULL,
+        local_id TEXT NOT NULL,
+        server_id TEXT,
+        base_version TEXT,
+        server_version TEXT,
+        tombstone INTEGER NOT NULL DEFAULT 0 CHECK (tombstone IN (0, 1)),
+        sync_state TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (company_id, principal_id, facility_id, local_id)
+      ) STRICT`),
+      `CREATE INDEX IF NOT EXISTS work_item_server_scope_idx
+       ON work_item(company_id, principal_id, facility_id, server_id)`,
+      `CREATE INDEX IF NOT EXISTS checklist_item_server_scope_idx
+       ON checklist_item(company_id, principal_id, facility_id, server_id)`,
+    ],
+  },
+  {
+    id: 3,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS operation_envelope (
+        op_id TEXT PRIMARY KEY,
+        batch_id TEXT NOT NULL,
+        device_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        company_id TEXT NOT NULL,
+        facility_id TEXT NOT NULL,
+        authz_version INTEGER NOT NULL,
+        protocol_version INTEGER NOT NULL,
+        schema_version INTEGER NOT NULL,
+        operation_type TEXT NOT NULL,
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        base_version TEXT,
+        client_timestamp TEXT NOT NULL,
+        payload_hash TEXT NOT NULL,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        device_signature TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        sealed_at TEXT
+      ) STRICT`,
+      `CREATE TABLE IF NOT EXISTS operation_dependency (
+        op_id TEXT NOT NULL REFERENCES operation_envelope(op_id) ON DELETE RESTRICT,
+        dependency_op_id TEXT NOT NULL REFERENCES operation_envelope(op_id) ON DELETE RESTRICT,
+        PRIMARY KEY (op_id, dependency_op_id),
+        CHECK (op_id <> dependency_op_id)
+      ) STRICT`,
+      `CREATE TABLE IF NOT EXISTS operation_status (
+        op_id TEXT PRIMARY KEY REFERENCES operation_envelope(op_id) ON DELETE RESTRICT,
+        state TEXT NOT NULL CHECK (state IN ('QUEUED','ACCEPTED','APPLIED','RETRYABLE','CONFLICT','REJECTED','QUARANTINED')),
+        attempt_count INTEGER NOT NULL DEFAULT 0,
+        retry_at TEXT,
+        last_error_code TEXT,
+        updated_at TEXT NOT NULL
+      ) STRICT`,
+      `CREATE TABLE IF NOT EXISTS sync_batch (
+        batch_id TEXT PRIMARY KEY,
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        facility_id TEXT NOT NULL,
+        offline_lease_token TEXT NOT NULL,
+        envelope_digest TEXT NOT NULL,
+        operation_count INTEGER NOT NULL CHECK (operation_count BETWEEN 1 AND 50),
+        sealed_at TEXT NOT NULL,
+        accepted_at TEXT
+      ) STRICT`,
+      `CREATE TABLE IF NOT EXISTS operation_receipt (
+        op_id TEXT PRIMARY KEY REFERENCES operation_envelope(op_id) ON DELETE RESTRICT,
+        receipt_id TEXT,
+        state TEXT NOT NULL,
+        server_version TEXT,
+        result_json TEXT NOT NULL,
+        received_at TEXT NOT NULL
+      ) STRICT`,
+      `CREATE TABLE IF NOT EXISTS change_cursor (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        facility_id TEXT NOT NULL,
+        cursor TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (company_id, principal_id, facility_id)
+      ) STRICT`,
+      `CREATE TABLE IF NOT EXISTS server_shadow (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        facility_id TEXT NOT NULL,
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        server_version TEXT NOT NULL,
+        tombstone INTEGER NOT NULL CHECK (tombstone IN (0, 1)),
+        payload_json TEXT NOT NULL,
+        changed_at TEXT NOT NULL,
+        PRIMARY KEY (company_id, principal_id, facility_id, entity_type, entity_id)
+      ) STRICT`,
+      `CREATE TRIGGER IF NOT EXISTS operation_envelope_immutable
+       BEFORE UPDATE ON operation_envelope
+       BEGIN SELECT RAISE(ABORT, 'operation envelope is immutable'); END`,
+      `CREATE INDEX IF NOT EXISTS operation_queue_scope_idx
+       ON operation_envelope(company_id, principal_id, facility_id, batch_id, client_timestamp)`,
+    ],
+  },
+  {
+    id: 4,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS sync_batch_wire (
+        batch_id TEXT PRIMARY KEY REFERENCES sync_batch(batch_id) ON DELETE RESTRICT,
+        client_timestamp TEXT NOT NULL,
+        operation_order_json TEXT NOT NULL,
+        wire_batch_json TEXT NOT NULL,
+        wire_sha256 TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      ) STRICT`,
+      `CREATE TABLE IF NOT EXISTS sync_batch_runtime (
+        batch_id TEXT PRIMARY KEY REFERENCES sync_batch(batch_id) ON DELETE RESTRICT,
+        state TEXT NOT NULL CHECK (state IN ('QUEUED','ACCEPTED','RETRYABLE','TERMINAL','QUARANTINED','FROZEN')),
+        attempt_count INTEGER NOT NULL DEFAULT 0,
+        retry_at TEXT,
+        last_error_code TEXT,
+        updated_at TEXT NOT NULL
+      ) STRICT`,
+      `ALTER TABLE operation_receipt ADD COLUMN facts_hash TEXT`,
+      `CREATE TRIGGER IF NOT EXISTS sync_batch_wire_immutable_update
+       BEFORE UPDATE ON sync_batch_wire
+       BEGIN SELECT RAISE(ABORT, 'sync batch wire is immutable'); END`,
+      `CREATE TRIGGER IF NOT EXISTS sync_batch_wire_immutable_delete
+       BEFORE DELETE ON sync_batch_wire
+       BEGIN SELECT RAISE(ABORT, 'sync batch wire is immutable'); END`,
+      `INSERT OR IGNORE INTO sync_batch_runtime(batch_id,state,attempt_count,last_error_code,updated_at)
+       SELECT batch_id,'QUARANTINED',0,'WIRE_BATCH_UNAVAILABLE',sealed_at FROM sync_batch`,
+      `UPDATE operation_status SET state='QUARANTINED',last_error_code='WIRE_BATCH_UNAVAILABLE',updated_at=CURRENT_TIMESTAMP
+       WHERE state IN ('QUEUED','ACCEPTED','RETRYABLE')
+         AND op_id IN (SELECT op_id FROM operation_envelope WHERE batch_id NOT IN (SELECT batch_id FROM sync_batch_wire))`,
+      `CREATE INDEX IF NOT EXISTS sync_batch_runtime_ready_idx ON sync_batch_runtime(state,retry_at,updated_at)`,
+    ],
+  },
+  {
+    id: 5,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS sync_change_convergence (
+        batch_id TEXT PRIMARY KEY REFERENCES sync_batch(batch_id) ON DELETE RESTRICT,
+        state TEXT NOT NULL CHECK (state IN ('PENDING','CONVERGED','NEEDS_ACTION')),
+        attempt_count INTEGER NOT NULL DEFAULT 0,
+        retry_at TEXT,
+        last_error_code TEXT,
+        updated_at TEXT NOT NULL
+      ) STRICT`,
+      `CREATE INDEX IF NOT EXISTS sync_change_convergence_ready_idx
+       ON sync_change_convergence(state,retry_at,updated_at)`,
+      `INSERT OR IGNORE INTO sync_change_convergence(batch_id,state,attempt_count,updated_at)
+       SELECT batch_id,'PENDING',0,updated_at FROM sync_batch_runtime WHERE state='TERMINAL'`,
+    ],
+  },
+  {
+    id: 6,
+    statements: [
+      'ALTER TABLE work_item ADD COLUMN quarantine_reason TEXT',
+      `CREATE TABLE IF NOT EXISTS runtime_bootstrap_cache (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        authz_version INTEGER NOT NULL,
+        bootstrap_json TEXT NOT NULL,
+        received_monotonic_ms INTEGER NOT NULL,
+        cached_at TEXT NOT NULL,
+        quarantined_at TEXT,
+        quarantine_reason TEXT,
+        PRIMARY KEY (company_id, principal_id)
+      ) STRICT`,
+      `CREATE TABLE IF NOT EXISTS my_work_cursor (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        facility_id TEXT NOT NULL,
+        cursor TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (company_id, principal_id, facility_id)
+      ) STRICT`,
+      `CREATE TABLE IF NOT EXISTS evidence_upload_attempt (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        facility_id TEXT NOT NULL,
+        local_id TEXT NOT NULL,
+        attachment_id TEXT NOT NULL,
+        upload_id TEXT NOT NULL,
+        completion_json TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('PARTS_UPLOADED','COMPLETING','RETRYABLE','COMPLETE')),
+        retry_at TEXT,
+        last_error_code TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (company_id, principal_id, facility_id, local_id)
+      ) STRICT`,
+      `CREATE INDEX IF NOT EXISTS evidence_upload_attempt_attachment_idx
+       ON evidence_upload_attempt(company_id,principal_id,facility_id,attachment_id)`,
+      `CREATE TABLE IF NOT EXISTS work_submission_stage (
+        company_id TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        facility_id TEXT NOT NULL,
+        local_id TEXT NOT NULL,
+        stage_index INTEGER NOT NULL CHECK (stage_index >= 0),
+        state TEXT NOT NULL CHECK (state IN ('QUEUED','SEALED','APPLIED','QUARANTINED')),
+        operation_ids_json TEXT NOT NULL,
+        batch_id TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (company_id, principal_id, facility_id, local_id, stage_index),
+        FOREIGN KEY (company_id, principal_id, facility_id, local_id)
+          REFERENCES work_item(company_id, principal_id, facility_id, local_id) ON DELETE CASCADE
+      ) STRICT`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS work_submission_stage_batch_idx
+       ON work_submission_stage(company_id,principal_id,facility_id,batch_id) WHERE batch_id IS NOT NULL`,
+    ],
+  },
+];
+
+function checksum(statements: readonly string[]): string {
+  return Array.from(sha256(new TextEncoder().encode(statements.join('\n-- statement --\n'))), (byte) =>
+    byte.toString(16).padStart(2, '0')).join('');
+}
+
+export async function migrateVault(database: SqlDatabase, checkpoint?: (name: string) => Promise<void>): Promise<void> {
+  await database.execAsync(`CREATE TABLE IF NOT EXISTS migration_journal (
+    migration_id INTEGER PRIMARY KEY,
+    checksum TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('STARTED', 'APPLIED')),
+    started_at TEXT NOT NULL,
+    applied_at TEXT
+  ) STRICT`);
+  const future = await database.getFirstAsync<{ migration_id: number | null }>(
+    'SELECT max(migration_id) AS migration_id FROM migration_journal',
+  );
+  if ((future?.migration_id ?? 0) > VAULT_MIGRATIONS.length) {
+    throw new VaultError('MIGRATION_BLOCKED', 'This vault was opened by a newer schema version');
+  }
+
+  for (const migration of VAULT_MIGRATIONS) {
+    const migrationChecksum = checksum(migration.statements);
+    const current = await database.getFirstAsync<{ checksum: string; state: string }>(
+      'SELECT checksum, state FROM migration_journal WHERE migration_id = ?', migration.id,
+    );
+    if (current && (current.checksum !== migrationChecksum || !['STARTED', 'APPLIED'].includes(current.state))) {
+      throw new VaultError('MIGRATION_BLOCKED', `Migration ${migration.id} journal mismatch`);
+    }
+    if (current?.state === 'APPLIED') continue;
+    if (!current) {
+      await database.withExclusiveTransactionAsync(async (transaction) => {
+        await transaction.runAsync(
+          `INSERT INTO migration_journal(migration_id, checksum, state, started_at)
+           VALUES (?, ?, 'STARTED', ?)`,
+          migration.id,
+          migrationChecksum,
+          new Date().toISOString(),
+        );
+      });
+    }
+    await checkpoint?.(`migration-${migration.id}-started`);
+    await database.withExclusiveTransactionAsync(async (transaction) => {
+      for (const statement of migration.statements) await transaction.execAsync(statement);
+      const updated = await transaction.runAsync(
+        `UPDATE migration_journal SET state = 'APPLIED', applied_at = ?
+         WHERE migration_id = ? AND checksum = ? AND state = 'STARTED'`,
+        new Date().toISOString(),
+        migration.id,
+        migrationChecksum,
+      );
+      if (updated.changes !== 1) throw new VaultError('MIGRATION_BLOCKED', `Migration ${migration.id} lost journal ownership`);
+    });
+    await checkpoint?.(`migration-${migration.id}-applied`);
+  }
+}

@@ -72,6 +72,12 @@ module.exports = [
         },
     },
     {
+        files: ['scripts/mobile-security/**/*.mjs'],
+        languageOptions: {
+            sourceType: 'module',
+        },
+    },
+    {
         files: ['scripts/landing/public-src/js/**/*.js'],
         languageOptions: {
             sourceType: 'module',

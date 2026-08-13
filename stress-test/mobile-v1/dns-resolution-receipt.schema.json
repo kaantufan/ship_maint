@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neryth.example/schemas/mobile-load-dns-resolution-receipt-v1.json",
+  "title": "Neryth Mobile load target external DNS resolution receipt",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "decision",
+    "owner",
+    "reviewedAt",
+    "expiresAt",
+    "targetOrigin",
+    "hostname",
+    "cnameChain",
+    "resolvedAddresses",
+    "reviewedRequirements"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "decision": { "const": "APPROVED_SYNTHETIC_NON_PRODUCTION_TARGET" },
+    "owner": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{7,127}$" },
+    "reviewedAt": { "type": "string", "format": "date-time" },
+    "expiresAt": { "type": "string", "format": "date-time" },
+    "targetOrigin": { "type": "string", "pattern": "^https://" },
+    "hostname": { "type": "string", "minLength": 1, "maxLength": 253 },
+    "cnameChain": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1, "maxLength": 253 }
+    },
+    "resolvedAddresses": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 2, "maxLength": 45 }
+    },
+    "reviewedRequirements": {
+      "const": [
+        "DNS_AND_CNAME_RESOLVED_EXTERNALLY",
+        "RESOLVED_ADDRESSES_MATCH_ISOLATED_ENVIRONMENT",
+        "PRODUCTION_DOMAINS_AND_ADDRESSES_DENIED",
+        "TARGET_OWNERSHIP_VERIFIED",
+        "INDEPENDENT_REVIEW_COMPLETED"
+      ]
+    }
+  }
+}

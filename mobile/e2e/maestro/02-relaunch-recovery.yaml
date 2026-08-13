@@ -1,0 +1,16 @@
+appId: com.neryth.cmms
+name: P0 durable relaunch recovery
+---
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: secure-unlock-action
+    timeout: 60000
+- tapOn:
+    id: secure-unlock-action
+- extendedWaitUntil:
+    visible:
+      id: receipt-PENDING_EVIDENCE
+    timeout: 60000
+- assertNotVisible: "Server received"

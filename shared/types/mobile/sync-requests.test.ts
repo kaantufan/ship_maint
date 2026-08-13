@@ -83,9 +83,15 @@ describe('mobile Task 4 request contracts', () => {
       baseVersion: 'v'.repeat(256),
       deviceSignature: 'a'.repeat(MOBILE_MAX_SIGNATURE_LENGTH),
     })).success).toBe(true);
-    expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: 'YWJjZGVmZ2hpamtsbW5vcA==' })).success).toBe(true);
-    expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: 'YWJjZGVmZ2hpamtsbW5vcHE=' })).success).toBe(true);
-    expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: '////////////////' })).success).toBe(true);
+    expect(MobileOperationEnvelopeSchema.safeParse(operation({
+      deviceSignature: 'YWJjZGVmZ2hpamtsbW5vcA==',
+    })).success).toBe(true);
+    expect(MobileOperationEnvelopeSchema.safeParse(operation({
+      deviceSignature: 'YWJjZGVmZ2hpamtsbW5vcHE=',
+    })).success).toBe(true);
+    expect(MobileOperationEnvelopeSchema.safeParse(operation({
+      deviceSignature: '////////////////',
+    })).success).toBe(true);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ state: MobileOperationState.ACCEPTED })).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse({ ...operation(), dependsOn: [] }).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: '' })).success).toBe(false);
@@ -94,9 +100,17 @@ describe('mobile Task 4 request contracts', () => {
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: `${'a'.repeat(16)}===` })).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: `${'a'.repeat(16)}=` })).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: `${'a'.repeat(16)}+_` })).success).toBe(false);
-    for (const nonCanonicalSignature of ['AAAAAAAAAAAAAB==', `${'A'.repeat(85)}B`, 'b'.repeat(86)]) {
-      expect(() => MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: nonCanonicalSignature }))).not.toThrow();
-      expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: nonCanonicalSignature })).success).toBe(false);
+    for (const nonCanonicalSignature of [
+      'AAAAAAAAAAAAAB==',
+      `${'A'.repeat(85)}B`,
+      'b'.repeat(86),
+    ]) {
+      expect(() => MobileOperationEnvelopeSchema.safeParse(operation({
+        deviceSignature: nonCanonicalSignature,
+      }))).not.toThrow();
+      expect(MobileOperationEnvelopeSchema.safeParse(operation({
+        deviceSignature: nonCanonicalSignature,
+      })).success).toBe(false);
     }
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: 'a'.repeat(MOBILE_MAX_SIGNATURE_LENGTH + 1) })).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ baseVersion: 'v'.repeat(257) })).success).toBe(false);
@@ -104,11 +118,15 @@ describe('mobile Task 4 request contracts', () => {
 
   it('requires exact outer/operation scope and batch consistency', () => {
     expect(MobileSyncBatchRequestSchema.safeParse(batch()).success).toBe(true);
-    expect(MobileSyncBatchRequestSchema.safeParse(batch({ offlineLeaseToken: 'x'.repeat(MOBILE_MAX_OFFLINE_LEASE_TOKEN_LENGTH) })).success).toBe(true);
+    expect(MobileSyncBatchRequestSchema.safeParse(batch({
+      offlineLeaseToken: 'x'.repeat(MOBILE_MAX_OFFLINE_LEASE_TOKEN_LENGTH),
+    })).success).toBe(true);
     expect(MobileSyncBatchRequestSchema.safeParse(batch({ unexpected: true })).success).toBe(false);
 
     for (const field of ['batchId', 'deviceId', 'principalId', 'companyId', 'facilityId'] as const) {
-      expect(MobileSyncBatchRequestSchema.safeParse(batch({ operations: [operation({ [field]: '99999999-9999-4999-8999-999999999999' })] })).success).toBe(false);
+      expect(MobileSyncBatchRequestSchema.safeParse(batch({
+        operations: [operation({ [field]: '99999999-9999-4999-8999-999999999999' })],
+      })).success).toBe(false);
     }
     expect(MobileSyncBatchRequestSchema.safeParse(batch({ operations: [operation({ authzVersion: 8 })] })).success).toBe(false);
     expect(MobileSyncBatchRequestSchema.safeParse(batch({ operations: [operation({ protocolVersion: 1 })] })).success).toBe(false);
@@ -123,14 +141,19 @@ describe('mobile Task 4 request contracts', () => {
       idempotencyKey: `mobile-operation-${index}`,
     }));
     expect(MobileSyncBatchRequestSchema.safeParse(batch({ operations: fifty })).success).toBe(true);
-    expect(MobileSyncBatchRequestSchema.safeParse(batch({ operations: [...fifty, operation({ opId: '99999999-9999-4999-8999-999999999999', idempotencyKey: 'mobile-operation-51' })] })).success).toBe(false);
+    expect(MobileSyncBatchRequestSchema.safeParse(batch({ operations: [...fifty, operation({
+      opId: '99999999-9999-4999-8999-999999999999',
+      idempotencyKey: 'mobile-operation-51',
+    })] })).success).toBe(false);
 
     const secondId = '99999999-9999-4999-8999-999999999999';
     expect(MobileSyncBatchRequestSchema.safeParse(batch({ operations: [
       operation({ dependencyIds: [secondId] }),
       operation({ opId: secondId, idempotencyKey: 'second', dependencyIds: [IDS.opId] }),
     ] })).success).toBe(false);
-    expect(MobileSyncBatchRequestSchema.safeParse(batch({ operations: [operation({ dependencyIds: ['99999999-9999-4999-8999-999999999998'] })] })).success).toBe(false);
+    expect(MobileSyncBatchRequestSchema.safeParse(batch({ operations: [
+      operation({ dependencyIds: ['99999999-9999-4999-8999-999999999998'] }),
+    ] })).success).toBe(false);
   });
 
   it('keeps change sequence as a positive PostgreSQL BIGINT decimal string', () => {
@@ -171,8 +194,8 @@ describe('mobile Task 4 request contracts', () => {
     const initRequest = {
       protocolVersion: 2,
       schemaVersion: 1,
-      clientEvidenceId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-      idempotencyKey: 'evidence-upload-00000001',
+      clientEvidenceId: IDS.attachmentId,
+      idempotencyKey: 'evidence-upload-77777777',
       facilityId: IDS.facilityId,
       entityType: 'workOrder',
       entityId: IDS.entityId,
@@ -184,6 +207,16 @@ describe('mobile Task 4 request contracts', () => {
     expect(MobileAttachmentInitRequestSchema.safeParse(initRequest).success).toBe(true);
     expect(MobileAttachmentInitRequestSchema.safeParse({ ...initRequest, url: 'https://attacker.example/file' }).success).toBe(false);
     expect(MobileAttachmentInitRequestSchema.safeParse({ ...initRequest, scannerStatus: 'CLEAN' }).success).toBe(false);
+    expect(MobileAttachmentInitRequestSchema.safeParse({ ...initRequest, clientEvidenceId: undefined }).success).toBe(false);
+    expect(MobileAttachmentInitRequestSchema.safeParse({ ...initRequest, clientEvidenceId: IDS.attachmentId.toUpperCase() }).success).toBe(false);
+    expect(MobileAttachmentInitRequestSchema.safeParse({ ...initRequest, idempotencyKey: undefined }).success).toBe(false);
+    expect(MobileAttachmentInitRequestSchema.safeParse({ ...initRequest, idempotencyKey: 'not canonical' }).success).toBe(false);
+    expect(MobileAttachmentInitRequestSchema.safeParse({
+      ...initRequest,
+      protocolVersion: 1,
+      clientEvidenceId: undefined,
+      idempotencyKey: undefined,
+    }).success).toBe(true);
 
     const completeRequest = {
       attachmentId: IDS.attachmentId,
@@ -201,8 +234,17 @@ describe('mobile Task 4 request contracts', () => {
   });
 
   it('requires explicit deletion confirmation and a scope-free current query', () => {
-    expect(MobileDeletionRequestCreateSchema.safeParse({ protocolVersion: 2, schemaVersion: 1, confirmation: 'DELETE_MY_ACCOUNT', reason: 'No longer needed' }).success).toBe(true);
-    expect(MobileDeletionRequestCreateSchema.safeParse({ protocolVersion: 2, schemaVersion: 1, confirmation: 'DELETE' }).success).toBe(false);
+    expect(MobileDeletionRequestCreateSchema.safeParse({
+      protocolVersion: 2,
+      schemaVersion: 1,
+      confirmation: 'DELETE_MY_ACCOUNT',
+      reason: 'No longer needed',
+    }).success).toBe(true);
+    expect(MobileDeletionRequestCreateSchema.safeParse({
+      protocolVersion: 2,
+      schemaVersion: 1,
+      confirmation: 'DELETE',
+    }).success).toBe(false);
     expect(MobileDeletionRequestQuerySchema.safeParse({}).success).toBe(true);
     expect(MobileDeletionRequestQuerySchema.safeParse({ principalId: IDS.principalId }).success).toBe(false);
   });

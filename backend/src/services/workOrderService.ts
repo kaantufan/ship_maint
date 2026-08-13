@@ -7,6 +7,8 @@ import logger from '../config/logger';
 // ─── Types ─────────────────────────────────────────────────────────────
 
 export interface CreateWorkOrderInput {
+    /** Optional caller-generated UUID for a durable idempotent command boundary. */
+    id?: string;
     type?: WorkOrderType;
     priority?: WorkOrderPriority;
     title: string;
@@ -351,6 +353,7 @@ export async function createWorkOrder(
 
     const workOrder = await db.workOrder.create({
         data: {
+            ...(input.id ? { id: input.id } : {}),
             workOrderNumber,
             type: input.type || 'PLANNED',
             priority: input.priority || 'MEDIUM',
@@ -966,7 +969,7 @@ export async function getWorkOrderStats(db: TenantPrismaClient, facilityId?: str
 export async function updateWaitingReason(
     db: TenantPrismaClient,
     id: string,
-    input: { waitReasonCode?: string | null; waitReasonNote?: string | null },
+    input: { waitReasonCode?: string | null; waitReasonNote?: string | null; expectedVersion?: number },
     _user: { id: string; companyId: string }
 ) {
     const existing = await db.workOrder.findFirst({
@@ -979,6 +982,9 @@ export async function updateWaitingReason(
 
     if (['COMPLETED', 'CANCELLED'].includes(existing.status)) {
         throw new BusinessRuleError('Cannot set waiting reason on completed or cancelled work order');
+    }
+    if (input.expectedVersion !== undefined && input.expectedVersion !== (existing as any).version) {
+        throw new OptimisticLockError();
     }
 
     const code = input.waitReasonCode?.trim() || null;
@@ -993,16 +999,34 @@ export async function updateWaitingReason(
         waitingSince = null;
     }
 
-    const updated = await db.workOrder.update({
-        where: { id },
-        data: {
-            waitReasonCode: code,
-            waitReasonNote: code ? note : null,
-            waitingSince,
-            version: { increment: 1 }
-        } as any,
-        include: WO_INCLUDE
+    const updateData = {
+        waitReasonCode: code,
+        waitReasonNote: code ? note : null,
+        waitingSince,
+        version: { increment: 1 }
+    } as any;
+
+    if (input.expectedVersion === undefined) {
+        return db.workOrder.update({
+            where: { id },
+            data: updateData,
+            include: WO_INCLUDE,
+        });
+    }
+
+    const updatedCount = await db.workOrder.updateMany({
+        where: {
+            id,
+            companyId: _user.companyId,
+            deletedAt: null,
+            version: (existing as any).version,
+        },
+        data: updateData,
     });
+    if (updatedCount.count !== 1) throw new OptimisticLockError();
+
+    const updated = await db.workOrder.findFirst({ where: { id }, include: WO_INCLUDE });
+    if (!updated) throw new OptimisticLockError();
 
     return updated;
 }

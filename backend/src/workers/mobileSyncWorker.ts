@@ -1,5 +1,6 @@
 import logger from '../config/logger';
 import { mobileSyncProcessor } from '../services/mobileSyncProcessor';
+import { mobileAttachmentService } from '../services/mobileAttachmentService';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { prisma } from '../config/database';
 import { Prisma } from '@prisma/client';
@@ -16,6 +17,7 @@ export async function processDurableMobileBatch(companyId: string, batchId: stri
         throw error;
     }
 }
+
 export function createMobileBatchRecoveryWhere(currentTime: Date): Prisma.MobileSyncBatchWhereInput {
     return {
         status: { in: ['ACCEPTED', 'PROCESSING'] },
@@ -83,11 +85,13 @@ export function createMobileSyncRecoveryRuntime(dependencies: {
     discoverCompanyIds: (limit: number) => Promise<string[]>;
     reclaim: (companyId: string, staleBefore: Date, currentTime: Date) => Promise<unknown>;
     poll: (companyId: string, limit: number) => Promise<unknown>;
+    cleanupAttachments?: (companyId: string, limit: number) => Promise<unknown>;
     now?: () => Date;
     intervalMs?: number;
     staleAfterMs?: number;
     maximumCompaniesPerSweep?: number;
     batchLimit?: number;
+    attachmentCleanupLimit?: number;
     schedule?: (callback: () => void, intervalMs: number) => TimerHandle;
     clear?: (timer: TimerHandle) => void;
 }) {
@@ -96,6 +100,7 @@ export function createMobileSyncRecoveryRuntime(dependencies: {
     const staleAfterMs = Math.max(30_000, dependencies.staleAfterMs ?? 5 * 60_000);
     const maximumCompaniesPerSweep = Math.max(1, Math.min(1_000, dependencies.maximumCompaniesPerSweep ?? 250));
     const batchLimit = Math.max(1, Math.min(100, dependencies.batchLimit ?? 25));
+    const attachmentCleanupLimit = Math.max(1, Math.min(500, dependencies.attachmentCleanupLimit ?? 200));
     const schedule = dependencies.schedule ?? ((callback, delay) => setInterval(callback, delay) as TimerHandle);
     const clear = dependencies.clear ?? ((timer) => clearInterval(timer));
     let timer: TimerHandle | null = null;
@@ -112,6 +117,13 @@ export function createMobileSyncRecoveryRuntime(dependencies: {
                     await dependencies.poll(companyId, batchLimit);
                 } catch (error) {
                     logger.error('Mobile sync recovery sweep failed for tenant', { companyId, error });
+                }
+                if (dependencies.cleanupAttachments) {
+                    try {
+                        await dependencies.cleanupAttachments(companyId, attachmentCleanupLimit);
+                    } catch (error) {
+                        logger.error('Mobile attachment recovery sweep failed for tenant', { companyId, error });
+                    }
                 }
             }
             return { companies: companyIds.length };
@@ -164,6 +176,7 @@ const mobileSyncRecoveryRuntime = createMobileSyncRecoveryRuntime({
     discoverCompanyIds: discoverActiveMobileCompanies,
     reclaim: reclaimStaleMobileOperations,
     poll: pollDurableMobileBatches,
+    cleanupAttachments: (companyId, limit) => mobileAttachmentService.cleanupExpired(companyId, limit),
 });
 
 export function startMobileSyncRecoveryRuntime() {

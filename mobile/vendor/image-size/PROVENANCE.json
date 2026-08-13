@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "fork": {
+    "name": "image-size",
+    "version": "2.0.3-neryth.0",
+    "published": false
+  },
+  "upstream": {
+    "name": "image-size",
+    "version": "1.2.1",
+    "license": "MIT",
+    "licenseSha256": "3109783dad7527b490aabc49c3cb148573c19b41b843e70cf9388a93f3d7fccd",
+    "repository": "https://github.com/image-size/image-size",
+    "tarball": "https://registry.npmjs.org/image-size/-/image-size-1.2.1.tgz",
+    "integritySha512": "sha512-rH+46sQJ2dlwfjfhCyNx5thzrv+dtmBIhPHk0zgRUukHzZ/kRueTJXoYYsclBaKcSMBWuGbOFXtioLpzTb5euw==",
+    "tarballSha256": "8d49e2e64cb3a52fec74d0ef9434069facae41a03833a6caec51c2d0da1c873d"
+  },
+  "securityPatch": {
+    "advisories": [
+      "GHSA-w3rx-r6r6-pgpr",
+      "GHSA-5p2g-fcmc-qvqq"
+    ],
+    "files": [
+      "dist/types/icns.js",
+      "dist/types/jxl.js",
+      "dist/types/utils.js",
+      "package.json"
+    ],
+    "patchedTreeSha256": "77bd35eaf11b1d1c39f361048f68135af7b6ac18236cf5499ea5edd13e7a2d39",
+    "invariant": "Untrusted image metadata parsing must either advance by a validated positive box or entry length, or fail closed."
+  }
+}

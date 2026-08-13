@@ -1,0 +1,17 @@
+flowchart LR
+  M[Untrusted mobile clients] -->|HTTPS and Socket.IO auth| I[Single ingress]
+  I --> A[API and realtime process]
+  A -->|process-local sockets rooms rates| P[(Process memory)]
+  A -->|direct Prisma pool| D[(PostgreSQL)]
+  A -->|cache revocation Pub/Sub| R[(Redis)]
+  A -->|S3 or local fallback| O[(Attachment storage)]
+  A --> Q[Queue workers]
+  subgraph TB[Trusted production boundary not yet commissioned]
+    I
+    A
+    P
+    D
+    R
+    O
+    Q
+  end
