@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { MobilePushPayloadSchema, type MobilePushPayload } from '@neryth/shared/mobile';
 
 import { createMobilePushRuntimeConfig } from '../config/mobilePushConfig';
@@ -28,6 +29,23 @@ export interface MobilePushProviderAdapter {
 export type ApnsMobilePushAdapter = MobilePushProviderAdapter & { readonly platform: 'APNS' };
 export type FcmMobilePushAdapter = MobilePushProviderAdapter & { readonly platform: 'FCM' };
 
+type MobilePushCompany = Prisma.CompanyGetPayload<{
+    select: { id: true; features: true };
+}>;
+type MobilePushRegistration = Prisma.MobilePushTokenGetPayload<{
+    select: { id: true; platform: true; tokenCiphertext: true };
+}>;
+
+interface MobilePushDataClient {
+    company: {
+        findFirst(args: Prisma.CompanyFindFirstArgs): Promise<MobilePushCompany | null>;
+    };
+    mobilePushToken: {
+        findMany(args: Prisma.MobilePushTokenFindManyArgs): Promise<MobilePushRegistration[]>;
+        updateMany?(args: Prisma.MobilePushTokenUpdateManyArgs): Promise<{ count: number }>;
+    };
+}
+
 export function validateMobilePushPayload(value: unknown): MobilePushPayload {
     const parsed = MobilePushPayloadSchema.safeParse(value);
     if (!parsed.success) {
@@ -37,7 +55,7 @@ export function validateMobilePushPayload(value: unknown): MobilePushPayload {
 }
 
 export function createMobilePushService(dependencies: {
-    tenantDb: (companyId: string) => any;
+    tenantDb: (companyId: string) => MobilePushDataClient;
     adapters?: readonly MobilePushProviderAdapter[];
     now?: () => Date;
 }) {
@@ -65,6 +83,10 @@ export function createMobilePushService(dependencies: {
         });
         const results = [];
         for (const registration of registrations) {
+            if (registration.platform !== 'APNS' && registration.platform !== 'FCM') {
+                results.push({ pushTokenId: registration.id, platform: registration.platform, status: 'NOT_CONFIGURED' as const });
+                continue;
+            }
             const adapter = adapters.get(registration.platform);
             if (!adapter) {
                 results.push({ pushTokenId: registration.id, platform: registration.platform, status: 'NOT_CONFIGURED' as const });
@@ -90,6 +112,9 @@ export function createMobilePushService(dependencies: {
                     continue;
                 }
                 if (error.disposition === 'TERMINAL_TOKEN') {
+                    if (!db.mobilePushToken.updateMany) {
+                        throw new Error('Mobile push data client cannot revoke terminal provider tokens');
+                    }
                     // Compare the exact ciphertext that was sent. A concurrent
                     // registration rotation therefore survives a late provider
                     // rejection for the old token.

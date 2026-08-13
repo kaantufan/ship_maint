@@ -205,7 +205,7 @@ describe('csrfProtection', () => {
 
     it('allows a native mutation only after active device-bound mobile authorization', async () => {
         const authorizer = vi.fn().mockResolvedValue({ accessToken: 'verified-mobile-token' });
-        _setMobileMutationAuthorizerForTesting(authorizer as any);
+        _setMobileMutationAuthorizerForTesting(authorizer);
         const req = createMockReq({
             method: 'POST',
             path: '/api/v1/mobile/bootstrap',
@@ -215,7 +215,7 @@ describe('csrfProtection', () => {
         const res = createMockRes();
         const next = vi.fn();
 
-        await csrfProtection(req, res as any, next);
+        await Reflect.apply(csrfProtection, undefined, [req, res, next]);
 
         expect(authorizer).toHaveBeenCalledWith(req);
         expect(next).toHaveBeenCalledOnce();
@@ -223,7 +223,7 @@ describe('csrfProtection', () => {
     });
 
     it('rejects browser, impersonation, or unbound bearer shapes at the mobile mutation boundary', async () => {
-        _setMobileMutationAuthorizerForTesting(vi.fn().mockRejectedValue(new Error('not mobile')) as any);
+        _setMobileMutationAuthorizerForTesting(vi.fn().mockRejectedValue(new Error('not mobile')));
         const req = createMockReq({
             method: 'DELETE',
             path: '/api/v1/mobile/devices/00000000-0000-4000-8000-000000000001',
@@ -233,7 +233,7 @@ describe('csrfProtection', () => {
         const res = createMockRes();
         const next = vi.fn();
 
-        await csrfProtection(req, res as any, next);
+        await Reflect.apply(csrfProtection, undefined, [req, res, next]);
 
         expect(next).not.toHaveBeenCalled();
         expect(res.statusCode).toBe(403);

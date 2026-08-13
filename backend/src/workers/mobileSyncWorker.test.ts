@@ -8,7 +8,9 @@ describe('mobile sync PostgreSQL recovery runtime', () => {
         let scheduled: (() => void) | null = null;
         let resolveDiscovery!: (ids: string[]) => void;
         const discovery = new Promise<string[]>((resolve) => { resolveDiscovery = resolve; });
-        const timer = { unref: vi.fn() } as any;
+        const timer = setInterval(() => undefined, 60_000);
+        clearInterval(timer);
+        const unref = vi.spyOn(timer, 'unref');
         const discoverCompanyIds = vi.fn().mockReturnValue(discovery);
         const reclaim = vi.fn().mockResolvedValue({ reclaimed: 1 });
         const poll = vi.fn().mockResolvedValue({ discovered: 1 });
@@ -24,7 +26,7 @@ describe('mobile sync PostgreSQL recovery runtime', () => {
 
         runtime.start();
         expect(runtime.isStarted()).toBe(true);
-        expect(timer.unref).toHaveBeenCalledTimes(1);
+        expect(unref).toHaveBeenCalledTimes(1);
         expect(discoverCompanyIds).toHaveBeenCalledTimes(1);
         scheduled!();
         await Promise.resolve();

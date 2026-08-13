@@ -748,7 +748,7 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(401);
             expect(mockAuthService.generateLoginSession).not.toHaveBeenCalled();
-            expect((res as any).cookie).not.toHaveBeenCalled();
+            expect(res.cookie).not.toHaveBeenCalled();
         });
 
         it('uses the workspace preparation path in development without a tenant context', async () => {

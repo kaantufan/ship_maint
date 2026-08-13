@@ -2,6 +2,7 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { UserRole } from '@prisma/client';
 import { MobilePushRegistrationSchema } from '@neryth/shared/mobile';
 import router, { createMobilePublicLimiter } from './mobile';
 import { MOBILE_CHALLENGE_TOKEN_MAX_LENGTH } from '../services/mobileTokenService';
@@ -9,7 +10,7 @@ import { mobileAuthorizationService } from '../services/mobileAuthorizationServi
 import { mobileSyncService } from '../services/mobileSyncService';
 import { mobileAttachmentService } from '../services/mobileAttachmentService';
 import { mobileFieldOperationsService } from '../services/mobileFieldOperationsService';
-import { MobileApiError } from '../services/mobileAuthService';
+import { MobileApiError, type MobileAuthContext } from '../services/mobileAuthService';
 
 const servers: Array<ReturnType<ReturnType<typeof express>['listen']>> = [];
 
@@ -18,16 +19,46 @@ afterEach(async () => {
     await Promise.all(servers.splice(0).map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
 });
 
-function getHandler(method: string, routePath: string): Function {
-    const layer = (router as any).stack.find((entry: any) =>
+type TestResponse = {
+    statusCode: number;
+    body: unknown;
+    status: ReturnType<typeof vi.fn>;
+    json: ReturnType<typeof vi.fn>;
+};
+type RouteHandler = (req: Record<string, unknown>, res: TestResponse) => Promise<void> | void;
+type RouteLayer = {
+    route?: {
+        path: string;
+        methods: Record<string, boolean>;
+        stack: Array<{ handle: RouteHandler }>;
+    };
+};
+type InspectableRouter = { stack: RouteLayer[] };
+
+function mobileAuth(): MobileAuthContext {
+    return {
+        claims: {
+            type: 'mobile_access', clientType: 'MOBILE', companyId: 'company-1', userId: 'user-1',
+            email: 'crew@example.test', role: UserRole.TECHNICIAN, deviceId: 'device-1', deviceSessionId: 'session-1',
+            authzVersion: 'a'.repeat(64), authzWireVersion: 1, iat: 0, exp: 1,
+        },
+        accessToken: 'access-token',
+        authzFingerprint: 'a'.repeat(64),
+        device: { id: 'device-1', sessionId: 'session-1', userId: 'user-1', companyId: 'company-1', platform: 'IOS' },
+        user: { id: 'user-1', companyId: 'company-1', email: 'crew@example.test', name: 'Crew', role: UserRole.TECHNICIAN, rank: null },
+    };
+}
+
+function getHandler(method: string, routePath: string): RouteHandler {
+    const layer = (router as InspectableRouter).stack.find((entry) =>
         entry.route?.path === routePath && entry.route?.methods[method],
     );
     if (!layer) throw new Error(`No route found for ${method.toUpperCase()} ${routePath}`);
-    return layer.route.stack.at(-1).handle;
+    return layer.route!.stack.at(-1)!.handle;
 }
 
-function response() {
-    const res: any = {
+function response(): TestResponse {
+    const res: TestResponse = {
         statusCode: 200,
         body: undefined,
         status: vi.fn((statusCode: number) => {
@@ -40,6 +71,13 @@ function response() {
         }),
     };
     return res;
+}
+
+function errorCode(res: TestResponse): unknown {
+    const { body } = res;
+    if (!body || typeof body !== 'object' || !('error' in body)) return undefined;
+    const { error } = body;
+    return error && typeof error === 'object' && 'code' in error ? error.code : undefined;
 }
 
 function syncBatchRequest(protocolVersion: 1 | 2) {
@@ -102,9 +140,9 @@ function attachmentInitRequest(protocolVersion = 2) {
 
 describe('mobile route contract', () => {
     it('exposes the exact versioned auth, field, sync and privacy route pairs', () => {
-        const routes = (router as any).stack
-            .filter((entry: any) => entry.route)
-            .map((entry: any) => `${Object.keys(entry.route.methods)[0].toUpperCase()} ${entry.route.path}`);
+        const routes = (router as InspectableRouter).stack
+            .filter((entry): entry is Required<Pick<RouteLayer, 'route'>> => entry.route !== undefined)
+            .map((entry) => `${Object.keys(entry.route.methods)[0].toUpperCase()} ${entry.route.path}`);
         expect(routes).toEqual([
             'POST /auth/workspace',
             'POST /auth/challenge',
@@ -177,11 +215,11 @@ describe('mobile route contract', () => {
     });
 
     it('passes a validated N-1 protocol header through every negotiated mobile response boundary', async () => {
-        const auth = { user: { id: 'user-1' }, device: { id: 'device-1' } } as any;
-        const snapshot = vi.spyOn(mobileAuthorizationService, 'getSnapshot').mockResolvedValue({} as any);
-        const bootstrap = vi.spyOn(mobileAuthorizationService, 'bootstrap').mockResolvedValue({} as any);
-        const issueLease = vi.spyOn(mobileAuthorizationService, 'issueLease').mockResolvedValue({} as any);
-        const changes = vi.spyOn(mobileSyncService, 'getChanges').mockResolvedValue({} as any);
+        const auth = mobileAuth();
+        const snapshot = vi.spyOn(mobileAuthorizationService, 'getSnapshot').mockResolvedValue({} as Awaited<ReturnType<typeof mobileAuthorizationService.getSnapshot>>);
+        const bootstrap = vi.spyOn(mobileAuthorizationService, 'bootstrap').mockResolvedValue({} as Awaited<ReturnType<typeof mobileAuthorizationService.bootstrap>>);
+        const issueLease = vi.spyOn(mobileAuthorizationService, 'issueLease').mockResolvedValue({} as Awaited<ReturnType<typeof mobileAuthorizationService.issueLease>>);
+        const changes = vi.spyOn(mobileSyncService, 'getChanges').mockResolvedValue({} as Awaited<ReturnType<typeof mobileSyncService.getChanges>>);
 
         await getHandler('get', '/me')({ headers: { 'x-neryth-mobile-protocol-version': '1' }, mobileAuth: auth }, response());
         await getHandler('post', '/bootstrap')({
@@ -219,8 +257,8 @@ describe('mobile route contract', () => {
     });
 
     it('rejects missing, malformed or unsupported protocol headers canonically', async () => {
-        const auth = {} as any;
-        const snapshot = vi.spyOn(mobileAuthorizationService, 'getSnapshot').mockResolvedValue({} as any);
+        const auth = mobileAuth();
+        const snapshot = vi.spyOn(mobileAuthorizationService, 'getSnapshot').mockResolvedValue({} as Awaited<ReturnType<typeof mobileAuthorizationService.getSnapshot>>);
 
         for (const header of [undefined, '0', '3', '1.0', ' 1', ['1', '2']]) {
             const res = response();
@@ -265,14 +303,14 @@ describe('mobile route contract', () => {
     });
 
     it('adapts the facility-scoped My Work snapshot and opaque cursor to the existing durable change service', async () => {
-        const auth = { user: { id: 'user-1' } } as any;
+        const auth = mobileAuth();
         const getMyWork = vi.spyOn(mobileSyncService, 'getMyWork').mockResolvedValue({
             protocolVersion: 2,
             schemaVersion: 1,
             cursor: 'opaque-cursor',
             nextCursor: 'opaque-next',
             changes: [],
-        } as any);
+        } as Awaited<ReturnType<typeof mobileSyncService.getMyWork>>);
         const res = response();
         await getHandler('get', '/field/my-work')({
             headers: { 'x-neryth-mobile-protocol-version': '2' },
@@ -298,7 +336,7 @@ describe('mobile route contract', () => {
             new MobileApiError(403, 'MOBILE_CAPABILITY_FORBIDDEN', 'This field operation is not enabled for the current role and facility'),
         );
         const res = response();
-        const auth = { user: { id: 'user-1' } } as any;
+        const auth = mobileAuth();
         await getHandler('get', '/field/operations')({
             headers: { 'x-neryth-mobile-protocol-version': '2' },
             query: { facilityId: '00000000-0000-4000-8000-000000000005', limit: '20' },
@@ -320,7 +358,7 @@ describe('mobile route contract', () => {
 
     it('strictly validates recovery route identity and preserves canonical service errors', async () => {
         const operationId = '77777777-7777-4777-8777-777777777777';
-        const auth = { user: { id: 'user-1' } } as any;
+        const auth = mobileAuth();
         const recover = vi.spyOn(mobileFieldOperationsService, 'recoverSyncOperation')
             .mockRejectedValue(new MobileApiError(409, 'MOBILE_RECOVERY_STALE', 'Sync operation state changed'));
         const res = response();
@@ -342,7 +380,7 @@ describe('mobile route contract', () => {
 
         expect(recover).toHaveBeenCalledOnce();
         expect(res.statusCode).toBe(409);
-        expect(res.body.error.code).toBe('MOBILE_RECOVERY_STALE');
+        expect(errorCode(res)).toBe('MOBILE_RECOVERY_STALE');
 
         const mismatch = response();
         await getHandler('post', '/field/sync-operations/:operationId/recovery')({
@@ -361,13 +399,13 @@ describe('mobile route contract', () => {
             mobileAuth: auth,
         }, mismatch);
         expect(mismatch.statusCode).toBe(400);
-        expect(mismatch.body.error.code).toBe('MOBILE_RECOVERY_COMMAND_INVALID');
+        expect(errorCode(mismatch)).toBe('MOBILE_RECOVERY_COMMAND_INVALID');
         expect(recover).toHaveBeenCalledTimes(1);
     });
 
     it('validates submit protocol headers and rejects header/body ambiguity before the sync service', async () => {
-        const auth = {} as any;
-        const acceptBatch = vi.spyOn(mobileSyncService, 'acceptBatch').mockResolvedValue({ status: 'ACCEPTED' } as any);
+        const auth = mobileAuth();
+        const acceptBatch = vi.spyOn(mobileSyncService, 'acceptBatch').mockResolvedValue({ status: 'ACCEPTED' } as Awaited<ReturnType<typeof mobileSyncService.acceptBatch>>);
         const handler = getHandler('post', '/sync/batches');
 
         for (const version of [1, 2] as const) {
@@ -389,7 +427,7 @@ describe('mobile route contract', () => {
                 mobileAuth: auth,
             }, res);
             expect(res.statusCode).toBe(426);
-            expect(res.body.error.code).toBe('MOBILE_PROTOCOL_UNSUPPORTED');
+            expect(errorCode(res)).toBe('MOBILE_PROTOCOL_UNSUPPORTED');
         }
 
         const mismatch = response();
@@ -399,13 +437,13 @@ describe('mobile route contract', () => {
             mobileAuth: auth,
         }, mismatch);
         expect(mismatch.statusCode).toBe(426);
-        expect(mismatch.body.error.code).toBe('MOBILE_PROTOCOL_UNSUPPORTED');
+        expect(errorCode(mismatch)).toBe('MOBILE_PROTOCOL_UNSUPPORTED');
         expect(acceptBatch).toHaveBeenCalledTimes(2);
     });
 
     it('requires an exact protocol-v2 attachment header/body match before durable or provider work', async () => {
-        const auth = {} as any;
-        const init = vi.spyOn(mobileAttachmentService, 'init').mockResolvedValue({ initializationStatus: 'READY' } as any);
+        const auth = mobileAuth();
+        const init = vi.spyOn(mobileAttachmentService, 'init').mockResolvedValue({ initializationStatus: 'READY' } as Awaited<ReturnType<typeof mobileAttachmentService.init>>);
         const handler = getHandler('post', '/attachments/init');
 
         const accepted = response();
@@ -433,14 +471,14 @@ describe('mobile route contract', () => {
                 mobileAuth: auth,
             }, res);
             expect(res.statusCode).toBe(426);
-            expect(res.body.error.code).toBe('MOBILE_PROTOCOL_UNSUPPORTED');
+            expect(errorCode(res)).toBe('MOBILE_PROTOCOL_UNSUPPORTED');
         }
         expect(init).toHaveBeenCalledTimes(1);
     });
 
     it('strictly validates poll protocol headers and passes the expected version to the ownership-scoped service read', async () => {
-        const auth = {} as any;
-        const getBatch = vi.spyOn(mobileSyncService, 'getBatch').mockResolvedValue({ status: 'ACCEPTED' } as any);
+        const auth = mobileAuth();
+        const getBatch = vi.spyOn(mobileSyncService, 'getBatch').mockResolvedValue({ status: 'ACCEPTED' } as Awaited<ReturnType<typeof mobileSyncService.getBatch>>);
         const handler = getHandler('get', '/sync/batches/:batchId');
         const batchId = '11111111-1111-4111-8111-111111111111';
 
@@ -463,7 +501,7 @@ describe('mobile route contract', () => {
                 mobileAuth: auth,
             }, res);
             expect(res.statusCode).toBe(426);
-            expect(res.body.error.code).toBe('MOBILE_PROTOCOL_UNSUPPORTED');
+            expect(errorCode(res)).toBe('MOBILE_PROTOCOL_UNSUPPORTED');
         }
         expect(getBatch).toHaveBeenCalledTimes(2);
     });

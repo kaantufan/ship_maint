@@ -132,12 +132,12 @@ describe('APNs mobile push adapter', () => {
         await expect(malformed.adapter.send(intent)).rejects.toMatchObject({ disposition: 'NOT_READY' });
 
         const invalidPayload = fixture();
-        await expect(invalidPayload.adapter.send({ ...intent, payload: { ...intent.payload, personName: 'Crew' } as any }))
+        await expect(invalidPayload.adapter.send({ ...intent, payload: { ...intent.payload, personName: 'Crew' } as typeof intent.payload }))
             .rejects.toMatchObject({ code: 'MOBILE_PUSH_PAYLOAD_INVALID', disposition: 'PERMANENT' });
         expect(invalidPayload.request).not.toHaveBeenCalled();
 
         const oversized = fixture();
-        await expect(oversized.adapter.send({ ...intent, payload: { ...intent.payload, eventId: 'x'.repeat(5_000) } as any }))
+        await expect(oversized.adapter.send({ ...intent, payload: { ...intent.payload, eventId: 'x'.repeat(5_000) } }))
             .rejects.toMatchObject({ code: 'MOBILE_PUSH_PAYLOAD_INVALID', disposition: 'PERMANENT' });
         expect(oversized.request).not.toHaveBeenCalled();
 

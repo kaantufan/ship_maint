@@ -983,7 +983,7 @@ export async function updateWaitingReason(
     if (['COMPLETED', 'CANCELLED'].includes(existing.status)) {
         throw new BusinessRuleError('Cannot set waiting reason on completed or cancelled work order');
     }
-    if (input.expectedVersion !== undefined && input.expectedVersion !== (existing as any).version) {
+    if (input.expectedVersion !== undefined && input.expectedVersion !== existing.version) {
         throw new OptimisticLockError();
     }
 
@@ -993,18 +993,18 @@ export async function updateWaitingReason(
     let waitingSince: Date | null;
     if (code) {
         // Keep existing waitingSince if already set, otherwise set now
-        waitingSince = (existing as any).waitingSince || new Date();
+        waitingSince = existing.waitingSince || new Date();
     } else {
         // Clearing the wait reason
         waitingSince = null;
     }
 
-    const updateData = {
+    const updateData: Prisma.WorkOrderUpdateInput = {
         waitReasonCode: code,
         waitReasonNote: code ? note : null,
         waitingSince,
         version: { increment: 1 }
-    } as any;
+    };
 
     if (input.expectedVersion === undefined) {
         return db.workOrder.update({
@@ -1019,7 +1019,7 @@ export async function updateWaitingReason(
             id,
             companyId: _user.companyId,
             deletedAt: null,
-            version: (existing as any).version,
+            version: existing.version,
         },
         data: updateData,
     });

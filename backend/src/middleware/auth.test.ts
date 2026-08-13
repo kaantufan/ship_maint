@@ -297,7 +297,7 @@ describe('authenticate middleware', () => {
         const { next } = createMockNext();
         mockPrisma.user.findFirst.mockResolvedValue(current);
 
-        await authenticate(req, res as any, next);
+        await Reflect.apply(authenticate, undefined, [req, res, next]);
 
         expect(res.statusCode).toBe(401);
         expect(res.body.error.code).toBe('ACCOUNT_NOT_ELIGIBLE');

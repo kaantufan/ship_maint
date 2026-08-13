@@ -27,7 +27,7 @@ describe('user authentication eligibility', () => {
         expect(isUserAuthenticationEligible({
             ...eligibleState,
             mobileDeletionRequestedAt: undefined,
-        } as any)).toBe(false);
+        } as Parameters<typeof isUserAuthenticationEligible>[0])).toBe(false);
     });
 
     it('allows deletion-pending authentication only for the explicit privacy recovery override', () => {

@@ -1,4 +1,4 @@
-import { UserRole } from '@prisma/client';
+import { Prisma, UserRole, type MobileDeletionRequest } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { type MobileAuthContext } from './mobileAuthService';
 import { createMobileDeletionService } from './mobileDeletionService';
@@ -8,6 +8,8 @@ const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
 const USER_ID = '00000000-0000-4000-8000-000000000002';
 const DEVICE_ID = '00000000-0000-4000-8000-000000000003';
 const NOW = new Date('2026-08-05T02:00:00.000Z');
+type DeletionDb = ReturnType<Parameters<typeof createMobileDeletionService>[0]['tenantDb']>;
+type DeletionTransactionClient = Parameters<Parameters<DeletionDb['$transaction']>[0]>[0];
 
 function auth(): MobileAuthContext {
     return {
@@ -20,13 +22,27 @@ function auth(): MobileAuthContext {
 }
 
 function database() {
-    let row: any = null;
-    const db: any = {
+    let row: MobileDeletionRequest | null = null;
+    const db = {
+        $transaction: vi.fn(),
         $queryRaw: vi.fn().mockResolvedValue([{ id: USER_ID }]),
         mobileDeletionRequest: {
             findFirst: vi.fn().mockImplementation(async () => row),
-            create: vi.fn().mockImplementation(async ({ data }: any) => {
-                row = { id: '00000000-0000-4000-8000-000000000004', updatedAt: NOW, ...data };
+            create: vi.fn().mockImplementation(async ({ data }: Prisma.MobileDeletionRequestCreateArgs) => {
+                const input = data as Prisma.MobileDeletionRequestUncheckedCreateInput;
+                row = {
+                    id: '00000000-0000-4000-8000-000000000004',
+                    companyId: input.companyId,
+                    userId: input.userId,
+                    deviceId: input.deviceId,
+                    status: input.status ?? 'PSEUDONYMIZATION_PENDING',
+                    reason: input.reason ?? null,
+                    legalHold: input.legalHold ?? false,
+                    requestedAt: input.requestedAt instanceof Date ? input.requestedAt : NOW,
+                    processingAt: null,
+                    completedAt: null,
+                    updatedAt: NOW,
+                };
                 return row;
             }),
         },
@@ -40,8 +56,16 @@ function database() {
         },
         activityLog: { create: vi.fn().mockResolvedValue({}) },
     };
-    db.$transaction = vi.fn(async (callback: (tx: any) => Promise<unknown>) => callback(db));
+    db.$transaction.mockImplementation(async (callback: (tx: DeletionTransactionClient) => Promise<unknown>) => (
+        callback(db as DeletionTransactionClient)
+    ));
     return { db, get row() { return row; } };
+}
+
+function deletionRow(state: ReturnType<typeof database>): MobileDeletionRequest {
+    expect(state.row).not.toBeNull();
+    if (!state.row) throw new Error('Expected a deletion request row');
+    return state.row;
 }
 
 describe('mobile deletion workflow', () => {
@@ -79,12 +103,15 @@ describe('mobile deletion workflow', () => {
         const replay = await service.create(auth(), request, { ipAddress: 'x' });
         expect(replay).toMatchObject({ replayed: true, status: 'PSEUDONYMIZATION_PENDING', pseudonymizationComplete: false });
         expect(state.db.refreshToken.updateMany).toHaveBeenCalledTimes(2);
-        expect(await service.current(auth())).toMatchObject({ deletionRequestId: state.row.id, status: 'PSEUDONYMIZATION_PENDING' });
+        expect(await service.current(auth())).toMatchObject({ deletionRequestId: deletionRow(state).id, status: 'PSEUDONYMIZATION_PENDING' });
     });
 
     it('does not disclose another tenant deletion request through the current endpoint', async () => {
         const state = database();
-        const foreignDb = { mobileDeletionRequest: { findFirst: vi.fn().mockResolvedValue(null) } };
+        const foreignDb = {
+            ...state.db,
+            mobileDeletionRequest: { findFirst: vi.fn().mockResolvedValue(null) },
+        };
         const service = createMobileDeletionService({
             tenantDb: (companyId) => companyId === COMPANY_ID ? state.db : foreignDb,
             now: () => NOW,
@@ -112,7 +139,7 @@ describe('mobile deletion workflow', () => {
             confirmation: 'DELETE_MY_ACCOUNT',
         }, { ipAddress: 'x' });
         await expect(service.currentWithPrivacyToken(created.privacyStatusToken!))
-            .resolves.toMatchObject({ deletionRequestId: state.row.id, status: 'PSEUDONYMIZATION_PENDING' });
+            .resolves.toMatchObject({ deletionRequestId: deletionRow(state).id, status: 'PSEUDONYMIZATION_PENDING' });
         await expect(service.currentWithPrivacyToken(`${created.privacyStatusToken!.slice(0, -1)}x`))
             .rejects.toMatchObject({ statusCode: 401, code: 'MOBILE_TOKEN_INVALID' });
         expect(() => tokenService.verifyAccessToken(created.privacyStatusToken!, Math.floor(NOW.getTime() / 1_000))).toThrow();

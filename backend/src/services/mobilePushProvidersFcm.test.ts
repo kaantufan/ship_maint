@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { createFcmMobilePushAdapter } from './mobilePushProvidersFcm';
 import { type MobilePushHttpTransport, type MobilePushSecretResolver } from './mobilePushProviders';
 
+type MobilePushHttpRequest = Parameters<MobilePushHttpTransport['request']>[0];
+
 const intent = {
     companyId: '11111111-1111-4111-8111-111111111111',
     userId: '22222222-2222-4222-8222-222222222222',
@@ -41,7 +43,7 @@ function fixture() {
         resolvePushToken: vi.fn().mockResolvedValue('fcm-registration-token-value-1234567890'),
         resolveProviderPrivateKey: vi.fn(async () => key),
     };
-    const request = vi.fn(async (input: any) => input.url === 'https://oauth2.googleapis.com/token'
+    const request = vi.fn(async (input: MobilePushHttpRequest) => input.url === 'https://oauth2.googleapis.com/token'
         ? { status: 200, headers: {}, body: JSON.stringify({ access_token: 'oauth-token', token_type: 'Bearer', expires_in: 3600 }) }
         : { status: 200, headers: {}, body: JSON.stringify({ name: 'projects/neryth-prod/messages/message-1' }) });
     const transport: MobilePushHttpTransport = { request };
@@ -109,7 +111,7 @@ describe('FCM HTTP v1 mobile push adapter', () => {
         const state = fixture();
         let release!: () => void;
         const wait = new Promise<void>((resolve) => { release = resolve; });
-        state.request.mockImplementation(async (input: any) => {
+        state.request.mockImplementation(async (input: MobilePushHttpRequest) => {
             if (input.url.endsWith('/token')) {
                 await wait;
                 return { status: 200, headers: {}, body: JSON.stringify({ access_token: 'oauth-token', token_type: 'Bearer', expires_in: 3600 }) };
@@ -147,7 +149,7 @@ describe('FCM HTTP v1 mobile push adapter', () => {
         [403, 'PERMISSION_DENIED', 'SENDER_ID_MISMATCH'],
     ])('classifies canonical FCM %s/%s as a terminal token rejection', async (status, rpcStatus, errorCode) => {
         const state = fixture();
-        state.request.mockImplementation(async (input: any) => input.url.endsWith('/token')
+        state.request.mockImplementation(async (input: MobilePushHttpRequest) => input.url.endsWith('/token')
             ? { status: 200, headers: {}, body: JSON.stringify({ access_token: 'oauth-token', token_type: 'Bearer', expires_in: 3600 }) }
             : {
                 status,
@@ -160,7 +162,7 @@ describe('FCM HTTP v1 mobile push adapter', () => {
     it('gives 429/5xx status precedence over hostile terminal-looking bodies', async () => {
         for (const status of [429, 503]) {
             const state = fixture();
-            state.request.mockImplementation(async (input: any) => input.url.endsWith('/token')
+        state.request.mockImplementation(async (input: MobilePushHttpRequest) => input.url.endsWith('/token')
                 ? { status: 200, headers: {}, body: JSON.stringify({ access_token: 'oauth-token', token_type: 'Bearer', expires_in: 3600 }) }
                 : {
                     status,
@@ -176,7 +178,7 @@ describe('FCM HTTP v1 mobile push adapter', () => {
 
     it('never revokes for generic BadRequest INVALID_ARGUMENT or malformed mixed FCM details', async () => {
         const generic = fixture();
-        generic.request.mockImplementation(async (input: any) => input.url.endsWith('/token')
+        generic.request.mockImplementation(async (input: MobilePushHttpRequest) => input.url.endsWith('/token')
             ? { status: 200, headers: {}, body: JSON.stringify({ access_token: 'oauth-token', token_type: 'Bearer', expires_in: 3600 }) }
             : {
                 status: 400,
@@ -193,7 +195,7 @@ describe('FCM HTTP v1 mobile push adapter', () => {
         });
 
         const mixed = fixture();
-        mixed.request.mockImplementation(async (input: any) => input.url.endsWith('/token')
+        mixed.request.mockImplementation(async (input: MobilePushHttpRequest) => input.url.endsWith('/token')
             ? { status: 200, headers: {}, body: JSON.stringify({ access_token: 'oauth-token', token_type: 'Bearer', expires_in: 3600 }) }
             : {
                 status: 400,
@@ -212,14 +214,14 @@ describe('FCM HTTP v1 mobile push adapter', () => {
     it('keeps generic 401/403 as hard not-ready and malformed 400 as not-ready', async () => {
         for (const status of [401, 403]) {
             const state = fixture();
-            state.request.mockImplementation(async (input: any) => input.url.endsWith('/token')
+        state.request.mockImplementation(async (input: MobilePushHttpRequest) => input.url.endsWith('/token')
                 ? { status: 200, headers: {}, body: JSON.stringify({ access_token: 'oauth-token', token_type: 'Bearer', expires_in: 3600 }) }
                 : { status, headers: {}, body: providerError(status, status === 401 ? 'UNAUTHENTICATED' : 'PERMISSION_DENIED', 'UNREGISTERED') });
             await expect(state.adapter.send(intent)).rejects.toMatchObject({ disposition: 'NOT_READY' });
         }
 
         const malformed = fixture();
-        malformed.request.mockImplementation(async (input: any) => input.url.endsWith('/token')
+        malformed.request.mockImplementation(async (input: MobilePushHttpRequest) => input.url.endsWith('/token')
             ? { status: 200, headers: {}, body: JSON.stringify({ access_token: 'oauth-token', token_type: 'Bearer', expires_in: 3600 }) }
             : { status: 400, headers: {}, body: '{"error":{"code":400,"status":"INVALID_ARGUMENT","details":"wrong-shape"}}' });
         await expect(malformed.adapter.send(intent)).rejects.toMatchObject({
@@ -274,7 +276,7 @@ describe('FCM HTTP v1 mobile push adapter', () => {
         await expect(badSend.adapter.send(intent)).rejects.toMatchObject({ disposition: 'NOT_READY' });
 
         const poison = fixture();
-        await expect(poison.adapter.send({ ...intent, payload: { ...intent.payload, facilityName: 'Bridge' } as any }))
+        await expect(poison.adapter.send({ ...intent, payload: { ...intent.payload, facilityName: 'Bridge' } as typeof intent.payload }))
             .rejects.toMatchObject({ code: 'MOBILE_PUSH_PAYLOAD_INVALID', disposition: 'PERMANENT' });
         expect(poison.request).not.toHaveBeenCalled();
     });

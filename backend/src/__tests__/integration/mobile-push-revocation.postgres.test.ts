@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PrismaClient, UserRole } from '@prisma/client';
+import { Prisma, PrismaClient, UserRole } from '@prisma/client';
 
 import {
     createMobileAuthService,
@@ -12,6 +12,7 @@ import {
 const integrationUrl = process.env.NERYTH_MOBILE_PUSH_RACE_TEST_DATABASE_URL;
 const integrationDescribe = integrationUrl ? describe : describe.skip;
 const NOW = new Date('2026-08-09T12:00:00.000Z');
+type MobileAuthDataClient = ReturnType<Parameters<typeof createMobileAuthService>[0]['tenantDb']>;
 
 function assertDisposableDatabase(urlValue: string): void {
     const parsed = new URL(urlValue);
@@ -45,17 +46,17 @@ function pauseAfterRegistrationDeviceLock(db: PrismaClient) {
     const observed = deferred();
     const release = deferred();
     let paused = false;
-    const client = new Proxy(db as any, {
+    const client = new Proxy(db, {
         get(target, property) {
             if (property === '$transaction') {
-                return (callback: (tx: any) => unknown, options?: unknown) => target.$transaction(async (tx: any) => callback(new Proxy(tx, {
+                return (callback: (tx: Prisma.TransactionClient) => Promise<unknown>) => target.$transaction(async (tx) => callback(new Proxy(tx, {
                     get(txTarget, txProperty) {
                         if (txProperty === 'mobileDevice') {
                             return new Proxy(txTarget.mobileDevice, {
                                 get(delegate, operation) {
                                     if (!paused && operation === 'updateMany') {
-                                        return async (...args: unknown[]) => {
-                                            const result = await delegate.updateMany(...args);
+                                        return async (args: Parameters<typeof delegate.updateMany>[0]) => {
+                                            const result = await delegate.updateMany(args);
                                             paused = true;
                                             observed.resolve();
                                             await release.promise;
@@ -70,7 +71,7 @@ function pauseAfterRegistrationDeviceLock(db: PrismaClient) {
                         const value = Reflect.get(txTarget, txProperty);
                         return typeof value === 'function' ? value.bind(txTarget) : value;
                     },
-                })), options);
+                })));
             }
             const value = Reflect.get(target, property);
             return typeof value === 'function' ? value.bind(target) : value;
@@ -79,10 +80,10 @@ function pauseAfterRegistrationDeviceLock(db: PrismaClient) {
     return { client, observed: observed.promise, release: release.resolve };
 }
 
-function service(db: any) {
+function service(db: PrismaClient) {
     return createMobileAuthService({
         workspaceDiscoveryDb: { company: db.company },
-        tenantDb: () => db,
+        tenantDb: () => db as MobileAuthDataClient,
         tokenSecret: 'mobile-push-race-integration-secret-at-least-32-bytes',
         now: () => NOW,
         minimumPublicLatencyMs: 0,
@@ -101,7 +102,20 @@ integrationDescribe('mobile push registration and revocation serialization on Po
     const sessionId = crypto.randomUUID();
     const suffix = `mobile-push-race-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const auth: MobileAuthContext = {
-        claims: {} as any,
+        claims: {
+            type: 'mobile_access',
+            clientType: 'MOBILE',
+            companyId,
+            userId,
+            email: `${suffix}@example.test`,
+            role: UserRole.TECHNICIAN,
+            deviceId,
+            deviceSessionId: sessionId,
+            authzVersion: 'integration-authz',
+            authzWireVersion: 1,
+            iat: 0,
+            exp: 1,
+        },
         accessToken: 'integration-access-token',
         authzFingerprint: 'integration-authz',
         device: { id: deviceId, sessionId, userId, companyId, platform: 'IOS' },

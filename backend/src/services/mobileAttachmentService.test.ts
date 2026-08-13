@@ -1,7 +1,12 @@
-import { UserRole } from '@prisma/client';
+import { Prisma, UserRole, type MobileAttachmentUpload } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { type MobileAuthContext } from './mobileAuthService';
-import { createMobileAttachmentService, type MobileMultipartProvider } from './mobileAttachmentService';
+import {
+    createMobileAttachmentService as createMobileAttachmentServiceRuntime,
+    type MobileMalwareScanner,
+    type MobileMultipartInitializationInput,
+    type MobileMultipartProvider,
+} from './mobileAttachmentService';
 
 const IDS = {
     company: '00000000-0000-4000-8000-000000000001',
@@ -23,18 +28,33 @@ function auth(): MobileAuthContext {
     };
 }
 
-function applyData(row: any, data: any) {
-    return Object.fromEntries(Object.entries(data).map(([key, value]: [string, any]) => [
+type MutableAttachment = Partial<MobileAttachmentUpload> & Record<string, unknown>;
+type AttachmentUpdateManyArgs = Prisma.MobileAttachmentUploadUpdateManyArgs;
+type MobileAttachmentTestOptions = Omit<Parameters<typeof createMobileAttachmentServiceRuntime>[0], 'tenantDb'> & {
+    tenantDb: () => object;
+};
+type ProviderMock = MobileMultipartProvider & {
+    recoverInitialization: ReturnType<typeof vi.fn<MobileMultipartProvider['recoverInitialization']>>;
+    initialize: ReturnType<typeof vi.fn<MobileMultipartProvider['initialize']>>;
+    complete: ReturnType<typeof vi.fn<MobileMultipartProvider['complete']>>;
+    abort: ReturnType<typeof vi.fn<MobileMultipartProvider['abort']>>;
+    delete: ReturnType<typeof vi.fn<MobileMultipartProvider['delete']>>;
+    reconcile: ReturnType<typeof vi.fn<MobileMultipartProvider['reconcile']>>;
+    pendingInput?: MobileMultipartInitializationInput;
+};
+
+function applyData(row: MutableAttachment | null, data: Record<string, unknown>) {
+    return Object.fromEntries(Object.entries(data).map(([key, value]) => [
         key,
         value && typeof value === 'object' && 'increment' in value
-            ? Number(row?.[key] ?? 0) + value.increment
+            ? Number(row?.[key] ?? 0) + Number(value.increment)
             : value,
     ]));
 }
 
 function database() {
-    let attachment: any = null;
-    const db: any = {
+    let attachment: MutableAttachment | null = null;
+    const db = {
         facility: { findFirst: vi.fn().mockResolvedValue({ id: IDS.facility, sector: 'MARITIME', slaEnabled: true }) },
         facilityAssignment: { findFirst: vi.fn().mockResolvedValue({ id: 'assignment' }) },
         workOrder: { findFirst: vi.fn().mockResolvedValue({ id: IDS.entity, assignedToId: IDS.user }) },
@@ -44,50 +64,63 @@ function database() {
             aggregate: vi.fn().mockResolvedValue({ _sum: { byteSize: 0n } }),
             count: vi.fn().mockResolvedValue(0),
             findMany: vi.fn().mockResolvedValue([]),
-            create: vi.fn(async ({ data }: any) => {
-                attachment = { state: 'UPLOADING', createdAt: NOW, ...data };
+            create: vi.fn(async ({ data }: Prisma.MobileAttachmentUploadCreateArgs) => {
+                attachment = { state: 'UPLOADING', createdAt: NOW, ...data } as MutableAttachment;
                 return attachment;
             }),
-            findFirst: vi.fn(async ({ where }: any) => attachment
-                && (where.id === undefined || attachment.id === where.id)
-                && (where.companyId === undefined || attachment.companyId === where.companyId)
-                && (where.userId === undefined || attachment.userId === where.userId)
-                && (where.deviceId === undefined || attachment.deviceId === where.deviceId)
-                && (where.clientAllocationId === undefined || attachment.clientAllocationId === where.clientAllocationId)
-                && (where.objectKey === undefined || attachment.objectKey === where.objectKey)
+            findFirst: vi.fn(async ({ where }: Prisma.MobileAttachmentUploadFindFirstArgs) => attachment
+                && (where?.id === undefined || attachment.id === where.id)
+                && (where?.companyId === undefined || attachment.companyId === where.companyId)
+                && (where?.userId === undefined || attachment.userId === where.userId)
+                && (where?.deviceId === undefined || attachment.deviceId === where.deviceId)
+                && (where?.clientAllocationId === undefined || attachment.clientAllocationId === where.clientAllocationId)
+                && (where?.objectKey === undefined || attachment.objectKey === where.objectKey)
                 ? attachment : null),
-            update: vi.fn(async ({ data }: any) => { attachment = { ...attachment, ...data }; return attachment; }),
-            updateMany: vi.fn(async ({ where, data }: any) => {
+            update: vi.fn(async ({ data }: Prisma.MobileAttachmentUploadUpdateArgs) => {
+                attachment = { ...attachment, ...data } as MutableAttachment;
+                return attachment;
+            }),
+            updateMany: vi.fn(async ({ where, data }: AttachmentUpdateManyArgs) => {
+                const updateData = data as Record<string, unknown>;
+                const updateWhere = where as Record<string, unknown>;
                 if (!attachment) return { count: 0 };
-                if (data.initializationLeaseToken
+                if (updateData.initializationLeaseToken
                     && attachment.initializationLeaseToken
-                    && attachment.initializationLeaseToken !== data.initializationLeaseToken
+                    && attachment.initializationLeaseToken !== updateData.initializationLeaseToken
+                    && attachment.initializationLeaseExpiresAt instanceof Date
                     && attachment.initializationLeaseExpiresAt > NOW) return { count: 0 };
-                if (where?.initializationLeaseToken
-                    && attachment.initializationLeaseToken !== where.initializationLeaseToken) return { count: 0 };
-                if (data.completionLeaseToken && data.completionRequestHash
+                if (updateWhere.initializationLeaseToken
+                    && attachment.initializationLeaseToken !== updateWhere.initializationLeaseToken) return { count: 0 };
+                if (updateData.completionLeaseToken && updateData.completionRequestHash
                     && attachment.completionLeaseToken
+                    && attachment.completionLeaseExpiresAt instanceof Date
                     && attachment.completionLeaseExpiresAt > NOW) return { count: 0 };
-                if (where?.completionLeaseToken && attachment.completionLeaseToken !== where.completionLeaseToken) return { count: 0 };
-                if (where?.cleanupLeaseToken && attachment.cleanupLeaseToken !== where.cleanupLeaseToken) return { count: 0 };
-                attachment = { ...attachment, ...applyData(attachment, data) };
+                if (updateWhere.completionLeaseToken && attachment.completionLeaseToken !== updateWhere.completionLeaseToken) return { count: 0 };
+                if (updateWhere.cleanupLeaseToken && attachment.cleanupLeaseToken !== updateWhere.cleanupLeaseToken) return { count: 0 };
+                attachment = { ...attachment, ...applyData(attachment, updateData) };
                 return { count: 1 };
             }),
         },
         activityLog: { create: vi.fn().mockResolvedValue({}) },
     };
-    db.$executeRaw = vi.fn().mockResolvedValue(1);
-    db.$transaction = vi.fn(async (callback: (tx: any) => Promise<unknown>) => callback(db));
-    return { db, get attachment() { return attachment; } };
+    const databaseWithRuntime = Object.assign(db, {
+        $executeRaw: vi.fn().mockResolvedValue(1),
+        $transaction: vi.fn(async (callback: (tx: typeof db) => Promise<unknown>) => callback(db)),
+    });
+    return { db: databaseWithRuntime, get attachment() { return attachment!; } };
 }
 
-function provider(): MobileMultipartProvider {
+function createMobileAttachmentService(options: MobileAttachmentTestOptions): ReturnType<typeof createMobileAttachmentServiceRuntime> {
+    return Reflect.apply(createMobileAttachmentServiceRuntime, undefined, [options]);
+}
+
+function provider(): ProviderMock {
     const allocations = new Map<string, {
         uploadId: string;
         expiresAt: Date;
         parts: Array<{ partNumber: number; url: string }>;
     }>();
-    return {
+    const mock: ProviderMock = {
         recoverInitialization: vi.fn(async (input) => {
             const initialization = allocations.get(input.allocationId);
             return initialization
@@ -113,6 +146,7 @@ function provider(): MobileMultipartProvider {
         delete: vi.fn().mockResolvedValue('ABSENT'),
         reconcile: vi.fn().mockResolvedValue('ABSENT'),
     };
+    return mock;
 }
 
 const initRequest = {
@@ -137,7 +171,7 @@ function uploadToken(initialized: { multipartIntent: { uploadId: string } | null
 describe('mobile private attachment workflow', () => {
     it('replays a lost init response against one durable evidence allocation and one quota reservation', async () => {
         const state = database();
-        const multipart = provider() as any;
+        const multipart = provider();
         const service = createMobileAttachmentService({
             tenantDb: () => state.db,
             secret: 'attachment-secret-at-least-32-characters',
@@ -158,7 +192,7 @@ describe('mobile private attachment workflow', () => {
         expect(state.db.mobileAttachmentUpload.count).toHaveBeenCalledTimes(1);
         expect(state.db.mobileAttachmentUpload.aggregate).toHaveBeenCalledTimes(1);
         expect(state.db.$executeRaw).toHaveBeenCalledTimes(6);
-        expect(state.db.$executeRaw.mock.calls.flatMap(([query]: any[]) => query.values ?? []))
+        expect(state.db.$executeRaw.mock.calls.flatMap((call) => call[0]?.values ?? []))
             .toContain(`${IDS.company}:${IDS.facility}:mobile-attachment-facility-quota`);
         expect(multipart.initialize).toHaveBeenCalledTimes(1);
         expect(multipart.recoverInitialization).toHaveBeenCalledTimes(2);
@@ -174,7 +208,7 @@ describe('mobile private attachment workflow', () => {
 
     it('recovers a crash-window allocation before initialize even when initialize itself is non-idempotent', async () => {
         const state = database();
-        const multipart = provider() as any;
+        const multipart = provider();
         multipart.recoverInitialization.mockResolvedValueOnce({ status: 'AMBIGUOUS' });
         const service = createMobileAttachmentService({
             tenantDb: () => state.db,
@@ -190,10 +224,14 @@ describe('mobile private attachment workflow', () => {
 
         // Simulate a process that created the remote multipart allocation and
         // died before writing the provider handle into PostgreSQL.
-        const input = {
-            attachmentId: state.attachment.id,
-            allocationId: state.attachment.clientAllocationId,
-            objectKey: state.attachment.objectKey,
+        const { id: attachmentId, clientAllocationId: allocationId, objectKey } = state.attachment;
+        if (typeof attachmentId !== 'string' || typeof allocationId !== 'string' || typeof objectKey !== 'string') {
+            throw new Error('durable allocation fixture is incomplete');
+        }
+        const input: MobileMultipartInitializationInput = {
+            attachmentId,
+            allocationId,
+            objectKey,
             mimeType: initRequest.mimeType,
             byteSize: initRequest.byteSize,
             partSize: 5 * 1024 * 1024,
@@ -214,7 +252,7 @@ describe('mobile private attachment workflow', () => {
 
     it('fails closed and retains the durable reservation when provider recovery is ambiguous, failing, or absent', async () => {
         const state = database();
-        const multipart = provider() as any;
+        const multipart = provider();
         multipart.recoverInitialization.mockResolvedValue({ status: 'AMBIGUOUS' });
         const service = createMobileAttachmentService({
             tenantDb: () => state.db,
@@ -238,7 +276,7 @@ describe('mobile private attachment workflow', () => {
             .rejects.toMatchObject({ statusCode: 503, code: 'MOBILE_ATTACHMENT_PROVIDER_RECOVERY_UNAVAILABLE' });
         expect(multipart.initialize).not.toHaveBeenCalled();
 
-        delete multipart.recoverInitialization;
+        Reflect.deleteProperty(multipart, 'recoverInitialization');
         await expect(service.init(auth(), initRequest, { ipAddress: 'x' })).resolves.toMatchObject({
             descriptor: { state: 'STAGED' },
             initializationStatus: 'PENDING',
@@ -250,13 +288,13 @@ describe('mobile private attachment workflow', () => {
 
     it('returns durable PENDING to a concurrent duplicate without a second provider allocation call', async () => {
         const state = database();
-        const multipart = provider() as any;
+        const multipart = provider();
         let releaseInitialize!: (value: {
             uploadId: string;
             expiresAt: Date;
             parts: Array<{ partNumber: number; url: string }>;
         }) => void;
-        multipart.initialize.mockImplementation((input: any) => new Promise((resolve) => {
+        multipart.initialize.mockImplementation((input: MobileMultipartInitializationInput) => new Promise((resolve) => {
             releaseInitialize = resolve;
             multipart.pendingInput = input;
         }));
@@ -281,12 +319,14 @@ describe('mobile private attachment workflow', () => {
         });
         expect(multipart.initialize).toHaveBeenCalledTimes(1);
         expect(state.db.mobileAttachmentUpload.create).toHaveBeenCalledTimes(1);
+        const pendingInput = multipart.pendingInput;
+        if (!pendingInput) throw new Error('provider initialization input was not captured');
         releaseInitialize({
             uploadId: 'opaque-upload-id',
             expiresAt: new Date(NOW.getTime() + 900_000),
             parts: [{
                 partNumber: 1,
-                url: `https://uploads.example.invalid/${multipart.pendingInput.objectKey}?partNumber=1`,
+                url: `https://uploads.example.invalid/${pendingInput.objectKey}?partNumber=1`,
             }],
         });
         await expect(winner).resolves.toMatchObject({ initializationStatus: 'READY' });
@@ -364,9 +404,9 @@ describe('mobile private attachment workflow', () => {
 
     it('creates a durable STAGED allocation before provider initialization and aborts-only when completion never finalizes', async () => {
         const state = database();
-        const multipart = provider() as any;
+        const multipart = provider();
         const callOrder: string[] = [];
-        multipart.initialize.mockImplementation(async (input: any) => {
+        multipart.initialize.mockImplementation(async (input: MobileMultipartInitializationInput) => {
             callOrder.push('initialize');
             expect(state.attachment).toMatchObject({ state: 'STAGED' });
             expect(input.allocationId).toEqual(expect.any(String));
@@ -404,7 +444,7 @@ describe('mobile private attachment workflow', () => {
 
     it('durably records finalized-object phase and keeps evidence pending when scanning fails', async () => {
         const state = database();
-        const multipart = provider() as any;
+        const multipart = provider();
         multipart.delete.mockResolvedValue('ABSENT');
         const service = createMobileAttachmentService({
             tenantDb: () => state.db,
@@ -446,7 +486,7 @@ describe('mobile private attachment workflow', () => {
 
     it('does not preempt a live initialization owner and atomically releases an expired owner before cleanup', async () => {
         const state = database();
-        const multipart = provider() as any;
+        const multipart = provider();
         const service = createMobileAttachmentService({
             tenantDb: () => state.db,
             secret: 'attachment-secret-at-least-32-characters',
@@ -477,7 +517,7 @@ describe('mobile private attachment workflow', () => {
 
     it('claims completion before the provider call so a concurrent duplicate only observes durable progress', async () => {
         const state = database();
-        const multipart = provider() as any;
+        const multipart = provider();
         let releaseProvider!: (value: {
             byteSize: number;
             sha256: string;
@@ -541,7 +581,7 @@ describe('mobile private attachment workflow', () => {
 
     it('does not finalize, reject, or delete after losing the completion lease post-provider', async () => {
         const state = database();
-        const multipart = provider() as any;
+        const multipart = provider();
         const service = createMobileAttachmentService({
             tenantDb: () => state.db,
             secret: 'attachment-secret-at-least-32-characters',
@@ -551,7 +591,7 @@ describe('mobile private attachment workflow', () => {
         });
         const initialized = await service.init(auth(), initRequest, { ipAddress: 'x' });
         const durableUpdate = state.db.mobileAttachmentUpload.updateMany.getMockImplementation()!;
-        state.db.mobileAttachmentUpload.updateMany.mockImplementation(async (args: any) => {
+        state.db.mobileAttachmentUpload.updateMany.mockImplementation(async (args: AttachmentUpdateManyArgs) => {
             if (args.data?.completionLeaseExpiresAt && !args.data?.completionRequestHash) return { count: 0 };
             return durableUpdate(args);
         });
@@ -571,13 +611,13 @@ describe('mobile private attachment workflow', () => {
 
     it('claims a cleanup lease before every direct provider cleanup path', async () => {
         const state = database();
-        const multipart = provider() as any;
+        const multipart = provider();
         const callOrder: string[] = [];
-        state.db.mobileAttachmentUpload.updateMany.mockImplementation(async ({ data }: any) => {
+        state.db.mobileAttachmentUpload.updateMany.mockImplementation(async ({ data }: AttachmentUpdateManyArgs) => {
             if (data.cleanupLeaseToken) callOrder.push('claim');
             return { count: 1 };
         });
-        multipart.initialize.mockImplementation(async (input: any) => ({
+        multipart.initialize.mockImplementation(async (input: MobileMultipartInitializationInput) => ({
             uploadId: 'opaque-upload-id',
             expiresAt: new Date(NOW.getTime() + 900_000),
             parts: [{ partNumber: 1, url: `https://uploads.example.invalid/${input.objectKey}-invalid` }],
@@ -604,7 +644,7 @@ describe('mobile private attachment workflow', () => {
 
     it('atomically reclaims an expired cleanup lease while scheduling cancellation', async () => {
         const state = database();
-        const multipart = provider() as any;
+        const multipart = provider();
         const service = createMobileAttachmentService({
             tenantDb: () => state.db,
             secret: 'attachment-secret-at-least-32-characters',
@@ -635,7 +675,7 @@ describe('mobile private attachment workflow', () => {
 
     it('passes AbortSignal to cleanup operations and stops before reconcile after lease loss', async () => {
         const state = database();
-        const multipart = provider() as any;
+        const multipart = provider();
         state.db.mobileAttachmentUpload.findMany.mockResolvedValueOnce([{
             id: 'attachment-cleanup-lease-loss',
             clientAllocationId: 'allocation-cleanup-lease-loss',
@@ -650,7 +690,7 @@ describe('mobile private attachment workflow', () => {
             .mockResolvedValueOnce({ count: 1 })
             .mockResolvedValueOnce({ count: 0 });
         let abortSignal: AbortSignal | undefined;
-        multipart.abort.mockImplementation(async (input: any) => {
+        multipart.abort.mockImplementation(async (input) => {
             abortSignal = input.signal;
             return 'MULTIPART';
         });
@@ -670,7 +710,7 @@ describe('mobile private attachment workflow', () => {
 
     it('renews ownership before every ABORT to reconcile to DELETE to reconcile provider call', async () => {
         const state = database();
-        const multipart = provider() as any;
+        const multipart = provider();
         const row = {
             id: 'attachment-four-call-cleanup',
             clientAllocationId: 'allocation-four-call-cleanup',
@@ -683,23 +723,23 @@ describe('mobile private attachment workflow', () => {
         state.db.mobileAttachmentUpload.findMany.mockResolvedValueOnce([row]);
         state.db.mobileAttachmentUpload.updateMany.mockResolvedValue({ count: 1 });
         const renewalCounts: number[] = [];
-        multipart.abort.mockImplementation(async (input: any) => {
+        multipart.abort.mockImplementation(async (input) => {
             expect(input.signal).toBeInstanceOf(AbortSignal);
             renewalCounts.push(state.db.mobileAttachmentUpload.updateMany.mock.calls.length);
             return 'MULTIPART';
         });
         multipart.reconcile
-            .mockImplementationOnce(async (input: any) => {
+            .mockImplementationOnce(async (input) => {
                 expect(input.signal).toBeInstanceOf(AbortSignal);
                 renewalCounts.push(state.db.mobileAttachmentUpload.updateMany.mock.calls.length);
                 return 'OBJECT';
             })
-            .mockImplementationOnce(async (input: any) => {
+            .mockImplementationOnce(async (input) => {
                 expect(input.signal).toBeInstanceOf(AbortSignal);
                 renewalCounts.push(state.db.mobileAttachmentUpload.updateMany.mock.calls.length);
                 return 'ABSENT';
             });
-        multipart.delete.mockImplementation(async (input: any) => {
+        multipart.delete.mockImplementation(async (input) => {
             expect(input.signal).toBeInstanceOf(AbortSignal);
             renewalCounts.push(state.db.mobileAttachmentUpload.updateMany.mock.calls.length);
             return 'OBJECT';
@@ -724,10 +764,10 @@ describe('mobile private attachment workflow', () => {
 
     it('bounds provider initialization with AbortSignal and leaves a durable abort recovery row', async () => {
         const state = database();
-        const multipart = provider() as any;
-        multipart.initialize.mockImplementation(async (input: any) => {
+        const multipart = provider();
+        multipart.initialize.mockImplementation(async (input: MobileMultipartInitializationInput) => {
             expect(input.signal).toBeInstanceOf(AbortSignal);
-            await new Promise((_resolve, reject) => {
+            return new Promise<never>((_resolve, reject) => {
                 input.signal.addEventListener('abort', () => reject(new Error('initialize aborted')), { once: true });
             });
         });
@@ -738,7 +778,7 @@ describe('mobile private attachment workflow', () => {
             allowedUploadHosts: ['uploads.example.invalid'],
             now: () => NOW,
             providerCallTimeoutMs: 5,
-        } as any);
+        });
 
         await expect(service.init(auth(), initRequest, { ipAddress: 'x' })).rejects.toThrow(/timed out|aborted/i);
         expect(state.attachment).toMatchObject({
@@ -750,9 +790,9 @@ describe('mobile private attachment workflow', () => {
 
     it('tombstones the durable allocation when an initialize provider ignores abort and resolves late', async () => {
         const state = database();
-        const multipart = provider() as any;
+        const multipart = provider();
         let lateResolved = false;
-        multipart.initialize.mockImplementation(async (input: any) => {
+        multipart.initialize.mockImplementation(async (input: MobileMultipartInitializationInput) => {
             expect(input.signal).toBeInstanceOf(AbortSignal);
             await new Promise((resolve) => setTimeout(resolve, 20));
             lateResolved = true;
@@ -804,11 +844,11 @@ describe('mobile private attachment workflow', () => {
 
     it('cleans a token-changed late initialize result after replay cleanup already proved ABSENT', async () => {
         const state = database();
-        const multipart = provider() as any;
+        const multipart = provider();
         multipart.recoverInitialization
             .mockResolvedValueOnce({ status: 'AMBIGUOUS' })
             .mockResolvedValueOnce({ status: 'ABSENT' });
-        multipart.initialize.mockImplementation(async (input: any) => {
+        multipart.initialize.mockImplementation(async (input: MobileMultipartInitializationInput) => {
             await new Promise((resolve) => setTimeout(resolve, 20));
             return {
                 uploadId: 'late-replay-token-changed',
@@ -846,8 +886,8 @@ describe('mobile private attachment workflow', () => {
 
     it('reopens quota before late cleanup and persists retry when compensation fails', async () => {
         const state = database();
-        const multipart = provider() as any;
-        multipart.initialize.mockImplementation(async (input: any) => {
+        const multipart = provider();
+        multipart.initialize.mockImplementation(async (input: MobileMultipartInitializationInput) => {
             await new Promise((resolve) => setTimeout(resolve, 20));
             return {
                 uploadId: 'late-retry-upload-id',
@@ -893,8 +933,8 @@ describe('mobile private attachment workflow', () => {
 
     it('does not preempt a concurrent cleanup owner for a late provider result', async () => {
         const state = database();
-        const multipart = provider() as any;
-        multipart.initialize.mockImplementation(async (input: any) => {
+        const multipart = provider();
+        multipart.initialize.mockImplementation(async (input: MobileMultipartInitializationInput) => {
             await new Promise((resolve) => setTimeout(resolve, 20));
             return {
                 uploadId: 'late-concurrent-upload-id',
@@ -929,8 +969,8 @@ describe('mobile private attachment workflow', () => {
 
     it('claims an expired cleanup lease normally before persisting a late provider handle', async () => {
         const state = database();
-        const multipart = provider() as any;
-        multipart.initialize.mockImplementation(async (input: any) => {
+        const multipart = provider();
+        multipart.initialize.mockImplementation(async (input: MobileMultipartInitializationInput) => {
             await new Promise((resolve) => setTimeout(resolve, 20));
             return {
                 uploadId: 'late-expired-upload-id',
@@ -971,13 +1011,14 @@ describe('mobile private attachment workflow', () => {
 
     it('bounds malware scanning and safely publishes a PENDING_SCAN row without deleting evidence', async () => {
         const state = database();
-        const multipart = provider() as any;
-        const scanner = {
-            scan: vi.fn(async (input: any) => {
+        const multipart = provider();
+        const scanner: MobileMalwareScanner = {
+            scan: vi.fn(async (input) => {
                 expect(input.signal).toBeInstanceOf(AbortSignal);
                 await new Promise((_resolve, reject) => {
                     input.signal.addEventListener('abort', () => reject(new Error('scan aborted')), { once: true });
                 });
+                return 'UNAVAILABLE' as const;
             }),
         };
         const service = createMobileAttachmentService({
@@ -985,10 +1026,10 @@ describe('mobile private attachment workflow', () => {
             secret: 'attachment-secret-at-least-32-characters',
             provider: multipart,
             allowedUploadHosts: ['uploads.example.invalid'],
-            scanner: scanner as any,
+            scanner,
             now: () => NOW,
             scannerCallTimeoutMs: 5,
-        } as any);
+        });
         const initialized = await service.init(auth(), initRequest, { ipAddress: 'x' });
 
         await expect(service.complete(auth(), initialized.descriptor.attachmentId, {
@@ -1007,7 +1048,7 @@ describe('mobile private attachment workflow', () => {
 
     it('uses post-provider database time for the cleanup fence and refuses a lost lease mutation', async () => {
         const state = database();
-        const multipart = provider() as any;
+        const multipart = provider();
         let clock = NOW;
         const late = new Date(NOW.getTime() + 61_000);
         state.db.mobileAttachmentUpload.findMany.mockResolvedValueOnce([{
@@ -1041,8 +1082,10 @@ describe('mobile private attachment workflow', () => {
 
         await expect(service.cleanupExpired(IDS.company)).resolves.toEqual({ discovered: 1, cleaned: 0 });
         const postProviderWrite = state.db.mobileAttachmentUpload.updateMany.mock.calls[2][0];
-        expect(postProviderWrite.where.cleanupLeaseExpiresAt.gt).toEqual(late);
-        expect(postProviderWrite.where.cleanupLeaseToken).toEqual(expect.any(String));
+        expect(postProviderWrite.where).toMatchObject({
+            cleanupLeaseExpiresAt: { gt: late },
+            cleanupLeaseToken: expect.any(String),
+        });
     });
 
     it('deletes when provider completion succeeds but the finalized ledger write fails', async () => {
@@ -1057,7 +1100,7 @@ describe('mobile private attachment workflow', () => {
         });
         const initialized = await service.init(auth(), initRequest, { ipAddress: 'x' });
         const durableUpdate = state.db.mobileAttachmentUpload.updateMany.getMockImplementation()!;
-        state.db.mobileAttachmentUpload.updateMany.mockImplementation(async (args: any) => {
+        state.db.mobileAttachmentUpload.updateMany.mockImplementation(async (args: AttachmentUpdateManyArgs) => {
             if (args.data?.state === 'UPLOADED') throw new Error('finalized ledger unavailable');
             return durableUpdate(args);
         });
@@ -1074,7 +1117,7 @@ describe('mobile private attachment workflow', () => {
 
     it('keeps the explicit ABORT action after a pre-finalization abort failure', async () => {
         const state = database();
-        const multipart = provider() as any;
+        const multipart = provider();
         multipart.complete.mockRejectedValueOnce(new Error('complete failed before finalization'));
         multipart.reconcile.mockResolvedValueOnce('MULTIPART');
         multipart.abort.mockRejectedValueOnce(new Error('abort unavailable'));
@@ -1103,8 +1146,8 @@ describe('mobile private attachment workflow', () => {
 
     it('monotonically promotes an authoritative OBJECT reconciliation to DELETE retries', async () => {
         const state = database();
-        const multipart = provider() as any;
-        multipart.initialize.mockImplementation(async (input: any) => ({
+        const multipart = provider();
+        multipart.initialize.mockImplementation(async (input: MobileMultipartInitializationInput) => ({
             uploadId: 'opaque-upload-id',
             expiresAt: new Date(NOW.getTime() + 900_000),
             parts: [{ partNumber: 1, url: `https://uploads.example.invalid/${input.objectKey}-invalid` }],
@@ -1187,7 +1230,7 @@ describe('mobile private attachment workflow', () => {
 
     it('claims cleanup rows and keyset-traverses beyond 100 without early failures starving later allocations', async () => {
         const state = database();
-        const multipart = provider() as any;
+        const multipart = provider();
         const rows = Array.from({ length: 101 }, (_, index) => ({
             id: `attachment-${String(index).padStart(3, '0')}`,
             clientAllocationId: `allocation-${index}`,
@@ -1232,8 +1275,9 @@ describe('mobile private attachment workflow', () => {
 
     it('keeps a STAGED allocation recoverable when provider-id persistence and immediate abort both fail', async () => {
         const state = database();
-        const multipart = provider() as any;
+        const multipart = provider();
         const updateAttachment = state.db.mobileAttachmentUpload.updateMany.getMockImplementation();
+        if (!updateAttachment) throw new Error('attachment update fixture is unavailable');
         state.db.mobileAttachmentUpload.updateMany
             .mockImplementationOnce(updateAttachment)
             .mockRejectedValueOnce(new Error('ledger write unavailable'));
@@ -1408,7 +1452,7 @@ describe('mobile private attachment workflow', () => {
     });
 
     it('rejects unapproved, credentialed, IP-literal and broad-header upload intents', async () => {
-        const cases = [
+        const cases: Array<(objectKey: string) => { url: string; headers?: Record<string, string> }> = [
             (objectKey: string) => ({ url: `https://user:pass@uploads.example.invalid/${objectKey}` }),
             (objectKey: string) => ({ url: `https://127.0.0.1/${objectKey}` }),
             (objectKey: string) => ({ url: `https://evil.example.invalid/${objectKey}` }),
@@ -1419,12 +1463,12 @@ describe('mobile private attachment workflow', () => {
         for (const build of cases) {
             const state = database();
             const multipart = provider();
-            (multipart.initialize as ReturnType<typeof vi.fn>).mockImplementation(async (input: any) => {
+            (multipart.initialize as ReturnType<typeof vi.fn>).mockImplementation(async (input: MobileMultipartInitializationInput) => {
                 const intent = build(input.objectKey);
                 return {
                     uploadId: 'opaque-upload-id',
                     expiresAt: new Date(NOW.getTime() + 900_000),
-                    parts: [{ partNumber: 1, url: intent.url, headers: (intent as any).headers }],
+                    parts: [{ partNumber: 1, url: intent.url, headers: intent.headers }],
                 };
             });
             const service = createMobileAttachmentService({
@@ -1447,7 +1491,7 @@ describe('mobile private attachment workflow', () => {
         const state = database();
         const multipart = provider();
         state.db.$transaction
-            .mockImplementationOnce(async (callback: (tx: any) => Promise<unknown>) => callback(state.db))
+            .mockImplementationOnce(async (callback: (tx: typeof state.db) => Promise<unknown>) => callback(state.db))
             .mockRejectedValueOnce(new Error('authorization changed before persistence'));
         const service = createMobileAttachmentService({
             tenantDb: () => state.db,
@@ -1470,7 +1514,7 @@ describe('mobile private attachment workflow', () => {
     it('retains quota and retries a failed multipart abort from the durable ledger', async () => {
         const state = database();
         const multipart = provider();
-        (multipart.initialize as ReturnType<typeof vi.fn>).mockImplementation(async (input: any) => ({
+        (multipart.initialize as ReturnType<typeof vi.fn>).mockImplementation(async (input: MobileMultipartInitializationInput) => ({
             uploadId: 'opaque-upload-id',
             expiresAt: new Date(NOW.getTime() + 900_000),
             parts: [{

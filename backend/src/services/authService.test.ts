@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { UserRole } from '@prisma/client';
 import crypto from 'crypto';
 import { createMockPrisma, MockPrismaClient } from '../__tests__/helpers/mockPrisma';
 import { buildUser, buildRefreshToken, resetFactoryCounters } from '../__tests__/helpers/factories';
@@ -459,7 +460,7 @@ describe('AuthService', () => {
             }));
 
             await expect(service.generateTokenPair(
-                'user-1', 'test@test.com', 'ADMIN' as any, 'company-1',
+                'user-1', 'test@test.com', UserRole.ADMIN, 'company-1',
             )).rejects.toThrow('User authorization changed before token issuance');
             expect(jwt.sign).not.toHaveBeenCalled();
             expect(mockPrisma.refreshToken.create).not.toHaveBeenCalled();

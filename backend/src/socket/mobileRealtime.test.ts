@@ -2,15 +2,32 @@ import { UserRole } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createMobileRealtimeRegistry } from './mobileRealtime';
+import { type MobileAuthContext } from '../services/mobileAuthService';
+import { createMobileTokenService } from '../services/mobileTokenService';
 
-function principal(overrides: Record<string, unknown> = {}) {
-    return {
+function principal(overrides: Partial<MobileAuthContext> = {}): MobileAuthContext {
+    const value: MobileAuthContext = {
+        accessToken: 'mobile-access-token',
         authzFingerprint: 'authz-v1',
-        claims: { exp: Math.floor(Date.now() / 1_000) + 900 },
+        claims: {
+            type: 'mobile_access',
+            clientType: 'MOBILE',
+            companyId: 'company-1',
+            userId: 'user-1',
+            email: 'crew@example.test',
+            role: UserRole.TECHNICIAN,
+            deviceId: 'device-1',
+            deviceSessionId: 'session-1',
+            authzVersion: 'authz-v1',
+            authzWireVersion: 1,
+            iat: 0,
+            exp: Math.floor(Date.now() / 1_000) + 900,
+        },
         device: { id: 'device-1', sessionId: 'session-1', userId: 'user-1', companyId: 'company-1', platform: 'IOS' },
         user: { id: 'user-1', companyId: 'company-1', email: 'crew@example.test', name: 'Crew', role: UserRole.TECHNICIAN, rank: null },
         ...overrides,
-    } as any;
+    };
+    return value;
 }
 
 function harness() {
@@ -23,13 +40,14 @@ function harness() {
     };
     const io = { of: vi.fn(() => namespace) };
     const verifyAccessToken = vi.fn((token: string) => ({
+        ...principal().claims,
         companyId: token.startsWith('c') ? 'company-2' : 'company-1',
         userId: token.startsWith('c') ? 'user-2' : 'user-1',
         deviceId: token.startsWith('b') || token.startsWith('c') ? 'device-2' : 'device-1',
         deviceSessionId: token.startsWith('b') || token.startsWith('c') ? 'session-2' : 'session-1',
     }));
     const authService = {
-        tokenService: { verifyAccessToken },
+        tokenService: { ...createMobileTokenService('mobile-realtime-test-secret-at-least-32-bytes'), verifyAccessToken },
         authenticate: vi.fn().mockImplementation(async (token: string) => {
             if (token.startsWith('c')) {
                 return principal({
@@ -49,14 +67,14 @@ function harness() {
         assertRealtimeEnabled: vi.fn().mockResolvedValue(undefined),
         authorizeRealtimeSubscription: vi.fn().mockResolvedValue({ room: 'mobile:company-1:facility-1:work:record-1' }),
     };
-    const registry = createMobileRealtimeRegistry({ authService: authService as any, fieldService: fieldService as any });
-    registry.register(io as any);
+    const registry = createMobileRealtimeRegistry({ authService, fieldService });
+    Reflect.apply(registry.register, undefined, [io]);
     return { middleware, handlers, namespace, authService, fieldService, registry, verifyAccessToken };
 }
 
 function socket(overrides: Record<string, unknown> = {}) {
     const handlers = new Map<string, Function>();
-    const value: any = {
+    const value = {
         id: crypto.randomUUID(),
         connected: true,
         conn: { transport: { name: 'websocket' } },
@@ -85,7 +103,7 @@ describe('mobile realtime namespace', () => {
 
     it('binds only to /mobile and rejects polling before authentication I/O', async () => {
         const h = harness();
-        expect((h.namespace as any)).toBeDefined();
+        expect(h.namespace).toBeDefined();
         const candidate = socket({ conn: { transport: { name: 'polling' } } });
         const next = await authenticate(h, candidate);
         expect(next).toHaveBeenCalledWith(expect.objectContaining({ message: 'MOBILE_WEBSOCKET_REQUIRED' }));

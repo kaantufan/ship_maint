@@ -1,4 +1,4 @@
-import { LogAction, Prisma } from '@prisma/client';
+import { LogAction, Prisma, type MobileDeletionRequest } from '@prisma/client';
 import { MobileDeletionRequestCreateSchema } from '@neryth/shared/mobile';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { mobileAuthService, MobileApiError, type MobileAuthContext } from './mobileAuthService';
@@ -9,8 +9,36 @@ import {
 } from './mobileSyncProtocol';
 
 type RequestContext = { ipAddress: string; requestId?: string };
+type DeletionRequestRow = Pick<MobileDeletionRequest, 'id' | 'status' | 'requestedAt'>;
 
-function response(row: any) {
+interface MobileDeletionTransactionClient {
+    $queryRaw(query: Prisma.Sql): Promise<unknown>;
+    mobileDeletionRequest: {
+        findFirst(args: Prisma.MobileDeletionRequestFindFirstArgs): Promise<MobileDeletionRequest | null>;
+        create(args: Prisma.MobileDeletionRequestCreateArgs): Promise<MobileDeletionRequest>;
+    };
+    refreshToken: { updateMany(args: Prisma.RefreshTokenUpdateManyArgs): Promise<{ count: number }> };
+    deviceSession: { updateMany(args: Prisma.DeviceSessionUpdateManyArgs): Promise<{ count: number }> };
+    mobileDevice: { updateMany(args: Prisma.MobileDeviceUpdateManyArgs): Promise<{ count: number }> };
+    mobilePushToken: { updateMany(args: Prisma.MobilePushTokenUpdateManyArgs): Promise<{ count: number }> };
+    user: {
+        findFirst(args: Prisma.UserFindFirstArgs): Promise<{ updatedAt: Date } | null>;
+        updateMany(args: Prisma.UserUpdateManyArgs): Promise<{ count: number }>;
+    };
+    activityLog: { create(args: Prisma.ActivityLogCreateArgs): Promise<unknown> };
+}
+
+interface MobileDeletionDataClient {
+    $transaction<T>(callback: (tx: MobileDeletionTransactionClient) => Promise<T>): Promise<T>;
+    mobileDeletionRequest: {
+        findFirst(args: Prisma.MobileDeletionRequestFindFirstArgs): Promise<MobileDeletionRequest | null>;
+    };
+    user: {
+        findFirst(args: Prisma.UserFindFirstArgs): Promise<{ id: string } | null>;
+    };
+}
+
+function response(row: DeletionRequestRow) {
     return {
         deletionRequestId: row.id,
         status: row.status,
@@ -21,7 +49,7 @@ function response(row: any) {
 }
 
 export function createMobileDeletionService(dependencies: {
-    tenantDb: (companyId: string) => any;
+    tenantDb: (companyId: string) => MobileDeletionDataClient;
     tokenService?: MobileTokenService;
     now?: () => Date;
 }) {
@@ -35,7 +63,7 @@ export function createMobileDeletionService(dependencies: {
             throw new MobileApiError(426, 'MOBILE_SCHEMA_UNSUPPORTED', 'Deletion request schema is unsupported');
         }
         const db = dependencies.tenantDb(auth.user.companyId);
-        const result = await db.$transaction(async (tx: any) => {
+        const result = await db.$transaction(async (tx) => {
             await tx.$queryRaw(Prisma.sql`
                 SELECT "id"
                 FROM "users"
