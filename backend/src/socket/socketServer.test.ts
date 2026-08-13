@@ -67,6 +67,7 @@ import {
     _sweepExpiredSocketsForTesting,
     _trackConnectedSocketForTesting,
     broadcastComment,
+    WorkOrderCommentRealtimeEvent,
     disconnectPersonnelSockets,
     getTotalConnectedSockets,
     initSocketServer,
@@ -178,6 +179,17 @@ describe('disconnectPersonnelSockets', () => {
             exp: Math.ceil((Date.now() + 60_000) / 1_000),
         });
         initSocketServer({} as any);
+    });
+
+    it('makes comment realtime discriminants mutually exclusive at compile time', () => {
+        const deleted: WorkOrderCommentRealtimeEvent = { id: 'comment-deleted', isDeleted: true };
+        expect(deleted).toEqual({ id: 'comment-deleted', isDeleted: true });
+
+        // @ts-expect-error Comment events must be create, update, or delete.
+        const bare: WorkOrderCommentRealtimeEvent = { id: 'comment-bare' };
+        // @ts-expect-error A comment cannot be both an update and a deletion.
+        const dual: WorkOrderCommentRealtimeEvent = { id: 'comment-dual', isDeleted: true, isUpdate: true };
+        expect([bare, dual]).toHaveLength(2);
     });
 
     it('disconnects only the tenant/user-scoped sockets and publishes the revocation', async () => {

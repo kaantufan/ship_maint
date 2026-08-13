@@ -36,8 +36,30 @@ const sessionSockets = new Map<string, Set<string>>();
 const workOrderRooms = new Map<string, Set<string>>();
 const socketWorkOrderRooms = new Map<string, Set<string>>();
 
-export type WorkOrderCommentRealtimeEvent = CommentWithUser
-    | { id: string; isDeleted?: true; isUpdate?: true };
+export type WorkOrderCommentRealtimeEvent = (CommentWithUser & {
+    isUpdate?: never;
+    isDeleted?: never;
+}) | (CommentWithUser & {
+    isUpdate: true;
+    isDeleted?: never;
+}) | {
+    id: string;
+    isDeleted: true;
+    isUpdate?: never;
+};
+
+type PersistedWorkOrderCommentEvent = {
+    id: string;
+    companyId: string;
+    workOrderId: string;
+    userId: string | null;
+    content: string;
+    attachments: unknown;
+    createdAt: Date;
+    updatedAt: Date;
+    user: { id: string; name: string; email: string } | null;
+    isUpdate?: true;
+};
 
 type CommentAttachment = { url: string; type: string; name: string };
 
@@ -799,18 +821,30 @@ export const getIO = (): SocketIOServer => {
 };
 
 // Broadcast comment to all users in a work order room (used by REST API)
-export const broadcastComment = (
+export function broadcastComment(
     companyId: string,
     facilityId: string,
     workOrderId: string,
     comment: WorkOrderCommentRealtimeEvent,
-): void => {
+): void;
+export function broadcastComment(
+    companyId: string,
+    facilityId: string,
+    workOrderId: string,
+    comment: PersistedWorkOrderCommentEvent,
+): void;
+export function broadcastComment(
+    companyId: string,
+    facilityId: string,
+    workOrderId: string,
+    comment: WorkOrderCommentRealtimeEvent | PersistedWorkOrderCommentEvent,
+): void {
     if (!io) return;
 
     const roomName = workOrderRoomName({ companyId, facilityId, workOrderId });
     io.to(roomName).emit('comment:new', comment);
     logger.debug(`Comment broadcasted via REST to room ${roomName}`);
-};
+}
 
 // Get connected user count for a work order
 export const getWorkOrderConnectedUsers = (

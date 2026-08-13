@@ -54,6 +54,36 @@ function safeText(value: unknown, fallback = ''): string {
     : fallback;
 }
 
+function isSafeEmailUrl(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length === 0) return false;
+  if (value.startsWith('/')) return !value.startsWith('//');
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeEmailValue(value: unknown, allowRecord = false): unknown {
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
+  if (value instanceof Date) return value.toISOString();
+  if (allowRecord && isEmailTemplateRecord(value)) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, sanitizeEmailValue(item)]));
+  }
+  return undefined;
+}
+
+function sanitizeEmailTemplateData(data: unknown): EmailTemplateData {
+  if (!isEmailTemplateRecord(data)) return {};
+  return Object.fromEntries(Object.entries(data).map(([key, value]) => {
+    const sanitized = sanitizeEmailValue(value, key === 'stats');
+    return [key, key === 'actionUrl' || key.endsWith('Url')
+      ? (isSafeEmailUrl(sanitized) ? sanitized : undefined)
+      : sanitized];
+  }));
+}
+
 // ---------------------------------------------------------------------------
 // HTML wrapper
 // ---------------------------------------------------------------------------
@@ -107,6 +137,7 @@ function escapeHtml(str: unknown): string {
 }
 
 function actionButton(url: unknown, label: string): string {
+  if (!isSafeEmailUrl(url)) return '';
   return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:24px 0;">
   <tr>
     <td style="background-color:#2563eb;border-radius:6px;padding:12px 28px;">
@@ -818,11 +849,11 @@ const templateRenderers: Record<EmailTemplateId, (data: EmailTemplateData) => Em
  */
 export function renderEmailTemplate(
   templateId: EmailTemplateId,
-  data: EmailTemplateData,
+  data: unknown,
 ): EmailTemplateResult {
   const renderer = templateRenderers[templateId];
   if (!renderer) {
     throw new Error(`Unknown email template: ${templateId}`);
   }
-  return renderer(data);
+  return renderer(sanitizeEmailTemplateData(data));
 }

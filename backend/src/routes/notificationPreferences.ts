@@ -142,8 +142,12 @@ router.put('/preferences', authenticate, async (req: Request, res: Response) => 
 
         if (!Array.isArray(preferences) || preferences.length === 0) {
             res.status(400).json({
-                success: false,
-                error: 'preferences must be a non-empty array of { channel, type, enabled }'});
+                error: {
+                    code: 'INVALID_NOTIFICATION_PREFERENCES',
+                    message: 'preferences must be a non-empty array of { channel, type, enabled }',
+                    details: [],
+                },
+            });
             return;
         }
 
@@ -210,7 +214,13 @@ router.put('/preferences', authenticate, async (req: Request, res: Response) => 
         }
 
         if (errors.length > 0 && results.length === 0) {
-            res.status(400).json({ success: false, error: 'All preferences invalid', details: errors });
+            res.status(400).json({
+                error: {
+                    code: 'INVALID_NOTIFICATION_PREFERENCES',
+                    message: 'All notification preferences are invalid',
+                    details: errors,
+                },
+            });
             return;
         }
 

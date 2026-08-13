@@ -15,6 +15,8 @@
  * exercising the full refresh loop.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import type { AxiosAdapter } from 'axios';
+import { ONLINE_REQUIRED } from '../db/offlinePolicy';
 
 // ─── getCookie ────────────────────────────────────────────────────────────────
 
@@ -158,6 +160,38 @@ describe('axios client instance', () => {
 
         await expect(rejected(error)).rejects.toBe(error);
         expect(logoutSpy).not.toHaveBeenCalled();
+    });
+
+    it('blocks ordinary offline mutations but preserves skipOnlineGuard through the adapter config', async () => {
+        const client = await import('./client');
+        const api = client.default;
+        const originalAdapter = api.defaults.adapter;
+        const onlineDescriptor = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+        const adapter = vi.fn<AxiosAdapter>(async (config) => ({
+            data: { reachedAdapter: true },
+            status: 200,
+            statusText: 'OK',
+            headers: {},
+            config,
+        }));
+        api.defaults.adapter = adapter;
+        Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+
+        try {
+            await expect(api.post('/work-orders', { title: 'offline' }))
+                .rejects.toMatchObject({ code: ONLINE_REQUIRED });
+            expect(adapter).not.toHaveBeenCalled();
+
+            await expect(api.post('/register', { name: 'bootstrap' }, { skipOnlineGuard: true }))
+                .resolves.toMatchObject({ data: { reachedAdapter: true } });
+            expect(adapter).toHaveBeenCalledWith(expect.objectContaining({
+                skipOnlineGuard: true,
+                url: '/register',
+            }));
+        } finally {
+            api.defaults.adapter = originalAdapter;
+            if (onlineDescriptor) Object.defineProperty(navigator, 'onLine', onlineDescriptor);
+        }
     });
 });
 

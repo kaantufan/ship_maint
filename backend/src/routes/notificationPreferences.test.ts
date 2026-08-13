@@ -132,6 +132,24 @@ describe('notification preference procurement event coverage', () => {
         expect(db.notificationPreference.upsert).toHaveBeenCalledTimes(1);
     });
 
+    it('returns the canonical validation envelope when every preference is invalid', async () => {
+        const res = response();
+        await handler('put', '/preferences')({
+            user,
+            body: { preferences: [null, { channel: 'SMS', type: 'UNKNOWN', enabled: 'yes' }] },
+        }, res);
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body).toEqual({
+            error: {
+                code: 'INVALID_NOTIFICATION_PREFERENCES',
+                message: 'All notification preferences are invalid',
+                details: ['Invalid preference entry', 'Invalid channel: SMS'],
+            },
+        });
+        expect(db.notificationPreference.upsert).not.toHaveBeenCalled();
+    });
+
     it('rejects attempts to disable mandatory security delivery without persisting a preference', async () => {
         const res = response();
         await handler('put', '/preferences')({
