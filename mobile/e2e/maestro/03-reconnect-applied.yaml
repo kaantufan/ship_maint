@@ -3,6 +3,7 @@ name: P0 reconnect to immutable applied receipt
 ---
 - openLink:
     link: "neryth://e2e/transport?state=online&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"
+- back
 - extendedWaitUntil:
     visible:
       id: receipt-APPLIED

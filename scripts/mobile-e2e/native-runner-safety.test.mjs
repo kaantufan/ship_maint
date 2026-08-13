@@ -27,6 +27,16 @@ test('native runner keeps secrets out of argv and binds all three persistent fau
   assert.match(flows, /clearState: false/);
   assert.match(flows, /state=online/);
   assert.match(flows, /receipt-APPLIED/);
+  assert.match(
+    offlineFlow,
+    /state=offline[^\n]*\n- back\n- assertVisible:[\s\S]*?id: offline-cached-work-label/,
+    'the offline control link must return from Expo Router before checking runtime state',
+  );
+  assert.match(
+    read('mobile/e2e/maestro/03-reconnect-applied.yaml'),
+    /state=online[^\n]*\n- back\n- extendedWaitUntil:[\s\S]*?id: receipt-APPLIED/,
+    'the online control link must return from Expo Router before checking the applied receipt',
+  );
   assert.match(offlineFlow, /text: Load embedded bundle/);
   assert.match(relaunchFlow, /text: Load embedded bundle/);
   assert.ok(
