@@ -211,13 +211,49 @@ export function cleanupAndroidEmulator(identityFile, dependencies = defaultDepen
   };
 }
 
+export function validateAndroidCleanupReceipt(
+  cleanupFile,
+  identityFile,
+  dependencies = {
+    inspectDevice: defaultInspectDevice,
+    inspectProcess: processIdentity,
+  },
+) {
+  const identity = readAndroidIdentity(identityFile);
+  const cleanup = readOwnedFile(cleanupFile, 4096, 'Android cleanup receipt');
+  const exactKeys = JSON.stringify(Object.keys(cleanup).sort())
+    === JSON.stringify(['adbServer', 'avdName', 'runNonce', 'serial', 'status']);
+  if (!exactKeys || cleanup.status !== 'DELETED'
+      || cleanup.runNonce !== identity.runNonce || cleanup.avdName !== identity.avdName
+      || cleanup.serial !== identity.serial || !['PRESERVED', 'STOPPED'].includes(cleanup.adbServer)) {
+    throw new Error('Android cleanup receipt is invalid');
+  }
+  if (fs.existsSync(identity.avdHome)) {
+    throw new Error('Android cleanup receipt cannot attest a remaining AVD home');
+  }
+  const observed = identity.emulatorPid === null ? null : dependencies.inspectProcess(identity.emulatorPid);
+  if (observed && isExactAndroidEmulatorProcess(identity, observed)) {
+    throw new Error('Android cleanup receipt cannot attest a running exact emulator');
+  }
+  const device = dependencies.inspectDevice(identity);
+  if (device.connected && device.avdName === identity.avdName) {
+    throw new Error('Android cleanup receipt cannot attest a connected exact emulator');
+  }
+  return cleanup;
+}
+
 try {
   if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-    const [command, identityFile] = process.argv.slice(2);
-    if (command !== 'cleanup') {
-      throw new Error('Usage: android-emulator-control.mjs cleanup <absolute-identity-file>');
+    const [command, identityFile, cleanupFile] = process.argv.slice(2);
+    let result;
+    if (command === 'cleanup' && cleanupFile === undefined) {
+      result = cleanupAndroidEmulator(identityFile);
+    } else if (command === 'verify-cleanup' && cleanupFile !== undefined) {
+      result = validateAndroidCleanupReceipt(cleanupFile, identityFile);
+    } else {
+      throw new Error('Usage: android-emulator-control.mjs cleanup <absolute-identity-file> | verify-cleanup <absolute-identity-file> <absolute-cleanup-file>');
     }
-    process.stdout.write(`${JSON.stringify(cleanupAndroidEmulator(identityFile))}\n`);
+    process.stdout.write(`${JSON.stringify(result)}\n`);
   }
 } catch (error) {
   process.stderr.write(`mobile E2E Android emulator control failed: ${error instanceof Error ? error.message : 'unknown error'}\n`);

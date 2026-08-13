@@ -17,6 +17,7 @@ import { deriveAndroidBuildTemplate } from './android-build-template-provenance.
 import {
   cleanupAndroidEmulator,
   isExactAndroidEmulatorProcess,
+  validateAndroidCleanupReceipt,
 } from './android-emulator-control.mjs';
 
 const directory = path.dirname(new URL(import.meta.url).pathname);
@@ -380,6 +381,34 @@ test('Android cleanup is idempotent only after exact device and PID absence are 
   assert.deepEqual(calls, ['pid-check']);
   assert.equal(result.status, 'DELETED');
   assert.equal(result.adbServer, 'PRESERVED');
+});
+
+test('parent cleanup validates and reuses only an exact completed child cleanup receipt', (t) => {
+  const fixture = makeIdentity();
+  t.after(() => fs.rmSync(fixture.runRoot, { recursive: true, force: true }));
+  fs.rmSync(fixture.identity.avdHome, { recursive: true });
+  const cleanupFile = path.join(fixture.runRoot, 'android-emulator-cleanup.json');
+  const cleanup = {
+    status: 'DELETED',
+    runNonce: fixture.identity.runNonce,
+    avdName: fixture.identity.avdName,
+    serial: fixture.identity.serial,
+    adbServer: 'STOPPED',
+  };
+  fs.writeFileSync(cleanupFile, `${JSON.stringify(cleanup)}\n`, { mode: 0o600 });
+  assert.deepEqual(validateAndroidCleanupReceipt(cleanupFile, fixture.identityFile, {
+    inspectDevice: () => ({ connected: false }),
+    inspectProcess: () => null,
+  }), cleanup);
+  assert.throws(() => validateAndroidCleanupReceipt(cleanupFile, fixture.identityFile, {
+    inspectDevice: () => ({ connected: true, avdName: fixture.identity.avdName }),
+    inspectProcess: () => null,
+  }), /connected exact emulator/);
+  fs.writeFileSync(cleanupFile, `${JSON.stringify({ ...cleanup, serial: 'emulator-9999' })}\n`);
+  assert.throws(() => validateAndroidCleanupReceipt(cleanupFile, fixture.identityFile, {
+    inspectDevice: () => ({ connected: false }),
+    inspectProcess: () => null,
+  }), /receipt is invalid/);
 });
 
 test('Android cleanup still removes exact owned resources when emulator console cleanup fails', (t) => {

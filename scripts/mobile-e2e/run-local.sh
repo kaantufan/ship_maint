@@ -105,8 +105,14 @@ cleanup() {
   elif [[ "$native_platform" == 'ANDROID_EMULATOR' ]]; then
     mkdir -p "$native_dir" || native_device_status=1
     chmod 700 "$native_dir" 2>/dev/null || native_device_status=1
-    if node "$script_dir/android-emulator-control.mjs" cleanup "$android_emulator_identity" \
-      >"$android_emulator_cleanup.outer" 2>>"$backend_log"; then
+    local android_cleanup_command='cleanup'
+    local -a android_cleanup_args=("$android_emulator_identity")
+    if [[ -s "$android_emulator_cleanup" ]]; then
+      android_cleanup_command='verify-cleanup'
+      android_cleanup_args+=("$android_emulator_cleanup")
+    fi
+    if node "$script_dir/android-emulator-control.mjs" "$android_cleanup_command" \
+      "${android_cleanup_args[@]}" >"$android_emulator_cleanup.outer" 2>>"$backend_log"; then
       mv "$android_emulator_cleanup.outer" "$android_emulator_cleanup" || native_device_status=1
     else
       native_device_status=1
@@ -260,7 +266,12 @@ cleanup() {
         "$native_dir/maestro-android-reconnect.xml:maestro-reconnect.xml" \
         "$native_dir/maestro-android-offline-summary.json:maestro-offline-summary.json" \
         "$native_dir/maestro-android-relaunch-summary.json:maestro-relaunch-summary.json" \
-        "$native_dir/maestro-android-reconnect-summary.json:maestro-reconnect-summary.json"; do
+        "$native_dir/maestro-android-reconnect-summary.json:maestro-reconnect-summary.json" \
+        "$native_dir/maestro-android-failure-stage.json:maestro-failure-stage.json" \
+        "$native_dir/maestro-android-failure-ui.xml:maestro-failure-ui.xml" \
+        "$native_dir/maestro-android-offline.raw.log:maestro-offline.redacted.log" \
+        "$native_dir/maestro-android-relaunch.raw.log:maestro-relaunch.redacted.log" \
+        "$native_dir/maestro-android-reconnect.raw.log:maestro-reconnect.redacted.log"; do
         local source_file="${copy_spec%%:*}" target_name="${copy_spec#*:}"
         if [[ -f "$source_file" && ! -L "$source_file" ]]; then
           node "$script_dir/redact-evidence.mjs" --input "$source_file" --output "$artifact_dir/$target_name" "${redactor_secret_args[@]+"${redactor_secret_args[@]}"}" \
@@ -272,6 +283,7 @@ cleanup() {
       for copy_spec in \
         "$native_dir/android-debug-ca.crt:android-debug-ca.crt" \
         "$native_dir/android-avd-config.ini:android-avd-config.ini" \
+        "$native_dir/maestro-android-failure.png:maestro-failure.png" \
         "$native_dir/android-final.png:android-final.png" \
         "$native_dir/android-debug-scan.json:android-debug-scan.json" \
         "$native_dir/index.android.bundle:index.android.bundle" \

@@ -438,10 +438,25 @@ export MAESTRO_E2E_METER_READING='101'
 
 run_maestro() {
   local stage="$1" flow="$2" expected_flow="$3"
-  maestro --device "$serial" test --no-ansi --format JUNIT \
-    --output "$native_dir/maestro-android-$stage.xml" \
-    --debug-output "$native_dir/maestro-debug/android-$stage" --flatten-debug-output \
-    "$repository_root/mobile/e2e/maestro/$flow" >"$native_dir/maestro-android-$stage.raw.log" 2>&1
+  if ! maestro --device "$serial" test --no-ansi --format JUNIT \
+      --output "$native_dir/maestro-android-$stage.xml" \
+      --debug-output "$native_dir/maestro-debug/android-$stage" --flatten-debug-output \
+      "$repository_root/mobile/e2e/maestro/$flow" >"$native_dir/maestro-android-$stage.raw.log" 2>&1; then
+    printf '{"schemaVersion":1,"stage":"%s"}\n' "$stage" \
+      >"$native_dir/maestro-android-failure-stage.json"
+    "$adb_binary" -s "$serial" exec-out screencap -p \
+      >"$native_dir/maestro-android-failure.png" 2>>"$native_dir/android-cleanup.log" || true
+    if "$adb_binary" -s "$serial" shell uiautomator dump \
+        /sdcard/neryth-maestro-failure.xml >/dev/null 2>>"$native_dir/android-cleanup.log"; then
+      "$adb_binary" -s "$serial" exec-out cat /sdcard/neryth-maestro-failure.xml \
+        >"$native_dir/maestro-android-failure-ui.xml" 2>>"$native_dir/android-cleanup.log" || true
+      "$adb_binary" -s "$serial" shell rm -f /sdcard/neryth-maestro-failure.xml \
+        >>"$native_dir/android-cleanup.log" 2>&1 || true
+    fi
+    printf 'Android Maestro %s failed; bounded log tail follows\n' "$stage" >&2
+    tail -c 4194304 "$native_dir/maestro-android-$stage.raw.log" >&2 || true
+    return 1
+  fi
   node "$script_dir/evidence-receipt.mjs" maestro-junit \
     --input "$native_dir/maestro-android-$stage.xml" \
     --output "$native_dir/maestro-android-$stage-summary.json" \

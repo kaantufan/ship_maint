@@ -89,18 +89,23 @@ test('parent pins audited disposable images and cleanup supports empty secret ar
   assert.match(runner, /npm --prefix backend run --silent mobile:e2e:fixture:verify-zero/);
   assert.match(
     runner,
-    /android-emulator-control\.mjs" cleanup "\$android_emulator_identity"[\s\S]{0,160}2>>"\$backend_log"/,
+    /android-emulator-control\.mjs" "\$android_cleanup_command"[\s\S]{0,220}2>>"\$backend_log"/,
   );
+  assert.match(runner, /android_cleanup_command='verify-cleanup'/);
   assert.match(runner, /run-android-emulator\.sh" >>"\$backend_log" 2>&1/);
   assert.match(runner, /run-ios-simulator\.sh" >>"\$backend_log" 2>&1/);
   const androidRunner = read('scripts/mobile-e2e/run-android-emulator.sh');
   assert.equal(androidRunner.split("run_android_logged_step '").length - 1, 4);
   assert.match(androidRunner, /tail -c 4194304 "\$log" >&2/);
+  assert.match(androidRunner, /maestro-android-failure-ui\.xml/);
+  assert.match(androidRunner, /maestro-android-failure\.png/);
+  assert.match(runner, /maestro-android-failure-ui\.xml:maestro-failure-ui\.xml/);
+  assert.match(runner, /maestro-android-failure\.png:maestro-failure\.png/);
 });
 
 test('parent selects exactly one native platform and cleans Android ownership before removing the run root', () => {
   const runner = read('scripts/mobile-e2e/run-local.sh');
-  const androidCleanup = runner.indexOf('android-emulator-control.mjs" cleanup');
+  const androidCleanup = runner.indexOf('android-emulator-control.mjs" "$android_cleanup_command"');
   const androidTreeCleanup = runner.indexOf('generated-android-control.mjs" cleanup');
   const rootRemoval = runner.indexOf('mobile_e2e_remove_run_root');
   assert.ok(androidCleanup > 0 && androidTreeCleanup > androidCleanup && rootRemoval > androidTreeCleanup);
