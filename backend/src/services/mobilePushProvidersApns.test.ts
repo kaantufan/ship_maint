@@ -2,7 +2,7 @@ import { generateKeyPairSync, sign, type KeyObject } from 'crypto';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createApnsMobilePushAdapter } from './mobilePushProvidersApns';
-import { type MobilePushHttp2Transport, type MobilePushSecretResolver } from './mobilePushProviders';
+import { MobilePushProviderError, type MobilePushHttp2Transport, type MobilePushSecretResolver } from './mobilePushProviders';
 
 const intent = {
     companyId: '11111111-1111-4111-8111-111111111111',
@@ -68,6 +68,27 @@ function decodeJwtPart(value: string): Record<string, unknown> {
 }
 
 describe('APNs mobile push adapter', () => {
+    it('rejects unsafe configuration before resolving any credential', () => {
+        expect(() => createApnsMobilePushAdapter({
+            config: {
+                origin: 'https://api.push.apple.com.evil.test' as 'https://api.push.apple.com',
+                teamId: 'short',
+                keyId: 'KEYID12345',
+                bundleId: 'com.neryth.mobile',
+                connectTimeoutMs: 1_000,
+                requestTimeoutMs: 2_000,
+            },
+            secretResolver: {
+                resolvePushToken: vi.fn(),
+                resolveProviderPrivateKey: vi.fn(),
+            },
+            transport: { request: vi.fn() },
+        })).toThrowError(expect.objectContaining({
+            code: 'MOBILE_PUSH_APNS_CONFIG_INVALID',
+            disposition: 'NOT_READY',
+        }));
+    });
+
     it('sends only a bounded opaque background payload with ES256 token auth', async () => {
         const { adapter, request } = fixture();
 
@@ -174,5 +195,45 @@ describe('APNs mobile push adapter', () => {
         });
         expect(state.signer).not.toHaveBeenCalled();
         expect(state.request).not.toHaveBeenCalled();
+    });
+
+    it('sanitizes secret resolution and signing failures while preserving canonical provider errors', async () => {
+        const missing = fixture();
+        vi.mocked(missing.secretResolver.resolveProviderPrivateKey).mockRejectedValueOnce(new Error('vault secret leaked'));
+        await expect(missing.adapter.send(intent)).rejects.toMatchObject({
+            code: 'MOBILE_PUSH_PROVIDER_NOT_READY',
+            disposition: 'NOT_READY',
+            message: 'APNs secrets are not ready',
+        });
+
+        const canonical = fixture();
+        vi.mocked(canonical.secretResolver.resolvePushToken).mockRejectedValueOnce(
+            new MobilePushProviderError('MOBILE_PUSH_TOKEN_KEY_NOT_READY', 'NOT_READY', 'key unavailable'),
+        );
+        await expect(canonical.adapter.send(intent)).rejects.toMatchObject({ code: 'MOBILE_PUSH_TOKEN_KEY_NOT_READY' });
+
+        const invalidSignature = fixture();
+        invalidSignature.signer.mockReturnValueOnce(Buffer.alloc(8));
+        await expect(invalidSignature.adapter.send(intent)).rejects.toMatchObject({
+            code: 'MOBILE_PUSH_APNS_CREDENTIAL_INVALID',
+            disposition: 'NOT_READY',
+        });
+        expect(invalidSignature.request).not.toHaveBeenCalled();
+    });
+
+    it('rejects malformed and permanent provider responses without leaking their bodies', async () => {
+        const malformed = fixture({ status: 400, body: '{"reason":"bad reason with spaces","secret":"credential"}' });
+        await expect(malformed.adapter.send(intent)).rejects.toMatchObject({
+            code: 'MOBILE_PUSH_PROVIDER_RESPONSE_INVALID',
+            disposition: 'NOT_READY',
+            providerStatus: 400,
+        });
+
+        const rejected = fixture({ status: 400, body: JSON.stringify({ reason: 'PayloadEmpty' }) });
+        await expect(rejected.adapter.send(intent)).rejects.toMatchObject({
+            code: 'MOBILE_PUSH_PROVIDER_REJECTED',
+            disposition: 'PERMANENT',
+            providerStatus: 400,
+        });
     });
 });

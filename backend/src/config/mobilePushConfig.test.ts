@@ -69,4 +69,42 @@ describe('mobile push production configuration', () => {
         delete partial.MOBILE_PUSH_APNS_KEY_ID;
         expect(createMobilePushRuntimeConfig(partial).readiness.ready).toBe(false);
     });
+
+    it('resolves only configured provider keys and fails closed when token decryption is not ready', async () => {
+        const environment = validEnvironment();
+        const runtime = createMobilePushRuntimeConfig(environment);
+
+        await expect(runtime.secretResolver.resolveProviderPrivateKey('APNS')).resolves.toBe(environment.MOBILE_PUSH_APNS_PRIVATE_KEY?.trim());
+        await expect(runtime.secretResolver.resolveProviderPrivateKey('FCM')).resolves.toBe(environment.MOBILE_PUSH_FCM_PRIVATE_KEY?.trim());
+        await expect(runtime.secretResolver.resolvePushToken('not-a-mobile-token', {
+            platform: 'APNS',
+            pushTokenId: 'push-1',
+        })).rejects.toMatchObject({ code: 'MOBILE_PUSH_TOKEN_DECRYPTION_FAILED', disposition: 'NOT_READY' });
+
+        const disabled = createMobilePushRuntimeConfig({ MOBILE_PUSH_ENABLED: 'false' });
+        await expect(disabled.secretResolver.resolvePushToken('ciphertext', {
+            platform: 'FCM',
+            pushTokenId: 'push-2',
+        })).rejects.toMatchObject({ code: 'MOBILE_PUSH_TOKEN_KEY_NOT_READY', disposition: 'NOT_READY' });
+        await expect(disabled.secretResolver.resolveProviderPrivateKey('APNS'))
+            .rejects.toMatchObject({ code: 'MOBILE_PUSH_PROVIDER_NOT_READY', disposition: 'NOT_READY' });
+    });
+
+    it('reports missing providers, malformed private keys, and invalid timeout syntax without constructing adapters', () => {
+        const missing = createMobilePushRuntimeConfig({
+            MOBILE_PUSH_ENABLED: 'true',
+            JWT_SECRET: 'mobile-push-test-jwt-secret-at-least-32-characters',
+        });
+        expect(missing.issues).toEqual(expect.arrayContaining(['APNS_CONFIG_MISSING', 'FCM_CONFIG_MISSING']));
+
+        const malformed = validEnvironment();
+        malformed.MOBILE_PUSH_APNS_PRIVATE_KEY = 'not-a-private-key';
+        malformed.MOBILE_PUSH_FCM_PRIVATE_KEY = 'not-a-private-key';
+        malformed.MOBILE_PUSH_CONNECT_TIMEOUT_MS = '1.5';
+        expect(createMobilePushRuntimeConfig(malformed).issues).toEqual(expect.arrayContaining([
+            'APNS_PRIVATE_KEY_INVALID',
+            'FCM_PRIVATE_KEY_INVALID',
+            'CONNECT_TIMEOUT_INVALID',
+        ]));
+    });
 });
