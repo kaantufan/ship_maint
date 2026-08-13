@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, login, TEST_USERS, test } from './fixtures';
+import { expect, login, selectAuditFacility, TEST_USERS, test } from './fixtures';
 import {
   attestGuardedAuditRuntime,
   requireGuardedAuditEnvironment,
@@ -44,12 +44,13 @@ test.describe('notification and report lifecycle', () => {
     await attestGuardedAuditRuntime(page);
     await login(page, TEST_USERS.admin);
     await page.goto('/dashboard');
+    await selectAuditFacility(page, 'DEFAULT');
 
     const notificationListResponse = page.waitForResponse((response) => (
       new URL(response.url()).pathname === '/api/notifications'
       && response.request().method() === 'GET'
     ));
-    await page.locator('button[aria-haspopup="dialog"]').click();
+    await page.getByRole('button', { name: /notifications|bildirimler/i }).click();
     const listResponse = await notificationListResponse;
     const listPayload = await listResponse.json() as { data?: unknown };
     expect(listResponse.status(), 'Notification list must authorize the exact browser principal').toBe(200);
