@@ -15,6 +15,54 @@ const defaultAndroidStringsPlugin = require(path.join(
 const localeCodes = ['ar', 'de', 'en', 'es', 'fr', 'ja', 'ko', 'pt', 'ru', 'tr', 'zh'];
 const iosKeys = ['NSCameraUsageDescription', 'NSFaceIDUsageDescription'];
 const androidKeys = ['neryth_camera_permission_reason', 'neryth_biometric_permission_reason'];
+const forbiddenAndroidPermissionGrants = new Set([
+  'android.permission.FOREGROUND_SERVICE',
+  'android.permission.READ_EXTERNAL_STORAGE',
+  'android.permission.READ_MEDIA_IMAGES',
+  'android.permission.READ_MEDIA_VIDEO',
+  'android.permission.RECEIVE_BOOT_COMPLETED',
+  'android.permission.RECORD_AUDIO',
+  'android.permission.WRITE_EXTERNAL_STORAGE',
+]);
+
+const assertNoForbiddenAndroidPermissionGrants = async (manifest) => {
+  const parsed = await XML.parseXMLAsync(manifest);
+  const permissions = [
+    ...(parsed.manifest?.['uses-permission'] ?? []),
+    ...(parsed.manifest?.['uses-permission-sdk-23'] ?? []),
+  ];
+  for (const permission of permissions) {
+    const name = permission.$?.['android:name'];
+    const mergerDirective = permission.$?.['tools:node'];
+    if (forbiddenAndroidPermissionGrants.has(name) && mergerDirective !== 'remove') {
+      assert.fail(`${name} is granted instead of removal-only`);
+    }
+  }
+};
+
+test('native permission policy rejects grants but accepts manifest-merger removals', async () => {
+  const safeManifest = `<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
+  </manifest>`;
+  const unsafeManifest = `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  </manifest>`;
+  const unsafeSdk23Manifest = `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission-sdk-23 android:name="android.permission.READ_EXTERNAL_STORAGE" />
+  </manifest>`;
+
+  await assert.doesNotReject(assertNoForbiddenAndroidPermissionGrants(safeManifest));
+  await assert.rejects(
+    assertNoForbiddenAndroidPermissionGrants(unsafeManifest),
+    /android\.permission\.FOREGROUND_SERVICE is granted/,
+  );
+  await assert.rejects(
+    assertNoForbiddenAndroidPermissionGrants(unsafeSdk23Manifest),
+    /android\.permission\.READ_EXTERNAL_STORAGE is granted/,
+  );
+});
 
 const readLocale = (locale) => JSON.parse(
   fs.readFileSync(path.join(mobileRoot, 'native-locales', `${locale}.json`), 'utf8')
@@ -114,7 +162,7 @@ test('default Android permission strings merge idempotently and reject conflicts
   assert.match(escaped, /Camera\\'s &amp; &lt;private&gt; \\"safe\\" \\@ capture\./);
 });
 
-test('Expo CNG prebuild emits localized iOS and Android native permission resources', (t) => {
+test('Expo CNG prebuild emits localized iOS and Android native permission resources', async (t) => {
   const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-native-locales-'));
   t.after(() => fs.rmSync(projectRoot, { recursive: true, force: true }));
   for (const item of ['app.json', 'package.json', 'assets', 'native-locales', 'plugins']) {
@@ -138,6 +186,11 @@ test('Expo CNG prebuild emits localized iOS and Android native permission resour
   );
   assert.ok(fs.existsSync(defaultAndroidStrings), 'default Android strings.xml was not generated');
   const defaultAndroidOutput = fs.readFileSync(defaultAndroidStrings, 'utf8');
+  const androidManifest = fs.readFileSync(
+    path.join(projectRoot, 'android/app/src/main/AndroidManifest.xml'),
+    'utf8',
+  );
+  await assert.doesNotReject(assertNoForbiddenAndroidPermissionGrants(androidManifest));
   for (const [key, value] of Object.entries(english.android)) {
     assert.match(defaultAndroidOutput, new RegExp(`name="${key}"[^>]*>[^<]*${value
       .replace(/&/g, '&amp;')
