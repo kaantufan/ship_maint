@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import https from 'node:https';
 import { createRequire } from 'node:module';
+import { assertExecutableAssignedWorkProjection } from './verify-backend-contract.mjs';
 
 const require = createRequire(new URL('../../backend/package.json', import.meta.url));
 const WebSocket = require('ws');
@@ -215,15 +216,7 @@ async function main() {
   const myWork = await request('GET', `/api/v1/mobile/field/my-work?facilityId=${encodeURIComponent(facilityId)}&limit=20`, undefined, accessToken);
   if (myWork.body?.changes?.length !== 1) throw new Error('My Work must contain exactly one assigned work projection');
   const work = myWork.body.changes[0];
-  if (work.entityType !== 'WorkOrder' || work.entityId !== manifest.fixture.workOrderId
-      || work.payload?.companyId !== manifest.companyId
-      || work.payload?.principalId !== manifest.fixture.principalIds.technician
-      || work.payload?.facilityId !== facilityId
-      || work.payload?.workOrderId !== manifest.fixture.workOrderId
-      || work.payload?.projection !== 'ASSIGNED_WORK'
-      || JSON.stringify(work.payload?.checklistItems?.map((item) => item.id)) !== JSON.stringify(manifest.fixture.checklistItemIds)) {
-    throw new Error('Assigned My Work projection is not exact');
-  }
+  const assignedWorkContract = assertExecutableAssignedWorkProjection(work, manifest);
   const workJson = JSON.stringify(myWork.body);
   for (const forbiddenId of [scope.otherPrincipalWorkOrderId, scope.unauthorizedFacilityWorkOrderId, scope.decoyWorkOrderId]) {
     if (workJson.includes(forbiddenId)) throw new Error('My Work leaked a cross-scope work record');
@@ -289,6 +282,7 @@ async function main() {
   await request('POST', '/api/v1/mobile/auth/logout', {}, accessToken);
   process.stdout.write(`${JSON.stringify({
     workspace: 'PASS', challenge: 'PASS', login: 'PASS', me: 'PASS', bootstrap: 'PASS', myWork: 'PASS',
+    assignedWorkContract,
     isolation: { tenant: 'PASS', facility: 'PASS', principal: 'PASS', device: 'PASS', clientCompanyAuthorityIgnored: 'PASS', unchangedScopeDigest: 'PENDING_RUNNER' },
     realtime: { authenticatedWss: 'PASS', invalidCredential: 'REJECTED' },
     attachment: { init: 'READY', upload: 'PASS', completion: completed.body.state, scanner: completed.body.scannerStatus },

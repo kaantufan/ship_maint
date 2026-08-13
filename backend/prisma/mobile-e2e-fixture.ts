@@ -483,6 +483,29 @@ async function create(config: FixtureEnvironment) {
             { id: ids.checklist3, companyId: config.companyId, workOrderId: workOrder.id, description: 'Confirm safety guard', sortOrder: 3 },
         ],
     });
+    const executableWorkOrder = await prisma.workOrder.findUnique({
+        where: { id: workOrder.id },
+        select: {
+            companyId: true,
+            facilityId: true,
+            assignedToId: true,
+            status: true,
+            part: { select: { id: true, runningHoursEnabled: true, version: true } },
+            checklist: { select: { id: true }, orderBy: { sortOrder: 'asc' } },
+        },
+    });
+    if (!executableWorkOrder
+        || executableWorkOrder.companyId !== config.companyId
+        || executableWorkOrder.facilityId !== facility.id
+        || executableWorkOrder.assignedToId !== technician.id
+        || executableWorkOrder.status !== 'OPEN'
+        || executableWorkOrder.part?.id !== part.id
+        || executableWorkOrder.part.runningHoursEnabled !== true
+        || executableWorkOrder.part.version !== 1
+        || JSON.stringify(executableWorkOrder.checklist.map((item) => item.id))
+            !== JSON.stringify([ids.checklist1, ids.checklist2, ids.checklist3])) {
+        throw new Error('Disposable assigned work fixture is not executable');
+    }
     await prisma.mobileDevice.createMany({ data: [
         {
             id: ids.otherDevice, companyId: config.companyId, userId: otherTechnician.id,
