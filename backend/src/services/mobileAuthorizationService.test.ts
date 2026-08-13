@@ -58,4 +58,46 @@ describe('mobile authorization service hostile scope boundaries', () => {
         await expect(service.issueLease(auth(UserRole.TECHNICIAN), FACILITY_ID, 8, { ipAddress: 'x' }))
             .rejects.toMatchObject({ statusCode: 400, code: 'MOBILE_LEASE_DURATION_INVALID' });
     });
+
+    it('fails closed for missing tenant state, no facilities and tenant kill switches', async () => {
+        const missing = database();
+        missing.company.findFirst.mockResolvedValue(null);
+        await expect(createMobileAuthorizationService({ tenantDb: () => missing as never }).getSnapshot(auth(UserRole.ADMIN)))
+            .rejects.toMatchObject({ statusCode: 401, code: 'MOBILE_AUTH_FAILED' });
+
+        const empty = database();
+        empty.facility.findMany.mockResolvedValue([]);
+        await expect(createMobileAuthorizationService({ tenantDb: () => empty as never }).getSnapshot(auth(UserRole.ADMIN)))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_NO_FACILITY_ACCESS' });
+
+        const disabled = database();
+        disabled.company.findFirst.mockResolvedValue({ id: COMPANY_ID, features: { mobileOfflineWritesDisabled: true } });
+        await expect(createMobileAuthorizationService({ tenantDb: () => disabled as never }).issueLease(
+            auth(UserRole.TECHNICIAN), FACILITY_ID, 1, { ipAddress: '127.0.0.1' },
+        )).rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_OFFLINE_DISABLED' });
+    });
+
+    it('issues a bounded offline lease, records its audit and bootstraps every eligible facility', async () => {
+        const db = database();
+        db.company.findFirst.mockResolvedValue({ id: COMPANY_ID, features: { mobile: { offlineLeaseDays: 3 } } });
+        const service = createMobileAuthorizationService({ tenantDb: () => db as never, now: () => NOW });
+        const lease = await service.issueLease(auth(UserRole.TECHNICIAN), FACILITY_ID, 2, {
+            ipAddress: '127.0.0.1', requestId: 'request-1',
+        });
+        expect(lease.lease).toMatchObject({ facilityId: FACILITY_ID, allowedOperationTypes: expect.any(Array) });
+        expect(lease.leaseToken).toEqual(expect.any(String));
+        expect(db.activityLog.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ facilityId: FACILITY_ID, requestId: 'request-1', metadata: { days: 2, protocolVersion: 2 } }),
+        }));
+
+        const bootstrap = await service.bootstrap(auth(UserRole.TECHNICIAN), { ipAddress: '127.0.0.1' });
+        expect(bootstrap.leases).toHaveLength(1);
+        expect(bootstrap.offlineLeasePolicy.defaultDays).toBe(3);
+    });
+
+    it('returns no leases for viewers and tolerates requester facilities that cannot write offline', async () => {
+        const service = createMobileAuthorizationService({ tenantDb: () => database() as never, now: () => NOW });
+        await expect(service.bootstrap(auth(UserRole.VIEWER), { ipAddress: 'x' })).resolves.toMatchObject({ leases: [] });
+        await expect(service.bootstrap(auth(UserRole.REQUESTER), { ipAddress: 'x' })).resolves.toMatchObject({ leases: [] });
+    });
 });

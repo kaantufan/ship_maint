@@ -122,6 +122,48 @@ describe('mobile field request boundary', () => {
         }));
     });
 
+    it('replays an identical request, rejects mismatches and recovers a matching unique-key race', async () => {
+        const input = {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            requestId: REQUEST_ID,
+            facilityId: FACILITY_ID,
+            title: 'Hydraulic leak',
+            description: 'Leak below pump housing',
+            priority: 'HIGH' as const,
+            assetId: '77777777-7777-4777-8777-777777777777',
+        };
+        const stored = {
+            id: REQUEST_ID,
+            facilityId: FACILITY_ID,
+            createdById: USER_ID,
+            title: input.title,
+            description: input.description,
+            priority: input.priority,
+            partId: input.assetId,
+            partNameSnapshot: 'Pump',
+            status: 'DRAFT',
+            version: 1,
+            createdAt: new Date('2026-08-12T10:00:00Z'),
+            updatedAt: new Date('2026-08-12T10:00:00Z'),
+        };
+        const { db, service } = serviceFixture();
+        vi.mocked(db.part.findFirst).mockResolvedValue({ id: input.assetId, name: 'Pump' } as never);
+        vi.mocked(db.workOrder.findFirst).mockResolvedValueOnce(stored as never);
+        await expect(service.createRequest(mobileAuth(UserRole.REQUESTER), input)).resolves.toMatchObject({ id: REQUEST_ID, assetName: 'Pump' });
+
+        vi.mocked(db.workOrder.findFirst).mockResolvedValueOnce({ ...stored, title: 'Different' } as never);
+        await expect(service.createRequest(mobileAuth(UserRole.REQUESTER), input)).rejects.toMatchObject({ code: 'IDEMPOTENCY_MISMATCH' });
+
+        vi.mocked(db.workOrder.findFirst).mockResolvedValueOnce(null).mockResolvedValueOnce(stored as never);
+        vi.mocked(db.workOrder.create).mockRejectedValueOnce({ code: 'P2002' });
+        await expect(service.createRequest(mobileAuth(UserRole.REQUESTER), input)).resolves.toMatchObject({ id: REQUEST_ID });
+
+        vi.mocked(db.part.findFirst).mockResolvedValueOnce(null);
+        await expect(service.createRequest(mobileAuth(UserRole.REQUESTER), { ...input, requestId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }))
+            .rejects.toMatchObject({ code: 'MOBILE_ASSET_NOT_FOUND' });
+    });
+
     it('requeues only the caller-owned retryable operation with a state-and-version CAS', async () => {
         const { service, mocks } = serviceFixture();
         const operationId = '55555555-5555-4555-8555-555555555555';
@@ -196,5 +238,289 @@ describe('mobile field request boundary', () => {
             deferUntil: '2026-08-12T11:00:00.000Z',
             idempotencyKey: 'recovery-command-0002',
         })).rejects.toMatchObject({ statusCode: 409, code: 'MOBILE_RECOVERY_STALE' });
+    });
+
+    it('defers retryable operations inside seven days and terminally omits rejected operations', async () => {
+        const { service, mocks } = serviceFixture();
+        const operationId = '55555555-5555-4555-8555-555555555555';
+        const stored = {
+            id: 'operation-row-id', opId: operationId, batchId: 'batch-id', facilityId: FACILITY_ID,
+            userId: USER_ID, deviceId: 'device-id', operationType: 'WORK_ORDER_START', entityId: REQUEST_ID,
+            status: 'RETRYABLE', baseVersion: '3', payload: { expectedVersion: 3 }, payloadHash: 'a'.repeat(64),
+            availableAt: new Date('2026-08-12T10:00:00Z'), errorCode: 'MOBILE_TRANSIENT_FAILURE',
+        };
+        mocks.mobileSyncOperationFindFirst.mockResolvedValueOnce(stored);
+        await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), {
+            protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID, operationId,
+            action: 'DEFER', expectedState: 'RETRYABLE', expectedBaseVersion: '3',
+            deferUntil: new Date(Date.now() + 60_000).toISOString(), idempotencyKey: 'defer-operation-1',
+        })).resolves.toMatchObject({ action: 'DEFER', outcome: 'DEFERRED', state: 'RETRYABLE' });
+        expect(mocks.mobileSyncOperationUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: { availableAt: expect.any(Date) },
+        }));
+
+        mocks.mobileSyncOperationFindFirst.mockResolvedValueOnce({ ...stored, status: 'REJECTED', errorCode: 'MOBILE_COMMAND_REJECTED' });
+        await expect(service.recoverSyncOperation(mobileAuth(UserRole.TECHNICIAN), {
+            protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID, operationId,
+            action: 'OMIT', expectedState: 'REJECTED', expectedBaseVersion: '3', idempotencyKey: 'omit-operation-1',
+        })).resolves.toMatchObject({ action: 'OMIT', outcome: 'OMITTED', state: 'REJECTED', terminal: true });
+        expect(mocks.mobileSyncOperationUpdateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ status: 'REJECTED', errorCode: 'MOBILE_OPERATION_OMITTED' }),
+        }));
+    });
+
+    it.each([
+        {
+            operationType: 'WORK_ORDER_START',
+            entityId: REQUEST_ID,
+            payload: { expectedVersion: 1 },
+            setup: (db: Record<string, Record<string, ReturnType<typeof vi.fn>>>) => {
+                db.workOrder.findFirst.mockResolvedValue({ id: REQUEST_ID, version: 5, status: 'OPEN' });
+            },
+            expectedBaseVersion: '5',
+        },
+        {
+            operationType: 'MEASUREMENT_APPEND',
+            entityId: '77777777-7777-4777-8777-777777777777',
+            payload: { reading: 150, notes: 'Meter checked', expectedVersion: 1 },
+            setup: (db: Record<string, Record<string, ReturnType<typeof vi.fn>>>) => {
+                db.part.findFirst.mockResolvedValue({ id: 'part', version: 4, currentRunningHours: 120, runningHoursEnabled: true });
+            },
+            expectedBaseVersion: '4',
+        },
+        {
+            operationType: 'CHECKLIST_ITEM_CAS',
+            entityId: '88888888-8888-4888-8888-888888888888',
+            payload: { workOrderId: REQUEST_ID, expectedCompleted: false, newCompleted: true },
+            setup: (db: Record<string, Record<string, ReturnType<typeof vi.fn>>>) => {
+                db.workOrderChecklist.findFirst.mockResolvedValue({ id: 'check', isCompleted: true });
+            },
+            expectedBaseVersion: null,
+        },
+        {
+            operationType: 'INVENTORY_CONSUMPTION_APPEND',
+            entityId: REQUEST_ID,
+            payload: { items: [{ inventoryItemId: '99999999-9999-4999-8999-999999999999', quantity: '2.5', expectedVersion: 1 }], reason: 'Repair' },
+            setup: (db: Record<string, Record<string, ReturnType<typeof vi.fn>>>) => {
+                db.workOrder.findFirst.mockResolvedValue({ id: REQUEST_ID, status: 'IN_PROGRESS' });
+                db.inventoryItem.findFirst.mockResolvedValue({ id: 'stock', version: 7 });
+            },
+            expectedBaseVersion: '1',
+        },
+    ])('corrects current $operationType state under a serializable owner/device CAS', async ({ operationType, entityId, payload, setup, expectedBaseVersion }) => {
+        const operationId = '55555555-5555-4555-8555-555555555555';
+        const db = {
+            mobileDevice: { findFirst: vi.fn().mockResolvedValue({ id: 'device-id' }) },
+            mobileSyncOperation: {
+                findFirst: vi.fn().mockResolvedValue({
+                    id: 'operation-row-id', opId: operationId, batchId: 'batch-id', facilityId: FACILITY_ID,
+                    userId: USER_ID, deviceId: 'device-id', operationType, entityId, status: 'CONFLICT',
+                    baseVersion: '1', payload, payloadHash: 'a'.repeat(64), availableAt: new Date('2026-08-12T10:00:00Z'),
+                    errorCode: 'MOBILE_VERSION_CONFLICT',
+                }),
+                updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+            },
+            mobileSyncBatch: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+            activityLog: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue({}) },
+            workOrder: { findFirst: vi.fn() },
+            part: { findFirst: vi.fn() },
+            workOrderChecklist: { findFirst: vi.fn() },
+            inventoryItem: { findFirst: vi.fn() },
+            $transaction: vi.fn(),
+        } as unknown as Record<string, Record<string, ReturnType<typeof vi.fn>>> & TenantPrismaClient;
+        (db.$transaction as ReturnType<typeof vi.fn>).mockImplementation(async (work: (tx: TenantPrismaClient) => Promise<unknown>) => work(db));
+        setup(db);
+        const fullFacility: MobileAuthorizedFacility = {
+            ...facility,
+            capabilities: { ...capabilities, 'maintenance.write': true, 'inventory.write': true },
+        };
+        const service = createMobileFieldOperationsService({
+            tenantDb: () => db,
+            resolveFacility: (async () => fullFacility) as unknown as typeof import('./mobileFieldAccessService').resolveMobileFieldFacility,
+            now: () => new Date('2026-08-12T10:00:00Z'),
+        });
+        const response = await service.recoverSyncOperation(mobileAuth(UserRole.ADMIN), {
+            protocolVersion: 2,
+            schemaVersion: 1,
+            facilityId: FACILITY_ID,
+            operationId,
+            action: 'CORRECT',
+            expectedState: 'CONFLICT',
+            expectedBaseVersion: '1',
+            idempotencyKey: `correct-${operationType.toLowerCase()}`,
+        } as never);
+        expect(response).toMatchObject({ action: 'CORRECT', outcome: 'CORRECTED', state: 'ACCEPTED', baseVersion: expectedBaseVersion });
+        expect(db.mobileSyncOperation.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ status: 'ACCEPTED', payloadHash: expect.stringMatching(/^[a-f0-9]{64}$/) }),
+        }));
+    });
+
+    it('projects requests, assets, QR records, assigned work, inbox and operational state from server scope', async () => {
+        const timestamp = new Date('2026-08-12T10:00:00.000Z');
+        const workOrder = {
+            id: REQUEST_ID,
+            facilityId: FACILITY_ID,
+            createdById: USER_ID,
+            assignedToId: USER_ID,
+            assignedToNameSnapshot: 'Crew',
+            workOrderNumber: 'WO-1',
+            title: 'Hydraulic leak',
+            description: 'Leak below pump housing',
+            type: 'CORRECTIVE',
+            priority: 'HIGH',
+            status: 'OPEN',
+            version: 3,
+            dueDate: timestamp,
+            updatedAt: timestamp,
+            createdAt: timestamp,
+            partId: '77777777-7777-4777-8777-777777777777',
+            partNameSnapshot: 'Pump',
+            waitReasonCode: null,
+            waitReasonNote: null,
+            waitingSince: null,
+            laborCost: 10,
+            partsSubtotal: 20,
+            otherCost: 5,
+            totalCost: 35,
+            facility: { id: FACILITY_ID, name: 'Engine room' },
+            part: {
+                id: '77777777-7777-4777-8777-777777777777', name: 'Pump', partNumber: 'P-1',
+                runningHoursEnabled: true, currentRunningHours: 120, version: 2,
+            },
+            checklist: [{ id: 'check-1', description: 'Inspect', isCompleted: false, sortOrder: 1 }],
+            comments: [{ id: 'comment-1', content: 'Ready', userNameSnapshot: 'Crew', createdAt: timestamp }],
+            maintenanceRecord: { id: 'record-1', status: 'PENDING', reviewComment: null },
+        };
+        const asset = {
+            id: workOrder.part.id,
+            name: 'Pump',
+            partNumber: 'P-1',
+            description: 'Main pump',
+            criticality: 'HIGH',
+            runningHoursEnabled: true,
+            currentRunningHours: 120,
+            version: 2,
+            lastMaintenanceDate: timestamp,
+            nextMaintenanceDate: timestamp,
+            updatedAt: timestamp,
+            system: { id: 'system-1', name: 'Hydraulics' },
+        };
+        const db = {
+            workOrder: {
+                findMany: vi.fn().mockResolvedValue([workOrder]),
+                findFirst: vi.fn().mockResolvedValue(workOrder),
+                updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                groupBy: vi.fn().mockResolvedValue([{ status: 'OPEN', _count: { _all: 2 } }]),
+            },
+            part: { findMany: vi.fn().mockResolvedValue([asset]), findFirst: vi.fn().mockResolvedValue(asset) },
+            facility: { findFirst: vi.fn().mockResolvedValue({ id: FACILITY_ID, name: 'Engine room' }) },
+            system: { findFirst: vi.fn().mockResolvedValue({ id: '88888888-8888-4888-8888-888888888888', name: 'Hydraulics' }) },
+            timeEntry: { findFirst: vi.fn().mockResolvedValue({ id: 'timer-1', startTime: timestamp }) },
+            inventoryItem: {
+                findMany: vi.fn().mockResolvedValue([{ id: 'stock-1', name: 'Seal', partNumber: 'S-1', unit: 'PCS', currentStock: 4, version: 1 }]),
+                count: vi.fn().mockResolvedValue(1),
+            },
+            mobileSyncOperation: {
+                findMany: vi.fn().mockResolvedValue([{
+                    id: 'sync-1', opId: '99999999-9999-4999-8999-999999999999', entityType: 'WorkOrder',
+                    entityId: REQUEST_ID, operationType: 'WORK_ORDER_START', status: 'RETRYABLE', baseVersion: '3',
+                    errorCode: 'MOBILE_TRANSIENT_FAILURE', updatedAt: timestamp,
+                }]),
+                count: vi.fn().mockResolvedValue(2),
+            },
+            maintenanceRecord: { count: vi.fn().mockResolvedValue(1) },
+            company: { findFirst: vi.fn().mockResolvedValue({ id: COMPANY_ID, features: {} }) },
+            mobileDevice: { findFirst: vi.fn().mockResolvedValue(null) },
+            user: { findFirst: vi.fn().mockResolvedValue(null) },
+        } as unknown as TenantPrismaClient;
+        const fullFacility: MobileAuthorizedFacility = {
+            ...facility,
+            capabilities: {
+                ...capabilities,
+                'maintenance.read': true,
+                'work-orders.read': true,
+                'inventory.read': true,
+                'inventory.write': true,
+            },
+        };
+        const service = createMobileFieldOperationsService({
+            tenantDb: () => db,
+            resolveFacility: (async () => fullFacility) as unknown as typeof import('./mobileFieldAccessService').resolveMobileFieldFacility,
+            now: () => timestamp,
+        });
+        const admin = mobileAuth(UserRole.ADMIN);
+
+        await expect(service.listRequests(admin, { facilityId: FACILITY_ID, limit: 10 })).resolves.toMatchObject({ requests: [{ id: REQUEST_ID }] });
+        await expect(service.getRequest(admin, FACILITY_ID, REQUEST_ID)).resolves.toMatchObject({ id: REQUEST_ID });
+        await expect(service.searchAssets(admin, { facilityId: FACILITY_ID, query: 'pump', limit: 10 })).resolves.toMatchObject({ assets: [{ id: asset.id }] });
+        await expect(service.getAsset(admin, FACILITY_ID, asset.id)).resolves.toMatchObject({ id: asset.id, updatedAt: timestamp.toISOString() });
+        await expect(service.authorizeQr(admin, { protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID, qrValue: `/scan/facility/${FACILITY_ID}` }))
+            .resolves.toMatchObject({ target: 'FACILITY', recordId: FACILITY_ID, authorized: true });
+        await expect(service.authorizeQr(admin, { protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID, qrValue: `/scan/system/88888888-8888-4888-8888-888888888888` }))
+            .resolves.toMatchObject({ target: 'SYSTEM' });
+        await expect(service.authorizeQr(admin, { protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID, qrValue: `/scan/part/${asset.id}` }))
+            .resolves.toMatchObject({ target: 'ASSET' });
+
+        await expect(service.getWorkOrder(admin, FACILITY_ID, REQUEST_ID)).resolves.toMatchObject({
+            workOrder: { id: REQUEST_ID, costs: { total: 35 } },
+            timer: { id: 'timer-1' },
+            inventoryItems: [{ id: 'stock-1', currentStock: '4' }],
+        });
+        await expect(service.commandWorkOrder(admin, REQUEST_ID, {
+            facilityId: FACILITY_ID, command: 'DEFER', expectedVersion: 3, reasonCode: 'WAIT_PART', note: 'Seal ordered',
+        } as never)).resolves.toMatchObject({ workOrder: { id: REQUEST_ID } });
+        await expect(service.commandWorkOrder(admin, REQUEST_ID, {
+            facilityId: FACILITY_ID, command: 'APPROVE', expectedVersion: 3,
+        } as never)).rejects.toMatchObject({ code: 'MOBILE_APPROVAL_COMMAND_UNAVAILABLE' });
+        await expect(service.getInbox(admin, { facilityId: FACILITY_ID, limit: 10 })).resolves.toMatchObject({
+            items: expect.arrayContaining([expect.objectContaining({ kind: 'SYNC_ATTENTION' }), expect.objectContaining({ kind: 'WORK_ORDER' })]),
+        });
+        await expect(service.getOperationalProjection(admin, { facilityId: FACILITY_ID, limit: 10 })).resolves.toEqual({
+            facilityId: FACILITY_ID,
+            workByStatus: { OPEN: 2 },
+            pendingApprovals: 1,
+            syncAttention: 2,
+            outOfStockItems: 1,
+            generatedAt: timestamp.toISOString(),
+        });
+        await expect(service.authorizeDeepLink(admin, { target: 'INBOX', facilityId: FACILITY_ID } as never))
+            .resolves.toEqual({ authorized: true, path: `/inbox?facilityId=${encodeURIComponent(FACILITY_ID)}` });
+        await expect(service.authorizeDeepLink(admin, { target: 'WORK_ORDER', facilityId: FACILITY_ID, recordId: REQUEST_ID } as never))
+            .resolves.toEqual({ authorized: true, path: `/work/${REQUEST_ID}` });
+        await expect(service.authorizeDeepLink(admin, { target: 'REQUEST', facilityId: FACILITY_ID, recordId: REQUEST_ID } as never))
+            .resolves.toEqual({ authorized: true, path: `/requests/${REQUEST_ID}` });
+        await expect(service.authorizeDeepLink(admin, { target: 'ASSET', facilityId: FACILITY_ID, recordId: asset.id } as never))
+            .resolves.toEqual({ authorized: true, path: `/assets/${asset.id}` });
+        await expect(service.assertRealtimeEnabled(admin)).rejects.toMatchObject({ code: 'MOBILE_DEVICE_NOT_AUTHORIZED' });
+    });
+
+    it('fails closed on missing records, malformed QR, stale work versions, oversized projections and non-admin operations', async () => {
+        const db = {
+            workOrder: { findFirst: vi.fn().mockResolvedValue(null), findMany: vi.fn().mockResolvedValue([]) },
+            part: { findFirst: vi.fn().mockResolvedValue(null), findMany: vi.fn().mockResolvedValue([]) },
+            facility: { findFirst: vi.fn().mockResolvedValue(null) },
+            system: { findFirst: vi.fn().mockResolvedValue(null) },
+            company: { findFirst: vi.fn().mockResolvedValue({ id: COMPANY_ID, features: { mobileRealtimeDisabled: true } }) },
+            mobileDevice: { findFirst: vi.fn().mockResolvedValue(null) },
+            user: { findFirst: vi.fn().mockResolvedValue(null) },
+        } as unknown as TenantPrismaClient;
+        const service = createMobileFieldOperationsService({
+            tenantDb: () => db,
+            resolveFacility: (async () => ({
+                ...facility,
+                capabilities: { ...capabilities, 'maintenance.read': true, 'work-orders.read': true },
+            })) as unknown as typeof import('./mobileFieldAccessService').resolveMobileFieldFacility,
+        });
+        const admin = mobileAuth(UserRole.ADMIN);
+        await expect(service.getRequest(admin, FACILITY_ID, REQUEST_ID)).rejects.toMatchObject({ code: 'MOBILE_REQUEST_NOT_FOUND' });
+        await expect(service.getAsset(admin, FACILITY_ID, REQUEST_ID)).rejects.toMatchObject({ code: 'MOBILE_ASSET_NOT_FOUND' });
+        await expect(service.authorizeQr(admin, { protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID, qrValue: 'https://x.invalid/scan/part/not-a-uuid?q=x' }))
+            .rejects.toMatchObject({ code: 'MOBILE_QR_INVALID' });
+        await expect(service.authorizeQr(admin, { protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID, qrValue: `/scan/part/${REQUEST_ID}` }))
+            .rejects.toMatchObject({ code: 'MOBILE_QR_RECORD_NOT_FOUND' });
+        await expect(service.getWorkOrder(admin, FACILITY_ID, REQUEST_ID)).rejects.toMatchObject({ code: 'MOBILE_WORK_ORDER_NOT_FOUND' });
+        await expect(service.getOperationalProjection(mobileAuth(UserRole.TECHNICIAN), { facilityId: FACILITY_ID, limit: 10 }))
+            .rejects.toMatchObject({ code: 'MOBILE_OPERATIONAL_VIEW_FORBIDDEN' });
+        await expect(service.assertRealtimeEnabled(admin)).rejects.toMatchObject({ code: 'MOBILE_REALTIME_DISABLED' });
     });
 });

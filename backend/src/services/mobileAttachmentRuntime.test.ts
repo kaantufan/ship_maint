@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createMobileAttachmentRuntime } from './mobileAttachmentRuntime';
 
@@ -66,5 +66,62 @@ describe('mobile attachment runtime composition boundary', () => {
         fs.symlinkSync(valid.NERYTH_MOBILE_E2E_STORAGE_ROOT, storageLink);
         expect(() => createMobileAttachmentRuntime({ ...valid, NERYTH_MOBILE_E2E_STORAGE_ROOT: storageLink })).toThrow('non-symlink');
         fs.unlinkSync(storageLink);
+    });
+
+    it('rejects unsafe file modes, ownership, storage placement, origins, manifests and short secrets', () => {
+        const relative = fixtureEnvironment();
+        expect(() => createMobileAttachmentRuntime({ ...relative, NERYTH_MOBILE_E2E_MANIFEST: 'manifest.json' }))
+            .toThrow('absolute paths');
+
+        const badManifestMode = fixtureEnvironment();
+        fs.chmodSync(badManifestMode.NERYTH_MOBILE_E2E_MANIFEST, 0o644);
+        expect(() => createMobileAttachmentRuntime(badManifestMode)).toThrow('ownership or mode');
+
+        const unsafeStorageMode = fixtureEnvironment();
+        fs.chmodSync(unsafeStorageMode.NERYTH_MOBILE_E2E_STORAGE_ROOT, 0o755);
+        expect(() => createMobileAttachmentRuntime(unsafeStorageMode)).toThrow('0700');
+
+        const inRepository = fixtureEnvironment();
+        expect(() => createMobileAttachmentRuntime({
+            ...inRepository,
+            NERYTH_MOBILE_E2E_STORAGE_ROOT: path.resolve(__dirname, '..'),
+        })).toThrow('outside the repository');
+
+        for (const uploadOrigin of [
+            'http://neryth-runtime.local:3443/',
+            'https://user:pass@neryth-runtime.local:3443/',
+            'https://neryth-runtime.local:3443/path',
+            'https://neryth-runtime.example:3443/',
+        ]) {
+            const invalidOrigin = fixtureEnvironment();
+            expect(() => createMobileAttachmentRuntime({ ...invalidOrigin, NERYTH_MOBILE_E2E_UPLOAD_ORIGIN: uploadOrigin }))
+                .toThrow('clean allowlisted HTTPS');
+        }
+
+        const invalidNonce = fixtureEnvironment();
+        expect(() => createMobileAttachmentRuntime({ ...invalidNonce, NERYTH_MOBILE_E2E_RUN_NONCE: 'not-hex' }))
+            .toThrow('run nonce is invalid');
+
+        const invalidManifest = fixtureEnvironment();
+        fs.writeFileSync(invalidManifest.NERYTH_MOBILE_E2E_MANIFEST, '{', { mode: 0o600 });
+        expect(() => createMobileAttachmentRuntime(invalidManifest)).toThrow(SyntaxError);
+
+        const shortSecret = fixtureEnvironment();
+        fs.writeFileSync(shortSecret.NERYTH_MOBILE_E2E_CAPABILITY_SECRET_FILE, 'short', { mode: 0o600 });
+        expect(() => createMobileAttachmentRuntime(shortSecret)).toThrow('too short');
+
+        if (typeof process.getuid === 'function') {
+            const foreignOwnership = fixtureEnvironment();
+            const realLstat = fs.lstatSync;
+            vi.spyOn(fs, 'lstatSync').mockImplementation(((candidate: fs.PathLike) => {
+                const stat = realLstat(candidate);
+                if (String(candidate) === foreignOwnership.NERYTH_MOBILE_E2E_MANIFEST) {
+                    return Object.assign(Object.create(Object.getPrototypeOf(stat)), stat, { uid: process.getuid!() + 1 });
+                }
+                return stat;
+            }) as typeof fs.lstatSync);
+            expect(() => createMobileAttachmentRuntime(foreignOwnership)).toThrow('owned by the current user');
+            vi.restoreAllMocks();
+        }
     });
 });

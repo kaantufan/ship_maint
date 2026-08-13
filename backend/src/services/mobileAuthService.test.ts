@@ -1,7 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
-import { createMobileAuthService, MobileApiError, type MobileChallengeStore } from './mobileAuthService';
+import { createMobileAuthService, MobileApiError, type MobileAuthContext, type MobileChallengeStore } from './mobileAuthService';
 
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
 const USER_ID = '00000000-0000-4000-8000-000000000002';
@@ -45,10 +45,53 @@ function challengeStore(): MobileChallengeStore {
 }
 
 describe('mobile auth service hostile boundaries', () => {
+    function authenticatedContext(): MobileAuthContext {
+        return {
+            claims: {} as MobileAuthContext['claims'],
+            accessToken: 'access',
+            authzFingerprint: 'a'.repeat(64),
+            device: { id: DEVICE_ID, sessionId: '00000000-0000-4000-8000-000000000005', userId: USER_ID, companyId: COMPANY_ID, platform: 'IOS' },
+            user: { id: USER_ID, companyId: COMPANY_ID, email: 'crew@example.com', name: 'Crew Member', role: UserRole.TECHNICIAN, rank: null },
+        };
+    }
+
+    function managementService(overrides: Record<string, unknown> = {}) {
+        const passwordHash = bcrypt.hashSync('password', 4);
+        const tx = {
+            user: { findFirst: vi.fn().mockResolvedValue(user(passwordHash)) },
+            mobileDevice: {
+                findFirst: vi.fn().mockResolvedValue({ id: DEVICE_ID, publicKey: null }),
+                updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+            },
+            mobilePushToken: {
+                findFirst: vi.fn().mockResolvedValue(null),
+                updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                create: vi.fn().mockResolvedValue({}),
+                update: vi.fn().mockResolvedValue({}),
+            },
+            activityLog: { create: vi.fn().mockResolvedValue({}) },
+            ...overrides,
+        };
+        const db = { ...tx, $transaction: async (work: (value: typeof tx) => Promise<unknown>) => work(tx) };
+        return {
+            tx,
+            service: createMobileAuthService({
+                workspaceDiscoveryDb: { company: { findFirst: vi.fn() } },
+                tenantDb: () => db as never,
+                tokenSecret: SECRET,
+                challengeStore: challengeStore(),
+                now: () => NOW,
+                minimumPublicLatencyMs: 0,
+                checkAccountLock: vi.fn().mockResolvedValue({ locked: false }),
+                recordLoginAttempt: vi.fn().mockResolvedValue(undefined),
+            }),
+        };
+    }
     it('uses the narrow pre-auth company lookup, then binds a challenge to one tenant user and consumes it only once', async () => {
         const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
         const tenantDb = {
             user: { findFirst: vi.fn().mockResolvedValue(user(passwordHash)) },
+            mobileDevice: { findFirst: vi.fn() },
             $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
                 user: { findFirst: vi.fn().mockResolvedValue(user(passwordHash)) },
                 mobileDevice: {
@@ -94,6 +137,19 @@ describe('mobile auth service hostile boundaries', () => {
         }, { ipAddress: '127.0.0.1', userAgent: 'test' });
 
         expect(login.deviceId).toBe(DEVICE_ID);
+        const accessClaims = service.tokenService.verifyAccessToken(login.accessToken, Math.floor(NOW.getTime() / 1_000));
+        tenantDb.mobileDevice.findFirst.mockResolvedValue({
+            id: DEVICE_ID,
+            sessionId: login.deviceSessionId,
+            userId: USER_ID,
+            companyId: COMPANY_ID,
+            platform: 'IOS',
+            authzFingerprint: accessClaims.authzVersion,
+        });
+        await expect(service.authenticate(login.accessToken)).resolves.toMatchObject({
+            device: { id: DEVICE_ID, sessionId: login.deviceSessionId },
+            user: { id: USER_ID, companyId: COMPANY_ID },
+        });
         expect(workspaceDiscoveryDb.company.findFirst).toHaveBeenCalledWith(expect.objectContaining({
             select: expect.objectContaining({ id: true }),
         }));
@@ -143,5 +199,113 @@ describe('mobile auth service hostile boundaries', () => {
             where: expect.objectContaining({ id: DEVICE_ID, userId: USER_ID, revokedAt: null }),
             data: expect.objectContaining({ isActive: false, revokeReason: 'REFRESH_REPLAY' }),
         }));
+    });
+
+    it('rejects malformed public auth inputs and challenge infrastructure failures without an oracle', async () => {
+        const unavailableStore: MobileChallengeStore = {
+            store: vi.fn().mockRejectedValue(new Error('redis unavailable')),
+            consume: vi.fn().mockResolvedValue(null),
+        };
+        const service = createMobileAuthService({
+            workspaceDiscoveryDb: { company: { findFirst: vi.fn().mockRejectedValue(new Error('db down')) } },
+            tenantDb: vi.fn(), tokenSecret: SECRET, challengeStore: unavailableStore, now: () => NOW,
+            minimumPublicLatencyMs: 0, checkAccountLock: vi.fn(), recordLoginAttempt: vi.fn(),
+        });
+        await expect(service.discoverWorkspace('x')).rejects.toMatchObject({ code: 'MOBILE_AUTH_REQUEST_INVALID' });
+        await expect(service.discoverWorkspace('valid.example')).resolves.toMatchObject({ next: 'CHALLENGE' });
+        await expect(service.issueChallenge({
+            workspaceToken: 'invalid', identifier: 'crew@example.com', installationId: 'invalid', deviceName: 'iPad', platform: 'IOS',
+        })).rejects.toMatchObject({ code: 'MOBILE_AUTH_REQUEST_INVALID' });
+        const validChallengeInput = {
+            workspaceToken: 'invalid',
+            identifier: 'crew@example.com',
+            installationId: '00000000-0000-4000-8000-000000000004',
+            deviceName: 'iPad',
+            platform: 'IOS' as const,
+        };
+        await expect(service.issueChallenge({ ...validChallengeInput, osVersion: 'x'.repeat(81) }))
+            .rejects.toMatchObject({ code: 'MOBILE_AUTH_REQUEST_INVALID' });
+        await expect(service.issueChallenge({ ...validChallengeInput, publicKey: 'not base64!' }))
+            .rejects.toMatchObject({ code: 'MOBILE_AUTH_REQUEST_INVALID' });
+        await expect(service.issueChallenge(validChallengeInput))
+            .rejects.toMatchObject({ statusCode: 401, code: 'MOBILE_AUTH_FAILED' });
+
+        const decoy = await service.discoverWorkspace('decoy.example');
+        await expect(service.issueChallenge({
+            workspaceToken: decoy.workspaceToken,
+            identifier: 'crew@example.com',
+            installationId: '00000000-0000-4000-8000-000000000004',
+            deviceName: 'iPad',
+            platform: 'IOS',
+        })).rejects.toMatchObject({ statusCode: 503, code: 'MOBILE_AUTH_UNAVAILABLE' });
+    });
+
+    it('authenticates a current access token and rejects stale authorization or device state', async () => {
+        const passwordHash = await bcrypt.hash('password', 4);
+        const seed = user(passwordHash);
+        const { service } = managementService();
+        const authzVersion = service.tokenService.issueAccessToken({
+            companyId: COMPANY_ID,
+            userId: USER_ID,
+            email: seed.email,
+            role: seed.role,
+            deviceId: DEVICE_ID,
+            deviceSessionId: '00000000-0000-4000-8000-000000000005',
+            authzVersion: 'b'.repeat(64),
+        }, Math.floor(NOW.getTime() / 1_000));
+        await expect(service.authenticate(authzVersion)).rejects.toMatchObject({ code: 'MOBILE_AUTHORIZATION_CHANGED' });
+        await expect(service.authenticate('invalid')).rejects.toMatchObject({ code: 'MOBILE_TOKEN_INVALID' });
+
+        const ineligible = managementService({ user: { findFirst: vi.fn().mockResolvedValue(null) } }).service;
+        const validButIneligible = ineligible.tokenService.issueAccessToken({
+            companyId: COMPANY_ID,
+            userId: USER_ID,
+            email: seed.email,
+            role: seed.role,
+            deviceId: DEVICE_ID,
+            deviceSessionId: '00000000-0000-4000-8000-000000000005',
+            authzVersion: 'a'.repeat(64),
+        }, Math.floor(NOW.getTime() / 1_000));
+        await expect(ineligible.authenticate(validButIneligible)).rejects.toMatchObject({ code: 'MOBILE_AUTH_FAILED' });
+    });
+
+    it('revokes, updates and pushes only the authenticated current device', async () => {
+        const { service, tx } = managementService();
+        const auth = authenticatedContext();
+        await expect(service.revokeDevice(auth, DEVICE_ID, { ipAddress: '127.0.0.1', userAgent: 'test' }, 'LOGOUT')).resolves.toEqual({ revoked: true });
+        expect(tx.mobilePushToken.updateMany).toHaveBeenCalled();
+
+        await expect(service.registerCurrentDevice(auth, {
+            deviceId: DEVICE_ID, deviceName: 'Bridge iPad', osVersion: '18.0', appVersion: '1.0.0',
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' })).resolves.toEqual({ deviceId: DEVICE_ID, status: 'ACTIVE' });
+        expect(tx.mobileDevice.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ deviceName: 'Bridge iPad', osVersion: '18.0' }),
+        }));
+
+        const registered = await service.registerPushToken(auth, {
+            deviceId: DEVICE_ID, platform: 'APNS', token: 'push-token', registeredAt: NOW.toISOString(),
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' });
+        expect(registered).toEqual({ deviceId: DEVICE_ID, platform: 'APNS', status: 'REGISTERED' });
+        expect(tx.mobilePushToken.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ companyId: COMPANY_ID, userId: USER_ID, deviceId: DEVICE_ID, tokenHash: expect.any(String) }),
+        }));
+    });
+
+    it('fails closed on foreign device management, key rotation, invalid push time and token hash races', async () => {
+        const auth = authenticatedContext();
+        const { service, tx } = managementService();
+        await expect(service.revokeDevice(auth, 'invalid', { ipAddress: 'x', userAgent: 'test' })).rejects.toMatchObject({ code: 'MOBILE_AUTH_REQUEST_INVALID' });
+        await expect(service.registerCurrentDevice(auth, { deviceId: 'foreign', deviceName: 'x' }, { ipAddress: 'x', userAgent: 'test' }))
+            .rejects.toMatchObject({ code: 'MOBILE_DEVICE_NOT_FOUND' });
+        tx.mobileDevice.findFirst.mockResolvedValueOnce({ id: DEVICE_ID, publicKey: 'old-key' });
+        await expect(service.registerCurrentDevice(auth, { deviceId: DEVICE_ID, deviceName: 'x', publicKey: 'new-key' }, { ipAddress: 'x', userAgent: 'test' }))
+            .rejects.toMatchObject({ code: 'MOBILE_DEVICE_KEY_ROTATION_REQUIRES_REENROLLMENT' });
+        await expect(service.registerPushToken(auth, { deviceId: DEVICE_ID, platform: 'FCM', token: 'x', registeredAt: 'invalid' }, { ipAddress: 'x', userAgent: 'test' }))
+            .rejects.toMatchObject({ code: 'MOBILE_PUSH_REGISTRATION_INVALID' });
+
+        tx.mobilePushToken.findFirst.mockRejectedValueOnce({ code: 'P2002' });
+        await expect(service.registerPushToken(auth, {
+            deviceId: DEVICE_ID, platform: 'FCM', token: 'duplicate', registeredAt: NOW.toISOString(),
+        }, { ipAddress: 'x', userAgent: 'test' })).rejects.toMatchObject({ statusCode: 404, code: 'MOBILE_DEVICE_NOT_FOUND' });
     });
 });

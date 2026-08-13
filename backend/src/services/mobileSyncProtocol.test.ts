@@ -6,6 +6,7 @@ import {
     assertMatchingMobileProtocol,
     assertSupportedMobileProtocol,
     computeCanonicalPayloadHash,
+    computeMobileBatchDigest,
     createMobileCursorCodec,
     fullJitterRetryDelayMs,
     mobileExpectedEntityType,
@@ -34,6 +35,7 @@ describe('mobile sync protocol primitives', () => {
         const second = computeCanonicalPayloadHash({ a: 'v', z: [3, { a: null, b: true }] });
         expect(first).toBe(second);
         expect(first).toMatch(/^[a-f0-9]{64}$/);
+        expect(computeMobileBatchDigest({ a: 'v', z: [3] })).toEqual(expect.any(Buffer));
     });
 
     it('topologically orders dependencies and rejects dependency cycles', () => {
@@ -47,6 +49,13 @@ describe('mobile sync protocol primitives', () => {
             { opId: 'a', entityType: 'WorkOrder', entityId: '1', dependencyIds: ['b'] },
             { opId: 'b', entityType: 'WorkOrder', entityId: '2', dependencyIds: ['a'] },
         ])).toThrowError(/cycle/i);
+        expect(() => sortMobileOperations([
+            { opId: 'duplicate', entityType: 'WorkOrder', entityId: '1', dependencyIds: [] },
+            { opId: 'duplicate', entityType: 'WorkOrder', entityId: '2', dependencyIds: [] },
+        ])).toThrowError(/unique/i);
+        expect(() => sortMobileOperations([
+            { opId: 'a', entityType: 'WorkOrder', entityId: '1', dependencyIds: ['missing'] },
+        ])).toThrowError(/outside the batch/i);
     });
 
     it('verifies an Ed25519 signature only over the exact unsigned envelope', () => {
@@ -63,6 +72,12 @@ describe('mobile sync protocol primitives', () => {
         expect(() => verifyMobileOperationDeviceSignature(operation, encodedKey)).not.toThrow();
         expect(() => verifyMobileOperationDeviceSignature({ ...operation, payload: { reading: 13 } }, encodedKey)).toThrowError(/signature/i);
         expect(() => verifyMobileOperationDeviceSignature(operation, null)).toThrowError(/signing key/i);
+        expect(() => verifyMobileOperationDeviceSignature({
+            ...operation,
+            deviceSignature: Buffer.alloc(10).toString('base64url'),
+        }, encodedKey)).toThrowError(/64 bytes/i);
+        expect(() => verifyMobileOperationDeviceSignature({ ...operation, deviceSignature: 'not canonical=' }, encodedKey)).toThrowError(/invalid/i);
+        expect(() => verifyMobileOperationDeviceSignature(operation, 'not-a-public-key')).toThrowError(/signing key is invalid/i);
     });
 
     it('binds signed cursors to company, facility and principal', () => {
@@ -70,6 +85,28 @@ describe('mobile sync protocol primitives', () => {
         const cursor = codec.issue({ companyId: COMPANY_ID, principalId: USER_ID, facilityId: FACILITY_ID, sequence: 41n });
         expect(codec.verify(cursor, { companyId: COMPANY_ID, principalId: USER_ID, facilityId: FACILITY_ID })).toEqual({ sequence: 41n });
         expect(() => codec.verify(cursor, { companyId: COMPANY_ID, principalId: USER_ID, facilityId: '00000000-0000-4000-8000-000000000099' })).toThrowError(/cursor/i);
+        expect(() => createMobileCursorCodec('short')).toThrow(/at least 32/);
+        expect(() => codec.issue({ companyId: COMPANY_ID, principalId: USER_ID, facilityId: FACILITY_ID, sequence: -1n })).toThrowError(/cursor/i);
+        const snapshot = codec.issue({
+            companyId: COMPANY_ID,
+            principalId: USER_ID,
+            facilityId: FACILITY_ID,
+            sequence: 42n,
+            snapshotId: '00000000-0000-4000-8000-000000000010',
+            lastKey: 'work-order:42',
+        });
+        expect(codec.verify(snapshot, { companyId: COMPANY_ID, principalId: USER_ID, facilityId: FACILITY_ID }))
+            .toEqual({ sequence: 42n, snapshotId: '00000000-0000-4000-8000-000000000010', lastKey: 'work-order:42' });
+        expect(() => codec.issue({
+            companyId: COMPANY_ID,
+            principalId: USER_ID,
+            facilityId: FACILITY_ID,
+            sequence: 1n,
+            snapshotId: 'invalid',
+            lastKey: 'key',
+        })).toThrowError(/cursor/i);
+        expect(() => codec.verify(`${cursor}tampered`, { companyId: COMPANY_ID, principalId: USER_ID, facilityId: FACILITY_ID }))
+            .toThrowError(/cursor/i);
     });
 
     it('keeps retry handling bounded and identifies only supported entity operations', () => {
@@ -77,6 +114,9 @@ describe('mobile sync protocol primitives', () => {
         expect(fullJitterRetryDelayMs(0, random)).toBe(1_000);
         expect(fullJitterRetryDelayMs(30, random)).toBe(150_000);
         expect(parseRetryAfterSeconds('12', new Date('2026-08-05T00:00:00.000Z'))).toBe(12);
+        expect(parseRetryAfterSeconds(null)).toBeNull();
+        expect(parseRetryAfterSeconds('Wed, 05 Aug 2026 00:00:05 GMT', new Date('2026-08-05T00:00:00.000Z'))).toBe(5);
+        expect(parseRetryAfterSeconds('invalid')).toBeNull();
         expect(mobileExpectedEntityType('COMMENT_APPEND')).toBe('WorkOrder');
         expect(mobileExpectedEntityType('WORK_ORDER_APPROVE')).toBeNull();
     });

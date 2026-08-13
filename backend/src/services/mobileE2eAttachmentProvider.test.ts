@@ -141,4 +141,102 @@ describe('disposable mobile attachment provider', () => {
         aborted.abort();
         await expect(runtime.provider.initialize({ ...input(), signal: aborted.signal })).rejects.toThrow('aborted');
     });
+
+    it('reconciles, aborts and deletes only its exact run-owned allocation and object', async () => {
+        const root = storageRoot();
+        const runtime = createMobileE2eAttachmentProvider({
+            runNonce: RUN_NONCE,
+            storageRoot: root,
+            uploadBaseUrl: 'https://neryth-e2e.local:3443/',
+            capabilitySecret: SECRET,
+        });
+        const signal = new AbortController().signal;
+        await expect(runtime.provider.recoverInitialization(input())).resolves.toEqual({ status: 'ABSENT' });
+        const initialized = await runtime.provider.initialize(input());
+        await expect(runtime.provider.reconcile({
+            attachmentId: ATTACHMENT_ID, allocationId: ALLOCATION_ID, objectKey: OBJECT_KEY, signal,
+        })).resolves.toBe('MULTIPART');
+        await expect(runtime.provider.abort({
+            attachmentId: ATTACHMENT_ID,
+            allocationId: ALLOCATION_ID,
+            objectKey: OBJECT_KEY,
+            uploadId: initialized.uploadId,
+            signal,
+        })).resolves.toBe('ABSENT');
+        await expect(runtime.provider.reconcile({
+            attachmentId: ATTACHMENT_ID, allocationId: ALLOCATION_ID, objectKey: OBJECT_KEY, signal,
+        })).resolves.toBe('ABSENT');
+
+        const finalized = await runtime.provider.initialize(input());
+        fs.writeFileSync(path.join(root, 'uploads', finalized.uploadId, 'part-1.bin'), PNG, { mode: 0o600 });
+        const etag = `"${crypto.createHash('sha256').update(PNG).digest('hex')}"`;
+        const observed = await runtime.provider.complete({
+            attachmentId: ATTACHMENT_ID, allocationId: ALLOCATION_ID, objectKey: OBJECT_KEY,
+            uploadId: finalized.uploadId, parts: [{ partNumber: 1, etag }], signal,
+        });
+        await expect(runtime.scanner.scan({
+            attachmentId: ATTACHMENT_ID, objectKey: OBJECT_KEY, sha256: '0'.repeat(64), signal,
+        })).resolves.toBe('MALICIOUS');
+        await expect(runtime.provider.delete({
+            attachmentId: ATTACHMENT_ID, allocationId: ALLOCATION_ID, objectKey: OBJECT_KEY, signal,
+        })).resolves.toBe('ABSENT');
+        await expect(runtime.provider.delete({
+            attachmentId: ATTACHMENT_ID, allocationId: ALLOCATION_ID, objectKey: OBJECT_KEY, signal,
+        })).resolves.toBe('ABSENT');
+        expect(observed.magicBytesVerified).toBe(true);
+    });
+
+    it('rejects unsafe provider configuration, allocation shapes, parts and cancelled storage operations', async () => {
+        const root = storageRoot();
+        for (const uploadBaseUrl of [
+            'http://neryth-e2e.local:3443/',
+            'https://user:pass@neryth-e2e.local:3443/',
+            'https://neryth-e2e.local:3443/path',
+            'https://neryth.example:3443/',
+        ]) {
+            expect(() => createMobileE2eAttachmentProvider({
+                runNonce: RUN_NONCE, storageRoot: root, uploadBaseUrl, capabilitySecret: SECRET,
+            })).toThrow(/clean HTTPS|\.local/);
+        }
+        expect(() => createMobileE2eAttachmentProvider({
+            runNonce: 'invalid', storageRoot: root, uploadBaseUrl: 'https://neryth-e2e.local/', capabilitySecret: 'short',
+        })).toThrow('run identity');
+
+        const runtime = createMobileE2eAttachmentProvider({
+            runNonce: RUN_NONCE,
+            storageRoot: root,
+            uploadBaseUrl: 'https://neryth-e2e.local:3443/',
+            capabilitySecret: SECRET,
+        });
+        await expect(runtime.provider.initialize({ ...input(), byteSize: 0 })).rejects.toThrow('allocation size');
+        await expect(runtime.provider.initialize({ ...input(), attachmentId: 'invalid' })).rejects.toThrow('attachment ID');
+        await expect(runtime.provider.initialize({ ...input(), byteSize: 10_001, partSize: 1 }))
+            .rejects.toThrow('part count');
+
+        const initialized = await runtime.provider.initialize(input());
+        fs.writeFileSync(path.join(root, 'uploads', initialized.uploadId, 'part-1.bin'), PNG, { mode: 0o600 });
+        await expect(runtime.provider.complete({
+            attachmentId: ATTACHMENT_ID, allocationId: ALLOCATION_ID, objectKey: OBJECT_KEY,
+            uploadId: initialized.uploadId, parts: [], signal: new AbortController().signal,
+        })).rejects.toThrow('incomplete');
+        await expect(runtime.provider.complete({
+            attachmentId: ATTACHMENT_ID, allocationId: ALLOCATION_ID, objectKey: OBJECT_KEY,
+            uploadId: initialized.uploadId, parts: [{ partNumber: 2, etag: 'x' }], signal: new AbortController().signal,
+        })).rejects.toThrow('part order');
+
+        const cancelled = new AbortController();
+        cancelled.abort();
+        await expect(runtime.provider.abort({
+            attachmentId: ATTACHMENT_ID, allocationId: ALLOCATION_ID, objectKey: OBJECT_KEY, signal: cancelled.signal,
+        })).rejects.toThrow('cancelled');
+        await expect(runtime.provider.delete({
+            attachmentId: ATTACHMENT_ID, allocationId: ALLOCATION_ID, objectKey: OBJECT_KEY, signal: cancelled.signal,
+        })).rejects.toThrow('cancelled');
+        await expect(runtime.provider.reconcile({
+            attachmentId: ATTACHMENT_ID, allocationId: ALLOCATION_ID, objectKey: OBJECT_KEY, signal: cancelled.signal,
+        })).rejects.toThrow('cancelled');
+        await expect(runtime.scanner.scan({
+            attachmentId: ATTACHMENT_ID, objectKey: OBJECT_KEY, sha256: '0'.repeat(64), signal: cancelled.signal,
+        })).resolves.toBe('UNAVAILABLE');
+    });
 });

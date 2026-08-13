@@ -4,7 +4,15 @@ import { describe, expect, it, vi } from 'vitest';
 import type { TenantPrismaClient } from '../config/tenantPrisma';
 import type { MobileAuthContext } from './mobileAuthService';
 import { MobileApiError } from './mobileAuthService';
-import { resolveMobileFieldFacility } from './mobileFieldAccessService';
+import {
+    assertMobileAssetReadRole,
+    assertMobileMutationRole,
+    assertMobileWorkReadRole,
+    mobileRequestScope,
+    mobileWorkOrderScope,
+    requireMobileCapability,
+    resolveMobileFieldFacility,
+} from './mobileFieldAccessService';
 
 const COMPANY_ID = '11111111-1111-4111-8111-111111111111';
 const USER_ID = '22222222-2222-4222-8222-222222222222';
@@ -37,6 +45,24 @@ function dbFixture(assignments: string[], facilityPresent = true): TenantPrismaC
 }
 
 describe('resolveMobileFieldFacility', () => {
+    it('rejects disabled company and field-operation kill switches', async () => {
+        for (const features of [{ mobileAccessDisabled: true }, { mobileFieldOperationsDisabled: true }]) {
+            const db = dbFixture([FACILITY_ID]);
+            (db.company.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue({ id: COMPANY_ID, features });
+            await expect(resolveMobileFieldFacility(db, mobileAuth(UserRole.TECHNICIAN), FACILITY_ID))
+                .rejects.toMatchObject({ statusCode: features.mobileAccessDisabled ? 403 : 503 });
+        }
+        const missing = dbFixture([FACILITY_ID]);
+        (missing.company.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+        await expect(resolveMobileFieldFacility(missing, mobileAuth(UserRole.TECHNICIAN), FACILITY_ID))
+            .rejects.toMatchObject({ code: 'MOBILE_ACCESS_DISABLED' });
+    });
+
+    it('returns a live facility with role-derived capabilities', async () => {
+        const result = await resolveMobileFieldFacility(dbFixture([FACILITY_ID]), mobileAuth(UserRole.TECHNICIAN), FACILITY_ID);
+        expect(result).toMatchObject({ id: FACILITY_ID, name: 'Engine room', sector: Sector.MARITIME });
+        expect(result.capabilities).toBeTypeOf('object');
+    });
     it('denies a non-admin foreign facility before it queries that facility', async () => {
         const db = dbFixture([FACILITY_ID]);
 
@@ -54,5 +80,31 @@ describe('resolveMobileFieldFacility', () => {
         expect(db.facility.findFirst).toHaveBeenCalledWith(expect.objectContaining({
             where: { id: FACILITY_ID, isActive: true, deletedAt: null },
         }));
+    });
+
+    it('enforces capability and role helpers and builds least-privilege scopes', () => {
+        const admin = mobileAuth(UserRole.ADMIN);
+        const viewer = mobileAuth(UserRole.VIEWER);
+        const requester = mobileAuth(UserRole.REQUESTER);
+        const technician = mobileAuth(UserRole.TECHNICIAN);
+        const facility = {
+            id: FACILITY_ID,
+            name: 'Engine room',
+            sector: Sector.MARITIME,
+            slaEnabled: false,
+            capabilities: { 'work-orders.read': false },
+        } as never;
+        expect(() => requireMobileCapability(facility, 'work-orders.read')).toThrow('not enabled');
+        expect(() => assertMobileMutationRole(viewer)).toThrow('read-only');
+        expect(() => assertMobileMutationRole(admin)).not.toThrow();
+        expect(() => assertMobileWorkReadRole(requester)).toThrow('limited to owned requests');
+        expect(() => assertMobileAssetReadRole(requester)).toThrow('limited to owned requests');
+        expect(mobileWorkOrderScope(technician, FACILITY_ID, 'work-order')).toEqual({
+            id: 'work-order', facilityId: FACILITY_ID, deletedAt: null, assignedToId: USER_ID,
+        });
+        expect(mobileWorkOrderScope(admin, FACILITY_ID)).toEqual({ facilityId: FACILITY_ID, deletedAt: null });
+        expect(mobileRequestScope(requester, FACILITY_ID, 'request')).toEqual({
+            id: 'request', facilityId: FACILITY_ID, createdById: USER_ID, deletedAt: null,
+        });
     });
 });

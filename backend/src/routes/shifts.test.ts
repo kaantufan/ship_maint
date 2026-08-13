@@ -61,6 +61,26 @@ beforeEach(() => {
 });
 
 describe('shift route contract', () => {
+    it('normalizes optional list filters and reports both typed and internal failures', async () => {
+        const filtered = response();
+        await handler('get', '/')({
+            user: actor,
+            query: { facilityId: ['not-a-string'], from: '2026-08-12T00:00:00Z', to: 42 },
+        }, filtered);
+        expect(mocks.listShifts).toHaveBeenCalledWith(expect.anything(), actor, { from: '2026-08-12T00:00:00Z' });
+
+        mocks.listShifts.mockRejectedValueOnce({ statusCode: 409, code: 'SHIFT_CONFLICT', message: 'Shift conflict' });
+        const typed = response();
+        await handler('get', '/')({ user: actor, query: {} }, typed);
+        expect(typed.status).toHaveBeenCalledWith(409);
+        expect(typed.json).toHaveBeenCalledWith({ success: false, error: { code: 'SHIFT_CONFLICT', message: 'Shift conflict' } });
+
+        mocks.listShifts.mockRejectedValueOnce(new Error('database unavailable'));
+        const internal = response();
+        await handler('get', '/')({ user: actor, query: {} }, internal);
+        expect(internal.status).toHaveBeenCalledWith(500);
+        expect(internal.json).toHaveBeenCalledWith({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to process shift handover' } });
+    });
     it('passes the authenticated company into the tenant Prisma boundary', async () => {
         const res = response();
         await handler('get', '/')({ user: actor, query: { facilityId: 'facility-1' } }, res);
@@ -131,5 +151,22 @@ describe('shift route contract', () => {
             expectedVersion: 1,
             idempotencyKey: 'ack-1',
         }, expect.objectContaining({ id: 'incoming-1' }));
+    });
+
+    it.each([
+        ['post', '/', 'createShift'],
+        ['patch', '/:id/status', 'transitionShift'],
+        ['post', '/:id/handover', 'createHandover'],
+        ['post', '/handovers/:handoverId/acknowledge', 'acknowledgeHandover'],
+    ] as const)('maps %s %s service failures through the shared error contract', async (method, path, mockName) => {
+        mocks[mockName].mockRejectedValueOnce({ statusCode: 422, code: 'SHIFT_INVALID', message: 'Invalid shift' });
+        const res = response();
+        await handler(method, path)({
+            user: actor,
+            params: { id: 'shift-1', handoverId: 'handover-1' },
+            body: {},
+        }, res);
+        expect(res.status).toHaveBeenCalledWith(422);
+        expect(res.json).toHaveBeenCalledWith({ success: false, error: { code: 'SHIFT_INVALID', message: 'Invalid shift' } });
     });
 });
