@@ -42,6 +42,11 @@ test('native runner keeps secrets out of argv and binds all three persistent fau
     /id: sign-in-identifier[\s\S]*?inputText: \$\{MAESTRO_E2E_IDENTIFIER\}[\s\S]*?- hideKeyboard[\s\S]*?id: sign-in-password/,
     /id: sign-in-password[\s\S]*?inputText: \$\{MAESTRO_E2E_PASSWORD\}[\s\S]*?- hideKeyboard[\s\S]*?id: sign-in-submit/,
   ]) assert.match(offlineFlow, sequence);
+  assert.match(
+    offlineFlow,
+    /id: meter-input[\s\S]*?inputText: \$\{MAESTRO_E2E_METER_READING\}[\s\S]*?- hideKeyboard[\s\S]*?id: add-evidence/,
+    'the numeric keyboard must be dismissed before Maestro scrolls to photo evidence',
+  );
 });
 
 test('parent lifecycle owns exact simulator and generated CNG cleanup before run-root removal', () => {
