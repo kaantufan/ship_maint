@@ -453,9 +453,15 @@ run_maestro() {
       "$adb_binary" -s "$serial" shell rm -f /sdcard/neryth-maestro-failure.xml \
         >>"$native_dir/android-cleanup.log" 2>&1 || true
     fi
-    "$adb_binary" -s "$serial" logcat -d -t 2000 \
-      'ReactNativeJS:E' 'ReactNative:W' '*:S' \
-      >"$native_dir/android-failure-logcat.raw.log" 2>>"$native_dir/android-cleanup.log" || true
+    if ! "$adb_binary" -s "$serial" logcat -d -t 4000 \
+        2>>"$native_dir/android-cleanup.log" \
+        | tail -c 4194304 >"$native_dir/android-failure-logcat.raw.log"; then
+      printf 'NERYTH_MOBILE_LOGCAT_CAPTURE_FAILED\n' \
+        >"$native_dir/android-failure-logcat.raw.log"
+    elif [[ ! -s "$native_dir/android-failure-logcat.raw.log" ]]; then
+      printf 'NERYTH_MOBILE_LOGCAT_NO_MATCH\n' \
+        >"$native_dir/android-failure-logcat.raw.log"
+    fi
     printf 'Android Maestro %s failed; bounded log tail follows\n' "$stage" >&2
     tail -c 4194304 "$native_dir/maestro-android-$stage.raw.log" >&2 || true
     return 1
