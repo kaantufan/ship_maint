@@ -923,6 +923,48 @@ describe('completeWorkOrder', () => {
 });
 
 describe('work-order checklist execution boundary', () => {
+    it('adds a checklist item only after revalidating the live technician assignment', async () => {
+        const db = createMockDb();
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({
+            status: 'IN_PROGRESS',
+            facilityId: 'facility-1',
+        }));
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+        db.user.findFirst.mockResolvedValue({
+            id: 'technician-1',
+            name: 'Live technician',
+            role: UserRole.TECHNICIAN,
+            isActive: true,
+            deletedAt: null,
+        });
+        db.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+        db.workOrderChecklist.findFirst.mockResolvedValue({ sortOrder: 2 });
+        db.workOrderChecklist.create.mockResolvedValue({ id: 'checklist-3', sortOrder: 3 });
+        const technician = {
+            id: 'technician-1',
+            companyId: 'company-1',
+            role: UserRole.TECHNICIAN,
+        };
+
+        await expect(addWorkOrderChecklistItem(db, 'wo-1', 'Verify relief valve', technician))
+            .resolves.toEqual({ id: 'checklist-3', sortOrder: 3 });
+
+        expect(db.facilityAssignment.findFirst).toHaveBeenCalledWith({
+            where: {
+                companyId: 'company-1', facilityId: 'facility-1', userId: 'technician-1',
+            },
+            select: { id: true },
+        });
+        expect(db.workOrderChecklist.create).toHaveBeenCalledWith({
+            data: {
+                description: 'Verify relief valve',
+                sortOrder: 3,
+                workOrderId: 'wo-1',
+                companyId: 'company-1',
+            },
+        });
+    });
+
     it('does not add a checklist item after a work order is completed', async () => {
         const db = createMockDb();
         db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({

@@ -1243,6 +1243,31 @@ describe('Admin Routes', () => {
             }));
         });
 
+        it('fails closed before DNS verification when the ownership challenge has expired', async () => {
+            mockPrisma.tenantDomain.findUnique.mockResolvedValue({
+                id: 'dom-expired', domain: 'maintenance.acme.com', companyId: 't-1', verified: false,
+                challengeHash: digestOwnershipChallenge('challenge-token', 't-1', 'maintenance.acme.com'),
+                challengeExpiresAt: new Date(Date.now() - 1_000),
+                company: { id: 't-1', isActive: true },
+            });
+            const req = buildAdminReq({
+                method: 'POST', params: { id: 't-1', domainId: 'dom-expired' },
+            });
+            const res = createMockRes();
+
+            await getHandler('post', '/tenants/:id/domains/:domainId/verify')(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('OWNERSHIP_CHALLENGE_EXPIRED');
+            expect(mockResolveCname).not.toHaveBeenCalled();
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    action: 'DOMAIN_VERIFY',
+                    result: { outcome: 'failure', code: 'OWNERSHIP_CHALLENGE_EXPIRED' },
+                }),
+            }));
+        });
+
         it('deletes a domain and persists the audit in the same transaction', async () => {
             mockPrisma.tenantDomain.findUnique.mockResolvedValue({
                 id: 'dom-1', domain: 'maintenance.acme.com', companyId: 't-1', verified: true, isPrimary: false,

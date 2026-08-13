@@ -36,9 +36,10 @@ describe('mobile mutation limiter configuration', () => {
 
   it('limits writes only and keys requests through the normalized IP helper', () => {
     const options = createMobileMutationLimiter(7) as unknown as LimiterOptions;
+    const { skip: shouldSkip } = options;
     expect(options.max).toBe(7);
-    for (const method of ['GET', 'HEAD', 'OPTIONS']) expect(options.skip({ method } as Request)).toBe(true);
-    expect(options.skip({ method: 'POST' } as Request)).toBe(false);
+    for (const method of ['GET', 'HEAD', 'OPTIONS']) expect(shouldSkip({ method } as Request)).toBe(true);
+    expect(shouldSkip({ method: 'POST' } as Request)).toBe(false);
     expect(options.keyGenerator({ ip: '203.0.113.9' } as Request)).toBe('ip:203.0.113.9');
     expect(options.keyGenerator({ socket: { remoteAddress: '2001:db8::9' } } as Request)).toBe('ip:2001:db8::9');
     expect(options.keyGenerator({ socket: {} } as Request)).toBe('ip:unknown');

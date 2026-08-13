@@ -373,6 +373,43 @@ describe('security outbox consumer', () => {
     expect(sendMailMock).not.toHaveBeenCalled();
   });
 
+  it('dead-letters a deactivated recipient for an action event', async () => {
+    const tenant = db({
+      user: { findFirst: vi.fn().mockResolvedValue(activeRecipient({ isActive: false })) },
+    });
+
+    await expect(processSecurityEventOutboxRow(tenant, row(), NOW, () => NOW)).resolves.toBe('dead');
+
+    expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data).toMatchObject({
+      deliveryStatus: NotificationDeliveryStatus.DROPPED,
+      lastError: 'SECURITY_RECIPIENT_UNAVAILABLE',
+    });
+    expect(sendMailMock).not.toHaveBeenCalled();
+  });
+
+  it('dead-letters an invalid opaque session payload before delivery', async () => {
+    const tenant = db({
+      user: { findFirst: vi.fn().mockResolvedValue(activeRecipient()) },
+    });
+
+    await expect(processSecurityEventOutboxRow(tenant, row({
+      eventType: SECURITY_NEW_DEVICE_LOGIN,
+      invitationId: 'bad session id',
+      payload: {
+        sessionId: 'bad session id',
+        deviceType: 'desktop',
+        ipAddress: '203.0.113.10',
+        occurredAt: NOW.toISOString(),
+      },
+    }), NOW, () => NOW)).resolves.toBe('dead');
+
+    expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data).toMatchObject({
+      deliveryStatus: NotificationDeliveryStatus.EXPIRED,
+      lastError: 'SECURITY_ACTION_SUPERSEDED_OR_INVALID',
+    });
+    expect(sendMailMock).not.toHaveBeenCalled();
+  });
+
   it('locks recipient then outbox in order and sends a live device-deletion confirmation', async () => {
     const token = buildSecurityActionToken({
       purpose: 'device-deletion',
@@ -536,6 +573,39 @@ describe('security outbox consumer', () => {
 });
 
 describe('security action confirmation', () => {
+  it('does no persistence work when there are no intent event types to expire', async () => {
+    const updateMany = vi.fn();
+
+    await expireSecurityEventIntentsInTransaction({ notificationOutbox: { updateMany } }, {
+      companyId: 'company-1',
+      recipientId: 'user-1',
+      eventTypes: [],
+      reason: 'IDENTITY_LIFECYCLE_INVALIDATED',
+      now: NOW,
+    });
+
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it('expires one event type without accidentally adding an invitation predicate', async () => {
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+
+    await expireSecurityEventIntentsInTransaction({ notificationOutbox: { updateMany } }, {
+      companyId: 'company-1',
+      recipientId: 'user-1',
+      eventTypes: [SECURITY_PASSWORD_RESET],
+      reason: 'SECURITY_ACTION_SUPERSEDED',
+      now: NOW,
+    });
+
+    expect(updateMany).toHaveBeenCalledTimes(2);
+    expect(updateMany.mock.calls[0][0].where).toMatchObject({
+      companyId: 'company-1',
+      recipientId: 'user-1',
+      eventType: SECURITY_PASSWORD_RESET,
+    });
+    expect(updateMany.mock.calls[0][0].where).not.toHaveProperty('invitationId');
+  });
   it('expires exact sibling intents without stealing a processing lease', async () => {
     const updateMany = vi.fn().mockResolvedValue({ count: 1 });
     await expireSecurityEventIntentsInTransaction({ notificationOutbox: { updateMany } }, {

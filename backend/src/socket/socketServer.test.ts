@@ -221,6 +221,27 @@ describe('disconnectPersonnelSockets', () => {
         expect(socketMocks.publish).not.toHaveBeenCalled();
     });
 
+    it('replaces stale principal indexes when the same socket id is re-authenticated', () => {
+        const socket = createSocket('socket-reused');
+        socketMocks.io.sockets.sockets.set(socket.id, socket);
+        _trackConnectedSocketForTesting(socket as any, authData('old-user'));
+        _trackConnectedSocketForTesting(socket as any, authData('new-user'));
+
+        expect(disconnectPersonnelSockets(
+            'company-1',
+            ['old-user'],
+            'old-principal-revoked',
+        )).toBe(0);
+        expect(socket.disconnect).not.toHaveBeenCalled();
+
+        expect(disconnectPersonnelSockets(
+            'company-1',
+            ['new-user'],
+            'current-principal-revoked',
+        )).toBe(1);
+        expect(socket.disconnect).toHaveBeenCalledWith(true);
+    });
+
     it('closes the middleware-to-connection revocation race with a tombstone', async () => {
         const user = authData('user-race', { verifiedAt: Date.now() - 1_000 });
         const socket = createSocket('socket-race');
@@ -400,6 +421,39 @@ describe('disconnectPersonnelSockets', () => {
         expect(socket.emit).toHaveBeenCalledWith('joined', {
             room: `tenant:company-1:facility:facility-1:wo:${workOrderId}`,
             workOrderId,
+        });
+    });
+
+    it('leaves and untracks the current scoped work-order room explicitly', async () => {
+        const user = authData('user-leave');
+        const socket = createSocket('socket-leave');
+        await authenticateAndConnect(socket, user);
+        const workOrderId = '12111111-1111-4111-8111-111111111111';
+        await socket.handlers.get('join:workorder')!(workOrderId);
+
+        await socket.handlers.get('leave:workorder')!(workOrderId);
+
+        const room = `tenant:company-1:facility:facility-1:wo:${workOrderId}`;
+        expect(socket.leave).toHaveBeenCalledWith(room);
+        expect(socket.emit).toHaveBeenCalledWith('left', { room, workOrderId });
+    });
+
+    it('broadcasts typing only after the current facility-scoped room is reauthorized', async () => {
+        const user = authData('user-typing');
+        const socket = createSocket('socket-typing');
+        await authenticateAndConnect(socket, user);
+        const workOrderId = '13111111-1111-4111-8111-111111111111';
+        await socket.handlers.get('join:workorder')!(workOrderId);
+
+        await socket.handlers.get('comment:typing')!({ workOrderId, isTyping: true });
+
+        const room = `tenant:company-1:facility:facility-1:wo:${workOrderId}`;
+        expect(socket.to).toHaveBeenCalledWith(room);
+        expect(socket.to.mock.results.at(-1)?.value.emit).toHaveBeenCalledWith('user:typing', {
+            workOrderId,
+            userId: 'user-typing',
+            userName: 'user-typing',
+            isTyping: true,
         });
     });
 

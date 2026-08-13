@@ -118,9 +118,9 @@ function processorDatabase(options: { operationOverrides?: Record<string, unknow
         batchOrder: 0,
         batch: { deviceSessionId: 'session-id', authzFingerprint: fingerprint },
         ...options.operationOverrides,
-    });
+    }) as ReturnType<typeof operation> & { attemptCount: number };
     const domain = domainDb({ status: 'OPEN' });
-    const db: Record<string, unknown> = {
+    const db = {
         ...domain,
         mobileSyncOperation: {
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -153,11 +153,12 @@ function processorDatabase(options: { operationOverrides?: Record<string, unknow
         mobileChangeEvent: { create: vi.fn().mockResolvedValue({}) },
         $executeRaw: vi.fn().mockResolvedValue(undefined),
         $queryRaw: vi.fn().mockResolvedValue([{ id: ENTITY_ID, assignedToId: USER_ID, createdById: 'requester-id' }]),
+        $transaction: vi.fn(),
     };
-    db.$transaction = vi.fn(async (work: unknown) => {
+    db.$transaction.mockImplementation(async (work: unknown) => {
         if (options.transactionError !== undefined) throw options.transactionError;
         if (typeof work !== 'function') throw new TypeError('transaction callback required');
-        return (work as (transaction: Record<string, unknown>) => Promise<unknown>)(db);
+        return (work as (transaction: typeof db) => Promise<unknown>)(db);
     });
     return { db, stored, fingerprint };
 }
@@ -343,7 +344,7 @@ describe('mobile durable-sync processor', () => {
     it('revalidates authorization, serializes the parent and atomically applies a claimed operation', async () => {
         const state = processorDatabase();
         const processor = createMobileSyncProcessor({
-            tenantDb: () => state.db,
+            tenantDb: () => state.db as never,
             now: () => new Date('2026-08-12T10:00:00.000Z'),
         });
 
@@ -359,14 +360,14 @@ describe('mobile durable-sync processor', () => {
 
     it('records terminal entity confusion and schedules unexpected failures for retry', async () => {
         const mismatch = processorDatabase({ operationOverrides: { entityType: 'Part' } });
-        const mismatchProcessor = createMobileSyncProcessor({ tenantDb: () => mismatch.db, now: () => new Date('2026-08-12T10:00:00.000Z') });
+        const mismatchProcessor = createMobileSyncProcessor({ tenantDb: () => mismatch.db as never, now: () => new Date('2026-08-12T10:00:00.000Z') });
         await expect(mismatchProcessor.processOperation(COMPANY_ID, 'receipt-id')).resolves.toEqual({ state: 'REJECTED', operationId: 'receipt-id' });
         expect(mismatch.db.activityLog.create).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({ outcome: 'REJECTED', metadata: expect.objectContaining({ errorCode: 'MOBILE_OPERATION_ENTITY_TYPE_MISMATCH' }) }),
         }));
 
         const retry = processorDatabase({ transactionError: { retryAfter: '5' } });
-        const retryProcessor = createMobileSyncProcessor({ tenantDb: () => retry.db, now: () => new Date('2026-08-12T10:00:00.000Z'), random: () => 0.5 });
+        const retryProcessor = createMobileSyncProcessor({ tenantDb: () => retry.db as never, now: () => new Date('2026-08-12T10:00:00.000Z'), random: () => 0.5 });
         await expect(retryProcessor.processOperation(COMPANY_ID, 'receipt-id')).resolves.toEqual({ state: 'RETRYABLE', operationId: 'receipt-id' });
         expect(retry.db.mobileSyncOperation.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
             data: expect.objectContaining({ status: 'RETRYABLE', retryAfterSeconds: 5 }),
@@ -375,7 +376,7 @@ describe('mobile durable-sync processor', () => {
 
     it('processes a durable batch to completion and reports missing batches', async () => {
         const state = processorDatabase();
-        const processor = createMobileSyncProcessor({ tenantDb: () => state.db, now: () => new Date('2026-08-12T10:00:00.000Z'), concurrency: 99 });
+        const processor = createMobileSyncProcessor({ tenantDb: () => state.db as never, now: () => new Date('2026-08-12T10:00:00.000Z'), concurrency: 99 });
         await expect(processor.processBatch(COMPANY_ID, 'batch-id')).resolves.toEqual({ processed: 1, outstanding: 0 });
         expect(state.db.mobileSyncBatch.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
             data: expect.objectContaining({ status: 'COMPLETED' }),
@@ -383,7 +384,7 @@ describe('mobile durable-sync processor', () => {
 
         const missing = processorDatabase();
         missing.db.mobileSyncBatch.findFirst.mockResolvedValue(null);
-        const missingProcessor = createMobileSyncProcessor({ tenantDb: () => missing.db });
+        const missingProcessor = createMobileSyncProcessor({ tenantDb: () => missing.db as never });
         await expect(missingProcessor.processBatch(COMPANY_ID, 'missing')).resolves.toEqual({ processed: 0, missing: true });
     });
 });

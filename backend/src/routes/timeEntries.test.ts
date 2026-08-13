@@ -148,4 +148,22 @@ describe('time-entry route scope propagation', () => {
     expect(res.statusCode).toBe(403);
     expect(res.body.error.code).toBe('FORBIDDEN');
   });
+
+  it.each([
+    ['get', '/work-orders/:id/time-entries', 'getTimeEntriesByWorkOrder'],
+    ['get', '/time-entries/active', 'getActiveTimer'],
+    ['put', '/time-entries/:id', 'getTimeEntryById'],
+    ['delete', '/time-entries/:id', 'deleteTimeEntry'],
+    ['get', '/work-orders/:id/time-entries/costs', 'calculateWorkOrderCosts'],
+    ['post', '/time-entries/:id/stop', 'stopTimer'],
+  ])('maps %s %s live access revocation to forbidden', async (method, path, operation) => {
+    (service[operation as keyof typeof service] as any).mockRejectedValue(new service.TimeEntryAccessError());
+    const req = request({ params: { id: path.includes('work-orders') ? 'wo-1' : 'entry-1' }, query: {} });
+    const res = createMockRes();
+
+    await handler(method, path)(req, res);
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body.error.code).toBe('FORBIDDEN');
+  });
 });

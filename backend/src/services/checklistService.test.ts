@@ -8,7 +8,13 @@ vi.mock('../config/logger', () => ({
   default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-import { listTemplates, submitResponse } from './checklistService';
+import {
+  cloneTemplate,
+  createTemplate,
+  listTemplates,
+  submitResponse,
+  updateTemplate,
+} from './checklistService';
 
 const actor = {
   id: 'technician-1',
@@ -33,6 +39,8 @@ function createDb() {
         facilityId: 'facility-assigned',
         fields: [{ id: 'photo', type: 'PHOTO', label: 'Proof', required: true }],
       }),
+      create: vi.fn().mockResolvedValue({ id: 'template-created' }),
+      update: vi.fn().mockResolvedValue({ id: 'template-updated' }),
     },
     checklistResponse: {
       create: vi.fn().mockResolvedValue({ id: 'response-1' }),
@@ -112,5 +120,43 @@ describe('checklist service facility and completion contract', () => {
     })).rejects.toMatchObject({ code: 'CHECKLIST_RESPONSE_CONFLICT' });
 
     expect(db.checklistResponse.create).not.toHaveBeenCalled();
+  });
+
+  it('creates a tenant-owned global template only after re-reading the live manager role', async () => {
+    const manager = { ...actor, role: UserRole.MANAGER };
+    db.user.findFirst.mockResolvedValue(manager);
+
+    await expect(createTemplate(manager, {
+      name: 'Departure checks',
+      fields: [{ id: 'ready', type: 'YES_NO', label: 'Ready', required: true }],
+    })).resolves.toEqual({ id: 'template-created' });
+
+    expect(db.checklistTemplate.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        name: 'Departure checks', facilityId: null, companyId: 'company-1',
+      }),
+    });
+  });
+
+  it('updates and clones only a template resolved through current facility scope', async () => {
+    const manager = { ...actor, role: UserRole.MANAGER };
+    db.user.findFirst.mockResolvedValue(manager);
+    db.checklistTemplate.findFirst.mockResolvedValue({
+      id: 'template-1', description: 'Safe startup', facilityId: 'facility-assigned', fields: [],
+    });
+
+    await expect(updateTemplate(manager, 'template-1', { name: 'Updated' }))
+      .resolves.toEqual({ id: 'template-updated' });
+    await expect(cloneTemplate(manager, 'template-1', 'Copy'))
+      .resolves.toEqual({ id: 'template-created' });
+
+    expect(db.checklistTemplate.update).toHaveBeenCalledWith({
+      where: { id: 'template-1' }, data: { name: 'Updated' },
+    });
+    expect(db.checklistTemplate.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        name: 'Copy', facilityId: 'facility-assigned', companyId: 'company-1',
+      }),
+    });
   });
 });

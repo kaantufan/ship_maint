@@ -44,6 +44,7 @@ vi.mock('../services/certificateService', async (importOriginal) => {
 
 import router from './certificates';
 import {
+    BusinessRuleError,
     createCertificate,
     deleteCertificate,
     getCertificateById,
@@ -185,6 +186,25 @@ describe('certificate facility isolation', () => {
             lastEndorsement: new Date('2026-06-01T00:00:00.000Z'),
             nextEndorsement: new Date('2026-12-01T00:00:00.000Z'),
         }));
+    });
+
+    it('maps a renewal business-rule conflict without exposing internals', async () => {
+        db.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+        (getCertificateById as any).mockResolvedValue({ id: 'cert-1', facilityId: 'facility-a' });
+        (renewCertificate as any).mockRejectedValue(new BusinessRuleError('Certificate already renewed'));
+        const req = createMockReq({
+            user: createMockUser({ role: UserRole.MANAGER }),
+            params: { id: 'cert-1' },
+            body: { issuedDate: '2026-01-02T00:00:00.000Z', expiryDate: '2027-01-02T00:00:00.000Z' },
+        });
+        const res = createMockRes();
+
+        await handler('post', '/:id/renew')(req, res);
+
+        expect(res.statusCode).toBe(409);
+        expect(res.body.error).toEqual({
+            code: 'CERTIFICATE_RENEWAL_CONFLICT', message: 'Certificate already renewed',
+        });
     });
 });
 

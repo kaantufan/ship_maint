@@ -130,4 +130,27 @@ describe('survey finding routes', () => {
     expect(res.statusCode).toBe(400);
     expect(res.body.error).toEqual({ code: 'FINDING_OWNER_FACILITY_MISMATCH', message: 'Owner mismatch' });
   });
+
+  it.each([
+    ['/:id/findings', createSurveyFinding, 'SURVEY_FINDING_CREATE_FAILED'],
+    ['/:surveyId/findings/:findingId/close', closeSurveyFinding, 'SURVEY_FINDING_CLOSE_FAILED'],
+  ])('maps an unexpected %s failure to a bounded error', async (path, operation, code) => {
+    (operation as any).mockRejectedValue(new Error('private database detail'));
+    const req = createMockReq({
+      user: createMockUser({ id: 'manager-1' }),
+      params: { id: 'survey-1', surveyId: 'survey-1', findingId: 'finding-1' },
+      body: {
+        description: 'Repair', severity: SurveyFindingSeverity.MINOR,
+        dueDate: '2026-09-01', ownerId: 'owner-1', correctiveWorkOrderId: 'wo-1',
+        closureEvidenceDocumentId: 'evidence-1',
+      },
+    });
+    const res = createMockRes();
+
+    await handler(path)(req, res);
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body.error).toEqual(expect.objectContaining({ code }));
+    expect(JSON.stringify(res.body)).not.toContain('private database detail');
+  });
 });
