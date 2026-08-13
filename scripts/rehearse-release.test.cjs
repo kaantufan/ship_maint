@@ -1162,9 +1162,12 @@ test('shared facility selector performs one semantic open action', async () => {
   assert.doesNotMatch(helper, /waitForTimeout|force:\s*true/);
   assert.ok(helper.indexOf("state === 'closed'") < helper.indexOf('await trigger.click()'));
   assert.ok(helper.indexOf('expect.poll') < helper.indexOf('await trigger.click()'));
-  assert.match(helper, /await expect\(trigger\)\.toHaveAttribute\('aria-expanded', 'true'\)/);
-  assert.match(helper, /await expect\(trigger\)\.toHaveAttribute\('data-state', 'open'\)/);
-  assert.ok(helper.indexOf('await expect(listbox).toBeVisible()') < helper.indexOf("toHaveAttribute('aria-expanded', 'true')"));
+  assert.match(helper, /await expect\(listbox\)\.toBeVisible\(\{ timeout: 10_000 \}\)/);
+  assert.match(helper, /toHaveAttribute\('data-state', 'open', \{ timeout: 10_000 \}\)/);
+  assert.match(helper, /toHaveAttribute\('aria-expanded', 'true', \{ timeout: 10_000 \}\)/);
+  assert.match(helper, /await expect\(option\)\.toBeVisible\(\{ timeout: 10_000 \}\)/);
+  assert.match(helper, /toContainText\(fixtureName, \{ timeout: 10_000 \}\)/);
+  assert.ok(helper.indexOf('await expect(listbox).toBeVisible') < helper.indexOf("toHaveAttribute('aria-expanded', 'true',"));
 });
 
 test('API management mutations stay on the authenticated browser cookie origin', async () => {

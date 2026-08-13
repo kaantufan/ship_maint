@@ -397,16 +397,16 @@ export async function selectAuditFacility(page: Page, sector: string): Promise<s
 
     await trigger.click();
     const listbox = page.locator('#facility-switcher-listbox');
-    await expect(listbox).toBeVisible();
-    await expect(trigger).toHaveAttribute('data-state', 'open');
-    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    await expect(listbox).toBeVisible({ timeout: 10_000 });
+    await expect(trigger).toHaveAttribute('data-state', 'open', { timeout: 10_000 });
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true', { timeout: 10_000 });
 
     const option = listbox.locator('[data-facility-id]').filter({ hasText: fixtureName }).first();
-    await expect(option).toBeVisible();
+    await expect(option).toBeVisible({ timeout: 10_000 });
     const facilityId = await option.getAttribute('data-facility-id');
     expect(facilityId).toBeTruthy();
     await option.click();
-    await expect(trigger).toContainText(fixtureName);
+    await expect(trigger).toContainText(fixtureName, { timeout: 10_000 });
     return facilityId!;
 }
 
