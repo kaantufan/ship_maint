@@ -108,6 +108,30 @@ describe('notification preference procurement event coverage', () => {
         }));
     });
 
+    it('excludes malformed preference entries instead of coercing their type fields', async () => {
+        const res = response();
+        await handler('put', '/preferences')({
+            user,
+            body: {
+                preferences: [
+                    { channel: 'IN_APP', type: 'WO_ASSIGNED', enabled: true },
+                    { channel: 'EMAIL', type: { valueOf: () => 'WO_COMPLETED' }, enabled: false },
+                    null,
+                    42,
+                ],
+            },
+        }, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data).toHaveLength(1);
+        expect(res.body.warnings).toEqual([
+            'Invalid preference entry',
+            'Invalid preference entry',
+            'Invalid preference entry',
+        ]);
+        expect(db.notificationPreference.upsert).toHaveBeenCalledTimes(1);
+    });
+
     it('rejects attempts to disable mandatory security delivery without persisting a preference', async () => {
         const res = response();
         await handler('put', '/preferences')({

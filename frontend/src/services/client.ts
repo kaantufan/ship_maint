@@ -4,6 +4,16 @@ import { useFacilityStore } from '../store/facilityStore';
 import { refreshAndHydrateSession, SessionSupersededError } from './sessionRefresh';
 import { assertOnlineForMutation } from '../db/offlinePolicy';
 
+declare module 'axios' {
+    interface AxiosRequestConfig {
+        skipOnlineGuard?: boolean;
+    }
+
+    interface InternalAxiosRequestConfig {
+        skipOnlineGuard?: boolean;
+    }
+}
+
 export const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 
 const api = axios.create({
@@ -17,14 +27,14 @@ const api = axios.create({
 
 // Flag to prevent multiple simultaneous refresh attempts
 let isRefreshing = false;
-let failedQueue: Array<{ resolve: (value?: any) => void; reject: (reason?: any) => void }> = [];
+let failedQueue: Array<{ resolve: (value?: string) => void; reject: (reason?: unknown) => void }> = [];
 
-const processQueue = (error: any, token: string | null = null) => {
+const processQueue = (error: unknown, token: string | null = null) => {
     failedQueue.forEach(({ resolve, reject }) => {
         if (error) {
             reject(error);
         } else {
-            resolve(token);
+            resolve(token ?? undefined);
         }
     });
     failedQueue = [];
@@ -33,7 +43,8 @@ const processQueue = (error: any, token: string | null = null) => {
 // Helper to read a cookie value by name
 export function getCookie(name: string): string | null {
     const match = document.cookie.match(new RegExp('(^| )' + name + '=([^;]+)'));
-    return match ? decodeURIComponent(match[2]) : null;
+    const value = match?.[2];
+    return typeof value === 'string' ? decodeURIComponent(value) : null;
 }
 
 // Request interceptor — send Bearer token + CSRF token
@@ -46,7 +57,7 @@ api.interceptors.request.use(
         // or attempt a mutation. Authentication bootstrap/logout are allowed
         // to reach the server so their existing session handling can decide
         // how to recover locally.
-        const skipOnlineGuard = (config as typeof config & { skipOnlineGuard?: boolean }).skipOnlineGuard;
+        const skipOnlineGuard = config.skipOnlineGuard;
         const authBootstrap = ['/auth/login', '/auth/select-workspace', '/auth/refresh', '/auth/logout']
             .some((path) => config.url?.includes(path));
         if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !skipOnlineGuard && !authBootstrap) {
@@ -90,9 +101,13 @@ api.interceptors.response.use(
         if (response.data?.success === false && response.data?.error) {
             const errObj = response.data.error;
             const message = typeof errObj === 'string' ? errObj : errObj?.message || 'Request failed';
-            const err: any = new Error(message);
-            err.response = response;
-            err.code = typeof errObj === 'object' ? errObj.code : undefined;
+            const err = Object.assign(new Error(message), {
+                response,
+                code: typeof errObj === 'object' && errObj !== null && 'code' in errObj
+                    && typeof errObj.code === 'string'
+                    ? errObj.code
+                    : undefined,
+            });
             return Promise.reject(err);
         }
         return response;

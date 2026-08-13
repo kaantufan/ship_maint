@@ -15,4 +15,17 @@ describe('security email templates', () => {
     expect(rendered.html).not.toContain('<Owner>');
     expect(rendered.text).toContain(textFragment);
   });
+
+  it('fails closed to the security template fallback for malformed scalar payload values', () => {
+    const rendered = renderEmailTemplate('SECURITY_NEW_DEVICE_LOGIN', {
+      userName: { unsafe: 'object' },
+      browser: ['not', 'a', 'string'],
+      occurredAt: { toISOString: 'not-callable' },
+    });
+
+    expect(rendered.html).toContain('Hi there,');
+    expect(rendered.html).toContain('Unknown browser');
+    expect(rendered.html).toContain('Unknown');
+    expect(rendered.html).not.toContain('[object Object]');
+  });
 });

@@ -61,6 +61,20 @@ describe('webhook delivery security and reliability contract', () => {
     expect(JSON.stringify(first)).not.toContain('plain:encrypted-secret');
   });
 
+  it('excludes subscriptions with malformed JSON event lists without blocking valid subscriptions', async () => {
+    mocks.db.webhookSubscription.findMany.mockResolvedValue([
+      { id: 'invalid', url: 'https://hooks.example.test/invalid', secret: 'encrypted-secret', events: { includes: 'work-order.created' } },
+      { id: 'valid', url: 'https://hooks.example.test/valid', secret: 'encrypted-secret', events: ['work-order.created'] },
+    ]);
+
+    await dispatchWebhook('company-1', 'work-order.created', { id: 'wo-1' });
+
+    expect(mocks.enqueueJob).toHaveBeenCalledTimes(1);
+    expect(mocks.enqueueJob).toHaveBeenCalledWith('webhook-delivery', expect.objectContaining({
+      subscriptionId: 'valid',
+    }), expect.any(Object));
+  });
+
   it('retries only transient failures and preserves permanent 4xx as dead-letter candidates', () => {
     expect(isRetryableWebhookFailure({ statusCode: 429 })).toBe(true);
     expect(isRetryableWebhookFailure({ statusCode: 503 })).toBe(true);

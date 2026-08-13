@@ -49,6 +49,34 @@ interface WebhookDeliveryJob {
 
 type WebhookFailure = { statusCode?: number; code?: string };
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isWebhookEventList(value: unknown): value is Array<WebhookEvent | '*'> {
+  return Array.isArray(value) && value.every((event) => (
+    typeof event === 'string'
+    && (event === '*' || new Set<string>(WEBHOOK_EVENTS).has(event))
+  ));
+}
+
+function isWebhookDeliveryJob(value: unknown): value is WebhookDeliveryJob {
+  if (!isRecord(value) || !isRecord(value.payload) || !isRecord(value.payload.data)) return false;
+  return typeof value.companyId === 'string'
+    && typeof value.subscriptionId === 'string'
+    && typeof value.deliveryId === 'string'
+    && typeof value.url === 'string'
+    && typeof value.secret === 'string'
+    && typeof value.attempt === 'number'
+    && typeof value.maxAttempts === 'number'
+    && typeof value.payload.event === 'string'
+    && typeof value.payload.timestamp === 'string';
+}
+
+function webhookJobData(job: WebhookDeliveryJob): Record<string, unknown> {
+  return { ...job };
+}
+
 export function isRetryableWebhookFailure(failure: WebhookFailure): boolean {
   if (typeof failure.statusCode === 'number') return classifyOutboundStatus(failure.statusCode).retryable;
   return new Set(['WEBHOOK_TOTAL_TIMEOUT', 'WEBHOOK_INACTIVITY_TIMEOUT', 'WEBHOOK_NETWORK_ERROR', 'WEBHOOK_RATE_LIMITED', 'WEBHOOK_REMOTE_5XX']).has(failure.code || '');
@@ -66,9 +94,10 @@ export async function dispatchWebhook(companyId: string, event: string, data: Re
     const db = getTenantPrisma(companyId);
     const subscriptions = await db.webhookSubscription.findMany({ where: { isActive: true } });
     const payload: WebhookPayload = { event, timestamp: new Date().toISOString(), data };
-    for (const subscription of subscriptions.filter((item: any) => {
-      const events = item.events as string[];
-      return events.includes(event) || events.includes('*');
+    for (const subscription of subscriptions.filter((item) => {
+      if (!isWebhookEventList(item.events)) return false;
+      const events = item.events;
+      return events.some((subscriptionEvent) => subscriptionEvent === event || subscriptionEvent === '*');
     })) {
       const job: WebhookDeliveryJob = {
         companyId,
@@ -80,7 +109,7 @@ export async function dispatchWebhook(companyId: string, event: string, data: Re
         attempt: 1,
         maxAttempts: 3,
       };
-      await enqueueJob(WEBHOOK_JOB, job as unknown as Record<string, unknown>, { retryLimit: 0 });
+      await enqueueJob(WEBHOOK_JOB, webhookJobData(job), { retryLimit: 0 });
     }
     logger.info('Webhook events dispatched', { event, companyId, subscriptionCount: subscriptions.length });
   } catch (error) {
@@ -93,7 +122,7 @@ async function deadLetter(job: WebhookDeliveryJob, errorCode: string): Promise<s
     ...job,
     errorCode,
     deadLetteredAt: new Date().toISOString(),
-  } as unknown as Record<string, unknown>, { retryLimit: 0 });
+  }, { retryLimit: 0 });
 }
 
 async function recordFailure(job: WebhookDeliveryJob, failure: WebhookFailure): Promise<void> {
@@ -107,7 +136,7 @@ async function recordFailure(job: WebhookDeliveryJob, failure: WebhookFailure): 
 
   if (retryable && job.attempt < job.maxAttempts && failCount < 5) {
     const delaySeconds = [5, 30, 120][job.attempt - 1] || 120;
-    await enqueueJob(WEBHOOK_JOB, { ...job, attempt: job.attempt + 1 } as unknown as Record<string, unknown>, {
+    await enqueueJob(WEBHOOK_JOB, webhookJobData({ ...job, attempt: job.attempt + 1 }), {
       retryLimit: 0,
       startAfter: new Date(Date.now() + delaySeconds * 1000),
     });
@@ -193,9 +222,9 @@ export async function replayDeadLetter(companyId: string, subscriptionId: string
   if (!subscription) throw new Error('WEBHOOK_NOT_FOUND');
   const archived = await boss.getJobById<WebhookDeliveryJob>(WEBHOOK_DEAD_LETTER_JOB, deadLetterId);
   const data = archived?.data;
-  if (!data || data.companyId !== companyId || data.subscriptionId !== subscriptionId) throw new Error('WEBHOOK_DEAD_LETTER_NOT_FOUND');
+  if (!isWebhookDeliveryJob(data) || data.companyId !== companyId || data.subscriptionId !== subscriptionId) throw new Error('WEBHOOK_DEAD_LETTER_NOT_FOUND');
   const replay: WebhookDeliveryJob = { ...data, url: subscription.url, secret: subscription.secret, attempt: 1 };
-  const jobId = await enqueueJob(WEBHOOK_JOB, replay as unknown as Record<string, unknown>, { retryLimit: 0 });
+  const jobId = await enqueueJob(WEBHOOK_JOB, webhookJobData(replay), { retryLimit: 0 });
   if (!jobId) throw new Error('WEBHOOK_QUEUE_UNAVAILABLE');
   logger.info('Webhook dead letter replayed', { companyId, subscriptionId, deliveryId: replay.deliveryId, deadLetterId, jobId });
   return { jobId, deliveryId: replay.deliveryId };

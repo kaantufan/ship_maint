@@ -50,6 +50,27 @@ const EMAIL_DEFAULT_ENABLED = new Set<string>([
 
 type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 type Channel = (typeof CHANNELS)[number];
+type NotificationPreferenceInput = {
+    channel: string;
+    type: string;
+    enabled: unknown;
+};
+type NotificationPreferenceResult = {
+    id: string;
+    channel: string;
+    type: string;
+    enabled: boolean;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isNotificationPreferenceInput(value: unknown): value is NotificationPreferenceInput {
+    return isRecord(value)
+        && typeof value.channel === 'string'
+        && typeof value.type === 'string';
+}
 
 /**
  * Build the default preferences set for a user.
@@ -126,10 +147,10 @@ router.put('/preferences', authenticate, async (req: Request, res: Response) => 
             return;
         }
 
-        if (preferences.some((preference) => (
-            preference
-            && typeof preference === 'object'
-            && SECURITY_EVENT_TYPES.includes((preference as { type?: any }).type)
+        if (preferences.some((preference: unknown) => (
+            isRecord(preference)
+            && typeof preference.type === 'string'
+            && new Set<string>(SECURITY_EVENT_TYPES).has(preference.type)
         ))) {
             res.status(400).json({
                 error: {
@@ -143,10 +164,14 @@ router.put('/preferences', authenticate, async (req: Request, res: Response) => 
         // Validate and upsert each preference
         const validTypes = new Set<string>(NOTIFICATION_TYPES);
         const validChannels = new Set<string>(CHANNELS);
-        const results: any[] = [];
+        const results: NotificationPreferenceResult[] = [];
         const errors: string[] = [];
 
         for (const pref of preferences) {
+            if (!isNotificationPreferenceInput(pref)) {
+                errors.push('Invalid preference entry');
+                continue;
+            }
             const { channel, type, enabled } = pref;
 
             if (!validChannels.has(channel)) {

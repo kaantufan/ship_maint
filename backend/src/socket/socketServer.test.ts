@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
 import type { SocketAuthData } from './middleware/socketAuth';
+import type { CommentWithUser } from '../services/workOrderCommentService';
 
 const socketMocks = vi.hoisted(() => ({
     io: {
@@ -65,6 +66,7 @@ vi.mock('../config/logger', () => ({
 import {
     _sweepExpiredSocketsForTesting,
     _trackConnectedSocketForTesting,
+    broadcastComment,
     disconnectPersonnelSockets,
     getTotalConnectedSockets,
     initSocketServer,
@@ -505,5 +507,49 @@ describe('disconnectPersonnelSockets', () => {
             },
         });
         expect(socketMocks.legacyCreateComment).not.toHaveBeenCalled();
+    });
+
+    it('preserves exact comment and deletion discriminants for REST broadcasts', () => {
+        const deleted: { id: string; isDeleted: true } = { id: 'comment-deleted', isDeleted: true };
+        const updated: CommentWithUser & { isUpdate: true } = {
+            id: 'comment-updated',
+            companyId: 'company-1',
+            workOrderId: '55555555-5555-4555-8555-555555555555',
+            userId: 'user-comment',
+            content: 'updated',
+            attachments: [],
+            createdAt: new Date(),
+            updatedAt: new Date(),
+            isUpdate: true,
+            user: { id: 'user-comment', name: 'Commenter', email: 'commenter@test.com' },
+        };
+
+        broadcastComment('company-1', 'facility-1', updated.workOrderId, updated);
+        broadcastComment('company-1', 'facility-1', updated.workOrderId, deleted);
+
+        expect(socketMocks.io.to).toHaveBeenCalledWith(
+            'tenant:company-1:facility:facility-1:wo:55555555-5555-4555-8555-555555555555',
+        );
+        expect(socketMocks.io.to.mock.results.at(-1)?.value.emit).toHaveBeenCalledWith('comment:new', deleted);
+    });
+
+    it('rejects malformed comment attachment payloads before the locked write', async () => {
+        const user = authData('user-invalid-comment');
+        const socket = createSocket('socket-invalid-comment');
+        await authenticateAndConnect(socket, user);
+        const workOrderId = '44444444-4444-4444-8444-444444444444';
+        await socket.handlers.get('join:workorder')!(workOrderId);
+
+        await socket.handlers.get('comment:send')!({
+            workOrderId,
+            content: 'must not coerce attachment input',
+            attachments: [{ url: '/safe', type: ['not-a-string'], name: 'attachment' }],
+        });
+
+        expect(socket.emit).toHaveBeenCalledWith('error', {
+            code: 'INVALID_PAYLOAD',
+            message: 'Invalid comment payload',
+        });
+        expect(socketMocks.withLockedWorkOrderAccess).not.toHaveBeenCalled();
     });
 });

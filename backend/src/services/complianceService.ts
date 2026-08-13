@@ -1,5 +1,6 @@
 import { getTenantPrisma } from '../config/tenantPrisma';
 import type { TenantPrismaClient } from '../config/tenantPrisma';
+import type { Prisma } from '@prisma/client';
 import logger from '../config/logger';
 
 export type CheckStatus = 'not_assessed' | 'compliant' | 'non_compliant' | 'partially_compliant' | 'not_applicable';
@@ -58,6 +59,48 @@ export interface UpdateCheckInput {
   nextReviewDate?: Date;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasCleanEvidence(value: unknown): boolean {
+  return isRecord(value)
+    && typeof value.evidenceDocumentId === 'string'
+    && isRecord(value.evidenceDocument)
+    && value.evidenceDocument.malwareScanStatus === 'CLEAN';
+}
+
+function toComplianceCheckSummary(value: unknown): ComplianceCheckSummary[] {
+  if (!isRecord(value)
+    || typeof value.id !== 'string'
+    || typeof value.requirement !== 'string'
+    || typeof value.status !== 'string'
+    || !isCheckStatus(value.status)
+    || typeof value.priority !== 'string'
+    || typeof value.facilityId !== 'string'
+    || typeof value.sectionId !== 'string') return [];
+
+  return [{
+    id: value.id,
+    requirement: value.requirement,
+    evidence: typeof value.evidence === 'string' ? value.evidence : null,
+    status: value.status,
+    assessedDate: value.assessedDate instanceof Date ? value.assessedDate : null,
+    assessedBy: typeof value.assessedBy === 'string' ? value.assessedBy : null,
+    nextReviewDate: value.nextReviewDate instanceof Date ? value.nextReviewDate : null,
+    documentUrl: typeof value.documentUrl === 'string' ? value.documentUrl : null,
+    evidenceDocumentId: typeof value.evidenceDocumentId === 'string' ? value.evidenceDocumentId : null,
+    notes: typeof value.notes === 'string' ? value.notes : null,
+    priority: value.priority,
+    facilityId: value.facilityId,
+    sectionId: value.sectionId,
+  }];
+}
+
+function isCheckStatus(value: string): value is CheckStatus {
+  return ['not_assessed', 'compliant', 'non_compliant', 'partially_compliant', 'not_applicable'].includes(value);
+}
+
 export class ComplianceEvidenceError extends Error {
   constructor(
     public readonly code: string,
@@ -112,13 +155,9 @@ export async function listFrameworks(
       fw.sections.forEach(section => {
         if (facilityId && 'checks' in section && Array.isArray(section.checks)) {
           totalChecks += section.checks.length;
-          compliantChecks += section.checks.filter((c: any) =>
+          compliantChecks += section.checks.filter((c) =>
             c.status === 'not_applicable'
-            || (
-              c.status === 'compliant'
-              && c.evidenceDocumentId
-              && c.evidenceDocument?.malwareScanStatus === 'CLEAN'
-            )
+            || c.status === 'compliant' && hasCleanEvidence(c)
           ).length;
         } else {
           totalChecks += section._count.checks;
@@ -197,8 +236,8 @@ export async function getFrameworkSections(
 
     // First pass: create all nodes
     allSections.forEach(section => {
-      const checks = facilityId && 'checks' in section && Array.isArray((section as any).checks)
-        ? (section as any).checks as ComplianceCheckSummary[]
+      const checks = facilityId && 'checks' in section && Array.isArray(section.checks)
+        ? section.checks.flatMap(toComplianceCheckSummary)
         : [];
 
       sectionMap.set(section.id, {
@@ -334,7 +373,7 @@ export async function updateCheckStatus(
       verifiedEvidenceDocumentId = evidenceDocument.id;
     }
 
-    const updateData: any = {
+    const updateData: Prisma.ComplianceCheckUncheckedUpdateInput = {
       status: data.status,
       updatedAt: new Date()
     };

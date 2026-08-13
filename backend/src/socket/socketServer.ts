@@ -17,6 +17,7 @@ import {
 import logger from '../config/logger';
 import { UserRole } from '@prisma/client';
 import { ForbiddenError, HttpError } from '../utils/errors';
+import type { CommentWithUser } from '../services/workOrderCommentService';
 import {
     onRemoteSocketRevocation,
     publishUserSocketRevocation,
@@ -34,6 +35,26 @@ const sessionSockets = new Map<string, Set<string>>();
 // Room tracking is keyed by the complete tenant + facility + work-order scope.
 const workOrderRooms = new Map<string, Set<string>>();
 const socketWorkOrderRooms = new Map<string, Set<string>>();
+
+export type WorkOrderCommentRealtimeEvent = CommentWithUser
+    | { id: string; isDeleted?: true; isUpdate?: true };
+
+type CommentAttachment = { url: string; type: string; name: string };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isCommentAttachment(value: unknown): value is CommentAttachment {
+    return isRecord(value)
+        && typeof value.url === 'string'
+        && typeof value.type === 'string'
+        && typeof value.name === 'string';
+}
+
+function isCommentAttachmentList(value: unknown): value is CommentAttachment[] | undefined {
+    return value === undefined || (Array.isArray(value) && value.every(isCommentAttachment));
+}
 
 function userRoomName(companyId: string, userId: string): string {
     return `tenant:${companyId}:user:${userId}`;
@@ -338,7 +359,7 @@ async function requireCurrentSocketUser(
         if (socket.connected && connectedUsers.has(socket.id)) {
             revokeSocket(
                 socket,
-                (error as { code?: string })?.code === 'REVOCATION_STORE_UNAVAILABLE'
+                (isRecord(error) && error.code === 'REVOCATION_STORE_UNAVAILABLE')
                     ? 'realtime-unavailable'
                     : 'authorization-check-failed',
             );
@@ -478,7 +499,7 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
             next();
         } catch (error) {
             logger.error('Socket authentication error', { error });
-            if ((error as { code?: string })?.code === 'REVOCATION_STORE_UNAVAILABLE') {
+            if (isRecord(error) && error.code === 'REVOCATION_STORE_UNAVAILABLE') {
                 return next(new Error('REALTIME_UNAVAILABLE'));
             }
             next(new Error('Authentication error'));
@@ -608,7 +629,7 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
         socket.on('comment:typing', async (data: { workOrderId: string; isTyping: boolean }) => {
             if (!consumeEventBudget('comment:typing', 30, 5_000)) return;
             if (
-                !data
+                !isRecord(data)
                 || typeof data.workOrderId !== 'string'
                 || !WORK_ORDER_ID_PATTERN.test(data.workOrderId)
                 || typeof data.isTyping !== 'boolean'
@@ -651,22 +672,22 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
         });
 
         // Send comment (REST API is preferred, but this handles real-time)
-        socket.on('comment:send', async (data: {
-            workOrderId: string;
-            content: string;
-            attachments?: Array<{ url: string; type: string; name: string }>;
-        }) => {
+        socket.on('comment:send', async (data: unknown) => {
             if (!consumeEventBudget('comment:send', 10, 60_000)) return;
-            if (
-                !data
-                || typeof data.workOrderId !== 'string'
-                || !WORK_ORDER_ID_PATTERN.test(data.workOrderId)
-                || typeof data.content !== 'string'
-            ) {
+            if (!isRecord(data)) {
                 socket.emit('error', { code: 'INVALID_PAYLOAD', message: 'Invalid comment payload' });
                 return;
             }
             const { workOrderId, content, attachments } = data;
+            if (
+                typeof workOrderId !== 'string'
+                || !WORK_ORDER_ID_PATTERN.test(workOrderId)
+                || typeof content !== 'string'
+                || !isCommentAttachmentList(attachments)
+            ) {
+                socket.emit('error', { code: 'INVALID_PAYLOAD', message: 'Invalid comment payload' });
+                return;
+            }
 
             const currentUser = await requireCurrentSocketUser(socket);
             if (!currentUser) return;
@@ -737,11 +758,13 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
                     },
                 );
 
-                const commentPayload = {
+                const commentPayload: CommentWithUser = {
                     ...locked.comment,
+                    userId: locked.actor.id,
                     user: {
                         id: locked.actor.id,
-                        name: locked.actor.name
+                        name: locked.actor.name,
+                        email: locked.comment.user?.email ?? '',
                     }
                 };
 
@@ -780,7 +803,7 @@ export const broadcastComment = (
     companyId: string,
     facilityId: string,
     workOrderId: string,
-    comment: any,
+    comment: WorkOrderCommentRealtimeEvent,
 ): void => {
     if (!io) return;
 

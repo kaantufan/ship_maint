@@ -76,7 +76,7 @@ export const authAPI = {
         return data;
     },
     register: async (payload: RegistrationRequest) => {
-        const { data } = await api.post('/register', payload, { skipOnlineGuard: true } as any);
+        const { data } = await api.post('/register', payload, { skipOnlineGuard: true });
         return data;
     },
     selectWorkspace: async (
@@ -108,7 +108,7 @@ export const authAPI = {
         const { data } = await api.get('/auth/me');
         return data;
     },
-    getMyMaintenance: async (params?: Record<string, any>) => {
+    getMyMaintenance: async (params?: Record<string, unknown>) => {
         const stringParams = params ? Object.fromEntries(
             Object.entries(params).map(([k, v]) => [k, String(v)])
         ) : undefined;
