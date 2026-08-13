@@ -321,7 +321,10 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
             authValue: cached.persistedAuth,
             greetingKey: postLoginGreetingStorageKey(cached.principal),
         });
-        await page.goto('/dashboard');
+        // Cached sessions already have an authenticated principal snapshot.
+        // Do not spend the whole test budget waiting for unrelated late asset
+        // load events; route-level helpers assert their own durable UI state.
+        await page.goto('/dashboard', { waitUntil: 'domcontentloaded', timeout: 10_000 });
         await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
         await suppressPostLoginGreeting(page, cached.principal);
         return { principal: cached.principal, accessToken: cached.accessToken };

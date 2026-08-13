@@ -1263,6 +1263,7 @@ test('real login cache waits for authenticated persisted principal without stori
     source.indexOf('export async function selectAuditFacility'),
   );
   assert.match(source, /readPersistedAuthenticatedPrincipal/);
+  assert.match(source, /page\.goto\('\/dashboard', \{ waitUntil: 'domcontentloaded', timeout: 10_000 \}\)/);
   assert.match(source, /isAuthenticated[\s\S]*state\.user\?\.id[\s\S]*state\.user\?\.companyId/);
   assert.match(source, /['"]token['"][\s\S]*['"]refreshToken['"]/);
   assert.ok(
