@@ -538,8 +538,20 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
         await expect(page.getByRole('main')).toBeVisible();
         for (const width of [360, 390, 768, 1440]) {
             await test.step(`cp4-responsive:${width}`, async () => {
-                await page.setViewportSize({ width, height: 900 });
+                // Apply the reduced-motion contract before crossing a responsive
+                // breakpoint. Otherwise the desktop-to-mobile resize can start
+                // the normal layout transitions and axe may inspect an
+                // intermediate compositor frame rather than the settled shell.
                 await page.emulateMedia({ reducedMotion: 'reduce' });
+                await page.setViewportSize({ width, height: 900 });
+                await page.evaluate(() => new Promise<void>((resolve) => {
+                    window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
+                }));
+                await expect.poll(async () => page.evaluate(() => (
+                    document.getAnimations().filter((animation) => animation.playState === 'running').length
+                )), {
+                    message: `responsive layout still animating at ${width}px`,
+                }).toBe(0);
                 await expect.poll(async () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
                 await assertSemanticLinks(page);
                 const buttons = await page.locator('button:visible').evaluateAll((elements) => elements.map((element) => {

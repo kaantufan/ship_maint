@@ -1070,7 +1070,10 @@ test('CP4 responsive audit reuses one authenticated dashboard across named break
   const loop = flow.slice(loopStart);
   assert.match(loop, /test\.step\(`cp4-responsive:\$\{width\}`/);
   assert.doesNotMatch(loop, /page\.goto|dismissOnboardingTour/);
-  assert.match(loop, /setViewportSize[\s\S]*emulateMedia[\s\S]*assertSemanticLinks[\s\S]*scanA11y/);
+  assert.match(
+    loop,
+    /emulateMedia[\s\S]*setViewportSize[\s\S]*document\.getAnimations\(\)[\s\S]*assertSemanticLinks[\s\S]*scanA11y/,
+  );
 });
 
 test('accessibility route matrix reuses one authenticated browser session', async () => {
