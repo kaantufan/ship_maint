@@ -10,17 +10,18 @@ const repoRoot = fs.existsSync(path.join(process.cwd(), 'frontend'))
   ? process.cwd()
   : path.resolve(process.cwd(), '../..');
 const notificationId = process.env.E2E_NOTIFICATION_ID ?? '';
+const materialRequestId = process.env.E2E_CP4_REQUEST_ID ?? '';
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-const fixture = { notificationId };
+const fixture = { notificationId, materialRequestId };
 
 function requireNotificationReportEnvironment(): void {
   requireGuardedAuditEnvironment();
   if (!TEST_USERS.admin.email || !TEST_USERS.admin.password) {
     throw new Error('Notification/report browser evidence requires disposable admin credentials.');
   }
-  if (!UUID_PATTERN.test(fixture.notificationId)) {
-    throw new Error('Notification/report browser evidence requires an exact disposable notification UUID.');
+  if (!UUID_PATTERN.test(fixture.notificationId) || !UUID_PATTERN.test(fixture.materialRequestId)) {
+    throw new Error('Notification/report browser evidence requires exact disposable notification and material-request UUIDs.');
   }
 }
 
@@ -63,11 +64,17 @@ test.describe('notification and report lifecycle', () => {
       const listPayload = await listResponse.json() as { data?: unknown };
       expect(listResponse.status(), 'Notification list must authorize the exact browser principal').toBe(200);
       expect(Array.isArray(listPayload.data), 'Notification list response must preserve its bounded array contract').toBe(true);
-      const listData = listPayload.data as Array<{ id?: unknown }>;
-      expect(
-        listData.some((notification) => notification.id === fixture.notificationId),
-        'Exact disposable admin notification evidence is missing',
-      ).toBe(true);
+      const listData = listPayload.data as Array<{
+        id?: unknown;
+        title?: unknown;
+        metadata?: { actionUrl?: unknown } | null;
+      }>;
+      const seededNotification = listData.find((notification) => notification.id === fixture.notificationId);
+      expect(seededNotification, 'Exact disposable admin notification evidence is missing').toBeDefined();
+      expect(seededNotification?.metadata?.actionUrl).toBe(`/material-requests/${fixture.materialRequestId}`);
+      if (!seededNotification || typeof seededNotification.title !== 'string') {
+        throw new Error('Exact disposable admin notification title is missing or invalid.');
+      }
       const notificationRows = page.locator('[role="listitem"][data-notification-id]');
       const notificationIds = await notificationRows.evaluateAll((rows) => (
         rows.map((row) => row.getAttribute('data-notification-id'))
@@ -77,13 +84,17 @@ test.describe('notification and report lifecycle', () => {
         `[role="listitem"][data-notification-id="${fixture.notificationId}"]`,
       );
       await expect(notificationRow).toBeVisible();
+      const actionButton = notificationRow.getByRole('button', { name: seededNotification.title, exact: true });
+      await expect(actionButton).toBeVisible();
 
-      const authorizationResponse = page.waitForResponse((response) => (
-        new URL(response.url()).pathname === `/api/notifications/${fixture.notificationId}/authorize-action`
-        && response.request().method() === 'POST'
-      ));
-      await notificationRow.locator('button').first().click();
-      const actionResponse = await authorizationResponse;
+      const actionResponse = await test.step('exact-notification-authorize-request', async () => {
+        const authorizationResponse = page.waitForResponse((response) => (
+          new URL(response.url()).pathname === `/api/notifications/${fixture.notificationId}/authorize-action`
+          && response.request().method() === 'POST'
+        ));
+        await actionButton.click();
+        return authorizationResponse;
+      });
       expect([200, 403, 404, 422]).toContain(actionResponse.status());
       const actionBody = await actionResponse.json();
       if (actionResponse.ok()) {
