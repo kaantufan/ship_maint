@@ -593,9 +593,9 @@ if [[ "$native_mode" == 1 ]]; then
   fi
   phase='native-device'
   if [[ "$native_platform" == 'IOS_SIMULATOR' ]]; then
-    "$script_dir/run-ios-simulator.sh"
+    "$script_dir/run-ios-simulator.sh" >>"$backend_log" 2>&1
   else
-    "$script_dir/run-android-emulator.sh"
+    "$script_dir/run-android-emulator.sh" >>"$backend_log" 2>&1
   fi
   phase='native-ui-applied'
   npm --prefix backend run --silent mobile:e2e:fixture:verify-native >"$native_db_verification"

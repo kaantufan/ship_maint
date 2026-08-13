@@ -37,11 +37,11 @@ test('native runner keeps secrets out of argv and binds all three persistent fau
     relaunchFlow.indexOf('text: Load embedded bundle') < relaunchFlow.indexOf('id: secure-unlock-action'),
     'a cold relaunch must reload the retained embedded bundle before recovery assertions',
   );
-  assert.equal(
-    offlineFlow.split('- hideKeyboard').length - 1,
-    3,
-    'each credential field must dismiss the keyboard before locating the next bounded control',
-  );
+  for (const sequence of [
+    /id: sign-in-workspace[\s\S]*?inputText: \$\{MAESTRO_E2E_WORKSPACE\}[\s\S]*?- hideKeyboard[\s\S]*?id: sign-in-identifier/,
+    /id: sign-in-identifier[\s\S]*?inputText: \$\{MAESTRO_E2E_IDENTIFIER\}[\s\S]*?- hideKeyboard[\s\S]*?id: sign-in-password/,
+    /id: sign-in-password[\s\S]*?inputText: \$\{MAESTRO_E2E_PASSWORD\}[\s\S]*?- hideKeyboard[\s\S]*?id: sign-in-submit/,
+  ]) assert.match(offlineFlow, sequence);
 });
 
 test('parent lifecycle owns exact simulator and generated CNG cleanup before run-root removal', () => {
@@ -91,6 +91,11 @@ test('parent pins audited disposable images and cleanup supports empty secret ar
     runner,
     /android-emulator-control\.mjs" cleanup "\$android_emulator_identity"[\s\S]{0,160}2>>"\$backend_log"/,
   );
+  assert.match(runner, /run-android-emulator\.sh" >>"\$backend_log" 2>&1/);
+  assert.match(runner, /run-ios-simulator\.sh" >>"\$backend_log" 2>&1/);
+  const androidRunner = read('scripts/mobile-e2e/run-android-emulator.sh');
+  assert.equal(androidRunner.split("run_android_logged_step '").length - 1, 4);
+  assert.match(androidRunner, /tail -c 4194304 "\$log" >&2/);
 });
 
 test('parent selects exactly one native platform and cleans Android ownership before removing the run root', () => {

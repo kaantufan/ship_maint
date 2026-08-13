@@ -183,6 +183,17 @@ phase_failpoint() {
   fi
 }
 
+run_android_logged_step() {
+  local label="$1" log="$2"
+  shift 2
+  if "$@" >"$log" 2>&1; then
+    return 0
+  fi
+  printf 'Android %s failed; bounded log tail follows\n' "$label" >&2
+  tail -c 4194304 "$log" >&2 || true
+  mobile_e2e_die "Android $label failed"
+}
+
 ca_fingerprint="$(openssl x509 -in "$NERYTH_MOBILE_E2E_CA_CERT_FILE" -noout -fingerprint -sha256 \
   | sed 's/^sha256 Fingerprint=//I;s/://g' | tr '[:upper:]' '[:lower:]')"
 [[ "$ca_fingerprint" =~ ^[0-9a-f]{64}$ ]] || mobile_e2e_die 'Android E2E CA fingerprint is invalid'
@@ -196,11 +207,9 @@ export EXPO_PUBLIC_NERYTH_ANDROID_E2E_EMBEDDED_DEBUG='NERYTH_DISPOSABLE_ANDROID_
 export NERYTH_MOBILE_E2E_ANDROID_CA_SENTINEL='NERYTH_DISPOSABLE_ANDROID_API36_CA'
 export NERYTH_MOBILE_E2E_ANDROID_BUNDLE_SENTINEL='NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE_BUILD'
 
-(
-  cd "$repository_root/mobile"
-  EXPO_NO_GIT_STATUS=1 npx expo prebuild --clean --platform android --no-install \
-    >"$native_dir/android-debug-prebuild.log" 2>&1
-)
+run_android_logged_step 'Debug CNG prebuild' "$native_dir/android-debug-prebuild.log" \
+  /bin/bash -c 'cd "$1" && EXPO_NO_GIT_STATUS=1 npx expo prebuild --clean --platform android --no-install' \
+  _ "$repository_root/mobile"
 node "$script_dir/android-build-control.mjs" bind-build-target \
   "$repository_root/mobile/android/app/build.gradle" \
   "$repository_root" "$NERYTH_MOBILE_E2E_RUN_ROOT" "$NERYTH_MOBILE_E2E_RUN_NONCE" \
@@ -229,11 +238,9 @@ phase_failpoint after-android-cng
 
 NODE_BINARY="$(command -v node)"
 export NODE_BINARY
-(
-  cd "$repository_root/mobile/android"
-  ./gradlew --no-daemon --stacktrace -PreactNativeArchitectures=arm64-v8a \
-    app:assembleDebug >"$native_dir/android-debug-gradle.log" 2>&1
-)
+run_android_logged_step 'Debug Gradle build' "$native_dir/android-debug-gradle.log" \
+  /bin/bash -c 'cd "$1" && ./gradlew --no-daemon --stacktrace -PreactNativeArchitectures=arm64-v8a app:assembleDebug' \
+  _ "$repository_root/mobile/android"
 debug_apk_source="$repository_root/mobile/android/app/build/outputs/apk/debug/app-debug.apk"
 debug_apk="$native_dir/neryth-debug.apk"
 [[ -f "$debug_apk_source" && ! -L "$debug_apk_source" ]] || mobile_e2e_die 'Android Debug APK is missing'
@@ -260,11 +267,9 @@ unset EXPO_PUBLIC_NERYTH_E2E_SENTINEL EXPO_PUBLIC_NERYTH_E2E_SIMULATOR_UNLOCK
 unset EXPO_PUBLIC_NERYTH_ANDROID_E2E_EMBEDDED_DEBUG
 unset NERYTH_MOBILE_E2E_ANDROID_CA_SENTINEL NERYTH_MOBILE_E2E_ANDROID_BUNDLE_SENTINEL
 unset NERYTH_MOBILE_E2E_CA_CERT_FILE
-(
-  cd "$repository_root/mobile"
-  NODE_ENV=production EXPO_NO_GIT_STATUS=1 npx expo prebuild --clean --platform android --no-install \
-    >"$native_dir/android-release-prebuild.log" 2>&1
-)
+run_android_logged_step 'Release CNG prebuild' "$native_dir/android-release-prebuild.log" \
+  /bin/bash -c 'cd "$1" && NODE_ENV=production EXPO_NO_GIT_STATUS=1 npx expo prebuild --clean --platform android --no-install' \
+  _ "$repository_root/mobile"
 release_manifest_source="$repository_root/mobile/android/app/src/main/AndroidManifest.xml"
 release_config="$repository_root/mobile/android/app/src/main/res/xml/neryth_network_security_config.xml"
 rg -F 'android:usesCleartextTraffic="false"' "$release_manifest_source" >/dev/null
@@ -278,11 +283,9 @@ if rg -F 'src="user"' "$release_config" >/dev/null; then
 fi
 [[ ! -e "$repository_root/mobile/android/app/src/debug/res/raw/neryth_e2e_ca.crt" ]] \
   || mobile_e2e_die 'release CNG retained the disposable debug CA'
-(
-  cd "$repository_root/mobile/android"
-  NODE_ENV=production ./gradlew --no-daemon --stacktrace app:assembleRelease app:bundleRelease \
-    >"$native_dir/android-release-gradle.log" 2>&1
-)
+run_android_logged_step 'Release Gradle build' "$native_dir/android-release-gradle.log" \
+  /bin/bash -c 'cd "$1" && NODE_ENV=production ./gradlew --no-daemon --stacktrace app:assembleRelease app:bundleRelease' \
+  _ "$repository_root/mobile/android"
 release_apk_source="$repository_root/mobile/android/app/build/outputs/apk/release/app-release.apk"
 release_aab_source="$repository_root/mobile/android/app/build/outputs/bundle/release/app-release.aab"
 [[ -f "$release_apk_source" && -f "$release_aab_source" ]] \
