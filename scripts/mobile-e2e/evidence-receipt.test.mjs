@@ -286,6 +286,20 @@ test('Maestro JUnit parser binds the expected flow to an actual clean testcase',
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('Maestro JUnit parser accepts Maestro 2.8 omitted zero errors and skipped counters', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-maestro-v28-'));
+  try {
+    const input = path.join(root, 'pass.xml');
+    const output = path.join(root, 'summary.json');
+    fs.writeFileSync(input, '<testsuites><testsuite name="Test Suite" tests="1" failures="0"><testcase name="P0 offline submit"></testcase></testsuite></testsuites>');
+    const result = writeMaestroJunitSummary(input, output, 'P0 offline submit');
+    assert.deepEqual(
+      { tests: result.tests, failures: result.failures, errors: result.errors, skipped: result.skipped },
+      { tests: 1, failures: 0, errors: 0, skipped: 0 },
+    );
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('canonical receipt binds all artifacts and exact source commit', () => {
   const state = fixture();
   try {

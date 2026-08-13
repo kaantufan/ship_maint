@@ -222,8 +222,12 @@ export function writeMaestroJunitSummary(input, output, expectedFlow) {
     const suite = xmlAttributes(suiteMatch[1]);
     const body = suiteMatch[2];
     if (/<\/?testsuite\b/.test(body)) throw new Error('Maestro JUnit nested suites are unsupported');
-    for (const key of ['tests', 'failures', 'errors', 'skipped']) {
+    for (const key of ['tests', 'failures']) {
       if (!/^[0-9]+$/.test(suite[key] ?? '')) throw new Error(`Maestro JUnit lacks strict ${key} status`);
+    }
+    for (const key of ['errors', 'skipped']) {
+      if (suite[key] === undefined) suite[key] = '0';
+      else if (!/^[0-9]+$/.test(suite[key])) throw new Error(`Maestro JUnit lacks strict ${key} status`);
     }
     const testcaseMatches = [...body.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase\s*>)/g)];
     if (testcaseMatches.length !== [...body.matchAll(/<testcase\b/g)].length
