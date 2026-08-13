@@ -41,6 +41,10 @@ function requireComplianceEvidenceFixture(): void {
 }
 
 test.describe('Compliance evidence lifecycle (guarded disposable fixture)', () => {
+  // Every assertion starts from a newly authenticated, facility-bound browser
+  // context. Bound that real setup explicitly for the two-core rehearsal host.
+  test.setTimeout(45_000);
+
   test.beforeEach(async ({ page }) => {
     requireComplianceEvidenceFixture();
     await attestGuardedAuditRuntime(page);

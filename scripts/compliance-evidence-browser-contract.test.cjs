@@ -62,6 +62,8 @@ test('browser lifecycle selects the fixture facility and verifies server-backed 
   assert.match(specSource, /throw new Error\('Compliance browser evidence/);
   assert.match(specSource, /requireGuardedAuditEnvironment/);
   assert.match(specSource, /attestGuardedAuditRuntime/);
+  assert.match(specSource, /test\.setTimeout\(45_000\)/);
+  assert.doesNotMatch(specSource, /test\.setTimeout\((?:[5-9]\d_000|\d{3,}_000)\)/);
   assert.match(specSource, /selectAuditFacility/);
   assert.match(specSource, /selectAuditFacility\(page, 'MARITIME'\)/);
   assert.match(specSource, /expect\(selectedFacilityId\)\.toBe\(fixture\.facilityId\)/);
