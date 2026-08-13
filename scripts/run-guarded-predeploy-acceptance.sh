@@ -998,7 +998,7 @@ run_vitest_phase() {
       NERYTH_HOSTILE_ISOLATION_RELEASE_GATE_DATABASE_URL="$APP_DATABASE_URL" \
       NERYTH_TASK2D_AI_TEST_DATABASE_URL="$APP_DATABASE_URL" \
       node --title="$process_title" "$ROOT_DIR/scripts/guarded-process-group-supervisor.cjs" run "$ACTIVE_TEST_OWNER" -- \
-      node --title="$runner_title" "$ROOT_DIR/backend/node_modules/vitest/vitest.mjs" run "$@" --reporter=json --outputFile="$raw"
+      node --title="$runner_title" "$ROOT_DIR/backend/node_modules/vitest/vitest.mjs" run "$@" --no-file-parallelism --maxWorkers=1 --reporter=json --outputFile="$raw"
   ) &
   ACTIVE_TEST_PID=$!
   ACTIVE_TEST_PID_MARKER="$(wait_for_pid_marker "$ACTIVE_TEST_PID" "$process_title")"

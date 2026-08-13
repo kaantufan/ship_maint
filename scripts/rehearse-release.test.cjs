@@ -645,6 +645,11 @@ test('guarded PostgreSQL release phases expose only the attested non-owner app U
   );
   assert.match(
     source,
+    /vitest\.mjs" run "\$@" --no-file-parallelism --maxWorkers=1 --reporter=json/,
+    'real PostgreSQL suites must run in one deterministic worker against the shared disposable database',
+  );
+  assert.match(
+    source,
     /cleanup_owned_fixture_graph\(\)[\s\S]*purge_owned_immutable_fixture_rows[\s\S]*fixture_command cleanup-children[\s\S]*purge_owned_immutable_fixture_rows[\s\S]*fixture_command cleanup-companies/,
     'fixture cleanup must purge immutable evidence before and after deleting trigger-producing children',
   );
