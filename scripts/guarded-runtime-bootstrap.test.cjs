@@ -220,7 +220,9 @@ test('provisions and attests the deploy-equivalent non-super application role wi
     await provisionAppDatabaseRole(postgres, {
         commandWithInput: async (file, args, input, options) => {
             calls.push({ file, args, input, options });
-            return { stdout: 'neryth_app|t|f|f|f|f|t|f\n', stderr: '' };
+            // PostgreSQL's implicit boolean-to-text cast yields true/false in
+            // concatenated receipts (psql's tabular renderer alone uses t/f).
+            return { stdout: 'neryth_app|true|false|false|false|false|true|false\n', stderr: '' };
         },
     });
 

@@ -318,7 +318,7 @@ async function provisionAppDatabaseRole(spec, dependencies = {}) {
         env: { ...process.env, APP_DB_USER: spec.appUser, APP_DB_PASSWORD: spec.appPassword },
     });
     const receipt = result.stdout.trim().split('\n').filter(Boolean).at(-1);
-    if (receipt !== `${spec.appUser}|t|f|f|f|f|t|f`) {
+    if (receipt !== `${spec.appUser}|true|false|false|false|false|true|false`) {
         throw new Error('Application database role attestation failed.');
     }
 }
