@@ -269,6 +269,15 @@ test('safe reader rejects relative paths, symlinks, permissive modes and unsafe 
   const parentFixture = fixture(t);
   fs.chmodSync(parentFixture.directory, 0o750);
   assert.throws(() => verifier.readPrivateReceipt(parentFixture.receiptPath), /0700|directory/i);
+
+  const ancestorFixture = fixture(t);
+  const alias = path.join(path.dirname(ancestorFixture.directory), `neryth-mobile-receipt-alias-${Date.now()}`);
+  fs.symlinkSync(ancestorFixture.directory, alias, 'dir');
+  t.after(() => fs.rmSync(alias, { force: true }));
+  assert.throws(
+    () => verifier.readPrivateReceipt(path.join(alias, 'receipt.json')),
+    /traverse a symlink|directory.*unsafe/i,
+  );
 });
 
 test('CLI returns PASS evidence without granting release or performing external mutations', (t) => {

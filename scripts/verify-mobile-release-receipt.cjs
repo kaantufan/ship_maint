@@ -253,10 +253,14 @@ function validateMobileReleaseReceipt({ receiptBytes, expectedSha, nowMs = Date.
 function assertPrivateDirectory(directory) {
   const stat = fs.lstatSync(directory);
   invariant(stat.isDirectory() && !stat.isSymbolicLink(), 'receipt directory is unsafe');
+  invariant(
+    fs.realpathSync(directory) === path.resolve(directory),
+    'receipt directory path may not traverse a symlink',
+  );
   if (typeof process.getuid === 'function') {
     invariant(stat.uid === process.getuid(), 'receipt directory must be owned by the verifier user');
   }
-  invariant((stat.mode & 0o077) === 0, 'receipt directory must be owner-only 0700');
+  invariant((stat.mode & 0o777) === 0o700, 'receipt directory must use owner-only mode 0700');
   return stat;
 }
 
@@ -360,7 +364,7 @@ function main(argv = process.argv.slice(2)) {
       kind: 'neryth-mobile-release-verification',
       status: 'FAILED_GUARD',
       releaseAllowed: false,
-      reason: error instanceof Error ? error.message : 'MOBILE_RELEASE_RECEIPT_INVALID',
+      reason: 'MOBILE_RELEASE_RECEIPT_INVALID',
     });
     return 2;
   }
