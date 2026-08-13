@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 // motion import removed — page transition disabled
 import { lazy, Suspense, useLayoutEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAuthStore } from './store/authStore';
 import { useNetworkStore } from './store/networkStore';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -88,18 +89,28 @@ function getHostMode(): HostMode {
 }
 
 // Loading fallback for lazy pages
-function PageLoader() {
+export function PageLoader() {
+    const { t } = useTranslation();
+    const loadingLabel = t('common.loading');
     return (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' }}>
-            <div style={{
-                width: 36, height: 36,
-                border: '3px solid rgb(var(--n-accent) / 0.2)',
-                borderTopColor: 'rgb(var(--n-accent))',
-                borderRadius: '50%',
-                animation: 'spin 0.8s linear infinite',
-            }} />
+        <main
+            id="app-loading-main"
+            aria-busy="true"
+            aria-labelledby="app-loading-title"
+            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' }}
+        >
+            <h1 id="app-loading-title" className="sr-only">{loadingLabel}</h1>
+            <div role="status" aria-label={loadingLabel} aria-live="polite">
+                <div aria-hidden="true" style={{
+                    width: 36, height: 36,
+                    border: '3px solid rgb(var(--n-accent) / 0.2)',
+                    borderTopColor: 'rgb(var(--n-accent))',
+                    borderRadius: '50%',
+                    animation: 'spin 0.8s linear infinite',
+                }} />
+            </div>
             <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
-        </div>
+        </main>
     );
 }
 
