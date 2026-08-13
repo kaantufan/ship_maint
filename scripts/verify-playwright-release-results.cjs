@@ -191,7 +191,8 @@ function verify({ manifest, envelope, expectedSha, suite, phase, repoRoot }) {
     const actualTest = actualMap.get(id);
     const normalizedStatus = actualTest.status === 'pending' ? 'skipped' : actualTest.status;
     const stepDetail = actualTest.lastStep ? ` lastStep=${actualTest.lastStep}` : '';
-    assert.ok(!['unknown', 'interrupted', 'timedOut'].includes(normalizedStatus), `Non-terminal release test status for ${id}: ${normalizedStatus}${stepDetail}`);
+    const failureDetail = actualTest.failureMessage ? ` failure=${actualTest.failureMessage}` : '';
+    assert.ok(!['unknown', 'interrupted', 'timedOut'].includes(normalizedStatus), `Non-terminal release test status for ${id}: ${normalizedStatus}${failureDetail}${stepDetail}`);
     const tags = Array.isArray(expectedTest.criticalTags) ? expectedTest.criticalTags : [];
     if (normalizedStatus === 'skipped' && tags.some((tag) => CRITICAL_TAGS.has(String(tag).toLowerCase()))) {
       throw new Error(`Security-critical release test skipped: ${id}`);
@@ -200,7 +201,6 @@ function verify({ manifest, envelope, expectedSha, suite, phase, repoRoot }) {
       assert.ok(expectedTest.allowedSkipReason, `Unexpected release test skip: ${id}`);
       assert.equal(actualTest.skipReason, expectedTest.allowedSkipReason, `Release skip reason mismatch: ${id}`);
     }
-    const failureDetail = actualTest.failureMessage ? ` failure=${actualTest.failureMessage}` : '';
     assert.equal(normalizedStatus, expectedTest.expectedStatus, `Release test status mismatch for ${id}${failureDetail}`);
   }
 
@@ -297,6 +297,7 @@ function selfTest() {
   const timedOut = clone(good);
   const timedOutResult = timedOut.result.suites[0].suites[0].specs[0].tests[0].results[0];
   timedOutResult.status = 'timedOut';
+  timedOutResult.error = { message: 'Timeout while waiting for https://private.invalid user@example.test' };
   timedOutResult.steps = [{
     title: 'selected-facility:normal-reload',
     duration: 5_001,
@@ -304,7 +305,11 @@ function selfTest() {
   }];
   assert.throws(
     () => verify({ ...parameters, envelope: timedOut }),
-    /lastStep=selected-facility:normal-reload > open-selector:facility-list/,
+    (error) => error instanceof Error
+      && error.message.includes('failure=Timeout while waiting for [url] [email]')
+      && error.message.includes('lastStep=selected-facility:normal-reload > open-selector:facility-list')
+      && !error.message.includes('private.invalid')
+      && !error.message.includes('user@example.test'),
   );
   const unknown = clone(good);
   unknown.result.suites[0].suites[0].specs[0].tests[0].results = [];
