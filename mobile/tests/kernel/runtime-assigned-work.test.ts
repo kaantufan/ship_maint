@@ -1,7 +1,7 @@
 import type { MobileChangePage } from '@neryth/shared/mobile';
 import type { SqlDatabase } from '@/db/types';
 import { loadCachedAssignedWork, persistWorkDraft, restoreWorkDraft, startDraft } from '@/features/work-execution';
-import { applyAssignedWorkPage } from '@/runtime/assignedWork';
+import { applyAssignedWorkPage, AssignedWorkPuller } from '@/runtime/assignedWork';
 
 class AssignedWorkDatabase implements SqlDatabase {
   cursor: string | null = null;
@@ -113,6 +113,24 @@ function page(overrides: Record<string, unknown> = {}): MobileChangePage {
 }
 
 describe('assigned-work production projection cache', () => {
+  it('accepts the transport pagination hint without weakening the strict wire-page schema', async () => {
+    const database = new AssignedWorkDatabase();
+    const api = {
+      myWork: jest.fn(async () => ({ ...page(), hasMore: false })),
+    };
+
+    const outcome = await new AssignedWorkPuller(database, api).pull({
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      facilityId: ids.facilityId,
+      authzVersion: 9,
+    });
+
+    expect(outcome).toEqual({ cached: 1, unavailable: 0, nextCursor: 'opaque-next-cursor' });
+    expect(api.myWork).toHaveBeenCalledTimes(1);
+    expect(database.cachedPayload).toMatchObject({ workOrderId: ids.workOrderId });
+  });
+
   it('caches the exact shared projection with a stable work-order local identity', async () => {
     const database = new AssignedWorkDatabase();
     const outcome = await applyAssignedWorkPage({

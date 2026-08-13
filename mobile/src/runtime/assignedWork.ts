@@ -153,7 +153,14 @@ export class AssignedWorkPuller {
     for (let pageIndex = 0; pageIndex < 100; pageIndex += 1) {
       const page = await this.api.myWork(input.facilityId, cursor, 50);
       if (page.cursor !== cursor) throw new Error('MY_WORK_CURSOR_MISMATCH');
-      const outcome = await applyAssignedWorkPage({ ...input, database: this.database, page });
+      const wirePage: MobileChangePage = {
+        protocolVersion: page.protocolVersion,
+        schemaVersion: page.schemaVersion,
+        cursor: page.cursor,
+        nextCursor: page.nextCursor,
+        changes: page.changes,
+      };
+      const outcome = await applyAssignedWorkPage({ ...input, database: this.database, page: wirePage });
       cached += outcome.cached;
       unavailable += outcome.unavailable;
       cursor = outcome.nextCursor;
