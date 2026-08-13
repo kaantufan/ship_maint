@@ -1,14 +1,25 @@
-const { spawnSync } = require('node:child_process');
 const path = require('node:path');
+const { createAppHandler } = require('zapier-platform-core');
 
-const cli = path.join(__dirname, 'node_modules', '.bin', 'zapier-platform');
-const result = spawnSync(cli, ['validate'], { cwd: __dirname, encoding: 'utf8' });
-const output = `${result.stdout || ''}${result.stderr || ''}`;
-process.stdout.write(output);
+async function main() {
+  const validate = createAppHandler(path.join(__dirname, 'index.js'));
+  const result = await validate({
+    command: 'validate',
+    bundle: {},
+    calledFromCli: true,
+  });
+  const errors = result?.results;
 
-if (
-  result.status !== 0
-  || /structurally invalid|address concerns|not allowed to have the additional property/i.test(output)
-) {
-  process.exitCode = result.status || 1;
+  if (result?.status !== 'SUCCESS' || !Array.isArray(errors) || errors.length !== 0) {
+    process.stderr.write('Zapier schema validation failed.\n');
+    process.exitCode = 1;
+    return;
+  }
+
+  process.stdout.write('ZAPIER_SCHEMA_VALID errors=0\n');
 }
+
+main().catch((error) => {
+  process.stderr.write(`${error instanceof Error ? error.message : 'Zapier schema validation failed.'}\n`);
+  process.exitCode = 1;
+});

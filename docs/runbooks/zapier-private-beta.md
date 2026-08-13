@@ -10,16 +10,20 @@ From `zapier-integration/`:
 ```bash
 npm ci
 npm test
-npm audit --omit=dev --audit-level=high
+npm audit --audit-level=high
 ```
 
 Expected internal result:
 
 - contract tests pass;
-- Zapier schema validation reports zero structural failures and zero publishing
-  warnings;
-- production dependency audit reports zero vulnerabilities;
+- the runtime-core schema validator reports zero structural failures;
+- the complete local dependency audit reports zero high/critical findings;
 - `package-lock.json` remains unchanged after the clean install.
+
+The repository intentionally does not install `zapier-platform-cli`. Provider
+login and publication require a separately audited disposable owner toolchain;
+the repository validation path must not inherit that release CLI's dependency
+graph.
 
 ## Private-beta key
 

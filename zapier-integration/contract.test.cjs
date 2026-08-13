@@ -11,11 +11,20 @@ test('connector has a reproducible current runtime lock and no publish script', 
   const lock = require('./package-lock.json');
   assert.equal(lock.lockfileVersion, 3);
   assert.equal(pkg.dependencies['zapier-platform-core'], '19.1.0');
-  assert.equal(pkg.devDependencies['zapier-platform-cli'], '19.1.0');
+  assert.equal(pkg.devDependencies?.['zapier-platform-cli'], undefined);
   assert.equal(pkg.scripts.push, undefined);
   assert.equal(lock.packages[''].dependencies['zapier-platform-core'], '19.1.0');
+  assert.equal(lock.packages[''].devDependencies?.['zapier-platform-cli'], undefined);
+  assert.equal(lock.packages['node_modules/zapier-platform-cli'], undefined);
   assert.match(pkg.scripts.test, /validate-local\.cjs/);
   assert.doesNotMatch(pkg.scripts.test, /\|\|\s*true|;\s*true/);
+});
+
+test('local schema validation uses the runtime core without executing a release CLI', () => {
+  const source = read('validate-local.cjs');
+  assert.match(source, /createAppHandler/);
+  assert.match(source, /command: 'validate'/);
+  assert.doesNotMatch(source, /spawn|exec|node_modules.*\.bin|zapier-platform-cli/);
 });
 
 test('connector exposes only routes implemented by the scoped external API', () => {

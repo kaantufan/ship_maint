@@ -273,6 +273,9 @@ jobs:
         working-directory: frontend
         run: npm audit --audit-level=high --production
 
+      - name: Zapier connector contract and full audit (high+)
+        run: npm ci --prefix zapier-integration --ignore-scripts && npm test --prefix zapier-integration && npm audit --prefix zapier-integration --audit-level=high
+
       - name: Trivy filesystem scan
         uses: aquasecurity/trivy-action@master
         with:

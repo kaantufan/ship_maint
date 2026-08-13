@@ -17,28 +17,19 @@ review and explicit publish approval are required).
 
 ## Setup
 
-1. Install Zapier CLI:
+1. Install the locked runtime dependencies:
 ```bash
-npm install -g zapier-platform-cli
+npm ci
 ```
 
-2. Install dependencies:
-```bash
-npm install
-```
-
-3. Authenticate with Zapier:
-```bash
-zapier login
-```
-
-4. Test locally:
+2. Run the connector contracts and core schema validator:
 ```bash
 npm test
 ```
 
-5. Do not publish from this repository session. Run the private-beta contract
-review and obtain a separate provider approval before any `zapier push`.
+3. Do not install or execute Zapier's release CLI in this repository session.
+Provider login/push belongs to a separately audited, disposable owner toolchain
+after private-beta review and explicit publication approval.
 
 ## API Configuration
 
