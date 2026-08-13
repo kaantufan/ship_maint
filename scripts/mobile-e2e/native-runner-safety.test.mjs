@@ -12,9 +12,11 @@ const read = (relative) => fs.readFileSync(path.join(repository, relative), 'utf
 
 test('native runner keeps secrets out of argv and binds all three persistent fault stages', () => {
   const runner = read('scripts/mobile-e2e/run-ios-simulator.sh');
+  const offlineFlow = read('mobile/e2e/maestro/01-offline-submit.yaml');
+  const relaunchFlow = read('mobile/e2e/maestro/02-relaunch-recovery.yaml');
   const flows = [
-    read('mobile/e2e/maestro/01-offline-submit.yaml'),
-    read('mobile/e2e/maestro/02-relaunch-recovery.yaml'),
+    offlineFlow,
+    relaunchFlow,
     read('mobile/e2e/maestro/03-reconnect-applied.yaml'),
   ].join('\n');
   assert.doesNotMatch(runner, /-e\s+[^\n]*PASSWORD/);
@@ -25,6 +27,16 @@ test('native runner keeps secrets out of argv and binds all three persistent fau
   assert.match(flows, /clearState: false/);
   assert.match(flows, /state=online/);
   assert.match(flows, /receipt-APPLIED/);
+  assert.match(offlineFlow, /text: Load embedded bundle/);
+  assert.match(relaunchFlow, /text: Load embedded bundle/);
+  assert.ok(
+    offlineFlow.indexOf('text: Load embedded bundle') < offlineFlow.indexOf('id: production-sign-in'),
+    'the development client must load the retained embedded bundle before app assertions',
+  );
+  assert.ok(
+    relaunchFlow.indexOf('text: Load embedded bundle') < relaunchFlow.indexOf('id: secure-unlock-action'),
+    'a cold relaunch must reload the retained embedded bundle before recovery assertions',
+  );
 });
 
 test('parent lifecycle owns exact simulator and generated CNG cleanup before run-root removal', () => {

@@ -14,7 +14,10 @@ import {
   releaseAndroidBuildRunLock,
 } from './android-build-control.mjs';
 import { deriveAndroidBuildTemplate } from './android-build-template-provenance.mjs';
-import { cleanupAndroidEmulator } from './android-emulator-control.mjs';
+import {
+  cleanupAndroidEmulator,
+  isExactAndroidEmulatorProcess,
+} from './android-emulator-control.mjs';
 
 const directory = path.dirname(new URL(import.meta.url).pathname);
 const repository = path.resolve(directory, '../..');
@@ -275,6 +278,27 @@ function makeIdentity() {
   fs.writeFileSync(identityFile, `${JSON.stringify(identity)}\n`, { mode: 0o600 });
   return { identity, identityFile, runRoot };
 }
+
+test('Android cleanup accepts only the stabilized run-owned QEMU process after launcher exec', (t) => {
+  const fixture = makeIdentity();
+  t.after(() => fs.rmSync(fixture.runRoot, { recursive: true, force: true }));
+  const digest = 'a'.repeat(64);
+  const qemu = '/opt/homebrew/share/android-commandlinetools/emulator/qemu/darwin-aarch64/qemu-system-aarch64';
+  const exact = {
+    command: `${qemu} @${fixture.identity.avdName} -port ${fixture.identity.port} -no-snapshot`,
+    digest,
+  };
+  fixture.identity.emulatorProcessIdentity = digest;
+  assert.equal(isExactAndroidEmulatorProcess(fixture.identity, exact), true);
+  assert.equal(isExactAndroidEmulatorProcess(fixture.identity, {
+    ...exact,
+    command: `${fixture.identity.emulatorBinary} @${fixture.identity.avdName} -port ${fixture.identity.port}`,
+  }), false);
+  assert.equal(isExactAndroidEmulatorProcess(fixture.identity, {
+    ...exact,
+    command: `${qemu} @foreign_phone -port ${fixture.identity.port}`,
+  }), false);
+});
 
 test('Android cleanup removes only an exact marked AVD and conditionally stops its owned ADB server', (t) => {
   const fixture = makeIdentity();
@@ -1926,6 +1950,8 @@ test('runner statically binds exact Android isolation, build, lifecycle, and no-
   assert.match(runner, /-no-audio/);
   assert.match(runner, /-camera-back emulated/);
   assert.match(runner, /-gpu host/);
+  assert.match(runner, /qemu\/darwin-aarch64\/qemu-system-aarch64/);
+  assert.match(runner, /mobile_e2e_pid_identity "\$emulator_pid" "\$qemu_binary"/);
   assert.match(runner, /export ANDROID_AVD_HOME="\$avd_home"/);
   assert.doesNotMatch(runner, /\.android\/avd|~\/\.android/);
   assert.match(runner, /reverse "tcp:\$NERYTH_MOBILE_E2E_GATEWAY_PORT"/);

@@ -122,7 +122,10 @@
       [
         "expo-dev-client",
         {
-          "addGeneratedScheme": false
+          "addGeneratedScheme": false,
+          "embeddedBundle": true,
+          "showMenuAtLaunch": false,
+          "skipOnboarding": true
         }
       ],
       [

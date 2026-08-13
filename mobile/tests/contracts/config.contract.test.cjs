@@ -47,7 +47,12 @@ test('pins the Expo 57 store identity and development-build runtime', () => {
   assert.equal(pkg.dependencies['react-native'], '0.86.2');
   assert.equal(pkg.dependencies.react, '19.2.3');
   assert.equal(pkg.main, 'expo-router/entry');
-  assert.deepEqual(pluginOptions('expo-dev-client'), { addGeneratedScheme: false });
+  assert.deepEqual(pluginOptions('expo-dev-client'), {
+    addGeneratedScheme: false,
+    embeddedBundle: true,
+    showMenuAtLaunch: false,
+    skipOnboarding: true,
+  });
 });
 
 test('enables SQLCipher for both CNG platforms and pins native targets', () => {

@@ -5,6 +5,12 @@ name: P0 durable relaunch recovery
     clearState: false
 - extendedWaitUntil:
     visible:
+      text: Load embedded bundle
+    timeout: 30000
+- tapOn:
+    text: Load embedded bundle
+- extendedWaitUntil:
+    visible:
       id: secure-unlock-action
     timeout: 60000
 - tapOn:

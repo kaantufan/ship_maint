@@ -8,6 +8,10 @@ import { pathToFileURL } from 'node:url';
 const NONCE = /^[0-9a-f]{32,64}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const SDK_ROOT = '/opt/homebrew/share/android-commandlinetools';
+const QEMU_BINARY = path.join(
+  SDK_ROOT,
+  'emulator/qemu/darwin-aarch64/qemu-system-aarch64',
+);
 
 function androidPort(runNonce) {
   return 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 65) * 2);
@@ -111,6 +115,13 @@ function processIdentity(pid) {
   }
 }
 
+export function isExactAndroidEmulatorProcess(identity, observed) {
+  if (!observed || observed.digest !== identity.emulatorProcessIdentity) return false;
+  const prefix = `${QEMU_BINARY} @${identity.avdName} `;
+  const port = new RegExp(`(?:^|\\s)-port\\s+${identity.port}(?:\\s|$)`);
+  return observed.command.startsWith(prefix) && port.test(observed.command);
+}
+
 function defaultInspectDevice(identity) {
   try {
     if (run(identity.adbBinary, ['-s', identity.serial, 'get-state']) !== 'device') return { connected: false };
@@ -126,10 +137,7 @@ function defaultStopProcess(identity) {
   if (identity.emulatorPid === null) return;
   let observed = processIdentity(identity.emulatorPid);
   if (!observed) return;
-  if (observed.digest !== identity.emulatorProcessIdentity
-      || !observed.command.includes(identity.emulatorBinary)
-      || !observed.command.includes(`@${identity.avdName}`)
-      || !observed.command.includes(`-port ${identity.port}`)) {
+  if (!isExactAndroidEmulatorProcess(identity, observed)) {
     throw new Error('Refusing to stop a reused or mismatched Android emulator PID');
   }
   process.kill(identity.emulatorPid, 'SIGTERM');
@@ -138,7 +146,7 @@ function defaultStopProcess(identity) {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
   }
   observed = processIdentity(identity.emulatorPid);
-  if (!observed || observed.digest !== identity.emulatorProcessIdentity) {
+  if (!isExactAndroidEmulatorProcess(identity, observed)) {
     throw new Error('Android emulator PID identity changed before forced stop');
   }
   process.kill(identity.emulatorPid, 'SIGKILL');

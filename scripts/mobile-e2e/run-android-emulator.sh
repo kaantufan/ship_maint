@@ -52,6 +52,7 @@ adb_binary="$sdk_root/platform-tools/adb"
 emulator_binary="$sdk_root/emulator/emulator"
 avdmanager_binary="$sdk_root/cmdline-tools/latest/bin/avdmanager"
 apkanalyzer_binary="$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+qemu_binary="$sdk_root/emulator/qemu/darwin-aarch64/qemu-system-aarch64"
 export ANDROID_HOME="$sdk_root"
 export ANDROID_SDK_ROOT="$sdk_root"
 export JAVA_HOME="$java_home"
@@ -59,7 +60,7 @@ export PATH="$sdk_root/cmdline-tools/latest/bin:$sdk_root/platform-tools:$sdk_ro
 mobile_e2e_require_node_22
 [[ "$(node --version)" == 'v22.13.0' ]] || mobile_e2e_die 'Android E2E requires Node 22.13.0'
 java -version 2>&1 | head -1 | rg -F '17.' >/dev/null || mobile_e2e_die 'Android E2E requires JDK 17'
-for executable in "$adb_binary" "$emulator_binary" "$avdmanager_binary" "$apkanalyzer_binary"; do
+for executable in "$adb_binary" "$emulator_binary" "$avdmanager_binary" "$apkanalyzer_binary" "$qemu_binary"; do
   [[ -x "$executable" && ! -L "$executable" ]] || mobile_e2e_die "Android tool is missing or unsafe: $executable"
 done
 for package in \
@@ -374,7 +375,17 @@ phase_failpoint after-android-avd
   -no-audio -camera-back emulated -camera-front none -gpu host \
   >"$native_dir/android-emulator.log" 2>&1 &
 emulator_pid="$!"
-emulator_pid_identity="$(mobile_e2e_pid_identity "$emulator_pid" "$emulator_binary")"
+emulator_command=''
+for _ in {1..100}; do
+  emulator_command="$(ps -p "$emulator_pid" -o command= 2>/dev/null || true)"
+  [[ "$emulator_command" == "$qemu_binary @$avd_name "* ]] && break
+  kill -0 "$emulator_pid" >/dev/null 2>&1 \
+    || mobile_e2e_die 'Android emulator exited before its QEMU identity stabilized'
+  sleep 0.05
+done
+[[ "$emulator_command" == "$qemu_binary @$avd_name "* ]] \
+  || mobile_e2e_die 'Android emulator QEMU identity did not stabilize'
+emulator_pid_identity="$(mobile_e2e_pid_identity "$emulator_pid" "$qemu_binary")"
 emulator_process_digest="${emulator_pid_identity#*:}"
 node - "$identity_path" "$emulator_pid" "$emulator_process_digest" <<'NODE'
 const fs = require('node:fs');
