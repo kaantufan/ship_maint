@@ -85,6 +85,17 @@ describe('nonce-bound release fixture source contract', () => {
         expect(source).toContain('adminPasskeys: await prisma.adminWebAuthnCredential.count()');
     });
 
+    it('seeds action-time notification evidence for the exact browser admin principal', () => {
+        const notificationSeed = source.slice(
+            source.indexOf('await prisma.notification.create({'),
+            source.indexOf('const purchaseOrder = await prisma.purchaseOrder.create({'),
+        );
+        expect(notificationSeed).toContain('userId: manager.id');
+        expect(notificationSeed).toContain('userId: admin.id');
+        expect(notificationSeed).toContain('materialRequestId: materialRequest.id');
+        expect(notificationSeed).toContain('facilityId: disabledFacility.id');
+    });
+
     it('creates exactly 100 active VIEWER load identities across the 11 sector facilities only in release-100vu mode', () => {
         expect(source).toContain("RELEASE_LOAD_PROFILE === 'release-100vu'");
         expect(source).toContain('RELEASE_LOAD_IDENTITY_COUNT = 100');

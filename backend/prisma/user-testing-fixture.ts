@@ -625,6 +625,16 @@ async function createCp4Fixture(
             metadata: { materialRequestId: materialRequest.id, facilityId: disabledFacility.id },
         },
     });
+    await prisma.notification.create({
+        data: {
+            userId: admin.id,
+            companyId: COMPANY_ID,
+            type: NotificationType.MATERIAL_REQUEST_SUBMITTED,
+            title: 'Material request needs approval',
+            message: 'Audit Requester submitted a material request',
+            metadata: { materialRequestId: materialRequest.id, facilityId: disabledFacility.id },
+        },
+    });
 
     const purchaseOrder = await prisma.purchaseOrder.create({
         data: {
