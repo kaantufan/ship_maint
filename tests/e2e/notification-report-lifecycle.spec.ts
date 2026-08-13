@@ -45,7 +45,16 @@ test.describe('notification and report lifecycle', () => {
     await login(page, TEST_USERS.admin);
     await page.goto('/dashboard');
 
+    const notificationListResponse = page.waitForResponse((response) => (
+      new URL(response.url()).pathname === '/api/notifications'
+      && response.request().method() === 'GET'
+    ));
     await page.locator('button[aria-haspopup="dialog"]').click();
+    const listResponse = await notificationListResponse;
+    const listPayload = await listResponse.json() as { data?: unknown };
+    expect(listResponse.status(), 'Notification list must authorize the exact browser principal').toBe(200);
+    expect(Array.isArray(listPayload.data), 'Notification list response must preserve its bounded array contract').toBe(true);
+    expect((listPayload.data as unknown[]).length, 'Disposable admin notification evidence is missing').toBeGreaterThan(0);
     const notificationRows = page.locator('[role="listitem"][data-notification-id]');
     await expect(notificationRows.first()).toBeVisible();
     const notificationIds = await notificationRows.evaluateAll((rows) => (

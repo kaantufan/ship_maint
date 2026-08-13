@@ -622,7 +622,11 @@ async function createCp4Fixture(
             type: NotificationType.MATERIAL_REQUEST_SUBMITTED,
             title: 'Material request needs approval',
             message: 'Audit Requester submitted a material request',
-            metadata: { materialRequestId: materialRequest.id, facilityId: disabledFacility.id },
+            metadata: {
+                materialRequestId: materialRequest.id,
+                facilityId: disabledFacility.id,
+                actionUrl: `/material-requests/${materialRequest.id}`,
+            },
         },
     });
     await prisma.notification.create({
@@ -632,7 +636,11 @@ async function createCp4Fixture(
             type: NotificationType.MATERIAL_REQUEST_SUBMITTED,
             title: 'Material request needs approval',
             message: 'Audit Requester submitted a material request',
-            metadata: { materialRequestId: materialRequest.id, facilityId: disabledFacility.id },
+            metadata: {
+                materialRequestId: materialRequest.id,
+                facilityId: disabledFacility.id,
+                actionUrl: `/material-requests/${materialRequest.id}`,
+            },
         },
     });
 

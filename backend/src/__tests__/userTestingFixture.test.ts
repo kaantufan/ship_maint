@@ -94,6 +94,7 @@ describe('nonce-bound release fixture source contract', () => {
         expect(notificationSeed).toContain('userId: admin.id');
         expect(notificationSeed).toContain('materialRequestId: materialRequest.id');
         expect(notificationSeed).toContain('facilityId: disabledFacility.id');
+        expect(notificationSeed).toContain('actionUrl: `/material-requests/${materialRequest.id}`');
     });
 
     it('creates exactly 100 active VIEWER load identities across the 11 sector facilities only in release-100vu mode', () => {
