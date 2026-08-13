@@ -520,7 +520,7 @@ test('guarded launcher source keeps one owned lifecycle and production artifact 
   assert.match(source, /verify-zero/);
   assert.match(source, /status --porcelain --untracked-files=all/);
   assert.match(source, /restart_attested_backend[\s\S]*terminate_attested_pid[\s\S]*start_backend/);
-  assert.match(source, /reset_fixture\(\)[\s\S]*stop_attested_backend[\s\S]*purge_owned_immutable_fixture_rows[\s\S]*start_backend/);
+  assert.match(source, /reset_fixture\(\)[\s\S]*stop_attested_backend[\s\S]*cleanup_owned_fixture_graph[\s\S]*start_backend/);
   assert.match(source, /if \[\[ "\$SUITE" == focused \|\| "\$SUITE" == all \]\][\s\S]*run_playwright_phase focused[\s\S]*reset_fixture[\s\S]*run_playwright_phase full/);
   assert.match(source, /write_preload_control[\s\S]*flag:"wx"/);
   assert.match(source, /write_backend_manifest[\s\S]*backendPid:Number\(process\.env\.BACKEND_PID\)/);
@@ -621,7 +621,12 @@ test('guarded PostgreSQL release phases expose only the attested non-owner app U
   );
   assert.match(
     source,
-    /stop_attested_backend[\s\S]*purge_owned_immutable_fixture_rows[\s\S]*fixture_command cleanup[\s\S]*create_fixture[\s\S]*start_backend/,
+    /cleanup_owned_fixture_graph\(\)[\s\S]*purge_owned_immutable_fixture_rows[\s\S]*fixture_command cleanup-children[\s\S]*purge_owned_immutable_fixture_rows[\s\S]*fixture_command cleanup-companies/,
+    'fixture cleanup must purge immutable evidence before and after deleting trigger-producing children',
+  );
+  assert.match(
+    source,
+    /stop_attested_backend[\s\S]*cleanup_owned_fixture_graph[\s\S]*create_fixture[\s\S]*start_backend/,
     'fixture reset must quiesce the backend around the guarded owner cleanup',
   );
 

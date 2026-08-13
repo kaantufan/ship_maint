@@ -50,6 +50,14 @@ describe('nonce-bound release fixture source contract', () => {
             expect(source).toContain(`tx.${model}.deleteMany`);
         }
         expect(source).not.toContain('tx.mobileChangeEvent.deleteMany');
+        expect(source).toContain("if (mode === 'cleanup-children') return cleanupChildren()");
+        expect(source).toContain("if (mode === 'cleanup-companies') return cleanupCompanies()");
+        const childCleanup = source.slice(
+            source.indexOf('async function cleanupChildren()'),
+            source.indexOf('async function cleanupCompanies()'),
+        );
+        expect(childCleanup).not.toContain('company.deleteMany');
+        expect(source).toMatch(/cleanupChildren\(\)[\s\S]*remainingImmutableEvents[\s\S]*cleanupCompanies\(\)/);
         expect(source).toContain("if (mode === 'verify-zero') return verifyZero()");
         expect(source).toContain(
             '[...Object.values(counts), ...Object.values(complianceCounts)].some((count) => count !== 0)',

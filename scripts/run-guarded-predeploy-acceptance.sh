@@ -368,6 +368,13 @@ NODE
   return "$purge_exit"
 }
 
+cleanup_owned_fixture_graph() {
+  purge_owned_immutable_fixture_rows || return 1
+  fixture_command cleanup-children || return 1
+  purge_owned_immutable_fixture_rows || return 1
+  fixture_command cleanup-companies || return 1
+}
+
 cleanup_bootstrap_resources() {
   [[ -s "$BOOTSTRAP_PATH" ]] || return 0
   env -i PATH="$PATH" HOME="${HOME:-}" node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" cleanup "$BOOTSTRAP_PATH" || return 1
@@ -469,8 +476,7 @@ cleanup() {
   cleanup_active_process_group || cleanup_failed=1
 
   if [[ "$FIXTURE_CREATED" == 1 && -n "${DATABASE_URL:-}" && -n "${AUDIT_DB_FINGERPRINT:-}" ]]; then
-    purge_owned_immutable_fixture_rows >/dev/null 2>&1 || cleanup_failed=1
-    fixture_command cleanup >/dev/null 2>&1 || cleanup_failed=1
+    cleanup_owned_fixture_graph >/dev/null 2>&1 || cleanup_failed=1
     zero_receipt="$(fixture_command verify-zero 2>/dev/null | tail -1)" || cleanup_failed=1
   fi
 
@@ -1116,8 +1122,7 @@ process.stdout.write([m.mainP95Ms,m.mainFailureRate,m.mainSchedulerPadding,h.os,
 
 reset_fixture() {
   stop_attested_backend
-  purge_owned_immutable_fixture_rows >/dev/null
-  fixture_command cleanup >/dev/null
+  cleanup_owned_fixture_graph >/dev/null
   env -i PATH="$PATH" HOME="${HOME:-}" docker exec "$REDIS_ID" redis-cli FLUSHDB >/dev/null
   create_fixture
   start_backend

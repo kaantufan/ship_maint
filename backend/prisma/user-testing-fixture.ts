@@ -276,7 +276,7 @@ async function createReleaseLoadFixture(
     return dataset;
 }
 
-async function cleanup() {
+async function ownedCleanupTargets() {
     const companies = await prisma.company.findMany({
         where: { id: { in: [COMPANY_ID, WORKSPACE_COMPANY_ID] } },
         select: { id: true, features: true },
@@ -298,6 +298,11 @@ async function cleanup() {
     if (platformAdmin && platformAdmin.name !== `Codex Disposable Platform Admin ${RUN_NONCE}`) {
         throw new Error('Refusing cleanup: platform-admin fixture ownership marker does not match.');
     }
+    return { companies, platformAdmin };
+}
+
+async function cleanupChildren() {
+    const { companies, platformAdmin } = await ownedCleanupTargets();
     if (companies.length === 0 && !platformAdmin) return;
     // Delivery evidence intentionally uses RESTRICT relations in production.
     // A disposable fixture owns its synthetic delivery rows, so remove those
@@ -346,8 +351,27 @@ async function cleanup() {
             where: { companyId: { in: companyIds }, supersedesDocumentId: { not: null } },
         });
         await tx.document.deleteMany({ where: { companyId: { in: companyIds } } });
-        await tx.company.deleteMany({ where: { id: { in: companyIds } } });
     });
+}
+
+async function cleanupCompanies() {
+    const { companies, platformAdmin } = await ownedCleanupTargets();
+    if (platformAdmin) {
+        throw new Error('Refusing company cleanup: the child cleanup phase is incomplete.');
+    }
+    if (companies.length === 0) return;
+    await prisma.company.deleteMany({ where: { id: { in: companies.map((company) => company.id) } } });
+}
+
+async function cleanup() {
+    await cleanupChildren();
+    const remainingImmutableEvents = await prisma.mobileChangeEvent.count({
+        where: { companyId: { in: [COMPANY_ID, WORKSPACE_COMPANY_ID] } },
+    });
+    if (remainingImmutableEvents !== 0) {
+        throw new Error('Immutable fixture evidence requires the guarded owner purge between cleanup phases.');
+    }
+    await cleanupCompanies();
 }
 
 async function createAuthMailFixture(
@@ -1065,8 +1089,10 @@ async function main() {
     await assertSafeEnvironment(mode);
     if (mode === 'create') return create();
     if (mode === 'cleanup') return cleanup();
+    if (mode === 'cleanup-children') return cleanupChildren();
+    if (mode === 'cleanup-companies') return cleanupCompanies();
     if (mode === 'verify-zero') return verifyZero();
-    throw new Error('Usage: ts-node prisma/user-testing-fixture.ts <fingerprint|create|cleanup|verify-zero>');
+    throw new Error('Usage: ts-node prisma/user-testing-fixture.ts <fingerprint|create|cleanup|cleanup-children|cleanup-companies|verify-zero>');
 }
 
 main()
