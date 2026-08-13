@@ -44,21 +44,29 @@ import {
   SurveyFindingRuleError,
 } from '../services/surveyService';
 
+type RouteLayer = {
+  route?: {
+    path: string;
+    methods: Record<string, boolean>;
+    stack: Array<{ handle: (...args: unknown[]) => unknown }>;
+  };
+};
+
 function handler(path: string) {
-  const layer = (router as any).stack.find((entry: any) => entry.route?.path === path && entry.route.methods.post);
+  const layer = (router as unknown as { stack: RouteLayer[] }).stack.find((entry) => entry.route?.path === path && entry.route.methods.post);
   if (!layer) throw new Error(`Missing POST ${path}`);
-  return layer.route.stack.at(-1).handle;
+  return layer.route!.stack.at(-1)!.handle;
 }
 
 describe('survey finding routes', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     assertFacilityAccessMock.mockResolvedValue(true);
-    (getSurveyById as any).mockResolvedValue({ id: 'survey-1', facilityId: 'facility-1' });
+    vi.mocked(getSurveyById).mockResolvedValue({ id: 'survey-1', facilityId: 'facility-1' } as never);
   });
 
   it('creates a finding with tenant and facility scoped arguments', async () => {
-    (createSurveyFinding as any).mockResolvedValue({ id: 'finding-1' });
+    vi.mocked(createSurveyFinding).mockResolvedValue({ id: 'finding-1' } as never);
     const req = createMockReq({
       user: createMockUser(),
       params: { id: 'survey-1' },
@@ -80,7 +88,7 @@ describe('survey finding routes', () => {
   });
 
   it('closes a finding with actor and evidence identity', async () => {
-    (closeSurveyFinding as any).mockResolvedValue({ id: 'finding-1', status: 'CLOSED' });
+    vi.mocked(closeSurveyFinding).mockResolvedValue({ id: 'finding-1', status: 'CLOSED' } as never);
     const req = createMockReq({
       user: createMockUser({ id: 'manager-1' }),
       params: { surveyId: 'survey-1', findingId: 'finding-1' },
@@ -116,7 +124,7 @@ describe('survey finding routes', () => {
   });
 
   it('maps the service finding rule contract without leaking internals', async () => {
-    (createSurveyFinding as any).mockRejectedValue(
+    vi.mocked(createSurveyFinding).mockRejectedValue(
       new SurveyFindingRuleError('FINDING_OWNER_FACILITY_MISMATCH', 'Owner mismatch', 400),
     );
     const req = createMockReq({
@@ -135,7 +143,7 @@ describe('survey finding routes', () => {
     ['/:id/findings', createSurveyFinding, 'SURVEY_FINDING_CREATE_FAILED'],
     ['/:surveyId/findings/:findingId/close', closeSurveyFinding, 'SURVEY_FINDING_CLOSE_FAILED'],
   ])('maps an unexpected %s failure to a bounded error', async (path, operation, code) => {
-    (operation as any).mockRejectedValue(new Error('private database detail'));
+    vi.mocked(operation).mockRejectedValue(new Error('private database detail') as never);
     const req = createMockReq({
       user: createMockUser({ id: 'manager-1' }),
       params: { id: 'survey-1', surveyId: 'survey-1', findingId: 'finding-1' },

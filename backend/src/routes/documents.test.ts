@@ -345,8 +345,8 @@ describe('Documents Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { maintenanceRecordId: 'mr-1' },
-            } as any);
-            (req as any).file = {
+            } as never);
+            (req as unknown as { file: { originalname: string; mimetype: string; size: number; buffer: Buffer } }).file = {
                 originalname: 'inspection.docx',
                 mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
                 size: 8,

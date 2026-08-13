@@ -36,15 +36,23 @@ vi.mock('../services/complianceService', async (importOriginal) => {
 import router from './compliance';
 import { updateCheckStatus } from '../services/complianceService';
 
+type RouteLayer = {
+  route?: {
+    path: string;
+    methods: Record<string, boolean>;
+    stack: Array<{ handle: (...args: unknown[]) => unknown }>;
+  };
+};
+
 function handler(method: string, path: string) {
-  const layer = (router as any).stack.find((entry: any) =>
+  const layer = (router as unknown as { stack: RouteLayer[] }).stack.find((entry) =>
     entry.route?.path === path && entry.route.methods[method]
   );
   if (!layer) throw new Error(`Missing route ${method} ${path}`);
-  return layer.route.stack.at(-1).handle;
+  return layer.route!.stack.at(-1)!.handle;
 }
 
-function req(overrides: Record<string, any>) {
+function req(overrides: Record<string, unknown>) {
   return createMockReq({
     user: createMockUser({ role: UserRole.MANAGER }),
     ...overrides,
@@ -59,7 +67,7 @@ describe('compliance route facility isolation', () => {
 
   it('updates a check only after resolving its facility and actor access', async () => {
     database.complianceCheck.findFirst.mockResolvedValue({ facilityId: 'facility-1' });
-    (updateCheckStatus as any).mockResolvedValue({ id: 'check-1', status: 'compliant' });
+    vi.mocked(updateCheckStatus).mockResolvedValue({ id: 'check-1', status: 'compliant' } as never);
     const request = req({
       params: { id: 'check-1' },
       body: {

@@ -82,7 +82,7 @@ describe('webhook management route', () => {
       user: { companyId: 'company-1' },
       params: { id: 'foreign-subscription' },
       body: { deadLetterId: 'dead-1' },
-    } as any, res);
+    } as never, res);
 
     expect(res.statusCode).toBe(404);
     expect(res.body.error.code).toBe('WEBHOOK_NOT_FOUND');

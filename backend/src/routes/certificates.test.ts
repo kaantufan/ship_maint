@@ -53,17 +53,27 @@ import {
     updateCertificate,
 } from '../services/certificateService';
 
+type RouteLayer = {
+    route?: {
+        path: string;
+        methods: Record<string, boolean>;
+        stack: Array<{ handle: (...args: unknown[]) => unknown }>;
+    };
+};
+
 function routeStack(method: string, path: string) {
-    for (const layer of (router as any).stack) {
+    for (const layer of (router as unknown as { stack: RouteLayer[] }).stack) {
         if (layer.route?.path === path && layer.route.methods[method]) {
-            return layer.route.stack.map((entry: any) => entry.handle);
+            return layer.route.stack.map((entry) => entry.handle);
         }
     }
     throw new Error(`Route ${method} ${path} not found`);
 }
 
 function handler(method: string, path: string) {
-    return routeStack(method, path).at(-1);
+    const routeHandler = routeStack(method, path).at(-1);
+    if (!routeHandler) throw new Error(`Route ${method} ${path} has no handler`);
+    return routeHandler;
 }
 
 const technician = () => createMockUser({ role: UserRole.TECHNICIAN });
@@ -80,10 +90,10 @@ describe('certificate facility isolation', () => {
             { facilityId: 'facility-a' },
             { facilityId: 'facility-b' },
         ]);
-        (listCertificates as any).mockResolvedValue({
+        vi.mocked(listCertificates).mockResolvedValue({
             certificates: [],
             pagination: { page: 1, limit: 20, total: 0, pages: 0 },
-        });
+        } as never);
         const req = createMockReq({ user: createMockUser({ role: UserRole.MANAGER }), query: {} });
         const res = createMockRes();
 
@@ -114,7 +124,7 @@ describe('certificate facility isolation', () => {
     });
 
     it('blocks updating a certificate from an unassigned facility', async () => {
-        (getCertificateById as any).mockResolvedValue({ id: 'cert-1', facilityId: 'facility-other' });
+        vi.mocked(getCertificateById).mockResolvedValue({ id: 'cert-1', facilityId: 'facility-other' } as never);
         const req = createMockReq({
             user: technician(),
             params: { id: 'cert-1' },
@@ -130,7 +140,7 @@ describe('certificate facility isolation', () => {
     });
 
     it('blocks deleting a certificate from an unassigned facility', async () => {
-        (getCertificateById as any).mockResolvedValue({ id: 'cert-1', facilityId: 'facility-other' });
+        vi.mocked(getCertificateById).mockResolvedValue({ id: 'cert-1', facilityId: 'facility-other' } as never);
         const req = createMockReq({ user: technician(), params: { id: 'cert-1' } });
         const res = createMockRes();
 
@@ -142,7 +152,7 @@ describe('certificate facility isolation', () => {
     });
 
     it('blocks renewing a certificate from an unassigned facility', async () => {
-        (getCertificateById as any).mockResolvedValue({ id: 'cert-1', facilityId: 'facility-other' });
+        vi.mocked(getCertificateById).mockResolvedValue({ id: 'cert-1', facilityId: 'facility-other' } as never);
         const req = createMockReq({
             user: createMockUser({ role: UserRole.MANAGER }),
             params: { id: 'cert-1' },
@@ -159,8 +169,8 @@ describe('certificate facility isolation', () => {
 
     it('renews an assigned certificate with normalized dates', async () => {
         db.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
-        (getCertificateById as any).mockResolvedValue({ id: 'cert-1', facilityId: 'facility-a' });
-        (renewCertificate as any).mockResolvedValue({ id: 'cert-2', previousCertificateId: 'cert-1' });
+        vi.mocked(getCertificateById).mockResolvedValue({ id: 'cert-1', facilityId: 'facility-a' } as never);
+        vi.mocked(renewCertificate).mockResolvedValue({ id: 'cert-2', previousCertificateId: 'cert-1' } as never);
         const req = createMockReq({
             user: createMockUser({ role: UserRole.MANAGER }),
             params: { id: 'cert-1' },
@@ -190,8 +200,8 @@ describe('certificate facility isolation', () => {
 
     it('maps a renewal business-rule conflict without exposing internals', async () => {
         db.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
-        (getCertificateById as any).mockResolvedValue({ id: 'cert-1', facilityId: 'facility-a' });
-        (renewCertificate as any).mockRejectedValue(new BusinessRuleError('Certificate already renewed'));
+        vi.mocked(getCertificateById).mockResolvedValue({ id: 'cert-1', facilityId: 'facility-a' } as never);
+        vi.mocked(renewCertificate).mockRejectedValue(new BusinessRuleError('Certificate already renewed'));
         const req = createMockReq({
             user: createMockUser({ role: UserRole.MANAGER }),
             params: { id: 'cert-1' },

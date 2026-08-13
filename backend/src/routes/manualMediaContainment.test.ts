@@ -223,7 +223,7 @@ describe('manual authenticated media containment', () => {
                 size: 1024,
                 buffer: Buffer.from('%PDF-1.7'),
             },
-        } as any, res);
+        } as never, res);
 
         expect(res.statusCode).toBe(201);
         expect(mockStorageUpload).toHaveBeenCalledWith(

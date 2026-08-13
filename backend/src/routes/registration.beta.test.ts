@@ -15,10 +15,18 @@ vi.mock('../services/tenantAccessInvitationDelivery', () => ({
 
 import router from './registration';
 
+type RouteLayer = {
+  route?: {
+    path: string;
+    methods: Record<string, boolean>;
+    stack: Array<{ handle: (...args: unknown[]) => unknown }>;
+  };
+};
+
 function handler() {
-  const layer = (router as any).stack.find((entry: any) => entry.route?.path === '/' && entry.route.methods.post);
+  const layer = (router as unknown as { stack: RouteLayer[] }).stack.find((entry) => entry.route?.path === '/' && entry.route.methods.post);
   if (!layer) throw new Error('Missing POST / registration route');
-  return layer.route.stack.at(-1).handle;
+  return layer.route!.stack.at(-1)!.handle;
 }
 
 const validBody = {
@@ -51,7 +59,7 @@ describe('beta self-registration', () => {
       },
       user: { create: vi.fn().mockResolvedValue({ id: 'user-1', email: 'pilot@example.com' }) },
     };
-    transactionMock.mockImplementation(async (callback: (client: any) => unknown) => callback(tx));
+    transactionMock.mockImplementation(async (callback: (client: typeof tx) => unknown) => callback(tx));
     const req = createMockReq({ body: validBody });
     const res = createMockRes();
 
@@ -90,9 +98,9 @@ describe('beta self-registration', () => {
   });
 
   it('returns a bounded conflict for an existing workspace', async () => {
-    transactionMock.mockImplementation(async (callback: (client: any) => unknown) => callback({
+    transactionMock.mockImplementation(async (callback: (client: never) => unknown) => callback({
       company: { findUnique: vi.fn().mockResolvedValue({ id: 'existing' }) },
-    }));
+    } as never));
     const req = createMockReq({ body: validBody });
     const res = createMockRes();
 

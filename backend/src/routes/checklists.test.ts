@@ -22,12 +22,20 @@ vi.mock('../services/checklistService', async (importOriginal) => {
 import router from './checklists';
 import * as checklistService from '../services/checklistService';
 
+type RouteLayer = {
+  route?: {
+    path: string;
+    methods: Record<string, boolean>;
+    stack: Array<{ handle: (...args: unknown[]) => unknown }>;
+  };
+};
+
 function handler(method: string, path: string) {
-  const layer = (router as any).stack.find((entry: any) =>
+  const layer = (router as unknown as { stack: RouteLayer[] }).stack.find((entry) =>
     entry.route?.path === path && entry.route.methods[method]
   );
   if (!layer) throw new Error(`Missing route ${method} ${path}`);
-  return layer.route.stack.at(-1).handle;
+  return layer.route!.stack.at(-1)!.handle;
 }
 
 describe('checklist route contracts', () => {
@@ -43,8 +51,8 @@ describe('checklist route contracts', () => {
     ['get', '/work-orders/:woId/responses', 'getResponses', { params: { woId: 'work-order-1' } }],
   ] as const)('%s %s returns the service result', async (method, path, serviceName, request) => {
     const result = { id: `${serviceName}-result` };
-    (checklistService[serviceName] as any).mockResolvedValue(result);
-    const req = createMockReq({ user: createMockUser(), ...(request as any) });
+    vi.mocked(checklistService[serviceName]).mockResolvedValue(result as never);
+    const req = createMockReq({ user: createMockUser(), ...(request as unknown as Record<string, unknown>) });
     const res = createMockRes();
 
     await handler(method, path)(req, res);
@@ -54,7 +62,7 @@ describe('checklist route contracts', () => {
   });
 
   it('returns a typed service error without leaking internals', async () => {
-    (checklistService.createTemplate as any).mockRejectedValue(
+    vi.mocked(checklistService.createTemplate).mockRejectedValue(
       new checklistService.ChecklistContractError(403, 'FACILITY_FORBIDDEN', 'No access'),
     );
     const req = createMockReq({ body: { name: 'Foreign' } });
@@ -67,7 +75,7 @@ describe('checklist route contracts', () => {
   });
 
   it('uses the bounded fallback for unknown service failures', async () => {
-    (checklistService.getResponses as any).mockRejectedValue(new Error('database detail'));
+    vi.mocked(checklistService.getResponses).mockRejectedValue(new Error('database detail'));
     const req = createMockReq({ params: { woId: 'work-order-1' } });
     const res = createMockRes();
 

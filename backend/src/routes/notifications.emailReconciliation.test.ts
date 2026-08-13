@@ -66,7 +66,7 @@ describe('notification email reconciliation route', () => {
     await routeHandler('post', '/:id/authorize-action')({
       user: { id: 'user-1', companyId: 'company-1', role: UserRole.TECHNICIAN },
       params: { id: 'notification-1' },
-    } as any, res);
+    } as never, res);
 
     expect(authorizeActionMock).toHaveBeenCalledWith(
       { tenant: true },
@@ -92,7 +92,7 @@ describe('notification email reconciliation route', () => {
         decision: 'RETRY_APPROVED',
         reasonCode: 'PROVIDER_CONFIRMED_NOT_ACCEPTED',
       },
-    } as any, res);
+    } as never, res);
 
     expect(getTenantPrismaMock).toHaveBeenCalledWith('company-1');
     expect(reconcileMock).toHaveBeenCalledWith(
@@ -126,7 +126,7 @@ describe('notification email reconciliation route', () => {
         reasonCode: 'SECURITY_RESPONSE',
         reason: 'free text must never cross this boundary',
       },
-    } as any, res);
+    } as never, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
     expect(getTenantPrismaMock).not.toHaveBeenCalled();
@@ -142,7 +142,7 @@ describe('notification email reconciliation route', () => {
     await routeHandler('post', '/:id/authorize-action')({
       user: { id: 'user-1', companyId: 'company-1', role: UserRole.TECHNICIAN },
       params: { id: 'notification-1' },
-    } as any, res);
+    } as never, res);
 
     expect(res.status).toHaveBeenCalledWith(403);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
@@ -157,7 +157,7 @@ describe('notification email reconciliation route', () => {
     await routeHandler('post', '/:id/authorize-action')({
       user: { id: 'user-1', companyId: 'company-1', role: UserRole.TECHNICIAN },
       params: { id: 'notification-1' },
-    } as any, res);
+    } as never, res);
 
     expect(res.status).toHaveBeenCalledWith(500);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({

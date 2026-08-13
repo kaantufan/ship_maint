@@ -33,15 +33,23 @@ vi.mock('../services/timeEntryService', async (importOriginal) => {
 import router from './timeEntries';
 import * as service from '../services/timeEntryService';
 
+type RouteLayer = {
+  route?: {
+    path: string;
+    methods: Record<string, boolean>;
+    stack: Array<{ handle: (...args: unknown[]) => unknown }>;
+  };
+};
+
 function handler(method: string, path: string) {
-  const layer = (router as any).stack.find((entry: any) =>
+  const layer = (router as unknown as { stack: RouteLayer[] }).stack.find((entry) =>
     entry.route?.path === path && entry.route.methods[method]
   );
   if (!layer) throw new Error(`Missing route ${method} ${path}`);
-  return layer.route.stack.at(-1).handle;
+  return layer.route!.stack.at(-1)!.handle;
 }
 
-function request(overrides: Record<string, any> = {}) {
+function request(overrides: Record<string, unknown> = {}) {
   return createMockReq({
     user: createMockUser({ role: UserRole.MANAGER }),
     ...overrides,
@@ -51,15 +59,15 @@ function request(overrides: Record<string, any> = {}) {
 describe('time-entry route scope propagation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    (service.startTimer as any).mockResolvedValue({ id: 'entry-1', workOrderId: 'wo-1' });
-    (service.getActiveTimer as any).mockResolvedValue({ id: 'entry-1', workOrderId: 'wo-1', startTime: new Date() });
-    (service.stopTimer as any).mockResolvedValue({ id: 'entry-1', endTime: new Date() });
-    (service.getTimeEntriesByWorkOrder as any).mockResolvedValue([]);
-    (service.calculateWorkOrderCosts as any).mockResolvedValue({ totalCost: 0 });
-    (service.getTimeEntryById as any).mockResolvedValue({ id: 'entry-1', userId: 'user-1', workOrderId: 'wo-1' });
-    (service.updateTimeEntry as any).mockResolvedValue({ id: 'entry-1' });
-    (service.deleteTimeEntry as any).mockResolvedValue({ id: 'entry-1' });
-    (service.getTimeEntriesByDateRange as any).mockResolvedValue([]);
+    vi.mocked(service.startTimer).mockResolvedValue({ id: 'entry-1', workOrderId: 'wo-1' } as never);
+    vi.mocked(service.getActiveTimer).mockResolvedValue({ id: 'entry-1', workOrderId: 'wo-1', startTime: new Date() } as never);
+    vi.mocked(service.stopTimer).mockResolvedValue({ id: 'entry-1', endTime: new Date() } as never);
+    vi.mocked(service.getTimeEntriesByWorkOrder).mockResolvedValue([]);
+    vi.mocked(service.calculateWorkOrderCosts).mockResolvedValue({ totalCost: 0 } as never);
+    vi.mocked(service.getTimeEntryById).mockResolvedValue({ id: 'entry-1', userId: 'user-1', workOrderId: 'wo-1' } as never);
+    vi.mocked(service.updateTimeEntry).mockResolvedValue({ id: 'entry-1' } as never);
+    vi.mocked(service.deleteTimeEntry).mockResolvedValue({ id: 'entry-1' } as never);
+    vi.mocked(service.getTimeEntriesByDateRange).mockResolvedValue([]);
     database.user.findMany.mockResolvedValue([]);
   });
 
@@ -139,7 +147,7 @@ describe('time-entry route scope propagation', () => {
   });
 
   it('maps facility scope failures to the canonical forbidden response', async () => {
-    (service.startTimer as any).mockRejectedValue(new service.TimeEntryAccessError());
+    vi.mocked(service.startTimer).mockRejectedValue(new service.TimeEntryAccessError());
     const req = request({ params: { id: 'wo-1' } });
     const res = createMockRes();
 
@@ -157,7 +165,7 @@ describe('time-entry route scope propagation', () => {
     ['get', '/work-orders/:id/time-entries/costs', 'calculateWorkOrderCosts'],
     ['post', '/time-entries/:id/stop', 'stopTimer'],
   ])('maps %s %s live access revocation to forbidden', async (method, path, operation) => {
-    (service[operation as keyof typeof service] as any).mockRejectedValue(new service.TimeEntryAccessError());
+    vi.mocked(service[operation as keyof typeof service]).mockRejectedValue(new service.TimeEntryAccessError() as never);
     const req = request({ params: { id: path.includes('work-orders') ? 'wo-1' : 'entry-1' }, query: {} });
     const res = createMockRes();
 
