@@ -93,7 +93,9 @@ test.describe('notification and report lifecycle', () => {
           new URL(request.url()).pathname === `/api/notifications/${fixture.notificationId}/authorize-action`
           && request.method() === 'POST'
         ));
-        await actionButton.click({ noWaitAfter: true });
+        await actionButton.focus();
+        await expect(actionButton).toBeFocused();
+        await actionButton.press('Enter', { noWaitAfter: true });
         return authorizationRequest;
       });
       const actionResponse = await test.step('exact-notification-authorize-response', async () => {
