@@ -337,9 +337,9 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
     // Login's form reset effect runs on mount. Wait for the actual hydrated
     // controls before filling so a fast browser run cannot have that reset
     // overwrite the credentials between fill and submit.
-    await expect(identifier).toBeVisible();
-    await expect(password).toBeVisible();
-    await expect(submit).toBeEnabled();
+    await expect(identifier).toBeVisible({ timeout: 10_000 });
+    await expect(password).toBeVisible({ timeout: 10_000 });
+    await expect(submit).toBeEnabled({ timeout: 10_000 });
     await identifier.fill(user.email);
     await password.fill(user.password);
     const loginResponse = page.waitForResponse((response) => (

@@ -1298,6 +1298,9 @@ test('full login acceptance uses the same attested login preparation as cached f
   const acceptanceSource = await readFile(loginAcceptance, 'utf8');
   assert.match(fixtureSource, /export async function prepareLoginPage[\s\S]*installGuardedReleaseTurnstile\(page\)[\s\S]*page\.goto\('\/login'\)/);
   assert.match(fixtureSource, /export async function login[\s\S]*prepareLoginPage\(page\)/);
+  assert.match(fixtureSource, /expect\(identifier\)\.toBeVisible\(\{ timeout: 10_000 \}\)/);
+  assert.match(fixtureSource, /expect\(password\)\.toBeVisible\(\{ timeout: 10_000 \}\)/);
+  assert.match(fixtureSource, /expect\(submit\)\.toBeEnabled\(\{ timeout: 10_000 \}\)/);
   assert.match(acceptanceSource, /await login\(page, TEST_USERS\.admin\)/);
   assert.match(acceptanceSource, /invalid credentials[\s\S]*await prepareLoginPage\(page\)/i);
 });
