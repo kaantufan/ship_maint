@@ -135,7 +135,7 @@ test('receipt rejects runner mutation after tests in a committed fixture', () =>
       calls += 1;
       if (calls === receipt.COMMANDS.length) fs.appendFileSync(path.join(fixture, 'mobile/src/api/client.ts'), '\n// mutation\n');
       if (command.includes('test:unit')) return { status: 0, stdout: '# tests 2\n# pass 2\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0', stderr: '' };
-      if (command.includes('test:contract')) return { status: 0, stdout: '# tests 68\n# pass 68\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0', stderr: '' };
+      if (command.includes('test:contract')) return { status: 0, stdout: '# tests 69\n# pass 69\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0', stderr: '' };
       if (command.includes('test:kernel')) return { status: 0, stdout: 'Test Suites: 14 passed, 14 total\nTests: 231 passed, 231 total', stderr: '' };
       if (command.includes('test:component')) return { status: 0, stdout: 'Test Suites: 6 passed, 6 total\nTests: 55 passed, 55 total', stderr: '' };
       return { status: 0, stdout: JSON.stringify({ status: 'LOCAL_STATIC_CONVERGENCE_PASS' }), stderr: '' };
