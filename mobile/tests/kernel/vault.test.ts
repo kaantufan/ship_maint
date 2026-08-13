@@ -193,6 +193,142 @@ describe('SQLCipher vault', () => {
     expect(native.calls).toEqual(['exec:BEGIN IMMEDIATE', 'exec:ROLLBACK', 'close']);
   });
 
+  it('expires a retained transaction handle after its callback completes', async () => {
+    const native = nativeSqliteDouble();
+    const openMock = openDatabaseAsync as jest.MockedFunction<typeof openDatabaseAsync>;
+    openMock.mockReset();
+    openMock.mockResolvedValue(native.database as never);
+    const database = await expoSqlDatabaseOpener.open('expired-transaction.db');
+    let retained: SqlDatabase | undefined;
+
+    await database.withExclusiveTransactionAsync(async (transaction) => {
+      retained = transaction;
+      await transaction.runAsync('INSERT INTO evidence(id) VALUES (?)', 'inside');
+    });
+
+    await expect(retained!.runAsync('INSERT INTO evidence(id) VALUES (?)', 'outside'))
+      .rejects.toThrow('TRANSACTION_HANDLE_EXPIRED');
+    expect(native.calls).toEqual([
+      'exec:BEGIN IMMEDIATE',
+      'run:INSERT INTO evidence(id) VALUES (?)',
+      'exec:COMMIT',
+    ]);
+  });
+
+  it('drains an unawaited transaction operation before committing', async () => {
+    const native = nativeSqliteDouble();
+    const operationStarted = deferred();
+    const releaseOperation = deferred();
+    native.database.runAsync.mockImplementation(async (sql: string) => {
+      native.calls.push(`run:${sql}`);
+      operationStarted.resolve();
+      await releaseOperation.promise;
+      return { changes: 1, lastInsertRowId: 1 };
+    });
+    const openMock = openDatabaseAsync as jest.MockedFunction<typeof openDatabaseAsync>;
+    openMock.mockReset();
+    openMock.mockResolvedValue(native.database as never);
+    const database = await expoSqlDatabaseOpener.open('drain-unawaited.db');
+
+    const transaction = database.withExclusiveTransactionAsync(async (handle) => {
+      void handle.runAsync('INSERT INTO evidence(id) VALUES (?)', 'unawaited');
+    });
+    await operationStarted.promise;
+    expect(native.calls).not.toContain('exec:COMMIT');
+
+    releaseOperation.resolve();
+    await transaction;
+    expect(native.calls).toEqual([
+      'exec:BEGIN IMMEDIATE',
+      'run:INSERT INTO evidence(id) VALUES (?)',
+      'exec:COMMIT',
+    ]);
+  });
+
+  it('rolls back when an unawaited transaction operation rejects', async () => {
+    const native = nativeSqliteDouble();
+    const writeFailure = new Error('UNAWAITED_WRITE_FAILED');
+    native.database.runAsync.mockImplementation(async (sql: string) => {
+      native.calls.push(`run:${sql}`);
+      throw writeFailure;
+    });
+    const openMock = openDatabaseAsync as jest.MockedFunction<typeof openDatabaseAsync>;
+    openMock.mockReset();
+    openMock.mockResolvedValue(native.database as never);
+    const database = await expoSqlDatabaseOpener.open('reject-unawaited.db');
+
+    await expect(database.withExclusiveTransactionAsync(async (handle) => {
+      void handle.runAsync('INSERT INTO evidence(id) VALUES (?)', 'rejected');
+    })).rejects.toBe(writeFailure);
+    expect(native.calls).toEqual([
+      'exec:BEGIN IMMEDIATE',
+      'run:INSERT INTO evidence(id) VALUES (?)',
+      'exec:ROLLBACK',
+    ]);
+  });
+
+  it('rolls back even when a transaction rejects with undefined', async () => {
+    const native = nativeSqliteDouble();
+    native.database.runAsync.mockImplementation(async (sql: string) => {
+      native.calls.push(`run:${sql}`);
+      return Promise.reject(undefined);
+    });
+    const openMock = openDatabaseAsync as jest.MockedFunction<typeof openDatabaseAsync>;
+    openMock.mockReset();
+    openMock.mockResolvedValue(native.database as never);
+    const database = await expoSqlDatabaseOpener.open('undefined-rejection.db');
+
+    let rejectionObserved = false;
+    try {
+      await database.withExclusiveTransactionAsync(async (handle) => {
+        void handle.runAsync('INSERT INTO evidence(id) VALUES (?)', 'undefined-rejection');
+      });
+    } catch (error) {
+      rejectionObserved = true;
+      expect(error).toBeUndefined();
+    }
+    expect(rejectionObserved).toBe(true);
+    expect(native.calls).toEqual([
+      'exec:BEGIN IMMEDIATE',
+      'run:INSERT INTO evidence(id) VALUES (?)',
+      'exec:ROLLBACK',
+    ]);
+  });
+
+  it('rolls back an unawaited forbidden transaction-handle operation', async () => {
+    const native = nativeSqliteDouble();
+    const openMock = openDatabaseAsync as jest.MockedFunction<typeof openDatabaseAsync>;
+    openMock.mockReset();
+    openMock.mockResolvedValue(native.database as never);
+    const database = await expoSqlDatabaseOpener.open('forbidden-handle-operation.db');
+
+    await expect(database.withExclusiveTransactionAsync(async (handle) => {
+      void handle.closeAsync();
+    })).rejects.toThrow('TRANSACTION_HANDLE_CLOSE_FORBIDDEN');
+    expect(native.calls).toEqual(['exec:BEGIN IMMEDIATE', 'exec:ROLLBACK']);
+  });
+
+  it('does not let a retained handle bypass a poisoned connection', async () => {
+    const native = nativeSqliteDouble();
+    native.database.execAsync.mockImplementation(async (sql: string) => {
+      native.calls.push(`exec:${sql}`);
+      if (sql === 'ROLLBACK') throw new Error('sensitive native rollback failure');
+    });
+    const openMock = openDatabaseAsync as jest.MockedFunction<typeof openDatabaseAsync>;
+    openMock.mockReset();
+    openMock.mockResolvedValue(native.database as never);
+    const database = await expoSqlDatabaseOpener.open('expired-poisoned.db');
+    let retained: SqlDatabase | undefined;
+
+    await expect(database.withExclusiveTransactionAsync(async (transaction) => {
+      retained = transaction;
+      throw new Error('TASK_FAILED');
+    })).rejects.toThrow('SQLITE_TRANSACTION_ROLLBACK_FAILED');
+    await expect(retained!.getFirstAsync('SELECT secret FROM evidence'))
+      .rejects.toThrow('TRANSACTION_HANDLE_EXPIRED');
+    expect(native.calls).toEqual(['exec:BEGIN IMMEDIATE', 'exec:ROLLBACK']);
+  });
+
   it('isolates two tenant principals behind unrelated opaque vault slots without scope metadata in secret names', async () => {
     const firstScope = scope;
     const secondScope = {

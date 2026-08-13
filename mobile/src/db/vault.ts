@@ -35,18 +35,45 @@ function sqliteAdapter(database: SQLiteDatabase): SqlDatabase {
       return task();
     });
   };
-  const transactionAdapter = (): SqlDatabase => ({
-    execAsync: (sql) => database.execAsync(sql),
-    runAsync: (sql, ...params) => database.runAsync(sql, ...(params as never[])),
-    getFirstAsync: (sql, ...params) => database.getFirstAsync(sql, ...(params as never[])),
-    getAllAsync: (sql, ...params) => database.getAllAsync(sql, ...(params as never[])),
-    withExclusiveTransactionAsync: async () => {
-      throw new Error('NESTED_SQLITE_TRANSACTION_FORBIDDEN');
-    },
-    closeAsync: async () => {
-      throw new Error('TRANSACTION_HANDLE_CLOSE_FORBIDDEN');
-    },
-  });
+  const transactionAdapter = () => {
+    let active = true;
+    const operations: Promise<unknown>[] = [];
+    const track = <T>(operation: () => Promise<T>): Promise<T> => {
+      if (!active) return Promise.reject(new Error('TRANSACTION_HANDLE_EXPIRED'));
+      if (poisoned) return Promise.reject(new Error('SQLITE_TRANSACTION_STATE_INDETERMINATE'));
+      let pending: Promise<T>;
+      try {
+        pending = operation();
+      } catch (error) {
+        pending = Promise.reject(error);
+      }
+      operations.push(pending);
+      return pending;
+    };
+    const adapter: SqlDatabase = {
+      execAsync: (sql) => track(() => database.execAsync(sql)),
+      runAsync: (sql, ...params) => track(() => database.runAsync(sql, ...(params as never[]))),
+      getFirstAsync: (sql, ...params) => track(() => database.getFirstAsync(sql, ...(params as never[]))),
+      getAllAsync: (sql, ...params) => track(() => database.getAllAsync(sql, ...(params as never[]))),
+      withExclusiveTransactionAsync: () => track(() => Promise.reject(
+        new Error('NESTED_SQLITE_TRANSACTION_FORBIDDEN'),
+      )),
+      closeAsync: () => track(() => Promise.reject(
+        new Error('TRANSACTION_HANDLE_CLOSE_FORBIDDEN'),
+      )),
+    };
+    return {
+      adapter,
+      expire: () => { active = false; },
+      settle: async (): Promise<{ failed: false } | { failed: true; error: unknown }> => {
+        const outcomes = await Promise.allSettled(operations);
+        const rejected = outcomes.find((outcome) => outcome.status === 'rejected');
+        return rejected?.status === 'rejected'
+          ? { failed: true, error: rejected.reason }
+          : { failed: false };
+      },
+    };
+  };
 
   return {
     execAsync: (sql) => enqueue(() => database.execAsync(sql)),
@@ -55,16 +82,28 @@ function sqliteAdapter(database: SQLiteDatabase): SqlDatabase {
     getAllAsync: (sql, ...params) => enqueue(() => database.getAllAsync(sql, ...(params as never[]))),
     withExclusiveTransactionAsync: (task) => enqueue(async () => {
       await database.execAsync('BEGIN IMMEDIATE');
+      const transaction = transactionAdapter();
+      let taskFailed = false;
+      let taskError: unknown;
       try {
-        await task(transactionAdapter());
-      } catch (taskError) {
+        await task(transaction.adapter);
+      } catch (error) {
+        taskFailed = true;
+        taskError = error;
+      } finally {
+        transaction.expire();
+      }
+      const operationOutcome = await transaction.settle();
+      if (taskFailed || operationOutcome.failed) {
         try {
           await database.execAsync('ROLLBACK');
         } catch {
           poisoned = true;
           throw new Error('SQLITE_TRANSACTION_ROLLBACK_FAILED');
         }
-        throw taskError;
+        if (taskFailed) throw taskError;
+        if (operationOutcome.failed) throw operationOutcome.error;
+        throw new Error('SQLITE_TRANSACTION_FAILURE_UNAVAILABLE');
       }
       try {
         await database.execAsync('COMMIT');
