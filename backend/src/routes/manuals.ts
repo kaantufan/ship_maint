@@ -48,6 +48,7 @@ import {
 } from '../services/documentEvidenceService';
 import {
     initialDocumentMalwareScanData,
+    isDocumentMalwareDownloadSafe,
     queueDocumentMalwareScan,
     resetDocumentMalwareScanData,
 } from '../services/documentMalwareScanService';
@@ -679,6 +680,7 @@ router.post(
     manualUploadErrorMiddleware,
     async (req: Request, res: Response) => {
         let storedKey: string | null = null;
+        let revisionCreated = false;
         try {
             if (!req.file) {
                 sendManualError(res, 400, 'MANUAL_FILE_REQUIRED', 'File is required');
@@ -728,17 +730,30 @@ router.post(
                     scanFacilityId: malwareState.scanFacilityId,
                 },
             );
-            const scanResult = await queueDocumentMalwareScan({
-                db,
-                companyId: req.user!.companyId,
-                documentId: revision.id,
-            });
-            const responseDocument = 'state' in scanResult
-                ? { ...revision, ...scanResult.state }
-                : revision;
+            revisionCreated = true;
+            let responseDocument = revision;
+            try {
+                const scanResult = await queueDocumentMalwareScan({
+                    db,
+                    companyId: req.user!.companyId,
+                    documentId: revision.id,
+                });
+                if ('state' in scanResult) {
+                    responseDocument = { ...revision, ...scanResult.state };
+                }
+            } catch (error) {
+                // The immutable revision and object are already committed.
+                // Preserve both and expose the durable NOT_SCANNED fallback so
+                // the authenticated retry route can recover the scan later.
+                logger.warn('Manual revision malware scan enqueue failed after commit', {
+                    documentId: revision.id,
+                    companyId: req.user!.companyId,
+                    error: error instanceof Error ? error.name.slice(0, 80) : 'UNKNOWN',
+                });
+            }
             res.status(201).json({ success: true, data: toManualResponse(responseDocument) });
         } catch (error) {
-            if (storedKey) {
+            if (storedKey && !revisionCreated) {
                 try {
                     await getStorageService().delete(storedKey);
                 } catch (cleanupError) {
@@ -902,6 +917,15 @@ router.post(
                 facilityId,
                 actorId: req.user!.id,
             });
+            if (result.kind === 'blocked') {
+                sendManualError(
+                    res,
+                    409,
+                    'MANUAL_MALWARE_SCAN_REQUIRED',
+                    'Document must pass malware scanning before indexing',
+                );
+                return;
+            }
             if (result.kind === 'already_active') {
                 sendManualError(
                     res,
@@ -1204,6 +1228,15 @@ router.get('/:id/download', protectedMediaHeaders, authenticate, async (req: Req
         }
         if (!(await userCanAccessManual(db, req.user!, doc))) {
             sendManualError(res, 403, 'MANUAL_ACCESS_DENIED', 'No access to this document');
+            return;
+        }
+        if (!isDocumentMalwareDownloadSafe(doc)) {
+            sendManualError(
+                res,
+                423,
+                'DOCUMENT_MALWARE_SCAN_REQUIRED',
+                'Document is quarantined until malware scanning passes',
+            );
             return;
         }
         assertTenantOwnedStorageKey(req.user!.companyId, doc.filePath, MANUAL_STORAGE_CATEGORY);

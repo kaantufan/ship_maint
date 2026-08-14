@@ -428,6 +428,14 @@ async function commitMigration(
                     malwareScannerVersion: null,
                     malwareSignatureVersion: null,
                     malwareScanFindingName: null,
+                    ragStatus: 'NOT_INDEXED',
+                    ragLastAttemptErrorCode: 'MALWARE_SCAN_REQUIRED',
+                    ragAttemptToken: null,
+                    ragChunkCount: 0,
+                    ragPageCount: null,
+                    ragQueuedAt: null,
+                    ragStartedAt: null,
+                    ragIndexedAt: null,
                 },
             })
             : await tx.photo.updateMany({
@@ -439,6 +447,15 @@ async function commitMigration(
                 data: { filePath: objectKey },
             });
         if (updated.count !== 1) fail('LEGACY_MEDIA_COMPARE_AND_SET_CONFLICT');
+
+        if (resource.resourceType === 'DOCUMENT') {
+            await tx.documentEmbedding.deleteMany({
+                where: {
+                    documentId: resource.id,
+                    companyId: resource.companyId,
+                },
+            });
+        }
 
         await tx.protectedMediaMigration.create({
             data: {

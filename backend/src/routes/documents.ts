@@ -18,6 +18,7 @@ import {
 import { protectedMediaHeaders } from '../middleware/protectedUploads';
 import {
     initialDocumentMalwareScanData,
+    isDocumentMalwareDownloadSafe,
     queueDocumentMalwareScan,
 } from '../services/documentMalwareScanService';
 
@@ -257,8 +258,6 @@ router.post(
 
             const parent = await resolveMaintenanceParent(db, user, maintenanceRecordId, 'write');
             assertMaintenanceDocumentWrite(user, parent);
-            const malwareState = initialDocumentMalwareScanData(file.buffer, parent.facilityId);
-
             // Upload via StorageService (S3 or local)
             const uploadedStorageKey = await storageService.upload(
                 user.companyId,
@@ -305,7 +304,7 @@ router.post(
                         category: 'MAINTENANCE_RECORD',
                         uploadedById: user.id,
                         companyId: user.companyId,
-                        ...malwareState,
+                        ...initialDocumentMalwareScanData(file.buffer, commitParent.facilityId),
                     }
                 });
             });
@@ -356,8 +355,6 @@ router.post(
 
             const parent = await resolveWorkOrderParent(db, user, workOrderId);
             assertWorkOrderDocumentWrite(user, parent);
-            const malwareState = initialDocumentMalwareScanData(file.buffer, parent.facilityId);
-
             // Upload via StorageService (S3 or local)
             const uploadedStorageKey = await storageService.upload(
                 user.companyId,
@@ -397,7 +394,7 @@ router.post(
                         category: 'GENERAL',
                         uploadedById: user.id,
                         companyId: user.companyId,
-                        ...malwareState,
+                        ...initialDocumentMalwareScanData(file.buffer, commitParent.facilityId),
                     }
                 });
             });
@@ -488,6 +485,16 @@ router.get('/:id', protectedMediaHeaders, authenticate, async (req: Request, res
             throw error;
         }
 
+        if (!isDocumentMalwareDownloadSafe(document)) {
+            res.status(423).json({
+                error: {
+                    code: 'DOCUMENT_MALWARE_SCAN_REQUIRED',
+                    message: 'Document is quarantined until malware scanning passes',
+                },
+            });
+            return;
+        }
+
         // Generate a signed download URL
         const signedUrl = await storageService.getSignedUrl(document.filePath, 300);
         res.redirect(signedUrl);
@@ -518,6 +525,16 @@ router.get('/:id/download', protectedMediaHeaders, authenticate, async (req: Req
         } catch (error) {
             if (sendDocumentScopeError(res, error, 'No access to this document')) return;
             throw error;
+        }
+
+        if (!isDocumentMalwareDownloadSafe(document)) {
+            res.status(423).json({
+                error: {
+                    code: 'DOCUMENT_MALWARE_SCAN_REQUIRED',
+                    message: 'Document is quarantined until malware scanning passes',
+                },
+            });
+            return;
         }
 
         // Generate a signed download URL

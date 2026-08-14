@@ -18,6 +18,10 @@ const original = {
   workOrderId: null,
   revision: 2,
   revisions: [],
+  system: null,
+  part: null,
+  maintenanceRecord: null,
+  workOrder: null,
 };
 
 const input = {
@@ -107,5 +111,25 @@ describe('createDocumentRevision', () => {
     await expect(createDocumentRevision(
       db(tx(overrides as Partial<DocumentRevisionTx>)), 'company-1', original.id, input,
     )).rejects.toMatchObject({ code });
+  });
+
+  it('rejects a revision when an indirect parent moved after upload authorization', async () => {
+    const moved = {
+      ...original,
+      facilityId: null,
+      systemId: 'system-1',
+      system: { id: 'system-1', name: 'Engine', facilityId: 'facility-2' },
+    };
+    const client = tx({
+      document: {
+        findFirst: vi.fn().mockResolvedValue(moved),
+        create: vi.fn(),
+      },
+    });
+
+    await expect(createDocumentRevision(
+      db(client), 'company-1', original.id, input,
+    )).rejects.toMatchObject({ code: 'DOCUMENT_REVISION_SCOPE_CHANGED' });
+    expect(client.document.create).not.toHaveBeenCalled();
   });
 });

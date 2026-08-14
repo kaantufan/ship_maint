@@ -52,3 +52,31 @@ test('rejects dynamic terminal writers even when the data object is deliberately
     ]);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('rejects variable, spread, helper-return and alternate document writers', () => {
+  for (const [label, source] of [
+    ['variable', "const data={malwareScanStatus:'CLEAN'}; await db.document.update({data});\n"],
+    ['spread', "const terminal={malwareScanStatus:'INFECTED'}; await db.document.update({data:{...terminal}});\n"],
+    ['helper', "function terminal(){return {malwareScanStatus:'FAILED'}}; await db.document.create({data:terminal()});\n"],
+    ['upsert', "const data={malwareScanStatus:result.status}; await db.document.upsert({create:data,update:data});\n"],
+  ]) {
+    const root = fixture();
+    try {
+      fs.writeFileSync(path.join(root, 'backend/src/services/unsafe.ts'), source);
+      assert.deepEqual(checkDocumentScanWriterAuthority(root).violations, [
+        { file: 'backend/src/services/unsafe.ts', writes: 1 },
+      ], label);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  }
+});
+
+test('rejects case and whitespace variants of raw SQL terminal writes', () => {
+  const root = fixture();
+  try {
+    fs.writeFileSync(path.join(root, 'backend/prisma/migrations/unsafe.sql'),
+      "update documents\nSeT malwareScanStatus = 'cLeAn';\n");
+    assert.deepEqual(checkDocumentScanWriterAuthority(root).violations, [
+      { file: 'backend/prisma/migrations/unsafe.sql', writes: 1 },
+    ]);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

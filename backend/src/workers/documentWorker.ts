@@ -27,6 +27,7 @@ import {
     DOCUMENT_RAG_STATUS,
     isDocumentRagEligible,
 } from '../services/ai/documentRagIndexState';
+import { isDocumentMalwareResultTrusted } from '../services/documentMalwareTrust';
 
 // Worker configuration
 const WORKER_CONFIG = {
@@ -52,6 +53,13 @@ class StaleDocumentAttemptError extends Error {
     }
 }
 
+class MalwareQuarantineError extends Error {
+    constructor() {
+        super('Document malware trust changed during indexing');
+        this.name = 'MalwareQuarantineError';
+    }
+}
+
 interface DocumentProcessingResult {
     success: boolean;
     documentId: string;
@@ -59,6 +67,46 @@ interface DocumentProcessingResult {
     embeddingsCreated: number;
     processingTimeMs: number;
     error?: string;
+}
+
+const RAG_MALWARE_QUARANTINE_DATA = {
+    ragStatus: DOCUMENT_RAG_STATUS.NOT_INDEXED,
+    ragLastAttemptErrorCode: DOCUMENT_RAG_ERROR_CODES.MALWARE_SCAN_REQUIRED,
+    ragAttemptToken: null,
+    ragChunkCount: 0,
+    ragPageCount: null,
+    ragQueuedAt: null,
+    ragStartedAt: null,
+    ragIndexedAt: null,
+} as const;
+
+async function quarantineUntrustedDocumentRag(
+    db: ReturnType<typeof getTenantPrisma>,
+    companyId: string,
+    documentId: string,
+): Promise<boolean> {
+    return db.$transaction(async (tx) => {
+        const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+            SELECT "id" FROM "documents"
+            WHERE "id" = ${documentId} AND "companyId" = ${companyId}
+            FOR UPDATE
+        `);
+        if (locked.length !== 1) return true;
+        const current = await tx.document.findFirst({
+            where: { id: documentId },
+            include: DOCUMENT_FACILITY_INCLUDE,
+        });
+        if (!current || isDocumentMalwareResultTrusted(current)) return false;
+        await tx.$executeRaw`
+            DELETE FROM document_embeddings
+            WHERE "documentId" = ${documentId} AND "companyId" = ${companyId}
+        `;
+        await tx.document.updateMany({
+            where: { id: documentId },
+            data: RAG_MALWARE_QUARANTINE_DATA,
+        });
+        return true;
+    });
 }
 
 /**
@@ -213,6 +261,18 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
             throw new Error(`Document ${documentId} not found or access denied`);
         }
 
+        if (!isDocumentMalwareResultTrusted(document)) {
+            const quarantined = await quarantineUntrustedDocumentRag(db, companyId, documentId);
+            if (!quarantined) throw new StaleDocumentAttemptError();
+            return {
+                success: true,
+                documentId,
+                chunksProcessed: 0,
+                embeddingsCreated: 0,
+                processingTimeMs: Date.now() - startTime,
+            };
+        }
+
         // Queue payloads are hints only. A delayed or forged job must never
         // override the current canonical document path/type/facility in DB.
         const filePath = document.filePath;
@@ -264,6 +324,16 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
             where: {
                 id: documentId,
                 ragAttemptToken: attemptToken,
+                malwareScanStatus: 'CLEAN',
+                malwareScanErrorCode: null,
+                contentSha256: document.contentSha256,
+                scannedSha256: document.contentSha256,
+                scanFacilityId: document.scanFacilityId,
+                malwareScannedAt: document.malwareScannedAt,
+                malwareScannerEngine: document.malwareScannerEngine,
+                malwareScannerVersion: document.malwareScannerVersion,
+                malwareSignatureVersion: document.malwareSignatureVersion,
+                malwareScanFindingName: null,
                 ragStatus: {
                     in: [
                         DOCUMENT_RAG_STATUS.QUEUED,
@@ -281,6 +351,7 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
             },
         });
         if (processingTransition.count === 0) {
+            await quarantineUntrustedDocumentRag(db, companyId, documentId);
             logger.info('Ignoring stale document processing job', {
                 jobId: job.id,
                 documentId,
@@ -449,6 +520,23 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
             if (currentScope.kind !== 'facility') {
                 throw new Error(`Document ${documentId} has no verifiable facility scope`);
             }
+            if (
+                !isDocumentMalwareResultTrusted(currentDocument)
+                || currentDocument.contentSha256 !== document.contentSha256
+                || currentDocument.filePath !== document.filePath
+                || currentDocument.fileType !== document.fileType
+                || currentScope.facilityId !== scope.facilityId
+            ) {
+                await tx.$executeRaw`
+                    DELETE FROM document_embeddings
+                    WHERE "documentId" = ${documentId} AND "companyId" = ${companyId}
+                `;
+                await tx.document.updateMany({
+                    where: { id: documentId },
+                    data: RAG_MALWARE_QUARANTINE_DATA,
+                });
+                return null;
+            }
 
             const lockedFacility = await tx.$queryRaw(Prisma.sql`
                 SELECT "id" FROM "facilities"
@@ -524,6 +612,7 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
 
             return currentScope.facilityId;
         });
+        if (!committedFacilityId) throw new MalwareQuarantineError();
         const embeddingsCreated = preparedEmbeddings.length;
 
         await logAiCost({
@@ -580,7 +669,12 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
 
         const maxAttempts = Math.max(1, job.opts.attempts ?? 1);
         const isFinalAttempt = job.attemptsMade + 1 >= maxAttempts;
-        if (!(error instanceof StaleDocumentAttemptError) && isFinalAttempt && attemptToken) {
+        if (
+            !(error instanceof StaleDocumentAttemptError)
+            && !(error instanceof MalwareQuarantineError)
+            && isFinalAttempt
+            && attemptToken
+        ) {
             try {
                 await recordProcessingFailure(companyId, documentId, attemptToken, publicCode);
             } catch (stateError) {

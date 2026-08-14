@@ -144,6 +144,16 @@ function canonicalDocument(overrides: Record<string, unknown> = {}) {
         maintenanceRecord: null,
         workOrderId: null,
         workOrder: null,
+        malwareScanStatus: 'CLEAN',
+        malwareScanErrorCode: null,
+        malwareScannedAt: new Date('2026-08-14T06:00:00.000Z'),
+        contentSha256: 'a'.repeat(64),
+        scanFacilityId: 'facility-a',
+        scannedSha256: 'a'.repeat(64),
+        malwareScannerEngine: 'ClamAV',
+        malwareScannerVersion: '1.4.5',
+        malwareSignatureVersion: '28081',
+        malwareScanFindingName: null,
         ragStatus: 'PROCESSING',
         ragChunkCount: 0,
         ragPageCount: null,
@@ -214,6 +224,61 @@ describe('document worker facility containment', () => {
         const insertArgs = db.$executeRaw.mock.calls[1];
         expect(insertArgs).toContain('facility-a');
         expect(insertArgs).not.toContain('facility-forged');
+    });
+
+    it.each([
+        { label: 'not scanned', state: { malwareScanStatus: 'NOT_SCANNED' } },
+        { label: 'pending', state: { malwareScanStatus: 'PENDING' } },
+        { label: 'failed', state: { malwareScanStatus: 'FAILED' } },
+        { label: 'infected', state: { malwareScanStatus: 'INFECTED' } },
+        { label: 'forged content hash', state: { scannedSha256: 'b'.repeat(64) } },
+        { label: 'forged facility', state: { scanFacilityId: 'facility-b' } },
+        { label: 'missing provenance', state: { malwareScannerVersion: null } },
+    ])('quarantines $label before storage or provider work', async ({ state }) => {
+        db.document.findFirst.mockResolvedValue(canonicalDocument(state));
+
+        const result = await processDocumentJob(job());
+
+        expect(result).toMatchObject({ chunksProcessed: 0, embeddingsCreated: 0 });
+        expect(mockReadStorage).not.toHaveBeenCalled();
+        expect(mockProcessDocument).not.toHaveBeenCalled();
+        expect(mockEmbedChunks).not.toHaveBeenCalled();
+        expect(db.$executeRaw).toHaveBeenCalledTimes(1);
+        expect(db.document.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                ragStatus: 'NOT_INDEXED',
+                ragLastAttemptErrorCode: 'MALWARE_SCAN_REQUIRED',
+                ragAttemptToken: null,
+                ragChunkCount: 0,
+            }),
+        }));
+    });
+
+    it('discards prepared embeddings when malware authority changes during provider work', async () => {
+        let includedReads = 0;
+        db.document.findFirst.mockImplementation(async (args: { include?: unknown }) => {
+            if (args.include) {
+                includedReads += 1;
+                return includedReads === 1
+                    ? canonicalDocument()
+                    : canonicalDocument({ malwareScanStatus: 'INFECTED' });
+            }
+            return canonicalDocument();
+        });
+
+        await expect(processDocumentJob(job())).rejects.toThrow(
+            'malware trust changed during indexing',
+        );
+
+        expect(mockEmbedChunks).toHaveBeenCalledOnce();
+        expect(db.$executeRaw).toHaveBeenCalledTimes(1);
+        expect(db.document.update).not.toHaveBeenCalled();
+        expect(db.document.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                ragStatus: 'NOT_INDEXED',
+                ragLastAttemptErrorCode: 'MALWARE_SCAN_REQUIRED',
+            }),
+        }));
     });
 
     it('stores canonical source, file and physical-page metadata and READY page count', async () => {
@@ -334,7 +399,7 @@ describe('document worker facility containment', () => {
         expect(release).toHaveBeenCalledOnce();
     });
 
-    it('re-resolves the facility after slow embedding work before the atomic write', async () => {
+    it('quarantines prepared embeddings when facility scope changes before the atomic write', async () => {
         let releaseEmbedding!: () => void;
         let embeddingStarted!: () => void;
         const started = new Promise<void>((resolve) => { embeddingStarted = resolve; });
@@ -360,18 +425,16 @@ describe('document worker facility containment', () => {
         });
         releaseEmbedding();
 
-        await processing;
+        await expect(processing).rejects.toThrow('malware trust changed during indexing');
 
-        const insertArgs = db.$executeRaw.mock.calls[1];
-        expect(insertArgs).toContain('facility-b');
-        expect(insertArgs).not.toContain('facility-a');
-        const storedMetadata = insertArgs.find((value: unknown) => (
-            typeof value === 'string' && value.startsWith('{')
-        ));
-        expect(JSON.parse(String(storedMetadata))).toMatchObject({
-            companyId: 'company-1',
-            facilityId: 'facility-b',
-        });
+        expect(db.$executeRaw).toHaveBeenCalledTimes(1);
+        expect(db.document.update).not.toHaveBeenCalled();
+        expect(db.document.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                ragStatus: 'NOT_INDEXED',
+                ragLastAttemptErrorCode: 'MALWARE_SCAN_REQUIRED',
+            }),
+        }));
     });
 
     it('keeps the previous index intact when any external chunk embedding fails', async () => {
@@ -559,32 +622,34 @@ describe('document worker facility containment', () => {
         });
     });
 
-    it('fails closed before download when a linked parent cannot resolve', async () => {
+    it('quarantines before download when a linked parent cannot resolve', async () => {
         db.document.findFirst.mockResolvedValue(canonicalDocument({
             systemId: 'missing-system',
             system: null,
         }));
 
-        await expect(processDocumentJob(job())).rejects.toThrow(
-            'has no verifiable facility scope',
-        );
+        await expect(processDocumentJob(job())).resolves.toMatchObject({
+            chunksProcessed: 0,
+            embeddingsCreated: 0,
+        });
 
         expect(mockReadStorage).not.toHaveBeenCalled();
-        expect(db.$executeRaw).not.toHaveBeenCalled();
+        expect(db.$executeRaw).toHaveBeenCalledTimes(1);
     });
 
-    it('rejects organization-wide documents instead of writing NULL embeddings', async () => {
+    it('quarantines organization-wide documents instead of writing NULL embeddings', async () => {
         db.document.findFirst.mockResolvedValue(canonicalDocument({
             systemId: null,
             system: null,
         }));
 
-        await expect(processDocumentJob(job())).rejects.toThrow(
-            'has no verifiable facility scope',
-        );
+        await expect(processDocumentJob(job())).resolves.toMatchObject({
+            chunksProcessed: 0,
+            embeddingsCreated: 0,
+        });
 
         expect(mockReadStorage).not.toHaveBeenCalled();
-        expect(db.$executeRaw).not.toHaveBeenCalled();
+        expect(db.$executeRaw).toHaveBeenCalledTimes(1);
     });
 
     it('ends an attempt as FAILED when its resolved facility became inactive before start', async () => {

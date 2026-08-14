@@ -1,6 +1,10 @@
 import { Prisma, UserRole } from '@prisma/client';
 import type { TenantPrismaClient } from '../config/tenantPrisma';
 import { DOCUMENT_RAG_ERROR_CODES, DOCUMENT_RAG_STATUS } from './ai/documentRagIndexState';
+import {
+    DOCUMENT_FACILITY_INCLUDE,
+    resolveDocumentFacilityScope,
+} from './facilityScopeService';
 
 export class DocumentEvidenceError extends Error {
     constructor(
@@ -57,6 +61,7 @@ export async function createDocumentRevision(
         const original = await tx.document.findFirst({
             where: { id: documentId, companyId },
             include: {
+                ...DOCUMENT_FACILITY_INCLUDE,
                 revisions: { select: { id: true }, take: 1 },
             },
         });
@@ -77,12 +82,21 @@ export async function createDocumentRevision(
             );
         }
 
+        const currentScope = resolveDocumentFacilityScope(original);
+        if (currentScope.kind === 'invalid' || input.scanFacilityId !== currentScope.facilityId) {
+            throw new DocumentEvidenceError(
+                'DOCUMENT_REVISION_SCOPE_CHANGED',
+                'Document facility scope changed before the revision was committed',
+            );
+        }
+        const effectiveFacilityId = currentScope.facilityId;
+
         const actor = await tx.user.findFirst({
             where: { id: input.actorId, companyId, isActive: true, deletedAt: null },
             select: {
                 role: true,
-                facilityAssignments: original.facilityId ? {
-                    where: { facilityId: original.facilityId, companyId },
+                facilityAssignments: effectiveFacilityId ? {
+                    where: { facilityId: effectiveFacilityId, companyId },
                     select: { id: true },
                 } : false,
             },
@@ -90,7 +104,7 @@ export async function createDocumentRevision(
         const admin = actor?.role === UserRole.ADMIN || actor?.role === UserRole.SUPER_ADMIN;
         const assigned = actor && Array.isArray(actor.facilityAssignments)
             && actor.facilityAssignments.length > 0;
-        if (!actor || (original.facilityId && !admin && !assigned)) {
+        if (!actor || (effectiveFacilityId && !admin && !assigned)) {
             throw new DocumentEvidenceError(
                 'DOCUMENT_REVISION_FACILITY_FORBIDDEN',
                 'Actor cannot revise this facility document',

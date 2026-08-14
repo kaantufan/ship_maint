@@ -100,6 +100,7 @@ const INTERNAL_RAG_DOCUMENT = {
     fileName: 'maintenance-proof.pdf',
     filePath: 'company-1/documents/private-proof.pdf',
     ragAttemptToken: 'internal-rag-attempt-token',
+    malwareScanAttemptToken: 'internal-malware-attempt-token',
 };
 
 const PUBLIC_RAG_DOCUMENT = {

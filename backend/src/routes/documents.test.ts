@@ -122,6 +122,8 @@ vi.mock('../services/documentMalwareScanService', () => ({
     resetDocumentMalwareScanData: (scanFacilityId: string | null) => ({
         scanFacilityId, malwareScanStatus: 'NOT_SCANNED', malwareScanAttemptToken: null,
     }),
+    isDocumentMalwareDownloadSafe: (document: { malwareScanStatus?: string }) =>
+        document.malwareScanStatus === 'CLEAN',
     queueDocumentMalwareScan: malwareScanMocks.queue,
 }));
 
@@ -897,7 +899,8 @@ describe('Documents Routes', () => {
         it('redirects to signed URL for existing document', async () => {
             mockDb.document.findFirst.mockResolvedValue({
                 id: 'doc-1',
-                filePath: 'tenant/documents/abc.pdf'});
+                filePath: 'tenant/documents/abc.pdf',
+                malwareScanStatus: 'CLEAN'});
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -909,6 +912,24 @@ describe('Documents Routes', () => {
             expect(res.statusCode).toBe(302);
             expect(res.redirectUrl).toBe('https://signed-url.com/file');
         });
+
+        it.each(['NOT_SCANNED', 'PENDING', 'FAILED', 'INFECTED'])(
+            'blocks %s document previews before issuing a signed URL',
+            async (malwareScanStatus) => {
+                mockDb.document.findFirst.mockResolvedValue({
+                    id: 'doc-1', filePath: 'tenant/documents/abc.pdf', malwareScanStatus,
+                });
+                const res = createMockRes();
+
+                await handler(createMockReq({
+                    user: createMockUser(), params: { id: 'doc-1' },
+                }) as any, res);
+
+                expect(res.statusCode).toBe(423);
+                expect(res.body.error.code).toBe('DOCUMENT_MALWARE_SCAN_REQUIRED');
+                expect(storageMocks.getSignedUrl).not.toHaveBeenCalled();
+            },
+        );
 
         it('returns 404 when document not found', async () => {
             mockDb.document.findFirst.mockResolvedValue(null);
@@ -1223,7 +1244,8 @@ describe('Documents Routes', () => {
         it('redirects to signed URL for download', async () => {
             mockDb.document.findFirst.mockResolvedValue({
                 id: 'doc-1',
-                filePath: 'tenant/documents/abc.pdf'});
+                filePath: 'tenant/documents/abc.pdf',
+                malwareScanStatus: 'CLEAN'});
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -1235,6 +1257,24 @@ describe('Documents Routes', () => {
             expect(res.statusCode).toBe(302);
             expect(res.redirectUrl).toBe('https://signed-url.com/file');
         });
+
+        it.each(['NOT_SCANNED', 'PENDING', 'FAILED', 'INFECTED'])(
+            'blocks %s document downloads before issuing a signed URL',
+            async (malwareScanStatus) => {
+                mockDb.document.findFirst.mockResolvedValue({
+                    id: 'doc-1', filePath: 'tenant/documents/abc.pdf', malwareScanStatus,
+                });
+                const res = createMockRes();
+
+                await handler(createMockReq({
+                    user: createMockUser(), params: { id: 'doc-1' },
+                }) as any, res);
+
+                expect(res.statusCode).toBe(423);
+                expect(res.body.error.code).toBe('DOCUMENT_MALWARE_SCAN_REQUIRED');
+                expect(storageMocks.getSignedUrl).not.toHaveBeenCalled();
+            },
+        );
 
         it('returns 404 when document not found for download', async () => {
             mockDb.document.findFirst.mockResolvedValue(null);

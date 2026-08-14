@@ -4,6 +4,10 @@ import type { DocumentCategory, DocumentRagStatus, Prisma } from '@prisma/client
 import type { getTenantPrisma } from '../../config/tenantPrisma';
 import logger from '../../config/logger';
 import {
+    isDocumentMalwareResultTrusted,
+    type DocumentMalwareTrustCandidate,
+} from '../documentMalwareTrust';
+import {
     isDocumentRagFileTypeSupported,
     scheduleDocumentProcessing,
 } from '../../queues';
@@ -38,7 +42,7 @@ export function getDocumentRagStaleAfterMs(): number {
     return Math.max(MIN_DOCUMENT_RAG_STALE_AFTER_MS, Math.floor(configured));
 }
 
-export type QueueableRagDocument = {
+export type QueueableRagDocument = DocumentMalwareTrustCandidate & {
     id: string;
     fileName: string;
     filePath: string;
@@ -69,6 +73,10 @@ export type QueueDocumentRagResult =
         state: DocumentRagPublicAttemptState;
     }
     | { kind: 'already_active' }
+    | {
+        kind: 'blocked';
+        errorCode: typeof DOCUMENT_RAG_ERROR_CODES.MALWARE_SCAN_REQUIRED;
+    }
     | {
         kind: 'unavailable';
         errorCode:
@@ -135,6 +143,15 @@ export async function queueDocumentRagIndex(input: {
     actorId: string;
 }): Promise<QueueDocumentRagResult> {
     const { db, document, companyId, facilityId, actorId } = input;
+    if (
+        !isDocumentMalwareResultTrusted(document)
+        || document.scanFacilityId !== facilityId
+    ) {
+        return {
+            kind: 'blocked',
+            errorCode: DOCUMENT_RAG_ERROR_CODES.MALWARE_SCAN_REQUIRED,
+        };
+    }
     const attemptAt = new Date();
     const attemptToken = crypto.randomUUID();
     const staleBefore = new Date(attemptAt.getTime() - getDocumentRagStaleAfterMs());

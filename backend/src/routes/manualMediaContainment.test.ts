@@ -15,6 +15,7 @@ const {
     mockQueueStorageDeletion,
     mockProcessStorageDeletion,
     mockCreateDocumentRevision,
+    mockQueueDocumentMalwareScan,
 } = vi.hoisted(() => ({
     mockGetTenantPrisma: vi.fn(),
     mockExistsSync: vi.fn().mockReturnValue(true),
@@ -36,6 +37,7 @@ const {
     mockQueueStorageDeletion: vi.fn().mockResolvedValue({ id: 'deletion-1' }),
     mockProcessStorageDeletion: vi.fn().mockResolvedValue(true),
     mockCreateDocumentRevision: vi.fn(),
+    mockQueueDocumentMalwareScan: vi.fn(),
 }));
 
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mockGetTenantPrisma }));
@@ -78,7 +80,9 @@ vi.mock('../services/documentMalwareScanService', () => ({
     resetDocumentMalwareScanData: (scanFacilityId: string | null) => ({
         scanFacilityId, malwareScanStatus: 'NOT_SCANNED', malwareScanAttemptToken: null,
     }),
-    queueDocumentMalwareScan: vi.fn().mockResolvedValue({ kind: 'queued', state: { malwareScanStatus: 'PENDING' } }),
+    isDocumentMalwareDownloadSafe: (document: { malwareScanStatus?: string }) =>
+        document.malwareScanStatus === 'CLEAN',
+    queueDocumentMalwareScan: mockQueueDocumentMalwareScan,
 }));
 vi.mock('../services/documentEvidenceService', async (importOriginal) => {
     const actual = await importOriginal<typeof import('../services/documentEvidenceService')>();
@@ -209,6 +213,9 @@ describe('manual authenticated media containment', () => {
             fileName: 'pump-v2.pdf',
             filePath: 'company-1/manuals/stored.pdf',
         });
+        mockQueueDocumentMalwareScan.mockResolvedValue({
+            kind: 'queued', state: { malwareScanStatus: 'PENDING' },
+        });
     });
 
     it('creates an authorized immutable revision without exposing its storage key', async () => {
@@ -251,6 +258,28 @@ describe('manual authenticated media containment', () => {
         expect(res.body.data.malwareScanStatus).toBe('PENDING');
     });
 
+    it('preserves a committed revision object when malware enqueue throws', async () => {
+        db.document.findFirst.mockResolvedValue({
+            id: 'manual-1', facilityId: null, systemId: null, partId: null,
+            maintenanceRecordId: null, workOrderId: null,
+        });
+        mockQueueDocumentMalwareScan.mockRejectedValueOnce(new Error('scanner db unavailable'));
+        const res = response();
+
+        await routeHandler('post', '/:id/revisions')({
+            user: user(UserRole.ADMIN),
+            params: { id: 'manual-1' },
+            file: {
+                originalname: 'pump-v2.pdf', mimetype: 'application/pdf',
+                size: 1024, buffer: Buffer.from('%PDF-1.7'),
+            },
+        } as never, res);
+
+        expect(res.statusCode).toBe(201);
+        expect(res.body.data.id).toBe('manual-revision-2');
+        expect(mockStorageDelete).not.toHaveBeenCalled();
+    });
+
     it('removes raw storage paths from manual list and detail responses', async () => {
         const manual = {
             id: 'manual-1',
@@ -284,6 +313,7 @@ describe('manual authenticated media containment', () => {
             fileName: 'pump.pdf',
             filePath: 'company-1/manuals/private-pump.pdf',
             facilityId: null,
+            malwareScanStatus: 'CLEAN',
         });
         const res = response();
 
@@ -301,6 +331,29 @@ describe('manual authenticated media containment', () => {
         expect(res.attachment).toHaveBeenCalledWith('pump.pdf');
         expect(res.body).toEqual(Buffer.from('manual-bytes'));
     });
+
+    it.each(['NOT_SCANNED', 'PENDING', 'FAILED', 'INFECTED'])(
+        'blocks %s manual downloads before reading object storage',
+        async (malwareScanStatus) => {
+            db.document.findFirst.mockResolvedValue({
+                id: 'manual-1',
+                fileName: 'pump.pdf',
+                filePath: 'company-1/manuals/private-pump.pdf',
+                facilityId: null,
+                malwareScanStatus,
+            });
+            const res = response();
+
+            await routeHandler('get', '/:id/download')(
+                { user: user(), params: { id: 'manual-1' } } as any,
+                res,
+            );
+
+            expect(res.statusCode).toBe(423);
+            expect(res.body.error.code).toBe('DOCUMENT_MALWARE_SCAN_REQUIRED');
+            expect(mockStorageRead).not.toHaveBeenCalled();
+        },
+    );
 
     it('does not expose another tenant manual metadata', async () => {
         db.document.findFirst.mockResolvedValue(null);
@@ -324,6 +377,7 @@ describe('manual authenticated media containment', () => {
             fileName: 'secrets.txt',
             filePath: '../../etc/passwd',
             facilityId: null,
+            malwareScanStatus: 'CLEAN',
         });
         const res = response();
         mockStorageRead.mockRejectedValueOnce(

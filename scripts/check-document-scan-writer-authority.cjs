@@ -2,65 +2,146 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const ts = require('../backend/node_modules/typescript');
 
-const DATA_OBJECT = /\bdata\s*:\s*\{/g;
-const STATUS_PROPERTY = /\bmalwareScanStatus\s*:\s*([^,\n\r}]+)/g;
-const SQL_TERMINAL_WRITE = /\bSET\s+"malwareScanStatus"\s*=\s*'(?:CLEAN|INFECTED|FAILED)'/g;
 const AUTHORITY = 'backend/src/services/documentMalwareScanService.ts';
 const MIGRATION = 'backend/prisma/migrations/20260814170000_document_malware_scan_authority/migration.sql';
+const SAFE_LITERAL_STATES = new Set(['NOT_SCANNED', 'PENDING']);
+const READ_ONLY_ASSIGNMENT_ALLOWLIST = new Map([
+  ['backend/src/workers/documentWorker.ts', 1],
+  ['backend/src/services/surveyService.ts', 1],
+  ['backend/src/services/complianceService.ts', 1],
+]);
+const WRITE_METHODS = new Set(['create', 'createMany', 'update', 'updateMany', 'upsert']);
 
-function matchingBrace(source, start) {
-  let depth = 0;
-  let quote = null;
-  let lineComment = false;
-  let blockComment = false;
-  let escaped = false;
-  for (let index = start; index < source.length; index += 1) {
-    const char = source[index];
-    const next = source[index + 1];
-    if (lineComment) {
-      if (char === '\n') lineComment = false;
-      continue;
+function propertyName(node) {
+  if (ts.isIdentifier(node) || ts.isStringLiteral(node)) return node.text;
+  return null;
+}
+
+function isSafeStatusInitializer(node) {
+  if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
+  if (ts.isAsExpression(node)) return isSafeStatusInitializer(node.expression);
+  return ts.isStringLiteral(node) && SAFE_LITERAL_STATES.has(node.text);
+}
+
+function analyzeTypeScript(source, fileName = 'source.ts') {
+  const sourceFile = ts.createSourceFile(
+    fileName,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  const bindings = new Map();
+  const functions = new Map();
+  let terminalAssignments = 0;
+
+  const collect = (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      bindings.set(node.name.text, node.initializer);
+      if (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer)) {
+        functions.set(node.name.text, node.initializer);
+      }
     }
-    if (blockComment) {
-      if (char === '*' && next === '/') { blockComment = false; index += 1; }
-      continue;
+    if (ts.isFunctionDeclaration(node) && node.name) functions.set(node.name.text, node);
+    if (
+      ts.isPropertyAssignment(node)
+      && propertyName(node.name) === 'malwareScanStatus'
+      && !isSafeStatusInitializer(node.initializer)
+    ) terminalAssignments += 1;
+    if (ts.isShorthandPropertyAssignment(node) && node.name.text === 'malwareScanStatus') {
+      terminalAssignments += 1;
     }
-    if (quote) {
-      if (escaped) escaped = false;
-      else if (char === '\\') escaped = true;
-      else if (char === quote) quote = null;
-      continue;
+    ts.forEachChild(node, collect);
+  };
+  collect(sourceFile);
+
+  const expressionTainted = (node, seen = new Set()) => {
+    if (!node || seen.has(node)) return false;
+    seen.add(node);
+    if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) {
+      return expressionTainted(node.expression, seen);
     }
-    if (char === '/' && next === '/') { lineComment = true; index += 1; continue; }
-    if (char === '/' && next === '*') { blockComment = true; index += 1; continue; }
-    if (char === "'" || char === '"' || char === '`') { quote = char; continue; }
-    if (char === '{') depth += 1;
-    if (char === '}') {
-      depth -= 1;
-      if (depth === 0) return index;
+    if (ts.isIdentifier(node)) {
+      return expressionTainted(bindings.get(node.text), seen);
     }
-  }
-  return -1;
+    if (ts.isObjectLiteralExpression(node)) {
+      return node.properties.some((property) => {
+        if (ts.isPropertyAssignment(property)) {
+          if (propertyName(property.name) === 'malwareScanStatus') {
+            return !isSafeStatusInitializer(property.initializer);
+          }
+          return expressionTainted(property.initializer, seen);
+        }
+        if (ts.isShorthandPropertyAssignment(property)) {
+          return property.name.text === 'malwareScanStatus'
+            || expressionTainted(bindings.get(property.name.text), seen);
+        }
+        return ts.isSpreadAssignment(property) && expressionTainted(property.expression, seen);
+      });
+    }
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      const fn = functions.get(node.expression.text);
+      if (!fn) return false;
+      let tainted = false;
+      const inspectReturn = (child) => {
+        if (ts.isReturnStatement(child) && expressionTainted(child.expression, seen)) tainted = true;
+        ts.forEachChild(child, inspectReturn);
+      };
+      inspectReturn(fn);
+      return tainted;
+    }
+    if (ts.isConditionalExpression(node)) {
+      return expressionTainted(node.whenTrue, seen) || expressionTainted(node.whenFalse, seen);
+    }
+    return false;
+  };
+
+  let taintedWrites = 0;
+  const writePayloadTainted = (argument) => {
+    if (!argument) return false;
+    if (ts.isIdentifier(argument)) return writePayloadTainted(bindings.get(argument.text));
+    if (!ts.isObjectLiteralExpression(argument)) return false;
+    return argument.properties.some((property) => {
+      if (ts.isPropertyAssignment(property)) {
+        const name = propertyName(property.name);
+        return ['data', 'create', 'update'].includes(name)
+          && expressionTainted(property.initializer);
+      }
+      if (ts.isShorthandPropertyAssignment(property)) {
+        return property.name.text === 'data'
+          && expressionTainted(bindings.get(property.name.text));
+      }
+      return false;
+    });
+  };
+  const inspectWrites = (node) => {
+    if (
+      ts.isCallExpression(node)
+      && ts.isPropertyAccessExpression(node.expression)
+      && WRITE_METHODS.has(node.expression.name.text)
+    ) {
+      const receiver = node.expression.expression.getText(sourceFile);
+      if (/(?:^|\.)document$/.test(receiver)) {
+        const argument = node.arguments[0];
+        if (writePayloadTainted(argument)) taintedWrites += 1;
+      }
+    }
+    ts.forEachChild(node, inspectWrites);
+  };
+  inspectWrites(sourceFile);
+  return { terminalAssignments, taintedWrites };
 }
 
 function countTerminalDataWrites(source) {
-  const writeOffsets = new Set();
-  DATA_OBJECT.lastIndex = 0;
-  for (let match = DATA_OBJECT.exec(source); match; match = DATA_OBJECT.exec(source)) {
-    const start = source.indexOf('{', match.index);
-    const end = matchingBrace(source, start);
-    if (end < 0) continue;
-    const body = source.slice(start + 1, end);
-    STATUS_PROPERTY.lastIndex = 0;
-    for (let property = STATUS_PROPERTY.exec(body); property; property = STATUS_PROPERTY.exec(body)) {
-      const value = property[1].trim();
-      const literal = /^(['"])([^'"]+)\1(?:\s+as\s+const)?$/.exec(value);
-      if (literal && (literal[2] === 'NOT_SCANNED' || literal[2] === 'PENDING')) continue;
-      writeOffsets.add(start + 1 + property.index);
-    }
-  }
-  return writeOffsets.size;
+  return analyzeTypeScript(source).terminalAssignments;
+}
+
+function countSqlTerminalWrites(source) {
+  const direct = source.match(/\bset\s+"?malwareScanStatus"?\s*=\s*'(?:clean|infected|failed)'/gi) || [];
+  const dynamic = source.match(/\bupdate\s+"?documents"?[\s\S]{0,4000}?\bset\b[\s\S]{0,2000}?"?malwareScanStatus"?\s*=\s*\$\{/gi) || [];
+  return direct.length + dynamic.length;
 }
 
 function walk(root, relative = '') {
@@ -81,14 +162,20 @@ function checkDocumentScanWriterAuthority(root) {
   const report = { authority: 0, migration: 0, tests: 0, violations: [] };
   for (const file of files) {
     const source = fs.readFileSync(path.join(root, file), 'utf8');
-    const writes = file.endsWith('.sql')
-      ? (source.match(SQL_TERMINAL_WRITE) || []).length
-      : countTerminalDataWrites(source);
-    if (writes === 0) continue;
+    const analysis = file.endsWith('.sql')
+      ? { terminalAssignments: countSqlTerminalWrites(source), taintedWrites: 0 }
+      : analyzeTypeScript(source, file);
+    const writes = analysis.terminalAssignments;
+    if (writes === 0 && analysis.taintedWrites === 0) continue;
     if (file === AUTHORITY) report.authority += writes;
     else if (file === MIGRATION) report.migration += writes;
     else if (/\.(?:test|spec)\.[cm]?ts$/.test(file) || file.includes('/__tests__/')) report.tests += writes;
-    else report.violations.push({ file, writes });
+    else {
+      const allowedReads = READ_ONLY_ASSIGNMENT_ALLOWLIST.get(file) || 0;
+      const unexpectedAssignments = Math.abs(writes - allowedReads);
+      const violationCount = Math.max(unexpectedAssignments, analysis.taintedWrites);
+      if (violationCount > 0) report.violations.push({ file, writes: violationCount });
+    }
   }
   return report;
 }
@@ -103,4 +190,9 @@ if (require.main === module) {
   }
 }
 
-module.exports = { checkDocumentScanWriterAuthority, countTerminalDataWrites };
+module.exports = {
+  analyzeTypeScript,
+  checkDocumentScanWriterAuthority,
+  countSqlTerminalWrites,
+  countTerminalDataWrites,
+};

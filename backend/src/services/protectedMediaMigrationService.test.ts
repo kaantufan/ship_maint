@@ -207,6 +207,9 @@ function tenantDb(
                 return { count: 1 };
             }),
         },
+        documentEmbedding: {
+            deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+        },
         $queryRaw: vi.fn(findByQuery),
         $transaction: vi.fn(),
     };
@@ -293,7 +296,14 @@ describe('protected media migration', () => {
                 filePath: migratedKey,
                 contentSha256: crypto.createHash('sha256').update(pdf).digest('hex'),
                 malwareScanStatus: 'NOT_SCANNED',
+                ragStatus: 'NOT_INDEXED',
+                ragLastAttemptErrorCode: 'MALWARE_SCAN_REQUIRED',
+                ragAttemptToken: null,
+                ragChunkCount: 0,
             }),
+        });
+        expect(database.db.documentEmbedding.deleteMany).toHaveBeenCalledWith({
+            where: { documentId: 'document-1', companyId: 'company-1' },
         });
         expect(database.db.$queryRaw).toHaveBeenCalledOnce();
         expect(fs.existsSync(path.join(root, 'manuals/manual.pdf'))).toBe(true);

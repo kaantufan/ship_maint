@@ -383,6 +383,13 @@ router.post('/embed-document', authenticate, requireRole('MANAGER'), aiRateLimit
       facilityId: docFacilityId,
       actorId: req.user!.id,
     });
+    if (queueResult.kind === 'blocked') {
+      return res.status(409).json({
+        error: {
+          code: 'DOCUMENT_MALWARE_SCAN_REQUIRED',
+          message: 'Document must pass malware scanning before embedding',
+        }});
+    }
     if (queueResult.kind === 'already_active') {
       return res.status(409).json({
         error: {
