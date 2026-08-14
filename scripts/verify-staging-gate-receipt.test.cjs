@@ -28,7 +28,7 @@ function externalProviders() {
       provider: 'cloudflare-email',
       accountId: cloudflareAccountId,
       senderAddress: 'gate@staging.example.invalid',
-      testRecipientAddress: 'receipt@example.invalid',
+      testRecipientAddress: 'receipt@staging.example.invalid',
     },
     ai: {
       provider: 'openai',
@@ -300,6 +300,7 @@ test('verifier enforces exact ordered provider scope, strict parent zone and sta
     (target) => ({ ...target, sentryProjectId: 'not-numeric' }),
     (target) => ({ ...target, cloudflareAccountId: '9'.repeat(32) }),
     (target) => ({ ...target, externalProviders: { ...target.externalProviders, mail: { ...target.externalProviders.mail, accountId: '9'.repeat(32) } } }),
+    (target) => ({ ...target, externalProviders: { ...target.externalProviders, mail: { ...target.externalProviders.mail, testRecipientAddress: 'billing@customer.com' } } }),
     (target) => ({ ...target, externalProviders: { ...target.externalProviders, ai: { ...target.externalProviders.ai, projectName: 'neryth-production' } } }),
     (target) => ({ ...target, externalProviders: { ...target.externalProviders, storage: { ...target.externalProviders.storage, bucket: 'neryth-production' } } }),
     (target) => ({ ...target, externalProviders: { ...target.externalProviders, scanner: { ...target.externalProviders.scanner, endpoint: 'http://scanner.invalid' } } }),
@@ -322,6 +323,25 @@ test('verifier enforces exact ordered provider scope, strict parent zone and sta
       receipt,
     }), /target|hostname|Cloudflare|parent zone|Sentry|staging|schema/i);
   }
+});
+
+test('independent verifier accepts a staging plus-alias mail sink', () => {
+  const chain = canonicalChain();
+  const manifest = structuredClone(chain.rehearsalManifest);
+  manifest.target.externalProviders.mail.testRecipientAddress = 'support.neryth+staging-gate@gmail.com';
+  const rehearsalManifestBytes = canonicalBytes(manifest);
+  const approval = { ...chain.approval, rehearsalManifestSha256: sha256(rehearsalManifestBytes) };
+  const approvalBytes = canonicalBytes(approval);
+  const receipt = {
+    ...chain.receipt,
+    rehearsalManifestSha256: sha256(rehearsalManifestBytes),
+    approvalSha256: sha256(approvalBytes),
+  };
+  assert.doesNotThrow(() => validatePure(chain, {
+    approvalBytes,
+    rehearsalManifestBytes,
+    receipt,
+  }));
 });
 
 test('independent verifier binds exact ordered external providers and credential policy without raw endpoints', () => {

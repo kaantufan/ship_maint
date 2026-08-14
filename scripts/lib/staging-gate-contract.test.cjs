@@ -39,7 +39,7 @@ function externalProviders() {
       provider: 'cloudflare-email',
       accountId: cloudflareAccountId,
       senderAddress: 'gate@staging.example.invalid',
-      testRecipientAddress: 'receipt@example.invalid',
+      testRecipientAddress: 'receipt@staging.example.invalid',
     },
     ai: {
       provider: 'openai',
@@ -176,6 +176,21 @@ function fixture(t) {
     target,
     forbiddenSecretDigestsPath,
   };
+}
+
+function rewriteCredentialToken(item, adapterKey, inputKey, token) {
+  const manifest = JSON.parse(fs.readFileSync(item.rehearsalPath, 'utf8'));
+  const adapter = manifest.adapters[adapterKey];
+  const config = JSON.parse(fs.readFileSync(adapter.configPath, 'utf8'));
+  const credentialPath = config.inputs[inputKey].path;
+  const credential = JSON.parse(fs.readFileSync(credentialPath, 'utf8'));
+  credential.secretMaterialBase64 = Buffer.from(token, 'ascii').toString('base64');
+  config.inputs[inputKey].sha256 = writeCanonical(credentialPath, credential).sha256;
+  adapter.configSha256 = writeCanonical(adapter.configPath, config).sha256;
+  const manifestBinding = writeCanonical(item.rehearsalPath, manifest);
+  const approval = JSON.parse(fs.readFileSync(item.approvalPath, 'utf8'));
+  approval.rehearsalManifestSha256 = manifestBinding.sha256;
+  writeCanonical(item.approvalPath, approval);
 }
 
 test('approval v2 binds canonical rehearsal v3 which binds the exact image manifest and credential policy', (t) => {
@@ -446,6 +461,9 @@ test('external provider objects are exact ordered identities with account equiva
   assert.deepEqual(Object.keys(item.target.externalProviders.scanner), [
     'provider', 'imageDigest', 'definitionsDigest', 'writerContract',
   ]);
+  const plusAliasTarget = structuredClone(item.target);
+  plusAliasTarget.externalProviders.mail.testRecipientAddress = 'support.neryth+staging-gate@gmail.com';
+  assert.doesNotThrow(() => contract.validateTarget(plusAliasTarget));
 
   for (const mutate of [
     (target) => { delete target.externalProviders.mail.senderAddress; },
@@ -455,6 +473,7 @@ test('external provider objects are exact ordered identities with account equiva
     (target) => { target.externalProviders.mail.provider = 'smtp'; },
     (target) => { target.externalProviders.mail.senderAddress = 'gate@example.invalid'; },
     (target) => { target.externalProviders.mail.testRecipientAddress = 'not-an-email'; },
+    (target) => { target.externalProviders.mail.testRecipientAddress = 'billing@customer.com'; },
     (target) => { target.externalProviders.ai.provider = 'other'; },
     (target) => { target.externalProviders.ai.projectId = 'project-unbound'; },
     (target) => { target.externalProviders.ai.projectName = 'neryth-production'; },
@@ -480,6 +499,57 @@ test('external provider objects are exact ordered identities with account equiva
     const target = structuredClone(item.target);
     mutate(target);
     assert.throws(() => contract.validateTarget(target), /provider|account|sender|project|bucket|scanner|schema|endpoint/i);
+  }
+});
+
+test('credential roles accept compatible 32-512 byte opaque provider tokens only', (t) => {
+  for (const [adapterKey, inputKey, token, expectedBytes] of [
+    ['providerOutage', 'mailApiCredential', 'm'.repeat(32), 32],
+    ['providerOutage', 'aiApiCredential', `sk-proj-${'A'.repeat(156)}`, 164],
+    ['providerOutage', 'storageSecretCredential', `${'A'.repeat(40)}+/==`, 44],
+    ['cloudflareWaf', 'cloudflareApiCredential', 'C'.repeat(512), 512],
+  ]) {
+    assert.equal(Buffer.byteLength(token, 'ascii'), expectedBytes);
+    const item = fixture(t);
+    rewriteCredentialToken(item, adapterKey, inputKey, token);
+    assert.doesNotThrow(() => contract.loadExecutionContract({
+      approvalPath: item.approvalPath,
+      rehearsalManifestPath: item.rehearsalPath,
+      expectedSha: item.sourceSha,
+      runId: item.runId,
+      environment: {},
+    }), inputKey);
+  }
+
+  for (const [inputKey, token] of [
+    ['aiApiCredential', 'x'.repeat(513)],
+    ['aiApiCredential', `opaque token ${'x'.repeat(30)}`],
+    ['aiApiCredential', `opaque:${'x'.repeat(32)}`],
+    ['aiApiCredential', `opaque@${'x'.repeat(32)}`],
+    ['aiApiCredential', 'https://api.example.invalid/secret-token-padding'],
+    ['aiApiCredential', 'postgresql://user:pass@db.example.invalid/neryth'],
+    ['aiApiCredential', 'production-account-secret-token-padding-1234567890'],
+    ['aiApiCredential', '203.0.113.77-opaque-secret-token-padding-1234567890'],
+    ['aiApiCredential', `${'A'.repeat(40)}+/==`],
+    ['storageSecretCredential', 'x'.repeat(513)],
+    ['storageSecretCredential', `opaque token ${'x'.repeat(30)}`],
+    ['storageSecretCredential', `opaque:${'x'.repeat(32)}`],
+    ['storageSecretCredential', `opaque@${'x'.repeat(32)}`],
+    ['storageSecretCredential', 'https://api.example.invalid/secret-token-padding'],
+    ['storageSecretCredential', 'postgresql://user:pass@db.example.invalid/neryth'],
+    ['storageSecretCredential', 'production-account-secret-token-padding-1234567890'],
+    ['storageSecretCredential', '203.0.113.77-opaque-secret-token-padding-1234567890'],
+    ['storageSecretCredential', `${'A'.repeat(20)}=${'B'.repeat(20)}`],
+  ]) {
+    const item = fixture(t);
+    rewriteCredentialToken(item, 'providerOutage', inputKey, token);
+    assert.throws(() => contract.loadExecutionContract({
+      approvalPath: item.approvalPath,
+      rehearsalManifestPath: item.rehearsalPath,
+      expectedSha: item.sourceSha,
+      runId: item.runId,
+      environment: {},
+    }), /credential|secret|selector|opaque|32-512|character/i, `${inputKey}:${token.slice(0, 24)}`);
   }
 });
 

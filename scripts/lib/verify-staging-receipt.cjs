@@ -138,8 +138,8 @@ function isCanonicalEmailAddress(value) {
 
 function isStagingOnlyName(value) {
   return typeof value === 'string'
-    && /(?:^|[-_.@])staging(?:[-_.@]|$)/.test(value)
-    && !/(?:^|[-_.@])prod(?:uction)?(?:[-_.@]|$)/.test(value);
+    && /(?:^|[-_.@+])staging(?:[-_.@+]|$)/.test(value)
+    && !/(?:^|[-_.@+])prod(?:uction)?(?:[-_.@+]|$)/.test(value);
 }
 
 function validateExternalProviders(value, cloudflareAccountId) {
@@ -154,6 +154,7 @@ function validateExternalProviders(value, cloudflareAccountId) {
       && isCanonicalEmailAddress(value.mail.senderAddress)
       && isStagingOnlyName(value.mail.senderAddress)
       && isCanonicalEmailAddress(value.mail.testRecipientAddress)
+      && isStagingOnlyName(value.mail.testRecipientAddress)
       && value.mail.testRecipientAddress !== value.mail.senderAddress,
     'rehearsal mail provider identity, account, sender or test recipient is invalid or not staging-only',
   );

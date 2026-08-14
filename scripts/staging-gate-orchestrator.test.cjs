@@ -37,7 +37,12 @@ function adapterSourceTemplate({
 }
 
 function adapterSource(options) {
-  return adapterSourceTemplate(options).replace('config.schemaVersion!==1', 'config.schemaVersion!==3');
+  return adapterSourceTemplate(options)
+    .replace('config.schemaVersion!==1', 'config.schemaVersion!==3')
+    .replace(
+      "return token.length>=32&&token.length<=128&&token.toString('base64')===credential.secretMaterialBase64&&/^[A-Za-z0-9._~-]+$/.test(token.toString('ascii'));",
+      "const value=token.toString('ascii');const charset=key==='storageSecretCredential'?/^[A-Za-z0-9._~+\\/-]+={0,2}$/:/^[A-Za-z0-9._~-]+$/;return token.length>=32&&token.length<=512&&token.toString('base64')===credential.secretMaterialBase64&&Buffer.from(value,'ascii').equals(token)&&charset.test(value);",
+    );
 }
 
 function fixture(t, options = {}) {
@@ -120,7 +125,7 @@ function fixture(t, options = {}) {
         provider: 'cloudflare-email',
         accountId: '1'.repeat(32),
         senderAddress: 'gate@staging.example.invalid',
-        testRecipientAddress: 'receipt@example.invalid',
+        testRecipientAddress: 'receipt@staging.example.invalid',
       },
       ai: {
         provider: 'openai',

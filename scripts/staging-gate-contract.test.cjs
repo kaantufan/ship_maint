@@ -88,6 +88,8 @@ test('each exact adapter config repeats the sole manifest target and forbids hid
     "'schemaVersion', 'scope', 'gate', 'input', 'targetSha256', 'credentialClass'",
     "value.credentialClass === 'staging-only-opaque-token'",
     'credential token contains a target/resource selector',
+    'credential token must use the role-compatible opaque character set',
+    'canonical 32-512 byte token',
   ]) assert.ok(body.includes(required), required);
 });
 

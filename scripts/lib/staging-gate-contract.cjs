@@ -333,8 +333,8 @@ function isCanonicalEmailAddress(value) {
 
 function isStagingOnlyName(value) {
   return typeof value === 'string'
-    && /(?:^|[-_.@])staging(?:[-_.@]|$)/.test(value)
-    && !/(?:^|[-_.@])prod(?:uction)?(?:[-_.@]|$)/.test(value);
+    && /(?:^|[-_.@+])staging(?:[-_.@+]|$)/.test(value)
+    && !/(?:^|[-_.@+])prod(?:uction)?(?:[-_.@+]|$)/.test(value);
 }
 
 function validateExternalProviders(value, cloudflareAccountId) {
@@ -352,6 +352,7 @@ function validateExternalProviders(value, cloudflareAccountId) {
       && isCanonicalEmailAddress(value.mail.senderAddress)
       && isStagingOnlyName(value.mail.senderAddress)
       && isCanonicalEmailAddress(value.mail.testRecipientAddress)
+      && isStagingOnlyName(value.mail.testRecipientAddress)
       && value.mail.testRecipientAddress !== value.mail.senderAddress,
     'rehearsal mail provider identity, account, sender or test recipient is invalid or not staging-only',
   );
@@ -581,14 +582,17 @@ function validateCredentialSecret(value, { definition, inputKey, targetSha256 })
   catch { throw new GuardError(`${definition.slug} ${inputKey} credential secret material is invalid`); }
   invariant(
     decoded.length >= 32
-      && decoded.length <= 128
+      && decoded.length <= 512
       && decoded.toString('base64') === value.secretMaterialBase64,
-    `${definition.slug} ${inputKey} credential secret material must be a canonical 32-128 byte token`,
+    `${definition.slug} ${inputKey} credential secret material must be a canonical 32-512 byte token`,
   );
   const token = decoded.toString('ascii');
+  const roleCompatibleCharset = inputKey === 'storageSecretCredential'
+    ? /^[A-Za-z0-9._~+\/-]+={0,2}$/
+    : /^[A-Za-z0-9._~-]+$/;
   invariant(
-    Buffer.from(token, 'ascii').equals(decoded) && /^[A-Za-z0-9._~-]+$/.test(token),
-    `${definition.slug} ${inputKey} credential must contain opaque token characters only`,
+    Buffer.from(token, 'ascii').equals(decoded) && roleCompatibleCharset.test(token),
+    `${definition.slug} ${inputKey} credential token must use the role-compatible opaque character set`,
   );
   const lower = token.toLowerCase();
   const words = lower.split(/[^a-z0-9]+/).filter(Boolean);
