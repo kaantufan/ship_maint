@@ -310,6 +310,39 @@ test('canonical receipt binds all artifacts and exact source commit', () => {
   } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
 });
 
+test('receipt accepts the bounded 37-artifact diagnostic lane but rejects an unknown artifact name', () => {
+  const state = fixture();
+  const diagnosticArtifacts = [
+    'backend.redacted.log', 'gateway.redacted.log', 'cleanup.json', 'process-identity.json',
+    'simulator.json', 'simulator-cleanup.json', 'generated-ios-cleanup.json',
+    'xcode-build-settings.redacted.log', 'xcodebuild-tail.redacted.log',
+    'maestro-offline.xml', 'maestro-relaunch.xml', 'maestro-reconnect.xml',
+    'maestro-offline-summary.json', 'maestro-relaunch-summary.json', 'maestro-reconnect-summary.json',
+    'maestro-offline.redacted.log', 'maestro-relaunch.redacted.log', 'maestro-reconnect.redacted.log',
+    'prebuild.redacted.log', 'pods.redacted.log', 'ios-final.png',
+    'android-emulator.json', 'android-emulator-cleanup.json', 'generated-android-cleanup.json',
+    'android-sdk-inventory.json', 'android-debug-manifest.xml', 'android-native-libs-sha256.json',
+    'android-adb-reverse.txt', 'android-debug-network-security.xml',
+  ];
+  try {
+    for (const name of diagnosticArtifacts) fs.writeFileSync(path.join(state.root, name), 'bounded evidence\n');
+    assert.equal(fs.readdirSync(state.root).length, 37);
+    createReceipt(state.metadata, state.root, state.receipt);
+    fs.rmSync(state.receipt);
+    fs.writeFileSync(path.join(state.root, 'unexpected-runner-output.log'), 'not registered\n');
+    assert.throws(
+      () => createReceipt(state.metadata, state.root, state.receipt),
+      /not registered|unsafe|too large/,
+    );
+    fs.rmSync(path.join(state.root, 'unexpected-runner-output.log'));
+    for (const name of ['android-debug-ca.crt', 'android-avd-config.ini', 'maestro-failure-stage.json']) {
+      fs.writeFileSync(path.join(state.root, name), 'registered but excessive\n');
+    }
+    assert.equal(fs.readdirSync(state.root).length, 40);
+    assert.throws(() => createReceipt(state.metadata, state.root, state.receipt), /too large/);
+  } finally { fs.rmSync(state.root, { recursive: true, force: true }); }
+});
+
 test('native receipt binds app, simulator, Maestro, database convergence and owned cleanup evidence', () => {
   const state = fixture();
   try {

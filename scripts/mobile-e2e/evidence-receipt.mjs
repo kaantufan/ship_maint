@@ -59,6 +59,28 @@ export const SOURCE_INPUT_REGISTRY = Object.freeze({
   ]),
 });
 
+const RECEIPT_ARTIFACT_NAMES = new Set([
+  'backend.redacted.log', 'gateway.redacted.log', 'verification.json', 'cleanup.json',
+  'source-inventory.json', 'manifest.json', 'config.json', 'scope-before.json',
+  'scope-after.json', 'postgres-race.json', 'process-identity.json', 'run-metadata.json',
+  'native-summary.json', 'native-db-verification.json',
+  'simulator.json', 'simulator-cleanup.json', 'generated-ios-cleanup.json',
+  'xcode-build-settings.redacted.log', 'xcodebuild-tail.redacted.log',
+  'prebuild.redacted.log', 'pods.redacted.log', 'ios-final.png',
+  'android-emulator.json', 'android-emulator-cleanup.json', 'generated-android-cleanup.json',
+  'android-sdk-inventory.json', 'android-debug-manifest.xml', 'android-native-libs-sha256.json',
+  'android-adb-reverse.txt', 'android-debug-network-security.xml', 'android-debug-ca.crt',
+  'android-release-manifest.xml', 'android-release-network-security.xml',
+  'android-avd-config.ini', 'android-final.png', 'android-debug-scan.json', 'index.android.bundle',
+  'neryth-debug.apk', 'android-release-scan.json', 'neryth-release-boundary.apk',
+  'neryth-release-boundary.aab', 'android-failure-logcat.redacted.log',
+  'maestro-failure-stage.json', 'maestro-failure-ui.xml', 'maestro-failure.png',
+  'maestro-offline.xml', 'maestro-relaunch.xml', 'maestro-reconnect.xml',
+  'maestro-offline-summary.json', 'maestro-relaunch-summary.json', 'maestro-reconnect-summary.json',
+  'maestro-offline.redacted.log', 'maestro-relaunch.redacted.log', 'maestro-reconnect.redacted.log',
+]);
+const MAX_RECEIPT_ARTIFACTS = 39;
+
 export function isConsumedSourcePath(relativePath) {
   return SOURCE_INPUT_REGISTRY.files.includes(relativePath)
     || SOURCE_INPUT_REGISTRY.roots.some((root) => relativePath.startsWith(root));
@@ -309,16 +331,17 @@ function artifactHashes(directory, receiptName) {
   ]);
   const releaseEntries = entries.filter((entry) => releaseNames.has(entry.name));
   const debugEntries = entries.filter((entry) => debugNames.has(entry.name));
+  if (entries.length === 0) throw new Error('Receipt artifact inventory is empty');
+  if (entries.length > MAX_RECEIPT_ARTIFACTS) throw new Error('Receipt artifact inventory is too large');
+  if (entries.some((entry) => !RECEIPT_ARTIFACT_NAMES.has(entry.name))) {
+    throw new Error('Receipt artifact name is not registered');
+  }
   if (releaseEntries.length !== 0 && releaseEntries.length !== releaseNames.size) {
     throw new Error('Receipt Android release package evidence is incomplete');
   }
   if (debugEntries.length !== 0 && debugEntries.length !== debugNames.size) {
     throw new Error('Receipt Android debug package evidence is incomplete');
   }
-  const maximumEntries = 32
-    + (releaseEntries.length === releaseNames.size ? 1 : 0)
-    + (debugEntries.length === debugNames.size ? 3 : 0);
-  if (entries.length === 0 || entries.length > maximumEntries) throw new Error('Receipt artifact inventory is empty or too large');
   const artifacts = {};
   let releasePackageBytes = 0;
   let debugPackageBytes = 0;
