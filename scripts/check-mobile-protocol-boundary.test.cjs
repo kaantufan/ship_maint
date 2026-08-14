@@ -33,8 +33,8 @@ test('protocol checker binds the integrated product, client, server, shared and 
     assert.match(evidence[scope].digest_sha256, /^[0-9a-f]{64}$/);
     assert.ok(evidence[scope].entries.length > 0);
   }
-  assert.equal(evidence.migrations.expected, 11);
-  assert.equal(evidence.migrations.present, 11);
+  assert.equal(evidence.migrations.expected, 12);
+  assert.equal(evidence.migrations.present, 12);
   assert.match(evidence.migrations.tree_sha, /^[0-9a-f]{40}$/);
   assert.match(evidence.migrations.digest_sha256, /^[0-9a-f]{64}$/);
   assert.deepEqual(evidence.client_server_contract.kill_switches, [
