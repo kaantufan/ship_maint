@@ -128,7 +128,7 @@ function addNativeEvidence(state) {
 function addAndroidNativeEvidence(state) {
   const digest = 'd'.repeat(64);
   const runNonce = 'a'.repeat(32);
-  const port = 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 65) * 2);
+  const port = 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 16) * 2);
   const serial = `emulator-${port}`;
   const avdName = `neryth_e2e_${runNonce}_phone`;
   const runRoot = `/private/tmp/neryth-mobile-e2e.${runNonce}`;
@@ -395,7 +395,7 @@ test('failed Android receipt binds pre-AVD ABSENT cleanup and forbids it for PAS
   const state = fixture();
   try {
     const runNonce = 'a'.repeat(32);
-    const port = 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 65) * 2);
+    const port = 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 16) * 2);
     const config = path.join(state.root, 'config.json');
     fs.writeFileSync(config, JSON.stringify({
       schemaVersion: 1, nativePlatform: 'ANDROID_EMULATOR',

@@ -68,7 +68,7 @@ function addSha256(identifiers, value, artifactName) {
 }
 
 function androidPort(runNonce) {
-  return 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 65) * 2);
+  return 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 16) * 2);
 }
 
 function addSemanticIdentifier(identifiers, value, artifactName) {

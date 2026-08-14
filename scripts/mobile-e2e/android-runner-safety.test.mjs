@@ -2017,7 +2017,7 @@ test('ALREADY_PATCHED is explicitly a cooperative sampled observation, not a sam
 });
 
 test('pre-AVD cleanup binds ABSENT to the exact run-owned identity path', (t) => {
-  const nonce = crypto.randomBytes(16).toString('hex');
+  const nonce = 'bf47f59806dc8f28b96f984bac8be975';
   const runRoot = `/private/tmp/neryth-mobile-e2e.${nonce}`;
   const nativeDirectory = path.join(runRoot, 'native');
   fs.mkdirSync(nativeDirectory, { recursive: true, mode: 0o700 });
@@ -2025,7 +2025,7 @@ test('pre-AVD cleanup binds ABSENT to the exact run-owned identity path', (t) =>
   fs.chmodSync(nativeDirectory, 0o700);
   t.after(() => fs.rmSync(runRoot, { recursive: true, force: true }));
   const cleanup = cleanupAndroidEmulator(path.join(nativeDirectory, 'android-emulator.json'));
-  const port = 5554 + ((Number.parseInt(nonce.slice(0, 8), 16) % 65) * 2);
+  const port = 5570;
   assert.deepEqual(cleanup, {
     status: 'ABSENT', runNonce: nonce,
     avdName: `neryth_e2e_${nonce}_phone`, serial: `emulator-${port}`,
@@ -2048,6 +2048,8 @@ test('runner statically binds exact Android isolation, build, lifecycle, and no-
   assert.match(runner, /-no-audio/);
   assert.match(runner, /-camera-back emulated/);
   assert.match(runner, /-gpu host/);
+  assert.match(runner, /const slots=16;/);
+  assert.match(runner, /"\$port" -le 5584/);
   assert.match(runner, /qemu\/darwin-aarch64\/qemu-system-aarch64/);
   assert.match(runner, /mobile_e2e_pid_identity "\$emulator_pid" "\$qemu_binary"/);
   assert.match(runner, /export ANDROID_AVD_HOME="\$avd_home"/);

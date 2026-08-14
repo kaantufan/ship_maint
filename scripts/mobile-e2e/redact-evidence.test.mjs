@@ -293,7 +293,7 @@ test('Android diagnostic evidence preserves only exact platform-bound artifact h
     const spoofed = crypto.randomBytes(32).toString('hex');
     const zero = '0'.repeat(64);
     const runNonce = crypto.randomBytes(16).toString('hex');
-    const port = 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 65) * 2);
+    const port = 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 16) * 2);
     const summary = {
       schemaVersion: 1,
       status: 'EXPECTED_HASH_UNPINNED',
@@ -409,7 +409,7 @@ test('Android identity redaction preserves exact random AVD semantics and reject
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-redactor-android-identity-'));
   try {
     const runNonce = crypto.randomBytes(16).toString('hex');
-    const port = 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 65) * 2);
+    const port = 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 16) * 2);
     const serial = `emulator-${port}`;
     const avdName = `neryth_e2e_${runNonce}_phone`;
     const runRoot = `/private/tmp/neryth-mobile-e2e.${runNonce}`;

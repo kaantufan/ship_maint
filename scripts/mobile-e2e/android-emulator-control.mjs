@@ -14,7 +14,7 @@ const QEMU_BINARY = path.join(
 );
 
 function androidPort(runNonce) {
-  return 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 65) * 2);
+  return 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 16) * 2);
 }
 
 function run(file, args, options = {}) {
@@ -49,7 +49,7 @@ export function readAndroidIdentity(file) {
       || value.sdkRoot !== SDK_ROOT
       || value.adbBinary !== path.join(SDK_ROOT, 'platform-tools/adb')
       || value.emulatorBinary !== path.join(SDK_ROOT, 'emulator/emulator')
-      || !Number.isInteger(value.port) || value.port < 5554 || value.port > 5682 || value.port % 2 !== 0
+      || !Number.isInteger(value.port) || value.port < 5554 || value.port > 5584 || value.port % 2 !== 0
       || value.serial !== `emulator-${value.port}`
       || (value.emulatorPid !== null && (!Number.isInteger(value.emulatorPid) || value.emulatorPid < 1))
       || (value.emulatorProcessIdentity !== null && !SHA256.test(value.emulatorProcessIdentity))

@@ -440,7 +440,7 @@ function requireNativeArtifacts(artifactDirectory, names) {
 
 function androidRuntimeIdentity(runNonce) {
   if (!/^[0-9a-f]{32,64}$/.test(runNonce ?? '')) throw new Error('Android receipt run nonce is invalid');
-  const port = 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 65) * 2);
+  const port = 5554 + ((Number.parseInt(runNonce.slice(0, 8), 16) % 16) * 2);
   const avdName = `neryth_e2e_${runNonce}_phone`;
   const runRoot = `/private/tmp/neryth-mobile-e2e.${runNonce}`;
   const avdHome = `${runRoot}/android-avd`;

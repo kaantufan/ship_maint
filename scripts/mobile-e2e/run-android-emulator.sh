@@ -364,10 +364,10 @@ chmod 600 "$native_dir/android-release-network-security.xml"
 
 port="$(node -e '
 const nonce=process.argv[1];
-const slots=65;
+const slots=16;
 const value=Number.parseInt(nonce.slice(0,8),16)%slots;
 process.stdout.write(String(5554+(value*2)));' "$NERYTH_MOBILE_E2E_RUN_NONCE")"
-[[ "$port" =~ ^[0-9]+$ && "$port" -ge 5554 && "$port" -le 5682 && $((port % 2)) -eq 0 ]] \
+[[ "$port" =~ ^[0-9]+$ && "$port" -ge 5554 && "$port" -le 5584 && $((port % 2)) -eq 0 ]] \
   || mobile_e2e_die 'derived Android emulator port is invalid'
 serial="emulator-$port"
 for candidate_port in "$port" "$((port + 1))"; do
