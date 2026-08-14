@@ -92,7 +92,7 @@ test('parent pins audited disposable images and cleanup supports empty secret ar
   );
   assert.equal(
     runner.split('"${redactor_secret_args[@]+"${redactor_secret_args[@]}"}"').length - 1,
-    6,
+    7,
   );
   const emptyArray = spawnSync('/bin/bash', [
     '-c',
@@ -126,8 +126,18 @@ test('parent pins audited disposable images and cleanup supports empty secret ar
   assert.match(androidRunner, /NERYTH_MOBILE_LOGCAT_(?:APP_PID_UNAVAILABLE|CAPTURE_FAILED|NO_MATCH)/);
   assert.match(androidRunner, /android-failure-logcat\.raw\.log/);
   assert.match(runner, /maestro-android-failure-ui\.xml:maestro-failure-ui\.xml/);
-  assert.match(runner, /maestro-android-failure\.png:maestro-failure\.png/);
+  assert.match(runner, /source_file="\$native_dir\/maestro-android-failure\.png"/);
   assert.match(runner, /android-failure-logcat\.raw\.log:android-failure-logcat\.redacted\.log/);
+  const optionalFailureEvidence = runner.match(
+    /for copy_spec in \\\n\s+"\$native_dir\/maestro-android-failure-stage\.json:maestro-failure-stage\.json"[\s\S]*?\n\s+done\n\s+for copy_spec in \\\n\s+"\$native_dir\/android-debug-ca\.crt:android-debug-ca\.crt"/,
+  );
+  assert.ok(optionalFailureEvidence, 'Android failure-only redaction must use a separate optional copy loop');
+  assert.doesNotMatch(optionalFailureEvidence[0], /primary_phase/);
+  const optionalFailureScreenshot = runner.match(
+    /local source_file="\$native_dir\/maestro-android-failure\.png"[\s\S]*?\n\s+fi/,
+  );
+  assert.ok(optionalFailureScreenshot, 'the failure screenshot must remain optional on a successful run');
+  assert.doesNotMatch(optionalFailureScreenshot[0], /primary_phase/);
 });
 
 test('Android failure evidence survives an absent application PID with only a bounded crash buffer', (t) => {
