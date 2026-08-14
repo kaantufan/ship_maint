@@ -13,6 +13,7 @@ describe('mobile durable-sync migration contract', () => {
         expect(migrations).toEqual([
             '20260805020000_mobile_durable_sync',
             '20260805040000_mobile_durable_sync_remediation',
+            '20260814120000_mobile_durable_sync_operation_context',
         ]);
 
         const original = fs.readFileSync(path.join(prismaRoot, 'migrations', migrations[0], 'migration.sql'));
@@ -35,5 +36,27 @@ describe('mobile durable-sync migration contract', () => {
             'CREATE TRIGGER "mobile_work_order_change_feed_trigger"',
             'CREATE TRIGGER "mobile_checklist_change_feed_trigger"',
         ]) expect(sql).toContain(expected);
+    });
+
+    it('binds trigger-generated change events only to the exact processing operation context', () => {
+        const sql = fs.readFileSync(path.join(
+            prismaRoot,
+            'migrations',
+            '20260814120000_mobile_durable_sync_operation_context',
+            'migration.sql',
+        ), 'utf8');
+        for (const expected of [
+            "current_setting('neryth.mobile_operation_id', true)",
+            'NEW."companyId"',
+            'NEW."facilityId"',
+            'NEW."entityType"',
+            'NEW."entityId"',
+            'operation."status" = \'PROCESSING\'',
+            "operation.\"operationType\" IN ('WORK_ORDER_START', 'WORK_ORDER_PAUSE', 'WORK_ORDER_COMPLETION_SUBMIT', 'CHECKLIST_ITEM_CAS')",
+            'NEW."operationId" := durable_operation_id',
+            'BEFORE INSERT ON "mobile_change_events"',
+        ]) expect(sql).toContain(expected);
+        expect(sql).toContain('mobile change event operation context is invalid');
+        expect(sql).toContain('mobile change event operation context conflicts with an explicit operation');
     });
 });

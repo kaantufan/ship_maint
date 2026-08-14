@@ -722,8 +722,14 @@ export function createMobileSyncProcessor(dependencies: {
                 }
                 const actor = { id: user.id, companyId, name: user.name ?? 'Mobile principal', role: user.role };
                 const parentWorkOrders = await lockAuthoritativeParentWorkOrders(tenantTransaction, operation, actor);
+                const usesDatabaseChangeFeed = DATABASE_CDC_OPERATION_TYPES.has(operation.operationType);
+                if (usesDatabaseChangeFeed) {
+                    await tx.$queryRaw(Prisma.sql`
+                        SELECT set_config('neryth.mobile_operation_id', ${operation.id}, true)
+                    `);
+                }
                 const result = await applyMobileOperation(tenantTransaction, operation, actor);
-                const changeId = DATABASE_CDC_OPERATION_TYPES.has(operation.operationType)
+                const changeId = usesDatabaseChangeFeed
                     ? null
                     : await writeOperationChangeEvents(tenantTransaction, operation, result, parentWorkOrders);
                 await tx.activityLog.create({

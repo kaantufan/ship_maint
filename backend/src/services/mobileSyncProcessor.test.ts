@@ -358,6 +358,29 @@ describe('mobile durable-sync processor', () => {
         }));
     });
 
+    it('binds database CDC writes to the server durable operation identity inside the transaction', async () => {
+        const state = processorDatabase({
+            operationOverrides: {
+                operationType: 'WORK_ORDER_START',
+                payload: { expectedVersion: 4 },
+            },
+        });
+        const processor = createMobileSyncProcessor({
+            tenantDb: () => state.db as never,
+            now: () => new Date('2026-08-12T10:00:00.000Z'),
+        });
+
+        await expect(processor.processOperation(COMPANY_ID, 'receipt-id')).resolves.toEqual({
+            state: 'APPLIED', opId: state.stored.opId,
+        });
+        expect(state.db.$queryRaw).toHaveBeenCalledTimes(2);
+        const contextQuery = state.db.$queryRaw.mock.calls[1]?.[0] as { strings?: readonly string[]; values?: readonly unknown[] };
+        expect(contextQuery.strings?.join(' ')).toContain("set_config('neryth.mobile_operation_id'");
+        expect(contextQuery.values).toContain('receipt-id');
+        expect(state.db.mobileChangeEvent.create).not.toHaveBeenCalled();
+        expect(state.db.workOrder.updateMany).toHaveBeenCalledOnce();
+    });
+
     it('records terminal entity confusion and schedules unexpected failures for retry', async () => {
         const mismatch = processorDatabase({ operationOverrides: { entityType: 'Part' } });
         const mismatchProcessor = createMobileSyncProcessor({ tenantDb: () => mismatch.db as never, now: () => new Date('2026-08-12T10:00:00.000Z') });
