@@ -292,6 +292,22 @@ describe('manual authenticated media containment', () => {
         expect(mockStorageDelete).not.toHaveBeenCalled();
     });
 
+    it('rejects a revision without a file before tenant or storage work', async () => {
+        const res = response();
+
+        await routeHandler('post', '/:id/revisions')({
+            user: user(UserRole.ADMIN),
+            params: { id: 'manual-1' },
+        } as never, res);
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body).toEqual({
+            error: { code: 'MANUAL_FILE_REQUIRED', message: 'File is required' },
+        });
+        expect(mockGetTenantPrisma).not.toHaveBeenCalled();
+        expect(mockStorageUpload).not.toHaveBeenCalled();
+    });
+
     it('removes raw storage paths from manual list and detail responses', async () => {
         const manual = {
             id: 'manual-1',

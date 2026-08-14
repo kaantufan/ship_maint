@@ -233,6 +233,25 @@ describe('dedicated worker process lifecycle', () => {
         processOn.mockRestore();
     });
 
+    it('exits non-zero when telemetry flush fails during normal shutdown', async () => {
+        const handlers = new Map<string, (...args: unknown[]) => unknown>();
+        telemetryMocks.flushSentry.mockReset().mockRejectedValueOnce(new Error('flush failed'));
+        const processOn = vi.spyOn(process, 'on').mockImplementation((event, listener) => {
+            handlers.set(String(event), listener as (...args: unknown[]) => unknown);
+            return process;
+        });
+        const processExit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+
+        setupGracefulShutdown();
+        handlers.get('SIGINT')?.();
+        await vi.waitFor(() => expect(processExit).toHaveBeenCalledWith(1));
+
+        expect(processExit).not.toHaveBeenCalledWith(0);
+        processExit.mockRestore();
+        processOn.mockRestore();
+        telemetryMocks.flushSentry.mockReset().mockResolvedValue(undefined);
+    });
+
     it('captures an unhandled rejection, drains dependencies, and exits non-zero', async () => {
         const handlers = new Map<string, (...args: unknown[]) => unknown>();
         telemetryMocks.captureException.mockClear();
