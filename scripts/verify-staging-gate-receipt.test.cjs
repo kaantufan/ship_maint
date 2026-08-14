@@ -281,6 +281,7 @@ test('independent verifier accepts only the exact IPv4 loopback origin string', 
   for (const targetIp of [
     '186.240.150.172',
     '86.105.4.244',
+    '203.0.113.77',
     '127.0.0.2',
     '::1',
     '::ffff:127.0.0.1',

@@ -203,6 +203,7 @@ test('target IP accepts only the exact IPv4 loopback origin string', (t) => {
   for (const targetIp of [
     '186.240.150.172',
     '86.105.4.244',
+    '203.0.113.77',
     '127.0.0.2',
     '::1',
     '::ffff:127.0.0.1',
@@ -219,7 +220,7 @@ test('target IP accepts only the exact IPv4 loopback origin string', (t) => {
 
 test('execution contract rejects every non-exact-loopback manifest target before adapter config use', (t) => {
   for (const targetIp of [
-    '186.240.150.172', '86.105.4.244', '127.0.0.2', '::1',
+    '186.240.150.172', '86.105.4.244', '203.0.113.77', '127.0.0.2', '::1',
     '::ffff:127.0.0.1', '::ffff:7f00:1', '127.000.000.001',
   ]) {
     const item = fixture(t);
