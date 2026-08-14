@@ -2,7 +2,12 @@ import { MobileOperationState, type MobileChangePage, type MobileOperationResult
 import { applyChangePageAtomically } from '@/sync/changeFeed';
 import { applyReceiptsAtomically, sealQueuedBatch } from '@/sync/journal';
 import { TrustedClock } from '@/sync/trustedClock';
-import { assertOfflineAuthorized, persistAuthorization, type MobileOfflineAuthorizationContext } from '@/sync/authorization';
+import {
+  assertOfflineAuthorized,
+  loadOfflineAuthorizationContext,
+  persistAuthorization,
+  type MobileOfflineAuthorizationContext,
+} from '@/sync/authorization';
 import { MobileSyncEngine, fullJitterDelay } from '@/sync/engine';
 import { MobileApiError, MobileProtocolError, MobileTransportError } from '@/api/client';
 import type { SqlDatabase } from '@/db/types';
@@ -127,6 +132,69 @@ describe('offline authorization and durable sync', () => {
     expect(database.runs.some(({ sql }) => sql.includes("operation_status SET state='QUARANTINED'"))).toBe(true);
     expect(database.runs.some(({ sql }) => sql.includes("work_item SET sync_state='QUARANTINED'"))).toBe(true);
     expect(database.runs.some(({ sql }) => sql.includes('INSERT INTO authorization_snapshot'))).toBe(false);
+  });
+
+  it('retains an unexpired same-authority lease across bootstrap rotation', async () => {
+    const database = new AtomicRecordingDatabase();
+    database.first = () => null;
+    await persistAuthorization({
+      database,
+      principal,
+      leases: [{ lease: { ...lease, leaseId: '00000000-0000-4000-8000-000000000009' }, leaseToken: 'rotated-lease' }],
+      receivedMonotonicMs: 100,
+    });
+    const quarantine = database.runs.find(({ sql }) => sql.includes('UPDATE offline_lease SET quarantined_at='));
+    expect(quarantine?.sql).toContain('authz_version<>?');
+    expect(quarantine?.sql).toContain('facility_id NOT IN');
+    expect(quarantine?.sql).toContain('expires_at<=?');
+    expect(quarantine?.params).toEqual(expect.arrayContaining([
+      principal.companyId,
+      principal.principalId,
+      principal.authzVersion,
+      JSON.stringify(principal.assignedFacilityIds),
+      principal.issuedAt,
+    ]));
+  });
+
+  it('loads the exact still-valid lease token carried by a sealed batch after rotation', async () => {
+    const database = new RecordingDatabase();
+    database.first = (sql, params) => {
+      if (sql.includes('FROM authorization_snapshot')) {
+        return {
+          snapshot_json: JSON.stringify(principal),
+          trusted_issued_at: principal.issuedAt,
+          received_monotonic_ms: 100,
+        };
+      }
+      if (sql.includes('FROM offline_lease')) {
+        expect(sql).toContain('lease_token=?');
+        expect(params).toContain('sealed-batch-lease');
+        return {
+          lease_id: lease.leaseId,
+          company_id: lease.companyId,
+          principal_id: lease.principalId,
+          facility_id: lease.facilityId,
+          device_id: lease.deviceId,
+          authz_version: lease.authzVersion,
+          issued_at: lease.issuedAt,
+          expires_at: lease.expiresAt,
+          lease_token: 'sealed-batch-lease',
+          allowed_operations_json: JSON.stringify(lease.allowedOperationTypes),
+        };
+      }
+      return null;
+    };
+    await expect(loadOfflineAuthorizationContext({
+      database,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      facilityId: ids.facilityId,
+      deviceId: ids.deviceId,
+      leaseToken: 'sealed-batch-lease',
+      killSwitches: { mobileAccessDisabled: false, offlineWritesDisabled: false },
+      monotonicNow: () => 200,
+      wallNow: () => Date.parse('2026-08-05T00:00:00.100Z'),
+    })).resolves.toMatchObject({ leaseToken: 'sealed-batch-lease' });
   });
 
   it.each(['VIEWER', 'REQUESTER'] as const)('quarantines active work and queued operations after a %s role downgrade', async (role) => {

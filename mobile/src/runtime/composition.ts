@@ -555,10 +555,26 @@ export class ProductionMobileRuntime {
         this.vault.database,
         this.api,
         async (batch) => {
-          if (!this.authorization || batch.facilityId !== this.authorization.lease.facilityId) {
+          const currentBootstrap = this.bootstrap;
+          const currentVault = this.vault;
+          if (!currentBootstrap || !currentVault
+            || batch.companyId !== currentBootstrap.principal.companyId
+            || batch.principalId !== currentBootstrap.principal.principalId
+            || batch.authzVersion !== currentBootstrap.principal.authzVersion
+            || !currentBootstrap.principal.assignedFacilityIds.includes(batch.facilityId)) {
             throw new Error('OFFLINE_AUTHORIZATION_SCOPE_MISMATCH');
           }
-          return this.authorization;
+          return loadOfflineAuthorizationContext({
+            database: currentVault.database,
+            companyId: batch.companyId,
+            principalId: batch.principalId,
+            facilityId: batch.facilityId,
+            deviceId: batch.deviceId,
+            leaseToken: batch.offlineLeaseToken,
+            killSwitches: currentBootstrap.killSwitches,
+            monotonicNow: this.monotonicNow,
+            wallNow: this.wallNow,
+          });
         },
         this.wallNow,
       );

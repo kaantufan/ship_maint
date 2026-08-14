@@ -37,6 +37,7 @@ export async function persistAuthorization(input: {
 }): Promise<void> {
   const principal = MobilePrincipalSnapshotSchema.parse(input.principal);
   const leases = input.leases.map((entry) => ({ ...entry, lease: OfflineAuthorizationLeaseSchema.parse(entry.lease) }));
+  const facilities = JSON.stringify(principal.assignedFacilityIds);
   let versionDowngradeDetected = false;
   await input.database.withExclusiveTransactionAsync(async (transaction) => {
     const previous = await transaction.getFirstAsync<{ authz_version: number }>(
@@ -69,8 +70,13 @@ export async function persistAuthorization(input: {
       JSON.stringify(principal), principal.issuedAt, Math.floor(input.receivedMonotonicMs),
     );
     await transaction.runAsync(
-      `UPDATE offline_lease SET quarantined_at=? WHERE company_id=? AND principal_id=? AND quarantined_at IS NULL`,
+      `UPDATE offline_lease SET quarantined_at=?
+       WHERE company_id=? AND principal_id=? AND quarantined_at IS NULL
+         AND (authz_version<>?
+           OR facility_id NOT IN (SELECT value FROM json_each(?))
+           OR expires_at<=?)`,
       new Date().toISOString(), principal.companyId, principal.principalId,
+      principal.authzVersion, facilities, principal.issuedAt,
     );
     for (const entry of leases) {
       if (entry.lease.companyId !== principal.companyId || entry.lease.principalId !== principal.principalId
@@ -90,7 +96,6 @@ export async function persistAuthorization(input: {
         entry.leaseToken, JSON.stringify(entry.lease.allowedOperationTypes),
       );
     }
-    const facilities = JSON.stringify(principal.assignedFacilityIds);
     await transaction.runAsync(
       `UPDATE operation_status SET state='QUARANTINED', last_error_code='AUTHORIZATION_REVOKED', updated_at=?
        WHERE state IN ('QUEUED','RETRYABLE','ACCEPTED') AND op_id IN (
@@ -118,6 +123,7 @@ export async function loadOfflineAuthorizationContext(input: {
   principalId: string;
   facilityId: string;
   deviceId: string;
+  leaseToken?: string;
   killSwitches: { mobileAccessDisabled: boolean; offlineWritesDisabled: boolean };
   monotonicNow: () => number;
   wallNow: () => number;
@@ -131,6 +137,7 @@ export async function loadOfflineAuthorizationContext(input: {
      WHERE company_id=? AND principal_id=?`,
     input.companyId, input.principalId,
   );
+  const leaseTokenPredicate = input.leaseToken === undefined ? '' : ' AND lease_token=?';
   const leaseRow = await input.database.getFirstAsync<{
     lease_id: string;
     company_id: string;
@@ -145,9 +152,10 @@ export async function loadOfflineAuthorizationContext(input: {
   }>(
     `SELECT lease_id,company_id,principal_id,facility_id,device_id,authz_version,issued_at,expires_at,
        lease_token,allowed_operations_json FROM offline_lease
-     WHERE company_id=? AND principal_id=? AND facility_id=? AND device_id=? AND quarantined_at IS NULL
+     WHERE company_id=? AND principal_id=? AND facility_id=? AND device_id=?${leaseTokenPredicate} AND quarantined_at IS NULL
      ORDER BY expires_at DESC LIMIT 1`,
     input.companyId, input.principalId, input.facilityId, input.deviceId,
+    ...(input.leaseToken === undefined ? [] : [input.leaseToken]),
   );
   if (!snapshot || !leaseRow) throw new Error('OFFLINE_AUTHORIZATION_CACHE_MISSING');
   let principal: MobilePrincipalSnapshot;
