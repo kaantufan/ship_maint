@@ -101,9 +101,15 @@ function validateAvdOwnership(identity) {
 
 function processIdentity(pid) {
   try {
-    const command = run('/bin/ps', ['-p', String(pid), '-o', 'command=']);
-    const started = run('/bin/ps', ['-p', String(pid), '-o', 'lstart=']);
-    const pgid = run('/bin/ps', ['-p', String(pid), '-o', 'pgid=']).trim();
+    const processField = (field) => execFileSync('/bin/ps', [
+      '-p', String(pid), '-o', `${field}=`,
+    ], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).replace(/\r?\n$/, '');
+    const command = processField('command');
+    const started = processField('lstart');
+    const pgid = processField('pgid').trim();
     return {
       command,
       digest: crypto.createHash('sha256')
@@ -113,6 +119,10 @@ function processIdentity(pid) {
   } catch {
     return null;
   }
+}
+
+export function inspectAndroidProcessIdentity(pid) {
+  return processIdentity(pid);
 }
 
 export function isExactAndroidEmulatorProcess(identity, observed) {

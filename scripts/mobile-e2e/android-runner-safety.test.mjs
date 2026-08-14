@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +16,7 @@ import {
 import { deriveAndroidBuildTemplate } from './android-build-template-provenance.mjs';
 import {
   cleanupAndroidEmulator,
+  inspectAndroidProcessIdentity,
   isExactAndroidEmulatorProcess,
   validateAndroidCleanupReceipt,
 } from './android-emulator-control.mjs';
@@ -299,6 +300,25 @@ test('Android cleanup accepts only the stabilized run-owned QEMU process after l
     ...exact,
     command: `${qemu} @foreign_phone -port ${fixture.identity.port}`,
   }), false);
+});
+
+test('Android cleanup computes the exact same padded ps identity as the launcher shell', (t) => {
+  const child = spawn('/bin/sleep', ['30'], { stdio: 'ignore' });
+  assert.ok(Number.isInteger(child.pid) && child.pid > 0);
+  t.after(() => {
+    child.kill('SIGTERM');
+  });
+  const shellIdentity = execFileSync('/bin/bash', [
+    '-c',
+    'source "$1"; mobile_e2e_pid_identity "$2" "$3"',
+    '_',
+    path.join(repository, 'scripts/mobile-e2e/lib.sh'),
+    String(child.pid),
+    '/bin/sleep',
+  ], { encoding: 'utf8' }).trim();
+  const observed = inspectAndroidProcessIdentity(child.pid);
+  assert.ok(observed);
+  assert.equal(observed.digest, shellIdentity.split(':')[1]);
 });
 
 test('Android cleanup removes only an exact marked AVD and conditionally stops its owned ADB server', (t) => {
