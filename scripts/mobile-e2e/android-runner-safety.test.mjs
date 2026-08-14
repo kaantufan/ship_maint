@@ -2024,6 +2024,11 @@ test('runner statically binds exact Android isolation, build, lifecycle, and no-
     runner.slice(runner.indexOf('cleanup() {'), exitTrapOffset),
     /release_android_build_lock \|\| build_lock_status=1/,
   );
+  assert.match(
+    runner.slice(runner.indexOf('cleanup() {'), exitTrapOffset),
+    /Android cleanup failed: emulator=%s nativeTree=%s buildLock=%s/,
+    'cleanup failure evidence must identify the failing owned-resource lane without exposing paths',
+  );
   const releaseFunction = runnerReleaseFunctionSource();
   assert.match(releaseFunction, /for attempt in 1 2 3/);
   assert.equal((releaseFunction.match(/release-run-lock/g) ?? []).length, 1);

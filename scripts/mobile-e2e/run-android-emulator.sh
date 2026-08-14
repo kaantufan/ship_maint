@@ -164,6 +164,10 @@ cleanup() {
       "$$" "$NERYTH_MOBILE_E2E_SOURCE_COMMIT" \
       >>"$native_dir/android-cleanup.log" 2>&1 || build_lock_status=1
   fi
+  if [[ "$emulator_status" -ne 0 || "$native_tree_status" -ne 0 || "$build_lock_status" -ne 0 ]]; then
+    printf 'Android cleanup failed: emulator=%s nativeTree=%s buildLock=%s\n' \
+      "$emulator_status" "$native_tree_status" "$build_lock_status" >&2
+  fi
   if [[ "$original_status" -ne 0 || "$emulator_status" -ne 0 || "$native_tree_status" -ne 0 \
       || "$build_lock_status" -ne 0 ]]; then return 1; fi
   return 0
