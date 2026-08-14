@@ -314,9 +314,40 @@ test('Android cleanup removes only an exact marked AVD and conditionally stops i
     listDevices: () => [],
     killAdbServer: () => calls.push('adb-kill'),
   });
-  assert.deepEqual(calls, ['reverse', 'emu-kill', 'pid', 'avd', 'adb-kill']);
+  assert.deepEqual(calls, ['reverse', 'pid', 'emu-kill', 'avd', 'adb-kill']);
   assert.equal(result.status, 'DELETED');
   assert.equal(result.adbServer, 'STOPPED');
+});
+
+test('Android cleanup binds and stops the pinned QEMU process before a console-kill PID reuse race', (t) => {
+  const fixture = makeIdentity();
+  t.after(() => fs.rmSync(fixture.runRoot, { recursive: true, force: true }));
+  let qemuAlive = true;
+  const calls = [];
+  const result = cleanupAndroidEmulator(fixture.identityFile, {
+    inspectDevice: () => ({
+      connected: qemuAlive,
+      avdName: qemuAlive ? fixture.identity.avdName : undefined,
+    }),
+    removeReverse: () => calls.push('reverse'),
+    requestEmulatorKill: () => {
+      calls.push('emu-kill');
+      qemuAlive = false;
+    },
+    stopProcess: () => {
+      assert.equal(qemuAlive, true, 'console kill raced before the pinned PID was authenticated');
+      calls.push('pid');
+      qemuAlive = false;
+    },
+    removeAvdHome: ({ avdHome }) => {
+      calls.push('avd');
+      fs.rmSync(avdHome, { recursive: true });
+    },
+    listDevices: () => [],
+    killAdbServer: () => calls.push('adb-kill'),
+  });
+  assert.deepEqual(calls, ['reverse', 'pid', 'avd', 'adb-kill']);
+  assert.equal(result.status, 'DELETED');
 });
 
 test('Android cleanup preserves a mismatched serial while deleting only exact owned resources', (t) => {

@@ -181,11 +181,18 @@ export function cleanupAndroidEmulator(identityFile, dependencies = defaultDepen
   // the separately pinned QEMU PID and marked AVD home remain safe to clean.
   if (exactDeviceConnected) {
     try { dependencies.removeReverse(identity); } catch (error) { cleanupErrors.push(error); }
-    try { dependencies.requestEmulatorKill(identity); } catch (error) { cleanupErrors.push(error); }
   }
   // A PID identity failure is a hard boundary: do not remove files that may
-  // still be in use by a process we cannot prove belongs to this run.
+  // still be in use by a process we cannot prove belongs to this run. Stop the
+  // authenticated PID before asking the emulator console to exit; otherwise a
+  // fast console shutdown can let the OS reuse the PID before it is verified.
   dependencies.stopProcess(identity);
+  if (exactDeviceConnected) {
+    const remainingDevice = dependencies.inspectDevice(identity);
+    if (remainingDevice.connected && remainingDevice.avdName === identity.avdName) {
+      try { dependencies.requestEmulatorKill(identity); } catch (error) { cleanupErrors.push(error); }
+    }
+  }
   if (avdHomePresent) {
     try { dependencies.removeAvdHome(identity); } catch (error) { cleanupErrors.push(error); }
   }
