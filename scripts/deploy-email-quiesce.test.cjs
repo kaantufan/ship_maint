@@ -163,6 +163,10 @@ if (args[0] === 'image' && args[1] === 'inspect') {
   const ref = args.at(-1);
   const id = runtime.imageTags[ref] || ref;
   if (scenario.missingImage === ref || scenario.missingImage === id) process.exit(1);
+  if (args.join(' ').includes('org.opencontainers.image.revision')) {
+    process.stdout.write((scenario.frontendReleaseSha || process.env.HARNESS_EXPECTED_SHA) + '\n');
+    process.exit(0);
+  }
   process.stdout.write(id + '\n'); process.exit(0);
 }
 if (args[0] === 'image' || args[0] === 'builder') process.exit(0);

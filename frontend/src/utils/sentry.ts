@@ -3,8 +3,22 @@
 
 export interface FrontendTelemetryEnvironment {
     VITE_SENTRY_DSN?: string;
+    VITE_NERYTH_RELEASE_SHA?: string;
     PROD?: boolean;
     MODE?: string;
+}
+
+const EXACT_RELEASE_SHA_PATTERN = /^[0-9a-f]{40}$/;
+
+export function resolveFrontendSentryRelease(
+    value: string | undefined,
+): string {
+    if (!value || !EXACT_RELEASE_SHA_PATTERN.test(value)) {
+        throw new Error(
+            'VITE_NERYTH_RELEASE_SHA must be the exact lowercase 40-character commit SHA when Sentry is enabled.',
+        );
+    }
+    return value;
 }
 
 function runtimeEnvironment(): FrontendTelemetryEnvironment {
@@ -24,12 +38,15 @@ export async function initSentry(
         return;
     }
 
+    const release = resolveFrontendSentryRelease(runtime.VITE_NERYTH_RELEASE_SHA);
+
     // Keep monitoring out of the application shell. main.tsx intentionally starts this
     // import after scheduling React's first render so telemetry can never block the UI.
     const Sentry = await import('@sentry/react');
 
     Sentry.init({
         dsn,
+        release,
         environment: runtime.MODE || 'production',
         integrations: [
             Sentry.browserTracingIntegration(),

@@ -15,6 +15,11 @@ import { createPDFWorker } from './pdfWorker';
 import logger from '../config/logger';
 import { validateStorageStartup } from '../config/storage';
 import { isCutoverWriteBlocked } from '../config/cutover';
+import {
+    captureException as captureSentryException,
+    flushSentry,
+    initSentry,
+} from '../config/sentry';
 
 // Worker registry
 const workers: Map<string, Worker<any>> = new Map();
@@ -115,6 +120,9 @@ function setupGracefulShutdown(): void {
             // Close all queues
             await closeQueues();
 
+            // Flush telemetry only after queue and worker activity has stopped.
+            await flushSentry();
+
             logger.info('Graceful shutdown completed');
             process.exit(0);
         } catch (error) {
@@ -129,11 +137,13 @@ function setupGracefulShutdown(): void {
     // Also handle uncaught exceptions
     process.on('uncaughtException', (error) => {
         logger.error('Uncaught exception', { error });
+        captureSentryException(error, { component: 'worker-process' });
         shutdown('uncaughtException');
     });
 
     process.on('unhandledRejection', (reason, promise) => {
         logger.error('Unhandled rejection', { reason, promise });
+        captureSentryException(reason, { component: 'worker-process' });
     });
 }
 
@@ -347,6 +357,9 @@ export async function refreshWorkerReadiness(
 }
 
 export interface WorkerProcessDependencies {
+    initializeTelemetry: () => void;
+    captureTelemetryException: (error: unknown, context: Record<string, unknown>) => void;
+    flushTelemetry: () => Promise<void>;
     validateStartup: () => void;
     isWriteBlocked: () => boolean;
     bootstrap: () => Promise<void>;
@@ -362,6 +375,9 @@ export interface WorkerProcessDependencies {
 }
 
 const defaultProcessDependencies: WorkerProcessDependencies = {
+    initializeTelemetry: initSentry,
+    captureTelemetryException: captureSentryException,
+    flushTelemetry: flushSentry,
     validateStartup: () => { validateStorageStartup(process.env); },
     isWriteBlocked: isCutoverWriteBlocked,
     bootstrap: bootstrapWorkerContainer,
@@ -382,7 +398,13 @@ export async function runWorkerHeartbeat(dependencies: WorkerProcessDependencies
         dependencies.logDebug('Worker heartbeat', { initialized: true });
     } catch (error) {
         dependencies.clearReadiness();
+        dependencies.captureTelemetryException(error, { component: 'worker-heartbeat' });
         dependencies.logError('Worker heartbeat failed', { error });
+        try {
+            await dependencies.flushTelemetry();
+        } catch (telemetryError) {
+            dependencies.logError('Worker telemetry flush failed', { error: telemetryError });
+        }
         dependencies.exit(1);
     }
 }
@@ -398,6 +420,7 @@ export async function startWorkerContainerProcess(
     dependencies.registerShutdownHandlers();
 
     try {
+        dependencies.initializeTelemetry();
         dependencies.validateStartup();
         if (dependencies.isWriteBlocked()) {
             dependencies.markQuiescedReadiness();
@@ -413,7 +436,13 @@ export async function startWorkerContainerProcess(
         dependencies.scheduleHeartbeat(() => runWorkerHeartbeat(dependencies), 30 * 1000);
     } catch (error) {
         dependencies.clearReadiness();
+        dependencies.captureTelemetryException(error, { component: 'worker-bootstrap' });
         dependencies.logError('💥 Worker bootstrap failed', { error });
+        try {
+            await dependencies.flushTelemetry();
+        } catch (telemetryError) {
+            dependencies.logError('Worker telemetry flush failed', { error: telemetryError });
+        }
         dependencies.exit(1);
     }
 }

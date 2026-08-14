@@ -196,7 +196,7 @@ load_env_file_safely() {
         case "$key" in
             SCRIPT_DIR|PROJECT_DIR|COMPOSE_FILE|STATE_DIR|DEPLOYED_SHA_FILE|APPROVAL_RECEIPT_PATH|CLOUDFLARE_AUTH_FILE|\
             SKIP_BACKUP|RESUME_FORWARD|BOOTSTRAP_EMPTY_HOST|NORMAL_DEPLOY_OPTION_USED|\
-            DEPLOY_BRANCH|DEPLOY_EXPECTED_SHA|EXPECTED_SHA|PREVIOUS_RELEASE_SHA|RELEASE_APPROVAL_BRANCH|\
+            DEPLOY_BRANCH|DEPLOY_EXPECTED_SHA|EXPECTED_SHA|NERYTH_RELEASE_SHA|PREVIOUS_RELEASE_SHA|RELEASE_APPROVAL_BRANCH|\
             DEPLOY_APPROVAL_PATH|DEPLOY_EVIDENCE_PATH|DEPLOY_IMAGE_MANIFEST_PATH|NERYTH_APPROVAL_PATH|NERYTH_EVIDENCE_INDEX|NERYTH_IMAGE_MANIFEST_PATH|\
             APP_REPLACEMENT_ATTEMPTED|MAINTENANCE_MODE|MIGRATION_STARTED|OLD_WRITERS_STOPPED|DEPLOY_COMMITTED|\
             RUNNING_RELEASE_SHA|PUBLIC_APP_URL|MIGRATION_DATABASE_URL|MIN_FREE_DISK_GB|AVAILABLE_KB|REQUIRED_KB|\
@@ -941,6 +941,18 @@ built_service_image_id() {
     docker image inspect --format '{{.Id}}' "$image_ref"
 }
 
+verify_frontend_image_release_identity() {
+    local image_id="$1"
+    local release_sha
+    release_sha="$(docker image inspect \
+        --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' \
+        "$image_id" 2>/dev/null)" || return 1
+    [ "$release_sha" = "$EXPECTED_SHA" ] || {
+        echo "READY_FOR_APPROVAL_NOT_DEPLOYED: frontend image release identity does not match the approved exact SHA." >&2
+        return 1
+    }
+}
+
 verify_built_images_match_approved_manifest() {
     [ "$DEPLOY_BRANCH" = "$RELEASE_APPROVAL_BRANCH" ] || return 0
     [ "$RESUME_FORWARD" = false ] || return 0
@@ -954,6 +966,7 @@ verify_built_images_match_approved_manifest() {
         echo "❌ Approved image manifest changed between preflight and post-build verification." >&2
         return 1
     }
+    verify_frontend_image_release_identity "$NEW_FRONTEND_IMAGE_ID" || return 1
     jq -e \
         --arg sha "$EXPECTED_SHA" \
         --arg backend "$NEW_BACKEND_IMAGE_ID" \
@@ -1013,6 +1026,7 @@ verify_prepared_images_before_mutation() {
         echo "READY_FOR_APPROVAL_NOT_DEPLOYED: prepared image digest does not match the approved immutable manifest." >&2
         return 1
     }
+    verify_frontend_image_release_identity "$PREPARED_FRONTEND_IMAGE_ID" || return 1
     USE_PREPARED_IMAGES=true
 }
 
@@ -1842,6 +1856,10 @@ if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
     echo "❌ A full 40-character --expected-sha is required."
     exit 2
 fi
+# Bind backend runtime telemetry and the frontend build to the same immutable
+# commit identity accepted by the deploy gate. The application rejects this
+# value if Sentry is enabled and it is absent or malformed.
+export NERYTH_RELEASE_SHA="$EXPECTED_SHA"
 if [ "$RESUME_FORWARD" = true ]; then
     if [ "$NORMAL_DEPLOY_OPTION_USED" = true ] || [ -n "$DEPLOY_BRANCH" ]; then
         echo "❌ --resume-forward accepts only --expected-sha; normal deploy options are forbidden."

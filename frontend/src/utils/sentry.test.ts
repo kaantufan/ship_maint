@@ -10,6 +10,7 @@ const sentryMocks = vi.hoisted(() => ({
 vi.mock('@sentry/react', () => sentryMocks);
 
 const loadSubject = () => import('./sentry');
+const releaseSha = 'a'.repeat(40);
 
 describe('frontend error tracking', () => {
     beforeEach(() => {
@@ -52,6 +53,7 @@ describe('frontend error tracking', () => {
 
         await initSentry({
             VITE_SENTRY_DSN: 'https://public@example.test/1',
+            VITE_NERYTH_RELEASE_SHA: releaseSha,
             MODE: 'staging',
         });
 
@@ -66,6 +68,7 @@ describe('frontend error tracking', () => {
         const options = sentryMocks.init.mock.calls[0][0];
         expect(options).toMatchObject({
             dsn: 'https://public@example.test/1',
+            release: releaseSha,
             environment: 'staging',
             tracesSampleRate: 0.2,
             replaysSessionSampleRate: 0.1,
@@ -96,6 +99,7 @@ describe('frontend error tracking', () => {
 
         await expect(initSentry({
             VITE_SENTRY_DSN: 'https://public@example.test/1',
+            VITE_NERYTH_RELEASE_SHA: releaseSha,
         })).rejects.toThrow('invalid Sentry configuration');
     });
 
@@ -106,6 +110,7 @@ describe('frontend error tracking', () => {
 
         await captureFrontendError(error, context, {
             VITE_SENTRY_DSN: 'https://public@example.test/1',
+            VITE_NERYTH_RELEASE_SHA: releaseSha,
         });
 
         expect(sentryMocks.captureException).toHaveBeenCalledWith(error, {
@@ -127,5 +132,21 @@ describe('frontend error tracking', () => {
             context
         );
         expect(sentryMocks.captureException).not.toHaveBeenCalled();
+    });
+
+    it('fails closed before loading Sentry when the release SHA is absent or malformed', async () => {
+        const { initSentry } = await loadSubject();
+
+        await expect(initSentry({
+            VITE_SENTRY_DSN: 'https://public@example.test/1',
+            MODE: 'staging',
+        })).rejects.toThrow('VITE_NERYTH_RELEASE_SHA');
+        await expect(initSentry({
+            VITE_SENTRY_DSN: 'https://public@example.test/1',
+            VITE_NERYTH_RELEASE_SHA: 'A'.repeat(40),
+            PROD: true,
+        })).rejects.toThrow('VITE_NERYTH_RELEASE_SHA');
+
+        expect(sentryMocks.init).not.toHaveBeenCalled();
     });
 });

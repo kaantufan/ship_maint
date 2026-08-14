@@ -4,6 +4,18 @@ import logger from './logger';
 import { HttpError } from '../utils/errors';
 
 let initialized = false;
+const EXACT_RELEASE_SHA_PATTERN = /^[0-9a-f]{40}$/;
+
+export function resolveSentryReleaseSha(
+    value: string | undefined = process.env.NERYTH_RELEASE_SHA,
+): string {
+    if (!value || !EXACT_RELEASE_SHA_PATTERN.test(value)) {
+        throw new Error(
+            'NERYTH_RELEASE_SHA must be the exact lowercase 40-character commit SHA when Sentry is enabled.',
+        );
+    }
+    return value;
+}
 
 /**
  * Initialize Sentry error tracking.
@@ -17,10 +29,12 @@ export function initSentry(): void {
         return;
     }
 
+    const release = resolveSentryReleaseSha();
+
     Sentry.init({
         dsn: config.sentryDsn,
         environment: config.nodeEnv,
-        release: process.env.npm_package_version || 'unknown',
+        release,
         tracesSampleRate: config.nodeEnv === 'production' ? 0.2 : 1.0,
         // Don't send PII unless user consents
         sendDefaultPii: false,

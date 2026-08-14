@@ -46,6 +46,9 @@ function processDependencies(
     overrides: Partial<WorkerProcessDependencies> = {}
 ): WorkerProcessDependencies {
     return {
+        initializeTelemetry: vi.fn(),
+        captureTelemetryException: vi.fn(),
+        flushTelemetry: vi.fn().mockResolvedValue(undefined),
         validateStartup: vi.fn(),
         isWriteBlocked: vi.fn().mockReturnValue(false),
         bootstrap: vi.fn().mockResolvedValue(undefined),
@@ -218,6 +221,10 @@ describe('dedicated worker process lifecycle', () => {
 
         expect(deps.clearReadiness).toHaveBeenCalledOnce();
         expect(deps.registerShutdownHandlers).toHaveBeenCalledOnce();
+        expect(deps.initializeTelemetry).toHaveBeenCalledOnce();
+        expect(deps.initializeTelemetry).toHaveBeenCalledBefore(
+            deps.validateStartup as ReturnType<typeof vi.fn>
+        );
         expect(deps.validateStartup).toHaveBeenCalledOnce();
         expect(deps.bootstrap).toHaveBeenCalledOnce();
         expect(deps.validateStartup).toHaveBeenCalledBefore(
@@ -237,8 +244,12 @@ describe('dedicated worker process lifecycle', () => {
 
     it('fails before queue bootstrap when production storage validation rejects startup', async () => {
         const storageError = new Error('Production storage requires STORAGE_PROVIDER=s3');
+        const exit = vi.fn((code: number): never => {
+            throw new Error(`process-exit:${code}`);
+        });
         const deps = processDependencies({
             validateStartup: vi.fn(() => { throw storageError; }),
+            exit,
         });
 
         await expect(startWorkerContainerProcess(deps)).rejects.toThrow('process-exit:1');
@@ -249,6 +260,11 @@ describe('dedicated worker process lifecycle', () => {
         expect(deps.logError).toHaveBeenCalledWith('💥 Worker bootstrap failed', {
             error: storageError,
         });
+        expect(deps.captureTelemetryException).toHaveBeenCalledWith(storageError, {
+            component: 'worker-bootstrap',
+        });
+        expect(deps.flushTelemetry).toHaveBeenCalledOnce();
+        expect(deps.flushTelemetry).toHaveBeenCalledBefore(exit);
     });
 
     it('clears readiness and exits non-zero when initial bootstrap fails', async () => {
@@ -270,11 +286,15 @@ describe('dedicated worker process lifecycle', () => {
     it('clears readiness and exits non-zero when a scheduled heartbeat fails', async () => {
         let heartbeat: (() => Promise<void>) | undefined;
         const heartbeatError = new Error('worker stopped');
+        const exit = vi.fn((code: number): never => {
+            throw new Error(`process-exit:${code}`);
+        });
         const refreshReadiness = vi.fn()
             .mockResolvedValueOnce(undefined)
             .mockRejectedValueOnce(heartbeatError);
         const deps = processDependencies({
             refreshReadiness,
+            exit,
             scheduleHeartbeat: vi.fn((callback: () => Promise<void>) => {
                 heartbeat = callback;
                 return 1;
@@ -288,6 +308,11 @@ describe('dedicated worker process lifecycle', () => {
         expect(deps.logError).toHaveBeenCalledWith('Worker heartbeat failed', {
             error: heartbeatError,
         });
+        expect(deps.captureTelemetryException).toHaveBeenCalledWith(heartbeatError, {
+            component: 'worker-heartbeat',
+        });
+        expect(deps.flushTelemetry).toHaveBeenCalledOnce();
+        expect(deps.flushTelemetry).toHaveBeenCalledBefore(exit);
         expect(deps.exit).toHaveBeenCalledWith(1);
     });
 });

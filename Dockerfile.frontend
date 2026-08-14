@@ -27,12 +27,14 @@ WORKDIR /app/frontend
 ARG VITE_API_URL=""
 ARG VITE_SOCKET_URL=""
 ARG VITE_SENTRY_DSN=""
+ARG NERYTH_RELEASE_SHA=""
 ARG VITE_TURNSTILE_SITE_KEY=""
 ARG VITE_ENABLE_BRANDING="false"
 ARG VITE_ENABLE_CUSTOM_DOMAINS="false"
 ENV VITE_API_URL=$VITE_API_URL \
     VITE_SOCKET_URL=$VITE_SOCKET_URL \
     VITE_SENTRY_DSN=$VITE_SENTRY_DSN \
+    VITE_NERYTH_RELEASE_SHA=$NERYTH_RELEASE_SHA \
     VITE_TURNSTILE_SITE_KEY=$VITE_TURNSTILE_SITE_KEY \
     VITE_ENABLE_BRANDING=$VITE_ENABLE_BRANDING \
     VITE_ENABLE_CUSTOM_DOMAINS=$VITE_ENABLE_CUSTOM_DOMAINS
@@ -51,6 +53,9 @@ RUN xcaddy build \
 # Production image — Caddy serves landing + SPA
 # ============================================
 FROM caddy:2-alpine
+
+ARG NERYTH_RELEASE_SHA=""
+LABEL org.opencontainers.image.revision=$NERYTH_RELEASE_SHA
 
 # Replace stock Caddy with our DNS-plugin build
 COPY --from=caddy-builder /usr/bin/caddy /usr/bin/caddy

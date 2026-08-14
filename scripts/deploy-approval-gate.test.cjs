@@ -236,6 +236,12 @@ test('approved protected deploy consumes prepared immutable images without rebui
   assert.ok(build >= 0 && buildGuard >= 0 && buildGuard < build,
     'no-cache build must be explicitly guarded behind the prepared-image path');
   assert.match(deploySource, /READY_FOR_APPROVAL_NOT_DEPLOYED: prepared image.*(?:missing|digest)/i);
+  assert.match(
+    deploySource,
+    /verify_prepared_images_before_mutation\(\)[\s\S]*verify_frontend_image_release_identity "\$PREPARED_FRONTEND_IMAGE_ID"[\s\S]*USE_PREPARED_IMAGES=true/,
+    'prepared frontend release identity must be part of the pre-mutation verifier',
+  );
+  assert.match(deploySource, /org\.opencontainers\.image\.revision/);
 });
 
 test('prepared image digest mismatch stops before backup, fetch, build, migration, or marker mutation', (t) => {
