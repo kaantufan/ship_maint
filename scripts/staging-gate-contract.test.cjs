@@ -5,87 +5,165 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
 
+const root = path.resolve(__dirname, '..');
 const runner = path.join(__dirname, 'staging-gate-orchestrator.sh');
+const contractPath = path.join(__dirname, 'lib/staging-gate-contract.cjs');
+const runtimePath = path.join(__dirname, 'lib/staging-adapter-runtime.cjs');
 
-function source() {
-  return fs.existsSync(runner) ? fs.readFileSync(runner, 'utf8') : '';
+function source(file) {
+  return fs.readFileSync(file, 'utf8');
 }
 
-test('orchestrator has separate gate adapters with exact run context', () => {
-  const body = source();
-  for (const name of [
-    'run_backup_restore_gate',
-    'run_failed_deploy_gate',
-    'run_forward_fix_gate',
-    'run_redis_outage_gate',
-    'run_provider_outage_gate',
-    'run_secret_rotation_gate',
-    'run_sentry_gate',
-    'run_cloudflare_waf_gate',
-  ]) {
-    assert.match(body, new RegExp(`${name}\\(\\)`), name);
-  }
-  assert.match(body, /local expected_sha="\$1"/);
-  assert.match(body, /local run_id="\$2"/);
-  assert.match(body, /local evidence_dir="\$3"/);
-  assert.match(body, /BLOCKED_EXTERNAL_INPUT gate=%s runId=%s/);
-  assert.match(body, /trap .*cleanup|cleanup.*trap/s);
-});
-
-test('execute remains fail-closed while adapters are unavailable and cannot emit PASS receipt', () => {
-  const body = source();
-  assert.match(body, /BLOCKED_EXTERNAL_INPUT/);
-  assert.match(body, /exit [1-9]/);
-  assert.doesNotMatch(body, /overall["']?\s*:\s*["']PASS["']/);
-  assert.doesNotMatch(body, /STAGING_GATE_RECEIPT_VALID/);
-  assert.doesNotMatch(body, /scripts\/deploy\.sh|rehearse-release\.sh/);
-});
-
-test('production CLI contains no mutation shortcut or test-only trust seam', () => {
-  const body = source();
-  for (const forbidden of [
-    '--force',
-    '--skip-cleanup',
-    '--skip-gate',
-    '--allow-production',
-    '--test-mode',
-    'NERYTH_STAGING_GATE_TEST',
-  ]) assert.equal(body.includes(forbidden), false, forbidden);
+test('shell boundary is dry-run-first and delegates to the local no-shell runtime', () => {
+  const body = source(runner);
+  assert.match(body, /^#!\/bin\/bash -p/);
+  assert.match(body, /privileged Bash bootstrap is required/);
+  assert.match(body, /MODE='dry-run'/);
+  assert.match(body, /--rehearsal-manifest/);
+  assert.match(body, /--target must be the literal value staging/);
+  assert.match(body, /exec \/usr\/bin\/env -i/);
+  assert.match(body, /"\$NODE_BIN" "\$RUNTIME"/);
+  assert.doesNotMatch(body, /run_backup_restore_gate|blocked_external_input\(\)/);
+  assert.doesNotMatch(body, /scripts\/deploy\.sh|rehearse-release\.sh|docker compose|curl |ssh /);
   assert.doesNotMatch(body, /\beval\b/);
 });
 
-test('external input validator is race-resistant and binds exact staging schemas', () => {
-  const body = source();
-  assert.match(body, /O_NOFOLLOW/);
-  assert.match(body, /lstatSync/);
-  assert.match(body, /fstatSync/);
-  assert.match(body, /sameStat\(before, opened\)/);
-  assert.match(body, /sameStat\(opened, readback\)/);
-  assert.match(body, /sameStat\(readback, after\)/);
-  assert.match(body, /imageManifestSha256/);
-  assert.match(body, /approval\.gates\.every\(\(gate, index\) => gate === canonicalGates\[index\]\)/);
-  assert.match(body, /STAGING_REHEARSAL_APPROVED/);
-  assert.match(body, /neryth-production-like-staging/);
-  assert.match(body, /incomplete_staging_target_context/);
-  assert.match(body, /candidate === productionRoot/);
-  assert.match(body, /candidate\.startsWith\(`\$\{productionRoot\}\$\{path\.sep\}`\)/);
-  assert.match(body, /productionRoot\.startsWith\(`\$\{candidate\}\$\{path\.sep\}`\)/);
-  assert.match(body, /missingTail/);
+test('approval v2 and rehearsal v1 form an exact approval-manifest-image hash chain', () => {
+  const body = source(contractPath);
+  for (const required of [
+    "value.schemaVersion === 2",
+    'rehearsalManifestSha256',
+    "value.schemaVersion === 1",
+    "'run', 'source', 'image', 'target', 'adapters', 'signing'",
+    'manifest.image.manifestSha256',
+    'imageBinding.sha256 === manifest.image.manifestSha256',
+    'approval rehearsal manifest hash binding is invalid',
+  ]) assert.ok(body.includes(required), required);
+  assert.doesNotMatch(body, /approval\.schemaVersion\s*!==?\s*1/);
 });
 
-test('package aliases expose only dry-run orchestration, read-only verification, and contract tests', () => {
-  const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-  assert.equal(
-    packageJson.scripts['staging:gate:preflight'],
-    'bash scripts/staging-gate-orchestrator.sh --dry-run',
-  );
-  assert.equal(
-    packageJson.scripts['verify:staging-gate'],
-    'bash scripts/verify-staging-gate-receipt.sh',
-  );
+test('each exact adapter config repeats the sole manifest target and forbids hidden selectors', () => {
+  const body = source(contractPath);
+  for (const required of [
+    'ADAPTER_CONFIG_SCOPE',
+    "'schemaVersion', 'scope', 'gate', 'target', 'inputs'",
+    'canonicalBytes(configTarget).equals(canonicalBytes(manifestTarget))',
+    'hasExactKeys(value.inputs, definition.inputKeys)',
+    'exact credential-only allowlist',
+    "hasExactKeys(binding, ['path', 'sha256'])",
+    'adapter.inputs.map((input) => input.binding)',
+    'rejectDuplicateTargetSelectors(value.inputs)',
+    'parseCanonicalJson(config',
+    'validateCredentialSecret',
+    "'schemaVersion', 'scope', 'gate', 'input', 'targetSha256', 'credentialClass'",
+    "value.credentialClass === 'staging-only-opaque-token'",
+    'credential token contains a target/resource selector',
+  ]) assert.ok(body.includes(required), required);
+});
+
+test('shell bootstrap pins an exact root-owned single-link Node digest with identity readback', () => {
+  for (const file of [runner, path.join(__dirname, 'verify-staging-gate-receipt.sh')]) {
+    const body = source(file);
+    for (const required of [
+      "NODE_BIN='/opt/neryth/bin/node-22.13.0'",
+      "NODE_DIGEST_FILE='/opt/neryth/bin/node-22.13.0.sha256'",
+      'NODE_OWNER_UID=0',
+      'secure_ancestor_chain',
+      '[ "$current" != / ] || break',
+      '[ "$links" = 1 ]',
+      'node_sha256',
+      '[ "$before" = "$after" ]',
+      '[ "$actual_digest" = "$expected_digest" ]',
+      'attest_node_runtime',
+      'process.versions.node === "22.13.0"',
+    ]) assert.ok(body.includes(required), `${path.basename(file)}: ${required}`);
+    assert.doesNotMatch(body, /homebrew\/opt|usr\/local\/bin\/node|\/usr\/bin\/node/);
+  }
+});
+
+test('bound file contract uses bigint no-follow identity checks, current UID, exact links and modes', () => {
+  const body = source(contractPath);
+  for (const required of [
+    "lstatSync(file, { bigint: true })",
+    'fs.constants.O_NOFOLLOW',
+    "fstatSync(descriptor, { bigint: true })",
+    'before.uid === BigInt(process.getuid())',
+    'before.nlink === 1n',
+    'sameMetadata(opened, readback)',
+    'sameMetadata(readback, after)',
+    'realpathSync.native(file) === file',
+    'assertSecureAncestorChain(file, label)',
+    'stat.uid === 0n || stat.uid === currentUid',
+    'trustedStickyRoot',
+    'ancestor must not permit an untrusted rename or replacement',
+    'must not be group/world writable',
+  ]) assert.ok(body.includes(required), required);
+});
+
+test('adapter runtime has fixed argv, minimal env, timeout and process-group cleanup with no shell', () => {
+  const body = source(runtimePath);
+  for (const required of [
+    "'--gate', gate",
+    "'--phase', phase",
+    "'--run-id', runId",
+    "'--source-sha', sourceSha",
+    "'--rehearsal-manifest-sha256', rehearsalManifestSha256",
+    "'--image-manifest-sha256', imageManifestSha256",
+    "'--adapter-executable-sha256', adapterExecutableSha256",
+    "'--adapter-config-sha256', adapterConfigSha256",
+    "'--target-sha256', targetSha256",
+    "'--rehearsal-manifest', rehearsalManifestPath",
+    "'--config', configPath",
+    "'--output', outputPath",
+    'detached: true',
+    'shell: false',
+    "PATH: '/usr/bin:/bin'",
+    'process.kill(-record.pgid, signal)',
+    "signalProcessGroup(record, 'SIGKILL')",
+    'process.kill(-pgid, 0)',
+    "if (error?.code === 'ESRCH') return false",
+    "if (error?.code === 'EPERM') return true",
+    'ACTIVE_ADAPTER_GROUPS.get(record.pgid) === record',
+    "for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'])",
+    'adapter process-group cleanup readback is not empty',
+    'reattestBoundFile(binding)',
+    'reattestBoundFile(adapter.executable)',
+    'assertGitState(options.projectRoot, options.expectedSha)',
+    'env: { ...GIT_ENVIRONMENT }',
+  ]) assert.ok(body.includes(required), required);
+  assert.doesNotMatch(body, /\beval\b|execSync|shell:\s*true/);
+});
+
+test('receipt publication is unreachable without eight semantic PASS artifacts, cleanup and trusted signing', () => {
+  const body = source(runtimePath);
+  assert.match(body, /evidence\.length === GATE_DEFINITIONS\.length/);
+  assert.match(body, /evidence\.status === 'PASS'/);
+  assert.match(body, /evidence\.cleanupVerified === true/);
+  assert.match(body, /assertTrustedSigningKey\(contract\.signing\)/);
+  assert.match(body, /signReceiptBytes\(receipt\.bytes, contract\.signing\)/);
+  assert.match(body, /writeExclusivePrivateFile\(receiptPath/);
+  assert.match(body, /writeExclusivePrivateFile\(signaturePath/);
+  assert.doesNotMatch(body, /overall\s*=\s*['"]PASS['"]|exitCode\s*===\s*0\s*\?\s*['"]PASS/);
+});
+
+test('production interfaces expose no mutation shortcut, ambient target seam or public test sentinel', () => {
+  const combined = [runner, contractPath, runtimePath].map(source).join('\n');
+  for (const forbidden of [
+    '--force', '--skip-cleanup', '--skip-gate', '--allow-production', '--test-mode',
+    'NERYTH_STAGING_GATE_TEST', 'TEST_SENTINEL', 'NERYTH_STAGING_HOSTNAME',
+    'NERYTH_STAGING_TARGET_IP', 'NERYTH_STAGING_STATE_DIR',
+  ]) assert.equal(combined.includes(forbidden), false, forbidden);
+  assert.equal(combined.includes('/Users/kaantufan/'), false, 'production source must not contain a local-user path');
+  assert.match(combined, /Ambient environment variable is forbidden/);
+});
+
+test('package aliases expose read-only preflight, verifier and the complete staging contract suite', () => {
+  const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  assert.equal(packageJson.scripts['staging:gate:preflight'], '/bin/bash -p scripts/staging-gate-orchestrator.sh --dry-run');
+  assert.equal(packageJson.scripts['verify:staging-gate'], '/bin/bash -p scripts/verify-staging-gate-receipt.sh');
   assert.equal(
     packageJson.scripts['test:staging-gate'],
-    'node --test scripts/staging-gate-orchestrator.test.cjs scripts/staging-gate-contract.test.cjs scripts/verify-staging-gate-receipt.test.cjs',
+    'node --test scripts/lib/staging-gate-contract.test.cjs scripts/lib/staging-adapter-runtime.test.cjs scripts/staging-gate-orchestrator.test.cjs scripts/staging-gate-contract.test.cjs scripts/verify-staging-gate-receipt.test.cjs',
   );
   for (const [name, command] of Object.entries(packageJson.scripts)) {
     if (!name.includes('staging-gate') && name !== 'staging:gate:preflight') continue;

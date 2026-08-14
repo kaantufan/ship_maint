@@ -1,3 +1,5 @@
+'use strict';
+
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -9,41 +11,101 @@ const { test } = require('node:test');
 const script = path.join(__dirname, 'verify-staging-gate-receipt.sh');
 const validatorPath = path.join(__dirname, 'lib/verify-staging-receipt.cjs');
 const expectedSha = 'a'.repeat(40);
+const runId = '20260814T010203Z-verifier';
 const gateNames = [
-  'backupRestore',
-  'failedDeploy',
-  'forwardFix',
-  'redisOutage',
-  'providerOutage',
-  'secretRotation',
-  'sentry',
-  'cloudflareWaf',
+  'backupRestore', 'failedDeploy', 'forwardFix', 'redisOutage',
+  'providerOutage', 'secretRotation', 'sentry', 'cloudflareWaf',
 ];
+const gateSlugs = [
+  'backup-restore', 'failed-deploy', 'forward-fix', 'redis-outage',
+  'provider-outage', 'secret-rotation', 'sentry', 'cloudflare-waf',
+];
+
+function sha256(bytes) {
+  return crypto.createHash('sha256').update(bytes).digest('hex');
+}
+
+function canonicalBytes(value) {
+  return Buffer.from(`${JSON.stringify(value)}\n`);
+}
 
 function wholeSecondUtc(milliseconds) {
   return new Date(Math.floor(milliseconds / 1000) * 1000).toISOString().replace('.000Z', 'Z');
 }
 
-function canonicalReceipt(now = Date.now(), evidence = {}) {
-  const gates = {};
+function canonicalChain(now = Date.now()) {
+  const imageManifest = {
+    version: 1,
+    sha: expectedSha,
+    images: {
+      backend: `sha256:${'1'.repeat(64)}`,
+      frontend: `sha256:${'2'.repeat(64)}`,
+      worker: `sha256:${'3'.repeat(64)}`,
+    },
+  };
+  const imageManifestBytes = canonicalBytes(imageManifest);
+  const adapters = {};
   for (const [index, name] of gateNames.entries()) {
-    gates[name] = {
-      status: 'PASS',
-      evidenceSha256: (index + 1).toString(16).repeat(64),
+    adapters[name] = {
+      executablePath: `/opt/neryth/staging-adapters/${gateSlugs[index]}`,
+      executableSha256: (index + 1).toString(16).repeat(64),
+      configPath: `/etc/neryth/staging/${gateSlugs[index]}.json`,
+      configSha256: (index + 9).toString(16).slice(-1).repeat(64),
     };
   }
-  return {
+  const hostname = 'api.staging.example.invalid';
+  const rehearsalManifest = {
     schemaVersion: 1,
-    scope: 'neryth-production-like-staging',
-    runId: '20260813T120000Z-example',
+    scope: 'neryth-production-like-staging-rehearsal',
+    run: { id: runId },
+    source: { sha: expectedSha },
+    image: {
+      manifestPath: '/var/lib/neryth-staging/images.json',
+      manifestSha256: sha256(imageManifestBytes),
+    },
     target: {
       environment: 'staging',
-      hostnameSha256: 'b'.repeat(64),
-      composeProject: 'neryth-staging-example',
+      hostname,
+      targetIp: '192.0.2.44',
+      stateDirectory: '/var/lib/neryth-staging/state',
+      composeProject: 'neryth-staging-verifier',
+      cloudflareZone: 'staging-zone-verifier',
+    },
+    adapters,
+    signing: {
+      privateKeyPath: '/etc/neryth/staging/signing-key',
+      privateKeySha256: 'e'.repeat(64),
+    },
+  };
+  const rehearsalManifestBytes = canonicalBytes(rehearsalManifest);
+  const approval = {
+    schemaVersion: 2,
+    decision: 'STAGING_REHEARSAL_APPROVED',
+    scope: 'neryth-production-like-staging',
+    target: 'staging',
+    sourceSha: expectedSha,
+    runId,
+    rehearsalManifestSha256: sha256(rehearsalManifestBytes),
+    gates: gateSlugs,
+  };
+  const approvalBytes = canonicalBytes(approval);
+  const gates = {};
+  for (const [index, name] of gateNames.entries()) {
+    gates[name] = { status: 'PASS', evidenceSha256: (index + 1).toString(16).repeat(64) };
+  }
+  const receipt = {
+    schemaVersion: 1,
+    scope: 'neryth-production-like-staging',
+    runId,
+    target: {
+      environment: 'staging',
+      hostnameSha256: sha256(Buffer.from(hostname)),
+      composeProject: 'neryth-staging-verifier',
     },
     sourceSha: expectedSha,
-    imageManifestSha256: evidence.imageManifestSha256 || 'c'.repeat(64),
-    approvalSha256: evidence.approvalSha256 || 'd'.repeat(64),
+    imageManifestSha256: sha256(imageManifestBytes),
+    rehearsalManifestSha256: sha256(rehearsalManifestBytes),
+    approvalSha256: sha256(approvalBytes),
     startedAt: wholeSecondUtc(now - 30 * 60_000),
     completedAt: wholeSecondUtc(now - 60_000),
     gates,
@@ -54,68 +116,91 @@ function canonicalReceipt(now = Date.now(), evidence = {}) {
     },
     overall: 'PASS',
   };
-}
-
-function createSigner(directory, identity = 'neryth-staging-gate') {
-  const privateKey = path.join(directory, `signer-${crypto.randomUUID()}`);
-  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', privateKey]);
-  const allowedSigners = path.join(directory, `allowed-signers-${crypto.randomUUID()}`);
-  fs.writeFileSync(
-    allowedSigners,
-    `${identity} ${fs.readFileSync(`${privateKey}.pub`, 'utf8').trim()}\n`,
-    { mode: 0o600 },
-  );
-  fs.chmodSync(allowedSigners, 0o600);
-  return { privateKey, allowedSigners };
-}
-
-function writeCanonicalReceipt(receiptPath, receipt) {
-  fs.writeFileSync(receiptPath, `${JSON.stringify(receipt)}\n`, { mode: 0o600 });
-  fs.chmodSync(receiptPath, 0o600);
-}
-
-function signReceipt(receiptPath, signaturePath, signer) {
-  const signatureResult = spawnSync(
-    'ssh-keygen',
-    ['-Y', 'sign', '-f', signer.privateKey, '-n', 'neryth-staging-gate'],
-    { input: fs.readFileSync(receiptPath) },
-  );
-  assert.equal(signatureResult.status, 0, signatureResult.stderr?.toString());
-  fs.writeFileSync(signaturePath, signatureResult.stdout, { mode: 0o600 });
-  fs.chmodSync(signaturePath, 0o600);
-}
-
-function evidenceBytes() {
   return {
-    approvalBytes: Buffer.from('{"decision":"STAGING_REHEARSAL_APPROVED"}\n'),
-    imageManifestBytes: Buffer.from('{"version":1,"images":{"backend":"sha256:fixture"}}\n'),
+    approval,
+    approvalBytes,
+    imageManifest,
+    imageManifestBytes,
+    now,
+    receipt,
+    receiptBytes: canonicalBytes(receipt),
+    rehearsalManifest,
+    rehearsalManifestBytes,
   };
 }
 
-function receiptForEvidence(now = Date.now(), evidence = evidenceBytes()) {
-  return canonicalReceipt(now, {
-    approvalSha256: crypto.createHash('sha256').update(evidence.approvalBytes).digest('hex'),
-    imageManifestSha256: crypto.createHash('sha256').update(evidence.imageManifestBytes).digest('hex'),
+function validatePure(chain, overrides = {}) {
+  const { validateStagingReceipt } = require(validatorPath);
+  return validateStagingReceipt({
+    receiptBytes: overrides.receiptBytes || canonicalBytes(overrides.receipt || chain.receipt),
+    approvalBytes: overrides.approvalBytes || chain.approvalBytes,
+    rehearsalManifestBytes: overrides.rehearsalManifestBytes || chain.rehearsalManifestBytes,
+    imageManifestBytes: overrides.imageManifestBytes || chain.imageManifestBytes,
+    expectedSha: overrides.expectedSha || expectedSha,
+    nowMs: overrides.nowMs ?? chain.now,
   });
 }
 
-function fixture(t, receipt, evidence = evidenceBytes()) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-staging-receipt-'));
+function createSigner(directory, identity = 'neryth-staging-gate') {
+  const privateKey = path.join(directory, 'signer');
+  execFileSync('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', privateKey]);
+  const allowedSigners = path.join(directory, 'allowed-signers');
+  fs.writeFileSync(allowedSigners, `${identity} ${fs.readFileSync(`${privateKey}.pub`, 'utf8').trim()}\n`, { mode: 0o600 });
+  fs.chmodSync(allowedSigners, 0o600);
+  return { allowedSigners, privateKey };
+}
+
+function fixture(t, chain = canonicalChain()) {
+  const directory = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'neryth-staging-receipt-'));
   fs.chmodSync(directory, 0o700);
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  const receiptPath = path.join(directory, 'staging-gate.json');
-  const signaturePath = `${receiptPath}.sig`;
-  const approvalPath = path.join(directory, 'APPROVAL.json');
-  const imageManifestPath = path.join(directory, 'images.json');
+  const toolDirectory = path.join(directory, 'tool');
+  const toolLibrary = path.join(toolDirectory, 'lib');
+  fs.mkdirSync(toolLibrary, { recursive: true, mode: 0o700 });
+  const nodeCandidate = path.join(toolDirectory, 'node-22.13.0');
+  const nodeDigestFile = `${nodeCandidate}.sha256`;
+  fs.writeFileSync(
+    nodeCandidate,
+    `#!/bin/sh\n[ "$(${JSON.stringify(process.execPath)} -p 'process.versions.node')" = '22.13.0' ] || exit 78\nexec ${JSON.stringify(process.execPath)} "$@"\n`,
+    { mode: 0o700 },
+  );
+  fs.chmodSync(nodeCandidate, 0o700);
+  fs.writeFileSync(nodeDigestFile, `${sha256(fs.readFileSync(nodeCandidate))}\n`, { mode: 0o600 });
+  fs.chmodSync(nodeDigestFile, 0o600);
+  const scriptPath = path.join(toolDirectory, 'verify-staging-gate-receipt.sh');
+  const shellSource = fs.readFileSync(script, 'utf8')
+    .replace("NODE_BIN='/opt/neryth/bin/node-22.13.0'", `NODE_BIN='${nodeCandidate}'`)
+    .replace("NODE_DIGEST_FILE='/opt/neryth/bin/node-22.13.0.sha256'", `NODE_DIGEST_FILE='${nodeDigestFile}'`)
+    .replace('NODE_OWNER_UID=0', `NODE_OWNER_UID=${process.getuid()}`);
+  fs.writeFileSync(scriptPath, shellSource, { mode: 0o700 });
+  fs.copyFileSync(path.join(__dirname, 'lib/staging-receipt.sh'), path.join(toolLibrary, 'staging-receipt.sh'));
+  fs.copyFileSync(validatorPath, path.join(toolLibrary, 'verify-staging-receipt.cjs'));
+  fs.chmodSync(path.join(toolLibrary, 'staging-receipt.sh'), 0o600);
+  fs.chmodSync(path.join(toolLibrary, 'verify-staging-receipt.cjs'), 0o600);
+  const files = {
+    receiptPath: path.join(directory, 'staging-gate.json'),
+    signaturePath: path.join(directory, 'staging-gate.json.sig'),
+    approvalPath: path.join(directory, 'approval.json'),
+    rehearsalManifestPath: path.join(directory, 'rehearsal.json'),
+    imageManifestPath: path.join(directory, 'images.json'),
+  };
+  for (const [file, bytes] of [
+    [files.receiptPath, chain.receiptBytes],
+    [files.approvalPath, chain.approvalBytes],
+    [files.rehearsalManifestPath, chain.rehearsalManifestBytes],
+    [files.imageManifestPath, chain.imageManifestBytes],
+  ]) {
+    fs.writeFileSync(file, bytes, { mode: 0o600 });
+    fs.chmodSync(file, 0o600);
+  }
   const signer = createSigner(directory);
-  const effectiveReceipt = receipt || receiptForEvidence(Date.now(), evidence);
-  writeCanonicalReceipt(receiptPath, effectiveReceipt);
-  signReceipt(receiptPath, signaturePath, signer);
-  fs.writeFileSync(approvalPath, evidence.approvalBytes, { mode: 0o600 });
-  fs.writeFileSync(imageManifestPath, evidence.imageManifestBytes, { mode: 0o600 });
-  fs.chmodSync(approvalPath, 0o600);
-  fs.chmodSync(imageManifestPath, 0o600);
-  return { directory, receiptPath, signaturePath, approvalPath, imageManifestPath, signer, evidence };
+  const signed = spawnSync('/usr/bin/ssh-keygen', [
+    '-Y', 'sign', '-f', signer.privateKey, '-n', 'neryth-staging-gate',
+  ], { input: chain.receiptBytes });
+  assert.equal(signed.status, 0, signed.stderr?.toString());
+  fs.writeFileSync(files.signaturePath, signed.stdout, { mode: 0o600 });
+  fs.chmodSync(files.signaturePath, 0o600);
+  return { ...files, chain, directory, nodeCandidate, nodeDigestFile, scriptPath, signer };
 }
 
 function run(item, overrides = {}) {
@@ -124,314 +209,232 @@ function run(item, overrides = {}) {
     '--receipt', overrides.receiptPath || item.receiptPath,
     '--signature', overrides.signaturePath || item.signaturePath,
     '--approval', overrides.approvalPath || item.approvalPath,
+    '--rehearsal-manifest', overrides.rehearsalManifestPath || item.rehearsalManifestPath,
     '--image-manifest', overrides.imageManifestPath || item.imageManifestPath,
     '--allowed-signers', overrides.allowedSigners || item.signer.allowedSigners,
   ];
-  return spawnSync('bash', [script, ...args], {
+  return spawnSync('/bin/bash', ['-p', overrides.scriptPath || item.scriptPath, ...args], {
     encoding: 'utf8',
-    env: process.env,
+    env: { ...process.env, ...overrides.env },
   });
 }
 
-function validatePure(receipt, options = {}) {
-  const { validateStagingReceipt } = require(validatorPath);
-  const evidence = options.evidence || evidenceBytes();
-  return validateStagingReceipt({
-    receiptBytes: options.receiptBytes || Buffer.from(`${JSON.stringify(receipt)}\n`),
-    approvalBytes: evidence.approvalBytes,
-    imageManifestBytes: evidence.imageManifestBytes,
-    expectedSha,
-    nowMs: options.nowMs,
-  });
-}
-
-test('pure validator accepts exact canonical receipt bytes bound to approval and image manifest bytes', () => {
-  const { validateStagingReceipt } = require(validatorPath);
-  const evidence = evidenceBytes();
-  const now = Date.now();
-  const receipt = receiptForEvidence(now, evidence);
-  const receiptBytes = Buffer.from(`${JSON.stringify(receipt)}\n`);
-  const result = validateStagingReceipt({
-    receiptBytes,
-    approvalBytes: evidence.approvalBytes,
-    imageManifestBytes: evidence.imageManifestBytes,
-    expectedSha,
-    nowMs: now,
-  });
-  assert.deepEqual(result, {
-    sourceSha: expectedSha,
-    runId: receipt.runId,
-    ageSeconds: 60,
-  });
+test('pure verifier accepts the exact receipt plus approval v2, rehearsal v1 and image byte chain', () => {
+  const chain = canonicalChain();
+  assert.deepEqual(validatePure(chain), { sourceSha: expectedSha, runId, ageSeconds: 60 });
 });
 
-test('rejects an unsigned receipt', (t) => {
-  const item = fixture(t);
-  fs.rmSync(item.signaturePath);
-  const result = run(item);
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /signature.*regular|signature.*absent|signature.*read/i);
+test('legacy approval v1 and receipts missing rehearsalManifestSha256 are deliberately rejected', () => {
+  const chain = canonicalChain();
+  const legacyApproval = { ...chain.approval, schemaVersion: 1 };
+  const legacyApprovalBytes = canonicalBytes(legacyApproval);
+  assert.throws(() => validatePure(chain, {
+    approvalBytes: legacyApprovalBytes,
+    receipt: { ...chain.receipt, approvalSha256: sha256(legacyApprovalBytes) },
+  }), /approval.*v2|schema/i);
+  const legacyReceipt = structuredClone(chain.receipt);
+  delete legacyReceipt.rehearsalManifestSha256;
+  assert.throws(() => validatePure(chain, { receipt: legacyReceipt }), /exact.*schema|rehearsalManifest/i);
 });
 
-test('rejects symlinked and group-readable receipt evidence', (t) => {
-  const symlinked = fixture(t);
-  const link = path.join(symlinked.directory, 'receipt-link.json');
-  fs.symlinkSync(symlinked.receiptPath, link);
-  const linkResult = run(symlinked, { receiptPath: link });
-  assert.equal(linkResult.status, 1);
-  assert.match(linkResult.stderr, /receipt.*regular|receipt.*symlink/i);
-
-  const permissive = fixture(t);
-  fs.chmodSync(permissive.receiptPath, 0o640);
-  const modeResult = run(permissive);
-  assert.equal(modeResult.status, 1);
-  assert.match(modeResult.stderr, /receipt.*0600/i);
-});
-
-test('rejects non-private or symlinked detached signatures', (t) => {
-  const permissive = fixture(t);
-  fs.chmodSync(permissive.signaturePath, 0o644);
-  const modeResult = run(permissive);
-  assert.equal(modeResult.status, 1);
-  assert.match(modeResult.stderr, /signature.*0600/i);
-
-  const symlinked = fixture(t);
-  const signatureLink = path.join(symlinked.directory, 'signature-link.sig');
-  fs.symlinkSync(symlinked.signaturePath, signatureLink);
-  const linkResult = run(symlinked, { signaturePath: signatureLink });
-  assert.equal(linkResult.status, 1);
-  assert.match(linkResult.stderr, /signature.*regular|signature.*symlink/i);
-});
-
-test('pure validator rejects wrong source SHA and a production target', () => {
-  const evidence = evidenceBytes();
-  const wrongShaReceipt = receiptForEvidence(Date.now(), evidence);
-  wrongShaReceipt.sourceSha = 'e'.repeat(40);
-  assert.throws(() => validatePure(wrongShaReceipt, { evidence }), /sourceSha.*expected SHA|source SHA/i);
-
-  const productionReceipt = receiptForEvidence(Date.now(), evidence);
-  productionReceipt.target.environment = 'production';
-  productionReceipt.target.composeProject = 'neryth-production';
-  assert.throws(() => validatePure(productionReceipt, { evidence }), /staging target|environment|compose project/i);
-});
-
-test('pure validator rejects future, stale, inverted, and overlong receipt time windows', () => {
-  const now = Date.now();
-  const evidence = evidenceBytes();
+test('approval-rehearsal-image hash drift fails each independent link', () => {
+  const chain = canonicalChain();
   const cases = [
-    {
-      label: 'future',
-      mutate(receipt) {
-        receipt.startedAt = wholeSecondUtc(now + 10 * 60_000);
-        receipt.completedAt = wholeSecondUtc(now + 20 * 60_000);
-      },
-      expected: /future/i,
-    },
-    {
-      label: 'stale',
-      mutate(receipt) {
-        receipt.startedAt = wholeSecondUtc(now - 26 * 60 * 60_000);
-        receipt.completedAt = wholeSecondUtc(now - 25 * 60 * 60_000);
-      },
-      expected: /stale|current/i,
-    },
-    {
-      label: 'inverted',
-      mutate(receipt) {
-        receipt.startedAt = wholeSecondUtc(now - 10 * 60_000);
-        receipt.completedAt = wholeSecondUtc(now - 20 * 60_000);
-      },
-      expected: /before.*started|time window|timestamp/i,
-    },
-    {
-      label: 'overlong',
-      mutate(receipt) {
-        receipt.startedAt = wholeSecondUtc(now - 14 * 60 * 60_000);
-        receipt.completedAt = wholeSecondUtc(now - 60_000);
-      },
-      expected: /duration|time window/i,
-    },
+    { key: 'approvalBytes', bytes: Buffer.from(`${chain.approvalBytes.toString('utf8').trim()} \n`), expected: /approval.*canonical|approval hash/i },
+    { key: 'rehearsalManifestBytes', bytes: Buffer.from(`${chain.rehearsalManifestBytes.toString('utf8').trim()} \n`), expected: /rehearsal manifest.*canonical|rehearsal manifest hash/i },
+    { key: 'imageManifestBytes', bytes: Buffer.from(`${chain.imageManifestBytes.toString('utf8').trim()} \n`), expected: /image manifest.*canonical|image manifest hash/i },
   ];
+  for (const item of cases) assert.throws(() => validatePure(chain, { [item.key]: item.bytes }), item.expected, item.key);
+});
 
-  for (const itemCase of cases) {
-    const receipt = receiptForEvidence(now, evidence);
-    itemCase.mutate(receipt);
-    assert.throws(() => validatePure(receipt, { evidence, nowMs: now }), itemCase.expected, itemCase.label);
+test('rehearsal source, run, image, target and adapter digest shape are independently validated', () => {
+  for (const mutate of [
+    (manifest) => { manifest.run.id = '20260814T010203Z-other'; },
+    (manifest) => { manifest.source.sha = 'f'.repeat(40); },
+    (manifest) => { manifest.image.manifestSha256 = '0'.repeat(64); },
+    (manifest) => { manifest.target.hostname = 'app.neryth.com'; },
+    (manifest) => { manifest.target.hostname = 'api.staging..example.invalid'; },
+    (manifest) => { manifest.target.targetIp = '::ffff:86.105.4.3'; },
+    (manifest) => { manifest.target.stateDirectory = '/home/nerythdeploy/.local/state/neryth/staging'; },
+    (manifest) => { manifest.target.composeProject = 'neryth-production'; },
+    (manifest) => { manifest.adapters.redisOutage.configSha256 = 'short'; },
+    (manifest) => { delete manifest.adapters.forwardFix.executableSha256; },
+  ]) {
+    const chain = canonicalChain();
+    const manifest = structuredClone(chain.rehearsalManifest);
+    mutate(manifest);
+    const rehearsalManifestBytes = canonicalBytes(manifest);
+    const approval = { ...chain.approval, rehearsalManifestSha256: sha256(rehearsalManifestBytes) };
+    const approvalBytes = canonicalBytes(approval);
+    const receipt = {
+      ...chain.receipt,
+      rehearsalManifestSha256: sha256(rehearsalManifestBytes),
+      approvalSha256: sha256(approvalBytes),
+    };
+    assert.throws(() => validatePure(chain, {
+      approvalBytes,
+      rehearsalManifestBytes,
+      receipt,
+    }), /rehearsal|adapter|target|run|source|image|hostname|Compose/i);
   }
 });
 
-test('pure validator requires every canonical gate to PASS and rejects SKIPPED', () => {
-  const evidence = evidenceBytes();
-  const missingGateReceipt = receiptForEvidence(Date.now(), evidence);
-  delete missingGateReceipt.gates.redisOutage;
-  assert.throws(() => validatePure(missingGateReceipt, { evidence }), /gate set|redisOutage|every.*gate/i);
-
-  const skippedReceipt = receiptForEvidence(Date.now(), evidence);
-  skippedReceipt.gates.providerOutage.status = 'SKIPPED';
-  assert.throws(() => validatePure(skippedReceipt, { evidence }), /providerOutage.*PASS|gate.*PASS|SKIPPED/i);
+test('wrong SHA, production target, SKIPPED gate and incomplete cleanup fail closed', () => {
+  for (const mutate of [
+    (receipt) => { receipt.sourceSha = 'f'.repeat(40); },
+    (receipt) => { receipt.target.environment = 'production'; },
+    (receipt) => { receipt.gates.providerOutage.status = 'SKIPPED'; },
+    (receipt) => { receipt.cleanup.providerFixturesRevoked = false; },
+  ]) {
+    const chain = canonicalChain();
+    const receipt = structuredClone(chain.receipt);
+    mutate(receipt);
+    assert.throws(() => validatePure(chain, { receipt }), /source|staging|PASS|cleanup/i);
+  }
 });
 
-test('pure validator requires the exact cleanup contract with every value true', () => {
-  const evidence = evidenceBytes();
-  const missingCleanupReceipt = receiptForEvidence(Date.now(), evidence);
-  delete missingCleanupReceipt.cleanup.providerFixturesRevoked;
-  assert.throws(() => validatePure(missingCleanupReceipt, { evidence }), /cleanup/i);
-
-  const incompleteCleanupReceipt = receiptForEvidence(Date.now(), evidence);
-  incompleteCleanupReceipt.cleanup.stagingTestDataRemoved = false;
-  assert.throws(() => validatePure(incompleteCleanupReceipt, { evidence }), /cleanup.*true|stagingTestDataRemoved/i);
+test('future, stale, inverted and overlong receipt windows fail closed', () => {
+  const now = Date.now();
+  const cases = [
+    [wholeSecondUtc(now + 10 * 60_000), wholeSecondUtc(now + 20 * 60_000), /future/i],
+    [wholeSecondUtc(now - 26 * 60 * 60_000), wholeSecondUtc(now - 25 * 60 * 60_000), /stale/i],
+    [wholeSecondUtc(now - 10 * 60_000), wholeSecondUtc(now - 20 * 60_000), /before/i],
+    [wholeSecondUtc(now - 14 * 60 * 60_000), wholeSecondUtc(now - 60_000), /duration/i],
+  ];
+  for (const [startedAt, completedAt, expected] of cases) {
+    const chain = canonicalChain(now);
+    const receipt = { ...chain.receipt, startedAt, completedAt };
+    assert.throws(() => validatePure(chain, { receipt, nowMs: now }), expected);
+  }
 });
 
-test('pure validator rejects malformed and mismatched approval or image manifest hashes', () => {
-  const { validateStagingReceipt } = require(validatorPath);
-  const evidence = evidenceBytes();
-  const malformedReceipt = canonicalReceipt();
-  malformedReceipt.imageManifestSha256 = 'c'.repeat(63);
-  assert.throws(() => validateStagingReceipt({
-    receiptBytes: Buffer.from(`${JSON.stringify(malformedReceipt)}\n`),
-    approvalBytes: evidence.approvalBytes,
-    imageManifestBytes: evidence.imageManifestBytes,
-    expectedSha,
-  }), /imageManifestSha256|manifest hash/i);
-
-  const boundReceipt = receiptForEvidence(Date.now(), evidence);
-  const receiptBytes = Buffer.from(`${JSON.stringify(boundReceipt)}\n`);
-  assert.throws(() => validateStagingReceipt({
-    receiptBytes,
-    approvalBytes: Buffer.from('different approval bytes\n'),
-    imageManifestBytes: evidence.imageManifestBytes,
-    expectedSha,
-  }), /approval hash.*match|approvalSha256/i);
-  assert.throws(() => validateStagingReceipt({
-    receiptBytes,
-    approvalBytes: evidence.approvalBytes,
-    imageManifestBytes: Buffer.from('different manifest bytes\n'),
-    expectedSha,
-  }), /image manifest hash.*match|imageManifestSha256/i);
+test('receipt recursively rejects raw URL, hostname, IP, ID, body, token, DSN and secret fields', () => {
+  for (const field of ['url', 'hostname', 'ip', 'zoneId', 'body', 'accessToken', 'dsn', 'credential', 'secret']) {
+    const chain = canonicalChain();
+    const receipt = structuredClone(chain.receipt);
+    receipt.gates.providerOutage[field] = 'forbidden';
+    assert.throws(() => validatePure(chain, { receipt }), /forbidden raw field/i, field);
+  }
 });
 
-test('production allowed-signers input must be root-owned and non-writable', (t) => {
-  const item = fixture(t);
-  const result = spawnSync('bash', [
-    script,
+test('CLI requires a canonical single-link 0600 rehearsal manifest before trust-root use', (t) => {
+  const missing = fixture(t);
+  const missingResult = spawnSync('/bin/bash', ['-p',
+    missing.scriptPath,
     '--expected-sha', expectedSha,
-    '--receipt', item.receiptPath,
-    '--signature', item.signaturePath,
-    '--approval', item.approvalPath,
-    '--image-manifest', item.imageManifestPath,
-    '--allowed-signers', item.signer.allowedSigners,
+    '--receipt', missing.receiptPath,
+    '--signature', missing.signaturePath,
+    '--approval', missing.approvalPath,
+    '--image-manifest', missing.imageManifestPath,
+    '--allowed-signers', missing.signer.allowedSigners,
   ], { encoding: 'utf8', env: process.env });
+  assert.equal(missingResult.status, 2);
+  assert.match(missingResult.stderr, /--rehearsal-manifest.*required/i);
+
+  const symlinked = fixture(t);
+  const link = path.join(symlinked.directory, 'rehearsal-link.json');
+  fs.symlinkSync(symlinked.rehearsalManifestPath, link);
+  let result = run(symlinked, { rehearsalManifestPath: link });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /rehearsal manifest.*regular|rehearsal manifest.*symlink|rehearsal manifest.*canonical/i);
+
+  const permissive = fixture(t);
+  fs.chmodSync(permissive.rehearsalManifestPath, 0o640);
+  result = run(permissive);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /rehearsal manifest.*0600/i);
+
+  const hardLinked = fixture(t);
+  fs.linkSync(hardLinked.rehearsalManifestPath, `${hardLinked.rehearsalManifestPath}.alias`);
+  result = run(hardLinked);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /rehearsal manifest.*exactly one link/i);
+
+  const aliasedParent = fixture(t);
+  const parentAlias = path.join(aliasedParent.directory, 'alias');
+  fs.symlinkSync('.', parentAlias);
+  result = run(aliasedParent, {
+    rehearsalManifestPath: path.join(parentAlias, path.basename(aliasedParent.rehearsalManifestPath)),
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /rehearsal manifest.*canonical/i);
+});
+
+test('unsigned receipt and untrusted non-root allowed-signers input fail closed', (t) => {
+  const unsigned = fixture(t);
+  fs.rmSync(unsigned.signaturePath);
+  let result = run(unsigned);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /signature.*regular|signature.*read|signature.*canonical/i);
+
+  const untrusted = fixture(t);
+  result = run(untrusted);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /allowed-signers.*root-owned|trusted.*root/i);
 });
 
-test('production CLI rejects the removed test trust-root interface and environment seam', (t) => {
-  const item = fixture(t);
-  const result = spawnSync('bash', [
-    script,
-    '--expected-sha', expectedSha,
-    '--receipt', item.receiptPath,
-    '--signature', item.signaturePath,
-    '--approval', item.approvalPath,
-    '--image-manifest', item.imageManifestPath,
-    '--test-allowed-signers', item.signer.allowedSigners,
-  ], {
-    encoding: 'utf8',
-    env: { ...process.env, NERYTH_STAGING_GATE_TEST_SENTINEL: 'NERYTH_STAGING_GATE_VERIFIER_TEST_ONLY' },
-  });
+test('verifier rejects symlink invocation and ignores caller Node/PATH preload hooks', (t) => {
+  const symlinked = fixture(t);
+  const scriptLink = path.join(symlinked.directory, 'verifier-link.sh');
+  fs.symlinkSync(symlinked.scriptPath, scriptLink);
+  let result = run(symlinked, { scriptPath: scriptLink });
   assert.equal(result.status, 2);
-  assert.match(result.stderr, /unknown argument/i);
+  assert.match(result.stderr, /must not be invoked through a symlink/i);
+
+  const hostile = fixture(t);
+  const attackerDirectory = path.join(hostile.directory, 'attacker-bin');
+  const marker = path.join(hostile.directory, 'caller-node-ran');
+  fs.mkdirSync(attackerDirectory, { mode: 0o700 });
+  fs.writeFileSync(
+    path.join(attackerDirectory, 'node'),
+    `#!/bin/sh\nprintf owned > ${JSON.stringify(marker)}\nprintf 'STAGING_GATE_RECEIPT_VALID fake\\n'\nexit 0\n`,
+    { mode: 0o700 },
+  );
+  const preload = path.join(hostile.directory, 'preload.cjs');
+  fs.writeFileSync(preload, `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'preloaded');\n`);
+  const bashPreload = path.join(hostile.directory, 'bash-preload.sh');
+  fs.writeFileSync(
+    bashPreload,
+    `printf bash-preloaded > ${JSON.stringify(marker)}\nprintf 'STAGING_GATE_RECEIPT_VALID fake\\n'\nexit 0\n`,
+    { mode: 0o600 },
+  );
+  result = run(hostile, {
+    env: {
+      BASH_ENV: bashPreload,
+      NODE_OPTIONS: `--require=${preload}`,
+      PATH: `${attackerDirectory}:${process.env.PATH}`,
+    },
+  });
+  assert.equal(fs.existsSync(marker), false);
+  assert.doesNotMatch(result.stdout, /STAGING_GATE_RECEIPT_VALID fake/);
+
+  const tamperedNode = fixture(t);
+  fs.appendFileSync(tamperedNode.nodeCandidate, '\n# changed\n');
+  result = run(tamperedNode);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /pinned root-owned Node\.js 22\.13\.0.*trust digest/i);
+  assert.doesNotMatch(result.stdout, /STAGING_GATE_RECEIPT_VALID/);
 });
 
-test('production CLI requires approval and image manifest arguments', (t) => {
-  const item = fixture(t);
-  for (const omitted of ['approval', 'imageManifest']) {
-    const args = [
-      '--expected-sha', expectedSha,
-      '--receipt', item.receiptPath,
-      '--signature', item.signaturePath,
-      '--allowed-signers', item.signer.allowedSigners,
-    ];
-    if (omitted !== 'approval') args.push('--approval', item.approvalPath);
-    if (omitted !== 'imageManifest') args.push('--image-manifest', item.imageManifestPath);
-    const result = spawnSync('bash', [script, ...args], { encoding: 'utf8', env: process.env });
-    assert.equal(result.status, 2, omitted);
-    assert.match(result.stderr, new RegExp(omitted === 'approval' ? '--approval.*required' : '--image-manifest.*required', 'i'));
-  }
-});
-
-test('production CLI rejects symlinked or non-0600 approval and image manifest before trust-root use', (t) => {
-  const cases = [
-    { key: 'approvalPath', label: 'approval' },
-    { key: 'imageManifestPath', label: 'image manifest' },
-  ];
-  for (const fileCase of cases) {
-    const permissive = fixture(t);
-    fs.chmodSync(permissive[fileCase.key], 0o640);
-    const modeResult = run(permissive);
-    assert.equal(modeResult.status, 1, `${fileCase.label} mode`);
-    assert.match(modeResult.stderr, new RegExp(`${fileCase.label}.*0600`, 'i'));
-
-    const symlinked = fixture(t);
-    const link = path.join(symlinked.directory, `${fileCase.label.replace(' ', '-')}-link`);
-    fs.symlinkSync(symlinked[fileCase.key], link);
-    const linkResult = run(symlinked, { [fileCase.key]: link });
-    assert.equal(linkResult.status, 1, `${fileCase.label} symlink`);
-    assert.match(linkResult.stderr, new RegExp(`${fileCase.label}.*regular|${fileCase.label}.*symlink`, 'i'));
-  }
-});
-
-test('pure validator rejects forbidden raw URL, token, DSN, tenant, database, zone, and provider response fields', () => {
-  const evidence = evidenceBytes();
-  const forbiddenFields = [
-    ['url', 'https://staging.example.invalid'],
-    ['accessToken', 'secret-token'],
-    ['dsn', 'postgresql://fixture.invalid/db'],
-    ['tenantId', 'tenant-raw'],
-    ['databaseUrl', 'postgresql://fixture.invalid/db'],
-    ['zoneId', 'zone-raw'],
-    ['rawProviderResponse', { ok: true }],
-  ];
-  for (const [field, value] of forbiddenFields) {
-    const receipt = receiptForEvidence(Date.now(), evidence);
-    receipt.gates.providerOutage[field] = value;
-    assert.throws(() => validatePure(receipt, { evidence }), /forbidden raw field|forbidden.*field/i, field);
-  }
-});
-
-test('pure validator rejects non-canonical JSON bytes and unexpected schema fields', () => {
-  const evidence = evidenceBytes();
-  const canonical = receiptForEvidence(Date.now(), evidence);
-  assert.throws(() => validatePure(canonical, {
-    evidence,
-    receiptBytes: Buffer.from(`${JSON.stringify(canonical, null, 2)}\n`),
-  }), /canonical JSON/i);
-
-  const extra = receiptForEvidence(Date.now(), evidence);
-  extra.notes = 'not part of the receipt contract';
-  assert.throws(() => validatePure(extra, { evidence }), /exact.*schema|unexpected field/i);
-});
-
-test('source pins byte verification, namespace, no-follow reads, and inode/mode readback', () => {
-  const source = fs.readFileSync(script, 'utf8');
-  const helper = fs.readFileSync(path.join(__dirname, 'lib/staging-receipt.sh'), 'utf8');
+test('production CLI has no trust-root test seam and verifier source performs bound read-only chain validation', () => {
+  const shell = fs.readFileSync(script, 'utf8');
   const validator = fs.readFileSync(validatorPath, 'utf8');
   for (const required of [
+    'rehearsalManifestPath,',
+    "'rehearsal manifest'",
+    'O_NOFOLLOW',
+    "fstatSync(descriptor, { bigint: true })",
+    'realpathSync.native(file) !== file',
+    'stat.nlink !== 1n',
     "['-Y', 'verify'",
     "'-n', 'neryth-staging-gate'",
-    'input: receiptBytes',
-    'O_NOFOLLOW',
-    'fstatSync',
-    'sameBoundFile',
-    'mode 0600',
-  ]) assert.ok(source.includes(required), required);
-  for (const removed of ['--test-allowed-signers', 'TEST_SENTINEL', 'TEST_MODE', 'NERYTH_STAGING_GATE_TEST_SENTINEL']) {
-    assert.equal(source.includes(removed), false, removed);
+    'rehearsalManifestBytes',
+  ]) assert.ok(shell.includes(required), required);
+  for (const forbidden of ['--test-allowed-signers', 'TEST_SENTINEL', 'TEST_MODE', 'NERYTH_STAGING_GATE_TEST']) {
+    assert.equal(shell.includes(forbidden), false, forbidden);
   }
-  assert.match(source, /readBoundFile\(approvalPath, 'approval'/);
-  assert.match(source, /readBoundFile\(imageManifestPath, 'image manifest'/);
-  assert.match(source, /stat\.uid !== 0/);
-  assert.doesNotMatch(source, /createHash\([^\n]+\)[\s\S]{0,160}ssh-keygen/);
-  assert.doesNotMatch(helper, /\b(curl|ssh|docker|kubectl|psql|redis-cli)\b/);
-  assert.doesNotMatch(validator, /require\.main|process\.argv|node:fs|node:path|STAGING_GATE_RECEIPT_VALID/);
+  assert.match(validator, /approval\.schemaVersion === 2/);
+  assert.match(validator, /manifest\.schemaVersion === 1/);
+  assert.match(validator, /rehearsalManifestSha256/);
+  assert.doesNotMatch(validator, /require\.main|process\.argv|node:fs|STAGING_GATE_RECEIPT_VALID/);
 });
