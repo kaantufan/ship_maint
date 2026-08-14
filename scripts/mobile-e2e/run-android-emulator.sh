@@ -145,17 +145,48 @@ release_android_build_lock() {
   return 1
 }
 
+cleanup_android_emulator() {
+  local attempt
+  for attempt in 1 2 3; do
+    printf 'Android emulator authenticated cleanup attempt %s/3\n' "$attempt" \
+      >>"$native_dir/android-cleanup.log"
+    if node "$script_dir/android-emulator-control.mjs" cleanup "$identity_path" \
+      >"$cleanup_path" 2>>"$native_dir/android-cleanup.log"; then
+      return 0
+    fi
+  done
+  printf 'Android emulator authenticated cleanup exhausted 3/3 attempts\n' \
+    >>"$native_dir/android-cleanup.log"
+  return 1
+}
+
+cleanup_generated_android_tree() {
+  local attempt
+  for attempt in 1 2 3; do
+    printf 'Generated Android authenticated cleanup attempt %s/3\n' "$attempt" \
+      >>"$native_dir/android-cleanup.log"
+    if node "$script_dir/generated-android-control.mjs" cleanup "$repository_root" "$generated_marker" \
+      >"$generated_cleanup" 2>>"$native_dir/android-cleanup.log"; then
+      if [[ ! -e "$repository_root/mobile/android" && ! -L "$repository_root/mobile/android" ]]; then
+        return 0
+      fi
+      printf 'Generated Android cleanup returned success with residual state\n' \
+        >>"$native_dir/android-cleanup.log"
+    fi
+  done
+  printf 'Generated Android authenticated cleanup exhausted 3/3 attempts\n' \
+    >>"$native_dir/android-cleanup.log"
+  return 1
+}
+
 cleanup() {
   local original_status="$1"
   [[ "$cleanup_started" == 0 ]] || return "$original_status"
   cleanup_started=1
   set +e
   local emulator_status=0 native_tree_status=0 build_lock_status=0
-  node "$script_dir/android-emulator-control.mjs" cleanup "$identity_path" \
-    >"$cleanup_path" 2>>"$native_dir/android-cleanup.log" || emulator_status=1
-  node "$script_dir/generated-android-control.mjs" cleanup "$repository_root" "$generated_marker" \
-    >"$generated_cleanup" 2>>"$native_dir/android-cleanup.log" || native_tree_status=1
-  [[ ! -e "$repository_root/mobile/android" && ! -L "$repository_root/mobile/android" ]] || native_tree_status=1
+  cleanup_android_emulator || emulator_status=1
+  cleanup_generated_android_tree || native_tree_status=1
   if [[ "$build_lock_acquired" == 1 ]]; then
     release_android_build_lock || build_lock_status=1
   else
