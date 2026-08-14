@@ -15,7 +15,7 @@
 - Mobile, Apple, Google Play, native signing, device, and store paths are excluded.
 - Do not use `ssh neryth`, `ssh neryth-candidate`, `ssh neryth-hostinger`, `86.105.4.3`, `186.240.150.172`, or `86.105.4.244` for staging mutations.
 - Do not reuse production `.env`, DSNs, OpenAI keys, SMTP credentials, storage keys, Sentry projects, Cloudflare rules, volumes, or state roots.
-- Do not edit `docker-compose.prod.yml`, `docker-compose.yml`, `Dockerfile.*`, `Caddyfile*`, `backend/src/middleware/tenantResolver.ts`, test setup files, `god-dashboard/`, or the Prisma baseline migration.
+- Do not edit `docker-compose.yml`, `Dockerfile.*`, `Caddyfile*`, `backend/src/middleware/tenantResolver.ts`, test setup files, `god-dashboard/`, or the Prisma baseline migration. The sole infrastructure exception is the scanner implementation's narrow `docker-compose.prod.yml` change: add only a digest-pinned, internal-only ClamAV service and the minimum ClamAV environment/dependency wiring required by existing application services. It must publish no host port and must not alter unrelated services, networks, volumes or production infrastructure behavior.
 - All staging resources require exact run/gate labels and cleanup-zero readback. No `docker system prune`, wildcard DNS, wildcard WAF, broad zone mutation, or unscoped provider token.
 - No production deploy or owner approval is inferred from a staging PASS.
 
