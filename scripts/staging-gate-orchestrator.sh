@@ -113,13 +113,13 @@ usage() {
     cat <<'USAGE'
 Usage: staging-gate-orchestrator.sh --target staging --expected-sha <40hex> \
   --run-id <UTC-run-id> --approval <absolute-0600-approval-v2> \
-  --rehearsal-manifest <absolute-0600-rehearsal-manifest-v1> \
+  --rehearsal-manifest <absolute-0600-rehearsal-v4-image-v2-policy-v2> \
   --evidence-dir <absolute-0700-directory> --gates <canonical-gate-list> \
   [--dry-run | --execute]
 
-No mode defaults to a read-only dry-run. Target identity, image manifest,
-adapter executables/configs and the receipt signing key are accepted only
-through the hash-bound rehearsal manifest. Missing external inputs exit 78
+No mode defaults to a read-only dry-run. Target identity, image v2, runtime,
+lifecycle, credential-policy v2, adapter executables/configs and signing key
+are accepted only through the hash-bound rehearsal v4 chain. Missing inputs exit 78
 before an adapter runs and before a receipt can be published.
 USAGE
 }

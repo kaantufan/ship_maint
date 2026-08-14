@@ -28,18 +28,19 @@ test('shell boundary is dry-run-first and delegates to the local no-shell runtim
   assert.doesNotMatch(body, /\beval\b/);
 });
 
-test('approval v2 and rehearsal v3 form an exact approval-manifest-image-policy hash chain', () => {
+test('approval v2 and rehearsal v4 form an exact approval-manifest-image-policy hash chain', () => {
   const body = source(contractPath);
   for (const required of [
     "value.schemaVersion === 2",
     'rehearsalManifestSha256',
-    "value.schemaVersion === 3",
-    "'run', 'source', 'image', 'target', 'adapters', 'credentialPolicy', 'signing'",
+    "value.schemaVersion === 4",
+    "'schemaVersion', 'scope', 'run', 'source', 'image', 'runtime', 'lifecycle'",
+    "'target', 'adapters', 'credentialPolicy', 'signing'",
     'manifest.image.manifestSha256',
     'imageBinding.sha256 === manifest.image.manifestSha256',
     'approval rehearsal manifest hash binding is invalid',
-    'forbiddenSecretDigestsSha256',
-    'credentialPolicyBinding.sha256 === manifest.credentialPolicy.forbiddenSecretDigestsSha256',
+    'manifest.credentialPolicy.sha256',
+    'credentialPolicyBinding.sha256 === manifest.credentialPolicy.sha256',
   ]) assert.ok(body.includes(required), required);
   assert.doesNotMatch(body, /approval\.schemaVersion\s*!==?\s*1/);
 });
@@ -48,7 +49,7 @@ test('manifest/config v3 bind ordered external provider identities and expanded 
   const body = source(contractPath);
   for (const required of [
     "'environment', 'hostname', 'targetIp', 'stateDirectory', 'composeProject', 'cloudflareParentZone',",
-    "'cloudflareAccountId', 'sentryOrganization', 'sentryProject', 'sentryProjectId', 'externalProviders'",
+    "'cloudflareAccountId', 'sentryOrganization', 'sentryRegion', 'sentryProject', 'sentryProjectId', 'externalProviders'",
     'strict staging child of the Cloudflare parent zone',
     'rehearsal Sentry project must be staging-only',
     "target.targetIp === '127.0.0.1'",
@@ -61,12 +62,14 @@ test('manifest/config v3 bind ordered external provider identities and expanded 
   assert.doesNotMatch(body, /cloudflareZone|stagingZoneVerified/);
 });
 
-test('credential engine enforces twelve canonical roles, global uniqueness and production digest exclusion', () => {
+test('credential engine enforces twelve canonical roles, internally canonical digest sets and production exclusion', () => {
   const body = source(contractPath);
   for (const required of [
     'CREDENTIAL_ROLE_KEYS',
-    "hasExactKeys(value, CREDENTIAL_ROLE_KEYS)",
-    'decoded credential secret digests must be globally distinct',
+    "hasExactKeys(value.roles, CREDENTIAL_ROLE_KEYS)",
+    "hasExactKeys(sets, ['active', 'previous', 'overlap'])",
+    'must be sorted and unique',
+    'for (const digest of digests) global.add(digest)',
     'credential secret digest matches the forbidden production digest policy',
     "mode: 0o600",
   ]) assert.ok(body.includes(required), required);
@@ -85,11 +88,12 @@ test('each exact adapter config repeats the sole manifest target and forbids hid
     'rejectDuplicateTargetSelectors(value.inputs)',
     'parseCanonicalJson(config',
     'validateCredentialSecret',
-    "'schemaVersion', 'scope', 'gate', 'input', 'targetSha256', 'credentialClass'",
-    "value.credentialClass === 'staging-only-opaque-token'",
-    'credential token contains a target/resource selector',
-    'credential token must use the role-compatible opaque character set',
-    'canonical 32-512 byte token',
+    "'schemaVersion', 'scope', 'runId', 'gate', 'input', 'targetSha256', 'credentialClass'",
+    'value.credentialClass === CREDENTIAL_CLASSES[inputKey]',
+    'CREDENTIAL_CLASSES',
+    'contains URL/URI/hostname/IP/DSN/resource-selector material',
+    'must be 32..4096 bytes',
+    'email correlation secret',
   ]) assert.ok(body.includes(required), required);
 });
 
@@ -119,7 +123,7 @@ test('bound file contract uses bigint no-follow identity checks, current UID, ex
     "lstatSync(file, { bigint: true })",
     'fs.constants.O_NOFOLLOW',
     "fstatSync(descriptor, { bigint: true })",
-    'before.uid === BigInt(process.getuid())',
+    'before.uid === currentUid || (allowRootOwner && before.uid === 0n)',
     'before.nlink === 1n',
     'sameMetadata(opened, readback)',
     'sameMetadata(readback, after)',
@@ -152,6 +156,14 @@ test('adapter runtime has fixed argv, minimal env, timeout and process-group cle
     "PATH: '/usr/bin:/bin'",
     'process.kill(-record.pgid, signal)',
     "signalProcessGroup(record, 'SIGKILL')",
+    "record && !record.stableLeader",
+    "commandStableBootstrap(record, 'DRAIN')",
+    "commandStableBootstrap(record, 'KILL')",
+    "commandStableBootstrap(record, 'EXIT')",
+    "process.kill(-process.pid, 'SIGTERM')",
+    "process.kill(-process.pid, 'SIGKILL')",
+    'leaseNonce',
+    'bootstrapExecutableSha256',
     'process.kill(-pgid, 0)',
     "if (error?.code === 'ESRCH') return false",
     "if (error?.code === 'EPERM') return true",
@@ -160,21 +172,40 @@ test('adapter runtime has fixed argv, minimal env, timeout and process-group cle
     'adapter process-group cleanup readback is not empty',
     'reattestBoundFile(binding)',
     'reattestBoundFile(adapter.executable)',
-    'assertGitState(options.projectRoot, options.expectedSha)',
+    'assertGitState(options.projectRoot, options.expectedSha, contract.runtime.tools.git)',
     'env: { ...GIT_ENVIRONMENT }',
   ]) assert.ok(body.includes(required), required);
   assert.doesNotMatch(body, /\beval\b|execSync|shell:\s*true/);
+  assert.doesNotMatch(body, /runAllAdapterPreflights|lifecyclePreflight|parseAdapterPreflight|validateAdapterPreflight|phase: 'preflight'/);
+  assert.match(body, /invariant\(phase === 'execute', 'adapter child phase must be execute'\)/);
+  assert.match(body, /lifecycle child requires a mutating phase and durable journal controller/);
 });
 
 test('receipt publication is unreachable without eight semantic PASS artifacts, cleanup and trusted signing', () => {
   const body = source(runtimePath);
   assert.match(body, /evidence\.length === GATE_DEFINITIONS\.length/);
   assert.match(body, /evidence\.status === 'PASS'/);
-  assert.match(body, /evidence\.cleanupVerified === true/);
-  assert.match(body, /assertTrustedSigningKey\(contract\.signing\)/);
-  assert.match(body, /signReceiptBytes\(receipt\.bytes, contract\.signing\)/);
+  assert.match(body, /validateCleanupCounts\(evidence\.cleanup/);
+  assert.match(body, /validateCleanupEvidence/);
+  assert.match(body, /assertTrustedSigningKey\(contract\.signing, contract\.runtime\.tools\.sshKeygen\)/);
+  assert.match(body, /signReceiptBytes\(receipt\.bytes, contract\.signing, contract\.runtime\.tools\.sshKeygen\)/);
   assert.match(body, /writeExclusivePrivateFile\(receiptPath/);
   assert.match(body, /writeExclusivePrivateFile\(signaturePath/);
+  assert.match(body, /releaseAllowed: false/);
+  assert.match(body, /ownerReleaseApproval: \{ status: 'REQUIRED' \}/);
+  assert.match(body, /mobileRelease: \{ status: 'FROZEN_EXTERNAL' \}/);
+  const receiptPublish = body.indexOf("writeExclusivePrivateFile(receiptPath, receipt.bytes, 'staging receipt')");
+  const finalInputs = body.indexOf('reattestFinalInputs(contract, evidence, cleanupEvidence)', receiptPublish);
+  const finalGit = body.indexOf('assertGitState(options.projectRoot, options.expectedSha, contract.runtime.tools.git)', finalInputs);
+  const finalSignal = body.indexOf('assertNotInterrupted()', finalGit);
+  const signatureCommit = body.indexOf("writeExclusivePrivateFile(signaturePath, signature, 'staging receipt signature')", finalSignal);
+  const publicationReturn = body.indexOf('return Object.freeze({ receiptPath, signaturePath, receipt: receipt.value })', signatureCommit);
+  assert.ok(receiptPublish >= 0 && receiptPublish < finalInputs && finalInputs < finalGit
+    && finalGit < finalSignal && finalSignal < signatureCommit && signatureCommit < publicationReturn,
+  'signature must be the last terminal publication commit after receipt and all fallible checks');
+  assert.doesNotMatch(body.slice(signatureCommit, publicationReturn), /reattest|assertGitState|assertNotInterrupted|removeBoundPrivateFile/);
+  assert.match(body, /rollbackOwnedOutput\(receiptBinding, 'uncommitted staging receipt'\)/);
+  assert.match(source(contractPath), /fsyncPrivateDirectory\(path\.dirname\(file\), `\$\{label\} rollback parent`\)/);
   assert.doesNotMatch(body, /overall\s*=\s*['"]PASS['"]|exitCode\s*===\s*0\s*\?\s*['"]PASS/);
 });
 
@@ -201,4 +232,17 @@ test('package aliases expose read-only preflight, verifier and the complete stag
     if (!name.includes('staging-gate') && name !== 'staging:gate:preflight') continue;
     assert.doesNotMatch(command, /--execute|deploy\.sh|docker|curl|ssh\s/i, name);
   }
+});
+
+test('bound reattestation covers shared core, composition, toolchain, infrastructure and source-map served-JS equality without deploy parity claims', () => {
+  const combined = [source(contractPath), source(runtimePath), source(runner)].join('\n');
+  for (const required of [
+    'shared core binding',
+    'composition binding',
+    'toolchain binding',
+    'infrastructure binding',
+    'source-map served-js equality',
+    'failed-deploy staging transaction only',
+  ]) assert.equal(combined.toLowerCase().includes(required), true, required);
+  assert.doesNotMatch(combined, /deploy\.sh parity/i);
 });

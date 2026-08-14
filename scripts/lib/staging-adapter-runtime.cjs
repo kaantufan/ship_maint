@@ -4,10 +4,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync, spawn, spawnSync } = require('node:child_process');
+const { randomBytes } = require('node:crypto');
 
 const {
   ADAPTER_SCOPE,
   BlockedExternalInputError,
+  CLEANUP_COUNT_KEYS,
   GATE_DEFINITIONS,
   GIT_ENVIRONMENT,
   GuardError,
@@ -15,7 +17,6 @@ const {
   assertPathAbsent,
   assertPrivateDirectory,
   canonicalBytes,
-  findGitExecutable,
   hasExactKeys,
   invariant,
   isPlainObject,
@@ -27,6 +28,14 @@ const {
   writeExclusivePrivateFile,
 } = require('./staging-gate-contract.cjs');
 const { validateStagingReceipt } = require('./verify-staging-receipt.cjs');
+const {
+  appendProcessGroup,
+  createPendingJournal,
+  readTransactionJournal,
+  removeBoundPrivateFile,
+  removeProcessGroup,
+  replaceBoundPrivateJson,
+} = require('./staging-transaction-journal.cjs');
 
 const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 const MAX_PROCESS_OUTPUT_BYTES = 64 * 1024;
@@ -41,20 +50,17 @@ const MINIMAL_ENVIRONMENT = Object.freeze({
 });
 const RECEIPT_KEYS = [
   'schemaVersion', 'scope', 'runId', 'target', 'sourceSha', 'imageManifestSha256',
-  'rehearsalManifestSha256', 'approvalSha256', 'startedAt', 'completedAt', 'gates',
-  'cleanup', 'overall',
+  'definitionsManifestSha256', 'credentialPolicySha256', 'rehearsalManifestSha256', 'approvalSha256',
+  'startedAt', 'completedAt', 'gates', 'cleanupEvidenceSha256', 'journalSha256',
+  'beforeInventorySha256', 'afterInventorySha256', 'cleanup', 'releaseAllowed',
+  'externalGates', 'overall',
 ];
 const EVIDENCE_KEYS = [
   'schemaVersion', 'scope', 'gate', 'runId', 'sourceSha', 'rehearsalManifestSha256',
-  'imageManifestSha256', 'adapterExecutableSha256', 'adapterConfigSha256',
-  'targetSha256', 'targetDescriptorVerified', 'status', 'assertions', 'cleanupVerified',
+  'imageManifestSha256', 'credentialPolicySha256', 'adapterExecutableSha256',
+  'adapterConfigSha256', 'targetSha256', 'targetDescriptorVerified', 'status',
+  'assertions', 'observations', 'cleanup',
 ];
-const PREFLIGHT_KEYS = [
-  'schemaVersion', 'scope', 'gate', 'runId', 'sourceSha', 'rehearsalManifestSha256',
-  'imageManifestSha256', 'adapterExecutableSha256', 'adapterConfigSha256',
-  'targetSha256', 'targetDescriptorVerified', 'status', 'mutationPerformed',
-];
-const PREFLIGHT_SCOPE = 'neryth-production-like-staging-adapter-preflight';
 const FORBIDDEN_FIELD_NAMES = new Set([
   'url', 'uri', 'hostname', 'host', 'ip', 'ipv4', 'ipv6', 'id', 'body', 'requestbody',
   'responsebody', 'token', 'accesstoken', 'refreshtoken', 'authorization', 'dsn',
@@ -64,6 +70,15 @@ const FORBIDDEN_FIELD_NAMES = new Set([
 ]);
 const ACTIVE_ADAPTER_GROUPS = new Map();
 let INTERRUPTED_SIGNAL = null;
+const ACTIVE_RUNTIME_PATH = fs.realpathSync.native(__filename);
+const ACTIVE_RUNTIME_BINDING = readBoundFile(ACTIVE_RUNTIME_PATH, {
+  label: 'active staging adapter runtime', maxBytes: 1024 * 1024,
+});
+const ACTIVE_CORE_DEPENDENCY_PATHS = Object.freeze({
+  contract: fs.realpathSync.native(require.resolve('./staging-gate-contract.cjs')),
+  receiptVerifier: fs.realpathSync.native(require.resolve('./verify-staging-receipt.cjs')),
+  journal: fs.realpathSync.native(require.resolve('./staging-transaction-journal.cjs')),
+});
 
 function wholeSecondUtc(nowMs = Date.now()) {
   return new Date(Math.floor(nowMs / 1000) * 1000).toISOString().replace('.000Z', 'Z');
@@ -82,20 +97,152 @@ function rejectForbiddenFields(value, location = '$') {
   }
 }
 
+function validateCleanupCounts(cleanup, label = 'cleanup') {
+  invariant(hasExactKeys(cleanup, CLEANUP_COUNT_KEYS), `${label} must use the exact cleanup count schema`);
+  for (const key of CLEANUP_COUNT_KEYS) {
+    invariant(Number.isSafeInteger(cleanup[key]) && cleanup[key] >= 0, `${label} ${key} must be a nonnegative safe integer`);
+    invariant(cleanup[key] === 0, `${label} ${key} must be zero for PASS`);
+  }
+  return cleanup;
+}
+
+function validateGateObservations(definition, observations, context) {
+  invariant(hasExactKeys(observations, definition.observations), `${definition.slug} observations must use the exact exported schema`);
+  for (const [key, value] of Object.entries(observations)) {
+    if (key.endsWith('SourceSha') || key === 'releaseSha') invariant(typeof value === 'string' && /^[0-9a-f]{40}$/.test(value), `${definition.slug} observation ${key} must be lowercase 40-hex`);
+    else if (key === 'scannerImageDigest' || key === 'scannerDefinitionsDigest') invariant(typeof value === 'string' && /^sha256:[0-9a-f]{64}$/.test(value), `${definition.slug} observation ${key} must be an image digest`);
+    else if (key.endsWith('Sha256')) invariant(typeof value === 'string' && /^[0-9a-f]{64}$/.test(value), `${definition.slug} observation ${key} must be lowercase SHA-256`);
+    else invariant(Number.isSafeInteger(value) && value >= 0, `${definition.slug} observation ${key} must be a nonnegative safe integer`);
+  }
+  invariant(context.expectations && isPlainObject(context.expectations), `${definition.slug} immutable observation expectations are missing`);
+  const expected = context.expectations;
+  switch (definition.key) {
+    case 'backupRestore':
+      invariant(observations.sourceInventorySha256 === observations.restoredInventorySha256, 'backup-restore source/restored inventories must match');
+      invariant(observations.restoredFixtureCount > 0 && observations.residualFixtureCount === 0, 'backup-restore fixture counts are not semantic PASS');
+      break;
+    case 'failedDeploy':
+      invariant(observations.baselineImageSetSha256 === observations.rollbackImageSetSha256
+        && observations.baselineImageSetSha256 !== observations.candidateImageSetSha256
+        && observations.baselineSourceSha === observations.rollbackSourceSha
+        && observations.baselineSourceSha !== observations.candidateSourceSha
+        && observations.candidateSourceSha === context.sourceSha
+        && observations.baselineImageSetSha256 === expected.baselineImageSetSha256
+        && observations.candidateImageSetSha256 === expected.candidateImageSetSha256
+        && observations.baselineSourceSha === expected.baselineSourceSha
+        && observations.failedTransactionCount === 1,
+      'failed-deploy staging transaction only evidence has invalid rollback bindings');
+      break;
+    case 'forwardFix':
+      invariant(observations.failedMigrationSha256 !== observations.repairMigrationSha256
+        && observations.schemaBeforeSha256 === observations.schemaAfterFailureSha256
+        && observations.schemaAfterRepairSha256 !== observations.schemaAfterFailureSha256
+        && observations.failedMigrationCount === 1 && observations.pendingMigrationCount === 0,
+      'forward-fix migration observations are not semantic PASS');
+      break;
+    case 'redisOutage':
+      invariant(observations.submittedCount > 0
+        && observations.terminalCount === observations.submittedCount
+        && observations.uniqueTerminalCount === observations.submittedCount
+        && ['waitingCount', 'activeCount', 'delayedCount', 'failedCount', 'lostCount', 'duplicateCount'].every((key) => observations[key] === 0),
+      'redis outage queue observations are not semantic PASS');
+      break;
+    case 'providerOutage':
+      invariant(observations.mailOutageCount > 0 && observations.mailOutageCount === observations.mailRecoveryCount
+        && observations.aiOutageCount > 0 && observations.aiOutageCount === observations.aiRecoveryCount
+        && observations.storageOutageCount > 0 && observations.storageOutageCount === observations.storageRecoveryCount
+        && observations.preexistingSignedUrlCount > 0
+        && observations.signedUrlMaxTtlSeconds > 0 && observations.signedUrlMaxTtlSeconds <= 600
+        && observations.signedUrlDrainDurationSeconds >= observations.signedUrlMaxTtlSeconds
+        && observations.signedUrlDrainDurationSeconds <= 1_200
+        && observations.signedUrlExpiredCount === observations.preexistingSignedUrlCount
+        && observations.signedUrlPostExpiryDeniedCount === observations.preexistingSignedUrlCount
+        && observations.scannerCleanCount > 0 && observations.scannerInfectedCount > 0
+        && observations.scannerFailedCount > 0 && observations.scannerRagExcludedCount >= observations.scannerInfectedCount + observations.scannerFailedCount
+        && ['mailResidualCount', 'aiResidualCount', 'storageResidualCount', 'scannerResidualCount', 'productionCredentialMatchCount'].every((key) => observations[key] === 0),
+      'provider outage observations are not semantic PASS');
+      invariant(observations.mailIdentitySha256 === expected.mailIdentitySha256
+        && observations.aiIdentitySha256 === expected.aiIdentitySha256
+        && observations.storageIdentitySha256 === expected.storageIdentitySha256
+        && observations.scannerIdentitySha256 === expected.scannerIdentitySha256
+        && observations.scannerImageDigest === expected.scannerImageDigest
+        && observations.scannerDefinitionsDigest === expected.scannerDefinitionsDigest
+        && observations.mailRestoredRouteReadbackSha256 === observations.mailRouteReadbackSha256,
+      'provider observations do not bind the immutable target/image/definitions identities');
+      break;
+    case 'secretRotation':
+      invariant(['preCurrentAcceptedCount', 'preReplacementRejectedCount', 'overlapCurrentAcceptedCount', 'overlapReplacementAcceptedCount', 'postCurrentRejectedCount', 'postReplacementAcceptedCount'].every((key) => observations[key] > 0)
+        && observations.revokedFixtureResidualCount === 0, 'secret rotation observations are not semantic PASS');
+      break;
+    case 'sentry':
+      invariant(observations.releaseSha === context.sourceSha
+        && observations.sourceMapUploadSha256 === observations.sourceMapReadbackSha256
+        && observations.sentryProjectSha256 === expected.sentryProjectSha256
+        && observations.environmentSha256 === expected.environmentSha256
+        && observations.sourceMapReadbackSha256 === expected.hiddenSourceMapSetSha256
+        && observations.deliveredEventCount > 0 && observations.productionProjectMatchCount === 0,
+      'Sentry observations are not semantic PASS');
+      break;
+    case 'cloudflareWaf':
+      invariant(observations.baselineRulesetSha256 === observations.restoredRulesetSha256
+        && observations.baselineRulesetSha256 !== observations.mutatedRulesetSha256
+        && observations.productionRulesetBeforeSha256 === observations.productionRulesetAfterSha256
+        && observations.challengeCount > 0 && observations.blockCount > 0 && observations.allowCount > 0
+        && observations.tunnelRouteSha256 === expected.tunnelRouteSha256
+        && observations.temporaryRuleCountAfter === 0, 'Cloudflare WAF observations are not semantic PASS');
+      break;
+    default: throw new GuardError('unknown gate observation schema');
+  }
+  return observations;
+}
+
+function buildContractExpectations(contract) {
+  const target = contract.target;
+  const baseline = contract.image.value.baseline;
+  const definitions = parseCanonicalJson(contract.image.definitions, 'scanner definitions manifest');
+  const sourceMaps = parseCanonicalJson(contract.image.sourceMaps, 'hidden source-map manifest');
+  return Object.freeze({
+    baselineImageSetSha256: sha256(canonicalBytes(baseline.images)),
+    candidateImageSetSha256: sha256(canonicalBytes(contract.image.value.images)),
+    baselineSourceSha: baseline.sourceSha,
+    mailIdentitySha256: sha256(canonicalBytes(target.externalProviders.mail)),
+    aiIdentitySha256: sha256(canonicalBytes(target.externalProviders.ai)),
+    storageIdentitySha256: sha256(canonicalBytes(target.externalProviders.storage)),
+    scannerIdentitySha256: sha256(canonicalBytes(target.externalProviders.scanner)),
+    scannerImageDigest: contract.image.value.images.clamav,
+    scannerDefinitionsDigest: definitions.definitionsDigest,
+    sentryProjectSha256: sha256(canonicalBytes({
+      organization: target.sentryOrganization,
+      region: target.sentryRegion,
+      project: target.sentryProject,
+      projectId: target.sentryProjectId,
+    })),
+    environmentSha256: sha256(Buffer.from('staging', 'utf8')),
+    hiddenSourceMapSetSha256: sourceMaps.hiddenSourceMapSetSha256,
+    tunnelRouteSha256: sha256(canonicalBytes({
+      hostname: target.hostname,
+      targetIp: target.targetIp,
+      cloudflareAccountId: target.cloudflareAccountId,
+      cloudflareParentZone: target.cloudflareParentZone,
+    })),
+  });
+}
+
 function validateAdapterEvidence(evidence, context) {
   const {
-    definition, runId, sourceSha, rehearsalManifestSha256, imageManifestSha256,
+    definition, runId, sourceSha, rehearsalManifestSha256, imageManifestSha256, credentialPolicySha256,
     adapterExecutableSha256, adapterConfigSha256, targetSha256,
   } = context;
   invariant(definition && GATE_DEFINITIONS.includes(definition), 'adapter evidence gate definition is invalid');
   rejectForbiddenFields(evidence);
   invariant(hasExactKeys(evidence, EVIDENCE_KEYS), `${definition.slug} evidence must use the exact semantic schema`);
-  invariant(evidence.schemaVersion === 1 && evidence.scope === ADAPTER_SCOPE, `${definition.slug} evidence schemaVersion or scope is invalid`);
+  invariant(evidence.schemaVersion === 2 && evidence.scope === ADAPTER_SCOPE, `${definition.slug} evidence v2 schemaVersion or scope is invalid`);
   invariant(evidence.gate === definition.slug, `${definition.slug} evidence gate binding is invalid`);
   invariant(evidence.runId === runId && evidence.sourceSha === sourceSha, `${definition.slug} evidence run/source binding is invalid`);
   invariant(
     evidence.rehearsalManifestSha256 === rehearsalManifestSha256
       && evidence.imageManifestSha256 === imageManifestSha256
+      && evidence.credentialPolicySha256 === credentialPolicySha256
       && evidence.adapterExecutableSha256 === adapterExecutableSha256
       && evidence.adapterConfigSha256 === adapterConfigSha256
       && evidence.targetSha256 === targetSha256,
@@ -110,43 +257,9 @@ function validateAdapterEvidence(evidence, context) {
   for (const assertion of definition.assertions) {
     invariant(evidence.assertions[assertion] === true, `${definition.slug} semantic assertion must be true: ${assertion}`);
   }
-  invariant(evidence.cleanupVerified === true, `${definition.slug} cleanup must be verified`);
+  validateGateObservations(definition, evidence.observations, context);
+  validateCleanupCounts(evidence.cleanup, `${definition.slug} cleanup counts`);
   return evidence;
-}
-
-function validateAdapterPreflight(evidence, context) {
-  const {
-    definition, runId, sourceSha, rehearsalManifestSha256, imageManifestSha256,
-    adapterExecutableSha256, adapterConfigSha256, targetSha256,
-  } = context;
-  rejectForbiddenFields(evidence);
-  invariant(hasExactKeys(evidence, PREFLIGHT_KEYS), `${definition.slug} preflight must use the exact readiness schema`);
-  invariant(evidence.schemaVersion === 1 && evidence.scope === PREFLIGHT_SCOPE, `${definition.slug} preflight schemaVersion or scope is invalid`);
-  invariant(evidence.gate === definition.slug, `${definition.slug} preflight gate binding is invalid`);
-  invariant(evidence.runId === runId && evidence.sourceSha === sourceSha, `${definition.slug} preflight run/source binding is invalid`);
-  invariant(
-    evidence.rehearsalManifestSha256 === rehearsalManifestSha256
-      && evidence.imageManifestSha256 === imageManifestSha256
-      && evidence.adapterExecutableSha256 === adapterExecutableSha256
-      && evidence.adapterConfigSha256 === adapterConfigSha256
-      && evidence.targetSha256 === targetSha256,
-    `${definition.slug} preflight manifest/adapter/target binding is invalid`,
-  );
-  invariant(
-    evidence.targetDescriptorVerified === true,
-    `${definition.slug} preflight did not independently verify the target descriptor`,
-  );
-  invariant(evidence.status === 'READY' && evidence.mutationPerformed === false, `${definition.slug} preflight did not prove read-only readiness`);
-  return evidence;
-}
-
-function parseAdapterPreflight(stdout, context) {
-  const bytes = Buffer.from(stdout, 'utf8');
-  let evidence;
-  try { evidence = JSON.parse(stdout); }
-  catch { throw new GuardError(`${context.definition.slug} preflight readiness JSON is invalid`); }
-  invariant(bytes.equals(canonicalBytes(evidence)), `${context.definition.slug} preflight readiness must be canonical JSON`);
-  return validateAdapterPreflight(evidence, context);
 }
 
 function readAndValidateEvidence(outputPath, context) {
@@ -176,10 +289,12 @@ function fixedAdapterArguments({
   sourceSha,
   rehearsalManifestSha256,
   imageManifestSha256,
+  credentialPolicySha256,
   adapterExecutableSha256,
   adapterConfigSha256,
   targetSha256,
 }) {
+  invariant(phase === 'execute', 'adapter child phase must be execute');
   return [
     '--phase', phase,
     '--gate', gate,
@@ -187,6 +302,7 @@ function fixedAdapterArguments({
     '--source-sha', sourceSha,
     '--rehearsal-manifest-sha256', rehearsalManifestSha256,
     '--image-manifest-sha256', imageManifestSha256,
+    '--credential-policy-sha256', credentialPolicySha256,
     '--adapter-executable-sha256', adapterExecutableSha256,
     '--adapter-config-sha256', adapterConfigSha256,
     '--target-sha256', targetSha256,
@@ -212,9 +328,70 @@ function processGroupExists(pgid) {
   }
 }
 
+function readProcessGroupLeaderIdentity(psBinding, pgid, {
+  allowMissing = false,
+  leaderUid = null,
+  leaseNonce = null,
+  bootstrapExecutableSha256 = null,
+} = {}) {
+  invariant(psBinding && Number.isSafeInteger(pgid) && pgid > 1, 'bound ps process identity request is invalid');
+  reattestBoundFile(psBinding);
+  const result = spawnSync(psBinding.path, [
+    '-p', String(pgid), '-o', 'pid=', '-o', 'pgid=', '-o', 'uid=', '-o', 'lstart=', '-o', 'command=',
+  ], {
+    encoding: 'utf8',
+    env: { ...MINIMAL_ENVIRONMENT },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 5_000,
+  });
+  reattestBoundFile(psBinding);
+  if (allowMissing && result.status === 1 && result.stdout.trim() === '') return null;
+  invariant(!result.error && result.status === 0 && result.stderr === '', 'bound ps process identity readback failed');
+  const lines = result.stdout.trim().split('\n');
+  invariant(lines.length === 1, 'bound ps process identity readback is ambiguous');
+  const match = /^\s*([0-9]+)\s+([0-9]+)\s+([0-9]+)\s+([A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+[0-9]{1,2}\s+[0-9]{2}:[0-9]{2}:[0-9]{2}\s+[0-9]{4})\s+(.+?)\s*$/.exec(lines[0]);
+  invariant(match, 'bound ps process identity readback is malformed');
+  const pid = Number(match[1]);
+  const observedPgid = Number(match[2]);
+  const observedUid = Number(match[3]);
+  const leaderStartedAt = match[4].replace(/\s+/g, ' ');
+  const command = match[5];
+  invariant(pid === pgid && observedPgid === pgid && leaderStartedAt.length >= 20 && leaderStartedAt.length <= 64,
+    'bound ps process-group leader identity is invalid');
+  if (leaderUid !== null) invariant(observedUid === leaderUid, 'process-group leader UID binding mismatch');
+  if (leaseNonce !== null || bootstrapExecutableSha256 !== null) {
+    invariant(typeof leaseNonce === 'string' && /^[0-9a-f]{64}$/.test(leaseNonce)
+      && typeof bootstrapExecutableSha256 === 'string' && /^[0-9a-f]{64}$/.test(bootstrapExecutableSha256)
+      && command.includes(` ${ACTIVE_RUNTIME_PATH} --process-group-bootstrap `)
+      && command.includes(` --lease-nonce ${leaseNonce} `)
+      && command.includes(` --bootstrap-sha256 ${bootstrapExecutableSha256} `),
+    'process-group bootstrap executable or nonce binding mismatch');
+  }
+  return sha256(canonicalBytes({
+    pid,
+    pgid: observedPgid,
+    leaderUid: observedUid,
+    leaderStartedAt,
+    leaseNonce,
+    bootstrapExecutableSha256,
+  }));
+}
+
+function assertProcessGroupLeaderIdentity(record, { allowMissing = false } = {}) {
+  invariant(record && record.psBinding, 'bound process-group identity record is missing');
+  const observed = readProcessGroupLeaderIdentity(record.psBinding, record.pgid, {
+    allowMissing,
+    leaderUid: record.leaderUid,
+    leaseNonce: record.leaseNonce,
+    bootstrapExecutableSha256: record.bootstrapExecutableSha256,
+  });
+  if (observed !== null) invariant(observed === record.leaderIdentitySha256, 'process-group leader identity mismatch');
+  return observed;
+}
+
 function signalProcessGroup(record, signal) {
   invariant(
-    record && ACTIVE_ADAPTER_GROUPS.get(record.pgid) === record,
+    record && !record.stableLeader && ACTIVE_ADAPTER_GROUPS.get(record.pgid) === record,
     'adapter process-group ownership is not active',
   );
   try {
@@ -224,6 +401,42 @@ function signalProcessGroup(record, signal) {
       throw new GuardError(`adapter process-group ${signal} failed: ${error?.code || 'unknown'}`);
     }
   }
+}
+
+function commandStableBootstrap(record, command) {
+  invariant(record && record.stableLeader && ACTIVE_ADAPTER_GROUPS.get(record.pgid) === record,
+    'stable process-group leader ownership is not active');
+  invariant(['DRAIN', 'KILL', 'EXIT'].includes(command), 'stable process-group command is invalid');
+  assertProcessGroupLeaderIdentity(record);
+  invariant(record.child?.stdin?.writable, 'stable process-group control channel is unavailable');
+  record.child.stdin.write(`${command}\n`, (error) => {
+    if (error) {
+      record.controlFailure ||= new GuardError(`stable process-group ${command} command failed: ${error.code || 'unknown'}`);
+      record.child.stdin.destroy();
+    }
+  });
+}
+
+function readProcessGroupMembers(record) {
+  invariant(record && record.stableLeader && record.psBinding, 'stable process-group member readback binding is invalid');
+  assertProcessGroupLeaderIdentity(record);
+  reattestBoundFile(record.psBinding);
+  const result = spawnSync(record.psBinding.path, ['-axo', 'pid=', '-o', 'pgid=', '-o', 'uid=', '-o', 'command='], {
+    encoding: 'utf8', env: { ...MINIMAL_ENVIRONMENT }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 5_000,
+  });
+  reattestBoundFile(record.psBinding);
+  invariant(!result.error && result.status === 0 && result.stderr === '', 'bound ps process-group member readback failed');
+  const members = [];
+  for (const line of result.stdout.split('\n')) {
+    if (!line.trim()) continue;
+    const match = /^\s*([0-9]+)\s+([0-9]+)\s+([0-9]+)\s+(.+?)\s*$/.exec(line);
+    invariant(match, 'bound ps process-group member readback is malformed');
+    const member = { pid: Number(match[1]), pgid: Number(match[2]), uid: Number(match[3]), command: match[4] };
+    if (member.pgid !== record.pgid || member.pid === record.pgid) continue;
+    invariant(member.uid === record.leaderUid, 'process-group member UID binding mismatch');
+    members.push(member);
+  }
+  return members;
 }
 
 async function waitForProcessGroupEmpty(record, timeoutMs) {
@@ -236,6 +449,18 @@ async function waitForProcessGroupEmpty(record, timeoutMs) {
 }
 
 async function drainProcessGroup(record) {
+  if (record.stableLeader) {
+    if (readProcessGroupMembers(record).length === 0) return;
+    commandStableBootstrap(record, 'DRAIN');
+    const termDeadline = Date.now() + PROCESS_GROUP_TERM_GRACE_MS;
+    while (readProcessGroupMembers(record).length > 0 && Date.now() < termDeadline) await delay(PROCESS_GROUP_POLL_MS);
+    if (readProcessGroupMembers(record).length === 0) return;
+    commandStableBootstrap(record, 'KILL');
+    const killDeadline = Date.now() + PROCESS_GROUP_KILL_GRACE_MS;
+    while (processGroupExists(record.pgid) && Date.now() < killDeadline) await delay(PROCESS_GROUP_POLL_MS);
+    invariant(!processGroupExists(record.pgid), 'adapter process group remained alive after bounded SIGKILL cleanup');
+    return;
+  }
   if (!processGroupExists(record.pgid)) return;
   signalProcessGroup(record, 'SIGTERM');
   if (await waitForProcessGroupEmpty(record, PROCESS_GROUP_TERM_GRACE_MS)) return;
@@ -251,9 +476,12 @@ function scheduleForcedProcessGroupKill(record) {
   record.forceTimer = setTimeout(() => {
     try {
       if (ACTIVE_ADAPTER_GROUPS.get(record.pgid) === record && processGroupExists(record.pgid)) {
-        signalProcessGroup(record, 'SIGKILL');
+        if (record.stableLeader) commandStableBootstrap(record, 'KILL');
+        else signalProcessGroup(record, 'SIGKILL');
       }
-    } catch { /* close path reports cleanup readback failure */ }
+    } catch {
+      if (record.stableLeader) record.child?.stdin?.destroy();
+    }
   }, PROCESS_GROUP_TERM_GRACE_MS);
 }
 
@@ -262,9 +490,12 @@ function requestInterruption(signal) {
   INTERRUPTED_SIGNAL ||= signal;
   for (const record of ACTIVE_ADAPTER_GROUPS.values()) {
     try {
-      signalProcessGroup(record, repeated ? 'SIGKILL' : 'SIGTERM');
+      if (record.stableLeader) commandStableBootstrap(record, repeated ? 'KILL' : 'DRAIN');
+      else signalProcessGroup(record, repeated ? 'SIGKILL' : 'SIGTERM');
       if (!repeated) scheduleForcedProcessGroupKill(record);
-    } catch { /* adapter close path fails closed on process-group readback */ }
+    } catch {
+      if (record.stableLeader) record.child?.stdin?.destroy();
+    }
   }
 }
 
@@ -283,24 +514,149 @@ function installSignalGuards() {
   }
   return () => {
     for (const [signal, handler] of handlers) process.removeListener(signal, handler);
+    if (ACTIVE_ADAPTER_GROUPS.size === 0) INTERRUPTED_SIGNAL = null;
   };
+}
+
+function runProcessGroupBootstrap(argv) {
+  const separator = argv.indexOf('--');
+  invariant(separator === 8
+    && argv[0] === '--node'
+    && argv[2] === '--script'
+    && argv[4] === '--lease-nonce'
+    && argv[6] === '--bootstrap-sha256', 'process-group bootstrap argv is invalid');
+  const nodePath = argv[1];
+  const scriptPath = argv[3];
+  const leaseNonce = argv[5];
+  const bootstrapExecutableSha256 = argv[7];
+  const childArguments = argv.slice(separator + 1);
+  invariant(path.isAbsolute(nodePath) && path.isAbsolute(scriptPath)
+    && /^[0-9a-f]{64}$/.test(leaseNonce)
+    && /^[0-9a-f]{64}$/.test(bootstrapExecutableSha256)
+    && childArguments.every((entry) => typeof entry === 'string' && !entry.includes('\0')),
+  'process-group bootstrap execution binding is invalid');
+  invariant(fs.realpathSync.native(process.execPath) === nodePath, 'process-group bootstrap Node binding is invalid');
+  invariant(ACTIVE_RUNTIME_PATH === fs.realpathSync.native(__filename)
+    && ACTIVE_RUNTIME_BINDING.sha256 === bootstrapExecutableSha256,
+  'process-group bootstrap executable binding is invalid');
+  let released = false;
+  let adapter = null;
+  let adapterTerminal = false;
+  let control = '';
+  const leaderUid = typeof process.getuid === 'function' ? process.getuid() : -1;
+  invariant(Number.isSafeInteger(leaderUid) && leaderUid >= 0, 'process-group bootstrap UID is invalid');
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => {});
+  const writeTerminal = (status, signal) => {
+    if (adapterTerminal) return;
+    adapterTerminal = true;
+    fs.writeSync(4, canonicalBytes({
+      schemaVersion: 1,
+      scope: 'neryth-staging-process-group-terminal',
+      status,
+      signal,
+    }));
+    fs.closeSync(4);
+  };
+  const terminateOnLeaseLoss = () => {
+    try { process.kill(-process.pid, 'SIGKILL'); } catch { process.exitCode = 70; }
+  };
+  const processCommand = (command) => {
+    if (command === 'GO' && !released) {
+      released = true;
+      adapter = spawn(nodePath, [scriptPath, ...childArguments], {
+        cwd: '/', detached: false, env: { ...MINIMAL_ENVIRONMENT }, shell: false,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      adapter.stdout.pipe(process.stdout, { end: false });
+      adapter.stderr.pipe(process.stderr, { end: false });
+      adapter.once('error', () => writeTerminal(70, null));
+      adapter.once('close', (status, signal) => writeTerminal(status === null ? 70 : status, signal || null));
+      return;
+    }
+    if (command === 'DRAIN' && released) {
+      try { process.kill(-process.pid, 'SIGTERM'); } catch (error) {
+        if (error?.code !== 'ESRCH') terminateOnLeaseLoss();
+      }
+      return;
+    }
+    if (command === 'KILL' && released) {
+      terminateOnLeaseLoss();
+      return;
+    }
+    if (command === 'EXIT' && adapterTerminal) {
+      process.exit(0);
+      return;
+    }
+    terminateOnLeaseLoss();
+  };
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk) => {
+    control += chunk;
+    if (control.length > 128) return terminateOnLeaseLoss();
+    while (control.includes('\n')) {
+      const newline = control.indexOf('\n');
+      const command = control.slice(0, newline);
+      control = control.slice(newline + 1);
+      processCommand(command);
+    }
+  });
+  process.stdin.once('end', terminateOnLeaseLoss);
+  process.stdin.once('error', terminateOnLeaseLoss);
+  process.stdin.resume();
+  fs.writeSync(3, canonicalBytes({
+    schemaVersion: 1,
+    scope: 'neryth-staging-process-group-bootstrap',
+    pgid: process.pid,
+    leaderUid,
+    leaseNonce,
+    bootstrapExecutableSha256,
+  }));
+  fs.closeSync(3);
 }
 
 function spawnAdapter(options) {
   const {
     executablePath,
+    runtimeExecutablePath = null,
+    scriptPath = null,
     timeoutMs = DEFAULT_TIMEOUT_MS,
   } = options;
   invariant(Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= DEFAULT_TIMEOUT_MS, 'adapter timeout is invalid');
-  const args = fixedAdapterArguments(options);
+  let args = options.arguments || fixedAdapterArguments(options);
+  let spawnedExecutable = runtimeExecutablePath || executablePath;
+  if (runtimeExecutablePath) {
+    invariant(scriptPath === executablePath, 'bound script path must be the declared executable path');
+    args = [scriptPath, ...args];
+  }
+  const mutationLease = options.mutationLease === true;
+  let leaseNonce = null;
+  let bootstrapExecutableSha256 = null;
+  if (mutationLease) {
+    invariant(runtimeExecutablePath && scriptPath, 'mutation lease requires a bound Node runtime and script');
+    leaseNonce = randomBytes(32).toString('hex');
+    bootstrapExecutableSha256 = options.bootstrapExecutableSha256 || ACTIVE_RUNTIME_BINDING.sha256;
+    invariant(bootstrapExecutableSha256 === ACTIVE_RUNTIME_BINDING.sha256,
+      'mutation lease bootstrap executable does not match the active runtime');
+    spawnedExecutable = runtimeExecutablePath;
+    args = [
+      ACTIVE_RUNTIME_PATH,
+      '--process-group-bootstrap',
+      '--node', runtimeExecutablePath,
+      '--script', scriptPath,
+      '--lease-nonce', leaseNonce,
+      '--bootstrap-sha256', bootstrapExecutableSha256,
+      '--', ...args.slice(1),
+    ];
+  }
+  invariant(Array.isArray(args) && args.every((entry) => typeof entry === 'string' && !entry.includes('\0')), 'fixed executable argv is invalid');
   return new Promise((resolve, reject) => {
-    assertNotInterrupted();
-    const child = spawn(executablePath, args, {
+    if (!options.allowDuringInterruption) assertNotInterrupted();
+    const child = spawn(spawnedExecutable, args, {
       cwd: '/',
       detached: true,
       env: { ...MINIMAL_ENVIRONMENT },
       shell: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: mutationLease ? ['pipe', 'pipe', 'pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'],
     });
     if (!Number.isSafeInteger(child.pid) || child.pid <= 1 || child.pid === process.pid) {
       let reported = false;
@@ -313,7 +669,19 @@ function spawnAdapter(options) {
       });
       return;
     }
-    const record = { child, pgid: child.pid, forceTimer: undefined };
+    const record = {
+      child,
+      pgid: child.pid,
+      forceTimer: undefined,
+      journalRegistered: false,
+      stableLeader: mutationLease,
+      psBinding: options.psBinding || null,
+      leaderUid: null,
+      leaseNonce,
+      bootstrapExecutableSha256,
+      leaderIdentitySha256: null,
+      controlFailure: null,
+    };
     invariant(!ACTIVE_ADAPTER_GROUPS.has(record.pgid), 'adapter process-group identity was reused while active');
     ACTIVE_ADAPTER_GROUPS.set(record.pgid, record);
     let stdout = Buffer.alloc(0);
@@ -321,12 +689,26 @@ function spawnAdapter(options) {
     let timedOut = false;
     let overflowed = false;
     let spawnFailure = null;
+    let barrierPromise = Promise.resolve();
+    let terminalPromise = Promise.resolve(null);
+    let exitStatus = null;
+    let exitSignal = null;
+    let drainPromise;
+    const assertMutationReleaseAllowed = () => {
+      if (!options.allowDuringInterruption) assertNotInterrupted();
+      invariant(!timedOut && !overflowed && !spawnFailure && !record.controlFailure,
+        'process-group mutation lease was cancelled before release');
+    };
     const timeout = setTimeout(() => {
       timedOut = true;
       try {
-        signalProcessGroup(record, 'SIGTERM');
-        scheduleForcedProcessGroupKill(record);
-      } catch { /* close path performs the authoritative cleanup readback */ }
+        if (record.stableLeader && record.leaderIdentitySha256) commandStableBootstrap(record, 'DRAIN');
+        else if (record.stableLeader) child.stdin.destroy();
+        else signalProcessGroup(record, 'SIGTERM');
+        if (!record.stableLeader || record.leaderIdentitySha256) scheduleForcedProcessGroupKill(record);
+      } catch {
+        if (record.stableLeader) child.stdin.destroy();
+      }
     }, timeoutMs);
     timeout.unref?.();
 
@@ -335,40 +717,157 @@ function spawnAdapter(options) {
       if (next.length > MAX_PROCESS_OUTPUT_BYTES) {
         overflowed = true;
         try {
-          signalProcessGroup(record, 'SIGTERM');
+          if (record.stableLeader) commandStableBootstrap(record, 'DRAIN');
+          else signalProcessGroup(record, 'SIGTERM');
           scheduleForcedProcessGroupKill(record);
-        } catch { /* close path performs the authoritative cleanup readback */ }
+        } catch {
+          if (record.stableLeader) child.stdin.destroy();
+        }
         return next.subarray(0, MAX_PROCESS_OUTPUT_BYTES);
       }
       return next;
     }
     child.stdout.on('data', (chunk) => { stdout = collect(stdout, chunk); });
     child.stderr.on('data', (chunk) => { stderr = collect(stderr, chunk); });
+    if (mutationLease) {
+      terminalPromise = new Promise((terminalResolve, terminalReject) => {
+        let terminalBytes = Buffer.alloc(0);
+        child.stdio[4].on('data', (chunk) => {
+          terminalBytes = Buffer.concat([terminalBytes, chunk]);
+          if (terminalBytes.length > 1024) terminalReject(new GuardError('process-group terminal output exceeded its byte bound'));
+        });
+        child.stdio[4].once('error', (error) => terminalReject(new GuardError(`process-group terminal output failed: ${error.code || 'unknown'}`)));
+        child.stdio[4].once('close', () => {
+          if (terminalBytes.length === 0) return terminalResolve(null);
+          try {
+            const terminal = JSON.parse(terminalBytes);
+            invariant(terminalBytes.equals(canonicalBytes(terminal))
+              && hasExactKeys(terminal, ['schemaVersion', 'scope', 'status', 'signal'])
+              && terminal.schemaVersion === 1
+              && terminal.scope === 'neryth-staging-process-group-terminal'
+              && Number.isSafeInteger(terminal.status) && terminal.status >= 0 && terminal.status <= 255
+              && (terminal.signal === null || /^SIG[A-Z0-9]+$/.test(terminal.signal)),
+            'process-group terminal binding is invalid');
+            terminalResolve(terminal);
+          } catch (error) {
+            terminalReject(error);
+          }
+        });
+      });
+      barrierPromise = new Promise((barrierResolve, barrierReject) => {
+        let control = Buffer.alloc(0);
+        child.stdio[3].on('data', (chunk) => {
+          control = Buffer.concat([control, chunk]);
+          if (control.length > 1024) barrierReject(new GuardError('process-group bootstrap control output exceeded its byte bound'));
+        });
+        child.stdio[3].once('error', (error) => barrierReject(new GuardError(`process-group bootstrap control failed: ${error.code || 'unknown'}`)));
+        child.stdio[3].once('close', () => {
+          try {
+            const ready = JSON.parse(control);
+            invariant(control.equals(canonicalBytes(ready))
+              && hasExactKeys(ready, [
+                'schemaVersion', 'scope', 'pgid', 'leaderUid', 'leaseNonce', 'bootstrapExecutableSha256',
+              ])
+              && ready.schemaVersion === 1
+              && ready.scope === 'neryth-staging-process-group-bootstrap'
+              && ready.pgid === record.pgid
+              && Number.isSafeInteger(ready.leaderUid) && ready.leaderUid >= 0
+              && ready.leaseNonce === record.leaseNonce
+              && ready.bootstrapExecutableSha256 === record.bootstrapExecutableSha256,
+            'process-group bootstrap READY binding is invalid');
+            record.leaderUid = ready.leaderUid;
+            record.leaderIdentitySha256 = readProcessGroupLeaderIdentity(options.psBinding, record.pgid, {
+              leaderUid: record.leaderUid,
+              leaseNonce: record.leaseNonce,
+              bootstrapExecutableSha256: record.bootstrapExecutableSha256,
+            });
+            assertMutationReleaseAllowed();
+            if (options.journalController) {
+              options.journalController.binding = options.journalController.reload();
+              record.journalEntry = {
+                pgid: record.pgid,
+                leaderUid: record.leaderUid,
+                leaseNonce: record.leaseNonce,
+                bootstrapExecutableSha256: record.bootstrapExecutableSha256,
+                leaderIdentitySha256: record.leaderIdentitySha256,
+                adapterExecutableSha256: options.adapterExecutableSha256,
+              };
+              options.journalController.binding = appendProcessGroup(options.journalController.binding, {
+                ...record.journalEntry,
+              });
+              record.journalRegistered = true;
+            }
+            assertMutationReleaseAllowed();
+            child.stdin.write('GO\n', (error) => {
+              if (error) barrierReject(new GuardError(`process-group mutation lease release failed: ${error.code || 'unknown'}`));
+              else barrierResolve();
+            });
+          } catch (error) {
+            barrierReject(error);
+          }
+        });
+      });
+      barrierPromise.catch((error) => {
+        spawnFailure ||= error;
+        child.stdin.destroy();
+      });
+      terminalPromise.then((terminal) => {
+        if (!terminal) return;
+        exitStatus = terminal.status;
+        exitSignal = terminal.signal;
+        drainPromise = (async () => {
+          await drainProcessGroup(record);
+          if (processGroupExists(record.pgid)) commandStableBootstrap(record, 'EXIT');
+        })();
+        drainPromise.catch((error) => {
+          spawnFailure ||= error;
+          try { commandStableBootstrap(record, 'KILL'); } catch { child.stdin.destroy(); }
+        });
+      }).catch((error) => {
+        spawnFailure ||= error;
+        child.stdin.destroy();
+      });
+    }
     child.once('error', (error) => {
       clearTimeout(timeout);
       spawnFailure = new BlockedExternalInputError(`adapter executable could not start: ${error.code || 'spawn_failure'}`);
       try {
-        signalProcessGroup(record, 'SIGTERM');
+        if (record.stableLeader && record.leaderIdentitySha256) commandStableBootstrap(record, 'KILL');
+        else if (!record.stableLeader) signalProcessGroup(record, 'SIGTERM');
+        else child.stdin.destroy();
         scheduleForcedProcessGroupKill(record);
-      } catch { /* close path performs the authoritative cleanup readback */ }
+      } catch {
+        if (record.stableLeader) child.stdin.destroy();
+      }
     });
-    let exitStatus = null;
-    let exitSignal = null;
-    let drainPromise;
     child.once('exit', (status, signal) => {
-      exitStatus = status;
-      exitSignal = signal;
-      drainPromise = drainProcessGroup(record);
-      drainPromise.catch(() => {});
+      if (exitStatus === null) exitStatus = status;
+      if (exitSignal === null) exitSignal = signal;
+      if (!record.stableLeader) {
+        drainPromise = drainProcessGroup(record);
+        drainPromise.catch(() => {});
+      }
     });
     child.once('close', async () => {
       clearTimeout(timeout);
       clearTimeout(record.forceTimer);
       try {
+        await barrierPromise;
+        await terminalPromise;
         await (drainPromise || drainProcessGroup(record));
         invariant(!processGroupExists(record.pgid), 'adapter process-group cleanup readback is not empty');
-        assertNotInterrupted();
+        if (record.journalRegistered) {
+          options.journalController.binding = options.journalController.reload();
+          const matches = options.journalController.binding.value.resources.processGroups.filter((entry) => entry.pgid === record.pgid);
+          invariant(matches.length === 1
+            && Object.keys(record.journalEntry).every((key) => matches[0][key] === record.journalEntry[key]),
+          'adapter process-group journal entry changed before retirement');
+          options.journalController.binding = removeProcessGroup(options.journalController.binding, record.pgid);
+          record.journalRegistered = false;
+        }
+        if (!options.allowDuringInterruption) assertNotInterrupted();
         if (spawnFailure) throw spawnFailure;
+        if (record.controlFailure) throw record.controlFailure;
         if (overflowed) throw new GuardError('adapter output exceeded its byte bound');
         resolve(Object.freeze({
           status: exitStatus,
@@ -380,50 +879,332 @@ function spawnAdapter(options) {
       } catch (error) {
         reject(error);
       } finally {
+        child.stdin?.destroy();
         ACTIVE_ADAPTER_GROUPS.delete(record.pgid);
       }
     });
   });
 }
 
-function assertGitState(projectRoot, expectedSha) {
+function fixedLifecycleArguments(contract, phase) {
+  return [
+    '--phase', phase,
+    '--run-id', contract.manifest.value.run.id,
+    '--source-sha', contract.manifest.value.source.sha,
+    '--rehearsal-manifest-sha256', contract.manifest.sha256,
+    '--target-sha256', contract.targetSha256,
+    '--rehearsal-manifest', contract.manifest.path,
+    '--journal', contract.lifecycle.journalPath,
+    '--cleanup-evidence', contract.lifecycle.cleanupEvidencePath,
+    '--config', contract.lifecycle.config.path,
+    '--lifecycle-executable-sha256', contract.lifecycle.executable.sha256,
+    '--lifecycle-config-sha256', contract.lifecycle.config.sha256,
+  ];
+}
+
+function lifecycleContext(contract, phase) {
+  return {
+    schemaVersion: 1,
+    scope: 'neryth-production-like-staging-lifecycle-result',
+    phase,
+    runId: contract.manifest.value.run.id,
+    sourceSha: contract.manifest.value.source.sha,
+    rehearsalManifestSha256: contract.manifest.sha256,
+    targetSha256: contract.targetSha256,
+  };
+}
+
+function validateLifecycleResult(stdout, contract, phase, expectedStatus) {
+  invariant(['provision', 'recover', 'finalize'].includes(phase), 'lifecycle child phase must be mutating');
+  let value;
+  try { value = JSON.parse(stdout); } catch { throw new GuardError(`lifecycle ${phase} result JSON is invalid`); }
+  invariant(Buffer.from(stdout).equals(canonicalBytes(value)), `lifecycle ${phase} result must be canonical JSON`);
+  const resultKeys = [
+    'schemaVersion', 'scope', 'phase', 'runId', 'sourceSha',
+    'rehearsalManifestSha256', 'targetSha256', 'status', 'mutationPerformed', 'counts',
+  ];
+  if (phase === 'recover' || phase === 'finalize') resultKeys.splice(resultKeys.length - 1, 0, 'beforeInventorySha256', 'afterInventorySha256');
+  invariant(hasExactKeys(value, resultKeys), `lifecycle ${phase} result must use the exact schema`);
+  const expected = lifecycleContext(contract, phase);
+  for (const key of Object.keys(expected)) invariant(value[key] === expected[key], `lifecycle ${phase} ${key} binding is invalid`);
+  invariant(value.status === expectedStatus, `lifecycle ${phase} status is invalid`);
+  invariant(value.mutationPerformed === true, `lifecycle ${phase} mutation claim is invalid`);
+  invariant(hasExactKeys(value.counts, CLEANUP_COUNT_KEYS), `lifecycle ${phase} counts must use the exact schema`);
+  for (const key of CLEANUP_COUNT_KEYS) invariant(Number.isSafeInteger(value.counts[key]) && value.counts[key] >= 0, `lifecycle ${phase} ${key} count is invalid`);
+  if (phase === 'recover' || phase === 'finalize') validateCleanupCounts(value.counts, `lifecycle ${phase} global counts`);
+  if (phase === 'recover' || phase === 'finalize') invariant(/^[0-9a-f]{64}$/.test(value.beforeInventorySha256)
+    && value.beforeInventorySha256 === value.afterInventorySha256, `lifecycle ${phase} inventory restoration is invalid`);
+  return value;
+}
+
+async function runLifecyclePhase(contract, phase, { allowDuringInterruption = false, journalController = null } = {}) {
+  invariant(['provision', 'recover', 'finalize'].includes(phase) && journalController, 'lifecycle child requires a mutating phase and durable journal controller');
+  reattestBoundFile(contract.runtime.node);
+  reattestBoundFile(contract.lifecycle.executable);
+  reattestBoundFile(contract.lifecycle.config);
+  for (const dependency of contract.lifecycle.dependencies) reattestBoundFile(dependency);
+  const result = await spawnAdapter({
+    executablePath: contract.lifecycle.executable.path,
+    runtimeExecutablePath: contract.runtime.node.path,
+    scriptPath: contract.lifecycle.executable.path,
+    arguments: fixedLifecycleArguments(contract, phase),
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+    allowDuringInterruption,
+    mutationLease: true,
+    psBinding: contract.runtime.tools.ps,
+    bootstrapExecutableSha256: contract.runtime.sharedCore.sha256,
+    journalController,
+    adapterExecutableSha256: contract.lifecycle.executable.sha256,
+  });
+  reattestBoundFile(contract.lifecycle.executable);
+  reattestBoundFile(contract.runtime.node);
+  reattestBoundFile(contract.lifecycle.config);
+  for (const dependency of contract.lifecycle.dependencies) reattestBoundFile(dependency);
+  if (result.timedOut) throw new GuardError(`lifecycle ${phase} timed out and its process group was terminated`);
+  if (result.status === 78) throw new BlockedExternalInputError(`lifecycle ${phase} reported BLOCKED_EXTERNAL_INPUT`);
+  if (result.status !== 0 || result.stderr !== '') {
+    throw new GuardError(`lifecycle ${phase} failed (status=${result.status} signal=${result.signal || 'none'} stderrSha256=${sha256(Buffer.from(result.stderr))})`);
+  }
+  return validateLifecycleResult(result.stdout, contract, phase, 'PASS');
+}
+
+function journalContext(contract) {
+  return {
+    runId: contract.manifest.value.run.id,
+    sourceSha: contract.manifest.value.source.sha,
+    rehearsalManifestSha256: contract.manifest.sha256,
+    targetSha256: contract.targetSha256,
+  };
+}
+
+function readCurrentTransactionJournal(contract) {
+  try {
+    return readTransactionJournal(contract.lifecycle.journalPath, journalContext(contract), { finalized: true });
+  } catch {
+    return readTransactionJournal(contract.lifecycle.journalPath, journalContext(contract));
+  }
+}
+
+function createJournalController(contract, binding = null) {
+  return {
+    binding,
+    reload: () => readCurrentTransactionJournal(contract),
+  };
+}
+
+function assertJournalExcludesCredentials(journal, contract) {
+  for (const input of (contract.adapters || []).flatMap((adapter) => adapter.inputs)) {
+    const base64 = Buffer.from(input.binding.value.secretMaterialBase64, 'utf8');
+    const decoded = Buffer.from(input.binding.value.secretMaterialBase64, 'base64');
+    const escaped = Buffer.from(JSON.stringify(decoded.toString('utf8')).slice(1, -1), 'utf8');
+    invariant(!journal.bytes.includes(base64) && !journal.bytes.includes(decoded) && !journal.bytes.includes(escaped), 'transaction journal contains bound credential material');
+  }
+}
+
+async function recoverJournalProcessGroups(contract, journal) {
+  let current = journal;
+  for (const entry of [...current.value.resources.processGroups]) {
+    const identityOptions = {
+      allowMissing: true,
+      leaderUid: entry.leaderUid,
+      leaseNonce: entry.leaseNonce,
+      bootstrapExecutableSha256: entry.bootstrapExecutableSha256,
+    };
+    let observedIdentity = readProcessGroupLeaderIdentity(contract.runtime.tools.ps, entry.pgid, identityOptions);
+    if (observedIdentity === null) {
+      invariant(!processGroupExists(entry.pgid), 'recovery found a live process group without its bound leader identity');
+    } else {
+      invariant(observedIdentity === entry.leaderIdentitySha256, 'recovery process-group leader identity mismatch');
+      const deadline = Date.now() + PROCESS_GROUP_KILL_GRACE_MS;
+      while (observedIdentity !== null && Date.now() < deadline) {
+        await delay(PROCESS_GROUP_POLL_MS);
+        observedIdentity = readProcessGroupLeaderIdentity(contract.runtime.tools.ps, entry.pgid, identityOptions);
+        if (observedIdentity !== null) invariant(observedIdentity === entry.leaderIdentitySha256,
+          'recovery process-group leader identity changed while waiting for lease EOF cleanup');
+      }
+      invariant(observedIdentity === null && !processGroupExists(entry.pgid),
+        'owned process-group leader did not self-clean after parent lease EOF; manual recovery is required');
+    }
+    current = removeProcessGroup(current, entry.pgid);
+  }
+  return current;
+}
+
+async function recoverStagingTransaction(contract) {
+  const hasJournal = contract.lifecycle.journalState === 'existing';
+  const hasCleanup = contract.lifecycle.cleanupState === 'existing';
+  if (!hasJournal && !hasCleanup) return null;
+  if (!hasJournal && hasCleanup) {
+    const cleanup = readBoundFile(contract.lifecycle.cleanupEvidencePath, { label: 'orphan recovery cleanup evidence', maxBytes: 256 * 1024, mode: 0o600 });
+    const validated = validateCleanupEvidence(cleanup, contract, null);
+    removeBoundPrivateFile(validated, 'orphan recovery cleanup evidence');
+    assertPathAbsent(contract.lifecycle.journalPath, 'retired recovery journal');
+    assertPathAbsent(contract.lifecycle.cleanupEvidencePath, 'retired recovery cleanup evidence');
+    return true;
+  }
+  let finalJournal = null;
+  try { finalJournal = readTransactionJournal(contract.lifecycle.journalPath, journalContext(contract), { finalized: true }); } catch { /* pending is validated below */ }
+  if (finalJournal) {
+    assertJournalExcludesCredentials(finalJournal, contract);
+    if (!hasCleanup) {
+      const controller = createJournalController(contract, finalJournal);
+      const result = await runLifecyclePhase(contract, 'recover', { journalController: controller });
+      finalJournal = publishFinalJournalAndCleanup(contract, controller.binding, result).journal;
+      assertJournalExcludesCredentials(finalJournal, contract);
+    }
+    const cleanup = readBoundFile(contract.lifecycle.cleanupEvidencePath, { label: 'finalized recovery cleanup evidence', maxBytes: 256 * 1024, mode: 0o600 });
+    const validated = validateCleanupEvidence(cleanup, contract, finalJournal.sha256);
+    removeBoundPrivateFile(finalJournal, 'recovered final transaction journal');
+    removeBoundPrivateFile(validated, 'finalized recovery cleanup evidence');
+    assertPathAbsent(contract.lifecycle.journalPath, 'retired recovery journal');
+    assertPathAbsent(contract.lifecycle.cleanupEvidencePath, 'retired recovery cleanup evidence');
+    return true;
+  }
+  invariant(!hasCleanup, 'pending transaction journal must not have cleanup evidence');
+  let pending = readTransactionJournal(contract.lifecycle.journalPath, journalContext(contract));
+  assertJournalExcludesCredentials(pending, contract);
+  pending = await recoverJournalProcessGroups(contract, pending);
+  const controller = createJournalController(contract, pending);
+  const result = await runLifecyclePhase(contract, 'recover', { journalController: controller });
+  finalJournal = publishFinalJournalAndCleanup(contract, controller.binding, result).journal;
+  assertJournalExcludesCredentials(finalJournal, contract);
+  const cleanup = readBoundFile(contract.lifecycle.cleanupEvidencePath, { label: 'recovery cleanup evidence', maxBytes: 256 * 1024, mode: 0o600 });
+  const validated = validateCleanupEvidence(cleanup, contract, finalJournal.sha256);
+  removeBoundPrivateFile(finalJournal, 'recovered final transaction journal');
+  removeBoundPrivateFile(validated, 'recovery cleanup evidence');
+  assertPathAbsent(contract.lifecycle.journalPath, 'retired recovery journal');
+  assertPathAbsent(contract.lifecycle.cleanupEvidencePath, 'retired recovery cleanup evidence');
+  return true;
+}
+
+async function provisionStagingTransaction(contract, onJournalCreated = () => {}) {
+  const created = createPendingJournal(contract, 'provisioning');
+  onJournalCreated(created);
+  await runLifecyclePhase(contract, 'provision', { journalController: createJournalController(contract, created) });
+  const journal = readTransactionJournal(contract.lifecycle.journalPath, {
+    runId: contract.manifest.value.run.id,
+    sourceSha: contract.manifest.value.source.sha,
+    rehearsalManifestSha256: contract.manifest.sha256,
+    targetSha256: contract.targetSha256,
+  });
+  assertJournalExcludesCredentials(journal, contract);
+  return journal;
+}
+
+function validateCleanupEvidence(binding, contract, journalSha256) {
+  const value = parseCanonicalJson(binding, 'staging cleanup evidence');
+  invariant(hasExactKeys(value, [
+    'schemaVersion', 'scope', 'runId', 'sourceSha', 'rehearsalManifestSha256',
+    'targetSha256', 'journalSha256', 'beforeInventorySha256', 'afterInventorySha256', 'counts',
+  ]), 'cleanup evidence must use the exact v1 schema');
+  invariant(value.schemaVersion === 1
+    && value.scope === 'neryth-production-like-staging-cleanup-evidence'
+    && value.runId === contract.manifest.value.run.id
+    && value.sourceSha === contract.manifest.value.source.sha
+    && value.rehearsalManifestSha256 === contract.manifest.sha256
+    && value.targetSha256 === contract.targetSha256
+    && /^[0-9a-f]{64}$/.test(value.journalSha256)
+    && (journalSha256 === null || value.journalSha256 === journalSha256)
+    && /^[0-9a-f]{64}$/.test(value.beforeInventorySha256)
+    && /^[0-9a-f]{64}$/.test(value.afterInventorySha256)
+    && value.beforeInventorySha256 === value.afterInventorySha256, 'cleanup evidence bindings or restored inventory equality are invalid');
+  validateCleanupCounts(value.counts, 'cleanup evidence counts');
+  return Object.freeze({ ...binding, value });
+}
+
+function publishFinalJournalAndCleanup(contract, journal, lifecycleResult) {
+  invariant(Object.values(journal.value.resources).every((entries) => entries.length === 0),
+    'lifecycle cleanup left durable journal resources before final publication');
+  const finalValue = {
+    ...journal.value,
+    phase: 'finalized',
+    status: 'cleanup-verified',
+  };
+  const finalJournal = replaceBoundPrivateJson(journal, finalValue, 'final staging transaction journal');
+  const cleanupValue = {
+    schemaVersion: 1,
+    scope: 'neryth-production-like-staging-cleanup-evidence',
+    runId: contract.manifest.value.run.id,
+    sourceSha: contract.manifest.value.source.sha,
+    rehearsalManifestSha256: contract.manifest.sha256,
+    targetSha256: contract.targetSha256,
+    journalSha256: finalJournal.sha256,
+    beforeInventorySha256: lifecycleResult.beforeInventorySha256,
+    afterInventorySha256: lifecycleResult.afterInventorySha256,
+    counts: { ...lifecycleResult.counts },
+  };
+  const cleanup = writeExclusivePrivateFile(contract.lifecycle.cleanupEvidencePath, canonicalBytes(cleanupValue), 'staging cleanup evidence');
+  return Object.freeze({
+    journal: Object.freeze({ ...finalJournal, value: finalValue }),
+    cleanup: Object.freeze({ ...cleanup, value: cleanupValue }),
+  });
+}
+
+async function finalizeStagingTransaction(contract, { allowDuringInterruption = false } = {}) {
+  const pending = readTransactionJournal(contract.lifecycle.journalPath, {
+    runId: contract.manifest.value.run.id,
+    sourceSha: contract.manifest.value.source.sha,
+    rehearsalManifestSha256: contract.manifest.sha256,
+    targetSha256: contract.targetSha256,
+  });
+  const controller = createJournalController(contract, pending);
+  const result = await runLifecyclePhase(contract, 'finalize', {
+    allowDuringInterruption,
+    journalController: controller,
+  });
+  const published = publishFinalJournalAndCleanup(contract, controller.binding, result);
+  const finalJournal = published.journal;
+  assertJournalExcludesCredentials(finalJournal, contract);
+  const validated = validateCleanupEvidence(published.cleanup, contract, finalJournal.sha256);
+  removeBoundPrivateFile(finalJournal, 'finalized staging transaction journal');
+  return validated;
+}
+
+function assertGlobalEphemeralResourcesZero(cleanupEvidence) {
+  return validateCleanupCounts(cleanupEvidence.value.counts, 'global cleanup evidence counts');
+}
+
+function reattestFinalInputs(contract, evidence, cleanupEvidence) {
+  for (const binding of contract.bindings) reattestBoundFile(binding);
+  for (const item of evidence) reattestBoundFile(item.binding);
+  reattestBoundFile(cleanupEvidence);
+}
+
+function assertGitState(projectRoot, expectedSha, gitBinding) {
   const canonicalRoot = fs.realpathSync.native(projectRoot);
   invariant(canonicalRoot === projectRoot, 'project root must be canonical');
-  const git = findGitExecutable();
+  invariant(gitBinding, 'bound Git tool is required');
+  const git = gitBinding.path;
   let top;
   let head;
   let status;
   try {
+    reattestBoundFile(gitBinding);
     top = execFileSync(git, ['-C', projectRoot, 'rev-parse', '--show-toplevel'], {
       encoding: 'utf8', env: { ...GIT_ENVIRONMENT }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 5_000,
     }).trim();
+    reattestBoundFile(gitBinding);
     head = execFileSync(git, ['-C', projectRoot, 'rev-parse', 'HEAD'], {
       encoding: 'utf8', env: { ...GIT_ENVIRONMENT }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 5_000,
     }).trim();
+    reattestBoundFile(gitBinding);
     status = execFileSync(git, ['-C', projectRoot, 'status', '--porcelain=v1', '--untracked-files=all'], {
       encoding: 'utf8', env: { ...GIT_ENVIRONMENT }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000,
     });
   } catch {
     throw new GuardError('Git worktree attestation failed');
   }
+  reattestBoundFile(gitBinding);
   invariant(fs.realpathSync.native(top) === canonicalRoot, 'project root must be the Git worktree top-level');
   invariant(head === expectedSha, 'current HEAD does not match the exact expected SHA');
   invariant(status === '', 'staging execution requires a clean tracked and untracked worktree');
   return Object.freeze({ git, head, root: canonicalRoot });
 }
 
-function findSshKeygen() {
-  for (const candidate of ['/usr/bin/ssh-keygen', '/bin/ssh-keygen']) {
-    try {
-      fs.accessSync(candidate, fs.constants.X_OK);
-      return candidate;
-    } catch { /* continue */ }
-  }
-  throw new BlockedExternalInputError('trusted receipt signing tool is unavailable');
-}
-
-function assertTrustedSigningKey(binding) {
-  const keygen = findSshKeygen();
+function assertTrustedSigningKey(binding, sshKeygenBinding) {
+  invariant(sshKeygenBinding, 'bound ssh-keygen tool is required');
+  reattestBoundFile(sshKeygenBinding);
+  const keygen = sshKeygenBinding.path;
   const result = spawnSync(keygen, ['-y', '-f', binding.path], {
     encoding: 'utf8',
     env: { ...MINIMAL_ENVIRONMENT },
@@ -433,12 +1214,15 @@ function assertTrustedSigningKey(binding) {
   if (result.error || result.status !== 0 || !/^ssh-ed25519 [A-Za-z0-9+/]+={0,2}(?: [^\r\n]+)?\n?$/.test(result.stdout)) {
     throw new BlockedExternalInputError('trusted Ed25519 staging receipt signing key is unavailable');
   }
+  reattestBoundFile(sshKeygenBinding);
   reattestBoundFile(binding);
   return keygen;
 }
 
-function buildReceipt({ contract, evidence, startedAt, completedAt }) {
+function buildReceipt({ contract, evidence, cleanupEvidence, startedAt, completedAt }) {
   invariant(Array.isArray(evidence) && evidence.length === GATE_DEFINITIONS.length, 'receipt requires all eight semantic gate results');
+  invariant(cleanupEvidence && cleanupEvidence.value, 'receipt requires bound lifecycle cleanup evidence');
+  const expectations = buildContractExpectations(contract);
   const gates = {};
   for (let index = 0; index < GATE_DEFINITIONS.length; index += 1) {
     const definition = GATE_DEFINITIONS[index];
@@ -450,15 +1234,16 @@ function buildReceipt({ contract, evidence, startedAt, completedAt }) {
       sourceSha: contract.manifest.value.source.sha,
       rehearsalManifestSha256: contract.manifest.sha256,
       imageManifestSha256: contract.image.sha256,
+      credentialPolicySha256: contract.credentialPolicy.sha256,
       adapterExecutableSha256: adapter.executable.sha256,
       adapterConfigSha256: adapter.config.sha256,
       targetSha256: contract.targetSha256,
+      expectations,
     });
-    invariant(item.value.cleanupVerified === true, `${definition.slug} cleanup is not verified`);
     gates[definition.key] = { status: 'PASS', evidenceSha256: item.binding.sha256 };
   }
   const receipt = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     scope: SCOPE,
     runId: contract.manifest.value.run.id,
     target: {
@@ -468,15 +1253,22 @@ function buildReceipt({ contract, evidence, startedAt, completedAt }) {
     },
     sourceSha: contract.manifest.value.source.sha,
     imageManifestSha256: contract.image.sha256,
+    definitionsManifestSha256: contract.image.definitions.sha256,
+    credentialPolicySha256: contract.credentialPolicy.sha256,
     rehearsalManifestSha256: contract.manifest.sha256,
     approvalSha256: contract.approval.sha256,
     startedAt,
     completedAt,
     gates,
-    cleanup: {
-      ephemeralResourcesZero: true,
-      stagingTestDataRemoved: true,
-      providerFixturesRevoked: true,
+    cleanupEvidenceSha256: cleanupEvidence.sha256,
+    journalSha256: cleanupEvidence.value.journalSha256,
+    beforeInventorySha256: cleanupEvidence.value.beforeInventorySha256,
+    afterInventorySha256: cleanupEvidence.value.afterInventorySha256,
+    cleanup: { ...cleanupEvidence.value.counts },
+    releaseAllowed: false,
+    externalGates: {
+      ownerReleaseApproval: { status: 'REQUIRED' },
+      mobileRelease: { status: 'FROZEN_EXTERNAL' },
     },
     overall: 'PASS',
   };
@@ -487,14 +1279,19 @@ function buildReceipt({ contract, evidence, startedAt, completedAt }) {
     approvalBytes: contract.approval.bytes,
     rehearsalManifestBytes: contract.manifest.bytes,
     imageManifestBytes: contract.image.bytes,
+    definitionsManifestBytes: contract.image.definitions.bytes,
+    definitionsArtifactPath: contract.image.definitionsArtifact.path,
+    definitionsArtifactBytes: contract.image.definitionsArtifact.bytes,
+    cleanupEvidenceBytes: cleanupEvidence.bytes,
     expectedSha: receipt.sourceSha,
     nowMs: Date.parse(completedAt),
   });
   return Object.freeze({ value: receipt, bytes });
 }
 
-function signReceiptBytes(bytes, signingBinding) {
-  const keygen = assertTrustedSigningKey(signingBinding);
+function signReceiptBytes(bytes, signingBinding, sshKeygenBinding) {
+  const keygen = assertTrustedSigningKey(signingBinding, sshKeygenBinding);
+  reattestBoundFile(sshKeygenBinding);
   const result = spawnSync(keygen, ['-Y', 'sign', '-f', signingBinding.path, '-n', 'neryth-staging-gate'], {
     input: bytes,
     encoding: 'buffer',
@@ -505,15 +1302,13 @@ function signReceiptBytes(bytes, signingBinding) {
   if (result.error || result.status !== 0 || !Buffer.isBuffer(result.stdout) || result.stdout.length === 0) {
     throw new BlockedExternalInputError('trusted signing key could not produce the detached receipt signature');
   }
+  reattestBoundFile(sshKeygenBinding);
   reattestBoundFile(signingBinding);
   return Buffer.from(result.stdout);
 }
 
-function removeOwnedOutput(file, binding) {
-  try {
-    const current = fs.lstatSync(file, { bigint: true });
-    if (binding && current.dev === binding.metadata.dev && current.ino === binding.metadata.ino) fs.unlinkSync(file);
-  } catch { /* fail path retains no false success marker */ }
+function rollbackOwnedOutput(binding, label) {
+  if (binding) removeBoundPrivateFile(binding, label);
 }
 
 async function preflightRun({
@@ -526,14 +1321,16 @@ async function preflightRun({
   environment = process.env,
 }) {
   assertNotInterrupted();
-  assertGitState(projectRoot, expectedSha);
   const contract = loadExecutionContract({
     approvalPath,
     rehearsalManifestPath,
     expectedSha,
     runId,
+    expectedSharedCorePath: fs.realpathSync.native(__filename),
+    expectedCoreDependencyPaths: ACTIVE_CORE_DEPENDENCY_PATHS,
     environment,
   });
+  assertGitState(projectRoot, expectedSha, contract.runtime.tools.git);
   assertPrivateDirectory(evidenceDir, 'staging evidence directory');
   try {
     assertPrivateDirectory(contract.target.stateDirectory, 'staging state directory');
@@ -549,72 +1346,57 @@ async function preflightRun({
   for (const [index, outputPath] of [...evidencePaths, receiptPath, signaturePath].entries()) {
     assertPathAbsent(outputPath, index < evidencePaths.length ? 'adapter evidence output' : 'staging receipt output');
   }
-  assertTrustedSigningKey(contract.signing);
+  assertTrustedSigningKey(contract.signing, contract.runtime.tools.sshKeygen);
   for (const binding of contract.bindings) reattestBoundFile(binding);
-  assertGitState(projectRoot, expectedSha);
+  assertGitState(projectRoot, expectedSha, contract.runtime.tools.git);
   assertNotInterrupted();
   return Object.freeze({ contract, evidencePaths, receiptPath, signaturePath });
 }
 
 async function executeRun(options) {
   assertNotInterrupted();
+  const recoveryContract = loadExecutionContract({
+    approvalPath: options.approvalPath,
+    rehearsalManifestPath: options.rehearsalManifestPath,
+    expectedSha: options.expectedSha,
+    runId: options.runId,
+    expectedSharedCorePath: fs.realpathSync.native(__filename),
+    expectedCoreDependencyPaths: ACTIVE_CORE_DEPENDENCY_PATHS,
+    recoveryOnly: true,
+    environment: options.environment,
+  });
+  await recoverStagingTransaction(recoveryContract);
   const preflight = await preflightRun(options);
   const { contract, evidencePaths, receiptPath, signaturePath } = preflight;
   const startedAt = wholeSecondUtc();
+  const expectations = buildContractExpectations(contract);
   const evidence = [];
-  for (let index = 0; index < contract.adapters.length; index += 1) {
-    assertNotInterrupted();
-    const adapter = contract.adapters[index];
-    const definition = adapter.definition;
-    const outputPath = evidencePaths[index];
-    const context = {
-      definition,
-      runId: contract.manifest.value.run.id,
-      sourceSha: contract.manifest.value.source.sha,
-      rehearsalManifestSha256: contract.manifest.sha256,
-      imageManifestSha256: contract.image.sha256,
-      adapterExecutableSha256: adapter.executable.sha256,
-      adapterConfigSha256: adapter.config.sha256,
-      targetSha256: contract.targetSha256,
-    };
-    reattestBoundFile(adapter.executable);
-    const result = await spawnAdapter({
-      executablePath: adapter.executable.path,
-      phase: 'preflight',
-      gate: definition.slug,
-      rehearsalManifestPath: contract.manifest.path,
-      configPath: adapter.config.path,
-      outputPath,
-      runId: context.runId,
-      sourceSha: context.sourceSha,
-      rehearsalManifestSha256: context.rehearsalManifestSha256,
-      imageManifestSha256: context.imageManifestSha256,
-      adapterExecutableSha256: context.adapterExecutableSha256,
-      adapterConfigSha256: context.adapterConfigSha256,
-      targetSha256: context.targetSha256,
-      timeoutMs: DEFAULT_TIMEOUT_MS,
-    });
-    reattestBoundFile(adapter.executable);
-    if (result.timedOut) throw new GuardError(`${definition.slug} adapter preflight timed out and its process group was terminated`);
-    if (result.status === 78) throw new BlockedExternalInputError(`${definition.slug} adapter preflight reported BLOCKED_EXTERNAL_INPUT`);
-    if (result.status !== 0) throw new GuardError(`${definition.slug} adapter preflight failed`);
-    invariant(result.stderr === '', `${definition.slug} adapter preflight wrote unexpected stderr`);
-    parseAdapterPreflight(result.stdout, context);
-    assertPathAbsent(outputPath, `${definition.slug} preflight evidence output`);
-  }
   assertNotInterrupted();
-  assertGitState(options.projectRoot, options.expectedSha);
+  assertGitState(options.projectRoot, options.expectedSha, contract.runtime.tools.git);
   for (const binding of contract.bindings) reattestBoundFile(binding);
   for (const outputPath of evidencePaths) assertPathAbsent(outputPath, 'adapter evidence output');
 
-  for (let index = 0; index < contract.adapters.length; index += 1) {
+  let executionFailure = null;
+  let transactionJournal = null;
+  const journalController = createJournalController(contract);
+  try {
+    journalController.binding = await provisionStagingTransaction(contract, (binding) => {
+      transactionJournal = binding;
+      journalController.binding = binding;
+    });
+    for (let index = 0; index < contract.adapters.length; index += 1) {
     assertNotInterrupted();
     const adapter = contract.adapters[index];
     const definition = adapter.definition;
     const outputPath = evidencePaths[index];
     reattestBoundFile(adapter.executable);
+    reattestBoundFile(adapter.config);
+    for (const dependency of adapter.dependencies) reattestBoundFile(dependency);
+    reattestBoundFile(contract.runtime.node);
     const result = await spawnAdapter({
       executablePath: adapter.executable.path,
+      runtimeExecutablePath: contract.runtime.node.path,
+      scriptPath: adapter.executable.path,
       phase: 'execute',
       gate: definition.slug,
       rehearsalManifestPath: contract.manifest.path,
@@ -624,12 +1406,21 @@ async function executeRun(options) {
       sourceSha: contract.manifest.value.source.sha,
       rehearsalManifestSha256: contract.manifest.sha256,
       imageManifestSha256: contract.image.sha256,
+      credentialPolicySha256: contract.credentialPolicy.sha256,
       adapterExecutableSha256: adapter.executable.sha256,
       adapterConfigSha256: adapter.config.sha256,
       targetSha256: contract.targetSha256,
+      expectations,
       timeoutMs: DEFAULT_TIMEOUT_MS,
+      mutationLease: true,
+      psBinding: contract.runtime.tools.ps,
+      bootstrapExecutableSha256: contract.runtime.sharedCore.sha256,
+      journalController,
     });
     reattestBoundFile(adapter.executable);
+    reattestBoundFile(adapter.config);
+    for (const dependency of adapter.dependencies) reattestBoundFile(dependency);
+    reattestBoundFile(contract.runtime.node);
     if (result.timedOut) throw new GuardError(`${definition.slug} adapter timed out and its process group was terminated`);
     if (result.status === 78) throw new BlockedExternalInputError(`${definition.slug} adapter reported BLOCKED_EXTERNAL_INPUT`);
     if (result.status !== 0) throw new GuardError(`${definition.slug} adapter failed without semantic PASS evidence`);
@@ -639,34 +1430,53 @@ async function executeRun(options) {
       sourceSha: contract.manifest.value.source.sha,
       rehearsalManifestSha256: contract.manifest.sha256,
       imageManifestSha256: contract.image.sha256,
+      credentialPolicySha256: contract.credentialPolicy.sha256,
       adapterExecutableSha256: adapter.executable.sha256,
       adapterConfigSha256: adapter.config.sha256,
       targetSha256: contract.targetSha256,
+      expectations,
     }));
-  }
+    }
 
-  assertNotInterrupted();
-  assertGitState(options.projectRoot, options.expectedSha);
-  for (const binding of contract.bindings) reattestBoundFile(binding);
-  for (const item of evidence) reattestBoundFile(item.binding);
+    assertNotInterrupted();
+    assertGitState(options.projectRoot, options.expectedSha, contract.runtime.tools.git);
+    for (const binding of contract.bindings) reattestBoundFile(binding);
+    for (const item of evidence) reattestBoundFile(item.binding);
+  } catch (error) {
+    executionFailure = error;
+  }
+  let cleanupEvidence;
+  try {
+    if (transactionJournal) {
+      cleanupEvidence = await finalizeStagingTransaction(contract, { allowDuringInterruption: executionFailure !== null || INTERRUPTED_SIGNAL !== null });
+      assertGlobalEphemeralResourcesZero(cleanupEvidence);
+    }
+  } catch (cleanupError) {
+    if (executionFailure) {
+      throw new GuardError(`${executionFailure.message}; lifecycle cleanup also failed closed: ${cleanupError.message}`);
+    }
+    throw cleanupError;
+  }
+  if (executionFailure) throw executionFailure;
+  reattestFinalInputs(contract, evidence, cleanupEvidence);
   const completedAt = wholeSecondUtc();
-  const receipt = buildReceipt({ contract, evidence, startedAt, completedAt });
+  const receipt = buildReceipt({ contract, evidence, cleanupEvidence, startedAt, completedAt });
   assertNotInterrupted();
-  const signature = signReceiptBytes(receipt.bytes, contract.signing);
-  for (const binding of contract.bindings) reattestBoundFile(binding);
-  assertGitState(options.projectRoot, options.expectedSha);
+  const signature = signReceiptBytes(receipt.bytes, contract.signing, contract.runtime.tools.sshKeygen);
+  reattestFinalInputs(contract, evidence, cleanupEvidence);
+  assertGitState(options.projectRoot, options.expectedSha, contract.runtime.tools.git);
   assertNotInterrupted();
 
   let receiptBinding;
-  let signatureBinding;
   try {
     receiptBinding = writeExclusivePrivateFile(receiptPath, receipt.bytes, 'staging receipt');
-    signatureBinding = writeExclusivePrivateFile(signaturePath, signature, 'staging receipt signature');
     reattestBoundFile(receiptBinding);
-    reattestBoundFile(signatureBinding);
+    reattestFinalInputs(contract, evidence, cleanupEvidence);
+    assertGitState(options.projectRoot, options.expectedSha, contract.runtime.tools.git);
+    assertNotInterrupted();
+    writeExclusivePrivateFile(signaturePath, signature, 'staging receipt signature');
   } catch (error) {
-    removeOwnedOutput(signaturePath, signatureBinding);
-    removeOwnedOutput(receiptPath, receiptBinding);
+    rollbackOwnedOutput(receiptBinding, 'uncommitted staging receipt');
     throw error;
   }
   return Object.freeze({ receiptPath, signaturePath, receipt: receipt.value });
@@ -717,7 +1527,6 @@ async function main(argv = process.argv.slice(2)) {
       return 0;
     }
     const result = await executeRun(options);
-    assertNotInterrupted();
     process.stdout.write(`STAGING_GATE_EXECUTION_COMPLETE sourceSha=${result.receipt.sourceSha} runId=${result.receipt.runId} receipt=${result.receiptPath}\n`);
     return 0;
   } catch (error) {
@@ -731,24 +1540,39 @@ async function main(argv = process.argv.slice(2)) {
 }
 
 if (require.main === module) {
-  main().then((status) => { process.exitCode = status; });
+  if (process.argv[2] === '--process-group-bootstrap') {
+    try { runProcessGroupBootstrap(process.argv.slice(3)); } catch (error) {
+      process.stderr.write(`STAGING_PROCESS_GROUP_BOOTSTRAP_FAILED: ${error instanceof Error ? error.message : 'unknown failure'}\n`);
+      process.exitCode = 70;
+    }
+  } else {
+    main().then((status) => { process.exitCode = status; });
+  }
 }
 
 module.exports = {
   DEFAULT_TIMEOUT_MS,
   MINIMAL_ENVIRONMENT,
   buildReceipt,
+  buildContractExpectations,
   executeRun,
   fixedAdapterArguments,
+  fixedLifecycleArguments,
+  finalizeStagingTransaction,
+  installSignalGuards,
   main,
   parseArguments,
-  parseAdapterPreflight,
   preflightRun,
+  provisionStagingTransaction,
   readAndValidateEvidence,
+  recoverJournalProcessGroups,
   rejectForbiddenFields,
+  recoverStagingTransaction,
+  requestInterruption,
   signReceiptBytes,
   spawnAdapter,
   validateAdapterEvidence,
-  validateAdapterPreflight,
+  validateCleanupEvidence,
+  validateGateObservations,
   wholeSecondUtc,
 };

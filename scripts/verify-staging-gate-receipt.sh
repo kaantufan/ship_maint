@@ -110,8 +110,12 @@ SIGNATURE=""
 APPROVAL=""
 REHEARSAL_MANIFEST=""
 IMAGE_MANIFEST=""
+DEFINITIONS_MANIFEST=""
+DEFINITIONS_ARTIFACT=""
+CLEANUP_EVIDENCE=""
 ALLOWED_SIGNERS=""
 SSH_KEYGEN="/usr/bin/ssh-keygen"
+SEEN_OPTIONS='|'
 
 fail_argument() {
     printf 'STAGING_GATE_RECEIPT_INVALID_ARGUMENT: %s\n' "$1" >&2
@@ -120,8 +124,12 @@ fail_argument() {
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --expected-sha|--receipt|--signature|--approval|--rehearsal-manifest|--image-manifest|--allowed-signers)
+        --expected-sha|--receipt|--signature|--approval|--rehearsal-manifest|--image-manifest|--definitions-manifest|--definitions-artifact|--cleanup-evidence|--allowed-signers)
             [ "$#" -ge 2 ] || fail_argument "$1 requires a value."
+            case "$SEEN_OPTIONS" in
+                *"|$1|"*) fail_argument "$1 may be supplied only once." ;;
+            esac
+            SEEN_OPTIONS="${SEEN_OPTIONS}${1}|"
             case "$1" in
                 --expected-sha) EXPECTED_SHA="$2" ;;
                 --receipt) RECEIPT="$2" ;;
@@ -129,6 +137,9 @@ while [ "$#" -gt 0 ]; do
                 --approval) APPROVAL="$2" ;;
                 --rehearsal-manifest) REHEARSAL_MANIFEST="$2" ;;
                 --image-manifest) IMAGE_MANIFEST="$2" ;;
+                --definitions-manifest) DEFINITIONS_MANIFEST="$2" ;;
+                --definitions-artifact) DEFINITIONS_ARTIFACT="$2" ;;
+                --cleanup-evidence) CLEANUP_EVIDENCE="$2" ;;
                 --allowed-signers) ALLOWED_SIGNERS="$2" ;;
             esac
             shift 2
@@ -143,8 +154,11 @@ done
 [ -n "$APPROVAL" ] || fail_argument '--approval is required.'
 [ -n "$REHEARSAL_MANIFEST" ] || fail_argument '--rehearsal-manifest is required.'
 [ -n "$IMAGE_MANIFEST" ] || fail_argument '--image-manifest is required.'
+[ -n "$DEFINITIONS_MANIFEST" ] || fail_argument '--definitions-manifest is required.'
+[ -n "$DEFINITIONS_ARTIFACT" ] || fail_argument '--definitions-artifact is required.'
+[ -n "$CLEANUP_EVIDENCE" ] || fail_argument '--cleanup-evidence is required.'
 [ -n "$ALLOWED_SIGNERS" ] || fail_argument '--allowed-signers is required.'
-for evidence_path in "$RECEIPT" "$SIGNATURE" "$APPROVAL" "$REHEARSAL_MANIFEST" "$IMAGE_MANIFEST" "$ALLOWED_SIGNERS"; do
+for evidence_path in "$RECEIPT" "$SIGNATURE" "$APPROVAL" "$REHEARSAL_MANIFEST" "$IMAGE_MANIFEST" "$DEFINITIONS_MANIFEST" "$DEFINITIONS_ARTIFACT" "$CLEANUP_EVIDENCE" "$ALLOWED_SIGNERS"; do
     staging_receipt_require_absolute_path "$evidence_path" || fail_argument 'Evidence paths must be absolute.'
 done
 if ! attest_node_runtime \
@@ -158,7 +172,7 @@ fi
 
 attest_node_runtime || bootstrap_fail 'pinned Node.js identity changed before execution.'
 /usr/bin/env -i LANG=C LC_ALL=C PATH=/usr/bin:/bin TZ=UTC \
-    "$NODE_BIN" - "$EXPECTED_SHA" "$RECEIPT" "$SIGNATURE" "$APPROVAL" "$REHEARSAL_MANIFEST" "$IMAGE_MANIFEST" \
+    "$NODE_BIN" - "$EXPECTED_SHA" "$RECEIPT" "$SIGNATURE" "$APPROVAL" "$REHEARSAL_MANIFEST" "$IMAGE_MANIFEST" "$DEFINITIONS_MANIFEST" "$DEFINITIONS_ARTIFACT" "$CLEANUP_EVIDENCE" \
     "$ALLOWED_SIGNERS" "$VALIDATOR" "$SSH_KEYGEN" <<'NODE'
 'use strict';
 
@@ -174,6 +188,9 @@ const [
   approvalPath,
   rehearsalManifestPath,
   imageManifestPath,
+  definitionsManifestPath,
+  definitionsArtifactPath,
+  cleanupEvidencePath,
   allowedSignersPath,
   validatorPath,
   sshKeygenPath,
@@ -243,10 +260,31 @@ function requireTrustedAllowedSigners(stat, label) {
   }
 }
 
-function readBoundFile(file, label, validator) {
+function readExactBoundedDescriptor(descriptor, expectedSizeBigInt, label) {
+  const expectedSize = Number(expectedSizeBigInt);
+  if (!Number.isSafeInteger(expectedSize) || expectedSize <= 0) fail(`${label} prebound size is unsafe`);
+  const bytes = Buffer.allocUnsafe(expectedSize);
+  let offset = 0;
+  while (offset < expectedSize) {
+    const length = Math.min(64 * 1024, expectedSize - offset);
+    const count = fs.readSync(descriptor, bytes, offset, length, offset);
+    if (count === 0) break;
+    offset += count;
+  }
+  if (offset !== expectedSize) fail(`${label} byte count changed during read`);
+  const probe = Buffer.allocUnsafe(1);
+  if (fs.readSync(descriptor, probe, 0, 1, expectedSize) !== 0) {
+    fail(`${label} grew beyond its prebound size during read`);
+  }
+  return bytes;
+}
+
+function readBoundFile(file, label, validator, maxBytes) {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) fail(`${label} byte bound is invalid`);
   requireCanonicalPath(file, label);
   const before = lstatOrNull(file);
   validator(before, label);
+  if (before.size <= 0n || before.size > BigInt(maxBytes)) fail(`${label} size is outside its byte bound`);
   let descriptor;
   let openedBefore;
   let openedAfter;
@@ -256,7 +294,7 @@ function readBoundFile(file, label, validator) {
     openedBefore = fs.fstatSync(descriptor, { bigint: true });
     validator(openedBefore, label);
     if (!sameBoundFile(before, openedBefore)) fail(`${label} inode or mode changed before read`);
-    bytes = fs.readFileSync(descriptor);
+    bytes = readExactBoundedDescriptor(descriptor, before.size, label);
     openedAfter = fs.fstatSync(descriptor, { bigint: true });
   } catch (error) {
     if (error && error.code === 'ELOOP') fail(`${label} must not be a symlink`);
@@ -270,6 +308,7 @@ function readBoundFile(file, label, validator) {
   if (!sameBoundFile(before, openedAfter) || !sameBoundFile(openedAfter, after)) {
     fail(`${label} inode, mode, owner, size, or timestamps changed during readback`);
   }
+  if (bytes.length !== Number(before.size)) fail(`${label} byte count changed during read`);
   requireCanonicalPath(file, label);
   return bytes;
 }
@@ -287,19 +326,24 @@ function validateAllowedSigners(bytes) {
   }
 }
 
-const receiptBytes = readBoundFile(receiptPath, 'receipt', requirePrivateEvidence);
-const signatureBytes = readBoundFile(signaturePath, 'detached SSH signature', requirePrivateEvidence);
-const approvalBytes = readBoundFile(approvalPath, 'approval', requirePrivateEvidence);
+const receiptBytes = readBoundFile(receiptPath, 'receipt', requirePrivateEvidence, 256 * 1024);
+const signatureBytes = readBoundFile(signaturePath, 'detached SSH signature', requirePrivateEvidence, 64 * 1024);
+const approvalBytes = readBoundFile(approvalPath, 'approval', requirePrivateEvidence, 64 * 1024);
 const rehearsalManifestBytes = readBoundFile(
   rehearsalManifestPath,
   'rehearsal manifest',
   requirePrivateEvidence,
+  1024 * 1024,
 );
-const imageManifestBytes = readBoundFile(imageManifestPath, 'image manifest', requirePrivateEvidence);
+const imageManifestBytes = readBoundFile(imageManifestPath, 'image manifest', requirePrivateEvidence, 256 * 1024);
+const definitionsManifestBytes = readBoundFile(definitionsManifestPath, 'definitions manifest', requirePrivateEvidence, 256 * 1024);
+const definitionsArtifactBytes = readBoundFile(definitionsArtifactPath, 'definitions artifact', requirePrivateEvidence, 256 * 1024 * 1024);
+const cleanupEvidenceBytes = readBoundFile(cleanupEvidencePath, 'cleanup evidence', requirePrivateEvidence, 256 * 1024);
 const allowedSignersBytes = readBoundFile(
   allowedSignersPath,
   'trusted allowed-signers file',
   requireTrustedAllowedSigners,
+  64 * 1024,
 );
 validateAllowedSigners(allowedSignersBytes);
 
@@ -342,6 +386,10 @@ try {
     approvalBytes,
     rehearsalManifestBytes,
     imageManifestBytes,
+    definitionsManifestBytes,
+    definitionsArtifactPath,
+    definitionsArtifactBytes,
+    cleanupEvidenceBytes,
     expectedSha,
   });
 } catch (error) {

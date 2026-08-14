@@ -9,8 +9,10 @@ const SCOPE = 'neryth-production-like-staging';
 const REHEARSAL_SCOPE = 'neryth-production-like-staging-rehearsal';
 const TOP_LEVEL_KEYS = [
   'schemaVersion', 'scope', 'runId', 'target', 'sourceSha', 'imageManifestSha256',
-  'rehearsalManifestSha256', 'approvalSha256', 'startedAt', 'completedAt', 'gates',
-  'cleanup', 'overall',
+  'definitionsManifestSha256', 'credentialPolicySha256', 'rehearsalManifestSha256', 'approvalSha256',
+  'startedAt', 'completedAt', 'gates', 'cleanupEvidenceSha256', 'journalSha256',
+  'beforeInventorySha256', 'afterInventorySha256', 'cleanup', 'releaseAllowed',
+  'externalGates', 'overall',
 ];
 const TARGET_KEYS = ['environment', 'hostnameSha256', 'composeProject'];
 const GATE_KEYS = [
@@ -22,16 +24,21 @@ const GATE_SLUGS = [
   'provider-outage', 'secret-rotation', 'sentry', 'cloudflare-waf',
 ];
 const GATE_RESULT_KEYS = ['status', 'evidenceSha256'];
-const CLEANUP_KEYS = ['ephemeralResourcesZero', 'stagingTestDataRemoved', 'providerFixturesRevoked'];
+const CLEANUP_KEYS = ['journalPendingCount', 'localObjectCount', 'remoteObjectCount', 'productFixtureCount', 'liveProcessGroupCount'];
+const EXTERNAL_GATE_KEYS = ['ownerReleaseApproval', 'mobileRelease'];
+const EXTERNAL_GATE_RESULT_KEYS = ['status'];
 const MANIFEST_KEYS = [
-  'schemaVersion', 'scope', 'run', 'source', 'image', 'target', 'adapters',
-  'credentialPolicy', 'signing',
+  'schemaVersion', 'scope', 'run', 'source', 'image', 'runtime', 'lifecycle',
+  'target', 'adapters', 'credentialPolicy', 'signing',
 ];
 const MANIFEST_TARGET_KEYS = [
   'environment', 'hostname', 'targetIp', 'stateDirectory', 'composeProject', 'cloudflareParentZone',
-  'cloudflareAccountId', 'sentryOrganization', 'sentryProject', 'sentryProjectId', 'externalProviders',
+  'cloudflareAccountId', 'sentryOrganization', 'sentryRegion', 'sentryProject', 'sentryProjectId', 'externalProviders',
 ];
-const ADAPTER_BINDING_KEYS = ['executablePath', 'executableSha256', 'configPath', 'configSha256'];
+const ADAPTER_BINDING_KEYS = ['executablePath', 'executableSha256', 'configPath', 'configSha256', 'dependencies'];
+const TOOL_KEYS = ['git', 'sshKeygen', 'docker', 'cloudflared', 'colima', 'ps'];
+const CORE_DEPENDENCY_KEYS = ['contract', 'receiptVerifier', 'journal'];
+const IMAGE_KEYS = ['backend', 'frontend', 'worker', 'postgres', 'redis', 'clamav', 'faultProxy'];
 const APPROVAL_KEYS = [
   'schemaVersion', 'decision', 'scope', 'target', 'sourceSha', 'runId',
   'rehearsalManifestSha256', 'gates',
@@ -123,6 +130,13 @@ function isAbsoluteCanonicalPath(value) {
     && !value.split('/').some((segment) => segment === '.' || segment === '..');
 }
 
+function isStrictDirectChild(file, parent) {
+  return isAbsoluteCanonicalPath(file)
+    && isAbsoluteCanonicalPath(parent)
+    && file.startsWith(`${parent}/`)
+    && !file.slice(parent.length + 1).includes('/');
+}
+
 function isCanonicalEmailAddress(value) {
   if (typeof value !== 'string' || value.length > 254 || value !== value.toLowerCase()) return false;
   const separator = value.lastIndexOf('@');
@@ -206,10 +220,23 @@ function validateExternalProviders(value, cloudflareAccountId) {
 }
 
 function validateImageManifest(image, expectedSha) {
-  invariant(hasExactKeys(image, ['version', 'sha', 'images']), 'image manifest must use the exact schema');
-  invariant(image.version === 1 && image.sha === expectedSha, 'image manifest source SHA binding is invalid');
-  invariant(hasExactKeys(image.images, ['backend', 'frontend', 'worker']), 'image manifest images must use the exact schema');
+  invariant(hasExactKeys(image, ['schemaVersion', 'sourceSha', 'images', 'definitions', 'sourceMaps', 'baseline']), 'image manifest must use the exact v2 schema');
+  invariant(image.schemaVersion === 2 && image.sourceSha === expectedSha, 'image manifest v2 source SHA binding is invalid');
+  invariant(hasExactKeys(image.images, IMAGE_KEYS), 'image manifest images must use the exact seven-role schema');
   invariant(Object.values(image.images).every((digest) => typeof digest === 'string' && IMAGE_DIGEST.test(digest)), 'image manifest digests are invalid');
+  invariant(hasExactKeys(image.definitions, ['manifestPath', 'manifestSha256'])
+    && isAbsoluteCanonicalPath(image.definitions.manifestPath) && HEX_64.test(image.definitions.manifestSha256), 'image definitions binding is invalid');
+  invariant(hasExactKeys(image.sourceMaps, ['manifestPath', 'manifestSha256', 'servedJsSha256'])
+    && isAbsoluteCanonicalPath(image.sourceMaps.manifestPath) && HEX_64.test(image.sourceMaps.manifestSha256)
+    && HEX_64.test(image.sourceMaps.servedJsSha256), 'image source-map binding is invalid');
+  invariant(hasExactKeys(image.baseline, ['sourceSha', 'capturedAt', 'images'])
+    && HEX_40.test(image.baseline.sourceSha)
+    && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(image.baseline.capturedAt)
+    && hasExactKeys(image.baseline.images, IMAGE_KEYS)
+    && Object.values(image.baseline.images).every((digest) => IMAGE_DIGEST.test(digest)), 'image baseline metadata is invalid');
+  invariant(image.baseline.sourceSha !== image.sourceSha
+    && ['backend', 'frontend', 'worker'].some((role) => image.baseline.images[role] !== image.images[role]),
+  'image baseline must differ from the candidate source and application image set');
 }
 
 function validateApproval(approval, { expectedSha, runId, rehearsalManifestSha256 }) {
@@ -291,6 +318,7 @@ function validateManifestTarget(target, receiptTarget) {
       && /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(target.sentryOrganization),
     'rehearsal manifest Sentry organization must be a canonical slug',
   );
+  invariant(target.sentryRegion === 'us' || target.sentryRegion === 'de', 'rehearsal manifest Sentry region must be us or de');
   invariant(
     typeof target.sentryProject === 'string'
       && /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(target.sentryProject)
@@ -306,8 +334,8 @@ function validateManifestTarget(target, receiptTarget) {
 }
 
 function validateRehearsalManifest(manifest, { receipt, imageManifestSha256 }) {
-  invariant(hasExactKeys(manifest, MANIFEST_KEYS), 'rehearsal manifest must use the exact v3 schema');
-  invariant(manifest.schemaVersion === 3 && manifest.scope === REHEARSAL_SCOPE, 'rehearsal manifest schemaVersion or scope is invalid');
+  invariant(hasExactKeys(manifest, MANIFEST_KEYS), 'rehearsal manifest must use the exact ordered v4 schema');
+  invariant(manifest.schemaVersion === 4 && manifest.scope === REHEARSAL_SCOPE, 'rehearsal manifest v4 schemaVersion or scope is invalid');
   invariant(hasExactKeys(manifest.run, ['id']) && manifest.run.id === receipt.runId, 'rehearsal manifest run binding is invalid');
   invariant(hasExactKeys(manifest.source, ['sha']) && manifest.source.sha === receipt.sourceSha, 'rehearsal manifest source binding is invalid');
   invariant(
@@ -316,6 +344,37 @@ function validateRehearsalManifest(manifest, { receipt, imageManifestSha256 }) {
       && manifest.image.manifestSha256 === imageManifestSha256,
     'rehearsal manifest image binding is invalid',
   );
+  invariant(hasExactKeys(manifest.runtime, ['sharedCore', 'coreDependencies', 'composition', 'infrastructure', 'isolation', 'node', 'tools']), 'rehearsal runtime schema is invalid');
+  for (const binding of [manifest.runtime.sharedCore, manifest.runtime.composition, manifest.runtime.infrastructure]) {
+    invariant(hasExactKeys(binding, ['path', 'sha256']) && isAbsoluteCanonicalPath(binding.path) && HEX_64.test(binding.sha256), 'runtime artifact binding is invalid');
+  }
+  invariant(hasExactKeys(manifest.runtime.coreDependencies, CORE_DEPENDENCY_KEYS), 'runtime core dependency order is invalid');
+  for (const role of CORE_DEPENDENCY_KEYS) invariant(hasExactKeys(manifest.runtime.coreDependencies[role], ['path', 'sha256'])
+    && isAbsoluteCanonicalPath(manifest.runtime.coreDependencies[role].path)
+    && HEX_64.test(manifest.runtime.coreDependencies[role].sha256), `runtime core dependency ${role} is invalid`);
+  invariant(hasExactKeys(manifest.runtime.isolation, ['provider', 'profile', 'dockerContext', 'targetIp', 'vmIdentitySha256'])
+    && manifest.runtime.isolation.provider === 'colima'
+    && /^neryth-staging-[a-z0-9][a-z0-9_-]{0,62}$/.test(manifest.runtime.isolation.profile)
+    && manifest.runtime.isolation.dockerContext === `colima-${manifest.runtime.isolation.profile}`
+    && manifest.runtime.isolation.targetIp === '127.0.0.1'
+    && manifest.runtime.isolation.targetIp === manifest.target.targetIp
+    && HEX_64.test(manifest.runtime.isolation.vmIdentitySha256)
+    && !/prod(?:uction)?/i.test(`${manifest.runtime.isolation.profile}:${manifest.runtime.isolation.dockerContext}`), 'runtime isolation binding is invalid');
+  invariant(hasExactKeys(manifest.runtime.node, ['path', 'sha256', 'version'])
+    && isAbsoluteCanonicalPath(manifest.runtime.node.path) && HEX_64.test(manifest.runtime.node.sha256)
+    && manifest.runtime.node.version === '22.13.0', 'runtime Node binding is invalid');
+  invariant(hasExactKeys(manifest.runtime.tools, TOOL_KEYS), 'runtime tool role order is invalid');
+  for (const role of TOOL_KEYS) invariant(hasExactKeys(manifest.runtime.tools[role], ['path', 'sha256'])
+    && isAbsoluteCanonicalPath(manifest.runtime.tools[role].path) && HEX_64.test(manifest.runtime.tools[role].sha256), `runtime ${role} binding is invalid`);
+  invariant(hasExactKeys(manifest.lifecycle, ['executablePath', 'executableSha256', 'configPath', 'configSha256', 'dependencies', 'journalPath', 'cleanupEvidencePath'])
+    && isAbsoluteCanonicalPath(manifest.lifecycle.executablePath) && HEX_64.test(manifest.lifecycle.executableSha256)
+    && isAbsoluteCanonicalPath(manifest.lifecycle.configPath) && HEX_64.test(manifest.lifecycle.configSha256)
+    && Array.isArray(manifest.lifecycle.dependencies) && manifest.lifecycle.dependencies.length <= 32
+    && manifest.lifecycle.dependencies.every((binding) => hasExactKeys(binding, ['path', 'sha256'])
+      && isAbsoluteCanonicalPath(binding.path) && HEX_64.test(binding.sha256))
+    && new Set(manifest.lifecycle.dependencies.map((binding) => binding.path)).size === manifest.lifecycle.dependencies.length
+    && isStrictDirectChild(manifest.lifecycle.journalPath, manifest.target.stateDirectory)
+    && isStrictDirectChild(manifest.lifecycle.cleanupEvidencePath, manifest.target.stateDirectory), 'lifecycle binding is invalid');
   validateManifestTarget(manifest.target, receipt.target);
   invariant(hasExactKeys(manifest.adapters, GATE_KEYS), 'rehearsal manifest adapters must contain every canonical gate exactly once in order');
   for (const gateKey of GATE_KEYS) {
@@ -328,11 +387,17 @@ function validateRehearsalManifest(manifest, { receipt, imageManifestSha256 }) {
         && HEX_64.test(adapter.configSha256),
       `${gateKey} adapter executable/config digest binding is invalid`,
     );
+    invariant(Array.isArray(adapter.dependencies) && adapter.dependencies.length > 0 && adapter.dependencies.length <= 32
+      && adapter.dependencies.every((binding) => hasExactKeys(binding, ['path', 'sha256'])
+        && isAbsoluteCanonicalPath(binding.path) && HEX_64.test(binding.sha256))
+      && new Set(adapter.dependencies.map((binding) => binding.path)).size === adapter.dependencies.length,
+    `${gateKey} adapter dependency bindings are invalid`);
   }
   invariant(
-    hasExactKeys(manifest.credentialPolicy, ['forbiddenSecretDigestsPath', 'forbiddenSecretDigestsSha256'])
-      && isAbsoluteCanonicalPath(manifest.credentialPolicy.forbiddenSecretDigestsPath)
-      && HEX_64.test(manifest.credentialPolicy.forbiddenSecretDigestsSha256),
+    hasExactKeys(manifest.credentialPolicy, ['path', 'sha256'])
+      && isAbsoluteCanonicalPath(manifest.credentialPolicy.path)
+      && HEX_64.test(manifest.credentialPolicy.sha256)
+      && manifest.credentialPolicy.sha256 === receipt.credentialPolicySha256,
     'rehearsal manifest credential policy binding is invalid',
   );
   invariant(
@@ -348,6 +413,10 @@ function validateStagingReceipt({
   approvalBytes,
   rehearsalManifestBytes,
   imageManifestBytes,
+  definitionsManifestBytes,
+  definitionsArtifactPath,
+  definitionsArtifactBytes,
+  cleanupEvidenceBytes,
   expectedSha,
   nowMs = Date.now(),
 }) {
@@ -355,6 +424,10 @@ function validateStagingReceipt({
   requireBytes(approvalBytes, 'approval');
   requireBytes(rehearsalManifestBytes, 'rehearsal manifest');
   requireBytes(imageManifestBytes, 'image manifest');
+  requireBytes(definitionsManifestBytes, 'definitions manifest');
+  invariant(isAbsoluteCanonicalPath(definitionsArtifactPath), 'definitions artifact path must be absolute and canonical');
+  requireBytes(definitionsArtifactBytes, 'definitions artifact');
+  requireBytes(cleanupEvidenceBytes, 'cleanup evidence');
   invariant(typeof expectedSha === 'string' && HEX_40.test(expectedSha), 'expected SHA must be lowercase 40-hex');
   invariant(Number.isFinite(nowMs) && nowMs >= 0, 'verification time is invalid');
 
@@ -364,12 +437,17 @@ function validateStagingReceipt({
   invariant(hasExactKeys(receipt.target, TARGET_KEYS), 'receipt target must use the exact canonical schema');
   invariant(hasExactKeys(receipt.gates, GATE_KEYS), 'receipt gate set must contain every canonical gate exactly once');
   invariant(hasExactKeys(receipt.cleanup, CLEANUP_KEYS), 'receipt cleanup must use the exact canonical schema');
+  invariant(hasExactKeys(receipt.externalGates, EXTERNAL_GATE_KEYS), 'receipt external gates must use the exact canonical schema and field order');
+  invariant(hasExactKeys(receipt.externalGates.ownerReleaseApproval, EXTERNAL_GATE_RESULT_KEYS)
+    && receipt.externalGates.ownerReleaseApproval.status === 'REQUIRED', 'receipt owner release approval must remain REQUIRED');
+  invariant(hasExactKeys(receipt.externalGates.mobileRelease, EXTERNAL_GATE_RESULT_KEYS)
+    && receipt.externalGates.mobileRelease.status === 'FROZEN_EXTERNAL', 'receipt mobile release gate must remain FROZEN_EXTERNAL');
   for (const gateName of GATE_KEYS) {
     const gate = receipt.gates[gateName];
     invariant(hasExactKeys(gate, GATE_RESULT_KEYS), `${gateName} must use the exact gate result schema`);
     invariant(gate.status === 'PASS' && HEX_64.test(gate.evidenceSha256), `${gateName} gate must be PASS with a lowercase SHA-256 evidence digest`);
   }
-  invariant(receipt.schemaVersion === 1 && receipt.scope === SCOPE, 'receipt schemaVersion or scope is invalid');
+  invariant(receipt.schemaVersion === 2 && receipt.scope === SCOPE, 'receipt v2 schemaVersion or scope is invalid');
   invariant(typeof receipt.runId === 'string' && RUN_ID.test(receipt.runId), 'receipt runId is invalid');
   invariant(
     receipt.target.environment === 'staging'
@@ -381,10 +459,15 @@ function validateStagingReceipt({
   );
   invariant(HEX_40.test(receipt.sourceSha) && receipt.sourceSha === expectedSha, 'receipt sourceSha does not match the expected SHA');
   invariant(HEX_64.test(receipt.imageManifestSha256), 'receipt imageManifestSha256 is invalid');
+  invariant(HEX_64.test(receipt.definitionsManifestSha256), 'receipt definitionsManifestSha256 is invalid');
+  invariant(HEX_64.test(receipt.credentialPolicySha256), 'receipt credentialPolicySha256 is invalid');
   invariant(HEX_64.test(receipt.rehearsalManifestSha256), 'receipt rehearsalManifestSha256 is invalid');
   invariant(HEX_64.test(receipt.approvalSha256), 'receipt approvalSha256 is invalid');
   invariant(receipt.overall === 'PASS', 'receipt overall result must be PASS');
-  for (const key of CLEANUP_KEYS) invariant(receipt.cleanup[key] === true, `receipt cleanup ${key} must be true`);
+  invariant(receipt.releaseAllowed === false, 'receipt releaseAllowed must be the immutable false value');
+  for (const key of CLEANUP_KEYS) invariant(Number.isSafeInteger(receipt.cleanup[key]) && receipt.cleanup[key] === 0, `receipt cleanup ${key} must be the safe integer zero`);
+  for (const key of ['cleanupEvidenceSha256', 'journalSha256', 'beforeInventorySha256', 'afterInventorySha256']) invariant(HEX_64.test(receipt[key]), `receipt ${key} is invalid`);
+  invariant(receipt.beforeInventorySha256 === receipt.afterInventorySha256, 'receipt inventory digests must prove baseline restoration');
 
   const startedAt = parseWholeSecondUtc(receipt.startedAt, 'startedAt');
   const completedAt = parseWholeSecondUtc(receipt.completedAt, 'completedAt');
@@ -396,9 +479,31 @@ function validateStagingReceipt({
   const approval = parseCanonical(approvalBytes, 'approval');
   const rehearsalManifest = parseCanonical(rehearsalManifestBytes, 'rehearsal manifest');
   const imageManifest = parseCanonical(imageManifestBytes, 'image manifest');
+  const definitionsManifest = parseCanonical(definitionsManifestBytes, 'definitions manifest');
+  const cleanupEvidence = parseCanonical(cleanupEvidenceBytes, 'cleanup evidence');
   invariant(sha256(approvalBytes) === receipt.approvalSha256, 'approval hash does not match receipt approvalSha256');
   invariant(sha256(rehearsalManifestBytes) === receipt.rehearsalManifestSha256, 'rehearsal manifest hash does not match receipt rehearsalManifestSha256');
   invariant(sha256(imageManifestBytes) === receipt.imageManifestSha256, 'image manifest hash does not match receipt imageManifestSha256');
+  invariant(sha256(definitionsManifestBytes) === receipt.definitionsManifestSha256, 'definitions manifest hash does not match receipt definitionsManifestSha256');
+  invariant(sha256(cleanupEvidenceBytes) === receipt.cleanupEvidenceSha256, 'cleanup evidence bytes do not match receipt cleanupEvidenceSha256');
+  invariant(hasExactKeys(cleanupEvidence, [
+    'schemaVersion', 'scope', 'runId', 'sourceSha', 'rehearsalManifestSha256',
+    'targetSha256', 'journalSha256', 'beforeInventorySha256', 'afterInventorySha256', 'counts',
+  ]), 'cleanup evidence must use the exact v1 schema');
+  invariant(cleanupEvidence.schemaVersion === 1
+    && cleanupEvidence.scope === 'neryth-production-like-staging-cleanup-evidence'
+    && cleanupEvidence.runId === receipt.runId
+    && cleanupEvidence.sourceSha === receipt.sourceSha
+    && cleanupEvidence.rehearsalManifestSha256 === receipt.rehearsalManifestSha256
+    && cleanupEvidence.journalSha256 === receipt.journalSha256
+    && cleanupEvidence.beforeInventorySha256 === receipt.beforeInventorySha256
+    && cleanupEvidence.afterInventorySha256 === receipt.afterInventorySha256
+    && cleanupEvidence.beforeInventorySha256 === cleanupEvidence.afterInventorySha256
+    && hasExactKeys(cleanupEvidence.counts, CLEANUP_KEYS), 'cleanup evidence receipt bindings are invalid');
+  for (const key of CLEANUP_KEYS) invariant(Number.isSafeInteger(cleanupEvidence.counts[key])
+    && cleanupEvidence.counts[key] >= 0
+    && cleanupEvidence.counts[key] === 0
+    && receipt.cleanup[key] === cleanupEvidence.counts[key], `cleanup evidence ${key} does not prove safe-integer zero`);
   validateApproval(approval, {
     expectedSha: receipt.sourceSha,
     runId: receipt.runId,
@@ -408,7 +513,29 @@ function validateStagingReceipt({
     receipt,
     imageManifestSha256: receipt.imageManifestSha256,
   });
+  invariant(cleanupEvidence.targetSha256 === sha256(canonicalBytes(rehearsalManifest.target)), 'cleanup evidence target binding is invalid');
   validateImageManifest(imageManifest, receipt.sourceSha);
+  invariant(imageManifest.definitions.manifestSha256 === receipt.definitionsManifestSha256, 'image definitions binding does not match receipt definitionsManifestSha256');
+  invariant(hasExactKeys(definitionsManifest, [
+    'schemaVersion', 'clamavImageDigest', 'definitionsArtifactPath',
+    'definitionsArtifactSha256', 'definitionsDigest', 'capturedAt',
+  ])
+    && definitionsManifest.schemaVersion === 1
+    && definitionsManifest.clamavImageDigest === imageManifest.images.clamav
+    && definitionsManifest.clamavImageDigest === rehearsalManifest.target.externalProviders.scanner.imageDigest
+    && isAbsoluteCanonicalPath(definitionsManifest.definitionsArtifactPath)
+    && HEX_64.test(definitionsManifest.definitionsArtifactSha256)
+    && definitionsManifest.definitionsDigest === `sha256:${definitionsManifest.definitionsArtifactSha256}`
+    && definitionsManifest.definitionsDigest === rehearsalManifest.target.externalProviders.scanner.definitionsDigest
+    && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(definitionsManifest.capturedAt)
+    && Number.isFinite(Date.parse(definitionsManifest.capturedAt))
+    && Date.parse(definitionsManifest.capturedAt) <= nowMs + CLOCK_SKEW_MS
+    && nowMs - Date.parse(definitionsManifest.capturedAt) <= MAX_AGE_MS,
+  'definitions manifest scanner image/digest binding or freshness is invalid');
+  invariant(definitionsArtifactPath === definitionsManifest.definitionsArtifactPath,
+    'definitions artifact path does not match its signed manifest binding');
+  invariant(sha256(definitionsArtifactBytes) === definitionsManifest.definitionsArtifactSha256,
+    'definitions artifact hash does not match its signed manifest binding');
 
   return {
     sourceSha: receipt.sourceSha,
