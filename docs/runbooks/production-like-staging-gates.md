@@ -70,12 +70,21 @@ digests:
 {"version":1,"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","images":{"backend":"sha256:1111111111111111111111111111111111111111111111111111111111111111","frontend":"sha256:2222222222222222222222222222222222222222222222222222222222222222","worker":"sha256:3333333333333333333333333333333333333333333333333333333333333333"}}
 ```
 
-The rehearsal manifest is v1. It is the only accepted source for image path,
+The rehearsal manifest is v2. It is the only accepted source for image path,
 raw staging target identity, adapter/config bindings and the signing key:
 
 ```json
-{"schemaVersion":1,"scope":"neryth-production-like-staging-rehearsal","run":{"id":"20260814T120000Z-example"},"source":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"image":{"manifestPath":"/absolute/owner-only/neryth-staging-run/images.json","manifestSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"target":{"environment":"staging","hostname":"api.staging.example.invalid","targetIp":"192.0.2.44","stateDirectory":"/absolute/owner-only/neryth-staging-state","composeProject":"neryth-staging-example","cloudflareZone":"staging-zone-example"},"adapters":{"backupRestore":{"executablePath":"/absolute/adapters/backup-restore","executableSha256":"1111111111111111111111111111111111111111111111111111111111111111","configPath":"/absolute/config/backup-restore.json","configSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"failedDeploy":{"executablePath":"/absolute/adapters/failed-deploy","executableSha256":"2222222222222222222222222222222222222222222222222222222222222222","configPath":"/absolute/config/failed-deploy.json","configSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"forwardFix":{"executablePath":"/absolute/adapters/forward-fix","executableSha256":"3333333333333333333333333333333333333333333333333333333333333333","configPath":"/absolute/config/forward-fix.json","configSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},"redisOutage":{"executablePath":"/absolute/adapters/redis-outage","executableSha256":"4444444444444444444444444444444444444444444444444444444444444444","configPath":"/absolute/config/redis-outage.json","configSha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},"providerOutage":{"executablePath":"/absolute/adapters/provider-outage","executableSha256":"5555555555555555555555555555555555555555555555555555555555555555","configPath":"/absolute/config/provider-outage.json","configSha256":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"},"secretRotation":{"executablePath":"/absolute/adapters/secret-rotation","executableSha256":"6666666666666666666666666666666666666666666666666666666666666666","configPath":"/absolute/config/secret-rotation.json","configSha256":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"},"sentry":{"executablePath":"/absolute/adapters/sentry","executableSha256":"7777777777777777777777777777777777777777777777777777777777777777","configPath":"/absolute/config/sentry.json","configSha256":"1111111111111111111111111111111111111111111111111111111111111111"},"cloudflareWaf":{"executablePath":"/absolute/adapters/cloudflare-waf","executableSha256":"8888888888888888888888888888888888888888888888888888888888888888","configPath":"/absolute/config/cloudflare-waf.json","configSha256":"2222222222222222222222222222222222222222222222222222222222222222"}},"signing":{"privateKeyPath":"/absolute/owner-only/keys/staging-gate-ed25519","privateKeySha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}}
+{"schemaVersion":2,"scope":"neryth-production-like-staging-rehearsal","run":{"id":"20260814T120000Z-example"},"source":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"image":{"manifestPath":"/absolute/owner-only/neryth-staging-run/images.json","manifestSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"target":{"environment":"staging","hostname":"staging.neryth.com","targetIp":"192.0.2.44","stateDirectory":"/absolute/owner-only/neryth-staging-state","composeProject":"neryth-staging-example","cloudflareParentZone":"neryth.com","sentryOrganization":"neryth","sentryProject":"neryth-staging"},"adapters":{"backupRestore":{"executablePath":"/absolute/adapters/backup-restore","executableSha256":"1111111111111111111111111111111111111111111111111111111111111111","configPath":"/absolute/config/backup-restore.json","configSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"failedDeploy":{"executablePath":"/absolute/adapters/failed-deploy","executableSha256":"2222222222222222222222222222222222222222222222222222222222222222","configPath":"/absolute/config/failed-deploy.json","configSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"forwardFix":{"executablePath":"/absolute/adapters/forward-fix","executableSha256":"3333333333333333333333333333333333333333333333333333333333333333","configPath":"/absolute/config/forward-fix.json","configSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},"redisOutage":{"executablePath":"/absolute/adapters/redis-outage","executableSha256":"4444444444444444444444444444444444444444444444444444444444444444","configPath":"/absolute/config/redis-outage.json","configSha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},"providerOutage":{"executablePath":"/absolute/adapters/provider-outage","executableSha256":"5555555555555555555555555555555555555555555555555555555555555555","configPath":"/absolute/config/provider-outage.json","configSha256":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"},"secretRotation":{"executablePath":"/absolute/adapters/secret-rotation","executableSha256":"6666666666666666666666666666666666666666666666666666666666666666","configPath":"/absolute/config/secret-rotation.json","configSha256":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"},"sentry":{"executablePath":"/absolute/adapters/sentry","executableSha256":"7777777777777777777777777777777777777777777777777777777777777777","configPath":"/absolute/config/sentry.json","configSha256":"1111111111111111111111111111111111111111111111111111111111111111"},"cloudflareWaf":{"executablePath":"/absolute/adapters/cloudflare-waf","executableSha256":"8888888888888888888888888888888888888888888888888888888888888888","configPath":"/absolute/config/cloudflare-waf.json","configSha256":"2222222222222222222222222222222222222222222222222222222222222222"}},"signing":{"privateKeyPath":"/absolute/owner-only/keys/staging-gate-ed25519","privateKeySha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}}
 ```
+
+The target keys are ordered and exact: `environment`, `hostname`, `targetIp`,
+`stateDirectory`, `composeProject`, `cloudflareParentZone`,
+`sentryOrganization`, `sentryProject`. The hostname must be a strict
+staging-marked child of the canonical Cloudflare parent zone. The Sentry
+organization and project are canonical slugs, and the project must be a
+distinct staging-marked project. Legacy rehearsal manifest v1 and adapter
+config v1 inputs are rejected. Approval remains v2 and the final receipt
+remains v1 because both already bind the complete manifest bytes and hash.
 
 The approval is v2 and binds its decision to the exact rehearsal-manifest
 bytes. Legacy approval v1 is rejected deliberately.
@@ -93,7 +102,7 @@ argument vector or other resource selector. Gate-specific inputs therefore
 cannot silently redirect execution.
 
 ```json
-{"schemaVersion":1,"scope":"neryth-production-like-staging-adapter-config","gate":"backup-restore","target":{"environment":"staging","hostname":"api.staging.example.invalid","targetIp":"192.0.2.44","stateDirectory":"/absolute/owner-only/neryth-staging-state","composeProject":"neryth-staging-example","cloudflareZone":"staging-zone-example"},"inputs":{"databaseCredential":{"path":"/absolute/owner-only/neryth-staging-config/backup-restore.credential","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}
+{"schemaVersion":2,"scope":"neryth-production-like-staging-adapter-config","gate":"backup-restore","target":{"environment":"staging","hostname":"staging.neryth.com","targetIp":"192.0.2.44","stateDirectory":"/absolute/owner-only/neryth-staging-state","composeProject":"neryth-staging-example","cloudflareParentZone":"neryth.com","sentryOrganization":"neryth","sentryProject":"neryth-staging"},"inputs":{"databaseCredential":{"path":"/absolute/owner-only/neryth-staging-config/backup-restore.credential","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}
 ```
 
 The exact credential input keys are: `databaseCredential` (backup/restore),
@@ -125,10 +134,10 @@ derive all effective routing from the manifest target.
 The complete byte chain is:
 
 ```text
-approval v2 -> SHA-256(rehearsal manifest v1)
-rehearsal manifest v1 -> source SHA + SHA-256(image manifest v1)
-rehearsal manifest v1 -> SHA-256(each adapter, config and signing key)
-each adapter config -> exact rehearsal target descriptor parity
+approval v2 -> SHA-256(rehearsal manifest v2)
+rehearsal manifest v2 -> source SHA + SHA-256(image manifest v1)
+rehearsal manifest v2 -> SHA-256(each adapter, config and signing key)
+each adapter config v2 -> exact rehearsal target descriptor parity
 each adapter config -> SHA-256(exact credential-only input files)
 each credential file -> exact gate/input + manifest target SHA + opaque secret token
 image manifest v1 -> source SHA + immutable backend/frontend/worker digests
@@ -189,7 +198,7 @@ Each gate has an exact assertion set:
 | `provider-outage` | `outageVerified`, `recoveryVerified`, `productionAccountExcluded`, `providerFixturesRevoked` |
 | `secret-rotation` | `rotationVerified`, `oldCredentialRejected`, `newCredentialAccepted`, `revokedFixtureCleanupVerified` |
 | `sentry` | `eventDelivered`, `releaseCorrelated`, `environmentCorrelated`, `hashedEvidenceOnly` |
-| `cloudflare-waf` | `stagingZoneVerified`, `challengeVerified`, `blockVerified`, `allowVerified`, `rawResponseExcluded` |
+| `cloudflare-waf` | `hostnameScopedWafVerified`, `challengeVerified`, `blockVerified`, `allowVerified`, `rawResponseExcluded` |
 
 Additional or missing fields, false assertions, missing cleanup, wrong hashes,
 non-canonical bytes or raw fields named like URL, hostname, IP, ID, body, token,
@@ -268,7 +277,7 @@ Verify immediately before the separate human release decision:
 The verifier is read-only: it runs no adapter and performs no external request.
 It independently reads the supplied bytes with no-follow/bound-read checks,
 verifies the detached signature through fixed `/usr/bin/ssh-keygen`, then
-validates the full approval-v2 -> rehearsal-v1 -> image-v1 chain, target/source
+validates the full approval-v2 -> rehearsal-v2 -> image-v1 chain, target/source
 bindings, eight PASS digests, cleanup and the receipt time window.
 
 The only success marker is:

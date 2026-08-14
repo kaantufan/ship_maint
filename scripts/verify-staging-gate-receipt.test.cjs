@@ -55,7 +55,7 @@ function canonicalChain(now = Date.now()) {
   }
   const hostname = 'api.staging.example.invalid';
   const rehearsalManifest = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     scope: 'neryth-production-like-staging-rehearsal',
     run: { id: runId },
     source: { sha: expectedSha },
@@ -69,7 +69,9 @@ function canonicalChain(now = Date.now()) {
       targetIp: '192.0.2.44',
       stateDirectory: '/var/lib/neryth-staging/state',
       composeProject: 'neryth-staging-verifier',
-      cloudflareZone: 'staging-zone-verifier',
+      cloudflareParentZone: 'example.invalid',
+      sentryOrganization: 'neryth',
+      sentryProject: 'neryth-staging',
     },
     adapters,
     signing: {
@@ -219,9 +221,60 @@ function run(item, overrides = {}) {
   });
 }
 
-test('pure verifier accepts the exact receipt plus approval v2, rehearsal v1 and image byte chain', () => {
+test('pure verifier accepts the exact receipt plus approval v2, rehearsal v2 and image byte chain', () => {
   const chain = canonicalChain();
   assert.deepEqual(validatePure(chain), { sourceSha: expectedSha, runId, ageSeconds: 60 });
+});
+
+test('legacy rehearsal manifest v1 is deliberately rejected while receipt v1 remains valid', () => {
+  const chain = canonicalChain();
+  const manifest = { ...chain.rehearsalManifest, schemaVersion: 1 };
+  const rehearsalManifestBytes = canonicalBytes(manifest);
+  const approval = { ...chain.approval, rehearsalManifestSha256: sha256(rehearsalManifestBytes) };
+  const approvalBytes = canonicalBytes(approval);
+  const receipt = {
+    ...chain.receipt,
+    rehearsalManifestSha256: sha256(rehearsalManifestBytes),
+    approvalSha256: sha256(approvalBytes),
+  };
+  assert.equal(receipt.schemaVersion, 1);
+  assert.throws(() => validatePure(chain, {
+    approvalBytes,
+    rehearsalManifestBytes,
+    receipt,
+  }), /rehearsal manifest.*v2|schemaVersion|schema/i);
+});
+
+test('verifier enforces exact ordered provider scope, strict parent zone and staging Sentry project', () => {
+  const mutations = [
+    (target) => {
+      const reordered = { hostname: target.hostname };
+      for (const [key, value] of Object.entries(target)) if (key !== 'hostname') reordered[key] = value;
+      return reordered;
+    },
+    (target) => ({ ...target, cloudflareParentZone: 'evil-example.invalid' }),
+    (target) => ({ ...target, hostname: target.cloudflareParentZone }),
+    (target) => ({ ...target, sentryOrganization: 'Neryth' }),
+    (target) => ({ ...target, sentryProject: 'neryth-production' }),
+  ];
+  for (const mutate of mutations) {
+    const chain = canonicalChain();
+    const manifest = structuredClone(chain.rehearsalManifest);
+    manifest.target = mutate(manifest.target);
+    const rehearsalManifestBytes = canonicalBytes(manifest);
+    const approval = { ...chain.approval, rehearsalManifestSha256: sha256(rehearsalManifestBytes) };
+    const approvalBytes = canonicalBytes(approval);
+    const receipt = {
+      ...chain.receipt,
+      rehearsalManifestSha256: sha256(rehearsalManifestBytes),
+      approvalSha256: sha256(approvalBytes),
+    };
+    assert.throws(() => validatePure(chain, {
+      approvalBytes,
+      rehearsalManifestBytes,
+      receipt,
+    }), /target|hostname|Cloudflare|parent zone|Sentry|staging|schema/i);
+  }
 });
 
 test('legacy approval v1 and receipts missing rehearsalManifestSha256 are deliberately rejected', () => {
@@ -434,7 +487,7 @@ test('production CLI has no trust-root test seam and verifier source performs bo
     assert.equal(shell.includes(forbidden), false, forbidden);
   }
   assert.match(validator, /approval\.schemaVersion === 2/);
-  assert.match(validator, /manifest\.schemaVersion === 1/);
+  assert.match(validator, /manifest\.schemaVersion === 2/);
   assert.match(validator, /rehearsalManifestSha256/);
   assert.doesNotMatch(validator, /require\.main|process\.argv|node:fs|STAGING_GATE_RECEIPT_VALID/);
 });

@@ -28,18 +28,31 @@ test('shell boundary is dry-run-first and delegates to the local no-shell runtim
   assert.doesNotMatch(body, /\beval\b/);
 });
 
-test('approval v2 and rehearsal v1 form an exact approval-manifest-image hash chain', () => {
+test('approval v2 and rehearsal v2 form an exact approval-manifest-image hash chain', () => {
   const body = source(contractPath);
   for (const required of [
     "value.schemaVersion === 2",
     'rehearsalManifestSha256',
-    "value.schemaVersion === 1",
+    "value.schemaVersion === 2",
     "'run', 'source', 'image', 'target', 'adapters', 'signing'",
     'manifest.image.manifestSha256',
     'imageBinding.sha256 === manifest.image.manifestSha256',
     'approval rehearsal manifest hash binding is invalid',
   ]) assert.ok(body.includes(required), required);
   assert.doesNotMatch(body, /approval\.schemaVersion\s*!==?\s*1/);
+});
+
+test('manifest/config v2 bind ordered provider scope and hostname-scoped WAF semantics', () => {
+  const body = source(contractPath);
+  for (const required of [
+    "'environment', 'hostname', 'targetIp', 'stateDirectory', 'composeProject', 'cloudflareParentZone',",
+    "'sentryOrganization', 'sentryProject'",
+    'strict staging child of the Cloudflare parent zone',
+    'rehearsal Sentry project must be staging-only',
+    "value.schemaVersion === 2 && value.scope === ADAPTER_CONFIG_SCOPE",
+    "'hostnameScopedWafVerified', 'challengeVerified'",
+  ]) assert.ok(body.includes(required), required);
+  assert.doesNotMatch(body, /cloudflareZone|stagingZoneVerified/);
 });
 
 test('each exact adapter config repeats the sole manifest target and forbids hidden selectors', () => {

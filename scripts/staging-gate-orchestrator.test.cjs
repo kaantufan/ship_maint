@@ -24,7 +24,7 @@ function writeCanonical(file, value, mode = 0o600) {
   return { bytes, sha256: sha256(bytes) };
 }
 
-function adapterSource({
+function adapterSourceTemplate({
   definition,
   callLog,
   behavior = 'pass',
@@ -34,6 +34,10 @@ function adapterSource({
   const assertions = JSON.stringify(Object.fromEntries(definition.assertions.map((name) => [name, true])));
   const inputKeys = JSON.stringify(definition.inputKeys);
   return `#!${process.execPath}\n'use strict';\nconst crypto=require('node:crypto');\nconst fs=require('node:fs');\nconst {spawn}=require('node:child_process');\nconst argv=process.argv.slice(2);\nconst hash=(bytes)=>crypto.createHash('sha256').update(bytes).digest('hex');\nconst canonical=(value)=>Buffer.from(JSON.stringify(value)+'\\n');\nif(argv.length!==24||argv[0]!=='--phase'||!['preflight','execute'].includes(argv[1])||argv[2]!=='--gate'||argv[3]!==${JSON.stringify(definition.slug)}||argv[4]!=='--run-id'||argv[6]!=='--source-sha'||argv[8]!=='--rehearsal-manifest-sha256'||argv[10]!=='--image-manifest-sha256'||argv[12]!=='--adapter-executable-sha256'||argv[14]!=='--adapter-config-sha256'||argv[16]!=='--target-sha256'||argv[18]!=='--rehearsal-manifest'||argv[20]!=='--config'||argv[22]!=='--output')process.exit(65);\nconst manifestBytes=fs.readFileSync(argv[19]);\nconst configBytes=fs.readFileSync(argv[21]);\nconst manifest=JSON.parse(manifestBytes);\nconst config=JSON.parse(configBytes);\nconst configKeys=['schemaVersion','scope','gate','target','inputs'];\nconst credentialKeys=['schemaVersion','scope','gate','input','targetSha256','credentialClass','secretMaterialBase64'];\nconst inputKeys=${inputKeys};\nconst inputBindingsValid=config.inputs&&Object.keys(config.inputs).join('\\0')===inputKeys.join('\\0')&&inputKeys.every((key)=>{const item=config.inputs[key];if(!item||Object.keys(item).join('\\0')!=='path\\0sha256')return false;const bytes=fs.readFileSync(item.path);let credential;try{credential=JSON.parse(bytes);}catch{return false;}if(hash(bytes)!==item.sha256||!bytes.equals(canonical(credential))||Object.keys(credential).join('\\0')!==credentialKeys.join('\\0')||credential.schemaVersion!==1||credential.scope!=='neryth-production-like-staging-credential-secret'||credential.gate!==argv[3]||credential.input!==key||credential.targetSha256!==argv[17]||credential.credentialClass!=='staging-only-opaque-token'||typeof credential.secretMaterialBase64!=='string')return false;const token=Buffer.from(credential.secretMaterialBase64,'base64');return token.length>=32&&token.length<=128&&token.toString('base64')===credential.secretMaterialBase64&&/^[A-Za-z0-9._~-]+$/.test(token.toString('ascii'));});\nif(!manifestBytes.equals(canonical(manifest))||!configBytes.equals(canonical(config))||hash(manifestBytes)!==argv[9]||hash(configBytes)!==argv[15]||config.schemaVersion!==1||config.scope!=='neryth-production-like-staging-adapter-config'||config.gate!==argv[3]||Object.keys(config).join('\\0')!==configKeys.join('\\0')||!inputBindingsValid||canonical(config.target).compare(canonical(manifest.target))!==0||hash(canonical(manifest.target))!==argv[17])process.exit(66);\nfs.appendFileSync(${JSON.stringify(callLog)}, argv[3]+':'+argv[1]+'\\n');\nconst bindings={gate:argv[3],runId:argv[5],sourceSha:argv[7],rehearsalManifestSha256:argv[9],imageManifestSha256:argv[11],adapterExecutableSha256:argv[13],adapterConfigSha256:argv[15],targetSha256:argv[17],targetDescriptorVerified:true};\nif(argv[1]==='preflight'){if(${JSON.stringify(behavior)}==='blocked')process.exit(78);const ready={schemaVersion:1,scope:'neryth-production-like-staging-adapter-preflight',...bindings,status:'READY',mutationPerformed:false};process.stdout.write(JSON.stringify(ready)+'\\n');process.exit(0);}\nif(${JSON.stringify(behavior)}==='hang'){for(const signal of ['SIGINT','SIGTERM','SIGHUP'])process.on(signal,()=>{});const descendant=spawn('/bin/sh',['-c','trap "" TERM INT HUP; while :; do /bin/sleep 1; done'],{stdio:'ignore'});fs.writeFileSync(${JSON.stringify(processRecordPath)},JSON.stringify({leader:process.pid,descendant:descendant.pid})+'\\n',{flag:'wx',mode:0o600});setInterval(()=>{},1000);}\nconst output=argv[23];\nif(${JSON.stringify(behavior)}==='malformed'){fs.writeFileSync(output,'{"status":"PASS"}\\n',{flag:'wx',mode:0o600});process.exit(0);}\nif(${JSON.stringify(behavior)}==='mutate')fs.appendFileSync(${JSON.stringify(mutationPath)},'mutation\\n');\nconst evidence={schemaVersion:1,scope:'neryth-production-like-staging-adapter-evidence',...bindings,status:'PASS',assertions:${assertions},cleanupVerified:true};\nfs.writeFileSync(output,JSON.stringify(evidence)+'\\n',{flag:'wx',mode:0o600});\nfs.chmodSync(output,0o600);\n`;
+}
+
+function adapterSource(options) {
+  return adapterSourceTemplate(options).replace('config.schemaVersion!==1', 'config.schemaVersion!==2');
 }
 
 function fixture(t, options = {}) {
@@ -106,7 +110,9 @@ function fixture(t, options = {}) {
     targetIp: '192.0.2.44',
     stateDirectory,
     composeProject: 'neryth-staging-test',
-    cloudflareZone: 'staging-zone-test',
+    cloudflareParentZone: 'example.invalid',
+    sentryOrganization: 'neryth',
+    sentryProject: 'neryth-staging',
   };
   const targetSha256 = sha256(Buffer.from(`${JSON.stringify(target)}\n`));
   const adapters = {};
@@ -141,7 +147,7 @@ function fixture(t, options = {}) {
       inputs[inputKey] = { path: inputPath, sha256: input.sha256 };
     }
     const config = writeCanonical(configPath, {
-      schemaVersion: 1,
+      schemaVersion: 2,
       scope: contract.ADAPTER_CONFIG_SCOPE,
       gate: definition.slug,
       target,
@@ -162,7 +168,7 @@ function fixture(t, options = {}) {
   const runId = '20260814T010203Z-test';
   const rehearsalManifestPath = path.join(external, 'rehearsal.json');
   const rehearsal = writeCanonical(rehearsalManifestPath, {
-    schemaVersion: 1,
+    schemaVersion: 2,
     scope: 'neryth-production-like-staging-rehearsal',
     run: { id: runId },
     source: { sha: expectedSha },

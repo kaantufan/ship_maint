@@ -56,7 +56,9 @@ function fixture(t) {
     targetIp: '192.0.2.44',
     stateDirectory,
     composeProject: 'neryth-staging-contract',
-    cloudflareZone: 'staging-zone-contract',
+    cloudflareParentZone: 'example.invalid',
+    sentryOrganization: 'neryth',
+    sentryProject: 'neryth-staging',
   };
   const targetSha256 = sha256(Buffer.from(`${JSON.stringify(target)}\n`));
   const adapters = {};
@@ -78,7 +80,7 @@ function fixture(t) {
       inputs[inputKey] = { path: inputPath, sha256: input.sha256 };
     }
     const config = writeCanonical(configPath, {
-      schemaVersion: 1,
+      schemaVersion: 2,
       scope: contract.ADAPTER_CONFIG_SCOPE,
       gate: gate.slug,
       target,
@@ -97,7 +99,7 @@ function fixture(t) {
   fs.chmodSync(signingKeyPath, 0o600);
   const rehearsalPath = path.join(root, 'rehearsal.json');
   const rehearsal = writeCanonical(rehearsalPath, {
-    schemaVersion: 1,
+    schemaVersion: 2,
     scope: 'neryth-production-like-staging-rehearsal',
     run: { id: runId },
     source: { sha: sourceSha },
@@ -130,7 +132,7 @@ function fixture(t) {
   };
 }
 
-test('approval v2 binds canonical rehearsal v1 which binds the exact image manifest', (t) => {
+test('approval v2 binds canonical rehearsal v2 which binds the exact image manifest', (t) => {
   const item = fixture(t);
   const result = contract.loadExecutionContract({
     approvalPath: item.approvalPath,
@@ -140,11 +142,90 @@ test('approval v2 binds canonical rehearsal v1 which binds the exact image manif
     environment: {},
   });
   assert.equal(result.approval.value.schemaVersion, 2);
-  assert.equal(result.manifest.value.schemaVersion, 1);
+  assert.equal(result.manifest.value.schemaVersion, 2);
   assert.equal(result.image.path, item.imagePath);
   assert.equal(result.adapters.length, 8);
   assert.equal(result.target.environment, 'staging');
   assert.deepEqual(result.adapters[0].config.value.target, result.target);
+});
+
+test('legacy rehearsal manifest v1 and adapter config v1 are rejected on the execution path', (t) => {
+  for (const legacy of ['manifest', 'config']) {
+    const item = fixture(t);
+    const manifest = JSON.parse(fs.readFileSync(item.rehearsalPath, 'utf8'));
+    if (legacy === 'manifest') {
+      manifest.schemaVersion = 1;
+    } else {
+      const configPath = manifest.adapters.backupRestore.configPath;
+      const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      config.schemaVersion = 1;
+      manifest.adapters.backupRestore.configSha256 = writeCanonical(configPath, config).sha256;
+    }
+    const manifestBinding = writeCanonical(item.rehearsalPath, manifest);
+    const approval = JSON.parse(fs.readFileSync(item.approvalPath, 'utf8'));
+    approval.rehearsalManifestSha256 = manifestBinding.sha256;
+    writeCanonical(item.approvalPath, approval);
+
+    assert.throws(() => contract.loadExecutionContract({
+      approvalPath: item.approvalPath,
+      rehearsalManifestPath: item.rehearsalPath,
+      expectedSha: item.sourceSha,
+      runId: item.runId,
+      environment: {},
+    }), /schemaVersion|schema|v2/i, legacy);
+  }
+});
+
+test('target uses the exact ordered v2 provider scope schema', (t) => {
+  const item = fixture(t);
+  assert.deepEqual(Object.keys(item.target), [
+    'environment', 'hostname', 'targetIp', 'stateDirectory', 'composeProject',
+    'cloudflareParentZone', 'sentryOrganization', 'sentryProject',
+  ]);
+  assert.doesNotThrow(() => contract.validateTarget(item.target));
+
+  const reordered = {
+    hostname: item.target.hostname,
+    environment: item.target.environment,
+    targetIp: item.target.targetIp,
+    stateDirectory: item.target.stateDirectory,
+    composeProject: item.target.composeProject,
+    cloudflareParentZone: item.target.cloudflareParentZone,
+    sentryOrganization: item.target.sentryOrganization,
+    sentryProject: item.target.sentryProject,
+  };
+  assert.throws(() => contract.validateTarget(reordered), /exact schema/i);
+});
+
+test('hostname must be a strict staging child of the exact Cloudflare parent zone', (t) => {
+  const item = fixture(t);
+  for (const target of [
+    { ...item.target, hostname: item.target.cloudflareParentZone },
+    { ...item.target, hostname: 'api.staging.evil-example.invalid' },
+    { ...item.target, cloudflareParentZone: '*.example.invalid' },
+  ]) {
+    assert.throws(
+      () => contract.validateTarget(target),
+      /hostname|parent zone|strict staging child/i,
+      JSON.stringify(target),
+    );
+  }
+});
+
+test('Sentry organization is canonical and the project is staging-only', (t) => {
+  const item = fixture(t);
+  for (const [field, value] of [
+    ['sentryOrganization', 'Neryth'],
+    ['sentryOrganization', 'https://sentry.io/neryth'],
+    ['sentryProject', 'neryth'],
+    ['sentryProject', 'neryth-production'],
+  ]) {
+    assert.throws(
+      () => contract.validateTarget({ ...item.target, [field]: value }),
+      /Sentry|staging|project|organization/i,
+      `${field}=${value}`,
+    );
+  }
 });
 
 test('every adapter config independently repeats the exact authoritative target descriptor', (t) => {
@@ -167,6 +248,36 @@ test('every adapter config independently repeats the exact authoritative target 
     runId: item.runId,
     environment: {},
   }), /failed-deploy.*target descriptor.*rehearsal manifest/i);
+});
+
+test('every v2 provider selector participates in exact manifest-config target parity', (t) => {
+  const alternateValues = {
+    cloudflareParentZone: 'attacker.invalid',
+    sentryOrganization: 'attacker-org',
+    sentryProject: 'attacker-staging',
+  };
+  for (const [field, value] of Object.entries(alternateValues)) {
+    const item = fixture(t);
+    const manifest = JSON.parse(fs.readFileSync(item.rehearsalPath, 'utf8'));
+    const configPath = manifest.adapters.cloudflareWaf.configPath;
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    config.target[field] = value;
+    if (field === 'cloudflareParentZone') config.target.hostname = 'api.staging.attacker.invalid';
+    const updatedConfig = writeCanonical(configPath, config);
+    manifest.adapters.cloudflareWaf.configSha256 = updatedConfig.sha256;
+    const updatedManifest = writeCanonical(item.rehearsalPath, manifest);
+    const approval = JSON.parse(fs.readFileSync(item.approvalPath, 'utf8'));
+    approval.rehearsalManifestSha256 = updatedManifest.sha256;
+    writeCanonical(item.approvalPath, approval);
+
+    assert.throws(() => contract.loadExecutionContract({
+      approvalPath: item.approvalPath,
+      rehearsalManifestPath: item.rehearsalPath,
+      expectedSha: item.sourceSha,
+      runId: item.runId,
+      environment: {},
+    }), /cloudflare-waf.*target descriptor.*rehearsal manifest/i, field);
+  }
 });
 
 test('adapter inputs use a gate-specific credential-only allowlist with bound files', (t) => {
@@ -346,7 +457,8 @@ test('production-like target aliases and the production IP are rejected from the
     ['hostname', 'app.neryth.com'],
     ['targetIp', '86.105.4.3'],
     ['composeProject', 'neryth-production'],
-    ['cloudflareZone', 'production-zone'],
+    ['cloudflareParentZone', 'https://example.invalid'],
+    ['sentryProject', 'neryth-production'],
   ]) {
     const item = fixture(t);
     const manifest = JSON.parse(fs.readFileSync(item.rehearsalPath, 'utf8'));

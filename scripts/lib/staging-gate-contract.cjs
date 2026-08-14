@@ -72,7 +72,7 @@ const GATE_DEFINITIONS = Object.freeze([
   }),
   Object.freeze({
     key: 'cloudflareWaf', slug: 'cloudflare-waf', inputKeys: Object.freeze(['cloudflareCredential']), assertions: Object.freeze([
-      'stagingZoneVerified', 'challengeVerified', 'blockVerified', 'allowVerified', 'rawResponseExcluded',
+      'hostnameScopedWafVerified', 'challengeVerified', 'blockVerified', 'allowVerified', 'rawResponseExcluded',
     ]),
   }),
 ]);
@@ -82,7 +82,8 @@ const FORBIDDEN_AMBIENT_SEGMENTS = new Set([
 ]);
 const DUPLICATE_TARGET_SELECTOR_FIELDS = new Set([
   'target', 'environment', 'hostname', 'host', 'targetip', 'ip', 'ipv4', 'ipv6',
-  'statedirectory', 'composeproject', 'cloudflarezone', 'zone', 'zoneid', 'url',
+  'statedirectory', 'composeproject', 'cloudflareparentzone', 'sentryorganization',
+  'sentryproject', 'zone', 'zoneid', 'url',
   'uri', 'endpoint', 'origin', 'baseurl', 'address', 'databaseurl', 'databasedsn',
   'connectionstring',
 ]);
@@ -301,7 +302,8 @@ function validateProspectiveCanonicalDirectory(directory, label) {
 
 function validateTarget(target) {
   invariant(hasExactKeys(target, [
-    'environment', 'hostname', 'targetIp', 'stateDirectory', 'composeProject', 'cloudflareZone',
+    'environment', 'hostname', 'targetIp', 'stateDirectory', 'composeProject', 'cloudflareParentZone',
+    'sentryOrganization', 'sentryProject',
   ]), 'rehearsal target must use the exact schema');
   invariant(target.environment === 'staging', 'rehearsal target must be staging');
   const hostname = target.hostname;
@@ -314,6 +316,18 @@ function validateTarget(target) {
       && hostname.split('.').some((label) => label === 'staging' || label.startsWith('staging-'))
       && !['neryth.com', 'app.neryth.com', 'admin.neryth.com'].includes(hostname),
     'rehearsal target hostname must be a strict staging FQDN',
+  );
+  invariant(
+    typeof target.cloudflareParentZone === 'string'
+      && target.cloudflareParentZone.length <= 253
+      && target.cloudflareParentZone === target.cloudflareParentZone.toLowerCase()
+      && target.cloudflareParentZone.includes('.')
+      && target.cloudflareParentZone.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)),
+    'rehearsal Cloudflare parent zone must be a canonical FQDN',
+  );
+  invariant(
+    hostname.endsWith(`.${target.cloudflareParentZone}`),
+    'rehearsal target hostname must be a strict staging child of the Cloudflare parent zone',
   );
   const ipVersion = typeof target.targetIp === 'string' ? net.isIP(target.targetIp) : 0;
   invariant(ipVersion !== 0, 'rehearsal target IP must be a literal address');
@@ -347,11 +361,16 @@ function validateTarget(target) {
     'rehearsal Compose project must be staging-only',
   );
   invariant(
-    typeof target.cloudflareZone === 'string'
-      && /^[a-z0-9][a-z0-9_-]{0,127}$/.test(target.cloudflareZone)
-      && target.cloudflareZone.includes('staging')
-      && !/prod(?:uction)?/i.test(target.cloudflareZone),
-    'rehearsal Cloudflare zone must be staging-only',
+    typeof target.sentryOrganization === 'string'
+      && /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(target.sentryOrganization),
+    'rehearsal Sentry organization must be a canonical slug',
+  );
+  invariant(
+    typeof target.sentryProject === 'string'
+      && /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(target.sentryProject)
+      && target.sentryProject.split('-').includes('staging')
+      && !/(?:^|-)prod(?:uction)?(?:-|$)/.test(target.sentryProject),
+    'rehearsal Sentry project must be staging-only',
   );
   return Object.freeze({ ...target, stateDirectory });
 }
@@ -381,7 +400,7 @@ function validateAdapterConfig(value, definition, manifestTarget) {
     'schemaVersion', 'scope', 'gate', 'target', 'inputs',
   ]), `${definition.slug} config must use the exact adapter config schema`);
   invariant(
-    value.schemaVersion === 1 && value.scope === ADAPTER_CONFIG_SCOPE,
+    value.schemaVersion === 2 && value.scope === ADAPTER_CONFIG_SCOPE,
     `${definition.slug} config schemaVersion or scope is invalid`,
   );
   invariant(value.gate === definition.slug, `${definition.slug} config gate binding is invalid`);
@@ -499,8 +518,8 @@ function validateApproval(value, { expectedSha, runId, rehearsalSha256 }) {
 function validateManifestShape(value, { expectedSha, runId }) {
   invariant(hasExactKeys(value, [
     'schemaVersion', 'scope', 'run', 'source', 'image', 'target', 'adapters', 'signing',
-  ]), 'rehearsal manifest must use the exact v1 schema');
-  invariant(value.schemaVersion === 1 && value.scope === REHEARSAL_SCOPE, 'rehearsal manifest schemaVersion or scope is invalid');
+  ]), 'rehearsal manifest must use the exact v2 schema');
+  invariant(value.schemaVersion === 2 && value.scope === REHEARSAL_SCOPE, 'rehearsal manifest schemaVersion or scope is invalid');
   invariant(hasExactKeys(value.run, ['id']) && value.run.id === runId, 'rehearsal manifest run binding is invalid');
   invariant(hasExactKeys(value.source, ['sha']) && value.source.sha === expectedSha, 'rehearsal manifest source binding is invalid');
   invariant(hasExactKeys(value.image, ['manifestPath', 'manifestSha256']) && path.isAbsolute(value.image.manifestPath) && HEX_64.test(value.image.manifestSha256), 'rehearsal manifest image binding is invalid');

@@ -26,7 +26,8 @@ const GATE_RESULT_KEYS = ['status', 'evidenceSha256'];
 const CLEANUP_KEYS = ['ephemeralResourcesZero', 'stagingTestDataRemoved', 'providerFixturesRevoked'];
 const MANIFEST_KEYS = ['schemaVersion', 'scope', 'run', 'source', 'image', 'target', 'adapters', 'signing'];
 const MANIFEST_TARGET_KEYS = [
-  'environment', 'hostname', 'targetIp', 'stateDirectory', 'composeProject', 'cloudflareZone',
+  'environment', 'hostname', 'targetIp', 'stateDirectory', 'composeProject', 'cloudflareParentZone',
+  'sentryOrganization', 'sentryProject',
 ];
 const ADAPTER_BINDING_KEYS = ['executablePath', 'executableSha256', 'configPath', 'configSha256'];
 const APPROVAL_KEYS = [
@@ -156,6 +157,18 @@ function validateManifestTarget(target, receiptTarget) {
       && !['neryth.com', 'app.neryth.com', 'admin.neryth.com'].includes(target.hostname),
     'rehearsal manifest hostname must be staging-only',
   );
+  invariant(
+    typeof target.cloudflareParentZone === 'string'
+      && target.cloudflareParentZone.length <= 253
+      && target.cloudflareParentZone === target.cloudflareParentZone.toLowerCase()
+      && target.cloudflareParentZone.includes('.')
+      && target.cloudflareParentZone.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)),
+    'rehearsal manifest Cloudflare parent zone must be a canonical FQDN',
+  );
+  invariant(
+    target.hostname.endsWith(`.${target.cloudflareParentZone}`),
+    'rehearsal manifest hostname must be a strict staging child of the Cloudflare parent zone',
+  );
   invariant(sha256(Buffer.from(target.hostname, 'utf8')) === receiptTarget.hostnameSha256, 'rehearsal target hostname hash does not match receipt');
   invariant(target.composeProject === receiptTarget.composeProject, 'rehearsal target Compose project does not match receipt');
   invariant(
@@ -188,17 +201,22 @@ function validateManifestTarget(target, receiptTarget) {
     'rehearsal manifest state directory must be canonical and staging-only',
   );
   invariant(
-    typeof target.cloudflareZone === 'string'
-      && /^[a-z0-9][a-z0-9_-]{0,127}$/.test(target.cloudflareZone)
-      && target.cloudflareZone.includes('staging')
-      && !/prod(?:uction)?/i.test(target.cloudflareZone),
-    'rehearsal manifest Cloudflare zone must be staging-only',
+    typeof target.sentryOrganization === 'string'
+      && /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(target.sentryOrganization),
+    'rehearsal manifest Sentry organization must be a canonical slug',
+  );
+  invariant(
+    typeof target.sentryProject === 'string'
+      && /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(target.sentryProject)
+      && target.sentryProject.split('-').includes('staging')
+      && !/(?:^|-)prod(?:uction)?(?:-|$)/.test(target.sentryProject),
+    'rehearsal manifest Sentry project must be staging-only',
   );
 }
 
 function validateRehearsalManifest(manifest, { receipt, imageManifestSha256 }) {
-  invariant(hasExactKeys(manifest, MANIFEST_KEYS), 'rehearsal manifest must use the exact v1 schema');
-  invariant(manifest.schemaVersion === 1 && manifest.scope === REHEARSAL_SCOPE, 'rehearsal manifest schemaVersion or scope is invalid');
+  invariant(hasExactKeys(manifest, MANIFEST_KEYS), 'rehearsal manifest must use the exact v2 schema');
+  invariant(manifest.schemaVersion === 2 && manifest.scope === REHEARSAL_SCOPE, 'rehearsal manifest schemaVersion or scope is invalid');
   invariant(hasExactKeys(manifest.run, ['id']) && manifest.run.id === receipt.runId, 'rehearsal manifest run binding is invalid');
   invariant(hasExactKeys(manifest.source, ['sha']) && manifest.source.sha === receipt.sourceSha, 'rehearsal manifest source binding is invalid');
   invariant(

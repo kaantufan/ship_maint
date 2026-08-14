@@ -100,6 +100,27 @@ test('all eight gates require exact semantic assertions and cleanup, not exit ze
   }
 });
 
+test('Cloudflare WAF evidence is bound to the exact hostname instead of a whole staging zone', () => {
+  const definition = contract.GATE_DEFINITIONS.find((gate) => gate.key === 'cloudflareWaf');
+  assert.deepEqual(definition.assertions, [
+    'hostnameScopedWafVerified', 'challengeVerified', 'blockVerified', 'allowVerified',
+    'rawResponseExcluded',
+  ]);
+  const legacy = baseEvidence(definition);
+  delete legacy.assertions.hostnameScopedWafVerified;
+  legacy.assertions.stagingZoneVerified = true;
+  assert.throws(() => runtime.validateAdapterEvidence(legacy, {
+    definition,
+    runId: legacy.runId,
+    sourceSha: legacy.sourceSha,
+    rehearsalManifestSha256: legacy.rehearsalManifestSha256,
+    imageManifestSha256: legacy.imageManifestSha256,
+    adapterExecutableSha256: legacy.adapterExecutableSha256,
+    adapterConfigSha256: legacy.adapterConfigSha256,
+    targetSha256: legacy.targetSha256,
+  }), /assertion|schema|semantic/i);
+});
+
 test('adapter evidence recursively rejects raw URL, hostname, IP, ID, body, token, DSN and secret fields', () => {
   const definition = contract.GATE_DEFINITIONS[0];
   for (const field of ['url', 'hostname', 'ip', 'zoneId', 'body', 'accessToken', 'dsn', 'credential', 'secret']) {
