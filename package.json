@@ -28,6 +28,7 @@
     "check:raw-sql": "node backend/scripts/check-raw-sql-scope.cjs",
     "check:upsert": "node backend/scripts/check-upsert-scope.cjs",
     "check:api-contract": "node scripts/check-api-contract.cjs",
+    "check:ci-supply-chain": "node --test scripts/ci-supply-chain.contract.test.cjs",
     "check:document-scan-authority": "node scripts/check-document-scan-writer-authority.cjs",
     "test:document-malware-ops": "node --test scripts/document-malware-scanner-ops.test.cjs scripts/check-document-scan-writer-authority.test.cjs",
     "check:page-identity": "node scripts/check-authenticated-page-identity.cjs",

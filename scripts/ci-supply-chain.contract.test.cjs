@@ -1,0 +1,51 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+
+const root = path.resolve(__dirname, '..');
+const workflowPath = path.join(root, '.github', 'workflows', 'ci.yml');
+const dependabotPath = path.join(root, '.github', 'dependabot.yml');
+const workflow = fs.readFileSync(workflowPath, 'utf8');
+
+test('CI grants read-only repository permissions and pins every action and service image', () => {
+    assert.match(workflow, /\npermissions:\n {2}contents: read\n/);
+    const uses = [...workflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)(?:\s+#.*)?$/gm)]
+        .map((match) => match[1]);
+    const allowed = new Set([
+        'actions/checkout@11d5960a326750d5838078e36cf38b85af677262',
+        'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020',
+        'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
+        'aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25',
+        'grafana/setup-k6-action@70839b2df2ef373adf890a6ce75653774378bffc',
+    ]);
+    assert.ok(uses.length >= 10, 'expected the complete CI action inventory');
+    for (const action of uses) {
+        assert.match(action, /^[^@]+@[0-9a-f]{40}$/, `mutable action reference: ${action}`);
+        assert.ok(allowed.has(action), `unreviewed action identity: ${action}`);
+    }
+    assert.match(
+        workflow,
+        /image:\s*pgvector\/pgvector:0\.8\.1-pg16@sha256:[0-9a-f]{64}/,
+    );
+    assert.doesNotMatch(workflow, /aquasecurity\/trivy-action@(master|main|v?\d)/);
+    const checkoutCount = uses.filter((action) => action.startsWith('actions/checkout@')).length;
+    const nonPersistentCheckoutCount = (workflow.match(/persist-credentials:\s*false/g) || []).length;
+    assert.equal(nonPersistentCheckoutCount, checkoutCount, 'every checkout must remove its persisted token');
+    assert.doesNotMatch(workflow, /persist-credentials:\s*true/);
+});
+
+test('CI executes the reconciliation lease contract on its own disposable database', () => {
+    assert.match(workflow, /neryth_mobile_attachment_trigger_reconcile_ci/);
+    assert.match(workflow, /RUN_DOCUMENT_MALWARE_RECONCILIATION_POSTGRES:\s*['"]?1['"]?/);
+    assert.match(workflow, /NERYTH_DOCUMENT_MALWARE_RECONCILIATION_TEST_DATABASE_URL:/);
+});
+
+test('Dependabot tracks immutable GitHub Action updates', () => {
+    const dependabot = fs.readFileSync(dependabotPath, 'utf8');
+    assert.match(dependabot, /package-ecosystem:\s*["']github-actions["']/);
+    assert.match(dependabot, /directory:\s*["']\/["']/);
+    assert.match(dependabot, /interval:\s*["']weekly["']/);
+});
