@@ -1,5 +1,6 @@
 import { UserRole } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import multer from 'multer';
 import { InvalidManualFileError } from '../services/manualFileValidation';
 import { createMockReq } from '../__tests__/helpers';
 
@@ -1090,6 +1091,20 @@ describe('manual authenticated media containment', () => {
             error: { code: 'MANUAL_FILE_INVALID', message: 'declaration mismatch' },
         });
         expect(invalidNext).not.toHaveBeenCalled();
+
+        const oversizedRes = response();
+        errorMiddleware(new multer.MulterError('LIMIT_FILE_SIZE'), {}, oversizedRes, vi.fn());
+        expect(oversizedRes.statusCode).toBe(413);
+        expect(oversizedRes.body).toEqual({
+            error: { code: 'MANUAL_FILE_TOO_LARGE', message: 'File must be 10 MB or smaller' },
+        });
+
+        const malformedRes = response();
+        errorMiddleware(new Error('unexpected multipart failure'), {}, malformedRes, vi.fn());
+        expect(malformedRes.statusCode).toBe(400);
+        expect(malformedRes.body).toEqual({
+            error: { code: 'MANUAL_UPLOAD_INVALID', message: 'Invalid manual upload' },
+        });
 
         const emptyRes = response();
         const emptyNext = vi.fn();

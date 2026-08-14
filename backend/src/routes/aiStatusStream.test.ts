@@ -74,6 +74,8 @@ vi.mock('../config/logger', () => ({ default: mockLogger }));
 vi.mock('express-rate-limit', () => ({ default: mockRateLimit }));
 
 import aiRouter from './ai';
+import { ForbiddenError } from '../utils/errors';
+import { WorkOrderCopilotError } from '../services/ai/workOrderCopilotService';
 
 function routeHandler(method: 'delete' | 'get' | 'post', path: string) {
   const layer = (aiRouter as any).stack.find(
@@ -379,6 +381,76 @@ describe('AI status and streaming route hardening', () => {
     expect(mockChat).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [{ message: 42, chatbotType: 'HELP' }, 'message is required and must be a string'],
+    [{ message: 'x'.repeat(4001), chatbotType: 'HELP' }, 'message must be 4000 characters or less'],
+    [{ message: 'Question?', chatbotType: 'UNKNOWN' }, 'chatbotType must be one of: HELP, MANUAL, MAINTENANCE'],
+  ])('rejects malformed non-streaming chat before facility or provider work', async (body, message) => {
+    const res = jsonResponse();
+
+    await routeHandler('post', '/chat')(request(body), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ error: { code: 'INVALID_INPUT', message } });
+    expect(mockAssertFacilityAccess).not.toHaveBeenCalled();
+    expect(mockChat).not.toHaveBeenCalled();
+  });
+
+  it('maps chat authorization, quota, and opaque provider failures to stable error contracts', async () => {
+    for (const [error, statusCode, code] of [
+      [new ForbiddenError('AI access denied'), 403, 'FORBIDDEN'],
+      [new Error('AI_QUOTA_UNAVAILABLE'), 503, 'AI_QUOTA_CHECK_FAILED'],
+      [new Error('upstream secret'), 500, 'AI_CHAT_ERROR'],
+    ] as const) {
+      mockChat.mockRejectedValueOnce(error);
+      const res = jsonResponse();
+
+      await routeHandler('post', '/chat')(
+        request({ message: 'Question?', chatbotType: 'HELP' }),
+        res,
+      );
+
+      expect(res.statusCode).toBe(statusCode);
+      expect(res.body.error.code).toBe(code);
+    }
+  });
+
+  it('validates work-order identity and size before lookup', async () => {
+    for (const body of [
+      { message: 'Question?' },
+      { workOrderId: 'work-order-1', message: 'x'.repeat(4001) },
+    ]) {
+      const res = jsonResponse();
+      await routeHandler('post', '/work-order-copilot')(request(body), res);
+      expect(res.statusCode).toBe(400);
+    }
+    expect(mockResolveWorkOrderCopilotFacility).not.toHaveBeenCalled();
+  });
+
+  it('preserves scoped copilot failures and hides unexpected service failures', async () => {
+    mockResolveWorkOrderCopilotFacility
+      .mockRejectedValueOnce(new WorkOrderCopilotError(404, 'WORK_ORDER_NOT_FOUND', 'Work order not found'))
+      .mockRejectedValueOnce(new Error('database secret'));
+
+    const scoped = jsonResponse();
+    await routeHandler('post', '/work-order-copilot')(
+      request({ workOrderId: 'missing', message: 'Question?' }),
+      scoped,
+    );
+    expect(scoped.statusCode).toBe(404);
+    expect(scoped.body).toEqual({
+      error: { code: 'WORK_ORDER_NOT_FOUND', message: 'Work order not found' },
+    });
+
+    const opaque = jsonResponse();
+    await routeHandler('post', '/work-order-copilot')(
+      request({ workOrderId: 'work-order-1', message: 'Question?' }),
+      opaque,
+    );
+    expect(opaque.statusCode).toBe(500);
+    expect(opaque.body.error.code).toBe('AI_WORK_ORDER_COPILOT_ERROR');
+  });
+
   it('forwards only an accepted System KB language to the chat service', async () => {
     mockChat.mockResolvedValue({
       content: 'Cited system guidance.',
@@ -443,6 +515,61 @@ describe('AI status and streaming route hardening', () => {
       expect(mockAssertAiQuotaAvailable).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    { message: '', chatbotType: 'HELP' },
+    { message: 'Question?', chatbotType: 'UNKNOWN' },
+  ])('rejects malformed streaming chat before quota reservation', async body => {
+    const res = streamResponse();
+    await routeHandler('post', '/chat/stream')(request(body), res);
+    expect(res.statusCode).toBe(400);
+    expect(mockAssertAiQuotaAvailable).not.toHaveBeenCalled();
+  });
+
+  it('maps streaming quota authorization and availability failures before SSE starts', async () => {
+    mockAssertAiQuotaAvailable
+      .mockRejectedValueOnce(new ForbiddenError('AI access denied'))
+      .mockRejectedValueOnce(new Error('quota database unavailable'));
+
+    const forbidden = streamResponse();
+    await routeHandler('post', '/chat/stream')(
+      request({ message: 'Question?', chatbotType: 'HELP' }),
+      forbidden,
+    );
+    expect(forbidden.statusCode).toBe(403);
+    expect(forbidden.body.error.code).toBe('FORBIDDEN');
+
+    const unavailable = streamResponse();
+    await routeHandler('post', '/chat/stream')(
+      request({ message: 'Question?', chatbotType: 'HELP' }),
+      unavailable,
+    );
+    expect(unavailable.statusCode).toBe(503);
+    expect(unavailable.body.error.code).toBe('AI_QUOTA_CHECK_FAILED');
+    expect(mockStreamChat).not.toHaveBeenCalled();
+  });
+
+  it('emits a bounded SSE error after the provider stream fails post-header', async () => {
+    mockStreamChat.mockImplementation(async function* () {
+      yield { content: 'first', done: false };
+      throw new Error('provider secret');
+    });
+    const res = streamResponse();
+
+    await routeHandler('post', '/chat/stream')(
+      request({ message: 'Question?', chatbotType: 'HELP' }),
+      res,
+    );
+
+    const output = res.write.mock.calls.flat().join('');
+    expect(output).toContain('event: error');
+    expect(output).toContain('Stream failed');
+    expect(output).not.toContain('provider secret');
+    expect(mockLogger.error).toHaveBeenCalledWith('AI stream failed', {
+      companyId: 'company-1',
+      event: 'AI_CHAT_STREAM_ROUTE_FAILED',
+    });
+  });
 
   it('rejects facility-less evidence-bound chat before service or quota work', async () => {
     for (const path of ['/chat', '/chat/stream'] as const) {

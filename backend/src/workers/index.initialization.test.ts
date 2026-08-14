@@ -43,9 +43,14 @@ vi.mock('./documentMalwareReconciliationRuntime', () => ({
 
 import {
     ACTIVE_WORKER_QUEUE_NAMES,
+    areWorkersInitialized,
     gracefulShutdown,
+    getWorker,
+    getWorkersHealth,
     initializeWorkers,
     markWorkerQuiescedReadiness,
+    pauseAllWorkers,
+    resumeAllWorkers,
     WORKER_READY_FILE,
 } from './index';
 
@@ -89,10 +94,18 @@ describe('worker registry initialization', () => {
 
     it('starts and stops every active worker exactly once when Redis is available', async () => {
         const actualQueues = await vi.importActual<typeof import('../queues')>('../queues');
-        const documentWorker = { run: vi.fn(), close: vi.fn().mockResolvedValue(undefined) };
-        const malwareWorker = { run: vi.fn(), close: vi.fn().mockResolvedValue(undefined) };
-        const predictionWorker = { run: vi.fn(), close: vi.fn().mockResolvedValue(undefined) };
-        const pdfWorker = { run: vi.fn(), close: vi.fn().mockResolvedValue(undefined) };
+        const worker = () => ({
+            run: vi.fn(),
+            close: vi.fn().mockResolvedValue(undefined),
+            pause: vi.fn().mockResolvedValue(undefined),
+            resume: vi.fn().mockResolvedValue(undefined),
+            isRunning: vi.fn().mockReturnValue(true),
+            opts: { concurrency: 2 },
+        });
+        const documentWorker = worker();
+        const malwareWorker = worker();
+        const predictionWorker = worker();
+        const pdfWorker = worker();
         mocks.redisAvailable.mockReturnValue(true);
         mocks.createDocumentWorker.mockReturnValue(documentWorker);
         mocks.createDocumentMalwareScanWorker.mockReturnValue(malwareWorker);
@@ -116,6 +129,22 @@ describe('worker registry initialization', () => {
         expect(predictionWorker.run).toHaveBeenCalledTimes(1);
         expect(pdfWorker.run).toHaveBeenCalledTimes(1);
         expect(mocks.startReconciliation).toHaveBeenCalledOnce();
+        expect(areWorkersInitialized()).toBe(true);
+        expect(getWorker(actualQueues.QUEUE_NAMES.DOCUMENT_MALWARE_SCAN)).toBe(malwareWorker);
+
+        await expect(getWorkersHealth()).resolves.toEqual(ACTIVE_WORKER_QUEUE_NAMES.map((name) => ({
+            name,
+            isRunning: true,
+            concurrency: 2,
+            processed: 0,
+            failed: 0,
+        })));
+        await pauseAllWorkers();
+        await resumeAllWorkers();
+        for (const activeWorker of [documentWorker, malwareWorker, predictionWorker, pdfWorker]) {
+            expect(activeWorker.pause).toHaveBeenCalledOnce();
+            expect(activeWorker.resume).toHaveBeenCalledOnce();
+        }
 
         await gracefulShutdown(100);
 
@@ -124,5 +153,59 @@ describe('worker registry initialization', () => {
         expect(malwareWorker.close).toHaveBeenCalledTimes(1);
         expect(predictionWorker.close).toHaveBeenCalledTimes(1);
         expect(pdfWorker.close).toHaveBeenCalledTimes(1);
+        expect(areWorkersInitialized()).toBe(false);
+    });
+
+    it('keeps maintenance operations best-effort and reports degraded health when one worker throws', async () => {
+        const healthy = {
+            run: vi.fn(), close: vi.fn().mockResolvedValue(undefined),
+            pause: vi.fn().mockResolvedValue(undefined), resume: vi.fn().mockResolvedValue(undefined),
+            isRunning: vi.fn().mockReturnValue(true), opts: {},
+        };
+        const degraded = {
+            run: vi.fn(), close: vi.fn().mockResolvedValue(undefined),
+            pause: vi.fn().mockRejectedValue(new Error('pause failed')),
+            resume: vi.fn().mockRejectedValue(new Error('resume failed')),
+            isRunning: vi.fn(() => { throw new Error('health failed'); }), opts: { concurrency: 9 },
+        };
+        mocks.redisAvailable.mockReturnValue(true);
+        mocks.createDocumentWorker.mockReturnValue(healthy);
+        mocks.createDocumentMalwareScanWorker.mockReturnValue(degraded);
+        mocks.createPredictionWorker.mockReturnValue(healthy);
+        mocks.createPDFWorker.mockReturnValue(healthy);
+
+        await initializeWorkers();
+        const health = await getWorkersHealth();
+        expect(health).toContainEqual({
+            name: 'document-malware-scan',
+            isRunning: false,
+            concurrency: 0,
+            processed: 0,
+            failed: 0,
+        });
+
+        await expect(pauseAllWorkers()).resolves.toBeUndefined();
+        await expect(resumeAllWorkers()).resolves.toBeUndefined();
+        expect(mocks.logger.error).toHaveBeenCalledWith(
+            'Failed to pause worker document-malware-scan',
+            { error: expect.any(Error) },
+        );
+        expect(mocks.logger.error).toHaveBeenCalledWith(
+            'Failed to resume worker document-malware-scan',
+            { error: expect.any(Error) },
+        );
+
+        await gracefulShutdown(100);
+    });
+
+    it('logs and rethrows worker construction failures', async () => {
+        const constructionError = new Error('worker construction failed');
+        mocks.redisAvailable.mockReturnValue(true);
+        mocks.createDocumentWorker.mockImplementationOnce(() => { throw constructionError; });
+
+        await expect(initializeWorkers()).rejects.toThrow(constructionError);
+        expect(mocks.logger.error).toHaveBeenCalledWith('Failed to initialize workers', {
+            error: constructionError,
+        });
     });
 });

@@ -213,22 +213,75 @@ describe('worker readiness heartbeat', () => {
 });
 
 describe('dedicated worker process lifecycle', () => {
-    it('captures an unhandled rejection through the registered process handler', () => {
-        const handlers = new Map<string, (...args: unknown[]) => void>();
+    it('drains on a normal shutdown signal and exits zero', async () => {
+        const handlers = new Map<string, (...args: unknown[]) => unknown>();
         telemetryMocks.captureException.mockClear();
+        telemetryMocks.flushSentry.mockClear();
         const processOn = vi.spyOn(process, 'on').mockImplementation((event, listener) => {
-            handlers.set(String(event), listener as (...args: unknown[]) => void);
+            handlers.set(String(event), listener as (...args: unknown[]) => unknown);
             return process;
         });
+        const processExit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+
+        setupGracefulShutdown();
+        handlers.get('SIGTERM')?.();
+        await vi.waitFor(() => expect(processExit).toHaveBeenCalledWith(0));
+
+        expect(telemetryMocks.captureException).not.toHaveBeenCalled();
+        expect(telemetryMocks.flushSentry).toHaveBeenCalledOnce();
+        processExit.mockRestore();
+        processOn.mockRestore();
+    });
+
+    it('captures an unhandled rejection, drains dependencies, and exits non-zero', async () => {
+        const handlers = new Map<string, (...args: unknown[]) => unknown>();
+        telemetryMocks.captureException.mockClear();
+        telemetryMocks.flushSentry.mockClear();
+        const processOn = vi.spyOn(process, 'on').mockImplementation((event, listener) => {
+            handlers.set(String(event), listener as (...args: unknown[]) => unknown);
+            return process;
+        });
+        const processExit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
         setupGracefulShutdown();
         const rejection = new Error('background task rejected');
         const promise = Promise.resolve();
 
         handlers.get('unhandledRejection')?.(rejection, promise);
+        await vi.waitFor(() => expect(processExit).toHaveBeenCalledWith(1));
 
         expect(telemetryMocks.captureException).toHaveBeenCalledWith(rejection, {
             component: 'worker-process',
         });
+        expect(telemetryMocks.flushSentry).toHaveBeenCalledOnce();
+        processExit.mockRestore();
+        processOn.mockRestore();
+    });
+
+    it('captures uncaught exceptions, drains dependencies, and forces a duplicate shutdown signal', async () => {
+        const handlers = new Map<string, (...args: unknown[]) => unknown>();
+        telemetryMocks.captureException.mockClear();
+        telemetryMocks.flushSentry.mockClear();
+        const processOn = vi.spyOn(process, 'on').mockImplementation((event, listener) => {
+            handlers.set(String(event), listener as (...args: unknown[]) => unknown);
+            return process;
+        });
+        const processExit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+        const failure = new Error('uncaught worker failure');
+
+        setupGracefulShutdown();
+        handlers.get('uncaughtException')?.(failure);
+        await vi.waitFor(() => expect(processExit).toHaveBeenCalledWith(1));
+        handlers.get('SIGTERM')?.();
+        await vi.waitFor(() => expect(processExit).toHaveBeenCalledTimes(2));
+
+        expect(telemetryMocks.captureException).toHaveBeenCalledWith(failure, {
+            component: 'worker-process',
+        });
+        expect(telemetryMocks.flushSentry).toHaveBeenCalledOnce();
+        expect(processExit).toHaveBeenNthCalledWith(1, 1);
+        expect(processExit).toHaveBeenNthCalledWith(2, 1);
+
+        processExit.mockRestore();
         processOn.mockRestore();
     });
 

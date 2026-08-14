@@ -78,9 +78,6 @@ export function clearWorkerReadiness(
     try { unlinkFile(WORKER_READY_FILE); } catch { /* already absent */ }
 }
 
-// Graceful shutdown state
-let isShuttingDown = false;
-
 /**
  * Initialize and start all BullMQ workers.
  * If Redis is not available, logs a warning and skips initialization.
@@ -120,10 +117,15 @@ export async function initializeWorkers(): Promise<void> {
  * Setup graceful shutdown handlers for SIGTERM and SIGINT
  */
 export function setupGracefulShutdown(): void {
-    const shutdown = async (signal: string) => {
+    // This state belongs to the one handler set registered by the dedicated
+    // worker entry point. Keeping it inside the registration prevents test or
+    // accidental re-registration state from leaking across handler sets.
+    let isShuttingDown = false;
+
+    const shutdown = async (signal: string, exitCode: 0 | 1) => {
         if (isShuttingDown) {
             logger.warn('Shutdown already in progress, forcing exit...');
-            process.exit(1);
+            return process.exit(1);
         }
 
         isShuttingDown = true;
@@ -140,26 +142,27 @@ export function setupGracefulShutdown(): void {
             await flushSentry();
 
             logger.info('Graceful shutdown completed');
-            process.exit(0);
+            return process.exit(exitCode);
         } catch (error) {
             logger.error('Error during graceful shutdown', { error });
-            process.exit(1);
+            return process.exit(1);
         }
     };
 
-    process.on('SIGTERM', () => shutdown('SIGTERM'));
-    process.on('SIGINT', () => shutdown('SIGINT'));
+    process.on('SIGTERM', () => { void shutdown('SIGTERM', 0); });
+    process.on('SIGINT', () => { void shutdown('SIGINT', 0); });
 
     // Also handle uncaught exceptions
     process.on('uncaughtException', (error) => {
         logger.error('Uncaught exception', { error });
         captureSentryException(error, { component: 'worker-process' });
-        shutdown('uncaughtException');
+        void shutdown('uncaughtException', 1);
     });
 
     process.on('unhandledRejection', (reason, promise) => {
         logger.error('Unhandled rejection', { reason, promise });
         captureSentryException(reason, { component: 'worker-process' });
+        void shutdown('unhandledRejection', 1);
     });
 }
 
