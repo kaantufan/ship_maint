@@ -27,6 +27,7 @@ export function WorkExecutionRunner({
   onQueue,
   inventoryItems = [],
   captureOverride,
+  errorCode,
 }: {
   cachedWork: CachedAssignedWork | null;
   initialDraft?: WorkExecutionDraft | null;
@@ -37,6 +38,7 @@ export function WorkExecutionRunner({
   onProtectPhoto(uri: string): Promise<EvidenceRecord>;
   onQueue(draft: WorkExecutionDraft): Promise<WorkExecutionDraft>;
   captureOverride?(): CameraCapturedPicture | null;
+  errorCode?: string | null;
   inventoryItems?: readonly {
     id: string;
     name: string;
@@ -127,7 +129,9 @@ export function WorkExecutionRunner({
       </View>
     );
   }
-  if (draft.status !== 'LOCAL_DRAFT') return <SyncCenter state={draft.status} />;
+  if (draft.status !== 'LOCAL_DRAFT') {
+    return <SyncCenter {...(errorCode !== undefined ? { errorCode } : {})} state={draft.status} />;
+  }
   if (cameraOpen) {
     return <EvidenceCamera
       {...(captureOverride ? { captureOverride } : {})}

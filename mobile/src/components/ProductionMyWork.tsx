@@ -45,6 +45,7 @@ export function ProductionMyWork() {
           <WorkExecutionRunner
             {...(cameraCaptureOverride ? { captureOverride: cameraCaptureOverride } : {})}
             cachedWork={snapshot.cachedWork}
+            errorCode={snapshot.errorCode}
             initialDraft={snapshot.draft}
             inventoryItems={detail.query.data?.inventoryItems ?? []}
             onCaptureCleanupFailure={async () => { throw new Error('CAPTURE_PLAINTEXT_DELETE_FAILED'); }}

@@ -42,7 +42,7 @@ export function MorePanel() {
 
   return (
     <View style={styles.stack}>
-      {syncState ? <SyncCenter attention={attention} state={syncState} /> : (
+      {syncState ? <SyncCenter attention={attention} errorCode={snapshot.errorCode} state={syncState} /> : (
         <FieldRecordCard detail={t('field.more.noPendingDescription')} status={t('states.saved.label')} testID="sync-center-empty" title={t('workExecution.sync.title')} />
       )}
       <Action label={t('field.more.syncNow')} disabled={!snapshot.online} onError={() => setActionError(true)} onPress={() => runtime.resumeOnline()} testID="sync-now" />

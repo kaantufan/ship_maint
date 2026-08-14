@@ -355,6 +355,16 @@ test('viewer mutation is disabled and receipt truth never equates accepted with 
   expect(receipt.queryByText('Applied')).toBeNull();
 });
 
+test('sync receipt exposes only a bounded stable error code as a non-copy diagnostic marker', () => {
+  const receipt = render(<SyncCenter errorCode="OFFLINE_AUTHORIZATION_CACHE_MISSING" state="QUARANTINED" />);
+  expect(receipt.getByTestId('sync-error-OFFLINE_AUTHORIZATION_CACHE_MISSING')).toBeOnTheScreen();
+  expect(receipt.queryByText('OFFLINE_AUTHORIZATION_CACHE_MISSING')).toBeNull();
+
+  receipt.rerender(<SyncCenter errorCode="token=secret value" state="QUARANTINED" />);
+  expect(receipt.queryByTestId('sync-error-token=secret value')).toBeNull();
+  expect(JSON.stringify(receipt.toJSON())).not.toContain('token=secret value');
+});
+
 test.each(['VIEWER', 'REQUESTER'] as const)('a stale mounted draft exposes no mutation controls after a %s downgrade', (role) => {
   const onDraftChange = jest.fn();
   const onQueue = jest.fn();
