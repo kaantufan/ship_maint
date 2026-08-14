@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
     createDocumentMalwareScanWorker: vi.fn(),
     createPredictionWorker: vi.fn(),
     createPDFWorker: vi.fn(),
+    startReconciliation: vi.fn(),
+    stopReconciliation: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('../queues', () => ({
@@ -33,6 +35,11 @@ vi.mock('./documentWorker', () => ({ createDocumentWorker: mocks.createDocumentW
 vi.mock('./documentMalwareScanWorker', () => ({ createDocumentMalwareScanWorker: mocks.createDocumentMalwareScanWorker }));
 vi.mock('./predictionWorker', () => ({ createPredictionWorker: mocks.createPredictionWorker }));
 vi.mock('./pdfWorker', () => ({ createPDFWorker: mocks.createPDFWorker }));
+vi.mock('./documentMalwareReconciliationRuntime', () => ({
+    assertDocumentMalwareReconciliationHealthy: vi.fn(),
+    startDocumentMalwareReconciliationRuntime: mocks.startReconciliation,
+    stopDocumentMalwareReconciliationRuntime: mocks.stopReconciliation,
+}));
 
 import {
     ACTIVE_WORKER_QUEUE_NAMES,
@@ -108,9 +115,11 @@ describe('worker registry initialization', () => {
         expect(malwareWorker.run).toHaveBeenCalledTimes(1);
         expect(predictionWorker.run).toHaveBeenCalledTimes(1);
         expect(pdfWorker.run).toHaveBeenCalledTimes(1);
+        expect(mocks.startReconciliation).toHaveBeenCalledOnce();
 
         await gracefulShutdown(100);
 
+        expect(mocks.stopReconciliation).toHaveBeenCalledOnce();
         expect(documentWorker.close).toHaveBeenCalledTimes(1);
         expect(malwareWorker.close).toHaveBeenCalledTimes(1);
         expect(predictionWorker.close).toHaveBeenCalledTimes(1);

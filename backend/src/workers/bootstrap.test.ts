@@ -45,6 +45,7 @@ function readinessDependencies(
     return {
         getWorkersHealth: vi.fn().mockResolvedValue(health()),
         areWorkersInitialized: vi.fn().mockReturnValue(true),
+        assertReconciliationHealthy: vi.fn(),
         clearReadiness: vi.fn(),
         writeReadyFile: vi.fn(),
         now: vi.fn().mockReturnValue(1_725_000_000_000),
@@ -192,6 +193,21 @@ describe('worker readiness heartbeat', () => {
         await expect(refreshWorkerReadiness(deps)).rejects.toThrow(message);
 
         expect(deps.clearReadiness).toHaveBeenCalledOnce();
+        expect(deps.writeReadyFile).not.toHaveBeenCalled();
+    });
+
+    it('fails readiness before publication when reconciliation is unhealthy', async () => {
+        const deps = readinessDependencies({
+            assertReconciliationHealthy: vi.fn(() => {
+                throw new Error('DOCUMENT_MALWARE_RECONCILIATION_UNHEALTHY');
+            }),
+        });
+
+        await expect(refreshWorkerReadiness(deps)).rejects.toThrow(
+            'DOCUMENT_MALWARE_RECONCILIATION_UNHEALTHY',
+        );
+        expect(deps.clearReadiness).toHaveBeenCalledOnce();
+        expect(deps.getWorkersHealth).not.toHaveBeenCalled();
         expect(deps.writeReadyFile).not.toHaveBeenCalled();
     });
 });

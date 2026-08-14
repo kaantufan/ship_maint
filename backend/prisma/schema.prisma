@@ -1606,6 +1606,25 @@ model Document {
   @@map("documents")
 }
 
+// Platform-owned progress for the resumable legacy document scan/RAG rebuild.
+// Tenant rows remain accessed only through getTenantPrisma; this row stores
+// opaque keyset cursors so a poison document or process restart cannot starve
+// later tenants/documents.
+model DocumentMalwareReconciliationState {
+  id               String   @id @default("singleton")
+  companyCursor    String?
+  documentCursor   String?
+  leaseToken       String?  @db.Uuid
+  leaseExpiresAt   DateTime?
+  cyclesCompleted  Int      @default(0)
+  lastSweepAt      DateTime?
+  lastCompletedAt  DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@map("document_malware_reconciliation_state")
+}
+
 model Photo {
   id        String   @id @default(uuid())
   fileName  String

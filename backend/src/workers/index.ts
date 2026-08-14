@@ -25,6 +25,12 @@ import {
     flushSentry,
     initSentry,
 } from '../config/sentry';
+import {
+    assertDocumentMalwareReconciliationHealthy,
+    resolveDocumentMalwareReconciliationConfig,
+    startDocumentMalwareReconciliationRuntime,
+    stopDocumentMalwareReconciliationRuntime,
+} from './documentMalwareReconciliationRuntime';
 
 // Worker registry
 const workers: Map<string, Worker<any>> = new Map();
@@ -102,6 +108,7 @@ export async function initializeWorkers(): Promise<void> {
             workerCount: workers.size,
             queues: Array.from(workers.keys()),
         });
+        await startDocumentMalwareReconciliationRuntime();
 
     } catch (error) {
         logger.error('Failed to initialize workers', { error });
@@ -165,6 +172,8 @@ export async function gracefulShutdown(
 ): Promise<void> {
     clearReadiness();
     logger.info('Shutting down BullMQ workers...');
+
+    await stopDocumentMalwareReconciliationRuntime();
 
     const shutdownPromises: Promise<void>[] = [];
 
@@ -334,6 +343,7 @@ export async function bootstrapWorkerContainer(
 export interface WorkerReadinessDependencies {
     getWorkersHealth: () => Promise<WorkerHealth[]>;
     areWorkersInitialized: () => boolean;
+    assertReconciliationHealthy: () => void;
     clearReadiness: () => void;
     writeReadyFile: (path: string, value: string, options: { mode: number }) => void;
     now: () => number;
@@ -342,6 +352,7 @@ export interface WorkerReadinessDependencies {
 const defaultReadinessDependencies: WorkerReadinessDependencies = {
     getWorkersHealth,
     areWorkersInitialized,
+    assertReconciliationHealthy: assertDocumentMalwareReconciliationHealthy,
     clearReadiness: clearWorkerReadiness,
     writeReadyFile: (path, value, options) => fs.writeFileSync(path, value, options),
     now: Date.now,
@@ -350,6 +361,12 @@ const defaultReadinessDependencies: WorkerReadinessDependencies = {
 export async function refreshWorkerReadiness(
     dependencies: WorkerReadinessDependencies = defaultReadinessDependencies
 ): Promise<void> {
+    try {
+        dependencies.assertReconciliationHealthy();
+    } catch (error) {
+        dependencies.clearReadiness();
+        throw error;
+    }
     const health = await dependencies.getWorkersHealth();
     const expectedWorkerCount = Object.keys(QUEUE_NAMES).length;
     if (
@@ -391,6 +408,7 @@ const defaultProcessDependencies: WorkerProcessDependencies = {
         validateStorageStartup(process.env);
         getMalwareScannerConfig(process.env);
         getDocumentMalwareStaleAfterMs(process.env);
+        resolveDocumentMalwareReconciliationConfig(process.env);
     },
     isWriteBlocked: isCutoverWriteBlocked,
     bootstrap: bootstrapWorkerContainer,
