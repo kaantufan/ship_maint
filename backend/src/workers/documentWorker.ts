@@ -1,5 +1,6 @@
 import { Worker, Job } from 'bullmq';
 import { Prisma } from '@prisma/client';
+import { createHash } from 'node:crypto';
 import {
     queueConnection,
     DocumentJobData,
@@ -28,6 +29,7 @@ import {
     isDocumentRagEligible,
 } from '../services/ai/documentRagIndexState';
 import { isDocumentMalwareResultTrusted } from '../services/documentMalwareTrust';
+import { MALWARE_SCAN_ERROR_CODES } from '../config/malwareScanner';
 
 // Worker configuration
 const WORKER_CONFIG = {
@@ -106,6 +108,68 @@ async function quarantineUntrustedDocumentRag(
             data: RAG_MALWARE_QUARANTINE_DATA,
         });
         return true;
+    });
+}
+
+async function quarantineStorageHashMismatch(
+    db: ReturnType<typeof getTenantPrisma>,
+    companyId: string,
+    documentId: string,
+    expected: {
+        filePath: string;
+        contentSha256: string;
+        ragAttemptToken: string;
+    },
+): Promise<boolean> {
+    return db.$transaction(async (tx) => {
+        const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+            SELECT "id" FROM "documents"
+            WHERE "id" = ${documentId} AND "companyId" = ${companyId}
+            FOR UPDATE
+        `);
+        if (locked.length !== 1) return true;
+
+        const current = await tx.document.findFirst({
+            where: { id: documentId },
+            include: DOCUMENT_FACILITY_INCLUDE,
+        });
+        if (
+            !current
+            || current.filePath !== expected.filePath
+            || current.contentSha256 !== expected.contentSha256
+            || current.ragAttemptToken !== expected.ragAttemptToken
+            || !isDocumentMalwareResultTrusted(current)
+        ) {
+            return false;
+        }
+
+        await tx.$executeRaw`
+            DELETE FROM document_embeddings
+            WHERE "documentId" = ${documentId} AND "companyId" = ${companyId}
+        `;
+        const invalidated = await tx.document.updateMany({
+            where: {
+                id: documentId,
+                filePath: expected.filePath,
+                contentSha256: expected.contentSha256,
+                ragAttemptToken: expected.ragAttemptToken,
+            },
+            data: {
+                malwareScanStatus: 'NOT_SCANNED',
+                malwareScanErrorCode: MALWARE_SCAN_ERROR_CODES.CONTENT_HASH_MISMATCH,
+                malwareScanAttemptToken: null,
+                malwareScanQueuedAt: null,
+                malwareScanStartedAt: null,
+                malwareScannedAt: null,
+                scannedSha256: null,
+                malwareScannerEngine: null,
+                malwareScannerVersion: null,
+                malwareSignatureVersion: null,
+                malwareScanFindingName: null,
+                ...RAG_MALWARE_QUARANTINE_DATA,
+            },
+        });
+        return invalidated.count === 1;
     });
 }
 
@@ -272,6 +336,10 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
                 processingTimeMs: Date.now() - startTime,
             };
         }
+        const canonicalContentSha256 = document.contentSha256;
+        if (!canonicalContentSha256) {
+            throw new MalwareQuarantineError();
+        }
 
         // Queue payloads are hints only. A delayed or forged job must never
         // override the current canonical document path/type/facility in DB.
@@ -385,6 +453,27 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
         // Download file content
         await job.updateProgress(10);
         const fileContent = await downloadFile(filePath, companyId);
+        const downloadedSha256 = createHash('sha256').update(fileContent).digest('hex');
+        if (downloadedSha256 !== canonicalContentSha256) {
+            const quarantined = await quarantineStorageHashMismatch(
+                db,
+                companyId,
+                documentId,
+                {
+                    filePath,
+                    contentSha256: canonicalContentSha256,
+                    ragAttemptToken: attemptToken,
+                },
+            );
+            if (!quarantined) throw new StaleDocumentAttemptError();
+            return {
+                success: true,
+                documentId,
+                chunksProcessed: 0,
+                embeddingsCreated: 0,
+                processingTimeMs: Date.now() - startTime,
+            };
+        }
 
         // Extract and chunk with physical-page provenance. Provider work is
         // deliberately kept outside the replacement transaction below.

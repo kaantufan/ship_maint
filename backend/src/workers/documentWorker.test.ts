@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 
 const {
     mockGetTenantPrisma,
@@ -129,6 +130,7 @@ function job(
 }
 
 function canonicalDocument(overrides: Record<string, unknown> = {}) {
+    const contentSha256 = createHash('sha256').update('document bytes').digest('hex');
     return {
         id: 'document-1',
         title: 'Canonical manual',
@@ -147,9 +149,9 @@ function canonicalDocument(overrides: Record<string, unknown> = {}) {
         malwareScanStatus: 'CLEAN',
         malwareScanErrorCode: null,
         malwareScannedAt: new Date('2026-08-14T06:00:00.000Z'),
-        contentSha256: 'a'.repeat(64),
+        contentSha256,
         scanFacilityId: 'facility-a',
-        scannedSha256: 'a'.repeat(64),
+        scannedSha256: contentSha256,
         malwareScannerEngine: 'ClamAV',
         malwareScannerVersion: '1.4.5',
         malwareSignatureVersion: '28081',
@@ -250,6 +252,34 @@ describe('document worker facility containment', () => {
                 ragLastAttemptErrorCode: 'MALWARE_SCAN_REQUIRED',
                 ragAttemptToken: null,
                 ragChunkCount: 0,
+            }),
+        }));
+    });
+
+    it('invalidates malware trust and RAG before provider work when stored bytes changed after scanning', async () => {
+        db.document.findFirst.mockResolvedValue(canonicalDocument());
+        mockReadStorage.mockResolvedValueOnce(Buffer.from('tampered document bytes'));
+
+        const result = await processDocumentJob(job());
+
+        expect(result).toMatchObject({ chunksProcessed: 0, embeddingsCreated: 0 });
+        expect(mockProcessDocument).not.toHaveBeenCalled();
+        expect(mockEmbedChunks).not.toHaveBeenCalled();
+        expect(mockAssertAiQuotaAvailable).not.toHaveBeenCalled();
+        expect(db.$executeRaw).toHaveBeenCalledTimes(1);
+        expect(db.document.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                id: 'document-1',
+                filePath: 'company-1/documents/canonical.txt',
+                contentSha256: createHash('sha256').update('document bytes').digest('hex'),
+            }),
+            data: expect.objectContaining({
+                malwareScanStatus: 'NOT_SCANNED',
+                malwareScanErrorCode: 'SCANNER_CONTENT_HASH_MISMATCH',
+                malwareScanAttemptToken: null,
+                ragStatus: 'NOT_INDEXED',
+                ragLastAttemptErrorCode: 'MALWARE_SCAN_REQUIRED',
+                ragAttemptToken: null,
             }),
         }));
     });
