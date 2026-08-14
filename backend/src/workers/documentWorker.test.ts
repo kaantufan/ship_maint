@@ -63,6 +63,7 @@ vi.mock('../config/aiConfig', () => ({
     }),
 }));
 vi.mock('../services/storageService', () => ({
+    StorageObjectTooLargeError: class StorageObjectTooLargeError extends Error {},
     getStorageService: () => ({ read: mockReadStorage }),
     assertTenantOwnedStorageKey: (companyId: string, key: string) => {
         if (!key.startsWith(`${companyId}/`)) throw new Error('STORAGE_OBJECT_KEY_SCOPE_INVALID');
@@ -78,6 +79,7 @@ vi.mock('fs', () => ({
 
 import { processDocumentJob } from './documentWorker';
 import { DocumentExtractionError } from '../services/ai/documentProcessor';
+import { StorageObjectTooLargeError } from '../services/storageService';
 
 function metadataForChunk(chunkIndex: number, totalChunks: number) {
     return {
@@ -97,6 +99,7 @@ function database() {
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
         facility: { findFirst: vi.fn().mockResolvedValue({ id: 'facility-a' }) },
+        documentEmbedding: { deleteMany: vi.fn().mockResolvedValue({ count: 1 }) },
         $queryRaw: vi.fn().mockResolvedValue([{ id: 'locked-row' }]),
         $executeRaw: vi.fn().mockResolvedValue(1),
         $transaction: vi.fn(),
@@ -147,6 +150,7 @@ function canonicalDocument(overrides: Record<string, unknown> = {}) {
         workOrderId: null,
         workOrder: null,
         malwareScanStatus: 'CLEAN',
+        malwareScanAttemptToken: 'scan-attempt-1',
         malwareScanErrorCode: null,
         malwareScannedAt: new Date('2026-08-14T06:00:00.000Z'),
         contentSha256,
@@ -266,7 +270,10 @@ describe('document worker facility containment', () => {
         expect(mockProcessDocument).not.toHaveBeenCalled();
         expect(mockEmbedChunks).not.toHaveBeenCalled();
         expect(mockAssertAiQuotaAvailable).not.toHaveBeenCalled();
-        expect(db.$executeRaw).toHaveBeenCalledTimes(1);
+        expect(db.$executeRaw).not.toHaveBeenCalled();
+        expect(db.documentEmbedding.deleteMany).toHaveBeenCalledWith({
+            where: { documentId: 'document-1', companyId: 'company-1' },
+        });
         expect(db.document.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
             where: expect.objectContaining({
                 id: 'document-1',
@@ -280,6 +287,27 @@ describe('document worker facility containment', () => {
                 ragStatus: 'NOT_INDEXED',
                 ragLastAttemptErrorCode: 'MALWARE_SCAN_REQUIRED',
                 ragAttemptToken: null,
+            }),
+        }));
+    });
+
+    it('invalidates malware trust and embeddings when the stored object grew beyond the bound', async () => {
+        db.document.findFirst.mockResolvedValue(canonicalDocument());
+        mockReadStorage.mockRejectedValueOnce(new StorageObjectTooLargeError());
+
+        const result = await processDocumentJob(job());
+
+        expect(result).toMatchObject({ chunksProcessed: 0, embeddingsCreated: 0 });
+        expect(mockProcessDocument).not.toHaveBeenCalled();
+        expect(mockEmbedChunks).not.toHaveBeenCalled();
+        expect(db.documentEmbedding.deleteMany).toHaveBeenCalledWith({
+            where: { documentId: 'document-1', companyId: 'company-1' },
+        });
+        expect(db.document.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                malwareScanStatus: 'NOT_SCANNED',
+                malwareScanErrorCode: 'SCANNER_CONTENT_HASH_MISMATCH',
+                ragStatus: 'NOT_INDEXED',
             }),
         }));
     });

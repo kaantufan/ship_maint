@@ -16,7 +16,11 @@ import { embedChunks } from '../services/ai/embeddingService';
 import { assertAiQuotaAvailable, type AiQuotaReservation } from '../services/ai/quotaService';
 import { estimateCost, logAiCost } from '../services/ai/costTracker';
 import { getModelInfo } from '../config/aiConfig';
-import { assertTenantOwnedStorageKey, getStorageService } from '../services/storageService';
+import {
+    assertTenantOwnedStorageKey,
+    getStorageService,
+    StorageObjectTooLargeError,
+} from '../services/storageService';
 import logger from '../config/logger';
 import { getWorkerConcurrency } from './workerConfig';
 import {
@@ -29,7 +33,10 @@ import {
     isDocumentRagEligible,
 } from '../services/ai/documentRagIndexState';
 import { isDocumentMalwareResultTrusted } from '../services/documentMalwareTrust';
-import { MALWARE_SCAN_ERROR_CODES } from '../config/malwareScanner';
+import {
+    captureDocumentMalwareTrustSnapshot,
+    invalidateDocumentContentHashMismatch,
+} from '../services/documentMalwareScanService';
 
 // Worker configuration
 const WORKER_CONFIG = {
@@ -111,68 +118,6 @@ async function quarantineUntrustedDocumentRag(
     });
 }
 
-async function quarantineStorageHashMismatch(
-    db: ReturnType<typeof getTenantPrisma>,
-    companyId: string,
-    documentId: string,
-    expected: {
-        filePath: string;
-        contentSha256: string;
-        ragAttemptToken: string;
-    },
-): Promise<boolean> {
-    return db.$transaction(async (tx) => {
-        const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-            SELECT "id" FROM "documents"
-            WHERE "id" = ${documentId} AND "companyId" = ${companyId}
-            FOR UPDATE
-        `);
-        if (locked.length !== 1) return true;
-
-        const current = await tx.document.findFirst({
-            where: { id: documentId },
-            include: DOCUMENT_FACILITY_INCLUDE,
-        });
-        if (
-            !current
-            || current.filePath !== expected.filePath
-            || current.contentSha256 !== expected.contentSha256
-            || current.ragAttemptToken !== expected.ragAttemptToken
-            || !isDocumentMalwareResultTrusted(current)
-        ) {
-            return false;
-        }
-
-        await tx.$executeRaw`
-            DELETE FROM document_embeddings
-            WHERE "documentId" = ${documentId} AND "companyId" = ${companyId}
-        `;
-        const invalidated = await tx.document.updateMany({
-            where: {
-                id: documentId,
-                filePath: expected.filePath,
-                contentSha256: expected.contentSha256,
-                ragAttemptToken: expected.ragAttemptToken,
-            },
-            data: {
-                malwareScanStatus: 'NOT_SCANNED',
-                malwareScanErrorCode: MALWARE_SCAN_ERROR_CODES.CONTENT_HASH_MISMATCH,
-                malwareScanAttemptToken: null,
-                malwareScanQueuedAt: null,
-                malwareScanStartedAt: null,
-                malwareScannedAt: null,
-                scannedSha256: null,
-                malwareScannerEngine: null,
-                malwareScannerVersion: null,
-                malwareSignatureVersion: null,
-                malwareScanFindingName: null,
-                ...RAG_MALWARE_QUARANTINE_DATA,
-            },
-        });
-        return invalidated.count === 1;
-    });
-}
-
 /**
  * Read the canonical object-storage key into a bounded processing buffer.
  */
@@ -183,6 +128,7 @@ async function downloadFile(filePath: string, companyId: string): Promise<Buffer
         assertTenantOwnedStorageKey(companyId, filePath);
         return await storage.read(filePath, MAX_DOCUMENT_BYTES);
     } catch (error) {
+        if (error instanceof StorageObjectTooLargeError) throw error;
         logger.error('Failed to download file from storage', { error });
         throw new Error(`Failed to download file: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
@@ -336,10 +282,11 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
                 processingTimeMs: Date.now() - startTime,
             };
         }
-        const canonicalContentSha256 = document.contentSha256;
-        if (!canonicalContentSha256) {
+        const malwareTrustSnapshot = captureDocumentMalwareTrustSnapshot(document);
+        if (!malwareTrustSnapshot) {
             throw new MalwareQuarantineError();
         }
+        const canonicalContentSha256 = malwareTrustSnapshot.contentSha256;
 
         // Queue payloads are hints only. A delayed or forged job must never
         // override the current canonical document path/type/facility in DB.
@@ -452,20 +399,33 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
 
         // Download file content
         await job.updateProgress(10);
-        const fileContent = await downloadFile(filePath, companyId);
-        const downloadedSha256 = createHash('sha256').update(fileContent).digest('hex');
-        if (downloadedSha256 !== canonicalContentSha256) {
-            const quarantined = await quarantineStorageHashMismatch(
+        let fileContent: Buffer;
+        try {
+            fileContent = await downloadFile(filePath, companyId);
+        } catch (error) {
+            if (!(error instanceof StorageObjectTooLargeError)) throw error;
+            const quarantined = await invalidateDocumentContentHashMismatch({
                 db,
                 companyId,
+                expected: malwareTrustSnapshot,
+            });
+            if (quarantined !== 'invalidated') throw new StaleDocumentAttemptError();
+            return {
+                success: true,
                 documentId,
-                {
-                    filePath,
-                    contentSha256: canonicalContentSha256,
-                    ragAttemptToken: attemptToken,
-                },
-            );
-            if (!quarantined) throw new StaleDocumentAttemptError();
+                chunksProcessed: 0,
+                embeddingsCreated: 0,
+                processingTimeMs: Date.now() - startTime,
+            };
+        }
+        const downloadedSha256 = createHash('sha256').update(fileContent).digest('hex');
+        if (downloadedSha256 !== canonicalContentSha256) {
+            const quarantined = await invalidateDocumentContentHashMismatch({
+                db,
+                companyId,
+                expected: malwareTrustSnapshot,
+            });
+            if (quarantined !== 'invalidated') throw new StaleDocumentAttemptError();
             return {
                 success: true,
                 documentId,

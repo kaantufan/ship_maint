@@ -24,6 +24,7 @@ const routeSecurityMocks = vi.hoisted(() => ({
 }));
 const malwareScanMocks = vi.hoisted(() => ({
     queue: vi.fn().mockResolvedValue({ kind: 'queued', state: { malwareScanStatus: 'PENDING' } }),
+    readTrusted: vi.fn(),
 }));
 
 // ─── Module mocks (must be before imports of modules under test) ────────────
@@ -125,6 +126,7 @@ vi.mock('../services/documentMalwareScanService', () => ({
     isDocumentMalwareDownloadSafe: (document: { malwareScanStatus?: string }) =>
         document.malwareScanStatus === 'CLEAN',
     queueDocumentMalwareScan: malwareScanMocks.queue,
+    readDocumentMalwareTrustedBytes: malwareScanMocks.readTrusted,
 }));
 
 vi.mock('../config/database', () => {
@@ -250,6 +252,23 @@ function buildTenantPrisma() {
 
 let mockDb: ReturnType<typeof buildTenantPrisma>;
 
+function createFileMockRes() {
+    const res = createMockRes();
+    const fileResponse = Object.assign(res, {
+        type: vi.fn(() => res),
+        send: vi.fn((body: unknown) => {
+            res.body = body;
+            return res;
+        }),
+        attachment: vi.fn(() => res),
+    });
+    fileResponse.send.mockImplementation((body: unknown) => {
+        res.body = body;
+        return res;
+    });
+    return fileResponse;
+}
+
 beforeEach(() => {
     vi.clearAllMocks();
     mockDb = buildTenantPrisma();
@@ -257,6 +276,13 @@ beforeEach(() => {
     deviceAuthMocks.confirmDeviceSessionRemoval.mockResolvedValue(null);
     deviceAuthMocks.requestDeviceSessionRemoval.mockResolvedValue(true);
     deviceAuthMocks.removeDeviceSession.mockResolvedValue(false);
+    malwareScanMocks.readTrusted.mockImplementation(async (input: {
+        document: { filePath: string };
+        maxBytes: number;
+    }) => ({
+        kind: 'trusted',
+        bytes: await storageMocks.read(input.document.filePath, input.maxBytes),
+    }));
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -896,21 +922,41 @@ describe('Documents Routes', () => {
     describe('GET /:id', () => {
         const handler = getRouteHandler(documentsRouter, 'get', '/:id');
 
-        it('redirects to signed URL for existing document', async () => {
+        it('serves only hash-bound bytes for an existing document preview', async () => {
             mockDb.document.findFirst.mockResolvedValue({
                 id: 'doc-1',
                 filePath: 'tenant/documents/abc.pdf',
+                fileType: 'application/pdf',
                 malwareScanStatus: 'CLEAN'});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'doc-1' }} as any);
-            const res = createMockRes();
+            const res = createFileMockRes();
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(302);
-            expect(res.redirectUrl).toBe('https://signed-url.com/file');
+            expect(res.statusCode).toBe(200);
+            expect(res.body).toEqual(Buffer.from('stored-document'));
+            expect(res.type).toHaveBeenCalledWith('application/pdf');
+            expect(storageMocks.getSignedUrl).not.toHaveBeenCalled();
+        });
+
+        it('returns 423 without bytes when storage integrity is invalidated', async () => {
+            mockDb.document.findFirst.mockResolvedValue({
+                id: 'doc-1', filePath: 'tenant/documents/abc.pdf', malwareScanStatus: 'CLEAN',
+            });
+            malwareScanMocks.readTrusted.mockResolvedValueOnce({ kind: 'quarantined' });
+            const res = createFileMockRes();
+
+            await handler(createMockReq({
+                user: createMockUser(), params: { id: 'doc-1' },
+            }), res);
+
+            expect(res.statusCode).toBe(423);
+            expect(res.body.error.code).toBe('DOCUMENT_MALWARE_SCAN_REQUIRED');
+            expect(res.send).not.toHaveBeenCalled();
+            expect(storageMocks.getSignedUrl).not.toHaveBeenCalled();
         });
 
         it.each(['NOT_SCANNED', 'PENDING', 'FAILED', 'INFECTED'])(
@@ -1241,21 +1287,42 @@ describe('Documents Routes', () => {
     describe('GET /:id/download', () => {
         const handler = getRouteHandler(documentsRouter, 'get', '/:id/download');
 
-        it('redirects to signed URL for download', async () => {
+        it('serves only hash-bound bytes as an attachment', async () => {
             mockDb.document.findFirst.mockResolvedValue({
                 id: 'doc-1',
+                fileName: 'manual.pdf',
                 filePath: 'tenant/documents/abc.pdf',
+                fileType: 'application/pdf',
                 malwareScanStatus: 'CLEAN'});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'doc-1' }} as any);
-            const res = createMockRes();
+            const res = createFileMockRes();
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(302);
-            expect(res.redirectUrl).toBe('https://signed-url.com/file');
+            expect(res.statusCode).toBe(200);
+            expect(res.body).toEqual(Buffer.from('stored-document'));
+            expect(res.attachment).toHaveBeenCalledWith('manual.pdf');
+            expect(storageMocks.getSignedUrl).not.toHaveBeenCalled();
+        });
+
+        it('returns 423 without an attachment when storage integrity is stale', async () => {
+            mockDb.document.findFirst.mockResolvedValue({
+                id: 'doc-1', fileName: 'manual.pdf', filePath: 'tenant/documents/abc.pdf',
+                malwareScanStatus: 'CLEAN',
+            });
+            malwareScanMocks.readTrusted.mockResolvedValueOnce({ kind: 'stale' });
+            const res = createFileMockRes();
+
+            await handler(createMockReq({
+                user: createMockUser(), params: { id: 'doc-1' },
+            }), res);
+
+            expect(res.statusCode).toBe(423);
+            expect(res.attachment).not.toHaveBeenCalled();
+            expect(res.send).not.toHaveBeenCalled();
         });
 
         it.each(['NOT_SCANNED', 'PENDING', 'FAILED', 'INFECTED'])(

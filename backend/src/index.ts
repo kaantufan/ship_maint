@@ -34,6 +34,7 @@ import { getTenantPrisma } from './config/tenantPrisma';
 import { releaseLoadProfile } from './config/releaseLoadProfile';
 import { startMobileSyncRecoveryRuntime, stopMobileSyncRecoveryRuntime } from './workers/mobileSyncWorker';
 import { isAttestedReleaseRehearsalAdminLoopback } from './middleware/releaseRehearsalAdmin';
+import { retireMalwareScannedSignedLinks } from './middleware/documentDownloadProtection';
 
 // Validate configuration
 validateConfig();
@@ -443,13 +444,12 @@ app.get('/api/csrf-token', (_req: Request, res: Response) => {
 
 // Signed URL file download for local storage (dev mode)
 // In production with S3, files are served via pre-signed S3 URLs
-app.get('/api/files/download', protectedSignedFileHeaders, (req, res) => {
+app.get('/api/files/download', protectedSignedFileHeaders, retireMalwareScannedSignedLinks, (req, res) => {
     const { key, expires, sig } = req.query;
     if (!key || !expires || !sig) {
         res.status(400).json({ success: false, error: 'Missing parameters' });
         return;
     }
-
     const storage = getStorageService();
     if (storage instanceof LocalStorageService) {
         const filePath = storage.verifyAndGetPath(

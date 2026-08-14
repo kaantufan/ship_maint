@@ -1,6 +1,7 @@
 import { UserRole } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { InvalidManualFileError } from '../services/manualFileValidation';
+import { createMockReq } from '../__tests__/helpers';
 
 const {
     mockGetTenantPrisma,
@@ -16,6 +17,7 @@ const {
     mockProcessStorageDeletion,
     mockCreateDocumentRevision,
     mockQueueDocumentMalwareScan,
+    mockReadDocumentMalwareTrustedBytes,
 } = vi.hoisted(() => ({
     mockGetTenantPrisma: vi.fn(),
     mockExistsSync: vi.fn().mockReturnValue(true),
@@ -38,6 +40,7 @@ const {
     mockProcessStorageDeletion: vi.fn().mockResolvedValue(true),
     mockCreateDocumentRevision: vi.fn(),
     mockQueueDocumentMalwareScan: vi.fn(),
+    mockReadDocumentMalwareTrustedBytes: vi.fn(),
 }));
 
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mockGetTenantPrisma }));
@@ -83,6 +86,7 @@ vi.mock('../services/documentMalwareScanService', () => ({
     isDocumentMalwareDownloadSafe: (document: { malwareScanStatus?: string }) =>
         document.malwareScanStatus === 'CLEAN',
     queueDocumentMalwareScan: mockQueueDocumentMalwareScan,
+    readDocumentMalwareTrustedBytes: mockReadDocumentMalwareTrustedBytes,
 }));
 vi.mock('../services/documentEvidenceService', async (importOriginal) => {
     const actual = await importOriginal<typeof import('../services/documentEvidenceService')>();
@@ -216,6 +220,13 @@ describe('manual authenticated media containment', () => {
         mockQueueDocumentMalwareScan.mockResolvedValue({
             kind: 'queued', state: { malwareScanStatus: 'PENDING' },
         });
+        mockReadDocumentMalwareTrustedBytes.mockImplementation(async (input: {
+            document: { filePath: string };
+            maxBytes: number;
+        }) => ({
+            kind: 'trusted',
+            bytes: await mockStorageRead(input.document.filePath, input.maxBytes),
+        }));
     });
 
     it('creates an authorized immutable revision without exposing its storage key', async () => {
@@ -318,7 +329,7 @@ describe('manual authenticated media containment', () => {
         const res = response();
 
         await routeHandler('get', '/:id/download')(
-            { user: user(), params: { id: 'manual-1' } } as any,
+            createMockReq({ user: user(), params: { id: 'manual-1' } }),
             res,
         );
 
@@ -354,6 +365,28 @@ describe('manual authenticated media containment', () => {
             expect(mockStorageRead).not.toHaveBeenCalled();
         },
     );
+
+    it('returns 423 without sending bytes when stored manual integrity is invalidated', async () => {
+        db.document.findFirst.mockResolvedValue({
+            id: 'manual-1',
+            fileName: 'pump.pdf',
+            filePath: 'company-1/manuals/private-pump.pdf',
+            facilityId: null,
+            malwareScanStatus: 'CLEAN',
+        });
+        mockReadDocumentMalwareTrustedBytes.mockResolvedValueOnce({ kind: 'quarantined' });
+        const res = response();
+
+        await routeHandler('get', '/:id/download')(
+            createMockReq({ user: user(), params: { id: 'manual-1' } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(423);
+        expect(res.body.error.code).toBe('DOCUMENT_MALWARE_SCAN_REQUIRED');
+        expect(res.attachment).not.toHaveBeenCalled();
+        expect(res.send).not.toHaveBeenCalled();
+    });
 
     it('does not expose another tenant manual metadata', async () => {
         db.document.findFirst.mockResolvedValue(null);

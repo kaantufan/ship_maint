@@ -6,11 +6,7 @@ import multer from 'multer';
 import rateLimit from 'express-rate-limit';
 import path from 'path';
 import logger from '../config/logger';
-import {
-    assertTenantOwnedStorageKey,
-    getStorageService,
-    StorageObjectTooLargeError,
-} from '../services/storageService';
+import { getStorageService, StorageObjectTooLargeError } from '../services/storageService';
 import {
     assertValidManualFile,
     InvalidManualFileError,
@@ -32,6 +28,10 @@ import {
 } from '../services/facilityScopeService';
 import { protectedMediaHeaders } from '../middleware/protectedUploads';
 import {
+    documentDownloadConcurrencyGuard,
+    documentDownloadRateLimiter,
+} from '../middleware/documentDownloadProtection';
+import {
     DOCUMENT_RAG_ERROR_CODES,
     DOCUMENT_RAG_STATUS,
     isDocumentRagEligible,
@@ -50,6 +50,7 @@ import {
     initialDocumentMalwareScanData,
     isDocumentMalwareDownloadSafe,
     queueDocumentMalwareScan,
+    readDocumentMalwareTrustedBytes,
     resetDocumentMalwareScanData,
 } from '../services/documentMalwareScanService';
 
@@ -1213,7 +1214,13 @@ router.delete('/:id', authenticate, requireRole('ADMIN'),
 );
 
 // Download document
-router.get('/:id/download', protectedMediaHeaders, authenticate, async (req: Request, res: Response) => {
+router.get(
+    '/:id/download',
+    protectedMediaHeaders,
+    authenticate,
+    documentDownloadRateLimiter,
+    documentDownloadConcurrencyGuard,
+    async (req: Request, res: Response) => {
     try {
         res.setHeader('Cache-Control', 'private, no-store');
         res.setHeader('Pragma', 'no-cache');
@@ -1239,11 +1246,25 @@ router.get('/:id/download', protectedMediaHeaders, authenticate, async (req: Req
             );
             return;
         }
-        assertTenantOwnedStorageKey(req.user!.companyId, doc.filePath, MANUAL_STORAGE_CATEGORY);
-        const file = await getStorageService().read(doc.filePath, MANUAL_MAX_FILE_SIZE);
+        const content = await readDocumentMalwareTrustedBytes({
+            db,
+            companyId: req.user!.companyId,
+            document: doc,
+            maxBytes: MANUAL_MAX_FILE_SIZE,
+            expectedCategory: MANUAL_STORAGE_CATEGORY,
+        });
+        if (content.kind !== 'trusted') {
+            sendManualError(
+                res,
+                423,
+                'DOCUMENT_MALWARE_SCAN_REQUIRED',
+                'Document content changed after malware scanning',
+            );
+            return;
+        }
         res.attachment(path.basename(doc.fileName));
         res.type(doc.fileType || 'application/octet-stream');
-        res.send(file);
+        res.send(content.bytes);
     } catch (error) {
         const storageCode = (error as NodeJS.ErrnoException).code;
         if (storageCode === 'ENOENT' || storageCode === 'NoSuchKey') {
@@ -1266,6 +1287,7 @@ router.get('/:id/download', protectedMediaHeaders, authenticate, async (req: Req
             sendManualError(res, 500, 'MANUAL_DOWNLOAD_FAILED', 'Failed to download document');
         }
     }
-});
+    },
+);
 
 export default router;

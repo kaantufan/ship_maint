@@ -17,13 +17,19 @@ import {
 } from '../services/facilityScopeService';
 import { protectedMediaHeaders } from '../middleware/protectedUploads';
 import {
+    documentDownloadConcurrencyGuard,
+    documentDownloadRateLimiter,
+} from '../middleware/documentDownloadProtection';
+import {
     initialDocumentMalwareScanData,
     isDocumentMalwareDownloadSafe,
     queueDocumentMalwareScan,
+    readDocumentMalwareTrustedBytes,
 } from '../services/documentMalwareScanService';
 
 const router = Router();
 const storageService = getStorageService();
+const DOCUMENT_MAX_FILE_SIZE = 10 * 1024 * 1024;
 
 const DOCUMENT_DECLARATIONS: Readonly<Record<string, readonly string[]>> = {
     '.pdf': ['application/pdf'],
@@ -143,7 +149,7 @@ const upload = multer({
             cb(new Error('Invalid file type. Allowed: PDF, images, Word, Excel'));
         }
     },
-    limits: { fileSize: 10 * 1024 * 1024 }
+    limits: { fileSize: DOCUMENT_MAX_FILE_SIZE }
 });
 
 type AuthenticatedUser = NonNullable<Request['user']>;
@@ -463,7 +469,13 @@ router.post(
 );
 
 // Get document by ID (view/preview)
-router.get('/:id', protectedMediaHeaders, authenticate, async (req: Request, res: Response) => {
+router.get(
+    '/:id',
+    protectedMediaHeaders,
+    authenticate,
+    documentDownloadRateLimiter,
+    documentDownloadConcurrencyGuard,
+    async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
         const db = getTenantPrisma(req.user!.companyId);
@@ -495,17 +507,38 @@ router.get('/:id', protectedMediaHeaders, authenticate, async (req: Request, res
             return;
         }
 
-        // Generate a signed download URL
-        const signedUrl = await storageService.getSignedUrl(document.filePath, 300);
-        res.redirect(signedUrl);
+        const content = await readDocumentMalwareTrustedBytes({
+            db,
+            companyId: req.user!.companyId,
+            document,
+            maxBytes: DOCUMENT_MAX_FILE_SIZE,
+        });
+        if (content.kind !== 'trusted') {
+            res.status(423).json({
+                error: {
+                    code: 'DOCUMENT_MALWARE_SCAN_REQUIRED',
+                    message: 'Document content changed after malware scanning',
+                },
+            });
+            return;
+        }
+        res.type(document.fileType || 'application/octet-stream');
+        res.send(content.bytes);
     } catch (error) {
         logger.error('View error', { error });
         res.status(500).json({ success: false, error: 'Failed to view file' });
     }
-});
+    },
+);
 
 // Download document
-router.get('/:id/download', protectedMediaHeaders, authenticate, async (req: Request, res: Response) => {
+router.get(
+    '/:id/download',
+    protectedMediaHeaders,
+    authenticate,
+    documentDownloadRateLimiter,
+    documentDownloadConcurrencyGuard,
+    async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
         const db = getTenantPrisma(req.user!.companyId);
@@ -537,14 +570,30 @@ router.get('/:id/download', protectedMediaHeaders, authenticate, async (req: Req
             return;
         }
 
-        // Generate a signed download URL
-        const signedUrl = await storageService.getSignedUrl(document.filePath, 600);
-        res.redirect(signedUrl);
+        const content = await readDocumentMalwareTrustedBytes({
+            db,
+            companyId: req.user!.companyId,
+            document,
+            maxBytes: DOCUMENT_MAX_FILE_SIZE,
+        });
+        if (content.kind !== 'trusted') {
+            res.status(423).json({
+                error: {
+                    code: 'DOCUMENT_MALWARE_SCAN_REQUIRED',
+                    message: 'Document content changed after malware scanning',
+                },
+            });
+            return;
+        }
+        res.attachment(document.fileName);
+        res.type(document.fileType || 'application/octet-stream');
+        res.send(content.bytes);
     } catch (error) {
         logger.error('Download error', { error });
         res.status(500).json({ success: false, error: 'Failed to download file' });
     }
-});
+    },
+);
 
 // Delete document (own record or admin)
 router.delete('/:id', authenticate, requireRole('TECHNICIAN'), async (req: Request, res: Response) => {
