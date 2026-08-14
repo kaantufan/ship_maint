@@ -103,7 +103,7 @@ export async function initializeWorkers(): Promise<void> {
 /**
  * Setup graceful shutdown handlers for SIGTERM and SIGINT
  */
-function setupGracefulShutdown(): void {
+export function setupGracefulShutdown(): void {
     const shutdown = async (signal: string) => {
         if (isShuttingDown) {
             logger.warn('Shutdown already in progress, forcing exit...');

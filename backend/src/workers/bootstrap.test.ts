@@ -1,9 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
+
+const telemetryMocks = vi.hoisted(() => ({
+    captureException: vi.fn(),
+    flushSentry: vi.fn().mockResolvedValue(undefined),
+    initSentry: vi.fn(),
+}));
+
+vi.mock('../config/sentry', () => telemetryMocks);
+
 import {
     bootstrapWorkerContainer,
     clearWorkerReadiness,
     gracefulShutdown,
     refreshWorkerReadiness,
+    setupGracefulShutdown,
     startWorkerContainerProcess,
     WORKER_READY_FILE,
     type WorkerBootstrapDependencies,
@@ -187,6 +197,25 @@ describe('worker readiness heartbeat', () => {
 });
 
 describe('dedicated worker process lifecycle', () => {
+    it('captures an unhandled rejection through the registered process handler', () => {
+        const handlers = new Map<string, (...args: unknown[]) => void>();
+        telemetryMocks.captureException.mockClear();
+        const processOn = vi.spyOn(process, 'on').mockImplementation((event, listener) => {
+            handlers.set(String(event), listener as (...args: unknown[]) => void);
+            return process;
+        });
+        setupGracefulShutdown();
+        const rejection = new Error('background task rejected');
+        const promise = Promise.resolve();
+
+        handlers.get('unhandledRejection')?.(rejection, promise);
+
+        expect(telemetryMocks.captureException).toHaveBeenCalledWith(rejection, {
+            component: 'worker-process',
+        });
+        processOn.mockRestore();
+    });
+
     it('stays healthy without connecting to Redis or claiming work while cutover writes are blocked', async () => {
         let heartbeat: (() => Promise<void>) | undefined;
         const deps = processDependencies({
