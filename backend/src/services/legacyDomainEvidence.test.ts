@@ -20,7 +20,8 @@ vi.mock('../config/tenantPrisma', () => ({
 vi.mock('../config/logger', () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
 }));
-vi.mock('./facilityScopeService', () => ({
+vi.mock('./facilityScopeService', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./facilityScopeService')>()),
   getAccessibleFacilityIds: accessibleFacilityIdsMock,
   resolveWorkOrderParent: resolveWorkOrderParentMock,
 }));
@@ -51,6 +52,27 @@ function transactionalDb<T extends object>(tx: T): TenantPrismaClient {
   return {
     $transaction: vi.fn(async (callback: (client: T) => unknown) => callback(tx)),
   } as unknown as TenantPrismaClient;
+}
+
+function trustedEvidence(id = 'document-1', facilityId = 'facility-1') {
+  return {
+    id,
+    facilityId,
+    systemId: null,
+    partId: null,
+    maintenanceRecordId: null,
+    workOrderId: null,
+    malwareScanStatus: 'CLEAN',
+    malwareScanErrorCode: null,
+    contentSha256: 'a'.repeat(64),
+    scannedSha256: 'a'.repeat(64),
+    scanFacilityId: facilityId,
+    malwareScannedAt: new Date('2026-08-14T06:00:00.000Z'),
+    malwareScannerEngine: 'ClamAV',
+    malwareScannerVersion: '1.4.5',
+    malwareSignatureVersion: '28081',
+    malwareScanFindingName: null,
+  };
 }
 
 describe('certificate renewal lineage', () => {
@@ -131,14 +153,15 @@ describe('compliance evidence truthfulness', () => {
         findUnique: vi.fn().mockResolvedValue(updated),
         update: vi.fn().mockResolvedValue(updated),
       },
-      document: { findFirst: vi.fn().mockResolvedValue({ id: 'document-1' }) },
+      document: { findFirst: vi.fn().mockResolvedValue(trustedEvidence()) },
     } as unknown as TenantPrismaClient;
 
     await expect(updateCheckStatus('check-1', {
       status: 'compliant', evidence: 'Signed inspection', evidenceDocumentId: 'document-1',
     }, 'user-1', 'company-1', database)).resolves.toMatchObject(updated);
     expect(database.document.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ companyId: 'company-1', facilityId: 'facility-1', malwareScanStatus: 'CLEAN' }),
+      where: expect.objectContaining({ companyId: 'company-1', facilityId: 'facility-1' }),
+      include: expect.any(Object),
     }));
   });
 
@@ -156,8 +179,8 @@ describe('compliance evidence truthfulness', () => {
     const database = {
       complianceSection: { findMany: vi.fn().mockResolvedValue([{ id: 'section-1' }]) },
       complianceCheck: { findMany: vi.fn().mockResolvedValue([
-        { status: 'compliant', evidenceDocumentId: 'clean', evidenceDocument: { malwareScanStatus: 'CLEAN' } },
-        { status: 'compliant', evidenceDocumentId: 'dirty', evidenceDocument: { malwareScanStatus: 'INFECTED' } },
+        { status: 'compliant', evidenceDocumentId: 'clean', evidenceDocument: trustedEvidence('clean') },
+        { status: 'compliant', evidenceDocumentId: 'dirty', evidenceDocument: { malwareScanStatus: 'CLEAN' } },
         { status: 'non_compliant', evidenceDocumentId: null, evidenceDocument: null },
         { status: 'partially_compliant', evidenceDocumentId: null, evidenceDocument: null },
         { status: 'not_assessed', evidenceDocumentId: null, evidenceDocument: null },
@@ -228,7 +251,7 @@ describe('survey finding lifecycle', () => {
         update: vi.fn().mockResolvedValue({ ...finding, status: SurveyFindingStatus.CLOSED }),
       },
       user: { findFirst: vi.fn().mockResolvedValue({ role: UserRole.MANAGER, facilityAssignments: [{ id: 'assignment-1' }] }) },
-      document: { findFirst: vi.fn().mockResolvedValue({ id: 'evidence-1' }) },
+      document: { findFirst: vi.fn().mockResolvedValue(trustedEvidence('evidence-1')) },
     };
 
     await expect(closeSurveyFinding(transactionalDb(tx), 'company-1', finding.id, {

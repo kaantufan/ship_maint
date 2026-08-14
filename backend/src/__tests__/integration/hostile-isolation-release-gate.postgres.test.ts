@@ -254,8 +254,6 @@ if (!integrationConfigured) {
                     filePath: `${document.companyId}/task-36-${index + 1}.pdf`,
                     fileType: 'application/pdf',
                     fileSize: 128,
-                    malwareScanStatus: 'CLEAN' as const,
-                    malwareScannedAt: now,
                 })),
             });
             const vectors = [vectorAt(0), vectorAt(0), vectorAt(0)].map((value) => `[${value.join(',')}]`);

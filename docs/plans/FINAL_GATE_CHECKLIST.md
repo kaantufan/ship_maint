@@ -1,5 +1,17 @@
 # Neryth — Final Gate & Go/No-Go Karar Matrisi
 
+> [!CAUTION]
+> **SUPERSEDED — DO NOT USE FOR DEPLOYMENT OR ROLLBACK.** This 23 April 2026
+> snapshot is retained only as historical planning context. Its conditional GO,
+> direct Compose commands, rollback steps, and one-line sign-off are not release
+> authority. The current release decision is
+> [`docs/reports/neryth-prod-12aug/final-approval-packet.md`](../reports/neryth-prod-12aug/final-approval-packet.md),
+> which is valid only when rebound to the exact tested SHA. Staging evidence must
+> follow [`docs/runbooks/production-like-staging-gates.md`](../runbooks/production-like-staging-gates.md),
+> and any approved application release must use `scripts/deploy.sh --expected-sha
+> <full-40-hex-sha>` with its signed approval contract. Until those current gates
+> pass, the authoritative decision is **NO-GO / APPROVAL FORBIDDEN**.
+
 > **Tarih:** 23 Nisan 2026
 > **Sprint süresi:** 1 gün (sandbox implementation) + manuel tamamlamalar
 > **Sonuç:** **ŞARTLI GO** — MANUAL_STEPS_CHECKLIST.md'deki 15 bölüm tamamlandıktan sonra canlıya geçilebilir.

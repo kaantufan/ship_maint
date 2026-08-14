@@ -10,6 +10,8 @@ import {
 } from '@prisma/client';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import type { TenantPrismaClient } from '../config/tenantPrisma';
+import { DOCUMENT_FACILITY_INCLUDE } from './facilityScopeService';
+import { isDocumentMalwareResultTrusted } from './documentMalwareTrust';
 
 export interface SurveyFilters {
     facilityId?: string | string[];
@@ -360,11 +362,10 @@ export async function closeSurveyFinding(
                 id: input.closureEvidenceDocumentId,
                 companyId,
                 facilityId: finding.facilityId,
-                malwareScanStatus: 'CLEAN',
             },
-            select: { id: true },
+            include: DOCUMENT_FACILITY_INCLUDE,
         });
-        if (!evidence) {
+        if (!evidence || !isDocumentMalwareResultTrusted(evidence)) {
             throw new SurveyFindingRuleError(
                 'CLOSURE_EVIDENCE_UNVERIFIED',
                 'Clean evidence from the survey facility is required for closure',

@@ -356,7 +356,7 @@ describe('manual authenticated media containment', () => {
             const res = response();
 
             await routeHandler('get', '/:id/download')(
-                { user: user(), params: { id: 'manual-1' } } as any,
+                createMockReq({ user: user(), params: { id: 'manual-1' } }),
                 res,
             );
 

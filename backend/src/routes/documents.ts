@@ -19,6 +19,9 @@ import { protectedMediaHeaders } from '../middleware/protectedUploads';
 import {
     documentDownloadConcurrencyGuard,
     documentDownloadRateLimiter,
+    createDocumentDownloadHandler,
+    getDocumentDownloadAbortSignal,
+    handleDocumentDownloadAbort,
 } from '../middleware/documentDownloadProtection';
 import {
     initialDocumentMalwareScanData,
@@ -475,7 +478,7 @@ router.get(
     authenticate,
     documentDownloadRateLimiter,
     documentDownloadConcurrencyGuard,
-    async (req: Request, res: Response) => {
+    createDocumentDownloadHandler(async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
         const db = getTenantPrisma(req.user!.companyId);
@@ -512,6 +515,7 @@ router.get(
             companyId: req.user!.companyId,
             document,
             maxBytes: DOCUMENT_MAX_FILE_SIZE,
+            signal: getDocumentDownloadAbortSignal(req),
         });
         if (content.kind !== 'trusted') {
             res.status(423).json({
@@ -525,10 +529,11 @@ router.get(
         res.type(document.fileType || 'application/octet-stream');
         res.send(content.bytes);
     } catch (error) {
+        if (handleDocumentDownloadAbort(req, res)) return;
         logger.error('View error', { error });
         res.status(500).json({ success: false, error: 'Failed to view file' });
     }
-    },
+    }),
 );
 
 // Download document
@@ -538,7 +543,7 @@ router.get(
     authenticate,
     documentDownloadRateLimiter,
     documentDownloadConcurrencyGuard,
-    async (req: Request, res: Response) => {
+    createDocumentDownloadHandler(async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
         const db = getTenantPrisma(req.user!.companyId);
@@ -575,6 +580,7 @@ router.get(
             companyId: req.user!.companyId,
             document,
             maxBytes: DOCUMENT_MAX_FILE_SIZE,
+            signal: getDocumentDownloadAbortSignal(req),
         });
         if (content.kind !== 'trusted') {
             res.status(423).json({
@@ -589,10 +595,11 @@ router.get(
         res.type(document.fileType || 'application/octet-stream');
         res.send(content.bytes);
     } catch (error) {
+        if (handleDocumentDownloadAbort(req, res)) return;
         logger.error('Download error', { error });
         res.status(500).json({ success: false, error: 'Failed to download file' });
     }
-    },
+    }),
 );
 
 // Delete document (own record or admin)

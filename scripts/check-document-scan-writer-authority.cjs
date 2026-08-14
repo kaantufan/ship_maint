@@ -11,6 +11,9 @@ const READ_ONLY_ASSIGNMENT_ALLOWLIST = new Map([
   ['backend/src/workers/documentWorker.ts', 1],
   ['backend/src/services/surveyService.ts', 1],
   ['backend/src/services/complianceService.ts', 1],
+  // Reconciliation selects CLEAN and non-terminal backlog states but delegates
+  // every terminal write to documentMalwareScanService.
+  ['backend/src/services/documentMalwareReconciliationService.ts', 3],
 ]);
 const WRITE_METHODS = new Set(['create', 'createMany', 'update', 'updateMany', 'upsert']);
 

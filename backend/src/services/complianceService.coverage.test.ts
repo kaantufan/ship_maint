@@ -18,6 +18,27 @@ vi.mock('../config/logger', () => ({
 
 import { getFrameworkSections, listFrameworks } from './complianceService';
 
+function trustedEvidence(id: string) {
+  return {
+    id,
+    facilityId: 'facility-1',
+    systemId: null,
+    partId: null,
+    maintenanceRecordId: null,
+    workOrderId: null,
+    malwareScanStatus: 'CLEAN',
+    malwareScanErrorCode: null,
+    contentSha256: 'a'.repeat(64),
+    scannedSha256: 'a'.repeat(64),
+    scanFacilityId: 'facility-1',
+    malwareScannedAt: new Date('2026-08-14T06:00:00.000Z'),
+    malwareScannerEngine: 'ClamAV',
+    malwareScannerVersion: '1.4.5',
+    malwareSignatureVersion: '28081',
+    malwareScanFindingName: null,
+  };
+}
+
 describe('compliance framework evidence projections', () => {
   beforeEach(() => {
     findFrameworks.mockReset();
@@ -38,8 +59,8 @@ describe('compliance framework evidence projections', () => {
       sections: [{
         _count: { checks: 4, children: 0 },
         checks: [
-          { status: 'compliant', evidenceDocumentId: 'clean', evidenceDocument: { malwareScanStatus: 'CLEAN' } },
-          { status: 'compliant', evidenceDocumentId: 'dirty', evidenceDocument: { malwareScanStatus: 'INFECTED' } },
+          { status: 'compliant', evidenceDocumentId: 'clean', evidenceDocument: trustedEvidence('clean') },
+          { status: 'compliant', evidenceDocumentId: 'dirty', evidenceDocument: { malwareScanStatus: 'CLEAN' } },
           { status: 'compliant', evidenceDocumentId: null, evidenceDocument: null },
           { status: 'not_applicable', evidenceDocumentId: null, evidenceDocument: null },
         ],

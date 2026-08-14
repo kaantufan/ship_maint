@@ -89,7 +89,7 @@ test.describe('Compliance evidence lifecycle (guarded disposable fixture)', () =
     await expect(page.locator('main')).not.toContainText(/formally approved|resmen onaylandı/i);
   });
 
-  test('shows finding owner, corrective work and closure evidence from the server lifecycle', async ({ page }) => {
+  test('shows corrective work while quarantined evidence cannot close the finding', async ({ page }) => {
     const responsePromise = page.waitForResponse((response) => (
       response.request().method() === 'GET'
       && isApiResponseFor(response.url(), `surveys/${fixture.surveyId}`)
@@ -120,26 +120,21 @@ test.describe('Compliance evidence lifecycle (guarded disposable fixture)', () =
     }));
     expect(finding).toEqual(expect.objectContaining({
       id: fixture.findingId,
-      status: 'CLOSED',
-      closedAt: expect.any(String),
+      status: 'OPEN',
+      closedAt: null,
       owner: expect.objectContaining({ name: 'Audit Manager' }),
       correctiveWorkOrder: expect.objectContaining({
         id: fixture.correctiveWorkOrderId,
         workOrderNumber: 'WO-COMP-001',
         status: 'COMPLETED',
       }),
-      closureEvidenceDocument: expect.objectContaining({
-        id: fixture.manualId,
-        fileName: 'guarded-steering-gear-manual-r2.pdf',
-        malwareScanStatus: 'CLEAN',
-      }),
+      closureEvidenceDocument: null,
     }));
 
     await expect(page.getByRole('note')).toContainText(/workflow|iş akışı/i);
     await expect(page.getByText(/formal class-society approval|resmi klas kuruluşu onayı/i)).toBeVisible();
     await expect(page.getByText('Guarded steering gear finding', { exact: true })).toBeVisible();
     await expect(page.getByText(/WO-COMP-001.*Guarded steering gear corrective work/)).toBeVisible();
-    await expect(page.getByText(/guarded-steering-gear-manual-r2\.pdf/)).toBeVisible();
   });
 
   test('shows manual revision, malware scan and RAG states separately', async ({ page }) => {
@@ -172,9 +167,9 @@ test.describe('Compliance evidence lifecycle (guarded disposable fixture)', () =
       fileName: 'guarded-steering-gear-manual-r2.pdf',
       revision: 2,
       supersedesDocumentId: fixture.previousManualId,
-      malwareScanStatus: 'CLEAN',
-      ragStatus: 'READY',
-      ragChunkCount: 3,
+      malwareScanStatus: 'NOT_SCANNED',
+      ragStatus: 'NOT_INDEXED',
+      ragChunkCount: 0,
     }));
     expect(previousManual).toEqual(expect.objectContaining({
       id: fixture.previousManualId,
@@ -189,7 +184,7 @@ test.describe('Compliance evidence lifecycle (guarded disposable fixture)', () =
     await expect(currentRevisionCard).toHaveCount(1);
     await expect(currentRevisionCard).toContainText('Guarded Steering Gear Manual');
     await expect(currentRevisionCard).toContainText(/revision 2|revizyon 2/i);
-    await expect(currentRevisionCard).toContainText(/clean|temiz/i);
-    await expect(currentRevisionCard).toContainText(/ready|hazır/i);
+    await expect(currentRevisionCard).toContainText(/not scanned|taranmadı/i);
+    await expect(currentRevisionCard).toContainText(/not indexed|dizine eklenmedi/i);
   });
 });

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PrismaClient, SurveyStatus, WorkOrderStatus } from '@prisma/client';
+import { DocumentCategory, PrismaClient, SurveyStatus, WorkOrderStatus } from '@prisma/client';
 import { getTenantPrisma, type TenantPrismaClient } from '../../config/tenantPrisma';
 import {
     BusinessRuleError,
@@ -22,14 +22,46 @@ import {
     DocumentEvidenceError,
     createDocumentRevision,
 } from '../../services/documentEvidenceService';
+import {
+    processDocumentMalwareScanAttempt,
+    sha256Document,
+} from '../../services/documentMalwareScanService';
 
 // Opt-in only. The caller must provide a disposable PostgreSQL 16 + pgvector
 // URL with this worktree's migrations already applied. DATABASE_URL must name
 // the same disposable database because the real tenant client reads it.
+const runPostgresIntegration = process.env.RUN_POSTGRES_INTEGRATION;
 const integrationUrl = process.env.NERYTH_COMPLIANCE_EVIDENCE_TEST_DATABASE_URL;
-const integrationDescribe = integrationUrl ? describe : describe.skip;
+const integrationConfigured = runPostgresIntegration === '1' && Boolean(integrationUrl);
+const integrationConfigurationAbsent = runPostgresIntegration === undefined && integrationUrl === undefined;
 
-integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', () => {
+function assertDisposableUrl(value: string): void {
+    const parsed = new URL(value);
+    if (!['postgres:', 'postgresql:'].includes(parsed.protocol)) {
+        throw new Error('Compliance evidence lifecycle requires PostgreSQL.');
+    }
+    if (!['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname)) {
+        throw new Error('Compliance evidence lifecycle database must be loopback-only.');
+    }
+    const database = decodeURIComponent(parsed.pathname.replace(/^\//, ''));
+    if (!database.startsWith('neryth_mobile_attachment_trigger_')) {
+        throw new Error('Compliance evidence lifecycle database is outside the owned disposable prefix.');
+    }
+}
+
+if (!integrationConfigured) {
+    describe('compliance evidence lifecycle PostgreSQL configuration', () => {
+        it('passes once only when the opt-in environment is fully absent', () => {
+            expect({ runPostgresIntegration, integrationUrl, integrationConfigurationAbsent }).toEqual({
+                runPostgresIntegration: undefined,
+                integrationUrl: undefined,
+                integrationConfigurationAbsent: true,
+            });
+        });
+    });
+} else {
+    assertDisposableUrl(integrationUrl!);
+    describe('compliance evidence lifecycle on disposable PostgreSQL', () => {
     let db: PrismaClient;
     const suffix = crypto.randomUUID();
     const companyId = crypto.randomUUID();
@@ -45,6 +77,63 @@ integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', ()
     const checkId = crypto.randomUUID();
     const evidenceDocumentId = crypto.randomUUID();
     let tenantDb: TenantPrismaClient;
+
+    async function createScannerTrustedDocument(input: {
+        id?: string;
+        title: string;
+        fileName: string;
+        filePath: string;
+        category: DocumentCategory;
+        bytes: Buffer;
+    }) {
+        const id = input.id ?? crypto.randomUUID();
+        const attemptToken = crypto.randomUUID();
+        const contentSha256 = sha256Document(input.bytes);
+        await db.document.create({
+            data: {
+                id,
+                companyId,
+                facilityId,
+                uploadedById: actorId,
+                title: input.title,
+                fileName: input.fileName,
+                filePath: input.filePath,
+                fileType: 'application/pdf',
+                fileSize: input.bytes.length,
+                category: input.category,
+                contentSha256,
+                scanFacilityId: facilityId,
+                malwareScanStatus: 'PENDING',
+                malwareScanAttemptToken: attemptToken,
+                malwareScanAttemptCount: 1,
+                malwareScanQueuedAt: new Date(),
+                ragStatus: 'NOT_INDEXED',
+            },
+        });
+        const result = await processDocumentMalwareScanAttempt({
+            db: tenantDb,
+            companyId,
+            documentId: id,
+            attemptToken,
+            finalAttempt: true,
+            storage: {
+                read: async (key) => {
+                    if (key !== input.filePath) throw new Error('Unexpected fixture storage key');
+                    return input.bytes;
+                },
+            },
+            scanner: async () => ({
+                status: 'CLEAN',
+                engine: 'ClamAV',
+                engineVersion: '1.4.5',
+                signatureVersion: '28081',
+                signatureDate: new Date(),
+                findingName: null,
+            }),
+        });
+        expect(result).toEqual({ kind: 'completed', status: 'CLEAN' });
+        return db.document.findUniqueOrThrow({ where: { id } });
+    }
 
     beforeAll(async () => {
         if (process.env.DATABASE_URL !== integrationUrl) {
@@ -123,22 +212,13 @@ integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', ()
                 status: SurveyStatus.IN_PROGRESS,
             },
         });
-        await db.document.create({
-            data: {
-                id: evidenceDocumentId,
-                companyId,
-                facilityId,
-                uploadedById: actorId,
-                title: 'Corrective action evidence',
-                fileName: 'evidence.pdf',
-                filePath: `${companyId}/manuals/evidence.pdf`,
-                fileType: 'application/pdf',
-                fileSize: 128,
-                category: 'GENERAL',
-                malwareScanStatus: 'CLEAN',
-                malwareScannedAt: new Date(),
-                ragStatus: 'NOT_INDEXED',
-            },
+        await createScannerTrustedDocument({
+            id: evidenceDocumentId,
+            title: 'Corrective action evidence',
+            fileName: 'evidence.pdf',
+            filePath: `${companyId}/manuals/evidence.pdf`,
+            category: DocumentCategory.GENERAL,
+            bytes: Buffer.from('canonical corrective action evidence'),
         });
         await db.complianceFramework.create({
             data: {
@@ -311,29 +391,16 @@ integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', ()
     });
 
     it('creates immutable document revisions with explicit malware and RAG truth', async () => {
-        const original = await db.document.create({
-            data: {
-                companyId,
-                facilityId,
-                uploadedById: actorId,
-                title: 'Engine manual',
-                fileName: 'engine-v1.pdf',
-                filePath: `${companyId}/manuals/engine-v1.pdf`,
-                fileType: 'application/pdf',
-                fileSize: 256,
-                category: 'TECHNICAL_MANUAL',
-                malwareScanStatus: 'CLEAN',
-                malwareScannedAt: new Date(),
-                contentSha256: 'a'.repeat(64),
-                scannedSha256: 'a'.repeat(64),
-                scanFacilityId: facilityId,
-                malwareScannerEngine: 'ClamAV',
-                malwareScannerVersion: '1.4.5',
-                malwareSignatureVersion: '28081',
-                ragStatus: 'READY',
-                ragChunkCount: 4,
-                ragIndexedAt: new Date(),
-            },
+        const original = await createScannerTrustedDocument({
+            title: 'Engine manual',
+            fileName: 'engine-v1.pdf',
+            filePath: `${companyId}/manuals/engine-v1.pdf`,
+            category: DocumentCategory.TECHNICAL_MANUAL,
+            bytes: Buffer.from('canonical engine manual v1'),
+        });
+        await db.document.update({
+            where: { id: original.id },
+            data: { ragStatus: 'READY', ragChunkCount: 4, ragIndexedAt: new Date() },
         });
 
         const revision = await createDocumentRevision(tenantDb, companyId, original.id, {
@@ -362,4 +429,5 @@ integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', ()
             scanFacilityId: facilityId,
         })).rejects.toBeInstanceOf(DocumentEvidenceError);
     });
-});
+    });
+}

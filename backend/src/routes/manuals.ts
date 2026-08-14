@@ -30,6 +30,9 @@ import { protectedMediaHeaders } from '../middleware/protectedUploads';
 import {
     documentDownloadConcurrencyGuard,
     documentDownloadRateLimiter,
+    createDocumentDownloadHandler,
+    getDocumentDownloadAbortSignal,
+    handleDocumentDownloadAbort,
 } from '../middleware/documentDownloadProtection';
 import {
     DOCUMENT_RAG_ERROR_CODES,
@@ -1220,7 +1223,7 @@ router.get(
     authenticate,
     documentDownloadRateLimiter,
     documentDownloadConcurrencyGuard,
-    async (req: Request, res: Response) => {
+    createDocumentDownloadHandler(async (req: Request, res: Response) => {
     try {
         res.setHeader('Cache-Control', 'private, no-store');
         res.setHeader('Pragma', 'no-cache');
@@ -1252,6 +1255,7 @@ router.get(
             document: doc,
             maxBytes: MANUAL_MAX_FILE_SIZE,
             expectedCategory: MANUAL_STORAGE_CATEGORY,
+            signal: getDocumentDownloadAbortSignal(req),
         });
         if (content.kind !== 'trusted') {
             sendManualError(
@@ -1266,6 +1270,7 @@ router.get(
         res.type(doc.fileType || 'application/octet-stream');
         res.send(content.bytes);
     } catch (error) {
+        if (handleDocumentDownloadAbort(req, res)) return;
         const storageCode = (error as NodeJS.ErrnoException).code;
         if (storageCode === 'ENOENT' || storageCode === 'NoSuchKey') {
             sendManualError(res, 404, 'MANUAL_FILE_NOT_FOUND', 'File not found on server');
@@ -1287,7 +1292,7 @@ router.get(
             sendManualError(res, 500, 'MANUAL_DOWNLOAD_FAILED', 'Failed to download document');
         }
     }
-    },
+    }),
 );
 
 export default router;

@@ -11,14 +11,25 @@ const runnerSource = read('scripts/run-guarded-predeploy-acceptance.sh');
 const specSource = read('tests/e2e/compliance-evidence-lifecycle.spec.ts');
 
 test('disposable fixture owns a complete MARITIME compliance evidence lineage', () => {
+  const complianceFixture = fixtureSource.slice(
+    fixtureSource.indexOf('async function createComplianceEvidenceFixture'),
+    fixtureSource.indexOf('async function verifyZero'),
+  );
   assert.match(fixtureSource, /createComplianceEvidenceFixture/);
   assert.match(fixtureSource, /Sector\.MARITIME/);
   assert.match(fixtureSource, /previousCertificateId/);
-  assert.match(fixtureSource, /SurveyFindingStatus\.CLOSED/);
+  assert.match(complianceFixture, /SurveyFindingStatus\.OPEN/);
+  assert.doesNotMatch(complianceFixture, /SurveyFindingStatus\.CLOSED/);
   assert.match(fixtureSource, /correctiveWorkOrderId/);
-  assert.match(fixtureSource, /closureEvidenceDocumentId/);
-  assert.match(fixtureSource, /DocumentMalwareScanStatus\.CLEAN/);
-  assert.match(fixtureSource, /DocumentRagStatus\.READY/);
+  assert.doesNotMatch(complianceFixture, /closureEvidenceDocumentId/);
+  assert.match(complianceFixture, /DocumentMalwareScanStatus\.NOT_SCANNED/);
+  assert.match(complianceFixture, /DocumentRagStatus\.NOT_INDEXED/);
+  assert.doesNotMatch(complianceFixture, /DocumentMalwareScanStatus\.CLEAN/);
+  assert.doesNotMatch(complianceFixture, /DocumentRagStatus\.READY/);
+  assert.match(specSource, /malwareScanStatus:\s*'NOT_SCANNED'/);
+  assert.match(specSource, /ragStatus:\s*'NOT_INDEXED'/);
+  assert.match(specSource, /status:\s*'OPEN'/);
+  assert.match(specSource, /closureEvidenceDocument:\s*null/);
   assert.match(fixtureSource, /revision:\s*2/);
   assert.match(fixtureSource, /supersedesDocumentId/);
 

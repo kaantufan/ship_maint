@@ -17,7 +17,7 @@ import {
 export interface IStorageService {
     upload(tenantId: string, category: string, filename: string, buffer: Buffer, contentType: string): Promise<string>;
     write(key: string, buffer: Buffer, contentType: string): Promise<void>;
-    read(key: string, maxBytes: number): Promise<Buffer>;
+    read(key: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer>;
     getSignedUrl(key: string, expiresInSeconds?: number): Promise<string>;
     delete(key: string): Promise<void>;
     getFileSize(key: string): Promise<number>;
@@ -33,6 +33,33 @@ export class StorageObjectTooLargeError extends Error {
 function assertPositiveMaxBytes(maxBytes: number): void {
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) {
         throw new Error('STORAGE_MAX_BYTES_INVALID');
+    }
+}
+
+function storageAbortReason(signal: AbortSignal): Error {
+    return signal.reason instanceof Error
+        ? signal.reason
+        : new Error('STORAGE_READ_ABORTED');
+}
+
+function throwIfStorageReadAborted(signal?: AbortSignal): void {
+    if (signal?.aborted) throw storageAbortReason(signal);
+}
+
+async function awaitStorageRead<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (!signal) return promise;
+    throwIfStorageReadAborted(signal);
+    let rejectAbort: ((reason: Error) => void) | undefined;
+    const aborted = new Promise<never>((_resolve, reject) => {
+        rejectAbort = reject;
+    });
+    const onAbort = () => rejectAbort?.(storageAbortReason(signal));
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
+    try {
+        return await Promise.race([promise, aborted]);
+    } finally {
+        signal.removeEventListener('abort', onAbort);
     }
 }
 
@@ -140,19 +167,24 @@ export class S3StorageService implements IStorageService {
         return getSignedUrl(this.client, command, { expiresIn: expiresInSeconds });
     }
 
-    async read(key: string, maxBytes: number): Promise<Buffer> {
+    async read(key: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
         assertPositiveMaxBytes(maxBytes);
+        throwIfStorageReadAborted(signal);
         const result = await this.client.send(new GetObjectCommand({
             Bucket: this.bucket,
             Key: key,
             // Request one byte beyond the public limit. A compliant S3 service
             // never sends an unbounded body, and the extra byte proves oversize.
             Range: `bytes=0-${maxBytes}`,
-        }));
+        }), signal ? { abortSignal: signal } : undefined);
         const destroyBody = () => {
             const body = result.Body as (typeof result.Body & { destroy?: () => void }) | undefined;
             body?.destroy?.();
         };
+        if (signal?.aborted) {
+            destroyBody();
+            throw storageAbortReason(signal);
+        }
         const totalSizeMatch = result.ContentRange?.match(/\/([0-9]+)$/);
         const totalSize = totalSizeMatch ? Number(totalSizeMatch[1]) : null;
         if (totalSize !== null && (!Number.isSafeInteger(totalSize) || totalSize > maxBytes)) {
@@ -170,30 +202,43 @@ export class S3StorageService implements IStorageService {
             [Symbol.asyncIterator]?: () => AsyncIterator<Uint8Array | Buffer | string>;
             destroy?: () => void;
         };
-        if (typeof body[Symbol.asyncIterator] === 'function') {
-            const chunks: Buffer[] = [];
-            let totalBytes = 0;
-            for await (const chunk of body as AsyncIterable<Uint8Array | Buffer | string>) {
-                const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-                totalBytes += bytes.length;
-                if (totalBytes > maxBytes) {
-                    destroyBody();
-                    throw new StorageObjectTooLargeError();
+        const onAbort = () => destroyBody();
+        signal?.addEventListener('abort', onAbort, { once: true });
+        if (signal?.aborted) onAbort();
+        try {
+            if (typeof body[Symbol.asyncIterator] === 'function') {
+                const chunks: Buffer[] = [];
+                let totalBytes = 0;
+                for await (const chunk of body as AsyncIterable<Uint8Array | Buffer | string>) {
+                    throwIfStorageReadAborted(signal);
+                    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+                    totalBytes += bytes.length;
+                    if (totalBytes > maxBytes) {
+                        destroyBody();
+                        throw new StorageObjectTooLargeError();
+                    }
+                    chunks.push(bytes);
                 }
-                chunks.push(bytes);
+                throwIfStorageReadAborted(signal);
+                return Buffer.concat(chunks, totalBytes);
             }
-            return Buffer.concat(chunks, totalBytes);
+            if (
+                typeof result.ContentLength === 'number'
+                && result.ContentLength <= maxBytes
+                && typeof result.Body.transformToByteArray === 'function'
+            ) {
+                const bytes = Buffer.from(await awaitStorageRead(
+                    result.Body.transformToByteArray(),
+                    signal,
+                ));
+                if (bytes.length > maxBytes) throw new StorageObjectTooLargeError();
+                throwIfStorageReadAborted(signal);
+                return bytes;
+            }
+            throw new Error('STORAGE_OBJECT_BODY_UNAVAILABLE');
+        } finally {
+            signal?.removeEventListener('abort', onAbort);
         }
-        if (
-            typeof result.ContentLength === 'number'
-            && result.ContentLength <= maxBytes
-            && typeof result.Body.transformToByteArray === 'function'
-        ) {
-            const bytes = Buffer.from(await result.Body.transformToByteArray());
-            if (bytes.length > maxBytes) throw new StorageObjectTooLargeError();
-            return bytes;
-        }
-        throw new Error('STORAGE_OBJECT_BODY_UNAVAILABLE');
     }
 
     async delete(key: string): Promise<void> {
@@ -282,8 +327,9 @@ export class LocalStorageService implements IStorageService {
         return `/api/files/download?key=${encodeURIComponent(key)}&expires=${expiry}&sig=${signature}`;
     }
 
-    async read(key: string, maxBytes: number): Promise<Buffer> {
+    async read(key: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
         assertPositiveMaxBytes(maxBytes);
+        throwIfStorageReadAborted(signal);
         const fullPath = this.resolveKeyPath(key);
         const noFollow = (fs.constants as typeof fs.constants & { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
         const descriptor = fs.openSync(fullPath, fs.constants.O_RDONLY | noFollow);
@@ -294,6 +340,7 @@ export class LocalStorageService implements IStorageService {
             const value = Buffer.allocUnsafe(before.size);
             let offset = 0;
             while (offset < value.length) {
+                throwIfStorageReadAborted(signal);
                 const bytesRead = fs.readSync(descriptor, value, offset, value.length - offset, offset);
                 if (bytesRead === 0) break;
                 offset += bytesRead;
@@ -302,6 +349,7 @@ export class LocalStorageService implements IStorageService {
             if (after.size > maxBytes || after.size !== before.size || offset !== before.size) {
                 throw new Error('STORAGE_OBJECT_CHANGED_DURING_READ');
             }
+            throwIfStorageReadAborted(signal);
             return value;
         } finally {
             fs.closeSync(descriptor);

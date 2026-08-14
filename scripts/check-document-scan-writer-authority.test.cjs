@@ -70,6 +70,22 @@ test('rejects variable, spread, helper-return and alternate document writers', (
   }
 });
 
+test('does not let a read-only assignment allowance hide a reconciliation writer', () => {
+  const root = fixture();
+  try {
+    fs.writeFileSync(
+      path.join(root, 'backend/src/services/documentMalwareReconciliationService.ts'),
+      `const clean={malwareScanStatus:'CLEAN'};
+       const backlog={malwareScanStatus:{in:['NOT_SCANNED']}};
+       const remaining={malwareScanStatus:{in:['FAILED']}};
+       await db.document.update({data:{malwareScanStatus:'INFECTED'}});\n`,
+    );
+    assert.deepEqual(checkDocumentScanWriterAuthority(root).violations, [
+      { file: 'backend/src/services/documentMalwareReconciliationService.ts', writes: 1 },
+    ]);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('rejects case and whitespace variants of raw SQL terminal writes', () => {
   const root = fixture();
   try {

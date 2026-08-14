@@ -166,6 +166,44 @@ describe('S3StorageService protected media cache metadata', () => {
             .resolves.toEqual(Buffer.from([1, 2, 3, 4]));
     });
 
+    it('binds the request abort signal to the S3 transport and stops the body', async () => {
+        const controller = new AbortController();
+        mockSend.mockImplementationOnce((_command, options?: { abortSignal?: AbortSignal }) => (
+            new Promise((_resolve, reject) => {
+                options?.abortSignal?.addEventListener('abort', () => {
+                    reject(options.abortSignal?.reason);
+                }, { once: true });
+            })
+        ));
+        const service = new S3StorageService();
+        const reading = service.read('tenant-1/manuals/file.pdf', 4, controller.signal);
+
+        controller.abort(new Error('bounded deadline'));
+
+        await expect(reading).rejects.toThrow('bounded deadline');
+        expect(mockSend.mock.calls[0][1]).toEqual({ abortSignal: controller.signal });
+    });
+
+    it('destroys an opened S3 body when the bounded read is aborted', async () => {
+        const controller = new AbortController();
+        const destroy = vi.fn();
+        mockSend.mockResolvedValueOnce({
+            ContentLength: 4,
+            Body: {
+                destroy,
+                transformToByteArray: vi.fn(() => new Promise<Uint8Array>(() => undefined)),
+            },
+        });
+        const service = new S3StorageService();
+        const reading = service.read('tenant-1/manuals/file.pdf', 4, controller.signal);
+
+        await vi.waitFor(() => expect(mockSend).toHaveBeenCalledOnce());
+        controller.abort(new Error('bounded deadline'));
+
+        await expect(reading).rejects.toThrow('bounded deadline');
+        expect(destroy).toHaveBeenCalledOnce();
+    });
+
     it('rejects an object whose declared length exceeds the bound', async () => {
         const destroy = vi.fn();
         mockSend.mockResolvedValueOnce({ ContentLength: 5, Body: { destroy } });

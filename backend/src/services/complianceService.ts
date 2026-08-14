@@ -2,6 +2,8 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import type { TenantPrismaClient } from '../config/tenantPrisma';
 import type { Prisma } from '@prisma/client';
 import logger from '../config/logger';
+import { DOCUMENT_FACILITY_INCLUDE } from './facilityScopeService';
+import { isDocumentMalwareResultTrusted } from './documentMalwareTrust';
 
 export type CheckStatus = 'not_assessed' | 'compliant' | 'non_compliant' | 'partially_compliant' | 'not_applicable';
 
@@ -67,7 +69,7 @@ function hasCleanEvidence(value: unknown): boolean {
   return isRecord(value)
     && typeof value.evidenceDocumentId === 'string'
     && isRecord(value.evidenceDocument)
-    && value.evidenceDocument.malwareScanStatus === 'CLEAN';
+    && isDocumentMalwareResultTrusted(value.evidenceDocument);
 }
 
 function toComplianceCheckSummary(value: unknown): ComplianceCheckSummary[] {
@@ -138,7 +140,7 @@ export async function listFrameworks(
                 id: true,
                 status: true,
                 evidenceDocumentId: true,
-                evidenceDocument: { select: { malwareScanStatus: true } }
+                evidenceDocument: { include: DOCUMENT_FACILITY_INCLUDE }
               }
             } : false
           }
@@ -359,11 +361,10 @@ export async function updateCheckStatus(
           id: data.evidenceDocumentId,
           companyId,
           facilityId: existingCheck.facilityId,
-          malwareScanStatus: 'CLEAN',
         },
-        select: { id: true },
+        include: DOCUMENT_FACILITY_INCLUDE,
       });
-      if (!evidenceDocument) {
+      if (!evidenceDocument || !isDocumentMalwareResultTrusted(evidenceDocument)) {
         throw new ComplianceEvidenceError(
           'COMPLIANCE_EVIDENCE_UNVERIFIED',
           'Evidence must be clean and belong to the compliance check facility',
@@ -477,7 +478,7 @@ export async function calculateCompliancePercentage(
       select: {
         status: true,
         evidenceDocumentId: true,
-        evidenceDocument: { select: { malwareScanStatus: true } },
+        evidenceDocument: { include: DOCUMENT_FACILITY_INCLUDE },
       }
     });
 
@@ -485,7 +486,7 @@ export async function calculateCompliancePercentage(
     const compliantChecks = checks.filter(c =>
       c.status === 'compliant'
       && c.evidenceDocumentId !== null
-      && c.evidenceDocument?.malwareScanStatus === 'CLEAN'
+      && hasCleanEvidence(c)
     ).length;
     const nonCompliantChecks = checks.filter(c => c.status === 'non_compliant').length;
     const partiallyCompliantChecks = checks.filter(c => c.status === 'partially_compliant').length;
@@ -497,7 +498,7 @@ export async function calculateCompliancePercentage(
         c.status === 'compliant'
         && (
           c.evidenceDocumentId === null
-          || c.evidenceDocument?.malwareScanStatus !== 'CLEAN'
+          || !hasCleanEvidence(c)
         )
       )
     ).length;

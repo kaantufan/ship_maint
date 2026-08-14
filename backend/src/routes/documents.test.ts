@@ -969,7 +969,7 @@ describe('Documents Routes', () => {
 
                 await handler(createMockReq({
                     user: createMockUser(), params: { id: 'doc-1' },
-                }) as any, res);
+                }), res);
 
                 expect(res.statusCode).toBe(423);
                 expect(res.body.error.code).toBe('DOCUMENT_MALWARE_SCAN_REQUIRED');
@@ -1335,7 +1335,7 @@ describe('Documents Routes', () => {
 
                 await handler(createMockReq({
                     user: createMockUser(), params: { id: 'doc-1' },
-                }) as any, res);
+                }), res);
 
                 expect(res.statusCode).toBe(423);
                 expect(res.body.error.code).toBe('DOCUMENT_MALWARE_SCAN_REQUIRED');
