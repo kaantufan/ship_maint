@@ -8,6 +8,9 @@ const path = require('node:path');
 const HEX_40 = /^[0-9a-f]{40}$/;
 const HEX_64 = /^[0-9a-f]{64}$/;
 const IMAGE_DIGEST = /^sha256:[0-9a-f]{64}$/;
+const CLOUDFLARE_ACCOUNT_ID = /^[0-9a-f]{32}$/;
+const SENTRY_PROJECT_ID = /^[1-9][0-9]{0,19}$/;
+const OPENAI_PROJECT_ID = /^proj_[A-Za-z0-9]{20,64}$/;
 const RUN_ID = /^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const SCOPE = 'neryth-production-like-staging';
 const REHEARSAL_SCOPE = 'neryth-production-like-staging-rehearsal';
@@ -55,8 +58,17 @@ const GATE_DEFINITIONS = Object.freeze([
     ]),
   }),
   Object.freeze({
-    key: 'providerOutage', slug: 'provider-outage', inputKeys: Object.freeze(['providerCredential']), assertions: Object.freeze([
-      'outageVerified', 'recoveryVerified', 'productionAccountExcluded', 'providerFixturesRevoked',
+    key: 'providerOutage', slug: 'provider-outage', inputKeys: Object.freeze([
+      'mailApiCredential', 'aiApiCredential', 'storageSecretCredential', 'scannerWriterCredential',
+    ]), assertions: Object.freeze([
+      'mailScopeVerified', 'mailRouteVerified', 'mailOutageVerified', 'mailRecoveryVerified',
+      'mailCleanupVerified', 'aiScopeVerified', 'aiChatModelVerified',
+      'aiEmbeddingModelVerified', 'aiOutageVerified', 'aiRecoveryVerified', 'aiCleanupVerified',
+      'storageScopeVerified', 'storageWriteReadDeleteVerified', 'storageOutageVerified',
+      'storageRecoveryVerified', 'storageCleanupVerified', 'scannerImageDigestVerified',
+      'scannerDefinitionsDigestVerified', 'scannerCleanVerdictVerified',
+      'scannerInfectedVerdictVerified', 'scannerFailedVerdictVerified',
+      'scannerRagExclusionVerified', 'scannerCleanupVerified', 'productionCredentialsExcluded',
     ]),
   }),
   Object.freeze({
@@ -65,16 +77,20 @@ const GATE_DEFINITIONS = Object.freeze([
     ]),
   }),
   Object.freeze({
-    key: 'sentry', slug: 'sentry', inputKeys: Object.freeze(['sentryCredential']), assertions: Object.freeze([
+    key: 'sentry', slug: 'sentry', inputKeys: Object.freeze(['sentryApiCredential']), assertions: Object.freeze([
       'eventDelivered', 'releaseCorrelated', 'environmentCorrelated', 'hashedEvidenceOnly',
+      'projectIdentityVerified', 'sourceMapReadbackVerified', 'productionProjectExcluded',
     ]),
   }),
   Object.freeze({
-    key: 'cloudflareWaf', slug: 'cloudflare-waf', inputKeys: Object.freeze(['cloudflareCredential']), assertions: Object.freeze([
-      'hostnameScopedWafVerified', 'challengeVerified', 'blockVerified', 'allowVerified', 'rawResponseExcluded',
+    key: 'cloudflareWaf', slug: 'cloudflare-waf', inputKeys: Object.freeze(['cloudflareApiCredential']), assertions: Object.freeze([
+      'hostnameScopedWafVerified', 'accountZoneVerified', 'tunnelHostnameRouteVerified',
+      'challengeVerified', 'blockVerified', 'allowVerified', 'productionRulesUnchanged',
+      'temporaryRulesRemoved', 'rawResponseExcluded',
     ]),
   }),
 ]);
+const CREDENTIAL_ROLE_KEYS = Object.freeze(GATE_DEFINITIONS.flatMap((gate) => gate.inputKeys));
 
 const FORBIDDEN_AMBIENT_SEGMENTS = new Set([
   'STAGING', 'DOCKER', 'COMPOSE', 'DATABASE', 'PROVIDER', 'CREDENTIAL', 'CREDENTIALS',
@@ -82,7 +98,10 @@ const FORBIDDEN_AMBIENT_SEGMENTS = new Set([
 const DUPLICATE_TARGET_SELECTOR_FIELDS = new Set([
   'target', 'environment', 'hostname', 'host', 'targetip', 'ip', 'ipv4', 'ipv6',
   'statedirectory', 'composeproject', 'cloudflareparentzone', 'sentryorganization',
-  'sentryproject', 'zone', 'zoneid', 'url',
+  'cloudflareaccountid', 'sentryproject', 'sentryprojectid', 'externalproviders',
+  'provider', 'accountid', 'senderaddress', 'testrecipientaddress', 'projectid',
+  'projectname', 'chatmodel', 'embeddingmodel', 'accesskeyid', 'bucket', 'region',
+  'imagedigest', 'definitionsdigest', 'writercontract', 'zone', 'zoneid', 'url',
   'uri', 'endpoint', 'origin', 'baseurl', 'address', 'databaseurl', 'databasedsn',
   'connectionstring',
 ]);
@@ -299,10 +318,100 @@ function validateProspectiveCanonicalDirectory(directory, label) {
   return canonical;
 }
 
+function isCanonicalEmailAddress(value) {
+  if (typeof value !== 'string' || value.length > 254 || value !== value.toLowerCase()) return false;
+  const separator = value.lastIndexOf('@');
+  if (separator < 1 || separator > 64 || separator !== value.indexOf('@')) return false;
+  const local = value.slice(0, separator);
+  const domain = value.slice(separator + 1);
+  return /^[a-z0-9](?:[a-z0-9._+-]{0,62}[a-z0-9])?$/.test(local)
+    && !local.includes('..')
+    && domain.includes('.')
+    && domain.length <= 253
+    && domain.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+}
+
+function isStagingOnlyName(value) {
+  return typeof value === 'string'
+    && /(?:^|[-_.@])staging(?:[-_.@]|$)/.test(value)
+    && !/(?:^|[-_.@])prod(?:uction)?(?:[-_.@]|$)/.test(value);
+}
+
+function validateExternalProviders(value, cloudflareAccountId) {
+  invariant(
+    hasExactKeys(value, ['mail', 'ai', 'storage', 'scanner']),
+    'rehearsal external providers must use the exact ordered schema',
+  );
+  invariant(
+    hasExactKeys(value.mail, ['provider', 'accountId', 'senderAddress', 'testRecipientAddress']),
+    'rehearsal mail provider must use the exact schema without endpoint selectors',
+  );
+  invariant(
+    value.mail.provider === 'cloudflare-email'
+      && value.mail.accountId === cloudflareAccountId
+      && isCanonicalEmailAddress(value.mail.senderAddress)
+      && isStagingOnlyName(value.mail.senderAddress)
+      && isCanonicalEmailAddress(value.mail.testRecipientAddress)
+      && value.mail.testRecipientAddress !== value.mail.senderAddress,
+    'rehearsal mail provider identity, account, sender or test recipient is invalid or not staging-only',
+  );
+  invariant(
+    hasExactKeys(value.ai, ['provider', 'projectId', 'projectName', 'chatModel', 'embeddingModel']),
+    'rehearsal AI provider must use the exact schema without endpoint selectors',
+  );
+  invariant(
+    value.ai.provider === 'openai'
+      && typeof value.ai.projectId === 'string'
+      && OPENAI_PROJECT_ID.test(value.ai.projectId)
+      && typeof value.ai.projectName === 'string'
+      && /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(value.ai.projectName)
+      && isStagingOnlyName(value.ai.projectName)
+      && value.ai.chatModel === 'gpt-4o-mini'
+      && value.ai.embeddingModel === 'text-embedding-3-small',
+    'rehearsal AI provider project or model identity is invalid or not staging-only',
+  );
+  invariant(
+    hasExactKeys(value.storage, ['provider', 'accountId', 'accessKeyId', 'bucket', 'region']),
+    'rehearsal storage provider must use the exact schema without endpoint selectors',
+  );
+  invariant(
+    value.storage.provider === 'cloudflare-r2'
+      && value.storage.accountId === cloudflareAccountId
+      && typeof value.storage.accessKeyId === 'string'
+      && /^[A-Za-z0-9]{16,64}$/.test(value.storage.accessKeyId)
+      && typeof value.storage.bucket === 'string'
+      && /^[a-z0-9](?:[a-z0-9.-]{1,61}[a-z0-9])$/.test(value.storage.bucket)
+      && !value.storage.bucket.includes('..')
+      && isStagingOnlyName(value.storage.bucket)
+      && value.storage.region === 'auto',
+    'rehearsal storage provider account, access-key identity, bucket or region is invalid or not staging-only',
+  );
+  invariant(
+    hasExactKeys(value.scanner, ['provider', 'imageDigest', 'definitionsDigest', 'writerContract']),
+    'rehearsal scanner provider must use the exact schema without endpoint selectors',
+  );
+  invariant(
+    value.scanner.provider === 'clamav'
+      && typeof value.scanner.imageDigest === 'string'
+      && IMAGE_DIGEST.test(value.scanner.imageDigest)
+      && typeof value.scanner.definitionsDigest === 'string'
+      && IMAGE_DIGEST.test(value.scanner.definitionsDigest)
+      && value.scanner.definitionsDigest !== value.scanner.imageDigest
+      && value.scanner.writerContract === 'document-malware-scan-v1',
+    'rehearsal scanner digest or writer contract identity is invalid',
+  );
+  return Object.freeze({
+    mail: Object.freeze({ ...value.mail }),
+    ai: Object.freeze({ ...value.ai }),
+    storage: Object.freeze({ ...value.storage }),
+    scanner: Object.freeze({ ...value.scanner }),
+  });
+}
+
 function validateTarget(target) {
   invariant(hasExactKeys(target, [
     'environment', 'hostname', 'targetIp', 'stateDirectory', 'composeProject', 'cloudflareParentZone',
-    'sentryOrganization', 'sentryProject',
+    'cloudflareAccountId', 'sentryOrganization', 'sentryProject', 'sentryProjectId', 'externalProviders',
   ]), 'rehearsal target must use the exact schema');
   invariant(target.environment === 'staging', 'rehearsal target must be staging');
   const hostname = target.hostname;
@@ -327,6 +436,11 @@ function validateTarget(target) {
   invariant(
     hostname.endsWith(`.${target.cloudflareParentZone}`),
     'rehearsal target hostname must be a strict staging child of the Cloudflare parent zone',
+  );
+  invariant(
+    typeof target.cloudflareAccountId === 'string'
+      && CLOUDFLARE_ACCOUNT_ID.test(target.cloudflareAccountId),
+    'rehearsal Cloudflare account ID must be canonical lowercase 32-hex',
   );
   invariant(
     target.targetIp === '127.0.0.1',
@@ -365,7 +479,12 @@ function validateTarget(target) {
       && !/(?:^|-)prod(?:uction)?(?:-|$)/.test(target.sentryProject),
     'rehearsal Sentry project must be staging-only',
   );
-  return Object.freeze({ ...target, stateDirectory });
+  invariant(
+    typeof target.sentryProjectId === 'string' && SENTRY_PROJECT_ID.test(target.sentryProjectId),
+    'rehearsal Sentry project ID must be a canonical positive decimal identifier',
+  );
+  const externalProviders = validateExternalProviders(target.externalProviders, target.cloudflareAccountId);
+  return Object.freeze({ ...target, stateDirectory, externalProviders });
 }
 
 function rejectDuplicateTargetSelectors(value, location = '$.inputs') {
@@ -393,7 +512,7 @@ function validateAdapterConfig(value, definition, manifestTarget) {
     'schemaVersion', 'scope', 'gate', 'target', 'inputs',
   ]), `${definition.slug} config must use the exact adapter config schema`);
   invariant(
-    value.schemaVersion === 2 && value.scope === ADAPTER_CONFIG_SCOPE,
+    value.schemaVersion === 3 && value.scope === ADAPTER_CONFIG_SCOPE,
     `${definition.slug} config schemaVersion or scope is invalid`,
   );
   invariant(value.gate === definition.slug, `${definition.slug} config gate binding is invalid`);
@@ -484,6 +603,20 @@ function validateCredentialSecret(value, { definition, inputKey, targetSha256 })
   return Object.freeze({ ...value });
 }
 
+function validateCredentialPolicy(value) {
+  invariant(
+    hasExactKeys(value, CREDENTIAL_ROLE_KEYS),
+    'credential policy must use the exact canonical credential role map in order',
+  );
+  for (const role of CREDENTIAL_ROLE_KEYS) {
+    invariant(
+      typeof value[role] === 'string' && HEX_64.test(value[role]),
+      `credential policy forbidden secret digest for ${role} must be lowercase SHA-256`,
+    );
+  }
+  return Object.freeze({ ...value });
+}
+
 function validateImageManifest(value, expectedSha) {
   invariant(hasExactKeys(value, ['version', 'sha', 'images']), 'image manifest must use the exact schema');
   invariant(value.version === 1 && value.sha === expectedSha, 'image manifest source SHA binding is invalid');
@@ -510,9 +643,9 @@ function validateApproval(value, { expectedSha, runId, rehearsalSha256 }) {
 
 function validateManifestShape(value, { expectedSha, runId }) {
   invariant(hasExactKeys(value, [
-    'schemaVersion', 'scope', 'run', 'source', 'image', 'target', 'adapters', 'signing',
-  ]), 'rehearsal manifest must use the exact v2 schema');
-  invariant(value.schemaVersion === 2 && value.scope === REHEARSAL_SCOPE, 'rehearsal manifest schemaVersion or scope is invalid');
+    'schemaVersion', 'scope', 'run', 'source', 'image', 'target', 'adapters', 'credentialPolicy', 'signing',
+  ]), 'rehearsal manifest must use the exact v3 schema');
+  invariant(value.schemaVersion === 3 && value.scope === REHEARSAL_SCOPE, 'rehearsal manifest schemaVersion or scope is invalid');
   invariant(hasExactKeys(value.run, ['id']) && value.run.id === runId, 'rehearsal manifest run binding is invalid');
   invariant(hasExactKeys(value.source, ['sha']) && value.source.sha === expectedSha, 'rehearsal manifest source binding is invalid');
   invariant(hasExactKeys(value.image, ['manifestPath', 'manifestSha256']) && path.isAbsolute(value.image.manifestPath) && HEX_64.test(value.image.manifestSha256), 'rehearsal manifest image binding is invalid');
@@ -525,6 +658,14 @@ function validateManifestShape(value, { expectedSha, runId }) {
     invariant(path.isAbsolute(adapter.executablePath) && HEX_64.test(adapter.executableSha256), `${definition.slug} executable binding is invalid`);
     invariant(path.isAbsolute(adapter.configPath) && HEX_64.test(adapter.configSha256), `${definition.slug} config binding is invalid`);
   }
+  invariant(
+    hasExactKeys(value.credentialPolicy, ['forbiddenSecretDigestsPath', 'forbiddenSecretDigestsSha256'])
+      && typeof value.credentialPolicy.forbiddenSecretDigestsPath === 'string'
+      && path.isAbsolute(value.credentialPolicy.forbiddenSecretDigestsPath)
+      && path.normalize(value.credentialPolicy.forbiddenSecretDigestsPath) === value.credentialPolicy.forbiddenSecretDigestsPath
+      && HEX_64.test(value.credentialPolicy.forbiddenSecretDigestsSha256),
+    'rehearsal credential policy binding is invalid',
+  );
   invariant(
     hasExactKeys(value.signing, ['privateKeyPath', 'privateKeySha256'])
       && path.isAbsolute(value.signing.privateKeyPath)
@@ -556,6 +697,15 @@ function loadExecutionContract({
   invariant(imageBinding.sha256 === manifest.image.manifestSha256, 'rehearsal image manifest hash binding is invalid');
   const image = parseCanonicalJson(imageBinding, 'image manifest');
   validateImageManifest(image, expectedSha);
+  const credentialPolicyBinding = readBoundFile(manifest.credentialPolicy.forbiddenSecretDigestsPath, {
+    label: 'forbidden secret digest credential policy', maxBytes: 64 * 1024, mode: 0o600,
+  });
+  invariant(
+    credentialPolicyBinding.sha256 === manifest.credentialPolicy.forbiddenSecretDigestsSha256,
+    'rehearsal credential policy hash binding is invalid',
+  );
+  const credentialPolicyValue = parseCanonicalJson(credentialPolicyBinding, 'credential policy');
+  const credentialPolicy = validateCredentialPolicy(credentialPolicyValue);
 
   const adapters = GATE_DEFINITIONS.map((definition) => {
     const declared = manifest.adapters[definition.key];
@@ -591,13 +741,25 @@ function loadExecutionContract({
       inputs,
     });
   });
+  const credentialSecretDigests = adapters.flatMap((adapter) => adapter.inputs.map((input) => (
+    sha256(Buffer.from(input.binding.value.secretMaterialBase64, 'base64'))
+  )));
+  invariant(
+    new Set(credentialSecretDigests).size === credentialSecretDigests.length,
+    'decoded credential secret digests must be globally distinct',
+  );
+  const forbiddenSecretDigests = new Set(Object.values(credentialPolicy));
+  invariant(
+    credentialSecretDigests.every((digest) => !forbiddenSecretDigests.has(digest)),
+    'credential secret digest matches the forbidden production digest policy',
+  );
 
   const signing = readBoundFile(manifest.signing.privateKeyPath, {
     label: 'staging receipt signing key', maxBytes: 64 * 1024, mode: 0o600,
   });
   invariant(signing.sha256 === manifest.signing.privateKeySha256, 'staging receipt signing key hash binding is invalid');
   const bindings = Object.freeze([
-    approvalBinding, manifestBinding, imageBinding,
+    approvalBinding, manifestBinding, imageBinding, credentialPolicyBinding,
     ...adapters.flatMap((adapter) => [
       adapter.executable,
       adapter.config,
@@ -609,6 +771,7 @@ function loadExecutionContract({
     approval: Object.freeze({ ...approvalBinding, value: approval }),
     manifest: Object.freeze({ ...manifestBinding, value: manifest }),
     image: Object.freeze({ ...imageBinding, value: image }),
+    credentialPolicy: Object.freeze({ ...credentialPolicyBinding, value: credentialPolicy }),
     adapters: Object.freeze(adapters),
     signing,
     target,
@@ -692,6 +855,7 @@ module.exports = {
   ADAPTER_CONFIG_SCOPE,
   ADAPTER_SCOPE,
   CREDENTIAL_SCOPE,
+  CREDENTIAL_ROLE_KEYS,
   BlockedExternalInputError,
   GATE_DEFINITIONS,
   GIT_ENVIRONMENT,
@@ -718,5 +882,6 @@ module.exports = {
   validateTarget,
   validateAdapterConfig,
   validateCredentialSecret,
+  validateCredentialPolicy,
   writeExclusivePrivateFile,
 };

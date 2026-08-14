@@ -21,6 +21,38 @@ const gateSlugs = [
   'provider-outage', 'secret-rotation', 'sentry', 'cloudflare-waf',
 ];
 
+function externalProviders() {
+  const cloudflareAccountId = '1'.repeat(32);
+  return {
+    mail: {
+      provider: 'cloudflare-email',
+      accountId: cloudflareAccountId,
+      senderAddress: 'gate@staging.example.invalid',
+      testRecipientAddress: 'receipt@example.invalid',
+    },
+    ai: {
+      provider: 'openai',
+      projectId: `proj_${'a'.repeat(24)}`,
+      projectName: 'neryth-staging',
+      chatModel: 'gpt-4o-mini',
+      embeddingModel: 'text-embedding-3-small',
+    },
+    storage: {
+      provider: 'cloudflare-r2',
+      accountId: cloudflareAccountId,
+      accessKeyId: '2'.repeat(32),
+      bucket: 'neryth-staging-gate',
+      region: 'auto',
+    },
+    scanner: {
+      provider: 'clamav',
+      imageDigest: 'sha256:c730bead5fe766dc0edbac5e389b71fc1403a5d3a35c6af9397ad79a52fdc27a',
+      definitionsDigest: 'sha256:2be7c3812c81f4f0f9577f718d3bb644e0fd6e021d74b3289fe203bcbdc2ece1',
+      writerContract: 'document-malware-scan-v1',
+    },
+  };
+}
+
 function sha256(bytes) {
   return crypto.createHash('sha256').update(bytes).digest('hex');
 }
@@ -55,7 +87,7 @@ function canonicalChain(now = Date.now()) {
   }
   const hostname = 'api.staging.example.invalid';
   const rehearsalManifest = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     scope: 'neryth-production-like-staging-rehearsal',
     run: { id: runId },
     source: { sha: expectedSha },
@@ -70,10 +102,17 @@ function canonicalChain(now = Date.now()) {
       stateDirectory: '/var/lib/neryth-staging/state',
       composeProject: 'neryth-staging-verifier',
       cloudflareParentZone: 'example.invalid',
+      cloudflareAccountId: '1'.repeat(32),
       sentryOrganization: 'neryth',
       sentryProject: 'neryth-staging',
+      sentryProjectId: '4501234567890123',
+      externalProviders: externalProviders(),
     },
     adapters,
+    credentialPolicy: {
+      forbiddenSecretDigestsPath: '/etc/neryth/staging/forbidden-secret-digests.json',
+      forbiddenSecretDigestsSha256: 'f'.repeat(64),
+    },
     signing: {
       privateKeyPath: '/etc/neryth/staging/signing-key',
       privateKeySha256: 'e'.repeat(64),
@@ -221,28 +260,30 @@ function run(item, overrides = {}) {
   });
 }
 
-test('pure verifier accepts the exact receipt plus approval v2, rehearsal v2 and image byte chain', () => {
+test('pure verifier accepts the exact receipt plus approval v2, rehearsal v3 and image byte chain', () => {
   const chain = canonicalChain();
   assert.deepEqual(validatePure(chain), { sourceSha: expectedSha, runId, ageSeconds: 60 });
 });
 
-test('legacy rehearsal manifest v1 is deliberately rejected while receipt v1 remains valid', () => {
-  const chain = canonicalChain();
-  const manifest = { ...chain.rehearsalManifest, schemaVersion: 1 };
-  const rehearsalManifestBytes = canonicalBytes(manifest);
-  const approval = { ...chain.approval, rehearsalManifestSha256: sha256(rehearsalManifestBytes) };
-  const approvalBytes = canonicalBytes(approval);
-  const receipt = {
-    ...chain.receipt,
-    rehearsalManifestSha256: sha256(rehearsalManifestBytes),
-    approvalSha256: sha256(approvalBytes),
-  };
-  assert.equal(receipt.schemaVersion, 1);
-  assert.throws(() => validatePure(chain, {
-    approvalBytes,
-    rehearsalManifestBytes,
-    receipt,
-  }), /rehearsal manifest.*v2|schemaVersion|schema/i);
+test('legacy rehearsal manifest v2 and v1 are deliberately rejected while receipt v1 remains valid', () => {
+  for (const schemaVersion of [2, 1]) {
+    const chain = canonicalChain();
+    const manifest = { ...chain.rehearsalManifest, schemaVersion };
+    const rehearsalManifestBytes = canonicalBytes(manifest);
+    const approval = { ...chain.approval, rehearsalManifestSha256: sha256(rehearsalManifestBytes) };
+    const approvalBytes = canonicalBytes(approval);
+    const receipt = {
+      ...chain.receipt,
+      rehearsalManifestSha256: sha256(rehearsalManifestBytes),
+      approvalSha256: sha256(approvalBytes),
+    };
+    assert.equal(receipt.schemaVersion, 1);
+    assert.throws(() => validatePure(chain, {
+      approvalBytes,
+      rehearsalManifestBytes,
+      receipt,
+    }), /rehearsal manifest.*v3|schemaVersion|schema/i);
+  }
 });
 
 test('verifier enforces exact ordered provider scope, strict parent zone and staging Sentry project', () => {
@@ -256,6 +297,12 @@ test('verifier enforces exact ordered provider scope, strict parent zone and sta
     (target) => ({ ...target, hostname: target.cloudflareParentZone }),
     (target) => ({ ...target, sentryOrganization: 'Neryth' }),
     (target) => ({ ...target, sentryProject: 'neryth-production' }),
+    (target) => ({ ...target, sentryProjectId: 'not-numeric' }),
+    (target) => ({ ...target, cloudflareAccountId: '9'.repeat(32) }),
+    (target) => ({ ...target, externalProviders: { ...target.externalProviders, mail: { ...target.externalProviders.mail, accountId: '9'.repeat(32) } } }),
+    (target) => ({ ...target, externalProviders: { ...target.externalProviders, ai: { ...target.externalProviders.ai, projectName: 'neryth-production' } } }),
+    (target) => ({ ...target, externalProviders: { ...target.externalProviders, storage: { ...target.externalProviders.storage, bucket: 'neryth-production' } } }),
+    (target) => ({ ...target, externalProviders: { ...target.externalProviders, scanner: { ...target.externalProviders.scanner, endpoint: 'http://scanner.invalid' } } }),
   ];
   for (const mutate of mutations) {
     const chain = canonicalChain();
@@ -274,6 +321,47 @@ test('verifier enforces exact ordered provider scope, strict parent zone and sta
       rehearsalManifestBytes,
       receipt,
     }), /target|hostname|Cloudflare|parent zone|Sentry|staging|schema/i);
+  }
+});
+
+test('independent verifier binds exact ordered external providers and credential policy without raw endpoints', () => {
+  const mutations = [
+    (manifest) => { delete manifest.credentialPolicy; },
+    (manifest) => { manifest.credentialPolicy.forbiddenSecretDigestsSha256 = 'short'; },
+    (manifest) => { manifest.credentialPolicy.extra = true; },
+    (manifest) => {
+      manifest.credentialPolicy = {
+        forbiddenSecretDigestsSha256: manifest.credentialPolicy.forbiddenSecretDigestsSha256,
+        forbiddenSecretDigestsPath: manifest.credentialPolicy.forbiddenSecretDigestsPath,
+      };
+    },
+    (manifest) => { manifest.target.externalProviders.ai.endpoint = 'https://api.openai.com'; },
+    (manifest) => {
+      manifest.target.externalProviders = {
+        ai: manifest.target.externalProviders.ai,
+        mail: manifest.target.externalProviders.mail,
+        storage: manifest.target.externalProviders.storage,
+        scanner: manifest.target.externalProviders.scanner,
+      };
+    },
+  ];
+  for (const mutate of mutations) {
+    const chain = canonicalChain();
+    const manifest = structuredClone(chain.rehearsalManifest);
+    mutate(manifest);
+    const rehearsalManifestBytes = canonicalBytes(manifest);
+    const approval = { ...chain.approval, rehearsalManifestSha256: sha256(rehearsalManifestBytes) };
+    const approvalBytes = canonicalBytes(approval);
+    const receipt = {
+      ...chain.receipt,
+      rehearsalManifestSha256: sha256(rehearsalManifestBytes),
+      approvalSha256: sha256(approvalBytes),
+    };
+    assert.throws(() => validatePure(chain, {
+      approvalBytes,
+      rehearsalManifestBytes,
+      receipt,
+    }), /credential policy|provider|endpoint|schema|digest/i);
   }
 });
 
@@ -517,7 +605,7 @@ test('production CLI has no trust-root test seam and verifier source performs bo
     assert.equal(shell.includes(forbidden), false, forbidden);
   }
   assert.match(validator, /approval\.schemaVersion === 2/);
-  assert.match(validator, /manifest\.schemaVersion === 2/);
+  assert.match(validator, /manifest\.schemaVersion === 3/);
   assert.match(validator, /target\.targetIp === '127\.0\.0\.1'/);
   assert.match(validator, /rehearsalManifestSha256/);
   assert.doesNotMatch(validator, /require\.main|process\.argv|node:fs|STAGING_GATE_RECEIPT_VALID/);

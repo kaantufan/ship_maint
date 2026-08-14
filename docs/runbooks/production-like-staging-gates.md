@@ -22,8 +22,9 @@ mkdir -m 700 /absolute/owner-only/neryth-staging-run
 mkdir -m 700 /absolute/owner-only/neryth-staging-state
 ```
 
-The approval, rehearsal manifest, image manifest, eight adapter configs, their
-credential-only input files and private signing key must be canonical absolute
+The approval, rehearsal manifest, image manifest, eight adapter configs, 12
+credential-only input files, forbidden-production-secret digest policy and
+private signing key must be canonical absolute
 regular files owned by the current user, have one link, and use exact mode
 `0600`. Every adapter executable
 must be a canonical absolute regular file owned by the current user, have one
@@ -70,24 +71,37 @@ digests:
 {"version":1,"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","images":{"backend":"sha256:1111111111111111111111111111111111111111111111111111111111111111","frontend":"sha256:2222222222222222222222222222222222222222222222222222222222222222","worker":"sha256:3333333333333333333333333333333333333333333333333333333333333333"}}
 ```
 
-The rehearsal manifest is v2. It is the only accepted source for image path,
-raw staging target identity, adapter/config bindings and the signing key:
+The rehearsal manifest is v3. It is the only accepted source for image path,
+raw staging target/provider identity, adapter/config bindings, credential policy
+and the signing key:
 
 ```json
-{"schemaVersion":2,"scope":"neryth-production-like-staging-rehearsal","run":{"id":"20260814T120000Z-example"},"source":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"image":{"manifestPath":"/absolute/owner-only/neryth-staging-run/images.json","manifestSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"target":{"environment":"staging","hostname":"staging.neryth.com","targetIp":"127.0.0.1","stateDirectory":"/absolute/owner-only/neryth-staging-state","composeProject":"neryth-staging-example","cloudflareParentZone":"neryth.com","sentryOrganization":"neryth","sentryProject":"neryth-staging"},"adapters":{"backupRestore":{"executablePath":"/absolute/adapters/backup-restore","executableSha256":"1111111111111111111111111111111111111111111111111111111111111111","configPath":"/absolute/config/backup-restore.json","configSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"failedDeploy":{"executablePath":"/absolute/adapters/failed-deploy","executableSha256":"2222222222222222222222222222222222222222222222222222222222222222","configPath":"/absolute/config/failed-deploy.json","configSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"forwardFix":{"executablePath":"/absolute/adapters/forward-fix","executableSha256":"3333333333333333333333333333333333333333333333333333333333333333","configPath":"/absolute/config/forward-fix.json","configSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},"redisOutage":{"executablePath":"/absolute/adapters/redis-outage","executableSha256":"4444444444444444444444444444444444444444444444444444444444444444","configPath":"/absolute/config/redis-outage.json","configSha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},"providerOutage":{"executablePath":"/absolute/adapters/provider-outage","executableSha256":"5555555555555555555555555555555555555555555555555555555555555555","configPath":"/absolute/config/provider-outage.json","configSha256":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"},"secretRotation":{"executablePath":"/absolute/adapters/secret-rotation","executableSha256":"6666666666666666666666666666666666666666666666666666666666666666","configPath":"/absolute/config/secret-rotation.json","configSha256":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"},"sentry":{"executablePath":"/absolute/adapters/sentry","executableSha256":"7777777777777777777777777777777777777777777777777777777777777777","configPath":"/absolute/config/sentry.json","configSha256":"1111111111111111111111111111111111111111111111111111111111111111"},"cloudflareWaf":{"executablePath":"/absolute/adapters/cloudflare-waf","executableSha256":"8888888888888888888888888888888888888888888888888888888888888888","configPath":"/absolute/config/cloudflare-waf.json","configSha256":"2222222222222222222222222222222222222222222222222222222222222222"}},"signing":{"privateKeyPath":"/absolute/owner-only/keys/staging-gate-ed25519","privateKeySha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}}
+{"schemaVersion":3,"scope":"neryth-production-like-staging-rehearsal","run":{"id":"20260814T120000Z-example"},"source":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"image":{"manifestPath":"/absolute/owner-only/neryth-staging-run/images.json","manifestSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"target":{"environment":"staging","hostname":"staging.neryth.com","targetIp":"127.0.0.1","stateDirectory":"/absolute/owner-only/neryth-staging-state","composeProject":"neryth-staging-example","cloudflareParentZone":"neryth.com","cloudflareAccountId":"11111111111111111111111111111111","sentryOrganization":"neryth","sentryProject":"neryth-staging","sentryProjectId":"4501234567890123","externalProviders":{"mail":{"provider":"cloudflare-email","accountId":"11111111111111111111111111111111","senderAddress":"gate@staging.neryth.com","testRecipientAddress":"receipt@example.invalid"},"ai":{"provider":"openai","projectId":"proj_aaaaaaaaaaaaaaaaaaaaaaaa","projectName":"neryth-staging","chatModel":"gpt-4o-mini","embeddingModel":"text-embedding-3-small"},"storage":{"provider":"cloudflare-r2","accountId":"11111111111111111111111111111111","accessKeyId":"22222222222222222222222222222222","bucket":"neryth-staging-gate","region":"auto"},"scanner":{"provider":"clamav","imageDigest":"sha256:c730bead5fe766dc0edbac5e389b71fc1403a5d3a35c6af9397ad79a52fdc27a","definitionsDigest":"sha256:2be7c3812c81f4f0f9577f718d3bb644e0fd6e021d74b3289fe203bcbdc2ece1","writerContract":"document-malware-scan-v1"}}},"adapters":{"backupRestore":{"executablePath":"/absolute/adapters/backup-restore","executableSha256":"1111111111111111111111111111111111111111111111111111111111111111","configPath":"/absolute/config/backup-restore.json","configSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"failedDeploy":{"executablePath":"/absolute/adapters/failed-deploy","executableSha256":"2222222222222222222222222222222222222222222222222222222222222222","configPath":"/absolute/config/failed-deploy.json","configSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"forwardFix":{"executablePath":"/absolute/adapters/forward-fix","executableSha256":"3333333333333333333333333333333333333333333333333333333333333333","configPath":"/absolute/config/forward-fix.json","configSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},"redisOutage":{"executablePath":"/absolute/adapters/redis-outage","executableSha256":"4444444444444444444444444444444444444444444444444444444444444444","configPath":"/absolute/config/redis-outage.json","configSha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},"providerOutage":{"executablePath":"/absolute/adapters/provider-outage","executableSha256":"5555555555555555555555555555555555555555555555555555555555555555","configPath":"/absolute/config/provider-outage.json","configSha256":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"},"secretRotation":{"executablePath":"/absolute/adapters/secret-rotation","executableSha256":"6666666666666666666666666666666666666666666666666666666666666666","configPath":"/absolute/config/secret-rotation.json","configSha256":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"},"sentry":{"executablePath":"/absolute/adapters/sentry","executableSha256":"7777777777777777777777777777777777777777777777777777777777777777","configPath":"/absolute/config/sentry.json","configSha256":"1111111111111111111111111111111111111111111111111111111111111111"},"cloudflareWaf":{"executablePath":"/absolute/adapters/cloudflare-waf","executableSha256":"8888888888888888888888888888888888888888888888888888888888888888","configPath":"/absolute/config/cloudflare-waf.json","configSha256":"2222222222222222222222222222222222222222222222222222222222222222"}},"credentialPolicy":{"forbiddenSecretDigestsPath":"/absolute/owner-only/neryth-staging-run/forbidden-secret-digests.json","forbiddenSecretDigestsSha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},"signing":{"privateKeyPath":"/absolute/owner-only/keys/staging-gate-ed25519","privateKeySha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}}
 ```
 
 The target keys are ordered and exact: `environment`, `hostname`, `targetIp`,
 `stateDirectory`, `composeProject`, `cloudflareParentZone`,
-`sentryOrganization`, `sentryProject`. `targetIp` must be the exact string
+`cloudflareAccountId`, `sentryOrganization`, `sentryProject`,
+`sentryProjectId`, `externalProviders`. `targetIp` must be the exact string
 `127.0.0.1`; public, private, adjacent loopback, IPv6 loopback, IPv4-mapped
 IPv6 and alternate numeric spellings are rejected. Every adapter config must
 repeat that exact target descriptor. The hostname must be a strict
 staging-marked child of the canonical Cloudflare parent zone. The Sentry
-organization and project are canonical slugs, and the project must be a
-distinct staging-marked project. Legacy rehearsal manifest v1 and adapter
-config v1 inputs are rejected. Approval remains v2 and the final receipt
-remains v1 because both already bind the complete manifest bytes and hash.
+organization/project are canonical, the Sentry project is staging-marked, and
+the numeric project ID is explicit. `externalProviders` is exact and ordered as
+`mail`, `ai`, `storage`, `scanner`; nested objects cannot add an endpoint, URL
+or alternate selector. The mail and R2 account IDs must equal
+`cloudflareAccountId`. Mail sender, OpenAI project name, Sentry project and R2
+bucket must be staging-only. Models are fixed to `gpt-4o-mini` and
+`text-embedding-3-small`; R2 region is `auto`; the scanner binds the exact image
+and definitions digests plus `document-malware-scan-v1`. The isolated-VM
+fixture currently pins ClamAV `1.4.5/28080/Sun Aug 2 2026`, image digest
+`sha256:c730bead5fe766dc0edbac5e389b71fc1403a5d3a35c6af9397ad79a52fdc27a`,
+and the separate sorted-definitions aggregate
+`sha256:2be7c3812c81f4f0f9577f718d3bb644e0fd6e021d74b3289fe203bcbdc2ece1`.
+Legacy rehearsal
+manifest/config v2 and v1 inputs are rejected. Approval remains v2 and the
+final receipt remains v1 because both bind the complete manifest bytes/hash.
 
 The approval is v2 and binds its decision to the exact rehearsal-manifest
 bytes. Legacy approval v1 is rejected deliberately.
@@ -105,14 +119,16 @@ argument vector or other resource selector. Gate-specific inputs therefore
 cannot silently redirect execution.
 
 ```json
-{"schemaVersion":2,"scope":"neryth-production-like-staging-adapter-config","gate":"backup-restore","target":{"environment":"staging","hostname":"staging.neryth.com","targetIp":"127.0.0.1","stateDirectory":"/absolute/owner-only/neryth-staging-state","composeProject":"neryth-staging-example","cloudflareParentZone":"neryth.com","sentryOrganization":"neryth","sentryProject":"neryth-staging"},"inputs":{"databaseCredential":{"path":"/absolute/owner-only/neryth-staging-config/backup-restore.credential","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}
+{"schemaVersion":3,"scope":"neryth-production-like-staging-adapter-config","gate":"backup-restore","target":{"environment":"staging","hostname":"staging.neryth.com","targetIp":"127.0.0.1","stateDirectory":"/absolute/owner-only/neryth-staging-state","composeProject":"neryth-staging-example","cloudflareParentZone":"neryth.com","cloudflareAccountId":"11111111111111111111111111111111","sentryOrganization":"neryth","sentryProject":"neryth-staging","sentryProjectId":"4501234567890123","externalProviders":{"mail":{"provider":"cloudflare-email","accountId":"11111111111111111111111111111111","senderAddress":"gate@staging.neryth.com","testRecipientAddress":"receipt@example.invalid"},"ai":{"provider":"openai","projectId":"proj_aaaaaaaaaaaaaaaaaaaaaaaa","projectName":"neryth-staging","chatModel":"gpt-4o-mini","embeddingModel":"text-embedding-3-small"},"storage":{"provider":"cloudflare-r2","accountId":"11111111111111111111111111111111","accessKeyId":"22222222222222222222222222222222","bucket":"neryth-staging-gate","region":"auto"},"scanner":{"provider":"clamav","imageDigest":"sha256:c730bead5fe766dc0edbac5e389b71fc1403a5d3a35c6af9397ad79a52fdc27a","definitionsDigest":"sha256:2be7c3812c81f4f0f9577f718d3bb644e0fd6e021d74b3289fe203bcbdc2ece1","writerContract":"document-malware-scan-v1"}}},"inputs":{"databaseCredential":{"path":"/absolute/owner-only/neryth-staging-config/backup-restore.credential","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}
 ```
 
 The exact credential input keys are: `databaseCredential` (backup/restore),
 `deploymentCredential` (failed deploy), `migrationCredential` (forward fix),
-`redisCredential`, `providerCredential`, `currentCredential` plus
-`replacementCredential` (secret rotation), `sentryCredential`, and
-`cloudflareCredential`. The engine safely reads, hash-checks and post-run
+`redisCredential`; `mailApiCredential`, `aiApiCredential`,
+`storageSecretCredential`, `scannerWriterCredential` (provider gate);
+`currentCredential` plus `replacementCredential` (secret rotation),
+`sentryApiCredential`, and `cloudflareApiCredential`. These are 12 exact roles.
+The engine safely reads, hash-checks and post-run
 re-attests each referenced file; each adapter independently verifies its own
 declared input hashes during preflight.
 
@@ -134,15 +150,31 @@ This format deliberately cannot carry connection strings, account IDs,
 Compose files, provider endpoints or other routing data; reviewed adapters must
 derive all effective routing from the manifest target.
 
+The manifest also binds one canonical exact-mode `0600` production-secret
+digest policy. Its keys are the same 12 credential roles in the canonical gate
+order, and every value is the lowercase SHA-256 of decoded forbidden secret
+bytes (never the secret itself):
+
+```json
+{"databaseCredential":"1111111111111111111111111111111111111111111111111111111111111111","deploymentCredential":"2222222222222222222222222222222222222222222222222222222222222222","migrationCredential":"3333333333333333333333333333333333333333333333333333333333333333","redisCredential":"4444444444444444444444444444444444444444444444444444444444444444","mailApiCredential":"5555555555555555555555555555555555555555555555555555555555555555","aiApiCredential":"6666666666666666666666666666666666666666666666666666666666666666","storageSecretCredential":"7777777777777777777777777777777777777777777777777777777777777777","scannerWriterCredential":"8888888888888888888888888888888888888888888888888888888888888888","currentCredential":"9999999999999999999999999999999999999999999999999999999999999999","replacementCredential":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","sentryApiCredential":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cloudflareApiCredential":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}
+```
+
+After decoding all 12 credential files, the engine hashes their decoded bytes,
+requires pairwise global uniqueness, and rejects a digest that matches **any**
+policy value. Missing, extra or reordered policy roles, non-canonical bytes,
+hash drift, non-`0600` mode, shared staging secrets and production-secret reuse
+all fail before any adapter starts.
+
 The complete byte chain is:
 
 ```text
-approval v2 -> SHA-256(rehearsal manifest v2)
-rehearsal manifest v2 -> source SHA + SHA-256(image manifest v1)
-rehearsal manifest v2 -> SHA-256(each adapter, config and signing key)
-each adapter config v2 -> exact rehearsal target descriptor parity
+approval v2 -> SHA-256(rehearsal manifest v3)
+rehearsal manifest v3 -> source SHA + SHA-256(image manifest v1)
+rehearsal manifest v3 -> SHA-256(each adapter, config, credential policy and signing key)
+each adapter config v3 -> exact rehearsal target descriptor parity
 each adapter config -> SHA-256(exact credential-only input files)
 each credential file -> exact gate/input + manifest target SHA + opaque secret token
+credential policy -> exact 12-role map of forbidden decoded production-secret digests
 image manifest v1 -> source SHA + immutable backend/frontend/worker digests
 ```
 
@@ -198,10 +230,10 @@ Each gate has an exact assertion set:
 | `failed-deploy` | `failureInjected`, `automaticRollbackVerified`, `previousImageVerified`, `previousSourceVerified`, `healthReadbackVerified` |
 | `forward-fix` | `failedMigrationObserved`, `forwardOnlyRecoveryVerified`, `migrationStateVerified`, `writerStateVerified` |
 | `redis-outage` | `boundedFailureVerified`, `recoveryVerified`, `queueDrainVerified`, `durableWorkLossZero`, `durableWorkDuplicationZero` |
-| `provider-outage` | `outageVerified`, `recoveryVerified`, `productionAccountExcluded`, `providerFixturesRevoked` |
+| `provider-outage` | `mailScopeVerified`, `mailRouteVerified`, `mailOutageVerified`, `mailRecoveryVerified`, `mailCleanupVerified`, `aiScopeVerified`, `aiChatModelVerified`, `aiEmbeddingModelVerified`, `aiOutageVerified`, `aiRecoveryVerified`, `aiCleanupVerified`, `storageScopeVerified`, `storageWriteReadDeleteVerified`, `storageOutageVerified`, `storageRecoveryVerified`, `storageCleanupVerified`, `scannerImageDigestVerified`, `scannerDefinitionsDigestVerified`, `scannerCleanVerdictVerified`, `scannerInfectedVerdictVerified`, `scannerFailedVerdictVerified`, `scannerRagExclusionVerified`, `scannerCleanupVerified`, `productionCredentialsExcluded` |
 | `secret-rotation` | `rotationVerified`, `oldCredentialRejected`, `newCredentialAccepted`, `revokedFixtureCleanupVerified` |
-| `sentry` | `eventDelivered`, `releaseCorrelated`, `environmentCorrelated`, `hashedEvidenceOnly` |
-| `cloudflare-waf` | `hostnameScopedWafVerified`, `challengeVerified`, `blockVerified`, `allowVerified`, `rawResponseExcluded` |
+| `sentry` | `eventDelivered`, `releaseCorrelated`, `environmentCorrelated`, `hashedEvidenceOnly`, `projectIdentityVerified`, `sourceMapReadbackVerified`, `productionProjectExcluded` |
+| `cloudflare-waf` | `hostnameScopedWafVerified`, `accountZoneVerified`, `tunnelHostnameRouteVerified`, `challengeVerified`, `blockVerified`, `allowVerified`, `productionRulesUnchanged`, `temporaryRulesRemoved`, `rawResponseExcluded` |
 
 Additional or missing fields, false assertions, missing cleanup, wrong hashes,
 non-canonical bytes or raw fields named like URL, hostname, IP, ID, body, token,
@@ -280,7 +312,7 @@ Verify immediately before the separate human release decision:
 The verifier is read-only: it runs no adapter and performs no external request.
 It independently reads the supplied bytes with no-follow/bound-read checks,
 verifies the detached signature through fixed `/usr/bin/ssh-keygen`, then
-validates the full approval-v2 -> rehearsal-v2 -> image-v1 chain, target/source
+validates the full approval-v2 -> rehearsal-v3 -> image-v1 chain, target/source
 bindings, eight PASS digests, cleanup and the receipt time window.
 
 The only success marker is:

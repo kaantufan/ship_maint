@@ -37,7 +37,7 @@ function adapterSourceTemplate({
 }
 
 function adapterSource(options) {
-  return adapterSourceTemplate(options).replace('config.schemaVersion!==1', 'config.schemaVersion!==2');
+  return adapterSourceTemplate(options).replace('config.schemaVersion!==1', 'config.schemaVersion!==3');
 }
 
 function fixture(t, options = {}) {
@@ -111,8 +111,38 @@ function fixture(t, options = {}) {
     stateDirectory,
     composeProject: 'neryth-staging-test',
     cloudflareParentZone: 'example.invalid',
+    cloudflareAccountId: '1'.repeat(32),
     sentryOrganization: 'neryth',
     sentryProject: 'neryth-staging',
+    sentryProjectId: '4501234567890123',
+    externalProviders: {
+      mail: {
+        provider: 'cloudflare-email',
+        accountId: '1'.repeat(32),
+        senderAddress: 'gate@staging.example.invalid',
+        testRecipientAddress: 'receipt@example.invalid',
+      },
+      ai: {
+        provider: 'openai',
+        projectId: `proj_${'a'.repeat(24)}`,
+        projectName: 'neryth-staging',
+        chatModel: 'gpt-4o-mini',
+        embeddingModel: 'text-embedding-3-small',
+      },
+      storage: {
+        provider: 'cloudflare-r2',
+        accountId: '1'.repeat(32),
+        accessKeyId: '2'.repeat(32),
+        bucket: 'neryth-staging-gate',
+        region: 'auto',
+      },
+      scanner: {
+        provider: 'clamav',
+        imageDigest: 'sha256:c730bead5fe766dc0edbac5e389b71fc1403a5d3a35c6af9397ad79a52fdc27a',
+        definitionsDigest: 'sha256:2be7c3812c81f4f0f9577f718d3bb644e0fd6e021d74b3289fe203bcbdc2ece1',
+        writerContract: 'document-malware-scan-v1',
+      },
+    },
   };
   const targetSha256 = sha256(Buffer.from(`${JSON.stringify(target)}\n`));
   const adapters = {};
@@ -147,7 +177,7 @@ function fixture(t, options = {}) {
       inputs[inputKey] = { path: inputPath, sha256: input.sha256 };
     }
     const config = writeCanonical(configPath, {
-      schemaVersion: 2,
+      schemaVersion: 3,
       scope: contract.ADAPTER_CONFIG_SCOPE,
       gate: definition.slug,
       target,
@@ -165,16 +195,26 @@ function fixture(t, options = {}) {
   execFileSync('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', signingKeyPath]);
   fs.chmodSync(signingKeyPath, 0o600);
   const signingBytes = fs.readFileSync(signingKeyPath);
+  const credentialRoles = contract.GATE_DEFINITIONS.flatMap((gate) => gate.inputKeys);
+  const forbiddenSecretDigestsPath = path.join(external, 'staging-forbidden-secret-digests.json');
+  const forbiddenSecretDigests = writeCanonical(
+    forbiddenSecretDigestsPath,
+    Object.fromEntries(credentialRoles.map((role, index) => [role, sha256(Buffer.from(`production-secret-${index}`))])),
+  );
   const runId = '20260814T010203Z-test';
   const rehearsalManifestPath = path.join(external, 'rehearsal.json');
   const rehearsal = writeCanonical(rehearsalManifestPath, {
-    schemaVersion: 2,
+    schemaVersion: 3,
     scope: 'neryth-production-like-staging-rehearsal',
     run: { id: runId },
     source: { sha: expectedSha },
     image: { manifestPath: imageManifestPath, manifestSha256: image.sha256 },
     target,
     adapters,
+    credentialPolicy: {
+      forbiddenSecretDigestsPath,
+      forbiddenSecretDigestsSha256: forbiddenSecretDigests.sha256,
+    },
     signing: { privateKeyPath: signingKeyPath, privateKeySha256: sha256(signingBytes) },
   });
   const approvalPath = path.join(external, 'approval.json');
@@ -335,15 +375,18 @@ test('pinned Node runtime digest and single-link identity are verified before ru
   }
 });
 
-test('missing adapter config, credential input or trusted signing key blocks with exit 78 before any adapter or receipt', (t) => {
-  for (const missing of ['config', 'credential', 'signing']) {
+test('missing adapter config, credential input, credential policy or trusted signing key blocks with exit 78 before any adapter or receipt', (t) => {
+  for (const missing of ['config', 'credential', 'credential-policy', 'signing']) {
     const item = fixture(t);
     if (missing === 'config') fs.rmSync(item.adapters.forwardFix.configPath);
     else if (missing === 'credential') {
       const config = JSON.parse(fs.readFileSync(item.adapters.forwardFix.configPath, 'utf8'));
       fs.rmSync(config.inputs.migrationCredential.path);
     }
-    else fs.rmSync(item.signingKeyPath);
+    else if (missing === 'credential-policy') {
+      const manifest = JSON.parse(fs.readFileSync(item.rehearsalManifestPath, 'utf8'));
+      fs.rmSync(manifest.credentialPolicy.forbiddenSecretDigestsPath);
+    } else fs.rmSync(item.signingKeyPath);
     const result = run(item, { mode: '--execute' });
     assert.equal(result.status, 78, `${missing}: ${result.stderr}`);
     assert.match(result.stderr, /BLOCKED_EXTERNAL_INPUT/i);

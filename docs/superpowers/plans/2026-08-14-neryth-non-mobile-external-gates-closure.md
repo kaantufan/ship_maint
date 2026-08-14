@@ -39,6 +39,27 @@
 5. Run Node 22 focused contract/orchestrator/verifier suites, `node --check`, `bash -n`, ShellCheck, and `git diff --check`.
 6. Independent spec/security review; commit `refactor(release): bind staging provider scope`.
 
+## Task 1.5: Contract v3 for external provider identities and production-secret exclusion
+
+**Files:**
+
+- Modify: `scripts/lib/staging-gate-contract.cjs`
+- Modify: `scripts/lib/verify-staging-receipt.cjs`
+- Modify: `scripts/lib/staging-gate-contract.test.cjs`
+- Modify: `scripts/staging-gate-contract.test.cjs`
+- Modify: `scripts/lib/staging-adapter-runtime.test.cjs`
+- Modify: `scripts/staging-gate-orchestrator.test.cjs`
+- Modify: `scripts/verify-staging-gate-receipt.test.cjs`
+- Modify: `docs/runbooks/production-like-staging-gates.md`
+- Modify: `docs/superpowers/plans/2026-08-14-neryth-non-mobile-external-gates-closure.md`
+
+1. Add hostile RED cases for legacy v2 manifests/configs, missing/reordered/extra/nested provider fields, wrong account/project/bucket/scanner identities, legacy credential roles, shared decoded secrets, production denylist matches, skipped assertions, and raw response/secret leakage.
+2. Upgrade only rehearsal manifests and adapter configs to schema v3; keep approval v2, credential-file v1, evidence/receipt v1, and the complete byte/hash chain.
+3. Bind Cloudflare account, Sentry project ID, and exact ordered mail/OpenAI/R2/ClamAV identities into the sole target descriptor. Require strict staging-only names, Cloudflare account equivalence, fixed model/writer contracts, pinned scanner digests, and no endpoint selector.
+4. Replace provider/Sentry/Cloudflare inputs with 12 exact credential roles. Bind a canonical `0600` exact role-to-SHA-256 denylist policy; require all decoded staging secrets to be pairwise distinct and unequal to every forbidden production digest.
+5. Expand provider, Sentry, and Cloudflare assertion sets to prove scope, route/model/digest identity, outage/recovery, production exclusion, source-map readback, production-rule immutability, and cleanup.
+6. Run all five staging suites on exact Node 22.13, static syntax/security checks, `git diff --check`, and self-review; commit `refactor(release): bind external provider identities`.
+
 ## Task 2: Real adapter suite and isolated staging composition
 
 **Files:**
@@ -57,7 +78,7 @@
 - Modify: `package.json`
 
 1. Write hostile RED tests for fixed argv, empty environment, exact hash binding, private files, exact `neryth-staging-*` Compose projects, loopback-only published origin, label-owned cleanup, and no broad Docker operation.
-2. Implement a reviewed core that derives selectors only from the bound v2 target; credential files remain opaque secret material.
+2. Implement a reviewed core that derives selectors only from the bound v3 target; credential files remain opaque secret material.
 3. Generate a staging-only Compose model using pinned images and private networks. Publish only `127.0.0.1:18080`; never publish PostgreSQL or Redis.
 4. Implement backup/restore, failed-deploy rollback, forward-fix, Redis outage/drain, provider outage/recovery, credential rotation, Sentry readback, and hostname-scoped Cloudflare WAF/tunnel proof.
 5. Every error/signal/timeout must clean only exact run/gate-labeled objects and refuse PASS unless cleanup readback is zero.
@@ -87,7 +108,7 @@
 
 ## Task 5: Dry-run, execute, independently verify, and clean
 
-1. Generate canonical manifest v2, approval v2, eight configs, nine credentials, image manifest, and signing bindings for one exact run ID/SHA.
+1. Generate canonical manifest v3, approval v2, eight config-v3 files, 12 credential-v1 files, one exact role-to-production-digest policy, image manifest, and signing bindings for one exact run ID/SHA.
 2. Run default dry-run in the pinned Linux runtime. Require `STAGING_GATE_PREFLIGHT ... result=READY` and no evidence files.
 3. Run `--execute`. Require eight semantic PASS evidence files, all cleanup assertions true, and signed `staging-gate.json` plus `.sig`.
 4. Run `verify-staging-gate-receipt.sh` with exact SHA, approval bytes, image manifest bytes, rehearsal manifest bytes, receipt, signature, and root-owned allowed signers. Require `STAGING_GATE_RECEIPT_VALID`.

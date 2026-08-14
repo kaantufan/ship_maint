@@ -103,8 +103,9 @@ test('all eight gates require exact semantic assertions and cleanup, not exit ze
 test('Cloudflare WAF evidence is bound to the exact hostname instead of a whole staging zone', () => {
   const definition = contract.GATE_DEFINITIONS.find((gate) => gate.key === 'cloudflareWaf');
   assert.deepEqual(definition.assertions, [
-    'hostnameScopedWafVerified', 'challengeVerified', 'blockVerified', 'allowVerified',
-    'rawResponseExcluded',
+    'hostnameScopedWafVerified', 'accountZoneVerified', 'tunnelHostnameRouteVerified',
+    'challengeVerified', 'blockVerified', 'allowVerified', 'productionRulesUnchanged',
+    'temporaryRulesRemoved', 'rawResponseExcluded',
   ]);
   const legacy = baseEvidence(definition);
   delete legacy.assertions.hostnameScopedWafVerified;
@@ -119,6 +120,50 @@ test('Cloudflare WAF evidence is bound to the exact hostname instead of a whole 
     adapterConfigSha256: legacy.adapterConfigSha256,
     targetSha256: legacy.targetSha256,
   }), /assertion|schema|semantic/i);
+});
+
+test('provider evidence explicitly proves mail, AI, storage and scanner identity/outage/recovery/cleanup semantics', () => {
+  const definition = contract.GATE_DEFINITIONS.find((gate) => gate.key === 'providerOutage');
+  assert.deepEqual(definition.inputKeys, [
+    'mailApiCredential', 'aiApiCredential', 'storageSecretCredential', 'scannerWriterCredential',
+  ]);
+  assert.deepEqual(definition.assertions, [
+    'mailScopeVerified', 'mailRouteVerified', 'mailOutageVerified', 'mailRecoveryVerified',
+    'mailCleanupVerified', 'aiScopeVerified', 'aiChatModelVerified',
+    'aiEmbeddingModelVerified', 'aiOutageVerified', 'aiRecoveryVerified', 'aiCleanupVerified',
+    'storageScopeVerified', 'storageWriteReadDeleteVerified', 'storageOutageVerified',
+    'storageRecoveryVerified', 'storageCleanupVerified', 'scannerImageDigestVerified',
+    'scannerDefinitionsDigestVerified', 'scannerCleanVerdictVerified',
+    'scannerInfectedVerdictVerified', 'scannerFailedVerdictVerified',
+    'scannerRagExclusionVerified', 'scannerCleanupVerified', 'productionCredentialsExcluded',
+  ]);
+
+  for (const assertion of [
+    'mailRouteVerified', 'aiEmbeddingModelVerified', 'storageWriteReadDeleteVerified',
+    'scannerFailedVerdictVerified', 'productionCredentialsExcluded',
+  ]) {
+    const evidence = baseEvidence(definition);
+    evidence.assertions[assertion] = false;
+    assert.throws(() => runtime.validateAdapterEvidence(evidence, {
+      definition,
+      runId: evidence.runId,
+      sourceSha: evidence.sourceSha,
+      rehearsalManifestSha256: evidence.rehearsalManifestSha256,
+      imageManifestSha256: evidence.imageManifestSha256,
+      adapterExecutableSha256: evidence.adapterExecutableSha256,
+      adapterConfigSha256: evidence.adapterConfigSha256,
+      targetSha256: evidence.targetSha256,
+    }), /assertion|semantic|true/i, assertion);
+  }
+});
+
+test('Sentry evidence binds project identity, source-map readback and production exclusion', () => {
+  const definition = contract.GATE_DEFINITIONS.find((gate) => gate.key === 'sentry');
+  assert.deepEqual(definition.inputKeys, ['sentryApiCredential']);
+  assert.deepEqual(definition.assertions, [
+    'eventDelivered', 'releaseCorrelated', 'environmentCorrelated', 'hashedEvidenceOnly',
+    'projectIdentityVerified', 'sourceMapReadbackVerified', 'productionProjectExcluded',
+  ]);
 });
 
 test('adapter evidence recursively rejects raw URL, hostname, IP, ID, body, token, DSN and secret fields', () => {

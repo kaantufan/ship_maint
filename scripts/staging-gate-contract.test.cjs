@@ -28,33 +28,48 @@ test('shell boundary is dry-run-first and delegates to the local no-shell runtim
   assert.doesNotMatch(body, /\beval\b/);
 });
 
-test('approval v2 and rehearsal v2 form an exact approval-manifest-image hash chain', () => {
+test('approval v2 and rehearsal v3 form an exact approval-manifest-image-policy hash chain', () => {
   const body = source(contractPath);
   for (const required of [
     "value.schemaVersion === 2",
     'rehearsalManifestSha256',
-    "value.schemaVersion === 2",
-    "'run', 'source', 'image', 'target', 'adapters', 'signing'",
+    "value.schemaVersion === 3",
+    "'run', 'source', 'image', 'target', 'adapters', 'credentialPolicy', 'signing'",
     'manifest.image.manifestSha256',
     'imageBinding.sha256 === manifest.image.manifestSha256',
     'approval rehearsal manifest hash binding is invalid',
+    'forbiddenSecretDigestsSha256',
+    'credentialPolicyBinding.sha256 === manifest.credentialPolicy.forbiddenSecretDigestsSha256',
   ]) assert.ok(body.includes(required), required);
   assert.doesNotMatch(body, /approval\.schemaVersion\s*!==?\s*1/);
 });
 
-test('manifest/config v2 bind ordered provider scope and hostname-scoped WAF semantics', () => {
+test('manifest/config v3 bind ordered external provider identities and expanded assertions', () => {
   const body = source(contractPath);
   for (const required of [
     "'environment', 'hostname', 'targetIp', 'stateDirectory', 'composeProject', 'cloudflareParentZone',",
-    "'sentryOrganization', 'sentryProject'",
+    "'cloudflareAccountId', 'sentryOrganization', 'sentryProject', 'sentryProjectId', 'externalProviders'",
     'strict staging child of the Cloudflare parent zone',
     'rehearsal Sentry project must be staging-only',
     "target.targetIp === '127.0.0.1'",
     'exact loopback origin 127.0.0.1',
-    "value.schemaVersion === 2 && value.scope === ADAPTER_CONFIG_SCOPE",
-    "'hostnameScopedWafVerified', 'challengeVerified'",
+    "value.schemaVersion === 3 && value.scope === ADAPTER_CONFIG_SCOPE",
+    "'mailApiCredential', 'aiApiCredential', 'storageSecretCredential', 'scannerWriterCredential'",
+    "'hostnameScopedWafVerified', 'accountZoneVerified', 'tunnelHostnameRouteVerified'",
+    "'projectIdentityVerified', 'sourceMapReadbackVerified', 'productionProjectExcluded'",
   ]) assert.ok(body.includes(required), required);
   assert.doesNotMatch(body, /cloudflareZone|stagingZoneVerified/);
+});
+
+test('credential engine enforces twelve canonical roles, global uniqueness and production digest exclusion', () => {
+  const body = source(contractPath);
+  for (const required of [
+    'CREDENTIAL_ROLE_KEYS',
+    "hasExactKeys(value, CREDENTIAL_ROLE_KEYS)",
+    'decoded credential secret digests must be globally distinct',
+    'credential secret digest matches the forbidden production digest policy',
+    "mode: 0o600",
+  ]) assert.ok(body.includes(required), required);
 });
 
 test('each exact adapter config repeats the sole manifest target and forbids hidden selectors', () => {
