@@ -20,11 +20,16 @@ test('disposable controls require development or the exact Android embedded conj
 
 test('transport fault is persistent and exact-origin rewrite stays loopback-only', () => {
   const source = read('src/e2e/developmentE2e.ts');
+  const context = read('src/runtime/context.tsx');
   assert.match(source, /Paths\.document, FAULT_FILE/);
   assert.match(source, /throw new MobileTransportError/);
-  assert.match(source, /apiOrigin\.hostname !== '127\.0\.0\.1'/);
+  assert.match(source, /origin\.hostname !== '127\.0\.0\.1'/);
   assert.match(source, /original\.origin !== attachmentOrigin\.origin/);
   assert.match(source, /original\.hostname = '127\.0\.0\.1'/);
+  assert.match(source, /\/api\/health\/live/);
+  assert.match(context, /probeDevelopmentE2eApi\(e2eControlFetch, apiOrigin\)/);
+  assert.match(context, /if \(disposableE2e\)[\s\S]*else \{[\s\S]*NetInfo\.addEventListener/);
+  assert.doesNotMatch(context, /releaseTransportFault\(\(\) => NetInfo\.fetch\(\)\)/);
   assert.doesNotMatch(source, /0\.0\.0\.0/);
 });
 

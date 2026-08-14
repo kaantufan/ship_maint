@@ -89,6 +89,33 @@ function requestUrl(input: RequestInfo | URL): string {
   return input.url;
 }
 
+function exactLoopbackApiOrigin(value: string): URL {
+  const origin = new URL(value);
+  if (origin.protocol !== 'https:' || origin.hostname !== '127.0.0.1' || origin.pathname !== '/'
+    || origin.username || origin.password || origin.search || origin.hash) {
+    throw new Error('MOBILE_E2E_API_ORIGIN_INVALID');
+  }
+  return origin;
+}
+
+export async function probeDevelopmentE2eApi(
+  fetcher: (input: string, init: RequestInit) => Promise<{ ok: boolean }>,
+  apiOriginValue: string,
+): Promise<{ isConnected: boolean; isInternetReachable: boolean }> {
+  if (!isDisposableMobileE2eEnabled()) throw new Error('MOBILE_E2E_CONTROL_DISABLED');
+  const apiOrigin = exactLoopbackApiOrigin(apiOriginValue);
+  try {
+    const response = await fetcher(new URL('/api/health/live', apiOrigin).toString(), {
+      method: 'GET',
+      headers: { accept: 'application/json' },
+      redirect: 'error',
+    });
+    return { isConnected: response.ok, isInternetReachable: response.ok };
+  } catch {
+    return { isConnected: false, isInternetReachable: false };
+  }
+}
+
 export function createDevelopmentE2eFetch(input: {
   apiOrigin: string;
   attachmentOrigin?: string;
@@ -96,10 +123,7 @@ export function createDevelopmentE2eFetch(input: {
 }): typeof fetch {
   const fetcher = input.fetcher ?? fetch;
   if (!isDisposableMobileE2eEnabled()) return fetcher;
-  const apiOrigin = new URL(input.apiOrigin);
-  if (apiOrigin.protocol !== 'https:' || apiOrigin.hostname !== '127.0.0.1' || apiOrigin.pathname !== '/') {
-    throw new Error('MOBILE_E2E_API_ORIGIN_INVALID');
-  }
+  exactLoopbackApiOrigin(input.apiOrigin);
   const attachmentOrigin = input.attachmentOrigin ? new URL(input.attachmentOrigin) : null;
   if (attachmentOrigin && (attachmentOrigin.protocol !== 'https:' || !attachmentOrigin.hostname.endsWith('.local')
     || attachmentOrigin.pathname !== '/' || attachmentOrigin.username || attachmentOrigin.password

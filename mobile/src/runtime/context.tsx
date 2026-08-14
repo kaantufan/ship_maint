@@ -13,6 +13,7 @@ import {
   isDevelopmentE2eTransportFaultActive,
   isDisposableMobileE2eEnabled,
   parseDevelopmentE2eTransportControl,
+  probeDevelopmentE2eApi,
   setDevelopmentE2eTransportFault,
 } from '@/e2e/developmentE2e';
 
@@ -28,9 +29,9 @@ export function isDevelopmentPreviewEnabled(
 export function MobileRuntimeProvider({ children, runtime: injected }: PropsWithChildren<{
   runtime?: ProductionMobileRuntime;
 }>) {
+  const apiOrigin = process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN;
   const runtime = useMemo(() => {
     if (injected) return injected;
-    const apiOrigin = process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN;
     const e2eSecretStore = createDevelopmentE2eSecretStore();
     const e2eFetch = apiOrigin && isDisposableMobileE2eEnabled()
       ? createDevelopmentE2eFetch({
@@ -61,7 +62,7 @@ export function MobileRuntimeProvider({ children, runtime: injected }: PropsWith
       ...(e2eFetch ? { fetcher: e2eFetch } : {}),
       ...(isDisposableMobileE2eEnabled() ? { captureCameraFixture: createDevelopmentE2eCameraFixture } : {}),
     });
-  }, [injected]);
+  }, [apiOrigin, injected]);
 
   useEffect(() => { void runtime.start(); }, [runtime]);
   useEffect(() => {
@@ -70,11 +71,19 @@ export function MobileRuntimeProvider({ children, runtime: injected }: PropsWith
       (online) => runtime.setOnline(online),
       () => disposableE2e && isDevelopmentE2eTransportFaultActive(),
     );
-    const networkSubscription = NetInfo.addEventListener((state) => arbiter.publishNetwork(state));
+    let networkSubscription: (() => void) | undefined;
     let linkSubscription: ReturnType<typeof Linking.addEventListener> | undefined;
 
     if (disposableE2e) {
-      if (isDevelopmentE2eTransportFaultActive()) arbiter.forceTransportFault();
+      const e2eControlFetch = apiOrigin ? createDevelopmentE2eFetch({ apiOrigin }) : null;
+      const probeLocalGateway = () => e2eControlFetch && apiOrigin
+        ? probeDevelopmentE2eApi(e2eControlFetch, apiOrigin)
+        : Promise.resolve({ isConnected: false, isInternetReachable: false });
+      if (isDevelopmentE2eTransportFaultActive()) {
+        arbiter.forceTransportFault();
+      } else {
+        void arbiter.releaseTransportFault(probeLocalGateway);
+      }
       const apply = (url: string) => {
         const offline = parseDevelopmentE2eTransportControl(url);
         if (offline === null) return;
@@ -82,19 +91,21 @@ export function MobileRuntimeProvider({ children, runtime: injected }: PropsWith
         if (offline) {
           arbiter.forceTransportFault();
         } else {
-          void arbiter.releaseTransportFault(() => NetInfo.fetch());
+          void arbiter.releaseTransportFault(probeLocalGateway);
         }
       };
       void Linking.getInitialURL().then((url) => { if (url) apply(url); });
       linkSubscription = Linking.addEventListener('url', ({ url }) => apply(url));
+    } else {
+      networkSubscription = NetInfo.addEventListener((state) => arbiter.publishNetwork(state));
     }
 
     return () => {
       arbiter.dispose();
-      networkSubscription();
+      networkSubscription?.();
       linkSubscription?.remove();
     };
-  }, [runtime]);
+  }, [apiOrigin, runtime]);
   useEffect(() => {
     runtime.setForeground(AppState.currentState === 'active');
     const subscription = AppState.addEventListener('change', (state) => {

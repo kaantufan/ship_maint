@@ -1,4 +1,5 @@
 import {
+  probeDevelopmentE2eApi,
   isDisposableMobileE2eEnabled,
   isDisposableSimulatorUnlockEnabled,
   parseDevelopmentE2eTransportControl,
@@ -47,6 +48,29 @@ describe('development E2E deep-link control', () => {
     'neryth://e2e/transport?state=unknown&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E',
   ])('rejects a hostile or inexact control URL: %s', (url) => {
     expect(parseDevelopmentE2eTransportControl(url)).toBeNull();
+  });
+
+  it('uses the exact loopback API health boundary instead of ambient internet reachability', async () => {
+    const fetcher = jest.fn(async () => ({ ok: true }));
+    await expect(probeDevelopmentE2eApi(fetcher, 'https://127.0.0.1:4443/')).resolves.toEqual({
+      isConnected: true,
+      isInternetReachable: true,
+    });
+    expect(fetcher).toHaveBeenCalledWith('https://127.0.0.1:4443/api/health/live', {
+      method: 'GET',
+      headers: { accept: 'application/json' },
+      redirect: 'error',
+    });
+  });
+
+  it('fails the disposable connectivity probe closed for an unavailable or unsafe API origin', async () => {
+    const unavailable = jest.fn(async () => { throw new Error('offline'); });
+    await expect(probeDevelopmentE2eApi(unavailable, 'https://127.0.0.1:4443/')).resolves.toEqual({
+      isConnected: false,
+      isInternetReachable: false,
+    });
+    await expect(probeDevelopmentE2eApi(unavailable, 'https://api.example.com/'))
+      .rejects.toThrow('MOBILE_E2E_API_ORIGIN_INVALID');
   });
 });
 

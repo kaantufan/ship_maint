@@ -21,6 +21,13 @@ export function parseDevelopmentE2eTransportControl(): null {
   return null;
 }
 
+export async function probeDevelopmentE2eApi(): Promise<{
+  isConnected: boolean;
+  isInternetReachable: boolean;
+}> {
+  return { isConnected: false, isInternetReachable: false };
+}
+
 export function createDevelopmentE2eFetch(input: { fetcher?: typeof fetch }): typeof fetch {
   return input.fetcher ?? fetch;
 }
