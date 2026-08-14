@@ -65,6 +65,41 @@ services:
     networks:
       - internal
 
+  clamav:
+    image: clamav/clamav:1.4.5-debian13-slim@sha256:c730bead5fe766dc0edbac5e389b71fc1403a5d3a35c6af9397ad79a52fdc27a
+    restart: always
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    expose:
+      - "3310"
+    volumes:
+      - clamav_db:/var/lib/clamav
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+      - /run/clamav:rw,noexec,nosuid,nodev,size=8m,mode=0750,uid=1000,gid=1000
+      - /var/lock:rw,noexec,nosuid,nodev,size=1m,mode=0755,uid=1000,gid=1000
+      - /var/log/clamav:rw,noexec,nosuid,nodev,size=16m,mode=0750,uid=1000,gid=1000
+    healthcheck:
+      test: ["CMD-SHELL", "clamdscan --ping=1 --wait --no-summary /tmp >/dev/null 2>&1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 1536M
+        reservations:
+          cpus: "0.25"
+          memory: 512M
+    networks:
+      - internal
+
   backend:
     build:
       context: .
@@ -192,6 +227,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      clamav:
+        condition: service_healthy
     environment:
       NODE_ENV: production
       CUTOVER_WRITE_MODE: ${CUTOVER_WRITE_MODE:-blocked}
@@ -245,9 +282,18 @@ services:
       S3_REGION: ${S3_REGION:?Set S3_REGION in .env}
       B2_BUCKET: ${B2_BUCKET:?Set B2_BUCKET in .env}
       WORKER_DOCUMENT_CONCURRENCY: ${WORKER_DOCUMENT_CONCURRENCY:-3}
+      WORKER_DOCUMENT_MALWARE_CONCURRENCY: ${WORKER_DOCUMENT_MALWARE_CONCURRENCY:-2}
       WORKER_EMAIL_CONCURRENCY: ${WORKER_EMAIL_CONCURRENCY:-5}
       WORKER_PDF_CONCURRENCY: ${WORKER_PDF_CONCURRENCY:-2}
       WORKER_PREDICTION_CONCURRENCY: ${WORKER_PREDICTION_CONCURRENCY:-2}
+      CLAMAV_HOST: clamav
+      CLAMAV_PORT: 3310
+      CLAMAV_CONNECT_TIMEOUT_MS: ${CLAMAV_CONNECT_TIMEOUT_MS:-3000}
+      CLAMAV_SCAN_TIMEOUT_MS: ${CLAMAV_SCAN_TIMEOUT_MS:-30000}
+      CLAMAV_MAX_OUTPUT_BYTES: ${CLAMAV_MAX_OUTPUT_BYTES:-4096}
+      CLAMAV_MAX_SIGNATURE_AGE_HOURS: ${CLAMAV_MAX_SIGNATURE_AGE_HOURS:-72}
+      DOCUMENT_MALWARE_MAX_BYTES: ${DOCUMENT_MALWARE_MAX_BYTES:-10485760}
+      DOCUMENT_MALWARE_STALE_AFTER_MS: ${DOCUMENT_MALWARE_STALE_AFTER_MS:-1800000}
       RUN_BULLMQ_WORKERS: "true"
       WORKER_READINESS_REQUIRED: ${WORKER_READINESS_REQUIRED:-true}
       SENTRY_DSN: ${SENTRY_DSN:-}
@@ -297,6 +343,7 @@ volumes:
   pgdata:
   postgres_wal_archive:
   redis_data:
+  clamav_db:
   uploads:
   caddy_data:
   caddy_config:

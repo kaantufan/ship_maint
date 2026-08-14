@@ -29,6 +29,7 @@ WAL_ARCHIVE_MAX_AGE_SECONDS="${WAL_ARCHIVE_MAX_AGE_SECONDS:-3900}"
 QUEUE_WAITING_MAX="${QUEUE_WAITING_MAX:-200}"
 QUEUE_FAILED_MAX="${QUEUE_FAILED_MAX:-10}"
 QUEUE_OLDEST_MAX_AGE_SECONDS="${QUEUE_OLDEST_MAX_AGE_SECONDS:-900}"
+CLAMAV_MAX_SIGNATURE_AGE_HOURS="${CLAMAV_MAX_SIGNATURE_AGE_HOURS:-72}"
 SENDGRID_MONITOR_MAX_AGE_SECONDS="${SENDGRID_MONITOR_MAX_AGE_SECONDS:-900}"
 TLS_MIN_VALID_SECONDS="${TLS_MIN_VALID_SECONDS:-604800}"
 ALERT_EMAIL_TO="${ALERT_EMAIL_TO:-}"
@@ -58,7 +59,7 @@ check_containers() {
     local health
     local status
 
-    for service in db redis backend worker frontend; do
+    for service in db redis clamav backend worker frontend; do
         status=$(docker compose -f "$COMPOSE_FILE" ps "$service" --format '{{.State}}|{{.Health}}' 2>/dev/null || true)
         status="${status:-not-running|}"
         state="${status%%|*}"
@@ -67,7 +68,7 @@ check_containers() {
         if [ "$state" != "running" ]; then
             log "❌ ${service}: state=${state}, health=${health:-n/a}"
             unhealthy=1
-        elif [[ "$service" =~ ^(db|redis|backend|worker)$ ]] && [ "$health" != "healthy" ]; then
+        elif [[ "$service" =~ ^(db|redis|clamav|backend|worker)$ ]] && [ "$health" != "healthy" ]; then
             log "❌ ${service}: state=${state}, health=${health:-missing}"
             unhealthy=1
         elif [ "$health" = "unhealthy" ] || [ "$health" = "starting" ]; then
@@ -404,7 +405,7 @@ is_positive_integer() {
 check_numeric_configuration() {
     local name
     for name in BACKUP_MAX_AGE_SECONDS WAL_ARCHIVE_MAX_AGE_SECONDS QUEUE_WAITING_MAX \
-        QUEUE_FAILED_MAX QUEUE_OLDEST_MAX_AGE_SECONDS SENDGRID_MONITOR_MAX_AGE_SECONDS TLS_MIN_VALID_SECONDS; do
+        QUEUE_FAILED_MAX QUEUE_OLDEST_MAX_AGE_SECONDS CLAMAV_MAX_SIGNATURE_AGE_HOURS SENDGRID_MONITOR_MAX_AGE_SECONDS TLS_MIN_VALID_SECONDS; do
         if ! is_positive_integer "${!name}"; then
             log "❌ Monitor configuration: ${name} must be a positive integer"
             return 1
@@ -530,7 +531,7 @@ redis_command() {
 check_queue_lag() {
     local queue waiting failed first_id last_id first_ts last_ts oldest_ts now_ms age_seconds
     now_ms=$(($(date -u +%s) * 1000))
-    for queue in document-processing prediction-calculation pdf-generation; do
+    for queue in document-processing document-malware-scan prediction-calculation pdf-generation; do
         waiting=$(redis_command LLEN "bull:${queue}:wait" || true)
         failed=$(redis_command ZCARD "bull:${queue}:failed" || true)
         [[ "$waiting" =~ ^[0-9]+$ && "$failed" =~ ^[0-9]+$ ]] || {
@@ -563,6 +564,31 @@ check_queue_lag() {
         fi
         log "✅ Queue ${queue}: waiting=${waiting}, failed=${failed}"
     done
+}
+
+check_clamav_signatures() {
+    local version signature_date signature_epoch now_epoch max_age_seconds age_seconds
+    if [[ ! "$CLAMAV_MAX_SIGNATURE_AGE_HOURS" =~ ^[0-9]+$ ]] \
+        || [ "$CLAMAV_MAX_SIGNATURE_AGE_HOURS" -le 0 ]; then
+        log "❌ ClamAV: invalid signature age configuration"
+        return 1
+    fi
+    version=$(docker compose -f "$COMPOSE_FILE" exec -T clamav clamdscan --version 2>/dev/null || true)
+    if [[ ! "$version" =~ ^ClamAV[[:space:]]+[^/]+/[0-9]+/(.+)$ ]]; then
+        log "❌ ClamAV: engine/signature version unavailable"
+        return 1
+    fi
+    signature_date="${BASH_REMATCH[1]}"
+    signature_epoch=$(date -u -d "$signature_date" +%s 2>/dev/null || true)
+    [[ "$signature_epoch" =~ ^[0-9]+$ ]] || { log "❌ ClamAV: invalid signature timestamp"; return 1; }
+    now_epoch=$(date -u +%s)
+    max_age_seconds=$((CLAMAV_MAX_SIGNATURE_AGE_HOURS * 3600))
+    age_seconds=$((now_epoch - signature_epoch))
+    if [ "$age_seconds" -lt -300 ] || [ "$age_seconds" -gt "$max_age_seconds" ]; then
+        log "❌ ClamAV: signatures are stale (${age_seconds}s)"
+        return 1
+    fi
+    log "✅ ClamAV: engine and signatures are current (${age_seconds}s)"
 }
 
 check_sendgrid_monitor_freshness() {
@@ -682,6 +708,7 @@ check_disk || errors=$((errors + 1))
 check_memory || errors=$((errors + 1))
 check_tls_certificate || errors=$((errors + 1))
 check_queue_lag || errors=$((errors + 1))
+check_clamav_signatures || errors=$((errors + 1))
 check_sendgrid_monitor_freshness || errors=$((errors + 1))
 check_freshness_marker "Nightly backup" "${STATE_DIR}/last-backup.json" "$BACKUP_MAX_AGE_SECONDS" true || errors=$((errors + 1))
 check_freshness_marker "WAL archive" "${STATE_DIR}/last-wal-archive.json" "$WAL_ARCHIVE_MAX_AGE_SECONDS" false || errors=$((errors + 1))

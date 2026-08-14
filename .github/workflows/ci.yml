@@ -142,6 +142,7 @@ jobs:
         working-directory: backend
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/neryth_test
+          DOCUMENT_MALWARE_SCAN_TEST_DATABASE_URL: postgresql://test:test@localhost:5432/neryth_test
           JWT_SECRET: ci-test-secret-key-not-for-production
           NODE_ENV: test
         run: npm run test -- --reporter=verbose
@@ -150,6 +151,7 @@ jobs:
         working-directory: backend
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/neryth_test
+          DOCUMENT_MALWARE_SCAN_TEST_DATABASE_URL: postgresql://test:test@localhost:5432/neryth_test
           JWT_SECRET: ci-test-secret-key-not-for-production
           NODE_ENV: test
         run: npm run test:coverage
@@ -249,6 +251,9 @@ jobs:
 
       - name: Raw-SQL tenant scope lint
         run: npm run check:raw-sql
+
+      - name: Document malware scan writer authority
+        run: npm run check:document-scan-authority && npm run test:document-malware-ops
 
       - name: Upsert tenant scope lint
         run: npm run check:upsert
