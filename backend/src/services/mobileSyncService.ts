@@ -21,7 +21,7 @@ import {
     computeCanonicalPayloadHash,
     createMobileCursorCodec,
     mobileExpectedEntityType,
-    sortMobileOperations,
+    orderMobileOperationsForExecution,
     verifyMobileOperationDeviceSignature,
 } from './mobileSyncProtocol';
 import { processDurableMobileBatch } from '../workers/mobileSyncWorker';
@@ -188,27 +188,6 @@ function assertionMismatch(batch: MobileSyncBatchRequest, auth: MobileAuthContex
     return null;
 }
 
-function materializeOperationDependencies(operations: readonly MobileOperationEnvelope[]) {
-    const materialized = operations.map((operation) => ({
-        ...operation,
-        dependencyIds: [...operation.dependencyIds],
-    }));
-    const groups = new Map<string, typeof materialized>();
-    for (const operation of materialized) {
-        const entityKey = `${operation.entityType}\u0000${operation.entityId}`;
-        const group = groups.get(entityKey) ?? [];
-        group.push(operation);
-        groups.set(entityKey, group);
-    }
-    for (const group of groups.values()) {
-        group.sort((left, right) => left.clientTimestamp.localeCompare(right.clientTimestamp) || left.opId.localeCompare(right.opId));
-        for (let index = 1; index < group.length; index += 1) {
-            group[index].dependencyIds = [...new Set([...group[index].dependencyIds, group[index - 1].opId])];
-        }
-    }
-    return materialized;
-}
-
 function assertLeaseScope(claims: ReturnType<MobileTokenService['verifyLeaseToken']>, batch: MobileSyncBatchRequest, auth: MobileAuthContext): void {
     if (claims.companyId !== auth.user.companyId
         || claims.userId !== auth.user.id
@@ -271,7 +250,7 @@ export function createMobileSyncService(dependencies: {
                 throw new MobileApiError(409, 'IDEMPOTENCY_MISMATCH', 'Operation payload hash does not match the canonical payload');
             }
         }
-        const orderedOperations = sortMobileOperations(materializeOperationDependencies(batch.operations));
+        const orderedOperations = orderMobileOperationsForExecution(batch.operations);
 
         let accepted;
         try {

@@ -107,6 +107,32 @@ export function sortMobileOperations<T extends OrderableOperation>(operations: r
     return result;
 }
 
+export function orderMobileOperationsForExecution<T extends OrderableOperation & { clientTimestamp: string }>(
+    operations: readonly T[],
+): T[] {
+    // Resolve the caller's explicit DAG first. Same-entity serialization must
+    // extend that order; deriving it independently from UUIDs can add a reverse
+    // edge and manufacture a cycle in an otherwise valid signed batch.
+    const explicitlyOrdered = sortMobileOperations(operations);
+    const materialized = explicitlyOrdered.map((operation) => ({
+        ...operation,
+        dependencyIds: [...operation.dependencyIds],
+    }));
+    const groups = new Map<string, typeof materialized>();
+    for (const operation of materialized) {
+        const entityKey = `${operation.entityType}\u0000${operation.entityId}`;
+        const group = groups.get(entityKey) ?? [];
+        group.push(operation);
+        groups.set(entityKey, group);
+    }
+    for (const group of groups.values()) {
+        for (let index = 1; index < group.length; index += 1) {
+            group[index].dependencyIds = [...new Set([...group[index].dependencyIds, group[index - 1].opId])];
+        }
+    }
+    return sortMobileOperations(materialized);
+}
+
 /**
  * Frozen mobile signing contract (`neryth-mobile-operation-ed25519-v1`).
  *

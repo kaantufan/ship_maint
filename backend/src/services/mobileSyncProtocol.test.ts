@@ -9,6 +9,7 @@ import {
     fullJitterRetryDelayMs,
     mobileExpectedEntityType,
     mobileOperationSigningBytes,
+    orderMobileOperationsForExecution,
     parseRetryAfterSeconds,
     sortMobileOperations,
     verifyMobileOperationDeviceSignature,
@@ -46,6 +47,20 @@ describe('mobile sync protocol primitives', () => {
             { opId: 'a', entityType: 'WorkOrder', entityId: '1', dependencyIds: ['b'] },
             { opId: 'b', entityType: 'WorkOrder', entityId: '2', dependencyIds: ['a'] },
         ])).toThrowError(/cycle/i);
+    });
+
+    it('never creates a same-entity cycle when explicit dependencies already define the execution order', () => {
+        const clientTimestamp = '2026-08-12T10:00:00.000Z';
+        const operations = [
+            { opId: '00000000-0000-4000-8000-000000000003', entityType: 'WorkOrder', entityId: 'wo-1', dependencyIds: [], clientTimestamp },
+            { opId: '00000000-0000-4000-8000-000000000002', entityType: 'WorkOrder', entityId: 'wo-1', dependencyIds: ['00000000-0000-4000-8000-000000000003'], clientTimestamp },
+            { opId: '00000000-0000-4000-8000-000000000001', entityType: 'WorkOrder', entityId: 'wo-1', dependencyIds: ['00000000-0000-4000-8000-000000000002'], clientTimestamp },
+        ];
+        expect(orderMobileOperationsForExecution(operations).map((operation) => operation.opId)).toEqual([
+            '00000000-0000-4000-8000-000000000003',
+            '00000000-0000-4000-8000-000000000002',
+            '00000000-0000-4000-8000-000000000001',
+        ]);
     });
 
     it('verifies canonical Ed25519 SPKI signatures over the exact unsigned envelope', () => {
