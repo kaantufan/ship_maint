@@ -80,6 +80,25 @@ test('parent lifecycle owns exact simulator and generated CNG cleanup before run
   assert.match(runner, /xcodebuild-tail\.log:xcodebuild-tail\.redacted\.log/);
 });
 
+test('parent rebuilds Android Maestro summaries from the redacted JUnit artifacts', () => {
+  const runner = read('scripts/mobile-e2e/run-local.sh');
+  assert.match(runner, /for maestro_stage in offline relaunch reconnect/);
+  assert.match(runner, /offline\) expected_flow='P0 offline submit'/);
+  assert.match(runner, /relaunch\) expected_flow='P0 durable relaunch recovery'/);
+  assert.match(runner, /reconnect\) expected_flow='P0 reconnect to immutable applied receipt'/);
+  assert.match(
+    runner,
+    /redacted_junit="\$artifact_dir\/maestro-\$maestro_stage\.xml"[\s\S]{0,500}maestro-junit[\s\S]{0,300}--input "\$redacted_junit"[\s\S]{0,300}maestro-\$maestro_stage-summary\.json/,
+  );
+});
+
+test('Android receipt trusts parsed package semantics instead of decoded XML whitespace', () => {
+  const receipt = read('scripts/mobile-e2e/evidence-receipt.mjs');
+  assert.match(receipt, /debugScan\.semantics\.network\.trustAnchors/);
+  assert.match(receipt, /debugScan\.semantics\.network\.debugTrustAnchors/);
+  assert.doesNotMatch(receipt, /debugNetwork\.includes\('certificates src=/);
+});
+
 test('parent pins audited disposable images and cleanup supports empty secret argv on Bash 3', () => {
   const runner = read('scripts/mobile-e2e/run-local.sh');
   assert.match(
@@ -242,6 +261,10 @@ test('Android canonical evidence retains exact debug and release packages and th
   assert.ok(debugScan > 0 && markerCheck > debugScan);
   assert.match(androidRunner.slice(debugScan, markerCheck), /--bundle-output "\$native_dir\/index\.android\.bundle"/);
   assert.doesNotMatch(androidRunner.slice(0, markerCheck), /unzip -p[^\n]*index\.android\.bundle/);
+  assert.match(androidRunner, /reverse_list=.*reverse --list/);
+  assert.match(androidRunner, /\^host-\[1-9\]\[0-9\]\*\\ tcp:/);
+  assert.match(androidRunner, /printf '%s\\n' "\$expected_reverse" >"\$native_dir\/android-adb-reverse\.txt"/);
+  assert.doesNotMatch(androidRunner, /reverse --list >"\$native_dir\/android-adb-reverse\.txt"/);
 });
 
 test('generated CNG cleanup deletes only a marked, ignored, run-owned mobile/ios tree', () => {

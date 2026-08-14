@@ -177,7 +177,7 @@ function addAndroidNativeEvidence(state) {
   write('android-release-manifest.xml', '<manifest package="com.neryth.cmms"><application android:debuggable="false" android:usesCleartextTraffic="false" /></manifest>\n');
   write('android-debug-network-security.xml', '<network-security-config><base-config cleartextTrafficPermitted="false"><trust-anchors><certificates src="system" /></trust-anchors></base-config><debug-overrides><trust-anchors><certificates src="@raw/neryth_e2e_ca" /></trust-anchors></debug-overrides></network-security-config>\n');
   write('android-release-network-security.xml', '<network-security-config><base-config cleartextTrafficPermitted="false"><trust-anchors><certificates src="system" /></trust-anchors></base-config></network-security-config>\n');
-  write('android-adb-reverse.txt', `${serial} tcp:43001 tcp:43001\n`);
+  write('android-adb-reverse.txt', 'tcp:43001 tcp:43001\n');
   write('android-avd-config.ini', 'hw.device.name=pixel_8\n');
   write('android-final.png', 'png\n');
   const caKey = path.join(state.root, 'android-debug-ca.key');

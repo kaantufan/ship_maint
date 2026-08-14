@@ -368,11 +368,11 @@ test('Android native library inventory redaction requires exact sorted arm64 sca
       schemaVersion: 1,
       libraries: [
         {
-          path: 'lib/arm64-v8a/libalpha.so', abi: 'arm64-v8a',
+          path: 'lib/arm64-v8a/libdatastore_shared_counter.so', abi: 'arm64-v8a',
           uncompressedSize: 1_100_000, sha256: first,
         },
         {
-          path: 'lib/arm64-v8a/libbeta.so', abi: 'arm64-v8a',
+          path: 'lib/arm64-v8a/libreact_codegen_safeareacontext.so', abi: 'arm64-v8a',
           uncompressedSize: 2_200_000, sha256: second,
         },
       ],
@@ -384,6 +384,11 @@ test('Android native library inventory redaction requires exact sorted arm64 sca
     const redacted = fs.readFileSync(output, 'utf8');
     assert.match(redacted, new RegExp(first));
     assert.match(redacted, new RegExp(second));
+    assert.deepEqual(
+      JSON.parse(redacted).libraries.map((entry) => entry.path),
+      value.libraries.map((entry) => entry.path),
+      'strictly validated native library paths must remain bound to the package-derived inventory',
+    );
 
     for (const mutate of [
       (next) => { next.libraries[0].path = 'lib/x86_64/libalpha.so'; },
@@ -428,7 +433,10 @@ test('Android identity redaction preserves exact random AVD semantics and reject
     fs.writeFileSync(input, JSON.stringify(identity), { mode: 0o600 });
     redactEvidenceFile(input, output);
     const observed = JSON.parse(fs.readFileSync(output, 'utf8'));
-    for (const key of ['runNonce', 'runRoot', 'avdName', 'avdHome', 'avdPath', 'serial']) {
+    for (const key of [
+      'runNonce', 'runRoot', 'avdName', 'avdHome', 'avdPath', 'serial',
+      'sdkRoot', 'adbBinary', 'emulatorBinary',
+    ]) {
       assert.equal(observed[key], identity[key]);
       assert.doesNotMatch(observed[key], /REDACTED/);
     }

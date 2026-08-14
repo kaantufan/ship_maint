@@ -453,9 +453,13 @@ guest_avd="$("$adb_binary" -s "$serial" emu avd name | tr -d '\r' | head -1)"
 "$adb_binary" -s "$serial" reverse --remove-all >/dev/null
 "$adb_binary" -s "$serial" reverse "tcp:$NERYTH_MOBILE_E2E_GATEWAY_PORT" \
   "tcp:$NERYTH_MOBILE_E2E_GATEWAY_PORT"
-"$adb_binary" -s "$serial" reverse --list >"$native_dir/android-adb-reverse.txt"
-rg -F "tcp:$NERYTH_MOBILE_E2E_GATEWAY_PORT tcp:$NERYTH_MOBILE_E2E_GATEWAY_PORT" \
-  "$native_dir/android-adb-reverse.txt" >/dev/null
+expected_reverse="tcp:$NERYTH_MOBILE_E2E_GATEWAY_PORT tcp:$NERYTH_MOBILE_E2E_GATEWAY_PORT"
+reverse_list="$("$adb_binary" -s "$serial" reverse --list | tr -d '\r')"
+if [[ "$reverse_list" != "$expected_reverse" && "$reverse_list" != "$serial $expected_reverse" \
+    && ! "$reverse_list" =~ ^host-[1-9][0-9]*\ tcp:${NERYTH_MOBILE_E2E_GATEWAY_PORT}\ tcp:${NERYTH_MOBILE_E2E_GATEWAY_PORT}$ ]]; then
+  mobile_e2e_die 'Android reverse transport receipt did not bind the exact gateway port'
+fi
+printf '%s\n' "$expected_reverse" >"$native_dir/android-adb-reverse.txt"
 phase_failpoint after-android-reverse
 
 "$adb_binary" -s "$serial" install -r -t "$debug_apk" >"$native_dir/android-install.log"

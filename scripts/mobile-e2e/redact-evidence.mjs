@@ -76,7 +76,11 @@ function addSemanticIdentifier(identifiers, value, artifactName) {
     throw new Error(`${artifactName} evidence has an invalid semantic identity`);
   }
   identifiers.add(value);
-  for (const fragment of value.match(/[A-Za-z0-9+/_=-]{40,512}/g) ?? []) identifiers.add(fragment);
+  for (const fragment of value.match(/[A-Za-z0-9+/_=-]{40,512}/g) ?? []) {
+    identifiers.add(fragment);
+    const wordBoundedFragment = fragment.replace(/^[^A-Za-z0-9]+/, '');
+    if (wordBoundedFragment) identifiers.add(wordBoundedFragment);
+  }
 }
 
 function validatedArtifactContext(inputPath, input) {
@@ -283,7 +287,10 @@ function validatedArtifactContext(inputPath, input) {
           || (index > 0 && entry.path <= value.libraries[index - 1].path))) {
       throw new Error('Android native library inventory evidence failed its schema boundary');
     }
-    for (const entry of value.libraries) addSha256(context.identifiers, entry.sha256, artifactName);
+    for (const entry of value.libraries) {
+      addSemanticIdentifier(context.identifiers, entry.path, artifactName);
+      addSha256(context.identifiers, entry.sha256, artifactName);
+    }
     return context;
   }
 

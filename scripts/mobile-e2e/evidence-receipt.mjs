@@ -563,8 +563,6 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
   const treeCleanup = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'generated-android-cleanup.json'), 'utf8'));
   const sdkInventory = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'android-sdk-inventory.json'), 'utf8'));
   const libraryInventory = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'android-native-libs-sha256.json'), 'utf8'));
-  const debugManifest = fs.readFileSync(path.join(artifactDirectory, 'android-debug-manifest.xml'), 'utf8');
-  const debugNetwork = fs.readFileSync(path.join(artifactDirectory, 'android-debug-network-security.xml'), 'utf8');
   const reverse = fs.readFileSync(path.join(artifactDirectory, 'android-adb-reverse.txt'), 'utf8').trim();
   const config = JSON.parse(fs.readFileSync(path.join(artifactDirectory, 'config.json'), 'utf8'));
   const ca = fs.readFileSync(path.join(artifactDirectory, 'android-debug-ca.crt'));
@@ -677,12 +675,14 @@ function validateAndroidNativeEvidence(receipt, artifactDirectory, summary, data
       || !['PRESERVED', 'STOPPED'].includes(emulatorCleanup.adbServer)
       || treeCleanup.status !== 'DELETED' || treeCleanup.runNonce !== identity.runNonce
       || treeCleanup.relativePath !== 'mobile/android' || !reverseExact
-      || !debugManifest.includes('package="com.neryth.cmms"')
-      || !debugManifest.includes('android:debuggable="true"')
-      || !debugManifest.includes('android:usesCleartextTraffic="false"')
-      || !debugNetwork.includes('cleartextTrafficPermitted="false"')
-      || !debugNetwork.includes('certificates src="system"')
-      || /src="user"|cleartextTrafficPermitted="true"/.test(debugNetwork)
+      || debugScan.semantics.manifest.package !== 'com.neryth.cmms'
+      || debugScan.semantics.manifest.debuggable !== true
+      || debugScan.semantics.manifest.usesCleartextTraffic !== false
+      || debugScan.semantics.network.cleartextTrafficPermitted !== false
+      || canonical(debugScan.semantics.network.trustAnchors) !== canonical(['system'])
+      || canonical(debugScan.semantics.network.debugTrustAnchors)
+        !== canonical(['@raw/neryth_e2e_ca'])
+      || debugScan.semantics.network.userCaTrusted !== false
       || !hasExactMaestroEvidence(artifactDirectory)) {
     throw new Error('Android native receipt evidence is not exact or internally bound');
   }

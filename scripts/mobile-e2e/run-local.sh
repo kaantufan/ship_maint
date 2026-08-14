@@ -229,9 +229,6 @@ cleanup() {
         "$native_dir/maestro-offline.xml:maestro-offline.xml" \
         "$native_dir/maestro-relaunch.xml:maestro-relaunch.xml" \
         "$native_dir/maestro-reconnect.xml:maestro-reconnect.xml" \
-        "$native_dir/maestro-offline-summary.json:maestro-offline-summary.json" \
-        "$native_dir/maestro-relaunch-summary.json:maestro-relaunch-summary.json" \
-        "$native_dir/maestro-reconnect-summary.json:maestro-reconnect-summary.json" \
         "$native_dir/maestro-offline.raw.log:maestro-offline.redacted.log" \
         "$native_dir/maestro-relaunch.raw.log:maestro-relaunch.redacted.log" \
         "$native_dir/maestro-reconnect.raw.log:maestro-reconnect.redacted.log" \
@@ -264,9 +261,6 @@ cleanup() {
         "$native_dir/maestro-android-offline.xml:maestro-offline.xml" \
         "$native_dir/maestro-android-relaunch.xml:maestro-relaunch.xml" \
         "$native_dir/maestro-android-reconnect.xml:maestro-reconnect.xml" \
-        "$native_dir/maestro-android-offline-summary.json:maestro-offline-summary.json" \
-        "$native_dir/maestro-android-relaunch-summary.json:maestro-relaunch-summary.json" \
-        "$native_dir/maestro-android-reconnect-summary.json:maestro-reconnect-summary.json" \
         "$native_dir/maestro-android-offline.raw.log:maestro-offline.redacted.log" \
         "$native_dir/maestro-android-relaunch.raw.log:maestro-relaunch.redacted.log" \
         "$native_dir/maestro-android-reconnect.raw.log:maestro-reconnect.redacted.log"; do
@@ -311,6 +305,25 @@ cleanup() {
         cp "$source_file" "$artifact_dir/maestro-failure.png" || artifact_status=1
         chmod 600 "$artifact_dir/maestro-failure.png" || artifact_status=1
       fi
+    fi
+    if [[ "$native_platform" == 'IOS_SIMULATOR' || "$native_platform" == 'ANDROID_EMULATOR' ]]; then
+      local maestro_stage expected_flow redacted_junit
+      for maestro_stage in offline relaunch reconnect; do
+        case "$maestro_stage" in
+          offline) expected_flow='P0 offline submit' ;;
+          relaunch) expected_flow='P0 durable relaunch recovery' ;;
+          reconnect) expected_flow='P0 reconnect to immutable applied receipt' ;;
+        esac
+        redacted_junit="$artifact_dir/maestro-$maestro_stage.xml"
+        if [[ -f "$redacted_junit" && ! -L "$redacted_junit" ]]; then
+          node "$script_dir/evidence-receipt.mjs" maestro-junit \
+            --input "$redacted_junit" \
+            --output "$artifact_dir/maestro-$maestro_stage-summary.json" \
+            --expected-flow "$expected_flow" || redaction_status=1
+        elif [[ "$primary_phase" == 'complete' ]]; then
+          artifact_status=1
+        fi
+      done
     fi
   fi
 
