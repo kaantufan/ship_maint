@@ -79,6 +79,7 @@ function createMockDb() {
         },
         document: {
             findMany: vi.fn().mockResolvedValue([]),
+            updateMany: vi.fn().mockResolvedValue({ count: 0 }),
         },
         documentEmbedding: {
             updateMany: vi.fn().mockResolvedValue({ count: 0 }),
@@ -506,7 +507,7 @@ describe('updateWorkOrder', () => {
         );
     });
 
-    it('moves only unambiguous linked-document embeddings to the new facility', async () => {
+    it('invalidates every linked document scan and embedding on a facility move', async () => {
         const existing = buildWorkOrder({
             status: 'DRAFT',
             version: 1,
@@ -539,17 +540,31 @@ describe('updateWorkOrder', () => {
             facilityId: 'facility-b',
         }, testUser);
 
-        expect(db.documentEmbedding.updateMany).toHaveBeenCalledWith({
+        expect(db.document.updateMany).toHaveBeenCalledWith(expect.objectContaining({
             where: {
                 companyId: 'company-1',
-                documentId: { in: ['pure-work-order-document'] },
+                id: { in: ['pure-work-order-document'] },
             },
-            data: { facilityId: 'facility-b' },
-        });
+            data: expect.objectContaining({
+                scanFacilityId: 'facility-b',
+                malwareScanStatus: 'NOT_SCANNED',
+                ragStatus: 'NOT_INDEXED',
+            }),
+        }));
+        expect(db.document.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: {
+                companyId: 'company-1',
+                id: { in: ['conflicting-document'] },
+            },
+            data: expect.objectContaining({
+                scanFacilityId: null,
+                malwareScanStatus: 'NOT_SCANNED',
+            }),
+        }));
         expect(db.documentEmbedding.deleteMany).toHaveBeenCalledWith({
             where: {
                 companyId: 'company-1',
-                documentId: { in: ['conflicting-document'] },
+                documentId: { in: ['pure-work-order-document', 'conflicting-document'] },
             },
         });
     });
@@ -578,6 +593,13 @@ describe('updateWorkOrder', () => {
         }, testUser);
 
         expect(db.documentEmbedding.updateMany).not.toHaveBeenCalled();
+        expect(db.document.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                scanFacilityId: null,
+                malwareScanStatus: 'NOT_SCANNED',
+                ragStatus: 'NOT_INDEXED',
+            }),
+        }));
         expect(db.documentEmbedding.deleteMany).toHaveBeenCalledWith({
             where: {
                 companyId: 'company-1',

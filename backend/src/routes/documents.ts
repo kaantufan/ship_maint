@@ -3,7 +3,7 @@ import multer from 'multer';
 import { extname } from 'path';
 import rateLimit from 'express-rate-limit';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { authenticate, requireRole } from '../middleware';
+import { authenticate, requireRole, hasPermission } from '../middleware';
 import { MaintenanceStatus, Prisma, UserRole } from '@prisma/client';
 import logger from '../config/logger';
 import { getStorageService } from '../services/storageService';
@@ -16,6 +16,10 @@ import {
     resolveWorkOrderParent,
 } from '../services/facilityScopeService';
 import { protectedMediaHeaders } from '../middleware/protectedUploads';
+import {
+    initialDocumentMalwareScanData,
+    queueDocumentMalwareScan,
+} from '../services/documentMalwareScanService';
 
 const router = Router();
 const storageService = getStorageService();
@@ -86,11 +90,12 @@ function sendDocumentUploadValidationError(res: Response, error: unknown): boole
 }
 
 function toDocumentUploadResponse<
-    T extends { filePath?: unknown; ragAttemptToken?: unknown },
->(document: T): Omit<T, 'filePath' | 'ragAttemptToken'> {
+    T extends { filePath?: unknown; ragAttemptToken?: unknown; malwareScanAttemptToken?: unknown },
+>(document: T): Omit<T, 'filePath' | 'ragAttemptToken' | 'malwareScanAttemptToken'> {
     const safeDocument = { ...document };
     delete safeDocument.filePath;
     delete safeDocument.ragAttemptToken;
+    delete safeDocument.malwareScanAttemptToken;
     return safeDocument;
 }
 
@@ -252,6 +257,7 @@ router.post(
 
             const parent = await resolveMaintenanceParent(db, user, maintenanceRecordId, 'write');
             assertMaintenanceDocumentWrite(user, parent);
+            const malwareState = initialDocumentMalwareScanData(file.buffer, parent.facilityId);
 
             // Upload via StorageService (S3 or local)
             const uploadedStorageKey = await storageService.upload(
@@ -298,13 +304,20 @@ router.post(
                         fileSize: file.size,
                         category: 'MAINTENANCE_RECORD',
                         uploadedById: user.id,
-                        companyId: user.companyId
+                        companyId: user.companyId,
+                        ...malwareState,
                     }
                 });
             });
             documentCreated = true;
+            const scanResult = await queueDocumentMalwareScan({
+                db, companyId: user.companyId, documentId: document.id,
+            });
 
-            res.status(201).json({ success: true, data: toDocumentUploadResponse(document) });
+            const responseDocument = 'state' in scanResult
+                ? { ...document, ...scanResult.state }
+                : document;
+            res.status(201).json({ success: true, data: toDocumentUploadResponse(responseDocument) });
         } catch (error) {
             if (!documentCreated) {
                 await cleanupFailedUpload(storageKey, 'maintenance-record-document');
@@ -343,6 +356,7 @@ router.post(
 
             const parent = await resolveWorkOrderParent(db, user, workOrderId);
             assertWorkOrderDocumentWrite(user, parent);
+            const malwareState = initialDocumentMalwareScanData(file.buffer, parent.facilityId);
 
             // Upload via StorageService (S3 or local)
             const uploadedStorageKey = await storageService.upload(
@@ -382,13 +396,20 @@ router.post(
                         fileSize: file.size,
                         category: 'GENERAL',
                         uploadedById: user.id,
-                        companyId: user.companyId
+                        companyId: user.companyId,
+                        ...malwareState,
                     }
                 });
             });
             documentCreated = true;
+            const scanResult = await queueDocumentMalwareScan({
+                db, companyId: user.companyId, documentId: document.id,
+            });
 
-            res.status(201).json({ success: true, data: toDocumentUploadResponse(document) });
+            const responseDocument = 'state' in scanResult
+                ? { ...document, ...scanResult.state }
+                : document;
+            res.status(201).json({ success: true, data: toDocumentUploadResponse(responseDocument) });
         } catch (error) {
             if (!documentCreated) {
                 await cleanupFailedUpload(storageKey, 'work-order-document');
@@ -399,6 +420,49 @@ router.post(
             res.status(500).json({ success: false, error: 'Failed to upload file' });
         }
     }
+);
+
+router.post(
+    '/:id/malware-scan-retry',
+    authenticate,
+    hasPermission('DOCUMENT_MANAGE'),
+    async (req: Request, res: Response) => {
+        try {
+            const db = getTenantPrisma(req.user!.companyId);
+            const document = await db.document.findFirst({
+                where: { id: req.params.id }, include: DOCUMENT_FACILITY_INCLUDE,
+            });
+            if (!document) {
+                res.status(404).json({ error: { code: 'DOCUMENT_NOT_FOUND', message: 'Document not found' } });
+                return;
+            }
+            await assertDocumentFacilityAccess(db, req.user!, document);
+            const result = await queueDocumentMalwareScan({
+                db, companyId: req.user!.companyId, documentId: document.id,
+            });
+            if (result.kind === 'already_active') {
+                res.status(409).json({ error: { code: 'MALWARE_SCAN_ACTIVE', message: 'Document malware scanning is already active' } });
+                return;
+            }
+            if (result.kind === 'terminal') {
+                res.status(409).json({ error: { code: 'MALWARE_SCAN_TERMINAL', message: 'A terminal malware scan cannot be retried' } });
+                return;
+            }
+            if (result.kind === 'unscannable') {
+                res.status(409).json({ error: { code: result.errorCode, message: 'Document content is not ready for malware scanning' } });
+                return;
+            }
+            res.status(result.kind === 'queued' ? 202 : 503).json({
+                success: result.kind === 'queued',
+                data: result.state,
+                ...('errorCode' in result ? { error: { code: result.errorCode, message: 'Malware scan queue is unavailable' } } : {}),
+            });
+        } catch (error) {
+            if (sendDocumentScopeError(res, error, 'No access to this document')) return;
+            logger.error('Document malware scan retry failed', { documentId: req.params.id });
+            res.status(500).json({ error: { code: 'MALWARE_SCAN_RETRY_FAILED', message: 'Failed to retry malware scanning' } });
+        }
+    },
 );
 
 // Get document by ID (view/preview)

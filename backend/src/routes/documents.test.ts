@@ -22,6 +22,9 @@ const routeSecurityMocks = vi.hoisted(() => ({
     invalidateUserCache: vi.fn(),
     disconnectPersonnelSockets: vi.fn(),
 }));
+const malwareScanMocks = vi.hoisted(() => ({
+    queue: vi.fn().mockResolvedValue({ kind: 'queued', state: { malwareScanStatus: 'PENDING' } }),
+}));
 
 // ─── Module mocks (must be before imports of modules under test) ────────────
 
@@ -111,6 +114,15 @@ vi.mock('../services/storageService', () => ({
 vi.mock('../services/storageDeletionOutboxService', () => ({
     queueStorageDeletion: storageDeletionMocks.queue,
     processStorageDeletion: storageDeletionMocks.process,
+}));
+vi.mock('../services/documentMalwareScanService', () => ({
+    initialDocumentMalwareScanData: (_bytes: Buffer, scanFacilityId: string | null) => ({
+        contentSha256: 'a'.repeat(64), scanFacilityId, malwareScanStatus: 'NOT_SCANNED',
+    }),
+    resetDocumentMalwareScanData: (scanFacilityId: string | null) => ({
+        scanFacilityId, malwareScanStatus: 'NOT_SCANNED', malwareScanAttemptToken: null,
+    }),
+    queueDocumentMalwareScan: malwareScanMocks.queue,
 }));
 
 vi.mock('../config/database', () => {
@@ -286,6 +298,45 @@ describe('Documents Routes', () => {
         expect(stack[0].name).toBe('protectedMediaHeaders');
     });
 
+    describe('POST /:id/malware-scan-retry', () => {
+        const handler = getRouteHandler(documentsRouter, 'post', '/:id/malware-scan-retry');
+
+        it('queues a scoped retry and returns no attempt token', async () => {
+            mockDb.document.findFirst.mockResolvedValue({
+                id: 'doc-1', facilityId: null, systemId: null, partId: null,
+                maintenanceRecordId: null, workOrderId: null,
+            });
+            malwareScanMocks.queue.mockResolvedValueOnce({
+                kind: 'queued',
+                state: { malwareScanStatus: 'PENDING', malwareScanAttemptCount: 2 },
+            });
+            const req = createMockReq({ user: createMockUser(), params: { id: 'doc-1' } });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(202);
+            expect(malwareScanMocks.queue).toHaveBeenCalledWith({
+                db: mockDb, companyId: 'company-1', documentId: 'doc-1',
+            });
+            expect(res.body.data).not.toHaveProperty('malwareScanAttemptToken');
+        });
+
+        it('returns 409 for an active attempt', async () => {
+            mockDb.document.findFirst.mockResolvedValue({
+                id: 'doc-1', facilityId: null, systemId: null, partId: null,
+                maintenanceRecordId: null, workOrderId: null,
+            });
+            malwareScanMocks.queue.mockResolvedValueOnce({ kind: 'already_active' });
+            const res = createMockRes();
+            await handler(createMockReq({
+                user: createMockUser(), params: { id: 'doc-1' },
+            }), res);
+            expect(res.statusCode).toBe(409);
+            expect(res.body.error.code).toBe('MALWARE_SCAN_ACTIVE');
+        });
+    });
+
     // ── POST /upload/:maintenanceRecordId ─────────────────────────────
     describe('POST /upload/:maintenanceRecordId', () => {
         const handler = getRouteHandler(documentsRouter, 'post', '/upload/:maintenanceRecordId');
@@ -310,6 +361,7 @@ describe('Documents Routes', () => {
                 uploadedById: 'user-1',
                 companyId: 'company-1',
                 ragAttemptToken: 'internal-attempt-token',
+                malwareScanAttemptToken: 'internal-malware-token',
             };
             mockDb.document.create.mockResolvedValue(createdDoc);
 
@@ -330,7 +382,19 @@ describe('Documents Routes', () => {
             expect(res.body.data.id).toBe('doc-1');
             expect(res.body.data).not.toHaveProperty('filePath');
             expect(res.body.data).not.toHaveProperty('ragAttemptToken');
+            expect(res.body.data).not.toHaveProperty('malwareScanAttemptToken');
+            expect(res.body.data.malwareScanStatus).toBe('PENDING');
             expect(mockDb.document.create).toHaveBeenCalled();
+            expect(mockDb.document.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    contentSha256: 'a'.repeat(64),
+                    scanFacilityId: 'facility-1',
+                    malwareScanStatus: 'NOT_SCANNED',
+                }),
+            }));
+            expect(malwareScanMocks.queue).toHaveBeenCalledWith({
+                db: mockDb, companyId: 'company-1', documentId: 'doc-1',
+            });
         });
 
         it('accepts an Office Open XML declaration only with ZIP magic bytes', async () => {
@@ -558,6 +622,7 @@ describe('Documents Routes', () => {
                 uploadedById: 'user-1',
                 companyId: 'company-1',
                 ragAttemptToken: 'internal-attempt-token',
+                malwareScanAttemptToken: 'internal-malware-token',
             };
             mockDb.document.create.mockResolvedValue(createdDoc);
 
@@ -579,6 +644,15 @@ describe('Documents Routes', () => {
             expect(res.body.data.workOrderId).toBe('wo-1');
             expect(res.body.data).not.toHaveProperty('filePath');
             expect(res.body.data).not.toHaveProperty('ragAttemptToken');
+            expect(res.body.data).not.toHaveProperty('malwareScanAttemptToken');
+            expect(res.body.data.malwareScanStatus).toBe('PENDING');
+            expect(mockDb.document.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    contentSha256: 'a'.repeat(64),
+                    scanFacilityId: 'facility-1',
+                    malwareScanStatus: 'NOT_SCANNED',
+                }),
+            }));
             expect(mockDb.document.create).toHaveBeenCalledWith(
                 expect.objectContaining({
                     data: expect.objectContaining({
@@ -1337,6 +1411,16 @@ describe('Manuals Routes', () => {
             expect(res.statusCode).toBe(201);
             expect(res.body.success).toBe(true);
             expect(res.body.data.title).toBe('New Manual');
+            expect(mockDb.document.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    contentSha256: 'a'.repeat(64),
+                    scanFacilityId: null,
+                    malwareScanStatus: 'NOT_SCANNED',
+                }),
+            }));
+            expect(malwareScanMocks.queue).toHaveBeenCalledWith({
+                db: mockDb, companyId: 'company-1', documentId: 'doc-new',
+            });
         });
 
         it('returns 400 when no file is provided', async () => {

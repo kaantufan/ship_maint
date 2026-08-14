@@ -44,7 +44,8 @@
         "test:security:puppeteer-deps": "node --test scripts/puppeteer-dependency-security.test.cjs",
         "eval:rag-manual": "ts-node --transpile-only scripts/run-manual-rag-eval.ts",
         "eval:rag-manual:rescore": "ts-node --transpile-only scripts/run-manual-rag-eval.ts --rescore",
-        "migrate:protected-media": "node dist/scripts/migrateProtectedMedia.js"
+        "migrate:protected-media": "node dist/scripts/migrateProtectedMedia.js",
+        "backfill:document-content-sha256": "ts-node scripts/backfill-document-content-sha256.ts"
     },
     "dependencies": {
         "@aws-sdk/client-s3": "^3.990.0",

@@ -87,6 +87,7 @@ export function initializeRedisConnection(): void {
 
 export const QUEUE_NAMES = {
     DOCUMENT_PROCESSING: 'document-processing',
+    DOCUMENT_MALWARE_SCAN: 'document-malware-scan',
     PREDICTION_CALCULATION: 'prediction-calculation',
     PDF_GENERATION: 'pdf-generation',
 } as const;
@@ -113,6 +114,13 @@ export interface DocumentJobData {
     category?: string;
     /** Immutable durable-attempt token; stale jobs must no-op. */
     ragAttemptToken?: string;
+}
+
+/** Security-sensitive payload: canonical path/hash/facility are always re-read from PostgreSQL. */
+export interface DocumentMalwareScanJobData {
+    documentId: string;
+    companyId: string;
+    attemptToken: string;
 }
 
 export const DOCUMENT_RAG_SUPPORTED_FILE_TYPES = new Set([
@@ -158,7 +166,7 @@ export interface PDFJobData {
 }
 
 // Union type for all job data types
-export type JobData = DocumentJobData | PredictionJobData | PDFJobData;
+export type JobData = DocumentJobData | DocumentMalwareScanJobData | PredictionJobData | PDFJobData;
 
 // ============================================
 // Queue Instances (lazily initialized)
@@ -182,6 +190,7 @@ const defaultQueueOptions: Partial<QueueOptions> = {
 
 // Queues are created only when Redis is available
 let documentQueue: Queue<DocumentJobData> | null = null;
+let documentMalwareScanQueue: Queue<DocumentMalwareScanJobData> | null = null;
 let predictionQueue: Queue<PredictionJobData> | null = null;
 let pdfQueue: Queue<PDFJobData> | null = null;
 let queues: Record<QueueName, Queue<any>> | null = null;
@@ -207,6 +216,19 @@ export function initializeQueues(): void {
             },
         },
     });
+
+    documentMalwareScanQueue = new Queue<DocumentMalwareScanJobData>(
+        QUEUE_NAMES.DOCUMENT_MALWARE_SCAN,
+        {
+            ...defaultQueueOptions,
+            connection: queueConnection,
+            defaultJobOptions: {
+                ...defaultQueueOptions.defaultJobOptions,
+                attempts: 3,
+                backoff: { type: 'exponential', delay: 5_000 },
+            },
+        },
+    );
 
     predictionQueue = new Queue<PredictionJobData>(QUEUE_NAMES.PREDICTION_CALCULATION, {
         ...defaultQueueOptions,
@@ -236,6 +258,7 @@ export function initializeQueues(): void {
 
     queues = {
         [QUEUE_NAMES.DOCUMENT_PROCESSING]: documentQueue,
+        [QUEUE_NAMES.DOCUMENT_MALWARE_SCAN]: documentMalwareScanQueue,
         [QUEUE_NAMES.PREDICTION_CALCULATION]: predictionQueue,
         [QUEUE_NAMES.PDF_GENERATION]: pdfQueue,
     };
@@ -246,7 +269,7 @@ export function initializeQueues(): void {
     logger.info('BullMQ queues initialized successfully');
 }
 
-export { documentQueue, predictionQueue, pdfQueue, queues };
+export { documentQueue, documentMalwareScanQueue, predictionQueue, pdfQueue, queues };
 
 // ============================================
 // Job Scheduling Helpers
@@ -312,6 +335,18 @@ export async function scheduleDocumentProcessing(
         return null;
     }
     return enqueueDocumentProcessing(documentQueue, data, options);
+}
+
+export async function scheduleDocumentMalwareScan(
+    data: DocumentMalwareScanJobData,
+): Promise<Job<DocumentMalwareScanJobData> | null> {
+    if (!documentMalwareScanQueue) {
+        logger.warn('Document malware scan queue not available — Redis is offline. Job skipped.');
+        return null;
+    }
+    return documentMalwareScanQueue.add('scan-document-malware', data, {
+        jobId: `malware-attempt-${data.attemptToken}`,
+    });
 }
 
 export async function schedulePrediction(
@@ -418,6 +453,7 @@ export async function closeQueues(): Promise<void> {
 
     const closePromises: Promise<void>[] = [];
     if (documentQueue) closePromises.push(documentQueue.close());
+    if (documentMalwareScanQueue) closePromises.push(documentMalwareScanQueue.close());
     if (predictionQueue) closePromises.push(predictionQueue.close());
     if (pdfQueue) closePromises.push(pdfQueue.close());
 
@@ -430,7 +466,15 @@ export async function closeQueues(): Promise<void> {
 }
 
 function setupQueueEvents(): void {
-    if (!documentQueue || !predictionQueue || !pdfQueue) return;
+    if (!documentQueue || !documentMalwareScanQueue || !predictionQueue || !pdfQueue) return;
+
+    const malwareScanQueueEvents = documentMalwareScanQueue as unknown as {
+        on(event: 'completed', listener: (job: Job<DocumentMalwareScanJobData>) => void): void;
+        on(
+            event: 'failed',
+            listener: (job: Job<DocumentMalwareScanJobData> | undefined, error: Error) => void,
+        ): void;
+    };
 
     // Document queue events
     documentQueue.on('completed' as any, (job: Job<DocumentJobData>) => {
@@ -446,6 +490,25 @@ function setupQueueEvents(): void {
             jobId: job?.id,
             documentId: job?.data.documentId,
             error: err.message,
+            attempts: job?.attemptsMade,
+        });
+    });
+
+    malwareScanQueueEvents.on('completed', (job: Job<DocumentMalwareScanJobData>) => {
+        logger.info('Document malware scan completed', {
+            jobId: job.id,
+            documentId: job.data.documentId,
+        });
+    });
+
+    malwareScanQueueEvents.on('failed', (
+        job: Job<DocumentMalwareScanJobData> | undefined,
+        err: Error,
+    ) => {
+        logger.error('Document malware scan failed', {
+            jobId: job?.id,
+            documentId: job?.data.documentId,
+            errorCode: err.message,
             attempts: job?.attemptsMade,
         });
     });

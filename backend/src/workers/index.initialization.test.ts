@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
         debug: vi.fn(),
     },
     createDocumentWorker: vi.fn(),
+    createDocumentMalwareScanWorker: vi.fn(),
     createPredictionWorker: vi.fn(),
     createPDFWorker: vi.fn(),
 }));
@@ -22,12 +23,14 @@ vi.mock('../queues', () => ({
     isRedisAvailable: mocks.redisAvailable,
     QUEUE_NAMES: {
         DOCUMENT_PROCESSING: 'document-processing',
+        DOCUMENT_MALWARE_SCAN: 'document-malware-scan',
         PREDICTION_CALCULATION: 'prediction-calculation',
         PDF_GENERATION: 'pdf-generation',
     },
 }));
 vi.mock('../config/logger', () => ({ default: mocks.logger }));
 vi.mock('./documentWorker', () => ({ createDocumentWorker: mocks.createDocumentWorker }));
+vi.mock('./documentMalwareScanWorker', () => ({ createDocumentMalwareScanWorker: mocks.createDocumentMalwareScanWorker }));
 vi.mock('./predictionWorker', () => ({ createPredictionWorker: mocks.createPredictionWorker }));
 vi.mock('./pdfWorker', () => ({ createPDFWorker: mocks.createPDFWorker }));
 
@@ -49,9 +52,10 @@ describe('worker registry initialization', () => {
         await expect(initializeWorkers()).resolves.toBeUndefined();
 
         expect(mocks.logger.warn).toHaveBeenCalledWith(
-            '⚠ Redis not available — BullMQ workers will NOT be started. Async PDF, document processing, and predictions are disabled. The API will still serve requests.',
+            '⚠ Redis not available — BullMQ workers will NOT be started. Malware scanning, async PDF, document processing, and predictions are disabled. The API will still serve requests.',
         );
         expect(mocks.createDocumentWorker).not.toHaveBeenCalled();
+        expect(mocks.createDocumentMalwareScanWorker).not.toHaveBeenCalled();
         expect(mocks.createPredictionWorker).not.toHaveBeenCalled();
         expect(mocks.createPDFWorker).not.toHaveBeenCalled();
         expect(mocks.logger.info).not.toHaveBeenCalled();
@@ -79,10 +83,12 @@ describe('worker registry initialization', () => {
     it('starts and stops every active worker exactly once when Redis is available', async () => {
         const actualQueues = await vi.importActual<typeof import('../queues')>('../queues');
         const documentWorker = { run: vi.fn(), close: vi.fn().mockResolvedValue(undefined) };
+        const malwareWorker = { run: vi.fn(), close: vi.fn().mockResolvedValue(undefined) };
         const predictionWorker = { run: vi.fn(), close: vi.fn().mockResolvedValue(undefined) };
         const pdfWorker = { run: vi.fn(), close: vi.fn().mockResolvedValue(undefined) };
         mocks.redisAvailable.mockReturnValue(true);
         mocks.createDocumentWorker.mockReturnValue(documentWorker);
+        mocks.createDocumentMalwareScanWorker.mockReturnValue(malwareWorker);
         mocks.createPredictionWorker.mockReturnValue(predictionWorker);
         mocks.createPDFWorker.mockReturnValue(pdfWorker);
 
@@ -90,19 +96,23 @@ describe('worker registry initialization', () => {
 
         expect(ACTIVE_WORKER_QUEUE_NAMES).toEqual([
             actualQueues.QUEUE_NAMES.DOCUMENT_PROCESSING,
+            actualQueues.QUEUE_NAMES.DOCUMENT_MALWARE_SCAN,
             actualQueues.QUEUE_NAMES.PREDICTION_CALCULATION,
             actualQueues.QUEUE_NAMES.PDF_GENERATION,
         ]);
         expect(mocks.createDocumentWorker).toHaveBeenCalledTimes(1);
+        expect(mocks.createDocumentMalwareScanWorker).toHaveBeenCalledTimes(1);
         expect(mocks.createPredictionWorker).toHaveBeenCalledTimes(1);
         expect(mocks.createPDFWorker).toHaveBeenCalledTimes(1);
         expect(documentWorker.run).toHaveBeenCalledTimes(1);
+        expect(malwareWorker.run).toHaveBeenCalledTimes(1);
         expect(predictionWorker.run).toHaveBeenCalledTimes(1);
         expect(pdfWorker.run).toHaveBeenCalledTimes(1);
 
         await gracefulShutdown(100);
 
         expect(documentWorker.close).toHaveBeenCalledTimes(1);
+        expect(malwareWorker.close).toHaveBeenCalledTimes(1);
         expect(predictionWorker.close).toHaveBeenCalledTimes(1);
         expect(pdfWorker.close).toHaveBeenCalledTimes(1);
     });

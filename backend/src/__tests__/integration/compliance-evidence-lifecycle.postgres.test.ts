@@ -324,6 +324,12 @@ integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', ()
                 category: 'TECHNICAL_MANUAL',
                 malwareScanStatus: 'CLEAN',
                 malwareScannedAt: new Date(),
+                contentSha256: 'a'.repeat(64),
+                scannedSha256: 'a'.repeat(64),
+                scanFacilityId: facilityId,
+                malwareScannerEngine: 'ClamAV',
+                malwareScannerVersion: '1.4.5',
+                malwareSignatureVersion: '28081',
                 ragStatus: 'READY',
                 ragChunkCount: 4,
                 ragIndexedAt: new Date(),
@@ -336,6 +342,8 @@ integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', ()
             filePath: `${companyId}/manuals/engine-v2.pdf`,
             fileType: 'application/pdf',
             fileSize: 300,
+            contentSha256: 'b'.repeat(64),
+            scanFacilityId: facilityId,
         });
         expect(revision).toMatchObject({
             revision: 2,
@@ -350,6 +358,8 @@ integrationDescribe('compliance evidence lifecycle on disposable PostgreSQL', ()
             filePath: `${companyId}/manuals/engine-v3.pdf`,
             fileType: 'application/pdf',
             fileSize: 320,
+            contentSha256: 'c'.repeat(64),
+            scanFacilityId: facilityId,
         })).rejects.toBeInstanceOf(DocumentEvidenceError);
     });
 });

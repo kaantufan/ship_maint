@@ -14,6 +14,12 @@ const cases: Array<{
         defaultValue: 3,
     },
     {
+        kind: 'documentMalware',
+        canonical: 'WORKER_DOCUMENT_MALWARE_CONCURRENCY',
+        legacy: 'DOCUMENT_MALWARE_WORKER_CONCURRENCY',
+        defaultValue: 2,
+    },
+    {
         kind: 'email',
         canonical: 'WORKER_EMAIL_CONCURRENCY',
         legacy: 'EMAIL_WORKER_CONCURRENCY',

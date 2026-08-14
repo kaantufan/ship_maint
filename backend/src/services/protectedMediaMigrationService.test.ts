@@ -289,7 +289,11 @@ describe('protected media migration', () => {
                 companyId: 'company-1',
                 filePath: 'uploads/manuals/manual.pdf',
             },
-            data: { filePath: migratedKey },
+            data: expect.objectContaining({
+                filePath: migratedKey,
+                contentSha256: crypto.createHash('sha256').update(pdf).digest('hex'),
+                malwareScanStatus: 'NOT_SCANNED',
+            }),
         });
         expect(database.db.$queryRaw).toHaveBeenCalledOnce();
         expect(fs.existsSync(path.join(root, 'manuals/manual.pdf'))).toBe(true);

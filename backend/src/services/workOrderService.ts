@@ -3,6 +3,8 @@ import { Prisma, WorkOrderStatus, WorkOrderType, WorkOrderPriority, UserRole } f
 import { TenantPrismaClient } from '../config/tenantPrisma';
 import { createNotification } from '../utils/notifications';
 import logger from '../config/logger';
+import { resetDocumentMalwareScanData } from './documentMalwareScanService';
+import { DOCUMENT_RAG_ERROR_CODES, DOCUMENT_RAG_STATUS } from './ai/documentRagIndexState';
 
 // ─── Types ─────────────────────────────────────────────────────────────
 
@@ -519,19 +521,42 @@ export async function updateWorkOrder(
                 .filter((document) => !unambiguousIds.includes(document.id))
                 .map((document) => document.id);
 
-            if (targetFacilityId && unambiguousIds.length > 0) {
-                await tx.documentEmbedding.updateMany({
-                    where: {
-                        companyId: user.companyId,
-                        documentId: { in: unambiguousIds },
+            if (unambiguousIds.length > 0) {
+                await tx.document.updateMany({
+                    where: { companyId: user.companyId, id: { in: unambiguousIds } },
+                    data: {
+                        ...resetDocumentMalwareScanData(targetFacilityId),
+                        ragStatus: DOCUMENT_RAG_STATUS.NOT_INDEXED,
+                        ragLastAttemptErrorCode: targetFacilityId
+                            ? DOCUMENT_RAG_ERROR_CODES.MALWARE_SCAN_REQUIRED
+                            : DOCUMENT_RAG_ERROR_CODES.FACILITY_REQUIRED,
+                        ragAttemptToken: null,
+                        ragChunkCount: 0,
+                        ragPageCount: null,
+                        ragQueuedAt: null,
+                        ragStartedAt: null,
+                        ragIndexedAt: null,
                     },
-                    data: { facilityId: targetFacilityId },
+                });
+            }
+            if (ambiguousIds.length > 0) {
+                await tx.document.updateMany({
+                    where: { companyId: user.companyId, id: { in: ambiguousIds } },
+                    data: {
+                        ...resetDocumentMalwareScanData(null),
+                        ragStatus: DOCUMENT_RAG_STATUS.NOT_INDEXED,
+                        ragLastAttemptErrorCode: DOCUMENT_RAG_ERROR_CODES.FACILITY_REQUIRED,
+                        ragAttemptToken: null,
+                        ragChunkCount: 0,
+                        ragPageCount: null,
+                        ragQueuedAt: null,
+                        ragStartedAt: null,
+                        ragIndexedAt: null,
+                    },
                 });
             }
 
-            const quarantineIds = targetFacilityId
-                ? ambiguousIds
-                : linkedDocuments.map((document) => document.id);
+            const quarantineIds = linkedDocuments.map((document) => document.id);
             if (quarantineIds.length > 0) {
                 await tx.documentEmbedding.deleteMany({
                     where: {

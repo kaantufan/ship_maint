@@ -26,6 +26,8 @@ const input = {
   filePath: 'tenant/document-1/engine-v3.pdf',
   fileType: 'application/pdf',
   fileSize: 512,
+  contentSha256: 'a'.repeat(64),
+  scanFacilityId: 'facility-1',
 };
 
 type DocumentRevisionTx = {
@@ -76,6 +78,8 @@ describe('createDocumentRevision', () => {
         revision: 3,
         supersedesDocumentId: 'document-1',
         malwareScanStatus: 'NOT_SCANNED',
+        contentSha256: 'a'.repeat(64),
+        scanFacilityId: 'facility-1',
         ragStatus: 'NOT_INDEXED',
         ragLastAttemptErrorCode: 'MALWARE_SCAN_REQUIRED',
       }),

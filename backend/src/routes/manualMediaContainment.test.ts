@@ -71,6 +71,15 @@ vi.mock('../services/storageDeletionOutboxService', () => ({
     queueStorageDeletion: mockQueueStorageDeletion,
     processStorageDeletion: mockProcessStorageDeletion,
 }));
+vi.mock('../services/documentMalwareScanService', () => ({
+    initialDocumentMalwareScanData: (_bytes: Buffer, scanFacilityId: string | null) => ({
+        contentSha256: 'a'.repeat(64), scanFacilityId, malwareScanStatus: 'NOT_SCANNED',
+    }),
+    resetDocumentMalwareScanData: (scanFacilityId: string | null) => ({
+        scanFacilityId, malwareScanStatus: 'NOT_SCANNED', malwareScanAttemptToken: null,
+    }),
+    queueDocumentMalwareScan: vi.fn().mockResolvedValue({ kind: 'queued', state: { malwareScanStatus: 'PENDING' } }),
+}));
 vi.mock('../services/documentEvidenceService', async (importOriginal) => {
     const actual = await importOriginal<typeof import('../services/documentEvidenceService')>();
     return { ...actual, createDocumentRevision: mockCreateDocumentRevision };
@@ -235,8 +244,11 @@ describe('manual authenticated media containment', () => {
             filePath: 'company-1/manuals/stored.pdf',
             fileType: 'application/pdf',
             fileSize: 1024,
+            contentSha256: 'a'.repeat(64),
+            scanFacilityId: null,
         });
         expect(res.body.data).not.toHaveProperty('filePath');
+        expect(res.body.data.malwareScanStatus).toBe('PENDING');
     });
 
     it('removes raw storage paths from manual list and detail responses', async () => {
@@ -898,11 +910,16 @@ describe('manual authenticated media containment', () => {
 
         expect(res.statusCode).toBe(200);
         expect(db.$transaction).toHaveBeenCalledOnce();
-        expect(db.documentEmbedding.updateMany).toHaveBeenCalledWith({
+        expect(db.documentEmbedding.deleteMany).toHaveBeenCalledWith({
             where: { documentId: 'manual-a', companyId: 'company-1' },
-            data: { facilityId: 'facility-b' },
         });
-        expect(db.documentEmbedding.deleteMany).not.toHaveBeenCalled();
+        expect(db.document.update).toHaveBeenCalledWith(expect.objectContaining({
+            where: { id: 'manual-a' },
+            data: expect.objectContaining({
+                scanFacilityId: 'facility-b',
+                malwareScanStatus: 'NOT_SCANNED',
+            }),
+        }));
     });
 
     it('quarantines embeddings when a manual becomes organization-wide', async () => {

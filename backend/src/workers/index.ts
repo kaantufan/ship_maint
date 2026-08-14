@@ -10,10 +10,15 @@ import {
     type QueueName,
 } from '../queues';
 import { createDocumentWorker } from './documentWorker';
+import { createDocumentMalwareScanWorker } from './documentMalwareScanWorker';
 import { createPredictionWorker } from './predictionWorker';
 import { createPDFWorker } from './pdfWorker';
 import logger from '../config/logger';
 import { validateStorageStartup } from '../config/storage';
+import {
+    getDocumentMalwareStaleAfterMs,
+    getMalwareScannerConfig,
+} from '../config/malwareScanner';
 import { isCutoverWriteBlocked } from '../config/cutover';
 import {
     captureException as captureSentryException,
@@ -44,6 +49,10 @@ const ACTIVE_WORKER_DEFINITIONS: readonly ActiveWorkerDefinition[] = [
         createWorker: createDocumentWorker,
     },
     {
+        queueName: QUEUE_NAMES.DOCUMENT_MALWARE_SCAN,
+        createWorker: createDocumentMalwareScanWorker,
+    },
+    {
         queueName: QUEUE_NAMES.PREDICTION_CALCULATION,
         createWorker: createPredictionWorker,
     },
@@ -72,7 +81,7 @@ let isShuttingDown = false;
  */
 export async function initializeWorkers(): Promise<void> {
     if (!isRedisAvailable()) {
-        logger.warn('⚠ Redis not available — BullMQ workers will NOT be started. Async PDF, document processing, and predictions are disabled. The API will still serve requests.');
+        logger.warn('⚠ Redis not available — BullMQ workers will NOT be started. Malware scanning, async PDF, document processing, and predictions are disabled. The API will still serve requests.');
         return;
     }
 
@@ -378,7 +387,11 @@ const defaultProcessDependencies: WorkerProcessDependencies = {
     initializeTelemetry: initSentry,
     captureTelemetryException: captureSentryException,
     flushTelemetry: flushSentry,
-    validateStartup: () => { validateStorageStartup(process.env); },
+    validateStartup: () => {
+        validateStorageStartup(process.env);
+        getMalwareScannerConfig(process.env);
+        getDocumentMalwareStaleAfterMs(process.env);
+    },
     isWriteBlocked: isCutoverWriteBlocked,
     bootstrap: bootstrapWorkerContainer,
     refreshReadiness: refreshWorkerReadiness,
@@ -450,6 +463,7 @@ export async function startWorkerContainerProcess(
 // Export all worker creators for individual use
 export {
     createDocumentWorker,
+    createDocumentMalwareScanWorker,
     createPredictionWorker,
     createPDFWorker,
 };

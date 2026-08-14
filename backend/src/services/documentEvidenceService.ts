@@ -19,6 +19,8 @@ export interface CreateDocumentRevisionInput {
     filePath: string;
     fileType: string;
     fileSize: number;
+    contentSha256: string;
+    scanFacilityId: string | null;
 }
 
 /**
@@ -32,7 +34,8 @@ export async function createDocumentRevision(
     documentId: string,
     input: CreateDocumentRevisionInput,
 ) {
-    if (!input.fileName || !input.filePath || !input.fileType || input.fileSize <= 0) {
+    if (!input.fileName || !input.filePath || !input.fileType || input.fileSize <= 0
+        || !/^[0-9a-f]{64}$/.test(input.contentSha256)) {
         throw new DocumentEvidenceError(
             'DOCUMENT_REVISION_FILE_INVALID',
             'A non-empty revision file is required',
@@ -114,6 +117,16 @@ export async function createDocumentRevision(
                 malwareScanStatus: 'NOT_SCANNED',
                 malwareScanErrorCode: null,
                 malwareScannedAt: null,
+                contentSha256: input.contentSha256,
+                scanFacilityId: input.scanFacilityId,
+                scannedSha256: null,
+                malwareScanAttemptToken: null,
+                malwareScanQueuedAt: null,
+                malwareScanStartedAt: null,
+                malwareScannerEngine: null,
+                malwareScannerVersion: null,
+                malwareSignatureVersion: null,
+                malwareScanFindingName: null,
                 ragStatus: DOCUMENT_RAG_STATUS.NOT_INDEXED,
                 ragLastAttemptErrorCode: DOCUMENT_RAG_ERROR_CODES.MALWARE_SCAN_REQUIRED,
                 ragChunkCount: 0,

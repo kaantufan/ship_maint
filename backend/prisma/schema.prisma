@@ -689,7 +689,8 @@ model Facility {
 
   systems                     System[]
   assignments                 FacilityAssignment[]
-  documents                   Document[]
+  documents                   Document[] @relation("DocumentFacility")
+  documentScanAuthorities     Document[] @relation("DocumentScanFacility")
   workOrders                  WorkOrder[]
   certificates                Certificate[]
   surveys                     Survey[]
@@ -1551,6 +1552,17 @@ model Document {
   malwareScanStatus       DocumentMalwareScanStatus @default(NOT_SCANNED)
   malwareScanErrorCode    String?
   malwareScannedAt        DateTime?
+  contentSha256           String?                   @db.Char(64)
+  malwareScanAttemptToken String?                   @db.Uuid
+  malwareScanAttemptCount Int                       @default(0)
+  malwareScanQueuedAt     DateTime?
+  malwareScanStartedAt    DateTime?
+  scanFacilityId          String?
+  scannedSha256           String?                   @db.Char(64)
+  malwareScannerEngine    String?
+  malwareScannerVersion   String?
+  malwareSignatureVersion String?
+  malwareScanFindingName  String?
   revision                Int                       @default(1)
   createdAt               DateTime                  @default(now())
 
@@ -1562,7 +1574,8 @@ model Document {
   maintenanceRecord   MaintenanceRecord? @relation(fields: [maintenanceRecordId], references: [id], onDelete: Cascade)
 
   facilityId String?
-  facility   Facility? @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  facility   Facility? @relation("DocumentFacility", fields: [facilityId], references: [id], onDelete: Cascade)
+  scanFacility Facility? @relation("DocumentScanFacility", fields: [scanFacilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction, map: "documents_scan_facility_company_fkey")
 
   systemId String?
   system   System? @relation(fields: [systemId], references: [id], onDelete: Cascade)
@@ -1589,6 +1602,7 @@ model Document {
   @@unique([companyId, supersedesDocumentId])
   @@index([companyId])
   @@index([companyId, facilityId, ragStatus])
+  @@index([companyId, scanFacilityId, malwareScanStatus])
   @@map("documents")
 }
 

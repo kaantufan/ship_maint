@@ -414,7 +414,21 @@ async function commitMigration(
                     companyId: resource.companyId,
                     filePath: resource.filePath,
                 },
-                data: { filePath: objectKey },
+                data: {
+                    filePath: objectKey,
+                    contentSha256: sourceSha256,
+                    malwareScanStatus: 'NOT_SCANNED',
+                    malwareScanErrorCode: null,
+                    malwareScannedAt: null,
+                    scannedSha256: null,
+                    malwareScanAttemptToken: null,
+                    malwareScanQueuedAt: null,
+                    malwareScanStartedAt: null,
+                    malwareScannerEngine: null,
+                    malwareScannerVersion: null,
+                    malwareSignatureVersion: null,
+                    malwareScanFindingName: null,
+                },
             })
             : await tx.photo.updateMany({
                 where: {

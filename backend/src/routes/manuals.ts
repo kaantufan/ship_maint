@@ -46,6 +46,11 @@ import {
     createDocumentRevision,
     DocumentEvidenceError,
 } from '../services/documentEvidenceService';
+import {
+    initialDocumentMalwareScanData,
+    queueDocumentMalwareScan,
+    resetDocumentMalwareScanData,
+} from '../services/documentMalwareScanService';
 
 const MANUAL_MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MANUAL_STORAGE_CATEGORY = 'manuals';
@@ -290,6 +295,7 @@ const toManualResponse = <T extends object>(document: T): Record<string, unknown
     const safeDocument = { ...document } as Record<string, unknown>;
     delete safeDocument.filePath;
     delete safeDocument.ragAttemptToken;
+    delete safeDocument.malwareScanAttemptToken;
     delete safeDocument.maintenanceRecord;
     delete safeDocument.workOrder;
     const ragStatus = safeDocument.ragStatus;
@@ -568,6 +574,7 @@ router.post(
             }
 
             assertValidManualFile(req.file.originalname, req.file.mimetype, req.file.buffer);
+            const malwareState = initialDocumentMalwareScanData(req.file.buffer, effectiveFacilityId);
 
             storedKey = await getStorageService().upload(
                 req.user!.companyId,
@@ -598,12 +605,18 @@ router.post(
                         : ragEligible
                             ? DOCUMENT_RAG_ERROR_CODES.MALWARE_SCAN_REQUIRED
                             : DOCUMENT_RAG_ERROR_CODES.UNSUPPORTED_FORMAT,
+                    ...malwareState,
                 },
                 include: {
                     uploadedBy: { select: { id: true, name: true } }
                 }
             });
             docCreated = true;
+            await queueDocumentMalwareScan({
+                db,
+                companyId: req.user!.companyId,
+                documentId: doc.id,
+            });
 
             let responseDocument = doc;
             logger.info('Document stored without RAG indexing', {
@@ -685,6 +698,15 @@ router.post(
                 return;
             }
             assertValidManualFile(req.file.originalname, req.file.mimetype, req.file.buffer);
+            const originalScope = resolveDocumentFacilityScope(original);
+            if (originalScope.kind === 'invalid') {
+                sendManualError(res, 409, 'DOCUMENT_SCOPE_INVALID', 'Document facility scope could not be verified');
+                return;
+            }
+            const malwareState = initialDocumentMalwareScanData(
+                req.file.buffer,
+                originalScope.facilityId,
+            );
             storedKey = await getStorageService().upload(
                 req.user!.companyId,
                 MANUAL_STORAGE_CATEGORY,
@@ -702,9 +724,19 @@ router.post(
                     filePath: storedKey,
                     fileType: req.file.mimetype,
                     fileSize: req.file.size,
+                    contentSha256: malwareState.contentSha256,
+                    scanFacilityId: malwareState.scanFacilityId,
                 },
             );
-            res.status(201).json({ success: true, data: toManualResponse(revision) });
+            const scanResult = await queueDocumentMalwareScan({
+                db,
+                companyId: req.user!.companyId,
+                documentId: revision.id,
+            });
+            const responseDocument = 'state' in scanResult
+                ? { ...revision, ...scanResult.state }
+                : revision;
+            res.status(201).json({ success: true, data: toManualResponse(responseDocument) });
         } catch (error) {
             if (storedKey) {
                 try {
@@ -728,6 +760,53 @@ router.post(
             }
             logger.error('Manual revision upload failed', { error, documentId: req.params.id });
             sendManualError(res, 500, 'MANUAL_REVISION_FAILED', 'Failed to create document revision');
+        }
+    },
+);
+
+router.post(
+    '/:id/malware-scan-retry',
+    authenticate,
+    hasPermission('DOCUMENT_MANAGE'),
+    async (req: Request, res: Response) => {
+        try {
+            const db = getTenantPrisma(req.user!.companyId);
+            const document = await db.document.findFirst({
+                where: { id: req.params.id },
+                include: MANUAL_SCOPE_INCLUDE,
+            });
+            if (!document) {
+                sendManualError(res, 404, 'MANUAL_NOT_FOUND', 'Document not found');
+                return;
+            }
+            await assertDocumentFacilityAccess(db, req.user!, document);
+            const result = await queueDocumentMalwareScan({
+                db, companyId: req.user!.companyId, documentId: document.id,
+            });
+            if (result.kind === 'already_active') {
+                sendManualError(res, 409, 'MALWARE_SCAN_ACTIVE', 'Document malware scanning is already active');
+                return;
+            }
+            if (result.kind === 'terminal') {
+                sendManualError(res, 409, 'MALWARE_SCAN_TERMINAL', 'A terminal malware scan cannot be retried');
+                return;
+            }
+            if (result.kind === 'unscannable') {
+                sendManualError(res, 409, result.errorCode, 'Document content is not ready for malware scanning');
+                return;
+            }
+            res.status(result.kind === 'queued' ? 202 : 503).json({
+                success: result.kind === 'queued',
+                data: 'state' in result ? result.state : undefined,
+                ...('errorCode' in result ? { error: { code: result.errorCode, message: 'Malware scan queue is unavailable' } } : {}),
+            });
+        } catch (error) {
+            if (error instanceof FacilityScopeError) {
+                sendManualError(res, 403, 'MANUAL_ACCESS_DENIED', 'No access to this document');
+                return;
+            }
+            logger.error('Manual malware scan retry failed', { documentId: req.params.id });
+            sendManualError(res, 500, 'MALWARE_SCAN_RETRY_FAILED', 'Failed to retry malware scanning');
         }
     },
 );
@@ -933,20 +1012,44 @@ router.put('/:id', authenticate, hasPermission('DOCUMENT_MANAGE'), checkFacility
             }
 
             const { title, description, category, facilityId, systemId, partId } = req.body;
+            const facilityChanged = targetFacilityId !== currentFacilityId;
             const doc = await db.$transaction(async (tx) => {
                 const updated = await tx.document.update({
                     where: { id: req.params.id },
                     data: {
                         title, description,
                         category: category as DocumentCategory || undefined,
-                        facilityId, systemId, partId
+                        facilityId, systemId, partId,
+                        ...(facilityChanged ? resetDocumentMalwareScanData(targetFacilityId) : {}),
                     },
                     include: {
                         uploadedBy: { select: { id: true, name: true } }
                     }
                 });
 
-                if (targetFacilityId) {
+                if (facilityChanged) {
+                    await tx.documentEmbedding.deleteMany({
+                        where: {
+                            documentId: req.params.id,
+                            companyId: req.user!.companyId,
+                        },
+                    });
+                    await tx.document.update({
+                        where: { id: req.params.id },
+                        data: {
+                            ragStatus: DOCUMENT_RAG_STATUS.NOT_INDEXED,
+                            ragLastAttemptErrorCode: targetFacilityId
+                                ? DOCUMENT_RAG_ERROR_CODES.MALWARE_SCAN_REQUIRED
+                                : DOCUMENT_RAG_ERROR_CODES.FACILITY_REQUIRED,
+                            ragAttemptToken: null,
+                            ragChunkCount: 0,
+                            ragPageCount: null,
+                            ragQueuedAt: null,
+                            ragStartedAt: null,
+                            ragIndexedAt: null,
+                        },
+                    });
+                } else if (targetFacilityId) {
                     await tx.documentEmbedding.updateMany({
                         where: {
                             documentId: req.params.id,

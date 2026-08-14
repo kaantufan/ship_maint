@@ -25,7 +25,7 @@ describe('active queue event logging', () => {
         const redisConstructor = Redis as unknown as { mockImplementation(factory: () => unknown): void };
         redisConstructor.mockImplementation(() => redisConnection);
 
-        const queueFixtures = Array.from({ length: 3 }, () => {
+        const queueFixtures = Array.from({ length: 4 }, () => {
             const listeners = new Map<string, (...args: any[]) => void>();
             return {
                 listeners,
@@ -46,7 +46,7 @@ describe('active queue event logging', () => {
 
         // Queue fixtures were consumed by construction; inspect the constructors' concrete returns instead.
         const createdQueues = (Queue as unknown as { mock: { results: Array<{ value: { on: ReturnType<typeof vi.fn> } }> } }).mock.results.map((result) => result.value);
-        expect(createdQueues).toHaveLength(3);
+        expect(createdQueues).toHaveLength(4);
         expect(createdQueues.every((queue) => queue.on.mock.calls.length === 2)).toBe(true);
         expect(mocks.logger.info).toHaveBeenCalledWith('BullMQ queues initialized successfully');
 

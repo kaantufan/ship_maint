@@ -23,7 +23,7 @@ import {
 } from './index';
 
 function health(isRunning = true): WorkerHealth[] {
-    return ['document-processing', 'prediction-calculation', 'pdf-generation']
+    return ['document-processing', 'document-malware-scan', 'prediction-calculation', 'pdf-generation']
         .map((name) => ({ name, isRunning, concurrency: 1, processed: 0, failed: 0 }));
 }
 
@@ -109,12 +109,12 @@ describe('dedicated worker bootstrap', () => {
 
     it('fails closed unless every declared worker is running', async () => {
         const partialHealth = health();
-        partialHealth[2].isRunning = false;
+        partialHealth[3].isRunning = false;
         const deps = dependencies({
             getWorkersHealth: vi.fn().mockResolvedValue(partialHealth),
         });
 
-        await expect(bootstrapWorkerContainer(deps)).rejects.toThrow('2/3 running');
+        await expect(bootstrapWorkerContainer(deps)).rejects.toThrow('3/4 running');
     });
 
     it('fails closed when the worker registry was not initialized', async () => {
@@ -127,10 +127,10 @@ describe('dedicated worker bootstrap', () => {
 
     it('fails closed when a declared worker is missing from health results', async () => {
         const deps = dependencies({
-            getWorkersHealth: vi.fn().mockResolvedValue(health().slice(0, 2)),
+            getWorkersHealth: vi.fn().mockResolvedValue(health().slice(0, 3)),
         });
 
-        await expect(bootstrapWorkerContainer(deps)).rejects.toThrow('2/3 running');
+        await expect(bootstrapWorkerContainer(deps)).rejects.toThrow('3/4 running');
     });
 });
 
@@ -153,7 +153,7 @@ describe('worker readiness heartbeat', () => {
         expect(clearReadiness).toHaveBeenCalledOnce();
     });
 
-    it('writes a mode-0600 timestamp only when all three active workers are running', async () => {
+    it('writes a mode-0600 timestamp only when all four active workers are running', async () => {
         const deps = readinessDependencies();
 
         await expect(refreshWorkerReadiness(deps)).resolves.toBeUndefined();
@@ -170,12 +170,12 @@ describe('worker readiness heartbeat', () => {
         {
             name: 'registry is empty',
             overrides: { areWorkersInitialized: vi.fn().mockReturnValue(false) },
-            message: '3/3 running',
+            message: '4/4 running',
         },
         {
             name: 'one worker is absent',
-            overrides: { getWorkersHealth: vi.fn().mockResolvedValue(health().slice(0, 2)) },
-            message: '2/3 running',
+            overrides: { getWorkersHealth: vi.fn().mockResolvedValue(health().slice(0, 3)) },
+            message: '3/4 running',
         },
         {
             name: 'one worker stopped',
@@ -184,7 +184,7 @@ describe('worker readiness heartbeat', () => {
                     health().map((worker, index) => ({ ...worker, isRunning: index !== 1 }))
                 ),
             },
-            message: '2/3 running',
+            message: '3/4 running',
         },
     ])('clears readiness and fails closed when $name', async ({ overrides, message }) => {
         const deps = readinessDependencies(overrides);

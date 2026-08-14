@@ -50,6 +50,15 @@ vi.mock('../services/storageDeletionOutboxService', () => ({
     queueStorageDeletion: mocks.queueStorageDeletion,
     processStorageDeletion: mocks.processStorageDeletion,
 }));
+vi.mock('../services/documentMalwareScanService', () => ({
+    initialDocumentMalwareScanData: (_bytes: Buffer, scanFacilityId: string | null) => ({
+        contentSha256: 'a'.repeat(64), scanFacilityId, malwareScanStatus: 'NOT_SCANNED',
+    }),
+    resetDocumentMalwareScanData: (scanFacilityId: string | null) => ({
+        scanFacilityId, malwareScanStatus: 'NOT_SCANNED', malwareScanAttemptToken: null,
+    }),
+    queueDocumentMalwareScan: vi.fn().mockResolvedValue({ kind: 'queued', state: { malwareScanStatus: 'PENDING' } }),
+}));
 vi.mock('multer', () => {
     const middleware = (_req: unknown, _res: unknown, next: () => void) => next();
     const multer = () => ({ single: () => middleware });
