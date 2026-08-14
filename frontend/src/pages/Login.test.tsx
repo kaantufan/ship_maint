@@ -43,6 +43,7 @@ vi.mock('react-i18next', () => ({
         'auth.passwordMinLength': 'Password must be at least 8 characters',
         'auth.passwordPolicy': 'Password must be 8-128 characters with uppercase, lowercase, and a number.',
         'auth.signIn': 'Sign In',
+        'auth.loginFailed': 'Login failed',
     } as Record<string, string>)[key] ?? fallback ?? key }),
 }));
 
@@ -117,6 +118,20 @@ describe('Login workspace routing', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
 
         expect(mockAuthAPI.login).not.toHaveBeenCalled();
+    });
+
+    it('shows the normalized backend login error instead of replacing it with the generic fallback', async () => {
+        useHostname('app.neryth.com');
+        mockAuthAPI.login.mockRejectedValue({
+            response: { data: { error: 'Invalid credentials', errorCode: 'INVALID_CREDENTIALS' } },
+        });
+        renderPage();
+
+        fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'missing@example.com' } });
+        fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'WrongPassword' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Invalid credentials'));
     });
 
     it('renders mobile copyright with the full accessible muted-text token', () => {

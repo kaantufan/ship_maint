@@ -283,6 +283,25 @@ describe('dedicated worker process lifecycle', () => {
         expect(deps.exit).toHaveBeenCalledWith(1);
     });
 
+    it('still exits fail-closed when telemetry flush rejects during bootstrap failure reporting', async () => {
+        const bootstrapError = new Error('redis unavailable');
+        const flushError = new Error('telemetry transport unavailable');
+        const deps = processDependencies({
+            bootstrap: vi.fn().mockRejectedValue(bootstrapError),
+            flushTelemetry: vi.fn().mockRejectedValue(flushError),
+        });
+
+        await expect(startWorkerContainerProcess(deps)).rejects.toThrow('process-exit:1');
+
+        expect(deps.captureTelemetryException).toHaveBeenCalledWith(bootstrapError, {
+            component: 'worker-bootstrap',
+        });
+        expect(deps.logError).toHaveBeenCalledWith('Worker telemetry flush failed', {
+            error: flushError,
+        });
+        expect(deps.exit).toHaveBeenCalledWith(1);
+    });
+
     it('clears readiness and exits non-zero when a scheduled heartbeat fails', async () => {
         let heartbeat: (() => Promise<void>) | undefined;
         const heartbeatError = new Error('worker stopped');
@@ -313,6 +332,33 @@ describe('dedicated worker process lifecycle', () => {
         });
         expect(deps.flushTelemetry).toHaveBeenCalledOnce();
         expect(deps.flushTelemetry).toHaveBeenCalledBefore(exit);
+        expect(deps.exit).toHaveBeenCalledWith(1);
+    });
+
+    it('still exits fail-closed when telemetry flush rejects after a heartbeat failure', async () => {
+        let heartbeat: (() => Promise<void>) | undefined;
+        const heartbeatError = new Error('worker stopped');
+        const flushError = new Error('telemetry transport unavailable');
+        const deps = processDependencies({
+            refreshReadiness: vi.fn()
+                .mockResolvedValueOnce(undefined)
+                .mockRejectedValueOnce(heartbeatError),
+            flushTelemetry: vi.fn().mockRejectedValue(flushError),
+            scheduleHeartbeat: vi.fn((callback: () => Promise<void>) => {
+                heartbeat = callback;
+                return 1;
+            }),
+        });
+
+        await startWorkerContainerProcess(deps);
+        await expect(heartbeat?.()).rejects.toThrow('process-exit:1');
+
+        expect(deps.captureTelemetryException).toHaveBeenCalledWith(heartbeatError, {
+            component: 'worker-heartbeat',
+        });
+        expect(deps.logError).toHaveBeenCalledWith('Worker telemetry flush failed', {
+            error: flushError,
+        });
         expect(deps.exit).toHaveBeenCalledWith(1);
     });
 });

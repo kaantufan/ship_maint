@@ -34,6 +34,25 @@ interface LoginForm {
     password: string;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null;
+}
+
+function readLoginErrorMessage(error: unknown, fallback: string): string {
+    if (!isRecord(error) || !isRecord(error.response) || !isRecord(error.response.data)) {
+        return fallback;
+    }
+
+    const responseError = error.response.data.error;
+    const message = typeof responseError === 'string'
+        ? responseError
+        : isRecord(responseError) && typeof responseError.message === 'string'
+            ? responseError.message
+            : '';
+    const normalized = message.trim();
+    return normalized.length > 0 && normalized.length <= 512 ? normalized : fallback;
+}
+
 export default function Login() {
     const navigate = useNavigate();
     const { t } = useTranslation();
@@ -133,8 +152,8 @@ export default function Login() {
             } else {
                 toast.error(t('auth.loginFailed'));
             }
-        } catch (error: any) {
-            const message = error.response?.data?.error?.message || t('auth.loginFailed');
+        } catch (error: unknown) {
+            const message = readLoginErrorMessage(error, t('auth.loginFailed'));
             toast.error(message);
             // Reset Turnstile on auth error to prevent token reuse
             if (window.turnstile) window.turnstile.reset(turnstileWidgetIdRef.current);
