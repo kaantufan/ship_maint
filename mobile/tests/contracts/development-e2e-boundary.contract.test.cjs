@@ -44,7 +44,10 @@ test('fixture stays cache-owned and production camera path keeps sanitization en
   const encoded = seam.match(/FIXTURE_JPEG_BASE64 = '([^']+)'/)?.[1];
   const fixture = JSON.parse(read('e2e/fixtures/ios-camera-v1.json'));
   assert.equal(crypto.createHash('sha256').update(Buffer.from(encoded, 'base64')).digest('hex'), fixture.sourceSha256);
-  assert.match(fixture.expectedSanitizedSha256, /^[0-9a-f]{64}$/);
+  assert.equal(
+    fixture.expectedSanitizedSha256,
+    'dc68513cf2ef5acd2c87909abf229c2604c60483029598ecb6aa62a77ba2bd77',
+  );
   assert.equal(fixture.exifExpected, false);
 });
 
