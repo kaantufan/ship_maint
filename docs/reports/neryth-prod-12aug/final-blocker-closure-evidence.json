@@ -1,36 +1,24 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "kind": "neryth-final-blocker-closure-evidence",
-  "generatedAt": "2026-08-13T17:34:02Z",
+  "generatedAt": "2026-08-14T12:20:42Z",
   "branch": "codex/Neryth_prod_12Aug",
   "baseSha": "a6e9ad24cc10c7eddc79c5607b00a7fc3ddd5054",
-  "testedCodeSha": "6ac0d5566cf5876a9d8a26a18e304433da90b927",
-  "guardedRuntimeSha": "533d42cb00ee8fb4e568a82366a7f769af8e1dec",
+  "testedCodeSha": "c7eb087ecc0700688625accc49727d5418b709de",
   "decision": "NOT_PROD_READY",
   "approval": "APPROVAL_FORBIDDEN",
   "releaseAllowed": false,
   "localQuality": {
     "node": "22.13.0",
     "build": "PASS",
+    "viteModules": 6626,
     "lint": "PASS",
     "backendTypecheck": "PASS",
     "frontendTypecheck": "PASS",
     "explicitAnyDelta": 0,
-    "rawSql": {
-      "status": "PASS",
-      "calls": 71,
-      "exemptions": 10
-    },
-    "upsert": {
-      "status": "PASS",
-      "calls": 8,
-      "exemptions": 0
-    },
-    "apiContract": {
-      "status": "PASS",
-      "clientCalls": 332,
-      "backendRoutes": 441
-    },
+    "rawSql": { "status": "PASS", "calls": 71, "exemptions": 10 },
+    "upsert": { "status": "PASS", "calls": 8, "exemptions": 0 },
+    "apiContract": { "status": "PASS", "clientCalls": 332, "backendRoutes": 441 },
     "i18n": {
       "status": "PASS",
       "locales": 11,
@@ -42,72 +30,110 @@
   },
   "coverage": {
     "status": "PASS",
-    "measurementSha": "533d42cb00ee8fb4e568a82366a7f769af8e1dec",
-    "governanceHeadSha": "6ac0d5566cf5876a9d8a26a18e304433da90b927",
+    "measurementSha": "c7eb087ecc0700688625accc49727d5418b709de",
+    "governanceHeadSha": "c7eb087ecc0700688625accc49727d5418b709de",
     "backend": {
-      "testsPassed": 5138,
+      "testFilesPassed": 293,
+      "testFilesSkippedOptIn": 21,
+      "testsPassed": 5147,
       "testsSkippedOptIn": 129,
-      "lines": "62897/74992",
-      "linePercent": 83.87,
-      "functions": "2227/2461",
-      "functionPercent": 90.49,
-      "branches": "14557/18049",
-      "branchPercent": 80.65,
-      "changedLines": "13442/14717",
-      "changedLinePercent": 91.34,
-      "lcovSha256": "35ee511485cea9346c4d485aa74b0d9f39aef0cc35d64e5f732079d32c613473"
+      "linePercent": 83.93,
+      "functionPercent": 90.50,
+      "branchPercent": 80.67,
+      "changedLines": "13485/14759",
+      "changedLinePercent": 91.37,
+      "criticalWorkerChangedLines": "19/21",
+      "criticalWorkerChangedLinePercent": 90.48,
+      "lcovSha256": "987678d0f7e2d26f707ffabf42ca8d352106f7d0be1cd497b836eb81f3c2418c"
     },
     "frontend": {
-      "testsPassed": 2683,
+      "testFilesPassed": 144,
+      "testsPassed": 2685,
       "testsSkipped": 0,
-      "lines": "27562/43729",
-      "linePercent": 63.03,
-      "functions": "1332/2305",
-      "functionPercent": 57.79,
-      "branches": "6019/7596",
+      "linePercent": 63.05,
+      "functionPercent": 57.84,
       "branchPercent": 79.24,
-      "changedLines": "1819/1923",
-      "changedLinePercent": 94.59,
-      "lcovSha256": "b90159391b55ee9cd55792107284b950f7f659e7f8ded17e0a584f05a5415fcb"
+      "changedLines": "1845/1954",
+      "changedLinePercent": 94.42,
+      "lcovSha256": "cef54683e23e6987958a3e76375fe02066b4c2a0493dafbcadc66886bf2ba53c"
     },
     "perFilePolicy": "PASS",
     "antiGaming": "PASS"
   },
   "guardedRehearsal": {
     "status": "PASS",
+    "sha": "c7eb087ecc0700688625accc49727d5418b709de",
     "focused": "5/5",
     "browser": "48/48",
     "isolation": "120/120",
     "aiRag": "38/38",
     "skipped": 0,
-    "migrations": 63,
+    "migrations": 64,
     "pendingMigrations": 0,
     "appRole": {
       "owner": false,
       "superuser": false,
-      "bypassRls": false
+      "bypassRls": false,
+      "createDb": false,
+      "createRole": false
     },
-    "cleanup": "ZERO"
+    "load": {
+      "claim": "local-regression-envelope-not-capacity-or-sla",
+      "identities": 100,
+      "facilities": 11,
+      "workOrders": 220,
+      "notifications": 500,
+      "warmupIterations": 500,
+      "mainIterations": 30000,
+      "scheduledRps": 100,
+      "duration": "5m",
+      "dropped": 0,
+      "failureRate": 0,
+      "http429": 0,
+      "p95Ms": 16.1851,
+      "distributionSha256": "69ce24b5a1c1596c34aef871d89a63bdaa481f909b36df7be430022bea895067",
+      "summarySha256": "60b6f42c67142b4dd8bb46084693f17da5e73ffa0d5c1afaf99eb1a584343753",
+      "capacityClaim": false
+    },
+    "cleanup": {
+      "databaseCounters": "ZERO",
+      "containers": 0,
+      "ownedVolumes": 0,
+      "ownedPorts": 0,
+      "attestedPids": 0,
+      "processGroups": 0,
+      "loadSecretFiles": 0,
+      "tempFiles": 0,
+      "recoveryRecord": "consumed",
+      "shaUnchanged": true,
+      "treeClean": true
+    }
   },
-  "dependencyAudits": {
-    "root": 0,
-    "backend": 0,
-    "frontend": 0,
-    "mobile": 0,
-    "zapier": 0
+  "staging": {
+    "engine": "IMPLEMENTED_LOCAL",
+    "adapterContracts": 8,
+    "receiptVerifier": "IMPLEMENTED",
+    "focusedTests": "51/51",
+    "opsSecurityTests": "176/176",
+    "externalInputs": "ABSENT",
+    "executeStatus": "BLOCKED_EXTERNAL_INPUT",
+    "executeExit": 78,
+    "passReceiptProduced": false,
+    "productionMutation": false
+  },
+  "observability": {
+    "exactShaBinding": "PASS",
+    "backend": "PASS",
+    "frontend": "PASS",
+    "workerFatalFlush": "PASS",
+    "preparedImageLabelReadback": "PASS",
+    "publicSourceMaps": 0,
+    "realSentryReadback": "BLOCKED_EXTERNAL_INPUT"
   },
   "mobile": {
+    "scope": "FROZEN_EXCLUDED_FROM_THIS_CLOSURE",
     "status": "BLOCKED_DEVICE",
     "releaseAllowed": false,
-    "typecheck": "PASS",
-    "lint": "PASS",
-    "unit": "2/2",
-    "kernel": "231/231",
-    "kernelSuites": 14,
-    "component": "55/55",
-    "componentSuites": 6,
-    "contract": "69/69",
-    "staticConvergence": "LOCAL_STATIC_CONVERGENCE_PASS",
     "externalGates": {
       "device": "BLOCKED_EXTERNAL_INPUT",
       "artifact": "BLOCKED_EXTERNAL_INPUT",
@@ -116,37 +142,27 @@
     }
   },
   "security": {
-    "historicalSealedTarget": "53aa1b31b0894869d32f7d2f15c1db37b66a7dd8",
-    "historicalSealedPaths": 160,
-    "historicalFindings": 2,
-    "historicalFindingsCodeClosed": 2,
-    "currentIndependentReview": "PASS",
-    "currentWorkbenchScan": "UNSEALED_NOT_CLAIMED"
+    "sealedTarget": "54811ec5eb8447e23ee7f5628ec5ca11ad255fa0",
+    "sealedPaths": 652,
+    "sealedFindings": 1,
+    "sealedFindingSeverity": "LOW_P3",
+    "sealedFindingRemediatedInDescendant": true,
+    "laterIndependentDeltaReviews": "PASS",
+    "sealedCurrentHeadScanClaimed": false
   },
-  "staging": {
-    "preflight": "IMPLEMENTED",
-    "receiptVerifier": "IMPLEMENTED",
-    "executionAdapters": "UNIMPLEMENTED",
-    "status": "BLOCKED_EXTERNAL_INPUT",
-    "passReceiptPossible": false
-  },
-  "historicalPerformance": {
-    "checkpoint": "ca07aa3b67e625966ee2808167aef20c9862ac7d",
-    "requests": 30000,
-    "rps": 100,
-    "durationSeconds": 300,
-    "p95Ms": 11.978,
-    "failures": 0,
-    "dropped": 0,
-    "http429": 0,
-    "currentHeadRerun": false,
-    "capacityClaim": false
+  "workspaceMoveAudit": {
+    "workspaceRoot": "/Users/kaantufan/Desktop/neryth",
+    "activeWorktree": "/Users/kaantufan/Desktop/neryth/neryth-prod-12aug",
+    "worktreesChecked": 34,
+    "worktreesOk": 34,
+    "worktreesBroken": 0,
+    "desktopDirectoriesCreated": 0
   },
   "externalBlockers": [
-    "STAGING_EXECUTION_ADAPTERS_UNIMPLEMENTED",
+    "STAGING_HOST_CONFIG_CREDENTIALS_AND_SIGNING_ABSENT",
     "PRODUCTION_LIKE_BACKUP_RESTORE_ROLLBACK_UNPROVEN",
     "PHYSICAL_DEVICE_SIGNING_STORE_EVIDENCE_ABSENT",
-    "LIVE_PROVIDER_AND_SCANNER_RECOVERY_UNPROVEN",
+    "LIVE_PROVIDER_SCANNER_WAF_AND_SENTRY_READBACK_UNPROVEN",
     "PRODUCTION_CAPACITY_AND_FAULT_RECOVERY_UNPROVEN"
   ],
   "mutations": {
