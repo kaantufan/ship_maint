@@ -1,7 +1,6 @@
 'use strict';
 
 const crypto = require('node:crypto');
-const net = require('node:net');
 
 const CLOCK_SKEW_MS = 5 * 60 * 1000;
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -177,16 +176,10 @@ function validateManifestTarget(target, receiptTarget) {
       && !/prod(?:uction)?/i.test(target.composeProject),
     'rehearsal manifest Compose project must be staging-only',
   );
-  const ipVersion = typeof target.targetIp === 'string' ? net.isIP(target.targetIp) : 0;
-  invariant(ipVersion !== 0, 'rehearsal manifest target IP is invalid');
-  let canonicalIp = target.targetIp;
-  if (ipVersion === 4) canonicalIp = target.targetIp.split('.').map((part) => String(Number(part))).join('.');
-  else {
-    try { canonicalIp = new URL(`http://[${target.targetIp}]/`).hostname.slice(1, -1); }
-    catch { throw new Error('rehearsal manifest target IP is not canonical'); }
-  }
-  invariant(target.targetIp === canonicalIp, 'rehearsal manifest target IP is not canonical');
-  invariant(!['86.105.4.3', '::ffff:5669:403'].includes(canonicalIp), 'rehearsal manifest target IP is production');
+  invariant(
+    target.targetIp === '127.0.0.1',
+    'rehearsal manifest target IP must be the exact loopback origin 127.0.0.1',
+  );
   const productionRoot = '/home/nerythdeploy/.local/state/neryth';
   const stateSegments = typeof target.stateDirectory === 'string'
     ? target.stateDirectory.toLowerCase().split('/').filter(Boolean)

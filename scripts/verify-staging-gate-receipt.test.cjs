@@ -66,7 +66,7 @@ function canonicalChain(now = Date.now()) {
     target: {
       environment: 'staging',
       hostname,
-      targetIp: '192.0.2.44',
+      targetIp: '127.0.0.1',
       stateDirectory: '/var/lib/neryth-staging/state',
       composeProject: 'neryth-staging-verifier',
       cloudflareParentZone: 'example.invalid',
@@ -274,6 +274,35 @@ test('verifier enforces exact ordered provider scope, strict parent zone and sta
       rehearsalManifestBytes,
       receipt,
     }), /target|hostname|Cloudflare|parent zone|Sentry|staging|schema/i);
+  }
+});
+
+test('independent verifier accepts only the exact IPv4 loopback origin string', () => {
+  for (const targetIp of [
+    '186.240.150.172',
+    '86.105.4.244',
+    '127.0.0.2',
+    '::1',
+    '::ffff:127.0.0.1',
+    '::ffff:7f00:1',
+    '127.000.000.001',
+  ]) {
+    const chain = canonicalChain();
+    const manifest = structuredClone(chain.rehearsalManifest);
+    manifest.target.targetIp = targetIp;
+    const rehearsalManifestBytes = canonicalBytes(manifest);
+    const approval = { ...chain.approval, rehearsalManifestSha256: sha256(rehearsalManifestBytes) };
+    const approvalBytes = canonicalBytes(approval);
+    const receipt = {
+      ...chain.receipt,
+      rehearsalManifestSha256: sha256(rehearsalManifestBytes),
+      approvalSha256: sha256(approvalBytes),
+    };
+    assert.throws(() => validatePure(chain, {
+      approvalBytes,
+      rehearsalManifestBytes,
+      receipt,
+    }), /exact loopback origin 127\.0\.0\.1/i, targetIp);
   }
 });
 
@@ -488,6 +517,7 @@ test('production CLI has no trust-root test seam and verifier source performs bo
   }
   assert.match(validator, /approval\.schemaVersion === 2/);
   assert.match(validator, /manifest\.schemaVersion === 2/);
+  assert.match(validator, /target\.targetIp === '127\.0\.0\.1'/);
   assert.match(validator, /rehearsalManifestSha256/);
   assert.doesNotMatch(validator, /require\.main|process\.argv|node:fs|STAGING_GATE_RECEIPT_VALID/);
 });

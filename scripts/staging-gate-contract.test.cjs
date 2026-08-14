@@ -49,6 +49,8 @@ test('manifest/config v2 bind ordered provider scope and hostname-scoped WAF sem
     "'sentryOrganization', 'sentryProject'",
     'strict staging child of the Cloudflare parent zone',
     'rehearsal Sentry project must be staging-only',
+    "target.targetIp === '127.0.0.1'",
+    'exact loopback origin 127.0.0.1',
     "value.schemaVersion === 2 && value.scope === ADAPTER_CONFIG_SCOPE",
     "'hostnameScopedWafVerified', 'challengeVerified'",
   ]) assert.ok(body.includes(required), required);

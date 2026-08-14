@@ -53,7 +53,7 @@ function fixture(t) {
   const target = {
     environment: 'staging',
     hostname: 'api.staging.example.invalid',
-    targetIp: '192.0.2.44',
+    targetIp: '127.0.0.1',
     stateDirectory,
     composeProject: 'neryth-staging-contract',
     cloudflareParentZone: 'example.invalid',
@@ -195,6 +195,49 @@ test('target uses the exact ordered v2 provider scope schema', (t) => {
     sentryProject: item.target.sentryProject,
   };
   assert.throws(() => contract.validateTarget(reordered), /exact schema/i);
+});
+
+test('target IP accepts only the exact IPv4 loopback origin string', (t) => {
+  const item = fixture(t);
+  assert.doesNotThrow(() => contract.validateTarget(item.target));
+  for (const targetIp of [
+    '186.240.150.172',
+    '86.105.4.244',
+    '127.0.0.2',
+    '::1',
+    '::ffff:127.0.0.1',
+    '::ffff:7f00:1',
+    '127.000.000.001',
+  ]) {
+    assert.throws(
+      () => contract.validateTarget({ ...item.target, targetIp }),
+      /exact loopback origin 127\.0\.0\.1/i,
+      targetIp,
+    );
+  }
+});
+
+test('execution contract rejects every non-exact-loopback manifest target before adapter config use', (t) => {
+  for (const targetIp of [
+    '186.240.150.172', '86.105.4.244', '127.0.0.2', '::1',
+    '::ffff:127.0.0.1', '::ffff:7f00:1', '127.000.000.001',
+  ]) {
+    const item = fixture(t);
+    const manifest = JSON.parse(fs.readFileSync(item.rehearsalPath, 'utf8'));
+    manifest.target.targetIp = targetIp;
+    const manifestBinding = writeCanonical(item.rehearsalPath, manifest);
+    const approval = JSON.parse(fs.readFileSync(item.approvalPath, 'utf8'));
+    approval.rehearsalManifestSha256 = manifestBinding.sha256;
+    writeCanonical(item.approvalPath, approval);
+
+    assert.throws(() => contract.loadExecutionContract({
+      approvalPath: item.approvalPath,
+      rehearsalManifestPath: item.rehearsalPath,
+      expectedSha: item.sourceSha,
+      runId: item.runId,
+      environment: {},
+    }), /exact loopback origin 127\.0\.0\.1/i, targetIp);
+  }
 });
 
 test('hostname must be a strict staging child of the exact Cloudflare parent zone', (t) => {

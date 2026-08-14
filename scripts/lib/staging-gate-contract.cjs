@@ -3,7 +3,6 @@
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
-const net = require('node:net');
 const path = require('node:path');
 
 const HEX_40 = /^[0-9a-f]{40}$/;
@@ -329,16 +328,10 @@ function validateTarget(target) {
     hostname.endsWith(`.${target.cloudflareParentZone}`),
     'rehearsal target hostname must be a strict staging child of the Cloudflare parent zone',
   );
-  const ipVersion = typeof target.targetIp === 'string' ? net.isIP(target.targetIp) : 0;
-  invariant(ipVersion !== 0, 'rehearsal target IP must be a literal address');
-  let canonicalIp = target.targetIp;
-  if (ipVersion === 4) canonicalIp = target.targetIp.split('.').map((part) => String(Number(part))).join('.');
-  else {
-    try { canonicalIp = new URL(`http://[${target.targetIp}]/`).hostname.slice(1, -1); }
-    catch { throw new GuardError('rehearsal target IP must be canonical'); }
-  }
-  invariant(target.targetIp === canonicalIp, 'rehearsal target IP must use canonical spelling');
-  invariant(!['86.105.4.3', '::ffff:5669:403'].includes(canonicalIp), 'rehearsal target IP must not be production');
+  invariant(
+    target.targetIp === '127.0.0.1',
+    'rehearsal target IP must be the exact loopback origin 127.0.0.1',
+  );
 
   const stateDirectory = validateProspectiveCanonicalDirectory(target.stateDirectory, 'rehearsal state directory');
   const productionRoot = '/home/nerythdeploy/.local/state/neryth';

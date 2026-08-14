@@ -107,7 +107,7 @@ function fixture(t, options = {}) {
   const target = {
     environment: 'staging',
     hostname: 'api.staging.example.invalid',
-    targetIp: '192.0.2.44',
+    targetIp: '127.0.0.1',
     stateDirectory,
     composeProject: 'neryth-staging-test',
     cloudflareParentZone: 'example.invalid',
