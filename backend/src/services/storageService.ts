@@ -16,7 +16,7 @@ import {
  */
 export interface IStorageService {
     upload(tenantId: string, category: string, filename: string, buffer: Buffer, contentType: string): Promise<string>;
-    write(key: string, buffer: Buffer, contentType: string): Promise<void>;
+    write(key: string, buffer: Buffer, contentType: string, signal?: AbortSignal): Promise<void>;
     read(key: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer>;
     getSignedUrl(key: string, expiresInSeconds?: number): Promise<string>;
     delete(key: string): Promise<void>;
@@ -71,6 +71,17 @@ function assertStorageSegment(value: string): void {
     }
 }
 
+export function createStorageObjectKey(
+    tenantId: string,
+    category: string,
+    filename: string,
+): string {
+    assertStorageSegment(tenantId);
+    assertStorageSegment(category);
+    const ext = path.extname(filename);
+    return `${tenantId}/${category}/${crypto.randomUUID()}${ext}`;
+}
+
 export function assertTenantOwnedStorageKey(
     tenantId: string,
     key: string,
@@ -123,19 +134,16 @@ export class S3StorageService implements IStorageService {
     }
 
     async upload(tenantId: string, category: string, filename: string, buffer: Buffer, contentType: string): Promise<string> {
-        assertStorageSegment(tenantId);
-        assertStorageSegment(category);
-        const ext = path.extname(filename);
-        const uniqueName = `${crypto.randomUUID()}${ext}`;
-        const key = `${tenantId}/${category}/${uniqueName}`;
+        const key = createStorageObjectKey(tenantId, category, filename);
 
         await this.write(key, buffer, contentType);
         return key;
     }
 
-    async write(key: string, buffer: Buffer, contentType: string): Promise<void> {
+    async write(key: string, buffer: Buffer, contentType: string, signal?: AbortSignal): Promise<void> {
         const [tenantId, category] = key.split('/');
         assertTenantOwnedStorageKey(tenantId, key, category);
+        throwIfStorageReadAborted(signal);
 
         await this.client.send(new PutObjectCommand({
             Bucket: this.bucket,
@@ -149,7 +157,8 @@ export class S3StorageService implements IStorageService {
                 ? { CacheControl: 'private, no-store' }
                 : {}),
             // ServerSideEncryption: 'AES256', // Enable if supported
-        }));
+        }), signal ? { abortSignal: signal } : undefined);
+        throwIfStorageReadAborted(signal);
 
     }
 
@@ -289,19 +298,16 @@ export class LocalStorageService implements IStorageService {
     }
 
     async upload(tenantId: string, category: string, filename: string, buffer: Buffer, _contentType: string): Promise<string> {
-        assertStorageSegment(tenantId);
-        assertStorageSegment(category);
-        const ext = path.extname(filename);
-        const uniqueName = `${crypto.randomUUID()}${ext}`;
-        const key = `${tenantId}/${category}/${uniqueName}`;
+        const key = createStorageObjectKey(tenantId, category, filename);
 
         await this.write(key, buffer, _contentType);
         return key;
     }
 
-    async write(key: string, buffer: Buffer, _contentType: string): Promise<void> {
+    async write(key: string, buffer: Buffer, _contentType: string, signal?: AbortSignal): Promise<void> {
         const [tenantId, category] = key.split('/');
         assertTenantOwnedStorageKey(tenantId, key, category);
+        throwIfStorageReadAborted(signal);
 
         const fullPath = this.resolveKeyPath(key);
         const fullDir = path.dirname(fullPath);
@@ -312,6 +318,7 @@ export class LocalStorageService implements IStorageService {
             throw new Error('STORAGE_KEY_SYMLINK_REJECTED');
         }
         fs.writeFileSync(fullPath, buffer);
+        throwIfStorageReadAborted(signal);
     }
 
     async getSignedUrl(key: string, expiresInSeconds: number = 300): Promise<string> {

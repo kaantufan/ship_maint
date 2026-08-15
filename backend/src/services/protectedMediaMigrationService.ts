@@ -8,6 +8,15 @@ import {
     type IStorageService,
 } from './storageService';
 import { getTenantPrisma } from '../config/tenantPrisma';
+import {
+    enforceStorageReferenceWriteDeadline,
+    readStorageUploadForVerification,
+    reserveKnownStorageUploadForWrite,
+    retireStorageUploadReservation,
+    STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS,
+    type StorageUploadReservation,
+    writeReservedStorageUpload,
+} from './storageDeletionOutboxService';
 
 export const PROTECTED_MEDIA_SOURCE_CLEANUP_APPROVAL =
     'DELETE_MIGRATED_PROTECTED_MEDIA_SOURCE';
@@ -289,7 +298,11 @@ async function verifyTargetObject(
     sourceSize: number,
     sourceSha256: string,
 ): Promise<void> {
-    const target = await storage.read(objectKey, MAX_MEDIA_BYTES);
+    const target = await readStorageUploadForVerification(
+        storage,
+        objectKey,
+        MAX_MEDIA_BYTES,
+    );
     if (target.length !== sourceSize || sha256(target) !== sourceSha256) {
         fail('PROTECTED_MEDIA_TARGET_MISMATCH');
     }
@@ -378,8 +391,11 @@ async function commitMigration(
     objectKey: string,
     sourceSha256: string,
     sourceSize: number,
+    uploadReservation: StorageUploadReservation,
 ): Promise<'migrated' | 'already-migrated'> {
+    if (uploadReservation.objectKey !== objectKey) fail('PROTECTED_MEDIA_RESERVATION_MISMATCH');
     return db.$transaction(async (tx) => {
+        await enforceStorageReferenceWriteDeadline(tx);
         const table = resource.resourceType === 'DOCUMENT' ? 'documents' : 'photos';
         const locked = await tx.$queryRaw(Prisma.sql`
             SELECT "id", "filePath"
@@ -401,6 +417,11 @@ async function commitMigration(
                 select: { id: true },
             });
             if (!ledger) fail('PROTECTED_MEDIA_LEDGER_MISSING');
+            await retireStorageUploadReservation(
+                tx,
+                resource.companyId,
+                uploadReservation,
+            );
             return 'already-migrated';
         }
         if (locked[0].filePath !== resource.filePath) {
@@ -468,8 +489,13 @@ async function commitMigration(
                 sourceSize,
             },
         });
+        await retireStorageUploadReservation(
+            tx,
+            resource.companyId,
+            uploadReservation,
+        );
         return 'migrated';
-    });
+    }, STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS);
 }
 
 async function migrateResource(
@@ -483,7 +509,17 @@ async function migrateResource(
     const contentType = resource.resourceType === 'DOCUMENT'
         ? resource.fileType
         : 'image/jpeg';
-    await options.storage.write(validated.objectKey, validated.bytes, contentType);
+    const uploadReservation = await reserveKnownStorageUploadForWrite(
+        db,
+        resource.companyId,
+        validated.objectKey,
+    );
+    await writeReservedStorageUpload(
+        uploadReservation,
+        validated.bytes,
+        contentType,
+        options.storage,
+    );
     await verifyTargetObject(
         options.storage,
         validated.objectKey,
@@ -496,6 +532,7 @@ async function migrateResource(
         validated.objectKey,
         validated.sourceSha256,
         validated.bytes.length,
+        uploadReservation,
     );
 }
 

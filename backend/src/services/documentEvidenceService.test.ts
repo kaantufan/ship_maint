@@ -27,24 +27,32 @@ const original = {
 const input = {
   actorId: 'user-1',
   fileName: 'engine-v3.pdf',
-  filePath: 'tenant/document-1/engine-v3.pdf',
+  filePath: 'company-1/documents/engine-v3.pdf',
   fileType: 'application/pdf',
   fileSize: 512,
   contentSha256: 'a'.repeat(64),
   scanFacilityId: 'facility-1',
+  uploadReservation: {
+    id: 'reservation-1',
+    generation: 0,
+    objectKey: 'company-1/documents/engine-v3.pdf',
+  },
 };
 
 type DocumentRevisionTx = {
+  $executeRawUnsafe: ReturnType<typeof vi.fn>;
   $queryRaw: ReturnType<typeof vi.fn>;
   document: {
     findFirst: ReturnType<typeof vi.fn>;
     create: ReturnType<typeof vi.fn>;
   };
   user: { findFirst: ReturnType<typeof vi.fn> };
+  storageDeletionOutbox: { deleteMany: ReturnType<typeof vi.fn> };
 };
 
 function tx(overrides: Partial<DocumentRevisionTx> = {}): DocumentRevisionTx {
   return {
+    $executeRawUnsafe: vi.fn().mockResolvedValue(0),
     $queryRaw: vi.fn().mockResolvedValue([{ id: original.id }]),
     document: {
       findFirst: vi.fn().mockResolvedValue(original),
@@ -55,6 +63,9 @@ function tx(overrides: Partial<DocumentRevisionTx> = {}): DocumentRevisionTx {
         role: UserRole.TECHNICIAN,
         facilityAssignments: [{ id: 'assignment-1' }],
       }),
+    },
+    storageDeletionOutbox: {
+      deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     ...overrides,
   };
@@ -69,9 +80,10 @@ function db(client: DocumentRevisionTx): TenantPrismaClient {
 describe('createDocumentRevision', () => {
   it('creates an immutable successor that remains blocked on malware scanning', async () => {
     const client = tx();
+    const database = db(client);
 
     await expect(createDocumentRevision(
-      db(client), 'company-1', original.id, input,
+      database, 'company-1', original.id, input,
     )).resolves.toEqual({ id: 'document-2', revision: 3 });
 
     expect(client.document.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -88,6 +100,26 @@ describe('createDocumentRevision', () => {
         ragLastAttemptErrorCode: 'MALWARE_SCAN_REQUIRED',
       }),
     }));
+    expect(client.$executeRawUnsafe).toHaveBeenNthCalledWith(
+      1,
+      "SET LOCAL lock_timeout = '10000ms'",
+    );
+    expect(client.$executeRawUnsafe).toHaveBeenNthCalledWith(
+      2,
+      "SET LOCAL statement_timeout = '30000ms'",
+    );
+    expect(database.$transaction).toHaveBeenCalledWith(
+      expect.any(Function),
+      { maxWait: 10_000, timeout: 60_000, isolationLevel: 'Serializable' },
+    );
+    expect(client.storageDeletionOutbox.deleteMany).toHaveBeenCalledWith({
+      where: {
+        id: 'reservation-1',
+        companyId: 'company-1',
+        objectKey: 'company-1/documents/engine-v3.pdf',
+        generation: 0,
+      },
+    });
   });
 
   it('rejects invalid files before opening a transaction', async () => {

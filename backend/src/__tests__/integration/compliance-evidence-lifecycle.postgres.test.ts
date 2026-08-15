@@ -78,6 +78,17 @@ if (!integrationConfigured) {
     const evidenceDocumentId = crypto.randomUUID();
     let tenantDb: TenantPrismaClient;
 
+    async function createUploadReservation(objectKey: string) {
+        return tenantDb.storageDeletionOutbox.create({
+            data: {
+                companyId,
+                objectKey,
+                nextAttemptAt: new Date(Date.now() + (5 * 60 * 1000)),
+            },
+            select: { id: true, generation: true, objectKey: true },
+        });
+    }
+
     async function createScannerTrustedDocument(input: {
         id?: string;
         title: string;
@@ -403,14 +414,16 @@ if (!integrationConfigured) {
             data: { ragStatus: 'READY', ragChunkCount: 4, ragIndexedAt: new Date() },
         });
 
+        const revisionPath = `${companyId}/manuals/engine-v2.pdf`;
         const revision = await createDocumentRevision(tenantDb, companyId, original.id, {
             actorId,
             fileName: 'engine-v2.pdf',
-            filePath: `${companyId}/manuals/engine-v2.pdf`,
+            filePath: revisionPath,
             fileType: 'application/pdf',
             fileSize: 300,
             contentSha256: 'b'.repeat(64),
             scanFacilityId: facilityId,
+            uploadReservation: await createUploadReservation(revisionPath),
         });
         expect(revision).toMatchObject({
             revision: 2,
@@ -419,14 +432,16 @@ if (!integrationConfigured) {
             ragStatus: 'NOT_INDEXED',
             ragChunkCount: 0,
         });
+        const staleRevisionPath = `${companyId}/manuals/engine-v3.pdf`;
         await expect(createDocumentRevision(tenantDb, companyId, original.id, {
             actorId,
             fileName: 'engine-v3.pdf',
-            filePath: `${companyId}/manuals/engine-v3.pdf`,
+            filePath: staleRevisionPath,
             fileType: 'application/pdf',
             fileSize: 320,
             contentSha256: 'c'.repeat(64),
             scanFacilityId: facilityId,
+            uploadReservation: await createUploadReservation(staleRevisionPath),
         })).rejects.toBeInstanceOf(DocumentEvidenceError);
     });
     });

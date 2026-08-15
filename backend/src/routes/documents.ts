@@ -29,6 +29,15 @@ import {
     queueDocumentMalwareScan,
     readDocumentMalwareTrustedBytes,
 } from '../services/documentMalwareScanService';
+import {
+    enforceStorageReferenceWriteDeadline,
+    processStorageDeletion,
+    queueStorageDeletion,
+    reserveStorageUploadsForWrite,
+    retireStorageUploadReservation,
+    STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS,
+    writeReservedStorageUpload,
+} from '../services/storageDeletionOutboxService';
 
 const router = Router();
 const storageService = getStorageService();
@@ -107,18 +116,6 @@ function toDocumentUploadResponse<
     delete safeDocument.ragAttemptToken;
     delete safeDocument.malwareScanAttemptToken;
     return safeDocument;
-}
-
-async function cleanupFailedUpload(storageKey: string | null, context: string): Promise<void> {
-    if (!storageKey) return;
-    try {
-        await storageService.delete(storageKey);
-    } catch (cleanupError) {
-        logger.warn('Failed to clean up orphaned document upload', {
-            context,
-            error: cleanupError,
-        });
-    }
 }
 
 // Rate limiter for file uploads (10 uploads per 15 minutes per user)
@@ -250,8 +247,6 @@ router.post(
     authorizeMaintenanceDocumentUpload,
     upload.single('file'),
     async (req: Request, res: Response) => {
-        let storageKey: string | null = null;
-        let documentCreated = false;
         try {
             const { maintenanceRecordId } = req.params;
             const file = req.file;
@@ -267,17 +262,20 @@ router.post(
 
             const parent = await resolveMaintenanceParent(db, user, maintenanceRecordId, 'write');
             assertMaintenanceDocumentWrite(user, parent);
-            // Upload via StorageService (S3 or local)
-            const uploadedStorageKey = await storageService.upload(
+            const [uploadReservation] = await reserveStorageUploadsForWrite(
+                db,
                 user.companyId,
-                'documents',
-                file.originalname,
-                file.buffer,
-                file.mimetype
+                [{ category: 'documents', filename: file.originalname }],
             );
-            storageKey = uploadedStorageKey;
+            await writeReservedStorageUpload(
+                uploadReservation,
+                file.buffer,
+                file.mimetype,
+                storageService,
+            );
 
             const document = await db.$transaction(async (tx: any) => {
+                await enforceStorageReferenceWriteDeadline(tx);
                 const lockedRows = await tx.$queryRaw(Prisma.sql`
                     SELECT "id"
                     FROM "maintenance_records"
@@ -303,11 +301,11 @@ router.post(
                 );
                 assertMaintenanceDocumentWrite(user, commitParent);
 
-                return tx.document.create({
+                const created = await tx.document.create({
                     data: {
                         maintenanceRecordId,
                         fileName: file.originalname,
-                        filePath: uploadedStorageKey,
+                        filePath: uploadReservation.objectKey,
                         fileType: file.mimetype,
                         fileSize: file.size,
                         category: 'MAINTENANCE_RECORD',
@@ -316,8 +314,13 @@ router.post(
                         ...initialDocumentMalwareScanData(file.buffer, commitParent.facilityId),
                     }
                 });
-            });
-            documentCreated = true;
+                await retireStorageUploadReservation(
+                    tx,
+                    user.companyId,
+                    uploadReservation,
+                );
+                return created;
+            }, STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS);
             const scanResult = await queueDocumentMalwareScan({
                 db, companyId: user.companyId, documentId: document.id,
             });
@@ -327,9 +330,6 @@ router.post(
                 : document;
             res.status(201).json({ success: true, data: toDocumentUploadResponse(responseDocument) });
         } catch (error) {
-            if (!documentCreated) {
-                await cleanupFailedUpload(storageKey, 'maintenance-record-document');
-            }
             if (sendDocumentUploadValidationError(res, error)) return;
             if (sendDocumentScopeError(res, error, 'Failed to authorize document upload')) return;
             logger.error('Upload error', { error, userId: req.user?.id, path: req.path, method: req.method });
@@ -347,8 +347,6 @@ router.post(
     authorizeWorkOrderDocumentUpload,
     upload.single('file'),
     async (req: Request, res: Response) => {
-        let storageKey: string | null = null;
-        let documentCreated = false;
         try {
             const { workOrderId } = req.params;
             const file = req.file;
@@ -364,17 +362,20 @@ router.post(
 
             const parent = await resolveWorkOrderParent(db, user, workOrderId);
             assertWorkOrderDocumentWrite(user, parent);
-            // Upload via StorageService (S3 or local)
-            const uploadedStorageKey = await storageService.upload(
+            const [uploadReservation] = await reserveStorageUploadsForWrite(
+                db,
                 user.companyId,
-                'documents',
-                file.originalname,
-                file.buffer,
-                file.mimetype
+                [{ category: 'documents', filename: file.originalname }],
             );
-            storageKey = uploadedStorageKey;
+            await writeReservedStorageUpload(
+                uploadReservation,
+                file.buffer,
+                file.mimetype,
+                storageService,
+            );
 
             const document = await db.$transaction(async (tx: any) => {
+                await enforceStorageReferenceWriteDeadline(tx);
                 const lockedRows = await tx.$queryRaw(Prisma.sql`
                     SELECT "id"
                     FROM "work_orders"
@@ -393,11 +394,11 @@ router.post(
                 const commitParent = await resolveWorkOrderParent(tx, user, workOrderId);
                 assertWorkOrderDocumentWrite(user, commitParent);
 
-                return tx.document.create({
+                const created = await tx.document.create({
                     data: {
                         workOrderId,
                         fileName: file.originalname,
-                        filePath: uploadedStorageKey,
+                        filePath: uploadReservation.objectKey,
                         fileType: file.mimetype,
                         fileSize: file.size,
                         category: 'GENERAL',
@@ -406,8 +407,13 @@ router.post(
                         ...initialDocumentMalwareScanData(file.buffer, commitParent.facilityId),
                     }
                 });
-            });
-            documentCreated = true;
+                await retireStorageUploadReservation(
+                    tx,
+                    user.companyId,
+                    uploadReservation,
+                );
+                return created;
+            }, STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS);
             const scanResult = await queueDocumentMalwareScan({
                 db, companyId: user.companyId, documentId: document.id,
             });
@@ -417,9 +423,6 @@ router.post(
                 : document;
             res.status(201).json({ success: true, data: toDocumentUploadResponse(responseDocument) });
         } catch (error) {
-            if (!documentCreated) {
-                await cleanupFailedUpload(storageKey, 'work-order-document');
-            }
             if (sendDocumentUploadValidationError(res, error)) return;
             if (sendDocumentScopeError(res, error, 'Failed to authorize document upload')) return;
             logger.error('Upload error', { error, userId: req.user?.id, path: req.path, method: req.method });
@@ -609,7 +612,7 @@ router.delete('/:id', authenticate, requireRole('TECHNICIAN'), async (req: Reque
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
 
-        const deletedFilePath = await db.$transaction(async (tx) => {
+        const deletion = await db.$transaction(async (tx) => {
             const locked = await tx.$queryRaw(Prisma.sql`
                 SELECT "id", "maintenanceRecordId", "workOrderId"
                 FROM "documents"
@@ -710,23 +713,36 @@ router.delete('/:id', authenticate, requireRole('TECHNICIAN'), async (req: Reque
                     companyId: user.companyId,
                 },
             });
+            const queued = await queueStorageDeletion(
+                tx,
+                user.companyId,
+                document.filePath,
+            );
             await tx.document.delete({ where: { id } });
-            return document.filePath;
+            return queued;
         });
 
-        // Storage is not transactional. Once the database row and embeddings
-        // commit, the file is no longer reachable through the application;
-        // cleanup is best-effort and cannot resurrect a live-row split brain.
+        let storageDeleted = false;
         try {
-            await storageService.delete(deletedFilePath);
+            storageDeleted = await processStorageDeletion(
+                db,
+                user.companyId,
+                deletion.id,
+            );
         } catch (error) {
-            logger.warn('Post-delete document storage cleanup failed', {
+            // The document row and durable deletion intent have committed.
+            // Keep immediate cleanup advisory so the outbox can retry it.
+            logger.warn('Document storage deletion deferred after database commit', {
                 documentId: id,
                 companyId: user.companyId,
-                error: error instanceof Error ? error.message : String(error),
+                errorCode: error instanceof Error ? error.name.slice(0, 80) : 'UNKNOWN',
             });
         }
-        res.json({ success: true, message: 'Document deleted' });
+        res.status(storageDeleted ? 200 : 202).json({
+            success: true,
+            message: storageDeleted ? 'Document deleted' : 'Document deletion queued',
+            data: { deletionPending: !storageDeleted },
+        });
     } catch (error) {
         if (sendDocumentScopeError(res, error, 'No access to this document')) return;
         logger.error('Delete error', { error });

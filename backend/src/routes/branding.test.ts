@@ -1,15 +1,36 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request } from 'express';
 
-const { mockPrisma, mockStorage } = vi.hoisted(() => ({
+const {
+    mockPrisma,
+    mockStorage,
+    mockQueueStorageDeletion,
+    mockProcessStorageDeletion,
+    mockReserveStorageUpload,
+    mockRetireStorageUploadReservation,
+    mockWriteReservedStorageUpload,
+    mockValidateBrandingAsset,
+} = vi.hoisted(() => ({
     mockPrisma: {
-        company: { findUnique: vi.fn() },
+        company: { findUnique: vi.fn(), update: vi.fn() },
+        $queryRaw: vi.fn(),
+        $transaction: vi.fn(),
     },
     mockStorage: {
         getSignedUrl: vi.fn(),
         upload: vi.fn(),
         delete: vi.fn(),
     },
+    mockQueueStorageDeletion: vi.fn(),
+    mockProcessStorageDeletion: vi.fn(),
+    mockReserveStorageUpload: vi.fn().mockResolvedValue([{
+        id: 'reservation-1',
+        generation: 0,
+        objectKey: 'tenant-1/branding/logo-new.png',
+    }]),
+    mockRetireStorageUploadReservation: vi.fn().mockResolvedValue(undefined),
+    mockWriteReservedStorageUpload: vi.fn().mockResolvedValue(undefined),
+    mockValidateBrandingAsset: vi.fn(),
 }));
 
 vi.mock('../config/database', () => ({ prisma: mockPrisma }));
@@ -17,6 +38,19 @@ vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: vi.fn(() => mockPris
 vi.mock('../middleware/auth', () => ({ authenticate: (_req: unknown, _res: unknown, next: () => void) => next() }));
 vi.mock('../middleware/requireRole', () => ({ requireRole: () => (_req: unknown, _res: unknown, next: () => void) => next() }));
 vi.mock('../services/storageService', () => ({ getStorageService: () => mockStorage }));
+vi.mock('../services/storageDeletionOutboxService', () => ({
+    enforceStorageReferenceWriteDeadline: vi.fn().mockResolvedValue(undefined),
+    STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS: { maxWait: 10_000, timeout: 60_000 },
+    queueStorageDeletion: mockQueueStorageDeletion,
+    processStorageDeletion: mockProcessStorageDeletion,
+    reserveStorageUploadsForWrite: mockReserveStorageUpload,
+    retireStorageUploadReservation: mockRetireStorageUploadReservation,
+    writeReservedStorageUpload: mockWriteReservedStorageUpload,
+}));
+vi.mock('../services/brandingAssetValidation', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../services/brandingAssetValidation')>();
+    return { ...actual, validateBrandingAsset: mockValidateBrandingAsset };
+});
 vi.mock('../config/logger', () => ({ default: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
 import router from './branding';
@@ -26,13 +60,16 @@ type BrandingRequest = Pick<Request, 'query' | 'headers'> & {
     tenantSubdomain: string;
 };
 type BrandingResponseBody = {
-    data: {
+    data?: {
         companyName?: string;
         subdomain?: string;
         logoUrl?: string;
         brandingVersion?: string;
+        deletionPending?: boolean;
     };
     success?: boolean;
+    message?: string;
+    error?: unknown;
 };
 type BrandingResponse = {
     headers: Record<string, string>;
@@ -60,6 +97,17 @@ function publicHandler(): BrandingRouteHandler {
     const route = layer?.route;
     const routeHandler = route?.stack.at(-1)?.handle;
     if (!routeHandler) throw new Error('Public branding route not found');
+    return routeHandler;
+}
+
+function routeHandler(method: string, routePath: string) {
+    const expressRouter = router as unknown as { stack: BrandingRouteLayer[] };
+    const layer = expressRouter.stack.find((candidate) => (
+        candidate.route?.path === routePath && candidate.route.methods[method]
+    ));
+    const route = layer?.route;
+    const routeHandler = route?.stack.at(-1)?.handle;
+    if (!routeHandler) throw new Error(`${method.toUpperCase()} ${routePath} branding route not found`);
     return routeHandler;
 }
 
@@ -104,7 +152,19 @@ describe('public branding route', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockPrisma.company.findUnique.mockResolvedValue(company);
+        mockPrisma.company.update.mockResolvedValue(company);
+        mockPrisma.$queryRaw.mockResolvedValue([{ id: 'tenant-1' }]);
+        mockPrisma.$transaction.mockImplementation(
+            async (callback: (tx: typeof mockPrisma) => unknown) => callback(mockPrisma),
+        );
         mockStorage.getSignedUrl.mockResolvedValue('https://signed.example/logo.png');
+        mockStorage.upload.mockResolvedValue('tenant-1/branding/logo-new.png');
+        mockStorage.delete.mockResolvedValue(undefined);
+        mockQueueStorageDeletion.mockResolvedValue({ id: 'deletion-1' });
+        mockProcessStorageDeletion.mockResolvedValue(true);
+        mockValidateBrandingAsset.mockResolvedValue({
+            extension: '.png', contentType: 'image/png', buffer: Buffer.from('validated-png'),
+        });
     });
 
     it('resolves tenant-host branding from req.tenantId when Login has no query label', async () => {
@@ -115,7 +175,7 @@ describe('public branding route', () => {
 
         expect(mockPrisma.company.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'tenant-1' } }));
         expect(res.body?.data).toMatchObject({ companyName: 'Acme Maritime', subdomain: 'acme', logoUrl: 'https://signed.example/logo.png' });
-        expect(res.body?.data.brandingVersion).toMatch(/^[A-Za-z0-9_-]{20,}$/);
+        expect(res.body?.data?.brandingVersion).toMatch(/^[A-Za-z0-9_-]{20,}$/);
         expect(res.headers['Cache-Control']).toBe('public, max-age=0, must-revalidate');
         expect(res.headers.ETag).toMatch(/^W\/"branding-/);
     });
@@ -145,5 +205,102 @@ describe('public branding route', () => {
         expect(res.statusCode).toBe(404);
         expect(res.body).toEqual(expect.objectContaining({ success: false }));
         expect(mockPrisma.company.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('atomically swaps a branding asset and durably deletes the previous object', async () => {
+        const res = response();
+
+        await routeHandler('post', '/logo')({
+            user: { id: 'admin-1', companyId: 'tenant-1', role: 'ADMIN' },
+            file: {
+                originalname: 'logo.png', mimetype: 'image/png', size: 13,
+                buffer: Buffer.from('uploaded-logo'),
+            },
+        } as never, res);
+
+        expect(mockPrisma.$queryRaw).toHaveBeenCalledOnce();
+        expect(mockPrisma.$transaction).toHaveBeenCalledWith(
+            expect.any(Function),
+            { maxWait: 10_000, timeout: 60_000 },
+        );
+        expect(mockPrisma.company.update).toHaveBeenCalledWith(expect.objectContaining({
+            where: { id: 'tenant-1' }, data: { logoUrl: 'tenant-1/branding/logo-new.png' },
+        }));
+        expect(mockQueueStorageDeletion).toHaveBeenCalledWith(
+            mockPrisma, 'tenant-1', 'tenant-1/branding/logo.png',
+        );
+        expect(mockProcessStorageDeletion).toHaveBeenCalledWith(
+            mockPrisma, 'tenant-1', 'deletion-1',
+        );
+        expect(res.statusCode).toBe(200);
+        expect(res.body?.data?.deletionPending).toBe(false);
+    });
+
+    it('uses the reference-aware outbox when the branding transaction fails ambiguously', async () => {
+        mockPrisma.company.update.mockRejectedValueOnce(new Error('database unavailable'));
+        const res = response();
+
+        await routeHandler('post', '/logo')({
+            user: { id: 'admin-1', companyId: 'tenant-1', role: 'ADMIN' },
+            file: {
+                originalname: 'logo.png', mimetype: 'image/png', size: 13,
+                buffer: Buffer.from('uploaded-logo'),
+            },
+        } as never, res);
+
+        expect(mockReserveStorageUpload).toHaveBeenCalled();
+        expect(mockRetireStorageUploadReservation).not.toHaveBeenCalled();
+        expect(mockQueueStorageDeletion).not.toHaveBeenCalled();
+        expect(mockProcessStorageDeletion).not.toHaveBeenCalled();
+        expect(mockStorage.delete).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(500);
+    });
+
+    it('commits logo removal before processing the durable storage deletion', async () => {
+        mockProcessStorageDeletion.mockResolvedValueOnce(false);
+        const res = response();
+
+        await routeHandler('delete', '/logo')({
+            user: { id: 'admin-1', companyId: 'tenant-1', role: 'ADMIN' },
+        } as never, res);
+
+        expect(mockQueueStorageDeletion).toHaveBeenCalledWith(
+            mockPrisma, 'tenant-1', 'tenant-1/branding/logo.png',
+        );
+        expect(mockPrisma.company.update).toHaveBeenCalledWith(expect.objectContaining({
+            where: { id: 'tenant-1' }, data: { logoUrl: null },
+        }));
+        expect(res.statusCode).toBe(202);
+        expect(res.body?.data?.deletionPending).toBe(true);
+    });
+
+    it('queues every reset asset in the same transaction and reports deferred cleanup', async () => {
+        mockPrisma.company.findUnique.mockResolvedValueOnce({
+            ...company,
+            faviconUrl: 'tenant-1/branding/favicon.ico',
+            loginBgImage: 'tenant-1/branding/background.png',
+            emailLogoUrl: 'tenant-1/branding/email-logo.png',
+        });
+        mockQueueStorageDeletion
+            .mockResolvedValueOnce({ id: 'deletion-logo' })
+            .mockResolvedValueOnce({ id: 'deletion-favicon' })
+            .mockResolvedValueOnce({ id: 'deletion-background' })
+            .mockResolvedValueOnce({ id: 'deletion-email-logo' });
+        mockProcessStorageDeletion
+            .mockResolvedValueOnce(true)
+            .mockResolvedValueOnce(false)
+            .mockResolvedValueOnce(true)
+            .mockResolvedValueOnce(true);
+        const res = response();
+
+        await routeHandler('put', '/reset')({
+            user: { id: 'admin-1', companyId: 'tenant-1', role: 'ADMIN' },
+        } as never, res);
+
+        expect(mockQueueStorageDeletion).toHaveBeenCalledTimes(4);
+        expect(mockPrisma.company.update).toHaveBeenCalledOnce();
+        expect(mockStorage.delete).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(202);
+        expect(res.body?.data?.deletionPending).toBe(true);
     });
 });

@@ -7,20 +7,28 @@ const {
     mockGetTenantPrisma,
     mockValidationResult,
     mockProcessImage,
+    mockPrepareImage,
     mockDeletePhoto,
     mockCompressionRatio,
     mockReadPhoto,
     mockQueueStorageDeletion,
     mockProcessStorageDeletion,
+    mockReserveStorageUploadsForWrite,
+    mockRetireStorageUploadReservation,
+    mockWriteReservedStorageUpload,
 } = vi.hoisted(() => ({
     mockGetTenantPrisma: vi.fn(),
     mockValidationResult: vi.fn(),
     mockProcessImage: vi.fn(),
+    mockPrepareImage: vi.fn(),
     mockDeletePhoto: vi.fn(),
     mockCompressionRatio: vi.fn(),
     mockReadPhoto: vi.fn(),
     mockQueueStorageDeletion: vi.fn(),
     mockProcessStorageDeletion: vi.fn(),
+    mockReserveStorageUploadsForWrite: vi.fn(),
+    mockRetireStorageUploadReservation: vi.fn(),
+    mockWriteReservedStorageUpload: vi.fn(),
 }));
 
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mockGetTenantPrisma }));
@@ -68,15 +76,22 @@ vi.mock('../services/workOrderService', () => {
 vi.mock('../services/photoService', () => ({
     photoService: {
         processImage: mockProcessImage,
+        prepareImage: mockPrepareImage,
         deletePhoto: mockDeletePhoto,
         getCompressionRatio: mockCompressionRatio,
         readPhoto: mockReadPhoto,
     },
 }));
 vi.mock('../services/storageDeletionOutboxService', () => ({
+    enforceStorageReferenceWriteDeadline: vi.fn().mockResolvedValue(undefined),
+    STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS: { maxWait: 10_000, timeout: 60_000 },
     queueStorageDeletion: mockQueueStorageDeletion,
     processStorageDeletion: mockProcessStorageDeletion,
+    reserveStorageUploadsForWrite: mockReserveStorageUploadsForWrite,
+    retireStorageUploadReservation: mockRetireStorageUploadReservation,
+    writeReservedStorageUpload: mockWriteReservedStorageUpload,
 }));
+vi.mock('../services/storageService', () => ({ getStorageService: () => ({ write: vi.fn() }) }));
 
 import maintenanceRouter from './maintenance';
 
@@ -236,6 +251,24 @@ beforeEach(() => {
         originalSize: 200,
         processedSize: 100,
     });
+    mockPrepareImage.mockResolvedValue({
+        fileName: 'photo-1.jpg',
+        buffer: Buffer.from('processed-image'),
+        contentType: 'image/jpeg',
+        originalSize: 200,
+        processedSize: 100,
+        width: 100,
+        height: 100,
+    });
+    mockReserveStorageUploadsForWrite.mockImplementation(async (_db, companyId, uploads) => (
+        uploads.map((upload: { filename: string }) => ({
+            id: `reservation-${upload.filename}`,
+            generation: 0,
+            objectKey: `${companyId}/maintenance-photos/${upload.filename}`,
+        }))
+    ));
+    mockRetireStorageUploadReservation.mockResolvedValue(undefined);
+    mockWriteReservedStorageUpload.mockResolvedValue(undefined);
     mockCompressionRatio.mockReturnValue('50.0%');
     mockDeletePhoto.mockResolvedValue(undefined);
     mockReadPhoto.mockResolvedValue(Buffer.from('photo-bytes'));
@@ -380,7 +413,7 @@ describe('maintenance photo authorization and compensation', () => {
                 message: 'You do not have permission to modify maintenance photos',
             },
         });
-        expect(mockProcessImage).not.toHaveBeenCalled();
+        expect(mockPrepareImage).not.toHaveBeenCalled();
     });
 
     it('returns the standard 415 contract for an unsupported multipart file', async () => {
@@ -449,7 +482,7 @@ describe('maintenance photo authorization and compensation', () => {
 
             expect(res.statusCode).toBe(403);
             expect(res.body.error.code).toBe('MAINTENANCE_PHOTO_WRITE_FORBIDDEN');
-            expect(mockProcessImage).not.toHaveBeenCalled();
+            expect(mockPrepareImage).not.toHaveBeenCalled();
         }
     );
 
@@ -465,7 +498,50 @@ describe('maintenance photo authorization and compensation', () => {
         );
 
         expect(res.statusCode).toBe(201);
+        expect(db.$transaction).toHaveBeenCalledWith(
+            expect.any(Function),
+            { maxWait: 10_000, timeout: 60_000 },
+        );
         expect(db.photo.create).toHaveBeenCalledOnce();
+    });
+
+    it('prepares the full batch before one reservation transaction and completes every write before reference commit', async () => {
+        const releaseWrites: Array<() => void> = [];
+        mockPrepareImage
+            .mockResolvedValueOnce({
+                fileName: 'photo-1.jpg', buffer: Buffer.from('one'), contentType: 'image/jpeg',
+                originalSize: 200, processedSize: 100, width: 100, height: 100,
+            })
+            .mockResolvedValueOnce({
+                fileName: 'photo-2.jpg', buffer: Buffer.from('two'), contentType: 'image/jpeg',
+                originalSize: 200, processedSize: 100, width: 100, height: 100,
+            });
+        mockWriteReservedStorageUpload.mockImplementation(() => new Promise<void>((resolve) => {
+            releaseWrites.push(resolve);
+        }));
+        const res = makeResponse();
+
+        const request = runPhotoWriteRoute('post', '/:id/photos', {
+            user: makeUser(),
+            params: { id: 'maintenance-1' },
+            files: [
+                { buffer: Buffer.from('image-1'), originalname: 'one.jpg' },
+                { buffer: Buffer.from('image-2'), originalname: 'two.jpg' },
+            ],
+        } as never, res);
+
+        await vi.waitFor(() => expect(mockWriteReservedStorageUpload).toHaveBeenCalledTimes(2));
+        expect(mockPrepareImage.mock.invocationCallOrder[1])
+            .toBeLessThan(mockReserveStorageUploadsForWrite.mock.invocationCallOrder[0]);
+        expect(mockReserveStorageUploadsForWrite.mock.invocationCallOrder[0])
+            .toBeLessThan(mockWriteReservedStorageUpload.mock.invocationCallOrder[0]);
+        expect(db.$transaction).not.toHaveBeenCalled();
+
+        releaseWrites.forEach((resolve) => resolve());
+        await request;
+
+        expect(db.$transaction).toHaveBeenCalledOnce();
+        expect(res.statusCode).toBe(201);
     });
 
     it('denies a non-owner technician without a maintenance capability', async () => {
@@ -625,7 +701,7 @@ describe('maintenance photo authorization and compensation', () => {
         expect(mockQueueStorageDeletion).not.toHaveBeenCalled();
     });
 
-    it('removes a stored file when the database insert fails', async () => {
+    it('retains the pre-upload reservation when the database insert fails', async () => {
         db.photo.create.mockRejectedValue(new Error('database unavailable'));
         const res = makeResponse();
 
@@ -637,17 +713,18 @@ describe('maintenance photo authorization and compensation', () => {
             } as any, res
         );
 
-        expect(mockDeletePhoto).toHaveBeenCalledWith(
-            'company-1/maintenance-photos/photo-1.jpg',
-            'company-1',
-        );
+        expect(mockReserveStorageUploadsForWrite).toHaveBeenCalledOnce();
+        expect(mockWriteReservedStorageUpload).toHaveBeenCalledOnce();
+        expect(mockRetireStorageUploadReservation).not.toHaveBeenCalled();
+        expect(mockQueueStorageDeletion).not.toHaveBeenCalled();
+        expect(mockProcessStorageDeletion).not.toHaveBeenCalled();
+        expect(mockDeletePhoto).not.toHaveBeenCalled();
         expect(res.statusCode).toBe(500);
         expect(res.body.error.code).toBe('PHOTO_SAVE_FAILED');
     });
 
-    it('durably queues an orphaned photo when immediate upload compensation fails', async () => {
-        db.photo.create.mockRejectedValueOnce(new Error('database unavailable'));
-        mockDeletePhoto.mockRejectedValueOnce(new Error('object storage unavailable'));
+    it('does not upload bytes when pre-upload reservation persistence fails', async () => {
+        mockReserveStorageUploadsForWrite.mockRejectedValueOnce(new Error('outbox unavailable'));
         const res = makeResponse();
 
         await runPhotoWriteRoute('post', '/:id/photos',
@@ -658,32 +735,35 @@ describe('maintenance photo authorization and compensation', () => {
             } as never, res
         );
 
-        expect(mockDeletePhoto).toHaveBeenCalledWith(
-            'company-1/maintenance-photos/photo-1.jpg',
-            'company-1',
-        );
-        expect(mockQueueStorageDeletion).toHaveBeenCalledWith(
-            db,
-            'company-1',
-            'company-1/maintenance-photos/photo-1.jpg',
-        );
+        expect(mockReserveStorageUploadsForWrite).toHaveBeenCalledOnce();
+        expect(mockWriteReservedStorageUpload).not.toHaveBeenCalled();
+        expect(db.photo.create).not.toHaveBeenCalled();
+        expect(mockQueueStorageDeletion).not.toHaveBeenCalled();
+        expect(mockProcessStorageDeletion).not.toHaveBeenCalled();
+        expect(mockDeletePhoto).not.toHaveBeenCalled();
         expect(res.statusCode).toBe(500);
         expect(res.body.error.code).toBe('PHOTO_SAVE_FAILED');
     });
 
-    it('compensates every file when the second database insert fails in a batch', async () => {
-        mockProcessImage
+    it('retains every pre-upload reservation when the second database insert fails in a batch', async () => {
+        mockPrepareImage
             .mockResolvedValueOnce({
                 fileName: 'photo-1.jpg',
-                filePath: 'company-1/maintenance-photos/photo-1.jpg',
+                buffer: Buffer.from('processed-1'),
+                contentType: 'image/jpeg',
                 originalSize: 200,
                 processedSize: 100,
+                width: 100,
+                height: 100,
             })
             .mockResolvedValueOnce({
                 fileName: 'photo-2.jpg',
-                filePath: 'company-1/maintenance-photos/photo-2.jpg',
+                buffer: Buffer.from('processed-2'),
+                contentType: 'image/jpeg',
                 originalSize: 200,
                 processedSize: 100,
+                width: 100,
+                height: 100,
             });
         db.photo.create
             .mockResolvedValueOnce({ id: 'photo-1' })
@@ -701,14 +781,11 @@ describe('maintenance photo authorization and compensation', () => {
             } as any, res
         );
 
-        expect(mockDeletePhoto).toHaveBeenCalledWith(
-            'company-1/maintenance-photos/photo-1.jpg',
-            'company-1',
-        );
-        expect(mockDeletePhoto).toHaveBeenCalledWith(
-            'company-1/maintenance-photos/photo-2.jpg',
-            'company-1',
-        );
+        expect(mockReserveStorageUploadsForWrite).toHaveBeenCalledOnce();
+        expect(mockWriteReservedStorageUpload).toHaveBeenCalledTimes(2);
+        expect(mockQueueStorageDeletion).not.toHaveBeenCalled();
+        expect(mockProcessStorageDeletion).not.toHaveBeenCalled();
+        expect(mockDeletePhoto).not.toHaveBeenCalled();
         expect(db.$transaction).toHaveBeenCalledOnce();
         expect(res.statusCode).toBe(500);
     });
@@ -716,13 +793,16 @@ describe('maintenance photo authorization and compensation', () => {
     it('serializes concurrent batches so the five-photo limit cannot be exceeded', async () => {
         const persistedPhotos: Array<{ id: string }> = [];
         let processedIndex = 0;
-        mockProcessImage.mockImplementation(async () => {
+        mockPrepareImage.mockImplementation(async () => {
             processedIndex += 1;
             return {
                 fileName: `photo-${processedIndex}.jpg`,
-                filePath: `/uploads/photos/photo-${processedIndex}.jpg`,
+                buffer: Buffer.from(`processed-${processedIndex}`),
+                contentType: 'image/jpeg',
                 originalSize: 200,
                 processedSize: 100,
+                width: 100,
+                height: 100,
             };
         });
         db.photo.count.mockImplementation(async () => persistedPhotos.length);
@@ -758,7 +838,11 @@ describe('maintenance photo authorization and compensation', () => {
         expect([firstResponse.statusCode, secondResponse.statusCode].sort()).toEqual([201, 400]);
         expect(persistedPhotos).toHaveLength(3);
         expect(db.$queryRaw).toHaveBeenCalledTimes(2);
-        expect(mockDeletePhoto).toHaveBeenCalledTimes(3);
+        expect(mockReserveStorageUploadsForWrite).toHaveBeenCalledTimes(2);
+        expect(mockWriteReservedStorageUpload).toHaveBeenCalledTimes(6);
+        expect(mockQueueStorageDeletion).not.toHaveBeenCalled();
+        expect(mockProcessStorageDeletion).not.toHaveBeenCalled();
+        expect(mockDeletePhoto).not.toHaveBeenCalled();
         const rejected = firstResponse.statusCode === 400 ? firstResponse : secondResponse;
         expect(rejected.body.error.code).toBe('MAX_PHOTOS_EXCEEDED');
     });

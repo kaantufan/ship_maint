@@ -21,10 +21,15 @@ export interface ProcessedPhoto {
   height: number;
 }
 
+export interface PreparedPhoto extends Omit<ProcessedPhoto, 'filePath'> {
+  buffer: Buffer;
+  contentType: 'image/jpeg';
+}
+
 export class PhotoService {
   constructor(private readonly storage: IStorageService = getStorageService()) {}
 
-  async processImage(buffer: Buffer, originalName: string, tenantId: string): Promise<ProcessedPhoto> {
+  async prepareImage(buffer: Buffer, originalName: string): Promise<PreparedPhoto> {
     const originalSize = buffer.length;
     const fileName = `${uuidv4()}.jpg`; // Always convert to JPEG for consistency
 
@@ -45,21 +50,39 @@ export class PhotoService {
       // Complete every fallible image transformation before the external
       // write, so a metadata failure cannot strand an unreferenced object.
       const metadata = await sharp(processed).metadata();
-      const storedKey = await this.storage.upload(
-        tenantId,
-        PHOTO_CATEGORY,
-        fileName,
-        processed,
-        'image/jpeg',
-      );
 
       return {
         fileName,
-        filePath: storedKey,
+        buffer: processed,
+        contentType: 'image/jpeg',
         originalSize,
         processedSize: processed.length,
         width: metadata.width || 0,
         height: metadata.height || 0
+      };
+    } catch (error) {
+      logger.error('Image processing failed', { error, originalName });
+      throw new Error('Image processing failed');
+    }
+  }
+
+  async processImage(buffer: Buffer, originalName: string, tenantId: string): Promise<ProcessedPhoto> {
+    try {
+      const prepared = await this.prepareImage(buffer, originalName);
+      const filePath = await this.storage.upload(
+        tenantId,
+        PHOTO_CATEGORY,
+        prepared.fileName,
+        prepared.buffer,
+        prepared.contentType,
+      );
+      return {
+        fileName: prepared.fileName,
+        filePath,
+        originalSize: prepared.originalSize,
+        processedSize: prepared.processedSize,
+        width: prepared.width,
+        height: prepared.height,
       };
     } catch (error) {
       logger.error('Image processing failed', { error, originalName });

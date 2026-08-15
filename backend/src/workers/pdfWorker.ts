@@ -15,6 +15,10 @@ import {
 } from '../services/facilityScopeService';
 import { isRoleAtLeast } from '../config/rbac';
 import { decimalReadToPrisma, decimalToString } from '../lib/decimalString';
+import {
+    reserveTemporaryStorageUploadForWrite,
+    writeReservedStorageUpload,
+} from '../services/storageDeletionOutboxService';
 
 // Worker configuration
 const WORKER_CONFIG = {
@@ -30,6 +34,7 @@ const WORKER_CONFIG = {
 const LARGE_REPORT_THRESHOLD = 10 * 1024 * 1024;
 const MAX_PDF_SOURCE_BYTES = 5 * 1024 * 1024;
 const REPORT_SIGNED_URL_TTL_SECONDS = 15 * 60;
+const REPORT_STORAGE_RETENTION_MS = (REPORT_SIGNED_URL_TTL_SECONDS + 60) * 1_000;
 
 function escapeReportHtml(value: unknown): string {
     return String(value ?? '')
@@ -436,16 +441,24 @@ async function uploadPDFToStorage(
     buffer: Buffer,
     companyId: string,
     category: string,
-    fileName: string
+    fileName: string,
+    db: ReturnType<typeof getTenantPrisma>,
 ): Promise<{ fileKey: string; signedUrl: string; signedUrlExpiresAt: Date }> {
     const storage = getStorageService();
-    const fileKey = await storage.upload(
+    const reservation = await reserveTemporaryStorageUploadForWrite(
+        db,
         companyId,
         category,
         fileName,
-        buffer,
-        'application/pdf'
+        REPORT_STORAGE_RETENTION_MS,
     );
+    await writeReservedStorageUpload(
+        reservation,
+        buffer,
+        'application/pdf',
+        storage,
+    );
+    const fileKey = reservation.objectKey;
 
     const signedUrlExpiresAt = new Date(Date.now() + REPORT_SIGNED_URL_TTL_SECONDS * 1_000);
     const signedUrl = await storage.getSignedUrl(fileKey, REPORT_SIGNED_URL_TTL_SECONDS);
@@ -565,7 +578,13 @@ async function processPDFJob(job: Job<PDFJobData>): Promise<PDFGenerationResult>
             const fileName = storageConfig?.fileName || `${reportType}-report-${Date.now()}.pdf`;
             const category = storageConfig?.category || 'reports';
 
-            const uploadResult = await uploadPDFToStorage(pdfBuffer, companyId, category, fileName);
+            const uploadResult = await uploadPDFToStorage(
+                pdfBuffer,
+                companyId,
+                category,
+                fileName,
+                db,
+            );
             fileKey = uploadResult.fileKey;
             signedUrl = uploadResult.signedUrl;
             signedUrlExpiresAt = uploadResult.signedUrlExpiresAt;
@@ -678,4 +697,5 @@ export {
     LARGE_REPORT_THRESHOLD,
     MAX_PDF_SOURCE_BYTES,
     REPORT_SIGNED_URL_TTL_SECONDS,
+    REPORT_STORAGE_RETENTION_MS,
 };

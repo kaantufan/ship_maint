@@ -57,6 +57,7 @@ type LedgerWhere = {
 const temporaryRoots: string[] = [];
 
 afterEach(() => {
+    vi.useRealTimers();
     for (const root of temporaryRoots.splice(0)) {
         fs.rmSync(root, { recursive: true, force: true });
     }
@@ -210,6 +211,11 @@ function tenantDb(
         documentEmbedding: {
             deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
         },
+        storageDeletionOutbox: {
+            upsert: vi.fn().mockResolvedValue({ id: 'upload-reservation-1', generation: 0 }),
+            deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+        },
+        $executeRawUnsafe: vi.fn().mockResolvedValue(0),
         $queryRaw: vi.fn(findByQuery),
         $transaction: vi.fn(),
     };
@@ -305,6 +311,18 @@ describe('protected media migration', () => {
         expect(database.db.documentEmbedding.deleteMany).toHaveBeenCalledWith({
             where: { documentId: 'document-1', companyId: 'company-1' },
         });
+        expect(database.db.storageDeletionOutbox.upsert.mock.invocationCallOrder[0])
+            .toBeLessThan(vi.mocked(objectStorage.write).mock.invocationCallOrder[0]);
+        expect(vi.mocked(objectStorage.write).mock.invocationCallOrder[0])
+            .toBeLessThan(database.db.document.updateMany.mock.invocationCallOrder[0]);
+        expect(database.db.storageDeletionOutbox.deleteMany).toHaveBeenCalledWith({
+            where: {
+                id: 'upload-reservation-1',
+                companyId: 'company-1',
+                objectKey: migratedKey,
+                generation: 0,
+            },
+        });
         expect(database.db.$queryRaw).toHaveBeenCalledOnce();
         expect(fs.existsSync(path.join(root, 'manuals/manual.pdf'))).toBe(true);
     });
@@ -333,6 +351,46 @@ describe('protected media migration', () => {
         expect(documents[0].filePath).toBe('uploads/manuals/manual.pdf');
         expect(database.ledgers).toHaveLength(0);
         expect(fs.existsSync(path.join(root, 'manuals/manual.pdf'))).toBe(true);
+    });
+
+    it('aborts a stalled target read before the reservation grace and never commits', async () => {
+        vi.useFakeTimers();
+        const root = sourceRoot();
+        const pdf = Buffer.from('%PDF-1.7\nmanual');
+        writeSource(root, 'manuals/manual.pdf', pdf);
+        const documents = [document(pdf)];
+        const database = tenantDb(documents, []);
+        const objectStorage = storage();
+        let readSignal: AbortSignal | undefined;
+        vi.mocked(objectStorage.read).mockImplementation(
+            async (_key, _maxBytes, signal) => new Promise<Buffer>((_resolve, reject) => {
+                readSignal = signal;
+                signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+            }),
+        );
+
+        const migration = runProtectedMediaMigration({
+            mode: 'apply',
+            sourceRoot: root,
+            platformDb: platform(),
+            getTenantDb: () => asTenantDb(database.db),
+            storage: objectStorage,
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(objectStorage.read).toHaveBeenCalledOnce();
+
+        await vi.advanceTimersByTimeAsync(60_000);
+        const summary = await migration;
+
+        expect(readSignal).toBeInstanceOf(AbortSignal);
+        expect(readSignal?.aborted).toBe(true);
+        expect(summary.failures).toEqual([expect.objectContaining({
+            resourceId: 'document-1',
+            code: 'STORAGE_UPLOAD_VERIFICATION_TIMEOUT',
+        })]);
+        expect(documents[0].filePath).toBe('uploads/manuals/manual.pdf');
+        expect(database.db.document.updateMany).not.toHaveBeenCalled();
+        expect(database.db.storageDeletionOutbox.deleteMany).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -558,6 +616,7 @@ describe('protected media migration', () => {
             photos[0].filePath,
             jpeg,
             'image/jpeg',
+            expect.any(AbortSignal),
         );
         expect(database.db.photo.updateMany).toHaveBeenCalledOnce();
     });

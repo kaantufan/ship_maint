@@ -25,9 +25,16 @@ import {
 import type { AuthorizedMaintenanceRecord } from '../services/facilityScopeService';
 import { protectedMediaHeaders } from '../middleware/protectedUploads';
 import {
+    enforceStorageReferenceWriteDeadline,
     processStorageDeletion,
     queueStorageDeletion,
+    reserveStorageUploadsForWrite,
+    retireStorageUploadReservation,
+    STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS,
+    type StorageUploadReservation,
+    writeReservedStorageUpload,
 } from '../services/storageDeletionOutboxService';
+import { getStorageService } from '../services/storageService';
 
 const router = Router();
 
@@ -572,43 +579,6 @@ function photoUploadErrorMiddleware(
     sendPhotoError(res, 400, 'PHOTO_UPLOAD_INVALID', 'Invalid photo upload');
 }
 
-async function compensateProcessedPhotos(
-    photos: Array<{ filePath: string }>,
-    maintenanceRecordId: string,
-    companyId: string,
-): Promise<void> {
-    const results = await Promise.allSettled(
-        photos.map((photo) => photoService.deletePhoto(photo.filePath, companyId))
-    );
-    const db = getTenantPrisma(companyId);
-    results.forEach((result, index) => {
-        if (result.status === 'rejected') {
-            logger.error('Photo compensation failed', {
-                errorCode: result.reason instanceof Error
-                    ? result.reason.name.slice(0, 80)
-                    : 'UNKNOWN',
-                photoIndex: index,
-                maintenanceId: maintenanceRecordId,
-            });
-        }
-    });
-    await Promise.all(results.map(async (result, index) => {
-        if (result.status !== 'rejected') return;
-        try {
-            await queueStorageDeletion(db, companyId, photos[index].filePath);
-        } catch (queueError) {
-            logger.error('Photo compensation outbox persistence failed', {
-                errorCode: queueError instanceof Error
-                    ? queueError.name.slice(0, 80)
-                    : 'UNKNOWN',
-                photoIndex: index,
-                maintenanceId: maintenanceRecordId,
-                companyId,
-            });
-        }
-    }));
-}
-
 const photoDownloadUrl = (maintenanceRecordId: string, photoId: string): string =>
     `/api/maintenance/${encodeURIComponent(maintenanceRecordId)}/photos/${encodeURIComponent(photoId)}/download`;
 
@@ -749,8 +719,6 @@ router.post('/:id/photos',
     photoUpload.array('photos', 5), // Max 5 files at once
     photoUploadErrorMiddleware,
     async (req: Request, res: Response) => {
-        const processedPhotos: Array<Awaited<ReturnType<typeof photoService.processImage>>> = [];
-        let persistenceCommitted = false;
         try {
             const user = req.user!;
             const db = getTenantPrisma(user.companyId);
@@ -773,20 +741,46 @@ router.post('/:id/photos',
                 return;
             }
 
-            // Store all objects first. Any later processing/DB failure compensates
-            // the complete request, not only the last file.
-            for (const file of files) {
-                const processed = await photoService.processImage(
+            // Complete every fallible CPU transform before creating any external
+            // object or reservation. This keeps the request-wide deadline bounded.
+            const preparedPhotos = await Promise.all(files.map((file) => (
+                photoService.prepareImage(
                     file.buffer,
                     file.originalname,
-                    user.companyId,
+                )
+            )));
+            const uploadReservations = await reserveStorageUploadsForWrite(
+                db,
+                user.companyId,
+                preparedPhotos.map((prepared) => ({
+                    category: 'maintenance-photos',
+                    filename: prepared.fileName,
+                })),
+            );
+            const processedPhotos: Array<
+                Awaited<ReturnType<typeof photoService.prepareImage>> & {
+                    filePath: string;
+                    uploadReservation: StorageUploadReservation;
+                }
+            > = await Promise.all(preparedPhotos.map(async (prepared, index) => {
+                const uploadReservation = uploadReservations[index];
+                await writeReservedStorageUpload(
+                    uploadReservation,
+                    prepared.buffer,
+                    prepared.contentType,
+                    getStorageService(),
                 );
-                processedPhotos.push(processed);
-            }
+                return {
+                    ...prepared,
+                    filePath: uploadReservation.objectKey,
+                    uploadReservation,
+                };
+            }));
 
             // Serialize uploads on the maintenance parent row. Count + all inserts
             // commit together, so concurrent requests cannot exceed the limit.
             const createdPhotos = await db.$transaction(async (tx: any) => {
+                await enforceStorageReferenceWriteDeadline(tx);
                 const lockedRows = await tx.$queryRaw(Prisma.sql`
                     SELECT "id"
                     FROM "maintenance_records"
@@ -828,10 +822,14 @@ router.post('/:id/photos',
                             companyId: user.companyId
                         }
                     }));
+                    await retireStorageUploadReservation(
+                        tx,
+                        user.companyId,
+                        processed.uploadReservation,
+                    );
                 }
                 return rows;
-            });
-            persistenceCommitted = true;
+            }, STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS);
 
             const savedPhotos = createdPhotos.map((photo: any, index: number) => ({
                     ...toPhotoResponse(photo, id),
@@ -853,13 +851,6 @@ router.post('/:id/photos',
                 message: `${files.length} photos uploaded successfully`
             });
         } catch (error: unknown) {
-            if (!persistenceCommitted && processedPhotos.length > 0) {
-                await compensateProcessedPhotos(
-                    processedPhotos,
-                    req.params.id,
-                    req.user!.companyId,
-                );
-            }
             if (sendFacilityScopeError(res, error)) return;
             if (error instanceof PhotoRouteError) {
                 sendPhotoError(res, error.status, error.code, error.message);

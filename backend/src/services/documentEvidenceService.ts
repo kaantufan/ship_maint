@@ -5,6 +5,12 @@ import {
     DOCUMENT_FACILITY_INCLUDE,
     resolveDocumentFacilityScope,
 } from './facilityScopeService';
+import {
+    enforceStorageReferenceWriteDeadline,
+    retireStorageUploadReservation,
+    STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS,
+    type StorageUploadReservation,
+} from './storageDeletionOutboxService';
 
 export class DocumentEvidenceError extends Error {
     constructor(
@@ -25,6 +31,7 @@ export interface CreateDocumentRevisionInput {
     fileSize: number;
     contentSha256: string;
     scanFacilityId: string | null;
+    uploadReservation: StorageUploadReservation;
 }
 
 /**
@@ -39,6 +46,7 @@ export async function createDocumentRevision(
     input: CreateDocumentRevisionInput,
 ) {
     if (!input.fileName || !input.filePath || !input.fileType || input.fileSize <= 0
+        || input.filePath !== input.uploadReservation.objectKey
         || !/^[0-9a-f]{64}$/.test(input.contentSha256)) {
         throw new DocumentEvidenceError(
             'DOCUMENT_REVISION_FILE_INVALID',
@@ -48,6 +56,7 @@ export async function createDocumentRevision(
     }
 
     return db.$transaction(async (tx) => {
+        await enforceStorageReferenceWriteDeadline(tx);
         const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
             SELECT "id"
             FROM "documents"
@@ -112,7 +121,7 @@ export async function createDocumentRevision(
             );
         }
 
-        return tx.document.create({
+        const revision = await tx.document.create({
             data: {
                 title: original.title,
                 description: original.description,
@@ -156,5 +165,10 @@ export async function createDocumentRevision(
                 },
             },
         });
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        await retireStorageUploadReservation(tx, companyId, input.uploadReservation);
+        return revision;
+    }, {
+        ...STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS,
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    });
 }

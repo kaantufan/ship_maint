@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   getStorageService: vi.fn(),
   storageUpload: vi.fn(),
   storageGetSignedUrl: vi.fn(),
+  reserveTemporaryStorageUploadForWrite: vi.fn(),
+  writeReservedStorageUpload: vi.fn(),
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
@@ -40,6 +42,10 @@ vi.mock('../config/tenantPrisma', () => ({
   })),
 }));
 vi.mock('../services/storageService', () => ({ getStorageService: mocks.getStorageService }));
+vi.mock('../services/storageDeletionOutboxService', () => ({
+  reserveTemporaryStorageUploadForWrite: mocks.reserveTemporaryStorageUploadForWrite,
+  writeReservedStorageUpload: mocks.writeReservedStorageUpload,
+}));
 vi.mock('../config/logger', () => ({ default: mocks.logger }));
 vi.mock('./workerConfig', () => ({ getWorkerConcurrency: vi.fn(() => 2) }));
 
@@ -47,6 +53,7 @@ import {
   LARGE_REPORT_THRESHOLD,
   MAX_PDF_SOURCE_BYTES,
   REPORT_SIGNED_URL_TTL_SECONDS,
+  REPORT_STORAGE_RETENTION_MS,
   generateInventoryReport,
   generateMaintenanceReport,
   generateWorkOrderReport,
@@ -90,6 +97,12 @@ describe('PDF inventory report low-stock filter', () => {
     mocks.generatePDF.mockResolvedValue(Buffer.from('pdf'));
     mocks.buildReportHtml.mockReturnValue('<html>report</html>');
     mocks.storageUpload.mockResolvedValue('company-a/reports/report.pdf');
+    mocks.reserveTemporaryStorageUploadForWrite.mockResolvedValue({
+      id: 'report-reservation',
+      generation: 0,
+      objectKey: 'company-a/reports/report.pdf',
+    });
+    mocks.writeReservedStorageUpload.mockResolvedValue(undefined);
     mocks.storageGetSignedUrl.mockResolvedValue('https://storage.test/signed');
     mocks.getStorageService.mockReturnValue({
       upload: mocks.storageUpload,
@@ -369,14 +382,14 @@ describe('PDF inventory report low-stock filter', () => {
 
     await expect(processPDFJob(customJob)).rejects.toThrow('PDF_REPORT_SOURCE_TOO_LARGE');
     expect(mocks.generatePDF).not.toHaveBeenCalled();
-    expect(mocks.storageUpload).not.toHaveBeenCalled();
+    expect(mocks.writeReservedStorageUpload).not.toHaveBeenCalled();
 
     mocks.generatePDF.mockResolvedValue(Buffer.alloc(LARGE_REPORT_THRESHOLD + 1));
     await expect(processPDFJob(pdfJob(
       'job-output-oversize',
       { ...customJob.data, htmlContent: '<p>bounded</p>' },
     ))).rejects.toThrow('PDF_REPORT_OUTPUT_TOO_LARGE');
-    expect(mocks.storageUpload).not.toHaveBeenCalled();
+    expect(mocks.writeReservedStorageUpload).not.toHaveBeenCalled();
   });
 
   it('uses a short signed-download TTL and returns its expiry boundary', async () => {
@@ -394,6 +407,19 @@ describe('PDF inventory report low-stock filter', () => {
       'company-a/reports/report.pdf',
       REPORT_SIGNED_URL_TTL_SECONDS,
     );
+    expect(mocks.reserveTemporaryStorageUploadForWrite).toHaveBeenCalledWith(
+      expect.any(Object),
+      'company-a',
+      'reports',
+      expect.any(String),
+      REPORT_STORAGE_RETENTION_MS,
+    );
+    expect(REPORT_STORAGE_RETENTION_MS)
+      .toBeGreaterThan(REPORT_SIGNED_URL_TTL_SECONDS * 1_000);
+    expect(mocks.reserveTemporaryStorageUploadForWrite.mock.invocationCallOrder[0])
+      .toBeLessThan(mocks.writeReservedStorageUpload.mock.invocationCallOrder[0]);
+    expect(mocks.writeReservedStorageUpload.mock.invocationCallOrder[0])
+      .toBeLessThan(mocks.storageGetSignedUrl.mock.invocationCallOrder[0]);
     expect(result.signedUrlExpiresAt?.getTime()).toBeGreaterThanOrEqual(
       before + REPORT_SIGNED_URL_TTL_SECONDS * 1_000,
     );

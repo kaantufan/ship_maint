@@ -16,6 +16,9 @@ const {
     mockStorageDelete,
     mockQueueStorageDeletion,
     mockProcessStorageDeletion,
+    mockReserveStorageUpload,
+    mockRetireStorageUploadReservation,
+    mockWriteReservedStorageUpload,
     mockCreateDocumentRevision,
     mockQueueDocumentMalwareScan,
     mockReadDocumentMalwareTrustedBytes,
@@ -39,6 +42,13 @@ const {
     mockStorageDelete: vi.fn().mockResolvedValue(undefined),
     mockQueueStorageDeletion: vi.fn().mockResolvedValue({ id: 'deletion-1' }),
     mockProcessStorageDeletion: vi.fn().mockResolvedValue(true),
+    mockReserveStorageUpload: vi.fn().mockResolvedValue([{
+        id: 'reservation-1',
+        generation: 0,
+        objectKey: 'company-1/manuals/stored.pdf',
+    }]),
+    mockRetireStorageUploadReservation: vi.fn().mockResolvedValue(undefined),
+    mockWriteReservedStorageUpload: vi.fn().mockResolvedValue(undefined),
     mockCreateDocumentRevision: vi.fn(),
     mockQueueDocumentMalwareScan: vi.fn(),
     mockReadDocumentMalwareTrustedBytes: vi.fn(),
@@ -74,8 +84,13 @@ vi.mock('../services/storageService', () => ({
     StorageObjectTooLargeError: class StorageObjectTooLargeError extends Error {},
 }));
 vi.mock('../services/storageDeletionOutboxService', () => ({
+    enforceStorageReferenceWriteDeadline: vi.fn().mockResolvedValue(undefined),
+    STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS: { maxWait: 10_000, timeout: 60_000 },
     queueStorageDeletion: mockQueueStorageDeletion,
     processStorageDeletion: mockProcessStorageDeletion,
+    reserveStorageUploadsForWrite: mockReserveStorageUpload,
+    retireStorageUploadReservation: mockRetireStorageUploadReservation,
+    writeReservedStorageUpload: mockWriteReservedStorageUpload,
 }));
 vi.mock('../services/documentMalwareScanService', () => ({
     initialDocumentMalwareScanData: (_bytes: Buffer, scanFacilityId: string | null) => ({
@@ -254,8 +269,14 @@ describe('manual authenticated media containment', () => {
         } as never, res);
 
         expect(res.statusCode).toBe(201);
-        expect(mockStorageUpload).toHaveBeenCalledWith(
-            'company-1', 'manuals', 'pump-v2.pdf', Buffer.from('%PDF-1.7'), 'application/pdf',
+        expect(mockReserveStorageUpload).toHaveBeenCalledWith(
+            db, 'company-1', [{ category: 'manuals', filename: 'pump-v2.pdf' }],
+        );
+        expect(mockWriteReservedStorageUpload).toHaveBeenCalledWith(
+            expect.objectContaining({ objectKey: 'company-1/manuals/stored.pdf' }),
+            Buffer.from('%PDF-1.7'),
+            'application/pdf',
+            expect.any(Object),
         );
         expect(mockCreateDocumentRevision).toHaveBeenCalledWith(db, 'company-1', 'manual-1', {
             actorId: 'user-1',
@@ -265,6 +286,11 @@ describe('manual authenticated media containment', () => {
             fileSize: 1024,
             contentSha256: 'a'.repeat(64),
             scanFacilityId: null,
+            uploadReservation: {
+                id: 'reservation-1',
+                generation: 0,
+                objectKey: 'company-1/manuals/stored.pdf',
+            },
         });
         expect(res.body.data).not.toHaveProperty('filePath');
         expect(res.body.data.malwareScanStatus).toBe('PENDING');
@@ -290,6 +316,32 @@ describe('manual authenticated media containment', () => {
         expect(res.statusCode).toBe(201);
         expect(res.body.data.id).toBe('manual-revision-2');
         expect(mockStorageDelete).not.toHaveBeenCalled();
+    });
+
+    it('uses the reference-aware outbox when revision persistence fails ambiguously', async () => {
+        db.document.findFirst.mockResolvedValue({
+            id: 'manual-1', facilityId: null, systemId: null, partId: null,
+            maintenanceRecordId: null, workOrderId: null,
+        });
+        mockCreateDocumentRevision.mockRejectedValueOnce(new Error('database unavailable'));
+        const res = response();
+
+        await routeHandler('post', '/:id/revisions')({
+            user: user(UserRole.ADMIN),
+            params: { id: 'manual-1' },
+            file: {
+                originalname: 'pump-v2.pdf', mimetype: 'application/pdf',
+                size: 1024, buffer: Buffer.from('%PDF-1.7'),
+            },
+        } as never, res);
+
+        expect(mockReserveStorageUpload).toHaveBeenCalled();
+        expect(mockRetireStorageUploadReservation).not.toHaveBeenCalled();
+        expect(mockQueueStorageDeletion).not.toHaveBeenCalled();
+        expect(mockProcessStorageDeletion).not.toHaveBeenCalled();
+        expect(mockStorageDelete).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(500);
+        expect(res.body.error.code).toBe('MANUAL_REVISION_FAILED');
     });
 
     it('rejects a revision without a file before tenant or storage work', async () => {
@@ -794,6 +846,10 @@ describe('manual authenticated media containment', () => {
         }, res);
 
         expect(res.statusCode).toBe(201);
+        expect(db.$transaction).toHaveBeenCalledWith(
+            expect.any(Function),
+            { maxWait: 10_000, timeout: 60_000 },
+        );
         expect(mockScheduleDocumentProcessing).not.toHaveBeenCalled();
         expect(db.document.create).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({
@@ -823,9 +879,8 @@ describe('manual authenticated media containment', () => {
         expect(db.document.create).not.toHaveBeenCalled();
     });
 
-    it('durably queues an orphaned manual when database persistence and immediate cleanup fail', async () => {
+    it('uses the reference-aware outbox when manual persistence fails ambiguously', async () => {
         db.document.create.mockRejectedValueOnce(new Error('database unavailable'));
-        mockStorageDelete.mockRejectedValueOnce(new Error('object storage unavailable'));
         const res = response();
 
         await routeHandler('post', '/')({
@@ -839,14 +894,11 @@ describe('manual authenticated media containment', () => {
             },
         }, res);
 
-        expect(mockStorageDelete).toHaveBeenCalledWith(
-            'company-1/manuals/stored.pdf',
-        );
-        expect(mockQueueStorageDeletion).toHaveBeenCalledWith(
-            db,
-            'company-1',
-            'company-1/manuals/stored.pdf',
-        );
+        expect(mockReserveStorageUpload).toHaveBeenCalled();
+        expect(mockRetireStorageUploadReservation).not.toHaveBeenCalled();
+        expect(mockQueueStorageDeletion).not.toHaveBeenCalled();
+        expect(mockProcessStorageDeletion).not.toHaveBeenCalled();
+        expect(mockStorageDelete).not.toHaveBeenCalled();
         expect(res.statusCode).toBe(500);
         expect(res.body.error.code).toBe('MANUAL_UPLOAD_FAILED');
     });

@@ -16,6 +16,7 @@ import { Router, Request, Response } from 'express';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
 import crypto from 'crypto';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware/auth';
@@ -28,6 +29,15 @@ import {
     validateBrandingAsset,
 } from '../services/brandingAssetValidation';
 import { parseOrganizationCode } from '../utils/organizationCode';
+import {
+    enforceStorageReferenceWriteDeadline,
+    processStorageDeletion,
+    queueStorageDeletion,
+    reserveStorageUploadsForWrite,
+    retireStorageUploadReservation,
+    STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS,
+    writeReservedStorageUpload,
+} from '../services/storageDeletionOutboxService';
 
 const router = Router();
 const storageService = getStorageService();
@@ -119,50 +129,87 @@ async function replaceBrandingAsset(
     field: 'logoUrl' | 'faviconUrl' | 'loginBgImage',
     kind: BrandingAssetKind,
     file: Express.Multer.File,
-): Promise<{ key: string; url: string | null; subdomain: string | null; brandingVersion: string }> {
+): Promise<{
+    key: string;
+    url: string | null;
+    subdomain: string | null;
+    brandingVersion: string;
+    deletionPending: boolean;
+}> {
     const validated = await validateBrandingAsset({
         kind,
         declaredMimeType: file.mimetype,
         buffer: file.buffer,
     });
-    const company = getTenantCompany(companyId);
-    const existing = await company.findUnique({
-        where: { id: companyId },
-        select: { [field]: true },
-    }) as Pick<BrandingRecord, typeof field> | null;
-    const key = await storageService.upload(
+    const db = getTenantPrisma(companyId);
+    const [uploadReservation] = await reserveStorageUploadsForWrite(
+        db,
         companyId,
-        'branding',
-        `${kind}${validated.extension}`,
+        [{ category: 'branding', filename: `${kind}${validated.extension}` }],
+    );
+    await writeReservedStorageUpload(
+        uploadReservation,
         validated.buffer,
         validated.contentType,
+        storageService,
     );
-    let updated: BrandingRecord;
-    try {
-        updated = await company.update({
-            where: { id: companyId },
-            data: { [field]: key },
-            select: {
-                subdomain: true,
-                logoUrl: true,
-                faviconUrl: true,
-                loginBgImage: true,
-                appTitle: true,
-                updatedAt: true,
-            },
-        }) as BrandingRecord;
-    } catch (error) {
-        try { await storageService.delete(key); } catch (cleanupError) { logger.warn('Branding upload rollback cleanup failed', { companyId, key, error: cleanupError }); }
-        throw error;
-    }
+    const key = uploadReservation.objectKey;
+    const mutation = await db.$transaction(async (tx) => {
+            await enforceStorageReferenceWriteDeadline(tx);
+            await tx.$queryRaw(Prisma.sql`
+                SELECT "id"
+                FROM "companies"
+                WHERE "id" = ${companyId}
+                FOR UPDATE
+            `);
+            const existing = await tx.company.findUnique({
+                where: { id: companyId },
+                select: { [field]: true },
+            }) as Pick<BrandingRecord, typeof field> | null;
+            const updated = await tx.company.update({
+                where: { id: companyId },
+                data: { [field]: key },
+                select: {
+                    subdomain: true,
+                    logoUrl: true,
+                    faviconUrl: true,
+                    loginBgImage: true,
+                    appTitle: true,
+                    updatedAt: true,
+                },
+            }) as BrandingRecord;
+            const previousKey = existing?.[field];
+            const deletion = previousKey && previousKey !== key
+                ? await queueStorageDeletion(tx, companyId, previousKey)
+                : null;
+            await retireStorageUploadReservation(tx, companyId, uploadReservation);
+            return { updated, deletionId: deletion?.id ?? null };
+        }, STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS);
 
-    const previousKey = existing?.[field];
-    if (previousKey && previousKey !== key) {
-        try { await storageService.delete(previousKey); } catch (error) { logger.warn('Old branding asset cleanup failed', { companyId, key: previousKey, error }); }
-    }
+    const deletionCompleted = mutation.deletionId
+        ? await processStorageDeletion(db, companyId, mutation.deletionId)
+        : true;
     let url: string | null = null;
     try { url = await storageService.getSignedUrl(key, 7200); } catch (error) { logger.warn('Branding asset URL signing failed', { companyId, key, error }); }
-    return { key, url, subdomain: updated.subdomain, brandingVersion: brandingVersion(updated) };
+    return {
+        key,
+        url,
+        subdomain: mutation.updated.subdomain,
+        brandingVersion: brandingVersion(mutation.updated),
+        deletionPending: !deletionCompleted,
+    };
+}
+
+async function processBrandingDeletions(
+    db: ReturnType<typeof getTenantPrisma>,
+    companyId: string,
+    deletionIds: string[],
+): Promise<boolean> {
+    let complete = true;
+    for (const deletionId of deletionIds) {
+        if (!(await processStorageDeletion(db, companyId, deletionId))) complete = false;
+    }
+    return complete;
 }
 
 /**
@@ -470,12 +517,35 @@ router.post('/login-bg', brandingUploadLimiter, authenticate, requireRole('ADMIN
 router.delete('/logo', authenticate, requireRole('ADMIN'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
-        const existing = await getTenantCompany(user.companyId).findUnique({ where: { id: user.companyId }, select: { logoUrl: true } });
-        if (existing?.logoUrl) {
-            await storageService.delete(existing.logoUrl);
-        }
-        await getTenantCompany(user.companyId).update({ where: { id: user.companyId }, data: { logoUrl: null } });
-        res.json({ success: true, message: 'Logo deleted' });
+        const db = getTenantPrisma(user.companyId);
+        const deletionId = await db.$transaction(async (tx) => {
+            await tx.$queryRaw(Prisma.sql`
+                SELECT "id"
+                FROM "companies"
+                WHERE "id" = ${user.companyId}
+                FOR UPDATE
+            `);
+            const existing = await tx.company.findUnique({
+                where: { id: user.companyId },
+                select: { logoUrl: true },
+            });
+            const deletion = existing?.logoUrl
+                ? await queueStorageDeletion(tx, user.companyId, existing.logoUrl)
+                : null;
+            await tx.company.update({
+                where: { id: user.companyId },
+                data: { logoUrl: null },
+            });
+            return deletion?.id ?? null;
+        });
+        const complete = deletionId
+            ? await processStorageDeletion(db, user.companyId, deletionId)
+            : true;
+        res.status(complete ? 200 : 202).json({
+            success: true,
+            message: complete ? 'Logo deleted' : 'Logo deletion queued',
+            data: { deletionPending: !complete },
+        });
     } catch (error) {
         logger.error('Error deleting logo:', error);
         res.status(500).json({ success: false, error: 'Could not delete logo' });
@@ -489,34 +559,57 @@ router.delete('/logo', authenticate, requireRole('ADMIN'), async (req: Request, 
 router.put('/reset', authenticate, requireRole('ADMIN'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
-
-        // Delete stored files
-        const existing = await getTenantCompany(user.companyId).findUnique({
-            where: { id: user.companyId },
-            select: { logoUrl: true, faviconUrl: true, loginBgImage: true, emailLogoUrl: true }});
-        if (existing) {
-            const keys = [existing.logoUrl, existing.faviconUrl, existing.loginBgImage, existing.emailLogoUrl].filter(Boolean);
+        const db = getTenantPrisma(user.companyId);
+        const deletionIds = await db.$transaction(async (tx) => {
+            await tx.$queryRaw(Prisma.sql`
+                SELECT "id"
+                FROM "companies"
+                WHERE "id" = ${user.companyId}
+                FOR UPDATE
+            `);
+            const existing = await tx.company.findUnique({
+                where: { id: user.companyId },
+                select: {
+                    logoUrl: true,
+                    faviconUrl: true,
+                    loginBgImage: true,
+                    emailLogoUrl: true,
+                },
+            });
+            const keys = [...new Set([
+                existing?.logoUrl,
+                existing?.faviconUrl,
+                existing?.loginBgImage,
+                existing?.emailLogoUrl,
+            ].filter((key): key is string => Boolean(key)))];
+            const queued = [];
             for (const key of keys) {
-                try { await storageService.delete(key!); } catch (e) { logger.warn("Storage operation failed", { error: e }); }
+                queued.push(await queueStorageDeletion(tx, user.companyId, key));
             }
-        }
-
-        await getTenantCompany(user.companyId).update({
-            where: { id: user.companyId },
-            data: {
-                primaryColor: DEFAULT_BRANDING.primaryColor,
-                secondaryColor: DEFAULT_BRANDING.secondaryColor,
-                accentColor: DEFAULT_BRANDING.accentColor,
-                appTitle: DEFAULT_BRANDING.appTitle,
-                logoUrl: null,
-                faviconUrl: null,
-                loginBgImage: null,
-                emailLogoUrl: null,
-                supportEmail: null,
-                supportUrl: null}});
+            await tx.company.update({
+                where: { id: user.companyId },
+                data: {
+                    primaryColor: DEFAULT_BRANDING.primaryColor,
+                    secondaryColor: DEFAULT_BRANDING.secondaryColor,
+                    accentColor: DEFAULT_BRANDING.accentColor,
+                    appTitle: DEFAULT_BRANDING.appTitle,
+                    logoUrl: null,
+                    faviconUrl: null,
+                    loginBgImage: null,
+                    emailLogoUrl: null,
+                    supportEmail: null,
+                    supportUrl: null,
+                },
+            });
+            return queued.map(({ id }) => id);
+        });
+        const complete = await processBrandingDeletions(db, user.companyId, deletionIds);
 
         logger.info(`Branding reset to defaults for company ${user.companyId}`);
-        res.json({ success: true, data: DEFAULT_BRANDING });
+        res.status(complete ? 200 : 202).json({
+            success: true,
+            data: { ...DEFAULT_BRANDING, deletionPending: !complete },
+        });
     } catch (error) {
         logger.error('Error resetting branding:', error);
         res.status(500).json({ success: false, error: 'Could not reset branding' });

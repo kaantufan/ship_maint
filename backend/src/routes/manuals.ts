@@ -13,8 +13,13 @@ import {
     isAllowedManualDeclaration,
 } from '../services/manualFileValidation';
 import {
+    enforceStorageReferenceWriteDeadline,
     processStorageDeletion,
     queueStorageDeletion,
+    reserveStorageUploadsForWrite,
+    retireStorageUploadReservation,
+    STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS,
+    writeReservedStorageUpload,
 } from '../services/storageDeletionOutboxService';
 import {
     DOCUMENT_FACILITY_INCLUDE,
@@ -523,33 +528,6 @@ router.post(
     upload.single('file'),
     manualUploadErrorMiddleware,
     async (req: Request, res: Response) => {
-        let docCreated = false;
-        let storedKey: string | null = null;
-        const cleanupUpload = async () => {
-            if (!storedKey) return;
-            try {
-                await getStorageService().delete(storedKey);
-            } catch (error) {
-                logger.warn('Manual upload compensation failed', {
-                    companyId: req.user!.companyId,
-                    errorCode: error instanceof Error ? error.name.slice(0, 80) : 'UNKNOWN',
-                });
-                try {
-                    await queueStorageDeletion(
-                        getTenantPrisma(req.user!.companyId),
-                        req.user!.companyId,
-                        storedKey,
-                    );
-                } catch (queueError) {
-                    logger.error('Manual upload compensation outbox persistence failed', {
-                        companyId: req.user!.companyId,
-                        errorCode: queueError instanceof Error
-                            ? queueError.name.slice(0, 80)
-                            : 'UNKNOWN',
-                    });
-                }
-            }
-        };
         try {
             if (!req.file) {
                 sendManualError(res, 400, 'MANUAL_FILE_REQUIRED', 'File is required');
@@ -581,42 +559,57 @@ router.post(
             assertValidManualFile(req.file.originalname, req.file.mimetype, req.file.buffer);
             const malwareState = initialDocumentMalwareScanData(req.file.buffer, effectiveFacilityId);
 
-            storedKey = await getStorageService().upload(
+            const [uploadReservation] = await reserveStorageUploadsForWrite(
+                db,
                 req.user!.companyId,
-                MANUAL_STORAGE_CATEGORY,
-                req.file.originalname,
+                [{ category: MANUAL_STORAGE_CATEGORY, filename: req.file.originalname }],
+            );
+            await writeReservedStorageUpload(
+                uploadReservation,
                 req.file.buffer,
                 req.file.mimetype,
+                getStorageService(),
             );
+            const persistedFile = {
+                fileName: req.file.originalname,
+                filePath: uploadReservation.objectKey,
+                fileType: req.file.mimetype,
+                fileSize: req.file.size,
+            };
 
             const ragEligible = isDocumentRagEligible(req.file.originalname, req.file.mimetype);
-            const doc = await db.document.create({
-                data: {
-                    title,
-                    description,
-                    fileName: req.file.originalname,
-                    filePath: storedKey,
-                    fileType: req.file.mimetype,
-                    fileSize: req.file.size,
-                    category: category as DocumentCategory,
-                    facilityId: facilityId || null,
-                    systemId: systemId || null,
-                    partId: partId || null,
-                    uploadedById: req.user!.id,
-                    companyId: req.user!.companyId,
-                    ragStatus: DOCUMENT_RAG_STATUS.NOT_INDEXED,
-                    ragLastAttemptErrorCode: !effectiveFacilityId
-                        ? DOCUMENT_RAG_ERROR_CODES.FACILITY_REQUIRED
-                        : ragEligible
-                            ? DOCUMENT_RAG_ERROR_CODES.MALWARE_SCAN_REQUIRED
-                            : DOCUMENT_RAG_ERROR_CODES.UNSUPPORTED_FORMAT,
-                    ...malwareState,
-                },
-                include: {
-                    uploadedBy: { select: { id: true, name: true } }
-                }
-            });
-            docCreated = true;
+            const doc = await db.$transaction(async (tx) => {
+                await enforceStorageReferenceWriteDeadline(tx);
+                const created = await tx.document.create({
+                    data: {
+                        title,
+                        description,
+                        ...persistedFile,
+                        category: category as DocumentCategory,
+                        facilityId: facilityId || null,
+                        systemId: systemId || null,
+                        partId: partId || null,
+                        uploadedById: req.user!.id,
+                        companyId: req.user!.companyId,
+                        ragStatus: DOCUMENT_RAG_STATUS.NOT_INDEXED,
+                        ragLastAttemptErrorCode: !effectiveFacilityId
+                            ? DOCUMENT_RAG_ERROR_CODES.FACILITY_REQUIRED
+                            : ragEligible
+                                ? DOCUMENT_RAG_ERROR_CODES.MALWARE_SCAN_REQUIRED
+                                : DOCUMENT_RAG_ERROR_CODES.UNSUPPORTED_FORMAT,
+                        ...malwareState,
+                    },
+                    include: {
+                        uploadedBy: { select: { id: true, name: true } }
+                    }
+                });
+                await retireStorageUploadReservation(
+                    tx,
+                    req.user!.companyId,
+                    uploadReservation,
+                );
+                return created;
+            }, STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS);
             await queueDocumentMalwareScan({
                 db,
                 companyId: req.user!.companyId,
@@ -656,8 +649,6 @@ router.post(
                 data: toManualResponse(responseDocument),
             });
         } catch (error) {
-            // If persistence failed after object storage succeeded, remove the orphan.
-            if (!docCreated) await cleanupUpload();
             if (error instanceof ManualRequestError || error instanceof FacilityScopeError) {
                 const code = error instanceof ManualRequestError
                     ? error.code
@@ -683,8 +674,6 @@ router.post(
     upload.single('file'),
     manualUploadErrorMiddleware,
     async (req: Request, res: Response) => {
-        let storedKey: string | null = null;
-        let revisionCreated = false;
         try {
             if (!req.file) {
                 sendManualError(res, 400, 'MANUAL_FILE_REQUIRED', 'File is required');
@@ -713,12 +702,16 @@ router.post(
                 req.file.buffer,
                 originalScope.facilityId,
             );
-            storedKey = await getStorageService().upload(
+            const [uploadReservation] = await reserveStorageUploadsForWrite(
+                db,
                 req.user!.companyId,
-                MANUAL_STORAGE_CATEGORY,
-                req.file.originalname,
+                [{ category: MANUAL_STORAGE_CATEGORY, filename: req.file.originalname }],
+            );
+            await writeReservedStorageUpload(
+                uploadReservation,
                 req.file.buffer,
                 req.file.mimetype,
+                getStorageService(),
             );
             const revision = await createDocumentRevision(
                 db,
@@ -727,14 +720,14 @@ router.post(
                 {
                     actorId: req.user!.id,
                     fileName: req.file.originalname,
-                    filePath: storedKey,
+                    filePath: uploadReservation.objectKey,
                     fileType: req.file.mimetype,
                     fileSize: req.file.size,
                     contentSha256: malwareState.contentSha256,
                     scanFacilityId: malwareState.scanFacilityId,
+                    uploadReservation,
                 },
             );
-            revisionCreated = true;
             let responseDocument = revision;
             try {
                 const scanResult = await queueDocumentMalwareScan({
@@ -757,18 +750,6 @@ router.post(
             }
             res.status(201).json({ success: true, data: toManualResponse(responseDocument) });
         } catch (error) {
-            if (storedKey && !revisionCreated) {
-                try {
-                    await getStorageService().delete(storedKey);
-                } catch (cleanupError) {
-                    logger.warn('Manual revision upload compensation failed', {
-                        companyId: req.user!.companyId,
-                        errorCode: cleanupError instanceof Error
-                            ? cleanupError.name.slice(0, 80)
-                            : 'UNKNOWN',
-                    });
-                }
-            }
             if (error instanceof DocumentEvidenceError) {
                 sendManualError(res, error.status, error.code, error.message);
                 return;

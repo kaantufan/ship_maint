@@ -186,6 +186,20 @@ vi.mock('../../services/storageService', () => ({
         delete: vi.fn().mockResolvedValue(undefined),
         getSignedUrl: vi.fn().mockResolvedValue('https://signed-url.example.com/logo.png')}))}));
 
+vi.mock('../../services/storageDeletionOutboxService', () => ({
+    enforceStorageReferenceWriteDeadline: vi.fn().mockResolvedValue(undefined),
+    STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS: { maxWait: 10_000, timeout: 60_000 },
+    queueStorageDeletion: vi.fn().mockResolvedValue({ id: 'deletion-1' }),
+    processStorageDeletion: vi.fn().mockResolvedValue(true),
+    reserveStorageUploadsForWrite: vi.fn().mockResolvedValue([{
+        id: 'reservation-1',
+        generation: 0,
+        objectKey: 'branding/logo.png',
+    }]),
+    retireStorageUploadReservation: vi.fn().mockResolvedValue(undefined),
+    writeReservedStorageUpload: vi.fn().mockResolvedValue(undefined),
+}));
+
 // Branding asset validation has its own focused contract suite. Keep this
 // route fixture a valid, deterministic upload so the route tests exercise the
 // tenant delegate and response contract rather than image codec bytes.

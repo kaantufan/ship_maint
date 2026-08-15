@@ -16,6 +16,13 @@ const storageMocks = vi.hoisted(() => ({
 const storageDeletionMocks = vi.hoisted(() => ({
     queue: vi.fn().mockResolvedValue({ id: 'deletion-1' }),
     process: vi.fn().mockResolvedValue(true),
+    reserveBatch: vi.fn().mockResolvedValue([{
+        id: 'reservation-1',
+        generation: 0,
+        objectKey: 'tenant/documents/abc-123.pdf',
+    }]),
+    retire: vi.fn().mockResolvedValue(undefined),
+    writeReserved: vi.fn().mockResolvedValue(undefined),
 }));
 const routeSecurityMocks = vi.hoisted(() => ({
     rateLimitOptions: [] as any[],
@@ -113,8 +120,13 @@ vi.mock('../services/storageService', () => ({
     getStorageService: vi.fn().mockReturnValue(storageMocks),
     LocalStorageService: vi.fn()}));
 vi.mock('../services/storageDeletionOutboxService', () => ({
+    enforceStorageReferenceWriteDeadline: vi.fn().mockResolvedValue(undefined),
+    STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS: { maxWait: 10_000, timeout: 60_000 },
     queueStorageDeletion: storageDeletionMocks.queue,
     processStorageDeletion: storageDeletionMocks.process,
+    reserveStorageUploadsForWrite: storageDeletionMocks.reserveBatch,
+    retireStorageUploadReservation: storageDeletionMocks.retire,
+    writeReservedStorageUpload: storageDeletionMocks.writeReserved,
 }));
 vi.mock('../services/documentMalwareScanService', () => ({
     initialDocumentMalwareScanData: (_bytes: Buffer, scanFacilityId: string | null) => ({
@@ -406,6 +418,10 @@ describe('Documents Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(201);
+            expect(mockDb.$transaction).toHaveBeenCalledWith(
+                expect.any(Function),
+                { maxWait: 10_000, timeout: 60_000 },
+            );
             expect(res.body.success).toBe(true);
             expect(res.body.data.id).toBe('doc-1');
             expect(res.body.data).not.toHaveProperty('filePath');
@@ -449,7 +465,7 @@ describe('Documents Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(201);
-            expect(storageMocks.upload).toHaveBeenCalled();
+            expect(storageDeletionMocks.writeReserved).toHaveBeenCalled();
             expect(mockDb.document.create).toHaveBeenCalled();
         });
 
@@ -602,7 +618,11 @@ describe('Documents Routes', () => {
             expect(res.statusCode).toBe(409);
             expect(mockDb.$queryRaw).toHaveBeenCalledOnce();
             expect(mockDb.document.create).not.toHaveBeenCalled();
-            expect(storageMocks.delete).toHaveBeenCalledWith('tenant/documents/abc-123.pdf');
+            expect(storageDeletionMocks.reserveBatch).toHaveBeenCalled();
+            expect(storageDeletionMocks.retire).not.toHaveBeenCalled();
+            expect(storageDeletionMocks.queue).not.toHaveBeenCalled();
+            expect(storageDeletionMocks.process).not.toHaveBeenCalled();
+            expect(storageMocks.delete).not.toHaveBeenCalled();
         });
 
         it('returns 500 on internal error during upload', async () => {
@@ -628,7 +648,47 @@ describe('Documents Routes', () => {
 
             expect(res.statusCode).toBe(500);
             expect(res.body.error).toBe('Failed to upload file');
-            expect(storageMocks.delete).toHaveBeenCalledWith('tenant/documents/abc-123.pdf');
+            expect(storageDeletionMocks.reserveBatch).toHaveBeenCalled();
+            expect(storageDeletionMocks.retire).not.toHaveBeenCalled();
+            expect(storageDeletionMocks.queue).not.toHaveBeenCalled();
+            expect(storageDeletionMocks.process).not.toHaveBeenCalled();
+            expect(storageMocks.delete).not.toHaveBeenCalled();
+        });
+
+        it('uses the reference-aware outbox when document persistence fails ambiguously', async () => {
+            mockDb.maintenanceRecord.findFirst.mockResolvedValue({
+                id: 'mr-1',
+                status: 'PENDING',
+                performedById: 'user-1',
+                part: { system: { facilityId: 'facility-1' } },
+            });
+            mockDb.document.create.mockRejectedValue(new Error('DB error'));
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { maintenanceRecordId: 'mr-1' },
+            });
+            (req as unknown as { file: {
+                originalname: string;
+                mimetype: string;
+                size: number;
+                buffer: Buffer;
+            } }).file = {
+                originalname: 'report.pdf',
+                mimetype: 'application/pdf',
+                size: 1024,
+                buffer: Buffer.from('%PDF-1.4'),
+            };
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(storageDeletionMocks.reserveBatch).toHaveBeenCalled();
+            expect(storageDeletionMocks.retire).not.toHaveBeenCalled();
+            expect(storageDeletionMocks.queue).not.toHaveBeenCalled();
+            expect(storageDeletionMocks.process).not.toHaveBeenCalled();
+            expect(storageMocks.delete).not.toHaveBeenCalled();
+            expect(mockDb.document.delete).not.toHaveBeenCalled();
         });
     });
 
@@ -801,7 +861,11 @@ describe('Documents Routes', () => {
             expect(res.statusCode).toBe(403);
             expect(mockDb.$queryRaw).toHaveBeenCalledOnce();
             expect(mockDb.document.create).not.toHaveBeenCalled();
-            expect(storageMocks.delete).toHaveBeenCalledWith('tenant/documents/abc-123.pdf');
+            expect(storageDeletionMocks.reserveBatch).toHaveBeenCalled();
+            expect(storageDeletionMocks.retire).not.toHaveBeenCalled();
+            expect(storageDeletionMocks.queue).not.toHaveBeenCalled();
+            expect(storageDeletionMocks.process).not.toHaveBeenCalled();
+            expect(storageMocks.delete).not.toHaveBeenCalled();
         });
 
         it('fails closed when a linked work order has no resolvable facility', async () => {
@@ -914,7 +978,11 @@ describe('Documents Routes', () => {
 
             expect(res.statusCode).toBe(500);
             expect(res.body.error).toBe('Failed to upload file');
-            expect(storageMocks.delete).toHaveBeenCalledWith('tenant/documents/abc-123.pdf');
+            expect(storageDeletionMocks.reserveBatch).toHaveBeenCalled();
+            expect(storageDeletionMocks.retire).not.toHaveBeenCalled();
+            expect(storageDeletionMocks.queue).not.toHaveBeenCalled();
+            expect(storageDeletionMocks.process).not.toHaveBeenCalled();
+            expect(storageMocks.delete).not.toHaveBeenCalled();
         });
     });
 
@@ -1051,10 +1119,22 @@ describe('Documents Routes', () => {
                 },
             });
             expect(mockDb.document.delete).toHaveBeenCalledWith({ where: { id: 'doc-1' } });
+            expect(storageDeletionMocks.queue).toHaveBeenCalledWith(
+                mockDb,
+                'company-1',
+                'tenant/documents/abc.pdf',
+            );
+            expect(storageDeletionMocks.process).toHaveBeenCalledWith(
+                mockDb,
+                'company-1',
+                'deletion-1',
+            );
             expect(mockDb.documentEmbedding.deleteMany.mock.invocationCallOrder[0])
+                .toBeLessThan(storageDeletionMocks.queue.mock.invocationCallOrder[0]);
+            expect(storageDeletionMocks.queue.mock.invocationCallOrder[0])
                 .toBeLessThan(mockDb.document.delete.mock.invocationCallOrder[0]);
             expect(mockDb.document.delete.mock.invocationCallOrder[0])
-                .toBeLessThan(storageMocks.delete.mock.invocationCallOrder[0]);
+                .toBeLessThan(storageDeletionMocks.process.mock.invocationCallOrder[0]);
         });
 
         it('deletes a document when user is admin (not uploader)', async () => {
@@ -1248,13 +1328,36 @@ describe('Documents Routes', () => {
             expect(storageMocks.delete).not.toHaveBeenCalled();
         });
 
-        it('keeps the database deletion committed when best-effort storage cleanup fails', async () => {
+        it('does not delete the document when durable storage intent cannot be queued', async () => {
             mockDb.document.findFirst.mockResolvedValue({
                 id: 'doc-1',
                 uploadedById: 'admin-1',
                 filePath: 'tenant/documents/abc.pdf',
             });
-            storageMocks.delete.mockRejectedValueOnce(new Error('storage unavailable'));
+            storageDeletionMocks.queue.mockRejectedValueOnce(new Error('outbox unavailable'));
+            const req = createMockReq({
+                user: createMockUser({ id: 'admin-1', role: UserRole.ADMIN }),
+                params: { id: 'doc-1' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(mockDb.documentEmbedding.deleteMany).toHaveBeenCalledTimes(1);
+            expect(storageDeletionMocks.queue).toHaveBeenCalledTimes(1);
+            expect(mockDb.document.delete).not.toHaveBeenCalled();
+            expect(storageDeletionMocks.process).not.toHaveBeenCalled();
+            expect(storageMocks.delete).not.toHaveBeenCalled();
+        });
+
+        it('keeps a durable deletion intent when immediate storage cleanup is deferred', async () => {
+            mockDb.document.findFirst.mockResolvedValue({
+                id: 'doc-1',
+                uploadedById: 'admin-1',
+                filePath: 'tenant/documents/abc.pdf',
+            });
+            storageDeletionMocks.process.mockResolvedValueOnce(false);
             const req = createMockReq({
                 user: createMockUser({ id: 'admin-1', role: 'ADMIN' as any }),
                 params: { id: 'doc-1' },
@@ -1263,10 +1366,11 @@ describe('Documents Routes', () => {
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(200);
+            expect(res.statusCode).toBe(202);
             expect(res.body).toEqual({
                 success: true,
-                message: 'Document deleted',
+                message: 'Document deletion queued',
+                data: { deletionPending: true },
             });
             expect(mockDb.documentEmbedding.deleteMany).toHaveBeenCalledWith({
                 where: {
@@ -1277,9 +1381,17 @@ describe('Documents Routes', () => {
             expect(mockDb.document.delete).toHaveBeenCalledWith({
                 where: { id: 'doc-1' },
             });
-            expect(storageMocks.delete).toHaveBeenCalledWith(
+            expect(storageDeletionMocks.queue).toHaveBeenCalledWith(
+                mockDb,
+                'company-1',
                 'tenant/documents/abc.pdf',
             );
+            expect(storageDeletionMocks.process).toHaveBeenCalledWith(
+                mockDb,
+                'company-1',
+                'deletion-1',
+            );
+            expect(storageMocks.delete).not.toHaveBeenCalled();
         });
     });
 
@@ -1617,7 +1729,11 @@ describe('Manuals Routes', () => {
                 code: 'MANUAL_UPLOAD_FAILED',
                 message: 'Failed to upload document',
             });
-            expect(storageMocks.delete).toHaveBeenCalledWith('tenant/documents/abc-123.pdf');
+            expect(storageDeletionMocks.reserveBatch).toHaveBeenCalled();
+            expect(storageDeletionMocks.retire).not.toHaveBeenCalled();
+            expect(storageDeletionMocks.queue).not.toHaveBeenCalled();
+            expect(storageDeletionMocks.process).not.toHaveBeenCalled();
+            expect(storageMocks.delete).not.toHaveBeenCalled();
         });
     });
 
