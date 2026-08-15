@@ -1,23 +1,20 @@
-# Task 37 — browser/mobile/integration E2E manifest
+# Task 37 — browser/mobile/integration evidence manifest
 
-- Guarded runtime checkpoint: `533d42cb00ee8fb4e568a82366a7f769af8e1dec`
-- Mobile receipt checkpoint: `6ac0d5566cf5876a9d8a26a18e304433da90b927`
-- Status: `LOCAL_RUNTIME_PASS / NATIVE_EXTERNAL`
+- Current tested non-mobile code: `926fff0b46e306a6ffb474c4de908d664b663669`
+- Status: `LOCAL_TEST_PASS / EXTERNAL_RUNTIME_BLOCKED`
 
-The release manifest contains 43 groups and 211 identities:
+Current exact-code evidence:
 
-- focused: 5/5
-- browser: 48/48
-- PostgreSQL isolation: 120/120
-- AI/RAG: 38/38
-- expected skips: 0
+- backend: 1,133/1,133 suites; 5,332 passed, 0 failed;
+- frontend: 389/389 suites; 2,685/2,685 passed;
+- disposable PostgreSQL changed lifecycle: 7/7, all 67 migrations applied;
+- staging contract/runtime/orchestrator/verifier/adapters: 150/150;
+- operational security: 176/176; server-switch contracts: 57/57.
 
-The guarded run also proved 63 migrations, pending-zero, the constrained
-application role and cleanup zero. Facility selector and login settlement use
-bounded 10-second fail-closed assertions with one click; there is no retry
-loop, forced click, sleep or conditional skip.
+Earlier browser, hostile-isolation and local-load receipts remain historical
+regression evidence; they are not relabeled as exact-`926fff0` live E2E.
+Real staging/provider E2E was not executed because the required staging-only
+host trust, credentials and provider identities are absent.
 
-The separate exact mobile receipt passed local type/lint and 2 unit,
-231 kernel, 55 component and 69 contract tests. It deliberately remains
-`BLOCKED_DEVICE` with `releaseAllowed:false`; physical devices, signed
-artifacts and stores are external.
+Mobile is deliberately `FROZEN_EXTERNAL`. This manifest makes no device,
+signed artifact or store claim.

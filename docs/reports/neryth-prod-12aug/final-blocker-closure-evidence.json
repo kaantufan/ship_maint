@@ -1,10 +1,10 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "kind": "neryth-final-blocker-closure-evidence",
-  "generatedAt": "2026-08-14T12:20:42Z",
+  "generatedAt": "2026-08-15T01:52:13Z",
   "branch": "codex/Neryth_prod_12Aug",
-  "baseSha": "a6e9ad24cc10c7eddc79c5607b00a7fc3ddd5054",
-  "testedCodeSha": "c7eb087ecc0700688625accc49727d5418b709de",
+  "comparisonBaseSha": "4a6509ecf4f9e8e519ffb929e9249e97917f9979",
+  "testedCodeSha": "926fff0b46e306a6ffb474c4de908d664b663669",
   "decision": "NOT_PROD_READY",
   "approval": "APPROVAL_FORBIDDEN",
   "releaseAllowed": false,
@@ -16,154 +16,86 @@
     "backendTypecheck": "PASS",
     "frontendTypecheck": "PASS",
     "explicitAnyDelta": 0,
-    "rawSql": { "status": "PASS", "calls": 71, "exemptions": 10 },
+    "rawSql": { "status": "PASS", "calls": 73, "exemptions": 12 },
     "upsert": { "status": "PASS", "calls": 8, "exemptions": 0 },
-    "apiContract": { "status": "PASS", "clientCalls": 332, "backendRoutes": 441 },
-    "i18n": {
-      "status": "PASS",
-      "locales": 11,
-      "keysPerLocale": 2875,
-      "missing": 0,
-      "extra": 0,
-      "empty": 0
-    }
+    "apiContract": { "status": "PASS", "clientCalls": 332, "backendRoutes": 443 },
+    "i18n": { "status": "PASS", "locales": 11, "keysPerLocale": 2875, "missing": 0, "extra": 0, "empty": 0 },
+    "dependencyAudits": { "status": "PASS", "projects": ["root", "backend", "frontend"], "vulnerabilities": 0 }
+  },
+  "tests": {
+    "backend": { "suitesPassed": 1133, "testsPassed": 5332, "failed": 0, "pendingOptIn": 126 },
+    "frontend": { "suitesPassed": 389, "testsPassed": 2685, "failed": 0, "pending": 0 },
+    "disposablePostgres": { "migrations": 67, "focused": "7/7", "generationNegativeCount": 0, "cleanup": "PASS" },
+    "staging": { "focused": "150/150", "failed": 0, "skipped": 0, "tapSha256": "a96b6f290e227df8b3085d3bae0fa26af4c5b190a8a607be59c894e66b267d1a" },
+    "opsSecurity": "176/176",
+    "serverSwitch": "57/57",
+    "ciSupplyChain": "3/3"
   },
   "coverage": {
     "status": "PASS",
-    "measurementSha": "c7eb087ecc0700688625accc49727d5418b709de",
-    "governanceHeadSha": "c7eb087ecc0700688625accc49727d5418b709de",
+    "baseSha": "4a6509ecf4f9e8e519ffb929e9249e97917f9979",
+    "measurementSha": "926fff0b46e306a6ffb474c4de908d664b663669",
     "backend": {
-      "testFilesPassed": 293,
-      "testFilesSkippedOptIn": 21,
-      "testsPassed": 5147,
-      "testsSkippedOptIn": 129,
-      "linePercent": 83.93,
-      "functionPercent": 90.50,
-      "branchPercent": 80.67,
-      "changedLines": "13485/14759",
-      "changedLinePercent": 91.37,
-      "criticalWorkerChangedLines": "19/21",
-      "criticalWorkerChangedLinePercent": 90.48,
-      "lcovSha256": "987678d0f7e2d26f707ffabf42ca8d352106f7d0be1cd497b836eb81f3c2418c"
+      "lines": { "covered": 65738, "total": 77647, "percent": 84.66 },
+      "functions": { "covered": 2346, "total": 2577, "percent": 91.04 },
+      "branches": { "covered": 15273, "total": 18836, "percent": 81.08 },
+      "changedLines": { "covered": 605, "total": 614, "percent": 98.53 },
+      "lcovSha256": "c10e817ea0cdd8203e6d050f42baae2f7b9c597bda51ba648d8462aa9e5ce420"
     },
     "frontend": {
-      "testFilesPassed": 144,
-      "testsPassed": 2685,
-      "testsSkipped": 0,
-      "linePercent": 63.05,
-      "functionPercent": 57.84,
-      "branchPercent": 79.24,
-      "changedLines": "1845/1954",
-      "changedLinePercent": 94.42,
-      "lcovSha256": "cef54683e23e6987958a3e76375fe02066b4c2a0493dafbcadc66886bf2ba53c"
+      "lines": { "covered": 27590, "total": 43758, "percent": 63.05 },
+      "functions": { "covered": 1335, "total": 2308, "percent": 57.84 },
+      "branches": { "covered": 6029, "total": 7609, "percent": 79.24 },
+      "changedLines": { "covered": 0, "total": 0, "percent": null },
+      "lcovSha256": "f9c74fc12f3563910c0bf883dd0acc4c11523efefdd5a346a86e24b79fccc585",
+      "longTermCoverageWarning": true
     },
     "perFilePolicy": "PASS",
     "antiGaming": "PASS"
   },
-  "guardedRehearsal": {
+  "security": {
     "status": "PASS",
-    "sha": "c7eb087ecc0700688625accc49727d5418b709de",
-    "focused": "5/5",
-    "browser": "48/48",
-    "isolation": "120/120",
-    "aiRag": "38/38",
-    "skipped": 0,
-    "migrations": 64,
-    "pendingMigrations": 0,
-    "appRole": {
-      "owner": false,
-      "superuser": false,
-      "bypassRls": false,
-      "createDb": false,
-      "createRole": false
-    },
-    "load": {
-      "claim": "local-regression-envelope-not-capacity-or-sla",
-      "identities": 100,
-      "facilities": 11,
-      "workOrders": 220,
-      "notifications": 500,
-      "warmupIterations": 500,
-      "mainIterations": 30000,
-      "scheduledRps": 100,
-      "duration": "5m",
-      "dropped": 0,
-      "failureRate": 0,
-      "http429": 0,
-      "p95Ms": 16.1851,
-      "distributionSha256": "69ce24b5a1c1596c34aef871d89a63bdaa481f909b36df7be430022bea895067",
-      "summarySha256": "60b6f42c67142b4dd8bb46084693f17da5e73ffa0d5c1afaf99eb1a584343753",
-      "capacityClaim": false
-    },
-    "cleanup": {
-      "databaseCounters": "ZERO",
-      "containers": 0,
-      "ownedVolumes": 0,
-      "ownedPorts": 0,
-      "attestedPids": 0,
-      "processGroups": 0,
-      "loadSecretFiles": 0,
-      "tempFiles": 0,
-      "recoveryRecord": "consumed",
-      "shaUnchanged": true,
-      "treeClean": true
-    }
+    "scanId": "neryth_926fff0_20260815t014342z",
+    "baseSha": "4a6509ecf4f9e8e519ffb929e9249e97917f9979",
+    "headSha": "926fff0b46e306a6ffb474c4de908d664b663669",
+    "changedPaths": 64,
+    "coverage": "complete",
+    "findings": 0,
+    "targetId": "sha256:838d14977a896e18af0954f1eeec19e09bef414e5e5df4fd96d7c099179a0229",
+    "snapshotDigest": "codex-security-snapshot/v1:sha256:cb3014b33aed7b75746102af729443b5b3dcf4e9e0714f7ca92d4c7d92a4ad3a",
+    "mobileExcluded": true
   },
   "staging": {
-    "engine": "IMPLEMENTED_LOCAL",
+    "contract": "rehearsal-v6",
+    "credentialRoles": 25,
     "adapterContracts": 8,
+    "engine": "IMPLEMENTED_LOCAL",
     "receiptVerifier": "IMPLEMENTED",
-    "focusedTests": "51/51",
-    "opsSecurityTests": "176/176",
     "externalInputs": "ABSENT",
     "executeStatus": "BLOCKED_EXTERNAL_INPUT",
-    "executeExit": 78,
     "passReceiptProduced": false,
-    "productionMutation": false
-  },
-  "observability": {
-    "exactShaBinding": "PASS",
-    "backend": "PASS",
-    "frontend": "PASS",
-    "workerFatalFlush": "PASS",
-    "preparedImageLabelReadback": "PASS",
-    "publicSourceMaps": 0,
-    "realSentryReadback": "BLOCKED_EXTERNAL_INPUT"
+    "productionMutation": false,
+    "releaseAllowed": false,
+    "externalGates": {
+      "ownerReleaseApproval": "REQUIRED",
+      "mobileRelease": "FROZEN_EXTERNAL"
+    }
   },
   "mobile": {
     "scope": "FROZEN_EXCLUDED_FROM_THIS_CLOSURE",
-    "status": "BLOCKED_DEVICE",
     "releaseAllowed": false,
-    "externalGates": {
-      "device": "BLOCKED_EXTERNAL_INPUT",
-      "artifact": "BLOCKED_EXTERNAL_INPUT",
-      "signing": "BLOCKED_EXTERNAL_INPUT",
-      "store": "BLOCKED_EXTERNAL_INPUT"
-    }
-  },
-  "security": {
-    "sealedTarget": "54811ec5eb8447e23ee7f5628ec5ca11ad255fa0",
-    "sealedPaths": 652,
-    "sealedFindings": 1,
-    "sealedFindingSeverity": "LOW_P3",
-    "sealedFindingRemediatedInDescendant": true,
-    "laterIndependentDeltaReviews": "PASS",
-    "sealedCurrentHeadScanClaimed": false
-  },
-  "workspaceMoveAudit": {
-    "workspaceRoot": "/Users/kaantufan/Desktop/neryth",
-    "activeWorktree": "/Users/kaantufan/Desktop/neryth/neryth-prod-12aug",
-    "worktreesChecked": 34,
-    "worktreesOk": 34,
-    "worktreesBroken": 0,
-    "desktopDirectoriesCreated": 0
+    "device": "BLOCKED_EXTERNAL_INPUT",
+    "artifact": "BLOCKED_EXTERNAL_INPUT",
+    "signing": "BLOCKED_EXTERNAL_INPUT",
+    "store": "BLOCKED_EXTERNAL_INPUT"
   },
   "externalBlockers": [
-    "STAGING_HOST_CONFIG_CREDENTIALS_AND_SIGNING_ABSENT",
-    "PRODUCTION_LIKE_BACKUP_RESTORE_ROLLBACK_UNPROVEN",
-    "PHYSICAL_DEVICE_SIGNING_STORE_EVIDENCE_ABSENT",
-    "LIVE_PROVIDER_SCANNER_WAF_AND_SENTRY_READBACK_UNPROVEN",
-    "PRODUCTION_CAPACITY_AND_FAULT_RECOVERY_UNPROVEN"
+    "STAGING_HOST_TRUST_TOOLS_AND_SIGNED_INPUTS_ABSENT",
+    "TWENTY_FIVE_STAGING_CREDENTIALS_AND_PROVIDER_IDENTITIES_ABSENT",
+    "SIGNED_EIGHT_GATE_CLEANUP_ZERO_RECEIPT_ABSENT",
+    "PRODUCTION_LIKE_CAPACITY_AND_FAULT_RECOVERY_UNPROVEN",
+    "OWNER_RELEASE_APPROVAL_ABSENT",
+    "MOBILE_FROZEN_EXTERNAL"
   ],
   "mutations": {
     "production": false,

@@ -1,39 +1,29 @@
 # Task 38 — security diff closure and evidence boundary
 
-- Immutable base: `a6e9ad24cc10c7eddc79c5607b00a7fc3ddd5054`
-- Historical sealed target: `53aa1b31b0894869d32f7d2f15c1db37b66a7dd8`
-- Tested code checkpoint: `6ac0d5566cf5876a9d8a26a18e304433da90b927`
-- Tested-code diff inventory: 929 paths (616 added, 281 modified, 32 deleted)
-- Status: `HISTORICAL_SCAN_COMPLETE / FINDINGS_CODE_CLOSED / CURRENT_INDEPENDENT_REVIEW_PASS / CURRENT_WORKBENCH_UNSEALED`
+- Immutable base: `4a6509ecf4f9e8e519ffb929e9249e97917f9979`
+- Sealed target: `926fff0b46e306a6ffb474c4de908d664b663669`
+- Scan ID: `neryth_926fff0_20260815t014342z`
+- Target ID: `sha256:838d14977a896e18af0954f1eeec19e09bef414e5e5df4fd96d7c099179a0229`
+- Snapshot: `codex-security-snapshot/v1:sha256:cb3014b33aed7b75746102af729443b5b3dcf4e9e0714f7ca92d4c7d92a4ad3a`
+- Status: `SEALED_CURRENT_CODE_DIFF / COVERAGE_COMPLETE / ZERO_FINDINGS`
 
-## Sealed historical artifact
+The canonical Codex Security diff scan covered all 64 changed files in the
+immutable range. It reviewed tenant-owned storage reservation/deletion,
+malware and RAG trust, staging target/credential/artifact validation, direct
+mutations, crash recovery, cleanup journals and signed receipt publication.
+No reportable P0-P3 finding survived discovery, validation and reportability.
 
-The corrected sealed scan covers exactly `a6e9ad24..53aa1b31`: 160/160
-changed paths, six complete discovery/validation/attack-path ledgers and two
-reportable findings. Its artifact directory and hashes remain historical
-evidence; they are not relabeled as a scan of the 929-path current diff.
+Runtime evidence bound to the scan includes full backend/frontend suites,
+fresh immutable coverage, disposable PostgreSQL integration, operational
+security, server-switch contracts and the deterministic 150-test staging
+suite under Node 22.13.0.
 
-Both findings are code-closed:
+Limitations are explicit rather than papered over:
 
-1. Medium/P2 shared-host lockout fan-out — tenant IDs no longer escape the
-   invalid pre-tenant result, so invalid workspace login cannot fan lock writes
-   across candidate companies.
-2. Low/P3 self-asserted release approval — trusted detached signer, owner-only
-   receipt/signature/manifest, evidence-byte binding, pre-mutation gate and
-   issuance/lifetime limits are enforced.
+- Mobile/native/store was frozen and excluded by owner direction.
+- Real staging/provider execution was not performed because staging-only
+  identities, credentials, root-owned host tools and signed inputs are absent.
+- The sealed report is stored as a local immutable scan artifact; this tracked
+  summary records its canonical IDs and exact revision range.
 
-## Current branch review
-
-An independent read-only whole-branch review through `533d42c` examined
-tenant/facility/RBAC, mobile deletion/sync/attachment/realtime, AI/System KB,
-webhook SSRF, E2E seams and dependency changes. The Zapier dev-CLI supply-chain
-finding discovered during that review was fixed by removing the CLI graph,
-using the runtime core validator and adding a full Zapier CI audit. Five current
-audits are zero. The only `533d42c..6ac0d55` delta is a tested mobile backend
-tree-identity rebind.
-
-The Codex Security workbench scan opened for an earlier checkpoint remains
-running/unsealed and lacks a canonical 929/929 receipt. This packet therefore
-claims an independent current review, not a sealed current-head workbench scan.
-No reportable current product vulnerability remains known, but external
-staging/device/recovery gates still block release.
+No production or provider mutation was made during the scan.
