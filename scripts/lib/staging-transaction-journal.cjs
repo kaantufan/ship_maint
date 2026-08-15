@@ -149,11 +149,70 @@ function removeProcessGroup(binding, pgid) {
   return Object.freeze({ ...next, value });
 }
 
+function appendResource(binding, collection, entry, phase = binding.value.phase) {
+  invariant(['localObjects', 'remoteObjects', 'productFixtures'].includes(collection),
+    'transaction journal resource collection is invalid');
+  validateResourceEntries({ localObjects: [], remoteObjects: [], productFixtures: [], processGroups: [], [collection]: [entry] });
+  invariant(!binding.value.resources[collection]
+    .some((candidate) => candidate.kind === entry.kind && candidate.identity === entry.identity),
+  'transaction journal resource identity is already registered');
+  const value = {
+    ...binding.value,
+    phase,
+    status: 'pending-recovery',
+    resources: {
+      ...binding.value.resources,
+      [collection]: [...binding.value.resources[collection], entry],
+    },
+  };
+  validateResourceEntries(value.resources);
+  const next = replaceBoundPrivateJson(binding, value, 'staging transaction journal');
+  return Object.freeze({ ...next, value });
+}
+
+function removeResource(binding, collection, entry) {
+  invariant(['localObjects', 'remoteObjects', 'productFixtures'].includes(collection),
+    'transaction journal resource collection is invalid');
+  const matches = binding.value.resources[collection].filter((candidate) => (
+    candidate.kind === entry.kind
+    && candidate.identity === entry.identity
+    && candidate.ownershipSha256 === entry.ownershipSha256
+  ));
+  invariant(matches.length === 1, 'transaction journal resource identity is not registered exactly once');
+  const value = {
+    ...binding.value,
+    resources: {
+      ...binding.value.resources,
+      [collection]: binding.value.resources[collection].filter((candidate) => candidate !== matches[0]),
+    },
+  };
+  validateResourceEntries(value.resources);
+  const next = replaceBoundPrivateJson(binding, value, 'staging transaction journal');
+  return Object.freeze({ ...next, value });
+}
+
+function transitionJournal(binding, phase, status = binding.value.status) {
+  invariant(['provisioning', 'provisioned', 'executing', 'finalizing', 'finalized'].includes(phase),
+    'transaction journal phase transition is invalid');
+  invariant(['pending-recovery', 'cleanup-verified'].includes(status),
+    'transaction journal status transition is invalid');
+  if (status === 'cleanup-verified') {
+    invariant(phase === 'finalized' && Object.values(binding.value.resources).every((entries) => entries.length === 0),
+      'transaction journal cannot finalize while owned resources remain');
+  }
+  const value = { ...binding.value, phase, status };
+  const next = replaceBoundPrivateJson(binding, value, 'staging transaction journal');
+  return Object.freeze({ ...next, value });
+}
+
 module.exports = {
+  appendResource,
   appendProcessGroup,
   createPendingJournal,
   readTransactionJournal,
   removeProcessGroup,
+  removeResource,
   removeBoundPrivateFile,
   replaceBoundPrivateJson,
+  transitionJournal,
 };

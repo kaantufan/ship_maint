@@ -24,12 +24,16 @@ const gateSlugs = [
 
 function externalProviders() {
   const cloudflareAccountId = '1'.repeat(32);
+  const webhookMaterial = `Webhook${'7'.repeat(64)}`;
   return {
     mail: {
-      provider: 'cloudflare-email',
-      accountId: cloudflareAccountId,
+      provider: 'sendgrid',
+      parentUsername: 'neryth-parent',
+      subuser: 'neryth-staging-gate',
+      subuserId: 123456789,
       senderAddress: 'gate@staging.example.invalid',
       testRecipientAddress: 'receipt@staging.example.invalid',
+      eventWebhookPublicKeySha256: sha256(Buffer.from(webhookMaterial)),
     },
     ai: {
       provider: 'openai',
@@ -64,6 +68,14 @@ function canonicalBytes(value) {
 
 function wholeSecondUtc(milliseconds) {
   return new Date(Math.floor(milliseconds / 1000) * 1000).toISOString().replace('.000Z', 'Z');
+}
+
+function deterministicFixtureId(role) {
+  const bytes = crypto.createHash('sha256').update(`neryth-staging-fixture-v1\0${runId}\0${role}`).digest().subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 function canonicalChain(now = Date.now(), definitionsArtifactPath = '/var/lib/neryth-staging/definitions.cvd') {
@@ -121,9 +133,9 @@ function canonicalChain(now = Date.now(), definitionsArtifactPath = '/var/lib/ne
       }],
     };
   }
-  const hostname = 'api.staging.example.invalid';
+  const hostname = 'neryth-staging-verifier.neryth.com';
   const rehearsalManifest = {
-    schemaVersion: 4,
+    schemaVersion: 6,
     scope: 'neryth-production-like-staging-rehearsal',
     run: { id: runId },
     source: { sha: expectedSha },
@@ -140,15 +152,17 @@ function canonicalChain(now = Date.now(), definitionsArtifactPath = '/var/lib/ne
       },
       composition: { path: '/opt/neryth/staging/composition.cjs', sha256: '2'.repeat(64) },
       infrastructure: { path: '/etc/neryth/staging/infrastructure.json', sha256: '3'.repeat(64) },
+      applicationConfig: { path: '/etc/neryth/staging/application-config.json', sha256: '0'.repeat(64) },
+      executionConfig: { path: '/etc/neryth/staging/execution-config.json', sha256: '7'.repeat(64) },
       isolation: {
         provider: 'colima',
-        profile: 'neryth-staging-verifier',
-        dockerContext: 'colima-neryth-staging-verifier',
+        profile: 'neryth-staging',
+        dockerContext: 'colima-neryth-staging',
         targetIp: '127.0.0.1',
         vmIdentitySha256: '4'.repeat(64),
       },
       node: { path: '/opt/neryth/bin/node-22.13.0', sha256: '5'.repeat(64), version: '22.13.0' },
-      tools: Object.fromEntries(['git', 'sshKeygen', 'docker', 'cloudflared', 'colima', 'ps'].map((role, index) => [role, {
+      tools: Object.fromEntries(['git', 'sshKeygen', 'docker', 'cloudflared', 'ps'].map((role, index) => [role, {
         path: `/opt/neryth/staging/tools/${role}`,
         sha256: String(index + 6).repeat(64).slice(0, 64),
       }])),
@@ -168,7 +182,7 @@ function canonicalChain(now = Date.now(), definitionsArtifactPath = '/var/lib/ne
       targetIp: '127.0.0.1',
       stateDirectory: '/var/lib/neryth-staging/state',
       composeProject: 'neryth-staging-verifier',
-      cloudflareParentZone: 'example.invalid',
+      cloudflareParentZone: 'neryth.com',
       cloudflareAccountId: '1'.repeat(32),
       sentryOrganization: 'neryth',
       sentryRegion: 'us',
@@ -184,8 +198,31 @@ function canonicalChain(now = Date.now(), definitionsArtifactPath = '/var/lib/ne
     signing: {
       privateKeyPath: '/etc/neryth/staging/signing-key',
       privateKeySha256: 'e'.repeat(64),
+      allowedSignersPath: '/private/etc/neryth/staging-gate/allowed_signers',
+      allowedSignersSha256: 'd'.repeat(64),
+      signerIdentity: 'neryth-staging-gate',
     },
   };
+  const applicationConfig = {
+    schemaVersion: 1,
+    scope: 'neryth-production-like-staging-application-config',
+    runId,
+    sourceSha: expectedSha,
+    targetSha256: sha256(canonicalBytes(rehearsalManifest.target)),
+    database: { host: '127.0.0.1', port: 25102, databaseName: 'neryth_staging_verifier', appUsername: 'neryth_staging_app', ownerUsername: 'neryth_staging_owner' },
+    redis: { host: '127.0.0.1', port: 25103, database: 7, username: 'neryth-staging-app' },
+    http: { host: '127.0.0.1', apiPort: 25100, frontendPort: 25101 },
+    fixtures: {
+      companyId: deterministicFixtureId('company'),
+      facilityId: deterministicFixtureId('facility'),
+      adminUserId: deterministicFixtureId('admin'),
+      testDocumentId: deterministicFixtureId('test-document'),
+    },
+    scanner: { writerUsername: 'scanner-staging-writer' },
+    mail: { ...providers.mail },
+  };
+  const applicationConfigBytes = canonicalBytes(applicationConfig);
+  rehearsalManifest.runtime.applicationConfig.sha256 = sha256(applicationConfigBytes);
   const rehearsalManifestBytes = canonicalBytes(rehearsalManifest);
   const approval = {
     schemaVersion: 2,
@@ -258,6 +295,8 @@ function canonicalChain(now = Date.now(), definitionsArtifactPath = '/var/lib/ne
   return {
     approval,
     approvalBytes,
+    applicationConfig,
+    applicationConfigBytes,
     cleanupEvidence,
     cleanupEvidenceBytes,
     definitionsArtifactBytes,
@@ -270,6 +309,42 @@ function canonicalChain(now = Date.now(), definitionsArtifactPath = '/var/lib/ne
     receiptBytes: canonicalBytes(receipt),
     rehearsalManifest,
     rehearsalManifestBytes,
+  };
+}
+
+function executionContractFor(chain, overrides = {}) {
+  const approvalBytes = overrides.approvalBytes || chain.approvalBytes;
+  const rehearsalManifestBytes = overrides.rehearsalManifestBytes || chain.rehearsalManifestBytes;
+  const applicationConfigBytes = overrides.applicationConfigBytes || chain.applicationConfigBytes;
+  const imageManifestBytes = overrides.imageManifestBytes || chain.imageManifestBytes;
+  const definitionsManifestBytes = overrides.definitionsManifestBytes || chain.definitionsManifestBytes;
+  const definitionsArtifactBytes = overrides.definitionsArtifactBytes || chain.definitionsArtifactBytes;
+  const definitionsArtifactPath = overrides.definitionsArtifactPath || chain.definitionsManifest.definitionsArtifactPath;
+  const approval = JSON.parse(approvalBytes);
+  const manifest = JSON.parse(rehearsalManifestBytes);
+  const applicationConfig = JSON.parse(applicationConfigBytes);
+  const image = JSON.parse(imageManifestBytes);
+  const binding = (bytes, value, file = '/fixture') => ({ path: file, bytes, sha256: sha256(bytes), value });
+  return {
+    approval: binding(approvalBytes, approval, '/fixture/approval.json'),
+    manifest: binding(rehearsalManifestBytes, manifest, '/fixture/rehearsal.json'),
+    image: {
+      ...binding(imageManifestBytes, image, manifest.image.manifestPath),
+      definitions: binding(definitionsManifestBytes, undefined, image.definitions.manifestPath),
+      definitionsArtifact: binding(definitionsArtifactBytes, undefined, definitionsArtifactPath),
+    },
+    runtime: {
+      applicationConfig: binding(applicationConfigBytes, applicationConfig, manifest.runtime.applicationConfig.path),
+      executionConfig: {
+        ...binding(Buffer.from('{}\n'), { schemaVersion: 2 }, manifest.runtime.executionConfig.path),
+        sha256: manifest.runtime.executionConfig.sha256,
+      },
+    },
+    credentialPolicy: { sha256: manifest.credentialPolicy.sha256 },
+    adapters: gateNames.map((key) => ({ key })),
+    signing: { allowedSigners: { path: manifest.signing.allowedSignersPath } },
+    target: manifest.target,
+    targetSha256: sha256(canonicalBytes(manifest.target)),
   };
 }
 
@@ -291,11 +366,13 @@ function validatePure(chain, overrides = {}) {
     receiptBytes: overrides.receiptBytes || canonicalBytes(receipt),
     approvalBytes: overrides.approvalBytes || chain.approvalBytes,
     rehearsalManifestBytes: overrides.rehearsalManifestBytes || chain.rehearsalManifestBytes,
+    applicationConfigBytes: overrides.applicationConfigBytes || chain.applicationConfigBytes,
     imageManifestBytes: overrides.imageManifestBytes || chain.imageManifestBytes,
     definitionsManifestBytes: overrides.definitionsManifestBytes || chain.definitionsManifestBytes,
     definitionsArtifactPath: overrides.definitionsArtifactPath || chain.definitionsManifest.definitionsArtifactPath,
     definitionsArtifactBytes: overrides.definitionsArtifactBytes || chain.definitionsArtifactBytes,
     cleanupEvidenceBytes,
+    executionContract: overrides.executionContract || executionContractFor(chain),
     expectedSha: overrides.expectedSha || expectedSha,
     nowMs: overrides.nowMs ?? chain.now,
   });
@@ -332,17 +409,22 @@ function fixture(t, chain = null) {
   const shellSource = fs.readFileSync(script, 'utf8')
     .replace("NODE_BIN='/opt/neryth/bin/node-22.13.0'", `NODE_BIN='${nodeCandidate}'`)
     .replace("NODE_DIGEST_FILE='/opt/neryth/bin/node-22.13.0.sha256'", `NODE_DIGEST_FILE='${nodeDigestFile}'`)
+    .replace("TRUSTED_STAGING_ENGINE_ROOT='/opt/neryth/staging-gate'", `TRUSTED_STAGING_ENGINE_ROOT='${toolDirectory}'`)
+    .replace("TRUSTED_ALLOWED_SIGNERS='/private/etc/neryth/staging-gate/allowed_signers'", `TRUSTED_ALLOWED_SIGNERS='${path.join(directory, 'allowed-signers')}'`)
     .replace('NODE_OWNER_UID=0', `NODE_OWNER_UID=${process.getuid()}`);
   fs.writeFileSync(scriptPath, shellSource, { mode: 0o700 });
   fs.copyFileSync(path.join(__dirname, 'lib/staging-receipt.sh'), path.join(toolLibrary, 'staging-receipt.sh'));
   fs.copyFileSync(validatorPath, path.join(toolLibrary, 'verify-staging-receipt.cjs'));
+  fs.copyFileSync(path.join(__dirname, 'lib/staging-gate-contract.cjs'), path.join(toolLibrary, 'staging-gate-contract.cjs'));
   fs.chmodSync(path.join(toolLibrary, 'staging-receipt.sh'), 0o600);
   fs.chmodSync(path.join(toolLibrary, 'verify-staging-receipt.cjs'), 0o600);
+  fs.chmodSync(path.join(toolLibrary, 'staging-gate-contract.cjs'), 0o600);
   const files = {
     receiptPath: path.join(directory, 'staging-gate.json'),
     signaturePath: path.join(directory, 'staging-gate.json.sig'),
     approvalPath: path.join(directory, 'approval.json'),
     rehearsalManifestPath: path.join(directory, 'rehearsal.json'),
+    applicationConfigPath: path.join(directory, 'application-config.json'),
     imageManifestPath: path.join(directory, 'images.json'),
     definitionsManifestPath: path.join(directory, 'definitions.json'),
     definitionsArtifactPath: chain.definitionsManifest.definitionsArtifactPath,
@@ -352,6 +434,7 @@ function fixture(t, chain = null) {
     [files.receiptPath, chain.receiptBytes],
     [files.approvalPath, chain.approvalBytes],
     [files.rehearsalManifestPath, chain.rehearsalManifestBytes],
+    [files.applicationConfigPath, chain.applicationConfigBytes],
     [files.imageManifestPath, chain.imageManifestBytes],
     [files.definitionsManifestPath, chain.definitionsManifestBytes],
     [files.definitionsArtifactPath, chain.definitionsArtifactBytes],
@@ -377,6 +460,7 @@ function run(item, overrides = {}) {
     '--signature', overrides.signaturePath || item.signaturePath,
     '--approval', overrides.approvalPath || item.approvalPath,
     '--rehearsal-manifest', overrides.rehearsalManifestPath || item.rehearsalManifestPath,
+    '--application-config', overrides.applicationConfigPath || item.applicationConfigPath,
     '--image-manifest', overrides.imageManifestPath || item.imageManifestPath,
     '--definitions-manifest', overrides.definitionsManifestPath || item.definitionsManifestPath,
     '--definitions-artifact', overrides.definitionsArtifactPath || item.definitionsArtifactPath,
@@ -389,7 +473,7 @@ function run(item, overrides = {}) {
   });
 }
 
-test('pure verifier accepts the exact receipt v2 plus approval v2, rehearsal v4, image v2 and cleanup byte chain', () => {
+test('pure verifier accepts receipt v2 bound to a validated rehearsal v6 execution contract', () => {
   const chain = canonicalChain();
   assert.deepEqual(validatePure(chain), { sourceSha: expectedSha, runId, ageSeconds: 60 });
 });
@@ -467,6 +551,7 @@ test('verifier enforces exact ordered provider scope, strict parent zone and sta
       return reordered;
     },
     (target) => ({ ...target, cloudflareParentZone: 'evil-example.invalid' }),
+    (target) => ({ ...target, hostname: 'staging.prod.neryth.com', cloudflareParentZone: 'prod.neryth.com' }),
     (target) => ({ ...target, hostname: target.cloudflareParentZone }),
     (target) => ({ ...target, sentryOrganization: 'Neryth' }),
     (target) => ({ ...target, sentryRegion: 'eu' }),
@@ -495,14 +580,19 @@ test('verifier enforces exact ordered provider scope, strict parent zone and sta
       approvalBytes,
       rehearsalManifestBytes,
       receipt,
-    }), /target|hostname|Cloudflare|parent zone|Sentry|staging|schema/i);
+    }), /target|hostname|Cloudflare|parent zone|Sentry|staging|schema|validated v6 execution contract/i);
   }
 });
 
-test('independent verifier accepts a staging plus-alias mail sink', () => {
+test('contract-bound verifier accepts a staging plus-alias mail sink', () => {
   const chain = canonicalChain();
   const manifest = structuredClone(chain.rehearsalManifest);
   manifest.target.externalProviders.mail.testRecipientAddress = 'support.neryth+staging-gate@gmail.com';
+  const applicationConfig = structuredClone(chain.applicationConfig);
+  applicationConfig.targetSha256 = sha256(canonicalBytes(manifest.target));
+  applicationConfig.mail = { ...manifest.target.externalProviders.mail };
+  const applicationConfigBytes = canonicalBytes(applicationConfig);
+  manifest.runtime.applicationConfig.sha256 = sha256(applicationConfigBytes);
   const rehearsalManifestBytes = canonicalBytes(manifest);
   const approval = { ...chain.approval, rehearsalManifestSha256: sha256(rehearsalManifestBytes) };
   const approvalBytes = canonicalBytes(approval);
@@ -513,12 +603,18 @@ test('independent verifier accepts a staging plus-alias mail sink', () => {
   };
   assert.doesNotThrow(() => validatePure(chain, {
     approvalBytes,
+    applicationConfigBytes,
     rehearsalManifestBytes,
     receipt,
+    executionContract: executionContractFor(chain, {
+      approvalBytes,
+      applicationConfigBytes,
+      rehearsalManifestBytes,
+    }),
   }));
 });
 
-test('independent verifier binds exact ordered external providers and credential policy without raw endpoints', () => {
+test('contract-bound verifier binds exact ordered external providers and credential policy without raw endpoints', () => {
   const mutations = [
     (manifest) => { delete manifest.credentialPolicy; },
     (manifest) => { manifest.credentialPolicy.sha256 = 'short'; },
@@ -555,11 +651,11 @@ test('independent verifier binds exact ordered external providers and credential
       approvalBytes,
       rehearsalManifestBytes,
       receipt,
-    }), /credential policy|provider|endpoint|schema|digest/i);
+    }), /credential policy|provider|endpoint|schema|digest|validated v6 execution contract/i);
   }
 });
 
-test('independent verifier accepts only the exact IPv4 loopback origin string', () => {
+test('contract-bound verifier accepts only the exact IPv4 loopback origin string', () => {
   for (const targetIp of [
     '186.240.150.172',
     '86.105.4.244',
@@ -585,7 +681,7 @@ test('independent verifier accepts only the exact IPv4 loopback origin string', 
       approvalBytes,
       rehearsalManifestBytes,
       receipt,
-    }), /exact loopback origin 127\.0\.0\.1|runtime isolation/i, targetIp);
+    }), /exact loopback origin 127\.0\.0\.1|runtime isolation|validated v6 execution contract/i, targetIp);
   }
 });
 
@@ -608,7 +704,7 @@ test('pure verifier mirrors staging-only isolation and strict lifecycle direct-c
       rehearsalManifestSha256: sha256(rehearsalManifestBytes),
       approvalSha256: sha256(approvalBytes),
     };
-    assert.throws(() => validatePure(chain, { rehearsalManifestBytes, approvalBytes, receipt }), /isolation|lifecycle|staging/i);
+    assert.throws(() => validatePure(chain, { rehearsalManifestBytes, approvalBytes, receipt }), /isolation|lifecycle|staging|validated v6 execution contract/i);
   }
 });
 
@@ -645,7 +741,7 @@ test('pure verifier binds canonical fresh scanner definitions bytes to receipt, 
       rehearsalManifestBytes,
       approvalBytes,
       receipt,
-    }), /definitions manifest|scanner image|digest|freshness/i);
+    }), /definitions manifest|scanner image|digest|freshness|validated v6 execution contract/i);
   }
 
   const chain = canonicalChain();
@@ -657,7 +753,7 @@ test('pure verifier independently binds definitions artifact path and bytes to i
   const chain = canonicalChain();
   assert.throws(() => validatePure(chain, {
     definitionsArtifactBytes: Buffer.from('tampered-definitions-artifact'),
-  }), /definitions artifact.*hash|artifact.*binding/i);
+  }), /definitions artifact.*hash|artifact.*binding|definitions artifact does not match/i);
   assert.throws(() => validatePure(chain, {
     definitionsArtifactPath: '/var/lib/neryth-staging/unbound-definitions.cvd',
   }), /definitions artifact.*path|artifact.*binding/i);
@@ -714,7 +810,7 @@ test('rehearsal source, run, image, target and adapter digest shape are independ
       approvalBytes,
       rehearsalManifestBytes,
       receipt,
-    }), /rehearsal|adapter|target|run|source|image|hostname|Compose|lifecycle/i);
+    }), /rehearsal|adapter|target|run|source|image|hostname|Compose|lifecycle|config binding|validated v6 execution contract/i);
   }
 });
 
@@ -778,6 +874,7 @@ test('CLI requires a canonical single-link 0600 rehearsal manifest before trust-
     '--signature', missingDefinitions.signaturePath,
     '--approval', missingDefinitions.approvalPath,
     '--rehearsal-manifest', missingDefinitions.rehearsalManifestPath,
+    '--application-config', missingDefinitions.applicationConfigPath,
     '--image-manifest', missingDefinitions.imageManifestPath,
     '--cleanup-evidence', missingDefinitions.cleanupEvidencePath,
     '--allowed-signers', missingDefinitions.signer.allowedSigners,
@@ -793,6 +890,7 @@ test('CLI requires a canonical single-link 0600 rehearsal manifest before trust-
     '--signature', missingArtifact.signaturePath,
     '--approval', missingArtifact.approvalPath,
     '--rehearsal-manifest', missingArtifact.rehearsalManifestPath,
+    '--application-config', missingArtifact.applicationConfigPath,
     '--image-manifest', missingArtifact.imageManifestPath,
     '--definitions-manifest', missingArtifact.definitionsManifestPath,
     '--cleanup-evidence', missingArtifact.cleanupEvidencePath,
@@ -989,6 +1087,7 @@ test('CLI rejects every duplicate option before verifier execution', (t) => {
     '--signature', item.signaturePath,
     '--approval', item.approvalPath,
     '--rehearsal-manifest', item.rehearsalManifestPath,
+    '--application-config', item.applicationConfigPath,
     '--image-manifest', item.imageManifestPath,
     '--definitions-manifest', item.definitionsManifestPath,
     '--cleanup-evidence', item.cleanupEvidencePath,
@@ -1004,6 +1103,7 @@ test('CLI rejects every duplicate option before verifier execution', (t) => {
     '--signature', item.signaturePath,
     '--approval', item.approvalPath,
     '--rehearsal-manifest', item.rehearsalManifestPath,
+    '--application-config', item.applicationConfigPath,
     '--image-manifest', item.imageManifestPath,
     '--definitions-manifest', item.definitionsManifestPath,
     '--definitions-artifact', item.definitionsArtifactPath,
@@ -1027,6 +1127,17 @@ test('unsigned receipt and untrusted non-root allowed-signers input fail closed'
   result = run(untrusted);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /allowed-signers.*root-owned|trusted.*root/i);
+});
+
+test('CLI rejects a caller-selected allowed-signers trust root before verification', (t) => {
+  const item = fixture(t);
+  const alternateDirectory = path.join(item.directory, 'alternate-trust');
+  fs.mkdirSync(alternateDirectory, { mode: 0o700 });
+  const alternate = createSigner(alternateDirectory);
+  const result = run(item, { allowedSigners: alternate.allowedSigners });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /allowed-signers.*exact trusted path/i);
+  assert.doesNotMatch(result.stdout, /STAGING_GATE_RECEIPT_VALID/);
 });
 
 test('verifier rejects symlink invocation and ignores caller Node/PATH preload hooks', (t) => {
@@ -1090,8 +1201,8 @@ test('production CLI has no trust-root test seam and verifier source performs bo
     assert.equal(shell.includes(forbidden), false, forbidden);
   }
   assert.match(validator, /approval\.schemaVersion === 2/);
-  assert.match(validator, /manifest\.schemaVersion === 4/);
-  assert.match(validator, /target\.targetIp === '127\.0\.0\.1'/);
+  assert.match(validator, /rehearsalManifest\.schemaVersion === 6/);
+  assert.match(validator, /executionContract\.target\.targetIp === '127\.0\.0\.1'/);
   assert.match(validator, /rehearsalManifestSha256/);
   assert.doesNotMatch(validator, /require\.main|process\.argv|node:fs|STAGING_GATE_RECEIPT_VALID/);
 });

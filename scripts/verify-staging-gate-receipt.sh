@@ -18,6 +18,7 @@ bootstrap_fail() {
 NODE_BIN='/opt/neryth/bin/node-22.13.0'
 NODE_DIGEST_FILE='/opt/neryth/bin/node-22.13.0.sha256'
 NODE_OWNER_UID=0
+TRUSTED_STAGING_ENGINE_ROOT='/opt/neryth/staging-gate'
 
 trusted_stat() {
     case "$(/usr/bin/uname -s 2>/dev/null)" in
@@ -97,10 +98,23 @@ SCRIPT_DIR="$(cd -P -- "$SCRIPT_PARENT" 2>/dev/null && pwd)" \
     || bootstrap_fail 'verifier source identity is unsafe.'
 RECEIPT_LIBRARY="${SCRIPT_DIR}/lib/staging-receipt.sh"
 VALIDATOR="${SCRIPT_DIR}/lib/verify-staging-receipt.cjs"
+CONTRACT="${SCRIPT_DIR}/lib/staging-gate-contract.cjs"
+[ "$SCRIPT_DIR" = "$TRUSTED_STAGING_ENGINE_ROOT" ] \
+    || bootstrap_fail 'verifier must execute from the exact trusted staging engine root.'
+secure_node_file "${SCRIPT_DIR}/${SCRIPT_NAME}" true \
+    || bootstrap_fail 'verifier source is not owned by the trusted staging engine identity.'
+secure_node_file "$RECEIPT_LIBRARY" false \
+    || bootstrap_fail 'receipt library is not owned by the trusted staging engine identity.'
+secure_node_file "$VALIDATOR" false \
+    || bootstrap_fail 'receipt validator is not owned by the trusted staging engine identity.'
+secure_node_file "$CONTRACT" false \
+    || bootstrap_fail 'execution contract is not owned by the trusted staging engine identity.'
 [ -f "$RECEIPT_LIBRARY" ] && [ ! -L "$RECEIPT_LIBRARY" ] \
     || bootstrap_fail 'receipt library identity is unsafe.'
 [ -f "$VALIDATOR" ] && [ ! -L "$VALIDATOR" ] \
     || bootstrap_fail 'receipt validator identity is unsafe.'
+[ -f "$CONTRACT" ] && [ ! -L "$CONTRACT" ] \
+    || bootstrap_fail 'v6 execution contract identity is unsafe.'
 # shellcheck source=scripts/lib/staging-receipt.sh
 source "$RECEIPT_LIBRARY"
 
@@ -109,11 +123,13 @@ RECEIPT=""
 SIGNATURE=""
 APPROVAL=""
 REHEARSAL_MANIFEST=""
+APPLICATION_CONFIG=""
 IMAGE_MANIFEST=""
 DEFINITIONS_MANIFEST=""
 DEFINITIONS_ARTIFACT=""
 CLEANUP_EVIDENCE=""
 ALLOWED_SIGNERS=""
+TRUSTED_ALLOWED_SIGNERS='/private/etc/neryth/staging-gate/allowed_signers'
 SSH_KEYGEN="/usr/bin/ssh-keygen"
 SEEN_OPTIONS='|'
 
@@ -124,7 +140,7 @@ fail_argument() {
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --expected-sha|--receipt|--signature|--approval|--rehearsal-manifest|--image-manifest|--definitions-manifest|--definitions-artifact|--cleanup-evidence|--allowed-signers)
+        --expected-sha|--receipt|--signature|--approval|--rehearsal-manifest|--application-config|--image-manifest|--definitions-manifest|--definitions-artifact|--cleanup-evidence|--allowed-signers)
             [ "$#" -ge 2 ] || fail_argument "$1 requires a value."
             case "$SEEN_OPTIONS" in
                 *"|$1|"*) fail_argument "$1 may be supplied only once." ;;
@@ -136,6 +152,7 @@ while [ "$#" -gt 0 ]; do
                 --signature) SIGNATURE="$2" ;;
                 --approval) APPROVAL="$2" ;;
                 --rehearsal-manifest) REHEARSAL_MANIFEST="$2" ;;
+                --application-config) APPLICATION_CONFIG="$2" ;;
                 --image-manifest) IMAGE_MANIFEST="$2" ;;
                 --definitions-manifest) DEFINITIONS_MANIFEST="$2" ;;
                 --definitions-artifact) DEFINITIONS_ARTIFACT="$2" ;;
@@ -153,12 +170,15 @@ done
 [ -n "$SIGNATURE" ] || SIGNATURE="${RECEIPT}.sig"
 [ -n "$APPROVAL" ] || fail_argument '--approval is required.'
 [ -n "$REHEARSAL_MANIFEST" ] || fail_argument '--rehearsal-manifest is required.'
+[ -n "$APPLICATION_CONFIG" ] || fail_argument '--application-config is required.'
 [ -n "$IMAGE_MANIFEST" ] || fail_argument '--image-manifest is required.'
 [ -n "$DEFINITIONS_MANIFEST" ] || fail_argument '--definitions-manifest is required.'
 [ -n "$DEFINITIONS_ARTIFACT" ] || fail_argument '--definitions-artifact is required.'
 [ -n "$CLEANUP_EVIDENCE" ] || fail_argument '--cleanup-evidence is required.'
 [ -n "$ALLOWED_SIGNERS" ] || fail_argument '--allowed-signers is required.'
-for evidence_path in "$RECEIPT" "$SIGNATURE" "$APPROVAL" "$REHEARSAL_MANIFEST" "$IMAGE_MANIFEST" "$DEFINITIONS_MANIFEST" "$DEFINITIONS_ARTIFACT" "$CLEANUP_EVIDENCE" "$ALLOWED_SIGNERS"; do
+[ "$ALLOWED_SIGNERS" = "$TRUSTED_ALLOWED_SIGNERS" ] \
+    || fail_argument '--allowed-signers must equal the exact trusted path.'
+for evidence_path in "$RECEIPT" "$SIGNATURE" "$APPROVAL" "$REHEARSAL_MANIFEST" "$APPLICATION_CONFIG" "$IMAGE_MANIFEST" "$DEFINITIONS_MANIFEST" "$DEFINITIONS_ARTIFACT" "$CLEANUP_EVIDENCE" "$ALLOWED_SIGNERS"; do
     staging_receipt_require_absolute_path "$evidence_path" || fail_argument 'Evidence paths must be absolute.'
 done
 if ! attest_node_runtime \
@@ -172,8 +192,8 @@ fi
 
 attest_node_runtime || bootstrap_fail 'pinned Node.js identity changed before execution.'
 /usr/bin/env -i LANG=C LC_ALL=C PATH=/usr/bin:/bin TZ=UTC \
-    "$NODE_BIN" - "$EXPECTED_SHA" "$RECEIPT" "$SIGNATURE" "$APPROVAL" "$REHEARSAL_MANIFEST" "$IMAGE_MANIFEST" "$DEFINITIONS_MANIFEST" "$DEFINITIONS_ARTIFACT" "$CLEANUP_EVIDENCE" \
-    "$ALLOWED_SIGNERS" "$VALIDATOR" "$SSH_KEYGEN" <<'NODE'
+    "$NODE_BIN" - "$EXPECTED_SHA" "$RECEIPT" "$SIGNATURE" "$APPROVAL" "$REHEARSAL_MANIFEST" "$APPLICATION_CONFIG" "$IMAGE_MANIFEST" "$DEFINITIONS_MANIFEST" "$DEFINITIONS_ARTIFACT" "$CLEANUP_EVIDENCE" \
+    "$ALLOWED_SIGNERS" "$VALIDATOR" "$CONTRACT" "$SSH_KEYGEN" <<'NODE'
 'use strict';
 
 const fs = require('node:fs');
@@ -187,12 +207,14 @@ const [
   signaturePath,
   approvalPath,
   rehearsalManifestPath,
+  applicationConfigPath,
   imageManifestPath,
   definitionsManifestPath,
   definitionsArtifactPath,
   cleanupEvidencePath,
   allowedSignersPath,
   validatorPath,
+  contractPath,
   sshKeygenPath,
 ] = process.argv.slice(2);
 const verifierUid = typeof process.getuid === 'function' ? BigInt(process.getuid()) : null;
@@ -335,6 +357,7 @@ const rehearsalManifestBytes = readBoundFile(
   requirePrivateEvidence,
   1024 * 1024,
 );
+const applicationConfigBytes = readBoundFile(applicationConfigPath, 'application config', requirePrivateEvidence, 1024 * 1024);
 const imageManifestBytes = readBoundFile(imageManifestPath, 'image manifest', requirePrivateEvidence, 256 * 1024);
 const definitionsManifestBytes = readBoundFile(definitionsManifestPath, 'definitions manifest', requirePrivateEvidence, 256 * 1024);
 const definitionsArtifactBytes = readBoundFile(definitionsArtifactPath, 'definitions artifact', requirePrivateEvidence, 256 * 1024 * 1024);
@@ -380,16 +403,45 @@ if (signatureVerification.error || signatureVerification.status !== 0) {
 
 let result;
 try {
+  const receiptCandidate = JSON.parse(receiptBytes.toString('utf8'));
+  const { loadExecutionContract } = require(contractPath);
+  const executionContract = loadExecutionContract({
+    approvalPath,
+    rehearsalManifestPath,
+    expectedSha,
+    runId: receiptCandidate.runId,
+    expectedSharedCorePath: path.join(path.dirname(contractPath), 'staging-adapter-runtime.cjs'),
+    expectedCoreDependencyPaths: {
+      contract: contractPath,
+      receiptVerifier: validatorPath,
+      journal: path.join(path.dirname(contractPath), 'staging-transaction-journal.cjs'),
+    },
+    expectedAllowedSignersPath: allowedSignersPath,
+    environment: {},
+  });
+  const explicitBindings = [
+    ['approval', executionContract.approval.path, approvalPath],
+    ['rehearsal manifest', executionContract.manifest.path, rehearsalManifestPath],
+    ['application config', executionContract.runtime.applicationConfig.path, applicationConfigPath],
+    ['image manifest', executionContract.image.path, imageManifestPath],
+    ['definitions manifest', executionContract.image.definitions.path, definitionsManifestPath],
+    ['definitions artifact', executionContract.image.definitionsArtifact.path, definitionsArtifactPath],
+  ];
+  for (const [label, contractedPath, explicitPath] of explicitBindings) {
+    if (contractedPath !== explicitPath) throw new Error(`${label} path does not match the validated v6 execution contract`);
+  }
   const { validateStagingReceipt } = require(validatorPath);
   result = validateStagingReceipt({
     receiptBytes,
     approvalBytes,
     rehearsalManifestBytes,
+    applicationConfigBytes,
     imageManifestBytes,
     definitionsManifestBytes,
     definitionsArtifactPath,
     definitionsArtifactBytes,
     cleanupEvidenceBytes,
+    executionContract,
     expectedSha,
   });
 } catch (error) {

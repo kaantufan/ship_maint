@@ -38,6 +38,7 @@ const {
 } = require('./staging-transaction-journal.cjs');
 
 const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
+const MAX_MANAGED_SERVICE_TIMEOUT_MS = 4 * 60 * 60 * 1000;
 const MAX_PROCESS_OUTPUT_BYTES = 64 * 1024;
 const PROCESS_GROUP_TERM_GRACE_MS = 500;
 const PROCESS_GROUP_KILL_GRACE_MS = 2_000;
@@ -135,7 +136,7 @@ function validateGateObservations(definition, observations, context) {
       break;
     case 'forwardFix':
       invariant(observations.failedMigrationSha256 !== observations.repairMigrationSha256
-        && observations.schemaBeforeSha256 === observations.schemaAfterFailureSha256
+        && observations.schemaBeforeSha256 !== observations.schemaAfterFailureSha256
         && observations.schemaAfterRepairSha256 !== observations.schemaAfterFailureSha256
         && observations.failedMigrationCount === 1 && observations.pendingMigrationCount === 0,
       'forward-fix migration observations are not semantic PASS');
@@ -180,7 +181,10 @@ function validateGateObservations(definition, observations, context) {
         && observations.sentryProjectSha256 === expected.sentryProjectSha256
         && observations.environmentSha256 === expected.environmentSha256
         && observations.sourceMapReadbackSha256 === expected.hiddenSourceMapSetSha256
-        && observations.deliveredEventCount > 0 && observations.productionProjectMatchCount === 0,
+        && observations.uploadedFileCount > 0
+        && observations.deliveredEventCount > 0
+        && observations.issueResidualCount === 0
+        && observations.productionProjectMatchCount === 0,
       'Sentry observations are not semantic PASS');
       break;
     case 'cloudflareWaf':
@@ -621,7 +625,10 @@ function spawnAdapter(options) {
     scriptPath = null,
     timeoutMs = DEFAULT_TIMEOUT_MS,
   } = options;
-  invariant(Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= DEFAULT_TIMEOUT_MS, 'adapter timeout is invalid');
+  const timeoutLimit = options.managedService === true
+    ? MAX_MANAGED_SERVICE_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
+  invariant(Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= timeoutLimit,
+    'adapter timeout is invalid');
   let args = options.arguments || fixedAdapterArguments(options);
   let spawnedExecutable = runtimeExecutablePath || executablePath;
   if (runtimeExecutablePath) {
@@ -649,7 +656,8 @@ function spawnAdapter(options) {
     ];
   }
   invariant(Array.isArray(args) && args.every((entry) => typeof entry === 'string' && !entry.includes('\0')), 'fixed executable argv is invalid');
-  return new Promise((resolve, reject) => {
+  let cancelAdapter = null;
+  const completion = new Promise((resolve, reject) => {
     if (!options.allowDuringInterruption) assertNotInterrupted();
     const child = spawn(spawnedExecutable, args, {
       cwd: '/',
@@ -694,6 +702,22 @@ function spawnAdapter(options) {
     let exitStatus = null;
     let exitSignal = null;
     let drainPromise;
+    cancelAdapter = (reason = new GuardError('adapter execution was cancelled')) => {
+      spawnFailure ||= reason instanceof Error ? reason : new GuardError('adapter execution was cancelled');
+      try {
+        if (record.stableLeader && record.leaderIdentitySha256) {
+          commandStableBootstrap(record, 'DRAIN');
+          scheduleForcedProcessGroupKill(record);
+        } else if (record.stableLeader) {
+          child.stdin.destroy();
+        } else {
+          signalProcessGroup(record, 'SIGTERM');
+          scheduleForcedProcessGroupKill(record);
+        }
+      } catch {
+        if (record.stableLeader) child.stdin.destroy();
+      }
+    };
     const assertMutationReleaseAllowed = () => {
       if (!options.allowDuringInterruption) assertNotInterrupted();
       invariant(!timedOut && !overflowed && !spawnFailure && !record.controlFailure,
@@ -884,6 +908,16 @@ function spawnAdapter(options) {
       }
     });
   });
+  Object.defineProperty(completion, 'cancel', {
+    configurable: false,
+    enumerable: false,
+    writable: false,
+    value: (reason) => {
+      invariant(typeof cancelAdapter === 'function', 'adapter cancellation handle is unavailable');
+      cancelAdapter(reason);
+    },
+  });
+  return completion;
 }
 
 function fixedLifecycleArguments(contract, phase) {
@@ -900,6 +934,168 @@ function fixedLifecycleArguments(contract, phase) {
     '--lifecycle-executable-sha256', contract.lifecycle.executable.sha256,
     '--lifecycle-config-sha256', contract.lifecycle.config.sha256,
   ];
+}
+
+function fixedConnectorArguments(contract) {
+  return [
+    '--run-id', contract.manifest.value.run.id,
+    '--source-sha', contract.manifest.value.source.sha,
+    '--rehearsal-manifest-sha256', contract.manifest.sha256,
+    '--target-sha256', contract.targetSha256,
+    '--rehearsal-manifest', contract.manifest.path,
+    '--journal', contract.lifecycle.journalPath,
+    '--supervisor-executable-sha256', contract.runtime.connectorSupervisor.sha256,
+  ];
+}
+
+function validateConnectorReady(contract) {
+  const connector = contract.runtime.executionConfig.value.cloudflaredConnector;
+  const binding = readBoundFile(connector.readyFilePath, {
+    label: 'cloudflared readiness artifact', maxBytes: 64 * 1024, mode: 0o600,
+  });
+  const value = parseCanonicalJson(binding, 'cloudflared readiness artifact');
+  invariant(hasExactKeys(value, [
+    'schemaVersion', 'scope', 'runId', 'sourceSha', 'targetSha256', 'tunnelId',
+    'hostname', 'origin', 'metricsPort', 'metricsSha256', 'publicHealthSha256',
+  ]) && value.schemaVersion === 1 && value.scope === 'neryth-cloudflared-connector-ready'
+    && value.runId === contract.manifest.value.run.id
+    && value.sourceSha === contract.manifest.value.source.sha
+    && value.targetSha256 === contract.targetSha256
+    && value.tunnelId === connector.tunnelId && value.hostname === connector.hostname
+    && value.origin === connector.origin && value.metricsPort === connector.metricsPort
+    && /^[0-9a-f]{64}$/.test(value.metricsSha256)
+    && /^[0-9a-f]{64}$/.test(value.publicHealthSha256),
+  'cloudflared readiness artifact binding is invalid');
+  return Object.freeze({ ...binding, value });
+}
+
+function isPendingConnectorReadiness(error, readyFilePath) {
+  return error instanceof BlockedExternalInputError
+    && error.message === 'cloudflared readiness artifact is missing'
+    && !fs.existsSync(readyFilePath);
+}
+
+function startCloudflaredConnector(contract, journalController) {
+  const connector = contract.runtime.executionConfig.value.cloudflaredConnector;
+  reattestBoundFile(contract.runtime.connectorSupervisor);
+  reattestBoundFile(contract.runtime.tools.cloudflared);
+  const terminalState = { settled: false, result: null, error: null };
+  const terminalPromise = spawnAdapter({
+    executablePath: contract.runtime.connectorSupervisor.path,
+    runtimeExecutablePath: contract.runtime.node.path,
+    scriptPath: contract.runtime.connectorSupervisor.path,
+    arguments: fixedConnectorArguments(contract),
+    timeoutMs: connector.maxLifetimeSeconds * 1_000,
+    managedService: true,
+    mutationLease: true,
+    psBinding: contract.runtime.tools.ps,
+    bootstrapExecutableSha256: contract.runtime.sharedCore.sha256,
+    journalController,
+    adapterExecutableSha256: contract.runtime.connectorSupervisor.sha256,
+  });
+  terminalPromise.then((result) => {
+    terminalState.settled = true; terminalState.result = result;
+  }, (error) => {
+    terminalState.settled = true; terminalState.error = error;
+  });
+  const lease = {
+    ready: null,
+    terminalPromise,
+    terminalState,
+    pgid: null,
+    startupError: null,
+    readinessPromise: null,
+  };
+  lease.readinessPromise = (async () => {
+    const deadline = Date.now() + 150_000;
+    while (Date.now() <= deadline) {
+      if (terminalState.error) throw terminalState.error;
+      if (terminalState.result) {
+        throw new GuardError(`cloudflared supervisor exited before readiness (status=${terminalState.result.status})`);
+      }
+      try {
+        const ready = validateConnectorReady(contract);
+        journalController.binding = journalController.reload();
+        const groups = journalController.binding.value.resources.processGroups.filter((entry) => (
+          entry.adapterExecutableSha256 === contract.runtime.connectorSupervisor.sha256
+        ));
+        invariant(groups.length === 1,
+          `cloudflared supervisor process-group lease is not exact (count=${groups.length})`);
+        reattestBoundFile(contract.runtime.connectorSupervisor);
+        reattestBoundFile(contract.runtime.tools.cloudflared);
+        lease.ready = ready;
+        lease.pgid = groups[0].pgid;
+        return lease;
+      } catch (error) {
+        if (!isPendingConnectorReadiness(error, connector.readyFilePath)) throw error;
+      }
+      await delay(250);
+    }
+    throw new GuardError('cloudflared supervisor readiness artifact was not published within its bound deadline');
+  })().catch(async (error) => {
+    lease.startupError = error;
+    terminalPromise.cancel(error);
+    await Promise.allSettled([terminalPromise]);
+    throw error;
+  });
+  return Object.seal(lease);
+}
+
+function assertConnectorAlive(connector) {
+  invariant(connector && !connector.terminalState.settled,
+    'cloudflared connector exited while staging gates were active');
+}
+
+async function stopCloudflaredConnector(contract, connector) {
+  if (!connector) return null;
+  if (connector.startupError) {
+    connector.terminalPromise.cancel(connector.startupError);
+    await Promise.allSettled([connector.terminalPromise]);
+    return null;
+  }
+  const record = ACTIVE_ADAPTER_GROUPS.get(connector.pgid);
+  if (record) {
+    invariant(record.journalEntry?.adapterExecutableSha256 === contract.runtime.connectorSupervisor.sha256,
+      'cloudflared supervisor process-group identity changed before drain');
+    commandStableBootstrap(record, 'DRAIN');
+  }
+  const result = await connector.terminalPromise;
+  invariant(!result.timedOut && result.status === 0 && result.signal === null && result.stderr === '',
+    'cloudflared supervisor did not shut down cleanly');
+  let value;
+  try { value = JSON.parse(result.stdout); } catch {
+    throw new GuardError('cloudflared supervisor result JSON is invalid');
+  }
+  invariant(Buffer.from(result.stdout).equals(canonicalBytes(value))
+    && hasExactKeys(value, [
+      'schemaVersion', 'scope', 'status', 'runId', 'sourceSha', 'targetSha256',
+      'metricsSha256', 'publicHealthSha256',
+    ]) && value.schemaVersion === 1 && value.scope === 'neryth-cloudflared-supervisor-result'
+    && value.status === 'PASS' && value.runId === contract.manifest.value.run.id
+    && value.sourceSha === contract.manifest.value.source.sha
+    && value.targetSha256 === contract.targetSha256
+    && value.metricsSha256 === connector.ready.value.metricsSha256
+    && value.publicHealthSha256 === connector.ready.value.publicHealthSha256,
+  'cloudflared supervisor result binding is invalid');
+  const runtimeConnector = contract.runtime.executionConfig.value.cloudflaredConnector;
+  assertPathAbsent(runtimeConnector.tokenFilePath, 'retired cloudflared token');
+  assertPathAbsent(runtimeConnector.readyFilePath, 'retired cloudflared readiness artifact');
+  return value;
+}
+
+async function raceAdapterWithConnector(adapterPromise, connector, gate) {
+  const connectorFailure = connector.terminalPromise.then((terminal) => {
+    throw new GuardError(`cloudflared connector exited during ${gate} (status=${terminal.status})`);
+  }, (error) => {
+    throw new GuardError(`cloudflared connector failed during ${gate}: ${error.message}`);
+  });
+  try {
+    return await Promise.race([adapterPromise, connectorFailure]);
+  } catch (error) {
+    adapterPromise.cancel(error);
+    await Promise.allSettled([adapterPromise]);
+    throw error;
+  }
 }
 
 function lifecycleContext(contract, phase) {
@@ -1278,11 +1474,13 @@ function buildReceipt({ contract, evidence, cleanupEvidence, startedAt, complete
     receiptBytes: bytes,
     approvalBytes: contract.approval.bytes,
     rehearsalManifestBytes: contract.manifest.bytes,
+    applicationConfigBytes: contract.runtime.applicationConfig.bytes,
     imageManifestBytes: contract.image.bytes,
     definitionsManifestBytes: contract.image.definitions.bytes,
     definitionsArtifactPath: contract.image.definitionsArtifact.path,
     definitionsArtifactBytes: contract.image.definitionsArtifact.bytes,
     cleanupEvidenceBytes: cleanupEvidence.bytes,
+    executionContract: contract,
     expectedSha: receipt.sourceSha,
     nowMs: Date.parse(completedAt),
   });
@@ -1328,6 +1526,7 @@ async function preflightRun({
     runId,
     expectedSharedCorePath: fs.realpathSync.native(__filename),
     expectedCoreDependencyPaths: ACTIVE_CORE_DEPENDENCY_PATHS,
+    expectedAllowedSignersPath: '/private/etc/neryth/staging-gate/allowed_signers',
     environment,
   });
   assertGitState(projectRoot, expectedSha, contract.runtime.tools.git);
@@ -1362,6 +1561,7 @@ async function executeRun(options) {
     runId: options.runId,
     expectedSharedCorePath: fs.realpathSync.native(__filename),
     expectedCoreDependencyPaths: ACTIVE_CORE_DEPENDENCY_PATHS,
+    expectedAllowedSignersPath: '/private/etc/neryth/staging-gate/allowed_signers',
     recoveryOnly: true,
     environment: options.environment,
   });
@@ -1378,12 +1578,16 @@ async function executeRun(options) {
 
   let executionFailure = null;
   let transactionJournal = null;
+  let connectorLease = null;
   const journalController = createJournalController(contract);
   try {
     journalController.binding = await provisionStagingTransaction(contract, (binding) => {
       transactionJournal = binding;
       journalController.binding = binding;
     });
+    connectorLease = startCloudflaredConnector(contract, journalController);
+    await connectorLease.readinessPromise;
+    assertConnectorAlive(connectorLease);
     for (let index = 0; index < contract.adapters.length; index += 1) {
     assertNotInterrupted();
     const adapter = contract.adapters[index];
@@ -1393,7 +1597,8 @@ async function executeRun(options) {
     reattestBoundFile(adapter.config);
     for (const dependency of adapter.dependencies) reattestBoundFile(dependency);
     reattestBoundFile(contract.runtime.node);
-    const result = await spawnAdapter({
+    assertConnectorAlive(connectorLease);
+    const adapterPromise = spawnAdapter({
       executablePath: adapter.executable.path,
       runtimeExecutablePath: contract.runtime.node.path,
       scriptPath: adapter.executable.path,
@@ -1417,6 +1622,8 @@ async function executeRun(options) {
       bootstrapExecutableSha256: contract.runtime.sharedCore.sha256,
       journalController,
     });
+    const result = await raceAdapterWithConnector(adapterPromise, connectorLease, definition.slug);
+    assertConnectorAlive(connectorLease);
     reattestBoundFile(adapter.executable);
     reattestBoundFile(adapter.config);
     for (const dependency of adapter.dependencies) reattestBoundFile(dependency);
@@ -1446,11 +1653,19 @@ async function executeRun(options) {
     executionFailure = error;
   }
   let cleanupEvidence;
+  let connectorCleanupError = null;
   try {
+    if (connectorLease) {
+      try { await stopCloudflaredConnector(contract, connectorLease); } catch (error) {
+        connectorCleanupError = error;
+      }
+      connectorLease = null;
+    }
     if (transactionJournal) {
       cleanupEvidence = await finalizeStagingTransaction(contract, { allowDuringInterruption: executionFailure !== null || INTERRUPTED_SIGNAL !== null });
       assertGlobalEphemeralResourcesZero(cleanupEvidence);
     }
+    if (connectorCleanupError) throw connectorCleanupError;
   } catch (cleanupError) {
     if (executionFailure) {
       throw new GuardError(`${executionFailure.message}; lifecycle cleanup also failed closed: ${cleanupError.message}`);
@@ -1560,6 +1775,7 @@ module.exports = {
   fixedLifecycleArguments,
   finalizeStagingTransaction,
   installSignalGuards,
+  isPendingConnectorReadiness,
   main,
   parseArguments,
   preflightRun,
@@ -1569,6 +1785,7 @@ module.exports = {
   rejectForbiddenFields,
   recoverStagingTransaction,
   requestInterruption,
+  raceAdapterWithConnector,
   signReceiptBytes,
   spawnAdapter,
   validateAdapterEvidence,

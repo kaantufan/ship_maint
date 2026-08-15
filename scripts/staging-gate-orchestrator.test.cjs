@@ -24,6 +24,35 @@ function writeCanonical(file, value, mode = 0o600) {
   return { bytes, sha256: sha256(bytes) };
 }
 
+function credentialToken(input, seed) {
+  if (input === 'r2SecretAccessKeyCredential') return sha256(Buffer.from(seed)).repeat(2);
+  if (input === 'sentryIngestCredential') return sha256(Buffer.from(seed));
+  if (input === 'scannerWriterCredential') return `ScannerFixture${sha256(Buffer.from(seed)).slice(0, 48)}`;
+  if (input === 'rotationCurrentCredential' || input === 'rotationReplacementCredential') return `EmailCorrelationSecret${sha256(Buffer.from(seed))}`;
+  if (input.endsWith('Credential') && /(sendgrid|openai|sentry|cloudflare|Smtp)/i.test(input)) return `ProviderBearer${sha256(Buffer.from(seed))}`;
+  return `RoleSecret${sha256(Buffer.from(seed)).slice(0, 48)}`;
+}
+
+function signedWorkloadJwt(input, { runId, fixtures, authorization }) {
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({
+    userId: fixtures.adminUserId,
+    email: authorization.email,
+    role: authorization.role,
+    companyId: fixtures.companyId,
+    type: 'user',
+    authzVersion: authorization.authzVersion,
+    securityVersion: authorization.securityVersion,
+    jti: sha256(Buffer.from(`${runId}\0${input}`)),
+    iat: Date.parse(authorization.createdAt) / 1000,
+    exp: (Date.parse(authorization.createdAt) / 1000) + 900,
+  })).toString('base64url');
+  const deployment = credentialToken('deploymentCredential', 'failed-deploy:deploymentCredential');
+  const signature = crypto.createHmac('sha256', deployment)
+    .update(`${header}.${payload}`, 'ascii').digest('base64url');
+  return `${header}.${payload}.${signature}`;
+}
+
 function adapterSourceTemplate({
   definition,
   callLog,
@@ -43,7 +72,7 @@ function adapterSource(options) {
   return adapterSourceTemplate(options)
     .replace(
       'const config=JSON.parse(configBytes);\n',
-      `const config=JSON.parse(configBytes);\nconst inputKeys=${inputKeys};\nconst credentialClasses=${credentialClasses};\nconst imageBytes=fs.readFileSync(manifest.image.manifestPath);\nconst imageValue=JSON.parse(imageBytes);\nconst policyBytes=fs.readFileSync(manifest.credentialPolicy.path);\nconst infrastructureBytes=fs.readFileSync(manifest.runtime.infrastructure.path);\nconst infrastructure=JSON.parse(infrastructureBytes);\nconst definitionsBytes=fs.readFileSync(imageValue.definitions.manifestPath);\nconst definitionsValue=JSON.parse(definitionsBytes);\nconst definitionsArtifactBytes=fs.readFileSync(definitionsValue.definitionsArtifactPath);\nconst sourceMapsBytes=fs.readFileSync(imageValue.sourceMaps.manifestPath);\nconst sourceMapsValue=JSON.parse(sourceMapsBytes);\nconst sourceMapBundleBytes=fs.readFileSync(sourceMapsValue.bundlePath);\nconst services=['api','frontend','postgres','redis','clamav','faultProxy'];\nconst infrastructureValid=hash(infrastructureBytes)===manifest.runtime.infrastructure.sha256&&infrastructure.runId===argv[5]&&infrastructure.sourceSha===argv[7]&&infrastructure.targetSha256===argv[19]&&infrastructure.compositionDriver==='docker-cli-primitives'&&Object.keys(infrastructure.services).join('\\0')===services.join('\\0')&&services.every((role)=>infrastructure.services[role].host==='127.0.0.1'&&Number.isSafeInteger(infrastructure.services[role].port)&&infrastructure.services[role].protocol==='tcp');\nconst artifactsValid=hash(definitionsBytes)===imageValue.definitions.manifestSha256&&hash(definitionsArtifactBytes)===definitionsValue.definitionsArtifactSha256&&definitionsValue.definitionsDigest==='sha256:'+definitionsValue.definitionsArtifactSha256&&hash(sourceMapsBytes)===imageValue.sourceMaps.manifestSha256&&hash(sourceMapBundleBytes)===sourceMapsValue.bundleSha256&&sourceMapsValue.hiddenSourceMapSha256===sourceMapsValue.bundleSha256;\nconst inputsValid=config.inputs&&Object.keys(config.inputs).join('\\0')===inputKeys.join('\\0')&&inputKeys.every((key)=>{const binding=config.inputs[key];if(!binding||Object.keys(binding).join('\\0')!=='path\\0sha256')return false;const bytes=fs.readFileSync(binding.path);let value;try{value=JSON.parse(bytes);}catch{return false;}return hash(bytes)===binding.sha256&&bytes.equals(canonical(value))&&Object.keys(value).join('\\0')==='schemaVersion\\0scope\\0runId\\0gate\\0input\\0targetSha256\\0credentialClass\\0secretMaterialBase64'&&value.schemaVersion===2&&value.scope==='neryth-production-like-staging-credential-secret'&&value.runId===argv[5]&&value.gate===argv[3]&&value.input===key&&value.targetSha256===argv[19]&&value.credentialClass===credentialClasses[key]&&typeof value.secretMaterialBase64==='string';});\n`,
+      `const config=JSON.parse(configBytes);\nconst inputKeys=${inputKeys};\nconst credentialClasses=${credentialClasses};\nconst imageBytes=fs.readFileSync(manifest.image.manifestPath);\nconst imageValue=JSON.parse(imageBytes);\nconst policyBytes=fs.readFileSync(manifest.credentialPolicy.path);\nconst infrastructureBytes=fs.readFileSync(manifest.runtime.infrastructure.path);\nconst infrastructure=JSON.parse(infrastructureBytes);\nconst applicationConfigBytes=fs.readFileSync(manifest.runtime.applicationConfig.path);\nconst applicationConfig=JSON.parse(applicationConfigBytes);\nconst definitionsBytes=fs.readFileSync(imageValue.definitions.manifestPath);\nconst definitionsValue=JSON.parse(definitionsBytes);\nconst definitionsArtifactBytes=fs.readFileSync(definitionsValue.definitionsArtifactPath);\nconst sourceMapsBytes=fs.readFileSync(imageValue.sourceMaps.manifestPath);\nconst sourceMapsValue=JSON.parse(sourceMapsBytes);\nconst sourceMapBundleBytes=fs.readFileSync(sourceMapsValue.sourceMapArtifact.path);\nconst services=['api','frontend','postgres','redis','clamav','faultProxy'];\nconst infrastructureValid=hash(infrastructureBytes)===manifest.runtime.infrastructure.sha256&&hash(applicationConfigBytes)===manifest.runtime.applicationConfig.sha256&&applicationConfig.runId===argv[5]&&applicationConfig.sourceSha===argv[7]&&applicationConfig.targetSha256===argv[19]&&infrastructure.runId===argv[5]&&infrastructure.sourceSha===argv[7]&&infrastructure.targetSha256===argv[19]&&infrastructure.compositionDriver==='docker-cli-primitives'&&Object.keys(infrastructure.services).join('\\0')===services.join('\\0')&&services.every((role)=>infrastructure.services[role].host==='127.0.0.1'&&Number.isSafeInteger(infrastructure.services[role].port)&&infrastructure.services[role].protocol==='tcp');\nconst artifactsValid=hash(definitionsBytes)===imageValue.definitions.manifestSha256&&hash(definitionsArtifactBytes)===definitionsValue.definitionsArtifactSha256&&definitionsValue.definitionsDigest==='sha256:'+definitionsValue.definitionsArtifactSha256&&hash(sourceMapsBytes)===imageValue.sourceMaps.manifestSha256&&hash(sourceMapBundleBytes)===sourceMapsValue.sourceMapArtifact.sha256&&sourceMapsValue.hiddenSourceMapSetSha256===JSON.parse(sourceMapBundleBytes).hiddenSourceMapSetSha256;\nconst inputsValid=config.inputs&&Object.keys(config.inputs).join('\\0')===inputKeys.join('\\0')&&inputKeys.every((key)=>{const binding=config.inputs[key];if(!binding||Object.keys(binding).join('\\0')!=='path\\0sha256')return false;const bytes=fs.readFileSync(binding.path);let value;try{value=JSON.parse(bytes);}catch{return false;}return hash(bytes)===binding.sha256&&bytes.equals(canonical(value))&&Object.keys(value).join('\\0')==='schemaVersion\\0scope\\0runId\\0gate\\0input\\0targetSha256\\0credentialClass\\0secretMaterialBase64'&&value.schemaVersion===2&&value.scope==='neryth-production-like-staging-credential-secret'&&value.runId===argv[5]&&value.gate===argv[3]&&value.input===key&&value.targetSha256===argv[19]&&value.credentialClass===credentialClasses[key]&&typeof value.secretMaterialBase64==='string';});\n`,
     )
     .replace(
       'if(!manifestBytes.equals(canonical(manifest))',
@@ -60,6 +89,10 @@ function adapterSource(options) {
     .replace(
       "&&typeof value.secretMaterialBase64==='string';});",
       "&&typeof value.secretMaterialBase64==='string'&&(()=>{if(!/^[A-Za-z0-9+/]+={0,2}$/.test(value.secretMaterialBase64))return false;const decoded=Buffer.from(value.secretMaterialBase64,'base64');if(decoded.toString('base64')!==value.secretMaterialBase64)return false;const text=decoded.toString('ascii');const denied=new Set(['active','previous','overlap'].flatMap((setName)=>policyValue.roles[key][setName]));if(denied.has(hash(decoded)))return false;if(value.credentialClass==='provider-bearer')return decoded.length>=32&&decoded.length<=4096&&/^[A-Za-z0-9._~+\\/-]+={0,2}$/.test(text);if(value.credentialClass==='scanner-fixture-login-password')return decoded.length>=32&&decoded.length<=128&&/^[A-Za-z0-9]+$/.test(text);if(value.credentialClass==='r2-secret-access-key')return decoded.length>=32&&decoded.length<=128&&((decoded.length===64&&/^[0-9a-f]{64}$/.test(text))||/^[A-Za-z0-9+/]+={0,2}$/.test(text));if(value.credentialClass==='email-correlation-secret')return decoded.length>=64&&decoded.length<=512&&/^[A-Za-z0-9._~+\\/-]+={0,2}$/.test(text);return decoded.length>=32&&decoded.length<=128&&/^[A-Za-z0-9._~-]+$/.test(text);})();});",
+    )
+    .replace(
+      "if(value.credentialClass==='provider-bearer')",
+      "if(value.credentialClass==='staging-user-jwt')return decoded.length>=128&&decoded.length<=4096&&/^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/.test(text);if(value.credentialClass==='provider-bearer')",
     )
     .replace('||!infrastructureValid||', '||!dependencyValid||!infrastructureValid||')
     .replace(
@@ -86,9 +119,17 @@ function adapterSource(options) {
       "mailDeliveryReadbackSha256:H('mail-delivery')",
       "mailRestoredRouteReadbackSha256:H('mail-route')",
     )
+    .replace(
+      "schemaAfterFailureSha256:H('schema-before')",
+      "schemaAfterFailureSha256:H('schema-failed')",
+    )
     .replaceAll('maps.hiddenSourceMapSha256', 'maps.hiddenSourceMapSetSha256')
     .replace(
-      'sourceMapsValue.hiddenSourceMapSha256===sourceMapsValue.bundleSha256',
+      'sourceMapReadbackSha256:maps.hiddenSourceMapSetSha256,deliveredEventCount:1',
+      "sourceMapReadbackSha256:maps.hiddenSourceMapSetSha256,uploadedFileCount:2,symbolicatedFrameSha256:H('symbolicated-frame'),deliveredEventCount:1,issueResidualCount:0",
+    )
+    .replace(
+      'sourceMapsValue.hiddenSourceMapSetSha256===JSON.parse(sourceMapBundleBytes).hiddenSourceMapSetSha256',
       'sourceMapsValue.frontendImageDigest===imageValue.images.frontend&&sourceMapsValue.servedJsSetSha256===imageValue.sourceMaps.servedJsSha256&&/^[0-9a-f]{64}$/.test(sourceMapsValue.hiddenSourceMapSetSha256)&&sourceMapsValue.mapsExcludedFromImage===true',
     )
     .replace(
@@ -106,11 +147,15 @@ function lifecycleSource(callLog) {
   return source
     .replace(
       "const phase=argv[1];\n",
-      "const manifestBytes=fs.readFileSync(argv[11]);\nconst configBytes=fs.readFileSync(argv[17]);\nlet manifest,config;try{manifest=JSON.parse(manifestBytes);config=JSON.parse(configBytes);}catch{process.exit(66);}\nconst dependenciesValid=manifest.lifecycle.dependencies.every((binding)=>hash(fs.readFileSync(binding.path))===binding.sha256);\nif(!dependenciesValid||hash(fs.readFileSync(__filename))!==argv[19]||hash(manifestBytes)!==argv[7]||hash(configBytes)!==argv[21]||!manifestBytes.equals(canonical(manifest))||!configBytes.equals(canonical(config))||config.runId!==argv[3]||config.sourceSha!==argv[5]||config.targetSha256!==argv[9])process.exit(66);\nconst phase=argv[1];\n",
+      "const manifestBytes=fs.readFileSync(argv[11]);\nconst configBytes=fs.readFileSync(argv[17]);\nlet manifest,config,executionConfig;try{manifest=JSON.parse(manifestBytes);config=JSON.parse(configBytes);executionConfig=JSON.parse(fs.readFileSync(manifest.runtime.executionConfig.path));}catch{process.exit(66);}\nconst dependenciesValid=manifest.lifecycle.dependencies.every((binding)=>hash(fs.readFileSync(binding.path))===binding.sha256);\nif(!dependenciesValid||hash(fs.readFileSync(__filename))!==argv[19]||hash(manifestBytes)!==argv[7]||hash(configBytes)!==argv[21]||!manifestBytes.equals(canonical(manifest))||!configBytes.equals(canonical(config))||config.runId!==argv[3]||config.sourceSha!==argv[5]||config.targetSha256!==argv[9])process.exit(66);\nconst phase=argv[1];\n",
     )
     .replace(
       `fs.appendFileSync(${JSON.stringify(callLog)},'lifecycle:'+phase+'\\n');`,
       `if(phase!=='preflight')fs.appendFileSync(${JSON.stringify(callLog)},'lifecycle:'+phase+'\\n');`,
+    )
+    .replace(
+      "if(phase==='recover'||phase==='finalize'){const journal=",
+      "if(phase==='recover'||phase==='finalize'){for(const file of [executionConfig.cloudflaredConnector.readyFilePath,executionConfig.cloudflaredConnector.tokenFilePath]){try{fs.unlinkSync(file);}catch(error){if(error.code!=='ENOENT')throw error;}}const journal=",
     )
     .replace(
       "journal.phase='finalized';journal.status='cleanup-verified';journal.resources={localObjects:[],remoteObjects:[],productFixtures:[],processGroups:[]};",
@@ -139,6 +184,7 @@ function fixture(t, options = {}) {
   const scripts = path.join(repo, 'scripts');
   const lib = path.join(scripts, 'lib');
   const testBin = path.join(root, 'test-bin');
+  const fixtureAllowedSignersPath = path.join(root, 'external', 'allowed_signers');
   fs.mkdirSync(lib, { recursive: true, mode: 0o700 });
   fs.mkdirSync(testBin, { mode: 0o700 });
   const nodeCandidate = path.join(testBin, 'node-22.13.0');
@@ -160,7 +206,14 @@ function fixture(t, options = {}) {
       bytes = Buffer.from(bytes.toString('utf8')
         .replace("NODE_BIN='/opt/neryth/bin/node-22.13.0'", `NODE_BIN='${nodeCandidate}'`)
         .replace("NODE_DIGEST_FILE='/opt/neryth/bin/node-22.13.0.sha256'", `NODE_DIGEST_FILE='${nodeDigestFile}'`)
+        .replace("TRUSTED_STAGING_ENGINE_ROOT='/opt/neryth/staging-gate'", `TRUSTED_STAGING_ENGINE_ROOT='${scripts}'`)
         .replace('NODE_OWNER_UID=0', `NODE_OWNER_UID=${process.getuid()}`));
+    }
+    if (relative === 'scripts/lib/staging-adapter-runtime.cjs') {
+      bytes = Buffer.from(bytes.toString('utf8').replaceAll(
+        '/private/etc/neryth/staging-gate/allowed_signers',
+        fixtureAllowedSignersPath,
+      ));
     }
     fs.writeFileSync(destination, bytes);
     fs.chmodSync(destination, relative.endsWith('.sh') ? 0o755 : 0o644);
@@ -189,10 +242,43 @@ function fixture(t, options = {}) {
   fs.writeFileSync(definitionsArtifactPath, Buffer.from('fresh-clamav-definitions-fixture'), { mode: 0o600 });
   fs.chmodSync(definitionsArtifactPath, 0o600);
   const definitionsArtifactSha256 = sha256(fs.readFileSync(definitionsArtifactPath));
-  const sourceMapBundlePath = path.join(external, 'hidden-source-map.bundle');
-  fs.writeFileSync(sourceMapBundlePath, Buffer.from('hidden-source-map-fixture'), { mode: 0o600 });
-  fs.chmodSync(sourceMapBundlePath, 0o600);
-  const sourceMapBundleSha256 = sha256(fs.readFileSync(sourceMapBundlePath));
+  const minifiedName = '~/assets/index.js';
+  const sourceMapName = `${minifiedName}.map`;
+  const minifiedBytes = Buffer.from('function nerythStagingProbe(){throw new Error("staging-probe")}\n');
+  const sourceMapBytes = Buffer.from(`${JSON.stringify({
+    version: 3,
+    file: 'index.js',
+    sources: ['src/staging-probe.ts'],
+    sourcesContent: ['export function nerythStagingProbe(){ throw new Error("staging-probe"); }'],
+    names: ['nerythStagingProbe'],
+    mappings: 'AAAA,SAASA,kBAAkB,CAAC,CAAC,MAAM,IAAIC,KAAK,CAAC,eAAe,CAAC,CAAC',
+  })}\n`);
+  const servedJsSha256 = sha256(Buffer.from(`${JSON.stringify([[minifiedName, sha256(minifiedBytes)]])}\n`));
+  const hiddenSourceMapSetSha256 = sha256(Buffer.from(`${JSON.stringify([[sourceMapName, sha256(sourceMapBytes)]])}\n`));
+  const sourceMapBundlePath = path.join(external, 'source-map-artifact.json');
+  const sourceMapArtifact = writeCanonical(sourceMapBundlePath, {
+    schemaVersion: 2,
+    sourceSha: expectedSha,
+    servedJsSetSha256: servedJsSha256,
+    hiddenSourceMapSetSha256,
+    files: [{
+      minifiedName,
+      minifiedSha256: sha256(minifiedBytes),
+      minifiedBytesBase64: minifiedBytes.toString('base64'),
+      sourceMapName,
+      sourceMapSha256: sha256(sourceMapBytes),
+      sourceMapBytesBase64: sourceMapBytes.toString('base64'),
+      probe: {
+        minifiedLine: 1,
+        minifiedColumn: 30,
+        originalSource: 'src/staging-probe.ts',
+        originalLine: 1,
+        originalColumn: 0,
+        originalFunction: 'nerythStagingProbe',
+      },
+    }],
+  });
+  const sourceMapBundleSha256 = sourceMapArtifact.sha256;
   const imageDigests = {
     backend: `sha256:${'a'.repeat(64)}`,
     frontend: `sha256:${'b'.repeat(64)}`,
@@ -211,15 +297,13 @@ function fixture(t, options = {}) {
     definitionsDigest,
     capturedAt: new Date(Math.floor(Date.now() / 1000) * 1000).toISOString().replace('.000Z', 'Z'),
   });
-  const servedJsSha256 = '3'.repeat(64);
   const sourceMaps = writeCanonical(sourceMapsManifestPath, {
-    schemaVersion: 2,
+    schemaVersion: 3,
     sourceSha: expectedSha,
     frontendImageDigest: imageDigests.frontend,
     servedJsSetSha256: servedJsSha256,
-    hiddenSourceMapSetSha256: '4'.repeat(64),
-    bundlePath: sourceMapBundlePath,
-    bundleSha256: sourceMapBundleSha256,
+    hiddenSourceMapSetSha256,
+    sourceMapArtifact: { path: sourceMapBundlePath, sha256: sourceMapBundleSha256 },
     mapsExcludedFromImage: true,
   });
   const image = writeCanonical(imageManifestPath, {
@@ -236,13 +320,16 @@ function fixture(t, options = {}) {
   });
   const callLog = path.join(external, 'adapter-calls.log');
   const processRecordPath = path.join(external, 'adapter-processes.json');
+  const runId = '20260814T010203Z-test';
+  const webhookKeyPair = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const webhookMaterial = webhookKeyPair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
   const target = {
     environment: 'staging',
-    hostname: 'api.staging.example.invalid',
+    hostname: `neryth-staging-${sha256(Buffer.from(runId)).slice(0, 12)}.neryth.com`,
     targetIp: '127.0.0.1',
     stateDirectory,
     composeProject: 'neryth-staging-test',
-    cloudflareParentZone: 'example.invalid',
+    cloudflareParentZone: 'neryth.com',
     cloudflareAccountId: '1'.repeat(32),
     sentryOrganization: 'neryth',
     sentryRegion: 'us',
@@ -250,10 +337,13 @@ function fixture(t, options = {}) {
     sentryProjectId: '4501234567890123',
     externalProviders: {
       mail: {
-        provider: 'cloudflare-email',
-        accountId: '1'.repeat(32),
+        provider: 'sendgrid',
+        parentUsername: 'support.neryth',
+        subuser: 'neryth-staging-gate',
+        subuserId: 123456789,
         senderAddress: 'gate@staging.example.invalid',
         testRecipientAddress: 'receipt@staging.example.invalid',
+        eventWebhookPublicKeySha256: sha256(Buffer.from(webhookMaterial)),
       },
       ai: {
         provider: 'openai',
@@ -278,7 +368,17 @@ function fixture(t, options = {}) {
     },
   };
   const targetSha256 = sha256(Buffer.from(`${JSON.stringify(target)}\n`));
-  const runId = '20260814T010203Z-test';
+  const fixtureIds = {
+    companyId: contract.deterministicFixtureId(runId, 'company'),
+    facilityId: contract.deterministicFixtureId(runId, 'facility'),
+    adminUserId: contract.deterministicFixtureId(runId, 'admin'),
+    systemId: contract.deterministicFixtureId(runId, 'system'),
+    partId: contract.deterministicFixtureId(runId, 'part'),
+    testDocumentId: contract.deterministicFixtureId(runId, 'test-document'),
+    workOrderId: contract.deterministicFixtureId(runId, 'work-order'),
+    maintenanceRecordId: contract.deterministicFixtureId(runId, 'maintenance-record'),
+  };
+  const fixtureAuthorization = contract.deterministicFixtureAuthorization(runId, fixtureIds, target.hostname);
   const adapterDependencyPath = path.join(adaptersDirectory, 'staging-adapter-helper.cjs');
   fs.writeFileSync(adapterDependencyPath, Buffer.from("'use strict';\nmodule.exports = {};\n"), { mode: 0o600 });
   fs.chmodSync(adapterDependencyPath, 0o600);
@@ -300,12 +400,9 @@ function fixture(t, options = {}) {
     const inputs = {};
     for (const inputKey of definition.inputKeys) {
       const inputPath = path.join(adaptersDirectory, `${definition.slug}-${inputKey}-staging.input`);
-      const seed = sha256(Buffer.from(`${definition.slug}:${inputKey}`));
-      let secretMaterial = `Role${seed.slice(0, 60)}`;
-      if (contract.CREDENTIAL_CLASSES[inputKey] === 'provider-bearer') secretMaterial = `sk-${seed}`;
-      if (contract.CREDENTIAL_CLASSES[inputKey] === 'r2-secret-access-key') secretMaterial = seed;
-      if (contract.CREDENTIAL_CLASSES[inputKey] === 'scanner-fixture-login-password') secretMaterial = `Scan${seed.slice(0, 44)}`;
-      if (contract.CREDENTIAL_CLASSES[inputKey] === 'email-correlation-secret') secretMaterial = `EmailCorrelation${seed}`;
+      const secretMaterial = ['workloadAuthorizationCredential', 'providerWorkloadAuthorizationCredential'].includes(inputKey)
+        ? signedWorkloadJwt(inputKey, { runId, fixtures: fixtureIds, authorization: fixtureAuthorization })
+        : credentialToken(inputKey, `${definition.slug}:${inputKey}`);
       const input = writeCanonical(inputPath, {
         schemaVersion: 2,
         scope: contract.CREDENTIAL_SCOPE,
@@ -338,12 +435,16 @@ function fixture(t, options = {}) {
   execFileSync('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', signingKeyPath]);
   fs.chmodSync(signingKeyPath, 0o600);
   const signingBytes = fs.readFileSync(signingKeyPath);
-  const credentialRoles = contract.GATE_DEFINITIONS.flatMap((gate) => gate.inputKeys);
+  const allowedSignersPath = path.join(external, 'allowed_signers');
+  const allowedSignersBytes = Buffer.from(`neryth-staging-gate ${fs.readFileSync(`${signingKeyPath}.pub`, 'utf8').trim()}\n`);
+  fs.writeFileSync(allowedSignersPath, allowedSignersBytes, { mode: 0o600 });
+  fs.chmodSync(allowedSignersPath, 0o600);
+  const credentialRoles = contract.CREDENTIAL_ROLE_KEYS;
   const forbiddenSecretDigestsPath = path.join(external, 'staging-forbidden-secret-digests.json');
   const forbiddenSecretDigests = writeCanonical(
     forbiddenSecretDigestsPath,
     {
-      schemaVersion: 2,
+      schemaVersion: 4,
       scope: contract.CREDENTIAL_POLICY_SCOPE,
       roles: Object.fromEntries(credentialRoles.map((role, index) => [role, {
         active: [sha256(Buffer.from(`production-active-${index}`))],
@@ -358,8 +459,8 @@ function fixture(t, options = {}) {
   fs.chmodSync(compositionPath, 0o700);
   const isolation = {
     provider: 'colima',
-    profile: 'neryth-staging-test',
-    dockerContext: 'colima-neryth-staging-test',
+    profile: 'neryth-staging',
+    dockerContext: 'colima-neryth-staging',
     targetIp: '127.0.0.1',
     vmIdentitySha256: sha256(Buffer.from('fixture-colima-vm')),
   };
@@ -386,24 +487,206 @@ function fixture(t, options = {}) {
         postgres: `${target.composeProject}-postgres`,
         redis: `${target.composeProject}-redis`,
         clamav: `${target.composeProject}-clamav`,
+        uploads: `${target.composeProject}-uploads`,
       },
     },
   });
-  const fakeTools = {};
-  for (const role of ['docker', 'cloudflared', 'colima']) {
-    const toolPath = path.join(adaptersDirectory, role);
-    fs.writeFileSync(toolPath, `#!${process.execPath}\n'use strict';\nprocess.exitCode=0;\n`, { mode: 0o700 });
-    fs.chmodSync(toolPath, 0o700);
-    fakeTools[role] = { path: toolPath, sha256: sha256(fs.readFileSync(toolPath)) };
-  }
+  const applicationConfigPath = path.join(external, 'staging-application-config.json');
+  const applicationConfig = writeCanonical(applicationConfigPath, {
+    schemaVersion: 1,
+    scope: contract.APPLICATION_CONFIG_SCOPE,
+    runId,
+    sourceSha: expectedSha,
+    targetSha256,
+    database: {
+      host: '127.0.0.1', port: 25102, databaseName: 'neryth_staging_test',
+      appUsername: 'neryth_staging_app', ownerUsername: 'neryth_staging_owner',
+      migrationUsername: 'neryth_staging_migration', providerUsername: 'neryth_staging_provider',
+    },
+    redis: { host: '127.0.0.1', port: 25103, database: 7, username: 'neryth-staging-app' },
+    http: { host: '127.0.0.1', apiPort: 25100, frontendPort: 25101 },
+    fixtures: fixtureIds,
+    authorization: fixtureAuthorization,
+    scanner: { writerUsername: 'scanner-staging-writer' },
+    mail: { ...target.externalProviders.mail },
+    turnstile: {
+      siteKey: 'neryth-staging-turnstile-site-key',
+      expectedHostname: target.hostname,
+      expectedAction: 'admin-login',
+      secretSha256: sha256(Buffer.from(credentialToken('turnstileCredential', 'secret-rotation:turnstileCredential'))),
+    },
+  });
+  const privateArtifact = (name, bytes) => {
+    const artifactPath = path.join(external, name);
+    fs.writeFileSync(artifactPath, bytes, { mode: 0o600 });
+    fs.chmodSync(artifactPath, 0o600);
+    return { path: artifactPath, sha256: sha256(bytes) };
+  };
+  const writeExecutable = (name, body = `#!${process.execPath}\n'use strict';\nprocess.exitCode=0;\n`) => {
+    const executablePath = path.join(adaptersDirectory, name);
+    const bytes = Buffer.from(body);
+    fs.writeFileSync(executablePath, bytes, { mode: 0o700 });
+    fs.chmodSync(executablePath, 0o700);
+    return { path: executablePath, sha256: sha256(bytes) };
+  };
+  const failedMigration = privateArtifact('failed-migration.sql', Buffer.from('BEGIN;\nSELECT 1/0;\n'));
+  const repairMigration = privateArtifact('repair-migration.sql', Buffer.from('BEGIN;\nSELECT 1;\nCOMMIT;\n'));
+  const durableWorkload = privateArtifact('durable-workload.json', Buffer.from(`${JSON.stringify([{
+    fileName: 'neryth-staging-redis-probe.txt',
+    fileType: 'text/plain',
+    fileBytesBase64: Buffer.from('neryth staging redis outage queue probe').toString('base64'),
+  }])}\n`));
+  const sendgridWebhookPublicKey = privateArtifact('sendgrid-webhook-public-key.txt', Buffer.from(`${webhookMaterial}\n`));
+  const faultRoutes = {
+    mail: { route: 'neryth-staging-mail', protocol: 'tcp', listenPort: 587, upstreamHost: 'smtp.sendgrid.net', upstreamPort: 587, sni: null },
+    ai: { route: 'neryth-staging-openai', protocol: 'tls-sni', listenPort: 443, upstreamHost: 'api.openai.com', upstreamPort: 443, sni: 'api.openai.com' },
+    storage: { route: 'neryth-staging-storage', protocol: 'tls-sni', listenPort: 443, upstreamHost: `${target.externalProviders.storage.accountId}.r2.cloudflarestorage.com`, upstreamPort: 443, sni: `${target.externalProviders.storage.accountId}.r2.cloudflarestorage.com` },
+    scanner: { route: 'neryth-staging-scanner', protocol: 'tcp', listenPort: 3310, upstreamHost: 'clamav', upstreamPort: 3310, sni: null },
+  };
+  const faultProxyConfig = privateArtifact('fault-proxy.json', Buffer.from(`${JSON.stringify({
+    schemaVersion: 1,
+    interface: 'neryth-fault-proxy-v1',
+    adminPort: 8474,
+    upstreamResolver: { protocol: 'udp', host: '1.1.1.1', port: 53 },
+    routes: faultRoutes,
+  })}\n`));
+  const faultProxyProducer = writeExecutable('fault-proxy-image-producer');
+  const faultProxySource = writeExecutable('fault-proxy-source');
+  const faultProxyDockerfile = privateArtifact('fault-proxy.Dockerfile', Buffer.from(
+    `FROM node:22.13.0-alpine@${contract.FAULT_PROXY_ARM64_BASE_DIGEST}\n`,
+  ));
+  const dockerTool = writeExecutable('docker');
+  const cloudflaredTool = writeExecutable('cloudflared');
+  const faultProxyImageManifestPath = path.join(external, 'fault-proxy-image.json');
+  const faultProxyImageManifest = writeCanonical(faultProxyImageManifestPath, {
+    schemaVersion: 1,
+    scope: 'neryth-staging-fault-proxy-image',
+    sourceSha: expectedSha,
+    platform: 'linux/arm64',
+    baseImageDigest: contract.FAULT_PROXY_ARM64_BASE_DIGEST,
+    imageDigest: imageDigests.faultProxy,
+    sourceSha256: faultProxySource.sha256,
+    dockerfileSha256: faultProxyDockerfile.sha256,
+    dockerClientSha256: dockerTool.sha256,
+    dockerContext: isolation.dockerContext,
+    faultctlPath: '/neryth-faultctl',
+    daemonPath: '/opt/neryth/fault-proxy.cjs',
+  });
+  const connectorSupervisor = writeExecutable('cloudflared-connector-supervisor', `#!${process.execPath}
+'use strict';
+const crypto=require('node:crypto');
+const fs=require('node:fs');
+const argv=process.argv.slice(2);
+const canonical=(value)=>Buffer.from(JSON.stringify(value)+'\\n');
+const hash=(bytes)=>crypto.createHash('sha256').update(bytes).digest('hex');
+if(argv.length!==14||argv[0]!=='--run-id'||argv[2]!=='--source-sha'||argv[4]!=='--rehearsal-manifest-sha256'||argv[6]!=='--target-sha256'||argv[8]!=='--rehearsal-manifest'||argv[10]!=='--journal'||argv[12]!=='--supervisor-executable-sha256')process.exit(65);
+const manifest=JSON.parse(fs.readFileSync(argv[9]));
+const execution=JSON.parse(fs.readFileSync(manifest.runtime.executionConfig.path));
+const connector=execution.cloudflaredConnector;
+const metricsSha256=hash(Buffer.from('cloudflared-ha-ready'));
+const publicHealthSha256=hash(Buffer.from('public-health-ready'));
+fs.writeFileSync(connector.readyFilePath,canonical({schemaVersion:1,scope:'neryth-cloudflared-connector-ready',runId:argv[1],sourceSha:argv[3],targetSha256:argv[7],tunnelId:connector.tunnelId,hostname:connector.hostname,origin:connector.origin,metricsPort:connector.metricsPort,metricsSha256,publicHealthSha256}),{flag:'wx',mode:0o600});
+fs.chmodSync(connector.readyFilePath,0o600);
+process.on('SIGTERM',()=>{for(const file of [connector.readyFilePath,connector.tokenFilePath]){try{fs.unlinkSync(file);}catch(error){if(error.code!=='ENOENT')throw error;}}process.stdout.write(canonical({schemaVersion:1,scope:'neryth-cloudflared-supervisor-result',status:'PASS',runId:argv[1],sourceSha:argv[3],targetSha256:argv[7],metricsSha256,publicHealthSha256}));process.exit(0);});
+setInterval(()=>{},1000);
+`);
+  const executionConfigPath = path.join(external, 'staging-execution-config.json');
+  const executionConfig = writeCanonical(executionConfigPath, {
+    schemaVersion: 2,
+    scope: contract.EXECUTION_CONFIG_SCOPE,
+    runId,
+    sourceSha: expectedSha,
+    targetSha256,
+    executionLocus: { kind: 'host-controller', dockerContext: isolation.dockerContext, targetIp: '127.0.0.1' },
+    persistentBaseline: [
+      { kind: 'colima-profile', identity: isolation.profile, identitySha256: sha256(Buffer.from(isolation.profile)) },
+      { kind: 'provider-account', identity: target.externalProviders.mail.parentUsername, identitySha256: sha256(Buffer.from(target.externalProviders.mail.parentUsername)) },
+    ],
+    faultProxy: {
+      schemaVersion: 1,
+      interface: 'neryth-fault-proxy-v1',
+      adminPort: 8474,
+      upstreamResolver: { protocol: 'udp', host: '1.1.1.1', port: 53 },
+      config: faultProxyConfig,
+      supplyChain: {
+        platform: 'linux/arm64',
+        baseImageDigest: contract.FAULT_PROXY_ARM64_BASE_DIGEST,
+        producer: faultProxyProducer,
+        source: faultProxySource,
+        dockerfile: faultProxyDockerfile,
+        imageManifest: { path: faultProxyImageManifestPath, sha256: faultProxyImageManifest.sha256 },
+      },
+      routes: faultRoutes,
+    },
+    cloudflaredConnector: {
+      schemaVersion: 1,
+      interface: 'neryth-cloudflared-connector-v1',
+      supervisor: connectorSupervisor,
+      tokenFilePath: path.join(stateDirectory, 'cloudflared-token'),
+      readyFilePath: path.join(stateDirectory, 'cloudflared-ready.json'),
+      metricsPort: 60123,
+      maxLifetimeSeconds: 7200,
+      tunnelId: '123e4567-e89b-42d3-a456-426614174000',
+      hostname: target.hostname,
+      origin: 'http://127.0.0.1:25101',
+    },
+    runtimeMounts: {
+      secretsTmpfs: '/run/neryth-staging-secrets',
+      uploadsTarget: '/app/uploads',
+      postgresPasswordTarget: '/run/neryth-staging-secrets/postgres-password',
+      postgresInitTarget: '/run/neryth-staging-secrets/postgres-init.sql',
+      postgresBootstrapPasswordTarget: '/run/neryth-staging-secrets/postgres-bootstrap-password',
+      databaseAppPasswordTarget: '/run/neryth-staging-secrets/database-app-password',
+      migrationPasswordTarget: '/run/neryth-staging-secrets/migration-password',
+      providerDatabasePasswordTarget: '/run/neryth-staging-secrets/provider-database-password',
+      redisConfigTarget: '/run/neryth-staging-secrets/redis.conf',
+      backendEnvironmentTarget: '/run/neryth-staging-secrets/backend.env',
+      frontendConfigTarget: '/run/neryth-staging-secrets/Caddyfile',
+      faultProxyConfigTarget: '/run/neryth-staging-secrets/fault-proxy.json',
+    },
+    gateCapabilities: {
+      backupRestore: { backupArtifactPath: path.join(stateDirectory, 'backup.dump'), restoreDatabaseName: 'neryth_staging_restore' },
+      failedDeploy: { candidateTransactionId: 'neryth-staging-candidate', rollbackTransactionId: 'neryth-staging-rollback', failureInjectionId: 'neryth-staging-failure' },
+      forwardFix: { failedMigration, repairMigration, recoveryDatabaseName: 'neryth_staging_forward_fix' },
+      redisOutage: { workload: durableWorkload, submitPath: '/api/v1/documents/upload/wo', statusPath: '/api/v1/documents' },
+      providerOutage: {
+        faultRoutes: { mail: 'neryth-staging-mail', ai: 'neryth-staging-openai', storage: 'neryth-staging-storage', scanner: 'neryth-staging-scanner' },
+        sendgridWebhookId: '123456789',
+        sendgridWebhookPath: '/api/v1/webhooks/sendgrid',
+        sendgridWebhookEvents: ['bounce', 'deferred', 'delivered', 'dropped', 'processed', 'spam_report'],
+        sendgridWebhookPublicKey,
+        signedUrlReceipt: {
+          path: path.join(stateDirectory, 'signed-url-issuance-receipt.json'),
+          routeTemplate: '/api/v1/documents/{documentId}/download',
+          responseMode: 'redirect-location-v1',
+          maxTtlSeconds: 600,
+        },
+      },
+      secretRotation: { boundary: 'email-delivery-correlation', containerRole: 'api', currentVariable: 'EMAIL_DELIVERY_CORRELATION_SECRET', previousVariable: 'EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS' },
+      sentry: {
+        sourceMapArtifact: { path: sourceMapBundlePath, sha256: sourceMapBundleSha256 },
+        runtimeDsn: `https://${credentialToken('sentryIngestCredential', 'sentry:sentryIngestCredential')}@o123.ingest.sentry.io/${target.sentryProjectId}`,
+      },
+      cloudflareWaf: {
+        zoneId: 'a'.repeat(32),
+        dnsRecordId: 'b'.repeat(32),
+        tunnelId: '123e4567-e89b-42d3-a456-426614174000',
+        tunnelRouteHostname: target.hostname,
+        tunnelConfigurationSha256: 'd'.repeat(64),
+        tunnelOrigin: 'http://127.0.0.1:25101',
+        rulesetId: 'c'.repeat(32),
+        wafPhase: 'http_request_firewall_custom',
+        wafEntrypoint: 'entry_point_ruleset',
+      },
+    },
+  });
   const gitPath = fs.realpathSync.native(git);
   const sshKeygenPath = fs.realpathSync.native('/usr/bin/ssh-keygen');
   const tools = {
     git: { path: gitPath, sha256: sha256(fs.readFileSync(gitPath)) },
     sshKeygen: { path: sshKeygenPath, sha256: sha256(fs.readFileSync(sshKeygenPath)) },
-    docker: fakeTools.docker,
-    cloudflared: fakeTools.cloudflared,
-    colima: fakeTools.colima,
+    docker: dockerTool,
+    cloudflared: cloudflaredTool,
     ps: { path: fs.realpathSync.native('/bin/ps'), sha256: sha256(fs.readFileSync(fs.realpathSync.native('/bin/ps'))) },
   };
   const lifecycleExecutablePath = path.join(adaptersDirectory, 'staging-lifecycle.cjs');
@@ -412,13 +695,15 @@ function fixture(t, options = {}) {
   fs.chmodSync(lifecycleExecutablePath, 0o700);
   const lifecycleConfigPath = path.join(external, 'staging-lifecycle-config.json');
   const lifecycleConfig = writeCanonical(lifecycleConfigPath, {
-    schemaVersion: 1,
+    schemaVersion: 3,
     scope: 'neryth-production-like-staging-lifecycle-config',
     runId,
     sourceSha: expectedSha,
     targetSha256,
     artifacts: {
       infrastructureSha256: infrastructure.sha256,
+      applicationConfigSha256: applicationConfig.sha256,
+      executionConfigSha256: executionConfig.sha256,
       compositionSha256: sha256(fs.readFileSync(compositionPath)),
       imageManifestSha256: image.sha256,
       isolationSha256: sha256(Buffer.from(`${JSON.stringify(isolation)}\n`)),
@@ -428,7 +713,7 @@ function fixture(t, options = {}) {
   const cleanupEvidencePath = path.join(stateDirectory, 'staging-cleanup-evidence.json');
   const rehearsalManifestPath = path.join(external, 'rehearsal.json');
   const rehearsal = writeCanonical(rehearsalManifestPath, {
-    schemaVersion: 4,
+    schemaVersion: 6,
     scope: 'neryth-production-like-staging-rehearsal',
     run: { id: runId },
     source: { sha: expectedSha },
@@ -442,6 +727,8 @@ function fixture(t, options = {}) {
       },
       composition: { path: compositionPath, sha256: sha256(fs.readFileSync(compositionPath)) },
       infrastructure: { path: infrastructurePath, sha256: infrastructure.sha256 },
+      applicationConfig: { path: applicationConfigPath, sha256: applicationConfig.sha256 },
+      executionConfig: { path: executionConfigPath, sha256: executionConfig.sha256 },
       isolation,
       node: {
         path: nodeCandidate,
@@ -465,7 +752,13 @@ function fixture(t, options = {}) {
       path: forbiddenSecretDigestsPath,
       sha256: forbiddenSecretDigests.sha256,
     },
-    signing: { privateKeyPath: signingKeyPath, privateKeySha256: sha256(signingBytes) },
+    signing: {
+      privateKeyPath: signingKeyPath,
+      privateKeySha256: sha256(signingBytes),
+      allowedSignersPath,
+      allowedSignersSha256: sha256(allowedSignersBytes),
+      signerIdentity: 'neryth-staging-gate',
+    },
   });
   const approvalPath = path.join(external, 'approval.json');
   writeCanonical(approvalPath, {
@@ -636,7 +929,7 @@ test('missing adapter config, credential input, credential policy or trusted sig
     if (missing === 'config') fs.rmSync(item.adapters.forwardFix.configPath);
     else if (missing === 'credential') {
       const config = JSON.parse(fs.readFileSync(item.adapters.forwardFix.configPath, 'utf8'));
-      fs.rmSync(config.inputs.migrationCredential.path);
+      fs.rmSync(config.inputs.migrationOwnerCredential.path);
     }
     else if (missing === 'credential-policy') {
       const manifest = JSON.parse(fs.readFileSync(item.rehearsalManifestPath, 'utf8'));
@@ -695,11 +988,15 @@ for (const interruptSignal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
     );
     await waitUntil(
       () => fs.existsSync(item.journalPath)
-        && JSON.parse(fs.readFileSync(item.journalPath, 'utf8')).resources.processGroups.length === 1,
+        && JSON.parse(fs.readFileSync(item.journalPath, 'utf8')).resources.processGroups.some((entry) => (
+          entry.adapterExecutableSha256 === item.adapters.backupRestore.executableSha256
+        )),
       10_000,
       'durable adapter process-group journal entry was not created',
     );
-    adapterPgid = JSON.parse(fs.readFileSync(item.journalPath, 'utf8')).resources.processGroups[0].pgid;
+    adapterPgid = JSON.parse(fs.readFileSync(item.journalPath, 'utf8')).resources.processGroups.find((entry) => (
+      entry.adapterExecutableSha256 === item.adapters.backupRestore.executableSha256
+    )).pgid;
     assert.equal(groupExists(adapterPgid), true, 'adapter-owned process group must be live before interruption');
     assert.equal(child.kill(interruptSignal), true);
     const result = await Promise.race([
@@ -731,10 +1028,13 @@ test('parent SIGKILL leaves a durable process-group record that recovery retires
   });
   await waitUntil(() => fs.existsSync(item.processRecordPath)
     && fs.existsSync(item.journalPath)
-    && JSON.parse(fs.readFileSync(item.journalPath, 'utf8')).resources.processGroups.length === 1,
+    && JSON.parse(fs.readFileSync(item.journalPath, 'utf8')).resources.processGroups.some((entry) => (
+      entry.adapterExecutableSha256 === item.adapters.backupRestore.executableSha256
+    )),
   15_000, 'mutation did not begin behind a durable process-group lease');
-  const pending = JSON.parse(fs.readFileSync(item.journalPath, 'utf8'));
-  adapterPgid = pending.resources.processGroups[0].pgid;
+  adapterPgid = JSON.parse(fs.readFileSync(item.journalPath, 'utf8')).resources.processGroups.find((entry) => (
+    entry.adapterExecutableSha256 === item.adapters.backupRestore.executableSha256
+  )).pgid;
   assert.equal(groupExists(adapterPgid), true, 'leased adapter process group must be live before parent SIGKILL');
   assert.equal(child.kill('SIGKILL'), true);
   await new Promise((resolve) => child.once('close', resolve));

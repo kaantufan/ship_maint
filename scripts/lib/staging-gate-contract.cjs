@@ -8,6 +8,7 @@ const path = require('node:path');
 const HEX_40 = /^[0-9a-f]{40}$/;
 const HEX_64 = /^[0-9a-f]{64}$/;
 const IMAGE_DIGEST = /^sha256:[0-9a-f]{64}$/;
+const FAULT_PROXY_ARM64_BASE_DIGEST = 'sha256:9090fa64b73b14ab658d907e7916afcb1633e4bdd5134f9b1be4a21a6c56f0b8';
 const CLOUDFLARE_ACCOUNT_ID = /^[0-9a-f]{32}$/;
 const SENTRY_PROJECT_ID = /^[1-9][0-9]{0,19}$/;
 const OPENAI_PROJECT_ID = /^proj_[A-Za-z0-9]{20,64}$/;
@@ -18,9 +19,13 @@ const ADAPTER_CONFIG_SCOPE = 'neryth-production-like-staging-adapter-config';
 const CREDENTIAL_SCOPE = 'neryth-production-like-staging-credential-secret';
 const ADAPTER_SCOPE = 'neryth-production-like-staging-adapter-evidence';
 const CREDENTIAL_POLICY_SCOPE = 'neryth-production-like-staging-credential-policy';
+const APPLICATION_CONFIG_SCOPE = 'neryth-production-like-staging-application-config';
+const EXECUTION_CONFIG_SCOPE = 'neryth-production-like-staging-execution-config';
 const CLEANUP_EVIDENCE_SCOPE = 'neryth-production-like-staging-cleanup-evidence';
+const PRODUCTION_ALLOWED_SIGNERS_PATH = '/private/etc/neryth/staging-gate/allowed_signers';
+const PRODUCTION_RUNTIME_ROOT = '/opt/neryth/staging-gate';
 const NODE_VERSION = '22.13.0';
-const TOOL_ROLE_KEYS = Object.freeze(['git', 'sshKeygen', 'docker', 'cloudflared', 'colima', 'ps']);
+const TOOL_ROLE_KEYS = Object.freeze(['git', 'sshKeygen', 'docker', 'cloudflared', 'ps']);
 const IMAGE_ROLE_KEYS = Object.freeze([
   'backend', 'frontend', 'worker', 'postgres', 'redis', 'clamav', 'faultProxy',
 ]);
@@ -48,7 +53,7 @@ const REVIEWED_GIT_CANDIDATES = Object.freeze([
 
 const GATE_DEFINITIONS = Object.freeze([
   Object.freeze({
-    key: 'backupRestore', slug: 'backup-restore', inputKeys: Object.freeze(['databaseCredential']), assertions: Object.freeze([
+    key: 'backupRestore', slug: 'backup-restore', inputKeys: Object.freeze(['databaseOwnerCredential']), assertions: Object.freeze([
       'backupSigned', 'isolatedRestoreVerified', 'integrityReadbackVerified', 'restoredFixturesRemoved',
     ]), observations: Object.freeze([
       'backupArtifactSha256', 'backupSignatureSha256', 'sourceInventorySha256',
@@ -56,7 +61,7 @@ const GATE_DEFINITIONS = Object.freeze([
     ]),
   }),
   Object.freeze({
-    key: 'failedDeploy', slug: 'failed-deploy', inputKeys: Object.freeze(['deploymentCredential']), assertions: Object.freeze([
+    key: 'failedDeploy', slug: 'failed-deploy', inputKeys: Object.freeze(['deploymentCredential', 'databaseAppCredential', 'defaultSmtpCredential']), assertions: Object.freeze([
       'stagingTransactionFailureInjected', 'stagingTransactionRollbackVerified',
       'previousImageVerified', 'previousSourceVerified', 'healthReadbackVerified',
     ]), observations: Object.freeze([
@@ -66,7 +71,7 @@ const GATE_DEFINITIONS = Object.freeze([
     ]),
   }),
   Object.freeze({
-    key: 'forwardFix', slug: 'forward-fix', inputKeys: Object.freeze(['migrationCredential']), assertions: Object.freeze([
+    key: 'forwardFix', slug: 'forward-fix', inputKeys: Object.freeze(['migrationOwnerCredential']), assertions: Object.freeze([
       'failedMigrationObserved', 'forwardOnlyRecoveryVerified', 'migrationStateVerified',
       'writerStateVerified',
     ]), observations: Object.freeze([
@@ -76,7 +81,9 @@ const GATE_DEFINITIONS = Object.freeze([
     ]),
   }),
   Object.freeze({
-    key: 'redisOutage', slug: 'redis-outage', inputKeys: Object.freeze(['redisCredential']), assertions: Object.freeze([
+    key: 'redisOutage', slug: 'redis-outage', inputKeys: Object.freeze([
+      'redisAclCredential', 'workloadAuthorizationCredential',
+    ]), assertions: Object.freeze([
       'boundedFailureVerified', 'recoveryVerified', 'queueDrainVerified',
       'durableWorkLossZero', 'durableWorkDuplicationZero',
     ]), observations: Object.freeze([
@@ -86,7 +93,10 @@ const GATE_DEFINITIONS = Object.freeze([
   }),
   Object.freeze({
     key: 'providerOutage', slug: 'provider-outage', inputKeys: Object.freeze([
-      'mailApiCredential', 'aiApiCredential', 'storageSecretCredential', 'scannerWriterCredential',
+      'sendgridControlPlaneCredential', 'sendgridInvitationSmtpCredential',
+      'openaiAdminReadCredential', 'openaiProjectServiceAccountCredential',
+      'r2SecretAccessKeyCredential', 'scannerWriterCredential',
+      'providerWorkloadAuthorizationCredential', 'providerDatabaseAppCredential',
     ]), assertions: Object.freeze([
       'mailScopeVerified', 'mailRouteVerified', 'mailOutageVerified', 'mailRecoveryVerified',
       'mailCleanupVerified', 'aiScopeVerified', 'aiChatModelVerified',
@@ -107,7 +117,10 @@ const GATE_DEFINITIONS = Object.freeze([
     ]),
   }),
   Object.freeze({
-    key: 'secretRotation', slug: 'secret-rotation', inputKeys: Object.freeze(['currentCredential', 'replacementCredential']), assertions: Object.freeze([
+    key: 'secretRotation', slug: 'secret-rotation', inputKeys: Object.freeze([
+      'rotationCurrentCredential', 'rotationReplacementCredential',
+      'adminJwtCredential', 'adminSessionHmacCredential', 'signedUrlCredential', 'turnstileCredential',
+    ]), assertions: Object.freeze([
       'rotationVerified', 'oldCredentialRejected', 'newCredentialAccepted', 'revokedFixtureCleanupVerified',
     ]), observations: Object.freeze([
       'preCurrentAcceptedCount', 'preReplacementRejectedCount', 'overlapCurrentAcceptedCount',
@@ -116,17 +129,19 @@ const GATE_DEFINITIONS = Object.freeze([
     ]),
   }),
   Object.freeze({
-    key: 'sentry', slug: 'sentry', inputKeys: Object.freeze(['sentryApiCredential']), assertions: Object.freeze([
+    key: 'sentry', slug: 'sentry', inputKeys: Object.freeze(['sentryApiCredential', 'sentryIngestCredential']), assertions: Object.freeze([
       'eventDelivered', 'releaseCorrelated', 'environmentCorrelated', 'hashedEvidenceOnly',
-      'projectIdentityVerified', 'sourceMapReadbackVerified', 'productionProjectExcluded',
+      'projectIdentityVerified', 'sourceMapReadbackVerified', 'symbolicationVerified',
+      'eventIssueRemoved', 'productionProjectExcluded',
     ]), observations: Object.freeze([
       'sentryProjectSha256', 'releaseSha', 'environmentSha256', 'deliveredEventSha256',
-      'sourceMapUploadSha256', 'sourceMapReadbackSha256', 'deliveredEventCount',
+      'sourceMapUploadSha256', 'sourceMapReadbackSha256', 'uploadedFileCount',
+      'symbolicatedFrameSha256', 'deliveredEventCount', 'issueResidualCount',
       'productionProjectMatchCount',
     ]),
   }),
   Object.freeze({
-    key: 'cloudflareWaf', slug: 'cloudflare-waf', inputKeys: Object.freeze(['cloudflareApiCredential']), assertions: Object.freeze([
+    key: 'cloudflareWaf', slug: 'cloudflare-waf', inputKeys: Object.freeze(['cloudflareApiCredential', 'cloudflareTunnelConnectorCredential']), assertions: Object.freeze([
       'hostnameScopedWafVerified', 'accountZoneVerified', 'tunnelHostnameRouteVerified',
       'challengeVerified', 'blockVerified', 'allowVerified', 'productionRulesUnchanged',
       'temporaryRulesRemoved', 'rawResponseExcluded',
@@ -137,20 +152,44 @@ const GATE_DEFINITIONS = Object.freeze([
     ]),
   }),
 ]);
-const CREDENTIAL_ROLE_KEYS = Object.freeze(GATE_DEFINITIONS.flatMap((gate) => gate.inputKeys));
+const CREDENTIAL_ROLE_KEYS = Object.freeze([
+  'databaseOwnerCredential', 'databaseAppCredential', 'deploymentCredential',
+  'defaultSmtpCredential', 'migrationOwnerCredential', 'redisAclCredential',
+  'workloadAuthorizationCredential', 'sendgridControlPlaneCredential',
+  'sendgridInvitationSmtpCredential', 'openaiAdminReadCredential',
+  'openaiProjectServiceAccountCredential', 'r2SecretAccessKeyCredential',
+  'scannerWriterCredential', 'providerWorkloadAuthorizationCredential',
+  'providerDatabaseAppCredential', 'rotationCurrentCredential',
+  'rotationReplacementCredential', 'adminJwtCredential', 'adminSessionHmacCredential',
+  'signedUrlCredential', 'turnstileCredential', 'sentryApiCredential', 'sentryIngestCredential',
+  'cloudflareApiCredential', 'cloudflareTunnelConnectorCredential',
+]);
 const CREDENTIAL_CLASSES = Object.freeze({
-  databaseCredential: 'postgresql-password',
+  databaseOwnerCredential: 'postgresql-password',
+  databaseAppCredential: 'postgresql-password',
   deploymentCredential: 'deployment-secret',
-  migrationCredential: 'postgresql-password',
-  redisCredential: 'redis-password',
-  mailApiCredential: 'provider-bearer',
-  aiApiCredential: 'provider-bearer',
-  storageSecretCredential: 'r2-secret-access-key',
+  defaultSmtpCredential: 'provider-bearer',
+  migrationOwnerCredential: 'postgresql-password',
+  redisAclCredential: 'redis-password',
+  workloadAuthorizationCredential: 'staging-user-jwt',
+  sendgridControlPlaneCredential: 'provider-bearer',
+  sendgridInvitationSmtpCredential: 'provider-bearer',
+  openaiAdminReadCredential: 'provider-bearer',
+  openaiProjectServiceAccountCredential: 'provider-bearer',
+  r2SecretAccessKeyCredential: 'r2-secret-access-key',
   scannerWriterCredential: 'scanner-fixture-login-password',
-  currentCredential: 'email-correlation-secret',
-  replacementCredential: 'email-correlation-secret',
+  providerWorkloadAuthorizationCredential: 'staging-user-jwt',
+  providerDatabaseAppCredential: 'postgresql-password',
+  rotationCurrentCredential: 'email-correlation-secret',
+  rotationReplacementCredential: 'email-correlation-secret',
+  adminJwtCredential: 'deployment-secret',
+  adminSessionHmacCredential: 'deployment-secret',
+  signedUrlCredential: 'deployment-secret',
+  turnstileCredential: 'provider-bearer',
   sentryApiCredential: 'provider-bearer',
+  sentryIngestCredential: 'sentry-project-public-key',
   cloudflareApiCredential: 'provider-bearer',
+  cloudflareTunnelConnectorCredential: 'provider-bearer',
 });
 
 const FORBIDDEN_AMBIENT_SEGMENTS = new Set([
@@ -228,19 +267,25 @@ function sameMetadata(left, right) {
     && left.ctimeNs === right.ctimeNs;
 }
 
-function assertSecureAncestorChain(file, label) {
+function assertSecureAncestorChain(file, label, options = {}) {
   invariant(typeof process.getuid === 'function', `${label} owner identity is unavailable`);
   const currentUid = BigInt(process.getuid());
+  const exactOwnerUid = options.ownerUid === undefined || options.ownerUid === null
+    ? null : BigInt(options.ownerUid);
   let current = path.dirname(file);
   while (true) {
     let stat;
     try { stat = fs.lstatSync(current, { bigint: true }); }
     catch { throw new GuardError(`${label} ancestor metadata is unavailable`); }
     invariant(stat.isDirectory() && !stat.isSymbolicLink(), `${label} ancestor must be a real directory`);
-    invariant(
-      stat.uid === 0n || stat.uid === currentUid,
-      `${label} ancestor must be owned by root or the current user`,
-    );
+    if (exactOwnerUid !== null) {
+      invariant(stat.uid === exactOwnerUid, `${label} ancestor must have the exact trusted owner`);
+    } else {
+      invariant(
+        stat.uid === 0n || stat.uid === currentUid,
+        `${label} ancestor must be owned by root or the current user`,
+      );
+    }
     const mode = stat.mode & 0o7777n;
     const writableByOthers = (mode & 0o022n) !== 0n;
     const trustedStickyRoot = stat.uid === 0n && (mode & 0o1000n) !== 0n;
@@ -254,7 +299,7 @@ function assertSecureAncestorChain(file, label) {
   }
 }
 
-function requireCanonicalExistingPath(file, label) {
+function requireCanonicalExistingPath(file, label, options = {}) {
   invariant(typeof file === 'string' && path.isAbsolute(file), `${label} path must be absolute`);
   invariant(path.normalize(file) === file, `${label} path must be normalized`);
   let real;
@@ -265,7 +310,7 @@ function requireCanonicalExistingPath(file, label) {
     throw new GuardError(`${label} canonical path could not be resolved`);
   }
   invariant(real === file, `${label} path must be canonical and contain no symlink ancestor`);
-  assertSecureAncestorChain(file, label);
+  assertSecureAncestorChain(file, label, options);
 }
 
 function readExactBoundedDescriptor(descriptor, expectedSizeBigInt, label) {
@@ -292,9 +337,11 @@ function readBoundFile(file, options = {}) {
     mode = null,
     executable = false,
     allowRootOwner = false,
+    ownerUid = null,
+    ancestorOwnerUid = null,
   } = options;
   invariant(Number.isSafeInteger(maxBytes) && maxBytes > 0 && maxBytes <= 256 * 1024 * 1024, `${label} maxBytes must be a safe bounded positive integer`);
-  requireCanonicalExistingPath(file, label);
+  requireCanonicalExistingPath(file, label, { ownerUid: ancestorOwnerUid });
   let before;
   try {
     before = fs.lstatSync(file, { bigint: true });
@@ -305,10 +352,14 @@ function readBoundFile(file, options = {}) {
   invariant(before.isFile() && !before.isSymbolicLink(), `${label} must be a regular non-symlink file`);
   invariant(typeof process.getuid === 'function', `${label} current owner identity is unavailable`);
   const currentUid = BigInt(process.getuid());
-  invariant(
-    before.uid === currentUid || (allowRootOwner && before.uid === 0n),
-    `${label} must be owned by the current user${allowRootOwner ? ' or root' : ''}`,
-  );
+  if (ownerUid !== null) {
+    invariant(before.uid === BigInt(ownerUid), `${label} must have the exact trusted owner`);
+  } else {
+    invariant(
+      before.uid === currentUid || (allowRootOwner && before.uid === 0n),
+      `${label} must be owned by the current user${allowRootOwner ? ' or root' : ''}`,
+    );
+  }
   invariant(before.nlink === 1n, `${label} must have exactly one link`);
   invariant(before.size > 0n && before.size <= BigInt(maxBytes), `${label} size is outside its byte bound`);
   if (mode !== null) invariant(modeBits(before) === BigInt(mode), `${label} must use exact mode 0${mode.toString(8)}`);
@@ -348,7 +399,9 @@ function readBoundFile(file, options = {}) {
     bytes: Buffer.from(bytes),
     sha256: sha256(bytes),
     metadata: before,
-    options: Object.freeze({ label, maxBytes, mode, executable, allowRootOwner }),
+    options: Object.freeze({
+      label, maxBytes, mode, executable, allowRootOwner, ownerUid, ancestorOwnerUid,
+    }),
   });
 }
 
@@ -444,24 +497,62 @@ function isStagingOnlyName(value) {
     && !/(?:^|[-_.@+])prod(?:uction)?(?:[-_.@+]|$)/.test(value);
 }
 
+function deterministicFixtureId(runId, role) {
+  invariant(typeof runId === 'string' && RUN_ID.test(runId), 'fixture run ID is invalid');
+  invariant([
+    'company', 'facility', 'admin', 'system', 'part', 'test-document',
+    'work-order', 'maintenance-record',
+  ].includes(role), 'fixture role is invalid');
+  const bytes = crypto.createHash('sha256').update(`neryth-staging-fixture-v1\0${runId}\0${role}`).digest().subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function deterministicFixtureAuthorization(runId, fixtures, hostname) {
+  invariant(typeof runId === 'string' && RUN_ID.test(runId), 'authorization run ID is invalid');
+  invariant(typeof hostname === 'string' && isStagingOnlyName(hostname),
+    'authorization hostname must be staging-only');
+  const compact = runId.slice(0, 16);
+  const createdAt = `${compact.slice(0, 4)}-${compact.slice(4, 6)}-${compact.slice(6, 8)}T${compact.slice(9, 11)}:${compact.slice(11, 13)}:${compact.slice(13, 15)}.000Z`;
+  const email = `gate-admin+${sha256(Buffer.from(runId)).slice(0, 16)}@${hostname}`;
+  const passwordHash = '$2b$12$NerythStagingFixtureOnly00000000000000000000000000000000';
+  const canonical = JSON.stringify({
+    id: fixtures.adminUserId, companyId: fixtures.companyId, email, passwordHash,
+    role: 'ADMIN', invitedById: null, rankId: null, status: 'APPROVED', isActive: true,
+    emailVerified: true, deletedAt: null, mobileDeletionRequestedAt: null,
+    createdAt, userUpdatedAt: createdAt, rank: null,
+  });
+  return Object.freeze({
+    email, passwordHash, role: 'ADMIN', status: 'APPROVED', isActive: true,
+    securityVersion: 1, emailVerified: true, createdAt, updatedAt: createdAt,
+    authzVersion: sha256(Buffer.from(canonical, 'utf8')),
+  });
+}
+
 function validateExternalProviders(value, cloudflareAccountId) {
   invariant(
     hasExactKeys(value, ['mail', 'ai', 'storage', 'scanner']),
     'rehearsal external providers must use the exact ordered schema',
   );
   invariant(
-    hasExactKeys(value.mail, ['provider', 'accountId', 'senderAddress', 'testRecipientAddress']),
+    hasExactKeys(value.mail, ['provider', 'parentUsername', 'subuser', 'subuserId', 'senderAddress', 'testRecipientAddress', 'eventWebhookPublicKeySha256']),
     'rehearsal mail provider must use the exact schema without endpoint selectors',
   );
   invariant(
-    value.mail.provider === 'cloudflare-email'
-      && value.mail.accountId === cloudflareAccountId
+    value.mail.provider === 'sendgrid'
+      && /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9])?$/.test(value.mail.parentUsername)
+      && /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/.test(value.mail.subuser)
+      && isStagingOnlyName(value.mail.subuser)
+      && Number.isSafeInteger(value.mail.subuserId) && value.mail.subuserId > 0
       && isCanonicalEmailAddress(value.mail.senderAddress)
       && isStagingOnlyName(value.mail.senderAddress)
       && isCanonicalEmailAddress(value.mail.testRecipientAddress)
       && isStagingOnlyName(value.mail.testRecipientAddress)
-      && value.mail.testRecipientAddress !== value.mail.senderAddress,
-    'rehearsal mail provider identity, account, sender or test recipient is invalid or not staging-only',
+      && value.mail.testRecipientAddress !== value.mail.senderAddress
+      && HEX_64.test(value.mail.eventWebhookPublicKeySha256),
+    'rehearsal SendGrid parent, subuser, sender, sink or webhook identity is invalid or not staging-only',
   );
   invariant(
     hasExactKeys(value.ai, ['provider', 'projectId', 'projectName', 'chatModel', 'embeddingModel']),
@@ -516,7 +607,7 @@ function validateExternalProviders(value, cloudflareAccountId) {
   });
 }
 
-function validateTarget(target) {
+function validateTarget(target, { requireExistingStatePath = true } = {}) {
   invariant(hasExactKeys(target, [
     'environment', 'hostname', 'targetIp', 'stateDirectory', 'composeProject', 'cloudflareParentZone',
     'cloudflareAccountId', 'sentryOrganization', 'sentryRegion', 'sentryProject', 'sentryProjectId', 'externalProviders',
@@ -529,7 +620,7 @@ function validateTarget(target) {
       && hostname === hostname.toLowerCase()
       && hostname.includes('.')
       && hostname.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
-      && hostname.split('.').some((label) => label === 'staging' || label.startsWith('staging-'))
+      && isStagingOnlyName(hostname.split('.')[0])
       && !['neryth.com', 'app.neryth.com', 'admin.neryth.com'].includes(hostname),
     'rehearsal target hostname must be a strict staging FQDN',
   );
@@ -542,8 +633,20 @@ function validateTarget(target) {
     'rehearsal Cloudflare parent zone must be a canonical FQDN',
   );
   invariant(
-    hostname.endsWith(`.${target.cloudflareParentZone}`),
-    'rehearsal target hostname must be a strict staging child of the Cloudflare parent zone',
+    target.cloudflareParentZone === 'neryth.com',
+    'rehearsal Cloudflare parent zone must equal the reviewed neryth.com zone',
+  );
+  const hostnameLabels = hostname.split('.');
+  const parentLabels = target.cloudflareParentZone.split('.');
+  invariant(
+    parentLabels.every((label) => !/(?:^|-)prod(?:uction)?(?:-|$)/.test(label)),
+    'rehearsal Cloudflare parent zone must not contain a production marker',
+  );
+  invariant(
+    hostnameLabels.length === parentLabels.length + 1
+      && hostnameLabels.slice(1).join('.') === target.cloudflareParentZone
+      && isStagingOnlyName(hostnameLabels[0]),
+    'rehearsal target hostname must be one exact staging label below the Cloudflare parent zone',
   );
   invariant(
     typeof target.cloudflareAccountId === 'string'
@@ -555,7 +658,19 @@ function validateTarget(target) {
     'rehearsal target IP must be the exact loopback origin 127.0.0.1',
   );
 
-  const stateDirectory = validateProspectiveCanonicalDirectory(target.stateDirectory, 'rehearsal state directory');
+  invariant(typeof requireExistingStatePath === 'boolean',
+    'rehearsal state-directory validation mode is invalid');
+  let stateDirectory;
+  if (requireExistingStatePath) {
+    stateDirectory = validateProspectiveCanonicalDirectory(target.stateDirectory, 'rehearsal state directory');
+  } else {
+    invariant(typeof target.stateDirectory === 'string'
+      && path.isAbsolute(target.stateDirectory)
+      && path.normalize(target.stateDirectory) === target.stateDirectory
+      && path.resolve(target.stateDirectory) === target.stateDirectory,
+    'rehearsal state directory must use canonical absolute syntax');
+    stateDirectory = target.stateDirectory;
+  }
   const productionRoot = '/home/nerythdeploy/.local/state/neryth';
   invariant(
     stateDirectory !== productionRoot
@@ -709,6 +824,16 @@ function validateCredentialSecret(value, { definition, inputKey, targetSha256, r
     invariant(Buffer.from(token, 'ascii').equals(decoded)
       && /^[A-Za-z0-9._~+/-]+={0,2}$/.test(token), `${label} must use the visible ASCII bearer-token character set`);
     rejectSecretSelectors(token, label);
+  } else if (value.credentialClass === 'provider-webhook-signing') {
+    const token = decoded.toString('ascii');
+    invariant(decoded.length >= 32 && decoded.length <= 512
+      && Buffer.from(token, 'ascii').equals(decoded)
+      && /^[A-Za-z0-9+/=_~-]+$/.test(token), `${label} must use the bounded webhook-signing character set`);
+  } else if (value.credentialClass === 'sentry-project-public-key') {
+    const token = decoded.toString('ascii');
+    invariant(decoded.length >= 32 && decoded.length <= 64
+      && Buffer.from(token, 'ascii').equals(decoded)
+      && /^[A-Fa-f0-9]+$/.test(token), `${label} must be the bounded Sentry project public key`);
   } else if (value.credentialClass === 'scanner-fixture-login-password') {
     invariant(decoded.length >= 32 && decoded.length <= 128 && /^[A-Za-z0-9]+$/.test(decoded.toString('latin1')), `${label} must be 32..128 ASCII alphanumeric bytes`);
   } else if (value.credentialClass === 'r2-secret-access-key') {
@@ -718,6 +843,31 @@ function validateCredentialSecret(value, { definition, inputKey, targetSha256, r
   } else if (value.credentialClass === 'email-correlation-secret') {
     const token = decoded.toString('latin1');
     invariant(decoded.length >= 64 && decoded.length <= 512 && /^[A-Za-z0-9._~+/-]+={0,2}$/.test(token), `${label} must be a narrow 64..512 byte email correlation secret`);
+  } else if (value.credentialClass === 'staging-user-jwt') {
+    const token = decoded.toString('ascii');
+    invariant(decoded.length >= 256 && decoded.length <= 4096
+      && Buffer.from(token, 'ascii').equals(decoded)
+      && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token),
+    `${label} must be a bounded compact JWT`);
+    const [headerText, payloadText] = token.split('.');
+    let header; let payload;
+    try {
+      header = JSON.parse(Buffer.from(headerText, 'base64url').toString('utf8'));
+      payload = JSON.parse(Buffer.from(payloadText, 'base64url').toString('utf8'));
+    } catch { throw new GuardError(`${label} JWT JSON is invalid`); }
+    invariant(hasExactKeys(header, ['alg', 'typ']) && header.alg === 'HS256' && header.typ === 'JWT',
+      `${label} JWT header must be exact HS256`);
+    invariant(hasExactKeys(payload, [
+      'userId', 'email', 'role', 'companyId', 'type', 'authzVersion',
+      'securityVersion', 'jti', 'iat', 'exp',
+    ]) && /^[0-9a-f-]{36}$/.test(payload.userId)
+      && isCanonicalEmailAddress(payload.email) && payload.role === 'ADMIN'
+      && /^[0-9a-f-]{36}$/.test(payload.companyId) && payload.type === 'user'
+      && HEX_64.test(payload.authzVersion) && payload.securityVersion === 1
+      && HEX_64.test(payload.jti)
+      && Number.isSafeInteger(payload.iat) && Number.isSafeInteger(payload.exp)
+      && payload.exp - payload.iat === 900,
+    `${label} JWT claims are invalid`);
   } else {
     const token = decoded.toString('latin1');
     invariant(decoded.length >= 32 && decoded.length <= 128 && /^[A-Za-z0-9._~-]+$/.test(token), `${label} must be a narrow 32..128 byte role secret`);
@@ -728,10 +878,10 @@ function validateCredentialSecret(value, { definition, inputKey, targetSha256, r
 function validateCredentialPolicy(value) {
   invariant(
     hasExactKeys(value, ['schemaVersion', 'scope', 'roles'])
-      && value.schemaVersion === 2
+      && value.schemaVersion === 4
       && value.scope === CREDENTIAL_POLICY_SCOPE
       && hasExactKeys(value.roles, CREDENTIAL_ROLE_KEYS),
-    'credential policy v2 must use the exact canonical credential role map in order',
+    'credential policy v4 must use the exact canonical credential role map in order',
   );
   const global = new Set();
   for (const role of CREDENTIAL_ROLE_KEYS) {
@@ -770,6 +920,368 @@ function validateImageManifest(value, expectedSha) {
   'image baseline must differ from the candidate source and application image set');
 }
 
+function validateSourceMapArtifact(value, { sourceSha, servedJsSetSha256, hiddenSourceMapSetSha256 }) {
+  invariant(hasExactKeys(value, [
+    'schemaVersion', 'sourceSha', 'servedJsSetSha256', 'hiddenSourceMapSetSha256', 'files',
+  ]) && value.schemaVersion === 2 && value.sourceSha === sourceSha
+    && value.servedJsSetSha256 === servedJsSetSha256
+    && value.hiddenSourceMapSetSha256 === hiddenSourceMapSetSha256
+    && Array.isArray(value.files) && value.files.length >= 1 && value.files.length <= 256,
+  'sourceMapArtifact v2 binding is invalid');
+  let decodedBytes = 0;
+  const served = [];
+  const hidden = [];
+  let previousName = null;
+  let probeCount = 0;
+  for (const file of value.files) {
+    invariant(hasExactKeys(file, [
+      'minifiedName', 'minifiedSha256', 'minifiedBytesBase64',
+      'sourceMapName', 'sourceMapSha256', 'sourceMapBytesBase64', 'probe',
+    ])
+      && /^~\/assets\/[A-Za-z0-9._-]+\.js$/.test(file.minifiedName)
+      && file.sourceMapName === `${file.minifiedName}.map`
+      && (previousName === null || previousName < file.minifiedName)
+      && HEX_64.test(file.minifiedSha256) && HEX_64.test(file.sourceMapSha256)
+      && /^[A-Za-z0-9+/]+={0,2}$/.test(file.minifiedBytesBase64)
+      && /^[A-Za-z0-9+/]+={0,2}$/.test(file.sourceMapBytesBase64),
+    'sourceMapArtifact file entry is invalid, unordered or non-unique');
+    const minified = Buffer.from(file.minifiedBytesBase64, 'base64');
+    const sourceMapBytes = Buffer.from(file.sourceMapBytesBase64, 'base64');
+    invariant(minified.length > 0 && sourceMapBytes.length > 0
+      && minified.toString('base64') === file.minifiedBytesBase64
+      && sourceMapBytes.toString('base64') === file.sourceMapBytesBase64
+      && sha256(minified) === file.minifiedSha256
+      && sha256(sourceMapBytes) === file.sourceMapSha256,
+    'sourceMapArtifact decoded file bytes or hashes are invalid');
+    decodedBytes += minified.length + sourceMapBytes.length;
+    invariant(decodedBytes <= 64 * 1024 * 1024, 'sourceMapArtifact decoded bytes exceed 64 MiB');
+    let mapValue;
+    try { mapValue = JSON.parse(sourceMapBytes.toString('utf8')); } catch {
+      throw new GuardError('sourceMapArtifact source map is not JSON');
+    }
+    invariant(mapValue && mapValue.version === 3
+      && mapValue.file === path.posix.basename(file.minifiedName)
+      && Array.isArray(mapValue.sources) && Array.isArray(mapValue.sourcesContent)
+      && mapValue.sourcesContent.length === mapValue.sources.length
+      && mapValue.sourcesContent.every((source) => typeof source === 'string')
+      && Array.isArray(mapValue.names) && typeof mapValue.mappings === 'string',
+    'sourceMapArtifact v3 map/file relation is invalid');
+    if (file.probe === null) {
+      invariant(mapValue.sources.length === 0 && mapValue.sourcesContent.length === 0
+        && mapValue.names.length === 0 && mapValue.mappings === ''
+        && !Object.hasOwn(mapValue, 'sourceRoot'),
+      'sourceMapArtifact null probe is allowed only for an exact sourceless v3 map');
+    } else {
+      invariant(mapValue.sources.includes(file.probe?.originalSource) && mapValue.mappings.length > 0,
+        'sourceMapArtifact probe source is absent from its nonempty map');
+      invariant(hasExactKeys(file.probe, [
+        'minifiedLine', 'minifiedColumn', 'originalSource', 'originalLine',
+        'originalColumn', 'originalFunction',
+      ])
+        && Number.isSafeInteger(file.probe.minifiedLine) && file.probe.minifiedLine >= 1
+        && Number.isSafeInteger(file.probe.minifiedColumn) && file.probe.minifiedColumn >= 0
+        && typeof file.probe.originalSource === 'string'
+        && /^[A-Za-z0-9@_+./~-]{1,512}$/.test(file.probe.originalSource)
+        && !file.probe.originalSource.split('/').includes('..')
+        && Number.isSafeInteger(file.probe.originalLine) && file.probe.originalLine >= 1
+        && Number.isSafeInteger(file.probe.originalColumn) && file.probe.originalColumn >= 0
+        && typeof file.probe.originalFunction === 'string'
+        && /^[A-Za-z0-9_$.[\]<>:-]{1,256}$/.test(file.probe.originalFunction),
+      'sourceMapArtifact symbolication probe is invalid');
+      probeCount += 1;
+    }
+    served.push([file.minifiedName, file.minifiedSha256]);
+    hidden.push([file.sourceMapName, file.sourceMapSha256]);
+    previousName = file.minifiedName;
+  }
+  invariant(sha256(canonicalBytes(served)) === servedJsSetSha256
+    && sha256(canonicalBytes(hidden)) === hiddenSourceMapSetSha256,
+  'sourceMapArtifact served/hidden aggregate hashes do not match its ordered files');
+  invariant(probeCount > 0, 'sourceMapArtifact requires at least one symbolication probe');
+  return Object.freeze({ ...value });
+}
+
+function validateApplicationConfig(value, { runId, sourceSha, targetSha256, target, infrastructure }) {
+  invariant(hasExactKeys(value, [
+    'schemaVersion', 'scope', 'runId', 'sourceSha', 'targetSha256',
+    'database', 'redis', 'http', 'fixtures', 'authorization', 'scanner', 'mail', 'turnstile',
+  ]), 'application config must use the exact ordered v1 schema');
+  invariant(value.schemaVersion === 1 && value.scope === APPLICATION_CONFIG_SCOPE,
+    'application config schemaVersion or scope is invalid');
+  invariant(value.runId === runId && value.sourceSha === sourceSha && value.targetSha256 === targetSha256,
+    'application config run/source/target binding is invalid');
+  invariant(target.hostname.split('.')[0] === `neryth-staging-${sha256(Buffer.from(runId)).slice(0, 12)}`,
+    'application target hostname label must equal the deterministic fixture company subdomain');
+  invariant(hasExactKeys(value.database, [
+    'host', 'port', 'databaseName', 'appUsername', 'ownerUsername',
+    'migrationUsername', 'providerUsername',
+  ])
+    && value.database.host === '127.0.0.1'
+    && value.database.port === infrastructure.services.postgres.port
+    && /^[a-z][a-z0-9_]{2,62}$/.test(value.database.databaseName)
+    && isStagingOnlyName(value.database.databaseName)
+    && /^[a-z][a-z0-9_]{2,62}$/.test(value.database.appUsername)
+    && isStagingOnlyName(value.database.appUsername)
+    && /^[a-z][a-z0-9_]{2,62}$/.test(value.database.ownerUsername)
+    && isStagingOnlyName(value.database.ownerUsername)
+    && /^[a-z][a-z0-9_]{2,62}$/.test(value.database.migrationUsername)
+    && isStagingOnlyName(value.database.migrationUsername)
+    && /^[a-z][a-z0-9_]{2,62}$/.test(value.database.providerUsername)
+    && isStagingOnlyName(value.database.providerUsername)
+    && new Set([
+      value.database.appUsername, value.database.ownerUsername,
+      value.database.migrationUsername, value.database.providerUsername,
+    ]).size === 4,
+  'application database selectors are invalid, non-loopback or not staging-only');
+  invariant(hasExactKeys(value.redis, ['host', 'port', 'database', 'username'])
+    && value.redis.host === '127.0.0.1'
+    && value.redis.port === infrastructure.services.redis.port
+    && Number.isSafeInteger(value.redis.database) && value.redis.database >= 0 && value.redis.database <= 15
+    && /^[a-z][a-z0-9_-]{2,62}$/.test(value.redis.username)
+    && isStagingOnlyName(value.redis.username),
+  'application Redis selectors are invalid, non-loopback or not staging-only');
+  invariant(hasExactKeys(value.http, ['host', 'apiPort', 'frontendPort'])
+    && value.http.host === '127.0.0.1'
+    && value.http.apiPort === infrastructure.services.api.port
+    && value.http.frontendPort === infrastructure.services.frontend.port,
+  'application HTTP origin ports must match the loopback infrastructure binding');
+  invariant(hasExactKeys(value.fixtures, [
+    'companyId', 'facilityId', 'adminUserId', 'systemId', 'partId', 'testDocumentId',
+    'workOrderId', 'maintenanceRecordId',
+  ])
+    && value.fixtures.companyId === deterministicFixtureId(runId, 'company')
+    && value.fixtures.facilityId === deterministicFixtureId(runId, 'facility')
+    && value.fixtures.adminUserId === deterministicFixtureId(runId, 'admin')
+    && value.fixtures.systemId === deterministicFixtureId(runId, 'system')
+    && value.fixtures.partId === deterministicFixtureId(runId, 'part')
+    && value.fixtures.testDocumentId === deterministicFixtureId(runId, 'test-document')
+    && value.fixtures.workOrderId === deterministicFixtureId(runId, 'work-order')
+    && value.fixtures.maintenanceRecordId === deterministicFixtureId(runId, 'maintenance-record'),
+  'application fixture identities are not deterministic run-owned UUIDs');
+  const expectedAuthorization = deterministicFixtureAuthorization(runId, value.fixtures, target.hostname);
+  invariant(hasExactKeys(value.authorization, [
+    'email', 'passwordHash', 'role', 'status', 'isActive', 'securityVersion',
+    'emailVerified', 'createdAt', 'updatedAt', 'authzVersion',
+  ]) && canonicalBytes(value.authorization).equals(canonicalBytes(expectedAuthorization)),
+  'application fixture authorization state is not exact or its revision hash is invalid');
+  invariant(hasExactKeys(value.scanner, ['writerUsername'])
+    && /^[a-z][a-z0-9_-]{2,62}$/.test(value.scanner.writerUsername)
+    && isStagingOnlyName(value.scanner.writerUsername),
+  'application scanner writer identity is invalid or not staging-only');
+  invariant(hasExactKeys(value.mail, ['provider', 'parentUsername', 'subuser', 'subuserId', 'senderAddress', 'testRecipientAddress', 'eventWebhookPublicKeySha256'])
+    && canonicalBytes(value.mail).equals(canonicalBytes(target.externalProviders.mail)),
+  'application mail identity must exactly repeat the reviewed SendGrid staging identity');
+  invariant(hasExactKeys(value.turnstile, ['siteKey', 'expectedHostname', 'expectedAction', 'secretSha256'])
+    && /^[A-Za-z0-9_-]{10,128}$/.test(value.turnstile.siteKey)
+    && value.turnstile.expectedHostname === target.hostname
+    && value.turnstile.expectedHostname.endsWith(`.${target.cloudflareParentZone}`)
+    && value.turnstile.expectedAction === 'admin-login'
+    && HEX_64.test(value.turnstile.secretSha256),
+  'application Turnstile staging identity/action/credential digest is invalid');
+  return Object.freeze({ ...value });
+}
+
+function validateExecutionConfig(value, {
+  runId, sourceSha, targetSha256, target, isolation, infrastructure,
+}) {
+  invariant(hasExactKeys(value, [
+    'schemaVersion', 'scope', 'runId', 'sourceSha', 'targetSha256',
+    'executionLocus', 'persistentBaseline', 'faultProxy', 'cloudflaredConnector',
+    'runtimeMounts', 'gateCapabilities',
+  ]), 'execution config must use the exact ordered v2 schema');
+  invariant(value.schemaVersion === 2 && value.scope === EXECUTION_CONFIG_SCOPE
+    && value.runId === runId && value.sourceSha === sourceSha && value.targetSha256 === targetSha256,
+  'execution config v2 run/source/target binding is invalid');
+  invariant(hasExactKeys(value.executionLocus, ['kind', 'dockerContext', 'targetIp'])
+    && value.executionLocus.kind === 'host-controller'
+    && value.executionLocus.dockerContext === isolation.dockerContext
+    && value.executionLocus.targetIp === isolation.targetIp
+    && value.executionLocus.targetIp === '127.0.0.1',
+  'execution locus must be the exact loopback host-controller Colima context');
+  invariant(Array.isArray(value.persistentBaseline) && value.persistentBaseline.length > 0
+    && value.persistentBaseline.length <= 32
+    && value.persistentBaseline.every((entry) => hasExactKeys(entry, ['kind', 'identity', 'identitySha256'])
+      && /^[a-z][a-z0-9-]{1,63}$/.test(entry.kind)
+      && typeof entry.identity === 'string' && /^[\x20-\x7e]{1,253}$/.test(entry.identity)
+      && sha256(Buffer.from(entry.identity, 'utf8')) === entry.identitySha256)
+    && value.persistentBaseline.every((entry, index) => index === 0
+      || `${value.persistentBaseline[index - 1].kind}:${value.persistentBaseline[index - 1].identity}`
+        < `${entry.kind}:${entry.identity}`),
+  'execution persistent baseline must be non-empty, exact, sorted and hashed');
+  const faultProxy = value.faultProxy;
+  const storageHost = `${target.externalProviders.storage.accountId}.r2.cloudflarestorage.com`;
+  invariant(hasExactKeys(faultProxy, ['schemaVersion', 'interface', 'adminPort', 'upstreamResolver', 'config', 'supplyChain', 'routes'])
+    && faultProxy.schemaVersion === 1
+    && faultProxy.interface === 'neryth-fault-proxy-v1'
+    && faultProxy.adminPort === 8474
+    && hasExactKeys(faultProxy.upstreamResolver, ['protocol', 'host', 'port'])
+    && faultProxy.upstreamResolver.protocol === 'udp'
+    && faultProxy.upstreamResolver.host === '1.1.1.1'
+    && faultProxy.upstreamResolver.port === 53
+    && hasExactKeys(faultProxy.config, ['path', 'sha256'])
+    && path.isAbsolute(faultProxy.config.path) && path.normalize(faultProxy.config.path) === faultProxy.config.path
+    && HEX_64.test(faultProxy.config.sha256)
+    && hasExactKeys(faultProxy.supplyChain, ['platform', 'baseImageDigest', 'producer', 'source', 'dockerfile', 'imageManifest'])
+    && faultProxy.supplyChain.platform === 'linux/arm64'
+    && faultProxy.supplyChain.baseImageDigest === FAULT_PROXY_ARM64_BASE_DIGEST
+    && ['producer', 'source', 'dockerfile', 'imageManifest'].every((role) => {
+      const binding = faultProxy.supplyChain[role];
+      return hasExactKeys(binding, ['path', 'sha256']) && path.isAbsolute(binding.path)
+        && path.normalize(binding.path) === binding.path && HEX_64.test(binding.sha256);
+    })
+    && hasExactKeys(faultProxy.routes, ['mail', 'ai', 'storage', 'scanner']),
+  'fault-proxy top-level contract is invalid');
+  const expectedFaultRoutes = {
+    mail: ['tcp', 587, 'smtp.sendgrid.net', 587, null],
+    ai: ['tls-sni', 443, 'api.openai.com', 443, 'api.openai.com'],
+    storage: ['tls-sni', 443, storageHost, 443, storageHost],
+    scanner: ['tcp', 3310, 'clamav', 3310, null],
+  };
+  for (const [role, expected] of Object.entries(expectedFaultRoutes)) {
+    const route = faultProxy.routes[role];
+    invariant(hasExactKeys(route, ['route', 'protocol', 'listenPort', 'upstreamHost', 'upstreamPort', 'sni'])
+      && route.route === value.gateCapabilities?.providerOutage?.faultRoutes?.[role]
+      && route.protocol === expected[0] && route.listenPort === expected[1]
+      && route.upstreamHost === expected[2] && route.upstreamPort === expected[3]
+      && route.sni === expected[4],
+    `fault-proxy ${role} route is not the exact provider-enum-derived upstream`);
+  }
+  const connector = value.cloudflaredConnector;
+  invariant(hasExactKeys(connector, [
+    'schemaVersion', 'interface', 'supervisor', 'tokenFilePath', 'readyFilePath', 'metricsPort',
+    'maxLifetimeSeconds', 'tunnelId', 'hostname', 'origin',
+  ]) && connector.schemaVersion === 1
+    && connector.interface === 'neryth-cloudflared-connector-v1'
+    && hasExactKeys(connector.supervisor, ['path', 'sha256'])
+    && typeof connector.supervisor.path === 'string' && path.isAbsolute(connector.supervisor.path)
+    && path.normalize(connector.supervisor.path) === connector.supervisor.path
+    && HEX_64.test(connector.supervisor.sha256)
+    && [connector.tokenFilePath, connector.readyFilePath].every((candidate) => (
+      typeof candidate === 'string' && path.isAbsolute(candidate)
+        && path.normalize(candidate) === candidate && path.dirname(candidate) === target.stateDirectory
+    ))
+    && connector.tokenFilePath !== connector.readyFilePath
+    && Number.isSafeInteger(connector.metricsPort) && connector.metricsPort >= 49152
+    && connector.metricsPort <= 65535
+    && Number.isSafeInteger(connector.maxLifetimeSeconds)
+    && connector.maxLifetimeSeconds >= 900 && connector.maxLifetimeSeconds <= 14_400
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(connector.tunnelId)
+    && connector.hostname === target.hostname
+    && Number.isSafeInteger(infrastructure?.services?.frontend?.port)
+    && connector.origin === `http://127.0.0.1:${infrastructure.services.frontend.port}`,
+  'cloudflared connector execution binding is invalid');
+  const mounts = value.runtimeMounts;
+  invariant(hasExactKeys(mounts, [
+    'secretsTmpfs', 'uploadsTarget', 'postgresPasswordTarget', 'postgresInitTarget',
+    'postgresBootstrapPasswordTarget', 'databaseAppPasswordTarget', 'migrationPasswordTarget', 'providerDatabasePasswordTarget', 'redisConfigTarget',
+    'backendEnvironmentTarget', 'frontendConfigTarget', 'faultProxyConfigTarget',
+  ])
+    && mounts.secretsTmpfs === '/run/neryth-staging-secrets'
+    && mounts.uploadsTarget === '/app/uploads'
+    && mounts.postgresPasswordTarget === '/run/neryth-staging-secrets/postgres-password'
+    && mounts.postgresInitTarget === '/run/neryth-staging-secrets/postgres-init.sql'
+    && mounts.postgresBootstrapPasswordTarget === '/run/neryth-staging-secrets/postgres-bootstrap-password'
+    && mounts.databaseAppPasswordTarget === '/run/neryth-staging-secrets/database-app-password'
+    && mounts.migrationPasswordTarget === '/run/neryth-staging-secrets/migration-password'
+    && mounts.providerDatabasePasswordTarget === '/run/neryth-staging-secrets/provider-database-password'
+    && mounts.redisConfigTarget === '/run/neryth-staging-secrets/redis.conf'
+    && mounts.backendEnvironmentTarget === '/run/neryth-staging-secrets/backend.env'
+    && mounts.frontendConfigTarget === '/run/neryth-staging-secrets/Caddyfile'
+    && mounts.faultProxyConfigTarget === '/run/neryth-staging-secrets/fault-proxy.json',
+  'execution runtime mounts must use the exact reviewed tmpfs targets');
+  const gates = value.gateCapabilities;
+  invariant(hasExactKeys(gates, GATE_DEFINITIONS.map((definition) => definition.key)),
+    'execution gate capabilities must contain all eight gates in canonical order');
+  const stateChild = (candidate, label) => {
+    invariant(typeof candidate === 'string' && path.isAbsolute(candidate)
+      && path.normalize(candidate) === candidate && path.dirname(candidate) === target.stateDirectory,
+    `${label} must be an exact state-directory child`);
+  };
+  const privateArtifact = (binding, label) => {
+    invariant(hasExactKeys(binding, ['path', 'sha256']) && path.isAbsolute(binding.path)
+      && path.normalize(binding.path) === binding.path && HEX_64.test(binding.sha256),
+    `${label} binding is invalid`);
+  };
+  invariant(hasExactKeys(gates.backupRestore, ['backupArtifactPath', 'restoreDatabaseName']),
+    'backup/restore capability schema is invalid');
+  stateChild(gates.backupRestore.backupArtifactPath, 'backup artifact');
+  invariant(/^[a-z][a-z0-9_]{2,62}$/.test(gates.backupRestore.restoreDatabaseName)
+    && isStagingOnlyName(gates.backupRestore.restoreDatabaseName), 'restore database must be staging-only');
+  invariant(hasExactKeys(gates.failedDeploy, ['candidateTransactionId', 'rollbackTransactionId', 'failureInjectionId'])
+    && [gates.failedDeploy.candidateTransactionId, gates.failedDeploy.rollbackTransactionId, gates.failedDeploy.failureInjectionId]
+      .every((item) => /^[a-z][a-z0-9_-]{7,95}$/.test(item) && isStagingOnlyName(item)),
+  'failed-deploy transaction capabilities are invalid');
+  invariant(hasExactKeys(gates.forwardFix, ['failedMigration', 'repairMigration', 'recoveryDatabaseName']),
+    'forward-fix capability schema is invalid');
+  privateArtifact(gates.forwardFix.failedMigration, 'failed migration');
+  privateArtifact(gates.forwardFix.repairMigration, 'repair migration');
+  invariant(/^[a-z][a-z0-9_]{2,62}$/.test(gates.forwardFix.recoveryDatabaseName)
+    && isStagingOnlyName(gates.forwardFix.recoveryDatabaseName),
+  'forward-fix recovery database must be staging-only');
+  invariant(hasExactKeys(gates.redisOutage, ['workload', 'submitPath', 'statusPath']),
+    'Redis-outage capability schema is invalid');
+  privateArtifact(gates.redisOutage.workload, 'durable workload');
+  invariant(gates.redisOutage.submitPath === '/api/v1/documents/upload/wo'
+    && gates.redisOutage.statusPath === '/api/v1/documents',
+  'Redis workload must use the actual durable document-malware queue API');
+  invariant(hasExactKeys(gates.providerOutage, [
+    'faultRoutes', 'sendgridWebhookId', 'sendgridWebhookPath', 'sendgridWebhookEvents',
+    'sendgridWebhookPublicKey', 'signedUrlReceipt',
+  ])
+    && hasExactKeys(gates.providerOutage.faultRoutes, ['mail', 'ai', 'storage', 'scanner'])
+    && Object.values(gates.providerOutage.faultRoutes).every((item) => /^neryth-staging-[a-z0-9][a-z0-9_-]{2,95}$/.test(item))
+    && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(gates.providerOutage.sendgridWebhookId)
+    && gates.providerOutage.sendgridWebhookPath === '/api/v1/webhooks/sendgrid'
+    && Array.isArray(gates.providerOutage.sendgridWebhookEvents)
+    && canonicalBytes(gates.providerOutage.sendgridWebhookEvents).equals(canonicalBytes([
+      'bounce', 'deferred', 'delivered', 'dropped', 'processed', 'spam_report',
+    ])),
+  'provider-outage capability schema is invalid');
+  privateArtifact(gates.providerOutage.sendgridWebhookPublicKey, 'SendGrid webhook public key');
+  invariant(hasExactKeys(gates.providerOutage.signedUrlReceipt, [
+    'path', 'routeTemplate', 'responseMode', 'maxTtlSeconds',
+  ]) && gates.providerOutage.signedUrlReceipt.routeTemplate === '/api/v1/documents/{documentId}/download'
+    && gates.providerOutage.signedUrlReceipt.responseMode === 'redirect-location-v1'
+    && gates.providerOutage.signedUrlReceipt.maxTtlSeconds === 600,
+  'baseline-app signed-URL issuance receipt contract is invalid');
+  stateChild(gates.providerOutage.signedUrlReceipt.path, 'signed-URL issuance receipt');
+  invariant(hasExactKeys(gates.secretRotation, ['boundary', 'containerRole', 'currentVariable', 'previousVariable'])
+    && gates.secretRotation.boundary === 'email-delivery-correlation'
+    && gates.secretRotation.containerRole === 'api'
+    && gates.secretRotation.currentVariable === 'EMAIL_DELIVERY_CORRELATION_SECRET'
+    && gates.secretRotation.previousVariable === 'EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS',
+  'secret-rotation boundary is invalid');
+  invariant(hasExactKeys(gates.sentry, ['sourceMapArtifact', 'runtimeDsn']), 'Sentry capability schema is invalid');
+  privateArtifact(gates.sentry.sourceMapArtifact, 'Sentry source-map artifact');
+  let runtimeDsn;
+  try { runtimeDsn = new URL(gates.sentry.runtimeDsn); } catch {
+    throw new GuardError('Sentry runtime DSN is invalid');
+  }
+  const runtimeDsnHostAllowed = target.sentryRegion === 'de'
+    ? runtimeDsn.hostname.endsWith('.ingest.de.sentry.io')
+    : runtimeDsn.hostname.endsWith('.ingest.sentry.io')
+      || runtimeDsn.hostname.endsWith('.ingest.us.sentry.io');
+  invariant(runtimeDsn.protocol === 'https:' && /^[A-Za-z0-9_-]{32,128}$/.test(runtimeDsn.username)
+    && !runtimeDsn.password && runtimeDsnHostAllowed
+    && runtimeDsn.pathname === `/${target.sentryProjectId}` && !runtimeDsn.search && !runtimeDsn.hash,
+  'Sentry runtime DSN is not the exact region/project/public-key identity');
+  invariant(hasExactKeys(gates.cloudflareWaf, [
+    'zoneId', 'dnsRecordId', 'tunnelId', 'tunnelRouteHostname',
+    'tunnelConfigurationSha256', 'tunnelOrigin', 'rulesetId', 'wafPhase', 'wafEntrypoint',
+  ])
+    && [gates.cloudflareWaf.zoneId, gates.cloudflareWaf.dnsRecordId, gates.cloudflareWaf.rulesetId]
+      .every((item) => /^[0-9a-f]{32}$/.test(item))
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(gates.cloudflareWaf.tunnelId)
+    && gates.cloudflareWaf.tunnelRouteHostname === target.hostname
+    && HEX_64.test(gates.cloudflareWaf.tunnelConfigurationSha256)
+    && gates.cloudflareWaf.tunnelOrigin === connector.origin
+    && gates.cloudflareWaf.tunnelId === connector.tunnelId
+    && gates.cloudflareWaf.wafPhase === 'http_request_firewall_custom'
+    && gates.cloudflareWaf.wafEntrypoint === 'entry_point_ruleset',
+  'Cloudflare WAF capability identifiers are invalid');
+  return Object.freeze({ ...value });
+}
+
 function validateApproval(value, { expectedSha, runId, rehearsalSha256 }) {
   invariant(hasExactKeys(value, [
     'schemaVersion', 'decision', 'scope', 'target', 'sourceSha', 'runId',
@@ -787,16 +1299,20 @@ function validateApproval(value, { expectedSha, runId, rehearsalSha256 }) {
   );
 }
 
-function validateManifestShape(value, { expectedSha, runId }) {
+function validateManifestShape(value, {
+  expectedSha,
+  runId,
+  expectedAllowedSignersPath,
+}) {
   invariant(hasExactKeys(value, [
     'schemaVersion', 'scope', 'run', 'source', 'image', 'runtime', 'lifecycle',
     'target', 'adapters', 'credentialPolicy', 'signing',
-  ]), 'rehearsal manifest must use the exact ordered v4 schema');
-  invariant(value.schemaVersion === 4 && value.scope === REHEARSAL_SCOPE, 'rehearsal manifest v4 schemaVersion or scope is invalid');
+  ]), 'rehearsal manifest must use the exact ordered v6 schema');
+  invariant(value.schemaVersion === 6 && value.scope === REHEARSAL_SCOPE, 'rehearsal manifest v6 schemaVersion or scope is invalid');
   invariant(hasExactKeys(value.run, ['id']) && value.run.id === runId, 'rehearsal manifest run binding is invalid');
   invariant(hasExactKeys(value.source, ['sha']) && value.source.sha === expectedSha, 'rehearsal manifest source binding is invalid');
   invariant(hasExactKeys(value.image, ['manifestPath', 'manifestSha256']) && path.isAbsolute(value.image.manifestPath) && HEX_64.test(value.image.manifestSha256), 'rehearsal manifest image binding is invalid');
-  invariant(hasExactKeys(value.runtime, ['sharedCore', 'coreDependencies', 'composition', 'infrastructure', 'isolation', 'node', 'tools']), 'rehearsal runtime must use the exact ordered schema');
+  invariant(hasExactKeys(value.runtime, ['sharedCore', 'coreDependencies', 'composition', 'infrastructure', 'applicationConfig', 'executionConfig', 'isolation', 'node', 'tools']), 'rehearsal runtime must use the exact ordered schema');
   for (const [label, binding] of [['shared core', value.runtime.sharedCore], ['composition', value.runtime.composition]]) {
     invariant(hasExactKeys(binding, ['path', 'sha256']) && path.isAbsolute(binding.path) && path.normalize(binding.path) === binding.path && HEX_64.test(binding.sha256), `${label} binding is invalid`);
   }
@@ -810,10 +1326,18 @@ function validateManifestShape(value, { expectedSha, runId }) {
   invariant(hasExactKeys(value.runtime.infrastructure, ['path', 'sha256'])
     && path.isAbsolute(value.runtime.infrastructure.path) && path.normalize(value.runtime.infrastructure.path) === value.runtime.infrastructure.path
     && HEX_64.test(value.runtime.infrastructure.sha256), 'infrastructure binding is invalid');
+  invariant(hasExactKeys(value.runtime.applicationConfig, ['path', 'sha256'])
+    && path.isAbsolute(value.runtime.applicationConfig.path)
+    && path.normalize(value.runtime.applicationConfig.path) === value.runtime.applicationConfig.path
+    && HEX_64.test(value.runtime.applicationConfig.sha256), 'application config binding is invalid');
+  invariant(hasExactKeys(value.runtime.executionConfig, ['path', 'sha256'])
+    && path.isAbsolute(value.runtime.executionConfig.path)
+    && path.normalize(value.runtime.executionConfig.path) === value.runtime.executionConfig.path
+    && HEX_64.test(value.runtime.executionConfig.sha256), 'execution config binding is invalid');
   invariant(hasExactKeys(value.runtime.isolation, ['provider', 'profile', 'dockerContext', 'targetIp', 'vmIdentitySha256'])
     && value.runtime.isolation.provider === 'colima'
-    && /^neryth-staging-[a-z0-9][a-z0-9_-]{0,62}$/.test(value.runtime.isolation.profile)
-    && value.runtime.isolation.dockerContext === `colima-${value.runtime.isolation.profile}`
+    && value.runtime.isolation.profile === 'neryth-staging'
+    && value.runtime.isolation.dockerContext === 'colima-neryth-staging'
     && value.runtime.isolation.targetIp === '127.0.0.1'
     && HEX_64.test(value.runtime.isolation.vmIdentitySha256)
     && !/prod(?:uction)?/i.test(`${value.runtime.isolation.profile}:${value.runtime.isolation.dockerContext}`),
@@ -867,9 +1391,17 @@ function validateManifestShape(value, { expectedSha, runId }) {
     'rehearsal credential policy binding is invalid',
   );
   invariant(
-    hasExactKeys(value.signing, ['privateKeyPath', 'privateKeySha256'])
+    hasExactKeys(value.signing, [
+      'privateKeyPath', 'privateKeySha256', 'allowedSignersPath',
+      'allowedSignersSha256', 'signerIdentity',
+    ])
       && path.isAbsolute(value.signing.privateKeyPath)
-      && HEX_64.test(value.signing.privateKeySha256),
+      && HEX_64.test(value.signing.privateKeySha256)
+      && path.isAbsolute(value.signing.allowedSignersPath)
+      && path.normalize(value.signing.allowedSignersPath) === value.signing.allowedSignersPath
+      && value.signing.allowedSignersPath === (expectedAllowedSignersPath || value.signing.allowedSignersPath)
+      && HEX_64.test(value.signing.allowedSignersSha256)
+      && /^[a-z][a-z0-9._@-]{2,127}$/.test(value.signing.signerIdentity),
     'rehearsal signing key binding is invalid',
   );
 }
@@ -881,21 +1413,31 @@ function loadExecutionContract({
   runId,
   expectedSharedCorePath,
   expectedCoreDependencyPaths,
+  expectedAllowedSignersPath,
   recoveryOnly = false,
   environment = process.env,
 } = {}) {
   invariant(typeof expectedSha === 'string' && HEX_40.test(expectedSha), 'expected SHA must be lowercase full 40-hex');
   invariant(typeof runId === 'string' && RUN_ID.test(runId), 'run ID is invalid');
   if (!recoveryOnly) rejectAmbientEnvironment(environment);
+  const productionTrustDomain = expectedAllowedSignersPath === PRODUCTION_ALLOWED_SIGNERS_PATH;
+  const productionExecutableOptions = productionTrustDomain
+    ? Object.freeze({ ownerUid: 0, ancestorOwnerUid: 0 }) : Object.freeze({});
   const manifestBinding = readBoundFile(rehearsalManifestPath, { label: 'rehearsal manifest', maxBytes: 1024 * 1024, mode: 0o600 });
   const manifest = parseCanonicalJson(manifestBinding, 'rehearsal manifest');
-  validateManifestShape(manifest, { expectedSha, runId });
+  validateManifestShape(manifest, { expectedSha, runId, expectedAllowedSignersPath });
   const activeSharedCorePath = expectedSharedCorePath ?? manifest.runtime.sharedCore.path;
   invariant(typeof activeSharedCorePath === 'string'
     && path.isAbsolute(activeSharedCorePath)
     && fs.realpathSync.native(activeSharedCorePath) === activeSharedCorePath
     && manifest.runtime.sharedCore.path === activeSharedCorePath,
   'shared core binding must name the exact canonical active runtime path');
+  if (productionTrustDomain) {
+    invariant(
+      activeSharedCorePath.startsWith(`${PRODUCTION_RUNTIME_ROOT}${path.sep}`),
+      'production staging runtime must execute from the root-owned trusted runtime tree',
+    );
+  }
   const approvalBinding = readBoundFile(approvalPath, { label: 'approval', maxBytes: 64 * 1024, mode: 0o600 });
   const approval = parseCanonicalJson(approvalBinding, 'approval');
   validateApproval(approval, { expectedSha, runId, rehearsalSha256: manifestBinding.sha256 });
@@ -947,37 +1489,53 @@ function loadExecutionContract({
   const sourceMaps = parseCanonicalJson(sourceMapsBinding, 'hidden source-map manifest');
   invariant(hasExactKeys(sourceMaps, [
     'schemaVersion', 'sourceSha', 'frontendImageDigest', 'servedJsSetSha256',
-    'hiddenSourceMapSetSha256', 'bundlePath', 'bundleSha256', 'mapsExcludedFromImage',
+    'hiddenSourceMapSetSha256', 'sourceMapArtifact', 'mapsExcludedFromImage',
   ])
-    && sourceMaps.schemaVersion === 2 && sourceMaps.sourceSha === expectedSha
+    && sourceMaps.schemaVersion === 3 && sourceMaps.sourceSha === expectedSha
     && sourceMaps.frontendImageDigest === image.images.frontend
     && sourceMaps.servedJsSetSha256 === image.sourceMaps.servedJsSha256
     && HEX_64.test(sourceMaps.hiddenSourceMapSetSha256)
-    && typeof sourceMaps.bundlePath === 'string' && path.isAbsolute(sourceMaps.bundlePath)
-    && path.normalize(sourceMaps.bundlePath) === sourceMaps.bundlePath
-    && HEX_64.test(sourceMaps.bundleSha256)
+    && hasExactKeys(sourceMaps.sourceMapArtifact, ['path', 'sha256'])
+    && typeof sourceMaps.sourceMapArtifact.path === 'string'
+    && path.isAbsolute(sourceMaps.sourceMapArtifact.path)
+    && path.normalize(sourceMaps.sourceMapArtifact.path) === sourceMaps.sourceMapArtifact.path
+    && HEX_64.test(sourceMaps.sourceMapArtifact.sha256)
     && sourceMaps.mapsExcludedFromImage === true,
   'source-map served-JS equality or semantic binding is invalid');
-  sourceMapBundle = readBoundFile(sourceMaps.bundlePath, {
-    label: 'hidden source-map bundle', maxBytes: 64 * 1024 * 1024, mode: 0o600,
+  sourceMapBundle = readBoundFile(sourceMaps.sourceMapArtifact.path, {
+    label: 'canonical source-map artifact', maxBytes: 64 * 1024 * 1024, mode: 0o600,
   });
-  invariant(sourceMapBundle.sha256 === sourceMaps.bundleSha256, 'hidden source-map bundle hash binding is invalid');
+  invariant(sourceMapBundle.sha256 === sourceMaps.sourceMapArtifact.sha256,
+    'canonical source-map artifact hash binding is invalid');
+  validateSourceMapArtifact(parseCanonicalJson(sourceMapBundle, 'canonical source-map artifact'), {
+    sourceSha: expectedSha,
+    servedJsSetSha256: sourceMaps.servedJsSetSha256,
+    hiddenSourceMapSetSha256: sourceMaps.hiddenSourceMapSetSha256,
+  });
   invariant(target.externalProviders.scanner.imageDigest === image.images.clamav
     && target.externalProviders.scanner.definitionsDigest === definitions.definitionsDigest,
   'target scanner identity must equal the image and definitions manifests');
   }
 
-  const sharedCore = readBoundFile(manifest.runtime.sharedCore.path, { label: 'shared core binding', maxBytes: 16 * 1024 * 1024 });
+  const sharedCore = readBoundFile(manifest.runtime.sharedCore.path, {
+    label: 'shared core binding', maxBytes: 16 * 1024 * 1024, ...productionExecutableOptions,
+  });
   invariant(sharedCore.sha256 === manifest.runtime.sharedCore.sha256, 'shared core binding hash is invalid');
   const coreDependencies = Object.freeze(Object.fromEntries(CORE_DEPENDENCY_KEYS.map((role) => {
     const declared = manifest.runtime.coreDependencies[role];
     const expectedPath = expectedCoreDependencyPaths?.[role] ?? declared.path;
     invariant(declared.path === expectedPath, `runtime core dependency ${role} is not the exact active path`);
-    const binding = readBoundFile(declared.path, { label: `runtime core dependency ${role}`, maxBytes: 16 * 1024 * 1024 });
+    const binding = readBoundFile(declared.path, {
+      label: `runtime core dependency ${role}`, maxBytes: 16 * 1024 * 1024,
+      ...productionExecutableOptions,
+    });
     invariant(binding.sha256 === declared.sha256, `runtime core dependency ${role} hash binding is invalid`);
     return [role, binding];
   })));
-  const composition = readBoundFile(manifest.runtime.composition.path, { label: 'composition binding', maxBytes: 16 * 1024 * 1024, executable: true });
+  const composition = readBoundFile(manifest.runtime.composition.path, {
+    label: 'composition binding', maxBytes: 16 * 1024 * 1024, executable: true,
+    ...productionExecutableOptions,
+  });
   invariant(composition.sha256 === manifest.runtime.composition.sha256, 'composition binding hash is invalid');
   const infrastructure = readBoundFile(manifest.runtime.infrastructure.path, { label: 'infrastructure binding', maxBytes: 16 * 1024 * 1024, mode: 0o600 });
   invariant(infrastructure.sha256 === manifest.runtime.infrastructure.sha256, 'infrastructure binding hash is invalid');
@@ -1010,41 +1568,160 @@ function loadExecutionContract({
     && infrastructureValue.ownership.profile === manifest.runtime.isolation.profile
     && typeof infrastructureValue.ownership.networkName === 'string'
     && infrastructureValue.ownership.networkName.startsWith(`${target.composeProject}-`)
-    && hasExactKeys(infrastructureValue.ownership.volumes, ['postgres', 'redis', 'clamav'])
+    && hasExactKeys(infrastructureValue.ownership.volumes, ['postgres', 'redis', 'clamav', 'uploads'])
     && Object.values(infrastructureValue.ownership.volumes).every((name) => typeof name === 'string' && name.startsWith(`${target.composeProject}-`)),
   'infrastructure binding semantic parity is invalid');
+  const applicationConfig = readBoundFile(manifest.runtime.applicationConfig.path, {
+    label: 'application config binding', maxBytes: 1024 * 1024, mode: 0o600,
+  });
+  invariant(applicationConfig.sha256 === manifest.runtime.applicationConfig.sha256,
+    'application config hash binding is invalid');
+  const applicationConfigValue = validateApplicationConfig(
+    parseCanonicalJson(applicationConfig, 'application config'),
+    { runId, sourceSha: expectedSha, targetSha256, target, infrastructure: infrastructureValue },
+  );
+  const executionConfig = readBoundFile(manifest.runtime.executionConfig.path, {
+    label: 'execution config binding', maxBytes: 1024 * 1024, mode: 0o600,
+  });
+  invariant(executionConfig.sha256 === manifest.runtime.executionConfig.sha256,
+    'execution config hash binding is invalid');
+  const executionConfigValue = validateExecutionConfig(
+    parseCanonicalJson(executionConfig, 'execution config'),
+    {
+      runId, sourceSha: expectedSha, targetSha256, target,
+      isolation: manifest.runtime.isolation, infrastructure: infrastructureValue,
+    },
+  );
+  const executionArtifacts = Object.freeze(Object.fromEntries([
+    ['faultProxyConfig', executionConfigValue.faultProxy.config],
+    ['failedMigration', executionConfigValue.gateCapabilities.forwardFix.failedMigration],
+    ['repairMigration', executionConfigValue.gateCapabilities.forwardFix.repairMigration],
+    ['durableWorkload', executionConfigValue.gateCapabilities.redisOutage.workload],
+    ['sendgridWebhookPublicKey', executionConfigValue.gateCapabilities.providerOutage.sendgridWebhookPublicKey],
+    ['sentrySourceMap', executionConfigValue.gateCapabilities.sentry.sourceMapArtifact],
+  ].map(([role, declared]) => {
+    const binding = readBoundFile(declared.path, {
+      label: `execution ${role} artifact`,
+      maxBytes: role === 'sentrySourceMap' ? 64 * 1024 * 1024 : 16 * 1024 * 1024,
+      mode: 0o600,
+    });
+    invariant(binding.sha256 === declared.sha256, `execution ${role} artifact hash binding is invalid`);
+    return [role, binding];
+  })));
+  const connectorSupervisor = readBoundFile(executionConfigValue.cloudflaredConnector.supervisor.path, {
+    label: 'cloudflared connector supervisor', maxBytes: 16 * 1024 * 1024, executable: true,
+    ...productionExecutableOptions,
+  });
+  invariant(connectorSupervisor.sha256 === executionConfigValue.cloudflaredConnector.supervisor.sha256,
+    'cloudflared connector supervisor hash binding is invalid');
+  const faultProxySupplyChain = Object.freeze(Object.fromEntries(
+    Object.entries(executionConfigValue.faultProxy.supplyChain)
+      .filter(([, value]) => value && typeof value === 'object')
+      .map(([role, declared]) => {
+        const binding = readBoundFile(declared.path, {
+          label: `fault-proxy ${role} binding`, maxBytes: 16 * 1024 * 1024,
+          ...(role === 'producer' || role === 'source' ? { executable: true } : {}),
+          ...(role === 'imageManifest' ? { mode: 0o600 } : {}),
+          ...((role === 'producer' || role === 'source') ? productionExecutableOptions : {}),
+        });
+        invariant(binding.sha256 === declared.sha256,
+          `fault-proxy ${role} hash binding is invalid`);
+        return [role, binding];
+      }),
+  ));
+  const faultProxyImageManifest = parseCanonicalJson(
+    faultProxySupplyChain.imageManifest, 'fault-proxy image manifest',
+  );
+  invariant(hasExactKeys(faultProxyImageManifest, [
+    'schemaVersion', 'scope', 'sourceSha', 'platform', 'baseImageDigest', 'imageDigest',
+    'sourceSha256', 'dockerfileSha256', 'dockerClientSha256', 'dockerContext',
+    'faultctlPath', 'daemonPath',
+  ]) && faultProxyImageManifest.schemaVersion === 1
+    && faultProxyImageManifest.scope === 'neryth-staging-fault-proxy-image'
+    && faultProxyImageManifest.sourceSha === expectedSha
+    && faultProxyImageManifest.platform === executionConfigValue.faultProxy.supplyChain.platform
+    && faultProxyImageManifest.baseImageDigest === executionConfigValue.faultProxy.supplyChain.baseImageDigest
+    && faultProxyImageManifest.imageDigest === image.images.faultProxy
+    && faultProxyImageManifest.sourceSha256 === faultProxySupplyChain.source.sha256
+    && faultProxyImageManifest.dockerfileSha256 === faultProxySupplyChain.dockerfile.sha256
+    && faultProxyImageManifest.dockerClientSha256 === manifest.runtime.tools.docker.sha256
+    && faultProxyImageManifest.dockerContext === manifest.runtime.isolation.dockerContext
+    && faultProxyImageManifest.faultctlPath === '/neryth-faultctl'
+    && faultProxyImageManifest.daemonPath === '/opt/neryth/fault-proxy.cjs',
+  'fault-proxy image manifest does not bind the reviewed source, base, platform, Docker client and image digest');
+  if (!recoveryOnly) invariant(executionArtifacts.sentrySourceMap.sha256 === sourceMapBundle.sha256
+    && executionArtifacts.sentrySourceMap.path === sourceMapBundle.path,
+  'Sentry capability must repeat the exact validated source-map artifact binding');
+  const faultProxyConfig = parseCanonicalJson(executionArtifacts.faultProxyConfig,
+    'fault-proxy configuration artifact');
+  invariant(hasExactKeys(faultProxyConfig, ['schemaVersion', 'interface', 'adminPort', 'upstreamResolver', 'routes'])
+    && canonicalBytes(faultProxyConfig).equals(canonicalBytes({
+      schemaVersion: executionConfigValue.faultProxy.schemaVersion,
+      interface: executionConfigValue.faultProxy.interface,
+      adminPort: executionConfigValue.faultProxy.adminPort,
+      upstreamResolver: executionConfigValue.faultProxy.upstreamResolver,
+      routes: executionConfigValue.faultProxy.routes,
+    })),
+  'fault-proxy configuration artifact differs from the exact execution selector contract');
+  const webhookPublicKeyText = executionArtifacts.sendgridWebhookPublicKey.bytes.toString('ascii').trim();
+  invariant(/^[A-Za-z0-9+/]+={0,2}$/.test(webhookPublicKeyText)
+    && sha256(Buffer.from(webhookPublicKeyText)) === target.externalProviders.mail.eventWebhookPublicKeySha256,
+  'SendGrid webhook public-key artifact does not match the target identity digest');
+  let webhookPublicKey;
+  try {
+    webhookPublicKey = crypto.createPublicKey({
+      key: Buffer.from(webhookPublicKeyText, 'base64'), format: 'der', type: 'spki',
+    });
+  } catch { throw new GuardError('SendGrid webhook public-key artifact is not DER SPKI'); }
+  invariant(webhookPublicKey.asymmetricKeyType === 'ec'
+    && webhookPublicKey.asymmetricKeyDetails?.namedCurve === 'prime256v1',
+  'SendGrid webhook public-key artifact must be EC P-256');
   const activeNodePath = fs.realpathSync.native(process.execPath);
-  const node = readBoundFile(manifest.runtime.node.path, { label: 'Node 22.13.0 runtime', maxBytes: 256 * 1024 * 1024, executable: true, allowRootOwner: true });
+  const node = readBoundFile(manifest.runtime.node.path, {
+    label: 'Node 22.13.0 runtime', maxBytes: 256 * 1024 * 1024, executable: true,
+    allowRootOwner: true, ...productionExecutableOptions,
+  });
   invariant(node.sha256 === manifest.runtime.node.sha256, 'Node runtime hash binding is invalid');
   invariant(process.versions.node === NODE_VERSION
     && activeNodePath === node.path,
   'bound Node runtime is not the exact canonical executable running the staging contract');
   const tools = Object.freeze(Object.fromEntries(TOOL_ROLE_KEYS.map((role) => {
     const declared = manifest.runtime.tools[role];
-    const binding = readBoundFile(declared.path, { label: `${role} toolchain binding`, maxBytes: 256 * 1024 * 1024, executable: true, allowRootOwner: true });
+    const binding = readBoundFile(declared.path, {
+      label: `${role} toolchain binding`, maxBytes: 256 * 1024 * 1024, executable: true,
+      allowRootOwner: true, ...productionExecutableOptions,
+    });
     invariant(binding.sha256 === declared.sha256, `${role} toolchain hash binding is invalid`);
     return [role, binding];
   })));
-  const lifecycleExecutable = readBoundFile(manifest.lifecycle.executablePath, { label: 'staging lifecycle executable', maxBytes: 16 * 1024 * 1024, executable: true });
+  const lifecycleExecutable = readBoundFile(manifest.lifecycle.executablePath, {
+    label: 'staging lifecycle executable', maxBytes: 16 * 1024 * 1024, executable: true,
+    ...productionExecutableOptions,
+  });
   invariant(lifecycleExecutable.sha256 === manifest.lifecycle.executableSha256, 'lifecycle executable hash binding is invalid');
   const lifecycleConfig = readBoundFile(manifest.lifecycle.configPath, { label: 'staging lifecycle config', maxBytes: 1024 * 1024, mode: 0o600 });
   invariant(lifecycleConfig.sha256 === manifest.lifecycle.configSha256, 'lifecycle config hash binding is invalid');
   const lifecycleConfigValue = parseCanonicalJson(lifecycleConfig, 'staging lifecycle config');
   invariant(hasExactKeys(lifecycleConfigValue, ['schemaVersion', 'scope', 'runId', 'sourceSha', 'targetSha256', 'artifacts'])
-    && lifecycleConfigValue.schemaVersion === 1
+    && lifecycleConfigValue.schemaVersion === 3
     && lifecycleConfigValue.scope === 'neryth-production-like-staging-lifecycle-config'
     && lifecycleConfigValue.runId === runId
     && lifecycleConfigValue.sourceSha === expectedSha
     && lifecycleConfigValue.targetSha256 === targetSha256
-    && hasExactKeys(lifecycleConfigValue.artifacts, ['infrastructureSha256', 'compositionSha256', 'imageManifestSha256', 'isolationSha256'])
+    && hasExactKeys(lifecycleConfigValue.artifacts, ['infrastructureSha256', 'applicationConfigSha256', 'executionConfigSha256', 'compositionSha256', 'imageManifestSha256', 'isolationSha256'])
     && lifecycleConfigValue.artifacts.infrastructureSha256 === infrastructure.sha256
+    && lifecycleConfigValue.artifacts.applicationConfigSha256 === applicationConfig.sha256
+    && lifecycleConfigValue.artifacts.executionConfigSha256 === executionConfig.sha256
     && lifecycleConfigValue.artifacts.compositionSha256 === composition.sha256
     && lifecycleConfigValue.artifacts.imageManifestSha256 === imageBinding.sha256
     && lifecycleConfigValue.artifacts.isolationSha256 === isolationSha256,
   'lifecycle config exact run/source/target/artifact binding is invalid');
   rejectDuplicateTargetSelectors(lifecycleConfigValue.artifacts, '$.lifecycle.artifacts');
   const lifecycleDependencies = Object.freeze(manifest.lifecycle.dependencies.map((dependency, index) => {
-    const binding = readBoundFile(dependency.path, { label: `lifecycle dependency ${index}`, maxBytes: 16 * 1024 * 1024 });
+    const binding = readBoundFile(dependency.path, {
+      label: `lifecycle dependency ${index}`, maxBytes: 16 * 1024 * 1024,
+      ...productionExecutableOptions,
+    });
     invariant(binding.sha256 === dependency.sha256, `lifecycle dependency ${index} hash binding is invalid`);
     return binding;
   }));
@@ -1053,7 +1730,8 @@ function loadExecutionContract({
     const bindings = Object.freeze([
       approvalBinding, manifestBinding, imageBinding,
       sharedCore, ...CORE_DEPENDENCY_KEYS.map((role) => coreDependencies[role]),
-      composition, infrastructure, node,
+      composition, infrastructure, applicationConfig, executionConfig,
+      ...Object.values(executionArtifacts), connectorSupervisor, ...Object.values(faultProxySupplyChain), node,
       ...TOOL_ROLE_KEYS.map((role) => tools[role]), lifecycleExecutable, lifecycleConfig,
       ...lifecycleDependencies,
     ]);
@@ -1061,7 +1739,7 @@ function loadExecutionContract({
       approval: Object.freeze({ ...approvalBinding, value: approval }),
       manifest: Object.freeze({ ...manifestBinding, value: manifest }),
       image: Object.freeze({ ...imageBinding, value: image }),
-      runtime: Object.freeze({ sharedCore, coreDependencies, composition, infrastructure: Object.freeze({ ...infrastructure, value: infrastructureValue }), isolation: Object.freeze({ ...manifest.runtime.isolation, sha256: isolationSha256 }), node, tools }),
+      runtime: Object.freeze({ sharedCore, coreDependencies, composition, infrastructure: Object.freeze({ ...infrastructure, value: infrastructureValue }), applicationConfig: Object.freeze({ ...applicationConfig, value: applicationConfigValue }), executionConfig: Object.freeze({ ...executionConfig, value: executionConfigValue }), executionArtifacts, connectorSupervisor, faultProxySupplyChain, isolation: Object.freeze({ ...manifest.runtime.isolation, sha256: isolationSha256 }), node, tools }),
       lifecycle: Object.freeze({ executable: lifecycleExecutable, config: Object.freeze({ ...lifecycleConfig, value: lifecycleConfigValue }), dependencies: lifecycleDependencies, journalPath: manifest.lifecycle.journalPath, cleanupEvidencePath: manifest.lifecycle.cleanupEvidencePath, journalState, cleanupState }),
       adapters: Object.freeze([]),
       target,
@@ -1084,6 +1762,7 @@ function loadExecutionContract({
     const declared = manifest.adapters[definition.key];
     const executable = readBoundFile(declared.executablePath, {
       label: `${definition.slug} executable`, maxBytes: 16 * 1024 * 1024, executable: true,
+      ...productionExecutableOptions,
     });
     invariant(executable.sha256 === declared.executableSha256, `${definition.slug} executable hash binding is invalid`);
     const config = readBoundFile(declared.configPath, {
@@ -1095,6 +1774,7 @@ function loadExecutionContract({
     const dependencies = Object.freeze(declared.dependencies.map((dependency, index) => {
       const binding = readBoundFile(dependency.path, {
         label: `${definition.slug} dependency ${index}`, maxBytes: 16 * 1024 * 1024,
+        ...productionExecutableOptions,
       });
       invariant(binding.sha256 === dependency.sha256, `${definition.slug} dependency ${index} hash binding is invalid`);
       return binding;
@@ -1125,20 +1805,68 @@ function loadExecutionContract({
   const credentialSecretDigests = adapters.flatMap((adapter) => adapter.inputs.map((input) => (
     sha256(Buffer.from(input.binding.value.secretMaterialBase64, 'base64'))
   )));
+  invariant(new Set(credentialSecretDigests).size === credentialSecretDigests.length,
+    'all twenty-five staging credential roles must use pairwise-distinct secret bytes');
   const forbiddenSecretDigests = new Set(credentialPolicy.digests);
   invariant(
     credentialSecretDigests.every((digest) => !forbiddenSecretDigests.has(digest)),
     'credential secret digest matches the forbidden production digest policy',
   );
+  const turnstileInput = adapters.flatMap((adapter) => adapter.inputs)
+    .find((input) => input.key === 'turnstileCredential');
+  invariant(turnstileInput
+    && sha256(Buffer.from(turnstileInput.binding.value.secretMaterialBase64, 'base64'))
+      === applicationConfigValue.turnstile.secretSha256,
+  'Turnstile staging secret does not match the hash-bound application identity');
+  const credentialInputs = new Map(adapters.flatMap((adapter) => adapter.inputs)
+    .map((input) => [input.key, input.binding.value]));
+  invariant(Buffer.from(credentialInputs.get('sentryIngestCredential').secretMaterialBase64, 'base64')
+    .toString('ascii') === new URL(executionConfigValue.gateCapabilities.sentry.runtimeDsn).username,
+  'Sentry runtime DSN public key does not match the bound ingest credential');
+  const deploymentSecret = Buffer.from(
+    credentialInputs.get('deploymentCredential').secretMaterialBase64, 'base64',
+  );
+  const workloadJtis = new Set();
+  for (const role of ['workloadAuthorizationCredential', 'providerWorkloadAuthorizationCredential']) {
+    const token = Buffer.from(credentialInputs.get(role).secretMaterialBase64, 'base64').toString('ascii');
+    const [headerText, payloadText, signatureText] = token.split('.');
+    const expectedSignature = crypto.createHmac('sha256', deploymentSecret)
+      .update(`${headerText}.${payloadText}`, 'ascii').digest();
+    const suppliedSignature = Buffer.from(signatureText, 'base64url');
+    invariant(suppliedSignature.length === expectedSignature.length
+      && crypto.timingSafeEqual(suppliedSignature, expectedSignature),
+    `${role} is not signed by the exact deployment credential`);
+    const payload = JSON.parse(Buffer.from(payloadText, 'base64url').toString('utf8'));
+    const authorization = applicationConfigValue.authorization;
+    invariant(payload.userId === applicationConfigValue.fixtures.adminUserId
+      && payload.companyId === applicationConfigValue.fixtures.companyId
+      && payload.email === authorization.email && payload.role === authorization.role
+      && payload.authzVersion === authorization.authzVersion
+      && payload.securityVersion === authorization.securityVersion
+      && payload.iat === Date.parse(authorization.createdAt) / 1000
+      && payload.exp === payload.iat + 900
+      && payload.jti === sha256(Buffer.from(`${runId}\0${role}`)),
+    `${role} claims do not match the deterministic admin authorization state`);
+    workloadJtis.add(payload.jti);
+  }
+  invariant(workloadJtis.size === 2, 'workload authorization JWT identities must be distinct');
 
   const signing = readBoundFile(manifest.signing.privateKeyPath, {
     label: 'staging receipt signing key', maxBytes: 64 * 1024, mode: 0o600,
   });
   invariant(signing.sha256 === manifest.signing.privateKeySha256, 'staging receipt signing key hash binding is invalid');
+  const allowedSigners = readBoundFile(manifest.signing.allowedSignersPath, {
+    label: 'staging allowed signers trust root', maxBytes: 64 * 1024, mode: 0o600,
+    allowRootOwner: true,
+  });
+  invariant(allowedSigners.sha256 === manifest.signing.allowedSignersSha256,
+    'staging allowed signers trust-root hash binding is invalid');
   const bindings = Object.freeze([
     approvalBinding, manifestBinding, imageBinding, definitionsBinding, definitionsArtifact,
     sourceMapsBinding, sourceMapBundle,
-    sharedCore, ...CORE_DEPENDENCY_KEYS.map((role) => coreDependencies[role]), composition, infrastructure, node,
+    sharedCore, ...CORE_DEPENDENCY_KEYS.map((role) => coreDependencies[role]), composition,
+    infrastructure, applicationConfig, executionConfig, ...Object.values(executionArtifacts), connectorSupervisor,
+    ...Object.values(faultProxySupplyChain), node,
     ...TOOL_ROLE_KEYS.map((role) => tools[role]), lifecycleExecutable, lifecycleConfig, ...lifecycleDependencies,
     credentialPolicyBinding,
     ...adapters.flatMap((adapter) => [
@@ -1147,7 +1875,7 @@ function loadExecutionContract({
       ...adapter.dependencies,
       ...adapter.inputs.map((input) => input.binding),
     ]),
-    signing,
+    signing, allowedSigners,
   ]);
   return Object.freeze({
     approval: Object.freeze({ ...approvalBinding, value: approval }),
@@ -1160,11 +1888,11 @@ function loadExecutionContract({
       sourceMaps: sourceMapsBinding,
       sourceMapBundle,
     }),
-    runtime: Object.freeze({ sharedCore, coreDependencies, composition, infrastructure: Object.freeze({ ...infrastructure, value: infrastructureValue }), isolation: Object.freeze({ ...manifest.runtime.isolation, sha256: isolationSha256 }), node, tools }),
+    runtime: Object.freeze({ sharedCore, coreDependencies, composition, infrastructure: Object.freeze({ ...infrastructure, value: infrastructureValue }), applicationConfig: Object.freeze({ ...applicationConfig, value: applicationConfigValue }), executionConfig: Object.freeze({ ...executionConfig, value: executionConfigValue }), executionArtifacts, connectorSupervisor, faultProxySupplyChain, isolation: Object.freeze({ ...manifest.runtime.isolation, sha256: isolationSha256 }), node, tools }),
     lifecycle: Object.freeze({ executable: lifecycleExecutable, config: Object.freeze({ ...lifecycleConfig, value: lifecycleConfigValue }), dependencies: lifecycleDependencies, journalPath: manifest.lifecycle.journalPath, cleanupEvidencePath: manifest.lifecycle.cleanupEvidencePath, journalState, cleanupState }),
     credentialPolicy: Object.freeze({ ...credentialPolicyBinding, value: credentialPolicy }),
     adapters: Object.freeze(adapters),
-    signing,
+    signing: Object.freeze({ ...signing, allowedSigners }),
     target,
     targetSha256,
     bindings,
@@ -1271,6 +1999,9 @@ function findGitExecutable() {
 module.exports = {
   ADAPTER_CONFIG_SCOPE,
   ADAPTER_SCOPE,
+  APPLICATION_CONFIG_SCOPE,
+  EXECUTION_CONFIG_SCOPE,
+  FAULT_PROXY_ARM64_BASE_DIGEST,
   CLEANUP_COUNT_KEYS,
   CLEANUP_EVIDENCE_SCOPE,
   CORE_DEPENDENCY_KEYS,
@@ -1285,6 +2016,8 @@ module.exports = {
   IMAGE_ROLE_KEYS,
   SERVICE_ROLE_KEYS,
   NODE_VERSION,
+  PRODUCTION_ALLOWED_SIGNERS_PATH,
+  PRODUCTION_RUNTIME_ROOT,
   REHEARSAL_SCOPE,
   REVIEWED_GIT_CANDIDATES,
   RUN_ID,
@@ -1294,6 +2027,8 @@ module.exports = {
   assertPrivateDirectory,
   assertSecureAncestorChain,
   canonicalBytes,
+  deterministicFixtureId,
+  deterministicFixtureAuthorization,
   findGitExecutable,
   fsyncPrivateDirectory,
   hasExactKeys,
@@ -1308,9 +2043,13 @@ module.exports = {
   sha256,
   validateTarget,
   validateAdapterConfig,
+  validateApplicationConfig,
+  validateExecutionConfig,
   validateCredentialPolicy,
   validateCredentialSecret,
   validateImageManifest,
+  validateManifestShape,
+  validateSourceMapArtifact,
   validateProspectiveCanonicalFile,
   writeExclusivePrivateFile,
 };

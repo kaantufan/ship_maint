@@ -1,342 +1,307 @@
-# Production-like staging evidence gates
+# Production-like staging gate runbook
 
-This runbook defines the local execution and evidence boundary for the eight
-production-like staging rehearsals. It does **not** authorize production, and a
-successful receipt does not authorize a deploy, DNS change, provider publish,
-store submission or production-data mutation.
+Status: **IMPLEMENTED, FAIL-CLOSED, LIVE REHEARSAL NOT YET EXECUTED**
 
-The repository provides the fail-closed engine and verifier. Real adapters,
-staging-only credentials, a staging target, a reviewed signing key and a
-root-owned verifier trust root are external operator inputs. Until those inputs
-exist and all eight real adapters pass, the release state remains
-`BLOCKED_EXTERNAL_INPUT`.
+Scope: non-mobile, isolated staging only. Production permission: **none**.
 
-## Trust and filesystem boundary
+This is the operator contract for the eight release gates. It does not authorize
+a deploy or any production request. `--dry-run` is read-only. `--execute` is a
+real staging mutation and may be used only after every external prerequisite in
+section 9 has been provisioned and independently reviewed.
 
-Create an owner-only external directory; never place target details,
-credentials, adapter configuration or signing material in the repository.
+## 1. Accepted contract chain
 
-```bash
-umask 077
-mkdir -m 700 /absolute/owner-only/neryth-staging-run
-mkdir -m 700 /absolute/owner-only/neryth-staging-state
-```
+Only the following exact chain is accepted:
 
-The approval, rehearsal manifest, image manifest, eight adapter configs, 12
-credential-only input files, forbidden-production-secret digest policy and
-private signing key must be canonical absolute
-regular files owned by the current user, have one link, and use exact mode
-`0600`. Every adapter executable
-must be a canonical absolute regular file owned by the current user, have one
-link, be owner-executable and not be group/world writable. The evidence and
-target state directories must be canonical, symlink-free, current-user-owned
-and exact mode `0700`.
+1. approval v2
+2. rehearsal manifest v6
+3. application config v1
+4. execution config v2
+5. image manifest v2
+6. scanner definitions manifest v1 plus exact definitions artifact
+7. source-map manifest v3 plus canonical source-map artifact v2
+8. infrastructure config v1
+9. lifecycle config v3
+10. credential policy v4
+11. twenty-five credential secret v2 files
+12. adapter config v3 and evidence v2 for all eight gates
+13. cleanup evidence v1
+14. receipt v2 and detached SSH signature
 
-Reads are size-bounded and use no-follow file descriptors plus bigint metadata.
-Device, inode, owner, group, mode, link count, size and nanosecond timestamps
-are compared before, during and after the read. All bound bytes and the exact
-Git HEAD/clean-worktree state are re-attested after adapter preflight, after the
-eight executions and before receipt publication.
+Rehearsal v5 and earlier, credential policy v3 and earlier, lifecycle v2 and
+earlier, source-map artifact v1, and receipt v1 are rejected. JSON artifacts are
+canonical with one trailing newline. Private files are canonical absolute paths,
+owner-owned, mode `0600`, single-link, non-symlink, and opened without following
+links. Private directories are mode `0700`. Executables are single-link,
+non-symlink, executable only by an accepted owner, and have no unsafe writable
+ancestor.
 
-Every bound path also validates its complete ancestor chain through `/`.
-Ancestors must be canonical real directories owned by root or the current user
-and must not be group/world writable; the only exception is a root-owned sticky
-temporary ancestor. This prevents an untrusted rename/swap between file
-attestation and path-based adapter spawn. Each executable is additionally
-re-attested immediately before and after every preflight and execute spawn.
+Every source, executable, dependency, config, credential, image, definitions and
+source-map input is SHA-256 bound and re-attested around use. Secret bytes appear
+only in credential v2 files or run-owned private container tmpfs files. They are
+not selectors and cannot appear in argv, environment, logs, evidence, receipts or
+the durable journal.
 
-Unset ambient variables whose name contains a standalone `STAGING`, `DOCKER`,
-`COMPOSE`, `DATABASE`, `PROVIDER`, `CREDENTIAL` or `CREDENTIALS` segment. The
-engine rejects them; target and credential selection must come only from the
-hash-bound manifest/config files. Git is selected only from reviewed absolute
-system locations, not caller `PATH`. The public shell entrypoints use fixed
-`/bin/bash -p` so ambient `BASH_ENV` and imported shell state cannot preload
-code. They accept Node only at `/opt/neryth/bin/node-22.13.0`, with a root-owned
-single-link digest at `/opt/neryth/bin/node-22.13.0.sha256`. Every ancestor,
-owner, mode, link count, metadata snapshot and SHA-256 is checked before and
-after the version probe and immediately before execution, then Node is launched
-through an empty environment. Caller
-`PATH`, `NODE_OPTIONS`, preloads and symlinked entrypoint paths are not trusted.
+## 2. Immutable execution identity
 
-## Immutable input chain
-
-All JSON artifacts use UTF-8, compact `JSON.stringify` form and exactly one
-trailing newline. Key order is part of the contract and additional fields are
-rejected.
-
-The image manifest remains v1 and binds the exact candidate SHA to three image
-digests:
-
-```json
-{"version":1,"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","images":{"backend":"sha256:1111111111111111111111111111111111111111111111111111111111111111","frontend":"sha256:2222222222222222222222222222222222222222222222222222222222222222","worker":"sha256:3333333333333333333333333333333333333333333333333333333333333333"}}
-```
-
-The rehearsal manifest is v3. It is the only accepted source for image path,
-raw staging target/provider identity, adapter/config bindings, credential policy
-and the signing key:
-
-```json
-{"schemaVersion":3,"scope":"neryth-production-like-staging-rehearsal","run":{"id":"20260814T120000Z-example"},"source":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"image":{"manifestPath":"/absolute/owner-only/neryth-staging-run/images.json","manifestSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"target":{"environment":"staging","hostname":"staging.neryth.com","targetIp":"127.0.0.1","stateDirectory":"/absolute/owner-only/neryth-staging-state","composeProject":"neryth-staging-example","cloudflareParentZone":"neryth.com","cloudflareAccountId":"11111111111111111111111111111111","sentryOrganization":"neryth","sentryProject":"neryth-staging","sentryProjectId":"4501234567890123","externalProviders":{"mail":{"provider":"cloudflare-email","accountId":"11111111111111111111111111111111","senderAddress":"gate@staging.neryth.com","testRecipientAddress":"receipt@staging.example.invalid"},"ai":{"provider":"openai","projectId":"proj_aaaaaaaaaaaaaaaaaaaaaaaa","projectName":"neryth-staging","chatModel":"gpt-4o-mini","embeddingModel":"text-embedding-3-small"},"storage":{"provider":"cloudflare-r2","accountId":"11111111111111111111111111111111","accessKeyId":"22222222222222222222222222222222","bucket":"neryth-staging-gate","region":"auto"},"scanner":{"provider":"clamav","imageDigest":"sha256:c730bead5fe766dc0edbac5e389b71fc1403a5d3a35c6af9397ad79a52fdc27a","definitionsDigest":"sha256:2be7c3812c81f4f0f9577f718d3bb644e0fd6e021d74b3289fe203bcbdc2ece1","writerContract":"document-malware-scan-v1"}}},"adapters":{"backupRestore":{"executablePath":"/absolute/adapters/backup-restore","executableSha256":"1111111111111111111111111111111111111111111111111111111111111111","configPath":"/absolute/config/backup-restore.json","configSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"failedDeploy":{"executablePath":"/absolute/adapters/failed-deploy","executableSha256":"2222222222222222222222222222222222222222222222222222222222222222","configPath":"/absolute/config/failed-deploy.json","configSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"forwardFix":{"executablePath":"/absolute/adapters/forward-fix","executableSha256":"3333333333333333333333333333333333333333333333333333333333333333","configPath":"/absolute/config/forward-fix.json","configSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},"redisOutage":{"executablePath":"/absolute/adapters/redis-outage","executableSha256":"4444444444444444444444444444444444444444444444444444444444444444","configPath":"/absolute/config/redis-outage.json","configSha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},"providerOutage":{"executablePath":"/absolute/adapters/provider-outage","executableSha256":"5555555555555555555555555555555555555555555555555555555555555555","configPath":"/absolute/config/provider-outage.json","configSha256":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"},"secretRotation":{"executablePath":"/absolute/adapters/secret-rotation","executableSha256":"6666666666666666666666666666666666666666666666666666666666666666","configPath":"/absolute/config/secret-rotation.json","configSha256":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"},"sentry":{"executablePath":"/absolute/adapters/sentry","executableSha256":"7777777777777777777777777777777777777777777777777777777777777777","configPath":"/absolute/config/sentry.json","configSha256":"1111111111111111111111111111111111111111111111111111111111111111"},"cloudflareWaf":{"executablePath":"/absolute/adapters/cloudflare-waf","executableSha256":"8888888888888888888888888888888888888888888888888888888888888888","configPath":"/absolute/config/cloudflare-waf.json","configSha256":"2222222222222222222222222222222222222222222222222222222222222222"}},"credentialPolicy":{"forbiddenSecretDigestsPath":"/absolute/owner-only/neryth-staging-run/forbidden-secret-digests.json","forbiddenSecretDigestsSha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},"signing":{"privateKeyPath":"/absolute/owner-only/keys/staging-gate-ed25519","privateKeySha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}}
-```
-
-The target keys are ordered and exact: `environment`, `hostname`, `targetIp`,
-`stateDirectory`, `composeProject`, `cloudflareParentZone`,
-`cloudflareAccountId`, `sentryOrganization`, `sentryProject`,
-`sentryProjectId`, `externalProviders`. `targetIp` must be the exact string
-`127.0.0.1`; public, private, adjacent loopback, IPv6 loopback, IPv4-mapped
-IPv6 and alternate numeric spellings are rejected. Every adapter config must
-repeat that exact target descriptor. The hostname must be a strict
-staging-marked child of the canonical Cloudflare parent zone. The Sentry
-organization/project are canonical, the Sentry project is staging-marked, and
-the numeric project ID is explicit. `externalProviders` is exact and ordered as
-`mail`, `ai`, `storage`, `scanner`; nested objects cannot add an endpoint, URL
-or alternate selector. The mail and R2 account IDs must equal
-`cloudflareAccountId`. Both mail addresses must be distinct and staging-only;
-`example.invalid` addresses in this runbook are non-deliverable contract
-fixtures, not live mail targets. A live rehearsal must bind a reviewed,
-deliverable staging-only sink such as
-`support.neryth+staging-gate@gmail.com`; `billing@customer.com` is invalid.
-The OpenAI project name, Sentry project and R2 bucket must also be staging-only.
-Models are fixed to `gpt-4o-mini` and
-`text-embedding-3-small`; R2 region is `auto`; the scanner binds the exact image
-and definitions digests plus `document-malware-scan-v1`. The isolated-VM
-fixture currently pins ClamAV `1.4.5/28080/Sun Aug 2 2026`, image digest
-`sha256:c730bead5fe766dc0edbac5e389b71fc1403a5d3a35c6af9397ad79a52fdc27a`,
-and the separate sorted-definitions aggregate
-`sha256:2be7c3812c81f4f0f9577f718d3bb644e0fd6e021d74b3289fe203bcbdc2ece1`.
-Legacy rehearsal
-manifest/config v2 and v1 inputs are rejected. Approval remains v2 and the
-final receipt remains v1 because both bind the complete manifest bytes/hash.
-
-The approval is v2 and binds its decision to the exact rehearsal-manifest
-bytes. Legacy approval v1 is rejected deliberately.
-
-```json
-{"schemaVersion":2,"decision":"STAGING_REHEARSAL_APPROVED","scope":"neryth-production-like-staging","target":"staging","sourceSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","runId":"20260814T120000Z-example","rehearsalManifestSha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","gates":["backup-restore","failed-deploy","forward-fix","redis-outage","provider-outage","secret-rotation","sentry","cloudflare-waf"]}
-```
-
-Each of the eight `0600` adapter configs uses this exact common envelope. Its
-`target` object must byte-for-byte repeat the manifest target after canonical
-validation. `inputs` has a gate-specific exact allowlist and may contain only
-canonical staging-marked `0600` credential file path/hash bindings—never a
-Docker context, Compose file, host, endpoint, account, profile, cluster,
-argument vector or other resource selector. Gate-specific inputs therefore
-cannot silently redirect execution.
-
-```json
-{"schemaVersion":3,"scope":"neryth-production-like-staging-adapter-config","gate":"backup-restore","target":{"environment":"staging","hostname":"staging.neryth.com","targetIp":"127.0.0.1","stateDirectory":"/absolute/owner-only/neryth-staging-state","composeProject":"neryth-staging-example","cloudflareParentZone":"neryth.com","cloudflareAccountId":"11111111111111111111111111111111","sentryOrganization":"neryth","sentryProject":"neryth-staging","sentryProjectId":"4501234567890123","externalProviders":{"mail":{"provider":"cloudflare-email","accountId":"11111111111111111111111111111111","senderAddress":"gate@staging.neryth.com","testRecipientAddress":"receipt@staging.example.invalid"},"ai":{"provider":"openai","projectId":"proj_aaaaaaaaaaaaaaaaaaaaaaaa","projectName":"neryth-staging","chatModel":"gpt-4o-mini","embeddingModel":"text-embedding-3-small"},"storage":{"provider":"cloudflare-r2","accountId":"11111111111111111111111111111111","accessKeyId":"22222222222222222222222222222222","bucket":"neryth-staging-gate","region":"auto"},"scanner":{"provider":"clamav","imageDigest":"sha256:c730bead5fe766dc0edbac5e389b71fc1403a5d3a35c6af9397ad79a52fdc27a","definitionsDigest":"sha256:2be7c3812c81f4f0f9577f718d3bb644e0fd6e021d74b3289fe203bcbdc2ece1","writerContract":"document-malware-scan-v1"}}},"inputs":{"databaseCredential":{"path":"/absolute/owner-only/neryth-staging-config/backup-restore.credential","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}
-```
-
-The exact credential input keys are: `databaseCredential` (backup/restore),
-`deploymentCredential` (failed deploy), `migrationCredential` (forward fix),
-`redisCredential`; `mailApiCredential`, `aiApiCredential`,
-`storageSecretCredential`, `scannerWriterCredential` (provider gate);
-`currentCredential` plus `replacementCredential` (secret rotation),
-`sentryApiCredential`, and `cloudflareApiCredential`. These are 12 exact roles.
-The engine safely reads, hash-checks and post-run
-re-attests each referenced file; each adapter independently verifies its own
-declared input hashes during preflight.
-
-Each referenced credential file is itself canonical JSON with this exact
-secret-only schema:
-
-```json
-{"schemaVersion":1,"scope":"neryth-production-like-staging-credential-secret","gate":"backup-restore","input":"databaseCredential","targetSha256":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff","credentialClass":"staging-only-opaque-token","secretMaterialBase64":"Zml4dHVyZS1zZWNyZXQtdG9rZW4tMDEyMzQ1Njc4OWFiY2RlZg=="}
-```
-
-`secretMaterialBase64` must canonically decode to a 32–512 byte opaque token
-using the default token alphabet `A-Z a-z 0-9 . _ ~ -`. Only
-`storageSecretCredential` additionally permits base64-style `+` and `/`, plus
-at most two trailing `=` padding characters. Other roles do not accept those
-characters. A 513-byte value, whitespace, `:`, `@`, URL/DSN, hostname, IP
-address, production marker or a resource-selector word such as account, zone,
-endpoint, host, Docker, Compose, cluster, profile, project, database or server
-is rejected. Extra keys, nested objects, arrays and raw strings are invalid.
-The `targetSha256` must equal the sole
-manifest target digest, so the credential is not a second target descriptor.
-This format deliberately cannot carry connection strings, account IDs,
-Compose files, provider endpoints or other routing data; reviewed adapters must
-derive all effective routing from the manifest target.
-
-The manifest also binds one canonical exact-mode `0600` production-secret
-digest policy. Its keys are the same 12 credential roles in the canonical gate
-order, and every value is the lowercase SHA-256 of decoded forbidden secret
-bytes (never the secret itself):
-
-```json
-{"databaseCredential":"1111111111111111111111111111111111111111111111111111111111111111","deploymentCredential":"2222222222222222222222222222222222222222222222222222222222222222","migrationCredential":"3333333333333333333333333333333333333333333333333333333333333333","redisCredential":"4444444444444444444444444444444444444444444444444444444444444444","mailApiCredential":"5555555555555555555555555555555555555555555555555555555555555555","aiApiCredential":"6666666666666666666666666666666666666666666666666666666666666666","storageSecretCredential":"7777777777777777777777777777777777777777777777777777777777777777","scannerWriterCredential":"8888888888888888888888888888888888888888888888888888888888888888","currentCredential":"9999999999999999999999999999999999999999999999999999999999999999","replacementCredential":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","sentryApiCredential":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cloudflareApiCredential":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}
-```
-
-After decoding all 12 credential files, the engine hashes their decoded bytes,
-requires pairwise global uniqueness, and rejects a digest that matches **any**
-policy value. Missing, extra or reordered policy roles, non-canonical bytes,
-hash drift, non-`0600` mode, shared staging secrets and production-secret reuse
-all fail before any adapter starts.
-
-The complete byte chain is:
+One run binds one lowercase 40-hex source SHA and one run ID:
 
 ```text
-approval v2 -> SHA-256(rehearsal manifest v3)
-rehearsal manifest v3 -> source SHA + SHA-256(image manifest v1)
-rehearsal manifest v3 -> SHA-256(each adapter, config, credential policy and signing key)
-each adapter config v3 -> exact rehearsal target descriptor parity
-each adapter config -> SHA-256(exact credential-only input files)
-each credential file -> exact gate/input + manifest target SHA + opaque secret token
-credential policy -> exact 12-role map of forbidden decoded production-secret digests
-image manifest v1 -> source SHA + immutable backend/frontend/worker digests
+YYYYMMDDTHHMMSSZ-safe-label
 ```
 
-## Adapter protocol
+The v6 target is exactly:
 
-The engine spawns each bound executable directly with `shell:false`, a fixed
-argument vector, `/` as its working directory, a minimal locale/timezone/PATH
-environment, a 15-minute ceiling and process-group `SIGTERM`/`SIGKILL` cleanup.
-The adapter leader PID is the owned detached process-group ID. Normal exit,
-timeout, output overflow and parent `SIGINT`/`SIGTERM`/`SIGHUP` all trigger
-bounded group cleanup; the engine requires a negative-PGID existence readback
-to report an empty group before it can proceed. There is no shell, `eval`,
-caller-provided argument or public test mode.
+- environment `staging`, target IP `127.0.0.1`
+- Colima profile `neryth-staging`, Docker context `colima-neryth-staging`
+- execution locus `host-controller`
+- a run-owned `0700` state directory and Compose project
+- a single-label staging child of the exact Cloudflare parent zone; the same
+  left label is the company fixture subdomain
+- exact Cloudflare account, zone, tunnel, DNS route and WAF entrypoint identities
+- exact Sentry region, organization, staging project and numeric project ID
+- exact SendGrid parent username, staging subuser ID/name, sender, safe sink,
+  signed Event Webhook ID, settings and P-256 public-key digest
+- exact OpenAI organization project ID/name and allowed chat/embedding models
+- exact R2 account, access-key ID, staging bucket and `auto` region
+- exact ClamAV image digest, definitions artifact digest and writer identity
+- a hash-bound persistent baseline inventory separate from run-owned cleanup
 
-Every adapter receives, in fixed order:
+Cloudflare handles DNS, tunnel, WAF and R2. Product outbound mail is SendGrid.
+Cloudflare Email Routing is not an outbound-mail substitute.
+
+## 3. Non-secret application and execution selectors
+
+Application config v1 binds only non-secret selectors:
+
+- PostgreSQL loopback port, staging database, distinct owner/app/migration/
+  provider usernames
+- Redis loopback port, DB number and ACL username
+- API/frontend loopback origins
+- deterministic run-owned company, facility, admin, system, part, work-order,
+  maintenance-record and document fixture IDs
+- scanner writer identity, SendGrid identity and deterministic authorization
+  claims
+- Turnstile site identity, expected hostname/action, fixture timestamps and
+  exact admin-user claims
+
+Execution config v2 binds the host-controller locus, persistent baseline,
+runtime mounts, fault-proxy routes and supply chain, cloudflared supervision and
+all gate capabilities. It contains no secret bytes. The four fault routes are:
+
+- SendGrid SMTP STARTTLS on internal port `587`
+- OpenAI HTTPS and R2 HTTPS through one SNI-multiplexed internal port `443`
+- ClamAV TCP on internal port `3310`
+- admin control only inside the Docker network on port `8474`
+
+External upstream DNS uses the exact `1.1.1.1:53` resolver and rejects private,
+loopback, link-local, multicast and unspecified answers. The scanner route alone
+uses Docker-internal DNS. Fault mutation uses canonical faultctl v1 responses,
+terminates existing route sockets, and requires route-state readback.
+
+## 4. Credentials
+
+Credential policy v4 contains exactly these twenty-five roles, in order:
+
+1. `databaseOwnerCredential`
+2. `databaseAppCredential`
+3. `deploymentCredential`
+4. `defaultSmtpCredential`
+5. `migrationOwnerCredential`
+6. `redisAclCredential`
+7. `workloadAuthorizationCredential`
+8. `sendgridControlPlaneCredential`
+9. `sendgridInvitationSmtpCredential`
+10. `openaiAdminReadCredential`
+11. `openaiProjectServiceAccountCredential`
+12. `r2SecretAccessKeyCredential`
+13. `scannerWriterCredential`
+14. `providerWorkloadAuthorizationCredential`
+15. `providerDatabaseAppCredential`
+16. `rotationCurrentCredential`
+17. `rotationReplacementCredential`
+18. `adminJwtCredential`
+19. `adminSessionHmacCredential`
+20. `signedUrlCredential`
+21. `turnstileCredential`
+22. `sentryApiCredential`
+23. `sentryIngestCredential`
+24. `cloudflareApiCredential`
+25. `cloudflareTunnelConnectorCredential`
+
+Decoded secrets are pairwise distinct and cannot match any active, previous or
+overlap production digest. JWT workload credentials are verified against the
+bound deployment secret and exact deterministic admin claims. The Sentry ingest
+credential is only the project public key, not a DSN. R2 access-key ID and
+SendGrid/Sentry public keys are identities, not secret material.
+
+PostgreSQL bootstrap, app, migration and provider PGPASS targets are separate.
+The provider role receives only the allowlisted cleanup/readback tables and no
+DDL or role-management authority. Authentication failure is not accepted as a
+permission-denial proof.
+
+## 5. Read-only provider preflight
+
+Provider identity is proved before mutation:
+
+- SendGrid: parent username readback; exact subuser; exact sender; Event Webhook
+  settings, enabled signature verification, destination, event set, webhook ID
+  and public key. Subuser calls carry the exact `on-behalf-of` header.
+- OpenAI: the admin read credential calls
+  `/v1/organization/projects/{project_id}` and proves ID, name and active status.
+  The separate project service credential calls `/v1/models` with the exact
+  `OpenAI-Project` header and must receive the same project identity header.
+- R2: SigV4 identity uses the exact account, access-key ID, bucket and region.
+- Sentry: the US management origin is `https://sentry.io`; DE is
+  `https://de.sentry.io`. Project keys are read back, the supplied public key
+  selects one DSN, and the derived ingest host/path is region/project checked.
+- Cloudflare: exact single zone/account result, UUID tunnel, tunnel ingress,
+  DNS route, WAF phase and `entry_point_ruleset` readback.
+- ClamAV: exact image and definitions digests plus a safe scan and EICAR verdict.
+
+A successful HTTP status by itself is never identity evidence.
+
+## 6. Composition and lifecycle
+
+The primary stack runs the exact candidate images. The failed-deploy gate uses a
+separate, internal-only rollback-probe container: previous release, injected
+candidate failure, then exact previous release restoration. It never replaces
+the primary candidate stack.
+
+The composition is one run-labelled network, persistent volumes and the
+PostgreSQL, Redis, ClamAV, fault-proxy, API, worker and frontend containers.
+Only API and frontend publish exact loopback ports. Database, Redis, ClamAV,
+fault proxy and its admin port remain internal. Containers use exact service
+users, read-only root filesystems where compatible, `cap-drop ALL`,
+`no-new-privileges`, and bounded tmpfs/write volumes. ClamAV bypasses `/init` and
+runs `clamd --foreground` as UID 1000 against the preloaded read-only definition
+volume; freshclam is not active during rehearsal.
+
+Lifecycle provision registers mutation intent before every object, injects
+private bytes through fixed `docker exec -i` stdin into role-owned tmpfs, applies
+migrations, verifies DB grants/denials, creates the deterministic fixture set in
+one transaction, proves API/frontend/worker/ClamAV/fault-proxy readiness and
+produces the baseline-app signed-URL receipt.
+
+Cloudflared is a host-controller managed process group. Its connector token is a
+private file, not argv/env. Readiness binds tunnel, hostname, origin, metrics and
+public-health digests. TERM has a bounded grace period, followed by
+identity-checked KILL; unresolved process identity remains journaled.
+
+Recovery and finalize share one idempotent dispatcher. Remote resources are
+cleared first, then product fixtures, local transient state, supervised process
+groups, containers, volumes and network. Entries are removed from the durable
+journal only after exact absence/readback. Non-run-owned inventory must equal
+the bound persistent baseline. All five cleanup counts must be zero.
+
+## 7. Eight gates
+
+The fixed adapters are:
 
 ```text
---phase <preflight|execute>
---gate <canonical-gate>
---run-id <run-id>
---source-sha <40hex>
---rehearsal-manifest-sha256 <64hex>
---image-manifest-sha256 <64hex>
---adapter-executable-sha256 <64hex>
---adapter-config-sha256 <64hex>
---target-sha256 <64hex>
---rehearsal-manifest <bound-0600-path>
---config <bound-0600-path>
---output <exclusive-evidence-path>
+backup-restore
+failed-deploy
+forward-fix
+redis-outage
+provider-outage
+secret-rotation
+sentry
+cloudflare-waf
 ```
 
-Before any mutation, all eight adapters must return exactly one canonical
-preflight object on stdout with scope
-`neryth-production-like-staging-adapter-preflight`, all supplied bindings,
-`targetDescriptorVerified:true`, `status:"READY"` and
-`mutationPerformed:false`. Each adapter must independently read the supplied
-manifest and config bytes, verify their hashes, compare their exact target
-descriptors and recompute `targetSha256`. An exit code alone never proves
-readiness. A preflight failure means no execute adapter runs.
+Each child receives the fixed 26-token argv and a minimal environment. No hidden
+selector, product control API or arbitrary SQL surface exists. Direct operations
+use fixed Docker/psql/Redis/faultctl/provider calls and allowlisted query IDs.
 
-During execute, each adapter exclusively creates its own exact-mode `0600`
-evidence file. The common schema is:
+- Backup/restore verifies a deterministic catalog/fixture hash, SSH signature
+  against the bound trust root, isolated restore DB, and post-drop absence.
+- Failed deploy proves exact previous-to-candidate failure-to-previous rollback
+  in the rollback probe and exact health/image/source readback.
+- Forward fix uses an absent-before disposable clone, proves partial failed
+  schema state, repair migration, migration-table counts, tenant writer, cleanup.
+- Redis outage records durable intent during the cut, restores authenticated
+  PING, drains unique terminal work, and cleans queue/product state.
+- Provider outage cuts real mail, AI, R2 and ClamAV routes, proves recovery and
+  tenant-scoped cleanup. A baseline-app signed URL is waited through its bound
+  TTL and must then be denied.
+- Secret rotation recreates the backend container across current-only,
+  overlap and replacement-only phases and proves old rejection/new acceptance.
+- Sentry uploads every exact minified/map pair, proves API readback and one real
+  symbolicated frame, and removes only the exact project-bound event issue and
+  source-plus-128-bit-run release. An ambiguous release create keeps its journal
+  entry unless three `404` readbacks span the fixed 30-second consistency window.
+- Cloudflare WAF creates only run-described temporary rules, probes challenge/
+  block/allow, deletes its own rules and preserves concurrent baseline changes.
+  The target is exactly one staging-only label below the reviewed `neryth.com`
+  parent zone; alternate and production-marked parent zones are rejected.
 
-```json
-{"schemaVersion":1,"scope":"neryth-production-like-staging-adapter-evidence","gate":"backup-restore","runId":"20260814T120000Z-example","sourceSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","rehearsalManifestSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","imageManifestSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","adapterExecutableSha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","adapterConfigSha256":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","targetSha256":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff","targetDescriptorVerified":true,"status":"PASS","assertions":{"backupSigned":true,"isolatedRestoreVerified":true,"integrityReadbackVerified":true,"restoredFixturesRemoved":true},"cleanupVerified":true}
-```
+Exit zero is not PASS. Every assertion, computed observation, journal transition,
+absence readback and cleanup count must match the exact exported schema.
 
-Each gate has an exact assertion set:
+## 8. Operator commands
 
-| Gate | Required true assertions |
-|---|---|
-| `backup-restore` | `backupSigned`, `isolatedRestoreVerified`, `integrityReadbackVerified`, `restoredFixturesRemoved` |
-| `failed-deploy` | `failureInjected`, `automaticRollbackVerified`, `previousImageVerified`, `previousSourceVerified`, `healthReadbackVerified` |
-| `forward-fix` | `failedMigrationObserved`, `forwardOnlyRecoveryVerified`, `migrationStateVerified`, `writerStateVerified` |
-| `redis-outage` | `boundedFailureVerified`, `recoveryVerified`, `queueDrainVerified`, `durableWorkLossZero`, `durableWorkDuplicationZero` |
-| `provider-outage` | `mailScopeVerified`, `mailRouteVerified`, `mailOutageVerified`, `mailRecoveryVerified`, `mailCleanupVerified`, `aiScopeVerified`, `aiChatModelVerified`, `aiEmbeddingModelVerified`, `aiOutageVerified`, `aiRecoveryVerified`, `aiCleanupVerified`, `storageScopeVerified`, `storageWriteReadDeleteVerified`, `storageOutageVerified`, `storageRecoveryVerified`, `storageCleanupVerified`, `scannerImageDigestVerified`, `scannerDefinitionsDigestVerified`, `scannerCleanVerdictVerified`, `scannerInfectedVerdictVerified`, `scannerFailedVerdictVerified`, `scannerRagExclusionVerified`, `scannerCleanupVerified`, `productionCredentialsExcluded` |
-| `secret-rotation` | `rotationVerified`, `oldCredentialRejected`, `newCredentialAccepted`, `revokedFixtureCleanupVerified` |
-| `sentry` | `eventDelivered`, `releaseCorrelated`, `environmentCorrelated`, `hashedEvidenceOnly`, `projectIdentityVerified`, `sourceMapReadbackVerified`, `productionProjectExcluded` |
-| `cloudflare-waf` | `hostnameScopedWafVerified`, `accountZoneVerified`, `tunnelHostnameRouteVerified`, `challengeVerified`, `blockVerified`, `allowVerified`, `productionRulesUnchanged`, `temporaryRulesRemoved`, `rawResponseExcluded` |
-
-Additional or missing fields, false assertions, missing cleanup, wrong hashes,
-non-canonical bytes or raw fields named like URL, hostname, IP, ID, body, token,
-DSN, credential, secret or provider response fail closed. Exit zero without this
-semantic artifact is failure.
-
-## Dry-run and execution
-
-Use the pinned root-owned Node `22.13.0` installation and digest described
-above. Their absence or identity drift is `BLOCKED_EXTERNAL_INPUT`. A dry run
-is the default and is read-only: it validates Git state, every manifest/file
-binding, target/evidence directories, output absence and the Ed25519 key, but it
-does not invoke adapters or publish evidence.
+Run all contract, adapter, lifecycle and hostile tests with Node 22.13:
 
 ```bash
-SHA="$(git rev-parse HEAD)"
-RUN_ID="20260814T120000Z-example"
-GATES="backup-restore,failed-deploy,forward-fix,redis-outage,provider-outage,secret-rotation,sentry,cloudflare-waf"
+npm run test:staging-gate
+```
 
-./scripts/staging-gate-orchestrator.sh \
+Run read-only preflight explicitly:
+
+```bash
+/bin/bash -p /opt/neryth/staging-gate/staging-gate-orchestrator.sh \
   --dry-run \
   --target staging \
-  --expected-sha "$SHA" \
+  --expected-sha "$EXPECTED_SHA" \
   --run-id "$RUN_ID" \
-  --approval /absolute/owner-only/neryth-staging-run/approval.json \
-  --rehearsal-manifest /absolute/owner-only/neryth-staging-run/rehearsal.json \
-  --evidence-dir /absolute/owner-only/neryth-staging-run/evidence \
-  --gates "$GATES"
+  --approval "$APPROVAL" \
+  --rehearsal-manifest "$REHEARSAL_MANIFEST" \
+  --evidence-dir "$EVIDENCE_DIR" \
+  --gates 'backup-restore,failed-deploy,forward-fix,redis-outage,provider-outage,secret-rotation,sentry,cloudflare-waf'
 ```
 
-Only an operator who has separately authorized the disposable staging target
-may replace `--dry-run` with `--execute`. Missing external input returns 78 and
-`BLOCKED_EXTERNAL_INPUT` before adapter execution or receipt publication.
-Contract, adapter or attestation failures return non-zero and never publish a
-receipt. Pre-existing evidence/receipt paths are rejected rather than
-overwritten.
-
-## Receipt and signature
-
-After all eight semantic evidence artifacts pass, cleanup is true, and every
-binding plus Git state still matches, the engine signs the exact receipt bytes
-with the bound Ed25519 private key and `neryth-staging-gate` namespace. It then
-exclusively publishes `staging-gate.json` and `staging-gate.json.sig` as `0600`.
-If a trusted key or `/usr/bin/ssh-keygen` is unavailable, it publishes neither.
-
-The exact receipt schema now includes the rehearsal manifest hash:
-
-```json
-{"schemaVersion":1,"scope":"neryth-production-like-staging","runId":"20260814T120000Z-example","target":{"environment":"staging","hostnameSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","composeProject":"neryth-staging-example"},"sourceSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","imageManifestSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","rehearsalManifestSha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","approvalSha256":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","startedAt":"2026-08-14T12:00:00Z","completedAt":"2026-08-14T13:00:00Z","gates":{"backupRestore":{"status":"PASS","evidenceSha256":"1111111111111111111111111111111111111111111111111111111111111111"},"failedDeploy":{"status":"PASS","evidenceSha256":"2222222222222222222222222222222222222222222222222222222222222222"},"forwardFix":{"status":"PASS","evidenceSha256":"3333333333333333333333333333333333333333333333333333333333333333"},"redisOutage":{"status":"PASS","evidenceSha256":"4444444444444444444444444444444444444444444444444444444444444444"},"providerOutage":{"status":"PASS","evidenceSha256":"5555555555555555555555555555555555555555555555555555555555555555"},"secretRotation":{"status":"PASS","evidenceSha256":"6666666666666666666666666666666666666666666666666666666666666666"},"sentry":{"status":"PASS","evidenceSha256":"7777777777777777777777777777777777777777777777777777777777777777"},"cloudflareWaf":{"status":"PASS","evidenceSha256":"8888888888888888888888888888888888888888888888888888888888888888"}},"cleanup":{"ephemeralResourcesZero":true,"stagingTestDataRemoved":true,"providerFixturesRevoked":true},"overall":"PASS"}
-```
-
-## Independent read-only verification
-
-The verifier trust root must be a canonical regular one-link file owned by root
-and not writable by group or other. Active lines may contain only the principal
-`neryth-staging-gate` and Ed25519 public keys. Enrollment and rotation are
-separate root-authorized operations.
-
-```text
-neryth-staging-gate ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... staging-gate-owner
-```
-
-Verify immediately before the separate human release decision:
+After an explicitly authorized staging run, independently verify the signed
+receipt and the full v6 chain:
 
 ```bash
-./scripts/verify-staging-gate-receipt.sh \
-  --expected-sha "$SHA" \
-  --receipt /absolute/owner-only/neryth-staging-run/evidence/staging-gate.json \
-  --signature /absolute/owner-only/neryth-staging-run/evidence/staging-gate.json.sig \
-  --approval /absolute/owner-only/neryth-staging-run/approval.json \
-  --rehearsal-manifest /absolute/owner-only/neryth-staging-run/rehearsal.json \
-  --image-manifest /absolute/owner-only/neryth-staging-run/images.json \
-  --allowed-signers /etc/neryth/staging-gate/allowed_signers
+/bin/bash -p /opt/neryth/staging-gate/verify-staging-gate-receipt.sh \
+  --expected-sha "$EXPECTED_SHA" \
+  --receipt "$RECEIPT" \
+  --signature "$RECEIPT.sig" \
+  --approval "$APPROVAL" \
+  --rehearsal-manifest "$REHEARSAL_MANIFEST" \
+  --application-config "$APPLICATION_CONFIG" \
+  --image-manifest "$IMAGE_MANIFEST" \
+  --definitions-manifest "$DEFINITIONS_MANIFEST" \
+  --definitions-artifact "$DEFINITIONS_ARTIFACT" \
+  --cleanup-evidence "$CLEANUP_EVIDENCE" \
+  --allowed-signers /private/etc/neryth/staging-gate/allowed_signers
 ```
 
-The verifier is read-only: it runs no adapter and performs no external request.
-It independently reads the supplied bytes with no-follow/bound-read checks,
-verifies the detached signature through fixed `/usr/bin/ssh-keygen`, then
-validates the full approval-v2 -> rehearsal-v3 -> image-v1 chain, target/source
-bindings, eight PASS digests, cleanup and the receipt time window.
+The verifier re-loads and re-attests the exact v6 execution contract after
+detached-signature verification. A valid receipt closes only this staging gate;
+it never authorizes deployment.
 
-The only success marker is:
+## 9. External prerequisites still required
 
-```text
-STAGING_GATE_RECEIPT_VALID sourceSha=<40hex> runId=<run-id> ageSeconds=<seconds>
-```
+Before the first real `--execute`, an authorized operator must supply:
 
-Absence of that marker leaves the release `APPROVAL_FORBIDDEN`. Its presence
-closes only this evidence gate; `releaseAllowed` remains false until the
-separate owner approval and every other external release gate are complete.
+1. root-owned pinned Node, Docker, cloudflared, git, ssh-keygen and ps binaries;
+   the exact root-owned staging engine under `/opt/neryth/staging-gate`; and the
+   sole trust root `/private/etc/neryth/staging-gate/allowed_signers`
+2. an exact immutable candidate SHA plus candidate and previous image digests
+3. the reviewed ClamAV definitions manifest for the exact definitions artifact
+4. production-Vite hidden source-map artifact v2/manifest v3 generated from that
+   exact SHA, with maps absent from the served image
+5. the pinned linux/arm64 fault-proxy image manifest produced from the reviewed
+   source and digest-pinned Dockerfile
+6. all twenty-five staging-only credentials and exact provider identities
+7. the isolated Colima context, private state/evidence directories and an owner
+   approval explicitly authorizing staging mutations
 
-## Current implementation limit
-
-Repository tests use real, hash-bound disposable executable fixtures to prove
-the engine protocol without a public test branch. They make no network calls
-and are not production-like staging evidence. No real backup/restore, rollback,
-migration recovery, Redis/provider outage, secret rotation, Sentry delivery or
-Cloudflare WAF rehearsal has been run by this implementation task.
+No repository test substitutes for these external identities. No provider,
+Docker or production action has been performed by the implementation task.
+Repository scripts are test/build inputs only: production dry-run, execution
+and receipt verification deliberately reject a user-owned engine path. This
+prevents a same-UID rename/ABA swap between hash re-attestation and process
+startup.

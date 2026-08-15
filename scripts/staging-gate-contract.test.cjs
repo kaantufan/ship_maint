@@ -28,12 +28,12 @@ test('shell boundary is dry-run-first and delegates to the local no-shell runtim
   assert.doesNotMatch(body, /\beval\b/);
 });
 
-test('approval v2 and rehearsal v4 form an exact approval-manifest-image-policy hash chain', () => {
+test('approval v2 and rehearsal v6 form an exact approval-manifest-image-policy-application hash chain', () => {
   const body = source(contractPath);
   for (const required of [
     "value.schemaVersion === 2",
     'rehearsalManifestSha256',
-    "value.schemaVersion === 4",
+    "value.schemaVersion === 6",
     "'schemaVersion', 'scope', 'run', 'source', 'image', 'runtime', 'lifecycle'",
     "'target', 'adapters', 'credentialPolicy', 'signing'",
     'manifest.image.manifestSha256',
@@ -41,6 +41,7 @@ test('approval v2 and rehearsal v4 form an exact approval-manifest-image-policy 
     'approval rehearsal manifest hash binding is invalid',
     'manifest.credentialPolicy.sha256',
     'credentialPolicyBinding.sha256 === manifest.credentialPolicy.sha256',
+    'applicationConfig.sha256 === manifest.runtime.applicationConfig.sha256',
   ]) assert.ok(body.includes(required), required);
   assert.doesNotMatch(body, /approval\.schemaVersion\s*!==?\s*1/);
 });
@@ -50,19 +51,22 @@ test('manifest/config v3 bind ordered external provider identities and expanded 
   for (const required of [
     "'environment', 'hostname', 'targetIp', 'stateDirectory', 'composeProject', 'cloudflareParentZone',",
     "'cloudflareAccountId', 'sentryOrganization', 'sentryRegion', 'sentryProject', 'sentryProjectId', 'externalProviders'",
-    'strict staging child of the Cloudflare parent zone',
+    'one exact staging label below the Cloudflare parent zone',
     'rehearsal Sentry project must be staging-only',
     "target.targetIp === '127.0.0.1'",
     'exact loopback origin 127.0.0.1',
     "value.schemaVersion === 3 && value.scope === ADAPTER_CONFIG_SCOPE",
-    "'mailApiCredential', 'aiApiCredential', 'storageSecretCredential', 'scannerWriterCredential'",
+    "'sendgridControlPlaneCredential', 'sendgridInvitationSmtpCredential',",
+    "'openaiAdminReadCredential', 'openaiProjectServiceAccountCredential',",
+    "'r2SecretAccessKeyCredential', 'scannerWriterCredential',",
     "'hostnameScopedWafVerified', 'accountZoneVerified', 'tunnelHostnameRouteVerified'",
-    "'projectIdentityVerified', 'sourceMapReadbackVerified', 'productionProjectExcluded'",
+    "'projectIdentityVerified', 'sourceMapReadbackVerified', 'symbolicationVerified',",
+    "'eventIssueRemoved', 'productionProjectExcluded'",
   ]) assert.ok(body.includes(required), required);
   assert.doesNotMatch(body, /cloudflareZone|stagingZoneVerified/);
 });
 
-test('credential engine enforces twelve canonical roles, internally canonical digest sets and production exclusion', () => {
+test('credential engine enforces twenty-five canonical roles, internally canonical digest sets and production exclusion', () => {
   const body = source(contractPath);
   for (const required of [
     'CREDENTIAL_ROLE_KEYS',
@@ -128,7 +132,9 @@ test('bound file contract uses bigint no-follow identity checks, current UID, ex
     'sameMetadata(opened, readback)',
     'sameMetadata(readback, after)',
     'realpathSync.native(file) === file',
-    'assertSecureAncestorChain(file, label)',
+    'assertSecureAncestorChain(file, label, options)',
+    'ownerUid',
+    'ancestorOwnerUid',
     'stat.uid === 0n || stat.uid === currentUid',
     'trustedStickyRoot',
     'ancestor must not permit an untrusted rename or replacement',
@@ -226,7 +232,7 @@ test('package aliases expose read-only preflight, verifier and the complete stag
   assert.equal(packageJson.scripts['verify:staging-gate'], '/bin/bash -p scripts/verify-staging-gate-receipt.sh');
   assert.equal(
     packageJson.scripts['test:staging-gate'],
-    'node --test scripts/lib/staging-gate-contract.test.cjs scripts/lib/staging-adapter-runtime.test.cjs scripts/staging-gate-orchestrator.test.cjs scripts/staging-gate-contract.test.cjs scripts/verify-staging-gate-receipt.test.cjs',
+    'node --test scripts/lib/staging-gate-contract.test.cjs scripts/lib/staging-adapter-runtime.test.cjs scripts/staging-gate-orchestrator.test.cjs scripts/staging-gate-contract.test.cjs scripts/verify-staging-gate-receipt.test.cjs scripts/staging-adapters/*.test.cjs',
   );
   for (const [name, command] of Object.entries(packageJson.scripts)) {
     if (!name.includes('staging-gate') && name !== 'staging:gate:preflight') continue;

@@ -1,106 +1,141 @@
-# Faz H — staging release rehearsal boundary
+# Phase H — production-like staging rehearsal implementation
 
-- Task 40 implementation base SHA: `18340637be51ffe0053fb82c5c88aebffa2c5fe6`
-- Rebound repository HEAD: `c6a72f05110194a409e7abe095027de78276acce`
-- Prior local guarded runtime SHA: `533d42cb00ee8fb4e568a82366a7f769af8e1dec`
-- Status: `ENGINE_IMPLEMENTED_LOCAL / ADAPTER_EXTERNAL_INPUTS_ABSENT / BLOCKED_EXTERNAL_INPUT`
+- Implementation base SHA: `4a6509ecf4f9e8e519ffb929e9249e97917f9979`
+- Scope: non-mobile production-like staging gates
+- Contract: approval v2 / rehearsal v6 / image v2 / application v1 /
+  execution v2 / lifecycle v3 / credential policy v4 / evidence v2 / receipt v2
 - Release authorization: `false`
-- Receipt produced by this task: `no`
-- Real staging or production target touched by this task: `no`
+- Live staging receipt produced: `no`
+- Docker, provider or production mutation performed by this implementation: `no`
 
-## What Task 40 closes
+## Implemented boundary
 
-Task 40 replaces the staging-orchestrator stub boundary with a minimal local,
-fail-closed execution engine. It validates an exact approval-v2 -> rehearsal
-manifest-v1 -> image-manifest-v1 byte chain; binds the run, source SHA, staging
-target, eight adapter executables/configs and Ed25519 signing key; and rejects
-ambient target/provider configuration.
+Phase H replaces the old protocol-only adapter surface with a hash-bound direct
+execution model. The manifest now binds the candidate and previous image sets,
+non-secret runtime selectors, exact execution capabilities, twenty-five external
+credential roles, the five trusted host tools, lifecycle/source dependencies,
+fault-proxy supply chain, supervised cloudflared connector, scanner definitions,
+source maps and receipt trust root.
 
-Every adapter config now carries the exact manifest target descriptor in a
-fixed v1 envelope and a gate-specific exact allowlist of hash-bound,
-staging-marked credential files; arbitrary Docker/Compose/account/profile/
-cluster/argument selectors are not representable. A mismatched descriptor,
-unexpected input key or input hash drift fails before any adapter. The fixed
-adapter argv also supplies the bound rehearsal
-manifest path, and preflight/execute evidence must state
-`targetDescriptorVerified:true` after the adapter independently compares the
-manifest/config targets and recomputes their target digest.
+The primary stack runs the candidate images in the exact
+`colima-neryth-staging` Docker context. Local gates use fixed Docker, PostgreSQL,
+Redis and faultctl operations. Provider gates use bounded request/Docker/database
+primitives; no nonexistent product control API or caller-supplied SQL/URL surface
+remains. Every mutation has durable intent, exact ownership readback and
+absence-before-unregister cleanup.
 
-Credential files are no longer opaque arbitrary bytes. They use an exact
-canonical secret-only schema bound to gate, input key and manifest target SHA.
-The only payload is a canonical Base64 encoding of a bounded opaque token;
-DSN/URL/hostname/IP/production/account/zone/endpoint/host/Docker/Compose/
-cluster/profile/project/database/server selectors, structured values and extra
-keys are rejected before adapter preflight. Effective routing must therefore
-come from the authoritative manifest target, not credential material.
+Implemented semantic gates:
 
-The engine performs canonical, owner/mode/link/hash-bound reads with no-follow
-descriptors and metadata readback. Every bound path's ancestors through `/`
-must be root/current-user owned and non-writable by group/other, except a
-root-owned sticky temporary ancestor. Adapter executables are re-attested
-directly before and after every spawn, closing untrusted ancestor rename/swap
-TOCTOU. Execute mode first requires all eight real
-bound executables to return read-only `READY` preflight evidence. It then spawns
-them with fixed arguments, no shell, a minimal environment, bounded output,
-timeouts and owned detached process-group cleanup. Parent
-`SIGINT`/`SIGTERM`/`SIGHUP`, timeout, overflow and normal leader exit all use a
-bounded TERM/KILL sequence and require group-empty readback before the engine
-can continue. An exit code is never treated as evidence.
+1. deterministic signed PostgreSQL backup and isolated restore
+2. previous-release rollback probe with failure-injected candidate
+3. disposable partial migration plus forward repair
+4. durable work during Redis outage and unique terminal drain
+5. SendGrid/OpenAI/R2/ClamAV outage, recovery and tenant cleanup
+6. real container/env recreation through current/overlap/replacement rotation
+7. per-file Sentry source-map upload, real frame symbolication and issue cleanup
+8. hostname-scoped Cloudflare WAF mutation with concurrent-change preservation
 
-Both shell entrypoints use fixed `/bin/bash -p`, ignore ambient `BASH_ENV`,
-caller `PATH` and Node preload hooks, and reject symlink invocation. They accept
-only root-owned, single-link exact Node `22.13.0` at the fixed `/opt/neryth`
-path, bound to a root-owned digest; ancestor safety, metadata and digest are
-read back around the version probe and immediately before execution.
+## Lifecycle and recovery
 
-Each execute adapter must exclusively write exact-mode `0600` canonical JSON
-that binds the source, rehearsal/image/config/executable/target digests, carries
-the gate-specific exact true assertions, and proves cleanup. Raw URL, hostname,
-IP, ID, body, token, DSN, credential, secret and provider-response fields are
-rejected recursively.
+Composition binds one run-owned internal network, persistent volumes, seven
+candidate services and an internal-only rollback probe. Only API and frontend
+publish loopback ports. Secrets/configs are injected over stdin into role-owned
+tmpfs. Containers use reviewed service UIDs, bounded writable surfaces,
+capability drop and no-new-privileges. ClamAV starts clamd directly against an
+exact preloaded read-only definitions volume and proves safe/EICAR scanning.
 
-A receipt is reachable only after eight semantic PASS artifacts, verified
-cleanup, post-run Git/file re-attestation and successful signing with the bound
-private key. The receipt includes `rehearsalManifestSha256`. The independent
-read-only verifier now requires `--rehearsal-manifest` and revalidates the full
-approval/rehearsal/image chain before accepting the signature and receipt.
-Legacy approval v1/receipt shapes are deliberately rejected.
+The database bootstrap creates distinct owner/app/migration/provider roles,
+default privileges and scoped post-migration grants. The provider role is
+restricted to the fixed cleanup/readback surface. Lifecycle creates all eight
+deterministic fixture identities in one transaction and proves API, frontend,
+worker, database, Redis, scanner and fault-proxy readiness.
 
-## What Task 40 does not close
+Cloudflared is kept alive by a process-group lease owned by the parent runtime.
+Its secret token is file-mounted, readiness is digest-bound, unexpected exit
+aborts active gates, and bounded TERM/KILL cleanup is identity checked.
+The connector lease is published before readiness polling; malformed readiness
+or early connector exit cancels and drains the active adapter before lifecycle
+finalization, so no tunnel or late gate mutation can outlive cleanup.
 
-No real adapter executables or configs were supplied, no authorized external
-staging target was selected, and no trusted production verification key was
-enrolled. Therefore the real workflow remains `BLOCKED_EXTERNAL_INPUT` with
-exit 78 before mutation and without a success receipt.
+Recovery handles local Docker/file/database/Redis transactions plus provider
+fault routes, provider fixture discovery, Sentry event issue/release removal and
+Cloudflare temporary-rule removal. Journal resources are removed only after
+exact readback; no cleanup count is hardcoded.
+Run-owned provider markers are fixed hexadecimal hashes rather than SQL `LIKE`
+wildcard-bearing labels. Sentry release versions bind both source SHA and run
+identity with the full 128-bit run marker and exact Sentry project. Ambiguous
+creation keeps its durable journal entry unless three `404` readbacks span the
+fixed 30-second provider-consistency window, so stale recovery cannot delete or
+silently lose another run/project release at the same source SHA.
 
-The automated positive path uses real, hash-bound disposable executables in an
-isolated temporary Git fixture. Those fixtures exercise the production adapter
-protocol without a public test seam, network request or Desktop dependency;
-they are test evidence only. They do not prove backup/restore, rollback,
-forward-fix, Redis/provider outage, secret rotation, Sentry delivery or
-Cloudflare WAF behavior on a production-like target.
+## Supply-chain artifacts
 
-The earlier local guarded rehearsal remains separate evidence: focused 5/5,
-browser 48/48, PostgreSQL isolation 120/120 and AI/RAG 38/38 with zero skips;
-63 migrations, pending-zero, restricted application-role posture and local
-cleanup-zero were recorded against that prior isolated runtime. None of those
-results is upgraded to external staging PASS by Task 40.
+The source-map producer performs a clean exact-SHA Vite hidden-map build,
+selects real trace-mapping probes, emits canonical source-map artifact v2 and
+manifest v3, exports the exact frontend image and proves that served artifacts
+contain neither `.map` files nor `sourceMappingURL`. A real local build produced
+101 exact JS/map pairs, 100 named probes and one valid sourceless null-probe
+chunk; this is build evidence only, not Sentry delivery evidence.
 
-## Remaining external gates
+The fault-proxy producer pins Node 22.13 Alpine to the reviewed linux/arm64
+manifest digest, passes `--platform linux/arm64`, binds Docker/source/Dockerfile
+hashes, checks OS/architecture/user/entrypoint, and self-attests the daemon plus
+`/neryth-faultctl` inside the image. No image build was run during this task.
 
-Before a human production decision, an authorized operator must provide and
-independently review all of the following outside the repository:
+The staged ClamAV definitions artifact is:
 
-1. Canonical `0600` approval v2, rehearsal manifest v1 and image manifest v1
-   bound to one immutable candidate SHA and one run ID.
-2. Eight reviewed executable/config pairs, their exact credential-only input
-   files and a disposable `0700` staging state directory, all transitively
-   bound by SHA-256.
-3. Staging-only database, Redis, object-storage, Sentry, Cloudflare and provider
-   accounts whose identifiers and credentials never enter receipt evidence.
-4. A reviewed Ed25519 receipt key plus a separately enrolled root-owned
-   allowed-signers trust root.
-5. A dry-run `READY`, followed by an explicitly authorized real execute run,
-   eight semantic PASS evidence files, cleanup-zero and a signed receipt.
-6. Independent receipt verification immediately before the separate owner
-   approval. A valid receipt closes only this gate; it never authorizes deploy.
+```text
+/Users/kaantufan/.cache/neryth-staging-bootstrap/clamav-definitions-20260815.tar
+sha256 ed0244d56037619aaffd39984f03995b2897ae75704a04807c544ed8133aa670
+```
+
+It still requires its canonical definitions manifest before a live v6 contract
+can load.
+
+## Verification evidence
+
+The final verification set covers:
+
+- exact v6 contract/receipt linkage and deliberate v5 rejection
+- all twenty-five credential roles and production-digest exclusion
+- fixed argv/minimal environment and process-group crash recovery
+- all eight adapter evidence schemas and cleanup-zero requirements
+- direct local/provider gate hostile cases
+- lifecycle, composition, cloudflared and fault-proxy failure paths
+- source-map artifact v2 real-build compatibility
+- a disposable v6 orchestrator execution fixture that runs lifecycle provision,
+  all eight executable adapters, finalize and signed receipt verification
+
+The complete Node 22.13 staging command passed **150/150** tests with zero
+failures, skips or cancellations. The adapter-only wildcard slice passed
+**47/47**; the full orchestrator slice passed **17/17**, including SIGINT,
+SIGTERM, SIGHUP, parent-SIGKILL recovery and the eight-gate signed-receipt path.
+These tests exercise deterministic fake tools and isolated fixture state; they
+are not a live provider or Docker rehearsal.
+
+## Remaining external prerequisites
+
+The implementation is ready for reviewed input binding, but a real rehearsal
+cannot be claimed until all of the following exist:
+
+1. root-owned pinned host binaries under `/opt/neryth/bin`
+2. an exact root-owned staging engine tree under `/opt/neryth/staging-gate`;
+   repo-local scripts are intentionally rejected for production execution
+3. root-owned `/private/etc/neryth/staging-gate/allowed_signers`, which is the
+   only accepted standalone-verifier trust root
+4. canonical approval/rehearsal/application/execution/image/lifecycle/config
+   artifacts for one exact immutable candidate SHA
+5. exact candidate and previous image digests, including produced fault-proxy
+   and frontend/source-map artifacts
+6. a canonical ClamAV definitions manifest for the staged definitions bytes
+7. all twenty-five staging-only credentials and independently reviewed
+   SendGrid, OpenAI, R2, Sentry and Cloudflare identities
+8. explicit authorization to mutate only the isolated staging context
+
+The current host has no noninteractive sudo path for installing the trust root,
+and the external credentials were not supplied. Those are genuine operator and
+provider prerequisites, not conditions that repository code can manufacture.
+
+Mobile remains outside this phase and frozen as a separate external release
+gate. Even a valid signed Phase H receipt sets `releaseAllowed:false`; deployment
+still requires a later explicit owner decision.

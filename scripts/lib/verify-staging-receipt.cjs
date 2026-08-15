@@ -1,6 +1,11 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const {
+  validateImageManifest,
+  validateManifestShape,
+  validateTarget,
+} = require('./staging-gate-contract.cjs');
 
 const CLOCK_SKEW_MS = 5 * 60 * 1000;
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -31,14 +36,10 @@ const MANIFEST_KEYS = [
   'schemaVersion', 'scope', 'run', 'source', 'image', 'runtime', 'lifecycle',
   'target', 'adapters', 'credentialPolicy', 'signing',
 ];
-const MANIFEST_TARGET_KEYS = [
-  'environment', 'hostname', 'targetIp', 'stateDirectory', 'composeProject', 'cloudflareParentZone',
-  'cloudflareAccountId', 'sentryOrganization', 'sentryRegion', 'sentryProject', 'sentryProjectId', 'externalProviders',
+const MANIFEST_RUNTIME_KEYS = [
+  'sharedCore', 'coreDependencies', 'composition', 'infrastructure', 'applicationConfig',
+  'executionConfig', 'isolation', 'node', 'tools',
 ];
-const ADAPTER_BINDING_KEYS = ['executablePath', 'executableSha256', 'configPath', 'configSha256', 'dependencies'];
-const TOOL_KEYS = ['git', 'sshKeygen', 'docker', 'cloudflared', 'colima', 'ps'];
-const CORE_DEPENDENCY_KEYS = ['contract', 'receiptVerifier', 'journal'];
-const IMAGE_KEYS = ['backend', 'frontend', 'worker', 'postgres', 'redis', 'clamav', 'faultProxy'];
 const APPROVAL_KEYS = [
   'schemaVersion', 'decision', 'scope', 'target', 'sourceSha', 'runId',
   'rehearsalManifestSha256', 'gates',
@@ -54,10 +55,6 @@ const FORBIDDEN_FIELD_NAMES = new Set([
 ]);
 const HEX_40 = /^[0-9a-f]{40}$/;
 const HEX_64 = /^[0-9a-f]{64}$/;
-const IMAGE_DIGEST = /^sha256:[0-9a-f]{64}$/;
-const CLOUDFLARE_ACCOUNT_ID = /^[0-9a-f]{32}$/;
-const SENTRY_PROJECT_ID = /^[1-9][0-9]{0,19}$/;
-const OPENAI_PROJECT_ID = /^proj_[A-Za-z0-9]{20,64}$/;
 const RUN_ID = /^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 function invariant(condition, message) {
@@ -130,115 +127,6 @@ function isAbsoluteCanonicalPath(value) {
     && !value.split('/').some((segment) => segment === '.' || segment === '..');
 }
 
-function isStrictDirectChild(file, parent) {
-  return isAbsoluteCanonicalPath(file)
-    && isAbsoluteCanonicalPath(parent)
-    && file.startsWith(`${parent}/`)
-    && !file.slice(parent.length + 1).includes('/');
-}
-
-function isCanonicalEmailAddress(value) {
-  if (typeof value !== 'string' || value.length > 254 || value !== value.toLowerCase()) return false;
-  const separator = value.lastIndexOf('@');
-  if (separator < 1 || separator > 64 || separator !== value.indexOf('@')) return false;
-  const local = value.slice(0, separator);
-  const domain = value.slice(separator + 1);
-  return /^[a-z0-9](?:[a-z0-9._+-]{0,62}[a-z0-9])?$/.test(local)
-    && !local.includes('..')
-    && domain.includes('.')
-    && domain.length <= 253
-    && domain.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
-}
-
-function isStagingOnlyName(value) {
-  return typeof value === 'string'
-    && /(?:^|[-_.@+])staging(?:[-_.@+]|$)/.test(value)
-    && !/(?:^|[-_.@+])prod(?:uction)?(?:[-_.@+]|$)/.test(value);
-}
-
-function validateExternalProviders(value, cloudflareAccountId) {
-  invariant(hasExactKeys(value, ['mail', 'ai', 'storage', 'scanner']), 'rehearsal external providers must use the exact ordered schema');
-  invariant(
-    hasExactKeys(value.mail, ['provider', 'accountId', 'senderAddress', 'testRecipientAddress']),
-    'rehearsal mail provider must use the exact schema without endpoint selectors',
-  );
-  invariant(
-    value.mail.provider === 'cloudflare-email'
-      && value.mail.accountId === cloudflareAccountId
-      && isCanonicalEmailAddress(value.mail.senderAddress)
-      && isStagingOnlyName(value.mail.senderAddress)
-      && isCanonicalEmailAddress(value.mail.testRecipientAddress)
-      && isStagingOnlyName(value.mail.testRecipientAddress)
-      && value.mail.testRecipientAddress !== value.mail.senderAddress,
-    'rehearsal mail provider identity, account, sender or test recipient is invalid or not staging-only',
-  );
-  invariant(
-    hasExactKeys(value.ai, ['provider', 'projectId', 'projectName', 'chatModel', 'embeddingModel']),
-    'rehearsal AI provider must use the exact schema without endpoint selectors',
-  );
-  invariant(
-    value.ai.provider === 'openai'
-      && typeof value.ai.projectId === 'string'
-      && OPENAI_PROJECT_ID.test(value.ai.projectId)
-      && typeof value.ai.projectName === 'string'
-      && /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(value.ai.projectName)
-      && isStagingOnlyName(value.ai.projectName)
-      && value.ai.chatModel === 'gpt-4o-mini'
-      && value.ai.embeddingModel === 'text-embedding-3-small',
-    'rehearsal AI provider project or model identity is invalid or not staging-only',
-  );
-  invariant(
-    hasExactKeys(value.storage, ['provider', 'accountId', 'accessKeyId', 'bucket', 'region']),
-    'rehearsal storage provider must use the exact schema without endpoint selectors',
-  );
-  invariant(
-    value.storage.provider === 'cloudflare-r2'
-      && value.storage.accountId === cloudflareAccountId
-      && typeof value.storage.accessKeyId === 'string'
-      && /^[A-Za-z0-9]{16,64}$/.test(value.storage.accessKeyId)
-      && typeof value.storage.bucket === 'string'
-      && /^[a-z0-9](?:[a-z0-9.-]{1,61}[a-z0-9])$/.test(value.storage.bucket)
-      && !value.storage.bucket.includes('..')
-      && isStagingOnlyName(value.storage.bucket)
-      && value.storage.region === 'auto',
-    'rehearsal storage provider account, access-key identity, bucket or region is invalid or not staging-only',
-  );
-  invariant(
-    hasExactKeys(value.scanner, ['provider', 'imageDigest', 'definitionsDigest', 'writerContract']),
-    'rehearsal scanner provider must use the exact schema without endpoint selectors',
-  );
-  invariant(
-    value.scanner.provider === 'clamav'
-      && typeof value.scanner.imageDigest === 'string'
-      && IMAGE_DIGEST.test(value.scanner.imageDigest)
-      && typeof value.scanner.definitionsDigest === 'string'
-      && IMAGE_DIGEST.test(value.scanner.definitionsDigest)
-      && value.scanner.definitionsDigest !== value.scanner.imageDigest
-      && value.scanner.writerContract === 'document-malware-scan-v1',
-    'rehearsal scanner digest or writer contract identity is invalid',
-  );
-}
-
-function validateImageManifest(image, expectedSha) {
-  invariant(hasExactKeys(image, ['schemaVersion', 'sourceSha', 'images', 'definitions', 'sourceMaps', 'baseline']), 'image manifest must use the exact v2 schema');
-  invariant(image.schemaVersion === 2 && image.sourceSha === expectedSha, 'image manifest v2 source SHA binding is invalid');
-  invariant(hasExactKeys(image.images, IMAGE_KEYS), 'image manifest images must use the exact seven-role schema');
-  invariant(Object.values(image.images).every((digest) => typeof digest === 'string' && IMAGE_DIGEST.test(digest)), 'image manifest digests are invalid');
-  invariant(hasExactKeys(image.definitions, ['manifestPath', 'manifestSha256'])
-    && isAbsoluteCanonicalPath(image.definitions.manifestPath) && HEX_64.test(image.definitions.manifestSha256), 'image definitions binding is invalid');
-  invariant(hasExactKeys(image.sourceMaps, ['manifestPath', 'manifestSha256', 'servedJsSha256'])
-    && isAbsoluteCanonicalPath(image.sourceMaps.manifestPath) && HEX_64.test(image.sourceMaps.manifestSha256)
-    && HEX_64.test(image.sourceMaps.servedJsSha256), 'image source-map binding is invalid');
-  invariant(hasExactKeys(image.baseline, ['sourceSha', 'capturedAt', 'images'])
-    && HEX_40.test(image.baseline.sourceSha)
-    && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(image.baseline.capturedAt)
-    && hasExactKeys(image.baseline.images, IMAGE_KEYS)
-    && Object.values(image.baseline.images).every((digest) => IMAGE_DIGEST.test(digest)), 'image baseline metadata is invalid');
-  invariant(image.baseline.sourceSha !== image.sourceSha
-    && ['backend', 'frontend', 'worker'].some((role) => image.baseline.images[role] !== image.images[role]),
-  'image baseline must differ from the candidate source and application image set');
-}
-
 function validateApproval(approval, { expectedSha, runId, rehearsalManifestSha256 }) {
   invariant(hasExactKeys(approval, APPROVAL_KEYS), 'approval must use the exact v2 schema');
   invariant(
@@ -258,171 +146,95 @@ function validateApproval(approval, { expectedSha, runId, rehearsalManifestSha25
   );
 }
 
-function validateManifestTarget(target, receiptTarget) {
-  invariant(hasExactKeys(target, MANIFEST_TARGET_KEYS), 'rehearsal manifest target must use the exact schema');
-  invariant(target.environment === 'staging', 'rehearsal manifest target must be staging');
-  invariant(
-    typeof target.hostname === 'string'
-      && target.hostname.length <= 253
-      && target.hostname === target.hostname.toLowerCase()
-      && target.hostname.includes('.')
-      && target.hostname.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
-      && target.hostname.split('.').some((label) => label === 'staging' || label.startsWith('staging-'))
-      && !['neryth.com', 'app.neryth.com', 'admin.neryth.com'].includes(target.hostname),
-    'rehearsal manifest hostname must be staging-only',
-  );
-  invariant(
-    typeof target.cloudflareParentZone === 'string'
-      && target.cloudflareParentZone.length <= 253
-      && target.cloudflareParentZone === target.cloudflareParentZone.toLowerCase()
-      && target.cloudflareParentZone.includes('.')
-      && target.cloudflareParentZone.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)),
-    'rehearsal manifest Cloudflare parent zone must be a canonical FQDN',
-  );
-  invariant(
-    target.hostname.endsWith(`.${target.cloudflareParentZone}`),
-    'rehearsal manifest hostname must be a strict staging child of the Cloudflare parent zone',
-  );
-  invariant(
-    typeof target.cloudflareAccountId === 'string'
-      && CLOUDFLARE_ACCOUNT_ID.test(target.cloudflareAccountId),
-    'rehearsal manifest Cloudflare account ID must be canonical lowercase 32-hex',
-  );
-  invariant(sha256(Buffer.from(target.hostname, 'utf8')) === receiptTarget.hostnameSha256, 'rehearsal target hostname hash does not match receipt');
-  invariant(target.composeProject === receiptTarget.composeProject, 'rehearsal target Compose project does not match receipt');
-  invariant(
-    typeof target.composeProject === 'string'
-      && /^neryth-staging-[a-z0-9][a-z0-9_-]{0,62}$/.test(target.composeProject)
-      && !/prod(?:uction)?/i.test(target.composeProject),
-    'rehearsal manifest Compose project must be staging-only',
-  );
-  invariant(
-    target.targetIp === '127.0.0.1',
-    'rehearsal manifest target IP must be the exact loopback origin 127.0.0.1',
-  );
-  const productionRoot = '/home/nerythdeploy/.local/state/neryth';
-  const stateSegments = typeof target.stateDirectory === 'string'
-    ? target.stateDirectory.toLowerCase().split('/').filter(Boolean)
-    : [];
-  invariant(
-    isAbsoluteCanonicalPath(target.stateDirectory)
-      && target.stateDirectory !== productionRoot
-      && !target.stateDirectory.startsWith(`${productionRoot}/`)
-      && !productionRoot.startsWith(`${target.stateDirectory}/`)
-      && stateSegments.some((segment) => segment.includes('staging'))
-      && !stateSegments.some((segment) => segment.includes('production') || segment === 'prod'),
-    'rehearsal manifest state directory must be canonical and staging-only',
-  );
-  invariant(
-    typeof target.sentryOrganization === 'string'
-      && /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(target.sentryOrganization),
-    'rehearsal manifest Sentry organization must be a canonical slug',
-  );
-  invariant(target.sentryRegion === 'us' || target.sentryRegion === 'de', 'rehearsal manifest Sentry region must be us or de');
-  invariant(
-    typeof target.sentryProject === 'string'
-      && /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(target.sentryProject)
-      && target.sentryProject.split('-').includes('staging')
-      && !/(?:^|-)prod(?:uction)?(?:-|$)/.test(target.sentryProject),
-    'rehearsal manifest Sentry project must be staging-only',
-  );
-  invariant(
-    typeof target.sentryProjectId === 'string' && SENTRY_PROJECT_ID.test(target.sentryProjectId),
-    'rehearsal manifest Sentry project ID must be a canonical positive decimal identifier',
-  );
-  validateExternalProviders(target.externalProviders, target.cloudflareAccountId);
-}
-
-function validateRehearsalManifest(manifest, { receipt, imageManifestSha256 }) {
-  invariant(hasExactKeys(manifest, MANIFEST_KEYS), 'rehearsal manifest must use the exact ordered v4 schema');
-  invariant(manifest.schemaVersion === 4 && manifest.scope === REHEARSAL_SCOPE, 'rehearsal manifest v4 schemaVersion or scope is invalid');
-  invariant(hasExactKeys(manifest.run, ['id']) && manifest.run.id === receipt.runId, 'rehearsal manifest run binding is invalid');
-  invariant(hasExactKeys(manifest.source, ['sha']) && manifest.source.sha === receipt.sourceSha, 'rehearsal manifest source binding is invalid');
-  invariant(
-    hasExactKeys(manifest.image, ['manifestPath', 'manifestSha256'])
-      && isAbsoluteCanonicalPath(manifest.image.manifestPath)
-      && manifest.image.manifestSha256 === imageManifestSha256,
-    'rehearsal manifest image binding is invalid',
-  );
-  invariant(hasExactKeys(manifest.runtime, ['sharedCore', 'coreDependencies', 'composition', 'infrastructure', 'isolation', 'node', 'tools']), 'rehearsal runtime schema is invalid');
-  for (const binding of [manifest.runtime.sharedCore, manifest.runtime.composition, manifest.runtime.infrastructure]) {
-    invariant(hasExactKeys(binding, ['path', 'sha256']) && isAbsoluteCanonicalPath(binding.path) && HEX_64.test(binding.sha256), 'runtime artifact binding is invalid');
+function validateExecutionContractBindings(executionContract, {
+  receipt,
+  approvalBytes,
+  rehearsalManifestBytes,
+  rehearsalManifest,
+  applicationConfigBytes,
+  applicationConfig,
+  imageManifestBytes,
+  imageManifest,
+  definitionsManifestBytes,
+  definitionsArtifactPath,
+  definitionsArtifactBytes,
+}) {
+  invariant(isPlainObject(executionContract), 'validated v6 execution contract is required');
+  for (const [label, binding, bytes] of [
+    ['approval', executionContract.approval, approvalBytes],
+    ['rehearsal manifest', executionContract.manifest, rehearsalManifestBytes],
+    ['application config', executionContract.runtime?.applicationConfig, applicationConfigBytes],
+    ['image manifest', executionContract.image, imageManifestBytes],
+    ['definitions manifest', executionContract.image?.definitions, definitionsManifestBytes],
+    ['definitions artifact', executionContract.image?.definitionsArtifact, definitionsArtifactBytes],
+  ]) {
+    invariant(isPlainObject(binding) && Buffer.isBuffer(binding.bytes)
+      && binding.bytes.equals(bytes) && binding.sha256 === sha256(bytes),
+    `${label} does not match the validated v6 execution contract`);
   }
-  invariant(hasExactKeys(manifest.runtime.coreDependencies, CORE_DEPENDENCY_KEYS), 'runtime core dependency order is invalid');
-  for (const role of CORE_DEPENDENCY_KEYS) invariant(hasExactKeys(manifest.runtime.coreDependencies[role], ['path', 'sha256'])
-    && isAbsoluteCanonicalPath(manifest.runtime.coreDependencies[role].path)
-    && HEX_64.test(manifest.runtime.coreDependencies[role].sha256), `runtime core dependency ${role} is invalid`);
-  invariant(hasExactKeys(manifest.runtime.isolation, ['provider', 'profile', 'dockerContext', 'targetIp', 'vmIdentitySha256'])
-    && manifest.runtime.isolation.provider === 'colima'
-    && /^neryth-staging-[a-z0-9][a-z0-9_-]{0,62}$/.test(manifest.runtime.isolation.profile)
-    && manifest.runtime.isolation.dockerContext === `colima-${manifest.runtime.isolation.profile}`
-    && manifest.runtime.isolation.targetIp === '127.0.0.1'
-    && manifest.runtime.isolation.targetIp === manifest.target.targetIp
-    && HEX_64.test(manifest.runtime.isolation.vmIdentitySha256)
-    && !/prod(?:uction)?/i.test(`${manifest.runtime.isolation.profile}:${manifest.runtime.isolation.dockerContext}`), 'runtime isolation binding is invalid');
-  invariant(hasExactKeys(manifest.runtime.node, ['path', 'sha256', 'version'])
-    && isAbsoluteCanonicalPath(manifest.runtime.node.path) && HEX_64.test(manifest.runtime.node.sha256)
-    && manifest.runtime.node.version === '22.13.0', 'runtime Node binding is invalid');
-  invariant(hasExactKeys(manifest.runtime.tools, TOOL_KEYS), 'runtime tool role order is invalid');
-  for (const role of TOOL_KEYS) invariant(hasExactKeys(manifest.runtime.tools[role], ['path', 'sha256'])
-    && isAbsoluteCanonicalPath(manifest.runtime.tools[role].path) && HEX_64.test(manifest.runtime.tools[role].sha256), `runtime ${role} binding is invalid`);
-  invariant(hasExactKeys(manifest.lifecycle, ['executablePath', 'executableSha256', 'configPath', 'configSha256', 'dependencies', 'journalPath', 'cleanupEvidencePath'])
-    && isAbsoluteCanonicalPath(manifest.lifecycle.executablePath) && HEX_64.test(manifest.lifecycle.executableSha256)
-    && isAbsoluteCanonicalPath(manifest.lifecycle.configPath) && HEX_64.test(manifest.lifecycle.configSha256)
-    && Array.isArray(manifest.lifecycle.dependencies) && manifest.lifecycle.dependencies.length <= 32
-    && manifest.lifecycle.dependencies.every((binding) => hasExactKeys(binding, ['path', 'sha256'])
-      && isAbsoluteCanonicalPath(binding.path) && HEX_64.test(binding.sha256))
-    && new Set(manifest.lifecycle.dependencies.map((binding) => binding.path)).size === manifest.lifecycle.dependencies.length
-    && isStrictDirectChild(manifest.lifecycle.journalPath, manifest.target.stateDirectory)
-    && isStrictDirectChild(manifest.lifecycle.cleanupEvidencePath, manifest.target.stateDirectory), 'lifecycle binding is invalid');
-  validateManifestTarget(manifest.target, receipt.target);
-  invariant(hasExactKeys(manifest.adapters, GATE_KEYS), 'rehearsal manifest adapters must contain every canonical gate exactly once in order');
-  for (const gateKey of GATE_KEYS) {
-    const adapter = manifest.adapters[gateKey];
-    invariant(hasExactKeys(adapter, ADAPTER_BINDING_KEYS), `${gateKey} adapter binding must use the exact schema`);
-    invariant(
-      isAbsoluteCanonicalPath(adapter.executablePath)
-        && HEX_64.test(adapter.executableSha256)
-        && isAbsoluteCanonicalPath(adapter.configPath)
-        && HEX_64.test(adapter.configSha256),
-      `${gateKey} adapter executable/config digest binding is invalid`,
-    );
-    invariant(Array.isArray(adapter.dependencies) && adapter.dependencies.length > 0 && adapter.dependencies.length <= 32
-      && adapter.dependencies.every((binding) => hasExactKeys(binding, ['path', 'sha256'])
-        && isAbsoluteCanonicalPath(binding.path) && HEX_64.test(binding.sha256))
-      && new Set(adapter.dependencies.map((binding) => binding.path)).size === adapter.dependencies.length,
-    `${gateKey} adapter dependency bindings are invalid`);
-  }
-  invariant(
-    hasExactKeys(manifest.credentialPolicy, ['path', 'sha256'])
-      && isAbsoluteCanonicalPath(manifest.credentialPolicy.path)
-      && HEX_64.test(manifest.credentialPolicy.sha256)
-      && manifest.credentialPolicy.sha256 === receipt.credentialPolicySha256,
-    'rehearsal manifest credential policy binding is invalid',
-  );
-  invariant(
-    hasExactKeys(manifest.signing, ['privateKeyPath', 'privateKeySha256'])
-      && isAbsoluteCanonicalPath(manifest.signing.privateKeyPath)
-      && HEX_64.test(manifest.signing.privateKeySha256),
-    'rehearsal manifest signing binding is invalid',
-  );
+  invariant(hasExactKeys(rehearsalManifest, MANIFEST_KEYS)
+    && rehearsalManifest.schemaVersion === 6
+    && rehearsalManifest.scope === REHEARSAL_SCOPE
+    && hasExactKeys(rehearsalManifest.runtime, MANIFEST_RUNTIME_KEYS),
+  'rehearsal manifest must be the exact validated v6 schema');
+  invariant(executionContract.manifest.value === rehearsalManifest
+    || canonicalBytes(executionContract.manifest.value).equals(rehearsalManifestBytes),
+  'rehearsal manifest parsed value does not match the validated v6 execution contract');
+  invariant(executionContract.approval.sha256 === receipt.approvalSha256
+    && executionContract.manifest.sha256 === receipt.rehearsalManifestSha256
+    && executionContract.image.sha256 === receipt.imageManifestSha256
+    && executionContract.image.definitions.sha256 === receipt.definitionsManifestSha256
+    && executionContract.credentialPolicy?.sha256 === receipt.credentialPolicySha256,
+  'receipt hashes do not match the validated v6 execution contract');
+  invariant(executionContract.manifest.value.run?.id === receipt.runId
+    && executionContract.manifest.value.source?.sha === receipt.sourceSha
+    && executionContract.targetSha256 === sha256(canonicalBytes(rehearsalManifest.target))
+    && canonicalBytes(executionContract.target).equals(canonicalBytes(rehearsalManifest.target)),
+  'receipt run/source/target does not match the validated v6 execution contract');
+  invariant(rehearsalManifest.image.manifestSha256 === executionContract.image.sha256
+    && rehearsalManifest.runtime.applicationConfig.sha256 === executionContract.runtime.applicationConfig.sha256
+    && rehearsalManifest.runtime.executionConfig.sha256 === executionContract.runtime.executionConfig.sha256
+    && imageManifest.definitions.manifestSha256 === executionContract.image.definitions.sha256,
+  'signed artifact bindings do not match the validated v6 execution contract');
+  invariant(receipt.target.hostnameSha256 === sha256(Buffer.from(executionContract.target.hostname, 'utf8'))
+    && receipt.target.composeProject === executionContract.target.composeProject
+    && executionContract.target.environment === 'staging'
+    && executionContract.target.targetIp === '127.0.0.1',
+  'receipt target descriptor does not match the validated v6 execution contract');
+  invariant(executionContract.runtime.applicationConfig.value === applicationConfig
+    || canonicalBytes(executionContract.runtime.applicationConfig.value).equals(applicationConfigBytes),
+  'application config parsed value does not match the validated v6 execution contract');
+  invariant(executionContract.image.value === imageManifest
+    || canonicalBytes(executionContract.image.value).equals(imageManifestBytes),
+  'image manifest parsed value does not match the validated v6 execution contract');
+  invariant(isPlainObject(executionContract.runtime.executionConfig)
+    && isPlainObject(executionContract.runtime.executionConfig.value)
+    && executionContract.runtime.executionConfig.value.schemaVersion === 2,
+  'execution config is absent from the validated v6 execution contract');
+  invariant(Array.isArray(executionContract.adapters) && executionContract.adapters.length === GATE_KEYS.length,
+    'validated v6 execution contract does not bind all eight adapters');
+  invariant(executionContract.image.definitionsArtifact.path === definitionsArtifactPath,
+    'definitions artifact path does not match the validated v6 execution contract');
 }
 
 function validateStagingReceipt({
   receiptBytes,
   approvalBytes,
   rehearsalManifestBytes,
+  applicationConfigBytes,
   imageManifestBytes,
   definitionsManifestBytes,
   definitionsArtifactPath,
   definitionsArtifactBytes,
   cleanupEvidenceBytes,
+  executionContract,
   expectedSha,
   nowMs = Date.now(),
 }) {
   requireBytes(receiptBytes, 'receipt');
   requireBytes(approvalBytes, 'approval');
   requireBytes(rehearsalManifestBytes, 'rehearsal manifest');
+  requireBytes(applicationConfigBytes, 'application config');
   requireBytes(imageManifestBytes, 'image manifest');
   requireBytes(definitionsManifestBytes, 'definitions manifest');
   invariant(isAbsoluteCanonicalPath(definitionsArtifactPath), 'definitions artifact path must be absolute and canonical');
@@ -478,6 +290,7 @@ function validateStagingReceipt({
 
   const approval = parseCanonical(approvalBytes, 'approval');
   const rehearsalManifest = parseCanonical(rehearsalManifestBytes, 'rehearsal manifest');
+  const applicationConfig = parseCanonical(applicationConfigBytes, 'application config');
   const imageManifest = parseCanonical(imageManifestBytes, 'image manifest');
   const definitionsManifest = parseCanonical(definitionsManifestBytes, 'definitions manifest');
   const cleanupEvidence = parseCanonical(cleanupEvidenceBytes, 'cleanup evidence');
@@ -509,12 +322,27 @@ function validateStagingReceipt({
     runId: receipt.runId,
     rehearsalManifestSha256: receipt.rehearsalManifestSha256,
   });
-  validateRehearsalManifest(rehearsalManifest, {
+  validateManifestShape(rehearsalManifest, {
+    expectedSha: receipt.sourceSha,
+    runId: receipt.runId,
+    expectedAllowedSignersPath: executionContract?.signing?.allowedSigners?.path,
+  });
+  validateTarget(rehearsalManifest.target, { requireExistingStatePath: false });
+  validateImageManifest(imageManifest, receipt.sourceSha);
+  validateExecutionContractBindings(executionContract, {
     receipt,
-    imageManifestSha256: receipt.imageManifestSha256,
+    approvalBytes,
+    rehearsalManifestBytes,
+    rehearsalManifest,
+    applicationConfigBytes,
+    applicationConfig,
+    imageManifestBytes,
+    imageManifest,
+    definitionsManifestBytes,
+    definitionsArtifactPath,
+    definitionsArtifactBytes,
   });
   invariant(cleanupEvidence.targetSha256 === sha256(canonicalBytes(rehearsalManifest.target)), 'cleanup evidence target binding is invalid');
-  validateImageManifest(imageManifest, receipt.sourceSha);
   invariant(imageManifest.definitions.manifestSha256 === receipt.definitionsManifestSha256, 'image definitions binding does not match receipt definitionsManifestSha256');
   invariant(hasExactKeys(definitionsManifest, [
     'schemaVersion', 'clamavImageDigest', 'definitionsArtifactPath',

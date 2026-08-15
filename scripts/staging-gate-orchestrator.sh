@@ -18,6 +18,7 @@ bootstrap_fail() {
 NODE_BIN='/opt/neryth/bin/node-22.13.0'
 NODE_DIGEST_FILE='/opt/neryth/bin/node-22.13.0.sha256'
 NODE_OWNER_UID=0
+TRUSTED_STAGING_ENGINE_ROOT='/opt/neryth/staging-gate'
 
 trusted_stat() {
     case "$(/usr/bin/uname -s 2>/dev/null)" in
@@ -97,6 +98,12 @@ SCRIPT_DIR="$(cd -P -- "$SCRIPT_PARENT" 2>/dev/null && pwd)" \
     || bootstrap_fail 'orchestrator source identity is unsafe.'
 PROJECT_DIR="${SCRIPT_DIR%/*}"
 RUNTIME="${SCRIPT_DIR}/lib/staging-adapter-runtime.cjs"
+[ "$SCRIPT_DIR" = "$TRUSTED_STAGING_ENGINE_ROOT" ] \
+    || bootstrap_fail 'orchestrator must execute from the exact trusted staging engine root.'
+secure_node_file "${SCRIPT_DIR}/${SCRIPT_NAME}" true \
+    || bootstrap_fail 'orchestrator source is not owned by the trusted staging engine identity.'
+secure_node_file "$RUNTIME" false \
+    || bootstrap_fail 'adapter runtime is not owned by the trusted staging engine identity.'
 CANONICAL_GATES='backup-restore,failed-deploy,forward-fix,redis-outage,provider-outage,secret-rotation,sentry,cloudflare-waf'
 
 MODE='dry-run'
@@ -113,14 +120,15 @@ usage() {
     cat <<'USAGE'
 Usage: staging-gate-orchestrator.sh --target staging --expected-sha <40hex> \
   --run-id <UTC-run-id> --approval <absolute-0600-approval-v2> \
-  --rehearsal-manifest <absolute-0600-rehearsal-v4-image-v2-policy-v2> \
+  --rehearsal-manifest <absolute-0600-rehearsal-v6-image-v2-policy-v4> \
   --evidence-dir <absolute-0700-directory> --gates <canonical-gate-list> \
   [--dry-run | --execute]
 
-No mode defaults to a read-only dry-run. Target identity, image v2, runtime,
-lifecycle, credential-policy v2, adapter executables/configs and signing key
-are accepted only through the hash-bound rehearsal v4 chain. Missing inputs exit 78
-before an adapter runs and before a receipt can be published.
+No mode defaults to a read-only dry-run. Target identity, image v2,
+application-config v1, execution-config v2, lifecycle v3, credential-policy v4,
+all twenty-five credential roles, adapter executables/configs and signing key are
+accepted only through the hash-bound rehearsal v6 chain. Missing external inputs
+exit 78 before an adapter runs and before a receipt can be published.
 USAGE
 }
 

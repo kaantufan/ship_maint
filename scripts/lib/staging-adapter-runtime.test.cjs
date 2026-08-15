@@ -17,11 +17,11 @@ function baseEvidence(definition) {
   const observationsByGate = {
     backupRestore: { backupArtifactSha256: hashes('1'), backupSignatureSha256: hashes('2'), sourceInventorySha256: hashes('3'), restoredInventorySha256: hashes('3'), restoredFixtureCount: 2, residualFixtureCount: 0 },
     failedDeploy: { baselineImageSetSha256: hashes('1'), candidateImageSetSha256: hashes('b'), rollbackImageSetSha256: hashes('1'), baselineSourceSha: 'f'.repeat(40), candidateSourceSha: 'a'.repeat(40), rollbackSourceSha: 'f'.repeat(40), failureReadbackSha256: hashes('2'), healthReadbackSha256: hashes('3'), failedTransactionCount: 1 },
-    forwardFix: { failedMigrationSha256: hashes('1'), repairMigrationSha256: hashes('2'), schemaBeforeSha256: hashes('3'), schemaAfterFailureSha256: hashes('3'), schemaAfterRepairSha256: hashes('4'), failedMigrationCount: 1, pendingMigrationCount: 0, writerReadbackSha256: hashes('5') },
+    forwardFix: { failedMigrationSha256: hashes('1'), repairMigrationSha256: hashes('2'), schemaBeforeSha256: hashes('3'), schemaAfterFailureSha256: hashes('6'), schemaAfterRepairSha256: hashes('4'), failedMigrationCount: 1, pendingMigrationCount: 0, writerReadbackSha256: hashes('5') },
     redisOutage: { submittedCount: 5, terminalCount: 5, uniqueTerminalCount: 5, waitingCount: 0, activeCount: 0, delayedCount: 0, failedCount: 0, lostCount: 0, duplicateCount: 0 },
     providerOutage: { mailIdentitySha256: hashes('4'), mailRouteReadbackSha256: hashes('5'), mailRestoredRouteReadbackSha256: hashes('5'), mailOutageCount: 1, mailRecoveryCount: 1, mailResidualCount: 0, aiIdentitySha256: hashes('7'), aiChatReadbackSha256: hashes('8'), aiEmbeddingReadbackSha256: hashes('9'), aiOutageCount: 1, aiRecoveryCount: 1, aiResidualCount: 0, storageIdentitySha256: hashes('a'), storageReadbackSha256: hashes('b'), storageOutageCount: 1, storageRecoveryCount: 1, storageResidualCount: 0, preexistingSignedUrlCount: 2, signedUrlMaxTtlSeconds: 600, signedUrlDrainDurationSeconds: 600, signedUrlExpiredCount: 2, signedUrlPostExpiryDeniedCount: 2, signedUrlExpiryReadbackSha256: hashes('f'), scannerIdentitySha256: hashes('c'), scannerImageDigest: `sha256:${hashes('d')}`, scannerDefinitionsDigest: `sha256:${hashes('e')}`, scannerCleanCount: 1, scannerInfectedCount: 1, scannerFailedCount: 1, scannerRagExcludedCount: 2, scannerResidualCount: 0, productionCredentialMatchCount: 0 },
     secretRotation: { preCurrentAcceptedCount: 1, preReplacementRejectedCount: 1, overlapCurrentAcceptedCount: 1, overlapReplacementAcceptedCount: 1, postCurrentRejectedCount: 1, postReplacementAcceptedCount: 1, revokedFixtureResidualCount: 0 },
-    sentry: { sentryProjectSha256: hashes('1'), releaseSha: 'a'.repeat(40), environmentSha256: hashes('2'), deliveredEventSha256: hashes('3'), sourceMapUploadSha256: hashes('4'), sourceMapReadbackSha256: hashes('4'), deliveredEventCount: 1, productionProjectMatchCount: 0 },
+    sentry: { sentryProjectSha256: hashes('1'), releaseSha: 'a'.repeat(40), environmentSha256: hashes('2'), deliveredEventSha256: hashes('3'), sourceMapUploadSha256: hashes('4'), sourceMapReadbackSha256: hashes('4'), uploadedFileCount: 2, symbolicatedFrameSha256: hashes('5'), deliveredEventCount: 1, issueResidualCount: 0, productionProjectMatchCount: 0 },
     cloudflareWaf: { baselineRulesetSha256: hashes('1'), mutatedRulesetSha256: hashes('2'), restoredRulesetSha256: hashes('1'), productionRulesetBeforeSha256: hashes('3'), productionRulesetAfterSha256: hashes('3'), tunnelRouteSha256: hashes('4'), challengeCount: 1, blockCount: 1, allowCount: 1, temporaryRuleCountAfter: 0 },
   };
   return {
@@ -84,6 +84,47 @@ function spawnOptions(directory, executablePath, timeoutMs) {
   };
 }
 
+test('cloudflared readiness polling retries only the exact not-yet-published artifact', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-connector-ready-'));
+  const readyPath = path.join(directory, 'connector-ready.json');
+  try {
+    assert.equal(runtime.isPendingConnectorReadiness(
+      new contract.BlockedExternalInputError('cloudflared readiness artifact is missing'),
+      readyPath,
+    ), true);
+    assert.equal(runtime.isPendingConnectorReadiness(
+      new contract.GuardError('cloudflared readiness artifact binding is invalid'),
+      readyPath,
+    ), false);
+    fs.writeFileSync(readyPath, '{}', { mode: 0o600 });
+    assert.equal(runtime.isPendingConnectorReadiness(
+      new contract.BlockedExternalInputError('cloudflared readiness artifact is missing'),
+      readyPath,
+    ), false);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('connector failure cancels and drains the active adapter before the race rejects', async () => {
+  let cancelReason = null;
+  let adapterSettled = false;
+  let rejectAdapter;
+  const adapterPromise = new Promise((resolve, reject) => { rejectAdapter = reject; });
+  adapterPromise.cancel = (reason) => {
+    cancelReason = reason;
+    adapterSettled = true;
+    rejectAdapter(reason);
+  };
+  const connector = { terminalPromise: Promise.resolve({ status: 70 }) };
+  await assert.rejects(
+    runtime.raceAdapterWithConnector(adapterPromise, connector, 'backup-restore'),
+    /cloudflared connector exited during backup-restore/i,
+  );
+  assert.match(cancelReason?.message || '', /cloudflared connector exited/i);
+  assert.equal(adapterSettled, true, 'adapter cleanup must settle before connector failure escapes');
+});
+
 test('all eight gates require exact semantic assertions and cleanup, not exit zero', () => {
   for (const definition of contract.GATE_DEFINITIONS) {
     const evidence = baseEvidence(definition);
@@ -116,7 +157,10 @@ test('Cloudflare WAF evidence is bound to the exact hostname instead of a whole 
 test('provider evidence explicitly proves mail, AI, storage and scanner identity/outage/recovery/cleanup semantics', () => {
   const definition = contract.GATE_DEFINITIONS.find((gate) => gate.key === 'providerOutage');
   assert.deepEqual(definition.inputKeys, [
-    'mailApiCredential', 'aiApiCredential', 'storageSecretCredential', 'scannerWriterCredential',
+    'sendgridControlPlaneCredential', 'sendgridInvitationSmtpCredential',
+    'openaiAdminReadCredential', 'openaiProjectServiceAccountCredential',
+    'r2SecretAccessKeyCredential', 'scannerWriterCredential',
+    'providerWorkloadAuthorizationCredential', 'providerDatabaseAppCredential',
   ]);
   assert.deepEqual(definition.assertions, [
     'mailScopeVerified', 'mailRouteVerified', 'mailOutageVerified', 'mailRecoveryVerified',
@@ -141,10 +185,11 @@ test('provider evidence explicitly proves mail, AI, storage and scanner identity
 
 test('Sentry evidence binds project identity, source-map readback and production exclusion', () => {
   const definition = contract.GATE_DEFINITIONS.find((gate) => gate.key === 'sentry');
-  assert.deepEqual(definition.inputKeys, ['sentryApiCredential']);
+  assert.deepEqual(definition.inputKeys, ['sentryApiCredential', 'sentryIngestCredential']);
   assert.deepEqual(definition.assertions, [
     'eventDelivered', 'releaseCorrelated', 'environmentCorrelated', 'hashedEvidenceOnly',
-    'projectIdentityVerified', 'sourceMapReadbackVerified', 'productionProjectExcluded',
+    'projectIdentityVerified', 'sourceMapReadbackVerified', 'symbolicationVerified',
+    'eventIssueRemoved', 'productionProjectExcluded',
   ]);
 });
 
