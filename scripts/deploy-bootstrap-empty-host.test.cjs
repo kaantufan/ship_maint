@@ -191,10 +191,26 @@ test('fresh deployment still validates exact remote SHA, migrates as owner, prov
   const build = source.indexOf('docker compose -f "$COMPOSE_FILE" build --no-cache');
   const role = source.indexOf('\n    provision_app_database_roles', build);
   const migrate = source.indexOf('backend npx prisma migrate deploy', role);
-  const health = source.indexOf('if ! wait_for_local_application_health; then', migrate);
+  const grants = source.indexOf('echo "🔐 Reapplying application database grants after migrations..."', migrate);
+  const health = source.indexOf('if ! wait_for_local_application_health; then', grants);
   const identity = source.indexOf('verify_new_runtime_images', health);
   const marker = source.indexOf('write_deployed_marker "$NEW_SHA"', identity);
-  assert.ok(fetch >= 0 && fetch < remote && remote < build && build < role && role < migrate && migrate < health && health < identity && identity < marker);
+  assert.ok(fetch >= 0 && fetch < remote && remote < build && build < role && role < migrate && migrate < grants && grants < health && health < identity && identity < marker);
+});
+
+test('every deployment reapplies least-privilege grants after migrations and before starting application services', () => {
+  const bootstrapBranch = source.indexOf('if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then', source.indexOf('Ensuring database and Redis are ready'));
+  const migrationBoundary = source.indexOf('backend npx prisma migrate deploy', bootstrapBranch);
+  const commonGrant = source.indexOf('echo "🔐 Reapplying application database grants after migrations..."', migrationBoundary);
+  const commonGrantCall = source.indexOf('provision_app_database_roles || false', commonGrant);
+  const applicationStart = source.indexOf('echo "🚀 Starting application services..."', commonGrantCall);
+  assert.ok(
+    bootstrapBranch >= 0
+      && bootstrapBranch < migrationBoundary
+      && migrationBoundary < commonGrant
+      && commonGrant < commonGrantCall
+      && commonGrantCall < applicationStart,
+  );
 });
 
 test('fresh deployment failure stops writers and preserves state for diagnosis', () => {

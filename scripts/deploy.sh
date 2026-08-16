@@ -2477,9 +2477,6 @@ if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
     DIRECT_URL="$MIGRATION_DATABASE_URL" docker compose -f "$COMPOSE_FILE" run --rm --no-deps \
         -e DIRECT_URL \
         backend npx prisma migrate deploy
-    # Reapply grants to tables/functions created by migrations and verify the
-    # role password without ever placing it in process argv.
-    provision_app_database_roles || false
 else
   # Classify both exact migrations from owner-visible Prisma history. Human prose
   # from `prisma migrate status` is intentionally never parsed.
@@ -2574,6 +2571,13 @@ else
         backend npx prisma migrate deploy
   fi
 fi
+
+# Migrations execute with the owner credential and may create tables,
+# sequences, or functions after the application role was first provisioned.
+# Reapply the least-privilege grants on every deployment, not only an empty-host
+# bootstrap, before any new backend or worker process can observe the schema.
+echo "🔐 Reapplying application database grants after migrations..."
+provision_app_database_roles || false
 
 # Recreate only services whose image or configuration changed. This avoids a
 # full-stack outage and preserves healthy database/Redis containers.
