@@ -20,7 +20,9 @@ test('deploy rejects local storage without a source-release, bucket, and live-vo
   assert.match(deploy, /\.inventorySha256/);
   assert.match(deploy, /marker_mode" != 600/);
   assert.match(deploy, /--verify-local/);
-  assert.match(deploy, /load_env_file_safely \.env \|\| exit 1\nverify_local_storage_migration_receipt \|\| exit 1/);
+  const envLoad = deploy.lastIndexOf('load_env_file_safely .env || exit 1');
+  const receiptCheck = deploy.indexOf('verify_local_storage_migration_receipt || exit 1', envLoad);
+  assert.ok(envLoad >= 0 && receiptCheck > envLoad);
 });
 
 test('migration is read-only against S3 and fail-closed on bounds and unsafe keys', () => {

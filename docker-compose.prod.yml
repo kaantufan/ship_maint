@@ -347,8 +347,13 @@ services:
       - internal
 
 volumes:
+  # The first PG15 -> PG16 transition uses new, SHA-bound volumes so the
+  # stopped PG15 data and WAL spool remain byte-for-byte available for
+  # rollback. Normal installs retain the canonical neryth_* defaults.
   pgdata:
+    name: ${POSTGRES_DATA_VOLUME:-neryth_pgdata}
   postgres_wal_archive:
+    name: ${POSTGRES_WAL_ARCHIVE_VOLUME:-neryth_postgres_wal_archive}
   redis_data:
   clamav_db:
   uploads:

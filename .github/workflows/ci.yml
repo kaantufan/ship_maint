@@ -313,6 +313,9 @@ jobs:
       - name: Production operations security contract
         run: npm run check:ops-security
 
+      - name: PostgreSQL 15 to 16 transition and rollback
+        run: npm run test:postgres-major-upgrade:docker
+
       - name: Server-switch commissioning contracts
         run: npm run check:server-switch
 

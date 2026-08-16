@@ -73,8 +73,9 @@ function createFixture(t, scenario = {}) {
   }));
   fs.writeFileSync(runtimeFile, JSON.stringify({
     services: {
+      db: { id: 'dddddddddddd', image: `sha256:${'d'.repeat(64)}`, configHash: 'old-db-config', running: true },
       backend: { id: 'old-backend-id', image: oldAppImage, configHash: 'old-backend-config', running: true },
-      worker: { id: 'old-worker-id', image: oldAppImage, configHash: 'old-worker-config', running: true },
+      worker: { id: 'old-worker-id', image: oldAppImage, configHash: 'old-worker-config', running: scenario.workerRunning ?? true },
       frontend: { id: 'old-frontend-id', image: oldFrontendImage, configHash: 'old-frontend-config', running: true },
     },
     newImages: {
@@ -113,7 +114,11 @@ if (args[0] === 'inspect') {
   }
     if ((scenario.postStopInspectFail && !service.running && id === scenario.postStopInspectFail) ||
         scenario.resumeInspectFail === id) process.exit(1);
-    if (format.includes('.State.Health')) {
+    if (format.includes('.Mounts') && id === 'dddddddddddd') {
+      const project = process.cwd().split('/').at(-1).toLowerCase();
+      if (format.includes('/var/lib/postgresql/data')) process.stdout.write(project + '_pgdata\n');
+      else if (format.includes('/var/lib/postgresql/wal-archive')) process.stdout.write(project + '_postgres_wal_archive\n');
+    } else if (format.includes('.State.Health')) {
       process.stdout.write('healthy\n');
     } else if (format === '{{.State.Running}}') {
       process.stdout.write(String(service.running) + '\n');
@@ -174,23 +179,32 @@ if (action === 'config') {
   if (scenario.invalidWalConfig) {
     process.stdout.write('{"services":{},"volumes":{}}\n');
   } else {
+    const project = process.cwd().split('/').at(-1).toLowerCase();
+    const dataVolume = project + '_pgdata';
+    const walVolume = project + '_postgres_wal_archive';
     process.stdout.write(JSON.stringify({
       services: {
         db: {
           image: 'pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337',
           command: ['postgres', '-c', 'archive_mode=on', '-c', 'archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f', '-c', 'archive_timeout=300s'],
           depends_on: { 'wal-archive-init': { condition: 'service_completed_successfully' } },
-          volumes: [{ type: 'volume', source: 'fixture_postgres_wal_archive', target: '/var/lib/postgresql/wal-archive' }],
+          volumes: [
+            { type: 'volume', source: 'pgdata', target: '/var/lib/postgresql/data' },
+            { type: 'volume', source: 'postgres_wal_archive', target: '/var/lib/postgresql/wal-archive' },
+          ],
         },
         'wal-archive-init': {
           image: 'pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337',
           user: '0:0',
           restart: 'no',
           command: ['install -d -m 0700 -o postgres -g postgres /var/lib/postgresql/wal-archive'],
-          volumes: [{ type: 'volume', source: 'fixture_postgres_wal_archive', target: '/var/lib/postgresql/wal-archive' }],
+          volumes: [{ type: 'volume', source: 'postgres_wal_archive', target: '/var/lib/postgresql/wal-archive' }],
         },
       },
-      volumes: { postgres_wal_archive: {} },
+      volumes: {
+        pgdata: { name: dataVolume },
+        postgres_wal_archive: { name: walVolume },
+      },
     }) + '\n');
   }
   process.exit(0);
@@ -437,7 +451,17 @@ function runDeployWithSignal(fixture, signal, t) {
       }
     });
     const poll = () => {
-      const runtime = JSON.parse(fs.readFileSync(fixture.runtimeFile, 'utf8'));
+      let runtime;
+      try {
+        runtime = JSON.parse(fs.readFileSync(fixture.runtimeFile, 'utf8'));
+      } catch (error) {
+        if (Date.now() > deadline) {
+          forceKillAndWait(new Error(`deploy runtime state stayed unreadable before ${signal}: ${error.message}\nstdout=${stdout}\nstderr=${stderr}`));
+          return;
+        }
+        pollTimer = setTimeout(poll, 20);
+        return;
+      }
       if (runtime.sleeping) {
         try {
           killOwnedProcessGroup(child, signal);
@@ -535,6 +559,18 @@ function registerTests() {
     assert.equal(entries.some((entry) => entry[0] === 'docker' && entry[1] === 'stop'), false);
     assert.equal(entries.some((entry) => entry[0] === 'sleep' && entry[1] === '120'), false);
     assert.ok(entries.some((entry) => entry.includes('migrate') && entry.includes('deploy')));
+  });
+
+  test('a deliberately stopped predeploy worker is snapshotted without running old queue work', (t) => {
+    const fixture = createFixture(t, { migrationRows: appliedRows, workerRunning: false });
+    const result = runDeploy(fixture);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const entries = commands(fixture);
+    assert.equal(
+      entries.some((entry) => entry[0] === 'docker' && entry[1] === 'start' && entry.includes('old-worker-id')),
+      false,
+    );
+    assert.ok(entries.some((entry) => entry[0] === 'docker' && entry.includes('up') && entry.includes('--remove-orphans')));
   });
 
   for (const [name, rows, succeeds] of [

@@ -122,13 +122,40 @@ do not redownload or overwrite the set.
 5. Pull that exact encrypted set to the FileVault owner Mac. Require local
    signature/hash verification and a server marker with
    `offsite_provider=owner-mac-encrypted-pull`, `kind=predeploy`, and
-   `source_sha` equal to the still-running release. Then invoke
-   `deploy.sh --skip-backup` with the exact candidate SHA and branch. The deploy
-   gate validates the backup against the running marker rather than the already
-   advanced source checkout. If the pull is not pre-created, a normal deploy in
-   owner-Mac mode waits up to 15 minutes for the same acknowledgement before it
-   fetches, builds, migrates, or replaces a container.
-6. After the new release is healthy, run that deployed image's
+   `source_sha` equal to the still-running release. Do not invoke `deploy.sh`
+   yet when the live database is PostgreSQL 15.
+6. If the live database is PostgreSQL 15, do not point the PG16 image at its
+   data directory. Set `POSTGRES_DATA_VOLUME` and
+   `POSTGRES_WAL_ARCHIVE_VOLUME` to the exact SHA-bound names required by
+   `scripts/upgrade-postgres-major.sh`, run its read-only preflight, obtain the
+   action-time token, and then apply it. The tool stops writers, creates a
+   custom logical dump, preserves the original PG15 data/WAL volumes, restores
+   into fresh PG16 volumes, compares every table/sequence/extension fingerprint,
+   and restarts the old write-blocked application against PG16. Keep its dump,
+   journal, receipt, rollback Compose file, and both PG15 volumes until the
+   pilot retention window is explicitly closed. Never run `docker volume rm`
+   as part of this transition.
+   The exact command boundary is:
+
+   ```bash
+   bash scripts/upgrade-postgres-major.sh --expected-sha "$CANDIDATE_SHA"
+   ACTION_TIME_APPROVAL='<exact token printed above>' \
+     bash scripts/upgrade-postgres-major.sh --expected-sha "$CANDIDATE_SHA" --apply
+   ```
+
+   Before the application deploy, an operator can run the same script with
+   `--rollback` to obtain a state-bound rollback token and then add `--apply`.
+   The recovery accepts every durable pre-deploy journal phase, including a
+   SIGKILL between source freeze and target restore, but refuses replaced app
+   containers or any unbound PG15/PG16 image, volume, env, or Compose state.
+7. With the exact PG16 receipt present and the old write-blocked application
+   healthy against PG16, invoke `deploy.sh --skip-backup` with the exact
+   candidate SHA and branch. The deploy gate validates the backup against the
+   still-running source marker rather than the advanced source checkout. If a
+   pre-created pull was not required, a normal owner-Mac-mode deploy waits up to
+   15 minutes for that acknowledgement before it fetches, builds, migrates, or
+   replaces a container.
+8. After the new release is healthy, run that deployed image's
    `dist/scripts/migrateS3StorageToLocal.js` once against the legacy application
    bucket and the shared `uploads` volume. Set both
    `NERYTH_RELEASE_SHA` and `STORAGE_MIGRATION_SOURCE_RELEASE_SHA` to the exact
@@ -138,25 +165,25 @@ do not redownload or overwrite the set.
    produce the owner-only `app-storage-local-migration.json` receipt; it never
    deletes or writes a provider object. Run the same command with
    `--verify-local` and require the live volume inventory to match the receipt.
-7. Only after that verification, atomically switch the new release to
+9. Only after that verification, atomically switch the new release to
    `STORAGE_PROVIDER=local`, set `LOCAL_STORAGE_PRODUCTION_ENABLED=true`, clear
    the five application S3 variables and `OPENAI_API_KEY`, then recreate only
    backend and worker without rebuilding. If either readiness check fails,
    restore the owner-only pre-cutover env snapshot and recreate the same new
    release with S3; do not roll back to the old image across this config boundary.
-8. Create a fresh `predeploy_*` encrypted set from the running production
+10. Create a fresh `predeploy_*` encrypted set from the running production
    database and uploads volume. Pull it to the owner Mac and verify the live
    marker reports `offsite_provider=owner-mac-encrypted-pull` for the currently
    running SHA.
-9. Verify ClamAV with safe content and EICAR, then reconcile legacy document
+11. Verify ClamAV with safe content and EICAR, then reconcile legacy document
    malware scans to zero remaining work. Paid RAG reconciliation stays zero and
    disabled.
-10. Send one reviewed Gmail delivery to the owner-controlled pilot sink and
+12. Send one reviewed Gmail delivery to the owner-controlled pilot sink and
    confirm the durable outbox state without enabling SendGrid.
-11. Exercise one isolated pilot tenant through login, facility creation, asset,
+13. Exercise one isolated pilot tenant through login, facility creation, asset,
    work-order create/update/complete, document upload/download, notification,
    export, and logout. Prove a second tenant cannot read any of those IDs.
-12. Use the cutover control to enable writes only after a fresh dry-run approval
+14. Use the cutover control to enable writes only after a fresh dry-run approval
    is bound to the exact environment and image state. Commissioning remains
    false unless its separate evidence packet is explicitly approved.
 

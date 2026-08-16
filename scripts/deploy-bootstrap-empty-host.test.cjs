@@ -42,8 +42,12 @@ test('production database contract pins PG16 and an owner-only shared WAL archiv
   assert.match(compose, /archive_timeout=300s/);
   assert.match(compose, /install -d -m 0700 -o postgres -g postgres \/var\/lib\/postgresql\/wal-archive/);
   assert.equal((compose.match(/postgres_wal_archive:\/var\/lib\/postgresql\/wal-archive/g) || []).length, 2);
+  assert.match(compose, /name: \$\{POSTGRES_DATA_VOLUME:-neryth_pgdata\}/);
+  assert.match(compose, /name: \$\{POSTGRES_WAL_ARCHIVE_VOLUME:-neryth_postgres_wal_archive\}/);
   assert.match(source, /validate_postgres_wal_archive_compose_contract/);
   assert.match(source, /validate_postgres_wal_archive_runtime/);
+  assert.match(source, /PostgreSQL data volume is not bound to the exact target release SHA/);
+  assert.match(source, /Live PostgreSQL volumes differ from the exact environment selection/);
 });
 
 function runBootstrap(fixture, extraEnv = {}) {

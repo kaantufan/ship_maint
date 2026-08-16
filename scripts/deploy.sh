@@ -16,7 +16,8 @@ set -Eeuo pipefail
 # ambient routing before assigning any deploy variables or touching a daemon.
 for ambient_docker_variable in \
     COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PATH_SEPARATOR \
-    DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG DOCKER_CERT_PATH DOCKER_TLS_VERIFY; do
+    DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG DOCKER_CERT_PATH DOCKER_TLS_VERIFY \
+    POSTGRES_DATA_VOLUME POSTGRES_WAL_ARCHIVE_VOLUME; do
     if [ "${!ambient_docker_variable+x}" = x ]; then
         printf '❌ Refusing inherited Docker/Compose routing variable: %s\n' "$ambient_docker_variable" >&2
         exit 1
@@ -624,7 +625,7 @@ snapshot_service_tuple() {
     local service="$1"
     local container_id
 
-    container_id="$(docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)"
+    container_id="$(docker compose -f "$COMPOSE_FILE" ps -a -q "$service" 2>/dev/null || true)"
     [ -n "$container_id" ] || return 1
     docker inspect --format '{{.Id}}|{{.Image}}|{{ index .Config.Labels "com.docker.compose.config-hash" }}|{{.State.Running}}|{{.Config.Image}}' "$container_id"
 }
@@ -650,9 +651,10 @@ verify_container_tuple() {
 }
 
 verify_old_writer_tuple() {
-    local expected_running="$1"
-    verify_container_tuple "$OLD_BACKEND_CONTAINER_ID" "$BACKEND_IMAGE_ID" "$OLD_BACKEND_CONFIG_HASH" "$expected_running" &&
-        verify_container_tuple "$OLD_WORKER_CONTAINER_ID" "$WORKER_IMAGE_ID" "$OLD_WORKER_CONFIG_HASH" "$expected_running"
+    local backend_running="$1"
+    local worker_running="$2"
+    verify_container_tuple "$OLD_BACKEND_CONTAINER_ID" "$BACKEND_IMAGE_ID" "$OLD_BACKEND_CONFIG_HASH" "$backend_running" &&
+        verify_container_tuple "$OLD_WORKER_CONTAINER_ID" "$WORKER_IMAGE_ID" "$OLD_WORKER_CONFIG_HASH" "$worker_running"
 }
 
 verify_recorded_writer_absent_or_stopped() {
@@ -679,11 +681,16 @@ require_no_running_writers() {
 restore_exact_old_writers() {
     [ "$OLD_WRITERS_STOPPED" = true ] || return 0
     echo "↩️  Restarting the exact pre-boundary backend and worker containers..."
-    if ! docker start "$OLD_BACKEND_CONTAINER_ID" "$OLD_WORKER_CONTAINER_ID" >/dev/null; then
-        echo "❌ CRITICAL: exact pre-boundary writer restart failed."
+    if [ "$WORKER_RUNNING" = true ]; then
+        if ! docker start "$OLD_BACKEND_CONTAINER_ID" "$OLD_WORKER_CONTAINER_ID" >/dev/null; then
+            echo "❌ CRITICAL: exact pre-boundary writer restart failed."
+            return 1
+        fi
+    elif ! docker start "$OLD_BACKEND_CONTAINER_ID" >/dev/null; then
+        echo "❌ CRITICAL: exact pre-boundary backend restart failed."
         return 1
     fi
-    if ! verify_old_writer_tuple true; then
+    if ! verify_old_writer_tuple true "$WORKER_RUNNING"; then
         echo "❌ CRITICAL: restarted writer identity tuple changed."
         return 1
     fi
@@ -744,7 +751,7 @@ owner_psql() {
 }
 
 validate_postgres_wal_archive_compose_contract() {
-    local rendered
+    local rendered expected_data_volume expected_wal_volume
     command -v jq >/dev/null 2>&1 || {
         echo "❌ jq is required to validate the PostgreSQL WAL archive contract."
         return 1
@@ -753,6 +760,29 @@ validate_postgres_wal_archive_compose_contract() {
         echo "❌ Production Compose configuration could not be rendered safely."
         return 1
     }
+    expected_data_volume="${POSTGRES_DATA_VOLUME:-${COMPOSE_PROJECT_NAME}_pgdata}"
+    expected_wal_volume="${POSTGRES_WAL_ARCHIVE_VOLUME:-${COMPOSE_PROJECT_NAME}_postgres_wal_archive}"
+    [[ "$expected_data_volume" =~ ^${COMPOSE_PROJECT_NAME}_pgdata(_pg16_[a-f0-9]{12})?$ ]] || {
+        echo "❌ POSTGRES_DATA_VOLUME is outside the exact production volume namespace."
+        return 1
+    }
+    [[ "$expected_wal_volume" =~ ^${COMPOSE_PROJECT_NAME}_postgres_wal_archive(_pg16_[a-f0-9]{12})?$ ]] || {
+        echo "❌ POSTGRES_WAL_ARCHIVE_VOLUME is outside the exact production volume namespace."
+        return 1
+    }
+    if [[ "$expected_data_volume" == *_pg16_* ]]; then
+        [ "${expected_data_volume##*_}" = "${EXPECTED_SHA:0:12}" ] || {
+            echo "❌ PostgreSQL data volume is not bound to the exact target release SHA."
+            return 1
+        }
+        [ "${expected_wal_volume##*_}" = "${EXPECTED_SHA:0:12}" ] || {
+            echo "❌ PostgreSQL WAL volume is not bound to the exact target release SHA."
+            return 1
+        }
+    elif [ "$expected_wal_volume" != "${COMPOSE_PROJECT_NAME}_postgres_wal_archive" ]; then
+        echo "❌ PostgreSQL data and WAL volumes must transition together."
+        return 1
+    fi
     jq -e '
       def wal_mount($service):
         [.services[$service].volumes[]? |
@@ -773,15 +803,24 @@ validate_postgres_wal_archive_compose_contract() {
       (wal_mount("db") | length) == 1 and
       (wal_mount("wal-archive-init") | length) == 1 and
       (wal_mount("db")[0].source == wal_mount("wal-archive-init")[0].source) and
-      (.volumes | has("postgres_wal_archive"))
+      (.volumes | has("postgres_wal_archive")) and
+      .services.db.volumes[0].source == "pgdata"
     ' <<<"$rendered" >/dev/null || {
         echo "❌ Production Compose is missing the exact PG16 owner-only WAL archive contract."
+        return 1
+    }
+    [ "$(jq -r '.volumes.pgdata.name' <<<"$rendered")" = "$expected_data_volume" ] || {
+        echo "❌ Rendered PostgreSQL data volume differs from the attested selection."
+        return 1
+    }
+    [ "$(jq -r '.volumes.postgres_wal_archive.name' <<<"$rendered")" = "$expected_wal_volume" ] || {
+        echo "❌ Rendered PostgreSQL WAL volume differs from the attested selection."
         return 1
     }
 }
 
 validate_postgres_wal_archive_runtime() {
-    local settings
+    local settings db_container expected_data_volume expected_wal_volume actual_data_volume actual_wal_volume
     settings="$(owner_psql <<'SQL'
 /* neryth:wal-archive-runtime */
 SELECT
@@ -804,6 +843,16 @@ SQL
       [ -w "$path" ]
     ' || {
         echo "❌ PostgreSQL WAL archive spool is not owner-only and writable by postgres."
+        return 1
+    }
+    expected_data_volume="${POSTGRES_DATA_VOLUME:-${COMPOSE_PROJECT_NAME}_pgdata}"
+    expected_wal_volume="${POSTGRES_WAL_ARCHIVE_VOLUME:-${COMPOSE_PROJECT_NAME}_postgres_wal_archive}"
+    db_container="$(docker compose -f "$COMPOSE_FILE" ps -q db)"
+    [[ "$db_container" =~ ^[a-f0-9]{12,64}$ ]] || return 1
+    actual_data_volume="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' "$db_container")"
+    actual_wal_volume="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/wal-archive"}}{{.Name}}{{end}}{{end}}' "$db_container")"
+    [ "$actual_data_volume" = "$expected_data_volume" ] && [ "$actual_wal_volume" = "$expected_wal_volume" ] || {
+        echo "❌ Live PostgreSQL volumes differ from the exact environment selection."
         return 1
     }
 }
@@ -2013,6 +2062,9 @@ if [ "$(sha256_file .env)" != "$ENV_PREFLIGHT_SHA256" ]; then
     exit 1
 fi
 load_env_file_safely .env || exit 1
+POSTGRES_DATA_VOLUME="${POSTGRES_DATA_VOLUME:-${COMPOSE_PROJECT_NAME}_pgdata}"
+POSTGRES_WAL_ARCHIVE_VOLUME="${POSTGRES_WAL_ARCHIVE_VOLUME:-${COMPOSE_PROJECT_NAME}_postgres_wal_archive}"
+export POSTGRES_DATA_VOLUME POSTGRES_WAL_ARCHIVE_VOLUME
 verify_local_storage_migration_receipt || exit 1
 validate_postgres_wal_archive_compose_contract || exit 1
 if [ "$BOOTSTRAP_EMPTY_HOST" = true ] && [ "${CUTOVER_WRITE_MODE:-blocked}" != blocked ]; then
@@ -2299,7 +2351,7 @@ if [ "$BOOTSTRAP_EMPTY_HOST" = false ]; then
     IFS='|' read -r OLD_FRONTEND_CONTAINER_ID FRONTEND_IMAGE_ID OLD_FRONTEND_CONFIG_HASH FRONTEND_RUNNING FRONTEND_IMAGE_REF <<<"$FRONTEND_SNAPSHOT"
 
     if [ -z "$OLD_BACKEND_CONTAINER_ID" ] || [ -z "$BACKEND_IMAGE_ID" ] || [ -z "$OLD_BACKEND_CONFIG_HASH" ] || [ -z "$BACKEND_IMAGE_REF" ] || [ "$BACKEND_RUNNING" != true ] || \
-       [ -z "$OLD_WORKER_CONTAINER_ID" ] || [ -z "$WORKER_IMAGE_ID" ] || [ -z "$OLD_WORKER_CONFIG_HASH" ] || [ -z "$WORKER_IMAGE_REF" ] || [ "$WORKER_RUNNING" != true ] || \
+       [ -z "$OLD_WORKER_CONTAINER_ID" ] || [ -z "$WORKER_IMAGE_ID" ] || [ -z "$OLD_WORKER_CONFIG_HASH" ] || [ -z "$WORKER_IMAGE_REF" ] || [[ ! "$WORKER_RUNNING" =~ ^(true|false)$ ]] || \
        [ -z "$OLD_FRONTEND_CONTAINER_ID" ] || [ -z "$FRONTEND_IMAGE_ID" ] || [ -z "$OLD_FRONTEND_CONFIG_HASH" ] || [ -z "$FRONTEND_IMAGE_REF" ] || [ "$FRONTEND_RUNNING" != true ]; then
         echo "❌ Could not snapshot every exact running application identity tuple."
         false
@@ -2414,7 +2466,7 @@ else
     # Fixed production safety boundary: never make this duration caller-controlled.
     sleep 120
 
-    if ! verify_old_writer_tuple false; then
+    if ! verify_old_writer_tuple false false; then
         echo "❌ Stopped writer identity, image, config hash, or state changed."
         false
     fi
