@@ -63,6 +63,13 @@ RUN npx prisma generate
 # Copy compiled output
 COPY --from=builder /app/backend/dist ./dist/
 
+# Git creates non-executable files according to the checkout umask. A hardened
+# source-first production checkout may therefore present tracked files as 0600.
+# Keep runtime code root-owned, but normalize read/traverse permissions before
+# dropping privileges so the non-root application and one-off Prisma command
+# can consume the exact image regardless of the host checkout umask.
+RUN chmod -R u=rwX,go=rX /app/backend /app/shared
+
 # Create uploads + logs directories (winston logger writes to /app/logs)
 RUN mkdir -p /app/uploads /app/logs \
     && chown -R node:node /app/uploads /app/logs

@@ -58,6 +58,16 @@ test('backend image installs and carries the shared package in both stages', () 
   );
   assert.match(
     productionStage,
+    /COPY --from=builder \/app\/backend\/dist \.\/dist\/[\s\S]*RUN chmod -R u=rwX,go=rX \/app\/backend \/app\/shared[\s\S]*USER node/,
+    'runtime inputs must remain root-owned but readable by the non-root user even when the source checkout uses umask 077',
+  );
+  assert.doesNotMatch(
+    productionStage,
+    /chown -R node:node \/app\/(?:backend|shared)/,
+    'runtime code and dependency trees must not become writable by the application user',
+  );
+  assert.match(
+    productionStage,
     /ARG NERYTH_RELEASE_SHA=""\nLABEL org\.opencontainers\.image\.revision=\$NERYTH_RELEASE_SHA/,
     'runtime image must expose the exact immutable source revision for live provenance readback',
   );
