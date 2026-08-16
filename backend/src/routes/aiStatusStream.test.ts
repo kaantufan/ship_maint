@@ -74,6 +74,7 @@ vi.mock('../config/logger', () => ({ default: mockLogger }));
 vi.mock('express-rate-limit', () => ({ default: mockRateLimit }));
 
 import aiRouter from './ai';
+import { requireAIRuntimeEnabled } from '../middleware/aiRuntimeAvailability';
 import { ForbiddenError } from '../utils/errors';
 import { WorkOrderCopilotError } from '../services/ai/workOrderCopilotService';
 
@@ -190,7 +191,8 @@ describe('AI status and streaming route hardening', () => {
     const statusRoute = (aiRouter as any).stack.find(
       (entry: any) => entry.route?.path === '/status' && entry.route.methods.get,
     );
-    expect(statusRoute.route.stack).toHaveLength(3);
+    expect(statusRoute.route.stack).toHaveLength(4);
+    expect(statusRoute.route.stack[1].handle).toBe(requireAIRuntimeEnabled);
   });
 
   it('returns cached provider metadata without tenant or user data', async () => {

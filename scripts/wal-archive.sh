@@ -77,6 +77,11 @@ if [ "$MODE" = "status" ]; then
     exit 0
 fi
 
+if [ "${BACKUP_OFFSITE_MODE:-b2}" != b2 ]; then
+    echo "WAL provider archival is disabled unless BACKUP_OFFSITE_MODE=b2." >&2
+    exit 78
+fi
+
 if [[ ! "${B2_BUCKET:-}" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{4,48}[A-Za-z0-9]$ ]]; then
     echo "B2_BUCKET must be the validated private backup bucket." >&2
     exit 2

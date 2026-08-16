@@ -30,6 +30,17 @@ function resolveMaxFileSize(): number {
     );
 }
 
+export function resolveStorageBudgetHardLimit(
+    raw: string | undefined = process.env.STORAGE_BUDGET_HARD_LIMIT_BYTES,
+): number | null {
+    if (raw === undefined) return null;
+    const parsed = parsePositiveInteger(raw);
+    if (parsed === undefined) {
+        throw new Error('STORAGE_BUDGET_HARD_LIMIT_BYTES must be a positive safe integer');
+    }
+    return parsed;
+}
+
 // Load .env file if exists (not required — Docker injects env vars directly)
 const envPath = path.resolve(process.cwd(), '.env');
 if (fs.existsSync(envPath)) {
@@ -90,6 +101,8 @@ export const config = {
     uploadDir: process.env.UPLOAD_DIR || './uploads',
     maxFileSize: resolveMaxFileSize(),
     storageProvider: storageConfig.provider,
+    localStorageProductionEnabled: storageConfig.localProductionEnabled,
+    storageBudgetHardLimitBytes: resolveStorageBudgetHardLimit(),
 
     // S3-compatible object storage (AWS S3, Hetzner Object Storage, MinIO, etc.)
     s3: {

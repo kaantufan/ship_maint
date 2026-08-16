@@ -427,6 +427,7 @@ test('production backup rejects a missing B2 bucket before any local backup work
       env: {
         ...process.env,
         NODE_ENV: 'production',
+        BACKUP_OFFSITE_MODE: 'b2',
         B2_BUCKET: '',
         S3_ACCESS_KEY_ID: 'application-storage-key-id',
         PATH: `${harness.fakeBinDirectory}:${process.env.PATH}`,
@@ -434,7 +435,7 @@ test('production backup rejects a missing B2 bucket before any local backup work
     });
 
     assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
-    assert.match(`${result.stdout}${result.stderr}`, /B2_BUCKET is required for production backups/);
+    assert.match(`${result.stdout}${result.stderr}`, /B2_BUCKET is required for b2 production backups/);
     assert.equal(fs.existsSync(dockerMarker), false);
     assert.equal(fs.existsSync(rcloneMarker), false);
     assert.equal(fs.existsSync(path.join(harness.projectDirectory, 'backups')), false);
@@ -444,6 +445,7 @@ test('production backup rejects a missing B2 bucket before any local backup work
       env: {
         ...process.env,
         NODE_ENV: 'production',
+        BACKUP_OFFSITE_MODE: 'b2',
         B2_BUCKET: 'configured-private-bucket',
         S3_ACCESS_KEY_ID: '',
         PATH: `${harness.fakeBinDirectory}:${process.env.PATH}`,
@@ -457,6 +459,104 @@ test('production backup rejects a missing B2 bucket before any local backup work
     assert.equal(fs.existsSync(dockerMarker), false);
     assert.equal(fs.existsSync(rcloneMarker), false);
     assert.equal(fs.existsSync(path.join(harness.projectDirectory, 'backups')), false);
+  } finally {
+    fs.rmSync(harness.projectDirectory, { force: true, recursive: true });
+  }
+});
+
+test('production owner Mac mode creates a signed encrypted set without any paid provider call', () => {
+  const harness = createBackupHarness('neryth-backup-owner-mac-');
+  const dockerMarker = path.join(harness.projectDirectory, 'docker-was-called');
+  const rcloneMarker = path.join(harness.projectDirectory, 'rclone-was-called');
+  const fingerprint = 'A'.repeat(40);
+  const sourceSha = 'c'.repeat(40);
+
+  try {
+    installSuccessfulLocalBackupCommands(harness.fakeBinDirectory, dockerMarker);
+    installFakeBackupGpg(harness.fakeBinDirectory, fingerprint);
+    writeExecutable(path.join(harness.fakeBinDirectory, 'git'), `#!/bin/bash\nprintf '%s\\n' '${sourceSha}'\n`);
+    writeExecutable(path.join(harness.fakeBinDirectory, 'rclone'), `#!/bin/bash\ntouch "${rcloneMarker}"\nexit 97\n`);
+
+    const result = spawnSync('bash', [harness.harnessBackupScript], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        HOME: harness.projectDirectory,
+        NODE_ENV: 'production',
+        BACKUP_OFFSITE_MODE: 'owner-mac-pull',
+        BACKUP_GPG_RECIPIENT: fingerprint,
+        BACKUP_SIGNING_FINGERPRINT: fingerprint,
+        B2_BUCKET: 'configured-private-bucket',
+        PATH: `${harness.fakeBinDirectory}:${process.env.PATH}`,
+      },
+    });
+
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.equal(fs.existsSync(dockerMarker), true);
+    assert.equal(fs.existsSync(rcloneMarker), false);
+    assert.match(result.stdout, /ready for the owner Mac pull/);
+    const marker = JSON.parse(fs.readFileSync(
+      path.join(harness.projectDirectory, '.local/state/neryth/last-backup.json'),
+      'utf8',
+    ));
+    assert.deepEqual({
+      version: marker.version,
+      offsiteCommitted: marker.offsite_committed,
+      offsiteProvider: marker.offsite_provider,
+      sourceSha: marker.source_sha,
+      signingFingerprint: marker.signing_fingerprint,
+    }, {
+      version: 2,
+      offsiteCommitted: false,
+      offsiteProvider: 'owner-mac-pull-pending',
+      sourceSha,
+      signingFingerprint: fingerprint,
+    });
+  } finally {
+    fs.rmSync(harness.projectDirectory, { force: true, recursive: true });
+  }
+});
+
+test('explicit predeploy source binds the durable deployed marker before backup work', () => {
+  const harness = createBackupHarness('neryth-backup-deployed-source-');
+  const dockerMarker = path.join(harness.projectDirectory, 'docker-was-called');
+  const stateDirectory = path.join(harness.projectDirectory, 'state');
+  const runningSha = 'd'.repeat(40);
+  const candidateSha = 'e'.repeat(40);
+  const fingerprint = 'A'.repeat(40);
+
+  try {
+    fs.mkdirSync(stateDirectory, { mode: 0o700 });
+    fs.writeFileSync(path.join(stateDirectory, 'deployed-sha'), `${runningSha}\n`, { mode: 0o600 });
+    installSuccessfulLocalBackupCommands(harness.fakeBinDirectory, dockerMarker);
+    installFakeBackupGpg(harness.fakeBinDirectory, fingerprint);
+    writeExecutable(path.join(harness.fakeBinDirectory, 'git'), `#!/bin/bash\nprintf '%s\\n' '${candidateSha}'\n`);
+
+    const baseEnvironment = {
+      ...process.env,
+      HOME: harness.projectDirectory,
+      NERYTH_STATE_DIR: stateDirectory,
+      NODE_ENV: 'production',
+      BACKUP_OFFSITE_MODE: 'owner-mac-pull',
+      BACKUP_GPG_RECIPIENT: fingerprint,
+      BACKUP_SIGNING_FINGERPRINT: fingerprint,
+      PATH: `${harness.fakeBinDirectory}:${process.env.PATH}`,
+    };
+    const rejected = spawnSync('bash', [harness.harnessBackupScript], {
+      encoding: 'utf8',
+      env: { ...baseEnvironment, BACKUP_SOURCE_RELEASE_SHA: candidateSha },
+    });
+    assert.equal(rejected.status, 1);
+    assert.match(`${rejected.stdout}${rejected.stderr}`, /does not match the deployed release/);
+    assert.equal(fs.existsSync(dockerMarker), false, 'source mismatch must fail before Docker or plaintext work');
+
+    const accepted = spawnSync('bash', [harness.harnessBackupScript], {
+      encoding: 'utf8',
+      env: { ...baseEnvironment, BACKUP_SOURCE_RELEASE_SHA: runningSha },
+    });
+    assert.equal(accepted.status, 0, `${accepted.stdout}\n${accepted.stderr}`);
+    const marker = JSON.parse(fs.readFileSync(path.join(stateDirectory, 'last-backup.json'), 'utf8'));
+    assert.equal(marker.source_sha, runningSha);
   } finally {
     fs.rmSync(harness.projectDirectory, { force: true, recursive: true });
   }
@@ -843,6 +943,62 @@ exit 94
     assert.equal(files.some((fileName) => /\.dump$|\.tar\.gz$/.test(fileName)), false);
   } finally {
     fs.rmSync(harness.projectDirectory, { force: true, recursive: true });
+  }
+});
+
+test('B2 budget counts historical versions and refuses a prospective paid-storage upload', () => {
+  const fixtureDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-b2-budget-'));
+  const fakeBinDirectory = path.join(fixtureDirectory, 'fake-bin');
+  const configFile = path.join(fixtureDirectory, 'rclone.conf');
+  const commandLog = path.join(fixtureDirectory, 'rclone.log');
+  const firstArtifact = path.join(fixtureDirectory, 'database.gpg');
+  const secondArtifact = path.join(fixtureDirectory, 'uploads.gpg');
+
+  try {
+    fs.mkdirSync(fakeBinDirectory, { recursive: true });
+    fs.writeFileSync(configFile, '[b2-backup]\ntype = b2\n', { mode: 0o600 });
+    fs.writeFileSync(firstArtifact, '1234', { mode: 0o600 });
+    fs.writeFileSync(secondArtifact, '5678', { mode: 0o600 });
+    writeExecutable(path.join(fakeBinDirectory, 'rclone'), `#!/bin/bash
+printf '%s\\n' "$*" > "$B2_BUDGET_COMMAND_LOG"
+if [[ " $* " == *" size --b2-versions b2-backup:configured-private-bucket --json "* ]]; then
+  printf '{"count":12,"bytes":95}\\n'
+  exit 0
+fi
+exit 41
+`);
+    const runBudget = (budget) => spawnSync(
+      'bash',
+      ['-c', 'source "$B2_LIFECYCLE_LIBRARY"; assert_b2_remote_storage_budget b2-backup configured-private-bucket "$B2_CONFIG" "$B2_BUDGET" "$FIRST" "$SECOND"'],
+      {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          B2_BUDGET: String(budget),
+          B2_BUDGET_COMMAND_LOG: commandLog,
+          B2_CONFIG: configFile,
+          B2_LIFECYCLE_LIBRARY: b2LifecycleLibrary,
+          FIRST: firstArtifact,
+          SECOND: secondArtifact,
+          PATH: `${fakeBinDirectory}:${process.env.PATH}`,
+        },
+      },
+    );
+
+    const refused = runBudget(100);
+    assert.equal(refused.status, 1, `${refused.stdout}\n${refused.stderr}`);
+    assert.match(refused.stderr, /exceeds the zero-cost budget/);
+    assert.match(fs.readFileSync(commandLog, 'utf8'), /size --b2-versions/);
+
+    const accepted = runBudget(103);
+    assert.equal(accepted.status, 0, `${accepted.stdout}\n${accepted.stderr}`);
+    assert.match(accepted.stdout, /remains within the zero-cost budget/);
+
+    const aboveFreeAllowance = runBudget(10000000001);
+    assert.equal(aboveFreeAllowance.status, 1);
+    assert.match(aboveFreeAllowance.stderr, /no greater than the 10 GB free allowance/);
+  } finally {
+    fs.rmSync(fixtureDirectory, { force: true, recursive: true });
   }
 });
 

@@ -259,7 +259,7 @@ test('run-local registry is loopback-only and partial failure cleans only exact 
   const dependencies = {
     rootUid: process.getuid(),
     rootAncestorOwnerUid: null,
-    runner(command, args, options) {
+    runner(command, args) {
       commands.push(args);
       const joined = args.join(' ');
       if (joined.startsWith('network create ')) { networkPresent = true; return result(`${networkId}\n`); }

@@ -710,8 +710,12 @@ check_tls_certificate || errors=$((errors + 1))
 check_queue_lag || errors=$((errors + 1))
 check_clamav_signatures || errors=$((errors + 1))
 check_sendgrid_monitor_freshness || errors=$((errors + 1))
-check_freshness_marker "Nightly backup" "${STATE_DIR}/last-backup.json" "$BACKUP_MAX_AGE_SECONDS" true || errors=$((errors + 1))
-check_freshness_marker "WAL archive" "${STATE_DIR}/last-wal-archive.json" "$WAL_ARCHIVE_MAX_AGE_SECONDS" false || errors=$((errors + 1))
+check_freshness_marker "Scheduled backup" "${STATE_DIR}/last-backup.json" "$BACKUP_MAX_AGE_SECONDS" true || errors=$((errors + 1))
+if [ "${BACKUP_OFFSITE_MODE:-b2}" = owner-mac-pull ]; then
+    log "ℹ️  WAL provider archive: disabled by zero-cost owner-Mac recovery policy"
+else
+    check_freshness_marker "WAL archive" "${STATE_DIR}/last-wal-archive.json" "$WAL_ARCHIVE_MAX_AGE_SECONDS" false || errors=$((errors + 1))
+fi
 check_sentry_probe || errors=$((errors + 1))
 
 if [ $errors -gt 0 ]; then

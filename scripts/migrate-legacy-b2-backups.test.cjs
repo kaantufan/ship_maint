@@ -15,6 +15,7 @@ const setId = '20260701_010101';
 const recipientFingerprint = 'A'.repeat(40);
 const recipientSubkeyFingerprint = 'D'.repeat(40);
 const signingFingerprint = 'B'.repeat(40);
+const sourceSha = 'C'.repeat(40).toLowerCase();
 const realTar = spawnSync('sh', ['-c', 'command -v tar'], { encoding: 'utf8' }).stdout.trim();
 const discoveredPython = spawnSync('sh', ['-c', 'command -v python3'], { encoding: 'utf8' }).stdout.trim();
 // Prefer Apple's system-signed interpreter for the flock shim. Under parallel
@@ -510,6 +511,15 @@ if [ "\${FAKE_ALL_ENUMERATION_FAILURE:-0}" = 1 ] && [ "\${1:-}" = '-' ]; then
   exit "$status"
 fi
 exec "$REAL_NODE" "$@"
+`);
+  writeExecutable(path.join(fakeBinDirectory, 'git'), `#!/bin/bash
+set -euo pipefail
+if [ "\${1:-}" = -C ] && [ "\${3:-}" = rev-parse ] \
+  && [ "\${4:-}" = --verify ] && [ "\${5:-}" = 'HEAD^{commit}' ]; then
+  printf '%s\\n' '${sourceSha}'
+  exit 0
+fi
+exit 2
 `);
 
   const environment = {

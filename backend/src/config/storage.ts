@@ -2,6 +2,8 @@ export type StorageProvider = 'local' | 's3';
 
 export interface StorageStartupConfig {
     provider: StorageProvider;
+    localProductionEnabled: boolean;
+    uploadDir: string;
     s3: {
         bucket: string;
         region: string;
@@ -25,6 +27,8 @@ function configuredProvider(env: NodeJS.ProcessEnv): StorageProvider {
 export function loadStorageStartupConfig(env: NodeJS.ProcessEnv = process.env): StorageStartupConfig {
     return {
         provider: configuredProvider(env),
+        localProductionEnabled: env.LOCAL_STORAGE_PRODUCTION_ENABLED === 'true',
+        uploadDir: (env.UPLOAD_DIR || '').trim(),
         s3: {
             bucket: (env.S3_BUCKET || '').trim(),
             region: (env.S3_REGION || '').trim(),
@@ -71,8 +75,27 @@ export function validateStorageStartup(env: NodeJS.ProcessEnv = process.env): St
 
     if (env.NODE_ENV !== 'production') return storage;
 
-    if (storage.provider !== 's3') {
-        throw new Error('Production storage requires STORAGE_PROVIDER=s3; local storage is forbidden.');
+    if (storage.provider === 'local') {
+        if (!storage.localProductionEnabled) {
+            throw new Error('Production local storage requires LOCAL_STORAGE_PRODUCTION_ENABLED=true.');
+        }
+        if (storage.uploadDir !== '/app/uploads') {
+            throw new Error('Production local storage requires UPLOAD_DIR=/app/uploads.');
+        }
+        for (const variable of [
+            'S3_BUCKET',
+            'S3_REGION',
+            'S3_ENDPOINT',
+            'S3_ACCESS_KEY_ID',
+            'S3_SECRET_ACCESS_KEY',
+            'S3_ACCESS_KEY',
+            'S3_SECRET_KEY',
+        ]) {
+            if ((env[variable] || '').trim()) {
+                throw new Error(`${variable} must be empty when production STORAGE_PROVIDER=local.`);
+            }
+        }
+        return storage;
     }
     if (!env.S3_ACCESS_KEY_ID || !env.S3_SECRET_ACCESS_KEY) {
         throw new Error('Production storage requires the standard S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY names.');

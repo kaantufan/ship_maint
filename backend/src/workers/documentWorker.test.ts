@@ -8,6 +8,7 @@ const {
     mockReadStorage,
     mockAssertAiQuotaAvailable,
     mockLogAiCost,
+    mockIsAIRuntimeEnabled,
 } = vi.hoisted(() => ({
     mockGetTenantPrisma: vi.fn(),
     mockProcessDocument: vi.fn(),
@@ -15,6 +16,7 @@ const {
     mockReadStorage: vi.fn().mockResolvedValue(Buffer.from('document bytes')),
     mockAssertAiQuotaAvailable: vi.fn().mockResolvedValue(null),
     mockLogAiCost: vi.fn().mockResolvedValue(undefined),
+    mockIsAIRuntimeEnabled: vi.fn().mockReturnValue(true),
 }));
 
 vi.mock('bullmq', () => ({
@@ -55,6 +57,7 @@ vi.mock('../services/ai/costTracker', () => ({
     logAiCost: mockLogAiCost,
 }));
 vi.mock('../config/aiConfig', () => ({
+    isAIRuntimeEnabled: mockIsAIRuntimeEnabled,
     getModelInfo: vi.fn().mockReturnValue({
         provider: 'openai',
         embeddingModel: 'text-embedding-3-small',
@@ -198,6 +201,7 @@ describe('document worker facility containment', () => {
         })));
         mockAssertAiQuotaAvailable.mockResolvedValue(null);
         mockLogAiCost.mockResolvedValue(undefined);
+        mockIsAIRuntimeEnabled.mockReturnValue(true);
         db = database();
         mockGetTenantPrisma.mockReturnValue(db);
         vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
@@ -205,6 +209,36 @@ describe('document worker facility containment', () => {
             statusText: 'OK',
             arrayBuffer: async () => Buffer.from('document bytes'),
         }));
+    });
+
+    it('drains an existing RAG job without storage or provider work when AI is disabled', async () => {
+        mockIsAIRuntimeEnabled.mockReturnValue(false);
+        db.document.findFirst.mockResolvedValueOnce(canonicalDocument({
+            ragStatus: 'QUEUED',
+        }));
+
+        await expect(processDocumentJob(job())).resolves.toMatchObject({
+            success: true,
+            documentId: 'document-1',
+            chunksProcessed: 0,
+            embeddingsCreated: 0,
+        });
+
+        expect(db.document.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                id: 'document-1',
+                ragAttemptToken: 'attempt-1',
+            }),
+            data: expect.objectContaining({
+                ragStatus: 'NOT_INDEXED',
+                ragLastAttemptErrorCode: 'AI_RUNTIME_DISABLED',
+                ragAttemptToken: null,
+            }),
+        }));
+        expect(mockReadStorage).not.toHaveBeenCalled();
+        expect(mockProcessDocument).not.toHaveBeenCalled();
+        expect(mockEmbedChunks).not.toHaveBeenCalled();
+        expect(mockAssertAiQuotaAvailable).not.toHaveBeenCalled();
     });
 
     it('ignores stale queue scope and file fields in favor of the canonical DB row', async () => {

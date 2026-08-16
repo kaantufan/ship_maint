@@ -190,6 +190,70 @@ pin_b2_rclone_contract() (
     trap - EXIT HUP INT TERM
 )
 
+# Refuse a write before Backblaze storage can cross the operator-approved
+# zero-cost ceiling. `--b2-versions` is deliberate: hidden and historical
+# versions are billable too, so counting only current objects would be a
+# false-green budget check.
+assert_b2_remote_storage_budget() (
+    set -euo pipefail
+
+    local remote_name="${1:-}"
+    local bucket_name="${2:-}"
+    local contract_config_path="${3:-}"
+    local budget_bytes="${4:-}"
+    shift 4 || return 2
+    local remote_size current_bytes incoming_bytes=0 artifact artifact_bytes
+
+    [[ "$budget_bytes" =~ ^[1-9][0-9]*$ ]] \
+        && [ "$budget_bytes" -le 10000000000 ] || {
+        echo "⚠️  B2 storage budget must be a positive byte limit no greater than the 10 GB free allowance." >&2
+        return 1
+    }
+    [ "$#" -gt 0 ] || {
+        echo "⚠️  B2 storage budget requires at least one prospective artifact." >&2
+        return 1
+    }
+    require_safe_b2_rclone_environment "$remote_name" || return 1
+    if [ -L "$contract_config_path" ] || [ ! -f "$contract_config_path" ]; then
+        echo "⚠️  B2 storage budget rejected an unsafe pinned rclone contract." >&2
+        return 1
+    fi
+    command -v jq >/dev/null 2>&1 && command -v rclone >/dev/null 2>&1 || {
+        echo "⚠️  B2 storage budget requires jq and rclone." >&2
+        return 1
+    }
+
+    for artifact in "$@"; do
+        if [ -L "$artifact" ] || [ ! -f "$artifact" ] || [ ! -s "$artifact" ]; then
+            echo "⚠️  B2 storage budget rejected an unsafe prospective artifact." >&2
+            return 1
+        fi
+        artifact_bytes=$(wc -c < "$artifact" | tr -d '[:space:]')
+        [[ "$artifact_bytes" =~ ^[1-9][0-9]*$ ]] || return 1
+        incoming_bytes=$((incoming_bytes + artifact_bytes))
+    done
+
+    remote_size=$(command rclone --config "$contract_config_path" \
+        size --b2-versions "${remote_name}:${bucket_name}" --json) || {
+        echo "⚠️  Cannot establish version-inclusive B2 storage usage." >&2
+        return 1
+    }
+    current_bytes=$(jq -er '
+      .bytes
+      | select(type == "number" and . >= 0 and floor == .)
+    ' <<< "$remote_size") || {
+        echo "⚠️  B2 storage usage response was invalid." >&2
+        return 1
+    }
+    [[ "$current_bytes" =~ ^[0-9]+$ ]] || return 1
+
+    if [ $((current_bytes + incoming_bytes)) -gt "$budget_bytes" ]; then
+        echo "⚠️  B2 off-site upload refused: version-inclusive storage plus this set exceeds the zero-cost budget." >&2
+        return 1
+    fi
+    echo "✅ B2 version-inclusive storage remains within the zero-cost budget."
+)
+
 verify_b2_immutable_backup_policy() (
     set -euo pipefail
 

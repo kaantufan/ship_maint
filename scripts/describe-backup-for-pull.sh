@@ -1,0 +1,69 @@
+#!/bin/bash
+# Emit only non-secret metadata for the exact latest encrypted backup set.
+
+set -euo pipefail
+umask 077
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+# shellcheck source=scripts/lib/backup-manifest.sh
+source "${SCRIPT_DIR}/lib/backup-manifest.sh"
+if [ -f "${PROJECT_DIR}/.env" ]; then
+    # shellcheck source=/dev/null
+    source "${PROJECT_DIR}/.env"
+fi
+[ "${BACKUP_OFFSITE_MODE:-}" = owner-mac-pull ] || {
+    echo "Owner Mac pull mode is not active." >&2
+    exit 1
+}
+
+STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
+MARKER_PATH="${STATE_DIR}/last-backup.json"
+if [ -L "$MARKER_PATH" ] || [ ! -s "$MARKER_PATH" ]; then
+    echo "Backup freshness marker is unavailable." >&2
+    exit 1
+fi
+
+SET_ID=$(jq -er '.set_id | select(type == "string")' "$MARKER_PATH")
+MANIFEST_SHA256=$(jq -er '.manifest_sha256 | select(type == "string")' "$MARKER_PATH")
+SOURCE_SHA=$(jq -er '.source_sha | select(type == "string")' "$MARKER_PATH")
+SIGNING_FINGERPRINT=$(jq -er '.signing_fingerprint | select(type == "string")' "$MARKER_PATH")
+backup_manifest_validate_set_id "$SET_ID" || { echo "Unsafe backup set id." >&2; exit 1; }
+[[ "$MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "Invalid manifest hash." >&2; exit 1; }
+[[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid source SHA." >&2; exit 1; }
+[[ "$SIGNING_FINGERPRINT" =~ ^([A-F0-9]{40}|[A-F0-9]{64})$ ]] || {
+    echo "Invalid signing fingerprint." >&2
+    exit 1
+}
+
+BACKUP_DIR="${PROJECT_DIR}/backups"
+DB_NAME="db_${SET_ID}.dump.gpg"
+UPLOADS_NAME="uploads_${SET_ID}.tar.gz.gpg"
+MANIFEST_NAME="backup_${SET_ID}.manifest.json"
+SIGNATURE_NAME="${MANIFEST_NAME}.asc"
+for file_name in "$DB_NAME" "$UPLOADS_NAME" "$MANIFEST_NAME" "$SIGNATURE_NAME"; do
+    file_path="${BACKUP_DIR}/${file_name}"
+    if [ -L "$file_path" ] || [ ! -s "$file_path" ]; then
+        echo "Backup set is incomplete or unsafe." >&2
+        exit 1
+    fi
+done
+if [ "$(_backup_manifest_sha256 "${BACKUP_DIR}/${MANIFEST_NAME}")" != "$MANIFEST_SHA256" ]; then
+    echo "Backup manifest hash drifted." >&2
+    exit 1
+fi
+verify_backup_manifest \
+    "${BACKUP_DIR}/${MANIFEST_NAME}" "${BACKUP_DIR}/${SIGNATURE_NAME}" \
+    "$SIGNING_FINGERPRINT" "$SET_ID" \
+    "${BACKUP_DIR}/${DB_NAME}" "${BACKUP_DIR}/${UPLOADS_NAME}" >/dev/null
+
+jq -cnS \
+    --arg setId "$SET_ID" \
+    --arg manifestSha256 "$MANIFEST_SHA256" \
+    --arg sourceSha "$SOURCE_SHA" \
+    --arg signingFingerprint "$SIGNING_FINGERPRINT" \
+    --arg database "$DB_NAME" \
+    --arg uploads "$UPLOADS_NAME" \
+    --arg manifest "$MANIFEST_NAME" \
+    --arg signature "$SIGNATURE_NAME" \
+    '{version:1,set_id:$setId,manifest_sha256:$manifestSha256,source_sha:$sourceSha,signing_fingerprint:$signingFingerprint,files:{database:$database,uploads:$uploads,manifest:$manifest,signature:$signature}}'

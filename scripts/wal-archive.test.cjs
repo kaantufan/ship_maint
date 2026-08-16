@@ -35,12 +35,26 @@ test('dry-run validates bucket identity and performs no provider call', () => {
         encoding: 'utf8',
         env: {
             ...process.env,
+            BACKUP_OFFSITE_MODE: 'b2',
             B2_BUCKET: 'neryth-backup-prod',
             B2_REMOTE_NAME: 'b2-backup',
         },
     });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /DRY RUN/);
+});
+
+test('owner Mac mode refuses WAL provider writes before bucket access', () => {
+    const result = spawnSync('bash', [script, '--archive', '--dry-run'], {
+        encoding: 'utf8',
+        env: {
+            ...process.env,
+            BACKUP_OFFSITE_MODE: 'owner-mac-pull',
+            B2_BUCKET: 'configured-private-bucket',
+        },
+    });
+    assert.equal(result.status, 78);
+    assert.match(result.stderr, /WAL provider archival is disabled unless BACKUP_OFFSITE_MODE=b2/);
 });
 
 test('status fails closed for stale evidence', () => {

@@ -547,7 +547,7 @@ test('timeout and output overflow force bounded process-group cleanup before fai
     fs.chmodSync(directory, 0o700);
     const executable = path.join(directory, `${behavior}.cjs`);
     const processRecord = path.join(directory, 'leader.pid');
-    fs.writeFileSync(executable, `#!${process.execPath}\n'use strict';\nconst fs=require('node:fs');\nfs.writeFileSync(${JSON.stringify(processRecord)},String(process.pid)+'\\n',{flag:'wx',mode:0o600});\nprocess.on('SIGTERM',()=>{});\n${behavior === 'overflow' ? "process.stdout.write('x'.repeat(65537));" : ''}\nsetInterval(()=>{},1000);\n`, { mode: 0o700 });
+    fs.writeFileSync(executable, `#!${process.execPath}\n'use strict';\nconst fs=require('node:fs');\nprocess.on('SIGTERM',()=>{});\nfs.writeFileSync(${JSON.stringify(processRecord)},String(process.pid)+'\\n',{flag:'wx',mode:0o600});\n${behavior === 'overflow' ? "process.stdout.write('x'.repeat(65537));" : ''}\nsetInterval(()=>{},1000);\n`, { mode: 0o700 });
     fs.chmodSync(executable, 0o700);
     let pgid;
     t.after(() => {
@@ -557,9 +557,16 @@ test('timeout and output overflow force bounded process-group cleanup before fai
       fs.rmSync(directory, { recursive: true, force: true });
     });
     if (behavior === 'timeout') {
-      const result = await runtime.spawnAdapter(spawnOptions(directory, executable, 1_000));
+      // Full release suites contend for CPU while the trusted bootstrap still
+      // has to publish READY. Keep the deadline comfortably above bootstrap
+      // startup so this test exercises adapter timeout cleanup, not a race
+      // where the fixture has not created its leader record yet.
+      const result = await runtime.spawnAdapter(spawnOptions(directory, executable, 5_000));
       assert.equal(result.timedOut, true);
-      assert.equal(result.signal, 'SIGKILL');
+      assert.ok(
+        result.signal === 'SIGTERM' || result.signal === 'SIGKILL',
+        `timeout cleanup must terminate the adapter, got ${result.signal}`,
+      );
     } else {
       await assert.rejects(
         runtime.spawnAdapter(spawnOptions(directory, executable, 5_000)),

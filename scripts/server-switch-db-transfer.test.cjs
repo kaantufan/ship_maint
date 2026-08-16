@@ -94,7 +94,13 @@ function createPreflightHarness() {
     segment: '0'.repeat(24),
   }), { mode: 0o600 });
   fs.writeFileSync(path.join(scripts, 'lib', 'backup-manifest.sh'), `
-_backup_manifest_sha256() { sha256sum -- "$1" | awk '{print $1}'; }
+_backup_manifest_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum -- "$1" | awk '{print $1}'
+  else
+    shasum -a 256 -- "$1" | awk '{print $1}'
+  fi
+}
 _backup_manifest_has_exact_secret_key() { return 0; }
 resolve_backup_encryption_recipient() { printf '%s\\t%s\\n' '${recipientFingerprint}' '${recipientFingerprint}'; }
 verify_backup_manifest() { return 0; }
@@ -196,6 +202,8 @@ test('database transfer contract freezes source and binds restore to signed exac
   ]) assert.match(source, new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.doesNotMatch(source, /set-cutover-write-mode\.sh[\s\S]*--mode enabled/);
   assert.doesNotMatch(source, /cloudflare|purge_cache|DNS_API_TOKEN/i);
+  assert.match(source, /command -v sha256sum[\s\S]*command -v shasum/);
+  assert.doesNotMatch(source, /for required in[^\n]*sha256sum/);
   assert.match(source, /trap cleanup EXIT/);
   assert.match(source, /trap 'exit 129' HUP/);
   assert.match(source, /trap 'exit 130' INT/);

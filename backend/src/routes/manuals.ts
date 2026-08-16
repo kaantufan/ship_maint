@@ -50,6 +50,7 @@ import {
     aiRateLimitBurst,
     aiRateLimitDaily,
 } from '../middleware/aiRateLimits';
+import { requireAIRuntimeEnabled } from '../middleware/aiRuntimeAvailability';
 import {
     createDocumentRevision,
     DocumentEvidenceError,
@@ -814,6 +815,7 @@ router.post(
 router.post(
     '/:id/rag-retry',
     authenticate,
+    requireAIRuntimeEnabled,
     hasPermission('DOCUMENT_MANAGE'),
     aiRateLimitBurst,
     aiRateLimitDaily,
@@ -903,6 +905,15 @@ router.post(
                 actorId: req.user!.id,
             });
             if (result.kind === 'blocked') {
+                if (result.errorCode === DOCUMENT_RAG_ERROR_CODES.AI_RUNTIME_DISABLED) {
+                    sendManualError(
+                        res,
+                        503,
+                        'AI_RUNTIME_DISABLED',
+                        'AI services are not enabled for this deployment',
+                    );
+                    return;
+                }
                 sendManualError(
                     res,
                     409,

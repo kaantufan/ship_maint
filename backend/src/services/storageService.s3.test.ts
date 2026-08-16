@@ -18,6 +18,7 @@ vi.mock('@aws-sdk/client-s3', () => {
         GetObjectCommand: Command,
         DeleteObjectCommand: Command,
         HeadObjectCommand: Command,
+        ListObjectVersionsCommand: Command,
     };
 });
 
@@ -29,6 +30,7 @@ vi.mock('../config', () => ({
     config: {
         nodeEnv: 'test',
         storageProvider: 's3',
+        storageBudgetHardLimitBytes: null,
         uploadDir: '/tmp/uploads',
         jwtSecret: 'test-secret',
         s3: {
@@ -45,7 +47,9 @@ import {
     assertTenantOwnedStorageKey,
     getStorageService,
     S3StorageService,
+    StorageBudgetExceededError,
 } from './storageService';
+import { config } from '../config';
 
 describe('storage provider factory', () => {
     it('selects S3 from the explicit provider instead of bucket presence', () => {
@@ -78,6 +82,7 @@ describe('S3StorageService protected media cache metadata', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockSend.mockResolvedValue({});
+        config.storageBudgetHardLimitBytes = null;
     });
 
     it.each(['documents', 'manuals', 'photos', 'reports', 'future-category'])(
@@ -130,6 +135,117 @@ describe('S3StorageService protected media cache metadata', () => {
             CacheControl: 'private, no-store',
             ContentType: 'application/pdf',
         });
+    });
+
+    it('allows a write whose exact bucket inventory remains inside the pilot budget', async () => {
+        config.storageBudgetHardLimitBytes = 10;
+        mockSend
+            .mockResolvedValueOnce({
+                Versions: [{ Key: 'tenant-1/manuals/existing.pdf', Size: 5 }],
+                IsTruncated: false,
+            })
+            .mockResolvedValueOnce({});
+        const service = new S3StorageService();
+
+        await service.write(
+            'tenant-1/manuals/new.pdf',
+            Buffer.from('1234'),
+            'application/pdf',
+        );
+
+        expect(mockSend).toHaveBeenCalledTimes(2);
+        expect(mockSend.mock.calls[0][0].input).toMatchObject({
+            Bucket: 'private-bucket',
+            MaxKeys: 1000,
+        });
+        expect(mockSend.mock.calls[1][0].input).toMatchObject({
+            Key: 'tenant-1/manuals/new.pdf',
+            Body: Buffer.from('1234'),
+        });
+    });
+
+    it('fails closed before upload when the pilot storage budget would be exceeded', async () => {
+        config.storageBudgetHardLimitBytes = 10;
+        mockSend.mockResolvedValueOnce({
+            Versions: [{ Key: 'tenant-1/manuals/existing.pdf', Size: 8 }],
+            IsTruncated: false,
+        });
+        const service = new S3StorageService();
+
+        await expect(service.write(
+            'tenant-1/manuals/new.pdf',
+            Buffer.from('1234'),
+            'application/pdf',
+        )).rejects.toBeInstanceOf(StorageBudgetExceededError);
+
+        expect(mockSend).toHaveBeenCalledOnce();
+    });
+
+    it('counts a same-key replacement as another billable provider version', async () => {
+        config.storageBudgetHardLimitBytes = 10;
+        mockSend.mockResolvedValueOnce({
+            Versions: [{ Key: 'tenant-1/manuals/file.pdf', Size: 8 }],
+            IsTruncated: false,
+        });
+        const service = new S3StorageService();
+
+        await expect(service.write(
+            'tenant-1/manuals/file.pdf',
+            Buffer.from('1234567890'),
+            'application/pdf',
+        )).rejects.toBeInstanceOf(StorageBudgetExceededError);
+
+        expect(mockSend).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        { NextKeyMarker: undefined, NextVersionIdMarker: undefined },
+        { NextKeyMarker: 'next-key', NextVersionIdMarker: undefined },
+        { NextKeyMarker: undefined, NextVersionIdMarker: 'next-version' },
+    ])('rejects a truncated inventory with incomplete continuation tokens: %j', async (markers) => {
+        config.storageBudgetHardLimitBytes = 10;
+        mockSend.mockResolvedValueOnce({ IsTruncated: true, ...markers });
+        const service = new S3StorageService();
+
+        await expect(service.write(
+            'tenant-1/manuals/file.pdf',
+            Buffer.from('1'),
+            'application/pdf',
+        )).rejects.toThrow('STORAGE_BUDGET_INVENTORY_INVALID');
+        expect(mockSend).toHaveBeenCalledOnce();
+    });
+
+    it('serializes budgeted writes so each list runs after the prior upload', async () => {
+        config.storageBudgetHardLimitBytes = 10;
+        let releaseFirstPut: (() => void) | undefined;
+        mockSend
+            .mockResolvedValueOnce({ Versions: [], IsTruncated: false })
+            .mockImplementationOnce(() => new Promise<void>((resolve) => {
+                releaseFirstPut = resolve;
+            }))
+            .mockResolvedValueOnce({
+                Versions: [{ Key: 'tenant-1/manuals/first.pdf', Size: 5 }],
+                IsTruncated: false,
+            })
+            .mockResolvedValueOnce({});
+        const service = new S3StorageService();
+
+        const first = service.write(
+            'tenant-1/manuals/first.pdf',
+            Buffer.from('12345'),
+            'application/pdf',
+        );
+        const second = service.write(
+            'tenant-1/manuals/second.pdf',
+            Buffer.from('12345'),
+            'application/pdf',
+        );
+        await vi.waitFor(() => expect(mockSend).toHaveBeenCalledTimes(2));
+        expect(mockSend).toHaveBeenCalledTimes(2);
+
+        releaseFirstPut?.();
+        await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined]);
+        expect(mockSend).toHaveBeenCalledTimes(4);
     });
 
     it.each(['documents', 'manuals', 'photos', 'reports', 'future-category'])(

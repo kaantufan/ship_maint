@@ -110,11 +110,26 @@ function readAIQueueConfigEnvironment(env: NodeJS.ProcessEnv = process.env): Pic
 }
 
 /**
+ * Global, fail-closed provider kill switch. The default remains enabled for
+ * backwards-compatible development and test callers. Production fails closed
+ * even outside Compose, so a missing paid-provider decision cannot create
+ * billable traffic by accident.
+ */
+export function isAIRuntimeEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+    const raw = env.AI_ENABLED;
+    if (raw === undefined) return env.NODE_ENV !== 'production';
+    if (raw === 'true') return true;
+    if (raw === 'false') return false;
+    throw new Error('AI_ENABLED must be exactly true or false');
+}
+
+/**
  * Validate only the bounded queue environment controls during app bootstrap.
  * Provider credentials intentionally remain lazy and are still checked only
  * when the AI configuration is first requested.
  */
 export function validateAIQueueConfigEnvironment(env: NodeJS.ProcessEnv = process.env): void {
+    isAIRuntimeEnabled(env);
     readAIQueueConfigEnvironment(env);
 }
 
@@ -123,6 +138,9 @@ export function validateAIQueueConfigEnvironment(env: NodeJS.ProcessEnv = proces
  * Throws error if required variables are missing for the selected provider.
  */
 export function loadAIConfig(): AIConfig {
+    if (!isAIRuntimeEnabled()) {
+        throw new Error('AI_RUNTIME_DISABLED');
+    }
     const provider = (process.env.AI_PROVIDER as AIProvider) || DEFAULTS.PROVIDER;
     const queueConfig = readAIQueueConfigEnvironment();
 

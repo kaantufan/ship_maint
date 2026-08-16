@@ -1,4 +1,11 @@
-import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
+import {
+    S3Client,
+    PutObjectCommand,
+    GetObjectCommand,
+    DeleteObjectCommand,
+    HeadObjectCommand,
+    ListObjectVersionsCommand,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { config } from '../config';
 import path from 'path';
@@ -27,6 +34,13 @@ export class StorageObjectTooLargeError extends Error {
     constructor() {
         super('Stored object exceeds the allowed size');
         this.name = 'StorageObjectTooLargeError';
+    }
+}
+
+export class StorageBudgetExceededError extends Error {
+    constructor() {
+        super('Storage budget hard limit exceeded');
+        this.name = 'StorageBudgetExceededError';
     }
 }
 
@@ -109,6 +123,7 @@ export function assertTenantOwnedStorageKey(
 export class S3StorageService implements IStorageService {
     private client: S3Client;
     private bucket: string;
+    private budgetWriteTail: Promise<void> = Promise.resolve();
 
     constructor() {
         const s3Config = config.s3;
@@ -140,9 +155,59 @@ export class S3StorageService implements IStorageService {
         return key;
     }
 
-    async write(key: string, buffer: Buffer, contentType: string, signal?: AbortSignal): Promise<void> {
-        const [tenantId, category] = key.split('/');
-        assertTenantOwnedStorageKey(tenantId, key, category);
+    private async assertWriteWithinBudget(
+        incomingBytes: number,
+        signal?: AbortSignal,
+    ): Promise<void> {
+        const limit = config.storageBudgetHardLimitBytes ?? null;
+        if (limit === null) return;
+        if (!Number.isSafeInteger(incomingBytes) || incomingBytes < 0 || incomingBytes > limit) {
+            throw new StorageBudgetExceededError();
+        }
+
+        let keyMarker: string | undefined;
+        let versionIdMarker: string | undefined;
+        let currentBytes = 0;
+        let pages = 0;
+        do {
+            throwIfStorageReadAborted(signal);
+            const page = await this.client.send(new ListObjectVersionsCommand({
+                Bucket: this.bucket,
+                KeyMarker: keyMarker,
+                VersionIdMarker: versionIdMarker,
+                MaxKeys: 1000,
+            }), signal ? { abortSignal: signal } : undefined);
+            pages += 1;
+            if (pages > 10_000) throw new Error('STORAGE_BUDGET_INVENTORY_BOUND_EXCEEDED');
+            for (const version of page.Versions ?? []) {
+                const size = Number(version.Size ?? 0);
+                if (!Number.isSafeInteger(size) || size < 0) {
+                    throw new Error('STORAGE_BUDGET_INVENTORY_INVALID');
+                }
+                currentBytes += size;
+                if (!Number.isSafeInteger(currentBytes)) {
+                    throw new Error('STORAGE_BUDGET_INVENTORY_INVALID');
+                }
+            }
+            keyMarker = page.IsTruncated ? page.NextKeyMarker : undefined;
+            versionIdMarker = page.IsTruncated ? page.NextVersionIdMarker : undefined;
+            if (page.IsTruncated && (!keyMarker || !versionIdMarker)) {
+                throw new Error('STORAGE_BUDGET_INVENTORY_INVALID');
+            }
+        } while (keyMarker);
+
+        if (currentBytes + incomingBytes > limit) {
+            throw new StorageBudgetExceededError();
+        }
+    }
+
+    private async writeWithBudget(
+        key: string,
+        buffer: Buffer,
+        contentType: string,
+        signal?: AbortSignal,
+    ): Promise<void> {
+        await this.assertWriteWithinBudget(buffer.length, signal);
         throwIfStorageReadAborted(signal);
 
         await this.client.send(new PutObjectCommand({
@@ -152,14 +217,33 @@ export class S3StorageService implements IStorageService {
             ContentType: contentType,
             // Presigned redirects do not transfer API response headers to the
             // final object response. Set object metadata so browsers/proxies also
-            // receive the protected-media cache policy from S3/R2 itself.
-            ...(isProtectedStorageCategory(category)
+            ...(isProtectedStorageCategory(key.split('/')[1])
                 ? { CacheControl: 'private, no-store' }
                 : {}),
             // ServerSideEncryption: 'AES256', // Enable if supported
         }), signal ? { abortSignal: signal } : undefined);
         throwIfStorageReadAborted(signal);
+    }
 
+    async write(key: string, buffer: Buffer, contentType: string, signal?: AbortSignal): Promise<void> {
+        const [tenantId, category] = key.split('/');
+        assertTenantOwnedStorageKey(tenantId, key, category);
+        throwIfStorageReadAborted(signal);
+
+        if (config.storageBudgetHardLimitBytes == null) {
+            await this.writeWithBudget(key, buffer, contentType, signal);
+            return;
+        }
+
+        const previousTail = this.budgetWriteTail;
+        let release: (() => void) | undefined;
+        this.budgetWriteTail = new Promise<void>((resolve) => { release = resolve; });
+        await previousTail;
+        try {
+            await this.writeWithBudget(key, buffer, contentType, signal);
+        } finally {
+            release?.();
+        }
     }
 
     async getSignedUrl(key: string, expiresInSeconds: number = 300): Promise<string> {
@@ -273,15 +357,191 @@ export class S3StorageService implements IStorageService {
  */
 export class LocalStorageService implements IStorageService {
     private basePath: string;
+    private readonly productionMode: boolean;
+
+    private static readonly BUDGET_LOCK_NAME = '.neryth-storage-budget.lock';
+    private static readonly BUDGET_LOCK_STALE_MS = 120_000;
+    private static readonly BUDGET_LOCK_WAIT_MS = 10_000;
+    private static readonly INVENTORY_ENTRY_LIMIT = 100_000;
 
     constructor() {
+        this.productionMode = config.nodeEnv === 'production';
         this.basePath = path.isAbsolute(config.uploadDir)
             ? config.uploadDir
             : path.join(process.cwd(), config.uploadDir);
-        
+
         // Ensure base directory exists
         if (!fs.existsSync(this.basePath)) {
+            if (this.productionMode) throw new Error('LOCAL_STORAGE_BASE_DIRECTORY_MISSING');
             fs.mkdirSync(this.basePath, { recursive: true });
+        }
+        if (this.productionMode) {
+            if (!config.localStorageProductionEnabled) {
+                throw new Error('LOCAL_STORAGE_PRODUCTION_DISABLED');
+            }
+            this.assertSafeProductionDirectory(this.basePath);
+        }
+    }
+
+    private currentUid(): number {
+        return typeof process.getuid === 'function' ? process.getuid() : -1;
+    }
+
+    private assertSafeProductionDirectory(directory: string): void {
+        const resolved = path.resolve(directory);
+        if (fs.realpathSync(directory) !== resolved) {
+            throw new Error('LOCAL_STORAGE_DIRECTORY_SYMLINK_REJECTED');
+        }
+        const stat = fs.lstatSync(directory);
+        if (
+            !stat.isDirectory()
+            || stat.isSymbolicLink()
+            || stat.uid !== this.currentUid()
+            || (stat.mode & 0o022) !== 0
+        ) {
+            throw new Error('LOCAL_STORAGE_DIRECTORY_UNSAFE');
+        }
+    }
+
+    private ensureSafeProductionObjectDirectory(directory: string): void {
+        const resolvedBase = path.resolve(this.basePath);
+        const resolvedDirectory = path.resolve(directory);
+        if (!resolvedDirectory.startsWith(`${resolvedBase}${path.sep}`)) {
+            throw new Error('LOCAL_STORAGE_DIRECTORY_SCOPE_INVALID');
+        }
+        const segments = path.relative(resolvedBase, resolvedDirectory).split(path.sep);
+        let cursor = resolvedBase;
+        for (const segment of segments) {
+            if (!STORAGE_KEY_SEGMENT.test(segment)) {
+                throw new Error('LOCAL_STORAGE_DIRECTORY_SCOPE_INVALID');
+            }
+            cursor = path.join(cursor, segment);
+            if (!fs.existsSync(cursor)) fs.mkdirSync(cursor, { mode: 0o700 });
+            this.assertSafeProductionDirectory(cursor);
+        }
+    }
+
+    private assertSafeProductionObjectStat(stat: fs.Stats): void {
+        if (
+            !stat.isFile()
+            || stat.isSymbolicLink()
+            || stat.uid !== this.currentUid()
+            || stat.nlink !== 1
+            || (stat.mode & 0o022) !== 0
+        ) {
+            throw new Error('LOCAL_STORAGE_OBJECT_UNSAFE');
+        }
+    }
+
+    private inventoryProductionBytes(): number {
+        let total = 0;
+        let entries = 0;
+        const visit = (directory: string, isRoot: boolean): void => {
+            for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+                if (
+                    isRoot
+                    && (entry.name === LocalStorageService.BUDGET_LOCK_NAME
+                        || entry.name.startsWith(`${LocalStorageService.BUDGET_LOCK_NAME}.stale.`))
+                ) continue;
+                entries += 1;
+                if (entries > LocalStorageService.INVENTORY_ENTRY_LIMIT) {
+                    throw new Error('LOCAL_STORAGE_INVENTORY_BOUND_EXCEEDED');
+                }
+                const entryPath = path.join(directory, entry.name);
+                const stat = fs.lstatSync(entryPath);
+                if (entry.isDirectory()) {
+                    this.assertSafeProductionDirectory(entryPath);
+                    visit(entryPath, false);
+                } else {
+                    this.assertSafeProductionObjectStat(stat);
+                    total += stat.size;
+                    if (!Number.isSafeInteger(total)) {
+                        throw new Error('LOCAL_STORAGE_INVENTORY_INVALID');
+                    }
+                }
+            }
+        };
+        visit(this.basePath, true);
+        return total;
+    }
+
+    private async acquireProductionBudgetLock(signal?: AbortSignal): Promise<string> {
+        const lockPath = path.join(this.basePath, LocalStorageService.BUDGET_LOCK_NAME);
+        const startedAt = Date.now();
+        const token = crypto.randomUUID();
+        while (Date.now() - startedAt < LocalStorageService.BUDGET_LOCK_WAIT_MS) {
+            throwIfStorageReadAborted(signal);
+            try {
+                fs.mkdirSync(lockPath, { mode: 0o700 });
+                fs.writeFileSync(path.join(lockPath, 'owner'), token, { flag: 'wx', mode: 0o600 });
+                return token;
+            } catch (error) {
+                const code = (error as NodeJS.ErrnoException).code;
+                if (code !== 'EEXIST') throw error;
+                const stat = fs.lstatSync(lockPath);
+                if (
+                    !stat.isDirectory()
+                    || stat.isSymbolicLink()
+                    || stat.uid !== this.currentUid()
+                    || (stat.mode & 0o077) !== 0
+                ) throw new Error('LOCAL_STORAGE_BUDGET_LOCK_UNSAFE');
+                if (Date.now() - stat.mtimeMs > LocalStorageService.BUDGET_LOCK_STALE_MS) {
+                    const stalePath = `${lockPath}.stale.${crypto.randomUUID()}`;
+                    try {
+                        fs.renameSync(lockPath, stalePath);
+                        fs.rmSync(stalePath, { recursive: true });
+                    } catch (renameError) {
+                        if ((renameError as NodeJS.ErrnoException).code !== 'ENOENT') throw renameError;
+                    }
+                    continue;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+        }
+        throw new Error('LOCAL_STORAGE_BUDGET_LOCK_TIMEOUT');
+    }
+
+    private releaseProductionBudgetLock(token: string): void {
+        const lockPath = path.join(this.basePath, LocalStorageService.BUDGET_LOCK_NAME);
+        const ownerPath = path.join(lockPath, 'owner');
+        const noFollow = (fs.constants as typeof fs.constants & { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
+        const descriptor = fs.openSync(ownerPath, fs.constants.O_RDONLY | noFollow);
+        try {
+            const stat = fs.fstatSync(descriptor);
+            this.assertSafeProductionObjectStat(stat);
+            const owner = Buffer.alloc(stat.size);
+            const bytesRead = fs.readSync(descriptor, owner, 0, owner.length, 0);
+            if (bytesRead !== owner.length || owner.toString('utf8') !== token) {
+                throw new Error('LOCAL_STORAGE_BUDGET_LOCK_OWNERSHIP_LOST');
+            }
+        } finally {
+            fs.closeSync(descriptor);
+        }
+        fs.rmSync(lockPath, { recursive: true });
+    }
+
+    private writeProductionObject(fullPath: string, buffer: Buffer): void {
+        const noFollow = (fs.constants as typeof fs.constants & { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
+        const descriptor = fs.openSync(
+            fullPath,
+            fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | noFollow,
+            0o600,
+        );
+        try {
+            let offset = 0;
+            while (offset < buffer.length) {
+                offset += fs.writeSync(descriptor, buffer, offset, buffer.length - offset, offset);
+            }
+            fs.fsyncSync(descriptor);
+            this.assertSafeProductionObjectStat(fs.fstatSync(descriptor));
+        } finally {
+            fs.closeSync(descriptor);
+        }
+        const directoryDescriptor = fs.openSync(path.dirname(fullPath), fs.constants.O_RDONLY);
+        try {
+            fs.fsyncSync(directoryDescriptor);
+        } finally {
+            fs.closeSync(directoryDescriptor);
         }
     }
 
@@ -311,6 +571,23 @@ export class LocalStorageService implements IStorageService {
 
         const fullPath = this.resolveKeyPath(key);
         const fullDir = path.dirname(fullPath);
+        if (this.productionMode) {
+            this.ensureSafeProductionObjectDirectory(fullDir);
+            const token = await this.acquireProductionBudgetLock(signal);
+            try {
+                const limit = config.storageBudgetHardLimitBytes;
+                if (limit === null) throw new Error('LOCAL_STORAGE_BUDGET_REQUIRED');
+                if (buffer.length > limit || this.inventoryProductionBytes() + buffer.length > limit) {
+                    throw new StorageBudgetExceededError();
+                }
+                throwIfStorageReadAborted(signal);
+                this.writeProductionObject(fullPath, buffer);
+                throwIfStorageReadAborted(signal);
+            } finally {
+                this.releaseProductionBudgetLock(token);
+            }
+            return;
+        }
         if (!fs.existsSync(fullDir)) {
             fs.mkdirSync(fullDir, { recursive: true });
         }
@@ -343,6 +620,7 @@ export class LocalStorageService implements IStorageService {
         try {
             const before = fs.fstatSync(descriptor);
             if (!before.isFile()) throw new Error('STORAGE_OBJECT_NOT_FILE');
+            if (this.productionMode) this.assertSafeProductionObjectStat(before);
             if (before.size > maxBytes) throw new StorageObjectTooLargeError();
             const value = Buffer.allocUnsafe(before.size);
             let offset = 0;
@@ -366,6 +644,7 @@ export class LocalStorageService implements IStorageService {
     async delete(key: string): Promise<void> {
         const fullPath = this.resolveKeyPath(key);
         if (fs.existsSync(fullPath)) {
+            if (this.productionMode) this.assertSafeProductionObjectStat(fs.lstatSync(fullPath));
             fs.unlinkSync(fullPath);
         }
     }
@@ -373,6 +652,17 @@ export class LocalStorageService implements IStorageService {
     async getFileSize(key: string): Promise<number> {
         const fullPath = this.resolveKeyPath(key);
         if (!fs.existsSync(fullPath)) return 0;
+        if (this.productionMode) {
+            const noFollow = (fs.constants as typeof fs.constants & { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
+            const descriptor = fs.openSync(fullPath, fs.constants.O_RDONLY | noFollow);
+            try {
+                const stat = fs.fstatSync(descriptor);
+                this.assertSafeProductionObjectStat(stat);
+                return stat.size;
+            } finally {
+                fs.closeSync(descriptor);
+            }
+        }
         const stats = fs.statSync(fullPath);
         return stats.size;
     }
@@ -424,6 +714,13 @@ export class LocalStorageService implements IStorageService {
         }
 
         if (!fs.existsSync(fullPath)) return null;
+        if (this.productionMode) {
+            try {
+                this.assertSafeProductionObjectStat(fs.lstatSync(fullPath));
+            } catch {
+                return null;
+            }
+        }
 
         return fullPath;
     }
@@ -451,7 +748,10 @@ export function getStorageService(): IStorageService {
 
     if (config.storageProvider === 's3') {
         storageInstance = new S3StorageService();
-    } else if (config.storageProvider === 'local' && config.nodeEnv !== 'production') {
+    } else if (
+        config.storageProvider === 'local'
+        && (config.nodeEnv !== 'production' || config.localStorageProductionEnabled)
+    ) {
         storageInstance = new LocalStorageService();
     } else {
         throw new Error('STORAGE_PROVIDER_CONFIGURATION_INVALID');

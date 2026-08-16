@@ -27,8 +27,21 @@ test('PITR base backup creates an encrypted signed physical recovery point', () 
 test('PITR base dry-run is provider-safe', () => {
     const result = spawnSync('bash', [script, '--dry-run'], {
         encoding: 'utf8',
-        env: { ...process.env, B2_BUCKET: 'neryth-backup-prod' },
+        env: { ...process.env, BACKUP_OFFSITE_MODE: 'b2', B2_BUCKET: 'neryth-backup-prod' },
     });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /DRY RUN/);
+});
+
+test('owner Mac mode refuses PITR provider writes before bucket access', () => {
+    const result = spawnSync('bash', [script, '--dry-run'], {
+        encoding: 'utf8',
+        env: {
+            ...process.env,
+            BACKUP_OFFSITE_MODE: 'owner-mac-pull',
+            B2_BUCKET: 'configured-private-bucket',
+        },
+    });
+    assert.equal(result.status, 78);
+    assert.match(result.stderr, /PITR provider backup is disabled unless BACKUP_OFFSITE_MODE=b2/);
 });

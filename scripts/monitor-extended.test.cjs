@@ -46,6 +46,8 @@ test('production template enables fail-closed alert and recovery monitoring', ()
   for (const required of [
     'NERYTH_STATE_DIR=/home/nerythdeploy/.local/state/neryth',
     'NODE_ENV=production',
+    'BACKUP_OFFSITE_MODE=owner-mac-pull',
+    'BACKUP_MAX_AGE_SECONDS=25200',
     'WAL_ARCHIVE_MAX_AGE_SECONDS=3900',
     'PITR_RTO_MAX_SECONDS=14400',
     'ALERT_EMAIL_TO=support.neryth@gmail.com',
@@ -53,4 +55,11 @@ test('production template enables fail-closed alert and recovery monitoring', ()
     'SENTRY_PROBE_REQUIRED=true',
     'INDEPENDENT_UPTIME_REQUIRED=true',
   ]) assert.match(productionEnv, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+});
+
+test('owner Mac mode monitors logical backups without requiring provider WAL evidence', () => {
+  assert.ok(source.includes('if [ "${BACKUP_OFFSITE_MODE:-b2}" = owner-mac-pull ]; then'));
+  assert.ok(source.includes('WAL provider archive: disabled by zero-cost owner-Mac recovery policy'));
+  assert.ok(source.includes('check_freshness_marker "Scheduled backup"'));
+  assert.ok(source.includes('check_freshness_marker "WAL archive"'));
 });

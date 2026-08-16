@@ -99,7 +99,7 @@ test('protected release branch binds approval verifier before backup, fetch, bui
   const gate = deploySource.indexOf('verify_release_approval_before_mutation || exit 1');
   assert.ok(verifier >= 0 && gate >= 0, 'deploy must invoke the release approval verifier');
   for (const mutation of [
-    'BACKUP_KIND=predeploy',
+    'BACKUP_KIND=predeploy BACKUP_SOURCE_RELEASE_SHA="$RUNNING_RELEASE_SHA"',
     'git fetch --prune origin',
     'docker compose -f "$COMPOSE_FILE" build --no-cache',
     'backend npx prisma migrate deploy',

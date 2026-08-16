@@ -34,6 +34,17 @@ and prints an attested action-time approval token.
 USAGE
 }
 
+sha256_stdin() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum | awk '{print tolower($1)}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 | awk '{print tolower($1)}'
+    else
+        echo "sha256sum or shasum is required." >&2
+        return 1
+    fi
+}
+
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --capture-source) MODE="capture-source" ;;
@@ -114,12 +125,17 @@ load_owner_environment() {
         return 1
     }
     local required
-    for required in curl docker git gpg jq rclone sha256sum tar; do
+    for required in curl docker git gpg jq rclone tar; do
         command -v "$required" >/dev/null 2>&1 || {
             echo "${required} is required." >&2
             return 1
         }
     done
+    if ! command -v sha256sum >/dev/null 2>&1 \
+        && ! command -v shasum >/dev/null 2>&1; then
+        echo "sha256sum or shasum is required." >&2
+        return 1
+    fi
 }
 
 validate_runtime_release() {
@@ -341,7 +357,7 @@ query_identity_epoch_sha256() {
     docker compose -f "$COMPOSE_FILE" exec -T db \
         psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" \
         -Atq -F '|' <<'SQL' \
-        | sha256sum | awk '{print $1}'
+        | sha256_stdin
 SELECT 'admin', '', "id", "securityVersion"::text
 FROM "admin_users"
 UNION ALL
@@ -548,7 +564,7 @@ run_protected_media_read_only_preflight() {
         echo "Protected-media read-only preflight failed." >&2
         return 1
     }
-    PROTECTED_MEDIA_PREFLIGHT_SHA256=$(printf '%s\n' "$summary" | sha256sum | awk '{print $1}')
+    PROTECTED_MEDIA_PREFLIGHT_SHA256=$(printf '%s\n' "$summary" | sha256_stdin)
 }
 
 validate_source_checkpoint_read_only() {
@@ -666,7 +682,7 @@ compute_preflight_input_digest() {
         printf 'checkpoint=%s\nprotected_media=%s\nset_id=%s\n' \
             "$checkpoint_hash" "$PROTECTED_MEDIA_PREFLIGHT_SHA256" "${set_id:-none}"
         printf '%s\n' "$runtime_identity"
-    } | sha256sum | awk '{print $1}'
+    } | sha256_stdin
 }
 
 run_read_only_preflight() {

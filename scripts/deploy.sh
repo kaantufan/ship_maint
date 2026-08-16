@@ -231,7 +231,7 @@ load_env_file_safely() {
             value="${value:1:${#value}-2}"
         fi
         printf -v "$key" '%s' "$value"
-        export "$key"
+        export "${key?}"
     done < "$env_file"
 }
 
@@ -334,6 +334,127 @@ sha256_file() {
         sha256sum "$file" | awk '{print $1}'
     else
         shasum -a 256 "$file" | awk '{print $1}'
+    fi
+}
+
+verify_recent_skipped_predeploy_backup() {
+    local marker_path="${STATE_DIR}/last-backup.json"
+    local set_id manifest_sha source_sha completed_epoch now_epoch age manifest_path
+    local expected_source_sha="$RUNNING_RELEASE_SHA"
+
+    if [ -L "$marker_path" ] || [ ! -s "$marker_path" ]; then
+        echo "❌ --skip-backup requires a fresh off-site predeploy backup marker." >&2
+        return 1
+    fi
+    if ! jq -e \
+        --arg sourceSha "$expected_source_sha" \
+        '.version == 2
+          and .kind == "predeploy"
+          and .source_sha == $sourceSha
+          and .offsite_committed == true
+          and (.offsite_provider == "b2" or .offsite_provider == "owner-mac-encrypted-pull")' \
+        "$marker_path" >/dev/null; then
+        echo "❌ --skip-backup evidence is not an exact off-site predeploy set for the running SHA." >&2
+        return 1
+    fi
+    set_id=$(jq -er '.set_id | select(type == "string")' "$marker_path")
+    manifest_sha=$(jq -er '.manifest_sha256 | select(type == "string")' "$marker_path")
+    source_sha=$(jq -er '.source_sha | select(type == "string")' "$marker_path")
+    completed_epoch=$(jq -er '.completed_epoch | select(type == "number" and floor == .)' "$marker_path")
+    [[ "$set_id" =~ ^predeploy_[0-9]{8}_[0-9]{6}$ ]] || return 1
+    [[ "$manifest_sha" =~ ^[0-9a-f]{64}$ ]] || return 1
+    [ "$source_sha" = "$expected_source_sha" ] || return 1
+    now_epoch=$(date -u +%s)
+    age=$((now_epoch - completed_epoch))
+    if [ "$age" -lt 0 ] || [ "$age" -gt 1800 ]; then
+        echo "❌ --skip-backup evidence must be no more than 30 minutes old." >&2
+        return 1
+    fi
+    manifest_path="${PROJECT_DIR}/backups/backup_${set_id}.manifest.json"
+    if [ -L "$manifest_path" ] || [ ! -s "$manifest_path" ] \
+        || [ "$(sha256_file "$manifest_path")" != "$manifest_sha" ]; then
+        echo "❌ --skip-backup manifest bytes do not match the freshness evidence." >&2
+        return 1
+    fi
+    echo "✅ Fresh exact-SHA off-site predeploy backup evidence verified."
+}
+
+await_owner_mac_predeploy_acknowledgement() {
+    local marker_path="${STATE_DIR}/last-backup.json"
+    local attempt
+
+    echo "⏳ Waiting up to 15 minutes for the encrypted pre-deploy set to be verified on the owner Mac..."
+    echo "   Run locally: ${PROJECT_DIR}/scripts/pull-encrypted-backup.sh"
+    for ((attempt = 1; attempt <= 180; attempt += 1)); do
+        if [ -s "$marker_path" ] && [ ! -L "$marker_path" ] \
+            && jq -e \
+                --arg sourceSha "$RUNNING_RELEASE_SHA" \
+                '.version == 2
+                  and .kind == "predeploy"
+                  and .source_sha == $sourceSha
+                  and .offsite_committed == true
+                  and .offsite_provider == "owner-mac-encrypted-pull"' \
+                "$marker_path" >/dev/null 2>&1; then
+            verify_recent_skipped_predeploy_backup
+            return
+        fi
+        sleep 5
+    done
+    echo "❌ Timed out before the owner Mac committed the exact encrypted pre-deploy backup." >&2
+    return 1
+}
+
+verify_local_storage_migration_receipt() {
+    local marker_path="${STATE_DIR}/app-storage-local-migration.json"
+    local marker_mode marker_owner marker_nlink source_release_sha source_bucket_sha256
+
+    [ "${STORAGE_PROVIDER:-}" = local ] || return 0
+    if [ "${LOCAL_STORAGE_PRODUCTION_ENABLED:-false}" != true ]; then
+        echo "❌ Local production storage requires LOCAL_STORAGE_PRODUCTION_ENABLED=true." >&2
+        return 1
+    fi
+    if [ -L "$marker_path" ] || [ ! -s "$marker_path" ]; then
+        echo "❌ Local production storage requires the exact S3 migration receipt." >&2
+        return 1
+    fi
+    marker_mode=$(stat -c '%a' "$marker_path" 2>/dev/null || true)
+    marker_owner=$(stat -c '%u' "$marker_path" 2>/dev/null || true)
+    marker_nlink=$(stat -c '%h' "$marker_path" 2>/dev/null || true)
+    if [ "$marker_mode" != 600 ] || [ "$marker_owner" != "$(id -u)" ] || [ "$marker_nlink" != 1 ]; then
+        echo "❌ Local storage migration receipt must be owner-only, owner-owned, and single-link." >&2
+        return 1
+    fi
+    source_release_sha="${STORAGE_MIGRATION_SOURCE_RELEASE_SHA:-}"
+    source_bucket_sha256="${STORAGE_MIGRATION_SOURCE_BUCKET_SHA256:-}"
+    if [[ ! "$source_release_sha" =~ ^[0-9a-f]{40}$ ]] \
+        || [[ ! "$source_bucket_sha256" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "❌ Local storage migration source release and bucket identities must be pinned." >&2
+        return 1
+    fi
+    if ! jq -e \
+        --arg sourceSha "$source_release_sha" \
+        --arg sourceBucketSha256 "$source_bucket_sha256" \
+        --argjson budget "${STORAGE_BUDGET_HARD_LIMIT_BYTES:-536870912}" \
+        '.schemaVersion == 1
+          and .sourceSha == $sourceSha
+          and .sourceBucketSha256 == $sourceBucketSha256
+          and (.objectCount | type == "number" and floor == . and . >= 0 and . <= 10000)
+          and (.totalBytes | type == "number" and floor == . and . >= 0 and . <= $budget)
+          and (.inventorySha256 | type == "string" and test("^[0-9a-f]{64}$"))
+          and (.completedAt | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T"))' \
+        "$marker_path" >/dev/null; then
+        echo "❌ Local storage migration receipt is malformed or bound to another release." >&2
+        return 1
+    fi
+    if ! docker compose -f "$COMPOSE_FILE" run --rm --no-deps \
+        -v "${STATE_DIR}:/state:ro" \
+        -e "STORAGE_MIGRATION_SOURCE_RELEASE_SHA=${source_release_sha}" \
+        -e "STORAGE_MIGRATION_SOURCE_BUCKET_SHA256=${source_bucket_sha256}" \
+        -e "STORAGE_MIGRATION_RECEIPT_PATH=/state/app-storage-local-migration.json" \
+        -e "STORAGE_BUDGET_HARD_LIMIT_BYTES=${STORAGE_BUDGET_HARD_LIMIT_BYTES:-536870912}" \
+        backend node dist/scripts/migrateS3StorageToLocal.js --verify-local >/dev/null; then
+        echo "❌ Local storage volume no longer matches the exact migration receipt." >&2
+        return 1
     fi
 }
 
@@ -606,7 +727,7 @@ stop_current_writers_fail_closed() {
     worker_ids="$(collect_service_container_ids worker)" || return 1
     combined_ids="$(printf '%s\n%s\n' "$backend_ids" "$worker_ids" | sed '/^$/d')"
     if [ -n "$combined_ids" ]; then
-        # shellcheck disable=SC2086 -- IDs are syntax-validated and intentionally expanded.
+        # shellcheck disable=SC2086 # IDs are syntax-validated and intentionally expanded.
         docker stop $combined_ids >/dev/null 2>&1 || return 1
     fi
     verify_collected_containers_stopped "$backend_ids" || return 1
@@ -1440,7 +1561,7 @@ reconcile_cron() {
     local cron_changed=false
     local schedule_owner="${NERYTH_SCHEDULE_OWNER:-legacy-cron}"
     local timer
-    local desired_backup_cron="0 3 * * * ${SCRIPT_DIR}/backup.sh >> ${PROJECT_DIR}/logs/backup.log 2>&1"
+    local desired_backup_cron="15 */6 * * * ${SCRIPT_DIR}/backup.sh >> ${PROJECT_DIR}/logs/backup.log 2>&1"
     local desired_monitor_cron="*/5 * * * * ${SCRIPT_DIR}/monitor.sh >/dev/null 2>&1"
     local systemd_timers=(
         neryth-monitor.timer
@@ -1479,10 +1600,11 @@ reconcile_cron() {
                     return 1
                 }
                 for timer in "${systemd_timers[@]}"; do
-                    systemctl is-enabled --quiet "$timer" && systemctl is-active --quiet "$timer" || {
+                    if ! systemctl is-enabled --quiet "$timer" \
+                        || ! systemctl is-active --quiet "$timer"; then
                         echo "❌ Systemd schedule owner is incomplete or inactive: ${timer}"
                         return 1
-                    }
+                    fi
                 done
             fi
             updated_crontab="$(awk '
@@ -1516,7 +1638,7 @@ reconcile_cron() {
         updated_crontab="$(grep -Fv "${SCRIPT_DIR}/backup.sh" <<<"$updated_crontab" || true)"
         updated_crontab="${updated_crontab}"$'\n'"${desired_backup_cron}"
         cron_changed=true
-        echo "   ✅ Backup: daily at 03:00"
+        echo "   ✅ Backup: every 6 hours at minute 15"
     fi
 
     if ! grep -Fxq "$desired_monitor_cron" <<<"$current_crontab"; then
@@ -1663,24 +1785,24 @@ resume_forward_deployment() {
         echo "❌ Recovery manifest does not match the exact deployed marker."
         return 1
     }
-    verify_recorded_writer_absent_or_stopped "$OLD_BACKEND_CONTAINER_ID" "$BACKEND_IMAGE_ID" "$OLD_BACKEND_CONFIG_HASH" &&
-        verify_recorded_writer_absent_or_stopped "$OLD_WORKER_CONTAINER_ID" "$WORKER_IMAGE_ID" "$OLD_WORKER_CONFIG_HASH" &&
-        require_no_running_writers || {
+    if ! verify_recorded_writer_absent_or_stopped "$OLD_BACKEND_CONTAINER_ID" "$BACKEND_IMAGE_ID" "$OLD_BACKEND_CONFIG_HASH" \
+        || ! verify_recorded_writer_absent_or_stopped "$OLD_WORKER_CONTAINER_ID" "$WORKER_IMAGE_ID" "$OLD_WORKER_CONFIG_HASH" \
+        || ! require_no_running_writers; then
         echo "❌ Application writers are running or a surviving old writer tuple changed."
         return 1
-    }
+    fi
     if ! verify_container_tuple "$OLD_FRONTEND_CONTAINER_ID" "$FRONTEND_IMAGE_ID" "$OLD_FRONTEND_CONFIG_HASH" true; then
         [ "$(current_service_image frontend 2>/dev/null || true)" = "$NEW_FRONTEND_IMAGE_ID" ] || {
             echo "❌ Frontend is neither the recorded old tuple nor the recorded new image."
             return 1
         }
     fi
-    verify_image_ref_id "$NEW_BACKEND_IMAGE_ID" "$NEW_BACKEND_IMAGE_ID" &&
-        verify_image_ref_id "$NEW_WORKER_IMAGE_ID" "$NEW_WORKER_IMAGE_ID" &&
-        verify_image_ref_id "$NEW_FRONTEND_IMAGE_ID" "$NEW_FRONTEND_IMAGE_ID" || {
+    if ! verify_image_ref_id "$NEW_BACKEND_IMAGE_ID" "$NEW_BACKEND_IMAGE_ID" \
+        || ! verify_image_ref_id "$NEW_WORKER_IMAGE_ID" "$NEW_WORKER_IMAGE_ID" \
+        || ! verify_image_ref_id "$NEW_FRONTEND_IMAGE_ID" "$NEW_FRONTEND_IMAGE_ID"; then
             echo "❌ One or more recorded forward image IDs are unavailable."
             return 1
-        }
+    fi
     classify_email_migrations || {
         echo "❌ Could not prove exact migration history for forward recovery."
         return 1
@@ -1891,6 +2013,7 @@ if [ "$(sha256_file .env)" != "$ENV_PREFLIGHT_SHA256" ]; then
     exit 1
 fi
 load_env_file_safely .env || exit 1
+verify_local_storage_migration_receipt || exit 1
 validate_postgres_wal_archive_compose_contract || exit 1
 if [ "$BOOTSTRAP_EMPTY_HOST" = true ] && [ "${CUTOVER_WRITE_MODE:-blocked}" != blocked ]; then
     echo "❌ Empty-host bootstrap requires CUTOVER_WRITE_MODE=blocked."
@@ -2112,9 +2235,15 @@ if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
     echo "ℹ️  Empty-host bootstrap proved no prior database or Neryth volume; pre-deploy backup is not applicable."
 elif [ "$SKIP_BACKUP" = false ]; then
     echo "📦 Creating pre-deploy backup..."
-    BACKUP_KIND=predeploy "${SCRIPT_DIR}/backup.sh"
+    BACKUP_KIND=predeploy BACKUP_SOURCE_RELEASE_SHA="$RUNNING_RELEASE_SHA" "${SCRIPT_DIR}/backup.sh"
+    if [ "${NODE_ENV:-}" = production ] && [ "${BACKUP_OFFSITE_MODE:-}" = owner-mac-pull ]; then
+        await_owner_mac_predeploy_acknowledgement
+    fi
 else
-    echo "ℹ️  Pre-deploy backup skipped by explicit request."
+    if [ "${NODE_ENV:-}" = production ]; then
+        verify_recent_skipped_predeploy_backup || exit 1
+    fi
+    echo "ℹ️  Pre-deploy backup skipped only after explicit, fresh off-site evidence."
 fi
 
 # Fetch only the explicitly selected branch and require a fast-forward update.
@@ -2169,9 +2298,9 @@ if [ "$BOOTSTRAP_EMPTY_HOST" = false ]; then
     IFS='|' read -r OLD_WORKER_CONTAINER_ID WORKER_IMAGE_ID OLD_WORKER_CONFIG_HASH WORKER_RUNNING WORKER_IMAGE_REF <<<"$WORKER_SNAPSHOT"
     IFS='|' read -r OLD_FRONTEND_CONTAINER_ID FRONTEND_IMAGE_ID OLD_FRONTEND_CONFIG_HASH FRONTEND_RUNNING FRONTEND_IMAGE_REF <<<"$FRONTEND_SNAPSHOT"
 
-    if [ -z "$OLD_BACKEND_CONTAINER_ID" ] || [ -z "$BACKEND_IMAGE_ID" ] || [ -z "$OLD_BACKEND_CONFIG_HASH" ] || [ "$BACKEND_RUNNING" != true ] || \
-       [ -z "$OLD_WORKER_CONTAINER_ID" ] || [ -z "$WORKER_IMAGE_ID" ] || [ -z "$OLD_WORKER_CONFIG_HASH" ] || [ "$WORKER_RUNNING" != true ] || \
-       [ -z "$OLD_FRONTEND_CONTAINER_ID" ] || [ -z "$FRONTEND_IMAGE_ID" ] || [ -z "$OLD_FRONTEND_CONFIG_HASH" ] || [ "$FRONTEND_RUNNING" != true ]; then
+    if [ -z "$OLD_BACKEND_CONTAINER_ID" ] || [ -z "$BACKEND_IMAGE_ID" ] || [ -z "$OLD_BACKEND_CONFIG_HASH" ] || [ -z "$BACKEND_IMAGE_REF" ] || [ "$BACKEND_RUNNING" != true ] || \
+       [ -z "$OLD_WORKER_CONTAINER_ID" ] || [ -z "$WORKER_IMAGE_ID" ] || [ -z "$OLD_WORKER_CONFIG_HASH" ] || [ -z "$WORKER_IMAGE_REF" ] || [ "$WORKER_RUNNING" != true ] || \
+       [ -z "$OLD_FRONTEND_CONTAINER_ID" ] || [ -z "$FRONTEND_IMAGE_ID" ] || [ -z "$OLD_FRONTEND_CONFIG_HASH" ] || [ -z "$FRONTEND_IMAGE_REF" ] || [ "$FRONTEND_RUNNING" != true ]; then
         echo "❌ Could not snapshot every exact running application identity tuple."
         false
     fi

@@ -15,7 +15,7 @@ import {
 import { embedChunks } from '../services/ai/embeddingService';
 import { assertAiQuotaAvailable, type AiQuotaReservation } from '../services/ai/quotaService';
 import { estimateCost, logAiCost } from '../services/ai/costTracker';
-import { getModelInfo } from '../config/aiConfig';
+import { getModelInfo, isAIRuntimeEnabled } from '../config/aiConfig';
 import {
     assertTenantOwnedStorageKey,
     getStorageService,
@@ -287,6 +287,51 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
             throw new MalwareQuarantineError();
         }
         const canonicalContentSha256 = malwareTrustSnapshot.contentSha256;
+
+        // A disabled paid-provider runtime is an intentional terminal state,
+        // not a retryable provider failure. Drain any pre-existing BullMQ job
+        // before touching object storage or an embedding provider, while
+        // preserving a previously usable index if one exists.
+        if (!isAIRuntimeEnabled()) {
+            const hasUsableIndex = document.ragChunkCount > 0
+                && document.ragIndexedAt !== null;
+            await db.document.updateMany({
+                where: {
+                    id: documentId,
+                    ragAttemptToken: attemptToken,
+                    ragStatus: {
+                        in: [
+                            DOCUMENT_RAG_STATUS.QUEUED,
+                            DOCUMENT_RAG_STATUS.PROCESSING,
+                            DOCUMENT_RAG_STATUS.FAILED,
+                        ],
+                    },
+                },
+                data: {
+                    ragStatus: hasUsableIndex
+                        ? DOCUMENT_RAG_STATUS.READY
+                        : DOCUMENT_RAG_STATUS.NOT_INDEXED,
+                    ragLastAttemptErrorCode: DOCUMENT_RAG_ERROR_CODES.AI_RUNTIME_DISABLED,
+                    ragAttemptToken: null,
+                    ragQueuedAt: null,
+                    ragStartedAt: null,
+                    ...(hasUsableIndex
+                        ? {}
+                        : {
+                            ragChunkCount: 0,
+                            ragPageCount: null,
+                            ragIndexedAt: null,
+                        }),
+                },
+            });
+            return {
+                success: true,
+                documentId,
+                chunksProcessed: 0,
+                embeddingsCreated: 0,
+                processingTimeMs: Date.now() - startTime,
+            };
+        }
 
         // Queue payloads are hints only. A delayed or forged job must never
         // override the current canonical document path/type/facility in DB.

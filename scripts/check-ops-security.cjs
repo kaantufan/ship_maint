@@ -186,7 +186,10 @@ requireMatch(
   'Production monitor must verify the complete header list on unknown-route and method-error responses',
 );
 requireMatch(!/--fresh|dist\/prisma\/seed/.test(deploy), 'Production deploy must never expose or execute the development seed');
-requireMatch(deploy.includes('BACKUP_KIND=predeploy "${SCRIPT_DIR}/backup.sh"'), 'Deploy backups must use the independent predeploy retention class');
+requireMatch(
+  deploy.includes('BACKUP_KIND=predeploy BACKUP_SOURCE_RELEASE_SHA="$RUNNING_RELEASE_SHA" "${SCRIPT_DIR}/backup.sh"'),
+  'Deploy backups must use the independent predeploy retention class bound to the running release',
+);
 requireMatch(/flock is required for concurrency-safe production deployments/.test(deploy), 'Production deploy must fail closed without flock');
 requireMatch(deploy.includes('docker builder prune --all --force'), 'Deploy must remove all unused BuildKit cache around no-cache builds');
 requireMatch(!deploy.includes('until=168h'), 'Deploy cleanup must not retain seven days of no-cache build waste');
@@ -351,7 +354,7 @@ requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/b2-lifecycle.sh"'), 'Bac
 requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/backup-manifest.sh"'), 'Backup workflow must source signed provenance support');
 requireMatch(backup.includes('BACKUP_KIND="${BACKUP_KIND:-scheduled}"') && /scheduled\|predeploy\)/.test(backup), 'Backup kind must default to scheduled and reject unknown classes');
 for (const setting of [
-  'BACKUP_SCHEDULED_MAX_SETS:-7',
+  'BACKUP_SCHEDULED_MAX_SETS:-28',
   'BACKUP_PREDEPLOY_MAX_SETS:-3',
   'BACKUP_LEGACY_MAX_SETS:-3',
 ]) {
@@ -519,7 +522,7 @@ requireMatch(
 const productionEnv = read('.env.production.example');
 for (const setting of [
   'BACKUP_GPG_ENCRYPTION_SUBKEY_FINGERPRINT=',
-  'BACKUP_SCHEDULED_MAX_SETS=7',
+  'BACKUP_SCHEDULED_MAX_SETS=28',
   'BACKUP_PREDEPLOY_MAX_SETS=3',
   'BACKUP_LEGACY_MAX_SETS=3',
   'BACKUP_LOCAL_ENCRYPTION_REQUIRED=true',

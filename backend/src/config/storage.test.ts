@@ -16,7 +16,7 @@ describe('storage startup policy', () => {
     it('defaults to local only outside production', () => {
         expect(loadStorageStartupConfig({ NODE_ENV: 'test' }).provider).toBe('local');
         expect(() => validateStorageStartup({ NODE_ENV: 'production' }))
-            .toThrow('STORAGE_PROVIDER=s3');
+            .toThrow('LOCAL_STORAGE_PRODUCTION_ENABLED=true');
     });
 
     it('accepts a complete production S3 configuration with a separate backup bucket', () => {
@@ -24,6 +24,39 @@ describe('storage startup policy', () => {
             provider: 's3',
             s3: { bucket: 'neryth-app-private', region: 'us-west-004' },
         });
+    });
+
+    it('accepts only an explicit volume-backed local production configuration without S3 credentials', () => {
+        expect(validateStorageStartup({
+            NODE_ENV: 'production',
+            STORAGE_PROVIDER: 'local',
+            LOCAL_STORAGE_PRODUCTION_ENABLED: 'true',
+            UPLOAD_DIR: '/app/uploads',
+            B2_BUCKET: 'legacy-recovery-bucket',
+        })).toMatchObject({
+            provider: 'local',
+            localProductionEnabled: true,
+            uploadDir: '/app/uploads',
+        });
+
+        expect(() => validateStorageStartup({
+            NODE_ENV: 'production',
+            STORAGE_PROVIDER: 'local',
+            UPLOAD_DIR: '/app/uploads',
+        })).toThrow('LOCAL_STORAGE_PRODUCTION_ENABLED=true');
+        expect(() => validateStorageStartup({
+            NODE_ENV: 'production',
+            STORAGE_PROVIDER: 'local',
+            LOCAL_STORAGE_PRODUCTION_ENABLED: 'true',
+            UPLOAD_DIR: '/tmp/uploads',
+        })).toThrow('UPLOAD_DIR=/app/uploads');
+        expect(() => validateStorageStartup({
+            NODE_ENV: 'production',
+            STORAGE_PROVIDER: 'local',
+            LOCAL_STORAGE_PRODUCTION_ENABLED: 'true',
+            UPLOAD_DIR: '/app/uploads',
+            S3_ACCESS_KEY_ID: 'ambiguous-provider-key',
+        })).toThrow('must be empty');
     });
 
     it.each([

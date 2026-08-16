@@ -121,6 +121,14 @@ test('legacy cron owner refuses an already active systemd monitor timer', (t) =>
   assert.equal(fs.readFileSync(h.crontabFile, 'utf8'), seed);
 });
 
+test('legacy cron owner installs the bounded six-hour backup schedule', (t) => {
+  const h = harness(t, { owner: 'legacy-cron', timerState: 'none', crontab: '17 2 * * * /keep/unrelated\n' });
+  assert.equal(h.result.status, 0, h.result.stderr || h.result.stdout);
+  const installed = fs.readFileSync(h.crontabFile, 'utf8');
+  assert.match(installed, new RegExp(`15 \\*/6 \\* \\* \\* ${h.scripts.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/backup\\.sh`));
+  assert.match(installed, new RegExp(`\\*/5 \\* \\* \\* \\* ${h.scripts.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/monitor\\.sh`));
+});
+
 test('systemd owner fails closed when the existing crontab cannot be inventoried', (t) => {
   const seed = '0 3 * * * /srv/neryth/scripts/backup.sh\n';
   const h = harness(t, { owner: 'systemd', timerState: 'all-active', crontab: seed, crontabError: true });

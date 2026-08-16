@@ -3,6 +3,7 @@ import path from 'path';
 import type { DocumentCategory, DocumentRagStatus, Prisma } from '@prisma/client';
 import type { getTenantPrisma } from '../../config/tenantPrisma';
 import logger from '../../config/logger';
+import { isAIRuntimeEnabled } from '../../config/aiConfig';
 import {
     isDocumentMalwareResultTrusted,
     type DocumentMalwareTrustCandidate,
@@ -21,6 +22,7 @@ export const DOCUMENT_RAG_STATUS = {
 } as const satisfies Record<string, DocumentRagStatus>;
 
 export const DOCUMENT_RAG_ERROR_CODES = {
+    AI_RUNTIME_DISABLED: 'AI_RUNTIME_DISABLED',
     EXTRACTION_EMPTY: 'EXTRACTION_EMPTY',
     FACILITY_REQUIRED: 'FACILITY_REQUIRED',
     LEGACY_CITATION_METADATA_INCOMPLETE: 'LEGACY_CITATION_METADATA_INCOMPLETE',
@@ -75,7 +77,9 @@ export type QueueDocumentRagResult =
     | { kind: 'already_active' }
     | {
         kind: 'blocked';
-        errorCode: typeof DOCUMENT_RAG_ERROR_CODES.MALWARE_SCAN_REQUIRED;
+        errorCode:
+            | typeof DOCUMENT_RAG_ERROR_CODES.AI_RUNTIME_DISABLED
+            | typeof DOCUMENT_RAG_ERROR_CODES.MALWARE_SCAN_REQUIRED;
     }
     | {
         kind: 'unavailable';
@@ -143,6 +147,12 @@ export async function queueDocumentRagIndex(input: {
     actorId: string;
 }): Promise<QueueDocumentRagResult> {
     const { db, document, companyId, facilityId, actorId } = input;
+    if (!isAIRuntimeEnabled()) {
+        return {
+            kind: 'blocked',
+            errorCode: DOCUMENT_RAG_ERROR_CODES.AI_RUNTIME_DISABLED,
+        };
+    }
     if (
         !isDocumentMalwareResultTrusted(document)
         || document.scanFacilityId !== facilityId

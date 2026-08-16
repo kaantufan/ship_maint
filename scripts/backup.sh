@@ -1,7 +1,7 @@
 #!/bin/bash
 # backup.sh — Database + uploads backup script
 # Usage: ./scripts/backup.sh [--verify-provider]
-# Recommended: Add to crontab: 0 3 * * * /path/to/scripts/backup.sh
+# Recommended: Add to crontab: 15 */6 * * * /path/to/scripts/backup.sh
 
 set -euo pipefail
 umask 077
@@ -14,6 +14,7 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 BACKUP_DIR="${PROJECT_DIR}/backups"
 DATE=$(date +%Y%m%d_%H%M%S)
 MODE=backup
+CALLER_BACKUP_SOURCE_RELEASE_SHA="${BACKUP_SOURCE_RELEASE_SHA:-}"
 
 if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "${1:-}" != --verify-provider ]; }; then
     echo "Usage: $0 [--verify-provider]" >&2
@@ -27,6 +28,12 @@ fi
 if [ -f "${PROJECT_DIR}/.env" ]; then
     source "${PROJECT_DIR}/.env"
 fi
+if [ "${BACKUP_SOURCE_RELEASE_SHA:-}" != "$CALLER_BACKUP_SOURCE_RELEASE_SHA" ]; then
+    echo "❌ .env may not set or replace the deploy-controlled backup source SHA." >&2
+    exit 1
+fi
+BACKUP_SOURCE_RELEASE_SHA="$CALLER_BACKUP_SOURCE_RELEASE_SHA"
+readonly BACKUP_SOURCE_RELEASE_SHA
 
 POSTGRES_USER="${POSTGRES_USER:-postgres}"
 POSTGRES_DB="${POSTGRES_DB:-neryth}"
@@ -36,12 +43,23 @@ case "$BACKUP_KIND" in
     *) echo "❌ BACKUP_KIND must be scheduled or predeploy."; exit 2 ;;
 esac
 RETAIN_DAYS="${BACKUP_RETAIN_DAYS:-30}"
-BACKUP_SCHEDULED_MAX_SETS="${BACKUP_SCHEDULED_MAX_SETS:-7}"
+BACKUP_SCHEDULED_MAX_SETS="${BACKUP_SCHEDULED_MAX_SETS:-28}"
 BACKUP_PREDEPLOY_MAX_SETS="${BACKUP_PREDEPLOY_MAX_SETS:-3}"
 BACKUP_LEGACY_MAX_SETS="${BACKUP_LEGACY_MAX_SETS:-3}"
 BACKUP_LOCAL_ENCRYPTION_REQUIRED="${BACKUP_LOCAL_ENCRYPTION_REQUIRED:-true}"
 BACKUP_SIGNED_MANIFEST_REQUIRED="${BACKUP_SIGNED_MANIFEST_REQUIRED:-true}"
 B2_REMOTE_NAME="${B2_REMOTE_NAME:-b2-backup}"
+if [ -n "${BACKUP_OFFSITE_MODE:-}" ]; then
+    RESOLVED_BACKUP_OFFSITE_MODE="$BACKUP_OFFSITE_MODE"
+elif [ -n "${B2_BUCKET:-}" ]; then
+    RESOLVED_BACKUP_OFFSITE_MODE=b2
+else
+    RESOLVED_BACKUP_OFFSITE_MODE=local-only
+fi
+case "$RESOLVED_BACKUP_OFFSITE_MODE" in
+    b2|owner-mac-pull|local-only) ;;
+    *) echo "❌ BACKUP_OFFSITE_MODE must be b2, owner-mac-pull, or local-only."; exit 2 ;;
+esac
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
 BACKUP_SET_ID="${BACKUP_KIND}_${DATE}"
 DB_BACKUP="${BACKUP_DIR}/db_${BACKUP_SET_ID}.dump"
@@ -61,14 +79,27 @@ LOCAL_SET_COMPLETE=false
 BACKUP_MARKER_TEMP=""
 
 if [ "${NODE_ENV:-}" = production ]; then
-    if [ -z "${B2_BUCKET:-}" ]; then
-        echo "❌ B2_BUCKET is required for production backups." >&2
-        exit 1
-    fi
-    if [ -z "${S3_ACCESS_KEY_ID:-}" ]; then
-        echo "❌ S3_ACCESS_KEY_ID is required to prove production backup credential isolation." >&2
-        exit 1
-    fi
+    case "$RESOLVED_BACKUP_OFFSITE_MODE" in
+        b2)
+            if [ -z "${B2_BUCKET:-}" ]; then
+                echo "❌ B2_BUCKET is required for b2 production backups." >&2
+                exit 1
+            fi
+            if [ -z "${S3_ACCESS_KEY_ID:-}" ]; then
+                echo "❌ S3_ACCESS_KEY_ID is required to prove production backup credential isolation." >&2
+                exit 1
+            fi
+            ;;
+        owner-mac-pull)
+            # The bucket identity remains configured so production startup can
+            # prove app/recovery separation. This mode, not an empty bucket
+            # string, is the hard provider-write boundary.
+            ;;
+        local-only)
+            echo "❌ Production backups require b2 or owner-mac-pull off-site mode." >&2
+            exit 1
+            ;;
+    esac
 fi
 
 require_positive_integer BACKUP_RETAIN_DAYS "$RETAIN_DAYS"
@@ -88,9 +119,60 @@ if ! command -v jq >/dev/null 2>&1; then
     exit 1
 fi
 
-if [ -n "${B2_BUCKET:-}" ]; then
+resolve_backup_source_sha() {
+    local requested_source_sha deployed_sha_path deployed_sha_owner
+    local deployed_sha_mode deployed_sha_nlink deployed_sha git_source_sha
+
+    requested_source_sha="${BACKUP_SOURCE_RELEASE_SHA:-}"
+    if [ -n "$requested_source_sha" ]; then
+        requested_source_sha=$(printf '%s' "$requested_source_sha" | tr '[:upper:]' '[:lower:]')
+        [[ "$requested_source_sha" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "❌ BACKUP_SOURCE_RELEASE_SHA must be a full 40-character SHA." >&2
+            return 1
+        }
+        deployed_sha_path="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}/deployed-sha"
+        if [ -L "$deployed_sha_path" ] || [ ! -s "$deployed_sha_path" ]; then
+            echo "❌ Explicit backup source SHA requires the deployed-release marker." >&2
+            return 1
+        fi
+        deployed_sha_owner=$(stat -c '%u' "$deployed_sha_path" 2>/dev/null || stat -f '%u' "$deployed_sha_path")
+        deployed_sha_mode=$(stat -c '%a' "$deployed_sha_path" 2>/dev/null || stat -f '%Lp' "$deployed_sha_path")
+        deployed_sha_nlink=$(stat -c '%h' "$deployed_sha_path" 2>/dev/null || stat -f '%l' "$deployed_sha_path")
+        if [ "$deployed_sha_owner" != "$(id -u)" ] || [ "$deployed_sha_mode" != 600 ] || [ "$deployed_sha_nlink" != 1 ]; then
+            echo "❌ Deployed-release marker ownership or mode is unsafe." >&2
+            return 1
+        fi
+        deployed_sha=$(tr -d '[:space:]' < "$deployed_sha_path")
+        if [ "$deployed_sha" != "$requested_source_sha" ]; then
+            echo "❌ Explicit backup source SHA does not match the deployed release." >&2
+            return 1
+        fi
+        printf '%s' "$requested_source_sha"
+        return
+    fi
+
+    git_source_sha=$(git -C "$PROJECT_DIR" rev-parse --verify 'HEAD^{commit}' 2>/dev/null || true)
+    git_source_sha=$(printf '%s' "$git_source_sha" | tr '[:upper:]' '[:lower:]')
+    if [[ "$git_source_sha" =~ ^[0-9a-f]{40}$ ]]; then
+        printf '%s' "$git_source_sha"
+        return
+    fi
+    if [ "${NODE_ENV:-}" = production ]; then
+        echo "❌ Production backup source SHA could not be established." >&2
+        return 1
+    fi
+    printf '0%.0s' {1..40}
+}
+
+if [ "$RESOLVED_BACKUP_OFFSITE_MODE" = b2 ]; then
     B2_REMOTE_RETAIN_DAYS="${B2_REMOTE_RETAIN_DAYS:-90}"
     require_positive_integer B2_REMOTE_RETAIN_DAYS "$B2_REMOTE_RETAIN_DAYS"
+    B2_ACCOUNT_STORAGE_BUDGET_BYTES="${B2_ACCOUNT_STORAGE_BUDGET_BYTES:-9500000000}"
+    require_positive_integer B2_ACCOUNT_STORAGE_BUDGET_BYTES "$B2_ACCOUNT_STORAGE_BUDGET_BYTES"
+    if [ "$B2_ACCOUNT_STORAGE_BUDGET_BYTES" -gt 10000000000 ]; then
+        echo "❌ B2_ACCOUNT_STORAGE_BUDGET_BYTES must not exceed the 10 GB free allowance."
+        exit 2
+    fi
     B2_HIDDEN_VERSION_GRACE_DAYS="${B2_HIDDEN_VERSION_GRACE_DAYS:-30}"
     require_positive_integer B2_HIDDEN_VERSION_GRACE_DAYS "$B2_HIDDEN_VERSION_GRACE_DAYS"
     if [ "$B2_HIDDEN_VERSION_GRACE_DAYS" -lt 7 ]; then
@@ -100,8 +182,9 @@ if [ -n "${B2_BUCKET:-}" ]; then
 fi
 
 if [ "$MODE" = verify-provider ]; then
-    if [ -z "${B2_BUCKET:-}" ] || [ -z "${S3_ACCESS_KEY_ID:-}" ]; then
-        echo "❌ --verify-provider requires B2_BUCKET and S3_ACCESS_KEY_ID." >&2
+    if [ "$RESOLVED_BACKUP_OFFSITE_MODE" != b2 ] \
+        || [ -z "${B2_BUCKET:-}" ] || [ -z "${S3_ACCESS_KEY_ID:-}" ]; then
+        echo "❌ --verify-provider requires b2 mode, B2_BUCKET, and S3_ACCESS_KEY_ID." >&2
         exit 1
     fi
     verify_b2_backup_provider_contract \
@@ -111,6 +194,17 @@ if [ "$MODE" = verify-provider ]; then
     echo "✅ Read-only B2 backup provider contract verified."
     exit 0
 fi
+
+# Bind the release being protected before any dump, archive, provider write,
+# or plaintext-producing operation. The read-only provider verifier above
+# does not create a backup set and therefore has no source-release identity.
+# During a source-first deploy bootstrap this may intentionally be the durable
+# deployed marker rather than Git HEAD.
+BACKUP_SOURCE_SHA=$(resolve_backup_source_sha)
+[[ "$BACKUP_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+    echo "❌ Backup source SHA is invalid." >&2
+    exit 1
+}
 
 cleanup_partial_backups() {
     rm -f -- "$DB_TEMP" "$UPLOADS_TEMP" "$GPG_DB_TEMP" "$GPG_UPLOADS_TEMP" \
@@ -142,13 +236,18 @@ if ! flock -n 8; then
 fi
 trap cleanup_partial_backups EXIT
 
-# Validate every cryptographic dependency before creating plaintext material.
-if ! command -v gpg >/dev/null 2>&1; then
-    echo "❌ Encrypted local backup requires gpg."
-    exit 1
-fi
+# Validate caller-controlled identities before consulting local tools, and
+# validate every cryptographic dependency before creating plaintext material.
 if [[ ! "${BACKUP_GPG_RECIPIENT:-}" =~ ^([A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]]; then
     echo "❌ BACKUP_GPG_RECIPIENT must be a pinned full GPG fingerprint."
+    exit 1
+fi
+if [[ ! "${BACKUP_SIGNING_FINGERPRINT:-}" =~ ^([A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]]; then
+    echo "❌ BACKUP_SIGNING_FINGERPRINT must be a pinned full GPG fingerprint."
+    exit 1
+fi
+if ! command -v gpg >/dev/null 2>&1; then
+    echo "❌ Encrypted local backup requires gpg."
     exit 1
 fi
 if ! BACKUP_ENCRYPTION_KEY_INFO=$(resolve_backup_encryption_recipient \
@@ -156,13 +255,9 @@ if ! BACKUP_ENCRYPTION_KEY_INFO=$(resolve_backup_encryption_recipient \
     echo "❌ BACKUP_GPG_RECIPIENT does not resolve to one pinned usable encryption subkey."
     exit 1
 fi
-IFS=$'\t' read -r BACKUP_ENCRYPTION_PRIMARY_FINGERPRINT BACKUP_ENCRYPTION_RECIPIENT_FINGERPRINT \
+IFS=$'\t' read -r _ BACKUP_ENCRYPTION_RECIPIENT_FINGERPRINT \
     <<< "$BACKUP_ENCRYPTION_KEY_INFO"
 unset BACKUP_ENCRYPTION_KEY_INFO
-if [[ ! "${BACKUP_SIGNING_FINGERPRINT:-}" =~ ^([A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$ ]]; then
-    echo "❌ BACKUP_SIGNING_FINGERPRINT must be a pinned full GPG fingerprint."
-    exit 1
-fi
 if ! gpg --batch --list-secret-keys "$BACKUP_SIGNING_FINGERPRINT" >/dev/null 2>&1; then
     echo "❌ BACKUP_SIGNING_FINGERPRINT does not resolve to an installed signing key."
     exit 1
@@ -234,7 +329,7 @@ prune_local_backup_sets \
 # Off-site storage is append-only from this host. Provider lifecycle performs
 # age-based hiding/deletion, and Object Lock protects the current recovery
 # window. This script contains no remote delete, purge, or cleanup operation.
-if [ -n "${B2_BUCKET:-}" ]; then
+if [ "$RESOLVED_BACKUP_OFFSITE_MODE" = b2 ]; then
     if ! command -v rclone >/dev/null 2>&1; then
         echo "❌ B2_BUCKET is set but rclone is not installed."
         exit 1
@@ -245,6 +340,14 @@ if [ -n "${B2_BUCKET:-}" ]; then
         "$B2_REMOTE_RETAIN_DAYS" "$B2_HIDDEN_VERSION_GRACE_DAYS" \
         "$RCLONE_CONTRACT_CONFIG" "${S3_ACCESS_KEY_ID:-}"; then
         echo "❌ Off-site upload refused: immutable provider policy is not verified."
+        exit 1
+    fi
+    if ! assert_b2_remote_storage_budget \
+        "$B2_REMOTE_NAME" "$B2_BUCKET" "$RCLONE_CONTRACT_CONFIG" \
+        "$B2_ACCOUNT_STORAGE_BUDGET_BYTES" \
+        "$DB_GPG_BACKUP" "$UPLOADS_GPG_BACKUP" \
+        "$MANIFEST_BACKUP" "$MANIFEST_SIGNATURE_BACKUP"; then
+        echo "❌ Off-site upload refused: zero-cost storage budget is exhausted." >&2
         exit 1
     fi
 
@@ -259,8 +362,10 @@ if [ -n "${B2_BUCKET:-}" ]; then
     command rclone --config "$RCLONE_CONTRACT_CONFIG" copyto "$MANIFEST_SIGNATURE_BACKUP" \
         "${B2_REMOTE_NAME}:${B2_BUCKET}/manifests/${MANIFEST_SIGNATURE_BACKUP##*/}" --progress
     echo "✅ Signed encrypted off-site set committed."
+elif [ "$RESOLVED_BACKUP_OFFSITE_MODE" = owner-mac-pull ]; then
+    echo "ℹ️  Encrypted signed set is ready for the owner Mac pull; no paid provider upload was attempted."
 else
-    echo "ℹ️  B2_BUCKET not set — off-site upload skipped (local-only backup)."
+    echo "ℹ️  Local-only backup complete; no off-site commitment is claimed."
 fi
 
 # Publish freshness only after the local set and any configured off-site commit
@@ -276,14 +381,27 @@ BACKUP_MARKER_TEMP=$(mktemp "${STATE_DIR}/.last-backup.XXXXXX")
 BACKUP_COMPLETED_EPOCH=$(date -u +%s)
 BACKUP_COMPLETED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 BACKUP_MANIFEST_HASH=$(_backup_manifest_sha256 "$MANIFEST_BACKUP")
+if [ "$RESOLVED_BACKUP_OFFSITE_MODE" = b2 ]; then
+    BACKUP_OFFSITE_COMMITTED=true
+    BACKUP_OFFSITE_PROVIDER=b2
+elif [ "$RESOLVED_BACKUP_OFFSITE_MODE" = owner-mac-pull ]; then
+    BACKUP_OFFSITE_COMMITTED=false
+    BACKUP_OFFSITE_PROVIDER=owner-mac-pull-pending
+else
+    BACKUP_OFFSITE_COMMITTED=false
+    BACKUP_OFFSITE_PROVIDER=local-only
+fi
 jq -cn \
     --arg setId "$BACKUP_SET_ID" \
     --arg kind "$BACKUP_KIND" \
     --arg completedAt "$BACKUP_COMPLETED_AT" \
     --arg manifestSha256 "$BACKUP_MANIFEST_HASH" \
+    --arg sourceSha "$BACKUP_SOURCE_SHA" \
+    --arg signingFingerprint "$(printf '%s' "$BACKUP_SIGNING_FINGERPRINT" | tr '[:lower:]' '[:upper:]')" \
+    --arg offsiteProvider "$BACKUP_OFFSITE_PROVIDER" \
     --argjson completedEpoch "$BACKUP_COMPLETED_EPOCH" \
-    --argjson offsite "$([ -n "${B2_BUCKET:-}" ] && echo true || echo false)" \
-    '{version:1,set_id:$setId,kind:$kind,completed_at:$completedAt,completed_epoch:$completedEpoch,offsite_committed:$offsite,manifest_sha256:$manifestSha256}' \
+    --argjson offsite "$BACKUP_OFFSITE_COMMITTED" \
+    '{version:2,set_id:$setId,kind:$kind,completed_at:$completedAt,completed_epoch:$completedEpoch,offsite_committed:$offsite,offsite_provider:$offsiteProvider,manifest_sha256:$manifestSha256,source_sha:$sourceSha,signing_fingerprint:$signingFingerprint}' \
     > "$BACKUP_MARKER_TEMP"
 chmod 600 "$BACKUP_MARKER_TEMP"
 mv -f -- "$BACKUP_MARKER_TEMP" "${STATE_DIR}/last-backup.json"

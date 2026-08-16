@@ -9,6 +9,16 @@ bootstrap_stat_mode() {
     stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"
 }
 
+bootstrap_sha256_stdin() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum | awk '{print $1}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 | awk '{print $1}'
+    else
+        return 1
+    fi
+}
+
 bootstrap_require_secure_directory() {
     local directory="$1"
     local expected_uid="$2"
@@ -137,7 +147,7 @@ bootstrap_validate_ssh_confirmation() {
     [[ "$now" =~ ^(0|[1-9][0-9]{0,11})$ ]] || return 1
     [[ "$expected_ssh_port" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$expected_ssh_port" -le 65535 ] || return 1
     [ -n "$expected_allowed_cidrs" ] || return 1
-    expected_allowed_cidrs_sha="$(printf '%s' "$expected_allowed_cidrs" | sha256sum | awk '{print $1}')"
+    expected_allowed_cidrs_sha="$(printf '%s' "$expected_allowed_cidrs" | bootstrap_sha256_stdin)"
     [[ "$expected_allowed_cidrs_sha" =~ ^[0-9a-f]{64}$ ]] || return 1
 
     challenge_parent="$(dirname "$challenge_file")"

@@ -32,6 +32,7 @@ import {
   WorkOrderCopilotError,
   resolveWorkOrderCopilotFacility,
 } from '../services/ai/workOrderCopilotService';
+import { requireAIRuntimeEnabled } from '../middleware/aiRuntimeAvailability';
 
 const router = Router();
 
@@ -57,7 +58,7 @@ function isSystemKbLanguage(value: unknown): value is SystemKbLanguage {
     && SYSTEM_KB_LANGUAGES.includes(value as SystemKbLanguage);
 }
 
-router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
+router.post('/chat', authenticate, requireAIRuntimeEnabled, requireRole('VIEWER'), aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
   try {
     const { message, chatbotType, facilityId, conversationId, language } = req.body;
 
@@ -138,7 +139,7 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRa
 // --- POST /work-order-copilot ---
 // This deliberately accepts no facilityId. The work order is fetched through
 // the tenant client first, then its facility is independently authorized.
-router.post('/work-order-copilot', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
+router.post('/work-order-copilot', authenticate, requireAIRuntimeEnabled, requireRole('VIEWER'), aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
   try {
     const { workOrderId, message } = req.body;
 
@@ -199,7 +200,7 @@ router.post('/work-order-copilot', authenticate, requireRole('VIEWER'), aiRateLi
 });
 
 // --- POST /chat/stream — SSE streaming variant of /chat (B-10) ---
-router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
+router.post('/chat/stream', authenticate, requireAIRuntimeEnabled, requireRole('VIEWER'), aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
   const { message, chatbotType, facilityId, conversationId, language } = req.body;
 
   if (!message || typeof message !== 'string' || message.length > 4000) {
@@ -331,7 +332,7 @@ router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurs
 
 // --- POST /embed-document ---
 
-router.post('/embed-document', authenticate, requireRole('MANAGER'), aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
+router.post('/embed-document', authenticate, requireAIRuntimeEnabled, requireRole('MANAGER'), aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
   try {
     const { documentId } = req.body;
 
@@ -384,6 +385,13 @@ router.post('/embed-document', authenticate, requireRole('MANAGER'), aiRateLimit
       actorId: req.user!.id,
     });
     if (queueResult.kind === 'blocked') {
+      if (queueResult.errorCode === 'AI_RUNTIME_DISABLED') {
+        return res.status(503).json({
+          error: {
+            code: 'AI_RUNTIME_DISABLED',
+            message: 'AI services are not enabled for this deployment',
+          }});
+      }
       return res.status(409).json({
         error: {
           code: 'DOCUMENT_MALWARE_SCAN_REQUIRED',
@@ -487,7 +495,7 @@ router.delete('/conversations/:id', authenticate, async (req: Request, res: Resp
 });
 
 // --- GET /status — provider-aware health check ---
-router.get('/status', authenticate, aiStatusRateLimit, async (_req: Request, res: Response) => {
+router.get('/status', authenticate, requireAIRuntimeEnabled, aiStatusRateLimit, async (_req: Request, res: Response) => {
   try {
     const health = await checkChatHealth();
     res.json({
