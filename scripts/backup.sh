@@ -120,8 +120,7 @@ if ! command -v jq >/dev/null 2>&1; then
 fi
 
 resolve_backup_source_sha() {
-    local requested_source_sha deployed_sha_path deployed_sha_owner
-    local deployed_sha_mode deployed_sha_nlink deployed_sha git_source_sha
+    local requested_source_sha deployed_sha git_source_sha
 
     requested_source_sha="${BACKUP_SOURCE_RELEASE_SHA:-}"
     if [ -n "$requested_source_sha" ]; then
@@ -130,24 +129,20 @@ resolve_backup_source_sha() {
             echo "❌ BACKUP_SOURCE_RELEASE_SHA must be a full 40-character SHA." >&2
             return 1
         }
-        deployed_sha_path="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}/deployed-sha"
-        if [ -L "$deployed_sha_path" ] || [ ! -s "$deployed_sha_path" ]; then
-            echo "❌ Explicit backup source SHA requires the deployed-release marker." >&2
-            return 1
-        fi
-        deployed_sha_owner=$(stat -c '%u' "$deployed_sha_path" 2>/dev/null || stat -f '%u' "$deployed_sha_path")
-        deployed_sha_mode=$(stat -c '%a' "$deployed_sha_path" 2>/dev/null || stat -f '%Lp' "$deployed_sha_path")
-        deployed_sha_nlink=$(stat -c '%h' "$deployed_sha_path" 2>/dev/null || stat -f '%l' "$deployed_sha_path")
-        if [ "$deployed_sha_owner" != "$(id -u)" ] || [ "$deployed_sha_mode" != 600 ] || [ "$deployed_sha_nlink" != 1 ]; then
-            echo "❌ Deployed-release marker ownership or mode is unsafe." >&2
-            return 1
-        fi
-        deployed_sha=$(tr -d '[:space:]' < "$deployed_sha_path")
+        deployed_sha=$(read_deployed_source_sha "Explicit backup source SHA") || return 1
         if [ "$deployed_sha" != "$requested_source_sha" ]; then
             echo "❌ Explicit backup source SHA does not match the deployed release." >&2
             return 1
         fi
         printf '%s' "$requested_source_sha"
+        return
+    fi
+
+    # A source-first deploy advances Git HEAD before the runtime release marker.
+    # Production backups protect the durable running release, never a candidate
+    # checkout that has not passed health and commit gates yet.
+    if [ "${NODE_ENV:-}" = production ]; then
+        read_deployed_source_sha "Production backup"
         return
     fi
 
@@ -157,11 +152,31 @@ resolve_backup_source_sha() {
         printf '%s' "$git_source_sha"
         return
     fi
-    if [ "${NODE_ENV:-}" = production ]; then
-        echo "❌ Production backup source SHA could not be established." >&2
+    printf '0%.0s' {1..40}
+}
+
+read_deployed_source_sha() {
+    local label="$1"
+    local deployed_sha_path deployed_sha_owner deployed_sha_mode deployed_sha_nlink deployed_sha
+
+    deployed_sha_path="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}/deployed-sha"
+    if [ -L "$deployed_sha_path" ] || [ ! -s "$deployed_sha_path" ]; then
+        echo "❌ ${label} requires the deployed-release marker." >&2
         return 1
     fi
-    printf '0%.0s' {1..40}
+    deployed_sha_owner=$(stat -c '%u' "$deployed_sha_path" 2>/dev/null || stat -f '%u' "$deployed_sha_path")
+    deployed_sha_mode=$(stat -c '%a' "$deployed_sha_path" 2>/dev/null || stat -f '%Lp' "$deployed_sha_path")
+    deployed_sha_nlink=$(stat -c '%h' "$deployed_sha_path" 2>/dev/null || stat -f '%l' "$deployed_sha_path")
+    if [ "$deployed_sha_owner" != "$(id -u)" ] || [ "$deployed_sha_mode" != 600 ] || [ "$deployed_sha_nlink" != 1 ]; then
+        echo "❌ Deployed-release marker ownership or mode is unsafe." >&2
+        return 1
+    fi
+    deployed_sha=$(tr -d '[:space:]' < "$deployed_sha_path")
+    if [[ ! "$deployed_sha" =~ ^[0-9a-f]{40}$ ]]; then
+        echo "❌ Deployed-release marker is invalid." >&2
+        return 1
+    fi
+    printf '%s' "$deployed_sha"
 }
 
 if [ "$RESOLVED_BACKUP_OFFSITE_MODE" = b2 ]; then
@@ -200,6 +215,19 @@ fi
 # does not create a backup set and therefore has no source-release identity.
 # During a source-first deploy bootstrap this may intentionally be the durable
 # deployed marker rather than Git HEAD.
+if ! command -v flock >/dev/null 2>&1; then
+    echo "❌ flock is required for concurrency-safe backups."
+    exit 1
+fi
+if [ "$BACKUP_KIND" = scheduled ]; then
+    # Hold the same lock as deploy for the entire scheduled backup. A cron run
+    # must neither overtake a deploy nor replace its verified predeploy marker.
+    exec 9>"/tmp/neryth-deploy.lock"
+    if ! flock -n 9; then
+        echo "ℹ️  Scheduled backup skipped because a Neryth deploy is active."
+        exit 0
+    fi
+fi
 BACKUP_SOURCE_SHA=$(resolve_backup_source_sha)
 [[ "$BACKUP_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || {
     echo "❌ Backup source SHA is invalid." >&2
@@ -225,10 +253,6 @@ chmod 700 "${BACKUP_DIR}"
 # Repair those files before creating or uploading another backup.
 find "${BACKUP_DIR}" -maxdepth 1 -type f -exec chmod 600 {} +
 
-if ! command -v flock >/dev/null 2>&1; then
-    echo "❌ flock is required for concurrency-safe backups."
-    exit 1
-fi
 exec 8>"${BACKUP_DIR}/.backup.lock"
 if ! flock -n 8; then
     echo "❌ Another Neryth backup is already running."

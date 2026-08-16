@@ -470,11 +470,15 @@ test('production owner Mac mode creates a signed encrypted set without any paid 
   const rcloneMarker = path.join(harness.projectDirectory, 'rclone-was-called');
   const fingerprint = 'A'.repeat(40);
   const sourceSha = 'c'.repeat(40);
+  const candidateSha = 'f'.repeat(40);
+  const stateDirectory = path.join(harness.projectDirectory, '.local/state/neryth');
 
   try {
+    fs.mkdirSync(stateDirectory, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(stateDirectory, 'deployed-sha'), `${sourceSha}\n`, { mode: 0o600 });
     installSuccessfulLocalBackupCommands(harness.fakeBinDirectory, dockerMarker);
     installFakeBackupGpg(harness.fakeBinDirectory, fingerprint);
-    writeExecutable(path.join(harness.fakeBinDirectory, 'git'), `#!/bin/bash\nprintf '%s\\n' '${sourceSha}'\n`);
+    writeExecutable(path.join(harness.fakeBinDirectory, 'git'), `#!/bin/bash\nprintf '%s\\n' '${candidateSha}'\n`);
     writeExecutable(path.join(harness.fakeBinDirectory, 'rclone'), `#!/bin/bash\ntouch "${rcloneMarker}"\nexit 97\n`);
 
     const result = spawnSync('bash', [harness.harnessBackupScript], {
@@ -512,6 +516,31 @@ test('production owner Mac mode creates a signed encrypted set without any paid 
       sourceSha,
       signingFingerprint: fingerprint,
     });
+  } finally {
+    fs.rmSync(harness.projectDirectory, { force: true, recursive: true });
+  }
+});
+
+test('scheduled backup skips before storage work while a deploy owns the shared lock', () => {
+  const harness = createBackupHarness('neryth-backup-deploy-lock-');
+  const dockerMarker = path.join(harness.projectDirectory, 'docker-was-called');
+
+  try {
+    installSuccessfulLocalBackupCommands(harness.fakeBinDirectory, dockerMarker);
+    writeExecutable(path.join(harness.fakeBinDirectory, 'flock'), '#!/bin/bash\nexit 1\n');
+    const result = spawnSync('bash', [harness.harnessBackupScript], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        BACKUP_KIND: 'scheduled',
+        PATH: `${harness.fakeBinDirectory}:${process.env.PATH}`,
+      },
+    });
+
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, /Scheduled backup skipped because a Neryth deploy is active/);
+    assert.equal(fs.existsSync(dockerMarker), false);
+    assert.equal(fs.existsSync(path.join(harness.projectDirectory, 'backups')), false);
   } finally {
     fs.rmSync(harness.projectDirectory, { force: true, recursive: true });
   }
