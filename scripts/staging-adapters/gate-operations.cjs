@@ -104,6 +104,7 @@ function validateSendGridIdentity(context, responses) {
   const identity = context.target.externalProviders.mail;
   const parent = responseJson(responses.parent, 'SendGrid parent username');
   const subusers = responseJson(responses.subuser, 'SendGrid subuser');
+  const verifiedSenders = responseJson(responses.verifiedSenders, 'SendGrid verified senders');
   const webhook = responseJson(responses.webhook, 'SendGrid signed event webhook');
   const settings = responseJson(responses.settings, 'SendGrid event webhook settings');
   const capability = context.executionConfig.gateCapabilities.providerOutage;
@@ -112,6 +113,17 @@ function validateSendGridIdentity(context, responses) {
   invariant(Array.isArray(subusers) && subusers.length === 1
     && subusers[0]?.username === identity.subuser && subusers[0]?.id === identity.subuserId,
   'SendGrid subuser readback was not the single bound staging identity');
+  invariant(hasExactKeys(verifiedSenders, ['results']) && Array.isArray(verifiedSenders.results),
+    'SendGrid verified sender readback schema is invalid');
+  const matchingSenders = verifiedSenders.results.filter((sender) => (
+    sender && sender.from_email === identity.senderAddress
+  ));
+  invariant(matchingSenders.length === 1
+    && Number.isSafeInteger(matchingSenders[0].id) && matchingSenders[0].id > 0
+    && typeof matchingSenders[0].nickname === 'string' && matchingSenders[0].nickname.length > 0
+    && typeof matchingSenders[0].from_name === 'string' && matchingSenders[0].from_name.length > 0
+    && matchingSenders[0].verified === true && matchingSenders[0].locked === false,
+  'SendGrid verified sender readback did not prove the exact bound staging sender identity');
   invariant(webhook?.id === capability.sendgridWebhookId
     && typeof webhook?.public_key === 'string'
     && sha256(Buffer.from(webhook.public_key, 'utf8')) === identity.eventWebhookPublicKeySha256,
@@ -129,6 +141,7 @@ function validateSendGridIdentity(context, responses) {
   return Object.freeze({
     parentSha256: sha256(canonicalBytes(parent)),
     subuserSha256: sha256(canonicalBytes(subusers[0])),
+    verifiedSenderSha256: sha256(canonicalBytes(matchingSenders[0])),
     webhookSha256: sha256(canonicalBytes(webhook)),
     settingsSha256: sha256(canonicalBytes(settings)),
   });
@@ -192,19 +205,79 @@ function runTool(executable, args, timeoutMs = 30_000) {
   return { stdout: result.stdout, stderr: result.stderr };
 }
 
+const COLIMA_INFO_FORMAT = [
+  '{{json .Name}}', '{{json .DockerRootDir}}', '{{json .Driver}}',
+  '{{json .OperatingSystem}}', '{{json .OSType}}', '{{json .Architecture}}',
+  '{{.NCPU}}', '{{.MemTotal}}', '{{json .ServerVersion}}',
+].join('\n');
+
+function deriveColimaVmIdentitySha256(context, run = runTool) {
+  const isolation = context.manifest?.runtime?.isolation;
+  const docker = context.manifest?.runtime?.tools?.docker?.path;
+  invariant(isolation?.provider === 'colima'
+    && isolation.profile === 'neryth-staging'
+    && isolation.dockerContext === 'colima-neryth-staging'
+    && typeof docker === 'string' && docker.length > 0,
+  'Colima VM identity requires the exact bound staging profile, context and Docker CLI');
+  const prefix = ['--context', isolation.dockerContext];
+  const endpointOutput = run(docker, [
+    ...prefix, 'context', 'inspect', '--format', '{{.Endpoints.docker.Host}}', isolation.dockerContext,
+  ]).stdout;
+  invariant(typeof endpointOutput === 'string' && endpointOutput.endsWith('\n')
+    && !endpointOutput.slice(0, -1).includes('\n'),
+  'Colima Docker endpoint readback was not one exact line');
+  const endpoint = endpointOutput.slice(0, -1);
+  const expectedSuffix = `/.colima/${isolation.profile}/docker.sock`;
+  invariant(endpoint.startsWith('unix:///') && endpoint.endsWith(expectedSuffix)
+    && !endpoint.includes('/../') && !endpoint.includes('/./'),
+  'Colima Docker endpoint readback did not match the exact staging profile socket');
+  const infoOutput = run(docker, [...prefix, 'info', '--format', COLIMA_INFO_FORMAT]).stdout;
+  invariant(typeof infoOutput === 'string' && infoOutput.endsWith('\n'),
+    'Colima Docker info readback is invalid');
+  const fields = infoOutput.slice(0, -1).split('\n');
+  invariant(fields.length === 9, 'Colima Docker info readback did not use the exact fixed schema');
+  let name; let dockerRootDir; let driver; let operatingSystem; let osType; let architecture; let serverVersion;
+  try {
+    [name, dockerRootDir, driver, operatingSystem, osType, architecture] = fields.slice(0, 6).map(JSON.parse);
+    serverVersion = JSON.parse(fields[8]);
+  } catch { throw new GuardError('Colima Docker info string fields are not canonical JSON scalars'); }
+  const ncpu = Number(fields[6]);
+  const memTotal = Number(fields[7]);
+  invariant([name, dockerRootDir, driver, operatingSystem, osType, architecture, serverVersion]
+    .every((value) => typeof value === 'string' && value.length > 0 && /^[\x20-\x7e]+$/.test(value))
+    && dockerRootDir.startsWith('/') && osType === 'linux'
+    && ['aarch64', 'arm64', 'x86_64', 'amd64'].includes(architecture)
+    && /^[1-9][0-9]*$/.test(fields[6]) && ncpu <= 256
+    && /^[1-9][0-9]*$/.test(fields[7]) && Number.isSafeInteger(memTotal),
+  'Colima Docker info readback failed the exact live VM bounds');
+  return sha256(canonicalBytes({
+    schemaVersion: 1,
+    provider: isolation.provider,
+    profile: isolation.profile,
+    dockerContext: isolation.dockerContext,
+    endpoint,
+    server: {
+      name, dockerRootDir, driver, operatingSystem, osType, architecture,
+      ncpu, memTotal, serverVersion,
+    },
+  }));
+}
+
 function exactGatePlan(context) {
   const { definition, applicationConfig, executionConfig, infrastructure, manifest, target } = context;
   const dockerContext = manifest.runtime.isolation.dockerContext;
   const project = target.composeProject;
   const common = { gate: definition.slug, runId: context.args.runId, sourceSha: context.args.sourceSha };
   const capability = executionConfig.gateCapabilities[definition.key];
-  const providerApi = buildProviderApiPlan(target);
+  const providerApi = buildProviderApiPlan(
+    target, executionConfig.gateCapabilities.cloudflareWaf.zoneId,
+  );
   const cloudflareApi = definition.slug === 'cloudflare-waf' ? Object.freeze({
     ...providerApi.cloudflare,
     tunnel: `https://api.cloudflare.com/client/v4/accounts/${target.cloudflareAccountId}/cfd_tunnel/${capability.tunnelId}`,
     tunnelConfiguration: `https://api.cloudflare.com/client/v4/accounts/${target.cloudflareAccountId}/cfd_tunnel/${capability.tunnelId}/configurations`,
     dnsRecord: `https://api.cloudflare.com/client/v4/zones/${capability.zoneId}/dns_records/${capability.dnsRecordId}`,
-    ruleset: `https://api.cloudflare.com/client/v4/zones/${capability.zoneId}/rulesets/${capability.rulesetId}`,
+    ruleset: `${providerApi.cloudflare.rulesetBase}/${capability.rulesetId}`,
   }) : providerApi.cloudflare;
   const plans = {
     'backup-restore': { ...common, protocol: 'postgres-backup-restore-v2', capability, database: applicationConfig.database, container: `${project}-postgres` },
@@ -221,16 +294,20 @@ function exactGatePlan(context) {
 
 async function preflightProviderIdentity(context, dependencies = {}) {
   const apiRequest = dependencies.request || request;
-  const api = buildProviderApiPlan(context.target);
+  const api = buildProviderApiPlan(
+    context.target, context.executionConfig.gateCapabilities.cloudflareWaf.zoneId,
+  );
   if (context.definition.slug === 'provider-outage') {
     const mail = context.credentials.sendgridControlPlaneCredential.secret;
     const aiAdmin = context.credentials.openaiAdminReadCredential.secret;
     const aiProject = context.credentials.openaiProjectServiceAccountCredential.secret;
     const r2Head = signedR2Head(context, dependencies.now?.() || new Date());
     const subuserHeaders = { authorization: bearer(mail), 'on-behalf-of': context.target.externalProviders.mail.subuser };
-    const [sendgridAccount, sendgridSubuser, sendgridWebhook, sendgridSettings, openAiProject, openAiModels, r2Bucket] = await Promise.all([
+    const [sendgridAccount, sendgridSubuser, sendgridVerifiedSenders, sendgridWebhook,
+      sendgridSettings, openAiProject, openAiModels, r2Bucket] = await Promise.all([
       apiRequest(api.sendgrid.username, { headers: { authorization: bearer(mail) } }),
       apiRequest(api.sendgrid.subusers, { headers: { authorization: bearer(mail) } }),
+      apiRequest(api.sendgrid.verifiedSenders, { headers: subuserHeaders }),
       apiRequest(`${api.sendgrid.eventWebhookBase}/${context.executionConfig.gateCapabilities.providerOutage.sendgridWebhookId}`, { headers: subuserHeaders }),
       apiRequest(`${api.sendgrid.eventWebhookSettingsBase}/${context.executionConfig.gateCapabilities.providerOutage.sendgridWebhookId}`, { headers: subuserHeaders }),
       apiRequest(api.openai.project, { headers: { authorization: bearer(aiAdmin) } }),
@@ -242,7 +319,7 @@ async function preflightProviderIdentity(context, dependencies = {}) {
     ]);
     const mailIdentity = validateSendGridIdentity(context, {
       parent: sendgridAccount, subuser: sendgridSubuser, webhook: sendgridWebhook,
-      settings: sendgridSettings,
+      verifiedSenders: sendgridVerifiedSenders, settings: sendgridSettings,
     });
     const aiProjectIdentitySha256 = validateOpenAiProject(context, openAiProject);
     const aiModelAvailabilitySha256 = validateOpenAiIdentity(context, openAiModels);
@@ -347,19 +424,29 @@ async function preflightProviderIdentity(context, dependencies = {}) {
 
 async function productionPreflight(gate, context, dependencies = {}) {
   invariant(gate === context.definition.slug, 'gate preflight identity mismatch');
-  const docker = context.manifest.runtime.tools.docker.path;
-  const dockerContext = context.manifest.runtime.isolation.dockerContext;
   const run = dependencies.runTool || runTool;
-  const readback = run(docker, ['--context', dockerContext, 'context', 'inspect', dockerContext]);
-  if (!readback.stdout.includes(dockerContext)) throw new BlockedExternalInputError('exact Colima Docker context was not observed');
+  const vmIdentitySha256 = deriveColimaVmIdentitySha256(context, run);
+  invariant(vmIdentitySha256 === context.manifest.runtime.isolation.vmIdentitySha256,
+    'live Colima VM identity did not match the bound rehearsal identity');
   const providerIdentity = ['provider-outage', 'sentry', 'cloudflare-waf'].includes(gate)
     ? await preflightProviderIdentity(context, dependencies) : {};
-  return { ready: true, planSha256: sha256(canonicalBytes(exactGatePlan(context))), providerIdentity };
+  return {
+    ready: true,
+    planSha256: sha256(canonicalBytes(exactGatePlan(context))),
+    vmIdentitySha256,
+    providerIdentity,
+  };
 }
 
 async function productionExecute(gate, context, readiness, dependencies = {}) {
   const plan = exactGatePlan(context);
   invariant(readiness?.planSha256 === sha256(canonicalBytes(plan)), `${gate} preflight plan binding changed before execute`);
+  const liveVmIdentitySha256 = deriveColimaVmIdentitySha256(
+    context, dependencies.runTool || runTool,
+  );
+  invariant(readiness?.vmIdentitySha256 === context.manifest.runtime.isolation.vmIdentitySha256
+    && liveVmIdentitySha256 === readiness.vmIdentitySha256,
+  `${gate} Colima VM identity changed between preflight and execute`);
   const executor = dependencies.semanticExecutor || require('./semantic-executor.cjs').executeGate;
   const result = await executor(plan, context, readiness, dependencies);
   if (!result || result.status !== 'PASS') throw new GuardError(`${gate} semantic executor did not produce verified PASS readbacks`);
@@ -377,6 +464,7 @@ module.exports = {
   bearer,
   buildProviderApiPlan,
   createProductionDriver,
+  deriveColimaVmIdentitySha256,
   exactGatePlan,
   headerValue,
   preflightProviderIdentity,

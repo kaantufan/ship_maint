@@ -207,6 +207,7 @@ function fixture(t, options = {}) {
         .replace("NODE_BIN='/opt/neryth/bin/node-22.13.0'", `NODE_BIN='${nodeCandidate}'`)
         .replace("NODE_DIGEST_FILE='/opt/neryth/bin/node-22.13.0.sha256'", `NODE_DIGEST_FILE='${nodeDigestFile}'`)
         .replace("TRUSTED_STAGING_ENGINE_ROOT='/opt/neryth/staging-gate'", `TRUSTED_STAGING_ENGINE_ROOT='${scripts}'`)
+        .replace("TRUSTED_STAGING_SOURCE_ROOT='/opt/neryth/source'", `TRUSTED_STAGING_SOURCE_ROOT='${repo}'`)
         .replace('NODE_OWNER_UID=0', `NODE_OWNER_UID=${process.getuid()}`));
     }
     if (relative === 'scripts/lib/staging-adapter-runtime.cjs') {
@@ -288,6 +289,13 @@ function fixture(t, options = {}) {
     clamav: `sha256:${'f'.repeat(64)}`,
     faultProxy: `sha256:${'1'.repeat(64)}`,
   };
+  const imageProvenanceReceiptPath = path.join(external, 'image-provenance.json');
+  const imageProvenanceReceipt = writeCanonical(imageProvenanceReceiptPath, {
+    schemaVersion: 2, scope: 'neryth-staging-image-provenance', sourceSha: expectedSha,
+  });
+  const imageProvenanceSignaturePath = path.join(external, 'image-provenance.json.sig');
+  fs.writeFileSync(imageProvenanceSignaturePath, 'fixture image provenance signature\n', { mode: 0o600 });
+  fs.chmodSync(imageProvenanceSignaturePath, 0o600);
   const definitionsDigest = `sha256:${definitionsArtifactSha256}`;
   const definitions = writeCanonical(definitionsManifestPath, {
     schemaVersion: 1,
@@ -307,7 +315,7 @@ function fixture(t, options = {}) {
     mapsExcludedFromImage: true,
   });
   const image = writeCanonical(imageManifestPath, {
-    schemaVersion: 2,
+    schemaVersion: 3,
     sourceSha: expectedSha,
     images: imageDigests,
     definitions: { manifestPath: definitionsManifestPath, manifestSha256: definitions.sha256 },
@@ -316,6 +324,12 @@ function fixture(t, options = {}) {
       sourceSha: '0'.repeat(40),
       capturedAt: '2026-08-14T00:00:00Z',
       images: Object.fromEntries(Object.keys(imageDigests).map((key, index) => [key, `sha256:${String(index + 5).repeat(64).slice(0, 64)}`])),
+    },
+    provenance: {
+      receiptPath: imageProvenanceReceiptPath,
+      receiptSha256: imageProvenanceReceipt.sha256,
+      signaturePath: imageProvenanceSignaturePath,
+      signatureSha256: sha256(fs.readFileSync(imageProvenanceSignaturePath)),
     },
   });
   const callLog = path.join(external, 'adapter-calls.log');

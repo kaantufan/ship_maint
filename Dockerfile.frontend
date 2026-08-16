@@ -2,7 +2,7 @@
 # Output structure:
 #   /srv/landing/   → landing.html + img/  (served at neryth.com)
 #   /srv/app/       → React SPA dist/      (served at app.neryth.com)
-FROM node:22-alpine AS builder
+FROM node:22.13.0-alpine@sha256:f2dc6eea95f787e25f173ba9904c9d0647ab2506178c7b5b7c5a3d02bc4af145 AS builder
 
 WORKDIR /app
 
@@ -44,7 +44,7 @@ RUN npm run build
 # Caddy with Cloudflare DNS plugin (for DNS-01 challenge)
 # Required because Cloudflare proxy (orange cloud) breaks HTTP-01.
 # ============================================
-FROM caddy:2-builder AS caddy-builder
+FROM caddy:2.11.4-builder@sha256:c7ae80243a530d532d20062d56d6198b3ab161eb6971d28716ef7ec55599fea4 AS caddy-builder
 
 RUN xcaddy build \
     --with github.com/caddy-dns/cloudflare
@@ -52,7 +52,7 @@ RUN xcaddy build \
 # ============================================
 # Production image — Caddy serves landing + SPA
 # ============================================
-FROM caddy:2-alpine
+FROM caddy:2.11.4-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648
 
 ARG NERYTH_RELEASE_SHA=""
 LABEL org.opencontainers.image.revision=$NERYTH_RELEASE_SHA

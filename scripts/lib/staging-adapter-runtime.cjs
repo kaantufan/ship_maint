@@ -1487,7 +1487,70 @@ function buildReceipt({ contract, evidence, cleanupEvidence, startedAt, complete
   return Object.freeze({ value: receipt, bytes });
 }
 
-function signReceiptBytes(bytes, signingBinding, sshKeygenBinding) {
+function verifyReceiptSignatureBytes(bytes, signature, signingBinding, sshKeygenBinding, {
+  allowedSignersBinding,
+  signerIdentity,
+  verificationDirectory,
+} = {}) {
+  invariant(allowedSignersBinding && typeof signerIdentity === 'string'
+    && typeof verificationDirectory === 'string',
+  'receipt signature verification requires the bound trust root, identity and private directory');
+  assertPrivateDirectory(verificationDirectory, 'receipt signature verification directory');
+  const keygen = assertTrustedSigningKey(signingBinding, sshKeygenBinding);
+  reattestBoundFile(allowedSignersBinding);
+  const publicKeyResult = spawnSync(keygen, ['-y', '-f', signingBinding.path], {
+    encoding: 'utf8',
+    env: { ...MINIMAL_ENVIRONMENT },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 5_000,
+  });
+  invariant(!publicKeyResult.error && publicKeyResult.status === 0
+    && /^ssh-ed25519 [A-Za-z0-9+/]+={0,2}(?: [^\r\n]+)?\n?$/.test(publicKeyResult.stdout),
+  'bound staging receipt signing key public identity is unavailable');
+  reattestBoundFile(sshKeygenBinding);
+  reattestBoundFile(signingBinding);
+  reattestBoundFile(allowedSignersBinding);
+
+  const nonce = randomBytes(16).toString('hex');
+  const exactSigner = writeExclusivePrivateFile(
+    path.join(verificationDirectory, `.receipt-exact-signer-${nonce}`),
+    Buffer.from(`${signerIdentity} ${publicKeyResult.stdout.trim()}\n`, 'ascii'),
+    'exact receipt signer verification file',
+  );
+  const signatureFile = writeExclusivePrivateFile(
+    path.join(verificationDirectory, `.receipt-signature-${nonce}`),
+    signature,
+    'receipt signature verification file',
+  );
+  try {
+    for (const allowedSigners of [exactSigner, allowedSignersBinding]) {
+      reattestBoundFile(sshKeygenBinding);
+      reattestBoundFile(signingBinding);
+      reattestBoundFile(allowedSigners);
+      reattestBoundFile(signatureFile);
+      const verified = spawnSync(keygen, [
+        '-Y', 'verify', '-f', allowedSigners.path, '-I', signerIdentity,
+        '-n', 'neryth-staging-gate', '-s', signatureFile.path,
+      ], {
+        input: bytes,
+        encoding: 'buffer',
+        env: { ...MINIMAL_ENVIRONMENT },
+        stdio: ['pipe', 'pipe', 'pipe'],
+        timeout: 10_000,
+      });
+      invariant(!verified.error && verified.status === 0,
+        'detached staging receipt signature does not match its exact bound signer and trust root');
+    }
+    reattestBoundFile(sshKeygenBinding);
+    reattestBoundFile(signingBinding);
+    reattestBoundFile(allowedSignersBinding);
+  } finally {
+    removeBoundPrivateFile(signatureFile, 'receipt signature verification file');
+    removeBoundPrivateFile(exactSigner, 'exact receipt signer verification file');
+  }
+}
+
+function signReceiptBytes(bytes, signingBinding, sshKeygenBinding, verification) {
   const keygen = assertTrustedSigningKey(signingBinding, sshKeygenBinding);
   reattestBoundFile(sshKeygenBinding);
   const result = spawnSync(keygen, ['-Y', 'sign', '-f', signingBinding.path, '-n', 'neryth-staging-gate'], {
@@ -1502,7 +1565,11 @@ function signReceiptBytes(bytes, signingBinding, sshKeygenBinding) {
   }
   reattestBoundFile(sshKeygenBinding);
   reattestBoundFile(signingBinding);
-  return Buffer.from(result.stdout);
+  const signature = Buffer.from(result.stdout);
+  if (verification) {
+    verifyReceiptSignatureBytes(bytes, signature, signingBinding, sshKeygenBinding, verification);
+  }
+  return signature;
 }
 
 function rollbackOwnedOutput(binding, label) {
@@ -1677,7 +1744,11 @@ async function executeRun(options) {
   const completedAt = wholeSecondUtc();
   const receipt = buildReceipt({ contract, evidence, cleanupEvidence, startedAt, completedAt });
   assertNotInterrupted();
-  const signature = signReceiptBytes(receipt.bytes, contract.signing, contract.runtime.tools.sshKeygen);
+  const signature = signReceiptBytes(receipt.bytes, contract.signing, contract.runtime.tools.sshKeygen, {
+    allowedSignersBinding: contract.signing.allowedSigners,
+    signerIdentity: contract.manifest.value.signing.signerIdentity,
+    verificationDirectory: path.dirname(receiptPath),
+  });
   reattestFinalInputs(contract, evidence, cleanupEvidence);
   assertGitState(options.projectRoot, options.expectedSha, contract.runtime.tools.git);
   assertNotInterrupted();
@@ -1787,6 +1858,7 @@ module.exports = {
   requestInterruption,
   raceAdapterWithConnector,
   signReceiptBytes,
+  verifyReceiptSignatureBytes,
   spawnAdapter,
   validateAdapterEvidence,
   validateCleanupEvidence,

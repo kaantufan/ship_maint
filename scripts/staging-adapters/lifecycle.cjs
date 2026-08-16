@@ -10,7 +10,9 @@ const {
   CREDENTIAL_ROLE_KEYS,
   GATE_DEFINITIONS,
   GuardError,
+  PRODUCTION_CREDENTIAL_POLICY_PATH,
   canonicalBytes,
+  deterministicFixtureId,
   hasExactKeys,
   invariant,
   parseCanonicalJson,
@@ -33,6 +35,7 @@ const {
 } = require('../lib/staging-transaction-journal.cjs');
 const { buildCompositionPlan, runBoundCommand } = require('./composition.cjs');
 const { buildProviderApiPlan } = require('./adapter-core.cjs');
+const { deriveColimaVmIdentitySha256 } = require('./gate-operations.cjs');
 const { providerDatabase, request: boundedRequest } = require('./direct-gates.cjs');
 const {
   assertOwnedSentryRelease,
@@ -121,7 +124,10 @@ function loadLifecycleContext(args) {
   invariant(definitionsArtifact.sha256 === definitionsManifest.definitionsArtifactSha256,
     'lifecycle definitions artifact hash changed');
   const policyBinding = readBoundFile(manifest.credentialPolicy.path, {
-    label: 'lifecycle credential policy', maxBytes: 64 * 1024, mode: 0o600,
+    label: 'lifecycle credential policy', maxBytes: 64 * 1024,
+    ...(manifest.credentialPolicy.path === PRODUCTION_CREDENTIAL_POLICY_PATH
+      ? { mode: 0o644, ownerUid: 0, ancestorOwnerUid: 0 }
+      : { mode: 0o600 }),
   });
   invariant(policyBinding.sha256 === manifest.credentialPolicy.sha256,
     'lifecycle credential policy hash changed');
@@ -243,6 +249,18 @@ function inventoryDigest(context, run = runBoundCommand) {
   ].map((args) => dockerCall(context, run, args).stdout
     .split('\n').filter(Boolean).sort());
   return sha256(canonicalBytes(readback));
+}
+
+function persistentInventoryDigest(context, run = runBoundCommand) {
+  const vmIdentitySha256 = deriveColimaVmIdentitySha256(context, run);
+  invariant(vmIdentitySha256 === context.manifest.runtime.isolation.vmIdentitySha256,
+    'live Colima VM identity changed from the bound rehearsal identity');
+  return sha256(canonicalBytes({
+    schemaVersion: 1,
+    persistentBaseline: context.executionConfig.persistentBaseline,
+    vmIdentitySha256,
+    dockerInventorySha256: inventoryDigest(context, run),
+  }));
 }
 
 function compositionResource(step) {
@@ -376,11 +394,47 @@ function runtimeFiles(context, correlationCurrent = context.credentials.rotation
   });
 }
 
-function fixtureSql(context) {
+function deriveScannerWriterPasswordHash(context, run = runBoundCommand) {
+  const secret = context.credentials.scannerWriterCredential.secret;
+  invariant(Buffer.isBuffer(secret) && secret.length >= 32 && secret.length <= 128
+    && /^[A-Za-z0-9]+$/.test(secret.toString('ascii')),
+  'scanner writer credential is invalid');
+  const script = 'const c=[];process.stdin.on("data",b=>c.push(b));process.stdin.on("end",async()=>{const b=require("bcryptjs");const p=Buffer.concat(c).toString("ascii");if(!/^[A-Za-z0-9]{32,128}$/.test(p))process.exit(2);const h=await b.hash(p,12);if(!await b.compare(p,h))process.exit(3);process.stdout.write(h+"\\n")}).on("error",()=>process.exit(1));';
+  const output = dockerCall(context, run, [
+    'container', 'exec', '--interactive', '--user', '1000:1000',
+    `${context.target.composeProject}-api`, 'node', '-e', script,
+  ], { input: secret }).stdout;
+  invariant(/^\$2[aby]\$12\$[./A-Za-z0-9]{53}\n$/.test(output)
+    && !output.includes(secret.toString('ascii')),
+  'scanner writer bcrypt derivation readback is invalid or leaked secret material');
+  return output.slice(0, -1);
+}
+
+function fixtureSql(context, scannerWriterPasswordHash) {
   const f = context.applicationConfig.fixtures;
   const a = context.applicationConfig.authorization;
   const marker = context.args.runId.replaceAll("'", "''");
-  return Buffer.from(`BEGIN;\nDO $$ BEGIN IF EXISTS (SELECT 1 FROM companies WHERE id='${f.companyId}') THEN RAISE EXCEPTION 'fixture collision'; END IF; END $$;\nINSERT INTO companies (id,name,subdomain,"createdAt","updatedAt") VALUES ('${f.companyId}','Neryth Staging ${marker}','neryth-staging-${sha256(Buffer.from(context.args.runId)).slice(0, 12)}',TIMESTAMPTZ '${a.createdAt}',TIMESTAMPTZ '${a.updatedAt}');\nINSERT INTO facilities (id,name,sector,"companyId","createdAt","updatedAt") VALUES ('${f.facilityId}','Staging Facility','MARITIME','${f.companyId}',TIMESTAMPTZ '${a.createdAt}',TIMESTAMPTZ '${a.updatedAt}');\nINSERT INTO users (id,email,"passwordHash",name,role,status,"isActive","securityVersion","emailVerified","onboardingCompleted","companyId","createdAt","updatedAt") VALUES ('${f.adminUserId}','${a.email}','${a.passwordHash}','Staging Gate Admin','ADMIN','APPROVED',true,1,true,true,'${f.companyId}',TIMESTAMPTZ '${a.createdAt}',TIMESTAMPTZ '${a.updatedAt}');\nINSERT INTO systems (id,name,"facilityId","companyId","createdAt","updatedAt") VALUES ('${f.systemId}','Staging System','${f.facilityId}','${f.companyId}',TIMESTAMPTZ '${a.createdAt}',TIMESTAMPTZ '${a.updatedAt}');\nINSERT INTO parts (id,name,"systemId","companyId","createdAt","updatedAt") VALUES ('${f.partId}','Staging Part','${f.systemId}','${f.companyId}',TIMESTAMPTZ '${a.createdAt}',TIMESTAMPTZ '${a.updatedAt}');\nINSERT INTO work_orders (id,"workOrderNumber",title,"facilityId","systemId","partId","createdById","companyId","createdAt","updatedAt") VALUES ('${f.workOrderId}','STAGING-${sha256(Buffer.from(marker)).slice(0, 12)}','Staging Work Order','${f.facilityId}','${f.systemId}','${f.partId}','${f.adminUserId}','${f.companyId}',TIMESTAMPTZ '${a.createdAt}',TIMESTAMPTZ '${a.updatedAt}');\nINSERT INTO maintenance_records (id,"performedDate","workDescription","partId","performedById","companyId","createdAt","updatedAt") VALUES ('${f.maintenanceRecordId}',TIMESTAMPTZ '${a.createdAt}','Staging maintenance','${f.partId}','${f.adminUserId}','${f.companyId}',TIMESTAMPTZ '${a.createdAt}',TIMESTAMPTZ '${a.updatedAt}');\nINSERT INTO documents (id,"fileName","filePath","fileType","fileSize","facilityId","scanFacilityId","systemId","partId","uploadedById","companyId","workOrderId","createdAt") VALUES ('${f.testDocumentId}','neryth-staging-${marker}.txt','${context.executionConfig.runtimeMounts.uploadsTarget}/neryth-staging-${marker}.txt','text/plain',1,'${f.facilityId}','${f.facilityId}','${f.systemId}','${f.partId}','${f.adminUserId}','${f.companyId}','${f.workOrderId}',TIMESTAMPTZ '${a.createdAt}');\nCOMMIT;\n`);
+  invariant(/^\$2[aby]\$12\$[./A-Za-z0-9]{53}$/.test(scannerWriterPasswordHash),
+    'scanner writer fixture requires an exact cost-12 bcrypt hash');
+  const scannerUserId = deterministicFixtureId(context.args.runId, 'scanner-writer');
+  const scannerAssignmentId = deterministicFixtureId(context.args.runId, 'scanner-writer-facility');
+  const scannerUsername = context.applicationConfig.scanner.writerUsername;
+  const statements = [
+    'BEGIN;',
+    `DO $$ BEGIN IF EXISTS (SELECT 1 FROM companies WHERE id='${f.companyId}') THEN RAISE EXCEPTION 'fixture collision'; END IF; END $$;`,
+    `INSERT INTO companies (id,name,subdomain,"createdAt","updatedAt") VALUES ('${f.companyId}','Neryth Staging ${marker}','neryth-staging-${sha256(Buffer.from(context.args.runId)).slice(0, 12)}',TIMESTAMPTZ '${a.createdAt}',TIMESTAMPTZ '${a.updatedAt}');`,
+    `INSERT INTO facilities (id,name,sector,"companyId","createdAt","updatedAt") VALUES ('${f.facilityId}','Staging Facility','MARITIME','${f.companyId}',TIMESTAMPTZ '${a.createdAt}',TIMESTAMPTZ '${a.updatedAt}');`,
+    `INSERT INTO users (id,email,"passwordHash",name,role,status,"isActive","securityVersion","emailVerified","onboardingCompleted","companyId","createdAt","updatedAt") VALUES ('${f.adminUserId}','${a.email}','${a.passwordHash}','Staging Gate Admin','ADMIN','APPROVED',true,1,true,true,'${f.companyId}',TIMESTAMPTZ '${a.createdAt}',TIMESTAMPTZ '${a.updatedAt}');`,
+    `INSERT INTO users (id,email,username,"passwordHash",name,role,status,"isActive","securityVersion","emailVerified","onboardingCompleted","companyId","createdAt","updatedAt") VALUES ('${scannerUserId}','${scannerUsername}@staging.invalid','${scannerUsername}','${scannerWriterPasswordHash}','Staging Scanner Writer','TECHNICIAN','APPROVED',true,1,true,true,'${f.companyId}',TIMESTAMPTZ '${a.createdAt}',TIMESTAMPTZ '${a.updatedAt}');`,
+    `INSERT INTO facility_assignments (id,"userId","facilityId","companyId","createdAt") VALUES ('${scannerAssignmentId}','${scannerUserId}','${f.facilityId}','${f.companyId}',TIMESTAMPTZ '${a.createdAt}');`,
+    `INSERT INTO systems (id,name,"facilityId","companyId","createdAt","updatedAt") VALUES ('${f.systemId}','Staging System','${f.facilityId}','${f.companyId}',TIMESTAMPTZ '${a.createdAt}',TIMESTAMPTZ '${a.updatedAt}');`,
+    `INSERT INTO parts (id,name,"systemId","companyId","createdAt","updatedAt") VALUES ('${f.partId}','Staging Part','${f.systemId}','${f.companyId}',TIMESTAMPTZ '${a.createdAt}',TIMESTAMPTZ '${a.updatedAt}');`,
+    `INSERT INTO work_orders (id,"workOrderNumber",title,"facilityId","systemId","partId","createdById","companyId","createdAt","updatedAt") VALUES ('${f.workOrderId}','STAGING-${sha256(Buffer.from(marker)).slice(0, 12)}','Staging Work Order','${f.facilityId}','${f.systemId}','${f.partId}','${f.adminUserId}','${f.companyId}',TIMESTAMPTZ '${a.createdAt}',TIMESTAMPTZ '${a.updatedAt}');`,
+    `INSERT INTO maintenance_records (id,"performedDate","workDescription","partId","performedById","companyId","createdAt","updatedAt") VALUES ('${f.maintenanceRecordId}',TIMESTAMPTZ '${a.createdAt}','Staging maintenance','${f.partId}','${f.adminUserId}','${f.companyId}',TIMESTAMPTZ '${a.createdAt}',TIMESTAMPTZ '${a.updatedAt}');`,
+    `INSERT INTO documents (id,"fileName","filePath","fileType","fileSize","facilityId","scanFacilityId","systemId","partId","uploadedById","companyId","workOrderId","createdAt") VALUES ('${f.testDocumentId}','neryth-staging-${marker}.txt','${context.executionConfig.runtimeMounts.uploadsTarget}/neryth-staging-${marker}.txt','text/plain',1,'${f.facilityId}','${f.facilityId}','${f.systemId}','${f.partId}','${f.adminUserId}','${f.companyId}','${f.workOrderId}',TIMESTAMPTZ '${a.createdAt}');`,
+    'COMMIT;',
+  ];
+  return Buffer.from(`${statements.join('\n')}\n`);
 }
 
 function fixtureStorageKey(context) {
@@ -673,7 +727,9 @@ function verifyClamavRuntime(context, run) {
 }
 
 async function verifyRuntimeSentryIdentity(context, apiRequest = boundedRequest) {
-  const api = buildProviderApiPlan(context.target);
+  const api = buildProviderApiPlan(
+    context.target, context.executionConfig.gateCapabilities.cloudflareWaf.zoneId,
+  );
   const authorization = `Bearer ${context.credentials.sentryApiCredential.secret.toString('ascii')}`;
   const response = await apiRequest(api.sentry.projectKeys, { headers: { authorization } });
   const keys = responseJson(response, [200], 'lifecycle Sentry project keys');
@@ -699,11 +755,11 @@ function createProductionLifecycleDriver(context, dependencies = {}) {
     inventory: async () => {
       const baseline = readJournal(context).value.resources.localObjects
         .find((entry) => entry.kind === 'baseline-inventory');
-      return baseline?.identity || inventoryDigest(context, run);
+      return baseline?.identity || persistentInventoryDigest(context, run);
     },
     provision: async () => {
       await verifyRuntimeSentryIdentity(context, dependencies.request || boundedRequest);
-      const baseline = inventoryDigest(context, run);
+      const baseline = persistentInventoryDigest(context, run);
       registerOwned(context, 'localObjects', 'baseline-inventory', baseline);
       for (const step of plan) {
         const resource = compositionResource(step);
@@ -772,7 +828,8 @@ function createProductionLifecycleDriver(context, dependencies = {}) {
         dockerCall(context, run, ['container', 'stop', '--time', '15', rotation]);
       }
       const fixtureHandle = registerOwned(context, 'productFixtures', 'baseline-fixture-set', context.args.runId);
-      postgresExec(context, run, fixtureSql(context));
+      const scannerWriterPasswordHash = deriveScannerWriterPasswordHash(context, run);
+      postgresExec(context, run, fixtureSql(context, scannerWriterPasswordHash));
       const count = postgresExec(context, run, Buffer.from(`SELECT count(*) FROM companies WHERE id='${context.applicationConfig.fixtures.companyId}';\n`)).stdout.trim();
       invariant(count === '1', 'baseline fixture transaction readback failed');
       void fixtureHandle;
@@ -816,7 +873,9 @@ async function recoverRemoteResource(context, run, entry, apiRequest = boundedRe
     'provider fault recovery readback changed');
     return;
   }
-  const api = buildProviderApiPlan(context.target);
+  const api = buildProviderApiPlan(
+    context.target, context.executionConfig.gateCapabilities.cloudflareWaf.zoneId,
+  );
   if (entry.kind === 'sentry-release') {
     const [organization, project, releaseVersion, marker, ...extra] = entry.identity.split('/');
     invariant(organization === context.target.sentryOrganization
@@ -1210,8 +1269,8 @@ async function cleanupOwnedResources(context, run) {
       throw new GuardError(`unsupported local recovery kind ${entry.kind}`);
     }
   }
-  invariant(inventoryDigest(context, run) === baseline.identity,
-    'cleanup did not restore the exact pre-provision Docker inventory');
+  invariant(persistentInventoryDigest(context, run) === baseline.identity,
+    'cleanup did not restore the exact pre-provision persistent inventory');
   unregisterOwned(context, { collection: 'localObjects', entry: baseline });
   const final = readJournal(context);
   invariant(Object.values(final.value.resources).every((entries) => entries.length === 0),
@@ -1271,9 +1330,11 @@ module.exports = {
   runLifecycleWithDriver,
   cleanupOwnedResources,
   applyAndVerifyDatabaseGrants,
+  deriveScannerWriterPasswordHash,
   executeClamavDefinitionsLoader,
   fixtureSql,
   inventoryDigest,
+  persistentInventoryDigest,
   issueBaselineSignedUrlReceipt,
   recoverRemoteResource,
   runtimeFiles,

@@ -9,6 +9,7 @@ frontend/node_modules
 backend/node_modules
 backend/dist
 frontend/dist
+mobile
 backend/prisma/seed.ts
 backend/prisma/data-migration.ts
 backend/coverage

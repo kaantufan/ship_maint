@@ -9,6 +9,9 @@ const test = require('node:test');
 const { buildCompositionPlan } = require('./composition.cjs');
 const {
   applyAndVerifyDatabaseGrants,
+  deriveScannerWriterPasswordHash,
+  fixtureSql,
+  persistentInventoryDigest,
   recoverRemoteResource,
   runtimeFiles,
 } = require('./lifecycle.cjs');
@@ -54,6 +57,7 @@ function sentryRecoveryContext() {
     credentials: {
       sentryApiCredential: { secret: Buffer.from(`sntrys_${'A'.repeat(40)}`) },
     },
+    executionConfig: { gateCapabilities: { cloudflareWaf: { zoneId: '4'.repeat(32) } } },
   };
 }
 
@@ -181,6 +185,87 @@ test('runtime files preserve empty previous correlation, bind runtime Sentry and
   assert.match(environment, /^CLAMAV_HOST='faultProxy'$/m);
   assert.match(environment, /^APP_DOMAIN='neryth\.com'$/m);
   assert.deepEqual(files[mounts.faultProxyConfigTarget], Buffer.from('{"schemaVersion":1}\n'));
+});
+
+test('persistent baseline digest binds the declared baseline to live pre/post Docker and Colima inventory', () => {
+  const isolation = {
+    provider: 'colima', profile: 'neryth-staging', dockerContext: 'colima-neryth-staging',
+    targetIp: '127.0.0.1', vmIdentitySha256: '',
+  };
+  const context = {
+    manifest: { runtime: { tools: { docker: { path: '/opt/neryth/bin/docker' } }, isolation } },
+    executionConfig: { persistentBaseline: [{
+      kind: 'colima-profile', identity: 'neryth-staging',
+      identitySha256: require('node:crypto').createHash('sha256').update('neryth-staging').digest('hex'),
+    }] },
+  };
+  const live = { containers: 'container-a', suffix: '' };
+  const run = (_executable, args) => {
+    if (args.includes('context') && args.includes('inspect')) return {
+      stdout: 'unix:///Users/operator/.colima/neryth-staging/docker.sock\n', stderr: '', status: 0,
+    };
+    if (args.includes('info')) return {
+      stdout: '"colima"\n"/var/lib/docker"\n"overlay2"\n"Ubuntu 24.04 LTS"\n"linux"\n"aarch64"\n3\n6442450944\n"29.0.0"\n', stderr: '', status: 0,
+    };
+    if (args[2] === 'container') return { stdout: `${live.containers}${live.suffix}\n`, stderr: '', status: 0 };
+    return { stdout: '', stderr: '', status: 0 };
+  };
+  const { deriveColimaVmIdentitySha256 } = require('./gate-operations.cjs');
+  isolation.vmIdentitySha256 = deriveColimaVmIdentitySha256(context, run);
+  const before = persistentInventoryDigest(context, run);
+  live.suffix = '-foreign';
+  const after = persistentInventoryDigest(context, run);
+  assert.notEqual(before, after);
+  context.executionConfig.persistentBaseline[0].identity = 'changed-staging-profile';
+  const declarationChanged = persistentInventoryDigest(context, run);
+  assert.notEqual(after, declarationChanged);
+});
+
+test('scanner writer credential is consumed through stdin and only its verified bcrypt hash enters product fixtures', () => {
+  const secret = Buffer.from('ScannerFixturePassword0123456789ABCD');
+  const bcryptHash = '$2b$12$AAAAAAAAAAAAAAAAAAAAA.O7lYgVZyWqBmXQ2fXz7a1KpTwCMwN1u';
+  const context = {
+    args: { runId: '20260815T120000Z-scanner' },
+    target: { composeProject: 'neryth-staging-test' },
+    manifest: { runtime: {
+      tools: { docker: { path: '/opt/neryth/bin/docker' } },
+      isolation: { dockerContext: 'colima-neryth-staging' },
+    } },
+    credentials: { scannerWriterCredential: { secret } },
+    applicationConfig: {
+      scanner: { writerUsername: 'scanner-staging-writer' },
+      database: {},
+      fixtures: {
+        companyId: '11111111-1111-4111-8111-111111111111',
+        facilityId: '22222222-2222-4222-8222-222222222222',
+        adminUserId: '33333333-3333-4333-8333-333333333333',
+        systemId: '44444444-4444-4444-8444-444444444444',
+        partId: '55555555-5555-4555-8555-555555555555',
+        testDocumentId: '66666666-6666-4666-8666-666666666666',
+        workOrderId: '77777777-7777-4777-8777-777777777777',
+        maintenanceRecordId: '88888888-8888-4888-8888-888888888888',
+      },
+      authorization: {
+        email: 'admin@staging.invalid', passwordHash: '$2b$12$fixture',
+        createdAt: '2026-08-15T12:00:00.000Z', updatedAt: '2026-08-15T12:00:00.000Z',
+      },
+    },
+    executionConfig: { runtimeMounts: { uploadsTarget: '/srv/uploads' } },
+  };
+  const calls = [];
+  const run = (_executable, args, options = {}) => {
+    calls.push({ args, input: options.input });
+    return { stdout: `${bcryptHash}\n`, stderr: '', status: 0 };
+  };
+  const derived = deriveScannerWriterPasswordHash(context, run);
+  assert.equal(derived, bcryptHash);
+  assert.deepEqual(calls[0].input, secret);
+  assert.equal(calls[0].args.join(' ').includes(secret.toString('ascii')), false);
+  const sql = fixtureSql(context, derived).toString('utf8');
+  assert.match(sql, /scanner-staging-writer/);
+  assert.ok(sql.includes(bcryptHash));
+  assert.equal(sql.includes(secret.toString('ascii')), false);
+  assert.throws(() => fixtureSql(context, secret.toString('ascii')), /bcrypt/i);
 });
 
 test('composition hardens every container, publishes only UI origins and runs clamd without freshclam', () => {

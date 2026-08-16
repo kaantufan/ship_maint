@@ -7,6 +7,7 @@ const {
   BlockedExternalInputError,
   CLEANUP_COUNT_KEYS,
   GATE_DEFINITIONS,
+  PRODUCTION_CREDENTIAL_POLICY_PATH,
   canonicalBytes,
   hasExactKeys,
   invariant,
@@ -69,7 +70,9 @@ function parseFixedAdapterArguments(argv, expectedGate) {
   return Object.freeze(values);
 }
 
-function buildProviderApiPlan(target) {
+function buildProviderApiPlan(target, cloudflareZoneId) {
+  invariant(/^[0-9a-f]{32}$/.test(cloudflareZoneId),
+    'Cloudflare zone identity must be an exact lowercase 32-hex selector');
   const accountId = target.cloudflareAccountId;
   const zone = encodeURIComponent(target.cloudflareParentZone);
   const organization = encodeURIComponent(target.sentryOrganization);
@@ -87,6 +90,7 @@ function buildProviderApiPlan(target) {
     cloudflare: Object.freeze({
       zoneLookup: `https://api.cloudflare.com/client/v4/zones?account.id=${accountId}&name=${zone}`,
       account: `https://api.cloudflare.com/client/v4/accounts/${accountId}`,
+      rulesetBase: `https://api.cloudflare.com/client/v4/zones/${cloudflareZoneId}/rulesets`,
     }),
     openai: Object.freeze({
       project: `https://api.openai.com/v1/organization/projects/${encodeURIComponent(target.externalProviders.ai.projectId)}`,
@@ -130,7 +134,10 @@ function readAdapterContext(args, expectedGate) {
   invariant(manifest.credentialPolicy?.sha256 === args.credentialPolicySha256,
     'adapter credential policy binding is invalid');
   const credentialPolicyBinding = readBoundFile(manifest.credentialPolicy.path, {
-    label: `${expectedGate} credential policy`, maxBytes: 1024 * 1024, mode: 0o600,
+    label: `${expectedGate} credential policy`, maxBytes: 1024 * 1024,
+    ...(manifest.credentialPolicy.path === PRODUCTION_CREDENTIAL_POLICY_PATH
+      ? { mode: 0o644, ownerUid: 0, ancestorOwnerUid: 0 }
+      : { mode: 0o600 }),
   });
   invariant(credentialPolicyBinding.sha256 === args.credentialPolicySha256,
     'adapter credential policy hash changed');

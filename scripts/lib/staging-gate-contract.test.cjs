@@ -191,13 +191,25 @@ function fixture(t) {
     redis: `sha256:${'f'.repeat(64)}`, clamav: target.externalProviders.scanner.imageDigest,
     faultProxy: `sha256:${'9'.repeat(64)}`,
   };
+  const provenanceReceiptPath = path.join(root, 'image-provenance.json');
+  const provenanceReceipt = writeCanonical(provenanceReceiptPath, {
+    schemaVersion: 2, scope: 'neryth-staging-image-provenance', sourceSha,
+  });
+  const provenanceSignaturePath = path.join(root, 'image-provenance.json.sig');
+  fs.writeFileSync(provenanceSignaturePath, 'fixture signature\n', { mode: 0o600 });
+  fs.chmodSync(provenanceSignaturePath, 0o600);
+  const provenanceSignatureSha256 = sha256(fs.readFileSync(provenanceSignaturePath));
   const image = writeCanonical(imagePath, {
-    schemaVersion: 2,
+    schemaVersion: 3,
     sourceSha,
     images,
     definitions: { manifestPath: definitionsPath, manifestSha256: definitions.sha256 },
     sourceMaps: { manifestPath: sourceMapsPath, manifestSha256: sourceMaps.sha256, servedJsSha256: servedJsSetSha256 },
     baseline: { sourceSha: 'f'.repeat(40), capturedAt: '2026-08-14T00:00:00Z', images: Object.fromEntries(Object.entries(images).map(([key, digest]) => [key, digest.replace(/^sha256:./, 'sha256:8')])) },
+    provenance: {
+      receiptPath: provenanceReceiptPath, receiptSha256: provenanceReceipt.sha256,
+      signaturePath: provenanceSignaturePath, signatureSha256: provenanceSignatureSha256,
+    },
   });
   const adapterDependencyPath = path.join(root, 'staging-adapter-helper.cjs');
   fs.writeFileSync(adapterDependencyPath, Buffer.from("'use strict';\nmodule.exports = {};\n"), { mode: 0o600 });
@@ -493,10 +505,13 @@ function fixture(t) {
     adapters,
     approvalPath,
     imagePath,
+    infrastructurePath,
     rehearsalPath,
     root,
     runId,
     sourceSha,
+    executionConfigPath,
+    isolation,
     sharedCorePath,
     stateDirectory,
     allowedSignersPath,
@@ -504,6 +519,21 @@ function fixture(t) {
     forbiddenSecretDigestsPath,
   };
 }
+
+test('execution persistent baseline must include the exact hashed Colima profile identity', (t) => {
+  const item = fixture(t);
+  const execution = JSON.parse(fs.readFileSync(item.executionConfigPath, 'utf8'));
+  execution.persistentBaseline = execution.persistentBaseline
+    .filter((entry) => entry.kind !== 'colima-profile');
+  assert.throws(() => contract.validateExecutionConfig(execution, {
+    runId: item.runId,
+    sourceSha: item.sourceSha,
+    targetSha256: execution.targetSha256,
+    target: item.target,
+    isolation: item.isolation,
+    infrastructure: JSON.parse(fs.readFileSync(item.infrastructurePath, 'utf8')),
+  }), /persistent baseline.*Colima staging profile/i);
+});
 
 test('active shared core rejects a same-byte alternate path before adapter use', (t) => {
   const item = fixture(t);
@@ -542,7 +572,7 @@ function rewriteCredentialToken(item, adapterKey, inputKey, token) {
   writeCanonical(item.approvalPath, approval);
 }
 
-test('approval v2 binds canonical rehearsal v6, application/execution configs, image v2, lifecycle v3 and credential policy v4', (t) => {
+test('approval v2 binds canonical rehearsal v6, application/execution configs, image v3, lifecycle v3 and credential policy v4', (t) => {
   const item = fixture(t);
   const result = contract.loadExecutionContract({
     approvalPath: item.approvalPath,

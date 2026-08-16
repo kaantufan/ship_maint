@@ -194,7 +194,7 @@ test('receipt publication is unreachable without eight semantic PASS artifacts, 
   assert.match(body, /validateCleanupCounts\(evidence\.cleanup/);
   assert.match(body, /validateCleanupEvidence/);
   assert.match(body, /assertTrustedSigningKey\(contract\.signing, contract\.runtime\.tools\.sshKeygen\)/);
-  assert.match(body, /signReceiptBytes\(receipt\.bytes, contract\.signing, contract\.runtime\.tools\.sshKeygen\)/);
+  assert.match(body, /signReceiptBytes\(receipt\.bytes, contract\.signing, contract\.runtime\.tools\.sshKeygen, \{/);
   assert.match(body, /writeExclusivePrivateFile\(receiptPath/);
   assert.match(body, /writeExclusivePrivateFile\(signaturePath/);
   assert.match(body, /releaseAllowed: false/);
@@ -232,7 +232,7 @@ test('package aliases expose read-only preflight, verifier and the complete stag
   assert.equal(packageJson.scripts['verify:staging-gate'], '/bin/bash -p scripts/verify-staging-gate-receipt.sh');
   assert.equal(
     packageJson.scripts['test:staging-gate'],
-    'node --test scripts/lib/staging-gate-contract.test.cjs scripts/lib/staging-adapter-runtime.test.cjs scripts/staging-gate-orchestrator.test.cjs scripts/staging-gate-contract.test.cjs scripts/verify-staging-gate-receipt.test.cjs scripts/staging-adapters/*.test.cjs',
+    'node --test scripts/lib/staging-gate-contract.test.cjs scripts/lib/staging-adapter-runtime.test.cjs scripts/staging-*.test.cjs scripts/verify-staging-gate-receipt.test.cjs scripts/staging-adapters/*.test.cjs',
   );
   for (const [name, command] of Object.entries(packageJson.scripts)) {
     if (!name.includes('staging-gate') && name !== 'staging:gate:preflight') continue;

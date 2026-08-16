@@ -7,7 +7,7 @@ Scope: non-mobile, isolated staging only. Production permission: **none**.
 This is the operator contract for the eight release gates. It does not authorize
 a deploy or any production request. `--dry-run` is read-only. `--execute` is a
 real staging mutation and may be used only after every external prerequisite in
-section 9 has been provisioned and independently reviewed.
+section 10 has been provisioned and independently reviewed.
 
 ## 1. Accepted contract chain
 
@@ -17,7 +17,7 @@ Only the following exact chain is accepted:
 2. rehearsal manifest v6
 3. application config v1
 4. execution config v2
-5. image manifest v2
+5. image manifest v3 plus signed image-provenance receipt v2
 6. scanner definitions manifest v1 plus exact definitions artifact
 7. source-map manifest v3 plus canonical source-map artifact v2
 8. infrastructure config v1
@@ -238,7 +238,318 @@ use fixed Docker/psql/Redis/faultctl/provider calls and allowlisted query IDs.
 Exit zero is not PASS. Every assertion, computed observation, journal transition,
 absence readback and cleanup count must match the exact exported schema.
 
-## 8. Operator commands
+## 8. Production trust installation and input-package generator
+
+### 8.1 Root-owned host installation
+
+`scripts/staging-gate-host-installer.cjs` is the sole supported installer. Its
+non-root `export` phase freezes candidate and rollback source into two
+self-contained, inode- and digest-bound Git bundles. `plan` is read-only.
+`apply` must run from a root-owned bootstrap copy of
+both the reviewed installer and the pinned Node 22.13.0 binary; running the
+repository copy directly through `sudo node` is forbidden because it would
+execute user-writable bytes before attestation.
+
+The bootstrap sequence is fixed:
+
+1. as the repository owner, run `export` against the exact clean checkout and
+   produce a private `0700` handoff containing two `0600` bundles plus its
+   canonical manifest;
+2. copy the pinned Node and the exact committed installer into a new root-owned
+   `0700` directory with `/usr/bin/install`;
+3. verify both copied SHA-256 values, root ownership, single-link identity and
+   modes before execution;
+4. invoke the copied installer with `sudo env -i`, `PATH=/usr/bin:/bin`, an
+   empty preload environment and the exact fixed argument vector below;
+5. remove only that exact bootstrap directory and the user-owned handoff after
+   `verify` succeeds.
+
+The two digests below are the independent bootstrap authority for this exact
+reviewed release. Do not recompute either expected value from the mutable source
+checkout. A different byte requires a new reviewed release and a new literal:
+
+```text
+NODE_22_13_0_SHA256=5c79f8e198fd2456ea6660aaa6be218f9f44747f2306c7d0f5f97b087b2f2dfc
+HOST_INSTALLER_SHA256=758a8d867d90706d10f892532306d8bc14f1e64fb9427e571fe950e1e26b7c0c
+```
+
+On the reviewed macOS host, the bootstrap copy and pre-execution checks are
+exactly:
+
+```bash
+set -eu
+candidate_sha='<exact-40-hex-candidate-sha>'
+rollback_sha='<exact-40-hex-production-sha>'
+handoff_manifest='<absolute-source-handoff-manifest>'
+node_source='/Users/kaantufan/.cache/neryth-staging-bootstrap/extracted/node-v22.13.0-darwin-arm64/bin/node'
+installer_source='/Users/kaantufan/Desktop/neryth/neryth-prod-12aug/scripts/staging-gate-host-installer.cjs'
+bootstrap="/private/var/db/neryth-staging-bootstrap-${candidate_sha}"
+expected_node_sha='5c79f8e198fd2456ea6660aaa6be218f9f44747f2306c7d0f5f97b087b2f2dfc'
+expected_installer_sha='758a8d867d90706d10f892532306d8bc14f1e64fb9427e571fe950e1e26b7c0c'
+
+test "$(id -u)" -ne 0
+test ! -L "$node_source" && test ! -L "$installer_source"
+test "$(/usr/bin/stat -f '%l' "$node_source")" = 1
+test "$(/usr/bin/stat -f '%l' "$installer_source")" = 1
+test "$(/usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/openssl dgst -sha256 -r "$node_source" | /usr/bin/awk '{print $1}')" = "$expected_node_sha"
+test "$(/usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/openssl dgst -sha256 -r "$installer_source" | /usr/bin/awk '{print $1}')" = "$expected_installer_sha"
+test "$(/usr/bin/stat -f '%u:%g:%Lp' /private)" = '0:0:755'
+test "$(/usr/bin/stat -f '%u:%g:%Lp' /private/var)" = '0:0:755'
+test "$(/usr/bin/stat -f '%u:%g:%Lp' /private/var/db)" = '0:0:755'
+sudo /bin/mkdir -m 0700 "$bootstrap"
+test "$(sudo /usr/bin/stat -f '%u:%g:%Lp' "$bootstrap")" = '0:0:700'
+sudo /usr/bin/test ! -L "$bootstrap"
+sudo /usr/bin/install -o root -g wheel -m 0555 "$node_source" "$bootstrap/node-22.13.0"
+sudo /usr/bin/install -o root -g wheel -m 0444 "$installer_source" "$bootstrap/staging-gate-host-installer.cjs"
+test "$(sudo /usr/bin/stat -f '%u:%l:%Lp' "$bootstrap/node-22.13.0")" = '0:1:555'
+test "$(sudo /usr/bin/stat -f '%u:%l:%Lp' "$bootstrap/staging-gate-host-installer.cjs")" = '0:1:444'
+test "$(sudo /usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/openssl dgst -sha256 -r "$bootstrap/node-22.13.0" | /usr/bin/awk '{print $1}')" = "$expected_node_sha"
+test "$(sudo /usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/openssl dgst -sha256 -r "$bootstrap/staging-gate-host-installer.cjs" | /usr/bin/awk '{print $1}')" = "$expected_installer_sha"
+
+sudo /usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C \
+  "$bootstrap/node-22.13.0" "$bootstrap/staging-gate-host-installer.cjs" plan \
+  --handoff-manifest "$handoff_manifest" \
+  --expected-sha "$candidate_sha" --rollback-sha "$rollback_sha" \
+  --node-source "$node_source" \
+  --docker-source '/Users/kaantufan/.cache/neryth-staging-bootstrap/extracted/docker-29.6.1/docker/docker' \
+  --cloudflared-source '/Users/kaantufan/.cache/neryth-staging-bootstrap/extracted/cloudflared-2026.7.3/cloudflared'
+```
+
+Repeat the destination metadata and digest checks immediately before replacing
+`plan` with `apply`. A mismatch is terminal; ownership changes never substitute
+for the literal digest authority.
+
+```text
+export
+  --repo <absolute-clean-source-checkout>
+  --expected-sha <exact-40-hex-candidate-sha>
+  --rollback-sha <exact-40-hex-production-sha>
+  --handoff-dir <new-absolute-private-handoff-directory>
+
+plan|apply
+  --handoff-manifest <absolute-source-handoff-manifest>
+  --expected-sha <exact-40-hex-candidate-sha>
+  --rollback-sha <exact-40-hex-production-sha>
+  --node-source <absolute-node-22.13.0-source>
+  --docker-source <absolute-docker-29.6.1-source>
+  --cloudflared-source <absolute-cloudflared-2026.7.3-source>
+
+verify
+  --expected-sha <exact-40-hex-candidate-sha>
+  --rollback-sha <exact-40-hex-production-sha>
+```
+
+The installer transactionally publishes all five trust roots and refuses any
+pre-existing destination. A root-only durable journal binds every unpublished
+and published tree by inode and complete content inventory; ordinary failure,
+process death and interrupted rollback recover only those exact owned trees.
+Root `apply` never passes the user-owned repository to Git and forbids local,
+shared or alternate-object cloning. It opens each exported artifact once with
+`O_NOFOLLOW`, verifies its source-owner inode, metadata, size and SHA-256,
+copies it `O_EXCL` into root-owned unpublished state, imports only that copy,
+checks its exact ref/commit/tree, runs strict Git fsck and rejects alternates.
+It installs the exact engine allowlist, separate clean candidate and rollback
+source checkouts,
+Node, Docker, cloudflared, Colima, Git, `ssh-keygen` and `ps`, plus five distinct
+namespace-scoped Ed25519 key pairs. The installed binary and engine inventories
+must match their manifest exactly; unlisted files, symlinks, hard links, digest
+drift, unsafe ancestors or dirty Git state fail closed.
+
+macOS kills a byte-for-byte copy of the platform-signed system `ssh-keygen`.
+The installer therefore binds the exact root-owned `/usr/bin/codesign`, ad-hoc
+signs only the unpublished `ssh-keygen` copy, and requires the reviewed
+post-signing SHA-256 before that executable can enter the manifest.
+
+### 8.2 Production marker reconciliation and image provenance
+
+Production state reconciliation is deliberately separate from deployment. The
+read-only audit command proves the exact live Git SHA, release manifest,
+resolved Compose bytes, backend/worker/frontend images and source labels,
+linux/amd64 platform, health and cutover quiescence:
+
+```bash
+/opt/neryth/bin/node-22.13.0 \
+  /opt/neryth/staging-gate/staging-production-state-reconcile.cjs \
+  audit '<exact-production-40-hex-sha>'
+```
+
+`apply <absolute-plan-path>` is a production mutation and is forbidden without
+an action-time owner decision encoded in the exact fresh `0600` action-token
+file beside the plan. It reattests the same live state under the pre-existing
+deploy-lock inode and can only publish the missing deployed-SHA marker with an
+atomic no-replace rename. It never deploys, restarts or unquiesces a service.
+
+After production identity is unambiguous, the installed image workflow owns the
+three fixed phases below. Production, candidate, rollback and final receipt
+namespaces use four cryptographically distinct keys. Candidate and rollback
+builds run only in the isolated arm64 Colima profile and a loopback-only,
+run-owned ephemeral registry; crash recovery cleans only journaled label-owned
+objects.
+
+```bash
+IMAGE_WORKFLOW=/opt/neryth/staging-gate/staging-image-provenance-workflow.cjs
+PINNED_NODE=/opt/neryth/bin/node-22.13.0
+
+"$PINNED_NODE" "$IMAGE_WORKFLOW" collect-production \
+  '<exact-production-40-hex-sha>'
+"$PINNED_NODE" "$IMAGE_WORKFLOW" build-staging \
+  '20260816T120000Z-release' \
+  '<exact-candidate-40-hex-sha>' \
+  '<exact-production-40-hex-sha>'
+"$PINNED_NODE" "$IMAGE_WORKFLOW" finalize \
+  '20260816T120000Z-release' \
+  '<exact-candidate-40-hex-sha>'
+```
+
+### 8.3 Input-package generator
+
+`scripts/staging-gate-input-package.cjs` is the only supported producer for the
+v6 input chain. It never creates provider identities, calls provider APIs, builds
+images or supplies substitute digests. Provider resources, candidate/baseline
+image digests, fresh definitions, production-Vite source maps and the
+fault-proxy image manifest must already exist as independently reviewed inputs.
+
+The two trusted trees are deliberately separate:
+
+- `/opt/neryth/staging-gate` is the root-owned engine tree. Runtime, lifecycle,
+  adapters and their dependency bindings come only from this tree.
+- `/opt/neryth/source` is a separate root-owned, clean Git checkout at the exact
+  requested SHA. It is the project root used by the orchestrator. `init` proves
+  its exact `HEAD`, empty tracked/untracked status and root-owned, non-writable
+  tracked inventory before creating anything.
+
+The pinned Node, Docker and cloudflared binaries remain under `/opt/neryth/bin`.
+The allowed-signers trust root remains
+`/private/etc/neryth/staging-gate/allowed_signers`. Installing a source checkout
+inside the engine tree, binding repository-owned adapter paths, or using a dirty
+checkout is rejected.
+
+Public trust artifacts (`allowed_signers`, the hashed production credential
+policy, its authority receipt and detached signature) are root-owned, single-link
+and exact `0644`: the rehearsal user may read but cannot replace them. Private
+signing keys and every credential remain exact `0600`. The policy is accepted
+only with a fresh, root-authority signed receipt over its canonical SHA-256,
+ordered 25-role inventory, source identity and snapshot timestamp.
+
+The production credential policy is never operator-authored. The root authority
+accepts only the output of the fixed read-only production collector, which
+proves the exact production Git SHA, deployed-SHA marker, fresh capture time and
+canonical allowlisted secret-name digest inventory over the `ssh neryth` route.
+The CLI has no raw `produce` command:
+
+```bash
+/opt/neryth/bin/node-22.13.0 \
+  /opt/neryth/staging-gate/staging-credential-policy-authority.cjs \
+  collect-production '<exact-production-40-hex-sha>'
+```
+
+Missing or mismatched production deployment markers block authority creation;
+the collector never sources the remote `.env` and never returns secret bytes.
+
+Every operator-supplied JSON/file is a canonical, absolute, owner-owned `0600`
+file under a `0700` staging-only tree. Output roots containing a `prod` or
+`production` path marker are rejected. No phase overwrites an existing file.
+Partial local-generation and seal transactions remove only their own
+identity-checked unpublished files.
+
+The provider descriptor v1 is non-secret and uses this exact ordered shape:
+
+```text
+schemaVersion, scope,
+cloudflare(accountId,parentZone,zoneId,dnsRecordId,tunnelId,tunnelConfigurationSha256,rulesetId),
+sentry(organization,region,project,projectId,ingestHost),
+mail(provider,parentUsername,subuser,subuserId,senderAddress,testRecipientAddress,eventWebhookPublicKeySha256,eventWebhookId),
+ai(provider,projectId,projectName,chatModel,embeddingModel),
+storage(provider,accountId,accessKeyId,bucket,region),
+scanner(provider,imageDigest,definitionsDigest,writerContract,writerUsername),
+turnstile(siteKey), signing(signerIdentity)
+```
+
+The image input descriptor v2 is non-secret, but operator-authored digest lists
+are not image provenance. Seal emits image manifest v3 and accepts only the
+signed image-provenance chain: authoritative
+production deployment readback, exact-source arm64 candidate build, exact
+production-source arm64 rollback build, and live Docker inspections immediately
+before use. Credential policy v4 contains only canonical sorted SHA-256 digest
+lists for the exact 25 roles; secret bytes are forbidden in that file.
+
+Run the six fixed phases with pinned Node 22.13.0. Arguments are positional and
+ordered exactly as shown:
+
+```bash
+INPUT_LAUNCHER=/opt/neryth/staging-gate/staging-gate-input-package.sh
+PACKAGE_ROOT=/private/var/tmp/neryth-staging-gate/20260816T120000Z-release
+
+"$INPUT_LAUNCHER" init \
+  --output-root "$PACKAGE_ROOT" \
+  --run-id '20260816T120000Z-release' \
+  --source-sha '<lowercase-40-hex>' \
+  --provider-descriptor '/absolute/0600/provider-descriptor.json'
+```
+
+Import only the eleven external roles below. Secret material is read exclusively
+from stdin: never place it in argv, an exported environment variable, a command
+log or a durable provider descriptor. The interactive shell variable below is
+not exported and is cleared immediately:
+
+```bash
+IFS= read -r -s GATE_SECRET
+printf '%s' "$GATE_SECRET" | "$INPUT_LAUNCHER" import-credential \
+  --output-root "$PACKAGE_ROOT" \
+  --role 'cloudflareApiCredential'
+unset GATE_SECRET
+```
+
+Repeat the stdin import for
+`defaultSmtpCredential`, `sendgridControlPlaneCredential`,
+`sendgridInvitationSmtpCredential`, `openaiAdminReadCredential`,
+`openaiProjectServiceAccountCredential`, `r2SecretAccessKeyCredential`,
+`turnstileCredential`, `sentryApiCredential`, `sentryIngestCredential` and
+`cloudflareTunnelConnectorCredential`. Then create
+the remaining pairwise-distinct local secrets and the two exact HS256 workload
+JWTs:
+
+```bash
+"$INPUT_LAUNCHER" generate-local --output-root "$PACKAGE_ROOT"
+```
+
+Seal consumes only real producer outputs. The definitions and source-map
+manifests must point to their exact artifacts. The fault-proxy manifest must bind
+the installed reviewed source, digest-pinned Dockerfile, pinned Docker client and
+candidate image digest. The signing key is proved against the exact root-owned
+allowed-signers identity. The Colima VM hash is not an argument: seal derives it
+with the trusted engine's `deriveColimaVmIdentitySha256` using fixed read-only
+Docker context-inspect/info readbacks.
+
+```bash
+"$INPUT_LAUNCHER" seal \
+  --output-root "$PACKAGE_ROOT" \
+  --image-descriptor '/absolute/0600/image-input.json' \
+  --definitions-manifest '/absolute/0600/definitions-manifest.json' \
+  --source-map-manifest '/absolute/0600/source-map-manifest.json' \
+  --fault-proxy-image-manifest '/absolute/0600/fault-proxy-image.json' \
+  --credential-policy '/private/etc/neryth/staging-gate/production-credential-policy.json' \
+  --sendgrid-webhook-public-key '/absolute/0600/sendgrid-webhook-public-key.txt' \
+  --signing-private-key '/absolute/0600/receipt-signing-key'
+```
+
+Approval is a separate owner action and binds the immutable rehearsal hash. It
+does not authorize production or deployment:
+
+```bash
+"$INPUT_LAUNCHER" approve \
+  --output-root "$PACKAGE_ROOT" \
+  --decision 'STAGING_REHEARSAL_APPROVED'
+
+"$INPUT_LAUNCHER" verify --output-root "$PACKAGE_ROOT"
+```
+
+`verify` calls `loadExecutionContract` over the published approval/rehearsal
+chain. A successful generator exit proves only that the package is structurally
+and cryptographically loadable; live provider preflight and every semantic gate
+still have to pass.
+
+## 9. Operator commands
 
 Run all contract, adapter, lifecycle and hostile tests with Node 22.13:
 
@@ -282,13 +593,15 @@ The verifier re-loads and re-attests the exact v6 execution contract after
 detached-signature verification. A valid receipt closes only this staging gate;
 it never authorizes deployment.
 
-## 9. External prerequisites still required
+## 10. External prerequisites still required
 
 Before the first real `--execute`, an authorized operator must supply:
 
 1. root-owned pinned Node, Docker, cloudflared, git, ssh-keygen and ps binaries;
-   the exact root-owned staging engine under `/opt/neryth/staging-gate`; and the
-   sole trust root `/private/etc/neryth/staging-gate/allowed_signers`
+   the exact root-owned staging engine under `/opt/neryth/staging-gate`; the
+   separate exact-SHA, clean, root-owned Git checkout under `/opt/neryth/source`;
+   and the sole trust root
+   `/private/etc/neryth/staging-gate/allowed_signers`
 2. an exact immutable candidate SHA plus candidate and previous image digests
 3. the reviewed ClamAV definitions manifest for the exact definitions artifact
 4. production-Vite hidden source-map artifact v2/manifest v3 generated from that

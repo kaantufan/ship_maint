@@ -19,6 +19,7 @@ NODE_BIN='/opt/neryth/bin/node-22.13.0'
 NODE_DIGEST_FILE='/opt/neryth/bin/node-22.13.0.sha256'
 NODE_OWNER_UID=0
 TRUSTED_STAGING_ENGINE_ROOT='/opt/neryth/staging-gate'
+TRUSTED_STAGING_SOURCE_ROOT='/opt/neryth/source'
 
 trusted_stat() {
     case "$(/usr/bin/uname -s 2>/dev/null)" in
@@ -96,7 +97,7 @@ SCRIPT_DIR="$(cd -P -- "$SCRIPT_PARENT" 2>/dev/null && pwd)" \
     || bootstrap_fail 'orchestrator directory is unavailable.'
 [ -f "${SCRIPT_DIR}/${SCRIPT_NAME}" ] && [ ! -L "${SCRIPT_DIR}/${SCRIPT_NAME}" ] \
     || bootstrap_fail 'orchestrator source identity is unsafe.'
-PROJECT_DIR="${SCRIPT_DIR%/*}"
+PROJECT_DIR="$TRUSTED_STAGING_SOURCE_ROOT"
 RUNTIME="${SCRIPT_DIR}/lib/staging-adapter-runtime.cjs"
 [ "$SCRIPT_DIR" = "$TRUSTED_STAGING_ENGINE_ROOT" ] \
     || bootstrap_fail 'orchestrator must execute from the exact trusted staging engine root.'

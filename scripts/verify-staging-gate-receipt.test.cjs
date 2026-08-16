@@ -80,6 +80,14 @@ function deterministicFixtureId(role) {
 
 function canonicalChain(now = Date.now(), definitionsArtifactPath = '/var/lib/neryth-staging/definitions.cvd') {
   const definitionsArtifactBytes = Buffer.from('fresh-clamav-definitions-verifier-fixture');
+  const imageProvenanceReceiptPath = path.join(path.dirname(definitionsArtifactPath), 'image-provenance.json');
+  const imageProvenanceSignaturePath = `${imageProvenanceReceiptPath}.sig`;
+  const imageProvenanceReceiptBytes = canonicalBytes({
+    schemaVersion: 2,
+    scope: 'neryth-staging-image-provenance',
+    sourceSha: expectedSha,
+  });
+  const imageProvenanceSignatureBytes = Buffer.from('fixture-image-provenance-signature\n');
   const providers = externalProviders();
   providers.scanner.definitionsDigest = `sha256:${sha256(definitionsArtifactBytes)}`;
   const images = {
@@ -101,7 +109,7 @@ function canonicalChain(now = Date.now(), definitionsArtifactPath = '/var/lib/ne
   };
   const definitionsManifestBytes = canonicalBytes(definitionsManifest);
   const imageManifest = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     sourceSha: expectedSha,
     images,
     definitions: {
@@ -117,6 +125,12 @@ function canonicalChain(now = Date.now(), definitionsArtifactPath = '/var/lib/ne
       sourceSha: 'b'.repeat(40),
       capturedAt: '2026-08-14T00:00:00Z',
       images: Object.fromEntries(Object.keys(images).map((key, index) => [key, `sha256:${['a', 'b', 'c', 'd', 'e', 'f', '0'][index].repeat(64)}`])),
+    },
+    provenance: {
+      receiptPath: imageProvenanceReceiptPath,
+      receiptSha256: sha256(imageProvenanceReceiptBytes),
+      signaturePath: imageProvenanceSignaturePath,
+      signatureSha256: sha256(imageProvenanceSignatureBytes),
     },
   };
   const imageManifestBytes = canonicalBytes(imageManifest);
@@ -304,6 +318,8 @@ function canonicalChain(now = Date.now(), definitionsArtifactPath = '/var/lib/ne
     definitionsManifestBytes,
     imageManifest,
     imageManifestBytes,
+    imageProvenanceReceiptBytes,
+    imageProvenanceSignatureBytes,
     now,
     receipt,
     receiptBytes: canonicalBytes(receipt),
@@ -436,6 +452,8 @@ function fixture(t, chain = null) {
     [files.rehearsalManifestPath, chain.rehearsalManifestBytes],
     [files.applicationConfigPath, chain.applicationConfigBytes],
     [files.imageManifestPath, chain.imageManifestBytes],
+    [chain.imageManifest.provenance.receiptPath, chain.imageProvenanceReceiptBytes],
+    [chain.imageManifest.provenance.signaturePath, chain.imageProvenanceSignatureBytes],
     [files.definitionsManifestPath, chain.definitionsManifestBytes],
     [files.definitionsArtifactPath, chain.definitionsArtifactBytes],
     [files.cleanupEvidencePath, chain.cleanupEvidenceBytes],

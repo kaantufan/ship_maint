@@ -2,7 +2,7 @@
 
 - Implementation base SHA: `4a6509ecf4f9e8e519ffb929e9249e97917f9979`
 - Scope: non-mobile production-like staging gates
-- Contract: approval v2 / rehearsal v6 / image v2 / application v1 /
+- Contract: approval v2 / rehearsal v6 / image v3 / provenance receipt v2 / application v1 /
   execution v2 / lifecycle v3 / credential policy v4 / evidence v2 / receipt v2
 - Release authorization: `false`
 - Live staging receipt produced: `no`
@@ -85,8 +85,8 @@ hashes, checks OS/architecture/user/entrypoint, and self-attests the daemon plus
 The staged ClamAV definitions artifact is:
 
 ```text
-/Users/kaantufan/.cache/neryth-staging-bootstrap/clamav-definitions-20260815.tar
-sha256 ed0244d56037619aaffd39984f03995b2897ae75704a04807c544ed8133aa670
+/Users/kaantufan/.cache/neryth-staging-bootstrap/clamav-definitions-20260816.tar
+sha256 c4f13acd8efdfb09b2724186cf7a01f553fff765adc061aacfc461e6709aadaa
 ```
 
 It still requires its canonical definitions manifest before a live v6 contract
@@ -103,12 +103,28 @@ The final verification set covers:
 - direct local/provider gate hostile cases
 - lifecycle, composition, cloudflared and fault-proxy failure paths
 - source-map artifact v2 real-build compatibility
+- root-owned host installation, exact binary/engine inventory and five distinct
+  namespace-scoped signing identities
+- read-only production secret inventory, signed policy authority and exact
+  production marker reconciliation with atomic no-replace publication
+- separately signed production/candidate/rollback image authorities and the
+  final live-inspected provenance receipt
+- reviewed digest-pinned Redis, PostgreSQL and ClamAV upstream images; mutable
+  registry tags are rejected before Docker execution
+- crash-recoverable host publication with distinct exact candidate and rollback
+  source checkouts, non-root self-contained source handoff, root-only bundle
+  import, a durable pre-mutation journal and real child-SIGKILL recovery after
+  private signing-key generation
+- macOS ad-hoc re-signing of the unpublished copied `ssh-keygen`, bound to the
+  exact system `codesign` input and reviewed post-signing digest
+- literal independent Node/installer bootstrap digests plus atomic creation
+  below the root-only canonical `/private/var/db` ancestor
 - a disposable v6 orchestrator execution fixture that runs lifecycle provision,
   all eight executable adapters, finalize and signed receipt verification
 
-The complete Node 22.13 staging command passed **150/150** tests with zero
+The complete Node 22.13 staging command passed **246/246** tests with zero
 failures, skips or cancellations. The adapter-only wildcard slice passed
-**47/47**; the full orchestrator slice passed **17/17**, including SIGINT,
+**50/50**; the full orchestrator slice passed **17/17**, including SIGINT,
 SIGTERM, SIGHUP, parent-SIGKILL recovery and the eight-gate signed-receipt path.
 These tests exercise deterministic fake tools and isolated fixture state; they
 are not a live provider or Docker rehearsal.

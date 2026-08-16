@@ -23,6 +23,7 @@ const APPLICATION_CONFIG_SCOPE = 'neryth-production-like-staging-application-con
 const EXECUTION_CONFIG_SCOPE = 'neryth-production-like-staging-execution-config';
 const CLEANUP_EVIDENCE_SCOPE = 'neryth-production-like-staging-cleanup-evidence';
 const PRODUCTION_ALLOWED_SIGNERS_PATH = '/private/etc/neryth/staging-gate/allowed_signers';
+const PRODUCTION_CREDENTIAL_POLICY_PATH = '/private/etc/neryth/staging-gate/production-credential-policy.json';
 const PRODUCTION_RUNTIME_ROOT = '/opt/neryth/staging-gate';
 const NODE_VERSION = '22.13.0';
 const TOOL_ROLE_KEYS = Object.freeze(['git', 'sshKeygen', 'docker', 'cloudflared', 'ps']);
@@ -501,7 +502,7 @@ function deterministicFixtureId(runId, role) {
   invariant(typeof runId === 'string' && RUN_ID.test(runId), 'fixture run ID is invalid');
   invariant([
     'company', 'facility', 'admin', 'system', 'part', 'test-document',
-    'work-order', 'maintenance-record',
+    'work-order', 'maintenance-record', 'scanner-writer', 'scanner-writer-facility',
   ].includes(role), 'fixture role is invalid');
   const bytes = crypto.createHash('sha256').update(`neryth-staging-fixture-v1\0${runId}\0${role}`).digest().subarray(0, 16);
   bytes[6] = (bytes[6] & 0x0f) | 0x50;
@@ -902,8 +903,11 @@ function validateCredentialPolicy(value) {
 }
 
 function validateImageManifest(value, expectedSha) {
-  invariant(hasExactKeys(value, ['schemaVersion', 'sourceSha', 'images', 'definitions', 'sourceMaps', 'baseline']), 'image manifest must use the exact v2 schema');
-  invariant(value.schemaVersion === 2 && value.sourceSha === expectedSha, 'image manifest v2 source SHA binding is invalid');
+  invariant(hasExactKeys(value, [
+    'schemaVersion', 'sourceSha', 'images', 'definitions', 'sourceMaps', 'baseline', 'provenance',
+  ]), 'image manifest must use the exact v3 schema');
+  invariant(value.schemaVersion === 3 && value.sourceSha === expectedSha,
+    'image manifest v3 source SHA binding is invalid');
   invariant(hasExactKeys(value.images, IMAGE_ROLE_KEYS), 'image manifest images must use the exact seven-role schema');
   invariant(Object.values(value.images).every((digest) => typeof digest === 'string' && IMAGE_DIGEST.test(digest)), 'image manifest digests are invalid');
   for (const [label, binding] of [['definitions', value.definitions], ['source-map', value.sourceMaps]]) {
@@ -918,6 +922,15 @@ function validateImageManifest(value, expectedSha) {
   invariant(value.baseline.sourceSha !== expectedSha
     && ['backend', 'frontend', 'worker'].some((role) => value.baseline.images[role] !== value.images[role]),
   'image baseline must differ from the candidate source and application image set');
+  invariant(hasExactKeys(value.provenance, [
+    'receiptPath', 'receiptSha256', 'signaturePath', 'signatureSha256',
+  ]) && path.isAbsolute(value.provenance.receiptPath)
+    && path.normalize(value.provenance.receiptPath) === value.provenance.receiptPath
+    && HEX_64.test(value.provenance.receiptSha256)
+    && path.isAbsolute(value.provenance.signaturePath)
+    && path.normalize(value.provenance.signaturePath) === value.provenance.signaturePath
+    && HEX_64.test(value.provenance.signatureSha256),
+  'image provenance receipt binding is invalid');
 }
 
 function validateSourceMapArtifact(value, { sourceSha, servedJsSetSha256, hiddenSourceMapSetSha256 }) {
@@ -1108,6 +1121,10 @@ function validateExecutionConfig(value, {
       || `${value.persistentBaseline[index - 1].kind}:${value.persistentBaseline[index - 1].identity}`
         < `${entry.kind}:${entry.identity}`),
   'execution persistent baseline must be non-empty, exact, sorted and hashed');
+  invariant(value.persistentBaseline.some((entry) => entry.kind === 'colima-profile'
+    && entry.identity === isolation.profile
+    && entry.identitySha256 === sha256(Buffer.from(isolation.profile, 'utf8'))),
+  'execution persistent baseline must bind the exact Colima staging profile identity');
   const faultProxy = value.faultProxy;
   const storageHost = `${target.externalProviders.storage.accountId}.r2.cloudflarestorage.com`;
   invariant(hasExactKeys(faultProxy, ['schemaVersion', 'interface', 'adminPort', 'upstreamResolver', 'config', 'supplyChain', 'routes'])
@@ -1437,6 +1454,8 @@ function loadExecutionContract({
       activeSharedCorePath.startsWith(`${PRODUCTION_RUNTIME_ROOT}${path.sep}`),
       'production staging runtime must execute from the root-owned trusted runtime tree',
     );
+    invariant(manifest.credentialPolicy.path === PRODUCTION_CREDENTIAL_POLICY_PATH,
+      'production credential policy must use the exact root-owned authority path');
   }
   const approvalBinding = readBoundFile(approvalPath, { label: 'approval', maxBytes: 64 * 1024, mode: 0o600 });
   const approval = parseCanonicalJson(approvalBinding, 'approval');
@@ -1452,6 +1471,15 @@ function loadExecutionContract({
   invariant(imageBinding.sha256 === manifest.image.manifestSha256, 'rehearsal image manifest hash binding is invalid');
   const image = parseCanonicalJson(imageBinding, 'image manifest');
   validateImageManifest(image, expectedSha);
+  const imageProvenanceReceipt = readBoundFile(image.provenance.receiptPath, {
+    label: 'signed image provenance receipt', maxBytes: 1024 * 1024, mode: 0o600,
+  });
+  const imageProvenanceSignature = readBoundFile(image.provenance.signaturePath, {
+    label: 'signed image provenance receipt signature', maxBytes: 64 * 1024, mode: 0o600,
+  });
+  invariant(imageProvenanceReceipt.sha256 === image.provenance.receiptSha256
+    && imageProvenanceSignature.sha256 === image.provenance.signatureSha256,
+  'image provenance receipt or signature hash binding is invalid');
   let definitionsBinding;
   let definitionsArtifact;
   let sourceMapsBinding;
@@ -1728,7 +1756,7 @@ function loadExecutionContract({
 
   if (recoveryOnly) {
     const bindings = Object.freeze([
-      approvalBinding, manifestBinding, imageBinding,
+      approvalBinding, manifestBinding, imageBinding, imageProvenanceReceipt, imageProvenanceSignature,
       sharedCore, ...CORE_DEPENDENCY_KEYS.map((role) => coreDependencies[role]),
       composition, infrastructure, applicationConfig, executionConfig,
       ...Object.values(executionArtifacts), connectorSupervisor, ...Object.values(faultProxySupplyChain), node,
@@ -1749,7 +1777,9 @@ function loadExecutionContract({
   }
 
   const credentialPolicyBinding = readBoundFile(manifest.credentialPolicy.path, {
-    label: 'forbidden secret digest credential policy', maxBytes: 64 * 1024, mode: 0o600,
+    label: 'forbidden secret digest credential policy', maxBytes: 64 * 1024,
+    mode: productionTrustDomain ? 0o644 : 0o600,
+    ...(productionTrustDomain ? { ownerUid: 0, ancestorOwnerUid: 0 } : {}),
   });
   invariant(
     credentialPolicyBinding.sha256 === manifest.credentialPolicy.sha256,
@@ -1757,6 +1787,59 @@ function loadExecutionContract({
   );
   const credentialPolicyValue = parseCanonicalJson(credentialPolicyBinding, 'credential policy');
   const credentialPolicy = validateCredentialPolicy(credentialPolicyValue);
+  let credentialPolicyAuthorityBinding = null;
+  let credentialPolicyAuthorityBindings = [];
+  let imageProvenanceAuthorityBinding = null;
+  if (productionTrustDomain) {
+    const authorityModulePath = path.join(
+      PRODUCTION_RUNTIME_ROOT, 'staging-credential-policy-authority.cjs',
+    );
+    credentialPolicyAuthorityBinding = lifecycleDependencies.find(
+      (binding) => binding.path === authorityModulePath,
+    );
+    invariant(credentialPolicyAuthorityBinding,
+      'credential policy authority verifier is not bound into the lifecycle dependency set');
+    let authorityModule;
+    try { authorityModule = require(authorityModulePath); }
+    catch { throw new GuardError('credential policy authority verifier could not be loaded'); }
+    invariant(typeof authorityModule.verifyAuthorityReceipt === 'function',
+      'credential policy authority verifier export is invalid');
+    const authority = authorityModule.verifyAuthorityReceipt({
+      policyPath: manifest.credentialPolicy.path,
+    });
+    invariant(authority?.policySha256 === credentialPolicyBinding.sha256,
+      'credential policy authority receipt does not bind the exact loaded policy');
+    credentialPolicyAuthorityBindings = Object.values(authority.bindings || {});
+    invariant(credentialPolicyAuthorityBindings.length === 4,
+      'credential policy authority verifier did not return its complete bound chain');
+
+    const imageAuthorityModulePath = path.join(
+      PRODUCTION_RUNTIME_ROOT, 'staging-image-provenance-producer.cjs',
+    );
+    imageProvenanceAuthorityBinding = lifecycleDependencies.find(
+      (binding) => binding.path === imageAuthorityModulePath,
+    );
+    invariant(imageProvenanceAuthorityBinding,
+      'image provenance verifier is not bound into the lifecycle dependency set');
+    let imageAuthorityModule;
+    try { imageAuthorityModule = require(imageAuthorityModulePath); }
+    catch { throw new GuardError('image provenance verifier could not be loaded'); }
+    invariant(typeof imageAuthorityModule.verifySignedImageProvenanceReceipt === 'function',
+      'image provenance verifier export is invalid');
+    const verifiedImages = imageAuthorityModule.verifySignedImageProvenanceReceipt({
+      receiptPath: imageProvenanceReceipt.path,
+      signaturePath: imageProvenanceSignature.path,
+      allowedSignersPath: manifest.signing.allowedSignersPath,
+      dockerPath: tools.docker.path,
+      expectedSourceSha: expectedSha,
+      nowMs: Date.now(),
+    });
+    invariant(verifiedImages?.sourceSha === expectedSha
+      && verifiedImages.rollbackBaselineSourceSha === image.baseline.sourceSha
+      && canonicalBytes(verifiedImages.candidateImages).equals(canonicalBytes(image.images))
+      && canonicalBytes(verifiedImages.rollbackBaselineImages).equals(canonicalBytes(image.baseline.images)),
+    'image manifest digests are not derived from the exact signed provenance authorities');
+  }
 
   const adapters = GATE_DEFINITIONS.map((definition) => {
     const declared = manifest.adapters[definition.key];
@@ -1856,19 +1939,26 @@ function loadExecutionContract({
   });
   invariant(signing.sha256 === manifest.signing.privateKeySha256, 'staging receipt signing key hash binding is invalid');
   const allowedSigners = readBoundFile(manifest.signing.allowedSignersPath, {
-    label: 'staging allowed signers trust root', maxBytes: 64 * 1024, mode: 0o600,
-    allowRootOwner: true,
+    label: 'staging allowed signers trust root', maxBytes: 64 * 1024,
+    mode: productionTrustDomain ? 0o644 : 0o600,
+    ...(productionTrustDomain
+      ? { ownerUid: 0, ancestorOwnerUid: 0 }
+      : { allowRootOwner: true }),
   });
   invariant(allowedSigners.sha256 === manifest.signing.allowedSignersSha256,
     'staging allowed signers trust-root hash binding is invalid');
   const bindings = Object.freeze([
-    approvalBinding, manifestBinding, imageBinding, definitionsBinding, definitionsArtifact,
+    approvalBinding, manifestBinding, imageBinding, imageProvenanceReceipt, imageProvenanceSignature,
+    definitionsBinding, definitionsArtifact,
     sourceMapsBinding, sourceMapBundle,
     sharedCore, ...CORE_DEPENDENCY_KEYS.map((role) => coreDependencies[role]), composition,
     infrastructure, applicationConfig, executionConfig, ...Object.values(executionArtifacts), connectorSupervisor,
     ...Object.values(faultProxySupplyChain), node,
     ...TOOL_ROLE_KEYS.map((role) => tools[role]), lifecycleExecutable, lifecycleConfig, ...lifecycleDependencies,
     credentialPolicyBinding,
+    ...(credentialPolicyAuthorityBinding ? [credentialPolicyAuthorityBinding] : []),
+    ...(imageProvenanceAuthorityBinding ? [imageProvenanceAuthorityBinding] : []),
+    ...credentialPolicyAuthorityBindings,
     ...adapters.flatMap((adapter) => [
       adapter.executable,
       adapter.config,
@@ -2017,6 +2107,7 @@ module.exports = {
   SERVICE_ROLE_KEYS,
   NODE_VERSION,
   PRODUCTION_ALLOWED_SIGNERS_PATH,
+  PRODUCTION_CREDENTIAL_POLICY_PATH,
   PRODUCTION_RUNTIME_ROOT,
   REHEARSAL_SCOPE,
   REVIEWED_GIT_CANDIDATES,

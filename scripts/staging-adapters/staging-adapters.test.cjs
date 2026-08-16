@@ -12,7 +12,10 @@ const {
   runGateWithDriver,
 } = require('./adapter-core.cjs');
 const {
+  deriveColimaVmIdentitySha256,
   preflightProviderIdentity,
+  productionExecute,
+  productionPreflight,
   signedR2Head,
   validateCloudflareIdentity,
   validateOpenAiIdentity,
@@ -68,13 +71,19 @@ test('provider API plan is derived only from exact staging identities', () => {
       scanner: { provider: 'clamav', imageDigest: `sha256:${'2'.repeat(64)}`, definitionsDigest: `sha256:${'3'.repeat(64)}`, writerContract: 'document-malware-scan-v1' },
     },
   };
-  const plan = buildProviderApiPlan(target);
+  const zoneId = '4'.repeat(32);
+  const plan = buildProviderApiPlan(target, zoneId);
   assert.equal(plan.sendgrid.mail, 'https://api.sendgrid.com/v3/mail/send');
   assert.equal(plan.cloudflare.zoneLookup, `https://api.cloudflare.com/client/v4/zones?account.id=${'1'.repeat(32)}&name=neryth.com`);
+  assert.equal(plan.cloudflare.rulesetBase, `https://api.cloudflare.com/client/v4/zones/${zoneId}/rulesets`);
+  assert.equal(new URL(`${plan.cloudflare.rulesetBase}/${'5'.repeat(32)}`).pathname,
+    `/client/v4/zones/${zoneId}/rulesets/${'5'.repeat(32)}`);
   assert.equal(plan.openai.models, 'https://api.openai.com/v1/models');
   assert.equal(plan.sentry.project, 'https://sentry.io/api/0/projects/neryth/neryth-staging/');
   assert.equal(plan.r2.origin, `https://${'1'.repeat(32)}.r2.cloudflarestorage.com`);
   assert.deepEqual(Object.keys(plan), ['sendgrid', 'cloudflare', 'openai', 'sentry', 'r2']);
+  assert.throws(() => buildProviderApiPlan(target), /zone.*identity/i);
+  assert.throws(() => buildProviderApiPlan(target, `${zoneId}/rulesets/foreign`), /zone.*identity/i);
 });
 
 test('provider preflight validators require exact bounded identity readbacks', () => {
@@ -104,6 +113,10 @@ test('provider preflight validators require exact bounded identity readbacks', (
   const sendgridIdentity = validateSendGridIdentity(context, {
     parent: response({ username: mail.parentUsername }),
     subuser: response([{ id: mail.subuserId, username: mail.subuser }]),
+    verifiedSenders: response({ results: [{
+      id: 1234, nickname: 'Neryth staging gate', from_email: mail.senderAddress,
+      from_name: 'Neryth Staging Gate', verified: true, locked: false,
+    }] }),
     webhook: response({ id: 'webhook-staging-1', public_key: webhookKey }),
     settings: response({
       id: 'webhook-staging-1', enabled: true,
@@ -113,8 +126,17 @@ test('provider preflight validators require exact bounded identity readbacks', (
       click: false, group_resubscribe: false, group_unsubscribe: false, open: false, unsubscribe: false,
     }),
   });
-  assert.deepEqual(Object.keys(sendgridIdentity), ['parentSha256', 'subuserSha256', 'webhookSha256', 'settingsSha256']);
+  assert.deepEqual(Object.keys(sendgridIdentity), [
+    'parentSha256', 'subuserSha256', 'verifiedSenderSha256', 'webhookSha256', 'settingsSha256',
+  ]);
   assert.ok(Object.values(sendgridIdentity).every((value) => /^[0-9a-f]{64}$/.test(value)));
+  assert.throws(() => validateSendGridIdentity(context, {
+    parent: response({ username: mail.parentUsername }),
+    subuser: response([{ id: mail.subuserId, username: mail.subuser }]),
+    verifiedSenders: response({ results: [{ verified: true }] }),
+    webhook: response({ id: 'webhook-staging-1', public_key: webhookKey }),
+    settings: response({}),
+  }), /verified sender.*identity/i);
   assert.match(validateOpenAiIdentity(context, response({ object: 'list', data: [{ id: 'gpt-4o-mini' }, { id: 'text-embedding-3-small' }] }, { 'openai-project': context.target.externalProviders.ai.projectId })), /^[0-9a-f]{64}$/);
   assert.match(validateOpenAiProject(context, response({
     id: context.target.externalProviders.ai.projectId,
@@ -159,7 +181,7 @@ test('provider preflight scopes SendGrid webhook reads to the subuser and OpenAI
     executionConfig: { gateCapabilities: { providerOutage: {
       sendgridWebhookId: 'webhook-staging-1', sendgridWebhookPath: '/api/v1/webhooks/sendgrid',
       sendgridWebhookEvents: ['bounce', 'deferred', 'delivered', 'dropped', 'processed', 'spam_report'],
-    } } },
+    }, cloudflareWaf: { zoneId: '4'.repeat(32) } } },
     credentials: {
       sendgridControlPlaneCredential: { secret: Buffer.from('SG.staging-control') },
       openaiAdminReadCredential: { secret: Buffer.from('sk-admin-staging') },
@@ -175,6 +197,10 @@ test('provider preflight scopes SendGrid webhook reads to the subuser and OpenAI
     calls.push({ url, options });
     if (url.endsWith('/v3/user/username')) return json({ username: mail.parentUsername });
     if (url.includes('/v3/subusers?')) return json([{ id: mail.subuserId, username: mail.subuser }]);
+    if (url.endsWith('/v3/verified_senders')) return json({ results: [{
+      id: 1234, nickname: 'Neryth staging gate', from_email: mail.senderAddress,
+      from_name: 'Neryth Staging Gate', verified: true, locked: false,
+    }] });
     if (url.includes('/settings/signed/')) return json({ id: 'webhook-staging-1', public_key: webhookKey });
     if (url.includes('/settings/webhook-staging-1')) return json({
       id: 'webhook-staging-1', enabled: true, url: 'https://staging-gate.neryth.com/api/v1/webhooks/sendgrid',
@@ -199,11 +225,81 @@ test('provider preflight scopes SendGrid webhook reads to the subuser and OpenAI
   const webhookCalls = calls.filter((call) => call.url.includes('/user/webhooks/event/settings/'));
   assert.equal(webhookCalls.length, 2);
   assert.ok(webhookCalls.every((call) => call.options.headers['on-behalf-of'] === mail.subuser));
+  const senderCall = calls.find((call) => call.url.endsWith('/v3/verified_senders'));
+  assert.equal(senderCall.options.headers['on-behalf-of'], mail.subuser);
   const modelsCall = calls.find((call) => call.url.endsWith('/v1/models'));
   assert.equal(modelsCall.options.headers['OpenAI-Project'], projectId);
   assert.throws(() => validateOpenAiIdentity(context, json({
     object: 'list', data: [{ id: 'gpt-4o-mini' }, { id: 'text-embedding-3-small' }],
   })), /explicitly bound to the staging project/);
+});
+
+test('production preflight rederives the exact live Colima VM identity through the bound Docker CLI', async () => {
+  const dockerContext = 'colima-neryth-staging';
+  const isolation = {
+    provider: 'colima', profile: 'neryth-staging', dockerContext,
+    targetIp: '127.0.0.1', vmIdentitySha256: '',
+  };
+  const calls = [];
+  const runTool = (_executable, args) => {
+    calls.push(args);
+    if (args.includes('context') && args.includes('inspect')) {
+      return { stdout: 'unix:///Users/operator/.colima/neryth-staging/docker.sock\n', stderr: '' };
+    }
+    if (args.includes('info')) {
+      return { stdout: '"colima"\n"/var/lib/docker"\n"overlay2"\n"Ubuntu 24.04 LTS"\n"linux"\n"aarch64"\n3\n6442450944\n"29.0.0"\n', stderr: '' };
+    }
+    throw new Error(`unexpected Docker readback ${args.join(' ')}`);
+  };
+  const base = {
+    definition: { slug: 'backup-restore', key: 'backupRestore' },
+    args: { runId: '20260814T120000Z-test', sourceSha: HEX40 },
+    target: {
+      composeProject: 'neryth-staging-test', cloudflareAccountId: '1'.repeat(32),
+      cloudflareParentZone: 'neryth.com', sentryOrganization: 'neryth', sentryRegion: 'us',
+      sentryProject: 'neryth-staging', sentryProjectId: '4501234567890123',
+      externalProviders: {
+        mail: { subuser: 'neryth-staging-gate' },
+        ai: { projectId: `proj_${'A'.repeat(20)}` },
+        storage: { accountId: '1'.repeat(32) },
+      },
+    },
+    manifest: {
+      image: { manifestPath: '/private/var/tmp/neryth-image.json' },
+      runtime: { tools: { docker: { path: '/opt/neryth/bin/docker' } }, isolation },
+    },
+    applicationConfig: {
+      database: { databaseName: 'neryth_staging_test' }, redis: {}, http: {}, fixtures: {},
+    },
+    executionConfig: { gateCapabilities: {
+      backupRestore: { restoreDatabaseName: 'neryth_staging_restore' },
+      cloudflareWaf: { zoneId: '4'.repeat(32) },
+    } },
+    infrastructure: { services: { clamav: { port: 3310 } } },
+  };
+  isolation.vmIdentitySha256 = deriveColimaVmIdentitySha256(base, runTool);
+  const readiness = await productionPreflight('backup-restore', base, { runTool });
+  assert.equal(readiness.vmIdentitySha256, isolation.vmIdentitySha256);
+  assert.equal(calls.filter((args) => args.includes('context') && args.includes('inspect')).length, 2);
+  assert.deepEqual(await productionExecute('backup-restore', base, readiness, {
+    runTool,
+    semanticExecutor: async () => ({ status: 'PASS' }),
+  }), { status: 'PASS' });
+  assert.equal(calls.filter((args) => args.includes('context') && args.includes('inspect')).length, 3);
+  const driftedRunTool = (executable, args) => {
+    const result = runTool(executable, args);
+    return args.includes('info')
+      ? { ...result, stdout: result.stdout.replace('"29.0.0"', '"29.0.1"') }
+      : result;
+  };
+  await assert.rejects(() => productionExecute('backup-restore', base, readiness, {
+    runTool: driftedRunTool,
+    semanticExecutor: async () => ({ status: 'PASS' }),
+  }), /Colima VM identity changed between preflight and execute/);
+  const changed = { ...base, manifest: { runtime: { ...base.manifest.runtime,
+    isolation: { ...isolation, vmIdentitySha256: '0'.repeat(64) } } } };
+  await assert.rejects(() => productionPreflight('backup-restore', changed, { runTool }),
+    /Colima VM identity.*bound/i);
 });
 
 test('all eight gates are implemented behind deterministic fail-closed drivers', async () => {

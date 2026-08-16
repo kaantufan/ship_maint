@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -576,7 +576,7 @@ test('timeout and output overflow force bounded process-group cleanup before fai
   }
 });
 
-test('Node 22 signing returns detached SSH signature bytes as a Buffer', (t) => {
+test('Node 22 signing verifies the detached receipt against the exact key and trust root before publication', (t) => {
   const directory = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'neryth-staging-sign-'));
   fs.chmodSync(directory, 0o700);
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
@@ -585,9 +585,51 @@ test('Node 22 signing returns detached SSH signature bytes as a Buffer', (t) => 
   fs.chmodSync(key, 0o600);
   const binding = contract.readBoundFile(key, { label: 'test signing key', mode: 0o600 });
   const sshKeygen = contract.readBoundFile('/usr/bin/ssh-keygen', { label: 'test ssh-keygen', executable: true, allowRootOwner: true });
-  const signature = runtime.signReceiptBytes(Buffer.from('{"fixture":true}\n'), binding, sshKeygen);
+  const publicKey = fs.readFileSync(`${key}.pub`, 'utf8').trim().split(/\s+/).slice(0, 2).join(' ');
+  const allowedSignersPath = path.join(directory, 'allowed_signers');
+  fs.writeFileSync(allowedSignersPath, `neryth-staging-gate ${publicKey}\n`, { mode: 0o600 });
+  fs.chmodSync(allowedSignersPath, 0o600);
+  const allowedSigners = contract.readBoundFile(allowedSignersPath, {
+    label: 'test allowed signers', mode: 0o600,
+  });
+  const signature = runtime.signReceiptBytes(Buffer.from('{"fixture":true}\n'), binding, sshKeygen, {
+    allowedSignersBinding: allowedSigners,
+    signerIdentity: 'neryth-staging-gate',
+    verificationDirectory: directory,
+  });
   assert.ok(Buffer.isBuffer(signature));
   assert.match(signature.toString('utf8'), /BEGIN SSH SIGNATURE/);
+  assert.deepEqual(fs.readdirSync(directory).filter((name) => name.startsWith('.receipt-')), []);
+});
+
+test('receipt signing rejects a signature from a different key even when the path is reattested', (t) => {
+  const directory = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'neryth-staging-sign-mismatch-'));
+  fs.chmodSync(directory, 0o700);
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const expectedKey = path.join(directory, 'expected-key');
+  const otherKey = path.join(directory, 'other-key');
+  for (const key of [expectedKey, otherKey]) {
+    execFileSync('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key]);
+    fs.chmodSync(key, 0o600);
+  }
+  const expectedBinding = contract.readBoundFile(expectedKey, { label: 'expected signing key', mode: 0o600 });
+  const sshKeygen = contract.readBoundFile('/usr/bin/ssh-keygen', { label: 'test ssh-keygen', executable: true, allowRootOwner: true });
+  const expectedPublicKey = fs.readFileSync(`${expectedKey}.pub`, 'utf8').trim().split(/\s+/).slice(0, 2).join(' ');
+  const allowedSignersPath = path.join(directory, 'allowed_signers');
+  fs.writeFileSync(allowedSignersPath, `neryth-staging-gate ${expectedPublicKey}\n`, { mode: 0o600 });
+  fs.chmodSync(allowedSignersPath, 0o600);
+  const allowedSigners = contract.readBoundFile(allowedSignersPath, { label: 'test allowed signers', mode: 0o600 });
+  const bytes = Buffer.from('{"fixture":"mismatch"}\n');
+  const forged = spawnSync('/usr/bin/ssh-keygen', [
+    '-Y', 'sign', '-f', otherKey, '-n', 'neryth-staging-gate',
+  ], { input: bytes, encoding: 'buffer', env: { ...runtime.MINIMAL_ENVIRONMENT } });
+  assert.equal(forged.status, 0);
+  assert.throws(() => runtime.verifyReceiptSignatureBytes(bytes, forged.stdout, expectedBinding, sshKeygen, {
+    allowedSignersBinding: allowedSigners,
+    signerIdentity: 'neryth-staging-gate',
+    verificationDirectory: directory,
+  }), /does not match its exact bound signer/i);
+  assert.deepEqual(fs.readdirSync(directory).filter((name) => name.startsWith('.receipt-')), []);
 });
 
 test('evidence v2 rejects boolean-only v1 cleanup in favour of exact gate observations and cleanup counts', () => {
