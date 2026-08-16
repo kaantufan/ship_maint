@@ -83,7 +83,10 @@ function createFixture(t, scenario = {}) {
       worker: newAppImage,
       frontend: newFrontendImage,
     },
-    imageTags: {},
+    imageTags: {
+      'neryth-app': newAppImage,
+      'nerythfixture-frontend': newFrontendImage,
+    },
     sessionIndex: 0,
     postBoundaryPsCount: 0,
   }));
@@ -183,7 +186,11 @@ if (action === 'config') {
     const dataVolume = project + '_pgdata';
     const walVolume = project + '_postgres_wal_archive';
     process.stdout.write(JSON.stringify({
+      name: 'nerythfixture',
       services: {
+        backend: { image: 'neryth-app' },
+        worker: { image: 'neryth-app' },
+        frontend: { image: null, build: { context: process.cwd(), dockerfile: 'Dockerfile.frontend' } },
         db: {
           image: 'pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337',
           command: ['postgres', '-c', 'archive_mode=on', '-c', 'archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f', '-c', 'archive_timeout=300s'],

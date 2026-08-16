@@ -159,3 +159,29 @@ test('candidate health binds exact transition images while rollback uses its pre
     'fresh-host commissioning must not require the public-edge monitor before edge cutover',
   );
 });
+
+test('candidate image identities come from configured image refs, never stale running containers', () => {
+  const configuredRef = deploySource.slice(
+    deploySource.indexOf('configured_service_image_ref()'),
+    deploySource.indexOf('\nbuilt_service_image_id()', deploySource.indexOf('configured_service_image_ref()')),
+  );
+  const builtId = deploySource.slice(
+    deploySource.indexOf('built_service_image_id()'),
+    deploySource.indexOf('\nverify_frontend_image_release_identity()', deploySource.indexOf('built_service_image_id()')),
+  );
+  const preparedId = deploySource.slice(
+    deploySource.indexOf('prepared_service_image_id()'),
+    deploySource.indexOf('\nverify_prepared_images_before_mutation()', deploySource.indexOf('prepared_service_image_id()')),
+  );
+
+  assert.match(configuredRef, /docker compose -f "\$COMPOSE_FILE" config --format json/);
+  assert.match(configuredRef, /\.services\[\$service\] as \$definition/);
+  assert.match(configuredRef, /\$definition\.image/);
+  assert.match(configuredRef, /backend\|worker\|frontend/);
+  assert.match(configuredRef, /"\\\(\$config\.name\)-\\\(\$service\)"/);
+  assert.match(configuredRef, /test\("\^\[a-z0-9\]/);
+  assert.doesNotMatch(configuredRef, /images -q/);
+  assert.match(builtId, /configured_service_image_ref "\$service"/);
+  assert.match(preparedId, /configured_service_image_ref "\$service"/);
+  assert.doesNotMatch(`${builtId}\n${preparedId}`, /compose[^\n]*images -q/);
+});

@@ -1104,11 +1104,34 @@ SELECT count(*)
 SQL
 }
 
+configured_service_image_ref() {
+    local service="$1"
+    local image_ref
+    case "$service" in
+        backend|worker|frontend) ;;
+        *) return 1 ;;
+    esac
+    image_ref="$(docker compose -f "$COMPOSE_FILE" config --format json 2>/dev/null \
+        | jq -er --arg service "$service" '
+            . as $config
+            | .services[$service] as $definition
+            | if ($definition.image | type) == "string" and ($definition.image | length) > 0 then
+                $definition.image
+              elif ($definition.build | type) == "object"
+                and ($config.name | type) == "string"
+                and ($config.name | test("^[a-z0-9][a-z0-9_.-]*$")) then
+                "\($config.name)-\($service)"
+              else
+                empty
+              end')" || return 1
+    [ -n "$image_ref" ] && [[ "$image_ref" != *$'\n'* ]] || return 1
+    printf '%s\n' "$image_ref"
+}
+
 built_service_image_id() {
     local service="$1"
     local image_ref
-    image_ref="$(docker compose -f "$COMPOSE_FILE" images -q "$service" 2>/dev/null)" || return 1
-    [ -n "$image_ref" ] && [[ "$image_ref" != *$'\n'* ]] || return 1
+    image_ref="$(configured_service_image_ref "$service")" || return 1
     docker image inspect --format '{{.Id}}' "$image_ref"
 }
 
@@ -1155,8 +1178,7 @@ verify_built_images_match_approved_manifest() {
 prepared_service_image_id() {
     local service="$1"
     local image_ref image_id
-    image_ref="$(docker compose -f "$COMPOSE_FILE" images -q "$service" 2>/dev/null)" || return 1
-    [ -n "$image_ref" ] && [[ "$image_ref" != *$'\n'* ]] || return 1
+    image_ref="$(configured_service_image_ref "$service")" || return 1
     image_id="$(docker image inspect --format '{{.Id}}' "$image_ref" 2>/dev/null)" || return 1
     [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
     printf '%s\n' "$image_id"
