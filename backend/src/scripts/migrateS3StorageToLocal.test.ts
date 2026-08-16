@@ -61,7 +61,7 @@ describe('S3 to production-local storage migration', () => {
         expect(fs.lstatSync(path.join(dirs.uploads, objects[0].key)).mode & 0o777).toBe(0o600);
         await expect(migrateS3StorageToLocal(input)).resolves.toEqual(receipt);
         expect(fs.lstatSync(input.receiptPath).mode & 0o777).toBe(0o600);
-        expect(fakeClient.send).toHaveBeenCalledTimes(6);
+        expect(fakeClient.send).toHaveBeenCalledTimes(3);
         expect(verifyLocalStorageMigration({
             targetRoot: dirs.uploads,
             receiptPath: input.receiptPath,
@@ -126,5 +126,23 @@ describe('S3 to production-local storage migration', () => {
             budgetBytes: 8,
         })).rejects.toThrow('MIGRATION_STORAGE_BUDGET_EXCEEDED');
         expect(fakeClient.send).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects a non-empty local target before listing or downloading provider objects', async () => {
+        const dirs = root();
+        fs.writeFileSync(path.join(dirs.uploads, 'preexisting-object'), 'preserve me', { mode: 0o600 });
+        const fakeClient = client([{ key: 'tenant-a/documents/a.pdf', bytes: Buffer.from('alpha') }]);
+
+        await expect(migrateS3StorageToLocal({
+            client: fakeClient,
+            bucket: 'legacy-app-bucket',
+            targetRoot: dirs.uploads,
+            receiptPath: path.join(dirs.state, 'receipt.json'),
+            sourceSha: 'f'.repeat(40),
+            budgetBytes: 1024,
+        })).rejects.toThrow('MIGRATION_TARGET_NOT_EMPTY');
+
+        expect(fakeClient.send).not.toHaveBeenCalled();
+        expect(fs.readFileSync(path.join(dirs.uploads, 'preexisting-object'), 'utf8')).toBe('preserve me');
     });
 });

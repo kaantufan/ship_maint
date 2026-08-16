@@ -387,6 +387,18 @@ export async function migrateS3StorageToLocal(input: MigrationInput): Promise<Lo
         throw new Error('MIGRATION_CONFIG_INVALID');
     }
     assertSafeDirectory(input.targetRoot);
+    if (fs.existsSync(input.receiptPath)) {
+        return verifyLocalStorageMigration({
+            targetRoot: input.targetRoot,
+            receiptPath: input.receiptPath,
+            sourceSha: input.sourceSha,
+            sourceBucketSha256: sha256(input.bucket),
+            budgetBytes: input.budgetBytes,
+        });
+    }
+    if (fs.readdirSync(input.targetRoot).length !== 0) {
+        throw new Error('MIGRATION_TARGET_NOT_EMPTY');
+    }
     const objects = await listObjects(input.client, input.bucket, input.budgetBytes);
     const inventory: Array<{ key: string; sha256: string; size: number }> = [];
     for (const object of objects) {

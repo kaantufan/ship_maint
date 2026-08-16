@@ -357,6 +357,7 @@ volumes:
   redis_data:
   clamav_db:
   uploads:
+    name: ${UPLOADS_VOLUME:-neryth_uploads}
   caddy_data:
   caddy_config:
 
