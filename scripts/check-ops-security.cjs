@@ -198,7 +198,7 @@ requireMatch(deploy.includes('docker image prune --force') && !deploy.includes('
 requireMatch(!/docker\s+volume\s+prune/.test(deploy), 'Deploy cleanup must never prune named volumes');
 const buildCachePruneCalls = [...deploy.matchAll(/^\s*prune_unused_build_cache\s*$/gm)].map((match) => match.index);
 const buildIndex = deploy.indexOf('docker compose -f "$COMPOSE_FILE" build --no-cache');
-const healthIndex = deploy.indexOf('if ! wait_for_health "Application" 12; then');
+const healthIndex = deploy.indexOf('if ! wait_for_health "Application" 12 true true true');
 const imageCleanupIndex = deploy.indexOf('prune_old_rollback_images', healthIndex);
 const deployedMarkerIndex = deploy.indexOf('write_deployed_marker "$NEW_SHA"', healthIndex);
 requireMatch(

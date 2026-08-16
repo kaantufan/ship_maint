@@ -58,6 +58,11 @@ test('backend image installs and carries the shared package in both stages', () 
   );
   assert.match(
     productionStage,
+    /COPY --from=builder \/app\/shared\/dist \.\/shared\/dist\/[\s\S]*WORKDIR \/app\/shared\nRUN npm ci --omit=dev --ignore-scripts[\s\S]*WORKDIR \/app\/backend\nRUN npm ci --omit=dev --ignore-scripts/,
+    'runtime image must install the locked production dependencies for both compiled packages',
+  );
+  assert.match(
+    productionStage,
     /COPY --from=builder \/app\/backend\/dist \.\/dist\/[\s\S]*RUN chmod -R u=rwX,go=rX \/app\/backend \/app\/shared[\s\S]*USER node/,
     'runtime inputs must remain root-owned but readable by the non-root user even when the source checkout uses umask 077',
   );

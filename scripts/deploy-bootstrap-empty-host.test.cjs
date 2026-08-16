@@ -46,7 +46,8 @@ test('production database contract pins PG16 and an owner-only shared WAL archiv
   assert.match(compose, /name: \$\{POSTGRES_WAL_ARCHIVE_VOLUME:-neryth_postgres_wal_archive\}/);
   assert.match(source, /validate_postgres_wal_archive_compose_contract/);
   assert.match(source, /validate_postgres_wal_archive_runtime/);
-  assert.match(source, /PostgreSQL data volume is not bound to the exact target release SHA/);
+  assert.match(source, /PostgreSQL data and WAL volumes must share one transition token/);
+  assert.match(source, /currently healthy database[\s\S]*exact env-selected volumes/);
   assert.match(source, /Live PostgreSQL volumes differ from the exact environment selection/);
 });
 

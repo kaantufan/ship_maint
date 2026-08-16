@@ -42,6 +42,17 @@ test('restore is fail-closed and fingerprints every table, sequence and extensio
   assert.match(source, /ALTER EXTENSION vector UPDATE/);
   assert.match(source, /extension\|vector\|0\.8\.1/);
   assert.match(source, /Restored table\/sequence\/extension fingerprint differs/);
+  const fingerprintBody = source.slice(
+    source.indexOf('capture_database_fingerprint()'),
+    source.indexOf('\nvalidate_recent_backup()', source.indexOf('capture_database_fingerprint()')),
+  );
+  assert.doesNotMatch(
+    fingerprintBody,
+    /^\s*docker exec -i/m,
+    'fingerprint reads must not consume the process-substitution table list through stdin',
+  );
+  assert.match(fingerprintBody, /tables="\$\(docker exec[\s\S]*PostgreSQL returned an empty table inventory/);
+  assert.doesNotMatch(fingerprintBody, /done < <\(/, 'table inventory failures must propagate before iteration');
 });
 
 test('old application role password hash is transferred without plaintext logging', () => {

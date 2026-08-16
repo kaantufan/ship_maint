@@ -771,12 +771,13 @@ validate_postgres_wal_archive_compose_contract() {
         return 1
     }
     if [[ "$expected_data_volume" == *_pg16_* ]]; then
-        [ "${expected_data_volume##*_}" = "${EXPECTED_SHA:0:12}" ] || {
-            echo "❌ PostgreSQL data volume is not bound to the exact target release SHA."
-            return 1
-        }
-        [ "${expected_wal_volume##*_}" = "${EXPECTED_SHA:0:12}" ] || {
-            echo "❌ PostgreSQL WAL volume is not bound to the exact target release SHA."
+        # A PG16 volume is an immutable database-transition epoch, not an app
+        # release artifact. Subsequent exact-SHA application releases must
+        # reuse the live epoch instead of cloning the database on every deploy.
+        # Runtime validation below proves that the currently healthy database
+        # is mounted on these exact env-selected volumes before any mutation.
+        [ "${expected_data_volume##*_}" = "${expected_wal_volume##*_}" ] || {
+            echo "❌ PostgreSQL data and WAL volumes must share one transition token."
             return 1
         }
     elif [ "$expected_wal_volume" != "${COMPOSE_PROJECT_NAME}_postgres_wal_archive" ]; then
@@ -1449,10 +1450,22 @@ wait_for_health() {
     local attempts="${2:-12}"
     local check_service_worker="${3:-true}"
     local check_landing="${4:-true}"
+    local check_release_identity="${5:-true}"
+    local expected_release_sha="${6:-}"
+    local expected_backend_image_id="${7:-}"
+    local expected_worker_image_id="${8:-}"
+    local expected_frontend_image_id="${9:-}"
     local attempt
 
     for attempt in $(seq 1 "$attempts"); do
-        if CHECK_SERVICE_WORKER="$check_service_worker" CHECK_LANDING="$check_landing" "${SCRIPT_DIR}/monitor.sh"; then
+        if CHECK_SERVICE_WORKER="$check_service_worker" \
+            CHECK_LANDING="$check_landing" \
+            CHECK_RELEASE_IDENTITY="$check_release_identity" \
+            MONITOR_EXPECTED_RELEASE_SHA="$expected_release_sha" \
+            MONITOR_EXPECTED_BACKEND_IMAGE_ID="$expected_backend_image_id" \
+            MONITOR_EXPECTED_WORKER_IMAGE_ID="$expected_worker_image_id" \
+            MONITOR_EXPECTED_FRONTEND_IMAGE_ID="$expected_frontend_image_id" \
+            "${SCRIPT_DIR}/monitor.sh"; then
             return 0
         fi
         echo "   ${label} not healthy yet (${attempt}/${attempts})..."
@@ -1871,7 +1884,8 @@ resume_forward_deployment() {
     NEW_SHA="$EXPECTED_SHA"
     docker compose -f "$COMPOSE_FILE" -f "$RECOVERY_COMPOSE_OVERRIDE" \
         up -d --no-build --no-deps backend worker frontend
-    if ! wait_for_health "Forward recovery" 12; then
+    if ! wait_for_health "Forward recovery" 12 true true true \
+        "$EXPECTED_SHA" "$NEW_BACKEND_IMAGE_ID" "$NEW_WORKER_IMAGE_ID" "$NEW_FRONTEND_IMAGE_ID"; then
         echo "❌ Forward-recovered services did not become healthy."
         false
     fi
@@ -1884,6 +1898,10 @@ resume_forward_deployment() {
     write_deployed_marker "$EXPECTED_SHA"
     DEPLOY_COMMITTED=true
     finalize_release_image_manifest
+    if ! "${SCRIPT_DIR}/monitor.sh"; then
+        echo "❌ Forward-recovery marker is committed, but the post-commit production monitor failed."
+        false
+    fi
     remove_recovery_manifest || {
         echo "❌ Committed marker is durable but recovery-manifest cleanup is incomplete; rerun the exact command."
         return 1
@@ -1960,7 +1978,7 @@ deployment_failed() {
                    [ "$worker_rollback_id" != "$WORKER_IMAGE_ID" ] || \
                    [ "$frontend_rollback_id" != "$FRONTEND_IMAGE_ID" ]; then
                     echo "❌ CRITICAL: rollback containers do not match the snapshotted image IDs."
-                elif wait_for_health "Rollback" 12 false false; then
+                elif wait_for_health "Rollback" 12 false false false; then
                     echo "✅ Application image rollback is healthy."
                 else
                     echo "❌ Rollback containers started but did not pass health checks."
@@ -2555,7 +2573,8 @@ if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
         false
     fi
 else
-    if ! wait_for_health "Application" 12; then
+    if ! wait_for_health "Application" 12 true true true \
+        "$NEW_SHA" "$NEW_BACKEND_IMAGE_ID" "$NEW_WORKER_IMAGE_ID" "$NEW_FRONTEND_IMAGE_ID"; then
         echo "❌ Application did not become healthy within 60 seconds."
         false
     fi
@@ -2578,6 +2597,12 @@ write_release_image_manifest \
 write_deployed_marker "$NEW_SHA"
 DEPLOY_COMMITTED=true
 finalize_release_image_manifest
+if [ "$BOOTSTRAP_EMPTY_HOST" = false ]; then
+    if ! "${SCRIPT_DIR}/monitor.sh"; then
+        echo "❌ Release marker is committed, but the post-commit production monitor failed."
+        false
+    fi
+fi
 if [ "$MAINTENANCE_MODE" = true ]; then
     remove_recovery_manifest || {
         echo "❌ Committed marker is durable but recovery-manifest cleanup is incomplete; rerun the exact command."

@@ -144,3 +144,18 @@ test('maintenance rollback never recreates or stops the old frontend', () => {
   assert.doesNotMatch(exactRollback, /docker (?:start|stop)[^\n]*OLD_FRONTEND_CONTAINER_ID/);
   assert.doesNotMatch(exactRollback, /force-recreate/);
 });
+
+test('candidate health binds exact transition images while rollback uses its prechecked tuples', () => {
+  assert.match(
+    deploySource,
+    /wait_for_health "Application" 12 true true true[\s\\]*\n[\s\S]*"\$NEW_SHA" "\$NEW_BACKEND_IMAGE_ID" "\$NEW_WORKER_IMAGE_ID" "\$NEW_FRONTEND_IMAGE_ID"/,
+  );
+  assert.match(deploySource, /wait_for_health "Rollback" 12 false false false/);
+  assert.match(deploySource, /Release marker is committed, but the post-commit production monitor failed/);
+  assert.match(deploySource, /Forward-recovery marker is committed, but the post-commit production monitor failed/);
+  assert.match(
+    deploySource,
+    /finalize_release_image_manifest\nif \[ "\$BOOTSTRAP_EMPTY_HOST" = false \]; then\n    if ! "\$\{SCRIPT_DIR\}\/monitor\.sh"; then/,
+    'fresh-host commissioning must not require the public-edge monitor before edge cutover',
+  );
+});

@@ -51,8 +51,12 @@ COPY backend/package*.json ./backend/
 COPY shared/package*.json ./shared/
 COPY --from=builder /app/shared/dist ./shared/dist/
 # Production only needs the already-compiled shared artifact. Running the
-# backend postinstall here would require TypeScript and the shared source tree,
-# neither of which belongs in the runtime image.
+# shared or backend postinstall here would require TypeScript and the shared
+# source tree, neither of which belongs in the runtime image. The compiled
+# shared mobile-contract module still imports its production dependency `zod`,
+# so install the locked production graph for both packages without scripts.
+WORKDIR /app/shared
+RUN npm ci --omit=dev --ignore-scripts
 WORKDIR /app/backend
 RUN npm ci --omit=dev --ignore-scripts
 

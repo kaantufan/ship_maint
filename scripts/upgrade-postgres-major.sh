@@ -187,31 +187,40 @@ psql_source() {
 }
 
 capture_database_fingerprint() {
-    local container="$1" destination="$2" temporary table query count digest sequence_rows
+    local container="$1" destination="$2" temporary tables table query count digest sequence_rows
     temporary="$(mktemp "${STATE_DIR}/.database-fingerprint.XXXXXX")"
     if ! (
         printf 'fingerprint-v1\n'
-        docker exec -i "$container" sh -ec \
-            'psql --no-psqlrc -v ON_ERROR_STOP=1 -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select current_database(), current_setting('\''server_version_num'\'')::int / 10000"'
+        docker exec "$container" sh -ec \
+            'psql --no-psqlrc -v ON_ERROR_STOP=1 -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select current_database(), current_setting('\''server_version_num'\'')::int / 10000"' \
+            || exit 1
+        tables="$(docker exec "$container" sh -ec \
+            'psql --no-psqlrc -v ON_ERROR_STOP=1 -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"' sh \
+            "select chr(34)||replace(schemaname,chr(34),chr(34)||chr(34))||chr(34)||'.'||chr(34)||replace(tablename,chr(34),chr(34)||chr(34))||chr(34) from pg_tables where schemaname not in ('pg_catalog','information_schema') order by 1")" \
+            || exit 1
+        [ -n "$tables" ] || { echo "PostgreSQL returned an empty table inventory." >&2; exit 1; }
         while IFS= read -r table; do
             [[ "$table" =~ ^\"([^\"]|\"\")+\"\.\"([^\"]|\"\")+\"$ ]] || {
                 echo "Unsafe table identity returned by PostgreSQL." >&2
                 exit 1
             }
             query="COPY (SELECT to_jsonb(row_value)::text FROM ${table} AS row_value ORDER BY to_jsonb(row_value)::text) TO STDOUT"
-            count="$(docker exec -i "$container" sh -ec \
-                'psql --no-psqlrc -v ON_ERROR_STOP=1 -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"' sh "SELECT count(*) FROM ${table}")"
+            count="$(docker exec "$container" sh -ec \
+                'psql --no-psqlrc -v ON_ERROR_STOP=1 -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"' sh "SELECT count(*) FROM ${table}")" \
+                || exit 1
             [[ "$count" =~ ^[0-9]+$ ]] || exit 1
-            digest="$(docker exec -i "$container" sh -ec \
-                'psql --no-psqlrc -v ON_ERROR_STOP=1 -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"' sh "$query" | sha256_stdin)"
+            digest="$(docker exec "$container" sh -ec \
+                'psql --no-psqlrc -v ON_ERROR_STOP=1 -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"' sh "$query" | sha256_stdin)" \
+                || exit 1
             printf 'table|%s|%s|%s\n' "$table" "$count" "$digest"
-        done < <(docker exec -i "$container" sh -ec \
-            'psql --no-psqlrc -v ON_ERROR_STOP=1 -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select '\''\"'\''||replace(schemaname,'\''\"'\'','\''\"\"'\'')||'\''\".\"'\''||replace(tablename,'\''\"'\'','\''\"\"'\'')||'\''\"'\'' from pg_tables where schemaname not in ('\''pg_catalog'\'','\''information_schema'\'') order by 1"')
-        sequence_rows="$(docker exec -i "$container" sh -ec \
-            'psql --no-psqlrc -v ON_ERROR_STOP=1 -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select schemaname||'\''|'\''||sequencename||'\''|'\''||coalesce(last_value::text,'\''NULL'\'') from pg_sequences where schemaname not in ('\''pg_catalog'\'','\''information_schema'\'') order by schemaname,sequencename"')"
+        done <<<"$tables"
+        sequence_rows="$(docker exec "$container" sh -ec \
+            'psql --no-psqlrc -v ON_ERROR_STOP=1 -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select schemaname||'\''|'\''||sequencename||'\''|'\''||coalesce(last_value::text,'\''NULL'\'') from pg_sequences where schemaname not in ('\''pg_catalog'\'','\''information_schema'\'') order by schemaname,sequencename"')" \
+            || exit 1
         if [ -n "$sequence_rows" ]; then printf '%s\n' "$sequence_rows" | sed 's/^/sequence|/'; fi
-        docker exec -i "$container" sh -ec \
-            'psql --no-psqlrc -v ON_ERROR_STOP=1 -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select '\''extension|'\''||extname||'\''|'\''||extversion from pg_extension order by extname"'
+        docker exec "$container" sh -ec \
+            'psql --no-psqlrc -v ON_ERROR_STOP=1 -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select '\''extension|'\''||extname||'\''|'\''||extversion from pg_extension order by extname"' \
+            || exit 1
     ) > "$temporary"; then
         rm -f -- "$temporary"
         return 1

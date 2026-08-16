@@ -21,6 +21,11 @@ LANDING_URL="${LANDING_URL:-https://${APP_DOMAIN}}"
 SERVICE_WORKER_PATH="${SERVICE_WORKER_PATH:-/sw-network-only-v4.js}"
 CHECK_SERVICE_WORKER="${CHECK_SERVICE_WORKER:-true}"
 CHECK_LANDING="${CHECK_LANDING:-true}"
+CHECK_RELEASE_IDENTITY="${CHECK_RELEASE_IDENTITY:-true}"
+MONITOR_EXPECTED_RELEASE_SHA="${MONITOR_EXPECTED_RELEASE_SHA:-}"
+MONITOR_EXPECTED_BACKEND_IMAGE_ID="${MONITOR_EXPECTED_BACKEND_IMAGE_ID:-}"
+MONITOR_EXPECTED_WORKER_IMAGE_ID="${MONITOR_EXPECTED_WORKER_IMAGE_ID:-}"
+MONITOR_EXPECTED_FRONTEND_IMAGE_ID="${MONITOR_EXPECTED_FRONTEND_IMAGE_ID:-}"
 NODE_ENV="${NODE_ENV:-development}"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
 STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
@@ -213,7 +218,8 @@ check_landing() {
     security_content_type="${security_metadata#*|}"
     if [ "$security_status" != "200" ] \
         || [[ ! "$security_content_type" =~ text/plain ]] \
-        || ! grep -Fxq 'Contact: mailto:sales@neryth.com' <<<"$security_body" \
+        || [ -z "$ALERT_EMAIL_TO" ] \
+        || ! grep -Fxq "Contact: mailto:${ALERT_EMAIL_TO}" <<<"$security_body" \
         || ! grep -Fxq 'Canonical: https://neryth.com/.well-known/security.txt' <<<"$security_body"; then
         log "❌ Landing security contact: FAILED (HTTP ${security_status:-000}, type=${security_content_type:-missing})"
         return 1
@@ -411,6 +417,12 @@ check_numeric_configuration() {
             return 1
         fi
     done
+    for name in CHECK_SERVICE_WORKER CHECK_LANDING CHECK_RELEASE_IDENTITY; do
+        if [[ ! "${!name}" =~ ^(true|false)$ ]]; then
+            log "❌ Monitor configuration: ${name} must be true or false"
+            return 1
+        fi
+    done
     if [ "$NODE_ENV" = production ]; then
         for name in ALERT_EMAIL_REQUIRED SENTRY_PROBE_REQUIRED INDEPENDENT_UPTIME_REQUIRED; do
             if [ "${!name}" != true ]; then
@@ -438,6 +450,42 @@ write_monitor_success_marker() {
 
 check_release_identity() {
     local expected_sha current_sha service container_id image_id marker_sha marker_image
+    if [ -n "$MONITOR_EXPECTED_RELEASE_SHA" ]; then
+        [[ "$MONITOR_EXPECTED_RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]] || {
+            log "❌ Release identity: transition SHA is invalid"
+            return 1
+        }
+        for image_id in \
+            "$MONITOR_EXPECTED_BACKEND_IMAGE_ID" \
+            "$MONITOR_EXPECTED_WORKER_IMAGE_ID" \
+            "$MONITOR_EXPECTED_FRONTEND_IMAGE_ID"; do
+            [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]] || {
+                log "❌ Release identity: transition image identity is invalid"
+                return 1
+            }
+        done
+        current_sha=$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || true)
+        [ "$current_sha" = "$MONITOR_EXPECTED_RELEASE_SHA" ] || {
+            log "❌ Release identity: repository HEAD does not match transition SHA"
+            return 1
+        }
+        for service in backend worker frontend; do
+            container_id=$(docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)
+            [ -n "$container_id" ] || { log "❌ Release identity: ${service} container missing"; return 1; }
+            image_id=$(docker inspect --format '{{.Image}}' "$container_id" 2>/dev/null || true)
+            case "$service" in
+                backend) marker_image="$MONITOR_EXPECTED_BACKEND_IMAGE_ID" ;;
+                worker) marker_image="$MONITOR_EXPECTED_WORKER_IMAGE_ID" ;;
+                frontend) marker_image="$MONITOR_EXPECTED_FRONTEND_IMAGE_ID" ;;
+            esac
+            [ "$image_id" = "$marker_image" ] || {
+                log "❌ Release identity: ${service} transition image digest mismatch"
+                return 1
+            }
+        done
+        log "✅ Release identity: exact transition SHA and container image digests match"
+        return 0
+    fi
     if [ -L "$STATE_DIR" ] || [ ! -d "$STATE_DIR" ]; then
         log "❌ Release identity: state directory is missing or unsafe"
         return 1
@@ -691,7 +739,11 @@ rm -f -- "${STATE_DIR}/last-monitor-success.json"
 errors=0
 check_numeric_configuration || errors=$((errors + 1))
 check_containers || errors=$((errors + 1))
-check_release_identity || errors=$((errors + 1))
+if [ "$CHECK_RELEASE_IDENTITY" = true ]; then
+    check_release_identity || errors=$((errors + 1))
+else
+    log "ℹ️  Release identity: skipped for exact rollback compatibility"
+fi
 check_api || errors=$((errors + 1))
 check_frontend || errors=$((errors + 1))
 if [ "$CHECK_LANDING" = "true" ]; then
@@ -728,10 +780,14 @@ else
         send_failure_alert 1 || true
         exit 1
     fi
-    if ! write_monitor_success_marker; then
-        log "⚠️  Monitor success evidence could not be committed"
-        send_failure_alert 1 || true
-        exit 1
+    if [ -n "$MONITOR_EXPECTED_RELEASE_SHA" ]; then
+        log "ℹ️  Transition health passed; durable release marker is committed by deploy.sh"
+    else
+        if ! write_monitor_success_marker; then
+            log "⚠️  Monitor success evidence could not be committed"
+            send_failure_alert 1 || true
+            exit 1
+        fi
     fi
     log "✅ All checks passed"
     exit 0

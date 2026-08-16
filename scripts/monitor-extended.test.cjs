@@ -19,7 +19,15 @@ test('production monitor covers release, dependencies, queues, delivery, recover
 test('alerts use configuration and do not hardcode the owner mailbox', () => {
   assert.match(source, /ALERT_EMAIL_TO="\$\{ALERT_EMAIL_TO:-\}"/);
   assert.doesNotMatch(source, /support\.neryth@gmail\.com/);
+  assert.match(source, /Contact: mailto:\$\{ALERT_EMAIL_TO\}/);
   assert.doesNotMatch(source, /TODO: Send alert/);
+});
+
+test('deploy transition identity is explicit and never writes a stale monitor marker', () => {
+  assert.match(source, /MONITOR_EXPECTED_RELEASE_SHA/);
+  assert.match(source, /exact transition SHA and container image digests match/);
+  assert.match(source, /Transition health passed; durable release marker is committed by deploy\.sh/);
+  assert.match(source, /Release identity: skipped for exact rollback compatibility/);
 });
 
 test('independent uptime heartbeat only runs on the success path', () => {
