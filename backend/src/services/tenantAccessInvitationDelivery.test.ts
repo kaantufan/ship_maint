@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 const {
   sendMailMock, renderMock, profileReadyMock, buildCorrelationMock, verifyCorrelationMock,
-  senderDisabledMock, senderDisabledForSubmissionMock,
+  senderDisabledMock, senderDisabledForSubmissionMock, transportProfileMock,
 } = vi.hoisted(() => ({
   sendMailMock: vi.fn(),
   profileReadyMock: vi.fn(() => true),
@@ -12,11 +12,13 @@ const {
   verifyCorrelationMock: vi.fn(() => ({ companyId: 'company-1', outboxId: 'outbox-1' })),
   senderDisabledMock: vi.fn().mockResolvedValue(false),
   senderDisabledForSubmissionMock: vi.fn().mockResolvedValue(false),
+  transportProfileMock: vi.fn(() => 'sendgrid_invitation'),
 }));
 
 vi.mock('../config/email', () => ({
   sendMail: sendMailMock,
   isEmailTransportProfileReady: profileReadyMock,
+  getTenantAccessInvitationTransportProfile: transportProfileMock,
   buildEmailTransportMessageId: (value?: string) => value ? `<${value}@example.test>` : undefined,
 }));
 vi.mock('../templates/emailTemplates', () => ({ renderEmailTemplate: renderMock }));
@@ -105,6 +107,7 @@ describe('tenant access invitation lifecycle', () => {
       attemptCount: 1, messageId: 'provider-1',
     });
     profileReadyMock.mockReturnValue(true);
+    transportProfileMock.mockReturnValue('sendgrid_invitation');
     buildCorrelationMock.mockReturnValue(`${'a'.repeat(43)}.${'b'.repeat(43)}`);
     verifyCorrelationMock.mockReturnValue({ companyId: 'company-1', outboxId: 'outbox-1' });
     senderDisabledMock.mockResolvedValue(false);
@@ -451,6 +454,25 @@ describe('tenant access invitation lifecycle', () => {
       where: expect.objectContaining({ id: 'outbox-1', companyId: 'company-1', status: 'PROCESSING', lockToken: 'lock-1' }),
       data: expect.objectContaining({ status: 'SENT', deliveryStatus: 'SMTP_ACCEPTED', providerMessageId: 'provider-1' }),
     });
+  });
+
+  it('uses the explicitly selected zero-cost SMTP profile without SendGrid provider gates', async () => {
+    transportProfileMock.mockReturnValue('default');
+    const db = tx({ user: { findFirst: vi.fn().mockResolvedValue(user({
+      emailVerificationToken: 'signed-token',
+      emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'invitation-1',
+    })) }, notificationOutbox: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) } });
+
+    await expect(processInvitationOutboxRow(db, claimedRow(), NOW, () => NOW)).resolves.toBe('sent');
+
+    expect(profileReadyMock).toHaveBeenCalledWith('default');
+    expect(senderDisabledMock).not.toHaveBeenCalled();
+    expect(senderDisabledForSubmissionMock).not.toHaveBeenCalled();
+    expect(sendMailMock).toHaveBeenCalledWith(expect.objectContaining({
+      to: 'invitee@example.test',
+      transportMessageId: expect.any(String),
+    }), { maxAttempts: 1, transportProfile: 'default' });
   });
 
   it('dead-letters a missing live recipient before rendering, arming, or SMTP', async () => {

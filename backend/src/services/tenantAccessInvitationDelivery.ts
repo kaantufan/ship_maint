@@ -8,7 +8,11 @@ import {
   UserStatus,
 } from '@prisma/client';
 import { config } from '../config';
-import { isEmailTransportProfileReady, sendMail } from '../config/email';
+import {
+  getTenantAccessInvitationTransportProfile,
+  isEmailTransportProfileReady,
+  sendMail,
+} from '../config/email';
 import { renderEmailTemplate } from '../templates/emailTemplates';
 import { HttpError, ConflictError } from '../utils/errors';
 import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
@@ -701,7 +705,9 @@ export async function processInvitationOutboxRow(
       preSubmitAt,
     );
   }
-  if (!isEmailTransportProfileReady('sendgrid_invitation')) {
+  const transportProfile = getTenantAccessInvitationTransportProfile();
+  const usesSendGrid = transportProfile === 'sendgrid_invitation';
+  if (!isEmailTransportProfileReady(transportProfile)) {
     const finalized = await guardedFinalize(db, row, {
       status: NotificationOutboxStatus.PENDING,
       deliveryStatus: NotificationDeliveryStatus.DEFERRED,
@@ -711,11 +717,11 @@ export async function processInvitationOutboxRow(
       lockExpiresAt: null,
       lockToken: null,
       submissionDeadlineAt: null,
-      lastError: 'SENDGRID_INVITATION_SMTP_UNAVAILABLE',
+      lastError: usesSendGrid ? 'SENDGRID_INVITATION_SMTP_UNAVAILABLE' : 'INVITATION_SMTP_UNAVAILABLE',
     });
     return finalized ? 'retry' : 'lost_lease';
   }
-  if (await isSendGridInvitationSenderDisabled()) {
+  if (usesSendGrid && await isSendGridInvitationSenderDisabled()) {
     const finalized = await guardedFinalize(db, row, {
       status: NotificationOutboxStatus.PENDING,
       deliveryStatus: NotificationDeliveryStatus.DEFERRED,
@@ -755,7 +761,7 @@ export async function processInvitationOutboxRow(
   }
   // Commit the exact submission attempt before any SMTP side effect. A crash
   // after this CAS leaves a durable marker that ordinary reclaim excludes.
-  const armed = await armEmailSubmission(db, row, preSubmitAt, transportCorrelationId, 'sendgrid_invitation');
+  const armed = await armEmailSubmission(db, row, preSubmitAt, transportCorrelationId, transportProfile);
   if (!armed) return 'lost_lease';
   const armedRow: ClaimedInvitationRow = {
     ...row,
@@ -894,7 +900,7 @@ export async function processInvitationOutboxRow(
       lockedAttempt = checked.count;
     }
     if (lockedAttempt !== 1) return 'lost_lease';
-    if (await isSendGridInvitationSenderDisabledForSubmission(lockedDb)) {
+    if (usesSendGrid && await isSendGridInvitationSenderDisabledForSubmission(lockedDb)) {
       const disabledAt = clock();
       const finalized = await guardedFinalize(lockedDb, armedRow, {
         status: NotificationOutboxStatus.PENDING,
@@ -918,7 +924,7 @@ export async function processInvitationOutboxRow(
         text: rendered.text,
         correlationId: armed.transportCorrelationId,
         transportMessageId: armed.transportMessageId,
-      }, { maxAttempts: 1, transportProfile: 'sendgrid_invitation' });
+      }, { maxAttempts: 1, transportProfile });
     } catch (error) {
       const completedAt = clock();
       const ambiguous = !isTypedSubmissionError(error)

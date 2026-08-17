@@ -120,6 +120,20 @@ describe('email transport submission contract', () => {
         expect(JSON.stringify(mocks.transportSendMail.mock.calls)).not.toContain('bounces@example.test');
     });
 
+    it('selects the global SMTP profile only when the zero-cost invitation mode is explicit', async () => {
+        process.env.TENANT_ACCESS_INVITATION_TRANSPORT_PROFILE = 'default';
+        const { getTenantAccessInvitationTransportProfile } = await import('./email');
+        expect(getTenantAccessInvitationTransportProfile()).toBe('default');
+    });
+
+    it('fails closed on an unknown invitation transport profile', async () => {
+        process.env.TENANT_ACCESS_INVITATION_TRANSPORT_PROFILE = 'ambient-provider';
+        await expect(import('./email')).rejects.toMatchObject({
+            name: 'EmailConfigurationError',
+            code: 'TENANT_ACCESS_INVITATION_TRANSPORT_PROFILE_INVALID',
+        });
+    });
+
     it('rejects UUID and generic opaque Message-IDs for the callback-bound invitation profile', async () => {
         process.env.SENDGRID_INVITATION_SMTP_ENABLED = 'true';
         process.env.SENDGRID_INVITATION_SMTP_API_KEY = 'SG.test-only';

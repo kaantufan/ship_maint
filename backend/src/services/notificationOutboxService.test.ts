@@ -9,7 +9,7 @@ import {
 
 const {
   sendMailMock, sseMock, companyFindManyMock, getTenantPrismaMock,
-  senderDisabledMock, senderDisabledForSubmissionMock,
+  senderDisabledMock, senderDisabledForSubmissionMock, transportProfileMock,
 } = vi.hoisted(() => ({
   sendMailMock: vi.fn().mockResolvedValue({ state: 'accepted', acceptedRecipientCount: 1, rejectedRecipientCount: 0, attemptCount: 1 }),
   sseMock: vi.fn(),
@@ -17,11 +17,13 @@ const {
   getTenantPrismaMock: vi.fn(),
   senderDisabledMock: vi.fn().mockResolvedValue(false),
   senderDisabledForSubmissionMock: vi.fn().mockResolvedValue(false),
+  transportProfileMock: vi.fn(() => 'sendgrid_invitation'),
 }));
 
 vi.mock('../config/email', () => ({
   sendMail: sendMailMock,
   isEmailTransportProfileReady: () => true,
+  getTenantAccessInvitationTransportProfile: transportProfileMock,
   buildEmailTransportMessageId: (value?: string) => value ? `<${value}@example.test>` : undefined,
 }));
 vi.mock('../routes/notificationStream', () => ({ sendSSEToUser: sseMock }));
@@ -82,6 +84,7 @@ describe('notification outbox processor', () => {
     getTenantPrismaMock.mockReset();
     senderDisabledMock.mockReset().mockResolvedValue(false);
     senderDisabledForSubmissionMock.mockReset().mockResolvedValue(false);
+    transportProfileMock.mockReset().mockReturnValue('sendgrid_invitation');
   });
 
   afterEach(() => {

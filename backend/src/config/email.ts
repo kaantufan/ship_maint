@@ -201,6 +201,21 @@ const sendGridInvitationTransporter: nodemailer.Transporter | undefined = sendGr
     })
     : undefined;
 
+function loadTenantAccessInvitationTransportProfile(): EmailTransportProfile {
+    const configured = process.env.TENANT_ACCESS_INVITATION_TRANSPORT_PROFILE?.trim()
+        || 'sendgrid_invitation';
+    if (configured !== 'default' && configured !== 'sendgrid_invitation') {
+        throw new EmailConfigurationError('TENANT_ACCESS_INVITATION_TRANSPORT_PROFILE_INVALID');
+    }
+    return configured;
+}
+
+const tenantAccessInvitationTransportProfile = loadTenantAccessInvitationTransportProfile();
+
+export function getTenantAccessInvitationTransportProfile(): EmailTransportProfile {
+    return tenantAccessInvitationTransportProfile;
+}
+
 if (isDevMode) {
     logger.info('Email transport configured', { transport: 'json', submissionOnly: true });
 } else {

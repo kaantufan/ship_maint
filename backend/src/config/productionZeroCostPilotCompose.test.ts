@@ -42,6 +42,7 @@ describe('zero-cost customer pilot production composition', () => {
 
     it('documents Gmail as the free mail path while keeping both SendGrid paths disabled', () => {
         expect(productionExample).toContain('SMTP_HOST=smtp.gmail.com');
+        expect(productionExample).toContain('TENANT_ACCESS_INVITATION_TRANSPORT_PROFILE=default');
         expect(productionExample).toContain('SMTP_USER=your-account@gmail.com');
         expect(productionExample).toContain('SENDGRID_INVITATION_SMTP_ENABLED=false');
         expect(productionExample).toContain('SENDGRID_EVENT_WEBHOOK_ENABLED=false');
@@ -50,5 +51,11 @@ describe('zero-cost customer pilot production composition', () => {
         expect(productionExample).toContain('STORAGE_MIGRATION_SOURCE_RELEASE_SHA=');
         expect(productionExample).toContain('STORAGE_MIGRATION_SOURCE_BUCKET_SHA256=');
         expect(productionExample).toContain('B2_ACCOUNT_STORAGE_BUDGET_BYTES=9500000000');
+    });
+
+    it.each(['backend', 'worker'])('passes the explicit invitation transport selection to %s', (serviceName) => {
+        expect(serviceBlock(serviceName)).toContain(
+            'TENANT_ACCESS_INVITATION_TRANSPORT_PROFILE: ${TENANT_ACCESS_INVITATION_TRANSPORT_PROFILE:-sendgrid_invitation}',
+        );
     });
 });
