@@ -14,7 +14,7 @@ const backendImage = `sha256:${'5'.repeat(64)}`;
 const workerImage = `sha256:${'6'.repeat(64)}`;
 const frontendImage = `sha256:${'7'.repeat(64)}`;
 
-function runtimeHarness(t, failFirstRestart = false) {
+function runtimeHarness(t, failFirstRestart = false, composeServices = ['clamav', 'db', 'redis', 'worker', 'backend', 'frontend']) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-cutover-mode-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const project = path.join(dir, 'project');
@@ -50,6 +50,7 @@ count_file=${JSON.stringify(path.join(dir, 'restart-count'))}
 printf '%s\\n' "$*" >> "$log"
 if [ "$1" = compose ]; then
   case "$*" in
+    *"config --services"*) printf '${composeServices.join('\\n')}\n' ;;
     *"ps -q backend"*) printf 'backend-id\\n' ;;
     *"ps -q worker"*) printf 'worker-id\\n' ;;
     *"ps -q frontend"*) printf 'frontend-id\\n' ;;
@@ -123,7 +124,8 @@ test('cutover switch is flocked, exact-SHA-bound, atomic and signal-safe', () =>
   assert.match(source, /CUTOVER_OVERRIDE_FILE/);
   assert.match(source, /image: \$BACKEND_IMAGE_BEFORE/);
   assert.match(source, /image: \$WORKER_IMAGE_BEFORE/);
-  assert.match(source, /stop caddy/);
+  assert.match(source, /PUBLIC_EDGE_SERVICE=frontend/);
+  assert.match(source, /config --services/);
   assert.match(source, /IRREVERSIBLE_ACTIVATION_STARTED=true/);
   assert.match(source, /do not roll back automatically/);
   assert.doesNotMatch(source, /source ["']?\.env/);
@@ -135,6 +137,15 @@ test('only blocked or enabled are accepted and the env key cannot be duplicated'
   assert.match(source, /CUTOVER_WRITE_MODE/);
   assert.match(source, /duplicate|exactly one/i);
   assert.match(source, /chmod 600/);
+});
+
+test('missing canonical frontend edge service fails before any cutover mutation', (t) => {
+  const harness = runtimeHarness(t, false, ['db', 'redis', 'worker', 'backend']);
+  const result = runCutover(harness, ['--dry-run', '--mode', 'enabled', '--expected-sha', expectedSha]);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /canonical public edge service is missing/);
+  const dockerLog = fs.readFileSync(path.join(harness.dir, 'docker.log'), 'utf8');
+  assert.doesNotMatch(dockerLog, /stop |start |up -d/);
 });
 
 test('inherited environment cannot redirect cutover mutations to another Compose project or daemon', (t) => {
@@ -161,12 +172,12 @@ test('runtime switch changes only the mode, keeps a 0600 backup, and never print
   assert.equal(fs.readFileSync(path.join(harness.state, backups[0]), 'utf8'), 'CUTOVER_WRITE_MODE=blocked\nSECRET_VALUE=never-print-this\n');
   assert.equal(fs.statSync(path.join(harness.state, backups[0])).mode & 0o777, 0o600);
   const dockerLog = fs.readFileSync(path.join(harness.dir, 'docker.log'), 'utf8');
-  const caddyStop = dockerLog.indexOf('stop caddy');
+  const edgeStop = dockerLog.indexOf('stop frontend');
   const backendStart = dockerLog.indexOf('up -d --no-deps --force-recreate backend');
   const workerStart = dockerLog.indexOf('up -d --no-deps --force-recreate worker');
-  const caddyStart = dockerLog.lastIndexOf('start caddy');
-  assert.ok(caddyStop >= 0 && caddyStop < backendStart);
-  assert.ok(backendStart < workerStart && workerStart < caddyStart);
+  const edgeStart = dockerLog.lastIndexOf('start frontend');
+  assert.ok(edgeStop >= 0 && edgeStop < backendStart);
+  assert.ok(backendStart < workerStart && workerStart < edgeStart);
   assert.match(dockerLog, /\.cutover-images\.[^ ]+\.yml up -d --no-deps --force-recreate backend/);
 });
 

@@ -38,7 +38,8 @@ APPROVAL_STAGING=""
 CUTOVER_OVERRIDE_FILE=""
 ENV_APPLIED=false
 ROLLBACK_RUNNING=false
-CADDY_STOPPED=false
+PUBLIC_EDGE_SERVICE=frontend
+PUBLIC_EDGE_STOPPED=false
 IRREVERSIBLE_ACTIVATION_STARTED=false
 
 fail() { printf 'ERROR: %s\n' "$1" >&2; exit 1; }
@@ -87,9 +88,9 @@ pinned_compose_up() {
 }
 
 restore_public_edge() {
-    if [ "$CADDY_STOPPED" = true ]; then
-        docker compose -f "$COMPOSE_FILE" start caddy >/dev/null || return 1
-        CADDY_STOPPED=false
+    if [ "$PUBLIC_EDGE_STOPPED" = true ]; then
+        docker compose -f "$COMPOSE_FILE" start "$PUBLIC_EDGE_SERVICE" >/dev/null || return 1
+        PUBLIC_EDGE_STOPPED=false
     fi
 }
 
@@ -151,7 +152,7 @@ on_exit() {
         fi
     elif [ "$status" -ne 0 ] && [ "$IRREVERSIBLE_ACTIVATION_STARTED" = true ]; then
         printf 'CRITICAL: enabled activation crossed the worker-write boundary; do not roll back automatically. Keep the public edge fenced and forward-fix.\n' >&2
-    elif [ "$status" -ne 0 ] && [ "$CADDY_STOPPED" = true ]; then
+    elif [ "$status" -ne 0 ] && [ "$PUBLIC_EDGE_STOPPED" = true ]; then
         if ! restore_public_edge; then
             printf 'CRITICAL: public edge could not be restored after a pre-mutation failure.\n' >&2
         fi
@@ -213,6 +214,7 @@ exec 8>"$STATE_DIR/cutover-write-mode.lock"
 flock -n 8 || fail 'another cutover write-mode change is running'
 
 cd "$PROJECT_DIR"
+[ "$(docker compose -f "$COMPOSE_FILE" config --services | grep -Fxc "$PUBLIC_EDGE_SERVICE")" -eq 1 ] || fail 'canonical public edge service is missing from Compose'
 [ -f "$ENV_FILE" ] && [ ! -L "$ENV_FILE" ] || fail '.env must be a regular non-symlink file'
 [ "$(stat -c '%u' "$ENV_FILE")" = "$(id -u)" ] || fail '.env must be deploy-user-owned'
 [ "$(stat -c '%a' "$ENV_FILE")" = 600 ] || fail '.env mode must be 0600'
@@ -336,8 +338,8 @@ install -m 600 "$ENV_FILE" "$BACKUP_FILE"
 # Fence public traffic before changing the runtime. On enabled activation the
 # worker is also stopped, so every reversible postcheck completes before any
 # external request or queued job can commit against the new mode.
-docker compose -f "$COMPOSE_FILE" stop caddy >/dev/null
-CADDY_STOPPED=true
+docker compose -f "$COMPOSE_FILE" stop "$PUBLIC_EDGE_SERVICE" >/dev/null
+PUBLIC_EDGE_STOPPED=true
 if [ "$REQUESTED_MODE" = enabled ]; then
     docker compose -f "$COMPOSE_FILE" stop worker >/dev/null
 fi
