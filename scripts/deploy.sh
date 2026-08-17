@@ -113,6 +113,8 @@ RECOVERY_COMPOSE_OVERRIDE=""
 RECOVERY_COMPOSE_OVERRIDE_STAGING=""
 MANIFEST_RUNNING_RELEASE_SHA=""
 CLOUDFLARE_AUTH_FILE=""
+LOCAL_STORAGE_AUTHORITY_STAGING=""
+LOCAL_STORAGE_IDENTITY_STAGING=""
 
 cleanup_rollback_compose_override() {
     if [ -n "$ROLLBACK_COMPOSE_OVERRIDE_STAGING" ]; then
@@ -129,6 +131,14 @@ cleanup_deploy_temp_files() {
     if [ -n "$CLOUDFLARE_AUTH_FILE" ]; then
         rm -f -- "$CLOUDFLARE_AUTH_FILE"
         CLOUDFLARE_AUTH_FILE=""
+    fi
+    if [ -n "$LOCAL_STORAGE_AUTHORITY_STAGING" ]; then
+        rm -f -- "$LOCAL_STORAGE_AUTHORITY_STAGING"
+        LOCAL_STORAGE_AUTHORITY_STAGING=""
+    fi
+    if [ -n "$LOCAL_STORAGE_IDENTITY_STAGING" ]; then
+        rm -f -- "$LOCAL_STORAGE_IDENTITY_STAGING"
+        LOCAL_STORAGE_IDENTITY_STAGING=""
     fi
     cleanup_rollback_compose_override
     if [ -n "$RECOVERY_MANIFEST_STAGING" ]; then
@@ -407,7 +417,10 @@ await_owner_mac_predeploy_acknowledgement() {
 
 verify_local_storage_migration_receipt() {
     local marker_path="${STATE_DIR}/app-storage-local-migration.json"
+    local authority_path="${STATE_DIR}/app-storage-local-volume-authority.json"
     local marker_mode marker_owner marker_nlink source_release_sha source_bucket_sha256
+    local uploads_volume inspect_before inspect_after
+    local volume_identity_before volume_identity_after receipt_sha
 
     [ "${STORAGE_PROVIDER:-}" = local ] || return 0
     if [ "${LOCAL_STORAGE_PRODUCTION_ENABLED:-false}" != true ]; then
@@ -447,14 +460,108 @@ verify_local_storage_migration_receipt() {
         echo "❌ Local storage migration receipt is malformed or bound to another release." >&2
         return 1
     fi
-    if ! docker compose -f "$COMPOSE_FILE" run --rm --no-deps \
-        -v "${STATE_DIR}:/state:ro" \
-        -e "STORAGE_MIGRATION_SOURCE_RELEASE_SHA=${source_release_sha}" \
-        -e "STORAGE_MIGRATION_SOURCE_BUCKET_SHA256=${source_bucket_sha256}" \
-        -e "STORAGE_MIGRATION_RECEIPT_PATH=/state/app-storage-local-migration.json" \
-        -e "STORAGE_BUDGET_HARD_LIMIT_BYTES=${STORAGE_BUDGET_HARD_LIMIT_BYTES:-536870912}" \
-        backend node dist/scripts/migrateS3StorageToLocal.js --verify-local >/dev/null; then
-        echo "❌ Local storage volume no longer matches the exact migration receipt." >&2
+
+    uploads_volume="${UPLOADS_VOLUME:-neryth_uploads}"
+    if [[ ! "$uploads_volume" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]]; then
+        echo "❌ Local storage volume name is invalid." >&2
+        return 1
+    fi
+    inspect_before=$(docker volume inspect "$uploads_volume") || {
+        echo "❌ Exact local storage volume is unavailable." >&2
+        return 1
+    }
+    if ! printf '%s' "$inspect_before" | jq -e --arg name "$uploads_volume" '
+        length == 1
+        and .[0].Name == $name
+        and .[0].Driver == "local"
+        and .[0].Scope == "local"
+        and (.[0].Mountpoint | type == "string" and startswith("/"))
+        and (.[0].CreatedAt | type == "string" and length > 0)
+        and ((.[0].Labels == null) or (.[0].Labels | type == "object"))
+        and ((.[0].Options == null) or (.[0].Options | type == "object"))
+    ' >/dev/null; then
+        echo "❌ Local storage volume identity is unsafe or ambiguous." >&2
+        return 1
+    fi
+    LOCAL_STORAGE_IDENTITY_STAGING=$(mktemp "${STATE_DIR}/.local-storage-volume-identity.XXXXXX") || return 1
+    if ! printf '%s' "$inspect_before" | jq -cS '
+        .[0] | {CreatedAt, Driver, Labels, Mountpoint, Name, Options, Scope}
+    ' >"$LOCAL_STORAGE_IDENTITY_STAGING"; then
+        return 1
+    fi
+    volume_identity_before=$(sha256_file "$LOCAL_STORAGE_IDENTITY_STAGING")
+    rm -f -- "$LOCAL_STORAGE_IDENTITY_STAGING"
+    LOCAL_STORAGE_IDENTITY_STAGING=""
+    [[ "$volume_identity_before" =~ ^[0-9a-f]{64}$ ]] || return 1
+
+    if [ -L "$authority_path" ]; then
+        echo "❌ Existing local storage volume authority is unsafe or stale." >&2
+        return 1
+    fi
+    if [ ! -e "$authority_path" ]; then
+        if ! docker compose -f "$COMPOSE_FILE" run --rm --no-deps \
+            -v "${STATE_DIR}:/state:ro" \
+            -e "STORAGE_MIGRATION_SOURCE_RELEASE_SHA=${source_release_sha}" \
+            -e "STORAGE_MIGRATION_SOURCE_BUCKET_SHA256=${source_bucket_sha256}" \
+            -e "STORAGE_MIGRATION_RECEIPT_PATH=/state/app-storage-local-migration.json" \
+            -e "STORAGE_BUDGET_HARD_LIMIT_BYTES=${STORAGE_BUDGET_HARD_LIMIT_BYTES:-536870912}" \
+            backend node dist/scripts/migrateS3StorageToLocal.js --verify-local >/dev/null; then
+            echo "❌ Local storage volume no longer matches the exact migration receipt." >&2
+            return 1
+        fi
+        inspect_after=$(docker volume inspect "$uploads_volume") || return 1
+        LOCAL_STORAGE_IDENTITY_STAGING=$(mktemp "${STATE_DIR}/.local-storage-volume-identity.XXXXXX") || return 1
+        if ! printf '%s' "$inspect_after" | jq -cS '
+            .[0] | {CreatedAt, Driver, Labels, Mountpoint, Name, Options, Scope}
+        ' >"$LOCAL_STORAGE_IDENTITY_STAGING"; then
+            return 1
+        fi
+        volume_identity_after=$(sha256_file "$LOCAL_STORAGE_IDENTITY_STAGING")
+        rm -f -- "$LOCAL_STORAGE_IDENTITY_STAGING"
+        LOCAL_STORAGE_IDENTITY_STAGING=""
+        if [ "$volume_identity_after" != "$volume_identity_before" ]; then
+            echo "❌ Local storage volume identity changed while the migration authority was initialized." >&2
+            return 1
+        fi
+        receipt_sha=$(sha256_file "$marker_path")
+        [[ "$receipt_sha" =~ ^[0-9a-f]{64}$ ]] || return 1
+        LOCAL_STORAGE_AUTHORITY_STAGING=$(mktemp "${STATE_DIR}/.app-storage-local-volume-authority.XXXXXX") || return 1
+        if ! jq -cn \
+            --arg receiptSha "$receipt_sha" \
+            --arg volumeName "$uploads_volume" \
+            --arg volumeIdentitySha "$volume_identity_before" \
+            --arg createdAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{schemaVersion: 1, migrationReceiptSha256: $receiptSha, volumeName: $volumeName, volumeIdentitySha256: $volumeIdentitySha, createdAt: $createdAt}' \
+            >"$LOCAL_STORAGE_AUTHORITY_STAGING"; then
+            return 1
+        fi
+        chmod 600 "$LOCAL_STORAGE_AUTHORITY_STAGING"
+        sync -f "$LOCAL_STORAGE_AUTHORITY_STAGING"
+        if ! ln -- "$LOCAL_STORAGE_AUTHORITY_STAGING" "$authority_path"; then
+            echo "❌ Local storage volume authority publication raced with another writer." >&2
+            return 1
+        fi
+        rm -f -- "$LOCAL_STORAGE_AUTHORITY_STAGING"
+        LOCAL_STORAGE_AUTHORITY_STAGING=""
+        sync -f "$STATE_DIR"
+    fi
+
+    marker_mode=$(stat -c '%a' "$authority_path" 2>/dev/null || true)
+    marker_owner=$(stat -c '%u' "$authority_path" 2>/dev/null || true)
+    marker_nlink=$(stat -c '%h' "$authority_path" 2>/dev/null || true)
+    if [ "$marker_mode" != 600 ] || [ "$marker_owner" != "$(id -u)" ] || [ "$marker_nlink" != 1 ] \
+        || ! jq -e \
+            --arg receiptSha "$(sha256_file "$marker_path")" \
+            --arg volumeName "$uploads_volume" \
+            --arg volumeIdentitySha "$volume_identity_before" '
+              keys == ["createdAt", "migrationReceiptSha256", "schemaVersion", "volumeIdentitySha256", "volumeName"]
+              and .schemaVersion == 1
+              and .migrationReceiptSha256 == $receiptSha
+              and .volumeName == $volumeName
+              and .volumeIdentitySha256 == $volumeIdentitySha
+              and (.createdAt | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
+            ' "$authority_path" >/dev/null; then
+        echo "❌ Existing local storage volume authority is unsafe or stale." >&2
         return 1
     fi
 }
