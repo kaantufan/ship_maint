@@ -742,7 +742,11 @@ export async function processInvitationOutboxRow(
     // trusting a legacy domainEventId or silently falling back to a UUID.
     transportCorrelationId = buildConfiguredEmailDeliveryCorrelation(row.companyId, row.id);
     const resolved = verifyEmailDeliveryCorrelation(transportCorrelationId);
-    if (!resolved || resolved.companyId !== row.companyId || resolved.outboxId !== row.id) {
+    const isLegacyDefaultCorrelation = !usesSendGrid && transportCorrelationId === row.id;
+    if (
+      !isLegacyDefaultCorrelation
+      && (!resolved || resolved.companyId !== row.companyId || resolved.outboxId !== row.id)
+    ) {
       throw new Error('SENDGRID_INVITATION_CORRELATION_INVALID');
     }
   } catch {

@@ -9,7 +9,9 @@ const {
   profileReadyMock: vi.fn(() => true),
   renderMock: vi.fn().mockReturnValue({ subject: 'Verify', html: '<p>verify</p>', text: 'verify' }),
   buildCorrelationMock: vi.fn(() => `${'a'.repeat(43)}.${'b'.repeat(43)}`),
-  verifyCorrelationMock: vi.fn(() => ({ companyId: 'company-1', outboxId: 'outbox-1' })),
+  verifyCorrelationMock: vi.fn<() => { companyId: string; outboxId: string } | null>(
+    () => ({ companyId: 'company-1', outboxId: 'outbox-1' }),
+  ),
   senderDisabledMock: vi.fn().mockResolvedValue(false),
   senderDisabledForSubmissionMock: vi.fn().mockResolvedValue(false),
   transportProfileMock: vi.fn(() => 'sendgrid_invitation'),
@@ -458,6 +460,8 @@ describe('tenant access invitation lifecycle', () => {
 
   it('uses the explicitly selected zero-cost SMTP profile without SendGrid provider gates', async () => {
     transportProfileMock.mockReturnValue('default');
+    buildCorrelationMock.mockReturnValue('outbox-1');
+    verifyCorrelationMock.mockReturnValue(null);
     const db = tx({ user: { findFirst: vi.fn().mockResolvedValue(user({
       emailVerificationToken: 'signed-token',
       emailVerificationExpires: new Date(NOW.getTime() + 60_000),
@@ -469,9 +473,11 @@ describe('tenant access invitation lifecycle', () => {
     expect(profileReadyMock).toHaveBeenCalledWith('default');
     expect(senderDisabledMock).not.toHaveBeenCalled();
     expect(senderDisabledForSubmissionMock).not.toHaveBeenCalled();
+    expect(buildCorrelationMock).toHaveBeenCalledWith('company-1', 'outbox-1');
+    expect(verifyCorrelationMock).toHaveBeenCalledWith('outbox-1');
     expect(sendMailMock).toHaveBeenCalledWith(expect.objectContaining({
       to: 'invitee@example.test',
-      transportMessageId: expect.any(String),
+      transportMessageId: '<outbox-1@example.test>',
     }), { maxAttempts: 1, transportProfile: 'default' });
   });
 
