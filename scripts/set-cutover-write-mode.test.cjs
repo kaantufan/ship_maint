@@ -53,8 +53,8 @@ if [ "$1" = compose ]; then
     *"ps -q backend"*) printf 'backend-id\\n' ;;
     *"ps -q worker"*) printf 'worker-id\\n' ;;
     *"ps -q frontend"*) printf 'frontend-id\\n' ;;
-    *"exec -T backend"*) exit 0 ;;
-    *"exec -T worker"*) exit 0 ;;
+    *"exec -T backend"*) [ "\${NERYTH_RELEASE_SHA:-}" = '${expectedSha}' ] || exit 91 ;;
+    *"exec -T worker"*) [ "\${NERYTH_RELEASE_SHA:-}" = '${expectedSha}' ] || exit 91 ;;
     *"up -d"*)
       count=0; [ ! -f "$count_file" ] || count=$(cat "$count_file")
       count=$((count + 1)); printf '%s\\n' "$count" > "$count_file"
@@ -108,6 +108,9 @@ test('cutover switch is flocked, exact-SHA-bound, atomic and signal-safe', () =>
   assert.match(source, /release image manifest/);
   assert.match(source, /service_cutover_mode_matches backend/);
   assert.match(source, /service_cutover_mode_matches worker/);
+  assert.match(source, /export NERYTH_RELEASE_SHA="\$EXPECTED_SHA"/);
+  assert.match(source, /service_release_sha_matches backend/);
+  assert.match(source, /service_release_sha_matches worker/);
   assert.match(source, /mktemp/);
   assert.match(source, /mv --/);
   assert.match(source, /trap .* EXIT/);

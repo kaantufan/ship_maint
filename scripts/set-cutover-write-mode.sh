@@ -58,10 +58,16 @@ service_cutover_mode_matches() {
         'process.exit(process.env.CUTOVER_WRITE_MODE === process.argv[1] ? 0 : 1)' "$2"
 }
 
+service_release_sha_matches() {
+    docker compose -f "$COMPOSE_FILE" exec -T "$1" node -e \
+        'process.exit(process.env.NERYTH_RELEASE_SHA === process.argv[1] ? 0 : 1)' "$EXPECTED_SHA"
+}
+
 wait_for_service_health() {
     local service="$1"
     local attempt id status
     for attempt in $(seq 1 12); do
+        : "$attempt"
         id="$(docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)"
         status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id" 2>/dev/null || true)"
         if [ -n "$id" ] && [ "$status" = healthy ]; then
@@ -123,6 +129,8 @@ rollback_env() {
     wait_for_local_health || return 1
     service_cutover_mode_matches backend "$CURRENT_MODE" || return 1
     service_cutover_mode_matches worker "$CURRENT_MODE" || return 1
+    service_release_sha_matches backend || return 1
+    service_release_sha_matches worker || return 1
     verify_runtime_identity || return 1
     restore_public_edge || return 1
     printf 'Environment and backend/worker runtime rolled back successfully.\n' >&2
@@ -191,6 +199,7 @@ done
 case "$REQUESTED_MODE" in blocked|enabled) ;; *) fail '--mode must be exactly blocked or enabled' ;; esac
 EXPECTED_SHA="$(printf '%s' "$EXPECTED_SHA" | tr '[:upper:]' '[:lower:]')"
 [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || fail '--expected-sha must be a full 40-character SHA'
+export NERYTH_RELEASE_SHA="$EXPECTED_SHA"
 command -v flock >/dev/null 2>&1 || fail 'flock is required'
 command -v jq >/dev/null 2>&1 || fail 'jq is required'
 command -v sha256sum >/dev/null 2>&1 || fail 'sha256sum is required'
@@ -250,6 +259,8 @@ CURRENT_MODE="$(sed -n 's/^CUTOVER_WRITE_MODE=//p' "$ENV_FILE")"
 case "$CURRENT_MODE" in blocked|enabled) ;; *) fail 'current CUTOVER_WRITE_MODE is invalid' ;; esac
 service_cutover_mode_matches backend "$CURRENT_MODE" || fail 'backend runtime write mode does not match .env'
 service_cutover_mode_matches worker "$CURRENT_MODE" || fail 'worker runtime write mode does not match .env'
+service_release_sha_matches backend || fail 'backend runtime release SHA does not match --expected-sha'
+service_release_sha_matches worker || fail 'worker runtime release SHA does not match --expected-sha'
 if [ "$CURRENT_MODE" = "$REQUESTED_MODE" ]; then
     printf '%s: CUTOVER_WRITE_MODE is already %s for %s; no restart required.\n' "$EXECUTION_MODE" "$REQUESTED_MODE" "$EXPECTED_SHA"
     exit 0
@@ -344,6 +355,7 @@ ENV_APPLIED=true
 pinned_compose_up backend >/dev/null
 wait_for_service_health backend || fail 'backend did not become locally healthy after mode change'
 service_cutover_mode_matches backend "$REQUESTED_MODE" || fail 'backend runtime write mode did not apply'
+service_release_sha_matches backend || fail 'backend runtime release SHA changed during mode switch'
 verify_pre_worker_identity || fail 'runtime identity changed before worker activation'
 
 if [ "$REQUESTED_MODE" = enabled ]; then
@@ -354,6 +366,7 @@ fi
 pinned_compose_up worker >/dev/null
 wait_for_service_health worker || fail 'worker did not become locally healthy after mode change'
 service_cutover_mode_matches worker "$REQUESTED_MODE" || fail 'worker runtime write mode did not apply'
+service_release_sha_matches worker || fail 'worker runtime release SHA changed during mode switch'
 verify_runtime_identity || fail 'runtime identity changed during cutover switch'
 restore_public_edge || fail 'public edge could not be restored after validated activation'
 
