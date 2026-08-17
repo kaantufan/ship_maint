@@ -213,6 +213,20 @@ test('every deployment reapplies least-privilege grants after migrations and bef
   );
 });
 
+test('application role receives queue-only pg-boss privileges without public-schema DDL authority', () => {
+  const start = source.indexOf('provision_app_database_roles()');
+  const end = source.indexOf('\n}', start) + 2;
+  const body = source.slice(start, end);
+  assert.ok(start >= 0);
+  assert.match(body, /CREATE SCHEMA IF NOT EXISTS pgboss/);
+  assert.match(body, /GRANT USAGE, CREATE ON SCHEMA pgboss/);
+  assert.match(body, /GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA pgboss/);
+  assert.match(body, /GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA pgboss/);
+  assert.match(body, /GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pgboss/);
+  assert.match(body, /ALTER DEFAULT PRIVILEGES IN SCHEMA pgboss/);
+  assert.doesNotMatch(body, /GRANT (?:USAGE, )?CREATE ON SCHEMA public/);
+});
+
 test('fresh deployment failure stops writers and preserves state for diagnosis', () => {
   const failed = source.slice(source.indexOf('deployment_failed()'), source.indexOf("\ntrap 'deployment_failed"));
   assert.match(failed, /BOOTSTRAP_EMPTY_HOST/);
