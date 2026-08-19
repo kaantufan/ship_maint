@@ -2,32 +2,33 @@
 
 **Rapor tarihi:** 2026-08-19
 **Katalog snapshotı:** `codex/program-closure-20260819` (production descendant closure hattı)
-**Canlı production:** `1a0ff96574da53c4a78f268377e821fc3bcb2fdc`
+**Canlı production:** `f9d9f84973f433ae81057b396408dce113006d4b`
 **Kapsam:** Ana repo kanonik plan/rapor corpus'u, production kanıtları ve V8/Conductor state; mobile worktree kayıtları katalogda tutulur fakat release hükmü ayrıdır.
 
 ## 1. Yönetici özeti
 
-Neryth'in web production hattı ilk 3–5 yakından desteklenen müşteri pilotu için çalışmaktadır: sunucu `HEAD` ve deploy markerı aynı exact SHA'yı göstermektedir; backend, worker, PostgreSQL, Redis ve ClamAV container health durumları `healthy`, frontend containerı `running` durumundadır. Dış API, SPA/asset, TR/EN landing, TLS, service worker, queue ve kaynak kontrolleri sağlıklıdır. Ancak action-time recheck sırasında en yeni scheduled backup henüz owner-Mac off-site acknowledgement almamıştır; bu nedenle monitor fail-closed çalışmış ve başarı receipt'ini kaldırmıştır. Yeni deploy ve müşteri onboarding'i bu exact backup seti doğrulanıp fresh monitor receipt üretilene kadar HOLD durumundadır.
+Neryth'in web production hattı ilk 3–5 yakından desteklenen müşteri pilotu için teknik olarak açıktır. Sunucu `HEAD` ve deploy markerı `f9d9f84…` exact SHA'sında eşleşmektedir; backend, worker, PostgreSQL, Redis ve ClamAV `healthy`, frontend `running` durumundadır. Dış API, SPA/asset, TR/EN landing, TLS, service worker, queue ve kaynak kontrolleri sağlıklıdır. Son exact-SHA predeploy backup owner Mac'e şifreli olarak çekilip doğrulanmış, production acknowledgement tamamlanmış ve monitor yeni PASS receipt'i yayımlamıştır.
 
 AI kapalı değildir. Canlı backend üzerinden müşteri verisi içermeyen gerçek OpenAI smoke çalıştırılmış; `gpt-4o-mini` exact `OK`, `text-embedding-3-small` ise 1536 boyutlu vektör döndürmüştür. SendGrid kullanıcının ödeme yapmama kararı nedeniyle bilinçli olarak ertelenmiştir; ücretli aktivasyon açık görev değildir.
 
-Persistent monitor receipt'i `2026-08-19T07:50:33Z` tarihinde exact production SHA için yazılmıştı. `2026-08-19T12:25Z` action-time doğrulamasında yeni `scheduled_20260819_121501` setinin `offsite_committed=false` ve `owner-mac-pull-pending` olduğu görüldü; cron monitorü bu nedenle her beş dakikada fail ediyor ve `last-monitor-success.json` mevcut değil. Önceki `scheduled_20260819_061501` seti owner Mac'te doğrulanmıştır, fakat bu önceki receipt en yeni backup'ın yerine kullanılamaz. Release/plan otoritesi production descendant `codex/program-closure-20260819` hattında birleştirilmiştir. Final clean-tree guarded rehearsal `43f99fa9e8c729ae1d24762ac213348cbc7def7d` üzerinde full browser, gerçek PostgreSQL isolation ve AI/RAG kapılarıyla sıfır skip/fail tamamlanmıştır. Hüküm yine de genel kullanıma açılma değildir: email kapalı, legal doküman rotaları owner onayı bekliyor ve mobile ayrıdır.
+Son monitor receipt'i `2026-08-19T14:36:30Z` tarihinde `f9d9f84…` için `passed` olarak yazılmıştır. `predeploy_20260819_172310` seti owner Mac'te doğrulanıp remote acknowledgement almış; deploy, yeni release'in backup kaynağı olmadığını doğru biçimde ayıran idempotent pull akışıyla tamamlanmıştır. Release/plan otoritesi production descendant `codex/program-closure-20260819` hattında birleştirilmiştir. Operasyon sözleşmeleri son değişiklikle 201/201 PASS, önceki guarded browser/PostgreSQL/AI-RAG kapıları da sıfır fail/skip durumundadır. Hüküm broad/GA değildir: SendGrid kapalı, legal/privacy/DPA her müşteri öncesi ayrıca onaylanmalı ve native mobile ayrıdır.
 
 ## 2. Güncel kanıt tablosu
 
 | Alan | Güncel kanıt | Hüküm |
 |---|---|---|
-| Production source | Sunucu `HEAD` = deploy marker = `1a0ff96574da53c4a78f268377e821fc3bcb2fdc` | PASS |
+| Production source | Sunucu `HEAD` = deploy marker = `f9d9f84973f433ae81057b396408dce113006d4b` | PASS |
 | Container durumu | backend/worker/db/redis/clamav `healthy`; frontend `running` | PASS |
 | Backend sağlık | Container içi `127.0.0.1:3001/api/health` → 200 | PASS |
 | Dış sağlık | `neryth.com` → `app.neryth.com`; redirect takipli `/api/health` → 200 | PASS |
 | AI | OpenAI anahtarı mevcut; `gpt-4o-mini` + `text-embedding-3-small` | AÇIK |
 | SendGrid | Conductor kararı: activation abandoned/deferred | BİLİNÇLİ KAPALI |
-| Persistent monitor receipt | Önceki PASS `2026-08-19T07:50:33Z`; action-time `2026-08-19T12:25Z` recheckte dosya yok | **HOLD** |
-| Off-site backup | Önceki `scheduled_20260819_061501` PASS; en yeni `scheduled_20260819_121501` owner-Mac pull bekliyor | **HOLD** |
+| Persistent monitor receipt | `2026-08-19T14:36:30Z`, status `passed`, SHA `f9d9f84…` | PASS |
+| Off-site backup | `predeploy_20260819_172310` encrypted pull, local verification ve remote acknowledgement tamam | PASS |
 | Dokümantasyon branch'i | Production descendant closure branch oluşturuldu; eski dirty tree korunuyor | PASS |
-| Guarded release rehearsal | `43f99fa…`; focused 5/5, full 48/48, isolation 120/120, AI/RAG 38/38; global-zero cleanup | PASS |
-| Origin ilişkisi | Yerel `server_switch`, `origin/server_switch` önünde 46 commit | YAYIN/KARAR GEREKLİ |
+| Operasyon sözleşmeleri | Node 22.13 serial 201/201; ops security gate PASS | PASS |
+| Guarded release rehearsal | focused 5/5, full 48/48, isolation 120/120, AI/RAG 38/38; global-zero cleanup | PASS |
+| Release yayını | `f9d9f84…` GitHub ve server remote'a gönderildi, exact SHA deploy edildi | PASS |
 | V8 | `G0_REAUDIT_REQUIRED`, planning-only, uygulama/yazma/prod yetkisi false | BAŞLAMADI |
 | Conductor | Stale schedule aktif otorite olmaktan çıkarıldı; reason ile paused | RETIRED/PAUSED |
 
@@ -124,7 +125,7 @@ Backend full ve guarded `all` terminal mühendislik kanıtı kapanmıştır; bu 
 
 ## 7. Nihai durum
 
-**Pilot production:** Çalışıyor ve AI açık; fakat en yeni backup off-site acknowledgement ve fresh monitor receipt tamamlanana kadar yeni deploy/onboarding HOLD.
-**Genel release kanıtı:** 3–5 yakından desteklenen müşteri için mühendislik operating-envelope GO; action-time backup/monitor kapısı tekrar yeşil olmadan yeni müşteri aktivasyonu veya deploy yok. Broad/GA değildir; her müşteri onboarding'i öncesi legal/privacy/DPA önkoşulu ayrıca zorunludur.
+**Pilot production:** Çalışıyor, AI açık, off-site backup ve monitor kapıları yeşil; ilk 3–5 yakından desteklenen web/PWA müşterisi için teknik GO.
+**Genel release kanıtı:** Broad/GA değildir. Her müşteri onboarding'i öncesi legal/privacy/DPA, tenant/facility smoke, support owner ve güncel backup/monitor receipt kontrolü ayrıca zorunludur.
 **Plan/rapor görünürlüğü:** Bu katalogla tamamlandı.
 **Sıradaki otorite:** [Kalan işler uygulama planı](2026-08-19-remaining-work-plan.md).

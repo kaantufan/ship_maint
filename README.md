@@ -38,13 +38,13 @@
 
 **Live:** [app.neryth.com](https://app.neryth.com) — production web/PWA pilot.
 
-**Live executable SHA (verified 2026-08-19):** `1a0ff96574da53c4a78f268377e821fc3bcb2fdc`.
+**Live executable SHA (verified 2026-08-19):** `f9d9f84973f433ae81057b396408dce113006d4b`.
 
-**Current documentation/release line:** `codex/program-closure-20260819`. The verified executable closure snapshot is `43f99fa9e8c729ae1d24762ac213348cbc7def7d`; later commits on this line are tests and documentation, not a newly deployed application release.
+**Current documentation/release line:** `codex/program-closure-20260819`. The production application, deploy tooling and backup pull fix are deployed at the exact SHA above; later documentation-only commits on this line do not change the live runtime.
 
 **Decision:** `SUPPORTED_CUSTOMER_PILOT_GO_WITH_OPERATING_ENVELOPE` for at most 3–5 closely supported web/PWA customers. This is not a general-availability, native-mobile, paid-email, legal-approval, or formal-class claim.
 
-**Action-time release gate (2026-08-19 12:25 UTC):** the live application and queues are healthy, but the newest scheduled backup `scheduled_20260819_121501` is still `owner-mac-pull-pending`; therefore the durable monitor-success receipt is absent. New deployment and customer onboarding remain on HOLD until that exact set is pulled/verified, the remote acknowledgement is committed, and a subsequent monitor run publishes a fresh success receipt.
+**Action-time release gate (2026-08-19 14:36 UTC):** production HEAD and the durable deployed marker match `f9d9f84…`; the public health endpoint returns 200, core containers are healthy, queues are empty, ClamAV is current, the latest exact-SHA predeploy backup is encrypted and verified on the owner Mac, and the monitor published a fresh PASS receipt. The bounded 3–5 customer web/PWA pilot is technically open inside the operating envelope; legal/privacy/DPA approval remains a per-customer prerequisite.
 
 **Provider boundary:** OpenAI chat and embeddings are enabled and live-smoke verified. SendGrid is deliberately disabled by owner no-payment policy; invitation and credential-recovery delivery remain owner-supported.
 

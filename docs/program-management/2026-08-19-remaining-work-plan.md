@@ -1,8 +1,8 @@
 # Neryth Kalan İşler Uygulama Planı
 
 **Plan tarihi:** 2026-08-19
-**Başlangıç snapshotı:** `codex/program-closure-20260819@1a0ff96574da53c4a78f268377e821fc3bcb2fdc`
-**Canlı production:** `1a0ff96574da53c4a78f268377e821fc3bcb2fdc`
+**Başlangıç snapshotı:** `codex/program-closure-20260819`
+**Canlı production:** `f9d9f84973f433ae81057b396408dce113006d4b`
 **Amaç:** İlk müşteri pilotunu bozmadan release otoritesini, güncel kanıtı, plan durumlarını ve dokümantasyon yapısını tek bir güvenilir hatta kapatmak.
 
 ## 2026-08-19 yürütme durumu
@@ -22,15 +22,26 @@
 | 11. Worktree pruning | DONE | Yalnız fiziksel dizini olmayan 22 metadata kaydı prune edildi; gerçek/dirty worktree'ler korundu. |
 | 12. Doküman ağacı | DONE — NON-DESTRUCTIVE DECISION | Fiziksel taşıma yerine sıfır kırık linkli merkezi indeks + Masaüstü mirror seçildi; kaynak belgeler yerinde kaldı. |
 
-### Action-time release recheck — 2026-08-19T12:25Z
+### Action-time release recheck — 2026-08-19T14:36:30Z
 
-- Production HEAD, deployed marker, containers, internal API, public API, TLS, queues ve ClamAV sağlıklı.
-- En yeni `scheduled_20260819_121501` backup seti `owner-mac-pull-pending`; `offsite_committed=false`.
-- `monitor.sh` bu nedenle fail-closed çıkıyor ve `last-monitor-success.json` mevcut değil.
-- Dokümantasyon branch'i push edilebilir; fakat yeni application deploy'u ve müşteri onboarding'i exact backup acknowledgement + fresh monitor receipt üretilene kadar **HOLD**.
-- Bağımsız altı-saatlik backup ve owner-Mac pull schedule'ları geçici kırmızı pencere üretebildiği için zaman hizalama/trigger davranışı ayrıca düzeltilmelidir.
+- Production HEAD ve deployed marker `f9d9f84…`; containers, internal/public API, TLS, queues ve ClamAV sağlıklı.
+- Exact predeploy backup `predeploy_20260819_172310` owner Mac'e çekildi, doğrulandı ve remote acknowledgement tamamlandı.
+- `monitor.sh` fresh `passed` receipt'i yayımladı; receipt SHA'sı canlı release ile eşleşiyor.
+- Owner-Mac LaunchAgent 30 dakikalık aralıkla kurulu; son run exit 0 ve committed set yeniden doğrulaması idempotent.
+- Deploy ve backup scriptlerindeki host `NODE_ENV` bağımlılığı ve committed-set ACK tekrarı kapatıldı; final operasyon paketi 201/201 PASS.
 
 Bu tablodaki `DONE`, ilgili planın belirtilen kabul sınırında kapandığını ifade eder. `PENDING FINAL GATE` ve `WAITING BY POLICY` maddeleri terminal release hükmüne otomatik olarak dahil edilmez.
+
+## Kalan gerçek işler
+
+| Öncelik | İş | Kabul sınırı |
+|---|---|---|
+| P0 müşteri başına | Onaylı sözleşme, privacy/terms ve gerekiyorsa DPA | Gerçek müşteri veya kişisel veri alınmadan imzalı/onaylı süreç tamamlanır. |
+| P0 müşteri başına | Tenant/facility/RBAC smoke ve destek sahibi | Başka tenant/facility verisi görünmez; owner destek ve escalation kaydı oluşturulur. |
+| P1 operasyon | Ücretsiz/owner-onaylı bağımsız alarm teslim kanalı | SendGrid veya ücretli provider kullanmadan gerçek outage alarmı teslim kanıtı. Mevcut monitor/log kapısı çalışır, dış teslim SLA'sı iddia edilmez. |
+| P1 ürün | System KB kapanış receipt'i | Facility/tenant scope, içerik otoritesi ve retrieval acceptance bağımsız PASS. |
+| P2 altyapı | External staging canlı rehearsal | Yalnız ücretsiz ve ayrılmış kaynaklar sağlanırsa v6 contract gerçek girdilerle çalıştırılır; production müşterisini bloklamaz. |
+| Ayrı program | Native mobile ve V8 G0 | Web/PWA pilotundan ayrı approval, gerçek cihaz/store ve yeni G0 kanıtı gerekir. |
 
 ## Uygulama ilkeleri
 

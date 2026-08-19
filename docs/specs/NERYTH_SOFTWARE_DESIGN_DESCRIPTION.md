@@ -5,11 +5,11 @@
 | Alan | Değer |
 |---|---|
 | Belge kimliği | `NERYTH-SDD` |
-| Sürüm | 1.1 |
+| Sürüm | 1.2 |
 | Tarih | 2026-08-19 |
-| Tasarım baseline'i | `b234a3a8b0709d2007c74fa1c0a82bf8106c242a` |
-| Canlı production baseline'i | `1a0ff96574da53c4a78f268377e821fc3bcb2fdc` |
-| Gereksinim otoritesi | [NERYTH-SRS 1.1](NERYTH_SOFTWARE_REQUIREMENTS_SPECIFICATION.md) |
+| Tasarım baseline'i | `f9d9f84973f433ae81057b396408dce113006d4b` |
+| Canlı production baseline'i | `f9d9f84973f433ae81057b396408dce113006d4b` |
+| Gereksinim otoritesi | [NERYTH-SRS 1.2](NERYTH_SOFTWARE_REQUIREMENTS_SPECIFICATION.md) |
 | Kapsam | V7.6 web/PWA kontrollü pilot tasarımı |
 
 Bu belge “ideal gelecek mimariyi” değil, güncel kaynak kodun ve doğrulanmış pilot release hattının tasarımını açıklar. Tarihsel V3–V7 planları yalnız arka plan bilgisidir.
@@ -689,7 +689,7 @@ Winston structured log kullanır. Request ID, actor, tenant/facility ve safe err
 
 ### 14.3 Backup
 
-Production backup DB ve uploads state'ini encrypted/signed manifest ile üretir. Owner Mac pull otomasyonu off-site doğrulama ve remote acknowledgement yapar. Restore yolu ayrı rehearsal ve exact artifact doğrulaması gerektirir.
+Production backup DB ve uploads state'ini encrypted/signed manifest ile üretir. Owner Mac pull otomasyonu pending seti indirir, doğrular ve tam bir kez remote acknowledgement yapar; zaten committed set sonraki release SHA'sında yerel kopyadan yeniden doğrulanır ve tekrar ACK edilmez. Metadata v2 `offsite_committed` ile `offsite_provider` alanlarını tutarlı bir çift olarak bağlar. Restore yolu ayrı rehearsal ve exact artifact doğrulaması gerektirir.
 
 ```mermaid
 sequenceDiagram
@@ -707,9 +707,14 @@ sequenceDiagram
     Backup->>Uploads: Capture protected uploads
     Backup->>State: Encrypt, hash and sign set
     Backup->>State: Mark off-site pending
-    Mac->>State: Read exact manifest identity
-    Mac->>Mac: Pull, verify signature, hashes and completeness
-    Mac->>State: Acknowledge exact set as off-site committed
+    Mac->>State: Read exact manifest identity + off-site state
+    alt Pending owner-Mac set
+        Mac->>Mac: Pull, verify signature, hashes and completeness
+        Mac->>State: Acknowledge exact set once
+    else Already committed owner-Mac set
+        Mac->>Mac: Reverify the exact local set
+        Note over Mac,State: No second acknowledgement
+    end
     Monitor->>State: Verify freshness + committed status + source SHA
     alt Fresh and committed
         Monitor->>State: Publish monitor success receipt

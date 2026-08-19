@@ -5,11 +5,11 @@
 | Alan | Değer |
 |---|---|
 | Belge kimliği | `NERYTH-SRS` |
-| Sürüm | 1.1 |
+| Sürüm | 1.2 |
 | Tarih | 2026-08-19 |
 | Ürün hattı | Neryth V7.6 web/PWA pilotu |
-| Kaynak kod baseline'i | `b234a3a8b0709d2007c74fa1c0a82bf8106c242a` |
-| Canlı production baseline'i | `1a0ff96574da53c4a78f268377e821fc3bcb2fdc` |
+| Kaynak kod baseline'i | `f9d9f84973f433ae81057b396408dce113006d4b` |
+| Canlı production baseline'i | `f9d9f84973f433ae81057b396408dce113006d4b` |
 | Durum | İlk 3–5 yakından desteklenen müşteri için kontrollü pilot gereksinim otoritesi |
 | Tasarım karşılığı | [Neryth Software Design Description](NERYTH_SOFTWARE_DESIGN_DESCRIPTION.md) |
 | Program durumu | [Güncel durum raporu](../program-management/2026-08-19-current-state-summary.md) |

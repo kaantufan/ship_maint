@@ -1,8 +1,8 @@
 # Neryth Plan ve Rapor Merkezi
 
 **Katalog tarihi:** 2026-08-19
-**Kanonik çalışma hattı:** `codex/program-closure-20260819@1a0ff96574da53c4a78f268377e821fc3bcb2fdc`
-**Canlı production SHA:** `1a0ff96574da53c4a78f268377e821fc3bcb2fdc`
+**Kanonik çalışma hattı:** `codex/program-closure-20260819`
+**Canlı production SHA:** `f9d9f84973f433ae81057b396408dce113006d4b`
 
 Bu dizin, Neryth'in dağınık plan ve raporlarını fiziksel olarak taşımadan tek bir kanonik navigasyon katmanında toplar. Kaynak belgeler yerinde bırakılmıştır; böylece kirli çalışma ağacındaki kullanıcı dosyaları, nested worktree'ler ve tarihsel bağlantılar bozulmaz.
 
@@ -76,5 +76,7 @@ docs/program-management/
 - Nested worktree kopyaları tekrar sayılmaz; worktree registry'de görünür tutulur.
 - Production OpenAI pilot planı canlı release worktree'sinden kanonik çalışma hattına alınmıştır.
 - SRS ve SDD güncel source/schema/release kanıtına bağlıdır; tarihsel roadmap belgelerinin yerine geçer fakat canlı release receipt'inin yerine geçmez.
+- `inventory/` altındaki SHA-bound receipt ve worktree kayıtları üretildikleri anın tarihsel kanıtıdır; güncel canlı hüküm için current-state summary ve closure packet üstündür.
 - SendGrid ücretli aktivasyonu kullanıcı kararıyla kapsam dışıdır ve kalan iş olarak gösterilmez.
-- Bu katalog oluşturulurken production, provider, DNS, veri tabanı veya ödeme mutasyonu yapılmamıştır.
+- `2026-08-19T14:36:30Z` action-time monitor receipt'i canlı `f9d9f84…` release'i için PASS durumundadır; exact-SHA off-site backup kapısı da yeşildir.
+- Dokümantasyon kataloğu hiçbir ücretli provider aktivasyonu yapmaz; production değişiklikleri yalnız closure packet'te listelenen exact-SHA deploy akışıyla yürütülmüştür.

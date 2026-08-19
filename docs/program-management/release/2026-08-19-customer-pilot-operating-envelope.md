@@ -2,6 +2,8 @@
 
 This envelope applies to the first 3–5 Neryth customers.
 
+**Current technical gate:** GO at production `f9d9f84973f433ae81057b396408dce113006d4b`; fresh monitor receipt completed `2026-08-19T14:36:30Z`. This evidence must be rechecked at each onboarding/deploy action.
+
 ## Included
 
 - Production web/PWA at the deployed exact SHA.
@@ -25,7 +27,7 @@ This envelope applies to the first 3–5 Neryth customers.
 2. Create the tenant and initial administrator through the controlled owner procedure.
 3. Confirm facility assignments and deny-by-default roles.
 4. Run a tenant-specific login, work-order and document/AI smoke without exposing another tenant.
-5. Record support contact, backup freshness and production monitor receipt.
+5. Record support contact, deployed SHA, newest committed off-site backup and matching production monitor receipt.
 6. Explain that email workflows are disabled and credential recovery is owner-supported.
 
 ## Stop conditions
