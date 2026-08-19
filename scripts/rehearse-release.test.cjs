@@ -498,6 +498,33 @@ test('guarded browser fixture keeps local Turnstile injection behind release man
   assert.doesNotMatch(auditSource, /setExtraHTTPHeaders/);
 });
 
+test('compliance release manifest tracks the quarantined-evidence browser contract', async () => {
+  const manifest = JSON.parse(await readFile(
+    path.join(repoRoot, 'tests/e2e/release-suite-manifest.json'),
+    'utf8',
+  ));
+  const source = await readFile(
+    path.join(repoRoot, 'tests/e2e/compliance-evidence-lifecycle.spec.ts'),
+    'utf8',
+  );
+  const group = manifest.groups.find((candidate) => (
+    candidate.phase === 'full'
+      && candidate.runner === 'playwright'
+      && candidate.repoRelativeFile === 'tests/e2e/compliance-evidence-lifecycle.spec.ts'
+  ));
+  assert.ok(group, 'the compliance browser release group must remain manifest-bound');
+  const title = 'shows corrective work while quarantined evidence cannot close the finding';
+  assert.ok(
+    group.fullTitlePaths.includes(`Compliance evidence lifecycle (guarded disposable fixture) > ${title}`),
+    'the release manifest must bind the current quarantined-evidence test title',
+  );
+  assert.ok(source.includes(`test('${title}'`));
+  assert.doesNotMatch(
+    JSON.stringify(group.fullTitlePaths),
+    /closure evidence from the server lifecycle/,
+  );
+});
+
 test('notification browser evidence is bound to the exact run-owned fixture row', async () => {
   const runner = await readFile(guardedSource, 'utf8');
   const flow = await readFile(notificationReportAcceptance, 'utf8');

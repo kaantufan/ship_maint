@@ -220,7 +220,7 @@
       "criticalTags": ["tenant", "facility", "provider"],
       "fullTitlePaths": [
         "Compliance evidence lifecycle (guarded disposable fixture) > shows certificate renewal lineage without making a formal class approval claim",
-        "Compliance evidence lifecycle (guarded disposable fixture) > shows finding owner, corrective work and closure evidence from the server lifecycle",
+        "Compliance evidence lifecycle (guarded disposable fixture) > shows corrective work while quarantined evidence cannot close the finding",
         "Compliance evidence lifecycle (guarded disposable fixture) > shows manual revision, malware scan and RAG states separately"
       ]
     },
