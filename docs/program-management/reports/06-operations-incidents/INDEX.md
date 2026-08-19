@@ -50,4 +50,3 @@ Runtime, email, backup, storage, operasyon ve incident kanıtları.
 | [reports/conductor/feature/2026-05-13_02-30/SUMMARY.md](../../../../reports/conductor/feature/2026-05-13_02-30/SUMMARY.md) | Feature Scout Raporu — 2026-05-13_02-30 | Durum sinyali yok; bağlamla okunmalı. |
 | [reports/conductor/filetree/REPORT.md](../../../../reports/conductor/filetree/REPORT.md) | File Tree Reorganization Report | Durum sinyali yok; bağlamla okunmalı. |
 | [V7.5_FEATURE_AUDIT.md](../../../../V7.5_FEATURE_AUDIT.md) | Neryth Feature Denetimi — Satış Odaklı Sadeleştirme (v7.5-design) | PASS 0 / open-blocked-fail 1 |
-

@@ -73,4 +73,3 @@ Bu registry salt-okunur envanterdir. `prunable` kaydı veya eski branch tek baş
 - Original dirty snapshot ve live release worktree'si bu program tarafından temizlenmez veya resetlenmez.
 - Prunable metadata yalnız branch reachability ve fiziksel dizin yokluğu kanıtından sonra temizlenebilir.
 - Existing worktree'ler için `integrated`, `candidate`, `superseded` veya `preserve` kararı final disposition manifestinde verilir.
-

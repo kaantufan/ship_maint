@@ -11,4 +11,3 @@ Canlı release tabanı üzerindeki belgeleri taşımadan kanıt durumuna göre s
 | Historical | 25 | [05-historical/INDEX.md](05-historical/INDEX.md) |
 
 **Toplam kanonik plan:** 72
-

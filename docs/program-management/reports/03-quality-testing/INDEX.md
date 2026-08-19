@@ -16,4 +16,3 @@ QA, test, coverage, bug, smoke ve kullanıcı doğrulaması.
 | [docs/superpowers/sdd/task-backend-coverage-wave-report.md](../../../superpowers/sdd/task-backend-coverage-wave-report.md) | Backend Maintenance Coverage Wave Report | PASS 7 / open-blocked-fail 0 |
 | [docs/USER_TEST_REPORT.md](../../../USER_TEST_REPORT.md) | User Testing & Code Review Report — 2026-02-08 | PASS 5 / open-blocked-fail 1 |
 | [NERYTH_QA_AUDIT_V73.md](../../../../NERYTH_QA_AUDIT_V73.md) | Neryth QA Denetimi — v7.3 (9 Haziran 2026) | PASS 1 / open-blocked-fail 2 |
-

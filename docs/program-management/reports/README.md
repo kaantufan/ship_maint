@@ -13,4 +13,3 @@ Raporlar tek konu indeksinde yer alır; eski PASS/FAIL güncel production hükm�
 | Historical | 15 | [07-historical/INDEX.md](07-historical/INDEX.md) |
 
 **Toplam kanonik rapor:** 140
-

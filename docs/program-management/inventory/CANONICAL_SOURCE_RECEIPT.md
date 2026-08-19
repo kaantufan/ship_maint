@@ -22,7 +22,7 @@
 
 ## Scoped source imports
 
-These documents were copied byte-for-byte into the canonical worktree. Their originals remain untouched.
+These documents were copied into the canonical worktree. Their originals remain untouched. The table records the original source SHA-256.
 
 | Canonical path | SHA-256 |
 |---|---|
@@ -33,6 +33,8 @@ These documents were copied byte-for-byte into the canonical worktree. Their ori
 | `docs/superpowers/plans/2026-08-12-neryth-prod-12aug.md` | `d960efab0b74826eb43e1ef545b019ca858f507a9d07742b44ac4345880f9469` |
 | `docs/superpowers/plans/2026-08-17-production-openai-pilot.md` | `367447b36dec9cdbe176f79cfda2efda7990d631bed9eb543601e514e90b260d` |
 | `docs/superpowers/plans/2026-08-19-plan-report-documentation-organization.md` | `4feb9d797590978554dee326cd9f3987387389f0d2db9e8597429678f7eea3e8` |
+
+`docs/plans/Neryth_Telemetry_Master_Plan.md` contained an extra blank line at EOF. The canonical copy was whitespace-normalized to one final newline and has SHA-256 `1a0e7e830c9cd96ddcf90fc803fe6be64185cc7c7ed1ca88b4f3e74aff227cf5`; its content is otherwise unchanged.
 
 ## Writer boundary
 

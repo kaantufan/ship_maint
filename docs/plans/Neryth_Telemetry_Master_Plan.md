@@ -3968,5 +3968,3 @@ Bölüm 3.3'teki 4 koşul.
 
 *Doküman: `docs/plans/Neryth_Telemetry_Master_Plan.md` · Sürüm 1.1 · 10 Ağustos 2026*
 *İlgili: `docs/plans/NERYTH_TELEMETRY_MASTER_PLAN_V8.html` (araştırma raporu, 160+ kaynak)*
-
-

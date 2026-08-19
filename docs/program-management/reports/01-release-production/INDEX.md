@@ -41,4 +41,3 @@ Deploy, exact SHA, final gate ve production kanıtları.
 | [docs/reports/neryth-prod-12aug/task-6-admin-passkey.md](../../../reports/neryth-prod-12aug/task-6-admin-passkey.md) | Task 6 — Platform admin passkey session bootstrap | PASS 17 / open-blocked-fail 0 |
 | [docs/reports/neryth-prod-12aug/task-9-custom-domain.md](../../../reports/neryth-prod-12aug/task-9-custom-domain.md) | Task 9 — Custom-domain staging zinciri | PASS 4 / open-blocked-fail 2 |
 | [docs/superpowers/sdd/backblaze-approval-packet.md](../../../superpowers/sdd/backblaze-approval-packet.md) | Backblaze Immutable Cutover Approval Packet | PASS 1 / open-blocked-fail 1 |
-

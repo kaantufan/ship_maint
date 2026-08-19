@@ -11,4 +11,3 @@ Uygulama kanıtı bulunan fakat açık adımı/kapanış borcu olan planlar.
 | [docs/superpowers/plans/2026-07-18-local-runtime-and-external-validation.md](../../../superpowers/plans/2026-07-18-local-runtime-and-external-validation.md) | Local Runtime and External Deliverability Validation Plan | 41/135 | 41/135 checkbox kapalı. |
 | [docs/superpowers/plans/2026-07-19-production-functionality-completion.md](../../../superpowers/plans/2026-07-19-production-functionality-completion.md) | Production Functionality Completion Implementation Plan | 13/57 | 13/57 checkbox kapalı. |
 | [docs/superpowers/plans/2026-08-12-neryth-prod-12aug.md](../../../superpowers/plans/2026-08-12-neryth-prod-12aug.md) | Neryth_prod_12Aug Implementation Plan | 0/0 | Uygulama ve canlı release var; tek kapanış paketi bu programda yeniden bağlanıyor. |
-

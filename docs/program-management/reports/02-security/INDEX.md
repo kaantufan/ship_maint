@@ -20,4 +20,3 @@ Security, izolasyon, privacy ve provider-boundary raporları.
 | [docs/superpowers/sdd/task-remaining-ai-limiter-report.md](../../../superpowers/sdd/task-remaining-ai-limiter-report.md) | Remaining AI Limiter Task Report | PASS 2 / open-blocked-fail 4 |
 | [docs/superpowers/sdd/task-remaining-ai-privacy-report.md](../../../superpowers/sdd/task-remaining-ai-privacy-report.md) | Remaining AI Privacy Task Report | PASS 5 / open-blocked-fail 8 |
 | [SECURITY_BUG_AUDIT_REPORT.md](../../../../SECURITY_BUG_AUDIT_REPORT.md) | Neryth — Security & Bug Codebase Audit Report | PASS 4 / open-blocked-fail 1 |
-

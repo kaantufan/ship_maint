@@ -25,4 +25,3 @@ Uygulaması başlamamış veya onay bekleyen planlar.
 | [docs/TODO.md](../../../TODO.md) | Neryth — Master TODO | 0/626 | 0/626 checkbox kapalı; runtime kanıtıyla uzlaştırılmamış. |
 | [MANUAL_STEPS_CHECKLIST.md](../../../../MANUAL_STEPS_CHECKLIST.md) | Neryth — Canlıya Çıkış Rehberi (Adım Adım) | 0/135 | 0/135 checkbox kapalı; runtime kanıtıyla uzlaştırılmamış. |
 | [reports/conductor/feature/SHIFT_TRACKING_PLAN.md](../../../../reports/conductor/feature/SHIFT_TRACKING_PLAN.md) | Vardiya Takibi (Shift Tracking) — Master Plan | 0/0 | Spec mevcut; ayrı ürün/release kararı gerekli. |
-

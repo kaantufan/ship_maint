@@ -31,4 +31,3 @@ Arşivlenmiş ya da daha yeni sürüm/release tarafından supersede edilmiş pla
 | [docs/plans/v73-junction-tables-roadmap.md](../../../plans/v73-junction-tables-roadmap.md) | V7.3 Junction Tables Roadmap | 0/0 | V7.3 planı daha yeni release hattınca supersede edildi. |
 | [V7.2_PLAN.md](../../../../V7.2_PLAN.md) | Neryth V7.2 — Hardening + Limited Feature Release | 0/46 | Daha yeni release hattınca supersede edildi. |
 | [V7.6_CLEANUP_PLAN.md](../../../../V7.6_CLEANUP_PLAN.md) | Neryth V7.6 Sadeleştirme Planı (uygulama-hazır) | 0/0 | Güncel production hattı sonrası tarihsel kaynak plan. |
-

@@ -24,4 +24,3 @@ Plan/spec var; güvenilir durum veya supersession bilgisi eksik.
 | [docs/v8/known-issues/02-email-deliverability-and-status-truth-plan.md](../../../v8/known-issues/02-email-deliverability-and-status-truth-plan.md) | GAP-V8-002 — Transactional Email Deliverability and Status Truth Plan | 0/0 | Güvenilir durum/kapanış/supersession metadatası yok. |
 | [neryth_server_switch_plan.html](../../../../neryth_server_switch_plan.html) | Neryth Server Switch · Yönetici Özeti | 0/0 | Güvenilir durum/kapanış/supersession metadatası yok. |
 | [scripts/landing/preview-lab/PLAN.md](../../../../scripts/landing/preview-lab/PLAN.md) | Hero Scroll Lab — Plan (2026-07-30) | 0/0 | Güvenilir durum/kapanış/supersession metadatası yok. |
-
