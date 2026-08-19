@@ -20,6 +20,7 @@ const installerSource = fs.readFileSync(
   path.join(root, 'scripts/install-owner-mac-backup-pull.sh'),
   'utf8',
 );
+const productionEnv = fs.readFileSync(path.join(root, '.env.production.example'), 'utf8');
 
 const writeExecutable = (filePath, contents) => {
   fs.writeFileSync(filePath, contents, { mode: 0o755 });
@@ -43,7 +44,7 @@ test('owner Mac pull binds fixed SSH paths, verifies locally, and acknowledges o
   assert.doesNotMatch(pullSource, /rclone|B2_BUCKET|delete|purge/i);
   assert.match(describeSource, /verify_backup_manifest/);
   assert.match(acknowledgementSource, /offsite_provider = "owner-mac-encrypted-pull"/);
-  assert.match(installerSource, /StartInterval<\/key><integer>21600<\/integer>/);
+  assert.match(installerSource, /StartInterval<\/key><integer>1800<\/integer>/);
   assert.match(
     installerSource,
     /<key>PATH<\/key><string>\/opt\/homebrew\/bin:\/usr\/local\/bin:\/usr\/bin:\/bin<\/string>/,
@@ -61,6 +62,21 @@ test('owner Mac pull binds fixed SSH paths, verifies locally, and acknowledges o
   );
   assert.match(deploySource, /attempt <= 180/);
   assert.match(deploySource, /offsite_provider == "owner-mac-encrypted-pull"/);
+  const pullIntervalSeconds = Number(
+    installerSource.match(/StartInterval<\/key><integer>(\d+)<\/integer>/)?.[1],
+  );
+  const backupMaxAgeSeconds = Number(
+    productionEnv.match(/^BACKUP_MAX_AGE_SECONDS=(\d+)$/m)?.[1],
+  );
+  assert.ok(
+    (6 * 60 * 60) + pullIntervalSeconds < backupMaxAgeSeconds,
+    'the six-hour backup plus worst-case pull delay must stay inside the freshness budget',
+  );
+  assert.ok(
+    acknowledgementSource.indexOf('publish_offsite_marker "$MARKER_TEMP"')
+      < acknowledgementSource.indexOf('mv -f -- "$MARKER_TEMP" "$MARKER_PATH"'),
+    'the durable recovery marker must publish before the exact newest-backup marker is committed',
+  );
 });
 
 test('exact manifest acknowledgement is atomic, idempotent, and rejects hash drift', () => {
@@ -163,10 +179,24 @@ exit 91
     assert.equal(marker.offsite_committed, true);
     assert.equal(marker.offsite_provider, 'owner-mac-encrypted-pull');
     assert.match(marker.offsite_acknowledged_at, /^\d{4}-\d{2}-\d{2}T/);
+    const offsiteMarkerPath = path.join(state, 'last-offsite-backup.json');
+    assert.deepEqual(
+      JSON.parse(fs.readFileSync(offsiteMarkerPath)),
+      marker,
+      'the latest committed off-site recovery point must remain durable while a newer backup is pending',
+    );
+    assert.equal(fs.statSync(offsiteMarkerPath).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(offsiteMarkerPath).nlink, 1);
 
+    fs.rmSync(offsiteMarkerPath);
     const repeated = invoke(manifestHash);
     assert.equal(repeated.status, 0, `${repeated.stdout}\n${repeated.stderr}`);
     assert.match(repeated.stdout, /already committed/);
+    assert.deepEqual(
+      JSON.parse(fs.readFileSync(offsiteMarkerPath)),
+      marker,
+      'an idempotent acknowledgement must repair a missing durable off-site marker',
+    );
   } finally {
     fs.rmSync(project, { recursive: true, force: true });
   }

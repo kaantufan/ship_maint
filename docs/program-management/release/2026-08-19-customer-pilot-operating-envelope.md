@@ -8,7 +8,7 @@ This envelope applies to the first 3–5 Neryth customers.
 - Tenant and facility scoped CMMS workflows.
 - Document malware scanning and RAG quarantine.
 - OpenAI-backed chat and embeddings.
-- Six-hour encrypted owner-Mac backup and five-minute production monitoring.
+- Six-hour encrypted backup, 30-minute owner-Mac pull/acknowledgement and five-minute production monitoring.
 
 ## Excluded
 

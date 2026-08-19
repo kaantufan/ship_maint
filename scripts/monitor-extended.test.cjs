@@ -10,7 +10,8 @@ const productionEnv = fs.readFileSync(path.join(root, '.env.production.example')
 test('production monitor covers release, dependencies, queues, delivery, recovery, telemetry, and alert handoff', () => {
   for (const required of [
     'release-image-digests.json', 'deployed-sha', 'check_containers', 'check_tls_certificate',
-    'check_queue_lag', 'platform_provider_states', 'last-backup.json', 'last-wal-archive.json',
+    'check_queue_lag', 'platform_provider_states', 'last-backup.json',
+    'last-offsite-backup.json', 'last-wal-archive.json',
     'check_sentry_probe', 'send_failure_alert', 'send_uptime_heartbeat',
     'last-monitor-success.json', 'write_monitor_success_marker',
   ]) assert.match(source, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
@@ -68,6 +69,11 @@ test('production template enables fail-closed alert and recovery monitoring', ()
 test('owner Mac mode monitors logical backups without requiring provider WAL evidence', () => {
   assert.ok(source.includes('if [ "${BACKUP_OFFSITE_MODE:-b2}" = owner-mac-pull ]; then'));
   assert.ok(source.includes('WAL provider archive: disabled by zero-cost owner-Mac recovery policy'));
+  assert.ok(source.includes('check_owner_mac_backup_freshness'));
+  assert.ok(source.includes('check_owner_mac_marker_contract'));
+  assert.ok(source.includes('last-offsite-backup.json'));
+  assert.ok(source.includes('.offsite_provider == "owner-mac-encrypted-pull"'));
+  assert.ok(source.includes("stat -c '%h'"));
   assert.ok(source.includes('check_freshness_marker "Scheduled backup"'));
   assert.ok(source.includes('check_freshness_marker "WAL archive"'));
 });

@@ -93,12 +93,22 @@ one copied database ciphertext with that dedicated keyring and require
 and require the existing safe tar-entry policy before extraction into an empty
 temporary directory.
 
-The LaunchAgent runs at load and every six hours. A successful pull performs:
+The LaunchAgent runs at load and every 30 minutes. The production backup still
+runs every six hours; the shorter, zero-cost owner-Mac poll keeps its worst-case
+acknowledgement delay inside the seven-hour freshness budget. A successful pull
+performs:
 
 1. exact remote marker and filename validation;
 2. owner-only local publication under `~/NerythOffsiteBackups`;
 3. local detached-signature and ciphertext-hash verification;
 4. exact remote acknowledgement of the manifest SHA and release SHA.
+
+The acknowledgement publishes both `last-backup.json` and the durable
+`last-offsite-backup.json` recovery marker. A newer scheduled backup may remain
+pending without invalidating the previously verified recovery point; monitoring
+fails only when the latest committed off-site point itself exceeds the configured
+freshness budget. This removes the expected false-red window without weakening
+the deploy gate, which still requires the exact newest predeploy set.
 
 Repeated runs reverify the existing set and acknowledge it idempotently; they
 do not redownload or overwrite the set.

@@ -47,6 +47,7 @@ BACKUP_SIGNING_FINGERPRINT=$(printf '%s' "$BACKUP_SIGNING_FINGERPRINT" | tr '[:l
 BACKUP_DIR="${PROJECT_DIR}/backups"
 STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
 MARKER_PATH="${STATE_DIR}/last-backup.json"
+OFFSITE_MARKER_PATH="${STATE_DIR}/last-offsite-backup.json"
 DB_PATH="${BACKUP_DIR}/db_${SET_ID}.dump.gpg"
 UPLOADS_PATH="${BACKUP_DIR}/uploads_${SET_ID}.tar.gz.gpg"
 MANIFEST_PATH="${BACKUP_DIR}/backup_${SET_ID}.manifest.json"
@@ -105,8 +106,26 @@ if ! jq -e \
     exit 1
 fi
 
+MARKER_TEMP=""
+OFFSITE_MARKER_TEMP=""
+cleanup_marker_temps() {
+    [ -z "$MARKER_TEMP" ] || rm -f -- "$MARKER_TEMP"
+    [ -z "$OFFSITE_MARKER_TEMP" ] || rm -f -- "$OFFSITE_MARKER_TEMP"
+}
+trap cleanup_marker_temps EXIT
+
+publish_offsite_marker() {
+    local source_path=$1
+    OFFSITE_MARKER_TEMP=$(mktemp "${STATE_DIR}/.last-offsite-backup.XXXXXX")
+    jq -cS . "$source_path" > "$OFFSITE_MARKER_TEMP"
+    chmod 600 "$OFFSITE_MARKER_TEMP"
+    mv -f -- "$OFFSITE_MARKER_TEMP" "$OFFSITE_MARKER_PATH"
+    OFFSITE_MARKER_TEMP=""
+}
+
 if jq -e '.offsite_committed == true and .offsite_provider == "owner-mac-encrypted-pull"' \
     "$MARKER_PATH" >/dev/null; then
+    publish_offsite_marker "$MARKER_PATH"
     echo "✅ Exact owner Mac off-site acknowledgement already committed."
     exit 0
 fi
@@ -114,7 +133,6 @@ fi
 ACKNOWLEDGED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 ACKNOWLEDGED_EPOCH=$(date -u +%s)
 MARKER_TEMP=$(mktemp "${STATE_DIR}/.last-backup-ack.XXXXXX")
-trap 'rm -f -- "$MARKER_TEMP"' EXIT
 jq -cS \
     --arg acknowledgedAt "$ACKNOWLEDGED_AT" \
     --argjson acknowledgedEpoch "$ACKNOWLEDGED_EPOCH" \
@@ -124,6 +142,7 @@ jq -cS \
       | .offsite_acknowledged_epoch = $acknowledgedEpoch' \
     "$MARKER_PATH" > "$MARKER_TEMP"
 chmod 600 "$MARKER_TEMP"
+publish_offsite_marker "$MARKER_TEMP"
 mv -f -- "$MARKER_TEMP" "$MARKER_PATH"
 MARKER_TEMP=""
 trap - EXIT

@@ -48,7 +48,7 @@ cat > "$PLIST_TEMP" <<EOF
     <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
   </dict>
   <key>RunAtLoad</key><true/>
-  <key>StartInterval</key><integer>21600</integer>
+  <key>StartInterval</key><integer>1800</integer>
   <key>StandardOutPath</key><string>${LOG_DIR}/backup-pull.log</string>
   <key>StandardErrorPath</key><string>${LOG_DIR}/backup-pull.error.log</string>
   <key>ProcessType</key><string>Background</string>
@@ -64,4 +64,4 @@ PLIST_TEMP=""
 trap - EXIT
 launchctl bootstrap "$DOMAIN" "$PLIST_PATH"
 
-echo "✅ Owner Mac encrypted-backup pull LaunchAgent installed (every 6 hours)."
+echo "✅ Owner Mac encrypted-backup pull LaunchAgent installed (every 30 minutes)."

@@ -571,6 +571,61 @@ check_freshness_marker() {
     log "✅ ${label}: fresh (${age}s)"
 }
 
+check_owner_mac_marker_contract() {
+    local path=$1
+    local owner mode link_count
+
+    owner=$(stat -c '%u' "$path" 2>/dev/null || true)
+    mode=$(stat -c '%a' "$path" 2>/dev/null || true)
+    link_count=$(stat -c '%h' "$path" 2>/dev/null || true)
+    if [ "$owner" != "$(id -u)" ] || [ "$mode" != 600 ] || [ "$link_count" != 1 ]; then
+        log "❌ Owner-Mac off-site backup: marker ownership or mode is unsafe"
+        return 1
+    fi
+    if ! jq -e \
+        '.version == 2
+          and .offsite_committed == true
+          and .offsite_provider == "owner-mac-encrypted-pull"' \
+        "$path" >/dev/null 2>&1; then
+        log "❌ Owner-Mac off-site backup: marker contract is invalid"
+        return 1
+    fi
+}
+
+check_owner_mac_backup_freshness() {
+    local latest_marker="${STATE_DIR}/last-backup.json"
+    local offsite_marker="${STATE_DIR}/last-offsite-backup.json"
+
+    if [ -L "$offsite_marker" ]; then
+        log "❌ Owner-Mac off-site backup: freshness marker is symlinked"
+        return 1
+    fi
+    if [ -f "$offsite_marker" ]; then
+        check_owner_mac_marker_contract "$offsite_marker" || return 1
+        check_freshness_marker "Owner-Mac off-site backup" \
+            "$offsite_marker" "$BACKUP_MAX_AGE_SECONDS" true || return 1
+    elif jq -e \
+        '.offsite_committed == true and .offsite_provider == "owner-mac-encrypted-pull"' \
+        "$latest_marker" >/dev/null 2>&1; then
+        # Compatibility for the first monitor run after upgrading from the
+        # single-marker contract. The next idempotent pull repairs the durable
+        # off-site marker without downloading the set again.
+        check_owner_mac_marker_contract "$latest_marker" || return 1
+        check_freshness_marker "Owner-Mac off-site backup" \
+            "$latest_marker" "$BACKUP_MAX_AGE_SECONDS" true || return 1
+        log "ℹ️  Owner-Mac off-site backup: legacy marker fallback active"
+    else
+        log "❌ Owner-Mac off-site backup: committed recovery marker missing"
+        return 1
+    fi
+
+    if jq -e \
+        '.offsite_committed == false and .offsite_provider == "owner-mac-pull-pending"' \
+        "$latest_marker" >/dev/null 2>&1; then
+        log "ℹ️  Scheduled backup: latest set is awaiting the bounded owner-Mac pull"
+    fi
+}
+
 redis_command() {
     docker compose -f "$COMPOSE_FILE" exec -T redis \
         sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --raw "$@"' sh "$@" 2>/dev/null
@@ -762,10 +817,11 @@ check_tls_certificate || errors=$((errors + 1))
 check_queue_lag || errors=$((errors + 1))
 check_clamav_signatures || errors=$((errors + 1))
 check_sendgrid_monitor_freshness || errors=$((errors + 1))
-check_freshness_marker "Scheduled backup" "${STATE_DIR}/last-backup.json" "$BACKUP_MAX_AGE_SECONDS" true || errors=$((errors + 1))
 if [ "${BACKUP_OFFSITE_MODE:-b2}" = owner-mac-pull ]; then
+    check_owner_mac_backup_freshness || errors=$((errors + 1))
     log "ℹ️  WAL provider archive: disabled by zero-cost owner-Mac recovery policy"
 else
+    check_freshness_marker "Scheduled backup" "${STATE_DIR}/last-backup.json" "$BACKUP_MAX_AGE_SECONDS" true || errors=$((errors + 1))
     check_freshness_marker "WAL archive" "${STATE_DIR}/last-wal-archive.json" "$WAL_ARCHIVE_MAX_AGE_SECONDS" false || errors=$((errors + 1))
 fi
 check_sentry_probe || errors=$((errors + 1))
