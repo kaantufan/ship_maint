@@ -1,0 +1,1363 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neryth V8 — Gerçek Zamanlı Makine Verisi & Evrensel Veri Dönüştürücü Master Planı</title>
+<style>
+:root{
+  --bg:#0b1015; --bg2:#111820; --card:#151d27; --line:#22303d;
+  --tx:#dfe7ef; --tx2:#94a7ba; --tx3:#6b8299;
+  --acc:#38bdf8; --acc2:#22d3ee; --ok:#34d399; --warn:#fbbf24; --bad:#f87171; --pur:#a78bfa;
+  --mono:'SF Mono',ui-monospace,'JetBrains Mono',Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--tx);
+  font:15.5px/1.72 -apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Roboto,sans-serif;
+  -webkit-font-smoothing:antialiased;}
+.wrap{display:flex;max-width:1560px;margin:0 auto;gap:0}
+/* ---- TOC ---- */
+nav{position:sticky;top:0;height:100vh;overflow-y:auto;width:290px;flex:0 0 290px;
+  background:var(--bg2);border-right:1px solid var(--line);padding:26px 0 60px}
+nav .brand{padding:0 22px 18px;border-bottom:1px solid var(--line);margin-bottom:14px}
+nav .brand b{font-size:19px;letter-spacing:-.4px;background:linear-gradient(90deg,var(--acc),var(--pur));
+  -webkit-background-clip:text;background-clip:text;color:transparent}
+nav .brand span{display:block;font-size:11px;color:var(--tx3);margin-top:3px;letter-spacing:.08em;text-transform:uppercase}
+nav a{display:block;padding:6px 22px;color:var(--tx2);text-decoration:none;font-size:13.2px;border-left:2px solid transparent}
+nav a:hover{color:var(--acc);background:rgba(56,189,248,.06);border-left-color:var(--acc)}
+nav a.sub{padding-left:36px;font-size:12.4px;color:var(--tx3)}
+nav .grp{padding:16px 22px 5px;font-size:10.5px;letter-spacing:.11em;text-transform:uppercase;color:var(--tx3);font-weight:700}
+/* ---- MAIN ---- */
+main{flex:1;min-width:0;padding:46px 56px 140px;max-width:1120px}
+h1{font-size:37px;line-height:1.18;letter-spacing:-1px;margin:0 0 10px;font-weight:800}
+h1 em{font-style:normal;background:linear-gradient(90deg,var(--acc),var(--pur));-webkit-background-clip:text;background-clip:text;color:transparent}
+h2{font-size:25px;margin:66px 0 16px;letter-spacing:-.5px;padding-bottom:11px;border-bottom:1px solid var(--line);font-weight:700}
+h2 .n{color:var(--acc);font-family:var(--mono);font-size:16px;margin-right:12px;opacity:.8}
+h3{font-size:18.5px;margin:34px 0 11px;color:#fff;font-weight:650}
+h4{font-size:15.5px;margin:24px 0 8px;color:var(--acc2);font-weight:650}
+p{margin:0 0 13px;color:var(--tx)}
+ul,ol{margin:0 0 15px;padding-left:22px}
+li{margin-bottom:7px}
+code{font-family:var(--mono);font-size:12.8px;background:#1c2733;padding:2px 6px;border-radius:4px;color:var(--acc2);border:1px solid #263340}
+pre{background:#0d141b;border:1px solid var(--line);border-radius:9px;padding:17px 19px;overflow-x:auto;margin:0 0 18px}
+pre code{background:none;border:none;padding:0;color:#c9d6e3;font-size:12.6px;line-height:1.62}
+.k{color:#f472b6}.s{color:#86efac}.c{color:#5b7387;font-style:italic}.f{color:#7dd3fc}.nu{color:#fdba74}
+table{width:100%;border-collapse:collapse;margin:0 0 20px;font-size:13.3px}
+th{background:#1a242f;text-align:left;padding:9px 11px;border:1px solid var(--line);color:var(--acc2);
+  font-weight:650;font-size:11.6px;letter-spacing:.04em;text-transform:uppercase;vertical-align:bottom}
+td{padding:9px 11px;border:1px solid var(--line);vertical-align:top;color:var(--tx)}
+tr:nth-child(even) td{background:rgba(255,255,255,.016)}
+.lead{font-size:17px;color:var(--tx2);line-height:1.68;margin-bottom:26px}
+.box{border:1px solid var(--line);border-left:3px solid var(--acc);background:var(--card);
+  border-radius:8px;padding:15px 19px;margin:0 0 20px}
+.box.ok{border-left-color:var(--ok)} .box.warn{border-left-color:var(--warn)}
+.box.bad{border-left-color:var(--bad)} .box.pur{border-left-color:var(--pur)}
+.box b.t{display:block;font-size:11.4px;letter-spacing:.09em;text-transform:uppercase;color:var(--acc);margin-bottom:7px}
+.box.ok b.t{color:var(--ok)} .box.warn b.t{color:var(--warn)}
+.box.bad b.t{color:var(--bad)} .box.pur b.t{color:var(--pur)}
+.box p:last-child,.box ul:last-child{margin-bottom:0}
+.pill{display:inline-block;padding:2px 9px;border-radius:20px;font-size:10.8px;font-weight:700;
+  letter-spacing:.05em;text-transform:uppercase;vertical-align:middle}
+.p-ok{background:rgba(52,211,153,.14);color:var(--ok);border:1px solid rgba(52,211,153,.3)}
+.p-no{background:rgba(248,113,113,.14);color:var(--bad);border:1px solid rgba(248,113,113,.3)}
+.p-mid{background:rgba(251,191,36,.14);color:var(--warn);border:1px solid rgba(251,191,36,.3)}
+.p-inf{background:rgba(56,189,248,.14);color:var(--acc);border:1px solid rgba(56,189,248,.3)}
+.grid{display:grid;gap:14px;margin-bottom:20px}
+.g2{grid-template-columns:1fr 1fr} .g3{grid-template-columns:repeat(3,1fr)} .g4{grid-template-columns:repeat(4,1fr)}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:9px;padding:15px 17px}
+.kpi .v{font-size:27px;font-weight:800;letter-spacing:-.9px;color:var(--acc);line-height:1.1}
+.kpi .l{font-size:12px;color:var(--tx3);margin-top:5px;line-height:1.45}
+.hero{background:linear-gradient(135deg,#131c26,#0e1620);border:1px solid var(--line);
+  border-radius:13px;padding:26px 30px;margin:0 0 34px}
+.meta{display:flex;gap:22px;flex-wrap:wrap;font-size:12.4px;color:var(--tx3);margin-top:16px;
+  padding-top:15px;border-top:1px solid var(--line)}
+.meta b{color:var(--tx2);font-weight:600}
+.flow{background:#0d141b;border:1px solid var(--line);border-radius:9px;padding:20px;overflow-x:auto;margin-bottom:20px}
+.flow pre{background:none;border:none;padding:0;margin:0;font-size:11.9px;line-height:1.5;color:#9fb4c7}
+.tl{border-left:2px solid var(--line);margin-left:9px;padding-left:24px}
+.tl .ph{position:relative;margin-bottom:26px}
+.tl .ph::before{content:'';position:absolute;left:-31px;top:6px;width:11px;height:11px;border-radius:50%;
+  background:var(--acc);border:2px solid var(--bg)}
+.tl .ph h4{margin-top:0;color:#fff;font-size:16px}
+.tl .ph .dur{font-family:var(--mono);font-size:11.4px;color:var(--acc2);
+  background:rgba(34,211,238,.09);padding:2px 8px;border-radius:4px;margin-left:8px}
+.src{font-size:12.2px;color:var(--tx3);line-height:1.6}
+.src a{color:var(--tx2);text-decoration:none;border-bottom:1px dotted var(--tx3)}
+.src a:hover{color:var(--acc)}
+.q{border-left:3px solid var(--pur);padding:2px 0 2px 16px;margin:0 0 16px;color:var(--tx2);font-style:italic}
+.q cite{display:block;font-style:normal;font-size:12px;color:var(--tx3);margin-top:6px}
+hr{border:none;border-top:1px solid var(--line);margin:44px 0}
+.tag{font-family:var(--mono);font-size:11.5px;color:var(--tx3)}
+@media(max-width:1080px){nav{display:none}main{padding:26px 20px 90px}.g3,.g4,.g2{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav>
+  <div class="brand"><b>Neryth V8</b><span>Telemetri Master Planı</span></div>
+  <a href="#ozet">Yönetici Özeti</a>
+  <div class="grp">Bölüm A — Saha Gerçekliği</div>
+  <a href="#p1"><span class="tag">1</span> &nbsp;Problem &amp; Konum</a>
+  <a href="#p2"><span class="tag">2</span> &nbsp;Protokol Manzarası</a>
+  <a href="#p3"><span class="tag">3</span> &nbsp;Retrofit: Eski Makine</a>
+  <a href="#p4"><span class="tag">4</span> &nbsp;Edge Gateway Donanım</a>
+  <a href="#p5"><span class="tag">5</span> &nbsp;Bağlantı &amp; Starlink</a>
+  <a href="#p6"><span class="tag">6</span> &nbsp;Güvenlik &amp; OT Politikası</a>
+  <div class="grp">Bölüm B — Evrensel Dönüştürücü</div>
+  <a href="#p7"><span class="tag">7</span> &nbsp;Mantıklı mı? Cevap</a>
+  <a href="#p7a" class="sub">7.1 Üç Katman Modeli</a>
+  <a href="#p7b" class="sub">7.2 Standart Seçimi</a>
+  <a href="#p7c" class="sub">7.3 Canonical Şema</a>
+  <a href="#p7d" class="sub">7.4 Prisma + SQL</a>
+  <a href="#p7e" class="sub">7.5 Adapter SDK</a>
+  <a href="#p7f" class="sub">7.6 Mapping DSL</a>
+  <a href="#p7g" class="sub">7.7 AI Tag Eşleme</a>
+  <a href="#p7h" class="sub">7.8 Tuzaklar</a>
+  <div class="grp">Bölüm C — Mimari &amp; Uygulama</div>
+  <a href="#p8"><span class="tag">8</span> &nbsp;Hedef Mimari</a>
+  <a href="#p9"><span class="tag">9</span> &nbsp;Yazılım Stack Kararı</a>
+  <a href="#p10"><span class="tag">10</span> Acı Gerçekler</a>
+  <a href="#p11"><span class="tag">11</span> Yol Haritası</a>
+  <a href="#p12"><span class="tag">12</span> Maliyet &amp; Fiyat</a>
+  <a href="#p13"><span class="tag">13</span> Riskler &amp; Kararlar</a>
+  <a href="#kaynak">Kaynakça</a>
+</nav>
+<main>
+
+<div class="hero">
+<h1>Neryth'e <em>Gerçek Zamanlı Makine Verisi</em><br>Kazandırma Master Planı</h1>
+<p class="lead">Bugün Neryth, Excel ve dağınık bakım takip sistemlerini tek çatı altında toplayan bir CMMS. Tüm fiziksel ölçümler (çalışma saati, sıcaklık, titreşim) teknisyen tarafından <b>elle</b> giriliyor. Bu doküman, o boşluğu kapatmak için gereken protokol, donanım, mimari ve — en kritik soru — <b>evrensel veri dönüştürücü</b> katmanının nasıl tasarlanacağını anlatır.</p>
+<div class="meta">
+  <span><b>Tarih:</b> 9 Ağustos 2026</span>
+  <span><b>Hedef sürüm:</b> Neryth V8.0 "Telemetry"</span>
+  <span><b>Pilot sektörler:</b> Maritime + Manufacturing</span>
+  <span><b>Araştırma:</b> 4 paralel ajan · 160+ kaynak</span>
+  <span><b>Sahip:</b> Kaan</span>
+</div>
+</div>
+
+<h2 id="ozet">Yönetici Özeti — 10 Karar</h2>
+
+<p>Uzun raporu okumadan önce bilmen gereken her şey burada. Bunlar araştırmadan çıkan <b>görüş</b>lerdir, tarafsız özet değil.</p>
+
+<div class="grid g4">
+  <div class="kpi"><div class="v">%84</div><div class="l">IoT projesi pilot aşamasında takılı kalıyor (McKinsey). %28'i 2+ yıldır.</div></div>
+  <div class="kpi"><div class="v">%18</div><div class="l">Arızaların yalnızca %18'i yaşa bağlı — takvim bazlı bakımın temel açığı (Nowlan &amp; Heap).</div></div>
+  <div class="kpi"><div class="v">$25k→$2.5k</div><div class="l">Starlink Maritime sınırsız plan aylık fiyatı, 2025'te 10 kat düştü. Gemi telemetrisi artık ekonomik.</div></div>
+  <div class="kpi"><div class="v">$150–450</div><div class="l">MachineMetrics'in makine/ay fiyatı. Pazar bu rakamı ödüyor — Neryth'in fiyat çıpası.</div></div>
+</div>
+
+<div class="box ok">
+<b class="t">Karar 1 — Evet, evrensel dönüştürücü şart. Ama "evrensel protokol dönüştürücü" yapma.</b>
+<p>Sorunun cevabı net: <b>evet, mantıklı ve zorunlu.</b> Ama yanlış yerde yapılırsa proje batar. Yapman gereken şey <b>evrensel bir protokol sürücü kütüphanesi</b> değil (bunu Kepware 25 yıldır yapıyor, PLC4X/node-opcua zaten var) — yapman gereken <b>evrensel bir <em>kanonik veri modeli</em> + ince adaptör katmanı</b>. Protokol işini hazır araçlara (Node-RED, node-opcua, Signal K) yaptır; sen "1998 marine dizel"in de "2024 akıllı pompa"nın da aynı 3 tabloya düştüğü semantik katmanı sahiplen. Detay: <a href="#p7" style="color:var(--acc)">Bölüm 7</a>.</p>
+</div>
+
+<div class="box ok">
+<b class="t">Karar 2 — Kanonik model sıfırdan icat edilmez: 3 mevcut standart birleştirilir</b>
+<p><b>(a)</b> Varlık hiyerarşisi → <b>ISA-95 / IEC 62264</b> (Enterprise→Site→Area→WorkCenter→WorkUnit; Neryth'in Company→Facility→Asset yapısına neredeyse 1:1 oturuyor) + <b>ISO 14224</b> ekipman taksonomisi ve arıza modu sözlüğü. <b>(b)</b> Telemetri zarfı → <b>Sparkplug B</b> metrik konsepti × <b>Signal K</b> delta formatı × <b>OPC UA</b> DataValue kalite/zaman damgası alanları. <b>(c)</b> Birim → <b>UCUM</b> kodları (QUDT değil — QUDT tam bir RDF ontolojisi, Node uygulaması için aşırı ağır).</p>
+</div>
+
+<div class="box">
+<b class="t">Karar 3 — 4 katmanlı erişim stratejisi. Tier 1 ile başla, Tier 3 en sona.</b>
+<p><b>Tier 0:</b> Manuel giriş (bugünkü hâl — kalacak). <b>Tier 1:</b> Açık ingest sözleşmesi (REST + MQTT topic contract) — müşterinin mevcut SCADA/Ignition'ı Neryth'e veri <em>itsin</em>. <b>Tier 2:</b> Neryth Edge Agent (Node.js, Modbus + OPC UA + MQTT çıkışlı, offline buffer'lı). <b>Tier 3:</b> Derin protokol entegrasyonu + retrofit sensör kitleri. <b>MaintainX + Inductive Automation (Eyl 2025)</b> tam olarak Tier 1'i yaptı ve hiç PLC sürücüsü yazmadı — kopyalanacak desen bu.</p>
+</div>
+
+<div class="box">
+<b class="t">Karar 4 — Zaman serisi: TimescaleDB (Postgres eklentisi), yeni bir veritabanı DEĞİL</b>
+<p>InfluxDB / QuestDB / ClickHouse = ikinci bir veritabanı = ikinci bir tenant izolasyon yüzeyi = CLAUDE.md'nin "her sorgu <code>req.tenantPrisma</code>'dan geçer" kuralının ihlali. TimescaleDB bir Postgres eklentisi olduğu için mevcut self-hosted Postgres 16 üzerine kurulur, yeni ops yükü yoktur. Düz Postgres + <code>pg_partman</code> ile MVP'ye başla; tek tabloda ~50M satıra yaklaşmadan hypertable'a geç (benchmark: düz Postgres 110K→5K satır/sn çöküyor, Timescale 111K'da sabit kalıyor).</p>
+</div>
+
+<div class="box warn">
+<b class="t">Karar 5 — Varsayılan duruş: salt-okunur, yalnızca-giden (read-only, outbound-only)</b>
+<p>SANS 2025 anketi: kuruluşların %49'u IT/OT arasında DMZ kullanıyor, ama %42'sinde hâlâ doğrudan internete bağlı kontrol sistemi var. OT ekiplerinin gerçek itirazı "bulut asla" değil — <em>"buluttan kontrole geri yazma yolu olmasın"</em>. Gateway'i tek yönlü, denetlenebilir bir <b>conduit</b> (IEC 62443 terminolojisi) olarak konumlandırmak, şifreleme anlatmaktan çok daha fazla kapı açar. Yazma yeteneği ayrı, çok daha sıkı kapılı bir özellik olarak ele alınmalı.</p>
+</div>
+
+<div class="box bad">
+<b class="t">Karar 6 — Baseline süresi olmadan alarm gönderme. Bu ürünün en kritik tasarım kararı.</b>
+<p>Araştırmanın en tutarlı bulgusu: <b>alarm yorgunluğu, CMMS+IoT entegrasyonlarının 1 numaralı ölüm sebebi.</b> "Baseline verisi toplanmadan ayarlanan eşikler aşırı yanlış pozitif üretir — bakım ekibinin sisteme güvenini kaybetmenin en hızlı yolu." Ürüne baştan gömülmesi gerekenler: <b>(1)</b> 2–4 haftalık zorunlu baseline toplama periyodu, sonra alarm aktifleşir; <b>(2)</b> iki seviyeli eşik (warning / critical); <b>(3)</b> 60–120 sn <em>time-hold</em> debounce; <b>(4)</b> ISA-18.2 "alarm flood" tanımı (10 dk'da 10+ alarm) ile otomatik susturma. Referans: rasyonalizasyon uygulanan bir tesis 200+ alarm/saat'ten &lt;10 alarm/saat'e indi.</p>
+</div>
+
+<div class="box">
+<b class="t">Karar 7 — Sparkplug B'yi <em>kavram</em> olarak al, <em>zorunlu tel formatı</em> olarak alma</b>
+<p>Sparkplug B'nin metrik modeli (name/alias/datatype/timestamp/isNull + birth/death yaşam döngüsü) mükemmel — çal. Ama Sparkplug <b>yalnızca QoS 0</b> ("gönder ve unut") kullanır; ağ kesilirse veri sessizce kaybolur. Uyumluluk/izlenebilirlik gerektiren senaryolarda düz MQTT + QoS 1 daha güvenli. Ayrıca Sparkplug <em>şema</em> tanımlamaz — "veri modelini Sparkplug çözer" varsayımı, UNS satan firmaların bile uyardığı hata. <b>Öneri:</b> Neryth'in kendi JSON zarfı (QoS 1) birincil olsun; Sparkplug B <em>giriş adaptörü</em> olarak desteklensin (zaten Sparkplug konuşan müşteriler için).</p>
+</div>
+
+<div class="box pur">
+<b class="t">Karar 8 — AI destekli tag eşleme: Neryth'in gizli avantajı</b>
+<p>Bir tesisi devreye alırken en pahalı iş, "PLC1.DB10.DBW4" ya da "%MW120" gibi ham tag isimlerini anlamlı ölçüm noktalarına elle eşlemektir. Neryth'te <b>zaten OpenAI + pgvector (text-embedding-3-small, 1536 boyut) var</b>. Ham tag + bağlam (birim ipucu, PLC yorumu, OPC UA DisplayName) embed edilip, ISO 14224 + Home Assistant device_class'tan tohumlanmış kanonik örneklerle en yakın komşu eşleşmesi yapılabilir. Bu, rakiplerin çoğunda olmayan somut bir onboarding hızlandırıcı. <b>Şart:</b> asla otomatik bağlama — insan onayı zorunlu (yanlış eşlenmiş bir tag bakım tetikleyicisini bozarsa ship-blocker).</p>
+</div>
+
+<div class="box warn">
+<b class="t">Karar 9 — Maritime paketi ayrı ve ISO 19848 / DNV VIS uyumlu olmalı</b>
+<p>Gemilerde veri kanallarını isimlendirmenin kendi standardı var: <b>ISO 19847</b> (gemi veri sunucusu) + <b>ISO 19848</b> (makine/ekipman veri adlandırma) + <b>DNV VIS/GMOD</b>. DNV bunun açık kaynak SDK'sını yayımlıyor (<code>dnv-opensource/vista-sdk</code>). Kendi taksonomini uydurmak yerine bunu benimse — klas kuruluşları ve tersanelerle konuşurken kredibilite kazandırır. Ayrıca <b>Signal K sunucusu Node.js</b> ile yazılmış ve Apache-2.0 — Neryth'in stack'iyle birebir aynı dil. Gemi tarafında NMEA 2000 → Signal K → Neryth zinciri neredeyse bedava geliyor.</p>
+</div>
+
+<div class="box bad">
+<b class="t">Karar 10 — "AI anomali tespiti" pazarlamasında dürüst ol</b>
+<p><b>ISO 10816-3 / 20816-3</b> geniş bantlı RMS titreşim hızı eşikleri (rijit temelde orta boy makine: &lt;2.8 mm/s kabul edilebilir, 2.8–4.5 mm/s uyarı, &gt;4.5 mm/s hasar bölgesi) gerçek, standart temelli ve onlarca yıllık. Ama tek bir sayı verir — <b>arıza tipini söylemez</b>. Rulman kusuru mu, hizasızlık mı, dengesizlik mi ayırt etmek için spektral analiz ve eğitimli analist gerekir. Dürüst konumlandırma: <em>"AI, analistin bakması gereken şeyi öne çıkarır"</em> — <em>"AI titreşim analistinin yerini alır"</em> değil.</p>
+</div>
+
+<hr>
+
+<h2 id="p1"><span class="n">01</span>Problem &amp; Neryth'in Bugünkü Konumu</h2>
+
+<h3>Bugün ne var, ne yok</h3>
+<table>
+<thead><tr><th style="width:26%">Yetenek</th><th style="width:14%">Durum</th><th>Not</th></tr></thead>
+<tbody>
+<tr><td>Çok-kiracılı, tesis-seviyeli sektör mimarisi</td><td><span class="pill p-ok">Var</span></td><td>V6+ — Company → Facility(sektör) → Asset. Telemetri için gereken hiyerarşi zaten oturmuş durumda.</td></tr>
+<tr><td>RBAC + tesis izolasyonu</td><td><span class="pill p-ok">Var</span></td><td>6 rol, deny-by-default. Telemetri de aynı izolasyondan geçmek zorunda.</td></tr>
+<tr><td>Çalışma Saati (Running Hours) modülü</td><td><span class="pill p-mid">Manuel</span></td><td>Otomasyonun <b>en kolay ve en yüksek getirili</b> ilk hedefi. Bir CT kelepçesi bu modülü tamamen otomatikleştirir.</td></tr>
+<tr><td>PM / WO / SLA otomasyonu</td><td><span class="pill p-ok">Var</span></td><td>Tetikleyici bugün takvim ve manuel sayaç. Telemetri eklenince "koşula bağlı tetikleyici" doğal uzantı.</td></tr>
+<tr><td>OpenAI + pgvector RAG</td><td><span class="pill p-ok">Var</span></td><td>Tag eşleme, anomali açıklama ve manuel chatbot için hazır altyapı. Rakiplerde nadir.</td></tr>
+<tr><td>Zaman serisi veri deposu</td><td><span class="pill p-no">Yok</span></td><td>Postgres 16 var ama hypertable/partition yok. İlk teknik iş bu.</td></tr>
+<tr><td>Cihaz kimliği / device token yönetimi</td><td><span class="pill p-no">Yok</span></td><td>JWT kullanıcı içindir. Cihazlar için ayrı, uzun ömürlü, iptal edilebilir kimlik gerekiyor.</td></tr>
+<tr><td>MQTT broker / ingest endpoint</td><td><span class="pill p-no">Yok</span></td><td>Faz 2'nin ana çıktısı.</td></tr>
+<tr><td>Edge agent</td><td><span class="pill p-no">Yok</span></td><td>Faz 3. Node.js ile yazılacak — mevcut ekip becerisiyle örtüşüyor.</td></tr>
+</tbody>
+</table>
+
+<div class="box">
+<b class="t">Stratejik gözlem</b>
+<p>Neryth'in eksiği "sensör okuma yeteneği" değil — eksiği <b>ham sensör verisini bakım kararına çeviren zincir</b>. Bu zinciri IBM Maximo şöyle kurmuş ve bu doğru zihinsel model: <b>ingest → skorla → tahmin et → aksiyona çevir</b> (Monitor → Health → Predict → Manage). Neryth'te karşılığı: <code>Reading</code> tablosu → <code>AssetHealth</code> rolling agregatları → predictive AI servisi → otomatik WO tetikleyici. Ham veriyi göstermek ürün değildir; ham veriden iş emri çıkarmak üründür.</p>
+</div>
+
+<h3>Neden şimdi?</h3>
+<ul>
+<li><b>Starlink Maritime fiyat çöküşü (2025):</b> IMO kayıtlı gemiler için sınırsız plan aylık $25.000'den $2.500'e indi. Gemi telemetrisinin "ekonomik olarak imkânsız" olduğu dönem bitti.</li>
+<li><b>Rakip hareketi:</b> MaintainX × Inductive Automation entegrasyonu (16 Eyl 2025) CMMS'in SCADA'ya bağlanmasını normalleştirdi. Fiix, Limble, Fracttal aynı yönde. Bu özellik 2027'de "olsa iyi olur" değil "olmazsa olmaz" olacak.</li>
+<li><b>Neryth'in AI altyapısı hazır:</b> pgvector + OpenAI zaten prod'da. Telemetri geldiğinde predictive katman sıfırdan kurulmayacak.</li>
+</ul>
+
+<h2 id="p2"><span class="n">02</span>Protokol Manzarası — Sahada Gerçekten Neyle Karşılaşacaksın</h2>
+
+<p>Makineler tek dil konuşmuyor. Ama iyi haber şu: gerçek dünyada karşılaşacağın protokollerin <b>%80'i üç tanesi</b> — Modbus (RTU/TCP), OPC UA ve CAN tabanlı olanlar (NMEA 2000 / J1939). Gerisi sektöre özel niş.</p>
+
+<table>
+<thead><tr><th style="width:16%">Protokol</th><th style="width:14%">Sektör</th><th style="width:15%">Taşıma / Port</th><th style="width:12%">Güvenlik</th><th style="width:11%">Zorluk</th><th>Neryth için karar</th></tr></thead>
+<tbody>
+<tr><td><b>Modbus RTU/TCP</b></td><td>Manufacturing, Maritime, Energy</td><td>Seri; TCP <code>502</code></td><td><span class="pill p-no">Yok</span></td><td>Düşük</td><td><b>Faz 3'te ilk sürücü.</b> Sahada en sık karşılaşılan protokol. Eski PLC, VFD, enerji sayacı — hepsi bunu konuşuyor. Gateway'de yalnızca okuma fonksiyon kodlarına (03/04) izin ver.</td></tr>
+<tr><td><b>OPC UA</b> (+PubSub)</td><td>Manufacturing, sektörler arası</td><td>TCP <code>4840</code></td><td><span class="pill p-ok">Güçlü</span></td><td>Orta</td><td><b>Faz 3'te ikinci sürücü.</b> Modern PLC'lerde (S7-1500, Beckhoff, Rockwell) yerleşik. Sertifika/TLS/kimlik doğrulama spec'in içinde. <code>node-opcua</code> (MIT, TypeScript) kullan.</td></tr>
+<tr><td><b>MQTT + Sparkplug B</b></td><td>Sektörler arası (edge→cloud)</td><td><code>1883</code>/<code>8883</code></td><td><span class="pill p-mid">TLS opsiyonel</span></td><td>Düşük</td><td><b>Neryth'in kendi taşıma katmanı.</b> Offline buffer, düşük bant genişliği, TLS. Uydu hattı için ideal. Sparkplug'ı giriş adaptörü olarak destekle (Karar 7).</td></tr>
+<tr><td><b>NMEA 2000</b> (IEC 61162-3)</td><td>Maritime</td><td>CAN, 250 kbps</td><td><span class="pill p-no">Yok</span></td><td>Düşük-Orta</td><td><b>Maritime paketinin temeli.</b> <code>canboatjs</code> (Apache-2.0, TypeScript) ile PGN çözümle. Fiziksel bus erişimi = tam erişim, kablo güvenliği önemli.</td></tr>
+<tr><td><b>NMEA 0183</b> (IEC 61162-1)</td><td>Maritime</td><td>Seri, 4800 bps</td><td><span class="pill p-no">Yok</span></td><td>Düşük</td><td>Eski köprü ekipmanı. Metin cümlesi (<code>$GPGGA</code>) — ayrıştırması çok kolay ama bant genişliği çok düşük, makine verisi taşımaz.</td></tr>
+<tr><td><b>Signal K</b></td><td>Maritime</td><td>JSON/WebSocket</td><td><span class="pill p-mid">TLS ops.</span></td><td>Düşük</td><td><b>Gemi tarafında normalizasyon katmanı.</b> Node.js, Apache-2.0. NMEA 0183/2000 → Signal K JSON → Neryth. 2025'te MCP sunucusu bile eklendi (AI asistan salt-okunur erişimi).</td></tr>
+<tr><td><b>J1939</b> (CAN)</td><td>Transportation, Construction, Agriculture</td><td>CAN, 250 kbps</td><td><span class="pill p-no">Yok</span></td><td>Düşük-Orta</td><td>Ağır iş makinesi motor verisi (çalışma saati, yakıt, arıza kodları). PGN/SPN/FMI yapısı. Faz 6+.</td></tr>
+<tr><td><b>ISO 15143-3 / AEMP 2.0</b></td><td>Construction, Agriculture</td><td>REST/JSON</td><td><span class="pill p-ok">OEM auth</span></td><td>Düşük</td><td><b>Gizli kısayol.</b> Cat, Komatsu, Hitachi, John Deere, Volvo CE — hepsi bu standart REST API'yi destekliyor. <b>Sıfır donanım retrofit</b> ile telemetri. En hızlı demo yapılabilecek sektör.</td></tr>
+<tr><td>EtherNet/IP (CIP)</td><td>Manufacturing (K. Amerika)</td><td>TCP <code>44818</code></td><td><span class="pill p-no">Yok</span></td><td>Orta</td><td>Rockwell/Allen-Bradley tesisleri. Genelde OPC UA gateway üzerinden erişilir, doğrudan yazma gerekmez.</td></tr>
+<tr><td>PROFINET / S7comm</td><td>Manufacturing (Avrupa/Siemens)</td><td>Ethernet L2 / TCP</td><td><span class="pill p-no">Yok*</span></td><td>Orta-Yüksek</td><td>*S7CommPlus (S7-1200/1500, FW≥V4.0) şifreleme ekliyor; S7-300/400 tamamen açık. Stuxnet'in kullandığı protokol. Mümkünse PLC'nin yerleşik OPC UA sunucusundan geç.</td></tr>
+<tr><td>BACnet/IP</td><td>Facility Management</td><td>UDP <code>47808</code></td><td><span class="pill p-no">Yok*</span></td><td>Orta</td><td>*BACnet/SC (TLS) var ama yaygınlaşmadı. COV subscription modeli telemetriye çok uygun. 2025'te Tridium Niagara'da 13 kritik CVE — ağ izolasyonu şart.</td></tr>
+<tr><td>DNP3</td><td>Energy, Water</td><td>TCP/UDP <code>20000</code></td><td><span class="pill p-no">Yok*</span></td><td>Orta</td><td>*SAv5 opsiyonel, nadir uygulanıyor. Sadece Energy/Water sektör SCADA RTU'ları için. Faz 7+.</td></tr>
+<tr><td>IEC 61850</td><td>Energy (trafo merkezi)</td><td>L2 multicast / TCP</td><td><span class="pill p-no">Yok*</span></td><td>Yüksek</td><td>*IEC 62351 ek standardı. Çok niş — sadece trafo merkezi varlıkları. <b>Kapsam dışı bırak</b>, müşteri özel talep etmedikçe.</td></tr>
+</tbody>
+</table>
+
+<div class="box warn">
+<b class="t">VDR (Voyage Data Recorder) tuzağı</b>
+<p>Gemide "zaten her şeyi kaydeden bir kutu var" diye VDR'a bağlanmayı düşünürsen: <b>yapma.</b> VDR adli/kaza inceleme amaçlı bir kara kutudur — veri sıkıştırılmış, döngüsel olarak üzerine yazılıyor, oynatma yazılımı üreticiye özel (Furuno VR-5000/VR-7000 gibi). Sürekli telemetri için tasarlanmamış. Doğru yaklaşım: <b>VDR'ı besleyen aynı NMEA/sensör hattına paralel bağlanmak.</b></p>
+</div>
+
+<h2 id="p3"><span class="n">03</span>Retrofit Gerçeği — Ağ Portu Olmayan Eski Makineden Veri Almak</h2>
+
+<p>Bu bölüm master planın en önemli pratik kısmı. Neryth'in hedef müşterisinin makine parkının büyük kısmı <b>temiz bir protokol erişimi sunmuyor.</b> Ya ağ portu yok, ya PLC hava boşluklu, ya da tesis sahibi kontrol sistemine dokunulmasına izin vermiyor.</p>
+
+<h3>Retrofit sensör sınıfları — ucuzdan pahalıya</h3>
+
+<table>
+<thead><tr><th style="width:19%">Sınıf</th><th style="width:22%">Örnek ürün</th><th style="width:13%">Fiyat</th><th style="width:16%">Neyi ölçer</th><th>Neryth karşılığı</th></tr></thead>
+<tbody>
+<tr><td><b>Akım kelepçesi (CT)</b><br><span class="pill p-ok">Başla buradan</span></td><td>Shelly EM Gen3 / Pro EM-50</td><td>~$120</td><td>Çalışıyor / rölanti / kapalı + çalışma saati</td><td><b>Running Hours modülünün tam otomasyonu.</b> Makineye hiç dokunmadan, panoya girmeden. En düşük risk, en yüksek getiri.</td></tr>
+<tr><td>Çok kanallı güç izleme</td><td>IoTaWatt (14 CT, açık donanım)</td><td>~$430</td><td>14 devre birden</td><td>Tüm pano/switchgear izleme — tesis geneli enerji + çalışma durumu tek kutudan.</td></tr>
+<tr><td>Amaca özel saat sayacı</td><td>Linortek iTrixx-WFMN-C</td><td>Sorgu</td><td>Çalışma saati + akım</td><td>3-faz hattına kelepçe, sıfır kablolama, dahili web sunucu, abonelik yok. "Manuel okuma katili" ürün deseni.</td></tr>
+<tr><td><b>Titreşim + sıcaklık</b></td><td>Advantech WISE-2410 (LoRaWAN)</td><td>~$220–500</td><td>3 eksen ivme, RMS/peak/kurtosis/crest — <b>cihaz üstünde hesaplanır</b></td><td>Kestirimci bakımın temeli. ISO 10816 uyumlu. ~2 yıl pil. IP66. Bant genişliğini cihazda düşürdüğü için uydu hattında bile makul.</td></tr>
+<tr><td>Titreşim (alternatif)</td><td>Banner QM42VT / ifm VWV001</td><td>Sorgu</td><td>Titreşim + sıcaklık</td><td>Banner kendi kablosuz ekosistemine kilitliyor (daha az açık). ifm 5 yıl garanti konumlandırması.</td></tr>
+<tr><td>Temassız sıcaklık (IR)</td><td>Phase IV Engineering kablosuz IR</td><td>$200+</td><td>Yüzey sıcaklığı</td><td>Rulman yatağı, motor gövdesi, egzoz manifoldu. Bazı temaslı modellerde 7 yıla kadar pil.</td></tr>
+<tr><td><b>Sinyal kulesi / Andon</b></td><td>Fotoelektrik veya renk sensörü</td><td>&lt;$100</td><td>Kırmızı/sarı/yeşil durum + çevrim sayısı</td><td><b>Sıfır elektriksel bağlantı.</b> Kablolama değişikliğini reddeden tesisler için son çare. OEE satıcılarının standart fallback'i.</td></tr>
+<tr><td>Legacy PLC → OPC UA sarmalayıcı</td><td>Kepware / UaGateway</td><td>$30–60k/yıl<br>(50 makine)</td><td>PLC'nin tüm register'ları</td><td>Müşteride zaten varsa <b>bedava kaldıraç</b> — Neryth sadece OPC UA client olur. Neryth'in satın alması gerekmez.</td></tr>
+</tbody>
+</table>
+
+<div class="box ok">
+<b class="t">MVP tavsiyesi: iki sensörle başla</b>
+<p><b>(1) CT akım kelepçesi</b> → çalışma saati + çalışma durumu. <b>(2) LoRaWAN titreşim+sıcaklık sensörü</b> → kestirimci sinyal. Bu ikisi, Neryth'in 11 sektörünün <em>tamamında</em> anlamlıdır ve hiçbiri makinenin kontrol sistemine dokunmaz. Referans maliyet: bir tesiste kablosuz titreşim sensörü + edge gateway dağıtımı için toplam donanım maliyeti <b>~$4.200</b> raporlanmış (satıcı kaynağı — işçilik dahil değil, ihtiyatla kullan).</p>
+</div>
+
+<div class="box warn">
+<b class="t">Araştırma boşluğu — dürüst uyarı</b>
+<p>Retrofit maliyetlerine dair bulunan tüm somut rakamlar <b>satıcı blog içeriğinden</b> geliyor. Bir mühendisin ağzından "bana gerçekte şu kadara mal oldu, şurada patladı" tipi birinci elden anlatım bulunamadı. Bu tür kaynaklarda <b>işçilik ve entegrasyon süresi neredeyse her zaman olduğundan az gösterilir.</b> Pilot bütçesi yaparken donanım maliyetinin üzerine en az 2× işçilik/devreye alma payı koy.</p>
+</div>
+
+<h2 id="p4"><span class="n">04</span>Edge Gateway Donanımı</h2>
+
+<table>
+<thead><tr><th style="width:20%">Model</th><th style="width:16%">Sınıf</th><th style="width:15%">Fiyat</th><th style="width:12%">Denizcilik sert.</th><th>Değerlendirme</th></tr></thead>
+<tbody>
+<tr><td><b>Teltonika RUT956</b></td><td>Endüstriyel hücresel router</td><td><span class="pill p-ok">$247–421</span><br>doğrulandı</td><td>Hayır</td><td><b>En iyi fiyat/performans.</b> Çift SIM LTE, WiFi, GNSS, RS232/RS485 <b>seri portları var</b> — yani Modbus RTU→hücresel köprü olarak da çalışır. Uzak saha (Enerji, Tarım, İnşaat) için varsayılan seçim.</td></tr>
+<tr><td><b>Siemens IOT2050</b></td><td>Retrofit edge gateway</td><td>~$374<br><span class="pill p-mid">tek veri noktası</span></td><td>Hayır</td><td>Siemens ağırlıklı tesislerde en doğal seçim. ARM Sitara, 2GB DDR4, Arduino header, Siemens Industrial Edge uygulamaları çalıştırır.</td></tr>
+<tr><td><b>Revolution Pi (CM5)</b></td><td>Açık endüstriyel edge PC</td><td>~€200–500<br><span class="pill p-mid">tahmin</span></td><td>Hayır</td><td><b>Neryth referans donanımı için en güçlü aday.</b> Standart Raspberry Pi OS = Node.js agent'ı sorunsuz çalışır, devasa topluluk, DIN ray, modüler I/O. <b>CM5 üretimi en az Ocak 2036'ya kadar garantili</b> — yıllarca desteklenecek bir ürün gömmek için kritik.</td></tr>
+<tr><td>Advantech ECU-1251</td><td>Hafif protokol gateway</td><td>Sorgu</td><td>Hayır</td><td>4× izole seri, 2× Ethernet, hücresel yuva, -40~70°C. Modbus/IEC 60870 veri kaydedici olarak sağlam.</td></tr>
+<tr><td>Moxa UC-8100A-ME-T</td><td>Edge compute gateway</td><td>~$500–1.200<br><span class="pill p-mid">tahmin</span></td><td>Hayır</td><td>Endüstride güvenilir marka. MGate serisi saf protokol dönüştürücü (~$300–800 tahmini).</td></tr>
+<tr><td>HMS Ewon Flexy 205</td><td>VPN öncelikli IIoT gateway</td><td>~$600–1.500<br><span class="pill p-mid">tahmin</span></td><td>Hayır</td><td>Talk2M VPN bulutu ile güvenli uzaktan erişim. Birçok makine üreticisi zaten bunu gemide gönderiyor — <b>müşteride hazır bulma ihtimali yüksek.</b></td></tr>
+<tr><td>Opto22 groov EPIC PR1</td><td>Edge PLC + gateway</td><td>~$1.500–3.000<br><span class="pill p-mid">tahmin</span></td><td>Hayır</td><td>Linux tabanlı, <b>Ignition ve Node-RED'i yerel çalıştırır</b>, 16 I/O modülü. En ağır/en yetenekli seçenek. Kontrol de gerektiğinde.</td></tr>
+<tr><td><b>Robustel MG460</b></td><td>Denizcilik güvenlik gateway</td><td>Bulunamadı</td><td><span class="pill p-ok">DNV sertifikalı</span></td><td>DNV tarafından <b>IEC 61162-460 Ed.3.0</b> sertifikalı ilk denizcilik ağ güvenlik gateway'i; IACS UR E26/E27 uyumlu. <b>Maritime referans tasarımı olarak incelenmeli.</b></td></tr>
+</tbody>
+</table>
+
+<div class="box bad">
+<b class="t">Denizcilik sertifikasyonu — gizli maliyet kalemi</b>
+<p>Bir gemiye fiziksel olarak kurulan ve köprü/makine sistemlerine bağlanan her cihazın <b>denizcilik tip onayı</b> olması gerekir; yoksa klas/bayrak devleti kurallarına aykırıdır ve sörvey sırasında söktürülebilir. İlgili standartlar: <b>IEC 60945</b> (çevresel/EMC temel standardı) ve <b>IACS UR E10</b> (kontrol/izleme/alarm sistemleri ekipman testi — DNV, ABS, BV, Lloyd's, RINA, ClassNK hepsi uyguluyor).</p>
+<p style="margin-top:10px"><b>Sonuç:</b> Revolution Pi / Advantech / Siemens IOT2050 gibi genel endüstriyel gateway'ler <b>otomatik olarak gemiye kurulabilir değildir.</b> İki yol var: (a) önceden sertifikalı denizcilik varyantı satın al (Winmate, Impulse/Backplane, Robustel), ya da (b) bağımsız IEC 60945/IACS E10 tip testi yaptır — bu ciddi bir maliyet ve zaman kalemidir, maritime pilot bütçesine baştan koy.</p>
+</div>
+
+<div class="box">
+<b class="t">Fiyat verisi uyarısı</b>
+<p>Endüstriyel gateway satıcılarının çoğu (Advantech, Moxa, HMS, Red Lion, Opto22) <b>teklif bazlı B2B fiyatlandırma</b> kullanıyor; kamuya açık USD fiyatı yok. Yalnızca Teltonika RUT956, Shelly EM, IoTaWatt, WISE-2410 ve tek bir IOT2050 listesi doğrulanabildi. BOM kesinleştirmeden önce doğrudan RFQ şart.</p>
+</div>
+
+<h2 id="p5"><span class="n">05</span>Bağlantı — Starlink Çöküşü ve Offline-First Zorunluluğu</h2>
+
+<h3>Gemi bağlantısı: 2026 tablosu</h3>
+<table>
+<thead><tr><th style="width:20%"></th><th style="width:26%">Starlink Maritime (LEO)</th><th style="width:26%">Geleneksel VSAT (GEO)</th><th>Neryth için anlamı</th></tr></thead>
+<tbody>
+<tr><td>Donanım</td><td>~$2.500</td><td>$5.000–15.000</td><td rowspan="4"><b>Mimari sonuç:</b> Neryth maritime tarafı <b>iki modu da birinci sınıf desteklemeli</b> — Starlink'li gemide sürekli akış, VSAT-only/uydu-yoksun gemide store-and-forward. Bant genişliği kıtlığı varsayarak agresif veri azaltmaya <em>aşırı</em> yatırım yapma; ama store-and-forward'ı opsiyonel görme, o zorunlu.</td></tr>
+<tr><td>Aylık</td><td>$250–5.000<br><b>Sınırsız (IMO): $25k → $2.5k</b> (2025)</td><td>$500–3.000 (temel)<br>$29.995'e kadar (premium)</td></tr>
+<tr><td>Hız</td><td>150–300 Mbps ↓ / 20–60 ↑</td><td>2–50 Mbps</td></tr>
+<tr><td>Gecikme</td><td>&lt;50 ms</td><td>600–800 ms</td></tr>
+</tbody>
+</table>
+
+<h3>Store-and-forward: opsiyon değil, gereksinim</h3>
+<p>Hem denizcilik hem de uzak endüstriyel sahalar için <b>zorunlu</b>: edge'de yerel tampon (SQLite / append-only dosya / dairesel flash buffer), bağlantı kesikken yerel alarm/kontrol devam eder, bağlantı gelince birikmiş veri <b>kronolojik sırayla</b> geri oynatılır. Slogan: <em>"sıfır veri kaybı, sadece teslimat gecikmesi."</em></p>
+<p>Kalıcı oturum + QoS 1/2 + disk destekli kuyruk kullanan MQTT istemcileri bunu <b>bedava</b> verir — bu, MQTT'yi Neryth'in taşıma katmanı seçmenin en güçlü teknik gerekçesidir. Kendi retry mantığını yazmana gerek kalmaz.</p>
+
+<h3>Diğer bağlantı seçenekleri</h3>
+<ul>
+<li><b>LoRaWAN</b> — küresel 125 milyon cihaz, %25 CAGR. Açık endüstriyel alanda gateway başına <b>10–15 km</b> menzil, sensörde 5–15 yıl pil ömrü. Retrofit sensör katmanının doğal taşıyıcısı (WISE-2410 zaten LoRaWAN-native). Sensörler → LoRaWAN gateway → hücresel/uydu/Ethernet ile Neryth'e backhaul.</li>
+<li><b>NB-IoT / LTE-M</b> — düşük bant genişliği, uzun pil. Modül maliyeti ~$10–25, veri planı NB-IoT için yıllık $5 altına inebiliyor.</li>
+<li><b>Hücresel router (LTE Cat4)</b> — Teltonika RUT956 (~$250–420) + IoT SIM ($10–30/ay). Uzak saha için gerçekçi birim ekonomi.</li>
+</ul>
+
+<div class="box warn">
+<b class="t">Şüpheli maliyet verisi</b>
+<p>Araştırmada karşılaşılan "LTE-M saha kurulumu $3.200–10.700 ekipman + $10.700'e kadar işçilik, kentsel alanda toplam $21.400" rakamları, <b>telekom altyapı kurulumu ile basit IoT gateway dağıtımını karıştırıyor gibi görünüyor.</b> Neryth'in gerçek saha başı maliyeti çok daha düşük: birkaç yüz dolar donanım + aylık $10–30 veri. Maliyet modelinde bu rakamları kullanma.</p>
+</div>
+
+<h2 id="p6"><span class="n">06</span>Güvenlik ve OT Politikası — Satışı Asıl Bu Belirliyor</h2>
+
+<h3>Purdue modeli ve IEC 62443</h3>
+<p>IEC 62443'ün "zones and conduits" mimarisi doğrudan Purdue modelinin katmanları (Seviye 0 fiziksel proses → Seviye 5 kurumsal IT) üzerine kurulu ve CISA/NIST'in 2025–26 rehberlerinde hâlâ referans mimari. <b>Zone</b> = ortak güvenlik gereksinimi olan varlık grubu; <b>conduit</b> = zone'lar arasındaki kontrollü iletişim yolu.</p>
+
+<div class="box pur">
+<b class="t">Neryth gateway'inin doğru konumlandırması</b>
+<p>Edge gateway, Seviye 2/3 sınırında (kontrol ağı ↔ tesis ağı) oturur. Yani <b>IEC 62443 bilincindeki OT ekiplerinin en çok inceleyeceği nesne tam olarak budur.</b> Onu "OT LAN'ında internete bağlı genel amaçlı bir kutu" olarak değil, <b>"tek, denetlenebilir, tek yönlü conduit"</b> olarak konumlandırmak kurumsal satışı gözle görülür şekilde kolaylaştırır. Bu bir pazarlama cümlesi değil — mimari karardır ve teknik dokümantasyona yansımalıdır.</p>
+</div>
+
+<h3>OT ekipleri buluta neden hayır diyor?</h3>
+<p>Mantıksız değiller. SANS 2025 ICS/OT Güvenlik anketi: kuruluşların <b>%49'u</b> IT/OT arasında DMZ kullanıyor, ama <b>%42'sinde</b> doğrudan internete bağlı kontrol sistemi var — yani "hava boşluğu" pratikte büyük ölçüde mit. <b>%22'si</b> son bir yılda OT siber olayı yaşadı, bunların %40'ında operasyon kesintiye uğradı.</p>
+<p>Gerçek itiraz "asla bulut" değil: <b>"kontrolsüz bulut bağlantısı olmasın ve buluttan kontrole geri yazma yolu olmasın."</b> Bu, Neryth'in varsayılan olarak <b>salt-okunur, yalnızca-giden, tek yönlü</b> olmasını doğrudan haklı çıkarır.</p>
+
+<h3>Veri diyotu / tek yönlü gateway — premium mod</h3>
+<p>En güvenlik hassas müşteriler (nükleer, enerji üretim, bazı gemi makine dairesi sistemleri) donanım seviyesinde tek yönlü akış ister. Modern ürünler OT historian/OPC-DA sunucusunu IT tarafında bir replikaya aynalar, <b>geri yazma fiziksel olarak imkânsızdır.</b> Neryth'in varsayılanı yazılımsal salt-okunur model olsa da, bunu <b>opsiyonel premium dağıtım modu</b> olarak sunabilmek bu segmentte kapı açar.</p>
+
+<h3>IACS UR E26 / E27 — 1 Temmuz 2024'ten beri zorunlu</h3>
+<table>
+<thead><tr><th style="width:16%">Standart</th><th style="width:30%">Kapsam</th><th>Neryth'e etkisi</th></tr></thead>
+<tbody>
+<tr><td><b>UR E26</b><br>"Gemilerin siber dayanıklılığı"</td><td>Gemiyi bir bütün olarak ele alır: tasarım, inşa, devreye alma, işletme. Ekipman tanımlama, koruma, saldırı tespiti, müdahale, kurtarma.</td><td><b>1 Tem 2024 sonrası sözleşmeli yeni inşa gemiler için zorunlu.</b> Mevcut gemiler muaf → <b>retrofit pilotları E26/E27'ye doğrudan tabi değil</b>, bu iyi haber.</td></tr>
+<tr><td><b>UR E27</b><br>"Gemi üstü sistem/ekipman siber dayanıklılığı"</td><td>Gemideki tek tek Bilgisayar Tabanlı Sistemleri (CBS) hedefler — IT ve OT.</td><td><b>Neryth edge gateway'ini doğrudan yönetir</b> (yeni inşa gemide CBS olarak kurulursa). Gerekli: zone/conduit diyagramı, gemi varlık envanteri, siber güvenlik tasarım tanımı (tasarım/inşa aşamasında sunulur) + devreye almada siber dayanıklılık test prosedürü + işletmede sürekli program.</td></tr>
+</tbody>
+</table>
+
+<div class="box">
+<b class="t">Pratik sonuç</b>
+<p>Neryth yeni inşa denizcilik projelerine (tersane ortaklıkları) satmak istiyorsa, gateway tasarımının <b>1. günden itibaren zone/conduit diyagramı ve varlık envanteri</b> içermesi gerekir. Bu, sonradan eklenecek bir "uyumluluk işi" değil, maritime modülünün teknik spesifikasyonuna girmelidir. Mevcut gemi retrofit'i için ise bu yük yok — <b>pilotu mevcut gemiyle yap.</b></p>
+</div>
+
+<h2 id="p7"><span class="n">07</span>Evrensel Veri Dönüştürücü — Asıl Soru</h2>
+
+<p class="lead">Sorunun aynen şuydu: <em>"her makine aynı dönem veya aynı tarz olmadığı için, sistem için evrensel bir veri dönüştürücü yapmak mantıklı olur mu? Ve nasıl yapabiliriz?"</em></p>
+
+<div class="box ok">
+<b class="t">Kısa cevap</b>
+<p><b>Evet — ama "evrensel" kelimesini doğru yere koyman şart.</b></p>
+<p style="margin-top:10px"><b>Yanlış hedef:</b> "Her protokolü konuşan evrensel bir sürücü motoru yazmak." Bu, Kepware'in 25 yılda 150+ sürücüyle yaptığı iş. Yeniden yapmak yıllar alır, sürekli bakım ister, ve rekabet avantajı üretmez.</p>
+<p style="margin-top:10px"><b>Doğru hedef:</b> <b>Evrensel bir <em>kanonik veri modeli</em> + ince bir adaptör katmanı.</b> Protokol işini hazır, olgun, açık kaynak araçlara devret (node-opcua, modbus-serial, Signal K, Node-RED); sen "1998 marine dizelin sıcaklık sensörü" ile "2024 akıllı pompanın sıcaklık sensörü"nün <b>aynı üç tabloya, aynı birimle, aynı kalite bayrağıyla</b> düştüğü semantik katmanı sahiplen. Rekabet avantajı orada.</p>
+</div>
+
+<h3 id="p7a">7.1 — Üç Katman Modeli</h3>
+
+<p>Hiçbir tek standart şu üçünü birden kapsamıyor: <b>(a)</b> varlık/konum hiyerarşisi, <b>(b)</b> canlı telemetri zarfı, <b>(c)</b> birim semantiği. O yüzden üçünü ayrı ayrı, her biri için kanıtlanmış standarttan alıp birleştiriyoruz.</p>
+
+<div class="flow"><pre>
+┌───────────────────────────────────────────────────────────────────────────────┐
+│  KATMAN 3 — SEMANTİK / VARLIK          kaynak: ISA-95 (IEC 62264) + ISO 14224 │
+│  Company → Facility → Asset → Component                                       │
+│  equipmentClass = "PUMP_CENTRIFUGAL"   (ISO 14224 taksonomisi)                │
+│  operatingState = "EXECUTE"            (OPC UA PackML / MachineryItemState)   │
+├───────────────────────────────────────────────────────────────────────────────┤
+│  KATMAN 2 — ÖLÇÜM NOKTASI (TAG)        kaynak: SOSA + Home Assistant deseni   │
+│  canonicalName = "engine.coolant.temperature"     (Signal K nokta yolu)       │
+│  measurementClass = TEMPERATURE  ·  valueKind = MEASUREMENT                   │
+│  canonicalUnit = "Cel"                 (UCUM kodu)                            │
+│  scaling{factor,offset,wordOrder,signed}  ·  deadband{...}                    │
+├───────────────────────────────────────────────────────────────────────────────┤
+│  KATMAN 1 — OKUMA (READING)            kaynak: Sparkplug B × Signal K × OPC UA│
+│  value · quality(GOOD|UNCERTAIN|BAD)                                          │
+│  sourceTimestamp (cihaz) · gatewayTimestamp (edge) · serverTimestamp (Neryth) │
+│  isHistorical · ingestId (idempotency)                                        │
+└───────────────────────────────────────────────────────────────────────────────┘
+                                    ▲
+        ┌───────────────────────────┴───────────────────────────┐
+        │        ADAPTÖR KATMANI (protokol → kanonik)           │
+        │  Modbus · OPC UA · MQTT/Sparkplug · NMEA2000/SignalK  │
+        │  J1939 · AEMP REST · CSV/manuel · webhook             │
+        └───────────────────────────────────────────────────────┘
+</pre></div>
+
+<h3 id="p7b">7.2 — Hangi Standardı Al, Hangisini Yok Say</h3>
+
+<table>
+<thead><tr><th style="width:19%">Standart</th><th style="width:26%">Ne çözüyor</th><th style="width:13%">Olgunluk</th><th>Karar</th></tr></thead>
+<tbody>
+<tr><td><b>ISA-95 / IEC 62264</b></td><td>Ekipman hiyerarşisi: Enterprise→Site→Area→WorkCenter→WorkUnit</td><td><span class="pill p-ok">Çok olgun</span></td><td><b>AL — doğrudan.</b> Neryth'in Company→Facility→Asset yapısı zaten bunu yansıtıyor. Eşlemeyi resmîleştir: Company=Enterprise/Site, Facility=Area, Asset=WorkCenter, Component=WorkUnit. Sonradan MES/UNS entegrasyonu bedava gelir.</td></tr>
+<tr><td><b>ISO 14224</b></td><td>9 seviyeli ekipman sınıflandırması + standart arıza modu/sebep sözlüğü</td><td><span class="pill p-ok">Çok olgun</span></td><td><b>AL — en yüksek kaldıraçlı standart.</b> Petrol&amp;gaz için yazıldı ama sektörler arası genelleşiyor (döner ekipman, pompa, kompresör). Neryth'in varlık kategorisi tablolarını ve arıza geçmişi şemasını doğrudan bununla tohumla.</td></tr>
+<tr><td><b>Sparkplug B</b></td><td>Tipli metrik + numerik alias + birth/death yaşam döngüsü + protobuf</td><td><span class="pill p-ok">Olgun</span></td><td><b>KAVRAM AL, TEL FORMATI ALMA.</b> <code>metric{name, alias, datatype, timestamp, value, isNull, properties}</code> yapısını ve birth/death'i (cihaz online/offline) ingest state machine'ine birinci sınıf koy. Protobuf'a bağlanma. <span class="pill p-mid">QoS 0 uyarısı</span></td></tr>
+<tr><td><b>OPC UA companion specs</b><br>(Machinery, PackML)</td><td><code>MachineryItemState</code>, PackML durum makinesi (Idle/Starting/Execute/Held/Aborted/Stopped)</td><td><span class="pill p-ok">Çok olgun</span></td><td><b>AL — sadece durum enum'u.</b> "Makine çalışıyor mu / boşta mı / arızalı mı" 11 sektörün tamamında gereken evrensel bir CMMS kavramı. Tam OPC UA adres uzayı modelini (Views, References) ALMA — o sürücü katmanının işi, DB şemasının değil.</td></tr>
+<tr><td><b>Signal K</b></td><td>Kendini tanımlayan delta formatı: path + source + timestamp + value</td><td><span class="pill p-ok">Olgun</span></td><td><b>AL — hem format hem yazılım.</b> Nokta yolu isimlendirme (<code>engine.coolant.temperature</code>) insan tarafından okunabilir/grep'lenebilir; mapping UI'da altın değerinde. Ayrıca sunucusu Node.js + Apache-2.0 → maritime edge agent'ın hazır beyni.</td></tr>
+<tr><td><b>ISO 19847 / 19848 + DNV VIS</b></td><td>Gemi veri sunucusu gereksinimleri + makine/ekipman veri kanalı adlandırma</td><td><span class="pill p-ok">Denizcilikte olgun</span></td><td><b>AL — sadece Maritime sektörü için.</b> DNV açık kaynak <code>vista-sdk</code> (C#/Java/Python) LocalID üretimi ve GMOD gezinme yapıyor. Diğer sektörlere genellemeye <b>çalışma</b> — tasarımı gereği denizciliğe özel.</td></tr>
+<tr><td><b>ISO 13374 / MIMOSA OSA-CBM</b></td><td>Koşul izleme işlem hattı: DA→DM→SD→HA→PA→AG (ham veri → sağlık → prognoz → tavsiye)</td><td><span class="pill p-ok">Olgun</span></td><td><b>AL — sadece işlem hattı modeli olarak.</b> Predictive AI modülünün (A7) mimarisini bu aşamalarla kur. MIMOSA'nın tam XML/CCOM tel formatını <b>ALMA</b> — kavramları Prisma modellerine çevir.</td></tr>
+<tr><td><b>UCUM</b></td><td>Kompakt, makine-ayrıştırılabilir birim kodları (<code>Cel</code>, <code>bar</code>, <code>m3/h</code>, <code>rad/s</code>)</td><td><span class="pill p-ok">Olgun</span></td><td><b>AL — kanonik birim formatı.</b> HL7 FHIR standardı seviyesinde olgun. Node için <code>@lhncbc/ucum-lhc</code> ya da <code>ucum.js</code> ile doğrulama/dönüşüm.</td></tr>
+<tr><td>QUDT</td><td>Büyüklük/birim/boyut RDF ontolojisi</td><td><span class="pill p-ok">Olgun</span></td><td><b>SADECE REFERANS VERİ.</b> Bir kere <code>units</code> lookup tablosunu (dönüşüm faktörü, boyut, kanonik UCUM kodu) QUDT'tan tohumla; <b>runtime bağımlılığı yapma.</b> Node uygulaması için RDF/OWL aşırı ağır.</td></tr>
+<tr><td>ISO 15143-3 / AEMP 2.0</td><td>Ağır iş makinesi OEM telematik web servisi (~19–20 alan)</td><td><span class="pill p-ok">Olgun</span></td><td><b>SÜRÜCÜ HEDEFİ, kanonik model DEĞİL.</b> Tek bir adaptör yaz, alanlarını kanonik modele eşle. Kaynak protokoldür, iç temsilin değil.</td></tr>
+<tr><td>Brick Schema / Haystack 4</td><td>Bina ekipmanı semantik etiketleme + ilişkiler (feeds, hasPoint, isPartOf)</td><td><span class="pill p-ok">Olgun</span></td><td><b>SADECE İLİŞKİ DESENİ.</b> Facility Management sektörü için <code>hasPoint / isPartOf / feeds</code> desenini basit bir Postgres kenar tablosuna çevir. RDF/SPARQL araçlarını alma. 11 sektörden 1'i — düşük öncelik.</td></tr>
+<tr><td>Asset Administration Shell (AAS/IDTA)</td><td>Tam dijital ikiz metamodeli + standart submodel kütüphanesi</td><td><span class="pill p-mid">Olgunlaşıyor</span></td><td><b>İZLE, ŞİMDİ ALMA.</b> ~84 submodel duyuruldu, ~18–20'si stabil; benimseme büyük ölçüde DACH bölgesi OT satıcılarında. Metamodel (shells, submodels, semanticId) Node/Prisma stack'i için aşırı ağır. <b>2027–28'de tekrar bak.</b> Tek yapılacak: nameplate verisini AAS-submodel şeklinde bir JSON blob'da tutmak (ileride import kolaylaşır).</td></tr>
+<tr><td>W3C SSN/SOSA, WoT TD</td><td>Sensör/gözlem RDF ontolojileri</td><td><span class="pill p-mid">Akademik</span></td><td><b>ATLA.</b> Tek alınacak fikir: SOSA'nın <em>FeatureOfInterest</em> (gözlenen şey) ile <em>ObservableProperty</em> (ölçülen özellik) ayrımı → Neryth'te <code>Asset</code> vs <code>MeasurementPoint</code> ayrımı.</td></tr>
+</tbody>
+</table>
+
+<h3 id="p7c">7.3 — Kanonik Şema (Sentez)</h3>
+
+<p>Üç ilişkili varlık. Bu tasarım yukarıdaki standartların en iyi parçalarının birleşimidir — sıfırdan icat edilmedi.</p>
+
+<pre><code><span class="c">// ── 1. ASSET — ISA-95 hiyerarşisi + ISO 14224 taksonomisi ──────────────</span>
+{
+  <span class="f">"assetId"</span>: <span class="s">"uuid"</span>,
+  <span class="f">"companyId"</span>: <span class="s">"uuid"</span>,
+  <span class="f">"facilityId"</span>: <span class="s">"uuid"</span>,               <span class="c">// tenant + facility izolasyonu</span>
+  <span class="f">"sector"</span>: <span class="s">"MARITIME"</span>,                 <span class="c">// Neryth 11-sektör enum</span>
+  <span class="f">"isa95Level"</span>: <span class="s">"WORK_UNIT"</span>,           <span class="c">// ENTERPRISE|SITE|AREA|WORK_CENTER|WORK_UNIT</span>
+  <span class="f">"parentAssetId"</span>: <span class="s">"uuid|null"</span>,       <span class="c">// hiyerarşi kenarı</span>
+  <span class="f">"equipmentClass"</span>: <span class="s">"PUMP_CENTRIFUGAL"</span>, <span class="c">// ISO 14224 kodu (genelleştirilmiş)</span>
+  <span class="f">"iso14224Level"</span>: <span class="nu">6</span>,                 <span class="c">// 1..9 taksonomi derinliği</span>
+  <span class="f">"operatingStateModel"</span>: <span class="s">"PACKML"</span>,     <span class="c">// hangi durum makinesi geçerli (nullable)</span>
+  <span class="f">"currentOperatingState"</span>: <span class="s">"EXECUTE"</span>,  <span class="c">// PackML / MachineryItemState değeri</span>
+  <span class="f">"vendor"</span>: <span class="s">"MAN B&amp;W"</span>,
+  <span class="f">"model"</span>: <span class="s">"6S50MC-C"</span>,
+  <span class="f">"commissionedAt"</span>: <span class="s">"1998-04-11T00:00:00Z"</span>,
+  <span class="f">"tagNamingRule"</span>: <span class="s">"DNV_VIS_V2"</span>,       <span class="c">// maritime → ISO19848 LocalID; diğerleri null/generic</span>
+  <span class="f">"metadata"</span>: { <span class="f">"nameplate"</span>: { <span class="c">/* ileride AAS-nameplate uyumu için */</span> } }
+}
+
+<span class="c">// ── 2. MEASUREMENT POINT — kanonik "tag" ────────────────────────────────</span>
+{
+  <span class="f">"pointId"</span>: <span class="s">"uuid"</span>,
+  <span class="f">"assetId"</span>: <span class="s">"uuid"</span>,
+  <span class="f">"canonicalName"</span>: <span class="s">"engine.coolant.temperature"</span>,  <span class="c">// Signal K tarzı nokta yolu</span>
+  <span class="f">"displayName"</span>: <span class="s">"Soğutma Suyu Sıcaklığı"</span>,
+  <span class="f">"measurementClass"</span>: <span class="s">"TEMPERATURE"</span>,   <span class="c">// kontrollü sözlük (~HA device_class)</span>
+  <span class="f">"canonicalUnit"</span>: <span class="s">"Cel"</span>,              <span class="c">// UCUM — HER ZAMAN saklanır, asla tahmin edilmez</span>
+  <span class="f">"dataType"</span>: <span class="s">"DOUBLE"</span>,                <span class="c">// Sparkplug tarzı: INT8..DOUBLE|BOOLEAN|STRING|DATETIME</span>
+  <span class="f">"valueKind"</span>: <span class="s">"MEASUREMENT"</span>,          <span class="c">// MEASUREMENT|TOTAL|TOTAL_INCREASING|STATE|EVENT</span>
+                                        <span class="c">//   ↑ Home Assistant state_class deseni</span>
+  <span class="f">"sourceProtocol"</span>: <span class="s">"MODBUS_TCP"</span>,      <span class="c">// bu noktayı hangi adaptör sahipleniyor</span>
+  <span class="f">"sourceRawTag"</span>: <span class="s">"%MW120"</span>,            <span class="c">// orijinal üretici tag'i — denetim/hata ayıklama için SAKLA</span>
+  <span class="f">"scaling"</span>: {
+      <span class="f">"factor"</span>: <span class="nu">0.1</span>, <span class="f">"offset"</span>: <span class="nu">-40</span>,
+      <span class="f">"wordOrder"</span>: <span class="s">"CDAB"</span>,             <span class="c">// Modbus float32 kelime sırası — ASLA tahmin etme</span>
+      <span class="f">"signed"</span>: <span class="k">true</span>                    <span class="c">// int16 işaretli mi — ASLA çıkarım yapma</span>
+  },
+  <span class="f">"deadband"</span>: {                        <span class="c">// ISO 13374 DA aşaması sıkıştırma</span>
+      <span class="f">"type"</span>: <span class="s">"SWINGING_DOOR"</span>,
+      <span class="f">"valueThreshold"</span>: <span class="nu">0.5</span>,
+      <span class="f">"maxIntervalSec"</span>: <span class="nu">300</span>            <span class="c">// değişmese bile 5 dk'da bir yaz (heartbeat)</span>
+  },
+  <span class="f">"aliasId"</span>: <span class="nu">1042</span>,                    <span class="c">// Sparkplug tarzı numerik alias (kompakt canlı güncelleme)</span>
+  <span class="f">"baselineCompletedAt"</span>: <span class="k">null</span>,        <span class="c">// ⚠ Karar 6 — bu null iken ALARM ÜRETME</span>
+  <span class="f">"isActive"</span>: <span class="k">true</span>
+}
+
+<span class="c">// ── 3. READING — sıcak yol, hypertable'a yazılır ────────────────────────</span>
+{
+  <span class="f">"pointId"</span>: <span class="s">"uuid"</span>,
+  <span class="f">"value"</span>: <span class="nu">78.4</span>,
+  <span class="f">"quality"</span>: <span class="s">"GOOD"</span>,                   <span class="c">// OPC UA StatusCode esinli: GOOD|UNCERTAIN|BAD</span>
+  <span class="f">"qualitySubStatus"</span>: <span class="k">null</span>,           <span class="c">// "SensorFailure" | "OutOfRange" | "Stale" ...</span>
+  <span class="f">"sourceTimestamp"</span>:  <span class="s">"2026-08-09T10:15:03.201Z"</span>,  <span class="c">// cihaz/PLC saati</span>
+  <span class="f">"gatewayTimestamp"</span>: <span class="s">"2026-08-09T10:15:03.400Z"</span>,  <span class="c">// edge agent saati</span>
+  <span class="f">"serverTimestamp"</span>:  <span class="s">"2026-08-09T10:15:03.512Z"</span>,  <span class="c">// Neryth alım saati</span>
+  <span class="f">"isHistorical"</span>: <span class="k">false</span>,              <span class="c">// true = backfill/replay (store-and-forward sonrası)</span>
+  <span class="f">"ingestId"</span>: <span class="s">"sha256(pointId|sourceTs|rawValue)"</span>  <span class="c">// idempotency anahtarı</span>
+}</code></pre>
+
+<div class="box pur">
+<b class="t">Tasarım gerekçeleri — neden bu alanlar</b>
+<ul>
+<li><b>Üç ayrı zaman damgası:</b> "cihaz saati vs gateway saati vs sunucu saati" problemini baştan çöz. 1998 model bir PLC'nin saati aylar kayabilir. Bunları tek bir alana <b>asla</b> indirgeme. Büyük <code>gatewayTimestamp − sourceTimestamp</code> farkı, kendi başına bir veri kalitesi alarmıdır.</li>
+<li><b>quality alanı:</b> Sensör arızasını "0 okundu"dan ayırt etmenin tek yolu. Yoksa arızalı bir sıcaklık sensörü sisteme "0°C" diye girip yanlış WO tetikler.</li>
+<li><b>scaling / deadband nokta üzerinde, sürücüde değil:</b> Böylece kiracıya açık bir mapping UI, connector'ı yeniden deploy etmeden ölçekleme değiştirebilir.</li>
+<li><b>sourceRawTag saklanır:</b> Bir eşleme yanlış çıktığında "bu değer aslında hangi register'dan geldi" sorusunun cevabı olmadan hata ayıklayamazsın.</li>
+<li><b>baselineCompletedAt:</b> Karar 6'nın şemaya gömülmüş hâli. Alarm motoru bu alan null iken tetiklenmez. Bunu iş mantığına değil <b>şemaya</b> koy ki unutulmasın.</li>
+</ul>
+</div>
+
+<h3 id="p7d">7.4 — Prisma Şeması + TimescaleDB</h3>
+
+<pre><code><span class="c">// prisma/schema.prisma — telemetri eklentisi (özet)</span>
+
+<span class="k">enum</span> MeasurementClass {
+  TEMPERATURE  PRESSURE  VIBRATION_VELOCITY  VIBRATION_ACCEL
+  CURRENT  VOLTAGE  POWER  ENERGY  FLOW  LEVEL  SPEED_RPM
+  RUNNING_HOURS  FUEL_CONSUMPTION  TORQUE  HUMIDITY  STATE  OTHER
+}
+<span class="k">enum</span> ValueKind { MEASUREMENT  TOTAL  TOTAL_INCREASING  STATE  EVENT }
+<span class="k">enum</span> Quality   { GOOD  UNCERTAIN  BAD }
+
+<span class="k">model</span> MeasurementPoint {
+  id                  String   <span class="f">@id @default</span>(uuid())
+  companyId           String   <span class="c">// tenant izolasyonu — req.tenantPrisma zorunlu</span>
+  facilityId          String   <span class="c">// facility izolasyonu — RAG/query filtresi</span>
+  assetId             String
+  canonicalName       String
+  displayName         String
+  measurementClass    MeasurementClass
+  canonicalUnit       String   <span class="c">// UCUM kodu</span>
+  dataType            String
+  valueKind           ValueKind <span class="f">@default</span>(MEASUREMENT)
+  sourceProtocol      String
+  sourceRawTag        String?
+  scaling             Json?
+  deadband            Json?
+  mappingExpr         String?  <span class="c">// JSONata ifadesi (bkz. 7.6)</span>
+  aliasId             Int?
+  baselineCompletedAt DateTime?
+  isActive            Boolean  <span class="f">@default</span>(<span class="k">true</span>)
+  asset               Asset    <span class="f">@relation</span>(fields: [assetId], references: [id], onDelete: Cascade)
+
+  <span class="f">@@unique</span>([assetId, canonicalName])
+  <span class="f">@@index</span>([companyId, facilityId, isActive])
+}
+
+<span class="c">// Reading Prisma ile modellenir ama hypertable'a raw SQL migration ile çevrilir.</span>
+<span class="c">// Prisma hypertable'ı native modellemez — bu beklenen bir durum, sorun değil.</span>
+<span class="k">model</span> Reading {
+  pointId          String
+  sourceTimestamp  DateTime
+  gatewayTimestamp DateTime?
+  serverTimestamp  DateTime <span class="f">@default</span>(now())
+  value            Float?
+  valueText        String?  <span class="c">// STATE/STRING tipli noktalar için</span>
+  quality          Quality  <span class="f">@default</span>(GOOD)
+  qualitySubStatus String?
+  isHistorical     Boolean  <span class="f">@default</span>(<span class="k">false</span>)
+  ingestId         String
+
+  <span class="f">@@id</span>([pointId, sourceTimestamp])
+  <span class="f">@@unique</span>([ingestId])          <span class="c">// idempotency — çift yazımı DB seviyesinde engelle</span>
+  <span class="f">@@index</span>([pointId, sourceTimestamp(sort: Desc)])
+}</code></pre>
+
+<pre><code><span class="c">-- migrations/xxxx_telemetry_hypertable/migration.sql</span>
+<span class="c">-- Faz 1'de düz partition ile başlanabilir; bu adım Faz 5'te devreye alınır.</span>
+
+<span class="k">CREATE EXTENSION IF NOT EXISTS</span> timescaledb;
+
+<span class="k">SELECT</span> create_hypertable(<span class="s">'"Reading"'</span>, <span class="s">'sourceTimestamp'</span>,
+                        chunk_time_interval => <span class="k">INTERVAL</span> <span class="s">'7 days'</span>,
+                        migrate_data => <span class="k">true</span>);
+
+<span class="c">-- Sıkıştırma: 90–95% tipik oran</span>
+<span class="k">ALTER TABLE</span> <span class="s">"Reading"</span> <span class="k">SET</span> (
+  timescaledb.compress,
+  timescaledb.compress_segmentby = <span class="s">'"pointId"'</span>,
+  timescaledb.compress_orderby   = <span class="s">'"sourceTimestamp" DESC'</span>
+);
+<span class="k">SELECT</span> add_compression_policy(<span class="s">'"Reading"'</span>, <span class="k">INTERVAL</span> <span class="s">'14 days'</span>);
+
+<span class="c">-- Saatlik rollup — dashboard ve predictive AI bunu okur, ham tabloyu DEĞİL</span>
+<span class="k">CREATE MATERIALIZED VIEW</span> reading_hourly
+<span class="k">WITH</span> (timescaledb.continuous) <span class="k">AS</span>
+<span class="k">SELECT</span> <span class="s">"pointId"</span>,
+       time_bucket(<span class="k">INTERVAL</span> <span class="s">'1 hour'</span>, <span class="s">"sourceTimestamp"</span>) <span class="k">AS</span> bucket,
+       avg(value) <span class="k">AS</span> avg_v, min(value) <span class="k">AS</span> min_v, max(value) <span class="k">AS</span> max_v,
+       count(*) <span class="k">AS</span> n,
+       count(*) <span class="k">FILTER</span> (<span class="k">WHERE</span> quality &lt;&gt; <span class="s">'GOOD'</span>) <span class="k">AS</span> n_bad
+<span class="k">FROM</span> <span class="s">"Reading"</span>
+<span class="k">GROUP BY</span> <span class="s">"pointId"</span>, bucket;
+
+<span class="k">SELECT</span> add_continuous_aggregate_policy(<span class="s">'reading_hourly'</span>,
+  start_offset => <span class="k">INTERVAL</span> <span class="s">'3 days'</span>,
+  end_offset   => <span class="k">INTERVAL</span> <span class="s">'1 hour'</span>,
+  schedule_interval => <span class="k">INTERVAL</span> <span class="s">'30 minutes'</span>);
+
+<span class="c">-- Saklama: ham veri 180 gün, rollup süresiz</span>
+<span class="k">SELECT</span> add_retention_policy(<span class="s">'"Reading"'</span>, <span class="k">INTERVAL</span> <span class="s">'180 days'</span>);</code></pre>
+
+<div class="box warn">
+<b class="t">Tenant izolasyonu — ship-blocker riski</b>
+<p>Hypertable'lara doğrudan raw SQL ile yazmak, CLAUDE.md'nin "her sorgu <code>req.tenantPrisma</code>'dan geçer" kuralını <b>atlatma riski taşır.</b> Bu bilinçli bir mimari borç değil — <b>kapatılması zorunlu bir açık.</b> Çözüm: telemetri okuma/yazma yolunu <code>TelemetryRepository</code> adında tek bir servis sınıfına hapset; o sınıf <code>companyId</code> + <code>facilityId</code>'yi her sorguya zorunlu parametre olarak alsın ve Postgres <b>Row Level Security (RLS)</b> politikasıyla ikinci bir savunma hattı kurulsun. A3 (cybersec) bunu ayrı bir denetim kalemi olarak incelemeli.</p>
+</div>
+
+<h3 id="p7e">7.5 — Adaptör SDK (sürücü mimarisi)</h3>
+
+<p>Telegraf, Fluent Bit, ThingsBoard ve Node-RED'in hepsi aynı şekle yakınsıyor: <b>Input → Processor → Aggregator → Output.</b> Neryth aynı deseni kullanmalı. En yakın örnek ThingsBoard'un <b>uplink converter</b> konsepti (her entegrasyon için ham payload → kanonik model dönüştüren JS fonksiyonu) — bu şekli doğrudan kopyala.</p>
+
+<pre><code><span class="c">// backend/src/services/telemetry/adapters/types.ts</span>
+
+<span class="k">export interface</span> <span class="f">RawSample</span> {
+  rawTag: string;            <span class="c">// "%MW120" | "ns=2;s=Temp1" | "127.engine.coolantTemp"</span>
+  rawValue: unknown;         <span class="c">// number | boolean | string | Buffer</span>
+  sourceTimestamp?: Date;    <span class="c">// cihaz verdiyse</span>
+  quality?: Quality;         <span class="c">// protokol verdiyse (OPC UA StatusCode gibi)</span>
+  meta?: Record&lt;string, unknown&gt;;  <span class="c">// DisplayName, açıklama, birim ipucu → AI eşleme için</span>
+}
+
+<span class="k">export interface</span> <span class="f">TelemetryAdapter</span> {
+  <span class="k">readonly</span> protocol: SourceProtocol;
+
+  <span class="c">/** Bağlantıyı aç. Idempotent olmalı. */</span>
+  connect(cfg: AdapterConfig): Promise&lt;<span class="k">void</span>&gt;;
+
+  <span class="c">/** Keşif: cihazdaki tüm okunabilir tag'leri listele.
+   *  OPC UA → Browse · Modbus → register map import · SignalK → /signalk/v1/api
+   *  Mapping Studio + AI eşleme bunu kullanır. */</span>
+  discover(): Promise&lt;RawSample[]&gt;;
+
+  <span class="c">/** Sürekli okuma. Pull (poll) veya push (subscribe) — adaptör bilir. */</span>
+  subscribe(points: PointBinding[], onSample: (s: RawSample) =&gt; <span class="k">void</span>): Promise&lt;<span class="k">void</span>&gt;;
+
+  disconnect(): Promise&lt;<span class="k">void</span>&gt;;
+  health(): AdapterHealth;   <span class="c">// bağlantı durumu, son okuma zamanı, hata sayacı</span>
+}</code></pre>
+
+<pre><code><span class="c">// Kanonikleştirme — TÜM adaptörler bu tek fonksiyondan geçer.</span>
+<span class="c">// Protokol çeşitliliği burada biter; aşağısı tek tip.</span>
+
+<span class="k">export function</span> <span class="f">canonicalize</span>(raw: RawSample, point: MeasurementPoint): Reading {
+  <span class="c">// 1) Ham baytları mühendislik değerine çevir (scaling ÖNCE, deadband SONRA)</span>
+  <span class="k">const</span> decoded = decodeRaw(raw.rawValue, point.dataType, point.scaling);
+
+  <span class="c">// 2) Opsiyonel kiracı ifadesi (JSONata) — bit açma, özel formül, koşullu mantık</span>
+  <span class="k">const</span> value = point.mappingExpr
+    ? evalJsonata(point.mappingExpr, { v: decoded, raw, point })
+    : decoded;
+
+  <span class="c">// 3) Birim doğrulama — kanonik birime dönüştür (UCUM)</span>
+  <span class="k">const</span> normalized = convertUcum(value, point.sourceUnit ?? point.canonicalUnit,
+                                       point.canonicalUnit);
+
+  <span class="c">// 4) Zaman damgası politikası: cihaz saatine körü körüne güvenme</span>
+  <span class="k">const</span> gatewayTs = <span class="k">new</span> Date();
+  <span class="k">const</span> sourceTs  = raw.sourceTimestamp ?? gatewayTs;
+  <span class="k">const</span> skewMs    = Math.abs(+gatewayTs - +sourceTs);
+  <span class="k">const</span> quality   = skewMs &gt; SKEW_LIMIT_MS
+      ? Quality.UNCERTAIN            <span class="c">// saat kayması → kaliteyi düşür, veriyi atma</span>
+      : (raw.quality ?? Quality.GOOD);
+
+  <span class="k">return</span> {
+    pointId: point.id, value: normalized, quality,
+    qualitySubStatus: skewMs &gt; SKEW_LIMIT_MS ? <span class="s">'ClockSkew'</span> : <span class="k">null</span>,
+    sourceTimestamp: sourceTs, gatewayTimestamp: gatewayTs,
+    serverTimestamp: <span class="k">new</span> Date(), isHistorical: <span class="k">false</span>,
+    ingestId: sha256(`${point.id}|${sourceTs.toISOString()}|${String(raw.rawValue)}`),
+  };
+}</code></pre>
+
+<div class="box ok">
+<b class="t">Bu mimarinin kazandırdığı</b>
+<p>Yeni bir protokol eklemek = <code>TelemetryAdapter</code> arayüzünü uygulayan tek bir dosya yazmak. <code>canonicalize()</code>, kalite mantığı, idempotency, depolama, alarm motoru, dashboard, AI — <b>hiçbiri değişmez.</b> "Evrensel dönüştürücü" tam olarak budur: protokol çeşitliliğinin durduğu ve tek tipliliğin başladığı sınır.</p>
+</div>
+
+<h3 id="p7f">7.6 — Mapping DSL Seçimi</h3>
+
+<p>Kiracının UI'dan düzenleyebileceği, tag başına dönüşüm ifadesi için hangi dil?</p>
+
+<table>
+<thead><tr><th style="width:16%">DSL</th><th style="width:12%">npm/hafta</th><th style="width:16%">Tarz</th><th>Karar</th></tr></thead>
+<tbody>
+<tr><td><b>JSONata</b></td><td>~1.4M</td><td>Yol + fonksiyonel, JS sözdizimi</td><td><span class="pill p-ok">SEÇ</span> Dönüşüm için tasarlanmış (sadece sorgu değil). Saf JS kütüphanesi, native bağımlılık yok. JS'e benzer sözdizimi, teknik olmayan kiracı yöneticisinin canlı önizlemeli bir UI'da öğrenmesini kolaylaştırır.</td></tr>
+<tr><td>JMESPath</td><td>~7.9M</td><td>Yol + sorgu (AWS CLI)</td><td>Çıkarma için iyi, <b>yeniden şekillendirme için zayıf</b>. Birim dönüşümü + koşullu mantık gereken tag dönüşümleri için tek başına yetmez.</td></tr>
+<tr><td>jq</td><td>Düşük</td><td>CLI-öncelikli, terse</td><td>Güçlü ama sözdizimi son kullanıcı UI'ı için kötü. Dahili hata ayıklama aracı olarak tut.</td></tr>
+<tr><td>Bloblang (Benthos)</td><td>—</td><td>Go binary içinde</td><td>Mükemmel <b>referans tasarım</b> (method chaining, güvenli coalescing) — sözdizimi fikirlerini çal. Ama <code>npm install</code> edilemez; Benthos'u sidecar çalıştırmayı gerektirir.</td></tr>
+<tr><td>Jsonnet / CUE / JSLT / DBT</td><td>—</td><td>Config / JVM / batch SQL</td><td><span class="pill p-no">Yanlış problem</span> Konfigürasyon üretimi, JVM, ya da batch warehouse dönüşümü. Akan telemetri değeri dönüştürme ile ilgisiz.</td></tr>
+</tbody>
+</table>
+
+<pre><code><span class="c">// MeasurementPoint.mappingExpr — gerçek dünya örnekleri (JSONata)</span>
+
+<span class="c">// Basit ölçek + offset (Modbus int16 → °C)</span>
+<span class="s">"v * 0.1 - 40"</span>
+
+<span class="c">// Bit açma: durum kelimesinin 3. biti = "yağ basıncı düşük" alarmı</span>
+<span class="s">"($floor(v / 8) % 2) = 1"</span>
+
+<span class="c">// Koşullu kalite: sensör aralık dışıysa değeri geçersiz say</span>
+<span class="s">"v &lt; -50 or v &gt; 250 ? null : v"</span>
+
+<span class="c">// Birleşik: J1939 SPN çözümü + birim (kPa → bar)</span>
+<span class="s">"(v * 4) / 100"</span>
+
+<span class="c">// Toplam sayaç taşması (16-bit çalışma saati sayacı wrap-around)</span>
+<span class="s">"v &lt; $prev ? v + 65536 : v"</span></code></pre>
+
+<h3 id="p7g">7.7 — AI Destekli Tag Eşleme (Neryth'in farkı)</h3>
+
+<p>Bir tesisi devreye alırken en çok zaman yiyen iş: <b>200–2000 ham tag'i anlamlı ölçüm noktalarına elle eşlemek.</b> Neryth'te bunu hızlandıracak altyapı zaten var.</p>
+
+<div class="flow"><pre>
+  Adaptör.discover()  →  [ { rawTag: "%MW120",
+                             meta: { plcComment: "Kuhlwasser Temp Zyl 3",
+                                     unitHint: "0.1 °C", opcDisplayName: null } }, ... ]
+                                        │
+                                        ▼
+              embed( rawTag + meta )  ·  text-embedding-3-small (1536-dim)
+                                        │
+                                        ▼
+        pgvector  ⟵  kanonik örnek kütüphanesi (ISO 14224 + HA device_class'tan tohumlu)
+        cosine similarity ANN                 + facilityId filtresi (izolasyon!)
+                                        │
+                                        ▼
+     ÖNERİ: canonicalName="engine.coolant.temperature"  measurementClass=TEMPERATURE
+            canonicalUnit="Cel"  scaling.factor=0.1     güven=0.87
+                                        │
+                                        ▼
+             ⚠  İNSAN ONAYI ZORUNLU  —  otomatik bağlama YOK
+</pre></div>
+
+<div class="box bad">
+<b class="t">Katı kural — bunu ihlal etme</b>
+<p><b>AI önerisi asla otomatik olarak bağlanmaz.</b> Yanlış eşlenmiş bir tag, yanlış bakım tetikleyicisi üretir; bu bir <b>ship-blocker</b>'dır. Akış: AI önerir → teknisyen/mühendis onaylar → bağlanır. Ayrıca güven skoru eşiğin altındaysa öneri hiç gösterilmez, "elle eşle" akışına düşer.</p>
+<p style="margin-top:9px">Ek olarak: embedding sorgusu <b>mutlaka</b> <code>companyId</code> + <code>facilityId</code> ile filtrelenmeli. Tesisler arası tag sızıntısı CLAUDE.md'ye göre ship-blocker. A3 (cybersec) incelemesi zorunlu.</p>
+</div>
+
+<h3 id="p7h">7.8 — Tuzaklar (Sahada Seni Yakacak 10 Şey)</h3>
+
+<table>
+<thead><tr><th style="width:5%">#</th><th style="width:26%">Tuzak</th><th>Ne yapmalı</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><b>Modbus float32 kelime sırası</b></td><td>2 register'a yayılan 32-bit float'ın <b>4 olası sırası</b> var (ABCD/BADC/CDAB/DCBA) ve <b>standart yok</b>. Cihaz başına yapılandırılabilir olmalı, <b>varsayılanı boş bırak ve yüksek sesle hata ver</b> — sessizce yanlış okuma en kötü senaryo.</td></tr>
+<tr><td>2</td><td><b>int16 işaretli/işaretsiz belirsizliği</b></td><td>Üretici dokümanı olmadan ayırt edilemez. <code>signed: boolean</code> alanını <b>açıkça sakla, asla çıkarım yapma.</b></td></tr>
+<tr><td>3</td><td><b>Ölçekleme/deadband sırası</b></td><td>Scaling <b>önce</b>, deadband <b>sonra</b>. Ham sayım üzerinde deadband uygulamak, mühendislik birimi üzerinde uygulamaktan tamamen farklı eşikler verir.</td></tr>
+<tr><td>4</td><td><b>Bit-paketli durum kelimeleri</b></td><td>Tek bir register 8 boolean alarm bayrağı taşıyabilir. Bunları tek satıra tıkıştırma — <code>bitOffset</code> alanlı <b>alt MeasurementPoint</b> olarak modelle.</td></tr>
+<tr><td>5</td><td><b>Tek zaman damgasına indirgeme</b></td><td>source / gateway / server üçünü ayrı sakla. Büyük fark = veri kalitesi alarmı. 2010 öncesi ekipmanda <code>sourceTimestamp</code>'e güvenme, <code>gatewayTimestamp</code>'i tercih et.</td></tr>
+<tr><td>6</td><td><b>NTP eksikliği</b></td><td>Her gateway/edge toplayıcıda NTP <b>pazarlık konusu değil.</b> 1998–2024 karışık filoda ucuz PLC/RTU saatleri ciddi kayar.</td></tr>
+<tr><td>7</td><td><b>Ham akışı atmak</b></td><td>Deadband <em>depolamadan önce</em> çalışır ama <b>ham, filtrelenmemiş akışı kısa TTL'li bir tamponda tut.</b> Atılan noktalar geri getirilemez — yeni bir alarm eşiği tanımladığında geçmişe uygulayamazsın.</td></tr>
+<tr><td>8</td><td><b>LTTB'yi historian'da kullanmak</b></td><td>LTTB <b>sadece ekran downsampling</b>'i içindir. Kalıcı historian'da kullanma — görsel öneme göre nokta atar, mühendislik önemine göre değil; MTBF ve çalışma saati toplamlarını <b>bozar.</b></td></tr>
+<tr><td>9</td><td><b>Sıra dışı/geç gelen veri</b></td><td>Store-and-forward yüzünden kaçınılmaz. Yazma yolu <b>append-safe ve sıra bağımsız</b> olmalı. "Son eklenen kazanır" mantığına <b>asla</b> güvenme — sorgu zamanında <code>sourceTimestamp</code>'e göre sırala.</td></tr>
+<tr><td>10</td><td><b>Çift yazım (idempotency)</b></td><td>Deterministik <code>ingestId</code> = <code>sha256(pointId|sourceTs|rawValue)</code>. Redis <code>SET NX</code> + TTL ile hızlı dedup, Postgres'te <code>ON CONFLICT DO NOTHING</code> ile kesin garanti. V7.2'deki sertleştirilmiş upsert handler deseniyle aynı disiplin.</td></tr>
+</tbody>
+</table>
+
+<div class="box">
+<b class="t">İncelenmesi gereken referans implementasyonlar</b>
+<ul>
+<li><b><code>united-manufacturing-hub</code> (UMH)</b> — bu problemin açık kaynak en yakın muadili. ISA-95'i MQTT topic'lerine açıkça bindiriyor, <code>benthos-umh</code> sertleştirilmiş bir OPC UA→UNS connector'ı, ve "Data Contract" konsepti tam olarak Neryth'in çözdüğü şey. <b>Benthos'u OT tarafı sidecar olarak denemeye değer</b> — OPC UA/Modbus polling makinesini Node'da sıfırdan yazmaktan kurtarır.</li>
+<li><b>ThingsBoard uplink converter</b> — "ham payload → kanonik cihaz modeli" JS converter deseninin en temiz örneği; Node/TS mapping UI'ına doğrudan taşınabilir.</li>
+<li><b>Home Assistant entity modeli</b> — <code>device_class</code> + <code>unit_of_measurement</code> + <code>state_class</code>. Pragmatik evrensel normalizasyonun en iyi örneği; neredeyse birebir kopyalanabilir.</li>
+<li><b>Signal K specification</b> — delta formatı (<code>path</code>, <code>source</code>, <code>timestamp</code>, <code>value</code>) Reading modelinin tam şekli.</li>
+<li><b>DNV <code>vista-sdk</code></b> — ISO 19848 LocalID üretimi; Maritime tag adlandırma kuralının hazır şablonu.</li>
+</ul>
+</div>
+
+<h2 id="p8"><span class="n">08</span>Hedef Mimari</h2>
+
+<div class="flow"><pre>
+  SAHA (OT)                    EDGE                      BULUT (Neryth)
+──────────────────────────────────────────────────────────────────────────────────
+
+┌──────────────┐
+│ Eski makine  │─CT kelepçesi─┐
+│ (ağ portu ✗) │              │
+└──────────────┘              │
+┌──────────────┐   LoRaWAN    │      ┌─────────────────────┐
+│ Titreşim/temp│──────────────┼─────▶│  NERYTH EDGE AGENT  │
+│ sensörü      │              │      │  (Node.js 22)       │
+└──────────────┘              │      │                     │
+┌──────────────┐  Modbus TCP  │      │  ┌───────────────┐  │
+│ PLC / VFD    │──────────────┼─────▶│  │ Adaptörler    │  │
+│ (502)        │              │      │  │ modbus-serial │  │
+└──────────────┘              │      │  │ node-opcua    │  │
+┌──────────────┐  OPC UA 4840 │      │  │ canboatjs     │  │        ┌────────────────┐
+│ S7-1500 /    │──────────────┴─────▶│  │ signalk       │  │  MQTT  │ MQTT Broker    │
+│ Beckhoff     │                     │  └───────────────┘  │  QoS1  │ (Mosquitto)    │
+└──────────────┘                     │  ┌───────────────┐  │───TLS─▶│ + device token │
+┌──────────────┐  NMEA2000/CAN       │  │ canonicalize()│  │  8883  └───────┬────────┘
+│ Marine dizel │────────────────────▶│  └───────────────┘  │                │
+│ + Signal K   │                     │  ┌───────────────┐  │                ▼
+└──────────────┘                     │  │ SQLite buffer │  │      ┌──────────────────┐
+                                     │  │ store&forward │  │      │ Ingest Service   │
+   ⚠ TEK YÖNÜ: dışa doğru            │  └───────────────┘  │      │ (Express)        │
+   ⚠ Salt okunur (fn code 03/04)     └─────────────────────┘      │ · auth/tenant    │
+                                                                  │ · idempotency    │
+┌──────────────┐                                                  │ · rate limit     │
+│ Müşteri      │      ── Tier 1: doğrudan REST/MQTT ingest ──────▶│ · şema doğrulama │
+│ SCADA/Ignition│        (hiç edge agent gerekmez)                 └────────┬─────────┘
+└──────────────┘                                                           │
+┌──────────────┐                                                     BullMQ │ (Redis)
+│ OEM telematik│      ── Tier 1: AEMP/ISO 15143-3 REST poll ───────▶       ▼
+│ Cat/Komatsu  │                                                  ┌──────────────────┐
+└──────────────┘                                                  │ PostgreSQL 16    │
+                                                                  │ + TimescaleDB    │
+                                                                  │ + pgvector       │
+                                                                  │                  │
+                                                                  │ Reading(hyper)   │
+                                                                  │ reading_hourly   │
+                                                                  │ MeasurementPoint │
+                                                                  │ Asset            │
+                                                                  └────────┬─────────┘
+                                                                           │
+                            ┌──────────────────────────────────────────────┤
+                            ▼                    ▼                         ▼
+                  ┌──────────────────┐ ┌──────────────────┐ ┌────────────────────┐
+                  │ Kural Motoru     │ │ Predictive AI    │ │ Mapping Studio     │
+                  │ (BullMQ worker)  │ │ (ISO 13374 hattı)│ │ + AI tag eşleme    │
+                  │ · baseline gate  │ │ · ISO 10816 eşik │ │ (pgvector+OpenAI)  │
+                  │ · warning/crit   │ │ · trend/anomali  │ └────────────────────┘
+                  │ · debounce 60-120s│ └────────┬─────────┘
+                  │ · ISA-18.2 flood │          │
+                  └────────┬─────────┘          │
+                           └──────────┬─────────┘
+                                      ▼
+                        ┌───────────────────────────┐
+                        │  MEVCUT NERYTH ÇEKİRDEĞİ  │
+                        │  Work Order · PM · SLA    │
+                        │  Running Hours · BOM      │
+                        └───────────────────────────┘
+</pre></div>
+
+<h3>Katman sorumlulukları</h3>
+<table>
+<thead><tr><th style="width:20%">Katman</th><th style="width:24%">Teknoloji</th><th>Sorumluluk</th></tr></thead>
+<tbody>
+<tr><td>Edge Agent</td><td>Node.js 22, <code>modbus-serial</code>, <code>node-opcua</code>, <code>canboatjs</code>, <code>mqtt.js</code>, SQLite</td><td>Protokol okuma, kanonikleştirme, offline tampon, TLS ile dışa itme. <b>Asla yazma yapmaz</b> (v1).</td></tr>
+<tr><td>Taşıma</td><td>Mosquitto (MQTT 8883, QoS 1) + REST fallback</td><td>Store-and-forward, cihaz kimlik doğrulama, TLS. Kafka/NATS <b>yok</b> — v1'de gereksiz.</td></tr>
+<tr><td>Ingest</td><td>Express + BullMQ (Redis)</td><td>Kimlik/tenant çözümleme, şema doğrulama, idempotency, hız sınırı, kuyruğa alma.</td></tr>
+<tr><td>Depolama</td><td>PostgreSQL 16 + TimescaleDB + pgvector</td><td>Hypertable ham veri, continuous aggregate rollup, sıkıştırma, saklama politikası, RLS.</td></tr>
+<tr><td>Kural motoru</td><td>BullMQ worker</td><td>Baseline kapısı, eşik değerlendirme, debounce, alarm flood koruması, WO tetikleme.</td></tr>
+<tr><td>Predictive</td><td>OpenAI + pgvector, ISO 13374 hattı</td><td>Rollup okur (ham veri değil), sağlık skoru, trend, anomali açıklama.</td></tr>
+</tbody>
+</table>
+
+<h2 id="p9"><span class="n">09</span>Yazılım Stack Kararı — Ne Kur, Ne Kurma</h2>
+
+<h3>Önerilen stack</h3>
+<table>
+<thead><tr><th style="width:20%">Bileşen</th><th style="width:22%">Seçim</th><th style="width:12%">Lisans</th><th>Gerekçe</th></tr></thead>
+<tbody>
+<tr><td>OPC UA istemci</td><td><code>node-opcua</code></td><td><span class="pill p-ok">MIT</span></td><td>1.600+ yıldız, 12+ yıl, ~%97 test kapsamı, 2 haftada bir sürüm, Sterfive ticari destek. <b>TypeScript — backend ile aynı dil.</b></td></tr>
+<tr><td>Modbus istemci</td><td><code>modbus-serial</code></td><td><span class="pill p-ok">MIT</span></td><td><code>jsmodbus</code> yerine bunu seç — daha aktif bakım (4 ay önce güncellendi vs 2 yıl), 15.6k haftalık indirme, serialport opsiyonel.</td></tr>
+<tr><td>NMEA 2000</td><td><code>canboatjs</code></td><td><span class="pill p-ok">Apache-2.0</span></td><td>Node-native PGN çözücü, Signal K'nın kullandığı. (Eski metadatada GPLv3 referansı var — <b>bayat/yanlış</b>, gerçek lisans Apache-2.0.)</td></tr>
+<tr><td>Maritime normalizasyon</td><td>Signal K server</td><td><span class="pill p-ok">Apache-2.0</span></td><td><b>Node.js.</b> Gemide Pi sınıfı donanımda çalışır. NMEA0183/2000/Signal K çoklayıcı. Edge agent'ın maritime beyni olarak gömülebilir veya WebSocket/REST API'sinden tüketilebilir.</td></tr>
+<tr><td>MQTT broker</td><td>Mosquitto (veya NanoMQ edge'de)</td><td><span class="pill p-ok">EPL/EDL</span></td><td>Sıkıcı, sağlam, düşük risk. Sparkplug'ı broker'da çözmeye gerek yok — Node ingest servisinde kendimiz çözeriz.</td></tr>
+<tr><td>MQTT istemci</td><td><code>mqtt.js</code></td><td><span class="pill p-ok">MIT</span></td><td>Node ekosisteminin standardı. Kalıcı oturum + QoS 1 + disk kuyruğu ile store-and-forward.</td></tr>
+<tr><td>Zaman serisi</td><td>TimescaleDB (Postgres eklentisi)</td><td><span class="pill p-mid">Apache-2.0 + TSL</span></td><td>Yeni veritabanı yok, yeni ops yok, yeni tenant izolasyon yüzeyi yok. <b>Tek en yüksek kaldıraçlı karar.</b> Ölçek: 20× insert, %90–95 sıkıştırma.</td></tr>
+<tr><td>Kuyruk</td><td>Redis + BullMQ (mevcut)</td><td><span class="pill p-ok">Mevcut</span></td><td>Zaten stack'te. Kafka/Redpanda/NATS v1'de gereksiz operasyonel yük.</td></tr>
+<tr><td>Mapping DSL</td><td>JSONata</td><td><span class="pill p-ok">MIT</span></td><td>Saf JS, native bağımlılık yok, dönüşüm için tasarlanmış, ~1.4M haftalık indirme.</td></tr>
+<tr><td>Birim</td><td>UCUM (<code>@lhncbc/ucum-lhc</code>)</td><td><span class="pill p-ok">Açık</span></td><td>HL7 FHIR seviyesi olgunluk. QUDT sadece offline seed verisi olarak.</td></tr>
+<tr><td>Edge orkestrasyon<br><span class="tag">opsiyonel</span></td><td>Node-RED</td><td><span class="pill p-ok">Apache-2.0</span></td><td>~23.2k yıldız, OpenJS Foundation. Karmaşık saha senaryolarında görsel akış editörü müşteri entegratörüne kolaylık sağlar. Zorunlu değil.</td></tr>
+</tbody>
+</table>
+
+<h3 class="tag" style="font-size:18.5px;color:#fff;font-family:inherit">Yapma listesi</h3>
+
+<div class="box bad">
+<b class="t">1 — v1 için Kafka/Redpanda ölçeğinde streaming backbone kurma</b>
+<p>CMMS telemetri hacimlerinde (onlarca-yüzlerce tesis/gemi, milyonlarca cihaz değil) bu saf operasyonel yük, sıfır getiri. Redis + BullMQ zaten yeterli.</p>
+</div>
+
+<div class="box bad">
+<b class="t">2 — InfluxDB / QuestDB / ClickHouse / VictoriaMetrics'i birincil telemetri deposu yapma</b>
+<p>Her biri = ikinci bir veritabanı = kendi tenant izolasyon modeli = CLAUDE.md ihlali. TimescaleDB bunu tamamen ortadan kaldırıyor. (ClickHouse ileride <em>ayrı bir analitik/RAG feature store</em> olarak düşünülebilir — ama v1 ingest yolu için değil.)</p>
+</div>
+
+<div class="box bad">
+<b class="t">3 — ThingsBoard / Eclipse Ditto / FIWARE üzerine inşa etme</b>
+<p>Bunlar kendi auth'u, kendi çok-kiracılılığı, kendi UI'ı olan <b>rakip tam-yığın IoT platformları.</b> Birini entegre etmek onunla <em>savaşmak</em> demek, ondan <em>faydalanmak</em> değil. ThingsBoard sadece kural motoru UX deseni için referans olarak incelenebilir.</p>
+</div>
+
+<div class="box warn">
+<b class="t">4 — EMQX ve Redpanda'yı "sadece açık kaynak" sanma</b>
+<p>İkisi de 2024–2025'te <b>Business Source License</b>'a geçti. BSL, AGPL/SSPL gibi copyleft <em>değil</em> (Neryth'i açık kaynak yapmaya zorlamaz), ama: (a) bazı özellikler rekabet etmeyen dahili kullanımla sınırlı, (b) lisans tekrar değişebilir, (c) <b>saf Apache-2.0 son EMQX sürümü (5.8) 28 Şubat 2026'da EOL.</b> Bağımlılık kurmadan önce açık hukuki/ticari onay al.</p>
+</div>
+
+<div class="box warn">
+<b class="t">5 — TimescaleDB TSL lisansını varsayımla geçme</b>
+<p>Temel hypertable Apache-2.0, ama <b>sıkıştırma ve hypercore gibi ileri özellikler Tiger Data License (TSL)</b> altında — kaynak açık, OSI onaylı değil, self-host için ücretsiz. Genel konsensüs "kendi ürünün içinde self-host sorun değil, TimescaleDB'yi rakip DBaaS olarak sunmak yasak" yönünde — ama Neryth'in çok-kiracılı SaaS + SSH tünel mimarisi için <b>belgelenmiş bir onay</b> al (<code>tigerdata.com/legal/licenses</code>). Şirket Haziran 2025'te Timescale → <b>Tiger Data</b> olarak yeniden adlandı.</p>
+</div>
+
+<div class="box bad">
+<b class="t">6 — Ölü/uyumsuz teknolojiler</b>
+<p><b>Google Cloud IoT Core:</b> Ağustos 2023'te emekli, halefi yok — hiç değerlendirme. <b>FreeOpcUa / python-opcua:</b> bakımsız, deprecated (ve zaten Python — Neryth Node). <b>Apache PLC4X:</b> ASF projesi, sağlam, ama ~1.5k yıldız ve JVM/ayrı Go binary getiriyor; sadece <code>node-opcua</code>/<code>modbus-serial</code>'in gerçekten ulaşamadığı bir protokol (ham S7 gibi) gerekirse başvur. <b>Kepware:</b> PTC bölünmesi ~1 Nis 2026'da kapanacak — sahiplik/yol haritası belirsizken sözleşme imzalama.</p>
+</div>
+
+<h3>Rakipler bunu nasıl yapıyor</h3>
+<table>
+<thead><tr><th style="width:20%">Rakip</th><th>Yaklaşım</th></tr></thead>
+<tbody>
+<tr><td><b>MaintainX × Inductive Automation</b><br><span class="tag">16 Eyl 2025</span></td><td><b>Kopyalanacak desen.</b> Özel bir "MaintainX Ignition Modülü" — herhangi bir Ignition SCADA/edge gateway'i ekipman verisini (çalışma süresi, arıza kodu, sensör okuması) doğrudan MaintainX'e itiyor, MaintainX yapılandırılabilir koşullardan otomatik WO üretiyor. <b>MaintainX tek bir PLC sürücüsü yazmadı</b> — OT katmanı işini müşterinin mevcut SCADA yatırımına yaptırıp temiz bir ingest sözleşmesi tanımladı.</td></tr>
+<tr><td>Fiix (Rockwell)</td><td>"OT integrations" sayfası: PLC, HMI, switch, sensör, MES/DCS/SCADA'ya bağlanan açık API; kullanım/koşul eşiklerinde otomatik WO.</td></tr>
+<tr><td>Limble</td><td>IoT sensör entegrasyonu <b>Enterprise plana kilitli</b> (özel teklif). Monnit ile ortaklık ama tescilli donanım zorunlu değil.</td></tr>
+<tr><td>Fracttal (Brightly/Siemens)</td><td>Fracttal Sense: açıkça <b>MQTT + API</b> tabanlı sensör alımı (titreşim, sıcaklık, enerji sayacı). <b>MQTT'nin CMMS sektöründe fiilî standart taşıma olduğunu doğruluyor.</b></td></tr>
+<tr><td>IBM Maximo Application Suite</td><td>En sofistike referans mimari: <b>Monitor</b> (gerçek zamanlı alım + anomali) → <b>Health</b> (sağlık skoru) → <b>Predict</b> (arıza olasılığı / kalan ömür) → <b>Manage</b> (iş emri). Bu <em>ingest → skorla → tahmin et → aksiyona çevir</em> katmanlaması Neryth için doğru zihinsel model — implementasyonu kurumsal-ağır ve pahalı olsa da.</td></tr>
+</tbody>
+</table>
+
+<h2 id="p10"><span class="n">10</span>Acı Gerçekler — Projeyi Öldüren Şeyler</h2>
+
+<p>Bu bölüm kötü bir mimari bahis yapmayı önlemek için var. Bulgular ağırlıklı olarak pratisyen forumları, ISA/ISO standartları ve bağımsız araştırmadan; satıcı pazarlamasından ayıklanmış.</p>
+
+<h3>10.1 — Pilot cehennemi (pilot purgatory)</h3>
+<p>En çok atıf alan başarısızlık modu. McKinsey: <b>IoT üzerinde çalışan şirketlerin %84'ü pilot aşamasında takılı, %28'i 2+ yıldır.</b> IoT ürünlerinin <b>%74'ü</b> pazara ulaşmadan ölüyor. Nedenler teknolojik değil örgütsel: silolu mimariler, tek dar kullanım senaryosuna göre tasarlanmış ve genellenemeyen pilotlar, IT/OT/operasyon hizasızlığı.</p>
+
+<div class="box warn">
+<b class="t">"%70 dijital dönüşüm başarısız" istatistiğini kullanma</b>
+<p>Bu rakam sürekli yanlış aktarılıyor. BCG 2020: dönüşümlerin %70'i "hedeflerinin altında kalıyor" — <b>ama içinde %30 tam başarı, %44 kısmi başarı, sadece %26 neredeyse hiçbir şey üretmedi.</b> "%70 başarısız"dan çok daha az dramatik. Deloitte 2022 imalata özel çalışması ayrı olarak legacy sistem kaynaklı <b>%75 başarısızlık</b> bildiriyor. Neryth pazarlamasında bu cümleyi kullanırsan sorgulandığında savunamazsın.</p>
+</div>
+
+<h3>10.2 — Alarm yorgunluğu — 1 numaralı ürün riski</h3>
+<p>Araştırmadaki en tutarlı ve en eyleme dönüştürülebilir bulgu. Mekanizma: <em>"Temel koşul izleme sapmaları işaretler ama açıklamaz, dolayısıyla her uyarı küçük bir soruşturmaya dönüşür"</em> → ekip uyarılara güvenmeyi bırakır → sistem terk edilir.</p>
+
+<table>
+<thead><tr><th style="width:32%">Bulgu</th><th>Ürün karşılığı</th></tr></thead>
+<tbody>
+<tr><td>Baseline verisi toplanmadan ayarlanan eşikler aşırı yanlış pozitif üretir — "bakım ekibinin güvenini kaybetmenin en hızlı yolu"</td><td><b>2–4 hafta zorunlu baseline periyodu.</b> <code>baselineCompletedAt</code> null iken alarm motoru sessiz. Şemaya gömülü (bkz. 7.3).</td></tr>
+<tr><td>Çok hassas eşik → teknisyen görmezden gelir; çok gevşek eşik → sensörün kurulma sebebi olan olayı kaçırır</td><td><b>İki seviyeli eşik</b> (warning / critical) varsayılan olarak zorunlu, tek eşik seçeneği yok.</td></tr>
+<tr><td>Anlık sıçramalar yanlış alarm üretiyor</td><td><b>60–120 saniye time-hold debounce</b> — eşik bu süre boyunca aşılı kalmadıkça alarm üretme.</td></tr>
+<tr><td>ISA-18.2: "alarm flood" = 10 dakikada 10+ alarm. Rasyonalizasyon tipik olarak mevcut alarm veritabanının <b>%30–60'ını eliyor</b>. Bir tesis 200+ alarm/saat'ten &lt;10 alarm/saat'e indi.</td><td><b>Otomatik flood koruması:</b> 10 dk'da 10+ alarm tetiklenirse toplu bir "sistem olayı" WO'suna grupla, ayrı ayrı bildirim gönderme.</td></tr>
+<tr><td>Bozuk/erratik sensör okumaları yanlış WO üretiyor</td><td><b>Veri doğrulama katmanı:</b> quality != GOOD olan okumalar alarm değerlendirmesine girmez; çevrimdışı sensör ayrı bir "sensör bakımı" akışı tetikler, ekipman alarmı değil.</td></tr>
+</tbody>
+</table>
+
+<h3>10.3 — Veri kalitesi ve "iyi işleyen tesis" paradoksu</h3>
+<p>Kestirimci bakım projelerinin en çok tekrarlanan somut başarısızlık sebebi "çöp girer, çöp çıkar". Ama altı çizilmeyen bir alt vaka var: <b>tarihsel olarak iyi önleyici bakım yapmış tesislerin eğitilecek arıza geçmişi neredeyse yoktur.</b> İyi yönetilen bir tesise PdM sistemi koymak, gerçek anomali temeli olmadığı için aylarca sadece "normal"i öğrenmekle geçer. Bu, satış konuşmasında beklenti yönetimi gerektirir.</p>
+
+<h3>10.4 — UNS / Sparkplug B: gerçek mi hype mı?</h3>
+<p><b>Konsensüs:</b> teknoloji kolay kısım. Zor kısım yönetişim, veri sahipliği ve IT/OT/operasyonun ortak semantik model üzerinde anlaşması. UNS satan firmalar bile bunu peşinen kabul ediyor: <em>"Unified Namespace tek başına kötü veri kalitesini veya belirsiz gereksinimleri düzeltmez."</em></p>
+<div class="q">
+"Sparkplug'ın gösterdiği tek yönlü ok bir tasarım kısıtı — PLC'ler genellikle MQTT mesajı alıp atomik işleyemez. UNS bir araçtır, amaç değil; MES'in yerini alamaz."
+<cite>Angelo Hulshout — üretimde UNS kuran sistem mimarı, Medium</cite>
+</div>
+<p><b>Somut Sparkplug dezavantajları:</b> yalnızca QoS 0 (teslimat garantisi yok — ağ hıçkırırsa veri sessizce kaybolur); veri modeli katmanında şema yok; küçük dağıtımlar için öğrenme eğrisi/ek yük getiriyi geçiyor. <b>Neryth için sonuç:</b> "Sparkplug veri modellemeyi çözer" varsayımıyla mimari kurma. Harmonizasyon/semantik katmanı <b>ayrı, ciddi bir iş kalemi</b> olarak bütçele — zaten Bölüm 7 tam olarak bu.</p>
+
+<h3>10.5 — Titreşim analizi: ne gerçek, ne yılan yağı</h3>
+<table>
+<thead><tr><th style="width:44%"><span class="pill p-ok">Gerçek</span> Standart temelli</th><th><span class="pill p-no">Abartı</span> Dikkatli ol</th></tr></thead>
+<tbody>
+<tr><td>ISO 10816-3 / 20816-3 geniş bant RMS titreşim hızı eşikleri (10–1000 Hz). Rijit temelde orta boy makine: <b>&lt;2.8 mm/s kabul (Zone B), 2.8–4.5 (Zone C), &gt;4.5 hasar bölgesi.</b> Onlarca yıllık, standartlaşmış, tartışmasız.</td><td>Genel "AI anomali tespiti"nin analist seviyesi arıza teşhisinin yerini alması. Hakemli literatür bile uyarıyor: RMS/kurtosis gibi genel özellikler <b>"sadece arıza varlığını gösterir, tipini veya konumunu göstermez."</b></td></tr>
+<tr><td>Spektral analiz ile arıza tipi teşhisi: rulman kusur frekansı, dişli kavrama, hizasızlık (2× dönüş hızı), dengesizlik (1× dönüş hızı).</td><td>Düşük örnekleme hızlı anomali tespiti "belirli bir boyutun üzerindeki arızaları tespit edebilir ama küçük ölçekli arızaları kaçırabilir."</td></tr>
+<tr><td colspan="2"><b>Kritik nüans:</b> <em>"Bir makine ISO 10816'ya göre kabul edilebilir titreşim sergileyip yine de arızalı bir bileşene sahip olabilir."</em> Eşik tek bir sayı verir — tarama tetikleyicisidir, teşhis değil.</td></tr>
+</tbody>
+</table>
+<div class="box ok">
+<b class="t">Dürüst konumlandırma cümlesi</b>
+<p><b>"Neryth'in AI'ı, bir titreşim analistinin bakması gereken şeyi öne çıkarır ve teşhis iş yükünü azaltır."</b> — <em>"Neryth'in AI'ı titreşim analistinin yerini alır"</em> değil. Bu fark, teknik alıcı karşısında kredibiliteni belirler.</p>
+</div>
+
+<h3>10.6 — Denizcilik: bugün veri karaya nasıl çıkıyor?</h3>
+<p><b>Noon report hâlâ temel mekanizma.</b> Geleneksel olarak ikinci kaptan/kaptan tarafından elle hazırlanıp teleks veya e-posta ile gönderiliyor; gemi saatiyle 12:00'de derlenir — pozisyon, mesafe, hız, yakıt tüketimi (HFO/VLSFO/MGO/LNG), hava, kargo, makine sorunları. Başmühendis motor verilerini hazırlar. <b>Dijital noon reporting</b> manuel süreci yer değiştiriyor ama temel kadans (günde bir, elle derlenen) hâlâ norm — sürekli telemetri değil.</p>
+<p>Modern motorlar giderek <b>NMEA 2000 veya SAE J1939 (CAN tabanlı)</b> elektronik arayüz sunuyor; yeni motorlarda boşluk sensör mevcudiyeti değil, <b>karaya bağlantı.</b></p>
+<div class="box warn">
+<b class="t">ISO 19847/19848 olgunlaşıyor, olgun değil</b>
+<p>DNV dokümantasyonu açıkça belirtiyor: <em>"dijital pilot projeleri uyumsuz etiketleme şemaları ve metadata eksikliği gibi zorluklar yaşadı, bu da veri kalitesini düşürdü ve verinin etkin kullanılamamasına yol açtı."</em> Standart var ve DNV sertifikasyon veriyor, ama SDK'lar hâlâ benchmark ediliyor (JSON vs binary kodlama, sıkıştırma). <b>Benimse ama "hazır çözüm" bekleme.</b></p>
+</div>
+
+<div class="box">
+<b class="t">Araştırma boşlukları — dürüstçe</b>
+<p>Şu dört konuda web araştırması yetersiz kaldı; doğrudan pratisyen görüşmesi gerekiyor:</p>
+<ol>
+<li><b>Gerçek retrofit maliyeti</b> — isimli bir mühendisin ağzından, satıcı blogundan değil.</li>
+<li><b>Mürettebatın makine sensörü kurulumuna tutumu</b> — kişisel gözetim kamerası (Safer Seas Act) hakkında veri var ama makine sensörü hakkında hiçbir doğrudan kanıt bulunamadı. "Mürettebat hiçbir şey kurdurmaz" ön kabulü <b>ne doğrulandı ne çürütüldü.</b></li>
+<li><b>Sparkplug B "rebirth storm" gibi operasyonel arıza</b> — spec'te belgelenmiş bir risk deseni, ama şikâyet eden isimli bir mühendis bulunamadı.</li>
+<li><b>Starlink Maritime'ın gemi mühendislik pratiğini gerçekten değiştirdiği</b> — tüm kaynaklar satıcı/pazarlama içeriği. Bağımsız pratisyen teyidi yok.</li>
+</ol>
+<p style="margin-top:9px"><b>Öneri:</b> maritime pilotu başlatmadan önce 2–3 başmühendis / klas kuruluşu temsilcisiyle 30'ar dakikalık görüşme yap. Bu, aylarca yanlış varsayımla kod yazmaktan ucuz.</p>
+</div>
+
+<h2 id="p11"><span class="n">11</span>Yol Haritası — Neryth V8.0 "Telemetry"</h2>
+
+<p>Mevcut V7.2 ajan hiyerarşisi ve kalite kapıları korunur. Her faz sonunda <code>fixer-control</code> (A4) 14 adımlı denetim, son fazda <code>neryth-tester</code> (A5) production gate.</p>
+
+<div class="tl">
+
+<div class="ph">
+<h4>Faz 0 — Karar &amp; Spesifikasyon <span class="dur">1–2 hafta</span></h4>
+<p><b>Ajan:</b> A1 (analyst) → A0 (PM) onayı</p>
+<ul>
+<li>Bu dokümanın 10 kararının Kaan tarafından onaylanması / revize edilmesi</li>
+<li>TimescaleDB TSL lisans onayı (hukuki/ticari sign-off, <code>tigerdata.com/legal/licenses</code>)</li>
+<li>Pilot müşteri seçimi: <b>1 fabrika + 1 mevcut gemi</b> (yeni inşa değil — IACS E26/E27 yükünden kaçın)</li>
+<li>2–3 başmühendis / kontrol mühendisi ile 30 dk keşif görüşmesi (Bölüm 10.6 boşlukları)</li>
+<li>Donanım RFQ: Revolution Pi CM5, Teltonika RUT956, Advantech WISE-2410, Shelly EM</li>
+</ul>
+<p><b>Çıktı:</b> onaylı karar listesi, pilot sözleşmesi, donanım BOM'u.</p>
+</div>
+
+<div class="ph">
+<h4>Faz 1 — Kanonik Model + Depolama <span class="dur">3–4 hafta</span></h4>
+<p><b>Ajan:</b> A2 (fixer) + A1 (spec) → gate A4</p>
+<ul>
+<li><code>Asset</code> genişletme: <code>isa95Level</code>, <code>equipmentClass</code> (ISO 14224 seed), <code>operatingState</code></li>
+<li><code>MeasurementPoint</code> ve <code>Reading</code> Prisma modelleri (bkz. 7.4)</li>
+<li>ISO 14224 taksonomi tohum verisi + Home Assistant tarzı <code>measurementClass</code> sözlüğü</li>
+<li>UCUM birim lookup tablosu (QUDT'tan bir kerelik seed)</li>
+<li><b>Düz Postgres partition + <code>pg_partman</code></b> ile başla — TimescaleDB Faz 5'te</li>
+<li><code>TelemetryRepository</code> servisi + <b>Row Level Security</b> politikaları (tenant/facility izolasyonu)</li>
+</ul>
+<p><b>Çıktı:</b> migration'lar geçmiş, izolasyon testleri yeşil, henüz veri akmıyor.</p>
+</div>
+
+<div class="ph">
+<h4>Faz 2 — Ingest Sözleşmesi (Tier 1) <span class="dur">3 hafta</span></h4>
+<p><b>Ajan:</b> A2 (fixer) + A3 (cybersec) → gate A4 + A5</p>
+<ul>
+<li><b>Device token</b> sistemi: uzun ömürlü, iptal edilebilir, tesise kapsamlı cihaz kimlikleri (JWT'den ayrı)</li>
+<li><code>POST /api/v1/telemetry/ingest</code> — batch REST endpoint, JSON Schema doğrulama, idempotency (<code>ingestId</code>)</li>
+<li>Mosquitto MQTT broker (TLS 8883) + topic sözleşmesi: <code>neryth/{companyId}/{facilityId}/{assetId}/data</code></li>
+<li>Sparkplug B <b>giriş adaptörü</b> (protobuf çözme) — zaten Sparkplug konuşan müşteriler için</li>
+<li>BullMQ ingest worker + Redis dedup (<code>SET NX</code> + TTL)</li>
+<li>Hız sınırlama, kötü payload karantinası, ingest metrikleri</li>
+<li><b>Genel dokümantasyon:</b> "Neryth Telemetry Ingest Contract" — müşteri SCADA/Ignition'ının bağlanabilmesi için</li>
+</ul>
+<p><b>Çıktı:</b> <span class="pill p-ok">İlk gerçek veri akışı.</span> Edge agent olmadan, müşterinin mevcut sistemi veri itebiliyor. Bu MaintainX desenidir ve <b>en hızlı değer teslimidir.</b></p>
+</div>
+
+<div class="ph">
+<h4>Faz 3 — Neryth Edge Agent v1 <span class="dur">5–6 hafta</span></h4>
+<p><b>Ajan:</b> A2 (fixer) + A3 (cybersec) → gate A4 + A5</p>
+<ul>
+<li>Node.js 22 agent, Docker + systemd paketleme, Revolution Pi / Teltonika hedefi</li>
+<li><code>TelemetryAdapter</code> SDK (bkz. 7.5) + <b>Modbus TCP/RTU</b> ve <b>OPC UA</b> adaptörleri</li>
+<li><code>canonicalize()</code> — scaling, wordOrder, signed, deadband (swinging door), UCUM dönüşüm</li>
+<li><b>SQLite store-and-forward</b> tamponu + kronolojik replay + <code>isHistorical</code> işaretleme</li>
+<li>MQTT QoS 1, kalıcı oturum, TLS, sertifika yönetimi</li>
+<li><b>Salt-okunur zorlama:</b> Modbus'ta yalnızca fn code 03/04; OPC UA'da yalnızca Read servisi. Yazma kodu <b>derlemeye dahil değil.</b></li>
+<li>NTP zorunluluğu + saat kayması tespiti → <code>Quality.UNCERTAIN</code></li>
+<li>Agent health/heartbeat → Neryth'te "gateway çevrimdışı" alarmı</li>
+<li>Uzaktan güncelleme mekanizması (OTA) — gemide fiziksel erişim yok</li>
+</ul>
+<p><b>Çıktı:</b> Fabrika pilotunda gerçek PLC'den otomatik çalışma saati + sıcaklık akışı.</p>
+</div>
+
+<div class="ph">
+<h4>Faz 4 — Mapping Studio + AI Tag Eşleme <span class="dur">4 hafta</span></h4>
+<p><b>Ajan:</b> A6 (ux) + A7 (ai) + A2 → gate A4 + A3 güvenlik incelemesi</p>
+<ul>
+<li><b>Keşif UI:</b> <code>adapter.discover()</code> sonuçlarını göster (OPC UA Browse ağacı, Modbus register map import, Signal K path listesi)</li>
+<li><b>Eşleme editörü:</b> ham tag → MeasurementPoint, canlı önizlemeli JSONata ifadesi, birim seçici (UCUM), scaling formu</li>
+<li><b>AI önerisi:</b> pgvector + <code>text-embedding-3-small</code> ile en yakın kanonik örnek eşleştirme, güven skoru (bkz. 7.7)</li>
+<li><b>İnsan onay kapısı</b> — otomatik bağlama yok, güven eşiği altındakiler gösterilmez</li>
+<li>Toplu işlemler: CSV import/export, şablon uygulama (aynı model 20 pompaya)</li>
+<li>Mobil-öncelikli tasarım (A6 standardı) — teknisyen sahada telefonla doğrulayabilmeli</li>
+</ul>
+<p><b>Çıktı:</b> Yeni tesis devreye alma süresi günlerden saatlere iner. <b>Bu, satış demosunun yıldızı.</b></p>
+</div>
+
+<div class="ph">
+<h4>Faz 5 — Kural Motoru + WO Otomasyonu + TimescaleDB <span class="dur">4–5 hafta</span></h4>
+<p><b>Ajan:</b> A2 (fixer) → gate A4 + A5</p>
+<ul>
+<li><b>TimescaleDB migration:</b> <code>Reading</code> → hypertable, sıkıştırma politikası, <code>reading_hourly</code> continuous aggregate, saklama politikası</li>
+<li><b>Baseline motoru:</b> 2–4 hafta veri toplar, istatistiksel taban çizgisi hesaplar, <code>baselineCompletedAt</code> yazar. <b>Bu tarih null iken hiçbir alarm üretilmez.</b></li>
+<li><b>Eşik tanımı:</b> iki seviyeli (warning/critical), ISO 10816 zone'ları titreşim için ön tanımlı</li>
+<li><b>Debounce:</b> 60–120 sn time-hold, yapılandırılabilir</li>
+<li><b>ISA-18.2 flood koruması:</b> 10 dk'da 10+ alarm → tek toplu olay, bireysel bildirim yok</li>
+<li><b>Kalite kapısı:</b> <code>quality != GOOD</code> okumalar alarm değerlendirmesine girmez; sensör arızası ayrı akış</li>
+<li><b>Running Hours otomasyonu:</b> CT akım sinyali → çalışma saati sayacı → PM tetikleyici (mevcut modüle bağlan)</li>
+<li><b>Koşula bağlı WO:</b> eşik aşımı → otomatik iş emri, mevcut SLA/atama akışına düşer</li>
+</ul>
+<p><b>Çıktı:</b> <span class="pill p-ok">Zincir tamamlandı.</span> Sensör → veri → kural → iş emri. Ürün buradan itibaren gerçek.</p>
+</div>
+
+<div class="ph">
+<h4>Faz 6 — Maritime Paketi <span class="dur">4 hafta</span></h4>
+<p><b>Ajan:</b> A2 + A1 → gate A4 + A5</p>
+<ul>
+<li><b>Signal K</b> adaptörü (WebSocket/REST tüketimi) + <b><code>canboatjs</code></b> ile NMEA 2000 PGN çözümleme</li>
+<li>NMEA 0183 seri adaptörü (eski köprü ekipmanı)</li>
+<li><b>ISO 19848 / DNV VIS LocalID</b> adlandırma kuralı — <code>vista-sdk</code> referans alınarak TS portu veya wrapper</li>
+<li>Maritime tag şablon kütüphanesi: ana makine, jeneratör, yardımcı sistemler için ön tanımlı MeasurementPoint setleri</li>
+<li><b>Store-and-forward agresif mod:</b> uydu bant genişliği profiline göre otomatik deadband sıkılaştırma (Starlink varsa gevşet, VSAT'ta sık)</li>
+<li>Noon report entegrasyonu: otomatik telemetriden noon report ön-doldurma (mürettebat sadece onaylar) — <b>mürettebat kabulü için en güçlü argüman: iş yükünü azaltıyor, artırmıyor</b></li>
+<li>Denizcilik donanım varyantı: sertifikalı gateway seçenekleri (Robustel MG460 referansı)</li>
+</ul>
+<p><b>Çıktı:</b> Gemi pilotunda ana makine verisi karada, gerçek zamanlı.</p>
+</div>
+
+<div class="ph">
+<h4>Faz 7 — Predictive Katman (ISO 13374 hattı) <span class="dur">4–5 hafta</span></h4>
+<p><b>Ajan:</b> A7 (ai) + A2 → gate A4 + A3 + A5</p>
+<ul>
+<li><b>ISO 13374 aşamaları</b> olarak yapılandır: DA (veri edinme) → DM (manipülasyon) → SD (durum tespiti) → HA (sağlık değerlendirme) → PA (prognoz) → AG (tavsiye üretimi)</li>
+<li><code>AssetHealth</code> rolling skor tablosu — <b>rollup'tan okur, ham hypertable'dan değil</b></li>
+<li>ISO 10816/20816 zone sınıflandırması (titreşim)</li>
+<li>Trend/eğilim tespiti + anomali sinyali (dürüst konumlandırma — bkz. 10.5)</li>
+<li><b>LLM açıklama katmanı:</b> "Bu alarm neden çıktı?" → RAG ile makine manueli + geçmiş WO'lar + son 30 gün trend → doğal dilde açıklama. <b>Alarm yorgunluğunun panzehiri: her uyarı küçük bir soruşturma olmasın.</b></li>
+<li>Kalan ömür (RUL) tahmini — <b>sadece yeterli arıza geçmişi olan varlıklarda</b>, yoksa gösterme</li>
+</ul>
+<p><b>Çıktı:</b> Neryth'in AI yatırımı telemetri ile birleşiyor — rakiplerin çoğunda olmayan katman.</p>
+</div>
+
+<div class="ph">
+<h4>Faz 8 — Genişleme <span class="dur">devam eden</span></h4>
+<ul>
+<li><b>AEMP / ISO 15143-3 adaptörü</b> — Construction/Agriculture için sıfır donanımlı telemetri (Cat, Komatsu, John Deere, Volvo CE). <b>Bu aslında çok ucuz — Faz 2'den sonra herhangi bir noktada araya sıkıştırılabilir ve en hızlı sektör demosu üretir.</b></li>
+<li>J1939/CAN adaptörü (Transportation)</li>
+<li>BACnet adaptörü (Facility Management)</li>
+<li>DNP3 adaptörü (Energy/Water)</li>
+<li>Veri diyotu / tek yönlü gateway premium dağıtım modu</li>
+</ul>
+</div>
+
+</div>
+
+<div class="box">
+<b class="t">Toplam süre tahmini</b>
+<p><b>Faz 0–5 (çekirdek ürün):</b> ~20–24 hafta. <b>Faz 6 (maritime):</b> +4 hafta. <b>Faz 7 (predictive):</b> +4–5 hafta. Yani <b>ilk satılabilir telemetri özelliği ~5 ayda</b> (Faz 2 sonu ilk veri, Faz 5 sonu tam zincir). Bu, tek geliştirici + ajan hiyerarşisi varsayımıdır; paralel çalışma ile kısalabilir.</p>
+</div>
+
+<div class="box warn">
+<b class="t">Sıralama gerekçesi — neden Tier 1 önce</b>
+<p>Faz 2 (ingest sözleşmesi) Faz 3'ten (edge agent) <b>önce</b> geliyor çünkü: <b>(a)</b> çok daha ucuz, <b>(b)</b> hiç donanım gerektirmiyor, <b>(c)</b> zaten SCADA'sı olan müşteride anında değer üretiyor, <b>(d)</b> edge agent'ın konuşacağı sözleşmeyi zaten tanımlıyor. Edge agent, ingest sözleşmesinin <em>ilk istemcisi</em> olmalı — tersi değil. Aksi hâlde agent'a özel, genelleşmeyen bir API tasarlarsın.</p>
+</div>
+
+<h2 id="p12"><span class="n">12</span>Maliyet Modeli &amp; Fiyatlandırma</h2>
+
+<h3>Pilot maliyeti (1 fabrika + 1 gemi)</h3>
+<table>
+<thead><tr><th style="width:34%">Kalem</th><th style="width:16%">Adet</th><th style="width:18%">Birim</th><th style="width:16%">Toplam</th><th>Not</th></tr></thead>
+<tbody>
+<tr><td colspan="5" style="background:#1a242f;font-weight:650;color:var(--acc2)">FABRİKA PİLOTU</td></tr>
+<tr><td>Edge gateway (Revolution Pi CM5)</td><td>1</td><td>~€350</td><td>~$390</td><td>Tahmin — RFQ gerekli</td></tr>
+<tr><td>CT akım kelepçesi (Shelly EM)</td><td>10 makine</td><td>$120</td><td>$1.200</td><td>Doğrulanmış fiyat</td></tr>
+<tr><td>Titreşim+sıcaklık sensörü (WISE-2410)</td><td>5 kritik varlık</td><td>~$350</td><td>$1.750</td><td>Bölge/varyanta göre $220–500</td></tr>
+<tr><td>LoRaWAN gateway</td><td>1</td><td>~$300</td><td>$300</td><td>Tahmin</td></tr>
+<tr><td>Kurulum + devreye alma işçiliği</td><td>—</td><td>—</td><td><b>~$7.000</b></td><td><b>Donanımın ~2× katı</b> — araştırmadaki en sık atlanan kalem</td></tr>
+<tr><td style="color:var(--acc2)"><b>Fabrika ara toplam</b></td><td colspan="2"></td><td><b>~$10.640</b></td><td></td></tr>
+<tr><td colspan="5" style="background:#1a242f;font-weight:650;color:var(--acc2)">GEMİ PİLOTU (mevcut gemi — yeni inşa değil)</td></tr>
+<tr><td>Denizcilik sertifikalı gateway</td><td>1</td><td>~$1.500</td><td>~$1.500</td><td>IEC 60945 / IACS E10 sertifikalı; genel endüstriyel kutu <b>kullanılamaz</b></td></tr>
+<tr><td>NMEA 2000 tap + CAN arayüzü</td><td>1</td><td>~$300</td><td>$300</td><td></td></tr>
+<tr><td>Titreşim sensörü (ana makine + jeneratör)</td><td>4</td><td>~$350</td><td>$1.400</td><td></td></tr>
+<tr><td>Starlink Maritime (varsa müşteride)</td><td>—</td><td>$250–2.500/ay</td><td>Müşteri</td><td>Zaten varsa maliyet sıfır; yoksa donanım ~$2.500</td></tr>
+<tr><td>Gemi kurulum işçiliği + sörvey koordinasyonu</td><td>—</td><td>—</td><td><b>~$8.000</b></td><td>Gemi işçiliği fabrikadan pahalı; limanda zaman kısıtlı</td></tr>
+<tr><td style="color:var(--acc2)"><b>Gemi ara toplam</b></td><td colspan="2"></td><td><b>~$11.200</b></td><td></td></tr>
+<tr><td colspan="3" style="text-align:right"><b>PİLOT DONANIM+KURULUM TOPLAMI</b></td><td style="color:var(--ok)"><b>~$21.800</b></td><td>Yazılım geliştirme hariç</td></tr>
+</tbody>
+</table>
+
+<div class="box warn">
+<b class="t">Bu tablodaki güven seviyesi</b>
+<p><span class="pill p-ok">Doğrulanmış</span> Shelly EM ($120), Teltonika RUT956 ($247–421), IoTaWatt ($430), WISE-2410 ($220–500), IOT2050 (~$374).<br>
+<span class="pill p-mid">Tahmin</span> Revolution Pi, LoRaWAN gateway, denizcilik gateway, tüm işçilik kalemleri.<br>
+İşçilik rakamları <b>araştırma kaynaklı değil, muhafazakâr planlama varsayımıdır</b> (donanımın ~2×'i). BOM kesinleşmeden RFQ gönder.</p>
+</div>
+
+<h3>Fiyatlandırma — pazar ne ödüyor</h3>
+<table>
+<thead><tr><th style="width:24%">Referans</th><th style="width:24%">Fiyat</th><th>Not</th></tr></thead>
+<tbody>
+<tr><td><b>MachineMetrics</b> — Production Monitoring</td><td><b>$150–250 / makine / ay</b></td><td>En net kamuya açık karşılaştırma noktası</td></tr>
+<tr><td><b>MachineMetrics</b> — Predictive Analytics</td><td><b>$300–450 / makine / ay</b></td><td>Kestirimci katman ~2× prim getiriyor</td></tr>
+<tr><td>Limble</td><td>Enterprise plan (özel teklif)</td><td>IoT entegrasyonu üst pakete kilitli — <b>Neryth de aynısını yapabilir</b></td></tr>
+<tr><td>HighByte Intelligence Hub</td><td>$17.500/yıl'dan başlıyor</td><td>DataOps katmanı (Neryth'in kendi kuracağı şey)</td></tr>
+<tr><td>Litmus Edge</td><td>$1.500/ay'dan + $15–50k/yıl platform</td><td></td></tr>
+<tr><td>Kepware / KEPServerEX</td><td>50 makine için $30–60k/yıl</td><td>Sadece bağlantı katmanı — Neryth bunu <b>dahil</b> ederse ciddi değer önerisi</td></tr>
+<tr><td>ThingsBoard PE</td><td>$4.999 perpetual + $0.30/cihaz/ay</td><td>Ocak 2026 fiyat yapısı</td></tr>
+</tbody>
+</table>
+
+<div class="box ok">
+<b class="t">Fiyatlandırma önerisi</b>
+<p><b>Katmanlı, varlık başına eklenti:</b></p>
+<ul>
+<li><b>Telemetry Connect</b> — Tier 1 ingest (müşteri kendi SCADA'sını bağlar). Tesis başına sabit ücret, düşük giriş bariyeri. Rekabet avantajı: Kepware'e $30–60k/yıl ödemeyen müşteri için bu bedava kaldıraç.</li>
+<li><b>Telemetry Edge</b> — Neryth Edge Agent + adaptörler. <b>$80–150 / varlık / ay</b> (MachineMetrics'in monitoring katmanının altı — CMMS zaten fiyata dahil olduğu için toplam sahip olma maliyeti daha iyi).</li>
+<li><b>Telemetry Predict</b> — kestirimci katman + AI açıklama. <b>+$100–200 / varlık / ay.</b></li>
+</ul>
+<p style="margin-top:9px"><b>Konumlandırma:</b> "MachineMetrics'in izleme katmanı + Fiix'in CMMS'i ayrı ayrı alınır. Neryth ikisini tek üründe verir." Bu, Neryth'in orijinal tezinin ("her şey tek elden") telemetriye doğal uzantısı.</p>
+</div>
+
+<h2 id="p13"><span class="n">13</span>Riskler ve Karar Noktaları</h2>
+
+<table>
+<thead><tr><th style="width:24%">Risk</th><th style="width:9%">Olasılık</th><th style="width:9%">Etki</th><th>Azaltma</th></tr></thead>
+<tbody>
+<tr><td><b>Alarm yorgunluğu ürünü öldürür</b></td><td><span class="pill p-no">Yüksek</span></td><td><span class="pill p-no">Kritik</span></td><td>Baseline kapısı şemaya gömülü, iki seviyeli eşik + debounce + ISA-18.2 flood koruması <b>varsayılan ve kapatılamaz.</b> Faz 5'in kabul kriteri.</td></tr>
+<tr><td><b>Tenant izolasyonu hypertable raw SQL ile delinir</b></td><td><span class="pill p-mid">Orta</span></td><td><span class="pill p-no">Ship-blocker</span></td><td><code>TelemetryRepository</code> tek giriş noktası + Postgres RLS ikinci savunma + A3 (cybersec) ayrı denetim kalemi.</td></tr>
+<tr><td><b>Denizcilik sertifikasyon maliyeti bütçeyi patlatır</b></td><td><span class="pill p-mid">Orta</span></td><td><span class="pill p-mid">Yüksek</span></td><td>Önceden sertifikalı donanım satın al (kendi tip testini yaptırma). Pilotu <b>mevcut gemide</b> yap — IACS E26/E27 yeni inşa gemileri kapsıyor, mevcut gemi muaf.</td></tr>
+<tr><td><b>Pilot cehennemi — pilot ürüne dönüşmez</b></td><td><span class="pill p-no">Yüksek</span></td><td><span class="pill p-no">Kritik</span></td><td>Pilotu baştan <b>genelleşebilir</b> tasarla (adaptör SDK, kanonik model). "Bu müşteriye özel" kod yazma. Faz 2'yi (açık ingest sözleşmesi) önce yap — bu tek başına genelleşmiş bir üründür.</td></tr>
+<tr><td><b>AI tag eşleme yanlış bağlar → yanlış WO</b></td><td><span class="pill p-mid">Orta</span></td><td><span class="pill p-no">Ship-blocker</span></td><td>Otomatik bağlama <b>yok</b>, insan onayı zorunlu, güven eşiği altı gösterilmez, embedding sorgusu facilityId ile filtreli.</td></tr>
+<tr><td><b>TimescaleDB TSL lisansı SaaS için sorun çıkarır</b></td><td><span class="pill p-ok">Düşük</span></td><td><span class="pill p-mid">Yüksek</span></td><td>Faz 0'da belgelenmiş hukuki onay. Fallback: düz Postgres partition + pg_partman (Faz 1'de zaten öyle başlıyoruz — geri dönüş yolu açık).</td></tr>
+<tr><td><b>EMQX/Redpanda BSL sürprizi</b></td><td><span class="pill p-ok">Düşük</span></td><td><span class="pill p-mid">Orta</span></td><td>Mosquitto (EPL/EDL) seçildi — bu riski baştan devre dışı bırakıyor.</td></tr>
+<tr><td><b>Müşteri OT ekibi gateway'i reddeder</b></td><td><span class="pill p-mid">Orta</span></td><td><span class="pill p-mid">Yüksek</span></td><td>Salt-okunur/yalnızca-giden varsayılan + zone/conduit diyagramı + yazma kodunun derlemede olmadığı kanıtı. Premium: veri diyotu modu.</td></tr>
+<tr><td><b>Mürettebat/teknisyen kurulumu reddeder</b></td><td><span class="pill p-mid">Bilinmiyor</span></td><td><span class="pill p-mid">Orta</span></td><td><b>Araştırma boşluğu.</b> Faz 0'da doğrudan görüşme ile doğrula. Konumlandırma: noon report ön-doldurma gibi <b>iş yükünü azaltan</b> özellikleri öne çıkar.</td></tr>
+<tr><td><b>Retrofit işçilik maliyeti tahminin 2×'i çıkar</b></td><td><span class="pill p-mid">Orta</span></td><td><span class="pill p-mid">Orta</span></td><td>Pilot fiyatlandırmasında kurulumu ayrı kalem olarak fatura et, SaaS fiyatına gömme. İlk 3 kurulumdan sonra gerçek rakamla modeli güncelle.</td></tr>
+</tbody>
+</table>
+
+<h3>Kaan'ın vermesi gereken kararlar</h3>
+<table>
+<thead><tr><th style="width:6%">#</th><th style="width:34%">Karar</th><th>Seçenekler / öneri</th></tr></thead>
+<tbody>
+<tr><td>D1</td><td>Bu 10 kararı onaylıyor musun?</td><td>Özellikle Karar 1 (kanonik model, protokol motoru değil), Karar 4 (TimescaleDB) ve Karar 6 (baseline kapısı) kritik. Bunlar geri dönülmesi pahalı mimari seçimler.</td></tr>
+<tr><td>D2</td><td>Pilot müşteri kim?</td><td><b>Öneri:</b> 1 fabrika (Modbus/OPC UA erişimi olan) + 1 <b>mevcut</b> gemi. Yeni inşa gemiden kaçın (IACS E26/E27 yükü).</td></tr>
+<tr><td>D3</td><td>Faz sıralaması onayı</td><td><b>Öneri:</b> Faz 2 (ingest sözleşmesi) → Faz 3 (edge agent) sırasını değiştirme. AEMP adaptörü (Faz 8) istersen Faz 2'den hemen sonra araya alınabilir — çok ucuz, hızlı demo.</td></tr>
+<tr><td>D4</td><td>Donanım stratejisi: Neryth kendi gateway'ini satacak mı?</td><td><b>Seçenek A:</b> Sadece yazılım, müşteri donanımı kendi alsın (düşük risk, düşük marj). <b>Seçenek B:</b> Revolution Pi tabanlı "Neryth Edge Box" — önceden yapılandırılmış, marka. <b>Öneri:</b> pilotta A, ürünleşince B.</td></tr>
+<tr><td>D5</td><td>Fiyatlandırma modeli</td><td>Varlık başına aylık mı, tesis başına sabit mi, ikisi karma mı? <b>Öneri:</b> karma — Tier 1 tesis başına, Edge/Predict varlık başına.</td></tr>
+<tr><td>D6</td><td>Faz 0 keşif görüşmeleri yapılacak mı?</td><td><b>Kesin öneri: evet.</b> 2–3 başmühendis/kontrol mühendisi × 30 dk. Bölüm 10'daki 4 araştırma boşluğunu kapatır. Aylarca yanlış varsayımla kod yazmaktan çok ucuz.</td></tr>
+</tbody>
+</table>
+
+<hr>
+
+<h2 id="kaynak">Kaynakça</h2>
+<p class="src" style="margin-bottom:18px">4 paralel araştırma ajanı, 160+ kaynak. Aşağıda karar-kritik olanlar konu başlıklarına göre gruplanmıştır.</p>
+
+<h4>Protokoller &amp; standartlar</h4>
+<p class="src">
+<a href="https://opcconnect.opcfoundation.org/2025/03/unleash-the-power-of-opc-ua-companion-specifications/">OPC UA Companion Specifications</a> ·
+<a href="https://reference.opcfoundation.org/specs/OPC-40001-1/12">OPC UA for Machinery — MachineryItemState</a> ·
+<a href="https://reference.opcfoundation.org/PackML/v101/docs/">PackML OPC UA reference</a> ·
+<a href="https://reference.opcfoundation.org/specs/OPC-10000-4/7.11">OPC UA Part 4 — DataValue / SourceTimestamp</a> ·
+<a href="https://scadaprotocols.com/modbus-tcp-security/">Modbus TCP Security</a> ·
+<a href="https://docs.chipkin.com/articles/modbus-scaling-and-data-conversion-guide/">Modbus Scaling &amp; Data Conversion Guide</a> ·
+<a href="https://industrialmonitordirect.com/blogs/knowledgebase/modbus-32-bit-float-byte-order-resolving-word-swap-variations">Modbus 32-bit Float Byte Order</a> ·
+<a href="https://flowfuse.com/blog/2026/06/mqtt-vs-sparkplug-b/">MQTT vs Sparkplug B (QoS 0 uyarısı)</a> ·
+<a href="https://docs.emqx.com/en/emqx/latest/data-integration/sparkplug.html">Sparkplug B — EMQX docs</a> ·
+<a href="https://www.isa.org/standards-and-publications/isa-standards/isa-95-standard">ISA-95 / IEC 62264</a> ·
+<a href="https://www.iso.org/standard/64076.html">ISO 14224:2016</a> ·
+<a href="https://cpcongroup.com/insights/article/iso-14224-equipment-taxonomy/">ISO 14224 taksonomi açıklaması</a> ·
+<a href="https://ifactoryapp.com/predictive-maintenance/iso-13374-machine-condition-monitoring-open-architecture-ai">ISO 13374 koşul izleme</a> ·
+<a href="https://www.iso.org/standard/76394.html">ISO/TS 15143-3:2020 (AEMP 2.0)</a> ·
+<a href="https://www.autopi.io/blog/what-is-aemp-telematics-standard/">AEMP 2.0 açıklaması</a> ·
+<a href="https://www.autopi.io/blog/j1939-explained/">J1939 açıklaması</a> ·
+<a href="https://industrialdigitaltwin.org/en/">IDTA / Asset Administration Shell</a> ·
+<a href="https://arxiv.org/abs/2205.05521">Brick vs Project Haystack karşılaştırması</a> ·
+<a href="https://www.w3.org/TR/vocab-ssn/">W3C SSN/SOSA</a> ·
+<a href="https://www.npmjs.com/package/@lhncbc/ucum-lhc">UCUM Node kütüphanesi</a> ·
+<a href="https://www.qudt.org/pages/QUDToverviewPage.html">QUDT ontolojisi</a>
+</p>
+
+<h4>Denizcilik</h4>
+<p class="src">
+<a href="https://www.iso.org/standard/66405.html">ISO 19847:2018 — Gemi veri sunucuları</a> ·
+<a href="https://www.iso.org/standard/66406.html">ISO 19848:2018 — Gemi makine verisi</a> ·
+<a href="https://github.com/dnv-opensource/vista-sdk">DNV Vista SDK (açık kaynak)</a> ·
+<a href="https://data.dnvgl.com/dnv-vis/">DNV VIS adlandırma kuralları</a> ·
+<a href="https://github.com/veracity/veracity-documentation/blob/master/sections/datastandards/iso19847iso19848.md">DNV/Veracity ISO 19847/19848 dokümantasyonu</a> ·
+<a href="https://signalk.org/specification/1.7.0/doc/">Signal K spesifikasyonu</a> ·
+<a href="https://signalk.org/specification/1.5.0/doc/data_model.html">Signal K Full &amp; Delta veri modeli</a> ·
+<a href="https://github.com/SignalK/signalk-server">Signal K server (Node.js, Apache-2.0)</a> ·
+<a href="https://github.com/canboat/canboatjs">canboatjs — NMEA 2000 PGN çözücü</a> ·
+<a href="https://www.marineinsight.com/guidelines/what-is-noon-report-on-ships/">Noon Report nedir, nasıl hazırlanır</a> ·
+<a href="https://www.sertica.com/blog/digital-noon-reporting-working-with-vessel-data-and-maritime-reporting/">Dijital noon reporting</a> ·
+<a href="https://en.wikipedia.org/wiki/IEC_61162">IEC 61162 ailesi</a> ·
+<a href="https://www.marineinsight.com/guidelines/voyage-data-recorder-on-a-ship-explained/">VDR açıklaması</a>
+</p>
+
+<h4>Donanım, retrofit, bağlantı</h4>
+<p class="src">
+<a href="https://www.shelly.com/products/shelly-em-50a-clamp-1">Shelly EM 50A clamp</a> ·
+<a href="https://iotawatt.com/">IoTaWatt açık WiFi güç monitörü</a> ·
+<a href="https://www.alliot.co.uk/product/advantech-wise-2410-vibration-sensor/">Advantech WISE-2410 titreşim sensörü</a> ·
+<a href="https://www.linortek.com/store/linortek-itrixx-wfmn-c-wireless-machine-hour-meter-for-uptimedowntime-monitoring/">Linortek iTrixx — kablosuz çalışma saati sayacı</a> ·
+<a href="https://www.teltonika-networks.com/products/routers/rut956">Teltonika RUT956</a> ·
+<a href="https://www.siemens.com/en-us/products/simatic-iot-gateways/iot2050/">Siemens SIMATIC IOT2050</a> ·
+<a href="https://revolutionpi.com/en/ordering/overview-products-and-prices">Revolution Pi ürün/fiyat</a> ·
+<a href="https://www.raspberrypi.com/news/powering-industrial-innovation-compute-module-5-meets-revolution-pi/">CM5 × Revolution Pi (2036'ya kadar üretim)</a> ·
+<a href="https://www.opto22.com/products/groov-epic-system">Opto22 groov EPIC</a> ·
+<a href="https://www.hms-networks.com/remote-gateways">HMS Ewon Flexy</a> ·
+<a href="https://www.bvm.co.uk/faq/why-marine-certification-matters-a-guide-to-iec60945-and-dnv-marine-pcs/">IEC 60945 &amp; DNV denizcilik sertifikasyonu</a> ·
+<a href="https://www.backplane.com.au/marine-panel-pcs-built-and-tested-according-to-dnv-standard-certification-2-4-iec60945-and-iacs-e10-for-maritime-applications/">IACS-E10 denizcilik panel PC'leri</a> ·
+<a href="https://starlinkinsider.com/starlink-maritime/">Starlink Maritime planları (2026)</a> ·
+<a href="https://www.earthsims.com/starlink/starlink-vs-vsat/">Starlink vs VSAT karşılaştırması</a> ·
+<a href="https://flowfuse.com/blog/2025/11/store-and-forward-edge-data-buffering/">Store-and-forward edge buffering</a> ·
+<a href="https://www.networkworld.com/article/4134645/lorawan-reaches-125-million-devices-as-industrial-iot-expands.html">LoRaWAN 125 milyon cihaz</a> ·
+<a href="https://www.machinecdn.com/blog/machinemetrics-pricing-2026/">MachineMetrics fiyatlandırma 2026</a>
+</p>
+
+<h4>Yazılım stack</h4>
+<p class="src">
+<a href="https://github.com/node-opcua/node-opcua">node-opcua (MIT, TypeScript)</a> ·
+<a href="https://www.npmjs.com/package/modbus-serial">modbus-serial</a> ·
+<a href="https://github.com/node-red/node-red">Node-RED</a> ·
+<a href="https://github.com/apache/plc4x">Apache PLC4X</a> ·
+<a href="https://github.com/timescale/timescaledb/blob/main/tsl/LICENSE-TIMESCALE">TimescaleDB TSL lisansı</a> ·
+<a href="https://www.tigerdata.com/legal/licenses">Tiger Data lisans sayfası</a> ·
+<a href="https://www.tigerdata.com/docs/about/latest/timescaledb-editions">TimescaleDB sürüm karşılaştırması</a> ·
+<a href="https://www.percona.com/blog/postgresql-partitioning-made-easy-using-pg_partman-timebased/">pg_partman rehberi</a> ·
+<a href="https://www.emqx.com/en/news/emqx-adopts-business-source-license">EMQX BSL lisans değişikliği</a> ·
+<a href="https://www.emqx.com/en/news/a-notice-on-the-emqx-5-8-open-source-version">EMQX 5.8 EOL bildirimi</a> ·
+<a href="https://docs.redpanda.com/current/get-started/licensing/overview/">Redpanda BSL</a> ·
+<a href="https://github.com/united-manufacturing-hub/united-manufacturing-hub">United Manufacturing Hub (UMH)</a> ·
+<a href="https://umh.docs.umh.app/docs/datacontracts/">UMH Data Contracts</a> ·
+<a href="https://umh.docs.umh.app/docs/features/connectivity/benthos-umh/">benthos-umh OPC UA connector</a> ·
+<a href="https://thingsboard.io/docs/user-guide/integrations/uplink-data-converter/">ThingsBoard Uplink Data Converter</a> ·
+<a href="https://developers.home-assistant.io/docs/core/entity/sensor/">Home Assistant sensor entity modeli</a> ·
+<a href="https://eclipse.dev/ditto/intro-overview.html">Eclipse Ditto</a> ·
+<a href="https://npmtrends.com/jmespath-vs-jsonata-vs-jsonnet-vs-jsonpath-vs-node-jq-vs-object-mapper">JSONata vs JMESPath vs jq (npm trends)</a> ·
+<a href="https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html">Şema evrimi &amp; uyumluluk tipleri</a> ·
+<a href="https://docs.bullmq.io/guide/jobs/deduplication">BullMQ deduplication</a> ·
+<a href="https://www.umh.app/insight/downsampling-in-industrial-iot-from-dead-band-to-swinging-door">Downsampling: dead-band → swinging door</a> ·
+<a href="https://akenza.io/blog/google-iot-core-shutdown">Google Cloud IoT Core kapanışı</a>
+</p>
+
+<h4>Güvenlik &amp; uyumluluk</h4>
+<p class="src">
+<a href="https://www.dragos.com/blog/isa-iec-62443-concepts">ISA/IEC 62443 kavramları</a> ·
+<a href="https://www.mdpi.com/2624-800X/6/2/52">IEC 62443 zones &amp; conduits</a> ·
+<a href="https://jimber.io/blog/purdue-model-2026/">Purdue modeli 2026 — düz IT/OT ağları neden başarısız</a> ·
+<a href="https://www.cybersecuritydive.com/news/IT-OT-cybersecurity-air-gaps/588947/">IT/OT hava boşluğu miti</a> ·
+<a href="https://waterfall-security.com/data-diode-and-unidirectional-gateways/">Veri diyotu ve tek yönlü gateway'ler</a> ·
+<a href="https://iacs.org.uk/news/iacs-ur-e26-and-e27-press-release">IACS UR E26 / E27 duyurusu</a> ·
+<a href="https://www.classnk.or.jp/hp/en/activities/cybersecurity/ur-e26e27.html">ClassNK — UR E26/E27</a> ·
+<a href="https://maritimecyprus.com/2024/02/29/preparing-for-iacs-unified-requirements-e26-and-e27-on-cyber-resilience/">IACS E26/E27 hazırlık rehberi</a>
+</p>
+
+<h4>Pratisyen gerçekliği &amp; başarısızlık modları</h4>
+<p class="src">
+<a href="https://www.industryweek.com/technology-and-iiot/media-gallery/22028650/are-you-stuck-in-iiot-pilot-purgatory">IndustryWeek — IIoT pilot cehennemi (%84 istatistiği)</a> ·
+<a href="https://reliamag.com/guides/digital-transformation-failure-rate/">"%70 başarısız" istatistiğinin izini sürmek</a> ·
+<a href="https://tractian.com/en/blog/alert-fatigue-why-more-sensor-data-slows-maintenance">Alarm yorgunluğu — daha çok sensör neden yavaşlatır</a> ·
+<a href="https://tractian.com/en/blog/data-quality-issues-that-cause-predictive-maintenance-challenges">PdM'de veri kalitesi sorunları</a> ·
+<a href="https://www.instrumentationblog.in/alarm-management-isa-18-2/">ISA-18.2 alarm yönetimi &amp; rasyonalizasyon</a> ·
+<a href="https://www.emerson.com/documents/automation/white-paper-alarm-rationalization-deltav-en-56654.pdf">Emerson — alarm rasyonalizasyonu (beyaz kitap)</a> ·
+<a href="https://www.fabrico.io/blog/iso-10816-3-vibration-severity/">ISO 10816-3 titreşim şiddeti zone'ları</a> ·
+<a href="https://www.oneprod.com/blog/iso10816-vibration-velocity/">ISO 10816 tek başına neden yetersiz gösterge</a> ·
+<a href="https://www.mdpi.com/1424-8220/22/23/9037">Titreşim arıza tespitinde açıklanabilir AI (hakemli)</a> ·
+<a href="https://angelohulshout.medium.com/the-unified-namespace-the-remaining-questions-e2397c85283d">UNS — kalan sorular (üretimde UNS kuran mimar)</a> ·
+<a href="https://i-flow.io/en/ressources/unified-namespace-lessons-from-the-data-lake-hype/">UNS — data lake hype'ından dersler</a> ·
+<a href="https://www.plctalk.net/forums/threads/looking-for-practical-resources-to-study-unified-namespace-iiot-with-ignition-mqtt-sparkplug-b.146851/">PLCtalk.net — UNS/Sparkplug pratik kaynak arayışı</a>
+</p>
+
+<h4>Rakip CMMS yaklaşımları</h4>
+<p class="src">
+<a href="https://www.getmaintainx.com/newsroom/maintainx-and-inductive-automation-collaborate">MaintainX × Inductive Automation (Eyl 2025)</a> ·
+<a href="https://www.arcweb.com/blog/maintainx-inductive-automation-launch-integration-automated-maintenance">ARC Advisory — entegrasyon analizi</a> ·
+<a href="https://fiixsoftware.com/cmms/ot-integrations/">Fiix OT entegrasyonları</a> ·
+<a href="https://help.limblecmms.com/en/articles/3075992-sensors-for-limble-iot">Limble IoT sensörleri</a> ·
+<a href="https://www.fracttal.com/en/fracttal-sense">Fracttal Sense (MQTT tabanlı)</a> ·
+<a href="https://themaximoguys.ai/blog/mas-health-integrating-monitor-predict">IBM Maximo Monitor/Health/Predict mimarisi</a>
+</p>
+
+<hr>
+<p class="src" style="margin-top:26px">
+<b>Doküman:</b> <code>docs/plans/NERYTH_TELEMETRY_MASTER_PLAN_V8.html</code> · <b>Sürüm:</b> 1.0 · <b>Tarih:</b> 9 Ağustos 2026<br>
+<b>Metodoloji notu:</b> Reddit'e araç seviyesinde erişim engellendi (403); pratisyen bulguları PLCtalk.net, ISA/ISO standartları, hakemli literatür, DNV dokümantasyonu ve mühendis blog yazılarından derlendi. Satıcı pazarlaması ile bağımsız kanıt ayrı ayrı işaretlendi. Doğrulanamayan rakamlar <span class="pill p-mid">tahmin</span> olarak etiketlendi.
+</p>
+
+
+</main>
+</div>
+</body>
+</html>
