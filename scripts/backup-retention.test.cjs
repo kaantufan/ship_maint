@@ -464,7 +464,7 @@ test('production backup rejects a missing B2 bucket before any local backup work
   }
 });
 
-test('production owner Mac mode creates a signed encrypted set without any paid provider call', () => {
+test('owner Mac mode remains production-bound without relying on host NODE_ENV', () => {
   const harness = createBackupHarness('neryth-backup-owner-mac-');
   const dockerMarker = path.join(harness.projectDirectory, 'docker-was-called');
   const rcloneMarker = path.join(harness.projectDirectory, 'rclone-was-called');
@@ -486,7 +486,7 @@ test('production owner Mac mode creates a signed encrypted set without any paid 
       env: {
         ...process.env,
         HOME: harness.projectDirectory,
-        NODE_ENV: 'production',
+        NODE_ENV: '',
         BACKUP_OFFSITE_MODE: 'owner-mac-pull',
         BACKUP_GPG_RECIPIENT: fingerprint,
         BACKUP_SIGNING_FINGERPRINT: fingerprint,

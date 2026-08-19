@@ -62,6 +62,20 @@ test('owner Mac pull binds fixed SSH paths, verifies locally, and acknowledges o
   );
   assert.match(deploySource, /attempt <= 180/);
   assert.match(deploySource, /offsite_provider == "owner-mac-encrypted-pull"/);
+  assert.match(
+    deploySource,
+    /if \[ "\$\{BACKUP_OFFSITE_MODE:-\}" = owner-mac-pull \]; then\s+await_owner_mac_predeploy_acknowledgement/,
+  );
+  assert.doesNotMatch(
+    deploySource,
+    /NODE_ENV:-.*owner-mac-pull/,
+    'the production deploy backup gate must not depend on a container-only NODE_ENV variable',
+  );
+  assert.match(
+    deploySource,
+    /else\s+verify_recent_skipped_predeploy_backup \|\| exit 1\s+echo "ℹ️  Pre-deploy backup skipped/,
+    'every explicit --skip-backup must verify recent exact off-site evidence',
+  );
   const pullIntervalSeconds = Number(
     installerSource.match(/StartInterval<\/key><integer>(\d+)<\/integer>/)?.[1],
   );

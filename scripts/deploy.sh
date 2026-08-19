@@ -2443,13 +2443,11 @@ if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
 elif [ "$SKIP_BACKUP" = false ]; then
     echo "📦 Creating pre-deploy backup..."
     BACKUP_KIND=predeploy BACKUP_SOURCE_RELEASE_SHA="$RUNNING_RELEASE_SHA" "${SCRIPT_DIR}/backup.sh"
-    if [ "${NODE_ENV:-}" = production ] && [ "${BACKUP_OFFSITE_MODE:-}" = owner-mac-pull ]; then
+    if [ "${BACKUP_OFFSITE_MODE:-}" = owner-mac-pull ]; then
         await_owner_mac_predeploy_acknowledgement
     fi
 else
-    if [ "${NODE_ENV:-}" = production ]; then
-        verify_recent_skipped_predeploy_backup || exit 1
-    fi
+    verify_recent_skipped_predeploy_backup || exit 1
     echo "ℹ️  Pre-deploy backup skipped only after explicit, fresh off-site evidence."
 fi
 

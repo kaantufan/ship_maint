@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -33,6 +34,7 @@ function createFixture(t, scenario = {}) {
   fs.mkdirSync(path.join(dir, '.git'));
   fs.mkdirSync(path.join(dir, 'bin'));
   fs.mkdirSync(path.join(dir, 'state'));
+  fs.mkdirSync(path.join(dir, 'backups'));
 
   for (const relative of [
     'scripts/deploy.sh',
@@ -59,6 +61,28 @@ function createFixture(t, scenario = {}) {
     '',
   ].join('\n'), { mode: 0o600 });
   fs.writeFileSync(path.join(dir, 'state', 'deployed-sha'), `${runningSha}\n`, { mode: 0o600 });
+  const backupSetId = 'predeploy_20260819_120000';
+  const backupManifestPath = path.join(dir, 'backups', `backup_${backupSetId}.manifest.json`);
+  fs.writeFileSync(backupManifestPath, `${JSON.stringify({
+    version: 1,
+    set_id: backupSetId,
+    source_sha: runningSha,
+    fixture: true,
+  })}\n`, { mode: 0o600 });
+  const backupManifestSha256 = crypto
+    .createHash('sha256')
+    .update(fs.readFileSync(backupManifestPath))
+    .digest('hex');
+  fs.writeFileSync(path.join(dir, 'state', 'last-backup.json'), `${JSON.stringify({
+    version: 2,
+    kind: 'predeploy',
+    set_id: backupSetId,
+    source_sha: runningSha,
+    completed_epoch: Math.floor(Date.now() / 1000),
+    offsite_committed: true,
+    offsite_provider: 'owner-mac-encrypted-pull',
+    manifest_sha256: backupManifestSha256,
+  })}\n`, { mode: 0o600 });
 
   const scenarioFile = path.join(dir, 'scenario.json');
   const runtimeFile = path.join(dir, 'runtime.json');
@@ -517,6 +541,14 @@ function commandIndex(entries, predicate) {
 }
 
 function registerTests() {
+  test('--skip-backup fails without exact fresh off-site evidence when host NODE_ENV is absent', (t) => {
+    const fixture = createFixture(t);
+    fs.rmSync(path.join(fixture.dir, 'state', 'last-backup.json'));
+    const result = runDeploy(fixture);
+    assert.notEqual(result.status, 0);
+    assert.equal(commands(fixture).some((entry) => entry.includes('build') || entry.includes('migrate')), false);
+  });
+
   test('pending migrations quiesce exact writers before the migration boundary', (t) => {
     const fixture = createFixture(t);
     const result = runDeploy(fixture);

@@ -60,6 +60,11 @@ case "$RESOLVED_BACKUP_OFFSITE_MODE" in
     b2|owner-mac-pull|local-only) ;;
     *) echo "❌ BACKUP_OFFSITE_MODE must be b2, owner-mac-pull, or local-only."; exit 2 ;;
 esac
+PRODUCTION_BACKUP_MODE=false
+if [ "${NODE_ENV:-}" = production ] || [ "$RESOLVED_BACKUP_OFFSITE_MODE" = owner-mac-pull ]; then
+    PRODUCTION_BACKUP_MODE=true
+fi
+readonly PRODUCTION_BACKUP_MODE
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
 BACKUP_SET_ID="${BACKUP_KIND}_${DATE}"
 DB_BACKUP="${BACKUP_DIR}/db_${BACKUP_SET_ID}.dump"
@@ -78,7 +83,7 @@ RCLONE_CONTRACT_CONFIG="${BACKUP_DIR}/.rclone-contract.$$.conf"
 LOCAL_SET_COMPLETE=false
 BACKUP_MARKER_TEMP=""
 
-if [ "${NODE_ENV:-}" = production ]; then
+if [ "$PRODUCTION_BACKUP_MODE" = true ]; then
     case "$RESOLVED_BACKUP_OFFSITE_MODE" in
         b2)
             if [ -z "${B2_BUCKET:-}" ]; then
@@ -141,7 +146,7 @@ resolve_backup_source_sha() {
     # A source-first deploy advances Git HEAD before the runtime release marker.
     # Production backups protect the durable running release, never a candidate
     # checkout that has not passed health and commit gates yet.
-    if [ "${NODE_ENV:-}" = production ]; then
+    if [ "$PRODUCTION_BACKUP_MODE" = true ]; then
         read_deployed_source_sha "Production backup"
         return
     fi
