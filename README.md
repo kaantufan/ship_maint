@@ -44,6 +44,8 @@
 
 **Decision:** `SUPPORTED_CUSTOMER_PILOT_GO_WITH_OPERATING_ENVELOPE` for at most 3–5 closely supported web/PWA customers. This is not a general-availability, native-mobile, paid-email, legal-approval, or formal-class claim.
 
+**Action-time release gate (2026-08-19 12:25 UTC):** the live application and queues are healthy, but the newest scheduled backup `scheduled_20260819_121501` is still `owner-mac-pull-pending`; therefore the durable monitor-success receipt is absent. New deployment and customer onboarding remain on HOLD until that exact set is pulled/verified, the remote acknowledgement is committed, and a subsequent monitor run publishes a fresh success receipt.
+
 **Provider boundary:** OpenAI chat and embeddings are enabled and live-smoke verified. SendGrid is deliberately disabled by owner no-payment policy; invitation and credential-recovery delivery remain owner-supported.
 
 ---
@@ -276,8 +278,8 @@ Breaking these is a **ship-blocker**. See `backend/src/middleware/tenantResolver
 
 | Path | Contents |
 |------|----------|
-| [`docs/specs/NERYTH_SOFTWARE_REQUIREMENTS_SPECIFICATION.md`](docs/specs/NERYTH_SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | Current Software Requirements Specification (SRS), requirement IDs and pilot acceptance boundary |
-| [`docs/specs/NERYTH_SOFTWARE_DESIGN_DESCRIPTION.md`](docs/specs/NERYTH_SOFTWARE_DESIGN_DESCRIPTION.md) | Current Software Design Description (SDD), architecture, security, data, AI/RAG and recovery design |
+| [`docs/specs/NERYTH_SOFTWARE_REQUIREMENTS_SPECIFICATION.md`](docs/specs/NERYTH_SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | Current SRS, requirement IDs, pilot acceptance boundary and 8 rendered Mermaid requirement views |
+| [`docs/specs/NERYTH_SOFTWARE_DESIGN_DESCRIPTION.md`](docs/specs/NERYTH_SOFTWARE_DESIGN_DESCRIPTION.md) | Current SDD with 15 rendered Mermaid context, container, component, ER, sequence, state, trust, recovery and deploy views |
 | [`docs/program-management/README.md`](docs/program-management/README.md) | Canonical plan/report center and reading order |
 | [`docs/program-management/2026-08-19-current-state-summary.md`](docs/program-management/2026-08-19-current-state-summary.md) | Current production, verification and plan/report status |
 | [`docs/program-management/2026-08-19-remaining-work-plan.md`](docs/program-management/2026-08-19-remaining-work-plan.md) | Completed, waiting and deferred work with acceptance boundaries |

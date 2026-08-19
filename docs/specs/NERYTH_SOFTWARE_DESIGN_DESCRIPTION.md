@@ -5,11 +5,11 @@
 | Alan | Değer |
 |---|---|
 | Belge kimliği | `NERYTH-SDD` |
-| Sürüm | 1.0 |
+| Sürüm | 1.1 |
 | Tarih | 2026-08-19 |
-| Tasarım baseline'i | `f6acd34bef54bf7448eaa27a6e6046e7594b0897` |
+| Tasarım baseline'i | `b234a3a8b0709d2007c74fa1c0a82bf8106c242a` |
 | Canlı production baseline'i | `1a0ff96574da53c4a78f268377e821fc3bcb2fdc` |
-| Gereksinim otoritesi | [NERYTH-SRS 1.0](NERYTH_SOFTWARE_REQUIREMENTS_SPECIFICATION.md) |
+| Gereksinim otoritesi | [NERYTH-SRS 1.1](NERYTH_SOFTWARE_REQUIREMENTS_SPECIFICATION.md) |
 | Kapsam | V7.6 web/PWA kontrollü pilot tasarımı |
 
 Bu belge “ideal gelecek mimariyi” değil, güncel kaynak kodun ve doğrulanmış pilot release hattının tasarımını açıklar. Tarihsel V3–V7 planları yalnız arka plan bilgisidir.
@@ -77,9 +77,85 @@ flowchart LR
 | `clamav` | Malware tarama | Internal network, read-only rootfs ve bounded tmpfs |
 | `wal-archive-init` | PostgreSQL WAL archive başlangıç hazırlığı | One-shot operasyon birimi |
 
+```mermaid
+flowchart TB
+    Internet["Internet"] --> Cloudflare["Cloudflare DNS / proxy"]
+    Cloudflare --> Caddy["frontend container: Caddy + SPA"]
+
+    subgraph Host["DataHost production host"]
+        Caddy --> Backend["backend container :3001"]
+        Backend --> DB[("db: PostgreSQL 16 + pgvector")]
+        Backend --> Redis[("redis: Redis 7")]
+        Backend --> Uploads[("uploads / protected storage volume")]
+        Worker["worker container"] --> DB
+        Worker --> Redis
+        Worker --> Uploads
+        Worker --> ClamAV["clamav container :3310"]
+        Backend --> ClamAV
+        WalInit["wal-archive-init one-shot"] --> DB
+        DB --> DBVolume[("PostgreSQL + WAL volumes")]
+        Redis --> RedisVolume[("Redis volume")]
+        ClamAV --> SignatureVolume[("Mutable signature DB volume")]
+        Caddy --> CaddyVolume[("Caddy state volumes")]
+    end
+
+    Backend --> OpenAI["OpenAI API"]
+    Worker --> OpenAI
+    Ops["Exact-SHA deploy / monitor / backup"] --> Host
+    OwnerMac["Encrypted owner-Mac off-site copy"] <-->|"Signed manifest + acknowledgement"| Ops
+```
+
 Stateful volumes production Compose tarafından DB, WAL archive, Redis, ClamAV signature DB, uploads ve Caddy state için ayrılır. Volume varlığı tek başına backup kanıtı değildir.
 
 ## 4. Logical Architecture
+
+```mermaid
+flowchart TB
+    subgraph Presentation["Presentation"]
+        SPA["React pages and components"]
+        PWA["Service worker + Dexie"]
+        AdminUI["Isolated admin UI"]
+    end
+
+    subgraph Transport["Transport and policy"]
+        Router["Express routes"]
+        Middleware["Security + tenant + facility + RBAC middleware"]
+        Contracts["Validation + error contracts"]
+    end
+
+    subgraph Domain["Domain application"]
+        CMMS["CMMS services"]
+        Documents["Document trust services"]
+        Integrations["Notification / integration services"]
+        AIServices["AI / RAG services"]
+    end
+
+    subgraph Async["Asynchronous execution"]
+        Queues["BullMQ / pg-boss queues"]
+        Workers["Document / malware / PDF / prediction workers"]
+        Outbox["Notification + storage outboxes"]
+    end
+
+    subgraph Persistence["Persistence and providers"]
+        TenantPrisma["Tenant-scoped Prisma"]
+        PostgreSQL[("PostgreSQL + pgvector")]
+        Redis[("Redis")]
+        Storage[("Protected storage")]
+        Providers["ClamAV / OpenAI / webhooks"]
+    end
+
+    SPA --> Router
+    PWA --> Router
+    AdminUI --> Router
+    Router --> Middleware --> Contracts --> Domain
+    Domain --> TenantPrisma --> PostgreSQL
+    Domain --> Queues --> Workers
+    Domain --> Outbox --> Workers
+    Queues --> Redis
+    Workers --> TenantPrisma
+    Workers --> Storage
+    Workers --> Providers
+```
 
 ### 4.1 Backend katmanları
 
@@ -128,6 +204,34 @@ Route düzeyi koruma zinciri ihtiyaca göre şunları ekler:
 ```text
 authenticate -> facilityResolver -> checkFacilityFeature
 -> requireRole -> validateInput -> handler -> auditLog
+```
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Client as Browser / API client
+    participant Edge as Cloudflare + Caddy
+    participant Global as Global middleware
+    participant Tenant as Tenant resolver
+    participant Auth as Auth + facility + RBAC
+    participant Route as Route / service
+    participant DB as Tenant-scoped Prisma
+    participant Audit as Audit / outbox
+
+    Client->>Edge: HTTPS request
+    Edge->>Global: Forward request + canonical host
+    Global->>Global: Headers, CORS, parsers, validation, sanitization
+    Global->>Tenant: Resolve tenant and domain ownership
+    Tenant->>DB: Load eligible company context
+    DB-->>Tenant: Scoped tenant identity
+    Tenant->>Auth: Session + requested facility/resource
+    Auth->>DB: Re-resolve effective facility and assignments
+    DB-->>Auth: Canonical role/facility state
+    Auth->>Route: Authorized request
+    Route->>DB: Transaction / query with tenant predicates
+    DB-->>Route: Scoped result
+    Route->>Audit: Audit and durable side-effect intent
+    Route-->>Client: Canonical success or error envelope
 ```
 
 ### 5.2 Tenant çözümü
@@ -188,6 +292,27 @@ Legacy route'larda farklı source biçimi görülse bile runtime dış kontrat b
 | Notifications/providers | `Notification`, `NotificationOutbox`, `EmailDeliveryEvent`, provider state/incident/signal |
 | Mobile/external | device, sync, attachment, API key, webhook ve external mapping modelleri |
 
+```mermaid
+erDiagram
+    COMPANY ||--o{ USER : has
+    COMPANY ||--o{ TENANT_DOMAIN : owns
+    COMPANY ||--o{ FACILITY : has
+    USER ||--o{ FACILITY_ASSIGNMENT : receives
+    FACILITY ||--o{ FACILITY_ASSIGNMENT : grants
+    FACILITY ||--o{ SYSTEM : contains
+    SYSTEM ||--o{ PART : contains
+    FACILITY ||--o{ MAINTENANCE_RECORD : scopes
+    FACILITY ||--o{ WORK_ORDER : scopes
+    WORK_ORDER ||--o{ STOCK_MOVEMENT : consumes
+    WORK_ORDER ||--o{ DOCUMENT : attaches
+    DOCUMENT ||--o{ DOCUMENT_EMBEDDING : indexes
+    DOCUMENT ||--o{ STORAGE_DELETION_OUTBOX : protects
+    FACILITY ||--o{ SURVEY : scopes
+    SURVEY ||--o{ SURVEY_FINDING : produces
+    COMPANY ||--o{ NOTIFICATION_OUTBOX : queues
+    COMPANY ||--o{ AUDIT_LOG : records
+```
+
 ### 6.2 Scope invariant'leri
 
 - Tenant-owned row ya doğrudan `companyId` taşır ya da `companyId` taşıyan canonical parent ile çözülür.
@@ -220,6 +345,26 @@ State-changing lifecycle'lar aşağıdaki araçlardan uygun olanı kullanır:
 4. Checklist, comment, time entry ve material subresource'ları work order scope'unu devralır.
 5. Realtime/notification side effect'i durable outbox/queue üzerinden başlatılır.
 6. Retry, aynı idempotent command veya terminal state'i iki kez uygulamaz.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Draft
+    Draft --> Open: submit
+    Open --> Assigned: assign technician
+    Assigned --> InProgress: start
+    InProgress --> Paused: pause / blocked
+    Paused --> InProgress: resume
+    InProgress --> PendingReview: complete work + evidence
+    PendingReview --> InProgress: reject / rework
+    PendingReview --> Completed: authorized approval
+    Draft --> Cancelled: cancel
+    Open --> Cancelled: cancel
+    Assigned --> Cancelled: authorized cancel
+    Completed --> [*]
+    Cancelled --> [*]
+```
+
+Her transition actor, rol, facility, current generation ve audit koşullarını yeniden doğrular; diyagram yetki kontrolünü atlayan doğrudan bir state update anlamına gelmez.
 
 ### 7.2 Maintenance
 
@@ -258,6 +403,55 @@ AND current storage bytes hash == contentSha256
 7. `CLEAN` veya terminal failure CAS ile yalnız aynı snapshot'a uygulanır.
 8. Hash/facility/status yarışında current row'a yanlış terminal sonuç yazılmaz.
 
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant API as Document route
+    participant DB as PostgreSQL
+    participant Storage as Protected storage
+    participant MQ as Malware queue
+    participant Scan as Malware worker + ClamAV
+    participant RAG as RAG worker
+    participant AI as Embedding provider
+
+    User->>API: Upload bytes
+    API->>DB: Reserve cleanup intent / canonical scope
+    API->>Storage: Bounded write + SHA-256
+    API->>DB: Commit document as NOT_SCANNED/PENDING
+    API->>MQ: Queue token + hash + facility snapshot
+    MQ->>Scan: Claim job
+    Scan->>Storage: Bounded read
+    Scan->>Scan: Verify live hash + ClamAV scan
+    Scan->>DB: CAS terminal scan provenance
+    alt CLEAN and unchanged
+        Scan->>RAG: Queue trusted indexing
+        RAG->>Storage: Re-read and re-hash bytes
+        RAG->>AI: Extract / embed minimized content
+        RAG->>DB: Final CAS replace embeddings
+    else infected, stale, mismatch or unavailable
+        Scan->>DB: Quarantine / FAILED / INFECTED
+        Scan->>DB: Delete scoped stale embeddings
+    end
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> NOT_SCANNED
+    NOT_SCANNED --> PENDING: queue accepted
+    PENDING --> CLEAN: hash + facility + scanner provenance match
+    PENDING --> INFECTED: malware found
+    PENDING --> FAILED: timeout / stale signatures / scanner error
+    CLEAN --> NOT_SCANNED: bytes, key, facility or provenance changes
+    CLEAN --> FAILED: live storage hash mismatch
+    FAILED --> PENDING: authorized retry
+    INFECTED --> [*]: quarantined / removed
+    CLEAN --> RAG_QUEUED: indexing eligible
+    RAG_QUEUED --> RAG_READY: final provenance CAS succeeds
+    RAG_QUEUED --> RAG_BLOCKED: state changed or provider failed
+    RAG_READY --> RAG_BLOCKED: document trust invalidated
+```
+
 ### 8.3 Download akışı
 
 Download middleware user bazlı rate limit ve process-wide bulkhead slotu alır. Route canonical DB trust snapshot'ını yükler, storage bytes'ını bounded/deadline kontrollü okur, canlı hash'i doğrular ve ancak hem iş hem response tamamlandığında slotu bırakır. Hash/oversize mutation shared invalidator üzerinden malware ve RAG state'ini karantinaya alır, scoped embedding'leri siler ve 423 döndürür.
@@ -271,6 +465,34 @@ RAG queue yalnız trusted clean document kabul eder. Worker provider çağrısı
 ### 9.1 Provider abstraction
 
 `backend/src/services/ai/aiProviderService.ts` provider seçimi ve çağrı sınırını kapsüller. Pilot default OpenAI'dır; Anthropic/Ollama factory varlığı onların production-ready olduğu anlamına gelmez.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant API as AI route
+    participant Scope as Tenant / facility policy
+    participant Quota as Quota + cost guard
+    participant RAG as RAG retrieval
+    participant PG as pgvector
+    participant Provider as OpenAI
+    participant Audit as Usage / cost log
+
+    User->>API: HELP / MANUAL / MAINTENANCE prompt
+    API->>Scope: Authenticate and resolve facility
+    Scope-->>API: Allowed purpose and data boundary
+    API->>Quota: Burst + daily + tenant budget check
+    alt Manual-grounded request
+        API->>RAG: Retrieve trusted chunks
+        RAG->>PG: companyId + facilityId + provenance filter
+        PG-->>RAG: Scoped chunks only
+        RAG-->>API: Minimized context + citations
+    end
+    API->>Provider: Model-bound minimized request
+    Provider-->>API: Assistant response / usage
+    API->>Audit: Record model, tokens, cost, status
+    API-->>User: Advice + truthfulness boundary
+```
 
 ### 9.2 Default modeller
 
@@ -317,6 +539,28 @@ Worker readiness yalnız process'in çalışmasına dayanmaz; queue initializati
 
 Notification, email ve storage deletion outbox'ları provider side effect ile DB state arasındaki crash penceresini kapatır. Generation/token fence eski worker'ın yeni intent'i ACK etmesini önler. Storage delete öncesi live-reference kontrolü ve bounded reservation süresi uygulanır.
 
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Tx as Domain transaction
+    participant DB as PostgreSQL outbox
+    participant Worker as Queue / outbox worker
+    participant Provider as External side effect
+    participant Reconcile as Reconciliation loop
+
+    Tx->>DB: Business state + intent in one commit
+    Worker->>DB: Claim id + generation + lease
+    Worker->>Provider: Execute idempotent side effect
+    alt Provider confirms
+        Worker->>DB: ACK with same id + generation
+    else Timeout / ambiguous result
+        Worker->>DB: Preserve intent and retry metadata
+        Reconcile->>Provider: Read back external state
+        Reconcile->>DB: Confirm, retry or terminal-fail with fence
+    end
+    Note over Worker,DB: Stale generation cannot ACK a newer intent
+```
+
 ## 11. Frontend and PWA Design
 
 ### 11.1 Routing ve state
@@ -334,6 +578,19 @@ English fallback ve 11 locale bundle aynı leaf key setini korur. Kullanıcıya 
 ### 11.4 Offline/PWA
 
 Dexie ve service worker yalnız tanımlı offline-read yüzeyleri destekler. Network gerektiren write veya AI/provider işlemleri `ONLINE_REQUIRED` benzeri açık durum verir. Native mobile sync tasarımı ayrı release kapsamındadır.
+
+```mermaid
+flowchart TD
+    Action["PWA kullanıcı eylemi"] --> Network{"Network var mı?"}
+    Network -->|"Evet"| API["Canonical API request"]
+    API --> Cache["TanStack cache güncelle"]
+    Cache --> Dexie["İzinli read snapshot'ını yenile"]
+    Network -->|"Hayır"| Class{"Eylem türü?"}
+    Class -->|"Safe cached read"| OfflineRead["Dexie / service-worker cache"]
+    Class -->|"Mutasyon, upload veya AI"| OnlineRequired["ONLINE_REQUIRED; başarı iddiası yok"]
+    OfflineRead --> Stale["Stale / offline göstergesi"]
+    Stale --> Network
+```
 
 ### 11.5 Accessibility
 
@@ -374,6 +631,36 @@ Cloudflare public DNS/proxy katmanıdır. Tenant custom domain kullanımı DB ow
 - Raw SQL/upsert static authority checks.
 - Real PostgreSQL hostile isolation tests.
 
+```mermaid
+flowchart TB
+    Internet["Untrusted internet"] --> Edge["Cloudflare + TLS edge"]
+    Edge --> Public["Public SPA / minimal health"]
+    Edge --> APIBoundary["API trust boundary"]
+
+    subgraph AppBoundary["Application boundary"]
+        APIBoundary --> Validation["Headers, parser, validation, CSRF, rate limit"]
+        Validation --> Tenant["Tenant resolution"]
+        Tenant --> Facility["Facility assignment"]
+        Facility --> RBAC["RBAC + sector feature gate"]
+        RBAC --> Service["Domain service + audit"]
+    end
+
+    Service --> TenantDB["Tenant-scoped Prisma"]
+    TenantDB --> PostgreSQL[("PostgreSQL")]
+    Service --> Queue["Bounded queue / outbox"]
+    Queue --> Worker["Worker reattestation"]
+    Worker --> Storage["Protected storage"]
+    Worker --> ClamAV["ClamAV"]
+    Worker --> OpenAI["OpenAI minimized boundary"]
+
+    Quarantine["Untrusted uploads"] --> Storage
+    Storage -->|"hash + scan + provenance"| Trusted["Trusted document state"]
+    Trusted --> Service
+
+    Admin["Platform admin identity"] --> AdminBoundary["Separate admin session / permission / audit"]
+    AdminBoundary --> Service
+```
+
 ### 13.2 Session güvenliği
 
 HttpOnly/Secure/SameSite cookies, CSRF token, refresh rotation ve rate limit birlikte kullanılır. Admin session/recovery/passkey lifecycle tenant auth'tan ayrıdır.
@@ -404,6 +691,33 @@ Winston structured log kullanır. Request ID, actor, tenant/facility ve safe err
 
 Production backup DB ve uploads state'ini encrypted/signed manifest ile üretir. Owner Mac pull otomasyonu off-site doğrulama ve remote acknowledgement yapar. Restore yolu ayrı rehearsal ve exact artifact doğrulaması gerektirir.
 
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Scheduler as Production scheduler
+    participant Backup as backup.sh
+    participant DB as PostgreSQL
+    participant Uploads as Upload storage
+    participant State as Signed backup manifest
+    participant Mac as Owner-Mac pull agent
+    participant Monitor as monitor.sh
+
+    Scheduler->>Backup: Start bounded backup
+    Backup->>DB: Consistent database dump
+    Backup->>Uploads: Capture protected uploads
+    Backup->>State: Encrypt, hash and sign set
+    Backup->>State: Mark off-site pending
+    Mac->>State: Read exact manifest identity
+    Mac->>Mac: Pull, verify signature, hashes and completeness
+    Mac->>State: Acknowledge exact set as off-site committed
+    Monitor->>State: Verify freshness + committed status + source SHA
+    alt Fresh and committed
+        Monitor->>State: Publish monitor success receipt
+    else Missing, stale or pending
+        Monitor->>State: Remove success receipt and fail closed
+    end
+```
+
 ### 14.4 Failure modes
 
 | Failure | Tasarım cevabı |
@@ -433,6 +747,56 @@ Release, branch adına değil tam 40-hex commit SHA'ya bağlıdır. Server HEAD,
 6. Readiness/monitor ve queue initialization doğrulanır.
 7. Durable deployed SHA markerı ve schedule reconciliation tamamlanır.
 8. Failure durumunda prior image seti ve source SHA restore edilir.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Operator
+    participant Deploy as deploy.sh
+    participant Git as Immutable branch / SHA
+    participant Backup as Backup + off-site acknowledgement
+    participant Build as Candidate image build
+    participant DB as Migration one-shot
+    participant Runtime as Compose services
+    participant Monitor as Health / queue / release monitor
+    participant Marker as Deployed-SHA marker
+
+    Operator->>Deploy: --branch release --expected-sha 40hex
+    Deploy->>Git: Fetch and verify exact descendant
+    Deploy->>Backup: Create and verify pre-deploy set
+    Backup-->>Deploy: Exact off-site acknowledgement
+    Deploy->>Build: Build candidate images without cache
+    Deploy->>DB: prisma migrate deploy with owner credential
+    Deploy->>Runtime: Replace services without full-stack down
+    Deploy->>Monitor: Run transition checks
+    alt All gates pass
+        Monitor-->>Deploy: PASS
+        Deploy->>Marker: Atomically publish exact SHA
+        Deploy-->>Operator: Release complete
+    else Any gate fails
+        Monitor-->>Deploy: FAIL
+        Deploy->>Runtime: Restore previous image/config set
+        Deploy->>Marker: Restore prior source identity
+        Deploy-->>Operator: Rollback evidence
+    end
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> VerifiedSource
+    VerifiedSource --> BackupReady: exact SHA accepted
+    BackupReady --> ImagesBuilt: fresh off-site recovery point
+    ImagesBuilt --> Migrated: migration succeeds
+    Migrated --> Replacing: candidate services start
+    Replacing --> Healthy: monitor and queues pass
+    Healthy --> Published: deployed marker committed
+    ImagesBuilt --> RollingBack: build / migration failure
+    Migrated --> RollingBack: replacement failure
+    Replacing --> RollingBack: health failure
+    RollingBack --> Restored: prior images + SHA healthy
+    Published --> [*]
+    Restored --> [*]
+```
 
 ### 15.3 Release evidence
 
@@ -480,3 +844,21 @@ Unit/static/build sonuçları tek başına release değildir. Guarded rehearsal;
 6. **External staging:** Repository kontratı güçlüdür; gerçek ayrı provider/resource input'ları sağlanmadan live rehearsal PASS denmez.
 7. **Observability:** Sentry opsiyoneldir; monitor/log/backup pilot otoritesidir.
 8. **Scale:** Bu tasarımın güncel release hükmü 3–5 yakından desteklenen müşteri pilotudur; GA kapasite/SLA iddiası değildir.
+
+## 19. Diagram Inventory
+
+| Görünüm | Diyagram türü | Bölüm | Gösterdiği karar |
+|---|---|---:|---|
+| Sistem bağlamı | Context flowchart | 3 | Kullanıcılar, edge, uygulama, veri ve provider ilişkileri |
+| Production topolojisi | Deployment/container flowchart | 3.1 | Container, volume, host ve off-site recovery sınırları |
+| Mantıksal mimari | Component/layer flowchart | 4 | Presentation, policy, domain, async ve persistence katmanları |
+| İstek yürütme | Sequence | 5.1 | Middleware, tenant, facility, RBAC, DB ve audit sırası |
+| Veri kapsamı | ER | 6.1 | Tenant/facility/asset/document ilişkileri |
+| Work order yaşam döngüsü | State | 7.1 | Yetkili durum geçişleri |
+| Doküman güven zinciri | Sequence + state | 8.2 | Upload, ClamAV, quarantine, RAG ve invalidation |
+| AI çağrı akışı | Sequence | 9.1 | Scope, quota, RAG, provider ve cost/audit sınırları |
+| Queue/outbox | Sequence | 10.4 | Intent, generation fence, retry ve reconciliation |
+| PWA offline kararı | Decision flowchart | 11.4 | Safe read ile online-required write ayrımı |
+| Güvenlik modeli | Trust-boundary/data-flow | 13.1 | Defense-in-depth ve untrusted byte sınırı |
+| Backup/recovery | Sequence | 14.3 | Encrypt, sign, off-site acknowledge ve monitor kararı |
+| Exact-SHA deploy | Sequence + state | 15.2 | Backup, migration, health, publication ve rollback |

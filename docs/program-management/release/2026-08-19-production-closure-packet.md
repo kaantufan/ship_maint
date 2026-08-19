@@ -10,6 +10,8 @@
 
 **Scale:** maximum 3–5 closely supported customers; this is not a general-availability claim.
 
+**Action-time status (2026-08-19T12:25Z):** `DEPLOY_AND_NEW_ONBOARDING_HOLD`. Runtime, queues, TLS, ClamAV and release identity are healthy, but the newest scheduled backup `scheduled_20260819_121501` is not yet committed off-site. The monitor correctly removed its success receipt and exits non-zero until the owner-Mac pull verifies and acknowledges that exact set.
+
 ## Immutable identity
 
 - Server HEAD and durable deployed marker: `1a0ff96574da53c4a78f268377e821fc3bcb2fdc`.
@@ -20,12 +22,12 @@
 
 | Gate | Evidence | Result |
 |---|---|---|
-| Production monitor | `2026-08-19T07:50:33Z`, exact SHA receipt | PASS |
+| Production monitor | Historical PASS `2026-08-19T07:50:33Z`; action-time receipt absent because latest backup is pending | **HOLD** |
 | Runtime | db/redis/clamav/backend/worker healthy; frontend running | PASS |
 | Public app/landing/TLS | API 200, SPA asset 200, TR/EN landing and security headers, TLS healthy | PASS |
 | Queues | document, malware scan, prediction and PDF waiting=0/failed=0 | PASS |
 | Malware scanning | ClamAV engine/signatures current; repository authority/ops gates pass | PASS |
-| Backup | encrypted signed set `scheduled_20260819_061501` verified on owner Mac and acknowledged off-site | PASS |
+| Backup | `scheduled_20260819_061501` verified historically; newest `scheduled_20260819_121501` is `owner-mac-pull-pending` | **HOLD** |
 | Backup automation | owner-Mac LaunchAgent rerun exit 0; six-hour interval | PASS |
 | AI live smoke | OpenAI chat `gpt-4o-mini` returned exact `OK`; embedding `text-embedding-3-small` returned 1536 dimensions | PASS |
 | Frontend unit | 145 files, 2692 tests | PASS |

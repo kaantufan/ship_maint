@@ -7,11 +7,11 @@
 
 ## 1. Yönetici özeti
 
-Neryth'in web production hattı ilk 3–5 yakından desteklenen müşteri pilotu için canlıdır: sunucu `HEAD` ve deploy markerı aynı exact SHA'yı göstermektedir; backend, worker, PostgreSQL, Redis ve ClamAV container health durumları `healthy`, frontend containerı `running` durumundadır. Dış API, SPA/asset, TR/EN landing, TLS, service worker, queue ve kaynak kontrollerinin tamamı production monitoründe geçmiştir.
+Neryth'in web production hattı ilk 3–5 yakından desteklenen müşteri pilotu için çalışmaktadır: sunucu `HEAD` ve deploy markerı aynı exact SHA'yı göstermektedir; backend, worker, PostgreSQL, Redis ve ClamAV container health durumları `healthy`, frontend containerı `running` durumundadır. Dış API, SPA/asset, TR/EN landing, TLS, service worker, queue ve kaynak kontrolleri sağlıklıdır. Ancak action-time recheck sırasında en yeni scheduled backup henüz owner-Mac off-site acknowledgement almamıştır; bu nedenle monitor fail-closed çalışmış ve başarı receipt'ini kaldırmıştır. Yeni deploy ve müşteri onboarding'i bu exact backup seti doğrulanıp fresh monitor receipt üretilene kadar HOLD durumundadır.
 
 AI kapalı değildir. Canlı backend üzerinden müşteri verisi içermeyen gerçek OpenAI smoke çalıştırılmış; `gpt-4o-mini` exact `OK`, `text-embedding-3-small` ise 1536 boyutlu vektör döndürmüştür. SendGrid kullanıcının ödeme yapmama kararı nedeniyle bilinçli olarak ertelenmiştir; ücretli aktivasyon açık görev değildir.
 
-Persistent monitor receipt'i `2026-08-19T07:50:33Z` tarihinde exact production SHA için yazılmıştır. Son şifreli/imzalı yedek owner Mac'e çekilip doğrulanmış, ücretsiz altı-saatlik LaunchAgent hatası düzeltilmiş ve yeniden koşu exit 0 vermiştir. Release/plan otoritesi production descendant `codex/program-closure-20260819` hattında birleştirilmiştir. Final clean-tree guarded rehearsal `43f99fa9e8c729ae1d24762ac213348cbc7def7d` üzerinde full browser, gerçek PostgreSQL isolation ve AI/RAG kapılarıyla sıfır skip/fail tamamlanmıştır. Hüküm yine de genel kullanıma açılma değildir: email kapalı, legal doküman rotaları owner onayı bekliyor ve mobile ayrıdır.
+Persistent monitor receipt'i `2026-08-19T07:50:33Z` tarihinde exact production SHA için yazılmıştı. `2026-08-19T12:25Z` action-time doğrulamasında yeni `scheduled_20260819_121501` setinin `offsite_committed=false` ve `owner-mac-pull-pending` olduğu görüldü; cron monitorü bu nedenle her beş dakikada fail ediyor ve `last-monitor-success.json` mevcut değil. Önceki `scheduled_20260819_061501` seti owner Mac'te doğrulanmıştır, fakat bu önceki receipt en yeni backup'ın yerine kullanılamaz. Release/plan otoritesi production descendant `codex/program-closure-20260819` hattında birleştirilmiştir. Final clean-tree guarded rehearsal `43f99fa9e8c729ae1d24762ac213348cbc7def7d` üzerinde full browser, gerçek PostgreSQL isolation ve AI/RAG kapılarıyla sıfır skip/fail tamamlanmıştır. Hüküm yine de genel kullanıma açılma değildir: email kapalı, legal doküman rotaları owner onayı bekliyor ve mobile ayrıdır.
 
 ## 2. Güncel kanıt tablosu
 
@@ -23,8 +23,8 @@ Persistent monitor receipt'i `2026-08-19T07:50:33Z` tarihinde exact production S
 | Dış sağlık | `neryth.com` → `app.neryth.com`; redirect takipli `/api/health` → 200 | PASS |
 | AI | OpenAI anahtarı mevcut; `gpt-4o-mini` + `text-embedding-3-small` | AÇIK |
 | SendGrid | Conductor kararı: activation abandoned/deferred | BİLİNÇLİ KAPALI |
-| Persistent monitor receipt | `2026-08-19T07:50:33Z`, production SHA bound | PASS |
-| Off-site backup | `scheduled_20260819_061501`, owner-Mac verify + acknowledgement | PASS |
+| Persistent monitor receipt | Önceki PASS `2026-08-19T07:50:33Z`; action-time `2026-08-19T12:25Z` recheckte dosya yok | **HOLD** |
+| Off-site backup | Önceki `scheduled_20260819_061501` PASS; en yeni `scheduled_20260819_121501` owner-Mac pull bekliyor | **HOLD** |
 | Dokümantasyon branch'i | Production descendant closure branch oluşturuldu; eski dirty tree korunuyor | PASS |
 | Guarded release rehearsal | `43f99fa…`; focused 5/5, full 48/48, isolation 120/120, AI/RAG 38/38; global-zero cleanup | PASS |
 | Origin ilişkisi | Yerel `server_switch`, `origin/server_switch` önünde 46 commit | YAYIN/KARAR GEREKLİ |
@@ -124,7 +124,7 @@ Backend full ve guarded `all` terminal mühendislik kanıtı kapanmıştır; bu 
 
 ## 7. Nihai durum
 
-**Pilot production:** Çalışıyor; AI açık; zero-cost backup ve monitor yeşil.
-**Genel release kanıtı:** 3–5 yakından desteklenen müşteri için operating-envelope GO; broad/GA değil. Her müşteri onboarding'i öncesi legal/privacy/DPA önkoşulu zorunlu.
+**Pilot production:** Çalışıyor ve AI açık; fakat en yeni backup off-site acknowledgement ve fresh monitor receipt tamamlanana kadar yeni deploy/onboarding HOLD.
+**Genel release kanıtı:** 3–5 yakından desteklenen müşteri için mühendislik operating-envelope GO; action-time backup/monitor kapısı tekrar yeşil olmadan yeni müşteri aktivasyonu veya deploy yok. Broad/GA değildir; her müşteri onboarding'i öncesi legal/privacy/DPA önkoşulu ayrıca zorunludur.
 **Plan/rapor görünürlüğü:** Bu katalogla tamamlandı.
 **Sıradaki otorite:** [Kalan işler uygulama planı](2026-08-19-remaining-work-plan.md).

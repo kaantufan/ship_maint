@@ -22,6 +22,14 @@
 | 11. Worktree pruning | DONE | Yalnız fiziksel dizini olmayan 22 metadata kaydı prune edildi; gerçek/dirty worktree'ler korundu. |
 | 12. Doküman ağacı | DONE — NON-DESTRUCTIVE DECISION | Fiziksel taşıma yerine sıfır kırık linkli merkezi indeks + Masaüstü mirror seçildi; kaynak belgeler yerinde kaldı. |
 
+### Action-time release recheck — 2026-08-19T12:25Z
+
+- Production HEAD, deployed marker, containers, internal API, public API, TLS, queues ve ClamAV sağlıklı.
+- En yeni `scheduled_20260819_121501` backup seti `owner-mac-pull-pending`; `offsite_committed=false`.
+- `monitor.sh` bu nedenle fail-closed çıkıyor ve `last-monitor-success.json` mevcut değil.
+- Dokümantasyon branch'i push edilebilir; fakat yeni application deploy'u ve müşteri onboarding'i exact backup acknowledgement + fresh monitor receipt üretilene kadar **HOLD**.
+- Bağımsız altı-saatlik backup ve owner-Mac pull schedule'ları geçici kırmızı pencere üretebildiği için zaman hizalama/trigger davranışı ayrıca düzeltilmelidir.
+
 Bu tablodaki `DONE`, ilgili planın belirtilen kabul sınırında kapandığını ifade eder. `PENDING FINAL GATE` ve `WAITING BY POLICY` maddeleri terminal release hükmüne otomatik olarak dahil edilmez.
 
 ## Uygulama ilkeleri

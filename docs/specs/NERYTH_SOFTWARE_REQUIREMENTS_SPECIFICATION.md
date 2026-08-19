@@ -5,10 +5,10 @@
 | Alan | Değer |
 |---|---|
 | Belge kimliği | `NERYTH-SRS` |
-| Sürüm | 1.0 |
+| Sürüm | 1.1 |
 | Tarih | 2026-08-19 |
 | Ürün hattı | Neryth V7.6 web/PWA pilotu |
-| Kaynak kod baseline'i | `f6acd34bef54bf7448eaa27a6e6046e7594b0897` |
+| Kaynak kod baseline'i | `b234a3a8b0709d2007c74fa1c0a82bf8106c242a` |
 | Canlı production baseline'i | `1a0ff96574da53c4a78f268377e821fc3bcb2fdc` |
 | Durum | İlk 3–5 yakından desteklenen müşteri için kontrollü pilot gereksinim otoritesi |
 | Tasarım karşılığı | [Neryth Software Design Description](NERYTH_SOFTWARE_DESIGN_DESCRIPTION.md) |
@@ -49,6 +49,37 @@ Neryth; şirketlerin tesis, sistem, parça, bakım, iş emri, envanter, tedarik,
 - Faturalama sağlayıcısı, paywall, invoice automation, WhatsApp ve OCR programları.
 - Owner onaylı privacy/terms/cookies/security/DPA belgeleri olmadan gerçek müşteri verisi onboarding'i.
 
+### 2.4 Kapsam haritası
+
+```mermaid
+flowchart LR
+    Customer["Pilot müşterisi"] --> Web["Web / PWA"]
+    Crew["Kullanıcılar ve teknik ekip"] --> Web
+    Owner["Neryth owner / platform operator"] --> Admin["Platform kontrol düzlemi"]
+
+    subgraph Included["V7.6 pilot kapsamı"]
+        Web --> Core["CMMS çekirdeği"]
+        Core --> Assets["Facility, system, part"]
+        Core --> Work["Bakım ve iş emirleri"]
+        Core --> Inventory["Envanter ve tedarik"]
+        Core --> Evidence["Doküman, uygunluk ve rapor"]
+        Core --> AI["AI ve RAG yardımı"]
+        Admin --> Core
+    end
+
+    subgraph Deferred["Ayrı kabul gerektiren kapsam"]
+        Mobile["Native mobile / store"]
+        PaidMail["Ücretli email teslimatı"]
+        Hardware["Neryth donanımı / sensör"]
+        GA["GA kapasite ve SLA"]
+    end
+
+    Core -. "kapsam dışı" .-> Mobile
+    Core -. "owner no-payment kararı" .-> PaidMail
+    Core -. "software-only" .-> Hardware
+    Core -. "pilot sınırı" .-> GA
+```
+
 ## 3. Product Context
 
 ### 3.1 İş bağlamı
@@ -63,6 +94,28 @@ Neryth'in giriş dikeyi denizciliktir; yazılım mimarisi aynı tenant içinde f
 - Redis ve BullMQ arka plan işlerini ve gerçek zamanlı yardımcı akışları destekler.
 - ClamAV, kullanıcı dokümanları güvenilir sayılmadan önce tarama otoritesidir.
 - Object storage veya local protected storage yalnız DB'deki tenant/facility ve içerik provenance kontrolleriyle kullanılır.
+
+```mermaid
+flowchart TB
+    User["Tenant kullanıcısı"] -->|"HTTPS"| Edge["Cloudflare + Caddy"]
+    PlatformAdmin["Platform yöneticisi"] -->|"Ayrı admin oturumu"| Edge
+    ExternalClient["Onaylı API / webhook istemcisi"] -->|"API key + scope"| Edge
+
+    Edge --> SPA["React Web / PWA"]
+    Edge --> API["Express API"]
+    API --> PG[("PostgreSQL + pgvector")]
+    API --> Redis[("Redis / BullMQ")]
+    API --> Storage[("Protected storage")]
+    Redis --> Workers["Background workers"]
+    Workers --> PG
+    Workers --> Storage
+    Workers --> Scanner["ClamAV"]
+    API --> OpenAI["OpenAI"]
+    Workers --> OpenAI
+
+    Email["Email provider"] -. "pilot sırasında disabled" .-> API
+    Native["Native mobile"] -. "ayrı release sınırı" .-> API
+```
 
 ### 3.3 Sektörler
 
@@ -81,7 +134,44 @@ Her facility şu sektörlerden tam birine bağlıdır: `DEFAULT`, `MARITIME`, `A
 
 Platform yönetimi ayrıca `AdminUser` kimliği ve `SUPER_ADMIN`, `PLATFORM_ADMIN`, `PLATFORM_SUPPORT` rollerini kullanır. Tenant kullanıcısı ile platform yöneticisi oturumları birbirinin yerine kullanılamaz.
 
+```mermaid
+flowchart TD
+    Request["Korunan istek"] --> Identity{"Kimlik türü?"}
+    Identity -->|"Tenant user"| Tenant["Tenant çözümü"]
+    Identity -->|"Platform admin"| AdminSession["Ayrı admin session"]
+    Identity -->|"Yok / geçersiz"| Reject401["401"]
+
+    Tenant --> Facility{"Facility atanmış mı?"}
+    Facility -->|"Hayır"| RejectScope["403 / 404"]
+    Facility -->|"Evet veya tenant admin"| Feature{"Facility feature açık mı?"}
+    Feature -->|"Hayır"| RejectFeature["404 / feature disabled"]
+    Feature -->|"Evet"| Role{"Rol eyleme izin veriyor mu?"}
+    Role -->|"Hayır / tanımsız"| Reject403["403 deny-by-default"]
+    Role -->|"Evet"| Audit["İşlem + audit"]
+
+    AdminSession --> Permission{"Admin permission açık mı?"}
+    Permission -->|"Hayır"| Reject403
+    Permission -->|"Evet"| AdminAudit["Admin işlem + ayrı audit"]
+```
+
 ## 5. Functional Requirements
+
+```mermaid
+flowchart TB
+    Scope["Tenant + facility + sector"] --> Identity["Auth + RBAC"]
+    Identity --> CMMS["Asset + maintenance + work order"]
+    CMMS --> Supply["Inventory + procurement"]
+    CMMS --> Evidence["Documents + compliance + reports"]
+    Evidence --> RAG["Malware trust + RAG"]
+    RAG --> AI["AI assistants"]
+    CMMS --> Notify["Notification + integrations"]
+    CMMS --> Web["Web / PWA + i18n"]
+    Scope --> Admin["Platform administration"]
+
+    Security["Security / privacy NFR"] -. "governs" .-> Identity
+    Reliability["Reliability / recovery NFR"] -. "governs" .-> CMMS
+    Quality["Quality / accessibility NFR"] -. "governs" .-> Web
+```
 
 ### 5.1 Tenant, facility ve sektör
 
@@ -182,6 +272,25 @@ Platform yönetimi ayrıca `AdminUser` kimliği ve `SUPER_ADMIN`, `PLATFORM_ADMI
 
 ## 6. Data Requirements
 
+```mermaid
+erDiagram
+    COMPANY ||--o{ FACILITY : owns
+    COMPANY ||--o{ USER : employs
+    USER ||--o{ FACILITY_ASSIGNMENT : receives
+    FACILITY ||--o{ FACILITY_ASSIGNMENT : grants
+    FACILITY ||--o{ SYSTEM : contains
+    SYSTEM ||--o{ PART : contains
+    FACILITY ||--o{ WORK_ORDER : scopes
+    FACILITY ||--o{ MAINTENANCE_RECORD : scopes
+    WORK_ORDER ||--o{ DOCUMENT : attaches
+    MAINTENANCE_RECORD ||--o{ DOCUMENT : evidences
+    DOCUMENT ||--o{ DOCUMENT_EMBEDDING : produces
+    DOCUMENT ||--o{ STORAGE_DELETION_INTENT : protects
+    USER ||--o{ AUDIT_LOG : acts
+```
+
+Bu diyagram kavramsal scope ilişkilerini gösterir; fiziksel Prisma modelinde bazı bağlar doğrudan foreign key yerine canonical parent zinciriyle çözülür.
+
 | Kimlik | Gereksinim | Kabul ölçütü |
 |---|---|---|
 | `DR-DAT-001` | PostgreSQL MUST authoritative relational system of record olmalıdır. | İş transaction'ı yalnız cache/queue kaydıyla tamamlanmış sayılmaz. |
@@ -194,6 +303,19 @@ Platform yönetimi ayrıca `AdminUser` kimliği ve `SUPER_ADMIN`, `PLATFORM_ADMI
 | `DR-DAT-008` | Production backup MUST şifreli, imzalı, geri yüklenebilir ve off-site kopyası doğrulanmış olmalıdır. | Pilot monitorü fresh backup receipt'i olmadan GO üretmez. |
 
 ## 7. External Interface Requirements
+
+```mermaid
+flowchart LR
+    Neryth["Neryth trust boundary"]
+    Browser["Browser / PWA"] -->|"HTTPS + secure cookie + CSRF"| Neryth
+    APIClient["External API client"] -->|"Hashed API key + permission"| Neryth
+    Neryth -->|"Minimized prompt / embedding"| OpenAI["OpenAI"]
+    Neryth -->|"Internal scan protocol"| ClamAV["ClamAV"]
+    Neryth -->|"Bounded bytes + canonical key"| Storage["Storage"]
+    Neryth -->|"Signed, public-address-only delivery"| Webhook["Webhook target"]
+    Neryth -. "disabled in pilot" .-> Email["Email provider"]
+    Operator["Release operator"] -->|"Exact SHA + backup + rollback"| Neryth
+```
 
 | Kimlik | Arayüz | Gereksinim |
 |---|---|---|
@@ -257,6 +379,21 @@ Pilot mühendislik kabulü aşağıdaki kanıtların aynı source/release hattı
 7. Exact-SHA release rehearsal ve global-zero fixture cleanup.
 8. Fresh production monitor ve şifreli off-site backup receipt'i.
 
+```mermaid
+flowchart TD
+    Candidate["Exact-SHA candidate"] --> Engineering{"Build, test, isolation ve rehearsal PASS?"}
+    Engineering -->|"Hayır"| StopEngineering["STOP: release yok"]
+    Engineering -->|"Evet"| Runtime{"Production health + queue + ClamAV sağlıklı mı?"}
+    Runtime -->|"Hayır"| StopRuntime["STOP: rollback / incident"]
+    Runtime -->|"Evet"| Backup{"Off-site backup committed ve fresh mi?"}
+    Backup -->|"Hayır"| StopBackup["STOP: deploy ve onboarding yok"]
+    Backup -->|"Evet"| Legal{"Müşteri legal/privacy/DPA onayı var mı?"}
+    Legal -->|"Hayır"| StopLegal["STOP: müşteri verisi alınmaz"]
+    Legal -->|"Evet"| TenantSmoke{"Tenant login, scope, work order, document ve AI smoke PASS?"}
+    TenantSmoke -->|"Hayır"| StopTenant["STOP: tenant aktivasyonu yok"]
+    TenantSmoke -->|"Evet"| PilotGO["3–5 müşterilik destekli pilot GO"]
+```
+
 ### 9.2 İlk 3–5 müşteri için zorunlu onboarding sınırı
 
 - Owner-approved commercial/privacy/DPA evrakı gerçek müşteri verisinden önce tamamlanır.
@@ -271,6 +408,19 @@ Pilot mühendislik kabulü aşağıdaki kanıtların aynı source/release hattı
 Bu kabul; GA, native mobile, paid email, Sentry zorunluluğu, formal class approval, kesintisiz SLA veya garanti edilen AI prediction anlamına gelmez.
 
 ## 10. Requirements Traceability
+
+```mermaid
+flowchart LR
+    Need["İş / güvenlik ihtiyacı"] --> Requirement["SRS requirement ID"]
+    Requirement --> Design["SDD tasarım kararı"]
+    Design --> Code["Kaynak modül / migration"]
+    Code --> Test["Unit + integration + hostile test"]
+    Test --> Evidence["Exact-SHA receipt / monitor"]
+    Evidence --> Decision{"Kabul sınırı karşılandı mı?"}
+    Decision -->|"Evet"| Accepted["Accepted in bounded pilot"]
+    Decision -->|"Hayır"| Risk["Risk register / deferred scope"]
+    Risk --> Requirement
+```
 
 | Gereksinim grubu | Birincil tasarım/kod | Ana doğrulama |
 |---|---|---|
