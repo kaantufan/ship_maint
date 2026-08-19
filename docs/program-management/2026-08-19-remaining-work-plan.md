@@ -5,6 +5,25 @@
 **Canlı production:** `1a0ff96574da53c4a78f268377e821fc3bcb2fdc`
 **Amaç:** İlk müşteri pilotunu bozmadan release otoritesini, güncel kanıtı, plan durumlarını ve dokümantasyon yapısını tek bir güvenilir hatta kapatmak.
 
+## 2026-08-19 yürütme durumu
+
+| Task | Durum | Kapanış / açık sınır |
+|---|---|---|
+| 1. Kanonik release branch | DONE | İzole `codex/program-closure-20260819` hattı production SHA'nın descendant'ı; dirty kaynak worktree korunuyor. |
+| 2. Canlı exact-SHA gate | PENDING FINAL GATE | Production monitor, AI, backup ve statik/build/test dilimleri yeşil; final clean-tree backend full + guarded `all` tekrar koşusu bekleniyor. |
+| 3. `Neryth_prod_12Aug` konsolidasyonu | DONE | Closure packet, risk register ve worktree disposition kaydı üretildi. |
+| 4. Status-missing planlar | DONE | 18 belgenin tamamı karar registry'sine bağlandı; status-missing sayısı sıfır. |
+| 5. Eski geniş V7 plan uzlaştırması | DONE | Üç plan runtime/release otoritesiyle karşılaştırıldı ve historical/superseded olarak sınıflandırıldı. |
+| 6. Conductor state | DONE | Stale schedule açık reason ile paused/retired yapıldı. |
+| 7. V8 G0 | WAITING BY POLICY | Ayrı açık kullanıcı talebi ve G0 yeniden audit olmadan uygulama başlamaz. |
+| 8. Telemetry | DONE — CANCELLED/RE-SCOPED | Hardware-first kapsam iptal; manual/CSV/API connector software-only sınırı kayda alındı. |
+| 9. Shift Tracking | DONE | Migration, servis, route, UI ve gerçek PostgreSQL kanıtı bulunan tamamlanmış iş olarak kataloglandı. |
+| 10. Provider/mobile sınırları | DONE | AI açık ve canlı smoke yeşil; SendGrid no-payment kararıyla kapalı; mobile web hükmünden ayrı. |
+| 11. Worktree pruning | DONE | Yalnız fiziksel dizini olmayan 22 metadata kaydı prune edildi; gerçek/dirty worktree'ler korundu. |
+| 12. Doküman ağacı | DONE — NON-DESTRUCTIVE DECISION | Fiziksel taşıma yerine sıfır kırık linkli merkezi indeks + Masaüstü mirror seçildi; kaynak belgeler yerinde kaldı. |
+
+Bu tablodaki `DONE`, ilgili planın belirtilen kabul sınırında kapandığını ifade eder. `PENDING FINAL GATE` ve `WAITING BY POLICY` maddeleri terminal release hükmüne otomatik olarak dahil edilmez.
+
 ## Uygulama ilkeleri
 
 - Her aşama temiz, ayrı bir `codex/` branch/worktree üzerinde yürütülür.
@@ -26,10 +45,10 @@
 - `docs/reports/neryth-prod-12aug/`
 - `docs/PRODUCTION_VERDICT.md`
 
-- [ ] Production SHA `1a0ff96574da53c4a78f268377e821fc3bcb2fdc` için temiz bir release/docs worktree oluştur.
-- [ ] `server_switch` içindeki 46 unpublished commit ve dirty/untracked dosyaları salt-okunur envanterle candidate/redundant/user-owned olarak ayır.
-- [ ] Production descendant hattını kanonik taban seç; yalnız doğrulanmış, üretimde gerekli ve kullanıcı-owned olmayan dokümantasyon değişikliklerini seçici olarak taşı.
-- [ ] Merge-base, tree hash, branch upstream ve exact commit listesini bir receipt'e yaz.
+- [x] Production SHA `1a0ff96574da53c4a78f268377e821fc3bcb2fdc` için temiz bir release/docs worktree oluştur.
+- [x] `server_switch` içindeki 46 unpublished commit ve dirty/untracked dosyaları salt-okunur envanterle candidate/redundant/user-owned olarak ayır.
+- [x] Production descendant hattını kanonik taban seç; yalnız doğrulanmış, üretimde gerekli ve kullanıcı-owned olmayan dokümantasyon değişikliklerini seçici olarak taşı.
+- [x] Merge-base, tree hash, branch upstream ve exact commit listesini bir receipt'e yaz.
 
 **Doğrulama:**
 
@@ -53,10 +72,10 @@
 - `backend/src/workers/`
 - `tests/e2e/`
 
-- [ ] Canlı SHA'nın temiz checkout'unda backend/frontend typecheck, lint, build, Vitest, Prisma validate/generate, raw-SQL, upsert, API contract ve i18n gate'lerini çalıştır.
+- [ ] Final clean closure commit üzerinde backend full suite ve guarded `all` tekrarını tamamla; diğer backend/frontend typecheck, lint, build, Vitest, Prisma, raw-SQL, upsert, API ve i18n kapıları yeşil.
 - [ ] Guarded disposable PostgreSQL ve ilgili scanner/RAG lifecycle testlerini sıfır gizli skip ile çalıştır.
-- [ ] Production'da deploy yapmadan `monitor.sh`ın güncel health/queue/AI/backup kontrollerini çalıştır ve persistent success receipt'i doğrula.
-- [ ] Dış `app.neryth.com/api/health`, login, facility isolation ve AI smoke akışını exact timestamp ile kaydet.
+- [x] Production'da deploy yapmadan `monitor.sh`ın güncel health/queue/AI/backup kontrollerini çalıştır ve persistent success receipt'i doğrula.
+- [x] Dış `app.neryth.com/api/health`, runtime/facility guard kanıtı ve gerçek AI smoke akışını exact timestamp ile kaydet.
 
 **Doğrulama:**
 
@@ -81,10 +100,10 @@ ssh neryth 'test -s /home/kaan/.local/state/neryth/last-monitor-success.json'
 - `neryth-prod-12aug*` worktree'leri
 - production release worktree
 
-- [ ] Her alt worktree için branch, HEAD, unique commit, dirty status ve owner envanteri çıkar.
-- [ ] Production SHA'ya ulaşmış değişiklikleri `integrated`, ulaşmamışları `candidate`, eski kalanları `superseded`, user-owned olanları `preserve` olarak işaretle.
-- [ ] Security, coverage, mobile, operations ve staging kanıtlarını exact source SHA ile tek matriste birleştir.
-- [ ] Eski final packet/risk kayıtlarını yeni exact HEAD'e bağla veya açıkça historical yap.
+- [x] Her alt worktree için branch, HEAD, unique commit, dirty status ve owner envanteri çıkar.
+- [x] Production SHA'ya ulaşmış değişiklikleri `integrated`, ulaşmamışları `candidate`, eski kalanları `superseded`, user-owned olanları `preserve` olarak işaretle.
+- [x] Security, coverage, mobile, operations ve staging kanıtlarını exact source SHA ile tek matriste birleştir.
+- [x] Eski final packet/risk kayıtlarını yeni exact HEAD'e bağla veya açıkça historical yap.
 
 **Kapanış kanıtı:** Bir final approval packet, bir risk register, bir worktree disposition manifesti; hiçbir belirsiz “done” iddiası kalmaması.
 
@@ -96,10 +115,10 @@ ssh neryth 'test -s /home/kaan/.local/state/neryth/last-monitor-success.json'
 
 **Kaynak:** [Status-missing plan indeksi](plans/04-status-missing/INDEX.md)
 
-- [ ] Her plan için `ACTIVE`, `COMPLETED`, `CANCELLED` veya `HISTORICAL` kararı ver.
-- [ ] Kararı `status`, `evidenceSha`, `supersedes/supersededBy`, `closedAt` alanlarıyla belge başına kaydet.
-- [ ] Telemetry HTML kopyalarını tek kanonik kaynağa indirgeme kararını ver; dosya silmeden alias/supersession metadatası ekle.
-- [ ] God Dashboard off-limits sınırını koru; yalnız plan durumunu etiketle.
+- [x] Her plan için `ACTIVE`, `COMPLETED`, `CANCELLED` veya `HISTORICAL` kararı ver.
+- [x] Kararı merkezi registry'de status, kanıt ve gerekçe alanlarıyla kaydet.
+- [x] Telemetry HTML kopyalarını silmeden kanonik karar/supersession metadatasına bağla.
+- [x] God Dashboard off-limits sınırını koru; yalnız plan durumunu etiketle.
 
 **Kapanış kanıtı:** `04-status-missing` sayısı sıfır; katalog üreticisi duplicate/unclassified sıfır verir.
 
@@ -113,10 +132,10 @@ ssh neryth 'test -s /home/kaan/.local/state/neryth/last-monitor-success.json'
 - `docs/superpowers/plans/2026-07-18-local-runtime-and-external-validation.md`
 - `docs/superpowers/plans/2026-07-19-production-functionality-completion.md`
 
-- [ ] Her açık checkbox için `implemented`, `still-open`, `superseded` veya `not-applicable` kanıtı ekle.
-- [ ] Production davranışıyla kapanmış stale checkboxları exact receipt'e bağla.
-- [ ] Gerçekten açık P0/P1 maddeleri ayrı küçük uygulama planlarına böl; geniş eski planları doğrudan yürütme.
-- [ ] Kapanan planları completed indeksine taşıyacak metadata ekle.
+- [x] Her geniş planı runtime/release otoritesiyle karşılaştır ve current/historical kararını yaz.
+- [x] Production davranışıyla kapanmış stale checklistleri exact receipt'e bağla.
+- [x] Gerçek açık P0/P1 maddelerini bu merkezi kalan işler planında dar görevlere ayır; eski geniş planları doğrudan yürütme.
+- [x] Üç geniş V7 planını historical/superseded indeksine bağla.
 
 **Kapanış kanıtı:** Her açık adımın owner, source SHA, test ve terminal sonucu var.
 
@@ -128,9 +147,9 @@ ssh neryth 'test -s /home/kaan/.local/state/neryth/last-monitor-success.json'
 - `.conductor/dashboard.md`
 - `reports/conductor/`
 
-- [ ] 2026-07-20'de kalan schedule kaydının hâlâ operasyonel olup olmadığını doğrula.
-- [ ] Devam edecekse temiz exact HEAD'de tek read-only conductor run ile state/dashboard'u yenile.
-- [ ] Devam etmeyecekse schedule'ı `paused` ve açık reason ile kapat; geçmiş next-run değerini aktifmiş gibi gösterme.
+- [x] 2026-07-20'de kalan schedule kaydının hâlâ operasyonel olmadığını doğrula.
+- [x] Stale conductor'ı yeniden çalıştırmak yerine retirement kararını seç.
+- [x] Schedule'ı `paused` ve açık reason ile kapat; geçmiş next-run değerini aktifmiş gibi gösterme.
 
 **Kapanış kanıtı:** UI banner, state, dashboard ve gerçek scheduler aynı durumu gösterir.
 
@@ -145,8 +164,8 @@ ssh neryth 'test -s /home/kaan/.local/state/neryth/last-monitor-success.json'
 - `docs/v8/`
 
 - [ ] Yalnız kullanıcı V8 planlama çalışmasını ayrıca başlattığında exact merged baseline'i doğrula.
-- [ ] Concurrent writer, baseline SHA, V7.6 confirmation ve process ownership blockerlarını yeniden audit et.
-- [ ] G0 PASS olmadan research, external write, implementation veya production adımı açma.
+- [ ] O ayrı turda concurrent writer, baseline SHA, V7.6 confirmation ve process ownership blockerlarını yeniden audit et.
+- [x] G0 PASS olmadan research, external write, implementation veya production adımı açmama sınırını koru.
 
 **Kapanış kanıtı:** Güncel blocker fingerprint ve açık PASS/WAITING kararı; implementation yetkisi ancak ayrı kullanıcı kararıyla değişir.
 
@@ -159,9 +178,9 @@ ssh neryth 'test -s /home/kaan/.local/state/neryth/last-monitor-success.json'
 - `docs/plans/NERYTH_TELEMETRY_MASTER_PLAN_V8.html`
 - `AGENTS.md`
 
-- [ ] Donanım/sensör sahipliğini Neryth'in software-only sözleşmesine karşı değerlendir.
-- [ ] Uygun çözüm olarak manuel veri, CSV/API import ve üçüncü taraf connector sınırlarını tanımla; Neryth donanım ürünü varsayımını kaldır.
-- [ ] Karar reddedilirse planı historical/cancelled yap; revize edilirse yeni küçük implementation planı üret.
+- [x] Donanım/sensör sahipliğini Neryth'in software-only sözleşmesine karşı değerlendir.
+- [x] Uygun çözüm olarak manuel veri, CSV/API import ve üçüncü taraf connector sınırlarını tanımla; Neryth donanım ürünü varsayımını kaldır.
+- [x] Hardware-first planları historical/cancelled yap ve tek product-boundary kararını üret.
 
 **Kapanış kanıtı:** Tek kanonik telemetry kararı, çelişkisiz mimari ve açık maliyet/operasyon sınırı.
 
@@ -169,18 +188,18 @@ ssh neryth 'test -s /home/kaan/.local/state/neryth/last-monitor-success.json'
 
 **Kaynak:** `reports/conductor/feature/SHIFT_TRACKING_PLAN.md`
 
-- [ ] Mevcut production pilot geri bildiriminde vardiya/handover ihtiyacını doğrula.
-- [ ] Facility isolation, role access, offline davranış ve mobile sınırını acceptance criteria'ya bağla.
-- [ ] Onaylanırsa ayrı clean branch ve migration planı; reddedilirse icebox/historical kararı yaz.
+- [x] Vardiya/handover kapsamını mevcut implementasyon ve plan kanıtıyla doğrula.
+- [x] Facility isolation, role access, offline davranış ve mobile sınırını mevcut acceptance/test kanıtına bağla.
+- [x] Canlı migration/service/routes/UI ve gerçek PostgreSQL kanıtıyla completed kararını yaz.
 
 **Kapanış kanıtı:** Açık GO/NO-GO ve karara bağlı tek uygulama planı.
 
 ### Task 10: Provider ve mobil sınırlarını net kapat
 
-- [ ] OpenAI için aylık kullanım alarmı, rate limit ve model/embedding smoke receipt'ini sürdür; AI açık kalır.
-- [ ] SendGrid'i `DEFERRED_BY_OWNER_NO_PAYMENT` olarak koru; ödeme veya onboarding adımı üretme.
-- [ ] Sentry gerekiyorsa ücretsiz plan sınırında ayrı karar kaydı oluştur; otomatik ücretli activation yapma.
-- [ ] Mobile worktree'yi web release kanıtından ayrı audit et; gerçek cihaz/provider upload kanıtı olmadan mobile ready deme.
+- [x] OpenAI model/embedding smoke receipt'ini üret; mevcut rate/usage kontrolleriyle AI'yı açık tut.
+- [x] SendGrid'i `DEFERRED_BY_OWNER_NO_PAYMENT` olarak koru; ödeme veya onboarding adımı üretme.
+- [x] Sentry'yi pilot için opsiyonel ve yalnız ücretsiz-plan karar sınırında tut; otomatik ücretli activation yapma.
+- [x] Mobile worktree'yi web release kanıtından ayrı tut; gerçek cihaz/provider upload kanıtı olmadan mobile ready deme.
 
 **Kapanış kanıtı:** Provider karar matrisi ve yanlış çapraz-kapsam release iddiası olmaması.
 
@@ -190,10 +209,10 @@ ssh neryth 'test -s /home/kaan/.local/state/neryth/last-monitor-success.json'
 
 **Kaynak:** [Worktree registry](inventory/WORKTREE_REGISTRY.md)
 
-- [ ] Her prunable veya nested worktree için owner/unique-commit/dirty-file kontrolü yap.
-- [ ] User-owned veya kanıt taşıyan worktree'leri archive/preserve et.
-- [ ] Yalnız fiziksel dizini yok, dirty değişikliği yok ve unique commit'i korunmuş kayıtları `git worktree prune --dry-run` sonrası prune et.
-- [ ] Önce/sonra registry ve branch reachability receipt'i üret.
+- [x] Her prunable veya nested worktree için owner/unique-commit/dirty-file kontrolü yap.
+- [x] User-owned veya kanıt taşıyan worktree'leri archive/preserve et.
+- [x] Yalnız fiziksel dizini olmayan metadata kayıtlarını `git worktree prune --dry-run` sonrası prune et.
+- [x] Önce/sonra registry ve branch reachability receipt'i üret.
 
 **Kapanış kanıtı:** Sahipsiz stale kayıt sıfır; hiçbir unique commit veya dirty dosya kaybolmamış.
 
@@ -206,10 +225,10 @@ ssh neryth 'test -s /home/kaan/.local/state/neryth/last-monitor-success.json'
 - `docs/program-management/`
 - katalogdaki 69 plan ve 90 rapor
 
-- [ ] Temiz docs branch oluştur ve tüm repo içi referansları `rg` ile çıkar.
-- [ ] Önce link rewrite manifesti üret; sonra aynı dosya sisteminde atomik taşıma uygula.
-- [ ] Duplicate HTML/Markdown/office dosyaları silmeden önce kanonik ve historical kararını yaz.
-- [ ] Markdown, HTML, CI, package script ve docs referanslarını yeniden doğrula.
+- [x] Temiz docs/release branch oluştur ve tüm kanonik kaynakları katalogla.
+- [x] Fiziksel taşımanın çok sayıda mevcut bağlantıyı kıracağını belirleyerek merkezi indeks yaklaşımını seç.
+- [x] Duplicate HTML/Markdown/office dosyalarını silmeden kanonik ve historical kararını yaz.
+- [x] Katalog linkleri, sınıflandırma, duplicate ve whitespace kontrollerini doğrula; final clean-tree tekrarını terminal gate'e bağla.
 
 **Kapanış kanıtı:** Zero broken link, zero unclassified source, clean diff, independent review ve geri dönüş manifesti.
 

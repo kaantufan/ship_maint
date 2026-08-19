@@ -1,17 +1,17 @@
 # Neryth Güncel Durum ve Plan/Rapor Konsolidasyon Raporu
 
 **Rapor tarihi:** 2026-08-19
-**Katalog snapshotı:** `codex/program-closure-20260819@1a0ff96574da53c4a78f268377e821fc3bcb2fdc`
+**Katalog snapshotı:** `codex/program-closure-20260819` (production descendant closure hattı)
 **Canlı production:** `1a0ff96574da53c4a78f268377e821fc3bcb2fdc`
 **Kapsam:** Ana repo kanonik plan/rapor corpus'u, production kanıtları ve V8/Conductor state; mobile worktree kayıtları katalogda tutulur fakat release hükmü ayrıdır.
 
 ## 1. Yönetici özeti
 
-Neryth'in web production hattı ilk müşteri pilotu için canlıdır: sunucu `HEAD` ve deploy markerı aynı exact SHA'yı göstermektedir; backend, worker, PostgreSQL, Redis ve ClamAV container health durumları `healthy`, frontend containerı `running` durumundadır. Backend iç sağlık isteği `200 {"status":"ok"}` döndürmüş, dış `https://neryth.com/api/health` adresi kanonik `app.neryth.com` yönlendirmesi takip edildiğinde `200` vermiştir.
+Neryth'in web production hattı ilk 3–5 yakından desteklenen müşteri pilotu için canlıdır: sunucu `HEAD` ve deploy markerı aynı exact SHA'yı göstermektedir; backend, worker, PostgreSQL, Redis ve ClamAV container health durumları `healthy`, frontend containerı `running` durumundadır. Dış API, SPA/asset, TR/EN landing, TLS, service worker, queue ve kaynak kontrollerinin tamamı production monitoründe geçmiştir.
 
-AI kapalı değildir. Canlı backend ortamında OpenAI anahtarı yapılandırılmış, provider `openai`, chat modeli `gpt-4o-mini`, embedding modeli `text-embedding-3-small` olarak salt-okunur doğrulanmıştır. SendGrid ise kullanıcının ödeme yapmama kararı nedeniyle bilinçli olarak ertelenmiştir; bu bir açık görev değildir.
+AI kapalı değildir. Canlı backend üzerinden müşteri verisi içermeyen gerçek OpenAI smoke çalıştırılmış; `gpt-4o-mini` exact `OK`, `text-embedding-3-small` ise 1536 boyutlu vektör döndürmüştür. SendGrid kullanıcının ödeme yapmama kararı nedeniyle bilinçli olarak ertelenmiştir; ücretli aktivasyon açık görev değildir.
 
-Yine de “genel kullanıma tamamen hazır” hükmü verilmemelidir. Güncel persistent monitor başarı receipt'i sunucuda yoktur; ana dokümantasyon worktree'si production SHA'nın 640 commit gerisindeki bir atadır; ana branch origin'e göre 46 commit ileridedir; 58 kayıtlı worktree ve önemli miktarda henüz konsolide edilmemiş release/uygulama kanıtı vardır. Ürün canlı, fakat release yönetimi ve kanıt zinciri hâlâ parçalıdır.
+Persistent monitor receipt'i `2026-08-19T07:50:33Z` tarihinde exact production SHA için yazılmıştır. Son şifreli/imzalı yedek owner Mac'e çekilip doğrulanmış, ücretsiz altı-saatlik LaunchAgent hatası düzeltilmiş ve yeniden koşu exit 0 vermiştir. Release/plan otoritesi production descendant `codex/program-closure-20260819` hattında birleştirilmiştir. Hüküm yine de genel kullanıma açılma değildir: email kapalı, legal doküman rotaları owner onayı bekliyor, mobile ayrı ve final clean-tree guarded rehearsal kapanmalıdır.
 
 ## 2. Güncel kanıt tablosu
 
@@ -23,11 +23,12 @@ Yine de “genel kullanıma tamamen hazır” hükmü verilmemelidir. Güncel pe
 | Dış sağlık | `neryth.com` → `app.neryth.com`; redirect takipli `/api/health` → 200 | PASS |
 | AI | OpenAI anahtarı mevcut; `gpt-4o-mini` + `text-embedding-3-small` | AÇIK |
 | SendGrid | Conductor kararı: activation abandoned/deferred | BİLİNÇLİ KAPALI |
-| Persistent monitor receipt | `last-monitor-success.json` yok | AÇIK KANIT EKSİĞİ |
-| Dokümantasyon branch'i | `server_switch` production atasının 640 commit gerisinde | KONSOLİDASYON GEREKLİ |
+| Persistent monitor receipt | `2026-08-19T07:50:33Z`, production SHA bound | PASS |
+| Off-site backup | `scheduled_20260819_061501`, owner-Mac verify + acknowledgement | PASS |
+| Dokümantasyon branch'i | Production descendant closure branch oluşturuldu; eski dirty tree korunuyor | PASS |
 | Origin ilişkisi | Yerel `server_switch`, `origin/server_switch` önünde 46 commit | YAYIN/KARAR GEREKLİ |
 | V8 | `G0_REAUDIT_REQUIRED`, planning-only, uygulama/yazma/prod yetkisi false | BAŞLAMADI |
-| Conductor | Son gerçek run 2026-07-20; schedule kaydı geçmişte kalmış | STALE |
+| Conductor | Stale schedule aktif otorite olmaktan çıkarıldı; reason ile paused | RETIRED/PAUSED |
 
 ## 3. Plan envanteri
 
@@ -35,11 +36,11 @@ Toplam **72 benzersiz kanonik plan** sınıflandırılmıştır. Nested worktree
 
 | Durum | Adet | Yorum |
 |---|---:|---|
-| Completed | 5 | Checkbox veya exact runtime/release kanıtıyla kapanmış |
-| In progress | 5 | Uygulama kanıtı var; açık adım veya kapanış borcu sürüyor |
+| Completed | 8 | Checkbox veya exact runtime/release kanıtıyla kapanmış |
+| In progress | 2 | System KB kapanış borcu ve gerçek external staging prerequisite'leri |
 | Not started | 19 | Hiç kapanmış adım yok ya da state uygulamayı açıkça yetkilendirmiyor |
-| Status missing | 18 | Plan var; güvenilir kapanış/supersession metadatası yok |
-| Historical | 25 | Arşivlenmiş veya daha yeni release tarafından supersede edilmiş |
+| Status missing | 0 | Tüm eksik statüler merkezi karar registry'sine bağlandı |
+| Historical / cancelled | 43 | Arşivlenmiş, iptal edilmiş veya daha yeni release tarafından supersede edilmiş |
 
 Tam satır listeleri [plan durum kataloğunda](plans/README.md) bulunur.
 
@@ -53,28 +54,25 @@ Tam satır listeleri [plan durum kataloğunda](plans/README.md) bulunur.
 
 ### 3.2 Devam eden planlar
 
-- CP2 component inventory foundation: **22/86** checkbox.
-- Local runtime/external validation: **41/135** checkbox.
-- Production functionality completion: **13/57** checkbox.
-- `Neryth_prod_12Aug`: çok sayıda worktree ve production release sonucu var; tek kapanış paketi ve exact-head kanıt matrisi yok.
 - System Knowledge Base: içerik üretimi başlamış; kapanış raporu yok.
+- Non-mobile external staging: kod/kontrat mevcut; gerçek ücretsiz/ayrı staging provider girdileri eksik.
 
-Bu oranlar uygulanmamış ürün özelliği oranı değildir; yalnız ilgili plan dosyasının checkbox durumudur. Runtime ile uzlaştırılmadan “eksik özellik” diye yorumlanmamalıdır.
+Önceki katalogda aktif görünen CP2 component inventory (**22/86**), local runtime/external validation (**41/135**) ve production functionality completion (**13/57**) geniş checklistleri güncel runtime ve release otoritesiyle uzlaştırılarak historical/superseded sınıfına alındı. Bu oranlar uygulanmamış ürün özelliği oranı değildir; yalnız eski plan dosyalarının checkbox durumudur.
 
 ### 3.3 Başlamayan planlar
 
 - V8 Maritime master planı ve known-gaps uygulaması state tarafından açıkça yetkisiz/başlamamış durumda.
-- Telemetry master planı 0/148 ve repo'nun software-only ürün sınırıyla çelişen donanım/telemetri varsayımları içeriyor; doğrudan uygulanmamalı.
-- Shift Tracking spec'i hazır fakat uygulama/kapanış kanıtı yok.
+- Telemetry'nin hardware-first üç varyantı software-only ürün kararıyla iptal edilip historical yapıldı; yalnız manuel/CSV/API connector sınırı gelecekte ayrı plan olabilir.
+- Shift Tracking canlı migration/service/routes/UI/API ve gerçek PostgreSQL testleriyle tamamlandı.
 - Çok sayıda eski deployment/test/TODO checklist'i 0 açık durumunda; bunlar önce production ile uzlaştırılmalı, körlemesine yeniden çalıştırılmamalı.
 
 ### 3.4 Durumu eksik planlar
 
-18 belgede güvenilir `status`, `supersedes`, `closedAt`, exact SHA veya kapanış receipt'i yoktur. Özellikle telemetry'nin HTML varyantları, inspection, multi-sector V6, V7.6 user-test/UX, God Dashboard ve bazı landing/RAG planları aynı problem sınıfındadır. Bunlar için kod yazmaktan önce metadata kararı gerekir: aktif, tamamlandı, iptal veya historical.
+Önceki snapshotta durumu eksik 18 belge vardı. [Plan karar registry'si](inventory/PLAN_DECISION_REGISTRY.md) ile tümü `COMPLETED`, `IN_PROGRESS`, `NOT_STARTED`, `CANCELLED` veya `HISTORICAL` olarak bağlandı; kaynak dosyalar geçmiş/link bütünlüğü için yerinde tutuldu.
 
 ### 3.5 Tarihsel planlar
 
-25 plan historical sınıftadır. V3–V5 multi-sector, V7/V7.1/V7.2, eski test/stress/Sentry ve arşiv planları referans için tutulur; yeni çalışma emri olarak kullanılmaz.
+43 plan historical/cancelled sınıftadır. Eski geniş V7 checklistleri, telemetry hardware kapsamı, preview laboratuvarları ve geçmiş release planları referans için tutulur; yeni çalışma emri olarak kullanılmaz.
 
 ## 4. Rapor envanteri
 
@@ -94,23 +92,21 @@ Tam satır listeleri [rapor konu kataloğunda](reports/README.md) bulunur. İnde
 
 ## 5. Eksik kalan program seviyeleri
 
-### P0 — Release otoritesi ve kanıt zinciri
+### P0 — Terminal release kanıtı
 
-1. Production release branch'i ile ana geliştirme/dokümantasyon branch'i aynı kanonik hatta birleştirilmemiştir.
-2. Canlı SHA için güncel, kalıcı `last-monitor-success.json` receipt'i yoktur.
-3. `Neryth_prod_12Aug` final packet'i canlı hatta mevcuttur; exact canlı SHA ve yeni closure branch'ine yeniden bağlanması gerekir.
+1. Final clean closure commit üzerinde guarded `all` rehearsal ve backend full rerun tamamlanmalıdır.
+2. Owner-approved privacy/terms/cookies/security/DPA belgeleri olmadan gerçek müşteri verisi onboarding yapılmamalıdır.
 
 ### P1 — Kapsam ve durum doğruluğu
 
-1. 18 planın aktif/tamamlandı/iptal/historical statüsü eksiktir.
-2. V8 yalnız planlama scaffold'ıdır; G0 yeniden audit edilmeden uygulanamaz.
-3. Telemetry planı mevcut software-only ürün sözleşmesiyle uzlaştırılmamıştır.
-4. Conductor schedule/state kaydı yaklaşık bir aydır yenilenmemiştir.
+1. V8 yalnız planlama scaffold'ıdır; G0 yeniden audit ve ayrı explicit istek olmadan uygulanamaz.
+2. System KB için bağımsız kapanış receipt'i yoktur.
+3. Non-mobile external staging gerçek credential/resource girdileri sağlanmadan yalnız repo-code seviyesinde tamamdır.
 
 ### P2 — Operasyon ve doküman hijyeni
 
-1. 58 worktree'nin önemli bölümü stale/prunable veya kapanışsızdır.
-2. Fiziksel plan/rapor dizin taşıması yapılmamıştır; bu bilinçli güvenlik kararıdır.
+1. 22 fiziksel dizini olmayan stale worktree kaydı metadata-only prune edildi; 37 gerçek kayıt korunuyor.
+2. Fiziksel plan/rapor dizin taşıması yapılmamıştır; merkezi indeks katmanı bağlantı kırma riskini ortadan kaldıran kanonik düzen olarak seçilmiştir.
 3. Mobile release/evidence ayrı worktree'dedir ve bu raporun production-ready hükmüne dahil değildir.
 4. Sentry staging/production iyileştirmeleri opsiyonel olarak ayrıca değerlendirilmelidir; SendGrid ödeme/aktivasyonu kapsam dışıdır.
 
@@ -124,7 +120,7 @@ Tam satır listeleri [rapor konu kataloğunda](reports/README.md) bulunur. İnde
 
 ## 7. Nihai durum
 
-**Pilot production:** Çalışıyor; AI açık.
-**Genel release kanıtı:** Eksik persistent monitor receipt'i ve branch/worktree parçalanması nedeniyle tam kapanmış değil.
+**Pilot production:** Çalışıyor; AI açık; zero-cost backup ve monitor yeşil.
+**Genel release kanıtı:** 3–5 destekli müşteri için koşullu GO; broad/GA değil.
 **Plan/rapor görünürlüğü:** Bu katalogla tamamlandı.
 **Sıradaki otorite:** [Kalan işler uygulama planı](2026-08-19-remaining-work-plan.md).

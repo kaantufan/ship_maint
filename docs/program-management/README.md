@@ -15,6 +15,12 @@ Bu dizin, Neryth'in dağınık plan ve raporlarını fiziksel olarak taşımadan
 - [Sınıflandırma kuralları](inventory/CLASSIFICATION_RULES.md)
 - [Kanonik kaynak receipt'i](inventory/CANONICAL_SOURCE_RECEIPT.md)
 - [Worktree registry](inventory/WORKTREE_REGISTRY.md)
+- [Worktree prune receipt](inventory/2026-08-19-WORKTREE_PRUNE_RECEIPT.md)
+- [Plan karar registry'si](inventory/PLAN_DECISION_REGISTRY.md)
+- [Provider ve platform sınırları](product/2026-08-19-provider-and-platform-boundaries.md)
+- [Production closure packet](release/2026-08-19-production-closure-packet.md)
+- [Customer pilot operating envelope](release/2026-08-19-customer-pilot-operating-envelope.md)
+- [Customer pilot risk register](release/2026-08-19-risk-register.md)
 
 ## Dosya düzeni
 
@@ -26,7 +32,16 @@ docs/program-management/
 ├── inventory/
 │   ├── CLASSIFICATION_RULES.md
 │   ├── CANONICAL_SOURCE_RECEIPT.md
-│   └── WORKTREE_REGISTRY.md
+│   ├── PLAN_DECISION_REGISTRY.md
+│   ├── WORKTREE_REGISTRY.md
+│   └── 2026-08-19-WORKTREE_PRUNE_RECEIPT.md
+├── product/
+│   ├── 2026-08-19-provider-and-platform-boundaries.md
+│   └── 2026-08-19-telemetry-scope-decision.md
+├── release/
+│   ├── 2026-08-19-production-closure-packet.md
+│   ├── 2026-08-19-customer-pilot-operating-envelope.md
+│   └── 2026-08-19-risk-register.md
 ├── plans/
 │   ├── 01-completed/
 │   ├── 02-in-progress/

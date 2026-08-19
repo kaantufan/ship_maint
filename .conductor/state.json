@@ -4,9 +4,9 @@
   "schedule": {
     "started_at": "2026-05-24T13:00:00+03:00",
     "last_run_at": "2026-07-20T21:47:28+03:00",
-    "next_run_at": "2026-07-21T05:47:28+03:00",
-    "paused": false,
-    "pause_reason": null,
+    "next_run_at": null,
+    "paused": true,
+    "pause_reason": "Retired from active release authority on 2026-08-19: the schedule has not executed since 2026-07-20 and current work is governed by exact-SHA CI, guarded rehearsal, and production monitor receipts. Resume only through an explicit owner request after reattesting the current baseline.",
     "total_runs": 2,
     "failed_runs": 0,
     "last_resolution_at": "2026-07-21T07:19:54+03:00"
