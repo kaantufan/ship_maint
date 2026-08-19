@@ -10,7 +10,7 @@
 | Task | Durum | Kapanış / açık sınır |
 |---|---|---|
 | 1. Kanonik release branch | DONE | İzole `codex/program-closure-20260819` hattı production SHA'nın descendant'ı; dirty kaynak worktree korunuyor. |
-| 2. Canlı exact-SHA gate | PENDING FINAL GATE | Production monitor, AI, backup ve statik/build/test dilimleri yeşil; final clean-tree backend full + guarded `all` tekrar koşusu bekleniyor. |
+| 2. Canlı exact-SHA gate | DONE | Backend full ve guarded `all` exact closure SHA'da sıfır fail; production monitor, AI, backup ve statik/build kapıları yeşil. |
 | 3. `Neryth_prod_12Aug` konsolidasyonu | DONE | Closure packet, risk register ve worktree disposition kaydı üretildi. |
 | 4. Status-missing planlar | DONE | 18 belgenin tamamı karar registry'sine bağlandı; status-missing sayısı sıfır. |
 | 5. Eski geniş V7 plan uzlaştırması | DONE | Üç plan runtime/release otoritesiyle karşılaştırıldı ve historical/superseded olarak sınıflandırıldı. |
@@ -72,8 +72,8 @@ Bu tablodaki `DONE`, ilgili planın belirtilen kabul sınırında kapandığın�
 - `backend/src/workers/`
 - `tests/e2e/`
 
-- [ ] Final clean closure commit üzerinde backend full suite ve guarded `all` tekrarını tamamla; diğer backend/frontend typecheck, lint, build, Vitest, Prisma, raw-SQL, upsert, API ve i18n kapıları yeşil.
-- [ ] Guarded disposable PostgreSQL ve ilgili scanner/RAG lifecycle testlerini sıfır gizli skip ile çalıştır.
+- [x] Final clean closure commit üzerinde backend full suite ve guarded `all` tekrarını tamamla; diğer backend/frontend typecheck, lint, build, Vitest, Prisma, raw-SQL, upsert, API ve i18n kapıları yeşil.
+- [x] Guarded disposable PostgreSQL ve ilgili scanner/RAG lifecycle testlerini sıfır gizli skip ile çalıştır.
 - [x] Production'da deploy yapmadan `monitor.sh`ın güncel health/queue/AI/backup kontrollerini çalıştır ve persistent success receipt'i doğrula.
 - [x] Dış `app.neryth.com/api/health`, runtime/facility guard kanıtı ve gerçek AI smoke akışını exact timestamp ile kaydet.
 

@@ -4,7 +4,9 @@
 
 **Closure branch:** `codex/program-closure-20260819`
 
-**Decision:** `CONDITIONAL_CUSTOMER_PILOT_GO`
+**Verified closure SHA:** `43f99fa9e8c729ae1d24762ac213348cbc7def7d`
+
+**Decision:** `SUPPORTED_CUSTOMER_PILOT_GO_WITH_OPERATING_ENVELOPE`
 
 **Scale:** maximum 3–5 closely supported customers; this is not a general-availability claim.
 
@@ -27,12 +29,14 @@
 | Backup automation | owner-Mac LaunchAgent rerun exit 0; six-hour interval | PASS |
 | AI live smoke | OpenAI chat `gpt-4o-mini` returned exact `OK`; embedding `text-embedding-3-small` returned 1536 dimensions | PASS |
 | Frontend unit | 145 files, 2692 tests | PASS |
-| Backend full unit/integration-default | final rerun is recorded in the terminal evidence section below | PENDING FINAL FREEZE |
+| Backend full unit/integration-default | 316 files passed, 5,386 tests passed; 21 files/126 disposable-service tests honestly skipped in the default run | PASS |
 | Server-switch contracts | 61/61 | PASS |
 | Operations security contracts | 200/200 | PASS |
 | Landing | 179 unit + 132 browser tests; build/SEO/performance | PASS WITH LEGAL HOLD |
 | Supply chain / static | lint, typecheck, builds, Prisma validate/generate, raw SQL, upsert, API, i18n, audits | PASS |
-| Guarded disposable PostgreSQL/browser/AI-RAG rehearsal | exact 67-migration candidate; final clean-tree run required | PENDING FINAL FREEZE |
+| Guarded disposable PostgreSQL/browser/AI-RAG rehearsal | exact `43f99fa…`; 67 migrations; focused 5/5, full 48/48, isolation 120/120, AI/RAG 38/38; zero skip | PASS |
+| Staging contract/hostile suite | 246/246 serial; zero fail/skip | PASS |
+| Release rehearsal contract | 42/42 after binding the current quarantined-compliance test identity | PASS |
 
 ## Pilot operating boundary
 
@@ -49,4 +53,15 @@ The production rollback boundary remains the previous image set and deployed SHA
 
 ## Terminal evidence
 
-This section must be updated only after the final clean closure commit finishes the backend full suite and guarded `all` rehearsal without source drift. Until then the decision remains conditional and cannot be promoted to broad release.
+The executable closure snapshot `43f99fa9e8c729ae1d24762ac213348cbc7def7d` completed:
+
+- backend full: 316/316 test files passed, 5,386 tests passed;
+- staging hostile/contract: 246/246 passed with no skip;
+- release rehearsal contract: 42/42 passed;
+- guarded focused browser: 5/5 passed;
+- guarded full browser: 48/48 passed;
+- guarded real PostgreSQL isolation: 120/120 passed with no skip;
+- guarded AI/RAG: 38/38 passed with no skip;
+- cleanup: zero owned containers, volumes, ports, process groups, secret/temp files and fixture rows; SHA unchanged and tree clean.
+
+The subsequent closure update is documentation-only and does not change the tested executable application tree. This is sufficient for the bounded 3–5 customer pilot defined here; it is not GA, paid-email readiness, mobile readiness or a substitute for customer legal/privacy/DPA approval.

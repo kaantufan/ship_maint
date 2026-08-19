@@ -11,7 +11,7 @@ Neryth'in web production hattı ilk 3–5 yakından desteklenen müşteri pilotu
 
 AI kapalı değildir. Canlı backend üzerinden müşteri verisi içermeyen gerçek OpenAI smoke çalıştırılmış; `gpt-4o-mini` exact `OK`, `text-embedding-3-small` ise 1536 boyutlu vektör döndürmüştür. SendGrid kullanıcının ödeme yapmama kararı nedeniyle bilinçli olarak ertelenmiştir; ücretli aktivasyon açık görev değildir.
 
-Persistent monitor receipt'i `2026-08-19T07:50:33Z` tarihinde exact production SHA için yazılmıştır. Son şifreli/imzalı yedek owner Mac'e çekilip doğrulanmış, ücretsiz altı-saatlik LaunchAgent hatası düzeltilmiş ve yeniden koşu exit 0 vermiştir. Release/plan otoritesi production descendant `codex/program-closure-20260819` hattında birleştirilmiştir. Hüküm yine de genel kullanıma açılma değildir: email kapalı, legal doküman rotaları owner onayı bekliyor, mobile ayrı ve final clean-tree guarded rehearsal kapanmalıdır.
+Persistent monitor receipt'i `2026-08-19T07:50:33Z` tarihinde exact production SHA için yazılmıştır. Son şifreli/imzalı yedek owner Mac'e çekilip doğrulanmış, ücretsiz altı-saatlik LaunchAgent hatası düzeltilmiş ve yeniden koşu exit 0 vermiştir. Release/plan otoritesi production descendant `codex/program-closure-20260819` hattında birleştirilmiştir. Final clean-tree guarded rehearsal `43f99fa9e8c729ae1d24762ac213348cbc7def7d` üzerinde full browser, gerçek PostgreSQL isolation ve AI/RAG kapılarıyla sıfır skip/fail tamamlanmıştır. Hüküm yine de genel kullanıma açılma değildir: email kapalı, legal doküman rotaları owner onayı bekliyor ve mobile ayrıdır.
 
 ## 2. Güncel kanıt tablosu
 
@@ -26,6 +26,7 @@ Persistent monitor receipt'i `2026-08-19T07:50:33Z` tarihinde exact production S
 | Persistent monitor receipt | `2026-08-19T07:50:33Z`, production SHA bound | PASS |
 | Off-site backup | `scheduled_20260819_061501`, owner-Mac verify + acknowledgement | PASS |
 | Dokümantasyon branch'i | Production descendant closure branch oluşturuldu; eski dirty tree korunuyor | PASS |
+| Guarded release rehearsal | `43f99fa…`; focused 5/5, full 48/48, isolation 120/120, AI/RAG 38/38; global-zero cleanup | PASS |
 | Origin ilişkisi | Yerel `server_switch`, `origin/server_switch` önünde 46 commit | YAYIN/KARAR GEREKLİ |
 | V8 | `G0_REAUDIT_REQUIRED`, planning-only, uygulama/yazma/prod yetkisi false | BAŞLAMADI |
 | Conductor | Stale schedule aktif otorite olmaktan çıkarıldı; reason ile paused | RETIRED/PAUSED |
@@ -92,10 +93,11 @@ Tam satır listeleri [rapor konu kataloğunda](reports/README.md) bulunur. İnde
 
 ## 5. Eksik kalan program seviyeleri
 
-### P0 — Terminal release kanıtı
+### P0 — Müşteri onboarding önkoşulu
 
-1. Final clean closure commit üzerinde guarded `all` rehearsal ve backend full rerun tamamlanmalıdır.
-2. Owner-approved privacy/terms/cookies/security/DPA belgeleri olmadan gerçek müşteri verisi onboarding yapılmamalıdır.
+1. Owner-approved privacy/terms/cookies/security/DPA belgeleri olmadan gerçek müşteri verisi onboarding yapılmamalıdır.
+
+Backend full ve guarded `all` terminal mühendislik kanıtı kapanmıştır; bu katmanda açık test/rehearsal maddesi yoktur.
 
 ### P1 — Kapsam ve durum doğruluğu
 
@@ -121,6 +123,6 @@ Tam satır listeleri [rapor konu kataloğunda](reports/README.md) bulunur. İnde
 ## 7. Nihai durum
 
 **Pilot production:** Çalışıyor; AI açık; zero-cost backup ve monitor yeşil.
-**Genel release kanıtı:** 3–5 destekli müşteri için koşullu GO; broad/GA değil.
+**Genel release kanıtı:** 3–5 yakından desteklenen müşteri için operating-envelope GO; broad/GA değil. Her müşteri onboarding'i öncesi legal/privacy/DPA önkoşulu zorunlu.
 **Plan/rapor görünürlüğü:** Bu katalogla tamamlandı.
 **Sıradaki otorite:** [Kalan işler uygulama planı](2026-08-19-remaining-work-plan.md).
