@@ -23,11 +23,21 @@ if [ -L "$MARKER_PATH" ] || [ ! -s "$MARKER_PATH" ]; then
     echo "Backup freshness marker is unavailable." >&2
     exit 1
 fi
+if ! jq -e '
+    .version == 2
+      and ((.offsite_committed == false and .offsite_provider == "owner-mac-pull-pending")
+        or (.offsite_committed == true and .offsite_provider == "owner-mac-encrypted-pull"))' \
+    "$MARKER_PATH" >/dev/null; then
+    echo "Backup off-site state is invalid." >&2
+    exit 1
+fi
 
 SET_ID=$(jq -er '.set_id | select(type == "string")' "$MARKER_PATH")
 MANIFEST_SHA256=$(jq -er '.manifest_sha256 | select(type == "string")' "$MARKER_PATH")
 SOURCE_SHA=$(jq -er '.source_sha | select(type == "string")' "$MARKER_PATH")
 SIGNING_FINGERPRINT=$(jq -er '.signing_fingerprint | select(type == "string")' "$MARKER_PATH")
+OFFSITE_COMMITTED=$(jq -r '.offsite_committed' "$MARKER_PATH")
+OFFSITE_PROVIDER=$(jq -er '.offsite_provider | select(type == "string")' "$MARKER_PATH")
 backup_manifest_validate_set_id "$SET_ID" || { echo "Unsafe backup set id." >&2; exit 1; }
 [[ "$MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "Invalid manifest hash." >&2; exit 1; }
 [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid source SHA." >&2; exit 1; }
@@ -62,8 +72,10 @@ jq -cnS \
     --arg manifestSha256 "$MANIFEST_SHA256" \
     --arg sourceSha "$SOURCE_SHA" \
     --arg signingFingerprint "$SIGNING_FINGERPRINT" \
+    --argjson offsiteCommitted "$OFFSITE_COMMITTED" \
+    --arg offsiteProvider "$OFFSITE_PROVIDER" \
     --arg database "$DB_NAME" \
     --arg uploads "$UPLOADS_NAME" \
     --arg manifest "$MANIFEST_NAME" \
     --arg signature "$SIGNATURE_NAME" \
-    '{version:1,set_id:$setId,manifest_sha256:$manifestSha256,source_sha:$sourceSha,signing_fingerprint:$signingFingerprint,files:{database:$database,uploads:$uploads,manifest:$manifest,signature:$signature}}'
+    '{version:2,set_id:$setId,manifest_sha256:$manifestSha256,source_sha:$sourceSha,signing_fingerprint:$signingFingerprint,offsite_committed:$offsiteCommitted,offsite_provider:$offsiteProvider,files:{database:$database,uploads:$uploads,manifest:$manifest,signature:$signature}}'

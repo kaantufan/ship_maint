@@ -20,10 +20,19 @@ mkdir -p "$TARGET_ROOT"
 chmod 700 "$TARGET_ROOT"
 
 METADATA=$(ssh "$REMOTE_HOST" /home/kaan/neryth/scripts/describe-backup-for-pull.sh)
+if ! jq -e '
+    .version == 2
+      and ((.offsite_committed == false and .offsite_provider == "owner-mac-pull-pending")
+        or (.offsite_committed == true and .offsite_provider == "owner-mac-encrypted-pull"))' \
+    <<<"$METADATA" >/dev/null; then
+    echo "❌ Remote backup off-site state is invalid." >&2
+    exit 1
+fi
 SET_ID=$(jq -er '.set_id | select(type == "string")' <<<"$METADATA")
 MANIFEST_SHA256=$(jq -er '.manifest_sha256 | select(type == "string")' <<<"$METADATA")
 SOURCE_SHA=$(jq -er '.source_sha | select(type == "string")' <<<"$METADATA")
 SIGNING_FINGERPRINT=$(jq -er '.signing_fingerprint | select(type == "string")' <<<"$METADATA")
+OFFSITE_COMMITTED=$(jq -r '.offsite_committed' <<<"$METADATA")
 backup_manifest_validate_set_id "$SET_ID" || { echo "❌ Remote returned an unsafe set id." >&2; exit 1; }
 [[ "$MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "❌ Remote manifest hash is invalid." >&2; exit 1; }
 [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "❌ Remote source SHA is invalid." >&2; exit 1; }
@@ -115,10 +124,14 @@ verify_local_backup_set() {
 
 if [ -e "$FINAL_DIR" ] || [ -L "$FINAL_DIR" ]; then
     verify_local_backup_set "$FINAL_DIR"
-    ssh "$REMOTE_HOST" "${REMOTE_PROJECT}/scripts/acknowledge-pulled-backup.sh" \
-        --set-id "$SET_ID" \
-        --manifest-sha256 "$MANIFEST_SHA256" \
-        --source-sha "$SOURCE_SHA"
+    if [ "$OFFSITE_COMMITTED" = false ]; then
+        ssh "$REMOTE_HOST" "${REMOTE_PROJECT}/scripts/acknowledge-pulled-backup.sh" \
+            --set-id "$SET_ID" \
+            --manifest-sha256 "$MANIFEST_SHA256" \
+            --source-sha "$SOURCE_SHA"
+    else
+        echo "✅ Exact owner Mac off-site acknowledgement already committed."
+    fi
     echo "✅ Existing encrypted backup reverified on the owner Mac: ${SET_ID}"
     exit 0
 fi
@@ -142,9 +155,13 @@ if [ -e "$INCOMING_DIR" ] || [ ! -d "$FINAL_DIR" ]; then
 fi
 INCOMING_DIR=""
 
-ssh "$REMOTE_HOST" "${REMOTE_PROJECT}/scripts/acknowledge-pulled-backup.sh" \
-    --set-id "$SET_ID" \
-    --manifest-sha256 "$MANIFEST_SHA256" \
-    --source-sha "$SOURCE_SHA"
+if [ "$OFFSITE_COMMITTED" = false ]; then
+    ssh "$REMOTE_HOST" "${REMOTE_PROJECT}/scripts/acknowledge-pulled-backup.sh" \
+        --set-id "$SET_ID" \
+        --manifest-sha256 "$MANIFEST_SHA256" \
+        --source-sha "$SOURCE_SHA"
+else
+    echo "✅ Exact owner Mac off-site acknowledgement already committed."
+fi
 
 echo "✅ Encrypted signed backup verified and committed on the owner Mac: ${SET_ID}"

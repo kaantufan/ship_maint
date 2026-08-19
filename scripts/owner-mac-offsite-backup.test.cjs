@@ -41,6 +41,8 @@ test('owner Mac pull binds fixed SSH paths, verifies locally, and acknowledges o
       < pullSource.indexOf('acknowledge-pulled-backup.sh'),
   );
   assert.match(pullSource, /Existing encrypted backup reverified on the owner Mac/);
+  assert.match(pullSource, /OFFSITE_COMMITTED/);
+  assert.match(pullSource, /owner-mac-encrypted-pull/);
   assert.doesNotMatch(pullSource, /rclone|B2_BUCKET|delete|purge/i);
   assert.match(describeSource, /verify_backup_manifest/);
   assert.match(acknowledgementSource, /offsite_provider = "owner-mac-encrypted-pull"/);
@@ -264,19 +266,22 @@ test('a repeated owner Mac pull reverifies the published set without downloading
     });
     assert.equal(createManifest.status, 0, `${createManifest.stdout}\n${createManifest.stderr}`);
     fs.writeFileSync(signature, 'detached signature fixture\n', { mode: 0o600 });
-    fs.writeFileSync(metadata, JSON.stringify({
-      version: 1,
+    const metadataValue = {
+      version: 2,
       set_id: setId,
       manifest_sha256: sha256(manifest),
       source_sha: sourceSha,
       signing_fingerprint: fingerprint,
+      offsite_committed: false,
+      offsite_provider: 'owner-mac-pull-pending',
       files: {
         database: path.basename(database),
         uploads: path.basename(uploads),
         manifest: path.basename(manifest),
         signature: path.basename(signature),
       },
-    }));
+    };
+    fs.writeFileSync(metadata, JSON.stringify(metadataValue));
     fs.writeFileSync(scpCount, '0\n');
     fs.writeFileSync(ackCount, '0\n');
 
@@ -332,16 +337,28 @@ exit 93
       },
     });
 
+    metadataValue.offsite_committed = true;
+    fs.writeFileSync(metadata, JSON.stringify(metadataValue));
+    const malformedState = invoke();
+    assert.notEqual(malformedState.status, 0);
+    assert.equal(fs.readFileSync(scpCount, 'utf8').trim(), '0');
+    assert.equal(fs.readFileSync(ackCount, 'utf8').trim(), '0');
+
+    metadataValue.offsite_committed = false;
+    fs.writeFileSync(metadata, JSON.stringify(metadataValue));
     const first = invoke();
     assert.equal(first.status, 0, `${first.stdout}\n${first.stderr}`);
     assert.equal(fs.readFileSync(scpCount, 'utf8').trim(), '4');
     assert.equal(fs.readFileSync(ackCount, 'utf8').trim(), '1');
 
+    metadataValue.offsite_committed = true;
+    metadataValue.offsite_provider = 'owner-mac-encrypted-pull';
+    fs.writeFileSync(metadata, JSON.stringify(metadataValue));
     const repeated = invoke();
     assert.equal(repeated.status, 0, `${repeated.stdout}\n${repeated.stderr}`);
     assert.match(repeated.stdout, /Existing encrypted backup reverified/);
     assert.equal(fs.readFileSync(scpCount, 'utf8').trim(), '4');
-    assert.equal(fs.readFileSync(ackCount, 'utf8').trim(), '2');
+    assert.equal(fs.readFileSync(ackCount, 'utf8').trim(), '1');
   } finally {
     fs.rmSync(project, { recursive: true, force: true });
   }
