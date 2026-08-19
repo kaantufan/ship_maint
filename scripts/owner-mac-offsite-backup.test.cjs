@@ -44,6 +44,10 @@ test('owner Mac pull binds fixed SSH paths, verifies locally, and acknowledges o
   assert.match(describeSource, /verify_backup_manifest/);
   assert.match(acknowledgementSource, /offsite_provider = "owner-mac-encrypted-pull"/);
   assert.match(installerSource, /StartInterval<\/key><integer>21600<\/integer>/);
+  assert.match(
+    installerSource,
+    /<key>PATH<\/key><string>\/opt\/homebrew\/bin:\/usr\/local\/bin:\/usr\/bin:\/bin<\/string>/,
+  );
   assert.match(installerSource, /launchctl bootstrap/);
   assert.doesNotMatch(installerSource, /sudo|LaunchDaemon/);
   assert.match(

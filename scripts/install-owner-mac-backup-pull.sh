@@ -43,6 +43,10 @@ cat > "$PLIST_TEMP" <<EOF
     <string>/bin/bash</string>
     <string>${INSTALL_SCRIPTS}/pull-encrypted-backup.sh</string>
   </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
   <key>RunAtLoad</key><true/>
   <key>StartInterval</key><integer>21600</integer>
   <key>StandardOutPath</key><string>${LOG_DIR}/backup-pull.log</string>
