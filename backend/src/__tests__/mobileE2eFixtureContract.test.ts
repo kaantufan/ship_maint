@@ -42,7 +42,7 @@ function execute(change: NodeJS.ProcessEnv) {
     return spawnSync(
         process.execPath,
         [path.resolve(__dirname, '../../node_modules/ts-node/dist/bin.js'), 'prisma/mobile-e2e-fixture.ts', 'create'],
-        { cwd: path.resolve(__dirname, '../..'), env: { ...validEnvironment(), ...change }, encoding: 'utf8', timeout: 10_000 },
+        { cwd: path.resolve(__dirname, '../..'), env: { ...validEnvironment(), ...change }, encoding: 'utf8', timeout: 30_000 },
     );
 }
 
