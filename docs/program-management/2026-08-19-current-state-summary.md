@@ -33,11 +33,11 @@ Persistent monitor receipt'i `2026-08-19T07:50:33Z` tarihinde exact production S
 
 ## 3. Plan envanteri
 
-Toplam **72 benzersiz kanonik plan** sınıflandırılmıştır. Nested worktree kopyaları tekrar sayılmamıştır.
+Toplam **73 benzersiz kanonik plan** sınıflandırılmıştır. Nested worktree kopyaları tekrar sayılmamıştır.
 
 | Durum | Adet | Yorum |
 |---|---:|---|
-| Completed | 8 | Checkbox veya exact runtime/release kanıtıyla kapanmış |
+| Completed | 9 | Checkbox veya exact runtime/release kanıtıyla kapanmış |
 | In progress | 2 | System KB kapanış borcu ve gerçek external staging prerequisite'leri |
 | Not started | 19 | Hiç kapanmış adım yok ya da state uygulamayı açıkça yetkilendirmiyor |
 | Status missing | 0 | Tüm eksik statüler merkezi karar registry'sine bağlandı |
@@ -77,14 +77,14 @@ Tam satır listeleri [plan durum kataloğunda](plans/README.md) bulunur.
 
 ## 4. Rapor envanteri
 
-Toplam **140 benzersiz kanonik rapor** konuya göre sınıflandırılmıştır.
+Toplam **142 benzersiz kanonik rapor** konuya göre sınıflandırılmıştır.
 
 | Konu | Adet | Kullanım |
 |---|---:|---|
 | Release/production | 35 | Deploy, exact SHA ve production verdict |
 | Security | 14 | İzolasyon, auth, privacy, provider ve dependency kanıtları |
 | Quality/testing | 10 | Test, QA, coverage, smoke ve bug kanıtları |
-| Product/UX | 12 | Landing, UI/UX, tasarım ve erişilebilirlik |
+| Product/UX | 14 | Landing, UI/UX, tasarım, SRS/SDD ve erişilebilirlik |
 | Market/commercial | 10 | Pazar, fiyat, rekabet ve sunumlar |
 | Operations/incidents | 44 | Runtime, email, backup, storage ve incident kayıtları |
 | Historical | 15 | Eski sürüm/phase raporları |
@@ -116,6 +116,8 @@ Backend full ve guarded `all` terminal mühendislik kanıtı kapanmıştır; bu 
 
 - Planlar: completed / in-progress / not-started / status-missing / historical.
 - Raporlar: release-production / security / quality-testing / product-UX / market-commercial / operations-incidents / historical.
+- Kanonik ürün gereksinimleri: `docs/specs/NERYTH_SOFTWARE_REQUIREMENTS_SPECIFICATION.md`.
+- Kanonik yazılım tasarımı: `docs/specs/NERYTH_SOFTWARE_DESIGN_DESCRIPTION.md`.
 - Her satır orijinal kaynağa bağlanır; hiçbir eski dosya taşınmaz veya yeniden adlandırılmaz.
 - Aynı navigasyon ağacı Masaüstünde `Neryth-Plan-Rapor-Merkezi` adıyla oluşturulur.
 - Gelecekte fiziksel taşıma yapılacaksa temiz docs branch, link rewrite ve exact verification gerekecektir.

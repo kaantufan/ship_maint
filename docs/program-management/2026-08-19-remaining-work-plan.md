@@ -223,7 +223,7 @@ ssh neryth 'test -s /home/kaan/.local/state/neryth/last-monitor-success.json'
 **Kaynaklar:**
 
 - `docs/program-management/`
-- katalogdaki 69 plan ve 90 rapor
+- katalogdaki 73 plan ve 142 rapor
 
 - [x] Temiz docs/release branch oluştur ve tüm kanonik kaynakları katalogla.
 - [x] Fiziksel taşımanın çok sayıda mevcut bağlantıyı kıracağını belirleyerek merkezi indeks yaklaşımını seç.

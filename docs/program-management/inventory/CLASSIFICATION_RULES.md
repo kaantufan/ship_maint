@@ -27,7 +27,7 @@ Bir alt katmandaki `PASS`, üst katmandaki güncel `BLOCKED` veya eksik kanıtı
 - **Release/production:** deploy, exact SHA, final gate, release evidence ve production verdict.
 - **Security:** tenant/facility izolasyonu, auth, secret, dependency, raw SQL, privacy ve provider güvenliği.
 - **Quality/testing:** test, coverage, smoke, QA, bug ve kullanıcı doğrulaması.
-- **Product/UX:** landing, UI/UX, tasarım, erişilebilirlik, ürün kapsamı.
+- **Product/UX:** ürün gereksinimleri, SRS/SDD, landing, UI/UX, tasarım, erişilebilirlik ve ürün kapsamı.
 - **Market/commercial:** fiyatlandırma, pazar, rekabet, satış sunumu.
 - **Operations/incidents:** backup, email deliverability, runtime, storage, origin, retention ve operasyon vakaları.
 - **Historical:** arşiv altındaki eski sürüm kanıtları.

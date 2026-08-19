@@ -8,6 +8,8 @@ Bu dizin, Neryth'in dağınık plan ve raporlarını fiziksel olarak taşımadan
 
 ## Başlangıç noktaları
 
+- [Software Requirements Specification (SRS)](../specs/NERYTH_SOFTWARE_REQUIREMENTS_SPECIFICATION.md)
+- [Software Design Description (SDD)](../specs/NERYTH_SOFTWARE_DESIGN_DESCRIPTION.md)
 - [Güncel durum özet raporu](2026-08-19-current-state-summary.md)
 - [Kalan işler uygulama planı](2026-08-19-remaining-work-plan.md)
 - [Plan durum kataloğu](plans/README.md)
@@ -60,16 +62,19 @@ docs/program-management/
 
 ## Okuma kuralı
 
-1. Önce güncel durum özetini oku.
-2. Bir işin ayrıntısı için plan durum kataloğuna git.
-3. Eski bir PASS/FAIL iddiasını güncel production hükmü sayma; rapor indeksindeki durum sinyali yalnız belge içeriğinin kaba göstergesidir.
-4. Yeni çalışma açarken kalan işler planındaki sıra, kanıt ve rollback sınırını kullan.
-5. Fiziksel dosya taşıma ancak temiz bir dokümantasyon branch'inde referans taraması ve link doğrulamasıyla yapılır.
+1. Ürünün ne yapması gerektiği için SRS'yi oku.
+2. Bunun mevcut kodda nasıl tasarlandığı için SDD'yi oku.
+3. Canlı production ve release hükmü için güncel durum özetine git.
+4. Bir işin ayrıntısı için plan durum kataloğunu kullan.
+5. Eski bir PASS/FAIL iddiasını güncel production hükmü sayma; rapor indeksindeki durum sinyali yalnız belge içeriğinin kaba göstergesidir.
+6. Yeni çalışma açarken kalan işler planındaki sıra, kanıt ve rollback sınırını kullan.
+7. Fiziksel dosya taşıma ancak temiz bir dokümantasyon branch'inde referans taraması ve link doğrulamasıyla yapılır.
 
 ## Kapsam sınırı
 
 - Katalog, ana repo içindeki kanonik Markdown/HTML/office plan ve raporları kapsar.
 - Nested worktree kopyaları tekrar sayılmaz; worktree registry'de görünür tutulur.
 - Production OpenAI pilot planı canlı release worktree'sinden kanonik çalışma hattına alınmıştır.
+- SRS ve SDD güncel source/schema/release kanıtına bağlıdır; tarihsel roadmap belgelerinin yerine geçer fakat canlı release receipt'inin yerine geçmez.
 - SendGrid ücretli aktivasyonu kullanıcı kararıyla kapsam dışıdır ve kalan iş olarak gösterilmez.
 - Bu katalog oluşturulurken production, provider, DNS, veri tabanı veya ödeme mutasyonu yapılmamıştır.

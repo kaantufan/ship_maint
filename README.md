@@ -20,15 +20,15 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/branch-v7.1-blueviolet" alt="Branch" />
-  <img src="https://img.shields.io/badge/status-beta_live-success" alt="Status" />
+  <img src="https://img.shields.io/badge/release_line-v7.6-blueviolet" alt="V7.6 release line" />
+  <img src="https://img.shields.io/badge/status-supported_pilot-success" alt="Supported customer pilot" />
   <img src="https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white" alt="TypeScript" />
   <img src="https://img.shields.io/badge/Node-22.13+-339933?logo=node.js&logoColor=white" alt="Node 22.13 or newer" />
   <img src="https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black" alt="React 18" />
   <img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL" />
   <img src="https://img.shields.io/badge/Prisma-ORM-2D3748?logo=prisma&logoColor=white" alt="Prisma" />
   <img src="https://img.shields.io/badge/AI-OpenAI_gpt--4o--mini-412991?logo=openai&logoColor=white" alt="OpenAI" />
-  <img src="https://img.shields.io/badge/i18n-6_active_/_11_total-orange" alt="i18n" />
+  <img src="https://img.shields.io/badge/i18n-11_locale_bundles-orange" alt="11 locale bundles" />
   <img src="https://img.shields.io/badge/License-Proprietary-red" alt="License" />
 </p>
 
@@ -36,15 +36,21 @@
 
 ## Status
 
-**Live:** [app.neryth.com](https://app.neryth.com) (production beta) — apex, www, app, admin all 200/301, wildcard cert OK, Cloudflare proxied.
-**Branch:** `v7.1` — sector-aware refactor + AI rate-limit split (5/min burst + 100/day cap).
-**Stack maturity:** Backend & frontend solid, all 5 containers healthy. Latest stress test = beta GO YEŞİL.
+**Live:** [app.neryth.com](https://app.neryth.com) — production web/PWA pilot.
+
+**Live executable SHA (verified 2026-08-19):** `1a0ff96574da53c4a78f268377e821fc3bcb2fdc`.
+
+**Current documentation/release line:** `codex/program-closure-20260819`. The verified executable closure snapshot is `43f99fa9e8c729ae1d24762ac213348cbc7def7d`; later commits on this line are tests and documentation, not a newly deployed application release.
+
+**Decision:** `SUPPORTED_CUSTOMER_PILOT_GO_WITH_OPERATING_ENVELOPE` for at most 3–5 closely supported web/PWA customers. This is not a general-availability, native-mobile, paid-email, legal-approval, or formal-class claim.
+
+**Provider boundary:** OpenAI chat and embeddings are enabled and live-smoke verified. SendGrid is deliberately disabled by owner no-payment policy; invitation and credential-recovery delivery remain owner-supported.
 
 ---
 
 ## Overview
 
-Neryth is a production-ready, **multi-tenant**, **multi-sector** CMMS (Computerized Maintenance Management System) SaaS. Each tenant (Company) can have multiple Facilities, and **each Facility belongs to its own sector** — meaning a single company can run a maritime fleet, a manufacturing plant, and an energy site under one account, with sector-appropriate features, terminology, and modules.
+Neryth is a production web/PWA pilot for a **multi-tenant**, **multi-sector** CMMS (Computerized Maintenance Management System) SaaS. Each tenant (Company) can have multiple Facilities, and **each Facility belongs to its own sector** — meaning a single company can run a maritime fleet, a manufacturing plant, and an energy site under one account, with sector-appropriate features, terminology, and modules.
 
 Software-only — no hardware/sensor dependencies. All physical measurements (running hours, mileage, temperature) are entered manually by technicians. AI-powered chatbots provide intelligent assistance for help, manuals, and maintenance.
 
@@ -98,9 +104,9 @@ Rate-limited per user: 5 req/min (anti-burst) + 100/day (anti-abuse).
 
 | Capability | Details |
 |------------|---------|
-| **Multi-tenancy** | Subdomain isolation, Prisma tenant client extension, Row-Level Security |
+| **Multi-tenancy** | Subdomain isolation, tenant-scoped Prisma access, raw-SQL/upsert scope gates |
 | **Facility isolation** | Non-admin users only access assigned facilities |
-| **i18n** | 10 active LTR UI languages + Arabic bundle pending RTL layout support |
+| **i18n** | 11 locale bundles with strict key parity, including Arabic |
 | **Auto HTTPS** | Caddy 2.10+, wildcard cert, Cloudflare-aware (`CF-Connecting-IP`) |
 | **Rate limiting** | Auth: 20/15min, AI: 5/min + 100/day, per-tenant + per-user keys |
 | **Audit logging** | Every mutating request logged (IP, user, diff) |
@@ -130,29 +136,22 @@ Rate-limited per user: 5 req/min (anti-burst) + 100/day (anti-abuse).
 ### Local development
 
 ```bash
-# Clone + install
-git clone <repo> neryth && cd neryth
-cp .env.production.example .env
+# Install root and satellite dependencies
+npm run install:all
 
-# Start database + redis
-docker compose up -d db redis
+# Configure the backend without committing secrets
+cp backend/.env.example backend/.env
 
-# Backend
-cd backend && npm install && npx prisma migrate deploy && npm run dev
-
-# Frontend (separate terminal)
-cd frontend && npm install && npm run dev
+# Use only a disposable/local DATABASE_URL; this helper may synchronize its schema
+# Start the local stack, or run backend/frontend separately with npm run dev
+npm run start:local
 ```
 
-Frontend at `http://localhost:5173`, backend at `http://localhost:3000`.
+The standard development endpoints are frontend `http://localhost:5173` and backend `http://localhost:3001`. The repository also supports the documented SSH-tunnel flow for the self-hosted PostgreSQL development database.
 
 ### Production
 
-```bash
-docker compose -f docker-compose.prod.yml up -d --build
-```
-
-Required env: `APP_DOMAIN`, `POSTGRES_PASSWORD`, `ACME_EMAIL`, `OPENAI_API_KEY`, `JWT_SECRET`, `REFRESH_SECRET`. See `.env.production.example` for full list.
+Do not start or replace production with a bare Compose command. Production changes must use the exact-SHA release procedure in [Deployment](#deployment), including backup, migration, health and rollback checks.
 
 ---
 
@@ -214,7 +213,8 @@ neryth/
 │   ├── archive/                 # Historical plans, old phases, V7 audits
 │   ├── reports/                 # Business reports (docx/pptx)
 │   ├── notes/                   # Dev notes, role plans, changelog
-│   ├── specs/                   # Technical specs
+│   ├── specs/                   # Current SRS, SDD and technical specifications
+│   ├── program-management/      # Canonical plan/report navigation and release status
 │   ├── prompts/                 # AI/design prompts
 │   ├── ui-mockups/              # Design mockups
 │   ├── blueprints/              # Architecture diagrams
@@ -244,12 +244,16 @@ Company (tenant)
             └── Work Orders
 ```
 
-### Middleware Chain (every protected route)
+### Middleware Chain
 
 ```
-rateLimiter → helmet → cors → authenticate → tenantResolver
-  → facilityResolver → checkFacilityFeature → requireRole
-  → validateInput → handler → auditLog
+request-id → helmet → CSP nonce → CORS → parsers
+  → payload validation/sanitization → error normalization
+  → tenant resolution → CSRF → audit → rate limits → routes
+
+protected route: authenticate → facilityResolver
+  → checkFacilityFeature → requireRole → validateInput
+  → handler → auditLog
 ```
 
 ### Tenant + Facility Isolation (CRITICAL)
@@ -272,15 +276,17 @@ Breaking these is a **ship-blocker**. See `backend/src/middleware/tenantResolver
 
 | Path | Contents |
 |------|----------|
-| [`CLAUDE.md`](CLAUDE.md) | Full V6 architecture spec + agent hierarchy + commands |
-| [`docs/audits/`](docs/audits/) | Security audits (incl. **NERYTH_SECURITY_AUDIT_FULL_6MAY.md** — open P0/P1 list), competitive design audit, browser smoke tests |
-| [`docs/plans/`](docs/plans/) | Active plans: V6 multi-sector spec, system KB plan, test plan, market research |
-| [`docs/marketing/`](docs/marketing/) | Pitch deck (PDF + PPTX), competitive comparisons |
-| [`docs/archive/`](docs/archive/) | Historical: V3-V5 plans, KIMI plans, Phase 1/3 plans, V7 audits, ZERO_LEAK reports |
-| [`docs/reports/`](docs/reports/) | Business reports (DOCX/PPTX): pricing, market research, analysis |
-| [`docs/notes/`](docs/notes/) | AI dev notes, role plans, hierarchy notes |
-| [`DEPLOYMENT_CHECKLIST.md`](DEPLOYMENT_CHECKLIST.md) | Pre-deploy checklist |
-| [`MANUAL_STEPS_CHECKLIST.md`](MANUAL_STEPS_CHECKLIST.md) | Manual ops steps (DNS, certs, post-deploy) |
+| [`docs/specs/NERYTH_SOFTWARE_REQUIREMENTS_SPECIFICATION.md`](docs/specs/NERYTH_SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | Current Software Requirements Specification (SRS), requirement IDs and pilot acceptance boundary |
+| [`docs/specs/NERYTH_SOFTWARE_DESIGN_DESCRIPTION.md`](docs/specs/NERYTH_SOFTWARE_DESIGN_DESCRIPTION.md) | Current Software Design Description (SDD), architecture, security, data, AI/RAG and recovery design |
+| [`docs/program-management/README.md`](docs/program-management/README.md) | Canonical plan/report center and reading order |
+| [`docs/program-management/2026-08-19-current-state-summary.md`](docs/program-management/2026-08-19-current-state-summary.md) | Current production, verification and plan/report status |
+| [`docs/program-management/2026-08-19-remaining-work-plan.md`](docs/program-management/2026-08-19-remaining-work-plan.md) | Completed, waiting and deferred work with acceptance boundaries |
+| [`docs/program-management/release/2026-08-19-production-closure-packet.md`](docs/program-management/release/2026-08-19-production-closure-packet.md) | Pilot release evidence and exact-SHA closure |
+| [`docs/program-management/release/2026-08-19-customer-pilot-operating-envelope.md`](docs/program-management/release/2026-08-19-customer-pilot-operating-envelope.md) | Allowed 3–5 customer operating envelope and stop conditions |
+| [`AGENTS.md`](AGENTS.md) | Operational engineering contract and ship-blocking invariants |
+| [`CLAUDE.md`](CLAUDE.md) | Extended project narrative and tool hierarchy |
+| [`docs/audits/`](docs/audits/) | Security, UX and technical audits; historical verdicts are not current release authority |
+| [`docs/archive/`](docs/archive/) | Historical and superseded plans/reports |
 
 ---
 
@@ -294,13 +300,17 @@ cd backend && npx tsc --noEmit
 cd frontend && npx tsc --noEmit && npm run build
 
 # Tests (Vitest)
-cd backend && npx vitest run
+npm test --prefix backend
+npm test --prefix frontend
 
 # Full build
 npm run build
 
-# i18n CI (strict — 0 missing/extra/empty across all 11 locale bundles)
-cd frontend && node scripts/i18n-strict-check.js
+# Tenant/facility and localization contract gates
+npm run check:raw-sql
+npm run check:upsert
+npm run check:i18n-leak
+node scripts/check-i18n-parity.js --strict
 ```
 
 ---
@@ -311,7 +321,7 @@ cd frontend && node scripts/i18n-strict-check.js
 
 ```bash
 # Deploy only an exact commit that passed the release gates
-./scripts/deploy.sh --branch v7.6-cleanup --expected-sha <full-commit-sha>
+./scripts/deploy.sh --branch <release-branch> --expected-sha <full-40-hex-sha>
 ```
 
 Production deploys apply migrations but never run the development/demo seed.
@@ -328,11 +338,12 @@ A     admin.neryth.com   → server-ip
 
 ### Backups
 
-Daily automated backups via cron at 03:00:
+Production backups are encrypted and signed. The pilot operating boundary also requires a verified owner-Mac off-site pull on the configured six-hour schedule and a fresh acknowledgement receipt.
 
 ```bash
-./scripts/backup.sh                              # manual
-./scripts/restore.sh backups/<dump>.tar.gz       # restore
+./scripts/backup.sh                         # create and verify a server backup set
+npm run backup:owner:pull                   # pull/verify the encrypted set on owner Mac
+./scripts/restore-offsite.sh <receipt-path> # controlled restore path; rehearse before use
 ```
 
 For the full production setup guide, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
@@ -363,10 +374,10 @@ For the full production setup guide, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md
 
 ## Contributing
 
-1. Branch from `v7.1` (current active dev branch)
+1. Branch from the current verified release line; do not assume a historical branch name.
 2. Make changes
 3. Ensure `npm run build`, type checks, and i18n CI pass
-4. Submit PR — quality gate (`/v6-quality-gate` workflow) runs 14-step review
+4. Submit a PR and require the current CI/release gates; do not rely on a historical workflow name.
 
 ---
 
