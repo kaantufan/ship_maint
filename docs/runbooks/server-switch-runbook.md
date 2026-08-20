@@ -318,14 +318,20 @@ checkpoint/backup araştırılır. CLI yalnız greenfield prova veya ayrıca ona
 ./scripts/pitr-base-backup.sh --dry-run
 ```
 
-Local backup/WAL onayı sonrası ilk setler (B2/başka provider çağrısı yok):
+Local backup/PITR onayı sonrası ilk setler (B2/başka provider çağrısı yok):
 
 ```bash
 ./scripts/backup.sh
-./scripts/wal-archive.sh --archive
 ./scripts/pitr-base-backup.sh
 ./scripts/wal-archive.sh --status
 ```
+
+> **NEEDS_CONTEXT — owner-Mac WAL:** Mevcut `wal-archive.sh --archive` yalnız `b2` kipini destekler ve
+> `owner-mac-pull` kipinde 78 ile çıkar. Owner-Mac için reviewed, encrypted pull + signed acknowledgement
+> üreten ayrı bir WAL commit sözleşmesi henüz yoktur. Bu nedenle source-capture preflight exact local backup
+> setini doğruladıktan sonra `wal-archive.sh --archive --dry-run` ile bu eksikliği fail-closed doğrular;
+> approval token basmadan ve writer'ları durdurmadan çıkar. B2/rclone'a sessiz fallback yasaktır. Bu sözleşme
+> tasarlanıp uygulanmadan owner-Mac cutover source capture'a geçilmez.
 
 `backup.sh` owner-Mac kipinde yalnız pending signed/encrypted set yayınlar. Owner Mac’te
 `pull-encrypted-backup.sh` exact seti çeker, signature/hash/decrypt kontrollerini tamamlar ve server’daki
@@ -536,8 +542,10 @@ Eski/source hostta önce provider-safe dry-run, ayrı action-time onayından son
 
 Dry-run; owner-only env/state, exact SHA/image digest, runtime write-block, identity şeması, signer/WAL,
 `b2` kipinde mevcut read-only B2 policy/key-scope sınırını; `owner-mac-pull` kipinde ise provider/rclone
-çağırmadan exact local signed/encrypted set verifier’ını, ayrıca storage config ve protected-media dry-run’ı
-çalıştırır. Apply aynı girdileri approval sonrasında ilk mutation’dan hemen önce yeniden doğrular. Eski
+çağırmadan exact local signed/encrypted set verifier'ını, ayrıca storage config ve protected-media dry-run'ı
+çalıştırır. Owner-Mac WAL commit sözleşmesi henüz olmadığı için owner-Mac source-capture bu preflight'ta
+**NEEDS_CONTEXT** olarak approval/freeze öncesi durur; aşağıdaki acknowledgement akışı bu blokaj
+giderilene kadar çalıştırılamaz. Apply aynı girdileri approval sonrasında ilk mutation'dan hemen önce yeniden doğrular. Eski
 hosttaki legacy manual/photo dosyalarını reviewed application storage’a (pilot: shared local uploads
 volume) idempotent biçimde taşır ve source
 plaintext’i silmez. Backend/worker stopped ve app DB session sayısı sıfırken tek owner transaction içinde
@@ -570,9 +578,11 @@ injection üzerinden aynen verilir; ardından destructive restore uygulanır:
   --apply
 ```
 
-Target restore yalnız tüm public domain tabloları, uploads volume’u ve Redis’i boş olan blocked hedefte
-çalışır. Checkpoint imzası ile backup manifest hash’i eşleşmeden decrypt/restore etmez;
-backend/worker’ı durdurur, `pg_restore`, Prisma migration,
+Target restore yalnız tüm public domain tabloları, uploads volume'u ve Redis'i boş olan blocked hedefte
+çalışır. Checkpoint imzası ile backup manifest hash'i eşleşmeden decrypt/restore etmez;
+owner-Mac kipinde approval sonrası ve writer stop öncesi exact local seti tekrar doğrular; set kaybolursa
+provider/B2 fallback yapmadan çıkar.
+backend/worker'ı durdurur, `pg_restore`, Prisma migration,
 legacy manual/photo object-storage migration ve source↔target count karşılaştırmasını tamamlar.
 Eski access epoch’larının geçersiz olduğunu ve aktif refresh/device/admin session sayısının sıfır
 kaldığını signed source proof’una karşı yeniden doğrular. Readiness green olduğunda signed target

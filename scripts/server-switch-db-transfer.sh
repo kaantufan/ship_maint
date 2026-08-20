@@ -147,7 +147,7 @@ load_owner_environment() {
         return 1
     }
     local required
-    for required in curl docker git gpg jq tar; do
+    for required in curl docker flock git gpg jq tar; do
         command -v "$required" >/dev/null 2>&1 || {
             echo "${required} is required." >&2
             return 1
@@ -867,6 +867,16 @@ run_storage_read_only_preflight() {
     ' >/dev/null
 }
 
+validate_capture_wal_commit_path_read_only() {
+    [ "$MODE" = capture-source ] || return 0
+    [ "${BACKUP_OFFSITE_MODE:-}" = owner-mac-pull ] || return 0
+    if "${SCRIPT_DIR}/wal-archive.sh" --archive --dry-run >/dev/null; then
+        return 0
+    fi
+    echo "NEEDS_CONTEXT: Owner-Mac source capture is blocked before writer freeze because a truthful owner-Mac WAL commit path is unavailable." >&2
+    return 1
+}
+
 capture_final_backup_identity() {
     local marker normalized_signing_fingerprint
     marker="${STATE_DIR}/last-backup.json"
@@ -1002,6 +1012,30 @@ await_owner_mac_predeploy_acknowledgement() {
             }
         "$OWNER_MAC_ACK_SLEEP_COMMAND" 5
     done
+    if jq -e \
+        --arg sha "$EXPECTED_SHA" \
+        --arg setId "$FINAL_BACKUP_SET_ID" \
+        --arg manifestSha "$FINAL_BACKUP_MANIFEST_SHA256" '
+          .version == 2 and .kind == "predeploy" and .source_sha == $sha
+          and .set_id == $setId and .manifest_sha256 == $manifestSha
+          and .offsite_committed == true
+          and .offsite_provider == "owner-mac-encrypted-pull"' "$marker" >/dev/null 2>&1; then
+        exec 7>"${PROJECT_DIR}/backups/.backup.lock"
+        flock 7
+        verify_owner_mac_final_backup_evidence
+        return
+    fi
+    jq -e \
+        --arg sha "$EXPECTED_SHA" \
+        --arg setId "$FINAL_BACKUP_SET_ID" \
+        --arg manifestSha "$FINAL_BACKUP_MANIFEST_SHA256" '
+          .version == 2 and .kind == "predeploy" and .source_sha == $sha
+          and .set_id == $setId and .manifest_sha256 == $manifestSha
+          and .offsite_committed == false
+          and .offsite_provider == "owner-mac-pull-pending"' "$marker" >/dev/null 2>&1 || {
+            echo "Owner-Mac acknowledgement marker was malformed or replaced after the final wait." >&2
+            return 1
+        }
     echo "Timed out before the owner Mac acknowledged the exact final source backup." >&2
     return 1
 }
@@ -1187,6 +1221,7 @@ run_read_only_preflight() {
     validate_identity_schema_read_only
     validate_backup_signer_and_wal
     run_storage_read_only_preflight
+    validate_capture_wal_commit_path_read_only
     run_protected_media_read_only_preflight
     if [ "$MODE" = capture-source ]; then
         SOURCE_SCHEMA_PREFLIGHT=$(query_database_schema_fingerprint)
@@ -1334,6 +1369,13 @@ if [ "$MODE" = capture-source ]; then
     exit 0
 fi
 
+if [ "${BACKUP_OFFSITE_MODE:-}" = owner-mac-pull ]; then
+    require_restore_set_available_read_only || {
+        echo "Owner-Mac target restore lost the exact local restore set after approval; refusing to stop writers." >&2
+        exit 1
+    }
+fi
+
 RESTORE_STARTED=true
 docker compose -f "$COMPOSE_FILE" stop backend worker
 require_zero_app_sessions
@@ -1348,6 +1390,10 @@ uploads_cipher="${backup_root}/uploads_${set_id}.tar.gz.gpg"
 backup_manifest="${backup_root}/backup_${set_id}.manifest.json"
 backup_signature="${backup_manifest}.asc"
 if [ ! -f "$db_cipher" ] && [ ! -f "$uploads_cipher" ] && [ ! -f "$backup_manifest" ] && [ ! -f "$backup_signature" ]; then
+    if [ "${BACKUP_OFFSITE_MODE:-}" = owner-mac-pull ]; then
+        echo "Owner-Mac target restore requires the exact local restore set; provider fallback is forbidden." >&2
+        exit 1
+    fi
     "${SCRIPT_DIR}/restore-offsite.sh" "$set_id"
 fi
 for artifact in "$db_cipher" "$uploads_cipher" "$backup_manifest" "$backup_signature"; do

@@ -173,7 +173,11 @@ printf 'READ:provider\\n' >> "$HARNESS_LOG"
 printf 'provider verified\\n'
 `);
   writeExecutable(path.join(scripts, 'wal-archive.sh'), `#!/bin/sh
-printf 'READ:wal:%s\\n' "\${1:-}" >> "$HARNESS_LOG"
+printf 'READ:wal:%s\\n' "$*" >> "$HARNESS_LOG"
+if [ "$*" = "--archive --dry-run" ]; then
+  echo 'WAL provider archival is disabled unless BACKUP_OFFSITE_MODE=b2.' >&2
+  exit 78
+fi
 [ "\${1:-}" = --status ] || { printf 'MUTATION:wal\\n' >> "$HARNESS_LOG"; exit 91; }
 `);
   writeExecutable(path.join(bin, 'git'), `#!/bin/sh
@@ -252,7 +256,7 @@ esac
   };
 }
 
-function runAcknowledgementWait(markerValue) {
+function runAcknowledgementWait(markerValue, { commitOnSleep = 0 } = {}) {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-owner-ack-wait-'));
   const state = path.join(project, 'state');
   const backups = path.join(project, 'backups');
@@ -263,6 +267,14 @@ function runAcknowledgementWait(markerValue) {
   fs.writeFileSync(path.join(state, 'last-backup.json'), JSON.stringify(markerValue), { mode: 0o600 });
   writeExecutable(sleepCommand, `#!/bin/sh
 printf 'SLEEP:%s\n' "$1" >> "$ACK_WAIT_LOG"
+sleep_count=$(grep -c '^SLEEP:' "$ACK_WAIT_LOG")
+if [ "$ACK_COMMIT_ON_SLEEP" -gt 0 ] && [ "$sleep_count" -eq "$ACK_COMMIT_ON_SLEEP" ]; then
+  marker_temp="$ACK_MARKER_PATH.tmp"
+  jq '.offsite_committed = true | .offsite_provider = "owner-mac-encrypted-pull"' \
+    "$ACK_MARKER_PATH" > "$marker_temp"
+  chmod 600 "$marker_temp"
+  mv "$marker_temp" "$ACK_MARKER_PATH"
+fi
 `);
   const waitFunction = source.match(
     /await_owner_mac_predeploy_acknowledgement\(\) \{[\s\S]*?^\}/m,
@@ -293,6 +305,8 @@ await_owner_mac_predeploy_acknowledgement
       ACK_MANIFEST_SHA: 'd'.repeat(64),
       ACK_SLEEP_COMMAND: sleepCommand,
       ACK_WAIT_LOG: log,
+      ACK_COMMIT_ON_SLEEP: String(commitOnSleep),
+      ACK_MARKER_PATH: path.join(state, 'last-backup.json'),
     },
   });
   const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [];
@@ -315,6 +329,7 @@ test('database transfer contract freezes source and binds restore to signed exac
     'active_refresh_tokens == 0', 'active_device_sessions == 0',
     'active_admin_sessions == 0', 'identity_epoch_sha256',
     'validate_identity_schema_read_only',
+    'for required in curl docker flock git gpg jq tar',
     'neryth-schema-fingerprint-v2',
     'database_schema_fingerprint',
     'Restored database schema fingerprint does not match',
@@ -426,6 +441,11 @@ test('owner-Mac acknowledgement wait uses the injected test sleep and fails clos
   });
   assert.equal(committed.result.status, 0, committed.result.stderr);
   assert.deepEqual(committed.calls, ['VERIFY']);
+
+  const finalSleepCommit = runAcknowledgementWait(pendingMarker, { commitOnSleep: 180 });
+  assert.equal(finalSleepCommit.result.status, 0, finalSleepCommit.result.stderr);
+  assert.equal(finalSleepCommit.calls.filter((call) => call === 'SLEEP:5').length, 180);
+  assert.equal(finalSleepCommit.calls.at(-1), 'VERIFY');
 });
 
 test('source dry-run in B2 mode preserves the provider preflight without owner-Mac verification', () => {
@@ -451,16 +471,19 @@ test('source dry-run in B2 mode preserves the provider preflight without owner-M
   }
 });
 
-test('source dry-run in owner-Mac mode verifies the exact local set without B2 or rclone calls', () => {
+test('source dry-run verifies the owner-Mac set then blocks before freeze without a truthful WAL commit path', () => {
   const harness = createPreflightHarness({ offsiteMode: 'owner-mac-pull' });
   try {
     const result = spawnSync('bash', [harness.script, '--capture-source', '--expected-sha', harnessSha], {
       cwd: harness.project, encoding: 'utf8', env: harness.env,
     });
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /READ-ONLY PREFLIGHT PASSED: [a-f0-9]{64}/);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /NEEDS_CONTEXT/);
+    assert.match(result.stderr, /truthful owner-Mac WAL commit path is unavailable/);
+    assert.doesNotMatch(result.stdout, /Approval token:/);
     const calls = fs.readFileSync(harness.log, 'utf8');
     assert.match(calls, /READ:owner-local-verifier/);
+    assert.match(calls, /READ:wal:--archive --dry-run/);
     assert.doesNotMatch(calls, /READ:provider|READ:rclone:/);
     assert.doesNotMatch(calls, /MUTATION:/);
   } finally {
@@ -581,6 +604,56 @@ test('target dry-run in owner-Mac mode fails closed when the local restore set i
     assert.notEqual(result.status, 0);
     const calls = fs.existsSync(harness.log) ? fs.readFileSync(harness.log, 'utf8') : '';
     assert.doesNotMatch(calls, /READ:provider|READ:rclone:|MUTATION:/);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('owner-Mac target apply revalidates the exact local set after approval and before stopping writers', () => {
+  const harness = createPreflightHarness({ offsiteMode: 'owner-mac-pull' });
+  try {
+    const marker = JSON.parse(fs.readFileSync(path.join(harness.project, 'state', 'last-backup.json')));
+    const checkpoint = buildCheckpoint();
+    checkpoint.backup_manifest_sha256 = marker.manifest_sha256;
+    fs.writeFileSync(harness.checkpoint, JSON.stringify(checkpoint), { mode: 0o600 });
+    const dryRun = spawnSync('bash', [
+      harness.script, '--restore-target', '--expected-sha', harnessSha,
+      '--checkpoint', harness.checkpoint,
+    ], { cwd: harness.project, encoding: 'utf8', env: harness.env });
+    assert.equal(dryRun.status, 0, dryRun.stderr);
+    const approval = dryRun.stdout.match(/Approval token: (restore-target:[^\s]+)/)?.[1];
+    assert.ok(approval);
+
+    const scriptSource = fs.readFileSync(harness.script, 'utf8');
+    const applyBoundary = 'if [ "$MODE" = capture-source ]; then\n    # The old origin must remain';
+    assert.ok(scriptSource.includes(applyBoundary));
+    const exactArtifacts = [
+      `db_${setId}.dump.gpg`,
+      `uploads_${setId}.tar.gz.gpg`,
+      `backup_${setId}.manifest.json`,
+      `backup_${setId}.manifest.json.asc`,
+    ].map((name) => path.join(harness.project, 'backups', name));
+    const removal = `if [ "$MODE" = restore-target ]; then\n${exactArtifacts
+      .map((artifact) => `    rm -f -- ${JSON.stringify(artifact)}`)
+      .join('\n')}\nfi\n\n`;
+    fs.writeFileSync(harness.script, scriptSource.replace(
+      applyBoundary,
+      `${removal}${applyBoundary}`,
+    ), { mode: 0o700 });
+    fs.writeFileSync(harness.log, '');
+
+    const applied = spawnSync('bash', [
+      harness.script, '--restore-target', '--expected-sha', harnessSha,
+      '--checkpoint', harness.checkpoint, '--apply',
+    ], {
+      cwd: harness.project,
+      encoding: 'utf8',
+      env: { ...harness.env, SERVER_SWITCH_DB_TRANSFER_APPROVAL: approval },
+    });
+    assert.notEqual(applied.status, 0);
+    assert.match(applied.stderr, /exact local restore set/i);
+    const calls = fs.readFileSync(harness.log, 'utf8');
+    assert.doesNotMatch(calls, /MUTATION:|READ:provider|READ:rclone:/);
   } finally {
     harness.cleanup();
   }
