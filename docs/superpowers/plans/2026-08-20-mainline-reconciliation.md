@@ -128,6 +128,8 @@ Update the reconciliation receipt with:
 - dirty-worktree preservation count;
 - open release gates and owner decisions.
 
+**Terminal note:** A tracked receipt cannot include the SHA of the commit that contains itself. Record the immutable source-bearing main SHA and tree in the receipt, then publish the receipt as a documentation-only fast-forward descendant and report its final remote SHA in the operator handoff.
+
 ## Rollback
 
 - Before main publication: delete only the isolated integration worktree/branch if abandoned; no existing tree changes.

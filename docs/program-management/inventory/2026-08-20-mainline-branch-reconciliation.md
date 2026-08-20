@@ -22,7 +22,7 @@ The runtime-to-closure delta changes nine documentation files only. No applicati
 
 ## Canonical integration decision
 
-- `main` is promoted with two normal fast-forwards: old main → deployed runtime, then deployed runtime → the validated production-descendant line plus reconciliation documentation.
+- `main` was promoted with two normal fast-forwards: old main → deployed runtime, then deployed runtime → the validated production-descendant line plus reconciliation documentation.
 - The intermediate runtime alignment is the honest one-time baseline for changed-file coverage governance. The four-month-old main would classify mature production code as newly changed and produce a false ratchet failure.
 - `codex/program-closure-20260819` becomes a merged historical source branch after main publication.
 - Production is not redeployed for documentation-only main descendants.
@@ -30,7 +30,7 @@ The runtime-to-closure delta changes nine documentation files only. No applicati
 ## Verification evidence before publication
 
 - Pull request: `#4` (`codex/mainline-reconciliation-20260820` → `main`).
-- GitHub Actions run `32345180017` at candidate `d3ad76419c31378fd470a8d861076dbfcda335a4` was rejected before a runner started because the account payment/spending gate blocked every job. The four failed jobs have empty step lists; all downstream jobs were skipped. This is `BLOCKED_EXTERNAL_BILLING`, not a product-test failure. No payment is authorized to clear it.
+- GitHub Actions run `32345236541` at the source-bearing publication SHA `821ead029a0612d3740877c9c30af2b33f91fcbf` was rejected before a runner started because the account payment/spending gate blocked every job. The failed jobs have empty step lists; downstream jobs were skipped. This is `BLOCKED_EXTERNAL_BILLING`, not a product-test failure. No payment is authorized to clear it.
 - A local Node 22.13 replica applied all 67 migrations to isolated PostgreSQL 16 + pgvector databases and ran the backend suite with coverage: 317 files passed, 20 environment-gated files skipped, 5,389 tests passed, 124 skipped; line coverage 84.63%, branch coverage 80.98%, function coverage 91.19%.
 - Frontend coverage: 145 files and 2,692 tests passed; line coverage 63.07%, branch coverage 79.25%, function coverage 57.88%.
 - Backend deterministic full suite: 316 files passed, 21 environment-gated files skipped, 5,386 tests passed, 126 skipped. Frontend deterministic full suite: 145 files and 2,692 tests passed.
@@ -49,9 +49,19 @@ The runtime-to-closure delta changes nine documentation files only. No applicati
 | `release/server-switch-20260805` | Diverged at `9a1463f…`; 43 unique old server-switch/recovery patches require a separate current-main review. |
 | `real-golf` | Unrelated divergent commit; not part of Neryth mainline reconciliation. |
 
-### Eligible for deletion after main publication
+### Removed after main publication
 
-Every other current remote branch tip is an exact ancestor of the validated closure. Deletion is allowed only after the new main readback proves those tips remain reachable. This includes historical `codex/*`, `server_switch`, `landing_page_write_sec`, and `v7*` refs.
+After `origin/main` read back at `821ead029a0612d3740877c9c30af2b33f91fcbf`, 27 exact-ancestor remote branches were deleted. Every removed tip remains reachable from main:
+
+- `codex/admin-control-plane-v1`, `codex/admin-panel-rebuild-redesign`, `codex/close-known-residual-risks-final-2026-07-30`
+- `codex/customer-pilot-release-20260816`, `codex/deploy-all-with-animated-landing-2026-07-30`, `codex/landing-hero-blobs-fix-21-07`
+- `codex/landing-page`, `codex/landing-page-upgrade-15-07`, `codex/live-critical-fixes-2026-07-28`
+- `codex/live-critical-ui-release-2026-07-29`, `codex/live-landing-overlay-2026-07-31`, `codex/normal-login-turnstile-fix`
+- `codex/program-closure-20260819`, `codex/release-cp2-cp4-landing-15-07`, `codex/server-disk-retention-hardening`
+- `codex/user-testing-ux-audit`, `codex/v8-known-gaps-implementation`, `codex/v8-known-gaps-release-integration`
+- `landing_page_write_sec`, `server_switch`, `v7`, `v7.1`, `v7.2`, `v7.3`, `v7.4`, `v7.5-design`, `v7.6-cleanup`
+
+The temporary remote integration branch is removed only after this terminal receipt is pushed to main and read back. Local branches and worktrees are not removed.
 
 ## Local branch and worktree disposition
 
@@ -72,15 +82,18 @@ Every other current remote branch tip is an exact ancestor of the validated clos
 
 ## Dirty-data preservation
 
-The original `/Users/kaantufan/Desktop/neryth` tree and every registered dirty worktree were read only. In particular, the eleven untracked `landing_page/* 2.*` files under `/Users/kaantufan/Desktop/neryth-program-closure-20260819` remain untouched.
+The original `/Users/kaantufan/Desktop/neryth` tree and every registered dirty worktree were read only. Final readback found 38 registered worktrees: 14 dirty and 24 clean. All 38 remain registered. In particular, the eleven untracked `landing_page/* 2.*` files under `/Users/kaantufan/Desktop/neryth-program-closure-20260819` remain untouched.
 
 ## Publication receipt
 
-This section is completed after tests and remote publication:
+Git commits cannot contain their own final SHA. The immutable source-bearing publication point is recorded below; this terminal receipt is its documentation-only descendant. The final remote SHA is read back after the receipt push and reported alongside this file.
 
-- Final main SHA: pending
-- Final main tree: pending
-- Integration branch CI: `BLOCKED_EXTERNAL_BILLING` before runner start; local CI replica passed
-- Remote merged refs removed: pending
-- Retained divergent refs: `release/server-switch-20260805`, `real-golf`
-- Production readback after publication: pending
+- Source-bearing main SHA: `821ead029a0612d3740877c9c30af2b33f91fcbf`
+- Source-bearing main tree: `481387e5bf1584b504d018ae5352b58dc513d4cd`
+- Main publication: normal fast-forward `a00cb9e…` → `f9d9f84…` → `821ead0…`; no force update
+- Integration branch CI: run `32345236541`, `BLOCKED_EXTERNAL_BILLING` before runner start; local CI replica passed
+- Remote merged refs removed: 27 exact ancestors, listed above
+- Retained divergent refs: `release/server-switch-20260805` at `5872e3126ad11ac993ed2b06b170a774cf98fd37`; `real-golf` at `88abb75bfe8012701bbcc73768a750939cdc1057`
+- Production readback: server HEAD and deployed marker `f9d9f84973f433ae81057b396408dce113006d4b`; backend, worker, PostgreSQL, Redis and ClamAV healthy; frontend running; internal and public health HTTP 200
+- Production deployment decision: no deploy. The main-only descendants contain documentation, mobile-package alignment and test-fixture changes, not a new supported web runtime.
+- Worktree preservation: 38 registered, 14 dirty, 24 clean; none removed or rewritten
