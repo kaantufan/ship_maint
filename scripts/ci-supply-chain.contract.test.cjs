@@ -10,6 +10,36 @@ const workflowPath = path.join(root, '.github', 'workflows', 'ci.yml');
 const dependabotPath = path.join(root, '.github', 'dependabot.yml');
 const workflow = fs.readFileSync(workflowPath, 'utf8');
 
+function validateInstallPrefixes(installScript, repositoryRoot = root) {
+    const prefixFlagCount = [...installScript.matchAll(/(?:^|\s)--prefix(?=\s|$)/g)].length;
+    const prefixes = [...installScript.matchAll(/(?:^|\s)--prefix\s+([^\s&|;]+)/g)]
+        .map((match) => match[1].replace(/^(['"])(.*)\1$/, '$2'));
+    const seen = new Set();
+
+    assert.equal(prefixes.length, prefixFlagCount, 'every --prefix flag must have a literal target');
+
+    for (const prefix of prefixes) {
+        assert.ok(prefix, 'install:all contains an empty --prefix target');
+        assert.equal(path.isAbsolute(prefix), false, `absolute --prefix target: ${prefix}`);
+        assert.equal(prefix.split(/[\\/]+/).includes('..'), false, `traversing --prefix target: ${prefix}`);
+        assert.equal(seen.has(prefix), false, `duplicate --prefix target: ${prefix}`);
+        seen.add(prefix);
+
+        const packageDirectory = path.resolve(repositoryRoot, prefix);
+        assert.equal(
+            packageDirectory.startsWith(`${repositoryRoot}${path.sep}`),
+            true,
+            `--prefix target escapes repository: ${prefix}`,
+        );
+        assert.equal(fs.statSync(packageDirectory, { throwIfNoEntry: false })?.isDirectory(), true,
+            `--prefix target is not a directory: ${prefix}`);
+        assert.equal(fs.statSync(path.join(packageDirectory, 'package.json'), { throwIfNoEntry: false })?.isFile(), true,
+            `--prefix target has no package.json: ${prefix}`);
+    }
+
+    return prefixes;
+}
+
 test('CI grants read-only repository permissions and pins every action and service image', () => {
     assert.match(workflow, /\npermissions:\n {2}contents: read\n/);
     const uses = [...workflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)(?:\s+#.*)?$/gm)]
@@ -48,4 +78,15 @@ test('Dependabot tracks immutable GitHub Action updates', () => {
     assert.match(dependabot, /package-ecosystem:\s*["']github-actions["']/);
     assert.match(dependabot, /directory:\s*["']\/["']/);
     assert.match(dependabot, /interval:\s*["']weekly["']/);
+});
+
+test('install:all only targets unique in-repository packages', () => {
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    const prefixes = validateInstallPrefixes(manifest.scripts['install:all']);
+
+    assert.deepEqual(prefixes, ['shared', 'backend', 'frontend', 'mobile']);
+    assert.throws(() => validateInstallPrefixes('npm install --prefix ../outside'), /traversing/);
+    assert.throws(() => validateInstallPrefixes('npm install --prefix /tmp/outside'), /absolute/);
+    assert.throws(() => validateInstallPrefixes('npm install --prefix backend && npm install --prefix backend'), /duplicate/);
+    assert.throws(() => validateInstallPrefixes('npm install --prefix'), /literal target/);
 });

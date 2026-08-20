@@ -4,7 +4,7 @@
   "description": "Neryth — Multi-tenant Maintenance & Inventory Management Platform",
   "private": true,
   "scripts": {
-    "install:all": "npm install && npm install --prefix shared && npm install --prefix backend && npm install --prefix frontend && npm install --prefix mobile && npm install --prefix promotional-site",
+    "install:all": "npm install && npm install --prefix shared && npm install --prefix backend && npm install --prefix frontend && npm install --prefix mobile",
     "install:mobile": "npm ci --prefix shared && npm ci --prefix mobile",
     "start:local": "bash ./start-dev.sh",
     "start:local:seed": "bash ./start-dev.sh --seed",

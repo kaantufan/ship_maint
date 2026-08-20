@@ -117,7 +117,7 @@ Phase 1-10 tamamı `v7.1`'de canlı. Plan ile koddaki ana enum'lar, route'lar, m
 
 | Check | Durum |
 |-------|-------|
-| Frontend buildinfo (`tsconfig.tsbuildinfo`) | ✅ Mevcut → son build başarılı |
+| Frontend build | ⚠️ Derleyici önbelleği build kanıtı değildir; build sonucu doğrudan kalite kapısında doğrulanmalı |
 | Backend container | ✅ Healthy (TS bundled JS olarak çalışıyor) |
 | Backend log error/fatal (son 200) | ✅ 0 |
 | `.bak` artefaktları repo'da | ❌ → ✅ 19 → 1 (temizlendi) |
@@ -257,7 +257,7 @@ Her ikisi de `origin/v7.1` üstüne **push edildi**. Kod/route/migration değiş
 
 ### P2 (Ertelenmiş Backlog)
 5. Disk %69 hala yüksek &mdash; `frontend/node_modules` (485 MB) sadece dev için, production gerekmez. Production image'ında dışlanıyor mu kontrol et.
-6. `frontend/public/background.mp4` (17 MB) &mdash; H264 sıkıştır, %50 küçültülebilir.
+6. `frontend/public/background.mp4` kullanılmadığı doğrulanınca 16.795.727 baytlık dosya repodan kaldırıldı; sıkıştırma gerekmiyor.
 7. `landing_page/img/` (29 MB) &mdash; PNG'ler WebP'ye dönüştürülürse %60 küçülme.
 8. 5 inactive locale bundle (ar/fr/ja/ko/pt) &mdash; ya çevirileri tamamla ya da sil (yaklaşık 300 KB).
 

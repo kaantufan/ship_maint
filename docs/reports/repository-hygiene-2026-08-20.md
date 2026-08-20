@@ -93,3 +93,15 @@ Result: 48 local branches remain. No registered worktree metadata was stale;
 6. After the release is integrated and a trusted CI authority is healthy, enable
    required review, signed status checks, no force-push, and no branch deletion
    on `main`.
+
+## Mechanical cleanup receipt
+
+- Removed the unused `frontend/public/background.mp4` asset: 16,795,727 bytes.
+- Removed tracked TypeScript build metadata: 408,598 backend bytes and 186,697
+  frontend bytes (595,295 bytes total), and added `*.tsbuildinfo` to `.gitignore`.
+- Total tracked working-tree bytes removed: 17,391,022.
+- Removed only the nonexistent `promotional-site` leg from `install:all` and
+  repaired eleven local evidence links.
+- Non-goals: dependency changes, runtime/infra/mobile/AI/auth changes, archive or
+  worktree deletion, history rewriting, and Git object cleanup. No `gc` or
+  `prune` ran, so this receipt makes no Git object-size reduction claim.
