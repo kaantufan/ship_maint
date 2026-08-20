@@ -6,14 +6,16 @@ shell history’ye secret yazılmaz.
 
 ## Pilot için bağlayıcı sıfır-yeni-ödeme politikası
 
-Bu aktif cutover, ilk müşteri pilotunda uygulama dosyalarını local Docker storage’da tutar ve recovery
-setlerini FileVault açık owner Mac’e encrypted pull ile taşır (`BACKUP_OFFSITE_MODE=owner-mac-pull`).
+Bu pilot politikası uygulama dosyalarını local Docker storage’da tutar ve logical recovery setlerini
+FileVault açık owner Mac’e encrypted pull ile taşır (`BACKUP_OFFSITE_MODE=owner-mac-pull`).
+**Logical backup is not WAL/PITR recovery.** Mevcut WAL archive ve physical PITR base yolları yalnız B2/rclone
+desteklediği için owner-Mac recovery chain bir external/source gap’tir ve owner-Mac cutover is NO-GO.
 Mail yalnız mevcut Gmail SMTP hesabından gönderilir; SendGrid SMTP ve event webhook yolları disabled
 kalır. AI, owner’ın mevcut prepaid OpenAI bakiyesiyle enabled kalır; auto-reload ve yeni kredi satın
-alma kapalıdır. Yeni Hostinger sistemi write açıldıktan sonra 24–72 saat gözlenir. Yeni Hostinger’dan
-üretilmiş exact-SHA recovery seti owner Mac’te decrypt/restore kanıtı vermeden ve post-write observation
-PASS olmadan DataHost iptal edilmez. Bu politika için ücretli B2 veya SendGrid satın alma/aktivasyonu
-cutover önkoşulu değildir; ayrıntılı release authority
+alma kapalıdır. Ücretli B2 aktivasyonu bu runbook tarafından yetkilendirilmez ve eksik WAL/PITR
+kanıtının yerine geçirilmez. Gap kapatılıp ayrı review/GO alınmadan write açılmaz; sonrasında yeni
+Hostinger sistemi 24–72 saat gözlenir. Exact-SHA recovery chain ve post-write observation PASS olmadan
+DataHost iptal edilmez. Ayrıntılı release authority
 [`zero-cost-customer-pilot.md`](zero-cost-customer-pilot.md) belgesidir.
 
 ## 0. Roller ve incident kaydı
@@ -94,7 +96,8 @@ Overlay SHA ayrıca review edilir. Push/deploy ayrı yetki gerektiriyorsa burada
 - Cloudflare zone/origin/TTL/token scope read-only.
 - Application storage: shared owner-only local Docker `uploads` volume; exact capacity ve backup
   coverage read-only doğrulanır.
-- Recovery: signed/encrypted local set + `owner-mac-pull`; server preflight provider/B2 çağrısı yapmaz.
+- Logical recovery only: signed/encrypted local set + `owner-mac-pull`; server preflight provider/B2
+  çağrısı yapmaz. Bu kanıt WAL archive veya physical PITR base/drill kanıtı değildir.
 - SMTP: mevcut Gmail SMTP hesabı; dedicated app password secret store’dan runtime’da inject edilir.
 - `SENDGRID_INVITATION_SMTP_ENABLED=false` ve `SENDGRID_EVENT_WEBHOOK_ENABLED=false` read-back edilir.
 - AI enabled; mevcut prepaid OpenAI balance kullanılır, auto-reload kapalı read-back edilir.
@@ -258,9 +261,9 @@ Compatibility note: `verify-app-storage.sh --dry-run` ve `verify-app-storage.sh 
 onaylanmış historical S3/B2 application-storage yolu içindir; aktif zero-cost pilotta çalıştırılmaz ve
 GO şartı değildir.
 
-Schedule installer hem dry-run hem apply sırasında canlı commissioning kanıtlarını tüketir; bu nedenle
-deploy, ilk backup/WAL/PITR, heartbeat ve alarm teslim kanıtı oluşmadan çalıştırılmaz. Komut sırası
-Bölüm 10'dadır.
+Schedule installer hem dry-run hem apply sırasında canlı commissioning kanıtlarını tüketir. Mevcut WAL
+ve PITR job’ları B2-bound olduğundan `owner-mac-pull` ile schedule apply çalıştırılmaz; external/source
+gap kapatılmadan deploy/cutover GO verilmez. Komut sırası Bölüm 10'dadır.
 
 ## 6. İlk boş-host deploy
 
@@ -311,44 +314,47 @@ checkpoint/backup araştırılır. CLI yalnız greenfield prova veya ayrıca ona
 
 ## 8. Backup, WAL ve PITR commissioning
 
-Önce dry-run:
-
-```bash
-./scripts/wal-archive.sh --archive --dry-run
-./scripts/pitr-base-backup.sh --dry-run
-```
-
-Local backup/PITR onayı sonrası ilk setler (B2/başka provider çağrısı yok):
+Owner-Mac aktif politikada yalnız logical backup/pull akışı kullanılabilir:
 
 ```bash
 ./scripts/backup.sh
-./scripts/pitr-base-backup.sh
+```
+
+B2 compatibility yolu ayrıca onaylanmışsa sağlayıcıya dokunmayan dry-run’lar şunlardır; bunlar aktif
+owner-Mac politikasının başarılı commissioning adımları değildir:
+
+```bash
+BACKUP_OFFSITE_MODE=b2 ./scripts/wal-archive.sh --archive --dry-run
+BACKUP_OFFSITE_MODE=b2 ./scripts/pitr-base-backup.sh --dry-run
 ./scripts/wal-archive.sh --status
 ```
 
-> **NEEDS_CONTEXT — owner-Mac WAL:** Mevcut `wal-archive.sh --archive` yalnız `b2` kipini destekler ve
-> `owner-mac-pull` kipinde 78 ile çıkar. Owner-Mac için reviewed, encrypted pull + signed acknowledgement
-> üreten ayrı bir WAL commit sözleşmesi henüz yoktur. Bu nedenle source-capture preflight exact local backup
-> setini doğruladıktan sonra `wal-archive.sh --archive --dry-run` ile bu eksikliği fail-closed doğrular;
-> approval token basmadan ve writer'ları durdurmadan çıkar. B2/rclone'a sessiz fallback yasaktır. Bu sözleşme
-> tasarlanıp uygulanmadan owner-Mac cutover source capture'a geçilmez.
+> **NEEDS_CONTEXT — owner-Mac WAL + PITR:** Mevcut `wal-archive.sh --archive` ve
+> `pitr-base-backup.sh` yalnız `b2` kipini destekler, rclone/B2’ye bağlıdır ve `owner-mac-pull` kipinde
+> 78 ile çıkar (`PITR provider backup is disabled unless BACKUP_OFFSITE_MODE=b2`). Owner-Mac için
+> reviewed encrypted WAL/base pull, exact identity binding, retention ve signed acknowledgement zinciri
+> yoktur. Source-capture preflight WAL eksikliğini approval/freeze öncesi fail-closed yakalar; physical
+> PITR base/drill kanıtı da üretilemez. B2/rclone’a sessiz fallback yasaktır. Bu external/source gap
+> tasarlanıp uygulanmadan owner-Mac cutover is NO-GO.
 
 `backup.sh` owner-Mac kipinde yalnız pending signed/encrypted set yayınlar. Owner Mac’te
 `pull-encrypted-backup.sh` exact seti çeker, signature/hash/decrypt kontrollerini tamamlar ve server’daki
 version 2 marker’ı `offsite_provider=owner-mac-encrypted-pull` olarak acknowledge eder. Server’da
 `describe-backup-for-pull.sh` aynı exact local seti yeniden doğrulamadan commissioning tamamlanmaz.
 
-State marker’lar owner-only ve fresh olmalıdır:
+Logical backup marker’ı owner-only ve fresh olmalıdır:
 
 ```bash
 jq . "${NERYTH_STATE_DIR:-$HOME/.local/state/neryth}/last-backup.json"
-jq . "${NERYTH_STATE_DIR:-$HOME/.local/state/neryth}/last-wal-archive.json"
-jq . "${NERYTH_STATE_DIR:-$HOME/.local/state/neryth}/last-pitr-base.json"
 ```
 
-Seçilen signed base set ve geçmiş bir UTC hedefiyle disposable drill:
+B2 compatibility yolunda, ayrıca onaylandıktan sonra `last-wal-archive.json` ve `last-pitr-base.json`
+marker’ları incelenebilir ve seçilen signed base set ile disposable drill çalıştırılabilir. Owner-Mac
+kipinde bunların varlığı/green olması iddia edilmez:
 
 ```bash
+jq . "${NERYTH_STATE_DIR:-$HOME/.local/state/neryth}/last-wal-archive.json"
+jq . "${NERYTH_STATE_DIR:-$HOME/.local/state/neryth}/last-pitr-base.json"
 ./scripts/pitr-drill.sh \
   --set-id base_YYYYMMDD_HHMMSS \
   --target-utc YYYY-MM-DDTHH:MM:SSZ \
@@ -444,8 +450,10 @@ sudo ./scripts/install-production-schedules.sh --apply \
 systemctl list-timers 'neryth-*'
 ```
 
-Monitor 5 dakikada, WAL saatte, logical backup gecelik ve physical PITR base haftalık çalışır.
-Next/last run ve ilk servis çıktıları `journalctl -u <unit>` ile read-back edilir.
+B2 compatibility commissioning tamamlandığında monitor 5 dakikada, WAL saatte, logical backup gecelik
+ve physical PITR base haftalık çalışır. Owner-Mac kipinde WAL/PITR timer’ları release evidence olarak
+etkinleştirilmez; yalnız logical backup timer’ı yeterli recovery chain sayılmaz. Next/last run ve ilk
+servis çıktıları `journalctl -u <unit>` ile read-back edilir.
 
 ## 10.1 Dış aday 100 VU / 30 dakika gate
 
@@ -491,7 +499,8 @@ fingerprint uyuşmazlığı varsa DNS değişimi **NO-GO**dur.
 ## 11. T-24 saat freeze
 
 - Release SHA ve image digest dondurulur.
-- Eski/yeni origin health, backup ve PITR green.
+- Eski/yeni origin health green; exact recovery chain green. Owner-Mac WAL/PITR gap’i sürdüğü sürece
+  bu madde başarısızdır ve freeze/cutover **NO-GO**dur.
 - Cloudflare read-only preflight tekrar edilir.
 - Open incident, stale backup/WAL veya queue backlog yok.
 - GO authority ve pre/post-write rollback kararı imzalanır.
@@ -543,7 +552,8 @@ Eski/source hostta önce provider-safe dry-run, ayrı action-time onayından son
 Dry-run; owner-only env/state, exact SHA/image digest, runtime write-block, identity şeması, signer/WAL,
 `b2` kipinde mevcut read-only B2 policy/key-scope sınırını; `owner-mac-pull` kipinde ise provider/rclone
 çağırmadan exact local signed/encrypted set verifier'ını, ayrıca storage config ve protected-media dry-run'ı
-çalıştırır. Owner-Mac WAL commit sözleşmesi henüz olmadığı için owner-Mac source-capture bu preflight'ta
+çalıştırır. Owner-Mac WAL commit ve physical PITR recovery sözleşmesi henüz olmadığı için owner-Mac
+source-capture bu preflight'ta
 **NEEDS_CONTEXT** olarak approval/freeze öncesi durur; aşağıdaki acknowledgement akışı bu blokaj
 giderilene kadar çalıştırılamaz. Apply aynı girdileri approval sonrasında ilk mutation'dan hemen önce yeniden doğrular. Eski
 hosttaki legacy manual/photo dosyalarını reviewed application storage’a (pilot: shared local uploads
@@ -643,7 +653,7 @@ DNS-only rollback **çalıştırılmaz**. Incident commander şu kararlardan bir
 
 - exact image üzerinde forward-fix;
 - migration/write etkisi analiz edilmiş image rollback;
-- signed backup/WAL ile PITR;
+- yalnız ayrıca onaylanmış B2 recovery chain’i varsa signed backup/WAL ile PITR;
 - owner onaylı kayıt envanteri + veri uzlaştırma.
 
 Hiçbiri otomatik değildir. Production restore veya veri mutation’ından hemen önce ayrıca açık onay
@@ -651,12 +661,13 @@ alınır.
 
 ## 14. 24–72 saat observation ve DataHost retirement
 
-Eski DataHost uygulaması kapalı/read-only, altyapısı ayakta tutulur. Yeni Hostinger write açıldıktan
-sonra en az 24 saat, risk/traffic gerektiriyorsa 72 saate kadar monitor, backup/WAL freshness, Gmail
-delivery, AI budget/quality, queue ve resource trendleri gözlenip imzalanır. Bu pencerede yeni
-Hostinger’dan fresh exact-SHA encrypted recovery seti üretilir, owner Mac’e çekilir ve disposable
-decrypt/restore kanıtı PASS verir. Bu yeni-host recovery proof ile post-write observation birlikte PASS
-olmadan DataHost aboneliği iptal edilmez, sunucusu kapatılmaz ve credential/file silinmez.
+Eski DataHost uygulaması kapalı/read-only, altyapısı ayakta tutulur. Owner-Mac WAL/PITR external/source
+gap’i kapatılmadan yeni Hostinger’da write açılmaz. Gap ayrı review/GO ile kapatıldıktan sonra en az 24
+saat, risk/traffic gerektiriyorsa 72 saate kadar monitor, backup/WAL/PITR freshness, Gmail delivery,
+AI budget/quality, queue ve resource trendleri gözlenip imzalanır. Bu pencerede yeni Hostinger’dan fresh
+exact-SHA encrypted recovery chain üretilir, owner Mac’e çekilir ve disposable PITR/decrypt/restore kanıtı
+PASS verir. Bu yeni-host recovery proof ile post-write observation birlikte PASS olmadan DataHost
+aboneliği iptal edilmez, sunucusu kapatılmaz ve credential/file silinmez.
 
 Retirement onayı sonrası:
 
