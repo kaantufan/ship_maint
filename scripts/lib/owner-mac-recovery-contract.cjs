@@ -1,0 +1,1511 @@
+#!/usr/bin/env node
+'use strict';
+
+const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const IDENTITY = 'neryth-owner-mac-backup';
+const NAMESPACE = 'neryth-owner-mac-recovery-ack-v1';
+const ALLOWED_SIGNERS_PATH = '/etc/neryth/owner-mac-recovery-allowed-signers';
+const MAX_ENVELOPE_BYTES = 1024 * 1024;
+const MAX_JSON_BYTES = 512 * 1024;
+const MAX_SIGNATURE_BYTES = 64 * 1024;
+const MAX_ACK_AGE_MILLISECONDS = 15 * 60 * 1000;
+const MAX_FUTURE_SKEW_MILLISECONDS = 60 * 1000;
+const MAX_CIPHERTEXT_BYTES = 1024 * 1024 * 1024 * 1024;
+const MAX_VALIDATION_PLAINTEXT_BYTES = 1024 * 1024 * 1024 * 1024;
+const RECOVERY_GNUPG_HOME = path.join(os.homedir(), 'Library/Application Support/NerythBackupRecovery/gnupg');
+const RECOVERY_TOOLCHAIN_ROOT = '/opt/neryth/owner-mac-recovery/toolchains/v1';
+const RECOVERY_TOOL_AUTHORITY_PATH = `${RECOVERY_TOOLCHAIN_ROOT}/recovery-tools.json`;
+const RECOVERY_TOOL_PATHS = Object.freeze({
+  gpg: `${RECOVERY_TOOLCHAIN_ROOT}/bin/gpg`,
+  node: `${RECOVERY_TOOLCHAIN_ROOT}/bin/node`,
+  pg_restore: `${RECOVERY_TOOLCHAIN_ROOT}/bin/pg_restore`,
+});
+
+class RecoveryContractError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'RecoveryContractError';
+  }
+}
+
+function invariant(condition, message) {
+  if (!condition) throw new RecoveryContractError(message);
+}
+
+function normalized(value) {
+  if (Array.isArray(value)) return value.map(normalized);
+  if (value && typeof value === 'object' && !Buffer.isBuffer(value)) {
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, normalized(value[key])]));
+  }
+  return value;
+}
+
+function canonicalBytes(value) {
+  return Buffer.from(`${JSON.stringify(normalized(value))}\n`, 'utf8');
+}
+
+function sha256(bytes) {
+  return crypto.createHash('sha256').update(bytes).digest('hex');
+}
+
+function hasExactKeys(value, required, optional = []) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const actual = Object.keys(value).sort();
+  const allowed = [...required, ...optional];
+  if (!required.every((key) => Object.hasOwn(value, key))) return false;
+  if (!actual.every((key) => allowed.includes(key))) return false;
+  return new Set(actual).size === actual.length;
+}
+
+function parseCanonicalJson(bytes, label, maxBytes = MAX_JSON_BYTES) {
+  invariant(Buffer.isBuffer(bytes), `${label} must be supplied as bytes`);
+  invariant(bytes.length > 0 && bytes.length <= maxBytes, `${label} is outside the safe byte bound`);
+  invariant(!bytes.includes(0), `${label} contains a NUL byte`);
+  let value;
+  try {
+    value = JSON.parse(bytes.toString('utf8'));
+  } catch {
+    throw new RecoveryContractError(`${label} is not valid JSON`);
+  }
+  invariant(bytes.equals(canonicalBytes(value)), `${label} must be canonical JSON with one trailing newline`);
+  return value;
+}
+
+function assertAbsoluteCanonical(file, label) {
+  invariant(typeof file === 'string' && path.isAbsolute(file), `${label} path must be absolute`);
+  const resolved = path.resolve(file);
+  invariant(resolved === file, `${label} path must be normalized`);
+}
+
+function assertSecureAncestors(file, label, ownerUid = null) {
+  assertAbsoluteCanonical(file, label);
+  let current = path.dirname(file);
+  const effectiveUid = process.getuid();
+  for (;;) {
+    let stat;
+    try {
+      stat = fs.lstatSync(current, { bigint: true });
+    } catch {
+      throw new RecoveryContractError(`${label} ancestor metadata is unavailable`);
+    }
+    invariant(stat.isDirectory() && !stat.isSymbolicLink(), `${label} ancestor must be a real directory`);
+    const uid = Number(stat.uid);
+    if (ownerUid === null) {
+      invariant(uid === 0 || uid === effectiveUid, `${label} ancestor owner is untrusted`);
+    } else {
+      invariant(uid === ownerUid, `${label} ancestor owner is untrusted`);
+    }
+    const mode = Number(stat.mode & 0o777n);
+    const stickyRoot = uid === 0 && Number(stat.mode & 0o1000n) !== 0;
+    invariant((mode & 0o022) === 0 || stickyRoot,
+      `${label} ancestor must not permit an untrusted rename or replacement`);
+    invariant(fs.realpathSync.native(current) === current, `${label} ancestor path is not canonical`);
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+}
+
+function readBoundFile(file, {
+  label = 'file', maxBytes = MAX_JSON_BYTES, mode = 0o600,
+  ownerUid = process.getuid(), ancestorOwnerUid = null, allowEmpty = false,
+} = {}) {
+  assertSecureAncestors(file, label, ancestorOwnerUid);
+  let before;
+  try {
+    before = fs.lstatSync(file, { bigint: true });
+  } catch {
+    throw new RecoveryContractError(`${label} is missing`);
+  }
+  invariant(before.isFile() && !before.isSymbolicLink(), `${label} must be a regular non-symlink file`);
+  invariant(before.nlink === 1n, `${label} must have exactly one link`);
+  invariant(Number(before.uid) === ownerUid, `${label} owner is invalid`);
+  invariant(Number(before.mode & 0o777n) === mode, `${label} mode is invalid`);
+  invariant(before.size <= BigInt(maxBytes) && (allowEmpty || before.size > 0n), `${label} size is unsafe`);
+  invariant(Boolean(fs.constants.O_NOFOLLOW), `${label} cannot be read without O_NOFOLLOW support`);
+  let descriptor;
+  let opened;
+  let bytes;
+  try {
+    descriptor = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    opened = fs.fstatSync(descriptor, { bigint: true });
+    invariant(opened.isFile() && opened.dev === before.dev && opened.ino === before.ino,
+      `${label} inode changed while opening`);
+    invariant(opened.nlink === 1n && Number(opened.uid) === ownerUid,
+      `${label} link count or owner changed while opening`);
+    invariant(Number(opened.mode & 0o777n) === mode, `${label} mode changed while opening`);
+    invariant(opened.size <= BigInt(maxBytes) && (allowEmpty || opened.size > 0n), `${label} size is unsafe`);
+    bytes = fs.readFileSync(descriptor);
+    const afterRead = fs.fstatSync(descriptor, { bigint: true });
+    invariant(afterRead.dev === opened.dev && afterRead.ino === opened.ino
+      && afterRead.size === opened.size && afterRead.mtimeNs === opened.mtimeNs
+      && afterRead.ctimeNs === opened.ctimeNs && afterRead.nlink === 1n,
+    `${label} changed while reading`);
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
+  const after = fs.lstatSync(file, { bigint: true });
+  invariant(after.isFile() && !after.isSymbolicLink()
+    && after.dev === before.dev && after.ino === before.ino
+    && after.size === before.size && after.mtimeNs === before.mtimeNs
+    && after.ctimeNs === before.ctimeNs && after.nlink === 1n,
+  `${label} path changed after reading`);
+  invariant(bytes.length <= maxBytes && (allowEmpty || bytes.length > 0), `${label} bytes are outside the safe bound`);
+  return Object.freeze({ bytes, stat: opened, sha256: sha256(bytes) });
+}
+
+function inspectBoundFile(file, {
+  label = 'file', maxBytes, mode = 0o600,
+  ownerUid = process.getuid(), ancestorOwnerUid = null,
+} = {}) {
+  invariant(Number.isSafeInteger(maxBytes) && maxBytes > 0, `${label} maximum size is invalid`);
+  assertSecureAncestors(file, label, ancestorOwnerUid);
+  const before = fs.lstatSync(file, { bigint: true });
+  invariant(before.isFile() && !before.isSymbolicLink(), `${label} must be a regular non-symlink file`);
+  invariant(before.nlink === 1n, `${label} must have exactly one link`);
+  invariant(Number(before.uid) === ownerUid, `${label} owner is invalid`);
+  invariant(Number(before.mode & 0o777n) === mode, `${label} mode is invalid`);
+  invariant(before.size > 0n && before.size <= BigInt(maxBytes), `${label} size is unsafe`);
+  let descriptor;
+  const digest = crypto.createHash('sha256');
+  let total = 0;
+  const chunk = Buffer.allocUnsafe(1024 * 1024);
+  try {
+    descriptor = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const opened = fs.fstatSync(descriptor, { bigint: true });
+    invariant(opened.isFile() && opened.dev === before.dev && opened.ino === before.ino
+      && opened.nlink === 1n && Number(opened.uid) === ownerUid
+      && Number(opened.mode & 0o777n) === mode && opened.size === before.size,
+    `${label} changed while opening`);
+    for (;;) {
+      const count = fs.readSync(descriptor, chunk, 0, chunk.length, null);
+      if (count === 0) break;
+      total += count;
+      invariant(total <= maxBytes && total <= Number(before.size), `${label} grew beyond its bound while hashing`);
+      digest.update(chunk.subarray(0, count));
+    }
+    const afterRead = fs.fstatSync(descriptor, { bigint: true });
+    invariant(BigInt(total) === before.size && afterRead.dev === before.dev && afterRead.ino === before.ino
+      && afterRead.size === before.size && afterRead.mtimeNs === before.mtimeNs
+      && afterRead.ctimeNs === before.ctimeNs && afterRead.nlink === 1n,
+    `${label} changed while hashing`);
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
+  const after = fs.lstatSync(file, { bigint: true });
+  invariant(after.isFile() && !after.isSymbolicLink() && after.dev === before.dev && after.ino === before.ino
+    && after.size === before.size && after.mtimeNs === before.mtimeNs
+    && after.ctimeNs === before.ctimeNs && after.nlink === 1n,
+  `${label} path changed after hashing`);
+  return Object.freeze({ bytes: total, sha256: digest.digest('hex'), stat: before });
+}
+
+function requireHex(value, length, label) {
+  invariant(typeof value === 'string' && new RegExp(`^[0-9a-f]{${length}}$`).test(value), `${label} is invalid`);
+}
+
+function requireSetId(value) {
+  invariant(typeof value === 'string'
+    && /^(?:scheduled_|predeploy_)?[0-9]{8}_[0-9]{6}$/.test(value), 'recovery set id is invalid');
+}
+
+function requireUtc(value, label) {
+  invariant(typeof value === 'string'
+    && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value)
+    && Number.isFinite(Date.parse(value)), `${label} is not an exact UTC timestamp`);
+  return Date.parse(value);
+}
+
+function requireArtifact(value, expectedName, label) {
+  invariant(hasExactKeys(value, ['bytes', 'name', 'sha256']), `${label} artifact fields are invalid`);
+  invariant(value.name === expectedName, `${label} artifact name mismatch`);
+  invariant(Number.isSafeInteger(value.bytes) && value.bytes > 0, `${label} artifact byte count is invalid`);
+  requireHex(value.sha256, 64, `${label} artifact SHA`);
+}
+
+function inspectArtifact(setDirectory, name, label, trust) {
+  invariant(path.basename(name) === name && !name.includes('/'), `${label} filename is unsafe`);
+  const binding = inspectBoundFile(path.join(setDirectory, name), {
+    label,
+    maxBytes: label.includes('ciphertext') ? MAX_CIPHERTEXT_BYTES : MAX_JSON_BYTES,
+    mode: 0o600,
+    ownerUid: trust.ownerUid,
+    ancestorOwnerUid: trust.ancestorOwnerUid,
+  });
+  return Object.freeze({ name, bytes: binding.bytes, sha256: binding.sha256 });
+}
+
+function verifyTrustedRecoveryTool(name) {
+  invariant(Object.hasOwn(RECOVERY_TOOL_PATHS, name), 'recovery tool identity is invalid');
+  invariant(process.platform === 'darwin' && process.arch === 'arm64',
+    'owner-Mac recovery toolchain requires the exact darwin-arm64 platform');
+  const authority = readBoundFile(RECOVERY_TOOL_AUTHORITY_PATH, {
+    label: 'owner-Mac recovery tool authority', maxBytes: MAX_JSON_BYTES,
+    mode: 0o444, ownerUid: 0, ancestorOwnerUid: 0,
+  });
+  const value = parseCanonicalJson(authority.bytes, 'owner-Mac recovery tool authority');
+  invariant(hasExactKeys(value, ['dependency_policy', 'platform', 'runtime', 'toolchain', 'tools', 'version'])
+    && value.version === 1 && value.platform === 'darwin-arm64'
+    && value.toolchain === 'neryth-owner-mac-recovery-v1'
+    && value.dependency_policy === 'bundle-only-no-relative-loads-v1'
+    && hasExactKeys(value.tools, ['gpg', 'node', 'pg_restore']) && Array.isArray(value.runtime)
+    && value.runtime.length >= 2 && value.runtime.length <= 256,
+  'owner-Mac recovery tool authority fields are invalid');
+  const runtime = new Map();
+  for (const item of value.runtime) {
+    invariant(hasExactKeys(item, ['bytes', 'mode', 'path', 'sha256'])
+      && typeof item.path === 'string' && item.path.startsWith(`${RECOVERY_TOOLCHAIN_ROOT}/`)
+      && path.resolve(item.path) === item.path && !runtime.has(item.path)
+      && Number.isSafeInteger(item.bytes) && item.bytes > 0 && item.bytes <= 1024 * 1024 * 1024
+      && (item.mode === 0o444 || item.mode === 0o555),
+    'owner-Mac recovery runtime entry is invalid');
+    requireHex(item.sha256, 64, 'owner-Mac recovery runtime SHA');
+    const inspected = inspectBoundFile(item.path, {
+      label: 'owner-Mac recovery runtime file', maxBytes: item.bytes,
+      mode: item.mode, ownerUid: 0, ancestorOwnerUid: 0,
+    });
+    invariant(inspected.bytes === item.bytes && inspected.sha256 === item.sha256,
+      'owner-Mac recovery runtime file binding mismatch');
+    runtime.set(item.path, Object.freeze({ authority: item, inspected }));
+  }
+  const otoolStat = fs.lstatSync('/usr/bin/otool', { bigint: true });
+  invariant(otoolStat.isFile() && !otoolStat.isSymbolicLink() && Number(otoolStat.uid) === 0
+    && Number(otoolStat.mode & 0o022n) === 0 && Number(otoolStat.mode & 0o111n) !== 0,
+  'fixed Mach-O dependency verifier is unavailable or unsafe');
+  for (const [runtimePath, runtimeItem] of runtime) {
+    const linkage = runExact('/usr/bin/otool', ['-L', runtimePath], {},
+      'owner-Mac recovery runtime linkage validation').stdout;
+    invariant(!linkage.includes('@rpath') && !linkage.includes('@loader_path')
+      && !linkage.includes('@executable_path') && !linkage.includes('/opt/homebrew/')
+      && !linkage.includes('/usr/local/'),
+    'owner-Mac recovery runtime contains a mutable or relative dependency');
+    const dependencies = linkage.split('\n').slice(1).map((line) => line.trim())
+      .filter(Boolean).map((line) => line.split(' (compatibility version ')[0]);
+    for (const dependency of dependencies) {
+      invariant(dependency.startsWith('/usr/lib/') || dependency.startsWith('/System/Library/')
+        || runtime.has(dependency),
+      'owner-Mac recovery runtime dependency is outside the attested closure');
+    }
+    const after = inspectBoundFile(runtimePath, {
+      label: 'owner-Mac recovery runtime file after linkage validation',
+      maxBytes: runtimeItem.authority.bytes, mode: runtimeItem.authority.mode,
+      ownerUid: 0, ancestorOwnerUid: 0,
+    });
+    invariant(after.stat.dev === runtimeItem.inspected.stat.dev
+      && after.stat.ino === runtimeItem.inspected.stat.ino
+      && after.sha256 === runtimeItem.inspected.sha256,
+    'owner-Mac recovery runtime changed during linkage validation');
+  }
+  const entry = value.tools[name];
+  invariant(hasExactKeys(entry, ['path', 'sha256', 'version'])
+    && entry.path === RECOVERY_TOOL_PATHS[name]
+    && typeof entry.version === 'string' && entry.version.length > 0 && entry.version.length <= 256,
+  `trusted ${name} authority entry is invalid`);
+  requireHex(entry.sha256, 64, `trusted ${name} executable SHA`);
+  invariant(runtime.has(entry.path) && runtime.get(entry.path).authority.mode === 0o555
+    && runtime.get(entry.path).authority.sha256 === entry.sha256,
+  `trusted ${name} executable is absent from the attested runtime closure`);
+  const executable = inspectBoundFile(entry.path, {
+    label: `trusted ${name} executable`, maxBytes: 512 * 1024 * 1024,
+    mode: 0o555, ownerUid: 0, ancestorOwnerUid: 0,
+  });
+  invariant(executable.sha256 === entry.sha256, `trusted ${name} executable SHA mismatch`);
+  const version = runExact(entry.path, ['--version'], {}, `trusted ${name} version probe`)
+    .stdout.split('\n')[0];
+  invariant(version === entry.version, `trusted ${name} executable version mismatch`);
+  const executableAfter = inspectBoundFile(entry.path, {
+    label: `trusted ${name} executable after version probe`, maxBytes: 512 * 1024 * 1024,
+    mode: 0o555, ownerUid: 0, ancestorOwnerUid: 0,
+  });
+  invariant(executableAfter.stat.dev === executable.stat.dev
+    && executableAfter.stat.ino === executable.stat.ino
+    && executableAfter.sha256 === executable.sha256,
+  `trusted ${name} executable changed during version probe`);
+  return entry.path;
+}
+
+function validateMetadata(metadata) {
+  const required = [
+    'files', 'manifest_sha256', 'offsite_committed', 'offsite_provider',
+    'set_id', 'signing_fingerprint', 'source_sha', 'version',
+  ];
+  invariant(hasExactKeys(metadata, required),
+    'owner-Mac metadata fields are invalid');
+  invariant(metadata.version === 2, 'owner-Mac metadata version must remain rollout-compatible version 2');
+  requireSetId(metadata.set_id);
+  requireHex(metadata.manifest_sha256, 64, 'metadata manifest SHA');
+  requireHex(metadata.source_sha, 40, 'metadata source SHA');
+  invariant(typeof metadata.signing_fingerprint === 'string'
+    && /^(?:[A-F0-9]{40}|[A-F0-9]{64})$/.test(metadata.signing_fingerprint),
+  'metadata signing fingerprint is invalid');
+  invariant((metadata.offsite_committed === false && metadata.offsite_provider === 'owner-mac-pull-pending')
+    || (metadata.offsite_committed === true && metadata.offsite_provider === 'owner-mac-encrypted-pull'),
+  'metadata off-site state is invalid');
+  invariant(hasExactKeys(metadata.files, ['database', 'manifest', 'signature', 'uploads']),
+    'metadata file map is invalid');
+}
+
+function inspectLogicalRecoverySet({ metadata, setDirectory, verifiedAt, trust = {} }) {
+  validateMetadata(metadata);
+  requireUtc(verifiedAt, 'verified time');
+  const selectedTrust = {
+    ownerUid: Object.hasOwn(trust, 'ownerUid') ? trust.ownerUid : process.getuid(),
+    ancestorOwnerUid: Object.hasOwn(trust, 'ancestorOwnerUid') ? trust.ancestorOwnerUid : null,
+  };
+  assertAbsoluteCanonical(setDirectory, 'owner-Mac recovery set');
+  const setStat = fs.lstatSync(setDirectory, { bigint: true });
+  invariant(setStat.isDirectory() && !setStat.isSymbolicLink(), 'owner-Mac recovery set must be a real directory');
+  invariant(Number(setStat.uid) === selectedTrust.ownerUid, 'owner-Mac recovery set owner is invalid');
+  invariant(Number(setStat.mode & 0o777n) === 0o700, 'owner-Mac recovery set mode is invalid');
+  assertSecureAncestors(path.join(setDirectory, '.probe'), 'owner-Mac recovery set', selectedTrust.ancestorOwnerUid);
+
+  const expectedNames = {
+    database: `db_${metadata.set_id}.dump.gpg`,
+    uploads: `uploads_${metadata.set_id}.tar.gz.gpg`,
+    manifest: `backup_${metadata.set_id}.manifest.json`,
+    signature: `backup_${metadata.set_id}.manifest.json.asc`,
+  };
+  for (const [key, expected] of Object.entries(expectedNames)) {
+    invariant(metadata.files[key] === expected, `metadata ${key} filename mismatch`);
+  }
+  const artifacts = {
+    database_ciphertext: inspectArtifact(setDirectory, expectedNames.database, 'database ciphertext', selectedTrust),
+    uploads_ciphertext: inspectArtifact(setDirectory, expectedNames.uploads, 'uploads ciphertext', selectedTrust),
+    logical_manifest: inspectArtifact(setDirectory, expectedNames.manifest, 'logical manifest', selectedTrust),
+    logical_manifest_signature: inspectArtifact(setDirectory, expectedNames.signature, 'logical manifest signature', selectedTrust),
+  };
+  invariant(artifacts.logical_manifest.sha256 === metadata.manifest_sha256,
+    'logical manifest SHA differs from remote metadata');
+  const manifestBytes = readBoundFile(path.join(setDirectory, expectedNames.manifest), {
+    label: 'logical manifest', maxBytes: MAX_JSON_BYTES, mode: 0o600,
+    ownerUid: selectedTrust.ownerUid, ancestorOwnerUid: selectedTrust.ancestorOwnerUid,
+  }).bytes;
+  const manifest = parseCanonicalJson(manifestBytes, 'logical manifest');
+  invariant(hasExactKeys(manifest, ['artifacts', 'kind', 'release_sha', 'set_id', 'timestamp', 'version']),
+    'logical manifest v2 fields are invalid');
+  invariant(manifest.version === 2 && manifest.set_id === metadata.set_id
+    && manifest.release_sha === metadata.source_sha, 'logical manifest identity mismatch');
+  invariant(hasExactKeys(manifest.artifacts, ['database', 'uploads']), 'logical manifest artifact map is invalid');
+  for (const [key, actual] of [['database', artifacts.database_ciphertext], ['uploads', artifacts.uploads_ciphertext]]) {
+    const expected = manifest.artifacts[key];
+    invariant(hasExactKeys(expected, ['bytes', 'path', 'sha256']), `logical manifest ${key} artifact fields are invalid`);
+    const expectedPath = key === 'database' ? `db/${expectedNames.database}` : `uploads/${expectedNames.uploads}`;
+    invariant(expected.path === expectedPath && expected.bytes === actual.bytes && expected.sha256 === actual.sha256,
+      `logical manifest ${key} artifact binding mismatch`);
+  }
+  return Object.freeze({ artifacts, manifest, postgres: null, selectedTrust });
+}
+
+function minimalChildEnvironment(extra = {}) {
+  return Object.freeze({ HOME: os.homedir(), LANG: 'C', LC_ALL: 'C', PATH: '/usr/bin:/bin', ...extra });
+}
+
+function runExact(command, args, options, label) {
+  const result = spawnSync(command, args, {
+    encoding: 'utf8', maxBuffer: 1024 * 1024,
+    env: minimalChildEnvironment(options?.env), input: options?.input,
+  });
+  invariant(result.status === 0, `${label} failed`);
+  return result;
+}
+
+function runExactBinary(command, args, options, label) {
+  const result = spawnSync(command, args, {
+    encoding: null, maxBuffer: 1024 * 1024,
+    env: minimalChildEnvironment(options?.env), input: options?.input,
+  });
+  invariant(result.status === 0 && Buffer.isBuffer(result.stdout), `${label} failed`);
+  return result;
+}
+
+function requireSingleValidSignature(statusText, fingerprint) {
+  const signatures = statusText.split('\n').filter((line) => line.startsWith('[GNUPG:] VALIDSIG '));
+  invariant(signatures.length === 1
+    && signatures[0].split(/\s+/)[2]?.toUpperCase() === fingerprint,
+  'logical manifest must have exactly one VALIDSIG from the pinned fingerprint');
+}
+
+function verifyGpgManifestExact({
+  setDirectory, metadata, trust, gpgHome = path.join(os.homedir(), '.gnupg'),
+  gpg = '/usr/bin/gpg',
+}) {
+  const gpgStat = fs.lstatSync(gpg, { bigint: true });
+  invariant(gpgStat.isFile() && !gpgStat.isSymbolicLink() && Number(gpgStat.mode & 0o111n) !== 0,
+    'fixed GPG verifier is unavailable or unsafe');
+  const manifest = path.join(setDirectory, metadata.files.manifest);
+  const signature = path.join(setDirectory, metadata.files.signature);
+  const result = runExact(gpg, [
+    '--batch', '--homedir', gpgHome, '--status-fd', '1', '--verify', signature, manifest,
+  ], {}, 'logical manifest detached-signature verification');
+  requireSingleValidSignature(result.stdout, metadata.signing_fingerprint);
+  // Reattest the two GPG inputs after the verifier subprocess.
+  for (const key of ['manifest', 'signature']) {
+    inspectArtifact(setDirectory, metadata.files[key], `logical ${key}`, trust);
+  }
+}
+
+function validateTarListing(listing, verboseListing) {
+  const names = listing.split('\n').filter(Boolean);
+  invariant(names.length > 0, 'uploads tar listing is empty');
+  for (const entry of names) {
+    invariant(entry === 'app/uploads' || entry === 'app/uploads/' || entry.startsWith('app/uploads/'),
+      'uploads tar contains an out-of-scope path');
+    invariant(!entry.startsWith('/') && !entry.includes('//')
+      && !entry.split('/').some((segment) => segment === '.' || segment === '..'),
+    'uploads tar contains an unsafe path');
+  }
+  const verbose = verboseListing.split('\n').filter(Boolean);
+  invariant(verbose.length === names.length && verbose.every((line) => ['-', 'd'].includes(line[0])),
+    'uploads tar contains a link or unsafe entry type');
+}
+
+const BOUNDED_DECRYPT_HELPER = String.raw`
+'use strict';
+const fs = require('node:fs');
+const { spawn } = require('node:child_process');
+const [gpg, gpgHome, ciphertext, output, maximumText] = process.argv.slice(1);
+const maximum = Number(maximumText);
+let descriptor;
+let opened;
+let child;
+let total = 0;
+let stderrBytes = 0;
+let failure = '';
+const cleanup = () => {
+  if (descriptor !== undefined) { try { fs.closeSync(descriptor); } catch {} descriptor = undefined; }
+  try { fs.unlinkSync(output); } catch {}
+};
+const refuse = (message) => {
+  failure = failure || message;
+  if (child && child.exitCode === null) child.kill('SIGKILL');
+};
+try {
+  if (!Number.isSafeInteger(maximum) || maximum <= 0 || !fs.constants.O_NOFOLLOW) throw new Error('invalid bound');
+  descriptor = fs.openSync(output,
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+  opened = fs.fstatSync(descriptor, { bigint: true });
+  if (!opened.isFile() || opened.nlink !== 1n || Number(opened.uid) !== process.getuid()
+    || Number(opened.mode & 0o777n) !== 0o600) throw new Error('unsafe output inode');
+  child = spawn(gpg, ['--batch', '--pinentry-mode', 'loopback', '--passphrase', '',
+    '--homedir', gpgHome, '--decrypt', ciphertext], {
+    env: { HOME: process.env.HOME, LANG: 'C', LC_ALL: 'C', PATH: '/usr/bin:/bin' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const timer = setTimeout(() => refuse('decryption timeout'), 30 * 60 * 1000);
+  child.on('error', () => refuse('decryptor launch failed'));
+  child.stdout.on('data', (chunk) => {
+    if (failure) return;
+    if (total + chunk.length > maximum) { refuse('plaintext exceeds bound'); return; }
+    let offset = 0;
+    while (offset < chunk.length) offset += fs.writeSync(descriptor, chunk, offset, chunk.length - offset);
+    total += chunk.length;
+  });
+  child.stderr.on('data', (chunk) => {
+    stderrBytes += chunk.length;
+    if (stderrBytes > 1024 * 1024) refuse('decryptor stderr exceeds bound');
+  });
+  child.on('close', (code) => {
+    clearTimeout(timer);
+    try {
+      if (failure || code !== 0 || total <= 0) throw new Error(failure || 'decryption failed');
+      fs.fsyncSync(descriptor);
+      const after = fs.fstatSync(descriptor, { bigint: true });
+      if (after.dev !== opened.dev || after.ino !== opened.ino || after.nlink !== 1n
+        || after.size !== BigInt(total) || Number(after.mode & 0o777n) !== 0o600) {
+        throw new Error('output inode changed');
+      }
+      fs.closeSync(descriptor); descriptor = undefined;
+      const byPath = fs.lstatSync(output, { bigint: true });
+      if (!byPath.isFile() || byPath.isSymbolicLink() || byPath.dev !== opened.dev
+        || byPath.ino !== opened.ino || byPath.nlink !== 1n || byPath.size !== BigInt(total)) {
+        throw new Error('output path changed');
+      }
+      process.exitCode = 0;
+    } catch (error) {
+      cleanup();
+      process.stderr.write('bounded decrypt refused\n');
+      process.exitCode = 1;
+    }
+  });
+} catch (error) {
+  cleanup();
+  process.stderr.write('bounded decrypt refused\n');
+  process.exitCode = 1;
+}
+`;
+
+function decryptToExclusiveBoundedFile({
+  gpg, gpgHome, ciphertext, output, setDirectory, maximumBytes = MAX_VALIDATION_PLAINTEXT_BYTES,
+}) {
+  invariant(Number.isSafeInteger(maximumBytes) && maximumBytes > 0
+    && maximumBytes <= MAX_VALIDATION_PLAINTEXT_BYTES, 'plaintext validation bound is invalid');
+  const filesystem = fs.statfsSync(setDirectory, { bigint: true });
+  const available = filesystem.bavail * filesystem.bsize;
+  const reserve = 1024n * 1024n * 1024n;
+  invariant(available > reserve, 'recovery validation lacks the required free-space reserve');
+  const maximum = Number(available - reserve < BigInt(maximumBytes)
+    ? available - reserve : BigInt(maximumBytes));
+  const result = spawnSync(process.execPath, ['-e', BOUNDED_DECRYPT_HELPER,
+    gpg, gpgHome, ciphertext, output, String(maximum)], {
+    encoding: 'utf8', maxBuffer: 1024 * 1024, timeout: 31 * 60 * 1000,
+    env: minimalChildEnvironment(),
+  });
+  invariant(result.status === 0, 'ciphertext decryption failed or exceeded its inode-bound limit');
+  fsyncDirectory(setDirectory, 'recovery validation plaintext parent');
+}
+
+function cleanRecoveryValidationWorkspace(directory, trust) {
+  const entries = fs.readdirSync(directory);
+  for (const name of entries) {
+    invariant(/^\.(?:database|uploads)-validation\.[0-9a-f-]{36}$/.test(name),
+      'recovery validation workspace contains an unknown entry');
+    const file = path.join(directory, name);
+    assertSecureAncestors(file, 'stale recovery validation plaintext', trust.ancestorOwnerUid);
+    const before = fs.lstatSync(file, { bigint: true });
+    invariant(before.isFile() && !before.isSymbolicLink() && Number(before.uid) === trust.ownerUid
+      && Number(before.mode & 0o777n) === 0o600 && before.nlink === 1n,
+    'stale recovery validation plaintext inode is unsafe');
+    let descriptor;
+    try {
+      descriptor = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      const opened = fs.fstatSync(descriptor, { bigint: true });
+      const byPath = fs.lstatSync(file, { bigint: true });
+      invariant(opened.isFile() && opened.dev === before.dev && opened.ino === before.ino
+        && opened.nlink === 1n && Number(opened.uid) === trust.ownerUid
+        && Number(opened.mode & 0o777n) === 0o600
+        && byPath.dev === opened.dev && byPath.ino === opened.ino && byPath.nlink === 1n,
+      'stale recovery validation plaintext changed before cleanup');
+      fs.unlinkSync(file);
+      const unlinked = fs.fstatSync(descriptor, { bigint: true });
+      invariant(unlinked.dev === opened.dev && unlinked.ino === opened.ino && unlinked.nlink === 0n,
+        'stale recovery validation plaintext retained an unexpected link');
+      fsyncDirectory(directory, 'recovery validation stale cleanup parent');
+    } finally {
+      if (descriptor !== undefined) fs.closeSync(descriptor);
+    }
+  }
+}
+
+function verifyLogicalRecoverySetLocally({ metadata, setDirectory, trust, tools = null }) {
+  const selectedTools = tools || {
+    gpg: verifyTrustedRecoveryTool('gpg'),
+    pgRestore: verifyTrustedRecoveryTool('pg_restore'),
+    tar: '/usr/bin/bsdtar',
+  };
+  const keyring = tools?.gpgHome || RECOVERY_GNUPG_HOME;
+  const keyringStat = fs.lstatSync(keyring, { bigint: true });
+  invariant(keyringStat.isDirectory() && !keyringStat.isSymbolicLink()
+    && Number(keyringStat.uid) === process.getuid() && Number(keyringStat.mode & 0o777n) === 0o700,
+  'dedicated recovery GPG keyring is missing or unsafe');
+  assertSecureAncestors(path.join(keyring, '.probe'), 'dedicated recovery GPG keyring', null);
+  for (const [label, executable] of Object.entries({
+    gpg: selectedTools.gpg, pg_restore: selectedTools.pgRestore, tar: selectedTools.tar,
+  })) {
+    assertAbsoluteCanonical(executable, `fixed ${label} executable`);
+    const executableStat = fs.lstatSync(executable, { bigint: true });
+    invariant(executableStat.isFile() && !executableStat.isSymbolicLink()
+      && Number(executableStat.mode & 0o111n) !== 0,
+    `fixed ${label} executable is unavailable or unsafe`);
+  }
+  verifyGpgManifestExact({
+    setDirectory, metadata, trust, gpgHome: keyring, gpg: selectedTools.gpg,
+  });
+  const validationDirectory = path.join(setDirectory, '.owner-mac-validation');
+  makePrivateDirectory(validationDirectory, 'owner-Mac validation workspace',
+    trust.ownerUid, trust.ancestorOwnerUid);
+  cleanRecoveryValidationWorkspace(validationDirectory, trust);
+  const databasePlain = path.join(validationDirectory, `.database-validation.${crypto.randomUUID()}`);
+  const uploadsPlain = path.join(validationDirectory, `.uploads-validation.${crypto.randomUUID()}`);
+  try {
+    for (const [ciphertext, output, label] of [
+      [metadata.files.database, databasePlain, 'database'], [metadata.files.uploads, uploadsPlain, 'uploads'],
+    ]) {
+      decryptToExclusiveBoundedFile({
+        gpg: selectedTools.gpg, gpgHome: keyring,
+        ciphertext: path.join(setDirectory, ciphertext), output, setDirectory: validationDirectory,
+        maximumBytes: tools?.maximumPlaintextBytes,
+      });
+      inspectBoundFile(output, { label: `${label} validation plaintext`, maxBytes: MAX_CIPHERTEXT_BYTES,
+        mode: 0o600, ownerUid: trust.ownerUid, ancestorOwnerUid: trust.ancestorOwnerUid });
+    }
+    runExact(selectedTools.pgRestore, ['--list', databasePlain], {}, 'database pg_restore list validation');
+    const names = runExact(selectedTools.tar, ['-tzf', uploadsPlain], {}, 'uploads tar path listing').stdout;
+    const verbose = runExact(selectedTools.tar, ['-tvzf', uploadsPlain], {}, 'uploads tar type listing').stdout;
+    validateTarListing(names, verbose);
+  } finally {
+    for (const temporary of [databasePlain, uploadsPlain]) {
+      try { fs.unlinkSync(temporary); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    fsyncDirectory(validationDirectory, 'owner-Mac validation temporary cleanup');
+  }
+}
+
+function verifyAndBuildLogicalAcknowledgementBody({
+  metadata, setDirectory, verifiedAt, trust = {}, localVerifier = verifyLogicalRecoverySetLocally,
+}) {
+  const inspected = inspectLogicalRecoverySet({ metadata, setDirectory, verifiedAt, trust });
+  localVerifier({ metadata, setDirectory, trust: inspected.selectedTrust });
+  // Every verifier runs as a subprocess in production. Hash the exact artifacts
+  // again after it returns so a passing result cannot be detached from bytes.
+  const after = inspectLogicalRecoverySet({ metadata, setDirectory, verifiedAt, trust });
+  invariant(canonicalBytes(after.artifacts).equals(canonicalBytes(inspected.artifacts)),
+    'logical recovery artifacts changed during local validation');
+
+  return Object.freeze({
+    version: 1,
+    identity: IDENTITY,
+    namespace: NAMESPACE,
+    release_sha: metadata.source_sha,
+    recovery_set_id: metadata.set_id,
+    aggregate_manifest_sha256: metadata.manifest_sha256,
+    child_manifests: [{ kind: 'logical', sha256: metadata.manifest_sha256 }],
+    ...(after.postgres ? { system_identifier: after.postgres.system_identifier, timeline: after.postgres.timeline } : {}),
+    artifacts: after.artifacts,
+    validations: {
+      logical_manifest_signature: 'passed',
+      database_decrypt: 'passed',
+      database_list: 'passed',
+      uploads_decrypt: 'passed',
+      uploads_tar: 'passed',
+      wal: 'not-applicable',
+    },
+    verified_at: verifiedAt,
+  });
+}
+
+function validateBodyShape(body) {
+  const required = [
+    'aggregate_manifest_sha256', 'artifacts', 'child_manifests', 'identity', 'namespace',
+    'recovery_set_id', 'release_sha', 'validations', 'verified_at', 'version',
+  ];
+  invariant(hasExactKeys(body, required),
+    'acknowledgement body fields are invalid');
+  invariant(body.version === 1, 'acknowledgement body version must be 1');
+  invariant(body.identity === IDENTITY, 'acknowledgement identity is invalid');
+  invariant(body.namespace === NAMESPACE, 'acknowledgement namespace is invalid');
+  requireHex(body.release_sha, 40, 'acknowledgement release SHA');
+  requireSetId(body.recovery_set_id);
+  requireHex(body.aggregate_manifest_sha256, 64, 'aggregate manifest SHA');
+  invariant(Array.isArray(body.child_manifests) && body.child_manifests.length === 1
+    && hasExactKeys(body.child_manifests[0], ['kind', 'sha256'])
+    && body.child_manifests[0].kind === 'logical'
+    && body.child_manifests[0].sha256 === body.aggregate_manifest_sha256,
+  'child manifest binding is invalid');
+  invariant(hasExactKeys(body.artifacts, [
+    'database_ciphertext', 'logical_manifest', 'logical_manifest_signature', 'uploads_ciphertext',
+  ]), 'acknowledgement artifact map is invalid');
+  requireArtifact(body.artifacts.database_ciphertext, `db_${body.recovery_set_id}.dump.gpg`, 'database ciphertext');
+  requireArtifact(body.artifacts.uploads_ciphertext, `uploads_${body.recovery_set_id}.tar.gz.gpg`, 'uploads ciphertext');
+  requireArtifact(body.artifacts.logical_manifest, `backup_${body.recovery_set_id}.manifest.json`, 'logical manifest');
+  requireArtifact(body.artifacts.logical_manifest_signature,
+    `backup_${body.recovery_set_id}.manifest.json.asc`, 'logical manifest signature');
+  invariant(hasExactKeys(body.validations, [
+    'database_decrypt', 'database_list', 'logical_manifest_signature',
+    'uploads_decrypt', 'uploads_tar', 'wal',
+  ]), 'acknowledgement validation fields are invalid');
+  const expectedValidations = {
+    database_decrypt: 'passed', database_list: 'passed', logical_manifest_signature: 'passed',
+    uploads_decrypt: 'passed', uploads_tar: 'passed', wal: 'not-applicable',
+  };
+  invariant(canonicalBytes(body.validations).equals(canonicalBytes(expectedValidations)),
+    'acknowledgement validation results are invalid');
+  return requireUtc(body.verified_at, 'acknowledgement verified time');
+}
+
+function parseEnvelope(envelopeBytes) {
+  const envelope = parseCanonicalJson(envelopeBytes, 'owner-Mac acknowledgement envelope', MAX_ENVELOPE_BYTES);
+  invariant(hasExactKeys(envelope, ['body', 'signature', 'version']), 'acknowledgement envelope fields are invalid');
+  invariant(envelope.version === 1, 'acknowledgement envelope version must be 1');
+  validateBodyShape(envelope.body);
+  invariant(typeof envelope.signature === 'string' && envelope.signature.length > 0
+    && envelope.signature.length <= Math.ceil(MAX_SIGNATURE_BYTES * 4 / 3)
+    && /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(envelope.signature),
+  'acknowledgement detached signature is not canonical base64');
+  const signatureBytes = Buffer.from(envelope.signature, 'base64');
+  const signatureText = signatureBytes.toString('utf8');
+  invariant(signatureBytes.length > 0 && signatureBytes.length <= MAX_SIGNATURE_BYTES
+    && /^-----BEGIN SSH SIGNATURE-----\n(?:[A-Za-z0-9+/=]+\n)+-----END SSH SIGNATURE-----\n$/.test(signatureText)
+    && (signatureText.match(/-----BEGIN SSH SIGNATURE-----/g) || []).length === 1
+    && (signatureText.match(/-----END SSH SIGNATURE-----/g) || []).length === 1,
+  'acknowledgement detached signature format is invalid');
+  invariant(signatureBytes.toString('base64') === envelope.signature,
+    'acknowledgement detached signature base64 is non-canonical');
+  return Object.freeze({ envelope, signatureBytes });
+}
+
+function validateAllowedSigners(binding) {
+  invariant(binding.bytes.length <= MAX_SIGNATURE_BYTES && !binding.bytes.includes(0),
+    'trusted allowed-signers bytes are unsafe');
+  const text = binding.bytes.toString('utf8');
+  invariant(text.endsWith('\n') && text.split('\n').length === 2,
+    'trusted allowed-signers must contain exactly one entry');
+  const pattern = new RegExp(`^${IDENTITY} namespaces="${NAMESPACE}" ssh-ed25519 [A-Za-z0-9+/]+={0,3}\\n$`);
+  invariant(pattern.test(text), 'trusted allowed-signers identity, namespace, or Ed25519 key is invalid');
+}
+
+function makePrivateDirectory(directory, label, ownerUid, ancestorOwnerUid) {
+  assertAbsoluteCanonical(directory, label);
+  const parent = path.dirname(directory);
+  assertSecureAncestors(path.join(parent, '.probe'), `${label} parent`, ancestorOwnerUid);
+  try {
+    fs.mkdirSync(directory, { mode: 0o700 });
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+  }
+  const stat = fs.lstatSync(directory, { bigint: true });
+  invariant(stat.isDirectory() && !stat.isSymbolicLink(), `${label} must be a real directory`);
+  invariant(Number(stat.uid) === ownerUid && Number(stat.mode & 0o777n) === 0o700,
+    `${label} owner or mode is invalid`);
+  assertSecureAncestors(path.join(directory, '.probe'), label, ancestorOwnerUid);
+}
+
+function fsyncDirectory(directory, label) {
+  assertAbsoluteCanonical(directory, label);
+  invariant(Boolean(fs.constants.O_NOFOLLOW), `${label} requires O_NOFOLLOW support`);
+  const before = fs.lstatSync(directory, { bigint: true });
+  invariant(before.isDirectory() && !before.isSymbolicLink(), `${label} must be a real directory`);
+  let descriptor;
+  try {
+    descriptor = fs.openSync(directory,
+      fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+    const opened = fs.fstatSync(descriptor, { bigint: true });
+    invariant(opened.isDirectory() && opened.dev === before.dev && opened.ino === before.ino,
+      `${label} directory inode changed while opening`);
+    fs.fsyncSync(descriptor);
+    const synced = fs.fstatSync(descriptor, { bigint: true });
+    invariant(synced.dev === opened.dev && synced.ino === opened.ino
+      && synced.mtimeNs === opened.mtimeNs && synced.ctimeNs === opened.ctimeNs,
+    `${label} directory changed while syncing`);
+  } catch (error) {
+    throw new RecoveryContractError(`${label} fsync failed: ${error.message}`);
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
+  const after = fs.lstatSync(directory, { bigint: true });
+  invariant(after.isDirectory() && !after.isSymbolicLink()
+    && after.dev === before.dev && after.ino === before.ino
+    && after.mtimeNs === before.mtimeNs && after.ctimeNs === before.ctimeNs,
+  `${label} directory path changed after syncing`);
+}
+
+function readCrashRecoveryStaging(file, label, {
+  ownerUid, ancestorOwnerUid, expectedNlink,
+}) {
+  assertSecureAncestors(file, label, ancestorOwnerUid);
+  invariant(Boolean(fs.constants.O_NOFOLLOW), `${label} requires O_NOFOLLOW support`);
+  const before = fs.lstatSync(file, { bigint: true });
+  invariant(before.isFile() && !before.isSymbolicLink()
+    && before.nlink === BigInt(expectedNlink)
+    && Number(before.uid) === ownerUid && Number(before.mode & 0o777n) === 0o600
+    && before.size > 0n && before.size <= BigInt(MAX_ENVELOPE_BYTES),
+  `${label} is unsafe`);
+  let descriptor;
+  let bytes;
+  try {
+    descriptor = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const opened = fs.fstatSync(descriptor, { bigint: true });
+    invariant(opened.isFile() && opened.dev === before.dev && opened.ino === before.ino
+      && opened.nlink === before.nlink && opened.uid === before.uid && opened.mode === before.mode
+      && opened.size === before.size, `${label} changed while opening`);
+    bytes = Buffer.alloc(Number(opened.size));
+    let offset = 0;
+    while (offset < bytes.length) {
+      const count = fs.readSync(descriptor, bytes, offset, bytes.length - offset, null);
+      invariant(count > 0, `${label} was truncated while reading`);
+      offset += count;
+    }
+    const growthProbe = Buffer.allocUnsafe(1);
+    invariant(fs.readSync(descriptor, growthProbe, 0, 1, null) === 0,
+      `${label} grew while reading`);
+    const afterRead = fs.fstatSync(descriptor, { bigint: true });
+    invariant(afterRead.dev === opened.dev && afterRead.ino === opened.ino
+      && afterRead.size === opened.size && afterRead.mtimeNs === opened.mtimeNs
+      && afterRead.ctimeNs === opened.ctimeNs && afterRead.nlink === opened.nlink,
+    `${label} changed while reading`);
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
+  const after = fs.lstatSync(file, { bigint: true });
+  invariant(after.isFile() && !after.isSymbolicLink()
+    && after.dev === before.dev && after.ino === before.ino
+    && after.size === before.size && after.mtimeNs === before.mtimeNs
+    && after.ctimeNs === before.ctimeNs && after.nlink === before.nlink,
+  `${label} path changed after reading`);
+  return bytes;
+}
+
+function writePrivateTemporary(file, bytes, label) {
+  invariant(Boolean(fs.constants.O_NOFOLLOW), `${label} requires O_NOFOLLOW support`);
+  let descriptor;
+  try {
+    descriptor = fs.openSync(file,
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+    const stat = fs.fstatSync(descriptor, { bigint: true });
+    invariant(stat.isFile() && stat.nlink === 1n && Number(stat.uid) === process.getuid()
+      && Number(stat.mode & 0o777n) === 0o600, `${label} temporary file is unsafe`);
+    let offset = 0;
+    while (offset < bytes.length) offset += fs.writeSync(descriptor, bytes, offset, bytes.length - offset);
+    fs.fsyncSync(descriptor);
+    const after = fs.fstatSync(descriptor, { bigint: true });
+    invariant(after.dev === stat.dev && after.ino === stat.ino && after.size === BigInt(bytes.length)
+      && after.nlink === 1n, `${label} temporary file changed while writing`);
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
+}
+
+function publishExclusivePrivate(file, bytes, label, options = {}) {
+  const ownerUid = options.ownerUid ?? process.getuid();
+  const ancestorOwnerUid = Object.hasOwn(options, 'ancestorOwnerUid') ? options.ancestorOwnerUid : null;
+  const fault = options.fault || null;
+  const directory = path.dirname(file);
+  const staging = `${file}.pending`;
+  const readOptions = { label, maxBytes: MAX_ENVELOPE_BYTES, mode: 0o600, ownerUid, ancestorOwnerUid };
+  let stagingExists = false;
+  try { fs.lstatSync(staging); stagingExists = true; } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (stagingExists) {
+      let destinationStat = null;
+      try { destinationStat = fs.lstatSync(file, { bigint: true }); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      const stagedStat = fs.lstatSync(staging, { bigint: true });
+      invariant(stagedStat.isFile() && !stagedStat.isSymbolicLink()
+        && Number(stagedStat.uid) === ownerUid && Number(stagedStat.mode & 0o777n) === 0o600,
+      `${label} crash-recovery staging file is unsafe`);
+      if (destinationStat) {
+        invariant(destinationStat.isFile() && destinationStat.dev === stagedStat.dev
+          && destinationStat.ino === stagedStat.ino && stagedStat.nlink === 2n,
+        `${label} crash-recovery paths do not identify the same inode`);
+      } else {
+        invariant(stagedStat.nlink === 1n, `${label} crash-recovery staging link count is unsafe`);
+      }
+      const stagedBytes = readCrashRecoveryStaging(staging,
+        `${label} crash-recovery staging`, {
+          ownerUid, ancestorOwnerUid, expectedNlink: destinationStat ? 2 : 1,
+        });
+      invariant(stagedBytes.equals(bytes), `${label} crash-recovery staging bytes differ`);
+      if (!destinationStat) fs.linkSync(staging, file);
+      fs.unlinkSync(staging);
+      fsyncDirectory(directory, `${label} parent`);
+      return;
+  }
+  writePrivateTemporary(staging, bytes, `${label} staging`);
+  fsyncDirectory(directory, `${label} staging parent`);
+  if (fault === 'after-staging-fsync') throw new RecoveryContractError('injected crash after staging fsync');
+  try {
+    fs.linkSync(staging, file);
+  } catch (error) {
+    if (error.code === 'EEXIST') {
+      fs.unlinkSync(staging);
+      fsyncDirectory(directory, `${label} race parent`);
+      throw new RecoveryContractError(`${label} destination already exists`);
+    }
+    throw error;
+  }
+  fsyncDirectory(directory, `${label} publish parent`);
+  if (fault === 'after-link') throw new RecoveryContractError('injected crash after no-replace link');
+  fs.unlinkSync(staging);
+  fsyncDirectory(directory, `${label} cleanup parent`);
+  const published = readBoundFile(file, readOptions);
+  invariant(published.bytes.equals(bytes), `${label} publication bytes differ`);
+}
+
+function writeAtomicReplacePrivate(file, bytes, label, ownerUid, ancestorOwnerUid) {
+  const directory = path.dirname(file);
+  const temporary = path.join(directory, `.${path.basename(file)}.${crypto.randomUUID()}.tmp`);
+  writePrivateTemporary(temporary, bytes, `${label} temporary`);
+  fsyncDirectory(directory, `${label} temporary parent`);
+  try {
+    fs.renameSync(temporary, file);
+    fsyncDirectory(directory, `${label} parent`);
+  } finally {
+    try { fs.unlinkSync(temporary); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  const binding = readBoundFile(file, {
+    label, maxBytes: MAX_JSON_BYTES, mode: 0o600, ownerUid, ancestorOwnerUid,
+  });
+  invariant(binding.bytes.equals(bytes), `${label} bytes differ after publication`);
+}
+
+function readMarker(file, label, trust) {
+  const binding = readBoundFile(file, {
+    label, maxBytes: MAX_JSON_BYTES, mode: 0o600,
+    ownerUid: trust.evidenceOwnerUid, ancestorOwnerUid: trust.ancestorOwnerUid,
+  });
+  return { binding, value: parseCanonicalJson(binding.bytes, label) };
+}
+
+function validatePendingMarker(marker) {
+  const required = [
+    'completed_at', 'completed_epoch', 'kind', 'manifest_sha256', 'offsite_committed',
+    'offsite_provider', 'set_id', 'signing_fingerprint', 'source_sha', 'version',
+  ];
+  invariant(hasExactKeys(marker, required, ['offsite_acknowledged_at', 'offsite_acknowledged_epoch', 'owner_mac_recovery_ack']),
+    'pending logical marker fields are invalid');
+  invariant(marker.version === 2, 'logical marker must remain rollout-compatible version 2');
+  requireSetId(marker.set_id);
+  requireHex(marker.manifest_sha256, 64, 'pending manifest SHA');
+  requireHex(marker.source_sha, 40, 'pending release SHA');
+  requireUtc(marker.completed_at, 'pending completion time');
+  invariant(Number.isSafeInteger(marker.completed_epoch) && marker.completed_epoch > 0,
+    'pending completion epoch is invalid');
+  invariant((marker.offsite_committed === false && marker.offsite_provider === 'owner-mac-pull-pending')
+    || (marker.offsite_committed === true && marker.offsite_provider === 'owner-mac-encrypted-pull'),
+  'pending marker off-site state is invalid');
+}
+
+function verifyDetachedSignature(bodyBytes, signatureBytes, allowedSignersPath, stateDir, trust) {
+  const allowedReadOptions = {
+    label: 'trusted allowed-signers', maxBytes: MAX_SIGNATURE_BYTES, mode: trust.allowedSignersMode,
+    ownerUid: trust.allowedSignersOwnerUid, ancestorOwnerUid: trust.allowedSignersAncestorOwnerUid,
+  };
+  const allowed = readBoundFile(allowedSignersPath, allowedReadOptions);
+  validateAllowedSigners(allowed);
+  const signaturePath = path.join(stateDir, `.owner-mac-ack-signature.${crypto.randomUUID()}`);
+  writePrivateTemporary(signaturePath, signatureBytes, 'detached signature');
+  try {
+    const result = spawnSync('/usr/bin/ssh-keygen', [
+      '-Y', 'verify', '-f', allowedSignersPath, '-I', IDENTITY,
+      '-n', NAMESPACE, '-s', signaturePath,
+    ], {
+      input: bodyBytes, encoding: 'utf8', maxBuffer: 256 * 1024,
+      env: minimalChildEnvironment(),
+    });
+    const allowedAfter = readBoundFile(allowedSignersPath, allowedReadOptions);
+    invariant(allowedAfter.stat.dev === allowed.stat.dev && allowedAfter.stat.ino === allowed.stat.ino
+      && allowedAfter.sha256 === allowed.sha256,
+    'trusted allowed-signers binding changed during signature verification');
+    invariant(result.status === 0,
+      'detached signature did not verify against the exact trusted Ed25519 identity and namespace');
+  } finally {
+    try { fs.unlinkSync(signaturePath); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    fsyncDirectory(stateDir, 'signature cleanup parent');
+  }
+}
+
+function validateRecoveryAckBinding(binding) {
+  invariant(hasExactKeys(binding, [
+    'body_sha256', 'envelope_sha256', 'identity', 'namespace', 'result_sha256', 'version',
+  ]), 'committed owner-Mac recovery acknowledgement fields are invalid');
+  invariant(binding.version === 1 && binding.identity === IDENTITY && binding.namespace === NAMESPACE,
+    'committed owner-Mac recovery acknowledgement authority is invalid');
+  for (const field of ['body_sha256', 'envelope_sha256', 'result_sha256']) {
+    requireHex(binding[field], 64, `committed owner-Mac recovery ${field}`);
+  }
+  invariant(binding.envelope_sha256 === binding.result_sha256,
+    'committed owner-Mac recovery envelope and result bindings differ');
+}
+
+function verifyCommittedEvidence(options) {
+  const markerName = options.markerName;
+  invariant(markerName === 'last-backup.json' || markerName === 'last-offsite-backup.json',
+    'committed recovery marker selection is invalid');
+  const trust = {
+    evidenceOwnerUid: options?.trust?.evidenceOwnerUid ?? process.getuid(),
+    allowedSignersOwnerUid: options?.trust?.allowedSignersOwnerUid ?? 0,
+    allowedSignersMode: options?.trust?.allowedSignersMode ?? 0o644,
+    ancestorOwnerUid: Object.hasOwn(options?.trust || {}, 'ancestorOwnerUid')
+      ? options.trust.ancestorOwnerUid : null,
+    allowedSignersAncestorOwnerUid: Object.hasOwn(options?.trust || {}, 'allowedSignersAncestorOwnerUid')
+      ? options.trust.allowedSignersAncestorOwnerUid : 0,
+  };
+  assertAbsoluteCanonical(options.stateDir, 'Neryth state directory');
+  makePrivateDirectory(options.stateDir, 'Neryth state directory',
+    trust.evidenceOwnerUid, trust.ancestorOwnerUid);
+  const markerPath = path.join(options.stateDir, markerName);
+  const markerInput = readMarker(markerPath, 'committed owner-Mac recovery marker', trust);
+  const marker = markerInput.value;
+  validatePendingMarker(marker);
+  invariant(marker.offsite_committed === true && marker.offsite_provider === 'owner-mac-encrypted-pull',
+    'owner-Mac recovery marker is not committed');
+  invariant(Object.hasOwn(marker, 'offsite_acknowledged_at')
+    && Object.hasOwn(marker, 'offsite_acknowledged_epoch'),
+  'committed owner-Mac recovery marker lacks acknowledgement time');
+  const acknowledgedEpoch = requireUtc(marker.offsite_acknowledged_at,
+    'committed owner-Mac acknowledgement time');
+  invariant(marker.offsite_acknowledged_epoch === Math.floor(acknowledgedEpoch / 1000),
+    'committed owner-Mac acknowledgement epoch mismatch');
+  validateRecoveryAckBinding(marker.owner_mac_recovery_ack);
+
+  const resultPath = path.join(options.stateDir, 'owner-mac-recovery-acks', `${marker.set_id}.json`);
+  const resultInput = readBoundFile(resultPath, {
+    label: 'immutable owner-Mac acknowledgement', maxBytes: MAX_ENVELOPE_BYTES, mode: 0o600,
+    ownerUid: trust.evidenceOwnerUid, ancestorOwnerUid: trust.ancestorOwnerUid,
+  });
+  invariant(resultInput.sha256 === marker.owner_mac_recovery_ack.result_sha256,
+    'immutable owner-Mac acknowledgement result SHA mismatch');
+  const { envelope, signatureBytes } = parseEnvelope(resultInput.bytes);
+  const bodyBytes = canonicalBytes(envelope.body);
+  invariant(sha256(bodyBytes) === marker.owner_mac_recovery_ack.body_sha256,
+    'committed owner-Mac acknowledgement body SHA mismatch');
+  invariant(sha256(resultInput.bytes) === marker.owner_mac_recovery_ack.envelope_sha256,
+    'committed owner-Mac acknowledgement envelope SHA mismatch');
+  invariant(envelope.body.release_sha === marker.source_sha
+    && envelope.body.recovery_set_id === marker.set_id
+    && envelope.body.aggregate_manifest_sha256 === marker.manifest_sha256
+    && envelope.body.verified_at === marker.offsite_acknowledged_at,
+  'committed owner-Mac acknowledgement does not bind the exact marker');
+  verifyDetachedSignature(bodyBytes, signatureBytes, options.allowedSignersPath,
+    options.stateDir, trust);
+
+  const markerAfter = readMarker(markerPath,
+    'committed owner-Mac recovery marker after signature verification', trust);
+  invariant(markerAfter.binding.stat.dev === markerInput.binding.stat.dev
+    && markerAfter.binding.stat.ino === markerInput.binding.stat.ino
+    && markerAfter.binding.sha256 === markerInput.binding.sha256,
+  'committed owner-Mac recovery marker changed during verification');
+  const resultAfter = readBoundFile(resultPath, {
+    label: 'immutable owner-Mac acknowledgement after signature verification',
+    maxBytes: MAX_ENVELOPE_BYTES, mode: 0o600,
+    ownerUid: trust.evidenceOwnerUid, ancestorOwnerUid: trust.ancestorOwnerUid,
+  });
+  invariant(resultAfter.stat.dev === resultInput.stat.dev && resultAfter.stat.ino === resultInput.stat.ino
+    && resultAfter.sha256 === resultInput.sha256,
+  'immutable owner-Mac acknowledgement changed during verification');
+  return Object.freeze({ setId: marker.set_id, bodySha256: marker.owner_mac_recovery_ack.body_sha256 });
+}
+
+function acknowledgeEnvelope(envelopeBytes, options) {
+  invariant(Buffer.isBuffer(envelopeBytes) && envelopeBytes.length <= MAX_ENVELOPE_BYTES,
+    'owner-Mac acknowledgement envelope exceeds the safe bound');
+  const { envelope, signatureBytes } = parseEnvelope(envelopeBytes);
+  const trust = {
+    evidenceOwnerUid: options?.trust?.evidenceOwnerUid ?? process.getuid(),
+    allowedSignersOwnerUid: options?.trust?.allowedSignersOwnerUid ?? 0,
+    allowedSignersMode: options?.trust?.allowedSignersMode ?? 0o644,
+    ancestorOwnerUid: Object.hasOwn(options?.trust || {}, 'ancestorOwnerUid')
+      ? options.trust.ancestorOwnerUid : null,
+    allowedSignersAncestorOwnerUid: Object.hasOwn(options?.trust || {}, 'allowedSignersAncestorOwnerUid')
+      ? options.trust.allowedSignersAncestorOwnerUid : 0,
+  };
+  const stateDir = options.stateDir;
+  const backupDir = options.backupDir;
+  const allowedSignersPath = options.allowedSignersPath;
+  assertAbsoluteCanonical(stateDir, 'Neryth state directory');
+  assertAbsoluteCanonical(backupDir, 'Neryth backup directory');
+  makePrivateDirectory(stateDir, 'Neryth state directory', trust.evidenceOwnerUid, trust.ancestorOwnerUid);
+  assertSecureAncestors(path.join(backupDir, '.probe'), 'Neryth backup directory', trust.ancestorOwnerUid);
+
+  const verifiedEpoch = validateBodyShape(envelope.body);
+  const now = options.now ?? Date.now();
+  invariant(verifiedEpoch <= now + MAX_FUTURE_SKEW_MILLISECONDS,
+    'acknowledgement verified time is in the future');
+  invariant(now - verifiedEpoch <= MAX_ACK_AGE_MILLISECONDS,
+    'acknowledgement verified time is stale');
+
+  const markerPath = path.join(stateDir, 'last-backup.json');
+  const markerInput = readMarker(markerPath, 'pending logical marker', trust);
+  const { value: marker } = markerInput;
+  validatePendingMarker(marker);
+  invariant(envelope.body.recovery_set_id === marker.set_id, 'acknowledgement recovery set mismatch');
+  invariant(envelope.body.release_sha === marker.source_sha, 'acknowledgement release SHA mismatch');
+  invariant(envelope.body.aggregate_manifest_sha256 === marker.manifest_sha256,
+    'acknowledgement manifest SHA mismatch');
+  invariant(verifiedEpoch >= marker.completed_epoch * 1000,
+    'acknowledgement predates the pending recovery set');
+
+  const deployedPath = path.join(stateDir, 'deployed-sha');
+  const deployedInput = readBoundFile(deployedPath, {
+    label: 'deployed release marker', maxBytes: 41, mode: 0o600,
+    ownerUid: trust.evidenceOwnerUid, ancestorOwnerUid: trust.ancestorOwnerUid,
+  });
+  const deployed = deployedInput.bytes.toString('utf8').trim();
+  requireHex(deployed, 40, 'deployed release marker');
+  invariant(deployed === marker.source_sha, 'pending recovery set no longer matches the deployed release');
+
+  const metadata = {
+    version: 2,
+    set_id: marker.set_id,
+    manifest_sha256: marker.manifest_sha256,
+    source_sha: marker.source_sha,
+    signing_fingerprint: marker.signing_fingerprint,
+    offsite_committed: marker.offsite_committed,
+    offsite_provider: marker.offsite_provider,
+    files: {
+      database: `db_${marker.set_id}.dump.gpg`,
+      uploads: `uploads_${marker.set_id}.tar.gz.gpg`,
+      manifest: `backup_${marker.set_id}.manifest.json`,
+      signature: `backup_${marker.set_id}.manifest.json.asc`,
+    },
+  };
+  const serverManifestVerifier = options.verifyLogicalManifest
+    || ((parameters) => verifyGpgManifestExact(parameters));
+  const expectedBody = verifyAndBuildLogicalAcknowledgementBody({
+    metadata, setDirectory: backupDir, verifiedAt: envelope.body.verified_at,
+    trust: { ownerUid: trust.evidenceOwnerUid, ancestorOwnerUid: trust.ancestorOwnerUid },
+    localVerifier: serverManifestVerifier,
+  });
+  invariant(canonicalBytes(envelope.body).equals(canonicalBytes(expectedBody)),
+    'signed acknowledgement does not match the exact server recovery set and validation contract');
+  const verifier = options.verifySignature || verifyDetachedSignature;
+  verifier(canonicalBytes(envelope.body), signatureBytes, allowedSignersPath, stateDir, trust);
+
+  // The SSH verification subprocess is an attacker-controlled scheduling
+  // boundary. Re-open every mutable server binding after it returns. This is
+  // the compare-and-swap guard that prevents an acknowledgement for set A from
+  // committing over a concurrently published set B.
+  const markerAfter = readMarker(markerPath, 'pending logical marker after signature verification', trust);
+  invariant(markerAfter.binding.stat.dev === markerInput.binding.stat.dev
+    && markerAfter.binding.stat.ino === markerInput.binding.stat.ino
+    && markerAfter.binding.sha256 === markerInput.binding.sha256,
+  'pending logical marker binding changed during acknowledgement');
+  const deployedAfter = readBoundFile(deployedPath, {
+    label: 'deployed release marker after signature verification', maxBytes: 41, mode: 0o600,
+    ownerUid: trust.evidenceOwnerUid, ancestorOwnerUid: trust.ancestorOwnerUid,
+  });
+  invariant(deployedAfter.stat.dev === deployedInput.stat.dev
+    && deployedAfter.stat.ino === deployedInput.stat.ino
+    && deployedAfter.sha256 === deployedInput.sha256,
+  'deployed release marker binding changed during acknowledgement');
+  const expectedBodyAfter = verifyAndBuildLogicalAcknowledgementBody({
+    metadata, setDirectory: backupDir, verifiedAt: envelope.body.verified_at,
+    trust: { ownerUid: trust.evidenceOwnerUid, ancestorOwnerUid: trust.ancestorOwnerUid },
+    localVerifier: serverManifestVerifier,
+  });
+  invariant(canonicalBytes(expectedBodyAfter).equals(canonicalBytes(expectedBody)),
+    'backup artifact binding changed during acknowledgement');
+
+  const ackDirectory = path.join(stateDir, 'owner-mac-recovery-acks');
+  makePrivateDirectory(ackDirectory, 'owner-Mac acknowledgement directory',
+    trust.evidenceOwnerUid, trust.ancestorOwnerUid);
+  const resultPath = path.join(ackDirectory, `${marker.set_id}.json`);
+  let alreadyPublished = false;
+  try {
+    const existing = readBoundFile(resultPath, {
+      label: 'immutable owner-Mac acknowledgement', maxBytes: MAX_ENVELOPE_BYTES, mode: 0o600,
+      ownerUid: trust.evidenceOwnerUid, ancestorOwnerUid: trust.ancestorOwnerUid,
+    });
+    invariant(existing.bytes.equals(envelopeBytes),
+      'a differing owner-Mac acknowledgement already exists for this recovery set');
+    alreadyPublished = true;
+  } catch (error) {
+    if (!(error instanceof RecoveryContractError) || !/ is missing$/.test(error.message)) throw error;
+  }
+  if (!alreadyPublished) {
+    publishExclusivePrivate(resultPath, envelopeBytes, 'immutable owner-Mac acknowledgement', {
+      ownerUid: trust.evidenceOwnerUid, ancestorOwnerUid: trust.ancestorOwnerUid,
+    });
+  }
+
+  const acknowledgedAt = envelope.body.verified_at;
+  const acknowledgedEpoch = Math.floor(verifiedEpoch / 1000);
+  const bodySha256 = sha256(canonicalBytes(envelope.body));
+  const committed = {
+    ...marker,
+    version: 2,
+    offsite_committed: true,
+    offsite_provider: 'owner-mac-encrypted-pull',
+    offsite_acknowledged_at: acknowledgedAt,
+    offsite_acknowledged_epoch: acknowledgedEpoch,
+    owner_mac_recovery_ack: {
+      version: 1,
+      identity: IDENTITY,
+      namespace: NAMESPACE,
+      body_sha256: bodySha256,
+      envelope_sha256: sha256(envelopeBytes),
+      result_sha256: sha256(envelopeBytes),
+    },
+  };
+  if (marker.offsite_committed && marker.owner_mac_recovery_ack) {
+    invariant(marker.owner_mac_recovery_ack?.body_sha256 === bodySha256,
+      'committed marker differs from the exact signed acknowledgement');
+  }
+  const markerBytes = canonicalBytes(committed);
+  const offsiteMarkerPath = path.join(stateDir, 'last-offsite-backup.json');
+  try {
+    const durable = readMarker(offsiteMarkerPath, 'existing durable off-site marker', trust).value;
+    validatePendingMarker(durable);
+    invariant(durable.offsite_committed === true, 'existing durable off-site marker is not committed');
+    invariant(durable.completed_epoch <= committed.completed_epoch,
+      'refusing to roll the durable off-site marker back to an older recovery set');
+    if (durable.completed_epoch === committed.completed_epoch) {
+      invariant(durable.set_id === committed.set_id,
+        'durable off-site marker timeline collides with a different recovery set');
+      if (durable.owner_mac_recovery_ack) {
+        invariant(durable.owner_mac_recovery_ack.body_sha256 === bodySha256,
+          'durable off-site marker differs from this signed acknowledgement');
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof RecoveryContractError) || !/ is missing$/.test(error.message)) throw error;
+  }
+  const markerFinal = readMarker(markerPath, 'pending logical marker before commit', trust);
+  invariant(markerFinal.binding.stat.dev === markerInput.binding.stat.dev
+    && markerFinal.binding.stat.ino === markerInput.binding.stat.ino
+    && markerFinal.binding.sha256 === markerInput.binding.sha256,
+  'pending logical marker binding changed before acknowledgement commit');
+  writeAtomicReplacePrivate(offsiteMarkerPath, markerBytes,
+    'durable off-site marker', trust.evidenceOwnerUid, trust.ancestorOwnerUid);
+  writeAtomicReplacePrivate(markerPath, markerBytes,
+    'latest logical marker', trust.evidenceOwnerUid, trust.ancestorOwnerUid);
+  return Object.freeze({
+    status: alreadyPublished || marker.owner_mac_recovery_ack ? 'ALREADY_ACKNOWLEDGED' : 'ACKNOWLEDGED',
+    setId: marker.set_id, bodySha256,
+  });
+}
+
+function readStdinBounded(maxBytes) {
+  const chunks = [];
+  let total = 0;
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+  for (;;) {
+    const count = fs.readSync(0, buffer, 0, Math.min(buffer.length, maxBytes + 1 - total), null);
+    if (count === 0) break;
+    total += count;
+    invariant(total <= maxBytes, 'stdin envelope exceeds the safe byte bound');
+    chunks.push(Buffer.from(buffer.subarray(0, count)));
+  }
+  invariant(total > 0, 'stdin envelope is empty');
+  return Buffer.concat(chunks);
+}
+
+function renderAllowedSigner(publicKeyBytes) {
+  invariant(Buffer.isBuffer(publicKeyBytes) && publicKeyBytes.length > 0 && publicKeyBytes.length <= 16 * 1024
+    && !publicKeyBytes.includes(0), 'owner-Mac recovery public key is outside the safe bound');
+  const raw = publicKeyBytes.toString('utf8');
+  invariant(raw.split('\n').filter((line) => line.trim()).length === 1,
+    'owner-Mac recovery authority must contain one Ed25519 public key');
+  const text = raw.trim();
+  const fields = text.split(/\s+/);
+  invariant(fields.length >= 2 && fields[0] === 'ssh-ed25519'
+    && /^[A-Za-z0-9+/]+={0,3}$/.test(fields[1]),
+  'owner-Mac recovery authority must be one Ed25519 public key');
+  let decoded;
+  try { decoded = Buffer.from(fields[1], 'base64'); } catch { decoded = Buffer.alloc(0); }
+  invariant(decoded.length === 51
+    && decoded.readUInt32BE(0) === 11
+    && decoded.subarray(4, 15).equals(Buffer.from('ssh-ed25519'))
+    && decoded.readUInt32BE(15) === 32
+    && decoded.toString('base64').replace(/=+$/, '') === fields[1].replace(/=+$/, ''),
+    'owner-Mac recovery Ed25519 public key encoding is invalid');
+  return Buffer.from(`${IDENTITY} namespaces="${NAMESPACE}" ssh-ed25519 ${fields[1]}\n`, 'utf8');
+}
+
+function validatePublicKeyWithSshKeygen(publicKeyBytes) {
+  const directory = fs.mkdtempSync(path.join(
+    fs.realpathSync.native(os.tmpdir()), 'neryth-owner-mac-key-',
+  ));
+  fs.chmodSync(directory, 0o700);
+  const publicKeyPath = path.join(directory, 'authority.pub');
+  try {
+    writePrivateTemporary(publicKeyPath, publicKeyBytes, 'owner-Mac recovery public key probe');
+    const result = spawnSync('/usr/bin/ssh-keygen', ['-l', '-E', 'sha256', '-f', publicKeyPath], {
+      encoding: 'utf8', maxBuffer: 256 * 1024, env: minimalChildEnvironment(),
+    });
+    invariant(result.status === 0 && /\(ED25519\)\s*$/.test(result.stdout.trim()),
+      'owner-Mac recovery public key failed fixed ssh-keygen validation');
+    readBoundFile(publicKeyPath, {
+      label: 'owner-Mac recovery public key after ssh-keygen', maxBytes: 16 * 1024,
+      mode: 0o600, ownerUid: process.getuid(), ancestorOwnerUid: null,
+    });
+  } finally {
+    try { fs.unlinkSync(publicKeyPath); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    try { fs.rmdirSync(directory); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+}
+
+function verifyLocalCommissioningReadiness(signingFingerprint) {
+  invariant(typeof signingFingerprint === 'string'
+    && /^(?:[A-F0-9]{40}|[A-F0-9]{64})$/.test(signingFingerprint),
+  'commissioning signing fingerprint is invalid');
+  const gpg = verifyTrustedRecoveryTool('gpg');
+  verifyTrustedRecoveryTool('node');
+  verifyTrustedRecoveryTool('pg_restore');
+  const keyringStat = fs.lstatSync(RECOVERY_GNUPG_HOME, { bigint: true });
+  invariant(keyringStat.isDirectory() && !keyringStat.isSymbolicLink()
+    && Number(keyringStat.uid) === process.getuid() && Number(keyringStat.mode & 0o777n) === 0o700,
+  'dedicated recovery GPG keyring is missing or unsafe');
+  assertSecureAncestors(path.join(RECOVERY_GNUPG_HOME, '.probe'),
+    'dedicated recovery GPG keyring', null);
+  const secretKeys = runExact(gpg, [
+    '--batch', '--homedir', RECOVERY_GNUPG_HOME, '--with-colons', '--list-secret-keys',
+  ], {}, 'dedicated recovery GPG secret-key readiness').stdout;
+  const primarySecretKeys = secretKeys.split('\n').filter((line) => line.startsWith('sec:'));
+  const secretSubkeys = secretKeys.split('\n').filter((line) => line.startsWith('ssb:'));
+  invariant(primarySecretKeys.length === 1 && !primarySecretKeys[0].startsWith('sec:r')
+    && !primarySecretKeys[0].startsWith('sec:e') && !primarySecretKeys[0].startsWith('sec:d')
+    && secretSubkeys.length >= 1,
+  'dedicated recovery GPG keyring must contain one usable primary secret key and a secret subkey');
+  let primarySecretFingerprint = '';
+  let awaitingPrimaryFingerprint = false;
+  for (const line of secretKeys.split('\n')) {
+    const fields = line.split(':');
+    if (fields[0] === 'sec') awaitingPrimaryFingerprint = true;
+    else if (awaitingPrimaryFingerprint && fields[0] === 'fpr') {
+      primarySecretFingerprint = fields[9]?.toUpperCase() || '';
+      break;
+    }
+  }
+  invariant(/^(?:[A-F0-9]{40}|[A-F0-9]{64})$/.test(primarySecretFingerprint),
+    'dedicated recovery GPG secret-key fingerprint is invalid');
+  const signerKeys = runExact(gpg, [
+    '--batch', '--homedir', RECOVERY_GNUPG_HOME, '--with-colons', '--fingerprint',
+    '--list-keys', signingFingerprint,
+  ], {}, 'dedicated recovery GPG signer-key readiness').stdout;
+  invariant(signerKeys.split('\n').filter((line) => line.split(':')[0] === 'fpr'
+    && line.split(':')[9]?.toUpperCase() === signingFingerprint).length === 1,
+  'dedicated recovery GPG keyring lacks the exact pinned manifest signer');
+
+  const challengeDirectory = fs.mkdtempSync(path.join(
+    fs.realpathSync.native(os.tmpdir()), 'neryth-recovery-challenge-',
+  ));
+  fs.chmodSync(challengeDirectory, 0o700);
+  const challengeCiphertext = path.join(challengeDirectory, 'challenge.gpg');
+  const challengePlaintext = path.join(challengeDirectory, 'challenge.out');
+  const challenge = crypto.randomBytes(64);
+  try {
+    const encrypted = runExactBinary(gpg, [
+      '--batch', '--trust-model', 'always', '--homedir', RECOVERY_GNUPG_HOME,
+      '--recipient', primarySecretFingerprint, '--encrypt',
+    ], { input: challenge }, 'dedicated recovery GPG encryption challenge').stdout;
+    invariant(encrypted.length > 0, 'dedicated recovery GPG encryption challenge was empty');
+    writePrivateTemporary(challengeCiphertext, encrypted,
+      'dedicated recovery GPG challenge ciphertext');
+    decryptToExclusiveBoundedFile({
+      gpg, gpgHome: RECOVERY_GNUPG_HOME, ciphertext: challengeCiphertext,
+      output: challengePlaintext, setDirectory: challengeDirectory, maximumBytes: 1024 * 1024,
+    });
+    const decrypted = readBoundFile(challengePlaintext, {
+      label: 'dedicated recovery GPG challenge plaintext', maxBytes: 1024 * 1024,
+      mode: 0o600, ownerUid: process.getuid(), ancestorOwnerUid: null,
+    });
+    invariant(decrypted.bytes.equals(challenge),
+      'dedicated recovery GPG noninteractive challenge differed after decrypt');
+  } finally {
+    for (const temporary of [challengeCiphertext, challengePlaintext]) {
+      try { fs.unlinkSync(temporary); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    fsyncDirectory(challengeDirectory, 'dedicated recovery GPG challenge cleanup');
+    fs.rmdirSync(challengeDirectory);
+  }
+  return Object.freeze({ status: 'READY_FOR_REAL_RECOVERY_PROBE' });
+}
+
+function parseCli(arguments_) {
+  const options = {};
+  const allowed = new Set(['--metadata', '--set-directory', '--verified-at', '--body', '--signature']);
+  for (let index = 0; index < arguments_.length; index += 2) {
+    const flag = arguments_[index];
+    invariant(allowed.has(flag) && index + 1 < arguments_.length && !Object.hasOwn(options, flag),
+      'invalid or duplicate owner-Mac recovery contract argument');
+    options[flag] = arguments_[index + 1];
+  }
+  return options;
+}
+
+function main(arguments_ = process.argv.slice(2)) {
+  const command = arguments_.shift();
+  if (command === 'acknowledge') {
+    invariant(arguments_.length === 0, 'acknowledge accepts no arguments');
+    const scriptDirectory = path.resolve(__dirname, '..');
+    const projectDirectory = path.resolve(scriptDirectory, '..');
+    const stateDir = process.env.NERYTH_STATE_DIR || path.join(os.homedir(), '.local/state/neryth');
+    const result = acknowledgeEnvelope(readStdinBounded(MAX_ENVELOPE_BYTES), {
+      stateDir,
+      backupDir: path.join(projectDirectory, 'backups'),
+      allowedSignersPath: ALLOWED_SIGNERS_PATH,
+      trust: { evidenceOwnerUid: process.getuid(), allowedSignersOwnerUid: 0,
+        allowedSignersMode: 0o644, ancestorOwnerUid: null, allowedSignersAncestorOwnerUid: 0 },
+    });
+    process.stdout.write(`${result.status}: ${result.setId}\n`);
+    return;
+  }
+  if (command === 'verify-latest-committed' || command === 'verify-durable-committed') {
+    invariant(arguments_.length === 0, `${command} accepts no arguments`);
+    const stateDir = process.env.NERYTH_STATE_DIR || path.join(os.homedir(), '.local/state/neryth');
+    const result = verifyCommittedEvidence({
+      stateDir,
+      markerName: command === 'verify-latest-committed'
+        ? 'last-backup.json' : 'last-offsite-backup.json',
+      allowedSignersPath: ALLOWED_SIGNERS_PATH,
+      trust: { evidenceOwnerUid: process.getuid(), allowedSignersOwnerUid: 0,
+        allowedSignersMode: 0o644, ancestorOwnerUid: null, allowedSignersAncestorOwnerUid: 0 },
+    });
+    process.stdout.write(`VERIFIED: ${result.setId}\n`);
+    return;
+  }
+  if (command === 'verify-and-build-logical-body') {
+    const options = parseCli(arguments_);
+    invariant(hasExactKeys(options, ['--metadata', '--set-directory', '--verified-at']),
+      'verify-and-build-logical-body requires exact metadata, set directory, and verified time paths');
+    const metadataBinding = readBoundFile(path.resolve(options['--metadata']), {
+      label: 'owner-Mac pull metadata', maxBytes: MAX_JSON_BYTES, mode: 0o600,
+      ownerUid: process.getuid(), ancestorOwnerUid: null,
+    });
+    const body = verifyAndBuildLogicalAcknowledgementBody({
+      metadata: parseCanonicalJson(metadataBinding.bytes, 'owner-Mac pull metadata'),
+      setDirectory: path.resolve(options['--set-directory']), verifiedAt: options['--verified-at'],
+    });
+    process.stdout.write(canonicalBytes(body));
+    return;
+  }
+  if (command === 'seal-envelope') {
+    const options = parseCli(arguments_);
+    invariant(hasExactKeys(options, ['--body', '--signature']),
+      'seal-envelope requires exact body and detached signature paths');
+    const bodyBinding = readBoundFile(path.resolve(options['--body']), {
+      label: 'owner-Mac acknowledgement body', maxBytes: MAX_JSON_BYTES,
+      mode: 0o600, ownerUid: process.getuid(), ancestorOwnerUid: null,
+    });
+    const body = parseCanonicalJson(bodyBinding.bytes, 'owner-Mac acknowledgement body');
+    validateBodyShape(body);
+    const signature = readBoundFile(path.resolve(options['--signature']), {
+      label: 'owner-Mac detached acknowledgement signature', maxBytes: MAX_SIGNATURE_BYTES,
+      mode: 0o600, ownerUid: process.getuid(), ancestorOwnerUid: null,
+    });
+    process.stdout.write(canonicalBytes({ version: 1, body, signature: signature.bytes.toString('base64') }));
+    return;
+  }
+  if (command === 'render-allowed-signer') {
+    invariant(arguments_.length === 0, 'render-allowed-signer accepts no arguments');
+    const publicKeyBytes = readStdinBounded(16 * 1024);
+    validatePublicKeyWithSshKeygen(publicKeyBytes);
+    process.stdout.write(renderAllowedSigner(publicKeyBytes));
+    return;
+  }
+  if (command === 'verify-local-readiness') {
+    invariant(arguments_.length === 2 && arguments_[0] === '--signer-fingerprint',
+      'verify-local-readiness requires the exact pinned signer fingerprint');
+    const result = verifyLocalCommissioningReadiness(arguments_[1].toUpperCase());
+    process.stdout.write(`${result.status}\n`);
+    return;
+  }
+  throw new RecoveryContractError('unknown owner-Mac recovery contract command');
+}
+
+if (require.main === module) {
+  try {
+    main();
+  } catch (error) {
+    process.stderr.write(`OWNER_MAC_RECOVERY_REFUSED: ${error.message}\n`);
+    process.exitCode = 1;
+  }
+}
+
+module.exports = Object.freeze({
+  ALLOWED_SIGNERS_PATH,
+  IDENTITY,
+  MAX_ENVELOPE_BYTES,
+  NAMESPACE,
+  RecoveryContractError,
+  acknowledgeEnvelope,
+  assertSecureAncestors,
+  canonicalBytes,
+  main,
+  parseCanonicalJson,
+  publishExclusivePrivate,
+  readBoundFile,
+  renderAllowedSigner,
+  requireSingleValidSignature,
+  runExactBinary,
+  sha256,
+  verifyDetachedSignature,
+  verifyAndBuildLogicalAcknowledgementBody,
+  verifyCommittedEvidence,
+  verifyLocalCommissioningReadiness,
+  verifyLogicalRecoverySetLocally,
+  verifyTrustedRecoveryTool,
+});

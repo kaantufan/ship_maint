@@ -327,8 +327,14 @@ if [ ! -s "$GPG_DB_TEMP" ] || [ ! -s "$GPG_UPLOADS_TEMP" ]; then
     echo "❌ GPG produced an empty encrypted backup artifact."
     exit 1
 fi
-create_backup_manifest \
-    "$BACKUP_SET_ID" "$GPG_DB_TEMP" "$GPG_UPLOADS_TEMP" "$MANIFEST_TEMP"
+if [ "$RESOLVED_BACKUP_OFFSITE_MODE" = owner-mac-pull ]; then
+    create_backup_manifest \
+        "$BACKUP_SET_ID" "$GPG_DB_TEMP" "$GPG_UPLOADS_TEMP" "$MANIFEST_TEMP" "$BACKUP_SOURCE_SHA"
+else
+    # Preserve the existing B2/local manifest bytes and restore compatibility.
+    create_backup_manifest \
+        "$BACKUP_SET_ID" "$GPG_DB_TEMP" "$GPG_UPLOADS_TEMP" "$MANIFEST_TEMP"
+fi
 sign_backup_manifest \
     "$MANIFEST_TEMP" "$MANIFEST_SIGNATURE_TEMP" "$BACKUP_SIGNING_FINGERPRINT"
 

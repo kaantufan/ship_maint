@@ -937,10 +937,17 @@ verify_owner_mac_final_backup_evidence() {
           and .set_id == $setId and .manifest_sha256 == $manifestSha
           and .signing_fingerprint == $signingFingerprint
           and .offsite_committed == true
-          and .offsite_provider == "owner-mac-encrypted-pull"' "$marker" >/dev/null || {
+          and .offsite_provider == "owner-mac-encrypted-pull"
+          and .owner_mac_recovery_ack.version == 1
+          and .owner_mac_recovery_ack.identity == "neryth-owner-mac-backup"
+          and .owner_mac_recovery_ack.namespace == "neryth-owner-mac-recovery-ack-v1"' "$marker" >/dev/null || {
             echo "Owner-Mac acknowledgement does not bind the exact final backup set." >&2
             return 1
         }
+    verify_owner_mac_recovery_evidence latest >/dev/null || {
+        echo "Owner-Mac signed acknowledgement evidence is invalid." >&2
+        return 1
+    }
     evidence=$("${SCRIPT_DIR}/describe-backup-for-pull.sh") || {
         echo "Owner-Mac acknowledgement local-set verification failed." >&2
         return 1
@@ -991,7 +998,10 @@ await_owner_mac_predeploy_acknowledgement() {
               .version == 2 and .kind == "predeploy" and .source_sha == $sha
               and .set_id == $setId and .manifest_sha256 == $manifestSha
               and .offsite_committed == true
-              and .offsite_provider == "owner-mac-encrypted-pull"' "$marker" >/dev/null 2>&1; then
+              and .offsite_provider == "owner-mac-encrypted-pull"
+              and .owner_mac_recovery_ack.version == 1
+              and .owner_mac_recovery_ack.identity == "neryth-owner-mac-backup"
+              and .owner_mac_recovery_ack.namespace == "neryth-owner-mac-recovery-ack-v1"' "$marker" >/dev/null 2>&1; then
             # The acknowledgement writer and all backup writers share this
             # lock. Keep it through checkpoint publication to fence TOCTOU.
             exec 7>"${PROJECT_DIR}/backups/.backup.lock"
@@ -1019,7 +1029,10 @@ await_owner_mac_predeploy_acknowledgement() {
           .version == 2 and .kind == "predeploy" and .source_sha == $sha
           and .set_id == $setId and .manifest_sha256 == $manifestSha
           and .offsite_committed == true
-          and .offsite_provider == "owner-mac-encrypted-pull"' "$marker" >/dev/null 2>&1; then
+          and .offsite_provider == "owner-mac-encrypted-pull"
+          and .owner_mac_recovery_ack.version == 1
+          and .owner_mac_recovery_ack.identity == "neryth-owner-mac-backup"
+          and .owner_mac_recovery_ack.namespace == "neryth-owner-mac-recovery-ack-v1"' "$marker" >/dev/null 2>&1; then
         exec 7>"${PROJECT_DIR}/backups/.backup.lock"
         flock 7
         verify_owner_mac_final_backup_evidence

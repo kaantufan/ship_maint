@@ -15,6 +15,8 @@ source "${SCRIPT_DIR}/lib/monitor-status.sh"
 source "${SCRIPT_DIR}/lib/tls-certificate-probe.sh"
 # shellcheck source=scripts/lib/load-env-file-without-eval.sh
 source "${SCRIPT_DIR}/lib/load-env-file-without-eval.sh"
+# shellcheck source=scripts/lib/backup-manifest.sh
+source "${SCRIPT_DIR}/lib/backup-manifest.sh"
 
 mkdir -p "$(dirname "$LOG_FILE")"
 
@@ -601,7 +603,7 @@ check_freshness_marker() {
 
 check_owner_mac_marker_contract() {
     local path=$1
-    local owner mode link_count
+    local owner mode link_count marker_kind
 
     owner=$(stat -c '%u' "$path" 2>/dev/null || true)
     mode=$(stat -c '%a' "$path" 2>/dev/null || true)
@@ -613,9 +615,18 @@ check_owner_mac_marker_contract() {
     if ! jq -e \
         '.version == 2
           and .offsite_committed == true
-          and .offsite_provider == "owner-mac-encrypted-pull"' \
+          and .offsite_provider == "owner-mac-encrypted-pull"
+          and .owner_mac_recovery_ack.version == 1
+          and .owner_mac_recovery_ack.identity == "neryth-owner-mac-backup"
+          and .owner_mac_recovery_ack.namespace == "neryth-owner-mac-recovery-ack-v1"' \
         "$path" >/dev/null 2>&1; then
         log "❌ Owner-Mac off-site backup: marker contract is invalid"
+        return 1
+    fi
+    marker_kind=latest
+    [ "$path" != "${STATE_DIR}/last-offsite-backup.json" ] || marker_kind=durable
+    if ! verify_owner_mac_recovery_evidence "$marker_kind" >/dev/null; then
+        log "❌ Owner-Mac off-site backup: signed acknowledgement verification failed"
         return 1
     fi
 }
@@ -633,7 +644,10 @@ check_owner_mac_backup_freshness() {
         check_freshness_marker "Owner-Mac off-site backup" \
             "$offsite_marker" "$BACKUP_MAX_AGE_SECONDS" true || return 1
     elif jq -e \
-        '.offsite_committed == true and .offsite_provider == "owner-mac-encrypted-pull"' \
+        '.offsite_committed == true and .offsite_provider == "owner-mac-encrypted-pull"
+          and .owner_mac_recovery_ack.version == 1
+          and .owner_mac_recovery_ack.identity == "neryth-owner-mac-backup"
+          and .owner_mac_recovery_ack.namespace == "neryth-owner-mac-recovery-ack-v1"' \
         "$latest_marker" >/dev/null 2>&1; then
         # Compatibility for the first monitor run after upgrading from the
         # single-marker contract. The next idempotent pull repairs the durable

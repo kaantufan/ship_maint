@@ -38,6 +38,23 @@ SOURCE_SHA=$(jq -er '.source_sha | select(type == "string")' "$MARKER_PATH")
 SIGNING_FINGERPRINT=$(jq -er '.signing_fingerprint | select(type == "string")' "$MARKER_PATH")
 OFFSITE_COMMITTED=$(jq -r '.offsite_committed' "$MARKER_PATH")
 OFFSITE_PROVIDER=$(jq -er '.offsite_provider | select(type == "string")' "$MARKER_PATH")
+RECOVERY_ACK_BODY_SHA256=""
+# A rollout-compatible v2 marker committed by the retired unsigned entrypoint
+# is not proof of the new recovery authority. Advertise it as pending so the
+# owner Mac re-verifies and upgrades it with a signed acknowledgement.
+if [ "$OFFSITE_COMMITTED" = true ]; then
+    if jq -e 'has("owner_mac_recovery_ack")' "$MARKER_PATH" >/dev/null; then
+        verify_owner_mac_recovery_evidence latest >/dev/null || {
+            echo "Committed owner-Mac recovery evidence failed cryptographic verification." >&2
+            exit 1
+        }
+        RECOVERY_ACK_BODY_SHA256=$(jq -er \
+            '.owner_mac_recovery_ack.body_sha256 | select(type == "string")' "$MARKER_PATH")
+    else
+        OFFSITE_COMMITTED=false
+        OFFSITE_PROVIDER=owner-mac-pull-pending
+    fi
+fi
 backup_manifest_validate_set_id "$SET_ID" || { echo "Unsafe backup set id." >&2; exit 1; }
 [[ "$MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "Invalid manifest hash." >&2; exit 1; }
 [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid source SHA." >&2; exit 1; }
@@ -74,8 +91,10 @@ jq -cnS \
     --arg signingFingerprint "$SIGNING_FINGERPRINT" \
     --argjson offsiteCommitted "$OFFSITE_COMMITTED" \
     --arg offsiteProvider "$OFFSITE_PROVIDER" \
+    --arg recoveryAckBodySha256 "$RECOVERY_ACK_BODY_SHA256" \
     --arg database "$DB_NAME" \
     --arg uploads "$UPLOADS_NAME" \
     --arg manifest "$MANIFEST_NAME" \
     --arg signature "$SIGNATURE_NAME" \
-    '{version:2,set_id:$setId,manifest_sha256:$manifestSha256,source_sha:$sourceSha,signing_fingerprint:$signingFingerprint,offsite_committed:$offsiteCommitted,offsite_provider:$offsiteProvider,files:{database:$database,uploads:$uploads,manifest:$manifest,signature:$signature}}'
+    '{version:2,set_id:$setId,manifest_sha256:$manifestSha256,source_sha:$sourceSha,signing_fingerprint:$signingFingerprint,offsite_committed:$offsiteCommitted,offsite_provider:$offsiteProvider,files:{database:$database,uploads:$uploads,manifest:$manifest,signature:$signature}}
+      + (if $offsiteCommitted then {recovery_ack_body_sha256:$recoveryAckBodySha256} else {} end)'

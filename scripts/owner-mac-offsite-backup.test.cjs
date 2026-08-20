@@ -10,8 +10,11 @@ const test = require('node:test');
 
 const root = path.resolve(__dirname, '..');
 const acknowledgementSource = fs.readFileSync(
-  path.join(root, 'scripts/acknowledge-pulled-backup.sh'),
+  path.join(root, 'scripts/acknowledge-owner-mac-recovery.sh'),
   'utf8',
+);
+const acknowledgementContractSource = fs.readFileSync(
+  path.join(root, 'scripts/lib/owner-mac-recovery-contract.cjs'), 'utf8',
 );
 const describeSource = fs.readFileSync(path.join(root, 'scripts/describe-backup-for-pull.sh'), 'utf8');
 const pullSource = fs.readFileSync(path.join(root, 'scripts/pull-encrypted-backup.sh'), 'utf8');
@@ -36,26 +39,43 @@ test('owner Mac pull binds fixed SSH paths, verifies locally, and acknowledges o
   assert.match(pullSource, /Remote signing fingerprint differs from the pinned owner-Mac authority/);
   assert.ok(
     pullSource.indexOf('mv -n -- "$INCOMING_DIR" "$FINAL_DIR"')
-      < pullSource.lastIndexOf('acknowledge-pulled-backup.sh'),
+      < pullSource.lastIndexOf('acknowledge_verified_recovery_set "$FINAL_DIR"'),
   );
   assert.ok(
     pullSource.indexOf('verify_local_backup_set "$FINAL_DIR"')
-      < pullSource.indexOf('acknowledge-pulled-backup.sh'),
+      < pullSource.indexOf('acknowledge_verified_recovery_set "$FINAL_DIR"'),
   );
   assert.match(pullSource, /Existing encrypted backup reverified on the owner Mac/);
   assert.match(pullSource, /OFFSITE_COMMITTED/);
   assert.match(pullSource, /owner-mac-encrypted-pull/);
   assert.doesNotMatch(pullSource, /rclone|B2_BUCKET|delete|purge/i);
   assert.match(describeSource, /verify_backup_manifest/);
-  assert.match(acknowledgementSource, /offsite_provider = "owner-mac-encrypted-pull"/);
+  assert.match(acknowledgementSource, /owner-mac-recovery-contract\.cjs/);
+  assert.match(acknowledgementContractSource, /offsite_provider: 'owner-mac-encrypted-pull'/);
+  assert.match(acknowledgementContractSource, /verify-and-build-logical-body/);
   assert.match(installerSource, /StartInterval<\/key><integer>1800<\/integer>/);
   assert.match(
     installerSource,
-    /<key>PATH<\/key><string>\/opt\/homebrew\/bin:\/usr\/local\/bin:\/usr\/bin:\/bin<\/string>/,
+    /<key>PATH<\/key><string>\/opt\/neryth\/owner-mac-recovery\/toolchains\/v1\/bin:\/usr\/bin:\/bin<\/string>/,
   );
   assert.match(installerSource, /launchctl bootstrap/);
   assert.match(installerSource, /--signer-fingerprint/);
-  assert.match(installerSource, /ln "\$SIGNER_AUTHORITY_TEMP" "\$SIGNER_AUTHORITY_PATH"/);
+  assert.match(installerSource, /verify-local-readiness/);
+  assert.match(installerSource, /recovery commissioning probe failed/i);
+  assert.match(installerSource, /GENERATIONS_ROOT/);
+  assert.match(installerSource, /\/bin\/mv -n -- "\$GENERATION_STAGING" "\$GENERATION_PATH"/);
+  assert.match(installerSource, /\/bin\/bash "\$\{GENERATION_SCRIPTS\}\/pull-encrypted-backup\.sh"/);
+  assert.match(installerSource, /NERYTH_OWNER_MAC_COMMISSION_FULL_VERIFY=true/);
+  assert.match(installerSource, /\/bin\/ln "\$SIGNER_AUTHORITY_TEMP" "\$SIGNER_AUTHORITY_PATH"/);
+  assert.match(installerSource, /rollback_install/);
+  assert.ok(
+    installerSource.indexOf('/bin/launchctl bootout "$DOMAIN/$LABEL"')
+      < installerSource.lastIndexOf('NERYTH_OWNER_MAC_COMMISSION_FULL_VERIFY=true'),
+    'the prior LaunchAgent must be fenced before signer/key activation and commissioning',
+  );
+  assert.doesNotMatch(installerSource, /INSTALL_SCRIPTS/);
+  assert.match(pullSource, /NODE_BIN=\/opt\/neryth\/owner-mac-recovery\/toolchains\/v1\/bin\/node/);
+  assert.doesNotMatch(pullSource, /\/opt\/homebrew\/bin\/node|\/usr\/local\/bin\/node/);
   assert.doesNotMatch(installerSource, /sudo|LaunchDaemon/);
   assert.match(
     deploySource,
@@ -93,13 +113,13 @@ test('owner Mac pull binds fixed SSH paths, verifies locally, and acknowledges o
     'the six-hour backup plus worst-case pull delay must stay inside the freshness budget',
   );
   assert.ok(
-    acknowledgementSource.indexOf('publish_offsite_marker "$MARKER_TEMP"')
-      < acknowledgementSource.indexOf('mv -f -- "$MARKER_TEMP" "$MARKER_PATH"'),
+    acknowledgementContractSource.indexOf("writeAtomicReplacePrivate(path.join(stateDir, 'last-offsite-backup.json')")
+      < acknowledgementContractSource.indexOf('writeAtomicReplacePrivate(markerPath'),
     'the durable recovery marker must publish before the exact newest-backup marker is committed',
   );
 });
 
-test('exact manifest acknowledgement is atomic, idempotent, and rejects hash drift', () => {
+test('legacy unsigned acknowledgement entrypoint cannot publish a marker', () => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-owner-mac-ack-'));
   const scripts = path.join(project, 'scripts');
   const libraries = path.join(scripts, 'lib');
@@ -189,34 +209,91 @@ exit 91
       },
     });
 
-    const rejected = invoke('d'.repeat(64));
-    assert.equal(rejected.status, 1);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(state, 'last-backup.json'))).offsite_committed, false);
-
-    const committed = invoke(manifestHash);
-    assert.equal(committed.status, 0, `${committed.stdout}\n${committed.stderr}`);
-    const marker = JSON.parse(fs.readFileSync(path.join(state, 'last-backup.json')));
-    assert.equal(marker.offsite_committed, true);
-    assert.equal(marker.offsite_provider, 'owner-mac-encrypted-pull');
-    assert.match(marker.offsite_acknowledged_at, /^\d{4}-\d{2}-\d{2}T/);
-    const offsiteMarkerPath = path.join(state, 'last-offsite-backup.json');
-    assert.deepEqual(
-      JSON.parse(fs.readFileSync(offsiteMarkerPath)),
-      marker,
-      'the latest committed off-site recovery point must remain durable while a newer backup is pending',
+    const attemptedBypass = invoke(manifestHash);
+    assert.notEqual(attemptedBypass.status, 0);
+    assert.match(attemptedBypass.stderr, /signed owner-Mac recovery acknowledgement/i);
+    assert.equal(
+      JSON.parse(fs.readFileSync(path.join(state, 'last-backup.json'))).offsite_committed,
+      false,
     );
-    assert.equal(fs.statSync(offsiteMarkerPath).mode & 0o777, 0o600);
-    assert.equal(fs.statSync(offsiteMarkerPath).nlink, 1);
+    assert.equal(fs.existsSync(path.join(state, 'last-offsite-backup.json')), false);
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});
 
-    fs.rmSync(offsiteMarkerPath);
-    const repeated = invoke(manifestHash);
-    assert.equal(repeated.status, 0, `${repeated.stdout}\n${repeated.stderr}`);
-    assert.match(repeated.stdout, /already committed/);
-    assert.deepEqual(
-      JSON.parse(fs.readFileSync(offsiteMarkerPath)),
-      marker,
-      'an idempotent acknowledgement must repair a missing durable off-site marker',
-    );
+test('deploy rejects unsigned or forged owner-Mac markers and invokes the shared verifier', () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-deploy-owner-ack-'));
+  const state = path.join(project, 'state');
+  const backups = path.join(project, 'backups');
+  const calls = path.join(project, 'calls');
+  const setId = 'predeploy_20260820_220000';
+  const sourceSha = '7'.repeat(40);
+  const manifest = path.join(backups, `backup_${setId}.manifest.json`);
+  const markerPath = path.join(state, 'last-backup.json');
+  const verifyFunction = deploySource.match(
+    /verify_recent_skipped_predeploy_backup\(\) \{[\s\S]*?^\}/m,
+  )?.[0] ?? '';
+  try {
+    fs.mkdirSync(state, { mode: 0o700 });
+    fs.mkdirSync(backups, { mode: 0o700 });
+    fs.writeFileSync(manifest, '{"fixture":true}\n', { mode: 0o600 });
+    const manifestSha = sha256(manifest);
+    const harness = path.join(project, 'run.sh');
+    writeExecutable(harness, `#!/bin/bash
+set -euo pipefail
+STATE_DIR="$HARNESS_STATE"
+PROJECT_DIR="$HARNESS_PROJECT"
+RUNNING_RELEASE_SHA="$HARNESS_SHA"
+sha256_file() { /usr/bin/shasum -a 256 "$1" | /usr/bin/awk '{print $1}'; }
+verify_owner_mac_recovery_evidence() { printf 'VERIFY:%s\n' "$1" >> "$HARNESS_CALLS"; [ "$HARNESS_VERIFY" = pass ]; }
+${verifyFunction}
+verify_recent_skipped_predeploy_backup
+`);
+    const baseMarker = {
+      version: 2,
+      set_id: setId,
+      kind: 'predeploy',
+      completed_epoch: Math.floor(Date.now() / 1000),
+      offsite_committed: true,
+      offsite_provider: 'owner-mac-encrypted-pull',
+      manifest_sha256: manifestSha,
+      source_sha: sourceSha,
+    };
+    const invoke = (marker, verifier = 'pass') => {
+      fs.writeFileSync(markerPath, JSON.stringify(marker), { mode: 0o600 });
+      fs.rmSync(calls, { force: true });
+      const result = spawnSync('bash', [harness], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          HARNESS_CALLS: calls,
+          HARNESS_PROJECT: project,
+          HARNESS_SHA: sourceSha,
+          HARNESS_STATE: state,
+          HARNESS_VERIFY: verifier,
+        },
+      });
+      return { result, calls: fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8') : '' };
+    };
+    const unsigned = invoke(baseMarker);
+    assert.notEqual(unsigned.result.status, 0);
+    assert.equal(unsigned.calls, '');
+
+    const structurallySigned = {
+      ...baseMarker,
+      owner_mac_recovery_ack: {
+        version: 1,
+        identity: 'neryth-owner-mac-backup',
+        namespace: 'neryth-owner-mac-recovery-ack-v1',
+      },
+    };
+    const forged = invoke(structurallySigned, 'fail');
+    assert.notEqual(forged.result.status, 0);
+    assert.equal(forged.calls, 'VERIFY:latest\n');
+    const signed = invoke(structurallySigned);
+    assert.equal(signed.result.status, 0, signed.result.stderr);
+    assert.equal(signed.calls, 'VERIFY:latest\n');
   } finally {
     fs.rmSync(project, { recursive: true, force: true });
   }
@@ -241,6 +318,8 @@ test('a repeated owner Mac pull reverifies the published set without downloading
   const ackCount = path.join(project, 'ack-count');
   const signerAuthority = path.join(project, 'Library', 'Application Support',
     'NerythBackupPull', 'backup-signing-fingerprint');
+  const recoverySigningKey = path.join(project, 'Library', 'Application Support',
+    'NerythBackupRecovery', 'owner-mac-recovery-ack-ed25519');
 
   try {
     for (const directory of [libraries, remote, target, fakeBin]) {
@@ -250,10 +329,34 @@ test('a repeated owner Mac pull reverifies the published set without downloading
       path.join(root, 'scripts/pull-encrypted-backup.sh'),
       path.join(scripts, 'pull-encrypted-backup.sh'),
     );
+    const pullFixturePath = path.join(scripts, 'pull-encrypted-backup.sh');
+    fs.writeFileSync(
+      pullFixturePath,
+      fs.readFileSync(pullFixturePath, 'utf8')
+        .replace(
+          'PATH=/opt/neryth/owner-mac-recovery/toolchains/v1/bin:/usr/bin:/bin',
+          'PATH="${NERYTH_TEST_FIXED_PATH:?}"',
+        )
+        .replace(
+          'NODE_BIN=/opt/neryth/owner-mac-recovery/toolchains/v1/bin/node',
+          'NODE_BIN="${NERYTH_TEST_NODE_BIN:?}"',
+        )
+        .replace(/if \[ ! -f "\$NODE_BIN" \][\s\S]*?^done\n/m, ''),
+    );
     fs.copyFileSync(
       path.join(root, 'scripts/lib/backup-manifest.sh'),
       path.join(libraries, 'backup-manifest.sh'),
     );
+    writeExecutable(path.join(libraries, 'owner-mac-recovery-contract.cjs'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const command = process.argv[2];
+if (command === 'verify-and-build-logical-body') process.stdout.write('{"fixture":"verified"}\\n');
+else if (command === 'seal-envelope') {
+  const body = fs.readFileSync(process.argv[process.argv.indexOf('--body') + 1], 'utf8').trim();
+  const signature = fs.readFileSync(process.argv[process.argv.indexOf('--signature') + 1]).toString('base64');
+  process.stdout.write(JSON.stringify({ body: JSON.parse(body), signature, version: 1 }) + '\\n');
+} else process.exit(94);
+`);
     fs.writeFileSync(database, 'encrypted database\n', { mode: 0o600 });
     fs.writeFileSync(uploads, 'encrypted uploads\n', { mode: 0o600 });
     const createManifest = spawnSync('bash', ['-c', [
@@ -292,6 +395,9 @@ test('a repeated owner Mac pull reverifies the published set without downloading
     fs.writeFileSync(ackCount, '0\n');
     fs.mkdirSync(path.dirname(signerAuthority), { recursive: true, mode: 0o700 });
     fs.writeFileSync(signerAuthority, `${fingerprint}\n`, { mode: 0o600 });
+    fs.mkdirSync(path.dirname(recoverySigningKey), { recursive: true, mode: 0o700 });
+    spawnSync('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', recoverySigningKey]);
+    fs.chmodSync(recoverySigningKey, 0o600);
 
     writeExecutable(path.join(fakeBin, 'ssh'), `#!/bin/bash
 set -euo pipefail
@@ -299,7 +405,8 @@ if [[ " $* " == *"describe-backup-for-pull.sh"* ]]; then
   cat "$FAKE_METADATA"
 elif [[ " $* " == *" gpg --batch --armor --export "* ]]; then
   printf 'public signing key fixture\\n'
-elif [[ " $* " == *"acknowledge-pulled-backup.sh"* ]]; then
+elif [[ " $* " == *"acknowledge-owner-mac-recovery.sh"* ]]; then
+  cat >/dev/null
   count=$(cat "$FAKE_ACK_COUNT")
   printf '%s\\n' "$((count + 1))" > "$FAKE_ACK_COUNT"
 else
@@ -341,6 +448,8 @@ exit 93
         FAKE_SCP_COUNT: scpCount,
         HOME: project,
         NERYTH_OWNER_OFFSITE_BACKUP_ROOT: target,
+        NERYTH_TEST_FIXED_PATH: `${fakeBin}:/usr/bin:/bin`,
+        NERYTH_TEST_NODE_BIN: process.execPath,
         PATH: `${fakeBin}:/usr/bin:/bin`,
       },
     });
@@ -368,6 +477,7 @@ exit 93
 
     metadataValue.offsite_committed = true;
     metadataValue.offsite_provider = 'owner-mac-encrypted-pull';
+    metadataValue.recovery_ack_body_sha256 = 'd'.repeat(64);
     fs.writeFileSync(metadata, JSON.stringify(metadataValue));
     const repeated = invoke();
     assert.equal(repeated.status, 0, `${repeated.stdout}\n${repeated.stderr}`);
@@ -377,4 +487,159 @@ exit 93
   } finally {
     fs.rmSync(project, { recursive: true, force: true });
   }
+});
+
+test('installer ignores hostile PATH and reconciles an exact SIGKILL transaction on retry', (t) => {
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-owner-installer-'));
+  t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));
+  const home = path.join(fixture, 'home');
+  const scripts = path.join(fixture, 'scripts');
+  const libraries = path.join(scripts, 'lib');
+  const fakeBin = path.join(fixture, 'hostile-bin');
+  const fakeLaunchctl = path.join(fixture, 'launchctl');
+  const fakeCatCalled = path.join(fixture, 'fake-cat-called');
+  const launchState = path.join(fixture, 'launch-state');
+  const launchLog = path.join(fixture, 'launch.log');
+  const crashSentinel = path.join(fixture, 'crashed-once');
+  const installer = path.join(scripts, 'install-owner-mac-backup-pull.sh');
+  const plistDirectory = path.join(home, 'Library', 'LaunchAgents');
+  const plist = path.join(plistDirectory, 'com.neryth.owner-backup-pull.plist');
+  const installRoot = path.join(home, 'Library', 'Application Support', 'NerythBackupPull');
+  const recoveryRoot = path.join(home, 'Library', 'Application Support', 'NerythBackupRecovery');
+  const fingerprint = 'A'.repeat(40);
+
+  fs.mkdirSync(libraries, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(fakeBin, { mode: 0o700 });
+  fs.mkdirSync(plistDirectory, { recursive: true, mode: 0o700 });
+  const oldPlist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>Label</key><string>com.neryth.owner-backup-pull</string><key>ProgramArguments</key><array><string>/usr/bin/true</string></array></dict></plist>
+`;
+  fs.writeFileSync(plist, oldPlist, { mode: 0o600 });
+  const oldPlistHash = createHash('sha256').update(oldPlist).digest('hex');
+  fs.writeFileSync(launchState, 'loaded\n');
+
+  writeExecutable(path.join(scripts, 'pull-encrypted-backup.sh'), `#!/bin/bash
+[ "\${NERYTH_OWNER_MAC_COMMISSION_FULL_VERIFY:-}" = true ]
+`);
+  fs.writeFileSync(path.join(libraries, 'backup-manifest.sh'), '# fixture\n', { mode: 0o600 });
+  fs.writeFileSync(path.join(libraries, 'owner-mac-recovery-contract.cjs'), `#!/usr/bin/env node
+const fs = require('node:fs');
+if (process.argv[2] === 'verify-local-readiness') process.stdout.write('READY_FOR_REAL_RECOVERY_PROBE\\n');
+else if (process.argv[2] === 'render-allowed-signer') fs.readFileSync(0);
+else process.exit(91);
+`, { mode: 0o600 });
+
+  writeExecutable(path.join(fakeBin, 'cat'), `#!/bin/bash
+: > "${fakeCatCalled}"
+printf '<plist version="1.0"><dict><key>Label</key><string>attacker</string></dict></plist>\\n'
+`);
+  writeExecutable(fakeLaunchctl, `#!/bin/bash
+set -euo pipefail
+case "\${1:-}" in
+  print) [ "$(/bin/cat "$FAKE_LAUNCH_STATE")" = loaded ] ;;
+  bootout)
+    [ "\${FAKE_BOOTOUT_FAIL:-false}" != true ] || exit 77
+    printf 'stopped\\n' > "$FAKE_LAUNCH_STATE"
+    ;;
+  bootstrap)
+    digest=$(/usr/bin/shasum -a 256 "$3"); digest=\${digest%% *}
+    printf 'bootstrap:%s\\n' "$digest" >> "$FAKE_LAUNCH_LOG"
+    printf 'loaded\\n' > "$FAKE_LAUNCH_STATE"
+    if [ "\${FAKE_CRASH_ON_BOOTSTRAP:-false}" = true ] && [ ! -e "$FAKE_CRASH_SENTINEL" ]; then
+      : > "$FAKE_CRASH_SENTINEL"
+      /bin/kill -9 "$PPID"
+      /bin/sleep 1
+      exit 99
+    fi
+    ;;
+  *) exit 92 ;;
+esac
+`);
+
+  const installerFixture = fs.readFileSync(
+    path.join(root, 'scripts/install-owner-mac-backup-pull.sh'), 'utf8',
+  )
+    .replace(
+      '[[ "$HOME" =~ ^/Users/[A-Za-z0-9._-]+$ ]] || refuse "Owner Mac HOME path is outside the fixed user contract."',
+      ': # fixture HOME is isolated',
+    )
+    .replace(
+      'NODE_BIN=/opt/neryth/owner-mac-recovery/toolchains/v1/bin/node',
+      `NODE_BIN=${JSON.stringify(process.execPath)}`,
+    )
+    .replace(/# Refuse the user-writable Homebrew runtime\.[\s\S]*?^done\n/m, '')
+    .replaceAll('/bin/launchctl', fakeLaunchctl);
+  assert.doesNotMatch(installerFixture, /\/bin\/launchctl/);
+  fs.writeFileSync(installer, installerFixture, { mode: 0o700 });
+
+  const invoke = (crash, bootoutFail = false) => spawnSync('/bin/bash', [
+    installer, '--signer-fingerprint', fingerprint,
+  ], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      FAKE_BOOTOUT_FAIL: bootoutFail ? 'true' : 'false',
+      FAKE_CRASH_ON_BOOTSTRAP: crash ? 'true' : 'false',
+      FAKE_CRASH_SENTINEL: crashSentinel,
+      FAKE_LAUNCH_LOG: launchLog,
+      FAKE_LAUNCH_STATE: launchState,
+      HOME: home,
+      PATH: fakeBin,
+    },
+  });
+
+  const killed = invoke(true);
+  assert.equal(killed.signal, 'SIGKILL', `${killed.stdout}\n${killed.stderr}\nstatus=${killed.status}`);
+  const transactionJournal = path.join(installRoot, '.install-transaction-v1');
+  assert.equal(fs.existsSync(transactionJournal), true);
+  assert.equal(fs.existsSync(fakeCatCalled), false, 'hostile PATH cat must never execute');
+  assert.equal(fs.readFileSync(launchState, 'utf8').trim(), 'loaded');
+
+  const recoveryArtifacts = [
+    transactionJournal,
+    plist,
+    path.join(installRoot, 'backup-signing-fingerprint'),
+    path.join(installRoot, '.backup-signing-fingerprint.pending'),
+    path.join(installRoot, '.previous-launch-agent.transaction'),
+    path.join(recoveryRoot, 'owner-mac-recovery-ack-ed25519'),
+    path.join(recoveryRoot, 'owner-mac-recovery-ack-ed25519.pub'),
+    path.join(recoveryRoot, '.owner-mac-recovery-ack-key.pending'),
+    path.join(recoveryRoot, '.owner-mac-recovery-ack-key.pending.pub'),
+  ];
+  const snapshotArtifacts = () => Object.fromEntries(recoveryArtifacts.map((artifact) => {
+    if (!fs.existsSync(artifact)) return [artifact, null];
+    const stat = fs.lstatSync(artifact);
+    return [artifact, {
+      mode: stat.mode & 0o777,
+      nlink: stat.nlink,
+      sha256: createHash('sha256').update(fs.readFileSync(artifact)).digest('hex'),
+      size: stat.size,
+    }];
+  }));
+  const beforeFailedFence = snapshotArtifacts();
+
+  const refusedFence = invoke(false, true);
+  assert.notEqual(refusedFence.status, 0);
+  assert.match(refusedFence.stderr, /could not be fenced during recovery/);
+  assert.deepEqual(snapshotArtifacts(), beforeFailedFence,
+    'failed LaunchAgent fencing must preserve the journal and every recovery-bound artifact');
+  assert.equal(fs.readFileSync(launchState, 'utf8').trim(), 'loaded');
+
+  const recovered = invoke(false);
+  assert.equal(recovered.status, 0, `${recovered.stdout}\n${recovered.stderr}`);
+  assert.equal(fs.existsSync(path.join(installRoot, '.install-transaction-v1')), false);
+  assert.equal(fs.existsSync(path.join(installRoot, '.install.lock')), false);
+  assert.equal(fs.existsSync(path.join(installRoot, '.backup-signing-fingerprint.pending')), false);
+  assert.equal(fs.existsSync(path.join(recoveryRoot, '.owner-mac-recovery-ack-key.pending')), false);
+  assert.equal(fs.existsSync(`${path.join(recoveryRoot, '.owner-mac-recovery-ack-key.pending')}.pub`), false);
+  assert.equal(fs.statSync(path.join(installRoot, 'backup-signing-fingerprint')).nlink, 1);
+  assert.equal(fs.statSync(path.join(recoveryRoot, 'owner-mac-recovery-ack-ed25519')).nlink, 1);
+  const bootstrapHashes = fs.readFileSync(launchLog, 'utf8').trim().split('\n')
+    .map((line) => line.split(':')[1]);
+  assert.notEqual(bootstrapHashes[0], oldPlistHash,
+    'crash fixture must leave the new LaunchAgent loaded before killing the installer');
+  assert.equal(bootstrapHashes[1], oldPlistHash, 'retry must first restore the exact prior LaunchAgent');
+  assert.notEqual(bootstrapHashes.at(-1), oldPlistHash, 'retry must then activate the immutable new generation');
+  assert.equal(fs.existsSync(fakeCatCalled), false);
 });

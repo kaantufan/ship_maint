@@ -81,7 +81,7 @@ function createFixture(t, scenario = {}) {
     source_sha: runningSha,
     completed_epoch: Math.floor(Date.now() / 1000),
     offsite_committed: true,
-    offsite_provider: 'owner-mac-encrypted-pull',
+    offsite_provider: 'b2',
     manifest_sha256: backupManifestSha256,
   })}\n`, { mode: 0o600 });
 

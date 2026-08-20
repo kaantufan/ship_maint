@@ -12,6 +12,11 @@ const harnessSha = '1'.repeat(40);
 const signerFingerprint = 'A'.repeat(40);
 const recipientFingerprint = 'B'.repeat(40);
 const setId = 'predeploy_20260805_170000';
+const signedAckBinding = {
+  version: 1,
+  identity: 'neryth-owner-mac-backup',
+  namespace: 'neryth-owner-mac-recovery-ack-v1',
+};
 
 function writeExecutable(file, value) {
   fs.writeFileSync(file, value, { mode: 0o700 });
@@ -166,6 +171,7 @@ backup_manifest_validate_set_id() { [[ "$1" =~ ^(scheduled|predeploy)_[0-9]{8}_[
 resolve_backup_encryption_recipient() { printf '%s\\t%s\\n' '${recipientFingerprint}' '${recipientFingerprint}'; }
 verify_backup_manifest() { return 0; }
 sign_backup_manifest() { return 0; }
+verify_owner_mac_recovery_evidence() { printf 'READ:owner-signed-evidence\n' >> "$HARNESS_LOG"; return 0; }
 `, { mode: 0o600 });
   writeExecutable(path.join(scripts, 'backup.sh'), `#!/bin/sh
 printf 'READ:provider\\n' >> "$HARNESS_LOG"
@@ -270,7 +276,9 @@ printf 'SLEEP:%s\n' "$1" >> "$ACK_WAIT_LOG"
 sleep_count=$(grep -c '^SLEEP:' "$ACK_WAIT_LOG")
 if [ "$ACK_COMMIT_ON_SLEEP" -gt 0 ] && [ "$sleep_count" -eq "$ACK_COMMIT_ON_SLEEP" ]; then
   marker_temp="$ACK_MARKER_PATH.tmp"
-  jq '.offsite_committed = true | .offsite_provider = "owner-mac-encrypted-pull"' \
+  jq '.offsite_committed = true
+    | .offsite_provider = "owner-mac-encrypted-pull"
+    | .owner_mac_recovery_ack = {version:1,identity:"neryth-owner-mac-backup",namespace:"neryth-owner-mac-recovery-ack-v1"}' \
     "$ACK_MARKER_PATH" > "$marker_temp"
   chmod 600 "$marker_temp"
   mv "$marker_temp" "$ACK_MARKER_PATH"
@@ -434,10 +442,20 @@ test('owner-Mac acknowledgement wait uses the injected test sleep and fails clos
   assert.match(replaced.result.stderr, /malformed or replaced/);
   assert.deepEqual(replaced.calls, []);
 
+  const unsignedCommitted = runAcknowledgementWait({
+    ...pendingMarker,
+    offsite_committed: true,
+    offsite_provider: 'owner-mac-encrypted-pull',
+  });
+  assert.notEqual(unsignedCommitted.result.status, 0);
+  assert.match(unsignedCommitted.result.stderr, /malformed or replaced/);
+  assert.deepEqual(unsignedCommitted.calls, []);
+
   const committed = runAcknowledgementWait({
     ...pendingMarker,
     offsite_committed: true,
     offsite_provider: 'owner-mac-encrypted-pull',
+    owner_mac_recovery_ack: signedAckBinding,
   });
   assert.equal(committed.result.status, 0, committed.result.stderr);
   assert.deepEqual(committed.calls, ['VERIFY']);
