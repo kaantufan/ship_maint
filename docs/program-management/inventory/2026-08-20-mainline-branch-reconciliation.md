@@ -22,9 +22,22 @@ The runtime-to-closure delta changes nine documentation files only. No applicati
 
 ## Canonical integration decision
 
-- `main` is promoted to the validated production-descendant line plus this reconciliation documentation.
+- `main` is promoted with two normal fast-forwards: old main → deployed runtime, then deployed runtime → the validated production-descendant line plus reconciliation documentation.
+- The intermediate runtime alignment is the honest one-time baseline for changed-file coverage governance. The four-month-old main would classify mature production code as newly changed and produce a false ratchet failure.
 - `codex/program-closure-20260819` becomes a merged historical source branch after main publication.
 - Production is not redeployed for documentation-only main descendants.
+
+## Verification evidence before publication
+
+- Pull request: `#4` (`codex/mainline-reconciliation-20260820` → `main`).
+- GitHub Actions run `32343805029` was rejected before a runner started because the account payment/spending gate blocked every job. No code, test or setup step ran; this is `BLOCKED_EXTERNAL_BILLING`, not a product-test failure. No payment is authorized to clear it.
+- A local Node 22.13 replica applied all 67 migrations to isolated PostgreSQL 16 + pgvector databases and ran the backend suite with coverage: 317 files passed, 20 environment-gated files skipped, 5,389 tests passed, 124 skipped; line coverage 84.63%, branch coverage 80.98%, function coverage 91.19%.
+- Frontend coverage: 145 files and 2,692 tests passed; line coverage 63.07%, branch coverage 79.25%, function coverage 57.88%.
+- Backend deterministic full suite: 316 files passed, 21 environment-gated files skipped, 5,386 tests passed, 126 skipped. Frontend deterministic full suite: 145 files and 2,692 tests passed.
+- Staging/release contracts: 246/246 passed. Operations/security contracts: 201/201 passed. Server-switch contracts: 61/61 passed.
+- Mobile dependency alignment: Expo Doctor 20/20, contract tests 69/69, kernel 249, component 56 and unit 2 passed; npm audit and exception validator reported zero unresolved findings.
+- Backend/frontend typecheck, lint and build; Prisma validate/generate; raw-SQL, upsert, API, i18n, secret, supply-chain and malware-authority checks passed.
+- Coverage governance passes when changed-file ancestry is evaluated from the already-deployed runtime `f9d9f84…`. The obsolete old-main baseline is retained as historical evidence and is not used to weaken the checker.
 
 ## Remote branch disposition
 
@@ -67,7 +80,7 @@ This section is completed after tests and remote publication:
 
 - Final main SHA: pending
 - Final main tree: pending
-- Integration branch CI: pending
+- Integration branch CI: `BLOCKED_EXTERNAL_BILLING` before runner start; local CI replica passed
 - Remote merged refs removed: pending
 - Retained divergent refs: `release/server-switch-20260805`, `real-golf`
 - Production readback after publication: pending

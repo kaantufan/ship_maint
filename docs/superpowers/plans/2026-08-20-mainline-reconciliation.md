@@ -15,7 +15,7 @@
 - Never reset, clean, stash, stage, delete, or rewrite `/Users/kaantufan/Desktop/neryth` or any dirty registered worktree.
 - Preserve the eleven untracked `landing_page/* 2.*` files in the program-closure worktree.
 - Do not merge `release/server-switch-20260805`, `real-golf`, native-mobile, V8, or security-test branches into main without a separate review.
-- Do not force-push `main`. Update it only if the remote old value still equals `a00cb9e0a2419d5d7e41a4f5fbd1cba4847e1e57` and the update is fast-forward.
+- Do not force-push `main`. Publish with two compare-and-fast-forward updates only: frozen old main `a00cb9e…` → already-deployed runtime `f9d9f84…`, then exact runtime → verified reconciliation candidate. Re-fetch and compare the expected remote value before each update.
 - Do not deploy a documentation-only mainline commit. Production runtime remains `f9d9f84973f433ae81057b396408dce113006d4b` until a later executable release passes its own deploy gate.
 - Do not activate paid SendGrid or another paid provider. OpenAI remains enabled under the already-funded account and existing usage limits.
 
@@ -89,8 +89,10 @@
 1. Commit documentation reconciliation on the integration branch.
 2. Push `codex/mainline-reconciliation-20260820` and wait for current CI evidence.
 3. Re-fetch `origin/main`; require it still equals the frozen old SHA.
-4. Push the verified candidate to `main` as a normal fast-forward.
-5. Read back `origin/main`, GitHub default HEAD and production runtime separately.
+4. Push the already-deployed runtime SHA to `main` as the one-time coverage-governance baseline alignment.
+5. Re-fetch again; require `origin/main` equals the exact runtime SHA.
+6. Push the verified candidate to `main` as a second normal fast-forward.
+7. Read back `origin/main`, GitHub default HEAD and production runtime separately.
 
 **Acceptance:**
 

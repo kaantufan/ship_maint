@@ -21,7 +21,7 @@
 | 10. Provider/mobile sınırları | DONE | AI açık ve canlı smoke yeşil; SendGrid no-payment kararıyla kapalı; mobile web hükmünden ayrı. |
 | 11. Worktree pruning | DONE | Yalnız fiziksel dizini olmayan 22 metadata kaydı prune edildi; gerçek/dirty worktree'ler korundu. |
 | 12. Doküman ağacı | DONE — NON-DESTRUCTIVE DECISION | Fiziksel taşıma yerine sıfır kırık linkli merkezi indeks + Masaüstü mirror seçildi; kaynak belgeler yerinde kaldı. |
-| 13. Mainline reconciliation | DONE | Dört ay gerideki `main`, production-descendant closure hattına strict fast-forward edildi; dirty ve divergent hatlar karıştırılmadı. |
+| 13. Mainline reconciliation | IN PROGRESS — PUBLICATION | Dört ay gerideki `main` için production-descendant strict fast-forward adayı, local CI replica ve branch tasnifi hazır; GitHub-hosted CI ödeme kapısında runner başlamadan bloklu, ödeme yapılmayacak. Remote yayın/readback ve merged-ref cleanup terminal adımlarıdır. |
 
 ### Action-time release recheck — 2026-08-19T14:36:30Z
 
@@ -232,7 +232,8 @@ ssh neryth 'test -s /home/kaan/.local/state/neryth/last-monitor-success.json'
 - [x] Temiz `codex/mainline-reconciliation-20260820` worktree'sinde strict fast-forward adayını kur.
 - [x] Divergent server-switch, mobile, V8 ve security-test hatlarını ana branch'ten ayrı tut.
 - [x] Açık gate register ve branch reconciliation receipt üret.
-- [ ] Exact candidate test/CI kapılarını tamamla ve remote `main`i force kullanmadan güncelle.
+- [x] Exact candidate local test/CI-replica kapılarını tamamla; hosted GitHub Actions'ın ödeme yüzünden runner başlamadan bloklandığını ayrı dış kapı olarak kaydet.
+- [ ] Remote `main`i iki compare-and-fast-forward adımıyla (`a00cb9e…` → `f9d9f84…` → exact candidate) force kullanmadan güncelle.
 - [ ] Main'e tamamen merged remote branchleri erişilebilirlik readback'inden sonra sil; dirty lokal worktree'leri koru.
 
 **Kapanış kanıtı:** `origin/main` exact final SHA readback, current CI, retained divergent ref listesi ve production runtime ayrımı.
