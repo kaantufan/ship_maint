@@ -41,6 +41,7 @@ Bu tablodaki `DONE`, ilgili planın belirtilen kabul sınırında kapandığın�
 | P0 müşteri başına | Tenant/facility/RBAC smoke ve destek sahibi | Başka tenant/facility verisi görünmez; owner destek ve escalation kaydı oluşturulur. |
 | P1 operasyon | Ücretsiz/owner-onaylı bağımsız alarm teslim kanalı | SendGrid veya ücretli provider kullanmadan gerçek outage alarmı teslim kanıtı. Mevcut monitor/log kapısı çalışır, dış teslim SLA'sı iddia edilmez. |
 | P1 operasyon | Availability ve backup/readiness heartbeat ayrımı | Sağlıklı site stale backup/readiness nedeniyle `down` sayılmaz; iki ayrı receipt ve alarm metni üretilir. |
+| P1 kalite | Frontend global coverage borcu | Mevcut ratchet gevşetilmeden satır/fonksiyon/branch oranları uzun vadeli %80 hedefinin üzerine çıkar; yeni exclusion veya skip eklenmez. |
 | P1 ürün | System KB kapanış receipt'i | Facility/tenant scope, içerik otoritesi ve retrieval acceptance bağımsız PASS. |
 | P2 altyapı | External staging canlı rehearsal | Yalnız ücretsiz ve ayrılmış kaynaklar sağlanırsa v6 contract gerçek girdilerle çalıştırılır; production müşterisini bloklamaz. |
 | Ayrı program | Native mobile ve V8 G0 | Web/PWA pilotundan ayrı approval, gerçek cihaz/store ve yeni G0 kanıtı gerekir. |
