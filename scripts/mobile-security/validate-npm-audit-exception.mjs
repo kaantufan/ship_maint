@@ -13,7 +13,7 @@ const lockPath = resolve(repositoryRoot, 'mobile/package-lock.json');
 const provenancePath = resolve(repositoryRoot, 'mobile/vendor/image-size/PROVENANCE.json');
 const expectedAdvisories = ['GHSA-w3rx-r6r6-pgpr', 'GHSA-5p2g-fcmc-qvqq'];
 const expectedChain = [
-  ['node_modules/expo', '57.0.11'],
+  ['node_modules/expo', '57.0.14'],
   ['node_modules/@expo/metro', '56.0.0'],
   ['node_modules/metro', '0.84.4'],
   ['vendor/image-size', '2.0.3-neryth.0'],
