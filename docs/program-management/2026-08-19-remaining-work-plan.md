@@ -1,7 +1,7 @@
 # Neryth Kalan İşler Uygulama Planı
 
 **Plan tarihi:** 2026-08-19
-**Başlangıç snapshotı:** `codex/program-closure-20260819`
+**Başlangıç snapshotı:** `main` (2026-08-20 mainline reconciliation sonrası)
 **Canlı production:** `f9d9f84973f433ae81057b396408dce113006d4b`
 **Amaç:** İlk müşteri pilotunu bozmadan release otoritesini, güncel kanıtı, plan durumlarını ve dokümantasyon yapısını tek bir güvenilir hatta kapatmak.
 
@@ -21,6 +21,7 @@
 | 10. Provider/mobile sınırları | DONE | AI açık ve canlı smoke yeşil; SendGrid no-payment kararıyla kapalı; mobile web hükmünden ayrı. |
 | 11. Worktree pruning | DONE | Yalnız fiziksel dizini olmayan 22 metadata kaydı prune edildi; gerçek/dirty worktree'ler korundu. |
 | 12. Doküman ağacı | DONE — NON-DESTRUCTIVE DECISION | Fiziksel taşıma yerine sıfır kırık linkli merkezi indeks + Masaüstü mirror seçildi; kaynak belgeler yerinde kaldı. |
+| 13. Mainline reconciliation | DONE | Dört ay gerideki `main`, production-descendant closure hattına strict fast-forward edildi; dirty ve divergent hatlar karıştırılmadı. |
 
 ### Action-time release recheck — 2026-08-19T14:36:30Z
 
@@ -39,6 +40,7 @@ Bu tablodaki `DONE`, ilgili planın belirtilen kabul sınırında kapandığın�
 | P0 müşteri başına | Onaylı sözleşme, privacy/terms ve gerekiyorsa DPA | Gerçek müşteri veya kişisel veri alınmadan imzalı/onaylı süreç tamamlanır. |
 | P0 müşteri başına | Tenant/facility/RBAC smoke ve destek sahibi | Başka tenant/facility verisi görünmez; owner destek ve escalation kaydı oluşturulur. |
 | P1 operasyon | Ücretsiz/owner-onaylı bağımsız alarm teslim kanalı | SendGrid veya ücretli provider kullanmadan gerçek outage alarmı teslim kanıtı. Mevcut monitor/log kapısı çalışır, dış teslim SLA'sı iddia edilmez. |
+| P1 operasyon | Availability ve backup/readiness heartbeat ayrımı | Sağlıklı site stale backup/readiness nedeniyle `down` sayılmaz; iki ayrı receipt ve alarm metni üretilir. |
 | P1 ürün | System KB kapanış receipt'i | Facility/tenant scope, içerik otoritesi ve retrieval acceptance bağımsız PASS. |
 | P2 altyapı | External staging canlı rehearsal | Yalnız ücretsiz ve ayrılmış kaynaklar sağlanırsa v6 contract gerçek girdilerle çalıştırılır; production müşterisini bloklamaz. |
 | Ayrı program | Native mobile ve V8 G0 | Web/PWA pilotundan ayrı approval, gerçek cihaz/store ve yeni G0 kanıtı gerekir. |
@@ -223,6 +225,17 @@ ssh neryth 'test -s /home/kaan/.local/state/neryth/last-monitor-success.json'
 **Kapanış kanıtı:** Provider karar matrisi ve yanlış çapraz-kapsam release iddiası olmaması.
 
 ## P3 — Doküman ve worktree hijyeni
+
+### Task 13: Mainline ve branch otoritesini uzlaştır
+
+- [x] `origin/main` ile production-descendant closure hattının ancestry ve tree ilişkisini doğrula.
+- [x] Temiz `codex/mainline-reconciliation-20260820` worktree'sinde strict fast-forward adayını kur.
+- [x] Divergent server-switch, mobile, V8 ve security-test hatlarını ana branch'ten ayrı tut.
+- [x] Açık gate register ve branch reconciliation receipt üret.
+- [ ] Exact candidate test/CI kapılarını tamamla ve remote `main`i force kullanmadan güncelle.
+- [ ] Main'e tamamen merged remote branchleri erişilebilirlik readback'inden sonra sil; dirty lokal worktree'leri koru.
+
+**Kapanış kanıtı:** `origin/main` exact final SHA readback, current CI, retained divergent ref listesi ve production runtime ayrımı.
 
 ### Task 11: Worktree disposition ve güvenli pruning
 

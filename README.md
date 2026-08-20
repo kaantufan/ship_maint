@@ -40,7 +40,7 @@
 
 **Live executable SHA (verified 2026-08-19):** `f9d9f84973f433ae81057b396408dce113006d4b`.
 
-**Current documentation/release line:** `codex/program-closure-20260819`. The production application, deploy tooling and backup pull fix are deployed at the exact SHA above; later documentation-only commits on this line do not change the live runtime.
+**Current documentation/release line:** `main`. The production application, deploy tooling and backup pull fix are deployed at the exact SHA above; later documentation-only main commits do not change the live runtime.
 
 **Decision:** `SUPPORTED_CUSTOMER_PILOT_GO_WITH_OPERATING_ENVELOPE` for at most 3–5 closely supported web/PWA customers. This is not a general-availability, native-mobile, paid-email, legal-approval, or formal-class claim.
 
@@ -285,6 +285,8 @@ Breaking these is a **ship-blocker**. See `backend/src/middleware/tenantResolver
 | [`docs/program-management/2026-08-19-remaining-work-plan.md`](docs/program-management/2026-08-19-remaining-work-plan.md) | Completed, waiting and deferred work with acceptance boundaries |
 | [`docs/program-management/release/2026-08-19-production-closure-packet.md`](docs/program-management/release/2026-08-19-production-closure-packet.md) | Pilot release evidence and exact-SHA closure |
 | [`docs/program-management/release/2026-08-19-customer-pilot-operating-envelope.md`](docs/program-management/release/2026-08-19-customer-pilot-operating-envelope.md) | Allowed 3–5 customer operating envelope and stop conditions |
+| [`docs/program-management/release/2026-08-20-open-gate-register.md`](docs/program-management/release/2026-08-20-open-gate-register.md) | Gates that remain action-time, intentionally open, GA-blocking or separate |
+| [`docs/program-management/inventory/2026-08-20-mainline-branch-reconciliation.md`](docs/program-management/inventory/2026-08-20-mainline-branch-reconciliation.md) | Exact main/branch/worktree integration and preservation receipt |
 | [`AGENTS.md`](AGENTS.md) | Operational engineering contract and ship-blocking invariants |
 | [`CLAUDE.md`](CLAUDE.md) | Extended project narrative and tool hierarchy |
 | [`docs/audits/`](docs/audits/) | Security, UX and technical audits; historical verdicts are not current release authority |

@@ -1,7 +1,7 @@
 # Neryth Güncel Durum ve Plan/Rapor Konsolidasyon Raporu
 
 **Rapor tarihi:** 2026-08-19
-**Katalog snapshotı:** `codex/program-closure-20260819` (production descendant closure hattı)
+**Katalog snapshotı:** `main` (2026-08-20 mainline reconciliation; production descendant closure hattı)
 **Canlı production:** `f9d9f84973f433ae81057b396408dce113006d4b`
 **Kapsam:** Ana repo kanonik plan/rapor corpus'u, production kanıtları ve V8/Conductor state; mobile worktree kayıtları katalogda tutulur fakat release hükmü ayrıdır.
 
@@ -11,7 +11,7 @@ Neryth'in web production hattı ilk 3–5 yakından desteklenen müşteri pilotu
 
 AI kapalı değildir. Canlı backend üzerinden müşteri verisi içermeyen gerçek OpenAI smoke çalıştırılmış; `gpt-4o-mini` exact `OK`, `text-embedding-3-small` ise 1536 boyutlu vektör döndürmüştür. SendGrid kullanıcının ödeme yapmama kararı nedeniyle bilinçli olarak ertelenmiştir; ücretli aktivasyon açık görev değildir.
 
-Son monitor receipt'i `2026-08-19T14:36:30Z` tarihinde `f9d9f84…` için `passed` olarak yazılmıştır. `predeploy_20260819_172310` seti owner Mac'te doğrulanıp remote acknowledgement almış; deploy, yeni release'in backup kaynağı olmadığını doğru biçimde ayıran idempotent pull akışıyla tamamlanmıştır. Release/plan otoritesi production descendant `codex/program-closure-20260819` hattında birleştirilmiştir. Operasyon sözleşmeleri son değişiklikle 201/201 PASS, önceki guarded browser/PostgreSQL/AI-RAG kapıları da sıfır fail/skip durumundadır. Hüküm broad/GA değildir: SendGrid kapalı, legal/privacy/DPA her müşteri öncesi ayrıca onaylanmalı ve native mobile ayrıdır.
+Son monitor receipt'i `2026-08-19T14:36:30Z` tarihinde `f9d9f84…` için `passed` olarak yazılmıştır. `predeploy_20260819_172310` seti owner Mac'te doğrulanıp remote acknowledgement almış; deploy, yeni release'in backup kaynağı olmadığını doğru biçimde ayıran idempotent pull akışıyla tamamlanmıştır. Release/plan otoritesi production descendant hatta birleştirilmiş ve 2026-08-20 reconciliation ile `main` kanonik branch yapılmıştır. Operasyon sözleşmeleri son değişiklikle 201/201 PASS, önceki guarded browser/PostgreSQL/AI-RAG kapıları da sıfır fail/skip durumundadır. Hüküm broad/GA değildir: SendGrid kapalı, legal/privacy/DPA her müşteri öncesi ayrıca onaylanmalı ve native mobile ayrıdır.
 
 ## 2. Güncel kanıt tablosu
 
@@ -26,6 +26,7 @@ Son monitor receipt'i `2026-08-19T14:36:30Z` tarihinde `f9d9f84…` için `passe
 | Persistent monitor receipt | `2026-08-19T14:36:30Z`, status `passed`, SHA `f9d9f84…` | PASS |
 | Off-site backup | `predeploy_20260819_172310` encrypted pull, local verification ve remote acknowledgement tamam | PASS |
 | Dokümantasyon branch'i | Production descendant closure branch oluşturuldu; eski dirty tree korunuyor | PASS |
+| Mainline | Eski `main` → closure `0/1365` strict fast-forward; divergent server-switch hattı ayrı tutuldu | PASS |
 | Operasyon sözleşmeleri | Node 22.13 serial 201/201; ops security gate PASS | PASS |
 | Guarded release rehearsal | focused 5/5, full 48/48, isolation 120/120, AI/RAG 38/38; global-zero cleanup | PASS |
 | Release yayını | `f9d9f84…` GitHub ve server remote'a gönderildi, exact SHA deploy edildi | PASS |
@@ -112,6 +113,7 @@ Backend full ve guarded `all` terminal mühendislik kanıtı kapanmıştır; bu 
 2. Fiziksel plan/rapor dizin taşıması yapılmamıştır; merkezi indeks katmanı bağlantı kırma riskini ortadan kaldıran kanonik düzen olarak seçilmiştir.
 3. Mobile release/evidence ayrı worktree'dedir ve bu raporun production-ready hükmüne dahil değildir.
 4. Sentry staging/production iyileştirmeleri opsiyonel olarak ayrıca değerlendirilmelidir; SendGrid ödeme/aktivasyonu kapsam dışıdır.
+5. Availability alarmı backup/release-readiness alarmından ayrılmalıdır; mevcut birleşik heartbeat sağlıklı siteyi stale backup kapısında `down` gösterebilir.
 
 ## 6. Bu çalışmada oluşturulan düzen
 
@@ -129,3 +131,5 @@ Backend full ve guarded `all` terminal mühendislik kanıtı kapanmıştır; bu 
 **Genel release kanıtı:** Broad/GA değildir. Her müşteri onboarding'i öncesi legal/privacy/DPA, tenant/facility smoke, support owner ve güncel backup/monitor receipt kontrolü ayrıca zorunludur.
 **Plan/rapor görünürlüğü:** Bu katalogla tamamlandı.
 **Sıradaki otorite:** [Kalan işler uygulama planı](2026-08-19-remaining-work-plan.md).
+
+**Açık kapı otoritesi:** [2026-08-20 open gate register](release/2026-08-20-open-gate-register.md).

@@ -1,7 +1,7 @@
 # Neryth Plan ve Rapor Merkezi
 
-**Katalog tarihi:** 2026-08-19
-**Kanonik çalışma hattı:** `codex/program-closure-20260819`
+**Katalog tarihi:** 2026-08-20
+**Kanonik çalışma hattı:** `main` (2026-08-20 mainline reconciliation sonrası)
 **Canlı production SHA:** `f9d9f84973f433ae81057b396408dce113006d4b`
 
 Bu dizin, Neryth'in dağınık plan ve raporlarını fiziksel olarak taşımadan tek bir kanonik navigasyon katmanında toplar. Kaynak belgeler yerinde bırakılmıştır; böylece kirli çalışma ağacındaki kullanıcı dosyaları, nested worktree'ler ve tarihsel bağlantılar bozulmaz.
@@ -23,6 +23,8 @@ Bu dizin, Neryth'in dağınık plan ve raporlarını fiziksel olarak taşımadan
 - [Production closure packet](release/2026-08-19-production-closure-packet.md)
 - [Customer pilot operating envelope](release/2026-08-19-customer-pilot-operating-envelope.md)
 - [Customer pilot risk register](release/2026-08-19-risk-register.md)
+- [Açık release kapıları](release/2026-08-20-open-gate-register.md)
+- [Mainline ve branch reconciliation receipt](inventory/2026-08-20-mainline-branch-reconciliation.md)
 
 ## Dosya düzeni
 
@@ -36,14 +38,16 @@ docs/program-management/
 │   ├── CANONICAL_SOURCE_RECEIPT.md
 │   ├── PLAN_DECISION_REGISTRY.md
 │   ├── WORKTREE_REGISTRY.md
-│   └── 2026-08-19-WORKTREE_PRUNE_RECEIPT.md
+│   ├── 2026-08-19-WORKTREE_PRUNE_RECEIPT.md
+│   └── 2026-08-20-mainline-branch-reconciliation.md
 ├── product/
 │   ├── 2026-08-19-provider-and-platform-boundaries.md
 │   └── 2026-08-19-telemetry-scope-decision.md
 ├── release/
 │   ├── 2026-08-19-production-closure-packet.md
 │   ├── 2026-08-19-customer-pilot-operating-envelope.md
-│   └── 2026-08-19-risk-register.md
+│   ├── 2026-08-19-risk-register.md
+│   └── 2026-08-20-open-gate-register.md
 ├── plans/
 │   ├── 01-completed/
 │   ├── 02-in-progress/
