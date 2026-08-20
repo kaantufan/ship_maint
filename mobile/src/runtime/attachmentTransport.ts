@@ -8,20 +8,39 @@ const ALLOWED_UPLOAD_HEADERS = new Set([
   'x-amz-checksum-sha256',
   'x-amz-content-sha256',
 ]);
+const TRANSIENT_UPLOAD_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
+const DEFAULT_UPLOAD_TIMEOUT_MS = 30_000;
+const DEFAULT_UPLOAD_ATTEMPTS = 2;
+
+type AttachmentTransportOptions = {
+  requestTimeoutMs?: number;
+  maxUploadAttempts?: number;
+};
 
 export class HttpAttachmentTransport implements AttachmentTransport {
   constructor(
     private readonly api: Pick<MobileApiClient, 'attachmentInit' | 'attachmentComplete'>,
     private readonly fetcher: typeof fetch = fetch,
-  ) {}
+    private readonly options: AttachmentTransportOptions = {},
+  ) {
+    const timeout = options.requestTimeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS;
+    const attempts = options.maxUploadAttempts ?? DEFAULT_UPLOAD_ATTEMPTS;
+    if (!Number.isInteger(timeout) || timeout < 1 || timeout > 300_000) {
+      throw new Error('ATTACHMENT_UPLOAD_TIMEOUT_INVALID');
+    }
+    if (!Number.isInteger(attempts) || attempts < 1 || attempts > 3) {
+      throw new Error('ATTACHMENT_UPLOAD_RETRY_LIMIT_INVALID');
+    }
+  }
 
-  init(request: MobileAttachmentInitRequest) {
-    return this.api.attachmentInit(request);
+  init(request: MobileAttachmentInitRequest, signal?: AbortSignal) {
+    return this.api.attachmentInit(request, signal);
   }
 
   async uploadPart(
     intent: EphemeralMultipartIntent['parts'][number],
     plaintext: Uint8Array,
+    callerSignal?: AbortSignal,
   ): Promise<string> {
     const url = new URL(intent.url);
     if (url.protocol !== 'https:' || url.username || url.password) throw new Error('ATTACHMENT_UPLOAD_URL_INVALID');
@@ -32,23 +51,63 @@ export class HttpAttachmentTransport implements AttachmentTransport {
       }
       headers.set(name, value);
     }
-    let response: Response;
+    const timeoutMs = this.options.requestTimeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS;
+    const maxAttempts = this.options.maxUploadAttempts ?? DEFAULT_UPLOAD_ATTEMPTS;
+    const deadline = new AbortController();
+    let timedOut = false;
+    const onCallerAbort = () => deadline.abort();
+    if (callerSignal?.aborted) onCallerAbort();
+    else callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      deadline.abort();
+    }, timeoutMs);
+    let onDeadlineAbort: (() => void) | undefined;
+    const aborted = new Promise<never>((_resolve, reject) => {
+      onDeadlineAbort = () => reject(new Error(timedOut ? 'ATTACHMENT_UPLOAD_TIMEOUT' : 'ATTACHMENT_UPLOAD_ABORTED'));
+      if (deadline.signal.aborted) onDeadlineAbort();
+      else deadline.signal.addEventListener('abort', onDeadlineAbort, { once: true });
+    });
     try {
-      response = await this.fetcher(intent.url, {
-        method: 'PUT',
-        headers,
-        body: plaintext as unknown as BodyInit,
-      });
-    } catch {
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        if (deadline.signal.aborted) {
+          throw new Error(timedOut ? 'ATTACHMENT_UPLOAD_TIMEOUT' : 'ATTACHMENT_UPLOAD_ABORTED');
+        }
+        let response: Response;
+        try {
+          response = await Promise.race([
+            this.fetcher(intent.url, {
+              method: 'PUT',
+              headers,
+              body: plaintext as unknown as BodyInit,
+              signal: deadline.signal,
+            }),
+            aborted,
+          ]);
+        } catch (error) {
+          if (deadline.signal.aborted) throw error;
+          if (attempt + 1 < maxAttempts) continue;
+          throw new Error('ATTACHMENT_UPLOAD_TRANSPORT_UNAVAILABLE');
+        }
+        if (!response.ok) {
+          if (TRANSIENT_UPLOAD_STATUSES.has(response.status) && attempt + 1 < maxAttempts) continue;
+          throw new Error(TRANSIENT_UPLOAD_STATUSES.has(response.status)
+            ? 'ATTACHMENT_UPLOAD_TRANSPORT_UNAVAILABLE'
+            : 'ATTACHMENT_UPLOAD_FAILED');
+        }
+        const etag = response.headers.get('ETag')?.trim();
+        if (!etag || etag.length > 1_024 || /[\r\n]/.test(etag)) throw new Error('ATTACHMENT_UPLOAD_ETAG_INVALID');
+        return etag;
+      }
       throw new Error('ATTACHMENT_UPLOAD_TRANSPORT_UNAVAILABLE');
+    } finally {
+      clearTimeout(timer);
+      callerSignal?.removeEventListener('abort', onCallerAbort);
+      if (onDeadlineAbort) deadline.signal.removeEventListener('abort', onDeadlineAbort);
     }
-    if (!response.ok) throw new Error('ATTACHMENT_UPLOAD_FAILED');
-    const etag = response.headers.get('ETag')?.trim();
-    if (!etag || etag.length > 1_024 || /[\r\n]/.test(etag)) throw new Error('ATTACHMENT_UPLOAD_ETAG_INVALID');
-    return etag;
   }
 
-  complete(request: MobileAttachmentCompleteRequest): Promise<unknown> {
-    return this.api.attachmentComplete(request);
+  complete(request: MobileAttachmentCompleteRequest, signal?: AbortSignal): Promise<unknown> {
+    return this.api.attachmentComplete(request, signal);
   }
 }

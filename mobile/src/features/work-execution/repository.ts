@@ -21,9 +21,13 @@ const CachedAssignedWorkSchema = z.object({
   title: z.string().min(1).max(500),
   assetName: z.string().min(1).max(500),
   checklistItems: z.array(ChecklistItemSchema).max(500),
-  meteredPartId: UuidSchema,
-  meterExpectedVersion: z.number().int().min(1).max(2_147_483_647),
+  meteredPartId: UuidSchema.nullable(),
+  meterExpectedVersion: z.number().int().min(1).max(2_147_483_647).nullable(),
   updatedAt: TimestampSchema,
+}).strict().superRefine((value, context) => {
+  if ((value.meteredPartId === null) !== (value.meterExpectedVersion === null)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Meter contract is inconsistent' });
+  }
 });
 
 const EvidenceRecordSchema = z.object({
@@ -54,12 +58,12 @@ const WorkExecutionDraftSchema = z.object({
   assetName: z.string().min(1).max(500),
   checklist: z.array(ChecklistItemSchema.extend({
     answer: z.enum(['YES', 'NO']).nullable(),
-  }).strict()).min(1).max(500),
+  }).strict()).max(500),
   meter: z.object({
     partId: UuidSchema,
     expectedVersion: z.number().int().min(1).max(2_147_483_647),
     value: z.string().max(100),
-  }).strict(),
+  }).strict().nullable(),
   comment: z.string().max(10_000).default(''),
   captureTimeEntry: z.boolean().default(false),
   inventoryConsumptions: z.array(z.object({
@@ -109,8 +113,8 @@ function parseWorkPayload(payloadJson: string): ParsedWorkPayload | null {
           checklistItems: value.checklist.map(({ id, description, expectedCompleted }) => ({
             id, description, expectedCompleted,
           })),
-          meteredPartId: value.meter.partId,
-          meterExpectedVersion: value.meter.expectedVersion,
+          meteredPartId: value.meter?.partId ?? null,
+          meterExpectedVersion: value.meter?.expectedVersion ?? null,
           updatedAt: value.updatedAt,
         },
       };

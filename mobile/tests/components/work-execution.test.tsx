@@ -294,6 +294,36 @@ test('representative work reaches locally saved state within the interaction bud
   expect(view.queryByPlaceholderText(/required note/i)).toBeNull();
 });
 
+test('non-metered work omits irrelevant controls and exposes an accessible completion action', () => {
+  const nonMetered: CachedAssignedWork = {
+    ...work,
+    checklistItems: [],
+    meteredPartId: null,
+    meterExpectedVersion: null,
+  };
+  const initial: WorkExecutionDraft = {
+    ...startForTest(),
+    checklist: [],
+    meter: null,
+    evidence,
+  };
+  const view = render(<WorkExecutionRunner
+    cachedWork={nonMetered}
+    initialDraft={initial}
+    onCaptureCleanupFailure={jest.fn()}
+    onDiscardEvidence={jest.fn()}
+    onDraftChange={jest.fn()}
+    onProtectPhoto={async () => evidence}
+    onQueue={jest.fn()}
+    role="TECHNICIAN"
+  />);
+
+  expect(view.queryByTestId('meter-input')).toBeNull();
+  expect(view.queryByTestId('checklist-row-0')).toBeNull();
+  expect(view.getByTestId('review-completion')).toBeEnabled();
+  expect(view.getByTestId('review-completion').props.accessibilityState).toEqual({ disabled: false, busy: false });
+});
+
 test('normalizes a locale decimal comma before persisting inventory consumption', async () => {
   const inventoryId = '00000000-0000-4000-8000-000000000031';
   const drafts: WorkExecutionDraft[] = [];
@@ -391,7 +421,7 @@ function startForTest(): WorkExecutionDraft {
   return {
     ...work,
     checklist: work.checklistItems.map((item) => ({ ...item, answer: null })) as WorkExecutionDraft['checklist'],
-    meter: { partId: work.meteredPartId, expectedVersion: work.meterExpectedVersion, value: '' },
+    meter: { partId: work.meteredPartId!, expectedVersion: work.meterExpectedVersion!, value: '' },
     comment: '', captureTimeEntry: false, inventoryConsumptions: [], evidence: null,
     startedAt: '2026-08-05T00:00:00.000Z', activeSegmentStartedAt: '2026-08-05T00:00:00.000Z', pausedAt: null, elapsedSeconds: 0, status: 'LOCAL_DRAFT', batchId: null,
     submissionOperationIds: null, submissionBatchIds: null, submissionStage: null, remoteAttachmentId: null,

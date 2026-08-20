@@ -174,7 +174,8 @@
     },
     "review": {
       "title": "Review and submit",
-      "summary": "{{completed}} checklist items complete · meter {{meter}}"
+      "summary": "{{completed}} checklist items complete · meter {{meter}}",
+      "checklistSummary": "{{completed}} checklist items complete"
     },
     "checklist": {
       "item1": "Safety isolation confirmed",

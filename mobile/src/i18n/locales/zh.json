@@ -174,7 +174,8 @@
     },
     "review": {
       "title": "检查并提交",
-      "summary": "已完成 {{completed}} 项 · 仪表 {{meter}}"
+      "summary": "已完成 {{completed}} 项 · 仪表 {{meter}}",
+      "checklistSummary": "已完成 {{completed}} 个检查项"
     },
     "checklist": {
       "item1": "已确认安全隔离",

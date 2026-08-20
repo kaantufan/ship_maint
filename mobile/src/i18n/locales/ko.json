@@ -174,7 +174,8 @@
     },
     "review": {
       "title": "검토 및 제출",
-      "summary": "체크 {{completed}}개 완료 · 계기 {{meter}}"
+      "summary": "체크 {{completed}}개 완료 · 계기 {{meter}}",
+      "checklistSummary": "체크리스트 {{completed}}개 완료"
     },
     "checklist": {
       "item1": "안전 격리 확인",

@@ -174,7 +174,8 @@
     },
     "review": {
       "title": "İncele ve gönder",
-      "summary": "{{completed}} kontrol maddesi tamam · sayaç {{meter}}"
+      "summary": "{{completed}} kontrol maddesi tamam · sayaç {{meter}}",
+      "checklistSummary": "{{completed}} kontrol maddesi tamam"
     },
     "checklist": {
       "item1": "Güvenlik izolasyonu doğrulandı",

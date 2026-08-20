@@ -174,7 +174,8 @@
     },
     "review": {
       "title": "مراجعة وإرسال",
-      "summary": "اكتملت {{completed}} بنود · العداد {{meter}}"
+      "summary": "اكتملت {{completed}} بنود · العداد {{meter}}",
+      "checklistSummary": "اكتمل {{completed}} من عناصر قائمة التحقق"
     },
     "checklist": {
       "item1": "تأكيد عزل السلامة",

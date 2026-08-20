@@ -21,14 +21,14 @@ export type EphemeralMultipartIntent = {
 };
 
 export type AttachmentTransport = {
-  init(request: MobileAttachmentInitRequest): Promise<{
+  init(request: MobileAttachmentInitRequest, signal?: AbortSignal): Promise<{
     descriptor: MobileAttachmentDescriptor;
     multipartIntent: EphemeralMultipartIntent | null;
     initializationStatus: 'READY' | 'PENDING' | 'TERMINAL';
     retryable: boolean;
   }>;
-  uploadPart(intent: EphemeralMultipartIntent['parts'][number], ciphertext: Uint8Array): Promise<string>;
-  complete(request: MobileAttachmentCompleteRequest): Promise<unknown>;
+  uploadPart(intent: EphemeralMultipartIntent['parts'][number], ciphertext: Uint8Array, signal?: AbortSignal): Promise<string>;
+  complete(request: MobileAttachmentCompleteRequest, signal?: AbortSignal): Promise<unknown>;
 };
 
 const AttachmentCompletionReceiptSchema = z.object({
@@ -159,7 +159,7 @@ export function buildEvidenceInitRequest(input: {
   });
 }
 
-export async function uploadSanitizedEvidence(input: {
+type UploadSanitizedEvidenceInput = {
   transport: AttachmentTransport;
   request: MobileAttachmentInitRequest;
   plaintext: Uint8Array;
@@ -169,8 +169,53 @@ export async function uploadSanitizedEvidence(input: {
   waitForPoll?: (attempt: number) => Promise<void>;
   checkpoint?: (name: string) => Promise<void>;
   isRuntimeCurrent: () => boolean;
-}): Promise<AttachmentCompletionReceipt | AvailableAttachmentReceipt> {
+  signal?: AbortSignal;
+  totalTimeoutMs?: number;
+};
+
+const DEFAULT_EVIDENCE_UPLOAD_TIMEOUT_MS = 120_000;
+
+export async function uploadSanitizedEvidence(
+  input: UploadSanitizedEvidenceInput,
+): Promise<AttachmentCompletionReceipt | AvailableAttachmentReceipt> {
+  const timeoutMs = input.totalTimeoutMs ?? DEFAULT_EVIDENCE_UPLOAD_TIMEOUT_MS;
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000) {
+    throw new Error('ATTACHMENT_UPLOAD_TIMEOUT_INVALID');
+  }
+  const deadline = new AbortController();
+  let timedOut = false;
+  const onCallerAbort = () => deadline.abort();
+  if (input.signal?.aborted) onCallerAbort();
+  else input.signal?.addEventListener('abort', onCallerAbort, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    deadline.abort();
+  }, timeoutMs);
+  let onDeadlineAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onDeadlineAbort = () => reject(new Error(timedOut ? 'ATTACHMENT_UPLOAD_TIMEOUT' : 'ATTACHMENT_UPLOAD_ABORTED'));
+    if (deadline.signal.aborted) onDeadlineAbort();
+    else deadline.signal.addEventListener('abort', onDeadlineAbort, { once: true });
+  });
+  try {
+    if (deadline.signal.aborted) return await aborted;
+    return await Promise.race([
+      uploadSanitizedEvidenceWithinDeadline(input, deadline.signal),
+      aborted,
+    ]);
+  } finally {
+    clearTimeout(timer);
+    input.signal?.removeEventListener('abort', onCallerAbort);
+    if (onDeadlineAbort) deadline.signal.removeEventListener('abort', onDeadlineAbort);
+  }
+}
+
+async function uploadSanitizedEvidenceWithinDeadline(
+  input: UploadSanitizedEvidenceInput,
+  deadlineSignal: AbortSignal,
+): Promise<AttachmentCompletionReceipt | AvailableAttachmentReceipt> {
   const assertRuntimeCurrent = () => {
+    if (deadlineSignal.aborted) throw new Error('ATTACHMENT_UPLOAD_ABORTED');
     if (!input.isRuntimeCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
   };
 
@@ -206,7 +251,7 @@ export async function uploadSanitizedEvidence(input: {
     }
   } else {
     assertRuntimeCurrent();
-    const initialized = await input.transport.init(request);
+    const initialized = await input.transport.init(request, deadlineSignal);
     assertRuntimeCurrent();
     const descriptor = MobileAttachmentDescriptorSchema.parse(initialized.descriptor);
     if (descriptor.companyId !== input.evidence.companyId
@@ -231,7 +276,7 @@ export async function uploadSanitizedEvidence(input: {
     const completedParts: { partNumber: number; etag: string }[] = [];
     for (const part of orderedParts) {
       assertRuntimeCurrent();
-      const etag = await input.transport.uploadPart(part, input.plaintext);
+      const etag = await input.transport.uploadPart(part, input.plaintext, deadlineSignal);
       assertRuntimeCurrent();
       completedParts.push({ partNumber: part.partNumber, etag });
     }
@@ -283,7 +328,7 @@ export async function uploadSanitizedEvidence(input: {
       assertRuntimeCurrent();
     });
     assertRuntimeCurrent();
-    const completionResponse = await input.transport.complete(completion);
+    const completionResponse = await input.transport.complete(completion, deadlineSignal);
     assertRuntimeCurrent();
     receipt = parseAttachmentCompletionReceipt(completionResponse);
     if (receipt.attachmentId !== completion.attachmentId) throw new Error('ATTACHMENT_RECEIPT_SCOPE_MISMATCH');

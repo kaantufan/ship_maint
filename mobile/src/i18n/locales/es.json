@@ -174,7 +174,8 @@
     },
     "review": {
       "title": "Revisar y enviar",
-      "summary": "{{completed}} elementos completos · contador {{meter}}"
+      "summary": "{{completed}} elementos completos · contador {{meter}}",
+      "checklistSummary": "{{completed}} elementos de la lista completados"
     },
     "checklist": {
       "item1": "Aislamiento de seguridad confirmado",

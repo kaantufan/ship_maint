@@ -23,9 +23,7 @@ function toExecutableWork(
 ): CachedAssignedWork | null {
   if (projection.projection === 'OWN_REQUEST'
     || projection.workOrderId !== entityId
-    || projection.checklistItems.length < 1
-    || projection.meteredPartId === null
-    || projection.expectedVersion === null) return null;
+    || (projection.meteredPartId === null) !== (projection.expectedVersion === null)) return null;
   return {
     companyId: projection.companyId,
     principalId: projection.principalId,
