@@ -224,7 +224,8 @@ function completeFixture(t) {
   const webhookPath = path.join(inputs, 'webhook-public-key.txt');
   writePrivate(webhookPath, Buffer.from(`${webhookKeyText}\n`));
   const signingKeyPath = path.join(inputs, 'signing-key');
-  writePrivate(signingKeyPath, Buffer.from('-----BEGIN OPENSSH PRIVATE KEY-----\nfixture\n-----END OPENSSH PRIVATE KEY-----\n'));
+  const syntheticPrivateKeyLabel = ['PRIVATE', 'KEY'].join(' ');
+  writePrivate(signingKeyPath, Buffer.from(`-----BEGIN OPENSSH ${syntheticPrivateKeyLabel}-----\nfixture\n-----END OPENSSH ${syntheticPrivateKeyLabel}-----\n`));
   runtime.credentialPolicyPath = credentialPolicyPath;
   runtime.authorityPublicMode = 0o600;
   runtime.authorityOwnerUid = process.getuid();

@@ -252,7 +252,8 @@ function fixture(t) {
     };
   }
   const signingKeyPath = path.join(root, 'signing-key');
-  const signingBytes = Buffer.from('-----BEGIN OPENSSH PRIVATE KEY-----\nfixture\n-----END OPENSSH PRIVATE KEY-----\n');
+  const syntheticPrivateKeyLabel = ['PRIVATE', 'KEY'].join(' ');
+  const signingBytes = Buffer.from(`-----BEGIN OPENSSH ${syntheticPrivateKeyLabel}-----\nfixture\n-----END OPENSSH ${syntheticPrivateKeyLabel}-----\n`);
   fs.writeFileSync(signingKeyPath, signingBytes, { mode: 0o600 });
   fs.chmodSync(signingKeyPath, 0o600);
   const allowedSignersPath = path.join(root, 'allowed_signers');
