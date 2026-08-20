@@ -15,11 +15,11 @@ test('CI grants read-only repository permissions and pins every action and servi
     const uses = [...workflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)(?:\s+#.*)?$/gm)]
         .map((match) => match[1]);
     const allowed = new Set([
-        'actions/checkout@11d5960a326750d5838078e36cf38b85af677262',
-        'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020',
-        'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
+        'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+        'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
+        'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
         'aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25',
-        'grafana/setup-k6-action@70839b2df2ef373adf890a6ce75653774378bffc',
+        'grafana/setup-k6-action@db07bd9765aac508ef18982e52ab937fe633a065',
     ]);
     assert.ok(uses.length >= 10, 'expected the complete CI action inventory');
     for (const action of uses) {
