@@ -30,7 +30,7 @@ The runtime-to-closure delta changes nine documentation files only. No applicati
 ## Verification evidence before publication
 
 - Pull request: `#4` (`codex/mainline-reconciliation-20260820` → `main`).
-- GitHub Actions run `32343805029` was rejected before a runner started because the account payment/spending gate blocked every job. No code, test or setup step ran; this is `BLOCKED_EXTERNAL_BILLING`, not a product-test failure. No payment is authorized to clear it.
+- GitHub Actions run `32345180017` at candidate `d3ad76419c31378fd470a8d861076dbfcda335a4` was rejected before a runner started because the account payment/spending gate blocked every job. The four failed jobs have empty step lists; all downstream jobs were skipped. This is `BLOCKED_EXTERNAL_BILLING`, not a product-test failure. No payment is authorized to clear it.
 - A local Node 22.13 replica applied all 67 migrations to isolated PostgreSQL 16 + pgvector databases and ran the backend suite with coverage: 317 files passed, 20 environment-gated files skipped, 5,389 tests passed, 124 skipped; line coverage 84.63%, branch coverage 80.98%, function coverage 91.19%.
 - Frontend coverage: 145 files and 2,692 tests passed; line coverage 63.07%, branch coverage 79.25%, function coverage 57.88%.
 - Backend deterministic full suite: 316 files passed, 21 environment-gated files skipped, 5,386 tests passed, 126 skipped. Frontend deterministic full suite: 145 files and 2,692 tests passed.
