@@ -76,7 +76,7 @@ function buildCheckpoint() {
   };
 }
 
-function createPreflightHarness() {
+function createPreflightHarness({ offsiteMode = 'b2', ownerEvidence = 'valid' } = {}) {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-server-switch-preflight-'));
   const scripts = path.join(project, 'scripts');
   const bin = path.join(project, 'bin');
@@ -90,6 +90,13 @@ function createPreflightHarness() {
   fs.chmodSync(path.join(scripts, 'server-switch-db-transfer.sh'), 0o700);
   fs.copyFileSync(path.join(root, 'scripts', 'lib', 'load-env-file-without-eval.sh'),
     path.join(scripts, 'lib', 'load-env-file-without-eval.sh'));
+  fs.copyFileSync(path.join(root, 'scripts', 'describe-backup-for-pull.sh'),
+    path.join(scripts, 'describe-backup-for-pull.impl.sh'));
+  fs.chmodSync(path.join(scripts, 'describe-backup-for-pull.impl.sh'), 0o700);
+  writeExecutable(path.join(scripts, 'describe-backup-for-pull.sh'), `#!/bin/sh
+printf 'READ:owner-local-verifier\n' >> "$HARNESS_LOG"
+exec "$(dirname "$0")/describe-backup-for-pull.impl.sh"
+`);
   fs.writeFileSync(path.join(project, 'docker-compose.prod.yml'), 'services: {}\n', { mode: 0o600 });
   fs.writeFileSync(path.join(project, '.env'), [
     'CUTOVER_WRITE_MODE=blocked',
@@ -99,6 +106,7 @@ function createPreflightHarness() {
     'POSTGRES_DB=neryth',
     `BACKUP_SIGNING_FINGERPRINT=${signerFingerprint}`,
     `BACKUP_GPG_RECIPIENT=${recipientFingerprint}`,
+    `BACKUP_OFFSITE_MODE=${offsiteMode}`,
     'B2_REMOTE_NAME=b2-backup',
     'B2_BUCKET=neryth-backup-private',
     'S3_ACCESS_KEY_ID=application-key-id',
@@ -117,6 +125,34 @@ function createPreflightHarness() {
     completed_epoch: 1,
     segment: '0'.repeat(24),
   }), { mode: 0o600 });
+  if (offsiteMode === 'owner-mac-pull' && ownerEvidence !== 'missing') {
+    const dbCipher = path.join(project, 'backups', `db_${setId}.dump.gpg`);
+    const uploadsCipher = path.join(project, 'backups', `uploads_${setId}.tar.gz.gpg`);
+    const manifest = path.join(project, 'backups', `backup_${setId}.manifest.json`);
+    const signature = `${manifest}.asc`;
+    fs.writeFileSync(dbCipher, 'database ciphertext\n', { mode: 0o600 });
+    fs.writeFileSync(uploadsCipher, 'uploads ciphertext\n', { mode: 0o600 });
+    fs.writeFileSync(manifest, '{"version":1}\n', { mode: 0o600 });
+    fs.writeFileSync(signature, 'signature\n', { mode: 0o600 });
+    const manifestSha = require('node:crypto').createHash('sha256')
+      .update(fs.readFileSync(manifest)).digest('hex');
+    fs.writeFileSync(path.join(state, 'last-backup.json'), JSON.stringify({
+      version: 2,
+      set_id: setId,
+      kind: 'predeploy',
+      source_sha: harnessSha,
+      manifest_sha256: manifestSha,
+      signing_fingerprint: signerFingerprint,
+      offsite_committed: false,
+      offsite_provider: ownerEvidence === 'invalid-marker'
+        ? 'caller-supplied-provider'
+        : 'owner-mac-pull-pending',
+    }), { mode: 0o600 });
+    if (ownerEvidence === 'unsafe') {
+      fs.rmSync(dbCipher);
+      fs.symlinkSync('/dev/null', dbCipher);
+    }
+  }
   fs.writeFileSync(path.join(scripts, 'lib', 'backup-manifest.sh'), `
 _backup_manifest_sha256() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -126,6 +162,7 @@ _backup_manifest_sha256() {
   fi
 }
 _backup_manifest_has_exact_secret_key() { return 0; }
+backup_manifest_validate_set_id() { [[ "$1" =~ ^(scheduled|predeploy)_[0-9]{8}_[0-9]{6}$ ]]; }
 resolve_backup_encryption_recipient() { printf '%s\\t%s\\n' '${recipientFingerprint}' '${recipientFingerprint}'; }
 verify_backup_manifest() { return 0; }
 sign_backup_manifest() { return 0; }
@@ -215,6 +252,54 @@ esac
   };
 }
 
+function runAcknowledgementWait(markerValue) {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-owner-ack-wait-'));
+  const state = path.join(project, 'state');
+  const backups = path.join(project, 'backups');
+  const log = path.join(project, 'wait.log');
+  const sleepCommand = path.join(project, 'test-sleep');
+  fs.mkdirSync(state, { mode: 0o700 });
+  fs.mkdirSync(backups, { mode: 0o700 });
+  fs.writeFileSync(path.join(state, 'last-backup.json'), JSON.stringify(markerValue), { mode: 0o600 });
+  writeExecutable(sleepCommand, `#!/bin/sh
+printf 'SLEEP:%s\n' "$1" >> "$ACK_WAIT_LOG"
+`);
+  const waitFunction = source.match(
+    /await_owner_mac_predeploy_acknowledgement\(\) \{[\s\S]*?^\}/m,
+  )?.[0] ?? '';
+  const harnessScript = path.join(project, 'run-wait.sh');
+  writeExecutable(harnessScript, `#!/bin/bash
+set -euo pipefail
+STATE_DIR="$ACK_STATE_DIR"
+PROJECT_DIR="$ACK_PROJECT_DIR"
+EXPECTED_SHA="$ACK_EXPECTED_SHA"
+FINAL_BACKUP_SET_ID="$ACK_SET_ID"
+FINAL_BACKUP_MANIFEST_SHA256="$ACK_MANIFEST_SHA"
+OWNER_MAC_ACK_SLEEP_COMMAND="$ACK_SLEEP_COMMAND"
+require_owner_file() { [ -f "$1" ] && [ ! -L "$1" ]; }
+verify_owner_mac_final_backup_evidence() { printf 'VERIFY\n' >> "$ACK_WAIT_LOG"; }
+${waitFunction}
+await_owner_mac_predeploy_acknowledgement
+`);
+  const result = spawnSync('bash', [harnessScript], {
+    cwd: project,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      ACK_STATE_DIR: state,
+      ACK_PROJECT_DIR: project,
+      ACK_EXPECTED_SHA: harnessSha,
+      ACK_SET_ID: setId,
+      ACK_MANIFEST_SHA: 'd'.repeat(64),
+      ACK_SLEEP_COMMAND: sleepCommand,
+      ACK_WAIT_LOG: log,
+    },
+  });
+  const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [];
+  fs.rmSync(project, { recursive: true, force: true });
+  return { result, calls };
+}
+
 test('database transfer contract freezes source and binds restore to signed exact-SHA evidence', () => {
   for (const expected of [
     'CUTOVER_WRITE_MODE must be blocked', 'CUTOVER_CONTROL_PLANE_COMMISSIONING must be false',
@@ -285,7 +370,65 @@ test('signal handlers terminate destructive execution before later commands run'
   }
 });
 
-test('source dry-run executes the real read-only preflight and emits an attested token', () => {
+test('owner-Mac source capture binds a fixed 15-minute acknowledgement wait to the exact new set', () => {
+  assert.match(source, /^OWNER_MAC_ACK_SLEEP_COMMAND=\/bin\/sleep$/m);
+  const waitFunction = source.match(
+    /await_owner_mac_predeploy_acknowledgement\(\) \{[\s\S]*?^\}/m,
+  )?.[0] ?? '';
+  assert.match(waitFunction, /attempt <= 180/);
+  assert.match(waitFunction, /"\$OWNER_MAC_ACK_SLEEP_COMMAND" 5/);
+  assert.match(waitFunction, /FINAL_BACKUP_SET_ID/);
+  assert.match(waitFunction, /FINAL_BACKUP_MANIFEST_SHA256/);
+  assert.match(waitFunction, /flock/);
+  assert.match(waitFunction, /verify_owner_mac_final_backup_evidence/);
+  assert.doesNotMatch(waitFunction, /\bsleep 5\b/);
+  const verifierFunction = source.match(
+    /verify_owner_mac_final_backup_evidence\(\) \{[\s\S]*?^\}/m,
+  )?.[0] ?? '';
+  assert.match(verifierFunction, /describe-backup-for-pull\.sh/);
+
+  const captureFlow = source.slice(source.indexOf('if [ "$MODE" = capture-source ]; then'));
+  assert.ok(
+    captureFlow.indexOf('await_owner_mac_predeploy_acknowledgement')
+      < captureFlow.indexOf('server-switch-source-${set_id}.json'),
+  );
+  assert.ok(
+    captureFlow.lastIndexOf('verify_owner_mac_final_backup_evidence')
+      < captureFlow.indexOf('server-switch-source-${set_id}.json'),
+  );
+});
+
+test('owner-Mac acknowledgement wait uses the injected test sleep and fails closed on timeout or replacement', () => {
+  const pendingMarker = {
+    version: 2,
+    set_id: setId,
+    kind: 'predeploy',
+    source_sha: harnessSha,
+    manifest_sha256: 'd'.repeat(64),
+    offsite_committed: false,
+    offsite_provider: 'owner-mac-pull-pending',
+  };
+  const timeout = runAcknowledgementWait(pendingMarker);
+  assert.notEqual(timeout.result.status, 0);
+  assert.match(timeout.result.stderr, /Timed out/);
+  assert.equal(timeout.calls.length, 180);
+  assert.ok(timeout.calls.every((call) => call === 'SLEEP:5'));
+
+  const replaced = runAcknowledgementWait({ ...pendingMarker, set_id: 'predeploy_20260805_170001' });
+  assert.notEqual(replaced.result.status, 0);
+  assert.match(replaced.result.stderr, /malformed or replaced/);
+  assert.deepEqual(replaced.calls, []);
+
+  const committed = runAcknowledgementWait({
+    ...pendingMarker,
+    offsite_committed: true,
+    offsite_provider: 'owner-mac-encrypted-pull',
+  });
+  assert.equal(committed.result.status, 0, committed.result.stderr);
+  assert.deepEqual(committed.calls, ['VERIFY']);
+});
+
+test('source dry-run in B2 mode preserves the provider preflight without owner-Mac verification', () => {
   const harness = createPreflightHarness();
   try {
     const result = spawnSync('bash', [harness.script, '--capture-source', '--expected-sha', harnessSha], {
@@ -302,10 +445,61 @@ test('source dry-run executes the real read-only preflight and emits an attested
       assert.match(calls, new RegExp(expected));
     }
     assert.doesNotMatch(calls, /MUTATION:/);
+    assert.doesNotMatch(calls, /owner-local-verifier/);
   } finally {
     harness.cleanup();
   }
 });
+
+test('source dry-run in owner-Mac mode verifies the exact local set without B2 or rclone calls', () => {
+  const harness = createPreflightHarness({ offsiteMode: 'owner-mac-pull' });
+  try {
+    const result = spawnSync('bash', [harness.script, '--capture-source', '--expected-sha', harnessSha], {
+      cwd: harness.project, encoding: 'utf8', env: harness.env,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /READ-ONLY PREFLIGHT PASSED: [a-f0-9]{64}/);
+    const calls = fs.readFileSync(harness.log, 'utf8');
+    assert.match(calls, /READ:owner-local-verifier/);
+    assert.doesNotMatch(calls, /READ:provider|READ:rclone:/);
+    assert.doesNotMatch(calls, /MUTATION:/);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+for (const ownerEvidence of ['missing', 'unsafe', 'invalid-marker']) {
+  test(`source dry-run in owner-Mac mode rejects ${ownerEvidence} local evidence`, () => {
+    const harness = createPreflightHarness({ offsiteMode: 'owner-mac-pull', ownerEvidence });
+    try {
+      const result = spawnSync('bash', [harness.script, '--capture-source', '--expected-sha', harnessSha], {
+        cwd: harness.project, encoding: 'utf8', env: harness.env,
+      });
+      assert.notEqual(result.status, 0);
+      const calls = fs.existsSync(harness.log) ? fs.readFileSync(harness.log, 'utf8') : '';
+      assert.match(calls, /READ:owner-local-verifier/);
+      assert.doesNotMatch(calls, /READ:provider|READ:rclone:|MUTATION:/);
+    } finally {
+      harness.cleanup();
+    }
+  });
+}
+
+for (const offsiteMode of ['local-only', 'unexpected-provider']) {
+  test(`source dry-run fails closed for ${offsiteMode} backup mode`, () => {
+    const harness = createPreflightHarness({ offsiteMode });
+    try {
+      const result = spawnSync('bash', [harness.script, '--capture-source', '--expected-sha', harnessSha], {
+        cwd: harness.project, encoding: 'utf8', env: harness.env,
+      });
+      assert.notEqual(result.status, 0);
+      const calls = fs.existsSync(harness.log) ? fs.readFileSync(harness.log, 'utf8') : '';
+      assert.doesNotMatch(calls, /READ:owner-local-verifier|MUTATION:/);
+    } finally {
+      harness.cleanup();
+    }
+  });
+}
 
 test('source capture refuses control-plane commissioning before runtime inspection', () => {
   const harness = createPreflightHarness();
@@ -351,6 +545,42 @@ test('target dry-run verifies checkpoint, remote availability, and empty target 
       'READ:target-uploads-empty', 'READ:target-redis-empty',
     ]) assert.match(calls, new RegExp(expected));
     assert.doesNotMatch(calls, /MUTATION:/);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('target dry-run in owner-Mac mode requires the exact local restore set without B2 or rclone', () => {
+  const harness = createPreflightHarness({ offsiteMode: 'owner-mac-pull' });
+  try {
+    const marker = JSON.parse(fs.readFileSync(path.join(harness.project, 'state', 'last-backup.json')));
+    const checkpoint = buildCheckpoint();
+    checkpoint.backup_manifest_sha256 = marker.manifest_sha256;
+    fs.writeFileSync(harness.checkpoint, JSON.stringify(checkpoint), { mode: 0o600 });
+    const result = spawnSync('bash', [
+      harness.script, '--restore-target', '--expected-sha', harnessSha,
+      '--checkpoint', harness.checkpoint,
+    ], { cwd: harness.project, encoding: 'utf8', env: harness.env });
+    assert.equal(result.status, 0, result.stderr);
+    const calls = fs.readFileSync(harness.log, 'utf8');
+    assert.doesNotMatch(calls, /READ:provider|READ:rclone:/);
+    assert.match(calls, /READ:target-db-empty/);
+    assert.doesNotMatch(calls, /MUTATION:/);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('target dry-run in owner-Mac mode fails closed when the local restore set is absent', () => {
+  const harness = createPreflightHarness({ offsiteMode: 'owner-mac-pull', ownerEvidence: 'missing' });
+  try {
+    const result = spawnSync('bash', [
+      harness.script, '--restore-target', '--expected-sha', harnessSha,
+      '--checkpoint', harness.checkpoint,
+    ], { cwd: harness.project, encoding: 'utf8', env: harness.env });
+    assert.notEqual(result.status, 0);
+    const calls = fs.existsSync(harness.log) ? fs.readFileSync(harness.log, 'utf8') : '';
+    assert.doesNotMatch(calls, /READ:provider|READ:rclone:|MUTATION:/);
   } finally {
     harness.cleanup();
   }

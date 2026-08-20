@@ -25,6 +25,9 @@ SOURCE_SCHEMA_PREFLIGHT=""
 DOCKER_AUTHORITY_PREFLIGHT=""
 DOCKER_AUTHORITY_ENV_BOUND=false
 NERYTH_DOCKER_HOST='unix:///var/run/docker.sock'
+OWNER_MAC_ACK_SLEEP_COMMAND=/bin/sleep
+FINAL_BACKUP_SET_ID=""
+FINAL_BACKUP_MANIFEST_SHA256=""
 # Authorization must arrive in the invoking process. A stale value persisted in
 # production .env is deliberately ignored as an action-time approval.
 ACTION_TIME_APPROVAL="${SERVER_SWITCH_DB_TRANSFER_APPROVAL:-}"
@@ -117,7 +120,7 @@ require_repository_and_owner_state() {
 
 load_owner_environment() {
     load_env_file_without_eval "${PROJECT_DIR}/.env" \
-        'STATE_DIR NERYTH_STATE_DIR MODE EXPECTED_SHA CHECKPOINT APPLY RESTORE_STARTED RESTORE_COMPLETE SOURCE_CAPTURE_STARTED SOURCE_CAPTURE_COMPLETE DB_TEMP UPLOADS_TEMP SOURCE_SCHEMA_PREFLIGHT ACTION_TIME_APPROVAL SERVER_SWITCH_DB_TRANSFER_APPROVAL DOCKER_AUTHORITY_PREFLIGHT DOCKER_AUTHORITY_ENV_BOUND NERYTH_DOCKER_HOST approved_preflight_digest PREFLIGHT_INPUT_DIGEST PROTECTED_MEDIA_PREFLIGHT_SHA256 required_approval set_id'
+        'STATE_DIR NERYTH_STATE_DIR MODE EXPECTED_SHA CHECKPOINT APPLY RESTORE_STARTED RESTORE_COMPLETE SOURCE_CAPTURE_STARTED SOURCE_CAPTURE_COMPLETE DB_TEMP UPLOADS_TEMP SOURCE_SCHEMA_PREFLIGHT ACTION_TIME_APPROVAL SERVER_SWITCH_DB_TRANSFER_APPROVAL DOCKER_AUTHORITY_PREFLIGHT DOCKER_AUTHORITY_ENV_BOUND NERYTH_DOCKER_HOST OWNER_MAC_ACK_SLEEP_COMMAND FINAL_BACKUP_SET_ID FINAL_BACKUP_MANIFEST_SHA256 approved_preflight_digest PREFLIGHT_INPUT_DIGEST PROTECTED_MEDIA_PREFLIGHT_SHA256 required_approval set_id'
     if [ "$DOCKER_AUTHORITY_ENV_BOUND" = false ]; then
         if [ -n "${DOCKER_HOST:-}" ] || [ -n "${DOCKER_CONTEXT:-}" ] || [ -n "${DOCKER_CONFIG:-}" ]; then
             echo "Ambient Docker routing variables are forbidden for server switch." >&2
@@ -144,12 +147,20 @@ load_owner_environment() {
         return 1
     }
     local required
-    for required in curl docker git gpg jq rclone tar; do
+    for required in curl docker git gpg jq tar; do
         command -v "$required" >/dev/null 2>&1 || {
             echo "${required} is required." >&2
             return 1
         }
     done
+    if [ "${BACKUP_OFFSITE_MODE:-}" = b2 ] && ! command -v rclone >/dev/null 2>&1; then
+        echo "rclone is required." >&2
+        return 1
+    fi
+    [ -x "$OWNER_MAC_ACK_SLEEP_COMMAND" ] || {
+        echo "The fixed owner-Mac acknowledgement sleep command is unavailable." >&2
+        return 1
+    }
     if ! command -v sha256sum >/dev/null 2>&1 \
         && ! command -v shasum >/dev/null 2>&1; then
         echo "sha256sum or shasum is required." >&2
@@ -826,13 +837,173 @@ validate_backup_signer_and_wal() {
 }
 
 run_storage_read_only_preflight() {
-    # backup.sh --verify-provider is the shared read-only B2 policy/key-scope
-    # boundary. It must never upload, delete, or mutate provider configuration.
-    "${SCRIPT_DIR}/backup.sh" --verify-provider >/dev/null
+    case "${BACKUP_OFFSITE_MODE:-}" in
+        b2)
+            # backup.sh --verify-provider is the shared read-only B2
+            # policy/key-scope boundary. It must never mutate provider state.
+            "${SCRIPT_DIR}/backup.sh" --verify-provider >/dev/null
+            ;;
+        owner-mac-pull)
+            if [ "$MODE" = capture-source ]; then
+                # This verifier binds the marker to the signed manifest and
+                # both encrypted artifacts without consulting a provider.
+                "${SCRIPT_DIR}/describe-backup-for-pull.sh" >/dev/null
+            fi
+            # Target restore validates the exact local set against the signed
+            # source checkpoint after its identity has been established.
+            ;;
+        local-only|"")
+            echo "Database transfer requires b2 or owner-mac-pull off-site mode." >&2
+            return 1
+            ;;
+        *)
+            echo "Unknown database-transfer backup off-site mode." >&2
+            return 1
+            ;;
+    esac
     docker compose -f "$COMPOSE_FILE" run --rm --no-deps --entrypoint node backend -e '
       const { validateStorageStartup } = require("./dist/config/storage");
       validateStorageStartup(process.env);
     ' >/dev/null
+}
+
+capture_final_backup_identity() {
+    local marker normalized_signing_fingerprint
+    marker="${STATE_DIR}/last-backup.json"
+    normalized_signing_fingerprint=$(printf '%s' "$BACKUP_SIGNING_FINGERPRINT" | tr '[:lower:]' '[:upper:]')
+    require_owner_file "$marker" || {
+        echo "Final backup marker must be an owner-only regular file." >&2
+        return 1
+    }
+    case "${BACKUP_OFFSITE_MODE:-}" in
+        b2)
+            jq -e --arg sha "$EXPECTED_SHA" --arg signingFingerprint "$normalized_signing_fingerprint" '
+              .version == 2 and .kind == "predeploy" and .source_sha == $sha
+              and .signing_fingerprint == $signingFingerprint
+              and .offsite_committed == true and .offsite_provider == "b2"
+              and (.set_id | test("^predeploy_[0-9]{8}_[0-9]{6}$"))
+              and (.manifest_sha256 | test("^[a-f0-9]{64}$"))' "$marker" >/dev/null || {
+                echo "Final B2 source backup marker is invalid or uncommitted." >&2
+                return 1
+            }
+            ;;
+        owner-mac-pull)
+            jq -e --arg sha "$EXPECTED_SHA" --arg signingFingerprint "$normalized_signing_fingerprint" '
+              .version == 2 and .kind == "predeploy" and .source_sha == $sha
+              and .signing_fingerprint == $signingFingerprint
+              and ((.offsite_committed == false and .offsite_provider == "owner-mac-pull-pending")
+                or (.offsite_committed == true and .offsite_provider == "owner-mac-encrypted-pull"))
+              and (.set_id | test("^predeploy_[0-9]{8}_[0-9]{6}$"))
+              and (.manifest_sha256 | test("^[a-f0-9]{64}$"))' "$marker" >/dev/null || {
+                echo "Final owner-Mac source backup marker is invalid." >&2
+                return 1
+            }
+            ;;
+        *)
+            echo "Final source backup mode is not approved." >&2
+            return 1
+            ;;
+    esac
+    FINAL_BACKUP_SET_ID=$(jq -er '.set_id' "$marker")
+    FINAL_BACKUP_MANIFEST_SHA256=$(jq -er '.manifest_sha256' "$marker")
+}
+
+verify_owner_mac_final_backup_evidence() {
+    local marker marker_sha_before marker_sha_after evidence normalized_signing_fingerprint
+    local manifest signature
+    marker="${STATE_DIR}/last-backup.json"
+    normalized_signing_fingerprint=$(printf '%s' "$BACKUP_SIGNING_FINGERPRINT" | tr '[:lower:]' '[:upper:]')
+    require_owner_file "$marker" || {
+        echo "Owner-Mac acknowledgement marker is missing or unsafe." >&2
+        return 1
+    }
+    marker_sha_before=$(_backup_manifest_sha256 "$marker")
+    jq -e \
+        --arg sha "$EXPECTED_SHA" \
+        --arg setId "$FINAL_BACKUP_SET_ID" \
+        --arg manifestSha "$FINAL_BACKUP_MANIFEST_SHA256" \
+        --arg signingFingerprint "$normalized_signing_fingerprint" '
+          .version == 2 and .kind == "predeploy" and .source_sha == $sha
+          and .set_id == $setId and .manifest_sha256 == $manifestSha
+          and .signing_fingerprint == $signingFingerprint
+          and .offsite_committed == true
+          and .offsite_provider == "owner-mac-encrypted-pull"' "$marker" >/dev/null || {
+            echo "Owner-Mac acknowledgement does not bind the exact final backup set." >&2
+            return 1
+        }
+    evidence=$("${SCRIPT_DIR}/describe-backup-for-pull.sh") || {
+        echo "Owner-Mac acknowledgement local-set verification failed." >&2
+        return 1
+    }
+    marker_sha_after=$(_backup_manifest_sha256 "$marker")
+    [ "$marker_sha_before" = "$marker_sha_after" ] || {
+        echo "Owner-Mac acknowledgement marker changed during verification." >&2
+        return 1
+    }
+    jq -e \
+        --arg sha "$EXPECTED_SHA" \
+        --arg setId "$FINAL_BACKUP_SET_ID" \
+        --arg manifestSha "$FINAL_BACKUP_MANIFEST_SHA256" \
+        --arg signingFingerprint "$normalized_signing_fingerprint" '
+          .version == 2 and .source_sha == $sha and .set_id == $setId
+          and .manifest_sha256 == $manifestSha
+          and .signing_fingerprint == $signingFingerprint
+          and .offsite_committed == true
+          and .offsite_provider == "owner-mac-encrypted-pull"' <<< "$evidence" >/dev/null || {
+            echo "Owner-Mac verifier returned mismatched evidence." >&2
+            return 1
+        }
+    manifest="${PROJECT_DIR}/backups/backup_${FINAL_BACKUP_SET_ID}.manifest.json"
+    signature="${manifest}.asc"
+    [ "$(_backup_manifest_sha256 "$manifest")" = "$FINAL_BACKUP_MANIFEST_SHA256" ] || {
+        echo "Owner-Mac verified manifest changed before checkpoint publication." >&2
+        return 1
+    }
+    verify_exact_signature "$manifest" "$signature" || {
+        echo "Owner-Mac verified backup signature is invalid." >&2
+        return 1
+    }
+}
+
+await_owner_mac_predeploy_acknowledgement() {
+    local marker attempt
+    marker="${STATE_DIR}/last-backup.json"
+    echo "Waiting up to 15 minutes for the exact encrypted source set to be acknowledged on the owner Mac..."
+    for ((attempt = 1; attempt <= 180; attempt += 1)); do
+        require_owner_file "$marker" || {
+            echo "Owner-Mac acknowledgement marker disappeared or became unsafe." >&2
+            return 1
+        }
+        if jq -e \
+            --arg sha "$EXPECTED_SHA" \
+            --arg setId "$FINAL_BACKUP_SET_ID" \
+            --arg manifestSha "$FINAL_BACKUP_MANIFEST_SHA256" '
+              .version == 2 and .kind == "predeploy" and .source_sha == $sha
+              and .set_id == $setId and .manifest_sha256 == $manifestSha
+              and .offsite_committed == true
+              and .offsite_provider == "owner-mac-encrypted-pull"' "$marker" >/dev/null 2>&1; then
+            # The acknowledgement writer and all backup writers share this
+            # lock. Keep it through checkpoint publication to fence TOCTOU.
+            exec 7>"${PROJECT_DIR}/backups/.backup.lock"
+            flock 7
+            verify_owner_mac_final_backup_evidence
+            return
+        fi
+        jq -e \
+            --arg sha "$EXPECTED_SHA" \
+            --arg setId "$FINAL_BACKUP_SET_ID" \
+            --arg manifestSha "$FINAL_BACKUP_MANIFEST_SHA256" '
+              .version == 2 and .kind == "predeploy" and .source_sha == $sha
+              and .set_id == $setId and .manifest_sha256 == $manifestSha
+              and .offsite_committed == false
+              and .offsite_provider == "owner-mac-pull-pending"' "$marker" >/dev/null 2>&1 || {
+                echo "Owner-Mac acknowledgement marker was malformed or replaced." >&2
+                return 1
+            }
+        "$OWNER_MAC_ACK_SLEEP_COMMAND" 5
+    done
+    echo "Timed out before the owner Mac acknowledged the exact final source backup." >&2
+    return 1
 }
 
 run_protected_media_read_only_preflight() {
@@ -940,6 +1111,10 @@ require_restore_set_available_read_only() {
     fi
     if [ "$local_count" -ne 0 ]; then
         echo "Partial local restore set requires operator review." >&2
+        return 1
+    fi
+    if [ "${BACKUP_OFFSITE_MODE:-}" = owner-mac-pull ]; then
+        echo "Owner-Mac restore requires the exact encrypted set to be present locally." >&2
         return 1
     fi
 
@@ -1076,7 +1251,26 @@ if [ "$MODE" = capture-source ]; then
     before_state=$(query_database_state)
     validate_database_state <<< "$before_state" || { echo "Source database state is invalid." >&2; exit 1; }
 
-    BACKUP_KIND=predeploy "${SCRIPT_DIR}/backup.sh"
+    previous_backup_marker_sha=""
+    marker="${STATE_DIR}/last-backup.json"
+    if [ -e "$marker" ] || [ -L "$marker" ]; then
+        require_owner_file "$marker" || {
+            echo "Existing final-backup marker is unsafe." >&2
+            exit 1
+        }
+        previous_backup_marker_sha=$(_backup_manifest_sha256 "$marker")
+    fi
+    BACKUP_KIND=predeploy BACKUP_SOURCE_RELEASE_SHA="$EXPECTED_SHA" "${SCRIPT_DIR}/backup.sh"
+    capture_final_backup_identity
+    current_backup_marker_sha=$(_backup_manifest_sha256 "$marker")
+    if [ -n "$previous_backup_marker_sha" ] \
+        && [ "$previous_backup_marker_sha" = "$current_backup_marker_sha" ]; then
+        echo "Final backup did not publish a new exact-set marker." >&2
+        exit 1
+    fi
+    if [ "${BACKUP_OFFSITE_MODE:-}" = owner-mac-pull ]; then
+        await_owner_mac_predeploy_acknowledgement
+    fi
 
     require_zero_app_sessions
     after_state=$(query_database_state)
@@ -1091,11 +1285,8 @@ if [ "$MODE" = capture-source ]; then
         exit 1
     fi
     "${SCRIPT_DIR}/wal-archive.sh" --archive
-    marker="${STATE_DIR}/last-backup.json"
-    set_id=$(jq -er '.set_id | select(test("^predeploy_[0-9]{8}_[0-9]{6}$"))' "$marker")
-    offsite=$(jq -er '.offsite_committed' "$marker")
-    manifest_hash=$(jq -er '.manifest_sha256 | select(test("^[a-f0-9]{64}$"))' "$marker")
-    [ "$offsite" = true ] || { echo "Final source backup was not committed off-site." >&2; exit 1; }
+    set_id="$FINAL_BACKUP_SET_ID"
+    manifest_hash="$FINAL_BACKUP_MANIFEST_SHA256"
     manifest="${PROJECT_DIR}/backups/backup_${set_id}.manifest.json"
     signature="${manifest}.asc"
     [ "$(_backup_manifest_sha256 "$manifest")" = "$manifest_hash" ] || {
@@ -1103,6 +1294,12 @@ if [ "$MODE" = capture-source ]; then
         exit 1
     }
     verify_exact_signature "$manifest" "$signature" || { echo "Final backup signature is invalid." >&2; exit 1; }
+    if [ "${BACKUP_OFFSITE_MODE:-}" = owner-mac-pull ]; then
+        # Revalidate marker, signature, manifest, and both ciphertext hashes
+        # while the shared backup lock is still held, immediately before the
+        # signed checkpoint is published.
+        verify_owner_mac_final_backup_evidence
+    fi
     assert_docker_authority_unchanged
 
     checkpoint="${STATE_DIR}/server-switch-source-${set_id}.json"
