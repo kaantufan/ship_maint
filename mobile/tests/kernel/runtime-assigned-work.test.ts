@@ -155,6 +155,26 @@ describe('assigned-work production projection cache', () => {
     expect(JSON.stringify(database.cachedPayload)).not.toContain(ids.changeId);
   });
 
+  it('caches an executable assigned work order with no checklist or meter requirement', async () => {
+    const database = new AssignedWorkDatabase();
+    const outcome = await applyAssignedWorkPage({
+      database,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      facilityId: ids.facilityId,
+      authzVersion: 9,
+      page: page({ checklistItems: [], meteredPartId: null, expectedVersion: null }),
+    });
+
+    expect(outcome).toEqual({ cached: 1, unavailable: 0, nextCursor: 'opaque-next-cursor' });
+    expect(database.cachedPayload).toMatchObject({
+      workOrderId: ids.workOrderId,
+      checklistItems: [],
+      meteredPartId: null,
+      meterExpectedVersion: null,
+    });
+  });
+
   it('never overwrites an active local draft while reconciling the fresh server snapshot', async () => {
     const database = new AssignedWorkDatabase();
     await applyAssignedWorkPage({

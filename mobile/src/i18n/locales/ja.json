@@ -174,7 +174,8 @@
     },
     "review": {
       "title": "確認して送信",
-      "summary": "チェック{{completed}}件完了・メーター{{meter}}"
+      "summary": "チェック{{completed}}件完了・メーター{{meter}}",
+      "checklistSummary": "チェックリスト{{completed}}項目完了"
     },
     "checklist": {
       "item1": "安全隔離を確認",

@@ -29,7 +29,7 @@ export type WorkExecutionDraft = {
     expectedCompleted: boolean;
     answer: ChecklistAnswer;
   }[];
-  meter: { partId: string; expectedVersion: number; value: string };
+  meter: { partId: string; expectedVersion: number; value: string } | null;
   comment: string;
   captureTimeEntry: boolean;
   inventoryConsumptions: readonly {
@@ -58,8 +58,8 @@ export type CachedAssignedWork = Pick<
   'companyId' | 'principalId' | 'facilityId' | 'localId' | 'workOrderId' | 'baseVersion' | 'title' | 'assetName'
 > & {
   checklistItems: readonly { id: string; description: string; expectedCompleted: boolean }[];
-  meteredPartId: string;
-  meterExpectedVersion: number;
+  meteredPartId: string | null;
+  meterExpectedVersion: number | null;
   updatedAt: string;
 };
 
@@ -70,10 +70,15 @@ export function canExecuteAssignedWork(role: WorkExecutionRole): boolean {
 }
 
 export function startDraft(work: CachedAssignedWork, now: string): WorkExecutionDraft {
+  if ((work.meteredPartId === null) !== (work.meterExpectedVersion === null)) {
+    throw new Error('WORK_METER_CONTRACT_INVALID');
+  }
   return {
     ...work,
     checklist: work.checklistItems.map((item) => ({ ...item, answer: null })),
-    meter: { partId: work.meteredPartId, expectedVersion: work.meterExpectedVersion, value: '' },
+    meter: work.meteredPartId && work.meterExpectedVersion !== null
+      ? { partId: work.meteredPartId, expectedVersion: work.meterExpectedVersion, value: '' }
+      : null,
     comment: '',
     captureTimeEntry: false,
     inventoryConsumptions: [],
@@ -115,9 +120,11 @@ export function activeElapsedSecondsAt(draft: WorkExecutionDraft, now: string): 
 
 export function validateCompletionDraft(draft: WorkExecutionDraft): void {
   if (!draft.checklist.every((item) => item.answer !== null)) throw new Error('CHECKLIST_INCOMPLETE');
-  if (!/^\d+(?:[.,]\d{1,3})?$/.test(draft.meter.value)) throw new Error('MEASUREMENT_INVALID');
-  const value = Number(draft.meter.value.replace(',', '.'));
-  if (!Number.isFinite(value) || value < 0) throw new Error('MEASUREMENT_INVALID');
+  if (draft.meter) {
+    if (!/^\d+(?:[.,]\d{1,3})?$/.test(draft.meter.value)) throw new Error('MEASUREMENT_INVALID');
+    const value = Number(draft.meter.value.replace(',', '.'));
+    if (!Number.isFinite(value) || value < 0) throw new Error('MEASUREMENT_INVALID');
+  }
   if (!draft.evidence || draft.evidence.state !== 'READY') throw new Error('EVIDENCE_REQUIRED');
   if (draft.comment.trim().length > 10_000) throw new Error('COMMENT_INVALID');
   if (draft.inventoryConsumptions.length > 50

@@ -390,7 +390,7 @@ describe('production mobile runtime cold start', () => {
     });
   });
 
-  it('deactivates A before publishing B refresh credentials so an offline cold start cannot open A', async () => {
+  it('keeps A active during B authentication and publishes the verified B identity together', async () => {
     const slotA = '10000000-0000-4000-8000-000000000001';
     const companyB = '00000000-0000-4000-8000-000000000101';
     const principalB = '00000000-0000-4000-8000-000000000102';
@@ -437,7 +437,11 @@ describe('production mobile runtime cold start', () => {
     const onlineB = new ProductionMobileRuntime({
       ...fixture.dependencies,
       authGateway: {
-        discoverWorkspace: async () => ({ workspaceToken: 'workspace-b', expiresInSeconds: 60, next: 'CHALLENGE' }),
+        discoverWorkspace: async () => {
+          expect(JSON.parse(secrets.get('neryth.active-vault-slot.v1')!).slot).toBe(slotA);
+          expect(secrets.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-a');
+          return { workspaceToken: 'workspace-b', expiresInSeconds: 60, next: 'CHALLENGE' };
+        },
         challenge: async () => ({ challenge: 'challenge-b', challengeToken: 'challenge-token-b', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
         login: async () => loginB,
         me: async () => meB,
@@ -463,33 +467,58 @@ describe('production mobile runtime cold start', () => {
     expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
   });
 
-  it('deactivates A before the first B network exchange so process death mid-sign-in cannot reopen A offline', async () => {
+  it('preserves the current vault, session, refresh token and locator when a new login fails', async () => {
     const slotA = '10000000-0000-4000-8000-000000000001';
     const secrets = new Map([
       [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-a'],
       ['neryth.active-vault-slot.v1', JSON.stringify({ version: 1, slot: slotA, slots: [slotA] })],
     ]);
     const fixture = dependencies({ secrets });
+    const existingSession = {
+      currentAccessToken: () => 'access-a',
+      refresh: jest.fn(async () => 'access-a-refreshed'),
+    };
+    const existingVault = {
+      database: {} as SqlDatabase,
+      databaseName: 'neryth-slot-a.db',
+      vaultId: slotA,
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      lock: jest.fn(async () => undefined),
+    };
     const interrupted = new ProductionMobileRuntime({
       ...fixture.dependencies,
       authGateway: {
         discoverWorkspace: async () => { throw new Error('SIMULATED_PROCESS_DEATH'); },
       } as never,
     });
+    Object.assign(interrupted as unknown as Record<string, unknown>, {
+      snapshot: {
+        ...interrupted.getSnapshot(),
+        phase: 'READY',
+        principal: me.principal,
+        activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+      },
+      session: existingSession,
+      vault: existingVault,
+      bootstrap,
+    });
     await interrupted.signIn({ workspace: 'company-b', identifier: 'tech-b@example.com', password: 'secret' });
     expect(JSON.parse(secrets.get('neryth.active-vault-slot.v1')!)).toEqual({
       version: 1,
-      slot: null,
+      slot: slotA,
       slots: [slotA],
     });
-
-    const coldStart = new ProductionMobileRuntime({
-      ...fixture.dependencies,
-      authGateway: { refresh: async () => { throw new MobileTransportError(); } } as never,
+    expect(secrets.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-a');
+    expect(interrupted.getSnapshot()).toMatchObject({
+      phase: 'READY',
+      principal: { companyId: ids.companyId, principalId: ids.principalId },
+      activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+      errorCode: 'SIMULATED_PROCESS_DEATH',
     });
-    await coldStart.start();
-    expect(coldStart.getSnapshot().phase).toBe('SIGNED_OUT');
-    expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+    const runtimeState = interrupted as unknown as { session: unknown; vault: unknown };
+    expect(runtimeState.session).toBe(existingSession);
+    expect(runtimeState.vault).toBe(existingVault);
+    expect(existingVault.lock).not.toHaveBeenCalled();
   });
 
   it.each([
