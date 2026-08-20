@@ -4,7 +4,14 @@ import express, { type Response } from 'express';
 import { createMockReq, createMockRes, createMockNext, createMockUser } from '../__tests__/helpers';
 
 // Use vi.hoisted so mock objects are available in vi.mock factories
-const { mockPrisma, mockPublish, mockOnRemote, capturedCallback } = vi.hoisted(() => {
+const {
+    mockPrisma,
+    mockPublish,
+    mockOnRemote,
+    mockRedisIsRevokedToken,
+    mockLogger,
+    capturedCallback,
+} = vi.hoisted(() => {
     // capturedCallback is set the first time onRemoteInvalidation is called (at
     // auth.ts module-load time) and survives vi.clearAllMocks() because it is a
     // plain variable, not a mock call record.
@@ -23,6 +30,13 @@ const { mockPrisma, mockPublish, mockOnRemote, capturedCallback } = vi.hoisted((
             partAssignment: { findUnique: vi.fn() },
         },
         mockPublish: vi.fn().mockResolvedValue(true),
+        mockRedisIsRevokedToken: vi.fn().mockResolvedValue(false),
+        mockLogger: {
+            info: vi.fn(),
+            warn: vi.fn(),
+            error: vi.fn(),
+            debug: vi.fn(),
+        },
         mockOnRemote: mockOnRemoteFn,
         capturedCallback: { get current() { return _captured; } },
     };
@@ -39,6 +53,8 @@ vi.mock('../config/database', () => ({
     prisma: mockPrisma,
 }));
 
+vi.mock('../config/logger', () => ({ default: mockLogger }));
+
 vi.mock('../config/tenantPrisma', () => ({
     getTenantPrisma: vi.fn(() => mockPrisma),
 }));
@@ -48,8 +64,16 @@ vi.mock('../services/cacheInvalidator', () => ({
     publishUserCacheInvalidation: mockPublish,
     onRemoteInvalidation: mockOnRemote,
     // authService now imports these for Redis-backed token revocation (#13).
-    redisIsRevokedToken: vi.fn().mockResolvedValue(false),
+    redisIsRevokedToken: mockRedisIsRevokedToken,
     redisSetRevokedToken: vi.fn().mockResolvedValue(undefined),
+    RevocationStoreUnavailableError: class RevocationStoreUnavailableError extends Error {
+        readonly code = 'REVOCATION_STORE_UNAVAILABLE';
+
+        constructor() {
+            super('Redis revocation store unavailable');
+            this.name = 'RevocationStoreUnavailableError';
+        }
+    },
 }));
 
 // Now import the module under test
@@ -63,6 +87,7 @@ import {
     _clearUserCacheForTesting,
     invalidateUserCache,
 } from './auth';
+import { RevocationStoreUnavailableError } from '../services/cacheInvalidator';
 import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
 
 function expressResponse(response: ReturnType<typeof createMockRes>): Response {
@@ -173,6 +198,60 @@ describe('authenticate middleware', () => {
         await authenticate(req, res as never, next);
 
         expect(next).toHaveBeenCalled();
+    });
+
+    it('fails closed with a canonical 503 when access-token revocation is unavailable', async () => {
+        const current = buildAuthDbUser();
+        const token = signUserToken(current);
+        mockRedisIsRevokedToken.mockRejectedValueOnce(new RevocationStoreUnavailableError());
+        const req = createMockReq({
+            headers: { authorization: `Bearer ${token}` },
+            cookies: {},
+            requestId: 'request-redis-outage',
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        await authenticate(req, res as never, next);
+
+        expect(res.statusCode).toBe(503);
+        expect(res.body).toEqual({
+            success: false,
+            error: {
+                code: 'AUTHORIZATION_UNAVAILABLE',
+                message: 'Authentication is temporarily unavailable',
+            },
+        });
+        expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
+        expect(next).not.toHaveBeenCalled();
+        expect(mockLogger.warn).toHaveBeenCalledWith(
+            'Authentication denied because access-token revocation is unavailable',
+            {
+                requestId: 'request-redis-outage',
+                code: 'REVOCATION_STORE_UNAVAILABLE',
+            },
+        );
+        expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain(token);
+        expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain(current.companyId);
+    });
+
+    it('rejects a known revoked access token before loading tenant data', async () => {
+        const current = buildAuthDbUser();
+        const token = signUserToken(current);
+        mockRedisIsRevokedToken.mockResolvedValueOnce(true);
+        const req = createMockReq({
+            headers: { authorization: `Bearer ${token}` },
+            cookies: {},
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        await authenticate(req, res as never, next);
+
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error.code).toBe('TOKEN_REVOKED');
+        expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
+        expect(next).not.toHaveBeenCalled();
     });
 
     it('accepts a pre-epoch token only while the user remains at the initial security version', async () => {

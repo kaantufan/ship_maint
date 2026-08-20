@@ -126,16 +126,16 @@ export interface PendingWorkspaceSelection {
 
 interface AuthState {
     token: string | null;
+    /** @deprecated Compatibility sentinel. Browser refresh credentials are HttpOnly-cookie only. */
     refreshToken: string | null;
     user: User | null;
     isAuthenticated: boolean;
     sessionEpoch: number;
     pendingWorkspaceSelection: PendingWorkspaceSelection | null;
-    login: (accessToken: string, refreshToken: string, user: User) => void;
-    setTokens: (accessToken: string, refreshToken: string) => void;
+    login: (accessToken: string, userOrLegacyRefresh: unknown, legacyUser?: User) => void;
+    setTokens: (accessToken: string, legacyRefreshToken?: unknown) => void;
     applyHydratedSession: (
         accessToken: string,
-        refreshToken: string,
         user: User,
         expectedEpoch: number,
     ) => boolean;
@@ -268,14 +268,18 @@ export const useAuthStore = create<AuthState>()(
             sessionEpoch: 0,
             pendingWorkspaceSelection: null,
 
-            login: (accessToken, refreshToken, user) => {
+            login: (accessToken, userOrLegacyRefresh, legacyUser) => {
+                // Transitional three-argument callers may still pass the old
+                // refresh value, but it is intentionally ignored and never
+                // enters application state. New callers pass (access, user).
+                const user = legacyUser ?? userOrLegacyRefresh as User;
                 // Login can replace an existing principal without a full page
                 // reload. Purge the previous tenant before exposing the next one.
                 resetSessionScopedClientState();
                 hydratePrincipalScopedClientState(principalForUser(user));
                 set((state) => ({
                     token: accessToken,
-                    refreshToken,
+                    refreshToken: null,
                     user,
                     isAuthenticated: true,
                     pendingWorkspaceSelection: null,
@@ -284,11 +288,11 @@ export const useAuthStore = create<AuthState>()(
                 publishCurrentPrincipal(user);
             },
 
-            setTokens: (accessToken, refreshToken) => {
-                set({ token: accessToken, refreshToken });
+            setTokens: (accessToken, _legacyRefreshToken) => {
+                set({ token: accessToken, refreshToken: null });
             },
 
-            applyHydratedSession: (accessToken, refreshToken, user, expectedEpoch) => {
+            applyHydratedSession: (accessToken, user, expectedEpoch) => {
                 const current = get();
                 if (
                     current.sessionEpoch !== expectedEpoch
@@ -312,7 +316,7 @@ export const useAuthStore = create<AuthState>()(
                 }
                 set((state) => ({
                     token: accessToken,
-                    refreshToken,
+                    refreshToken: null,
                     user,
                     isAuthenticated: true,
                     sessionEpoch: authorizationChanged

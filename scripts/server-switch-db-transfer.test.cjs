@@ -8,7 +8,6 @@ const test = require('node:test');
 const root = path.resolve(__dirname, '..');
 const script = path.join(__dirname, 'server-switch-db-transfer.sh');
 const source = fs.readFileSync(script, 'utf8');
-const sha = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim();
 const harnessSha = '1'.repeat(40);
 const signerFingerprint = 'A'.repeat(40);
 const recipientFingerprint = 'B'.repeat(40);
@@ -20,7 +19,7 @@ function writeExecutable(file, value) {
 
 function buildCheckpoint() {
   return {
-    version: 2,
+    version: 3,
     kind: 'server-switch-source-checkpoint',
     release_sha: harnessSha,
     backup_set_id: setId,
@@ -32,6 +31,29 @@ function buildCheckpoint() {
     counts: {
       companies: 0, users: 0, facilities: 0, work_orders: 0,
       documents: 0, photos: 0, admin_users: 0, migration_rows: 1,
+    },
+    database_schema_fingerprint: {
+      version: 2,
+      sha256: 'e'.repeat(64),
+      server_version_num: 160012,
+      object_counts: {
+        extensions: 3,
+        enums: 2,
+        tables: 0,
+        columns: 0,
+        sequences: 0,
+        indexes: 0,
+        constraints: 0,
+        routines: 0,
+        triggers: 0,
+        policies: 0,
+        views: 0,
+        relation_authorities: 0,
+        schemas: 0,
+        default_acls: 0,
+        roles: 0,
+        role_memberships: 0,
+      },
     },
     identity_invalidation: {
       users_security_version_bumped: 0,
@@ -66,6 +88,8 @@ function createPreflightHarness() {
   fs.mkdirSync(state, { mode: 0o700 });
   fs.copyFileSync(script, path.join(scripts, 'server-switch-db-transfer.sh'));
   fs.chmodSync(path.join(scripts, 'server-switch-db-transfer.sh'), 0o700);
+  fs.copyFileSync(path.join(root, 'scripts', 'lib', 'load-env-file-without-eval.sh'),
+    path.join(scripts, 'lib', 'load-env-file-without-eval.sh'));
   fs.writeFileSync(path.join(project, 'docker-compose.prod.yml'), 'services: {}\n', { mode: 0o600 });
   fs.writeFileSync(path.join(project, '.env'), [
     'CUTOVER_WRITE_MODE=blocked',
@@ -139,6 +163,10 @@ esac
 `);
   writeExecutable(path.join(bin, 'docker'), `#!/bin/sh
 printf 'READ:docker:%s\\n' "$*" >> "$HARNESS_LOG"
+if [ "\${1:-}" = info ]; then
+  printf '%s\\n' '{"ID":"daemon-id","Name":"neryth-host","ServerVersion":"29.0.0","OSType":"linux","Architecture":"x86_64","DockerRootDir":"/var/lib/docker","SecurityOptions":["name=seccomp,profile=builtin"]}'
+  exit 0
+fi
 if [ "\${1:-}" = inspect ]; then
   case "$*" in
     *Config.Env*) printf 'CUTOVER_WRITE_MODE=blocked\\nCUTOVER_CONTROL_PLANE_COMMISSIONING=false\\n' ;;
@@ -158,6 +186,9 @@ case "$*" in
     printf 'READ:protected-media\\n' >> "$HARNESS_LOG"
     printf '%s\\n' '{"mode":"dry-run","companiesScanned":0,"candidates":0,"migrated":0,"alreadyMigrated":0,"sourceDeleted":0,"failures":[]}' ;;
   *' exec -T db psql '*to_regclass*) printf 'READ:identity-schema\\n' >> "$HARNESS_LOG"; printf 'identity-schema-v2\\n' ;;
+  *' exec -T db psql '*neryth-schema-fingerprint-v2*)
+    printf 'READ:schema-fingerprint\\n' >> "$HARNESS_LOG"
+    printf '%s\\n' '{"contract":"neryth-schema-fingerprint-v2","serverVersionNum":160012,"extensions":[{"name":"pgcrypto","schema":"public","version":"1.3"},{"name":"plpgsql","schema":"pg_catalog","version":"1.0"},{"name":"vector","schema":"public","version":"0.8.1"}],"enums":[{"schema":"public","type":"Example","label":"ONE","sortOrder":1},{"schema":"public","type":"Example","label":"TWO","sortOrder":2}],"tables":[],"columns":[],"sequences":[],"indexes":[],"constraints":[],"routines":[],"triggers":[],"policies":[],"views":[],"relationAuthorities":[],"schemas":[],"defaultAcls":[],"roles":[],"roleMemberships":[]}' ;;
   *' exec -T db psql '*) printf 'READ:target-db-empty\\n' >> "$HARNESS_LOG" ;;
   *' exec -T backend /bin/sh -ec '*) printf 'READ:target-uploads-empty\\n' >> "$HARNESS_LOG" ;;
   *' exec -T redis /bin/sh -ec '*) printf 'READ:target-redis-empty\\n' >> "$HARNESS_LOG"; printf '0\\n' ;;
@@ -199,8 +230,20 @@ test('database transfer contract freezes source and binds restore to signed exac
     'active_refresh_tokens == 0', 'active_device_sessions == 0',
     'active_admin_sessions == 0', 'identity_epoch_sha256',
     'validate_identity_schema_read_only',
+    'neryth-schema-fingerprint-v2',
+    'database_schema_fingerprint',
+    'Restored database schema fingerprint does not match',
   ]) assert.match(source, new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.doesNotMatch(source, /set-cutover-write-mode\.sh[\s\S]*--mode enabled/);
+  assert.doesNotMatch(source, /redis-cli -a/);
+  assert.match(source, /REDISCLI_AUTH="\$REDIS_PASSWORD" redis-cli/);
+  assert.match(source, /NERYTH_DOCKER_HOST='unix:\/\/\/var\/run\/docker\.sock'/);
+  assert.match(source, /query_docker_authority/);
+  for (const catalog of [
+    'routine_rows', 'trigger_rows', 'policy_rows', 'view_rows',
+    'relation_authority_rows', 'schema_rows', 'default_acl_rows', 'role_rows',
+    'role_membership_rows',
+  ]) assert.match(source, new RegExp(catalog));
   assert.doesNotMatch(source, /cloudflare|purge_cache|DNS_API_TOKEN/i);
   assert.match(source, /command -v sha256sum[\s\S]*command -v shasum/);
   assert.doesNotMatch(source, /for required in[^\n]*sha256sum/);
@@ -222,7 +265,7 @@ test('database transfer contract freezes source and binds restore to signed exac
   }
 
   const checkpointPayload = source.match(
-    /\{version:2,kind:"server-switch-source-checkpoint"[\s\S]*?identity_invalidation:\$identityProof\}/,
+    /\{version:3,kind:"server-switch-source-checkpoint"[\s\S]*?identity_invalidation:\$identityProof\}/,
   )?.[0] ?? '';
   assert.ok(checkpointPayload);
   assert.doesNotMatch(checkpointPayload, /token|secret|password|email|ipAddress|userAgent/i);
@@ -254,7 +297,7 @@ test('source dry-run executes the real read-only preflight and emits an attested
     const calls = fs.readFileSync(harness.log, 'utf8');
     for (const expected of [
       'READ:provider', 'READ:wal:--status', 'READ:storage-config',
-      'READ:protected-media', 'READ:identity-schema',
+      'READ:protected-media', 'READ:identity-schema', 'READ:schema-fingerprint',
     ]) {
       assert.match(calls, new RegExp(expected));
     }
@@ -267,10 +310,11 @@ test('source dry-run executes the real read-only preflight and emits an attested
 test('source capture refuses control-plane commissioning before runtime inspection', () => {
   const harness = createPreflightHarness();
   try {
-    fs.appendFileSync(
-      path.join(harness.project, '.env'),
-      'CUTOVER_CONTROL_PLANE_COMMISSIONING=true\n',
-    );
+    const envFile = path.join(harness.project, '.env');
+    fs.writeFileSync(envFile, fs.readFileSync(envFile, 'utf8').replace(
+      'CUTOVER_CONTROL_PLANE_COMMISSIONING=false',
+      'CUTOVER_CONTROL_PLANE_COMMISSIONING=true',
+    ), { mode: 0o600 });
     const result = spawnSync('bash', [
       harness.script, '--capture-source', '--expected-sha', harnessSha,
     ], { cwd: harness.project, encoding: 'utf8', env: harness.env });
@@ -284,7 +328,7 @@ test('source capture refuses control-plane commissioning before runtime inspecti
 });
 
 test('target restore dry-run requires an absolute checkpoint path', () => {
-  const invalid = spawnSync('bash', [script, '--restore-target', '--expected-sha', sha, '--checkpoint', 'relative.json'], {
+  const invalid = spawnSync('bash', [script, '--restore-target', '--expected-sha', harnessSha, '--checkpoint', 'relative.json'], {
     cwd: root, encoding: 'utf8', env: process.env,
   });
   assert.equal(invalid.status, 2);
@@ -331,9 +375,10 @@ test('apply rechecks the attested inputs after approval before the first mutatio
     assert.notEqual(applied.status, 0);
     const calls = fs.readFileSync(harness.log, 'utf8').trim().split('\n');
     const firstMutation = calls.findIndex((line) => line.startsWith('MUTATION:'));
-    assert.ok(firstMutation > 0);
+    assert.ok(firstMutation > 0, `${applied.stderr}\n${calls.join('\n')}`);
     assert.equal(calls.slice(0, firstMutation).filter((line) => line === 'READ:provider').length, 2);
     assert.equal(calls.slice(0, firstMutation).filter((line) => line === 'READ:protected-media').length, 2);
+    assert.equal(calls.slice(0, firstMutation).filter((line) => line === 'READ:schema-fingerprint').length, 2);
   } finally {
     harness.cleanup();
   }

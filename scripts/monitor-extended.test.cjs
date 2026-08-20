@@ -31,10 +31,13 @@ test('deploy transition identity is explicit and never writes a stale monitor ma
   assert.match(source, /Release identity: skipped for exact rollback compatibility/);
 });
 
-test('independent uptime heartbeat only runs on the success path', () => {
-  const errorBranch = source.indexOf('if [ $errors -gt 0 ]');
+test('independent uptime heartbeat follows availability rather than full readiness', () => {
+  const errorBranch = source.lastIndexOf('if [ "$readiness_errors" -gt 0 ]');
   const heartbeat = source.lastIndexOf('send_uptime_heartbeat');
-  assert.ok(errorBranch > 0 && heartbeat > errorBranch);
+  assert.ok(errorBranch > heartbeat && heartbeat > 0);
+  assert.match(source, /APPLICATION_UP/);
+  assert.match(source, /APPLICATION_DOWN/);
+  assert.match(source, /DATA_PROTECTION_DEGRADED/);
 });
 
 test('monitor serializes runs and production required flags cannot be disabled', () => {
@@ -42,6 +45,16 @@ test('monitor serializes runs and production required flags cannot be disabled',
   assert.match(source, /Another production monitor run is active/);
   assert.match(source, /ALERT_EMAIL_REQUIRED SENTRY_PROBE_REQUIRED INDEPENDENT_UPTIME_REQUIRED/);
   assert.match(source, /must be true in production/);
+});
+
+test('every Docker, Redis, database, and local TLS probe is bounded while the monitor lock is held', () => {
+  assert.match(source, /MONITOR_LOCAL_PROBE_TIMEOUT_SECONDS/);
+  assert.match(source, /run_monitor_local_probe\(\)/);
+  for (const line of source.split('\n').filter((candidate) => /\bdocker\s+(compose|inspect)\b/.test(candidate))) {
+    assert.match(line, /run_monitor_local_probe docker/, line);
+  }
+  assert.match(source, /run_monitor_local_probe openssl x509 -checkend/);
+  assert.match(source, /redis_command\(\)[\s\S]*run_monitor_local_probe docker compose/);
 });
 
 test('secret probe URLs use an owner-only curl config instead of process arguments', () => {

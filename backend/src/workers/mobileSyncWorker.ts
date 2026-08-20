@@ -81,6 +81,18 @@ export async function reclaimStaleMobileOperations(companyId: string, staleBefor
 
 type TimerHandle = ReturnType<typeof setInterval> & { unref?: () => void };
 
+interface MobileAttachmentCleanupAuthority {
+    isProviderAvailable: () => boolean;
+    cleanupExpired: (companyId: string, limit: number) => Promise<unknown>;
+}
+
+export function createMobileAttachmentCleanupDependency(
+    service: MobileAttachmentCleanupAuthority,
+): ((companyId: string, limit: number) => Promise<unknown>) | undefined {
+    if (!service.isProviderAvailable()) return undefined;
+    return (companyId, limit) => service.cleanupExpired(companyId, limit);
+}
+
 export function createMobileSyncRecoveryRuntime(dependencies: {
     discoverCompanyIds: (limit: number) => Promise<string[]>;
     reclaim: (companyId: string, staleBefore: Date, currentTime: Date) => Promise<unknown>;
@@ -176,7 +188,7 @@ const mobileSyncRecoveryRuntime = createMobileSyncRecoveryRuntime({
     discoverCompanyIds: discoverActiveMobileCompanies,
     reclaim: reclaimStaleMobileOperations,
     poll: pollDurableMobileBatches,
-    cleanupAttachments: (companyId, limit) => mobileAttachmentService.cleanupExpired(companyId, limit),
+    cleanupAttachments: createMobileAttachmentCleanupDependency(mobileAttachmentService),
 });
 
 export function startMobileSyncRecoveryRuntime() {

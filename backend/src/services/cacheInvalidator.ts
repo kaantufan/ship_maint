@@ -18,11 +18,10 @@
  * This module owns both the publisher and subscriber ioredis connections. Both
  * must be SEPARATE clients — a client in subscribe mode cannot issue commands.
  *
- * Fallback policy: if Redis is unavailable at boot, or if a publish call fails
- * at runtime, the error is logged at WARN level and swallowed. The local Map
- * invalidation in auth.ts still fires unconditionally, so the calling instance
- * is always up-to-date. Other instances remain stale until their 10-second L1
- * TTL expires — the same behaviour as V7.1.
+ * Fallback policy: cache-invalidation publishes remain best-effort because the
+ * local Map is always cleared. Access-token revocation lookups are different:
+ * an unavailable or ambiguous Redis decision must fail closed so a revoked
+ * bearer cannot become valid again after a process restart.
  */
 
 import Redis from 'ioredis';
@@ -47,10 +46,13 @@ const redisConfig = {
     // For pub/sub we want a fast fail on publish and a normal reconnect on sub.
     enableReadyCheck: false,
     lazyConnect: true,
+    retryStrategy: (attempt: number) => Math.min(Math.max(attempt, 1) * 250, 5_000),
 };
 
 let pubClient: Redis | null = null;
 let subClient: Redis | null = null;
+let shuttingDown = false;
+let subscriberSubscription: Promise<void> | null = null;
 
 export class RevocationStoreUnavailableError extends Error {
     readonly code = 'REVOCATION_STORE_UNAVAILABLE';
@@ -130,39 +132,82 @@ export async function publishUserSocketRevocation(
  * Access-token revocation backed by Redis (reuses the pub/sub publisher client,
  * which is a normal command-capable connection — only the subscriber client is in
  * subscribe mode). Keys carry a PX TTL = the token's remaining lifetime so they
- * self-expire. If Redis is unavailable both calls degrade gracefully (set is a
- * no-op; check returns false) and authService's in-memory list still covers the
- * single-instance case.
+ * self-expire. Logout writes require a Redis acknowledgement before success so
+ * another or restarted instance cannot lose the decision. Reads distinguish a
+ * healthy cache miss from unavailable or unknown infrastructure state and fail
+ * closed for the latter.
  */
 const REVOKED_TOKEN_PREFIX = 'revoked:at:';
 
 export async function redisSetRevokedToken(tokenHash: string, ttlMs: number): Promise<void> {
-    if (!pubClient || ttlMs <= 0) return;
+    if (ttlMs <= 0) return;
+    if (!isRedisRevocationStoreAvailable()) {
+        logger.warn('Access-token revocation write unavailable; logout will fail closed', {
+            code: 'REVOCATION_STORE_UNAVAILABLE',
+            redisStatus: pubClient?.status ?? 'not-initialized',
+            reason: 'client-not-ready',
+        });
+        throw new RevocationStoreUnavailableError();
+    }
+    let result: string | null;
     try {
-        await pubClient.set(`${REVOKED_TOKEN_PREFIX}${tokenHash}`, '1', 'PX', ttlMs);
-    } catch (err: any) {
-        logger.warn('redisSetRevokedToken failed — revocation is local-only on this instance', { error: err?.message });
+        result = await pubClient!.set(`${REVOKED_TOKEN_PREFIX}${tokenHash}`, '1', 'PX', ttlMs);
+    } catch (error: unknown) {
+        logger.warn('Access-token revocation write unavailable; logout will fail closed', {
+            code: 'REVOCATION_STORE_UNAVAILABLE',
+            redisStatus: pubClient?.status ?? 'not-initialized',
+            reason: 'write-failed',
+            errorName: error instanceof Error ? error.name : 'UnknownError',
+        });
+        throw new RevocationStoreUnavailableError();
+    }
+    if (result !== 'OK') {
+        logger.warn('Access-token revocation write unavailable; logout will fail closed', {
+            code: 'REVOCATION_STORE_UNAVAILABLE',
+            redisStatus: pubClient?.status ?? 'not-initialized',
+            reason: 'unexpected-response',
+        });
+        throw new RevocationStoreUnavailableError();
     }
 }
 
 export async function redisIsRevokedToken(tokenHash: string): Promise<boolean> {
-    if (!pubClient) return false;
-    try {
-        return (await pubClient.exists(`${REVOKED_TOKEN_PREFIX}${tokenHash}`)) === 1;
-    } catch (err: any) {
-        logger.warn('redisIsRevokedToken check failed — treating as not-revoked', { error: err?.message });
-        return false;
+    if (!isRedisRevocationStoreAvailable()) {
+        logger.warn('Access-token revocation lookup unavailable; authentication will fail closed', {
+            code: 'REVOCATION_STORE_UNAVAILABLE',
+            redisStatus: pubClient?.status ?? 'not-initialized',
+            reason: 'client-not-ready',
+        });
+        throw new RevocationStoreUnavailableError();
     }
+
+    let result: number;
+    try {
+        result = await pubClient!.exists(`${REVOKED_TOKEN_PREFIX}${tokenHash}`);
+    } catch (error: unknown) {
+        logger.warn('Access-token revocation lookup unavailable; authentication will fail closed', {
+            code: 'REVOCATION_STORE_UNAVAILABLE',
+            redisStatus: pubClient?.status ?? 'not-initialized',
+            reason: 'lookup-failed',
+            errorName: error instanceof Error ? error.name : 'UnknownError',
+        });
+        throw new RevocationStoreUnavailableError();
+    }
+
+    if (result === 0) return false;
+    if (result === 1) return true;
+
+    logger.warn('Access-token revocation lookup unavailable; authentication will fail closed', {
+        code: 'REVOCATION_STORE_UNAVAILABLE',
+        redisStatus: pubClient?.status ?? 'not-initialized',
+        reason: 'unexpected-response',
+    });
+    throw new RevocationStoreUnavailableError();
 }
 
 /** Fail-closed variant used by realtime authorization. */
 export async function redisIsRevokedTokenStrict(tokenHash: string): Promise<boolean> {
-    if (!isRedisRevocationStoreAvailable()) throw new RevocationStoreUnavailableError();
-    try {
-        return (await pubClient!.exists(`${REVOKED_TOKEN_PREFIX}${tokenHash}`)) === 1;
-    } catch (error: any) {
-        throw new RevocationStoreUnavailableError(error?.message);
-    }
+    return redisIsRevokedToken(tokenHash);
 }
 
 /** Check many access-token digests in one Redis round-trip. */
@@ -192,84 +237,132 @@ export async function redisFindRevokedTokens(tokenHashes: string[]): Promise<Set
 
 /**
  * Initialize both the publisher and subscriber Redis clients and subscribe to
- * the invalidation channel. Call this once after Redis availability is confirmed
- * (inside the `if (redisOk)` block in index.ts).
+ * the invalidation channel. Call this once during startup regardless of the
+ * one-time Redis probe so the clients can recover after a cold-start outage.
  *
- * If either connection fails, logs at WARN and returns without throwing — the
- * rest of the application continues operating with local-only cache invalidation.
+ * Initial connection failure is non-fatal, but the clients remain alive and use
+ * bounded ioredis reconnect backoff. Authentication/readiness stay fail-closed
+ * until the publisher emits `ready` and can acknowledge revocation decisions.
  */
 export async function initCacheInvalidator(): Promise<void> {
-    try {
-        pubClient = new Redis({ ...redisConfig });
-        pubClient.on('error', (err) => {
-            logger.warn('cacheInvalidator publisher error', { error: err.message });
-        });
-        await pubClient.connect();
-        logger.info('cacheInvalidator: publisher connected');
-    } catch (err: any) {
-        logger.warn('cacheInvalidator: publisher connect failed — falling back to local-only invalidation', {
-            error: err?.message,
-        });
-        pubClient = null;
-        return;
-    }
+    if (pubClient || subClient) return;
+    shuttingDown = false;
 
-    try {
-        subClient = new Redis({ ...redisConfig });
-        subClient.on('error', (err) => {
-            logger.warn('cacheInvalidator subscriber error', { error: err.message });
-        });
-        await subClient.connect();
+    const subscribeWhenReady = async (client: Redis): Promise<void> => {
+        if (shuttingDown || client !== subClient || client.status !== 'ready') return;
+        if (subscriberSubscription) return subscriberSubscription;
 
-        await subClient.subscribe(CACHE_INVALIDATE_CHANNEL, SOCKET_REVOKE_CHANNEL);
+        const subscription = client
+            .subscribe(CACHE_INVALIDATE_CHANNEL, SOCKET_REVOKE_CHANNEL)
+            .then(() => {
+                logger.info('cacheInvalidator: subscriber connected and listening on', {
+                    channels: [CACHE_INVALIDATE_CHANNEL, SOCKET_REVOKE_CHANNEL],
+                });
+            })
+            .catch((error: unknown) => {
+                logger.warn('cacheInvalidator subscriber subscribe failed; reconnect will retry', {
+                    errorName: error instanceof Error ? error.name : 'UnknownError',
+                });
+            })
+            .finally(() => {
+                if (subscriberSubscription === subscription) subscriberSubscription = null;
+            });
+        subscriberSubscription = subscription;
+        return subscription;
+    };
 
-        subClient.on('message', (channel: string, message: string) => {
-            if (channel === CACHE_INVALIDATE_CHANNEL && message) {
-                for (const listener of invalidationListeners) listener(message);
-                return;
-            }
-            if (channel === SOCKET_REVOKE_CHANNEL && message) {
-                try {
-                    const event = JSON.parse(message) as Partial<SocketRevocationEvent>;
-                    if (
-                        typeof event.companyId !== 'string'
-                        || typeof event.userId !== 'string'
-                        || typeof event.reason !== 'string'
-                    ) {
-                        throw new Error('invalid socket revocation payload');
-                    }
-                    for (const listener of socketRevocationListeners) {
-                        listener(event as SocketRevocationEvent);
-                    }
-                } catch (error) {
-                    logger.warn('Ignored malformed user-socket revocation event', { error });
+    pubClient = new Redis({ ...redisConfig });
+    const publisher = pubClient;
+    publisher.on('error', (error) => {
+        logger.warn('cacheInvalidator publisher error', { errorName: error.name });
+    });
+    publisher.on('reconnecting', (delay: number) => {
+        logger.warn('cacheInvalidator publisher reconnecting', { delayMs: delay });
+    });
+    publisher.on('ready', () => {
+        if (!shuttingDown && publisher === pubClient) {
+            logger.info('cacheInvalidator: publisher ready');
+        }
+    });
+
+    subClient = new Redis({ ...redisConfig });
+    const subscriber = subClient;
+    subscriber.on('error', (error) => {
+        logger.warn('cacheInvalidator subscriber error', { errorName: error.name });
+    });
+    subscriber.on('reconnecting', (delay: number) => {
+        logger.warn('cacheInvalidator subscriber reconnecting', { delayMs: delay });
+    });
+    subscriber.on('ready', () => {
+        if (!shuttingDown && subscriber === subClient) {
+            void subscribeWhenReady(subscriber);
+        }
+    });
+    subscriber.on('message', (channel: string, message: string) => {
+        if (channel === CACHE_INVALIDATE_CHANNEL && message) {
+            for (const listener of invalidationListeners) listener(message);
+            return;
+        }
+        if (channel === SOCKET_REVOKE_CHANNEL && message) {
+            try {
+                const event = JSON.parse(message) as Partial<SocketRevocationEvent>;
+                if (
+                    typeof event.companyId !== 'string'
+                    || typeof event.userId !== 'string'
+                    || typeof event.reason !== 'string'
+                ) {
+                    throw new Error('invalid socket revocation payload');
                 }
+                for (const listener of socketRevocationListeners) {
+                    listener(event as SocketRevocationEvent);
+                }
+            } catch (error) {
+                logger.warn('Ignored malformed user-socket revocation event', { error });
             }
-        });
+        }
+    });
 
-        logger.info('cacheInvalidator: subscriber connected and listening on', {
-            channels: [CACHE_INVALIDATE_CHANNEL, SOCKET_REVOKE_CHANNEL],
+    const publisherConnection = publisher.connect()
+        .then(() => {
+            logger.info('cacheInvalidator: publisher connected');
+        })
+        .catch((error: unknown) => {
+            logger.warn('cacheInvalidator: publisher initial connect failed; reconnect remains active', {
+                errorName: error instanceof Error ? error.name : 'UnknownError',
+            });
         });
-    } catch (err: any) {
-        logger.warn('cacheInvalidator: subscriber connect failed — cross-instance invalidation disabled', {
-            error: err?.message,
+    const subscriberConnection = subscriber.connect()
+        .then(() => subscribeWhenReady(subscriber))
+        .catch((error: unknown) => {
+            logger.warn('cacheInvalidator: subscriber initial connect failed; reconnect remains active', {
+                errorName: error instanceof Error ? error.name : 'UnknownError',
+            });
         });
-        subClient = null;
-        // Publisher is still up; publish calls will fire but nothing subscribes on this instance.
-        // Other instances' subscribers still work, which is acceptable.
-    }
+    await Promise.all([publisherConnection, subscriberConnection]);
 }
 
 /**
  * Gracefully close both connections (called on process shutdown).
  */
 export async function closeCacheInvalidator(): Promise<void> {
-    const promises: Promise<string>[] = [];
-    if (pubClient) promises.push(pubClient.quit());
-    if (subClient) promises.push(subClient.quit());
-    await Promise.allSettled(promises);
+    shuttingDown = true;
+    const publisher = pubClient;
+    const subscriber = subClient;
     pubClient = null;
     subClient = null;
+    subscriberSubscription = null;
+    const promises: Promise<string>[] = [];
+    for (const client of [publisher, subscriber]) {
+        if (!client) continue;
+        if (client.status === 'ready') {
+            promises.push(client.quit());
+        } else {
+            // A reconnecting client cannot acknowledge QUIT. Disconnect clears
+            // ioredis's pending retry timer immediately and never waits on Redis.
+            client.disconnect();
+        }
+    }
+    await Promise.allSettled(promises);
 }
 
 /**
@@ -277,8 +370,10 @@ export async function closeCacheInvalidator(): Promise<void> {
  * @internal
  */
 export function _resetCacheInvalidatorForTesting(): void {
+    shuttingDown = false;
     pubClient = null;
     subClient = null;
+    subscriberSubscription = null;
     invalidationListeners.clear();
     socketRevocationListeners.clear();
 }

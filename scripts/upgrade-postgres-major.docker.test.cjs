@@ -140,7 +140,7 @@ dockerTest('real PG15 data recovers from SIGKILL, upgrades to isolated PG16, and
     NERYTH_STATE_DIR: state,
   };
   const composeArgs = ['compose', '--project-name', project, '-f', compose];
-  let targetSha = '';
+  let targetSha;
   const targetShas = [];
 
   t.after(() => {

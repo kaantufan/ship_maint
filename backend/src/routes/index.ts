@@ -67,6 +67,7 @@ import { authenticateAdmin, requireNonRecoveryAdminSession, authenticate, facili
 import { prisma } from '../config/database';
 import rateLimit from 'express-rate-limit';
 import logger from '../config/logger';
+import { isCoreRequestPlaneReady } from '../services/coreReadiness';
 
 const router = Router();
 const startTime = Date.now();
@@ -76,10 +77,9 @@ const startTime = Date.now();
 // Audit: 12 May 2026 P2-01 — previous response leaked version, uptime, memory.used/total,
 // db.latencyMs. Now returns only liveness signal.
 router.get('/health', async (req, res) => {
-    try {
-        await prisma.$queryRaw`SELECT 1`;
+    if (await isCoreRequestPlaneReady()) {
         res.json({ status: 'ok' });
-    } catch {
+    } else {
         res.status(503).json({ status: 'degraded' });
     }
 });
@@ -113,10 +113,9 @@ router.get('/health/detailed', authenticateAdmin, async (req, res) => {
 
 // Readiness probe (for Docker/orchestrator)
 router.get('/health/ready', async (req, res) => {
-    try {
-        await prisma.$queryRaw`SELECT 1`;
+    if (await isCoreRequestPlaneReady()) {
         res.json({ status: 'ready' });
-    } catch {
+    } else {
         res.status(503).json({ status: 'not ready' });
     }
 });

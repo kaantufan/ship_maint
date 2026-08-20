@@ -3,7 +3,7 @@
  *
  * 1. On every response, sets a `csrf-token` cookie (NOT httpOnly, so frontend JS can read it)
  * 2. On POST/PUT/PATCH/DELETE, validates `X-CSRF-Token` header matches the cookie
- * 3. Skips CSRF for API key authenticated requests (they use Bearer tokens)
+ * 3. Skips CSRF only at the dedicated external API router boundary
  * 4. Skips CSRF for public endpoints and GET/HEAD/OPTIONS
  */
 import { Request, Response, NextFunction } from 'express';
@@ -24,8 +24,6 @@ const CSRF_EXEMPT_ROUTES = new Set([
     'POST /api/v1/auth/login',
     'POST /api/auth/admin/login',
     'POST /api/v1/auth/admin/login',
-    'POST /api/auth/refresh',
-    'POST /api/v1/auth/refresh',
     'POST /api/auth/verify-email',
     'POST /api/v1/auth/verify-email',
     'POST /api/auth/set-password',
@@ -106,9 +104,12 @@ export async function csrfProtection(req: Request, res: Response, next: NextFunc
         }
     }
 
-    // Skip for API key authenticated requests (Bearer gemi_ pattern)
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer gemi_')) {
+    // The external router is API-key-only and authenticates every request with
+    // authenticateApiKey before a handler runs. Keep the CSRF exemption bound
+    // to that exact route tree; a caller-controlled Bearer prefix is not proof
+    // that any credential was authenticated.
+    const requestPath = normalizePath(req.path);
+    if (requestPath === '/api/external' || requestPath.startsWith('/api/external/')) {
         return next();
     }
 

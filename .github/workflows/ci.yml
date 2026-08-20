@@ -185,6 +185,12 @@ jobs:
           NODE_ENV: test
         run: npm run test -- --reporter=verbose
 
+      - name: Enforce AI runtime and release-gate contracts (no provider calls)
+        working-directory: backend
+        env:
+          NODE_ENV: test
+        run: npm run quality:ai:contract
+
       - name: Run tests with coverage
         working-directory: backend
         env:

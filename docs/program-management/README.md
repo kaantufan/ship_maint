@@ -10,8 +10,13 @@ Bu dizin, Neryth'in dağınık plan ve raporlarını fiziksel olarak taşımadan
 
 - [Software Requirements Specification (SRS)](../specs/NERYTH_SOFTWARE_REQUIREMENTS_SPECIFICATION.md)
 - [Software Design Description (SDD)](../specs/NERYTH_SOFTWARE_DESIGN_DESCRIPTION.md)
-- [Güncel durum özet raporu](2026-08-19-current-state-summary.md)
-- [Kalan işler uygulama planı](2026-08-19-remaining-work-plan.md)
+- [2026-08-20 canlı güvenilirlik denetimi](../reports/reliability-live-audit-2026-08-20.md)
+- [2026-08-20 aktif güvenilirlik ve Hostinger geçiş planı](../superpowers/plans/2026-08-20-neryth-reliability-hardening.md)
+- [Veritabanı otoritesi ve cutover raporu](../reports/database-authority-and-cutover-2026-08-20.md)
+- [Repo/branch temizlik receipt'i](../reports/repository-hygiene-2026-08-20.md)
+- [Sıfır yeni ödeme müşteri pilotu runbook'u](../runbooks/zero-cost-customer-pilot.md)
+- [2026-08-19 durum özeti (tarihsel)](2026-08-19-current-state-summary.md)
+- [2026-08-19 kalan işler planı (tarihsel)](2026-08-19-remaining-work-plan.md)
 - [Plan durum kataloğu](plans/README.md)
 - [Rapor konu kataloğu](reports/README.md)
 - [Sınıflandırma kuralları](inventory/CLASSIFICATION_RULES.md)
@@ -68,10 +73,10 @@ docs/program-management/
 
 1. Ürünün ne yapması gerektiği için SRS'yi oku.
 2. Bunun mevcut kodda nasıl tasarlandığı için SDD'yi oku.
-3. Canlı production ve release hükmü için güncel durum özetine git.
+3. Canlı production ve release hükmü için 2026-08-20 canlı güvenilirlik denetimine git.
 4. Bir işin ayrıntısı için plan durum kataloğunu kullan.
 5. Eski bir PASS/FAIL iddiasını güncel production hükmü sayma; rapor indeksindeki durum sinyali yalnız belge içeriğinin kaba göstergesidir.
-6. Yeni çalışma açarken kalan işler planındaki sıra, kanıt ve rollback sınırını kullan.
+6. Yeni çalışma açarken 2026-08-20 aktif planındaki sıra, kanıt ve rollback sınırını kullan.
 7. Fiziksel dosya taşıma ancak temiz bir dokümantasyon branch'inde referans taraması ve link doğrulamasıyla yapılır.
 
 ## Kapsam sınırı
@@ -80,7 +85,7 @@ docs/program-management/
 - Nested worktree kopyaları tekrar sayılmaz; worktree registry'de görünür tutulur.
 - Production OpenAI pilot planı canlı release worktree'sinden kanonik çalışma hattına alınmıştır.
 - SRS ve SDD güncel source/schema/release kanıtına bağlıdır; tarihsel roadmap belgelerinin yerine geçer fakat canlı release receipt'inin yerine geçmez.
-- `inventory/` altındaki SHA-bound receipt ve worktree kayıtları üretildikleri anın tarihsel kanıtıdır; güncel canlı hüküm için current-state summary ve closure packet üstündür.
+- `inventory/` altındaki SHA-bound receipt ve worktree kayıtları üretildikleri anın tarihsel kanıtıdır; güncel canlı hüküm için 2026-08-20 canlı güvenilirlik denetimi üstündür.
 - SendGrid ücretli aktivasyonu kullanıcı kararıyla kapsam dışıdır ve kalan iş olarak gösterilmez.
-- `2026-08-19T14:36:30Z` action-time monitor receipt'i canlı `f9d9f84…` release'i için PASS durumundadır; exact-SHA off-site backup kapısı da yeşildir.
+- `2026-08-19T14:36:30Z` action-time monitor receipt'i yalnız canlı `f9d9f84…` release'inin tarihsel kanıtıdır. Yeni müşteri açılışı için hardened adayın ayrı exact-SHA, AI kalite, restore ve cutover kapıları gereklidir.
 - Dokümantasyon kataloğu hiçbir ücretli provider aktivasyonu yapmaz; production değişiklikleri yalnız closure packet'te listelenen exact-SHA deploy akışıyla yürütülmüştür.

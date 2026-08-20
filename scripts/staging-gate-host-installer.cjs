@@ -69,22 +69,24 @@ const DEFAULT_BINARY_SPECS = Object.freeze({
 });
 
 const REQUIRED_ENGINE_SEEDS = Object.freeze([
+  'ai-eval-host-installer-v1.cjs',
+  'staging-credential-policy-authority.cjs',
   'staging-gate-host-installer.cjs',
   'staging-gate-input-package.cjs',
   'staging-gate-input-package.sh',
   'staging-gate-orchestrator.sh',
-  'verify-staging-gate-receipt.sh',
-  'staging-credential-policy-authority.cjs',
-  'staging-production-secret-inventory.cjs',
-  'staging-production-state-reconcile.cjs',
   'staging-image-provenance-producer.cjs',
   'staging-image-provenance-workflow.cjs',
+  'staging-production-secret-inventory.cjs',
+  'staging-production-state-reconcile.cjs',
+  'verify-staging-gate-receipt.sh',
 ]);
 
 // Root apply must never evaluate code from the user-owned source checkout.
 // This sorted allowlist is reviewed with the installer and deliberately fails
 // closed when the installed engine later references an undeclared dependency.
 const ENGINE_ALLOWLIST = Object.freeze([
+  'ai-eval-host-installer-v1.cjs',
   'lib/staging-adapter-runtime.cjs',
   'lib/staging-gate-contract.cjs',
   'lib/staging-transaction-journal.cjs',
@@ -667,7 +669,11 @@ function normalizeEngineRelative(relative, label) {
 
 function deriveEngineAllowlist(repo, dependencies = {}) {
   const scriptsRoot = path.join(repo, 'scripts');
-  invariant(ENGINE_ALLOWLIST.length === 33
+  invariant(REQUIRED_ENGINE_SEEDS.length === 11
+    && canonicalBytes(REQUIRED_ENGINE_SEEDS).equals(canonicalBytes([...REQUIRED_ENGINE_SEEDS].sort()))
+    && REQUIRED_ENGINE_SEEDS.every((relative) => ENGINE_ALLOWLIST.includes(relative)),
+  'required engine seed inventory is invalid');
+  invariant(ENGINE_ALLOWLIST.length === 34
     && canonicalBytes(ENGINE_ALLOWLIST).equals(canonicalBytes([...ENGINE_ALLOWLIST].sort())),
   'engine allowlist is invalid');
   return Object.freeze(ENGINE_ALLOWLIST.map((relative) => {
@@ -1504,6 +1510,8 @@ function verifyInstallation(expectedSha, rollbackSha, dependencies = {}) {
   invariant(manifest.expectedSha === expectedSha && manifest.rollbackSha === rollbackSha
     && canonicalBytes(manifest.destinations).equals(canonicalBytes(destinations)),
   'installation manifest destination or source identity differs');
+  invariant(manifest.engineFiles && Object.keys(manifest.engineFiles).join('\0') === ENGINE_ALLOWLIST.join('\0'),
+    'installed engine manifest inventory differs');
   const binarySpecsValue = dependencies.binarySpecs || DEFAULT_BINARY_SPECS;
   invariant(Object.keys(manifest.binaries).join('\0') === Object.keys(binarySpecsValue).join('\0'),
     'installed binary role inventory differs');

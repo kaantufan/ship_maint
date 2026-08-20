@@ -226,8 +226,7 @@ async function performCookieRefreshAndHydration(): Promise<string> {
     try {
         const refreshResponse = await postCookieRefresh();
         const accessToken = refreshResponse.data?.data?.accessToken;
-        const refreshToken = refreshResponse.data?.data?.refreshToken;
-        if (typeof accessToken !== 'string' || typeof refreshToken !== 'string') {
+        if (typeof accessToken !== 'string') {
             throw new Error('Invalid session refresh response');
         }
 
@@ -241,7 +240,6 @@ async function performCookieRefreshAndHydration(): Promise<string> {
 
         const applied = useAuthStore.getState().applyHydratedSession(
             accessToken,
-            refreshToken,
             {
                 ...user,
                 companyName: user.company?.name,

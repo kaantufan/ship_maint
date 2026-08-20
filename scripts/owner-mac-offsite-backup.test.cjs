@@ -32,6 +32,8 @@ test('owner Mac pull binds fixed SSH paths, verifies locally, and acknowledges o
   assert.match(pullSource, /REMOTE_HOST=neryth/);
   assert.match(pullSource, /REMOTE_PROJECT=\/home\/kaan\/neryth/);
   assert.match(pullSource, /GNUPGHOME="\$GNUPG_HOME" verify_backup_manifest/);
+  assert.match(pullSource, /SIGNER_AUTHORITY_PATH/);
+  assert.match(pullSource, /Remote signing fingerprint differs from the pinned owner-Mac authority/);
   assert.ok(
     pullSource.indexOf('mv -n -- "$INCOMING_DIR" "$FINAL_DIR"')
       < pullSource.lastIndexOf('acknowledge-pulled-backup.sh'),
@@ -52,6 +54,8 @@ test('owner Mac pull binds fixed SSH paths, verifies locally, and acknowledges o
     /<key>PATH<\/key><string>\/opt\/homebrew\/bin:\/usr\/local\/bin:\/usr\/bin:\/bin<\/string>/,
   );
   assert.match(installerSource, /launchctl bootstrap/);
+  assert.match(installerSource, /--signer-fingerprint/);
+  assert.match(installerSource, /ln "\$SIGNER_AUTHORITY_TEMP" "\$SIGNER_AUTHORITY_PATH"/);
   assert.doesNotMatch(installerSource, /sudo|LaunchDaemon/);
   assert.match(
     deploySource,
@@ -75,7 +79,7 @@ test('owner Mac pull binds fixed SSH paths, verifies locally, and acknowledges o
   );
   assert.match(
     deploySource,
-    /else\s+verify_recent_skipped_predeploy_backup \|\| exit 1\s+echo "ℹ️  Pre-deploy backup skipped/,
+    /else\s+verify_recent_skipped_predeploy_backup \|\| exit 1\s+echo "ℹ️ {2}Pre-deploy backup skipped/,
     'every explicit --skip-backup must verify recent exact off-site evidence',
   );
   const pullIntervalSeconds = Number(
@@ -235,6 +239,8 @@ test('a repeated owner Mac pull reverifies the published set without downloading
   const metadata = path.join(project, 'metadata.json');
   const scpCount = path.join(project, 'scp-count');
   const ackCount = path.join(project, 'ack-count');
+  const signerAuthority = path.join(project, 'Library', 'Application Support',
+    'NerythBackupPull', 'backup-signing-fingerprint');
 
   try {
     for (const directory of [libraries, remote, target, fakeBin]) {
@@ -284,6 +290,8 @@ test('a repeated owner Mac pull reverifies the published set without downloading
     fs.writeFileSync(metadata, JSON.stringify(metadataValue));
     fs.writeFileSync(scpCount, '0\n');
     fs.writeFileSync(ackCount, '0\n');
+    fs.mkdirSync(path.dirname(signerAuthority), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(signerAuthority, `${fingerprint}\n`, { mode: 0o600 });
 
     writeExecutable(path.join(fakeBin, 'ssh'), `#!/bin/bash
 set -euo pipefail
@@ -350,6 +358,13 @@ exit 93
     assert.equal(first.status, 0, `${first.stdout}\n${first.stderr}`);
     assert.equal(fs.readFileSync(scpCount, 'utf8').trim(), '4');
     assert.equal(fs.readFileSync(ackCount, 'utf8').trim(), '1');
+
+    metadataValue.signing_fingerprint = 'C'.repeat(40);
+    fs.writeFileSync(metadata, JSON.stringify(metadataValue));
+    const wrongAuthority = invoke();
+    assert.notEqual(wrongAuthority.status, 0);
+    assert.equal(fs.readFileSync(scpCount, 'utf8').trim(), '4');
+    metadataValue.signing_fingerprint = fingerprint;
 
     metadataValue.offsite_committed = true;
     metadataValue.offsite_provider = 'owner-mac-encrypted-pull';

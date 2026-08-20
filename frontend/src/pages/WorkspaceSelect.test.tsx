@@ -115,7 +115,6 @@ describe('WorkspaceSelect', () => {
             data: {
                 status: 'authenticated',
                 accessToken: 'access-token',
-                refreshToken: 'refresh-token',
                 user: { id: 'user-1' },
             },
         });
@@ -125,7 +124,7 @@ describe('WorkspaceSelect', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Fleet One' }));
 
         await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/'));
-        expect(mockLogin).toHaveBeenCalledWith('access-token', 'refresh-token', { id: 'user-1' });
+        expect(mockLogin).toHaveBeenCalledWith('access-token', { id: 'user-1' });
         expect(mockToast.success).toHaveBeenCalledWith('Welcome!');
     });
 

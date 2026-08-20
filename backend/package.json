@@ -42,8 +42,10 @@
         "test:rehearse:cp4-worker": "ts-node --transpile-only scripts/rehearse-cp4-procurement-worker.ts",
         "test:rehearse:cp4-work-order-material": "ts-node --transpile-only scripts/rehearse-cp4-work-order-material.ts",
         "test:security:puppeteer-deps": "node --test scripts/puppeteer-dependency-security.test.cjs",
-        "eval:rag-manual": "ts-node --transpile-only scripts/run-manual-rag-eval.ts",
-        "eval:rag-manual:rescore": "ts-node --transpile-only scripts/run-manual-rag-eval.ts --rescore",
+        "eval:rag-manual": "/opt/neryth/bin/neryth-ai-eval-release-v1 evaluate",
+        "eval:rag-manual:rescore": "/usr/bin/false",
+        "quality:ai": "/opt/neryth/bin/neryth-ai-eval-release-v1 quality-gate",
+        "quality:ai:contract": "node --test ../scripts/ai-eval-host-installer-v1.test.cjs scripts/ai-eval-prisma-engine-lock.test.cjs scripts/ai-eval-runner-contract.test.cjs scripts/ai-eval-egress-proxy.test.cjs scripts/ai-eval-release-controller.test.cjs && vitest run src/config/aiConfig.test.ts src/services/ai/aiProviderOpenAIContract.test.ts src/services/ai/promptBudget.test.ts src/services/ai/evaluation/qualityGate.test.ts src/services/ai/evaluation/ragEvaluator.test.ts",
         "migrate:protected-media": "node dist/scripts/migrateProtectedMedia.js",
         "backfill:document-content-sha256": "ts-node scripts/backfill-document-content-sha256.ts",
         "reconcile:document-malware": "node dist/scripts/reconcileDocumentMalwareScans.js"

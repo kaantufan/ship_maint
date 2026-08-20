@@ -17,7 +17,6 @@ export interface WorkspaceOption {
 export interface AuthenticatedLoginData {
     status: 'authenticated';
     accessToken: string;
-    refreshToken: string;
     user: User;
 }
 
@@ -89,16 +88,12 @@ export const authAPI = {
         });
         return data;
     },
-    refresh: async (refreshToken?: string) => {
-        const { data } = await api.post('/auth/refresh', { refreshToken });
+    refresh: async () => {
+        const { data } = await api.post('/auth/refresh', {});
         return data;
     },
     logout: async () => {
-        try {
-            await api.post('/auth/logout');
-        } catch {
-            // Ignore errors on logout
-        }
+        await api.post('/auth/logout');
     },
     logoutAll: async () => {
         const { data } = await api.post('/auth/logout-all');

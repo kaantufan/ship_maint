@@ -1,7 +1,12 @@
 import fs from 'fs';
 import path from 'path';
 import { describe, expect, it, vi } from 'vitest';
-import { createMobileBatchRecoveryWhere, createMobileSyncRecoveryRuntime, createRotatingCompanyDiscovery } from './mobileSyncWorker';
+import {
+    createMobileAttachmentCleanupDependency,
+    createMobileBatchRecoveryWhere,
+    createMobileSyncRecoveryRuntime,
+    createRotatingCompanyDiscovery,
+} from './mobileSyncWorker';
 
 describe('mobile sync PostgreSQL recovery runtime', () => {
     it('starts immediately, is singleflight, unrefs its timer, and drains before stop', async () => {
@@ -78,6 +83,22 @@ describe('mobile sync PostgreSQL recovery runtime', () => {
         expect(cleanupAttachments).toHaveBeenCalledTimes(2);
         expect(cleanupAttachments).toHaveBeenNthCalledWith(1, 'company-1', 500);
         expect(cleanupAttachments).toHaveBeenNthCalledWith(2, 'company-2', 500);
+    });
+
+    it('does not schedule multipart cleanup when the commissioned provider is unavailable', async () => {
+        const cleanupExpired = vi.fn().mockResolvedValue(undefined);
+        const unavailable = createMobileAttachmentCleanupDependency({
+            isProviderAvailable: () => false,
+            cleanupExpired,
+        });
+        expect(unavailable).toBeUndefined();
+
+        const available = createMobileAttachmentCleanupDependency({
+            isProviderAvailable: () => true,
+            cleanupExpired,
+        });
+        await expect(available?.('company-1', 25)).resolves.toEqual(undefined);
+        expect(cleanupExpired).toHaveBeenCalledWith('company-1', 25);
     });
 
     it('rotates the company keyset instead of starving tenants beyond one sweep limit', async () => {

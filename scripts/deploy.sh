@@ -115,6 +115,8 @@ MANIFEST_RUNNING_RELEASE_SHA=""
 CLOUDFLARE_AUTH_FILE=""
 LOCAL_STORAGE_AUTHORITY_STAGING=""
 LOCAL_STORAGE_IDENTITY_STAGING=""
+DEPLOY_MONITOR_TIMEOUT_SECONDS=120
+DEPLOY_HEALTH_TOTAL_TIMEOUT_SECONDS=180
 
 cleanup_rollback_compose_override() {
     if [ -n "$ROLLBACK_COMPOSE_OVERRIDE_STAGING" ]; then
@@ -211,6 +213,7 @@ load_env_file_safely() {
             DEPLOY_APPROVAL_PATH|DEPLOY_EVIDENCE_PATH|DEPLOY_IMAGE_MANIFEST_PATH|NERYTH_APPROVAL_PATH|NERYTH_EVIDENCE_INDEX|NERYTH_IMAGE_MANIFEST_PATH|\
             APP_REPLACEMENT_ATTEMPTED|MAINTENANCE_MODE|MIGRATION_STARTED|OLD_WRITERS_STOPPED|DEPLOY_COMMITTED|\
             RUNNING_RELEASE_SHA|PUBLIC_APP_URL|MIGRATION_DATABASE_URL|MIN_FREE_DISK_GB|AVAILABLE_KB|REQUIRED_KB|\
+            DEPLOY_MONITOR_TIMEOUT_SECONDS|DEPLOY_HEALTH_TOTAL_TIMEOUT_SECONDS|\
             OLD_*|NEW_*|BACKEND_IMAGE_*|BACKEND_ROLLBACK_*|WORKER_IMAGE_*|WORKER_ROLLBACK_*|\
             FRONTEND_IMAGE_*|FRONTEND_ROLLBACK_*|EMAIL_MIGRATION_*|ROLLBACK_*|RECOVERY_*|\
             RELEASE_IMAGE_DIGESTS_*|MANIFEST_RUNNING_RELEASE_SHA|APPROVAL_RECEIPT_*|APPROVED_IMAGE_MANIFEST_SHA256|USE_PREPARED_IMAGES|PREPARED_*|COMPOSE_*|DOCKER_*)
@@ -1557,6 +1560,12 @@ verify_image_ref_id() {
     [ "$actual_id" = "$expected_id" ]
 }
 
+run_monitor_bounded() {
+    local timeout_seconds="${1:-$DEPLOY_MONITOR_TIMEOUT_SECONDS}"
+    bash "${SCRIPT_DIR}/lib/run-bounded-command.sh" \
+        "$timeout_seconds" "${SCRIPT_DIR}/monitor.sh"
+}
+
 prepare_rollback_compose_override() {
     ROLLBACK_COMPOSE_OVERRIDE="${STATE_DIR}/rollback-compose-${ROLLBACK_TAG_SHA}-$$.json"
     ROLLBACK_COMPOSE_OVERRIDE_STAGING="${ROLLBACK_COMPOSE_OVERRIDE}.tmp"
@@ -1592,9 +1601,22 @@ wait_for_health() {
     local expected_backend_image_id="${7:-}"
     local expected_worker_image_id="${8:-}"
     local expected_frontend_image_id="${9:-}"
-    local attempt
+    local attempt now_epoch remaining_seconds monitor_timeout_seconds
+    local health_deadline_epoch
+
+    health_deadline_epoch=$(($(date -u +%s) + DEPLOY_HEALTH_TOTAL_TIMEOUT_SECONDS))
 
     for attempt in $(seq 1 "$attempts"); do
+        now_epoch=$(date -u +%s)
+        remaining_seconds=$((health_deadline_epoch - now_epoch))
+        if [ "$remaining_seconds" -le 0 ]; then
+            echo "   ${label} health deadline exhausted."
+            return 1
+        fi
+        monitor_timeout_seconds="$DEPLOY_MONITOR_TIMEOUT_SECONDS"
+        if [ "$remaining_seconds" -lt "$monitor_timeout_seconds" ]; then
+            monitor_timeout_seconds="$remaining_seconds"
+        fi
         if CHECK_SERVICE_WORKER="$check_service_worker" \
             CHECK_LANDING="$check_landing" \
             CHECK_RELEASE_IDENTITY="$check_release_identity" \
@@ -1602,11 +1624,18 @@ wait_for_health() {
             MONITOR_EXPECTED_BACKEND_IMAGE_ID="$expected_backend_image_id" \
             MONITOR_EXPECTED_WORKER_IMAGE_ID="$expected_worker_image_id" \
             MONITOR_EXPECTED_FRONTEND_IMAGE_ID="$expected_frontend_image_id" \
-            "${SCRIPT_DIR}/monitor.sh"; then
+            run_monitor_bounded "$monitor_timeout_seconds"; then
             return 0
         fi
         echo "   ${label} not healthy yet (${attempt}/${attempts})..."
-        sleep 5
+        now_epoch=$(date -u +%s)
+        remaining_seconds=$((health_deadline_epoch - now_epoch))
+        [ "$remaining_seconds" -gt 0 ] || return 1
+        if [ "$remaining_seconds" -lt 5 ]; then
+            sleep "$remaining_seconds"
+        else
+            sleep 5
+        fi
     done
     return 1
 }
@@ -2035,7 +2064,7 @@ resume_forward_deployment() {
     write_deployed_marker "$EXPECTED_SHA"
     DEPLOY_COMMITTED=true
     finalize_release_image_manifest
-    if ! "${SCRIPT_DIR}/monitor.sh"; then
+    if ! run_monitor_bounded; then
         echo "❌ Forward-recovery marker is committed, but the post-commit production monitor failed."
         false
     fi
@@ -2737,7 +2766,7 @@ write_deployed_marker "$NEW_SHA"
 DEPLOY_COMMITTED=true
 finalize_release_image_manifest
 if [ "$BOOTSTRAP_EMPTY_HOST" = false ]; then
-    if ! "${SCRIPT_DIR}/monitor.sh"; then
+    if ! run_monitor_bounded; then
         echo "❌ Release marker is committed, but the post-commit production monitor failed."
         false
     fi

@@ -196,7 +196,11 @@ export default function Layout() {
         try {
             await authAPI.logout();
         } catch {
-            // Swallow network errors — user wants out, log them out locally either way
+            // Durable revocation is a server-side security decision. Preserve
+            // the local session if the server cannot confirm it so the UI never
+            // claims that a still-valid remote session ended.
+            toast.error(i18t('auth.logoutUnconfirmed'));
+            return;
         }
         logout();
         // Belt-and-suspenders: nuke persisted Zustand slice so a stale

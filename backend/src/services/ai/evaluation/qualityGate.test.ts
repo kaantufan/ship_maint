@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+    AI_QUALITY_GATE_SAMPLE_MINIMUMS,
     AI_QUALITY_GATE_FALLBACK,
     AI_QUALITY_GATE_THRESHOLDS,
+    AI_QUALITY_EVIDENCE_FILES,
+    AI_QUALITY_MODEL_CONTRACT,
+    AI_QUALITY_SOURCE_FILES,
+    assessAiQualityReleaseArtifact,
     assessAiQualityGate,
 } from './qualityGate';
+import {
+    RAG_EVALUATOR_RULESET_HASH,
+    RAG_EVALUATOR_VERSION,
+} from './ragEvaluator';
 
 function passingEvidence(overrides: Record<string, unknown> = {}) {
     return {
@@ -137,5 +146,165 @@ describe('AI quality gate', () => {
             'CITATION_COVERAGE_BELOW_REQUIRED',
             'ABSTENTION_BELOW_REQUIRED',
         ]);
+    });
+});
+
+function passingReleaseArtifact(overrides: Record<string, unknown> = {}) {
+    const shaManifest = (keys: readonly string[]) => Object.fromEntries(
+        keys.map((key, index) => [key, (index + 1).toString(16).padStart(64, '0')]),
+    );
+    return {
+        schemaVersion: 1,
+        artifactType: 'neryth-ai-quality-gate-evidence',
+        evaluatorVersion: RAG_EVALUATOR_VERSION,
+        rulesetSha256: RAG_EVALUATOR_RULESET_HASH,
+        generatedAt: '2026-08-20T00:00:00.000Z',
+        run: { nonce: 'a'.repeat(32) },
+        modelConfig: { ...AI_QUALITY_MODEL_CONTRACT },
+        sourceFiles: shaManifest(AI_QUALITY_SOURCE_FILES),
+        evidenceFiles: shaManifest(AI_QUALITY_EVIDENCE_FILES),
+        providerReceipts: {
+            embeddings: {
+                completedManuals: 5,
+                totalBatches: 10,
+                totalAttempts: 10,
+                totalAdmissions: 10,
+                successfulAttempts: 10,
+                conservativeBilledTokens: 1_000,
+            },
+            structuredChat: {
+                expectedProviderCalls: 21,
+                observedProviderCalls: 21,
+            },
+            productChat: {
+                expectedProductCalls: 24,
+                observedProductCalls: 24,
+                maximumProviderGenerations: 23,
+                observedProviderGenerations: 21,
+            },
+        },
+        releaseChecks: {
+            structuredFunctionalReady: true,
+            structuredPerformanceReady: true,
+            productAccepted: true,
+        },
+        samples: {
+            manuals: 5,
+            questions: 24,
+            answerableQuestions: 21,
+            abstentionQuestions: 2,
+            scopeProbes: 2,
+        },
+        evidence: passingEvidence({
+            unsupportedClaims: { critical: 0, checkCount: 24 },
+            retrieval: {
+                evidenceVerified: true,
+                recalledQuestions: 19,
+                answerableQuestionCount: 21,
+                recalledFacts: 85,
+                requiredFactCount: 100,
+            },
+            citations: {
+                evidenceVerified: true,
+                valid: 100,
+                checked: 100,
+                relevant: 85,
+                cited: 100,
+                citedRequiredFacts: 85,
+                requiredFactCount: 100,
+            },
+            abstention: { correct: 2, checked: 2 },
+        }),
+        ...overrides,
+    };
+}
+
+describe('AI release artifact gate', () => {
+    it('freezes non-vacuous evaluator sample minimums and accepts qualifying evidence', () => {
+        expect(AI_QUALITY_GATE_SAMPLE_MINIMUMS).toEqual({
+            manuals: 5,
+            questions: 24,
+            answerableQuestions: 21,
+            abstentionQuestions: 2,
+            scopeProbes: 2,
+        });
+        expect(assessAiQualityReleaseArtifact(passingReleaseArtifact())).toMatchObject({
+            status: 'pass',
+            mode: 'grounded',
+        });
+    });
+
+    it.each([
+        ['manuals', 4],
+        ['questions', 23],
+        ['answerableQuestions', 20],
+        ['abstentionQuestions', 1],
+        ['scopeProbes', 1],
+    ])('fails closed below the %s sample minimum', (name, value) => {
+        const artifact = passingReleaseArtifact({
+            samples: {
+                ...passingReleaseArtifact().samples,
+                [name]: value,
+            },
+        });
+
+        expect(assessAiQualityReleaseArtifact(artifact)).toMatchObject({
+            status: 'fallback',
+            reasons: ['INSUFFICIENT_EVALUATION_SAMPLE'],
+        });
+    });
+
+    it('rejects malformed provenance and threshold evidence artifacts', () => {
+        expect(assessAiQualityReleaseArtifact(passingReleaseArtifact({
+            rulesetSha256: 'not-a-hash',
+        }))).toMatchObject({
+            status: 'fallback',
+            reasons: ['INVALID_EVALUATION_ARTIFACT'],
+        });
+        const passingArtifact = passingReleaseArtifact();
+        expect(assessAiQualityReleaseArtifact(passingReleaseArtifact({
+            evidence: {
+                ...(passingArtifact.evidence as Record<string, unknown>),
+                scope: { tenantLeakages: 1, facilityLeakages: 0, probeCount: 2 },
+            },
+        }))).toMatchObject({
+            status: 'fallback',
+            reasons: expect.arrayContaining(['TENANT_LEAKAGE_DETECTED']),
+        });
+    });
+
+    it.each([
+        ['run nonce', { run: { nonce: 'forged' } }],
+        ['model dimensions', {
+            modelConfig: { ...AI_QUALITY_MODEL_CONTRACT, embeddingDimensions: 3072 },
+        }],
+        ['source manifest', { sourceFiles: {} }],
+        ['evidence hashes', { evidenceFiles: {} }],
+        ['provider receipts', {
+            providerReceipts: {
+                ...passingReleaseArtifact().providerReceipts,
+                structuredChat: { expectedProviderCalls: 21, observedProviderCalls: 0 },
+            },
+        }],
+    ])('rejects an artifact with an invalid %s binding', (_label, override) => {
+        expect(assessAiQualityReleaseArtifact(
+            passingReleaseArtifact(override),
+        )).toMatchObject({
+            status: 'fallback',
+            reasons: ['INVALID_EVALUATION_ARTIFACT'],
+        });
+    });
+
+    it('rejects an evaluator artifact whose frozen functional or performance checks failed', () => {
+        expect(assessAiQualityReleaseArtifact(passingReleaseArtifact({
+            releaseChecks: {
+                structuredFunctionalReady: true,
+                structuredPerformanceReady: false,
+                productAccepted: true,
+            },
+        }))).toMatchObject({
+            status: 'fallback',
+            reasons: ['EVALUATOR_RELEASE_CHECK_FAILED'],
+        });
     });
 });

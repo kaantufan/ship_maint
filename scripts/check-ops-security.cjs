@@ -688,7 +688,10 @@ requireMatch(!/bcrypt\.hash\(\s*['"]/.test(ownerSeed), 'Platform-owner seed must
 const monitor = read('scripts/monitor.sh');
 requireMatch(/"status".*"ok"/.test(monitor), 'Health monitor must validate the API JSON body, not only HTTP 200');
 requireMatch(monitor.includes('SERVICE_WORKER_PATH="${SERVICE_WORKER_PATH:-/sw-network-only-v4.js}"'), 'Health monitor must probe the configured current service worker');
-requireMatch(monitor.includes('check_service_worker || errors='), 'Service-worker cache policy must be a health gate');
+requireMatch(
+  monitor.includes('check_service_worker || monitor_record_availability_failure'),
+  'Service-worker cache policy must be an availability health gate',
+);
 requireMatch(monitor.includes('HIT|STALE|UPDATING'), 'Health monitor must reject Cloudflare states that prove a service worker was served from cache');
 requireMatch(deploy.includes('wait_for_health "Rollback" 12 false'), 'Rollback health must not require an artifact that the previous release does not contain');
 requireMatch(monitor.includes('LANDING_URL="${LANDING_URL:-https://${APP_DOMAIN}}"'), 'Health monitor must probe the apex landing host');

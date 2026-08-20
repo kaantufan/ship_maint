@@ -7,6 +7,8 @@ umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+# shellcheck source=scripts/lib/load-env-file-without-eval.sh
+source "${SCRIPT_DIR}/lib/load-env-file-without-eval.sh"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
 STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
 MODE=""
@@ -19,6 +21,10 @@ SOURCE_CAPTURE_STARTED=false
 SOURCE_CAPTURE_COMPLETE=false
 DB_TEMP=""
 UPLOADS_TEMP=""
+SOURCE_SCHEMA_PREFLIGHT=""
+DOCKER_AUTHORITY_PREFLIGHT=""
+DOCKER_AUTHORITY_ENV_BOUND=false
+NERYTH_DOCKER_HOST='unix:///var/run/docker.sock'
 # Authorization must arrive in the invoking process. A stale value persisted in
 # production .env is deliberately ignored as an action-time approval.
 ACTION_TIME_APPROVAL="${SERVER_SWITCH_DB_TRANSFER_APPROVAL:-}"
@@ -110,8 +116,21 @@ require_repository_and_owner_state() {
 }
 
 load_owner_environment() {
-    # shellcheck disable=SC1091
-    set -a; source "${PROJECT_DIR}/.env"; set +a
+    load_env_file_without_eval "${PROJECT_DIR}/.env" \
+        'STATE_DIR NERYTH_STATE_DIR MODE EXPECTED_SHA CHECKPOINT APPLY RESTORE_STARTED RESTORE_COMPLETE SOURCE_CAPTURE_STARTED SOURCE_CAPTURE_COMPLETE DB_TEMP UPLOADS_TEMP SOURCE_SCHEMA_PREFLIGHT ACTION_TIME_APPROVAL SERVER_SWITCH_DB_TRANSFER_APPROVAL DOCKER_AUTHORITY_PREFLIGHT DOCKER_AUTHORITY_ENV_BOUND NERYTH_DOCKER_HOST approved_preflight_digest PREFLIGHT_INPUT_DIGEST PROTECTED_MEDIA_PREFLIGHT_SHA256 required_approval set_id'
+    if [ "$DOCKER_AUTHORITY_ENV_BOUND" = false ]; then
+        if [ -n "${DOCKER_HOST:-}" ] || [ -n "${DOCKER_CONTEXT:-}" ] || [ -n "${DOCKER_CONFIG:-}" ]; then
+            echo "Ambient Docker routing variables are forbidden for server switch." >&2
+            return 1
+        fi
+        DOCKER_AUTHORITY_ENV_BOUND=true
+    elif [ "${DOCKER_HOST:-}" != "$NERYTH_DOCKER_HOST" ] \
+        || [ -n "${DOCKER_CONTEXT:-}" ] || [ -n "${DOCKER_CONFIG:-}" ]; then
+        echo "Docker routing authority changed during server switch." >&2
+        return 1
+    fi
+    export DOCKER_HOST="$NERYTH_DOCKER_HOST"
+    unset DOCKER_CONTEXT DOCKER_CONFIG
     if [ "${CUTOVER_WRITE_MODE:-}" != blocked ]; then
         echo "CUTOVER_WRITE_MODE must be blocked on this host." >&2
         return 1
@@ -136,6 +155,36 @@ load_owner_environment() {
         echo "sha256sum or shasum is required." >&2
         return 1
     fi
+}
+
+query_docker_authority() {
+    local authority
+    authority=$(docker info --format '{{json .}}') || return 1
+    authority=$(jq -ceS '
+      if (type == "object"
+          and (.ID | type == "string" and length > 0)
+          and (.Name | type == "string" and length > 0)
+          and (.ServerVersion | type == "string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+"))
+          and .OSType == "linux"
+          and (.Architecture == "x86_64" or .Architecture == "amd64")
+          and (.DockerRootDir | type == "string" and startswith("/"))
+          and (.SecurityOptions | type == "array"))
+      then {ID,Name,ServerVersion,OSType,Architecture,DockerRootDir,
+            SecurityOptions:(.SecurityOptions | sort)}
+      else error("invalid Docker authority") end' <<< "$authority") || {
+        echo "Docker daemon authority is invalid or not the expected Linux amd64 locus." >&2
+        return 1
+    }
+    printf '%s' "${NERYTH_DOCKER_HOST}|${authority}" | sha256_stdin
+}
+
+assert_docker_authority_unchanged() {
+    local current
+    current=$(query_docker_authority) || return 1
+    [ -n "$DOCKER_AUTHORITY_PREFLIGHT" ] && [ "$current" = "$DOCKER_AUTHORITY_PREFLIGHT" ] || {
+        echo "Docker daemon authority changed during the server switch." >&2
+        return 1
+    }
 }
 
 validate_runtime_release() {
@@ -256,6 +305,242 @@ query_database_state() {
           'tup_deleted', (SELECT tup_deleted FROM pg_stat_database WHERE datname = current_database()),
           'source_lsn', pg_current_wal_lsn()::text
         )::text;"
+}
+
+query_database_schema_fingerprint() {
+    local schema_sql catalog_json catalog_sha
+    schema_sql=$(cat <<'SQL'
+WITH
+extension_rows AS (
+  SELECT e.extname AS k1,
+         jsonb_build_object('name', e.extname, 'schema', n.nspname, 'version', e.extversion) AS value
+  FROM pg_catalog.pg_extension e
+  JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace
+),
+enum_rows AS (
+  SELECT n.nspname AS k1, t.typname AS k2, e.enumsortorder AS k3,
+         jsonb_build_object('schema', n.nspname, 'type', t.typname,
+                            'label', e.enumlabel, 'sortOrder', e.enumsortorder) AS value
+  FROM pg_catalog.pg_type t
+  JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+  JOIN pg_catalog.pg_enum e ON e.enumtypid = t.oid
+  WHERE n.nspname = 'public'
+),
+table_rows AS (
+  SELECT n.nspname AS k1, c.relname AS k2,
+         jsonb_build_object('schema', n.nspname, 'table', c.relname,
+                            'kind', c.relkind, 'persistence', c.relpersistence,
+                            'rowSecurity', c.relrowsecurity,
+                            'forceRowSecurity', c.relforcerowsecurity) AS value
+  FROM pg_catalog.pg_class c
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+),
+column_rows AS (
+  SELECT n.nspname AS k1, c.relname AS k2, a.attnum AS k3,
+         jsonb_build_object('schema', n.nspname, 'table', c.relname,
+                            'position', a.attnum, 'name', a.attname,
+                            'type', pg_catalog.format_type(a.atttypid, a.atttypmod),
+                            'notNull', a.attnotnull, 'identity', a.attidentity,
+                            'generated', a.attgenerated,
+                            'default', CASE WHEN d.oid IS NULL THEN NULL
+                                            ELSE pg_catalog.pg_get_expr(d.adbin, d.adrelid, false) END,
+                            'collation', CASE WHEN a.attcollation = 0 THEN NULL
+                                              ELSE cn.nspname || '.' || co.collname END) AS value
+  FROM pg_catalog.pg_attribute a
+  JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+  LEFT JOIN pg_catalog.pg_collation co ON co.oid = a.attcollation
+  LEFT JOIN pg_catalog.pg_namespace cn ON cn.oid = co.collnamespace
+  WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+    AND a.attnum > 0 AND NOT a.attisdropped
+),
+sequence_rows AS (
+  SELECT n.nspname AS k1, c.relname AS k2,
+         jsonb_build_object('schema', n.nspname, 'sequence', c.relname,
+                            'type', pg_catalog.format_type(s.seqtypid, NULL),
+                            'start', s.seqstart, 'increment', s.seqincrement,
+                            'minimum', s.seqmin, 'maximum', s.seqmax,
+                            'cache', s.seqcache, 'cycle', s.seqcycle) AS value
+  FROM pg_catalog.pg_sequence s
+  JOIN pg_catalog.pg_class c ON c.oid = s.seqrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public'
+),
+index_rows AS (
+  SELECT n.nspname AS k1, tc.relname AS k2, ic.relname AS k3,
+         jsonb_build_object('schema', n.nspname, 'table', tc.relname,
+                            'index', ic.relname, 'unique', i.indisunique,
+                            'primary', i.indisprimary, 'valid', i.indisvalid,
+                            'ready', i.indisready,
+                            'definition', pg_catalog.pg_get_indexdef(i.indexrelid, 0, false)) AS value
+  FROM pg_catalog.pg_index i
+  JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
+  JOIN pg_catalog.pg_class tc ON tc.oid = i.indrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = tc.relnamespace
+  WHERE n.nspname = 'public'
+),
+constraint_rows AS (
+  SELECT n.nspname AS k1, c.relname AS k2, con.conname AS k3,
+         jsonb_build_object('schema', n.nspname, 'table', c.relname,
+                            'constraint', con.conname, 'type', con.contype,
+                            'deferrable', con.condeferrable,
+                            'initiallyDeferred', con.condeferred,
+                            'validated', con.convalidated,
+                            'definition', pg_catalog.pg_get_constraintdef(con.oid, false)) AS value
+  FROM pg_catalog.pg_constraint con
+  JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+),
+routine_rows AS (
+  SELECT n.nspname AS k1, p.proname AS k2,
+         pg_catalog.pg_get_function_identity_arguments(p.oid) AS k3,
+         jsonb_build_object('schema', n.nspname, 'name', p.proname,
+                            'identityArguments', pg_catalog.pg_get_function_identity_arguments(p.oid),
+                            'kind', p.prokind, 'owner', pg_catalog.pg_get_userbyid(p.proowner),
+                            'securityDefiner', p.prosecdef, 'leakproof', p.proleakproof,
+                            'strict', p.proisstrict, 'volatility', p.provolatile,
+                            'parallel', p.proparallel, 'acl', COALESCE(p.proacl::text, ''),
+                            'configuration', COALESCE(to_jsonb(p.proconfig), '[]'::jsonb),
+                            'definition', pg_catalog.pg_get_functiondef(p.oid)) AS value
+  FROM pg_catalog.pg_proc p
+  JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'public' AND p.prokind IN ('f', 'p')
+),
+trigger_rows AS (
+  SELECT n.nspname AS k1, c.relname AS k2, t.tgname AS k3,
+         jsonb_build_object('schema', n.nspname, 'table', c.relname,
+                            'name', t.tgname, 'enabled', t.tgenabled,
+                            'definition', pg_catalog.pg_get_triggerdef(t.oid, false)) AS value
+  FROM pg_catalog.pg_trigger t
+  JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND NOT t.tgisinternal
+),
+policy_rows AS (
+  SELECT n.nspname AS k1, c.relname AS k2, p.polname AS k3,
+         jsonb_build_object('schema', n.nspname, 'table', c.relname,
+                            'name', p.polname, 'permissive', p.polpermissive,
+                            'command', p.polcmd,
+                            'roles', COALESCE((SELECT jsonb_agg(pg_catalog.pg_get_userbyid(role_oid)
+                                                               ORDER BY pg_catalog.pg_get_userbyid(role_oid))
+                                               FROM unnest(p.polroles) AS role_oid), '[]'::jsonb),
+                            'using', CASE WHEN p.polqual IS NULL THEN NULL
+                                          ELSE pg_catalog.pg_get_expr(p.polqual, p.polrelid, false) END,
+                            'withCheck', CASE WHEN p.polwithcheck IS NULL THEN NULL
+                                              ELSE pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid, false) END) AS value
+  FROM pg_catalog.pg_policy p
+  JOIN pg_catalog.pg_class c ON c.oid = p.polrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public'
+),
+view_rows AS (
+  SELECT n.nspname AS k1, c.relname AS k2,
+         jsonb_build_object('schema', n.nspname, 'name', c.relname,
+                            'kind', c.relkind, 'definition', pg_catalog.pg_get_viewdef(c.oid, false)) AS value
+  FROM pg_catalog.pg_class c
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND c.relkind IN ('v', 'm')
+),
+relation_authority_rows AS (
+  SELECT n.nspname AS k1, c.relname AS k2,
+         jsonb_build_object('schema', n.nspname, 'relation', c.relname,
+                            'kind', c.relkind, 'owner', pg_catalog.pg_get_userbyid(c.relowner),
+                            'acl', COALESCE(c.relacl::text, '')) AS value
+  FROM pg_catalog.pg_class c
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
+),
+schema_rows AS (
+  SELECT n.nspname AS k1,
+         jsonb_build_object('schema', n.nspname,
+                            'owner', pg_catalog.pg_get_userbyid(n.nspowner),
+                            'acl', COALESCE(n.nspacl::text, '')) AS value
+  FROM pg_catalog.pg_namespace n
+  WHERE n.nspname = 'public'
+),
+default_acl_rows AS (
+  SELECT pg_catalog.pg_get_userbyid(d.defaclrole) AS k1,
+         COALESCE(n.nspname, '') AS k2, d.defaclobjtype AS k3,
+         jsonb_build_object('owner', pg_catalog.pg_get_userbyid(d.defaclrole),
+                            'schema', n.nspname, 'objectType', d.defaclobjtype,
+                            'acl', COALESCE(d.defaclacl::text, '')) AS value
+  FROM pg_catalog.pg_default_acl d
+  LEFT JOIN pg_catalog.pg_namespace n ON n.oid = d.defaclnamespace
+  WHERE n.nspname = 'public' OR d.defaclnamespace = 0
+),
+role_rows AS (
+  SELECT r.rolname AS k1,
+         jsonb_build_object('name', r.rolname, 'superuser', r.rolsuper,
+                            'inherit', r.rolinherit, 'createRole', r.rolcreaterole,
+                            'createDb', r.rolcreatedb, 'canLogin', r.rolcanlogin,
+                            'replication', r.rolreplication, 'bypassRls', r.rolbypassrls,
+                            'connectionLimit', r.rolconnlimit,
+                            'validUntil', COALESCE(r.rolvaliduntil::text, '')) AS value
+  FROM pg_catalog.pg_roles r
+  WHERE r.rolname !~ '^pg_'
+),
+role_membership_rows AS (
+  SELECT parent.rolname AS k1, member.rolname AS k2, grantor.rolname AS k3,
+         jsonb_build_object('role', parent.rolname, 'member', member.rolname,
+                            'grantor', grantor.rolname, 'adminOption', m.admin_option,
+                            'inheritOption', m.inherit_option,
+                            'setOption', m.set_option) AS value
+  FROM pg_catalog.pg_auth_members m
+  JOIN pg_catalog.pg_roles parent ON parent.oid = m.roleid
+  JOIN pg_catalog.pg_roles member ON member.oid = m.member
+  JOIN pg_catalog.pg_roles grantor ON grantor.oid = m.grantor
+  WHERE parent.rolname !~ '^pg_' OR member.rolname !~ '^pg_'
+)
+SELECT jsonb_build_object(
+  'contract', 'neryth-schema-fingerprint-v2',
+  'serverVersionNum', current_setting('server_version_num')::integer,
+  'extensions', COALESCE((SELECT jsonb_agg(value ORDER BY k1) FROM extension_rows), '[]'::jsonb),
+  'enums', COALESCE((SELECT jsonb_agg(value ORDER BY k1, k2, k3) FROM enum_rows), '[]'::jsonb),
+  'tables', COALESCE((SELECT jsonb_agg(value ORDER BY k1, k2) FROM table_rows), '[]'::jsonb),
+  'columns', COALESCE((SELECT jsonb_agg(value ORDER BY k1, k2, k3) FROM column_rows), '[]'::jsonb),
+  'sequences', COALESCE((SELECT jsonb_agg(value ORDER BY k1, k2) FROM sequence_rows), '[]'::jsonb),
+  'indexes', COALESCE((SELECT jsonb_agg(value ORDER BY k1, k2, k3) FROM index_rows), '[]'::jsonb),
+  'constraints', COALESCE((SELECT jsonb_agg(value ORDER BY k1, k2, k3) FROM constraint_rows), '[]'::jsonb),
+  'routines', COALESCE((SELECT jsonb_agg(value ORDER BY k1, k2, k3) FROM routine_rows), '[]'::jsonb),
+  'triggers', COALESCE((SELECT jsonb_agg(value ORDER BY k1, k2, k3) FROM trigger_rows), '[]'::jsonb),
+  'policies', COALESCE((SELECT jsonb_agg(value ORDER BY k1, k2, k3) FROM policy_rows), '[]'::jsonb),
+  'views', COALESCE((SELECT jsonb_agg(value ORDER BY k1, k2) FROM view_rows), '[]'::jsonb),
+  'relationAuthorities', COALESCE((SELECT jsonb_agg(value ORDER BY k1, k2) FROM relation_authority_rows), '[]'::jsonb),
+  'schemas', COALESCE((SELECT jsonb_agg(value ORDER BY k1) FROM schema_rows), '[]'::jsonb),
+  'defaultAcls', COALESCE((SELECT jsonb_agg(value ORDER BY k1, k2, k3) FROM default_acl_rows), '[]'::jsonb),
+  'roles', COALESCE((SELECT jsonb_agg(value ORDER BY k1) FROM role_rows), '[]'::jsonb),
+  'roleMemberships', COALESCE((SELECT jsonb_agg(value ORDER BY k1, k2, k3) FROM role_membership_rows), '[]'::jsonb)
+)::text;
+SQL
+)
+    catalog_json=$(docker compose -f "$COMPOSE_FILE" exec -T db \
+        psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" \
+        -Atqc "$schema_sql")
+    jq -e '
+      type == "object"
+      and .contract == "neryth-schema-fingerprint-v2"
+      and (.serverVersionNum | type == "number" and . >= 160000 and floor == .)
+      and ([.extensions,.enums,.tables,.columns,.sequences,.indexes,.constraints,
+            .routines,.triggers,.policies,.views,.relationAuthorities,.schemas,
+            .defaultAcls,.roles,.roleMemberships]
+           | all(type == "array"))' <<< "$catalog_json" >/dev/null || {
+        echo "Database schema fingerprint catalog is invalid." >&2
+        return 1
+    }
+    catalog_sha=$(printf '%s' "$catalog_json" | sha256_stdin)
+    jq -cn --arg sha "$catalog_sha" --argjson catalog "$catalog_json" '
+      {version:2,sha256:$sha,server_version_num:$catalog.serverVersionNum,
+       object_counts:{extensions:($catalog.extensions|length),enums:($catalog.enums|length),
+         tables:($catalog.tables|length),columns:($catalog.columns|length),
+         sequences:($catalog.sequences|length),indexes:($catalog.indexes|length),
+         constraints:($catalog.constraints|length),routines:($catalog.routines|length),
+         triggers:($catalog.triggers|length),policies:($catalog.policies|length),
+         views:($catalog.views|length),relation_authorities:($catalog.relationAuthorities|length),
+         schemas:($catalog.schemas|length),default_acls:($catalog.defaultAcls|length),
+         roles:($catalog.roles|length),role_memberships:($catalog.roleMemberships|length)}}'
 }
 
 validate_database_state() {
@@ -484,7 +769,7 @@ require_empty_target_stateful_volumes() {
         }
     local redis_size
     redis_size=$(docker compose -f "$COMPOSE_FILE" exec -T redis /bin/sh -ec \
-        'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning DBSIZE')
+        'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --no-auth-warning DBSIZE')
     [[ "$redis_size" =~ ^[0-9]+$ ]] && [ "$redis_size" -eq 0 ] || {
         echo "Target Redis contains state; refusing destructive restore." >&2
         return 1
@@ -499,7 +784,7 @@ require_empty_target_stateful_volumes_read_only() {
         }
     local redis_size
     redis_size=$(docker compose -f "$COMPOSE_FILE" exec -T redis /bin/sh -ec \
-        'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning DBSIZE')
+        'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --no-auth-warning DBSIZE')
     [[ "$redis_size" =~ ^[0-9]+$ ]] && [ "$redis_size" -eq 0 ] || {
         echo "Target Redis contains state; refusing destructive restore." >&2
         return 1
@@ -581,7 +866,7 @@ validate_source_checkpoint_read_only() {
         return 1
     }
     jq -e --arg sha "$EXPECTED_SHA" '
-      .version == 2 and .kind == "server-switch-source-checkpoint" and .release_sha == $sha
+      .version == 3 and .kind == "server-switch-source-checkpoint" and .release_sha == $sha
       and .write_mode == "blocked"
       and (.backup_set_id | test("^predeploy_[0-9]{8}_[0-9]{6}$"))
       and (.backup_manifest_sha256 | test("^[a-f0-9]{64}$"))
@@ -590,6 +875,27 @@ validate_source_checkpoint_read_only() {
            | all(type == "number" and . >= 0 and . <= 9007199254740991 and floor == .))
       and ([.counts.companies,.counts.users,.counts.facilities,.counts.work_orders,.counts.documents,
             .counts.photos,.counts.admin_users,.counts.migration_rows]
+           | all(type == "number" and . >= 0 and . <= 9007199254740991 and floor == .))
+      and .database_schema_fingerprint.version == 2
+      and (.database_schema_fingerprint.sha256 | test("^[a-f0-9]{64}$"))
+      and (.database_schema_fingerprint.server_version_num
+           | type == "number" and . >= 160000 and floor == .)
+      and ([.database_schema_fingerprint.object_counts.extensions,
+            .database_schema_fingerprint.object_counts.enums,
+            .database_schema_fingerprint.object_counts.tables,
+            .database_schema_fingerprint.object_counts.columns,
+            .database_schema_fingerprint.object_counts.sequences,
+            .database_schema_fingerprint.object_counts.indexes,
+            .database_schema_fingerprint.object_counts.constraints,
+            .database_schema_fingerprint.object_counts.routines,
+            .database_schema_fingerprint.object_counts.triggers,
+            .database_schema_fingerprint.object_counts.policies,
+            .database_schema_fingerprint.object_counts.views,
+            .database_schema_fingerprint.object_counts.relation_authorities,
+            .database_schema_fingerprint.object_counts.schemas,
+            .database_schema_fingerprint.object_counts.default_acls,
+            .database_schema_fingerprint.object_counts.roles,
+            .database_schema_fingerprint.object_counts.role_memberships]
            | all(type == "number" and . >= 0 and . <= 9007199254740991 and floor == .))' \
         "$CHECKPOINT" >/dev/null || {
         echo "Source checkpoint schema or release identity is invalid." >&2
@@ -676,11 +982,13 @@ compute_preflight_input_digest() {
         done
     )
     {
-        printf 'contract=server-switch-preflight-v2\nmode=%s\nrelease=%s\n' "$MODE" "$EXPECTED_SHA"
+        printf 'contract=server-switch-preflight-v3\nmode=%s\nrelease=%s\n' "$MODE" "$EXPECTED_SHA"
         printf 'environment=%s\nrelease_marker=%s\ncompose=%s\nwal_marker=%s\n' \
             "$environment_hash" "$release_hash" "$compose_hash" "$wal_marker_hash"
-        printf 'checkpoint=%s\nprotected_media=%s\nset_id=%s\n' \
-            "$checkpoint_hash" "$PROTECTED_MEDIA_PREFLIGHT_SHA256" "${set_id:-none}"
+        printf 'checkpoint=%s\nprotected_media=%s\nschema=%s\nset_id=%s\n' \
+            "$checkpoint_hash" "$PROTECTED_MEDIA_PREFLIGHT_SHA256" \
+            "${SOURCE_SCHEMA_PREFLIGHT:-none}" "${set_id:-none}"
+        printf 'docker_authority=%s\n' "$DOCKER_AUTHORITY_PREFLIGHT"
         printf '%s\n' "$runtime_identity"
     } | sha256_stdin
 }
@@ -688,6 +996,7 @@ compute_preflight_input_digest() {
 run_read_only_preflight() {
     require_repository_and_owner_state
     load_owner_environment
+    DOCKER_AUTHORITY_PREFLIGHT=$(query_docker_authority)
     for marker in \
         "${STATE_DIR}/deployed-sha" \
         "${STATE_DIR}/release-image-digests.json" \
@@ -704,7 +1013,10 @@ run_read_only_preflight() {
     validate_backup_signer_and_wal
     run_storage_read_only_preflight
     run_protected_media_read_only_preflight
-    if [ "$MODE" = restore-target ]; then
+    if [ "$MODE" = capture-source ]; then
+        SOURCE_SCHEMA_PREFLIGHT=$(query_database_schema_fingerprint)
+    else
+        SOURCE_SCHEMA_PREFLIGHT=""
         validate_source_checkpoint_read_only
         require_restore_set_available_read_only
         require_empty_target_database
@@ -756,6 +1068,11 @@ if [ "$MODE" = capture-source ]; then
         echo "Source identity/session invalidation proof is invalid." >&2
         exit 1
     }
+    frozen_schema=$(query_database_schema_fingerprint)
+    if [ "$frozen_schema" != "$SOURCE_SCHEMA_PREFLIGHT" ]; then
+        echo "Source database schema changed after the approved preflight." >&2
+        exit 1
+    fi
     before_state=$(query_database_state)
     validate_database_state <<< "$before_state" || { echo "Source database state is invalid." >&2; exit 1; }
 
@@ -764,6 +1081,11 @@ if [ "$MODE" = capture-source ]; then
     require_zero_app_sessions
     after_state=$(query_database_state)
     validate_database_state <<< "$after_state" || { echo "Source database state is invalid after backup." >&2; exit 1; }
+    after_schema=$(query_database_schema_fingerprint)
+    if [ "$after_schema" != "$frozen_schema" ]; then
+        echo "Source database schema changed during the final backup." >&2
+        exit 1
+    fi
     if [ "$(jq -c 'del(.source_lsn)' <<< "$before_state")" != "$(jq -c 'del(.source_lsn)' <<< "$after_state")" ]; then
         echo "Source row counts or database write counters changed during the final backup; write freeze is not effective." >&2
         exit 1
@@ -781,6 +1103,7 @@ if [ "$MODE" = capture-source ]; then
         exit 1
     }
     verify_exact_signature "$manifest" "$signature" || { echo "Final backup signature is invalid." >&2; exit 1; }
+    assert_docker_authority_unchanged
 
     checkpoint="${STATE_DIR}/server-switch-source-${set_id}.json"
     checkpoint_signature="${checkpoint}.asc"
@@ -792,12 +1115,13 @@ if [ "$MODE" = capture-source ]; then
     jq -cn \
         --arg sha "$EXPECTED_SHA" --arg setId "$set_id" --arg manifestSha "$manifest_hash" \
         --arg capturedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson state "$after_state" \
-        --argjson identityProof "$identity_proof" \
-        '{version:2,kind:"server-switch-source-checkpoint",release_sha:$sha,backup_set_id:$setId,
+        --argjson identityProof "$identity_proof" --argjson schemaProof "$after_schema" \
+        '{version:3,kind:"server-switch-source-checkpoint",release_sha:$sha,backup_set_id:$setId,
           backup_manifest_sha256:$manifestSha,captured_at:$capturedAt,write_mode:"blocked",
           source_lsn:$state.source_lsn,
           source_write_counters:{inserted:$state.tup_inserted,updated:$state.tup_updated,deleted:$state.tup_deleted},
           counts:($state|{companies,users,facilities,work_orders,documents,photos,admin_users,migration_rows}),
+          database_schema_fingerprint:$schemaProof,
           identity_invalidation:$identityProof}' \
         > "$checkpoint_temp"
     chmod 600 "$checkpoint_temp"
@@ -806,6 +1130,7 @@ if [ "$MODE" = capture-source ]; then
     docker compose -f "$COMPOSE_FILE" up -d backend worker
     wait_for_local_readiness || { echo "Source did not return to blocked read readiness." >&2; exit 1; }
     require_runtime_write_freeze
+    assert_docker_authority_unchanged
     SOURCE_CAPTURE_COMPLETE=true
     echo "Signed source checkpoint committed: ${checkpoint}"
     echo "Keep the old origin write-blocked until rollback or retirement is explicitly approved."
@@ -874,6 +1199,12 @@ if [ "$actual_counts" != "$expected_counts" ]; then
     echo "Restored database counts do not match the signed source checkpoint." >&2
     exit 1
 fi
+expected_schema=$(jq -c '.database_schema_fingerprint' "$CHECKPOINT")
+restored_schema=$(query_database_schema_fingerprint)
+if [ "$restored_schema" != "$expected_schema" ]; then
+    echo "Restored database schema fingerprint does not match the signed source checkpoint." >&2
+    exit 1
+fi
 expected_identity=$(jq -c '.identity_invalidation' "$CHECKPOINT")
 restored_identity=$(query_identity_session_state)
 if ! verify_restored_identity_invalidation "$expected_identity" "$restored_identity"; then
@@ -888,6 +1219,7 @@ docker compose -f "$COMPOSE_FILE" exec -T db psql -U "${POSTGRES_USER:-postgres}
 docker compose -f "$COMPOSE_FILE" up -d backend worker
 wait_for_local_readiness || { echo "Restored target did not become ready while write-blocked." >&2; exit 1; }
 require_runtime_write_freeze
+assert_docker_authority_unchanged
 
 evidence="${STATE_DIR}/server-switch-target-${set_id}.json"
 evidence_signature="${evidence}.asc"
@@ -899,9 +1231,10 @@ evidence_temp=$(mktemp "${STATE_DIR}/.server-switch-target.XXXXXX")
 jq -cn --arg sha "$EXPECTED_SHA" --arg setId "$set_id" \
     --arg checkpointSha "$(_backup_manifest_sha256 "$CHECKPOINT")" \
     --arg restoredAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson counts "$expected_counts" \
-    --argjson identityProof "$restored_identity" \
-    '{version:2,kind:"server-switch-target-restore",release_sha:$sha,backup_set_id:$setId,
+    --argjson identityProof "$restored_identity" --argjson schemaProof "$restored_schema" \
+    '{version:3,kind:"server-switch-target-restore",release_sha:$sha,backup_set_id:$setId,
       source_checkpoint_sha256:$checkpointSha,restored_at:$restoredAt,write_mode:"blocked",counts:$counts,
+      database_schema_fingerprint:$schemaProof,
       identity_invalidation:{access_tokens:"security_version_epoch_verified",
         refresh_tokens:"zero_active",device_sessions:"zero_active",admin_sessions:"zero_active",
         counts_and_epoch_hash:$identityProof},

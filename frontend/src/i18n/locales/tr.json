@@ -246,6 +246,7 @@
   "auth": {
     "login": "Giriş Yap",
     "logout": "Çıkış Yap",
+    "logoutUnconfirmed": "Çıkış doğrulanamadı. Lütfen tekrar deneyin.",
     "email": "E-posta",
     "password": "Şifre",
     "forgotPassword": "Şifremi Unuttum",

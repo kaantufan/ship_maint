@@ -39,6 +39,7 @@ function createFixture(t, scenario = {}) {
   for (const relative of [
     'scripts/deploy.sh',
     'scripts/lib/deploy-rollback.sh',
+    'scripts/lib/run-bounded-command.sh',
     `backend/prisma/migrations/${migrationOne}/migration.sql`,
     `backend/prisma/migrations/${migrationTwo}/migration.sql`,
   ]) {
@@ -596,7 +597,6 @@ function registerTests() {
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const entries = commands(fixture);
     assert.equal(entries.some((entry) => entry[0] === 'docker' && entry[1] === 'stop'), false);
-    assert.equal(entries.some((entry) => entry[0] === 'sleep' && entry[1] === '120'), false);
     assert.ok(entries.some((entry) => entry.includes('migrate') && entry.includes('deploy')));
   });
 

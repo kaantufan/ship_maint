@@ -212,7 +212,7 @@ export default function TenantDetailPage() {
             const result = await tenantsAPI.impersonate(id, { confirmPassword });
             if (!result?.success || !result.data?.token) throw new Error(t('common.operationFailed'));
             startImpersonation(result.data.token, tenant.name);
-            authLogin(result.data.token, result.data.refreshToken || '', result.data.user);
+            authLogin(result.data.token, result.data.user);
             navigate('/');
         } catch (impersonateError) {
             setDialogError(apiErrorMessage(impersonateError, t('common.operationFailed')));

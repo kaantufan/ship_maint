@@ -12,12 +12,26 @@ source "${SCRIPT_DIR}/lib/backup-manifest.sh"
 REMOTE_HOST=neryth
 REMOTE_PROJECT=/home/kaan/neryth
 TARGET_ROOT="${NERYTH_OWNER_OFFSITE_BACKUP_ROOT:-${HOME}/NerythOffsiteBackups}"
+SIGNER_AUTHORITY_PATH="${HOME}/Library/Application Support/NerythBackupPull/backup-signing-fingerprint"
 if [[ "$TARGET_ROOT" != /* ]] || [ -L "$TARGET_ROOT" ]; then
     echo "❌ Owner off-site backup root must be an absolute real directory." >&2
     exit 1
 fi
 mkdir -p "$TARGET_ROOT"
 chmod 700 "$TARGET_ROOT"
+
+if [ ! -f "$SIGNER_AUTHORITY_PATH" ] || [ -L "$SIGNER_AUTHORITY_PATH" ] \
+    || [ "$(stat -f '%u' "$SIGNER_AUTHORITY_PATH")" != "$(id -u)" ] \
+    || [ "$(stat -f '%Lp' "$SIGNER_AUTHORITY_PATH")" != 600 ] \
+    || [ "$(stat -f '%l' "$SIGNER_AUTHORITY_PATH")" != 1 ]; then
+    echo "❌ Local backup signer authority is missing or unsafe." >&2
+    exit 1
+fi
+LOCAL_SIGNING_FINGERPRINT=$(tr -d '\n' < "$SIGNER_AUTHORITY_PATH")
+[[ "$LOCAL_SIGNING_FINGERPRINT" =~ ^([A-F0-9]{40}|[A-F0-9]{64})$ ]] || {
+    echo "❌ Local backup signer authority is invalid." >&2
+    exit 1
+}
 
 METADATA=$(ssh "$REMOTE_HOST" /home/kaan/neryth/scripts/describe-backup-for-pull.sh)
 if ! jq -e '
@@ -38,6 +52,10 @@ backup_manifest_validate_set_id "$SET_ID" || { echo "❌ Remote returned an unsa
 [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "❌ Remote source SHA is invalid." >&2; exit 1; }
 [[ "$SIGNING_FINGERPRINT" =~ ^([A-F0-9]{40}|[A-F0-9]{64})$ ]] || {
     echo "❌ Remote signing fingerprint is invalid." >&2
+    exit 1
+}
+[ "$SIGNING_FINGERPRINT" = "$LOCAL_SIGNING_FINGERPRINT" ] || {
+    echo "❌ Remote signing fingerprint differs from the pinned owner-Mac authority." >&2
     exit 1
 }
 

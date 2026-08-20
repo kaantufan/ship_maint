@@ -4,7 +4,7 @@ import { createMockReq, createMockRes, createMockUser, createMockPersonnel } fro
 // ============================================
 // Hoisted mocks — available inside vi.mock factories
 // ============================================
-const { mockPrisma, mockAuthService, mockWorkspaceLoginService, mockBcrypt, mockJwt, mockLogger, mockEmailService, mockPasswordUtil, mockDisconnectPersonnelSockets, mockInvalidateUserCache, MockDeviceLimitReachedError, MockRefreshAlreadyRotatedError } = vi.hoisted(() => {
+const { mockPrisma, mockAuthService, mockWorkspaceLoginService, mockBcrypt, mockJwt, mockLogger, mockEmailService, mockPasswordUtil, mockDisconnectPersonnelSockets, mockInvalidateUserCache, MockDeviceLimitReachedError, MockRefreshAlreadyRotatedError, MockRevocationStoreUnavailableError } = vi.hoisted(() => {
     class MockDeviceLimitReachedError extends Error {
         readonly code = 'DEVICE_LIMIT_REACHED';
         constructor(readonly maxDevices: number) {
@@ -17,6 +17,13 @@ const { mockPrisma, mockAuthService, mockWorkspaceLoginService, mockBcrypt, mock
         constructor() {
             super('Refresh already rotated');
             this.name = 'RefreshAlreadyRotatedError';
+        }
+    }
+    class MockRevocationStoreUnavailableError extends Error {
+        readonly code = 'REVOCATION_STORE_UNAVAILABLE';
+        constructor() {
+            super('Redis revocation store unavailable');
+            this.name = 'RevocationStoreUnavailableError';
         }
     }
     const mockPrisma = {
@@ -120,6 +127,7 @@ const { mockPrisma, mockAuthService, mockWorkspaceLoginService, mockBcrypt, mock
         mockInvalidateUserCache: vi.fn(),
         MockDeviceLimitReachedError,
         MockRefreshAlreadyRotatedError,
+        MockRevocationStoreUnavailableError,
     };
 });
 
@@ -153,6 +161,10 @@ vi.mock('../services/authService', () => ({
     authService: mockAuthService,
     DeviceLimitReachedError: MockDeviceLimitReachedError,
     RefreshAlreadyRotatedError: MockRefreshAlreadyRotatedError,
+}));
+
+vi.mock('../services/cacheInvalidator', () => ({
+    RevocationStoreUnavailableError: MockRevocationStoreUnavailableError,
 }));
 
 vi.mock('../services/workspaceLoginService', () => ({
@@ -373,6 +385,7 @@ describe('Auth Routes', () => {
         mockWorkspaceLoginService.consume.mockResolvedValue(null);
         mockAuthService.refreshTokens.mockResolvedValue(null);
         mockAuthService.revokeToken.mockResolvedValue(true);
+        mockAuthService.revokeAccessToken.mockResolvedValue(undefined);
         mockBcrypt.compare.mockResolvedValue(false);
         mockBcrypt.hash.mockResolvedValue('hashed-password');
         mockJwt.sign.mockReturnValue('mock-admin-jwt-token');
@@ -668,7 +681,7 @@ describe('Auth Routes', () => {
             expect(res.statusCode).toBe(200);
             expect(res.body.success).toBe(true);
             expect(res.body.data.accessToken).toBe('mock-access-token');
-            expect(res.body.data.refreshToken).toBe('mock-refresh-token');
+            expect(res.body.data).not.toHaveProperty('refreshToken');
             expect(res.body.data.user.id).toBe('user-1');
             expect(res.body.data.user.email).toBe('test@example.com');
             expect(res.body.data.user.companyName).toBe('Test Corp');
@@ -916,7 +929,10 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(401);
-            expect(res.body.error).toContain('No refresh token');
+            expect(res.body.error).toEqual({
+                code: 'REFRESH_COOKIE_REQUIRED',
+                message: 'Refresh cookie is required',
+            });
         });
 
         it('should refresh tokens from cookie', async () => {
@@ -935,7 +951,7 @@ describe('Auth Routes', () => {
             expect(res.statusCode).toBe(200);
             expect(res.body.success).toBe(true);
             expect(res.body.data.accessToken).toBe('new-access-token');
-            expect(res.body.data.refreshToken).toBe('new-refresh-token');
+            expect(res.body.data).not.toHaveProperty('refreshToken');
             expect((res as any).cookie).toHaveBeenCalledTimes(2);
             expect((res as any).cookie).toHaveBeenCalledWith(
                 'refresh_token',
@@ -949,11 +965,7 @@ describe('Auth Routes', () => {
             expect(mockAuthService.refreshTokens).toHaveBeenCalledWith('valid-refresh-token', expect.anything());
         });
 
-        it('should refresh tokens from body when no cookie', async () => {
-            mockAuthService.refreshTokens.mockResolvedValue({
-                accessToken: 'new-access-token',
-                refreshToken: 'new-refresh-token'});
-
+        it('rejects a body refresh token when the HttpOnly cookie is missing', async () => {
             const req = createMockReq({
                 method: 'POST',
                 body: { refreshToken: 'body-refresh-token' },
@@ -962,8 +974,14 @@ describe('Auth Routes', () => {
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(200);
-            expect(mockAuthService.refreshTokens).toHaveBeenCalledWith('body-refresh-token', expect.anything());
+            expect(res.statusCode).toBe(401);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'REFRESH_COOKIE_REQUIRED',
+                    message: 'Refresh cookie is required',
+                },
+            });
+            expect(mockAuthService.refreshTokens).not.toHaveBeenCalled();
         });
 
         it('should return 401 and clear cookies for invalid/expired refresh token', async () => {
@@ -978,7 +996,10 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(401);
-            expect(res.body.error).toContain('Invalid or expired');
+            expect(res.body.error).toEqual({
+                code: 'REFRESH_TOKEN_INVALID',
+                message: 'Invalid or expired refresh token',
+            });
             expect((res as any).clearCookie).toHaveBeenCalledWith('access_token', expect.anything());
             expect((res as any).clearCookie).toHaveBeenCalledWith(
                 'refresh_token',
@@ -1010,7 +1031,7 @@ describe('Auth Routes', () => {
                     message: 'Session was refreshed in another tab. Retry with the current cookie.',
                 },
             });
-            expect((res as any).clearCookie).not.toHaveBeenCalled();
+            expect(res.clearCookie).not.toHaveBeenCalled();
         });
 
         it('should handle internal error in refresh', async () => {
@@ -1025,7 +1046,10 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Token refresh failed');
+            expect(res.body.error).toEqual({
+                code: 'TOKEN_REFRESH_FAILED',
+                message: 'Token refresh failed',
+            });
         });
     });
 
@@ -1119,6 +1143,37 @@ describe('Auth Routes', () => {
             );
         });
 
+        it('fails logout closed when durable access-token revocation is unavailable', async () => {
+            mockJwt.verify.mockReturnValue({
+                userId: 'user-1',
+                companyId: 'company-1',
+                type: 'user',
+            });
+            mockAuthService.revokeAccessToken.mockRejectedValueOnce(
+                new MockRevocationStoreUnavailableError(),
+            );
+            const req = createMockReq({
+                method: 'POST',
+                body: {},
+                cookies: { access_token: 'valid-access-token' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(503);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'AUTHORIZATION_UNAVAILABLE',
+                    message: 'Authentication is temporarily unavailable',
+                },
+            });
+            expect(mockDisconnectPersonnelSockets).not.toHaveBeenCalled();
+            expect(res.clearCookie).not.toHaveBeenCalled();
+            expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain('valid-access-token');
+            expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain('company-1');
+        });
+
         it('does not disconnect a tenant user when a shadow session logs out', async () => {
             mockJwt.verify.mockReturnValue({
                 userId: 'target-user',
@@ -1138,7 +1193,7 @@ describe('Auth Routes', () => {
             expect(mockDisconnectPersonnelSockets).not.toHaveBeenCalled();
         });
 
-        it('should still return success even if revokeToken throws', async () => {
+        it('fails closed without clearing cookies when refresh-token revocation fails', async () => {
             mockAuthService.revokeToken.mockRejectedValue(new Error('DB error'));
 
             const req = createMockReq({
@@ -1149,9 +1204,38 @@ describe('Auth Routes', () => {
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(200);
-            expect(res.body.success).toBe(true);
-            expect((res as any).clearCookie).toHaveBeenCalled();
+            expect(res.statusCode).toBe(503);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'AUTHORIZATION_UNAVAILABLE',
+                    message: 'Authentication is temporarily unavailable',
+                },
+            });
+            expect(res.clearCookie).not.toHaveBeenCalled();
+            expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain('some-token');
+        });
+
+        it('fails closed when access-token revocation throws an unexpected infrastructure error', async () => {
+            mockJwt.verify.mockReturnValue({
+                userId: 'user-1',
+                companyId: 'company-1',
+                type: 'user',
+            });
+            mockAuthService.revokeAccessToken.mockRejectedValueOnce(new Error('Redis transport failed'));
+            const req = createMockReq({
+                method: 'POST',
+                body: {},
+                cookies: { access_token: 'valid-access-token' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(503);
+            expect(res.body.error.code).toBe('AUTHORIZATION_UNAVAILABLE');
+            expect(res.clearCookie).not.toHaveBeenCalled();
+            expect(mockDisconnectPersonnelSockets).not.toHaveBeenCalled();
+            expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain('valid-access-token');
         });
     });
 
