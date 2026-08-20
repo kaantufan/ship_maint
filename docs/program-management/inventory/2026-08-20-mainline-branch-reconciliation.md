@@ -30,7 +30,7 @@ The runtime-to-closure delta changes nine documentation files only. No applicati
 ## Verification evidence before publication
 
 - Pull request: `#4` (`codex/mainline-reconciliation-20260820` → `main`).
-- GitHub Actions run `32345236541` at the source-bearing publication SHA `821ead029a0612d3740877c9c30af2b33f91fcbf` was rejected before a runner started because the account payment/spending gate blocked every job. The failed jobs have empty step lists; downstream jobs were skipped. This is `BLOCKED_EXTERNAL_BILLING`, not a product-test failure. No payment is authorized to clear it.
+- GitHub Actions run `32345805681` at the terminal source-bearing publication SHA `a84b526579fdcecca472ca01fd58b34d76494145` was rejected before a runner started because the account payment/spending gate blocked every job. The failed jobs have empty step lists; downstream jobs were skipped. This is `BLOCKED_EXTERNAL_BILLING`, not a product-test failure. No payment is authorized to clear it.
 - A local Node 22.13 replica applied all 67 migrations to isolated PostgreSQL 16 + pgvector databases and ran the backend suite with coverage: 317 files passed, 20 environment-gated files skipped, 5,389 tests passed, 124 skipped; line coverage 84.63%, branch coverage 80.98%, function coverage 91.19%.
 - Frontend coverage: 145 files and 2,692 tests passed; line coverage 63.07%, branch coverage 79.25%, function coverage 57.88%.
 - Backend deterministic full suite: 316 files passed, 21 environment-gated files skipped, 5,386 tests passed, 126 skipped. Frontend deterministic full suite: 145 files and 2,692 tests passed.
@@ -61,7 +61,7 @@ After `origin/main` read back at `821ead029a0612d3740877c9c30af2b33f91fcbf`, 27 
 - `codex/user-testing-ux-audit`, `codex/v8-known-gaps-implementation`, `codex/v8-known-gaps-release-integration`
 - `landing_page_write_sec`, `server_switch`, `v7`, `v7.1`, `v7.2`, `v7.3`, `v7.4`, `v7.5-design`, `v7.6-cleanup`
 
-The temporary remote integration branch is removed only after this terminal receipt is pushed to main and read back. Local branches and worktrees are not removed.
+The temporary remote integration branch was removed after its content reached main. Four Dependabot GitHub Actions branches created by the new main were then reviewed against official tag SHAs. Their exact pins were consolidated in `a84b526579fdcecca472ca01fd58b34d76494145`, immutable-action and coverage-governance tests passed, PRs `#5`–`#8` were closed as superseded, and their automation branches were removed. Local branches and worktrees were not removed.
 
 ## Local branch and worktree disposition
 
@@ -88,12 +88,13 @@ The original `/Users/kaantufan/Desktop/neryth` tree and every registered dirty w
 
 Git commits cannot contain their own final SHA. The immutable source-bearing publication point is recorded below; this terminal receipt is its documentation-only descendant. The final remote SHA is read back after the receipt push and reported alongside this file.
 
-- Source-bearing main SHA: `821ead029a0612d3740877c9c30af2b33f91fcbf`
-- Source-bearing main tree: `481387e5bf1584b504d018ae5352b58dc513d4cd`
-- Main publication: normal fast-forward `a00cb9e…` → `f9d9f84…` → `821ead0…`; no force update
-- Integration branch CI: run `32345236541`, `BLOCKED_EXTERNAL_BILLING` before runner start; local CI replica passed
+- Source-bearing main SHA: `a84b526579fdcecca472ca01fd58b34d76494145`
+- Source-bearing main tree: `4bd55fb3f1d0849c9f339eee58129710d526e6e3`
+- Main publication: normal fast-forwards `a00cb9e…` → `f9d9f84…` → `821ead0…` → docs receipt `f4f1e55…` → CI pin refresh `a84b526…`; no force update
+- Integration/main CI: run `32345805681`, `BLOCKED_EXTERNAL_BILLING` before runner start; local CI replica passed
 - Remote merged refs removed: 27 exact ancestors, listed above
-- Retained divergent refs: `release/server-switch-20260805` at `5872e3126ad11ac993ed2b06b170a774cf98fd37`; `real-golf` at `88abb75bfe8012701bbcc73768a750939cdc1057`
+- Final remote heads: `main`; retained divergent `release/server-switch-20260805` at `5872e3126ad11ac993ed2b06b170a774cf98fd37`; retained divergent `real-golf` at `88abb75bfe8012701bbcc73768a750939cdc1057`
+- GitHub Actions maintenance: official immutable pins consolidated for `actions/checkout@v7.0.1`, `actions/setup-node@v7.0.0`, `actions/upload-artifact@v7.0.1` and `grafana/setup-k6-action@v1.2.1`; supply-chain 3/3, coverage-governance 10/10 and 9-job YAML parse passed
 - Production readback: server HEAD and deployed marker `f9d9f84973f433ae81057b396408dce113006d4b`; backend, worker, PostgreSQL, Redis and ClamAV healthy; frontend running; internal and public health HTTP 200
 - Production deployment decision: no deploy. The main-only descendants contain documentation, mobile-package alignment and test-fixture changes, not a new supported web runtime.
 - Worktree preservation: 38 registered, 14 dirty, 24 clean; none removed or rewritten
