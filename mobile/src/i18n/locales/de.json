@@ -174,7 +174,8 @@
     },
     "review": {
       "title": "Prüfen und senden",
-      "summary": "{{completed}} Prüfpunkte fertig · Zähler {{meter}}"
+      "summary": "{{completed}} Prüfpunkte fertig · Zähler {{meter}}",
+      "checklistSummary": "{{completed}} Checklistenpunkte abgeschlossen"
     },
     "checklist": {
       "item1": "Sicherheitsisolierung bestätigt",

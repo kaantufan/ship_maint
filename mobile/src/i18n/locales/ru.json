@@ -174,7 +174,8 @@
     },
     "review": {
       "title": "Проверить и отправить",
-      "summary": "Выполнено пунктов: {{completed}} · счётчик {{meter}}"
+      "summary": "Выполнено пунктов: {{completed}} · счётчик {{meter}}",
+      "checklistSummary": "Выполнено пунктов списка: {{completed}}"
     },
     "checklist": {
       "item1": "Безопасная изоляция подтверждена",

@@ -571,6 +571,32 @@ describe('private evidence pipeline', () => {
     expect(checkpoint).not.toHaveBeenCalled();
   });
 
+  it('applies one total timeout signal across attachment initialization and later requests', async () => {
+    const fixture = uploadFixture('000000000105', '5');
+    const database = new Database();
+    let initSignal: AbortSignal | undefined;
+    const uploading = uploadSanitizedEvidence({
+      transport: {
+        init: async (_request, signal) => {
+          initSignal = signal;
+          return new Promise<never>(() => undefined);
+        },
+        uploadPart: jest.fn(),
+        complete: jest.fn(),
+      },
+      request: fixture.request,
+      plaintext: new Uint8Array(100),
+      database,
+      evidence: fixture.evidence,
+      isRuntimeCurrent: () => true,
+      totalTimeoutMs: 20,
+    });
+
+    await expect(uploading).rejects.toThrow('ATTACHMENT_UPLOAD_TIMEOUT');
+    expect(initSignal?.aborted).toBe(true);
+    expect(database.runs).toHaveLength(0);
+  });
+
   it('does not persist an upload attempt or checkpoint when fenced during provider upload', async () => {
     const fixture = uploadFixture('000000000102', '2');
     const database = new Database();

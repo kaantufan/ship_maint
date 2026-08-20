@@ -174,7 +174,8 @@
     },
     "review": {
       "title": "Vérifier et envoyer",
-      "summary": "{{completed}} points terminés · compteur {{meter}}"
+      "summary": "{{completed}} points terminés · compteur {{meter}}",
+      "checklistSummary": "{{completed}} éléments de la liste terminés"
     },
     "checklist": {
       "item1": "Isolation de sécurité confirmée",

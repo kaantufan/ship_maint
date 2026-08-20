@@ -132,6 +132,7 @@ const availableAttachment = parseAttachmentCompletionReceipt({
 });
 function completeDraft(): WorkExecutionDraft {
   const draft = startDraft(work, '2026-08-05T00:00:00.000Z');
+  if (!draft.meter) throw new Error('TEST_FIXTURE_METER_MISSING');
   return {
     ...draft,
     checklist: draft.checklist.map((item) => ({ ...item, answer: 'YES' as const })) as unknown as WorkExecutionDraft['checklist'],
@@ -168,6 +169,32 @@ function context(database: SqlDatabase, role: 'TECHNICIAN' | 'VIEWER' | 'REQUEST
 }
 
 describe('P0 work execution adapter', () => {
+  it('queues and seals a non-metered work order without inventing checklist or measurement operations', async () => {
+    const database = new WorkDatabase();
+    const started = startDraft({
+      ...work,
+      checklistItems: [],
+      meteredPartId: null,
+      meterExpectedVersion: null,
+    }, '2026-08-05T00:00:00.000Z');
+    const pending = await queueWorkDraftOffline(database, { ...started, evidence });
+    const submissionContext = context(database);
+    let current = await sealQueuedWorkForSync(submissionContext, pending, availableAttachment);
+    while (current.status !== 'APPLIED') {
+      current = await advanceQueuedWorkForSync(submissionContext, { ...current, status: 'APPLIED' });
+    }
+
+    const batches = database.runs
+      .filter(({ sql }) => sql.includes('INSERT INTO sync_batch_wire'))
+      .map(({ params }) => JSON.parse(params[3]));
+    const operationTypes = batches.flatMap((batch) => batch.operations.map((entry: any) => entry.operationType));
+    expect(operationTypes).toEqual([
+      'WORK_ORDER_START',
+      'EVIDENCE_DESCRIPTOR_APPEND',
+      'WORK_ORDER_COMPLETION_SUBMIT',
+    ]);
+  });
+
   it('counts only active timer segments across a hostile long pause', () => {
     const before = completeDraft();
     const paused = pauseOrResumeDraft(before, '2026-08-05T00:01:00.000Z');
@@ -362,6 +389,7 @@ describe('P0 work execution adapter', () => {
       })),
     };
     const started = startDraft(largeWork, '2026-08-05T00:00:00.000Z');
+    if (!started.meter) throw new Error('TEST_FIXTURE_METER_MISSING');
     const largeDraft: WorkExecutionDraft = {
       ...started,
       checklist: started.checklist.map((item) => ({ ...item, answer: 'YES' as const })),
