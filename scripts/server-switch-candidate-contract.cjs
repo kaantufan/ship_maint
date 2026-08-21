@@ -9,6 +9,9 @@ const path = require('node:path');
 const PROFILE = 'server-switch-candidate-100vu';
 const IMAGE_RE = /^sha256:[0-9a-f]{64}$/;
 const SHA_RE = /^[0-9a-f]{40}$/;
+const HEX64_RE = /^[0-9a-f]{64}$/;
+const NONCE_RE = /^[0-9a-f]{32}$/;
+const HOST_KEY_RE = /^SHA256:[A-Za-z0-9+/]{43}$/;
 const JWT_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
 function invariant(condition, message) {
@@ -34,11 +37,15 @@ function validateManifest(manifest, expectedSha) {
     'candidate target origin must be a credential-free HTTPS origin');
   invariant(origin.username === '' && origin.password === '', 'candidate target origin must not contain credentials');
   invariant(origin.hostname === manifest.target.hostname, 'candidate target hostname must match its origin');
-  invariant(net.isIP(manifest.target.ip) !== 0, 'candidate target IP is invalid');
+  invariant(origin.href === 'https://app.neryth.com/' && manifest.target.hostname === 'app.neryth.com',
+    'candidate target must use the canonical app origin');
+  invariant(net.isIPv4(manifest.target.ip), 'candidate target must use a pinned IPv4 address');
   invariant(/^[A-Za-z0-9._-]+$/.test(manifest.target.sshAlias || ''), 'candidate SSH alias is invalid');
   invariant(manifest.target.deployUser === 'nerythdeploy', 'candidate deploy user is not canonical');
   invariant(manifest.target.repoPath === '/home/nerythdeploy/neryth', 'candidate repository path is not canonical');
   invariant(manifest.target.stateDir === '/home/nerythdeploy/.local/state/neryth', 'candidate state path is not canonical');
+  invariant(path.isAbsolute(manifest.target.knownHostsFile || ''), 'candidate known-hosts file must be absolute');
+  invariant(HOST_KEY_RE.test(manifest.target.hostKeyFingerprint || ''), 'candidate host-key fingerprint is invalid');
 
   invariant(manifest.images && Object.keys(manifest.images).sort().join(',') === 'backend,frontend,worker',
     'candidate image set must contain exactly backend, frontend, and worker');
@@ -61,7 +68,25 @@ function validateManifest(manifest, expectedSha) {
   invariant(JWT_RE.test(hostile.facility?.accessToken || '') && typeof hostile.facility.foreignWorkOrderId === 'string'
     && hostile.facility.foreignWorkOrderId.length > 0, 'candidate facility probe is incomplete');
   invariant(JWT_RE.test(hostile.rbac?.viewerAccessToken || ''), 'candidate RBAC probe is incomplete');
+  const evidence = manifest.evidence;
+  invariant(evidence && HEX64_RE.test(evidence.fixtureAttestationSha256 || '')
+    && HEX64_RE.test(evidence.fixtureStateDigest || '') && NONCE_RE.test(evidence.fixtureRunNonce || ''),
+  'candidate fixture evidence is incomplete');
+  invariant(HEX64_RE.test(evidence.originApplyReceiptSha256 || '')
+    && HEX64_RE.test(evidence.originOriginalConfigSha256 || '')
+    && HEX64_RE.test(evidence.originOverrideConfigSha256 || '')
+    && net.isIPv4(evidence.ownerIpv4) && !isUnsafeOwnerIpv4(evidence.ownerIpv4),
+  'candidate origin evidence is incomplete');
   return manifest;
+}
+
+function isUnsafeOwnerIpv4(ip) {
+  const octets = ip.split('.').map(Number);
+  return octets[0] === 0 || octets[0] === 10 || octets[0] === 127
+    || (octets[0] === 169 && octets[1] === 254)
+    || (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31)
+    || (octets[0] === 192 && octets[1] === 168)
+    || octets[0] >= 224;
 }
 
 function validateLoadResult(result, manifest) {
@@ -75,7 +100,10 @@ function validateLoadResult(result, manifest) {
     'candidate load schedule must be exactly 100 VU for 1800 seconds');
   invariant(result.schedule.observedRunDurationMs >= 1800000,
     'candidate load did not run for at least 30 minutes');
-  invariant(result.metrics?.p95Ms < 400, 'candidate p95 must be below 400 ms');
+  invariant(Number.isFinite(result.metrics?.iterations) && result.metrics.iterations >= 100,
+    'candidate load needs at least one soak iteration per virtual user');
+  invariant(Number.isFinite(result.metrics?.p95Ms) && result.metrics.p95Ms >= 0 && result.metrics.p95Ms < 400,
+    'candidate p95 must be present and below 400 ms');
   invariant(result.metrics?.failureRate < 0.005, 'candidate failure rate must be below 0.5%');
   invariant(result.metrics?.httpFailureRate < 0.005, 'candidate HTTP failure rate must be below 0.5%');
   invariant(result.metrics?.responses429 === 0, 'candidate load must have zero 429 responses');
@@ -103,6 +131,11 @@ function validateResourceSamples(samples, manifest) {
       'candidate resource sample image mismatch');
     const epoch = Date.parse(sample.observedAt);
     invariant(Number.isFinite(epoch), 'candidate resource timestamp is invalid');
+    if (times.length > 0) {
+      const gap = epoch - times[times.length - 1];
+      invariant(gap > 0, 'candidate resource timestamps must be strictly monotonic');
+      invariant(gap <= 30000, 'candidate resource sample gap exceeds 30 seconds');
+    }
     times.push(epoch);
     for (const [name, value] of Object.entries({
       load1PerCore: sample.host?.load1PerCore,
@@ -115,12 +148,17 @@ function validateResourceSamples(samples, manifest) {
     invariant(sample.containers && Object.keys(sample.containers).sort().join(',') === 'backend,frontend,worker',
       'candidate resource container set is incomplete');
     for (const service of ['backend', 'worker', 'frontend']) {
-      const memory = sample.containers[service]?.memoryUsedPercent;
+      const container = sample.containers[service];
+      const memory = container?.memoryUsedPercent;
       invariant(Number.isFinite(memory) && memory >= 0, `candidate ${service} memory sample is invalid`);
+      invariant(container.running === true && container.healthy === true,
+        `candidate ${service} health sample is not green`);
+      invariant(container.restartCount === 0, `candidate ${service} restart count is non-zero`);
       maxContainerMemory = Math.max(maxContainerMemory, memory);
     }
+    invariant(sample.dependencies?.dbHealthy === true && sample.dependencies?.redisHealthy === true
+      && sample.dependencies?.clamavHealthy === true, 'candidate dependency health sample is not green');
   }
-  times.sort((a, b) => a - b);
   invariant(times[times.length - 1] - times[0] >= 1780000,
     'candidate resource evidence does not span the 30-minute soak');
   invariant(maxLoad < 0.85, 'candidate host load has less than 15% CPU headroom');
@@ -137,12 +175,51 @@ function validateResourceSamples(samples, manifest) {
   };
 }
 
-function finalize(manifestPath, loadPath, resourcesPath, receiptPath, expectedSha) {
+function readEvidence(file, label) {
+  const stat = fs.lstatSync(file);
+  invariant(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1, `${label} must be a regular single-link file`);
+  invariant((stat.mode & 0o077) === 0, `${label} must be owner-only`);
+  return readJson(file);
+}
+
+function validateFixtureCleanup(value, manifest) {
+  invariant(value?.schemaVersion === 1 && value.kind === 'server-switch-candidate-fixture-cleanup'
+    && value.expectedSha === manifest.expectedSha && value.result === 'CLEAN', 'fixture cleanup receipt is invalid');
+  invariant(value.runNonce === manifest.evidence.fixtureRunNonce
+    && value.stateDigest === manifest.evidence.fixtureStateDigest
+    && value.attestationSha256 === manifest.evidence.fixtureAttestationSha256,
+  'fixture cleanup receipt evidence mismatch');
+  invariant(['companies', 'users', 'facilities', 'assignments', 'workOrders', 'refreshTokens']
+    .every((key) => value.zeros?.[key] === 0), 'fixture cleanup receipt lacks tenant zero proof');
+  invariant(value.tokenDenied === true && value.cacheInvalidationPublished === true
+    && value.tokenArtifactRemoved === true,
+    'fixture cleanup receipt lacks token denial proof');
+}
+
+function validateOriginRestore(value, manifest) {
+  invariant(value?.schemaVersion === 1 && value.kind === 'server-switch-origin-exception-restore'
+    && value.expectedSha === manifest.expectedSha && value.result === 'RESTORED', 'origin restore receipt is invalid');
+  invariant(value.targetIp === manifest.target.ip && value.ownerIpv4 === manifest.evidence.ownerIpv4
+    && value.applyReceiptSha256 === manifest.evidence.originApplyReceiptSha256
+    && value.originalConfigSha256 === manifest.evidence.originOriginalConfigSha256
+    && value.overrideConfigSha256 === manifest.evidence.originOverrideConfigSha256,
+  'origin restore receipt evidence mismatch');
+  invariant(value.directTlsVerified === true && value.directOriginAborted === true
+    && value.publicDnsStillSource === true && HEX64_RE.test(value.cloudflareReadbackSha256 || '')
+    && net.isIP(value.restoreSourceIp) !== 0,
+  'origin restore receipt lacks direct-origin abort proof');
+}
+
+function finalize(manifestPath, loadPath, resourcesPath, fixtureReceiptPath, originReceiptPath, receiptPath, expectedSha) {
   const manifest = validateManifest(readJson(manifestPath), expectedSha);
   const load = readJson(loadPath);
   validateLoadResult(load, manifest);
   const resourceLines = fs.readFileSync(resourcesPath, 'utf8').trim().split(/\r?\n/).filter(Boolean);
   const resources = validateResourceSamples(resourceLines.map((line) => JSON.parse(line)), manifest);
+  const fixtureCleanup = readEvidence(fixtureReceiptPath, 'fixture cleanup receipt');
+  const originRestore = readEvidence(originReceiptPath, 'origin restore receipt');
+  validateFixtureCleanup(fixtureCleanup, manifest);
+  validateOriginRestore(originRestore, manifest);
   const receipt = {
     schemaVersion: 1,
     kind: 'server-switch-candidate-gate',
@@ -157,6 +234,17 @@ function finalize(manifestPath, loadPath, resourcesPath, receiptPath, expectedSh
     metrics: load.metrics,
     hostile: load.hostile,
     resources,
+    evidence: {
+      fixtureAttestationSha256: manifest.evidence.fixtureAttestationSha256,
+      fixtureStateDigest: manifest.evidence.fixtureStateDigest,
+      fixtureRunNonce: manifest.evidence.fixtureRunNonce,
+      fixtureCleanupReceiptSha256: sha256File(fixtureReceiptPath),
+      originApplyReceiptSha256: manifest.evidence.originApplyReceiptSha256,
+      originOriginalConfigSha256: manifest.evidence.originOriginalConfigSha256,
+      originOverrideConfigSha256: manifest.evidence.originOverrideConfigSha256,
+      originRestoreReceiptSha256: sha256File(originReceiptPath),
+      ownerIpv4: manifest.evidence.ownerIpv4,
+    },
     inputs: {
       manifestSha256: sha256File(manifestPath),
       loadResultSha256: sha256File(loadPath),
@@ -173,12 +261,12 @@ function main(argv) {
     process.stdout.write('CANDIDATE_MANIFEST result=PASS\n');
     return;
   }
-  if (command === 'finalize' && args.length === 5) {
-    finalize(...args.map((item, index) => index < 4 ? path.resolve(item) : item));
+  if (command === 'finalize' && args.length === 7) {
+    finalize(...args.map((item, index) => index < 6 ? path.resolve(item) : item));
     process.stdout.write('CANDIDATE_RECEIPT result=PASS\n');
     return;
   }
-  throw new Error('Usage: server-switch-candidate-contract.cjs validate-manifest <manifest> <sha> | finalize <manifest> <load> <resources> <receipt> <sha>');
+  throw new Error('Usage: server-switch-candidate-contract.cjs validate-manifest <manifest> <sha> | finalize <manifest> <load> <resources> <fixture-cleanup> <origin-restore> <receipt> <sha>');
 }
 
 if (require.main === module) {

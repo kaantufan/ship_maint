@@ -42,7 +42,8 @@ done
 fingerprint="$(printf '%s' "${RELEASE_EVIDENCE_SIGNING_FINGERPRINT:-}" | tr '[:lower:]' '[:upper:]')"
 [[ "$fingerprint" =~ ^[0-9A-F]{40}$ ]] || fail 'Pinned evidence signing fingerprint is required.'
 valid_fingerprint="$(gpg --batch --status-fd 1 --verify "$SIGNATURE" "$RECEIPT" 2>/dev/null \
-    | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print toupper($3); exit }')"
+    | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print toupper($3); exit }')" ||
+    fail 'Candidate receipt signature verification failed.'
 [ "$valid_fingerprint" = "$fingerprint" ] || fail 'Candidate receipt signature fingerprint mismatch.'
 
 now_epoch="$(date -u '+%s')"
@@ -66,6 +67,7 @@ jq -e --arg sha "$EXPECTED_SHA" --arg ip "$TARGET_IP" '
   and .schedule.observedRunDurationMs >= 1800000
   and .schedule.hostOverride == true
   and .metrics.p95Ms < 400
+  and .metrics.iterations >= 100
   and .metrics.failureRate < 0.005
   and .metrics.httpFailureRate < 0.005
   and .metrics.responses429 == 0
@@ -79,6 +81,15 @@ jq -e --arg sha "$EXPECTED_SHA" --arg ip "$TARGET_IP" '
   and .resources.maxMemoryUsedPercent < 85
   and .resources.maxDiskUsedPercent < 80
   and .resources.maxContainerMemoryUsedPercent < 80
+  and (.evidence.fixtureAttestationSha256 | type == "string" and test("^[a-f0-9]{64}$"))
+  and (.evidence.fixtureStateDigest | type == "string" and test("^[a-f0-9]{64}$"))
+  and (.evidence.fixtureRunNonce | type == "string" and test("^[a-f0-9]{32}$"))
+  and (.evidence.fixtureCleanupReceiptSha256 | type == "string" and test("^[a-f0-9]{64}$"))
+  and (.evidence.originApplyReceiptSha256 | type == "string" and test("^[a-f0-9]{64}$"))
+  and (.evidence.originOriginalConfigSha256 | type == "string" and test("^[a-f0-9]{64}$"))
+  and (.evidence.originOverrideConfigSha256 | type == "string" and test("^[a-f0-9]{64}$"))
+  and (.evidence.originRestoreReceiptSha256 | type == "string" and test("^[a-f0-9]{64}$"))
+  and (.evidence.ownerIpv4 | type == "string" and test("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$"))
   and (.images | keys | sort) == (["backend", "frontend", "worker"] | sort)
   and (.images | all(.[]; type == "string" and test("^sha256:[a-f0-9]{64}$")))
 ' "$RECEIPT" >/dev/null || fail 'Candidate receipt does not satisfy the DNS gate.'

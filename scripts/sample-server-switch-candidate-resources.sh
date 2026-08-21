@@ -44,8 +44,32 @@ for service in backend worker frontend; do
     [ "$runtime_image" = "$marker_image" ] || fail "Candidate ${service} runtime image mismatch."
     memory_percent="$(docker stats --no-stream --format '{{.MemPerc}}' "$container_id" | tr -d '%')"
     [[ "$memory_percent" =~ ^[0-9]+([.][0-9]+)?$ ]] || fail "Candidate ${service} memory sample is invalid."
+    running="$(docker inspect --format '{{.State.Running}}' "$container_id")"
+    health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container_id")"
+    restart_count="$(docker inspect --format '{{.RestartCount}}' "$container_id")"
+    [ "$running" = true ] || fail "Candidate ${service} container is not running."
+    [[ "$restart_count" =~ ^[0-9]+$ ]] || fail "Candidate ${service} restart sample is invalid."
+    [ "$restart_count" = 0 ] || fail "Candidate ${service} container restarted."
+    if [ "$service" = frontend ]; then
+        [ "$health" = none ] || [ "$health" = healthy ] || fail 'Candidate frontend health is not green.'
+    else
+        [ "$health" = healthy ] || fail "Candidate ${service} health is not green."
+    fi
     containers_json="$(jq -c --arg service "$service" --argjson memory "$memory_percent" \
-        '. + {($service): {memoryUsedPercent: $memory}}' <<<"$containers_json")"
+        --argjson restarts "$restart_count" \
+        '. + {($service): {memoryUsedPercent: $memory, running: true, healthy: true, restartCount: $restarts}}' \
+        <<<"$containers_json")"
+done
+
+dependencies_json='{}'
+for dependency in db redis clamav; do
+    dependency_id="$(docker compose -f "$COMPOSE_FILE" ps -q "$dependency")"
+    [[ "$dependency_id" =~ ^[a-f0-9]{12,64}$ ]] || fail "Candidate ${dependency} container is missing or ambiguous."
+    dependency_running="$(docker inspect --format '{{.State.Running}}' "$dependency_id")"
+    dependency_health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$dependency_id")"
+    [ "$dependency_running" = true ] && [ "$dependency_health" = healthy ] ||
+        fail "Candidate ${dependency} dependency health is not green."
+    dependencies_json="$(jq -c --arg key "${dependency}Healthy" '. + {($key): true}' <<<"$dependencies_json")"
 done
 
 cpu_count="$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)"
@@ -73,7 +97,8 @@ jq -cn \
     --argjson memoryUsedPercent "$memory_percent" \
     --argjson diskUsedPercent "$disk_percent" \
     --argjson containers "$containers_json" \
+    --argjson dependencies "$dependencies_json" \
     '{schemaVersion:1,kind:"server-switch-candidate-resource-sample",releaseSha:$releaseSha,
       observedAt:$observedAt,images:$images,
       host:{load1PerCore:$load1PerCore,memoryUsedPercent:$memoryUsedPercent,diskUsedPercent:$diskUsedPercent},
-      containers:$containers}'
+      containers:$containers,dependencies:$dependencies}'

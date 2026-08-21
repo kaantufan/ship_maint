@@ -20,7 +20,9 @@ test('candidate sampler is read-only and emits bounded host/container headroom f
   assert.doesNotMatch(source, /\brm\s|\bmv\s|\bcp\s|\bcurl\s|\bwget\s/);
   for (const field of [
     'load1PerCore', 'memoryUsedPercent', 'diskUsedPercent', 'containers',
-    'server-switch-candidate-resource-sample', 'observedAt',
+    'server-switch-candidate-resource-sample', 'observedAt', 'restartCount',
+    'dependencies_json', 'dependency}Healthy',
   ]) assert.ok(source.includes(field), field);
+  for (const dependency of ['db', 'redis', 'clamav']) assert.ok(source.includes(dependency));
   assert.match(source, /docker stats --no-stream/);
 });
