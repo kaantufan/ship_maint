@@ -782,6 +782,9 @@ test('all backup producers share one O_NOFOLLOW root lock authority and reject p
     ancestorOwnerUid: null, backupKind: 'predeploy',
     entrypoints: { backup: { command: '/bin/sh', script: '/bin/true' } },
     spawn: (_command, _arguments, options) => {
+      assert.equal(fs.existsSync(firstBackupDirectory), false,
+        'first-run directory commissioning belongs after the child owns the kernel flock');
+      fs.mkdirSync(firstBackupDirectory, { mode: 0o700 });
       commissionedBinding = options.env.NERYTH_BACKUP_DIRECTORY_BINDING;
       const stat = fs.lstatSync(firstBackupDirectory);
       assert.equal(stat.isDirectory(), true);
@@ -792,7 +795,7 @@ test('all backup producers share one O_NOFOLLOW root lock authority and reject p
     },
   });
   assert.equal(firstBackup.status, 0);
-  assert.match(commissionedBinding, /^\d+:\d+$/);
+  assert.equal(commissionedBinding, undefined);
 
   const symlinkedBackupDirectory = path.join(root, 'symlinked-backups');
   fs.symlinkSync(firstBackupDirectory, symlinkedBackupDirectory);
@@ -838,6 +841,7 @@ test('all backup producers share one O_NOFOLLOW root lock authority and reject p
     NODE_OPTIONS: '--require=/tmp/attacker-node.js',
     NODE_PATH: '/tmp/attacker-node-path',
     PS4: 'NERYTH_XTRACE_LEAK:',
+    SERVER_SWITCH_DB_TRANSFER_APPROVAL: 'capture-source:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:approved',
     SHELLOPTS: 'braceexpand:hashall:interactive-comments:xtrace',
     DYLD_INSERT_LIBRARIES: '/tmp/attacker.dylib',
     DYLD_LIBRARY_PATH: '/tmp/attacker-dylibs',
@@ -846,6 +850,9 @@ test('all backup producers share one O_NOFOLLOW root lock authority and reject p
     .map((name) => [name, process.env[name]]));
   Object.assign(process.env, hostileFinalizerEnvironment);
   try {
+    const directFinalizerEnvironment = contract.finalizerChildEnvironment('lock-binding', 'directory-binding');
+    assert.equal(directFinalizerEnvironment.SERVER_SWITCH_DB_TRANSFER_APPROVAL,
+      hostileFinalizerEnvironment.SERVER_SWITCH_DB_TRANSFER_APPROVAL);
     const finalizer = contract.runWithBackupLock('server-switch-finalize', ['--apply'], {
       lockPath: lock, backupDirectory, ownerUid: process.getuid(), mode: 0o600,
       ancestorOwnerUid: null,
@@ -865,6 +872,8 @@ test('all backup producers share one O_NOFOLLOW root lock authority and reject p
     }
   }
   assert.equal(finalizerEnvironment.NERYTH_SERVER_SWITCH_FINALIZE, 'v1');
+  assert.equal(finalizerEnvironment.SERVER_SWITCH_DB_TRANSFER_APPROVAL,
+    hostileFinalizerEnvironment.SERVER_SWITCH_DB_TRANSFER_APPROVAL);
   for (const variable of [
     'BASH_ENV', 'BASHOPTS', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'ENV',
     'BASH_FUNC_malicious%%', 'PS4', 'SHELLOPTS', 'NODE_OPTIONS', 'NODE_PATH', 'LD_PRELOAD',
@@ -931,6 +940,85 @@ test('all backup producers share one O_NOFOLLOW root lock authority and reject p
     /BACKUP_LOCK_PATH = '\/etc\/neryth\/owner-mac-recovery-backup\.lock'/);
   assert.match(contractSource, /O_RDONLY \| fs\.constants\.O_NOFOLLOW/);
   assert.match(contractSource, /shared backup lock authority path and descriptor differ/);
+});
+
+test('two clean-host backup first-runs commission only after one child owns the kernel flock', async (t) => {
+  const root = fs.mkdtempSync(path.join(safeTemporaryRoot, 'neryth-backup-first-run-lock-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.chmodSync(root, 0o700);
+  const lockPath = writePrivate(path.join(root, 'backup.lock'), Buffer.alloc(0));
+  const backupDirectory = path.join(root, 'backups');
+  const eventPath = path.join(root, 'commissioned');
+  const flockRunner = path.join(root, 'flock-runner.sh');
+  const entrypoint = path.join(root, 'commission-entrypoint.cjs');
+  const worker = path.join(root, 'first-run-worker.cjs');
+  const flockBinary = fs.existsSync('/usr/bin/flock') ? '/usr/bin/flock' : '/opt/homebrew/bin/flock';
+  fs.writeFileSync(flockRunner, `#!/bin/sh
+set -eu
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --exclusive|--nonblock) shift ;;
+    --conflict-exit-code) shift 2 ;;
+    *) break ;;
+  esac
+done
+shift
+exec "$NERYTH_TEST_FLOCK_BINARY" -xn -E 75 "$NERYTH_TEST_BACKUP_LOCK_PATH" "$@"
+`, { mode: 0o700 });
+  fs.writeFileSync(entrypoint, `#!/usr/bin/env node
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const contract = require(process.argv[2]);
+const backupDirectory = process.argv[3];
+const lockPath = process.argv[4];
+const eventPath = process.argv[5];
+const contender = spawnSync(process.argv[6], ['-xn', lockPath, '/bin/true']);
+if (contender.status !== 1) throw new Error(
+  'backup commissioning ran without the held kernel flock: ' + contender.status + ' ' + contender.stderr);
+const result = contract.commissionInheritedBackupDirectory({
+  backupDirectory, lockPath, descriptor: 3, ownerUid: process.getuid(),
+  mode: 0o600, ancestorOwnerUid: null, verifyKernelLock: false,
+});
+fs.writeFileSync(eventPath, result.binding + '\\n', { flag: 'wx', mode: 0o600 });
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+`, { mode: 0o700 });
+  fs.writeFileSync(worker, `#!/usr/bin/env node
+const contract = require(process.argv[2]);
+process.env.NERYTH_TEST_BACKUP_LOCK_PATH = process.argv[3];
+process.env.NERYTH_TEST_FLOCK_BINARY = process.argv[8];
+const result = contract.runWithBackupLock('backup', [
+  process.argv[2], process.argv[4], process.argv[3], process.argv[7], process.argv[8],
+], {
+  lockPath: process.argv[3], backupDirectory: process.argv[4], ownerUid: process.getuid(),
+  mode: 0o600, ancestorOwnerUid: null, backupKind: 'predeploy', flockPath: process.argv[5],
+  entrypoints: { backup: { command: process.execPath, script: process.argv[6] } },
+});
+process.exitCode = result.status;
+`, { mode: 0o700 });
+
+  const args = [worker, contractPath, lockPath, backupDirectory, flockRunner, entrypoint, eventPath, flockBinary];
+  const first = spawn(process.execPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  let firstStderr = '';
+  first.stderr.on('data', (chunk) => { firstStderr += chunk; });
+  await new Promise((resolve, reject) => {
+    const deadline = Date.now() + 3000;
+    const poll = () => {
+      if (fs.existsSync(eventPath)) return resolve();
+      if (Date.now() >= deadline) {
+        first.kill();
+        return reject(new Error(`first backup never reached commissioned state: ${firstStderr}`));
+      }
+      setTimeout(poll, 10);
+    };
+    poll();
+  });
+  const second = spawn(process.execPath, args, { stdio: 'ignore' });
+  const exitCode = (child) => new Promise((resolve) => child.once('close', resolve));
+  const [firstStatus, secondStatus] = await Promise.all([exitCode(first), exitCode(second)]);
+  assert.equal(firstStatus, 0);
+  assert.equal(secondStatus, 1);
+  assert.equal(fs.statSync(backupDirectory).mode & 0o777, 0o700);
+  assert.equal(fs.readFileSync(eventPath, 'utf8').match(/\n/g).length, 1);
 });
 
 test('authority renderer and installer pin one root-readable Ed25519 trust root without rotation overrides', (t) => {
