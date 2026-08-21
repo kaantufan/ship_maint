@@ -775,9 +775,60 @@ test('all backup producers share one O_NOFOLLOW root lock authority and reject p
   });
   assert.equal(scheduledContention.status, 0);
 
+  const firstBackupDirectory = path.join(root, 'first-backup');
+  let commissionedBinding;
+  const firstBackup = contract.runWithBackupLock('backup', [], {
+    lockPath: lock, backupDirectory: firstBackupDirectory, ownerUid: process.getuid(), mode: 0o600,
+    ancestorOwnerUid: null, backupKind: 'predeploy',
+    entrypoints: { backup: { command: '/bin/sh', script: '/bin/true' } },
+    spawn: (_command, _arguments, options) => {
+      commissionedBinding = options.env.NERYTH_BACKUP_DIRECTORY_BINDING;
+      const stat = fs.lstatSync(firstBackupDirectory);
+      assert.equal(stat.isDirectory(), true);
+      assert.equal(stat.isSymbolicLink(), false);
+      assert.equal(stat.uid, process.getuid());
+      assert.equal(stat.mode & 0o777, 0o700);
+      return { status: 0, signal: null };
+    },
+  });
+  assert.equal(firstBackup.status, 0);
+  assert.match(commissionedBinding, /^\d+:\d+$/);
+
+  const symlinkedBackupDirectory = path.join(root, 'symlinked-backups');
+  fs.symlinkSync(firstBackupDirectory, symlinkedBackupDirectory);
+  assert.throws(() => contract.runWithBackupLock('backup', [], {
+    lockPath: lock, backupDirectory: symlinkedBackupDirectory, ownerUid: process.getuid(), mode: 0o600,
+    ancestorOwnerUid: null, entrypoints: { backup: { command: '/bin/sh', script: '/bin/true' } },
+  }), /backup directory.*symlink|ancestor|metadata|canonical/i);
+
+  const wrongModeBackupDirectory = path.join(root, 'wrong-mode-backups');
+  fs.mkdirSync(wrongModeBackupDirectory, { mode: 0o755 });
+  assert.throws(() => contract.runWithBackupLock('backup', [], {
+    lockPath: lock, backupDirectory: wrongModeBackupDirectory, ownerUid: process.getuid(), mode: 0o600,
+    ancestorOwnerUid: null, entrypoints: { backup: { command: '/bin/sh', script: '/bin/true' } },
+  }), /backup directory.*metadata/i);
+  assert.throws(() => contract.commissionTrustedBackupDirectory(firstBackupDirectory, {
+    ownerUid: process.getuid() + 1, ancestorOwnerUid: null,
+  }), /backup directory.*metadata/i);
+
+  const swappedBackupDirectory = path.join(root, 'swapped-backups');
+  const replacementBackupDirectory = path.join(root, 'replacement-backups');
+  fs.mkdirSync(swappedBackupDirectory, { mode: 0o700 });
+  fs.mkdirSync(replacementBackupDirectory, { mode: 0o700 });
+  assert.throws(() => contract.runWithBackupLock('backup', [], {
+    lockPath: lock, backupDirectory: swappedBackupDirectory, ownerUid: process.getuid(), mode: 0o600,
+    ancestorOwnerUid: null, entrypoints: { backup: { command: '/bin/sh', script: '/bin/true' } },
+    spawn: () => {
+      fs.renameSync(swappedBackupDirectory, `${swappedBackupDirectory}.old`);
+      fs.renameSync(replacementBackupDirectory, swappedBackupDirectory);
+      return { status: 0, signal: null };
+    },
+  }), /backup directory.*changed|binding/i);
+
   let finalizerEnvironment;
   const hostileFinalizerEnvironment = {
     BASH_ENV: '/tmp/attacker-bash-env',
+    'BASH_FUNC_malicious%%': '() { :; }',
     BASHOPTS: 'extdebug:xpg_echo',
     DOCKER_CONFIG: '/tmp/attacker-docker-config',
     DOCKER_CONTEXT: 'attacker-context',
@@ -816,9 +867,40 @@ test('all backup producers share one O_NOFOLLOW root lock authority and reject p
   assert.equal(finalizerEnvironment.NERYTH_SERVER_SWITCH_FINALIZE, 'v1');
   for (const variable of [
     'BASH_ENV', 'BASHOPTS', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'ENV',
-    'PS4', 'SHELLOPTS', 'NODE_OPTIONS', 'NODE_PATH', 'LD_PRELOAD',
+    'BASH_FUNC_malicious%%', 'PS4', 'SHELLOPTS', 'NODE_OPTIONS', 'NODE_PATH', 'LD_PRELOAD',
     'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH',
   ]) assert.equal(variable in finalizerEnvironment, false, variable);
+
+  const finalizerProbe = path.join(root, 'finalizer-probe.sh');
+  const finalizerFlock = path.join(root, 'finalizer-flock.sh');
+  const hostileMarker = path.join(root, 'hostile-finalizer-ran');
+  const hostileBin = path.join(root, 'hostile-bin');
+  fs.mkdirSync(hostileBin, { mode: 0o700 });
+  fs.writeFileSync(finalizerProbe, '#!/bin/bash\ndate >/dev/null\n', { mode: 0o700 });
+  fs.writeFileSync(finalizerFlock, '#!/bin/sh\nshift 2\nexec "$@"\n', { mode: 0o700 });
+  fs.writeFileSync(path.join(hostileBin, 'date'), `#!/bin/sh\ntouch ${JSON.stringify(hostileMarker)}\n`, {
+    mode: 0o700,
+  });
+  const priorPath = process.env.PATH;
+  const hostileFunction = 'BASH_FUNC_date%%';
+  const priorFunction = process.env[hostileFunction];
+  process.env.PATH = hostileBin;
+  process.env[hostileFunction] = `() { /usr/bin/touch ${JSON.stringify(hostileMarker)}; }`;
+  try {
+    const hardenedFinalizer = contract.runWithBackupLock('server-switch-finalize', ['--apply'], {
+      lockPath: lock, backupDirectory, ownerUid: process.getuid(), mode: 0o600,
+      ancestorOwnerUid: null,
+      flockPath: finalizerFlock,
+      entrypoints: { 'server-switch-finalize': { command: '/bin/bash', script: finalizerProbe } },
+    });
+    assert.equal(hardenedFinalizer.status, 0);
+  } finally {
+    process.env.PATH = priorPath;
+    if (priorFunction === undefined) delete process.env[hostileFunction];
+    else process.env[hostileFunction] = priorFunction;
+  }
+  assert.equal(fs.existsSync(hostileMarker), false,
+    'finalizer must not inherit a hostile PATH or exported BASH_FUNC_* function after writer freeze');
 
   const racedLock = writePrivate(path.join(root, 'raced.lock'), Buffer.alloc(0));
   const racedReplacement = writePrivate(path.join(root, 'raced-replacement.lock'), Buffer.alloc(0));
@@ -933,6 +1015,48 @@ test('data-only root authority controller reconciles the exact nlink2 crash with
       PATH: '/usr/bin:/bin',
     },
   });
+  const preIntentCrashController = controller.replace(
+    'fsync_directory(AUTHORITY_DIR)\n    write_exclusive(CANDIDATE_PATH, requested, 0o644)',
+    'fsync_directory(AUTHORITY_DIR)\n    raise SystemExit("INJECTED_BEFORE_AUTHORITY_INTENT")\n'
+      + '    write_exclusive(CANDIDATE_PATH, requested, 0o644)',
+  );
+  assert.notEqual(preIntentCrashController, controller);
+  const preIntentCrash = invoke(preIntentCrashController);
+  assert.notEqual(preIntentCrash.status, 0);
+  assert.match(`${preIntentCrash.stdout}\n${preIntentCrash.stderr}`, /INJECTED_BEFORE_AUTHORITY_INTENT/);
+  const preIntent = fs.lstatSync(transaction);
+  assert.equal(preIntent.isDirectory(), true);
+  assert.equal(preIntent.isSymbolicLink(), false);
+  assert.equal(preIntent.uid, uid);
+  assert.equal(preIntent.mode & 0o777, 0o700);
+  assert.deepEqual(fs.readdirSync(transaction), []);
+  const preIntentRecovered = invoke(controller);
+  assert.equal(preIntentRecovered.status, 0, `${preIntentRecovered.stdout}\n${preIntentRecovered.stderr}`);
+  assert.equal(fs.existsSync(transaction), false);
+  assert.equal(fs.statSync(authority).nlink, 1);
+  fs.mkdirSync(transaction, { mode: 0o700 });
+  const unknownTransactionBytes = Buffer.from('do-not-delete\n');
+  writePrivate(path.join(transaction, 'unknown'), unknownTransactionBytes);
+  const refusedUnknownTransaction = invoke(controller);
+  assert.notEqual(refusedUnknownTransaction.status, 0);
+  assert.match(`${refusedUnknownTransaction.stdout}\n${refusedUnknownTransaction.stderr}`,
+    /lacks a recoverable intent/i);
+  assert.deepEqual(fs.readFileSync(path.join(transaction, 'unknown')), unknownTransactionBytes);
+  fs.rmSync(transaction, { recursive: true, force: true });
+  fs.mkdirSync(transaction, { mode: 0o700 });
+  const ambiguousCandidate = path.join(transaction, 'candidate');
+  fs.copyFileSync(authority, ambiguousCandidate, fs.constants.COPYFILE_EXCL);
+  fs.chmodSync(ambiguousCandidate, 0o644);
+  fs.linkSync(ambiguousCandidate, path.join(transaction, 'candidate-alias'));
+  const refusedAmbiguousCandidate = invoke(controller);
+  assert.notEqual(refusedAmbiguousCandidate.status, 0);
+  assert.match(`${refusedAmbiguousCandidate.stdout}\n${refusedAmbiguousCandidate.stderr}`,
+    /lacks a recoverable intent/i);
+  assert.equal(fs.statSync(ambiguousCandidate).nlink, 2,
+    'an inode-ambiguous pre-intent candidate must be preserved for operator review');
+  fs.rmSync(transaction, { recursive: true, force: true });
+  fs.rmSync(authorityDirectory, { recursive: true, force: true });
+
   const crashController = controller.replace(
     'os.link(CANDIDATE_PATH, AUTHORITY_PATH, follow_symlinks=False)\n        fsync_directory(AUTHORITY_DIR)',
     'os.link(CANDIDATE_PATH, AUTHORITY_PATH, follow_symlinks=False)\n'

@@ -234,15 +234,13 @@ def reconcile_transaction(requested):
     final = lstat_optional(AUTHORITY_PATH)
     intent = lstat_optional(INTENT_PATH)
     if intent is None:
-        if candidate is None and final is not None:
-            read_exact(AUTHORITY_PATH, 0o644, requested, (1,))
-            os.rmdir(TRANSACTION_DIR)
-            fsync_directory(AUTHORITY_DIR)
-            return
-        if candidate is not None and final is None:
-            read_exact(CANDIDATE_PATH, 0o644, requested, (1,))
-            os.unlink(CANDIDATE_PATH)
-            fsync_directory(TRANSACTION_DIR)
+        try:
+            entries = os.listdir(TRANSACTION_DIR)
+        except OSError:
+            refuse("authority transaction entries cannot be inspected")
+        if candidate is None and entries == []:
+            if final is not None:
+                read_exact(AUTHORITY_PATH, 0o644, requested, (1,))
             os.rmdir(TRANSACTION_DIR)
             fsync_directory(AUTHORITY_DIR)
             return

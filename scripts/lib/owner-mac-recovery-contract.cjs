@@ -960,6 +960,42 @@ function inspectBackupDirectoryBinding(directory, options = {}) {
   return Object.freeze({ binding: statBinding(stat), stat });
 }
 
+function commissionTrustedBackupDirectory(directory, options = {}) {
+  const ownerUid = options.ownerUid ?? process.getuid();
+  const ancestorOwnerUid = Object.hasOwn(options, 'ancestorOwnerUid')
+    ? options.ancestorOwnerUid : null;
+  assertAbsoluteCanonical(directory, 'Neryth backup directory');
+  const parent = path.dirname(directory);
+  assertSecureAncestors(path.join(parent, '.probe'), 'Neryth backup directory parent', ancestorOwnerUid);
+  const parentBefore = fs.lstatSync(parent, { bigint: true });
+  let existed = true;
+  try {
+    fs.lstatSync(directory, { bigint: true });
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    existed = false;
+  }
+  if (existed) return inspectBackupDirectoryBinding(directory, { ownerUid, ancestorOwnerUid });
+  try {
+    fs.mkdirSync(directory, { mode: 0o700 });
+  } catch (error) {
+    if (error.code === 'EEXIST') {
+      throw new RecoveryContractError('Neryth backup directory appeared during commissioning');
+    }
+    throw error;
+  }
+  const parentAfter = fs.lstatSync(parent, { bigint: true });
+  invariant(parentAfter.isDirectory() && !parentAfter.isSymbolicLink()
+    && parentAfter.dev === parentBefore.dev && parentAfter.ino === parentBefore.ino,
+  'Neryth backup directory parent changed during commissioning');
+  const commissioned = inspectBackupDirectoryBinding(directory, { ownerUid, ancestorOwnerUid });
+  fsyncDirectory(parent, 'Neryth backup directory commissioning parent');
+  const durable = inspectBackupDirectoryBinding(directory, { ownerUid, ancestorOwnerUid });
+  invariant(durable.binding === commissioned.binding,
+    'Neryth backup directory binding changed during commissioning');
+  return durable;
+}
+
 function openTrustedBackupLock(lockPath = BACKUP_LOCK_PATH, options = {}) {
   invariant(Boolean(fs.constants.O_NOFOLLOW), 'shared backup lock requires O_NOFOLLOW support');
   inspectTrustedBackupLock(lockPath, options);
@@ -999,6 +1035,37 @@ function verifyInheritedBackupLock(options = {}) {
   return inspected;
 }
 
+const FINALIZER_ENVIRONMENT_ALLOWLIST = Object.freeze([
+  'NERYTH_DOCKER_HOST',
+  'NERYTH_SERVER_SWITCH_APPROVED_PREFLIGHT_DIGEST',
+  'NERYTH_SERVER_SWITCH_BEFORE_STATE',
+  'NERYTH_SERVER_SWITCH_DOCKER_AUTHORITY',
+  'NERYTH_SERVER_SWITCH_FROZEN_SCHEMA',
+  'NERYTH_SERVER_SWITCH_IDENTITY_PROOF',
+  'NERYTH_SERVER_SWITCH_MANIFEST_SHA256',
+  'NERYTH_SERVER_SWITCH_PROTECTED_MEDIA_SHA256',
+  'NERYTH_SERVER_SWITCH_SET_ID',
+  'NERYTH_STATE_DIR',
+]);
+
+function finalizerChildEnvironment(lockBinding, backupBinding) {
+  const environment = {
+    ...minimalChildEnvironment(),
+    NERYTH_BACKUP_LOCK_HELD: 'v1',
+    NERYTH_BACKUP_LOCK_BINDING: lockBinding,
+    NERYTH_BACKUP_DIRECTORY_BINDING: backupBinding,
+    NERYTH_SERVER_SWITCH_FINALIZE: 'v1',
+  };
+  for (const key of FINALIZER_ENVIRONMENT_ALLOWLIST) {
+    const value = process.env[key];
+    if (value === undefined) continue;
+    invariant(typeof value === 'string' && !value.includes('\0'),
+      `server-switch finalizer ${key} environment value is invalid`);
+    environment[key] = value;
+  }
+  return Object.freeze(environment);
+}
+
 function runWithBackupLock(mode, arguments_, options = {}) {
   invariant(['acknowledge', 'backup', 'server-switch-finalize'].includes(mode),
     'shared backup lock entrypoint is invalid');
@@ -1019,25 +1086,20 @@ function runWithBackupLock(mode, arguments_, options = {}) {
     'shared backup lock entrypoint authority is invalid');
   const opened = openTrustedBackupLock(options.lockPath || BACKUP_LOCK_PATH, options);
   try {
-    const backupBinding = inspectBackupDirectoryBinding(
-      options.backupDirectory || backupDirectory, options,
-    ).binding;
-    const childEnvironment = { ...process.env };
-    for (const key of Object.keys(childEnvironment)) {
-      if (key.startsWith('NERYTH_BACKUP_LOCK_') || key === 'NERYTH_BACKUP_DIRECTORY_BINDING') {
-        delete childEnvironment[key];
+    const selectedBackupDirectory = options.backupDirectory || backupDirectory;
+    const backupBinding = commissionTrustedBackupDirectory(selectedBackupDirectory, options).binding;
+    const childEnvironment = mode === 'server-switch-finalize'
+      ? finalizerChildEnvironment(opened.binding, backupBinding)
+      : { ...process.env };
+    if (mode !== 'server-switch-finalize') {
+      for (const key of Object.keys(childEnvironment)) {
+        if (key.startsWith('NERYTH_BACKUP_LOCK_') || key === 'NERYTH_BACKUP_DIRECTORY_BINDING') {
+          delete childEnvironment[key];
+        }
       }
-    }
-    childEnvironment.NERYTH_BACKUP_LOCK_HELD = 'v1';
-    childEnvironment.NERYTH_BACKUP_LOCK_BINDING = opened.binding;
-    childEnvironment.NERYTH_BACKUP_DIRECTORY_BINDING = backupBinding;
-    if (mode === 'server-switch-finalize') {
-      for (const variable of [
-        'BASH_ENV', 'BASHOPTS', 'CDPATH', 'DOCKER_CONFIG', 'DOCKER_CONTEXT', 'DOCKER_HOST',
-        'ENV', 'GLOBIGNORE', 'LD_PRELOAD', 'NODE_OPTIONS', 'NODE_PATH', 'PS4', 'SHELLOPTS',
-        'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH',
-      ]) delete childEnvironment[variable];
-      childEnvironment.NERYTH_SERVER_SWITCH_FINALIZE = 'v1';
+      childEnvironment.NERYTH_BACKUP_LOCK_HELD = 'v1';
+      childEnvironment.NERYTH_BACKUP_LOCK_BINDING = opened.binding;
+      childEnvironment.NERYTH_BACKUP_DIRECTORY_BINDING = backupBinding;
     }
     const flockArguments = ['--exclusive'];
     if (mode === 'backup') flockArguments.push('--nonblock', '--conflict-exit-code', '75');
@@ -1049,6 +1111,9 @@ function runWithBackupLock(mode, arguments_, options = {}) {
     inspectTrustedBackupLock(options.lockPath || BACKUP_LOCK_PATH, {
       ...options, descriptor: opened.descriptor,
     });
+    const confirmedBackupBinding = inspectBackupDirectoryBinding(selectedBackupDirectory, options).binding;
+    invariant(confirmedBackupBinding === backupBinding,
+      'Neryth backup directory binding changed while the shared lock was held');
     if (mode === 'backup' && result.status === 75) {
       const backupKind = options.backupKind || process.env.BACKUP_KIND || 'scheduled';
       invariant(backupKind === 'scheduled' || backupKind === 'predeploy',
@@ -1842,6 +1907,7 @@ module.exports = Object.freeze({
   acknowledgeEnvelope,
   assertSecureAncestors,
   canonicalBytes,
+  commissionTrustedBackupDirectory,
   main,
   openTrustedBackupLock,
   parseCanonicalJson,
