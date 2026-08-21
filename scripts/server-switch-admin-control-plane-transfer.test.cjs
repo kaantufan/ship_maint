@@ -280,3 +280,60 @@ test('production operation contract pins fresh DB, migration, transaction, role 
   assert.doesNotMatch(source, /\/usr\/bin\/npm|npm exec|--prefix.*backend/i);
   assert.match(source, /NOT_IMPLEMENTED[^\n]*reverse/i);
 });
+
+test('role gate rejects inherited predefined roles before creation and scans every user ACL before receipt', () => {
+  const preflight = contract.buildPreMutationRoleSafetySql({ appRole: 'neryth_app' });
+  for (const dangerous of [
+    'pg_execute_server_program', 'pg_write_all_data', 'pg_read_all_data',
+    'pg_read_server_files', 'pg_write_server_files', 'pg_signal_backend',
+  ]) assert.ok(preflight.includes(dangerous), dangerous);
+  assert.match(preflight, /count\(\*\)\s*=\s*2/i);
+  assert.match(preflight, /app_tenant_role/);
+  assert.match(preflight, /NOT m\.admin_option AND m\.inherit_option/);
+  assert.match(preflight, /role_memberships/i);
+
+  const finalGate = contract.buildRoleEvidenceSql({
+    appRole: 'neryth_app', allowedFunctionSignatures: [],
+  });
+  for (const required of [
+    'pg_default_acl', 'pg_attribute', 'pg_type', 'pg_namespace',
+    'information_schema', 'pg_toast', 'pg_temp', 'defaclnamespace',
+    "nspname IN ('public','pgboss')", "nspname NOT IN ('public','pgboss')",
+  ]) assert.ok(finalGate.includes(required), required);
+  assert.match(finalGate, /grantee\s*=\s*0|grantee<>|grantee\s+NOT\s+IN/i);
+  assert.match(finalGate, /is_grantable/i);
+  assert.match(finalGate, /defaclobjtype::text/);
+
+  const source = fs.readFileSync(path.join(__dirname, 'verify-admin-control-plane-cutover-receipt.cjs'), 'utf8');
+  assert.match(source, /ALTER DEFAULT PRIVILEGES FOR ROLE postgres REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC/);
+  assert.match(source, /ALTER DEFAULT PRIVILEGES FOR ROLE postgres REVOKE USAGE ON TYPES FROM PUBLIC/);
+  assert.match(source, /ALTER DEFAULT PRIVILEGES FOR ROLE \$\{quoteIdentifier\(config\.appRole\)\} REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC/);
+  const prepare = source.slice(source.indexOf('function prepareTarget('), source.indexOf('function decryptCapture('));
+  assert.ok(prepare.indexOf('assertPreMutationRoleSafety') >= 0);
+  assert.ok(prepare.indexOf('assertPreMutationRoleSafety') < prepare.indexOf('CREATE DATABASE'));
+  const verify = source.slice(source.indexOf('function verifyTarget('), source.indexOf('function controlArguments('));
+  assert.ok(verify.includes('roleEvidence'));
+});
+
+test('hostile role evidence fails closed for inherited or default-ACL privilege escalation', () => {
+  const safePreflight = {
+    exactMembership: true, safeAttributes: true, dangerousPredefinedRoles: 0,
+  };
+  assert.deepEqual(contract.validatePreMutationRoleSafety(safePreflight), safePreflight);
+  for (const hostile of [
+    { ...safePreflight, exactMembership: false },
+    { ...safePreflight, safeAttributes: false },
+    { ...safePreflight, dangerousPredefinedRoles: 1 },
+  ]) assert.throws(() => contract.validatePreMutationRoleSafety(hostile), /role|membership|predefined/i);
+
+  const safeFinal = {
+    leastPrivilege: true, publicSchemaRevoked: true, connectRevoked: true,
+    writersBlocked: true, recursiveMembershipSafe: true, noUnexpectedOwnership: true,
+    exactAclAllowlist: true, pgbossProvisioned: true, privilegeDigest: 'a'.repeat(64),
+  };
+  assert.deepEqual(contract.validateRoleEvidence(safeFinal), safeFinal);
+  for (const key of ['recursiveMembershipSafe', 'noUnexpectedOwnership', 'exactAclAllowlist']) {
+    assert.throws(() => contract.validateRoleEvidence({ ...safeFinal, [key]: false }),
+      /role|ownership|ACL|privilege/i, key);
+  }
+});

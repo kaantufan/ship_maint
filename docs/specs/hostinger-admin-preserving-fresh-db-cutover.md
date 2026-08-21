@@ -120,10 +120,30 @@ the repo migration manifest; unresolved, rolled-back, failed, duplicate, and
 extra rows must be zero. Schema and ledger digests must be identical before and
 after the second deploy.
 
-The application role and every recursively inherited role must be least
-privilege: no superuser, createdb, createrole, replication, bypass-RLS, owner
-role membership, or unexpected object ownership. Revoke PUBLIC rights and
-compare database/schema/table/sequence/function ACLs with an exact allowlist.
+Before the first target mutation, the recursive membership closure must equal
+exactly the login `neryth_app` role plus the existing NOLOGIN
+`app_tenant_role`. The latter is the documented RLS policy role; it is not a
+general privilege bundle. Any third role is denied, including every predefined
+`pg_*` role (`pg_execute_server_program`, `pg_write_all_data`, server-file
+roles, and similar future privilege bundles). The pre-mutation query also
+rejects superuser, createdb, createrole, replication, bypass-RLS, wrong login
+state, membership `ADMIN OPTION`, a non-inherited RLS edge, owner-role, and
+reserved-role states. This gate runs before
+`CREATE DATABASE`; the full gate runs again against the migrated target
+immediately before the final receipt.
+
+The final allowlist covers the target database and every non-system schema,
+relation, sequence, column ACL, function, and independently grantable type. It
+also evaluates every `pg_default_acl` row, including global function/type
+defaults for objects created by both `postgres` and the application role and
+schema-specific application grants for owner-created objects. PUBLIC,
+grant-option, alternate-grantor, alternate-role, unexpected-schema, inherited,
+and column-only grants are rejected. Existing and default type privileges are
+revoked from PUBLIC and granted only to the application in `public`/`pgboss`;
+function execution remains signature-allowlisted. The privilege digest includes
+the recursive membership closure, ownership, all non-system object ACLs, and
+all default ACL rows so same-size or out-of-band ACL drift changes the receipt.
+
 Broad `EXECUTE ON ALL FUNCTIONS` is forbidden. Provision `pgboss`, but keep
 application CONNECT revoked and prove there are no application writer sessions
 through final receipt publication. Activation/CONNECT is a separately approved
@@ -235,7 +255,8 @@ selective control-plane transfer.
   source/target cluster swap, and every post-capture admin-table mutation;
 - receipt-before-terminal-journal, same-size journal tamper, writer/CONNECT
   activation before receipt, recursive-role escalation, unexpected ownership,
-  extra ACL/function EXECUTE, relevant untracked file, and fake reverse PASS;
+  predefined-role inheritance, extra schema/column/type/default ACL or function
+  EXECUTE, relevant untracked file, and fake reverse PASS;
 - kill -> exact-owned recovery -> fresh token -> success, including empty and
   partial output artifacts.
 

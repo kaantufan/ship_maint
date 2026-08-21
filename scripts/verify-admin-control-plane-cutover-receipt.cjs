@@ -85,6 +85,17 @@ const ROLE_KEYS = Object.freeze([
   'connectRevoked', 'writersBlocked', 'recursiveMembershipSafe',
   'noUnexpectedOwnership', 'exactAclAllowlist', 'pgbossProvisioned', 'privilegeDigest',
 ]);
+const ROLE_EVIDENCE_KEYS = Object.freeze(ROLE_KEYS.slice(2));
+const PRE_MUTATION_ROLE_KEYS = Object.freeze([
+  'exactMembership', 'safeAttributes', 'dangerousPredefinedRoles',
+]);
+const DANGEROUS_PREDEFINED_ROLES = Object.freeze([
+  'pg_execute_server_program', 'pg_read_all_data', 'pg_read_all_settings',
+  'pg_read_all_stats', 'pg_read_server_files', 'pg_signal_autovacuum_worker',
+  'pg_signal_backend', 'pg_stat_scan_tables', 'pg_use_reserved_connections',
+  'pg_write_all_data', 'pg_write_server_files',
+]);
+const REQUIRED_TENANT_ROLE = 'app_tenant_role';
 const PROVIDER_KEYS = Object.freeze([
   'transferRows', 'stateRows', 'senderDisabled', 'monitorReady', 'activeIncidentRows',
   'incidentRows', 'signalRows',
@@ -399,7 +410,8 @@ function readControlConfig() {
   invariant(Array.isArray(value.sourceDatabaseNames) && value.sourceDatabaseNames.length === 2
     && value.sourceDatabaseNames.every((name) => /^[a-z_][a-z0-9_]{0,62}$/.test(name))
     && new Set(value.sourceDatabaseNames).size === 2, 'source database identity set is invalid');
-  invariant(/^[a-z_][a-z0-9_]{0,62}$/.test(value.appRole) && value.appRole !== 'postgres', 'application role is invalid');
+  invariant(/^[a-z_][a-z0-9_]{0,62}$/.test(value.appRole) && value.appRole !== 'postgres'
+    && !value.appRole.startsWith('pg_'), 'application role is invalid');
   assertConnection(value.hostinger, 'Hostinger');
   assertConnection(value.datahost, 'DataHost');
   assertConnection(value.target, 'target', true);
@@ -818,10 +830,59 @@ async function captureSource(mode, config, releaseSha, manifest, dependencies = 
   };
 }
 
+function buildPreMutationRoleSafetySql(config) {
+  invariant(isPlainObject(config) && /^[a-z_][a-z0-9_]{0,62}$/.test(config.appRole)
+    && config.appRole !== 'postgres' && !config.appRole.startsWith('pg_'),
+  'application role is invalid');
+  const dangerousRoles = DANGEROUS_PREDEFINED_ROLES.map((role) => `'${role}'`).join(',');
+  return `WITH RECURSIVE role_memberships(role_oid) AS (
+  SELECT oid FROM pg_roles WHERE rolname='${config.appRole}'
+  UNION SELECT m.roleid FROM pg_auth_members m JOIN role_memberships x ON m.member=x.role_oid
+), membership_edge AS (
+  SELECT count(*)=1 AND COALESCE(bool_and(NOT m.admin_option AND m.inherit_option
+      AND member_role.rolname='${config.appRole}' AND granted_role.rolname='${REQUIRED_TENANT_ROLE}'),false) ok
+  FROM pg_auth_members m JOIN pg_roles member_role ON member_role.oid=m.member
+    JOIN pg_roles granted_role ON granted_role.oid=m.roleid
+  WHERE m.member IN (SELECT role_oid FROM role_memberships)
+), measured AS (
+  SELECT count(*)=2 AND bool_and(r.rolname IN ('${config.appRole}','${REQUIRED_TENANT_ROLE}'))
+      AND count(*) FILTER (WHERE r.rolname='${config.appRole}')=1
+      AND count(*) FILTER (WHERE r.rolname='${REQUIRED_TENANT_ROLE}')=1
+      AND (SELECT ok FROM membership_edge) exact_membership,
+    COALESCE(bool_and(NOT r.rolsuper AND NOT r.rolcreatedb AND NOT r.rolcreaterole
+      AND NOT r.rolreplication AND NOT r.rolbypassrls
+      AND (r.rolname='${config.appRole}')=r.rolcanlogin
+      AND (r.rolname='${config.appRole}')=r.rolinherit
+      AND r.rolname<>'postgres' AND r.rolname!~'^pg_'),false) safe_attributes,
+    count(*) FILTER (WHERE r.rolname IN (${dangerousRoles})) dangerous_predefined_roles
+  FROM pg_roles r JOIN role_memberships m ON m.role_oid=r.oid
+) SELECT json_build_object('exactMembership',exact_membership,'safeAttributes',safe_attributes,
+  'dangerousPredefinedRoles',dangerous_predefined_roles)::text FROM measured;\n`;
+}
+
+function validatePreMutationRoleSafety(value) {
+  invariant(hasExactKeys(value, PRE_MUTATION_ROLE_KEYS), 'pre-mutation role evidence must have exact keys');
+  invariant(value.exactMembership === true && value.safeAttributes === true
+    && value.dangerousPredefinedRoles === 0,
+  'application role membership or predefined-role safety gate failed');
+  return value;
+}
+
+function assertPreMutationRoleSafety(config, dependencies = {}) {
+  const admin = connectionForTarget(config, config.target.adminDatabase);
+  let value;
+  try {
+    value = JSON.parse(runPsql(admin, buildPreMutationRoleSafetySql(config),
+      { label: 'pre-mutation application role safety' }, dependencies).trim());
+  } catch { throw new Error('pre-mutation application role evidence is invalid'); }
+  return validatePreMutationRoleSafety(value);
+}
+
 function prepareTarget(config, releaseSha, manifest, dependencies = {}) {
   const target = config.targetDatabase;
   assertTargetDatabase(target, config.sourceDatabaseNames);
   const admin = connectionForTarget(config, config.target.adminDatabase);
+  assertPreMutationRoleSafety(config, dependencies);
   const exists = runPsql(admin, `SELECT count(*) FROM pg_database WHERE datname='${target}';\n`,
     { label: 'target identity preflight' }, dependencies).trim();
   invariant(exists === '0', 'fresh target database already exists or target state is ambiguous');
@@ -938,61 +999,173 @@ function exactMatchingRows(connection, pattern, label, dependencies = {}) {
   return Number(value);
 }
 
-function roleEvidence(connection, config, dependencies = {}) {
+function buildRoleEvidenceSql(config) {
+  invariant(isPlainObject(config) && /^[a-z_][a-z0-9_]{0,62}$/.test(config.appRole)
+    && config.appRole !== 'postgres' && !config.appRole.startsWith('pg_')
+    && Array.isArray(config.allowedFunctionSignatures), 'role evidence configuration is invalid');
   const publicRevoked = `NOT EXISTS(SELECT 1 FROM pg_namespace n CROSS JOIN LATERAL aclexplode(COALESCE(n.nspacl,acldefault('n',n.nspowner))) a WHERE n.nspname='public' AND a.grantee=0 AND a.privilege_type IN ('CREATE','USAGE'))`;
   const allowedFunctions = config.allowedFunctionSignatures.length === 0 ? 'ARRAY[]::text[]'
     : `ARRAY[${config.allowedFunctionSignatures.map((signature) => `'${signature}'`).join(',')}]::text[]`;
-  const sql = `WITH RECURSIVE role_memberships(role_oid) AS (
+  return `WITH RECURSIVE role_memberships(role_oid) AS (
   SELECT oid FROM pg_roles WHERE rolname='${config.appRole}'
   UNION SELECT m.roleid FROM pg_auth_members m JOIN role_memberships x ON m.member=x.role_oid
+), app_role AS (
+  SELECT oid FROM pg_roles WHERE rolname='${config.appRole}'
+), membership_edge AS (
+  SELECT count(*)=1 AND COALESCE(bool_and(NOT m.admin_option AND m.inherit_option
+      AND member_role.rolname='${config.appRole}' AND granted_role.rolname='${REQUIRED_TENANT_ROLE}'),false) ok
+  FROM pg_auth_members m JOIN pg_roles member_role ON member_role.oid=m.member
+    JOIN pg_roles granted_role ON granted_role.oid=m.roleid
+  WHERE m.member IN (SELECT role_oid FROM role_memberships)
 ), role_safety AS (
-  SELECT bool_and(NOT r.rolsuper AND NOT r.rolcreatedb AND NOT r.rolcreaterole
-    AND NOT r.rolreplication AND NOT r.rolbypassrls AND r.rolname<>'postgres') ok
+  SELECT count(*)=2 AND bool_and(r.rolname IN ('${config.appRole}','${REQUIRED_TENANT_ROLE}'))
+    AND count(*) FILTER (WHERE r.rolname='${config.appRole}')=1
+    AND count(*) FILTER (WHERE r.rolname='${REQUIRED_TENANT_ROLE}')=1
+    AND (SELECT ok FROM membership_edge)
+    AND COALESCE(bool_and(NOT r.rolsuper AND NOT r.rolcreatedb AND NOT r.rolcreaterole
+      AND NOT r.rolreplication AND NOT r.rolbypassrls
+      AND (r.rolname='${config.appRole}')=r.rolcanlogin
+      AND (r.rolname='${config.appRole}')=r.rolinherit
+      AND r.rolname<>'postgres' AND r.rolname!~'^pg_'),false) ok
   FROM pg_roles r JOIN role_memberships m ON m.role_oid=r.oid
+), non_system_namespaces AS (
+  SELECT oid,nspname,nspowner,nspacl FROM pg_namespace
+  WHERE nspname NOT IN ('pg_catalog','information_schema')
+    AND nspname NOT LIKE 'pg_toast%' AND nspname NOT LIKE 'pg_temp%'
 ), owned_objects AS (
-  SELECT datdba owner FROM pg_database UNION ALL SELECT nspowner FROM pg_namespace
-  UNION ALL SELECT relowner FROM pg_class UNION ALL SELECT proowner FROM pg_proc
-  UNION ALL SELECT typowner FROM pg_type
+  SELECT datdba owner FROM pg_database WHERE datname=current_database()
+  UNION ALL SELECT nspowner FROM non_system_namespaces
+  UNION ALL SELECT c.relowner FROM pg_class c JOIN non_system_namespaces n ON n.oid=c.relnamespace
+  UNION ALL SELECT p.proowner FROM pg_proc p JOIN non_system_namespaces n ON n.oid=p.pronamespace
+  UNION ALL SELECT t.typowner FROM pg_type t JOIN non_system_namespaces n ON n.oid=t.typnamespace
 ), ownership AS (
   SELECT NOT EXISTS(SELECT 1 FROM owned_objects o JOIN role_memberships m ON m.role_oid=o.owner) ok
-), exact_acl AS (
+), database_acl AS (
   SELECT NOT has_database_privilege('${config.appRole}',current_database(),'CONNECT')
     AND NOT has_database_privilege('${config.appRole}',current_database(),'CREATE')
     AND NOT has_database_privilege('${config.appRole}',current_database(),'TEMPORARY')
-    AND ${publicRevoked}
-    AND has_schema_privilege('${config.appRole}','public','USAGE')
-    AND NOT has_schema_privilege('${config.appRole}','public','CREATE')
-    AND has_schema_privilege('${config.appRole}','pgboss','USAGE')
-    AND has_schema_privilege('${config.appRole}','pgboss','CREATE')
-    AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    AND NOT EXISTS(SELECT 1 FROM pg_database d
+      CROSS JOIN LATERAL aclexplode(COALESCE(d.datacl,acldefault('d',d.datdba))) a
+      WHERE d.datname=current_database()
+        AND (a.grantee<>d.datdba OR a.grantor<>d.datdba OR a.is_grantable)) ok
+), schema_acl AS (
+  SELECT NOT EXISTS(SELECT 1 FROM non_system_namespaces n CROSS JOIN app_role ar
+      CROSS JOIN LATERAL aclexplode(COALESCE(n.nspacl,acldefault('n',n.nspowner))) a
+      WHERE a.grantor<>n.nspowner OR a.is_grantable
+        OR a.grantee NOT IN (n.nspowner,ar.oid)
+        OR (a.grantee=ar.oid AND NOT (
+          (n.nspname='public' AND a.privilege_type='USAGE')
+          OR (n.nspname='pgboss' AND a.privilege_type IN ('USAGE','CREATE')))))
+    AND NOT EXISTS(SELECT 1 FROM non_system_namespaces n WHERE
+      (n.nspname='public' AND (NOT has_schema_privilege('${config.appRole}',n.oid,'USAGE')
+        OR has_schema_privilege('${config.appRole}',n.oid,'CREATE')))
+      OR (n.nspname='pgboss' AND (NOT has_schema_privilege('${config.appRole}',n.oid,'USAGE')
+        OR NOT has_schema_privilege('${config.appRole}',n.oid,'CREATE')))
+      OR (n.nspname NOT IN ('public','pgboss') AND
+        (has_schema_privilege('${config.appRole}',n.oid,'USAGE') OR has_schema_privilege('${config.appRole}',n.oid,'CREATE')))) ok
+), relation_acl AS (
+  SELECT NOT EXISTS(SELECT 1 FROM pg_class c JOIN non_system_namespaces n ON n.oid=c.relnamespace
+      CROSS JOIN app_role ar CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl,
+        acldefault(CASE WHEN c.relkind='S' THEN 'S'::"char" ELSE 'r'::"char" END,c.relowner))) a
+      WHERE a.grantor<>c.relowner OR a.is_grantable
+        OR a.grantee NOT IN (c.relowner,ar.oid)
+        OR (a.grantee=ar.oid AND NOT (n.nspname IN ('public','pgboss') AND (
+          (c.relkind IN ('r','p','v','m','f') AND a.privilege_type IN ('SELECT','INSERT','UPDATE','DELETE'))
+          OR (c.relkind='S' AND a.privilege_type IN ('USAGE','SELECT','UPDATE'))))))
+    AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN non_system_namespaces n ON n.oid=c.relnamespace
       WHERE n.nspname IN ('public','pgboss') AND c.relkind IN ('r','p','v','m','f')
-      AND (NOT has_table_privilege('${config.appRole}',c.oid,'SELECT')
-        OR NOT has_table_privilege('${config.appRole}',c.oid,'INSERT')
-        OR NOT has_table_privilege('${config.appRole}',c.oid,'UPDATE')
-        OR NOT has_table_privilege('${config.appRole}',c.oid,'DELETE')
-        OR has_table_privilege('${config.appRole}',c.oid,'TRUNCATE')
-        OR has_table_privilege('${config.appRole}',c.oid,'REFERENCES')
-        OR has_table_privilege('${config.appRole}',c.oid,'TRIGGER')))
-    AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        AND (NOT has_table_privilege('${config.appRole}',c.oid,'SELECT')
+          OR NOT has_table_privilege('${config.appRole}',c.oid,'INSERT')
+          OR NOT has_table_privilege('${config.appRole}',c.oid,'UPDATE')
+          OR NOT has_table_privilege('${config.appRole}',c.oid,'DELETE')
+          OR has_table_privilege('${config.appRole}',c.oid,'TRUNCATE')
+          OR has_table_privilege('${config.appRole}',c.oid,'REFERENCES')
+          OR has_table_privilege('${config.appRole}',c.oid,'TRIGGER')))
+    AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN non_system_namespaces n ON n.oid=c.relnamespace
       WHERE n.nspname IN ('public','pgboss') AND c.relkind='S'
-      AND (NOT has_sequence_privilege('${config.appRole}',c.oid,'USAGE')
-        OR NOT has_sequence_privilege('${config.appRole}',c.oid,'SELECT')
-        OR NOT has_sequence_privilege('${config.appRole}',c.oid,'UPDATE')))
-    AND NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-      WHERE n.nspname IN ('public','pgboss')
-      AND ((has_function_privilege('${config.appRole}',p.oid,'EXECUTE')
-          AND (n.nspname||'.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')') <> ALL(${allowedFunctions}))
-        OR EXISTS(SELECT 1 FROM aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
-          WHERE a.grantee=0 AND a.privilege_type='EXECUTE')))
+        AND (NOT has_sequence_privilege('${config.appRole}',c.oid,'USAGE')
+          OR NOT has_sequence_privilege('${config.appRole}',c.oid,'SELECT')
+          OR NOT has_sequence_privilege('${config.appRole}',c.oid,'UPDATE')))
+    AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN non_system_namespaces n ON n.oid=c.relnamespace
+      WHERE n.nspname NOT IN ('public','pgboss') AND (
+        (c.relkind IN ('r','p','v','m','f') AND (has_table_privilege('${config.appRole}',c.oid,'SELECT')
+          OR has_table_privilege('${config.appRole}',c.oid,'INSERT') OR has_table_privilege('${config.appRole}',c.oid,'UPDATE')
+          OR has_table_privilege('${config.appRole}',c.oid,'DELETE') OR has_table_privilege('${config.appRole}',c.oid,'TRUNCATE')
+          OR has_table_privilege('${config.appRole}',c.oid,'REFERENCES') OR has_table_privilege('${config.appRole}',c.oid,'TRIGGER')))
+        OR (c.relkind='S' AND (has_sequence_privilege('${config.appRole}',c.oid,'USAGE')
+          OR has_sequence_privilege('${config.appRole}',c.oid,'SELECT') OR has_sequence_privilege('${config.appRole}',c.oid,'UPDATE')))))
+    AND NOT EXISTS(SELECT 1 FROM pg_attribute at JOIN pg_class c ON c.oid=at.attrelid
+      JOIN non_system_namespaces n ON n.oid=c.relnamespace
+      CROSS JOIN LATERAL aclexplode(at.attacl) a
+      WHERE at.attnum>0 AND NOT at.attisdropped
+        AND (a.grantee<>c.relowner OR a.grantor<>c.relowner OR a.is_grantable)) ok
+), function_acl AS (
+  SELECT NOT EXISTS(SELECT 1 FROM pg_proc p JOIN non_system_namespaces n ON n.oid=p.pronamespace
+      CROSS JOIN app_role ar CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
+      WHERE a.grantor<>p.proowner OR a.is_grantable
+        OR a.grantee NOT IN (p.proowner,ar.oid)
+        OR (a.grantee=ar.oid AND NOT (a.privilege_type='EXECUTE'
+          AND (n.nspname||'.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')')=ANY(${allowedFunctions}))))
+    AND NOT EXISTS(SELECT 1 FROM pg_proc p JOIN non_system_namespaces n ON n.oid=p.pronamespace
+      WHERE has_function_privilege('${config.appRole}',p.oid,'EXECUTE')
+        AND (n.nspname||'.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')')<>ALL(${allowedFunctions}))
     AND NOT EXISTS(SELECT 1 FROM unnest(${allowedFunctions}) signature
       WHERE to_regprocedure(signature) IS NULL
         OR NOT has_function_privilege('${config.appRole}',to_regprocedure(signature),'EXECUTE')) ok
+), type_acl AS (
+  SELECT NOT EXISTS(SELECT 1 FROM pg_type t JOIN non_system_namespaces n ON n.oid=t.typnamespace
+      CROSS JOIN app_role ar CROSS JOIN LATERAL aclexplode(COALESCE(t.typacl,acldefault('T',t.typowner))) a
+      WHERE t.typrelid=0 AND t.typelem=0 AND t.typisdefined
+        AND (a.grantor<>t.typowner OR a.is_grantable
+          OR a.grantee NOT IN (t.typowner,ar.oid)
+          OR (a.grantee=ar.oid AND NOT (n.nspname IN ('public','pgboss') AND a.privilege_type='USAGE'))))
+    AND NOT EXISTS(SELECT 1 FROM pg_type t JOIN non_system_namespaces n ON n.oid=t.typnamespace
+      WHERE t.typrelid=0 AND t.typelem=0 AND t.typisdefined AND (
+        (n.nspname IN ('public','pgboss') AND NOT has_type_privilege('${config.appRole}',t.oid,'USAGE'))
+        OR (n.nspname NOT IN ('public','pgboss') AND has_type_privilege('${config.appRole}',t.oid,'USAGE')))) ok
+), default_acl AS (
+  SELECT NOT EXISTS(SELECT 1 FROM pg_default_acl d CROSS JOIN app_role ar
+      CROSS JOIN LATERAL aclexplode(d.defaclacl) a
+      LEFT JOIN pg_namespace n ON n.oid=d.defaclnamespace
+      WHERE d.defaclrole NOT IN ((SELECT oid FROM pg_roles WHERE rolname='postgres'),ar.oid)
+        OR a.grantor<>d.defaclrole OR a.is_grantable
+        OR (a.grantee<>d.defaclrole AND NOT (d.defaclrole=(SELECT oid FROM pg_roles WHERE rolname='postgres')
+          AND a.grantee=ar.oid AND n.nspname IN ('public','pgboss') AND (
+            (d.defaclobjtype='r' AND a.privilege_type IN ('SELECT','INSERT','UPDATE','DELETE'))
+            OR (d.defaclobjtype='S' AND a.privilege_type IN ('USAGE','SELECT','UPDATE'))
+            OR (d.defaclobjtype='T' AND a.privilege_type='USAGE')))))
+    AND NOT EXISTS(SELECT 1 FROM (VALUES
+        ('r','SELECT'),('r','INSERT'),('r','UPDATE'),('r','DELETE'),
+        ('S','USAGE'),('S','SELECT'),('S','UPDATE'),('T','USAGE')) expected(objtype,privilege)
+      CROSS JOIN (VALUES ('public'),('pgboss')) wanted_schema(nspname)
+      WHERE NOT EXISTS(SELECT 1 FROM pg_default_acl d JOIN pg_namespace n ON n.oid=d.defaclnamespace
+        CROSS JOIN app_role ar CROSS JOIN LATERAL aclexplode(d.defaclacl) a
+        WHERE d.defaclrole=(SELECT oid FROM pg_roles WHERE rolname='postgres')
+          AND n.nspname=wanted_schema.nspname AND d.defaclobjtype::text=expected.objtype
+          AND a.grantee=ar.oid AND a.privilege_type=expected.privilege AND NOT a.is_grantable))
+    AND NOT EXISTS(SELECT 1 FROM (VALUES
+        ('postgres','f'),('postgres','T'),
+        ('${config.appRole}','f'),('${config.appRole}','T')) required(role_name,objtype)
+      WHERE NOT EXISTS(SELECT 1 FROM pg_default_acl d JOIN pg_roles r ON r.oid=d.defaclrole
+        WHERE r.rolname=required.role_name AND d.defaclnamespace=0
+          AND d.defaclobjtype::text=required.objtype)) ok
+), exact_acl AS (
+  SELECT d.ok AND s.ok AND r.ok AND f.ok AND t.ok AND a.ok ok
+  FROM database_acl d CROSS JOIN schema_acl s CROSS JOIN relation_acl r
+    CROSS JOIN function_acl f CROSS JOIN type_acl t CROSS JOIN default_acl a
 ), acl_digest AS (
   SELECT encode(digest(COALESCE(string_agg(x,E'\\n' ORDER BY x),''),'sha256'),'hex') value FROM (
-    SELECT 'db.'||datname||'.'||COALESCE(datacl::text,'') x FROM pg_database WHERE datname=current_database()
-    UNION ALL SELECT 'schema.'||nspname||'.'||COALESCE(nspacl::text,'') FROM pg_namespace WHERE nspname IN ('public','pgboss')
-    UNION ALL SELECT 'class.'||n.nspname||'.'||c.relname||'.'||COALESCE(c.relacl::text,'') FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('public','pgboss')
-    UNION ALL SELECT 'proc.'||n.nspname||'.'||p.oid::text||'.'||COALESCE(p.proacl::text,'') FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('public','pgboss')
+    SELECT 'membership.'||r.rolname x FROM role_memberships m JOIN pg_roles r ON r.oid=m.role_oid
+    UNION ALL SELECT 'membership-edge.'||member_role.rolname||'.'||granted_role.rolname||'.'||m.admin_option||'.'||m.inherit_option||'.'||m.set_option||'.'||m.grantor
+      FROM pg_auth_members m JOIN pg_roles member_role ON member_role.oid=m.member
+      JOIN pg_roles granted_role ON granted_role.oid=m.roleid WHERE m.member IN (SELECT role_oid FROM role_memberships)
+    UNION ALL SELECT 'db.'||datname||'.'||datdba||'.'||COALESCE(datacl::text,'') FROM pg_database WHERE datname=current_database()
+    UNION ALL SELECT 'schema.'||nspname||'.'||nspowner||'.'||COALESCE(nspacl::text,'') FROM non_system_namespaces
+    UNION ALL SELECT 'class.'||n.nspname||'.'||c.oid||'.'||c.relowner||'.'||COALESCE(c.relacl::text,'') FROM pg_class c JOIN non_system_namespaces n ON n.oid=c.relnamespace
+    UNION ALL SELECT 'column.'||n.nspname||'.'||c.oid||'.'||at.attnum||'.'||COALESCE(at.attacl::text,'') FROM pg_attribute at JOIN pg_class c ON c.oid=at.attrelid JOIN non_system_namespaces n ON n.oid=c.relnamespace WHERE at.attnum>0 AND NOT at.attisdropped
+    UNION ALL SELECT 'proc.'||n.nspname||'.'||p.oid||'.'||p.proowner||'.'||COALESCE(p.proacl::text,'') FROM pg_proc p JOIN non_system_namespaces n ON n.oid=p.pronamespace
+    UNION ALL SELECT 'type.'||n.nspname||'.'||t.oid||'.'||t.typowner||'.'||COALESCE(t.typacl::text,'') FROM pg_type t JOIN non_system_namespaces n ON n.oid=t.typnamespace WHERE t.typrelid=0 AND t.typelem=0 AND t.typisdefined
+    UNION ALL SELECT 'default.'||d.defaclrole||'.'||d.defaclnamespace||'.'||d.defaclobjtype::text||'.'||COALESCE(d.defaclacl::text,'') FROM pg_default_acl d
   ) q
 ) SELECT json_build_object('leastPrivilege',s.ok AND o.ok AND a.ok,
   'publicSchemaRevoked',${publicRevoked},
@@ -1002,10 +1175,26 @@ function roleEvidence(connection, config, dependencies = {}) {
   'recursiveMembershipSafe',s.ok,'noUnexpectedOwnership',o.ok,'exactAclAllowlist',a.ok,
   'pgbossProvisioned',to_regnamespace('pgboss') IS NOT NULL,'privilegeDigest',d.value)::text
 FROM role_safety s CROSS JOIN ownership o CROSS JOIN exact_acl a CROSS JOIN acl_digest d;\n`;
-  let value;
-  try { value = JSON.parse(runPsql(connection, sql, { label: 'role and privilege evidence' }, dependencies).trim()); }
-  catch { throw new Error('role and privilege evidence is invalid'); }
+}
+
+function validateRoleEvidence(value) {
+  invariant(hasExactKeys(value, ROLE_EVIDENCE_KEYS), 'role and privilege evidence must have exact keys');
+  invariant(value.leastPrivilege === true && value.publicSchemaRevoked === true
+    && value.connectRevoked === true && value.writersBlocked === true
+    && value.recursiveMembershipSafe === true && value.noUnexpectedOwnership === true
+    && value.exactAclAllowlist === true && value.pgbossProvisioned === true
+    && HEX64.test(value.privilegeDigest || ''),
+  'role membership, ownership or exact ACL privilege evidence is unsafe');
   return value;
+}
+
+function roleEvidence(connection, config, dependencies = {}) {
+  let value;
+  try {
+    value = JSON.parse(runPsql(connection, buildRoleEvidenceSql(config),
+      { label: 'role and privilege evidence' }, dependencies).trim());
+  } catch { throw new Error('role and privilege evidence is invalid'); }
+  return validateRoleEvidence(value);
 }
 
 function provisionApplicationAcl(config, dependencies = {}) {
@@ -1013,7 +1202,7 @@ function provisionApplicationAcl(config, dependencies = {}) {
   const functionGrants = config.allowedFunctionSignatures
     .map((signature) => `GRANT EXECUTE ON FUNCTION ${signature} TO ${quoteIdentifier(config.appRole)};`)
     .join('\n');
-  runPsql(connection, `REVOKE ALL ON DATABASE ${quoteIdentifier(config.targetDatabase)} FROM PUBLIC;\nREVOKE ALL ON DATABASE ${quoteIdentifier(config.targetDatabase)} FROM ${quoteIdentifier(config.appRole)};\nREVOKE ALL ON SCHEMA public FROM PUBLIC;\nREVOKE ALL ON SCHEMA public FROM ${quoteIdentifier(config.appRole)};\nGRANT USAGE ON SCHEMA public TO ${quoteIdentifier(config.appRole)};\nREVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM ${quoteIdentifier(config.appRole)};\nGRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO ${quoteIdentifier(config.appRole)};\nREVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM ${quoteIdentifier(config.appRole)};\nGRANT USAGE,SELECT,UPDATE ON ALL SEQUENCES IN SCHEMA public TO ${quoteIdentifier(config.appRole)};\nREVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA public FROM ${quoteIdentifier(config.appRole)};\nCREATE SCHEMA IF NOT EXISTS pgboss AUTHORIZATION postgres;\nREVOKE ALL ON SCHEMA pgboss FROM PUBLIC;\nREVOKE ALL ON SCHEMA pgboss FROM ${quoteIdentifier(config.appRole)};\nGRANT USAGE,CREATE ON SCHEMA pgboss TO ${quoteIdentifier(config.appRole)};\nREVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA pgboss FROM PUBLIC;\nGRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA pgboss TO ${quoteIdentifier(config.appRole)};\nREVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA pgboss FROM PUBLIC;\nGRANT USAGE,SELECT,UPDATE ON ALL SEQUENCES IN SCHEMA pgboss TO ${quoteIdentifier(config.appRole)};\nREVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA pgboss FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA pgboss FROM ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC;\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUENCES FROM PUBLIC;\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT USAGE,SELECT,UPDATE ON SEQUENCES TO ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA pgboss REVOKE ALL ON TABLES FROM PUBLIC;\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA pgboss GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA pgboss REVOKE ALL ON SEQUENCES FROM PUBLIC;\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA pgboss GRANT USAGE,SELECT,UPDATE ON SEQUENCES TO ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA pgboss REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;\n`,
+  runPsql(connection, `REVOKE ALL ON DATABASE ${quoteIdentifier(config.targetDatabase)} FROM PUBLIC;\nREVOKE ALL ON DATABASE ${quoteIdentifier(config.targetDatabase)} FROM ${quoteIdentifier(config.appRole)};\nREVOKE ALL ON SCHEMA public FROM PUBLIC;\nREVOKE ALL ON SCHEMA public FROM ${quoteIdentifier(config.appRole)};\nGRANT USAGE ON SCHEMA public TO ${quoteIdentifier(config.appRole)};\nREVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM ${quoteIdentifier(config.appRole)};\nGRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO ${quoteIdentifier(config.appRole)};\nREVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM ${quoteIdentifier(config.appRole)};\nGRANT USAGE,SELECT,UPDATE ON ALL SEQUENCES IN SCHEMA public TO ${quoteIdentifier(config.appRole)};\nREVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA public FROM ${quoteIdentifier(config.appRole)};\nCREATE SCHEMA IF NOT EXISTS pgboss AUTHORIZATION postgres;\nREVOKE ALL ON SCHEMA pgboss FROM PUBLIC;\nREVOKE ALL ON SCHEMA pgboss FROM ${quoteIdentifier(config.appRole)};\nGRANT USAGE,CREATE ON SCHEMA pgboss TO ${quoteIdentifier(config.appRole)};\nREVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA pgboss FROM PUBLIC;\nGRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA pgboss TO ${quoteIdentifier(config.appRole)};\nREVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA pgboss FROM PUBLIC;\nGRANT USAGE,SELECT,UPDATE ON ALL SEQUENCES IN SCHEMA pgboss TO ${quoteIdentifier(config.appRole)};\nREVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA pgboss FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA pgboss FROM ${quoteIdentifier(config.appRole)};\nSELECT format('REVOKE ALL PRIVILEGES ON TYPE %I.%I FROM PUBLIC, %I; GRANT USAGE ON TYPE %I.%I TO %I;',n.nspname,t.typname,'${config.appRole}',n.nspname,t.typname,'${config.appRole}') FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname IN ('public','pgboss') AND t.typrelid=0 AND t.typelem=0 AND t.typisdefined ORDER BY n.nspname,t.typname \\gexec\nALTER DEFAULT PRIVILEGES FOR ROLE postgres REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;\nALTER DEFAULT PRIVILEGES FOR ROLE postgres REVOKE USAGE ON TYPES FROM PUBLIC;\nALTER DEFAULT PRIVILEGES FOR ROLE ${quoteIdentifier(config.appRole)} REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;\nALTER DEFAULT PRIVILEGES FOR ROLE ${quoteIdentifier(config.appRole)} REVOKE USAGE ON TYPES FROM PUBLIC;\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC;\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUENCES FROM PUBLIC;\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT USAGE,SELECT,UPDATE ON SEQUENCES TO ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT USAGE ON TYPES TO ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA pgboss REVOKE ALL ON TABLES FROM PUBLIC;\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA pgboss GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA pgboss REVOKE ALL ON SEQUENCES FROM PUBLIC;\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA pgboss GRANT USAGE,SELECT,UPDATE ON SEQUENCES TO ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA pgboss GRANT USAGE ON TYPES TO ${quoteIdentifier(config.appRole)};\n`,
   { label: 'exact least-privilege application ACL provisioning' }, dependencies);
   if (functionGrants.length > 0) {
     runPsql(connection, `${functionGrants}\n`,
@@ -1129,8 +1318,7 @@ function verifyTarget(config, releaseSha, manifest, journalBinding, signaturePat
   invariant(connectBefore === 0, 'application CONNECT was granted before verification completed');
   const rolesRaw = roleEvidence(connection, config, dependencies);
   const roles = { applicationRole: config.appRole, ownerRole: 'postgres', ...rolesRaw };
-  invariant(Object.values(rolesRaw).every((value) => typeof value === 'string' ? HEX64.test(value) : value === true),
-    'recursive role, ownership or exact ACL evidence is unsafe');
+  validateRoleEvidence(rolesRaw);
   const writerRaw = runPsql(connection, `SELECT json_build_object('appConnect',has_database_privilege('${config.appRole}',current_database(),'CONNECT'),'activeWriterSessions',(SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND usename='${config.appRole}'))::text;\n`,
     { label: 'target writer-block evidence' }, dependencies).trim();
   let writerEvidence;
@@ -1709,10 +1897,12 @@ module.exports = {
   CAPTURE_COLUMNS, CONFIG_PATH, MODES, REQUIRED_EXTENSIONS, SIGNING_NAMESPACE,
   SIGNING_PRINCIPAL, STATE_ROOT, TARGET_DATABASES, TRUST_ROOT_PATH,
   advanceWorkflow, approvalToken, assertCleanRepositoryEvidence,
-  assertSafeAmbientEnvironment, assertSourceReattestation, assertTargetDatabase, buildMigrationManifest,
+  assertSafeAmbientEnvironment, assertSourceReattestation, assertTargetDatabase,
+  buildMigrationManifest, buildPreMutationRoleSafetySql, buildRoleEvidenceSql,
   canonicalBytes, initialWorkflowState, makePlan, minimalEnvironment, newJournal,
   markJournalRecovered, markJournalVerified, parseCanonicalJson, parseCli, parseRecipientFingerprint,
   readJournal, readSecureFile, removeExactOwnedFile, repositoryEvidence,
-  runControl, runImmutableMigration, sha256, validateReceipt, verifyDetachedSignature,
-  verifyReceiptFiles, verifyRepositoryBinding, writeExclusiveDurable, replaceDurable,
+  provisionApplicationAcl, runControl, runImmutableMigration, sha256, validateReceipt, verifyDetachedSignature,
+  validatePreMutationRoleSafety, validateRoleEvidence, verifyReceiptFiles,
+  verifyRepositoryBinding, writeExclusiveDurable, replaceDurable,
 };
