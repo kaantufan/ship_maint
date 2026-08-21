@@ -12,6 +12,9 @@ const NAMESPACE = 'neryth-owner-mac-recovery-ack-v1';
 const ALLOWED_SIGNERS_PATH = '/etc/neryth/owner-mac-recovery-allowed-signers';
 const BACKUP_LOCK_PATH = '/etc/neryth/owner-mac-recovery-backup.lock';
 const BACKUP_LOCK_FD = 3;
+const BACKUP_DIRECTORY_BINDING_REPORT_FD = 4;
+const BACKUP_DIRECTORY_BINDING_REPORT_ENV = 'NERYTH_BACKUP_DIRECTORY_BINDING_REPORT_FD';
+const MAX_BACKUP_DIRECTORY_BINDING_REPORT_BYTES = 128;
 const MAX_ENVELOPE_BYTES = 1024 * 1024;
 const MAX_JSON_BYTES = 512 * 1024;
 const MAX_SIGNATURE_BYTES = 64 * 1024;
@@ -923,6 +926,35 @@ function statBinding(stat) {
   return `${stat.dev.toString()}:${stat.ino.toString()}`;
 }
 
+function writeCommissionedBackupDirectoryBindingReport(binding) {
+  const descriptor = process.env[BACKUP_DIRECTORY_BINDING_REPORT_ENV];
+  if (descriptor === undefined) return;
+  invariant(descriptor === String(BACKUP_DIRECTORY_BINDING_REPORT_FD),
+    'commissioned backup directory binding report descriptor is invalid');
+  invariant(/^\d+:\d+$/.test(binding), 'commissioned backup directory binding is invalid');
+  const report = Buffer.from(`${binding}\n`, 'utf8');
+  invariant(report.length <= MAX_BACKUP_DIRECTORY_BINDING_REPORT_BYTES,
+    'commissioned backup directory binding report is oversized');
+  try {
+    const written = fs.writeSync(BACKUP_DIRECTORY_BINDING_REPORT_FD, report);
+    invariant(written === report.length, 'commissioned backup directory binding report was truncated');
+  } catch (error) {
+    if (error instanceof RecoveryContractError) throw error;
+    throw new RecoveryContractError(`commissioned backup directory binding report failed: ${error.message}`);
+  }
+}
+
+function readCommissionedBackupDirectoryBindingReport(result) {
+  const report = result?.output?.[BACKUP_DIRECTORY_BINDING_REPORT_FD];
+  invariant(Buffer.isBuffer(report) && report.length > 0
+    && report.length <= MAX_BACKUP_DIRECTORY_BINDING_REPORT_BYTES && !report.includes(0),
+  'commissioned backup directory binding report is unavailable');
+  const text = report.toString('utf8');
+  invariant(/^\d+:\d+\n$/.test(text),
+    'commissioned backup directory binding report is invalid');
+  return text.slice(0, -1);
+}
+
 function inspectTrustedBackupLock(lockPath = BACKUP_LOCK_PATH, options = {}) {
   const ownerUid = options.ownerUid ?? 0;
   const mode = options.mode ?? 0o444;
@@ -1031,7 +1063,17 @@ function verifyInheritedBackupLock(options = {}) {
     if (!process.env.NERYTH_BACKUP_DIRECTORY_BINDING) {
       invariant(process.env.NERYTH_BACKUP_LOCK_MODE === 'backup',
         'Neryth backup directory binding is absent outside first-run backup commissioning');
-      commissionTrustedBackupDirectory(backupDirectory, options);
+      let wasAbsent = false;
+      try {
+        inspectBackupDirectoryBinding(backupDirectory, options);
+      } catch (error) {
+        if (!(error instanceof RecoveryContractError) || !/metadata is unavailable$/.test(error.message)) {
+          throw error;
+        }
+        wasAbsent = true;
+      }
+      const directory = commissionTrustedBackupDirectory(backupDirectory, options);
+      if (wasAbsent) writeCommissionedBackupDirectoryBindingReport(directory.binding);
     } else {
       const directory = inspectBackupDirectoryBinding(backupDirectory, options);
       invariant(process.env.NERYTH_BACKUP_DIRECTORY_BINDING === directory.binding,
@@ -1079,16 +1121,15 @@ function commissionInheritedBackupDirectory(options = {}) {
   const scriptDirectory = path.resolve(__dirname, '..');
   const projectDirectory = path.resolve(scriptDirectory, '..');
   const backupDirectory = options.backupDirectory || path.join(projectDirectory, 'backups');
-  const lockOptions = { ...options };
-  delete lockOptions.backupDirectory;
   invariant(process.env.NERYTH_BACKUP_LOCK_MODE === 'backup',
     'backup directory commissioning requires the backup lock entrypoint');
   invariant(!process.env.NERYTH_BACKUP_DIRECTORY_BINDING,
     'backup directory commissioning must not replace an existing binding');
   verifyInheritedBackupLock({
-    ...lockOptions,
+    ...options,
     lockPath,
     descriptor,
+    backupDirectory,
     verifyKernelLock: options.verifyKernelLock !== false,
   });
   return commissionTrustedBackupDirectory(backupDirectory, options);
@@ -1129,7 +1170,8 @@ function runWithBackupLock(mode, arguments_, options = {}) {
       : { ...process.env };
     if (mode !== 'server-switch-finalize') {
       for (const key of Object.keys(childEnvironment)) {
-        if (key.startsWith('NERYTH_BACKUP_LOCK_') || key === 'NERYTH_BACKUP_DIRECTORY_BINDING') {
+        if (key.startsWith('NERYTH_BACKUP_LOCK_') || key === 'NERYTH_BACKUP_DIRECTORY_BINDING'
+          || key === BACKUP_DIRECTORY_BINDING_REPORT_ENV) {
           delete childEnvironment[key];
         }
       }
@@ -1138,6 +1180,9 @@ function runWithBackupLock(mode, arguments_, options = {}) {
       childEnvironment.NERYTH_BACKUP_LOCK_MODE = mode;
       if (backupBinding) childEnvironment.NERYTH_BACKUP_DIRECTORY_BINDING = backupBinding;
       else delete childEnvironment.NERYTH_BACKUP_DIRECTORY_BINDING;
+      if (backupBinding === null) {
+        childEnvironment[BACKUP_DIRECTORY_BINDING_REPORT_ENV] = String(BACKUP_DIRECTORY_BINDING_REPORT_FD);
+      }
     } else {
       invariant(backupBinding !== null,
         'server-switch finalization requires an existing trusted backup directory');
@@ -1146,8 +1191,10 @@ function runWithBackupLock(mode, arguments_, options = {}) {
     if (mode === 'backup') flockArguments.push('--nonblock', '--conflict-exit-code', '75');
     flockArguments.push(String(BACKUP_LOCK_FD), entrypoint.command, entrypoint.script, ...arguments_);
     const runner = options.spawn || spawnSync;
+    const stdio = ['inherit', 'inherit', 'inherit', opened.descriptor];
+    if (backupBinding === null) stdio.push('pipe');
     const result = runner(options.flockPath || '/usr/bin/flock', flockArguments, {
-      stdio: ['inherit', 'inherit', 'inherit', opened.descriptor], env: childEnvironment,
+      stdio, env: childEnvironment, maxBuffer: MAX_BACKUP_DIRECTORY_BINDING_REPORT_BYTES,
     });
     inspectTrustedBackupLock(options.lockPath || BACKUP_LOCK_PATH, {
       ...options, descriptor: opened.descriptor,
@@ -1165,10 +1212,9 @@ function runWithBackupLock(mode, arguments_, options = {}) {
     }
     if ((result.status ?? 1) === 0) {
       const confirmedBackupBinding = inspectBackupDirectoryBinding(selectedBackupDirectory, options).binding;
-      if (backupBinding) {
-        invariant(confirmedBackupBinding === backupBinding,
-          'Neryth backup directory binding changed while the shared lock was held');
-      }
+      const expectedBackupBinding = backupBinding || readCommissionedBackupDirectoryBindingReport(result);
+      invariant(confirmedBackupBinding === expectedBackupBinding,
+        'commissioned backup directory binding changed while the shared lock was held');
       backupBinding = confirmedBackupBinding;
     }
     return Object.freeze({ status: result.status ?? 1, signal: result.signal || null });

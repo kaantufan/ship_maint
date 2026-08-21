@@ -791,11 +791,36 @@ test('all backup producers share one O_NOFOLLOW root lock authority and reject p
       assert.equal(stat.isSymbolicLink(), false);
       assert.equal(stat.uid, process.getuid());
       assert.equal(stat.mode & 0o777, 0o700);
-      return { status: 0, signal: null };
+      return {
+        status: 0,
+        signal: null,
+        output: [null, null, null, null, Buffer.from(`${stat.dev}:${stat.ino}\n`)],
+      };
     },
   });
   assert.equal(firstBackup.status, 0);
   assert.equal(commissionedBinding, undefined);
+
+  const postCommissionSwapDirectory = path.join(root, 'post-commission-swap');
+  const postCommissionReplacement = path.join(root, 'post-commission-replacement');
+  assert.throws(() => contract.runWithBackupLock('backup', [], {
+    lockPath: lock, backupDirectory: postCommissionSwapDirectory,
+    ownerUid: process.getuid(), mode: 0o600, ancestorOwnerUid: null, backupKind: 'predeploy',
+    entrypoints: { backup: { command: '/bin/sh', script: '/bin/true' } },
+    spawn: () => {
+      fs.mkdirSync(postCommissionSwapDirectory, { mode: 0o700 });
+      const commissioned = fs.statSync(postCommissionSwapDirectory, { bigint: true });
+      fs.mkdirSync(postCommissionReplacement, { mode: 0o700 });
+      fs.renameSync(postCommissionSwapDirectory, `${postCommissionSwapDirectory}.old`);
+      fs.renameSync(postCommissionReplacement, postCommissionSwapDirectory);
+      return {
+        status: 0,
+        signal: null,
+        output: [null, null, null, null,
+          Buffer.from(`${commissioned.dev}:${commissioned.ino}\n`)],
+      };
+    },
+  }), /commissioned backup directory.*changed|binding/i);
 
   const symlinkedBackupDirectory = path.join(root, 'symlinked-backups');
   fs.symlinkSync(firstBackupDirectory, symlinkedBackupDirectory);
@@ -1015,10 +1040,65 @@ process.exitCode = result.status;
   const second = spawn(process.execPath, args, { stdio: 'ignore' });
   const exitCode = (child) => new Promise((resolve) => child.once('close', resolve));
   const [firstStatus, secondStatus] = await Promise.all([exitCode(first), exitCode(second)]);
-  assert.equal(firstStatus, 0);
+  assert.equal(firstStatus, 0, firstStderr);
   assert.equal(secondStatus, 1);
   assert.equal(fs.statSync(backupDirectory).mode & 0o777, 0o700);
   assert.equal(fs.readFileSync(eventPath, 'utf8').match(/\n/g).length, 1);
+});
+
+test('clean-host child commissioning rejects a same-UID directory swap before the parent accepts success', (t) => {
+  const root = fs.mkdtempSync(path.join(safeTemporaryRoot, 'neryth-backup-first-run-swap-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.chmodSync(root, 0o700);
+  const lockPath = writePrivate(path.join(root, 'backup.lock'), Buffer.alloc(0));
+  const backupDirectory = path.join(root, 'backups');
+  const flockRunner = path.join(root, 'flock-runner.sh');
+  const entrypoint = path.join(root, 'swap-entrypoint.cjs');
+  const worker = path.join(root, 'swap-worker.cjs');
+  const flockBinary = fs.existsSync('/usr/bin/flock') ? '/usr/bin/flock' : '/opt/homebrew/bin/flock';
+  fs.writeFileSync(flockRunner, `#!/bin/sh
+set -eu
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --exclusive|--nonblock) shift ;;
+    --conflict-exit-code) shift 2 ;;
+    *) break ;;
+  esac
+done
+shift
+exec "$NERYTH_TEST_FLOCK_BINARY" -xn -E 75 "$NERYTH_TEST_BACKUP_LOCK_PATH" "$@"
+`, { mode: 0o700 });
+  fs.writeFileSync(entrypoint, `#!/usr/bin/env node
+const fs = require('node:fs');
+const contract = require(process.argv[2]);
+const backupDirectory = process.argv[3];
+const lockPath = process.argv[4];
+contract.commissionInheritedBackupDirectory({
+  backupDirectory, lockPath, descriptor: 3, ownerUid: process.getuid(),
+  mode: 0o600, ancestorOwnerUid: null, verifyKernelLock: false,
+});
+fs.renameSync(backupDirectory, backupDirectory + '.commissioned');
+fs.mkdirSync(backupDirectory, { mode: 0o700 });
+`, { mode: 0o700 });
+  fs.writeFileSync(worker, `#!/usr/bin/env node
+const contract = require(process.argv[2]);
+process.env.NERYTH_TEST_BACKUP_LOCK_PATH = process.argv[3];
+process.env.NERYTH_TEST_FLOCK_BINARY = process.argv[7];
+const result = contract.runWithBackupLock('backup', [
+  process.argv[2], process.argv[4], process.argv[3], process.argv[6], process.argv[7],
+], {
+  lockPath: process.argv[3], backupDirectory: process.argv[4], ownerUid: process.getuid(),
+  mode: 0o600, ancestorOwnerUid: null, backupKind: 'predeploy', flockPath: process.argv[5],
+  entrypoints: { backup: { command: process.execPath, script: process.argv[6] } },
+});
+process.exitCode = result.status;
+`, { mode: 0o700 });
+  const result = spawnSync(process.execPath, [
+    worker, contractPath, lockPath, backupDirectory, flockRunner, entrypoint, flockBinary,
+  ], { encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /commissioned backup directory binding changed while the shared lock was held/);
+  assert.equal(fs.statSync(backupDirectory).mode & 0o777, 0o700);
 });
 
 test('authority renderer and installer pin one root-readable Ed25519 trust root without rotation overrides', (t) => {

@@ -227,6 +227,9 @@ if [ "${NERYTH_BACKUP_LOCK_HELD:-}" != v1 ]; then
 fi
 /usr/bin/node "${SCRIPT_DIR}/lib/owner-mac-recovery-contract.cjs" \
     verify-inherited-backup-lock >/dev/null
+# The first inherited-lock verifier reports a clean-host commission binding directly
+# to the lock parent. Do not permit later reattestation calls to alter that report.
+unset NERYTH_BACKUP_DIRECTORY_BINDING_REPORT_FD
 
 # Bind the release being protected before any dump, archive, provider write,
 # or plaintext-producing operation. The read-only provider verifier above
