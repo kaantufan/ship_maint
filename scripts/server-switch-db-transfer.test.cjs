@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -20,6 +20,28 @@ const signedAckBinding = {
 
 function writeExecutable(file, value) {
   fs.writeFileSync(file, value, { mode: 0o700 });
+}
+
+async function waitForPath(file, timeoutMilliseconds = 5000) {
+  const deadline = Date.now() + timeoutMilliseconds;
+  while (Date.now() < deadline) {
+    if (fs.existsSync(file)) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`timed out waiting for ${file}`);
+}
+
+function collectChild(child) {
+  let stdout = '';
+  let stderr = '';
+  child.stdout?.setEncoding('utf8');
+  child.stderr?.setEncoding('utf8');
+  child.stdout?.on('data', (chunk) => { stdout += chunk; });
+  child.stderr?.on('data', (chunk) => { stderr += chunk; });
+  return new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', (status, signal) => resolve({ status, signal, stdout, stderr }));
+  });
 }
 
 function buildCheckpoint() {
@@ -81,20 +103,50 @@ function buildCheckpoint() {
   };
 }
 
-function createPreflightHarness({ offsiteMode = 'b2', ownerEvidence = 'valid' } = {}) {
+function createPreflightHarness({
+  offsiteMode = 'b2', ownerEvidence = 'valid', statefulCapture = false,
+} = {}) {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-server-switch-preflight-'));
   const scripts = path.join(project, 'scripts');
   const bin = path.join(project, 'bin');
   const state = path.join(project, 'state');
   const log = path.join(project, 'calls.log');
+  const runtimeState = path.join(project, 'runtime.state');
+  const migrationState = path.join(project, 'migration.state');
+  const protectedMediaSummary = statefulCapture
+    ? '{"mode":"dry-run","companiesScanned":1,"candidates":2,"migrated":0,"alreadyMigrated":0,"sourceDeleted":0,"failures":[]}'
+    : '{"mode":"dry-run","companiesScanned":0,"candidates":0,"migrated":0,"alreadyMigrated":0,"sourceDeleted":0,"failures":[]}';
+  const stopBehavior = statefulCapture
+    ? 'printf \'stopped\\n\' > "$HARNESS_RUNTIME_STATE"'
+    : 'exit 92';
   fs.mkdirSync(path.join(scripts, 'lib'), { recursive: true });
   fs.mkdirSync(path.join(project, 'backups'));
   fs.mkdirSync(bin);
   fs.mkdirSync(state, { mode: 0o700 });
-  fs.copyFileSync(script, path.join(scripts, 'server-switch-db-transfer.sh'));
-  fs.chmodSync(path.join(scripts, 'server-switch-db-transfer.sh'), 0o700);
+  fs.writeFileSync(runtimeState, 'running\n', { mode: 0o600 });
+  fs.writeFileSync(migrationState, 'pending\n', { mode: 0o600 });
+  fs.writeFileSync(
+    path.join(scripts, 'server-switch-db-transfer.sh'),
+    statefulCapture ? source.replaceAll('/usr/bin/node', process.execPath) : source,
+    { mode: 0o700 },
+  );
   fs.copyFileSync(path.join(root, 'scripts', 'lib', 'load-env-file-without-eval.sh'),
     path.join(scripts, 'lib', 'load-env-file-without-eval.sh'));
+  if (statefulCapture) {
+    fs.writeFileSync(path.join(scripts, 'lib', 'owner-mac-recovery-contract.cjs'), `
+const { spawnSync } = require('node:child_process');
+if (process.argv[2] === 'verify-inherited-backup-lock') process.exit(0);
+if (process.argv[2] !== 'run-with-backup-lock' || process.argv[3] !== 'server-switch-finalize') process.exit(64);
+const environment = { ...process.env, NERYTH_SERVER_SWITCH_FINALIZE: 'v1' };
+delete environment.DOCKER_HOST;
+delete environment.DOCKER_CONTEXT;
+delete environment.DOCKER_CONFIG;
+const result = spawnSync('/bin/bash', [${JSON.stringify(path.join(scripts, 'server-switch-db-transfer.sh'))}, ...process.argv.slice(4)], {
+  env: environment, stdio: 'inherit',
+});
+process.exit(result.status ?? 1);
+`, { mode: 0o600 });
+  }
   fs.copyFileSync(path.join(root, 'scripts', 'describe-backup-for-pull.sh'),
     path.join(scripts, 'describe-backup-for-pull.impl.sh'));
   fs.chmodSync(path.join(scripts, 'describe-backup-for-pull.impl.sh'), 0o700);
@@ -170,10 +222,39 @@ _backup_manifest_has_exact_secret_key() { return 0; }
 backup_manifest_validate_set_id() { [[ "$1" =~ ^(scheduled|predeploy)_[0-9]{8}_[0-9]{6}$ ]]; }
 resolve_backup_encryption_recipient() { printf '%s\\t%s\\n' '${recipientFingerprint}' '${recipientFingerprint}'; }
 verify_backup_manifest() { return 0; }
-sign_backup_manifest() { return 0; }
+sign_backup_manifest() { printf 'signature\n' > "$2"; chmod 600 "$2"; }
 verify_owner_mac_recovery_evidence() { printf 'READ:owner-signed-evidence\n' >> "$HARNESS_LOG"; return 0; }
 `, { mode: 0o600 });
-  writeExecutable(path.join(scripts, 'backup.sh'), `#!/bin/sh
+  if (statefulCapture) {
+    const manifest = path.join(project, 'backups', `backup_${setId}.manifest.json`);
+    fs.writeFileSync(manifest, '{"version":1}\n', { mode: 0o600 });
+    const manifestSha = require('node:crypto').createHash('sha256')
+      .update(fs.readFileSync(manifest)).digest('hex');
+    writeExecutable(path.join(scripts, 'backup.sh'), `#!/bin/sh
+if [ "\${1:-}" = --verify-provider ]; then
+  printf 'READ:provider\n' >> "$HARNESS_LOG"
+  exit 0
+fi
+printf 'MUTATION:backup\n' >> "$HARNESS_LOG"
+printf 'database ciphertext\n' > ${JSON.stringify(path.join(project, 'backups', `db_${setId}.dump.gpg`))}
+printf 'uploads ciphertext\n' > ${JSON.stringify(path.join(project, 'backups', `uploads_${setId}.tar.gz.gpg`))}
+printf 'signature\n' > ${JSON.stringify(`${manifest}.asc`)}
+chmod 600 ${JSON.stringify(path.join(project, 'backups', `db_${setId}.dump.gpg`))} \
+  ${JSON.stringify(path.join(project, 'backups', `uploads_${setId}.tar.gz.gpg`))} \
+  ${JSON.stringify(manifest)} ${JSON.stringify(`${manifest}.asc`)}
+printf '%s\n' ${JSON.stringify(JSON.stringify({
+    version: 2,
+    set_id: setId,
+    kind: 'predeploy',
+    source_sha: harnessSha,
+    manifest_sha256: manifestSha,
+    signing_fingerprint: signerFingerprint,
+    offsite_committed: true,
+    offsite_provider: 'b2',
+  }))} > "$NERYTH_STATE_DIR/last-backup.json"
+chmod 600 "$NERYTH_STATE_DIR/last-backup.json"
+`);
+  } else writeExecutable(path.join(scripts, 'backup.sh'), `#!/bin/sh
 printf 'READ:provider\\n' >> "$HARNESS_LOG"
 [ "\${1:-}" = --verify-provider ] || { printf 'MUTATION:backup\\n' >> "$HARNESS_LOG"; exit 90; }
 printf 'provider verified\\n'
@@ -184,7 +265,7 @@ if [ "$*" = "--archive --dry-run" ]; then
   echo 'WAL provider archival is disabled unless BACKUP_OFFSITE_MODE=b2.' >&2
   exit 78
 fi
-[ "\${1:-}" = --status ] || { printf 'MUTATION:wal\\n' >> "$HARNESS_LOG"; exit 91; }
+[ "\${1:-}" = --status ] || { printf 'MUTATION:wal\\n' >> "$HARNESS_LOG"; exit ${statefulCapture ? '0' : '91'}; }
 `);
   writeExecutable(path.join(bin, 'git'), `#!/bin/sh
 case "$*" in
@@ -199,6 +280,10 @@ case "$*" in
   *'--verify'*) printf '[GNUPG:] VALIDSIG ${signerFingerprint} 2026-08-05 0 0 0 0 0 0 0\\n' ;;
 esac
 `);
+  writeExecutable(path.join(bin, 'curl'), `#!/bin/sh
+printf 'READ:curl:%s\\n' "$*" >> "$HARNESS_LOG"
+exit 0
+`);
   writeExecutable(path.join(bin, 'rclone'), `#!/bin/sh
 printf 'READ:rclone:%s\\n' "$*" >> "$HARNESS_LOG"
 case "$*" in
@@ -210,6 +295,7 @@ esac
 `);
   writeExecutable(path.join(bin, 'docker'), `#!/bin/sh
 printf 'READ:docker:%s\\n' "$*" >> "$HARNESS_LOG"
+runtime_state=$(tr -d '[:space:]' < "$HARNESS_RUNTIME_STATE")
 if [ "\${1:-}" = info ]; then
   printf '%s\\n' '{"ID":"daemon-id","Name":"neryth-host","ServerVersion":"29.0.0","OSType":"linux","Architecture":"x86_64","DockerRootDir":"/var/lib/docker","SecurityOptions":["name=seccomp,profile=builtin"]}'
   exit 0
@@ -227,30 +313,52 @@ case "$*" in
   *' ps -aq backend') printf 'container-backend\\n' ;;
   *' ps -aq worker') printf 'container-worker\\n' ;;
   *' ps -aq frontend') printf 'container-frontend\\n' ;;
-  *' exec -T backend node -e '*) printf '503:CUTOVER_WRITES_BLOCKED' ;;
+  *' exec -T backend node -e '*)
+    [ "$runtime_state" = running ] || { printf 'FORBIDDEN:backend-exec-while-stopped\\n' >> "$HARNESS_LOG"; exit 94; }
+    printf '503:CUTOVER_WRITES_BLOCKED' ;;
   *' run --rm --no-deps --entrypoint node backend -e '*) printf 'READ:storage-config\\n' >> "$HARNESS_LOG" ;;
   *' run --rm --no-deps backend npm run migrate:protected-media -- --dry-run'*)
     printf 'READ:protected-media\\n' >> "$HARNESS_LOG"
-    printf '%s\\n' '{"mode":"dry-run","companiesScanned":0,"candidates":0,"migrated":0,"alreadyMigrated":0,"sourceDeleted":0,"failures":[]}' ;;
+    printf '%s\\n' '${protectedMediaSummary}' ;;
+  *' run --rm --no-deps backend npm run migrate:protected-media -- --apply'*)
+    printf 'MUTATION:protected-media-apply\\n' >> "$HARNESS_LOG"
+    printf 'applied\\n' > "$HARNESS_MIGRATION_STATE" ;;
   *' exec -T db psql '*to_regclass*) printf 'READ:identity-schema\\n' >> "$HARNESS_LOG"; printf 'identity-schema-v2\\n' ;;
   *' exec -T db psql '*neryth-schema-fingerprint-v2*)
     printf 'READ:schema-fingerprint\\n' >> "$HARNESS_LOG"
     printf '%s\\n' '{"contract":"neryth-schema-fingerprint-v2","serverVersionNum":160012,"extensions":[{"name":"pgcrypto","schema":"public","version":"1.3"},{"name":"plpgsql","schema":"pg_catalog","version":"1.0"},{"name":"vector","schema":"public","version":"0.8.1"}],"enums":[{"schema":"public","type":"Example","label":"ONE","sortOrder":1},{"schema":"public","type":"Example","label":"TWO","sortOrder":2}],"tables":[],"columns":[],"sequences":[],"indexes":[],"constraints":[],"routines":[],"triggers":[],"policies":[],"views":[],"relationAuthorities":[],"schemas":[],"defaultAcls":[],"roles":[],"roleMemberships":[]}' ;;
+  *' exec -T db psql '*pg_stat_activity*) printf '0\\n' ;;
+  *' exec -T db psql '*pg_current_wal_lsn*)
+    printf '%s\\n' '{"companies":0,"users":0,"facilities":0,"work_orders":0,"documents":0,"photos":0,"admin_users":0,"migration_rows":1,"tup_inserted":0,"tup_updated":0,"tup_deleted":0,"source_lsn":"0/1"}' ;;
+  *' exec -T db psql '*total_users*)
+    printf '%s\\n' '{"total_users":0,"total_admin_users":0,"user_access_epochs_below_cutover":0,"admin_access_epochs_below_initial":0,"active_refresh_tokens":0,"revoked_refresh_tokens":0,"active_device_sessions":0,"inactive_device_sessions":0,"active_admin_sessions":0,"revoked_admin_sessions":0}' ;;
+  *' exec -T db psql '*' -Atq -F |'*) : ;;
+  *' exec -T db psql '*' -Atq')
+    printf '%s\\n' '{"users_security_version_bumped":0,"refresh_tokens_revoked":0,"device_sessions_deactivated":0,"admin_users_security_version_bumped":0,"admin_sessions_revoked":0}' ;;
   *' exec -T db psql '*) printf 'READ:target-db-empty\\n' >> "$HARNESS_LOG" ;;
   *' exec -T backend /bin/sh -ec '*) printf 'READ:target-uploads-empty\\n' >> "$HARNESS_LOG" ;;
   *' exec -T redis /bin/sh -ec '*) printf 'READ:target-redis-empty\\n' >> "$HARNESS_LOG"; printf '0\\n' ;;
-  *' stop backend worker'*) printf 'MUTATION:stop\\n' >> "$HARNESS_LOG"; exit 92 ;;
+  *' stop backend worker'*)
+    printf 'MUTATION:stop\\n' >> "$HARNESS_LOG"
+    ${stopBehavior} ;;
+  *' up -d backend worker'*)
+    printf 'MUTATION:start-blocked-readers\\n' >> "$HARNESS_LOG"
+    printf 'running\\n' > "$HARNESS_RUNTIME_STATE" ;;
   *' up -d '*|*'pg_restore'*|*'migrate deploy'*) printf 'MUTATION:unexpected\\n' >> "$HARNESS_LOG"; exit 93 ;;
 esac
 `);
   const checkpoint = path.join(state, `server-switch-source-${setId}.json`);
-  fs.writeFileSync(checkpoint, JSON.stringify(buildCheckpoint()), { mode: 0o600 });
-  fs.writeFileSync(`${checkpoint}.asc`, 'signature\n', { mode: 0o600 });
+  if (!statefulCapture) {
+    fs.writeFileSync(checkpoint, JSON.stringify(buildCheckpoint()), { mode: 0o600 });
+    fs.writeFileSync(`${checkpoint}.asc`, 'signature\n', { mode: 0o600 });
+  }
   const env = {
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
     NERYTH_STATE_DIR: state,
     HARNESS_LOG: log,
+    HARNESS_RUNTIME_STATE: runtimeState,
+    HARNESS_MIGRATION_STATE: migrationState,
   };
   return {
     project,
@@ -286,7 +394,13 @@ fi
 `);
   const waitFunction = source.match(
     /await_owner_mac_predeploy_acknowledgement\(\) \{[\s\S]*?^\}/m,
-  )?.[0] ?? '';
+  )?.[0]?.replace(
+    /\/usr\/bin\/node "\$\{SCRIPT_DIR\}\/lib\/owner-mac-recovery-contract\.cjs" \\\\\n+\s*verify-inherited-backup-lock >\/dev\/null/g,
+    'verify_inherited_backup_lock_for_test',
+  )?.replace(
+    /^[ \t]*\/usr\/bin\/node[^\n]*\n[ \t]*verify-inherited-backup-lock >\/dev\/null$/gm,
+    '            verify_inherited_backup_lock_for_test',
+  ) ?? '';
   const harnessScript = path.join(project, 'run-wait.sh');
   writeExecutable(harnessScript, `#!/bin/bash
 set -euo pipefail
@@ -297,6 +411,7 @@ FINAL_BACKUP_SET_ID="$ACK_SET_ID"
 FINAL_BACKUP_MANIFEST_SHA256="$ACK_MANIFEST_SHA"
 OWNER_MAC_ACK_SLEEP_COMMAND="$ACK_SLEEP_COMMAND"
 require_owner_file() { [ -f "$1" ] && [ ! -L "$1" ]; }
+verify_inherited_backup_lock_for_test() { printf 'LOCK\n' >> "$ACK_WAIT_LOG"; }
 verify_owner_mac_final_backup_evidence() { printf 'VERIFY\n' >> "$ACK_WAIT_LOG"; }
 ${waitFunction}
 await_owner_mac_predeploy_acknowledgement
@@ -393,6 +508,30 @@ test('signal handlers terminate destructive execution before later commands run'
   }
 });
 
+test('hostile inherited Bash tracing cannot expose production environment values', () => {
+  const harness = createPreflightHarness();
+  const secret = 'neryth-do-not-trace-this-production-secret';
+  try {
+    fs.appendFileSync(path.join(harness.project, '.env'), `NERYTH_TEST_SECRET=${secret}\n`);
+    const result = spawnSync('/bin/bash', [
+      harness.script, '--capture-source', '--expected-sha', harnessSha,
+    ], {
+      cwd: harness.project,
+      encoding: 'utf8',
+      env: {
+        ...harness.env,
+        PS4: 'NERYTH_HOSTILE_XTRACE:',
+        SHELLOPTS: 'braceexpand:hashall:interactive-comments:xtrace',
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, new RegExp(secret));
+    assert.ok(source.indexOf('set +x +v') < source.indexOf('load_owner_environment()'));
+  } finally {
+    harness.cleanup();
+  }
+});
+
 test('owner-Mac source capture binds a fixed 15-minute acknowledgement wait to the exact new set', () => {
   assert.match(source, /^OWNER_MAC_ACK_SLEEP_COMMAND=\/bin\/sleep$/m);
   const waitFunction = source.match(
@@ -402,7 +541,7 @@ test('owner-Mac source capture binds a fixed 15-minute acknowledgement wait to t
   assert.match(waitFunction, /"\$OWNER_MAC_ACK_SLEEP_COMMAND" 5/);
   assert.match(waitFunction, /FINAL_BACKUP_SET_ID/);
   assert.match(waitFunction, /FINAL_BACKUP_MANIFEST_SHA256/);
-  assert.match(waitFunction, /flock/);
+  assert.doesNotMatch(waitFunction, /verify-inherited-backup-lock/);
   assert.match(waitFunction, /verify_owner_mac_final_backup_evidence/);
   assert.doesNotMatch(waitFunction, /\bsleep 5\b/);
   const verifierFunction = source.match(
@@ -410,14 +549,27 @@ test('owner-Mac source capture binds a fixed 15-minute acknowledgement wait to t
   )?.[0] ?? '';
   assert.match(verifierFunction, /describe-backup-for-pull\.sh/);
 
-  const captureFlow = source.slice(source.indexOf('if [ "$MODE" = capture-source ]; then'));
+  const captureFlow = source.slice(source.indexOf(
+    'if [ "$MODE" = capture-source ]; then\n    # The old origin must remain',
+  ));
   assert.ok(
     captureFlow.indexOf('await_owner_mac_predeploy_acknowledgement')
-      < captureFlow.indexOf('server-switch-source-${set_id}.json'),
+      < captureFlow.indexOf('run-with-backup-lock server-switch-finalize'),
+  );
+  assert.doesNotMatch(
+    captureFlow.slice(0, captureFlow.indexOf('await_owner_mac_predeploy_acknowledgement')),
+    /run-with-backup-lock server-switch-finalize/,
+  );
+  const finalizer = source.match(
+    /finalize_source_capture_under_shared_lock\(\) \{[\s\S]*?^\}/m,
+  )?.[0] ?? '';
+  assert.ok(
+    finalizer.indexOf('verify_owner_mac_final_backup_evidence')
+      < finalizer.indexOf('verify-inherited-backup-lock'),
   );
   assert.ok(
-    captureFlow.lastIndexOf('verify_owner_mac_final_backup_evidence')
-      < captureFlow.indexOf('server-switch-source-${set_id}.json'),
+    finalizer.indexOf('verify-inherited-backup-lock')
+      < finalizer.indexOf('server-switch-source-${set_id}.json'),
   );
 });
 
@@ -463,7 +615,136 @@ test('owner-Mac acknowledgement wait uses the injected test sleep and fails clos
   const finalSleepCommit = runAcknowledgementWait(pendingMarker, { commitOnSleep: 180 });
   assert.equal(finalSleepCommit.result.status, 0, finalSleepCommit.result.stderr);
   assert.equal(finalSleepCommit.calls.filter((call) => call === 'SLEEP:5').length, 180);
-  assert.equal(finalSleepCommit.calls.at(-1), 'VERIFY');
+  assert.deepEqual(finalSleepCommit.calls.slice(-1), ['VERIFY']);
+});
+
+test('source acknowledgement wait releases the shared kernel lock for a separate ack process and reacquires it to finalize', async (t) => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-switch-lock-handoff-'));
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const state = path.join(project, 'state');
+  const marker = path.join(state, 'last-backup.json');
+  const log = path.join(project, 'events.log');
+  const ready = path.join(project, 'waiting.ready');
+  const lock = path.join(project, 'backup.lock');
+  const sleepCommand = path.join(project, 'test-sleep');
+  const captureScript = path.join(project, 'capture.sh');
+  const locker = path.join(project, 'locker.py');
+  fs.mkdirSync(state, { mode: 0o700 });
+  fs.writeFileSync(lock, '', { mode: 0o600 });
+  fs.writeFileSync(marker, JSON.stringify({
+    version: 2,
+    set_id: setId,
+    kind: 'predeploy',
+    source_sha: harnessSha,
+    manifest_sha256: 'd'.repeat(64),
+    offsite_committed: false,
+    offsite_provider: 'owner-mac-pull-pending',
+  }), { mode: 0o600 });
+  fs.writeFileSync(locker, `import fcntl
+import json
+import os
+import sys
+
+lock_path, marker_path, log_path, action = sys.argv[1:]
+fd = os.open(lock_path, os.O_RDONLY | os.O_NOFOLLOW)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    with open(log_path, "a", encoding="utf-8") as stream:
+        stream.write(action + "\\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    if action == "ACK-LOCK":
+        with open(marker_path, "r", encoding="utf-8") as stream:
+            value = json.load(stream)
+        value["offsite_committed"] = True
+        value["offsite_provider"] = "owner-mac-encrypted-pull"
+        value["owner_mac_recovery_ack"] = {
+            "version": 1,
+            "identity": "neryth-owner-mac-backup",
+            "namespace": "neryth-owner-mac-recovery-ack-v1",
+        }
+        pending = marker_path + ".ack-pending"
+        out = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:
+            os.write(out, json.dumps(value, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+            os.fsync(out)
+        finally:
+            os.close(out)
+        os.replace(pending, marker_path)
+        directory = os.open(os.path.dirname(marker_path), os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+finally:
+    os.close(fd)
+`, { mode: 0o600 });
+  writeExecutable(sleepCommand, `#!/bin/sh
+if [ ! -e "$LOCK_HANDOFF_READY" ]; then
+  printf 'WAITING\n' >> "$LOCK_HANDOFF_LOG"
+  : > "$LOCK_HANDOFF_READY"
+  attempt=0
+  while [ "$attempt" -lt 500 ]; do
+    /usr/bin/grep -q '"offsite_committed":true' "$LOCK_HANDOFF_MARKER" && exit 0
+    attempt=$((attempt + 1))
+    /bin/sleep 0.01
+  done
+  exit 99
+fi
+/bin/sleep 0.01
+`);
+  const waitFunction = source.match(
+    /await_owner_mac_predeploy_acknowledgement\(\) \{[\s\S]*?^\}/m,
+  )?.[0] ?? '';
+  writeExecutable(captureScript, `#!/bin/bash
+set -euo pipefail
+"$LOCK_HANDOFF_PYTHON" -I -S "$LOCK_HANDOFF_LOCKER" "$LOCK_HANDOFF_LOCK" \
+  "$LOCK_HANDOFF_MARKER" "$LOCK_HANDOFF_LOG" BACKUP-LOCK
+STATE_DIR="$LOCK_HANDOFF_STATE"
+PROJECT_DIR="$LOCK_HANDOFF_PROJECT"
+EXPECTED_SHA="$LOCK_HANDOFF_SHA"
+FINAL_BACKUP_SET_ID="$LOCK_HANDOFF_SET_ID"
+FINAL_BACKUP_MANIFEST_SHA256="$LOCK_HANDOFF_MANIFEST_SHA"
+OWNER_MAC_ACK_SLEEP_COMMAND="$LOCK_HANDOFF_SLEEP"
+require_owner_file() { [ -f "$1" ] && [ ! -L "$1" ]; }
+verify_owner_mac_final_backup_evidence() { printf 'VERIFY\n' >> "$LOCK_HANDOFF_LOG"; }
+${waitFunction}
+await_owner_mac_predeploy_acknowledgement
+printf 'WAIT-DONE\n' >> "$LOCK_HANDOFF_LOG"
+"$LOCK_HANDOFF_PYTHON" -I -S "$LOCK_HANDOFF_LOCKER" "$LOCK_HANDOFF_LOCK" \
+  "$LOCK_HANDOFF_MARKER" "$LOCK_HANDOFF_LOG" FINALIZE-LOCK
+`);
+  const fixedEnvironment = {
+    ...process.env,
+    DEVELOPER_DIR: '/Library/Developer/CommandLineTools',
+    LOCK_HANDOFF_PYTHON: '/usr/bin/python3',
+    LOCK_HANDOFF_LOCKER: locker,
+    LOCK_HANDOFF_LOCK: lock,
+    LOCK_HANDOFF_MARKER: marker,
+    LOCK_HANDOFF_LOG: log,
+    LOCK_HANDOFF_READY: ready,
+    LOCK_HANDOFF_STATE: state,
+    LOCK_HANDOFF_PROJECT: project,
+    LOCK_HANDOFF_SHA: harnessSha,
+    LOCK_HANDOFF_SET_ID: setId,
+    LOCK_HANDOFF_MANIFEST_SHA: 'd'.repeat(64),
+    LOCK_HANDOFF_SLEEP: sleepCommand,
+  };
+  const capture = spawn('/bin/bash', [captureScript], {
+    cwd: project, env: fixedEnvironment, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const captureResultPromise = collectChild(capture);
+  await waitForPath(ready);
+  const ack = spawnSync('/usr/bin/python3', [
+    '-I', '-S', locker, lock, marker, log, 'ACK-LOCK',
+  ], { cwd: project, encoding: 'utf8', env: fixedEnvironment, timeout: 5000 });
+  assert.equal(ack.status, 0, ack.stderr);
+  const captureResult = await captureResultPromise;
+  assert.equal(captureResult.status, 0, captureResult.stderr);
+  assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), [
+    'BACKUP-LOCK', 'WAITING', 'ACK-LOCK', 'VERIFY', 'WAIT-DONE', 'FINALIZE-LOCK',
+  ]);
+  assert.equal(JSON.parse(fs.readFileSync(marker, 'utf8')).offsite_committed, true);
 });
 
 test('source dry-run in B2 mode preserves the provider preflight without owner-Mac verification', () => {
@@ -700,6 +981,49 @@ test('apply rechecks the attested inputs after approval before the first mutatio
     assert.equal(calls.slice(0, firstMutation).filter((line) => line === 'READ:provider').length, 2);
     assert.equal(calls.slice(0, firstMutation).filter((line) => line === 'READ:protected-media').length, 2);
     assert.equal(calls.slice(0, firstMutation).filter((line) => line === 'READ:schema-fingerprint').length, 2);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('locked finalizer preserves the pre-migration approval after stopping writers and nonzero protected-media work', () => {
+  const harness = createPreflightHarness({ statefulCapture: true });
+  try {
+    const dryRun = spawnSync('/bin/bash', [
+      harness.script, '--capture-source', '--expected-sha', harnessSha,
+    ], { cwd: harness.project, encoding: 'utf8', env: harness.env, timeout: 10000 });
+    assert.equal(dryRun.status, 0, dryRun.stderr);
+    const approval = dryRun.stdout.match(/Approval token: (capture-source:[^\s]+)/)?.[1];
+    assert.ok(approval);
+    fs.writeFileSync(harness.log, '');
+
+    const applied = spawnSync('/bin/bash', [
+      harness.script, '--capture-source', '--expected-sha', harnessSha, '--apply',
+    ], {
+      cwd: harness.project,
+      encoding: 'utf8',
+      timeout: 15000,
+      env: { ...harness.env, SERVER_SWITCH_DB_TRANSFER_APPROVAL: approval },
+    });
+    assert.equal(applied.status, 0, applied.stderr);
+    assert.match(applied.stdout, /Signed source checkpoint committed/);
+    const calls = fs.readFileSync(harness.log, 'utf8').trim().split('\n');
+    const stop = calls.indexOf('MUTATION:stop');
+    const migration = calls.indexOf('MUTATION:protected-media-apply');
+    const backup = calls.indexOf('MUTATION:backup');
+    const start = calls.indexOf('MUTATION:start-blocked-readers');
+    assert.ok(stop >= 0 && stop < migration && migration < backup && backup < start, calls.join('\n'));
+    const protectedMediaReads = calls
+      .map((call, index) => ({ call, index }))
+      .filter(({ call }) => call === 'READ:protected-media');
+    assert.equal(protectedMediaReads.length, 3, calls.join('\n'));
+    assert.ok(protectedMediaReads.at(-1).index > stop && protectedMediaReads.at(-1).index < migration);
+    assert.equal(calls.some((call) => call === 'FORBIDDEN:backend-exec-while-stopped'), false);
+    assert.equal(fs.readFileSync(path.join(harness.project, 'migration.state'), 'utf8').trim(), 'applied');
+    assert.equal(fs.readFileSync(path.join(harness.project, 'runtime.state'), 'utf8').trim(), 'running');
+    const checkpoint = path.join(harness.project, 'state', `server-switch-source-${setId}.json`);
+    assert.equal(fs.existsSync(checkpoint), true);
+    assert.equal(fs.existsSync(`${checkpoint}.asc`), true);
   } finally {
     harness.cleanup();
   }

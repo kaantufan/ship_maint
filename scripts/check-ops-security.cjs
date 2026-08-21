@@ -346,9 +346,18 @@ for (const landingPath of [
 }
 
 const backup = read('scripts/backup.sh');
-const lockIndex = backup.indexOf('flock -n 8');
+const ownerMacRecoveryContract = read('scripts/lib/owner-mac-recovery-contract.cjs');
+const lockIndex = backup.indexOf('run-with-backup-lock backup');
+const inheritedLockIndex = backup.indexOf('verify-inherited-backup-lock');
 const trapIndex = backup.indexOf('trap cleanup_partial_backups EXIT');
-requireMatch(lockIndex >= 0 && trapIndex > lockIndex, 'Backup cleanup trap must be installed only after acquiring the lock');
+requireMatch(
+  lockIndex >= 0 && inheritedLockIndex > lockIndex && trapIndex > inheritedLockIndex &&
+    !/exec\s+[0-9]+[<>]+[^\n]*backup\.lock/.test(backup) &&
+    ownerMacRecoveryContract.includes(
+      "BACKUP_LOCK_PATH = '/etc/neryth/owner-mac-recovery-backup.lock'",
+    ) && ownerMacRecoveryContract.includes('O_RDONLY | fs.constants.O_NOFOLLOW'),
+  'Backup cleanup trap must follow the fixed inode-bound shared backup lock authority',
+);
 requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/backup-retention.sh"'), 'Backup workflow must source the bounded retention library');
 requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/b2-lifecycle.sh"'), 'Backup workflow must source immutable B2 policy verification');
 requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/backup-manifest.sh"'), 'Backup workflow must source signed provenance support');

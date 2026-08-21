@@ -10,6 +10,8 @@ const path = require('node:path');
 const IDENTITY = 'neryth-owner-mac-backup';
 const NAMESPACE = 'neryth-owner-mac-recovery-ack-v1';
 const ALLOWED_SIGNERS_PATH = '/etc/neryth/owner-mac-recovery-allowed-signers';
+const BACKUP_LOCK_PATH = '/etc/neryth/owner-mac-recovery-backup.lock';
+const BACKUP_LOCK_FD = 3;
 const MAX_ENVELOPE_BYTES = 1024 * 1024;
 const MAX_JSON_BYTES = 512 * 1024;
 const MAX_SIGNATURE_BYTES = 64 * 1024;
@@ -20,10 +22,17 @@ const MAX_VALIDATION_PLAINTEXT_BYTES = 1024 * 1024 * 1024 * 1024;
 const RECOVERY_GNUPG_HOME = path.join(os.homedir(), 'Library/Application Support/NerythBackupRecovery/gnupg');
 const RECOVERY_TOOLCHAIN_ROOT = '/opt/neryth/owner-mac-recovery/toolchains/v1';
 const RECOVERY_TOOL_AUTHORITY_PATH = `${RECOVERY_TOOLCHAIN_ROOT}/recovery-tools.json`;
+const APPROVED_POSTGRES_CLIENT_VERSION = '16.15';
+const APPROVED_POSTGRES_RESTORE_VERSION = 'pg_restore (PostgreSQL) 16.15';
+const APPROVED_POSTGRES_SOURCE_SHA256 = 'c1575341fa7bd40f5274ea465b34390f4dc64cdd0770af327005caaeb9f6b7ed';
 const RECOVERY_TOOL_PATHS = Object.freeze({
   gpg: `${RECOVERY_TOOLCHAIN_ROOT}/bin/gpg`,
+  gpg_agent: `${RECOVERY_TOOLCHAIN_ROOT}/bin/gpg-agent`,
+  gpg_connect_agent: `${RECOVERY_TOOLCHAIN_ROOT}/bin/gpg-connect-agent`,
+  gpgconf: `${RECOVERY_TOOLCHAIN_ROOT}/bin/gpgconf`,
   node: `${RECOVERY_TOOLCHAIN_ROOT}/bin/node`,
   pg_restore: `${RECOVERY_TOOLCHAIN_ROOT}/bin/pg_restore`,
+  pinentry: `${RECOVERY_TOOLCHAIN_ROOT}/bin/pinentry-tty`,
 });
 
 class RecoveryContractError extends Error {
@@ -240,22 +249,70 @@ function inspectArtifact(setDirectory, name, label, trust) {
   return Object.freeze({ name, bytes: binding.bytes, sha256: binding.sha256 });
 }
 
-function verifyTrustedRecoveryTool(name) {
-  invariant(Object.hasOwn(RECOVERY_TOOL_PATHS, name), 'recovery tool identity is invalid');
+function validateRecoveryToolAuthority(value) {
+  const toolNames = Object.keys(RECOVERY_TOOL_PATHS);
+  invariant(hasExactKeys(value, [
+    'dependency_policy', 'gpg_agent_policy', 'platform', 'postgres_policy',
+    'runtime', 'toolchain', 'tools', 'version',
+  ])
+    && value.version === 1 && value.platform === 'darwin-arm64'
+    && value.toolchain === 'neryth-owner-mac-recovery-v1'
+    && value.dependency_policy === 'bundle-only-no-relative-loads-v1'
+    && hasExactKeys(value.gpg_agent_policy,
+      ['process_attestation', 'socket_name', 'version'])
+    && value.gpg_agent_policy.version === 1
+    && value.gpg_agent_policy.socket_name === 'S.gpg-agent'
+    && value.gpg_agent_policy.process_attestation
+      === 'gpg-connect-agent-getinfo-pid-plus-ps-comm-v1'
+    && hasExactKeys(value.postgres_policy,
+      ['pg_restore_version', 'source_tar_sha256', 'version'])
+    && value.postgres_policy.version === APPROVED_POSTGRES_CLIENT_VERSION
+    && value.postgres_policy.pg_restore_version === APPROVED_POSTGRES_RESTORE_VERSION
+    && value.postgres_policy.source_tar_sha256 === APPROVED_POSTGRES_SOURCE_SHA256
+    && hasExactKeys(value.tools, toolNames) && Array.isArray(value.runtime)
+    && value.runtime.length >= toolNames.length && value.runtime.length <= 256,
+  'owner-Mac recovery tool authority fields are invalid or do not pin PostgreSQL 16.15 and the isolated GPG agent');
+  const runtimePaths = new Set();
+  for (const item of value.runtime) {
+    invariant(hasExactKeys(item, ['bytes', 'mode', 'path', 'sha256'])
+      && typeof item.path === 'string' && item.path.startsWith(`${RECOVERY_TOOLCHAIN_ROOT}/`)
+      && path.resolve(item.path) === item.path && !runtimePaths.has(item.path)
+      && Number.isSafeInteger(item.bytes) && item.bytes > 0 && item.bytes <= 1024 * 1024 * 1024
+      && (item.mode === 0o444 || item.mode === 0o555),
+    'owner-Mac recovery runtime entry is invalid');
+    requireHex(item.sha256, 64, 'owner-Mac recovery runtime SHA');
+    runtimePaths.add(item.path);
+  }
+  for (const name of toolNames) {
+    const entry = value.tools[name];
+    invariant(hasExactKeys(entry, ['path', 'sha256', 'version'])
+      && entry.path === RECOVERY_TOOL_PATHS[name]
+      && typeof entry.version === 'string' && entry.version.length > 0 && entry.version.length <= 256
+      && runtimePaths.has(entry.path),
+    `trusted ${name} authority entry is invalid`);
+    requireHex(entry.sha256, 64, `trusted ${name} executable SHA`);
+  }
+  const gpgVersion = value.tools.gpg.version.match(/^gpg \(GnuPG\) (\d+\.\d+\.\d+)$/)?.[1];
+  invariant(gpgVersion
+    && value.tools.gpg_agent.version === `gpg-agent (GnuPG) ${gpgVersion}`
+    && value.tools.gpg_connect_agent.version === `gpg-connect-agent (GnuPG) ${gpgVersion}`
+    && value.tools.gpgconf.version === `gpgconf (GnuPG) ${gpgVersion}`,
+  'owner-Mac GPG client and agent authority versions must match exactly');
+  invariant(value.tools.pg_restore.version === APPROVED_POSTGRES_RESTORE_VERSION,
+    'owner-Mac PostgreSQL recovery client must be exact approved version 16.15');
+  return value;
+}
+
+function verifyTrustedRecoveryToolchain() {
   invariant(process.platform === 'darwin' && process.arch === 'arm64',
     'owner-Mac recovery toolchain requires the exact darwin-arm64 platform');
   const authority = readBoundFile(RECOVERY_TOOL_AUTHORITY_PATH, {
     label: 'owner-Mac recovery tool authority', maxBytes: MAX_JSON_BYTES,
     mode: 0o444, ownerUid: 0, ancestorOwnerUid: 0,
   });
-  const value = parseCanonicalJson(authority.bytes, 'owner-Mac recovery tool authority');
-  invariant(hasExactKeys(value, ['dependency_policy', 'platform', 'runtime', 'toolchain', 'tools', 'version'])
-    && value.version === 1 && value.platform === 'darwin-arm64'
-    && value.toolchain === 'neryth-owner-mac-recovery-v1'
-    && value.dependency_policy === 'bundle-only-no-relative-loads-v1'
-    && hasExactKeys(value.tools, ['gpg', 'node', 'pg_restore']) && Array.isArray(value.runtime)
-    && value.runtime.length >= 2 && value.runtime.length <= 256,
-  'owner-Mac recovery tool authority fields are invalid');
+  const value = validateRecoveryToolAuthority(
+    parseCanonicalJson(authority.bytes, 'owner-Mac recovery tool authority'),
+  );
   const runtime = new Map();
   for (const item of value.runtime) {
     invariant(hasExactKeys(item, ['bytes', 'mode', 'path', 'sha256'])
@@ -301,32 +358,35 @@ function verifyTrustedRecoveryTool(name) {
       && after.sha256 === runtimeItem.inspected.sha256,
     'owner-Mac recovery runtime changed during linkage validation');
   }
-  const entry = value.tools[name];
-  invariant(hasExactKeys(entry, ['path', 'sha256', 'version'])
-    && entry.path === RECOVERY_TOOL_PATHS[name]
-    && typeof entry.version === 'string' && entry.version.length > 0 && entry.version.length <= 256,
-  `trusted ${name} authority entry is invalid`);
-  requireHex(entry.sha256, 64, `trusted ${name} executable SHA`);
-  invariant(runtime.has(entry.path) && runtime.get(entry.path).authority.mode === 0o555
-    && runtime.get(entry.path).authority.sha256 === entry.sha256,
-  `trusted ${name} executable is absent from the attested runtime closure`);
-  const executable = inspectBoundFile(entry.path, {
-    label: `trusted ${name} executable`, maxBytes: 512 * 1024 * 1024,
-    mode: 0o555, ownerUid: 0, ancestorOwnerUid: 0,
-  });
-  invariant(executable.sha256 === entry.sha256, `trusted ${name} executable SHA mismatch`);
-  const version = runExact(entry.path, ['--version'], {}, `trusted ${name} version probe`)
-    .stdout.split('\n')[0];
-  invariant(version === entry.version, `trusted ${name} executable version mismatch`);
-  const executableAfter = inspectBoundFile(entry.path, {
-    label: `trusted ${name} executable after version probe`, maxBytes: 512 * 1024 * 1024,
-    mode: 0o555, ownerUid: 0, ancestorOwnerUid: 0,
-  });
-  invariant(executableAfter.stat.dev === executable.stat.dev
-    && executableAfter.stat.ino === executable.stat.ino
-    && executableAfter.sha256 === executable.sha256,
-  `trusted ${name} executable changed during version probe`);
-  return entry.path;
+  const tools = {};
+  for (const [name, entry] of Object.entries(value.tools)) {
+    invariant(runtime.has(entry.path) && runtime.get(entry.path).authority.mode === 0o555
+      && runtime.get(entry.path).authority.sha256 === entry.sha256,
+    `trusted ${name} executable is absent from the attested runtime closure`);
+    const executable = inspectBoundFile(entry.path, {
+      label: `trusted ${name} executable`, maxBytes: 512 * 1024 * 1024,
+      mode: 0o555, ownerUid: 0, ancestorOwnerUid: 0,
+    });
+    invariant(executable.sha256 === entry.sha256, `trusted ${name} executable SHA mismatch`);
+    const version = runExact(entry.path, ['--version'], {}, `trusted ${name} version probe`)
+      .stdout.split('\n')[0];
+    invariant(version === entry.version, `trusted ${name} executable version mismatch`);
+    const executableAfter = inspectBoundFile(entry.path, {
+      label: `trusted ${name} executable after version probe`, maxBytes: 512 * 1024 * 1024,
+      mode: 0o555, ownerUid: 0, ancestorOwnerUid: 0,
+    });
+    invariant(executableAfter.stat.dev === executable.stat.dev
+      && executableAfter.stat.ino === executable.stat.ino
+      && executableAfter.sha256 === executable.sha256,
+    `trusted ${name} executable changed during version probe`);
+    tools[name] = entry.path;
+  }
+  return Object.freeze({ authority: value, tools: Object.freeze(tools) });
+}
+
+function verifyTrustedRecoveryTool(name) {
+  invariant(Object.hasOwn(RECOVERY_TOOL_PATHS, name), 'recovery tool identity is invalid');
+  return verifyTrustedRecoveryToolchain().tools[name];
 }
 
 function validateMetadata(metadata) {
@@ -423,6 +483,64 @@ function runExactBinary(command, args, options, label) {
   return result;
 }
 
+function verifyTrustedGpgAgentRuntime({
+  toolchain = verifyTrustedRecoveryToolchain(), gpgHome = RECOVERY_GNUPG_HOME,
+} = {}) {
+  const { authority, tools } = toolchain;
+  invariant(authority?.gpg_agent_policy?.socket_name === 'S.gpg-agent'
+    && tools?.gpg_agent === RECOVERY_TOOL_PATHS.gpg_agent
+    && tools?.gpg_connect_agent === RECOVERY_TOOL_PATHS.gpg_connect_agent
+    && tools?.gpgconf === RECOVERY_TOOL_PATHS.gpgconf
+    && tools?.pinentry === RECOVERY_TOOL_PATHS.pinentry,
+  'isolated GPG agent authority is incomplete');
+  assertAbsoluteCanonical(gpgHome, 'dedicated recovery GPG keyring');
+  const keyring = fs.lstatSync(gpgHome, { bigint: true });
+  invariant(keyring.isDirectory() && !keyring.isSymbolicLink()
+    && Number(keyring.uid) === process.getuid() && Number(keyring.mode & 0o777n) === 0o700,
+  'dedicated recovery GPG keyring is missing or unsafe');
+  assertSecureAncestors(path.join(gpgHome, '.probe'),
+    'dedicated recovery GPG keyring', null);
+
+  const socketOutput = runExact(tools.gpgconf, [
+    '--homedir', gpgHome, '--list-dirs', 'agent-socket',
+  ], {}, 'dedicated recovery GPG agent socket discovery').stdout.trim();
+  const expectedSocket = path.join(gpgHome, authority.gpg_agent_policy.socket_name);
+  invariant(socketOutput === expectedSocket,
+    'dedicated recovery GPG agent socket is outside the exact keyring');
+  assertSecureAncestors(expectedSocket, 'dedicated recovery GPG agent socket', null);
+  const socketBefore = fs.lstatSync(expectedSocket, { bigint: true });
+  invariant(socketBefore.isSocket() && !socketBefore.isSymbolicLink()
+    && Number(socketBefore.uid) === process.getuid() && socketBefore.nlink === 1n
+    && Number(socketBefore.mode & 0o077n) === 0,
+  'dedicated recovery GPG agent socket is missing or unsafe');
+
+  const agentStatus = runExact(tools.gpg_connect_agent, [
+    '--homedir', gpgHome, '--no-autostart', 'GETINFO pid', '/bye',
+  ], {}, 'dedicated recovery GPG agent PID attestation').stdout;
+  const pidLines = agentStatus.split('\n').filter((line) => /^D [1-9][0-9]{0,9}$/.test(line));
+  invariant(pidLines.length === 1, 'dedicated recovery GPG agent returned an ambiguous PID');
+  const pid = pidLines[0].slice(2);
+  const processLine = runExact('/bin/ps', [
+    '-p', pid, '-o', 'uid=', '-o', 'comm=',
+  ], {}, 'dedicated recovery GPG agent process attestation').stdout.trim();
+  const processMatch = processLine.match(/^([0-9]+)\s+(\/[^\n]+)$/);
+  invariant(processMatch && Number(processMatch[1]) === process.getuid()
+    && processMatch[2] === tools.gpg_agent,
+  'dedicated recovery GPG agent process identity is not the pinned executable');
+  const agentExecutable = inspectBoundFile(tools.gpg_agent, {
+    label: 'running dedicated recovery GPG agent executable', maxBytes: 512 * 1024 * 1024,
+    mode: 0o555, ownerUid: 0, ancestorOwnerUid: 0,
+  });
+  invariant(agentExecutable.sha256 === authority.tools.gpg_agent.sha256,
+    'running dedicated recovery GPG agent executable SHA mismatch');
+  const socketAfter = fs.lstatSync(expectedSocket, { bigint: true });
+  invariant(socketAfter.isSocket() && socketAfter.dev === socketBefore.dev
+    && socketAfter.ino === socketBefore.ino && socketAfter.nlink === 1n
+    && Number(socketAfter.uid) === process.getuid(),
+  'dedicated recovery GPG agent socket changed during attestation');
+  return Object.freeze({ pid: Number(pid), socket: expectedSocket });
+}
+
 function requireSingleValidSignature(statusText, fingerprint) {
   const signatures = statusText.split('\n').filter((line) => line.startsWith('[GNUPG:] VALIDSIG '));
   invariant(signatures.length === 1
@@ -491,7 +609,7 @@ try {
   opened = fs.fstatSync(descriptor, { bigint: true });
   if (!opened.isFile() || opened.nlink !== 1n || Number(opened.uid) !== process.getuid()
     || Number(opened.mode & 0o777n) !== 0o600) throw new Error('unsafe output inode');
-  child = spawn(gpg, ['--batch', '--pinentry-mode', 'loopback', '--passphrase', '',
+  child = spawn(gpg, ['--batch', '--no-autostart', '--pinentry-mode', 'loopback', '--passphrase', '',
     '--homedir', gpgHome, '--decrypt', ciphertext], {
     env: { HOME: process.env.HOME, LANG: 'C', LC_ALL: 'C', PATH: '/usr/bin:/bin' },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -592,9 +710,10 @@ function cleanRecoveryValidationWorkspace(directory, trust) {
 }
 
 function verifyLogicalRecoverySetLocally({ metadata, setDirectory, trust, tools = null }) {
+  const trustedToolchain = tools ? null : verifyTrustedRecoveryToolchain();
   const selectedTools = tools || {
-    gpg: verifyTrustedRecoveryTool('gpg'),
-    pgRestore: verifyTrustedRecoveryTool('pg_restore'),
+    gpg: trustedToolchain.tools.gpg,
+    pgRestore: trustedToolchain.tools.pg_restore,
     tar: '/usr/bin/bsdtar',
   };
   const keyring = tools?.gpgHome || RECOVERY_GNUPG_HOME;
@@ -612,9 +731,14 @@ function verifyLogicalRecoverySetLocally({ metadata, setDirectory, trust, tools 
       && Number(executableStat.mode & 0o111n) !== 0,
     `fixed ${label} executable is unavailable or unsafe`);
   }
+  const reattestAgent = tools
+    ? (tools.verifyGpgAgentRuntime || (() => {}))
+    : (() => verifyTrustedGpgAgentRuntime({ toolchain: trustedToolchain, gpgHome: keyring }));
+  reattestAgent();
   verifyGpgManifestExact({
     setDirectory, metadata, trust, gpgHome: keyring, gpg: selectedTools.gpg,
   });
+  reattestAgent();
   const validationDirectory = path.join(setDirectory, '.owner-mac-validation');
   makePrivateDirectory(validationDirectory, 'owner-Mac validation workspace',
     trust.ownerUid, trust.ancestorOwnerUid);
@@ -630,6 +754,7 @@ function verifyLogicalRecoverySetLocally({ metadata, setDirectory, trust, tools 
         ciphertext: path.join(setDirectory, ciphertext), output, setDirectory: validationDirectory,
         maximumBytes: tools?.maximumPlaintextBytes,
       });
+      reattestAgent();
       inspectBoundFile(output, { label: `${label} validation plaintext`, maxBytes: MAX_CIPHERTEXT_BYTES,
         mode: 0o600, ownerUid: trust.ownerUid, ancestorOwnerUid: trust.ancestorOwnerUid });
     }
@@ -637,6 +762,7 @@ function verifyLogicalRecoverySetLocally({ metadata, setDirectory, trust, tools 
     const names = runExact(selectedTools.tar, ['-tzf', uploadsPlain], {}, 'uploads tar path listing').stdout;
     const verbose = runExact(selectedTools.tar, ['-tvzf', uploadsPlain], {}, 'uploads tar type listing').stdout;
     validateTarListing(names, verbose);
+    reattestAgent();
   } finally {
     for (const temporary of [databasePlain, uploadsPlain]) {
       try { fs.unlinkSync(temporary); } catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -793,6 +919,153 @@ function fsyncDirectory(directory, label) {
   `${label} directory path changed after syncing`);
 }
 
+function statBinding(stat) {
+  return `${stat.dev.toString()}:${stat.ino.toString()}`;
+}
+
+function inspectTrustedBackupLock(lockPath = BACKUP_LOCK_PATH, options = {}) {
+  const ownerUid = options.ownerUid ?? 0;
+  const mode = options.mode ?? 0o444;
+  const ancestorOwnerUid = Object.hasOwn(options, 'ancestorOwnerUid')
+    ? options.ancestorOwnerUid : 0;
+  const descriptor = options.descriptor;
+  assertSecureAncestors(lockPath, 'shared backup lock authority', ancestorOwnerUid);
+  const pathStat = fs.lstatSync(lockPath, { bigint: true });
+  invariant(pathStat.isFile() && !pathStat.isSymbolicLink()
+    && pathStat.nlink === 1n && Number(pathStat.uid) === ownerUid
+    && Number(pathStat.mode & 0o777n) === mode && pathStat.size === 0n,
+  'shared backup lock authority metadata is unsafe');
+  if (descriptor !== undefined) {
+    const descriptorStat = fs.fstatSync(descriptor, { bigint: true });
+    invariant(descriptorStat.isFile() && descriptorStat.dev === pathStat.dev
+      && descriptorStat.ino === pathStat.ino && descriptorStat.nlink === 1n
+      && Number(descriptorStat.uid) === ownerUid
+      && Number(descriptorStat.mode & 0o777n) === mode && descriptorStat.size === 0n,
+    'shared backup lock authority path and descriptor differ');
+  }
+  return Object.freeze({ binding: statBinding(pathStat), stat: pathStat });
+}
+
+function inspectBackupDirectoryBinding(directory, options = {}) {
+  const ownerUid = options.ownerUid ?? process.getuid();
+  const ancestorOwnerUid = Object.hasOwn(options, 'ancestorOwnerUid')
+    ? options.ancestorOwnerUid : null;
+  assertSecureAncestors(path.join(directory, '.probe'), 'Neryth backup directory', ancestorOwnerUid);
+  const stat = fs.lstatSync(directory, { bigint: true });
+  invariant(stat.isDirectory() && !stat.isSymbolicLink() && Number(stat.uid) === ownerUid
+    && Number(stat.mode & 0o777n) === 0o700,
+  'Neryth backup directory metadata is unsafe');
+  invariant(fs.realpathSync.native(directory) === directory,
+    'Neryth backup directory path is not canonical');
+  return Object.freeze({ binding: statBinding(stat), stat });
+}
+
+function openTrustedBackupLock(lockPath = BACKUP_LOCK_PATH, options = {}) {
+  invariant(Boolean(fs.constants.O_NOFOLLOW), 'shared backup lock requires O_NOFOLLOW support');
+  inspectTrustedBackupLock(lockPath, options);
+  const descriptor = fs.openSync(lockPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    if (typeof options.afterOpen === 'function') options.afterOpen();
+    const inspected = inspectTrustedBackupLock(lockPath, { ...options, descriptor });
+    return Object.freeze({ descriptor, binding: inspected.binding });
+  } catch (error) {
+    fs.closeSync(descriptor);
+    throw error;
+  }
+}
+
+function verifyInheritedBackupLock(options = {}) {
+  const lockPath = options.lockPath || BACKUP_LOCK_PATH;
+  const descriptor = options.descriptor ?? BACKUP_LOCK_FD;
+  invariant(process.env.NERYTH_BACKUP_LOCK_HELD === 'v1',
+    'shared backup lock inheritance marker is absent');
+  const inspected = inspectTrustedBackupLock(lockPath, { ...options, descriptor });
+  invariant(process.env.NERYTH_BACKUP_LOCK_BINDING === inspected.binding,
+    'shared backup lock inherited binding is invalid');
+  const backupDirectory = options.backupDirectory;
+  if (backupDirectory) {
+    const directory = inspectBackupDirectoryBinding(backupDirectory, options);
+    invariant(process.env.NERYTH_BACKUP_DIRECTORY_BINDING === directory.binding,
+      'Neryth backup directory binding changed while the shared lock was held');
+  }
+  if (options.verifyKernelLock !== false) {
+    const probe = spawnSync('/usr/bin/flock', ['--exclusive', '--nonblock', String(BACKUP_LOCK_FD),
+      '/usr/bin/true'], {
+      stdio: ['ignore', 'ignore', 'ignore', descriptor],
+      env: minimalChildEnvironment(),
+    });
+    invariant(probe.status === 0, 'shared backup kernel lock is not held by this process tree');
+  }
+  return inspected;
+}
+
+function runWithBackupLock(mode, arguments_, options = {}) {
+  invariant(['acknowledge', 'backup', 'server-switch-finalize'].includes(mode),
+    'shared backup lock entrypoint is invalid');
+  invariant(Array.isArray(arguments_) && arguments_.every((argument) => typeof argument === 'string'
+    && !argument.includes('\0')), 'shared backup lock arguments are invalid');
+  const scriptDirectory = path.resolve(__dirname, '..');
+  const projectDirectory = path.resolve(scriptDirectory, '..');
+  const backupDirectory = path.join(projectDirectory, 'backups');
+  const entrypoints = options.entrypoints || {
+    acknowledge: { command: '/bin/sh', script: path.join(scriptDirectory, 'acknowledge-owner-mac-recovery.sh') },
+    backup: { command: '/bin/bash', script: path.join(scriptDirectory, 'backup.sh') },
+    'server-switch-finalize': {
+      command: '/bin/bash', script: path.join(scriptDirectory, 'server-switch-db-transfer.sh'),
+    },
+  };
+  const entrypoint = entrypoints[mode];
+  invariant(entrypoint && path.isAbsolute(entrypoint.command) && path.isAbsolute(entrypoint.script),
+    'shared backup lock entrypoint authority is invalid');
+  const opened = openTrustedBackupLock(options.lockPath || BACKUP_LOCK_PATH, options);
+  try {
+    const backupBinding = inspectBackupDirectoryBinding(
+      options.backupDirectory || backupDirectory, options,
+    ).binding;
+    const childEnvironment = { ...process.env };
+    for (const key of Object.keys(childEnvironment)) {
+      if (key.startsWith('NERYTH_BACKUP_LOCK_') || key === 'NERYTH_BACKUP_DIRECTORY_BINDING') {
+        delete childEnvironment[key];
+      }
+    }
+    childEnvironment.NERYTH_BACKUP_LOCK_HELD = 'v1';
+    childEnvironment.NERYTH_BACKUP_LOCK_BINDING = opened.binding;
+    childEnvironment.NERYTH_BACKUP_DIRECTORY_BINDING = backupBinding;
+    if (mode === 'server-switch-finalize') {
+      for (const variable of [
+        'BASH_ENV', 'BASHOPTS', 'CDPATH', 'DOCKER_CONFIG', 'DOCKER_CONTEXT', 'DOCKER_HOST',
+        'ENV', 'GLOBIGNORE', 'LD_PRELOAD', 'NODE_OPTIONS', 'NODE_PATH', 'PS4', 'SHELLOPTS',
+        'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH',
+      ]) delete childEnvironment[variable];
+      childEnvironment.NERYTH_SERVER_SWITCH_FINALIZE = 'v1';
+    }
+    const flockArguments = ['--exclusive'];
+    if (mode === 'backup') flockArguments.push('--nonblock', '--conflict-exit-code', '75');
+    flockArguments.push(String(BACKUP_LOCK_FD), entrypoint.command, entrypoint.script, ...arguments_);
+    const runner = options.spawn || spawnSync;
+    const result = runner(options.flockPath || '/usr/bin/flock', flockArguments, {
+      stdio: ['inherit', 'inherit', 'inherit', opened.descriptor], env: childEnvironment,
+    });
+    inspectTrustedBackupLock(options.lockPath || BACKUP_LOCK_PATH, {
+      ...options, descriptor: opened.descriptor,
+    });
+    if (mode === 'backup' && result.status === 75) {
+      const backupKind = options.backupKind || process.env.BACKUP_KIND || 'scheduled';
+      invariant(backupKind === 'scheduled' || backupKind === 'predeploy',
+        'shared backup lock kind is invalid');
+      if (backupKind === 'scheduled') {
+        process.stdout.write('ℹ️  Scheduled backup skipped because another backup authority is active.\n');
+        return Object.freeze({ status: 0, signal: null });
+      }
+      process.stderr.write('❌ Another Neryth backup authority is already active.\n');
+      return Object.freeze({ status: 1, signal: null });
+    }
+    return Object.freeze({ status: result.status ?? 1, signal: result.signal || null });
+  } finally {
+    fs.closeSync(opened.descriptor);
+  }
+}
+
 function readCrashRecoveryStaging(file, label, {
   ownerUid, ancestorOwnerUid, expectedNlink,
 }) {
@@ -911,6 +1184,43 @@ function publishExclusivePrivate(file, bytes, label, options = {}) {
   fsyncDirectory(directory, `${label} cleanup parent`);
   const published = readBoundFile(file, readOptions);
   invariant(published.bytes.equals(bytes), `${label} publication bytes differ`);
+}
+
+function inspectExclusivePrivatePublication(file, label, options = {}) {
+  const ownerUid = options.ownerUid ?? process.getuid();
+  const ancestorOwnerUid = Object.hasOwn(options, 'ancestorOwnerUid')
+    ? options.ancestorOwnerUid : null;
+  const staging = `${file}.pending`;
+  let destination = null;
+  let staged = null;
+  try { destination = fs.lstatSync(file, { bigint: true }); } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  try { staged = fs.lstatSync(staging, { bigint: true }); } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  if (!destination && !staged) return null;
+  if (!staged) {
+    const binding = readBoundFile(file, {
+      label, maxBytes: MAX_ENVELOPE_BYTES, mode: 0o600, ownerUid, ancestorOwnerUid,
+    });
+    return Object.freeze({ bytes: binding.bytes, state: 'published' });
+  }
+  invariant(staged.isFile() && !staged.isSymbolicLink()
+    && Number(staged.uid) === ownerUid && Number(staged.mode & 0o777n) === 0o600,
+  `${label} crash-recovery staging file is unsafe`);
+  if (destination) {
+    invariant(destination.isFile() && !destination.isSymbolicLink()
+      && destination.dev === staged.dev && destination.ino === staged.ino
+      && destination.nlink === 2n && staged.nlink === 2n,
+    `${label} crash-recovery paths do not identify the same two-link inode`);
+  } else {
+    invariant(staged.nlink === 1n, `${label} crash-recovery staging link count is unsafe`);
+  }
+  const bytes = readCrashRecoveryStaging(staging, `${label} crash-recovery staging`, {
+    ownerUid, ancestorOwnerUid, expectedNlink: destination ? 2 : 1,
+  });
+  return Object.freeze({ bytes, state: destination ? 'linked' : 'staged' });
 }
 
 function writeAtomicReplacePrivate(file, bytes, label, ownerUid, ancestorOwnerUid) {
@@ -1071,7 +1381,8 @@ function verifyCommittedEvidence(options) {
 function acknowledgeEnvelope(envelopeBytes, options) {
   invariant(Buffer.isBuffer(envelopeBytes) && envelopeBytes.length <= MAX_ENVELOPE_BYTES,
     'owner-Mac acknowledgement envelope exceeds the safe bound');
-  const { envelope, signatureBytes } = parseEnvelope(envelopeBytes);
+  parseEnvelope(envelopeBytes);
+  const incomingEnvelopeBytes = envelopeBytes;
   const trust = {
     evidenceOwnerUid: options?.trust?.evidenceOwnerUid ?? process.getuid(),
     allowedSignersOwnerUid: options?.trust?.allowedSignersOwnerUid ?? 0,
@@ -1088,18 +1399,33 @@ function acknowledgeEnvelope(envelopeBytes, options) {
   assertAbsoluteCanonical(backupDir, 'Neryth backup directory');
   makePrivateDirectory(stateDir, 'Neryth state directory', trust.evidenceOwnerUid, trust.ancestorOwnerUid);
   assertSecureAncestors(path.join(backupDir, '.probe'), 'Neryth backup directory', trust.ancestorOwnerUid);
-
-  const verifiedEpoch = validateBodyShape(envelope.body);
-  const now = options.now ?? Date.now();
-  invariant(verifiedEpoch <= now + MAX_FUTURE_SKEW_MILLISECONDS,
-    'acknowledgement verified time is in the future');
-  invariant(now - verifiedEpoch <= MAX_ACK_AGE_MILLISECONDS,
-    'acknowledgement verified time is stale');
+  if (options.verifyBackupLock) options.verifyBackupLock();
 
   const markerPath = path.join(stateDir, 'last-backup.json');
   const markerInput = readMarker(markerPath, 'pending logical marker', trust);
   const { value: marker } = markerInput;
   validatePendingMarker(marker);
+  const ackDirectory = path.join(stateDir, 'owner-mac-recovery-acks');
+  makePrivateDirectory(ackDirectory, 'owner-Mac acknowledgement directory',
+    trust.evidenceOwnerUid, trust.ancestorOwnerUid);
+  const resultPath = path.join(ackDirectory, `${marker.set_id}.json`);
+  const storedPublication = inspectExclusivePrivatePublication(
+    resultPath, 'immutable owner-Mac acknowledgement', {
+      ownerUid: trust.evidenceOwnerUid, ancestorOwnerUid: trust.ancestorOwnerUid,
+    },
+  );
+  if (storedPublication && marker.offsite_committed && marker.owner_mac_recovery_ack) {
+    invariant(storedPublication.bytes.equals(incomingEnvelopeBytes),
+      'a differing owner-Mac acknowledgement already exists for this committed recovery set');
+  }
+  if (storedPublication) envelopeBytes = storedPublication.bytes;
+  const { envelope, signatureBytes } = parseEnvelope(envelopeBytes);
+  const verifiedEpoch = validateBodyShape(envelope.body);
+  const now = options.now ?? Date.now();
+  invariant(verifiedEpoch <= now + MAX_FUTURE_SKEW_MILLISECONDS,
+    'acknowledgement verified time is in the future');
+  invariant(Boolean(storedPublication) || now - verifiedEpoch <= MAX_ACK_AGE_MILLISECONDS,
+    'acknowledgement verified time is stale without an exact durable resume result');
   invariant(envelope.body.recovery_set_id === marker.set_id, 'acknowledgement recovery set mismatch');
   invariant(envelope.body.release_sha === marker.source_sha, 'acknowledgement release SHA mismatch');
   invariant(envelope.body.aggregate_manifest_sha256 === marker.manifest_sha256,
@@ -1167,27 +1493,26 @@ function acknowledgeEnvelope(envelopeBytes, options) {
   });
   invariant(canonicalBytes(expectedBodyAfter).equals(canonicalBytes(expectedBody)),
     'backup artifact binding changed during acknowledgement');
+  if (options.verifyBackupLock) options.verifyBackupLock();
 
-  const ackDirectory = path.join(stateDir, 'owner-mac-recovery-acks');
-  makePrivateDirectory(ackDirectory, 'owner-Mac acknowledgement directory',
-    trust.evidenceOwnerUid, trust.ancestorOwnerUid);
-  const resultPath = path.join(ackDirectory, `${marker.set_id}.json`);
-  let alreadyPublished = false;
-  try {
-    const existing = readBoundFile(resultPath, {
-      label: 'immutable owner-Mac acknowledgement', maxBytes: MAX_ENVELOPE_BYTES, mode: 0o600,
-      ownerUid: trust.evidenceOwnerUid, ancestorOwnerUid: trust.ancestorOwnerUid,
-    });
-    invariant(existing.bytes.equals(envelopeBytes),
-      'a differing owner-Mac acknowledgement already exists for this recovery set');
-    alreadyPublished = true;
-  } catch (error) {
-    if (!(error instanceof RecoveryContractError) || !/ is missing$/.test(error.message)) throw error;
-  }
-  if (!alreadyPublished) {
+  const alreadyPublished = Boolean(storedPublication);
+  if (!storedPublication || storedPublication.state !== 'published') {
     publishExclusivePrivate(resultPath, envelopeBytes, 'immutable owner-Mac acknowledgement', {
-      ownerUid: trust.evidenceOwnerUid, ancestorOwnerUid: trust.ancestorOwnerUid,
+      ownerUid: trust.evidenceOwnerUid,
+      ancestorOwnerUid: trust.ancestorOwnerUid,
+      fault: options.fault === 'after-result-staging' ? 'after-staging-fsync'
+        : options.fault === 'after-result-link' ? 'after-link' : null,
     });
+  }
+  const publishedResult = readBoundFile(resultPath, {
+    label: 'immutable owner-Mac acknowledgement after publication',
+    maxBytes: MAX_ENVELOPE_BYTES, mode: 0o600,
+    ownerUid: trust.evidenceOwnerUid, ancestorOwnerUid: trust.ancestorOwnerUid,
+  });
+  invariant(publishedResult.bytes.equals(envelopeBytes),
+    'immutable owner-Mac acknowledgement differs after crash recovery');
+  if (options.fault === 'after-result-publication') {
+    throw new RecoveryContractError('injected crash after immutable result publication');
   }
 
   const acknowledgedAt = envelope.body.verified_at;
@@ -1237,6 +1562,7 @@ function acknowledgeEnvelope(envelopeBytes, options) {
     && markerFinal.binding.stat.ino === markerInput.binding.stat.ino
     && markerFinal.binding.sha256 === markerInput.binding.sha256,
   'pending logical marker binding changed before acknowledgement commit');
+  if (options.verifyBackupLock) options.verifyBackupLock();
   writeAtomicReplacePrivate(offsiteMarkerPath, markerBytes,
     'durable off-site marker', trust.evidenceOwnerUid, trust.ancestorOwnerUid);
   writeAtomicReplacePrivate(markerPath, markerBytes,
@@ -1311,9 +1637,9 @@ function verifyLocalCommissioningReadiness(signingFingerprint) {
   invariant(typeof signingFingerprint === 'string'
     && /^(?:[A-F0-9]{40}|[A-F0-9]{64})$/.test(signingFingerprint),
   'commissioning signing fingerprint is invalid');
-  const gpg = verifyTrustedRecoveryTool('gpg');
-  verifyTrustedRecoveryTool('node');
-  verifyTrustedRecoveryTool('pg_restore');
+  const trustedToolchain = verifyTrustedRecoveryToolchain();
+  const gpg = trustedToolchain.tools.gpg;
+  verifyTrustedGpgAgentRuntime({ toolchain: trustedToolchain, gpgHome: RECOVERY_GNUPG_HOME });
   const keyringStat = fs.lstatSync(RECOVERY_GNUPG_HOME, { bigint: true });
   invariant(keyringStat.isDirectory() && !keyringStat.isSymbolicLink()
     && Number(keyringStat.uid) === process.getuid() && Number(keyringStat.mode & 0o777n) === 0o700,
@@ -1321,7 +1647,8 @@ function verifyLocalCommissioningReadiness(signingFingerprint) {
   assertSecureAncestors(path.join(RECOVERY_GNUPG_HOME, '.probe'),
     'dedicated recovery GPG keyring', null);
   const secretKeys = runExact(gpg, [
-    '--batch', '--homedir', RECOVERY_GNUPG_HOME, '--with-colons', '--list-secret-keys',
+    '--batch', '--no-autostart', '--homedir', RECOVERY_GNUPG_HOME,
+    '--with-colons', '--list-secret-keys',
   ], {}, 'dedicated recovery GPG secret-key readiness').stdout;
   const primarySecretKeys = secretKeys.split('\n').filter((line) => line.startsWith('sec:'));
   const secretSubkeys = secretKeys.split('\n').filter((line) => line.startsWith('ssb:'));
@@ -1342,7 +1669,7 @@ function verifyLocalCommissioningReadiness(signingFingerprint) {
   invariant(/^(?:[A-F0-9]{40}|[A-F0-9]{64})$/.test(primarySecretFingerprint),
     'dedicated recovery GPG secret-key fingerprint is invalid');
   const signerKeys = runExact(gpg, [
-    '--batch', '--homedir', RECOVERY_GNUPG_HOME, '--with-colons', '--fingerprint',
+    '--batch', '--no-autostart', '--homedir', RECOVERY_GNUPG_HOME, '--with-colons', '--fingerprint',
     '--list-keys', signingFingerprint,
   ], {}, 'dedicated recovery GPG signer-key readiness').stdout;
   invariant(signerKeys.split('\n').filter((line) => line.split(':')[0] === 'fpr'
@@ -1358,7 +1685,7 @@ function verifyLocalCommissioningReadiness(signingFingerprint) {
   const challenge = crypto.randomBytes(64);
   try {
     const encrypted = runExactBinary(gpg, [
-      '--batch', '--trust-model', 'always', '--homedir', RECOVERY_GNUPG_HOME,
+      '--batch', '--no-autostart', '--trust-model', 'always', '--homedir', RECOVERY_GNUPG_HOME,
       '--recipient', primarySecretFingerprint, '--encrypt',
     ], { input: challenge }, 'dedicated recovery GPG encryption challenge').stdout;
     invariant(encrypted.length > 0, 'dedicated recovery GPG encryption challenge was empty');
@@ -1374,6 +1701,7 @@ function verifyLocalCommissioningReadiness(signingFingerprint) {
     });
     invariant(decrypted.bytes.equals(challenge),
       'dedicated recovery GPG noninteractive challenge differed after decrypt');
+    verifyTrustedGpgAgentRuntime({ toolchain: trustedToolchain, gpgHome: RECOVERY_GNUPG_HOME });
   } finally {
     for (const temporary of [challengeCiphertext, challengePlaintext]) {
       try { fs.unlinkSync(temporary); } catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -1398,6 +1726,22 @@ function parseCli(arguments_) {
 
 function main(arguments_ = process.argv.slice(2)) {
   const command = arguments_.shift();
+  if (command === 'run-with-backup-lock') {
+    const mode = arguments_.shift();
+    const result = runWithBackupLock(mode, arguments_);
+    if (result.signal) {
+      process.stderr.write(`shared backup lock child terminated by ${result.signal}\n`);
+    }
+    process.exitCode = result.status;
+    return;
+  }
+  if (command === 'verify-inherited-backup-lock') {
+    invariant(arguments_.length === 0, 'verify-inherited-backup-lock accepts no arguments');
+    const projectDirectory = path.resolve(__dirname, '..', '..');
+    verifyInheritedBackupLock({ backupDirectory: path.join(projectDirectory, 'backups') });
+    process.stdout.write('BACKUP_LOCK_VERIFIED\n');
+    return;
+  }
   if (command === 'acknowledge') {
     invariant(arguments_.length === 0, 'acknowledge accepts no arguments');
     const scriptDirectory = path.resolve(__dirname, '..');
@@ -1409,6 +1753,9 @@ function main(arguments_ = process.argv.slice(2)) {
       allowedSignersPath: ALLOWED_SIGNERS_PATH,
       trust: { evidenceOwnerUid: process.getuid(), allowedSignersOwnerUid: 0,
         allowedSignersMode: 0o644, ancestorOwnerUid: null, allowedSignersAncestorOwnerUid: 0 },
+      verifyBackupLock: () => verifyInheritedBackupLock({
+        backupDirectory: path.join(projectDirectory, 'backups'),
+      }),
     });
     process.stdout.write(`${result.status}: ${result.setId}\n`);
     return;
@@ -1487,6 +1834,7 @@ if (require.main === module) {
 
 module.exports = Object.freeze({
   ALLOWED_SIGNERS_PATH,
+  BACKUP_LOCK_PATH,
   IDENTITY,
   MAX_ENVELOPE_BYTES,
   NAMESPACE,
@@ -1495,17 +1843,22 @@ module.exports = Object.freeze({
   assertSecureAncestors,
   canonicalBytes,
   main,
+  openTrustedBackupLock,
   parseCanonicalJson,
   publishExclusivePrivate,
   readBoundFile,
   renderAllowedSigner,
   requireSingleValidSignature,
   runExactBinary,
+  runWithBackupLock,
   sha256,
+  validateRecoveryToolAuthority,
   verifyDetachedSignature,
   verifyAndBuildLogicalAcknowledgementBody,
   verifyCommittedEvidence,
   verifyLocalCommissioningReadiness,
+  verifyInheritedBackupLock,
   verifyLogicalRecoverySetLocally,
+  verifyTrustedGpgAgentRuntime,
   verifyTrustedRecoveryTool,
 });

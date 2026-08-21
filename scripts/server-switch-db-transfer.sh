@@ -2,8 +2,13 @@
 # Create a signed final source checkpoint or restore that exact checkpoint onto
 # an empty, write-blocked target. This script never changes DNS or enables writes.
 
+set +x +v
+unset PS4
 set -euo pipefail
 umask 077
+unset BASH_ENV ENV CDPATH GLOBIGNORE NODE_OPTIONS NODE_PATH LD_PRELOAD \
+    DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH
+ORIGINAL_ARGUMENTS=("$@")
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
@@ -79,6 +84,16 @@ if [ "$MODE" = restore-target ] && [[ ! "$CHECKPOINT" =~ ^/ ]]; then
     echo "--checkpoint must be an absolute path for target restore." >&2
     exit 2
 fi
+if [ -n "${NERYTH_SERVER_SWITCH_FINALIZE:-}" ]; then
+    [ "$NERYTH_SERVER_SWITCH_FINALIZE" = v1 ] \
+        && [ "$MODE" = capture-source ] && [ "$APPLY" = true ] || {
+            echo "Invalid server-switch finalization authority." >&2
+            exit 1
+        }
+    /usr/bin/node "${SCRIPT_DIR}/lib/owner-mac-recovery-contract.cjs" \
+        verify-inherited-backup-lock >/dev/null
+    SOURCE_CAPTURE_STARTED=true
+fi
 
 require_repository_and_owner_state() {
     local actual_sha env_mode env_uid state_mode state_uid
@@ -120,7 +135,7 @@ require_repository_and_owner_state() {
 
 load_owner_environment() {
     load_env_file_without_eval "${PROJECT_DIR}/.env" \
-        'STATE_DIR NERYTH_STATE_DIR MODE EXPECTED_SHA CHECKPOINT APPLY RESTORE_STARTED RESTORE_COMPLETE SOURCE_CAPTURE_STARTED SOURCE_CAPTURE_COMPLETE DB_TEMP UPLOADS_TEMP SOURCE_SCHEMA_PREFLIGHT ACTION_TIME_APPROVAL SERVER_SWITCH_DB_TRANSFER_APPROVAL DOCKER_AUTHORITY_PREFLIGHT DOCKER_AUTHORITY_ENV_BOUND NERYTH_DOCKER_HOST OWNER_MAC_ACK_SLEEP_COMMAND FINAL_BACKUP_SET_ID FINAL_BACKUP_MANIFEST_SHA256 approved_preflight_digest PREFLIGHT_INPUT_DIGEST PROTECTED_MEDIA_PREFLIGHT_SHA256 required_approval set_id'
+        'STATE_DIR NERYTH_STATE_DIR MODE EXPECTED_SHA CHECKPOINT APPLY RESTORE_STARTED RESTORE_COMPLETE SOURCE_CAPTURE_STARTED SOURCE_CAPTURE_COMPLETE DB_TEMP UPLOADS_TEMP SOURCE_SCHEMA_PREFLIGHT ACTION_TIME_APPROVAL SERVER_SWITCH_DB_TRANSFER_APPROVAL DOCKER_AUTHORITY_PREFLIGHT DOCKER_AUTHORITY_ENV_BOUND NERYTH_DOCKER_HOST OWNER_MAC_ACK_SLEEP_COMMAND FINAL_BACKUP_SET_ID FINAL_BACKUP_MANIFEST_SHA256 NERYTH_SERVER_SWITCH_FINALIZE NERYTH_SERVER_SWITCH_BEFORE_STATE NERYTH_SERVER_SWITCH_FROZEN_SCHEMA NERYTH_SERVER_SWITCH_IDENTITY_PROOF NERYTH_SERVER_SWITCH_SET_ID NERYTH_SERVER_SWITCH_MANIFEST_SHA256 NERYTH_SERVER_SWITCH_APPROVED_PREFLIGHT_DIGEST NERYTH_SERVER_SWITCH_DOCKER_AUTHORITY NERYTH_SERVER_SWITCH_PROTECTED_MEDIA_SHA256 approved_preflight_digest PREFLIGHT_INPUT_DIGEST PROTECTED_MEDIA_PREFLIGHT_SHA256 required_approval set_id'
     if [ "$DOCKER_AUTHORITY_ENV_BOUND" = false ]; then
         if [ -n "${DOCKER_HOST:-}" ] || [ -n "${DOCKER_CONTEXT:-}" ] || [ -n "${DOCKER_CONFIG:-}" ]; then
             echo "Ambient Docker routing variables are forbidden for server switch." >&2
@@ -213,7 +228,24 @@ validate_runtime_release() {
 }
 
 require_runtime_write_freeze() {
-    local service env_count commissioning_count probe
+    local probe
+    require_runtime_write_freeze_configuration
+    probe=$(docker compose -f "$COMPOSE_FILE" exec -T backend node -e '
+      fetch("http://127.0.0.1:3001/api/health", { method: "POST" })
+        .then(async (response) => {
+          const body = await response.json().catch(() => ({}));
+          process.stdout.write(`${response.status}:${body?.error?.code ?? ""}`);
+        })
+        .catch(() => process.exit(2));
+    ')
+    [ "$probe" = '503:CUTOVER_WRITES_BLOCKED' ] || {
+        echo "Runtime mutation probe did not prove the canonical write freeze." >&2
+        return 1
+    }
+}
+
+require_runtime_write_freeze_configuration() {
+    local service env_count commissioning_count
     for service in backend worker; do
         env_count=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' \
             "$(docker compose -f "$COMPOSE_FILE" ps -aq "$service")" \
@@ -230,18 +262,6 @@ require_runtime_write_freeze() {
             return 1
         }
     done
-    probe=$(docker compose -f "$COMPOSE_FILE" exec -T backend node -e '
-      fetch("http://127.0.0.1:3001/api/health", { method: "POST" })
-        .then(async (response) => {
-          const body = await response.json().catch(() => ({}));
-          process.stdout.write(`${response.status}:${body?.error?.code ?? ""}`);
-        })
-        .catch(() => process.exit(2));
-    ')
-    [ "$probe" = '503:CUTOVER_WRITES_BLOCKED' ] || {
-        echo "Runtime mutation probe did not prove the canonical write freeze." >&2
-        return 1
-    }
 }
 
 validate_release_digest_marker() {
@@ -1002,10 +1022,6 @@ await_owner_mac_predeploy_acknowledgement() {
               and .owner_mac_recovery_ack.version == 1
               and .owner_mac_recovery_ack.identity == "neryth-owner-mac-backup"
               and .owner_mac_recovery_ack.namespace == "neryth-owner-mac-recovery-ack-v1"' "$marker" >/dev/null 2>&1; then
-            # The acknowledgement writer and all backup writers share this
-            # lock. Keep it through checkpoint publication to fence TOCTOU.
-            exec 7>"${PROJECT_DIR}/backups/.backup.lock"
-            flock 7
             verify_owner_mac_final_backup_evidence
             return
         fi
@@ -1033,8 +1049,6 @@ await_owner_mac_predeploy_acknowledgement() {
           and .owner_mac_recovery_ack.version == 1
           and .owner_mac_recovery_ack.identity == "neryth-owner-mac-backup"
           and .owner_mac_recovery_ack.namespace == "neryth-owner-mac-recovery-ack-v1"' "$marker" >/dev/null 2>&1; then
-        exec 7>"${PROJECT_DIR}/backups/.backup.lock"
-        flock 7
         verify_owner_mac_final_backup_evidence
         return
     fi
@@ -1051,6 +1065,119 @@ await_owner_mac_predeploy_acknowledgement() {
         }
     echo "Timed out before the owner Mac acknowledged the exact final source backup." >&2
     return 1
+}
+
+finalize_source_capture_under_shared_lock() {
+    local expected_set expected_manifest before_state frozen_schema identity_proof
+    local after_state after_schema set_id manifest_hash manifest signature
+    local checkpoint checkpoint_signature checkpoint_temp
+
+    expected_set="${NERYTH_SERVER_SWITCH_SET_ID:-}"
+    expected_manifest="${NERYTH_SERVER_SWITCH_MANIFEST_SHA256:-}"
+    before_state="${NERYTH_SERVER_SWITCH_BEFORE_STATE:-}"
+    frozen_schema="${NERYTH_SERVER_SWITCH_FROZEN_SCHEMA:-}"
+    identity_proof="${NERYTH_SERVER_SWITCH_IDENTITY_PROOF:-}"
+    [ "${#before_state}" -le 1048576 ] \
+        && [ "${#frozen_schema}" -le 1048576 ] \
+        && [ "${#identity_proof}" -le 1048576 ] || {
+            echo "Finalization evidence exceeds the bounded environment contract." >&2
+            return 1
+        }
+    [[ "$expected_set" =~ ^predeploy_[0-9]{8}_[0-9]{6}$ ]] || {
+        echo "Finalization recovery-set identity is invalid." >&2
+        return 1
+    }
+    [[ "$expected_manifest" =~ ^[a-f0-9]{64}$ ]] || {
+        echo "Finalization manifest identity is invalid." >&2
+        return 1
+    }
+    validate_database_state <<< "$before_state" || {
+        echo "Finalization source database state is invalid." >&2
+        return 1
+    }
+    validate_identity_invalidation_proof <<< "$identity_proof" || {
+        echo "Finalization identity proof is invalid." >&2
+        return 1
+    }
+    [ -n "$frozen_schema" ] && [ "$frozen_schema" = "$SOURCE_SCHEMA_PREFLIGHT" ] || {
+        echo "Finalization source schema differs from the locked preflight." >&2
+        return 1
+    }
+
+    capture_final_backup_identity
+    [ "$FINAL_BACKUP_SET_ID" = "$expected_set" ] \
+        && [ "$FINAL_BACKUP_MANIFEST_SHA256" = "$expected_manifest" ] || {
+            echo "Final backup marker changed before locked checkpoint finalization." >&2
+            return 1
+        }
+    require_zero_app_sessions
+    after_state=$(query_database_state)
+    validate_database_state <<< "$after_state" || {
+        echo "Source database state is invalid after backup." >&2
+        return 1
+    }
+    after_schema=$(query_database_schema_fingerprint)
+    [ "$after_schema" = "$frozen_schema" ] || {
+        echo "Source database schema changed during the final backup." >&2
+        return 1
+    }
+    if [ "$(jq -c 'del(.source_lsn)' <<< "$before_state")" \
+        != "$(jq -c 'del(.source_lsn)' <<< "$after_state")" ]; then
+        echo "Source row counts or database write counters changed during the final backup; write freeze is not effective." >&2
+        return 1
+    fi
+    "${SCRIPT_DIR}/wal-archive.sh" --archive
+    set_id="$FINAL_BACKUP_SET_ID"
+    manifest_hash="$FINAL_BACKUP_MANIFEST_SHA256"
+    manifest="${PROJECT_DIR}/backups/backup_${set_id}.manifest.json"
+    signature="${manifest}.asc"
+    [ "$(_backup_manifest_sha256 "$manifest")" = "$manifest_hash" ] || {
+        echo "Final backup marker does not bind the local manifest." >&2
+        return 1
+    }
+    verify_exact_signature "$manifest" "$signature" || {
+        echo "Final backup signature is invalid." >&2
+        return 1
+    }
+    if [ "${BACKUP_OFFSITE_MODE:-}" = owner-mac-pull ]; then
+        verify_owner_mac_final_backup_evidence
+    fi
+    /usr/bin/node "${SCRIPT_DIR}/lib/owner-mac-recovery-contract.cjs" \
+        verify-inherited-backup-lock >/dev/null
+    assert_docker_authority_unchanged
+
+    checkpoint="${STATE_DIR}/server-switch-source-${set_id}.json"
+    checkpoint_signature="${checkpoint}.asc"
+    [ ! -e "$checkpoint" ] && [ ! -e "$checkpoint_signature" ] || {
+        echo "Refusing to overwrite an existing source checkpoint." >&2
+        return 1
+    }
+    checkpoint_temp=$(mktemp "${STATE_DIR}/.server-switch-source.XXXXXX")
+    jq -cn \
+        --arg sha "$EXPECTED_SHA" --arg setId "$set_id" --arg manifestSha "$manifest_hash" \
+        --arg capturedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson state "$after_state" \
+        --argjson identityProof "$identity_proof" --argjson schemaProof "$after_schema" \
+        '{version:3,kind:"server-switch-source-checkpoint",release_sha:$sha,backup_set_id:$setId,
+          backup_manifest_sha256:$manifestSha,captured_at:$capturedAt,write_mode:"blocked",
+          source_lsn:$state.source_lsn,
+          source_write_counters:{inserted:$state.tup_inserted,updated:$state.tup_updated,deleted:$state.tup_deleted},
+          counts:($state|{companies,users,facilities,work_orders,documents,photos,admin_users,migration_rows}),
+          database_schema_fingerprint:$schemaProof,
+          identity_invalidation:$identityProof}' \
+        > "$checkpoint_temp"
+    chmod 600 "$checkpoint_temp"
+    mv "$checkpoint_temp" "$checkpoint"
+    sign_backup_manifest "$checkpoint" "$checkpoint_signature" "$BACKUP_SIGNING_FINGERPRINT"
+    docker compose -f "$COMPOSE_FILE" up -d backend worker
+    wait_for_local_readiness || {
+        echo "Source did not return to blocked read readiness." >&2
+        return 1
+    }
+    require_runtime_write_freeze
+    assert_docker_authority_unchanged
+    SOURCE_CAPTURE_COMPLETE=true
+    echo "Signed source checkpoint committed: ${checkpoint}"
+    echo "Keep the old origin write-blocked until rollback or retirement is explicitly approved."
 }
 
 run_protected_media_read_only_preflight() {
@@ -1215,6 +1342,51 @@ compute_preflight_input_digest() {
     } | sha256_stdin
 }
 
+run_locked_source_finalization_preflight() {
+    local approved_digest expected_docker_authority protected_media_sha
+    approved_digest="${NERYTH_SERVER_SWITCH_APPROVED_PREFLIGHT_DIGEST:-}"
+    expected_docker_authority="${NERYTH_SERVER_SWITCH_DOCKER_AUTHORITY:-}"
+    protected_media_sha="${NERYTH_SERVER_SWITCH_PROTECTED_MEDIA_SHA256:-}"
+    [[ "$approved_digest" =~ ^[a-f0-9]{64}$ ]] \
+        && [[ "$expected_docker_authority" =~ ^[a-f0-9]{64}$ ]] \
+        && [[ "$protected_media_sha" =~ ^[a-f0-9]{64}$ ]] || {
+            echo "Locked source-finalization preflight authority is invalid." >&2
+            return 1
+        }
+    [ "$ACTION_TIME_APPROVAL" = "capture-source:${EXPECTED_SHA}:${approved_digest}" ] || {
+        echo "Locked source-finalization approval no longer matches the approved preflight." >&2
+        return 1
+    }
+
+    require_repository_and_owner_state
+    load_owner_environment
+    for marker in \
+        "${STATE_DIR}/deployed-sha" \
+        "${STATE_DIR}/release-image-digests.json" \
+        "${STATE_DIR}/last-wal-archive.json"; do
+        require_owner_file "$marker" || {
+            echo "Release/WAL attestation markers changed before locked finalization." >&2
+            return 1
+        }
+    done
+    validate_release_digest_marker
+    validate_runtime_release
+    require_runtime_write_freeze_configuration
+    validate_identity_schema_read_only
+    validate_backup_signer_and_wal
+
+    DOCKER_AUTHORITY_PREFLIGHT="$expected_docker_authority"
+    PROTECTED_MEDIA_PREFLIGHT_SHA256="$protected_media_sha"
+    SOURCE_SCHEMA_PREFLIGHT="${NERYTH_SERVER_SWITCH_FROZEN_SCHEMA:-}"
+    set_id=""
+    assert_docker_authority_unchanged
+    PREFLIGHT_INPUT_DIGEST=$(compute_preflight_input_digest)
+    [ "$PREFLIGHT_INPUT_DIGEST" = "$approved_digest" ] || {
+        echo "Attested server-switch inputs changed before locked finalization." >&2
+        return 1
+    }
+}
+
 run_read_only_preflight() {
     require_repository_and_owner_state
     load_owner_environment
@@ -1247,6 +1419,12 @@ run_read_only_preflight() {
     fi
     PREFLIGHT_INPUT_DIGEST=$(compute_preflight_input_digest)
 }
+
+if [ "${NERYTH_SERVER_SWITCH_FINALIZE:-}" = v1 ]; then
+    run_locked_source_finalization_preflight
+    finalize_source_capture_under_shared_lock
+    exit 0
+fi
 
 run_read_only_preflight
 if [ "$MODE" = capture-source ]; then
@@ -1319,67 +1497,16 @@ if [ "$MODE" = capture-source ]; then
     if [ "${BACKUP_OFFSITE_MODE:-}" = owner-mac-pull ]; then
         await_owner_mac_predeploy_acknowledgement
     fi
-
-    require_zero_app_sessions
-    after_state=$(query_database_state)
-    validate_database_state <<< "$after_state" || { echo "Source database state is invalid after backup." >&2; exit 1; }
-    after_schema=$(query_database_schema_fingerprint)
-    if [ "$after_schema" != "$frozen_schema" ]; then
-        echo "Source database schema changed during the final backup." >&2
-        exit 1
-    fi
-    if [ "$(jq -c 'del(.source_lsn)' <<< "$before_state")" != "$(jq -c 'del(.source_lsn)' <<< "$after_state")" ]; then
-        echo "Source row counts or database write counters changed during the final backup; write freeze is not effective." >&2
-        exit 1
-    fi
-    "${SCRIPT_DIR}/wal-archive.sh" --archive
-    set_id="$FINAL_BACKUP_SET_ID"
-    manifest_hash="$FINAL_BACKUP_MANIFEST_SHA256"
-    manifest="${PROJECT_DIR}/backups/backup_${set_id}.manifest.json"
-    signature="${manifest}.asc"
-    [ "$(_backup_manifest_sha256 "$manifest")" = "$manifest_hash" ] || {
-        echo "Final backup marker does not bind the local manifest." >&2
-        exit 1
-    }
-    verify_exact_signature "$manifest" "$signature" || { echo "Final backup signature is invalid." >&2; exit 1; }
-    if [ "${BACKUP_OFFSITE_MODE:-}" = owner-mac-pull ]; then
-        # Revalidate marker, signature, manifest, and both ciphertext hashes
-        # while the shared backup lock is still held, immediately before the
-        # signed checkpoint is published.
-        verify_owner_mac_final_backup_evidence
-    fi
-    assert_docker_authority_unchanged
-
-    checkpoint="${STATE_DIR}/server-switch-source-${set_id}.json"
-    checkpoint_signature="${checkpoint}.asc"
-    [ ! -e "$checkpoint" ] && [ ! -e "$checkpoint_signature" ] || {
-        echo "Refusing to overwrite an existing source checkpoint." >&2
-        exit 1
-    }
-    checkpoint_temp=$(mktemp "${STATE_DIR}/.server-switch-source.XXXXXX")
-    jq -cn \
-        --arg sha "$EXPECTED_SHA" --arg setId "$set_id" --arg manifestSha "$manifest_hash" \
-        --arg capturedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson state "$after_state" \
-        --argjson identityProof "$identity_proof" --argjson schemaProof "$after_schema" \
-        '{version:3,kind:"server-switch-source-checkpoint",release_sha:$sha,backup_set_id:$setId,
-          backup_manifest_sha256:$manifestSha,captured_at:$capturedAt,write_mode:"blocked",
-          source_lsn:$state.source_lsn,
-          source_write_counters:{inserted:$state.tup_inserted,updated:$state.tup_updated,deleted:$state.tup_deleted},
-          counts:($state|{companies,users,facilities,work_orders,documents,photos,admin_users,migration_rows}),
-          database_schema_fingerprint:$schemaProof,
-          identity_invalidation:$identityProof}' \
-        > "$checkpoint_temp"
-    chmod 600 "$checkpoint_temp"
-    mv "$checkpoint_temp" "$checkpoint"
-    sign_backup_manifest "$checkpoint" "$checkpoint_signature" "$BACKUP_SIGNING_FINGERPRINT"
-    docker compose -f "$COMPOSE_FILE" up -d backend worker
-    wait_for_local_readiness || { echo "Source did not return to blocked read readiness." >&2; exit 1; }
-    require_runtime_write_freeze
-    assert_docker_authority_unchanged
-    SOURCE_CAPTURE_COMPLETE=true
-    echo "Signed source checkpoint committed: ${checkpoint}"
-    echo "Keep the old origin write-blocked until rollback or retirement is explicitly approved."
-    exit 0
+    export NERYTH_SERVER_SWITCH_BEFORE_STATE="$before_state"
+    export NERYTH_SERVER_SWITCH_FROZEN_SCHEMA="$frozen_schema"
+    export NERYTH_SERVER_SWITCH_IDENTITY_PROOF="$identity_proof"
+    export NERYTH_SERVER_SWITCH_SET_ID="$FINAL_BACKUP_SET_ID"
+    export NERYTH_SERVER_SWITCH_MANIFEST_SHA256="$FINAL_BACKUP_MANIFEST_SHA256"
+    export NERYTH_SERVER_SWITCH_APPROVED_PREFLIGHT_DIGEST="$approved_preflight_digest"
+    export NERYTH_SERVER_SWITCH_DOCKER_AUTHORITY="$DOCKER_AUTHORITY_PREFLIGHT"
+    export NERYTH_SERVER_SWITCH_PROTECTED_MEDIA_SHA256="$PROTECTED_MEDIA_PREFLIGHT_SHA256"
+    exec /usr/bin/node "${SCRIPT_DIR}/lib/owner-mac-recovery-contract.cjs" \
+        run-with-backup-lock server-switch-finalize "${ORIGINAL_ARGUMENTS[@]}"
 fi
 
 if [ "${BACKUP_OFFSITE_MODE:-}" = owner-mac-pull ]; then

@@ -393,6 +393,79 @@ test('production local recovery refuses Homebrew symlinks without the root tool 
   }
 });
 
+test('tool authority pins PostgreSQL 16.15 and the complete isolated GPG agent runtime', () => {
+  const toolchainRoot = '/opt/neryth/owner-mac-recovery/toolchains/v1';
+  const toolNames = [
+    'gpg', 'gpg_agent', 'gpg_connect_agent', 'gpgconf', 'node', 'pg_restore', 'pinentry',
+  ];
+  const basenames = {
+    gpg: 'gpg', gpg_agent: 'gpg-agent', gpg_connect_agent: 'gpg-connect-agent',
+    gpgconf: 'gpgconf', node: 'node', pg_restore: 'pg_restore', pinentry: 'pinentry-tty',
+  };
+  const paths = Object.fromEntries(toolNames.map((name) => [
+    name,
+    `${toolchainRoot}/bin/${basenames[name]}`,
+  ]));
+  const versions = {
+    gpg: 'gpg (GnuPG) 2.5.21',
+    gpg_agent: 'gpg-agent (GnuPG) 2.5.21',
+    gpg_connect_agent: 'gpg-connect-agent (GnuPG) 2.5.21',
+    gpgconf: 'gpgconf (GnuPG) 2.5.21',
+    node: 'v22.13.1',
+    pg_restore: 'pg_restore (PostgreSQL) 16.15',
+    pinentry: 'pinentry-mac (pinentry) 1.3.1',
+  };
+  const authority = {
+    version: 1,
+    platform: 'darwin-arm64',
+    toolchain: 'neryth-owner-mac-recovery-v1',
+    dependency_policy: 'bundle-only-no-relative-loads-v1',
+    gpg_agent_policy: {
+      version: 1,
+      socket_name: 'S.gpg-agent',
+      process_attestation: 'gpg-connect-agent-getinfo-pid-plus-ps-comm-v1',
+    },
+    postgres_policy: {
+      version: '16.15',
+      pg_restore_version: versions.pg_restore,
+      source_tar_sha256: 'c1575341fa7bd40f5274ea465b34390f4dc64cdd0770af327005caaeb9f6b7ed',
+    },
+    tools: Object.fromEntries(toolNames.map((name) => [name, {
+      path: paths[name], sha256: 'a'.repeat(64), version: versions[name],
+    }])),
+    runtime: toolNames.map((name) => ({
+      path: paths[name], sha256: 'a'.repeat(64), bytes: 1, mode: 0o555,
+    })),
+  };
+
+  assert.equal(typeof contract.validateRecoveryToolAuthority, 'function');
+  assert.doesNotThrow(() => contract.validateRecoveryToolAuthority(authority));
+  assert.throws(() => contract.validateRecoveryToolAuthority({
+    ...authority,
+    tools: Object.fromEntries(Object.entries(authority.tools)
+      .filter(([name]) => name !== 'gpg_agent')),
+  }), /authority fields|GPG agent/i);
+  assert.throws(() => contract.validateRecoveryToolAuthority({
+    ...authority,
+    postgres_policy: {
+      ...authority.postgres_policy,
+      version: '16.12',
+      pg_restore_version: 'pg_restore (PostgreSQL) 16.12',
+    },
+    tools: {
+      ...authority.tools,
+      pg_restore: {
+        ...authority.tools.pg_restore,
+        version: 'pg_restore (PostgreSQL) 16.12',
+      },
+    },
+  }), /16\.15|PostgreSQL/i);
+  const source = fs.readFileSync(contractPath, 'utf8');
+  assert.match(source, /GETINFO pid/);
+  assert.match(source, /--no-autostart/);
+  assert.match(source, /\/bin\/ps/);
+});
+
 test('manifest artifact drift and multiple VALIDSIG records are rejected exactly', (t) => {
   const item = makeFixture(t);
   const manifestPath = path.join(item.backupDir, item.files.manifest);
@@ -506,7 +579,8 @@ test('destination races and partial exclusive writes never replace an existing a
   fs.mkdirSync(resultDirectory, { mode: 0o700 });
   const result = path.join(resultDirectory, `${item.setId}.json`);
   writePrivate(result, Buffer.from('race winner\n'));
-  assert.throws(() => contract.acknowledgeEnvelope(item.envelope, item.options), /differing|differs|existing|canonical/i);
+  assert.throws(() => contract.acknowledgeEnvelope(item.envelope, item.options),
+    /differing|differs|existing|canonical|valid JSON/i);
   assert.deepEqual(fs.readFileSync(result), Buffer.from('race winner\n'));
 });
 
@@ -534,6 +608,82 @@ test('exclusive publication recovers after crashes before and after the no-repla
   contract.publishExclusivePrivate(afterLink, bytes, 'after-link fixture', options);
   assert.deepEqual(fs.readFileSync(afterLink), bytes);
   assert.equal(fs.statSync(afterLink).nlink, 1);
+});
+
+test('acknowledgement resumes exact durable result crashes after the freshness window', (t) => {
+  const staged = makeFixture(t);
+  const stagedResult = path.join(
+    staged.stateDir, 'owner-mac-recovery-acks', `${staged.setId}.json`,
+  );
+  assert.throws(() => contract.acknowledgeEnvelope(staged.envelope, {
+    ...staged.options,
+    fault: 'after-result-staging',
+  }), /injected/i);
+  assert.equal(fs.existsSync(stagedResult), false);
+  assert.equal(fs.statSync(`${stagedResult}.pending`).nlink, 1);
+  const stagedRetry = contract.acknowledgeEnvelope(staged.envelope, {
+    ...staged.options,
+    now: staged.options.now + (20 * 60 * 1000),
+  });
+  assert.equal(stagedRetry.status, 'ALREADY_ACKNOWLEDGED');
+  assert.equal(fs.existsSync(`${stagedResult}.pending`), false);
+  assert.equal(fs.statSync(stagedResult).nlink, 1);
+
+  const linked = makeFixture(t);
+  const linkedResult = path.join(
+    linked.stateDir, 'owner-mac-recovery-acks', `${linked.setId}.json`,
+  );
+  assert.throws(() => contract.acknowledgeEnvelope(linked.envelope, {
+    ...linked.options,
+    fault: 'after-result-link',
+  }), /injected/i);
+  assert.equal(fs.statSync(linkedResult).nlink, 2,
+    'hardlink-boundary crash must retain the exact result and pending link');
+  const linkedRetry = contract.acknowledgeEnvelope(linked.envelope, {
+    ...linked.options,
+    now: linked.options.now + (20 * 60 * 1000),
+  });
+  assert.equal(linkedRetry.status, 'ALREADY_ACKNOWLEDGED');
+  assert.equal(fs.statSync(linkedResult).nlink, 1);
+  assert.equal(JSON.parse(fs.readFileSync(
+    path.join(linked.stateDir, 'last-backup.json'),
+  )).offsite_committed, true);
+
+  const published = makeFixture(t);
+  const publishedResult = path.join(
+    published.stateDir, 'owner-mac-recovery-acks', `${published.setId}.json`,
+  );
+  assert.throws(() => contract.acknowledgeEnvelope(published.envelope, {
+    ...published.options,
+    fault: 'after-result-publication',
+  }), /injected/i);
+  assert.equal(fs.statSync(publishedResult).nlink, 1);
+  assert.equal(JSON.parse(fs.readFileSync(
+    path.join(published.stateDir, 'last-backup.json'),
+  )).offsite_committed, false);
+
+  const newerBody = { ...published.body, verified_at: '2026-08-20T21:40:00Z' };
+  const newerEnvelope = signBody(published.root, published.signer, newerBody);
+  const publishedRetry = contract.acknowledgeEnvelope(newerEnvelope, {
+    ...published.options,
+    now: Date.parse('2026-08-20T21:40:30Z'),
+  });
+  assert.equal(publishedRetry.status, 'ALREADY_ACKNOWLEDGED');
+  const resumedMarker = JSON.parse(fs.readFileSync(
+    path.join(published.stateDir, 'last-backup.json'),
+  ));
+  assert.equal(resumedMarker.offsite_acknowledged_at, published.body.verified_at,
+    'retry must commit the exact stored signed envelope, not a newly timestamped replacement');
+  assert.deepEqual(fs.readFileSync(publishedResult), published.envelope);
+
+  const staleWithoutResult = makeFixture(t);
+  assert.throws(() => contract.acknowledgeEnvelope(staleWithoutResult.envelope, {
+    ...staleWithoutResult.options,
+    now: staleWithoutResult.options.now + (20 * 60 * 1000),
+  }), /stale/i);
+  assert.equal(JSON.parse(fs.readFileSync(
+    path.join(staleWithoutResult.stateDir, 'last-backup.json'),
+  )).offsite_committed, false);
 });
 
 test('same-inode tricks and a marker path swap during signature verification fail closed', (t) => {
@@ -576,13 +726,129 @@ test('acknowledgement shell accepts only one bounded stdin envelope and exposes 
   const source = fs.readFileSync(path.join(__dirname, 'acknowledge-owner-mac-recovery.sh'), 'utf8');
   assert.match(source, /\[ "\$#" -eq 0 \]/);
   assert.match(source, /owner-mac-recovery-contract\.cjs/);
-  assert.match(source, /\/usr\/bin\/flock/);
+  assert.match(source, /run-with-backup-lock/);
   assert.match(source, /env -i/);
   assert.match(source, /unset .*BASH_ENV.*NODE_OPTIONS.*LD_PRELOAD/);
   for (const forbidden of [
     '--set-id', '--manifest-sha256', '--source-sha', '--identity', '--namespace',
     '--provider', 'ALLOWED_SIGNERS', 'ACK_IDENTITY', 'ACK_NAMESPACE',
   ]) assert.doesNotMatch(source, new RegExp(forbidden));
+});
+
+test('all backup producers share one O_NOFOLLOW root lock authority and reject path swaps', (t) => {
+  const root = fs.mkdtempSync(path.join(safeTemporaryRoot, 'neryth-backup-lock-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.chmodSync(root, 0o700);
+  const backupDirectory = path.join(root, 'backups');
+  fs.mkdirSync(backupDirectory, { mode: 0o700 });
+  const lock = writePrivate(path.join(root, 'backup.lock'), Buffer.alloc(0));
+  const replacement = writePrivate(path.join(root, 'replacement.lock'), Buffer.alloc(0));
+  const original = fs.statSync(lock);
+  assert.throws(() => contract.openTrustedBackupLock(lock, {
+    ownerUid: process.getuid(), mode: 0o600, ancestorOwnerUid: null,
+    afterOpen: () => {
+      fs.renameSync(lock, `${lock}.old`);
+      fs.renameSync(replacement, lock);
+    },
+  }), /path and descriptor differ|binding|authority/i);
+  assert.equal(fs.statSync(`${lock}.old`).ino, original.ino);
+
+  let contentionArguments;
+  const contention = contract.runWithBackupLock('backup', [], {
+    lockPath: lock, backupDirectory, ownerUid: process.getuid(), mode: 0o600,
+    ancestorOwnerUid: null, backupKind: 'predeploy',
+    entrypoints: { backup: { command: '/bin/sh', script: '/bin/true' } },
+    spawn: (_command, arguments_) => {
+      contentionArguments = arguments_;
+      return { status: 75, signal: null };
+    },
+  });
+  assert.equal(contention.status, 1);
+  assert.deepEqual(contentionArguments.slice(0, 4), [
+    '--exclusive', '--nonblock', '--conflict-exit-code', '75',
+  ]);
+  const scheduledContention = contract.runWithBackupLock('backup', [], {
+    lockPath: lock, backupDirectory, ownerUid: process.getuid(), mode: 0o600,
+    ancestorOwnerUid: null, backupKind: 'scheduled',
+    entrypoints: { backup: { command: '/bin/sh', script: '/bin/true' } },
+    spawn: () => ({ status: 75, signal: null }),
+  });
+  assert.equal(scheduledContention.status, 0);
+
+  let finalizerEnvironment;
+  const hostileFinalizerEnvironment = {
+    BASH_ENV: '/tmp/attacker-bash-env',
+    BASHOPTS: 'extdebug:xpg_echo',
+    DOCKER_CONFIG: '/tmp/attacker-docker-config',
+    DOCKER_CONTEXT: 'attacker-context',
+    DOCKER_HOST: 'tcp://attacker.invalid:2375',
+    ENV: '/tmp/attacker-env',
+    LD_PRELOAD: '/tmp/attacker-preload.so',
+    NODE_OPTIONS: '--require=/tmp/attacker-node.js',
+    NODE_PATH: '/tmp/attacker-node-path',
+    PS4: 'NERYTH_XTRACE_LEAK:',
+    SHELLOPTS: 'braceexpand:hashall:interactive-comments:xtrace',
+    DYLD_INSERT_LIBRARIES: '/tmp/attacker.dylib',
+    DYLD_LIBRARY_PATH: '/tmp/attacker-dylibs',
+  };
+  const priorFinalizerEnvironment = Object.fromEntries(Object.keys(hostileFinalizerEnvironment)
+    .map((name) => [name, process.env[name]]));
+  Object.assign(process.env, hostileFinalizerEnvironment);
+  try {
+    const finalizer = contract.runWithBackupLock('server-switch-finalize', ['--apply'], {
+      lockPath: lock, backupDirectory, ownerUid: process.getuid(), mode: 0o600,
+      ancestorOwnerUid: null,
+      entrypoints: {
+        'server-switch-finalize': { command: '/bin/sh', script: '/bin/true' },
+      },
+      spawn: (_command, _arguments, options) => {
+        finalizerEnvironment = options.env;
+        return { status: 0, signal: null };
+      },
+    });
+    assert.equal(finalizer.status, 0);
+  } finally {
+    for (const [name, value] of Object.entries(priorFinalizerEnvironment)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+  assert.equal(finalizerEnvironment.NERYTH_SERVER_SWITCH_FINALIZE, 'v1');
+  for (const variable of [
+    'BASH_ENV', 'BASHOPTS', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'ENV',
+    'PS4', 'SHELLOPTS', 'NODE_OPTIONS', 'NODE_PATH', 'LD_PRELOAD',
+    'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH',
+  ]) assert.equal(variable in finalizerEnvironment, false, variable);
+
+  const racedLock = writePrivate(path.join(root, 'raced.lock'), Buffer.alloc(0));
+  const racedReplacement = writePrivate(path.join(root, 'raced-replacement.lock'), Buffer.alloc(0));
+  assert.throws(() => contract.runWithBackupLock('acknowledge', [], {
+    lockPath: racedLock, backupDirectory, ownerUid: process.getuid(), mode: 0o600,
+    ancestorOwnerUid: null,
+    entrypoints: { acknowledge: { command: '/bin/sh', script: '/bin/true' } },
+    spawn: () => {
+      fs.renameSync(racedLock, `${racedLock}.old`);
+      fs.renameSync(racedReplacement, racedLock);
+      return { status: 0, signal: null };
+    },
+  }), /path and descriptor differ|binding|authority/i);
+
+  const scripts = {
+    acknowledge: fs.readFileSync(path.join(__dirname, 'acknowledge-owner-mac-recovery.sh'), 'utf8'),
+    backup: fs.readFileSync(path.join(__dirname, 'backup.sh'), 'utf8'),
+    switch: fs.readFileSync(path.join(__dirname, 'server-switch-db-transfer.sh'), 'utf8'),
+  };
+  for (const [name, source] of Object.entries(scripts)) {
+    assert.match(source, /run-with-backup-lock|verify-inherited-backup-lock/, name);
+    assert.doesNotMatch(source, /exec\s+[0-9]+[<>]+[^\n]*backup\.lock/, name);
+    assert.match(source,
+      /unset BASH_ENV ENV CDPATH GLOBIGNORE NODE_OPTIONS NODE_PATH LD_PRELOAD/, name);
+  }
+  const contractSource = fs.readFileSync(contractPath, 'utf8');
+  assert.match(contractSource,
+    /BACKUP_LOCK_PATH = '\/etc\/neryth\/owner-mac-recovery-backup\.lock'/);
+  assert.match(contractSource, /O_RDONLY \| fs\.constants\.O_NOFOLLOW/);
+  assert.match(contractSource, /shared backup lock authority path and descriptor differ/);
 });
 
 test('authority renderer and installer pin one root-readable Ed25519 trust root without rotation overrides', (t) => {
@@ -610,11 +876,91 @@ test('authority renderer and installer pin one root-readable Ed25519 trust root 
   assert.notEqual(rejectedByCli.status, 0);
 
   const installer = fs.readFileSync(path.join(__dirname, 'install-owner-mac-recovery-authority.sh'), 'utf8');
-  assert.match(installer, /AUTHORITY_PATH=\/etc\/neryth\/owner-mac-recovery-allowed-signers/);
-  assert.match(installer, /\/bin\/chmod 644 "\$TEMP_PATH"/);
-  assert.match(installer, /\/usr\/bin\/chown root:root/);
-  assert.match(installer, /\/usr\/bin\/ln "\$TEMP_PATH" "\$AUTHORITY_PATH"/);
-  assert.doesNotMatch(installer, /--identity|--namespace|--allowed-signers|mv -f|ln -f/);
+  assert.match(installer,
+    /AUTHORITY_PATH = "\/etc\/neryth\/owner-mac-recovery-allowed-signers"/);
+  assert.match(installer, /owner-mac-recovery-backup\.lock/);
+  assert.match(installer, /\/usr\/bin\/python3/);
+  assert.match(installer, /DEVELOPER_DIR=\/Library\/Developer\/CommandLineTools/);
+  assert.match(installer, /\/usr\/bin\/ssh-keygen/);
+  assert.match(installer, /O_NOFOLLOW/);
+  assert.match(installer, /\.owner-mac-recovery-authority\.installing/);
+  assert.doesNotMatch(installer,
+    /owner-mac-recovery-contract\.cjs|\/usr\/bin\/node|SCRIPT_DIR|--identity|--namespace|--allowed-signers/);
+});
+
+test('data-only root authority controller reconciles the exact nlink2 crash without repo execution', (t) => {
+  const root = fs.mkdtempSync(path.join(safeTemporaryRoot, 'neryth-authority-controller-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const etc = path.join(root, 'etc');
+  const authorityDirectory = path.join(etc, 'neryth');
+  fs.mkdirSync(etc, { mode: 0o755 });
+  const hostileMarker = path.join(root, 'repo-js-executed');
+  const hostileLibrary = path.join(root, 'scripts', 'lib');
+  fs.mkdirSync(hostileLibrary, { recursive: true });
+  fs.writeFileSync(path.join(hostileLibrary, 'owner-mac-recovery-contract.cjs'),
+    `require('node:fs').writeFileSync(${JSON.stringify(hostileMarker)}, 'executed');\n`);
+
+  const signer = makeSigner(root);
+  const publicKey = fs.readFileSync(`${signer.key}.pub`);
+  const installer = fs.readFileSync(path.join(__dirname, 'install-owner-mac-recovery-authority.sh'), 'utf8');
+  const match = installer.match(/\/usr\/bin\/python3 -I -S -c '\n([\s\S]*)\n'\s*$/);
+  assert.ok(match, 'embedded stdlib controller must be extractable as fixed literal code');
+  const uid = process.getuid();
+  const gid = process.getgid();
+  const authority = path.join(authorityDirectory, 'owner-mac-recovery-allowed-signers');
+  const backupLock = path.join(authorityDirectory, 'owner-mac-recovery-backup.lock');
+  const transaction = path.join(authorityDirectory, '.owner-mac-recovery-authority.installing');
+  const controller = match[1]
+    .replace('AUTHORITY_DIR = "/etc/neryth"', `AUTHORITY_DIR = ${JSON.stringify(authorityDirectory)}`)
+    .replace('AUTHORITY_PATH = "/etc/neryth/owner-mac-recovery-allowed-signers"',
+      `AUTHORITY_PATH = ${JSON.stringify(authority)}`)
+    .replace('BACKUP_LOCK_PATH = "/etc/neryth/owner-mac-recovery-backup.lock"',
+      `BACKUP_LOCK_PATH = ${JSON.stringify(backupLock)}`)
+    .replace('INSTALL_LOCK_PATH = "/etc/neryth/.owner-mac-recovery-authority.lock"',
+      `INSTALL_LOCK_PATH = ${JSON.stringify(path.join(authorityDirectory, '.owner-mac-recovery-authority.lock'))}`)
+    .replace('TRANSACTION_DIR = "/etc/neryth/.owner-mac-recovery-authority.installing"',
+      `TRANSACTION_DIR = ${JSON.stringify(transaction)}`)
+    .replace('REQUIRED_UID = 0', `REQUIRED_UID = ${uid}`)
+    .replace('REQUIRED_GID = 0', `REQUIRED_GID = ${gid}`);
+  const invoke = (source) => spawnSync('/usr/bin/python3', ['-I', '-S', '-c', source], {
+    input: publicKey,
+    encoding: 'utf8',
+    env: {
+      DEVELOPER_DIR: '/Library/Developer/CommandLineTools',
+      HOME: os.homedir(),
+      LANG: 'C',
+      LC_ALL: 'C',
+      PATH: '/usr/bin:/bin',
+    },
+  });
+  const crashController = controller.replace(
+    'os.link(CANDIDATE_PATH, AUTHORITY_PATH, follow_symlinks=False)\n        fsync_directory(AUTHORITY_DIR)',
+    'os.link(CANDIDATE_PATH, AUTHORITY_PATH, follow_symlinks=False)\n'
+      + '        fsync_directory(AUTHORITY_DIR)\n'
+      + '        raise SystemExit("INJECTED_AFTER_AUTHORITY_LINK")',
+  );
+  assert.notEqual(crashController, controller);
+  const crashed = invoke(crashController);
+  assert.notEqual(crashed.status, 0);
+  assert.match(`${crashed.stdout}\n${crashed.stderr}`, /INJECTED_AFTER_AUTHORITY_LINK/);
+  const candidate = path.join(transaction, 'candidate');
+  assert.equal(fs.statSync(authority).nlink, 2);
+  assert.equal(fs.statSync(candidate).nlink, 2);
+  assert.equal(fs.statSync(authority).ino, fs.statSync(candidate).ino);
+
+  const recovered = invoke(controller);
+  assert.equal(recovered.status, 0, `${recovered.stdout}\n${recovered.stderr}`);
+  assert.equal(fs.statSync(authority).nlink, 1);
+  assert.equal(fs.statSync(authority).mode & 0o777, 0o644);
+  assert.equal(fs.statSync(backupLock).mode & 0o777, 0o444);
+  assert.equal(fs.statSync(backupLock).nlink, 1);
+  assert.equal(fs.existsSync(transaction), false);
+  assert.equal(fs.existsSync(hostileMarker), false, 'mutable repository JavaScript must never run as root');
+
+  const repeated = invoke(controller);
+  assert.equal(repeated.status, 0, `${repeated.stdout}\n${repeated.stderr}`);
+  assert.equal(fs.statSync(authority).nlink, 1);
+  assert.equal(fs.existsSync(hostileMarker), false);
 });
 
 test('the production backup writer emits a release-bound logical manifest v2 while legacy v1 stays readable', (t) => {
