@@ -16,7 +16,7 @@ const STATE_ROOT = '/var/lib/neryth/admin-control-plane-cutover';
 const SIGNER_PATH = '/usr/local/libexec/neryth-admin-control-plane-sign';
 const PSQL_PATH = '/usr/bin/psql';
 const GPG_PATH = '/usr/bin/gpg';
-const NPM_PATH = '/usr/bin/npm';
+const DOCKER_PATH = '/usr/bin/docker';
 const REDIS_CLI_PATH = '/usr/bin/redis-cli';
 const RUNTIME_ACCEPTANCE_PATH = '/var/lib/neryth/admin-control-plane-cutover/runtime-acceptance.json';
 const MAX_RECEIPT_BYTES = 1024 * 1024;
@@ -25,6 +25,8 @@ const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const CLOCK_SKEW_MS = 5 * 60 * 1000;
 const HEX40 = /^[a-f0-9]{40}$/;
 const HEX64 = /^[a-f0-9]{64}$/;
+const IMAGE_ID = /^sha256:[a-f0-9]{64}$/;
+const IMAGE_DIGEST = /^[a-z0-9][a-z0-9._/-]{0,127}@sha256:[a-f0-9]{64}$/;
 const SAFE_IDENTITY = /^[a-z0-9][a-z0-9._-]{2,127}$/;
 const TARGET_DATABASES = Object.freeze([
   'neryth_cutover_rehearsal', 'neryth_cutover_final',
@@ -64,15 +66,15 @@ const TOP_KEYS = Object.freeze([
 ]);
 const SOURCE_KEYS = Object.freeze(['hostinger', 'datahostParity']);
 const HOSTINGER_KEYS = Object.freeze([
-  'identity', 'releaseSha', 'schemaDigest', 'adminUsers', 'webauthn',
+  'identity', 'clusterIdentityDigest', 'releaseSha', 'schemaDigest', 'freezeEvidenceDigest', 'adminUsers', 'webauthn',
   'recoveryCodes', 'adminAuditLogs', 'godAuditLogs',
 ]);
-const DATAHOST_KEYS = Object.freeze(['identity', 'releaseSha', 'schemaDigest', 'adminUsers', 'webauthn']);
-const TARGET_KEYS = Object.freeze(['identity', 'databaseName']);
+const DATAHOST_KEYS = Object.freeze(['identity', 'clusterIdentityDigest', 'releaseSha', 'schemaDigest', 'freezeEvidenceDigest', 'adminUsers', 'webauthn']);
+const TARGET_KEYS = Object.freeze(['identity', 'clusterIdentityDigest', 'databaseName']);
 const MIGRATION_KEYS = Object.freeze([
   'manifestDigest', 'ledgerDigest', 'rowCount', 'failedRows', 'rolledBackRows',
   'duplicateRows', 'extraRows', 'missingRows', 'secondDeploySchemaDigest',
-  'secondDeployLedgerDigest',
+  'secondDeployLedgerDigest', 'backendImageId', 'backendImageDigest', 'daemonDigest',
 ]);
 const TABLE_KEYS = Object.freeze(['adminUsers', 'webauthn', 'recoveryCodes', 'adminAuditLogs', 'godAuditLogs']);
 const EVIDENCE_KEYS = Object.freeze(['count', 'setDigest']);
@@ -80,11 +82,12 @@ const AUDIT_KEYS = Object.freeze(['source', 'adminAuditLogs', 'godAuditLogs', 'd
 const ORPHAN_KEYS = Object.freeze(['webauthn', 'recoveryCodes', 'adminAuditLogs', 'godAuditLogs']);
 const ROLE_KEYS = Object.freeze([
   'applicationRole', 'ownerRole', 'leastPrivilege', 'publicSchemaRevoked',
-  'connectGrantedAfterVerification', 'pgbossProvisioned', 'privilegeDigest',
+  'connectRevoked', 'writersBlocked', 'recursiveMembershipSafe',
+  'noUnexpectedOwnership', 'exactAclAllowlist', 'pgbossProvisioned', 'privilegeDigest',
 ]);
 const PROVIDER_KEYS = Object.freeze([
   'transferRows', 'stateRows', 'senderDisabled', 'monitorReady', 'activeIncidentRows',
-  'incidentRows', 'signalRows', 'sendgridEnabled', 'sendgridWebhookEnabled',
+  'incidentRows', 'signalRows',
 ]);
 const ZERO_KEYS = Object.freeze([
   'adminSessionsTotal', 'adminSessionsActive', 'companies', 'users', 'facilities',
@@ -92,9 +95,9 @@ const ZERO_KEYS = Object.freeze([
 ]);
 const QUEUE_KEYS = Object.freeze(['bullRunnable', 'pgbossRunnable', 'redisEmpty']);
 const UPLOAD_KEYS = Object.freeze(['empty', 'policyDigest']);
-const RUNTIME_KEYS = Object.freeze(['ai', 'emailTransport', 'malware', 'monitor', 'backupRestore']);
-const JOURNAL_KEYS = Object.freeze(['cleanupStatus', 'pendingObjects', 'journalDigest']);
-const FIRST_WRITE_KEYS = Object.freeze(['state', 'dnsOnlyRollbackAllowed', 'evidenceDigest']);
+const RUNTIME_KEYS = Object.freeze(['provenance', 'ai', 'emailTransport', 'malware', 'monitor', 'backupRestore']);
+const JOURNAL_KEYS = Object.freeze(['phase', 'cleanupStatus', 'pendingObjects', 'path', 'sha256', 'bytes']);
+const FIRST_WRITE_KEYS = Object.freeze(['state', 'appConnect', 'activeWriterSessions', 'dnsOnlyRollbackAllowed', 'evidenceDigest']);
 const ARTIFACT_KEYS = Object.freeze(['kind', 'path', 'sha256', 'bytes']);
 const SIGNING_KEYS = Object.freeze(['principal', 'namespace', 'signaturePath']);
 
@@ -259,6 +262,13 @@ function repositoryEvidence(root = ROOT, dependencies = {}) {
   };
 }
 
+function verifyRepositoryBinding({ root = ROOT, expectedSha, expectedManifestDigest, dependencies = {} }) {
+  assertCleanRepositoryEvidence(repositoryEvidence(root, dependencies), expectedSha);
+  invariant(buildMigrationManifest(root, expectedSha).digest === expectedManifestDigest,
+    'repository migration manifest changed');
+  return true;
+}
+
 function buildMigrationManifest(root, releaseSha) {
   invariant(HEX40.test(releaseSha || ''), 'release SHA must be lowercase 40-hex');
   const migrationRoot = path.join(root, 'backend/prisma/migrations');
@@ -283,14 +293,20 @@ function assertTargetDatabase(databaseName, sourceNames = []) {
   return databaseName;
 }
 
-function makePlan({ mode, releaseSha, migrationManifestDigest, targetDatabase = null, inputDigest, nonce }) {
+function makePlan({ mode, releaseSha, migrationManifestDigest, targetDatabase = null, inputDigest,
+  configDigest, recipientFingerprint, recipientDigest, clusterIdentities, nonce }) {
   invariant(MODES.includes(mode), 'plan mode is invalid');
   invariant(HEX40.test(releaseSha || '') && HEX64.test(migrationManifestDigest || '')
-    && HEX64.test(inputDigest || '') && HEX64.test(nonce || ''), 'plan binding is invalid');
+    && HEX64.test(inputDigest || '') && HEX64.test(configDigest || '')
+    && /^[a-f0-9]{40,64}$/.test(recipientFingerprint || '') && HEX64.test(recipientDigest || '')
+    && hasExactKeys(clusterIdentities, ['hostinger', 'datahost', 'target'])
+    && Object.values(clusterIdentities).every((value) => HEX64.test(value))
+    && HEX64.test(nonce || ''), 'plan binding is invalid');
   if (targetDatabase !== null) assertTargetDatabase(targetDatabase);
   return {
     schemaVersion: 1, kind: 'neryth-admin-control-plane-cutover-plan', mode,
-    releaseSha, migrationManifestDigest, targetDatabase, inputDigest, nonce,
+    releaseSha, migrationManifestDigest, targetDatabase, inputDigest, configDigest,
+    recipientFingerprint, recipientDigest, clusterIdentities: { ...clusterIdentities }, nonce,
   };
 }
 
@@ -318,10 +334,23 @@ function readJournal(file, options = {}) {
   ]), 'cutover journal has extra, missing or reordered keys');
   invariant(value.schemaVersion === 1 && value.kind === 'neryth-admin-control-plane-cutover-journal'
     && MODES.includes(value.mode) && HEX40.test(value.releaseSha) && HEX64.test(value.approvalTokenHash)
-    && ['intent-durable', 'mutating', 'verified', 'cleaned'].includes(value.phase)
+    && ['intent-durable', 'mutating', 'verified', 'recovered'].includes(value.phase)
     && typeof value.firstTargetWrite === 'boolean' && Array.isArray(value.ownedObjects)
     && ['PENDING', 'VERIFIED'].includes(value.cleanupStatus), 'cutover journal is invalid');
   return value;
+}
+
+function markJournalRecovered(journal) {
+  invariant(isPlainObject(journal), 'recovery journal is invalid');
+  if (journal.phase === 'recovered' && journal.cleanupStatus === 'VERIFIED') return journal;
+  invariant(['intent-durable', 'mutating', 'verified'].includes(journal.phase), 'journal is not recoverable');
+  return { ...journal, phase: 'recovered', cleanupStatus: 'VERIFIED' };
+}
+
+function markJournalVerified(journal) {
+  invariant(isPlainObject(journal) && ['intent-durable', 'mutating'].includes(journal.phase)
+    && journal.cleanupStatus === 'PENDING', 'journal cannot transition to verified');
+  return { ...journal, phase: 'verified', cleanupStatus: 'VERIFIED' };
 }
 
 function initialWorkflowState(releaseSha, migrationManifestDigest) {
@@ -340,9 +369,11 @@ function advanceWorkflow(state, mode, receiptDigest) {
 const CONNECTION_KEYS = Object.freeze(['host', 'port', 'database', 'user', 'passwordPath']);
 const TARGET_CONNECTION_KEYS = Object.freeze(['host', 'port', 'adminDatabase', 'user', 'passwordPath']);
 const REDIS_KEYS = Object.freeze(['host', 'port', 'user', 'passwordPath']);
+const MIGRATION_IMAGE_KEYS = Object.freeze(['id', 'digest', 'user']);
 const CONFIG_KEYS = Object.freeze([
   'schemaVersion', 'targetDatabase', 'sourceDatabaseNames', 'appRole', 'hostinger',
-  'datahost', 'target', 'encryptionRecipientPath', 'uploadsPath', 'redis',
+  'datahost', 'target', 'migrationImage', 'allowedFunctionSignatures',
+  'encryptionRecipientPath', 'uploadsPath', 'redis',
 ]);
 
 function assertHost(value, label) {
@@ -372,6 +403,16 @@ function readControlConfig() {
   assertConnection(value.hostinger, 'Hostinger');
   assertConnection(value.datahost, 'DataHost');
   assertConnection(value.target, 'target', true);
+  invariant(hasExactKeys(value.migrationImage, MIGRATION_IMAGE_KEYS)
+    && IMAGE_ID.test(value.migrationImage.id) && IMAGE_DIGEST.test(value.migrationImage.digest)
+    && /^[1-9][0-9]{0,9}:[1-9][0-9]{0,9}$/.test(value.migrationImage.user),
+  'immutable migration image binding is invalid');
+  invariant(Array.isArray(value.allowedFunctionSignatures)
+    && value.allowedFunctionSignatures.length <= 256
+    && new Set(value.allowedFunctionSignatures).size === value.allowedFunctionSignatures.length
+    && value.allowedFunctionSignatures.every((signature) =>
+      /^(?:public|pgboss)\.[a-z_][a-z0-9_]*\([a-z0-9_, \[\]]*\)$/.test(signature)),
+  'application function allowlist is invalid');
   invariant(value.sourceDatabaseNames[0] === value.hostinger.database
     && value.sourceDatabaseNames[1] === value.datahost.database, 'source database identity binding is invalid');
   invariant(value.encryptionRecipientPath === '/etc/neryth/admin-control-plane-recipient.asc',
@@ -390,8 +431,8 @@ function readControlConfig() {
   return value;
 }
 
-function readSecretText(file) {
-  const bytes = readSecureFile(file, { expectedUid: 0, maxBytes: 64 * 1024 });
+function readSecretText(file, dependencies = {}) {
+  const bytes = readSecureFile(file, { expectedUid: dependencies.expectedUid ?? 0, maxBytes: 64 * 1024 });
   const value = bytes.toString('utf8').trim();
   invariant(value.length >= 16 && !/[\r\n\0]/.test(value), 'runtime credential file is malformed');
   bytes.fill(0);
@@ -400,7 +441,7 @@ function readSecretText(file) {
 
 function fixedSpawn(command, argv, options = {}, dependencies = {}) {
   const spawn = dependencies.spawnSync || spawnSync;
-  invariant([PSQL_PATH, GPG_PATH, NPM_PATH, REDIS_CLI_PATH, SIGNER_PATH, '/usr/bin/ssh-keygen'].includes(command),
+  invariant([PSQL_PATH, GPG_PATH, DOCKER_PATH, REDIS_CLI_PATH, SIGNER_PATH, '/usr/bin/ssh-keygen'].includes(command),
     'subprocess executable is not fixed');
   invariant(Array.isArray(argv) && argv.every((item) => typeof item === 'string' && !item.includes('\0')),
     'subprocess argv is invalid');
@@ -419,7 +460,7 @@ function connectionForTarget(config, database = config.targetDatabase) {
 }
 
 function runPsql(connection, sql, options = {}, dependencies = {}) {
-  const password = readSecretText(connection.passwordPath);
+  const password = readSecretText(connection.passwordPath, dependencies);
   try {
     return fixedSpawn(PSQL_PATH, [
       '--no-psqlrc', '-X', '-v', 'ON_ERROR_STOP=1', '-qAt', '-h', connection.host,
@@ -429,6 +470,57 @@ function runPsql(connection, sql, options = {}, dependencies = {}) {
   } finally {
     // The credential is runtime-only, never included in argv, output, receipts or errors.
   }
+}
+
+function immutableRuntimeAttestation(config, dependencies = {}) {
+  let image;
+  let daemon;
+  try {
+    image = JSON.parse(fixedSpawn(DOCKER_PATH,
+      ['image', 'inspect', config.migrationImage.id, '--format', '{{json .}}'],
+      { label: 'immutable backend image attestation', timeout: 30000, maxBuffer: 4 * 1024 * 1024 }, dependencies).trim());
+    daemon = JSON.parse(fixedSpawn(DOCKER_PATH, ['info', '--format', '{{json .}}'],
+      { label: 'container daemon attestation', timeout: 30000, maxBuffer: 4 * 1024 * 1024 }, dependencies).trim());
+  } catch { throw new Error('immutable migration image or daemon attestation is invalid'); }
+  invariant(image.Id === config.migrationImage.id && Array.isArray(image.RepoDigests)
+    && image.RepoDigests.includes(config.migrationImage.digest), 'immutable backend image ID/digest changed');
+  invariant(typeof daemon.ID === 'string' && daemon.ID.length > 0
+    && typeof daemon.ServerVersion === 'string' && daemon.ServerVersion.length > 0
+    && typeof daemon.DockerRootDir === 'string' && path.isAbsolute(daemon.DockerRootDir),
+  'container daemon identity is invalid');
+  return {
+    backendImageId: image.Id,
+    backendImageDigest: config.migrationImage.digest,
+    daemonDigest: sha256(canonicalBytes({ schemaVersion: 1, id: daemon.ID,
+      serverVersion: daemon.ServerVersion, dockerRootDigest: sha256(Buffer.from(daemon.DockerRootDir)) })),
+  };
+}
+
+const IMMUTABLE_MIGRATION_PROGRAM = `'use strict';const fs=require('node:fs');const{spawnSync}=require('node:child_process');const s=fs.readFileSync(0,'utf8').trim();if(s.length<16||/[\\r\\n\\0]/.test(s))process.exit(70);const[h,port,u,d]=process.argv.slice(1);const url='postgresql://'+encodeURIComponent(u)+':'+encodeURIComponent(s)+'@'+encodeURIComponent(h)+':'+port+'/'+encodeURIComponent(d)+'?schema=public';const r=spawnSync('/app/backend/node_modules/.bin/prisma',['migrate','deploy'],{cwd:'/app/backend',env:{PATH:'/usr/local/bin:/usr/bin:/bin',LANG:'C',LC_ALL:'C',TZ:'UTC',NODE_ENV:'production',DATABASE_URL:url,DIRECT_URL:url},stdio:['ignore','ignore','ignore'],shell:false,timeout:900000});process.exit(r.status===0?0:71);`;
+
+function runImmutableMigration(config, targetDatabase, dependencies = {}) {
+  assertTargetDatabase(targetDatabase);
+  const expectedUid = dependencies.expectedUid ?? 0;
+  const secretBefore = readSecureFile(config.target.passwordPath, { expectedUid, maxBytes: 64 * 1024 });
+  const pre = immutableRuntimeAttestation(config, dependencies);
+  let secretAfter;
+  try {
+    fixedSpawn(DOCKER_PATH, ['run', '--rm', '-i', '--pull', 'never', '--network', 'host',
+      '--read-only', '--tmpfs', '/tmp:rw,noexec,nosuid,nodev,size=16777216',
+      '--security-opt', 'no-new-privileges', '--cap-drop', 'ALL', '--user', config.migrationImage.user,
+      '--entrypoint', '/usr/local/bin/node', config.migrationImage.id,
+      '-e', IMMUTABLE_MIGRATION_PROGRAM, config.target.host, String(config.target.port),
+      config.target.user, targetDatabase], { input: secretBefore,
+        label: 'immutable backend image prisma migrate deploy', timeout: 900000 }, dependencies);
+    secretAfter = readSecureFile(config.target.passwordPath, { expectedUid, maxBytes: 64 * 1024 });
+    invariant(sha256(secretBefore) === sha256(secretAfter), 'database owner credential changed during migration');
+  } finally {
+    secretBefore.fill(0);
+    secretAfter?.fill(0);
+  }
+  const post = immutableRuntimeAttestation(config, dependencies);
+  invariant(JSON.stringify(pre) === JSON.stringify(post), 'migration image or daemon changed during execution');
+  return post;
 }
 
 function quoteIdentifier(value) {
@@ -445,6 +537,97 @@ function rowEvidence(connection, table, dependencies = {}) {
   catch { throw new Error('admin digest query returned invalid evidence'); }
   assertEvidence(value, `${table} evidence`);
   return value;
+}
+
+function clusterIdentityDigest(connection, dependencies = {}) {
+  const sql = `SELECT json_build_object('systemIdentifier',(SELECT system_identifier::text FROM pg_control_system()),'serverVersionNum',current_setting('server_version_num'),'serverAddress',COALESCE(inet_server_addr()::text,'local'),'serverPort',inet_server_port())::text;\n`;
+  let identity;
+  try { identity = JSON.parse(runPsql(connection, sql, { label: 'PostgreSQL cluster identity attestation' }, dependencies).trim()); }
+  catch { throw new Error('PostgreSQL cluster identity attestation is invalid'); }
+  invariant(hasExactKeys(identity, ['systemIdentifier', 'serverVersionNum', 'serverAddress', 'serverPort'])
+    && /^[0-9]+$/.test(identity.systemIdentifier) && /^16[0-9]{4}$/.test(identity.serverVersionNum)
+    && typeof identity.serverAddress === 'string' && identity.serverAddress.length > 0
+    && Number.isInteger(identity.serverPort) && identity.serverPort >= 1 && identity.serverPort <= 65535,
+  'PostgreSQL cluster identity is invalid');
+  return sha256(canonicalBytes({ schemaVersion: 1, ...identity }));
+}
+
+function measuredClusterIdentities(config, dependencies = {}) {
+  return {
+    hostinger: clusterIdentityDigest(config.hostinger, dependencies),
+    datahost: clusterIdentityDigest(config.datahost, dependencies),
+    target: clusterIdentityDigest(connectionForTarget(config, config.target.adminDatabase), dependencies),
+  };
+}
+
+function parseRecipientFingerprint(output) {
+  invariant(typeof output === 'string', 'encryption recipient inspection output is invalid');
+  let primaryKeys = 0;
+  let awaitingPrimaryFingerprint = false;
+  const primaryFingerprints = [];
+  for (const line of output.split(/\r?\n/)) {
+    const fields = line.split(':');
+    if (fields[0] === 'pub') { primaryKeys += 1; awaitingPrimaryFingerprint = true; }
+    else if (fields[0] === 'sub') awaitingPrimaryFingerprint = false;
+    else if (fields[0] === 'fpr' && awaitingPrimaryFingerprint) {
+      const fingerprint = fields[9]?.toLowerCase();
+      invariant(/^[a-f0-9]{40,64}$/.test(fingerprint || ''), 'primary encryption recipient fingerprint is invalid');
+      primaryFingerprints.push(fingerprint);
+      awaitingPrimaryFingerprint = false;
+    }
+  }
+  invariant(primaryKeys === 1 && primaryFingerprints.length === 1,
+    'encryption recipient must contain exactly one primary key fingerprint');
+  return primaryFingerprints[0];
+}
+
+function recipientBinding(recipientPath, dependencies = {}) {
+  const expectedUid = dependencies.expectedUid ?? 0;
+  const before = readSecureFile(recipientPath, { expectedUid, maxBytes: 64 * 1024 });
+  const output = fixedSpawn(GPG_PATH, ['--batch', '--no-tty', '--with-colons',
+    '--import-options', 'show-only', '--show-keys', recipientPath],
+  { label: 'encryption recipient fingerprint', timeout: 10000, maxBuffer: 1024 * 1024 }, dependencies);
+  const fingerprint = parseRecipientFingerprint(output);
+  const after = readSecureFile(recipientPath, { expectedUid, maxBytes: 64 * 1024 });
+  invariant(sha256(before) === sha256(after), 'encryption recipient changed during fingerprinting');
+  return { recipientFingerprint: fingerprint, recipientDigest: sha256(before) };
+}
+
+function sourceSnapshot(connection, tables, config, dependencies = {}) {
+  const freezeRaw = runPsql(connection, `SELECT json_build_object('connectRevoked',NOT has_database_privilege('${config.appRole}',current_database(),'CONNECT'),'otherClientSessions',(SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND backend_type='client backend'))::text;\n`,
+    { label: 'source write-freeze evidence' }, dependencies).trim();
+  let freeze;
+  try { freeze = JSON.parse(freezeRaw); } catch { throw new Error('source write-freeze evidence is invalid'); }
+  invariant(hasExactKeys(freeze, ['connectRevoked', 'otherClientSessions'])
+    && freeze.connectRevoked === true && freeze.otherClientSessions === 0,
+  'source write freeze requires revoked application CONNECT and zero other client sessions');
+  return {
+    clusterIdentityDigest: clusterIdentityDigest(connection, dependencies),
+    schemaDigest: schemaDigest(connection, dependencies),
+    freezeEvidenceDigest: sha256(canonicalBytes({ schemaVersion: 1, ...freeze })),
+    evidence: Object.fromEntries(tables.map((table) => [table, rowEvidence(connection, table, dependencies)])),
+  };
+}
+
+function assertSourceReattestation(captured, current, label) {
+  invariant(isPlainObject(captured) && isPlainObject(current), `${label} source reattestation is invalid`);
+  invariant(captured.clusterIdentityDigest === current.clusterIdentityDigest,
+    `${label} source identity changed during reattestation`);
+  invariant(captured.schemaDigest === current.schemaDigest
+    && captured.freezeEvidenceDigest === current.freezeEvidenceDigest,
+  `${label} source freeze or schema changed during reattestation`);
+  invariant(JSON.stringify(captured.evidence) === JSON.stringify(current.evidence),
+    `${label} source admin rows changed during reattestation`);
+  return true;
+}
+
+function reattestCapturedSources(config, hostingerCapture, datahostCapture, dependencies = {}) {
+  const hostingerTables = Object.keys(CAPTURE_COLUMNS);
+  const datahostTables = ['admin_users', 'admin_webauthn_credentials'];
+  assertSourceReattestation(hostingerCapture,
+    sourceSnapshot(config.hostinger, hostingerTables, config, dependencies), 'Hostinger');
+  assertSourceReattestation(datahostCapture,
+    sourceSnapshot(config.datahost, datahostTables, config, dependencies), 'DataHost');
 }
 
 function schemaDigest(connection, dependencies = {}) {
@@ -611,15 +794,9 @@ function captureRowCipher(connection, table, output, recipientPath, dependencies
 async function captureSource(mode, config, releaseSha, manifest, dependencies = {}) {
   const hostinger = mode === 'capture-hostinger';
   const connection = hostinger ? config.hostinger : config.datahost;
-  const freezeRaw = runPsql(connection, `SELECT json_build_object('connectRevoked',NOT has_database_privilege('${config.appRole}',current_database(),'CONNECT'),'otherClientSessions',(SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND backend_type='client backend'))::text;\n`,
-    { label: 'source final-freeze evidence' }, dependencies).trim();
-  let freeze;
-  try { freeze = JSON.parse(freezeRaw); } catch { throw new Error('source final-freeze evidence is invalid'); }
-  invariant(freeze.connectRevoked === true && freeze.otherClientSessions === 0,
-    'source final freeze requires revoked application CONNECT and zero other client sessions');
   const approvedTables = hostinger
     ? Object.keys(CAPTURE_COLUMNS) : ['admin_users', 'admin_webauthn_credentials'];
-  const evidence = Object.fromEntries(approvedTables.map((table) => [table, rowEvidence(connection, table, dependencies)]));
+  const before = sourceSnapshot(connection, approvedTables, config, dependencies);
   const artifacts = [];
   if (hostinger) {
     for (const table of approvedTables) {
@@ -627,34 +804,18 @@ async function captureSource(mode, config, releaseSha, manifest, dependencies = 
         config.encryptionRecipientPath, dependencies));
     }
   }
-  for (const table of approvedTables) {
-    invariant(JSON.stringify(rowEvidence(connection, table, dependencies)) === JSON.stringify(evidence[table]),
-      'source admin rows changed during capture');
-  }
-  const freezeAfter = runPsql(connection, `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND backend_type='client backend';\n`,
-    { label: 'source post-capture freeze evidence' }, dependencies).trim();
-  invariant(freezeAfter === '0', 'source final freeze changed during capture');
+  const after = sourceSnapshot(connection, approvedTables, config, dependencies);
+  assertSourceReattestation(before, after, hostinger ? 'Hostinger' : 'DataHost');
   return {
     schemaVersion: 1, kind: 'neryth-admin-control-plane-cutover-mode-receipt', mode,
     releaseSha, targetDatabase: config.targetDatabase, migrationManifestDigest: manifest.digest,
-    completedAt: utcNow(), schemaDigest: schemaDigest(connection, dependencies),
-    freezeEvidenceDigest: sha256(canonicalBytes({ schemaVersion: 1, ...freeze })),
+    completedAt: utcNow(), clusterIdentityDigest: before.clusterIdentityDigest,
+    schemaDigest: before.schemaDigest, freezeEvidenceDigest: before.freezeEvidenceDigest,
     columnListDigests: Object.fromEntries(approvedTables.map((table) => [table,
       sha256(canonicalBytes({ schemaVersion: 1, table, columns: CAPTURE_COLUMNS[table] }))])),
-    evidence,
+    evidence: before.evidence,
     artifacts, firstTargetWrite: false,
   };
-}
-
-function runPrismaDeploy(config, targetDatabase, dependencies = {}) {
-  const password = readSecretText(config.target.passwordPath);
-  const user = encodeURIComponent(config.target.user);
-  const host = encodeURIComponent(config.target.host);
-  const database = encodeURIComponent(targetDatabase);
-  const url = `postgresql://${user}:${encodeURIComponent(password)}@${host}:${config.target.port}/${database}?schema=public`;
-  fixedSpawn(NPM_PATH, ['exec', '--prefix', path.join(ROOT, 'backend'), '--', 'prisma', 'migrate', 'deploy'],
-    { cwd: path.join(ROOT, 'backend'), env: { DATABASE_URL: url, DIRECT_URL: url }, timeout: 900000,
-      label: 'plain prisma migrate deploy' }, dependencies);
 }
 
 function prepareTarget(config, releaseSha, manifest, dependencies = {}) {
@@ -668,12 +829,15 @@ function prepareTarget(config, releaseSha, manifest, dependencies = {}) {
     { label: 'fresh target creation' }, dependencies);
   const connection = connectionForTarget(config);
   runPsql(connection, `REVOKE ALL ON SCHEMA public FROM PUBLIC;\nCREATE EXTENSION IF NOT EXISTS vector;\nCREATE EXTENSION IF NOT EXISTS pgcrypto;\nCREATE EXTENSION IF NOT EXISTS btree_gist;\n`, { label: 'target extension and PUBLIC revocation' }, dependencies);
-  runPrismaDeploy(config, target, dependencies);
+  const migrationRuntime = runImmutableMigration(config, target, dependencies);
+  provisionApplicationAcl(config, dependencies);
   const firstSchemaDigest = schemaDigest(connection, dependencies);
   const firstLedger = ledgerEvidence(connection, manifest, dependencies);
   invariant(firstLedger.failedRows === 0 && firstLedger.rolledBackRows === 0 && firstLedger.duplicateRows === 0
     && firstLedger.extraRows === 0 && firstLedger.missingRows === 0, 'first target migration ledger does not exactly match repository manifest');
-  runPrismaDeploy(config, target, dependencies);
+  const secondMigrationRuntime = runImmutableMigration(config, target, dependencies);
+  invariant(JSON.stringify(migrationRuntime) === JSON.stringify(secondMigrationRuntime),
+    'immutable migration runtime changed between deploys');
   const secondSchemaDigest = schemaDigest(connection, dependencies);
   const secondLedger = ledgerEvidence(connection, manifest, dependencies);
   invariant(firstSchemaDigest === secondSchemaDigest && firstLedger.ledgerDigest === secondLedger.ledgerDigest,
@@ -682,7 +846,8 @@ function prepareTarget(config, releaseSha, manifest, dependencies = {}) {
     schemaVersion: 1, kind: 'neryth-admin-control-plane-cutover-mode-receipt', mode: 'prepare-target',
     releaseSha, targetDatabase: target, migrationManifestDigest: manifest.digest, completedAt: utcNow(),
     schemaDigest: secondSchemaDigest, migration: { ...secondLedger,
-      secondDeploySchemaDigest: secondSchemaDigest, secondDeployLedgerDigest: secondLedger.ledgerDigest },
+      secondDeploySchemaDigest: secondSchemaDigest, secondDeployLedgerDigest: secondLedger.ledgerDigest,
+      ...migrationRuntime },
     firstTargetWrite: false,
   };
 }
@@ -710,6 +875,8 @@ function assembleTarget(config, releaseSha, manifest, token, dependencies = {}) 
     && JSON.stringify(hostingerCapture.evidence.admin_webauthn_credentials)
       === JSON.stringify(datahostCapture.evidence.admin_webauthn_credentials),
   'final DataHost admin/WebAuthn parity does not match Hostinger');
+  // This is intentionally the final source operation immediately before the target transaction.
+  reattestCapturedSources(config, hostingerCapture, datahostCapture, dependencies);
   const stage = `cutover_stage_${token.slice(0, 16)}`;
   const chunks = [Buffer.from(`BEGIN ISOLATION LEVEL SERIALIZABLE;\nSET LOCAL lock_timeout='10s';\nSET LOCAL statement_timeout='5min';\nLOCK TABLE public."admin_users",public."admin_webauthn_credentials",public."admin_recovery_codes",public."admin_sessions",public."admin_audit_logs",public."god_audit_logs" IN ACCESS EXCLUSIVE MODE;\nDO $$ BEGIN IF EXISTS(SELECT 1 FROM public."admin_users") OR EXISTS(SELECT 1 FROM public."admin_webauthn_credentials") OR EXISTS(SELECT 1 FROM public."admin_recovery_codes") OR EXISTS(SELECT 1 FROM public."admin_sessions") OR EXISTS(SELECT 1 FROM public."admin_audit_logs") OR EXISTS(SELECT 1 FROM public."god_audit_logs") THEN RAISE EXCEPTION 'ADMIN_TARGET_NOT_EMPTY'; END IF; END $$;\nCREATE SCHEMA ${quoteIdentifier(stage)} AUTHORIZATION postgres;\nREVOKE ALL ON SCHEMA ${quoteIdentifier(stage)} FROM PUBLIC;\nREVOKE ALL ON SCHEMA ${quoteIdentifier(stage)} FROM ${quoteIdentifier(config.appRole)};\n`)];
   const plaintexts = [];
@@ -733,6 +900,7 @@ function assembleTarget(config, releaseSha, manifest, token, dependencies = {}) 
       chunks.push(Buffer.from(`DO $$ DECLARE c bigint; d text; BEGIN SELECT count(*),encode(digest(COALESCE(string_agg(to_jsonb(r)::text,E'\\n' ORDER BY "id"),''),'sha256'),'hex') INTO c,d FROM (SELECT ${columns} FROM ${quoteIdentifier(table)}) r; IF c<>${expected.count} OR d<>'${expected.setDigest}' THEN RAISE EXCEPTION 'ADMIN_DIGEST_MISMATCH'; END IF; END $$;\n`));
     }
     chunks.push(Buffer.from(`CREATE TABLE ${quoteIdentifier(stage)}.application_counts(n bigint NOT NULL);\nSELECT format('INSERT INTO ${quoteIdentifier(stage)}.application_counts SELECT count(*) FROM public.%I',tablename) FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('_prisma_migrations','admin_users','admin_webauthn_credentials','admin_recovery_codes','admin_sessions','admin_audit_logs','god_audit_logs','platform_provider_states','platform_provider_incidents','platform_provider_signals') ORDER BY tablename \\gexec\nDO $$ BEGIN IF EXISTS(SELECT 1 FROM public."admin_webauthn_credentials" w LEFT JOIN public."admin_users" a ON a.id=w."adminUserId" WHERE a.id IS NULL) OR EXISTS(SELECT 1 FROM public."admin_recovery_codes" r LEFT JOIN public."admin_users" a ON a.id=r."adminUserId" WHERE a.id IS NULL) OR EXISTS(SELECT 1 FROM public."admin_audit_logs" l LEFT JOIN public."admin_users" a ON a.id=l."adminUserId" WHERE a.id IS NULL) OR EXISTS(SELECT 1 FROM public."god_audit_logs" l LEFT JOIN public."admin_users" a ON a.id=l."adminUserId" WHERE a.id IS NULL) THEN RAISE EXCEPTION 'ADMIN_ORPHAN'; END IF; IF EXISTS(SELECT 1 FROM public."admin_sessions") THEN RAISE EXCEPTION 'ADMIN_SESSION_NONZERO'; END IF; IF EXISTS(SELECT 1 FROM ${quoteIdentifier(stage)}.application_counts WHERE n<>0) THEN RAISE EXCEPTION 'TARGET_APPLICATION_DATA_NONZERO'; END IF; IF (SELECT count(*) FROM public."platform_provider_states")<>1 OR EXISTS(SELECT 1 FROM public."platform_provider_states" WHERE "senderDisabled" IS NOT TRUE OR "monitorReady" IS NOT FALSE OR "activeIncidentId" IS NOT NULL) OR EXISTS(SELECT 1 FROM public."platform_provider_incidents") OR EXISTS(SELECT 1 FROM public."platform_provider_signals") THEN RAISE EXCEPTION 'PROVIDER_NOT_FAIL_CLOSED'; END IF; END $$;\nDROP SCHEMA ${quoteIdentifier(stage)} CASCADE;\nCOMMIT;\n`));
+    reattestCapturedSources(config, hostingerCapture, datahostCapture, dependencies);
     runPsql(connectionForTarget(config), Buffer.concat(chunks), { label: 'serializable admin assembly', timeout: 300000,
       maxBuffer: 1024 * 1024 }, dependencies);
   } finally { plaintexts.forEach((plaintext) => plaintext.fill(0)); }
@@ -772,11 +940,85 @@ function exactMatchingRows(connection, pattern, label, dependencies = {}) {
 
 function roleEvidence(connection, config, dependencies = {}) {
   const publicRevoked = `NOT EXISTS(SELECT 1 FROM pg_namespace n CROSS JOIN LATERAL aclexplode(COALESCE(n.nspacl,acldefault('n',n.nspowner))) a WHERE n.nspname='public' AND a.grantee=0 AND a.privilege_type IN ('CREATE','USAGE'))`;
-  const sql = `SELECT json_build_object('leastPrivilege',NOT r.rolsuper AND NOT r.rolcreatedb AND NOT r.rolcreaterole AND NOT r.rolreplication AND NOT r.rolbypassrls,'publicSchemaRevoked',${publicRevoked},'connectGrantedAfterVerification',has_database_privilege('${config.appRole}',current_database(),'CONNECT'),'pgbossProvisioned',to_regnamespace('pgboss') IS NOT NULL,'privilegeDigest',encode(digest(concat_ws('|',r.rolsuper,r.rolcreatedb,r.rolcreaterole,r.rolreplication,r.rolbypassrls,has_database_privilege('${config.appRole}',current_database(),'CONNECT'),to_regnamespace('pgboss') IS NOT NULL,${publicRevoked}),'sha256'),'hex'))::text FROM pg_roles r WHERE r.rolname='${config.appRole}';\n`;
+  const allowedFunctions = config.allowedFunctionSignatures.length === 0 ? 'ARRAY[]::text[]'
+    : `ARRAY[${config.allowedFunctionSignatures.map((signature) => `'${signature}'`).join(',')}]::text[]`;
+  const sql = `WITH RECURSIVE role_memberships(role_oid) AS (
+  SELECT oid FROM pg_roles WHERE rolname='${config.appRole}'
+  UNION SELECT m.roleid FROM pg_auth_members m JOIN role_memberships x ON m.member=x.role_oid
+), role_safety AS (
+  SELECT bool_and(NOT r.rolsuper AND NOT r.rolcreatedb AND NOT r.rolcreaterole
+    AND NOT r.rolreplication AND NOT r.rolbypassrls AND r.rolname<>'postgres') ok
+  FROM pg_roles r JOIN role_memberships m ON m.role_oid=r.oid
+), owned_objects AS (
+  SELECT datdba owner FROM pg_database UNION ALL SELECT nspowner FROM pg_namespace
+  UNION ALL SELECT relowner FROM pg_class UNION ALL SELECT proowner FROM pg_proc
+  UNION ALL SELECT typowner FROM pg_type
+), ownership AS (
+  SELECT NOT EXISTS(SELECT 1 FROM owned_objects o JOIN role_memberships m ON m.role_oid=o.owner) ok
+), exact_acl AS (
+  SELECT NOT has_database_privilege('${config.appRole}',current_database(),'CONNECT')
+    AND NOT has_database_privilege('${config.appRole}',current_database(),'CREATE')
+    AND NOT has_database_privilege('${config.appRole}',current_database(),'TEMPORARY')
+    AND ${publicRevoked}
+    AND has_schema_privilege('${config.appRole}','public','USAGE')
+    AND NOT has_schema_privilege('${config.appRole}','public','CREATE')
+    AND has_schema_privilege('${config.appRole}','pgboss','USAGE')
+    AND has_schema_privilege('${config.appRole}','pgboss','CREATE')
+    AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname IN ('public','pgboss') AND c.relkind IN ('r','p','v','m','f')
+      AND (NOT has_table_privilege('${config.appRole}',c.oid,'SELECT')
+        OR NOT has_table_privilege('${config.appRole}',c.oid,'INSERT')
+        OR NOT has_table_privilege('${config.appRole}',c.oid,'UPDATE')
+        OR NOT has_table_privilege('${config.appRole}',c.oid,'DELETE')
+        OR has_table_privilege('${config.appRole}',c.oid,'TRUNCATE')
+        OR has_table_privilege('${config.appRole}',c.oid,'REFERENCES')
+        OR has_table_privilege('${config.appRole}',c.oid,'TRIGGER')))
+    AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname IN ('public','pgboss') AND c.relkind='S'
+      AND (NOT has_sequence_privilege('${config.appRole}',c.oid,'USAGE')
+        OR NOT has_sequence_privilege('${config.appRole}',c.oid,'SELECT')
+        OR NOT has_sequence_privilege('${config.appRole}',c.oid,'UPDATE')))
+    AND NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+      WHERE n.nspname IN ('public','pgboss')
+      AND ((has_function_privilege('${config.appRole}',p.oid,'EXECUTE')
+          AND (n.nspname||'.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')') <> ALL(${allowedFunctions}))
+        OR EXISTS(SELECT 1 FROM aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
+          WHERE a.grantee=0 AND a.privilege_type='EXECUTE')))
+    AND NOT EXISTS(SELECT 1 FROM unnest(${allowedFunctions}) signature
+      WHERE to_regprocedure(signature) IS NULL
+        OR NOT has_function_privilege('${config.appRole}',to_regprocedure(signature),'EXECUTE')) ok
+), acl_digest AS (
+  SELECT encode(digest(COALESCE(string_agg(x,E'\\n' ORDER BY x),''),'sha256'),'hex') value FROM (
+    SELECT 'db.'||datname||'.'||COALESCE(datacl::text,'') x FROM pg_database WHERE datname=current_database()
+    UNION ALL SELECT 'schema.'||nspname||'.'||COALESCE(nspacl::text,'') FROM pg_namespace WHERE nspname IN ('public','pgboss')
+    UNION ALL SELECT 'class.'||n.nspname||'.'||c.relname||'.'||COALESCE(c.relacl::text,'') FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('public','pgboss')
+    UNION ALL SELECT 'proc.'||n.nspname||'.'||p.oid::text||'.'||COALESCE(p.proacl::text,'') FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('public','pgboss')
+  ) q
+) SELECT json_build_object('leastPrivilege',s.ok AND o.ok AND a.ok,
+  'publicSchemaRevoked',${publicRevoked},
+  'connectRevoked',NOT has_database_privilege('${config.appRole}',current_database(),'CONNECT'),
+  'writersBlocked',NOT has_database_privilege('${config.appRole}',current_database(),'CONNECT')
+    AND NOT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND usename='${config.appRole}'),
+  'recursiveMembershipSafe',s.ok,'noUnexpectedOwnership',o.ok,'exactAclAllowlist',a.ok,
+  'pgbossProvisioned',to_regnamespace('pgboss') IS NOT NULL,'privilegeDigest',d.value)::text
+FROM role_safety s CROSS JOIN ownership o CROSS JOIN exact_acl a CROSS JOIN acl_digest d;\n`;
   let value;
   try { value = JSON.parse(runPsql(connection, sql, { label: 'role and privilege evidence' }, dependencies).trim()); }
   catch { throw new Error('role and privilege evidence is invalid'); }
   return value;
+}
+
+function provisionApplicationAcl(config, dependencies = {}) {
+  const connection = connectionForTarget(config);
+  const functionGrants = config.allowedFunctionSignatures
+    .map((signature) => `GRANT EXECUTE ON FUNCTION ${signature} TO ${quoteIdentifier(config.appRole)};`)
+    .join('\n');
+  runPsql(connection, `REVOKE ALL ON DATABASE ${quoteIdentifier(config.targetDatabase)} FROM PUBLIC;\nREVOKE ALL ON DATABASE ${quoteIdentifier(config.targetDatabase)} FROM ${quoteIdentifier(config.appRole)};\nREVOKE ALL ON SCHEMA public FROM PUBLIC;\nREVOKE ALL ON SCHEMA public FROM ${quoteIdentifier(config.appRole)};\nGRANT USAGE ON SCHEMA public TO ${quoteIdentifier(config.appRole)};\nREVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM ${quoteIdentifier(config.appRole)};\nGRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO ${quoteIdentifier(config.appRole)};\nREVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM ${quoteIdentifier(config.appRole)};\nGRANT USAGE,SELECT,UPDATE ON ALL SEQUENCES IN SCHEMA public TO ${quoteIdentifier(config.appRole)};\nREVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA public FROM ${quoteIdentifier(config.appRole)};\nCREATE SCHEMA IF NOT EXISTS pgboss AUTHORIZATION postgres;\nREVOKE ALL ON SCHEMA pgboss FROM PUBLIC;\nREVOKE ALL ON SCHEMA pgboss FROM ${quoteIdentifier(config.appRole)};\nGRANT USAGE,CREATE ON SCHEMA pgboss TO ${quoteIdentifier(config.appRole)};\nREVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA pgboss FROM PUBLIC;\nGRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA pgboss TO ${quoteIdentifier(config.appRole)};\nREVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA pgboss FROM PUBLIC;\nGRANT USAGE,SELECT,UPDATE ON ALL SEQUENCES IN SCHEMA pgboss TO ${quoteIdentifier(config.appRole)};\nREVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA pgboss FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA pgboss FROM ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC;\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUENCES FROM PUBLIC;\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT USAGE,SELECT,UPDATE ON SEQUENCES TO ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA pgboss REVOKE ALL ON TABLES FROM PUBLIC;\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA pgboss GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA pgboss REVOKE ALL ON SEQUENCES FROM PUBLIC;\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA pgboss GRANT USAGE,SELECT,UPDATE ON SEQUENCES TO ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA pgboss REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;\n`,
+  { label: 'exact least-privilege application ACL provisioning' }, dependencies);
+  if (functionGrants.length > 0) {
+    runPsql(connection, `${functionGrants}\n`,
+      { label: 'exact application function allowlist provisioning' }, dependencies);
+  }
 }
 
 function redisEmpty(config, dependencies = {}) {
@@ -804,11 +1046,13 @@ function verifyUploadsEmpty(config) {
   return sha256(canonicalBytes({ schemaVersion: 1, pathDigest: sha256(Buffer.from(config.uploadsPath)), empty: true }));
 }
 
-function verifyTarget(config, releaseSha, manifest, predictedJournalDigest, signaturePath, dependencies = {}) {
+function verifyTarget(config, releaseSha, manifest, journalBinding, signaturePath, dependencies = {}) {
   const hostinger = verifySignedFile(modeReceiptPath('capture-hostinger')).value;
   const datahost = verifySignedFile(modeReceiptPath('capture-datahost')).value;
   const prepared = verifySignedFile(modeReceiptPath('prepare-target')).value;
   const assembled = verifySignedFile(modeReceiptPath('assemble-target')).value;
+  // Final receipt authority is live source evidence, not a stale capture receipt.
+  reattestCapturedSources(config, hostinger, datahost, dependencies);
   const runtimeSigned = verifySignedFile(RUNTIME_ACCEPTANCE_PATH);
   const runtime = validateRuntimeAcceptance(runtimeSigned.value, {
     releaseSha, targetDatabase: config.targetDatabase, envelope: true,
@@ -822,13 +1066,16 @@ function verifyTarget(config, releaseSha, manifest, predictedJournalDigest, sign
     godAuditLogs: rowEvidence(connection, 'god_audit_logs', dependencies),
   };
   const sourceHostinger = {
-    identity: 'hostinger-existing-postgresql16-v1', releaseSha, schemaDigest: hostinger.schemaDigest,
+    identity: 'hostinger-existing-postgresql16-v1', clusterIdentityDigest: hostinger.clusterIdentityDigest,
+    releaseSha, schemaDigest: hostinger.schemaDigest, freezeEvidenceDigest: hostinger.freezeEvidenceDigest,
     adminUsers: hostinger.evidence.admin_users, webauthn: hostinger.evidence.admin_webauthn_credentials,
     recoveryCodes: hostinger.evidence.admin_recovery_codes, adminAuditLogs: hostinger.evidence.admin_audit_logs,
     godAuditLogs: hostinger.evidence.god_audit_logs,
   };
-  const datahostParity = { identity: 'datahost-rollback-postgresql16-v1', releaseSha,
-    schemaDigest: datahost.schemaDigest, adminUsers: datahost.evidence.admin_users,
+  const datahostParity = { identity: 'datahost-rollback-postgresql16-v1',
+    clusterIdentityDigest: datahost.clusterIdentityDigest, releaseSha,
+    schemaDigest: datahost.schemaDigest, freezeEvidenceDigest: datahost.freezeEvidenceDigest,
+    adminUsers: datahost.evidence.admin_users,
     webauthn: datahost.evidence.admin_webauthn_credentials };
   invariant(JSON.stringify(assembled.evidence.admin_users) === JSON.stringify(sourceHostinger.adminUsers),
     'assembled admin evidence changed');
@@ -843,7 +1090,7 @@ function verifyTarget(config, releaseSha, manifest, predictedJournalDigest, sign
     adminAuditLogs: queryScalar(connection, `SELECT count(*) FROM "admin_audit_logs" l LEFT JOIN "admin_users" a ON a.id=l."adminUserId" WHERE a.id IS NULL;`, 'admin-audit orphan evidence', dependencies),
     godAuditLogs: queryScalar(connection, `SELECT count(*) FROM "god_audit_logs" l LEFT JOIN "admin_users" a ON a.id=l."adminUserId" WHERE a.id IS NULL;`, 'god-audit orphan evidence', dependencies),
   };
-  const providerRaw = runPsql(connection, `SELECT json_build_object('transferRows',0,'stateRows',(SELECT count(*) FROM "platform_provider_states"),'senderDisabled',COALESCE((SELECT bool_and("senderDisabled") FROM "platform_provider_states"),false),'monitorReady',COALESCE((SELECT bool_or("monitorReady") FROM "platform_provider_states"),true),'activeIncidentRows',(SELECT count(*) FROM "platform_provider_states" WHERE "activeIncidentId" IS NOT NULL),'incidentRows',(SELECT count(*) FROM "platform_provider_incidents"),'signalRows',(SELECT count(*) FROM "platform_provider_signals"),'sendgridEnabled',false,'sendgridWebhookEnabled',false)::text;\n`,
+  const providerRaw = runPsql(connection, `SELECT json_build_object('transferRows',0,'stateRows',(SELECT count(*) FROM "platform_provider_states"),'senderDisabled',COALESCE((SELECT bool_and("senderDisabled") FROM "platform_provider_states"),false),'monitorReady',COALESCE((SELECT bool_or("monitorReady") FROM "platform_provider_states"),true),'activeIncidentRows',(SELECT count(*) FROM "platform_provider_states" WHERE "activeIncidentId" IS NOT NULL),'incidentRows',(SELECT count(*) FROM "platform_provider_incidents"),'signalRows',(SELECT count(*) FROM "platform_provider_signals"))::text;\n`,
     { label: 'fresh provider evidence' }, dependencies).trim();
   let provider; try { provider = JSON.parse(providerRaw); } catch { throw new Error('fresh provider evidence is invalid'); }
   const zeros = {
@@ -865,9 +1112,9 @@ function verifyTarget(config, releaseSha, manifest, predictedJournalDigest, sign
   for (const value of Object.values(zeros)) invariant(value === 0, 'zero-data evidence is nonzero before CONNECT grant');
   invariant(provider.transferRows === 0 && provider.stateRows === 1 && provider.senderDisabled === true
     && provider.monitorReady === false && provider.activeIncidentRows === 0 && provider.incidentRows === 0
-    && provider.signalRows === 0 && provider.sendgridEnabled === false && provider.sendgridWebhookEnabled === false,
-  'provider state is not fail closed before CONNECT grant');
-  invariant(pgbossRunnable === 0 && redisIsEmpty, 'queue state is not empty before CONNECT grant');
+    && provider.signalRows === 0,
+  'provider state is not fail closed before final receipt');
+  invariant(pgbossRunnable === 0 && redisIsEmpty, 'queue state is not empty before final receipt');
   invariant(ledger.failedRows === 0 && ledger.rolledBackRows === 0 && ledger.duplicateRows === 0
     && ledger.extraRows === 0 && ledger.missingRows === 0, 'migration ledger is invalid before CONNECT grant');
   invariant(JSON.stringify(tables.adminUsers) === JSON.stringify(sourceHostinger.adminUsers)
@@ -875,21 +1122,34 @@ function verifyTarget(config, releaseSha, manifest, predictedJournalDigest, sign
     && JSON.stringify(tables.recoveryCodes) === JSON.stringify(sourceHostinger.recoveryCodes)
     && JSON.stringify(tables.adminAuditLogs) === JSON.stringify(sourceHostinger.adminAuditLogs)
     && JSON.stringify(tables.godAuditLogs) === JSON.stringify(sourceHostinger.godAuditLogs),
-  'target admin evidence changed before CONNECT grant');
+  'target admin evidence changed before final receipt');
   const connectBefore = queryScalar(connection,
     `SELECT has_database_privilege('${config.appRole}',current_database(),'CONNECT')::int;`,
     'pre-verification CONNECT evidence', dependencies);
   invariant(connectBefore === 0, 'application CONNECT was granted before verification completed');
-  grantApplicationConnect(config, dependencies);
   const rolesRaw = roleEvidence(connection, config, dependencies);
   const roles = { applicationRole: config.appRole, ownerRole: 'postgres', ...rolesRaw };
+  invariant(Object.values(rolesRaw).every((value) => typeof value === 'string' ? HEX64.test(value) : value === true),
+    'recursive role, ownership or exact ACL evidence is unsafe');
+  const writerRaw = runPsql(connection, `SELECT json_build_object('appConnect',has_database_privilege('${config.appRole}',current_database(),'CONNECT'),'activeWriterSessions',(SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND usename='${config.appRole}'))::text;\n`,
+    { label: 'target writer-block evidence' }, dependencies).trim();
+  let writerEvidence;
+  try { writerEvidence = JSON.parse(writerRaw); } catch { throw new Error('target writer-block evidence is invalid'); }
+  const writersBlocked = writerEvidence.appConnect === false && writerEvidence.activeWriterSessions === 0;
+  invariant(writersBlocked,
+    'target writers are not blocked before final receipt');
+  reattestCapturedSources(config, hostinger, datahost, dependencies);
   const receipt = {
     schemaVersion: 1, kind: RECEIPT_KIND, releaseSha, mode: 'verify-target', completedAt: utcNow(),
     source: { hostinger: sourceHostinger, datahostParity },
-    target: { identity: 'hostinger-fresh-postgresql16-v1', databaseName: config.targetDatabase },
+    target: { identity: 'hostinger-fresh-postgresql16-v1',
+      clusterIdentityDigest: clusterIdentityDigest(connection, dependencies), databaseName: config.targetDatabase },
     migration: { manifestDigest: manifest.digest, ...ledger,
       secondDeploySchemaDigest: prepared.migration.secondDeploySchemaDigest,
-      secondDeployLedgerDigest: prepared.migration.secondDeployLedgerDigest },
+      secondDeployLedgerDigest: prepared.migration.secondDeployLedgerDigest,
+      backendImageId: prepared.migration.backendImageId,
+      backendImageDigest: prepared.migration.backendImageDigest,
+      daemonDigest: prepared.migration.daemonDigest },
     database: { digest: sha256(canonicalBytes({ schemaVersion: 1, tables, provider, zeros })) },
     schema: { digest: currentSchema },
     extensions: { digest: sha256(canonicalBytes({ schemaVersion: 1, required: extensions })), required: extensions },
@@ -902,22 +1162,17 @@ function verifyTarget(config, releaseSha, manifest, predictedJournalDigest, sign
     zeros,
     queues: { bullRunnable: redisIsEmpty ? 0 : 1, pgbossRunnable, redisEmpty: redisIsEmpty },
     uploads: { empty: true, policyDigest: uploadsPolicyDigest },
-    journal: { cleanupStatus: 'VERIFIED', pendingObjects: 0, journalDigest: predictedJournalDigest },
+    journal: { phase: 'verified', cleanupStatus: 'VERIFIED', pendingObjects: 0, ...journalBinding },
     runtime,
-    firstTargetWrite: { state: 'NO_APPLICATION_WRITE', dnsOnlyRollbackAllowed: true,
-      evidenceDigest: sha256(canonicalBytes({ schemaVersion: 1, applicationWriteObserved: false })) },
+    firstTargetWrite: { state: writersBlocked ? 'WRITERS_BLOCKED' : 'UNSAFE', appConnect: writerEvidence.appConnect,
+      activeWriterSessions: writerEvidence.activeWriterSessions, dnsOnlyRollbackAllowed: writersBlocked,
+      evidenceDigest: sha256(canonicalBytes({ schemaVersion: 1, ...writerEvidence })) },
     artifacts: [...hostinger.artifacts, { kind: 'runtime-acceptance', path: RUNTIME_ACCEPTANCE_PATH,
-      sha256: sha256(runtimeSigned.bytes), bytes: runtimeSigned.bytes.length }],
+      sha256: sha256(runtimeSigned.bytes), bytes: runtimeSigned.bytes.length },
+    { kind: 'verified-journal', ...journalBinding }],
     signing: { principal: SIGNING_PRINCIPAL, namespace: SIGNING_NAMESPACE, signaturePath },
   };
-  validateReceipt({ receiptBytes: canonicalBytes(receipt), expectedSha: releaseSha, readArtifact: (file, options) => readSecureFile(file, { ...options, expectedUid: 0 }) });
   return receipt;
-}
-
-function grantApplicationConnect(config, dependencies = {}) {
-  const connection = connectionForTarget(config);
-  runPsql(connection, `REVOKE ALL ON SCHEMA public FROM PUBLIC;\nGRANT USAGE ON SCHEMA public TO ${quoteIdentifier(config.appRole)};\nGRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO ${quoteIdentifier(config.appRole)};\nGRANT USAGE,SELECT,UPDATE ON ALL SEQUENCES IN SCHEMA public TO ${quoteIdentifier(config.appRole)};\nGRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE,SELECT,UPDATE ON SEQUENCES TO ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO ${quoteIdentifier(config.appRole)};\nCREATE SCHEMA IF NOT EXISTS pgboss AUTHORIZATION postgres;\nGRANT USAGE,CREATE ON SCHEMA pgboss TO ${quoteIdentifier(config.appRole)};\nGRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA pgboss TO ${quoteIdentifier(config.appRole)};\nGRANT USAGE,SELECT,UPDATE ON ALL SEQUENCES IN SCHEMA pgboss TO ${quoteIdentifier(config.appRole)};\nGRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pgboss TO ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES IN SCHEMA pgboss GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES IN SCHEMA pgboss GRANT USAGE,SELECT,UPDATE ON SEQUENCES TO ${quoteIdentifier(config.appRole)};\nALTER DEFAULT PRIVILEGES IN SCHEMA pgboss GRANT EXECUTE ON FUNCTIONS TO ${quoteIdentifier(config.appRole)};\nGRANT CONNECT ON DATABASE ${quoteIdentifier(config.targetDatabase)} TO ${quoteIdentifier(config.appRole)};\n`,
-  { label: 'least-privilege application grants' }, dependencies);
 }
 
 function controlArguments(argv) {
@@ -945,23 +1200,48 @@ function journalOwnedObjects(mode, config, token) {
   if (mode === 'prepare-target') return [`database:${config.targetDatabase}`, ...receiptFiles];
   if (mode === 'assemble-target') return [`schema:cutover_stage_${token.slice(0, 16)}`,
     `admintarget:${config.targetDatabase}`, ...receiptFiles];
-  if (mode === 'verify-target') return [`role:${config.appRole}`, ...receiptFiles];
+  if (mode === 'verify-target') return receiptFiles;
   return receiptFiles;
 }
 
-function journalPathFor(mode) { return path.join(STATE_ROOT, `${String(MODES.indexOf(mode) + 1).padStart(2, '0')}-${mode}.journal.json`); }
+function journalPathFor(mode, token) {
+  invariant(MODES.includes(mode) && HEX64.test(token || ''), 'journal path binding is invalid');
+  return path.join(STATE_ROOT,
+    `${String(MODES.indexOf(mode) + 1).padStart(2, '0')}-${mode}.${sha256(Buffer.from(token))}.journal.json`);
+}
+
+function removeExactOwnedFile(file, { expectedUid = 0 } = {}) {
+  invariant(path.isAbsolute(file) && path.normalize(file) === file && path.dirname(file) === STATE_ROOT
+    || path.isAbsolute(file) && path.normalize(file) === file,
+  'journal-owned file path is invalid');
+  assertSafeAncestors(file);
+  if (!fs.existsSync(file)) return false;
+  const stat = fs.lstatSync(file);
+  invariant(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1
+    && stat.uid === expectedUid && (stat.mode & 0o777) === 0o600,
+  'journal-owned file was replaced by a foreign object');
+  const descriptor = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    const opened = fs.fstatSync(descriptor);
+    invariant(opened.dev === stat.dev && opened.ino === stat.ino && opened.nlink === 1,
+      'journal-owned file changed while opening');
+  } finally { fs.closeSync(descriptor); }
+  fs.unlinkSync(file);
+  const parentDescriptor = fs.openSync(path.dirname(file), fs.constants.O_RDONLY);
+  try { fs.fsyncSync(parentDescriptor); } finally { fs.closeSync(parentDescriptor); }
+  return true;
+}
 
 function recoverJournal(journal, journalPath, config, dependencies = {}) {
-  invariant(journal.cleanupStatus === 'PENDING', 'completed journal cannot be replayed');
+  if (journal.phase === 'recovered' && journal.cleanupStatus === 'VERIFIED') {
+    throw new Error('prior action recovery is already terminal; obtain a fresh plan and approval token');
+  }
   for (const object of journal.ownedObjects) {
     const separator = object.indexOf(':');
     const type = object.slice(0, separator); const value = object.slice(separator + 1);
     if (type === 'file') {
       invariant(path.dirname(value) === STATE_ROOT, 'journal file escaped the fixed state root');
-      if (fs.existsSync(value)) {
-        readSecureFile(value, { expectedUid: 0, maxBytes: MAX_ARTIFACT_BYTES });
-        fs.unlinkSync(value);
-      }
+      removeExactOwnedFile(value, { expectedUid: dependencies.expectedUid ?? 0 });
     } else if (type === 'database') {
       assertTargetDatabase(value, config.sourceDatabaseNames);
       const admin = connectionForTarget(config, config.target.adminDatabase);
@@ -981,8 +1261,9 @@ function recoverJournal(journal, journalPath, config, dependencies = {}) {
         { label: 'journal-owned application grant recovery' }, dependencies);
     } else throw new Error('journal contains an unknown owned-object type');
   }
-  const cleaned = { ...journal, phase: 'cleaned', cleanupStatus: 'VERIFIED' };
-  replaceDurable(journalPath, canonicalBytes(cleaned), { expectedUid: 0 });
+  const cleaned = markJournalRecovered(journal);
+  replaceDurable(journalPath, canonicalBytes(cleaned), { expectedUid: dependencies.expectedUid ?? 0 });
+  readJournal(journalPath, { expectedUid: dependencies.expectedUid ?? 0 });
   throw new Error('prior interrupted action was recovered; obtain a fresh plan and approval token');
 }
 
@@ -995,20 +1276,27 @@ function publishReceipt(mode, receipt, dependencies = {}) {
   return { file, bytes, digest: sha256(bytes) };
 }
 
-async function executeControlMode({ mode, config, releaseSha, manifest, token, predictedJournalDigest, dependencies = {} }) {
+async function executeControlMode({ mode, config, releaseSha, manifest, token, journalBinding, dependencies = {} }) {
   if (mode === 'capture-hostinger' || mode === 'capture-datahost') return captureSource(mode, config, releaseSha, manifest, dependencies);
   if (mode === 'prepare-target') return prepareTarget(config, releaseSha, manifest, dependencies);
   if (mode === 'assemble-target') return assembleTarget(config, releaseSha, manifest, token, dependencies);
   if (mode === 'verify-target') {
     const signaturePath = `${modeReceiptPath(mode)}.sig`;
-    return verifyTarget(config, releaseSha, manifest, predictedJournalDigest, signaturePath, dependencies);
+    return verifyTarget(config, releaseSha, manifest, journalBinding, signaturePath, dependencies);
   }
   invariant(mode === 'prepare-reverse-rollback', 'control mode is not implemented');
+  throw new Error('NOT_IMPLEMENTED: reverse rollback requires a separately reviewed fresh-destination preflight');
+}
+
+function actionAuthorityBindings(config, dependencies = {}) {
+  const configBytes = readSecureFile(CONFIG_PATH,
+    { expectedUid: dependencies.expectedUid ?? 0, maxBytes: 64 * 1024 });
+  const parsed = parseCanonicalJson(configBytes, 'cutover configuration', 64 * 1024);
+  invariant(JSON.stringify(parsed) === JSON.stringify(config), 'canonical cutover configuration changed');
   return {
-    schemaVersion: 1, kind: 'neryth-admin-control-plane-cutover-mode-receipt', mode,
-    releaseSha, targetDatabase: config.targetDatabase, migrationManifestDigest: manifest.digest,
-    completedAt: utcNow(), reverseTransferRequired: true, destinationMustBeFresh: true,
-    datahostRowsImported: 0, providerRowsImported: 0, firstTargetWrite: false,
+    configDigest: sha256(configBytes),
+    ...recipientBinding(config.encryptionRecipientPath, dependencies),
+    clusterIdentities: measuredClusterIdentities(config, dependencies),
   };
 }
 
@@ -1019,6 +1307,7 @@ async function runControl(argv, dependencies = {}) {
   assertCleanRepositoryEvidence(repositoryEvidence(ROOT, dependencies), parsed.expectedSha);
   const manifest = buildMigrationManifest(ROOT, parsed.expectedSha);
   const config = readControlConfig();
+  const authority = actionAuthorityBindings(config, dependencies);
   if (parsed.target !== null) invariant(parsed.target === config.targetDatabase, 'target does not match the pinned configuration');
   const stateStat = fs.lstatSync(STATE_ROOT);
   invariant(stateStat.isDirectory() && !stateStat.isSymbolicLink() && stateStat.uid === 0
@@ -1034,11 +1323,16 @@ async function runControl(argv, dependencies = {}) {
     const partialBytes = readSecureFile(planFile, { expectedUid: 0, maxBytes: 128 * 1024 });
     const partialPlan = parseCanonicalJson(partialBytes, 'partial action plan', 128 * 1024);
     invariant(hasExactKeys(partialPlan, ['schemaVersion', 'kind', 'mode', 'releaseSha', 'migrationManifestDigest',
-      'targetDatabase', 'inputDigest', 'nonce']) && partialPlan.schemaVersion === 1
+      'targetDatabase', 'inputDigest', 'configDigest', 'recipientFingerprint', 'recipientDigest',
+      'clusterIdentities', 'nonce']) && partialPlan.schemaVersion === 1
       && partialPlan.kind === 'neryth-admin-control-plane-cutover-plan'
       && partialPlan.mode === parsed.mode && partialPlan.releaseSha === parsed.expectedSha
       && partialPlan.migrationManifestDigest === manifest.digest
-      && partialPlan.targetDatabase === config.targetDatabase && partialPlan.inputDigest === inputDigest,
+      && partialPlan.targetDatabase === config.targetDatabase && partialPlan.inputDigest === inputDigest
+      && partialPlan.configDigest === authority.configDigest
+      && partialPlan.recipientFingerprint === authority.recipientFingerprint
+      && partialPlan.recipientDigest === authority.recipientDigest
+      && JSON.stringify(partialPlan.clusterIdentities) === JSON.stringify(authority.clusterIdentities),
     'unsigned plan collision does not belong to the exact current action');
     makePlan(partialPlan);
     fs.unlinkSync(planFile);
@@ -1049,18 +1343,23 @@ async function runControl(argv, dependencies = {}) {
   if (fs.existsSync(planFile)) {
     plan = verifySignedFile(planFile).value;
     invariant(hasExactKeys(plan, ['schemaVersion', 'kind', 'mode', 'releaseSha', 'migrationManifestDigest',
-      'targetDatabase', 'inputDigest', 'nonce']), 'signed action plan has extra, missing or reordered keys');
+      'targetDatabase', 'inputDigest', 'configDigest', 'recipientFingerprint', 'recipientDigest',
+      'clusterIdentities', 'nonce']), 'signed action plan has extra, missing or reordered keys');
     invariant(plan.schemaVersion === 1 && plan.kind === 'neryth-admin-control-plane-cutover-plan',
       'signed action plan schema is invalid');
     makePlan(plan);
     invariant(plan.mode === parsed.mode && plan.releaseSha === parsed.expectedSha
       && plan.migrationManifestDigest === manifest.digest && plan.targetDatabase === config.targetDatabase
-      && plan.inputDigest === inputDigest, 'signed action plan no longer matches current inputs');
+      && plan.inputDigest === inputDigest && plan.configDigest === authority.configDigest
+      && plan.recipientFingerprint === authority.recipientFingerprint
+      && plan.recipientDigest === authority.recipientDigest
+      && JSON.stringify(plan.clusterIdentities) === JSON.stringify(authority.clusterIdentities),
+    'signed action plan no longer matches current authority inputs');
   } else {
     invariant(parsed.applyToken === null, 'apply requires a previously signed read-only plan');
     plan = makePlan({ mode: parsed.mode, releaseSha: parsed.expectedSha,
       migrationManifestDigest: manifest.digest, targetDatabase: config.targetDatabase,
-      inputDigest, nonce: crypto.randomBytes(32).toString('hex') });
+      inputDigest, ...authority, nonce: crypto.randomBytes(32).toString('hex') });
     try {
       writeExclusiveDurable(planFile, canonicalBytes(plan), { expectedUid: 0 });
       signFile(planFile, dependencies);
@@ -1078,25 +1377,48 @@ async function runControl(argv, dependencies = {}) {
     return 0;
   }
   invariant(crypto.timingSafeEqual(Buffer.from(parsed.applyToken), Buffer.from(token)), 'approval token does not match the exact current plan');
-  const journalPath = journalPathFor(parsed.mode);
+  const journalPath = journalPathFor(parsed.mode, token);
   if (fs.existsSync(journalPath)) recoverJournal(readJournal(journalPath, { expectedUid: 0 }), journalPath, config, dependencies);
   const journal = newJournal({ mode: parsed.mode, releaseSha: parsed.expectedSha,
     approvalTokenHash: sha256(Buffer.from(token)), ownedObjects: journalOwnedObjects(parsed.mode, config, token) });
   writeExclusiveDurable(journalPath, canonicalBytes(journal), { expectedUid: 0 });
   // Action-time revalidation occurs after the durable intent and immediately before mutation.
-  assertCleanRepositoryEvidence(repositoryEvidence(ROOT, dependencies), parsed.expectedSha);
-  invariant(buildMigrationManifest(ROOT, parsed.expectedSha).digest === manifest.digest
-    && sha256(canonicalBytes(readControlConfig())) === sha256(canonicalBytes(config)),
-  'action-time source, migration manifest or configuration changed');
-  const finalJournal = { ...journal, phase: 'cleaned', cleanupStatus: 'VERIFIED' };
-  const predictedJournalDigest = sha256(canonicalBytes(finalJournal));
+  verifyRepositoryBinding({ root: ROOT, expectedSha: parsed.expectedSha,
+    expectedManifestDigest: manifest.digest, dependencies });
+  const currentConfig = readControlConfig();
+  const currentAuthority = actionAuthorityBindings(currentConfig, dependencies);
+  invariant(JSON.stringify(currentConfig) === JSON.stringify(config)
+    && currentAuthority.configDigest === plan.configDigest
+    && currentAuthority.recipientFingerprint === plan.recipientFingerprint
+    && currentAuthority.recipientDigest === plan.recipientDigest
+    && JSON.stringify(currentAuthority.clusterIdentities) === JSON.stringify(plan.clusterIdentities),
+  'action-time configuration, recipient or measured cluster identity changed');
+  const mutatingJournal = { ...journal, phase: 'mutating' };
+  replaceDurable(journalPath, canonicalBytes(mutatingJournal), { expectedUid: 0 });
+  const finalJournal = markJournalVerified(mutatingJournal);
+  const finalJournalBytes = canonicalBytes(finalJournal);
+  const journalBinding = { path: journalPath, sha256: sha256(finalJournalBytes), bytes: finalJournalBytes.length };
   const receipt = await executeControlMode({ mode: parsed.mode, config, releaseSha: parsed.expectedSha,
-    manifest, token, predictedJournalDigest, dependencies });
+    manifest, token, journalBinding, dependencies });
+  const postConfig = readControlConfig();
+  const postAuthority = actionAuthorityBindings(postConfig, dependencies);
+  invariant(JSON.stringify(postConfig) === JSON.stringify(config)
+    && postAuthority.configDigest === plan.configDigest
+    && postAuthority.recipientFingerprint === plan.recipientFingerprint
+    && postAuthority.recipientDigest === plan.recipientDigest
+    && JSON.stringify(postAuthority.clusterIdentities) === JSON.stringify(plan.clusterIdentities),
+  'configuration, recipient or measured cluster identity changed during action');
+  replaceDurable(journalPath, finalJournalBytes, { expectedUid: 0 });
+  const durableJournal = readSecureFile(journalPath, { expectedUid: 0, maxBytes: 128 * 1024 });
+  invariant(durableJournal.equals(finalJournalBytes), 'verified journal changed before receipt publication');
+  if (parsed.mode === 'verify-target') {
+    validateReceipt({ receiptBytes: canonicalBytes(receipt), expectedSha: parsed.expectedSha,
+      readArtifact: (file, options) => readSecureFile(file, { ...options, expectedUid: 0 }) });
+  }
   const published = publishReceipt(parsed.mode, receipt, dependencies);
   const nextWorkflow = advanceWorkflow(workflow, parsed.mode, published.digest);
   if (fs.existsSync(workflowPath())) replaceDurable(workflowPath(), canonicalBytes(nextWorkflow), { expectedUid: 0 });
   else writeExclusiveDurable(workflowPath(), canonicalBytes(nextWorkflow), { expectedUid: 0 });
-  replaceDurable(journalPath, canonicalBytes(finalJournal), { expectedUid: 0 });
   process.stdout.write(`ADMIN_CONTROL_PLANE_CUTOVER mode=${parsed.mode} status=PASS sha=${parsed.expectedSha}\n`);
   return 0;
 }
@@ -1116,7 +1438,7 @@ function rejectSensitiveContent(value, location = '$') {
       rejectSensitiveContent(child, `${location}.${key}`);
     }
   } else if (typeof value === 'string') {
-    invariant(!/@|postgres(?:ql)?:\/\/|-----BEGIN |\bsk-[A-Za-z0-9_-]+|[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/.test(value),
+    invariant(!/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b|postgres(?:ql)?:\/\/|-----BEGIN |\bsk-[A-Za-z0-9_-]+|[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/i.test(value),
       `sensitive value is forbidden at ${location}`);
   }
 }
@@ -1146,6 +1468,13 @@ function validateRuntimeAcceptance(value, { releaseSha, targetDatabase, nowMs = 
     runtime = value.runtime;
   }
   invariant(hasExactKeys(runtime, RUNTIME_KEYS), 'runtime acceptance must have exact keys');
+  invariant(hasExactKeys(runtime.provenance,
+    ['backendImageId', 'backendImageDigest', 'daemonDigest', 'environmentDigest'])
+    && IMAGE_ID.test(runtime.provenance.backendImageId)
+    && IMAGE_DIGEST.test(runtime.provenance.backendImageDigest)
+    && HEX64.test(runtime.provenance.daemonDigest)
+    && HEX64.test(runtime.provenance.environmentDigest),
+  'runtime environment/image provenance is invalid');
   invariant(hasExactKeys(runtime.ai, ['provider', 'chatModel', 'embeddingModel', 'embeddingDimensions', 'autoRechargeEnabled', 'evidenceDigest'])
     && runtime.ai.provider === 'openai' && runtime.ai.chatModel === 'gpt-4o-mini'
     && runtime.ai.embeddingModel === 'text-embedding-3-small' && runtime.ai.embeddingDimensions === 1536
@@ -1183,7 +1512,9 @@ function validateReceipt({ receiptBytes, expectedSha, nowMs = Date.now(), readAr
   invariant(hasExactKeys(receipt.source.hostinger, HOSTINGER_KEYS), 'Hostinger source evidence must have exact keys');
   invariant(hasExactKeys(receipt.source.datahostParity, DATAHOST_KEYS), 'DataHost parity evidence must have exact keys');
   for (const source of [receipt.source.hostinger, receipt.source.datahostParity]) {
-    invariant(SAFE_IDENTITY.test(source.identity) && source.releaseSha === expectedSha && HEX64.test(source.schemaDigest),
+    invariant(SAFE_IDENTITY.test(source.identity) && HEX64.test(source.clusterIdentityDigest)
+      && source.releaseSha === expectedSha && HEX64.test(source.schemaDigest)
+      && HEX64.test(source.freezeEvidenceDigest),
       'source identity, SHA or schema digest is invalid');
     assertEvidence(source.adminUsers, 'source admin users');
     assertEvidence(source.webauthn, 'source WebAuthn');
@@ -1193,7 +1524,8 @@ function validateReceipt({ receiptBytes, expectedSha, nowMs = Date.now(), readAr
     && JSON.stringify(receipt.source.hostinger.webauthn) === JSON.stringify(receipt.source.datahostParity.webauthn),
   'DataHost final admin identity/WebAuthn parity does not match Hostinger');
 
-  invariant(hasExactKeys(receipt.target, TARGET_KEYS) && receipt.target.identity === 'hostinger-fresh-postgresql16-v1',
+  invariant(hasExactKeys(receipt.target, TARGET_KEYS) && receipt.target.identity === 'hostinger-fresh-postgresql16-v1'
+    && HEX64.test(receipt.target.clusterIdentityDigest),
     'target identity is invalid');
   assertTargetDatabase(receipt.target.databaseName);
   invariant(hasExactKeys(receipt.migration, MIGRATION_KEYS), 'migration evidence must have exact keys');
@@ -1205,6 +1537,9 @@ function validateReceipt({ receiptBytes, expectedSha, nowMs = Date.now(), readAr
   }
   invariant(receipt.migration.secondDeployLedgerDigest === receipt.migration.ledgerDigest,
     'second migration deploy ledger digest changed');
+  invariant(IMAGE_ID.test(receipt.migration.backendImageId)
+    && IMAGE_DIGEST.test(receipt.migration.backendImageDigest)
+    && HEX64.test(receipt.migration.daemonDigest), 'immutable migration runtime evidence is invalid');
   invariant(hasExactKeys(receipt.database, ['digest']) && HEX64.test(receipt.database.digest), 'database digest is invalid');
   invariant(hasExactKeys(receipt.schema, ['digest']) && HEX64.test(receipt.schema.digest)
     && receipt.migration.secondDeploySchemaDigest === receipt.schema.digest,
@@ -1228,14 +1563,15 @@ function validateReceipt({ receiptBytes, expectedSha, nowMs = Date.now(), readAr
   assertZeroMap(receipt.orphans, ORPHAN_KEYS, 'orphan evidence');
   invariant(hasExactKeys(receipt.roles, ROLE_KEYS) && /^[a-z_][a-z0-9_]{0,62}$/.test(receipt.roles.applicationRole)
     && receipt.roles.ownerRole === 'postgres' && receipt.roles.leastPrivilege === true
-    && receipt.roles.publicSchemaRevoked === true && receipt.roles.connectGrantedAfterVerification === true
+    && receipt.roles.publicSchemaRevoked === true && receipt.roles.connectRevoked === true
+    && receipt.roles.writersBlocked === true && receipt.roles.recursiveMembershipSafe === true
+    && receipt.roles.noUnexpectedOwnership === true && receipt.roles.exactAclAllowlist === true
     && receipt.roles.pgbossProvisioned === true && HEX64.test(receipt.roles.privilegeDigest),
   'application role, privilege, CONNECT timing or pgboss evidence is invalid');
   invariant(hasExactKeys(receipt.provider, PROVIDER_KEYS) && receipt.provider.transferRows === 0
     && receipt.provider.stateRows === 1 && receipt.provider.senderDisabled === true
     && receipt.provider.monitorReady === false && receipt.provider.activeIncidentRows === 0
-    && receipt.provider.incidentRows === 0 && receipt.provider.signalRows === 0
-    && receipt.provider.sendgridEnabled === false && receipt.provider.sendgridWebhookEnabled === false,
+    && receipt.provider.incidentRows === 0 && receipt.provider.signalRows === 0,
   'fresh provider fail-closed evidence is invalid');
   assertZeroMap(receipt.zeros, ZERO_KEYS, 'zero-data evidence');
   invariant(hasExactKeys(receipt.queues, QUEUE_KEYS) && receipt.queues.bullRunnable === 0
@@ -1243,12 +1579,21 @@ function validateReceipt({ receiptBytes, expectedSha, nowMs = Date.now(), readAr
   'queue or Redis empty evidence is invalid');
   invariant(hasExactKeys(receipt.uploads, UPLOAD_KEYS) && receipt.uploads.empty === true
     && HEX64.test(receipt.uploads.policyDigest), 'upload empty-policy evidence is invalid');
-  invariant(hasExactKeys(receipt.journal, JOURNAL_KEYS) && receipt.journal.cleanupStatus === 'VERIFIED'
-    && receipt.journal.pendingObjects === 0 && HEX64.test(receipt.journal.journalDigest),
+  invariant(hasExactKeys(receipt.journal, JOURNAL_KEYS) && receipt.journal.phase === 'verified'
+    && receipt.journal.cleanupStatus === 'VERIFIED' && receipt.journal.pendingObjects === 0
+    && path.isAbsolute(receipt.journal.path) && path.dirname(receipt.journal.path) === STATE_ROOT
+    && HEX64.test(receipt.journal.sha256) && Number.isSafeInteger(receipt.journal.bytes)
+    && receipt.journal.bytes > 0 && receipt.journal.bytes <= 128 * 1024,
   'journal cleanup evidence is invalid');
   validateRuntimeAcceptance(receipt.runtime, { releaseSha: expectedSha, targetDatabase: receipt.target.databaseName, nowMs });
+  invariant(receipt.runtime.provenance.backendImageId === receipt.migration.backendImageId
+    && receipt.runtime.provenance.backendImageDigest === receipt.migration.backendImageDigest
+    && receipt.runtime.provenance.daemonDigest === receipt.migration.daemonDigest,
+  'runtime environment/image does not match immutable migration authority');
   invariant(hasExactKeys(receipt.firstTargetWrite, FIRST_WRITE_KEYS)
-    && receipt.firstTargetWrite.state === 'NO_APPLICATION_WRITE'
+    && receipt.firstTargetWrite.state === 'WRITERS_BLOCKED'
+    && receipt.firstTargetWrite.appConnect === false
+    && receipt.firstTargetWrite.activeWriterSessions === 0
     && receipt.firstTargetWrite.dnsOnlyRollbackAllowed === true
     && HEX64.test(receipt.firstTargetWrite.evidenceDigest),
   'first application write or DNS rollback boundary is unsafe');
@@ -1256,6 +1601,7 @@ function validateReceipt({ receiptBytes, expectedSha, nowMs = Date.now(), readAr
   invariant(Array.isArray(receipt.artifacts), 'receipt artifacts must be an array');
   const seenPaths = new Set();
   let runtimeArtifactMatched = false;
+  let journalArtifactMatched = false;
   for (const artifact of receipt.artifacts) {
     invariant(hasExactKeys(artifact, ARTIFACT_KEYS) && /^[a-z][a-z0-9-]{2,63}$/.test(artifact.kind)
       && path.isAbsolute(artifact.path) && path.normalize(artifact.path) === artifact.path
@@ -1274,9 +1620,18 @@ function validateReceipt({ receiptBytes, expectedSha, nowMs = Date.now(), readAr
       invariant(JSON.stringify(runtime) === JSON.stringify(receipt.runtime),
         'runtime acceptance artifact does not match receipt evidence');
       runtimeArtifactMatched = true;
+    } else if (artifact.kind === 'verified-journal') {
+      invariant(artifact.path === receipt.journal.path && artifact.sha256 === receipt.journal.sha256
+        && artifact.bytes === receipt.journal.bytes, 'verified journal artifact binding changed');
+      const journal = parseCanonicalJson(bytes, 'verified journal artifact', 128 * 1024);
+      invariant(journal.phase === 'verified' && journal.cleanupStatus === 'VERIFIED'
+        && journal.mode === 'verify-target' && journal.releaseSha === expectedSha,
+      'verified journal artifact is pending or belongs to another action');
+      journalArtifactMatched = true;
     }
   }
   invariant(runtimeArtifactMatched, 'runtime acceptance artifact is missing');
+  invariant(journalArtifactMatched, 'verified journal artifact is missing');
   invariant(hasExactKeys(receipt.signing, SIGNING_KEYS)
     && receipt.signing.principal === SIGNING_PRINCIPAL
     && receipt.signing.namespace === SIGNING_NAMESPACE
@@ -1321,7 +1676,10 @@ function verifyReceiptFiles({ receiptPath, expectedSha, nowMs = Date.now() }) {
   verifyDetachedSignature({ receiptPath, signaturePath: untrusted.signing.signaturePath, input: receiptBytes });
   invariant(readSecureFile(receiptPath, { expectedUid: 0, maxBytes: MAX_RECEIPT_BYTES }).equals(receiptBytes),
     'receipt changed during signature verification');
-  return validateReceipt({ receiptBytes, expectedSha, nowMs });
+  const receipt = validateReceipt({ receiptBytes, expectedSha, nowMs });
+  verifyRepositoryBinding({ root: ROOT, expectedSha,
+    expectedManifestDigest: receipt.migration.manifestDigest });
+  return receipt;
 }
 
 function parseCli(argv) {
@@ -1351,9 +1709,10 @@ module.exports = {
   CAPTURE_COLUMNS, CONFIG_PATH, MODES, REQUIRED_EXTENSIONS, SIGNING_NAMESPACE,
   SIGNING_PRINCIPAL, STATE_ROOT, TARGET_DATABASES, TRUST_ROOT_PATH,
   advanceWorkflow, approvalToken, assertCleanRepositoryEvidence,
-  assertSafeAmbientEnvironment, assertTargetDatabase, buildMigrationManifest,
+  assertSafeAmbientEnvironment, assertSourceReattestation, assertTargetDatabase, buildMigrationManifest,
   canonicalBytes, initialWorkflowState, makePlan, minimalEnvironment, newJournal,
-  parseCanonicalJson, parseCli, readJournal, readSecureFile, repositoryEvidence,
-  runControl, sha256, validateReceipt, verifyDetachedSignature, verifyReceiptFiles,
-  writeExclusiveDurable, replaceDurable,
+  markJournalRecovered, markJournalVerified, parseCanonicalJson, parseCli, parseRecipientFingerprint,
+  readJournal, readSecureFile, removeExactOwnedFile, repositoryEvidence,
+  runControl, runImmutableMigration, sha256, validateReceipt, verifyDetachedSignature,
+  verifyReceiptFiles, verifyRepositoryBinding, writeExclusiveDurable, replaceDurable,
 };

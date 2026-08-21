@@ -10,6 +10,8 @@ const test = require('node:test');
 const script = path.join(__dirname, 'server-switch-admin-control-plane-transfer.sh');
 const contract = require('./verify-admin-control-plane-cutover-receipt.cjs');
 const SHA = 'a'.repeat(40);
+const IMAGE_ID = `sha256:${'1'.repeat(64)}`;
+const IMAGE_DIGEST = `neryth-app@sha256:${'2'.repeat(64)}`;
 
 function privateDir(t) {
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-admin-cutover-')));
@@ -51,14 +53,70 @@ test('migration manifest is canonical, ordered, SHA-bound and detects drift', (t
   assert.notEqual(contract.buildMigrationManifest(root, SHA).digest, manifest.digest);
 });
 
-test('approval token binds exact mode, SHA, manifest, target and input digests', () => {
+test('approval token binds canonical config, recipient and exact measured cluster identities', () => {
   const plan = contract.makePlan({ mode: 'prepare-target', releaseSha: SHA,
     migrationManifestDigest: 'b'.repeat(64), targetDatabase: 'neryth_cutover_rehearsal',
-    inputDigest: 'c'.repeat(64), nonce: 'd'.repeat(64) });
+    inputDigest: 'c'.repeat(64), configDigest: 'd'.repeat(64),
+    recipientFingerprint: 'e'.repeat(40), recipientDigest: 'f'.repeat(64),
+    clusterIdentities: { hostinger: '1'.repeat(64), datahost: '2'.repeat(64), target: '3'.repeat(64) },
+    nonce: '4'.repeat(64) });
   const token = contract.approvalToken(plan);
   assert.match(token, /^[a-f0-9]{64}$/);
   assert.notEqual(contract.approvalToken({ ...plan, targetDatabase: 'neryth_cutover_final' }), token);
   assert.notEqual(contract.approvalToken({ ...plan, mode: 'assemble-target' }), token);
+  assert.notEqual(contract.approvalToken({ ...plan, configDigest: '5'.repeat(64) }), token);
+  assert.notEqual(contract.approvalToken({ ...plan, recipientDigest: '6'.repeat(64) }), token);
+  assert.notEqual(contract.approvalToken({ ...plan,
+    clusterIdentities: { ...plan.clusterIdentities, hostinger: '7'.repeat(64) } }), token);
+});
+
+test('recipient authority pins one primary fingerprint while allowing its encryption subkey', () => {
+  const primary = 'a'.repeat(40);
+  const subkey = 'b'.repeat(40);
+  const inspection = `pub:-:255:22:key:0:0::::::\nfpr:::::::::${primary}:\nsub:-:255:18:sub:0:0::::::\nfpr:::::::::${subkey}:\n`;
+  assert.equal(contract.parseRecipientFingerprint(inspection), primary);
+  assert.throws(() => contract.parseRecipientFingerprint(`${inspection}pub:-:255:22:key2:0:0::::::\nfpr:::::::::${'c'.repeat(40)}:\n`), /exactly one/i);
+});
+
+test('immutable migration runner ignores poisoned host prisma and pins a hardened image process', (t) => {
+  const root = privateDir(t);
+  const passwordPath = path.join(root, 'owner-password');
+  fs.writeFileSync(passwordPath, 'this-is-a-test-owner-password', { mode: 0o600 });
+  const poisoned = path.join(root, 'backend/node_modules/.bin/prisma');
+  fs.mkdirSync(path.dirname(poisoned), { recursive: true });
+  fs.writeFileSync(poisoned, 'POISONED_LOCAL_PRISMA');
+  const calls = [];
+  contract.runImmutableMigration({
+    targetDatabase: 'neryth_cutover_rehearsal',
+    target: { host: '127.0.0.1', port: 5432, user: 'postgres', passwordPath },
+    migrationImage: { id: IMAGE_ID, digest: IMAGE_DIGEST, user: '1000:1000' },
+  }, 'neryth_cutover_rehearsal', {
+    expectedUid: process.getuid(),
+    spawnSync(command, argv, options) {
+      calls.push({ command, argv, options: { ...options,
+        input: Buffer.isBuffer(options.input) ? Buffer.from(options.input) : options.input } });
+      if (argv[0] === 'image' && argv[1] === 'inspect') return { status: 0, stdout: `${JSON.stringify({
+        Id: IMAGE_ID, RepoDigests: [IMAGE_DIGEST], Config: { User: 'node' },
+      })}\n`, stderr: '' };
+      if (argv[0] === 'info') return { status: 0, stdout: `${JSON.stringify({
+        ID: 'daemon-a', ServerVersion: '27.1.1', DockerRootDir: '/var/lib/docker',
+      })}\n`, stderr: '' };
+      return { status: 0, stdout: '', stderr: '' };
+    },
+  });
+  const run = calls.find((call) => call.argv[0] === 'run');
+  assert.ok(run);
+  assert.equal(run.command, '/usr/bin/docker');
+  for (const required of ['--pull', 'never', '--read-only', '--security-opt', 'no-new-privileges',
+    '--cap-drop', 'ALL', '--user', '1000:1000', IMAGE_ID]) assert.ok(run.argv.includes(required), required);
+  assert.ok(run.argv.includes('-i'));
+  assert.equal(run.argv.includes('--env'), false);
+  assert.equal(Buffer.from(run.options.input).toString('utf8'), 'this-is-a-test-owner-password');
+  assert.deepEqual(run.options.env, contract.minimalEnvironment());
+  assert.equal(JSON.stringify(run.options.env).includes('DATABASE_URL'), false);
+  assert.equal(run.argv.some((arg) => arg.includes('node_modules/.bin/prisma') && arg.includes(root)), false);
+  assert.equal(run.argv.some((arg) => arg.includes('this-is-a-test-owner-password')), false);
+  assert.equal(fs.readFileSync(poisoned, 'utf8'), 'POISONED_LOCAL_PRISMA');
 });
 
 test('journal is durable before mutation, one-time, and preserves unrelated files', (t) => {
@@ -102,6 +160,41 @@ test('SIGTERM and SIGKILL preserve durable intent at every fixed mutation bounda
       assert.equal(contract.readJournal(journalPath, { expectedUid: process.getuid() }).phase, 'intent-durable');
     }
   }
+});
+
+test('recovery terminal is idempotent and exact-owned empty or partial files are removable', (t) => {
+  const directory = privateDir(t);
+  const empty = path.join(directory, 'empty-owned');
+  const partial = path.join(directory, 'partial-owned');
+  fs.writeFileSync(empty, '', { mode: 0o600 });
+  fs.writeFileSync(partial, 'partial', { mode: 0o600 });
+  assert.equal(contract.removeExactOwnedFile(empty, { expectedUid: process.getuid() }), true);
+  assert.equal(contract.removeExactOwnedFile(partial, { expectedUid: process.getuid() }), true);
+  assert.equal(contract.removeExactOwnedFile(partial, { expectedUid: process.getuid() }), false);
+  const pending = contract.newJournal({ mode: 'capture-hostinger', releaseSha: SHA,
+    approvalTokenHash: 'b'.repeat(64), ownedObjects: ['file:/tmp/exact-owned'] });
+  const recovered = contract.markJournalRecovered(pending);
+  assert.equal(recovered.phase, 'recovered');
+  assert.equal(recovered.cleanupStatus, 'VERIFIED');
+  assert.deepEqual(contract.markJournalRecovered(recovered), recovered);
+});
+
+test('kill recovery requires a fresh approval token before a successful retry', () => {
+  const base = { mode: 'assemble-target', releaseSha: SHA, migrationManifestDigest: '1'.repeat(64),
+    targetDatabase: 'neryth_cutover_rehearsal', inputDigest: '2'.repeat(64), configDigest: '3'.repeat(64),
+    recipientFingerprint: '4'.repeat(40), recipientDigest: '5'.repeat(64),
+    clusterIdentities: { hostinger: '6'.repeat(64), datahost: '7'.repeat(64), target: '8'.repeat(64) } };
+  const first = contract.makePlan({ ...base, nonce: '9'.repeat(64) });
+  const recovered = contract.markJournalRecovered(contract.newJournal({ mode: first.mode, releaseSha: SHA,
+    approvalTokenHash: contract.sha256(Buffer.from(contract.approvalToken(first))), ownedObjects: ['admintarget:neryth_cutover_rehearsal'] }));
+  assert.equal(recovered.phase, 'recovered');
+  const second = contract.makePlan({ ...base, nonce: 'a'.repeat(64) });
+  assert.notEqual(contract.approvalToken(first), contract.approvalToken(second));
+  let workflow = contract.initialWorkflowState(SHA, base.migrationManifestDigest);
+  workflow = contract.advanceWorkflow(workflow, 'capture-hostinger', 'b'.repeat(64));
+  workflow = contract.advanceWorkflow(workflow, 'capture-datahost', 'c'.repeat(64));
+  workflow = contract.advanceWorkflow(workflow, 'prepare-target', 'd'.repeat(64));
+  assert.doesNotThrow(() => contract.advanceWorkflow(workflow, 'assemble-target', 'e'.repeat(64)));
 });
 
 test('target/source swaps and database-name injection fail closed', () => {
@@ -150,15 +243,40 @@ test('provider insert/copy and DataHost audit union are absent from production s
   assert.doesNotMatch(source, /datahost[^\n]{0,80}(admin_audit_logs|god_audit_logs)/i);
 });
 
+test('post-capture source mutations and source swaps fail reattestation', () => {
+  const snapshot = {
+    clusterIdentityDigest: '1'.repeat(64), schemaDigest: '2'.repeat(64),
+    freezeEvidenceDigest: '3'.repeat(64),
+    evidence: {
+      admin_users: { count: 2, setDigest: '4'.repeat(64) },
+      admin_webauthn_credentials: { count: 3, setDigest: '5'.repeat(64) },
+      admin_recovery_codes: { count: 4, setDigest: '6'.repeat(64) },
+      admin_audit_logs: { count: 5, setDigest: '7'.repeat(64) },
+      god_audit_logs: { count: 6, setDigest: '8'.repeat(64) },
+    },
+  };
+  assert.doesNotThrow(() => contract.assertSourceReattestation(snapshot, structuredClone(snapshot), 'Hostinger'));
+  for (const table of Object.keys(snapshot.evidence)) {
+    const changed = structuredClone(snapshot); changed.evidence[table].setDigest = '9'.repeat(64);
+    assert.throws(() => contract.assertSourceReattestation(snapshot, changed, 'Hostinger'), /reattest|changed/i, table);
+  }
+  const swapped = structuredClone(snapshot); swapped.clusterIdentityDigest = 'a'.repeat(64);
+  assert.throws(() => contract.assertSourceReattestation(snapshot, swapped, 'Hostinger'), /identity|reattest/i);
+});
+
 test('production operation contract pins fresh DB, migration, transaction, role and empty-state gates', () => {
   const source = fs.readFileSync(path.join(__dirname, 'verify-admin-control-plane-cutover-receipt.cjs'), 'utf8');
   for (const required of [
-    "TEMPLATE template0 ENCODING 'UTF8' OWNER postgres", "'prisma', 'migrate', 'deploy'",
+    "TEMPLATE template0 ENCODING 'UTF8' OWNER postgres", "['migrate','deploy']",
     'BEGIN ISOLATION LEVEL SERIALIZABLE', "lock_timeout='10s'", "statement_timeout='5min'",
     'admin_sessions', 'platform_provider_states', 'senderDisabled', 'monitorReady',
     'REVOKE ALL ON SCHEMA public FROM PUBLIC', 'CREATE SCHEMA IF NOT EXISTS pgboss',
-    'GRANT CONNECT ON DATABASE', 'tenant/application zero scan', 'fresh Redis evidence',
+    'WITH RECURSIVE role_memberships', 'exactAclAllowlist', 'tenant/application zero scan', 'fresh Redis evidence',
     'candidate uploads directory is not empty',
   ]) assert.ok(source.includes(required), required);
   assert.equal(source.includes('setval('), false);
+  assert.doesNotMatch(source, /GRANT EXECUTE ON ALL FUNCTIONS/i);
+  assert.doesNotMatch(source, /GRANT CONNECT ON DATABASE/i);
+  assert.doesNotMatch(source, /\/usr\/bin\/npm|npm exec|--prefix.*backend/i);
+  assert.match(source, /NOT_IMPLEMENTED[^\n]*reverse/i);
 });

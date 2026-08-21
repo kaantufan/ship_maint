@@ -11,6 +11,9 @@ const verifier = require('./verify-admin-control-plane-cutover-receipt.cjs');
 const SHA = 'a'.repeat(40);
 const H = (char) => char.repeat(64);
 const NOW = Date.parse('2026-08-21T10:00:00Z');
+const IMAGE_ID = `sha256:${H('d')}`;
+const IMAGE_DIGEST = `neryth-app@sha256:${H('e')}`;
+const JOURNAL_PATH = '/var/lib/neryth/admin-control-plane-cutover/05-verify-target.ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff.journal.json';
 
 function evidence(count, digest) { return { count, setDigest: digest }; }
 function receipt() {
@@ -22,21 +25,24 @@ function receipt() {
     completedAt: '2026-08-21T09:59:00Z',
     source: {
       hostinger: {
-        identity: 'hostinger-existing-postgresql16-v1', releaseSha: SHA, schemaDigest: H('1'),
+        identity: 'hostinger-existing-postgresql16-v1', clusterIdentityDigest: H('0'),
+        releaseSha: SHA, schemaDigest: H('1'), freezeEvidenceDigest: H('f'),
         adminUsers: evidence(2, H('2')), webauthn: evidence(3, H('3')),
         recoveryCodes: evidence(8, H('4')), adminAuditLogs: evidence(20, H('5')),
         godAuditLogs: evidence(7, H('6')),
       },
       datahostParity: {
-        identity: 'datahost-rollback-postgresql16-v1', releaseSha: SHA, schemaDigest: H('7'),
+        identity: 'datahost-rollback-postgresql16-v1', clusterIdentityDigest: H('1'),
+        releaseSha: SHA, schemaDigest: H('7'), freezeEvidenceDigest: H('e'),
         adminUsers: evidence(2, H('2')), webauthn: evidence(3, H('3')),
       },
     },
-    target: { identity: 'hostinger-fresh-postgresql16-v1', databaseName: 'neryth_cutover_final' },
+    target: { identity: 'hostinger-fresh-postgresql16-v1', clusterIdentityDigest: H('2'), databaseName: 'neryth_cutover_final' },
     migration: {
       manifestDigest: H('8'), ledgerDigest: H('9'), rowCount: 70, failedRows: 0,
       rolledBackRows: 0, duplicateRows: 0, extraRows: 0, missingRows: 0,
       secondDeploySchemaDigest: H('a'), secondDeployLedgerDigest: H('9'),
+      backendImageId: IMAGE_ID, backendImageDigest: IMAGE_DIGEST, daemonDigest: H('c'),
     },
     database: { digest: H('b') },
     schema: { digest: H('a') },
@@ -53,13 +59,13 @@ function receipt() {
     orphans: { webauthn: 0, recoveryCodes: 0, adminAuditLogs: 0, godAuditLogs: 0 },
     roles: {
       applicationRole: 'neryth_app', ownerRole: 'postgres', leastPrivilege: true,
-      publicSchemaRevoked: true, connectGrantedAfterVerification: true,
-      pgbossProvisioned: true, privilegeDigest: H('d'),
+      publicSchemaRevoked: true, connectRevoked: true, writersBlocked: true,
+      recursiveMembershipSafe: true, noUnexpectedOwnership: true,
+      exactAclAllowlist: true, pgbossProvisioned: true, privilegeDigest: H('d'),
     },
     provider: {
       transferRows: 0, stateRows: 1, senderDisabled: true, monitorReady: false,
       activeIncidentRows: 0, incidentRows: 0, signalRows: 0,
-      sendgridEnabled: false, sendgridWebhookEnabled: false,
     },
     zeros: {
       adminSessionsTotal: 0, adminSessionsActive: 0, companies: 0, users: 0,
@@ -68,8 +74,11 @@ function receipt() {
     },
     queues: { bullRunnable: 0, pgbossRunnable: 0, redisEmpty: true },
     uploads: { empty: true, policyDigest: H('e') },
-    journal: { cleanupStatus: 'VERIFIED', pendingObjects: 0, journalDigest: H('f') },
+    journal: { phase: 'verified', cleanupStatus: 'VERIFIED', pendingObjects: 0,
+      path: JOURNAL_PATH, sha256: H('f'), bytes: 256 },
     runtime: {
+      provenance: { backendImageId: IMAGE_ID, backendImageDigest: IMAGE_DIGEST,
+        daemonDigest: H('c'), environmentDigest: H('b') },
       ai: { provider: 'openai', chatModel: 'gpt-4o-mini', embeddingModel: 'text-embedding-3-small',
         embeddingDimensions: 1536, autoRechargeEnabled: false, evidenceDigest: H('1') },
       emailTransport: { invitationTransport: 'gmail-smtp', sendgridEnabled: false,
@@ -83,7 +92,8 @@ function receipt() {
         evidenceDigest: H('5') },
     },
     firstTargetWrite: {
-      state: 'NO_APPLICATION_WRITE', dnsOnlyRollbackAllowed: true, evidenceDigest: H('0'),
+      state: 'WRITERS_BLOCKED', appConnect: false, activeWriterSessions: 0,
+      dnsOnlyRollbackAllowed: true, evidenceDigest: H('0'),
     },
     artifacts: [],
     signing: {
@@ -99,10 +109,24 @@ function runtimeArtifactBytes(value) {
     completedAt: value.completedAt, runtime: value.runtime });
 }
 
+function journalArtifactBytes(value) {
+  const body = { schemaVersion: 1, kind: 'neryth-admin-control-plane-cutover-journal',
+    mode: 'verify-target', releaseSha: value.releaseSha, approvalTokenHash: H('f'),
+    phase: value.journal.phase, firstTargetWrite: false, ownedObjects: ['file:/var/lib/neryth/admin-control-plane-cutover/05-verify-target.receipt.json'],
+    cleanupStatus: value.journal.cleanupStatus };
+  const bytes = verifier.canonicalBytes(body);
+  value.journal.sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+  value.journal.bytes = bytes.length;
+  return bytes;
+}
+
 function bindRuntimeArtifact(value) {
   const bytes = runtimeArtifactBytes(value);
   value.artifacts.push({ kind: 'runtime-acceptance', path: '/var/lib/neryth/admin-control-plane-cutover/runtime-acceptance.json',
     sha256: crypto.createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length });
+  const journalBytes = journalArtifactBytes(value);
+  value.artifacts.push({ kind: 'verified-journal', path: value.journal.path,
+    sha256: value.journal.sha256, bytes: journalBytes.length });
   return value;
 }
 
@@ -112,6 +136,7 @@ function validate(value, options = {}) {
   return verifier.validateReceipt({ receiptBytes: bytes, expectedSha: SHA, nowMs: NOW,
     readArtifact: options.readArtifact || ((file) => {
       if (file.endsWith('/runtime-acceptance.json')) return runtimeArtifactBytes(value);
+      if (file.endsWith('.journal.json')) return journalArtifactBytes(value);
       throw new Error('unexpected artifact read');
     }) });
 }
@@ -170,9 +195,10 @@ test('nonzero session/provider/tenant/document/embedding/RAG/mobile evidence is 
   }
 });
 
-test('orphan, role/privilege, extension, queue and upload mismatches are rejected', () => {
+test('orphan, recursive role/ownership/ACL, extension, queue and upload mismatches are rejected', () => {
   for (const key of Object.keys(receipt().orphans)) { const value = receipt(); value.orphans[key] = 1; assert.throws(() => validate(value), /orphan/i); }
-  for (const key of ['leastPrivilege', 'publicSchemaRevoked', 'connectGrantedAfterVerification', 'pgbossProvisioned']) {
+  for (const key of ['leastPrivilege', 'publicSchemaRevoked', 'connectRevoked', 'writersBlocked',
+    'recursiveMembershipSafe', 'noUnexpectedOwnership', 'exactAclAllowlist', 'pgbossProvisioned']) {
     const value = receipt(); value.roles[key] = false; assert.throws(() => validate(value), /role|privilege|pgboss|CONNECT/i);
   }
   for (const mutate of [
@@ -185,7 +211,10 @@ test('orphan, role/privilege, extension, queue and upload mismatches are rejecte
 test('cleanup and first application-write rollback boundary are fail closed', () => {
   for (const mutate of [
     (v) => { v.journal.cleanupStatus = 'PENDING'; }, (v) => { v.journal.pendingObjects = 1; },
-    (v) => { v.firstTargetWrite.state = 'OBSERVED'; },
+    (v) => { v.journal.phase = 'mutating'; },
+    (v) => { v.firstTargetWrite.state = 'WRITE_OBSERVED'; },
+    (v) => { v.firstTargetWrite.appConnect = true; },
+    (v) => { v.firstTargetWrite.activeWriterSessions = 1; },
     (v) => { v.firstTargetWrite.dnsOnlyRollbackAllowed = false; },
   ]) { const value = receipt(); mutate(value); assert.throws(() => validate(value), /cleanup|write|rollback/i); }
 });
@@ -198,6 +227,7 @@ test('runtime acceptance rejects AI billing/model, SendGrid, ClamAV, monitor and
     (v) => { v.runtime.malware.eicarBlocked = false; },
     (v) => { v.runtime.monitor.originPolicy = false; },
     (v) => { v.runtime.backupRestore.adminDigestsMatch = false; },
+    (v) => { v.runtime.provenance.backendImageId = `sha256:${H('0')}`; },
   ]) {
     const value = receipt(); mutate(value);
     assert.throws(() => validate(value), /runtime|AI|email|malware|monitor|backup/i);
@@ -220,8 +250,35 @@ test('artifact hashes are recomputed and same-size tamper is rejected', () => {
   const original = Buffer.from('ciphertext-A');
   bindRuntimeArtifact(value);
   value.artifacts.unshift({ kind: 'hostinger-capture', path: '/var/lib/neryth/admin-control-plane-cutover/cipher.gpg', sha256: crypto.createHash('sha256').update(original).digest('hex'), bytes: original.length });
-  assert.deepEqual(validate(value, { readArtifact: (file) => file.endsWith('cipher.gpg') ? original : runtimeArtifactBytes(value) }).artifacts, value.artifacts);
-  assert.throws(() => validate(value, { readArtifact: (file) => file.endsWith('cipher.gpg') ? Buffer.from('ciphertext-B') : runtimeArtifactBytes(value) }), /artifact.*digest/i);
+  const read = (file) => file.endsWith('cipher.gpg') ? original
+    : file.endsWith('.journal.json') ? journalArtifactBytes(value) : runtimeArtifactBytes(value);
+  assert.deepEqual(validate(value, { readArtifact: read }).artifacts, value.artifacts);
+  assert.throws(() => validate(value, { readArtifact: (file) => file.endsWith('cipher.gpg') ? Buffer.from('ciphertext-B') : read(file) }), /artifact.*digest/i);
+});
+
+test('standalone repository binding recomputes exact clean HEAD and migration manifest', (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-admin-repo-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const migration = path.join(root, 'backend/prisma/migrations/20260821000100_one');
+  fs.mkdirSync(migration, { recursive: true });
+  fs.writeFileSync(path.join(migration, 'migration.sql'), 'SELECT 1;\n');
+  const digest = verifier.buildMigrationManifest(root, SHA).digest;
+  const execFileSync = (_command, argv) => argv[0] === 'rev-parse' ? `${SHA}\n` : '';
+  assert.doesNotThrow(() => verifier.verifyRepositoryBinding({ root, expectedSha: SHA,
+    expectedManifestDigest: digest, dependencies: { execFileSync } }));
+  assert.throws(() => verifier.verifyRepositoryBinding({ root, expectedSha: SHA,
+    expectedManifestDigest: digest, dependencies: { execFileSync: (_command, argv) => argv[0] === 'rev-parse' ? `${SHA}\n` : '?? poisoned-prisma' } }), /dirty|untracked/i);
+  fs.writeFileSync(path.join(migration, 'migration.sql'), 'SELECT 2;\n');
+  assert.throws(() => verifier.verifyRepositoryBinding({ root, expectedSha: SHA,
+    expectedManifestDigest: digest, dependencies: { execFileSync } }), /manifest/i);
+});
+
+test('a pending or same-size-tampered journal can never validate a PASS receipt', () => {
+  const pending = receipt(); pending.journal.phase = 'mutating'; pending.journal.cleanupStatus = 'PENDING';
+  assert.throws(() => validate(pending), /journal|cleanup/i);
+  const tampered = receipt(); bindRuntimeArtifact(tampered);
+  assert.throws(() => validate(tampered, { readArtifact: (file) => file.endsWith('.journal.json')
+    ? Buffer.alloc(tampered.journal.bytes, 0x78) : runtimeArtifactBytes(tampered) }), /artifact.*digest|journal/i);
 });
 
 test('secure reader rejects relative, symlink, hardlink and permissive files', (t) => {
