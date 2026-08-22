@@ -2474,6 +2474,11 @@ function prepareRecoveryCatalogDigest(raw) {
   return sha256(canonicalBytes({ schemaVersion: 1, rows }));
 }
 
+function buildPrepareOwnershipMarkerSql(targetDatabase) {
+  assertTargetDatabase(targetDatabase);
+  return `SELECT COALESCE(shobj_description(oid,'pg_database'),'') FROM pg_database WHERE datname='${targetDatabase}';\n`;
+}
+
 function measurePrepareRecoveryState(config, dependencies = {}) {
   if (dependencies.measurePrepareRecoveryState) {
     const observed = dependencies.measurePrepareRecoveryState(config);
@@ -2483,7 +2488,7 @@ function measurePrepareRecoveryState(config, dependencies = {}) {
   const databaseIdentity = measureDatabaseRecoveryIdentity(config, dependencies);
   const admin = connectionForTarget(config, config.target.adminDatabase);
   const markerRaw = runPsql(admin,
-    `SELECT COALESCE(obj_description(oid,'pg_database'),'') FROM pg_database WHERE datname='${config.targetDatabase}';\n`,
+    buildPrepareOwnershipMarkerSql(config.targetDatabase),
     { label: 'prepare ownership marker' }, dependencies).trim();
   invariant(/^neryth-cutover-owner:[a-f0-9]{64}$/.test(markerRaw),
     'prepare database ownership marker is absent or foreign');
@@ -4307,7 +4312,8 @@ module.exports = {
   atomicMoveAuthorityForPlatform, commissionedAtomicMoveAuthority,
   assertNoStagingRecoveryObject,
   assertExactDatabaseRecoveryIdentity, assertExactPrepareRecoveryState,
-  bindOwnedFileRecord, buildExactAdminRecoverySql, buildPrepareRecoveryCatalogSql,
+  bindOwnedFileRecord, buildExactAdminRecoverySql, buildPrepareOwnershipMarkerSql,
+  buildPrepareRecoveryCatalogSql,
   buildRowEvidenceSql,
   buildPrepareRecoveryContentSql, prepareRecoveryCatalogDigest, prepareRecoveryContentDigest,
   fencePrepareRecoveryDatabase, runPrepareRecoveryFence, databaseIdentityFingerprint,

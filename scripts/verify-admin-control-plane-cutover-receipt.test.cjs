@@ -1110,6 +1110,16 @@ test('prepare recovery accepts only a recorded full-content state for the exact 
     /ownership|recorded|fail-safe|recovery/i);
 });
 
+test('prepare recovery reads database ownership from the shared PostgreSQL catalog', () => {
+  assert.equal(typeof verifier.buildPrepareOwnershipMarkerSql, 'function');
+  const sql = verifier.buildPrepareOwnershipMarkerSql('neryth_cutover_final');
+  assert.match(sql, /shobj_description\(oid,'pg_database'\)/);
+  assert.doesNotMatch(sql, /(?<!sh)obj_description\(oid,'pg_database'\)/);
+  assert.match(sql, /datname='neryth_cutover_final'/);
+  assert.throws(() => verifier.buildPrepareOwnershipMarkerSql("neryth_cutover_final';DROP DATABASE neryth;--"),
+    /target database/i);
+});
+
 test('prepare recovery catalog fingerprint covers every destructive same-OID definition class', () => {
   assert.equal(typeof verifier.buildPrepareRecoveryCatalogSql, 'function');
   const sql = verifier.buildPrepareRecoveryCatalogSql();
