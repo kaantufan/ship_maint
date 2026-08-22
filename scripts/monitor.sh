@@ -41,6 +41,8 @@ COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
 STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
 BACKUP_MAX_AGE_SECONDS="${BACKUP_MAX_AGE_SECONDS:-93600}"
 WAL_ARCHIVE_MAX_AGE_SECONDS="${WAL_ARCHIVE_MAX_AGE_SECONDS:-3900}"
+PITR_LOCAL_MAX_AGE_SECONDS="${PITR_LOCAL_MAX_AGE_SECONDS:-93600}"
+WAL_SPOOL_MAX_BYTES="${WAL_SPOOL_MAX_BYTES:-10737418240}"
 QUEUE_WAITING_MAX="${QUEUE_WAITING_MAX:-200}"
 QUEUE_FAILED_MAX="${QUEUE_FAILED_MAX:-10}"
 QUEUE_OLDEST_MAX_AGE_SECONDS="${QUEUE_OLDEST_MAX_AGE_SECONDS:-900}"
@@ -443,7 +445,8 @@ is_positive_integer() {
 
 check_numeric_configuration() {
     local name
-    for name in BACKUP_MAX_AGE_SECONDS WAL_ARCHIVE_MAX_AGE_SECONDS QUEUE_WAITING_MAX \
+    for name in BACKUP_MAX_AGE_SECONDS WAL_ARCHIVE_MAX_AGE_SECONDS \
+        PITR_LOCAL_MAX_AGE_SECONDS WAL_SPOOL_MAX_BYTES QUEUE_WAITING_MAX \
         QUEUE_FAILED_MAX QUEUE_OLDEST_MAX_AGE_SECONDS CLAMAV_MAX_SIGNATURE_AGE_HOURS SENDGRID_MONITOR_MAX_AGE_SECONDS TLS_MIN_VALID_SECONDS TLS_CONNECT_TIMEOUT_SECONDS MONITOR_LOCAL_PROBE_TIMEOUT_SECONDS; do
         if ! is_positive_integer "${!name}"; then
             log "❌ Monitor configuration: ${name} must be a positive integer"
@@ -464,6 +467,18 @@ check_numeric_configuration() {
             fi
         done
     fi
+}
+
+check_local_pitr_rotation() {
+    local output
+    if output=$(PITR_LOCAL_MAX_AGE_SECONDS="$PITR_LOCAL_MAX_AGE_SECONDS" \
+        PITR_LOCAL_WAL_LIMIT_BYTES="$WAL_SPOOL_MAX_BYTES" \
+        "${SCRIPT_DIR}/pitr-local-rotate.sh" --status 2>&1); then
+        log "✅ Local PITR rotation: ${output}"
+        return 0
+    fi
+    log "❌ Local PITR rotation: ${output}"
+    return 1
 }
 
 write_monitor_success_marker() {
@@ -869,6 +884,11 @@ if [ "${BACKUP_OFFSITE_MODE:-b2}" = owner-mac-pull ]; then
 else
     check_freshness_marker "Scheduled backup" "${STATE_DIR}/last-backup.json" "$BACKUP_MAX_AGE_SECONDS" true || monitor_record_readiness_failure
     check_freshness_marker "WAL archive" "${STATE_DIR}/last-wal-archive.json" "$WAL_ARCHIVE_MAX_AGE_SECONDS" false || monitor_record_readiness_failure
+fi
+if [ -z "$MONITOR_EXPECTED_RELEASE_SHA" ]; then
+    check_local_pitr_rotation || monitor_record_readiness_failure
+else
+    log "ℹ️  Local PITR rotation: skipped during deploy transition"
 fi
 check_sentry_probe || monitor_record_readiness_failure
 

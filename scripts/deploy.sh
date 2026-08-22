@@ -940,7 +940,7 @@ validate_postgres_wal_archive_compose_contract() {
       (.services.db.command | index(
         "archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f"
       )) != null and
-      (.services.db.command | index("archive_timeout=300s")) != null and
+      (.services.db.command | index("archive_timeout=3600s")) != null and
       (wal_mount("db") | length) == 1 and
       (wal_mount("wal-archive-init") | length) == 1 and
       (wal_mount("db")[0].source == wal_mount("wal-archive-init")[0].source) and
@@ -972,7 +972,7 @@ SELECT
   (SELECT setting FROM pg_settings WHERE name = 'archive_timeout');
 SQL
 )" || return 1
-    [ "$settings" = 't|on|test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f|300' ] || {
+    [ "$settings" = 't|on|test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f|3600' ] || {
         echo "❌ Live PostgreSQL WAL archive settings do not match the PG16 release contract."
         return 1
     }
@@ -1825,6 +1825,7 @@ reconcile_cron() {
         neryth-monitor.timer
         neryth-wal-archive.timer
         neryth-backup.timer
+        neryth-pitr-local.timer
         neryth-pitr-base.timer
     )
 
@@ -1866,7 +1867,7 @@ reconcile_cron() {
                 done
             fi
             updated_crontab="$(awk '
-                /\/(neryth[^[:space:]]*|ship_maint)\/scripts\/(backup|monitor)\.sh([[:space:]]|$)/ { next }
+                /\/(neryth[^[:space:]]*|ship_maint)\/scripts\/(backup|monitor|wal-archive|pitr-local-rotate|pitr-base-backup)\.sh([[:space:]]|$)/ { next }
                 { print }
             ' <<<"$updated_crontab")"
             if [ "$updated_crontab" != "$current_crontab" ]; then
@@ -1877,7 +1878,7 @@ reconcile_cron() {
             ;;
         legacy-cron)
             if command -v systemctl >/dev/null 2>&1; then
-                for timer in neryth-monitor.timer neryth-backup.timer; do
+                for timer in "${systemd_timers[@]}"; do
                     if systemctl is-enabled --quiet "$timer" 2>/dev/null || systemctl is-active --quiet "$timer" 2>/dev/null; then
                         echo "❌ Refusing mixed schedule ownership: ${timer} conflicts with legacy cron."
                         return 1

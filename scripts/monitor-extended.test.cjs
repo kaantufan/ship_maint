@@ -14,6 +14,7 @@ test('production monitor covers release, dependencies, queues, delivery, recover
     'release-image-digests.json', 'deployed-sha', 'check_containers', 'check_tls_certificate',
     'check_queue_lag', 'platform_provider_states', 'last-backup.json',
     'last-offsite-backup.json', 'last-wal-archive.json',
+    'check_local_pitr_rotation', 'PITR_LOCAL_MAX_AGE_SECONDS', 'WAL_SPOOL_MAX_BYTES',
     'check_sentry_probe', 'send_failure_alert', 'send_uptime_heartbeat',
     'last-monitor-success.json', 'write_monitor_success_marker',
   ]) assert.match(source, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));

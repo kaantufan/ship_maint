@@ -23,6 +23,8 @@ for (const entry of [
 }
 
 const deploy = read('scripts/deploy.sh');
+const walArchive = read('scripts/wal-archive.sh');
+const localPitrRotate = read('scripts/pitr-local-rotate.sh');
 const landingCaddy = read('Caddyfile');
 const landingMonitor = read('scripts/monitor.sh');
 const productionCompose = read('docker-compose.prod.yml');
@@ -605,12 +607,31 @@ requireMatch(
   (compose.match(/image:\s*pgvector\/pgvector:0\.8\.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337/g) || []).length === 2 &&
     compose.includes('archive_mode=on') &&
     compose.includes('archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f') &&
-    compose.includes('archive_timeout=300s') &&
+    compose.includes('archive_timeout=3600s') &&
     compose.includes('install -d -m 0700 -o postgres -g postgres /var/lib/postgresql/wal-archive') &&
     (compose.match(/postgres_wal_archive:\/var\/lib\/postgresql\/wal-archive/g) || []).length === 2 &&
     deploy.includes('validate_postgres_wal_archive_compose_contract') &&
     deploy.includes('validate_postgres_wal_archive_runtime'),
   'Production must pin PG16 plus pgvector by immutable digest and fail closed on an owner-only shared WAL archive spool contract',
+);
+requireMatch(
+  walArchive.includes('WITH emitted AS MATERIALIZED') &&
+    walArchive.includes("pg_catalog.pg_logical_emit_message(") &&
+    walArchive.includes("false, 'neryth-wal-archive', 'archive-boundary'") &&
+    walArchive.indexOf('pg_catalog.pg_logical_emit_message(') <
+      walArchive.indexOf('pg_catalog.pg_walfile_name(pg_catalog.pg_switch_wal())'),
+  'WAL archival must create a fixed boundary record before switching so idle databases cannot leave stale evidence',
+);
+requireMatch(
+  localPitrRotate.includes('--wal-method=fetch') &&
+    localPitrRotate.includes('--manifest-checksums=SHA256') &&
+    localPitrRotate.includes('pg_verifybackup') &&
+    localPitrRotate.includes("pg_walfile_name(('${end_lsn}'::pg_lsn - 1))") &&
+    localPitrRotate.includes('PITR_LOCAL_MAX_SETS:-2') &&
+    localPitrRotate.includes('PITR_LOCAL_WAL_LIMIT_BYTES:-10737418240') &&
+    localPitrRotate.indexOf('publish_no_replace "$manifest_temp" "$manifest_final"') <
+      localPitrRotate.indexOf('prune_paths=()'),
+  'Local PITR rotation must verify and commit a standalone base before bounded exact-name WAL pruning',
 );
 const directUrls = [...compose.matchAll(/^\s+DIRECT_URL:\s*(.+)$/gm)].map((match) => match[1]);
 requireMatch(directUrls.length === 2, 'Backend and worker must each declare a runtime DIRECT_URL');
