@@ -297,7 +297,9 @@ test('preflight binds exact source tree and producer/observer/sampler bytes befo
   assert.match(plan.generated.samplerWrapperInternal.toString(), /HOME=\/var\/empty/);
   assert.doesNotMatch(plan.generated.samplerWrapperInternal.toString(), /\.docker\/cli-plugins/);
   const samplerInternal = plan.generated.samplerWrapperInternal.toString();
-  assert.match(samplerInternal, /--project-name',PROJECT_NAME/);
+  assert.match(samplerInternal,
+    /docker\(\['ps','--no-trunc','--filter','label=com\.docker\.compose\.project=neryth','--filter','label=com\.docker\.compose\.service=frontend','--filter','status=running','--format','\{\{\.ID\}\}'\]\)/);
+  assert.doesNotMatch(samplerInternal, /docker\(\['compose'/);
   assert.match(samplerInternal, /\['image','inspect',rows\[0\]\.Image\]/);
   assert.match(samplerInternal, /org\.opencontainers\.image\.revision/);
   assert.match(samplerInternal, /frontend OCI revision does not match expected release/);
