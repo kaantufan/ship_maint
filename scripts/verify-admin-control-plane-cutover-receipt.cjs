@@ -2202,7 +2202,7 @@ SELECT 'column-acl',n.nspname||'.'||c.relname||'.'||a.attnum||'.'||a.attname||'.
     'grantee',acl.grantee,'granteeName',CASE WHEN acl.grantee=0 THEN 'PUBLIC' ELSE grantee.rolname END,
     'privilege',acl.privilege_type,'grantable',acl.is_grantable)::text
 FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace
-CROSS JOIN LATERAL aclexplode(COALESCE(a.attacl,'{}'::aclitem[])) acl
+CROSS JOIN LATERAL aclexplode(a.attacl) acl
 LEFT JOIN pg_roles grantor ON grantor.oid=acl.grantor
 LEFT JOIN pg_roles grantee ON grantee.oid=acl.grantee
 WHERE a.attnum>0 AND NOT a.attisdropped AND n.nspname!~'^pg_' AND n.nspname<>'information_schema';
@@ -2260,7 +2260,7 @@ SELECT 'function',n.nspname||'.'||p.proname||'('||pg_get_function_identity_argum
     'volatility',p.provolatile,'parallel',p.proparallel,'argumentCount',p.pronargs,
     'defaultArgumentCount',p.pronargdefaults,'returnType',p.prorettype,
     'argumentTypes',p.proargtypes,'allArgumentTypes',COALESCE(p.proallargtypes,'{}'::oid[]),
-    'argumentModes',COALESCE(p.proargmodes,'{}'::char[]),'argumentNames',COALESCE(p.proargnames,'{}'::text[]),
+    'argumentModes',COALESCE(p.proargmodes,'{}'::"char"[]),'argumentNames',COALESCE(p.proargnames,'{}'::text[]),
     'argumentDefaults',COALESCE(pg_get_expr(p.proargdefaults,0),''),
     'transformTypes',COALESCE(p.protrftypes,'{}'::oid[]),'source',p.prosrc,'binary',COALESCE(p.probin,''),
     'sqlBody',COALESCE(pg_get_expr(p.prosqlbody,0),''),
@@ -2293,7 +2293,7 @@ FROM pg_roles r WHERE r.oid IN (
   UNION SELECT extowner FROM pg_extension);
 INSERT INTO neryth_recovery_catalog
 SELECT 'object-dependency',d.classid||'.'||d.objid||'.'||d.objsubid||'.'
-    ||d.refclassid||'.'||d.refobjid||'.'||d.refobjsubid||'.'||d.deptype,
+    ||d.refclassid||'.'||d.refobjid||'.'||d.refobjsubid||'.'||d.deptype::text,
   json_build_object('dependent',pg_describe_object(d.classid,d.objid,d.objsubid),
     'referenced',pg_describe_object(d.refclassid,d.refobjid,d.refobjsubid),
     'type',d.deptype)::text
@@ -2337,7 +2337,7 @@ SELECT 'publication',p.pubname,json_build_object('owner',p.pubowner,'allTables',
   'viaRoot',p.pubviaroot)::text FROM pg_publication p;
 INSERT INTO neryth_recovery_catalog
 SELECT 'publication-relation',p.pubname||'.'||n.nspname||'.'||c.relname,
-  json_build_object('attributes',COALESCE(pr.prattrs,'{}'::int2vector),
+  json_build_object('attributes',COALESCE(pr.prattrs::text,''),
     'qualifier',COALESCE(pg_get_expr(pr.prqual,pr.prrelid),''))::text
 FROM pg_publication_rel pr JOIN pg_publication p ON p.oid=pr.prpubid
 JOIN pg_class c ON c.oid=pr.prrelid JOIN pg_namespace n ON n.oid=c.relnamespace;
@@ -2374,7 +2374,7 @@ SELECT 'extension',e.extname,json_build_object('version',e.extversion,'owner',e.
   'condition',COALESCE(e.extcondition,'{}'::text[]))::text
 FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace;
 INSERT INTO neryth_recovery_catalog
-SELECT 'default-acl',d.defaclrole||'.'||d.defaclnamespace||'.'||d.defaclobjtype,
+SELECT 'default-acl',d.defaclrole||'.'||d.defaclnamespace||'.'||d.defaclobjtype::text,
   COALESCE(array_to_string(d.defaclacl,','),'') FROM pg_default_acl d;
 INSERT INTO neryth_recovery_catalog
 SELECT 'sequence-definition',n.nspname||'.'||c.relname,json_build_object('type',s.seqtypid,
@@ -2479,7 +2479,7 @@ function measurePrepareRecoveryState(config, dependencies = {}) {
     `SELECT rolname||'.'||rolsuper||'.'||rolinherit||'.'||rolcreaterole||'.'||rolcreatedb||'.'||rolcanlogin||'.'||rolreplication||'.'||rolbypassrls FROM pg_roles WHERE rolname IN ('${config.appRole}','${REQUIRED_TENANT_ROLE}','postgres') ORDER BY rolname;\nSELECT roleid||'.'||member||'.'||admin_option FROM pg_auth_members WHERE roleid IN (SELECT oid FROM pg_roles WHERE rolname IN ('${config.appRole}','${REQUIRED_TENANT_ROLE}')) OR member IN (SELECT oid FROM pg_roles WHERE rolname IN ('${config.appRole}','${REQUIRED_TENANT_ROLE}')) ORDER BY 1;\nSELECT 'database.'||datname||'.'||datdba||'.'||COALESCE(array_to_string(datacl,','),'') FROM pg_database WHERE datname='${config.targetDatabase}';\n`,
     'prepare recovery cluster role evidence', dependencies);
   const targetAclDigest = recoveryQueryDigest(connection,
-    `SELECT 'schema.'||nspname||'.'||nspowner||'.'||COALESCE(array_to_string(nspacl,','),'') FROM pg_namespace WHERE nspname IN ('public','pgboss') UNION ALL SELECT 'relation.'||n.nspname||'.'||c.relname||'.'||c.relowner||'.'||COALESCE(array_to_string(c.relacl,','),'') FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('public','pgboss') UNION ALL SELECT 'function.'||n.nspname||'.'||p.proname||'.'||p.proowner||'.'||COALESCE(array_to_string(p.proacl,','),'') FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('public','pgboss') UNION ALL SELECT 'default.'||defaclrole||'.'||defaclnamespace||'.'||defaclobjtype||'.'||COALESCE(array_to_string(defaclacl,','),'') FROM pg_default_acl ORDER BY 1;\n`,
+    `SELECT 'schema.'||nspname||'.'||nspowner||'.'||COALESCE(array_to_string(nspacl,','),'') FROM pg_namespace WHERE nspname IN ('public','pgboss') UNION ALL SELECT 'relation.'||n.nspname||'.'||c.relname||'.'||c.relowner||'.'||COALESCE(array_to_string(c.relacl,','),'') FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('public','pgboss') UNION ALL SELECT 'function.'||n.nspname||'.'||p.proname||'.'||p.proowner||'.'||COALESCE(array_to_string(p.proacl,','),'') FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('public','pgboss') UNION ALL SELECT 'default.'||defaclrole||'.'||defaclnamespace||'.'||defaclobjtype::text||'.'||COALESCE(array_to_string(defaclacl,','),'') FROM pg_default_acl ORDER BY 1;\n`,
     'prepare recovery target ACL evidence', dependencies);
   const rolesDigest = sha256(canonicalBytes({ schemaVersion: 1, clusterRolesDigest, targetAclDigest }));
   const adminEvidence = {};
@@ -2502,7 +2502,7 @@ function measurePrepareRecoveryState(config, dependencies = {}) {
     "schemaname='public' AND tablename='admin_sessions'",
     'prepare recovery session evidence', dependencies);
   const stagingDigest = recoveryQueryDigest(connection,
-    `SELECT 'schema.'||nspname FROM pg_namespace WHERE nspname LIKE 'cutover_stage_%' UNION ALL SELECT 'relation.'||n.nspname||'.'||c.relname||'.'||c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname LIKE 'cutover_stage_%' UNION ALL SELECT 'function.'||n.nspname||'.'||p.proname||'.'||pg_get_function_identity_arguments(p.oid) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname LIKE 'cutover_stage_%' ORDER BY 1;\n`,
+    `SELECT 'schema.'||nspname FROM pg_namespace WHERE nspname LIKE 'cutover_stage_%' UNION ALL SELECT 'relation.'||n.nspname||'.'||c.relname||'.'||c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname LIKE 'cutover_stage_%' UNION ALL SELECT 'function.'||n.nspname||'.'||p.proname||'.'||pg_get_function_identity_arguments(p.oid) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname LIKE 'cutover_stage_%' ORDER BY 1;\n`,
     'prepare recovery staging evidence', dependencies);
   const stagingObjects = queryScalar(connection,
     `SELECT count(*) FROM pg_namespace WHERE nspname LIKE 'cutover_stage_%';`,

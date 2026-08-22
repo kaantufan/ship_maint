@@ -1143,6 +1143,16 @@ test('prepare recovery catalog fingerprint covers every destructive same-OID def
 test('prepare recovery catalog binds column ACL and full window and aggregate semantics', () => {
   const sql = verifier.buildPrepareRecoveryCatalogSql();
   assert.match(sql, /attacl/);
+  assert.match(sql, /aclexplode\(a\.attacl\)/);
+  assert.doesNotMatch(sql, /aclexplode\(COALESCE\(a\.attacl,'\{\}'::aclitem\[\]\)\)/);
+  assert.match(sql, /COALESCE\(p\.proargmodes,'\{\}'::"char"\[\]\)/);
+  assert.doesNotMatch(sql, /COALESCE\(p\.proargmodes,'\{\}'::char\[\]\)/);
+  assert.match(sql, /d\.deptype::text/);
+  assert.match(sql, /d\.defaclobjtype::text/);
+  assert.match(sql, /COALESCE\(pr\.prattrs::text,''\)/);
+  assert.doesNotMatch(sql, /'\{\}'::int2vector/);
+  assert.doesNotMatch(sql, /\|\|d\.deptype,/);
+  assert.doesNotMatch(sql, /\|\|d\.defaclobjtype,/);
   for (const authority of ['aclexplode', 'grantor', 'grantee', 'grantable', 'pg_get_functiondef',
     'prokind', 'prosupport', 'aggkind', 'aggnumdirectargs', 'aggfinalextra',
     'aggmfinalextra', 'aggfinalmodify', 'aggmfinalmodify']) assert.match(sql, new RegExp(authority));
