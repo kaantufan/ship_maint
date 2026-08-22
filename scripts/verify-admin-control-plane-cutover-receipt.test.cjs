@@ -1140,6 +1140,23 @@ test('prepare recovery catalog fingerprint covers every destructive same-OID def
   }
 });
 
+test('prepare recovery catalog and content use PostgreSQL C collation byte order', () => {
+  const catalogSql = verifier.buildPrepareRecoveryCatalogSql();
+  const contentSql = verifier.buildPrepareRecoveryContentSql();
+  assert.match(catalogSql,
+    /ORDER BY kind COLLATE "C",identity COLLATE "C",definition COLLATE "C"/);
+  assert.match(contentSql, /ORDER BY kind COLLATE "C",identity COLLATE "C"/);
+
+  const catalogRows = ['pgboss.job.1.id', 'pgboss.job.10.retry_delay_max',
+    'pgboss.job.11.expire_seconds'].map((identity) => ({
+    kind: 'column', identity, definition: '{}',
+  }));
+  assert.doesNotThrow(() => verifier.prepareRecoveryCatalogDigest(JSON.stringify(catalogRows)));
+  assert.throws(() => verifier.prepareRecoveryCatalogDigest(JSON.stringify([
+    catalogRows[1], catalogRows[2], catalogRows[0],
+  ])), /not canonical and sorted/);
+});
+
 test('prepare recovery catalog binds column ACL and full window and aggregate semantics', () => {
   const sql = verifier.buildPrepareRecoveryCatalogSql();
   assert.match(sql, /attacl/);

@@ -216,6 +216,10 @@ function sha256(bytes) {
   return crypto.createHash('sha256').update(bytes).digest('hex');
 }
 
+function compareUtf8Text(left, right) {
+  return Buffer.compare(Buffer.from(left, 'utf8'), Buffer.from(right, 'utf8'));
+}
+
 function isPlainObject(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);
@@ -2394,7 +2398,7 @@ SELECT format('INSERT INTO neryth_recovery_catalog SELECT %L,%L,json_build_objec
 FROM pg_sequence s JOIN pg_class c ON c.oid=s.seqrelid JOIN pg_namespace n ON n.oid=c.relnamespace
 WHERE n.nspname!~'^pg_' AND n.nspname<>'information_schema' ORDER BY n.nspname,c.relname \\gexec
 SELECT ${prefixSql}COALESCE(json_agg(json_build_object('kind',kind,'identity',identity,'definition',definition)
-  ORDER BY kind,identity,definition),'[]'::json)::text FROM neryth_recovery_catalog;
+  ORDER BY kind COLLATE "C",identity COLLATE "C",definition COLLATE "C"),'[]'::json)::text FROM neryth_recovery_catalog;
 `;
 }
 
@@ -2417,7 +2421,7 @@ SELECT 'large-object-metadata','pg_largeobject_metadata',count(*),md5(COALESCE(s
   json_build_object('oid',m.oid,'owner',m.lomowner,'acl',COALESCE(m.lomacl,'{}'::aclitem[]))::text,E'\\n'
   ORDER BY m.oid),'')) FROM pg_largeobject_metadata m;
 SELECT ${prefixSql}COALESCE(json_agg(json_build_object('kind',kind,'identity',identity,'count',row_count,'rowDigest',row_digest)
-  ORDER BY kind,identity),'[]'::json)::text FROM neryth_recovery_content;
+  ORDER BY kind COLLATE "C",identity COLLATE "C"),'[]'::json)::text FROM neryth_recovery_content;
 `;
 }
 
@@ -2429,8 +2433,8 @@ function prepareRecoveryContentDigest(raw) {
     && typeof row.identity === 'string' && Number.isSafeInteger(Number(row.count))
     && Number(row.count) >= 0 && /^[a-f0-9]{32}$/.test(row.rowDigest || '')),
   'prepare recovery content has invalid rows');
-  const sorted = [...rows].sort((left, right) => left.kind === right.kind
-    ? left.identity.localeCompare(right.identity) : left.kind.localeCompare(right.kind));
+  const sorted = [...rows].sort((left, right) => compareUtf8Text(left.kind, right.kind)
+    || compareUtf8Text(left.identity, right.identity));
   invariant(canonicalBytes(rows).equals(canonicalBytes(sorted)),
     'prepare recovery content rows are not canonical and sorted');
   return { digest: sha256(canonicalBytes({ schemaVersion: 1, rows })),
@@ -2444,11 +2448,9 @@ function prepareRecoveryCatalogDigest(raw) {
     ['kind', 'identity', 'definition']) && typeof row.kind === 'string'
     && typeof row.identity === 'string' && typeof row.definition === 'string'),
   'prepare recovery catalog has invalid rows');
-  const sorted = [...rows].sort((left, right) => {
-    const leftBytes = JSON.stringify(left);
-    const rightBytes = JSON.stringify(right);
-    return leftBytes < rightBytes ? -1 : leftBytes > rightBytes ? 1 : 0;
-  });
+  const sorted = [...rows].sort((left, right) => compareUtf8Text(left.kind, right.kind)
+    || compareUtf8Text(left.identity, right.identity)
+    || compareUtf8Text(left.definition, right.definition));
   invariant(canonicalBytes({ schemaVersion: 1, rows }).equals(canonicalBytes({ schemaVersion: 1, rows: sorted })),
     'prepare recovery catalog rows are not canonical and sorted');
   return sha256(canonicalBytes({ schemaVersion: 1, rows }));
