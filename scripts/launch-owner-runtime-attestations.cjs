@@ -12,6 +12,26 @@ const INSTALL_PRINCIPAL = 'neryth-owner-runtime-attestation-installer-v1';
 const INSTALL_NAMESPACE = 'neryth-owner-runtime-attestation-install';
 const VISUDO = '/usr/sbin/visudo';
 const SUDO = '/usr/bin/sudo';
+const BOOTSTRAP_ARTIFACT_MAX_BYTES = Object.freeze({
+  publicLauncher: 32 * 1024 * 1024,
+  internalLauncher: 32 * 1024 * 1024,
+  producer: 32 * 1024 * 1024,
+  adminSigner: 32 * 1024 * 1024,
+  // The pinned owner-Mac bootstrap Node binary is 85,891,376 bytes; retain bounded headroom.
+  node: 96 * 1024 * 1024,
+  git: 32 * 1024 * 1024,
+  sshKeygen: 32 * 1024 * 1024,
+  gpg: 32 * 1024 * 1024,
+  createdb: 32 * 1024 * 1024,
+  pgRestore: 32 * 1024 * 1024,
+  psql: 32 * 1024 * 1024,
+  dropdb: 32 * 1024 * 1024,
+  installTrust: 128 * 1024,
+  sudoers: 32 * 1024 * 1024,
+  installSignature: 128 * 1024,
+  installReceipt: 1024 * 1024,
+  installJournal: 1024 * 1024,
+});
 const LAYOUT = Object.freeze({
   publicLauncher: '/opt/neryth/bin/neryth-owner-runtime-attestations',
   internalLauncher: '/opt/neryth/libexec/launch-owner-runtime-attestations.cjs',
@@ -159,6 +179,13 @@ function invariant(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+function artifactMaxBytes(kind) {
+  const maxBytes = BOOTSTRAP_ARTIFACT_MAX_BYTES[kind];
+  invariant(Number.isSafeInteger(maxBytes) && maxBytes > 0,
+    `owner artifact limit is absent: ${kind}`);
+  return maxBytes;
+}
+
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     && [Object.prototype, null].includes(Object.getPrototypeOf(value));
@@ -237,15 +264,18 @@ function assertLauncherEnvironment(env = process.env) {
 }
 
 function assertBootstrapSshKeygen(layout = LAYOUT, expectedRootUid = 0) {
-  const bytes = readAuthorityFile(layout.sshKeygen, 0o755, expectedRootUid, 32 * 1024 * 1024);
+  const bytes = readAuthorityFile(layout.sshKeygen, 0o755, expectedRootUid,
+    artifactMaxBytes('sshKeygen'));
   invariant(bytes.length > 0, 'owner install SSHSIG bootstrap tool is empty');
 }
 
 function verifyInstallSignature(bytes, { layout = LAYOUT, expectedRootUid = 0,
   spawn = spawnSync } = {}) {
   assertBootstrapSshKeygen(layout, expectedRootUid);
-  readAuthorityFile(layout.installSignature, 0o400, expectedRootUid, 128 * 1024);
-  readAuthorityFile(layout.installTrust, 0o400, expectedRootUid, 128 * 1024);
+  readAuthorityFile(layout.installSignature, 0o400, expectedRootUid,
+    artifactMaxBytes('installSignature'));
+  readAuthorityFile(layout.installTrust, 0o400, expectedRootUid,
+    artifactMaxBytes('installTrust'));
   const result = spawn(layout.sshKeygen, ['-Y', 'verify', '-f', layout.installTrust,
     '-I', INSTALL_PRINCIPAL, '-n', INSTALL_NAMESPACE, '-s', layout.installSignature], {
     input: bytes, encoding: 'utf8', shell: false, timeout: 10000,
@@ -296,7 +326,8 @@ function collectOwnerRuntimeInstallArtifacts({ expectedSha, sourceRoot, ownerUid
   bootstrapGit = layout.git, bootstrapSshKeygen = layout.sshKeygen,
   bootstrapInstallTrust = layout.installTrust, bootstrapGpg = layout.gpg,
   bootstrapCreatedb = layout.createdb, bootstrapPgRestore = layout.pgRestore,
-  bootstrapPsql = layout.psql, bootstrapDropdb = layout.dropdb } = {}) {
+  bootstrapPsql = layout.psql, bootstrapDropdb = layout.dropdb,
+  readBootstrap = readBootstrapFile } = {}) {
   invariant(HEX40.test(expectedSha || '') && path.isAbsolute(sourceRoot || '')
     && path.normalize(sourceRoot) === sourceRoot && fs.realpathSync(sourceRoot) === sourceRoot,
   'owner install source authority is invalid');
@@ -319,14 +350,14 @@ function collectOwnerRuntimeInstallArtifacts({ expectedSha, sourceRoot, ownerUid
     } else if (artifact.kind === 'sudoers') {
       bytes = ownerSudoersBytes(ownerUid, layout);
     } else if (artifact.kind === 'installTrust') {
-      bytes = readBootstrapFile(bootstrapInstallTrust, 128 * 1024);
+      bytes = readBootstrap(bootstrapInstallTrust, artifactMaxBytes(artifact.kind));
     } else {
       const bootstrapByKind = { node: bootstrapNode, git: bootstrapGit,
         sshKeygen: bootstrapSshKeygen, gpg: bootstrapGpg, createdb: bootstrapCreatedb,
         pgRestore: bootstrapPgRestore, psql: bootstrapPsql, dropdb: bootstrapDropdb };
       const bootstrap = bootstrapByKind[artifact.kind];
       invariant(typeof bootstrap === 'string', `owner install bootstrap is absent: ${artifact.kind}`);
-      bytes = readBootstrapFile(bootstrap);
+      bytes = readBootstrap(bootstrap, artifactMaxBytes(artifact.kind));
     }
     invariant(Buffer.isBuffer(bytes) && bytes.length > 0,
       `owner install artifact is empty: ${artifact.kind}`);
@@ -442,7 +473,8 @@ function publishOwnerRuntimeInstallReceipt({ outputPath, expectedUid,
   return { ...built, journalPath, status: 'published' };
 }
 
-function atomicReplaceAuthorityFile(file, bytes, mode, expectedRootUid = 0) {
+function atomicReplaceAuthorityFile(file, bytes, mode, expectedRootUid = 0,
+  maxBytes = artifactMaxBytes('publicLauncher')) {
   const parent = ensureInstallParent(file, expectedRootUid);
   if (fs.existsSync(file)) {
     const current = fs.lstatSync(file);
@@ -463,7 +495,7 @@ function atomicReplaceAuthorityFile(file, bytes, mode, expectedRootUid = 0) {
     `owner install temporary artifact is unsafe: ${file}`);
   } finally { fs.closeSync(descriptor); }
   fs.renameSync(temp, file);
-  const installed = readAuthorityFile(file, mode, expectedRootUid, 32 * 1024 * 1024);
+  const installed = readAuthorityFile(file, mode, expectedRootUid, maxBytes);
   invariant(installed.equals(bytes), `owner installed artifact changed: ${file}`);
   fsyncDirectory(parent);
 }
@@ -472,8 +504,10 @@ function verifyStagedInstallSignature(bytes, signaturePath, { layout = LAYOUT,
   trustRootPath = layout.installTrust, expectedRootUid = 0, expectedOwnerUid,
   spawn = spawnSync } = {}) {
   assertBootstrapSshKeygen(layout, expectedRootUid);
-  readAuthorityFile(signaturePath, 0o600, expectedOwnerUid, 128 * 1024);
-  readAuthorityFile(trustRootPath, 0o400, expectedRootUid, 128 * 1024);
+  readAuthorityFile(signaturePath, 0o600, expectedOwnerUid,
+    artifactMaxBytes('installSignature'));
+  readAuthorityFile(trustRootPath, 0o400, expectedRootUid,
+    artifactMaxBytes('installTrust'));
   const result = spawn(layout.sshKeygen, ['-Y', 'verify', '-f', trustRootPath,
     '-I', INSTALL_PRINCIPAL, '-n', INSTALL_NAMESPACE, '-s', signaturePath], {
     input: bytes, encoding: 'utf8', shell: false, timeout: 10000,
@@ -514,8 +548,10 @@ function installOwnerRuntimeAuthority({ expectedSha, sourceRoot, ownerUid, owner
   verifySignature = verifyStagedInstallSignature,
   verifySudoers = verifyOwnerSudoersBytes,
   replaceFile = atomicReplaceAuthorityFile, checkpoint = () => {} } = {}) {
-  const stagedReceiptBytes = readAuthorityFile(stagedReceiptPath, 0o600, ownerUid, 1024 * 1024);
-  const stagedSignatureBytes = readAuthorityFile(stagedSignaturePath, 0o600, ownerUid, 128 * 1024);
+  const stagedReceiptBytes = readAuthorityFile(stagedReceiptPath, 0o600, ownerUid,
+    artifactMaxBytes('installReceipt'));
+  const stagedSignatureBytes = readAuthorityFile(stagedSignaturePath, 0o600, ownerUid,
+    artifactMaxBytes('installSignature'));
   let stagedReceipt;
   try { stagedReceipt = JSON.parse(stagedReceiptBytes); }
   catch { throw new Error('staged owner install receipt is not JSON'); }
@@ -542,7 +578,7 @@ function installOwnerRuntimeAuthority({ expectedSha, sourceRoot, ownerUid, owner
     if (!fs.existsSync(target.path)) return { state: 'absent', sha256: null, bytes: null,
       mode: null, dev: null, ino: null, nlink: null };
     const bytes = readAuthorityFile(target.path, target.mode, expectedRootUid,
-      32 * 1024 * 1024);
+      artifactMaxBytes(target.kind));
     const stat = fs.lstatSync(target.path);
     return { state: 'present', sha256: sha256(bytes), bytes: bytes.length,
       mode: stat.mode & 0o777, dev: stat.dev, ino: stat.ino, nlink: stat.nlink };
@@ -558,7 +594,8 @@ function installOwnerRuntimeAuthority({ expectedSha, sourceRoot, ownerUid, owner
       0o400, expectedRootUid);
     checkpoint('after-install-intent');
   } else {
-    const journalBytes = readAuthorityFile(layout.installJournal, 0o400, expectedRootUid, 1024 * 1024);
+    const journalBytes = readAuthorityFile(layout.installJournal, 0o400, expectedRootUid,
+      artifactMaxBytes('installJournal'));
     try { installJournal = JSON.parse(journalBytes); }
     catch { throw new Error('owner runtime authority install journal is not JSON'); }
     invariant(canonicalBytes(installJournal).equals(journalBytes)
@@ -586,13 +623,13 @@ function installOwnerRuntimeAuthority({ expectedSha, sourceRoot, ownerUid, owner
     const bytes = installBytes(target);
     if (installJournal.targets[index].state === 'installed') {
       invariant(readAuthorityFile(target.path, target.mode, expectedRootUid,
-        32 * 1024 * 1024).equals(bytes),
+        artifactMaxBytes(target.kind)).equals(bytes),
       `owner interrupted install target drifted: ${target.kind}`);
       continue;
     }
     if (fs.existsSync(target.path)) {
       const current = readAuthorityFile(target.path, target.mode, expectedRootUid,
-        32 * 1024 * 1024);
+        artifactMaxBytes(target.kind));
       if (!current.equals(bytes)) {
         const stat = fs.lstatSync(target.path);
         const prior = installJournal.targets[index].prior;
@@ -600,21 +637,23 @@ function installOwnerRuntimeAuthority({ expectedSha, sourceRoot, ownerUid, owner
           && current.length === prior.bytes && (stat.mode & 0o777) === prior.mode
           && stat.dev === prior.dev && stat.ino === prior.ino && stat.nlink === prior.nlink,
         `owner interrupted install prior target changed: ${target.kind}`);
-        replaceFile(target.path, bytes, target.mode, expectedRootUid);
+        replaceFile(target.path, bytes, target.mode, expectedRootUid,
+          artifactMaxBytes(target.kind));
       }
     } else {
       invariant(installJournal.targets[index].prior.state === 'absent',
         `owner interrupted install prior target disappeared: ${target.kind}`);
-      replaceFile(target.path, bytes, target.mode, expectedRootUid);
+      replaceFile(target.path, bytes, target.mode, expectedRootUid,
+        artifactMaxBytes(target.kind));
     }
     installJournal = { ...installJournal, targets: installJournal.targets.map((entry, targetIndex) =>
       targetIndex === index ? { ...entry, state: 'installed' } : entry) };
     atomicReplaceAuthorityFile(layout.installJournal, canonicalBytes(installJournal),
-      0o400, expectedRootUid);
+      0o400, expectedRootUid, artifactMaxBytes('installJournal'));
     checkpoint(`after-install-target:${target.kind}`);
   }
   const journalBeforeRemoval = readAuthorityFile(layout.installJournal, 0o400,
-    expectedRootUid, 1024 * 1024);
+    expectedRootUid, artifactMaxBytes('installJournal'));
   invariant(journalBeforeRemoval.equals(canonicalBytes(installJournal))
     && installJournal.targets.every((target) => target.state === 'installed'),
   'owner runtime install journal is not terminal');
@@ -647,7 +686,7 @@ function validateReceipt(receipt, { expectedSha, sourceRoot, ownerUid, ownerGid,
       && actual.kind === expected.kind && actual.path === layout[expected.kind]
       && actual.sourcePath === expected.sourcePath && actual.mode === expected.mode
       && HEX64.test(actual.sha256 || '') && Number.isInteger(actual.bytes)
-      && actual.bytes > 0 && actual.bytes <= 32 * 1024 * 1024,
+      && actual.bytes > 0 && actual.bytes <= artifactMaxBytes(expected.kind),
     `owner launcher install artifact binding is invalid: ${expected.kind}`);
   }
   return receipt;
@@ -659,7 +698,8 @@ function verifyOwnerRuntimeInstall({ expectedSha, sourceRoot, ownerUid, ownerGid
   invariant(HEX40.test(expectedSha || '') && path.isAbsolute(sourceRoot || '')
     && path.normalize(sourceRoot) === sourceRoot && fs.realpathSync(sourceRoot) === sourceRoot,
   'owner launcher expected source authority is invalid');
-  const receiptBytes = readAuthorityFile(layout.installReceipt, 0o400, expectedRootUid, 1024 * 1024);
+  const receiptBytes = readAuthorityFile(layout.installReceipt, 0o400, expectedRootUid,
+    artifactMaxBytes('installReceipt'));
   let receipt;
   try { receipt = JSON.parse(receiptBytes); } catch { throw new Error('owner install receipt is not JSON'); }
   invariant(canonicalBytes(receipt).equals(receiptBytes), 'owner install receipt is not canonical');
@@ -670,7 +710,7 @@ function verifyOwnerRuntimeInstall({ expectedSha, sourceRoot, ownerUid, ownerGid
     const expected = REQUIRED_ARTIFACTS[index];
     const artifact = receipt.artifacts[index];
     const bytes = readAuthorityFile(artifact.path, artifact.mode, expectedRootUid,
-      32 * 1024 * 1024);
+      artifactMaxBytes(expected.kind));
     invariant(bytes.length === artifact.bytes && sha256(bytes) === artifact.sha256,
       `owner installed artifact digest drifted: ${expected.kind}`);
     artifactBytes.set(expected.kind, bytes);
@@ -694,7 +734,7 @@ function verifyOwnerRuntimeInstall({ expectedSha, sourceRoot, ownerUid, ownerGid
     const expected = REQUIRED_ARTIFACTS[index];
     const artifact = receipt.artifacts[index];
     const reread = readAuthorityFile(artifact.path, artifact.mode, expectedRootUid,
-      32 * 1024 * 1024);
+      artifactMaxBytes(expected.kind));
     invariant(reread.equals(artifactBytes.get(expected.kind)),
       `owner installed artifact changed during verification: ${expected.kind}`);
   }
@@ -1020,7 +1060,8 @@ function recoverBootstrapInstallSignature({ expectedSha, receiptPath, signatureP
     fs.chmodSync(signaturePath, 0o600);
     checkpoint('after-bootstrap-signature-created');
   }
-  const signatureBytes = readAuthorityFile(signaturePath, 0o600, expectedUid, 128 * 1024);
+  const signatureBytes = readAuthorityFile(signaturePath, 0o600, expectedUid,
+    artifactMaxBytes('installSignature'));
   if (journal.state === 'published') {
     invariant(journal.signatureSha256 === sha256(signatureBytes)
       && journal.signatureBytes === signatureBytes.length,
@@ -1156,7 +1197,7 @@ function validateCleanMacArtifactInventory(value, { layout = LAYOUT, expectedRoo
     `clean-Mac artifact inventory is invalid: ${required.kind}`);
     const observed = reattestArtifact ? reattestArtifact(artifact, required) : (() => {
       const bytes = readAuthorityFile(artifact.path, artifact.mode, expectedRootUid,
-        32 * 1024 * 1024);
+        artifactMaxBytes(required.kind));
       const stat = fs.lstatSync(artifact.path);
       return { sha256: sha256(bytes), bytes: bytes.length, mode: stat.mode & 0o777,
         uid: stat.uid, gid: stat.gid, dev: stat.dev, ino: stat.ino, nlink: stat.nlink };
@@ -1319,7 +1360,7 @@ function buildCleanMacAuthorityArtifact({ expectedSha, cleanMacSourceTree, owner
   const artifacts = REQUIRED_ARTIFACTS.map((required) => {
     const observed = reattestArtifact ? reattestArtifact(null, required) : (() => {
       const bytes = readAuthorityFile(layout[required.kind], required.mode, expectedRootUid,
-        32 * 1024 * 1024);
+        artifactMaxBytes(required.kind));
       const stat = fs.lstatSync(layout[required.kind]);
       return { sha256: sha256(bytes), bytes: bytes.length, mode: stat.mode & 0o777,
         uid: stat.uid, gid: stat.gid, dev: stat.dev, ino: stat.ino, nlink: stat.nlink };
@@ -1411,7 +1452,8 @@ function publishCleanMacAuthorityArtifact({ request, ownerUid, ownerGid, verifie
     'clean-Mac installed signer receipt binding is absent');
   let signatureBytes;
   if (fs.existsSync(request.signaturePath)) {
-    signatureBytes = readAuthorityFile(request.signaturePath, 0o600, expectedRootUid, 128 * 1024);
+    signatureBytes = readAuthorityFile(request.signaturePath, 0o600, expectedRootUid,
+      artifactMaxBytes('installSignature'));
     if (journal.state === 'published') invariant(journal.signatureSha256 === sha256(signatureBytes),
       'published clean-Mac signature changed');
   } else signatureBytes = spawnVerifiedCleanMacArtifactSigner({ artifactBytes,
@@ -1445,8 +1487,10 @@ function verifyCleanMacAuthorityArtifact({ artifactPath, signaturePath, trustRoo
     .every((value) => path.isAbsolute(value || '') && path.normalize(value) === value),
   'clean-Mac authority artifact request is invalid');
   const bytes = readAuthorityFile(artifactPath, 0o600, expectedUid, 2 * 1024 * 1024);
-  const signature = readAuthorityFile(signaturePath, 0o600, expectedUid, 128 * 1024);
-  const trust = readAuthorityFile(trustRootPath, 0o400, expectedRootUid, 128 * 1024);
+  const signature = readAuthorityFile(signaturePath, 0o600, expectedUid,
+    artifactMaxBytes('installSignature'));
+  const trust = readAuthorityFile(trustRootPath, 0o400, expectedRootUid,
+    artifactMaxBytes('installTrust'));
   let value;
   try { value = JSON.parse(bytes); } catch { throw new Error('clean-Mac authority artifact is not JSON'); }
   const canonicalPlan = buildCanonicalCleanMacCommandPlan({ expectedSha,
@@ -1686,7 +1730,7 @@ if (require.main === module) {
   }
 }
 
-module.exports = { CLEAN_MAC_CHECK_COMMANDS, INSTALL_NAMESPACE, INSTALL_PRINCIPAL, LAYOUT, REQUIRED_ARTIFACTS,
+module.exports = { BOOTSTRAP_ARTIFACT_MAX_BYTES, CLEAN_MAC_CHECK_COMMANDS, INSTALL_NAMESPACE, INSTALL_PRINCIPAL, LAYOUT, REQUIRED_ARTIFACTS,
   CHILD_BOOTSTRAP, CHILD_BOOTSTRAP_SIGNER, assertLauncherEnvironment, atomicReplaceAuthorityFile,
   bootstrapSignInstallReceipt, buildCanonicalCleanMacCommandPlan, buildCleanMacAuthorityArtifact,
   buildOwnerRuntimeInstallReceipt,

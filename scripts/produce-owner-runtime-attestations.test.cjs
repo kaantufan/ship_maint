@@ -134,6 +134,19 @@ function launcherFixture(t) {
     gitInvocations, gitSpawn, verify };
 }
 
+function setFixtureNodeBytes(value, nodeBytes) {
+  fs.chmodSync(value.layout.node, 0o700);
+  fs.writeFileSync(value.layout.node, nodeBytes);
+  fs.chmodSync(value.layout.node, 0o555);
+  value.bytes.node = nodeBytes;
+  const nodeArtifact = value.receipt.artifacts.find((artifact) => artifact.kind === 'node');
+  nodeArtifact.sha256 = runtime.sha256(nodeBytes);
+  nodeArtifact.bytes = nodeBytes.length;
+  fs.chmodSync(value.layout.installReceipt, 0o600);
+  fs.writeFileSync(value.layout.installReceipt, runtime.canonicalBytes(value.receipt), { mode: 0o400 });
+  fs.chmodSync(value.layout.installReceipt, 0o400);
+}
+
 test('owner billing and recovery expose no caller-claim builders and use fixed output contracts', () => {
   assert.equal(owner.buildBillingAttestation, undefined);
   assert.equal(owner.buildRecoveryAttestation, undefined);
@@ -491,6 +504,47 @@ test('R7 hostile: installed root bootstrap signer drops to the exact owner and e
   const productionBuild = require('../package.json').scripts['build:owner-mac-authority-production'];
   assert.match(productionBuild, /sudo -n \/opt\/neryth\/bin\/neryth-owner-runtime-attestations/);
   assert.match(productionBuild, /--build-clean-mac-authority-artifact/);
+});
+
+test('bootstrap artifact collection admits the production-sized Node binary only within its node-specific bound', (t) => {
+  const value = launcherFixture(t);
+  const productionNodeBytes = 86 * 1024 * 1024;
+  const bytesFor = (nodeBytes) => (file, maxBytes) => {
+    const kind = launcher.REQUIRED_ARTIFACTS
+      .find((artifact) => value.layout[artifact.kind] === file)?.kind;
+    const bytes = kind === 'node' ? Buffer.alloc(nodeBytes) : Buffer.from(`${kind}\n`);
+    if (bytes.length > maxBytes) throw new Error(`owner installer bootstrap artifact is unsafe: ${file}`);
+    return bytes;
+  };
+  const collected = launcher.collectOwnerRuntimeInstallArtifacts({ expectedSha: SHA,
+    sourceRoot: value.sourceRoot, ownerUid: value.ownerUid, ownerGid: value.ownerGid,
+    layout: value.layout, spawn: value.gitSpawn, readBootstrap: bytesFor(productionNodeBytes) });
+  assert.equal(collected.artifactBytes.get('node').length, productionNodeBytes);
+  assert.equal(launcher.BOOTSTRAP_ARTIFACT_MAX_BYTES.node, 96 * 1024 * 1024);
+  assert.throws(() => launcher.collectOwnerRuntimeInstallArtifacts({ expectedSha: SHA,
+    sourceRoot: value.sourceRoot, ownerUid: value.ownerUid, ownerGid: value.ownerGid,
+    layout: value.layout, spawn: value.gitSpawn,
+    readBootstrap: bytesFor(launcher.BOOTSTRAP_ARTIFACT_MAX_BYTES.node + 1) }),
+  /bootstrap artifact is unsafe/i);
+});
+
+test('bootstrap artifact collection keeps Git, GPG, SSH, and PostgreSQL executables at the default bounded limit', (t) => {
+  for (const kind of ['git', 'gpg', 'sshKeygen', 'createdb', 'pgRestore', 'psql', 'dropdb']) {
+    const value = launcherFixture(t);
+    const oversizedBytes = Buffer.alloc((32 * 1024 * 1024) + 1);
+    assert.throws(() => launcher.collectOwnerRuntimeInstallArtifacts({ expectedSha: SHA,
+      sourceRoot: value.sourceRoot, ownerUid: value.ownerUid, ownerGid: value.ownerGid,
+      layout: value.layout, spawn: value.gitSpawn, readBootstrap: (file, maxBytes) => {
+        const artifact = launcher.REQUIRED_ARTIFACTS
+          .find((entry) => value.layout[entry.kind] === file);
+        const bytes = artifact?.kind === kind ? oversizedBytes : Buffer.from(`${artifact?.kind}\n`);
+        if (bytes.length > maxBytes) {
+          throw new Error(`owner installer bootstrap artifact is unsafe: ${file}`);
+        }
+        return bytes;
+      } }), /bootstrap artifact is unsafe/i, kind);
+    assert.equal(launcher.BOOTSTRAP_ARTIFACT_MAX_BYTES[kind], 32 * 1024 * 1024, kind);
+  }
 });
 
 test('R8 hostile: production clean-Mac commands are trusted canonical semantics, never caller argv or status', () => {
@@ -961,6 +1015,56 @@ test('owner-mac-authority-integration: receipt bootstrap and root install resume
   const resumed = launcher.installOwnerRuntimeAuthority(options);
   assert.equal(resumed.artifactCount, launcher.REQUIRED_ARTIFACTS.length);
   assert.equal(fs.existsSync(value.layout.installJournal), false);
+});
+
+test('Node size policy covers receipt, install recovery, runtime, and clean-Mac reattestation', (t) => {
+  const value = launcherFixture(t);
+  const productionNodeBytes = Buffer.alloc(85891376);
+  setFixtureNodeBytes(value, productionNodeBytes);
+  const buildReceipt = () => launcher.buildOwnerRuntimeInstallReceipt({ expectedSha: SHA,
+    sourceRoot: value.sourceRoot, ownerUid: value.ownerUid, ownerGid: value.ownerGid,
+    installedAt: value.receipt.installedAt, layout: value.layout,
+    collectArtifacts: () => ({ sourceTree: value.receipt.sourceTree,
+      artifactBytes: new Map(launcher.REQUIRED_ARTIFACTS
+        .map((artifact) => [artifact.kind, value.bytes[artifact.kind]])) }) });
+  const built = buildReceipt();
+  assert.equal(built.receipt.artifacts.find((artifact) => artifact.kind === 'node').bytes,
+    productionNodeBytes.length);
+  assert.equal(launcher.validateReceipt(built.receipt, { expectedSha: SHA,
+    sourceRoot: value.sourceRoot, ownerUid: value.ownerUid, ownerGid: value.ownerGid,
+    layout: value.layout, nowMs: NOW }), built.receipt);
+  const stagedReceiptPath = path.join(value.root, 'staged-node-size.json');
+  const stagedSignaturePath = `${stagedReceiptPath}.sig`;
+  fs.writeFileSync(stagedReceiptPath, built.receiptBytes, { mode: 0o600 });
+  fs.writeFileSync(stagedSignaturePath, 'node-size-sshsig\n', { mode: 0o600 });
+  const options = { expectedSha: SHA, sourceRoot: value.sourceRoot,
+    ownerUid: value.ownerUid, ownerGid: value.ownerGid, stagedReceiptPath, stagedSignaturePath,
+    layout: value.layout, expectedRootUid: process.getuid(), nowMs: NOW,
+    buildReceipt, verifySignature: () => true, verifySudoers: () => true };
+  assert.throws(() => launcher.installOwnerRuntimeAuthority({ ...options,
+    checkpoint: (boundary) => {
+      if (boundary === 'after-install-target:node') throw new Error('SIGKILL');
+    } }), /SIGKILL/);
+  assert.equal(fs.existsSync(value.layout.installJournal), true);
+  assert.equal(launcher.installOwnerRuntimeAuthority(options).artifactCount,
+    launcher.REQUIRED_ARTIFACTS.length);
+  assert.equal(value.verify().receipt.artifacts.find((artifact) => artifact.kind === 'node').bytes,
+    productionNodeBytes.length);
+  const inventory = launcher.REQUIRED_ARTIFACTS.map((required) => {
+    const bytes = value.bytes[required.kind];
+    const stat = fs.lstatSync(value.layout[required.kind]);
+    return { kind: required.kind, path: value.layout[required.kind], sourcePath: required.sourcePath,
+      sha256: runtime.sha256(bytes), bytes: bytes.length, mode: required.mode,
+      uid: stat.uid, gid: stat.gid, dev: stat.dev, ino: stat.ino, nlink: stat.nlink };
+  });
+  assert.deepEqual(launcher.validateCleanMacArtifactInventory({ artifacts: inventory }, {
+    layout: value.layout, expectedRootUid: process.getuid() }), inventory);
+  const tooLarge = globalThis.structuredClone(built.receipt);
+  tooLarge.artifacts.find((artifact) => artifact.kind === 'node').bytes =
+    launcher.BOOTSTRAP_ARTIFACT_MAX_BYTES.node + 1;
+  assert.throws(() => launcher.validateReceipt(tooLarge, { expectedSha: SHA,
+    sourceRoot: value.sourceRoot, ownerUid: value.ownerUid, ownerGid: value.ownerGid,
+    layout: value.layout, nowMs: NOW }), /artifact binding is invalid: node/i);
 });
 
 test('distinct root and owner launch simulation signs runtime and candidate only after sudo transition', () => {
