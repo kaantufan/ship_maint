@@ -135,6 +135,7 @@ for (const [, actionRef, version] of ciActionUses) {
 
 const deploy = read('scripts/deploy.sh');
 const walArchive = read('scripts/wal-archive.sh');
+const localPitrRotate = read('scripts/pitr-local-rotate.sh');
 const caddyEnvGuard = read('scripts/lib/caddy-env-guard.sh');
 const landingCaddy = read('Caddyfile');
 const landingMonitor = read('scripts/monitor.sh');
@@ -993,7 +994,7 @@ requireMatch(
     deploy.includes('[ "$NERYTH_POSTGRES_IMAGE" != "$PG16_IMAGE" ]') &&
     compose.includes('archive_mode=on') &&
     compose.includes('archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f') &&
-    compose.includes('archive_timeout=300s') &&
+    compose.includes('archive_timeout=3600s') &&
     compose.includes('install -d -m 0700 -o postgres -g postgres /var/lib/postgresql/wal-archive') &&
     (compose.match(/postgres_wal_archive:\/var\/lib\/postgresql\/wal-archive/g) || []).length === 2 &&
     deploy.includes('validate_postgres_wal_archive_compose_contract') &&
@@ -1007,6 +1008,17 @@ requireMatch(
     walArchive.indexOf('pg_catalog.pg_logical_emit_message(') <
       walArchive.indexOf('pg_catalog.pg_walfile_name(pg_catalog.pg_switch_wal())'),
   'WAL archival must create a fixed boundary record before switching so idle databases cannot leave stale evidence',
+);
+requireMatch(
+  localPitrRotate.includes('--wal-method=fetch') &&
+    localPitrRotate.includes('--manifest-checksums=SHA256') &&
+    localPitrRotate.includes('pg_verifybackup') &&
+    localPitrRotate.includes("pg_walfile_name(('${end_lsn}'::pg_lsn - 1))") &&
+    localPitrRotate.includes('PITR_LOCAL_MAX_SETS:-2') &&
+    localPitrRotate.includes('PITR_LOCAL_WAL_LIMIT_BYTES:-10737418240') &&
+    localPitrRotate.indexOf('publish_no_replace "$manifest_temp" "$manifest_final"') <
+      localPitrRotate.indexOf('prune_paths=()'),
+  'Local PITR rotation must verify and commit a standalone base before bounded exact-name WAL pruning',
 );
 const directUrls = [...compose.matchAll(/^\s+DIRECT_URL:\s*(.+)$/gm)].map((match) => match[1]);
 requireMatch(directUrls.length === 2, 'Backend and worker must each declare a runtime DIRECT_URL');

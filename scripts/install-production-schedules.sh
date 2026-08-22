@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install systemd schedules for monitor, nightly backup, hourly WAL archive,
-# and weekly PITR base backups. Does not configure provider credentials.
+# daily bounded local PITR, and weekly off-site PITR base backups.
 
 set -euo pipefail
 umask 077
@@ -44,7 +44,7 @@ fi
 }
 [[ "$RUN_AS" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "Run user is invalid." >&2; exit 2; }
 [ -d "$PROJECT_DIR" ] && [ ! -L "$PROJECT_DIR" ] || { echo "Project directory is missing or a symlink." >&2; exit 1; }
-for script in monitor.sh backup.sh wal-archive.sh pitr-base-backup.sh; do
+for script in monitor.sh backup.sh wal-archive.sh pitr-local-rotate.sh pitr-base-backup.sh; do
     [ -x "${PROJECT_DIR}/scripts/${script}" ] && [ ! -L "${PROJECT_DIR}/scripts/${script}" ] || {
         echo "Required executable is missing or unsafe: scripts/${script}" >&2
         exit 1
@@ -97,6 +97,7 @@ validate_commissioning_evidence() {
         return 1
     }
     require_fresh_marker 'WAL archive' "${STATE_DIR}/last-wal-archive.json" 3900
+    require_fresh_marker 'Local PITR rotation' "${STATE_DIR}/last-pitr-local.json" 93600
     require_fresh_marker 'PITR base' "${STATE_DIR}/last-pitr-base.json" 691200
     require_fresh_marker 'Monitor success' "${STATE_DIR}/last-monitor-success.json" 600
     jq -e --arg sha "$expected_sha" '.status == "passed" and .sha == $sha' \
@@ -110,7 +111,7 @@ validate_commissioning_evidence() {
 validate_commissioning_evidence
 
 if [ "$MODE" = dry-run ]; then
-    echo "DRY RUN: commissioning evidence is green; install monitor every 5m, WAL hourly, backup nightly, PITR base weekly for ${RUN_AS}; state=${STATE_DIR}."
+    echo "DRY RUN: commissioning evidence is green; install monitor every 5m, WAL hourly, backup nightly, local PITR daily, off-site PITR base weekly for ${RUN_AS}; state=${STATE_DIR}."
     echo "DRY RUN: require an already configured local mail transport before production alerting."
     exit 0
 fi
@@ -139,11 +140,12 @@ UNIT_NAMES=(
     neryth-monitor.service neryth-monitor.timer
     neryth-wal-archive.service neryth-wal-archive.timer
     neryth-backup.service neryth-backup.timer
+    neryth-pitr-local.service neryth-pitr-local.timer
     neryth-pitr-base.service neryth-pitr-base.timer
 )
 COMMITTED=false
 INSTALL_ATTEMPTED=false
-TIMER_NAMES=(neryth-monitor.timer neryth-wal-archive.timer neryth-backup.timer neryth-pitr-base.timer)
+TIMER_NAMES=(neryth-monitor.timer neryth-wal-archive.timer neryth-backup.timer neryth-pitr-local.timer neryth-pitr-base.timer)
 
 cleanup() {
     if [ "$COMMITTED" != true ] && [ "$INSTALL_ATTEMPTED" = true ]; then
@@ -219,6 +221,8 @@ write_service neryth-wal-archive.service 'Neryth encrypted WAL archive' 'wal-arc
 write_timer neryth-wal-archive.timer 'Archive Neryth WAL hourly' '*-*-* *:05:00 UTC' neryth-wal-archive.service 30
 write_service neryth-backup.service 'Neryth signed nightly backup' 'backup.sh'
 write_timer neryth-backup.timer 'Run Neryth nightly backup' '*-*-* 00:30:00 UTC' neryth-backup.service 120
+write_service neryth-pitr-local.service 'Neryth bounded local PITR rotation' 'pitr-local-rotate.sh --rotate'
+write_timer neryth-pitr-local.timer 'Rotate local Neryth PITR daily' '*-*-* 23:30:00 UTC' neryth-pitr-local.service 120
 write_service neryth-pitr-base.service 'Neryth encrypted PITR base backup' 'pitr-base-backup.sh'
 write_timer neryth-pitr-base.timer 'Run Neryth weekly PITR base backup' 'Sat *-*-* 22:30:00 UTC' neryth-pitr-base.service 300
 
@@ -239,8 +243,8 @@ done
 systemd-analyze verify "${UNIT_NAMES[@]/#//etc/systemd/system/}" >/dev/null
 systemctl daemon-reload
 systemctl enable --now \
-    neryth-monitor.timer neryth-wal-archive.timer neryth-backup.timer neryth-pitr-base.timer
-for timer in neryth-monitor.timer neryth-wal-archive.timer neryth-backup.timer neryth-pitr-base.timer; do
+    neryth-monitor.timer neryth-wal-archive.timer neryth-backup.timer neryth-pitr-local.timer neryth-pitr-base.timer
+for timer in neryth-monitor.timer neryth-wal-archive.timer neryth-backup.timer neryth-pitr-local.timer neryth-pitr-base.timer; do
     systemctl is-enabled --quiet "$timer"
     systemctl is-active --quiet "$timer"
 done

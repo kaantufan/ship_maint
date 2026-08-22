@@ -244,7 +244,7 @@ if (action === 'config') {
         frontend: { build: { context: '.' } },
         db: {
           image: postgresImage,
-          command: ['postgres', '-c', 'archive_mode=on', '-c', 'archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f', '-c', 'archive_timeout=300s'],
+          command: ['postgres', '-c', 'archive_mode=on', '-c', 'archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f', '-c', 'archive_timeout=3600s'],
           depends_on: { 'wal-archive-init': { condition: 'service_completed_successfully' } },
           volumes: [{ type: 'volume', source: 'fixture_postgres_wal_archive', target: '/var/lib/postgresql/wal-archive' }],
         },
@@ -314,7 +314,7 @@ if (action === 'exec') {
       if (scenario.invalidWalRuntime) process.stdout.write('150004|off||0\n');
       else {
         const version = process.env.NERYTH_SOURCE_PG15_COMPAT_MODE === 'final-capture' ? '150004' : '160010';
-        process.stdout.write(version + '|on|test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f|300\n');
+        process.stdout.write(version + '|on|test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f|3600\n');
       }
     } else if (input.includes('neryth:migration-history')) process.stdout.write(scenario.migrationRows);
     else if (input.includes('neryth:app-sessions')) {

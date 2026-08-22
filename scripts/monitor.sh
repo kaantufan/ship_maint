@@ -27,6 +27,8 @@ STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
 MONITOR_MODE="${MONITOR_MODE:-scheduled}"
 BACKUP_MAX_AGE_SECONDS="${BACKUP_MAX_AGE_SECONDS:-93600}"
 WAL_ARCHIVE_MAX_AGE_SECONDS="${WAL_ARCHIVE_MAX_AGE_SECONDS:-3900}"
+PITR_LOCAL_MAX_AGE_SECONDS="${PITR_LOCAL_MAX_AGE_SECONDS:-93600}"
+WAL_SPOOL_MAX_BYTES="${WAL_SPOOL_MAX_BYTES:-10737418240}"
 QUEUE_WAITING_MAX="${QUEUE_WAITING_MAX:-200}"
 QUEUE_FAILED_MAX="${QUEUE_FAILED_MAX:-10}"
 QUEUE_OLDEST_MAX_AGE_SECONDS="${QUEUE_OLDEST_MAX_AGE_SECONDS:-900}"
@@ -420,7 +422,8 @@ is_positive_integer() {
 
 check_numeric_configuration() {
     local name
-    for name in BACKUP_MAX_AGE_SECONDS WAL_ARCHIVE_MAX_AGE_SECONDS QUEUE_WAITING_MAX \
+    for name in BACKUP_MAX_AGE_SECONDS WAL_ARCHIVE_MAX_AGE_SECONDS \
+        PITR_LOCAL_MAX_AGE_SECONDS WAL_SPOOL_MAX_BYTES QUEUE_WAITING_MAX \
         QUEUE_FAILED_MAX QUEUE_OLDEST_MAX_AGE_SECONDS SENDGRID_MONITOR_MAX_AGE_SECONDS TLS_MIN_VALID_SECONDS; do
         if ! is_positive_integer "${!name}"; then
             log "❌ Monitor configuration: ${name} must be a positive integer"
@@ -435,6 +438,18 @@ check_numeric_configuration() {
             fi
         done
     fi
+}
+
+check_local_pitr_rotation() {
+    local output
+    if output=$(PITR_LOCAL_MAX_AGE_SECONDS="$PITR_LOCAL_MAX_AGE_SECONDS" \
+        PITR_LOCAL_WAL_LIMIT_BYTES="$WAL_SPOOL_MAX_BYTES" \
+        "${SCRIPT_DIR}/pitr-local-rotate.sh" --status 2>&1); then
+        log "✅ Local PITR rotation: ${output}"
+        return 0
+    fi
+    log "❌ Local PITR rotation: ${output}"
+    return 1
 }
 
 write_monitor_success_marker() {
@@ -806,6 +821,11 @@ check_queue_lag || errors=$((errors + 1))
 check_sendgrid_monitor_freshness || errors=$((errors + 1))
 check_freshness_marker "Nightly backup" "${STATE_DIR}/last-backup.json" "$BACKUP_MAX_AGE_SECONDS" true || errors=$((errors + 1))
 check_freshness_marker "WAL archive" "${STATE_DIR}/last-wal-archive.json" "$WAL_ARCHIVE_MAX_AGE_SECONDS" false || errors=$((errors + 1))
+if [ "$MONITOR_MODE" = scheduled ]; then
+    check_local_pitr_rotation || errors=$((errors + 1))
+else
+    log "ℹ️  Local PITR rotation: skipped during deploy pre-commit"
+fi
 if [ $errors -gt 0 ]; then
     log "⚠️  ${errors} issue(s) detected!"
     if [ "$MONITOR_MODE" = deploy-precommit ]; then

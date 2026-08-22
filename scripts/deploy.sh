@@ -747,7 +747,7 @@ validate_postgres_wal_archive_compose_contract() {
       (.services.db.command | index(
         "archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f"
       )) != null and
-      (.services.db.command | index("archive_timeout=300s")) != null and
+      (.services.db.command | index("archive_timeout=3600s")) != null and
       (wal_mount("db") | length) == 1 and
       (wal_mount("wal-archive-init") | length) == 1 and
       (wal_mount("db")[0].source == wal_mount("wal-archive-init")[0].source) and
@@ -778,7 +778,7 @@ SELECT
 SQL
 )" || return 1
     [[ "$settings" =~ $expected_version_pattern ]] && \
-      [ "${settings#*|}" = 'on|test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f|300' ] || {
+      [ "${settings#*|}" = 'on|test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f|3600' ] || {
         echo "❌ Live PostgreSQL version or WAL archive settings do not match the exact release contract."
         return 1
     }
@@ -1381,12 +1381,14 @@ verify_server_switch_target_schedule_quiescence() {
         neryth-monitor.service neryth-monitor.timer
         neryth-wal-archive.service neryth-wal-archive.timer
         neryth-backup.service neryth-backup.timer
+        neryth-pitr-local.service neryth-pitr-local.timer
         neryth-pitr-base.service neryth-pitr-base.timer
     )
     local schedule_timers=(
         neryth-monitor.timer
         neryth-wal-archive.timer
         neryth-backup.timer
+        neryth-pitr-local.timer
         neryth-pitr-base.timer
     )
 
@@ -1409,7 +1411,7 @@ verify_server_switch_target_schedule_quiescence() {
                 ;;
         esac
     fi
-    if grep -Eq '/(neryth[^[:space:]]*|ship_maint)/scripts/(backup|monitor|wal-archive|pitr-base-backup)\.sh([[:space:]]|$)' <<<"$current_crontab"; then
+    if grep -Eq '/(neryth[^[:space:]]*|ship_maint)/scripts/(backup|monitor|wal-archive|pitr-local-rotate|pitr-base-backup)\.sh([[:space:]]|$)' <<<"$current_crontab"; then
         echo "❌ Server-switch target still has a legacy Neryth cron entry."
         return 1
     fi
@@ -1708,6 +1710,7 @@ reconcile_cron() {
         neryth-monitor.timer
         neryth-wal-archive.timer
         neryth-backup.timer
+        neryth-pitr-local.timer
         neryth-pitr-base.timer
     )
 

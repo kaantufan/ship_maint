@@ -18,6 +18,7 @@ test('schedule installer is explicit, transactional, and covers RPO/monitor jobs
     '--dry-run', '--apply', 'systemd-analyze verify', 'systemctl enable --now',
     'neryth-monitor.timer', '*:0/5', 'neryth-wal-archive.timer', '*-*-* *:05:00 UTC',
     'neryth-backup.timer', '*-*-* 00:30:00 UTC', 'neryth-pitr-base.timer',
+    'neryth-pitr-local.timer', '*-*-* 23:30:00 UTC', 'pitr-local-rotate.sh --rotate',
     'COMMITTED=false', 'INSTALL_ATTEMPTED=false', '.was-enabled', '.was-active',
     'disable --now', 'daemon-reload', 'ALERT_EMAIL_REQUIRED',
     'canonical per-user state path', 'validate_commissioning_evidence',
@@ -30,7 +31,7 @@ test('schedule dry-run validates a complete project without host mutation', () =
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-schedules-'));
   try {
     fs.mkdirSync(path.join(project, 'scripts'));
-    for (const name of ['monitor.sh', 'backup.sh', 'wal-archive.sh', 'pitr-base-backup.sh']) {
+    for (const name of ['monitor.sh', 'backup.sh', 'wal-archive.sh', 'pitr-local-rotate.sh', 'pitr-base-backup.sh']) {
       fs.writeFileSync(path.join(project, 'scripts', name), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
     }
     fs.writeFileSync(path.join(project, 'docker-compose.prod.yml'), 'services: {}\n');
@@ -54,6 +55,7 @@ test('schedule dry-run validates a complete project without host mutation', () =
     const completed_epoch = Math.floor(Date.now() / 1000);
     writeMarker(path.join(state, 'last-backup.json'), { completed_epoch, offsite_committed: true });
     writeMarker(path.join(state, 'last-wal-archive.json'), { completed_epoch });
+    writeMarker(path.join(state, 'last-pitr-local.json'), { completed_epoch });
     writeMarker(path.join(state, 'last-pitr-base.json'), { completed_epoch });
     writeMarker(path.join(state, 'last-monitor-success.json'), { completed_epoch, status: 'passed', sha });
     writeMarker(path.join(state, 'last-alert-delivery-test.json'), {

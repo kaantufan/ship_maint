@@ -11,6 +11,7 @@ test('production monitor covers release, dependencies, queues, delivery, recover
   for (const required of [
     'release-image-digests.json', 'deployed-sha', 'check_containers', 'check_tls_certificate',
     'check_queue_lag', 'platform_provider_states', 'last-backup.json', 'last-wal-archive.json',
+    'check_local_pitr_rotation', 'PITR_LOCAL_MAX_AGE_SECONDS', 'WAL_SPOOL_MAX_BYTES',
     'check_sentry_cron_configuration', 'send_sentry_checkin', 'send_failure_alert', 'send_uptime_heartbeat',
     'last-monitor-success.json', 'write_monitor_success_marker',
   ]) assert.match(source, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
@@ -70,6 +71,8 @@ test('production template enables fail-closed alert and recovery monitoring', ()
     'NERYTH_STATE_DIR=/home/nerythdeploy/.local/state/neryth',
     'NODE_ENV=production',
     'WAL_ARCHIVE_MAX_AGE_SECONDS=3900',
+    'PITR_LOCAL_MAX_AGE_SECONDS=93600',
+    'WAL_SPOOL_MAX_BYTES=10737418240',
     'PITR_RTO_MAX_SECONDS=14400',
     'ALERT_EMAIL_TO=support.neryth@gmail.com',
     'ALERT_EMAIL_REQUIRED=true',
