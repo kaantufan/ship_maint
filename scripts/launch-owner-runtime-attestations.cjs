@@ -265,7 +265,7 @@ function assertLauncherEnvironment(env = process.env) {
     && /^[1-9][0-9]*$/.test(env.NERYTH_OWNER_UID || '')
     && /^[1-9][0-9]*$/.test(env.NERYTH_OWNER_GID || '')
     && (coreFoundationEncoding === undefined
-      || /^0x[0-9A-F]+:0x[0-9A-F]+:0x[0-9A-F]+$/i.test(coreFoundationEncoding)),
+      || /^0x[0-9A-F]+:(?:0x)?[0-9A-F]+:(?:0x)?[0-9A-F]+$/i.test(coreFoundationEncoding)),
   'owner launcher environment is not the fixed env-i contract');
   return { ownerUid: Number(env.NERYTH_OWNER_UID), ownerGid: Number(env.NERYTH_OWNER_GID) };
 }

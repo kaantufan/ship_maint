@@ -1321,6 +1321,8 @@ test('launcher clears hostile environment and spawns the verified producer non-r
     NERYTH_OWNER_UID: String(ownerUid), NERYTH_OWNER_GID: String(ownerGid) };
   const macOsEnv = { ...cleanEnv, __CF_USER_TEXT_ENCODING: '0x1F5:0x23:0x18' };
   assert.deepEqual(launcher.assertLauncherEnvironment(macOsEnv), { ownerUid, ownerGid });
+  assert.deepEqual(launcher.assertLauncherEnvironment({ ...cleanEnv,
+    __CF_USER_TEXT_ENCODING: '0x0:35:24' }), { ownerUid, ownerGid });
   assert.throws(() => launcher.assertLauncherEnvironment({ ...cleanEnv,
     __CF_USER_TEXT_ENCODING: 'hostile-value' }), /env-i|environment/i);
   assert.throws(() => launcher.assertLauncherEnvironment({ ...cleanEnv,
