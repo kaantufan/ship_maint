@@ -41,9 +41,30 @@ be enabled.
 - Crash recovery is journaled and fsynced before the first mutation. Recovery
   touches only exact journal-owned objects and preserves unrelated bytes.
   Token-specific journals have terminal `verified` or `recovered` states;
-  recovery is idempotent, accepts empty/partial exact-owned outputs, rejects
-  foreign replacements, removes the interrupted plan, and requires a fresh
-  nonce/token before retry.
+  recovery is idempotent and never performs a path-only unlink. An exact-owned
+  file is atomically renamed with a fixed native no-replace operation to an
+  inode/digest-specific quarantine path and re-attested there before cleanup.
+  The former source directory entry is moved, never path-unlinked: a late
+  foreign replacement is preserved at the journal-bound source-entry path and
+  blocks. Recovery repeats the same destination-no-replace and inode checks.
+  Unbound partial files are preserved for investigation,
+  the interrupted plan is removed only when exactly bound, and retry requires a
+  fresh nonce/token.
+- Prepare-target records a unique database ownership marker plus every allowed
+  database-content state: exact identity, full non-system PostgreSQL catalog
+  (schemas, relations, columns/defaults, constraints, indexes, triggers, RLS
+  policies, views, types/enums/ranges, functions, extensions, default ACLs, and
+  sequence definitions/current state), comments/shared comments, security
+  labels, rewrite rules, publication definitions and membership, foreign-data
+  wrappers/servers/mappings/tables, and event triggers, migration ledger, extensions,
+  roles, five admin tables, tenant/application rows, provider/session rows,
+  `pgboss` and every other non-system/non-public table row set, materialized
+  views, large objects, and staging objects. Before DROP, recovery revokes new
+  connections, terminates other sessions, and remeasures the entire catalog and
+  content fingerprint behind that fence. A same-OID database with any
+  unrecorded row or object is preserved and blocks. Any failure after setting
+  `ALLOW_CONNECTIONS=false` is unwound inside the fence operation and the
+  restored `datallowconn=true` value is read back before returning failure.
 
 ## Authoritative data policy
 
@@ -111,7 +132,6 @@ Run plain `prisma migrate deploy` against the empty target twice, but never
 through host npm, a host checkout executable, or mutable host `node_modules`.
 The runner uses the configured exact backend image ID and repository digest
 with `--pull never`; attests the image and Docker daemon before and after each
-run; and runs non-root with a read-only root filesystem, no-new-privileges, all
 capabilities dropped, and a bounded noexec tmpfs. The owner password is securely
 read from its owner-only file and delivered only on the container's stdin; it is never placed in
 Docker `Config.Env`, argv, stdout, stderr, or a receipt. Required extensions are `plpgsql`,
@@ -213,9 +233,121 @@ nonzero cleanup/tenant/session/provider evidence are rejected.
 - AI is OpenAI `gpt-4o-mini` + `text-embedding-3-small` at 1536 dimensions;
   auto-recharge is not enabled. Gmail SMTP is the default invitation transport;
   both SendGrid enable flags are false. These provider flags come from the
-  signed runtime-acceptance artifact bound to exact backend image ID/digest,
-  daemon digest, and sanitized runtime-environment digest; database queries may
-  not hardcode them. Real provider evaluation uses a disposable DB.
+  separately signed runtime-acceptance v2 artifact bound to the exact backend
+  image ID/digest, daemon digest, sanitized runtime-environment digest, signed
+  assemble-target context, and a root-installed immutable observer. The admin
+  verifier re-reads the runtime signature and six canonical evidence files
+  (provenance, AI, email/storage, malware, monitor, backup/restore); database
+  queries or caller-authored booleans may not hardcode them. The provenance
+  evidence additionally binds a separately signed root-install receipt and the
+  exact installed producer, observer, and resource-sampler bytes. The OpenAI billing
+  state and owner-Mac disposable restore are separate owner-signed inputs. Real
+  provider evaluation uses a disposable DB.
+- Every owner-Mac private-key operation enters through the fixed root-owned
+  `/opt/neryth/bin/neryth-owner-runtime-attestations` launcher. Root verifies the
+  signed install receipt, clean release tree, tools, and installed bytes, clears
+  supplementary groups, then passes the producer and admin-signer bytes through
+  re-attested descriptors to the exact owner UID/GID child. Checkout entrypoints
+  and alternate Node binaries fail before any key path is opened. The candidate
+  invokes this launcher through the installed numeric-owner `sudo -n` rule; the
+  signed fourteen-artifact installer validates sudoers syntax and publishes every
+  installed root-owned artifact under a durable exact-release install journal
+  before committing its signed receipt. A clean Mac first runs the checkout
+  `--build-install-receipt` command as the numeric owner with explicit root-owned
+  Node, Git, GPG, PostgreSQL-client, SIP ssh-keygen and trust-root paths. That
+  command writes an owner-only no-replace receipt plus recovery journal; the
+  installed public launcher verifies the root-owned internal signer bytes against
+  that receipt and uses an inherited read-only descriptor to drop from root to
+  the exact receipt-bound owner UID/GID before `/usr/bin/ssh-keygen` can open the
+  private-key path. The explicit bootstrap install is the only interactive-sudo
+  step. Subsequent receipt signing, probe, runtime and candidate
+  operations use the installed narrow `sudo -n` rule. Interrupted receipt builds
+  and installs resume only the same journaled release, digest, path and mode.
+  The owner-side preflight never requires non-root execute access to the `0500`
+  launcher: it reattests the root-owned path and invokes the installed
+  `--probe-authority` through the narrow `sudo -n` rule. Apple's root-owned
+  `/usr/bin/ssh-keygen` is receipt-bound at its real `0755` mode but is never
+  installed, replaced, or chmodded; bootstrap Node, Git, trust root, receipt,
+  signature, source and sudoers inputs are explicit and fixed. The production
+  clean-Mac authority verifier requires a canonical root-owned artifact, exact
+  release/tree and installed-file hashes, real `/usr/bin/sudo -n` launcher
+  observations, `visudo -cf` success, SIP `/usr/bin/ssh-keygen`, and a detached
+  signature chained to the fixed clean-Mac trust root. Missing or wrong
+  artifacts fail closed. Operators invoke the distinct
+  `check:owner-mac-authority-production` command with an exact 40-hex
+  `NERYTH_EXPECTED_SHA`; it dispatches only the installed launcher through
+  `/usr/bin/sudo -n` and accepts only the fixed root-owned artifact, signature
+  and install trust paths under `/opt/neryth/etc`. The mandatory
+  `check:owner-mac-authority-integration` repository gate is deliberately
+  self-contained: it uses an ephemeral test-only Ed25519 key with the real
+  `/usr/bin/ssh-keygen` to exercise clean bootstrap, interruption recovery,
+  installed modes, absent/wrong artifact rejection, and the distinct root/owner
+  execution boundary. Its fixture is not release evidence; a release decision
+  must additionally retain the real clean-Mac signed run artifact.
+  `npm run build:owner-mac-authority-production` is the explicit production
+  artifact builder: it constructs its release/tree-bound canonical command plan
+  inside the installed root authority (there is no caller command-plan input), executes
+  the fixed real commands and exact argv under their exact root/owner identities, signs through
+  the installed UID-drop launcher, and journals the exact artifact before
+  no-replace publication. Same-release retries adopt only that journal's exact
+  artifact/signature bytes. It never treats the repository integration fixture
+  as production evidence.
+- The signed Hostinger commission plan binds the Linux atomic-move authority at
+  canonical `/usr/bin/mv` by its real path, SHA-256, byte count, mode, UID/GID,
+  full decimal device/inode identity and link count. Commissioning also records
+  a real `mv -n` probe that proves a pre-existing foreign destination is neither
+  overwritten nor unlinked. Runtime and admin CLI cleanup reattest those exact
+  receipt fields before using the tool. The supported Mac authority remains the
+  distinct canonical `/bin/mv`; `/bin/mv` is never accepted on the Hostinger
+  usrmerge Linux target.
+- Billing is derived only from a successful fixed `/usr/bin/curl` authenticated
+  provider readback; the provider request/account provenance is hashed into the
+  signed command transcript. Backup/restore consumes the manifest signature and
+  trust root through anonymous inherited descriptors, then performs receipt-bound GPG
+  decrypts, database/upload archive verification, disposable `createdb`,
+  `pg_restore`, database-identity readback, exact five-table count/set-digest
+  measurement, and `dropdb`. Every receipt success field is derived from those
+  command exit statuses and measurements, not identity/event JSON supplied by a
+  caller. The signed bundles retain exact path/digest/size/mode/device/inode/link
+  bindings for manifest, signature, trust root, restore authority, protected
+  pgpass input, both ciphertexts, and the derived
+  identity/log, plus the exact fixed-command transcript. The Hostinger importer,
+  runtime consumer, and standalone verifier revalidate the whole bundle.
+  GPG executes with the exact owner-only `GNUPGHOME` and fingerprint; every
+  PostgreSQL client receives the fixed loopback host, port, role and maintenance
+  database plus `PGPASSFILE=/dev/fd/5`; the protected source contains exactly
+  one non-empty record with no wildcard fields, and per-command descriptors are
+  derived only for the maintenance and nonce-scoped disposable databases. A
+  durable lifecycle journal records create intent before `createdb`, then a
+  server-side operation marker, exact owner role and database OID, drop intent,
+  and confirmed absence. A present database in unbound `create-intended` state
+  is never adopted or dropped. Recovery reattests the cluster identity, name,
+  owner, marker and recorded OID immediately before DROP; blank credentials, a
+  foreign identity, or a broad pgpass record blocks before mutation. The signed
+  execution identity digest must equal the embedded disposable database identity,
+  and all consumers validate the exact terminal lifecycle value.
+  Billing capture, disposable identity and restore log are release/nonce-scoped.
+  Their durable journal binds path, digest, bytes and inode before terminal
+  signing. It reaches terminal state before receipt publication, and the signed
+  evidence bundle embeds the canonical terminal journal binding and every
+  published output. Its non-circular terminal plan is recomputed from the final
+  receipt projection by the importer, runtime consumer and standalone verifier.
+  Export roots, receipts, detached signatures and publication journals are
+  nonce-scoped; the publication journal is retained through `verified`, and a
+  terminal same-nonce retry resumes only byte-identical receipt/signature state.
+  Recovered evidence nonces cannot be reused to generate new observations, so
+  sequential releases retain immutable evidence without pathname collisions or
+  cleanup.
+  The verifier requires the restore
+  digests to equal its independently measured exact five-table target aggregate.
+- The installed admin signer receives the requested release SHA from its launcher,
+  revalidates the canonical request against that SHA before every payload export
+  and signature step, and rejects cross-release requests before opening the key or
+  creating downstream signing output.
+- Candidate preflight, fixture, origin, sampler, recovery, and final readback SSH
+  use `-F /dev/null`, the signed target IP, fixed user/port/identity/known-hosts,
+  no proxy/forward/multiplex options, and a minimal environment with no HOME
+  configuration authority.
 - ClamAV exact image is healthy; signatures fresh; safe-file and EICAR tests
   pass through the private network.
 - Monitor proves exact SHA/images, DB, Redis, backend, worker, frontend,
@@ -257,8 +389,8 @@ selective control-plane transfer.
   activation before receipt, recursive-role escalation, unexpected ownership,
   predefined-role inheritance, extra schema/column/type/default ACL or function
   EXECUTE, relevant untracked file, and fake reverse PASS;
-- kill -> exact-owned recovery -> fresh token -> success, including empty and
-  partial output artifacts.
+- kill -> exact-bound recovery -> fresh token -> success; an unbound empty or
+  partial inode is preserved and blocks destructive cleanup.
 
 No live SSH, database, Docker, DNS, provider, secret, or root action is part of
 the source implementation task.

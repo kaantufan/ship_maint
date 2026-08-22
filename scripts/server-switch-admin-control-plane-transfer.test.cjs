@@ -13,6 +13,11 @@ const SHA = 'a'.repeat(40);
 const IMAGE_ID = `sha256:${'1'.repeat(64)}`;
 const IMAGE_DIGEST = `neryth-app@sha256:${'2'.repeat(64)}`;
 
+function intendedObject(type, objectPath) {
+  return { type, path: objectPath, sha256: null, bytes: 0, mode: type === 'file' ? 0o600 : 0,
+    dev: null, ino: null, nlink: 0, state: 'intended' };
+}
+
 function privateDir(t) {
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-admin-cutover-')));
   fs.chmodSync(directory, 0o700);
@@ -27,6 +32,34 @@ test('entrypoint exposes only the six fixed modes and never repurposes legacy tr
   assert.doesNotMatch(source, /eval|bash\s+-c|sh\s+-c/);
   assert.match(source, /\/usr\/bin\/node/);
   assert.match(source, /set -euo pipefail/);
+  assert.match(source, /--finalize-signatures/);
+  assert.match(source, /--export-sign-request/);
+  assert.doesNotMatch(source, /\/usr\/local\/libexec\/neryth-admin-control-plane-sign|SIGNER_PATH/);
+});
+
+test('signature finalization and export are bounded additions, never ambiguous mutation modes', () => {
+  const source = fs.readFileSync(script, 'utf8');
+  const verifierSource = fs.readFileSync(path.join(__dirname,
+    'verify-admin-control-plane-cutover-receipt.cjs'), 'utf8');
+  assert.match(source, /--request-id/);
+  assert.match(source, /--finalize-signatures/);
+  assert.match(source, /--export-sign-request/);
+  assert.match(verifierSource, /neryth-admin-control-plane-plan-signature-finalization/);
+  assert.match(verifierSource, /neryth-admin-control-plane-receipt-signature-finalization/);
+  assert.doesNotMatch(verifierSource, /ADMIN_CONTROL_PLANE_SIGNATURES mode=/);
+  for (const args of [
+    ['--export-sign-request', '--request-id', 'bad'],
+    ['--finalize-signatures', '--capture-hostinger', '--expected-sha', SHA],
+    ['--capture-hostinger', '--expected-sha', SHA, '--finalize-signatures', '--export-sign-request'],
+    ['--export-sign-payload', '--request-id', 'a'.repeat(64), '--payload-index', '16'],
+    ['--export-sign-payload', '--export-sign-request', '--request-id', 'a'.repeat(64), '--payload-index', '0'],
+    ['--stage-signature', '--export-sign-request', '--request-id', 'a'.repeat(64), '--payload-index', '0'],
+    ['--stage-signature', '--request-id', 'a'.repeat(64), '--payload-index', '99'],
+    ['--capture-hostinger', '--expected-sha', SHA, '--payload-index', '0'],
+  ]) {
+    const result = spawnSync('/bin/bash', [script, ...args], { encoding: 'utf8' });
+    assert.equal(result.status, 2, args.join(' '));
+  }
 });
 
 test('help is read-only and malformed or ambiguous modes fail before delegation', () => {
@@ -125,7 +158,8 @@ test('journal is durable before mutation, one-time, and preserves unrelated file
   fs.writeFileSync(unrelated, 'keep-me', { mode: 0o600 });
   const journalPath = path.join(directory, 'journal.json');
   const journal = contract.newJournal({ mode: 'prepare-target', releaseSha: SHA,
-    approvalTokenHash: 'b'.repeat(64), ownedObjects: ['database:neryth_cutover_rehearsal'] });
+    approvalTokenHash: 'b'.repeat(64),
+    ownedObjects: [intendedObject('database', 'neryth_cutover_rehearsal')] });
   contract.writeExclusiveDurable(journalPath, contract.canonicalBytes(journal));
   const observed = contract.readJournal(journalPath, { expectedUid: process.getuid() });
   assert.equal(observed.phase, 'intent-durable');
@@ -137,8 +171,9 @@ test('SIGKILL after durable intent leaves a recoverable canonical journal', { sk
   const directory = privateDir(t);
   const journalPath = path.join(directory, 'death.json');
   const modulePath = path.join(__dirname, 'verify-admin-control-plane-cutover-receipt.cjs');
+  const owned = intendedObject('schema', 'cutover_stage_deadbeef');
   const program = `const c=require(${JSON.stringify(modulePath)});`
-    + `const j=c.newJournal({mode:'assemble-target',releaseSha:'${SHA}',approvalTokenHash:'${'b'.repeat(64)}',ownedObjects:['schema:stage_deadbeef']});`
+    + `const j=c.newJournal({mode:'assemble-target',releaseSha:'${SHA}',approvalTokenHash:'${'b'.repeat(64)}',ownedObjects:[${JSON.stringify(owned)}]});`
     + `c.writeExclusiveDurable(${JSON.stringify(journalPath)},c.canonicalBytes(j));process.kill(process.pid,'SIGKILL');`;
   const result = spawnSync(process.execPath, ['-e', program]);
   assert.equal(result.signal, 'SIGKILL');
@@ -151,7 +186,9 @@ test('SIGTERM and SIGKILL preserve durable intent at every fixed mutation bounda
   for (const [modeIndex, mode] of contract.MODES.entries()) {
     for (const signal of ['SIGTERM', 'SIGKILL']) {
       const journalPath = path.join(directory, `${mode}-${signal}.json`);
-      const owned = mode === 'prepare-target' ? 'database:neryth_cutover_rehearsal' : `file:/tmp/cutover-owned-${modeIndex}`;
+      const owned = mode === 'prepare-target'
+        ? intendedObject('database', 'neryth_cutover_rehearsal')
+        : intendedObject('file', `/tmp/cutover-owned-${modeIndex}`);
       const program = `const c=require(${JSON.stringify(modulePath)});`
         + `const j=c.newJournal({mode:${JSON.stringify(mode)},releaseSha:'${SHA}',approvalTokenHash:'${String(modeIndex + 1).repeat(64)}',ownedObjects:[${JSON.stringify(owned)}]});`
         + `c.writeExclusiveDurable(${JSON.stringify(journalPath)},c.canonicalBytes(j));process.kill(process.pid,${JSON.stringify(signal)});`;
@@ -162,17 +199,21 @@ test('SIGTERM and SIGKILL preserve durable intent at every fixed mutation bounda
   }
 });
 
-test('recovery terminal is idempotent and exact-owned empty or partial files are removable', (t) => {
+test('recovery removes only an exact bound inode while unbound partial files are preserved', (t) => {
   const directory = privateDir(t);
   const empty = path.join(directory, 'empty-owned');
   const partial = path.join(directory, 'partial-owned');
   fs.writeFileSync(empty, '', { mode: 0o600 });
   fs.writeFileSync(partial, 'partial', { mode: 0o600 });
-  assert.equal(contract.removeExactOwnedFile(empty, { expectedUid: process.getuid() }), true);
-  assert.equal(contract.removeExactOwnedFile(partial, { expectedUid: process.getuid() }), true);
-  assert.equal(contract.removeExactOwnedFile(partial, { expectedUid: process.getuid() }), false);
+  assert.throws(() => contract.removeExactOwnedFile(intendedObject('file', empty),
+    { expectedUid: process.getuid() }), /exact published|durably bound|foreign/i);
+  assert.equal(fs.existsSync(empty), true);
+  const partialRecord = contract.bindOwnedFileRecord(partial, { expectedUid: process.getuid() });
+  assert.equal(contract.removeExactOwnedFile(partialRecord, { expectedUid: process.getuid() }), true);
+  assert.equal(contract.removeExactOwnedFile(partialRecord, { expectedUid: process.getuid() }), false);
   const pending = contract.newJournal({ mode: 'capture-hostinger', releaseSha: SHA,
-    approvalTokenHash: 'b'.repeat(64), ownedObjects: ['file:/tmp/exact-owned'] });
+    approvalTokenHash: 'b'.repeat(64),
+    ownedObjects: [intendedObject('file', '/tmp/exact-owned')] });
   const recovered = contract.markJournalRecovered(pending);
   assert.equal(recovered.phase, 'recovered');
   assert.equal(recovered.cleanupStatus, 'VERIFIED');
@@ -186,7 +227,8 @@ test('kill recovery requires a fresh approval token before a successful retry', 
     clusterIdentities: { hostinger: '6'.repeat(64), datahost: '7'.repeat(64), target: '8'.repeat(64) } };
   const first = contract.makePlan({ ...base, nonce: '9'.repeat(64) });
   const recovered = contract.markJournalRecovered(contract.newJournal({ mode: first.mode, releaseSha: SHA,
-    approvalTokenHash: contract.sha256(Buffer.from(contract.approvalToken(first))), ownedObjects: ['admintarget:neryth_cutover_rehearsal'] }));
+    approvalTokenHash: contract.sha256(Buffer.from(contract.approvalToken(first))),
+    ownedObjects: [intendedObject('admintarget', 'neryth_cutover_rehearsal')] }));
   assert.equal(recovered.phase, 'recovered');
   const second = contract.makePlan({ ...base, nonce: 'a'.repeat(64) });
   assert.notEqual(contract.approvalToken(first), contract.approvalToken(second));
@@ -255,12 +297,12 @@ test('post-capture source mutations and source swaps fail reattestation', () => 
       god_audit_logs: { count: 6, setDigest: '8'.repeat(64) },
     },
   };
-  assert.doesNotThrow(() => contract.assertSourceReattestation(snapshot, structuredClone(snapshot), 'Hostinger'));
+  assert.doesNotThrow(() => contract.assertSourceReattestation(snapshot, globalThis.structuredClone(snapshot), 'Hostinger'));
   for (const table of Object.keys(snapshot.evidence)) {
-    const changed = structuredClone(snapshot); changed.evidence[table].setDigest = '9'.repeat(64);
+    const changed = globalThis.structuredClone(snapshot); changed.evidence[table].setDigest = '9'.repeat(64);
     assert.throws(() => contract.assertSourceReattestation(snapshot, changed, 'Hostinger'), /reattest|changed/i, table);
   }
-  const swapped = structuredClone(snapshot); swapped.clusterIdentityDigest = 'a'.repeat(64);
+  const swapped = globalThis.structuredClone(snapshot); swapped.clusterIdentityDigest = 'a'.repeat(64);
   assert.throws(() => contract.assertSourceReattestation(snapshot, swapped, 'Hostinger'), /identity|reattest/i);
 });
 
