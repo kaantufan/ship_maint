@@ -13,7 +13,10 @@ test('candidate sampler uses a fixed interpreter suitable for root-only sudo exe
 test('candidate sampler binds every sample to release marker and exact runtime images', () => {
   assert.match(source, /deployed-sha/);
   assert.match(source, /release-image-digests\.json/);
-  assert.match(source, /"\$DOCKER_BIN" --config "\$DOCKER_CONFIG" compose --project-name "\$PROJECT_NAME" --project-directory "\$PROJECT_DIR" -f "\$COMPOSE_FILE" ps -q "\$service"/);
+  assert.match(source, /"\$DOCKER_BIN" --config "\$DOCKER_CONFIG" ps --no-trunc/);
+  assert.match(source, /label=com\.docker\.compose\.project=\$\{PROJECT_NAME\}/);
+  assert.match(source, /label=com\.docker\.compose\.service=\$\{service\}/);
+  assert.match(source, /--filter status=running --format '\{\{\.ID\}\}'/);
   assert.match(source, /"\$DOCKER_BIN" inspect --format '\{\{\.Image\}\}'/);
   assert.match(source, /\[ "\$runtime_image" = "\$marker_image" \]/);
   assert.match(source, /org\.opencontainers\.image\.revision/);
@@ -34,9 +37,9 @@ test('candidate sampler is read-only and emits bounded host/container headroom f
   assert.match(source, /dependency_restart_count/);
   assert.match(source, /dependency_image/);
   assert.match(source, /"\$DOCKER_BIN" stats --no-stream/);
-  assert.match(source, /PROJECT_DIR='\/usr\/local\/libexec\/neryth-gate'/);
   assert.match(source, /PROJECT_NAME='neryth'/);
   assert.match(source, /DISK_PATH='\/var\/lib\/docker'/);
-  assert.match(source, /COMPOSE_FILE='\/usr\/local\/libexec\/neryth-gate\/docker-compose\.prod\.yml'/);
   assert.match(source, /DOCKER_CONFIG='\/etc\/neryth\/docker-cli'/);
+  assert.match(source, /AWK_BIN='\/usr\/bin\/mawk'/);
+  assert.doesNotMatch(source, /\/usr\/bin\/awk|"\$DOCKER_BIN"[^\n]*\bcompose\b/);
 });

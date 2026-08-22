@@ -4,15 +4,13 @@
 set -euo pipefail
 umask 077
 
-readonly PROJECT_DIR='/usr/local/libexec/neryth-gate'
 readonly PROJECT_NAME='neryth'
 readonly DISK_PATH='/var/lib/docker'
 readonly STATE_DIR='/home/nerythdeploy/.local/state/neryth'
-readonly COMPOSE_FILE='/usr/local/libexec/neryth-gate/docker-compose.prod.yml'
 readonly DOCKER_CONFIG='/etc/neryth/docker-cli'
 readonly DOCKER_BIN='/usr/bin/docker'
 readonly JQ_BIN='/usr/bin/jq'
-readonly AWK_BIN='/usr/bin/awk'
+readonly AWK_BIN='/usr/bin/mawk'
 readonly DF_BIN='/usr/bin/df'
 readonly DATE_BIN='/bin/date'
 readonly TR_BIN='/usr/bin/tr'
@@ -46,8 +44,11 @@ done
 
 containers_json='{}'
 for service in backend worker frontend; do
-    container_id="$("$DOCKER_BIN" --config "$DOCKER_CONFIG" compose --project-name "$PROJECT_NAME" --project-directory "$PROJECT_DIR" -f "$COMPOSE_FILE" ps -q "$service")"
-    [[ "$container_id" =~ ^[a-f0-9]{12,64}$ ]] || fail "Candidate ${service} container is missing or ambiguous."
+    container_id="$("$DOCKER_BIN" --config "$DOCKER_CONFIG" ps --no-trunc \
+        --filter "label=com.docker.compose.project=${PROJECT_NAME}" \
+        --filter "label=com.docker.compose.service=${service}" \
+        --filter status=running --format '{{.ID}}')"
+    [[ "$container_id" =~ ^[a-f0-9]{64}$ ]] || fail "Candidate ${service} container is missing or ambiguous."
     runtime_image="$("$DOCKER_BIN" inspect --format '{{.Image}}' "$container_id")"
     marker_image="$("$JQ_BIN" -er --arg service "$service" '.images[$service]' "${STATE_DIR}/release-image-digests.json")"
     [ "$runtime_image" = "$marker_image" ] || fail "Candidate ${service} runtime image mismatch."
@@ -76,8 +77,11 @@ done
 
 dependencies_json='{}'
 for dependency in db redis clamav; do
-    dependency_id="$("$DOCKER_BIN" --config "$DOCKER_CONFIG" compose --project-name "$PROJECT_NAME" --project-directory "$PROJECT_DIR" -f "$COMPOSE_FILE" ps -q "$dependency")"
-    [[ "$dependency_id" =~ ^[a-f0-9]{12,64}$ ]] || fail "Candidate ${dependency} container is missing or ambiguous."
+    dependency_id="$("$DOCKER_BIN" --config "$DOCKER_CONFIG" ps --no-trunc \
+        --filter "label=com.docker.compose.project=${PROJECT_NAME}" \
+        --filter "label=com.docker.compose.service=${dependency}" \
+        --filter status=running --format '{{.ID}}')"
+    [[ "$dependency_id" =~ ^[a-f0-9]{64}$ ]] || fail "Candidate ${dependency} container is missing or ambiguous."
     dependency_running="$("$DOCKER_BIN" inspect --format '{{.State.Running}}' "$dependency_id")"
     dependency_health="$("$DOCKER_BIN" inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$dependency_id")"
     dependency_restart_count="$("$DOCKER_BIN" inspect --format '{{.RestartCount}}' "$dependency_id")"
