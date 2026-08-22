@@ -341,6 +341,8 @@ test('owner launcher has a runnable narrow sudo entry and an atomic seven-plus a
   assert.match(publicLauncher, /NERYTH_OWNER_UID/);
   assert.ok(launcher.REQUIRED_ARTIFACTS.length >= 8);
   assert.ok(launcher.REQUIRED_ARTIFACTS.some((item) => item.kind === 'sudoers' && item.mode === 0o440));
+  assert.equal(launcher.LAYOUT.sudoers,
+    '/private/etc/sudoers.d/neryth-owner-runtime-attestations');
   assert.equal(typeof launcher.installOwnerRuntimeAuthority, 'function');
   assert.equal(typeof launcher.buildOwnerRuntimeInstallReceipt, 'function');
 });

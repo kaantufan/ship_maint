@@ -58,7 +58,9 @@ const LAYOUT = Object.freeze({
   cleanMacDirtySource: '/opt/neryth/var/clean-mac-integration/dirty-checkout',
   cleanMacRuntimeSigningKey: '/Users/kaantufan/.ssh/neryth-runtime-acceptance',
   cleanMacCandidateSigningKey: '/Users/kaantufan/.ssh/neryth-release-evidence',
-  sudoers: '/etc/sudoers.d/neryth-owner-runtime-attestations',
+  // macOS exposes /etc as a symlink to /private/etc. Use the canonical path so
+  // ancestor validation never has to trust a symlink before root installation.
+  sudoers: '/private/etc/sudoers.d/neryth-owner-runtime-attestations',
 });
 const REQUIRED_ARTIFACTS = Object.freeze([
   Object.freeze({ kind: 'publicLauncher', path: LAYOUT.publicLauncher,
