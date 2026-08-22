@@ -437,8 +437,8 @@ test('owner-mac-authority-integration: bootstrap signer journals exact bytes and
     ownerUid: process.getuid() || 501, ownerGid: process.getgid() || 20, checks,
     artifacts: launcher.REQUIRED_ARTIFACTS.map((entry, index) => ({ kind: entry.kind,
       path: launcher.LAYOUT[entry.kind], sourcePath: entry.sourcePath, sha256: H('a'), bytes: 64,
-      mode: entry.mode, uid: process.getuid(), gid: process.getgid(), dev: 1,
-      ino: index + 1, nlink: 1 })) };
+      mode: entry.mode, uid: process.getuid(), gid: process.getgid(), dev: '1',
+      ino: String(index + 1), nlink: 1 })) };
   fs.writeFileSync(artifactPath, runtime.canonicalBytes(artifact), { mode: 0o600 });
   const testKey = path.join(root, 'test-only-ed25519');
   const keygen = spawnSync('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', testKey],
@@ -628,8 +628,8 @@ test('R9 positive: fixed production builder executes all ten checks and publishe
     ownerUid: process.getuid() || 501, ownerGid: process.getgid() || 20,
     layout, expectedRootUid: process.getuid(), nowMs: NOW, run,
     reattestArtifact: (_artifact, required) => ({ sha256: H('a'), bytes: 64,
-      mode: required.mode, uid: process.getuid(), gid: process.getgid(), dev: 1,
-      ino: launcher.REQUIRED_ARTIFACTS.indexOf(required) + 1, nlink: 1 }) });
+      mode: required.mode, uid: process.getuid(), gid: process.getgid(), dev: '1',
+      ino: String(launcher.REQUIRED_ARTIFACTS.indexOf(required) + 1), nlink: 1 }) });
   assert.equal(invocation, 10);
   assert.equal(artifact.checks.length, 10);
   assert.ok(artifact.checks.every((check) => check.status === 'PASS' && check.exitStatus === 0));
@@ -1057,7 +1057,8 @@ test('Node size policy covers receipt, install recovery, runtime, and clean-Mac 
     const stat = fs.lstatSync(value.layout[required.kind]);
     return { kind: required.kind, path: value.layout[required.kind], sourcePath: required.sourcePath,
       sha256: runtime.sha256(bytes), bytes: bytes.length, mode: required.mode,
-      uid: stat.uid, gid: stat.gid, dev: stat.dev, ino: stat.ino, nlink: stat.nlink };
+      uid: stat.uid, gid: stat.gid, dev: String(stat.dev), ino: String(stat.ino),
+      nlink: stat.nlink };
   });
   assert.deepEqual(launcher.validateCleanMacArtifactInventory({ artifacts: inventory }, {
     layout: value.layout, expectedRootUid: process.getuid() }), inventory);

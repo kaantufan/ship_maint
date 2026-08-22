@@ -1201,15 +1201,17 @@ function validateCleanMacArtifactInventory(value, { layout = LAYOUT, expectedRoo
       && artifact.uid === expectedRootUid && Number.isSafeInteger(artifact.gid)
       && artifact.gid >= 0 && HEX64.test(artifact.sha256 || '')
       && Number.isSafeInteger(artifact.bytes) && artifact.bytes > 0
-      && Number.isSafeInteger(artifact.dev) && Number.isSafeInteger(artifact.ino)
+      && /^(0|[1-9][0-9]*)$/.test(artifact.dev || '')
+      && /^(0|[1-9][0-9]*)$/.test(artifact.ino || '')
       && artifact.nlink === 1,
     `clean-Mac artifact inventory is invalid: ${required.kind}`);
     const observed = reattestArtifact ? reattestArtifact(artifact, required) : (() => {
       const bytes = readAuthorityFile(artifact.path, artifact.mode, expectedRootUid,
         artifactMaxBytes(required.kind));
-      const stat = fs.lstatSync(artifact.path);
-      return { sha256: sha256(bytes), bytes: bytes.length, mode: stat.mode & 0o777,
-        uid: stat.uid, gid: stat.gid, dev: stat.dev, ino: stat.ino, nlink: stat.nlink };
+      const stat = fs.lstatSync(artifact.path, { bigint: true });
+      return { sha256: sha256(bytes), bytes: bytes.length, mode: Number(stat.mode & 0o777n),
+        uid: Number(stat.uid), gid: Number(stat.gid), dev: stat.dev.toString(),
+        ino: stat.ino.toString(), nlink: Number(stat.nlink) };
     })();
     invariant(['sha256', 'bytes', 'mode', 'uid', 'gid', 'dev', 'ino', 'nlink']
       .every((key) => observed[key] === artifact[key]),
@@ -1370,9 +1372,10 @@ function buildCleanMacAuthorityArtifact({ expectedSha, cleanMacSourceTree, owner
     const observed = reattestArtifact ? reattestArtifact(null, required) : (() => {
       const bytes = readAuthorityFile(layout[required.kind], required.mode, expectedRootUid,
         artifactMaxBytes(required.kind));
-      const stat = fs.lstatSync(layout[required.kind]);
-      return { sha256: sha256(bytes), bytes: bytes.length, mode: stat.mode & 0o777,
-        uid: stat.uid, gid: stat.gid, dev: stat.dev, ino: stat.ino, nlink: stat.nlink };
+      const stat = fs.lstatSync(layout[required.kind], { bigint: true });
+      return { sha256: sha256(bytes), bytes: bytes.length, mode: Number(stat.mode & 0o777n),
+        uid: Number(stat.uid), gid: Number(stat.gid), dev: stat.dev.toString(),
+        ino: stat.ino.toString(), nlink: Number(stat.nlink) };
     })();
     return { kind: required.kind, path: layout[required.kind], sourcePath: required.sourcePath,
       ...observed };
