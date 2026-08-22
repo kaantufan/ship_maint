@@ -2302,6 +2302,21 @@ FROM pg_roles r WHERE r.oid IN (
   UNION SELECT p.proowner FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
     WHERE n.nspname!~'^pg_' AND n.nspname<>'information_schema'
   UNION SELECT extowner FROM pg_extension);
+WITH temp_dependency_namespaces(oid) AS (
+  SELECT pg_my_temp_schema()
+  UNION
+  SELECT toast.relnamespace FROM pg_class source
+  JOIN pg_class toast ON toast.oid=source.reltoastrelid
+  WHERE source.oid='pg_temp.neryth_recovery_catalog'::regclass
+), temp_dependency_objects(classid,objid) AS (
+  SELECT 'pg_namespace'::regclass::oid,oid FROM temp_dependency_namespaces
+  UNION ALL
+  SELECT 'pg_class'::regclass::oid,c.oid FROM pg_class c
+  JOIN temp_dependency_namespaces n ON n.oid=c.relnamespace
+  UNION ALL
+  SELECT 'pg_type'::regclass::oid,t.oid FROM pg_type t
+  JOIN temp_dependency_namespaces n ON n.oid=t.typnamespace
+)
 INSERT INTO neryth_recovery_catalog
 SELECT 'object-dependency',d.classid||'.'||d.objid||'.'||d.objsubid||'.'
     ||d.refclassid||'.'||d.refobjid||'.'||d.refobjsubid||'.'||d.deptype::text,
@@ -2310,7 +2325,10 @@ SELECT 'object-dependency',d.classid||'.'||d.objid||'.'||d.objsubid||'.'
     'type',d.deptype)::text
 FROM pg_depend d WHERE d.deptype<>'p'
   AND (pg_describe_object(d.classid,d.objid,d.objsubid)!~'(^| )pg_|information_schema'
-    OR pg_describe_object(d.refclassid,d.refobjid,d.refobjsubid)!~'(^| )pg_|information_schema');
+    OR pg_describe_object(d.refclassid,d.refobjid,d.refobjsubid)!~'(^| )pg_|information_schema')
+  AND NOT EXISTS (SELECT 1 FROM temp_dependency_objects temporary
+    WHERE (temporary.classid=d.classid AND temporary.objid=d.objid)
+      OR (temporary.classid=d.refclassid AND temporary.objid=d.refobjid));
 INSERT INTO neryth_recovery_catalog
 SELECT 'comment',d.classoid||'.'||d.objoid||'.'||d.objsubid,
   json_build_object('object',pg_describe_object(d.classoid,d.objoid,d.objsubid),

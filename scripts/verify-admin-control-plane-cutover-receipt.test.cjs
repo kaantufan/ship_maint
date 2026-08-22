@@ -1157,6 +1157,16 @@ test('prepare recovery catalog and content use PostgreSQL C collation byte order
   ])), /not canonical and sorted/);
 });
 
+test('prepare recovery catalog excludes its own temporary dependency graph', () => {
+  const sql = verifier.buildPrepareRecoveryCatalogSql();
+  assert.match(sql, /WITH temp_dependency_namespaces\(oid\) AS/);
+  assert.match(sql, /SELECT pg_my_temp_schema\(\)/);
+  assert.match(sql, /source\.oid='pg_temp\.neryth_recovery_catalog'::regclass/);
+  assert.match(sql, /temp_dependency_objects\(classid,objid\)/);
+  assert.match(sql, /temporary\.classid=d\.classid AND temporary\.objid=d\.objid/);
+  assert.match(sql, /temporary\.classid=d\.refclassid AND temporary\.objid=d\.refobjid/);
+});
+
 test('prepare recovery catalog binds column ACL and full window and aggregate semantics', () => {
   const sql = verifier.buildPrepareRecoveryCatalogSql();
   assert.match(sql, /attacl/);
