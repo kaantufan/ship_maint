@@ -184,8 +184,9 @@ test('local PITR rotation source is fail-closed and bounded', () => {
     '--wal-method=fetch', '--manifest-checksums=SHA256', 'pg_verifybackup',
     'postgresql-local-base', 'last-pitr-local.json', 'PITR_LOCAL_MAX_SETS:-2',
     'PITR_LOCAL_WAL_LIMIT_BYTES:-10737418240', 'WAL-Ranges',
-    'verify_local_base_set', 'flock -n 8', 'flock -n 7',
+    'verify_local_base_set', 'flock -n 8', 'flock -n 7', '--user "$(id -u):$(id -g)"',
   ]) assert.match(source, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.doesNotMatch(source, /--user 0:0[\s\\]+\n[\s]*-v "\$\{verify_dir\}:\/verify:ro"/);
   assert.match(source, /pg_walfile_name\(\('\$\{end_lsn\}'::pg_lsn - 1\)\)/,
     'the exclusive backup End-LSN must be mapped through its preceding byte');
   assert.match(source, /\^\[A-F0-9\]\{24\}\$/);

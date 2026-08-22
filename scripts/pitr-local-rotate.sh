@@ -437,7 +437,7 @@ db_image=$(docker compose -f "$COMPOSE_FILE" config --format json | jq -er '.ser
     exit 1
 }
 docker run --rm --network none --read-only --cap-drop ALL \
-    --security-opt no-new-privileges:true --user 0:0 \
+    --security-opt no-new-privileges:true --user "$(id -u):$(id -g)" \
     -v "${verify_dir}:/verify:ro" "$db_image" pg_verifybackup /verify >/dev/null
 
 source_tar_hash=$(_backup_manifest_sha256 "$plain_temp")
