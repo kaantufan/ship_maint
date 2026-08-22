@@ -1127,10 +1127,17 @@ function quoteIdentifier(value) {
   return `"${value}"`;
 }
 
-function rowEvidence(connection, table, dependencies = {}) {
+function buildRowEvidenceSql(table) {
   invariant(Object.hasOwn(CAPTURE_COLUMNS, table), 'row evidence table is not approved');
   const columns = CAPTURE_COLUMNS[table].map((column) => quoteIdentifier(column)).join(',');
-  const sql = `SELECT json_build_object('count',count(*),'setDigest',encode(digest(COALESCE(string_agg(to_jsonb(r)::text,E'\\n' ORDER BY "id"),''),'sha256'),'hex'))::text FROM (SELECT ${columns} FROM ${quoteIdentifier(table)}) r;\n`;
+  // Source capture is deliberately read-only and must not require installing
+  // pgcrypto into a pre-existing admin database. PostgreSQL 16 exposes the
+  // same SHA-256 primitive in pg_catalog for bytea input.
+  return `SELECT json_build_object('count',count(*),'setDigest',encode(pg_catalog.sha256(pg_catalog.convert_to(COALESCE(string_agg(to_jsonb(r)::text,E'\\n' ORDER BY "id"),''),'UTF8')),'hex'))::text FROM (SELECT ${columns} FROM ${quoteIdentifier(table)}) r;\n`;
+}
+
+function rowEvidence(connection, table, dependencies = {}) {
+  const sql = buildRowEvidenceSql(table);
   let value;
   try { value = JSON.parse(runPsql(connection, sql, { label: 'admin digest query' }, dependencies).trim()); }
   catch { throw new Error('admin digest query returned invalid evidence'); }
@@ -4281,6 +4288,7 @@ module.exports = {
   assertNoStagingRecoveryObject,
   assertExactDatabaseRecoveryIdentity, assertExactPrepareRecoveryState,
   bindOwnedFileRecord, buildExactAdminRecoverySql, buildPrepareRecoveryCatalogSql,
+  buildRowEvidenceSql,
   buildPrepareRecoveryContentSql, prepareRecoveryCatalogDigest, prepareRecoveryContentDigest,
   fencePrepareRecoveryDatabase, runPrepareRecoveryFence, databaseIdentityFingerprint,
   assertSafeAmbientEnvironment, assertSourceReattestation, assertTargetDatabase,

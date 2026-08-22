@@ -1159,6 +1159,16 @@ test('prepare recovery catalog binds column ACL and full window and aggregate se
   assert.doesNotMatch(sql, /p\.prokind IN \('f','p'\).*ELSE ''/s);
 });
 
+test('source admin evidence uses PostgreSQL 16 core SHA-256 without requiring pgcrypto', () => {
+  const sql = verifier.buildRowEvidenceSql('admin_users');
+  assert.match(sql,
+    /pg_catalog\.sha256\(pg_catalog\.convert_to\(COALESCE\(string_agg\(/);
+  assert.match(sql, /,'UTF8'\)\),'hex'\)/);
+  assert.doesNotMatch(sql, /\bdigest\s*\(/);
+  assert.throws(() => verifier.buildRowEvidenceSql('companies'),
+    /row evidence table is not approved/);
+});
+
 test('prepare recovery binds every non-system row set, materialized view, and large object before fenced drop', () => {
   assert.equal(typeof verifier.buildPrepareRecoveryContentSql, 'function');
   const sql = verifier.buildPrepareRecoveryContentSql();
