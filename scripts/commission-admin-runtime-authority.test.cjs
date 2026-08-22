@@ -308,6 +308,9 @@ test('preflight binds exact source tree and producer/observer/sampler bytes befo
   assert.match(plan.generated.originGuardInternal.toString(), /'origin-guard'/);
   const originInternal = plan.generated.originGuardInternal.toString();
   assert.match(originInternal, /PROJECT=path\.dirname\(COMPOSE\)/);
+  assert.match(originInternal, /DC="([^"]+)",DC_FILE="\1\/config\.json"/);
+  assert.match(originInternal, /safeFile\(DC_FILE,0o600\)/);
+  assert.doesNotMatch(originInternal, /safeFile\(DC,0o600\)/);
   assert.doesNotMatch(originInternal, /PROJECT='\/home\/nerythdeploy\/neryth'/);
   assert.match(originInternal, /if\(!fs\.existsSync\(n\.journal\)\)/);
   assert.match(originInternal, /function absentSnapshot\(n,id\)/);
