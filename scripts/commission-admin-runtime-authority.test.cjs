@@ -455,6 +455,23 @@ test('cutover public configuration rejects path drift and private recipient mate
   /public|private/i);
 });
 
+test('cutover configuration accepts equal database names only on distinct source endpoints', (t) => {
+  const value = fixture(t);
+  const sameDatabaseName = globalThis.structuredClone(value.cutoverConfig);
+  sameDatabaseName.sourceDatabaseNames = ['neryth', 'neryth'];
+  sameDatabaseName.hostinger.database = 'neryth';
+  sameDatabaseName.datahost.database = 'neryth';
+  assert.deepEqual(commissioner.validateCutoverConfig(sameDatabaseName, value.layout),
+    sameDatabaseName);
+
+  const sameEndpoint = globalThis.structuredClone(sameDatabaseName);
+  sameEndpoint.hostinger.host = 'DB.EXAMPLE.COM';
+  sameEndpoint.datahost.host = 'db.example.com.';
+  sameEndpoint.datahost.port = sameEndpoint.hostinger.port;
+  assert.throws(() => commissioner.validateCutoverConfig(sameEndpoint, value.layout),
+    /source database|endpoint|identity/i);
+});
+
 function options(value, extra = {}) {
   return { expectedSha: SHA, stagingRoot: value.stagingRoot, layout: value.layout,
     authorities: value.authorities, expectedUid: process.getuid(),

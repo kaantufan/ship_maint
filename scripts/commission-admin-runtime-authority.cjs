@@ -381,6 +381,19 @@ function validateConnection(value, target = false) {
   'cutover connection database, user or password path is invalid');
 }
 
+function validateSourceDatabaseBinding(sourceDatabaseNames, hostinger, datahost) {
+  invariant(Array.isArray(sourceDatabaseNames) && sourceDatabaseNames.length === 2
+    && sourceDatabaseNames.every((name) => /^[a-z_][a-z0-9_]{0,62}$/.test(name)),
+  'source database identity set is invalid');
+  invariant(sourceDatabaseNames[0] === hostinger.database
+    && sourceDatabaseNames[1] === datahost.database,
+  'cutover source database binding is invalid');
+  const normalizedEndpoint = ({ host, port }) => `${host.toLowerCase().replace(/\.$/, '')}\0${port}`;
+  invariant(normalizedEndpoint(hostinger) !== normalizedEndpoint(datahost),
+    'cutover source database endpoints must be distinct');
+  return true;
+}
+
 function validateCutoverConfig(value, layout = LAYOUT) {
   const keys = ['schemaVersion', 'targetDatabase', 'sourceDatabaseNames', 'appRole', 'hostinger',
     'datahost', 'target', 'migrationImage', 'allowedFunctionSignatures',
@@ -390,7 +403,6 @@ function validateCutoverConfig(value, layout = LAYOUT) {
   invariant(/^neryth_(?:cutover|reverse)_(?:rehearsal|final)$/.test(value.targetDatabase || '')
     && Array.isArray(value.sourceDatabaseNames) && value.sourceDatabaseNames.length === 2
     && value.sourceDatabaseNames.every((name) => /^[a-z_][a-z0-9_]{0,62}$/.test(name))
-    && new Set(value.sourceDatabaseNames).size === 2
     && !value.sourceDatabaseNames.includes(value.targetDatabase),
   'cutover database identities are invalid');
   invariant(/^[a-z_][a-z0-9_]{0,62}$/.test(value.appRole || '')
@@ -399,9 +411,7 @@ function validateCutoverConfig(value, layout = LAYOUT) {
   validateConnection(value.hostinger);
   validateConnection(value.datahost);
   validateConnection(value.target, true);
-  invariant(value.sourceDatabaseNames[0] === value.hostinger.database
-    && value.sourceDatabaseNames[1] === value.datahost.database,
-  'cutover source database binding is invalid');
+  validateSourceDatabaseBinding(value.sourceDatabaseNames, value.hostinger, value.datahost);
   invariant(exactKeys(value.migrationImage, ['id', 'digest', 'user'])
     && /^sha256:[a-f0-9]{64}$/.test(value.migrationImage.id || '')
     && /^[a-z0-9][a-z0-9._/-]{0,127}@sha256:[a-f0-9]{64}$/.test(value.migrationImage.digest || '')
@@ -1634,4 +1644,5 @@ module.exports = { AUTHORITIES, LAYOUT, commissionAuthority, importOwnerAttestat
   assertFrontendSampleProvenance, assertInstalledCommissioner, assertOriginAbsentRecoveryState,
   parseAllowedSigner, parseCli, parseFixtureComposeBindings,
   preflightCommission, preflightOwnerAttestations,
-  publicationTempPath, repositoryBinding, validateCutoverConfig, validatePublicRecipient };
+  publicationTempPath, repositoryBinding, validateCutoverConfig, validatePublicRecipient,
+  validateSourceDatabaseBinding };

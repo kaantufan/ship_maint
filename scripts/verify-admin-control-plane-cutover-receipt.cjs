@@ -831,6 +831,7 @@ function makePlan({ mode, releaseSha, migrationManifestDigest, targetDatabase = 
     && hasExactKeys(clusterIdentities, ['hostinger', 'datahost', 'target'])
     && Object.values(clusterIdentities).every((value) => HEX64.test(value))
     && HEX64.test(nonce || ''), 'plan binding is invalid');
+  validateMeasuredClusterIdentities(clusterIdentities);
   if (targetDatabase !== null) assertTargetDatabase(targetDatabase);
   return {
     schemaVersion: 1, kind: 'neryth-admin-control-plane-cutover-plan', mode,
@@ -968,18 +969,41 @@ function assertConnection(value, label, target = false) {
     `${label} password path is invalid`);
 }
 
+function validateSourceDatabaseBinding(sourceDatabaseNames, hostinger, datahost) {
+  invariant(Array.isArray(sourceDatabaseNames) && sourceDatabaseNames.length === 2
+    && sourceDatabaseNames.every((name) => /^[a-z_][a-z0-9_]{0,62}$/.test(name)),
+  'source database identity set is invalid');
+  invariant(sourceDatabaseNames[0] === hostinger.database
+    && sourceDatabaseNames[1] === datahost.database,
+  'source database identity binding is invalid');
+  const normalizedEndpoint = ({ host, port }) => `${host.toLowerCase().replace(/\.$/, '')}\0${port}`;
+  invariant(normalizedEndpoint(hostinger) !== normalizedEndpoint(datahost),
+    'source database endpoints must be distinct');
+  return true;
+}
+
+function validateMeasuredClusterIdentities(clusterIdentities) {
+  invariant(hasExactKeys(clusterIdentities, ['hostinger', 'datahost', 'target'])
+    && Object.values(clusterIdentities).every((digest) => HEX64.test(digest || '')),
+  'measured PostgreSQL cluster identities are invalid');
+  invariant(clusterIdentities.hostinger !== clusterIdentities.datahost,
+    'independent source PostgreSQL clusters must have distinct measured identities');
+  return clusterIdentities;
+}
+
 function readControlConfig() {
   const value = parseCanonicalJson(readSecureFile(CONFIG_PATH, { expectedUid: 0, maxBytes: 64 * 1024 }), 'cutover configuration', 64 * 1024);
   invariant(hasExactKeys(value, CONFIG_KEYS) && value.schemaVersion === 1, 'cutover configuration must have exact keys');
   assertTargetDatabase(value.targetDatabase, value.sourceDatabaseNames);
   invariant(Array.isArray(value.sourceDatabaseNames) && value.sourceDatabaseNames.length === 2
-    && value.sourceDatabaseNames.every((name) => /^[a-z_][a-z0-9_]{0,62}$/.test(name))
-    && new Set(value.sourceDatabaseNames).size === 2, 'source database identity set is invalid');
+    && value.sourceDatabaseNames.every((name) => /^[a-z_][a-z0-9_]{0,62}$/.test(name)),
+  'source database identity set is invalid');
   invariant(/^[a-z_][a-z0-9_]{0,62}$/.test(value.appRole) && value.appRole !== 'postgres'
     && !value.appRole.startsWith('pg_'), 'application role is invalid');
   assertConnection(value.hostinger, 'Hostinger');
   assertConnection(value.datahost, 'DataHost');
   assertConnection(value.target, 'target', true);
+  validateSourceDatabaseBinding(value.sourceDatabaseNames, value.hostinger, value.datahost);
   invariant(hasExactKeys(value.migrationImage, MIGRATION_IMAGE_KEYS)
     && IMAGE_ID.test(value.migrationImage.id) && IMAGE_DIGEST.test(value.migrationImage.digest)
     && /^[1-9][0-9]{0,9}:[1-9][0-9]{0,9}$/.test(value.migrationImage.user),
@@ -990,8 +1014,6 @@ function readControlConfig() {
     && value.allowedFunctionSignatures.every((signature) =>
       /^(?:public|pgboss)\.[a-z_][a-z0-9_]*\([a-z0-9_, [\]]*\)$/.test(signature)),
   'application function allowlist is invalid');
-  invariant(value.sourceDatabaseNames[0] === value.hostinger.database
-    && value.sourceDatabaseNames[1] === value.datahost.database, 'source database identity binding is invalid');
   invariant(value.encryptionRecipientPath === '/etc/neryth/admin-control-plane-recipient.asc',
     'encryption recipient path is not pinned');
   invariant(path.isAbsolute(value.uploadsPath) && path.normalize(value.uploadsPath) === value.uploadsPath,
@@ -1130,11 +1152,11 @@ function clusterIdentityDigest(connection, dependencies = {}) {
 }
 
 function measuredClusterIdentities(config, dependencies = {}) {
-  return {
+  return validateMeasuredClusterIdentities({
     hostinger: clusterIdentityDigest(config.hostinger, dependencies),
     datahost: clusterIdentityDigest(config.datahost, dependencies),
     target: clusterIdentityDigest(connectionForTarget(config, config.target.adminDatabase), dependencies),
-  };
+  });
 }
 
 function parseRecipientFingerprint(output) {
@@ -1663,6 +1685,7 @@ function actionAuthorityDigest({ mode, releaseSha, migrationManifestDigest, inpu
     && (targetDatabase === null || TARGET_DATABASES.includes(targetDatabase))
     && (actionJournalDigest === null || HEX64.test(actionJournalDigest)),
   'action authority digest input is invalid');
+  validateMeasuredClusterIdentities(clusterIdentities);
   return sha256(canonicalBytes(value));
 }
 
@@ -4274,6 +4297,7 @@ module.exports = {
   sha256, validateReceipt,
   validateRuntimeAcceptance, validateRuntimeAcceptanceEnvelope, verifyDetachedSignature,
   validatePreMutationRoleSafety, validateRoleEvidence, verifyReceiptFiles, verifyRuntimeAcceptanceFiles,
+  validateMeasuredClusterIdentities, validateSourceDatabaseBinding,
   verifyRuntimeExternalAttestation, verifyRuntimeInstallReceipt,
   verifyRepositoryBinding, writeExclusiveDurable, replaceDurable,
 };

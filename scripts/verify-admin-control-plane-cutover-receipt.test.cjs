@@ -27,6 +27,19 @@ const RUNTIME_FILES = Object.freeze({
 });
 const runtimeBundles = new WeakMap();
 
+test('source database binding distinguishes endpoints rather than requiring different names', () => {
+  const hostinger = { host: '127.0.0.1', port: 5432, database: 'neryth' };
+  const datahost = { host: '127.0.0.1', port: 15432, database: 'neryth' };
+  assert.equal(verifier.validateSourceDatabaseBinding(['neryth', 'neryth'], hostinger, datahost), true);
+  assert.throws(() => verifier.validateSourceDatabaseBinding(['neryth', 'neryth'],
+    { ...hostinger, host: 'DB.EXAMPLE.COM' },
+    { ...datahost, host: 'db.example.com.', port: 5432 }), /source database|endpoint|identity/i);
+  const clusters = { hostinger: H('1'), datahost: H('2'), target: H('1') };
+  assert.deepEqual(verifier.validateMeasuredClusterIdentities(clusters), clusters);
+  assert.throws(() => verifier.validateMeasuredClusterIdentities(
+    { ...clusters, datahost: clusters.hostinger }), /independent|cluster|source/i);
+});
+
 function privateDir(t) {
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-admin-signing-')));
   fs.chmodSync(directory, 0o700);
