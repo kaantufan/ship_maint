@@ -254,11 +254,18 @@ function fixedEnvironment(ownerUid, ownerGid) {
 
 function assertLauncherEnvironment(env = process.env) {
   const keys = Object.keys(env).sort();
-  const expected = ['HOME', 'LANG', 'LC_ALL', 'NERYTH_OWNER_GID', 'NERYTH_OWNER_UID', 'PATH', 'TZ'];
+  // CoreFoundation injects this variable into otherwise empty macOS process
+  // environments. It is not consumed by the launcher, but rejecting it makes
+  // the fixed env-i contract impossible to execute on the owner Mac.
+  const coreFoundationEncoding = env.__CF_USER_TEXT_ENCODING;
+  const expected = ['HOME', 'LANG', 'LC_ALL', 'NERYTH_OWNER_GID', 'NERYTH_OWNER_UID', 'PATH', 'TZ',
+    ...(coreFoundationEncoding === undefined ? [] : ['__CF_USER_TEXT_ENCODING'])];
   invariant(keys.join('\0') === expected.join('\0') && env.PATH === '/usr/bin:/bin'
     && env.HOME === '/var/empty' && env.LANG === 'C' && env.LC_ALL === 'C' && env.TZ === 'UTC'
     && /^[1-9][0-9]*$/.test(env.NERYTH_OWNER_UID || '')
-    && /^[1-9][0-9]*$/.test(env.NERYTH_OWNER_GID || ''),
+    && /^[1-9][0-9]*$/.test(env.NERYTH_OWNER_GID || '')
+    && (coreFoundationEncoding === undefined
+      || /^0x[0-9A-F]+:0x[0-9A-F]+:0x[0-9A-F]+$/i.test(coreFoundationEncoding)),
   'owner launcher environment is not the fixed env-i contract');
   return { ownerUid: Number(env.NERYTH_OWNER_UID), ownerGid: Number(env.NERYTH_OWNER_GID) };
 }
