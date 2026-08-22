@@ -103,7 +103,7 @@ function probeAtomicMoveDestinationInsertionRace(toolPath, spawn = spawnSync) {
       encoding: 'buffer', timeout: 10000, cwd: '/', env: { PATH: '/usr/bin:/bin',
         HOME: '/var/empty', LANG: 'C', LC_ALL: 'C', TZ: 'UTC' } });
     const after = fs.lstatSync(destination);
-    invariant(result && result.status === 0 && fs.readFileSync(source).equals(sourceBytes)
+    invariant(result && [0, 1].includes(result.status) && fs.readFileSync(source).equals(sourceBytes)
       && fs.readFileSync(destination).equals(foreignBytes)
       && after.dev === foreign.dev && after.ino === foreign.ino,
     'commission atomic move destination-insertion race probe failed');

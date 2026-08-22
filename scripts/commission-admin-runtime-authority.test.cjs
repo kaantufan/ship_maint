@@ -201,6 +201,15 @@ test('R7 hostile: commission proves destination insertion after precheck and bin
   }
 });
 
+test('commission accepts GNU mv -n status 1 only when the foreign destination is preserved', () => {
+  assert.equal(commissioner.probeAtomicMoveDestinationInsertionRace(
+    process.platform === 'linux' ? '/usr/bin/mv' : '/bin/mv',
+    () => ({ status: 1 })), 'PASS_DESTINATION_INSERTION_RACE');
+  assert.throws(() => commissioner.probeAtomicMoveDestinationInsertionRace(
+    process.platform === 'linux' ? '/usr/bin/mv' : '/bin/mv',
+    () => ({ status: 2 })), /destination-insertion race probe failed/i);
+});
+
 test('CLI is fixed to the exact release source and never accepts private-key material', () => {
   assert.deepEqual(commissioner.parseCli(['--preflight', '--expected-sha', SHA,
     '--staging-root', '/var/lib/neryth/runtime-authority-staging']), {
