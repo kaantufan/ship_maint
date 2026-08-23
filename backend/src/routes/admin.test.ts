@@ -565,6 +565,7 @@ describe('Admin Routes', () => {
 
         it('should create a tenant with admin user successfully', async () => {
             mockPrisma.company.findUnique.mockResolvedValue(null); // subdomain not taken
+            const createCompany = vi.fn();
 
             const createdCompany = {
                 id: 'new-company-1',
@@ -573,16 +574,17 @@ describe('Admin Routes', () => {
                 plan: 'pro',
                 status: 'active',
                 isActive: true,
-                maxUsers: 50,
-                maxFacilities: 20};
+                maxUsers: 30,
+                maxFacilities: 2};
             const createdAdmin = {
                 id: 'new-user-1',
                 email: 'admin@newcorp.com',
                 name: 'Company Administrator'};
+            createCompany.mockResolvedValue(createdCompany);
 
             mockPrisma.$transaction.mockImplementation(async (fn: Function) => {
                 const tx = {
-                    company: { create: vi.fn().mockResolvedValue(createdCompany) },
+                    company: { create: createCompany },
                     rank: { createMany: vi.fn().mockResolvedValue({ count: 3 }) },
                     facilityType: { createMany: vi.fn().mockResolvedValue({ count: 3 }) },
                     maintenanceType: { createMany: vi.fn().mockResolvedValue({ count: 4 }) },
@@ -608,6 +610,13 @@ describe('Admin Routes', () => {
             expect(res.body.success).toBe(true);
             expect(res.body.data.company.id).toBe('new-company-1');
             expect(res.body.data.tenantAdmin.email).toBe('admin@newcorp.com');
+            expect(createCompany).toHaveBeenCalledWith({
+                data: expect.objectContaining({
+                    plan: 'pro',
+                    maxUsers: 30,
+                    maxFacilities: 2,
+                }),
+            });
             expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(
                 expect.objectContaining({
                     data: expect.objectContaining({
@@ -619,17 +628,21 @@ describe('Admin Routes', () => {
 
         it('should create a tenant without admin user', async () => {
             mockPrisma.company.findUnique.mockResolvedValue(null);
+            const createCompany = vi.fn();
 
             const createdCompany = {
                 id: 'new-company-2',
                 name: 'No Admin Corp',
                 subdomain: 'noadmin',
                 plan: 'basic',
-                status: 'active'};
+                status: 'active',
+                maxUsers: 10,
+                maxFacilities: 2};
+            createCompany.mockResolvedValue(createdCompany);
 
             mockPrisma.$transaction.mockImplementation(async (fn: Function) => {
                 const tx = {
-                    company: { create: vi.fn().mockResolvedValue(createdCompany) },
+                    company: { create: createCompany },
                     rank: { createMany: vi.fn().mockResolvedValue({ count: 3 }) },
                     facilityType: { createMany: vi.fn().mockResolvedValue({ count: 3 }) },
                     maintenanceType: { createMany: vi.fn().mockResolvedValue({ count: 4 }) },
@@ -650,6 +663,13 @@ describe('Admin Routes', () => {
             expect(res.statusCode).toBe(201);
             expect(res.body.success).toBe(true);
             expect(res.body.data.tenantAdmin).toBeNull();
+            expect(createCompany).toHaveBeenCalledWith({
+                data: expect.objectContaining({
+                    plan: 'basic',
+                    maxUsers: 10,
+                    maxFacilities: 2,
+                }),
+            });
         });
 
         it('should return 409 when subdomain is already taken', async () => {

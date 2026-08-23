@@ -7,6 +7,7 @@ import { Prisma, SelfServiceEnrollmentStatus, SubscriptionStatus } from '@prisma
 import { body, param, query, validationResult } from 'express-validator';
 import dns from 'dns';
 import { promisify } from 'util';
+import { getDefaultCompanyLimits } from '../services/planDefinitions';
 import { prisma } from '../config/database';
 import { config } from '../config';
 import logger from '../config/logger';
@@ -462,6 +463,9 @@ router.post('/tenants', requireAuditedAdminPermission('tenant.manage', 'TENANT_C
                 }
             }
 
+            const selectedPlan = plan || 'basic';
+            const defaultCompanyLimits = getDefaultCompanyLimits(selectedPlan);
+
             // Provision tenant in a transaction
             const result = await prisma.$transaction(async (tx) => {
                 // 1. Create company
@@ -469,14 +473,14 @@ router.post('/tenants', requireAuditedAdminPermission('tenant.manage', 'TENANT_C
                     data: {
                         name,
                         subdomain,
-                        plan: plan || 'basic',
+                        plan: selectedPlan,
                         status: trialEndsAt ? 'trial' : 'active',
                         isActive: true,
                         billingEmail: billingEmail || null,
                         subscriptionStartDate: new Date(),
                         trialEndsAt,
-                        maxUsers: maxUsers || (plan === 'enterprise' ? 999 : plan === 'pro' ? 50 : 10),
-                        maxFacilities: maxFacilities || (plan === 'enterprise' ? 999 : plan === 'pro' ? 20 : 5)
+                        maxUsers: maxUsers ?? defaultCompanyLimits.maxUsers,
+                        maxFacilities: maxFacilities ?? defaultCompanyLimits.maxFacilities,
                     }
                 });
 

@@ -38,3 +38,13 @@ export const PLAN_DEFINITIONS: Record<string, PlanDefinition> = {
         features: { customDomain: true, apiAccess: true, advancedReports: true, twoFactor: true },
     },
 };
+
+export function getDefaultCompanyLimits(planCode: string | undefined): Pick<PlanDefinition, 'maxUsers' | 'maxFacilities'> {
+    const plan = planCode && PLAN_DEFINITIONS[planCode]
+        ? PLAN_DEFINITIONS[planCode]
+        : PLAN_DEFINITIONS.basic;
+    return {
+        maxUsers: plan.maxUsers,
+        maxFacilities: plan.maxFacilities,
+    };
+}
