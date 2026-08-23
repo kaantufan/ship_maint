@@ -1,5 +1,28 @@
 # Neryth Mobile V1 implementation progress
 
+# Self-service evaluation, pricing, and Paddle readiness
+
+- **Base:** `aa32e12895ff81f00903be57d000a0b775c7ddc9`
+- **Execution branch:** `codex/pricing-signup-paddle-20260823`
+- **Plan:** `docs/superpowers/plans/2026-08-23-self-service-evaluation-pricing-paddle-readiness.md`
+- [x] Task 0: immutable base, live read-only baseline, competitor/Paddle/tax research, and architecture map
+- [ ] Task 1: commercial catalog and finance ledger
+- [ ] Task 2: subscription lifecycle and enrollment schema
+- [ ] Task 3: subscription, entitlement, and usage services
+- [ ] Task 4: public Turnstile/email-gated registration
+- [ ] Task 5: lifecycle worker and tenant-safe subscription APIs
+- [ ] Task 6: registration/verification/subscription UI and 11-locale parity
+- [ ] Task 7: public pricing and bilingual legal pages
+- [ ] Task 8: Paddle readiness gate with paid checkout disabled
+- [ ] Task 9: full security, product, database, browser, and quality gates
+- [ ] Task 10: immutable exact-SHA deployment and Paddle public-URL onboarding
+
+Paid checkout is intentionally blocked until Turkish tax/invoice treatment, real
+Paddle product/price identifiers, webhook evidence, and finance ratification are
+complete. The authorized public release target is the no-card 30-day evaluation.
+
+---
+
 - **Base:** `6e1b3c7c734cb05f498f5a1dcf87a24813c8d9b3`
 - **Branch:** `codex/mobile-app-v1`
 - **Plan:** `docs/superpowers/plans/2026-08-04-neryth-mobile-v1-implementation.md`

@@ -36,6 +36,8 @@ const forbiddenText = [
   /(?:prompt|provenance|private master|generation metadata).{0,24}(?:manifest|record|asset|image)/i,
   /googletagmanager|google-analytics|\bgtag\s*\(/i,
   /document\s*\.\s*cookie|\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b/i,
+  /free[\s-]*forever|\blifetime\s+(?:offer|plan|access)|\bunlimited\b|\bsınırsız\b|süresiz\s+ücretsiz/i,
+  /(?:checkout|buy)\.paddle\.com|cdn\.paddle\.com\/paddle/i,
 ];
 const forbiddenPublicIdentifiers = [
   /(?:^|[^\p{L}\p{N}])(?:demo|synthetic|sentetik)(?=$|[^\p{L}\p{N}])/iu,

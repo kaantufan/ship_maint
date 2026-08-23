@@ -41,6 +41,7 @@ export const SUPPLEMENTAL_AUTHENTICATED_IDENTITY_IDS = [
     'support',
     'scan-redirect',
     'shift-handover',
+    'subscription',
 ] as const;
 
 export type RequiredAuthenticatedIdentityId =
@@ -72,6 +73,7 @@ export type AuthenticatedPageComponent =
     | 'Inventory'
     | 'Suppliers'
     | 'SettingsPage'
+    | 'Subscription'
     | 'Manuals'
     | 'WorkOrders'
     | 'WorkOrderDetail'
@@ -302,6 +304,16 @@ export const AUTHENTICATED_PAGE_IDENTITIES = [
         routes: [{ pattern: '/settings', kind: 'collection' }],
         navigationItemId: 'settings',
         labels: sharedLabels(term('settings')),
+        semanticPrimaryActionIds: [],
+    },
+    {
+        id: 'subscription',
+        auditScope: 'supplemental',
+        ownerComponent: 'Subscription',
+        primaryPath: '/settings/subscription',
+        routes: [{ pattern: '/settings/subscription', kind: 'detail' }],
+        labels: sharedLabels(i18n('nav.subscription')),
+        parentId: 'settings',
         semanticPrimaryActionIds: [],
     },
     {

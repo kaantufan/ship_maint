@@ -80,6 +80,12 @@ describe('auth API login routing', () => {
         const registration = {
             companyName: 'Fleet Co', subdomain: 'fleet', name: 'Captain',
             email: 'captain@example.com', password: 'strong-password',
+            turnstileToken: 'turnstile-token',
+            acceptedTerms: true as const,
+            termsVersion: '2026-08-23' as const,
+            acceptedPrivacy: true as const,
+            privacyVersion: '2026-08-23' as const,
+            marketingConsent: false,
         };
 
         await expect(authAPI.register(registration)).resolves.toEqual({ success: true });

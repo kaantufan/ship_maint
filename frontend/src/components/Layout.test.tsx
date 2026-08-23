@@ -465,6 +465,18 @@ describe('Layout — settings nav link visibility (admin-only)', () => {
     });
 });
 
+describe('Layout — subscription navigation visibility', () => {
+    it.each(['SUPER_ADMIN', 'ADMIN'])('shows tenant subscription status to %s', (role) => {
+        renderLayout(role);
+        expect(document.querySelector('[href="/settings/subscription"]')).not.toBeNull();
+    });
+
+    it.each(['MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER'])('hides tenant subscription status from %s', (role) => {
+        renderLayout(role);
+        expect(document.querySelector('[href="/settings/subscription"]')).toBeNull();
+    });
+});
+
 describe('Layout — route-aligned sidebar visibility', () => {
     it('does not offer denied modules to REQUESTER', () => {
         renderLayout('REQUESTER');

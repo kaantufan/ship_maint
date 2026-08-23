@@ -17,6 +17,7 @@ import {
     type StorageUploadReservation,
     writeReservedStorageUpload,
 } from './storageDeletionOutboxService';
+import { lockTenantQuotaBoundary } from './tenantQuotaService';
 
 export const PROTECTED_MEDIA_SOURCE_CLEANUP_APPROVAL =
     'DELETE_MIGRATED_PROTECTED_MEDIA_SOURCE';
@@ -396,6 +397,7 @@ async function commitMigration(
     if (uploadReservation.objectKey !== objectKey) fail('PROTECTED_MEDIA_RESERVATION_MISMATCH');
     return db.$transaction(async (tx) => {
         await enforceStorageReferenceWriteDeadline(tx);
+        await lockTenantQuotaBoundary(tx, resource.companyId);
         const table = resource.resourceType === 'DOCUMENT' ? 'documents' : 'photos';
         const locked = await tx.$queryRaw(Prisma.sql`
             SELECT "id", "filePath"
@@ -513,6 +515,8 @@ async function migrateResource(
         db,
         resource.companyId,
         validated.objectKey,
+        validated.bytes.byteLength,
+        { alreadyCounted: true },
     );
     await writeReservedStorageUpload(
         uploadReservation,

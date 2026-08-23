@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 const {
   sendMailMock, renderMock, profileReadyMock, buildCorrelationMock, verifyCorrelationMock,
   senderDisabledMock, senderDisabledForSubmissionMock, transportProfileMock,
+  activateVerifiedEvaluationMock,
 } = vi.hoisted(() => ({
   sendMailMock: vi.fn(),
   profileReadyMock: vi.fn(() => true),
@@ -15,6 +16,7 @@ const {
   senderDisabledMock: vi.fn().mockResolvedValue(false),
   senderDisabledForSubmissionMock: vi.fn().mockResolvedValue(false),
   transportProfileMock: vi.fn(() => 'sendgrid_invitation'),
+  activateVerifiedEvaluationMock: vi.fn(),
 }));
 
 vi.mock('../config/email', () => ({
@@ -31,6 +33,9 @@ vi.mock('./emailDeliveryCorrelation', () => ({
 vi.mock('./sendgridDeliverabilityMonitor', () => ({
   isSendGridInvitationSenderDisabled: senderDisabledMock,
   isSendGridInvitationSenderDisabledForSubmission: senderDisabledForSubmissionMock,
+}));
+vi.mock('./subscriptionLifecycleService', () => ({
+  activateVerifiedEvaluation: activateVerifiedEvaluationMock,
 }));
 
 import {
@@ -114,6 +119,7 @@ describe('tenant access invitation lifecycle', () => {
     verifyCorrelationMock.mockReturnValue({ companyId: 'company-1', outboxId: 'outbox-1' });
     senderDisabledMock.mockResolvedValue(false);
     senderDisabledForSubmissionMock.mockResolvedValue(false);
+    activateVerifiedEvaluationMock.mockResolvedValue({ activated: true, subscription: { status: 'TRIALING' } });
   });
 
   it('issues a purpose-bound routing token and rejects altered purpose', () => {
@@ -881,9 +887,11 @@ describe('tenant access invitation lifecycle', () => {
     });
 
     await expect(confirmInvitationInTransaction(db, current, token, NOW)).resolves.toBe(true);
-    expect(db.company.updateMany).toHaveBeenCalledWith({
-      where: { id: 'company-1', status: 'pending', isActive: true },
-      data: { status: 'active' },
+    expect(activateVerifiedEvaluationMock).toHaveBeenCalledWith(db, {
+      companyId: 'company-1',
+      ownerUserId: 'user-1',
+      now: NOW,
+      eventDedupeKey: 'email-verified:self-registration-invitation',
     });
     expect(db.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ status: 'APPROVED' }),

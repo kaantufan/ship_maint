@@ -87,9 +87,13 @@ type BrandingRecord = {
     name?: string;
     subdomain: string | null;
     logoUrl: string | null;
+    logoFileSize?: bigint | null;
     faviconUrl: string | null;
+    faviconFileSize?: bigint | null;
     loginBgImage: string | null;
+    loginBgImageFileSize?: bigint | null;
     emailLogoUrl?: string | null;
+    emailLogoFileSize?: bigint | null;
     appTitle: string | null;
     primaryColor?: string | null;
     secondaryColor?: string | null;
@@ -124,6 +128,19 @@ function sendValidationError(res: Response, error: BrandingAssetValidationError)
     res.status(400).json({ success: false, error: { code: error.code, message: error.message } });
 }
 
+function sendStorageQuotaError(res: Response, error: unknown): boolean {
+    if (!error || typeof error !== 'object' || !('code' in error)
+        || error.code !== 'SUBSCRIPTION_STORAGE_LIMIT_REACHED') return false;
+    res.status(413).json({
+        success: false,
+        error: {
+            code: String(error.code),
+            message: 'The subscription storage allowance would be exceeded.',
+        },
+    });
+    return true;
+}
+
 async function replaceBrandingAsset(
     companyId: string,
     field: 'logoUrl' | 'faviconUrl' | 'loginBgImage',
@@ -136,6 +153,11 @@ async function replaceBrandingAsset(
     brandingVersion: string;
     deletionPending: boolean;
 }> {
+    const sizeField = {
+        logoUrl: 'logoFileSize',
+        faviconUrl: 'faviconFileSize',
+        loginBgImage: 'loginBgImageFileSize',
+    }[field] as 'logoFileSize' | 'faviconFileSize' | 'loginBgImageFileSize';
     const validated = await validateBrandingAsset({
         kind,
         declaredMimeType: file.mimetype,
@@ -145,7 +167,11 @@ async function replaceBrandingAsset(
     const [uploadReservation] = await reserveStorageUploadsForWrite(
         db,
         companyId,
-        [{ category: 'branding', filename: `${kind}${validated.extension}` }],
+        [{
+            category: 'branding',
+            filename: `${kind}${validated.extension}`,
+            byteSize: validated.buffer.byteLength,
+        }],
     );
     await writeReservedStorageUpload(
         uploadReservation,
@@ -164,11 +190,14 @@ async function replaceBrandingAsset(
             `);
             const existing = await tx.company.findUnique({
                 where: { id: companyId },
-                select: { [field]: true },
-            }) as Pick<BrandingRecord, typeof field> | null;
+                select: { [field]: true, [sizeField]: true },
+            }) as (Pick<BrandingRecord, typeof field> & Pick<BrandingRecord, typeof sizeField>) | null;
             const updated = await tx.company.update({
                 where: { id: companyId },
-                data: { [field]: key },
+                data: {
+                    [field]: key,
+                    [sizeField]: BigInt(validated.buffer.byteLength),
+                },
                 select: {
                     subdomain: true,
                     logoUrl: true,
@@ -180,7 +209,9 @@ async function replaceBrandingAsset(
             }) as BrandingRecord;
             const previousKey = existing?.[field];
             const deletion = previousKey && previousKey !== key
-                ? await queueStorageDeletion(tx, companyId, previousKey)
+                ? await queueStorageDeletion(tx, companyId, previousKey, {
+                    byteSize: existing?.[sizeField] ?? null,
+                })
                 : null;
             await retireStorageUploadReservation(tx, companyId, uploadReservation);
             return { updated, deletionId: deletion?.id ?? null };
@@ -464,6 +495,7 @@ router.post('/logo', brandingUploadLimiter, authenticate, requireRole('ADMIN'), 
         logger.info(`Logo uploaded for company ${user.companyId}: ${asset.key}`);
         res.json({ success: true, data: asset });
     } catch (error) {
+        if (sendStorageQuotaError(res, error)) return;
         if (error instanceof BrandingAssetValidationError) return sendValidationError(res, error);
         logger.error('Error uploading logo:', error);
         res.status(500).json({ success: false, error: 'Could not upload logo' });
@@ -484,6 +516,7 @@ router.post('/favicon', brandingUploadLimiter, authenticate, requireRole('ADMIN'
         const asset = await replaceBrandingAsset(user.companyId, 'faviconUrl', 'favicon', file);
         res.json({ success: true, data: asset });
     } catch (error) {
+        if (sendStorageQuotaError(res, error)) return;
         if (error instanceof BrandingAssetValidationError) return sendValidationError(res, error);
         logger.error('Error uploading favicon:', error);
         res.status(500).json({ success: false, error: 'Could not upload favicon' });
@@ -504,6 +537,7 @@ router.post('/login-bg', brandingUploadLimiter, authenticate, requireRole('ADMIN
         const asset = await replaceBrandingAsset(user.companyId, 'loginBgImage', 'login-background', file);
         res.json({ success: true, data: asset });
     } catch (error) {
+        if (sendStorageQuotaError(res, error)) return;
         if (error instanceof BrandingAssetValidationError) return sendValidationError(res, error);
         logger.error('Error uploading login background:', error);
         res.status(500).json({ success: false, error: 'Could not upload background image' });
@@ -527,14 +561,16 @@ router.delete('/logo', authenticate, requireRole('ADMIN'), async (req: Request, 
             `);
             const existing = await tx.company.findUnique({
                 where: { id: user.companyId },
-                select: { logoUrl: true },
+                select: { logoUrl: true, logoFileSize: true },
             });
             const deletion = existing?.logoUrl
-                ? await queueStorageDeletion(tx, user.companyId, existing.logoUrl)
+                ? await queueStorageDeletion(tx, user.companyId, existing.logoUrl, {
+                    byteSize: existing.logoFileSize,
+                })
                 : null;
             await tx.company.update({
                 where: { id: user.companyId },
-                data: { logoUrl: null },
+                data: { logoUrl: null, logoFileSize: null },
             });
             return deletion?.id ?? null;
         });
@@ -571,20 +607,28 @@ router.put('/reset', authenticate, requireRole('ADMIN'), async (req: Request, re
                 where: { id: user.companyId },
                 select: {
                     logoUrl: true,
+                    logoFileSize: true,
                     faviconUrl: true,
+                    faviconFileSize: true,
                     loginBgImage: true,
+                    loginBgImageFileSize: true,
                     emailLogoUrl: true,
+                    emailLogoFileSize: true,
                 },
             });
-            const keys = [...new Set([
-                existing?.logoUrl,
-                existing?.faviconUrl,
-                existing?.loginBgImage,
-                existing?.emailLogoUrl,
-            ].filter((key): key is string => Boolean(key)))];
+            const objects: Array<{ key: string; byteSize: bigint | null | undefined }> = [];
+            if (existing?.logoUrl) objects.push({ key: existing.logoUrl, byteSize: existing.logoFileSize });
+            if (existing?.faviconUrl) objects.push({ key: existing.faviconUrl, byteSize: existing.faviconFileSize });
+            if (existing?.loginBgImage) objects.push({ key: existing.loginBgImage, byteSize: existing.loginBgImageFileSize });
+            if (existing?.emailLogoUrl) objects.push({ key: existing.emailLogoUrl, byteSize: existing.emailLogoFileSize });
+            const uniqueObjects = [...new Map(objects.map(({ key, byteSize }) => (
+                [key, { key, byteSize }]
+            ))).values()];
             const queued = [];
-            for (const key of keys) {
-                queued.push(await queueStorageDeletion(tx, user.companyId, key));
+            for (const object of uniqueObjects) {
+                queued.push(await queueStorageDeletion(tx, user.companyId, object.key, {
+                    byteSize: object.byteSize ?? null,
+                }));
             }
             await tx.company.update({
                 where: { id: user.companyId },
@@ -594,9 +638,13 @@ router.put('/reset', authenticate, requireRole('ADMIN'), async (req: Request, re
                     accentColor: DEFAULT_BRANDING.accentColor,
                     appTitle: DEFAULT_BRANDING.appTitle,
                     logoUrl: null,
+                    logoFileSize: null,
                     faviconUrl: null,
+                    faviconFileSize: null,
                     loginBgImage: null,
+                    loginBgImageFileSize: null,
                     emailLogoUrl: null,
+                    emailLogoFileSize: null,
                     supportEmail: null,
                     supportUrl: null,
                 },

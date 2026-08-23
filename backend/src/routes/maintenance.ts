@@ -35,6 +35,10 @@ import {
     writeReservedStorageUpload,
 } from '../services/storageDeletionOutboxService';
 import { getStorageService } from '../services/storageService';
+import {
+    LEGACY_MAINTENANCE_PHOTO_RESERVATION_BYTES,
+    lockTenantQuotaBoundary,
+} from '../services/tenantQuotaService';
 
 const router = Router();
 
@@ -588,6 +592,7 @@ const toPhotoResponse = (
 ) => {
     const safePhoto = { ...photo };
     delete safePhoto.filePath;
+    delete safePhoto.fileSize;
     return {
         ...safePhoto,
         url: photoDownloadUrl(maintenanceRecordId, photo.id),
@@ -755,6 +760,7 @@ router.post('/:id/photos',
                 preparedPhotos.map((prepared) => ({
                     category: 'maintenance-photos',
                     filename: prepared.fileName,
+                    byteSize: prepared.buffer.byteLength,
                 })),
             );
             const processedPhotos: Array<
@@ -781,6 +787,7 @@ router.post('/:id/photos',
             // commit together, so concurrent requests cannot exceed the limit.
             const createdPhotos = await db.$transaction(async (tx: any) => {
                 await enforceStorageReferenceWriteDeadline(tx);
+                await lockTenantQuotaBoundary(tx, user.companyId);
                 const lockedRows = await tx.$queryRaw(Prisma.sql`
                     SELECT "id"
                     FROM "maintenance_records"
@@ -818,6 +825,7 @@ router.post('/:id/photos',
                         data: {
                             fileName: processed.fileName,
                             filePath: processed.filePath,
+                            fileSize: BigInt(processed.buffer.byteLength),
                             maintenanceRecordId: id,
                             companyId: user.companyId
                         }
@@ -852,6 +860,16 @@ router.post('/:id/photos',
             });
         } catch (error: unknown) {
             if (sendFacilityScopeError(res, error)) return;
+            if (error && typeof error === 'object' && 'code' in error
+                && error.code === 'SUBSCRIPTION_STORAGE_LIMIT_REACHED') {
+                sendPhotoError(
+                    res,
+                    413,
+                    String(error.code),
+                    'Subscription storage allowance would be exceeded',
+                );
+                return;
+            }
             if (error instanceof PhotoRouteError) {
                 sendPhotoError(res, error.status, error.code, error.message);
                 return;
@@ -874,6 +892,7 @@ router.delete(
             const { id, photoId } = req.params;
 
             const deletion = await db.$transaction(async (tx) => {
+                await lockTenantQuotaBoundary(tx, user.companyId);
                 const lockedRows = await tx.$queryRaw(Prisma.sql`
                     SELECT "id"
                     FROM "maintenance_records"
@@ -897,7 +916,16 @@ router.delete(
                 });
                 if (!photo) return null;
 
-                const queued = await queueStorageDeletion(tx, user.companyId, photo.filePath);
+                const queued = await queueStorageDeletion(
+                    tx,
+                    user.companyId,
+                    photo.filePath,
+                    {
+                        byteSize: photo.fileSize > 0n
+                            ? photo.fileSize
+                            : LEGACY_MAINTENANCE_PHOTO_RESERVATION_BYTES,
+                    },
+                );
                 await tx.photo.delete({ where: { id: photoId } });
                 return queued;
             });

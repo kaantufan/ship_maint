@@ -5,7 +5,7 @@ import { LANDING_CONTRACT, validateLandingContract } from './contract.mjs';
 
 test('V6.1 landing contract validates the fixed production manifest', () => {
   assert.deepEqual(validateLandingContract(), {
-    locales: 2, routes: 14, pages: 7, images: 16, availability: 'private-beta',
+    locales: 2, routes: 14, pages: 7, images: 16, availability: 'public-evaluation',
   });
   assert.equal(Object.keys(AVAILABILITY_CONTRACT).length, 3);
   assert.equal(Object.keys(APPROVED_V61_IMAGES).length, 16);
@@ -30,10 +30,10 @@ test('contract rejects route drift, external redirects, source traversal, and im
   }), /SHA-256/i);
 });
 
-test('contract rejects fixed production availability drift and unsupported fields', () => {
+test('contract rejects production evaluation availability drift and unsupported fields', () => {
   assert.throws(() => validateLandingContract({
     ...LANDING_CONTRACT,
-    availability: { ...AVAILABILITY_CONTRACT, selfServeSignup: true },
+    availability: { ...AVAILABILITY_CONTRACT, selfServeSignup: false },
   }), /availability/i);
   assert.throws(() => validateLandingContract({
     ...LANDING_CONTRACT,

@@ -107,6 +107,19 @@ test('release check rejects legal/security draft markers before publication', as
   await assert.rejects(() => checkRelease(root, ['security.html']), /forbidden content/);
 });
 
+test('release check rejects permanent-free, limitless, and Paddle-checkout public copy', async () => {
+  for (const payload of [
+    '<main>Free forever</main>',
+    '<main>Sınırsız kullanıcı</main>',
+    '<main>Lifetime plan</main>',
+    '<a href="https://checkout.paddle.com/pay/test">Buy</a>',
+  ]) {
+    const root = await mkdtemp(path.join(tmpdir(), 'landing-release-'));
+    await writeFile(path.join(root, 'pricing.html'), payload);
+    await assert.rejects(() => checkRelease(root, ['pricing.html']), /forbidden content|undeclared external origin/);
+  }
+});
+
 test('release check rejects executable injection and unsafe URL contexts', async () => {
   const payloads = [
     '<script>alert(1)</script>',

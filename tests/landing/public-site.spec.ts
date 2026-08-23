@@ -12,6 +12,12 @@ const LEGACY_REDIRECTS = [
   ['/en/resources.html', '/en/resources/'], ['/en/about.html', '/en/about/'], ['/en/contact.html', '/en/contact/'],
 ] as const;
 
+const LEGAL_ROUTES = [
+  '/tr/gizlilik/', '/en/privacy/', '/tr/kullanim-kosullari/', '/en/terms/',
+  '/tr/cerez-politikasi/', '/en/cookies/', '/tr/iade-politikasi/', '/en/refunds/',
+  '/tr/guvenlik/', '/en/security/', '/tr/dpa/', '/en/dpa/',
+] as const;
+
 test('all 14 canonical routes render one H1 without overflow, browser errors, or external requests', async ({ page }) => {
   const failures: string[] = [];
   const external: string[] = [];
@@ -90,10 +96,10 @@ test('home and product expose concise static product areas without invented oper
   expect(await page.locator('main').innerText()).not.toMatch(/\b[A-Z]{2,5}-\d{3,}\b|\b\d+(?:\.\d+)?%\b/);
 });
 
-test('pricing stays hero plus CTA while solutions remain navigable', async ({ page }) => {
+test('pricing publishes the canonical offer sections while solutions remain navigable', async ({ page }) => {
   for (const route of ['/tr/fiyatlandirma/', '/en/pricing/']) {
     await page.goto(route);
-    await expect(page.locator('main > section')).toHaveCount(2);
+    await expect(page.locator('main > section')).toHaveCount(5);
     await expect(page.locator('main .hero h1')).toBeVisible();
     await expect(page.locator('main .outro h2')).toBeVisible();
     await expect(page.locator('.road-grid, .road-card')).toHaveCount(0);
@@ -150,17 +156,17 @@ test('contact is mailto-only, URL-safe, and uses the central mailbox', async ({ 
   }
 });
 
-test('legacy routes remain noindex and all legal routes return 404', async ({ request }) => {
+test('legacy routes remain noindex while legal routes and sitemap are public', async ({ request }) => {
   for (const [from, to] of LEGACY_REDIRECTS) {
     const html = await (await request.get(from)).text();
     expect(html).toContain('<meta name="robots" content="noindex,follow">');
     expect(html).toContain(`content="0;url=${to}"`);
   }
-  for (const route of ['/tr/gizlilik/', '/en/privacy/', '/tr/kullanim-kosullari/', '/en/terms/', '/tr/cerez-politikasi/', '/en/cookies/', '/tr/guvenlik/', '/en/security/', '/tr/dpa/', '/en/dpa/']) {
-    expect((await request.get(route)).status()).toBe(404);
+  for (const route of LEGAL_ROUTES) {
+    expect((await request.get(route)).status()).toBe(200);
   }
   const sitemap = await (await request.get('/sitemap.xml')).text();
-  expect((sitemap.match(/<loc>/g) ?? []).length).toBe(14);
+  expect((sitemap.match(/<loc>/g) ?? []).length).toBe(26);
 });
 
 test('gateways ignore untrusted input and retain fixed links without JavaScript', async ({ browser, request }) => {

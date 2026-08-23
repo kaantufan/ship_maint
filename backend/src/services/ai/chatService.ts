@@ -60,6 +60,7 @@ import {
 import { ErrorCode } from '../../utils/errors';
 import { HttpError } from '../../utils/errors';
 import { assertAiQuotaAvailable, type AiQuotaReservation } from './quotaService';
+import { assertAiAssistEntitlement } from '../subscriptionAiEntitlementService';
 import logger from '../../config/logger';
 import {
     AI_PROMPT_MAX_INPUT_TOKENS,
@@ -250,6 +251,7 @@ async function reserveFinalChatQuota(
     reservation: AiQuotaReservation | null;
     budget: ConservativeChatQuotaBudget;
 }> {
+    await assertAiAssistEntitlement(companyId, userId);
     const budget = buildConservativeChatQuotaBudget(estimatedInputTokens);
     if (preliminaryReservation) {
         await preliminaryReservation.resize(

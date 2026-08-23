@@ -1,8 +1,11 @@
 import { APP_ORIGIN, ROUTES, SALES_EMAIL, SITE_ORIGIN, SOCIAL_IMAGE_ALTS } from '../config.mjs';
+import { LEGAL_ROUTE_DEFINITIONS } from '../content/claims.mjs';
 import { escapeHtml } from '../escape-html.mjs';
 
+const ALL_ROUTES = Object.freeze([...ROUTES, ...LEGAL_ROUTE_DEFINITIONS]);
+
 function route(id) {
-  const value = ROUTES.find((candidate) => candidate.id === id);
+  const value = ALL_ROUTES.find((candidate) => candidate.id === id);
   if (!value) throw new Error(`Unknown V6.1 route: ${id}`);
   return value;
 }
@@ -118,6 +121,18 @@ function renderFooter({ locale, routeId }) {
   const solutions = href('solutions', locale);
   const pricing = href('pricing', locale);
   const contact = href('contact', locale);
+  const legalLabels = Object.freeze({
+    privacy: ['Gizlilik', 'Privacy'],
+    terms: ['Kullanım koşulları', 'Terms'],
+    cookies: ['Çerezler', 'Cookies'],
+    refunds: ['İadeler', 'Refunds'],
+    security: ['Güvenlik', 'Security'],
+    dpa: ['Veri İşleme Eki', 'DPA'],
+  });
+  const legalLinks = LEGAL_ROUTE_DEFINITIONS.map((definition) => {
+    const [tr, en] = legalLabels[definition.id];
+    return `<li><a href="${href(definition.id, locale)}"${currentAttribute(routeId, definition.id)}>${bilingual(tr, en)}</a></li>`;
+  }).join('');
   return `<footer class="foot" data-screen-label="Footer">
   <div class="rail">
     <div class="foot-grid">
@@ -135,6 +150,7 @@ function renderFooter({ locale, routeId }) {
         <li><a href="${pricing}">${bilingual('Fiyatlandırma', 'Pricing')}</a></li>
         <li><a href="${contact}">${bilingual('İletişim', 'Contact')}</a></li>
       </ul></div>
+      <div class="foot-col"><h5>${bilingual('Politikalar', 'Policies')}</h5><ul>${legalLinks}</ul></div>
     </div>
     <div class="foot-strip">
       <span>© 2026 NERYTH</span>

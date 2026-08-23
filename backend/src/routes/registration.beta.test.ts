@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
 
-const { transactionMock, hashMock, queueInvitationIntentMock } = vi.hoisted(() => ({
+const { transactionMock, hashMock, queueInvitationIntentMock, verifyTurnstileMock, createPendingEvaluationMock } = vi.hoisted(() => ({
   transactionMock: vi.fn(),
   hashMock: vi.fn(),
   queueInvitationIntentMock: vi.fn(),
+  verifyTurnstileMock: vi.fn(),
+  createPendingEvaluationMock: vi.fn(),
 }));
 
 vi.mock('../config/database', () => ({ prisma: { $transaction: transactionMock } }));
@@ -12,6 +14,8 @@ vi.mock('bcryptjs', () => ({ default: { hash: hashMock } }));
 vi.mock('../services/tenantAccessInvitationDelivery', () => ({
   queueInvitationIntent: queueInvitationIntentMock,
 }));
+vi.mock('../services/turnstileService', () => ({ verifyTurnstile: verifyTurnstileMock }));
+vi.mock('../services/subscriptionLifecycleService', () => ({ createPendingEvaluation: createPendingEvaluationMock }));
 
 import router from './registration';
 
@@ -35,20 +39,31 @@ const validBody = {
   subdomain: 'pilot-shipping',
   email: 'Pilot@Example.com',
   password: 'Str0ng!Password',
+  turnstileToken: 'turnstile-token',
+  acceptedTerms: true,
+  termsVersion: '2026-08-23',
+  acceptedPrivacy: true,
+  privacyVersion: '2026-08-23',
+  marketingConsent: false,
 };
 
-describe('beta self-registration', () => {
+describe('public evaluation self-registration', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    process.env.ENABLE_SELF_REGISTRATION = 'true';
-    process.env.SELF_REGISTRATION_BETA_ALLOWLIST = 'pilot@example.com';
+    process.env.SELF_REGISTRATION_MODE = 'evaluation';
+    process.env.SELF_REGISTRATION_HMAC_SECRET = 'h'.repeat(32);
     hashMock.mockResolvedValue('password-hash');
-    queueInvitationIntentMock.mockResolvedValue({ outboxId: 'outbox-1' });
+    verifyTurnstileMock.mockResolvedValue({ success: true });
+    queueInvitationIntentMock.mockResolvedValue({
+      outboxId: 'outbox-1',
+      expiresAt: new Date('2026-08-24T00:00:00.000Z'),
+    });
+    createPendingEvaluationMock.mockResolvedValue({ id: 'subscription-1' });
   });
 
   afterEach(() => {
-    delete process.env.ENABLE_SELF_REGISTRATION;
-    delete process.env.SELF_REGISTRATION_BETA_ALLOWLIST;
+    delete process.env.SELF_REGISTRATION_MODE;
+    delete process.env.SELF_REGISTRATION_HMAC_SECRET;
   });
 
   it('creates the pending tenant admin and queues verification atomically', async () => {
@@ -69,8 +84,8 @@ describe('beta self-registration', () => {
     expect(res.body).toMatchObject({
       success: true,
       data: {
-        companyId: 'company-1', userId: 'user-1', workspace: 'pilot-shipping',
-        delivery: { outboxId: 'outbox-1', status: 'QUEUED', accepted: false, delivered: false },
+        status: 'PENDING_EMAIL_VERIFICATION',
+        delivery: { status: 'QUEUED', accepted: false, delivered: false, inboxPlacement: 'UNKNOWN' },
       },
     });
     expect(tx.user.create).toHaveBeenCalledWith({ data: expect.objectContaining({
@@ -79,6 +94,9 @@ describe('beta self-registration', () => {
     }) });
     expect(queueInvitationIntentMock).toHaveBeenCalledWith(tx, expect.objectContaining({
       companyId: 'company-1', enforceCooldown: false, reason: 'CREATE',
+    }));
+    expect(createPendingEvaluationMock).toHaveBeenCalledWith(tx, expect.objectContaining({
+      companyId: 'company-1', ownerUserId: 'user-1', emailHash: expect.stringMatching(/^[a-f0-9]{64}$/),
     }));
   });
 
@@ -97,7 +115,7 @@ describe('beta self-registration', () => {
     expect(transactionMock).not.toHaveBeenCalled();
   });
 
-  it('returns a bounded conflict for an existing workspace', async () => {
+  it('returns a generic accepted response for an existing workspace', async () => {
     transactionMock.mockImplementation(async (callback: (client: never) => unknown) => callback({
       company: { findUnique: vi.fn().mockResolvedValue({ id: 'existing' }) },
     } as never));
@@ -106,8 +124,9 @@ describe('beta self-registration', () => {
 
     await handler()(req, res);
 
-    expect(res.statusCode).toBe(409);
-    expect(res.body.error.code).toBe('REGISTRATION_CONFLICT');
+    expect(res.statusCode).toBe(202);
+    expect(res.body.data.status).toBe('PENDING_EMAIL_VERIFICATION');
+    expect(hashMock).toHaveBeenCalledWith(validBody.password, 12);
   });
 
   it('does not leak an unexpected persistence failure', async () => {

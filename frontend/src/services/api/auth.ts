@@ -37,12 +37,34 @@ export interface ForgotPasswordRequest {
     organization?: string;
 }
 
+export const SELF_REGISTRATION_LEGAL_VERSION = '2026-08-23' as const;
+
 export interface RegistrationRequest {
     companyName: string;
     subdomain: string;
     name: string;
     email: string;
     password: string;
+    turnstileToken: string;
+    acceptedTerms: true;
+    termsVersion: typeof SELF_REGISTRATION_LEGAL_VERSION;
+    acceptedPrivacy: true;
+    privacyVersion: typeof SELF_REGISTRATION_LEGAL_VERSION;
+    marketingConsent: boolean;
+}
+
+export interface RegistrationResponse {
+    success: true;
+    data: {
+        status: 'PENDING_EMAIL_VERIFICATION';
+        delivery: {
+            status: 'QUEUED';
+            accepted: false;
+            delivered: false;
+            inboxPlacement: 'UNKNOWN';
+        };
+    };
+    message?: string;
 }
 
 export interface VerifyEmailResponse {
@@ -74,8 +96,8 @@ export const authAPI = {
         const { data } = await api.post('/auth/login', payload);
         return data;
     },
-    register: async (payload: RegistrationRequest) => {
-        const { data } = await api.post('/register', payload, { skipOnlineGuard: true });
+    register: async (payload: RegistrationRequest): Promise<RegistrationResponse> => {
+        const { data } = await api.post<RegistrationResponse>('/register', payload, { skipOnlineGuard: true });
         return data;
     },
     selectWorkspace: async (

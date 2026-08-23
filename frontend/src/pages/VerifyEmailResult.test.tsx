@@ -1,0 +1,136 @@
+import { StrictMode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { BrowserRouter, MemoryRouter } from 'react-router-dom';
+
+const { mockAuthAPI } = vi.hoisted(() => ({
+    mockAuthAPI: { verifyEmail: vi.fn(), setPassword: vi.fn(), confirmEmailChange: vi.fn() },
+}));
+vi.mock('../services/api', () => ({ authAPI: mockAuthAPI }));
+vi.mock('../components/NerythLogo', () => ({ default: () => <span data-testid="logo" /> }));
+vi.mock('../components/LanguageSelector', () => ({ default: () => <div data-testid="language-selector" /> }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+
+import VerifyEmailResult from './VerifyEmailResult';
+
+function renderPage(path = '/verify-email?token=one-time-token', strict = false) {
+    const page = <MemoryRouter initialEntries={[path]}><VerifyEmailResult /></MemoryRouter>;
+    return render(strict ? <StrictMode>{page}</StrictMode> : page);
+}
+
+describe('VerifyEmailResult', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockAuthAPI.verifyEmail.mockResolvedValue({ success: true, active: true });
+        mockAuthAPI.setPassword.mockResolvedValue({ success: true });
+        mockAuthAPI.confirmEmailChange.mockResolvedValue({ success: true });
+    });
+
+    it('consumes a self-registration token once and renders the active evaluation result', async () => {
+        renderPage('/verify-email?token=one-time-token', true);
+
+        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.successTitle' })).toBeInTheDocument();
+        expect(mockAuthAPI.verifyEmail).toHaveBeenCalledTimes(1);
+        expect(mockAuthAPI.verifyEmail).toHaveBeenCalledWith('one-time-token');
+        expect(screen.getByRole('link', { name: 'auth.verifyEmail.goToLogin' })).toHaveAttribute('href', '/login');
+    });
+
+    it('removes the bearer token from browser history before displaying a result', async () => {
+        window.history.replaceState({}, '', '/verify-email?token=browser-secret');
+        render(<BrowserRouter><VerifyEmailResult /></BrowserRouter>);
+
+        await screen.findByRole('heading', { name: 'verifyEmailResult.successTitle' });
+        await waitFor(() => expect(window.location.search).toBe(''));
+        expect(document.body.innerHTML).not.toContain('browser-secret');
+    });
+
+    it('preserves invitation setup by exchanging the one-time setup token for a password', async () => {
+        mockAuthAPI.verifyEmail.mockResolvedValue({
+            success: true,
+            setupToken: 'one-time-setup-token-with-sufficient-length',
+            expiresIn: 900,
+        });
+        renderPage();
+
+        expect(await screen.findByRole('heading', { name: 'auth.verifyEmail.passwordTitle' })).toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('auth.verifyEmail.newPassword'), { target: { value: 'StrongPass123' } });
+        fireEvent.change(screen.getByLabelText('auth.verifyEmail.confirmPassword'), { target: { value: 'StrongPass123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.verifyEmail.completeSetup' }));
+
+        await waitFor(() => expect(mockAuthAPI.setPassword).toHaveBeenCalledWith(
+            'one-time-setup-token-with-sufficient-length',
+            'StrongPass123',
+        ));
+        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.successTitle' })).toBeInTheDocument();
+        expect(document.body.innerHTML).not.toContain('one-time-setup-token-with-sufficient-length');
+    });
+
+    it('keeps invitation setup retryable after a non-terminal password API failure', async () => {
+        mockAuthAPI.verifyEmail.mockResolvedValue({
+            success: true,
+            setupToken: 'retryable-setup-token-with-sufficient-length',
+            expiresIn: 900,
+        });
+        mockAuthAPI.setPassword.mockRejectedValue({
+            response: { data: { error: { code: 'INTERNAL', message: 'Sensitive infrastructure detail' } } },
+        });
+        renderPage();
+
+        await screen.findByRole('heading', { name: 'auth.verifyEmail.passwordTitle' });
+        fireEvent.change(screen.getByLabelText('auth.verifyEmail.newPassword'), { target: { value: 'StrongPass123' } });
+        fireEvent.change(screen.getByLabelText('auth.verifyEmail.confirmPassword'), { target: { value: 'StrongPass123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.verifyEmail.completeSetup' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('auth.verifyEmail.setupFailed');
+        expect(screen.getByRole('heading', { name: 'auth.verifyEmail.passwordTitle' })).toBeInTheDocument();
+        expect(document.body).not.toHaveTextContent('Sensitive infrastructure detail');
+    });
+
+    it('treats an invalid invitation setup token as terminal without retrying the secret', async () => {
+        mockAuthAPI.verifyEmail.mockResolvedValue({
+            success: true,
+            setupToken: 'expired-setup-token-with-sufficient-length',
+            expiresIn: 900,
+        });
+        mockAuthAPI.setPassword.mockRejectedValue({
+            response: { data: { error: { code: 'INVALID_TOKEN', message: 'Sensitive token detail' } } },
+        });
+        renderPage();
+
+        await screen.findByRole('heading', { name: 'auth.verifyEmail.passwordTitle' });
+        fireEvent.change(screen.getByLabelText('auth.verifyEmail.newPassword'), { target: { value: 'StrongPass123' } });
+        fireEvent.change(screen.getByLabelText('auth.verifyEmail.confirmPassword'), { target: { value: 'StrongPass123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.verifyEmail.completeSetup' }));
+
+        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.expiredTitle' })).toBeInTheDocument();
+        expect(screen.queryByLabelText('auth.verifyEmail.newPassword')).not.toBeInTheDocument();
+        expect(document.body).not.toHaveTextContent('Sensitive token detail');
+    });
+
+    it('routes email-change purpose through its dedicated API without invoking account verification', async () => {
+        renderPage('/verify-email?purpose=email-change&token=email-change-secret');
+
+        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.successTitle' })).toBeInTheDocument();
+        expect(mockAuthAPI.confirmEmailChange).toHaveBeenCalledWith('email-change-secret');
+        expect(mockAuthAPI.verifyEmail).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['VERIFICATION_TOKEN_EXPIRED', 'verifyEmailResult.expiredTitle'],
+        ['VERIFICATION_TOKEN_ALREADY_USED', 'verifyEmailResult.alreadyUsedTitle'],
+        ['VERIFICATION_TOKEN_INVALID_OR_EXPIRED', 'verifyEmailResult.unavailableTitle'],
+    ])('maps %s to a truthful non-sensitive terminal state', async (code, title) => {
+        mockAuthAPI.verifyEmail.mockRejectedValue({ response: { data: { error: { code, message: 'Sensitive provider detail' } } } });
+        renderPage();
+
+        expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument();
+        expect(document.body).not.toHaveTextContent('Sensitive provider detail');
+    });
+
+    it('fails closed without a token and never calls the API', async () => {
+        renderPage('/verify-email');
+
+        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.unavailableTitle' })).toBeInTheDocument();
+        expect(mockAuthAPI.verifyEmail).not.toHaveBeenCalled();
+    });
+});

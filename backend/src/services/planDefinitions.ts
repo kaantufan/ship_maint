@@ -1,14 +1,24 @@
-export const PLAN_DEFINITIONS: Record<string, {
+export interface PlanDefinition {
     maxUsers: number;
     maxFacilities: number;
     maxStorageMB: number;
+    maxAiAssists?: number;
     features: {
         customDomain: boolean;
         apiAccess: boolean;
         advancedReports: boolean;
         twoFactor: boolean;
     };
-}> = {
+}
+
+export const PLAN_DEFINITIONS: Record<string, PlanDefinition> = {
+    evaluation: {
+        maxUsers: 2,
+        maxFacilities: 1,
+        maxStorageMB: 250,
+        maxAiAssists: 25,
+        features: { customDomain: false, apiAccess: false, advancedReports: false, twoFactor: false },
+    },
     basic: {
         maxUsers: 10,
         maxFacilities: 5,

@@ -29,6 +29,14 @@ function document(id, locale, body = `${id} copy approved for ${locale}.`) {
     evidence: [`${id}-evidence-${locale}`],
     reviewedBy: 'Neryth legal reviewer',
     approvedAt: '2026-07-14',
+    effectiveDate: '2026-07-15',
+    version: '2026.07.14',
+    operator: {
+      name: 'Kaan Tufan',
+      tradingName: 'Neryth',
+      country: 'Türkiye',
+    },
+    contact: 'support.neryth@gmail.com',
   };
 }
 
@@ -57,21 +65,20 @@ test('legal documents require a locale, exact content, and complete approval met
   assert.throws(() => validateLegalDocuments([{ id: 'privacy', locale: 'tr', title: 'Privacy', body: '' }]), /document not approved/);
   assert.throws(() => validateLegalDocuments([{ ...document('privacy', 'tr'), locale: 'fr' }]), /locale/);
   assert.throws(() => validateLegalDocuments([{ ...document('privacy', 'tr'), body: 'PRIVACY DRAFT: pending review' }]), /draft marker/);
+  for (const field of ['effectiveDate', 'version', 'operator', 'contact']) {
+    const incomplete = { ...document('privacy', 'tr') };
+    delete incomplete[field];
+    assert.throws(() => validateLegalDocuments([incomplete]), new RegExp(field, 'i'));
+  }
 });
 
-test('empty claim collections are a valid preview but keep the final release on HOLD', () => {
+test('the approved public source contains all six bilingual policy pairs', () => {
   assert.deepEqual(PUBLIC_CLAIMS, []);
-  assert.deepEqual(LEGAL_DOCUMENTS, []);
   const gate = legalReleaseGate();
-  assert.equal(gate.status, 'HOLD');
-  assert.equal(approvedLegalRoutes().length, 0);
-  assert.deepEqual(gate.missingDocuments, [
-    'privacy:tr', 'privacy:en',
-    'terms:tr', 'terms:en',
-    'cookies:tr', 'cookies:en',
-    'security:tr', 'security:en',
-    'dpa:tr', 'dpa:en',
-  ]);
+  assert.equal(LEGAL_DOCUMENTS.length, 12);
+  assert.equal(gate.status, 'GO');
+  assert.equal(approvedLegalRoutes().length, 6);
+  assert.deepEqual(gate.missingDocuments, []);
 });
 
 test('one complete bilingual document pair stays private until every required pair is approved', () => {
@@ -104,9 +111,9 @@ test('single, partial, and draft legal sets cannot expose a public legal route',
 });
 
 test('the final gate reaches GO only when required documents exist in both languages', () => {
-  const docs = ['privacy', 'terms', 'cookies', 'security', 'dpa'].flatMap((id) => [document(id, 'tr'), document(id, 'en')]);
+  const docs = ['privacy', 'terms', 'cookies', 'refunds', 'security', 'dpa'].flatMap((id) => [document(id, 'tr'), document(id, 'en')]);
   const gate = legalReleaseGate({ documents: docs });
   assert.equal(gate.status, 'GO');
   assert.deepEqual(gate.missingDocuments, []);
-  assert.equal(gate.routeCount, 5);
+  assert.equal(gate.routeCount, 6);
 });

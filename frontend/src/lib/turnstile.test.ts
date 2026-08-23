@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ADMIN_TURNSTILE_ACTION, createAdminTurnstileOptions, createTurnstileOptions, USER_TURNSTILE_ACTION } from './turnstile';
+import {
+    ADMIN_TURNSTILE_ACTION,
+    SELF_REGISTRATION_TURNSTILE_ACTION,
+    createAdminTurnstileOptions,
+    createTurnstileOptions,
+    USER_TURNSTILE_ACTION,
+} from './turnstile';
 
 describe('admin Turnstile options', () => {
     it('sends the action enforced by the admin auth backend', () => {
@@ -32,5 +38,12 @@ describe('user Turnstile options', () => {
             'error-callback': onError,
             'expired-callback': onExpired,
         });
+    });
+
+    it('uses the exact self-registration action enforced by the public backend', () => {
+        const options = createTurnstileOptions('site-key', SELF_REGISTRATION_TURNSTILE_ACTION, vi.fn(), vi.fn(), vi.fn());
+
+        expect(SELF_REGISTRATION_TURNSTILE_ACTION).toBe('self-registration');
+        expect(options.action).toBe('self-registration');
     });
 });

@@ -4,6 +4,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
+import { registrationEmailLimiter, registrationIpLimiter } from './middleware/registrationRateLimit';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
@@ -181,7 +182,8 @@ const releaseGeneralRateLimitMax = (
 ) ? 10_000 : 500;
 
 const isDedicatedAuthRateLimitPath = (requestUrl: string): boolean =>
-    /^\/api(?:\/v1)?\/auth\/(?:login|select-workspace|admin\/login|forgot-password|reset-password|refresh|admin\/2fa(?:\/|$)|verify-email|set-password)(?:\/|\?|$)/.test(requestUrl);
+    /^\/api(?:\/v1)?\/auth\/(?:login|select-workspace|admin\/login|forgot-password|reset-password|refresh|admin\/2fa(?:\/|$)|verify-email|set-password)(?:\/|\?|$)/.test(requestUrl)
+    || /^\/api(?:\/v1)?\/register(?:\/|\?|$)/.test(requestUrl);
 
 const generalLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
@@ -433,6 +435,8 @@ app.use('/api/auth/verify-email', verifyEmailLimiter);
 app.use('/api/v1/auth/verify-email', verifyEmailLimiter);
 app.use('/api/auth/set-password', setPasswordLimiter);
 app.use('/api/v1/auth/set-password', setPasswordLimiter);
+app.use('/api/register', registrationIpLimiter, registrationEmailLimiter);
+app.use('/api/v1/register', registrationIpLimiter, registrationEmailLimiter);
 
 // CSRF token endpoint — frontend pings this to get/refresh the cookie.
 // csrfTokenSetter middleware (above) already sets the cookie on every request,

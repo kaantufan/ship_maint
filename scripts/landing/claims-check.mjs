@@ -24,18 +24,41 @@ function cleanString(value, field, label) {
   return value.trim();
 }
 
-function validateDate(value, label) {
-  if (typeof value !== 'string') throw new Error(`${label} not approved: approvedAt`);
+function validateDate(value, label, field = 'approvedAt') {
+  if (typeof value !== 'string') throw new Error(`${label} not approved: ${field}`);
   const match = APPROVED_DATE.exec(value);
-  if (!match) throw new Error(`${label} not approved: approvedAt`);
+  if (!match) throw new Error(`${label} not approved: ${field}`);
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
   const date = new Date(Date.UTC(year, month - 1, day));
   if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
-    throw new Error(`${label} not approved: approvedAt`);
+    throw new Error(`${label} not approved: ${field}`);
   }
   return value;
+}
+
+function validateDocumentVersion(value, label) {
+  const version = cleanString(value, 'version', label);
+  if (!/^\d{4}\.\d{2}\.\d{2}$/.test(version)) throw new Error(`${label} not approved: version`);
+  return version;
+}
+
+function validateOperator(value, label) {
+  if (!isRecord(value)) throw new Error(`${label} not approved: operator`);
+  const keys = Object.keys(value).sort();
+  if (keys.join(',') !== 'country,name,tradingName') throw new Error(`${label} not approved: operator`);
+  return Object.freeze({
+    name: cleanString(value.name, 'operator.name', label),
+    tradingName: cleanString(value.tradingName, 'operator.tradingName', label),
+    country: cleanString(value.country, 'operator.country', label),
+  });
+}
+
+function validateContact(value, label) {
+  const contact = cleanString(value, 'contact', label).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact)) throw new Error(`${label} not approved: contact`);
+  return contact;
 }
 
 function validateEvidence(value, label) {
@@ -115,6 +138,10 @@ function normalizeDocument(document, index) {
   const locale = validateLocale(document.locale, label);
   const title = cleanString(document.title, 'title', 'document');
   validateApprovalMetadata(document, 'document');
+  const effectiveDate = validateDate(document.effectiveDate, label, 'effectiveDate');
+  const version = validateDocumentVersion(document.version, label);
+  const operator = validateOperator(document.operator, label);
+  const contact = validateContact(document.contact, label);
 
   let content;
   if (typeof document.body === 'string') {
@@ -138,6 +165,10 @@ function normalizeDocument(document, index) {
     owner: document.owner.trim(),
     reviewedBy: document.reviewedBy.trim(),
     approvedAt: document.approvedAt,
+    effectiveDate,
+    version,
+    operator,
+    contact,
   });
 }
 
@@ -162,6 +193,17 @@ export function validateLegalDocuments(documents) {
     if (seen.has(key)) throw new Error(`document not approved: duplicate ${key}`);
     seen.add(key);
   }
+  for (const id of ROUTE_IDS) {
+    const pair = normalized.filter((document) => document.id === id);
+    if (pair.length !== 2) continue;
+    const [first, second] = pair;
+    for (const field of ['effectiveDate', 'version', 'contact']) {
+      if (first[field] !== second[field]) throw new Error(`document not approved: ${id} locale mismatch in ${field}`);
+    }
+    if (JSON.stringify(first.operator) !== JSON.stringify(second.operator)) {
+      throw new Error(`document not approved: ${id} locale mismatch in operator`);
+    }
+  }
   return normalized;
 }
 
@@ -179,7 +221,7 @@ export function approvedLegalRoutes(documents = LEGAL_DOCUMENTS) {
   // Legal publication is an all-or-nothing release. Publishing one approved
   // pair while another required policy is still missing would make the footer,
   // sitemap, and legal posture incomplete. Keep every legal route private until
-  // all five bilingual pairs have approval metadata and evidence.
+  // all six bilingual pairs have approval metadata and evidence.
   const completeRequiredSet = REQUIRED_DOCUMENT_IDS.every((id) => (
     byKey.has(`${id}:tr`) && byKey.has(`${id}:en`)
   ));

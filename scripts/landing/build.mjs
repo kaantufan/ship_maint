@@ -4,11 +4,15 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
+import { COMMERCIAL_OFFERS, PAID_CHECKOUT_ENABLED } from '../../shared/commercial/catalog.mjs';
 import { assertPublicSourceAssetPath } from './artifact-policy.mjs';
+import { approvedLegalRoutes, legalReleaseGate } from './claims-check.mjs';
+import { LEGAL_DOCUMENTS, PUBLIC_CLAIMS } from './content/claims.mjs';
 import { checkRelease } from './release-check.mjs';
 import { APPROVED_V61_IMAGES, GATEWAY_ROUTES, LEGACY_REDIRECTS, ROUTES, SALES_EMAIL, SITE_ORIGIN, V61_PAGES } from './config.mjs';
 import { validateLandingContract } from './contract.mjs';
 import { renderCompatibilityRedirect, renderLocaleGateway } from './templates/gateway.mjs';
+import { renderLegalPage } from './templates/legal.mjs';
 import { renderV61Layout } from './templates/v61-layout.mjs';
 import { checkLandingSources } from './source-check.mjs';
 
@@ -23,10 +27,6 @@ const privateSourceFiles = new Set();
 const publicAssetNames = Object.freeze({
   'css/v6.css': 'site.css',
   'js/v6.js': 'interface.js',
-});
-const legalReleaseGate = Object.freeze({
-  status: 'HOLD',
-  missingDocuments: Object.freeze(['privacy', 'terms', 'cookies', 'security', 'dpa']),
 });
 const securityTxt = [
   `Contact: mailto:${SALES_EMAIL}`,
@@ -307,7 +307,41 @@ function routePath(routeId, locale) {
   return locale === 'tr' ? route.tr : route.en;
 }
 
-function adaptV61Body(source, { assetMap, locale }) {
+function commercialOffer(id) {
+  const offer = COMMERCIAL_OFFERS.find((candidate) => candidate.id === id);
+  if (!offer) throw new Error(`Missing commercial offer: ${id}`);
+  return offer;
+}
+
+function applyCommercialCatalog(body) {
+  if (PAID_CHECKOUT_ENABLED) throw new Error('Landing paid checkout must remain disabled in this release');
+  const evaluation = commercialOffer('evaluation');
+  const core = commercialOffer('core');
+  const complete = commercialOffer('complete');
+  const replacements = Object.freeze({
+    '{{EVALUATION_DAYS}}': evaluation.durationDays,
+    '{{EVALUATION_USERS}}': evaluation.entitlements.operationalUsersPerActiveVessel,
+    '{{EVALUATION_VESSELS}}': evaluation.entitlements.activeVessels,
+    '{{EVALUATION_STORAGE_MIB}}': evaluation.entitlements.protectedStorageMiB,
+    '{{EVALUATION_AI_ASSISTS}}': evaluation.entitlements.aiAssistsPerRollingMonth,
+    '{{CORE_ANNUAL_EUR}}': core.price.annualMonthlyEquivalent,
+    '{{CORE_MONTHLY_EUR}}': core.price.monthly,
+    '{{CORE_USERS}}': core.entitlements.operationalUsersPerActiveVessel,
+    '{{CORE_VESSELS}}': core.entitlements.activeVessels,
+    '{{CORE_STORAGE_MIB}}': core.entitlements.protectedStorageMiB,
+    '{{COMPLETE_ANNUAL_EUR}}': complete.price.annualMonthlyEquivalent,
+    '{{COMPLETE_MONTHLY_EUR}}': complete.price.monthly,
+    '{{COMPLETE_USERS}}': complete.entitlements.operationalUsersPerActiveVessel,
+    '{{COMPLETE_VESSELS}}': complete.entitlements.activeVessels,
+    '{{COMPLETE_STORAGE_MIB}}': complete.entitlements.protectedStorageMiB,
+  });
+  let rendered = body;
+  for (const [token, value] of Object.entries(replacements)) rendered = rendered.replaceAll(token, String(value));
+  if (/\{\{[A-Z0-9_]+\}\}/.test(rendered)) throw new Error('Landing pricing contains an unresolved commercial token');
+  return rendered;
+}
+
+function adaptV61Body(source, { assetMap, locale, routeId }) {
   let body = source.replace('<main>', '<main id="main-content" tabindex="-1">');
   body = body.replace(/\.\/assets\/([^"')\s]+)/g, (match, sourceAsset) => {
     const emitted = assetMap[sourceAsset];
@@ -321,6 +355,7 @@ function adaptV61Body(source, { assetMap, locale }) {
   });
   if (!body.includes('id="main-content"')) throw new Error('V6.1 page source must contain one main element');
   if (/\.\/assets\//.test(body) || /\.\/[a-z-]+\.html/.test(body)) throw new Error('Unresolved V6.1 page reference');
+  if (routeId === 'pricing') body = applyCommercialCatalog(body);
   return body;
 }
 
@@ -332,17 +367,36 @@ async function renderRoute({ locale, routeId, assetMap }) {
     locale,
     routeId,
     metadata: page.metadata[locale],
-    body: adaptV61Body(source, { assetMap, locale }),
+    body: adaptV61Body(source, { assetMap, locale, routeId }),
     assetMap,
     styles: page.styles,
     scripts: page.scripts,
   });
 }
 
+async function renderLegalRoute({ locale, route, document, claims, assetMap }) {
+  return renderV61Layout({
+    locale,
+    routeId: route.id,
+    metadata: {
+      title: `${document.title} | Neryth`,
+      description: document.description,
+    },
+    body: `<main id="main-content" tabindex="-1">${renderLegalPage({ document, claims, locale })}</main>`,
+    assetMap,
+    styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
+    scripts: [],
+  });
+}
+
 async function renderFiles(outDir, fsOps) {
   const contract = validateLandingContract();
-  const releaseGate = legalReleaseGate;
-  const routes = ROUTES;
+  const releaseGate = legalReleaseGate({ claims: PUBLIC_CLAIMS, documents: LEGAL_DOCUMENTS });
+  if (releaseGate.status !== 'GO') {
+    throw new Error(`Landing legal release gate is HOLD: ${releaseGate.missingDocuments.join(', ')}`);
+  }
+  const legalRoutes = approvedLegalRoutes(releaseGate.approvedDocuments);
+  const routes = Object.freeze([...ROUTES, ...legalRoutes]);
   await checkLandingSources();
   for (const [relative, expected] of Object.entries(APPROVED_V61_IMAGES)) {
     const absolute = path.join(publicSourceDir, 'img', relative);
@@ -390,11 +444,26 @@ async function renderFiles(outDir, fsOps) {
   const generatedMetaFiles = await writeGeneratedMetaFiles(outDir, fsOps, routes, assetMap);
   const htmlFiles = [];
   for (const locale of ['tr', 'en']) {
-    for (const route of routes) {
+    for (const route of ROUTES) {
       const outputPath = outputPathForRoute(route, locale);
       const absoluteOutputPath = path.join(outDir, outputPath);
       await fsOps.mkdir(path.dirname(absoluteOutputPath), { recursive: true });
       await fsOps.writeFile(absoluteOutputPath, await renderRoute({ locale, routeId: route.id, assetMap }));
+      htmlFiles.push(outputPath);
+    }
+    for (const route of legalRoutes) {
+      const document = releaseGate.approvedDocuments.find((candidate) => candidate.id === route.id && candidate.locale === locale);
+      if (!document) throw new Error(`Missing approved legal document: ${route.id}:${locale}`);
+      const outputPath = outputPathForRoute(route, locale);
+      const absoluteOutputPath = path.join(outDir, outputPath);
+      await fsOps.mkdir(path.dirname(absoluteOutputPath), { recursive: true });
+      await fsOps.writeFile(absoluteOutputPath, await renderLegalRoute({
+        locale,
+        route,
+        document,
+        claims: releaseGate.approvedClaims,
+        assetMap,
+      }));
       htmlFiles.push(outputPath);
     }
   }
@@ -554,15 +623,9 @@ export async function verifyPublishedLanding() {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv.includes('--verify')) {
     const result = await verifyPublishedLanding();
-    if (result.releaseGate.status === 'HOLD') {
-      console.log(`LANDING RELEASE: structural verification passed; legal routes remain omitted (${result.releaseGate.missingDocuments.join(', ')})`);
-    } else {
-      console.log('LANDING RELEASE: GO');
-    }
+    console.log('LANDING RELEASE: GO');
   } else {
-    const result = await buildLanding();
-    if (result.releaseGate.status === 'HOLD') {
-      console.log(`LANDING PREVIEW: legal routes omitted until approved documents are supplied (${result.releaseGate.missingDocuments.join(', ')})`);
-    }
+    await buildLanding();
+    console.log('LANDING BUILD: GO');
   }
 }

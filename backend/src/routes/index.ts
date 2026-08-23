@@ -29,6 +29,7 @@ import fleetRoutes, { requireFleetFacility } from './fleet';
 import qrCodeRoutes from './qrCodes';
 import scanRoutes from './scan';
 import registrationRoutes from './registration';
+import subscriptionRoutes from './subscription';
 import demoRoutes from './demo';
 import brandingRoutes from './branding';
 import apiKeyRoutes from './apiKeys';
@@ -172,6 +173,7 @@ v1.use('/auth', adminBootstrapRoutes);
 v1.use('/auth', adminAuthRoutes);
 v1.use('/auth', authRoutes);
 v1.use('/register', registrationRoutes);
+v1.use('/subscription', subscriptionRoutes);
 // Mount specific admin namespaces before the generic /admin router. Express
 // executes mount-level guards on prefix matches, even when the nested router
 // has no matching handler; keeping /admin first would therefore run the

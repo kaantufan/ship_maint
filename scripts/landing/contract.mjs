@@ -84,8 +84,8 @@ export function validateLandingContract(contract = LANDING_CONTRACT) {
   }
 
   assertExactKeys(contract.availability, ['stage', 'pricing', 'selfServeSignup'], 'availability');
-  if (contract.availability.stage !== 'private-beta' || contract.availability.pricing !== 'case-by-case' || contract.availability.selfServeSignup !== false) {
-    fail('availability must remain private-beta and case-by-case');
+  if (contract.availability.stage !== 'public-evaluation' || contract.availability.pricing !== 'public-hypothesis' || contract.availability.selfServeSignup !== true) {
+    fail('availability must remain public-evaluation with public price hypotheses');
   }
 
   assertExactKeys(contract.pages, PAGE_IDS, 'pages');

@@ -102,6 +102,45 @@
 .form-ok.show { display:block; }
 @media (max-width:880px) { .form-wrap { grid-template-columns:1fr; } .review-form { grid-template-columns:1fr; } }
 
+/* ---------- public maritime pricing ---------- */
+.pricing-hero .sub { max-width:720px; }
+.pricing-section { padding-block:var(--sec-y); position:relative; }
+.pricing-heading { display:grid; grid-template-columns:minmax(0,1.15fr) minmax(280px,.85fr); gap:clamp(28px,5vw,76px); align-items:end; margin-top:24px; }
+.pricing-heading h2 { font-size:clamp(2rem,4vw,3.6rem); max-width:820px; }
+.pricing-heading p { color:var(--ink-65); font-size:15.5px; line-height:1.65; }
+.price-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:clamp(16px,2vw,24px); margin-top:clamp(38px,6vh,68px); }
+.price-card { border:1px solid var(--ink-12); background:var(--bg); padding:clamp(24px,3vw,40px); display:flex; flex-direction:column; align-items:flex-start; min-height:520px; position:relative; }
+.price-card::before { content:""; position:absolute; inset:0 0 auto; height:3px; background:var(--ink-12); }
+.price-card--evaluation::before { background:var(--teal); }
+.price-card--featured { border-color:var(--accent); background:#FDFBF6; }
+.price-card--featured::before { background:var(--accent); }
+.price-card__tag { font-family:var(--mono); font-size:9.5px; letter-spacing:.2em; text-transform:uppercase; color:var(--accent); }
+.price-card h3 { font-size:clamp(1.55rem,2.4vw,2.2rem); margin:14px 0 20px; }
+.price-card__price { display:flex; flex-direction:column; gap:7px; padding-bottom:18px; border-bottom:1px solid var(--ink-12); width:100%; }
+.price-card__price strong { font-family:var(--display); font-size:clamp(2rem,4vw,3.2rem); font-weight:550; letter-spacing:-.045em; }
+.price-card__price > span { color:var(--ink-65); font-size:13.5px; }
+.price-card__monthly { width:100%; font-family:var(--mono); font-size:10.5px; color:var(--ink-65); padding:12px 0; border-bottom:1px solid var(--ink-07); }
+.price-card__summary { color:var(--ink-65); font-size:14.5px; line-height:1.65; margin-bottom:18px; }
+.price-card ul { list-style:none; display:flex; flex-direction:column; gap:10px; width:100%; margin:18px 0 28px; }
+.price-card li { display:flex; gap:10px; align-items:baseline; color:var(--ink-80); font-size:14.5px; }
+.price-card li::before { content:"•"; color:var(--accent); font-family:var(--mono); flex:none; }
+.price-card .btn { margin-top:auto; }
+.pricing-notes { display:grid; grid-template-columns:1fr 1fr; gap:clamp(18px,3vw,40px); border-top:1px solid var(--ink); margin-top:clamp(28px,4vh,44px); padding-top:20px; }
+.pricing-notes p { color:var(--ink-65); font-size:13.5px; line-height:1.6; }
+.pricing-notes strong { color:var(--ink); }
+.pricing-comparison { padding-block:var(--sec-y); background:var(--bg-2); }
+.pricing-comparison__grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(280px,.9fr); gap:clamp(30px,6vw,90px); margin-top:24px; }
+.pricing-comparison h2 { font-size:clamp(2rem,4vw,3.6rem); max-width:760px; }
+.pricing-comparison p { color:var(--ink-65); font-size:15px; line-height:1.7; margin-bottom:18px; }
+.pricing-faq { padding-block:var(--sec-y); }
+.pricing-faq h2 { font-size:clamp(1.9rem,3vw,3rem); margin-top:22px; }
+@media (max-width:880px) {
+  .pricing-heading, .pricing-comparison__grid { grid-template-columns:1fr; }
+  .price-grid { grid-template-columns:1fr; }
+  .price-card { min-height:0; }
+}
+@media (max-width:620px) { .pricing-notes { grid-template-columns:1fr; } }
+
 /* ============================================================
    LEGAL — styles the ported v5 legal markup
    ============================================================ */

@@ -28,6 +28,7 @@ import {
   isSendGridInvitationSenderDisabled,
   isSendGridInvitationSenderDisabledForSubmission,
 } from './sendgridDeliverabilityMonitor';
+import { activateVerifiedEvaluation } from './subscriptionLifecycleService';
 
 export const TENANT_ACCESS_INVITATION_EVENT = 'TENANT_ACCESS_INVITATION';
 export const INVITATION_TOKEN_PURPOSE = 'tenant-access-invitation';
@@ -1078,11 +1079,13 @@ export async function confirmInvitationInTransaction(
   if (
     isSelfRegistration
   ) {
-    const activated = await tx.company.updateMany({
-      where: { id: current.companyId, status: 'pending', isActive: true },
-      data: { status: 'active' },
+    const activation = await activateVerifiedEvaluation(tx, {
+      companyId: current.companyId,
+      ownerUserId: current.id,
+      now,
+      eventDedupeKey: `email-verified:${current.emailVerificationInvitationId || current.id}`,
     });
-    if (activated.count !== 1) throw new Error('SELF_REGISTRATION_COMPANY_STATE_CHANGED');
+    if (!activation.activated) throw new Error('SELF_REGISTRATION_COMPANY_STATE_CHANGED');
   }
   if (invitationId) {
     if (typeof tx.$executeRaw === 'function') {

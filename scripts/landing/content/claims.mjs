@@ -1,16 +1,11 @@
-/**
- * Public trust claims and legal documents are intentionally empty until the
- * owner supplies the exact approved copy and its evidence trail.
- *
- * This module is the only place where a future release may add a public
- * security/legal claim. Keeping the default collections empty means a preview
- * build cannot accidentally turn an internal draft into a public promise.
- */
+import { EN_LEGAL_DOCUMENTS } from './legal/en.mjs';
+import { TR_LEGAL_DOCUMENTS } from './legal/tr.mjs';
 
 export const LEGAL_ROUTE_DEFINITIONS = Object.freeze([
   Object.freeze({ id: 'privacy', tr: '/tr/gizlilik/', en: '/en/privacy/', required: true }),
   Object.freeze({ id: 'terms', tr: '/tr/kullanim-kosullari/', en: '/en/terms/', required: true }),
   Object.freeze({ id: 'cookies', tr: '/tr/cerez-politikasi/', en: '/en/cookies/', required: true }),
+  Object.freeze({ id: 'refunds', tr: '/tr/iade-politikasi/', en: '/en/refunds/', required: true }),
   Object.freeze({ id: 'security', tr: '/tr/guvenlik/', en: '/en/security/', required: true }),
   Object.freeze({ id: 'dpa', tr: '/tr/dpa/', en: '/en/dpa/', required: true }),
 ]);
@@ -26,4 +21,7 @@ export const PUBLIC_CLAIMS = Object.freeze([]);
  * A document is supplied once per locale. Approved route publication requires
  * both `tr` and `en` entries for the same document id.
  */
-export const LEGAL_DOCUMENTS = Object.freeze([]);
+export const LEGAL_DOCUMENTS = Object.freeze([
+  ...TR_LEGAL_DOCUMENTS,
+  ...EN_LEGAL_DOCUMENTS,
+]);

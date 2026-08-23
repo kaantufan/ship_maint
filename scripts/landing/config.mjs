@@ -38,9 +38,9 @@ export const LEGACY_REDIRECTS = Object.freeze([
 ]);
 
 export const AVAILABILITY_CONTRACT = Object.freeze({
-  stage: 'private-beta',
-  pricing: 'case-by-case',
-  selfServeSignup: false,
+  stage: 'public-evaluation',
+  pricing: 'public-hypothesis',
+  selfServeSignup: true,
 });
 
 const page = ({ source, styles, scripts = [], titleTr, titleEn, descriptionTr, descriptionEn }) => Object.freeze({
@@ -76,8 +76,8 @@ export const V61_PAGES = Object.freeze({
   pricing: page({
     source: 'pages/pricing.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
     titleTr: 'Fiyatlandırma | Neryth', titleEn: 'Pricing | Neryth',
-    descriptionTr: 'Ekibiniz için uygun kapsamı ve fiyatlandırmayı görüşün.',
-    descriptionEn: 'Discuss the right scope and pricing for your team.',
+    descriptionTr: '30 günlük değerlendirmeyi başlatın; Core ve Complete aktif gemi fiyat hipotezlerini inceleyin.',
+    descriptionEn: 'Start a 30-day evaluation and review the Core and Complete active-vessel price hypotheses.',
   }),
   resources: page({
     source: 'pages/resources.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],

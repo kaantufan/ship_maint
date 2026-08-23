@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { buildLanding } from './build.mjs';
 import { APPROVED_V61_IMAGES, ROUTES, V61_PAGES } from './config.mjs';
+import { LEGAL_ROUTE_DEFINITIONS } from './content/claims.mjs';
 import { en } from './content/en.mjs';
 import { tr } from './content/tr.mjs';
 import { renderPricingPage } from './templates/pricing.mjs';
@@ -185,7 +186,7 @@ test('contact is static mailto-only and controllers mutate only authored DOM', a
   }
 });
 
-test('tracked landing source and generated output contain no fixed-duration, preview, external-font, local-path, or legal-draft leak', async () => {
+test('tracked source and generated pricing and legal output contain no private or authoring leak', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-leaks-'));
   await buildLanding({ outDir, publish: false });
   const internalReleaseMarker = /(?:NERYTH\s*[,·-]?\s*v\d+(?:\.\d+)?|data-v\d+-)/i;
@@ -200,7 +201,12 @@ test('tracked landing source and generated output contain no fixed-duration, pre
     }
   }
   const publicFiles = (await walk(outDir)).join('\n');
-  assert.doesNotMatch(publicFiles, /(?:^|\/)(?:privacy|terms|cookies|security|dpa|kvkk|kullanim-kosullari|cerez-politikasi|guvenlik)(?:\/index\.html|\.html)$/im);
+  for (const route of LEGAL_ROUTE_DEFINITIONS) {
+    for (const locale of ['tr', 'en']) {
+      assert.match(publicFiles, new RegExp(`^${route[locale].slice(1).replaceAll('/', '\\/')}index\\.html$`, 'm'));
+    }
+  }
+  assert.doesNotMatch(publicFiles, /(?:^|\/)(?:private[._-]?(?:legal|media)|masters?|kvkk)(?:\/|$)/im);
   assert.match(publicFiles, /^\.well-known\/security\.txt$/m);
   assert.doesNotMatch(publicFiles, /(?:^|\/)v6\.[a-f0-9]{10}\.(?:css|js)$/im);
 });

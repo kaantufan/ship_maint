@@ -2,13 +2,27 @@ import { Prisma, UserRole, type MobileAttachmentUpload } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { type MobileAuthContext } from './mobileAuthService';
 import {
-    createMobileAttachmentService,
+    createMobileAttachmentService as createMobileAttachmentServiceImpl,
     type MobileAttachmentDataClient,
     type MobileAttachmentStore,
     type MobileMalwareScanner,
     type MobileMultipartInitializationInput,
     type MobileMultipartProvider,
 } from './mobileAttachmentService';
+
+type MobileAttachmentServiceDependencies = Parameters<typeof createMobileAttachmentServiceImpl>[0];
+
+function createMobileAttachmentService(dependencies: MobileAttachmentServiceDependencies) {
+    return createMobileAttachmentServiceImpl({
+        ...dependencies,
+        storageQuotaCheck: dependencies.storageQuotaCheck ?? vi.fn().mockResolvedValue({
+            allowed: true,
+            currentBytes: 0n,
+            requestedBytes: 0n,
+            maxBytes: 1024n * 1024n * 1024n,
+        }),
+    });
+}
 
 const IDS = {
     company: '00000000-0000-4000-8000-000000000001',
@@ -104,6 +118,18 @@ function attachmentRow(overrides: MutableAttachment = {}): MobileAttachmentUploa
 function database() {
     let attachment: MutableAttachment | null = null;
     const db = {
+        company: {
+            findUnique: vi.fn().mockResolvedValue({
+                plan: 'basic',
+                maxUsers: 10,
+                maxFacilities: 5,
+                features: {},
+                status: 'active',
+            }),
+        },
+        document: {
+            aggregate: vi.fn().mockResolvedValue({ _sum: { fileSize: 0 } }),
+        },
         facility: { findFirst: vi.fn().mockResolvedValue({ id: IDS.facility, sector: 'MARITIME', slaEnabled: true }) },
         facilityAssignment: { findFirst: vi.fn().mockResolvedValue({ id: 'assignment' }) },
         workOrder: { findFirst: vi.fn().mockResolvedValue({ id: IDS.entity, assignedToId: IDS.user }) },
@@ -156,6 +182,7 @@ function database() {
         return callback(db);
     }
     const databaseWithRuntime = Object.assign(db, {
+        $queryRaw: vi.fn().mockResolvedValue([{ currentTime: NOW }]),
         $executeRaw: vi.fn().mockResolvedValue(1),
         $transaction: vi.fn(runTransaction),
     });
@@ -1420,6 +1447,43 @@ describe('mobile private attachment workflow', () => {
         expect(state.db.mobileAttachmentUpload.aggregate).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({ storageDeletedAt: null }),
         }));
+    });
+
+    it('rejects a mobile reservation that would exceed tenant subscription storage', async () => {
+        const state = database();
+        state.db.company.findUnique.mockResolvedValue({
+            plan: 'evaluation',
+            maxUsers: 2,
+            maxFacilities: 1,
+            features: {},
+            status: 'trial',
+        });
+        state.db.mobileAttachmentUpload.aggregate.mockResolvedValue({
+            _sum: { byteSize: 249n * 1024n * 1024n },
+        });
+        const service = createMobileAttachmentService({
+            tenantDb: () => state.client,
+            secret: 'attachment-secret-at-least-32-characters',
+            provider: provider(),
+            allowedUploadHosts: ['uploads.example.invalid'],
+            facilityQuotaBytes: 1024 * 1024 * 1024,
+            storageQuotaCheck: vi.fn().mockResolvedValue({
+                allowed: false,
+                currentBytes: 249n * 1024n * 1024n,
+                requestedBytes: 2n * 1024n * 1024n,
+                maxBytes: 250n * 1024n * 1024n,
+            }),
+            now: () => NOW,
+        });
+
+        await expect(service.init(auth(), {
+            ...initRequest,
+            byteSize: 2 * 1024 * 1024,
+        }, { ipAddress: 'x' })).rejects.toMatchObject({
+            statusCode: 413,
+            code: 'MOBILE_ATTACHMENT_SUBSCRIPTION_STORAGE_LIMIT',
+        });
+        expect(state.db.mobileAttachmentUpload.create).not.toHaveBeenCalled();
     });
 
     it('rechecks ownership/hash/MIME/magic and stays PENDING_SCAN when scanner evidence is absent', async () => {

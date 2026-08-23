@@ -10,6 +10,7 @@ const productionSecretRoles = [
     'SENDGRID_INVITATION_SMTP_API_KEY',
     'SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY_CURRENT',
     'SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY_PREVIOUS',
+    'SELF_REGISTRATION_HMAC_SECRET',
 ] as const;
 
 export function validateProductionSecretIsolation(env: NodeJS.ProcessEnv = process.env): void {

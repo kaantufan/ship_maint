@@ -31,6 +31,7 @@ const {
     mockEstimateCost,
     mockSystemKbRetrieval,
     mockPlatformPrisma,
+    mockAssertAiAssistEntitlement,
 } = vi.hoisted(() => {
     const mockPrisma = {
         aiUsageQuota: {
@@ -140,6 +141,7 @@ const {
     const mockLogAiCost = vi.fn().mockResolvedValue(undefined);
     const mockEstimateCost = vi.fn().mockReturnValue(0);
     const mockSystemKbRetrieval = vi.fn();
+    const mockAssertAiAssistEntitlement = vi.fn().mockResolvedValue({ allowed: true });
     const mockPlatformPrisma = {
         systemKbChunk: {
             findMany: vi.fn(),
@@ -158,6 +160,7 @@ const {
         mockEstimateCost,
         mockSystemKbRetrieval,
         mockPlatformPrisma,
+        mockAssertAiAssistEntitlement,
     };
 });
 
@@ -193,6 +196,10 @@ vi.mock('./aiProviderService', () => mockAIProviderService);
 vi.mock('./ragPipeline', () => mockRAGPipeline);
 
 vi.mock('../../config/database', () => ({ prisma: mockPlatformPrisma }));
+
+vi.mock('../subscriptionAiEntitlementService', () => ({
+    assertAiAssistEntitlement: mockAssertAiAssistEntitlement,
+}));
 
 vi.mock('./systemKbRetrievalService', () => ({
     retrieveSystemKb: mockSystemKbRetrieval,
@@ -293,6 +300,7 @@ describe('Chat Service', () => {
         mockLogAiCost.mockResolvedValue(undefined);
         mockEstimateCost.mockReturnValue(0);
         mockSystemKbRetrieval.mockResolvedValue([]);
+        mockAssertAiAssistEntitlement.mockResolvedValue({ allowed: true });
         mockPrisma.ragConversation.create.mockResolvedValue({
             id: 'new-conversation',
         });
@@ -1458,6 +1466,7 @@ describe('Chat Service', () => {
             );
 
             expect(mockRAGPipeline.retrieveContext).not.toHaveBeenCalled();
+            expect(mockAssertAiAssistEntitlement).toHaveBeenCalledWith('company-1', 'user-1');
             expect(result.sources).toEqual([]);
             expect(mockAIProviderService.createChatModel).toHaveBeenCalledWith(true, 0.8);
         });

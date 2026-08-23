@@ -346,13 +346,6 @@ router.post('/',
                 : Sector.DEFAULT;
 
             const facility = await db.$transaction(async (tx: any) => {
-                await tx.$queryRaw(Prisma.sql`
-                    SELECT "id"
-                    FROM "users"
-                    WHERE "companyId" = ${req.user!.companyId}
-                      AND "id" = ${req.user!.id}
-                    FOR UPDATE
-                `);
                 const quota = await lockAndCheckTenantQuota(
                     tx,
                     req.user!.companyId,
@@ -365,6 +358,13 @@ router.post('/',
                         max: quota.max,
                     });
                 }
+                await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "users"
+                    WHERE "companyId" = ${req.user!.companyId}
+                      AND "id" = ${req.user!.id}
+                    FOR UPDATE
+                `);
                 const creator = await tx.user.findFirst({
                     where: { id: req.user!.id, _includeDeleted: true },
                     select: {
@@ -495,14 +495,6 @@ router.put('/:id',
 
             const db = getTenantPrisma(req.user!.companyId);
 
-            const existing = await db.facility.findFirst({
-                where: { id: req.params.id, deletedAt: null }
-            });
-            if (!existing) {
-                res.status(404).json({ success: false, error: 'Facility not found' });
-                return;
-            }
-
             const { name, identifier, flag, facilityTypeId, isActive, sector } = req.body;
 
             const updateData: any = {
@@ -517,14 +509,46 @@ router.put('/:id',
                 updateData.sector = sector;
             }
 
-            const facility = await db.facility.update({
-                where: { id: req.params.id },
-                data: updateData,
-                include: { facilityType: true }
+            const facility = await db.$transaction(async (tx) => {
+                const quota = isActive === true
+                    ? await lockAndCheckTenantQuota(tx, req.user!.companyId, 'facility')
+                    : null;
+                const existing = await tx.facility.findFirst({
+                    where: { id: req.params.id, deletedAt: null },
+                });
+                if (!existing) return null;
+                if (isActive === true && existing.isActive === false && quota && !quota.allowed) {
+                    const limitError = new Error('FACILITY_LIMIT_REACHED') as Error & {
+                        code: string;
+                        max: number;
+                    };
+                    limitError.code = 'FACILITY_LIMIT_REACHED';
+                    limitError.max = quota.max;
+                    throw limitError;
+                }
+                return tx.facility.update({
+                    where: { id: req.params.id },
+                    data: updateData,
+                    include: { facilityType: true },
+                });
             });
+
+            if (!facility) {
+                res.status(404).json({ success: false, error: 'Facility not found' });
+                return;
+            }
 
             res.json({ success: true, data: facility });
         } catch (error: any) {
+            if (error.code === 'FACILITY_LIMIT_REACHED') {
+                res.status(403).json({
+                    error: {
+                        code: error.code,
+                        message: `Facility limit reached (${error.max}). Please upgrade your plan.`,
+                    },
+                });
+                return;
+            }
             if (error.code === 'P2002') {
                 res.status(400).json({ success: false, error: 'Identifier already exists' });
                 return;

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { buildLanding, outputPathForUrl } from './build.mjs';
+import { LEGAL_ROUTE_DEFINITIONS } from './content/claims.mjs';
 import { ROUTES } from './config.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -33,10 +34,10 @@ test('build emits exactly seven bilingual commercial pairs with static localized
       assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)/);
     }
   }
-  assert.equal(result.releaseGate.status, 'HOLD');
+  assert.equal(result.releaseGate.status, 'GO');
 });
 
-test('build emits noindex gateways, compatibility redirects, and no legal routes', async () => {
+test('build emits noindex gateways, redirects, and six bilingual legal routes', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-gateway-'));
   const result = await buildLanding({ outDir, publish: false });
   for (const gateway of ['index.html', 'landing.html']) {
@@ -48,14 +49,59 @@ test('build emits noindex gateways, compatibility redirects, and no legal routes
   assert.ok(result.files.includes('urun.html'));
   assert.ok(result.files.includes('en/product.html'));
   assert.ok(result.files.includes('.well-known/security.txt'));
-  assert.doesNotMatch(result.files.join('\n'), /(?:^|\/)(?:privacy|terms|cookies|dpa|kvkk|guvenlik)(?:\/|\.html|$)/im);
+  for (const route of LEGAL_ROUTE_DEFINITIONS) {
+    for (const locale of ['tr', 'en']) {
+      const canonical = route[locale];
+      const file = `${canonical.slice(1)}index.html`;
+      assert.ok(result.files.includes(file), file);
+      const html = await readFile(path.join(outDir, file), 'utf8');
+      assert.match(html, new RegExp(`<link rel="canonical" href="https://neryth\\.com${canonical}">`));
+      assert.match(html, /<main id="main-content"/);
+      assert.match(html, /support\.neryth@gmail\.com/);
+    }
+  }
   const sitemap = await readFile(path.join(outDir, 'sitemap.xml'), 'utf8');
-  assert.equal((sitemap.match(/<url>/g) ?? []).length, 14);
+  assert.equal((sitemap.match(/<url>/g) ?? []).length, 26);
   assert.doesNotMatch(sitemap, /landing\.html|\.html<\/loc>/);
   assert.equal(
     await readFile(path.join(outDir, '.well-known/security.txt'), 'utf8'),
     'Contact: mailto:support.neryth@gmail.com\nCanonical: https://neryth.com/.well-known/security.txt\nExpires: 2027-07-01T00:00:00Z\nPreferred-Languages: tr, en\n',
   );
+});
+
+test('pricing publishes bounded exact offers and keeps paid activation contact-only', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-pricing-'));
+  const result = await buildLanding({ outDir, publish: false });
+  for (const file of ['tr/fiyatlandirma/index.html', 'en/pricing/index.html']) {
+    const html = await readFile(path.join(outDir, file), 'utf8');
+    assert.match(html, /30 (?:gün|days)/i);
+    assert.match(html, /EUR 149/);
+    assert.match(html, /EUR 179/);
+    assert.match(html, /EUR 249/);
+    assert.match(html, /EUR 299/);
+    assert.match(html, /(?:vergi|tax)/i);
+    assert.match(html, /23 (?:Ağustos|August) 2026/i);
+    assert.match(html, /https:\/\/app\.neryth\.com\/register/);
+    assert.doesNotMatch(html, /(?:checkout|buy)\.paddle\.com|data-price-id|paddle\.js/i);
+    assert.doesNotMatch(html, /free[ -]?forever|lifetime|sınırsız|unlimited/i);
+    assert.ok((html.match(/https:\/\/app\.neryth\.com\/register/g) ?? []).length >= 1);
+  }
+  assert.equal(result.releaseGate.status, 'GO');
+});
+
+test('every generated root-relative anchor resolves to a declared output', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-links-'));
+  const result = await buildLanding({ outDir, publish: false });
+  const files = new Set(result.files);
+  for (const file of result.files.filter((entry) => entry.endsWith('.html'))) {
+    const html = await readFile(path.join(outDir, file), 'utf8');
+    for (const match of html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/gi)) {
+      const href = match[1];
+      if (!href.startsWith('/') || href.startsWith('//')) continue;
+      const pathname = new URL(href, 'https://neryth.com').pathname;
+      assert.ok(files.has(outputPathForUrl(pathname)), `${file} -> ${href}`);
+    }
+  }
 });
 
 test('build does not publish an ownership marker inside the public document root', async () => {

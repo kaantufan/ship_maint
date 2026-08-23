@@ -2,7 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 // motion import removed — page transition disabled
 import { lazy, Suspense, useLayoutEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useAuthStore } from './store/authStore';
+import { isRoleAtLeast, useAuthStore } from './store/authStore';
 import { useNetworkStore } from './store/networkStore';
 import ErrorBoundary from './components/ErrorBoundary';
 import Layout from './components/Layout';
@@ -38,7 +38,8 @@ const FleetDashboard = lazy(() => import('./pages/FleetDashboard'));
 const Onboarding = lazy(() => import('./pages/Onboarding'));
 const MyFacilities = lazy(() => import('./pages/MyFacilities'));
 const FacilitySetup = lazy(() => import('./pages/FacilitySetup'));
-const EmailVerification = lazy(() => import('./pages/EmailVerification'));
+const VerifyEmailResult = lazy(() => import('./pages/VerifyEmailResult'));
+const Subscription = lazy(() => import('./pages/Subscription'));
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const DeviceReset = lazy(() => import('./pages/DeviceReset'));
@@ -172,6 +173,13 @@ function TenantAccessRoute({ children }: { children: React.ReactNode }) {
     return <RequireNavigation navigationId="access-management">{children}</RequireNavigation>;
 }
 
+/** Company-wide commercial and activity aggregates are restricted to tenant admins. */
+function SubscriptionRoute({ children }: { children: React.ReactNode }) {
+    const user = useAuthStore((state) => state.user);
+    if (!isRoleAtLeast(user, 'ADMIN')) return <Navigate to="/" replace />;
+    return <>{children}</>;
+}
+
 // Personnel Manager Route — ADMIN / SUPER_ADMIN or rank with canManagePersonnel
 function PersonnelManagerRoute({ children }: { children: React.ReactNode }) {
     return <RequireNavigation navigationId="personnel">{children}</RequireNavigation>;
@@ -188,7 +196,7 @@ export function TenantRoutes() {
             <Route path="/login" element={<AnimatedPage><Login /></AnimatedPage>} />
             <Route path="/select-workspace" element={<AnimatedPage><WorkspaceSelect /></AnimatedPage>} />
             <Route path="/register" element={<AnimatedPage><Register /></AnimatedPage>} />
-            <Route path="/verify-email" element={<AnimatedPage><EmailVerification /></AnimatedPage>} />
+            <Route path="/verify-email" element={<AnimatedPage><VerifyEmailResult /></AnimatedPage>} />
             <Route path="/forgot-password" element={<AnimatedPage><ForgotPassword /></AnimatedPage>} />
             <Route path="/reset-password" element={<AnimatedPage><ResetPassword /></AnimatedPage>} />
             <Route path="/device-reset" element={<AnimatedPage><DeviceReset /></AnimatedPage>} />
@@ -224,6 +232,7 @@ export function TenantRoutes() {
                 <Route path="personnel" element={<PersonnelManagerRoute><AnimatedPage><Personnel /></AnimatedPage></PersonnelManagerRoute>} />
                 <Route path="access-management" element={<TenantAccessRoute><AnimatedPage><AccessManagement /></AnimatedPage></TenantAccessRoute>} />
                 <Route path="settings" element={<AdminRoute><AnimatedPage><SettingsPage /></AnimatedPage></AdminRoute>} />
+                <Route path="settings/subscription" element={<SubscriptionRoute><AnimatedPage><Subscription /></AnimatedPage></SubscriptionRoute>} />
                 <Route path="account" element={<AnimatedPage><MyAccount /></AnimatedPage>} />
                 <Route path="support" element={<AnimatedPage><Support /></AnimatedPage>} />
                 <Route path="my-facilities" element={<AnimatedPage><MyFacilities /></AnimatedPage>} />
@@ -294,7 +303,7 @@ export function FullRoutes() {
             <Route path="/login" element={<AnimatedPage><Login /></AnimatedPage>} />
             <Route path="/select-workspace" element={<AnimatedPage><WorkspaceSelect /></AnimatedPage>} />
             <Route path="/register" element={<AnimatedPage><Register /></AnimatedPage>} />
-            <Route path="/verify-email" element={<AnimatedPage><EmailVerification /></AnimatedPage>} />
+            <Route path="/verify-email" element={<AnimatedPage><VerifyEmailResult /></AnimatedPage>} />
             <Route path="/forgot-password" element={<AnimatedPage><ForgotPassword /></AnimatedPage>} />
             <Route path="/reset-password" element={<AnimatedPage><ResetPassword /></AnimatedPage>} />
             <Route path="/device-reset" element={<AnimatedPage><DeviceReset /></AnimatedPage>} />
@@ -330,6 +339,7 @@ export function FullRoutes() {
                 <Route path="personnel" element={<PersonnelManagerRoute><AnimatedPage><Personnel /></AnimatedPage></PersonnelManagerRoute>} />
                 <Route path="access-management" element={<TenantAccessRoute><AnimatedPage><AccessManagement /></AnimatedPage></TenantAccessRoute>} />
                 <Route path="settings" element={<AdminRoute><AnimatedPage><SettingsPage /></AnimatedPage></AdminRoute>} />
+                <Route path="settings/subscription" element={<SubscriptionRoute><AnimatedPage><Subscription /></AnimatedPage></SubscriptionRoute>} />
                 <Route path="account" element={<AnimatedPage><MyAccount /></AnimatedPage>} />
                 <Route path="support" element={<AnimatedPage><Support /></AnimatedPage>} />
                 <Route path="my-facilities" element={<AnimatedPage><MyFacilities /></AnimatedPage>} />

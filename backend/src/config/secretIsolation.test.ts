@@ -13,6 +13,7 @@ const validProductionSecrets = (): NodeJS.ProcessEnv => ({
     SENDGRID_INVITATION_SMTP_API_KEY: 'SG.invitation-provider-key',
     SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY_CURRENT: 'public-verification-material-current',
     SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY_PREVIOUS: 'public-verification-material-previous',
+    SELF_REGISTRATION_HMAC_SECRET: 'self-registration-hmac-value-at-least-32-bytes',
 });
 
 describe('production credential isolation', () => {
