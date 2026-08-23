@@ -672,6 +672,50 @@ describe('Admin Routes', () => {
             });
         });
 
+        it('preserves explicit Enterprise contract user and facility limits', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue(null);
+            const createCompany = vi.fn().mockResolvedValue({
+                id: 'enterprise-company',
+                name: 'Enterprise Corp',
+                subdomain: 'enterprise-corp',
+                plan: 'enterprise',
+                status: 'active',
+                maxUsers: 75,
+                maxFacilities: 6,
+            });
+            mockPrisma.$transaction.mockImplementation(async (fn: Function) => fn({
+                company: { create: createCompany },
+                rank: { createMany: vi.fn().mockResolvedValue({ count: 3 }) },
+                facilityType: { createMany: vi.fn().mockResolvedValue({ count: 3 }) },
+                maintenanceType: { createMany: vi.fn().mockResolvedValue({ count: 4 }) },
+                user: { create: vi.fn() },
+                adminAuditLog: { create: mockPrisma.adminAuditLog.create },
+            }));
+
+            const req = buildAdminReq({
+                method: 'POST',
+                body: {
+                    name: 'Enterprise Corp',
+                    subdomain: 'enterprise-corp',
+                    plan: 'enterprise',
+                    maxUsers: 75,
+                    maxFacilities: 6,
+                },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(201);
+            expect(createCompany).toHaveBeenCalledWith({
+                data: expect.objectContaining({
+                    plan: 'enterprise',
+                    maxUsers: 75,
+                    maxFacilities: 6,
+                }),
+            });
+        });
+
         it('should return 409 when subdomain is already taken', async () => {
             mockPrisma.company.findUnique.mockResolvedValue({ id: 'existing', subdomain: 'taken' });
 

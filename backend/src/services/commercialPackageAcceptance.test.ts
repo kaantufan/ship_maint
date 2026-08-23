@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { PLAN_DEFINITIONS } from './planDefinitions';
+import { getDefaultCompanyLimits, PLAN_DEFINITIONS } from './planDefinitions';
 
 interface Offer {
     id: 'evaluation' | 'core' | 'complete' | 'fleet';
@@ -68,8 +68,9 @@ describe('commercial package contract', () => {
         );
     });
 
-    it('keeps Fleet contract-only and out of the paid checkout flow', () => {
+    it('keeps every paid offer out of checkout and Fleet contract-only', () => {
         const fleet = offerById('fleet');
+        const paidOffers = COMMERCIAL_OFFERS.filter(({ id }) => id !== 'evaluation');
 
         expect(fleet.salesAssisted).toBe(true);
         expect(fleet.entitlements).toEqual({
@@ -78,8 +79,21 @@ describe('commercial package contract', () => {
             protectedStorageMiB: 'contract',
             aiAssistsPerRollingMonth: 'contract',
         });
-        expect(fleet.checkoutUrl).toBeNull();
-        expect(fleet.paidCheckoutEnabled).toBe(false);
         expect(PAID_CHECKOUT_ENABLED).toBe(false);
+        expect(paidOffers).toHaveLength(3);
+        for (const offer of paidOffers) {
+            expect(offer.checkoutUrl).toBeNull();
+            expect(offer.paidCheckoutEnabled).toBe(false);
+        }
     });
+
+    it.each([undefined, 'unknown-plan'])(
+        'falls back to Core company defaults for an unrecognized plan code (%s)',
+        (planCode) => {
+            expect(getDefaultCompanyLimits(planCode)).toEqual({
+                maxUsers: 10,
+                maxFacilities: 2,
+            });
+        },
+    );
 });

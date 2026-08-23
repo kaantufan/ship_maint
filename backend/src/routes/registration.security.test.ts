@@ -108,8 +108,11 @@ describe('public self-registration security contract', () => {
     it('rejects stale legal consent, package selection, and unknown body keys before persistence', async () => {
         for (const body of [
             { ...validBody, termsVersion: '2026-01-01' },
+            { ...validBody, plan: 'basic' },
             { ...validBody, plan: 'pro' },
+            { ...validBody, plan: 'enterprise' },
             { ...validBody, package: 'complete' },
+            { ...validBody, package: 'fleet' },
             { ...validBody, unexpectedAdminRole: 'SUPER_ADMIN' },
         ]) {
             const res = createMockRes();
