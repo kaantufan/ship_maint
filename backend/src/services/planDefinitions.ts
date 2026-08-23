@@ -21,13 +21,13 @@ export const PLAN_DEFINITIONS: Record<string, PlanDefinition> = {
     },
     basic: {
         maxUsers: 10,
-        maxFacilities: 5,
+        maxFacilities: 2,
         maxStorageMB: 1024,
         features: { customDomain: false, apiAccess: false, advancedReports: false, twoFactor: false },
     },
     pro: {
-        maxUsers: 50,
-        maxFacilities: 20,
+        maxUsers: 30,
+        maxFacilities: 2,
         maxStorageMB: 10240,
         features: { customDomain: true, apiAccess: true, advancedReports: true, twoFactor: true },
     },
