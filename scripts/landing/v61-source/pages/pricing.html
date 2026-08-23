@@ -34,79 +34,105 @@
       <p><span class="L-tr">Aktif gemi, dönem içinde operasyonel kullanıma açılmış gemi kaydıdır. Arşiv ve yalnız dışa aktarma kapsamı ücretli siparişte ayrıca tanımlanır.</span><span class="L-en">An active vessel is a vessel record enabled for operational use during the period. Archive and export-only scope is defined separately in a paid order.</span></p>
     </div>
 
-    <div class="price-grid">
-      <article class="price-card price-card--evaluation" data-rv>
-        <span class="price-card__tag"><span class="L-tr">Kartsız değerlendirme</span><span class="L-en">No-card evaluation</span></span>
-        <h3><span class="L-tr">Ücretsiz Değerlendirme</span><span class="L-en">Free Evaluation</span></h3>
-        <p class="price-card__price"><strong>EUR 0</strong><span><span class="L-tr">{{EVALUATION_DAYS}} gün</span><span class="L-en">{{EVALUATION_DAYS}} days</span></span></p>
-        <p class="price-card__summary"><span class="L-tr">E-posta doğrulamasıyla kendi çalışma alanınızı açın. Otomatik yenileme veya ücret yoktur.</span><span class="L-en">Create your own workspace after email verification. There is no automatic renewal or charge.</span></p>
-        <ul>
-          <li><span class="L-tr">{{EVALUATION_VESSELS}} aktif gemi</span><span class="L-en">{{EVALUATION_VESSELS}} active vessel</span></li>
-          <li><span class="L-tr">{{EVALUATION_USERS}} operasyonel kullanıcı</span><span class="L-en">{{EVALUATION_USERS}} operational users</span></li>
-          <li><span class="L-tr">{{EVALUATION_STORAGE_MIB}} MiB korunan depolama</span><span class="L-en">{{EVALUATION_STORAGE_MIB}} MiB protected storage</span></li>
-          <li><span class="L-tr">Kayan 30 günlük dönemde {{EVALUATION_AI_ASSISTS}} yardımcı işlem</span><span class="L-en">{{EVALUATION_AI_ASSISTS}} assisted actions per rolling month</span></li>
-        </ul>
-        <a href="https://app.neryth.com/register" class="btn btn-accent"><span class="L-tr">Başlayın</span><span class="L-en">Start</span> <span class="ar">→</span></a>
-      </article>
-
-      <article class="price-card" data-rv data-rv-delay="60">
-        <span class="price-card__tag"><span class="L-tr">Temel bakım</span><span class="L-en">Core maintenance</span></span>
-        <h3>Core</h3>
-        <p class="price-card__price"><strong>EUR {{CORE_ANNUAL_EUR}}</strong><span><span class="L-tr">aktif gemi / ay, 12 aylık taahhüt</span><span class="L-en">active vessel / month, 12-month commitment</span></span></p>
-        <p class="price-card__monthly"><span class="L-tr">Aylık ödeme: EUR {{CORE_MONTHLY_EUR}} / aktif gemi</span><span class="L-en">Monthly billing: EUR {{CORE_MONTHLY_EUR}} / active vessel</span></p>
-        <ul>
-          <li><span class="L-tr">Kendi kendine kapsamda en fazla {{CORE_VESSELS}} aktif gemi</span><span class="L-en">Up to {{CORE_VESSELS}} active vessels in self-service scope</span></li>
-          <li><span class="L-tr">Aktif gemi başına {{CORE_USERS}} operasyonel kullanıcı</span><span class="L-en">{{CORE_USERS}} operational users per active vessel</span></li>
-          <li><span class="L-tr">Çalışma alanında {{CORE_STORAGE_MIB}} MiB korunan depolama</span><span class="L-en">{{CORE_STORAGE_MIB}} MiB protected storage per workspace</span></li>
-          <li><span class="L-tr">Standart e-posta desteği ve veri dışa aktarma</span><span class="L-en">Standard email support and data export</span></li>
-        </ul>
-        <a href="./iletisim.html" class="btn"><span class="L-tr">Aktivasyon için görüşün</span><span class="L-en">Talk about activation</span> <span class="ar">→</span></a>
-      </article>
-
-      <article class="price-card price-card--featured" data-rv data-rv-delay="120">
-        <span class="price-card__tag"><span class="L-tr">Daha geniş operasyon</span><span class="L-en">Broader operations</span></span>
-        <h3>Complete</h3>
-        <p class="price-card__price"><strong>EUR {{COMPLETE_ANNUAL_EUR}}</strong><span><span class="L-tr">aktif gemi / ay, 12 aylık taahhüt</span><span class="L-en">active vessel / month, 12-month commitment</span></span></p>
-        <p class="price-card__monthly"><span class="L-tr">Aylık ödeme: EUR {{COMPLETE_MONTHLY_EUR}} / aktif gemi</span><span class="L-en">Monthly billing: EUR {{COMPLETE_MONTHLY_EUR}} / active vessel</span></p>
-        <ul>
-          <li><span class="L-tr">Kendi kendine kapsamda en fazla {{COMPLETE_VESSELS}} aktif gemi</span><span class="L-en">Up to {{COMPLETE_VESSELS}} active vessels in self-service scope</span></li>
-          <li><span class="L-tr">Aktif gemi başına {{COMPLETE_USERS}} operasyonel kullanıcı</span><span class="L-en">{{COMPLETE_USERS}} operational users per active vessel</span></li>
-          <li><span class="L-tr">Çalışma alanında {{COMPLETE_STORAGE_MIB}} MiB korunan depolama</span><span class="L-en">{{COMPLETE_STORAGE_MIB}} MiB protected storage per workspace</span></li>
-          <li><span class="L-tr">Genişletilmiş raporlama, envanter ve satın alma akışları</span><span class="L-en">Extended reporting, inventory, and purchasing workflows</span></li>
-        </ul>
-        <a href="./iletisim.html" class="btn"><span class="L-tr">Aktivasyon için görüşün</span><span class="L-en">Talk about activation</span> <span class="ar">→</span></a>
-      </article>
-
-      <article class="price-card" data-rv data-rv-delay="180">
-        <span class="price-card__tag"><span class="L-tr">Satış destekli</span><span class="L-en">Sales-assisted</span></span>
-        <h3>Fleet</h3>
-        <p class="price-card__price"><strong><span class="L-tr">Teklif</span><span class="L-en">Quote</span></strong><span><span class="L-tr">yazılı kapsam</span><span class="L-en">written scope</span></span></p>
-        <p class="price-card__summary"><span class="L-tr">Gemi sayısı, kullanıcı, depolama, veri taşıma, entegrasyon ve destek sınırları siparişte belirlenir.</span><span class="L-en">Vessels, users, storage, migration, integration, and support limits are recorded in the order.</span></p>
-        <ul>
-          <li><span class="L-tr">Çok gemili kapsam planlaması</span><span class="L-en">Multi-vessel scope planning</span></li>
-          <li><span class="L-tr">Yazılı veri taşıma ve destek sınırları</span><span class="L-en">Written migration and support boundaries</span></li>
-          <li><span class="L-tr">İhtiyaca göre entegrasyon kapsamı</span><span class="L-en">Integration scope based on requirements</span></li>
-        </ul>
-        <a href="./iletisim.html" class="btn"><span class="L-tr">Kapsamı konuşun</span><span class="L-en">Discuss scope</span> <span class="ar">→</span></a>
-      </article>
+    <div class="pricing-table-shell pricing-morph" data-rv data-rv-delay="150">
+      <p class="pricing-table__hint" aria-hidden="true"><span class="L-tr">Diğer paketler için kaydırın</span><span class="L-en">Swipe for more plans</span> <span>↔</span></p>
+      <div class="pricing-table-scroll" tabindex="0" role="region" aria-label="Paket karşılaştırma tablosu / Plan comparison table">
+        <table class="pricing-table">
+          <caption class="pricing-table__caption"><span class="L-tr">Neryth paketlerinin fiyat, sınır ve kapsam karşılaştırması</span><span class="L-en">Price, limit, and scope comparison for Neryth plans</span></caption>
+          <thead>
+            <tr>
+              <th scope="col" class="pricing-table__corner"><span class="L-tr">Paket içeriği</span><span class="L-en">Plan details</span></th>
+              <th scope="col" class="pricing-table__plan pricing-table__plan--evaluation">
+                <span class="pricing-table__eyebrow"><span class="L-tr">Kartsız</span><span class="L-en">No card</span></span>
+                <strong><span class="L-tr">Değerlendirme</span><span class="L-en">Evaluation</span></strong>
+                <span class="pricing-table__price">EUR 0</span>
+                <span class="pricing-table__term"><span class="L-tr">{{EVALUATION_DAYS}} gün</span><span class="L-en">{{EVALUATION_DAYS}} days</span></span>
+              </th>
+              <th scope="col" class="pricing-table__plan">
+                <span class="pricing-table__eyebrow"><span class="L-tr">Temel bakım</span><span class="L-en">Core maintenance</span></span>
+                <strong>Core</strong>
+                <span class="pricing-table__price">EUR {{CORE_ANNUAL_EUR}}</span>
+                <span class="pricing-table__term"><span class="L-tr">gemi / ay · yıllık</span><span class="L-en">vessel / month · annual</span></span>
+              </th>
+              <th scope="col" class="pricing-table__plan pricing-table__plan--complete">
+                <span class="pricing-table__eyebrow"><span class="L-tr">Önerilen</span><span class="L-en">Recommended</span></span>
+                <strong>Complete</strong>
+                <span class="pricing-table__price">EUR {{COMPLETE_ANNUAL_EUR}}</span>
+                <span class="pricing-table__term"><span class="L-tr">gemi / ay · yıllık</span><span class="L-en">vessel / month · annual</span></span>
+              </th>
+              <th scope="col" class="pricing-table__plan">
+                <span class="pricing-table__eyebrow"><span class="L-tr">Satış destekli</span><span class="L-en">Sales-assisted</span></span>
+                <strong>Fleet</strong>
+                <span class="pricing-table__price"><span class="L-tr">Teklif</span><span class="L-en">Quote</span></span>
+                <span class="pricing-table__term"><span class="L-tr">yazılı kapsam</span><span class="L-en">written scope</span></span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row"><span class="L-tr">Tahsilat</span><span class="L-en">Billing</span></th>
+              <td><span class="L-tr">Kart yok, yenileme yok</span><span class="L-en">No card, no renewal</span></td>
+              <td><span class="L-tr">Aylık EUR {{CORE_MONTHLY_EUR}} veya 12 aylık taahhüt</span><span class="L-en">EUR {{CORE_MONTHLY_EUR}} monthly or 12-month commitment</span></td>
+              <td><span class="L-tr">Aylık EUR {{COMPLETE_MONTHLY_EUR}} veya 12 aylık taahhüt</span><span class="L-en">EUR {{COMPLETE_MONTHLY_EUR}} monthly or 12-month commitment</span></td>
+              <td><span class="L-tr">Siparişte belirlenir</span><span class="L-en">Defined in the order</span></td>
+            </tr>
+            <tr>
+              <th scope="row"><span class="L-tr">Aktif gemi</span><span class="L-en">Active vessels</span></th>
+              <td><strong>{{EVALUATION_VESSELS}}</strong></td>
+              <td><strong>{{CORE_VESSELS}}</strong></td>
+              <td><strong>{{COMPLETE_VESSELS}}</strong></td>
+              <td><span class="pricing-table__contract"><span class="L-tr">Sözleşmeye göre</span><span class="L-en">By contract</span></span></td>
+            </tr>
+            <tr>
+              <th scope="row"><span class="L-tr">Gemi başına kullanıcı</span><span class="L-en">Users per vessel</span></th>
+              <td><strong>{{EVALUATION_USERS}}</strong></td>
+              <td><strong>{{CORE_USERS}}</strong></td>
+              <td><strong>{{COMPLETE_USERS}}</strong></td>
+              <td><span class="pricing-table__contract"><span class="L-tr">Sözleşmeye göre</span><span class="L-en">By contract</span></span></td>
+            </tr>
+            <tr>
+              <th scope="row"><span class="L-tr">Korunan depolama</span><span class="L-en">Protected storage</span></th>
+              <td>{{EVALUATION_STORAGE_MIB}} MiB</td>
+              <td>{{CORE_STORAGE_MIB}} MiB</td>
+              <td>{{COMPLETE_STORAGE_MIB}} MiB</td>
+              <td><span class="pricing-table__contract"><span class="L-tr">Sözleşmeye göre</span><span class="L-en">By contract</span></span></td>
+            </tr>
+            <tr>
+              <th scope="row"><span class="L-tr">AI yardımcı işlemleri</span><span class="L-en">AI-assisted actions</span></th>
+              <td><span class="L-tr">30 günde {{EVALUATION_AI_ASSISTS}}</span><span class="L-en">{{EVALUATION_AI_ASSISTS}} per 30 days</span></td>
+              <td><span class="L-tr">Adil kullanım</span><span class="L-en">Fair use</span></td>
+              <td><span class="L-tr">Adil kullanım</span><span class="L-en">Fair use</span></td>
+              <td><span class="pricing-table__contract"><span class="L-tr">Sözleşmeye göre</span><span class="L-en">By contract</span></span></td>
+            </tr>
+            <tr>
+              <th scope="row"><span class="L-tr">Operasyon kapsamı</span><span class="L-en">Operations scope</span></th>
+              <td><span class="L-tr">Kendi kendine değerlendirme</span><span class="L-en">Self-service evaluation</span></td>
+              <td><span class="L-tr">Temel bakım ve veri dışa aktarma</span><span class="L-en">Core maintenance and data export</span></td>
+              <td><span class="L-tr">Raporlama, envanter ve satın alma</span><span class="L-en">Reporting, inventory, and purchasing</span></td>
+              <td><span class="L-tr">Çok gemili geçiş ve entegrasyon</span><span class="L-en">Multi-vessel migration and integration</span></td>
+            </tr>
+            <tr>
+              <th scope="row"><span class="L-tr">Destek ve teslimat</span><span class="L-en">Support and delivery</span></th>
+              <td><span class="L-tr">Kendi kendine kullanım</span><span class="L-en">Self-service use</span></td>
+              <td><span class="L-tr">Standart e-posta ve dışa aktarma</span><span class="L-en">Standard email and data export</span></td>
+              <td><span class="L-tr">Genişletilmiş operasyon akışları</span><span class="L-en">Extended operations workflows</span></td>
+              <td><span class="L-tr">Yazılı veri taşıma ve destek sınırları</span><span class="L-en">Written migration and support boundaries</span></td>
+            </tr>
+            <tr class="pricing-table__actions">
+              <th scope="row"><span class="L-tr">Sonraki adım</span><span class="L-en">Next step</span></th>
+              <td><a href="https://app.neryth.com/register" class="btn btn-accent"><span class="L-tr">Başlayın</span><span class="L-en">Start</span> <span class="ar">→</span></a></td>
+              <td><a href="./iletisim.html" class="btn"><span class="L-tr">Görüşün</span><span class="L-en">Talk to us</span> <span class="ar">→</span></a></td>
+              <td><a href="./iletisim.html" class="btn"><span class="L-tr">Görüşün</span><span class="L-en">Talk to us</span> <span class="ar">→</span></a></td>
+              <td><a href="./iletisim.html" class="btn"><span class="L-tr">Kapsamı konuşun</span><span class="L-en">Discuss scope</span> <span class="ar">→</span></a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
 
     <div class="pricing-notes" data-rv>
       <p><strong><span class="L-tr">Vergiler:</span><span class="L-en">Taxes:</span></strong> <span class="L-tr">Gösterilen ücretli fiyatlara uygulanabilecek vergiler dahil değildir. Nihai vergi, alıcı ve işlem koşullarına göre belirlenir.</span><span class="L-en">Paid prices shown exclude taxes that may apply. Final tax depends on the buyer and transaction conditions.</span></p>
       <p><strong><span class="L-tr">Ödeme sınırı:</span><span class="L-en">Payment boundary:</span></strong> <span class="L-tr">Ücretli paketler bu sürümde otomatik olarak satın alınamaz. Kabul edilmiş sipariş olmadan ücret veya ücretli abonelik oluşturulmaz.</span><span class="L-en">Paid plans cannot be purchased automatically in this release. No charge or paid subscription is created without an accepted order.</span></p>
-    </div>
-  </div>
-</section>
-
-<section class="pricing-comparison rv-host" aria-labelledby="comparison-title">
-  <div class="rail">
-    <span class="kicker" data-rv><span class="L-tr">Pazar bağlamı</span><span class="L-en">Market context</span></span>
-    <div class="pricing-comparison__grid">
-      <div data-rv data-rv-delay="90"><h2 id="comparison-title"><span class="L-tr">Liste fiyatı, ödeme isteği kanıtı değildir.</span><span class="L-en">A list price is not willingness-to-pay evidence.</span></h2></div>
-      <div data-rv data-rv-delay="180">
-        <p><span class="L-tr">23 Ağustos 2026 tarihinde kontrol edilen yatay bakım yazılımlarında kamuya açık ücretli planlar yaklaşık USD 20 ile 75 / kullanıcı / ay aralığındaydı. Beş kullanıcı için mekanik toplam USD 100 ile 375 / ay olur.</span><span class="L-en">Public paid plans checked on 23 August 2026 across horizontal maintenance software were roughly USD 20 to 75 / user / month. The mechanical five-user total is USD 100 to 375 / month.</span></p>
-        <p><span class="L-tr">İncelenen kamuya açık denizcilik yazılımlarında liste aralığı yaklaşık USD 169 ile 599 / gemi / ay ve EUR 268 ile 450 / gemi / ay düzeyindeydi. Kapsamlar eşdeğer değildir; teklif isteyen sağlayıcılara rakam atanmadı.</span><span class="L-en">The sampled public maritime software corridor was roughly USD 169 to 599 / vessel / month and EUR 268 to 450 / vessel / month. Scopes are not equivalent, and no number was assigned to quote-only providers.</span></p>
-      </div>
     </div>
   </div>
 </section>

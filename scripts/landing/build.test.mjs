@@ -80,12 +80,22 @@ test('pricing publishes bounded exact offers and keeps paid activation contact-o
     assert.match(html, /EUR 249/);
     assert.match(html, /EUR 299/);
     assert.match(html, /(?:vergi|tax)/i);
-    assert.match(html, /23 (?:Ağustos|August) 2026/i);
+    assert.match(html, /<table class="pricing-table"/);
+    assert.match(html, /class="pricing-table__plan pricing-table__plan--complete"/);
+    assert.ok((html.match(/class="pricing-table__plan(?: |")/g) ?? []).length === 4);
+    assert.ok((html.match(/<th scope="row"/g) ?? []).length >= 8);
+    assert.match(html, /pricing-table-shell pricing-morph/);
+    assert.doesNotMatch(html, /Pazar bağlamı|Market context|23 (?:Ağustos|August) 2026/i);
     assert.match(html, /https:\/\/app\.neryth\.com\/register/);
     assert.doesNotMatch(html, /(?:checkout|buy)\.paddle\.com|data-price-id|paddle\.js/i);
     assert.doesNotMatch(html, /free[ -]?forever|lifetime|sınırsız|unlimited/i);
     assert.ok((html.match(/https:\/\/app\.neryth\.com\/register/g) ?? []).length >= 1);
   }
+  const pagesCssFile = result.files.find((file) => /^assets\/pages\.[a-f0-9]{10}\.css$/.test(file));
+  assert.ok(pagesCssFile, 'hashed pricing stylesheet');
+  const pagesCss = await readFile(path.join(outDir, pagesCssFile), 'utf8');
+  assert.match(pagesCss, /@keyframes pricing-morph/);
+  assert.match(pagesCss, /prefers-reduced-motion:reduce/);
   assert.equal(result.releaseGate.status, 'GO');
 });
 

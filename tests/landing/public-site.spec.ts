@@ -99,8 +99,11 @@ test('home and product expose concise static product areas without invented oper
 test('pricing publishes the canonical offer sections while solutions remain navigable', async ({ page }) => {
   for (const route of ['/tr/fiyatlandirma/', '/en/pricing/']) {
     await page.goto(route);
-    await expect(page.locator('main > section')).toHaveCount(5);
+    await expect(page.locator('main > section')).toHaveCount(4);
     await expect(page.locator('main .hero h1')).toBeVisible();
+    await expect(page.locator('main .pricing-table')).toHaveCount(1);
+    await expect(page.locator('main .pricing-table th.pricing-table__plan[scope="col"]')).toHaveCount(4);
+    await expect(page.locator('main .pricing-comparison')).toHaveCount(0);
     await expect(page.locator('main .outro h2')).toBeVisible();
     await expect(page.locator('.road-grid, .road-card')).toHaveCount(0);
   }
