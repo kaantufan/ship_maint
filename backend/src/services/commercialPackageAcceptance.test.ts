@@ -1,9 +1,37 @@
-import { describe, expect, it } from 'vitest';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { PLAN_DEFINITIONS } from './planDefinitions';
 
-const { COMMERCIAL_OFFERS, PAID_CHECKOUT_ENABLED } = await import('../../../shared/commercial/catalog.mjs');
+interface Offer {
+    id: 'evaluation' | 'core' | 'complete' | 'fleet';
+    internalPlanCode: 'evaluation' | 'basic' | 'pro' | 'enterprise';
+    salesAssisted: boolean;
+    paidCheckoutEnabled: false;
+    checkoutUrl: null;
+    entitlements: {
+        operationalUsersPerActiveFacility: number | 'contract';
+        activeFacilities: number | 'contract';
+        protectedStorageMiB: number | 'contract';
+        aiAssistsPerRollingMonth: number | 'fair_use' | 'contract';
+    };
+}
 
-type Offer = (typeof COMMERCIAL_OFFERS)[number];
+let COMMERCIAL_OFFERS: readonly Offer[] = [];
+let PAID_CHECKOUT_ENABLED: false | undefined;
+
+beforeAll(async () => {
+    const moduleUrl = pathToFileURL(path.resolve(
+        __dirname,
+        '../../../shared/commercial/catalog.mjs',
+    )).href;
+    const catalog = await import(moduleUrl) as {
+        COMMERCIAL_OFFERS: readonly Offer[];
+        PAID_CHECKOUT_ENABLED: false;
+    };
+    COMMERCIAL_OFFERS = catalog.COMMERCIAL_OFFERS;
+    PAID_CHECKOUT_ENABLED = catalog.PAID_CHECKOUT_ENABLED;
+});
 
 function offerById(id: Offer['id']): Offer {
     const offer = COMMERCIAL_OFFERS.find((candidate: Offer) => candidate.id === id);
@@ -20,6 +48,13 @@ describe('commercial package contract', () => {
         const offer = offerById(offerId);
         const plan = PLAN_DEFINITIONS[planCode];
         const { entitlements } = offer;
+        if (
+            typeof entitlements.operationalUsersPerActiveFacility !== 'number'
+            || typeof entitlements.activeFacilities !== 'number'
+            || typeof entitlements.protectedStorageMiB !== 'number'
+        ) {
+            throw new Error(`Fixed commercial offer contains contract limits: ${offerId}`);
+        }
 
         expect(plan.maxUsers).toBe(
             entitlements.operationalUsersPerActiveFacility * entitlements.activeFacilities
