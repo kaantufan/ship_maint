@@ -217,6 +217,17 @@ describe('PlanService', () => {
             expect(limits.features.apiAccess).toBe(true);
         });
 
+        it.each([
+            ['basic', 'Core'],
+            ['pro', 'Complete'],
+        ])('should preserve a null effective AI assist limit for the fair-use %s (%s) package', async (plan) => {
+            mockPrisma.company.findUnique.mockResolvedValue(mockCompany({ plan }));
+
+            const limits = await service.getEffectiveLimits('company-1');
+
+            expect(limits.maxAiAssists).toBeNull();
+        });
+
         it('should use DB overrides when company has custom maxUsers/maxFacilities', async () => {
             mockPrisma.company.findUnique.mockResolvedValue(
                 mockCompany({ plan: 'basic', maxUsers: 25, maxFacilities: 12 })
