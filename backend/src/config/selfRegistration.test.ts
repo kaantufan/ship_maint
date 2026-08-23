@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
     SELF_REGISTRATION_LEGAL_VERSIONS,
@@ -80,5 +82,19 @@ describe('self-registration configuration', () => {
         expect(first).toBe(second);
         expect(first).not.toContain('north-star-shipping');
         expect(first).not.toBe(canonicalRegistrationEmailDigest('north-star-shipping@example.com', secret));
+    });
+
+    it('forwards the fail-closed registration policy to the production backend', () => {
+        const compose = readFileSync(resolve(__dirname, '../../../docker-compose.prod.yml'), 'utf8');
+        const backendStart = compose.indexOf('  backend:\n');
+        const workerStart = compose.indexOf('  worker:\n');
+        expect(backendStart).toBeGreaterThanOrEqual(0);
+        expect(workerStart).toBeGreaterThan(backendStart);
+
+        const backend = compose.slice(backendStart, workerStart);
+        expect(backend.match(/^ {6}SELF_REGISTRATION_MODE: \$\{SELF_REGISTRATION_MODE:-disabled\}$/gm)).toHaveLength(1);
+        expect(backend.match(/^ {6}SELF_REGISTRATION_HMAC_SECRET: \$\{SELF_REGISTRATION_HMAC_SECRET:-\}$/gm)).toHaveLength(1);
+        expect(compose.match(/^ {6}SELF_REGISTRATION_MODE:/gm)).toHaveLength(1);
+        expect(compose.match(/^ {6}SELF_REGISTRATION_HMAC_SECRET:/gm)).toHaveLength(1);
     });
 });
