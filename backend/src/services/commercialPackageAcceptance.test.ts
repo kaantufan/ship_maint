@@ -48,6 +48,8 @@ describe('commercial package contract', () => {
         const offer = offerById(offerId);
         const plan = PLAN_DEFINITIONS[planCode];
         const { entitlements } = offer;
+
+        expect(offer.internalPlanCode).toBe(planCode);
         if (
             typeof entitlements.operationalUsersPerActiveFacility !== 'number'
             || typeof entitlements.activeFacilities !== 'number'
