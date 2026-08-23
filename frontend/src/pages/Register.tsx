@@ -34,12 +34,12 @@ const EMPTY_FORM: RegistrationForm = {
 };
 
 const FIELD_CONFIG = [
-    { key: 'companyName', label: 'register.companyName', placeholder: 'register.companyPlaceholder', type: 'text', autoComplete: 'organization' },
-    { key: 'subdomain', label: 'register.subdomain', placeholder: 'register.subdomainPlaceholder', type: 'text', autoComplete: 'off' },
-    { key: 'name', label: 'register.fullName', placeholder: 'register.fullNamePlaceholder', type: 'text', autoComplete: 'name' },
-    { key: 'email', label: 'register.email', placeholder: 'register.emailPlaceholder', type: 'email', autoComplete: 'email' },
-    { key: 'password', label: 'register.password', placeholder: 'register.passwordPlaceholder', type: 'password', autoComplete: 'new-password' },
-    { key: 'confirmPassword', label: 'register.confirmPassword', placeholder: 'register.passwordPlaceholder', type: 'password', autoComplete: 'new-password' },
+    { key: 'companyName', label: 'register.companyName', type: 'text', autoComplete: 'organization' },
+    { key: 'subdomain', label: 'register.subdomain', type: 'text', autoComplete: 'off' },
+    { key: 'name', label: 'register.fullName', type: 'text', autoComplete: 'name' },
+    { key: 'email', label: 'register.email', type: 'email', autoComplete: 'email' },
+    { key: 'password', label: 'register.password', type: 'password', autoComplete: 'new-password' },
+    { key: 'confirmPassword', label: 'register.confirmPassword', type: 'password', autoComplete: 'new-password' },
 ] as const;
 
 function isExpectedPendingResponse(value: unknown): boolean {
@@ -190,7 +190,7 @@ export default function Register() {
                                                 type={field.type}
                                                 value={String(form[field.key])}
                                                 onChange={updateText(field.key)}
-                                                placeholder={t(field.placeholder)}
+                                                placeholder={t(field.label)}
                                                 className="input"
                                                 autoComplete={field.autoComplete}
                                                 autoCapitalize={field.key === 'subdomain' || field.key === 'email' ? 'none' : undefined}

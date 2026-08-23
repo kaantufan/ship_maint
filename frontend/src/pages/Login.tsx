@@ -245,7 +245,7 @@ export default function Login() {
                                         ),
                                     })}
                                     className="input"
-                                    placeholder={isSharedHost ? t('auth.emailPlaceholder') : t('auth.identifierPlaceholder')}
+                                    placeholder={isSharedHost ? t('auth.email') : t('auth.emailOrUsername')}
                                     autoComplete="username"
                                 />
                                 {errors.identifier && (
@@ -277,7 +277,7 @@ export default function Login() {
                                             }
                                         })}
                                         className="input pe-10"
-                                        placeholder="••••••••"
+                                        placeholder={t('auth.password')}
                                         autoComplete="current-password"
                                     />
                                     <button

@@ -88,6 +88,12 @@ describe('Register public evaluation surface', () => {
         expect(screen.getByLabelText('register.email')).toHaveAttribute('autocomplete', 'email');
         expect(screen.getByLabelText('register.password')).toHaveAttribute('autocomplete', 'new-password');
         expect(screen.getByLabelText('register.confirmPassword')).toHaveAttribute('autocomplete', 'new-password');
+        expect(screen.getByLabelText('register.companyName')).toHaveAttribute('placeholder', 'register.companyName');
+        expect(screen.getByLabelText('register.subdomain')).toHaveAttribute('placeholder', 'register.subdomain');
+        expect(screen.getByLabelText('register.fullName')).toHaveAttribute('placeholder', 'register.fullName');
+        expect(screen.getByLabelText('register.email')).toHaveAttribute('placeholder', 'register.email');
+        expect(screen.getByLabelText('register.password')).toHaveAttribute('placeholder', 'register.password');
+        expect(screen.getByLabelText('register.confirmPassword')).toHaveAttribute('placeholder', 'register.confirmPassword');
         expect(form).toHaveAttribute('dir', 'auto');
         expect(form.className).not.toMatch(/\b(?:ml|mr)-/);
     });

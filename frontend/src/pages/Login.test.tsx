@@ -82,6 +82,8 @@ describe('Login workspace routing', () => {
         renderPage();
 
         expect(screen.queryByLabelText(/organization/i)).not.toBeInTheDocument();
+        expect(screen.getByLabelText('Email')).toHaveAttribute('placeholder', 'Email');
+        expect(screen.getByLabelText('Password')).toHaveAttribute('placeholder', 'Password');
         fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'user@example.com' } });
         fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password123' } });
         fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
@@ -102,6 +104,7 @@ describe('Login workspace routing', () => {
 
         expect(screen.getByRole('main')).toBeInTheDocument();
         expect(mockUsePublicBranding).toHaveBeenCalledWith('acme');
+        expect(screen.getByLabelText('Email or Username')).toHaveAttribute('placeholder', 'Email or Username');
 
         fireEvent.change(screen.getByLabelText('Email or Username'), { target: { value: 'chief-engineer' } });
         fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password123' } });
