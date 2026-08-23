@@ -320,19 +320,19 @@ function applyCommercialCatalog(body) {
   const complete = commercialOffer('complete');
   const replacements = Object.freeze({
     '{{EVALUATION_DAYS}}': evaluation.durationDays,
-    '{{EVALUATION_USERS}}': evaluation.entitlements.operationalUsersPerActiveVessel,
-    '{{EVALUATION_VESSELS}}': evaluation.entitlements.activeVessels,
+    '{{EVALUATION_USERS}}': evaluation.entitlements.operationalUsersPerActiveFacility,
+    '{{EVALUATION_FACILITIES}}': evaluation.entitlements.activeFacilities,
     '{{EVALUATION_STORAGE_MIB}}': evaluation.entitlements.protectedStorageMiB,
     '{{EVALUATION_AI_ASSISTS}}': evaluation.entitlements.aiAssistsPerRollingMonth,
     '{{CORE_ANNUAL_EUR}}': core.price.annualMonthlyEquivalent,
     '{{CORE_MONTHLY_EUR}}': core.price.monthly,
-    '{{CORE_USERS}}': core.entitlements.operationalUsersPerActiveVessel,
-    '{{CORE_VESSELS}}': core.entitlements.activeVessels,
+    '{{CORE_USERS}}': core.entitlements.operationalUsersPerActiveFacility,
+    '{{CORE_FACILITIES}}': core.entitlements.activeFacilities,
     '{{CORE_STORAGE_MIB}}': core.entitlements.protectedStorageMiB,
     '{{COMPLETE_ANNUAL_EUR}}': complete.price.annualMonthlyEquivalent,
     '{{COMPLETE_MONTHLY_EUR}}': complete.price.monthly,
-    '{{COMPLETE_USERS}}': complete.entitlements.operationalUsersPerActiveVessel,
-    '{{COMPLETE_VESSELS}}': complete.entitlements.activeVessels,
+    '{{COMPLETE_USERS}}': complete.entitlements.operationalUsersPerActiveFacility,
+    '{{COMPLETE_FACILITIES}}': complete.entitlements.activeFacilities,
     '{{COMPLETE_STORAGE_MIB}}': complete.entitlements.protectedStorageMiB,
   });
   let rendered = body;

@@ -30,8 +30,8 @@ test('evaluation is a bounded 30-day no-card offer rather than a permanent free 
   assert.equal(evaluation.cardRequired, false);
   assert.equal(evaluation.autoRenews, false);
   assert.deepEqual(evaluation.entitlements, {
-    operationalUsersPerActiveVessel: 2,
-    activeVessels: 1,
+    operationalUsersPerActiveFacility: 2,
+    activeFacilities: 1,
     protectedStorageMiB: 250,
     aiAssistsPerRollingMonth: 25,
   });
@@ -53,13 +53,14 @@ test('paid price hypotheses use exact EUR monthly and annualized values', () => 
     annualCommitmentMonths: 12,
   });
   assert.equal(fleet.price, null);
-  assert.equal(core.billingMetric, 'active_vessel');
-  assert.equal(complete.billingMetric, 'active_vessel');
+  assert.equal(core.billingMetric, 'active_facility');
+  assert.equal(complete.billingMetric, 'active_facility');
   assert.equal(fleet.salesAssisted, true);
-  assert.equal(core.entitlements.operationalUsersPerActiveVessel, 5);
-  assert.equal(complete.entitlements.operationalUsersPerActiveVessel, 15);
-  assert.equal(core.entitlements.activeVessels, 2);
-  assert.equal(complete.entitlements.activeVessels, 2);
+  assert.equal(fleet.publicName, 'Enterprise');
+  assert.equal(core.entitlements.operationalUsersPerActiveFacility, 5);
+  assert.equal(complete.entitlements.operationalUsersPerActiveFacility, 15);
+  assert.equal(core.entitlements.activeFacilities, 2);
+  assert.equal(complete.entitlements.activeFacilities, 2);
 });
 
 test('paid checkout is globally fail-closed and no offer contains a checkout URL', () => {

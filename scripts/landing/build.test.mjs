@@ -60,6 +60,11 @@ test('build emits noindex gateways, redirects, and six bilingual legal routes', 
       assert.match(html, /support\.neryth@gmail\.com/);
     }
   }
+  const trTerms = await readFile(path.join(outDir, 'tr/kullanim-kosullari/index.html'), 'utf8');
+  const enTerms = await readFile(path.join(outDir, 'en/terms/index.html'), 'utf8');
+  assert.match(trTerms, /gemi, tesis, fabrika veya saha/);
+  assert.match(enTerms, /vessel, facility, factory, or field site/);
+  assert.doesNotMatch(`${trTerms}\n${enTerms}`, /aktif gemi|active vessel|Core, Complete (?:ve|and) Fleet/i);
   const sitemap = await readFile(path.join(outDir, 'sitemap.xml'), 'utf8');
   assert.equal((sitemap.match(/<url>/g) ?? []).length, 26);
   assert.doesNotMatch(sitemap, /landing\.html|\.html<\/loc>/);
@@ -86,6 +91,8 @@ test('pricing publishes bounded exact offers and keeps paid activation contact-o
     assert.ok((html.match(/<th scope="row"/g) ?? []).length >= 8);
     assert.match(html, /pricing-table-shell pricing-morph/);
     assert.doesNotMatch(html, /Pazar bağlamı|Market context|23 (?:Ağustos|August) 2026/i);
+    assert.doesNotMatch(html, /Denizcilik fiyatlandırması|Maritime pricing|aktif gemi|active vessel|gemi başına|per vessel|Bir gemi|one vessel/i);
+    assert.match(html, /(?:gemi, tesis, fabrika veya saha|vessel, facility, factory, or field site)/i);
     assert.match(html, /https:\/\/app\.neryth\.com\/register/);
     assert.doesNotMatch(html, /(?:checkout|buy)\.paddle\.com|data-price-id|paddle\.js/i);
     assert.doesNotMatch(html, /free[ -]?forever|lifetime|sınırsız|unlimited/i);

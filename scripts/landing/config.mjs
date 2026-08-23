@@ -76,8 +76,8 @@ export const V61_PAGES = Object.freeze({
   pricing: page({
     source: 'pages/pricing.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
     titleTr: 'Fiyatlandırma | Neryth', titleEn: 'Pricing | Neryth',
-    descriptionTr: '30 günlük değerlendirmeyi başlatın; Core ve Complete aktif gemi fiyat hipotezlerini inceleyin.',
-    descriptionEn: 'Start a 30-day evaluation and review the Core and Complete active-vessel price hypotheses.',
+    descriptionTr: '30 günlük değerlendirmeyi başlatın; Core ve Complete aktif operasyon alanı fiyat hipotezlerini inceleyin.',
+    descriptionEn: 'Start a 30-day evaluation and review the Core and Complete active operational-site price hypotheses.',
   }),
   resources: page({
     source: 'pages/resources.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],

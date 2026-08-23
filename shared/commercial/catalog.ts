@@ -4,8 +4,8 @@ export type CommercialLimit = number | 'contract';
 export type AiCommercialLimit = number | 'fair_use' | 'contract';
 
 export interface CommercialEntitlements {
-  readonly operationalUsersPerActiveVessel: CommercialLimit;
-  readonly activeVessels: CommercialLimit;
+  readonly operationalUsersPerActiveFacility: CommercialLimit;
+  readonly activeFacilities: CommercialLimit;
   readonly protectedStorageMiB: CommercialLimit;
   readonly aiAssistsPerRollingMonth: AiCommercialLimit;
 }
@@ -21,7 +21,7 @@ export interface CommercialOffer {
   readonly id: CommercialOfferId;
   readonly publicName: string;
   readonly internalPlanCode: InternalPlanCode;
-  readonly billingMetric: 'active_vessel';
+  readonly billingMetric: 'active_facility';
   readonly durationDays: number | null;
   readonly cardRequired: boolean;
   readonly autoRenews: boolean;
