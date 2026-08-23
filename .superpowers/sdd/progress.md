@@ -16,6 +16,10 @@
 - [ ] Task 8: Paddle readiness gate with paid checkout disabled
 - [ ] Task 9: full security, product, database, browser, and quality gates
 - [ ] Task 10: immutable exact-SHA deployment and Paddle public-URL onboarding
+- [x] Package acceptance Task 1: canonical catalog/backend limits — commits `707af4e..570f6e1`; focused 51/51, backend typecheck and ESLint green; independent R3 review APPROVED
+- [x] Package acceptance Task 2: ADMIN provisioning defaults align with Core `10/2` and Complete `30/2`, while explicit Fleet/Enterprise contract overrides remain authoritative — commits `224d832..c5769c2`; independent R3 review APPROVED
+- [x] Package acceptance Task 3: self-service registration is Evaluation-only, paid package injection is rejected before persistence, lifecycle/quota boundaries and disabled checkout are covered — commits `ad9fc63..c5769c2`; independent R2 review APPROVED
+- [x] Package acceptance final gate: `test:commercial-packages` 189/189; full backend 5,615 passed / 126 environment-gated skipped; backend build/lint, raw-SQL, upsert, and diff checks PASS
 
 Paid checkout is intentionally blocked until Turkish tax/invoice treatment, real
 Paddle product/price identifiers, webhook evidence, and finance ratification are
