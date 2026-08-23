@@ -1772,7 +1772,13 @@ export function createMobileAttachmentService(dependencies: {
         return { attachmentId, state: 'REJECTED', storageDeleted: true };
     }
 
-    return { init, complete, cancel, cleanupExpired };
+    return {
+        init,
+        complete,
+        cancel,
+        cleanupExpired,
+        isProviderAvailable: hasUsableProvider,
+    };
 }
 
 const mobileAttachmentRuntime = createMobileAttachmentRuntime();

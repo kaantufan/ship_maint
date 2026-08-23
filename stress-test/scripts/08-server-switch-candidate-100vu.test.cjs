@@ -26,9 +26,12 @@ test('external candidate profile is locked to Host override, 100 VU, and a 30-mi
 
 test('tenant, facility, and viewer RBAC hostile probes require exact negative statuses', () => {
   assert.match(source, /hostile\.tenant\.foreignWorkOrderId[\s\S]*404/);
+  assert.match(source, /http\.del\([\s\S]*foreign tenant delete/);
+  assert.match(source, /deleteAuthorizedAccessToken[\s\S]*404[\s\S]*delete-authorized foreign tenant mutation[\s\S]*authorizedFacilityId/);
   assert.match(source, /hostile\.facility\.foreignWorkOrderId[\s\S]*403/);
   assert.match(source, /['"]\/api\/v1\/api-keys['"][\s\S]*403/);
-  for (const metric of ['tenant_probe_failures', 'facility_probe_failures', 'rbac_probe_failures']) {
+  for (const metric of ['tenant_probe_failures', 'tenant_delete_probe_failures',
+    'authorized_tenant_delete_probe_failures', 'facility_probe_failures', 'rbac_probe_failures']) {
     assert.match(source, new RegExp(`${metric}[^\\n]*count==0`));
   }
   assert.equal(source.match(/http\.post\(/g), null);
@@ -38,6 +41,9 @@ test('hostile tokens are external manifest inputs and absent from the sanitized 
   assert.match(source, /open\(__ENV\.NERYTH_CANDIDATE_MANIFEST_FILE\)/);
   const summary = source.slice(source.indexOf('export function handleSummary'));
   assert.doesNotMatch(summary, /accessToken/);
+  assert.match(summary, /requestSha256/);
+  assert.match(summary, /fixtureRunNonce/);
+  assert.match(summary, /fixtureStateDigest/);
   assert.doesNotMatch(source, /console\.(?:log|info|warn|error|debug)/);
 });
 
@@ -57,10 +63,17 @@ test('installed k6 accepts the immutable external profile contract', (t) => {
     images: { backend: `sha256:${'b'.repeat(64)}`, worker: `sha256:${'c'.repeat(64)}`, frontend: `sha256:${'d'.repeat(64)}` },
     workload: { virtualUsers: 100, soakDurationSeconds: 1800, staticPaths: ['/', '/login'], apiHealthVirtualUser: 0, apiHealthEveryIterations: 10 },
     hostile: {
-      tenant: { accessToken: 'a.b.c', foreignWorkOrderId: 'tenant-foreign' },
+      tenant: { accessToken: 'a.b.c', technicianAccessToken: 'd.e.f', deleteAuthorizedAccessToken: 'g.h.i',
+        authorizedFacilityId: '11111111-1111-4111-8111-111111111111', foreignWorkOrderId: 'tenant-foreign' },
       facility: { accessToken: 'a.b.c', foreignWorkOrderId: 'facility-foreign' },
       rbac: { viewerAccessToken: 'a.b.c' },
     },
+    evidence: { fixtureAttestationSha256: '1'.repeat(64), fixtureObservationSha256: '2'.repeat(64),
+      fixtureObservedAt: '2026-08-21T10:00:00Z', fixtureStateDigest: '3'.repeat(64),
+      fixtureRunNonce: '4'.repeat(32), requestSha256: '9'.repeat(64),
+      originApplyReceiptSha256: '5'.repeat(64), originActiveObservationSha256: '6'.repeat(64),
+      originActiveObservedAt: '2026-08-21T10:00:01Z', originOriginalConfigSha256: '7'.repeat(64),
+      originOverrideConfigSha256: '8'.repeat(64), ownerIpv4: '198.51.100.23' },
   }), { mode: 0o600 });
   const result = spawnSync('k6', ['inspect', '--include-system-env-vars', sourcePath], {
     encoding: 'utf8',

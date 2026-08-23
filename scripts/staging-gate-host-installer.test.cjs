@@ -15,6 +15,7 @@ const SSH_KEYGEN = '/usr/bin/ssh-keygen';
 const PS = '/bin/ps';
 const COLIMA = '/opt/homebrew/Cellar/colima/0.10.3/bin/colima';
 const UID = process.getuid();
+const AI_EVAL_INSTALLER_SEED = 'ai-eval-host-installer-v1.cjs';
 
 function run(binary, args, cwd) {
   const result = spawnSync(binary, args, {
@@ -190,6 +191,11 @@ test('plan is read-only, binds the exported artifacts and exposes no user-reposi
     && operation.toolSha256 === installer.CODESIGN_SPEC.sha256
     && operation.expectedInstalledSha256 === installer.DEFAULT_BINARY_SPECS.sshKeygen.installedSha256
     && operation.argv.join(' ') === '--force --sign - <unpublished-bin>/ssh-keygen'));
+  assert.equal(installer.ENGINE_ALLOWLIST.length, 34);
+  assert.deepEqual(installer.ENGINE_ALLOWLIST, [...installer.ENGINE_ALLOWLIST].sort());
+  assert.equal(installer.REQUIRED_ENGINE_SEEDS.length, 11);
+  assert.deepEqual(installer.REQUIRED_ENGINE_SEEDS, [...installer.REQUIRED_ENGINE_SEEDS].sort());
+  assert.ok(installer.REQUIRED_ENGINE_SEEDS.includes(AI_EVAL_INSTALLER_SEED));
   for (const required of installer.REQUIRED_ENGINE_SEEDS) {
     assert.ok(value.operations.some((operation) => operation.destination?.endsWith(required)), required);
   }
@@ -214,6 +220,11 @@ test('apply installs and verify self-attests exact root trust domain through inj
   assert.equal(result.manifest.expectedSha, item.sha);
   assert.equal(result.manifest.rollbackSha, item.rollbackSha);
   assert.equal(result.manifest.rollbackSource.head, item.rollbackSha);
+  assert.deepEqual(Object.keys(result.manifest.engineFiles), installer.ENGINE_ALLOWLIST);
+  assert.deepEqual(result.manifest.engineFiles[AI_EVAL_INSTALLER_SEED], {
+    sha256: installer.sha256(fs.readFileSync(path.join(item.repo, 'scripts', AI_EVAL_INSTALLER_SEED))),
+    mode: '0444',
+  });
   assert.equal(result.manifest.trust.keys.length, 5);
   assert.deepEqual(result.manifest.binaries.colima, {
     path: path.join(item.destinations.binRoot, 'colima-0.10.3'),
@@ -333,6 +344,10 @@ test('production Colima contract is exact and immutable', () => {
 test('missing generator-required engine dependency fails closed', () => {
   const item = fixture({ omitRequired: 'staging-production-state-reconcile.cjs', deferExport: true });
   assert.throws(() => installer.preflight(item.exportValues, item.dependencies), /ENOENT|engine dependency/);
+
+  const missingAiInstaller = fixture({ omitRequired: AI_EVAL_INSTALLER_SEED, deferExport: true });
+  assert.throws(() => installer.preflight(missingAiInstaller.exportValues, missingAiInstaller.dependencies),
+    /ENOENT|engine dependency/);
 });
 
 test('root preflight reads but never evaluates user-owned engine source', () => {
@@ -422,6 +437,23 @@ test('preexisting destination is never overwritten and verify rejects manifest d
   fs.chmodSync(allowed, 0o644);
   fs.appendFileSync(allowed, 'hostile ssh-ed25519 AAAA\n');
   assert.throws(() => installer.verifyInstallation(installed.sha, installed.rollbackSha, installed.dependencies), /digest is invalid|size/);
+});
+
+test('verify rejects a coherent hostile omission from both engine manifest copies and the installed tree', () => {
+  const item = fixture();
+  installer.applyInstallation(item.values, item.dependencies);
+  const engineManifestPath = path.join(item.destinations.engineRoot, 'host-installation.json');
+  const trustManifestPath = path.join(item.destinations.trustRoot, 'host-installation.json');
+  const manifest = JSON.parse(fs.readFileSync(engineManifestPath, 'utf8'));
+  delete manifest.engineFiles[AI_EVAL_INSTALLER_SEED];
+  fs.unlinkSync(path.join(item.destinations.engineRoot, AI_EVAL_INSTALLER_SEED));
+  for (const manifestPath of [engineManifestPath, trustManifestPath]) {
+    fs.chmodSync(manifestPath, 0o600);
+    fs.writeFileSync(manifestPath, installer.canonicalBytes(manifest));
+    fs.chmodSync(manifestPath, 0o444);
+  }
+  assert.throws(() => installer.verifyInstallation(item.sha, item.rollbackSha, item.dependencies),
+    /installed engine manifest inventory differs/);
 });
 
 test('second and third root publication rename failures roll back only journal-bound trees', () => {

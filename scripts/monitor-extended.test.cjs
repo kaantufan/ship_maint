@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
@@ -12,6 +14,7 @@ test('production monitor covers release, dependencies, queues, delivery, recover
     'release-image-digests.json', 'deployed-sha', 'check_containers', 'check_tls_certificate',
     'check_queue_lag', 'platform_provider_states', 'last-backup.json',
     'last-offsite-backup.json', 'last-wal-archive.json',
+    'check_local_pitr_rotation', 'PITR_LOCAL_MAX_AGE_SECONDS', 'WAL_SPOOL_MAX_BYTES',
     'check_sentry_probe', 'send_failure_alert', 'send_uptime_heartbeat',
     'last-monitor-success.json', 'write_monitor_success_marker',
   ]) assert.match(source, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
@@ -31,10 +34,13 @@ test('deploy transition identity is explicit and never writes a stale monitor ma
   assert.match(source, /Release identity: skipped for exact rollback compatibility/);
 });
 
-test('independent uptime heartbeat only runs on the success path', () => {
-  const errorBranch = source.indexOf('if [ $errors -gt 0 ]');
+test('independent uptime heartbeat follows availability rather than full readiness', () => {
+  const errorBranch = source.lastIndexOf('if [ "$readiness_errors" -gt 0 ]');
   const heartbeat = source.lastIndexOf('send_uptime_heartbeat');
-  assert.ok(errorBranch > 0 && heartbeat > errorBranch);
+  assert.ok(errorBranch > heartbeat && heartbeat > 0);
+  assert.match(source, /APPLICATION_UP/);
+  assert.match(source, /APPLICATION_DOWN/);
+  assert.match(source, /DATA_PROTECTION_DEGRADED/);
 });
 
 test('monitor serializes runs and production required flags cannot be disabled', () => {
@@ -42,6 +48,16 @@ test('monitor serializes runs and production required flags cannot be disabled',
   assert.match(source, /Another production monitor run is active/);
   assert.match(source, /ALERT_EMAIL_REQUIRED SENTRY_PROBE_REQUIRED INDEPENDENT_UPTIME_REQUIRED/);
   assert.match(source, /must be true in production/);
+});
+
+test('every Docker, Redis, database, and local TLS probe is bounded while the monitor lock is held', () => {
+  assert.match(source, /MONITOR_LOCAL_PROBE_TIMEOUT_SECONDS/);
+  assert.match(source, /run_monitor_local_probe\(\)/);
+  for (const line of source.split('\n').filter((candidate) => /\bdocker\s+(compose|inspect)\b/.test(candidate))) {
+    assert.match(line, /run_monitor_local_probe docker/, line);
+  }
+  assert.match(source, /run_monitor_local_probe openssl x509 -checkend/);
+  assert.match(source, /redis_command\(\)[\s\S]*run_monitor_local_probe docker compose/);
 });
 
 test('secret probe URLs use an owner-only curl config instead of process arguments', () => {
@@ -76,4 +92,45 @@ test('owner Mac mode monitors logical backups without requiring provider WAL evi
   assert.ok(source.includes("stat -c '%h'"));
   assert.ok(source.includes('check_freshness_marker "Scheduled backup"'));
   assert.ok(source.includes('check_freshness_marker "WAL archive"'));
+});
+
+test('monitor rejects unsigned and forged owner-Mac markers through the shared verifier', () => {
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-monitor-owner-ack-'));
+  const state = path.join(fixture, 'state');
+  const marker = path.join(state, 'last-backup.json');
+  const calls = path.join(fixture, 'calls');
+  const functionSource = source.match(/check_owner_mac_marker_contract\(\) \{[\s\S]*?^\}/m)?.[0] ?? '';
+  fs.mkdirSync(state, { mode: 0o700 });
+  const harness = path.join(fixture, 'run.sh');
+  fs.writeFileSync(harness, `#!/bin/bash
+set -euo pipefail
+STATE_DIR="$HARNESS_STATE"
+log() { printf '%s\n' "$*" >&2; }
+stat() { case "$2" in '%u') /usr/bin/id -u ;; '%a') echo 600 ;; '%h') echo 1 ;; esac; }
+verify_owner_mac_recovery_evidence() { printf 'VERIFY:%s\n' "$1" >> "$HARNESS_CALLS"; [ "$HARNESS_VERIFY" = pass ]; }
+${functionSource}
+check_owner_mac_marker_contract "$HARNESS_MARKER"
+`, { mode: 0o700 });
+  const base = { version: 2, offsite_committed: true, offsite_provider: 'owner-mac-encrypted-pull' };
+  const invoke = (value, verifier = 'pass') => {
+    fs.writeFileSync(marker, JSON.stringify(value), { mode: 0o600 });
+    fs.rmSync(calls, { force: true });
+    const result = spawnSync('bash', [harness], {
+      encoding: 'utf8',
+      env: { ...process.env, HARNESS_CALLS: calls, HARNESS_MARKER: marker,
+        HARNESS_STATE: state, HARNESS_VERIFY: verifier },
+    });
+    return { result, calls: fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8') : '' };
+  };
+  try {
+    assert.notEqual(invoke(base).result.status, 0);
+    const candidate = { ...base, owner_mac_recovery_ack: { version: 1,
+      identity: 'neryth-owner-mac-backup', namespace: 'neryth-owner-mac-recovery-ack-v1' } };
+    const forged = invoke(candidate, 'fail');
+    assert.notEqual(forged.result.status, 0);
+    assert.equal(forged.calls, 'VERIFY:latest\n');
+    assert.equal(invoke(candidate).result.status, 0);
+  } finally {
+    fs.rmSync(fixture, { recursive: true, force: true });
+  }
 });

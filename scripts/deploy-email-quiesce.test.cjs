@@ -39,6 +39,7 @@ function createFixture(t, scenario = {}) {
   for (const relative of [
     'scripts/deploy.sh',
     'scripts/lib/deploy-rollback.sh',
+    'scripts/lib/run-bounded-command.sh',
     `backend/prisma/migrations/${migrationOne}/migration.sql`,
     `backend/prisma/migrations/${migrationTwo}/migration.sql`,
   ]) {
@@ -80,7 +81,7 @@ function createFixture(t, scenario = {}) {
     source_sha: runningSha,
     completed_epoch: Math.floor(Date.now() / 1000),
     offsite_committed: true,
-    offsite_provider: 'owner-mac-encrypted-pull',
+    offsite_provider: 'b2',
     manifest_sha256: backupManifestSha256,
   })}\n`, { mode: 0o600 });
 
@@ -217,7 +218,7 @@ if (action === 'config') {
         frontend: { image: null, build: { context: process.cwd(), dockerfile: 'Dockerfile.frontend' } },
         db: {
           image: 'pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337',
-          command: ['postgres', '-c', 'archive_mode=on', '-c', 'archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f', '-c', 'archive_timeout=300s'],
+          command: ['postgres', '-c', 'archive_mode=on', '-c', 'archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f', '-c', 'archive_timeout=3600s'],
           depends_on: { 'wal-archive-init': { condition: 'service_completed_successfully' } },
           volumes: [
             { type: 'volume', source: 'pgdata', target: '/var/lib/postgresql/data' },
@@ -268,7 +269,7 @@ if (action === 'exec') {
     if (scenario.psqlFail && !input.includes('neryth:wal-archive-runtime')) process.exit(1);
     if (input.includes('neryth:wal-archive-runtime')) {
       if (scenario.invalidWalRuntime) process.stdout.write('f|off||0\n');
-      else process.stdout.write('t|on|test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f|300\n');
+      else process.stdout.write('t|on|test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f|3600\n');
     } else if (input.includes('neryth:migration-history')) process.stdout.write(scenario.migrationRows);
     else if (input.includes('neryth:app-sessions')) {
       const values = scenario.sessionCounts || ['0', '0'];
@@ -596,7 +597,6 @@ function registerTests() {
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const entries = commands(fixture);
     assert.equal(entries.some((entry) => entry[0] === 'docker' && entry[1] === 'stop'), false);
-    assert.equal(entries.some((entry) => entry[0] === 'sleep' && entry[1] === '120'), false);
     assert.ok(entries.some((entry) => entry.includes('migrate') && entry.includes('deploy')));
   });
 

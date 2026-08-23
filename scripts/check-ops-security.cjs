@@ -23,6 +23,7 @@ for (const entry of [
 }
 
 const deploy = read('scripts/deploy.sh');
+const localPitrRotate = read('scripts/pitr-local-rotate.sh');
 const landingCaddy = read('Caddyfile');
 const landingMonitor = read('scripts/monitor.sh');
 const productionCompose = read('docker-compose.prod.yml');
@@ -346,9 +347,18 @@ for (const landingPath of [
 }
 
 const backup = read('scripts/backup.sh');
-const lockIndex = backup.indexOf('flock -n 8');
+const ownerMacRecoveryContract = read('scripts/lib/owner-mac-recovery-contract.cjs');
+const lockIndex = backup.indexOf('run-with-backup-lock backup');
+const inheritedLockIndex = backup.indexOf('verify-inherited-backup-lock');
 const trapIndex = backup.indexOf('trap cleanup_partial_backups EXIT');
-requireMatch(lockIndex >= 0 && trapIndex > lockIndex, 'Backup cleanup trap must be installed only after acquiring the lock');
+requireMatch(
+  lockIndex >= 0 && inheritedLockIndex > lockIndex && trapIndex > inheritedLockIndex &&
+    !/exec\s+[0-9]+[<>]+[^\n]*backup\.lock/.test(backup) &&
+    ownerMacRecoveryContract.includes(
+      "BACKUP_LOCK_PATH = '/etc/neryth/owner-mac-recovery-backup.lock'",
+    ) && ownerMacRecoveryContract.includes('O_RDONLY | fs.constants.O_NOFOLLOW'),
+  'Backup cleanup trap must follow the fixed inode-bound shared backup lock authority',
+);
 requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/backup-retention.sh"'), 'Backup workflow must source the bounded retention library');
 requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/b2-lifecycle.sh"'), 'Backup workflow must source immutable B2 policy verification');
 requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/backup-manifest.sh"'), 'Backup workflow must source signed provenance support');
@@ -596,12 +606,23 @@ requireMatch(
   (compose.match(/image:\s*pgvector\/pgvector:0\.8\.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337/g) || []).length === 2 &&
     compose.includes('archive_mode=on') &&
     compose.includes('archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f') &&
-    compose.includes('archive_timeout=300s') &&
+    compose.includes('archive_timeout=3600s') &&
     compose.includes('install -d -m 0700 -o postgres -g postgres /var/lib/postgresql/wal-archive') &&
     (compose.match(/postgres_wal_archive:\/var\/lib\/postgresql\/wal-archive/g) || []).length === 2 &&
     deploy.includes('validate_postgres_wal_archive_compose_contract') &&
     deploy.includes('validate_postgres_wal_archive_runtime'),
   'Production must pin PG16 plus pgvector by immutable digest and fail closed on an owner-only shared WAL archive spool contract',
+);
+requireMatch(
+  localPitrRotate.includes('--wal-method=fetch') &&
+    localPitrRotate.includes('--manifest-checksums=SHA256') &&
+    localPitrRotate.includes('pg_verifybackup') &&
+    localPitrRotate.includes("pg_walfile_name(('${end_lsn}'::pg_lsn - 1))") &&
+    localPitrRotate.includes('PITR_LOCAL_MAX_SETS:-2') &&
+    localPitrRotate.includes('PITR_LOCAL_WAL_LIMIT_BYTES:-10737418240') &&
+    localPitrRotate.indexOf('publish_no_replace "$manifest_temp" "$manifest_final"') <
+      localPitrRotate.indexOf('prune_paths=()'),
+  'Local PITR rotation must verify and commit a standalone base before bounded exact-name WAL pruning',
 );
 const directUrls = [...compose.matchAll(/^\s+DIRECT_URL:\s*(.+)$/gm)].map((match) => match[1]);
 requireMatch(directUrls.length === 2, 'Backend and worker must each declare a runtime DIRECT_URL');
@@ -688,7 +709,10 @@ requireMatch(!/bcrypt\.hash\(\s*['"]/.test(ownerSeed), 'Platform-owner seed must
 const monitor = read('scripts/monitor.sh');
 requireMatch(/"status".*"ok"/.test(monitor), 'Health monitor must validate the API JSON body, not only HTTP 200');
 requireMatch(monitor.includes('SERVICE_WORKER_PATH="${SERVICE_WORKER_PATH:-/sw-network-only-v4.js}"'), 'Health monitor must probe the configured current service worker');
-requireMatch(monitor.includes('check_service_worker || errors='), 'Service-worker cache policy must be a health gate');
+requireMatch(
+  monitor.includes('check_service_worker || monitor_record_availability_failure'),
+  'Service-worker cache policy must be an availability health gate',
+);
 requireMatch(monitor.includes('HIT|STALE|UPDATING'), 'Health monitor must reject Cloudflare states that prove a service worker was served from cache');
 requireMatch(deploy.includes('wait_for_health "Rollback" 12 false'), 'Rollback health must not require an artifact that the previous release does not contain');
 requireMatch(monitor.includes('LANDING_URL="${LANDING_URL:-https://${APP_DOMAIN}}"'), 'Health monitor must probe the apex landing host');

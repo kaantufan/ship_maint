@@ -233,7 +233,7 @@ function writeOrVerify(filename, bytes) {
     if (!error || error.code !== 'EEXIST') throw error;
     const existing = readBoundFile(filename, MAX_RECEIPT_BYTES).bytes;
     if (existing.length !== bytes.length || !crypto.timingSafeEqual(existing, bytes)) {
-      throw new Error('RECOVERY_EXISTING_ARTIFACT_MISMATCH');
+      throw new Error('RECOVERY_EXISTING_ARTIFACT_MISMATCH', { cause: error });
     }
   }
 }

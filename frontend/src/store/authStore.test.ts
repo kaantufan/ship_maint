@@ -2,9 +2,9 @@
  * authStore.test.ts — Tier 1 auth store suite
  *
  * Verifies:
- *  (1) login() sets user + accessToken + refreshToken
+ *  (1) login() sets user + accessToken without retaining a refresh secret
  *  (2) logout() clears all state
- *  (3) setTokens() exchanges tokens (refresh flow)
+ *  (3) setTokens() updates only the short-lived access token
  *  (4) isAdmin/canManagePersonnel helpers respect role hierarchy
  *  (5) Persisted state restores on hydration (localStorage round-trip)
  */
@@ -62,13 +62,13 @@ beforeEach(() => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('authStore.login()', () => {
-    it('sets token, refreshToken, user, and isAuthenticated', () => {
+    it('sets the access token and user without retaining a legacy refresh argument', () => {
         const user = makeUser('ADMIN');
         useAuthStore.getState().login('access-abc', 'refresh-xyz', user);
 
         const state = useAuthStore.getState();
         expect(state.token).toBe('access-abc');
-        expect(state.refreshToken).toBe('refresh-xyz');
+        expect(state.refreshToken).toBeNull();
         expect(state.user).toEqual(user);
         expect(state.isAuthenticated).toBe(true);
     });
@@ -115,7 +115,7 @@ describe('authStore.logout()', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('authStore.setTokens()', () => {
-    it('updates token and refreshToken without touching user', () => {
+    it('updates only the access token without retaining a legacy refresh argument', () => {
         const user = makeUser('MANAGER');
         useAuthStore.getState().login('old-access', 'old-refresh', user);
 
@@ -123,7 +123,7 @@ describe('authStore.setTokens()', () => {
 
         const state = useAuthStore.getState();
         expect(state.token).toBe('new-access');
-        expect(state.refreshToken).toBe('new-refresh');
+        expect(state.refreshToken).toBeNull();
         // user should be unchanged
         expect(state.user?.role).toBe('MANAGER');
         expect(state.isAuthenticated).toBe(true);
@@ -262,7 +262,6 @@ describe('authStore.updateUser()', () => {
 
         const applied = useAuthStore.getState().applyHydratedSession(
             'new-access',
-            'new-refresh',
             makeUser('MANAGER', {
                 facilityAssignments: [{ facilityId: 'facility-b' }],
             }),
@@ -286,7 +285,6 @@ describe('authStore.updateUser()', () => {
 
         const applied = useAuthStore.getState().applyHydratedSession(
             'new-access',
-            'new-refresh',
             makeUser('MANAGER', {
                 capabilities: { 'inventory.read': false },
                 authzEpoch: 'authz-2',
@@ -326,7 +324,6 @@ describe('authStore.updateUser()', () => {
 
         const applied = useAuthStore.getState().applyHydratedSession(
             'new-access',
-            'new-refresh',
             makeUser('ADMIN', { id: 'u-2', companyId: 'c-2' }),
             expectedEpoch,
         );
@@ -627,6 +624,8 @@ describe('authStore persistence (partialize)', () => {
         // isAuthenticated must be persisted (permission helpers need it)
         const stored = JSON.parse(raw || '{}');
         if (stored.state) {
+            expect(stored.state).not.toHaveProperty('token');
+            expect(stored.state).not.toHaveProperty('refreshToken');
             expect(stored.state.isAuthenticated).toBe(true);
             expect(stored.state.user?.id).toBe('u-1');
             expect(stored.state.user?.facilityAssignments).toEqual([{ facilityId: 'facility-a' }]);

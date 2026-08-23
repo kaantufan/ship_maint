@@ -9,10 +9,20 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 LOG_FILE="${PROJECT_DIR}/logs/monitor.log"
 
+# shellcheck source=scripts/lib/monitor-status.sh
+source "${SCRIPT_DIR}/lib/monitor-status.sh"
+# shellcheck source=scripts/lib/tls-certificate-probe.sh
+source "${SCRIPT_DIR}/lib/tls-certificate-probe.sh"
+# shellcheck source=scripts/lib/load-env-file-without-eval.sh
+source "${SCRIPT_DIR}/lib/load-env-file-without-eval.sh"
+# shellcheck source=scripts/lib/backup-manifest.sh
+source "${SCRIPT_DIR}/lib/backup-manifest.sh"
+
 mkdir -p "$(dirname "$LOG_FILE")"
 
 if [ -f "${PROJECT_DIR}/.env" ]; then
-    source "${PROJECT_DIR}/.env"
+    load_env_file_without_eval "${PROJECT_DIR}/.env" \
+        'LOG_FILE MONITOR_EXPECTED_RELEASE_SHA MONITOR_EXPECTED_BACKEND_IMAGE_ID MONITOR_EXPECTED_WORKER_IMAGE_ID MONITOR_EXPECTED_FRONTEND_IMAGE_ID'
 fi
 
 APP_DOMAIN="${APP_DOMAIN:-localhost}"
@@ -31,12 +41,16 @@ COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
 STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
 BACKUP_MAX_AGE_SECONDS="${BACKUP_MAX_AGE_SECONDS:-93600}"
 WAL_ARCHIVE_MAX_AGE_SECONDS="${WAL_ARCHIVE_MAX_AGE_SECONDS:-3900}"
+PITR_LOCAL_MAX_AGE_SECONDS="${PITR_LOCAL_MAX_AGE_SECONDS:-93600}"
+WAL_SPOOL_MAX_BYTES="${WAL_SPOOL_MAX_BYTES:-10737418240}"
 QUEUE_WAITING_MAX="${QUEUE_WAITING_MAX:-200}"
 QUEUE_FAILED_MAX="${QUEUE_FAILED_MAX:-10}"
 QUEUE_OLDEST_MAX_AGE_SECONDS="${QUEUE_OLDEST_MAX_AGE_SECONDS:-900}"
 CLAMAV_MAX_SIGNATURE_AGE_HOURS="${CLAMAV_MAX_SIGNATURE_AGE_HOURS:-72}"
 SENDGRID_MONITOR_MAX_AGE_SECONDS="${SENDGRID_MONITOR_MAX_AGE_SECONDS:-900}"
 TLS_MIN_VALID_SECONDS="${TLS_MIN_VALID_SECONDS:-604800}"
+TLS_CONNECT_TIMEOUT_SECONDS="${TLS_CONNECT_TIMEOUT_SECONDS:-12}"
+MONITOR_LOCAL_PROBE_TIMEOUT_SECONDS="${MONITOR_LOCAL_PROBE_TIMEOUT_SECONDS:-15}"
 ALERT_EMAIL_TO="${ALERT_EMAIL_TO:-}"
 if [ "$NODE_ENV" = production ]; then
     ALERT_EMAIL_REQUIRED="${ALERT_EMAIL_REQUIRED:-true}"
@@ -57,15 +71,22 @@ log() {
     echo "[${TIMESTAMP}] $1" | tee -a "$LOG_FILE"
 }
 
-# Check container status
+run_monitor_local_probe() {
+    bash "${SCRIPT_DIR}/lib/run-bounded-command.sh" \
+        "$MONITOR_LOCAL_PROBE_TIMEOUT_SECONDS" "$@"
+}
+
+# Check the core runtime containers. Scanner availability is a separate
+# readiness boundary because malware scanning may fail closed while the public
+# frontend and API remain reachable.
 check_containers() {
     local unhealthy=0
     local state
     local health
     local status
 
-    for service in db redis clamav backend worker frontend; do
-        status=$(docker compose -f "$COMPOSE_FILE" ps "$service" --format '{{.State}}|{{.Health}}' 2>/dev/null || true)
+    for service in db redis backend worker frontend; do
+        status=$(run_monitor_local_probe docker compose -f "$COMPOSE_FILE" ps "$service" --format '{{.State}}|{{.Health}}' 2>/dev/null || true)
         status="${status:-not-running|}"
         state="${status%%|*}"
         health="${status#*|}"
@@ -73,7 +94,7 @@ check_containers() {
         if [ "$state" != "running" ]; then
             log "❌ ${service}: state=${state}, health=${health:-n/a}"
             unhealthy=1
-        elif [[ "$service" =~ ^(db|redis|clamav|backend|worker)$ ]] && [ "$health" != "healthy" ]; then
+        elif [[ "$service" =~ ^(db|redis|backend|worker)$ ]] && [ "$health" != "healthy" ]; then
             log "❌ ${service}: state=${state}, health=${health:-missing}"
             unhealthy=1
         elif [ "$health" = "unhealthy" ] || [ "$health" = "starting" ]; then
@@ -85,6 +106,20 @@ check_containers() {
     done
 
     return $unhealthy
+}
+
+check_clamav_container() {
+    local status state health
+    status=$(run_monitor_local_probe docker compose -f "$COMPOSE_FILE" ps clamav --format '{{.State}}|{{.Health}}' 2>/dev/null || true)
+    status="${status:-not-running|}"
+    state="${status%%|*}"
+    health="${status#*|}"
+
+    if [ "$state" != running ] || [ "$health" != healthy ]; then
+        log "❌ clamav: state=${state}, health=${health:-missing}"
+        return 1
+    fi
+    log "✅ clamav: state=${state}, health=${health}"
 }
 
 # Check that Caddy serves the SPA shell and its current entry asset. API health
@@ -410,8 +445,9 @@ is_positive_integer() {
 
 check_numeric_configuration() {
     local name
-    for name in BACKUP_MAX_AGE_SECONDS WAL_ARCHIVE_MAX_AGE_SECONDS QUEUE_WAITING_MAX \
-        QUEUE_FAILED_MAX QUEUE_OLDEST_MAX_AGE_SECONDS CLAMAV_MAX_SIGNATURE_AGE_HOURS SENDGRID_MONITOR_MAX_AGE_SECONDS TLS_MIN_VALID_SECONDS; do
+    for name in BACKUP_MAX_AGE_SECONDS WAL_ARCHIVE_MAX_AGE_SECONDS \
+        PITR_LOCAL_MAX_AGE_SECONDS WAL_SPOOL_MAX_BYTES QUEUE_WAITING_MAX \
+        QUEUE_FAILED_MAX QUEUE_OLDEST_MAX_AGE_SECONDS CLAMAV_MAX_SIGNATURE_AGE_HOURS SENDGRID_MONITOR_MAX_AGE_SECONDS TLS_MIN_VALID_SECONDS TLS_CONNECT_TIMEOUT_SECONDS MONITOR_LOCAL_PROBE_TIMEOUT_SECONDS; do
         if ! is_positive_integer "${!name}"; then
             log "❌ Monitor configuration: ${name} must be a positive integer"
             return 1
@@ -431,6 +467,18 @@ check_numeric_configuration() {
             fi
         done
     fi
+}
+
+check_local_pitr_rotation() {
+    local output
+    if output=$(PITR_LOCAL_MAX_AGE_SECONDS="$PITR_LOCAL_MAX_AGE_SECONDS" \
+        PITR_LOCAL_WAL_LIMIT_BYTES="$WAL_SPOOL_MAX_BYTES" \
+        "${SCRIPT_DIR}/pitr-local-rotate.sh" --status 2>&1); then
+        log "✅ Local PITR rotation: ${output}"
+        return 0
+    fi
+    log "❌ Local PITR rotation: ${output}"
+    return 1
 }
 
 write_monitor_success_marker() {
@@ -470,9 +518,9 @@ check_release_identity() {
             return 1
         }
         for service in backend worker frontend; do
-            container_id=$(docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)
+            container_id=$(run_monitor_local_probe docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)
             [ -n "$container_id" ] || { log "❌ Release identity: ${service} container missing"; return 1; }
-            image_id=$(docker inspect --format '{{.Image}}' "$container_id" 2>/dev/null || true)
+            image_id=$(run_monitor_local_probe docker inspect --format '{{.Image}}' "$container_id" 2>/dev/null || true)
             case "$service" in
                 backend) marker_image="$MONITOR_EXPECTED_BACKEND_IMAGE_ID" ;;
                 worker) marker_image="$MONITOR_EXPECTED_WORKER_IMAGE_ID" ;;
@@ -515,9 +563,9 @@ check_release_identity() {
         return 1
     }
     for service in backend worker frontend; do
-        container_id=$(docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)
+        container_id=$(run_monitor_local_probe docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)
         [ -n "$container_id" ] || { log "❌ Release identity: ${service} container missing"; return 1; }
-        image_id=$(docker inspect --format '{{.Image}}' "$container_id" 2>/dev/null || true)
+        image_id=$(run_monitor_local_probe docker inspect --format '{{.Image}}' "$container_id" 2>/dev/null || true)
         marker_image=$(jq -er --arg service "$service" '.images[$service] | select(type == "string" and test("^sha256:[a-f0-9]{64}$"))' \
             "${STATE_DIR}/release-image-digests.json" 2>/dev/null || true)
         if [ "$image_id" != "$marker_image" ]; then
@@ -528,27 +576,24 @@ check_release_identity() {
     log "✅ Release identity: exact SHA and container image digests match"
 }
 
-check_tls_certificate() {
+check_tls_certificate() (
     local host certificate
     host="${APP_URL#*://}"
     host="${host%%/*}"
     host="${host%%:*}"
     [[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] || { log "❌ TLS: unsafe application host"; return 1; }
     certificate=$(mktemp "${TMPDIR:-/tmp}/neryth-cert.XXXXXX")
-    if ! openssl s_client -servername "$host" -connect "${host}:443" </dev/null 2>/dev/null \
-        | openssl x509 -outform PEM > "$certificate" 2>/dev/null; then
-        rm -f -- "$certificate"
+    trap 'rm -f -- "$certificate"' EXIT HUP INT TERM
+    if ! retrieve_tls_certificate_bounded "$host" "$certificate" "$TLS_CONNECT_TIMEOUT_SECONDS" 2; then
         log "❌ TLS: certificate could not be retrieved"
         return 1
     fi
-    if ! openssl x509 -checkend "$TLS_MIN_VALID_SECONDS" -noout -in "$certificate" >/dev/null 2>&1; then
-        rm -f -- "$certificate"
+    if ! run_monitor_local_probe openssl x509 -checkend "$TLS_MIN_VALID_SECONDS" -noout -in "$certificate" >/dev/null 2>&1; then
         log "❌ TLS: certificate expires inside configured safety window"
         return 1
     fi
-    rm -f -- "$certificate"
     log "✅ TLS: certificate validity window is healthy"
-}
+)
 
 check_freshness_marker() {
     local label="$1" path="$2" max_age="$3" require_offsite="${4:-false}"
@@ -573,7 +618,7 @@ check_freshness_marker() {
 
 check_owner_mac_marker_contract() {
     local path=$1
-    local owner mode link_count
+    local owner mode link_count marker_kind
 
     owner=$(stat -c '%u' "$path" 2>/dev/null || true)
     mode=$(stat -c '%a' "$path" 2>/dev/null || true)
@@ -585,9 +630,18 @@ check_owner_mac_marker_contract() {
     if ! jq -e \
         '.version == 2
           and .offsite_committed == true
-          and .offsite_provider == "owner-mac-encrypted-pull"' \
+          and .offsite_provider == "owner-mac-encrypted-pull"
+          and .owner_mac_recovery_ack.version == 1
+          and .owner_mac_recovery_ack.identity == "neryth-owner-mac-backup"
+          and .owner_mac_recovery_ack.namespace == "neryth-owner-mac-recovery-ack-v1"' \
         "$path" >/dev/null 2>&1; then
         log "❌ Owner-Mac off-site backup: marker contract is invalid"
+        return 1
+    fi
+    marker_kind=latest
+    [ "$path" != "${STATE_DIR}/last-offsite-backup.json" ] || marker_kind=durable
+    if ! verify_owner_mac_recovery_evidence "$marker_kind" >/dev/null; then
+        log "❌ Owner-Mac off-site backup: signed acknowledgement verification failed"
         return 1
     fi
 }
@@ -605,7 +659,10 @@ check_owner_mac_backup_freshness() {
         check_freshness_marker "Owner-Mac off-site backup" \
             "$offsite_marker" "$BACKUP_MAX_AGE_SECONDS" true || return 1
     elif jq -e \
-        '.offsite_committed == true and .offsite_provider == "owner-mac-encrypted-pull"' \
+        '.offsite_committed == true and .offsite_provider == "owner-mac-encrypted-pull"
+          and .owner_mac_recovery_ack.version == 1
+          and .owner_mac_recovery_ack.identity == "neryth-owner-mac-backup"
+          and .owner_mac_recovery_ack.namespace == "neryth-owner-mac-recovery-ack-v1"' \
         "$latest_marker" >/dev/null 2>&1; then
         # Compatibility for the first monitor run after upgrading from the
         # single-marker contract. The next idempotent pull repairs the durable
@@ -627,7 +684,7 @@ check_owner_mac_backup_freshness() {
 }
 
 redis_command() {
-    docker compose -f "$COMPOSE_FILE" exec -T redis \
+    run_monitor_local_probe docker compose -f "$COMPOSE_FILE" exec -T redis \
         sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --raw "$@"' sh "$@" 2>/dev/null
 }
 
@@ -676,7 +733,7 @@ check_clamav_signatures() {
         log "❌ ClamAV: invalid signature age configuration"
         return 1
     fi
-    version=$(docker compose -f "$COMPOSE_FILE" exec -T clamav clamdscan --version 2>/dev/null || true)
+    version=$(run_monitor_local_probe docker compose -f "$COMPOSE_FILE" exec -T clamav clamdscan --version 2>/dev/null || true)
     if [[ ! "$version" =~ ^ClamAV[[:space:]]+[^/]+/[0-9]+/(.+)$ ]]; then
         log "❌ ClamAV: engine/signature version unavailable"
         return 1
@@ -701,7 +758,7 @@ check_sendgrid_monitor_freshness() {
         log "ℹ️  SendGrid monitor: provider disabled"
         return 0
     fi
-    result=$(docker compose -f "$COMPOSE_FILE" exec -T db \
+    result=$(run_monitor_local_probe docker compose -f "$COMPOSE_FILE" exec -T db \
         psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -AtF '|' -c \
         "SELECT \"monitorReady\", EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - \"lastMonitorAt\"))::bigint FROM \"platform_provider_states\" WHERE \"id\"='sendgrid:tenant-access-invitation';" \
         2>/dev/null || true)
@@ -787,55 +844,73 @@ send_uptime_heartbeat() {
     log "✅ Independent uptime: heartbeat accepted"
 }
 
-# Main
+# Main. Public availability failures increment both counters. Operational,
+# security, queue, telemetry and data-protection failures increment readiness
+# only, so the monitor still exits non-zero without falsely claiming the site
+# itself is down.
 log "=== Health Check ==="
 rm -f -- "${STATE_DIR}/last-monitor-success.json"
 
-errors=0
-check_numeric_configuration || errors=$((errors + 1))
-check_containers || errors=$((errors + 1))
+monitor_status_reset
+check_numeric_configuration || monitor_record_readiness_failure
+check_containers || monitor_record_readiness_failure
+check_clamav_container || monitor_record_readiness_failure
 if [ "$CHECK_RELEASE_IDENTITY" = true ]; then
-    check_release_identity || errors=$((errors + 1))
+    check_release_identity || monitor_record_readiness_failure
 else
     log "ℹ️  Release identity: skipped for exact rollback compatibility"
 fi
-check_api || errors=$((errors + 1))
-check_frontend || errors=$((errors + 1))
+check_api || monitor_record_availability_failure
+check_frontend || monitor_record_availability_failure
 if [ "$CHECK_LANDING" = "true" ]; then
-    check_landing || errors=$((errors + 1))
+    check_landing || monitor_record_availability_failure
 else
     log "ℹ️  Landing checks: skipped for rollback compatibility"
 fi
 if [ "$CHECK_SERVICE_WORKER" = "true" ]; then
-    check_service_worker || errors=$((errors + 1))
+    check_service_worker || monitor_record_availability_failure
 else
     log "ℹ️  Service worker cache policy: skipped for rollback compatibility"
 fi
-check_disk || errors=$((errors + 1))
-check_memory || errors=$((errors + 1))
-check_tls_certificate || errors=$((errors + 1))
-check_queue_lag || errors=$((errors + 1))
-check_clamav_signatures || errors=$((errors + 1))
-check_sendgrid_monitor_freshness || errors=$((errors + 1))
+check_disk || monitor_record_readiness_failure
+check_memory || monitor_record_readiness_failure
+check_tls_certificate || monitor_record_availability_failure
+check_queue_lag || monitor_record_readiness_failure
+check_clamav_signatures || monitor_record_readiness_failure
+check_sendgrid_monitor_freshness || monitor_record_readiness_failure
 if [ "${BACKUP_OFFSITE_MODE:-b2}" = owner-mac-pull ]; then
-    check_owner_mac_backup_freshness || errors=$((errors + 1))
+    check_owner_mac_backup_freshness || monitor_record_readiness_failure
     log "ℹ️  WAL provider archive: disabled by zero-cost owner-Mac recovery policy"
 else
-    check_freshness_marker "Scheduled backup" "${STATE_DIR}/last-backup.json" "$BACKUP_MAX_AGE_SECONDS" true || errors=$((errors + 1))
-    check_freshness_marker "WAL archive" "${STATE_DIR}/last-wal-archive.json" "$WAL_ARCHIVE_MAX_AGE_SECONDS" false || errors=$((errors + 1))
+    check_freshness_marker "Scheduled backup" "${STATE_DIR}/last-backup.json" "$BACKUP_MAX_AGE_SECONDS" true || monitor_record_readiness_failure
+    check_freshness_marker "WAL archive" "${STATE_DIR}/last-wal-archive.json" "$WAL_ARCHIVE_MAX_AGE_SECONDS" false || monitor_record_readiness_failure
 fi
-check_sentry_probe || errors=$((errors + 1))
+if [ -z "$MONITOR_EXPECTED_RELEASE_SHA" ]; then
+    check_local_pitr_rotation || monitor_record_readiness_failure
+else
+    log "ℹ️  Local PITR rotation: skipped during deploy transition"
+fi
+check_sentry_probe || monitor_record_readiness_failure
 
-if [ $errors -gt 0 ]; then
-    log "⚠️  ${errors} issue(s) detected!"
-    send_failure_alert "$errors" || true
+if [ "$availability_errors" -eq 0 ]; then
+    if send_uptime_heartbeat; then
+        log "APPLICATION_UP: public application checks passed"
+    else
+        log "⚠️  Independent uptime handoff failed"
+        monitor_record_readiness_failure
+    fi
+else
+    log "APPLICATION_DOWN: ${availability_errors} public availability check(s) failed"
+fi
+
+if [ "$readiness_errors" -gt 0 ]; then
+    if [ "$availability_errors" -eq 0 ]; then
+        log "DATA_PROTECTION_DEGRADED: application is up; ${readiness_errors} readiness check(s) failed"
+    fi
+    log "⚠️  ${readiness_errors} issue(s) detected!"
+    send_failure_alert "$readiness_errors" || true
     exit 1
 else
-    if ! send_uptime_heartbeat; then
-        log "⚠️  Independent uptime handoff failed"
-        send_failure_alert 1 || true
-        exit 1
-    fi
     if [ -n "$MONITOR_EXPECTED_RELEASE_SHA" ]; then
         log "ℹ️  Transition health passed; durable release marker is committed by deploy.sh"
     else

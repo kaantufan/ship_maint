@@ -246,6 +246,7 @@
   "auth": {
     "login": "Login",
     "logout": "Log Out",
+    "logoutUnconfirmed": "Log out could not be confirmed. Please try again.",
     "email": "Email",
     "password": "Password",
     "forgotPassword": "Forgot Password?",

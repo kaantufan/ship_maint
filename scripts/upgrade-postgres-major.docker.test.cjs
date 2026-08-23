@@ -140,7 +140,7 @@ dockerTest('real PG15 data recovers from SIGKILL, upgrades to isolated PG16, and
     NERYTH_STATE_DIR: state,
   };
   const composeArgs = ['compose', '--project-name', project, '-f', compose];
-  let targetSha = '';
+  let targetSha;
   const targetShas = [];
 
   t.after(() => {
@@ -155,9 +155,12 @@ dockerTest('real PG15 data recovers from SIGKILL, upgrades to isolated PG16, and
   });
 
   fs.mkdirSync(path.join(fixture, 'scripts'));
+  fs.mkdirSync(path.join(fixture, 'scripts', 'lib'));
   fs.mkdirSync(path.join(fixture, 'backups'));
   fs.copyFileSync(path.join(root, 'scripts', 'upgrade-postgres-major.sh'), script);
   fs.chmodSync(script, 0o755);
+  write(path.join(fixture, 'scripts', 'lib', 'backup-manifest.sh'),
+    'verify_owner_mac_recovery_evidence() { [ "$1" = latest ]; }\n');
   write(path.join(fixture, '.gitignore'), '.env\nbackups/\n');
   write(compose, composeSource(project));
   write(envPath, [
@@ -176,7 +179,8 @@ dockerTest('real PG15 data recovers from SIGKILL, upgrades to isolated PG16, and
   run(git, ['init', '-q'], { cwd: fixture, env: baseEnv });
   run(git, ['config', 'user.name', 'Neryth Test'], { cwd: fixture, env: baseEnv });
   run(git, ['config', 'user.email', 'test@neryth.invalid'], { cwd: fixture, env: baseEnv });
-  run(git, ['add', '.gitignore', 'docker-compose.prod.yml', 'scripts/upgrade-postgres-major.sh'], { cwd: fixture, env: baseEnv });
+  run(git, ['add', '.gitignore', 'docker-compose.prod.yml', 'scripts/upgrade-postgres-major.sh',
+    'scripts/lib/backup-manifest.sh'], { cwd: fixture, env: baseEnv });
   run(git, ['commit', '-qm', 'source pg15'], { cwd: fixture, env: baseEnv });
   const sourceSha = run(git, ['rev-parse', 'HEAD'], { cwd: fixture, env: baseEnv });
 
@@ -217,6 +221,11 @@ dockerTest('real PG15 data recovers from SIGKILL, upgrades to isolated PG16, and
     completed_epoch: Math.floor(Date.now() / 1000),
     offsite_committed: true,
     offsite_provider: 'owner-mac-encrypted-pull',
+    owner_mac_recovery_ack: {
+      version: 1,
+      identity: 'neryth-owner-mac-backup',
+      namespace: 'neryth-owner-mac-recovery-ack-v1',
+    },
     manifest_sha256: manifestSha,
     source_sha: sourceSha,
   })}\n`);

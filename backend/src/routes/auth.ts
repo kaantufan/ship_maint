@@ -21,6 +21,7 @@ import QRCode from 'qrcode';
 import { verifyTurnstile } from '../services/turnstileService';
 import logger from '../config/logger';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
+import { RevocationStoreUnavailableError } from '../services/cacheInvalidator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import {
     buildUserAuthorizationVersion,
@@ -213,7 +214,6 @@ function sendAuthenticatedLoginResponse(res: Response, tokens: Awaited<ReturnTyp
         data: {
             status: 'authenticated',
             accessToken: tokens.accessToken,
-            refreshToken: tokens.refreshToken,
             user: {
                 id: currentUser.id,
                 email: currentUser.email,
@@ -577,11 +577,17 @@ router.post('/select-workspace',
 // ============================================
 router.post('/refresh', async (req: Request, res: Response) => {
     try {
-        // Read refresh token from cookie first, then body
-        const refreshToken = req.cookies?.refresh_token || req.body?.refreshToken;
+        // Browser refresh credentials are cookie-only. Accepting a body token
+        // would expose the long-lived credential to JavaScript and storage.
+        const refreshToken = req.cookies?.refresh_token;
 
         if (!refreshToken) {
-            res.status(401).json({ success: false, error: 'No refresh token provided' });
+            res.status(401).json({
+                error: {
+                    code: 'REFRESH_COOKIE_REQUIRED',
+                    message: 'Refresh cookie is required',
+                },
+            });
             return;
         }
 
@@ -589,7 +595,12 @@ router.post('/refresh', async (req: Request, res: Response) => {
 
         if (!tokens) {
             clearAuthCookies(res);
-            res.status(401).json({ success: false, error: 'Invalid or expired refresh token' });
+            res.status(401).json({
+                error: {
+                    code: 'REFRESH_TOKEN_INVALID',
+                    message: 'Invalid or expired refresh token',
+                },
+            });
             return;
         }
 
@@ -599,7 +610,7 @@ router.post('/refresh', async (req: Request, res: Response) => {
             success: true,
             data: {
                 accessToken: tokens.accessToken,
-                refreshToken: tokens.refreshToken}
+            },
         });
     } catch (error) {
         if (error instanceof RefreshAlreadyRotatedError) {
@@ -612,7 +623,12 @@ router.post('/refresh', async (req: Request, res: Response) => {
             return;
         }
         logger.error('Token refresh error', { error });
-        res.status(500).json({ success: false, error: 'Token refresh failed' });
+        res.status(500).json({
+            error: {
+                code: 'TOKEN_REFRESH_FAILED',
+                message: 'Token refresh failed',
+            },
+        });
     }
 });
 
@@ -642,38 +658,58 @@ router.post('/logout', async (req: Request, res: Response) => {
             // Also clear auth state and disconnect open sockets on every instance.
             // Claims are signature-verified before selecting a tenant/user; using
             // jwt.decode here would permit a forged logout request to kick a victim.
+            let decoded: {
+                userId?: string;
+                companyId?: string;
+                type?: string;
+            } | undefined;
             try {
-                const decoded = jwt.verify(accessToken, config.jwtSecret) as {
+                decoded = jwt.verify(accessToken, config.jwtSecret) as {
                     userId?: string;
                     companyId?: string;
                     type?: string;
                 };
-                if (
-                    (decoded.type === 'user' || decoded.type === 'impersonation')
-                    && typeof decoded.userId === 'string'
-                    && typeof decoded.companyId === 'string'
-                ) {
-                    authService.revokeAccessToken(accessToken);
-                    if (decoded.type === 'user') {
-                        invalidateUserCache(decoded.userId);
-                        disconnectPersonnelSockets(
-                            decoded.companyId,
-                            [decoded.userId],
-                            'session-logged-out',
-                        );
-                    }
-                }
             } catch {
                 // Ignore malformed/expired tokens. Never use unverified claims
                 // to select another user's sockets for disconnection.
+                decoded = undefined;
+            }
+            if (
+                decoded
+                && (decoded.type === 'user' || decoded.type === 'impersonation')
+                && typeof decoded.userId === 'string'
+                && typeof decoded.companyId === 'string'
+            ) {
+                // Infrastructure failures from this point must reach the outer
+                // fail-closed handler; they are not malformed-token failures.
+                await authService.revokeAccessToken(accessToken);
+                if (decoded.type === 'user') {
+                    invalidateUserCache(decoded.userId);
+                    disconnectPersonnelSockets(
+                        decoded.companyId,
+                        [decoded.userId],
+                        'session-logged-out',
+                    );
+                }
             }
         }
 
         clearAuthCookies(res);
         res.json({ success: true, message: 'Logged out successfully' });
-    } catch {
-        clearAuthCookies(res);
-        res.json({ success: true, message: 'Logged out' });
+    } catch (error) {
+        logger.warn('Logout denied because durable credential revocation is unavailable', {
+            requestId: req.requestId,
+            code: error instanceof RevocationStoreUnavailableError
+                ? error.code
+                : 'CREDENTIAL_REVOCATION_FAILED',
+            errorName: error instanceof Error ? error.name : 'UnknownError',
+        });
+        res.status(503).json({
+            error: {
+                code: 'AUTHORIZATION_UNAVAILABLE',
+                message: 'Authentication is temporarily unavailable',
+            },
+        });
     }
 });
 

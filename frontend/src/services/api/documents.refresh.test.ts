@@ -57,7 +57,6 @@ describe('expired-session download preflight', () => {
                     success: true,
                     data: {
                         accessToken: 'fresh-access-token',
-                        refreshToken: 'fresh-refresh-token',
                     },
                 });
             }

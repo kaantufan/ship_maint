@@ -58,7 +58,8 @@ async function withCurrentSubmissionTransaction(
 }
 
 function finalOperationCount(draft: WorkExecutionDraft): number {
-  return 3
+  return 2
+    + (draft.meter ? 1 : 0)
     + (draft.captureTimeEntry && draft.elapsedSeconds > 0 ? 1 : 0)
     + (draft.comment.trim() ? 1 : 0)
     + (draft.inventoryConsumptions.length > 0 ? 1 : 0);
@@ -325,14 +326,16 @@ export async function sealQueuedWorkForSync(
       }));
   } else {
     let nextId = 0;
-    const measurement = {
-      ...operation(() => currentOperationIds[nextId++]!, now, prepared, 'MEASUREMENT_APPEND', 'Part', {
-        reading: Number(draft.meter.value.replace(',', '.')),
-        expectedVersion: draft.meter.expectedVersion,
-      }, []),
-      entityId: draft.meter.partId,
-    };
-    const appendOnly: OperationDraft[] = [measurement];
+    const appendOnly: OperationDraft[] = [];
+    if (draft.meter) {
+      appendOnly.push({
+        ...operation(() => currentOperationIds[nextId++]!, now, prepared, 'MEASUREMENT_APPEND', 'Part', {
+          reading: Number(draft.meter.value.replace(',', '.')),
+          expectedVersion: draft.meter.expectedVersion,
+        }, []),
+        entityId: draft.meter.partId,
+      });
+    }
     if (draft.captureTimeEntry && draft.elapsedSeconds > 0) {
       const end = new Date(now);
       const start = new Date(end.getTime() - (draft.elapsedSeconds * 1_000));

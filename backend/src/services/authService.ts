@@ -137,20 +137,23 @@ export class AuthService {
      * Mark a specific access token as revoked until it naturally expires.
      * Safe to call on already-expired tokens (no-op).
      */
-    revokeAccessToken(token: string): void {
+    async revokeAccessToken(token: string): Promise<void> {
+        let decoded: { exp?: number } | null;
         try {
-            const decoded = jwt.decode(token) as { exp?: number } | null;
-            if (!decoded?.exp) return;
-            const expiresAtMs = decoded.exp * 1000;
-            if (expiresAtMs <= Date.now()) return; // already expired, no need
-            const key = this.hashToken(token);
-            this.revokedAccessTokens.set(key, expiresAtMs);
-            // #13 — propagate the revocation to all instances via Redis (best-effort;
-            // TTL = remaining token lifetime so the key self-expires).
-            void redisSetRevokedToken(key, expiresAtMs - Date.now());
+            decoded = jwt.decode(token) as { exp?: number } | null;
         } catch {
             // ignore malformed tokens — they will fail jwt.verify anyway
+            return;
         }
+        if (!decoded?.exp) return;
+        const expiresAtMs = decoded.exp * 1000;
+        if (expiresAtMs <= Date.now()) return; // already expired, no need
+        const key = this.hashToken(token);
+        this.revokedAccessTokens.set(key, expiresAtMs);
+        // Logout is not acknowledged until the cross-instance decision is
+        // durably stored. The local entry remains fail-closed if Redis rejects
+        // the write, while the route returns a retryable 503 to the caller.
+        await redisSetRevokedToken(key, expiresAtMs - Date.now());
     }
 
     /**

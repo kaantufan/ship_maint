@@ -7,6 +7,7 @@ const runtimeMocks = vi.hoisted(() => ({
     updateMany: vi.fn(),
     getTenantPrisma: vi.fn(),
     cleanupExpired: vi.fn(),
+    isProviderAvailable: vi.fn(() => true),
     companyFindMany: vi.fn(),
 }));
 
@@ -14,7 +15,10 @@ vi.mock('../services/mobileSyncProcessor', () => ({
     mobileSyncProcessor: { processBatch: runtimeMocks.processBatch },
 }));
 vi.mock('../services/mobileAttachmentService', () => ({
-    mobileAttachmentService: { cleanupExpired: runtimeMocks.cleanupExpired },
+    mobileAttachmentService: {
+        cleanupExpired: runtimeMocks.cleanupExpired,
+        isProviderAvailable: runtimeMocks.isProviderAvailable,
+    },
 }));
 vi.mock('../config/tenantPrisma', () => ({
     getTenantPrisma: runtimeMocks.getTenantPrisma,

@@ -27,7 +27,7 @@ services:
       - -c
       - archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f
       - -c
-      - archive_timeout=300s
+      - archive_timeout=3600s
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-neryth}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}

@@ -40,6 +40,10 @@ const candidateDuration = new Trend('candidate_duration', true);
 const candidate429s = new Counter('candidate_429s');
 const tenantAttempts = new Counter('tenant_probe_attempts');
 const tenantFailures = new Counter('tenant_probe_failures');
+const tenantDeleteAttempts = new Counter('tenant_delete_probe_attempts');
+const tenantDeleteFailures = new Counter('tenant_delete_probe_failures');
+const authorizedTenantDeleteAttempts = new Counter('authorized_tenant_delete_probe_attempts');
+const authorizedTenantDeleteFailures = new Counter('authorized_tenant_delete_probe_failures');
 const facilityAttempts = new Counter('facility_probe_attempts');
 const facilityFailures = new Counter('facility_probe_failures');
 const rbacAttempts = new Counter('rbac_probe_attempts');
@@ -85,6 +89,10 @@ export const options = {
     candidate_429s: ['count==0'],
     tenant_probe_attempts: ['count==1'],
     tenant_probe_failures: ['count==0'],
+    tenant_delete_probe_attempts: ['count==1'],
+    tenant_delete_probe_failures: ['count==0'],
+    authorized_tenant_delete_probe_attempts: ['count==1'],
+    authorized_tenant_delete_probe_failures: ['count==0'],
     facility_probe_attempts: ['count==1'],
     facility_probe_failures: ['count==0'],
     rbac_probe_attempts: ['count==1'],
@@ -95,11 +103,13 @@ export const options = {
   userAgent: 'neryth-server-switch-candidate-gate/1.0',
 };
 
-function requestHeaders(token) {
-  return {
+function requestHeaders(token, facilityId) {
+  const headers = {
     Accept: 'application/json',
     Authorization: 'Bearer ' + token,
   };
+  if (facilityId) headers['X-Facility-ID'] = facilityId;
+  return headers;
 }
 
 function endpointFor(virtualUserIndex, iteration) {
@@ -143,6 +153,16 @@ function negativeGet(path, token, expectedStatus, attempts, failures, label) {
   check(response, { [label + ' is denied with exact status']: () => denied }, { phase: 'hostile', probe: label });
 }
 
+function negativeDelete(path, token, expectedStatus, attempts, failures, label, facilityId) {
+  attempts.add(1);
+  const response = http.del(manifest.target.origin + path, null, {
+    headers: requestHeaders(token, facilityId), redirects: 0, timeout: '5s', tags: { phase: 'hostile', probe: label },
+  });
+  const denied = response.status === expectedStatus;
+  failures.add(denied ? 0 : 1);
+  check(response, { [label + ' is denied with exact status']: () => denied }, { phase: 'hostile', probe: label });
+}
+
 export function hostileProbes() {
   negativeGet(
     '/api/v1/work-orders/' + encodeURIComponent(manifest.hostile.tenant.foreignWorkOrderId),
@@ -151,6 +171,23 @@ export function hostileProbes() {
     tenantAttempts,
     tenantFailures,
     'tenant isolation',
+  );
+  negativeDelete(
+    '/api/v1/work-orders/' + encodeURIComponent(manifest.hostile.tenant.foreignWorkOrderId),
+    manifest.hostile.tenant.technicianAccessToken,
+    403,
+    tenantDeleteAttempts,
+    tenantDeleteFailures,
+    'foreign tenant delete',
+  );
+  negativeDelete(
+    '/api/v1/work-orders/' + encodeURIComponent(manifest.hostile.tenant.foreignWorkOrderId),
+    manifest.hostile.tenant.deleteAuthorizedAccessToken,
+    404,
+    authorizedTenantDeleteAttempts,
+    authorizedTenantDeleteFailures,
+    'delete-authorized foreign tenant mutation',
+    manifest.hostile.tenant.authorizedFacilityId,
   );
   negativeGet(
     '/api/v1/work-orders/' + encodeURIComponent(manifest.hostile.facility.foreignWorkOrderId),
@@ -200,10 +237,19 @@ export function handleSummary(data) {
     hostile: {
       tenantAttempts: metric(data, 'tenant_probe_attempts', 'count'),
       tenantFailures: metric(data, 'tenant_probe_failures', 'count'),
+      tenantDeleteAttempts: metric(data, 'tenant_delete_probe_attempts', 'count'),
+      tenantDeleteFailures: metric(data, 'tenant_delete_probe_failures', 'count'),
+      authorizedTenantDeleteAttempts: metric(data, 'authorized_tenant_delete_probe_attempts', 'count'),
+      authorizedTenantDeleteFailures: metric(data, 'authorized_tenant_delete_probe_failures', 'count'),
       facilityAttempts: metric(data, 'facility_probe_attempts', 'count'),
       facilityFailures: metric(data, 'facility_probe_failures', 'count'),
       rbacAttempts: metric(data, 'rbac_probe_attempts', 'count'),
       rbacFailures: metric(data, 'rbac_probe_failures', 'count'),
+    },
+    evidence: {
+      requestSha256: manifest.evidence.requestSha256,
+      fixtureRunNonce: manifest.evidence.fixtureRunNonce,
+      fixtureStateDigest: manifest.evidence.fixtureStateDigest,
     },
   };
   return {

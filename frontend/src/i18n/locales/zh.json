@@ -202,6 +202,7 @@
   "auth": {
     "login": "登录",
     "logout": "退出登录",
+    "logoutUnconfirmed": "无法确认退出登录。请重试。",
     "email": "电子邮件",
     "password": "密码",
     "forgotPassword": "忘记密码？",

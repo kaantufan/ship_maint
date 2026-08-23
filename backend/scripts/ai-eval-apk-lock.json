@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "scope": "neryth-ai-eval-apk-lock-v1",
+  "alpineBranch": "v3.21",
+  "architecture": "aarch64",
+  "packages": [
+    {
+      "name": "ca-certificates",
+      "version": "20260413-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.21/main/aarch64/ca-certificates-20260413-r0.apk",
+      "sha256": "adf2de85143fefceaf3ddca14afecfcd60ffb472ea821c7f31205f2fd648abde"
+    },
+    {
+      "name": "ca-certificates-bundle",
+      "version": "20260413-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.21/main/aarch64/ca-certificates-bundle-20260413-r0.apk",
+      "sha256": "a32594a90a2667703eec3e11162c2945d4cd89c9aff7bb556240bfd9be5cd6b2"
+    },
+    {
+      "name": "libcrypto3",
+      "version": "3.3.7-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.21/main/aarch64/libcrypto3-3.3.7-r0.apk",
+      "sha256": "8bbd804ffb897d88abb6b10d7d5fd479aadd6f85f2735242fdbb45a687587ca2"
+    },
+    {
+      "name": "libssl3",
+      "version": "3.3.7-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.21/main/aarch64/libssl3-3.3.7-r0.apk",
+      "sha256": "1c4cc0696d60a7b2bb5f71a296c6ecb3a2927b5057acecdfb2395cca873b5e62"
+    },
+    {
+      "name": "openssl",
+      "version": "3.3.7-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.21/main/aarch64/openssl-3.3.7-r0.apk",
+      "sha256": "0ea9dbe9c446eb6433745bc3866845524509c7932cd06dd81682394a74dc9199"
+    },
+    {
+      "name": "openssh-keygen",
+      "version": "9.9_p2-r0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.21/main/aarch64/openssh-keygen-9.9_p2-r0.apk",
+      "sha256": "b6045a7332f3a915627492eceed314a9592a56742234804fecc28de15943142e"
+    }
+  ]
+}

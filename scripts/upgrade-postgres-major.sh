@@ -49,6 +49,8 @@ done
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+# shellcheck source=scripts/lib/backup-manifest.sh
+source "${SCRIPT_DIR}/lib/backup-manifest.sh"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
 COMPOSE_PROJECT_NAME="$(basename "$PROJECT_DIR" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_-]//g')"
 STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
@@ -234,9 +236,16 @@ validate_recent_backup() {
     jq -e --arg sha "$SOURCE_SHA" '
       .version == 2 and .kind == "predeploy" and .source_sha == $sha
       and .offsite_committed == true and .offsite_provider == "owner-mac-encrypted-pull"
+      and .owner_mac_recovery_ack.version == 1
+      and .owner_mac_recovery_ack.identity == "neryth-owner-mac-backup"
+      and .owner_mac_recovery_ack.namespace == "neryth-owner-mac-recovery-ack-v1"
       and (.set_id | test("^predeploy_[0-9]{8}_[0-9]{6}$"))
       and (.manifest_sha256 | test("^[a-f0-9]{64}$"))
       and (.completed_epoch | type == "number" and floor == .)' "$marker" >/dev/null || return 1
+    verify_owner_mac_recovery_evidence latest >/dev/null || {
+        echo "Owner-Mac predeploy marker lacks a valid signed acknowledgement." >&2
+        return 1
+    }
     completed="$(jq -er '.completed_epoch' "$marker")"; now="$(date -u +%s)"; age=$((now - completed))
     [ "$age" -ge 0 ] && [ "$age" -le 1800 ] || { echo "Owner-Mac predeploy backup is older than 30 minutes." >&2; return 1; }
     manifest="${PROJECT_DIR}/backups/backup_$(jq -er '.set_id' "$marker").manifest.json"

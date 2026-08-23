@@ -622,6 +622,10 @@ const startServer = async () => {
 
         // Check Redis availability before initializing BullMQ
         const redisOk = await checkRedisAvailability();
+        // Revocation authority owns its reconnect lifecycle and must be created
+        // even when Redis is unavailable during this one-time startup probe.
+        // Authentication/readiness remain fail-closed until it becomes ready.
+        await initCacheInvalidator();
         if (redisOk) {
             initializeRedisConnection();
             if (writesEnabled) {
@@ -632,13 +636,9 @@ const startServer = async () => {
                     logger.info('BullMQ job consumers delegated to the dedicated worker service');
                 }
             }
-            // R3 hardening (V7.2): initialize Redis pub/sub for cross-instance
-            // user-cache invalidation. Failure is non-fatal — falls back to local
-            // invalidation with 10-second TTL.
-            await initCacheInvalidator();
             logger.info('Redis + BullMQ queues + cache invalidator initialized');
         } else {
-            logger.warn('Redis is not running — async job processing (email, PDF, predictions, documents) is disabled. Core API will still function normally.');
+            logger.warn('Redis is not running — async jobs are disabled and authenticated request readiness is degraded until revocation authority recovers.');
         }
 
         // Defer maintenance checks — run 30 seconds after startup so the server

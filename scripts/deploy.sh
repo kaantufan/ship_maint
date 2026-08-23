@@ -115,6 +115,8 @@ MANIFEST_RUNNING_RELEASE_SHA=""
 CLOUDFLARE_AUTH_FILE=""
 LOCAL_STORAGE_AUTHORITY_STAGING=""
 LOCAL_STORAGE_IDENTITY_STAGING=""
+DEPLOY_MONITOR_TIMEOUT_SECONDS=120
+DEPLOY_HEALTH_TOTAL_TIMEOUT_SECONDS=180
 
 cleanup_rollback_compose_override() {
     if [ -n "$ROLLBACK_COMPOSE_OVERRIDE_STAGING" ]; then
@@ -211,6 +213,7 @@ load_env_file_safely() {
             DEPLOY_APPROVAL_PATH|DEPLOY_EVIDENCE_PATH|DEPLOY_IMAGE_MANIFEST_PATH|NERYTH_APPROVAL_PATH|NERYTH_EVIDENCE_INDEX|NERYTH_IMAGE_MANIFEST_PATH|\
             APP_REPLACEMENT_ATTEMPTED|MAINTENANCE_MODE|MIGRATION_STARTED|OLD_WRITERS_STOPPED|DEPLOY_COMMITTED|\
             RUNNING_RELEASE_SHA|PUBLIC_APP_URL|MIGRATION_DATABASE_URL|MIN_FREE_DISK_GB|AVAILABLE_KB|REQUIRED_KB|\
+            DEPLOY_MONITOR_TIMEOUT_SECONDS|DEPLOY_HEALTH_TOTAL_TIMEOUT_SECONDS|\
             OLD_*|NEW_*|BACKEND_IMAGE_*|BACKEND_ROLLBACK_*|WORKER_IMAGE_*|WORKER_ROLLBACK_*|\
             FRONTEND_IMAGE_*|FRONTEND_ROLLBACK_*|EMAIL_MIGRATION_*|ROLLBACK_*|RECOVERY_*|\
             RELEASE_IMAGE_DIGESTS_*|MANIFEST_RUNNING_RELEASE_SHA|APPROVAL_RECEIPT_*|APPROVED_IMAGE_MANIFEST_SHA256|USE_PREPARED_IMAGES|PREPARED_*|COMPOSE_*|DOCKER_*)
@@ -348,9 +351,25 @@ sha256_file() {
     fi
 }
 
+verify_owner_mac_recovery_evidence() {
+    local marker_kind="${1:-}" command node_bin=/usr/bin/node
+    [ "$#" -eq 1 ] || return 2
+    case "$marker_kind" in
+        latest) command=verify-latest-committed ;;
+        durable) command=verify-durable-committed ;;
+        *) echo "Owner-Mac recovery evidence selection is invalid." >&2; return 2 ;;
+    esac
+    [ -f "$node_bin" ] && [ ! -L "$node_bin" ] && [ -x "$node_bin" ] || {
+        echo "A trusted absolute Node.js runtime is required for owner-Mac recovery verification." >&2
+        return 1
+    }
+    /usr/bin/env -i HOME="$HOME" NERYTH_STATE_DIR="$STATE_DIR" PATH=/usr/bin:/bin \
+        "$node_bin" "${SCRIPT_DIR}/lib/owner-mac-recovery-contract.cjs" "$command"
+}
+
 verify_recent_skipped_predeploy_backup() {
     local marker_path="${STATE_DIR}/last-backup.json"
-    local set_id manifest_sha source_sha completed_epoch now_epoch age manifest_path
+    local set_id manifest_sha source_sha completed_epoch now_epoch age manifest_path offsite_provider
     local expected_source_sha="$RUNNING_RELEASE_SHA"
 
     if [ -L "$marker_path" ] || [ ! -s "$marker_path" ]; then
@@ -363,7 +382,11 @@ verify_recent_skipped_predeploy_backup() {
           and .kind == "predeploy"
           and .source_sha == $sourceSha
           and .offsite_committed == true
-          and (.offsite_provider == "b2" or .offsite_provider == "owner-mac-encrypted-pull")' \
+          and (.offsite_provider == "b2" or (
+            .offsite_provider == "owner-mac-encrypted-pull"
+            and .owner_mac_recovery_ack.version == 1
+            and .owner_mac_recovery_ack.identity == "neryth-owner-mac-backup"
+            and .owner_mac_recovery_ack.namespace == "neryth-owner-mac-recovery-ack-v1"))' \
         "$marker_path" >/dev/null; then
         echo "❌ --skip-backup evidence is not an exact off-site predeploy set for the running SHA." >&2
         return 1
@@ -371,6 +394,7 @@ verify_recent_skipped_predeploy_backup() {
     set_id=$(jq -er '.set_id | select(type == "string")' "$marker_path")
     manifest_sha=$(jq -er '.manifest_sha256 | select(type == "string")' "$marker_path")
     source_sha=$(jq -er '.source_sha | select(type == "string")' "$marker_path")
+    offsite_provider=$(jq -er '.offsite_provider | select(type == "string")' "$marker_path")
     completed_epoch=$(jq -er '.completed_epoch | select(type == "number" and floor == .)' "$marker_path")
     [[ "$set_id" =~ ^predeploy_[0-9]{8}_[0-9]{6}$ ]] || return 1
     [[ "$manifest_sha" =~ ^[0-9a-f]{64}$ ]] || return 1
@@ -386,6 +410,12 @@ verify_recent_skipped_predeploy_backup() {
         || [ "$(sha256_file "$manifest_path")" != "$manifest_sha" ]; then
         echo "❌ --skip-backup manifest bytes do not match the freshness evidence." >&2
         return 1
+    fi
+    if [ "$offsite_provider" = owner-mac-encrypted-pull ]; then
+        verify_owner_mac_recovery_evidence latest >/dev/null || {
+            echo "❌ Owner-Mac predeploy evidence is not backed by the exact signed acknowledgement." >&2
+            return 1
+        }
     fi
     echo "✅ Fresh exact-SHA off-site predeploy backup evidence verified."
 }
@@ -404,10 +434,13 @@ await_owner_mac_predeploy_acknowledgement() {
                   and .kind == "predeploy"
                   and .source_sha == $sourceSha
                   and .offsite_committed == true
-                  and .offsite_provider == "owner-mac-encrypted-pull"' \
+                  and .offsite_provider == "owner-mac-encrypted-pull"
+                  and .owner_mac_recovery_ack.version == 1
+                  and .owner_mac_recovery_ack.identity == "neryth-owner-mac-backup"
+                  and .owner_mac_recovery_ack.namespace == "neryth-owner-mac-recovery-ack-v1"' \
                 "$marker_path" >/dev/null 2>&1; then
-            verify_recent_skipped_predeploy_backup
-            return
+            verify_recent_skipped_predeploy_backup || return 1
+            return 0
         fi
         sleep 5
     done
@@ -907,7 +940,7 @@ validate_postgres_wal_archive_compose_contract() {
       (.services.db.command | index(
         "archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f"
       )) != null and
-      (.services.db.command | index("archive_timeout=300s")) != null and
+      (.services.db.command | index("archive_timeout=3600s")) != null and
       (wal_mount("db") | length) == 1 and
       (wal_mount("wal-archive-init") | length) == 1 and
       (wal_mount("db")[0].source == wal_mount("wal-archive-init")[0].source) and
@@ -939,7 +972,7 @@ SELECT
   (SELECT setting FROM pg_settings WHERE name = 'archive_timeout');
 SQL
 )" || return 1
-    [ "$settings" = 't|on|test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f|300' ] || {
+    [ "$settings" = 't|on|test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f|3600' ] || {
         echo "❌ Live PostgreSQL WAL archive settings do not match the PG16 release contract."
         return 1
     }
@@ -1557,6 +1590,12 @@ verify_image_ref_id() {
     [ "$actual_id" = "$expected_id" ]
 }
 
+run_monitor_bounded() {
+    local timeout_seconds="${1:-$DEPLOY_MONITOR_TIMEOUT_SECONDS}"
+    bash "${SCRIPT_DIR}/lib/run-bounded-command.sh" \
+        "$timeout_seconds" "${SCRIPT_DIR}/monitor.sh"
+}
+
 prepare_rollback_compose_override() {
     ROLLBACK_COMPOSE_OVERRIDE="${STATE_DIR}/rollback-compose-${ROLLBACK_TAG_SHA}-$$.json"
     ROLLBACK_COMPOSE_OVERRIDE_STAGING="${ROLLBACK_COMPOSE_OVERRIDE}.tmp"
@@ -1592,9 +1631,22 @@ wait_for_health() {
     local expected_backend_image_id="${7:-}"
     local expected_worker_image_id="${8:-}"
     local expected_frontend_image_id="${9:-}"
-    local attempt
+    local attempt now_epoch remaining_seconds monitor_timeout_seconds
+    local health_deadline_epoch
+
+    health_deadline_epoch=$(($(date -u +%s) + DEPLOY_HEALTH_TOTAL_TIMEOUT_SECONDS))
 
     for attempt in $(seq 1 "$attempts"); do
+        now_epoch=$(date -u +%s)
+        remaining_seconds=$((health_deadline_epoch - now_epoch))
+        if [ "$remaining_seconds" -le 0 ]; then
+            echo "   ${label} health deadline exhausted."
+            return 1
+        fi
+        monitor_timeout_seconds="$DEPLOY_MONITOR_TIMEOUT_SECONDS"
+        if [ "$remaining_seconds" -lt "$monitor_timeout_seconds" ]; then
+            monitor_timeout_seconds="$remaining_seconds"
+        fi
         if CHECK_SERVICE_WORKER="$check_service_worker" \
             CHECK_LANDING="$check_landing" \
             CHECK_RELEASE_IDENTITY="$check_release_identity" \
@@ -1602,11 +1654,18 @@ wait_for_health() {
             MONITOR_EXPECTED_BACKEND_IMAGE_ID="$expected_backend_image_id" \
             MONITOR_EXPECTED_WORKER_IMAGE_ID="$expected_worker_image_id" \
             MONITOR_EXPECTED_FRONTEND_IMAGE_ID="$expected_frontend_image_id" \
-            "${SCRIPT_DIR}/monitor.sh"; then
+            run_monitor_bounded "$monitor_timeout_seconds"; then
             return 0
         fi
         echo "   ${label} not healthy yet (${attempt}/${attempts})..."
-        sleep 5
+        now_epoch=$(date -u +%s)
+        remaining_seconds=$((health_deadline_epoch - now_epoch))
+        [ "$remaining_seconds" -gt 0 ] || return 1
+        if [ "$remaining_seconds" -lt 5 ]; then
+            sleep "$remaining_seconds"
+        else
+            sleep 5
+        fi
     done
     return 1
 }
@@ -1766,6 +1825,7 @@ reconcile_cron() {
         neryth-monitor.timer
         neryth-wal-archive.timer
         neryth-backup.timer
+        neryth-pitr-local.timer
         neryth-pitr-base.timer
     )
 
@@ -1807,7 +1867,7 @@ reconcile_cron() {
                 done
             fi
             updated_crontab="$(awk '
-                /\/(neryth[^[:space:]]*|ship_maint)\/scripts\/(backup|monitor)\.sh([[:space:]]|$)/ { next }
+                /\/(neryth[^[:space:]]*|ship_maint)\/scripts\/(backup|monitor|wal-archive|pitr-local-rotate|pitr-base-backup)\.sh([[:space:]]|$)/ { next }
                 { print }
             ' <<<"$updated_crontab")"
             if [ "$updated_crontab" != "$current_crontab" ]; then
@@ -1818,7 +1878,7 @@ reconcile_cron() {
             ;;
         legacy-cron)
             if command -v systemctl >/dev/null 2>&1; then
-                for timer in neryth-monitor.timer neryth-backup.timer; do
+                for timer in "${systemd_timers[@]}"; do
                     if systemctl is-enabled --quiet "$timer" 2>/dev/null || systemctl is-active --quiet "$timer" 2>/dev/null; then
                         echo "❌ Refusing mixed schedule ownership: ${timer} conflicts with legacy cron."
                         return 1
@@ -2035,7 +2095,7 @@ resume_forward_deployment() {
     write_deployed_marker "$EXPECTED_SHA"
     DEPLOY_COMMITTED=true
     finalize_release_image_manifest
-    if ! "${SCRIPT_DIR}/monitor.sh"; then
+    if ! run_monitor_bounded; then
         echo "❌ Forward-recovery marker is committed, but the post-commit production monitor failed."
         false
     fi
@@ -2737,7 +2797,7 @@ write_deployed_marker "$NEW_SHA"
 DEPLOY_COMMITTED=true
 finalize_release_image_manifest
 if [ "$BOOTSTRAP_EMPTY_HOST" = false ]; then
-    if ! "${SCRIPT_DIR}/monitor.sh"; then
+    if ! run_monitor_bounded; then
         echo "❌ Release marker is committed, but the post-commit production monitor failed."
         false
     fi

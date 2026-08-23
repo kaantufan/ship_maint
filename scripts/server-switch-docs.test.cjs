@@ -59,6 +59,17 @@ test('operator runbook uses implemented commands and explicit external approval 
   assert.doesNotMatch(runbook, /--state-dir \/var\/lib\/neryth/);
 });
 
+test('owner-Mac policy names the WAL and PITR external source gap without implying B2-free PITR', () => {
+  for (const required of [
+    'NEEDS_CONTEXT — owner-Mac WAL + PITR',
+    'external/source gap',
+    'PITR provider backup is disabled unless BACKUP_OFFSITE_MODE=b2',
+    'logical backup is not WAL/PITR recovery',
+    'owner-Mac cutover is NO-GO',
+  ]) assert.match(runbook, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
+  assert.doesNotMatch(runbook, /Local backup\/PITR onayı sonrası ilk setler \(B2\/başka provider çağrısı yok\)/i);
+});
+
 test('local Markdown and HTML links resolve inside the repository', () => {
   const sources = [
     [markdownPath, markdown],

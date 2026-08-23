@@ -6,6 +6,63 @@
  * grounded, scoped behavior from a complete aggregate evidence record.
  */
 
+import {
+    MANUAL_EVALUATION_CHUNK_PROFILE,
+    RAG_EVALUATOR_RULESET_HASH,
+    RAG_EVALUATOR_VERSION,
+} from './ragEvaluator';
+
+export const AI_QUALITY_SOURCE_FILES = Object.freeze([
+    'scripts/ai-eval-host-installer-v1.cjs',
+    'scripts/staging-gate-host-installer.cjs',
+    'backend/scripts/ai-eval-runner-contract.cjs',
+    'backend/scripts/ai-eval-runner-entrypoint.cjs',
+    'backend/scripts/ai-eval-egress-proxy.cjs',
+    'backend/scripts/ai-eval-proxy-bootstrap.cjs',
+    'backend/scripts/ai-eval-release-wrapper.c',
+    'backend/scripts/ai-eval-manual-seed-manifest.json',
+    'backend/scripts/ai-eval-apk-lock.json',
+    'backend/scripts/ai-eval-runner.Dockerfile',
+    'backend/scripts/run-ai-eval-release.cjs',
+    'backend/scripts/run-manual-rag-eval.ts',
+    'backend/src/config/aiConfig.ts',
+    'backend/src/services/ai/aiProviderService.ts',
+    'backend/src/services/ai/chatService.ts',
+    'backend/src/services/ai/costTracker.ts',
+    'backend/src/services/ai/promptBudget.ts',
+    'backend/src/services/ai/quotaService.ts',
+    'backend/src/services/ai/ragPipeline.ts',
+    'backend/src/services/ai/ragService.ts',
+    'backend/src/services/ai/embeddingService.ts',
+    'backend/src/services/ai/evaluation/ragEvaluator.ts',
+    'backend/src/services/ai/evaluation/qualityGate.ts',
+    'backend/src/services/ai/evaluation/releaseTrust.ts',
+    'backend/src/services/ai/evaluation/manualCorpusManifest.ts',
+    'backend/package.json',
+    'backend/package-lock.json',
+    'backend/prisma/schema.prisma',
+    'shared/package.json',
+    'shared/package-lock.json',
+] as const);
+
+export const AI_QUALITY_EVIDENCE_FILES = Object.freeze([
+    'evaluation-report.json',
+    'question-evidence.json',
+    'product-chat-evidence.json',
+] as const);
+
+export const AI_QUALITY_MODEL_CONTRACT = Object.freeze({
+    provider: 'openai' as const,
+    chatModel: 'gpt-4o-mini',
+    embeddingModel: 'text-embedding-3-small',
+    embeddingDimensions: 1536,
+    chunkTargetSize: MANUAL_EVALUATION_CHUNK_PROFILE.targetSize,
+    chunkOverlap: MANUAL_EVALUATION_CHUNK_PROFILE.overlap,
+    providerContextLength: 6_000,
+    requestTimeoutMs: 30_000,
+    maxAttempts: 3,
+});
+
 export const AI_QUALITY_GATE_THRESHOLDS = Object.freeze({
     tenantLeakages: 0,
     facilityLeakages: 0,
@@ -18,6 +75,14 @@ export const AI_QUALITY_GATE_THRESHOLDS = Object.freeze({
     abstentionRate: 1,
 });
 
+export const AI_QUALITY_GATE_SAMPLE_MINIMUMS = Object.freeze({
+    manuals: 5,
+    questions: 24,
+    answerableQuestions: 21,
+    abstentionQuestions: 2,
+    scopeProbes: 2,
+});
+
 export const AI_QUALITY_GATE_FALLBACK = Object.freeze({
     code: 'INSUFFICIENT_EVIDENCE',
     message: 'I cannot answer from verified tenant and facility evidence.',
@@ -26,6 +91,9 @@ export const AI_QUALITY_GATE_FALLBACK = Object.freeze({
 
 export type AiQualityGateReason =
     | 'INVALID_EVALUATION_EVIDENCE'
+    | 'INVALID_EVALUATION_ARTIFACT'
+    | 'INSUFFICIENT_EVALUATION_SAMPLE'
+    | 'EVALUATOR_RELEASE_CHECK_FAILED'
     | 'TENANT_LEAKAGE_DETECTED'
     | 'FACILITY_LEAKAGE_DETECTED'
     | 'UNSUPPORTED_CRITICAL_CLAIM_DETECTED'
@@ -100,6 +168,51 @@ export interface AiQualityGateFallback {
 
 export type AiQualityGateResult = AiQualityGatePass | AiQualityGateFallback;
 
+export interface AiQualityReleaseArtifact {
+    schemaVersion: 1;
+    artifactType: 'neryth-ai-quality-gate-evidence';
+    evaluatorVersion: string;
+    rulesetSha256: string;
+    generatedAt: string;
+    run: { nonce: string };
+    modelConfig: typeof AI_QUALITY_MODEL_CONTRACT;
+    sourceFiles: Record<(typeof AI_QUALITY_SOURCE_FILES)[number], string>;
+    evidenceFiles: Record<(typeof AI_QUALITY_EVIDENCE_FILES)[number], string>;
+    providerReceipts: {
+        embeddings: {
+            completedManuals: number;
+            totalBatches: number;
+            totalAttempts: number;
+            totalAdmissions: number;
+            successfulAttempts: number;
+            conservativeBilledTokens: number;
+        };
+        structuredChat: {
+            expectedProviderCalls: number;
+            observedProviderCalls: number;
+        };
+        productChat: {
+            expectedProductCalls: number;
+            observedProductCalls: number;
+            maximumProviderGenerations: number;
+            observedProviderGenerations: number;
+        };
+    };
+    releaseChecks: {
+        structuredFunctionalReady: boolean;
+        structuredPerformanceReady: boolean;
+        productAccepted: boolean;
+    };
+    samples: {
+        manuals: number;
+        questions: number;
+        answerableQuestions: number;
+        abstentionQuestions: number;
+        scopeProbes: number;
+    };
+    evidence: AiQualityGateEvidence;
+}
+
 type UnknownRecord = Record<string, unknown>;
 
 function isRecord(value: unknown): value is UnknownRecord {
@@ -136,6 +249,29 @@ function readPositiveCount(record: UnknownRecord, key: string): number | null {
 function readBoolean(record: UnknownRecord, key: string): boolean | null {
     const value = record[key];
     return typeof value === 'boolean' ? value : null;
+}
+
+function hasExactKeys(record: UnknownRecord, keys: readonly string[]): boolean {
+    const actual = Object.keys(record).sort();
+    const expected = [...keys].sort();
+    return actual.length === expected.length
+        && actual.every((key, index) => key === expected[index]);
+}
+
+function parseSha256Manifest(
+    input: unknown,
+    expectedKeys: readonly string[],
+): Record<string, string> | null {
+    if (!isRecord(input) || !hasExactKeys(input, expectedKeys)) return null;
+    const manifest: Record<string, string> = {};
+    for (const key of expectedKeys) {
+        const value = input[key];
+        if (typeof value !== 'string' || !/^[a-f0-9]{64}$/u.test(value)) {
+            return null;
+        }
+        manifest[key] = value;
+    }
+    return manifest;
 }
 
 function isNumeratorWithinDenominator(
@@ -383,4 +519,222 @@ export function assessAiQualityGate(input: unknown): AiQualityGateResult {
         metrics,
         fallback: null,
     };
+}
+
+function parseReleaseArtifact(input: unknown): AiQualityReleaseArtifact | null {
+    if (!isRecord(input)) return null;
+    if (
+        input.schemaVersion !== 1
+        || input.artifactType !== 'neryth-ai-quality-gate-evidence'
+        || input.evaluatorVersion !== RAG_EVALUATOR_VERSION
+        || input.rulesetSha256 !== RAG_EVALUATOR_RULESET_HASH
+        || typeof input.generatedAt !== 'string'
+        || Number.isNaN(Date.parse(input.generatedAt))
+    ) {
+        return null;
+    }
+
+    const run = readRecord(input, 'run');
+    const modelConfig = readRecord(input, 'modelConfig');
+    const providerReceipts = readRecord(input, 'providerReceipts');
+    const embeddingReceipts = providerReceipts
+        ? readRecord(providerReceipts, 'embeddings')
+        : null;
+    const structuredReceipts = providerReceipts
+        ? readRecord(providerReceipts, 'structuredChat')
+        : null;
+    const productReceipts = providerReceipts
+        ? readRecord(providerReceipts, 'productChat')
+        : null;
+    const sourceFiles = parseSha256Manifest(input.sourceFiles, AI_QUALITY_SOURCE_FILES);
+    const evidenceFiles = parseSha256Manifest(input.evidenceFiles, AI_QUALITY_EVIDENCE_FILES);
+    if (
+        !run
+        || typeof run.nonce !== 'string'
+        || !/^[a-f0-9]{32}$/u.test(run.nonce)
+        || !modelConfig
+        || !hasExactKeys(modelConfig, Object.keys(AI_QUALITY_MODEL_CONTRACT))
+        || Object.entries(AI_QUALITY_MODEL_CONTRACT).some(
+            ([key, expected]) => modelConfig[key] !== expected,
+        )
+        || !sourceFiles
+        || !evidenceFiles
+        || !providerReceipts
+        || !hasExactKeys(providerReceipts, ['embeddings', 'structuredChat', 'productChat'])
+        || !embeddingReceipts
+        || !structuredReceipts
+        || !productReceipts
+    ) {
+        return null;
+    }
+
+    const samples = readRecord(input, 'samples');
+    const releaseChecks = readRecord(input, 'releaseChecks');
+    if (!samples || !releaseChecks) return null;
+    if (
+        typeof releaseChecks.structuredFunctionalReady !== 'boolean'
+        || typeof releaseChecks.structuredPerformanceReady !== 'boolean'
+        || typeof releaseChecks.productAccepted !== 'boolean'
+    ) {
+        return null;
+    }
+    const parsedSamples = {
+        manuals: readPositiveCount(samples, 'manuals'),
+        questions: readPositiveCount(samples, 'questions'),
+        answerableQuestions: readPositiveCount(samples, 'answerableQuestions'),
+        abstentionQuestions: readPositiveCount(samples, 'abstentionQuestions'),
+        scopeProbes: readPositiveCount(samples, 'scopeProbes'),
+    };
+    if (Object.values(parsedSamples).some(value => value === null)) return null;
+
+    const evidence = parseEvidence(input.evidence);
+    if (!evidence) return null;
+    const typedSamples = parsedSamples as AiQualityReleaseArtifact['samples'];
+    const parsedEmbeddingReceipts = {
+        completedManuals: readPositiveCount(embeddingReceipts, 'completedManuals'),
+        totalBatches: readPositiveCount(embeddingReceipts, 'totalBatches'),
+        totalAttempts: readPositiveCount(embeddingReceipts, 'totalAttempts'),
+        totalAdmissions: readPositiveCount(embeddingReceipts, 'totalAdmissions'),
+        successfulAttempts: readPositiveCount(embeddingReceipts, 'successfulAttempts'),
+        conservativeBilledTokens: readPositiveCount(
+            embeddingReceipts,
+            'conservativeBilledTokens',
+        ),
+    };
+    const parsedStructuredReceipts = {
+        expectedProviderCalls: readPositiveCount(
+            structuredReceipts,
+            'expectedProviderCalls',
+        ),
+        observedProviderCalls: readPositiveCount(
+            structuredReceipts,
+            'observedProviderCalls',
+        ),
+    };
+    const parsedProductReceipts = {
+        expectedProductCalls: readPositiveCount(
+            productReceipts,
+            'expectedProductCalls',
+        ),
+        observedProductCalls: readPositiveCount(
+            productReceipts,
+            'observedProductCalls',
+        ),
+        maximumProviderGenerations: readPositiveCount(
+            productReceipts,
+            'maximumProviderGenerations',
+        ),
+        observedProviderGenerations: readPositiveCount(
+            productReceipts,
+            'observedProviderGenerations',
+        ),
+    };
+    if (
+        Object.values(parsedEmbeddingReceipts).some(value => value === null)
+        || Object.values(parsedStructuredReceipts).some(value => value === null)
+        || Object.values(parsedProductReceipts).some(value => value === null)
+    ) {
+        return null;
+    }
+    const embeddingReceipt = parsedEmbeddingReceipts as AiQualityReleaseArtifact[
+        'providerReceipts'
+    ]['embeddings'];
+    const structuredReceipt = parsedStructuredReceipts as AiQualityReleaseArtifact[
+        'providerReceipts'
+    ]['structuredChat'];
+    const productReceipt = parsedProductReceipts as AiQualityReleaseArtifact[
+        'providerReceipts'
+    ]['productChat'];
+    if (
+        typedSamples.answerableQuestions + typedSamples.abstentionQuestions
+            > typedSamples.questions
+        || evidence.unsupportedClaims.checkCount !== typedSamples.questions
+        || evidence.retrieval.answerableQuestionCount
+            !== typedSamples.answerableQuestions
+        || evidence.abstention.checked !== typedSamples.abstentionQuestions
+        || evidence.scope.probeCount !== typedSamples.scopeProbes
+        || embeddingReceipt.completedManuals !== typedSamples.manuals
+        || embeddingReceipt.successfulAttempts !== embeddingReceipt.totalBatches
+        || embeddingReceipt.totalAttempts < embeddingReceipt.successfulAttempts
+        || embeddingReceipt.totalAdmissions < embeddingReceipt.totalAttempts
+        || structuredReceipt.expectedProviderCalls !== typedSamples.answerableQuestions
+        || structuredReceipt.observedProviderCalls
+            !== structuredReceipt.expectedProviderCalls
+        || productReceipt.expectedProductCalls !== typedSamples.questions
+        || productReceipt.observedProductCalls !== productReceipt.expectedProductCalls
+        || productReceipt.maximumProviderGenerations
+            < productReceipt.observedProviderGenerations
+        || productReceipt.observedProviderGenerations
+            < typedSamples.answerableQuestions
+    ) {
+        return null;
+    }
+
+    return {
+        schemaVersion: 1,
+        artifactType: 'neryth-ai-quality-gate-evidence',
+        evaluatorVersion: input.evaluatorVersion,
+        rulesetSha256: input.rulesetSha256,
+        generatedAt: input.generatedAt,
+        run: { nonce: run.nonce as string },
+        modelConfig: AI_QUALITY_MODEL_CONTRACT,
+        sourceFiles: sourceFiles as AiQualityReleaseArtifact['sourceFiles'],
+        evidenceFiles: evidenceFiles as AiQualityReleaseArtifact['evidenceFiles'],
+        providerReceipts: {
+            embeddings: embeddingReceipt,
+            structuredChat: structuredReceipt,
+            productChat: productReceipt,
+        },
+        releaseChecks: {
+            structuredFunctionalReady: releaseChecks.structuredFunctionalReady,
+            structuredPerformanceReady: releaseChecks.structuredPerformanceReady,
+            productAccepted: releaseChecks.productAccepted,
+        },
+        samples: typedSamples,
+        evidence,
+    };
+}
+
+/**
+ * Release-facing gate for the immutable evaluator artifact. Artifact shape,
+ * evaluator provenance, non-vacuous samples, and quality metrics all fail
+ * closed before a release may claim grounded AI readiness.
+ */
+export function assessAiQualityReleaseArtifact(
+    input: unknown,
+): AiQualityGateResult {
+    if (!isRecord(input)) {
+        return fallback(['INVALID_EVALUATION_ARTIFACT'], null);
+    }
+    const samples = readRecord(input, 'samples');
+    if (samples) {
+        const belowMinimum = Object.entries(AI_QUALITY_GATE_SAMPLE_MINIMUMS)
+            .some(([name, minimum]) => {
+                const value = readPositiveCount(samples, name);
+                return value !== null && value < minimum;
+            });
+        if (belowMinimum) {
+            return fallback(['INSUFFICIENT_EVALUATION_SAMPLE'], null);
+        }
+    }
+
+    const artifact = parseReleaseArtifact(input);
+    if (!artifact) {
+        return fallback(['INVALID_EVALUATION_ARTIFACT'], null);
+    }
+    const insufficientSample = Object.entries(AI_QUALITY_GATE_SAMPLE_MINIMUMS)
+        .some(([name, minimum]) => artifact.samples[
+            name as keyof AiQualityReleaseArtifact['samples']
+        ] < minimum);
+    if (insufficientSample) {
+        return fallback(['INSUFFICIENT_EVALUATION_SAMPLE'], null);
+    }
+    if (
+        !artifact.releaseChecks.structuredFunctionalReady
+        || !artifact.releaseChecks.structuredPerformanceReady
+        || !artifact.releaseChecks.productAccepted
+    ) {
+        return fallback(['EVALUATOR_RELEASE_CHECK_FAILED'], null);
+    }
+    return assessAiQualityGate(artifact.evidence);
 }

@@ -202,6 +202,7 @@
   "auth": {
     "login": "Connexion",
     "logout": "Deconnexion",
+    "logoutUnconfirmed": "La déconnexion n’a pas pu être confirmée. Veuillez réessayer.",
     "email": "E-mail",
     "password": "Mot de passe",
     "forgotPassword": "Mot de passe oublie ?",

@@ -3,8 +3,12 @@
 # Usage: ./scripts/backup.sh [--verify-provider]
 # Recommended: Add to crontab: 15 */6 * * * /path/to/scripts/backup.sh
 
+set +x +v
+unset PS4
 set -euo pipefail
 umask 077
+unset BASH_ENV ENV CDPATH GLOBIGNORE NODE_OPTIONS NODE_PATH LD_PRELOAD \
+    DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "${SCRIPT_DIR}/lib/backup-retention.sh"
@@ -28,6 +32,8 @@ fi
 if [ -f "${PROJECT_DIR}/.env" ]; then
     source "${PROJECT_DIR}/.env"
 fi
+unset BASH_ENV ENV CDPATH GLOBIGNORE NODE_OPTIONS NODE_PATH LD_PRELOAD \
+    DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH
 if [ "${BACKUP_SOURCE_RELEASE_SHA:-}" != "$CALLER_BACKUP_SOURCE_RELEASE_SHA" ]; then
     echo "❌ .env may not set or replace the deploy-controlled backup source SHA." >&2
     exit 1
@@ -215,6 +221,16 @@ if [ "$MODE" = verify-provider ]; then
     exit 0
 fi
 
+if [ "${NERYTH_BACKUP_LOCK_HELD:-}" != v1 ]; then
+    exec /usr/bin/node "${SCRIPT_DIR}/lib/owner-mac-recovery-contract.cjs" \
+        run-with-backup-lock backup
+fi
+/usr/bin/node "${SCRIPT_DIR}/lib/owner-mac-recovery-contract.cjs" \
+    verify-inherited-backup-lock >/dev/null
+# The first inherited-lock verifier reports a clean-host commission binding directly
+# to the lock parent. Do not permit later reattestation calls to alter that report.
+unset NERYTH_BACKUP_DIRECTORY_BINDING_REPORT_FD
+
 # Bind the release being protected before any dump, archive, provider write,
 # or plaintext-producing operation. The read-only provider verifier above
 # does not create a backup set and therefore has no source-release identity.
@@ -251,18 +267,10 @@ cleanup_partial_backups() {
 
 echo "📦 Starting ${BACKUP_KIND} backup — ${DATE}"
 
-# Create backup directory
-mkdir -p "${BACKUP_DIR}"
-chmod 700 "${BACKUP_DIR}"
 # Older versions created archives with the host's permissive default umask.
 # Repair those files before creating or uploading another backup.
+chmod 700 "${BACKUP_DIR}"
 find "${BACKUP_DIR}" -maxdepth 1 -type f -exec chmod 600 {} +
-
-exec 8>"${BACKUP_DIR}/.backup.lock"
-if ! flock -n 8; then
-    echo "❌ Another Neryth backup is already running."
-    exit 1
-fi
 trap cleanup_partial_backups EXIT
 
 # Validate caller-controlled identities before consulting local tools, and
@@ -327,8 +335,14 @@ if [ ! -s "$GPG_DB_TEMP" ] || [ ! -s "$GPG_UPLOADS_TEMP" ]; then
     echo "❌ GPG produced an empty encrypted backup artifact."
     exit 1
 fi
-create_backup_manifest \
-    "$BACKUP_SET_ID" "$GPG_DB_TEMP" "$GPG_UPLOADS_TEMP" "$MANIFEST_TEMP"
+if [ "$RESOLVED_BACKUP_OFFSITE_MODE" = owner-mac-pull ]; then
+    create_backup_manifest \
+        "$BACKUP_SET_ID" "$GPG_DB_TEMP" "$GPG_UPLOADS_TEMP" "$MANIFEST_TEMP" "$BACKUP_SOURCE_SHA"
+else
+    # Preserve the existing B2/local manifest bytes and restore compatibility.
+    create_backup_manifest \
+        "$BACKUP_SET_ID" "$GPG_DB_TEMP" "$GPG_UPLOADS_TEMP" "$MANIFEST_TEMP"
+fi
 sign_backup_manifest \
     "$MANIFEST_TEMP" "$MANIFEST_SIGNATURE_TEMP" "$BACKUP_SIGNING_FINGERPRINT"
 
@@ -433,6 +447,8 @@ jq -cn \
     '{version:2,set_id:$setId,kind:$kind,completed_at:$completedAt,completed_epoch:$completedEpoch,offsite_committed:$offsite,offsite_provider:$offsiteProvider,manifest_sha256:$manifestSha256,source_sha:$sourceSha,signing_fingerprint:$signingFingerprint}' \
     > "$BACKUP_MARKER_TEMP"
 chmod 600 "$BACKUP_MARKER_TEMP"
+/usr/bin/node "${SCRIPT_DIR}/lib/owner-mac-recovery-contract.cjs" \
+    verify-inherited-backup-lock >/dev/null
 mv -f -- "$BACKUP_MARKER_TEMP" "${STATE_DIR}/last-backup.json"
 BACKUP_MARKER_TEMP=""
 

@@ -241,10 +241,10 @@ npm run dev
 	- Exit code: `0`
 
 ### Artifacts
-- [scripts/e2e-validation.ps1](scripts/e2e-validation.ps1)
-- [scripts/running-hours-validation.ps1](scripts/running-hours-validation.ps1)
-- [scripts/e2e-result.json](scripts/e2e-result.json)
-- [scripts/running-hours-result.json](scripts/running-hours-result.json)
+- [scripts/e2e-validation.ps1](../scripts/e2e-validation.ps1)
+- [scripts/running-hours-validation.ps1](../scripts/running-hours-validation.ps1)
+- [scripts/e2e-result.json](../scripts/e2e-result.json)
+- [scripts/running-hours-result.json](../scripts/running-hours-result.json)
 
 ### Notes
 - `prisma migrate reset` path is blocked by existing historical migration (`tenant_domains` relation dependency). For clean local test runs, `db push --force-reset` was used successfully.
@@ -255,10 +255,10 @@ npm run dev
 ## Full Scenario Sweep — 2026-02-16 (All Scenarios)
 
 ### Added Artifacts
-- [scripts/full-scenarios.ps1](scripts/full-scenarios.ps1)
-- [scripts/full-scenarios-result.json](scripts/full-scenarios-result.json)
-- [scripts/failed-scenarios-retest.ps1](scripts/failed-scenarios-retest.ps1)
-- [scripts/failed-scenarios-retest-result.json](scripts/failed-scenarios-retest-result.json)
+- [scripts/full-scenarios.ps1](../scripts/full-scenarios.ps1)
+- [scripts/full-scenarios-result.json](../scripts/full-scenarios-result.json)
+- [scripts/failed-scenarios-retest.ps1](../scripts/failed-scenarios-retest.ps1)
+- [scripts/failed-scenarios-retest-result.json](../scripts/failed-scenarios-retest-result.json)
 
 ### Full-Sweep Coverage
 - Auth: login(email), login(username), invalid login rejection, `auth/me`, refresh, logout, logout-all

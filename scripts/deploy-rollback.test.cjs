@@ -155,7 +155,7 @@ test('candidate health binds exact transition images while rollback uses its pre
   assert.match(deploySource, /Forward-recovery marker is committed, but the post-commit production monitor failed/);
   assert.match(
     deploySource,
-    /finalize_release_image_manifest\nif \[ "\$BOOTSTRAP_EMPTY_HOST" = false \]; then\n    if ! "\$\{SCRIPT_DIR\}\/monitor\.sh"; then/,
+    /finalize_release_image_manifest\nif \[ "\$BOOTSTRAP_EMPTY_HOST" = false \]; then\n {4}if ! run_monitor_bounded; then/,
     'fresh-host commissioning must not require the public-edge monitor before edge cutover',
   );
 });

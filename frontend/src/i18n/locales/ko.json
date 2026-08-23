@@ -202,6 +202,7 @@
   "auth": {
     "login": "로그인",
     "logout": "로그아웃",
+    "logoutUnconfirmed": "로그아웃을 확인할 수 없습니다. 다시 시도해 주세요.",
     "email": "이메일",
     "password": "비밀번호",
     "forgotPassword": "비밀번호를 잊으셨나요?",

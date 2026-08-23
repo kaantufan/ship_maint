@@ -145,7 +145,7 @@ export default function Login() {
                     );
                     navigate('/select-workspace', { replace: true });
                 } else {
-                    login(response.data.accessToken, response.data.refreshToken, response.data.user);
+                    login(response.data.accessToken, response.data.user);
                     toast.success(t('auth.welcomeMessage'));
                     navigate('/');
                 }
