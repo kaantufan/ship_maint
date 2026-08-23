@@ -2605,8 +2605,10 @@
     "usage": { "title": "系统负载", "subtitle": "按公司、用户和路由查看 API 负载。", "requests": "请求", "errors": "错误", "blocked": "已阻止", "errorRate": "错误率", "avgLatency": "平均延迟", "p95Latency": "P95 延迟", "companies": "公司", "users": "用户", "routes": "路由", "alerts": "阈值警报", "thresholds": "阈值规则", "noData": "此时间段没有使用数据。", "loadFailed": "无法加载使用数据。", "last24h": "过去 24 小时", "createThreshold": "创建阈值", "thresholdName": "规则名称", "thresholdNamePlaceholder": "例如：请求过多", "scope": "范围", "metric": "指标", "window": "窗口", "limit": "限制", "companyRequired": "选择公司", "save": "保存阈值", "saved": "阈值已保存。", "saveFailed": "无法保存阈值。", "acknowledge": "确认", "notify": "发送消息", "notifyTitle": "使用警报", "notifyMessage": "使用量已超过配置的限制。", "notified": "消息已发送。", "metricLabels": { "REQUEST_COUNT": "请求数", "ERROR_RATE": "错误率", "P95_LATENCY_MS": "P95 延迟（毫秒）", "REQUEST_BYTES": "请求字节", "RESPONSE_BYTES": "响应字节", "BLOCKED_REQUEST_COUNT": "被阻止的请求" }, "scopeLabels": { "COMPANY": "公司", "USER": "用户", "FACILITY": "设施", "ROUTE": "路由" }, "windowLabels": { "MINUTE": "分钟", "HOUR": "小时", "DAY": "天" } },
     "nav": {
       "tenants": "租户",
-      "godUsers": "God 用户"
+      "godUsers": "God 用户",
+      "registrations": "注册记录"
     },
+    "registrations": { "subtitle": "共有 {{count}} 条自助注册。查看验证和订阅状态，并打开工作区管理账户。", "searchPlaceholder": "搜索姓名、邮箱、公司或工作区...", "enrollmentStatus": "注册状态", "verificationStatus": "邮箱验证", "allEnrollmentStates": "全部注册状态", "allSubscriptionStates": "全部订阅状态", "allVerificationStates": "全部验证状态", "verified": "已验证", "unverified": "未验证", "workspace": "工作区", "lastActivity": "最近活动", "registeredAt": "注册时间", "manage": "管理账户", "empty": "未找到自助注册记录。", "loadFailed": "无法加载注册记录。", "noActivity": "暂无活动", "states": { "PENDING_EMAIL_VERIFICATION": "等待邮箱验证", "VERIFIED": "已验证", "EXPIRED": "已过期", "CANCELED": "已取消" } },
     "layout": {
       "brandSubtitle": "Neryth 运营",
       "impersonating": "正在模拟登录：{{company}}"

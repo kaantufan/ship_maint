@@ -11,6 +11,7 @@ import {
     SquaresFour,
     ShieldCheck,
     UsersThree,
+    UserPlus,
     X,
 } from '@phosphor-icons/react';
 import { useAdminStore } from '../../store/adminStore';
@@ -166,6 +167,7 @@ export default function AdminLayout() {
             { to: '/admin/users', label: t('admin.nav.godUsers'), icon: UsersThree },
         ];
         const tenants: NavItem[] = [
+            { to: '/admin/registrations', label: t('admin.nav.registrations'), icon: UserPlus },
             { to: '/admin/tenants', label: t('admin.nav.tenants'), icon: List },
         ];
         const groups = isRecoveryRestricted

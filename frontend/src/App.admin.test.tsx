@@ -29,6 +29,7 @@ vi.mock('./pages/admin/UltraPremiumDashboard', () => ({ default: () => <div data
 vi.mock('./pages/admin/TenantList', () => ({ default: () => <div data-testid="tenant-list">tenants</div> }));
 vi.mock('./pages/admin/TenantCreate', () => ({ default: () => <div data-testid="tenant-create">tenant create</div> }));
 vi.mock('./pages/admin/AdminUsers', () => ({ default: () => <div data-testid="admin-users">users</div> }));
+vi.mock('./pages/admin/AdminRegistrations', () => ({ default: () => <div data-testid="admin-registrations">registrations</div> }));
 vi.mock('./pages/admin/TenantDetail', () => ({ default: () => <div data-testid="tenant-detail">tenant detail</div> }));
 
 import App from './App';
@@ -69,6 +70,11 @@ describe('App host surfaces', () => {
         window.history.pushState({}, '', '/admin/tenants');
         render(<App />);
         expect(await screen.findByTestId('tenant-list')).toBeInTheDocument();
+
+        cleanup();
+        window.history.pushState({}, '', '/admin/registrations');
+        render(<App />);
+        expect(await screen.findByTestId('admin-registrations')).toBeInTheDocument();
 
         cleanup();
         window.history.pushState({}, '', '/login');

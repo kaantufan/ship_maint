@@ -20,6 +20,9 @@ const { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockResolveCname, mockResol
             count: vi.fn().mockResolvedValue(0),
             findFirst: vi.fn().mockResolvedValue(null),
             create: vi.fn().mockResolvedValue({})},
+        selfServiceEnrollment: {
+            count: vi.fn().mockResolvedValue(0),
+            findMany: vi.fn().mockResolvedValue([])},
         tenantDomain: {
             findUnique: vi.fn().mockResolvedValue(null),
             findFirst: vi.fn().mockResolvedValue(null),
@@ -208,6 +211,8 @@ describe('Admin Routes', () => {
         mockPrisma.company.groupBy.mockResolvedValue([]);
         mockPrisma.user.count.mockResolvedValue(0);
         mockPrisma.user.findFirst.mockResolvedValue(null);
+        mockPrisma.selfServiceEnrollment.count.mockResolvedValue(0);
+        mockPrisma.selfServiceEnrollment.findMany.mockResolvedValue([]);
         mockPrisma.tenantDomain.findUnique.mockResolvedValue(null);
         mockPrisma.tenantDomain.findFirst.mockResolvedValue(null);
         mockPrisma.tenantDomain.updateMany.mockResolvedValue({ count: 1 });
@@ -408,6 +413,90 @@ describe('Admin Routes', () => {
 
             expect(res.statusCode).toBe(500);
             expect(res.body.error).toBe('Failed to list tenants');
+        });
+    });
+
+    describe('GET /registrations', () => {
+        const handler = getHandler('get', '/registrations');
+
+        it('returns a paginated self-service owner view without enrollment digests', async () => {
+            mockPrisma.selfServiceEnrollment.findMany.mockResolvedValue([{
+                id: 'enrollment-1',
+                status: 'VERIFIED',
+                expiresAt: new Date('2026-09-01T00:00:00.000Z'),
+                verifiedAt: new Date('2026-08-23T12:00:00.000Z'),
+                createdAt: new Date('2026-08-23T11:00:00.000Z'),
+                emailHash: 'must-not-leak',
+                company: {
+                    id: 'company-1', name: 'Acme Operations', subdomain: 'acme', status: 'trial',
+                    isActive: true, createdAt: new Date('2026-08-23T11:00:00.000Z'), suspendedAt: null,
+                },
+                ownerUser: {
+                    id: 'user-1', name: 'Ada Operator', email: 'ada@example.com', role: 'ADMIN',
+                    status: 'APPROVED', isActive: true, emailVerified: true, onboardingCompleted: false,
+                    createdAt: new Date('2026-08-23T11:00:00.000Z'), updatedAt: new Date('2026-08-23T12:00:00.000Z'),
+                    activityLogs: [{ createdAt: new Date('2026-08-23T13:00:00.000Z') }],
+                },
+                subscription: {
+                    id: 'subscription-1', planCode: 'evaluation', status: 'TRIALING',
+                    trialEndsAt: new Date('2026-09-22T12:00:00.000Z'), updatedAt: new Date('2026-08-23T12:00:00.000Z'),
+                },
+            }]);
+            mockPrisma.selfServiceEnrollment.count.mockResolvedValue(1);
+            const req = buildAdminReq({ method: 'GET', query: { search: 'ada', status: 'VERIFIED', subscriptionStatus: 'TRIALING', emailVerified: 'true', page: '1', pageSize: '25' } });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body.data).toHaveLength(1);
+            expect(res.body.total).toBe(1);
+            expect(res.body.data[0]).toMatchObject({
+                id: 'enrollment-1',
+                owner: { id: 'user-1', email: 'ada@example.com', emailVerified: true, lastActivityAt: '2026-08-23T13:00:00.000Z' },
+                company: { id: 'company-1', subdomain: 'acme' },
+                subscription: { id: 'subscription-1', status: 'TRIALING' },
+            });
+            expect(JSON.stringify(res.body)).not.toContain('must-not-leak');
+            expect(mockPrisma.selfServiceEnrollment.findMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({
+                    status: 'VERIFIED',
+                    subscription: { is: { status: 'TRIALING' } },
+                }),
+                skip: 0,
+                take: 25,
+                orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            }));
+            const query = mockPrisma.selfServiceEnrollment.findMany.mock.calls[0]?.[0];
+            expect(JSON.stringify(query.select)).not.toMatch(/emailHash|requestKeyHash|requestFingerprint|marketingConsent|termsVersion|privacyVersion/);
+        });
+
+        it('rejects invalid filters before querying registration data', async () => {
+            const req = buildAdminReq({ method: 'GET', query: { pageSize: '101', emailVerified: 'yes' } });
+            const res = createMockRes();
+
+            await runRoute('get', '/registrations', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toEqual({
+                code: 'INVALID_REGISTRATION_FILTERS',
+                message: 'Registration filters are invalid.',
+            });
+            expect(mockPrisma.selfServiceEnrollment.findMany).not.toHaveBeenCalled();
+        });
+
+        it('fails closed when the registration query cannot be loaded', async () => {
+            mockPrisma.selfServiceEnrollment.findMany.mockRejectedValue(new Error('database unavailable'));
+            const req = buildAdminReq({ method: 'GET', query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toEqual({
+                code: 'REGISTRATION_LIST_FAILED',
+                message: 'Registrations could not be loaded.',
+            });
         });
     });
 

@@ -67,6 +67,7 @@ const UltraPremiumDashboard = lazy(() => import('./pages/admin/UltraPremiumDashb
 const TenantList = lazy(() => import('./pages/admin/TenantList'));
 const TenantCreate = lazy(() => import('./pages/admin/TenantCreate'));
 const AdminUsers = lazy(() => import('./pages/admin/AdminUsers'));
+const AdminRegistrations = lazy(() => import('./pages/admin/AdminRegistrations'));
 const TenantDetail = lazy(() => import('./pages/admin/TenantDetail'));
 const AdminSecurity = lazy(() => import('./pages/admin/AdminSecurity'));
 const AdminActivity = lazy(() => import('./pages/admin/AdminActivity'));
@@ -287,6 +288,7 @@ function AdminRoutes() {
                 <Route path="tenants" element={<TenantList />} />
                 <Route path="tenants/new" element={<TenantCreate />} />
                 <Route path="users" element={<AdminUsers />} />
+                <Route path="registrations" element={<AdminRegistrations />} />
                 <Route path="security" element={<AdminSecurity />} />
                 <Route path="tenants/:id" element={<TenantDetail />} />
             </Route>

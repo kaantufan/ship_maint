@@ -3,7 +3,8 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import rateLimit from 'express-rate-limit';
-import { body, param, validationResult } from 'express-validator';
+import { Prisma, SelfServiceEnrollmentStatus, SubscriptionStatus } from '@prisma/client';
+import { body, param, query, validationResult } from 'express-validator';
 import dns from 'dns';
 import { promisify } from 'util';
 import { prisma } from '../config/database';
@@ -167,6 +168,166 @@ router.get('/tenants', requireAdminPermission('tenant.read'), async (req: Reques
         res.status(500).json({ success: false, error: 'Failed to list tenants' });
     }
 });
+
+const SELF_SERVICE_ENROLLMENT_STATUSES = Object.values(SelfServiceEnrollmentStatus);
+const SUBSCRIPTION_STATUSES = Object.values(SubscriptionStatus);
+
+// Self-service registrations are deliberately separate from /admin/users,
+// which manages platform administrators. This projection contains the
+// customer owner and commercial lifecycle needed for support, while keeping
+// email HMACs, request fingerprints, consent evidence, and verification
+// secrets outside the admin response.
+router.get('/registrations',
+    requireAdminPermission('tenant.read'),
+    query('page').optional().isInt({ min: 1, max: 10000 }),
+    query('pageSize').optional().isInt({ min: 1, max: 100 }),
+    query('search').optional().isString().isLength({ max: 200 }),
+    query('status').optional().isIn(SELF_SERVICE_ENROLLMENT_STATUSES),
+    query('subscriptionStatus').optional().isIn(SUBSCRIPTION_STATUSES),
+    query('emailVerified').optional().isIn(['true', 'false']),
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({
+                    success: false,
+                    error: { code: 'INVALID_REGISTRATION_FILTERS', message: 'Registration filters are invalid.' },
+                });
+                return;
+            }
+
+            const page = Number.parseInt(String(req.query.page ?? '1'), 10);
+            const pageSize = Number.parseInt(String(req.query.pageSize ?? '25'), 10);
+            const search = String(req.query.search ?? '').trim();
+            const status = req.query.status as SelfServiceEnrollmentStatus | undefined;
+            const subscriptionStatus = req.query.subscriptionStatus as SubscriptionStatus | undefined;
+            const emailVerified = req.query.emailVerified === undefined
+                ? undefined
+                : req.query.emailVerified === 'true';
+
+            const filters: Prisma.SelfServiceEnrollmentWhereInput[] = [];
+            if (emailVerified !== undefined) {
+                filters.push({ ownerUser: { is: { emailVerified } } });
+            }
+            if (search) {
+                filters.push({
+                    OR: [
+                        { company: { is: { name: { contains: search, mode: 'insensitive' } } } },
+                        { company: { is: { subdomain: { contains: search, mode: 'insensitive' } } } },
+                        { ownerUser: { is: { name: { contains: search, mode: 'insensitive' } } } },
+                        { ownerUser: { is: { email: { contains: search, mode: 'insensitive' } } } },
+                    ],
+                });
+            }
+            const where: Prisma.SelfServiceEnrollmentWhereInput = {
+                ...(status ? { status } : {}),
+                ...(subscriptionStatus ? { subscription: { is: { status: subscriptionStatus } } } : {}),
+                ...(filters.length ? { AND: filters } : {}),
+            };
+
+            const [registrations, total] = await Promise.all([
+                prisma.selfServiceEnrollment.findMany({
+                    where,
+                    skip: (page - 1) * pageSize,
+                    take: pageSize,
+                    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+                    select: {
+                        id: true,
+                        status: true,
+                        expiresAt: true,
+                        verifiedAt: true,
+                        createdAt: true,
+                        company: {
+                            select: {
+                                id: true,
+                                name: true,
+                                subdomain: true,
+                                status: true,
+                                isActive: true,
+                                createdAt: true,
+                                suspendedAt: true,
+                            },
+                        },
+                        ownerUser: {
+                            select: {
+                                id: true,
+                                name: true,
+                                email: true,
+                                role: true,
+                                status: true,
+                                isActive: true,
+                                emailVerified: true,
+                                onboardingCompleted: true,
+                                createdAt: true,
+                                updatedAt: true,
+                                activityLogs: {
+                                    select: { createdAt: true },
+                                    orderBy: { createdAt: 'desc' },
+                                    take: 1,
+                                },
+                            },
+                        },
+                        subscription: {
+                            select: {
+                                id: true,
+                                planCode: true,
+                                status: true,
+                                trialEndsAt: true,
+                                updatedAt: true,
+                            },
+                        },
+                    },
+                }),
+                prisma.selfServiceEnrollment.count({ where }),
+            ]);
+
+            const iso = (value: Date | null | undefined) => value?.toISOString() ?? null;
+            res.json({
+                success: true,
+                data: registrations.map((registration) => ({
+                    id: registration.id,
+                    status: registration.status,
+                    expiresAt: iso(registration.expiresAt),
+                    verifiedAt: iso(registration.verifiedAt),
+                    createdAt: iso(registration.createdAt),
+                    owner: {
+                        id: registration.ownerUser.id,
+                        name: registration.ownerUser.name,
+                        email: registration.ownerUser.email,
+                        role: registration.ownerUser.role,
+                        status: registration.ownerUser.status,
+                        isActive: registration.ownerUser.isActive,
+                        emailVerified: registration.ownerUser.emailVerified,
+                        onboardingCompleted: registration.ownerUser.onboardingCompleted,
+                        createdAt: iso(registration.ownerUser.createdAt),
+                        updatedAt: iso(registration.ownerUser.updatedAt),
+                        lastActivityAt: iso(registration.ownerUser.activityLogs[0]?.createdAt),
+                    },
+                    company: {
+                        ...registration.company,
+                        createdAt: iso(registration.company.createdAt),
+                        suspendedAt: iso(registration.company.suspendedAt),
+                    },
+                    subscription: {
+                        ...registration.subscription,
+                        trialEndsAt: iso(registration.subscription.trialEndsAt),
+                        updatedAt: iso(registration.subscription.updatedAt),
+                    },
+                })),
+                total,
+                page,
+                pageSize,
+                totalPages: Math.max(1, Math.ceil(total / pageSize)),
+            });
+        } catch (error) {
+            logger.error('Admin registration list error', { error });
+            res.status(500).json({
+                success: false,
+                error: { code: 'REGISTRATION_LIST_FAILED', message: 'Registrations could not be loaded.' },
+            });
+        }
+    },
+);
 
 // Get tenant detail
 router.get('/tenants/:id', requireAdminPermission('tenant.read'), async (req: Request, res: Response) => {

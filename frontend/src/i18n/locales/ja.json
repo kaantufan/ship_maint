@@ -2609,8 +2609,10 @@
     "usage": { "title": "システム負荷", "subtitle": "会社、ユーザー、ルート別にAPI負荷を確認します。", "requests": "リクエスト", "errors": "エラー", "blocked": "ブロック済み", "errorRate": "エラー率", "avgLatency": "平均レイテンシ", "p95Latency": "P95レイテンシ", "companies": "会社", "users": "ユーザー", "routes": "ルート", "alerts": "しきい値アラート", "thresholds": "しきい値ルール", "noData": "この期間の利用データはありません。", "loadFailed": "利用データを読み込めませんでした。", "last24h": "過去24時間", "createThreshold": "しきい値を作成", "thresholdName": "ルール名", "thresholdNamePlaceholder": "例：リクエスト過多", "scope": "対象", "metric": "指標", "window": "期間", "limit": "上限", "companyRequired": "会社を選択", "save": "保存", "saved": "しきい値を保存しました。", "saveFailed": "しきい値を保存できませんでした。", "acknowledge": "確認", "notify": "メッセージ送信", "notifyTitle": "利用量アラート", "notifyMessage": "利用量が設定された上限を超えました。", "notified": "メッセージを送信しました。", "metricLabels": { "REQUEST_COUNT": "リクエスト数", "ERROR_RATE": "エラー率", "P95_LATENCY_MS": "P95レイテンシ (ms)", "REQUEST_BYTES": "リクエストバイト", "RESPONSE_BYTES": "レスポンスバイト", "BLOCKED_REQUEST_COUNT": "ブロックされたリクエスト" }, "scopeLabels": { "COMPANY": "会社", "USER": "ユーザー", "FACILITY": "施設", "ROUTE": "ルート" }, "windowLabels": { "MINUTE": "分", "HOUR": "時間", "DAY": "日" } },
     "nav": {
       "tenants": "テナント",
-      "godUsers": "Godユーザー"
+      "godUsers": "Godユーザー",
+      "registrations": "登録"
     },
+    "registrations": { "subtitle": "セルフサービス登録は{{count}}件です。認証とサブスクリプションの状態を確認し、アカウント管理にはワークスペースを開いてください。", "searchPlaceholder": "名前、メール、会社、ワークスペースを検索...", "enrollmentStatus": "登録状態", "verificationStatus": "メール認証", "allEnrollmentStates": "すべての登録状態", "allSubscriptionStates": "すべてのサブスクリプション状態", "allVerificationStates": "すべての認証状態", "verified": "認証済み", "unverified": "未認証", "workspace": "ワークスペース", "lastActivity": "最終アクティビティ", "registeredAt": "登録日時", "manage": "アカウントを管理", "empty": "セルフサービス登録が見つかりません。", "loadFailed": "登録を読み込めませんでした。", "noActivity": "アクティビティなし", "states": { "PENDING_EMAIL_VERIFICATION": "メール認証待ち", "VERIFIED": "認証済み", "EXPIRED": "期限切れ", "CANCELED": "キャンセル済み" } },
     "layout": {
       "brandSubtitle": "Nerythオペレーション",
       "impersonating": "代理ログイン中: {{company}}"

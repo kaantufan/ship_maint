@@ -615,4 +615,66 @@ export const adminUsersAPI = {
     },
 };
 
+export type AdminEnrollmentStatus = 'PENDING_EMAIL_VERIFICATION' | 'VERIFIED' | 'EXPIRED' | 'CANCELED';
+export type AdminSubscriptionStatus = 'PENDING_EMAIL_VERIFICATION' | 'TRIALING' | 'ACTIVE' | 'PAST_DUE' | 'SUSPENDED' | 'CANCELED' | 'EXPIRED';
+
+export interface AdminRegistrationRecord {
+    id: string;
+    status: AdminEnrollmentStatus;
+    expiresAt: string;
+    verifiedAt: string | null;
+    createdAt: string;
+    owner: {
+        id: string;
+        name: string;
+        email: string;
+        role: string;
+        status: string;
+        isActive: boolean;
+        emailVerified: boolean;
+        onboardingCompleted: boolean;
+        createdAt: string;
+        updatedAt: string;
+        lastActivityAt: string | null;
+    };
+    company: {
+        id: string;
+        name: string;
+        subdomain: string;
+        status: string;
+        isActive: boolean;
+        createdAt: string;
+        suspendedAt: string | null;
+    };
+    subscription: {
+        id: string;
+        planCode: string;
+        status: AdminSubscriptionStatus;
+        trialEndsAt: string | null;
+        updatedAt: string;
+    };
+}
+
+export interface AdminRegistrationPage {
+    data: AdminRegistrationRecord[];
+    total: number;
+    page: number;
+    pageSize: number;
+    totalPages: number;
+}
+
+export const adminRegistrationsAPI = {
+    list: async (params: {
+        page?: number;
+        pageSize?: number;
+        search?: string;
+        status?: AdminEnrollmentStatus;
+        subscriptionStatus?: AdminSubscriptionStatus;
+        emailVerified?: boolean;
+    } = {}): Promise<AdminRegistrationPage> => {
+        const { data } = await adminApi.get('/admin/registrations', { params });
+        return data;
+    },
+};
+
 export default adminApi;

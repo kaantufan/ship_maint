@@ -2605,8 +2605,10 @@
     "usage": { "title": "시스템 부하", "subtitle": "회사, 사용자, 경로별 API 부하를 확인합니다.", "requests": "요청", "errors": "오류", "blocked": "차단됨", "errorRate": "오류율", "avgLatency": "평균 지연 시간", "p95Latency": "P95 지연 시간", "companies": "회사", "users": "사용자", "routes": "경로", "alerts": "임계값 알림", "thresholds": "임계값 규칙", "noData": "이 기간에는 사용량 데이터가 없습니다.", "loadFailed": "사용량 데이터를 불러오지 못했습니다.", "last24h": "최근 24시간", "createThreshold": "임계값 만들기", "thresholdName": "규칙 이름", "thresholdNamePlaceholder": "예: 요청 과다", "scope": "범위", "metric": "지표", "window": "기간", "limit": "한도", "companyRequired": "회사를 선택하세요", "save": "임계값 저장", "saved": "임계값을 저장했습니다.", "saveFailed": "임계값을 저장하지 못했습니다.", "acknowledge": "확인", "notify": "메시지 보내기", "notifyTitle": "사용량 알림", "notifyMessage": "사용량이 설정된 한도를 초과했습니다.", "notified": "메시지를 보냈습니다.", "metricLabels": { "REQUEST_COUNT": "요청 수", "ERROR_RATE": "오류율", "P95_LATENCY_MS": "P95 지연 (ms)", "REQUEST_BYTES": "요청 바이트", "RESPONSE_BYTES": "응답 바이트", "BLOCKED_REQUEST_COUNT": "차단된 요청" }, "scopeLabels": { "COMPANY": "회사", "USER": "사용자", "FACILITY": "시설", "ROUTE": "경로" }, "windowLabels": { "MINUTE": "분", "HOUR": "시간", "DAY": "일" } },
     "nav": {
       "tenants": "테넌트",
-      "godUsers": "God 사용자"
+      "godUsers": "God 사용자",
+      "registrations": "가입 현황"
     },
+    "registrations": { "subtitle": "셀프서비스 가입 {{count}}건입니다. 인증 및 구독 상태를 확인하고 계정 관리는 작업 공간에서 진행하세요.", "searchPlaceholder": "이름, 이메일, 회사 또는 작업 공간 검색...", "enrollmentStatus": "가입 상태", "verificationStatus": "이메일 인증", "allEnrollmentStates": "모든 가입 상태", "allSubscriptionStates": "모든 구독 상태", "allVerificationStates": "모든 인증 상태", "verified": "인증됨", "unverified": "인증되지 않음", "workspace": "작업 공간", "lastActivity": "최근 활동", "registeredAt": "가입일", "manage": "계정 관리", "empty": "셀프서비스 가입이 없습니다.", "loadFailed": "가입 정보를 불러오지 못했습니다.", "noActivity": "활동 없음", "states": { "PENDING_EMAIL_VERIFICATION": "이메일 인증 대기", "VERIFIED": "인증됨", "EXPIRED": "만료됨", "CANCELED": "취소됨" } },
     "layout": {
       "brandSubtitle": "Neryth 운영",
       "impersonating": "대리 로그인 중: {{company}}"
