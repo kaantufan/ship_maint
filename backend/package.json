@@ -12,6 +12,7 @@
         "build": "tsc",
         "start": "node dist/index.js",
         "test": "vitest run",
+        "test:commercial-packages": "vitest run src/services/commercialPackageAcceptance.test.ts src/services/planService.test.ts src/services/subscriptionLifecycleService.test.ts src/services/subscriptionUsageService.test.ts src/services/tenantQuotaService.test.ts src/routes/registration.test.ts src/routes/registration.beta.test.ts src/routes/registration.security.test.ts src/routes/admin.test.ts",
         "test:watch": "vitest",
         "test:coverage": "vitest run --coverage",
         "lint": "eslint src --ext .ts",

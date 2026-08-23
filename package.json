@@ -46,6 +46,7 @@
     "check:coverage": "node scripts/check-coverage.cjs",
     "check:coverage:measure": "node scripts/check-coverage.cjs --measure",
     "test:coverage-governance": "node --test scripts/check-coverage.test.cjs",
+    "test:commercial-packages": "npm run test:commercial-packages --prefix backend",
     "test:e2e": "playwright test",
     "test:mobile": "npm run test --prefix mobile && npm run test:contract --prefix mobile",
     "quality:mobile": "npm run typecheck --prefix mobile && npm run lint --prefix mobile && npm run test:mobile",

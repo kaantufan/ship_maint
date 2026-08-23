@@ -92,6 +92,13 @@ describe('public evaluation self-registration', () => {
       companyId: 'company-1', email: 'pilot@example.com', passwordHash: 'password-hash',
       role: 'ADMIN', status: 'PENDING', emailVerified: false,
     }) });
+    expect(tx.company.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      plan: 'evaluation',
+      maxUsers: 2,
+      maxFacilities: 1,
+      status: 'pending',
+      isActive: true,
+    }) });
     expect(queueInvitationIntentMock).toHaveBeenCalledWith(tx, expect.objectContaining({
       companyId: 'company-1', enforceCooldown: false, reason: 'CREATE',
     }));
