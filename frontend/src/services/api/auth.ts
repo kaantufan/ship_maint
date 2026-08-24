@@ -37,7 +37,7 @@ export interface ForgotPasswordRequest {
     organization?: string;
 }
 
-export const SELF_REGISTRATION_LEGAL_VERSION = '2026-08-23' as const;
+export const SELF_REGISTRATION_LEGAL_VERSION = '2026-08-24' as const;
 
 export interface RegistrationRequest {
     companyName: string;
@@ -67,12 +67,29 @@ export interface RegistrationResponse {
     message?: string;
 }
 
+export interface ResendVerificationRequest {
+    email: string;
+    subdomain: string;
+    turnstileToken: string;
+}
+
+/**
+ * The public resend envelope is deliberately target-independent: it never
+ * reveals whether the workspace or e-mail actually has a pending registration.
+ */
+export interface ResendVerificationResponse {
+    success: true;
+    data: { status: 'QUEUED_IF_ELIGIBLE' };
+    message?: string;
+}
+
 export interface VerifyEmailResponse {
     success: boolean;
     message?: string;
     setupToken?: string;
     expiresIn?: number;
     active?: boolean;
+    status?: 'PENDING_ADMIN_APPROVAL';
 }
 
 export interface SetPasswordResponse {
@@ -98,6 +115,10 @@ export const authAPI = {
     },
     register: async (payload: RegistrationRequest): Promise<RegistrationResponse> => {
         const { data } = await api.post<RegistrationResponse>('/register', payload, { skipOnlineGuard: true });
+        return data;
+    },
+    resendVerification: async (payload: ResendVerificationRequest): Promise<ResendVerificationResponse> => {
+        const { data } = await api.post<ResendVerificationResponse>('/register/resend-verification', payload, { skipOnlineGuard: true });
         return data;
     },
     selectWorkspace: async (

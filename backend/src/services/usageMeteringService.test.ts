@@ -4,7 +4,7 @@ const { mockRedis, mockPrisma } = vi.hoisted(() => ({
     mockRedis: {
         pipeline: vi.fn(), smembers: vi.fn(), set: vi.fn(), hgetall: vi.fn(), lrange: vi.fn(), del: vi.fn(), srem: vi.fn(),
     },
-    mockPrisma: { usageMeteringBucket: { upsert: vi.fn() } },
+    mockPrisma: { usageMeteringBucket: { upsert: vi.fn() }, company: { findUnique: vi.fn() } },
 }));
 
 vi.mock('../queues', () => ({ getRedisConnection: () => mockRedis, isRedisAvailable: () => true }));
@@ -23,6 +23,7 @@ describe('usageMeteringService', () => {
         mockRedis.set.mockResolvedValue('OK');
         mockRedis.del.mockResolvedValue(1);
         mockRedis.srem.mockResolvedValue(1);
+        mockPrisma.company.findUnique.mockResolvedValue({ id: 'company-1' });
     });
 
     it('records tenant-attributed requests without throwing when Redis writes succeed', async () => {
@@ -41,6 +42,34 @@ describe('usageMeteringService', () => {
         expect(mockPrisma.usageMeteringBucket.upsert).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({ companyId_bucketStart_routeTemplate_method_attributionKey: expect.objectContaining({ companyId: 'company-1' }) }),
         }));
+        expect(mockRedis.srem).toHaveBeenCalledWith('neryth:usage:v1:index', key);
+    });
+
+    it('retires a closed bucket when its tenant was deleted before the flush', async () => {
+        const key = 'neryth:usage:v1:deleted-company:2026-07-15T11:00:00.000Z:abc';
+        mockRedis.smembers.mockResolvedValue([key]);
+        mockRedis.hgetall.mockResolvedValue({
+            companyId: 'deleted-company',
+            bucketStart: '2026-07-15T11:00:00.000Z',
+            routeTemplate: '/api/auth/me',
+            method: 'GET',
+            attributionKey: '-|deleted-user|GET|/api/auth/me',
+            userId: 'deleted-user',
+            requestCount: '1',
+            errorCount: '0',
+            blockedCount: '1',
+            requestBytes: '0',
+            responseBytes: '0',
+            latencyCount: '1',
+            latencySumMs: '5',
+        });
+        mockRedis.lrange.mockResolvedValue(['5']);
+        mockPrisma.usageMeteringBucket.upsert.mockRejectedValue({ code: 'P2003' });
+        mockPrisma.company.findUnique.mockResolvedValue(null);
+
+        await expect(flushUsageBuckets(new Date('2026-07-15T12:00:00.000Z'))).resolves.toBe(0);
+
+        expect(mockRedis.del).toHaveBeenCalledWith(key, `${key}:latency`);
         expect(mockRedis.srem).toHaveBeenCalledWith('neryth:usage:v1:index', key);
     });
 });

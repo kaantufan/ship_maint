@@ -35,6 +35,7 @@ function document(id, locale, body = `${id} copy approved for ${locale}.`) {
       name: 'Kaan Tufan',
       tradingName: 'Neryth',
       country: 'Türkiye',
+      status: 'individual-operator',
     },
     contact: 'support.neryth@gmail.com',
   };
@@ -72,6 +73,20 @@ test('legal documents require a locale, exact content, and complete approval met
   }
 });
 
+test('legal documents require the approved current individual operator status', () => {
+  const [approved] = validateLegalDocuments([document('privacy', 'tr')]);
+  assert.equal(approved.operator.status, 'individual-operator');
+  assert.equal(approved.operator.name, 'Kaan Tufan');
+
+  const missingStatus = document('privacy', 'tr');
+  delete missingStatus.operator.status;
+  assert.throws(() => validateLegalDocuments([missingStatus]), /operator|status/i);
+  assert.throws(() => validateLegalDocuments([{
+    ...document('privacy', 'tr'),
+    operator: { ...document('privacy', 'tr').operator, name: 'Berk Akçakaya' },
+  }]), /operator/i);
+});
+
 test('the approved public source contains all six bilingual policy pairs', () => {
   assert.deepEqual(PUBLIC_CLAIMS, []);
   const gate = legalReleaseGate();
@@ -79,6 +94,81 @@ test('the approved public source contains all six bilingual policy pairs', () =>
   assert.equal(gate.status, 'GO');
   assert.equal(approvedLegalRoutes().length, 6);
   assert.deepEqual(gate.missingDocuments, []);
+});
+
+test('public terms and refund policies bind evaluation activation to manual approval and defer paid pricing', () => {
+  for (const locale of ['tr', 'en']) {
+    const terms = LEGAL_DOCUMENTS.find((entry) => entry.id === 'terms' && entry.locale === locale);
+    const refunds = LEGAL_DOCUMENTS.find((entry) => entry.id === 'refunds' && entry.locale === locale);
+    assert.ok(terms, `terms:${locale}`);
+    assert.ok(refunds, `refunds:${locale}`);
+    const termsText = terms.sections.flatMap(({ body }) => body).join(' ');
+    const refundsText = refunds.sections.flatMap(({ body }) => body).join(' ');
+    assert.match(termsText, locale === 'tr' ? /yönetici onayı/i : /administrator approval/i);
+    assert.match(termsText, locale === 'tr' ? /onay tarihinden itibaren 30 gün/i : /30 days from administrator approval/i);
+    assert.match(`${termsText} ${refundsText}`, locale === 'tr' ? /daha sonra duyurulacaktır/i : /announced later/i);
+    assert.doesNotMatch(`${termsText} ${refundsText}`, /\bCore\b|\bComplete\b|verified activation|doğrulanmış aktivasyon/i);
+  }
+});
+
+test('the five customer-facing policy templates publish the complete bilingual topic inventory', () => {
+  const requiredTopics = {
+    privacy: [
+      'scope-and-roles', 'data-categories-and-sources', 'purposes-and-legal-bases',
+      'tenant-data-roles', 'recipients-and-processors', 'international-transfers',
+      'retention', 'security', 'rights-and-requests', 'ai-and-automated-decisions',
+      'children', 'changes-and-contact',
+    ],
+    terms: [
+      'operator-and-acceptance', 'eligibility-and-authority', 'verified-account-activation',
+      'evaluation', 'accounts-and-security', 'acceptable-use', 'customer-data',
+      'ai-and-human-review', 'service-and-third-parties', 'fees-taxes-and-orders',
+      'complaints-and-escalation',
+      'suspension-export-and-termination', 'intellectual-property',
+      'warranties-and-liability', 'mandatory-rights-law-and-changes',
+    ],
+    cookies: [
+      'scope', 'inventory', 'strictly-necessary', 'optional-technologies',
+      'device-storage', 'consent-and-withdrawal', 'browser-controls', 'changes-and-contact',
+    ],
+    refunds: [
+      'evaluation', 'paid-checkout-boundary', 'merchant-of-record', 'cancellation-vs-refund',
+      'mandatory-rights', 'request-process', 'refund-effects', 'tax-currency-and-timing',
+      'abuse-and-chargebacks',
+    ],
+    security: [
+      'reporting-channel', 'scope', 'safe-conduct', 'prohibited-testing', 'report-content',
+      'response-process', 'security-boundary', 'customer-responsibility',
+      'incidents-third-parties-and-contact',
+    ],
+  };
+
+  for (const [id, expected] of Object.entries(requiredTopics)) {
+    for (const locale of ['tr', 'en']) {
+      const policy = LEGAL_DOCUMENTS.find((entry) => entry.id === id && entry.locale === locale);
+      assert.ok(policy, `${id}:${locale}`);
+      assert.deepEqual(policy.sections.map(({ topic }) => topic), expected, `${id}:${locale}`);
+      assert.ok(policy.sections.every(({ body }) => body.length >= 1));
+    }
+  }
+});
+
+test('legal validation rejects missing section topics and unsupported legal or security guarantees', () => {
+  const missingTopic = {
+    ...document('privacy', 'tr'),
+    body: undefined,
+    sections: [{ heading: 'Scope', body: ['Exact approved scope.'] }],
+  };
+  assert.throws(() => validateLegalDocuments([missingTopic]), /topic/i);
+
+  for (const body of [
+    'Neryth is 100% secure.',
+    'Neryth guarantees that no data breach can occur.',
+    'You waive all mandatory consumer rights.',
+    'Neryth is not liable for any loss under any circumstances.',
+  ]) {
+    assert.throws(() => validateLegalDocuments([{ ...document('terms', 'en'), body }]), /unsupported legal claim/i);
+  }
 });
 
 test('one complete bilingual document pair stays private until every required pair is approved', () => {

@@ -1,4 +1,4 @@
-import { APP_ORIGIN, ROUTES, SALES_EMAIL, SITE_ORIGIN, SOCIAL_IMAGE_ALTS } from '../config.mjs';
+import { APP_ORIGIN, FOUNDING_TEAM, ROUTES, SALES_EMAIL, SITE_ORIGIN, SOCIAL_IMAGE_ALTS } from '../config.mjs';
 import { LEGAL_ROUTE_DEFINITIONS } from '../content/claims.mjs';
 import { escapeHtml } from '../escape-html.mjs';
 
@@ -133,12 +133,14 @@ function renderFooter({ locale, routeId }) {
     const [tr, en] = legalLabels[definition.id];
     return `<li><a href="${href(definition.id, locale)}"${currentAttribute(routeId, definition.id)}>${bilingual(tr, en)}</a></li>`;
   }).join('');
+  const founderNames = FOUNDING_TEAM.map(({ name }) => escapeHtml(name)).join(' · ');
   return `<footer class="foot" data-screen-label="Footer">
   <div class="rail">
     <div class="foot-grid">
       <div class="foot-brand">
         <div class="b">NERYTH</div>
         <p class="pitch">${bilingual('Bakım ekipleri için ortak çalışma alanı.', 'A shared workspace for maintenance teams.')}</p>
+        <p class="foot-founders" data-founding-team>${bilingual('Co-founders', 'Co-founders')}: ${founderNames}</p>
         <div class="foot-news">
           <div class="lab">${bilingual('Ürün notları', 'Product notes')}</div>
           <a class="lnk" href="mailto:${SALES_EMAIL}?subject=%C3%9Cr%C3%BCn%20notlar%C4%B1%20%2F%20Product%20notes">${bilingual('E-posta ile bilgi isteyin', 'Ask for updates by e-mail')} →</a>

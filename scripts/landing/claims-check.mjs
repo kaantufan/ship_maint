@@ -3,10 +3,12 @@ import {
   LEGAL_ROUTE_DEFINITIONS,
   PUBLIC_CLAIMS,
 } from './content/claims.mjs';
+import { LEGAL_OPERATOR } from './config.mjs';
 
 const LOCALES = new Set(['tr', 'en']);
 const APPROVED_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DRAFT_MARKERS = /\b(?:todo|fixme|draft|placeholder|lorem ipsum)\b|\blegal review(?:\s*[:—-]|\s+pending|\s+required|\s+copy)\b|do not publish|internal only/i;
+const UNSUPPORTED_LEGAL_CLAIMS = /\b100% secure\b|\bguarantees? that no (?:data breach|security incident|loss)\b|\bwaive all mandatory (?:consumer )?rights\b|\bnot liable for any loss under any circumstances\b/i;
 const REQUIRED_DOCUMENT_IDS = Object.freeze(
   LEGAL_ROUTE_DEFINITIONS.filter((route) => route.required).map((route) => route.id),
 );
@@ -47,12 +49,17 @@ function validateDocumentVersion(value, label) {
 function validateOperator(value, label) {
   if (!isRecord(value)) throw new Error(`${label} not approved: operator`);
   const keys = Object.keys(value).sort();
-  if (keys.join(',') !== 'country,name,tradingName') throw new Error(`${label} not approved: operator`);
-  return Object.freeze({
+  if (keys.join(',') !== 'country,name,status,tradingName') throw new Error(`${label} not approved: operator`);
+  const normalized = Object.freeze({
     name: cleanString(value.name, 'operator.name', label),
     tradingName: cleanString(value.tradingName, 'operator.tradingName', label),
     country: cleanString(value.country, 'operator.country', label),
+    status: cleanString(value.status, 'operator.status', label),
   });
+  if (JSON.stringify(normalized) !== JSON.stringify(LEGAL_OPERATOR)) {
+    throw new Error(`${label} not approved: operator must match the current individual operator`);
+  }
+  return normalized;
 }
 
 function validateContact(value, label) {
@@ -80,6 +87,7 @@ function validateEvidence(value, label) {
 function scanText(value, field, label) {
   if (typeof value === 'string') {
     if (DRAFT_MARKERS.test(value)) throw new Error(`${label} not approved: draft marker in ${field}`);
+    if (UNSUPPORTED_LEGAL_CLAIMS.test(value)) throw new Error(`${label} not approved: unsupported legal claim in ${field}`);
     return;
   }
   if (Array.isArray(value)) {
@@ -117,15 +125,19 @@ function normalizeClaim(claim, index) {
 
 function normalizeSection(section, index, label) {
   if (!isRecord(section)) throw new Error(`${label} not approved: sections[${index}]`);
+  const topic = cleanString(section.topic, `sections[${index}].topic`, label);
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(topic)) {
+    throw new Error(`${label} not approved: sections[${index}].topic`);
+  }
   const heading = cleanString(section.heading, `sections[${index}].heading`, label);
   const body = section.body;
   if (typeof body === 'string') {
     cleanString(body, `sections[${index}].body`, label);
-    return Object.freeze({ ...section, heading, body: body.trim() });
+    return Object.freeze({ ...section, topic, heading, body: body.trim() });
   }
   if (Array.isArray(body) && body.length > 0) {
     const paragraphs = body.map((paragraph, paragraphIndex) => cleanString(paragraph, `sections[${index}].body[${paragraphIndex}]`, label));
-    return Object.freeze({ ...section, heading, body: paragraphs });
+    return Object.freeze({ ...section, topic, heading, body: paragraphs });
   }
   throw new Error(`${label} not approved: sections[${index}].body`);
 }

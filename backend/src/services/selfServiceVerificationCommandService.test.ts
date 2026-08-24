@@ -70,7 +70,7 @@ describe('self-service verification command worker', () => {
             companyId: 'company-1',
             ownerUserId: 'user-1',
             expiresAt: new Date(NOW.getTime() - 1),
-            company: { id: 'company-1', subdomain: 'north-star-shipping', status: 'pending', isActive: true },
+            company: { id: 'company-1', subdomain: 'north-star-shipping', status: 'pending', isActive: false },
         }],
     ])('completes a %s target without attempting delivery', async (_label, enrollment) => {
         const client = tx(enrollment);
@@ -90,11 +90,11 @@ describe('self-service verification command worker', () => {
             companyId: 'company-1',
             ownerUserId: 'user-1',
             expiresAt: new Date(NOW.getTime() + 60_000),
-            company: { id: 'company-1', subdomain: 'north-star-shipping', status: 'pending', isActive: true },
+            company: { id: 'company-1', subdomain: 'north-star-shipping', status: 'pending', isActive: false },
         });
         client.user.findFirst.mockResolvedValue({
             id: 'user-1', companyId: 'company-1', email: 'owner@example.com', name: 'Owner',
-            role: 'ADMIN', status: 'PENDING', isActive: true, deletedAt: null,
+            role: 'ADMIN', status: 'PENDING', isActive: false, deletedAt: null,
             emailVerified: false, invitedById: null, emailVerificationToken: null,
             emailVerificationExpires: null, emailVerificationInvitationId: null,
             emailVerificationResendAvailableAt: null, updatedAt: NOW,
@@ -119,11 +119,11 @@ describe('self-service verification command worker', () => {
     ])('terminally consumes an eligibility %s without retry or outward signal', async (_label, failure) => {
         const client = tx({
             companyId: 'company-1', ownerUserId: 'user-1', expiresAt: new Date(NOW.getTime() + 60_000),
-            company: { id: 'company-1', subdomain: 'north-star-shipping', status: 'pending', isActive: true },
+            company: { id: 'company-1', subdomain: 'north-star-shipping', status: 'pending', isActive: false },
         });
         client.user.findFirst.mockResolvedValue({
             id: 'user-1', companyId: 'company-1', email: 'owner@example.com', name: 'Owner',
-            role: 'ADMIN', status: 'PENDING', isActive: true, deletedAt: null,
+            role: 'ADMIN', status: 'PENDING', isActive: false, deletedAt: null,
             emailVerified: false, invitedById: null, emailVerificationToken: null,
             emailVerificationExpires: null, emailVerificationInvitationId: null,
             emailVerificationResendAvailableAt: null, updatedAt: NOW,
@@ -140,7 +140,7 @@ describe('self-service verification command worker', () => {
     it('retries an unexpected persistence failure without storing target data', async () => {
         const client = tx({
             companyId: 'company-1', ownerUserId: 'user-1', expiresAt: new Date(NOW.getTime() + 60_000),
-            company: { id: 'company-1', subdomain: 'north-star-shipping', status: 'pending', isActive: true },
+            company: { id: 'company-1', subdomain: 'north-star-shipping', status: 'pending', isActive: false },
         });
         client.user.findFirst.mockResolvedValue({ id: 'user-1', companyId: 'company-1' });
         mocks.prisma.$transaction.mockRejectedValue(new Error('database unavailable'));

@@ -2,8 +2,8 @@ import crypto from 'node:crypto';
 import { canonicalizeEmail } from '../utils/emailCanonicalization';
 
 export const SELF_REGISTRATION_LEGAL_VERSIONS = Object.freeze({
-    terms: '2026-08-23',
-    privacy: '2026-08-23',
+    terms: '2026-08-24',
+    privacy: '2026-08-24',
 });
 
 export type SelfRegistrationMode = 'disabled' | 'evaluation';

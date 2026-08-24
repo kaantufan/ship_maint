@@ -9,12 +9,14 @@ import { assertPublicSourceAssetPath } from './artifact-policy.mjs';
 import { approvedLegalRoutes, legalReleaseGate } from './claims-check.mjs';
 import { LEGAL_DOCUMENTS, PUBLIC_CLAIMS } from './content/claims.mjs';
 import { checkRelease } from './release-check.mjs';
-import { APPROVED_V61_IMAGES, GATEWAY_ROUTES, LEGACY_REDIRECTS, ROUTES, SALES_EMAIL, SITE_ORIGIN, V61_PAGES } from './config.mjs';
+import { APPROVED_V61_IMAGES, FOUNDING_TEAM, GATEWAY_ROUTES, LEGACY_REDIRECTS, ROUTES, SALES_EMAIL, SITE_ORIGIN, V61_PAGES } from './config.mjs';
 import { validateLandingContract } from './contract.mjs';
+import { escapeHtml } from './escape-html.mjs';
 import { renderCompatibilityRedirect, renderLocaleGateway } from './templates/gateway.mjs';
 import { renderLegalPage } from './templates/legal.mjs';
 import { renderV61Layout } from './templates/v61-layout.mjs';
 import { checkLandingSources } from './source-check.mjs';
+import { checkPaddleDomainReadiness } from './paddle-readiness.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const defaultOut = path.join(repoRoot, 'landing_page');
@@ -316,29 +318,53 @@ function commercialOffer(id) {
 function applyCommercialCatalog(body) {
   if (PAID_CHECKOUT_ENABLED) throw new Error('Landing paid checkout must remain disabled in this release');
   const evaluation = commercialOffer('evaluation');
-  const core = commercialOffer('core');
-  const complete = commercialOffer('complete');
+  const starter = commercialOffer('starter');
+  const team = commercialOffer('team');
+  const pro = commercialOffer('pro');
   const replacements = Object.freeze({
     '{{EVALUATION_DAYS}}': evaluation.durationDays,
     '{{EVALUATION_USERS}}': evaluation.entitlements.operationalUsersPerActiveFacility,
+    '{{EVALUATION_TOTAL_USERS}}': evaluation.entitlements.operationalUsersPerActiveFacility,
     '{{EVALUATION_FACILITIES}}': evaluation.entitlements.activeFacilities,
     '{{EVALUATION_STORAGE_MIB}}': evaluation.entitlements.protectedStorageMiB,
     '{{EVALUATION_AI_ASSISTS}}': evaluation.entitlements.aiAssistsPerRollingMonth,
-    '{{CORE_ANNUAL_EUR}}': core.price.annualMonthlyEquivalent,
-    '{{CORE_MONTHLY_EUR}}': core.price.monthly,
-    '{{CORE_USERS}}': core.entitlements.operationalUsersPerActiveFacility,
-    '{{CORE_FACILITIES}}': core.entitlements.activeFacilities,
-    '{{CORE_STORAGE_MIB}}': core.entitlements.protectedStorageMiB,
-    '{{COMPLETE_ANNUAL_EUR}}': complete.price.annualMonthlyEquivalent,
-    '{{COMPLETE_MONTHLY_EUR}}': complete.price.monthly,
-    '{{COMPLETE_USERS}}': complete.entitlements.operationalUsersPerActiveFacility,
-    '{{COMPLETE_FACILITIES}}': complete.entitlements.activeFacilities,
-    '{{COMPLETE_STORAGE_MIB}}': complete.entitlements.protectedStorageMiB,
+    '{{STARTER_TOTAL_USERS}}': starter.entitlements.operationalUsersPerActiveFacility,
+    '{{STARTER_FACILITIES}}': starter.entitlements.activeFacilities,
+    '{{STARTER_STORAGE_MIB}}': starter.entitlements.protectedStorageMiB,
+    '{{STARTER_AI_ASSISTS}}': starter.entitlements.aiAssistsPerRollingMonth,
+    '{{STARTER_EXTRA_USERS}}': starter.extraUsers.maximum,
+    '{{TEAM_TOTAL_USERS}}': team.entitlements.operationalUsersPerActiveFacility,
+    '{{TEAM_FACILITIES}}': team.entitlements.activeFacilities,
+    '{{TEAM_STORAGE_MIB}}': team.entitlements.protectedStorageMiB,
+    '{{TEAM_AI_ASSISTS}}': team.entitlements.aiAssistsPerRollingMonth,
+    '{{TEAM_EXTRA_USERS}}': team.extraUsers.maximum,
+    '{{PRO_TOTAL_USERS}}': pro.entitlements.operationalUsersPerActiveFacility,
+    '{{PRO_FACILITIES}}': pro.entitlements.activeFacilities,
+    '{{PRO_STORAGE_MIB}}': pro.entitlements.protectedStorageMiB,
+    '{{PRO_AI_ASSISTS}}': pro.entitlements.aiAssistsPerRollingMonth,
+    '{{PRO_EXTRA_USERS}}': pro.extraUsers.maximum,
   });
   let rendered = body;
   for (const [token, value] of Object.entries(replacements)) rendered = rendered.replaceAll(token, String(value));
   if (/\{\{[A-Z0-9_]+\}\}/.test(rendered)) throw new Error('Landing pricing contains an unresolved commercial token');
   return rendered;
+}
+
+function applyFoundingTeam(body) {
+  if ((body.match(/\{\{FOUNDING_TEAM\}\}/g) ?? []).length !== 1) {
+    throw new Error('About page must contain one founding-team token');
+  }
+  const cards = FOUNDING_TEAM.map(({ name, role }) => {
+    const roleLabel = role === 'product-engineering' ? 'Product & Engineering' : 'Marketing & Growth';
+    const bioTr = role === 'product-engineering'
+      ? 'Ürün, yazılım mimarisi ve güvenli ürün tesliminden sorumlu.'
+      : 'Pazar, konumlandırma, iletişim ve büyüme çalışmalarından sorumlu.';
+    const bioEn = role === 'product-engineering'
+      ? 'Responsible for product, software architecture, and secure delivery.'
+      : 'Responsible for market, positioning, communications, and growth.';
+    return `<article class="f-card f-card-text"><div class="body"><span class="role">Co-founder · ${escapeHtml(roleLabel)}</span><h3>${escapeHtml(name)}</h3><p class="bio"><span class="L-tr">${escapeHtml(bioTr)}</span><span class="L-en">${escapeHtml(bioEn)}</span></p></div></article>`;
+  }).join('\n      ');
+  return body.replace('{{FOUNDING_TEAM}}', cards);
 }
 
 function adaptV61Body(source, { assetMap, locale, routeId }) {
@@ -356,6 +382,7 @@ function adaptV61Body(source, { assetMap, locale, routeId }) {
   if (!body.includes('id="main-content"')) throw new Error('V6.1 page source must contain one main element');
   if (/\.\/assets\//.test(body) || /\.\/[a-z-]+\.html/.test(body)) throw new Error('Unresolved V6.1 page reference');
   if (routeId === 'pricing') body = applyCommercialCatalog(body);
+  if (routeId === 'about') body = applyFoundingTeam(body);
   return body;
 }
 
@@ -505,6 +532,7 @@ export async function buildLanding(options = {}) {
 
   try {
     const { files, assetMap, releaseGate } = await renderFiles(staging, fsOps);
+    await checkPaddleDomainReadiness(staging);
     await checkRelease(staging, files);
     await setPublicModes(staging, files, fsOps);
     if (!publish) {

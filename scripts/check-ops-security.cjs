@@ -262,7 +262,7 @@ requireMatch(
     deploy.includes('MIGRATION_STARTED=true'),
   'Deploy must persist an owner-only recovery manifest and expose explicit forward recovery',
 );
-const maintenanceStart = deploy.indexOf('if [ "$EMAIL_MIGRATION_ONE_STATE" = pending ] || [ "$EMAIL_MIGRATION_TWO_STATE" = pending ]');
+const maintenanceStart = deploy.indexOf('if [ "$EMAIL_MIGRATION_ONE_STATE" = pending ] || [ "$EMAIL_MIGRATION_TWO_STATE" = pending ] ||');
 const maintenanceBlock = deploy.slice(maintenanceStart, deploy.indexOf('\nelse\n    # Both exact migrations', maintenanceStart));
 const replacementAttemptIndex = maintenanceBlock.indexOf('APP_REPLACEMENT_ATTEMPTED=true');
 const exactStopIndex = maintenanceBlock.indexOf('docker stop "$OLD_BACKEND_CONTAINER_ID" "$OLD_WORKER_CONTAINER_ID"');
@@ -273,6 +273,12 @@ const prismaIndex = maintenanceBlock.indexOf('backend npx prisma migrate deploy'
 requireMatch(
   maintenanceStart >= 0 && replacementAttemptIndex >= 0 && replacementAttemptIndex < exactStopIndex,
   'Maintenance deploy must mark replacement attempted before stopping exact old writers',
+);
+requireMatch(
+  deploy.includes('MANUAL_APPROVAL_MIGRATION="20260824160000_manual_evaluation_approval"') &&
+    deploy.includes('classify_manual_approval_migration') &&
+    maintenanceBlock.includes('[ "$MANUAL_APPROVAL_MIGRATION_STATE" = pending ]'),
+  'Manual-approval migration must use the same fail-closed writer-quiescence boundary',
 );
 requireMatch(
   sessionGateIndexes.length === 2 && manifestIndex < sessionGateIndexes[1] && sessionGateIndexes[1] < boundaryIndex && boundaryIndex < prismaIndex,

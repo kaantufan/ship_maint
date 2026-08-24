@@ -214,6 +214,19 @@ test('release check permits only the standard security contact inside .well-know
   }
 });
 
+test('release scanner permits required storage and processor disclosures only on their legal routes', () => {
+  assert.doesNotThrow(() => auditReleaseText(
+    '<main>localStorage, sessionStorage and indexedDB are listed for transparency.</main>',
+    'en/cookies/index.html',
+  ));
+  assert.doesNotThrow(() => auditReleaseText(
+    '<main>API scope and subprocessors are explained in this notice.</main>',
+    'en/privacy/index.html',
+  ));
+  assert.throws(() => auditReleaseText('<main>localStorage disclosure</main>', 'index.html'), /forbidden content/);
+  assert.throws(() => auditReleaseText('<main>subprocessors and API</main>', 'index.html'), /forbidden content/);
+});
+
 test('release check rejects arbitrary binary paths despite an allowed extension', async () => {
   for (const file of ['secret.jpg', 'assets/secret.webp', 'assets/secret.woff2']) {
     const root = await mkdtemp(path.join(tmpdir(), 'landing-release-'));

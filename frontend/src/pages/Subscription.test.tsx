@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 
 const { mockUseSubscription } = vi.hoisted(() => ({ mockUseSubscription: vi.fn() }));
 vi.mock('../hooks/useSubscription', () => ({ useSubscription: mockUseSubscription }));
@@ -61,7 +62,7 @@ describe('Subscription page', () => {
     });
 
     it('shows lifecycle, expiry, exact limits and current usage without payment claims', () => {
-        render(<Subscription />);
+        render(<MemoryRouter><Subscription /></MemoryRouter>);
 
         expect(screen.getByRole('heading', { name: 'subscription.title' })).toBeInTheDocument();
         expect(screen.getByText('subscription.state.TRIALING')).toBeInTheDocument();
@@ -71,14 +72,14 @@ describe('Subscription page', () => {
         expect(screen.getByText('bytes:1048576 / bytes:262144000')).toBeInTheDocument();
         expect(screen.getByText('5 / 25')).toBeInTheDocument();
         expect(screen.getByText('subscription.lastActivity')).toBeInTheDocument();
-        expect(screen.getByRole('link', { name: 'subscription.contactUpgrade' })).toHaveAttribute('href', expect.stringMatching(/^mailto:sales@neryth\.com/));
+        expect(screen.getByRole('link', { name: 'subscription.manageAction' })).toHaveAttribute('href', '/settings/subscription/unavailable');
         expect(document.body.textContent).not.toMatch(/checkout|card charged|payment successful/i);
     });
 
     it('renders an accessible retry path when either tenant-scoped query fails', () => {
         const refetch = vi.fn();
         mockUseSubscription.mockReturnValue({ summary: undefined, usage: undefined, isLoading: false, isError: true, refetch });
-        render(<Subscription />);
+        render(<MemoryRouter><Subscription /></MemoryRouter>);
 
         expect(screen.getByRole('alert')).toHaveTextContent('subscription.loadFailed');
         fireEvent.click(screen.getByRole('button', { name: 'common.retry' }));
@@ -87,7 +88,7 @@ describe('Subscription page', () => {
 
     it('uses an aria-busy loading state without inventing zero usage', () => {
         mockUseSubscription.mockReturnValue({ summary: undefined, usage: undefined, isLoading: true, isError: false, refetch: vi.fn() });
-        render(<Subscription />);
+        render(<MemoryRouter><Subscription /></MemoryRouter>);
 
         expect(screen.getByRole('region', { name: 'subscription.title' })).toHaveAttribute('aria-busy', 'true');
         expect(screen.getByRole('status')).toHaveTextContent('common.loading');

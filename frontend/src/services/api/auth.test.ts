@@ -82,9 +82,9 @@ describe('auth API login routing', () => {
             email: 'captain@example.com', password: 'strong-password',
             turnstileToken: 'turnstile-token',
             acceptedTerms: true as const,
-            termsVersion: '2026-08-23' as const,
+            termsVersion: '2026-08-24' as const,
             acceptedPrivacy: true as const,
-            privacyVersion: '2026-08-23' as const,
+            privacyVersion: '2026-08-24' as const,
             marketingConsent: false,
         };
 

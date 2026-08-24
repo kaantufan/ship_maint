@@ -12,7 +12,6 @@ import { prisma } from '../config/database';
 const EVALUATION_PLAN_CODE = 'evaluation';
 const EVALUATION_MAX_USERS = 2;
 const EVALUATION_MAX_FACILITIES = 1;
-const EVALUATION_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
 const SHA256_HEX_PATTERN = /^[a-f0-9]{64}$/;
 
 type SubscriptionDb = Prisma.TransactionClient | typeof prisma;
@@ -25,6 +24,11 @@ export interface SubscriptionTransaction {
         Prisma.TransactionClient['selfServiceEnrollment'],
         'findFirst' | 'create' | 'updateMany'
     >;
+}
+
+export interface EvaluationLifecycleTransaction extends SubscriptionTransaction {
+    $queryRaw: Prisma.TransactionClient['$queryRaw'];
+    user: Pick<Prisma.TransactionClient['user'], 'findFirst' | 'updateMany'>;
 }
 
 export class SubscriptionLifecycleError extends Error {
@@ -200,17 +204,27 @@ export async function createPendingEvaluation(
     return { created: true, subscription, enrollment };
 }
 
-export interface ActivateVerifiedEvaluationInput {
+export interface MarkEvaluationEmailVerifiedInput {
     companyId: string;
     ownerUserId: string;
     now: Date;
     eventDedupeKey?: string;
 }
 
-export async function activateVerifiedEvaluation(
-    tx: SubscriptionTransaction,
-    input: ActivateVerifiedEvaluationInput,
+function assertValidTimestamp(now: Date): void {
+    if (!(now instanceof Date) || !Number.isFinite(now.getTime())) {
+        throw new SubscriptionLifecycleError('INVALID_EVALUATION_INPUT');
+    }
+}
+
+export async function markEvaluationEmailVerified(
+    tx: EvaluationLifecycleTransaction,
+    input: MarkEvaluationEmailVerifiedInput,
 ) {
+    assertValidTimestamp(input.now);
+    if (!input.companyId || !input.ownerUserId) {
+        throw new SubscriptionLifecycleError('INVALID_EVALUATION_INPUT');
+    }
     const enrollment = await tx.selfServiceEnrollment.findFirst({
         where: { companyId: input.companyId, ownerUserId: input.ownerUserId },
         select: {
@@ -220,6 +234,8 @@ export async function activateVerifiedEvaluation(
             ownerUserId: true,
             status: true,
             expiresAt: true,
+            verifiedAt: true,
+            reviewRequestedAt: true,
         },
     });
     if (!enrollment) throw new SubscriptionLifecycleError('ENROLLMENT_NOT_FOUND');
@@ -235,10 +251,10 @@ export async function activateVerifiedEvaluation(
     });
     if (!subscription) throw new SubscriptionLifecycleError('SUBSCRIPTION_NOT_FOUND');
     if (
-        enrollment.status === SelfServiceEnrollmentStatus.VERIFIED
-        && subscription.status === SubscriptionStatus.TRIALING
+        enrollment.status === SelfServiceEnrollmentStatus.PENDING_ADMIN_APPROVAL
+        && subscription.status === SubscriptionStatus.PENDING_ADMIN_APPROVAL
     ) {
-        return { activated: false, subscription };
+        return { transitioned: false, subscription, enrollment };
     }
     if (
         enrollment.status !== SelfServiceEnrollmentStatus.PENDING_EMAIL_VERIFICATION
@@ -247,15 +263,51 @@ export async function activateVerifiedEvaluation(
         throw new SubscriptionLifecycleError('INVALID_ENROLLMENT_STATE');
     }
 
-    const trialEndsAt = new Date(input.now.getTime() + EVALUATION_DURATION_MS);
-    const activationFields = {
-        status: SubscriptionStatus.TRIALING,
-        startedAt: input.now,
-        trialStartedAt: input.now,
-        trialEndsAt,
-        currentPeriodStart: input.now,
-        currentPeriodEnd: trialEndsAt,
-    };
+    const [owner, company] = await Promise.all([
+        tx.user.findFirst({
+            where: { id: input.ownerUserId, companyId: input.companyId },
+            select: {
+                id: true,
+                companyId: true,
+                status: true,
+                isActive: true,
+                emailVerified: true,
+            },
+        }),
+        tx.company.findFirst({
+            where: { id: input.companyId },
+            select: {
+                id: true,
+                plan: true,
+                status: true,
+                isActive: true,
+                subscriptionStartDate: true,
+                subscriptionEndDate: true,
+                trialEndsAt: true,
+            },
+        }),
+    ]);
+    if (
+        !owner
+        || owner.companyId !== input.companyId
+        || owner.status !== 'PENDING'
+        || owner.isActive
+        || !owner.emailVerified
+    ) {
+        throw new SubscriptionLifecycleError('EVALUATION_OWNER_NOT_VERIFIED');
+    }
+    if (
+        !company
+        || company.plan !== EVALUATION_PLAN_CODE
+        || company.status !== 'pending'
+        || company.isActive
+        || company.subscriptionStartDate !== null
+        || company.subscriptionEndDate !== null
+        || company.trialEndsAt !== null
+    ) {
+        throw new SubscriptionLifecycleError('COMPANY_STATE_CHANGED');
+    }
+
     const transitioned = await tx.subscription.updateMany({
         where: {
             id: subscription.id,
@@ -264,7 +316,7 @@ export async function activateVerifiedEvaluation(
             version: subscription.version,
         },
         data: {
-            ...activationFields,
+            status: SubscriptionStatus.PENDING_ADMIN_APPROVAL,
             version: { increment: 1 },
         },
     });
@@ -278,19 +330,285 @@ export async function activateVerifiedEvaluation(
             status: SelfServiceEnrollmentStatus.PENDING_EMAIL_VERIFICATION,
         },
         data: {
-            status: SelfServiceEnrollmentStatus.VERIFIED,
+            status: SelfServiceEnrollmentStatus.PENDING_ADMIN_APPROVAL,
             verifiedAt: input.now,
-            completedAt: input.now,
+            reviewRequestedAt: input.now,
         },
     });
     if (enrollmentUpdated.count !== 1) throw new SubscriptionLifecycleError('ENROLLMENT_CONFLICT');
 
+    const dedupeBase = input.eventDedupeKey ?? `email-verified:${input.ownerUserId}`;
+    await tx.subscriptionEvent.create({
+        data: {
+            companyId: input.companyId,
+            subscriptionId: subscription.id,
+            type: SubscriptionEventType.EMAIL_VERIFIED,
+            fromStatus: SubscriptionStatus.PENDING_EMAIL_VERIFICATION,
+            toStatus: SubscriptionStatus.PENDING_ADMIN_APPROVAL,
+            actorType: SubscriptionActorType.USER,
+            actorId: input.ownerUserId,
+            reasonCode: 'EMAIL_VERIFIED',
+            dedupeKey: dedupeBase,
+            occurredAt: input.now,
+        },
+    });
+    await tx.subscriptionEvent.create({
+        data: {
+            companyId: input.companyId,
+            subscriptionId: subscription.id,
+            type: SubscriptionEventType.APPROVAL_REQUESTED,
+            fromStatus: SubscriptionStatus.PENDING_ADMIN_APPROVAL,
+            toStatus: SubscriptionStatus.PENDING_ADMIN_APPROVAL,
+            actorType: SubscriptionActorType.SYSTEM,
+            actorId: null,
+            reasonCode: 'MANUAL_EVALUATION_APPROVAL_REQUIRED',
+            dedupeKey: `${dedupeBase}:approval-requested`,
+            occurredAt: input.now,
+        },
+    });
+
+    return {
+        transitioned: true,
+        subscription: {
+            ...subscription,
+            status: SubscriptionStatus.PENDING_ADMIN_APPROVAL,
+            version: subscription.version + 1,
+        },
+        enrollment: {
+            ...enrollment,
+            status: SelfServiceEnrollmentStatus.PENDING_ADMIN_APPROVAL,
+            verifiedAt: input.now,
+            reviewRequestedAt: input.now,
+        },
+    };
+}
+
+interface LockedEvaluationGraph {
+    enrollment: Awaited<ReturnType<SubscriptionTransaction['selfServiceEnrollment']['findFirst']>> & {
+        id: string;
+        companyId: string;
+        subscriptionId: string;
+        ownerUserId: string;
+    };
+    subscription: NonNullable<Awaited<ReturnType<SubscriptionTransaction['subscription']['findFirst']>>>;
+    company: NonNullable<Awaited<ReturnType<SubscriptionTransaction['company']['findFirst']>>>;
+    owner: NonNullable<Awaited<ReturnType<EvaluationLifecycleTransaction['user']['findFirst']>>>;
+}
+
+async function lockEvaluationGraph(
+    tx: EvaluationLifecycleTransaction,
+    enrollmentId: string,
+): Promise<LockedEvaluationGraph> {
+    if (!enrollmentId) throw new SubscriptionLifecycleError('INVALID_EVALUATION_INPUT');
+    if (typeof tx.$queryRaw !== 'function') {
+        throw new SubscriptionLifecycleError('EVALUATION_LOCK_UNAVAILABLE');
+    }
+    await tx.$queryRaw(Prisma.sql`
+        SELECT enrollment."id"
+        FROM "self_service_enrollments" AS enrollment
+        JOIN "subscriptions" AS subscription
+          ON subscription."id" = enrollment."subscriptionId"
+         AND subscription."companyId" = enrollment."companyId"
+        JOIN "companies" AS company
+          ON company."id" = enrollment."companyId"
+        JOIN "users" AS owner_user
+          ON owner_user."id" = enrollment."ownerUserId"
+         AND owner_user."companyId" = enrollment."companyId"
+        WHERE enrollment."id" = ${enrollmentId}
+        FOR UPDATE OF enrollment, subscription, company, owner_user
+    `);
+
+    const enrollment = await tx.selfServiceEnrollment.findFirst({
+        where: { id: enrollmentId },
+        select: {
+            id: true,
+            companyId: true,
+            subscriptionId: true,
+            ownerUserId: true,
+            status: true,
+            expiresAt: true,
+            verifiedAt: true,
+            reviewRequestedAt: true,
+            reviewedAt: true,
+            reviewedByAdminId: true,
+            approvedTrialDays: true,
+        },
+    });
+    if (!enrollment) throw new SubscriptionLifecycleError('EVALUATION_NOT_FOUND');
+
+    const [subscription, company, owner] = await Promise.all([
+        tx.subscription.findFirst({
+            where: { id: enrollment.subscriptionId, companyId: enrollment.companyId },
+        }),
+        tx.company.findFirst({
+            where: { id: enrollment.companyId },
+            select: {
+                id: true,
+                plan: true,
+                status: true,
+                isActive: true,
+                subscriptionStartDate: true,
+                subscriptionEndDate: true,
+                trialEndsAt: true,
+            },
+        }),
+        tx.user.findFirst({
+            where: { id: enrollment.ownerUserId, companyId: enrollment.companyId },
+            select: {
+                id: true,
+                companyId: true,
+                status: true,
+                isActive: true,
+                emailVerified: true,
+            },
+        }),
+    ]);
+    if (
+        !subscription
+        || !company
+        || !owner
+        || subscription.companyId !== enrollment.companyId
+        || owner.companyId !== enrollment.companyId
+    ) {
+        throw new SubscriptionLifecycleError('EVALUATION_TENANT_MISMATCH');
+    }
+    return { enrollment, subscription, company, owner } as LockedEvaluationGraph;
+}
+
+function assertPendingApprovalGraph(graph: LockedEvaluationGraph): void {
+    if (
+        graph.enrollment.status !== SelfServiceEnrollmentStatus.PENDING_ADMIN_APPROVAL
+        || graph.subscription.status !== SubscriptionStatus.PENDING_ADMIN_APPROVAL
+        || graph.company.plan !== EVALUATION_PLAN_CODE
+        || graph.company.status !== 'pending'
+        || graph.company.isActive
+        || graph.owner.status !== 'PENDING'
+        || graph.owner.isActive
+        || !graph.owner.emailVerified
+        || !graph.enrollment.verifiedAt
+        || !graph.enrollment.reviewRequestedAt
+    ) {
+        throw new SubscriptionLifecycleError('EVALUATION_NOT_READY');
+    }
+}
+
+function isApprovedEvaluationGraph(graph: LockedEvaluationGraph): boolean {
+    const trialStartedAt = graph.subscription.trialStartedAt;
+    const trialEndsAt = graph.subscription.trialEndsAt;
+    return graph.enrollment.status === SelfServiceEnrollmentStatus.APPROVED
+        && graph.enrollment.approvedTrialDays === 30
+        && Boolean(graph.enrollment.reviewedAt)
+        && Boolean(graph.enrollment.reviewedByAdminId)
+        && graph.subscription.status === SubscriptionStatus.TRIALING
+        && trialStartedAt instanceof Date
+        && trialEndsAt instanceof Date
+        && graph.subscription.currentPeriodStart instanceof Date
+        && graph.subscription.currentPeriodEnd instanceof Date
+        && graph.subscription.currentPeriodStart.getTime() === trialStartedAt.getTime()
+        && graph.subscription.currentPeriodEnd.getTime() === trialEndsAt.getTime()
+        && graph.company.plan === EVALUATION_PLAN_CODE
+        && graph.company.status === 'trial'
+        && graph.company.isActive
+        && graph.company.subscriptionStartDate instanceof Date
+        && graph.company.subscriptionStartDate.getTime() === trialStartedAt.getTime()
+        && graph.company.subscriptionEndDate instanceof Date
+        && graph.company.subscriptionEndDate.getTime() === trialEndsAt.getTime()
+        && graph.company.trialEndsAt instanceof Date
+        && graph.company.trialEndsAt.getTime() === trialEndsAt.getTime()
+        && graph.owner.status === 'APPROVED'
+        && graph.owner.isActive
+        && graph.owner.emailVerified;
+}
+
+export interface ApproveEvaluationRequestInput {
+    enrollmentId: string;
+    adminId: string;
+    now: Date;
+    trialDays: number;
+}
+
+export async function approveEvaluationRequest(
+    tx: EvaluationLifecycleTransaction,
+    input: ApproveEvaluationRequestInput,
+) {
+    assertValidTimestamp(input.now);
+    if (!input.adminId || input.trialDays !== 30) {
+        throw new SubscriptionLifecycleError('INVALID_EVALUATION_DURATION');
+    }
+    const graph = await lockEvaluationGraph(tx, input.enrollmentId);
+    if (isApprovedEvaluationGraph(graph)) {
+        return {
+            subscription: graph.subscription,
+            enrollment: graph.enrollment,
+            replayed: true,
+        };
+    }
+    assertPendingApprovalGraph(graph);
+
+    const trialEndsAt = new Date(input.now.getTime() + input.trialDays * 24 * 60 * 60 * 1000);
+    const subscriptionFields = {
+        status: SubscriptionStatus.TRIALING,
+        startedAt: input.now,
+        trialStartedAt: input.now,
+        trialEndsAt,
+        currentPeriodStart: input.now,
+        currentPeriodEnd: trialEndsAt,
+    };
+    const transitioned = await tx.subscription.updateMany({
+        where: {
+            id: graph.subscription.id,
+            companyId: graph.enrollment.companyId,
+            status: SubscriptionStatus.PENDING_ADMIN_APPROVAL,
+            version: graph.subscription.version,
+        },
+        data: {
+            ...subscriptionFields,
+            version: { increment: 1 },
+        },
+    });
+    if (transitioned.count !== 1) {
+        throw new SubscriptionLifecycleError('EVALUATION_STATE_CONFLICT');
+    }
+
+    const enrollmentUpdated = await tx.selfServiceEnrollment.updateMany({
+        where: {
+            id: graph.enrollment.id,
+            companyId: graph.enrollment.companyId,
+            subscriptionId: graph.subscription.id,
+            ownerUserId: graph.enrollment.ownerUserId,
+            status: SelfServiceEnrollmentStatus.PENDING_ADMIN_APPROVAL,
+        },
+        data: {
+            status: SelfServiceEnrollmentStatus.APPROVED,
+            reviewedAt: input.now,
+            reviewedByAdminId: input.adminId,
+            decisionReason: null,
+            approvedTrialDays: input.trialDays,
+            completedAt: input.now,
+        },
+    });
+    if (enrollmentUpdated.count !== 1) {
+        throw new SubscriptionLifecycleError('EVALUATION_STATE_CONFLICT');
+    }
+    const ownerUpdated = await tx.user.updateMany({
+        where: {
+            id: graph.enrollment.ownerUserId,
+            companyId: graph.enrollment.companyId,
+            status: 'PENDING',
+            isActive: false,
+            emailVerified: true,
+        },
+        data: { status: 'APPROVED', isActive: true },
+    });
+    if (ownerUpdated.count !== 1) {
+        throw new SubscriptionLifecycleError('EVALUATION_STATE_CONFLICT');
+    }
     const companyUpdated = await tx.company.updateMany({
         where: {
-            id: input.companyId,
+            id: graph.enrollment.companyId,
             plan: EVALUATION_PLAN_CODE,
             status: 'pending',
-            isActive: true,
+            isActive: false,
         },
         data: {
             status: 'trial',
@@ -300,36 +618,265 @@ export async function activateVerifiedEvaluation(
             trialEndsAt,
         },
     });
-    if (companyUpdated.count !== 1) throw new SubscriptionLifecycleError('COMPANY_STATE_CHANGED');
-
+    if (companyUpdated.count !== 1) {
+        throw new SubscriptionLifecycleError('EVALUATION_STATE_CONFLICT');
+    }
     await tx.subscriptionEvent.create({
         data: {
-            companyId: input.companyId,
-            subscriptionId: subscription.id,
-            type: SubscriptionEventType.ACTIVATED,
-            fromStatus: SubscriptionStatus.PENDING_EMAIL_VERIFICATION,
+            companyId: graph.enrollment.companyId,
+            subscriptionId: graph.subscription.id,
+            type: SubscriptionEventType.APPROVED,
+            fromStatus: SubscriptionStatus.PENDING_ADMIN_APPROVAL,
             toStatus: SubscriptionStatus.TRIALING,
-            actorType: SubscriptionActorType.USER,
-            actorId: input.ownerUserId,
-            reasonCode: 'EMAIL_VERIFIED',
-            dedupeKey: input.eventDedupeKey ?? `email-verified:${input.ownerUserId}`,
+            actorType: SubscriptionActorType.ADMIN,
+            actorId: input.adminId,
+            reasonCode: 'MANUAL_EVALUATION_APPROVED',
+            metadata: { trialDays: input.trialDays },
+            dedupeKey: `evaluation-approved:${graph.enrollment.id}`,
             occurredAt: input.now,
         },
     });
 
     return {
-        activated: true,
         subscription: {
-            ...subscription,
-            ...activationFields,
-            version: subscription.version + 1,
+            ...graph.subscription,
+            ...subscriptionFields,
+            version: graph.subscription.version + 1,
         },
+        enrollment: {
+            ...graph.enrollment,
+            status: SelfServiceEnrollmentStatus.APPROVED,
+            reviewedAt: input.now,
+            reviewedByAdminId: input.adminId,
+            decisionReason: null,
+            approvedTrialDays: input.trialDays,
+            completedAt: input.now,
+        },
+    };
+}
+
+export interface RejectEvaluationRequestInput {
+    enrollmentId: string;
+    adminId: string;
+    now: Date;
+    reason: string;
+}
+
+export async function rejectEvaluationRequest(
+    tx: EvaluationLifecycleTransaction,
+    input: RejectEvaluationRequestInput,
+) {
+    assertValidTimestamp(input.now);
+    const reason = input.reason?.trim();
+    if (!input.adminId || !reason || reason.length < 3 || reason.length > 500) {
+        throw new SubscriptionLifecycleError('INVALID_EVALUATION_INPUT');
+    }
+    const graph = await lockEvaluationGraph(tx, input.enrollmentId);
+    assertPendingApprovalGraph(graph);
+
+    const transitioned = await tx.subscription.updateMany({
+        where: {
+            id: graph.subscription.id,
+            companyId: graph.enrollment.companyId,
+            status: SubscriptionStatus.PENDING_ADMIN_APPROVAL,
+            version: graph.subscription.version,
+        },
+        data: {
+            status: SubscriptionStatus.CANCELED,
+            canceledAt: input.now,
+            endedAt: input.now,
+            version: { increment: 1 },
+        },
+    });
+    if (transitioned.count !== 1) {
+        throw new SubscriptionLifecycleError('EVALUATION_STATE_CONFLICT');
+    }
+    const enrollmentUpdated = await tx.selfServiceEnrollment.updateMany({
+        where: {
+            id: graph.enrollment.id,
+            companyId: graph.enrollment.companyId,
+            subscriptionId: graph.subscription.id,
+            ownerUserId: graph.enrollment.ownerUserId,
+            status: SelfServiceEnrollmentStatus.PENDING_ADMIN_APPROVAL,
+        },
+        data: {
+            status: SelfServiceEnrollmentStatus.REJECTED,
+            reviewedAt: input.now,
+            reviewedByAdminId: input.adminId,
+            decisionReason: reason,
+            approvedTrialDays: null,
+            completedAt: input.now,
+        },
+    });
+    if (enrollmentUpdated.count !== 1) {
+        throw new SubscriptionLifecycleError('EVALUATION_STATE_CONFLICT');
+    }
+    const ownerUpdated = await tx.user.updateMany({
+        where: {
+            id: graph.enrollment.ownerUserId,
+            companyId: graph.enrollment.companyId,
+            status: 'PENDING',
+            isActive: false,
+            emailVerified: true,
+        },
+        data: { status: 'REJECTED', isActive: false },
+    });
+    if (ownerUpdated.count !== 1) {
+        throw new SubscriptionLifecycleError('EVALUATION_STATE_CONFLICT');
+    }
+    const companyUpdated = await tx.company.updateMany({
+        where: {
+            id: graph.enrollment.companyId,
+            plan: EVALUATION_PLAN_CODE,
+            status: 'pending',
+            isActive: false,
+        },
+        data: {
+            status: 'rejected',
+            isActive: false,
+            subscriptionEndDate: input.now,
+            suspendedAt: input.now,
+            suspendedReason: 'MANUAL_EVALUATION_REJECTED',
+        },
+    });
+    if (companyUpdated.count !== 1) {
+        throw new SubscriptionLifecycleError('EVALUATION_STATE_CONFLICT');
+    }
+    await tx.subscriptionEvent.create({
+        data: {
+            companyId: graph.enrollment.companyId,
+            subscriptionId: graph.subscription.id,
+            type: SubscriptionEventType.REJECTED,
+            fromStatus: SubscriptionStatus.PENDING_ADMIN_APPROVAL,
+            toStatus: SubscriptionStatus.CANCELED,
+            actorType: SubscriptionActorType.ADMIN,
+            actorId: input.adminId,
+            reasonCode: 'MANUAL_EVALUATION_REJECTED',
+            metadata: { reason },
+            dedupeKey: `evaluation-rejected:${graph.enrollment.id}`,
+            occurredAt: input.now,
+        },
+    });
+    return {
+        subscription: {
+            ...graph.subscription,
+            status: SubscriptionStatus.CANCELED,
+            canceledAt: input.now,
+            endedAt: input.now,
+            version: graph.subscription.version + 1,
+        },
+        enrollment: {
+            ...graph.enrollment,
+            status: SelfServiceEnrollmentStatus.REJECTED,
+            reviewedAt: input.now,
+            reviewedByAdminId: input.adminId,
+            decisionReason: reason,
+            completedAt: input.now,
+        },
+    };
+}
+
+export interface SetEvaluationRemainingDaysInput {
+    enrollmentId: string;
+    adminId: string;
+    now: Date;
+    daysRemaining: number;
+}
+
+export async function setEvaluationRemainingDays(
+    tx: EvaluationLifecycleTransaction,
+    input: SetEvaluationRemainingDaysInput,
+) {
+    assertValidTimestamp(input.now);
+    if (
+        !input.adminId
+        || !Number.isInteger(input.daysRemaining)
+        || input.daysRemaining < 1
+        || input.daysRemaining > 365
+    ) {
+        throw new SubscriptionLifecycleError('INVALID_EVALUATION_DURATION');
+    }
+    const graph = await lockEvaluationGraph(tx, input.enrollmentId);
+    if (
+        graph.enrollment.status !== SelfServiceEnrollmentStatus.APPROVED
+        || graph.subscription.status !== SubscriptionStatus.TRIALING
+        || graph.company.plan !== EVALUATION_PLAN_CODE
+        || graph.company.status !== 'trial'
+        || !graph.company.isActive
+        || graph.owner.status !== 'APPROVED'
+        || !graph.owner.isActive
+        || !graph.owner.emailVerified
+    ) {
+        throw new SubscriptionLifecycleError('EVALUATION_NOT_ACTIVE');
+    }
+
+    const previousEnd = graph.subscription.trialEndsAt;
+    const trialEndsAt = new Date(input.now.getTime() + input.daysRemaining * 24 * 60 * 60 * 1000);
+    const transitioned = await tx.subscription.updateMany({
+        where: {
+            id: graph.subscription.id,
+            companyId: graph.enrollment.companyId,
+            status: SubscriptionStatus.TRIALING,
+            version: graph.subscription.version,
+        },
+        data: {
+            trialEndsAt,
+            currentPeriodEnd: trialEndsAt,
+            version: { increment: 1 },
+        },
+    });
+    if (transitioned.count !== 1) {
+        throw new SubscriptionLifecycleError('EVALUATION_STATE_CONFLICT');
+    }
+    const companyUpdated = await tx.company.updateMany({
+        where: {
+            id: graph.enrollment.companyId,
+            plan: EVALUATION_PLAN_CODE,
+            status: 'trial',
+            isActive: true,
+        },
+        data: { trialEndsAt, subscriptionEndDate: trialEndsAt },
+    });
+    if (companyUpdated.count !== 1) {
+        throw new SubscriptionLifecycleError('EVALUATION_STATE_CONFLICT');
+    }
+    await tx.subscriptionEvent.create({
+        data: {
+            companyId: graph.enrollment.companyId,
+            subscriptionId: graph.subscription.id,
+            type: SubscriptionEventType.TRIAL_END_CHANGED,
+            fromStatus: SubscriptionStatus.TRIALING,
+            toStatus: SubscriptionStatus.TRIALING,
+            actorType: SubscriptionActorType.ADMIN,
+            actorId: input.adminId,
+            reasonCode: 'MANUAL_EVALUATION_REMAINING_DAYS_CHANGED',
+            metadata: {
+                daysRemaining: input.daysRemaining,
+                previousTrialEndsAt: previousEnd?.toISOString() ?? null,
+                trialEndsAt: trialEndsAt.toISOString(),
+            },
+            dedupeKey: `evaluation-trial-end:${graph.enrollment.id}:${input.now.toISOString()}`,
+            occurredAt: input.now,
+        },
+    });
+    return {
+        subscription: {
+            ...graph.subscription,
+            trialEndsAt,
+            currentPeriodEnd: trialEndsAt,
+            version: graph.subscription.version + 1,
+        },
+        enrollment: graph.enrollment,
     };
 }
 
 const VALID_TRANSITIONS: Readonly<Record<SubscriptionStatus, ReadonlySet<SubscriptionStatus>>> = {
     [SubscriptionStatus.PENDING_EMAIL_VERIFICATION]: new Set([
-        SubscriptionStatus.TRIALING,
+        SubscriptionStatus.PENDING_ADMIN_APPROVAL,
+        SubscriptionStatus.CANCELED,
+        SubscriptionStatus.EXPIRED,
+    ]),
+    [SubscriptionStatus.PENDING_ADMIN_APPROVAL]: new Set([
         SubscriptionStatus.CANCELED,
         SubscriptionStatus.EXPIRED,
     ]),
@@ -372,6 +919,12 @@ export interface TransitionSubscriptionInput {
 }
 
 function legacyCompanyTransition(status: SubscriptionStatus, now: Date, reasonCode: string) {
+    if (
+        status === SubscriptionStatus.PENDING_EMAIL_VERIFICATION
+        || status === SubscriptionStatus.PENDING_ADMIN_APPROVAL
+    ) {
+        return { status: 'pending', isActive: false };
+    }
     if (status === SubscriptionStatus.ACTIVE) {
         return { status: 'active', isActive: true, suspendedAt: null, suspendedReason: null };
     }
@@ -393,7 +946,7 @@ function legacyCompanyTransition(status: SubscriptionStatus, now: Date, reasonCo
             suspendedReason: reasonCode,
         };
     }
-    return { status: 'pending', isActive: true };
+    return { status: 'pending', isActive: false };
 }
 
 /** Compare-and-set is mandatory: callers must transition the version they read. */

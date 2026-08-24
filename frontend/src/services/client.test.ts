@@ -23,6 +23,7 @@ import { ONLINE_REQUIRED } from '../db/offlinePolicy';
 // Import after potential side-effects (authStore import)
 import { getCookie, API_BASE_URL } from './client';
 import { useAuthStore } from '../store/authStore';
+import { useFacilityStore } from '../store/facilityStore';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // getCookie()
@@ -193,6 +194,129 @@ describe('axios client instance', () => {
         } finally {
             api.defaults.adapter = originalAdapter;
             if (onlineDescriptor) Object.defineProperty(navigator, 'onLine', onlineDescriptor);
+        }
+    });
+
+    it('bootstraps a missing CSRF cookie before the first protected mutation', async () => {
+        const client = await import('./client');
+        const api = client.default;
+        const originalAdapter = api.defaults.adapter;
+        const originalCookie = Object.getOwnPropertyDescriptor(document, 'cookie');
+        const onlineDescriptor = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+        let cookie = '';
+        Object.defineProperty(document, 'cookie', {
+            configurable: true,
+            get: () => cookie,
+            set: (value: string) => {
+                cookie = value.split(';', 1)[0] ?? '';
+            },
+        });
+        Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
+        const adapter = vi.fn<AxiosAdapter>(async (config) => {
+            if (config.url === '/csrf-token') document.cookie = 'csrf-token=issued-token; Path=/';
+            return {
+                data: { success: true },
+                status: 200,
+                statusText: 'OK',
+                headers: {},
+                config,
+            };
+        });
+        api.defaults.adapter = adapter;
+        const restoreCsrfAdapter = client._setCsrfBootstrapAdapterForTesting(adapter);
+
+        try {
+            await api.post('/tenant-access', { name: 'Protected write' });
+            expect(adapter.mock.calls.map(([config]) => config.url)).toEqual([
+                '/csrf-token',
+                '/tenant-access',
+            ]);
+            expect(adapter.mock.calls[1]?.[0].headers?.['X-CSRF-Token']).toBe('issued-token');
+        } finally {
+            restoreCsrfAdapter();
+            api.defaults.adapter = originalAdapter;
+            if (originalCookie) Object.defineProperty(document, 'cookie', originalCookie);
+            if (onlineDescriptor) Object.defineProperty(navigator, 'onLine', onlineDescriptor);
+            client._resetCsrfBootstrapForTesting();
+        }
+    });
+
+    it('rejects a protected mutation when the principal changes during CSRF bootstrap', async () => {
+        const client = await import('./client');
+        const api = client.default;
+        const originalAdapter = api.defaults.adapter;
+        const originalCookie = Object.getOwnPropertyDescriptor(document, 'cookie');
+        const onlineDescriptor = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+        let cookie = '';
+        Object.defineProperty(document, 'cookie', {
+            configurable: true,
+            get: () => cookie,
+            set: (value: string) => { cookie = value.split(';', 1)[0] ?? ''; },
+        });
+        Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
+        useAuthStore.setState({ token: 'token-a', isAuthenticated: true, sessionEpoch: 10 });
+        useFacilityStore.setState({ currentFacilityId: 'facility-a' });
+
+        let releaseCsrf: (() => void) | undefined;
+        let markStarted: (() => void) | undefined;
+        const started = new Promise<void>((resolve) => { markStarted = resolve; });
+        const csrfAdapter = vi.fn<AxiosAdapter>(async (config) => {
+            markStarted?.();
+            await new Promise<void>((resolve) => { releaseCsrf = resolve; });
+            document.cookie = 'csrf-token=issued-token; Path=/';
+            return { data: { success: true }, status: 200, statusText: 'OK', headers: {}, config };
+        });
+        const protectedAdapter = vi.fn<AxiosAdapter>(async (config) => ({
+            data: { success: true }, status: 200, statusText: 'OK', headers: {}, config,
+        }));
+        api.defaults.adapter = protectedAdapter;
+        const restoreCsrfAdapter = client._setCsrfBootstrapAdapterForTesting(csrfAdapter);
+
+        try {
+            const pending = api.post('/tenant-access', { action: 'SUSPEND' });
+            await started;
+            useAuthStore.setState({ token: 'token-b', isAuthenticated: true, sessionEpoch: 11 });
+            useFacilityStore.setState({ currentFacilityId: 'facility-b' });
+            releaseCsrf?.();
+            await expect(pending).rejects.toMatchObject({ name: 'SessionSupersededError' });
+            expect(protectedAdapter).not.toHaveBeenCalled();
+        } finally {
+            restoreCsrfAdapter();
+            api.defaults.adapter = originalAdapter;
+            useAuthStore.setState({ token: null, user: null, isAuthenticated: false, sessionEpoch: 0 });
+            useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
+            if (originalCookie) Object.defineProperty(document, 'cookie', originalCookie);
+            if (onlineDescriptor) Object.defineProperty(navigator, 'onLine', onlineDescriptor);
+            client._resetCsrfBootstrapForTesting();
+        }
+    });
+
+    it('does not bootstrap CSRF for the exact public login mutation', async () => {
+        const client = await import('./client');
+        const api = client.default;
+        const originalAdapter = api.defaults.adapter;
+        const originalCookie = Object.getOwnPropertyDescriptor(document, 'cookie');
+        Object.defineProperty(document, 'cookie', {
+            configurable: true,
+            get: () => '',
+        });
+        const adapter = vi.fn<AxiosAdapter>(async (config) => ({
+            data: { success: false },
+            status: 200,
+            statusText: 'OK',
+            headers: {},
+            config,
+        }));
+        api.defaults.adapter = adapter;
+
+        try {
+            await api.post('/auth/login', { identifier: 'user@example.com', password: 'invalid' });
+            expect(adapter).toHaveBeenCalledTimes(1);
+            expect(adapter.mock.calls[0]?.[0].url).toBe('/auth/login');
+        } finally {
+            api.defaults.adapter = originalAdapter;
+            if (originalCookie) Object.defineProperty(document, 'cookie', originalCookie);
+            client._resetCsrfBootstrapForTesting();
         }
     });
 

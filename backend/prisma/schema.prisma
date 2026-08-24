@@ -56,6 +56,7 @@ model AdminUser {
   recoveryCodes          AdminRecoveryCode[]
   sessions               AdminSession[]
   assignedSupportThreads SupportThread[]           @relation("SupportThreadAssignment")
+  reviewedEnrollments    SelfServiceEnrollment[]   @relation("EnrollmentReviewer")
 
   @@map("admin_users")
 }
@@ -296,6 +297,7 @@ enum UserStatus {
 
 enum SubscriptionStatus {
   PENDING_EMAIL_VERIFICATION
+  PENDING_ADMIN_APPROVAL
   TRIALING
   ACTIVE
   PAST_DUE
@@ -327,6 +329,11 @@ enum SubscriptionActorType {
 enum SubscriptionEventType {
   CREATED
   ACTIVATED
+  EMAIL_VERIFIED
+  APPROVAL_REQUESTED
+  APPROVED
+  REJECTED
+  TRIAL_END_CHANGED
   STATUS_CHANGED
   AI_ASSIST_CONSUMED
   USAGE_WARNING
@@ -335,7 +342,9 @@ enum SubscriptionEventType {
 
 enum SelfServiceEnrollmentStatus {
   PENDING_EMAIL_VERIFICATION
-  VERIFIED
+  PENDING_ADMIN_APPROVAL
+  APPROVED
+  REJECTED
   EXPIRED
   CANCELED
 }
@@ -634,6 +643,11 @@ model SelfServiceEnrollment {
   marketingConsentedAt DateTime?
   expiresAt            DateTime
   verifiedAt           DateTime?
+  reviewRequestedAt    DateTime?
+  reviewedAt           DateTime?
+  reviewedByAdminId    String?
+  decisionReason       String?
+  approvedTrialDays    Int?
   completedAt          DateTime?
   createdAt            DateTime                    @default(now())
   updatedAt            DateTime                    @updatedAt
@@ -641,11 +655,13 @@ model SelfServiceEnrollment {
   company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
   subscription Subscription @relation(fields: [subscriptionId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade)
   ownerUser    User         @relation(fields: [ownerUserId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade)
+  reviewedByAdmin AdminUser? @relation("EnrollmentReviewer", fields: [reviewedByAdminId], references: [id], onDelete: SetNull, onUpdate: Cascade)
 
   @@unique([ownerUserId, companyId])
   @@unique([subscriptionId, companyId])
   @@index([companyId, status, expiresAt])
   @@index([status, expiresAt])
+  @@index([status, reviewRequestedAt])
   @@map("self_service_enrollments")
 }
 

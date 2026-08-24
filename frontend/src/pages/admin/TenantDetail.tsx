@@ -17,7 +17,7 @@ import {
     WarningCircle,
 } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
-import { tenantsAPI } from '../../services/adminApi';
+import { adminTenantUsersAPI, tenantsAPI, type AdminTenantUserRecord } from '../../services/adminApi';
 import { Button } from '../../components/ui/button';
 import { useAdminStore } from '../../store/adminStore';
 import { useAuthStore } from '../../store/authStore';
@@ -58,6 +58,13 @@ interface TenantEditForm {
     maxUsers: number;
     maxFacilities: number;
     billingEmail: string;
+}
+
+type TenantUserAction = 'SUSPEND' | 'REACTIVATE';
+
+function tenantUserRoleLabel(role: string, t: (key: string) => string) {
+    const roles = new Set(['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER']);
+    return roles.has(role) ? t(`roles.${role}`) : t('common.unknownUser');
 }
 
 function apiErrorMessage(error: unknown, fallback: string) {
@@ -102,6 +109,15 @@ export default function TenantDetailPage() {
     const [confirmPassword, setConfirmPassword] = useState('');
     const [removeTarget, setRemoveTarget] = useState<TenantDomain | null>(null);
     const [dialogError, setDialogError] = useState<string | null>(null);
+    const [tenantUsers, setTenantUsers] = useState<AdminTenantUserRecord[]>([]);
+    const [tenantUsersPage, setTenantUsersPage] = useState(1);
+    const [tenantUsersTotal, setTenantUsersTotal] = useState(0);
+    const [tenantUsersTotalPages, setTenantUsersTotalPages] = useState(1);
+    const [tenantUsersLoading, setTenantUsersLoading] = useState(true);
+    const [tenantUsersError, setTenantUsersError] = useState<string | null>(null);
+    const [tenantUserAction, setTenantUserAction] = useState<{ user: AdminTenantUserRecord; action: TenantUserAction } | null>(null);
+    const [tenantUserReason, setTenantUserReason] = useState('');
+    const [tenantUserActionLoading, setTenantUserActionLoading] = useState(false);
 
     const loadTenant = useCallback(async () => {
         if (!id) return;
@@ -127,9 +143,29 @@ export default function TenantDetailPage() {
         }
     }, [id, t]);
 
+    const loadTenantUsers = useCallback(async () => {
+        if (!id) return;
+        setTenantUsersLoading(true);
+        setTenantUsersError(null);
+        try {
+            const result = await adminTenantUsersAPI.list(id, { page: tenantUsersPage, pageSize: 25 });
+            setTenantUsers(result.data);
+            setTenantUsersTotal(result.total);
+            setTenantUsersTotalPages(Math.max(1, result.totalPages || 1));
+        } catch (loadError) {
+            setTenantUsersError(apiErrorMessage(loadError, t('admin.tenants.detail.tenantUsersLoadFailed')));
+        } finally {
+            setTenantUsersLoading(false);
+        }
+    }, [id, t, tenantUsersPage]);
+
     useEffect(() => {
         void loadTenant();
     }, [loadTenant]);
+
+    useEffect(() => {
+        void loadTenantUsers();
+    }, [loadTenantUsers]);
 
     const domains = useMemo(() => tenant?.tenantDomains ?? tenant?.domains ?? [], [tenant]);
     const dateFormatter = useMemo(() => new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium' }), [i18n.language]);
@@ -273,6 +309,39 @@ export default function TenantDetailPage() {
         }
     };
 
+    const openTenantUserAction = (user: AdminTenantUserRecord, action: TenantUserAction) => {
+        if (action === 'SUSPEND' && user.lastActiveAdminRequired) return;
+        setTenantUserReason('');
+        setDialogError(null);
+        setTenantUserAction({ user, action });
+    };
+
+    const handleTenantUserAction = async (event: React.FormEvent) => {
+        event.preventDefault();
+        if (!id || !tenantUserAction) return;
+        const reason = tenantUserReason.trim();
+        if (reason.length < 3 || reason.length > 500) {
+            setDialogError(t('admin.tenants.detail.userActionReasonHelp'));
+            return;
+        }
+        setTenantUserActionLoading(true);
+        setDialogError(null);
+        try {
+            const result = await adminTenantUsersAPI.updateAccess(id, tenantUserAction.user.id, {
+                action: tenantUserAction.action,
+                reason,
+            });
+            if (!result.success) throw new Error(t('common.operationFailed'));
+            setTenantUserAction(null);
+            toast.success(t('common.updated'));
+            await Promise.all([loadTenantUsers(), loadTenant()]);
+        } catch (userActionError) {
+            setDialogError(apiErrorMessage(userActionError, t('common.operationFailed')));
+        } finally {
+            setTenantUserActionLoading(false);
+        }
+    };
+
     if (loading) {
         return <div className="card flex min-h-64 items-center justify-center" aria-busy="true"><div role="status" className="flex items-center gap-3 text-sm text-n-muted"><div className="h-8 w-8 animate-spin rounded-full border-2 border-n-accent/25 border-t-n-accent" /><span className="sr-only">{t('common.loading')}</span></div></div>;
     }
@@ -338,6 +407,32 @@ export default function TenantDetailPage() {
                 </aside>
             </div>
 
+            <section className="card p-5 sm:p-6" aria-labelledby="tenant-users-title">
+                <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <p className="label mb-1">{t('admin.tenants.detail.tenantUsers')}</p>
+                        <h2 id="tenant-users-title" className="text-lg font-semibold text-n-text">{t('admin.tenants.detail.tenantUsersSubtitle')}</h2>
+                    </div>
+                    <span className="badge badge-neutral">{t('admin.tenants.detail.tenantUsersCount', { count: tenantUsersTotal })}</span>
+                </div>
+                {tenantUsersLoading ? <div className="space-y-3" aria-busy="true"><div className="skeleton h-16" /><div className="skeleton h-16" /></div> : tenantUsersError ? <div className="flex flex-wrap items-center justify-between gap-3 rounded-btn border border-n-crit/30 bg-n-crit/10 p-4 text-sm text-n-crit" role="alert"><span>{tenantUsersError}</span><Button variant="outline" size="sm" onClick={() => void loadTenantUsers()}>{t('common.retry')}</Button></div> : tenantUsers.length === 0 ? <p className="rounded-btn border border-dashed border-n-border px-4 py-8 text-center text-sm text-n-muted">{t('admin.tenants.detail.noTenantUsers')}</p> : <div className="divide-y divide-n-border rounded-btn border border-n-border">
+                    {tenantUsers.map((user) => {
+                        const suspended = !user.isActive;
+                        const protectedAdmin = Boolean(user.lastActiveAdminRequired && !suspended);
+                        return <div key={user.id} className="flex flex-col gap-4 p-4 lg:flex-row lg:items-center lg:justify-between">
+                            <div className="min-w-0">
+                                <p className="truncate font-semibold text-n-text">{user.name}</p>
+                                <p className="truncate text-sm text-n-muted">{user.email}</p>
+                                <div className="mt-2 flex flex-wrap gap-2"><span className="badge badge-neutral">{tenantUserRoleLabel(user.role, t)}</span><span className={`badge ${suspended ? 'badge-neutral' : 'badge-success'}`}>{suspended ? t('accessManagement.inactive') : t('common.active')}</span><span className={`badge ${user.emailVerified ? 'badge-success' : 'badge-warning'}`}>{user.emailVerified ? t('admin.registrations.verified') : t('admin.registrations.unverified')}</span></div>
+                                {protectedAdmin && <p className="mt-2 text-xs text-n-warn">{t('admin.tenants.detail.lastActiveAdmin')}</p>}
+                            </div>
+                            {suspended ? <Button size="sm" variant="outline" onClick={() => openTenantUserAction(user, 'REACTIVATE')}>{t('admin.tenants.detail.reactivateUser')}</Button> : <Button size="sm" variant="destructive" disabled={protectedAdmin} onClick={() => openTenantUserAction(user, 'SUSPEND')}>{t('admin.tenants.detail.suspendUser')}</Button>}
+                        </div>;
+                    })}
+                </div>}
+                {tenantUsersTotalPages > 1 && <div className="mt-4 flex items-center justify-between gap-3 text-sm text-n-muted"><span>{t('admin.tenants.list.pageOf', { page: tenantUsersPage, total: tenantUsersTotalPages })}</span><div className="flex gap-2"><Button variant="outline" size="sm" disabled={tenantUsersPage <= 1} onClick={() => setTenantUsersPage((page) => page - 1)}>{t('common.previous')}</Button><Button variant="outline" size="sm" disabled={tenantUsersPage >= tenantUsersTotalPages} onClick={() => setTenantUsersPage((page) => page + 1)}>{t('common.next')}</Button></div></div>}
+            </section>
+
             {import.meta.env.VITE_ENABLE_CUSTOM_DOMAINS === 'true' && <section className="card p-5 sm:p-6">
                 <div className="mb-5 flex flex-wrap items-start justify-between gap-3"><div><p className="label mb-1">{t('admin.tenants.detail.customDomains')}</p><h2 className="text-lg font-semibold text-n-text">{tenant.name}</h2></div><Globe size={22} className="text-n-accent" aria-hidden="true" /></div>
                 {domains.length > 0 ? <div className="space-y-2">{domains.map((domain) => <div key={domain.id} className="flex flex-col gap-3 rounded-btn border border-n-border bg-n-bg p-3 sm:flex-row sm:items-center sm:justify-between"><div className="min-w-0"><p className="truncate font-mono text-sm text-n-text">{domain.domain}</p><span className={`badge mt-2 ${isVerified(domain) ? 'badge-success' : 'badge-warning'}`}>{isVerified(domain) ? <><CheckCircle size={12} aria-hidden="true" />{t('admin.tenants.detail.verified')}</> : t('personnel.pending')}</span></div><div className="flex gap-2"><Button variant="ghost" size="sm" disabled={Boolean(isVerified(domain)) || domainLoading === domain.id} loading={domainLoading === domain.id && !isVerified(domain)} onClick={() => void handleVerifyDomain(domain.id)}>{t('admin.tenants.detail.verify')}</Button><Button variant="ghost" size="sm" className="text-n-crit" disabled={domainLoading === domain.id} onClick={() => { setDialogError(null); setRemoveTarget(domain); }} leftIcon={<Trash size={14} aria-hidden="true" />}>{t('common.remove')}</Button></div></div>)}</div> : <div className="rounded-btn border border-dashed border-n-border px-4 py-8 text-center text-sm text-n-muted">{t('admin.tenants.detail.noDomains')}</div>}
@@ -354,6 +449,15 @@ export default function TenantDetailPage() {
 
             <AdminDialog open={Boolean(removeTarget)} title={t('common.remove')} closeLabel={t('common.closeDialog')} onClose={() => { if (!domainLoading) setRemoveTarget(null); }} size="sm">
                 <form onSubmit={handleRemoveDomain} className="space-y-4"><p className="text-sm text-n-muted">{removeTarget?.domain}</p><p className="text-sm text-n-text-sub">{t('admin.tenants.detail.removeDomainConfirm')}</p>{dialogError && <p className="text-sm text-n-crit" role="alert">{dialogError}</p>}<div className="flex justify-end gap-2 border-t border-n-border pt-4"><Button type="button" variant="ghost" disabled={Boolean(domainLoading)} onClick={() => setRemoveTarget(null)}>{t('common.cancel')}</Button><Button type="submit" variant="destructive" loading={Boolean(removeTarget && domainLoading === removeTarget.id)} leftIcon={<Trash size={15} />}>{t('common.remove')}</Button></div></form>
+            </AdminDialog>
+
+            <AdminDialog open={Boolean(tenantUserAction)} title={tenantUserAction ? t(tenantUserAction.action === 'SUSPEND' ? 'admin.tenants.detail.suspendUser' : 'admin.tenants.detail.reactivateUser') : ''} closeLabel={t('common.closeDialog')} onClose={() => { if (!tenantUserActionLoading) setTenantUserAction(null); }} size="sm">
+                <form onSubmit={handleTenantUserAction} className="space-y-4">
+                    <p className="text-sm text-n-text-sub">{tenantUserAction ? t(tenantUserAction.action === 'SUSPEND' ? 'admin.tenants.detail.suspendUserPrompt' : 'admin.tenants.detail.reactivateUserPrompt', { name: tenantUserAction.user.name }) : ''}</p>
+                    {tenantUserAction && <div><label htmlFor="tenant-user-action-reason" className="label">{t('admin.tenants.detail.userActionReason')}</label><textarea id="tenant-user-action-reason" className="input mt-2 min-h-24 w-full resize-y" value={tenantUserReason} onChange={(event) => setTenantUserReason(event.target.value)} minLength={3} maxLength={500} autoFocus aria-required="true" /><p className="mt-1 text-xs text-n-muted">{t('admin.tenants.detail.userActionReasonHelp')}</p></div>}
+                    {dialogError && <p className="text-sm text-n-crit" role="alert">{dialogError}</p>}
+                    <div className="flex justify-end gap-2 border-t border-n-border pt-4"><Button type="button" variant="ghost" disabled={tenantUserActionLoading} onClick={() => setTenantUserAction(null)}>{t('common.cancel')}</Button><Button type="submit" variant={tenantUserAction?.action === 'SUSPEND' ? 'destructive' : 'default'} loading={tenantUserActionLoading}>{tenantUserAction?.action === 'SUSPEND' ? t('admin.tenants.detail.suspendUser') : t('admin.tenants.detail.reactivateUser')}</Button></div>
+                </form>
             </AdminDialog>
         </div>
     );

@@ -1,10 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import {
-    activateVerifiedEvaluation,
+    approveEvaluationRequest,
     createPendingEvaluation,
     getSubscriptionSummary,
+    markEvaluationEmailVerified,
     reconcileSubscriptionLifecycles,
+    rejectEvaluationRequest,
+    setEvaluationRemainingDays,
     transitionSubscription,
 } from './subscriptionLifecycleService';
 
@@ -15,6 +18,7 @@ const OWNER_USER_ID = 'user-1';
 const EMAIL_HASH = 'a'.repeat(64);
 const REQUEST_KEY_HASH = 'b'.repeat(64);
 const REQUEST_FINGERPRINT = 'c'.repeat(64);
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 function createTx() {
     return {
@@ -47,6 +51,17 @@ function createTx() {
             }),
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
+        user: {
+            findFirst: vi.fn().mockResolvedValue({
+                id: OWNER_USER_ID,
+                companyId: COMPANY_ID,
+                status: 'PENDING',
+                isActive: false,
+                emailVerified: true,
+            }),
+            updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        },
+        $queryRaw: vi.fn().mockResolvedValue([{ id: ENROLLMENT_ID }]),
     } as any;
 }
 
@@ -70,10 +85,15 @@ function pendingInput(overrides: Record<string, unknown> = {}) {
 
 describe('subscription schema contract', () => {
     const schema = readFileSync('prisma/schema.prisma', 'utf8');
+    const approvalMigration = readFileSync(
+        'prisma/migrations/20260824160000_manual_evaluation_approval/migration.sql',
+        'utf8',
+    );
 
     it('locks the lifecycle, source, provider, actor, and enrollment states', () => {
         for (const value of [
             'PENDING_EMAIL_VERIFICATION',
+            'PENDING_ADMIN_APPROVAL',
             'TRIALING',
             'ACTIVE',
             'PAST_DUE',
@@ -92,6 +112,8 @@ describe('subscription schema contract', () => {
         for (const value of ['SYSTEM', 'USER', 'ADMIN', 'PROVIDER']) {
             expect(schema).toContain(value);
         }
+        expect(schema).toMatch(/enum SelfServiceEnrollmentStatus \{[\s\S]*PENDING_ADMIN_APPROVAL[\s\S]*APPROVED[\s\S]*REJECTED/);
+        expect(schema).not.toMatch(/enum SelfServiceEnrollmentStatus \{[\s\S]*\bVERIFIED\b/);
     });
 
     it('requires one subscription and usage day per company and one evaluation per email hash', () => {
@@ -100,6 +122,21 @@ describe('subscription schema contract', () => {
         expect(schema).toMatch(/model SelfServiceEnrollment \{[\s\S]*emailHash\s+String\s+@unique/);
         expect(schema).toMatch(/model SubscriptionEvent \{[\s\S]*companyId\s+String/);
         expect(schema).toMatch(/model SubscriptionEvent \{[\s\S]*actorType\s+SubscriptionActorType/);
+    });
+
+    it('renames the legacy VERIFIED label and preserves active trial rows', () => {
+        expect(approvalMigration).toContain(
+            'ALTER TYPE "SelfServiceEnrollmentStatus" RENAME VALUE \'VERIFIED\' TO \'APPROVED\'',
+        );
+        expect(approvalMigration).toContain("ADD VALUE IF NOT EXISTS 'PENDING_ADMIN_APPROVAL'");
+        expect(approvalMigration).toContain("ADD VALUE IF NOT EXISTS 'REJECTED'");
+        expect(approvalMigration).not.toMatch(/UPDATE\s+"subscriptions"/i);
+        expect(approvalMigration).toMatch(
+            /UPDATE\s+"companies"[\s\S]*enrollment\."status" = 'PENDING_EMAIL_VERIFICATION'[\s\S]*subscription\."status" = 'PENDING_EMAIL_VERIFICATION'/i,
+        );
+        expect(approvalMigration).toMatch(
+            /UPDATE\s+"users"[\s\S]*owner_user\."status" = 'PENDING'[\s\S]*subscription\."status" = 'PENDING_EMAIL_VERIFICATION'/i,
+        );
     });
 });
 
@@ -212,33 +249,71 @@ describe('createPendingEvaluation', () => {
     });
 });
 
-describe('activateVerifiedEvaluation', () => {
-    it('activates exactly 30 days using tenant-scoped CAS and appends one event', async () => {
-        const tx = createTx();
-        const now = new Date('2026-08-23T12:30:00.000Z');
-        tx.selfServiceEnrollment.findFirst.mockResolvedValue({
+describe('manual evaluation approval lifecycle', () => {
+    function enrollment(status = 'PENDING_EMAIL_VERIFICATION') {
+        return {
             id: ENROLLMENT_ID,
             companyId: COMPANY_ID,
             subscriptionId: SUBSCRIPTION_ID,
             ownerUserId: OWNER_USER_ID,
-            status: 'PENDING_EMAIL_VERIFICATION',
+            status,
             expiresAt: new Date('2026-08-24T00:00:00.000Z'),
+            verifiedAt: status === 'PENDING_EMAIL_VERIFICATION' ? null : new Date('2026-08-23T12:30:00.000Z'),
+            reviewRequestedAt: status === 'PENDING_EMAIL_VERIFICATION' ? null : new Date('2026-08-23T12:30:00.000Z'),
+            reviewedAt: null,
+        };
+    }
+
+    function pendingApprovalTx() {
+        const tx = createTx();
+        tx.selfServiceEnrollment.findFirst.mockResolvedValue(enrollment('PENDING_ADMIN_APPROVAL'));
+        tx.subscription.findFirst.mockResolvedValue({
+            id: SUBSCRIPTION_ID,
+            companyId: COMPANY_ID,
+            status: 'PENDING_ADMIN_APPROVAL',
+            version: 2,
+            trialStartedAt: null,
+            trialEndsAt: null,
         });
+        tx.company.findFirst.mockResolvedValue({
+            id: COMPANY_ID,
+            plan: 'evaluation',
+            status: 'pending',
+            isActive: false,
+            subscriptionStartDate: null,
+            subscriptionEndDate: null,
+            trialEndsAt: null,
+        });
+        return tx;
+    }
+
+    it('marks email verified but keeps the owner and tenant pending without starting a trial', async () => {
+        const tx = createTx();
+        const now = new Date('2026-08-23T12:30:00.000Z');
+        tx.selfServiceEnrollment.findFirst.mockResolvedValue(enrollment());
         tx.subscription.findFirst.mockResolvedValue({
             id: SUBSCRIPTION_ID,
             companyId: COMPANY_ID,
             status: 'PENDING_EMAIL_VERIFICATION',
             version: 1,
         });
+        tx.company.findFirst.mockResolvedValue({
+            id: COMPANY_ID,
+            plan: 'evaluation',
+            status: 'pending',
+            isActive: false,
+            subscriptionStartDate: null,
+            subscriptionEndDate: null,
+            trialEndsAt: null,
+        });
 
-        const result = await activateVerifiedEvaluation(tx, {
+        const result = await markEvaluationEmailVerified(tx, {
             companyId: COMPANY_ID,
             ownerUserId: OWNER_USER_ID,
             now,
             eventDedupeKey: 'email-verification:invitation-1',
         });
 
-        const trialEndsAt = new Date('2026-09-22T12:30:00.000Z');
         expect(tx.subscription.updateMany).toHaveBeenCalledWith({
             where: {
                 id: SUBSCRIPTION_ID,
@@ -246,14 +321,7 @@ describe('activateVerifiedEvaluation', () => {
                 status: 'PENDING_EMAIL_VERIFICATION',
                 version: 1,
             },
-            data: expect.objectContaining({
-                status: 'TRIALING',
-                trialStartedAt: now,
-                trialEndsAt,
-                currentPeriodStart: now,
-                currentPeriodEnd: trialEndsAt,
-                version: { increment: 1 },
-            }),
+            data: { status: 'PENDING_ADMIN_APPROVAL', version: { increment: 1 } },
         });
         expect(tx.selfServiceEnrollment.updateMany).toHaveBeenCalledWith({
             where: {
@@ -262,26 +330,18 @@ describe('activateVerifiedEvaluation', () => {
                 subscriptionId: SUBSCRIPTION_ID,
                 status: 'PENDING_EMAIL_VERIFICATION',
             },
-            data: { status: 'VERIFIED', verifiedAt: now, completedAt: now },
-        });
-        expect(tx.company.updateMany).toHaveBeenCalledWith({
-            where: {
-                id: COMPANY_ID,
-                plan: 'evaluation',
-                status: 'pending',
-                isActive: true,
-            },
             data: {
-                status: 'trial',
-                isActive: true,
-                subscriptionStartDate: now,
-                subscriptionEndDate: trialEndsAt,
-                trialEndsAt,
+                status: 'PENDING_ADMIN_APPROVAL',
+                verifiedAt: now,
+                reviewRequestedAt: now,
             },
         });
-        expect(tx.subscriptionEvent.create).toHaveBeenCalledTimes(1);
-        expect(result.subscription.status).toBe('TRIALING');
-        expect(result.subscription.trialEndsAt).toEqual(trialEndsAt);
+        expect(tx.company.updateMany).not.toHaveBeenCalled();
+        expect(tx.user.updateMany).not.toHaveBeenCalled();
+        expect(tx.subscriptionEvent.create).toHaveBeenCalledTimes(2);
+        expect(result.transitioned).toBe(true);
+        expect(result.subscription.status).toBe('PENDING_ADMIN_APPROVAL');
+        expect(result.subscription.trialEndsAt).toBeUndefined();
     });
 
     it('rejects an expired verification without mutating subscription state', async () => {
@@ -295,7 +355,7 @@ describe('activateVerifiedEvaluation', () => {
             expiresAt: new Date('2026-08-22T00:00:00.000Z'),
         });
 
-        await expect(activateVerifiedEvaluation(tx, {
+        await expect(markEvaluationEmailVerified(tx, {
             companyId: COMPANY_ID,
             ownerUserId: OWNER_USER_ID,
             now: new Date('2026-08-23T00:00:00.000Z'),
@@ -307,39 +367,321 @@ describe('activateVerifiedEvaluation', () => {
         expect(tx.subscriptionEvent.create).not.toHaveBeenCalled();
     });
 
-    it('treats verification replay as idempotent after activation', async () => {
+    it('treats a pending-approval verification replay as idempotent', async () => {
         const tx = createTx();
         const current = {
             id: SUBSCRIPTION_ID,
             companyId: COMPANY_ID,
-            status: 'TRIALING',
-            trialEndsAt: new Date('2026-09-22T12:30:00.000Z'),
+            status: 'PENDING_ADMIN_APPROVAL',
+            trialEndsAt: null,
             version: 2,
         };
-        tx.selfServiceEnrollment.findFirst.mockResolvedValue({
-            id: ENROLLMENT_ID,
-            companyId: COMPANY_ID,
-            subscriptionId: SUBSCRIPTION_ID,
-            ownerUserId: OWNER_USER_ID,
-            status: 'VERIFIED',
-            expiresAt: new Date('2026-08-24T00:00:00.000Z'),
-        });
+        tx.selfServiceEnrollment.findFirst.mockResolvedValue(enrollment('PENDING_ADMIN_APPROVAL'));
         tx.subscription.findFirst.mockResolvedValue(current);
 
-        const result = await activateVerifiedEvaluation(tx, {
+        const result = await markEvaluationEmailVerified(tx, {
             companyId: COMPANY_ID,
             ownerUserId: OWNER_USER_ID,
             now: new Date('2026-08-23T12:31:00.000Z'),
             eventDedupeKey: 'email-verification:invitation-1',
         });
 
-        expect(result).toEqual({ activated: false, subscription: current });
+        expect(result).toMatchObject({ transitioned: false, subscription: current });
         expect(tx.subscription.updateMany).not.toHaveBeenCalled();
         expect(tx.subscriptionEvent.create).not.toHaveBeenCalled();
+    });
+
+    it('approves exactly 30 days from the approval clock and updates all mirrors', async () => {
+        const tx = pendingApprovalTx();
+        const now = new Date('2026-08-24T09:00:00.000Z');
+
+        const approved = await approveEvaluationRequest(tx, {
+            enrollmentId: ENROLLMENT_ID,
+            adminId: 'platform-admin-1',
+            now,
+            trialDays: 30,
+        });
+
+        const trialEndsAt = new Date(now.getTime() + 30 * DAY_MS);
+        expect(approved.subscription.trialEndsAt).toEqual(trialEndsAt);
+        expect(tx.subscription.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                id: SUBSCRIPTION_ID,
+                companyId: COMPANY_ID,
+                status: 'PENDING_ADMIN_APPROVAL',
+                version: 2,
+            }),
+            data: expect.objectContaining({
+                status: 'TRIALING',
+                trialStartedAt: now,
+                trialEndsAt,
+                version: { increment: 1 },
+            }),
+        }));
+        expect(tx.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                id: OWNER_USER_ID,
+                companyId: COMPANY_ID,
+                status: 'PENDING',
+                isActive: false,
+                emailVerified: true,
+            }),
+            data: { status: 'APPROVED', isActive: true },
+        }));
+        expect(tx.company.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                id: COMPANY_ID,
+                status: 'pending',
+                isActive: false,
+            }),
+            data: expect.objectContaining({
+                status: 'trial',
+                isActive: true,
+                trialEndsAt,
+                subscriptionEndDate: trialEndsAt,
+            }),
+        }));
+    });
+
+    it('returns an already-approved evaluation unchanged after a lost-response retry', async () => {
+        const tx = pendingApprovalTx();
+        const startedAt = new Date('2026-08-24T09:00:00.000Z');
+        const trialEndsAt = new Date(startedAt.getTime() + 30 * DAY_MS);
+        tx.selfServiceEnrollment.findFirst.mockResolvedValue({
+            ...enrollment('APPROVED'),
+            reviewedAt: startedAt,
+            reviewedByAdminId: 'platform-admin-1',
+            approvedTrialDays: 30,
+        });
+        tx.subscription.findFirst.mockResolvedValue({
+            id: SUBSCRIPTION_ID,
+            companyId: COMPANY_ID,
+            status: 'TRIALING',
+            version: 3,
+            startedAt,
+            trialStartedAt: startedAt,
+            trialEndsAt,
+            currentPeriodStart: startedAt,
+            currentPeriodEnd: trialEndsAt,
+        });
+        tx.company.findFirst.mockResolvedValue({
+            id: COMPANY_ID,
+            plan: 'evaluation',
+            status: 'trial',
+            isActive: true,
+            subscriptionStartDate: startedAt,
+            subscriptionEndDate: trialEndsAt,
+            trialEndsAt,
+        });
+        tx.user.findFirst.mockResolvedValue({
+            id: OWNER_USER_ID,
+            companyId: COMPANY_ID,
+            status: 'APPROVED',
+            isActive: true,
+            emailVerified: true,
+        });
+
+        const replay = await approveEvaluationRequest(tx, {
+            enrollmentId: ENROLLMENT_ID,
+            adminId: 'platform-admin-1',
+            now: new Date('2026-08-26T09:00:00.000Z'),
+            trialDays: 30,
+        });
+
+        expect(replay.subscription.trialStartedAt).toEqual(startedAt);
+        expect(replay.subscription.trialEndsAt).toEqual(trialEndsAt);
+        expect(tx.subscription.updateMany).not.toHaveBeenCalled();
+        expect(tx.selfServiceEnrollment.updateMany).not.toHaveBeenCalled();
+        expect(tx.company.updateMany).not.toHaveBeenCalled();
+        expect(tx.user.updateMany).not.toHaveBeenCalled();
+        expect(tx.subscriptionEvent.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['PENDING_EMAIL_VERIFICATION', 'PENDING_EMAIL_VERIFICATION'],
+        ['REJECTED', 'CANCELED'],
+        ['EXPIRED', 'EXPIRED'],
+    ])('fails closed for enrollment %s and subscription %s', async (enrollmentStatus, subscriptionStatus) => {
+        const tx = pendingApprovalTx();
+        tx.selfServiceEnrollment.findFirst.mockResolvedValue(enrollment(enrollmentStatus));
+        tx.subscription.findFirst.mockResolvedValue({
+            id: SUBSCRIPTION_ID,
+            companyId: COMPANY_ID,
+            status: subscriptionStatus,
+            version: 2,
+        });
+
+        await expect(approveEvaluationRequest(tx, {
+            enrollmentId: ENROLLMENT_ID,
+            adminId: 'platform-admin-1',
+            now: new Date('2026-08-24T09:00:00.000Z'),
+            trialDays: 30,
+        })).rejects.toThrow('EVALUATION_NOT_READY');
+        expect(tx.subscription.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects a linked record from another company before mutation', async () => {
+        const tx = pendingApprovalTx();
+        tx.subscription.findFirst.mockResolvedValue(null);
+
+        await expect(approveEvaluationRequest(tx, {
+            enrollmentId: ENROLLMENT_ID,
+            adminId: 'platform-admin-1',
+            now: new Date('2026-08-24T09:00:00.000Z'),
+            trialDays: 30,
+        })).rejects.toThrow('EVALUATION_TENANT_MISMATCH');
+        expect(tx.subscription.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('lets exactly one concurrent approval win the subscription CAS', async () => {
+        const tx = pendingApprovalTx();
+        tx.subscription.updateMany
+            .mockResolvedValueOnce({ count: 1 })
+            .mockResolvedValueOnce({ count: 0 });
+        const input = {
+            enrollmentId: ENROLLMENT_ID,
+            adminId: 'platform-admin-1',
+            now: new Date('2026-08-24T09:00:00.000Z'),
+            trialDays: 30,
+        };
+
+        const outcomes = await Promise.allSettled([
+            approveEvaluationRequest(tx, input),
+            approveEvaluationRequest(tx, input),
+        ]);
+
+        expect(outcomes.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+        expect(outcomes.filter((result) => result.status === 'rejected')).toHaveLength(1);
+    });
+
+    it('rejects a pending request without creating trial dates', async () => {
+        const tx = pendingApprovalTx();
+        const now = new Date('2026-08-24T09:00:00.000Z');
+
+        const rejected = await rejectEvaluationRequest(tx, {
+            enrollmentId: ENROLLMENT_ID,
+            adminId: 'platform-admin-1',
+            now,
+            reason: 'Evaluation does not meet eligibility requirements.',
+        });
+
+        expect(rejected.subscription.status).toBe('CANCELED');
+        expect(tx.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: { status: 'REJECTED', isActive: false },
+        }));
+        expect(tx.company.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ status: 'rejected', isActive: false }),
+        }));
+    });
+
+    it('changes remaining days from the mutation clock on Company and Subscription together', async () => {
+        const tx = pendingApprovalTx();
+        const now = new Date('2026-08-30T09:00:00.000Z');
+        tx.selfServiceEnrollment.findFirst.mockResolvedValue({
+            ...enrollment('APPROVED'),
+            reviewedAt: new Date('2026-08-24T09:00:00.000Z'),
+            reviewedByAdminId: 'platform-admin-1',
+            approvedTrialDays: 30,
+        });
+        tx.subscription.findFirst.mockResolvedValue({
+            id: SUBSCRIPTION_ID,
+            companyId: COMPANY_ID,
+            status: 'TRIALING',
+            version: 3,
+            trialStartedAt: new Date('2026-08-24T09:00:00.000Z'),
+            trialEndsAt: new Date('2026-09-23T09:00:00.000Z'),
+        });
+        tx.company.findFirst.mockResolvedValue({
+            id: COMPANY_ID,
+            plan: 'evaluation',
+            status: 'trial',
+            isActive: true,
+        });
+        tx.user.findFirst.mockResolvedValue({
+            id: OWNER_USER_ID,
+            companyId: COMPANY_ID,
+            status: 'APPROVED',
+            isActive: true,
+            emailVerified: true,
+        });
+
+        const changed = await setEvaluationRemainingDays(tx, {
+            enrollmentId: ENROLLMENT_ID,
+            adminId: 'platform-admin-2',
+            now,
+            daysRemaining: 14,
+        });
+
+        const expectedEnd = new Date(now.getTime() + 14 * DAY_MS);
+        expect(changed.subscription.trialEndsAt).toEqual(expectedEnd);
+        expect(tx.subscription.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ trialEndsAt: expectedEnd, currentPeriodEnd: expectedEnd }),
+        }));
+        expect(tx.company.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: { trialEndsAt: expectedEnd, subscriptionEndDate: expectedEnd },
+        }));
+    });
+
+    it.each([0, 1.5, 366])('rejects invalid remaining-day value %s', async (daysRemaining) => {
+        const tx = pendingApprovalTx();
+        await expect(setEvaluationRemainingDays(tx, {
+            enrollmentId: ENROLLMENT_ID,
+            adminId: 'platform-admin-1',
+            now: new Date('2026-08-24T09:00:00.000Z'),
+            daysRemaining,
+        })).rejects.toThrow('INVALID_EVALUATION_DURATION');
+        expect(tx.$queryRaw).not.toHaveBeenCalled();
     });
 });
 
 describe('transitionSubscription', () => {
+    it('cannot bypass manual approval through the generic transition API', async () => {
+        const tx = createTx();
+        tx.subscription.findFirst.mockResolvedValue({
+            id: SUBSCRIPTION_ID,
+            companyId: COMPANY_ID,
+            status: 'PENDING_ADMIN_APPROVAL',
+            version: 2,
+        });
+
+        await expect(transitionSubscription(tx, {
+            companyId: COMPANY_ID,
+            subscriptionId: SUBSCRIPTION_ID,
+            expectedVersion: 2,
+            toStatus: 'TRIALING' as any,
+            actorType: 'ADMIN' as any,
+            reasonCode: 'BYPASS_MANUAL_APPROVAL',
+            eventDedupeKey: 'bypass-manual-approval',
+            occurredAt: new Date('2026-08-24T09:00:00.000Z'),
+        })).rejects.toThrow('INVALID_SUBSCRIPTION_TRANSITION');
+        expect(tx.company.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('keeps the tenant inactive during generic pending-state synchronization', async () => {
+        const tx = createTx();
+        tx.subscription.findFirst.mockResolvedValue({
+            id: SUBSCRIPTION_ID,
+            companyId: COMPANY_ID,
+            status: 'PENDING_EMAIL_VERIFICATION',
+            version: 1,
+        });
+
+        await transitionSubscription(tx, {
+            companyId: COMPANY_ID,
+            subscriptionId: SUBSCRIPTION_ID,
+            expectedVersion: 1,
+            toStatus: 'PENDING_ADMIN_APPROVAL' as any,
+            actorType: 'SYSTEM' as any,
+            reasonCode: 'EMAIL_VERIFIED',
+            eventDedupeKey: 'pending-admin-sync',
+            occurredAt: new Date('2026-08-24T09:00:00.000Z'),
+        });
+
+        expect(tx.company.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ status: 'pending', isActive: false }),
+        }));
+    });
+
     it('uses tenant and version in the compare-and-set update', async () => {
         const tx = createTx();
         tx.subscription.findFirst.mockResolvedValue({

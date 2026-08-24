@@ -84,6 +84,7 @@ describe('session refresh coordination', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         localStorage.clear();
+        document.cookie = 'csrf-token=unit-csrf-token; Path=/';
         removeOriginLockManager();
     });
 
@@ -91,7 +92,70 @@ describe('session refresh coordination', () => {
         vi.useRealTimers();
         removeOriginLockManager();
         localStorage.clear();
+        document.cookie = 'csrf-token=; Max-Age=0; Path=/';
         vi.resetModules();
+    });
+
+    it('bootstraps the CSRF cookie before rotating a cookie-only session', async () => {
+        installOriginLockManager();
+        document.cookie = 'csrf-token=; Max-Age=0; Path=/';
+        refreshClient.get.mockImplementation(async (url: string) => {
+            if (url === '/csrf-token') {
+                document.cookie = 'csrf-token=issued-csrf-token; Path=/';
+                return { data: { success: true } };
+            }
+            return {
+                data: { data: { ...userFixture, company: { name: 'Current Company' } } },
+            };
+        });
+        refreshClient.post.mockResolvedValue({
+            data: { data: { accessToken: 'new-access' } },
+        });
+        const tab = await loadTabContext();
+        tab.authStore.useAuthStore.getState().login('old-access', 'old-refresh', userFixture);
+
+        await expect(tab.sessionRefresh.refreshAndHydrateSession()).resolves.toBe('new-access');
+
+        expect(refreshClient.get.mock.calls[0]).toEqual(['/csrf-token']);
+        expect(refreshClient.post).toHaveBeenCalledWith('/auth/refresh', {}, {
+            headers: { 'X-CSRF-Token': 'issued-csrf-token' },
+        });
+    });
+
+    it('rebuilds an absent client identity only from refresh and profile authority', async () => {
+        installOriginLockManager();
+        refreshClient.post.mockResolvedValue({
+            data: { data: { accessToken: 'cookie-bootstrap-access' } },
+        });
+        refreshClient.get.mockResolvedValue({
+            data: {
+                data: {
+                    ...userFixture,
+                    company: { name: 'Recovered Company' },
+                },
+            },
+        });
+        const tab = await loadTabContext();
+
+        expect(tab.authStore.useAuthStore.getState()).toMatchObject({
+            isAuthenticated: false,
+            token: null,
+            user: null,
+        });
+
+        await expect(tab.sessionRefresh.bootstrapSessionFromCookies())
+            .resolves.toBe('cookie-bootstrap-access');
+
+        expect(tab.authStore.useAuthStore.getState()).toMatchObject({
+            isAuthenticated: true,
+            token: 'cookie-bootstrap-access',
+            refreshToken: null,
+            user: {
+                id: 'user-1',
+                companyId: 'company-1',
+                companyName: 'Recovered Company',
+            },
+        });
     });
 
     it('serializes two isolated tab contexts through the origin lock and refreshes from the current cookie', async () => {

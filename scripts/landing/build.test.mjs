@@ -58,12 +58,16 @@ test('build emits noindex gateways, redirects, and six bilingual legal routes', 
       assert.match(html, new RegExp(`<link rel="canonical" href="https://neryth\\.com${canonical}">`));
       assert.match(html, /<main id="main-content"/);
       assert.match(html, /support\.neryth@gmail\.com/);
+      assert.match(html, /Kaan Tufan/);
+      assert.match(html, /Berk Akçakaya/);
+      assert.match(html, /(?:Bireysel işletmeci|Individual operator)/);
+      assert.match(html, /(?:Kurucu ekip|Founding team)/);
     }
   }
   const trTerms = await readFile(path.join(outDir, 'tr/kullanim-kosullari/index.html'), 'utf8');
   const enTerms = await readFile(path.join(outDir, 'en/terms/index.html'), 'utf8');
-  assert.match(trTerms, /gemi, tesis, fabrika veya saha/);
-  assert.match(enTerms, /vessel, facility, factory, or field site/);
+  assert.match(trTerms, /gemi, tesis, fabrika, enerji sahası, şantiye/);
+  assert.match(enTerms, /vessel, facility, factory, energy site, construction site/);
   assert.doesNotMatch(`${trTerms}\n${enTerms}`, /aktif gemi|active vessel|Core, Complete (?:ve|and) Fleet/i);
   const sitemap = await readFile(path.join(outDir, 'sitemap.xml'), 'utf8');
   assert.equal((sitemap.match(/<url>/g) ?? []).length, 26);
@@ -74,26 +78,45 @@ test('build emits noindex gateways, redirects, and six bilingual legal routes', 
   );
 });
 
-test('pricing publishes bounded exact offers and keeps paid activation contact-only', async () => {
+test('every canonical page identifies both founders while preserving one legal operator', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-founders-'));
+  const result = await buildLanding({ outDir, publish: false });
+  const canonicalHtml = result.files.filter((file) => /^(?:tr|en)\/.+index\.html$|^(?:tr|en)\/index\.html$/.test(file));
+  assert.equal(canonicalHtml.length, 26);
+  for (const file of canonicalHtml) {
+    const html = await readFile(path.join(outDir, file), 'utf8');
+    assert.match(html, /data-founding-team/);
+    assert.match(html, /Kaan Tufan/);
+    assert.match(html, /Berk Akçakaya/);
+  }
+  const terms = await readFile(path.join(outDir, 'en/terms/index.html'), 'utf8');
+  assert.match(terms, /Kaan Tufan.{0,180}(?:current|present).{0,80}(?:operator|contracting party)/is);
+  assert.match(terms, /Berk Akçakaya.{0,180}Marketing &amp; Growth/is);
+  assert.match(terms, /Berk Akçakaya.{0,180}does not make him a seller, contracting party, or data controller/is);
+  assert.doesNotMatch(terms, /Berk Akçakaya is (?:the )?(?:seller|data controller|contracting party)/is);
+});
+
+test('pricing publishes deferred paid offers and keeps proposed prices out of public output', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-pricing-'));
   const result = await buildLanding({ outDir, publish: false });
   for (const file of ['tr/fiyatlandirma/index.html', 'en/pricing/index.html']) {
     const html = await readFile(path.join(outDir, file), 'utf8');
     assert.match(html, /30 (?:gün|days)/i);
-    assert.match(html, /EUR 149/);
-    assert.match(html, /EUR 179/);
-    assert.match(html, /EUR 249/);
-    assert.match(html, /EUR 299/);
-    assert.match(html, /(?:vergi|tax)/i);
+    assert.match(html, /(?:Daha sonra duyurulacaktır|To be announced)/i);
+    assert.match(html, /(?:Ücretli abonelikler henüz aktif değildir|Paid subscriptions are not active yet)/i);
+    assert.doesNotMatch(html, /\$(?:45|100|180|15)\b|USD\s*(?:45|100|180|15)\b|EUR\s*(?:149|179|249|299)\b/i);
     assert.match(html, /<table class="pricing-table"/);
-    assert.match(html, /class="pricing-table__plan pricing-table__plan--complete"/);
-    assert.ok((html.match(/class="pricing-table__plan(?: |")/g) ?? []).length === 4);
+    assert.match(html, /class="pricing-table__plan pricing-table__plan--pro"/);
+    assert.ok((html.match(/class="pricing-table__plan(?: |")/g) ?? []).length === 5);
     assert.ok((html.match(/<th scope="row"/g) ?? []).length >= 8);
     assert.match(html, /pricing-table-shell pricing-morph/);
     assert.doesNotMatch(html, /Pazar bağlamı|Market context|23 (?:Ağustos|August) 2026/i);
+    assert.doesNotMatch(html, /test hipotezi|test hypotheses|willingness-to-pay/i);
     assert.doesNotMatch(html, /Denizcilik fiyatlandırması|Maritime pricing|aktif gemi|active vessel|gemi başına|per vessel|Bir gemi|one vessel/i);
     assert.match(html, /(?:gemi, tesis, fabrika veya saha|vessel, facility, factory, or field site)/i);
     assert.match(html, /https:\/\/app\.neryth\.com\/register/);
+    assert.match(html, /(?:Toplam kullanıcı|Total users)/);
+    assert.match(html, /(?:E-posta doğrulamasından sonra yönetici onayı bekler|awaits administrator approval after email verification)/);
     assert.doesNotMatch(html, /(?:checkout|buy)\.paddle\.com|data-price-id|paddle\.js/i);
     assert.doesNotMatch(html, /free[ -]?forever|lifetime|sınırsız|unlimited/i);
     assert.ok((html.match(/https:\/\/app\.neryth\.com\/register/g) ?? []).length >= 1);

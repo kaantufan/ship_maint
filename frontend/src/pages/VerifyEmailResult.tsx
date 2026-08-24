@@ -1,16 +1,26 @@
-import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { CheckCircle, Clock, Info, WarningCircle } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import LanguageSelector from '../components/LanguageSelector';
 import NerythLogo from '../components/NerythLogo';
+import PublicTurnstile from '../components/PublicTurnstile';
 import { authAPI } from '../services/api';
+import { SELF_REGISTRATION_TURNSTILE_ACTION } from '../lib/turnstile';
 import type { VerifyEmailResponse } from '../services/api/auth';
 import { apiErrorCode } from '../lib/apiError';
 import { satisfiesPasswordPolicy } from '../lib/passwordPolicy';
 
-type ResultState = 'verifying' | 'success' | 'expired' | 'already-used' | 'unavailable' | 'setup' | 'saving';
+type ResultState = 'verifying' | 'success' | 'pending-approval' | 'expired' | 'already-used' | 'unavailable' | 'setup' | 'saving';
+type ResendStatus = 'idle' | 'sending' | 'queued' | 'failed';
 const DEFAULT_SETUP_EXPIRY_SECONDS = 30 * 60;
+
+/**
+ * States where the account is still unverified and the visible copy tells the
+ * user to request a new link. Without a resend action these are dead ends: the
+ * owner can never activate the workspace and login stays closed.
+ */
+const RESENDABLE_STATES: ReadonlySet<ResultState> = new Set(['expired', 'unavailable']);
 
 function errorState(error: unknown): ResultState {
     const code = apiErrorCode(error);
@@ -42,6 +52,13 @@ export default function VerifyEmailResult() {
     const [password, setPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
     const [formError, setFormError] = useState('');
+    const [resendEmail, setResendEmail] = useState('');
+    const [resendSubdomain, setResendSubdomain] = useState('');
+    const [resendStatus, setResendStatus] = useState<ResendStatus>('idle');
+    const [resendError, setResendError] = useState('');
+    const [resendTurnstileToken, setResendTurnstileToken] = useState('');
+    const [resendTurnstileResetKey, setResendTurnstileResetKey] = useState(0);
+    const turnstileRequired = Boolean(String(import.meta.env.VITE_TURNSTILE_SITE_KEY || '').trim());
 
     useLayoutEffect(() => {
         if (location.search) navigate(location.pathname, { replace: true });
@@ -72,6 +89,10 @@ export default function VerifyEmailResult() {
                     return;
                 }
                 const verification = response as VerifyEmailResponse;
+                if (verification.status === 'PENDING_ADMIN_APPROVAL') {
+                    setState('pending-approval');
+                    return;
+                }
                 if (verification.active === true) {
                     setState('success');
                     return;
@@ -117,6 +138,44 @@ export default function VerifyEmailResult() {
         const timeoutId = window.setTimeout(expire, remainingMs);
         return () => window.clearTimeout(timeoutId);
     }, [setupExpiresAt, state]);
+
+    const onResendToken = useCallback((token: string) => setResendTurnstileToken(token), []);
+
+    const submitResend = async (event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        if (resendStatus === 'sending') return;
+        const email = resendEmail.trim();
+        const subdomain = resendSubdomain.trim().toLowerCase();
+        if (!email || !subdomain) {
+            setResendError(t('register.requiredFields'));
+            return;
+        }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            setResendError(t('register.emailInvalid'));
+            return;
+        }
+        if (!/^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])?$/.test(subdomain)) {
+            setResendError(t('register.subdomainPattern'));
+            return;
+        }
+        if (turnstileRequired && !resendTurnstileToken) {
+            setResendError(t('register.captchaRequired'));
+            return;
+        }
+        setResendError('');
+        setResendStatus('sending');
+        try {
+            await authAPI.resendVerification({ email, subdomain, turnstileToken: resendTurnstileToken });
+            // The envelope is target-independent, so the confirmation must stay
+            // conditional and must never imply that the account exists.
+            setResendStatus('queued');
+        } catch {
+            setResendTurnstileToken('');
+            setResendTurnstileResetKey((value) => value + 1);
+            setResendError(t('verifyEmailResult.resendFailed'));
+            setResendStatus('failed');
+        }
+    };
 
     const submitPassword = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
@@ -209,20 +268,93 @@ export default function VerifyEmailResult() {
 
         const config = {
             success: { icon: CheckCircle, color: 'text-n-ok', title: 'verifyEmailResult.successTitle', body: 'verifyEmailResult.successBody' },
+            'pending-approval': { icon: Clock, color: 'text-n-warn', title: 'verifyEmailResult.pendingApprovalTitle', body: 'verifyEmailResult.pendingApprovalBody' },
             expired: { icon: Clock, color: 'text-n-warn', title: 'verifyEmailResult.expiredTitle', body: 'verifyEmailResult.expiredBody' },
             'already-used': { icon: Info, color: 'text-n-accent', title: 'verifyEmailResult.alreadyUsedTitle', body: 'verifyEmailResult.alreadyUsedBody' },
             unavailable: { icon: WarningCircle, color: 'text-n-crit', title: 'verifyEmailResult.unavailableTitle', body: 'verifyEmailResult.unavailableBody' },
         }[state];
         const Icon = config.icon;
         return (
-            <div className="py-6 text-center" role="status" aria-live="polite">
-                <Icon size={44} className={`mx-auto mb-4 ${config.color}`} aria-hidden="true" />
-                <h1 className="text-2xl font-bold text-n-text">{t(config.title)}</h1>
-                <p className="mt-3 text-sm leading-relaxed text-n-muted">{t(config.body)}</p>
-                <Link to="/login" className="mt-6 inline-flex min-h-11 items-center text-sm font-medium text-n-accent hover:underline">
-                    {t('auth.verifyEmail.goToLogin')}
-                </Link>
-            </div>
+            <>
+                <div className="py-6 text-center" role="status" aria-live="polite">
+                    <Icon size={44} className={`mx-auto mb-4 ${config.color}`} aria-hidden="true" />
+                    <h1 className="text-2xl font-bold text-n-text">{t(config.title)}</h1>
+                    <p className="mt-3 text-sm leading-relaxed text-n-muted">{t(config.body)}</p>
+                    <Link to="/login" className="mt-6 inline-flex min-h-11 items-center text-sm font-medium text-n-accent hover:underline">
+                        {t('auth.verifyEmail.goToLogin')}
+                    </Link>
+                </div>
+
+                {RESENDABLE_STATES.has(state) && (
+                    <section className="mt-6 border-t border-n-border pt-6" aria-labelledby="resend-verification-title">
+                        <h2 id="resend-verification-title" className="text-base font-semibold text-n-text">
+                            {t('verifyEmailResult.resendTitle')}
+                        </h2>
+                        {resendStatus === 'queued' ? (
+                            <p className="mt-3 text-sm leading-relaxed text-n-text-sub" role="status" aria-live="polite">
+                                {t('verifyEmailResult.resendQueued')}
+                            </p>
+                        ) : (
+                            <>
+                                <p className="mt-2 text-sm leading-relaxed text-n-muted">
+                                    {t('verifyEmailResult.resendDescription')}
+                                </p>
+                                <form className="mt-4 space-y-4" onSubmit={submitResend} noValidate>
+                                    {resendError && (
+                                        <div role="alert" className="rounded-lg border border-n-crit/30 bg-n-crit/10 p-3 text-sm text-n-crit">
+                                            {resendError}
+                                        </div>
+                                    )}
+                                    <div>
+                                        <label htmlFor="resend-email" className="label">{t('register.email')}</label>
+                                        <input
+                                            id="resend-email"
+                                            className="input"
+                                            type="email"
+                                            autoComplete="email"
+                                            autoCapitalize="none"
+                                            spellCheck={false}
+                                            dir="ltr"
+                                            value={resendEmail}
+                                            onChange={(event) => { setResendEmail(event.target.value); setResendError(''); }}
+                                            required
+                                        />
+                                    </div>
+                                    <div>
+                                        <label htmlFor="resend-subdomain" className="label">{t('register.subdomain')}</label>
+                                        <input
+                                            id="resend-subdomain"
+                                            className="input"
+                                            type="text"
+                                            autoComplete="off"
+                                            autoCapitalize="none"
+                                            spellCheck={false}
+                                            dir="ltr"
+                                            value={resendSubdomain}
+                                            onChange={(event) => { setResendSubdomain(event.target.value); setResendError(''); }}
+                                            required
+                                        />
+                                    </div>
+                                    <PublicTurnstile
+                                        action={SELF_REGISTRATION_TURNSTILE_ACTION}
+                                        onToken={onResendToken}
+                                        resetKey={resendTurnstileResetKey}
+                                    />
+                                    <button
+                                        type="submit"
+                                        disabled={resendStatus === 'sending'}
+                                        className="btn-accent min-h-11 w-full text-sm font-medium disabled:cursor-wait disabled:opacity-60"
+                                    >
+                                        {resendStatus === 'sending'
+                                            ? <span role="status">{t('verifyEmailResult.resendSending')}</span>
+                                            : t('verifyEmailResult.resendAction')}
+                                    </button>
+                                </form>
+                            </>
+                        )}
+                    </section>
+                )}
+            </>
         );
     })();
 

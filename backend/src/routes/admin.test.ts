@@ -7,7 +7,11 @@ import { digestOwnershipChallenge } from '../services/customDomainService';
 // ============================================
 // Hoisted mocks — available inside vi.mock factories
 // ============================================
-const { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockResolveCname, mockResolveTxt, guardBindings } = vi.hoisted(() => {
+const {
+    mockPrisma, mockBcrypt, mockJwt, mockLogger, mockResolveCname, mockResolveTxt, guardBindings,
+    approveEvaluationMock, rejectEvaluationMock, setRemainingDaysMock,
+    listTenantUsersMock, changeTenantUserAccessMock,
+} = vi.hoisted(() => {
     const mockPrisma = {
         company: {
             count: vi.fn().mockResolvedValue(0),
@@ -73,7 +77,11 @@ const { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockResolveCname, mockResol
     });
     const guardBindings = { permission: [] as string[], stepUp: [] as string[] };
 
-    return { mockPrisma, mockBcrypt, mockJwt, mockLogger, mockResolveCname, mockResolveTxt, guardBindings };
+    return {
+        mockPrisma, mockBcrypt, mockJwt, mockLogger, mockResolveCname, mockResolveTxt, guardBindings,
+        approveEvaluationMock: vi.fn(), rejectEvaluationMock: vi.fn(), setRemainingDaysMock: vi.fn(),
+        listTenantUsersMock: vi.fn(), changeTenantUserAccessMock: vi.fn(),
+    };
 });
 
 // ============================================
@@ -122,6 +130,17 @@ vi.mock('../middleware/adminAuthorization', () => ({
         guardBindings.stepUp.push(action);
         return (_req: any, _res: any, next: any) => next();
     },
+}));
+
+vi.mock('../services/subscriptionLifecycleService', () => ({
+    approveEvaluationRequest: approveEvaluationMock,
+    rejectEvaluationRequest: rejectEvaluationMock,
+    setEvaluationRemainingDays: setRemainingDaysMock,
+}));
+
+vi.mock('../services/adminTenantUserService', () => ({
+    listAdminTenantUsers: listTenantUsersMock,
+    changeAdminTenantUserAccess: changeTenantUserAccessMock,
 }));
 
 // ============================================
@@ -221,6 +240,27 @@ describe('Admin Routes', () => {
         mockPrisma.adminAuditLog.count.mockResolvedValue(0);
         mockPrisma.adminAuditLog.create.mockResolvedValue({});
         mockPrisma.$transaction.mockImplementation(async (fn: Function) => fn(mockPrisma));
+        approveEvaluationMock.mockResolvedValue({
+            enrollment: { id: '11111111-1111-4111-8111-111111111111', status: 'APPROVED' },
+            subscription: { id: 'subscription-1', status: 'TRIALING', trialEndsAt: new Date('2026-09-23T12:00:00.000Z') },
+        });
+        rejectEvaluationMock.mockResolvedValue({
+            enrollment: { id: '11111111-1111-4111-8111-111111111111', status: 'REJECTED', decisionReason: 'Not eligible' },
+            subscription: { id: 'subscription-1', status: 'CANCELED' },
+        });
+        setRemainingDaysMock.mockResolvedValue({
+            enrollment: { id: '11111111-1111-4111-8111-111111111111', status: 'APPROVED' },
+            subscription: { id: 'subscription-1', status: 'TRIALING', trialEndsAt: new Date('2026-09-07T12:00:00.000Z') },
+        });
+        listTenantUsersMock.mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 25, totalPages: 1 });
+        changeTenantUserAccessMock.mockImplementation(async (_db: any, input: any, onChanged: any) => {
+            const result = {
+                ...input, before: { isActive: true }, after: { isActive: false },
+                user: { id: input.userId, isActive: input.action === 'REACTIVATE' },
+            };
+            if (onChanged) await onChanged(mockPrisma, result);
+            return result;
+        });
         mockResolveCname.mockImplementation((_domain: string, callback: Function) => {
             callback(null, ['test-platform.com']);
         });
@@ -228,6 +268,8 @@ describe('Admin Routes', () => {
 
     it('binds every privileged mutation to matching audited permission and step-up actions', () => {
         const expected = [
+            'EVALUATION_APPROVE', 'EVALUATION_REJECT', 'EVALUATION_REMAINING_DAYS',
+            'TENANT_USER_ACCESS',
             'TENANT_CREATE', 'TENANT_UPDATE', 'TENANT_SUSPEND', 'TENANT_ACTIVATE', 'IMPERSONATE',
             'DOMAIN_ADD', 'DOMAIN_VERIFY', 'DOMAIN_DELETE',
             'ADMIN_USER_CREATE', 'ADMIN_USER_UPDATE', 'ADMIN_USER_PASSWORD_RESET', 'ADMIN_USER_DELETE',
@@ -422,9 +464,13 @@ describe('Admin Routes', () => {
         it('returns a paginated self-service owner view without enrollment digests', async () => {
             mockPrisma.selfServiceEnrollment.findMany.mockResolvedValue([{
                 id: 'enrollment-1',
-                status: 'VERIFIED',
+                status: 'APPROVED',
                 expiresAt: new Date('2026-09-01T00:00:00.000Z'),
                 verifiedAt: new Date('2026-08-23T12:00:00.000Z'),
+                reviewRequestedAt: new Date('2026-08-23T12:00:00.000Z'),
+                reviewedAt: new Date('2026-08-23T12:30:00.000Z'),
+                decisionReason: null,
+                approvedTrialDays: 30,
                 createdAt: new Date('2026-08-23T11:00:00.000Z'),
                 emailHash: 'must-not-leak',
                 company: {
@@ -443,7 +489,7 @@ describe('Admin Routes', () => {
                 },
             }]);
             mockPrisma.selfServiceEnrollment.count.mockResolvedValue(1);
-            const req = buildAdminReq({ method: 'GET', query: { search: 'ada', status: 'VERIFIED', subscriptionStatus: 'TRIALING', emailVerified: 'true', page: '1', pageSize: '25' } });
+            const req = buildAdminReq({ method: 'GET', query: { search: 'ada', status: 'APPROVED', subscriptionStatus: 'TRIALING', emailVerified: 'true', page: '1', pageSize: '25' } });
             const res = createMockRes();
 
             await handler(req, res);
@@ -460,7 +506,7 @@ describe('Admin Routes', () => {
             expect(JSON.stringify(res.body)).not.toContain('must-not-leak');
             expect(mockPrisma.selfServiceEnrollment.findMany).toHaveBeenCalledWith(expect.objectContaining({
                 where: expect.objectContaining({
-                    status: 'VERIFIED',
+                    status: 'APPROVED',
                     subscription: { is: { status: 'TRIALING' } },
                 }),
                 skip: 0,
@@ -497,6 +543,99 @@ describe('Admin Routes', () => {
                 code: 'REGISTRATION_LIST_FAILED',
                 message: 'Registrations could not be loaded.',
             });
+        });
+    });
+
+    describe('manual evaluation administration', () => {
+        const enrollmentId = '11111111-1111-4111-8111-111111111111';
+
+        it('approves only the exact 30-day contract and writes the audit in the transaction', async () => {
+            const req = buildAdminReq({ method: 'POST', params: { id: enrollmentId }, body: { trialDays: 30 } });
+            const res = createMockRes();
+            await runRoute('post', '/registrations/:id/approve', req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(approveEvaluationMock).toHaveBeenCalledWith(mockPrisma, expect.objectContaining({
+                enrollmentId, adminId: 'admin-1', trialDays: 30, now: expect.any(Date),
+            }));
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalled();
+            expect(res.body.data.registration.status).toBe('APPROVED');
+        });
+
+        it.each([
+            ['post', '/registrations/:id/approve', { trialDays: 29 }],
+            ['post', '/registrations/:id/approve', { trialDays: 30, extra: true }],
+            ['post', '/registrations/:id/reject', { reason: 'no' }],
+            ['patch', '/registrations/:id/remaining-days', { daysRemaining: 0 }],
+            ['patch', '/registrations/:id/remaining-days', { daysRemaining: 10.5 }],
+        ])('rejects an invalid exact-body contract for %s %s', async (method, path, bodyValue) => {
+            const req = buildAdminReq({ method: method.toUpperCase(), params: { id: enrollmentId }, body: bodyValue });
+            const res = createMockRes();
+            await runRoute(method, path, req, res);
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('INVALID_EVALUATION_REQUEST');
+        });
+
+        it('trims and audits a rejection without exposing internal lifecycle data', async () => {
+            const req = buildAdminReq({ method: 'POST', params: { id: enrollmentId }, body: { reason: '  Not eligible  ' } });
+            const res = createMockRes();
+            await runRoute('post', '/registrations/:id/reject', req, res);
+            expect(rejectEvaluationMock).toHaveBeenCalledWith(mockPrisma, expect.objectContaining({ reason: 'Not eligible' }));
+            expect(res.body.data.registration.status).toBe('REJECTED');
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalled();
+        });
+
+        it('changes remaining days through the lifecycle service and audits the exact value', async () => {
+            const req = buildAdminReq({ method: 'PATCH', params: { id: enrollmentId }, body: { daysRemaining: 14 } });
+            const res = createMockRes();
+            await runRoute('patch', '/registrations/:id/remaining-days', req, res);
+            expect(setRemainingDaysMock).toHaveBeenCalledWith(mockPrisma, expect.objectContaining({
+                enrollmentId, adminId: 'admin-1', daysRemaining: 14, now: expect.any(Date),
+            }));
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalled();
+        });
+    });
+
+    describe('platform-admin tenant users', () => {
+        const companyId = '11111111-1111-4111-8111-111111111111';
+        const userId = '22222222-2222-4222-8222-222222222222';
+
+        it('returns the bounded server-side page envelope', async () => {
+            listTenantUsersMock.mockResolvedValueOnce({
+                data: [{ id: userId, lastActiveAdminRequired: true }], total: 1, page: 2, pageSize: 10, totalPages: 1,
+            });
+            const req = buildAdminReq({ method: 'GET', params: { id: companyId }, query: { page: '2', pageSize: '10', search: 'ada' } });
+            const res = createMockRes();
+            await runRoute('get', '/tenants/:id/users', req, res);
+            expect(listTenantUsersMock).toHaveBeenCalledWith(mockPrisma, {
+                companyId, page: 2, pageSize: 10, search: 'ada',
+            });
+            expect(res.body).toMatchObject({ success: true, total: 1, page: 2, pageSize: 10, totalPages: 1 });
+        });
+
+        it('requires an exact access action with a meaningful audited reason', async () => {
+            const req = buildAdminReq({
+                method: 'PATCH', params: { id: companyId, userId },
+                body: { action: 'SUSPEND', reason: '  Requested by tenant owner  ' },
+            });
+            const res = createMockRes();
+            await runRoute('patch', '/tenants/:id/users/:userId/access', req, res);
+            expect(changeTenantUserAccessMock).toHaveBeenCalledWith(mockPrisma, expect.objectContaining({
+                companyId, userId, action: 'SUSPEND', reason: 'Requested by tenant owner', now: expect.any(Date),
+            }), expect.any(Function));
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalled();
+        });
+
+        it('rejects blank access reasons before the tenant-user service', async () => {
+            const req = buildAdminReq({
+                method: 'PATCH', params: { id: companyId, userId },
+                body: { action: 'REACTIVATE', reason: '  ' },
+            });
+            const res = createMockRes();
+            await runRoute('patch', '/tenants/:id/users/:userId/access', req, res);
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('INVALID_TENANT_USER_ACCESS_REQUEST');
+            expect(changeTenantUserAccessMock).not.toHaveBeenCalled();
         });
     });
 
@@ -613,8 +752,8 @@ describe('Admin Routes', () => {
             expect(createCompany).toHaveBeenCalledWith({
                 data: expect.objectContaining({
                     plan: 'pro',
-                    maxUsers: 30,
-                    maxFacilities: 2,
+                    maxUsers: 11,
+                    maxFacilities: 3,
                 }),
             });
             expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(
@@ -666,8 +805,8 @@ describe('Admin Routes', () => {
             expect(createCompany).toHaveBeenCalledWith({
                 data: expect.objectContaining({
                     plan: 'basic',
-                    maxUsers: 10,
-                    maxFacilities: 2,
+                    maxUsers: 2,
+                    maxFacilities: 1,
                 }),
             });
         });

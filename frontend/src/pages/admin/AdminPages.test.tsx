@@ -37,6 +37,10 @@ const mocks = vi.hoisted(() => {
             verifyDomain: vi.fn(),
             removeDomain: vi.fn(),
         },
+        adminTenantUsersAPI: {
+            list: vi.fn(),
+            updateAccess: vi.fn(),
+        },
         adminUsersAPI: {
             list: vi.fn(),
             create: vi.fn(),
@@ -51,6 +55,7 @@ vi.mock('../../services/adminApi', () => ({
     adminAuthAPI: mocks.adminAuthAPI,
     analyticsAPI: mocks.analyticsAPI,
     tenantsAPI: mocks.tenantsAPI,
+    adminTenantUsersAPI: mocks.adminTenantUsersAPI,
     adminUsersAPI: mocks.adminUsersAPI,
 }));
 
@@ -154,6 +159,30 @@ beforeEach(() => {
     mocks.tenantsAPI.addDomain.mockResolvedValue({ success: true });
     mocks.tenantsAPI.verifyDomain.mockResolvedValue({ success: true });
     mocks.tenantsAPI.removeDomain.mockResolvedValue({ success: true });
+    mocks.adminTenantUsersAPI.list.mockResolvedValue({
+        data: [
+            {
+                id: 'tenant-user-1', name: 'Ada Operator', email: 'ada@northwind.test', role: 'ADMIN',
+                status: 'APPROVED', isActive: true, emailVerified: true, lastActivityAt: null,
+                lastActiveAdminRequired: true,
+            },
+            {
+                id: 'tenant-user-2', name: 'Mert Technician', email: 'mert@northwind.test', role: 'TECHNICIAN',
+                status: 'APPROVED', isActive: true, emailVerified: true, lastActivityAt: null,
+                lastActiveAdminRequired: false,
+            },
+            {
+                id: 'tenant-user-3', name: 'Nina Viewer', email: 'nina@northwind.test', role: 'VIEWER',
+                status: 'SUSPENDED', isActive: false, emailVerified: true, lastActivityAt: null,
+                lastActiveAdminRequired: false,
+            },
+        ],
+        total: 3,
+        page: 1,
+        pageSize: 25,
+        totalPages: 1,
+    });
+    mocks.adminTenantUsersAPI.updateAccess.mockResolvedValue({ success: true });
     mocks.adminUsersAPI.list.mockResolvedValue([{ ...adminUser, isActive: true, lastLoginAt: null, createdAt: '2026-07-01T12:00:00.000Z' }, { id: 'support-1', email: 'support@neryth.test', name: 'Support Agent', role: 'PLATFORM_SUPPORT', isActive: true, lastLoginAt: '2026-07-12T12:00:00.000Z', createdAt: '2026-07-01T12:00:00.000Z' }]);
     mocks.adminUsersAPI.create.mockResolvedValue({ id: 'support-2' });
     mocks.adminUsersAPI.update.mockResolvedValue({ id: 'support-1' });
@@ -451,6 +480,32 @@ describe('Tenant detail', () => {
         mocks.tenantsAPI.getById.mockRejectedValueOnce({ response: { data: { error: { message: 'Tenant not found' } } } });
         renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-404']);
         expect(await screen.findByRole('alert')).toHaveTextContent('Tenant not found');
+    });
+
+    it('lists tenant users and prevents the protected final administrator from being suspended', async () => {
+        renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
+        expect(await screen.findByText('Ada Operator')).toBeInTheDocument();
+
+        const protectedAction = screen.getAllByRole('button', { name: 'admin.tenants.detail.suspendUser' })[0];
+        expect(protectedAction).toBeDisabled();
+        expect(screen.getByText('admin.tenants.detail.lastActiveAdmin')).toBeInTheDocument();
+
+        expect(await screen.findByText('Mert Technician')).toBeInTheDocument();
+        fireEvent.click(screen.getAllByRole('button', { name: 'admin.tenants.detail.suspendUser' })[1]);
+        const dialog = screen.getByRole('dialog');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'admin.tenants.detail.suspendUser' }));
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('admin.tenants.detail.userActionReasonHelp');
+        fireEvent.change(within(dialog).getByLabelText('admin.tenants.detail.userActionReason'), { target: { value: 'Operational review' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'admin.tenants.detail.suspendUser' }));
+        await waitFor(() => expect(mocks.adminTenantUsersAPI.updateAccess).toHaveBeenCalledWith('tenant-1', 'tenant-user-2', { action: 'SUSPEND', reason: 'Operational review' }));
+
+        fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.detail.reactivateUser' }));
+        const reactivateDialog = screen.getByRole('dialog');
+        fireEvent.click(within(reactivateDialog).getByRole('button', { name: 'admin.tenants.detail.reactivateUser' }));
+        expect(await within(reactivateDialog).findByRole('alert')).toHaveTextContent('admin.tenants.detail.userActionReasonHelp');
+        fireEvent.change(within(reactivateDialog).getByLabelText('admin.tenants.detail.userActionReason'), { target: { value: 'Access revalidated' } });
+        fireEvent.click(within(reactivateDialog).getByRole('button', { name: 'admin.tenants.detail.reactivateUser' }));
+        await waitFor(() => expect(mocks.adminTenantUsersAPI.updateAccess).toHaveBeenCalledWith('tenant-1', 'tenant-user-3', { action: 'REACTIVATE', reason: 'Access revalidated' }));
     });
 });
 

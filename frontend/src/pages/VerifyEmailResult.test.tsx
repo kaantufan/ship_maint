@@ -4,11 +4,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { BrowserRouter, MemoryRouter } from 'react-router-dom';
 
 const { mockAuthAPI } = vi.hoisted(() => ({
-    mockAuthAPI: { verifyEmail: vi.fn(), setPassword: vi.fn(), confirmEmailChange: vi.fn() },
+    mockAuthAPI: { verifyEmail: vi.fn(), setPassword: vi.fn(), confirmEmailChange: vi.fn(), resendVerification: vi.fn() },
 }));
 vi.mock('../services/api', () => ({ authAPI: mockAuthAPI }));
 vi.mock('../components/NerythLogo', () => ({ default: () => <span data-testid="logo" /> }));
 vi.mock('../components/LanguageSelector', () => ({ default: () => <div data-testid="language-selector" /> }));
+vi.mock('../components/PublicTurnstile', () => ({ default: () => <div data-testid="turnstile" /> }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
 import VerifyEmailResult from './VerifyEmailResult';
@@ -24,6 +25,7 @@ describe('VerifyEmailResult', () => {
         mockAuthAPI.verifyEmail.mockResolvedValue({ success: true, active: true });
         mockAuthAPI.setPassword.mockResolvedValue({ success: true });
         mockAuthAPI.confirmEmailChange.mockResolvedValue({ success: true });
+        mockAuthAPI.resendVerification.mockResolvedValue({ success: true, data: { status: 'QUEUED_IF_ELIGIBLE' } });
     });
 
     it('consumes a self-registration token once and renders the active evaluation result', async () => {
@@ -33,6 +35,54 @@ describe('VerifyEmailResult', () => {
         expect(mockAuthAPI.verifyEmail).toHaveBeenCalledTimes(1);
         expect(mockAuthAPI.verifyEmail).toHaveBeenCalledWith('one-time-token');
         expect(screen.getByRole('link', { name: 'auth.verifyEmail.goToLogin' })).toHaveAttribute('href', '/login');
+    });
+
+    it('shows a pending administrator approval result without claiming that the evaluation started', async () => {
+        mockAuthAPI.verifyEmail.mockResolvedValue({
+            success: true,
+            active: false,
+            status: 'PENDING_ADMIN_APPROVAL',
+        });
+
+        renderPage('/verify-email?token=pending-approval-token');
+
+        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.pendingApprovalTitle' })).toBeInTheDocument();
+        expect(screen.getByText('verifyEmailResult.pendingApprovalBody')).toBeInTheDocument();
+        expect(screen.queryByRole('heading', { name: 'verifyEmailResult.successTitle' })).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('auth.verifyEmail.newPassword')).not.toBeInTheDocument();
+    });
+
+    it('offers a working resend path instead of dead-ending an expired verification link', async () => {
+        mockAuthAPI.verifyEmail.mockRejectedValue({
+            response: { data: { error: { code: 'VERIFICATION_TOKEN_EXPIRED' } } },
+        });
+        renderPage('/verify-email?token=expired-token');
+
+        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.expiredTitle' })).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'verifyEmailResult.resendTitle' })).toBeInTheDocument();
+
+        fireEvent.change(screen.getByLabelText('register.email'), { target: { value: 'Owner@Example.com' } });
+        fireEvent.change(screen.getByLabelText('register.subdomain'), { target: { value: 'Pilot-Co' } });
+        fireEvent.click(screen.getByRole('button', { name: 'verifyEmailResult.resendAction' }));
+
+        await waitFor(() => expect(mockAuthAPI.resendVerification).toHaveBeenCalledWith({
+            email: 'Owner@Example.com',
+            subdomain: 'pilot-co',
+            turnstileToken: '',
+        }));
+        // The confirmation must stay conditional so it never confirms that the
+        // workspace or address actually exists.
+        expect(await screen.findByText('verifyEmailResult.resendQueued')).toBeInTheDocument();
+    });
+
+    it('keeps an already-used link pointed at sign-in rather than offering a resend', async () => {
+        mockAuthAPI.verifyEmail.mockRejectedValue({
+            response: { data: { error: { code: 'VERIFICATION_TOKEN_ALREADY_USED' } } },
+        });
+        renderPage('/verify-email?token=used-token');
+
+        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.alreadyUsedTitle' })).toBeInTheDocument();
+        expect(screen.queryByRole('heading', { name: 'verifyEmailResult.resendTitle' })).not.toBeInTheDocument();
     });
 
     it('removes the bearer token from browser history before displaying a result', async () => {

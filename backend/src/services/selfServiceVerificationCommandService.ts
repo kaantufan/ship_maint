@@ -160,7 +160,7 @@ async function processCommand(
             !enrollment
             || enrollment.expiresAt <= now
             || enrollment.company.status !== 'pending'
-            || enrollment.company.isActive !== true
+            || enrollment.company.isActive !== false
         ) {
             await completeCommand(tx, command, now);
             return;
@@ -177,7 +177,7 @@ async function processCommand(
             SELECT "id" FROM "companies"
             WHERE "id" = ${enrollment.companyId}
               AND "status" = 'pending'
-              AND "isActive" = true
+              AND "isActive" = false
             FOR UPDATE
         `) as Array<{ id: string }>;
         if (lockedCompany.length !== 1) {
@@ -202,7 +202,7 @@ async function processCommand(
                 role: UserRole.ADMIN,
                 status: UserStatus.PENDING,
                 emailVerified: false,
-                isActive: true,
+                isActive: false,
                 deletedAt: null,
                 invitedById: null,
             },

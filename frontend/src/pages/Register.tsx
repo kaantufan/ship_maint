@@ -81,6 +81,7 @@ export default function Register() {
     const errorRef = useRef<HTMLDivElement>(null);
     const turnstileRequired = Boolean(String(import.meta.env.VITE_TURNSTILE_SITE_KEY || '').trim());
     const legalUrls = selfRegistrationLegalUrls(i18n.language);
+    const legalConsentLabel = `${t('register.acceptLegal')} ${t('register.termsLink')} ${t('register.and')} ${t('register.privacyLink')}`;
 
     useEffect(() => {
         if (error) errorRef.current?.focus({ preventScroll: false });
@@ -183,7 +184,7 @@ export default function Register() {
 
                                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                                     {FIELD_CONFIG.map((field) => (
-                                        <div key={field.key} className={field.key === 'email' || field.key === 'password' || field.key === 'confirmPassword' ? 'sm:col-span-2' : undefined}>
+                                        <div key={field.key} className={field.key === 'companyName' || field.key === 'subdomain' ? undefined : 'sm:col-span-2'}>
                                             <label className="label" htmlFor={`register-${field.key}`}>{t(field.label)}</label>
                                             <input
                                                 id={`register-${field.key}`}
@@ -203,12 +204,12 @@ export default function Register() {
                                 </div>
 
                                 <label className="flex min-h-11 cursor-pointer items-start gap-3 text-sm text-n-text-sub">
-                                    <input type="checkbox" aria-label={t('register.acceptLegal')} checked={form.acceptedLegal} onChange={updateCheck('acceptedLegal')} className="mt-1" />
+                                    <input type="checkbox" aria-label={legalConsentLabel} checked={form.acceptedLegal} onChange={updateCheck('acceptedLegal')} className="mt-1" />
                                     <span>
                                         {t('register.acceptLegal')}{' '}
-                                        <a href={legalUrls.terms} className="text-n-accent hover:underline">{t('register.termsLink')}</a>
+                                        <a href={legalUrls.terms} target="_blank" rel="noopener noreferrer" className="text-n-accent hover:underline">{t('register.termsLink')}</a>
                                         {' '}{t('register.and')}{' '}
-                                        <a href={legalUrls.privacy} className="text-n-accent hover:underline">{t('register.privacyLink')}</a>
+                                        <a href={legalUrls.privacy} target="_blank" rel="noopener noreferrer" className="text-n-accent hover:underline">{t('register.privacyLink')}</a>
                                     </span>
                                 </label>
                                 <label className="flex min-h-11 cursor-pointer items-start gap-3 text-sm text-n-muted">

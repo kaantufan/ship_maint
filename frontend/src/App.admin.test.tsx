@@ -91,6 +91,14 @@ describe('App host surfaces', () => {
         expect(await screen.findByTestId('not-found')).toBeInTheDocument();
     });
 
+    it('exposes registration monitoring on the combined localhost surface', async () => {
+        useHostname('127.0.0.1');
+        window.history.pushState({}, '', '/admin/registrations');
+        render(<App />);
+
+        expect(await screen.findByTestId('admin-registrations')).toBeInTheDocument();
+    });
+
     it('selects the tenant route tree on a non-admin host', async () => {
         useHostname('app.neryth.test');
         window.history.pushState({}, '', '/login');

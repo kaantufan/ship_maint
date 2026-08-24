@@ -167,6 +167,10 @@ test('about founder cards are deliberately photo-free', async () => {
     const html = await readFile(path.join(outDir, outputPath(route, locale)), 'utf8');
     assert.equal((html.match(/class="f-card f-card-text"/g) ?? []).length, 2);
     assert.doesNotMatch(html, /assets\/product-(?:engineering|strategy)\.[a-f0-9]{10}\.jpg/);
+    assert.match(html, /Kaan Tufan/);
+    assert.match(html, /Berk Akçakaya/);
+    assert.match(html, /Co-founder · Product &amp; Engineering/);
+    assert.match(html, /Co-founder · Marketing &amp; Growth/);
   }
 });
 

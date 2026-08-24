@@ -25,6 +25,10 @@ vi.mock('react-i18next', () => ({
 
 import Register, { selfRegistrationLegalUrls } from './Register';
 
+// The consent checkbox must name both documents it accepts, so its accessible
+// name mirrors the full visible label instead of only the opening clause.
+const LEGAL_CONSENT_NAME = 'register.acceptLegal register.termsLink register.and register.privacyLink';
+
 function renderPage() {
     return render(<MemoryRouter><Register /></MemoryRouter>);
 }
@@ -37,7 +41,7 @@ async function completeForm(options: { marketing?: boolean; challenge?: boolean 
     await user.type(screen.getByLabelText('register.email'), 'pilot@example.com');
     await user.type(screen.getByLabelText('register.password'), 'StrongPass123');
     await user.type(screen.getByLabelText('register.confirmPassword'), 'StrongPass123');
-    await user.click(screen.getByRole('checkbox', { name: 'register.acceptLegal' }));
+    await user.click(screen.getByRole('checkbox', { name: LEGAL_CONSENT_NAME }));
     if (options.marketing) await user.click(screen.getByRole('checkbox', { name: 'register.marketingConsent' }));
     if (options.challenge !== false) await user.click(screen.getByTestId('turnstile'));
     return user;
@@ -111,9 +115,9 @@ describe('Register public evaluation surface', () => {
             password: 'StrongPass123',
             turnstileToken: 'turnstile-token',
             acceptedTerms: true,
-            termsVersion: '2026-08-23',
+            termsVersion: '2026-08-24',
             acceptedPrivacy: true,
-            privacyVersion: '2026-08-23',
+            privacyVersion: '2026-08-24',
             marketingConsent: true,
         }));
         expect(screen.getByRole('heading', { name: 'register.pendingTitle' })).toBeInTheDocument();
@@ -124,7 +128,7 @@ describe('Register public evaluation surface', () => {
     it('requires legal consent and restores focus to the error summary', async () => {
         renderPage();
         const user = await completeForm();
-        await user.click(screen.getByRole('checkbox', { name: 'register.acceptLegal' }));
+        await user.click(screen.getByRole('checkbox', { name: LEGAL_CONSENT_NAME }));
         await user.click(screen.getByRole('button', { name: 'register.createAccount' }));
 
         const alert = await screen.findByRole('alert');

@@ -45,6 +45,7 @@ import {
     confirmInvitationInTransaction,
     digestInvitationToken,
     invitationTokenMatches,
+    isSelfRegistrationLifecycleUser,
     verifyInvitationRoutingToken,
 } from '../services/tenantAccessInvitationDelivery';
 import {
@@ -1550,7 +1551,7 @@ router.post('/verify-email',
                     !current
                     || current.companyId !== user.companyId
                     || current.deletedAt !== null
-                    || !current.isActive
+                    || (!current.isActive && !isSelfRegistrationLifecycleUser(current))
                     || current.status !== UserStatus.PENDING
                     || current.emailVerified
                     || !invitationTokenMatches(current.emailVerificationToken, token)
@@ -1574,6 +1575,20 @@ router.post('/verify-email',
                 return;
             }
             invalidateUserCache(verifiedState.id);
+
+            const isSelfRegistration = isSelfRegistrationLifecycleUser(verifiedState);
+            if (isSelfRegistration && verifiedState.status === UserStatus.PENDING) {
+                logger.info('Email verified, self-registration awaiting administrator approval', {
+                    userId: verifiedState.id,
+                });
+                res.json({
+                    success: true,
+                    active: false,
+                    status: 'PENDING_ADMIN_APPROVAL',
+                    message: 'Email verified. Your 30-day evaluation request is awaiting administrator approval.',
+                });
+                return;
+            }
 
             if (verifiedState.status === UserStatus.APPROVED) {
                 logger.info('Email verified, self-registration activated', { userId: verifiedState.id });

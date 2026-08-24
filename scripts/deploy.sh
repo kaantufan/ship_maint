@@ -84,10 +84,14 @@ NEW_WORKER_IMAGE_ID=""
 NEW_FRONTEND_IMAGE_ID=""
 EMAIL_MIGRATION_ONE="20260719120000_email_submission_quarantine"
 EMAIL_MIGRATION_TWO="20260719123000_email_submission_quarantine_hardening"
+MANUAL_APPROVAL_MIGRATION="20260824160000_manual_evaluation_approval"
 EMAIL_MIGRATION_ONE_CHECKSUM=""
 EMAIL_MIGRATION_TWO_CHECKSUM=""
+MANUAL_APPROVAL_MIGRATION_CHECKSUM=""
 EMAIL_MIGRATION_ONE_STATE=""
 EMAIL_MIGRATION_TWO_STATE=""
+EMAIL_MIGRATION_TWO_SUCCESS_AT=""
+MANUAL_APPROVAL_MIGRATION_STATE=""
 ROLLBACK_TAG_SHA=""
 ROLLBACK_COMPOSE_OVERRIDE=""
 ROLLBACK_COMPOSE_OVERRIDE_STAGING=""
@@ -1133,6 +1137,7 @@ SQL
 
     EMAIL_MIGRATION_ONE_STATE=""
     EMAIL_MIGRATION_TWO_STATE=""
+    EMAIL_MIGRATION_TWO_SUCCESS_AT=""
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         separators="${line//[^|]/}"
@@ -1187,6 +1192,58 @@ SQL
         EMAIL_MIGRATION_TWO_STATE=invalid
     else
         EMAIL_MIGRATION_TWO_STATE=applied
+        EMAIL_MIGRATION_TWO_SUCCESS_AT="$two_success_at"
+    fi
+}
+
+classify_manual_approval_migration() {
+    local output line name checksum started_at finished rolled_back extra separators
+    local rows=0 successes=0 success_at=0 max_rollback_at=0 invalid=false
+
+    output="$(owner_psql \
+        -v migration_name="$MANUAL_APPROVAL_MIGRATION" \
+        -v expected_checksum="$MANUAL_APPROVAL_MIGRATION_CHECKSUM" <<'SQL'
+/* neryth:manual-approval-migration-history */
+SELECT history.migration_name || '|' || history.checksum || '|' ||
+       ((extract(epoch FROM history.started_at) * 1000000)::bigint)::text || '|' ||
+       CASE WHEN history.finished_at IS NULL THEN '0' ELSE '1' END || '|' ||
+       CASE WHEN history.rolled_back_at IS NULL THEN '0' ELSE '1' END
+  FROM "_prisma_migrations" AS history
+ WHERE history.migration_name = :'migration_name'
+ ORDER BY history.started_at, history.id;
+SQL
+    )" || return 1
+
+    MANUAL_APPROVAL_MIGRATION_STATE=""
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        separators="${line//[^|]/}"
+        [ "${#separators}" -eq 4 ] || return 1
+        IFS='|' read -r name checksum started_at finished rolled_back extra <<<"$line"
+        [ -z "$extra" ] && [ "$name" = "$MANUAL_APPROVAL_MIGRATION" ] &&
+            [[ "$checksum" =~ ^[0-9a-f]{64}$ ]] && [[ "$started_at" =~ ^[0-9]+$ ]] &&
+            [[ "$finished" =~ ^[01]$ ]] && [[ "$rolled_back" =~ ^[01]$ ]] || return 1
+        rows=$((rows + 1))
+        [ "$checksum" = "$MANUAL_APPROVAL_MIGRATION_CHECKSUM" ] || invalid=true
+        if [ "$rolled_back" = 1 ]; then
+            [ "$started_at" -le "$max_rollback_at" ] || max_rollback_at="$started_at"
+        elif [ "$finished" = 1 ]; then
+            successes=$((successes + 1))
+            success_at="$started_at"
+        else
+            invalid=true
+        fi
+    done <<<"$output"
+
+    if [ "$rows" -eq 0 ]; then
+        MANUAL_APPROVAL_MIGRATION_STATE=pending
+    elif [ "$invalid" = true ] || [ "$successes" -ne 1 ] || [ "$max_rollback_at" -ge "$success_at" ] ||
+         [ "$EMAIL_MIGRATION_ONE_STATE" != applied ] || [ "$EMAIL_MIGRATION_TWO_STATE" != applied ] ||
+         [[ ! "$EMAIL_MIGRATION_TWO_SUCCESS_AT" =~ ^[0-9]+$ ]] ||
+         [ "$EMAIL_MIGRATION_TWO_SUCCESS_AT" -ge "$success_at" ]; then
+        MANUAL_APPROVAL_MIGRATION_STATE=invalid
+    else
+        MANUAL_APPROVAL_MIGRATION_STATE=applied
     fi
 }
 
@@ -2062,12 +2119,13 @@ resume_forward_deployment() {
             echo "❌ One or more recorded forward image IDs are unavailable."
             return 1
     fi
-    classify_email_migrations || {
+    classify_email_migrations && classify_manual_approval_migration || {
         echo "❌ Could not prove exact migration history for forward recovery."
         return 1
     }
-    if [ "$EMAIL_MIGRATION_ONE_STATE" != applied ] || [ "$EMAIL_MIGRATION_TWO_STATE" != applied ]; then
-        echo "❌ Forward recovery requires both quarantine migrations terminal-successful."
+    if [ "$EMAIL_MIGRATION_ONE_STATE" != applied ] || [ "$EMAIL_MIGRATION_TWO_STATE" != applied ] ||
+       [ "$MANUAL_APPROVAL_MIGRATION_STATE" != applied ]; then
+        echo "❌ Forward recovery requires every quiescence migration terminal-successful."
         return 1
     fi
 
@@ -2471,8 +2529,10 @@ if [ "$RESUME_FORWARD" = true ]; then
     fi
     EMAIL_MIGRATION_ONE_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_ONE}/migration.sql")"
     EMAIL_MIGRATION_TWO_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_TWO}/migration.sql")"
+    MANUAL_APPROVAL_MIGRATION_CHECKSUM="$(sha256_file "backend/prisma/migrations/${MANUAL_APPROVAL_MIGRATION}/migration.sql")"
     if [[ ! "$EMAIL_MIGRATION_ONE_CHECKSUM" =~ ^[0-9a-f]{64}$ ]] || \
-       [[ ! "$EMAIL_MIGRATION_TWO_CHECKSUM" =~ ^[0-9a-f]{64}$ ]]; then
+       [[ ! "$EMAIL_MIGRATION_TWO_CHECKSUM" =~ ^[0-9a-f]{64}$ ]] || \
+       [[ ! "$MANUAL_APPROVAL_MIGRATION_CHECKSUM" =~ ^[0-9a-f]{64}$ ]]; then
         echo "❌ Could not establish immutable local migration checksums."
         exit 1
     fi
@@ -2541,8 +2601,10 @@ echo "   Deploy commit: ${NEW_SHA}"
 
 EMAIL_MIGRATION_ONE_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_ONE}/migration.sql")"
 EMAIL_MIGRATION_TWO_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_TWO}/migration.sql")"
+MANUAL_APPROVAL_MIGRATION_CHECKSUM="$(sha256_file "backend/prisma/migrations/${MANUAL_APPROVAL_MIGRATION}/migration.sql")"
 if [[ ! "$EMAIL_MIGRATION_ONE_CHECKSUM" =~ ^[0-9a-f]{64}$ ]] || \
-   [[ ! "$EMAIL_MIGRATION_TWO_CHECKSUM" =~ ^[0-9a-f]{64}$ ]]; then
+   [[ ! "$EMAIL_MIGRATION_TWO_CHECKSUM" =~ ^[0-9a-f]{64}$ ]] || \
+   [[ ! "$MANUAL_APPROVAL_MIGRATION_CHECKSUM" =~ ^[0-9a-f]{64}$ ]]; then
     echo "❌ Could not establish immutable local migration checksums."
     false
 fi
@@ -2651,14 +2713,15 @@ if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
         -e DIRECT_URL \
         backend npx prisma migrate deploy
 else
-  # Classify both exact migrations from owner-visible Prisma history. Human prose
+  # Classify all exact quiescence migrations from owner-visible Prisma history. Human prose
   # from `prisma migrate status` is intentionally never parsed.
-  if ! classify_email_migrations; then
-    echo "❌ Email-quarantine migration history is malformed or could not be classified."
+  if ! classify_email_migrations || ! classify_manual_approval_migration; then
+    echo "❌ Quiescence migration history is malformed or could not be classified."
     false
   fi
-  if [ "$EMAIL_MIGRATION_ONE_STATE" = invalid ] || [ "$EMAIL_MIGRATION_TWO_STATE" = invalid ]; then
-    echo "❌ Email-quarantine migration history is unresolved, duplicated, or checksum-invalid."
+  if [ "$EMAIL_MIGRATION_ONE_STATE" = invalid ] || [ "$EMAIL_MIGRATION_TWO_STATE" = invalid ] ||
+     [ "$MANUAL_APPROVAL_MIGRATION_STATE" = invalid ]; then
+    echo "❌ Quiescence migration history is unresolved, duplicated, out of order, or checksum-invalid."
     false
   fi
   if [ "$EMAIL_MIGRATION_ONE_STATE" = pending ] && [ "$EMAIL_MIGRATION_TWO_STATE" = applied ]; then
@@ -2666,7 +2729,8 @@ else
     false
   fi
 
-  if [ "$EMAIL_MIGRATION_ONE_STATE" = pending ] || [ "$EMAIL_MIGRATION_TWO_STATE" = pending ]; then
+  if [ "$EMAIL_MIGRATION_ONE_STATE" = pending ] || [ "$EMAIL_MIGRATION_TWO_STATE" = pending ] ||
+     [ "$MANUAL_APPROVAL_MIGRATION_STATE" = pending ]; then
     MAINTENANCE_MODE=true
     APP_REPLACEMENT_ATTEMPTED=true
     OLD_WRITERS_STOPPED=true

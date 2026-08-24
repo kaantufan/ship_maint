@@ -1,15 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 
 const mocks = vi.hoisted(() => ({
     list: vi.fn(),
+    approve: vi.fn(),
+    reject: vi.fn(),
+    setRemainingDays: vi.fn(),
     t: (key: string) => key,
 }));
 
 vi.mock('../../services/adminApi', () => ({
-    adminRegistrationsAPI: { list: mocks.list },
+    adminRegistrationsAPI: {
+        list: mocks.list,
+        approve: mocks.approve,
+        reject: mocks.reject,
+        setRemainingDays: mocks.setRemainingDays,
+    },
 }));
 
 vi.mock('react-i18next', () => ({
@@ -34,17 +42,28 @@ describe('AdminRegistrations', () => {
         vi.clearAllMocks();
         mocks.list.mockResolvedValue({
             data: [{
-                id: 'enrollment-1', status: 'VERIFIED', expiresAt: '2026-09-01T00:00:00.000Z',
+                id: 'enrollment-1', status: 'PENDING_ADMIN_APPROVAL', expiresAt: '2026-09-01T00:00:00.000Z',
                 verifiedAt: '2026-08-23T12:00:00.000Z', createdAt: '2026-08-23T11:00:00.000Z',
+                reviewRequestedAt: '2026-08-23T12:00:00.000Z', reviewedAt: null, decisionReason: null,
                 owner: { id: 'user-1', name: 'Ada Operator', email: 'ada@example.com', role: 'ADMIN', status: 'APPROVED', isActive: true, emailVerified: true, onboardingCompleted: false, createdAt: '2026-08-23T11:00:00.000Z', updatedAt: '2026-08-23T12:00:00.000Z', lastActivityAt: '2026-08-23T13:00:00.000Z' },
                 company: { id: 'company-1', name: 'Acme Operations', subdomain: 'acme', status: 'trial', isActive: true, createdAt: '2026-08-23T11:00:00.000Z', suspendedAt: null },
-                subscription: { id: 'subscription-1', planCode: 'evaluation', status: 'TRIALING', trialEndsAt: '2026-09-22T12:00:00.000Z', updatedAt: '2026-08-23T12:00:00.000Z' },
+                subscription: { id: 'subscription-1', planCode: 'evaluation', status: 'PENDING_ADMIN_APPROVAL', trialEndsAt: null, updatedAt: '2026-08-23T12:00:00.000Z' },
+            }, {
+                id: 'enrollment-2', status: 'APPROVED', expiresAt: '2026-09-01T00:00:00.000Z',
+                verifiedAt: '2026-08-23T12:00:00.000Z', createdAt: '2026-08-23T11:00:00.000Z',
+                reviewRequestedAt: '2026-08-23T12:00:00.000Z', reviewedAt: '2026-08-23T12:10:00.000Z', decisionReason: null,
+                owner: { id: 'user-2', name: 'Mert Technician', email: 'mert@example.com', role: 'ADMIN', status: 'APPROVED', isActive: true, emailVerified: true, onboardingCompleted: false, createdAt: '2026-08-23T11:00:00.000Z', updatedAt: '2026-08-23T12:00:00.000Z', lastActivityAt: null },
+                company: { id: 'company-2', name: 'Northwind Works', subdomain: 'northwind', status: 'trial', isActive: true, createdAt: '2026-08-23T11:00:00.000Z', suspendedAt: null },
+                subscription: { id: 'subscription-2', planCode: 'evaluation', status: 'TRIALING', trialEndsAt: '2026-09-22T12:00:00.000Z', updatedAt: '2026-08-23T12:00:00.000Z' },
             }],
             total: 1,
             page: 1,
             pageSize: 25,
             totalPages: 1,
         });
+        mocks.approve.mockResolvedValue({ success: true });
+        mocks.reject.mockResolvedValue({ success: true });
+        mocks.setRemainingDays.mockResolvedValue({ success: true });
     });
 
     it('shows self-service owners with verification, subscription and tenant management link', async () => {
@@ -53,7 +72,7 @@ describe('AdminRegistrations', () => {
         expect((await screen.findAllByText('Ada Operator')).length).toBeGreaterThan(0);
         expect(screen.getAllByText('ada@example.com').length).toBeGreaterThan(0);
         expect(screen.getAllByText('admin.registrations.verified').length).toBeGreaterThan(0);
-        expect(screen.getAllByText('subscription.state.TRIALING').length).toBeGreaterThan(0);
+        expect(screen.getAllByText('subscription.state.PENDING_ADMIN_APPROVAL').length).toBeGreaterThan(0);
         expect(screen.getAllByRole('link', { name: 'admin.registrations.manage' })[0]).toHaveAttribute('href', '/admin/tenants/company-1');
     });
 
@@ -63,13 +82,13 @@ describe('AdminRegistrations', () => {
 
         fireEvent.change(screen.getByRole('textbox', { name: 'common.search' }), { target: { value: '  ada  ' } });
         fireEvent.click(screen.getByRole('button', { name: 'common.search' }));
-        fireEvent.change(screen.getByRole('combobox', { name: 'admin.registrations.enrollmentStatus' }), { target: { value: 'VERIFIED' } });
+        fireEvent.change(screen.getByRole('combobox', { name: 'admin.registrations.enrollmentStatus' }), { target: { value: 'PENDING_ADMIN_APPROVAL' } });
         fireEvent.change(screen.getByRole('combobox', { name: 'nav.subscription' }), { target: { value: 'ACTIVE' } });
         fireEvent.change(screen.getByRole('combobox', { name: 'admin.registrations.verificationStatus' }), { target: { value: 'true' } });
 
         await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({
             search: 'ada',
-            status: 'VERIFIED',
+            status: 'PENDING_ADMIN_APPROVAL',
             subscriptionStatus: 'ACTIVE',
             emailVerified: true,
             page: 1,
@@ -83,5 +102,34 @@ describe('AdminRegistrations', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent('admin.registrations.loadFailed');
         fireEvent.click(screen.getByRole('button', { name: 'common.retry' }));
         await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(2));
+    });
+
+    it('approves an email-verified evaluation for exactly 30 days only after confirmation', async () => {
+        renderPage();
+        await screen.findAllByText('Ada Operator');
+
+        fireEvent.click(screen.getAllByRole('button', { name: 'admin.registrations.approve' })[0]);
+        const dialog = screen.getByRole('dialog');
+        expect(within(dialog).getByText('admin.registrations.approvePrompt')).toBeInTheDocument();
+        fireEvent.click(within(dialog).getByRole('button', { name: 'admin.registrations.approve' }));
+
+        await waitFor(() => expect(mocks.approve).toHaveBeenCalledWith('enrollment-1', { trialDays: 30 }));
+    });
+
+    it('collects a rejection reason and changes remaining days only for active evaluations', async () => {
+        renderPage();
+        await screen.findAllByText('Ada Operator');
+
+        fireEvent.click(screen.getAllByRole('button', { name: 'admin.registrations.reject' })[0]);
+        const rejectDialog = screen.getByRole('dialog');
+        fireEvent.change(within(rejectDialog).getByLabelText('admin.registrations.rejectionReason'), { target: { value: 'Not ready for a pilot' } });
+        fireEvent.click(within(rejectDialog).getByRole('button', { name: 'admin.registrations.reject' }));
+        await waitFor(() => expect(mocks.reject).toHaveBeenCalledWith('enrollment-1', { reason: 'Not ready for a pilot' }));
+
+        fireEvent.click(screen.getAllByRole('button', { name: 'admin.registrations.adjustDays' })[0]);
+        const daysDialog = screen.getByRole('dialog');
+        fireEvent.change(within(daysDialog).getByLabelText('admin.registrations.remainingDays'), { target: { value: '14' } });
+        fireEvent.click(within(daysDialog).getByRole('button', { name: 'admin.registrations.saveRemainingDays' }));
+        await waitFor(() => expect(mocks.setRemainingDays).toHaveBeenCalledWith('enrollment-2', { daysRemaining: 14 }));
     });
 });

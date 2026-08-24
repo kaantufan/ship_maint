@@ -171,6 +171,7 @@
 .legal-meta { display:flex; gap:clamp(20px,3vw,44px); flex-wrap:wrap; margin-top:clamp(26px,4vh,40px); padding-top:18px; border-top:1px solid var(--ink-12); }
 .legal-meta .lab { display:block; font-family:var(--mono); font-size:9.5px; letter-spacing:.2em; text-transform:uppercase; color:var(--ink-45); }
 .legal-meta .val { display:block; font-size:15px; font-weight:600; margin-top:4px; }
+.legal-identity-note { max-width:860px; margin-top:16px; color:var(--ink-65); font-size:13.5px; line-height:1.65; }
 .legal-body { padding-block:clamp(36px,5vh,56px) var(--sec-y); position:relative; z-index:1; }
 .legal-rail { max-width:var(--rail); margin:0 auto; padding-inline:var(--gut); display:grid; grid-template-columns:230px 1fr; gap:clamp(32px,4.5vw,72px); align-items:start; }
 .legal-toc { position:sticky; top:calc(var(--nav-h) + 24px); display:flex; flex-direction:column; gap:2px; border-left:1px solid var(--ink-12); }

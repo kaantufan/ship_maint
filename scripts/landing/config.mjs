@@ -2,6 +2,18 @@ export const SITE_ORIGIN = 'https://neryth.com';
 export const APP_ORIGIN = 'https://app.neryth.com';
 export const SALES_EMAIL = 'support.neryth@gmail.com';
 
+export const FOUNDING_TEAM = Object.freeze([
+  Object.freeze({ name: 'Kaan Tufan', role: 'product-engineering', legalOperator: true }),
+  Object.freeze({ name: 'Berk Akçakaya', role: 'marketing-growth', legalOperator: false }),
+]);
+
+export const LEGAL_OPERATOR = Object.freeze({
+  name: 'Kaan Tufan',
+  tradingName: 'Neryth',
+  country: 'Türkiye',
+  status: 'individual-operator',
+});
+
 export const LOCALES = Object.freeze([
   Object.freeze({ id: 'tr', languageName: 'Türkçe', direction: 'ltr', prefix: '/tr/' }),
   Object.freeze({ id: 'en', languageName: 'English', direction: 'ltr', prefix: '/en/' }),
@@ -76,8 +88,8 @@ export const V61_PAGES = Object.freeze({
   pricing: page({
     source: 'pages/pricing.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
     titleTr: 'Fiyatlandırma | Neryth', titleEn: 'Pricing | Neryth',
-    descriptionTr: '30 günlük değerlendirmeyi başlatın; Core ve Complete aktif operasyon alanı fiyat hipotezlerini inceleyin.',
-    descriptionEn: 'Start a 30-day evaluation and review the Core and Complete active operational-site price hypotheses.',
+    descriptionTr: '30 günlük Evaluation ile Starter, Team, Pro ve Enterprise paketlerinin kapsamlarını karşılaştırın; ücretler daha sonra duyurulacaktır.',
+    descriptionEn: 'Compare the scope of the 30-day Evaluation and the Starter, Team, Pro, and Enterprise plans; pricing will be announced later.',
   }),
   resources: page({
     source: 'pages/resources.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],

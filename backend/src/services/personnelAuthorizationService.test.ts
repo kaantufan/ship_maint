@@ -500,6 +500,41 @@ describe('revokePersonnelSessions', () => {
 });
 
 describe('ensureActiveAdminRemains', () => {
+    it('includes a deleted non-admin target while evaluating an exact restore transition', async () => {
+        const deletedTarget = {
+            id: 'viewer-1',
+            companyId: 'company-1',
+            role: UserRole.VIEWER,
+            status: UserStatus.APPROVED,
+            isActive: false,
+            deletedAt: new Date('2026-08-23T00:00:00.000Z'),
+        };
+        const findMany = vi.fn(async (args: any) => (
+            args.where?._includeDeleted === true ? [deletedTarget] : []
+        ));
+        const db = {
+            $queryRaw: vi.fn().mockResolvedValue([{ id: 'company-1' }]),
+            user: {
+                findMany,
+                count: vi.fn(),
+            },
+        };
+
+        await expect(ensureActiveAdminRemains(
+            db as any,
+            'company-1',
+            ['viewer-1'],
+            { isActive: true, deletedAt: null },
+        )).resolves.toBeUndefined();
+        expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                id: { in: ['viewer-1'] },
+                _includeDeleted: true,
+            }),
+        }));
+        expect(db.user.count).not.toHaveBeenCalled();
+    });
+
     it('locks the tenant and rejects removal of its last active ADMIN', async () => {
         const db = {
             $queryRaw: vi.fn().mockResolvedValue([{ id: 'company-1' }]),

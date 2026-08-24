@@ -180,7 +180,7 @@ router.post('/', async (req: Request, res: Response) => {
                     name: companyName,
                     subdomain,
                     status: 'pending',
-                    isActive: true,
+                    isActive: false,
                     plan: 'evaluation',
                     maxUsers: 2,
                     maxFacilities: 1,
@@ -195,7 +195,7 @@ router.post('/', async (req: Request, res: Response) => {
                     passwordHash,
                     role: UserRole.ADMIN,
                     status: UserStatus.PENDING,
-                    isActive: true,
+                    isActive: false,
                     emailVerified: false,
                 },
             });

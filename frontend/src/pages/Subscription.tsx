@@ -1,5 +1,7 @@
 import { WarningCircle } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
+import { planNameKey } from '../config/subscriptionOffers';
 import { useSubscription } from '../hooks/useSubscription';
 import { formatDateTime, formatFileSize, formatNumber } from '../lib/format';
 
@@ -83,7 +85,7 @@ export default function Subscription() {
             <div className="card grid grid-cols-1 gap-4 p-5 sm:grid-cols-3 sm:p-6">
                 <div>
                     <p className="text-xs font-medium uppercase tracking-wide text-n-muted">{t('subscription.offer')}</p>
-                    <p className="mt-1 text-lg font-semibold text-n-text">{summary.planCode}</p>
+                    <p className="mt-1 text-lg font-semibold text-n-text">{t(planNameKey(summary.planCode))}</p>
                 </div>
                 <div>
                     <p className="text-xs font-medium uppercase tracking-wide text-n-muted">{t('subscription.lifecycle')}</p>
@@ -111,7 +113,7 @@ export default function Subscription() {
                     <h2 className="font-semibold text-n-text">{t('subscription.needMore')}</h2>
                     <p className="mt-1 text-sm text-n-muted">{t('subscription.contactOnly')}</p>
                 </div>
-                <a href="mailto:sales@neryth.com?subject=Neryth%20plan%20options" className="btn-secondary inline-flex min-h-11 items-center">{t('subscription.contactUpgrade')}</a>
+                <Link to="/settings/subscription/unavailable" className="btn-secondary inline-flex min-h-11 items-center">{t('subscription.manageAction')}</Link>
             </div>
         </section>
     );

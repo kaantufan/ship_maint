@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#FBF8F1">
   <title>Çerez ve Cihaz Depolama Bildirimi | Neryth</title>
-  <meta name="description" content="Neryth internet sitesi ve uygulamasının zorunlu tarayıcı depolamasını kullanma biçimi.">
+  <meta name="description" content="Neryth web sitesi ve uygulamasında kullanılan çerez, local storage, session storage, IndexedDB ve service worker sınırları.">
   <link rel="canonical" href="https://neryth.com/tr/cerez-politikasi/">
   <link rel="alternate" hreflang="tr" href="https://neryth.com/tr/cerez-politikasi/">
   <link rel="alternate" hreflang="en" href="https://neryth.com/en/cookies/">
@@ -13,13 +13,13 @@
   <meta property="og:type" content="website">
   <meta property="og:locale" content="tr_TR">
   <meta property="og:title" content="Çerez ve Cihaz Depolama Bildirimi | Neryth">
-  <meta property="og:description" content="Neryth internet sitesi ve uygulamasının zorunlu tarayıcı depolamasını kullanma biçimi.">
+  <meta property="og:description" content="Neryth web sitesi ve uygulamasında kullanılan çerez, local storage, session storage, IndexedDB ve service worker sınırları.">
   <meta property="og:url" content="https://neryth.com/tr/cerez-politikasi/">
   <meta property="og:image" content="https://neryth.com/assets/hero.31c818210f.jpg">
   <meta property="og:image:alt" content="Liman sahası ve rafineri, yumuşak şafak ışığında">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Çerez ve Cihaz Depolama Bildirimi | Neryth">
-  <meta name="twitter:description" content="Neryth internet sitesi ve uygulamasının zorunlu tarayıcı depolamasını kullanma biçimi.">
+  <meta name="twitter:description" content="Neryth web sitesi ve uygulamasında kullanılan çerez, local storage, session storage, IndexedDB ve service worker sınırları.">
   <meta name="twitter:image" content="https://neryth.com/assets/hero.31c818210f.jpg">
   <meta name="twitter:image:alt" content="Liman sahası ve rafineri, yumuşak şafak ışığında">
   <link rel="icon" href="/assets/favicon.4809a4b9c3.ico">
@@ -27,8 +27,8 @@
   <link rel="preload" href="/assets/neryth-display-latin-ext.571b840666.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/neryth-sans-latin-ext.80ea976644.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/neryth-mono-latin-ext.d41eb887d6.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/assets/site.a313a1ad2e.css">
-  <link rel="stylesheet" href="/assets/pages.09ae61af85.css">
+  <link rel="stylesheet" href="/assets/site.bc39301b6c.css">
+  <link rel="stylesheet" href="/assets/pages.afd2b298b3.css">
   <link rel="stylesheet" href="/assets/motion.46e40184a8.css">
   <script src="/assets/bootstrap.8172c68537.js"></script>
 </head>
@@ -110,19 +110,22 @@
   <div class="legal-hero-rail">
     <span class="kicker">Çerezler</span>
     <h1 id="page-title">Çerez ve Cihaz Depolama Bildirimi</h1>
-    <p class="lead">Neryth internet sitesi ve uygulamasının zorunlu tarayıcı depolamasını kullanma biçimi.</p>
+    <p class="lead">Neryth web sitesi ve uygulamasında kullanılan çerez, local storage, session storage, IndexedDB ve service worker sınırları.</p>
     <div class="legal-meta">
-      <div><span class="lab">Yürürlük tarihi</span><time class="val" datetime="2026-08-23">2026-08-23</time></div>
-      <div><span class="lab">Sürüm</span><span class="val">2026.08.23</span></div>
-      <div><span class="lab">İşleten</span><span class="val">Neryth / Kaan Tufan / Türkiye</span></div>
+      <div><span class="lab">Yürürlük tarihi</span><time class="val" datetime="2026-08-24">2026-08-24</time></div>
+      <div><span class="lab">Sürüm</span><span class="val">2026.08.24</span></div>
+      <div><span class="lab">Hukuki işletmeci</span><span class="val">Neryth / Kaan Tufan / Türkiye</span></div>
+      <div><span class="lab">Statü</span><span class="val">Bireysel işletmeci</span></div>
+      <div><span class="lab">Kurucu ekip</span><span class="val">Kaan Tufan · Product &amp; Engineering / Berk Akçakaya · Marketing &amp; Growth</span></div>
       <div><span class="lab">İletişim</span><span class="val">support.neryth@gmail.com</span></div>
     </div>
+    <p class="legal-identity-note">Kurucu ekip rolleri ürün ve pazar sorumluluklarını gösterir. Mevcut sözleşme tarafı ve veri sorumlusu, ilgili belgede aksi resmen yayımlanana kadar Kaan Tufan’dır.</p>
   </div>
 </section>
 <section class="legal-body" aria-labelledby="page-title">
   <div class="legal-rail">
-    <nav class="legal-toc" aria-label="Bu sayfada"><span class="toc-lab">Bu sayfada</span><a href="#section-1"><span class="n">01</span>İnternet sitesinin mevcut davranışı</a><a href="#section-2"><span class="n">02</span>Uygulama depolaması</a><a href="#section-3"><span class="n">03</span>İsteğe bağlı teknolojiler</a><a href="#section-4"><span class="n">04</span>Depolamayı yönetme</a><a href="#section-5"><span class="n">05</span>İletişim ve değişiklikler</a></nav>
-    <article class="legal-article"><section id="section-1"><h2><span class="n">01</span>İnternet sitesinin mevcut davranışı</h2><p>Neryth’in herkese açık internet sitesi bu sürümde reklam veya davranış analizi çerezi yerleştirmez. Sayfaları görüntülemek ve gezinmek için gereken yerel statik dosyaları kullanır.</p></section><section id="section-2"><h2><span class="n">02</span>Uygulama depolaması</h2><p>Uygulama; oturum açma, istek koruması ve erişim yenilemesi için kesinlikle gerekli oturum ve güvenlik çerezlerini kullanır. Dil, tema, arayüz tercihleri, kurulum durumu ve sınırlı çalışma durumu için cihaz depolaması kullanabilir.</p><p>Güvenlik bilgileri bilinçli olarak okunabilir cihaz depolamasına yerleştirilmez. Zorunlu depolamayı engelleyen tarayıcı ayarları girişin veya kaydedilmiş tercihlerin çalışmasını önleyebilir.</p></section><section id="section-3"><h2><span class="n">03</span>İsteğe bağlı teknolojiler</h2><p>Daha sonraki bir sürüm zorunlu olmayan ölçüm, reklam veya kişiselleştirme teknolojisi getirirse, onay gereken yerde açık tercih sunulmadan etkinleştirilmez. Bu bildirim amaç ve süreyi açıklar.</p></section><section id="section-4"><h2><span class="n">04</span>Depolamayı yönetme</h2><p>Çerezleri ve cihaz depolamasını tarayıcı ayarlarından silebilirsiniz. Tekrar giriş yaptığınızda zorunlu kayıtlar yeniden oluşturulabilir. Silme işlemi oturumu kapatabilir veya tercihleri sıfırlayabilir.</p></section><section id="section-5"><h2><span class="n">05</span>İletişim ve değişiklikler</h2><p>Sorular support.neryth@gmail.com adresine gönderilebilir. Önemli değişiklikler yeni sürüm ve yürürlük tarihiyle yayımlanır.</p></section></article>
+    <nav class="legal-toc" aria-label="Bu sayfada"><span class="toc-lab">Bu sayfada</span><a href="#section-1"><span class="n" aria-hidden="true">01</span>1. Kapsam</a><a href="#section-2"><span class="n" aria-hidden="true">02</span>2. Mevcut envanter</a><a href="#section-3"><span class="n" aria-hidden="true">03</span>3. Kesinlikle gerekli teknolojiler</a><a href="#section-4"><span class="n" aria-hidden="true">04</span>4. Opsiyonel analytics, reklam ve kişiselleştirme</a><a href="#section-5"><span class="n" aria-hidden="true">05</span>5. Local storage, session storage, IndexedDB ve service worker</a><a href="#section-6"><span class="n" aria-hidden="true">06</span>6. Onay ve geri çekme</a><a href="#section-7"><span class="n" aria-hidden="true">07</span>7. Tarayıcı kontrolleri</a><a href="#section-8"><span class="n" aria-hidden="true">08</span>8. Envanter değişiklikleri ve iletişim</a></nav>
+    <article class="legal-article"><section id="section-1"><h2><span class="n" aria-hidden="true">01</span>1. Kapsam</h2><p>Bu bildirim neryth.com herkese açık sayfaları ile app.neryth.com uygulamasındaki çerez ve benzer cihaz depolama teknolojilerini kapsar. Herkese açık landing bu sürümde reklam veya davranışsal analytics etiketi çalıştırmaz; uygulama işlevi için gerekli depolama kullanır.</p></section><section id="section-2"><h2><span class="n" aria-hidden="true">02</span>2. Mevcut envanter</h2><p>`access_token` yaklaşık 15 dakika, `refresh_token` yaklaşık 7 gün, `workspace_login_nonce` kısa login akışı boyunca ve `csrf-token` yaklaşık 24 saat kullanılan first-party güvenlik çerezleridir. Admin alanında `admin_refresh_token` ve `admin_session_id` yaklaşık 8 saatlik ayrı, HttpOnly oturum çerezleridir.</p><p>`i18nextLng`, `theme-preference`, `sidebar-collapsed`, kullanıcıya bağlı onboarding/facility tercihleri ve offline-ready tercihi cihazda tercihi korur. `neryth-auth-refresh-lease` kısa sekmeler-arası koordinasyon kaydıdır; `neryth.inventory-unresolved-commands` session storage’da bekleyen istemci komutlarını güvenli tekrar için tutabilir. Uygulamanın offline cache ve taslakları IndexedDB/service worker cache içinde saklanabilir.</p></section><section id="section-3"><h2><span class="n" aria-hidden="true">03</span>3. Kesinlikle gerekli teknolojiler</h2><p>Kimlik doğrulama, session yenileme, CSRF koruması, tenant/workspace seçimi, güvenlik ve offline komut bütünlüğü için gereken kayıtlar hizmetin talep edilen işlevini sağlar. Uygulanabilir hukuk izin verdiği ölçüde bunlar için ayrı pazarlama onayı aranmaz.</p><p>HttpOnly auth çerezleri JavaScript tarafından okunamaz; Secure ve SameSite nitelikleri production yapılandırmasında uygulanır. Güvenlik tokenları okunabilir local storage’a yazılmamalıdır.</p></section><section id="section-4"><h2><span class="n" aria-hidden="true">04</span>4. Opsiyonel analytics, reklam ve kişiselleştirme</h2><p>Bu sürümde herkese açık sitede üçüncü taraf reklam, cross-site tracking veya zorunlu olmayan analytics etkin değildir. Daha sonra eklenirse sağlayıcı, amaç, veri türü, süre ve tercih kontrolü bu envantere eklenir; gerekli bölgelerde kullanıcı aktif olarak onay vermeden çalıştırılmaz.</p><p>Bir teknolojinin yalnız sözleşmede analytics olarak adlandırılması onu gerekli yapmaz. Gerekli/opsiyonel sınıflandırma gerçek işlev ve hukuk temelinde yapılır.</p></section><section id="section-5"><h2><span class="n" aria-hidden="true">05</span>5. Local storage, session storage, IndexedDB ve service worker</h2><p>Bu teknolojiler klasik çerez değildir ancak cihazda bilgi saklayabildiği için aynı şeffaflık ilkeleriyle açıklanır. Tercihler genellikle siz silene kadar; session storage sekme kapanana kadar; offline veri ve cache ise logout, tenant değişimi, sürüm temizliği, saklama kuralı veya kullanıcı temizliği gerçekleşene kadar kalabilir.</p><p>Paylaşılan cihazda logout olunmalı ve gerekirse site verileri temizlenmelidir. Offline kayıtlar başka bir tenant veya principal altında yeniden kullanılmamalı; uygulama principal-bound anahtarlar ve temizleme sınırları uygular.</p></section><section id="section-6"><h2><span class="n" aria-hidden="true">06</span>6. Onay ve geri çekme</h2><p>Zorunlu olmayan teknoloji eklenirse reddetme seçeneği kabul kadar görünür ve erişilebilir olur. Onayı geri çekmek gelecekteki opsiyonel işlemeyi durdurur; daha önce hukuka uygun yapılan işlemeyi geriye dönük geçersiz kılmaz.</p><p>Yalnız gerekli depolamayı kapatmak ayrı bir tercih panelinden mümkün olmayabilir; tarayıcıdan engellenmesi login, güvenlik ve offline özelliklerini bozabilir.</p></section><section id="section-7"><h2><span class="n" aria-hidden="true">07</span>7. Tarayıcı kontrolleri</h2><p>Tarayıcınızdan çerezleri, site verisini, IndexedDB ve cache’i görüntüleyebilir veya silebilirsiniz. Private browsing ya da depolama engelleme bazı işlevleri sınırlar. Global Privacy Control veya Do Not Track sinyalleri için hukuken tanınan bir yükümlülük varsa uygulanır; aksi halde destek tarayıcı ve ürün davranışına bağlıdır.</p></section><section id="section-8"><h2><span class="n" aria-hidden="true">08</span>8. Envanter değişiklikleri ve iletişim</h2><p>Ürün depolama davranışı değiştiğinde envanter, sürüm ve yürürlük tarihi güncellenir. Yeni zorunlu olmayan kategori üretime alınmadan önce gerekli consent kontrolü sağlanır.</p><p>Sorularınızı support.neryth@gmail.com adresine gönderebilirsiniz.</p></section></article>
   </div>
 </section></main>
 <footer class="foot" data-screen-label="Footer">
@@ -131,6 +134,7 @@
       <div class="foot-brand">
         <div class="b">NERYTH</div>
         <p class="pitch"><span class="L-tr">Bakım ekipleri için ortak çalışma alanı.</span><span class="L-en">A shared workspace for maintenance teams.</span></p>
+        <p class="foot-founders" data-founding-team><span class="L-tr">Co-founders</span><span class="L-en">Co-founders</span>: Kaan Tufan · Berk Akçakaya</p>
         <div class="foot-news">
           <div class="lab"><span class="L-tr">Ürün notları</span><span class="L-en">Product notes</span></div>
           <a class="lnk" href="mailto:support.neryth@gmail.com?subject=%C3%9Cr%C3%BCn%20notlar%C4%B1%20%2F%20Product%20notes"><span class="L-tr">E-posta ile bilgi isteyin</span><span class="L-en">Ask for updates by e-mail</span> →</a>

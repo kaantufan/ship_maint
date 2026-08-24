@@ -6,20 +6,22 @@ import {
   PAID_CHECKOUT_ENABLED,
 } from './catalog.ts';
 
-test('commercial catalog freezes the approved public offer order and legacy mapping', () => {
+test('commercial catalog freezes the approved public offer order and package mapping', () => {
   assert.deepEqual(COMMERCIAL_OFFERS.map(({ id }) => id), [
     'evaluation',
-    'core',
-    'complete',
-    'fleet',
+    'starter',
+    'team',
+    'pro',
+    'enterprise',
   ]);
   assert.deepEqual(COMMERCIAL_OFFERS.map(({ internalPlanCode }) => internalPlanCode), [
     'evaluation',
     'basic',
+    'team',
     'pro',
     'enterprise',
   ]);
-  assert.equal(new Set(COMMERCIAL_OFFERS.map(({ internalPlanCode }) => internalPlanCode)).size, 4);
+  assert.equal(new Set(COMMERCIAL_OFFERS.map(({ internalPlanCode }) => internalPlanCode)).size, 5);
   assert.ok(Object.isFrozen(COMMERCIAL_OFFERS));
   assert.ok(COMMERCIAL_OFFERS.every(Object.isFrozen));
 });
@@ -38,35 +40,44 @@ test('evaluation is a bounded 30-day no-card offer rather than a permanent free 
   assert.doesNotMatch(JSON.stringify(evaluation), /free.forever|lifetime|unlimited/i);
 });
 
-test('paid price hypotheses use exact EUR monthly and annualized values', () => {
-  const [, core, complete, fleet] = COMMERCIAL_OFFERS;
-  assert.deepEqual(core.price, {
-    currency: 'EUR',
-    monthly: 179,
-    annualMonthlyEquivalent: 149,
-    annualCommitmentMonths: 12,
+test('paid offers disclose fixed limits without public prices or checkout', () => {
+  const [, starter, team, pro, enterprise] = COMMERCIAL_OFFERS;
+  assert.ok(COMMERCIAL_OFFERS.slice(1).every((offer) => (
+    offer.price === null
+    && offer.pricingAvailability === 'announced_later'
+    && offer.paidCheckoutEnabled === false
+    && offer.checkoutUrl === null
+  )));
+  assert.deepEqual(starter.entitlements, {
+    operationalUsersPerActiveFacility: 2,
+    activeFacilities: 1,
+    protectedStorageMiB: 250,
+    aiAssistsPerRollingMonth: 100,
   });
-  assert.deepEqual(complete.price, {
-    currency: 'EUR',
-    monthly: 299,
-    annualMonthlyEquivalent: 249,
-    annualCommitmentMonths: 12,
+  assert.deepEqual(team.entitlements, {
+    operationalUsersPerActiveFacility: 6,
+    activeFacilities: 2,
+    protectedStorageMiB: 1024,
+    aiAssistsPerRollingMonth: 500,
   });
-  assert.equal(fleet.price, null);
-  assert.equal(core.billingMetric, 'active_facility');
-  assert.equal(complete.billingMetric, 'active_facility');
-  assert.equal(fleet.salesAssisted, true);
-  assert.equal(fleet.publicName, 'Enterprise');
-  assert.equal(core.entitlements.operationalUsersPerActiveFacility, 5);
-  assert.equal(complete.entitlements.operationalUsersPerActiveFacility, 15);
-  assert.equal(core.entitlements.activeFacilities, 2);
-  assert.equal(complete.entitlements.activeFacilities, 2);
+  assert.deepEqual(pro.entitlements, {
+    operationalUsersPerActiveFacility: 11,
+    activeFacilities: 3,
+    protectedStorageMiB: 5120,
+    aiAssistsPerRollingMonth: 1500,
+  });
+  assert.equal(starter.extraUsers.maximum, 2);
+  assert.equal(team.extraUsers.maximum, 4);
+  assert.equal(pro.extraUsers.maximum, 4);
+  assert.equal(enterprise.salesAssisted, true);
+  assert.equal(enterprise.publicName, 'Enterprise');
+  assert.equal(enterprise.price, null);
 });
 
 test('paid checkout is globally fail-closed and no offer contains a checkout URL', () => {
   assert.equal(PAID_CHECKOUT_ENABLED, false);
   assert.ok(COMMERCIAL_OFFERS.every((offer) => offer.checkoutUrl === null));
-  assert.ok(COMMERCIAL_OFFERS.filter(({ id }) => id !== 'evaluation').every((offer) => offer.paidCheckoutEnabled === false));
+  assert.ok(COMMERCIAL_OFFERS.every((offer) => offer.paidCheckoutEnabled === false));
 });
 
 test('public limits and claims stay bounded', () => {
@@ -76,4 +87,8 @@ test('public limits and claims stay bounded', () => {
     assert.ok(offer.publicClaims.every((claim) => claim.length <= 180));
     assert.ok(offer.publicClaims.length > 0);
   }
+  assert.doesNotMatch(
+    JSON.stringify(COMMERCIAL_OFFERS.map(({ publicClaims }) => publicClaims)),
+    /test hypotheses|willingness-to-pay|internal|experiment|USD|EUR/i,
+  );
 });

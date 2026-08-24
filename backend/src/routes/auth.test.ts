@@ -146,7 +146,9 @@ vi.mock('../config', () => ({
         jwtSecret: 'test-secret-key-at-least-16-chars',
         nodeEnv: 'development',
         cookieSecure: false,
-        cookieDomain: ''}}));
+        cookieDomain: '',
+        adminWebAuthnOrigin: 'https://admin.neryth.test',
+    }}));
 
 vi.mock('../config/logger', () => ({
     default: mockLogger}));
@@ -659,6 +661,38 @@ describe('Auth Routes', () => {
             expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
                 'test@example.com', '127.0.0.1', false, 'company-1', 'vitest/1.0'
             );
+        });
+
+        it('rejects a new self-registered owner until email verification without issuing a session', async () => {
+            const user = buildMockDbUser({
+                createdAt: new Date('2026-08-24T12:00:00.000Z'),
+                status: 'PENDING',
+                isActive: false,
+                emailVerified: false,
+                invitedById: null,
+                company: {
+                    ...buildMockDbUser().company,
+                    status: 'pending',
+                    isActive: false,
+                },
+            });
+            mockPrisma.user.findUnique.mockResolvedValue(user);
+
+            const req = createMockReq({
+                method: 'POST',
+                body: { identifier: 'test@example.com', password: 'password123' },
+                tenantId: 'company-1',
+                ip: '127.0.0.1',
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
+            expect(mockAuthService.generateLoginSession).not.toHaveBeenCalled();
+            expect((res as any).cookie).not.toHaveBeenCalled();
         });
 
         it('should login successfully with email + tenant and return tokens', async () => {
@@ -2149,6 +2183,107 @@ describe('Auth Routes', () => {
             );
         });
 
+        it('keeps a self-registered owner pending and returns the manual approval contract', async () => {
+            const now = Date.now();
+            const verificationToken = 'self-registration-verification-token-1234';
+            const current = buildMockDbUser({
+                id: 'self-owner-1',
+                companyId: 'company-1',
+                role: 'ADMIN',
+                invitedById: null,
+                status: 'PENDING',
+                isActive: false,
+                emailVerified: false,
+                emailVerificationToken: digestInvitationToken(verificationToken),
+                emailVerificationExpires: new Date(now + 3_600_000),
+                emailVerificationInvitationId: 'self-invitation-1',
+                passwordHash: '$2a$10$owner-selected-password',
+            });
+            const verifiedOwner = {
+                ...current,
+                emailVerified: true,
+                emailVerificationToken: null,
+                emailVerificationExpires: null,
+                emailVerificationInvitationId: null,
+            };
+            const tenantDb: any = {
+                ...mockPrisma,
+                user: {
+                    ...mockPrisma.user,
+                    findFirst: vi.fn()
+                        .mockResolvedValueOnce(current)
+                        .mockResolvedValueOnce(verifiedOwner)
+                        .mockResolvedValueOnce(verifiedOwner),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                company: {
+                    findFirst: vi.fn().mockResolvedValue({
+                        id: 'company-1',
+                        plan: 'evaluation',
+                        status: 'pending',
+                        isActive: false,
+                        subscriptionStartDate: null,
+                        subscriptionEndDate: null,
+                        trialEndsAt: null,
+                    }),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                subscription: {
+                    findFirst: vi.fn().mockResolvedValue({
+                        id: 'subscription-1',
+                        companyId: 'company-1',
+                        status: 'PENDING_EMAIL_VERIFICATION',
+                        version: 1,
+                    }),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                selfServiceEnrollment: {
+                    findFirst: vi.fn().mockResolvedValue({
+                        id: 'enrollment-1',
+                        companyId: 'company-1',
+                        subscriptionId: 'subscription-1',
+                        ownerUserId: 'self-owner-1',
+                        status: 'PENDING_EMAIL_VERIFICATION',
+                        expiresAt: new Date(now + 3_600_000),
+                    }),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                subscriptionEvent: {
+                    create: vi.fn().mockResolvedValue({ id: 'event-1' }),
+                },
+                notificationOutbox: {
+                    findFirst: vi.fn().mockResolvedValue(null),
+                    create: vi.fn().mockResolvedValue({ id: 'evaluation-review-outbox-1' }),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                $queryRaw: vi.fn().mockResolvedValue([{ id: 'company-1' }]),
+            };
+            tenantDb.$transaction = vi.fn((callback: (tx: any) => unknown) => callback(tenantDb));
+            vi.mocked(getTenantPrisma).mockReturnValueOnce(tenantDb);
+            mockPrisma.user.findFirst.mockResolvedValueOnce({
+                id: current.id,
+                companyId: current.companyId,
+            });
+
+            const res = buildRes();
+            await handler(createMockReq({
+                method: 'POST',
+                body: { token: verificationToken },
+            }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body).toEqual({
+                success: true,
+                active: false,
+                status: 'PENDING_ADMIN_APPROVAL',
+                message: 'Email verified. Your 30-day evaluation request is awaiting administrator approval.',
+            });
+            expect(res.body).not.toHaveProperty('setupToken');
+            expect(tenantDb.user.updateMany.mock.calls[0][0].data.status).toBeUndefined();
+            expect(tenantDb.company.updateMany).not.toHaveBeenCalled();
+            expect(mockJwt.sign).not.toHaveBeenCalled();
+        });
+
         it('should handle internal error in verify-email', async () => {
             mockPrisma.user.findFirst.mockRejectedValue(new Error('DB error'));
 
@@ -3059,7 +3194,7 @@ describe('Auth Routes', () => {
             // No credential email sent regardless of username being null
             expect(mockEmailService.sendWelcomeEmailWithDetails).not.toHaveBeenCalled();
         });
-        it('login should return emailVerified in user response', async () => {
+        it('keeps the pre-cutover verified-state compatibility marker in a legacy login response', async () => {
             const user = buildMockDbUser({ emailVerified: false });
             mockPrisma.user.findUnique.mockResolvedValue(user);
             mockBcrypt.compare.mockResolvedValue(true);

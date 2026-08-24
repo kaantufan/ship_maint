@@ -1,3 +1,4 @@
+import { FOUNDING_TEAM } from '../config.mjs';
 import { escapeHtml } from '../escape-html.mjs';
 import { validateClaims, validateLegalDocuments } from '../claims-check.mjs';
 
@@ -6,14 +7,14 @@ function renderBody(document) {
   return document.sections.map((section, index) => {
     const paragraphs = Array.isArray(section.body) ? section.body : [section.body];
     const number = String(index + 1).padStart(2, '0');
-    return `<section id="section-${index + 1}"><h2><span class="n">${number}</span>${escapeHtml(section.heading)}</h2>${paragraphs.map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join('')}</section>`;
+    return `<section id="section-${index + 1}"><h2><span class="n" aria-hidden="true">${number}</span>${escapeHtml(section.heading)}</h2>${paragraphs.map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join('')}</section>`;
   }).join('');
 }
 
 function renderToc(document, locale) {
   if (!Array.isArray(document.sections)) return '';
   const label = locale === 'tr' ? 'Bu sayfada' : 'On this page';
-  return `<nav class="legal-toc" aria-label="${escapeHtml(label)}"><span class="toc-lab">${escapeHtml(label)}</span>${document.sections.map((section, index) => `<a href="#section-${index + 1}"><span class="n">${String(index + 1).padStart(2, '0')}</span>${escapeHtml(section.heading)}</a>`).join('')}</nav>`;
+  return `<nav class="legal-toc" aria-label="${escapeHtml(label)}"><span class="toc-lab">${escapeHtml(label)}</span>${document.sections.map((section, index) => `<a href="#section-${index + 1}"><span class="n" aria-hidden="true">${String(index + 1).padStart(2, '0')}</span>${escapeHtml(section.heading)}</a>`).join('')}</nav>`;
 }
 
 function renderClaims(claims, locale) {
@@ -31,8 +32,16 @@ export function renderLegalPage({ document, claims = [], locale = 'tr' }) {
   const [approvedDocument] = validateLegalDocuments(document ? [document] : []);
   const approvedClaims = validateClaims(claims);
   const labels = locale === 'tr'
-    ? { effective: 'Yürürlük tarihi', version: 'Sürüm', operator: 'İşleten', contact: 'İletişim' }
-    : { effective: 'Effective date', version: 'Version', operator: 'Operator', contact: 'Contact' };
+    ? { effective: 'Yürürlük tarihi', version: 'Sürüm', operator: 'Hukuki işletmeci', status: 'Statü', founders: 'Kurucu ekip', contact: 'İletişim' }
+    : { effective: 'Effective date', version: 'Version', operator: 'Legal operator', status: 'Status', founders: 'Founding team', contact: 'Contact' };
+  const status = locale === 'tr' ? 'Bireysel işletmeci' : 'Individual operator';
+  const founders = FOUNDING_TEAM.map(({ name, role }) => {
+    const label = role === 'product-engineering' ? 'Product & Engineering' : 'Marketing & Growth';
+    return `${name} · ${label}`;
+  }).join(' / ');
+  const identityNote = locale === 'tr'
+    ? 'Kurucu ekip rolleri ürün ve pazar sorumluluklarını gösterir. Mevcut sözleşme tarafı ve veri sorumlusu, ilgili belgede aksi resmen yayımlanana kadar Kaan Tufan’dır.'
+    : 'Founding-team roles describe product and market responsibilities. Kaan Tufan remains the current contracting party and first-party data controller until a formal replacement is published in the relevant document.';
   return `<section class="legal-hero">
   <div class="legal-hero-rail">
     <span class="kicker">${escapeHtml(approvedDocument.navLabel || approvedDocument.title)}</span>
@@ -42,8 +51,11 @@ export function renderLegalPage({ document, claims = [], locale = 'tr' }) {
       <div><span class="lab">${labels.effective}</span><time class="val" datetime="${escapeHtml(approvedDocument.effectiveDate)}">${escapeHtml(approvedDocument.effectiveDate)}</time></div>
       <div><span class="lab">${labels.version}</span><span class="val">${escapeHtml(approvedDocument.version)}</span></div>
       <div><span class="lab">${labels.operator}</span><span class="val">${escapeHtml(`${approvedDocument.operator.tradingName} / ${approvedDocument.operator.name} / ${approvedDocument.operator.country}`)}</span></div>
+      <div><span class="lab">${labels.status}</span><span class="val">${escapeHtml(status)}</span></div>
+      <div><span class="lab">${labels.founders}</span><span class="val">${escapeHtml(founders)}</span></div>
       <div><span class="lab">${labels.contact}</span><span class="val">${escapeHtml(approvedDocument.contact)}</span></div>
     </div>
+    <p class="legal-identity-note">${escapeHtml(identityNote)}</p>
   </div>
 </section>
 <section class="legal-body" aria-labelledby="page-title">

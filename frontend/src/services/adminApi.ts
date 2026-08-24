@@ -615,14 +615,32 @@ export const adminUsersAPI = {
     },
 };
 
-export type AdminEnrollmentStatus = 'PENDING_EMAIL_VERIFICATION' | 'VERIFIED' | 'EXPIRED' | 'CANCELED';
-export type AdminSubscriptionStatus = 'PENDING_EMAIL_VERIFICATION' | 'TRIALING' | 'ACTIVE' | 'PAST_DUE' | 'SUSPENDED' | 'CANCELED' | 'EXPIRED';
+export type AdminEnrollmentStatus =
+    | 'PENDING_EMAIL_VERIFICATION'
+    | 'PENDING_ADMIN_APPROVAL'
+    | 'APPROVED'
+    | 'REJECTED'
+    | 'EXPIRED'
+    | 'CANCELED';
+export type AdminSubscriptionStatus =
+    | 'PENDING_EMAIL_VERIFICATION'
+    | 'PENDING_ADMIN_APPROVAL'
+    | 'TRIALING'
+    | 'ACTIVE'
+    | 'PAST_DUE'
+    | 'SUSPENDED'
+    | 'CANCELED'
+    | 'EXPIRED';
 
 export interface AdminRegistrationRecord {
     id: string;
     status: AdminEnrollmentStatus;
     expiresAt: string;
     verifiedAt: string | null;
+    reviewRequestedAt?: string | null;
+    reviewedAt?: string | null;
+    decisionReason?: string | null;
+    approvedTrialDays?: number | null;
     createdAt: string;
     owner: {
         id: string;
@@ -656,11 +674,33 @@ export interface AdminRegistrationRecord {
 }
 
 export interface AdminRegistrationPage {
+    success?: boolean;
     data: AdminRegistrationRecord[];
     total: number;
     page: number;
     pageSize: number;
     totalPages: number;
+}
+
+export interface AdminRegistrationMutationResponse {
+    success: boolean;
+    data: {
+        registration: {
+            id: string;
+            status: AdminEnrollmentStatus;
+            reviewedAt: string | null;
+            reviewedByAdminId: string | null;
+            decisionReason: string | null;
+            approvedTrialDays: number | null;
+        };
+        subscription: {
+            id: string;
+            status: AdminSubscriptionStatus;
+            trialStartedAt: string | null;
+            trialEndsAt: string | null;
+        };
+        replayed: boolean;
+    };
 }
 
 export const adminRegistrationsAPI = {
@@ -673,6 +713,54 @@ export const adminRegistrationsAPI = {
         emailVerified?: boolean;
     } = {}): Promise<AdminRegistrationPage> => {
         const { data } = await adminApi.get('/admin/registrations', { params });
+        return data;
+    },
+    approve: async (id: string, payload: { trialDays: 30 }): Promise<AdminRegistrationMutationResponse> => {
+        const { data } = await adminApi.post(`/admin/registrations/${id}/approve`, payload);
+        return data;
+    },
+    reject: async (id: string, payload: { reason: string }): Promise<AdminRegistrationMutationResponse> => {
+        const { data } = await adminApi.post(`/admin/registrations/${id}/reject`, payload);
+        return data;
+    },
+    setRemainingDays: async (id: string, payload: { daysRemaining: number }): Promise<AdminRegistrationMutationResponse> => {
+        const { data } = await adminApi.patch(`/admin/registrations/${id}/remaining-days`, payload);
+        return data;
+    },
+};
+
+export interface AdminTenantUserRecord {
+    id: string;
+    name: string;
+    email: string;
+    role: string;
+    status: string;
+    isActive: boolean;
+    emailVerified: boolean;
+    lastActivityAt: string | null;
+    lastActiveAdminRequired?: boolean;
+}
+
+export interface AdminTenantUserPage {
+    success?: boolean;
+    data: AdminTenantUserRecord[];
+    total: number;
+    page: number;
+    pageSize: number;
+    totalPages: number;
+}
+
+export const adminTenantUsersAPI = {
+    list: async (tenantId: string, params: { page?: number; pageSize?: number; search?: string } = {}): Promise<AdminTenantUserPage> => {
+        const { data } = await adminApi.get(`/admin/tenants/${tenantId}/users`, { params });
+        return data;
+    },
+    updateAccess: async (
+        tenantId: string,
+        userId: string,
+        payload: { action: 'SUSPEND' | 'REACTIVATE'; reason: string },
+    ): Promise<{ success: boolean; data?: AdminTenantUserRecord }> => {
+        const { data } = await adminApi.patch(`/admin/tenants/${tenantId}/users/${userId}/access`, payload);
         return data;
     },
 };

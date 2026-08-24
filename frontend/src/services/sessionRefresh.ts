@@ -130,7 +130,9 @@ async function waitForRefreshLease(): Promise<void> {
     });
 }
 
-async function coordinateRefreshWithLease(): Promise<string> {
+type SessionRecoveryMode = 'hydrate' | 'bootstrap';
+
+async function coordinateRefreshWithLease(mode: SessionRecoveryMode): Promise<string> {
     while (true) {
         const lease = await tryAcquireRefreshLease();
         if (!lease) {
@@ -149,7 +151,7 @@ async function coordinateRefreshWithLease(): Promise<string> {
             if (current?.ownerId !== lease.ownerId || current.fence !== lease.fence) {
                 continue;
             }
-            return await performCookieRefreshAndHydration();
+            return await performCookieRefreshAndHydration(mode);
         } finally {
             window.clearInterval(heartbeat);
             releaseRefreshLease(lease);
@@ -179,6 +181,22 @@ function csrfHeader(): Record<string, string> {
     return match ? { 'X-CSRF-Token': decodeURIComponent(match[2]) } : {};
 }
 
+async function ensureRefreshCsrfHeader(): Promise<Record<string, string>> {
+    const existing = csrfHeader();
+    if (existing['X-CSRF-Token']) return existing;
+
+    // A fresh document can reach the protected shell before any ordinary API
+    // request has issued the double-submit cookie. The dedicated refresh
+    // client bypasses the main Axios interceptor, so bootstrap explicitly and
+    // fail closed if the browser still cannot retain the cookie.
+    await refreshClient.get('/csrf-token');
+    const issued = csrfHeader();
+    if (!issued['X-CSRF-Token']) {
+        throw new Error('CSRF token bootstrap failed');
+    }
+    return issued;
+}
+
 function isConcurrentRotation(error: unknown): boolean {
     if (!error || typeof error !== 'object') return false;
     const response = (error as {
@@ -189,12 +207,13 @@ function isConcurrentRotation(error: unknown): boolean {
 }
 
 async function postCookieRefresh() {
+    const refreshCsrfHeader = await ensureRefreshCsrfHeader();
     const retryDeadline = Date.now() + REFRESH_ROTATION_RETRY_WINDOW_MS;
     let backoffMs = 50;
     while (true) {
         try {
             return await refreshClient.post('/auth/refresh', {}, {
-                headers: csrfHeader(),
+                headers: refreshCsrfHeader,
             });
         } catch (error) {
             if (!isConcurrentRotation(error)) throw error;
@@ -213,10 +232,11 @@ async function postCookieRefresh() {
     }
 }
 
-async function performCookieRefreshAndHydration(): Promise<string> {
+async function performCookieRefreshAndHydration(mode: SessionRecoveryMode): Promise<string> {
     const startingState = useAuthStore.getState();
     const expectedEpoch = startingState.sessionEpoch;
-    if (!startingState.isAuthenticated || !startingState.user) {
+    const hasPersistedIdentity = Boolean(startingState.isAuthenticated && startingState.user);
+    if (mode === 'hydrate' && !hasPersistedIdentity) {
         throw new SessionSupersededError();
     }
 
@@ -238,16 +258,33 @@ async function performCookieRefreshAndHydration(): Promise<string> {
             throw new Error('Invalid session profile response');
         }
 
-        const applied = useAuthStore.getState().applyHydratedSession(
-            accessToken,
-            {
-                ...user,
-                companyName: user.company?.name,
-                terminology: user.company?.terminology,
-            },
-            expectedEpoch,
-        );
-        if (!applied) throw new SessionSupersededError();
+        const hydratedUser = {
+            ...user,
+            companyName: user.company?.name,
+            terminology: user.company?.terminology,
+        };
+        const current = useAuthStore.getState();
+        if (hasPersistedIdentity) {
+            const applied = current.applyHydratedSession(
+                accessToken,
+                hydratedUser,
+                expectedEpoch,
+            );
+            if (!applied) throw new SessionSupersededError();
+        } else {
+            if (
+                current.sessionEpoch !== expectedEpoch
+                || current.isAuthenticated
+                || current.user
+                || current.token
+            ) {
+                throw new SessionSupersededError();
+            }
+            // The HttpOnly refresh cookie is the server authority. Rebuild the
+            // stripped client identity only after refresh rotation and /me
+            // both succeed; a missing/invalid cookie leaves the route closed.
+            current.login(accessToken, hydratedUser);
+        }
         return accessToken;
     } catch (error) {
         if (useAuthStore.getState().sessionEpoch !== expectedEpoch) {
@@ -257,7 +294,7 @@ async function performCookieRefreshAndHydration(): Promise<string> {
     }
 }
 
-async function coordinateOriginRefresh(): Promise<string> {
+async function coordinateOriginRefresh(mode: SessionRecoveryMode): Promise<string> {
     const lockManager = typeof navigator === 'undefined' ? undefined : navigator.locks;
     if (lockManager?.request) {
         // Web Locks are origin-wide: every waiting tab enters its own callback
@@ -265,12 +302,31 @@ async function coordinateOriginRefresh(): Promise<string> {
         const accessToken = await lockManager.request(
             ORIGIN_REFRESH_LOCK,
             { mode: 'exclusive' },
-            performCookieRefreshAndHydration,
+            () => performCookieRefreshAndHydration(mode),
         );
         return accessToken;
     }
 
-    return coordinateRefreshWithLease();
+    return coordinateRefreshWithLease(mode);
+}
+
+function startCoordinatedSessionRecovery(mode: SessionRecoveryMode): Promise<string> {
+    if (inFlightRefresh) return inFlightRefresh;
+
+    inFlightRefresh = coordinateOriginRefresh(mode).catch((error) => {
+        if (
+            !(error instanceof SessionSupersededError)
+            && !(error instanceof ConcurrentRotationPendingError)
+        ) {
+            const current = useAuthStore.getState();
+            if (current.isAuthenticated || current.user || current.token) current.logout();
+        }
+        throw error;
+    }).finally(() => {
+        inFlightRefresh = null;
+    });
+
+    return inFlightRefresh;
 }
 
 /**
@@ -279,21 +335,15 @@ async function coordinateOriginRefresh(): Promise<string> {
  * the same moment as the new authorization-version token.
  */
 export function refreshAndHydrateSession(): Promise<string> {
-    if (inFlightRefresh) return inFlightRefresh;
+    return startCoordinatedSessionRecovery('hydrate');
+}
 
-    inFlightRefresh = coordinateOriginRefresh().catch((error) => {
-        if (
-            !(error instanceof SessionSupersededError)
-            && !(error instanceof ConcurrentRotationPendingError)
-        ) {
-            useAuthStore.getState().logout();
-        }
-        throw error;
-    }).finally(() => {
-        inFlightRefresh = null;
-    });
-
-    return inFlightRefresh;
+/**
+ * Recover a protected browser route from the server-owned HttpOnly refresh
+ * cookie when the client-side identity summary is absent or unavailable.
+ */
+export function bootstrapSessionFromCookies(): Promise<string> {
+    return startCoordinatedSessionRecovery('bootstrap');
 }
 
 /** @internal */

@@ -1,7 +1,7 @@
-export type CommercialOfferId = 'evaluation' | 'core' | 'complete' | 'fleet';
-export type InternalPlanCode = 'evaluation' | 'basic' | 'pro' | 'enterprise';
+export type CommercialOfferId = 'evaluation' | 'starter' | 'team' | 'pro' | 'enterprise';
+export type InternalPlanCode = 'evaluation' | 'basic' | 'team' | 'pro' | 'enterprise';
 export type CommercialLimit = number | 'contract';
-export type AiCommercialLimit = number | 'fair_use' | 'contract';
+export type AiCommercialLimit = number | 'contract';
 
 export interface CommercialEntitlements {
   readonly operationalUsersPerActiveFacility: CommercialLimit;
@@ -10,11 +10,9 @@ export interface CommercialEntitlements {
   readonly aiAssistsPerRollingMonth: AiCommercialLimit;
 }
 
-export interface CommercialPrice {
-  readonly currency: 'EUR';
-  readonly monthly: number;
-  readonly annualMonthlyEquivalent: number;
-  readonly annualCommitmentMonths: 12;
+export interface CommercialExtraUsers {
+  readonly maximum: CommercialLimit;
+  readonly publicPrice: null;
 }
 
 export interface CommercialOffer {
@@ -26,8 +24,10 @@ export interface CommercialOffer {
   readonly cardRequired: boolean;
   readonly autoRenews: boolean;
   readonly salesAssisted: boolean;
-  readonly price: CommercialPrice | null;
+  readonly pricingAvailability: 'announced_later';
+  readonly price: null;
   readonly entitlements: CommercialEntitlements;
+  readonly extraUsers: CommercialExtraUsers;
   readonly publicClaims: readonly string[];
   readonly paidCheckoutEnabled: false;
   readonly checkoutUrl: null;

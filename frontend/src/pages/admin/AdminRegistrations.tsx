@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -17,16 +17,21 @@ import {
     type AdminSubscriptionStatus,
 } from '../../services/adminApi';
 import { Button } from '../../components/ui/button';
+import { planNameKey } from '../../config/subscriptionOffers';
+import AdminDialog from './AdminDialog';
 
 const ENROLLMENT_STATUSES: AdminEnrollmentStatus[] = [
     'PENDING_EMAIL_VERIFICATION',
-    'VERIFIED',
+    'PENDING_ADMIN_APPROVAL',
+    'APPROVED',
+    'REJECTED',
     'EXPIRED',
     'CANCELED',
 ];
 
 const SUBSCRIPTION_STATUSES: AdminSubscriptionStatus[] = [
     'PENDING_EMAIL_VERIFICATION',
+    'PENDING_ADMIN_APPROVAL',
     'TRIALING',
     'ACTIVE',
     'PAST_DUE',
@@ -45,10 +50,12 @@ function isSubscriptionStatus(value: string): value is AdminSubscriptionStatus {
 
 function EnrollmentBadge({ status }: { status: AdminEnrollmentStatus }) {
     const { t } = useTranslation();
-    const tone = status === 'VERIFIED'
+    const tone = status === 'APPROVED'
         ? 'badge-success'
-        : status === 'PENDING_EMAIL_VERIFICATION'
+        : status === 'PENDING_EMAIL_VERIFICATION' || status === 'PENDING_ADMIN_APPROVAL'
             ? 'badge-warning'
+            : status === 'REJECTED'
+                ? 'badge-danger'
             : 'badge-neutral';
     return <span className={`badge ${tone}`}>{t(`admin.registrations.states.${status}`)}</span>;
 }
@@ -57,7 +64,7 @@ function SubscriptionBadge({ status }: { status: AdminSubscriptionStatus }) {
     const { t } = useTranslation();
     const tone = status === 'ACTIVE' || status === 'TRIALING'
         ? 'badge-success'
-        : status === 'PENDING_EMAIL_VERIFICATION' || status === 'PAST_DUE'
+        : status === 'PENDING_EMAIL_VERIFICATION' || status === 'PENDING_ADMIN_APPROVAL' || status === 'PAST_DUE'
             ? 'badge-warning'
             : status === 'SUSPENDED'
                 ? 'badge-danger'
@@ -79,6 +86,18 @@ function RegistrationIdentity({ registration }: { registration: AdminRegistratio
     );
 }
 
+type RegistrationAction = 'approve' | 'reject' | 'remaining-days';
+
+function actionErrorMessage(error: unknown, fallback: string) {
+    const responseError = (error as { response?: { data?: { error?: unknown } } })?.response?.data?.error;
+    if (typeof responseError === 'string') return responseError;
+    if (responseError && typeof responseError === 'object' && 'message' in responseError) {
+        const message = (responseError as { message?: unknown }).message;
+        if (typeof message === 'string') return message;
+    }
+    return fallback;
+}
+
 export default function AdminRegistrations() {
     const { t, i18n } = useTranslation();
     const [params, setParams] = useSearchParams();
@@ -93,6 +112,11 @@ export default function AdminRegistrations() {
     const emailVerified = rawEmailVerified === 'true' ? true : rawEmailVerified === 'false' ? false : undefined;
     const [searchInput, setSearchInput] = useState(search);
     const pageSize = 25;
+    const queryClient = useQueryClient();
+    const [actionTarget, setActionTarget] = useState<{ action: RegistrationAction; registration: AdminRegistrationRecord } | null>(null);
+    const [rejectionReason, setRejectionReason] = useState('');
+    const [remainingDays, setRemainingDays] = useState('30');
+    const [actionError, setActionError] = useState<string | null>(null);
 
     useEffect(() => setSearchInput(search), [search]);
 
@@ -106,6 +130,27 @@ export default function AdminRegistrations() {
             ...(subscriptionStatus ? { subscriptionStatus } : {}),
             ...(emailVerified !== undefined ? { emailVerified } : {}),
         }),
+    });
+
+    const actionMutation = useMutation({
+        mutationFn: async () => {
+            if (!actionTarget) return;
+            const { action, registration } = actionTarget;
+            const result = action === 'approve'
+                ? await adminRegistrationsAPI.approve(registration.id, { trialDays: 30 })
+                : action === 'reject'
+                    ? await adminRegistrationsAPI.reject(registration.id, { reason: rejectionReason.trim() })
+                    : await adminRegistrationsAPI.setRemainingDays(registration.id, { daysRemaining: Number(remainingDays) });
+            if (!result.success) throw new Error(t('common.operationFailed'));
+            return result;
+        },
+        onSuccess: async () => {
+            setActionTarget(null);
+            setRejectionReason('');
+            setActionError(null);
+            await queryClient.invalidateQueries({ queryKey: ['admin', 'registrations'] });
+        },
+        onError: (error) => setActionError(actionErrorMessage(error, t('common.operationFailed'))),
     });
 
     const dateFormatter = useMemo(
@@ -138,6 +183,55 @@ export default function AdminRegistrations() {
     const rows = query.data?.data ?? [];
     const total = query.data?.total ?? 0;
     const totalPages = query.data?.totalPages ?? 1;
+
+    const openAction = (action: RegistrationAction, registration: AdminRegistrationRecord) => {
+        setActionError(null);
+        setRejectionReason('');
+        setRemainingDays('30');
+        setActionTarget({ action, registration });
+    };
+
+    const canApprove = (registration: AdminRegistrationRecord) =>
+        registration.status === 'PENDING_ADMIN_APPROVAL'
+        && registration.subscription.status === 'PENDING_ADMIN_APPROVAL';
+    const canAdjustDays = (registration: AdminRegistrationRecord) =>
+        registration.status === 'APPROVED' && registration.subscription.status === 'TRIALING';
+
+    const renderActions = (registration: AdminRegistrationRecord, mobile = false) => (
+        <div className={`flex flex-wrap items-center gap-2 ${mobile ? 'justify-between' : 'justify-end'}`}>
+            {canApprove(registration) && <>
+                <Button size="sm" onClick={() => openAction('approve', registration)}>{t('admin.registrations.approve')}</Button>
+                <Button size="sm" variant="outline" onClick={() => openAction('reject', registration)}>{t('admin.registrations.reject')}</Button>
+            </>}
+            {canAdjustDays(registration) && <Button size="sm" variant="outline" onClick={() => openAction('remaining-days', registration)}>{t('admin.registrations.adjustDays')}</Button>}
+            <Link to={`/admin/tenants/${registration.company.id}`} className="inline-flex items-center gap-1 text-sm font-semibold text-n-accent hover:underline" aria-label={t('admin.registrations.manage')}>{t('admin.registrations.manage')}<ArrowRight size={15} aria-hidden="true" /></Link>
+        </div>
+    );
+
+    const submitAction = (event: React.FormEvent) => {
+        event.preventDefault();
+        if (!actionTarget) return;
+        if (actionTarget.action === 'reject' && (rejectionReason.trim().length < 3 || rejectionReason.trim().length > 500)) {
+            setActionError(t('admin.registrations.rejectionReasonHelp'));
+            return;
+        }
+        if (actionTarget.action === 'remaining-days') {
+            const days = Number(remainingDays);
+            if (!Number.isInteger(days) || days < 1 || days > 365) {
+                setActionError(t('admin.registrations.remainingDaysHelp'));
+                return;
+            }
+        }
+        setActionError(null);
+        actionMutation.mutate();
+    };
+
+    const closeAction = () => {
+        if (!actionMutation.isPending) {
+            setActionTarget(null);
+            setActionError(null);
+        }
+    };
 
     return (
         <div className="space-y-6">
@@ -213,15 +307,15 @@ export default function AdminRegistrations() {
                     <>
                         <div className="hidden overflow-x-auto lg:block">
                             <table className="w-full">
-                                <thead><tr><th scope="col">{t('common.name')}</th><th scope="col">{t('admin.registrations.workspace')}</th><th scope="col">{t('admin.registrations.verificationStatus')}</th><th scope="col">{t('nav.subscription')}</th><th scope="col">{t('admin.registrations.lastActivity')}</th><th scope="col">{t('admin.registrations.registeredAt')}</th><th scope="col">{t('common.actions')}</th></tr></thead>
+                                <thead><tr><th scope="col">{t('common.name')}</th><th scope="col">{t('admin.registrations.workspace')}</th><th scope="col">{t('admin.registrations.verificationStatus')}</th><th scope="col">{t('nav.subscription')}</th><th scope="col">{t('admin.registrations.lastActivity')}</th><th scope="col">{t('admin.registrations.requestedAt')}</th><th scope="col">{t('common.actions')}</th></tr></thead>
                                 <tbody>{rows.map((registration) => <tr key={registration.id}>
                                     <td><RegistrationIdentity registration={registration} /></td>
                                     <td><Link to={`/admin/tenants/${registration.company.id}`} className="font-semibold text-n-text hover:text-n-accent">{registration.company.name}</Link><span className="mt-0.5 block font-mono text-xs text-n-muted">{registration.company.subdomain}</span></td>
                                     <td><div className="space-y-1.5"><span className={`badge ${registration.owner.emailVerified ? 'badge-success' : 'badge-warning'}`}>{registration.owner.emailVerified ? <CheckCircle size={12} aria-hidden="true" /> : null}{t(registration.owner.emailVerified ? 'admin.registrations.verified' : 'admin.registrations.unverified')}</span><div><EnrollmentBadge status={registration.status} /></div></div></td>
-                                    <td><div className="space-y-1.5"><SubscriptionBadge status={registration.subscription.status} /><span className="block text-xs text-n-muted">{registration.subscription.planCode}</span></div></td>
+                                    <td><div className="space-y-1.5"><SubscriptionBadge status={registration.subscription.status} /><span className="block text-xs text-n-muted">{t(planNameKey(registration.subscription.planCode))}</span></div></td>
                                     <td className="text-xs text-n-muted">{formatDate(registration.owner.lastActivityAt)}</td>
-                                    <td className="text-xs text-n-muted">{formatDate(registration.createdAt)}</td>
-                                    <td><Link to={`/admin/tenants/${registration.company.id}`} className="inline-flex items-center gap-1 text-sm font-semibold text-n-accent hover:underline" aria-label={t('admin.registrations.manage')}>{t('admin.registrations.manage')}<ArrowRight size={15} aria-hidden="true" /></Link></td>
+                                    <td className="text-xs text-n-muted">{formatDate(registration.reviewRequestedAt ?? registration.verifiedAt ?? registration.createdAt)}</td>
+                                    <td>{renderActions(registration)}</td>
                                 </tr>)}</tbody>
                             </table>
                         </div>
@@ -229,7 +323,7 @@ export default function AdminRegistrations() {
                             {rows.map((registration) => <article key={registration.id} className="space-y-4 p-4">
                                 <div className="flex items-start justify-between gap-3"><RegistrationIdentity registration={registration} /><span className={`badge ${registration.owner.emailVerified ? 'badge-success' : 'badge-warning'}`}>{t(registration.owner.emailVerified ? 'admin.registrations.verified' : 'admin.registrations.unverified')}</span></div>
                                 <div className="grid grid-cols-2 gap-2 text-xs"><div className="rounded-btn bg-n-bg p-3"><span className="block text-n-muted">{t('admin.registrations.workspace')}</span><span className="mt-1 block font-semibold text-n-text">{registration.company.name}</span></div><div className="rounded-btn bg-n-bg p-3"><span className="block text-n-muted">{t('nav.subscription')}</span><span className="mt-1 block"><SubscriptionBadge status={registration.subscription.status} /></span></div></div>
-                                <div className="flex items-center justify-between gap-3"><EnrollmentBadge status={registration.status} /><Link to={`/admin/tenants/${registration.company.id}`} className="inline-flex items-center gap-1 text-sm font-semibold text-n-accent" aria-label={t('admin.registrations.manage')}>{t('admin.registrations.manage')}<ArrowRight size={15} aria-hidden="true" /></Link></div>
+                                <div className="space-y-2"><EnrollmentBadge status={registration.status} /><span className="block text-xs text-n-muted">{t('admin.registrations.requestedAt')}: {formatDate(registration.reviewRequestedAt ?? registration.verifiedAt ?? registration.createdAt)}</span>{renderActions(registration, true)}</div>
                             </article>)}
                         </div>
                     </>
@@ -242,6 +336,41 @@ export default function AdminRegistrations() {
                     <div className="flex gap-2"><Button variant="outline" size="sm" disabled={page <= 1} onClick={() => updateParams({ page: String(page - 1) })}>{t('common.previous')}</Button><Button variant="outline" size="sm" disabled={page >= totalPages} onClick={() => updateParams({ page: String(page + 1) })}>{t('common.next')}</Button></div>
                 </div>
             )}
+
+            <AdminDialog
+                open={Boolean(actionTarget)}
+                title={actionTarget ? t(`admin.registrations.dialogs.${actionTarget.action}.title`) : ''}
+                closeLabel={t('common.closeDialog')}
+                onClose={closeAction}
+                size="sm"
+            >
+                <form onSubmit={submitAction} className="space-y-4">
+                    {actionTarget?.action === 'approve' && <p className="text-sm text-n-text-sub">{t('admin.registrations.approvePrompt')}</p>}
+                    {actionTarget?.action === 'reject' && <>
+                        <p className="text-sm text-n-text-sub">{t('admin.registrations.rejectPrompt')}</p>
+                        <div>
+                            <label htmlFor="registration-rejection-reason" className="label">{t('admin.registrations.rejectionReason')}</label>
+                            <textarea id="registration-rejection-reason" className="input mt-2 min-h-28 w-full resize-y" value={rejectionReason} onChange={(event) => setRejectionReason(event.target.value)} minLength={3} maxLength={500} autoFocus />
+                            <p className="mt-1 text-xs text-n-muted">{t('admin.registrations.rejectionReasonHelp')}</p>
+                        </div>
+                    </>}
+                    {actionTarget?.action === 'remaining-days' && <>
+                        <p className="text-sm text-n-text-sub">{t('admin.registrations.remainingDaysPrompt')}</p>
+                        <div>
+                            <label htmlFor="registration-remaining-days" className="label">{t('admin.registrations.remainingDays')}</label>
+                            <input id="registration-remaining-days" type="number" className="input mt-2" min={1} max={365} step={1} value={remainingDays} onChange={(event) => setRemainingDays(event.target.value)} autoFocus />
+                            <p className="mt-1 text-xs text-n-muted">{t('admin.registrations.remainingDaysHelp')}</p>
+                        </div>
+                    </>}
+                    {actionError && <p role="alert" className="text-sm text-n-crit">{actionError}</p>}
+                    <div className="flex justify-end gap-2 border-t border-n-border pt-4">
+                        <Button type="button" variant="ghost" disabled={actionMutation.isPending} onClick={closeAction}>{t('common.cancel')}</Button>
+                        <Button type="submit" variant={actionTarget?.action === 'reject' ? 'destructive' : 'default'} loading={actionMutation.isPending}>
+                            {actionTarget?.action === 'approve' ? t('admin.registrations.approve') : actionTarget?.action === 'reject' ? t('admin.registrations.reject') : t('admin.registrations.saveRemainingDays')}
+                        </Button>
+                    </div>
+                </form>
+            </AdminDialog>
         </div>
     );
 }

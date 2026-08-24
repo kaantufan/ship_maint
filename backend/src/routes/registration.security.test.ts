@@ -58,9 +58,9 @@ const validBody = {
     password: 'Str0ng!Password',
     turnstileToken: 'turnstile-token',
     acceptedTerms: true,
-    termsVersion: '2026-08-23',
+    termsVersion: '2026-08-24',
     acceptedPrivacy: true,
-    privacyVersion: '2026-08-23',
+    privacyVersion: '2026-08-24',
     marketingConsent: false,
 };
 
@@ -151,12 +151,18 @@ describe('public self-registration security contract', () => {
             message: 'Registration received. Check your email to verify the account.',
         });
         expect(JSON.stringify(res.body)).not.toMatch(/company-secret|user-secret|outbox-secret|north-star-shipping/);
+        expect(tx.company.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({ status: 'pending', isActive: false }),
+        });
+        expect(tx.user.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({ status: 'PENDING', isActive: false, emailVerified: false }),
+        });
         expect(createPendingEvaluationMock).toHaveBeenCalledWith(tx, expect.objectContaining({
             companyId: 'company-secret',
             ownerUserId: 'user-secret',
             emailHash: expect.stringMatching(/^[a-f0-9]{64}$/),
-            termsVersion: '2026-08-23',
-            privacyVersion: '2026-08-23',
+            termsVersion: '2026-08-24',
+            privacyVersion: '2026-08-24',
             marketingConsent: false,
         }));
     });

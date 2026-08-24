@@ -511,6 +511,8 @@ li.dd-open .caret { transform:rotate(180deg); }
 .foot-grid { display:grid; grid-template-columns:1.6fr repeat(4,1fr); gap:clamp(24px,3vw,48px); }
 .foot-brand .b { font-family:var(--display); font-weight:600; letter-spacing:.16em; font-size:17px; }
 .foot-brand .pitch { color:var(--ink-65); font-size:14.5px; margin-top:14px; max-width:300px; }
+.foot-founders { color:var(--ink-65); font-size:13px; line-height:1.55; margin-top:10px; max-width:340px; }
+.foot-founders .L-tr, .foot-founders .L-en { font-family:var(--mono); font-size:9.5px; letter-spacing:.12em; text-transform:uppercase; color:var(--ink-45); }
 .foot-news { margin-top:22px; }
 .foot-news .lab { font-family:var(--mono); font-size:9.5px; letter-spacing:.2em; text-transform:uppercase; color:var(--ink-45); margin-bottom:10px; }
 .foot-news .lnk { padding:6px 0; }

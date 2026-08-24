@@ -17,9 +17,12 @@ const newAppImage = `sha256:${'3'.repeat(64)}`;
 const newFrontendImage = `sha256:${'4'.repeat(64)}`;
 const migrationOne = '20260719120000_email_submission_quarantine';
 const migrationTwo = '20260719123000_email_submission_quarantine_hardening';
+const manualApprovalMigration = '20260824160000_manual_evaluation_approval';
 const migrationOneChecksum = 'a7f658442bea90c4e99c3c883e73fc8a2de1ad8eac84ed37a51dcb4417d55b50';
 const migrationTwoChecksum = 'c21186e3d8fe3e1b315c13a870ce470e68cf4566e5f0de2fd7d390e690d9eca8';
+const manualApprovalMigrationChecksum = '4184ebaf43c356416e5782b69ac053b09b174c5ed40d69f6586a08e4871c9ca3';
 const appliedRows = `${migrationOne}|${migrationOneChecksum}|100|1|0\n${migrationTwo}|${migrationTwoChecksum}|200|1|0\n`;
+const manualApprovalAppliedRows = `${manualApprovalMigration}|${manualApprovalMigrationChecksum}|300|1|0\n`;
 
 function writeExecutable(file, body) {
   fs.writeFileSync(file, body, { mode: 0o755 });
@@ -31,6 +34,7 @@ function createFixture(t, scenario = {}) {
   fs.mkdirSync(path.join(dir, 'scripts', 'lib'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'backend', 'prisma', 'migrations', migrationOne), { recursive: true });
   fs.mkdirSync(path.join(dir, 'backend', 'prisma', 'migrations', migrationTwo), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'backend', 'prisma', 'migrations', manualApprovalMigration), { recursive: true });
   fs.mkdirSync(path.join(dir, '.git'));
   fs.mkdirSync(path.join(dir, 'bin'));
   fs.mkdirSync(path.join(dir, 'state'));
@@ -42,6 +46,7 @@ function createFixture(t, scenario = {}) {
     'scripts/lib/run-bounded-command.sh',
     `backend/prisma/migrations/${migrationOne}/migration.sql`,
     `backend/prisma/migrations/${migrationTwo}/migration.sql`,
+    `backend/prisma/migrations/${manualApprovalMigration}/migration.sql`,
   ]) {
     fs.copyFileSync(path.join(root, relative), path.join(dir, relative));
   }
@@ -90,6 +95,9 @@ function createFixture(t, scenario = {}) {
   const logFile = path.join(dir, 'commands.jsonl');
   fs.writeFileSync(scenarioFile, JSON.stringify({
     migrationRows: '',
+    manualApprovalMigrationRows: scenario.migrationRows === appliedRows
+      ? manualApprovalAppliedRows
+      : '',
     sessionCounts: ['0', '0'],
     queueCount: '0',
     activeLeaseCount: '0',
@@ -271,6 +279,7 @@ if (action === 'exec') {
       if (scenario.invalidWalRuntime) process.stdout.write('f|off||0\n');
       else process.stdout.write('t|on|test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f|3600\n');
     } else if (input.includes('neryth:migration-history')) process.stdout.write(scenario.migrationRows);
+    else if (input.includes('neryth:manual-approval-migration-history')) process.stdout.write(scenario.manualApprovalMigrationRows);
     else if (input.includes('neryth:app-sessions')) {
       const values = scenario.sessionCounts || ['0', '0'];
       process.stdout.write(String(values[Math.min(runtime.sessionIndex++, values.length - 1)]) + '\n'); save();
@@ -633,6 +642,31 @@ function registerTests() {
     });
   }
 
+  test('pending manual-approval migration enters writer quiescence before Prisma deploy', (t) => {
+    const fixture = createFixture(t, {
+      migrationRows: appliedRows,
+      manualApprovalMigrationRows: '',
+    });
+    const result = runDeploy(fixture);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const entries = commands(fixture);
+    const stopIndex = entries.findIndex((entry) => entry[0] === 'docker' && entry[1] === 'stop');
+    const migrateIndex = entries.findIndex((entry) => entry.includes('migrate') && entry.includes('deploy'));
+    assert.ok(stopIndex >= 0 && migrateIndex > stopIndex);
+  });
+
+  test('manual-approval migration history predating its prerequisite fails closed', (t) => {
+    const fixture = createFixture(t, {
+      migrationRows: appliedRows,
+      manualApprovalMigrationRows:
+        `${manualApprovalMigration}|${manualApprovalMigrationChecksum}|150|1|0\n`,
+    });
+    const result = runDeploy(fixture);
+    assert.notEqual(result.status, 0);
+    assert.match(`${result.stdout}\n${result.stderr}`, /migration history is unresolved/);
+    assert.equal(commands(fixture).some((entry) => entry.includes('migrate') && entry.includes('deploy')), false);
+  });
+
   test('retired queue gate authenticates through container environment without secret argv', (t) => {
     const secret = 'fixture-redis-secret-never-log';
     const fixture = createFixture(t, { redisRequirepass: true, redisPasswordSentinel: secret });
@@ -769,7 +803,9 @@ module.exports = {
   runningSha,
   migrationOne,
   migrationTwo,
+  manualApprovalMigration,
   appliedRows,
+  manualApprovalAppliedRows,
   oldAppImage,
   oldFrontendImage,
   newAppImage,
