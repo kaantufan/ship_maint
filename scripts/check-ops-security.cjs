@@ -46,6 +46,10 @@ requireMatch(
     deploy.includes('verify_new_runtime_images'),
   'Deploy must expose only the guarded fresh-host bootstrap path',
 );
+requireMatch(
+  deploy.includes('docker compose -f "$COMPOSE_FILE" ps -aq "$service"'),
+  'Fail-forward image attestation must include exact created/stopped Compose replacements',
+);
 const releaseManifestCommit = deploy.lastIndexOf('write_release_image_manifest \\\n    "$NEW_SHA"');
 const releaseShaCommit = deploy.lastIndexOf('write_deployed_marker "$NEW_SHA"');
 requireMatch(
@@ -730,6 +734,11 @@ requireMatch(
   'Health monitor must reject Cloudflare HTML runtime injection and require no-transform',
 );
 requireMatch(monitor.includes('/__neryth_monitor_unknown__/'), 'Health monitor must validate a real unknown-path 404');
+requireMatch(
+  monitor.includes('/tr/iade-politikasi/') && monitor.includes('/en/refunds/') &&
+    monitor.includes('legal_status" != "200"') && !monitor.includes('Landing HOLD/unknown path'),
+  'Health monitor must require every published legal route instead of the retired legal HOLD state',
+);
 requireMatch(monitor.includes('max-age=31536000') && monitor.includes('immutable'), 'Health monitor must validate immutable landing asset caching');
 requireMatch(monitor.includes('image/') && monitor.includes('font/'), 'Health monitor must accept immutable landing image and font assets');
 requireMatch(deploy.includes('wait_for_health "Rollback" 12 false false'), 'Rollback health must disable both landing and service-worker checks');

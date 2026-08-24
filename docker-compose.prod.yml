@@ -93,7 +93,7 @@ services:
       resources:
         limits:
           cpus: "1.00"
-          memory: 1536M
+          memory: 3G
         reservations:
           cpus: "0.25"
           memory: 512M

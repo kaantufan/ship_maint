@@ -166,7 +166,7 @@ assert_landing_security_header() {
 
 # Check the public, static landing independently from the private SPA. This
 # catches a stale/incorrect edge response even when the app container is
-# healthy, and proves that legal HOLD paths do not fall back to the gateway.
+# healthy, and proves that every published legal route is reachable.
 check_landing() {
     local base="${LANDING_URL%/}"
     local locale
@@ -190,8 +190,10 @@ check_landing() {
     local asset_cdn_cache_control
     local asset_cache_lc
     local asset_cdn_cache_lc
-    local hold_path
-    local hold_status
+    local legal_path
+    local legal_response
+    local legal_status
+    local legal_content_type
     local unknown_response
     local unknown_headers
     local unknown_status
@@ -284,13 +286,16 @@ check_landing() {
         return 1
     fi
 
-    for hold_path in \
-        /tr/gizlilik/ /tr/kullanim-kosullari/ /tr/cerez-politikasi/ /tr/guvenlik/ /tr/dpa/ \
-        /en/privacy/ /en/terms/ /en/cookies/ /en/security/ /en/dpa/; do
-        hold_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
-            --max-time 10 "${base}${hold_path}" 2>/dev/null || true)
-        if [ "$hold_status" != "404" ]; then
-            log "❌ Landing HOLD/unknown path ${hold_path}: expected HTTP 404, got ${hold_status:-000}"
+    for legal_path in \
+        /tr/gizlilik/ /tr/kullanim-kosullari/ /tr/cerez-politikasi/ /tr/iade-politikasi/ /tr/guvenlik/ /tr/dpa/ \
+        /en/privacy/ /en/terms/ /en/cookies/ /en/refunds/ /en/security/ /en/dpa/; do
+        legal_response=$(curl --silent --show-error --output /dev/null \
+            --write-out '%{http_code}|%{content_type}' --max-time 10 \
+            "${base}${legal_path}" 2>/dev/null || true)
+        legal_status="${legal_response%%|*}"
+        legal_content_type="${legal_response#*|}"
+        if [ "$legal_status" != "200" ] || [[ ! "$legal_content_type" =~ text/html ]]; then
+            log "❌ Landing legal route ${legal_path}: expected HTML 200, got HTTP ${legal_status:-000}, type=${legal_content_type:-missing}"
             return 1
         fi
     done
@@ -326,7 +331,7 @@ check_landing() {
         fi
     done
 
-    log "✅ Landing TR/EN, security contact, cache policy, HOLD routes, and 404/405 security headers: OK"
+    log "✅ Landing TR/EN, security contact, cache policy, legal routes, and 404/405 security headers: OK"
     return 0
 }
 

@@ -20,6 +20,18 @@ test('production monitor covers release, dependencies, queues, delivery, recover
   ]) assert.match(source, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
 
+test('production monitor requires every published bilingual legal route', () => {
+  for (const route of [
+    '/tr/gizlilik/', '/tr/kullanim-kosullari/', '/tr/cerez-politikasi/',
+    '/tr/iade-politikasi/', '/tr/guvenlik/', '/tr/dpa/',
+    '/en/privacy/', '/en/terms/', '/en/cookies/', '/en/refunds/',
+    '/en/security/', '/en/dpa/',
+  ]) assert.ok(source.includes(route), `missing legal monitor route: ${route}`);
+  assert.match(source, /Landing legal route/);
+  assert.match(source, /legal_status" != "200"/);
+  assert.doesNotMatch(source, /Landing HOLD\/unknown path/);
+});
+
 test('alerts use configuration and do not hardcode the owner mailbox', () => {
   assert.match(source, /ALERT_EMAIL_TO="\$\{ALERT_EMAIL_TO:-\}"/);
   assert.doesNotMatch(source, /support\.neryth@gmail\.com/);

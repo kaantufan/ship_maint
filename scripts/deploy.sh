@@ -341,7 +341,11 @@ current_service_image() {
     local service="$1"
     local container_id
 
-    container_id=$(docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)
+    # A Compose replacement interrupted by a dependency failure can leave the
+    # exact new container in `created` state. Include stopped/created containers
+    # so fail-forward recovery can attest that image instead of misclassifying it
+    # as absent.
+    container_id=$(docker compose -f "$COMPOSE_FILE" ps -aq "$service" 2>/dev/null || true)
     [ -n "$container_id" ] || return 1
     docker inspect --format '{{.Image}}' "$container_id"
 }
