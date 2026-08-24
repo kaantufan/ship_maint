@@ -12,6 +12,7 @@ const NAMESPACE = 'neryth-owner-mac-recovery-ack-v1';
 const ALLOWED_SIGNERS_PATH = '/etc/neryth/owner-mac-recovery-allowed-signers';
 const BACKUP_LOCK_PATH = '/etc/neryth/owner-mac-recovery-backup.lock';
 const BACKUP_LOCK_FD = 3;
+const BACKUP_LOCK_DESCRIPTOR_PATH = `/proc/self/fd/${BACKUP_LOCK_FD}`;
 const BACKUP_DIRECTORY_BINDING_REPORT_FD = 4;
 const BACKUP_DIRECTORY_BINDING_REPORT_ENV = 'NERYTH_BACKUP_DIRECTORY_BINDING_REPORT_FD';
 const MAX_BACKUP_DIRECTORY_BINDING_REPORT_BYTES = 128;
@@ -1053,7 +1054,8 @@ function verifyInheritedBackupLock(options = {}) {
   if (options.verifyKernelLock !== false) {
     const conflictExitCode = 75;
     const probe = spawnSync('/usr/bin/flock', ['--exclusive', '--nonblock',
-      '--conflict-exit-code', String(conflictExitCode), String(BACKUP_LOCK_FD), '/usr/bin/true'], {
+      '--conflict-exit-code', String(conflictExitCode), BACKUP_LOCK_DESCRIPTOR_PATH,
+      '/usr/bin/true'], {
       stdio: ['ignore', 'ignore', 'ignore', descriptor],
       env: minimalChildEnvironment(),
     });
@@ -1191,7 +1193,8 @@ function runWithBackupLock(mode, arguments_, options = {}) {
     }
     const flockArguments = ['--exclusive'];
     if (mode === 'backup') flockArguments.push('--nonblock', '--conflict-exit-code', '75');
-    flockArguments.push(String(BACKUP_LOCK_FD), entrypoint.command, entrypoint.script, ...arguments_);
+    flockArguments.push(BACKUP_LOCK_DESCRIPTOR_PATH,
+      entrypoint.command, entrypoint.script, ...arguments_);
     const runner = options.spawn || spawnSync;
     const stdio = ['inherit', 'inherit', 'inherit', opened.descriptor];
     if (backupBinding === null) stdio.push('pipe');

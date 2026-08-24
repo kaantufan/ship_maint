@@ -1053,26 +1053,28 @@ test('inherited backup verifier accepts the real Linux conflict from the held ke
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.chmodSync(root, 0o700);
   const lockPath = writePrivate(path.join(root, 'backup.lock'), Buffer.alloc(0));
+  const backupDirectory = path.join(root, 'backups');
+  fs.mkdirSync(backupDirectory, { mode: 0o700 });
   const child = path.join(root, 'verify-held-lock.cjs');
   fs.writeFileSync(child, `
 const contract = require(process.argv[2]);
-process.env.NERYTH_BACKUP_LOCK_HELD = 'v1';
-const opened = contract.openTrustedBackupLock(process.argv[3], {
-  ownerUid: process.getuid(), mode: 0o600, ancestorOwnerUid: null,
-});
-process.env.NERYTH_BACKUP_LOCK_BINDING = opened.binding;
-require('node:fs').closeSync(opened.descriptor);
 contract.verifyInheritedBackupLock({
   lockPath: process.argv[3], descriptor: 3, ownerUid: process.getuid(),
-  mode: 0o600, ancestorOwnerUid: null,
+  mode: 0o600, ancestorOwnerUid: null, backupDirectory: process.argv[4],
 });
 `, { mode: 0o700 });
 
-  const result = spawnSync('/bin/sh', ['-c', `
-exec 3<"$1"
-exec /usr/bin/flock --exclusive --nonblock --conflict-exit-code 75 3 "$2" "$3" "$4" "$1"
-`, 'sh', lockPath, process.execPath, child, contractPath], { encoding: 'utf8' });
-  assert.equal(result.status, 0, result.stderr);
+  const result = contract.runWithBackupLock('backup', [contractPath, lockPath, backupDirectory], {
+    lockPath, backupDirectory, ownerUid: process.getuid(), mode: 0o600,
+    ancestorOwnerUid: null, backupKind: 'predeploy', flockPath: '/usr/bin/flock',
+    entrypoints: { backup: { command: process.execPath, script: child } },
+    spawn: (command, args, options) => spawnSync(command, args, {
+      ...options, cwd: root, encoding: 'utf8',
+    }),
+  });
+  assert.equal(result.status, 0);
+  assert.equal(fs.existsSync(path.join(root, '3')), false,
+    'flock must bind the inherited trusted descriptor rather than a relative file named 3');
 });
 
 test('clean-host child commissioning rejects a same-UID directory swap before the parent accepts success', (t) => {
