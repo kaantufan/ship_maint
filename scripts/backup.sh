@@ -444,7 +444,7 @@ jq -cn \
     --arg offsiteProvider "$BACKUP_OFFSITE_PROVIDER" \
     --argjson completedEpoch "$BACKUP_COMPLETED_EPOCH" \
     --argjson offsite "$BACKUP_OFFSITE_COMMITTED" \
-    '{version:2,set_id:$setId,kind:$kind,completed_at:$completedAt,completed_epoch:$completedEpoch,offsite_committed:$offsite,offsite_provider:$offsiteProvider,manifest_sha256:$manifestSha256,source_sha:$sourceSha,signing_fingerprint:$signingFingerprint}' \
+    '{completed_at:$completedAt,completed_epoch:$completedEpoch,kind:$kind,manifest_sha256:$manifestSha256,offsite_committed:$offsite,offsite_provider:$offsiteProvider,set_id:$setId,signing_fingerprint:$signingFingerprint,source_sha:$sourceSha,version:2}' \
     > "$BACKUP_MARKER_TEMP"
 chmod 600 "$BACKUP_MARKER_TEMP"
 /usr/bin/node "${SCRIPT_DIR}/lib/owner-mac-recovery-contract.cjs" \

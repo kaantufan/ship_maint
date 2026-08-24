@@ -13,6 +13,7 @@ const b2LifecycleLibrary = path.join(root, 'scripts/lib/b2-lifecycle.sh');
 const backupManifestLibrary = path.join(root, 'scripts/lib/backup-manifest.sh');
 const backupScript = path.join(root, 'scripts/backup.sh');
 const backupSource = fs.readFileSync(backupScript, 'utf8');
+const recoveryContract = require('./lib/owner-mac-recovery-contract.cjs');
 const restoreOffsiteScript = path.join(root, 'scripts/restore-offsite.sh');
 const inheritedBackupLockVerification = `/usr/bin/node "\${SCRIPT_DIR}/lib/owner-mac-recovery-contract.cjs" \\
     verify-inherited-backup-lock >/dev/null`;
@@ -520,10 +521,10 @@ test('owner Mac mode remains production-bound without relying on host NODE_ENV',
     assert.equal(fs.existsSync(dockerMarker), true);
     assert.equal(fs.existsSync(rcloneMarker), false);
     assert.match(result.stdout, /ready for the owner Mac pull/);
-    const marker = JSON.parse(fs.readFileSync(
-      path.join(harness.projectDirectory, '.local/state/neryth/last-backup.json'),
-      'utf8',
-    ));
+    const markerPath = path.join(harness.projectDirectory, '.local/state/neryth/last-backup.json');
+    const markerBytes = fs.readFileSync(markerPath);
+    const marker = JSON.parse(markerBytes);
+    assert.deepEqual(markerBytes, recoveryContract.canonicalBytes(marker));
     assert.deepEqual({
       version: marker.version,
       offsiteCommitted: marker.offsite_committed,
