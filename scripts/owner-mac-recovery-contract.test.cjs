@@ -1046,6 +1046,35 @@ process.exitCode = result.status;
   assert.equal(fs.readFileSync(eventPath, 'utf8').match(/\n/g).length, 1);
 });
 
+test('inherited backup verifier accepts the real Linux conflict from the held kernel flock', {
+  skip: !fs.existsSync('/usr/bin/flock'),
+}, (t) => {
+  const root = fs.mkdtempSync(path.join(safeTemporaryRoot, 'neryth-backup-kernel-probe-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.chmodSync(root, 0o700);
+  const lockPath = writePrivate(path.join(root, 'backup.lock'), Buffer.alloc(0));
+  const child = path.join(root, 'verify-held-lock.cjs');
+  fs.writeFileSync(child, `
+const contract = require(process.argv[2]);
+process.env.NERYTH_BACKUP_LOCK_HELD = 'v1';
+const opened = contract.openTrustedBackupLock(process.argv[3], {
+  ownerUid: process.getuid(), mode: 0o600, ancestorOwnerUid: null,
+});
+process.env.NERYTH_BACKUP_LOCK_BINDING = opened.binding;
+require('node:fs').closeSync(opened.descriptor);
+contract.verifyInheritedBackupLock({
+  lockPath: process.argv[3], descriptor: 3, ownerUid: process.getuid(),
+  mode: 0o600, ancestorOwnerUid: null,
+});
+`, { mode: 0o700 });
+
+  const result = spawnSync('/bin/sh', ['-c', `
+exec 3<"$1"
+exec /usr/bin/flock --exclusive --nonblock --conflict-exit-code 75 3 "$2" "$3" "$4" "$1"
+`, 'sh', lockPath, process.execPath, child, contractPath], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test('clean-host child commissioning rejects a same-UID directory swap before the parent accepts success', (t) => {
   const root = fs.mkdtempSync(path.join(safeTemporaryRoot, 'neryth-backup-first-run-swap-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

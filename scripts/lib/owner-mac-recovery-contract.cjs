@@ -1051,12 +1051,14 @@ function verifyInheritedBackupLock(options = {}) {
   invariant(process.env.NERYTH_BACKUP_LOCK_BINDING === inspected.binding,
     'shared backup lock inherited binding is invalid');
   if (options.verifyKernelLock !== false) {
-    const probe = spawnSync('/usr/bin/flock', ['--exclusive', '--nonblock', String(BACKUP_LOCK_FD),
-      '/usr/bin/true'], {
+    const conflictExitCode = 75;
+    const probe = spawnSync('/usr/bin/flock', ['--exclusive', '--nonblock',
+      '--conflict-exit-code', String(conflictExitCode), String(BACKUP_LOCK_FD), '/usr/bin/true'], {
       stdio: ['ignore', 'ignore', 'ignore', descriptor],
       env: minimalChildEnvironment(),
     });
-    invariant(probe.status === 0, 'shared backup kernel lock is not held by this process tree');
+    invariant(probe.status === conflictExitCode && probe.signal === null,
+      'shared backup kernel lock is not held by this process tree');
   }
   const backupDirectory = options.backupDirectory;
   if (backupDirectory) {
