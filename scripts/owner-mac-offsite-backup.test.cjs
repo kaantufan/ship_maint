@@ -32,8 +32,10 @@ const writeExecutable = (filePath, contents) => {
 const sha256 = (filePath) => createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 
 test('owner Mac pull binds fixed SSH paths, verifies locally, and acknowledges only after publication', () => {
-  assert.match(pullSource, /REMOTE_HOST=neryth/);
-  assert.match(pullSource, /REMOTE_PROJECT=\/home\/kaan\/neryth/);
+  assert.match(pullSource, /REMOTE_HOST=neryth-hostinger/);
+  assert.match(pullSource, /REMOTE_PROJECT=\/home\/nerythdeploy\/neryth/);
+  assert.match(pullSource,
+    /METADATA=\$\(ssh "\$REMOTE_HOST" "\$\{REMOTE_PROJECT\}\/scripts\/describe-backup-for-pull\.sh"\)/);
   assert.match(pullSource, /GNUPGHOME="\$GNUPG_HOME" verify_backup_manifest/);
   assert.match(pullSource, /SIGNER_AUTHORITY_PATH/);
   assert.match(pullSource, /Remote signing fingerprint differs from the pinned owner-Mac authority/);

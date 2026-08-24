@@ -12,8 +12,8 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=scripts/lib/backup-manifest.sh
 source "${SCRIPT_DIR}/lib/backup-manifest.sh"
 
-REMOTE_HOST=neryth
-REMOTE_PROJECT=/home/kaan/neryth
+REMOTE_HOST=neryth-hostinger
+REMOTE_PROJECT=/home/nerythdeploy/neryth
 TARGET_ROOT="${NERYTH_OWNER_OFFSITE_BACKUP_ROOT:-${HOME}/NerythOffsiteBackups}"
 COMMISSION_FULL_VERIFY="${NERYTH_OWNER_MAC_COMMISSION_FULL_VERIFY:-false}"
 SIGNER_AUTHORITY_PATH="${HOME}/Library/Application Support/NerythBackupPull/backup-signing-fingerprint"
@@ -77,7 +77,7 @@ if [ ! -f "$RECOVERY_CONTRACT" ] || [ -L "$RECOVERY_CONTRACT" ]; then
     exit 1
 fi
 
-METADATA=$(ssh "$REMOTE_HOST" /home/kaan/neryth/scripts/describe-backup-for-pull.sh)
+METADATA=$(ssh "$REMOTE_HOST" "${REMOTE_PROJECT}/scripts/describe-backup-for-pull.sh")
 if ! jq -e '
     .version == 2
       and ((.offsite_committed == false and .offsite_provider == "owner-mac-pull-pending")
