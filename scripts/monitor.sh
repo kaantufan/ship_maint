@@ -464,8 +464,12 @@ check_numeric_configuration() {
             return 1
         fi
     done
+    if [[ ! "$SENTRY_PROBE_REQUIRED" =~ ^(true|false)$ ]]; then
+        log "❌ Monitor configuration: SENTRY_PROBE_REQUIRED must be true or false"
+        return 1
+    fi
     if [ "$NODE_ENV" = production ]; then
-        for name in ALERT_EMAIL_REQUIRED SENTRY_PROBE_REQUIRED INDEPENDENT_UPTIME_REQUIRED; do
+        for name in ALERT_EMAIL_REQUIRED INDEPENDENT_UPTIME_REQUIRED; do
             if [ "${!name}" != true ]; then
                 log "❌ Monitor configuration: ${name} must be true in production"
                 return 1

@@ -55,10 +55,13 @@ test('independent uptime heartbeat follows availability rather than full readine
   assert.match(source, /DATA_PROTECTION_DEGRADED/);
 });
 
-test('monitor serializes runs and production required flags cannot be disabled', () => {
+test('monitor serializes runs while alert delivery and independent uptime remain required', () => {
   assert.match(source, /flock -n 9/);
   assert.match(source, /Another production monitor run is active/);
-  assert.match(source, /ALERT_EMAIL_REQUIRED SENTRY_PROBE_REQUIRED INDEPENDENT_UPTIME_REQUIRED/);
+  assert.match(source, /ALERT_EMAIL_REQUIRED INDEPENDENT_UPTIME_REQUIRED/);
+  assert.doesNotMatch(source, /for name in ALERT_EMAIL_REQUIRED SENTRY_PROBE_REQUIRED INDEPENDENT_UPTIME_REQUIRED/);
+  assert.match(source, /SENTRY_PROBE_REQUIRED must be true or false/);
+  assert.match(source, /Sentry probe: optional probe not configured/);
   assert.match(source, /must be true in production/);
 });
 
