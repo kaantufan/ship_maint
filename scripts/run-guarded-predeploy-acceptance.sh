@@ -944,7 +944,7 @@ run_playwright_phase() {
       E2E_BASE_URL="http://localhost:${BACKEND_PORT}" \
       E2E_ORGANIZATION="$AUDIT_COMPANY_ID" \
       E2E_ADMIN_EMAIL="audit.admin.${AUDIT_EMAIL_SUFFIX}@neryth.test" E2E_ADMIN_PASSWORD="$AUDIT_USER_PASSWORD" \
-      E2E_ENABLE_ADMIN_PASSKEY=1 E2E_PLATFORM_ADMIN_EMAIL="$PLATFORM_ADMIN_EMAIL" E2E_PLATFORM_ADMIN_PASSWORD="$AUDIT_USER_PASSWORD" \
+      E2E_ENABLE_ADMIN_TOTP=1 E2E_PLATFORM_ADMIN_EMAIL="$PLATFORM_ADMIN_EMAIL" E2E_PLATFORM_ADMIN_PASSWORD="$AUDIT_USER_PASSWORD" \
       E2E_MANAGER_EMAIL="$CP4_MANAGER_EMAIL" E2E_MANAGER_PASSWORD="$AUDIT_USER_PASSWORD" \
       E2E_TECH_EMAIL="$CP4_TECHNICIAN_EMAIL" E2E_TECH_PASSWORD="$AUDIT_USER_PASSWORD" \
       E2E_REQUESTER_EMAIL="$CP4_REQUESTER_EMAIL" E2E_REQUESTER_PASSWORD="$AUDIT_USER_PASSWORD" \
@@ -1185,7 +1185,7 @@ reset_fixture() {
 
 if [[ "$SUITE" == focused || "$SUITE" == all ]]; then
   echo "Release rehearsal phase: focused"
-  run_playwright_phase focused tests/e2e/08-selected-facility-assets.spec.ts tests/e2e/09-personnel-invitation-delivery.spec.ts tests/e2e/admin-passkey-session.spec.ts
+  run_playwright_phase focused tests/e2e/08-selected-facility-assets.spec.ts tests/e2e/09-personnel-invitation-delivery.spec.ts tests/e2e/admin-totp-session.spec.ts
 fi
 if [[ "$SUITE" == all ]]; then
   echo "Release rehearsal phase: fixture-reset"
