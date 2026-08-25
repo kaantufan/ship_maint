@@ -10,6 +10,15 @@ const workflowPath = path.join(root, '.github', 'workflows', 'ci.yml');
 const dependabotPath = path.join(root, '.github', 'dependabot.yml');
 const workflow = fs.readFileSync(workflowPath, 'utf8');
 
+function workflowJob(jobName) {
+    const marker = `\n  ${jobName}:\n`;
+    const start = workflow.indexOf(marker);
+    assert.ok(start >= 0, `missing CI job: ${jobName}`);
+    const remainder = workflow.slice(start + marker.length);
+    const nextJob = remainder.search(/^  [a-zA-Z0-9-]+:\n/m);
+    return nextJob >= 0 ? remainder.slice(0, nextJob) : remainder;
+}
+
 function validateInstallPrefixes(installScript, repositoryRoot = root) {
     const prefixFlagCount = [...installScript.matchAll(/(?:^|\s)--prefix(?=\s|$)/g)].length;
     const prefixes = [...installScript.matchAll(/(?:^|\s)--prefix\s+([^\s&|;]+)/g)]
@@ -72,6 +81,21 @@ test('CI cancels superseded runs for the same pull request or branch', () => {
         workflow,
         /\nconcurrency:\n {2}group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.event\.pull_request\.number \|\| github\.ref \}\}\n {2}cancel-in-progress: true\n/,
     );
+});
+
+test('every backend install prepares shared package dependencies first', () => {
+    for (const jobName of ['lint-and-typecheck', 'test-backend', 'build', 'security-scan']) {
+        const job = workflowJob(jobName);
+        const sharedInstall = job.indexOf('working-directory: shared\n        run: npm ci');
+        const backendInstall = job.search(
+            /working-directory: backend\n(?:        run: npm ci|        run: \|\n          npm ci)/,
+        );
+
+        assert.ok(sharedInstall >= 0, `${jobName} must install shared dependencies`);
+        assert.ok(backendInstall >= 0, `${jobName} must install backend dependencies`);
+        assert.ok(sharedInstall < backendInstall, `${jobName} must install shared before backend`);
+        assert.match(job, /cache-dependency-path:[\s\S]*?shared\/package-lock\.json/);
+    }
 });
 
 test('CI executes the reconciliation lease contract on its own disposable database', () => {

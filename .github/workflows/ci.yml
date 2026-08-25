@@ -30,6 +30,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
           cache-dependency-path: |
+            shared/package-lock.json
             backend/package-lock.json
             frontend/package-lock.json
 
@@ -38,6 +39,10 @@ jobs:
 
       - name: Enforce immutable CI supply chain
         run: npm run check:ci-supply-chain
+
+      - name: Install shared dependencies
+        working-directory: shared
+        run: npm ci
 
       - name: Install backend dependencies
         working-directory: backend
@@ -138,7 +143,13 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
-          cache-dependency-path: backend/package-lock.json
+          cache-dependency-path: |
+            shared/package-lock.json
+            backend/package-lock.json
+
+      - name: Install shared dependencies
+        working-directory: shared
+        run: npm ci
 
       - name: Install dependencies
         working-directory: backend
@@ -235,8 +246,13 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
           cache-dependency-path: |
+            shared/package-lock.json
             backend/package-lock.json
             frontend/package-lock.json
+
+      - name: Install shared dependencies
+        working-directory: shared
+        run: npm ci
 
       - name: Install & build backend
         working-directory: backend
@@ -294,8 +310,13 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
           cache-dependency-path: |
+            shared/package-lock.json
             backend/package-lock.json
             frontend/package-lock.json
+
+      - name: Install shared dependencies
+        working-directory: shared
+        run: npm ci
 
       - name: Install backend deps
         working-directory: backend
