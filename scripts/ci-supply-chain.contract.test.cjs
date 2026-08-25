@@ -67,6 +67,13 @@ test('CI grants read-only repository permissions and pins every action and servi
     assert.doesNotMatch(workflow, /persist-credentials:\s*true/);
 });
 
+test('CI cancels superseded runs for the same pull request or branch', () => {
+    assert.match(
+        workflow,
+        /\nconcurrency:\n {2}group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.event\.pull_request\.number \|\| github\.ref \}\}\n {2}cancel-in-progress: true\n/,
+    );
+});
+
 test('CI executes the reconciliation lease contract on its own disposable database', () => {
     assert.match(workflow, /neryth_mobile_attachment_trigger_reconcile_ci/);
     assert.match(workflow, /RUN_DOCUMENT_MALWARE_RECONCILIATION_POSTGRES:\s*['"]?1['"]?/);

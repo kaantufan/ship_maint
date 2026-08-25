@@ -11,6 +11,9 @@ const removedRootDependencies = [
   'simple-statistics',
 ];
 const backendOwnedDependencies = ['bullmq', 'ioredis', 'mathjs'];
+const embeddedBackendRuntimeImports = new Map([
+  ['scripts/produce-admin-control-plane-runtime-acceptance.cjs', new Set(['ioredis'])],
+]);
 const executableExtensions = new Set([
   '.cjs',
   '.js',
@@ -96,6 +99,9 @@ test('root executable paths have no literal imports of removed dependencies', ()
 
     for (const dependencyName of removedRootDependencies) {
       if (packageReferencePattern(dependencyName).test(source)) {
+        if (embeddedBackendRuntimeImports.get(relativePath)?.has(dependencyName)) {
+          continue;
+        }
         violations.push(`${relativePath}: ${dependencyName}`);
       }
     }
@@ -105,6 +111,17 @@ test('root executable paths have no literal imports of removed dependencies', ()
     violations,
     [],
     `root executable paths still import removed dependencies:\n${violations.join('\n')}`,
+  );
+});
+
+test('the sole embedded ioredis import executes inside the backend container', () => {
+  const relativePath = 'scripts/produce-admin-control-plane-runtime-acceptance.cjs';
+  const source = fs.readFileSync(path.join(repoRoot, relativePath), 'utf8');
+
+  assert.equal((source.match(/require\('ioredis'\)/g) || []).length, 1);
+  assert.match(
+    source,
+    /function observeQueueAndProviderZeros\(backendId\) \{[\s\S]*?const script = String\.raw`[\s\S]*?require\('ioredis'\)[\s\S]*?`;[\s\S]*?parseDockerJson\(\['exec', backendId, 'node', '-e', script\]/,
   );
 });
 
