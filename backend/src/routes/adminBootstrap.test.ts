@@ -11,10 +11,10 @@ describe('admin bootstrap policy', () => {
         expect(json).toHaveBeenCalledWith({
             success: true,
             data: {
-                passkeyEnrollmentRequired: true,
-                recoveryCodeEnrollmentRequired: true,
-                minimumPasskeys: 1,
-                recoveryCodeCount: 10,
+                passkeyEnrollmentRequired: false,
+                recoveryCodeEnrollmentRequired: false,
+                minimumPasskeys: 0,
+                recoveryCodeCount: 0,
             },
         });
         expect(JSON.stringify(json.mock.calls)).not.toMatch(/adminExists|email|configured/i);
@@ -28,7 +28,7 @@ describe('admin bootstrap enrollment gate', () => {
         return response;
     }
 
-    it('keeps the control plane closed until both enrollment factors exist', async () => {
+    it('opens the control plane for an authenticated password session without enrollment factors', async () => {
         const db = {
             adminWebAuthnCredential: { count: vi.fn().mockResolvedValue(1) },
             adminRecoveryCode: { count: vi.fn().mockResolvedValue(0) },
@@ -40,12 +40,13 @@ describe('admin bootstrap enrollment gate', () => {
             response as never,
             next,
         );
-        expect(next).not.toHaveBeenCalled();
-        expect(response.status).toHaveBeenCalledWith(403);
-        expect(response.json).toHaveBeenCalledWith({ error: expect.objectContaining({ code: 'ADMIN_BOOTSTRAP_ENROLLMENT_REQUIRED' }) });
+        expect(next).toHaveBeenCalledOnce();
+        expect(response.status).not.toHaveBeenCalled();
+        expect(db.adminWebAuthnCredential.count).not.toHaveBeenCalled();
+        expect(db.adminRecoveryCode.count).not.toHaveBeenCalled();
     });
 
-    it('allows only the authenticated recovery identity bootstrap before enrollment', async () => {
+    it('allows the authenticated recovery identity bootstrap through this compatibility guard', async () => {
         const db = {
             adminWebAuthnCredential: { count: vi.fn() },
             adminRecoveryCode: { count: vi.fn() },
@@ -65,7 +66,7 @@ describe('admin bootstrap enrollment gate', () => {
         expect(db.adminRecoveryCode.count).not.toHaveBeenCalled();
     });
 
-    it('opens the control plane only after passkey and recovery codes exist', async () => {
+    it('does not consult passkey storage for ordinary authenticated sessions', async () => {
         const db = {
             adminWebAuthnCredential: { count: vi.fn().mockResolvedValue(1) },
             adminRecoveryCode: { count: vi.fn().mockResolvedValue(10) },
@@ -77,20 +78,7 @@ describe('admin bootstrap enrollment gate', () => {
             next,
         );
         expect(next).toHaveBeenCalledOnce();
-    });
-
-    it('forwards enrollment storage failures to the Express error pipeline', async () => {
-        const storageError = new Error('storage unavailable');
-        const db = {
-            adminWebAuthnCredential: { count: vi.fn().mockRejectedValue(storageError) },
-            adminRecoveryCode: { count: vi.fn().mockResolvedValue(0) },
-        };
-        const next = vi.fn();
-        await createAdminBootstrapEnrollmentGuard(db as never)(
-            { adminUser: { id: 'admin-1' } } as never,
-            responseDouble() as never,
-            next,
-        );
-        expect(next).toHaveBeenCalledWith(storageError);
+        expect(db.adminWebAuthnCredential.count).not.toHaveBeenCalled();
+        expect(db.adminRecoveryCode.count).not.toHaveBeenCalled();
     });
 });

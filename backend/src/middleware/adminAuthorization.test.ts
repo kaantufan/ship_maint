@@ -152,6 +152,24 @@ describe('audited mutation authorization gates', () => {
         expect(auditMocks.write).not.toHaveBeenCalled();
         expect(next).not.toHaveBeenCalled();
     });
+
+    it('accepts a fresh password-authenticated session at the audited mutation gate', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-07-15T12:10:00.000Z'));
+        const middleware = requireAuditedAdminStepUp('TENANT_MUTATION');
+        const req = buildAdminRequest({
+            adminAuthLevel: 'PASSWORD',
+            adminStepUpAt: new Date('2026-07-15T12:09:00.000Z'),
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        await middleware(req, res as any, next);
+
+        expect(next).toHaveBeenCalledOnce();
+        expect(auditMocks.write).not.toHaveBeenCalled();
+        vi.useRealTimers();
+    });
 });
 
 describe('requireAdminStepUp', () => {
@@ -240,6 +258,20 @@ describe('requireAdminStepUp', () => {
     it('accepts a fresh WebAuthn step-up within the default 10 minute window', () => {
         const middleware = requireAdminStepUp();
         const req = buildAdminRequest({
+            adminStepUpAt: new Date(Date.now() - DEFAULT_ADMIN_STEP_UP_MAX_AGE_MS + 1),
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        middleware(req, res as any, next);
+
+        expect(next).toHaveBeenCalledOnce();
+    });
+
+    it('accepts a fresh password-authenticated session without requiring a passkey', () => {
+        const middleware = requireAdminStepUp();
+        const req = buildAdminRequest({
+            adminAuthLevel: 'PASSWORD',
             adminStepUpAt: new Date(Date.now() - DEFAULT_ADMIN_STEP_UP_MAX_AGE_MS + 1),
         });
         const res = createMockRes();

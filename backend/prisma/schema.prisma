@@ -28,6 +28,7 @@ enum AdminRole {
 }
 
 enum AdminAuthLevel {
+  PASSWORD
   PASSWORD_TOTP
   PASSWORD_WEBAUTHN
   RECOVERY

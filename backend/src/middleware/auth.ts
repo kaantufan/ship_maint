@@ -156,7 +156,7 @@ interface AdminJwtPayload {
     role: AdminRole;
     type: 'admin';
     sid: string;
-    authLevel: 'PASSWORD_TOTP' | 'PASSWORD_WEBAUTHN' | 'RECOVERY';
+    authLevel: 'PASSWORD' | 'PASSWORD_TOTP' | 'PASSWORD_WEBAUTHN' | 'RECOVERY';
     securityVersion: number;
 }
 
@@ -401,7 +401,7 @@ export const authenticateAdmin = async (
 
         if (typeof decoded.adminId !== 'string' || typeof decoded.sid !== 'string' ||
             typeof decoded.securityVersion !== 'number' || !decoded.authLevel ||
-            !['PASSWORD_TOTP', 'PASSWORD_WEBAUTHN', 'RECOVERY'].includes(decoded.authLevel)) {
+            !['PASSWORD', 'PASSWORD_TOTP', 'PASSWORD_WEBAUTHN', 'RECOVERY'].includes(decoded.authLevel)) {
             res.status(401).json({ success: false, error: 'Invalid admin session claims' });
             return;
         }
@@ -442,9 +442,9 @@ export const authenticateAdmin = async (
         }
         req.adminSessionId = decoded.sid;
         req.adminAuthLevel = decoded.authLevel;
-        // A normal admin request must never mint fresh step-up trust. Only a
-        // passkey login or the dedicated session step-up endpoint persists
-        // stepUpAt on the server-side session record.
+        // A normal admin request must never mint fresh authentication trust.
+        // Only credential verification persists stepUpAt on the server-side
+        // session record.
         req.adminStepUpAt = activeSession.stepUpAt ?? undefined;
         next();
     } catch (error) {

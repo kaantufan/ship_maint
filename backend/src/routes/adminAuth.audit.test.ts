@@ -1,3 +1,4 @@
+import bcrypt from 'bcryptjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminAuthLevel } from '@prisma/client';
 
@@ -19,6 +20,8 @@ const mocks = vi.hoisted(() => {
         audit: vi.fn(),
         verifyAuthentication: vi.fn(),
         verifyRegistration: vi.fn(),
+        verifyTurnstile: vi.fn(),
+        createAdminSession: vi.fn(),
     };
 });
 
@@ -49,13 +52,13 @@ vi.mock('../services/adminPasskeyService', () => ({
     verifyAdminPasskeyRegistration: mocks.verifyRegistration,
 }));
 vi.mock('../services/adminSessionService', () => ({
-    createAdminSession: vi.fn(), rotateRefreshToken: vi.fn(),
+    createAdminSession: mocks.createAdminSession, rotateRefreshToken: vi.fn(),
 }));
 vi.mock('../services/adminRateLimitService', () => ({
     checkAdminLoginLimit: vi.fn(() => ({ allowed: true })),
     clearAdminLoginFailures: vi.fn(), recordAdminLoginFailure: vi.fn(),
 }));
-vi.mock('../services/turnstileService', () => ({ verifyTurnstile: vi.fn() }));
+vi.mock('../services/turnstileService', () => ({ verifyTurnstile: mocks.verifyTurnstile }));
 
 import router from './adminAuth';
 
@@ -119,6 +122,45 @@ describe('admin auth security mutation audit', () => {
             adminUserId: 'admin-1', credentialId: 'credential-row', newCounter: 1,
         });
         mocks.verifyRegistration.mockResolvedValue({ id: 'credential-row', adminUserId: 'admin-1' });
+        mocks.verifyTurnstile.mockResolvedValue({ success: true });
+    });
+
+    it('completes platform admin login with email and password without a passkey challenge', async () => {
+        const password = 'StrongPassword123!';
+        mocks.tx.adminUser.findUnique.mockResolvedValueOnce({
+            id: 'admin-1',
+            email: 'admin@example.invalid',
+            name: 'Admin',
+            role: 'SUPER_ADMIN',
+            securityVersion: 1,
+            isActive: true,
+            passwordHash: await bcrypt.hash(password, 4),
+        });
+        mocks.createAdminSession.mockResolvedValueOnce({
+            session: { id: 'password-session', authLevel: 'PASSWORD' },
+            refreshToken: 'refresh-token',
+        });
+        const res = response();
+
+        await handler('post', '/admin/login')(request({
+            body: { email: 'admin@example.invalid', password, turnstileToken: 'turnstile-token' },
+        }), res);
+
+        expect(res.statusCode).toBe(200);
+        expect(mocks.createAdminSession).toHaveBeenCalledWith(expect.objectContaining({
+            adminUserId: 'admin-1',
+            authLevel: 'PASSWORD',
+            stepUpAt: expect.any(Date),
+        }));
+        expect(res.body).toEqual({
+            success: true,
+            data: expect.objectContaining({
+                accessToken: expect.any(String),
+                authLevel: 'PASSWORD',
+                user: expect.objectContaining({ email: 'admin@example.invalid' }),
+            }),
+        });
+        expect(mocks.verifyAuthentication).not.toHaveBeenCalled();
     });
 
     it('writes session logout, logout-all, and targeted revoke success in the mutation transaction', async () => {

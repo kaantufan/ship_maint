@@ -167,8 +167,8 @@ router.post('/error-report', errorReportLimiter, async (req, res) => {
 // ============================================
 const v1 = Router();
 
-// Keep the public admin login URL stable, but route it through the hardened
-// password -> passkey/recovery flow before the legacy user-auth router.
+// Keep the public admin login URL stable and route it through the dedicated
+// password-session flow before the legacy tenant-user auth router.
 v1.use('/auth', adminBootstrapRoutes);
 v1.use('/auth', adminAuthRoutes);
 v1.use('/auth', authRoutes);

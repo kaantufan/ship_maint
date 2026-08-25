@@ -160,40 +160,24 @@ router.post('/admin/login',
                 return;
             }
 
-            // A brand-new admin cannot complete WebAuthn until a first passkey
-            // exists. In observe mode, issue a recovery-scoped bootstrap
-            // session so the admin can reach only the security surface and
-            // register that first passkey. Required mode remains fail-closed.
-            const passkeyCount = await prisma.adminWebAuthnCredential.count({ where: { adminUserId: admin.id } });
-            if (passkeyCount === 0 && process.env.ADMIN_PASSKEY_ENFORCEMENT_MODE !== 'required') {
-                const bootstrap = await createAdminSession({
-                    adminUserId: admin.id,
-                    authLevel: AdminAuthLevel.RECOVERY,
-                    userAgent: requestUserAgent(req),
-                    ipAddress,
-                });
-                setSessionCookies(res, bootstrap.session.id, bootstrap.refreshToken);
-                clearAdminLoginFailures(email, ipAddress);
-                res.json({
-                    success: true,
-                    data: {
-                        accessToken: issueAdminAccessToken(admin, bootstrap.session),
-                        recoveryRestricted: true,
-                        bootstrapPasskeyRequired: true,
-                        user: publicAdmin(admin),
-                    },
-                });
-                return;
-            }
-
-            const challenge = await createAdminAuthenticationChallenge(admin.id);
+            const created = await createAdminSession({
+                adminUserId: admin.id,
+                authLevel: AdminAuthLevel.PASSWORD,
+                userAgent: requestUserAgent(req),
+                ipAddress,
+                stepUpAt: new Date(),
+            });
+            setSessionCookies(res, created.session.id, created.refreshToken);
             clearAdminLoginFailures(email, ipAddress);
-            res.json({ success: true, data: { loginId: challenge.loginId, options: challenge.options, requiresPasskey: true, user: publicAdmin(admin) } });
+            res.json({
+                success: true,
+                data: {
+                    accessToken: issueAdminAccessToken(admin, created.session),
+                    authLevel: AdminAuthLevel.PASSWORD,
+                    user: publicAdmin(admin),
+                },
+            });
         } catch (error) {
-            if (error instanceof Error && error.message === 'ADMIN_PASSKEY_NOT_ENROLLED') {
-                res.status(409).json({ success: false, error: { code: 'ADMIN_PASSKEY_NOT_ENROLLED', message: 'A passkey must be enrolled before admin login.' } });
-                return;
-            }
             logger.error('Admin password step failed', { error: error instanceof Error ? error.message : 'unknown' });
             res.status(500).json({ success: false, error: { code: 'ADMIN_LOGIN_FAILED', message: 'Admin login failed.' } });
         }

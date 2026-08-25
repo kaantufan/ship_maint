@@ -8,7 +8,7 @@ export interface AdminUser {
     type?: 'admin';
 }
 
-export type AdminAuthLevel = 'PASSWORD_TOTP' | 'PASSWORD_WEBAUTHN' | 'RECOVERY';
+export type AdminAuthLevel = 'PASSWORD' | 'PASSWORD_TOTP' | 'PASSWORD_WEBAUTHN' | 'RECOVERY';
 
 interface ImpersonationState {
     isImpersonating: boolean;

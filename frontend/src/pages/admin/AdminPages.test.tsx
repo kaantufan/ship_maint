@@ -245,7 +245,7 @@ describe('AdminDialog', () => {
 
 describe('Admin authentication shell', () => {
     it('logs a platform admin in, toggles password visibility and navigates', async () => {
-        mocks.adminAuthAPI.login.mockResolvedValue({ success: true, data: { token: 'new-admin-token', user: adminUser } });
+        mocks.adminAuthAPI.login.mockResolvedValue({ accessToken: 'new-admin-token', authLevel: 'PASSWORD', user: adminUser });
         renderQuery(<><Routes><Route path="/admin/login" element={<AdminLogin />} /><Route path="/admin" element={<div />} /></Routes><LocationProbe /></>, ['/admin/login']);
 
         fireEvent.change(screen.getByLabelText('auth.email'), { target: { value: 'admin@neryth.test' } });
@@ -259,6 +259,7 @@ describe('Admin authentication shell', () => {
         await waitFor(() => expect(mocks.adminAuthAPI.login).toHaveBeenCalledWith('admin@neryth.test', 'StrongPassword123', ''));
         expect(screen.getByTestId('location')).toHaveTextContent('/admin');
         expect(useAdminStore.getState().adminToken).toBe('new-admin-token');
+        expect(useAdminStore.getState().adminAuthLevel).toBe('PASSWORD');
     });
 
     it('renders a safe API error without leaking an object representation', async () => {

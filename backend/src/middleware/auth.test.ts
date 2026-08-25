@@ -502,6 +502,32 @@ describe('authenticateAdmin middleware', () => {
         expect(req.adminUser?.id).toBe('a1');
     });
 
+    it('accepts the password-only admin session contract and preserves its freshness timestamp', async () => {
+        const token = jwt.sign(
+            { adminId: 'a1', email: 'admin@test.com', role: 'SUPER_ADMIN', type: 'admin', sid: 's1', authLevel: 'PASSWORD', securityVersion: 1 },
+            'admin-test-secret-key-at-least-32-chars',
+            { issuer: 'neryth-admin', audience: 'neryth-admin-api' }
+        );
+        const req = createMockReq({ headers: { authorization: `Bearer ${token}` } });
+        const res = createMockRes();
+        const { next } = createMockNext();
+        const stepUpAt = new Date();
+
+        mockPrisma.adminUser.findUnique.mockResolvedValue({
+            id: 'a1', email: 'admin@test.com', name: 'Admin', role: 'SUPER_ADMIN', isActive: true, securityVersion: 1,
+        });
+        mockPrisma.adminSession.findUnique.mockResolvedValue({
+            id: 's1', adminUserId: 'a1', authLevel: 'PASSWORD', stepUpAt, revokedAt: null,
+            idleExpiresAt: new Date(Date.now() + 60_000), absoluteExpiresAt: new Date(Date.now() + 60_000),
+        });
+
+        await authenticateAdmin(req, res as any, next);
+
+        expect(next).toHaveBeenCalledOnce();
+        expect(req.adminAuthLevel).toBe('PASSWORD');
+        expect(req.adminStepUpAt).toBe(stepUpAt);
+    });
+
     it('returns 401 for inactive admin', async () => {
         const token = jwt.sign(
             { adminId: 'a1', email: 'admin@test.com', role: 'SUPER_ADMIN', type: 'admin', sid: 's1', authLevel: 'PASSWORD_WEBAUTHN', securityVersion: 1 },

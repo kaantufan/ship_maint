@@ -1,7 +1,6 @@
 import axios from 'axios';
 import {
     startRegistration,
-    startAuthentication,
     type AuthenticationResponseJSON,
     type PublicKeyCredentialCreationOptionsJSON,
     type PublicKeyCredentialRequestOptionsJSON,
@@ -33,19 +32,10 @@ export interface AdminLoginChallenge {
     user: AdminUser;
 }
 
-interface AdminStepUpChallenge {
-    loginId: string;
-    options: PublicKeyCredentialRequestOptionsJSON;
-}
-
-interface AdminStepUpResponse {
-    accessToken: string;
-    stepUpAt: string;
-}
-
 export interface AdminSessionBootstrap {
     accessToken: string;
     user: AdminUser;
+    authLevel?: AdminAuthLevel;
     recoveryRestricted?: boolean;
 }
 
@@ -145,7 +135,6 @@ export function isAdminBootstrapRoute(url?: string) {
 }
 
 let refreshPromise: Promise<string | null> | null = null;
-let stepUpPromise: Promise<string | null> | null = null;
 
 async function refreshAdminAccessToken(): Promise<string | null> {
     if (!refreshPromise) {
@@ -178,18 +167,6 @@ async function refreshAdminAccessToken(): Promise<string | null> {
     return refreshPromise;
 }
 
-async function ensureAdminStepUp(): Promise<string | null> {
-    if (!stepUpPromise) {
-        stepUpPromise = adminAuthAPI.stepUp()
-            .then(({ accessToken }) => accessToken)
-            .catch(() => null)
-            .finally(() => {
-                stepUpPromise = null;
-            });
-    }
-    return stepUpPromise;
-}
-
 // Request interceptor to add admin auth token + CSRF token
 adminApi.interceptors.request.use(
     (config) => {
@@ -217,7 +194,7 @@ adminApi.interceptors.response.use(
     (response) => response,
     async (error) => {
         const status = error.response?.status;
-        const originalRequest = error.config as (typeof error.config & { _retry?: boolean; _stepUpRetry?: boolean }) | undefined;
+        const originalRequest = error.config as (typeof error.config & { _retry?: boolean }) | undefined;
 
         if (status === 401 && originalRequest && !originalRequest._retry && !isAdminBootstrapRoute(originalRequest.url)) {
             originalRequest._retry = true;
@@ -235,14 +212,9 @@ adminApi.interceptors.response.use(
         const errorCode = typeof error.response?.data?.error === 'object'
             ? error.response.data.error.code
             : undefined;
-        if (status === 403 && errorCode === 'ADMIN_STEP_UP_REQUIRED' && originalRequest && !originalRequest._stepUpRetry) {
-            const steppedUpToken = await ensureAdminStepUp();
-            if (steppedUpToken) {
-                originalRequest._stepUpRetry = true;
-                originalRequest.headers = originalRequest.headers ?? {};
-                originalRequest.headers.Authorization = `Bearer ${steppedUpToken}`;
-                return adminApi(originalRequest);
-            }
+        if (status === 403 && errorCode === 'ADMIN_STEP_UP_REQUIRED') {
+            useAdminStore.getState().adminLogout();
+            redirectToAdminLogin();
         }
 
         // Bootstrap probes must be handled by their owning state machine. A
@@ -260,26 +232,16 @@ adminApi.interceptors.response.use(
 // ADMIN AUTH
 // ============================================
 export const adminAuthAPI = {
-    passwordLogin: async (email: string, password: string, turnstileToken?: string): Promise<AdminLoginChallenge> => {
+    passwordLogin: async (email: string, password: string, turnstileToken?: string): Promise<AdminSessionBootstrap> => {
         const { data } = await adminApi.post('/auth/admin/login', { email, password, turnstileToken });
-        return extractAdminData<AdminLoginChallenge>(data);
+        return extractAdminData<AdminSessionBootstrap>(data);
     },
-    login: async (email: string, password: string, turnstileToken?: string): Promise<AdminLoginChallenge> => {
+    login: async (email: string, password: string, turnstileToken?: string): Promise<AdminSessionBootstrap> => {
         return adminAuthAPI.passwordLogin(email, password, turnstileToken);
     },
     verifyPasskey: async (loginId: string, response: AuthenticationResponseJSON): Promise<AdminSessionBootstrap> => {
         const { data } = await adminApi.post('/auth/admin/login/passkey/verify', { loginId, response });
         return extractAdminData<AdminSessionBootstrap>(data);
-    },
-    stepUp: async (): Promise<AdminStepUpResponse> => {
-        const optionsResponse = await adminApi.post('/auth/admin/session/step-up/options');
-        const challenge = extractAdminData<AdminStepUpChallenge>(optionsResponse.data);
-        const response = await startAuthentication({ optionsJSON: challenge.options });
-        const verificationResponse = await adminApi.post('/auth/admin/session/step-up/verify', { loginId: challenge.loginId, response });
-        const verified = extractAdminData<AdminStepUpResponse>(verificationResponse.data);
-        const currentUser = useAdminStore.getState().adminUser;
-        if (currentUser) useAdminStore.getState().adminLogin(verified.accessToken, currentUser, { authLevel: 'PASSWORD_WEBAUTHN' });
-        return verified;
     },
     loginWithRecovery: async (email: string, password: string, recoveryCode: string): Promise<AdminSessionBootstrap> => {
         const { data } = await adminApi.post('/auth/admin/login/recovery', { email, password, recoveryCode });
