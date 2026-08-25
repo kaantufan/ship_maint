@@ -6,6 +6,7 @@ const validProductionSecrets = (): NodeJS.ProcessEnv => ({
     JWT_SECRET: 'jwt-secret-value-that-is-at-least-32-bytes',
     ADMIN_JWT_SECRET: 'admin-jwt-value-that-is-at-least-32-bytes',
     ADMIN_SESSION_HMAC_SECRET: 'admin-session-value-that-is-at-least-32-bytes',
+    SECRET_ENCRYPTION_KEY: 'secret-encryption-value-that-is-at-least-32-bytes',
     SIGNED_URL_SECRET: 'signed-url-value-that-is-at-least-32-bytes',
     EMAIL_DELIVERY_CORRELATION_SECRET: 'correlation-value-that-is-at-least-32-bytes',
     EMAIL_DELIVERY_CORRELATION_SECRET_PREVIOUS: 'previous-correlation-value-at-least-32-bytes',
@@ -25,6 +26,7 @@ describe('production credential isolation', () => {
         'JWT_SECRET',
         'ADMIN_JWT_SECRET',
         'ADMIN_SESSION_HMAC_SECRET',
+        'SECRET_ENCRYPTION_KEY',
         'SIGNED_URL_SECRET',
         'SMTP_PASS',
     ])('requires %s in production', (role) => {

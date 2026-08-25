@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
 import {
+    ArrowLeft,
+    DeviceMobile,
     Eye,
     EyeSlash as EyeOff,
     Key,
@@ -36,6 +38,11 @@ export default function AdminLogin() {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const [turnstileToken, setTurnstileToken] = useState('');
+    const [stage, setStage] = useState<'credentials' | 'totp' | 'recovery'>('credentials');
+    const [challengeToken, setChallengeToken] = useState('');
+    const [totpCode, setTotpCode] = useState('');
+    const [recoveryCode, setRecoveryCode] = useState('');
+    const [rememberDevice, setRememberDevice] = useState(false);
 
     const handleTurnstileToken = useCallback((token: string) => setTurnstileToken(token), []);
     const clearTurnstileToken = useCallback(() => setTurnstileToken(''), []);
@@ -56,17 +63,62 @@ export default function AdminLogin() {
         try {
             const passwordLogin = adminAuthAPI.passwordLogin ?? adminAuthAPI.login;
             const result = await passwordLogin(email, password, turnstileToken);
+            if (result.mfaRequired === true) {
+                setChallengeToken(result.challengeToken);
+                setStage('totp');
+                setTotpCode('');
+                return;
+            }
             adminLogin(result.accessToken, result.user, {
                 authLevel: result.authLevel ?? 'PASSWORD',
-                recoveryRestricted: false,
+                recoveryRestricted: Boolean(result.mfaSetupRequired),
             });
-            navigate('/admin');
+            navigate(result.mfaSetupRequired ? '/admin/security' : '/admin');
         } catch (loginError: any) {
             setError(getErrorMessage(loginError, t('admin.login.errors.passwordStepFailed')));
             resetTurnstile();
         } finally {
             setLoading(false);
         }
+    };
+
+    const handleTotp = async (event: React.FormEvent) => {
+        event.preventDefault();
+        setLoading(true);
+        setError('');
+        try {
+            const result = await adminAuthAPI.verifyTotp(challengeToken, totpCode, rememberDevice);
+            adminLogin(result.accessToken, result.user, { authLevel: result.authLevel ?? 'PASSWORD_TOTP', recoveryRestricted: false });
+            navigate('/admin');
+        } catch (loginError: any) {
+            setError(getErrorMessage(loginError, t('admin.login.errors.authenticatorFailed')));
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleRecovery = async (event: React.FormEvent) => {
+        event.preventDefault();
+        setLoading(true);
+        setError('');
+        try {
+            const result = await adminAuthAPI.verifyRecoveryChallenge(challengeToken, recoveryCode);
+            adminLogin(result.accessToken, result.user, { authLevel: 'RECOVERY', recoveryRestricted: true });
+            navigate('/admin/security');
+        } catch (loginError: any) {
+            setError(getErrorMessage(loginError, t('admin.login.errors.recoveryFailed')));
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const returnToCredentials = () => {
+        setStage('credentials');
+        setChallengeToken('');
+        setTotpCode('');
+        setRecoveryCode('');
+        setError('');
+        resetTurnstile();
     };
 
     return (
@@ -120,8 +172,12 @@ export default function AdminLogin() {
                     <div className="card p-6 sm:p-8">
                         <div className="mb-6">
                             <p className="nav-section mb-2">{t('auth.platformAdminAccess')}</p>
-                            <h2 className="text-2xl font-semibold text-n-text">{t('admin.login.title')}</h2>
-                            <p className="mt-1 text-sm text-n-muted">{t('auth.platformAdminDesc')}</p>
+                            <h2 className="text-2xl font-semibold text-n-text">
+                                {stage === 'credentials' ? t('admin.login.title') : stage === 'totp' ? t('admin.login.authenticatorTitle') : t('admin.login.recoveryTitle')}
+                            </h2>
+                            <p className="mt-1 text-sm text-n-muted">
+                                {stage === 'credentials' ? t('auth.platformAdminDesc') : stage === 'totp' ? t('admin.login.authenticatorSubtitle') : t('admin.login.recoverySubtitle')}
+                            </p>
                         </div>
 
                         {error && (
@@ -131,7 +187,7 @@ export default function AdminLogin() {
                             </div>
                         )}
 
-                        <form onSubmit={handleLogin} className="space-y-5">
+                        {stage === 'credentials' && <form onSubmit={handleLogin} className="space-y-5">
                             <div>
                                 <label className="label" htmlFor="admin-email">
                                     {t('auth.email')}<span className="text-n-crit" aria-hidden="true"> *</span>
@@ -183,7 +239,80 @@ export default function AdminLogin() {
                             <Button type="submit" loading={loading} fullWidth aria-label={t('auth.signIn')}>
                                 {loading ? t('auth.signingIn') : t('auth.signIn')}
                             </Button>
-                        </form>
+                        </form>}
+
+                        {stage === 'totp' && <form onSubmit={handleTotp} className="space-y-5">
+                            <div className="rounded-card border border-n-border bg-n-bg p-4 text-sm text-n-text-sub">
+                                <div className="flex items-start gap-3">
+                                    <DeviceMobile size={20} className="mt-0.5 shrink-0 text-n-accent" aria-hidden="true" />
+                                    <p>{t('admin.login.authenticatorPrompt')}</p>
+                                </div>
+                            </div>
+                            <div>
+                                <label className="label" htmlFor="admin-totp-code">
+                                    {t('admin.login.authenticatorCode')}<span className="text-n-crit" aria-hidden="true"> *</span>
+                                </label>
+                                <input
+                                    id="admin-totp-code"
+                                    value={totpCode}
+                                    onChange={(event) => setTotpCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                                    className="input mt-2 text-center font-mono text-xl tracking-[0.35em]"
+                                    inputMode="numeric"
+                                    autoComplete="one-time-code"
+                                    aria-label={t('admin.login.authenticatorCode')}
+                                    pattern="[0-9]{6}"
+                                    minLength={6}
+                                    maxLength={6}
+                                    required
+                                    autoFocus
+                                />
+                            </div>
+                            <label className="flex cursor-pointer items-start gap-3 rounded-card border border-n-border p-4 text-sm text-n-text-sub">
+                                <input
+                                    type="checkbox"
+                                    checked={rememberDevice}
+                                    onChange={(event) => setRememberDevice(event.target.checked)}
+                                    className="mt-0.5 h-4 w-4 rounded border-n-border text-n-accent"
+                                />
+                                <span>
+                                    <span className="block font-semibold text-n-text">{t('admin.login.rememberDevice')}</span>
+                                    <span className="mt-1 block text-xs text-n-muted">{t('admin.login.rememberDeviceHint')}</span>
+                                </span>
+                            </label>
+                            <Button type="submit" loading={loading} fullWidth disabled={totpCode.length !== 6}>
+                                {t('admin.login.verifyAuthenticator')}
+                            </Button>
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                <Button type="button" variant="ghost" onClick={returnToCredentials} leftIcon={<ArrowLeft size={16} aria-hidden="true" />}>
+                                    {t('admin.login.backToPassword')}
+                                </Button>
+                                <Button type="button" variant="ghost" onClick={() => { setStage('recovery'); setError(''); }}>
+                                    {t('admin.login.useRecoveryMethod')}
+                                </Button>
+                            </div>
+                        </form>}
+
+                        {stage === 'recovery' && <form onSubmit={handleRecovery} className="space-y-5">
+                            <div>
+                                <label className="label" htmlFor="admin-recovery-code">
+                                    {t('admin.login.recoveryCode')}<span className="text-n-crit" aria-hidden="true"> *</span>
+                                </label>
+                                <input
+                                    id="admin-recovery-code"
+                                    value={recoveryCode}
+                                    onChange={(event) => setRecoveryCode(event.target.value.toUpperCase().slice(0, 32))}
+                                    className="input mt-2 font-mono uppercase"
+                                    autoComplete="one-time-code"
+                                    aria-label={t('admin.login.recoveryCode')}
+                                    required
+                                    autoFocus
+                                />
+                            </div>
+                            <Button type="submit" loading={loading} fullWidth>{t('admin.login.completeRecovery')}</Button>
+                            <Button type="button" variant="ghost" fullWidth onClick={() => { setStage('totp'); setError(''); }} leftIcon={<ArrowLeft size={16} aria-hidden="true" />}>
+                                {t('admin.login.backToAuthenticator')}
+                            </Button>
+                        </form>}
                     </div>
 
                     <p className="mt-6 text-center text-xs text-n-muted">

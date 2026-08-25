@@ -39,6 +39,16 @@ export interface AdminSessionBootstrap {
     recoveryRestricted?: boolean;
 }
 
+export type AdminPasswordLoginResult = AdminSessionBootstrap & {
+    mfaRequired?: false;
+    mfaSetupRequired?: boolean;
+    trustedDevice?: boolean;
+} | {
+    mfaRequired: true;
+    method: 'TOTP';
+    challengeToken: string;
+};
+
 export interface AdminMeResponse {
     user: AdminUser;
     authLevel: AdminAuthLevel;
@@ -91,6 +101,43 @@ export interface AdminRecoveryCodesPayload {
     codes: string[];
 }
 
+export interface AdminAuthenticatorStatus {
+    enabled: boolean;
+    setupPending: boolean;
+    periodSeconds: number;
+    digits: number;
+}
+
+export interface AdminTrustedDeviceRecord {
+    id: string;
+    userAgent?: string | null;
+    createdAt: string;
+    lastUsedAt: string;
+    expiresAt: string;
+}
+
+export interface AdminSecurityInventory {
+    authenticator: AdminAuthenticatorStatus;
+    recovery: AdminRecoveryStatus & { requiredCodes: number };
+    trustedDevices: AdminTrustedDeviceRecord[];
+    enrollmentRequired: boolean;
+}
+
+export interface AdminTotpSetupPayload {
+    secret: string;
+    otpauthUrl: string;
+    qrDataUrl: string;
+    periodSeconds: number;
+    digits: number;
+}
+
+export interface AdminTotpEnablePayload {
+    accessToken: string;
+    authLevel: AdminAuthLevel;
+    recoveryRestricted: boolean;
+    recoveryCodes: string[];
+}
+
 // Helper to get cookie value
 function getCookie(name: string): string | null {
     const value = `; ${document.cookie}`;
@@ -125,6 +172,8 @@ function redirectToAdminLogin() {
 export function isAdminBootstrapRoute(url?: string) {
     return Boolean(url && [
         '/auth/admin/login',
+        '/auth/admin/login/totp',
+        '/auth/admin/login/recovery/verify',
         '/auth/admin/login/passkey/verify',
         '/auth/admin/login/recovery',
         '/auth/admin/session/refresh',
@@ -147,7 +196,7 @@ async function refreshAdminAccessToken(): Promise<string | null> {
                         adminUser: me.user,
                         adminAuthLevel: me.authLevel,
                         adminSessionId: me.sessionId,
-                        isRecoveryRestricted: me.authLevel === 'RECOVERY',
+                        isRecoveryRestricted: me.authLevel === 'RECOVERY' || me.authLevel === 'PASSWORD',
                     });
                 } catch {
                     // Access token is refreshed already. If `/admin/me` fails we keep the
@@ -232,12 +281,20 @@ adminApi.interceptors.response.use(
 // ADMIN AUTH
 // ============================================
 export const adminAuthAPI = {
-    passwordLogin: async (email: string, password: string, turnstileToken?: string): Promise<AdminSessionBootstrap> => {
+    passwordLogin: async (email: string, password: string, turnstileToken?: string): Promise<AdminPasswordLoginResult> => {
         const { data } = await adminApi.post('/auth/admin/login', { email, password, turnstileToken });
         return extractAdminData<AdminSessionBootstrap>(data);
     },
-    login: async (email: string, password: string, turnstileToken?: string): Promise<AdminSessionBootstrap> => {
+    login: async (email: string, password: string, turnstileToken?: string): Promise<AdminPasswordLoginResult> => {
         return adminAuthAPI.passwordLogin(email, password, turnstileToken);
+    },
+    verifyTotp: async (challengeToken: string, totpCode: string, rememberDevice: boolean): Promise<AdminSessionBootstrap & { trustedDevice?: boolean }> => {
+        const { data } = await adminApi.post('/auth/admin/login/totp', { challengeToken, totpCode, rememberDevice });
+        return extractAdminData<AdminSessionBootstrap & { trustedDevice?: boolean }>(data);
+    },
+    verifyRecoveryChallenge: async (challengeToken: string, recoveryCode: string): Promise<AdminSessionBootstrap> => {
+        const { data } = await adminApi.post('/auth/admin/login/recovery/verify', { challengeToken, recoveryCode });
+        return extractAdminData<AdminSessionBootstrap>(data);
     },
     verifyPasskey: async (loginId: string, response: AuthenticationResponseJSON): Promise<AdminSessionBootstrap> => {
         const { data } = await adminApi.post('/auth/admin/login/passkey/verify', { loginId, response });
@@ -330,6 +387,30 @@ export const adminSecurityAPI = {
     regenerateRecoveryCodes: async (): Promise<AdminRecoveryCodesPayload> => {
         const { data } = await adminApi.post('/auth/admin/recovery-codes/regenerate');
         return extractAdminData<AdminRecoveryCodesPayload>(data);
+    },
+    getSecurity: async (): Promise<AdminSecurityInventory> => {
+        const { data } = await adminApi.get('/auth/admin/security');
+        return extractAdminData<AdminSecurityInventory>(data);
+    },
+    startTotpSetup: async (): Promise<AdminTotpSetupPayload> => {
+        const { data } = await adminApi.post('/auth/admin/totp/setup');
+        return extractAdminData<AdminTotpSetupPayload>(data);
+    },
+    enableTotp: async (totpCode: string): Promise<AdminTotpEnablePayload> => {
+        const { data } = await adminApi.post('/auth/admin/totp/enable', { totpCode });
+        return extractAdminData<AdminTotpEnablePayload>(data);
+    },
+    stepUpTotp: async (totpCode: string): Promise<{ accessToken: string; stepUpAt: string }> => {
+        const { data } = await adminApi.post('/auth/admin/totp/step-up', { totpCode });
+        return extractAdminData<{ accessToken: string; stepUpAt: string }>(data);
+    },
+    regenerateTotpRecoveryCodes: async (totpCode: string): Promise<AdminRecoveryCodesPayload> => {
+        const { data } = await adminApi.post('/auth/admin/recovery-codes/regenerate', { totpCode });
+        return extractAdminData<AdminRecoveryCodesPayload>(data);
+    },
+    revokeTrustedDevice: async (deviceId: string): Promise<{ revoked: boolean }> => {
+        const { data } = await adminApi.delete(`/auth/admin/trusted-devices/${deviceId}`);
+        return extractAdminData<{ revoked: boolean }>(data);
     },
 };
 

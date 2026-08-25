@@ -10,7 +10,11 @@ vi.mock('../config', () => ({
     },
 }));
 
-import adminAuthRouter, { issueAdminAccessToken } from './adminAuth';
+import adminAuthRouter, {
+    issueAdminAccessToken,
+    issueAdminMfaChallenge,
+    verifyAdminMfaChallenge,
+} from './adminAuth';
 
 function routeHandler(path: string) {
     type Layer = {
@@ -55,6 +59,26 @@ describe('adminAuth access tokens', () => {
             aud: 'neryth-admin-api',
         });
         expect((decoded.exp ?? 0) - (decoded.iat ?? 0)).toBe(300);
+    });
+
+    it('issues a five-minute purpose-bound MFA challenge that rejects security-version drift', () => {
+        const challenge = issueAdminMfaChallenge({ id: 'admin-1', securityVersion: 4 });
+        expect(verifyAdminMfaChallenge(challenge)).toMatchObject({
+            adminId: 'admin-1',
+            securityVersion: 4,
+            purpose: 'admin-mfa',
+        });
+        expect(() => verifyAdminMfaChallenge(`${challenge}tampered`)).toThrow();
+    });
+
+    it.each([
+        '/admin/login/totp',
+        '/admin/login/recovery/verify',
+        '/admin/totp/setup',
+        '/admin/totp/enable',
+        '/admin/totp/step-up',
+    ])('publishes the authenticator route %s', (path) => {
+        expect(() => routeHandler(path)).not.toThrow();
     });
 
     it.each([

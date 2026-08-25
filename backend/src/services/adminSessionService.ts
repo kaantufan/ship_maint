@@ -23,6 +23,8 @@ export interface CreatedAdminSession {
     refreshToken: string;
 }
 
+type AdminSessionDatabase = Pick<typeof prisma, 'adminSession'>;
+
 export type RotateRefreshTokenResult =
     | {
         rotated: true;
@@ -43,12 +45,15 @@ export type RotateRefreshTokenResult =
         session: AdminSession | null;
     };
 
-export async function createAdminSession(input: CreateAdminSessionInput): Promise<CreatedAdminSession> {
+export async function createAdminSession(
+    input: CreateAdminSessionInput,
+    db: AdminSessionDatabase = prisma,
+): Promise<CreatedAdminSession> {
     const now = input.now ?? new Date();
     const refreshToken = crypto.randomBytes(ADMIN_REFRESH_TOKEN_BYTES).toString('hex');
     const refreshTokenHash = hashRefreshToken(refreshToken);
 
-    const session = await prisma.adminSession.create({
+    const session = await db.adminSession.create({
         data: {
             adminUserId: input.adminUserId,
             refreshTokenHash,

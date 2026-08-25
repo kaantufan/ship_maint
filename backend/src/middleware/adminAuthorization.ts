@@ -26,7 +26,7 @@ function isValidStepUpDate(value: unknown): value is Date {
 }
 
 function isPasswordAuthenticatedLevel(value: unknown): boolean {
-    return value === 'PASSWORD' || value === 'PASSWORD_TOTP' || value === 'PASSWORD_WEBAUTHN';
+    return value === 'PASSWORD_TOTP' || value === 'PASSWORD_WEBAUTHN';
 }
 
 async function writeAuthorizationDenial(

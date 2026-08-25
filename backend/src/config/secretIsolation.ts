@@ -2,6 +2,7 @@ const productionSecretRoles = [
     'JWT_SECRET',
     'ADMIN_JWT_SECRET',
     'ADMIN_SESSION_HMAC_SECRET',
+    'SECRET_ENCRYPTION_KEY',
     'SIGNED_URL_SECRET',
     'EMAIL_DELIVERY_WEBHOOK_SECRET',
     'EMAIL_DELIVERY_CORRELATION_SECRET',
@@ -20,6 +21,7 @@ export function validateProductionSecretIsolation(env: NodeJS.ProcessEnv = proce
         'JWT_SECRET',
         'ADMIN_JWT_SECRET',
         'ADMIN_SESSION_HMAC_SECRET',
+        'SECRET_ENCRYPTION_KEY',
         'SIGNED_URL_SECRET',
         'SMTP_PASS',
     ] as const;
@@ -28,6 +30,9 @@ export function validateProductionSecretIsolation(env: NodeJS.ProcessEnv = proce
     }
     if (Buffer.byteLength(env.SIGNED_URL_SECRET || '', 'utf8') < 32) {
         throw new Error('SIGNED_URL_SECRET must be a dedicated 32+ byte secret in production.');
+    }
+    if (Buffer.byteLength(env.SECRET_ENCRYPTION_KEY || '', 'utf8') < 32) {
+        throw new Error('SECRET_ENCRYPTION_KEY must be a dedicated 32+ byte secret in production.');
     }
 
     const configured = productionSecretRoles

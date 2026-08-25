@@ -428,9 +428,12 @@ app.use('/api/auth/reset-password', resetPasswordLimiter);
 app.use('/api/v1/auth/reset-password', resetPasswordLimiter);
 app.use('/api/auth/refresh', refreshLimiter);
 app.use('/api/v1/auth/refresh', refreshLimiter);
-// run-3 #4/#12 — brute-force protection for admin TOTP 2FA and email-verify / set-password
-app.use('/api/auth/admin/2fa', authLimiter);
-app.use('/api/v1/auth/admin/2fa', authLimiter);
+// Brute-force protection for admin authenticator/recovery verification and
+// email-verify / set-password. Both public API aliases share the same limiter.
+app.use('/api/auth/admin/totp', authLimiter);
+app.use('/api/v1/auth/admin/totp', authLimiter);
+app.use('/api/auth/admin/recovery-codes', authLimiter);
+app.use('/api/v1/auth/admin/recovery-codes', authLimiter);
 app.use('/api/auth/verify-email', verifyEmailLimiter);
 app.use('/api/v1/auth/verify-email', verifyEmailLimiter);
 app.use('/api/auth/set-password', setPasswordLimiter);

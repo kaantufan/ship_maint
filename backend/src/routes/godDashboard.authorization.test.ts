@@ -10,8 +10,9 @@ const auth = vi.hoisted(() => ({
             groupBy: vi.fn().mockResolvedValue([]),
         },
         refreshToken: { count: vi.fn().mockResolvedValue(0) },
+        adminUser: { findFirst: vi.fn().mockResolvedValue({ totpEnabled: true, totpSecret: 'enc:v1:test' }) },
         adminWebAuthnCredential: { count: vi.fn().mockResolvedValue(1) },
-        adminRecoveryCode: { count: vi.fn().mockResolvedValue(10) },
+        adminRecoveryCode: { count: vi.fn().mockResolvedValue(16) },
         godAuditLog: {
             findMany: vi.fn().mockResolvedValue([]),
             create: vi.fn().mockResolvedValue({}),
@@ -25,6 +26,7 @@ const auth = vi.hoisted(() => ({
                 email: 'admin@example.com',
                 role: auth.role,
             };
+            req.adminAuthLevel = 'PASSWORD_TOTP';
         }
         next();
     }),

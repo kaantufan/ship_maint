@@ -11,10 +11,9 @@ describe('admin bootstrap policy', () => {
         expect(json).toHaveBeenCalledWith({
             success: true,
             data: {
-                passkeyEnrollmentRequired: false,
-                recoveryCodeEnrollmentRequired: false,
-                minimumPasskeys: 0,
-                recoveryCodeCount: 0,
+                authenticatorEnrollmentRequired: true,
+                recoveryCodeEnrollmentRequired: true,
+                recoveryCodeCount: 16,
             },
         });
         expect(JSON.stringify(json.mock.calls)).not.toMatch(/adminExists|email|configured/i);
@@ -28,29 +27,31 @@ describe('admin bootstrap enrollment gate', () => {
         return response;
     }
 
-    it('opens the control plane for an authenticated password session without enrollment factors', async () => {
+    it('blocks password-only bootstrap sessions from the control plane', async () => {
         const db = {
-            adminWebAuthnCredential: { count: vi.fn().mockResolvedValue(1) },
+            adminUser: { findFirst: vi.fn().mockResolvedValue({ totpEnabled: false, totpSecret: null }) },
             adminRecoveryCode: { count: vi.fn().mockResolvedValue(0) },
         };
         const response = responseDouble();
         const next = vi.fn();
         await createAdminBootstrapEnrollmentGuard(db as never)(
-            { adminUser: { id: 'admin-1' } } as never,
+            { adminUser: { id: 'admin-1' }, adminAuthLevel: 'PASSWORD' } as never,
             response as never,
             next,
         );
-        expect(next).toHaveBeenCalledOnce();
-        expect(response.status).not.toHaveBeenCalled();
-        expect(db.adminWebAuthnCredential.count).not.toHaveBeenCalled();
-        expect(db.adminRecoveryCode.count).not.toHaveBeenCalled();
+        expect(next).not.toHaveBeenCalled();
+        expect(response.status).toHaveBeenCalledWith(403);
+        expect(response.json).toHaveBeenCalledWith(expect.objectContaining({
+            error: expect.objectContaining({ code: 'ADMIN_MFA_ENROLLMENT_REQUIRED' }),
+        }));
     });
 
     it('allows the authenticated recovery identity bootstrap through this compatibility guard', async () => {
         const db = {
-            adminWebAuthnCredential: { count: vi.fn() },
+            adminUser: { findFirst: vi.fn() },
             adminRecoveryCode: { count: vi.fn() },
         };
+        const response = responseDouble();
         const next = vi.fn();
         await createAdminBootstrapEnrollmentGuard(db as never)(
             {
@@ -58,27 +59,27 @@ describe('admin bootstrap enrollment gate', () => {
                 adminAuthLevel: 'RECOVERY',
                 adminUser: { id: 'admin-1' },
             } as never,
-            responseDouble() as never,
+            response as never,
             next,
         );
-        expect(next).toHaveBeenCalledOnce();
-        expect(db.adminWebAuthnCredential.count).not.toHaveBeenCalled();
+        expect(next).not.toHaveBeenCalled();
+        expect(response.status).toHaveBeenCalledWith(403);
         expect(db.adminRecoveryCode.count).not.toHaveBeenCalled();
     });
 
-    it('does not consult passkey storage for ordinary authenticated sessions', async () => {
+    it('allows a completed TOTP session only when 16 active recovery codes exist', async () => {
         const db = {
-            adminWebAuthnCredential: { count: vi.fn().mockResolvedValue(1) },
-            adminRecoveryCode: { count: vi.fn().mockResolvedValue(10) },
+            adminUser: { findFirst: vi.fn().mockResolvedValue({ totpEnabled: true, totpSecret: 'enc:v1:value' }) },
+            adminRecoveryCode: { count: vi.fn().mockResolvedValue(16) },
         };
         const next = vi.fn();
         await createAdminBootstrapEnrollmentGuard(db as never)(
-            { adminUser: { id: 'admin-1' } } as never,
+            { adminUser: { id: 'admin-1' }, adminAuthLevel: 'PASSWORD_TOTP' } as never,
             responseDouble() as never,
             next,
         );
         expect(next).toHaveBeenCalledOnce();
-        expect(db.adminWebAuthnCredential.count).not.toHaveBeenCalled();
-        expect(db.adminRecoveryCode.count).not.toHaveBeenCalled();
+        expect(db.adminUser.findFirst).toHaveBeenCalled();
+        expect(db.adminRecoveryCode.count).toHaveBeenCalled();
     });
 });

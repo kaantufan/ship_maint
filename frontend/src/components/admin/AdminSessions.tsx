@@ -34,8 +34,7 @@ export default function AdminSessions({
 }: AdminSessionsProps) {
     const { t } = useTranslation();
     const [targetSession, setTargetSession] = useState<AdminSessionRecord | null>(null);
-    const canStepUp = currentAuthLevel === 'PASSWORD'
-        || currentAuthLevel === 'PASSWORD_TOTP'
+    const canStepUp = currentAuthLevel === 'PASSWORD_TOTP'
         || currentAuthLevel === 'PASSWORD_WEBAUTHN';
 
     const revokeMutation = useMutation({

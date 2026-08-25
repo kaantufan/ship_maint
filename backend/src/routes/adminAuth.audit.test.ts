@@ -10,7 +10,8 @@ const mocks = vi.hoisted(() => {
             update: vi.fn(),
             updateMany: vi.fn(),
         },
-        adminUser: { findFirst: vi.fn(), findUnique: vi.fn() },
+        adminUser: { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+        adminTrustedDevice: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
         adminWebAuthnCredential: { deleteMany: vi.fn() },
         adminRecoveryCode: { deleteMany: vi.fn(), createMany: vi.fn() },
     };
@@ -22,6 +23,8 @@ const mocks = vi.hoisted(() => {
         verifyRegistration: vi.fn(),
         verifyTurnstile: vi.fn(),
         createAdminSession: vi.fn(),
+        createRecoveryCodes: vi.fn(),
+        verifyTotp: vi.fn(),
     };
 });
 
@@ -59,8 +62,16 @@ vi.mock('../services/adminRateLimitService', () => ({
     clearAdminLoginFailures: vi.fn(), recordAdminLoginFailure: vi.fn(),
 }));
 vi.mock('../services/turnstileService', () => ({ verifyTurnstile: mocks.verifyTurnstile }));
+vi.mock('../services/adminTotpService', async () => {
+    const actual = await vi.importActual<typeof import('../services/adminTotpService')>('../services/adminTotpService');
+    return {
+        ...actual,
+        createAdminRecoveryCodes: mocks.createRecoveryCodes,
+        verifyAdminTotp: mocks.verifyTotp,
+    };
+});
 
-import router from './adminAuth';
+import router, { issueAdminMfaChallenge } from './adminAuth';
 
 function stack(method: string, path: string): any[] {
     const layer = (router as any).stack.find((entry: any) => entry.route?.path === path && entry.route.methods[method]);
@@ -109,15 +120,30 @@ describe('admin auth security mutation audit', () => {
         mocks.tx.adminSession.updateMany.mockResolvedValue({ count: 1 });
         mocks.tx.adminUser.findFirst.mockResolvedValue({
             id: 'admin-1', email: 'admin@example.invalid', name: 'Admin', role: 'SUPER_ADMIN',
-            securityVersion: 1, isActive: true,
+            securityVersion: 1, isActive: true, totpEnabled: true, totpSecret: 'encrypted-secret', totpLastUsedStep: 100,
         });
         mocks.tx.adminUser.findUnique.mockResolvedValue({
             id: 'admin-1', email: 'admin@example.invalid', name: 'Admin', role: 'SUPER_ADMIN',
             securityVersion: 1, isActive: true,
         });
+        mocks.tx.adminUser.updateMany.mockResolvedValue({ count: 1 });
+        mocks.tx.adminUser.update.mockResolvedValue({ id: 'admin-1' });
+        mocks.tx.adminTrustedDevice.create.mockImplementation(async ({ data }: any) => ({
+            id: 'trusted-device-1',
+            revokedAt: null,
+            revokeReason: null,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+            ...data,
+        }));
         mocks.tx.adminWebAuthnCredential.deleteMany.mockResolvedValue({ count: 1 });
         mocks.tx.adminRecoveryCode.deleteMany.mockResolvedValue({ count: 3 });
         mocks.tx.adminRecoveryCode.createMany.mockResolvedValue({ count: 10 });
+        mocks.createRecoveryCodes.mockResolvedValue({
+            codes: Array.from({ length: 16 }, (_, index) => `CODE-${String(index).padStart(2, '0')}`),
+            rows: Array.from({ length: 16 }, (_, index) => ({ adminUserId: 'admin-1', codeHash: `hash-${index}` })),
+        });
+        mocks.verifyTotp.mockReturnValue({ valid: true, timeStep: 101 });
         mocks.verifyAuthentication.mockResolvedValue({
             adminUserId: 'admin-1', credentialId: 'credential-row', newCounter: 1,
         });
@@ -161,6 +187,87 @@ describe('admin auth security mutation audit', () => {
             }),
         });
         expect(mocks.verifyAuthentication).not.toHaveBeenCalled();
+    });
+
+    it('exchanges a purpose-bound challenge for a replay-protected TOTP session and seven-day browser token', async () => {
+        const admin = {
+            id: 'admin-1',
+            email: 'admin@example.invalid',
+            name: 'Admin',
+            role: 'SUPER_ADMIN',
+            securityVersion: 4,
+            isActive: true,
+            passwordHash: 'bcrypt-hash',
+            totpEnabled: true,
+            totpSecret: 'encrypted-secret',
+            totpLastUsedStep: 100,
+        };
+        mocks.tx.adminUser.findFirst.mockResolvedValueOnce(admin);
+        mocks.createAdminSession.mockResolvedValueOnce({
+            session: { id: 'totp-session', authLevel: AdminAuthLevel.PASSWORD_TOTP },
+            refreshToken: 'refresh-token',
+        });
+        const res = response();
+
+        await handler('post', '/admin/login/totp')(request({
+            body: {
+                challengeToken: issueAdminMfaChallenge(admin),
+                totpCode: '123456',
+                rememberDevice: true,
+            },
+        }), res);
+
+        expect(res.statusCode).toBe(200);
+        expect(mocks.verifyTotp).toHaveBeenCalledWith({
+            token: '123456',
+            encryptedSecret: 'encrypted-secret',
+            afterTimeStep: 100,
+        });
+        expect(mocks.tx.adminUser.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ id: 'admin-1', totpLastUsedStep: 100, securityVersion: 4 }),
+            data: expect.objectContaining({ totpLastUsedStep: 101 }),
+        }));
+        expect(mocks.createAdminSession).toHaveBeenCalledWith(expect.objectContaining({
+            adminUserId: 'admin-1',
+            authLevel: AdminAuthLevel.PASSWORD_TOTP,
+            stepUpAt: expect.any(Date),
+        }), mocks.tx);
+        expect(mocks.tx.adminTrustedDevice.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({
+                adminUserId: 'admin-1',
+                securityVersionAtIssue: 4,
+                expiresAt: expect.any(Date),
+            }),
+        });
+        expect(res.cookie).toHaveBeenCalledWith('admin_trusted_device', expect.any(String), expect.objectContaining({
+            httpOnly: true,
+            maxAge: expect.any(Number),
+        }));
+        const trustedCookie = res.cookie.mock.calls.find((call: unknown[]) => call[0] === 'admin_trusted_device');
+        expect(trustedCookie?.[2].maxAge).toBeGreaterThan(7 * 24 * 60 * 60_000 - 1_000);
+        expect(trustedCookie?.[2].maxAge).toBeLessThanOrEqual(7 * 24 * 60 * 60_000);
+        expect(res.body.data).toMatchObject({ authLevel: AdminAuthLevel.PASSWORD_TOTP, trustedDevice: true });
+    });
+
+    it('rejects a concurrent replay before issuing a session or trusted-device token', async () => {
+        const admin = {
+            id: 'admin-1', email: 'admin@example.invalid', name: 'Admin', role: 'SUPER_ADMIN',
+            securityVersion: 4, isActive: true, totpEnabled: true,
+            totpSecret: 'encrypted-secret', totpLastUsedStep: 100,
+        };
+        mocks.tx.adminUser.findFirst.mockResolvedValueOnce(admin);
+        mocks.tx.adminUser.updateMany.mockResolvedValueOnce({ count: 0 });
+        const res = response();
+
+        await handler('post', '/admin/login/totp')(request({
+            body: { challengeToken: issueAdminMfaChallenge(admin), totpCode: '123456', rememberDevice: true },
+        }), res);
+
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error.code).toBe('ADMIN_TOTP_REPLAYED');
+        expect(mocks.createAdminSession).not.toHaveBeenCalled();
+        expect(mocks.tx.adminTrustedDevice.create).not.toHaveBeenCalled();
+        expect(res.cookie).not.toHaveBeenCalledWith('admin_trusted_device', expect.anything(), expect.anything());
     });
 
     it('writes session logout, logout-all, and targeted revoke success in the mutation transaction', async () => {
@@ -269,9 +376,12 @@ describe('admin auth security mutation audit', () => {
             request({ method: 'DELETE', params: { credentialId } }), response(),
         );
         const recoveryRes = response();
-        await handler('post', '/admin/recovery-codes/regenerate')(request(), recoveryRes);
+        await handler('post', '/admin/recovery-codes/regenerate')(request({
+            adminAuthLevel: AdminAuthLevel.PASSWORD_TOTP,
+            body: { totpCode: '123456' },
+        }), recoveryRes);
 
-        expect(recoveryRes.body.data.codes).toHaveLength(10);
+        expect(recoveryRes.body.data.codes).toHaveLength(16);
         expect(mocks.audit.mock.calls.map((call) => call[0].action)).toEqual([
             'ADMIN_PASSKEY_DELETE',
             'ADMIN_RECOVERY_CODES_REGENERATE',

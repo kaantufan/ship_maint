@@ -16,8 +16,6 @@ import {
     DeviceLimitReachedError,
     RefreshAlreadyRotatedError,
 } from '../services/authService';
-import { generateSecret, generateURI, verifySync } from 'otplib';
-import QRCode from 'qrcode';
 import { verifyTurnstile } from '../services/turnstileService';
 import logger from '../config/logger';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
@@ -757,95 +755,6 @@ router.post('/logout-all', authenticate, async (req: Request, res: Response) => 
         res.status(500).json({ success: false, error: 'Failed to logout from all devices' });
     }
 });
-
-// ============================================
-// ADMIN 2FA TOTP — setup, verify-and-enable, disable (P0-4)
-// ============================================
-import { authenticateAdmin, requireAdminStepUp } from '../middleware/auth';
-
-router.post('/admin/2fa/setup', authenticateAdmin, requireAdminStepUp, async (req: Request, res: Response) => {
-    try {
-        const adminId = (req as any).adminUser?.id;
-        if (!adminId) { res.status(401).json({ success: false, error: 'Not authenticated' }); return; }
-        const adminUser = await prisma.adminUser.findUnique({ where: { id: adminId } });
-        if (!adminUser) { res.status(404).json({ success: false, error: 'Admin not found' }); return; }
-        if (adminUser.totpEnabled) { res.status(409).json({ success: false, error: '2FA already enabled' }); return; }
-
-        const secret = generateSecret();
-        await prisma.adminUser.update({ where: { id: adminId }, data: { totpSecret: secret, totpEnabled: false } });
-        const otpauthUrl = generateURI({ label: adminUser.email, issuer: 'Neryth Admin', secret });
-        const qrDataUrl = await QRCode.toDataURL(otpauthUrl);
-
-        res.json({ success: true, data: { secret, otpauthUrl, qrDataUrl } });
-    } catch (error) {
-        logger.error('Admin 2FA setup error', { error });
-        res.status(500).json({ success: false, error: 'Failed to start 2FA setup' });
-    }
-});
-
-router.post('/admin/2fa/verify',
-    authenticateAdmin,
-    requireAdminStepUp,
-    body('totpCode').isLength({ min: 6, max: 8 }),
-    async (req: Request, res: Response) => {
-        try {
-            const errors = validationResult(req);
-            if (!errors.isEmpty()) { res.status(400).json({ success: false, error: 'Invalid totpCode' }); return; }
-            const adminId = (req as any).adminUser?.id;
-            const { totpCode } = req.body;
-            const adminUser = await prisma.adminUser.findUnique({ where: { id: adminId } });
-            if (!adminUser || !adminUser.totpSecret) { res.status(400).json({ success: false, error: 'No 2FA setup in progress' }); return; }
-            const valid = verifySync({ token: totpCode, secret: adminUser.totpSecret, strategy: 'totp' }).valid;
-            if (!valid) { res.status(401).json({ success: false, error: 'Invalid TOTP code' }); return; }
-
-            await prisma.adminUser.update({ where: { id: adminId }, data: { totpEnabled: true } });
-            await prisma.adminAuditLog.create({
-                data: {
-                    adminUserId: adminId,
-                    action: 'ADMIN_2FA_ENABLED',
-                    description: `Admin enabled 2FA: ${adminUser.email}`,
-                    ipAddress: req.ip || 'unknown'
-                }
-            });
-            res.json({ success: true, message: '2FA enabled' });
-        } catch (error) {
-            logger.error('Admin 2FA verify error', { error });
-            res.status(500).json({ success: false, error: 'Failed to verify 2FA' });
-        }
-    }
-);
-
-router.post('/admin/2fa/disable',
-    authenticateAdmin,
-    requireAdminStepUp,
-    body('totpCode').isLength({ min: 6, max: 8 }),
-    async (req: Request, res: Response) => {
-        try {
-            const adminId = (req as any).adminUser?.id;
-            const { totpCode } = req.body;
-            const adminUser = await prisma.adminUser.findUnique({ where: { id: adminId } });
-            if (!adminUser || !adminUser.totpEnabled || !adminUser.totpSecret) {
-                res.status(400).json({ success: false, error: '2FA is not enabled' }); return;
-            }
-            const valid = verifySync({ token: totpCode, secret: adminUser.totpSecret, strategy: 'totp' }).valid;
-            if (!valid) { res.status(401).json({ success: false, error: 'Invalid TOTP code' }); return; }
-
-            await prisma.adminUser.update({ where: { id: adminId }, data: { totpEnabled: false, totpSecret: null } });
-            await prisma.adminAuditLog.create({
-                data: {
-                    adminUserId: adminId,
-                    action: 'ADMIN_2FA_DISABLED',
-                    description: `Admin disabled 2FA: ${adminUser.email}`,
-                    ipAddress: req.ip || 'unknown'
-                }
-            });
-            res.json({ success: true, message: '2FA disabled' });
-        } catch (error) {
-            logger.error('Admin 2FA disable error', { error });
-            res.status(500).json({ success: false, error: 'Failed to disable 2FA' });
-        }
-    }
-);
 
 // ============================================
 // TENANT BRANDING (public)

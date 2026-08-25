@@ -17,7 +17,14 @@ const mocks = vi.hoisted(() => {
 
     return {
         t,
-        adminAuthAPI: { login: vi.fn(), me: vi.fn(), refreshSession: vi.fn(), logout: vi.fn() },
+        adminAuthAPI: {
+            login: vi.fn(),
+            verifyTotp: vi.fn(),
+            verifyRecoveryChallenge: vi.fn(),
+            me: vi.fn(),
+            refreshSession: vi.fn(),
+            logout: vi.fn(),
+        },
         analyticsAPI: {
             getOverview: vi.fn(),
             getUsers: vi.fn(),
@@ -269,6 +276,64 @@ describe('Admin authentication shell', () => {
         fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: 'wrong' } });
         fireEvent.click(screen.getByRole('button', { name: 'auth.signIn' }));
         expect(await screen.findByRole('alert')).toHaveTextContent('Invalid platform credentials');
+    });
+
+    it('completes the authenticator challenge and remembers only the selected browser', async () => {
+        mocks.adminAuthAPI.login.mockResolvedValue({
+            mfaRequired: true,
+            method: 'TOTP',
+            challengeToken: 'purpose-bound-challenge',
+        });
+        mocks.adminAuthAPI.verifyTotp.mockResolvedValue({
+            accessToken: 'totp-access-token',
+            authLevel: 'PASSWORD_TOTP',
+            user: adminUser,
+            trustedDevice: true,
+        });
+        renderQuery(<><Routes><Route path="/admin/login" element={<AdminLogin />} /><Route path="/admin" element={<div />} /></Routes><LocationProbe /></>, ['/admin/login']);
+
+        fireEvent.change(screen.getByLabelText('auth.email'), { target: { value: 'admin@neryth.test' } });
+        fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: 'StrongPassword123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.signIn' }));
+
+        expect(await screen.findByText('admin.login.authenticatorTitle')).toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('admin.login.authenticatorCode'), { target: { value: '123456' } });
+        fireEvent.click(screen.getByRole('checkbox'));
+        fireEvent.click(screen.getByRole('button', { name: 'admin.login.verifyAuthenticator' }));
+
+        await waitFor(() => expect(mocks.adminAuthAPI.verifyTotp).toHaveBeenCalledWith('purpose-bound-challenge', '123456', true));
+        expect(useAdminStore.getState().adminAuthLevel).toBe('PASSWORD_TOTP');
+        expect(screen.getByTestId('location')).toHaveTextContent('/admin');
+    });
+
+    it('uses one recovery code to enter the restricted security screen', async () => {
+        mocks.adminAuthAPI.login.mockResolvedValue({
+            mfaRequired: true,
+            method: 'TOTP',
+            challengeToken: 'purpose-bound-challenge',
+        });
+        mocks.adminAuthAPI.verifyRecoveryChallenge.mockResolvedValue({
+            accessToken: 'recovery-access-token',
+            authLevel: 'RECOVERY',
+            recoveryRestricted: true,
+            user: adminUser,
+        });
+        renderQuery(<><Routes><Route path="/admin/login" element={<AdminLogin />} /><Route path="/admin/security" element={<div />} /></Routes><LocationProbe /></>, ['/admin/login']);
+
+        fireEvent.change(screen.getByLabelText('auth.email'), { target: { value: 'admin@neryth.test' } });
+        fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: 'StrongPassword123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.signIn' }));
+        await screen.findByText('admin.login.authenticatorTitle');
+        fireEvent.click(screen.getByRole('button', { name: 'admin.login.useRecoveryMethod' }));
+        fireEvent.change(screen.getByLabelText('admin.login.recoveryCode'), { target: { value: 'AAAA-BBBB-CCCC-DDDD' } });
+        fireEvent.click(screen.getByRole('button', { name: 'admin.login.completeRecovery' }));
+
+        await waitFor(() => expect(mocks.adminAuthAPI.verifyRecoveryChallenge).toHaveBeenCalledWith('purpose-bound-challenge', 'AAAA-BBBB-CCCC-DDDD'));
+        expect(useAdminStore.getState().isRecoveryRestricted).toBe(true);
+        await waitFor(
+            () => expect(screen.getByTestId('location')).toHaveTextContent('/admin/security'),
+            { timeout: 3_000 },
+        );
     });
 
     it('keeps the mobile admin navigation keyboard accessible', async () => {

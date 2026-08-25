@@ -9,7 +9,7 @@ const { bcryptCompare, totpVerify, invalidateUserCache, disconnectPersonnelSocke
 }));
 
 vi.mock('bcryptjs', () => ({ compare: bcryptCompare }));
-vi.mock('otplib', () => ({ verifySync: totpVerify }));
+vi.mock('./adminTotpService', () => ({ verifyAdminTotp: totpVerify }));
 vi.mock('../middleware/auth', () => ({ invalidateUserCache }));
 vi.mock('../socket/socketServer', () => ({ disconnectPersonnelSockets }));
 
@@ -49,6 +49,8 @@ function actor(overrides: Record<string, unknown> = {}) {
         isActive: true,
         totpEnabled: false,
         totpSecret: null,
+        totpLastUsedStep: null,
+        securityVersion: 1,
         ...overrides,
     };
 }
@@ -58,6 +60,7 @@ function makeDb(targetRow = target(), actorRow = actor()) {
         $queryRaw: vi.fn().mockResolvedValue([]),
         adminUser: {
             findUnique: vi.fn().mockResolvedValue(actorRow),
+            updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
         user: {
             findFirst: vi.fn().mockResolvedValue(targetRow),
@@ -91,7 +94,7 @@ const validInput = {
 beforeEach(() => {
     vi.clearAllMocks();
     bcryptCompare.mockResolvedValue(true);
-    totpVerify.mockReturnValue({ valid: true });
+    totpVerify.mockReturnValue({ valid: true, timeStep: 123 });
 });
 
 describe('tenantAdminRecoveryService', () => {
@@ -180,7 +183,7 @@ describe('tenantAdminRecoveryService', () => {
     });
 
     it('requires a TOTP code when the platform actor has TOTP enabled', async () => {
-        const { db } = makeDb(target(), actor({ totpEnabled: true, totpSecret: 'secret' }));
+        const { db } = makeDb(target(), actor({ totpEnabled: true, totpSecret: 'encrypted-secret' }));
 
         await expect(recoverTenantAdmin(db, validInput)).rejects.toMatchObject({
             code: 'RECOVERY_TOTP_REQUIRED',
@@ -229,11 +232,11 @@ describe('tenantAdminRecoveryService', () => {
         })).rejects.toMatchObject({ code: 'RECOVERY_PASSWORD_INVALID' });
         expect(bcryptCompare).not.toHaveBeenCalled();
 
-        const totpDb = makeDb(target(), actor({ totpEnabled: true, totpSecret: 'secret' })).db;
+        const totpDb = makeDb(target(), actor({ totpEnabled: true, totpSecret: 'encrypted-secret' })).db;
         totpVerify.mockReturnValueOnce({ valid: false });
         await expect(recoverTenantAdmin(totpDb, { ...validInput, totpCode: '000000' }))
             .rejects.toMatchObject({ code: 'RECOVERY_TOTP_INVALID' });
-        totpVerify.mockImplementationOnce(() => { throw new Error('totp unavailable'); });
+        totpVerify.mockReturnValueOnce({ valid: false });
         await expect(recoverTenantAdmin(totpDb, { ...validInput, totpCode: '000000' }))
             .rejects.toMatchObject({ code: 'RECOVERY_TOTP_INVALID' });
     });

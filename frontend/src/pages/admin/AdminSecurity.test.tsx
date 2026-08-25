@@ -6,9 +6,8 @@ import AdminSecurity from './AdminSecurity';
 import { useAdminStore } from '../../store/adminStore';
 
 const mocks = vi.hoisted(() => ({
-    listPasskeys: vi.fn(),
+    getSecurity: vi.fn(),
     listSessions: vi.fn(),
-    regenerateRecoveryCodes: vi.fn(),
 }));
 
 vi.mock('../../services/adminApi', async () => {
@@ -17,9 +16,8 @@ vi.mock('../../services/adminApi', async () => {
         ...actual,
         adminSecurityAPI: {
             ...actual.adminSecurityAPI,
-            listPasskeys: mocks.listPasskeys,
+            getSecurity: mocks.getSecurity,
             listSessions: mocks.listSessions,
-            regenerateRecoveryCodes: mocks.regenerateRecoveryCodes,
         },
     };
 });
@@ -46,13 +44,13 @@ describe('AdminSecurity', () => {
             isRecoveryRestricted: false,
             isAdminAuthenticated: true,
         });
-        mocks.listPasskeys.mockResolvedValue({
-            passkeys: [{ credentialId: 'credential-1', name: 'MacBook', backedUp: true, createdAt: '2026-07-01T10:00:00.000Z' }],
-            recovery: { hasCodes: true, remainingCodes: 8, totalCodes: 10, status: 'ready' },
-            enforcementMode: 'observe',
+        mocks.getSecurity.mockResolvedValue({
+            authenticator: { enabled: true, setupPending: false, periodSeconds: 30, digits: 6 },
+            recovery: { hasCodes: true, remainingCodes: 16, totalCodes: 16, requiredCodes: 16 },
+            trustedDevices: [],
+            enrollmentRequired: false,
         });
         mocks.listSessions.mockResolvedValue({ sessions: [{ id: 'session-current', authLevel: 'PASSWORD_WEBAUTHN', current: true, userAgent: 'Chrome', createdAt: '2026-07-01T10:00:00.000Z' }] });
-        mocks.regenerateRecoveryCodes.mockResolvedValue({ codes: ['ABCD1234', 'EFGH5678'] });
     });
 
     it('renders password-authenticated active sessions without passkey enrollment', async () => {
@@ -61,7 +59,7 @@ describe('AdminSecurity', () => {
         renderPage();
         expect(await screen.findByRole('heading', { name: 'Admin security' })).toBeInTheDocument();
         expect(screen.getByText('Chrome')).toBeInTheDocument();
-        expect(screen.queryByText('MacBook')).not.toBeInTheDocument();
-        expect(mocks.listPasskeys).not.toHaveBeenCalled();
+        expect(screen.getByText('Authenticator app')).toBeInTheDocument();
+        expect(mocks.getSecurity).toHaveBeenCalledTimes(1);
     });
 });

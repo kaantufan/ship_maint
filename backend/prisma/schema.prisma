@@ -47,6 +47,8 @@ model AdminUser {
   passwordChangedAt DateTime?
   // 2FA — P0-4 (added 7 May 2026 v7.2 hardening sprint)
   totpSecret        String?
+  totpPendingSecret String?
+  totpLastUsedStep  Int?
   totpEnabled       Boolean   @default(false)
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
@@ -56,6 +58,7 @@ model AdminUser {
   webauthnCredentials    AdminWebAuthnCredential[]
   recoveryCodes          AdminRecoveryCode[]
   sessions               AdminSession[]
+  trustedDevices         AdminTrustedDevice[]
   assignedSupportThreads SupportThread[]           @relation("SupportThreadAssignment")
   reviewedEnrollments    SelfServiceEnrollment[]   @relation("EnrollmentReviewer")
 
@@ -117,6 +120,26 @@ model AdminSession {
   @@index([idleExpiresAt])
   @@index([absoluteExpiresAt])
   @@map("admin_sessions")
+}
+
+model AdminTrustedDevice {
+  id                     String    @id @default(uuid())
+  adminUserId            String
+  tokenHash              String    @unique
+  securityVersionAtIssue Int
+  userAgent              String?
+  userAgentHash          String?
+  lastUsedAt             DateTime  @default(now())
+  expiresAt              DateTime
+  revokedAt              DateTime?
+  revokeReason           String?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+  adminUser              AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+
+  @@index([adminUserId, revokedAt])
+  @@index([expiresAt])
+  @@map("admin_trusted_devices")
 }
 
 // ============================================
