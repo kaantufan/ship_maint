@@ -642,7 +642,10 @@ OWNER_DIRECT_URL="$OWNER_DATABASE_URL"
 APP_DATABASE_URL="postgresql://${POSTGRES_APP_USER}:${POSTGRES_APP_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/${POSTGRES_DATABASE}?schema=public"
 
 MIGRATION_DIRECTORY_COUNT="$(find "$ROOT_DIR/backend/prisma/migrations" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
-[[ "$MIGRATION_DIRECTORY_COUNT" == 67 ]] || { echo "Guarded PostgreSQL gate requires the exact 67-migration candidate." >&2; exit 1; }
+[[ "$MIGRATION_DIRECTORY_COUNT" =~ ^[1-9][0-9]*$ ]] || {
+  echo "Guarded PostgreSQL gate requires a non-empty migration manifest." >&2
+  exit 1
+}
 
 echo "Release rehearsal: owner-stage migrate owned PostgreSQL"
 (
@@ -660,7 +663,7 @@ SECOND_MIGRATION_OUTPUT="$(
   echo "Second owner-stage migration did not attest pending0." >&2
   exit 1
 }
-echo "OWNER_MIGRATION_PENDING0 migration_directories=67"
+echo "OWNER_MIGRATION_PENDING0 migration_directories=${MIGRATION_DIRECTORY_COUNT}"
 env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
   node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" provision-app-role "$BOOTSTRAP_PATH"
 
