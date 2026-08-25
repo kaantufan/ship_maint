@@ -2132,6 +2132,7 @@
     "copyright": "© {{year}} Neryth. 無断転載を禁じます。",
     "successToast": "リクエストを受け付けました。メール確認は保留中です。",
     "failedToast": "登録に失敗しました。もう一度お試しください。",
+    "unavailable": "現在、登録は一時的に利用できません。しばらくしてからもう一度お試しください。",
     "brandTitle1": "30日間",
     "brandTitle2": "評価",
     "brandSubtitle": "公開されたプラン上限の範囲でNerythを評価できます。クレジットカードは不要です。",

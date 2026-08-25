@@ -1499,6 +1499,7 @@
     "copyright": "© {{year}} Neryth. Tüm hakları saklıdır.",
     "successToast": "Talebiniz kabul edildi; e-posta doğrulaması bekleniyor.",
     "failedToast": "Kayıt başarısız. Lütfen tekrar deneyin.",
+    "unavailable": "Kayıt şu anda geçici olarak kullanılamıyor. Lütfen daha sonra tekrar deneyin.",
     "brandTitle1": "30 Gün",
     "brandTitle2": "Değerlendirin",
     "brandSubtitle": "Neryth'i yayımlanmış plan sınırları içinde değerlendirin. Kredi kartı gerekmez.",

@@ -2132,6 +2132,7 @@
     "copyright": "© {{year}} Neryth. Tous droits réservés.",
     "successToast": "Votre demande a été acceptée ; la vérification de l’e-mail est en attente.",
     "failedToast": "L'inscription a échoué. Veuillez réessayer.",
+    "unavailable": "L’inscription est temporairement indisponible. Veuillez réessayer plus tard.",
     "brandTitle1": "30 jours",
     "brandTitle2": "Évaluer",
     "brandSubtitle": "Évaluez Neryth dans les limites publiées du forfait. Aucune carte n'est requise.",

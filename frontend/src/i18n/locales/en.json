@@ -1499,6 +1499,7 @@
     "copyright": "© {{year}} Neryth. All rights reserved.",
     "successToast": "Your request was accepted; email verification is pending.",
     "failedToast": "Registration failed. Please try again.",
+    "unavailable": "Registration is temporarily unavailable. Please try again later.",
     "brandTitle1": "30 Days",
     "brandTitle2": "Evaluate",
     "brandSubtitle": "Evaluate Neryth within the published plan limits. No credit card is required.",

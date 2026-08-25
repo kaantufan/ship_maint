@@ -2132,6 +2132,7 @@
     "copyright": "© {{year}} Neryth. Todos os direitos reservados.",
     "successToast": "Sua solicitação foi aceita; a verificação do e-mail está pendente.",
     "failedToast": "Falha no cadastro. Tente novamente.",
+    "unavailable": "O cadastro está temporariamente indisponível. Tente novamente mais tarde.",
     "brandTitle1": "30 dias",
     "brandTitle2": "Avaliar",
     "brandSubtitle": "Avalie o Neryth dentro dos limites publicados do plano. Não é necessário cartão.",

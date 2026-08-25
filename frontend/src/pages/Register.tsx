@@ -8,6 +8,7 @@ import LanguageSelector from '../components/LanguageSelector';
 import PublicTurnstile from '../components/PublicTurnstile';
 import { authAPI } from '../services/api';
 import { SELF_REGISTRATION_LEGAL_VERSION } from '../services/api/auth';
+import { apiErrorCode } from '../lib/apiError';
 import { satisfiesPasswordPolicy } from '../lib/passwordPolicy';
 import { SELF_REGISTRATION_TURNSTILE_ACTION } from '../lib/turnstile';
 
@@ -139,10 +140,12 @@ export default function Register() {
             if (!isExpectedPendingResponse(response)) throw new Error('Unexpected registration response');
             setTurnstileToken('');
             setSubmitted(true);
-        } catch {
+        } catch (requestError: unknown) {
             setTurnstileToken('');
             setTurnstileResetKey((value) => value + 1);
-            setError(t('register.failedToast'));
+            setError(apiErrorCode(requestError) === 'REGISTRATION_DISABLED'
+                ? t('register.unavailable')
+                : t('register.failedToast'));
         } finally {
             submittingRef.current = false;
             setLoading(false);
@@ -185,9 +188,12 @@ export default function Register() {
                                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                                     {FIELD_CONFIG.map((field) => (
                                         <div key={field.key} className={field.key === 'companyName' || field.key === 'subdomain' ? undefined : 'sm:col-span-2'}>
-                                            <label className="label" htmlFor={`register-${field.key}`}>{t(field.label)}</label>
+                                            <label className="label" htmlFor={`register-${field.key}`}>
+                                                {t(field.label)} <span aria-hidden="true" className="text-n-crit">*</span>
+                                            </label>
                                             <input
                                                 id={`register-${field.key}`}
+                                                aria-label={t(field.label)}
                                                 type={field.type}
                                                 value={String(form[field.key])}
                                                 onChange={updateText(field.key)}
@@ -204,9 +210,9 @@ export default function Register() {
                                 </div>
 
                                 <label className="flex min-h-11 cursor-pointer items-start gap-3 text-sm text-n-text-sub">
-                                    <input type="checkbox" aria-label={legalConsentLabel} checked={form.acceptedLegal} onChange={updateCheck('acceptedLegal')} className="mt-1" />
+                                    <input type="checkbox" aria-label={legalConsentLabel} checked={form.acceptedLegal} onChange={updateCheck('acceptedLegal')} className="mt-1" required />
                                     <span>
-                                        {t('register.acceptLegal')}{' '}
+                                        {t('register.acceptLegal')} <span aria-hidden="true" className="text-n-crit">*</span>{' '}
                                         <a href={legalUrls.terms} target="_blank" rel="noopener noreferrer" className="text-n-accent hover:underline">{t('register.termsLink')}</a>
                                         {' '}{t('register.and')}{' '}
                                         <a href={legalUrls.privacy} target="_blank" rel="noopener noreferrer" className="text-n-accent hover:underline">{t('register.privacyLink')}</a>

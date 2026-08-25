@@ -2132,6 +2132,7 @@
     "copyright": "© {{year}} Neryth。保留所有权利。",
     "successToast": "您的请求已接受；正在等待电子邮件验证。",
     "failedToast": "注册失败。请重试。",
+    "unavailable": "注册暂时不可用，请稍后重试。",
     "brandTitle1": "30 天",
     "brandTitle2": "评估",
     "brandSubtitle": "在公布的方案限制内评估 Neryth。无需信用卡。",

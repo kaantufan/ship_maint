@@ -98,6 +98,12 @@ describe('Register public evaluation surface', () => {
         expect(screen.getByLabelText('register.email')).toHaveAttribute('placeholder', 'register.email');
         expect(screen.getByLabelText('register.password')).toHaveAttribute('placeholder', 'register.password');
         expect(screen.getByLabelText('register.confirmPassword')).toHaveAttribute('placeholder', 'register.confirmPassword');
+        expect(screen.getAllByText('*', { selector: '[aria-hidden="true"]' })).toHaveLength(7);
+        for (const field of [
+            'register.companyName', 'register.subdomain', 'register.fullName',
+            'register.email', 'register.password', 'register.confirmPassword',
+        ]) expect(screen.getByLabelText(field)).toBeRequired();
+        expect(screen.getByRole('checkbox', { name: LEGAL_CONSENT_NAME })).toBeRequired();
         expect(form).toHaveAttribute('dir', 'auto');
         expect(form.className).not.toMatch(/\b(?:ml|mr)-/);
     });
@@ -176,5 +182,26 @@ describe('Register public evaluation surface', () => {
         expect(screen.getByTestId('turnstile')).toHaveAttribute('data-reset-key', '1');
         expect(alert).toHaveFocus();
         expect(screen.getByRole('button', { name: 'register.createAccount' })).toBeEnabled();
+    });
+
+    it('explains when registration is operationally unavailable without exposing backend detail', async () => {
+        mockAuthAPI.register.mockRejectedValue({
+            response: {
+                data: {
+                    error: {
+                        code: 'REGISTRATION_DISABLED',
+                        message: 'Registration is currently unavailable.',
+                    },
+                },
+            },
+        });
+        renderPage();
+        const user = await completeForm();
+
+        await user.click(screen.getByRole('button', { name: 'register.createAccount' }));
+
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent('register.unavailable');
+        expect(alert).not.toHaveTextContent('Registration is currently unavailable.');
     });
 });

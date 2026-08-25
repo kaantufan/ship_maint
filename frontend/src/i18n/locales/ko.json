@@ -2132,6 +2132,7 @@
     "copyright": "© {{year}} Neryth. 모든 권리 보유.",
     "successToast": "요청이 접수되었습니다. 이메일 확인이 대기 중입니다.",
     "failedToast": "등록에 실패했습니다. 다시 시도하십시오.",
+    "unavailable": "현재 등록을 일시적으로 이용할 수 없습니다. 나중에 다시 시도해 주세요.",
     "brandTitle1": "30일",
     "brandTitle2": "평가",
     "brandSubtitle": "게시된 플랜 한도 내에서 Neryth를 평가하세요. 신용카드는 필요하지 않습니다.",

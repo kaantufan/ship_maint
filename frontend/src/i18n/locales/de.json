@@ -1911,6 +1911,7 @@
     "copyright": "© {{year}} Neryth. Alle Rechte vorbehalten.",
     "successToast": "Ihre Anfrage wurde angenommen; die E-Mail-Bestätigung steht aus.",
     "failedToast": "Registrierung fehlgeschlagen. Bitte versuchen Sie es erneut.",
+    "unavailable": "Die Registrierung ist vorübergehend nicht verfügbar. Bitte versuchen Sie es später erneut.",
     "brandTitle1": "30 Tage",
     "brandTitle2": "Evaluieren",
     "brandSubtitle": "Evaluieren Sie Neryth innerhalb der veröffentlichten Planlimits. Keine Kreditkarte erforderlich.",
