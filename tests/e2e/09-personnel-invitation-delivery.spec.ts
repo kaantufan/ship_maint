@@ -91,7 +91,7 @@ test.describe('Provider-disabled personnel invitation acceptance', () => {
         const row = loggedInAdmin.getByRole('row').filter({ hasText: invitationEmail });
         await expect(row).toHaveCount(1);
         const delivery = row.getByRole('region', {
-            name: 'Invitation delivery Audit Invitation Target',
+            name: 'Email verification Audit Invitation Target',
             exact: true,
         });
         await expect(delivery).toBeVisible();
