@@ -179,7 +179,7 @@ export function isAdminBootstrapRoute(url?: string) {
         '/auth/admin/session/refresh',
         '/auth/admin/session/step-up/options',
         '/auth/admin/session/step-up/verify',
-        '/admin/me',
+        '/auth/admin/me',
     ].some((route) => url.includes(route)));
 }
 
@@ -199,7 +199,7 @@ async function refreshAdminAccessToken(): Promise<string | null> {
                         isRecoveryRestricted: me.authLevel === 'RECOVERY' || me.authLevel === 'PASSWORD',
                     });
                 } catch {
-                    // Access token is refreshed already. If `/admin/me` fails we keep the
+                    // Access token is refreshed already. If `/auth/admin/me` fails we keep the
                     // session minimal and let the caller surface a section-level error.
                 }
                 return accessToken;
@@ -267,7 +267,7 @@ adminApi.interceptors.response.use(
         }
 
         // Bootstrap probes must be handled by their owning state machine. A
-        // generic interceptor redirect here turns an expired `/admin/me`
+        // generic interceptor redirect here turns an expired `/auth/admin/me`
         // probe into a refresh/login loop and hides the actual failure.
         if (status === 401 && !isAdminBootstrapRoute(originalRequest?.url)) {
             useAdminStore.getState().adminLogout();
@@ -317,7 +317,11 @@ export const adminAuthAPI = {
         return extractAdminData<{ loggedOut: boolean }>(data);
     },
     me: async (): Promise<AdminMeResponse> => {
-        const { data } = await adminApi.get('/admin/me');
+        // This authenticated identity endpoint intentionally sits outside the
+        // fully-enrolled control-plane gate. Password-only and recovery
+        // sessions need it to render the one safe /admin/security enrollment
+        // route; all other admin data remains behind /admin/* authorization.
+        const { data } = await adminApi.get('/auth/admin/me');
         const payload = extractAdminData<{
             user: AdminUser;
             authLevel: AdminAuthLevel;

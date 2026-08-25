@@ -3,7 +3,8 @@ import { isAdminBootstrapRoute } from './adminApi';
 
 describe('admin session bootstrap boundary', () => {
     it('treats the admin me probe as bootstrap traffic', () => {
-        expect(isAdminBootstrapRoute('/admin/me')).toBe(true);
+        expect(isAdminBootstrapRoute('/auth/admin/me')).toBe(true);
+        expect(isAdminBootstrapRoute('/admin/me')).toBe(false);
     });
 
     it('keeps passkey verification and refresh outside the retry loop', () => {

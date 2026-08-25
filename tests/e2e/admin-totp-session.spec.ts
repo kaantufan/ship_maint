@@ -120,7 +120,7 @@ test.describe('admin authenticator session bootstrap', () => {
         await page.goto('/admin/login');
 
         const meResponsePromise = page.waitForResponse((response) => (
-            response.url().includes('/api/admin/me')
+            response.url().includes('/api/auth/admin/me')
             && response.request().method() === 'GET'
         ));
         const securityResponsePromise = page.waitForResponse((response) => (
