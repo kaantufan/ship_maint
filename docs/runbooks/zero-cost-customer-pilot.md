@@ -89,10 +89,17 @@ release checkout:
 ```bash
 # Obtain this full fingerprint from the reviewed production signing public key;
 # do not copy it from the remote backup metadata being verified.
+bash scripts/install-owner-mac-recovery-toolchain.sh \
+  --expected-sha <full-40-hex-release-sha>
 bash scripts/install-owner-mac-backup-pull.sh \
   --signer-fingerprint <full-40-or-64-hex-signing-fingerprint>
 launchctl print "gui/$(id -u)/com.neryth.owner-backup-pull"
 ```
+
+The recovery-toolchain installer must run first from the exact clean release
+checkout. It verifies hash-pinned official sources, builds the dependency-closed
+GPG/Node/PostgreSQL runtime, and publishes the canonical root-owned authority
+used by every subsequent pull and restore verification.
 
 The installer publishes that independent authority once at
 `~/Library/Application Support/NerythBackupPull/backup-signing-fingerprint`

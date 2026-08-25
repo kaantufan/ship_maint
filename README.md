@@ -360,9 +360,16 @@ reviewed full signing fingerprint (never a fingerprint learned from the remote
 backup metadata):
 
 ```bash
+bash scripts/install-owner-mac-recovery-toolchain.sh \
+  --expected-sha <full-40-hex-release-sha>
 bash scripts/install-owner-mac-backup-pull.sh \
   --signer-fingerprint <full-40-or-64-hex-signing-fingerprint>
 ```
+
+The first command downloads hash-pinned upstream sources, builds a
+dependency-closed recovery runtime, and commissions it atomically under the
+root-owned `/opt/neryth/owner-mac-recovery/toolchains/v1` authority. Run both
+commands from the same clean, reviewed release checkout.
 
 For the full production setup guide, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
