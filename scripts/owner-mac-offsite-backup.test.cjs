@@ -29,6 +29,26 @@ const writeExecutable = (filePath, contents) => {
   fs.writeFileSync(filePath, contents, { mode: 0o755 });
 };
 
+const writeDarwinStatFixture = (filePath) => {
+  writeExecutable(filePath, [
+    `#!${process.execPath}`,
+    "const fs = require('node:fs');",
+    "const formatIndex = process.argv.indexOf('-f');",
+    'if (formatIndex < 0 || formatIndex + 2 >= process.argv.length) process.exit(64);',
+    'const format = process.argv[formatIndex + 1];',
+    'const stat = fs.lstatSync(process.argv[formatIndex + 2], { bigint: true });',
+    'const values = {',
+    "  '%u': stat.uid.toString(),",
+    "  '%Lp': (stat.mode & 0o777n).toString(8),",
+    "  '%l': stat.nlink.toString(),",
+    "  '%d:%i': `${stat.dev}:${stat.ino}`,",
+    '};',
+    'if (!(format in values)) process.exit(65);',
+    "process.stdout.write(String(values[format]) + '\\n');",
+    '',
+  ].join('\n'));
+};
+
 const sha256 = (filePath) => createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 
 test('owner Mac pull binds fixed SSH paths, verifies locally, and acknowledges only after publication', () => {
@@ -439,6 +459,7 @@ if [[ " $* " == *" --verify "* ]]; then
 fi
 exit 93
 `);
+    writeDarwinStatFixture(path.join(fakeBin, 'stat'));
 
     const invoke = () => spawnSync('bash', [path.join(scripts, 'pull-encrypted-backup.sh')], {
       encoding: 'utf8',
@@ -536,6 +557,10 @@ else process.exit(91);
 : > "${fakeCatCalled}"
 printf '<plist version="1.0"><dict><key>Label</key><string>attacker</string></dict></plist>\\n'
 `);
+  const fakeStat = path.join(fakeBin, 'stat');
+  const fakePlutil = path.join(fakeBin, 'plutil');
+  writeDarwinStatFixture(fakeStat);
+  writeExecutable(fakePlutil, '#!/bin/bash\nexit 0\n');
   writeExecutable(fakeLaunchctl, `#!/bin/bash
 set -euo pipefail
 case "\${1:-}" in
@@ -563,6 +588,10 @@ esac
     path.join(root, 'scripts/install-owner-mac-backup-pull.sh'), 'utf8',
   )
     .replace(
+      'if [ "$(/usr/bin/uname -s)" != Darwin ] || [ "$(/usr/bin/id -u)" -eq 0 ]; then',
+      'if false; then',
+    )
+    .replace(
       '[[ "$HOME" =~ ^/Users/[A-Za-z0-9._-]+$ ]] || refuse "Owner Mac HOME path is outside the fixed user contract."',
       ': # fixture HOME is isolated',
     )
@@ -571,6 +600,8 @@ esac
       `NODE_BIN=${JSON.stringify(process.execPath)}`,
     )
     .replace(/# Refuse the user-writable Homebrew runtime\.[\s\S]*?^done\n/m, '')
+    .replaceAll('/usr/bin/stat -f', `${JSON.stringify(fakeStat)} -f`)
+    .replaceAll('/usr/bin/plutil', JSON.stringify(fakePlutil))
     .replaceAll('/bin/launchctl', fakeLaunchctl);
   assert.doesNotMatch(installerFixture, /\/bin\/launchctl/);
   fs.writeFileSync(installer, installerFixture, { mode: 0o700 });
