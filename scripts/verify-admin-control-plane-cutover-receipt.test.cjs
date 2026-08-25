@@ -1258,7 +1258,8 @@ test('action journal file records bind exact inode bytes and reject every hostil
     if (scenario === 'same-size') {
       fs.unlinkSync(file); fs.writeFileSync(file, Buffer.from('foreign-byt'), { mode: 0o600 });
     } else if (scenario === 'same-content') {
-      const bytes = fs.readFileSync(file); fs.unlinkSync(file); fs.writeFileSync(file, bytes, { mode: 0o600 });
+      const bytes = fs.readFileSync(file); fs.renameSync(file, `${file}.owned`);
+      fs.writeFileSync(file, bytes, { mode: 0o600 });
     } else if (scenario === 'hardlink') {
       fs.linkSync(file, `${file}.link`);
     } else if (scenario === 'symlink') {

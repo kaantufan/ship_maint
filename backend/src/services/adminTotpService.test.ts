@@ -85,4 +85,17 @@ describe('adminTotpService', () => {
         expect(JSON.stringify(recovery.rows)).not.toContain(recovery.codes[0]);
         expect(await bcrypt.compare(normalizeAdminRecoveryCode(recovery.codes[0]), recovery.rows[0].codeHash)).toBe(true);
     });
+
+    it('checks every recovery hash without leaking match position and rejects malformed codes', async () => {
+        const { findMatchingAdminRecoveryCode } = await import('./adminTotpService');
+        const first = { id: 'first', codeHash: await bcrypt.hash('AAAAAAAAAAAAAAAA', 4) };
+        const second = { id: 'second', codeHash: await bcrypt.hash('BBBBBBBBBBBBBBBB', 4) };
+
+        await expect(findMatchingAdminRecoveryCode([first, second], 'BBBB-BBBB-BBBB-BBBB'))
+            .resolves.toBe(second);
+        await expect(findMatchingAdminRecoveryCode([first, second], 'not-a-code'))
+            .resolves.toBeNull();
+        await expect(findMatchingAdminRecoveryCode([], 'AAAA-AAAA-AAAA-AAAA'))
+            .resolves.toBeNull();
+    });
 });

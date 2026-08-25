@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluatePaddleReadiness } from './paddleReadiness';
+import { evaluatePaddleReadiness, paddleReadinessFromEnvironment } from './paddleReadiness';
 
 const complete = {
     environment: 'production',
@@ -61,5 +61,23 @@ describe('Paddle production readiness', () => {
             checkoutEnabled: true,
             blockers: [],
         });
+    });
+
+    it('maps the fixed environment contract without accepting truthy substitutes', () => {
+        expect(paddleReadinessFromEnvironment({
+            PADDLE_ENVIRONMENT: 'production',
+            PADDLE_PAID_CHECKOUT_ENABLED: 'true',
+            PADDLE_FINANCE_DECISION: 'APPROVED',
+            PADDLE_TERMS_URL: complete.termsUrl,
+            PADDLE_PRIVACY_URL: complete.privacyUrl,
+            PADDLE_REFUND_URL: complete.refundUrl,
+            PADDLE_WEBHOOK_SECRET: complete.webhookSecret,
+            PADDLE_CORE_MONTHLY_PRICE_ID: complete.coreMonthlyPriceId,
+            PADDLE_CORE_ANNUAL_PRICE_ID: complete.coreAnnualPriceId,
+            PADDLE_COMPLETE_MONTHLY_PRICE_ID: complete.completeMonthlyPriceId,
+            PADDLE_COMPLETE_ANNUAL_PRICE_ID: complete.completeAnnualPriceId,
+        })).toEqual({ ready: true, checkoutEnabled: true, blockers: [] });
+        expect(paddleReadinessFromEnvironment({ PADDLE_PAID_CHECKOUT_ENABLED: '1' }).blockers)
+            .toEqual(['PAID_CHECKOUT_DISABLED']);
     });
 });

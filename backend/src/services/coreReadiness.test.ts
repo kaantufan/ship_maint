@@ -1,7 +1,32 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const defaultMocks = vi.hoisted(() => ({
+    queryDatabase: vi.fn(),
+    isRevocationStoreAvailable: vi.fn(),
+}));
+
+vi.mock('../config/database', () => ({
+    prisma: { $queryRaw: defaultMocks.queryDatabase },
+}));
+vi.mock('./cacheInvalidator', () => ({
+    isRedisRevocationStoreAvailable: defaultMocks.isRevocationStoreAvailable,
+}));
+
 import { isCoreRequestPlaneReady } from './coreReadiness';
 
 describe('isCoreRequestPlaneReady', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        defaultMocks.queryDatabase.mockResolvedValue([{ '?column?': 1 }]);
+        defaultMocks.isRevocationStoreAvailable.mockReturnValue(true);
+    });
+
+    it('uses the production database and revocation probes by default', async () => {
+        await expect(isCoreRequestPlaneReady()).resolves.toBe(true);
+        expect(defaultMocks.queryDatabase).toHaveBeenCalledOnce();
+        expect(defaultMocks.isRevocationStoreAvailable).toHaveBeenCalledOnce();
+    });
+
     it('reports ready only when the database and revocation authority are healthy', async () => {
         const queryDatabase = vi.fn().mockResolvedValue(undefined);
         const isRevocationStoreAvailable = vi.fn().mockReturnValue(true);

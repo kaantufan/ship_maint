@@ -19,7 +19,7 @@ export function registrationEmailRateLimitKey(req: Request): string | null {
     return null;
 }
 
-const handler = (_req: Request, res: Response) => {
+export const registrationRateLimitHandler = (_req: Request, res: Response) => {
     res.status(429).json({
         success: false,
         error: {
@@ -35,7 +35,7 @@ export const registrationIpLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: registrationIpRateLimitKey,
-    handler,
+    handler: registrationRateLimitHandler,
     validate: false,
 });
 
@@ -46,6 +46,6 @@ export const registrationEmailLimiter = rateLimit({
     legacyHeaders: false,
     keyGenerator: (req) => registrationEmailRateLimitKey(req) || 'email:invalid',
     skip: (req) => registrationEmailRateLimitKey(req) === null,
-    handler,
+    handler: registrationRateLimitHandler,
     validate: false,
 });

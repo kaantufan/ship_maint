@@ -49,6 +49,7 @@ test('owner tool verifies the exact remote request and payload before local sign
   const calls = [];
   const result = signer.fetchAndSign({ requestId: request.requestId, expectedSha: SHA,
     keyPath: key, outputRoot: output, nowMs: Date.parse('2026-08-21T10:01:00Z') }, {
+    assertFixedSshAuthority() {},
     run(command, argv, options = {}) {
       calls.push({ command, argv: [...argv], input: options.input });
       if (command === '/usr/bin/ssh') {
@@ -112,7 +113,7 @@ test('owner output is no-replace and never contains private-key bytes', (t) => {
   fs.writeFileSync(key, 'ULTRA_PRIVATE_KEY_MATERIAL', { mode: 0o600 });
   const payload = Buffer.from('ciphertext');
   const request = requestFor(payload);
-  const dependencies = { run(command, argv, options = {}) {
+  const dependencies = { assertFixedSshAuthority() {}, run(command, argv, options = {}) {
     if (command === '/usr/bin/ssh') {
       if (argv.includes('--export-sign-request')) return { status: 0, stdout: signer.canonicalBytes(request), stderr: Buffer.alloc(0) };
       if (argv.includes('--export-sign-payload')) return { status: 0, stdout: payload, stderr: Buffer.alloc(0) };
@@ -141,6 +142,7 @@ test('owner tool rejects a same-size payload changed after request export', (t) 
   const request = requestFor(payload);
   assert.throws(() => signer.fetchAndSign({ requestId: request.requestId, expectedSha: SHA,
     keyPath: key, outputRoot: path.join(root, 'out'), nowMs: Date.parse('2026-08-21T10:01:00Z') }, {
+    assertFixedSshAuthority() {},
     run(command, argv) {
       if (command === '/usr/bin/ssh') return argv.includes('--export-sign-request')
         ? { status: 0, stdout: signer.canonicalBytes(request), stderr: Buffer.alloc(0) }
@@ -232,6 +234,7 @@ test('release-A installed signer rejects a release-B request before key or downs
   assert.throws(() => signer.fetchAndSign({ requestId: crossReleaseRequest.requestId,
     expectedSha: SHA, keyPath: key, outputRoot: output,
     nowMs: Date.parse('2026-08-21T10:01:00Z') }, {
+    assertFixedSshAuthority() {},
     run(command, argv) {
       calls.push({ command, argv: [...argv] });
       if (command === '/usr/bin/ssh' && argv.includes('--export-sign-request')) {

@@ -60,4 +60,26 @@ describe('tenant subscription routes', () => {
         expect(res.statusCode).toBe(401);
         expect(summaryMock).not.toHaveBeenCalled();
     });
+
+    it('fails closed for unauthenticated usage and hides service failures', async () => {
+        const unauthenticated = createMockRes();
+        await handler('/usage')(createMockReq(), unauthenticated);
+        expect(unauthenticated.statusCode).toBe(401);
+        expect(usageMock).not.toHaveBeenCalled();
+
+        const req = createMockReq();
+        req.user = { id: 'user-1', companyId: 'own-company', role: 'ADMIN' } as never;
+        summaryMock.mockRejectedValueOnce(new Error('database details'));
+        usageMock.mockRejectedValueOnce(new Error('database details'));
+
+        const summaryRes = createMockRes();
+        await handler('/')(req, summaryRes);
+        expect(summaryRes.statusCode).toBe(500);
+        expect(summaryRes.body.error.code).toBe('SUBSCRIPTION_SUMMARY_FAILED');
+
+        const usageRes = createMockRes();
+        await handler('/usage')(req, usageRes);
+        expect(usageRes.statusCode).toBe(500);
+        expect(usageRes.body.error.code).toBe('SUBSCRIPTION_USAGE_FAILED');
+    });
 });

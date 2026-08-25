@@ -250,7 +250,7 @@ test('runtime recovery rejects a byte-identical foreign inode and never mutates 
   const artifact = path.join(outputRoot, producer.ARTIFACT_FILES.provenance);
   const identical = fs.readFileSync(artifact);
   const original = fs.statSync(artifact);
-  fs.unlinkSync(artifact);
+  fs.renameSync(artifact, `${artifact}.owned`);
   fs.writeFileSync(artifact, identical, { mode: 0o600 });
   assert.notEqual(fs.statSync(artifact).ino, original.ino);
   const journal = producer.runtimeJournalPath(outputRoot, nonce);

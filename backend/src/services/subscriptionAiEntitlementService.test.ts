@@ -37,6 +37,16 @@ describe('assertAiAssistEntitlement', () => {
         });
     });
 
+    it('maps an inactive subscription to the public forbidden contract', async () => {
+        const { SubscriptionInactiveError } = await import('./subscriptionUsageService');
+        assertEntitlementMock.mockRejectedValue(new SubscriptionInactiveError());
+
+        await expect(assertAiAssistEntitlement('company-1', 'user-1')).rejects.toMatchObject({
+            statusCode: 403,
+            code: 'SUBSCRIPTION_INACTIVE',
+        });
+    });
+
     it('preserves unexpected measurement failures as fail-closed errors', async () => {
         const failure = new Error('usage unavailable');
         assertEntitlementMock.mockRejectedValue(failure);

@@ -167,15 +167,22 @@ function fixedSshArguments(remoteArguments) {
     '/usr/bin/sudo', '-n', REMOTE_TRANSFER, ...remoteArguments];
 }
 
-function fetchAndSign({ requestId, expectedSha, keyPath, outputRoot, nowMs = Date.now() }, dependencies = {}) {
-  parseArguments(['--request-id', requestId, '--key', keyPath, '--output-root', outputRoot]);
-  invariant(HEX40.test(expectedSha || ''), 'installed owner signer expected SHA is invalid');
+function assertFixedSshAuthority() {
   assertPrivateKey(SSH_IDENTITY);
   const knownHostsStat = fs.lstatSync(SSH_KNOWN_HOSTS);
-  invariant(knownHostsStat.isFile() && !knownHostsStat.isSymbolicLink() && knownHostsStat.nlink === 1
+  invariant(knownHostsStat.isFile() && !knownHostsStat.isSymbolicLink()
+    && knownHostsStat.nlink === 1
     && knownHostsStat.uid === (process.getuid?.() ?? knownHostsStat.uid)
     && (knownHostsStat.mode & 0o022) === 0,
   'fixed Hostinger known-hosts authority is unsafe');
+}
+
+function fetchAndSign({ requestId, expectedSha, keyPath, outputRoot, nowMs = Date.now() }, dependencies = {}) {
+  parseArguments(['--request-id', requestId, '--key', keyPath, '--output-root', outputRoot]);
+  invariant(HEX40.test(expectedSha || ''), 'installed owner signer expected SHA is invalid');
+  const assertAuthority = dependencies.assertFixedSshAuthority || assertFixedSshAuthority;
+  invariant(typeof assertAuthority === 'function', 'fixed SSH authority verifier is invalid');
+  assertAuthority();
   const run = dependencies.run || defaultRun;
   let outputCreated = false;
   let work = null;

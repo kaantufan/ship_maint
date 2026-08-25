@@ -1,7 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { registrationEmailRateLimitKey, registrationIpRateLimitKey } from './registrationRateLimit';
+import {
+    registrationEmailRateLimitKey,
+    registrationIpRateLimitKey,
+    registrationRateLimitHandler,
+} from './registrationRateLimit';
 
 describe('registration rate limit', () => {
     it('uses the same dedicated limiter on legacy and canonical aliases', () => {
@@ -19,6 +23,25 @@ describe('registration rate limit', () => {
         expect(first).toMatch(/^email:[a-f0-9]{64}$/);
         expect(registrationIpRateLimitKey({ ip: '203.0.113.4' } as never)).toBe('ip:203.0.113.4');
         expect(registrationEmailRateLimitKey({ ip: '203.0.113.4', body: {} } as never)).toBeNull();
+        delete process.env.SELF_REGISTRATION_HMAC_SECRET;
+    });
+
+    it('fails closed on an invalid canonical email and returns the public 429 contract', () => {
+        process.env.SELF_REGISTRATION_HMAC_SECRET = 'h'.repeat(32);
+        expect(registrationEmailRateLimitKey({ body: { email: 'not-an-email' } } as never)).toBeNull();
+
+        const json = vi.fn();
+        const status = vi.fn(() => ({ json }));
+        registrationRateLimitHandler({} as never, { status } as never);
+
+        expect(status).toHaveBeenCalledWith(429);
+        expect(json).toHaveBeenCalledWith({
+            success: false,
+            error: {
+                code: 'REGISTRATION_RATE_LIMITED',
+                message: 'Too many registration attempts. Please try again later.',
+            },
+        });
         delete process.env.SELF_REGISTRATION_HMAC_SECRET;
     });
 });

@@ -191,6 +191,46 @@ describe('tenantAdminRecoveryService', () => {
         expect(totpVerify).not.toHaveBeenCalled();
     });
 
+    it('consumes a valid platform TOTP exactly once inside the recovery transaction', async () => {
+        const totpActor = actor({
+            totpEnabled: true,
+            totpSecret: 'encrypted-secret',
+            totpLastUsedStep: 122,
+        });
+        const { db, tx } = makeDb(target(), totpActor);
+
+        await expect(recoverTenantAdmin(db, { ...validInput, totpCode: '123456' }))
+            .resolves.toMatchObject({ status: 'RECOVERED' });
+        expect(totpVerify).toHaveBeenCalledWith({
+            token: '123456',
+            encryptedSecret: 'encrypted-secret',
+            afterTimeStep: 122,
+        });
+        expect(tx.adminUser.updateMany).toHaveBeenCalledWith({
+            where: {
+                id: platformAdminId,
+                isActive: true,
+                securityVersion: 1,
+                totpSecret: 'encrypted-secret',
+                totpLastUsedStep: 122,
+            },
+            data: { totpLastUsedStep: 123 },
+        });
+    });
+
+    it('aborts the recovery transaction when the TOTP step was consumed concurrently', async () => {
+        const { db, tx } = makeDb(target(), actor({
+            totpEnabled: true,
+            totpSecret: 'encrypted-secret',
+            totpLastUsedStep: 122,
+        }));
+        tx.adminUser.updateMany.mockResolvedValueOnce({ count: 0 });
+
+        await expect(recoverTenantAdmin(db, { ...validInput, totpCode: '123456' }))
+            .rejects.toMatchObject({ code: 'RECOVERY_TOTP_REPLAYED' });
+        expect(tx.user.updateMany).not.toHaveBeenCalled();
+    });
+
     it('rejects an unauthorized platform actor and never reveals target state', async () => {
         const { db } = makeDb(target(), actor({ role: AdminRole.PLATFORM_SUPPORT }));
 
