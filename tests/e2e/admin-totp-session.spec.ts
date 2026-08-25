@@ -119,9 +119,30 @@ test.describe('admin authenticator session bootstrap', () => {
         await installGuardedReleaseTurnstile(page, 'admin-login');
         await page.goto('/admin/login');
 
+        const meResponsePromise = page.waitForResponse((response) => (
+            response.url().includes('/api/admin/me')
+            && response.request().method() === 'GET'
+        ));
+        const securityResponsePromise = page.waitForResponse((response) => (
+            response.url().includes('/api/auth/admin/security')
+            && response.request().method() === 'GET'
+        ));
+        const sessionsResponsePromise = page.waitForResponse((response) => (
+            response.url().includes('/api/auth/admin/sessions')
+            && response.request().method() === 'GET'
+        ));
         const initialLogin = await submitCredentials(page);
         expect(initialLogin.data?.mfaSetupRequired).toBe(true);
         await bounded('open admin security', expect(page).toHaveURL(/\/admin\/security$/));
+        for (const [label, responsePromise] of [
+            ['admin identity bootstrap', meResponsePromise],
+            ['admin security inventory', securityResponsePromise],
+            ['admin session inventory', sessionsResponsePromise],
+        ] as const) {
+            const response = await bounded(label, responsePromise);
+            const body = await response.json() as { error?: { code?: string; message?: string } };
+            expect(response.status(), `${label} failed: ${JSON.stringify(body.error ?? body)}`).toBe(200);
+        }
         await bounded('render authenticator setup', expect(page.getByRole('button', { name: /set up authenticator/i })).toBeVisible());
 
         const setupResponsePromise = page.waitForResponse((response) => (
