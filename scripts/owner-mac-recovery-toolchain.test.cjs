@@ -11,6 +11,7 @@ const contract = require('./lib/owner-mac-recovery-contract.cjs');
 const toolchain = require('./owner-mac-recovery-toolchain.cjs');
 
 const ownerUid = process.getuid();
+const ownerGid = process.getgid();
 const systemOnlyOtool = (file) => `${file}:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1.0.0)\n`;
 
 function withTemporaryDirectory(run) {
@@ -160,7 +161,8 @@ test('publishes once, revalidates idempotently, and rejects a different authorit
     fs.mkdirSync(bundle, { mode: 0o700 });
     const authority = makeBundle(bundle, destination);
     const options = {
-      bundleRoot: bundle, destination, expectedUid: ownerUid, publicationUid: ownerUid,
+      bundleRoot: bundle, destination, expectedUid: ownerUid,
+      publicationGid: ownerGid, publicationUid: ownerUid,
       otool: systemOnlyOtool, probeVersions: false, verifyCodeSignatures: false,
     };
     const installed = toolchain.installBundle(options);
@@ -174,6 +176,38 @@ test('publishes once, revalidates idempotently, and rejects a different authorit
     makeBundle(foreign, destination, 'different');
     assert.throws(() => toolchain.installBundle({ ...options, bundleRoot: foreign }),
       /authority differs/);
+  });
+});
+
+test('re-owns every copied runtime artifact to the publication authority', () => {
+  withTemporaryDirectory((directory) => {
+    const destination = path.join(directory, 'toolchains', 'v1');
+    const bundle = path.join(directory, 'bundle');
+    fs.mkdirSync(bundle, { mode: 0o700 });
+    const authority = makeBundle(bundle, destination);
+    const originalFchownSync = fs.fchownSync;
+    const ownershipCalls = [];
+    fs.fchownSync = (descriptor, uid, gid) => {
+      ownershipCalls.push({ gid, uid });
+      return originalFchownSync(descriptor, uid, gid);
+    };
+    try {
+      toolchain.installBundle({
+        bundleRoot: bundle,
+        destination,
+        expectedUid: ownerUid,
+        publicationGid: ownerGid,
+        publicationUid: ownerUid,
+        otool: systemOnlyOtool,
+        probeVersions: false,
+        verifyCodeSignatures: false,
+      });
+    } finally {
+      fs.fchownSync = originalFchownSync;
+    }
+    assert.equal(ownershipCalls.length, authority.runtime.length);
+    assert.deepEqual(new Set(ownershipCalls.map(({ gid, uid }) => `${uid}:${gid}`)),
+      new Set([`${ownerUid}:${ownerGid}`]));
   });
 });
 

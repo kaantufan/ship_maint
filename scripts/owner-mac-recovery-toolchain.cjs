@@ -224,17 +224,13 @@ function validateBundle(bundleRoot, authority, options = {}) {
   return expected;
 }
 
-function fsyncFile(file) {
-  const descriptor = fs.openSync(file, fs.constants.O_RDONLY);
-  try { fs.fsyncSync(descriptor); } finally { fs.closeSync(descriptor); }
-}
-
 function fsyncDirectory(directory) {
   const descriptor = fs.openSync(directory, fs.constants.O_RDONLY);
   try { fs.fsyncSync(descriptor); } finally { fs.closeSync(descriptor); }
 }
 
-function copyRuntimeTree(sourceRoot, destinationRoot, authority, finalRoot) {
+function copyRuntimeTree(sourceRoot, destinationRoot, authority, finalRoot,
+  publicationUid, publicationGid) {
   fs.mkdirSync(path.join(destinationRoot, 'bin'), { mode: 0o755 });
   fs.mkdirSync(path.join(destinationRoot, 'lib'), { mode: 0o755 });
   for (const item of authority.runtime) {
@@ -244,8 +240,14 @@ function copyRuntimeTree(sourceRoot, destinationRoot, authority, finalRoot) {
     const source = path.join(sourceRoot, relative);
     const destination = path.join(destinationRoot, relative);
     fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
-    fs.chmodSync(destination, 0o555);
-    fsyncFile(destination);
+    const descriptor = fs.openSync(destination, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    try {
+      fs.fchownSync(descriptor, publicationUid, publicationGid);
+      fs.fchmodSync(descriptor, 0o555);
+      fs.fsyncSync(descriptor);
+    } finally {
+      fs.closeSync(descriptor);
+    }
   }
   const manifest = path.join(destinationRoot, AUTHORITY_NAME);
   const descriptor = fs.openSync(manifest, fs.constants.O_WRONLY | fs.constants.O_CREAT
@@ -284,6 +286,10 @@ function installBundle(options) {
   const parent = path.dirname(destination);
   const expectedUid = options.expectedUid;
   const publicationUid = options.publicationUid ?? 0;
+  const publicationGid = options.publicationGid ?? 0;
+  invariant(Number.isSafeInteger(publicationUid) && publicationUid >= 0
+    && Number.isSafeInteger(publicationGid) && publicationGid >= 0,
+  'publication identity is invalid');
   const authorityPath = path.join(options.bundleRoot, AUTHORITY_NAME);
   const authorityBinding = readSingleLinkFile(authorityPath, {
     expectedMode: 0o444, expectedUid, maxBytes: 512 * 1024,
@@ -323,7 +329,8 @@ function installBundle(options) {
   fs.chmodSync(staging, 0o755);
   let published = false;
   try {
-    copyRuntimeTree(options.bundleRoot, staging, authority, destination);
+    copyRuntimeTree(options.bundleRoot, staging, authority, destination,
+      publicationUid, publicationGid);
     fs.renameSync(staging, destination);
     published = true;
     fsyncDirectory(parent);
