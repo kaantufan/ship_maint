@@ -45,6 +45,8 @@ test('pins the Expo 57 store identity and development-build runtime', () => {
   assert.equal(pkg.dependencies['expo-dev-client'], '~57.0.15');
   assert.equal(pkg.dependencies['expo-router'], '~57.0.16');
   assert.equal(pkg.dependencies['react-native'], '0.86.2');
+  assert.equal(pkg.dependencies['react-native-reanimated'], '4.5.1');
+  assert.equal(pkg.dependencies['react-native-worklets'], '0.10.1');
   assert.equal(pkg.dependencies.react, '19.2.3');
   assert.equal(pkg.main, 'expo-router/entry');
   assert.deepEqual(pluginOptions('expo-dev-client'), {

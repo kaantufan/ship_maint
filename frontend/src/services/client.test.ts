@@ -291,6 +291,143 @@ describe('axios client instance', () => {
         }
     });
 
+    it('rejects a protected mutation when the principal identity changes without an epoch update', async () => {
+        const client = await import('./client');
+        const api = client.default;
+        const originalAdapter = api.defaults.adapter;
+        const originalCookie = Object.getOwnPropertyDescriptor(document, 'cookie');
+        const onlineDescriptor = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+        let cookie = '';
+        Object.defineProperty(document, 'cookie', {
+            configurable: true,
+            get: () => cookie,
+            set: (value: string) => { cookie = value.split(';', 1)[0] ?? ''; },
+        });
+        Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
+        const principalA = {
+            id: 'user-a',
+            email: 'user-a@neryth.test',
+            name: 'User A',
+            role: 'ADMIN' as const,
+            companyId: 'company-a',
+            companyName: 'Company A',
+        };
+        const principalB = {
+            ...principalA,
+            id: 'user-b',
+            email: 'user-b@neryth.test',
+            name: 'User B',
+            companyId: 'company-b',
+            companyName: 'Company B',
+        };
+        useAuthStore.setState({
+            token: 'shared-test-token',
+            user: principalA,
+            isAuthenticated: true,
+            sessionEpoch: 20,
+        });
+        useFacilityStore.setState({ currentFacilityId: 'facility-a' });
+
+        let releaseCsrf: (() => void) | undefined;
+        let markStarted: (() => void) | undefined;
+        const started = new Promise<void>((resolve) => { markStarted = resolve; });
+        const csrfAdapter = vi.fn<AxiosAdapter>(async (config) => {
+            markStarted?.();
+            await new Promise<void>((resolve) => { releaseCsrf = resolve; });
+            document.cookie = 'csrf-token=issued-token; Path=/';
+            return { data: { success: true }, status: 200, statusText: 'OK', headers: {}, config };
+        });
+        const protectedAdapter = vi.fn<AxiosAdapter>(async (config) => ({
+            data: { success: true }, status: 200, statusText: 'OK', headers: {}, config,
+        }));
+        api.defaults.adapter = protectedAdapter;
+        const restoreCsrfAdapter = client._setCsrfBootstrapAdapterForTesting(csrfAdapter);
+
+        try {
+            const pending = api.post('/tenant-access', { action: 'SUSPEND' });
+            await started;
+            useAuthStore.setState({ user: principalB });
+            releaseCsrf?.();
+            await expect(pending).rejects.toMatchObject({ name: 'SessionSupersededError' });
+            expect(protectedAdapter).not.toHaveBeenCalled();
+        } finally {
+            restoreCsrfAdapter();
+            api.defaults.adapter = originalAdapter;
+            useAuthStore.setState({ token: null, user: null, isAuthenticated: false, sessionEpoch: 0 });
+            useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
+            if (originalCookie) Object.defineProperty(document, 'cookie', originalCookie);
+            if (onlineDescriptor) Object.defineProperty(navigator, 'onLine', onlineDescriptor);
+            client._resetCsrfBootstrapForTesting();
+        }
+    });
+
+    it('uses a refreshed token when the same principal survives CSRF bootstrap', async () => {
+        const client = await import('./client');
+        const api = client.default;
+        const originalAdapter = api.defaults.adapter;
+        const originalCookie = Object.getOwnPropertyDescriptor(document, 'cookie');
+        const onlineDescriptor = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+        let cookie = '';
+        Object.defineProperty(document, 'cookie', {
+            configurable: true,
+            get: () => cookie,
+            set: (value: string) => { cookie = value.split(';', 1)[0] ?? ''; },
+        });
+        Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
+        const principal = {
+            id: 'user-a',
+            email: 'user-a@neryth.test',
+            name: 'User A',
+            role: 'ADMIN' as const,
+            companyId: 'company-a',
+            companyName: 'Company A',
+        };
+        useAuthStore.setState({
+            token: 'access-before-refresh',
+            user: principal,
+            isAuthenticated: true,
+            sessionEpoch: 30,
+        });
+        useFacilityStore.setState({ currentFacilityId: 'facility-a' });
+
+        let releaseCsrf: (() => void) | undefined;
+        let markStarted: (() => void) | undefined;
+        const started = new Promise<void>((resolve) => { markStarted = resolve; });
+        const csrfAdapter = vi.fn<AxiosAdapter>(async (config) => {
+            markStarted?.();
+            await new Promise<void>((resolve) => { releaseCsrf = resolve; });
+            document.cookie = 'csrf-token=issued-token; Path=/';
+            return { data: { success: true }, status: 200, statusText: 'OK', headers: {}, config };
+        });
+        const protectedAdapter = vi.fn<AxiosAdapter>(async (config) => ({
+            data: { success: true }, status: 200, statusText: 'OK', headers: {}, config,
+        }));
+        api.defaults.adapter = protectedAdapter;
+        const restoreCsrfAdapter = client._setCsrfBootstrapAdapterForTesting(csrfAdapter);
+
+        try {
+            const pending = api.post('/tenant-access', { action: 'SUSPEND' });
+            await started;
+            useAuthStore.setState({ token: 'access-after-refresh' });
+            releaseCsrf?.();
+            await expect(pending).resolves.toMatchObject({ data: { success: true } });
+            expect(protectedAdapter).toHaveBeenCalledWith(expect.objectContaining({
+                headers: expect.objectContaining({
+                    Authorization: 'Bearer access-after-refresh',
+                    'X-CSRF-Token': 'issued-token',
+                }),
+            }));
+        } finally {
+            restoreCsrfAdapter();
+            api.defaults.adapter = originalAdapter;
+            useAuthStore.setState({ token: null, user: null, isAuthenticated: false, sessionEpoch: 0 });
+            useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
+            if (originalCookie) Object.defineProperty(document, 'cookie', originalCookie);
+            if (onlineDescriptor) Object.defineProperty(navigator, 'onLine', onlineDescriptor);
+            client._resetCsrfBootstrapForTesting();
+        }
+    });
+
     it('does not bootstrap CSRF for the exact public login mutation', async () => {
         const client = await import('./client');
         const api = client.default;

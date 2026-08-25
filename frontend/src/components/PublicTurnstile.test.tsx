@@ -21,6 +21,8 @@ describe('PublicTurnstile', () => {
     afterEach(() => {
         vi.unstubAllEnvs();
         delete (window as Window & { turnstile?: unknown }).turnstile;
+        document.getElementById('neryth-turnstile-script')?.remove();
+        vi.restoreAllMocks();
         vi.clearAllMocks();
     });
 
@@ -40,5 +42,47 @@ describe('PublicTurnstile', () => {
 
         view.unmount();
         expect(removeWidget).toHaveBeenCalledWith('widget-1');
+    });
+
+    it('loads the canonical script once when the browser API is not ready yet', async () => {
+        delete (window as Window & { turnstile?: unknown }).turnstile;
+        const appendChild = vi.spyOn(document.head, 'appendChild').mockImplementation((node: Node) => node);
+        const onToken = vi.fn();
+        const view = render(<PublicTurnstile action="registration" onToken={onToken} resetKey={0} />);
+        const script = appendChild.mock.calls[0]?.[0] as HTMLScriptElement;
+
+        expect(appendChild).toHaveBeenCalledTimes(1);
+        expect(script.id).toBe('neryth-turnstile-script');
+        expect(script).toHaveAttribute('src', 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit');
+        expect(script.async).toBe(true);
+        expect(script.defer).toBe(true);
+
+        Object.assign(window, { turnstile: { render: renderWidget, reset: resetWidget, remove: removeWidget } });
+        script.dispatchEvent(new Event('load'));
+        await waitFor(() => expect(renderWidget).toHaveBeenCalledTimes(1));
+        view.unmount();
+        expect(removeWidget).toHaveBeenCalledWith('widget-1');
+        expect(onToken).toHaveBeenLastCalledWith('');
+    });
+
+    it('waits on an existing canonical script instead of appending a duplicate', async () => {
+        delete (window as Window & { turnstile?: unknown }).turnstile;
+        const existing = document.createElement('script');
+        existing.id = 'neryth-turnstile-script';
+        document.head.appendChild(existing);
+        const view = render(<PublicTurnstile action="registration" onToken={vi.fn()} resetKey={0} />);
+
+        expect(document.querySelectorAll('#neryth-turnstile-script')).toHaveLength(1);
+        Object.assign(window, { turnstile: { render: renderWidget, reset: resetWidget } });
+        existing.dispatchEvent(new Event('load'));
+        await waitFor(() => expect(renderWidget).toHaveBeenCalledTimes(1));
+        view.unmount();
+    });
+
+    it('renders nothing when no public site key is configured', () => {
+        vi.stubEnv('VITE_TURNSTILE_SITE_KEY', '   ');
+        const view = render(<PublicTurnstile action="registration" onToken={vi.fn()} resetKey={0} />);
+        expect(view.container).toBeEmptyDOMElement();
+        expect(renderWidget).not.toHaveBeenCalled();
     });
 });

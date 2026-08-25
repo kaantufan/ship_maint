@@ -1,5 +1,5 @@
 import { StrictMode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { BrowserRouter, MemoryRouter } from 'react-router-dom';
 
@@ -27,6 +27,8 @@ describe('VerifyEmailResult', () => {
         mockAuthAPI.confirmEmailChange.mockResolvedValue({ success: true });
         mockAuthAPI.resendVerification.mockResolvedValue({ success: true, data: { status: 'QUEUED_IF_ELIGIBLE' } });
     });
+
+    afterEach(() => vi.unstubAllEnvs());
 
     it('consumes a self-registration token once and renders the active evaluation result', async () => {
         renderPage('/verify-email?token=one-time-token', true);
@@ -134,6 +136,120 @@ describe('VerifyEmailResult', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent('auth.verifyEmail.setupFailed');
         expect(screen.getByRole('heading', { name: 'auth.verifyEmail.passwordTitle' })).toBeInTheDocument();
         expect(document.body).not.toHaveTextContent('Sensitive infrastructure detail');
+    });
+
+    it('rejects malformed resend input and requires Turnstile when configured', async () => {
+        mockAuthAPI.verifyEmail.mockRejectedValue({
+            response: { data: { error: { code: 'VERIFICATION_TOKEN_EXPIRED' } } },
+        });
+        vi.stubEnv('VITE_TURNSTILE_SITE_KEY', 'public-site-key');
+        renderPage('/verify-email?token=expired-token');
+        await screen.findByRole('heading', { name: 'verifyEmailResult.resendTitle' });
+
+        fireEvent.click(screen.getByRole('button', { name: 'verifyEmailResult.resendAction' }));
+        expect(screen.getByRole('alert')).toHaveTextContent('register.requiredFields');
+
+        fireEvent.change(screen.getByLabelText('register.email'), { target: { value: 'not-an-email' } });
+        fireEvent.change(screen.getByLabelText('register.subdomain'), { target: { value: 'valid-workspace' } });
+        fireEvent.click(screen.getByRole('button', { name: 'verifyEmailResult.resendAction' }));
+        expect(screen.getByRole('alert')).toHaveTextContent('register.emailInvalid');
+
+        fireEvent.change(screen.getByLabelText('register.email'), { target: { value: 'owner@example.com' } });
+        fireEvent.change(screen.getByLabelText('register.subdomain'), { target: { value: 'bad_workspace' } });
+        fireEvent.click(screen.getByRole('button', { name: 'verifyEmailResult.resendAction' }));
+        expect(screen.getByRole('alert')).toHaveTextContent('register.subdomainPattern');
+
+        fireEvent.change(screen.getByLabelText('register.subdomain'), { target: { value: 'valid-workspace' } });
+        fireEvent.click(screen.getByRole('button', { name: 'verifyEmailResult.resendAction' }));
+        expect(screen.getByRole('alert')).toHaveTextContent('register.captchaRequired');
+        expect(mockAuthAPI.resendVerification).not.toHaveBeenCalled();
+    });
+
+    it('keeps resend retryable and resets its challenge after a generic failure', async () => {
+        mockAuthAPI.verifyEmail.mockRejectedValue({
+            response: { data: { error: { code: 'VERIFICATION_TOKEN_EXPIRED' } } },
+        });
+        mockAuthAPI.resendVerification.mockRejectedValue(new Error('provider unavailable'));
+        renderPage('/verify-email?token=expired-token');
+        await screen.findByRole('heading', { name: 'verifyEmailResult.resendTitle' });
+        fireEvent.change(screen.getByLabelText('register.email'), { target: { value: 'owner@example.com' } });
+        fireEvent.change(screen.getByLabelText('register.subdomain'), { target: { value: 'valid-workspace' } });
+        fireEvent.click(screen.getByRole('button', { name: 'verifyEmailResult.resendAction' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('verifyEmailResult.resendFailed');
+        expect(screen.getByRole('button', { name: 'verifyEmailResult.resendAction' })).toBeEnabled();
+    });
+
+    it.each([
+        ['short', 'short', 'auth.passwordPolicy'],
+        ['StrongPass123', 'StrongPass124', 'auth.verifyEmail.passwordsDoNotMatch'],
+    ])('validates invitation passwords before submitting (%s)', async (password, confirmation, message) => {
+        mockAuthAPI.verifyEmail.mockResolvedValue({
+            success: true,
+            setupToken: 'validation-setup-token-with-sufficient-length',
+            expiresIn: 900,
+        });
+        renderPage();
+        await screen.findByRole('heading', { name: 'auth.verifyEmail.passwordTitle' });
+        fireEvent.change(screen.getByLabelText('auth.verifyEmail.newPassword'), { target: { value: password } });
+        fireEvent.change(screen.getByLabelText('auth.verifyEmail.confirmPassword'), { target: { value: confirmation } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.verifyEmail.completeSetup' }));
+        expect(screen.getByRole('alert')).toHaveTextContent(message);
+        expect(mockAuthAPI.setPassword).not.toHaveBeenCalled();
+    });
+
+    it('fails closed on a malformed setup response and a false setup result', async () => {
+        mockAuthAPI.verifyEmail.mockResolvedValueOnce({ success: true, setupToken: 'too-short' });
+        const first = renderPage('/verify-email?token=malformed');
+        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.unavailableTitle' })).toBeInTheDocument();
+        first.unmount();
+
+        mockAuthAPI.verifyEmail.mockResolvedValueOnce({
+            success: true,
+            setupToken: 'false-result-token-with-sufficient-length',
+            expiresIn: Number.NaN,
+        });
+        mockAuthAPI.setPassword.mockResolvedValueOnce({ success: false });
+        renderPage('/verify-email?token=false-result');
+        await screen.findByRole('heading', { name: 'auth.verifyEmail.passwordTitle' });
+        fireEvent.change(screen.getByLabelText('auth.verifyEmail.newPassword'), { target: { value: 'StrongPass123' } });
+        fireEvent.change(screen.getByLabelText('auth.verifyEmail.confirmPassword'), { target: { value: 'StrongPass123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.verifyEmail.completeSetup' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent('auth.verifyEmail.setupFailed');
+    });
+
+    it('treats an already-consumed setup token as successful without exposing it', async () => {
+        mockAuthAPI.verifyEmail.mockResolvedValue({
+            success: true,
+            setupToken: 'already-set-token-with-sufficient-length',
+            expiresIn: 900,
+        });
+        mockAuthAPI.setPassword.mockRejectedValue({ response: { data: { error: { code: 'ALREADY_SET' } } } });
+        renderPage();
+        await screen.findByRole('heading', { name: 'auth.verifyEmail.passwordTitle' });
+        fireEvent.change(screen.getByLabelText('auth.verifyEmail.newPassword'), { target: { value: 'StrongPass123' } });
+        fireEvent.change(screen.getByLabelText('auth.verifyEmail.confirmPassword'), { target: { value: 'StrongPass123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.verifyEmail.completeSetup' }));
+        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.successTitle' })).toBeInTheDocument();
+        expect(document.body).not.toHaveTextContent('already-set-token-with-sufficient-length');
+    });
+
+    it('expires a short-lived setup token and clears the password form', async () => {
+        mockAuthAPI.verifyEmail.mockResolvedValue({
+            success: true,
+            setupToken: 'short-lived-token-with-sufficient-length',
+            expiresIn: 0.05,
+        });
+        renderPage();
+        expect(await screen.findByRole('heading', { name: 'auth.verifyEmail.passwordTitle' })).toBeInTheDocument();
+        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.expiredTitle' }, { timeout: 1_000 })).toBeInTheDocument();
+        expect(screen.queryByLabelText('auth.verifyEmail.newPassword')).not.toBeInTheDocument();
+    });
+
+    it('rejects a success envelope that explicitly reports failure', async () => {
+        mockAuthAPI.verifyEmail.mockResolvedValue({ success: false });
+        renderPage();
+        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.unavailableTitle' })).toBeInTheDocument();
     });
 
     it('treats an invalid invitation setup token as terminal without retrying the secret', async () => {

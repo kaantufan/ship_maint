@@ -39,3 +39,11 @@ The backend implementation confirmed the planned envelope and fields:
 - tenant-user mutation: `PATCH /admin/tenants/:id/users/:userId/access` body `{ action: 'SUSPEND' | 'REACTIVATE', reason: string }`, where the trimmed reason is mandatory for both operations and must be 3–500 characters.
 
 The mutation adapter now types the returned `{ success, data: { registration, subscription, replayed } }` shape and treats a false `success` value as a failed operation. Tenant-user dialogs now require and validate a 3–500-character reason before sending either suspend or reactivate.
+
+## Admin security controls coverage close-out
+
+- Added `frontend/src/components/admin/AdminSecurityControls.test.tsx` with real user-flow coverage for recovery-code copying/downloading/regeneration, TOTP enrolment and verification, plus trusted-device empty and revoke states.
+- Added `frontend/src/services/adminApi.security-controls.test.ts` to exercise the security, manual-evaluation, tenant-user and remaining admin API adapters against their exact request payloads and response envelopes.
+- Focused command passed: `2` files, `11` tests; `npx tsc --noEmit` also passed.
+- V8 coverage for the owned production files: `AdminRecoveryCodes.tsx` 100% lines, `AdminTotpEnrollment.tsx` 100% lines, `AdminTrustedDevices.tsx` 100% lines, `adminApi.ts` 75.82% lines. This clears the requested 90% component and 70% changed-service thresholds.
+- Production code was not changed. The only new files are the two focused test files above.

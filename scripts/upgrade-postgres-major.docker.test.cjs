@@ -26,6 +26,33 @@ function write(file, contents, mode = 0o600) {
   fs.writeFileSync(file, contents, { mode });
 }
 
+async function waitForStablePostgres(composeArgs, options) {
+  const deadline = Date.now() + 60_000;
+  let priorIdentity = '';
+  let consecutiveSuccesses = 0;
+  let lastDiagnostic = 'PostgreSQL did not answer the stability probe';
+  while (Date.now() < deadline) {
+    const result = spawnSync('docker', [
+      ...composeArgs,
+      'exec', '-T', 'db',
+      'psql', '-U', 'postgres', '-d', 'neryth', '-qAt', '-v', 'ON_ERROR_STOP=1',
+      '-c', "select current_setting('server_version_num')::int/10000, pg_is_in_recovery(), pg_postmaster_start_time()::text",
+    ], { ...options, encoding: 'utf8' });
+    const identity = result.status === 0 ? result.stdout.trim() : '';
+    if (/^15\|f\|\S/u.test(identity)) {
+      consecutiveSuccesses = identity === priorIdentity ? consecutiveSuccesses + 1 : 1;
+      priorIdentity = identity;
+      if (consecutiveSuccesses >= 3) return;
+    } else {
+      consecutiveSuccesses = 0;
+      priorIdentity = '';
+      lastDiagnostic = (result.stderr || result.stdout || `psql exited ${String(result.status)}`).trim();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  assert.fail(`PG15 did not remain SQL-ready with one postmaster identity: ${lastDiagnostic}`);
+}
+
 function composeSource(project) {
   return `services:
   wal-archive-init:
@@ -185,6 +212,7 @@ dockerTest('real PG15 data recovers from SIGKILL, upgrades to isolated PG16, and
   const sourceSha = run(git, ['rev-parse', 'HEAD'], { cwd: fixture, env: baseEnv });
 
   run('docker', [...composeArgs, 'up', '-d', '--wait', 'db'], { cwd: fixture, env: baseEnv, timeout: 90_000 });
+  await waitForStablePostgres(composeArgs, { cwd: fixture, env: baseEnv });
   run('docker', [...composeArgs, 'exec', '-T', 'db', 'psql', '-U', 'postgres', '-d', 'neryth', '-v', 'ON_ERROR_STOP=1', '-c', [
     'CREATE EXTENSION vector;',
     "CREATE ROLE app_tenant_role NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;",

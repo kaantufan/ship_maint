@@ -51,6 +51,15 @@ const CSRF_EXEMPT_MUTATIONS = new Set([
 
 let csrfBootstrapInFlight: Promise<string> | null = null;
 
+interface RequestAuthoritySnapshot {
+    sessionEpoch: number;
+    isAuthenticated: boolean;
+    userId: string | null;
+    companyId: string | null;
+    facilityId: string | null;
+    token: string | null;
+}
+
 function canonicalRequestPath(url: string | undefined): string {
     const path = (url ?? '').split(/[?#]/, 1)[0]?.replace(/\/+$/, '') || '/';
     return path.startsWith('/') ? path : `/${path}`;
@@ -76,6 +85,34 @@ async function ensureCsrfToken(): Promise<string> {
             csrfBootstrapInFlight = null;
         });
     return csrfBootstrapInFlight;
+}
+
+function captureRequestAuthority(): RequestAuthoritySnapshot {
+    const session = useAuthStore.getState();
+    return {
+        sessionEpoch: session.sessionEpoch,
+        isAuthenticated: session.isAuthenticated,
+        userId: session.user?.id ?? null,
+        companyId: session.user?.companyId ?? null,
+        facilityId: useFacilityStore.getState().currentFacilityId,
+        token: session.token,
+    };
+}
+
+function revalidateRequestAuthority(snapshot: RequestAuthoritySnapshot) {
+    const session = useAuthStore.getState();
+    const facilityId = useFacilityStore.getState().currentFacilityId;
+    if (
+        session.sessionEpoch !== snapshot.sessionEpoch
+        || session.isAuthenticated !== snapshot.isAuthenticated
+        || (session.user?.id ?? null) !== snapshot.userId
+        || (session.user?.companyId ?? null) !== snapshot.companyId
+        || facilityId !== snapshot.facilityId
+        || (snapshot.isAuthenticated && !session.token)
+    ) {
+        throw new SessionSupersededError();
+    }
+    return session;
 }
 
 // Flag to prevent multiple simultaneous refresh attempts
@@ -104,10 +141,8 @@ export function getCookie(name: string): string | null {
 api.interceptors.request.use(
     async (config) => {
         const method = (config.method || 'GET').toUpperCase();
-        const requestSession = useAuthStore.getState();
-        const requestSessionEpoch = requestSession.sessionEpoch;
-        const requestToken = requestSession.token;
-        const requestFacilityId = useFacilityStore.getState().currentFacilityId;
+        const requestAuthority = captureRequestAuthority();
+        const requestToken = requestAuthority.token;
         // Every application state-changing request shares this boundary. The
         // check runs at request time (rather than when a form rendered), so a
         // browser that goes offline between typing and submit cannot enqueue
@@ -130,7 +165,7 @@ api.interceptors.request.use(
         // facility-level tenant isolation. Opt-out: config.headers['X-Facility-ID-Skip']='true'
         const skipFacility = config.headers['X-Facility-ID-Skip'] === 'true';
         if (!skipFacility) {
-            const facilityId = requestFacilityId;
+            const facilityId = requestAuthority.facilityId;
             if (facilityId) {
                 config.headers['X-Facility-ID'] = facilityId;
             }
@@ -145,14 +180,12 @@ api.interceptors.request.use(
                 ? getCookie('csrf-token')
                 : await ensureCsrfToken();
             if (!CSRF_EXEMPT_MUTATIONS.has(routeKey)) {
-                const currentSession = useAuthStore.getState();
-                const currentFacilityId = useFacilityStore.getState().currentFacilityId;
-                if (
-                    currentSession.sessionEpoch !== requestSessionEpoch
-                    || currentSession.token !== requestToken
-                    || currentFacilityId !== requestFacilityId
-                ) {
-                    throw new SessionSupersededError();
+                const currentSession = revalidateRequestAuthority(requestAuthority);
+                // Token rotation does not change the principal or authorization
+                // epoch. Preserve that legitimate refresh path while ensuring a
+                // delayed mutation leaves the interceptor with the newest token.
+                if (currentSession.token && currentSession.token !== requestToken) {
+                    config.headers.Authorization = `Bearer ${currentSession.token}`;
                 }
             }
             if (csrfToken) config.headers['X-CSRF-Token'] = csrfToken;

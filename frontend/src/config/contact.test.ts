@@ -8,4 +8,8 @@ describe('support contact contract', () => {
             'mailto:support.neryth@gmail.com?subject=Neryth%20Plan%20Upgrade',
         );
     });
+
+    it.each(['', '   ', '\n\t'])('rejects an empty support subject %j', (subject) => {
+        expect(() => createSupportMailto(subject)).toThrow('Support e-mail subject must not be empty');
+    });
 });
