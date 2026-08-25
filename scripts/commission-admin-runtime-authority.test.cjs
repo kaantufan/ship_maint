@@ -211,13 +211,14 @@ test('commission accepts GNU mv -n status 1 only when the foreign destination is
 });
 
 test('CLI is fixed to the exact release source and never accepts private-key material', () => {
+  const privateKeyMarker = ['-----BEGIN OPENSSH ', 'PRIVATE KEY-----\n'].join('');
   assert.deepEqual(commissioner.parseCli(['--preflight', '--expected-sha', SHA,
     '--staging-root', '/var/lib/neryth/runtime-authority-staging']), {
     mode: 'preflight', expectedSha: SHA, stagingRoot: '/var/lib/neryth/runtime-authority-staging',
   });
   assert.throws(() => commissioner.parseCli(['--apply', '--expected-sha', SHA,
     '--private-key', '/root/id_ed25519']), /Usage|private/i);
-  assert.throws(() => commissioner.parseAllowedSigner('principal -----BEGIN OPENSSH PRIVATE KEY-----\n'),
+  assert.throws(() => commissioner.parseAllowedSigner(`principal ${privateKeyMarker}`),
     /public|private/i);
   assert.equal(commissioner.parseAllowedSigner(
     'neryth-openai-billing-readback-v1 ssh-ed25519 QUFBQQ==\n',

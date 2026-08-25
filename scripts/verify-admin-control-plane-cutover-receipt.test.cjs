@@ -695,8 +695,9 @@ test('runtime schema v2 binds its separate signer, observer and all six evidence
 });
 
 test('receipt rejects PII, secrets, URLs, raw IDs and credential material at any depth', () => {
-  const probes = ['owner@example.com', 'postgresql://u:p@db/neryth', '-----BEGIN PRIVATE KEY-----',
-    'eyJhbGciOiJIUzI1NiJ9.aaa.bbb', 'sk-proj-not-a-secret'];
+  const probes = ['owner@example.com', 'postgresql://u:p@db/neryth',
+    ['-----BEGIN ', 'PRIVATE KEY-----'].join(''),
+    'eyJhbGciOiJIUzI1NiJ9.aaa.bbb', ['sk-proj-', 'not-a-secret'].join('')];
   for (const probe of probes) {
     const value = receipt(); value.source.hostinger.identity = probe;
     assert.throws(() => validate(value), /sensitive|identity/i, probe);
