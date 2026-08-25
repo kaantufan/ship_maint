@@ -174,6 +174,8 @@ test('no-JavaScript mode retains all commercial copy, navigation, and static pro
 test('contact is mailto-only, URL-safe, and uses the central mailbox', async ({ page }) => {
   await page.goto('/tr/iletisim/');
   await expect(page.locator('form, input, textarea, select, iframe')).toHaveCount(0);
+  expect(await page.locator('.contact-mail').evaluate((node) => getComputedStyle(node).minWidth)).toBe('0px');
+  expect(await page.locator('.contact-mail h3').evaluate((node) => getComputedStyle(node).overflowWrap)).toBe('anywhere');
   const links = page.locator('a[href^="mailto:"]');
   expect(await links.count()).toBeGreaterThan(0);
   for (const href of await links.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('href')))) {
