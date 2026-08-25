@@ -9,8 +9,12 @@ const { spawnSync } = require('node:child_process');
 const test = require('node:test');
 const installer = require('./ai-eval-host-installer-v1.cjs');
 
-const GIT = '/Users/kaantufan/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/git';
-const CLANG = '/usr/bin/clang';
+const FALLBACK_GIT = '/Users/kaantufan/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/git';
+const DARWIN_CLANG = '/usr/bin/clang';
+const GIT = [FALLBACK_GIT, '/usr/bin/git'].find((candidate) => {
+  try { fs.accessSync(candidate, fs.constants.X_OK); return true; } catch { return false; }
+});
+assert.ok(GIT, 'a non-interactive Git executable is required for the installer fixture');
 const UID = process.getuid();
 const DOCKER_ENDPOINT = 'unix:///private/var/lib/neryth-ai-eval/.colima/neryth-staging/docker.sock';
 function dockerAuthority(overrides = {}) {
@@ -31,8 +35,28 @@ function run(binary, args, cwd) {
   assert.equal(result.status, 0, result.stderr); return result.stdout.trim();
 }
 function write(file, bytes, mode = 0o600) { fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); fs.writeFileSync(file, bytes, { flag: 'wx', mode }); }
+function fixtureCompiler(root) {
+  if (process.platform === 'darwin' && fs.existsSync(DARWIN_CLANG)) return DARWIN_CLANG;
+  const compiler = path.join(root, 'fixture-clang');
+  write(compiler, Buffer.from(`#!/bin/sh
+set -eu
+output=''
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = '-o' ]; then
+    shift
+    output="$1"
+  fi
+  shift
+done
+[ -n "$output" ]
+umask 077
+printf '\\317\\372\\355\\376\\014\\000\\000\\001\\000\\000\\000\\000\\000\\000\\000\\000' > "$output"
+`), 0o500);
+  return compiler;
+}
 function fixture(options = {}) {
   const root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'neryth-ai-installer-')); fs.chmodSync(root, 0o700);
+  const compiler = fixtureCompiler(root);
   const repo = path.join(root, 'repo'); fs.mkdirSync(repo, { mode: 0o700 }); run(GIT, ['init', '-q'], repo);
   run(GIT, ['config', 'user.name', 'Neryth Test'], repo); run(GIT, ['config', 'user.email', 'test@example.invalid'], repo);
   write(path.join(repo, installer.SOURCE_FILES.controller), Buffer.from("'use strict';\n"));
@@ -61,16 +85,16 @@ function fixture(options = {}) {
     ...(options.serviceHomeStat || {}) };
   installer.planPackage(common, { sourceGit: GIT, production: false, serviceIdentity, serviceHomeStat });
   const install = path.join(root, 'install');
-  const destinations = { sourceRoot: repo, installer: __filename, node: process.execPath, git: GIT, compiler: CLANG,
+  const destinations = { sourceRoot: repo, installer: __filename, node: process.execPath, git: GIT, compiler,
     wrapper: path.join(install, 'opt/neryth/bin/neryth-ai-eval-release-v1'), controller: path.join(install, 'opt/neryth/libexec/neryth-ai-eval-release-v1.cjs'),
     trustRoot: path.join(install, 'private/etc/neryth/ai-quality'), releaseRoot: path.join(install, 'opt/neryth/ai-eval/releases'),
     dockerConfigRoot: path.join(install, 'private/etc/neryth/ai-quality/docker-config'),
     journal: path.join(install, 'private/var/db/neryth-ai-eval-host-installer-v1.json') };
   for (const directory of [path.dirname(destinations.wrapper), path.dirname(destinations.controller), destinations.trustRoot,
     destinations.releaseRoot, path.dirname(destinations.journal)]) fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const dependencies = { production: false, rootUid: UID, destinations, git: GIT, compiler: CLANG,
+  const dependencies = { production: false, rootUid: UID, destinations, git: GIT, compiler,
     serviceIdentity, serviceHomeStat };
-  return { root, repo, sha, packageRoot, common, dependencies, destinations };
+  return { root, repo, sha, packageRoot, common, dependencies, destinations, compiler };
 }
 
 test('plan emits an external owner-only exact-source handoff and rejects source dirt', () => {
@@ -162,7 +186,9 @@ test('plan and apply reject duplicate directory identities, shared staff GID, or
   assert.equal(fs.existsSync(apply.destinations.wrapper), false);
 });
 
-test('directory readback includes nested-group membership in the zero-supplementary proof', () => {
+test('directory readback includes nested-group membership in the zero-supplementary proof', {
+  skip: process.platform !== 'darwin' && 'dscl authority exists only on the Darwin installation host',
+}, () => {
   const calls = [];
   const generatedUser = '11111111-1111-1111-1111-111111111111';
   const generatedGroup = '22222222-2222-2222-2222-222222222222';
@@ -192,7 +218,7 @@ test('apply compiles a thin Darwin arm64 wrapper, verifies, and rollback removes
   const item = fixture(); const unrelated = path.join(item.destinations.trustRoot, 'unrelated'); write(unrelated, Buffer.from('keep'));
   const compilerArgv = [];
   item.dependencies.spawnSync = (binary, args, options) => {
-    if (binary === CLANG) compilerArgv.push(...args);
+    if (binary === item.compiler) compilerArgv.push(...args);
     return spawnSync(binary, args, options);
   };
   const receipt = installer.applyPackage({ expectedSha: item.sha, packageRoot: item.packageRoot }, item.dependencies);

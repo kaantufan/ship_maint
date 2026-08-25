@@ -14,6 +14,12 @@ const SHA = 'a'.repeat(40);
 const H = (value) => value.repeat(64);
 const NOW = Date.parse('2026-08-21T10:00:30Z');
 
+function secureAuthorityTempRoot(prefix) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), `.${prefix}`)));
+  fs.chmodSync(root, 0o700);
+  return root;
+}
+
 function publicationBillingValue() {
   return { schemaVersion: 1, kind: 'neryth-openai-billing-readback', releaseSha: SHA,
     requestNonce: H('d'),
@@ -43,8 +49,7 @@ function commissionReceipt() {
 }
 
 function launcherFixture(t) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-owner-launcher-')));
-  fs.chmodSync(root, 0o700);
+  const root = secureAuthorityTempRoot('neryth-owner-launcher-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const directory = (name) => {
     const value = path.join(root, name);
@@ -187,8 +192,7 @@ test('caller-authored billing or restore claims cannot enter fixed evidence mode
 });
 
 test('billing and recovery attestations are derived from fixed canonical evidence bytes, never caller digests', (t) => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-owner-evidence-')));
-  fs.chmodSync(root, 0o700);
+  const root = secureAuthorityTempRoot('neryth-owner-evidence-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const paths = {
     billingCapture: path.join(root, 'openai-billing-capture.json'),
@@ -397,8 +401,8 @@ test('owner-mac-authority-integration: canonical gate requires a non-self-authen
 });
 
 test('owner-mac-authority-integration: bootstrap signer journals exact bytes and clean-Mac artifact is cryptographically required', (t) => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), '.neryth-clean-mac-artifact-')));
-  fs.chmodSync(root, 0o700); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = secureAuthorityTempRoot('neryth-clean-mac-artifact-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const receiptPath = path.join(root, 'install.json');
   const signaturePath = `${receiptPath}.sig`;
   const bootstrapReceipt = { schemaVersion: 1,
@@ -596,8 +600,8 @@ test('R9 hostile: every canonical clean-Mac command is accepted by its fixed aut
 });
 
 test('R9 positive: fixed production builder executes all ten checks and publishes a verifiable schema-v3 artifact', (t) => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'clean-mac-r9-positive-')));
-  fs.chmodSync(root, 0o700); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = secureAuthorityTempRoot('clean-mac-r9-positive-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const sourceTree = 'b'.repeat(40);
   const layout = { ...launcher.LAYOUT, installReceipt: path.join(root, 'install-receipt.json') };
   fs.writeFileSync(layout.installReceipt, '{}\n', { mode: 0o400 });
@@ -746,8 +750,7 @@ test('restore lifecycle intent is durable before create and blank or broad pgpas
 });
 
 test('restore lifecycle recovery never adopts create-intended state and drops only exact marked ownership', (t) => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-restore-lifecycle-')));
-  fs.chmodSync(root, 0o700);
+  const root = secureAuthorityTempRoot('neryth-restore-lifecycle-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const gpgHome = path.join(root, 'gnupg');
   fs.mkdirSync(gpgHome, { mode: 0o700 }); fs.chmodSync(gpgHome, 0o700);
@@ -902,8 +905,7 @@ test('R6 hostile: terminal plan is recomputed from final projection and same non
 });
 
 test('derived evidence survives SIGTERM and SIGKILL publication boundaries and requires a fresh nonce', (t) => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-derived-journal-')));
-  fs.chmodSync(root, 0o700);
+  const root = secureAuthorityTempRoot('neryth-derived-journal-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const base = { ...owner.OWNER_EVIDENCE_PATHS,
     billingCapture: path.join(root, 'unused-billing-capture.json') };
@@ -1097,8 +1099,7 @@ test('distinct root and owner launch simulation signs runtime and candidate only
 });
 
 test('canonical publication is no-replace and delegates SSHSIG without copying a private key', (t) => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-owner-attestation-')));
-  fs.chmodSync(root, 0o700);
+  const root = secureAuthorityTempRoot('neryth-owner-attestation-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const receiptPath = path.join(root, 'billing.json');
   const signaturePath = `${receiptPath}.sig`;
@@ -1127,8 +1128,7 @@ test('canonical publication is no-replace and delegates SSHSIG without copying a
 });
 
 test('publication journal recovers crashes after receipt or signature without replacing valid bytes', (t) => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-owner-retry-')));
-  fs.chmodSync(root, 0o700);
+  const root = secureAuthorityTempRoot('neryth-owner-retry-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const value = publicationBillingValue();
   for (const phase of ['after-receipt', 'after-signature']) {
@@ -1169,8 +1169,7 @@ test('publication journal recovers crashes after receipt or signature without re
 });
 
 test('CLI keeps key material on the owner Mac and SSHSIG uses the exact namespace', (t) => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-owner-key-')));
-  fs.chmodSync(root, 0o700);
+  const root = secureAuthorityTempRoot('neryth-owner-key-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const outputRoot = path.join(root, 'export');
   fs.mkdirSync(outputRoot, { mode: 0o700 });
