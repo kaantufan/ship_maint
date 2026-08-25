@@ -179,7 +179,7 @@ test('publishes once, revalidates idempotently, and rejects a different authorit
   });
 });
 
-test('re-owns every copied runtime artifact to the publication authority', () => {
+test('re-owns every copied runtime artifact and manifest to the publication authority', () => {
   withTemporaryDirectory((directory) => {
     const destination = path.join(directory, 'toolchains', 'v1');
     const bundle = path.join(directory, 'bundle');
@@ -205,9 +205,39 @@ test('re-owns every copied runtime artifact to the publication authority', () =>
     } finally {
       fs.fchownSync = originalFchownSync;
     }
-    assert.equal(ownershipCalls.length, authority.runtime.length);
+    assert.equal(ownershipCalls.length, authority.runtime.length + 5);
     assert.deepEqual(new Set(ownershipCalls.map(({ gid, uid }) => `${uid}:${gid}`)),
       new Set([`${ownerUid}:${ownerGid}`]));
+  });
+});
+
+test('publishes a traversable authority tree under the restrictive installer umask', () => {
+  withTemporaryDirectory((directory) => {
+    const destination = path.join(directory, 'toolchains', 'v1');
+    const bundle = path.join(directory, 'bundle');
+    fs.mkdirSync(bundle, { mode: 0o700 });
+    makeBundle(bundle, destination);
+    const previousUmask = process.umask(0o077);
+    try {
+      toolchain.installBundle({
+        bundleRoot: bundle,
+        destination,
+        expectedUid: ownerUid,
+        publicationGid: ownerGid,
+        publicationUid: ownerUid,
+        otool: systemOnlyOtool,
+        probeVersions: false,
+        verifyCodeSignatures: false,
+      });
+    } finally {
+      process.umask(previousUmask);
+    }
+    for (const directoryPath of [path.dirname(destination), destination,
+      path.join(destination, 'bin'), path.join(destination, 'lib')]) {
+      assert.equal(fs.statSync(directoryPath).mode & 0o777, 0o755, directoryPath);
+    }
+    assert.equal(fs.statSync(path.join(destination, 'recovery-tools.json')).mode & 0o777, 0o444);
+    assert.equal(fs.statSync(path.join(destination, 'bin/gpg')).mode & 0o777, 0o555);
   });
 });
 

@@ -229,10 +229,30 @@ function fsyncDirectory(directory) {
   try { fs.fsyncSync(descriptor); } finally { fs.closeSync(descriptor); }
 }
 
+function setDirectoryAuthority(directory, publicationUid, publicationGid, mode) {
+  const descriptor = fs.openSync(directory, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    const before = fs.fstatSync(descriptor);
+    invariant(before.isDirectory(), `${directory} is not a directory`);
+    fs.fchownSync(descriptor, publicationUid, publicationGid);
+    fs.fchmodSync(descriptor, mode);
+    fs.fsyncSync(descriptor);
+    const after = fs.fstatSync(descriptor);
+    invariant(after.isDirectory() && after.uid === publicationUid
+      && (after.mode & 0o777) === mode, `${directory} authority publication failed`);
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+
 function copyRuntimeTree(sourceRoot, destinationRoot, authority, finalRoot,
   publicationUid, publicationGid) {
-  fs.mkdirSync(path.join(destinationRoot, 'bin'), { mode: 0o755 });
-  fs.mkdirSync(path.join(destinationRoot, 'lib'), { mode: 0o755 });
+  const binDirectory = path.join(destinationRoot, 'bin');
+  const libDirectory = path.join(destinationRoot, 'lib');
+  fs.mkdirSync(binDirectory, { mode: 0o755 });
+  fs.mkdirSync(libDirectory, { mode: 0o755 });
+  setDirectoryAuthority(binDirectory, publicationUid, publicationGid, 0o755);
+  setDirectoryAuthority(libDirectory, publicationUid, publicationGid, 0o755);
   for (const item of authority.runtime) {
     const relative = path.relative(finalRoot, item.path);
     invariant(!relative.startsWith('..') && !path.isAbsolute(relative),
@@ -253,6 +273,8 @@ function copyRuntimeTree(sourceRoot, destinationRoot, authority, finalRoot,
   const descriptor = fs.openSync(manifest, fs.constants.O_WRONLY | fs.constants.O_CREAT
     | fs.constants.O_EXCL, 0o444);
   try {
+    fs.fchownSync(descriptor, publicationUid, publicationGid);
+    fs.fchmodSync(descriptor, 0o444);
     fs.writeFileSync(descriptor, canonicalBytes(authority));
     fs.fsyncSync(descriptor);
   } finally {
@@ -311,7 +333,13 @@ function installBundle(options) {
     });
     return Object.freeze({ installed: false, authoritySha256: authorityBinding.sha256 });
   }
-  fs.mkdirSync(parent, { mode: 0o755, recursive: true });
+  const createdParent = fs.mkdirSync(parent, { mode: 0o755, recursive: true });
+  invariant(createdParent === undefined || path.resolve(createdParent) === parent,
+    'recovery toolchain installation would create an uncommissioned ancestor');
+  if (createdParent !== undefined) {
+    setDirectoryAuthority(parent, publicationUid, publicationGid, 0o755);
+    fsyncDirectory(path.dirname(parent));
+  }
   assertDirectory(parent, { expectedUid: publicationUid, allowedModes: [0o755] });
   const lockPath = path.join(parent, '.v1.install.lock');
   let lockDescriptor;
@@ -326,7 +354,7 @@ function installBundle(options) {
     throw new ToolchainInstallError(`recovery toolchain install lock is unavailable: ${error.message}`);
   }
   const staging = fs.mkdtempSync(path.join(parent, '.v1.installing-'));
-  fs.chmodSync(staging, 0o755);
+  setDirectoryAuthority(staging, publicationUid, publicationGid, 0o755);
   let published = false;
   try {
     copyRuntimeTree(options.bundleRoot, staging, authority, destination,
