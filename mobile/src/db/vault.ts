@@ -143,6 +143,18 @@ async function vaultIdentity(companyId: string, principalId: string): Promise<st
   );
 }
 
+const BOUNDED_BIOMETRIC_VAULT_ERRORS = new Set([
+  'BIOMETRIC_CANCELLED',
+  'BIOMETRIC_TIMEOUT',
+  'BIOMETRIC_LOCKED_OUT',
+  'BIOMETRIC_AUTHENTICATION_FAILED',
+  'BIOMETRIC_KEY_INVALIDATED',
+]);
+
+function isBoundedBiometricVaultError(error: unknown): error is Error {
+  return error instanceof Error && BOUNDED_BIOMETRIC_VAULT_ERRORS.has(error.message);
+}
+
 async function loadVaultKey(input: {
   databaseExists: boolean;
   keyName: string;
@@ -151,7 +163,8 @@ async function loadVaultKey(input: {
   let key: string | null;
   try {
     key = await input.secretStore.get(input.keyName, 'VAULT_KEY');
-  } catch {
+  } catch (error) {
+    if (isBoundedBiometricVaultError(error)) throw error;
     throw new VaultError('KEY_INVALIDATED', 'The device vault key is unavailable');
   }
   if (key === null) {

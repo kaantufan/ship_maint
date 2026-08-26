@@ -407,8 +407,32 @@ describe('SQLCipher vault', () => {
     const store = { get: jest.fn().mockRejectedValue(cause), set: jest.fn(), remove: jest.fn() };
     await expect(openPrincipalVault({
       ...scope, secretStore: store, databaseOpener: { exists: async () => true, open: jest.fn() },
-    })).rejects.toMatchObject({ code: 'KEY_INVALIDATED' });
+    })).rejects.toMatchObject({
+      code: 'KEY_INVALIDATED',
+      message: 'The device vault key is unavailable',
+    });
     expect(store.set).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'BIOMETRIC_CANCELLED',
+    'BIOMETRIC_TIMEOUT',
+    'BIOMETRIC_LOCKED_OUT',
+    'BIOMETRIC_AUTHENTICATION_FAILED',
+    'BIOMETRIC_KEY_INVALIDATED',
+  ])('preserves the bounded biometric result %s across the opaque vault adapter', async (code) => {
+    const cause = new Error(code);
+    const store = { get: jest.fn().mockRejectedValue(cause), set: jest.fn(), remove: jest.fn() };
+    const opener = { exists: jest.fn().mockResolvedValue(true), open: jest.fn() };
+
+    await expect(openOpaquePrincipalVault({
+      slot: '10000000-0000-4000-8000-000000000001',
+      expectedScope: scope,
+      secretStore: store,
+      databaseOpener: opener,
+    })).rejects.toBe(cause);
+    expect(store.set).not.toHaveBeenCalled();
+    expect(opener.open).not.toHaveBeenCalled();
   });
 
   it('does not silently recreate when a key exists but the encrypted DB is missing', async () => {

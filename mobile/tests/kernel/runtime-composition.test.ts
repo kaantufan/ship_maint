@@ -2,6 +2,7 @@ import { MobileApiClient, MobileApiError, MobileTransportError } from '@/api/cli
 import type { CameraCapturedPicture } from 'expo-camera';
 import { VaultError } from '@/db/errors';
 import type { SqlDatabase } from '@/db/types';
+import { openOpaquePrincipalVault } from '@/db/vault';
 import * as evidenceRuntime from '@/evidence';
 import {
   loadCachedAssignedWork,
@@ -2710,6 +2711,38 @@ describe('production mobile runtime cold start', () => {
       'SQLCIPHER_UNAVAILABLE',
     );
     expect(JSON.stringify(consoleError.mock.calls)).not.toContain('native details');
+    consoleError.mockRestore();
+  });
+
+  it('preserves a bounded transient biometric result through the production vault adapter', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]);
+    const cause = new Error('BIOMETRIC_TIMEOUT');
+    const secretStore = {
+      get: jest.fn(async (key: string) => {
+        if (key === `neryth.vault-slot.${slot}`) throw cause;
+        return secrets.get(key) ?? null;
+      }),
+      set: jest.fn(async (key: string, value: string) => { secrets.set(key, value); }),
+      remove: jest.fn(async (key: string) => { secrets.delete(key); }),
+    };
+    const fixture = dependencies({ secrets, secretStore });
+    const databaseOpener = { exists: jest.fn().mockResolvedValue(true), open: jest.fn() };
+    fixture.dependencies.openVault.mockImplementation((input) => openOpaquePrincipalVault({
+      ...input,
+      databaseOpener,
+    }));
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const runtime = new ProductionMobileRuntime(fixture.dependencies);
+    await runtime.start();
+
+    await expect(runtime.unlock()).rejects.toBe(cause);
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'LOCKED', errorCode: 'BIOMETRIC_TIMEOUT' });
+    expect(consoleError).toHaveBeenCalledWith('NERYTH_MOBILE_VAULT_UNLOCK_FAILED', 'BIOMETRIC_TIMEOUT');
+    expect(databaseOpener.open).not.toHaveBeenCalled();
     consoleError.mockRestore();
   });
 
