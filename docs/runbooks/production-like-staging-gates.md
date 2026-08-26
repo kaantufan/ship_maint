@@ -270,7 +270,7 @@ checkout. A different byte requires a new reviewed release and a new literal:
 
 ```text
 NODE_22_13_0_SHA256=5c79f8e198fd2456ea6660aaa6be218f9f44747f2306c7d0f5f97b087b2f2dfc
-HOST_INSTALLER_SHA256=758a8d867d90706d10f892532306d8bc14f1e64fb9427e571fe950e1e26b7c0c
+HOST_INSTALLER_SHA256=8f3a6e4aac0767889e15aebb71b02adc7ce8d867f39fc90fcc99ac822747267e
 ```
 
 On the reviewed macOS host, the bootstrap copy and pre-execution checks are
@@ -282,10 +282,10 @@ candidate_sha='<exact-40-hex-candidate-sha>'
 rollback_sha='<exact-40-hex-production-sha>'
 handoff_manifest='<absolute-source-handoff-manifest>'
 node_source='/Users/kaantufan/.cache/neryth-staging-bootstrap/extracted/node-v22.13.0-darwin-arm64/bin/node'
-installer_source='/Users/kaantufan/Desktop/neryth/neryth-prod-12aug/scripts/staging-gate-host-installer.cjs'
+installer_source='<absolute-path-to-reviewed-exact-SHA-checkout>/scripts/staging-gate-host-installer.cjs'
 bootstrap="/private/var/db/neryth-staging-bootstrap-${candidate_sha}"
 expected_node_sha='5c79f8e198fd2456ea6660aaa6be218f9f44747f2306c7d0f5f97b087b2f2dfc'
-expected_installer_sha='758a8d867d90706d10f892532306d8bc14f1e64fb9427e571fe950e1e26b7c0c'
+expected_installer_sha='8f3a6e4aac0767889e15aebb71b02adc7ce8d867f39fc90fcc99ac822747267e'
 
 test "$(id -u)" -ne 0
 test ! -L "$node_source" && test ! -L "$installer_source"

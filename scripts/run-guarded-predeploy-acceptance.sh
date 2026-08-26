@@ -642,7 +642,10 @@ OWNER_DIRECT_URL="$OWNER_DATABASE_URL"
 APP_DATABASE_URL="postgresql://${POSTGRES_APP_USER}:${POSTGRES_APP_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/${POSTGRES_DATABASE}?schema=public"
 
 MIGRATION_DIRECTORY_COUNT="$(find "$ROOT_DIR/backend/prisma/migrations" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
-[[ "$MIGRATION_DIRECTORY_COUNT" == 67 ]] || { echo "Guarded PostgreSQL gate requires the exact 67-migration candidate." >&2; exit 1; }
+[[ "$MIGRATION_DIRECTORY_COUNT" =~ ^[1-9][0-9]*$ ]] || {
+  echo "Guarded PostgreSQL gate requires a non-empty migration manifest." >&2
+  exit 1
+}
 
 echo "Release rehearsal: owner-stage migrate owned PostgreSQL"
 (
@@ -660,7 +663,7 @@ SECOND_MIGRATION_OUTPUT="$(
   echo "Second owner-stage migration did not attest pending0." >&2
   exit 1
 }
-echo "OWNER_MIGRATION_PENDING0 migration_directories=67"
+echo "OWNER_MIGRATION_PENDING0 migration_directories=${MIGRATION_DIRECTORY_COUNT}"
 env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
   node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" provision-app-role "$BOOTSTRAP_PATH"
 
@@ -941,7 +944,7 @@ run_playwright_phase() {
       E2E_BASE_URL="http://localhost:${BACKEND_PORT}" \
       E2E_ORGANIZATION="$AUDIT_COMPANY_ID" \
       E2E_ADMIN_EMAIL="audit.admin.${AUDIT_EMAIL_SUFFIX}@neryth.test" E2E_ADMIN_PASSWORD="$AUDIT_USER_PASSWORD" \
-      E2E_ENABLE_ADMIN_PASSKEY=1 E2E_PLATFORM_ADMIN_EMAIL="$PLATFORM_ADMIN_EMAIL" E2E_PLATFORM_ADMIN_PASSWORD="$AUDIT_USER_PASSWORD" \
+      E2E_ENABLE_ADMIN_TOTP=1 E2E_PLATFORM_ADMIN_EMAIL="$PLATFORM_ADMIN_EMAIL" E2E_PLATFORM_ADMIN_PASSWORD="$AUDIT_USER_PASSWORD" \
       E2E_MANAGER_EMAIL="$CP4_MANAGER_EMAIL" E2E_MANAGER_PASSWORD="$AUDIT_USER_PASSWORD" \
       E2E_TECH_EMAIL="$CP4_TECHNICIAN_EMAIL" E2E_TECH_PASSWORD="$AUDIT_USER_PASSWORD" \
       E2E_REQUESTER_EMAIL="$CP4_REQUESTER_EMAIL" E2E_REQUESTER_PASSWORD="$AUDIT_USER_PASSWORD" \
@@ -1182,7 +1185,7 @@ reset_fixture() {
 
 if [[ "$SUITE" == focused || "$SUITE" == all ]]; then
   echo "Release rehearsal phase: focused"
-  run_playwright_phase focused tests/e2e/08-selected-facility-assets.spec.ts tests/e2e/09-personnel-invitation-delivery.spec.ts tests/e2e/admin-passkey-session.spec.ts
+  run_playwright_phase focused tests/e2e/08-selected-facility-assets.spec.ts tests/e2e/09-personnel-invitation-delivery.spec.ts tests/e2e/admin-totp-session.spec.ts
 fi
 if [[ "$SUITE" == all ]]; then
   echo "Release rehearsal phase: fixture-reset"

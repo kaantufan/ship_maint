@@ -241,6 +241,12 @@ function createService(
             scanner: { scan: vi.fn(async () => 'CLEAN' as const) },
             now: () => clock,
             allowedUploadHosts: [' UPLOADS.NERYTH.TEST. ', '', '127.0.0.1', 'localhost'],
+            storageQuotaCheck: vi.fn(async () => ({
+                allowed: true,
+                currentBytes: 0n,
+                requestedBytes: 128n,
+                maxBytes: 250n * 1024n * 1024n,
+            })),
             ...overrides,
         }),
         provider,

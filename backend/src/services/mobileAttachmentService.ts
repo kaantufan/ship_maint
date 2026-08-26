@@ -19,6 +19,7 @@ import {
     assertSupportedMobileProtocol,
 } from './mobileSyncProtocol';
 import { createMobileAttachmentRuntime } from './mobileAttachmentRuntime';
+import { lockAndCheckTenantStorageQuota } from './tenantQuotaService';
 
 type RequestContext = { ipAddress: string; requestId?: string };
 
@@ -84,6 +85,9 @@ type MobileAttachmentFacility = { id: string; sector: unknown; slaEnabled: boole
 export interface MobileAttachmentStore {
     $queryRaw?(query: Prisma.Sql): Promise<unknown>;
     $executeRaw?(query: Prisma.Sql): Promise<number>;
+    company?: { findUnique(args: unknown): Promise<unknown> };
+    document?: { aggregate(args: unknown): Promise<unknown> };
+    photo?: { aggregate(args: unknown): Promise<unknown> };
     mobileAttachmentUpload: {
         findFirst(args: Prisma.MobileAttachmentUploadFindFirstArgs): Promise<MobileAttachmentUpload | null>;
         findMany(args: Prisma.MobileAttachmentUploadFindManyArgs): Promise<MobileAttachmentUpload[]>;
@@ -312,6 +316,7 @@ export function createMobileAttachmentService(dependencies: {
     providerCallTimeoutMs?: number;
     providerPipelineTimeoutMs?: number;
     scannerCallTimeoutMs?: number;
+    storageQuotaCheck?: typeof lockAndCheckTenantStorageQuota;
 }) {
     const now = dependencies.now ?? (() => new Date());
     const maximumFileBytes = dependencies.maximumFileBytes ?? 25 * 1024 * 1024;
@@ -821,6 +826,20 @@ export function createMobileAttachmentService(dependencies: {
             const used = BigInt(quota._sum.byteSize?.toString?.() ?? '0');
             if (used + BigInt(request.byteSize) > BigInt(facilityQuotaBytes)) {
                 throw new MobileApiError(413, 'MOBILE_ATTACHMENT_QUOTA_EXCEEDED', 'Facility attachment quota would be exceeded');
+            }
+            const subscriptionQuota = await (
+                dependencies.storageQuotaCheck ?? lockAndCheckTenantStorageQuota
+            )(
+                tx,
+                auth.user.companyId,
+                BigInt(request.byteSize),
+            );
+            if (!subscriptionQuota.allowed) {
+                throw new MobileApiError(
+                    413,
+                    'MOBILE_ATTACHMENT_SUBSCRIPTION_STORAGE_LIMIT',
+                    'Subscription storage allowance would be exceeded',
+                );
             }
             const row = await tx.mobileAttachmentUpload.create({
                 data: {
@@ -1772,13 +1791,22 @@ export function createMobileAttachmentService(dependencies: {
         return { attachmentId, state: 'REJECTED', storageDeleted: true };
     }
 
-    return { init, complete, cancel, cleanupExpired };
+    return {
+        init,
+        complete,
+        cancel,
+        cleanupExpired,
+        isProviderAvailable: hasUsableProvider,
+    };
 }
 
 const mobileAttachmentRuntime = createMobileAttachmentRuntime();
 
-function mobileAttachmentStore(tx: MobileAttachmentStore): MobileAttachmentStore {
-    return tx;
+function mobileAttachmentStore(tx: unknown): MobileAttachmentStore {
+    // The tenant Prisma transaction owns the full delegate surface. The mobile
+    // workflow intentionally exposes a smaller structural contract, while the
+    // injected commercial quota guard reuses company/document/photo delegates.
+    return tx as MobileAttachmentStore;
 }
 
 function mobileAttachmentTenantDb(companyId: string): MobileAttachmentDataClient {

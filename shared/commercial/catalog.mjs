@@ -1,0 +1,111 @@
+export const PAID_CHECKOUT_ENABLED = false;
+
+function freezeOffer(offer) {
+  Object.freeze(offer.entitlements);
+  Object.freeze(offer.extraUsers);
+  Object.freeze(offer.publicClaims);
+  return Object.freeze(offer);
+}
+
+export const COMMERCIAL_OFFERS = Object.freeze([
+  freezeOffer({
+    id: 'evaluation',
+    publicName: 'Free Evaluation',
+    internalPlanCode: 'evaluation',
+    billingMetric: 'active_facility',
+    durationDays: 30,
+    cardRequired: false,
+    autoRenews: false,
+    salesAssisted: false,
+    pricingAvailability: 'announced_later',
+    price: null,
+    entitlements: { operationalUsersPerActiveFacility: 2, activeFacilities: 1, protectedStorageMiB: 250, aiAssistsPerRollingMonth: 25 },
+    extraUsers: { maximum: 0, publicPrice: null },
+    publicClaims: [
+      '30-day evaluation with no card and no automatic renewal.',
+      'An email-verified request awaits administrator approval before activation.',
+    ],
+    paidCheckoutEnabled: PAID_CHECKOUT_ENABLED,
+    checkoutUrl: null,
+  }),
+  freezeOffer({
+    id: 'starter',
+    publicName: 'Starter',
+    internalPlanCode: 'basic',
+    billingMetric: 'active_facility',
+    durationDays: null,
+    cardRequired: true,
+    autoRenews: false,
+    salesAssisted: false,
+    pricingAvailability: 'announced_later',
+    price: null,
+    entitlements: { operationalUsersPerActiveFacility: 2, activeFacilities: 1, protectedStorageMiB: 250, aiAssistsPerRollingMonth: 100 },
+    extraUsers: { maximum: 2, publicPrice: null },
+    publicClaims: [
+      'All paid tiers include the same product modules and differ by limits, onboarding, and contracted support.',
+      'Paid subscriptions are not active yet and checkout remains disabled.',
+    ],
+    paidCheckoutEnabled: PAID_CHECKOUT_ENABLED,
+    checkoutUrl: null,
+  }),
+  freezeOffer({
+    id: 'team',
+    publicName: 'Team',
+    internalPlanCode: 'team',
+    billingMetric: 'active_facility',
+    durationDays: null,
+    cardRequired: true,
+    autoRenews: false,
+    salesAssisted: false,
+    pricingAvailability: 'announced_later',
+    price: null,
+    entitlements: { operationalUsersPerActiveFacility: 6, activeFacilities: 2, protectedStorageMiB: 1024, aiAssistsPerRollingMonth: 500 },
+    extraUsers: { maximum: 4, publicPrice: null },
+    publicClaims: [
+      'All paid tiers include the same product modules and differ by limits, onboarding, and contracted support.',
+      'Paid subscriptions are not active yet and checkout remains disabled.',
+    ],
+    paidCheckoutEnabled: PAID_CHECKOUT_ENABLED,
+    checkoutUrl: null,
+  }),
+  freezeOffer({
+    id: 'pro',
+    publicName: 'Pro',
+    internalPlanCode: 'pro',
+    billingMetric: 'active_facility',
+    durationDays: null,
+    cardRequired: true,
+    autoRenews: false,
+    salesAssisted: false,
+    pricingAvailability: 'announced_later',
+    price: null,
+    entitlements: { operationalUsersPerActiveFacility: 11, activeFacilities: 3, protectedStorageMiB: 5120, aiAssistsPerRollingMonth: 1500 },
+    extraUsers: { maximum: 4, publicPrice: null },
+    publicClaims: [
+      'All paid tiers include the same product modules and differ by limits, onboarding, and contracted support.',
+      'Paid subscriptions are not active yet and checkout remains disabled.',
+    ],
+    paidCheckoutEnabled: PAID_CHECKOUT_ENABLED,
+    checkoutUrl: null,
+  }),
+  freezeOffer({
+    id: 'enterprise',
+    publicName: 'Enterprise',
+    internalPlanCode: 'enterprise',
+    billingMetric: 'active_facility',
+    durationDays: null,
+    cardRequired: true,
+    autoRenews: false,
+    salesAssisted: true,
+    pricingAvailability: 'announced_later',
+    price: null,
+    entitlements: { operationalUsersPerActiveFacility: 'contract', activeFacilities: 'contract', protectedStorageMiB: 'contract', aiAssistsPerRollingMonth: 'contract' },
+    extraUsers: { maximum: 'contract', publicPrice: null },
+    publicClaims: [
+      'Enterprise scope, onboarding, support, and limits are set by contract.',
+      'Paid subscriptions are not active yet and checkout remains disabled.',
+    ],
+    paidCheckoutEnabled: PAID_CHECKOUT_ENABLED,
+    checkoutUrl: null,
+  }),
+]);

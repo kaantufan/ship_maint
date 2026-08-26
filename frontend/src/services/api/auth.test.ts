@@ -80,10 +80,16 @@ describe('auth API login routing', () => {
         const registration = {
             companyName: 'Fleet Co', subdomain: 'fleet', name: 'Captain',
             email: 'captain@example.com', password: 'strong-password',
+            turnstileToken: 'turnstile-token',
+            acceptedTerms: true as const,
+            termsVersion: '2026-08-24' as const,
+            acceptedPrivacy: true as const,
+            privacyVersion: '2026-08-24' as const,
+            marketingConsent: false,
         };
 
         await expect(authAPI.register(registration)).resolves.toEqual({ success: true });
-        await expect(authAPI.refresh('refresh-token')).resolves.toEqual({ success: true });
+        await expect(authAPI.refresh()).resolves.toEqual({ success: true });
         await expect(authAPI.logoutAll()).resolves.toEqual({ success: true });
         await expect(authAPI.me()).resolves.toEqual({ success: true });
         await expect(authAPI.getMyMaintenance({ page: 2, active: true })).resolves.toEqual({ success: true });
@@ -98,7 +104,7 @@ describe('auth API login routing', () => {
         await expect(authAPI.resetPassword('reset-token', 'new-password')).resolves.toEqual({ success: true });
 
         expect(mockApi.post).toHaveBeenCalledWith('/register', registration, { skipOnlineGuard: true });
-        expect(mockApi.post).toHaveBeenCalledWith('/auth/refresh', { refreshToken: 'refresh-token' });
+        expect(mockApi.post).toHaveBeenCalledWith('/auth/refresh', {});
         expect(mockApi.post).toHaveBeenCalledWith('/auth/logout-all');
         expect(mockApi.get).toHaveBeenCalledWith('/auth/me');
         expect(mockApi.get).toHaveBeenCalledWith('/auth/my-maintenance', {
@@ -123,10 +129,10 @@ describe('auth API login routing', () => {
         });
     });
 
-    it('treats logout as best effort whether the server succeeds or fails', async () => {
+    it('propagates an unconfirmed logout so the UI cannot claim the session ended', async () => {
         await expect(authAPI.logout()).resolves.toBeUndefined();
         mockApi.post.mockRejectedValueOnce(new Error('offline'));
-        await expect(authAPI.logout()).resolves.toBeUndefined();
+        await expect(authAPI.logout()).rejects.toThrow('offline');
         expect(mockApi.post).toHaveBeenCalledWith('/auth/logout');
     });
 });

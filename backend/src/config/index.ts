@@ -6,6 +6,7 @@ import { validateSendGridStartup } from './sendgrid';
 import { loadStorageStartupConfig, validateStorageStartup } from './storage';
 import { validateProductionSecretIsolation } from './secretIsolation';
 import { resolveCutoverControlPlaneCommissioning, resolveCutoverWriteMode } from './cutover';
+import { validateSelfRegistrationEnvironment } from './selfRegistration';
 
 const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024;
 const BYTES_PER_MEBIBYTE = 1024 * 1024;
@@ -191,6 +192,7 @@ export function validateConfig(): void {
 
     validateAIQueueConfigEnvironment(process.env);
     validateSendGridStartup(process.env);
+    validateSelfRegistrationEnvironment(process.env);
 
     if (config.nodeEnv === 'production' && config.emailDeliveryWebhook.enabled) {
         throw new Error('EMAIL_DELIVERY_WEBHOOK_ENABLED is forbidden in production; use the native signed SendGrid webhook.');

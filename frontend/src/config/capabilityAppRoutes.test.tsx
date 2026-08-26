@@ -35,6 +35,11 @@ const networkState = vi.hoisted(() => ({
     initialize: vi.fn(),
 }));
 
+const sessionState = vi.hoisted(() => ({
+    bootstrapSessionFromCookies: vi.fn(),
+    refreshAndHydrateSession: vi.fn(),
+}));
+
 vi.mock('../components/Layout', async () => {
     const { Outlet } = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
     return { default: () => React.createElement(Outlet) };
@@ -53,6 +58,11 @@ vi.mock('../store/networkStore', () => ({
         () => networkState,
         { getState: () => networkState },
     ),
+}));
+
+vi.mock('../services/sessionRefresh', () => ({
+    bootstrapSessionFromCookies: sessionState.bootstrapSessionFromCookies,
+    refreshAndHydrateSession: sessionState.refreshAndHydrateSession,
 }));
 
 vi.mock('react-i18next', () => {
@@ -213,6 +223,9 @@ function setDeniedPrincipal() {
 }
 
 beforeEach(() => {
+    sessionState.bootstrapSessionFromCookies.mockReset();
+    sessionState.bootstrapSessionFromCookies.mockRejectedValue(new Error('no server session'));
+    sessionState.refreshAndHydrateSession.mockReset();
     setDeniedPrincipal();
 });
 
@@ -228,6 +241,7 @@ describe('App route-tree capability fidelity', () => {
         render(<App />);
 
         expect(await screen.findByTestId('login-page')).toBeInTheDocument();
+        expect(sessionState.bootstrapSessionFromCookies).toHaveBeenCalledTimes(1);
     });
 
     it('keeps public login/register and unknown routes on their explicit surfaces', async () => {

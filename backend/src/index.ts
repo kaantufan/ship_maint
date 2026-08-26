@@ -4,6 +4,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
+import { registrationEmailLimiter, registrationIpLimiter } from './middleware/registrationRateLimit';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
@@ -181,7 +182,8 @@ const releaseGeneralRateLimitMax = (
 ) ? 10_000 : 500;
 
 const isDedicatedAuthRateLimitPath = (requestUrl: string): boolean =>
-    /^\/api(?:\/v1)?\/auth\/(?:login|select-workspace|admin\/login|forgot-password|reset-password|refresh|admin\/2fa(?:\/|$)|verify-email|set-password)(?:\/|\?|$)/.test(requestUrl);
+    /^\/api(?:\/v1)?\/auth\/(?:login|select-workspace|admin\/login|forgot-password|reset-password|refresh|admin\/2fa(?:\/|$)|verify-email|set-password)(?:\/|\?|$)/.test(requestUrl)
+    || /^\/api(?:\/v1)?\/register(?:\/|\?|$)/.test(requestUrl);
 
 const generalLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
@@ -426,13 +428,18 @@ app.use('/api/auth/reset-password', resetPasswordLimiter);
 app.use('/api/v1/auth/reset-password', resetPasswordLimiter);
 app.use('/api/auth/refresh', refreshLimiter);
 app.use('/api/v1/auth/refresh', refreshLimiter);
-// run-3 #4/#12 — brute-force protection for admin TOTP 2FA and email-verify / set-password
-app.use('/api/auth/admin/2fa', authLimiter);
-app.use('/api/v1/auth/admin/2fa', authLimiter);
+// Brute-force protection for admin authenticator/recovery verification and
+// email-verify / set-password. Both public API aliases share the same limiter.
+app.use('/api/auth/admin/totp', authLimiter);
+app.use('/api/v1/auth/admin/totp', authLimiter);
+app.use('/api/auth/admin/recovery-codes', authLimiter);
+app.use('/api/v1/auth/admin/recovery-codes', authLimiter);
 app.use('/api/auth/verify-email', verifyEmailLimiter);
 app.use('/api/v1/auth/verify-email', verifyEmailLimiter);
 app.use('/api/auth/set-password', setPasswordLimiter);
 app.use('/api/v1/auth/set-password', setPasswordLimiter);
+app.use('/api/register', registrationIpLimiter, registrationEmailLimiter);
+app.use('/api/v1/register', registrationIpLimiter, registrationEmailLimiter);
 
 // CSRF token endpoint — frontend pings this to get/refresh the cookie.
 // csrfTokenSetter middleware (above) already sets the cookie on every request,
@@ -622,6 +629,10 @@ const startServer = async () => {
 
         // Check Redis availability before initializing BullMQ
         const redisOk = await checkRedisAvailability();
+        // Revocation authority owns its reconnect lifecycle and must be created
+        // even when Redis is unavailable during this one-time startup probe.
+        // Authentication/readiness remain fail-closed until it becomes ready.
+        await initCacheInvalidator();
         if (redisOk) {
             initializeRedisConnection();
             if (writesEnabled) {
@@ -632,13 +643,9 @@ const startServer = async () => {
                     logger.info('BullMQ job consumers delegated to the dedicated worker service');
                 }
             }
-            // R3 hardening (V7.2): initialize Redis pub/sub for cross-instance
-            // user-cache invalidation. Failure is non-fatal — falls back to local
-            // invalidation with 10-second TTL.
-            await initCacheInvalidator();
             logger.info('Redis + BullMQ queues + cache invalidator initialized');
         } else {
-            logger.warn('Redis is not running — async job processing (email, PDF, predictions, documents) is disabled. Core API will still function normally.');
+            logger.warn('Redis is not running — async jobs are disabled and authenticated request readiness is degraded until revocation authority recovers.');
         }
 
         // Defer maintenance checks — run 30 seconds after startup so the server

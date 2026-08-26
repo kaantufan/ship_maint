@@ -2,9 +2,13 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GATEWAY_ROUTES, ROUTES, SITE_ORIGIN, SOCIAL_IMAGE_ALTS, V61_PAGES } from './config.mjs';
+import { approvedDocuments, approvedLegalRoutes } from './claims-check.mjs';
+import { LEGAL_DOCUMENTS } from './content/claims.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const defaultRoot = path.join(repoRoot, 'landing_page');
+const APPROVED_LEGAL_DOCUMENTS = Object.freeze(approvedDocuments(LEGAL_DOCUMENTS));
+const PUBLIC_ROUTES = Object.freeze([...ROUTES, ...approvedLegalRoutes(APPROVED_LEGAL_DOCUMENTS)]);
 
 function fail(message) {
   throw new Error(`Landing SEO check failed: ${message}`);
@@ -62,16 +66,21 @@ async function assertLocalLinks({ rootDir, body, pagePath, routePaths }) {
 }
 
 export async function checkSeo(rootDir = defaultRoot) {
-  const routePaths = new Set(ROUTES.flatMap((route) => [route.tr, route.en]));
+  const routePaths = new Set(PUBLIC_ROUTES.flatMap((route) => [route.tr, route.en]));
   const titles = new Map();
   const descriptions = new Map();
   let pages = 0;
 
-  for (const route of ROUTES) {
+  for (const route of PUBLIC_ROUTES) {
     for (const locale of ['tr', 'en']) {
       const pagePath = route[locale];
       const body = await readFile(path.join(rootDir, outputPath(pagePath)), 'utf8');
-      const expected = V61_PAGES[route.id].metadata[locale];
+      const legalDocument = APPROVED_LEGAL_DOCUMENTS.find((document) => document.id === route.id && document.locale === locale);
+      const expected = V61_PAGES[route.id]?.metadata[locale] ?? (legalDocument && {
+        title: `${legalDocument.title} | Neryth`,
+        description: legalDocument.description,
+      });
+      if (!expected) fail(`${pagePath} has no approved metadata source`);
       if (!new RegExp(`<html lang="${locale}" data-lang="${locale}">`).test(body)) fail(`${pagePath} locale shell is incorrect`);
       const title = decodeHtml(one(body, /<title>([^<]+)<\/title>/gi, `${pagePath} title`));
       const description = decodeHtml(meta(body, 'name', 'description'));

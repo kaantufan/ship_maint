@@ -38,6 +38,7 @@ import {
     STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS,
     writeReservedStorageUpload,
 } from '../services/storageDeletionOutboxService';
+import { lockTenantQuotaBoundary } from '../services/tenantQuotaService';
 
 const router = Router();
 const storageService = getStorageService();
@@ -58,6 +59,10 @@ const DOCUMENT_DECLARATIONS: Readonly<Record<string, readonly string[]>> = {
 
 class DocumentUploadValidationError extends Error {
     readonly code = 'INVALID_DOCUMENT_CONTENT';
+}
+
+class DocumentStorageQuotaError extends Error {
+    readonly code = 'SUBSCRIPTION_STORAGE_LIMIT_REACHED';
 }
 
 function hasDocumentMagic(extension: string, buffer: Buffer): boolean {
@@ -103,6 +108,21 @@ function sendDocumentUploadValidationError(res: Response, error: unknown): boole
         error: {
             code: error.code,
             message: error.message,
+        },
+    });
+    return true;
+}
+
+function sendDocumentStorageQuotaError(res: Response, error: unknown): boolean {
+    const quotaCode = error && typeof error === 'object' && 'code' in error
+        ? String(error.code)
+        : null;
+    if (!(error instanceof DocumentStorageQuotaError)
+        && quotaCode !== 'SUBSCRIPTION_STORAGE_LIMIT_REACHED') return false;
+    res.status(413).json({
+        error: {
+            code: quotaCode,
+            message: 'The subscription storage allowance would be exceeded.',
         },
     });
     return true;
@@ -265,7 +285,7 @@ router.post(
             const [uploadReservation] = await reserveStorageUploadsForWrite(
                 db,
                 user.companyId,
-                [{ category: 'documents', filename: file.originalname }],
+                [{ category: 'documents', filename: file.originalname, byteSize: file.size }],
             );
             await writeReservedStorageUpload(
                 uploadReservation,
@@ -276,6 +296,7 @@ router.post(
 
             const document = await db.$transaction(async (tx: any) => {
                 await enforceStorageReferenceWriteDeadline(tx);
+                await lockTenantQuotaBoundary(tx, user.companyId);
                 const lockedRows = await tx.$queryRaw(Prisma.sql`
                     SELECT "id"
                     FROM "maintenance_records"
@@ -331,6 +352,7 @@ router.post(
             res.status(201).json({ success: true, data: toDocumentUploadResponse(responseDocument) });
         } catch (error) {
             if (sendDocumentUploadValidationError(res, error)) return;
+            if (sendDocumentStorageQuotaError(res, error)) return;
             if (sendDocumentScopeError(res, error, 'Failed to authorize document upload')) return;
             logger.error('Upload error', { error, userId: req.user?.id, path: req.path, method: req.method });
             res.status(500).json({ success: false, error: 'Failed to upload file' });
@@ -365,7 +387,7 @@ router.post(
             const [uploadReservation] = await reserveStorageUploadsForWrite(
                 db,
                 user.companyId,
-                [{ category: 'documents', filename: file.originalname }],
+                [{ category: 'documents', filename: file.originalname, byteSize: file.size }],
             );
             await writeReservedStorageUpload(
                 uploadReservation,
@@ -376,6 +398,7 @@ router.post(
 
             const document = await db.$transaction(async (tx: any) => {
                 await enforceStorageReferenceWriteDeadline(tx);
+                await lockTenantQuotaBoundary(tx, user.companyId);
                 const lockedRows = await tx.$queryRaw(Prisma.sql`
                     SELECT "id"
                     FROM "work_orders"
@@ -424,6 +447,7 @@ router.post(
             res.status(201).json({ success: true, data: toDocumentUploadResponse(responseDocument) });
         } catch (error) {
             if (sendDocumentUploadValidationError(res, error)) return;
+            if (sendDocumentStorageQuotaError(res, error)) return;
             if (sendDocumentScopeError(res, error, 'Failed to authorize document upload')) return;
             logger.error('Upload error', { error, userId: req.user?.id, path: req.path, method: req.method });
             res.status(500).json({ success: false, error: 'Failed to upload file' });
@@ -613,6 +637,7 @@ router.delete('/:id', authenticate, requireRole('TECHNICIAN'), async (req: Reque
         const db = getTenantPrisma(user.companyId);
 
         const deletion = await db.$transaction(async (tx) => {
+            await lockTenantQuotaBoundary(tx, user.companyId);
             const locked = await tx.$queryRaw(Prisma.sql`
                 SELECT "id", "maintenanceRecordId", "workOrderId"
                 FROM "documents"
@@ -717,6 +742,7 @@ router.delete('/:id', authenticate, requireRole('TECHNICIAN'), async (req: Reque
                 tx,
                 user.companyId,
                 document.filePath,
+                { byteSize: document.fileSize ?? null },
             );
             await tx.document.delete({ where: { id } });
             return queued;

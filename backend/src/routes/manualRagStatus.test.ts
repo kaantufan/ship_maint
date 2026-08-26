@@ -50,6 +50,9 @@ vi.mock('../services/storageDeletionOutboxService', () => ({
     queueStorageDeletion: mocks.queueStorageDeletion,
     processStorageDeletion: mocks.processStorageDeletion,
 }));
+vi.mock('../services/tenantQuotaService', () => ({
+    lockTenantQuotaBoundary: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock('../services/documentMalwareScanService', () => ({
     initialDocumentMalwareScanData: (_bytes: Buffer, scanFacilityId: string | null) => ({
         contentSha256: 'a'.repeat(64), scanFacilityId, malwareScanStatus: 'NOT_SCANNED',
@@ -623,6 +626,7 @@ describe('manual RAG durable status routes', () => {
             tx,
             'company-1',
             'company-1/manuals/engine.pdf',
+            { byteSize: null },
         );
         expect(mocks.processStorageDeletion).toHaveBeenCalledWith(
             db,

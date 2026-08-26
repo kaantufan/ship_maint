@@ -11,6 +11,7 @@ import {
     SquaresFour,
     ShieldCheck,
     UsersThree,
+    UserPlus,
     X,
 } from '@phosphor-icons/react';
 import { useAdminStore } from '../../store/adminStore';
@@ -76,7 +77,7 @@ export default function AdminLayout() {
                     // A fresh login already has a short-lived access token in
                     // memory. Validate that token directly before attempting a
                     // refresh; this avoids a refresh-cookie race immediately
-                    // after the password/passkey bootstrap redirects here.
+                    // after the password/authenticator bootstrap redirects here.
                     me = await adminAuthAPI.me();
                 } else if (typeof adminAuthAPI.refreshSession === 'function') {
                     const refreshed = await adminAuthAPI.refreshSession();
@@ -92,7 +93,7 @@ export default function AdminLayout() {
                     adminUser: me.user ?? me,
                     adminAuthLevel: me.authLevel ?? null,
                     adminSessionId: me.sessionId ?? null,
-                    isRecoveryRestricted: me.authLevel === 'RECOVERY',
+                    isRecoveryRestricted: me.authLevel === 'RECOVERY' || me.authLevel === 'PASSWORD',
                 });
             } catch {
                 if (!cancelled) {
@@ -166,6 +167,7 @@ export default function AdminLayout() {
             { to: '/admin/users', label: t('admin.nav.godUsers'), icon: UsersThree },
         ];
         const tenants: NavItem[] = [
+            { to: '/admin/registrations', label: t('admin.nav.registrations'), icon: UserPlus },
             { to: '/admin/tenants', label: t('admin.nav.tenants'), icon: List },
         ];
         const groups = isRecoveryRestricted

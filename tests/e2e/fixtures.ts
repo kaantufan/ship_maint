@@ -264,6 +264,26 @@ async function readPersistedAuthenticatedPrincipal(
     return persistedAuth;
 }
 
+async function refreshCachedSessionSnapshot(
+    page: Page,
+    user: TestUser,
+    session: AuthenticatedSession,
+): Promise<void> {
+    try {
+        const persistedAuth = await readPersistedAuthenticatedPrincipal(page, session.principal);
+        cachedSessions.set(user.email, {
+            cookies: await page.context().cookies(),
+            persistedAuth,
+            principal: session.principal,
+            accessToken: session.accessToken,
+        });
+    } catch {
+        // A test may intentionally terminate or invalidate the session. Never
+        // carry its pre-test cookie snapshot into the next browser context.
+        cachedSessions.delete(user.email);
+    }
+}
+
 export async function prepareLoginPage(page: Page): Promise<void> {
     await installGuardedReleaseTurnstile(page);
     await page.goto('/login');
@@ -322,10 +342,19 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
             greetingKey: postLoginGreetingStorageKey(cached.principal),
         });
         // Cached sessions already have an authenticated principal snapshot.
-        // Do not spend the whole test budget waiting for unrelated late asset
-        // load events; route-level helpers assert their own durable UI state.
+        // The persisted snapshot deliberately excludes the access token, so a
+        // full navigation must finish its cookie rotation and /auth/me
+        // hydration before a caller starts another navigation. Otherwise the
+        // second navigation can abort the winning refresh response after the
+        // server rotated the cookie and strand the next route on its loader.
+        const meResponse = page.waitForResponse((response) => (
+            response.url().includes('/api/auth/me')
+            && response.request().method() === 'GET'
+        ));
         await page.goto('/dashboard', { waitUntil: 'domcontentloaded', timeout: 10_000 });
+        expect((await meResponse).ok()).toBe(true);
         await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
+        await expect(page.getByTestId('facility-switcher-trigger')).toBeVisible({ timeout: 10_000 });
         await suppressPostLoginGreeting(page, cached.principal);
         return { principal: cached.principal, accessToken: cached.accessToken };
     }
@@ -412,8 +441,12 @@ export async function selectAuditFacility(page: Page, sector: string): Promise<s
 
 export const test = base.extend<{ loggedInAdmin: Page; guardedLoggedInAdmin: Page }>({
     loggedInAdmin: async ({ page }, use) => {
-        await login(page, TEST_USERS.admin);
-        await use(page);
+        const session = await login(page, TEST_USERS.admin);
+        try {
+            await use(page);
+        } finally {
+            await refreshCachedSessionSnapshot(page, TEST_USERS.admin, session);
+        }
     },
     guardedLoggedInAdmin: async ({ page }, use) => {
         // This request is deliberately the first browser-runtime operation:
@@ -426,6 +459,7 @@ export const test = base.extend<{ loggedInAdmin: Page; guardedLoggedInAdmin: Pag
         try {
             await use(page);
         } finally {
+            await refreshCachedSessionSnapshot(page, TEST_USERS.admin, { principal, accessToken });
             guardedPageAccessTokens.delete(page);
         }
     },

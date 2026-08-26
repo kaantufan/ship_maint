@@ -15,6 +15,7 @@ if (!source) {
 
 const validator = join(root, 'scripts/mobile-security/validate-sbom.mjs');
 const generator = join(root, 'scripts/mobile-security/generate-sbom.sh');
+const normalizer = join(root, 'scripts/mobile-security/normalize-sbom.mjs');
 const temporary = mkdtempSync(join(tmpdir(), 'neryth-sbom-test-'));
 const validPath = join(temporary, 'valid.cdx.json');
 copyFileSync(resolve(source), validPath);
@@ -28,9 +29,75 @@ function expectRejected(name, document, pattern) {
   assert.match(result.stderr, pattern);
 }
 
+function normalize(name, document) {
+  const path = join(temporary, `${name}.raw.cdx.json`);
+  writeFileSync(path, `${JSON.stringify(document)}\n`, { mode: 0o600 });
+  const result = spawnSync('node', [normalizer, path], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  return JSON.parse(result.stdout);
+}
+
 try {
   const valid = spawnSync('node', [validator, validPath], { cwd: root, encoding: 'utf8' });
   assert.equal(valid.status, 0, valid.stderr || valid.stdout);
+
+  const lock = JSON.parse(readFileSync(join(root, 'mobile/package-lock.json'), 'utf8'));
+  const alias = Object.entries(lock.packages).find(([path, value]) => (
+    path.startsWith('node_modules/')
+    && typeof value?.name === 'string'
+    && typeof value?.version === 'string'
+    && path.slice('node_modules/'.length) !== value.name
+    && original.components.some((component) => component['bom-ref'] === `${value.name}@${value.version}`)
+  ));
+  assert.ok(alias, 'fixture must contain a lockfile alias for duplicate normalization');
+  const [aliasPath, aliasValue] = alias;
+  const aliasReference = `${aliasValue.name}@${aliasValue.version}`;
+  const aliasComponent = original.components.find((component) => component['bom-ref'] === aliasReference);
+  const dependencyToSplit = original.dependencies.find((entry) => entry.dependsOn.length > 0);
+  assert.ok(dependencyToSplit, 'fixture must contain a dependency edge for duplicate normalization');
+  const lastTarget = dependencyToSplit.dependsOn.at(-1);
+  const duplicated = normalize('duplicate-lock-paths', {
+    ...original,
+    components: [...original.components, { ...aliasComponent, name: aliasPath.slice('node_modules/'.length), scope: 'optional' }],
+    dependencies: [
+      ...original.dependencies.filter((entry) => entry.ref !== dependencyToSplit.ref),
+      { ...dependencyToSplit, dependsOn: dependencyToSplit.dependsOn.slice(0, -1) },
+      { ref: dependencyToSplit.ref, dependsOn: [lastTarget] },
+      { ref: aliasReference, dependsOn: [] },
+    ],
+  });
+  assert.equal(new Set(duplicated.components.map((component) => component['bom-ref'])).size, duplicated.components.length);
+  assert.equal(new Set(duplicated.dependencies.map((entry) => entry.ref)).size, duplicated.dependencies.length);
+  assert.equal(duplicated.components.find((component) => component['bom-ref'] === aliasReference)?.name, aliasValue.name);
+  const normalizedPath = join(temporary, 'duplicate-lock-paths.normalized.cdx.json');
+  writeFileSync(normalizedPath, `${JSON.stringify(duplicated)}\n`, { mode: 0o600 });
+  const normalizedValidation = spawnSync('node', [validator, normalizedPath], { cwd: root, encoding: 'utf8' });
+  assert.equal(normalizedValidation.status, 0, normalizedValidation.stderr || normalizedValidation.stdout);
+
+  const conflictingAliasPath = join(temporary, 'conflicting-alias.raw.cdx.json');
+  writeFileSync(conflictingAliasPath, `${JSON.stringify({
+    ...original,
+    components: [...original.components, { ...aliasComponent, name: 'unreviewed-alias' }],
+  })}\n`, { mode: 0o600 });
+  const conflictingAlias = spawnSync('node', [normalizer, conflictingAliasPath], { cwd: root, encoding: 'utf8' });
+  assert.notEqual(conflictingAlias.status, 0, 'normalizer must reject an alias absent from the reviewed lockfiles');
+  assert.match(conflictingAlias.stderr, /unreviewed installed package name/u);
+
+  const conflictingIdentityPath = join(temporary, 'conflicting-identity.raw.cdx.json');
+  writeFileSync(conflictingIdentityPath, `${JSON.stringify({
+    ...original,
+    components: [...original.components, {
+      ...aliasComponent,
+      name: aliasPath.slice('node_modules/'.length),
+      description: `${aliasComponent.description ?? ''} forged`,
+    }],
+  })}\n`, { mode: 0o600 });
+  const conflictingIdentity = spawnSync('node', [normalizer, conflictingIdentityPath], {
+    cwd: root, encoding: 'utf8',
+  });
+  assert.notEqual(conflictingIdentity.status, 0,
+    'normalizer must reject conflicting scalar metadata for one lockfile identity');
+  assert.match(conflictingIdentity.stderr, /conflicting description/u);
 
   const removed = original.components[0];
   expectRejected('missing-lock-component', {
@@ -86,7 +153,7 @@ try {
   assert.notEqual(overwrite.status, 0, 'generator must not overwrite an existing evidence path');
   assert.match(overwrite.stderr, /output must be a new non-symlink path/u);
 
-  console.log('PASS: lock-bound CycloneDX accepted; missing, unlocked, direct/transitive graph-drifted, identity-drifted, and overwrite cases fail closed');
+  console.log('PASS: lock-bound CycloneDX accepted; duplicate lock paths canonicalized; missing, unlocked, direct/transitive graph-drifted, identity/alias-drifted, and overwrite cases fail closed');
 } finally {
   rmSync(temporary, { recursive: true, force: true });
 }

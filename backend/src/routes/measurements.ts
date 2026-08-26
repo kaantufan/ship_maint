@@ -136,7 +136,12 @@ router.post(
 
             return successResponse(res, { reading });
         } catch (error) {
-            logger.error('Failed to create measurement', { error, body: req.body });
+            logger.error('Failed to create measurement', {
+                requestId: req.requestId,
+                companyId: req.user?.companyId,
+                userId: req.user?.id,
+                errorType: error instanceof Error ? error.name : typeof error,
+            });
             return errorResponse(res, 500, 'Failed to create measurement', ErrorCode.INTERNAL_ERROR);
         }
     }

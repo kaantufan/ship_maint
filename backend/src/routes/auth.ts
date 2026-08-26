@@ -16,11 +16,10 @@ import {
     DeviceLimitReachedError,
     RefreshAlreadyRotatedError,
 } from '../services/authService';
-import { generateSecret, generateURI, verifySync } from 'otplib';
-import QRCode from 'qrcode';
 import { verifyTurnstile } from '../services/turnstileService';
 import logger from '../config/logger';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
+import { RevocationStoreUnavailableError } from '../services/cacheInvalidator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import {
     buildUserAuthorizationVersion,
@@ -44,6 +43,7 @@ import {
     confirmInvitationInTransaction,
     digestInvitationToken,
     invitationTokenMatches,
+    isSelfRegistrationLifecycleUser,
     verifyInvitationRoutingToken,
 } from '../services/tenantAccessInvitationDelivery';
 import {
@@ -213,7 +213,6 @@ function sendAuthenticatedLoginResponse(res: Response, tokens: Awaited<ReturnTyp
         data: {
             status: 'authenticated',
             accessToken: tokens.accessToken,
-            refreshToken: tokens.refreshToken,
             user: {
                 id: currentUser.id,
                 email: currentUser.email,
@@ -577,11 +576,17 @@ router.post('/select-workspace',
 // ============================================
 router.post('/refresh', async (req: Request, res: Response) => {
     try {
-        // Read refresh token from cookie first, then body
-        const refreshToken = req.cookies?.refresh_token || req.body?.refreshToken;
+        // Browser refresh credentials are cookie-only. Accepting a body token
+        // would expose the long-lived credential to JavaScript and storage.
+        const refreshToken = req.cookies?.refresh_token;
 
         if (!refreshToken) {
-            res.status(401).json({ success: false, error: 'No refresh token provided' });
+            res.status(401).json({
+                error: {
+                    code: 'REFRESH_COOKIE_REQUIRED',
+                    message: 'Refresh cookie is required',
+                },
+            });
             return;
         }
 
@@ -589,7 +594,12 @@ router.post('/refresh', async (req: Request, res: Response) => {
 
         if (!tokens) {
             clearAuthCookies(res);
-            res.status(401).json({ success: false, error: 'Invalid or expired refresh token' });
+            res.status(401).json({
+                error: {
+                    code: 'REFRESH_TOKEN_INVALID',
+                    message: 'Invalid or expired refresh token',
+                },
+            });
             return;
         }
 
@@ -599,7 +609,7 @@ router.post('/refresh', async (req: Request, res: Response) => {
             success: true,
             data: {
                 accessToken: tokens.accessToken,
-                refreshToken: tokens.refreshToken}
+            },
         });
     } catch (error) {
         if (error instanceof RefreshAlreadyRotatedError) {
@@ -612,7 +622,12 @@ router.post('/refresh', async (req: Request, res: Response) => {
             return;
         }
         logger.error('Token refresh error', { error });
-        res.status(500).json({ success: false, error: 'Token refresh failed' });
+        res.status(500).json({
+            error: {
+                code: 'TOKEN_REFRESH_FAILED',
+                message: 'Token refresh failed',
+            },
+        });
     }
 });
 
@@ -642,38 +657,58 @@ router.post('/logout', async (req: Request, res: Response) => {
             // Also clear auth state and disconnect open sockets on every instance.
             // Claims are signature-verified before selecting a tenant/user; using
             // jwt.decode here would permit a forged logout request to kick a victim.
+            let decoded: {
+                userId?: string;
+                companyId?: string;
+                type?: string;
+            } | undefined;
             try {
-                const decoded = jwt.verify(accessToken, config.jwtSecret) as {
+                decoded = jwt.verify(accessToken, config.jwtSecret) as {
                     userId?: string;
                     companyId?: string;
                     type?: string;
                 };
-                if (
-                    (decoded.type === 'user' || decoded.type === 'impersonation')
-                    && typeof decoded.userId === 'string'
-                    && typeof decoded.companyId === 'string'
-                ) {
-                    authService.revokeAccessToken(accessToken);
-                    if (decoded.type === 'user') {
-                        invalidateUserCache(decoded.userId);
-                        disconnectPersonnelSockets(
-                            decoded.companyId,
-                            [decoded.userId],
-                            'session-logged-out',
-                        );
-                    }
-                }
             } catch {
                 // Ignore malformed/expired tokens. Never use unverified claims
                 // to select another user's sockets for disconnection.
+                decoded = undefined;
+            }
+            if (
+                decoded
+                && (decoded.type === 'user' || decoded.type === 'impersonation')
+                && typeof decoded.userId === 'string'
+                && typeof decoded.companyId === 'string'
+            ) {
+                // Infrastructure failures from this point must reach the outer
+                // fail-closed handler; they are not malformed-token failures.
+                await authService.revokeAccessToken(accessToken);
+                if (decoded.type === 'user') {
+                    invalidateUserCache(decoded.userId);
+                    disconnectPersonnelSockets(
+                        decoded.companyId,
+                        [decoded.userId],
+                        'session-logged-out',
+                    );
+                }
             }
         }
 
         clearAuthCookies(res);
         res.json({ success: true, message: 'Logged out successfully' });
-    } catch {
-        clearAuthCookies(res);
-        res.json({ success: true, message: 'Logged out' });
+    } catch (error) {
+        logger.warn('Logout denied because durable credential revocation is unavailable', {
+            requestId: req.requestId,
+            code: error instanceof RevocationStoreUnavailableError
+                ? error.code
+                : 'CREDENTIAL_REVOCATION_FAILED',
+            errorName: error instanceof Error ? error.name : 'UnknownError',
+        });
+        res.status(503).json({
+            error: {
+                code: 'AUTHORIZATION_UNAVAILABLE',
+                message: 'Authentication is temporarily unavailable',
+            },
+        });
     }
 });
 
@@ -720,95 +755,6 @@ router.post('/logout-all', authenticate, async (req: Request, res: Response) => 
         res.status(500).json({ success: false, error: 'Failed to logout from all devices' });
     }
 });
-
-// ============================================
-// ADMIN 2FA TOTP — setup, verify-and-enable, disable (P0-4)
-// ============================================
-import { authenticateAdmin, requireAdminStepUp } from '../middleware/auth';
-
-router.post('/admin/2fa/setup', authenticateAdmin, requireAdminStepUp, async (req: Request, res: Response) => {
-    try {
-        const adminId = (req as any).adminUser?.id;
-        if (!adminId) { res.status(401).json({ success: false, error: 'Not authenticated' }); return; }
-        const adminUser = await prisma.adminUser.findUnique({ where: { id: adminId } });
-        if (!adminUser) { res.status(404).json({ success: false, error: 'Admin not found' }); return; }
-        if (adminUser.totpEnabled) { res.status(409).json({ success: false, error: '2FA already enabled' }); return; }
-
-        const secret = generateSecret();
-        await prisma.adminUser.update({ where: { id: adminId }, data: { totpSecret: secret, totpEnabled: false } });
-        const otpauthUrl = generateURI({ label: adminUser.email, issuer: 'Neryth Admin', secret });
-        const qrDataUrl = await QRCode.toDataURL(otpauthUrl);
-
-        res.json({ success: true, data: { secret, otpauthUrl, qrDataUrl } });
-    } catch (error) {
-        logger.error('Admin 2FA setup error', { error });
-        res.status(500).json({ success: false, error: 'Failed to start 2FA setup' });
-    }
-});
-
-router.post('/admin/2fa/verify',
-    authenticateAdmin,
-    requireAdminStepUp,
-    body('totpCode').isLength({ min: 6, max: 8 }),
-    async (req: Request, res: Response) => {
-        try {
-            const errors = validationResult(req);
-            if (!errors.isEmpty()) { res.status(400).json({ success: false, error: 'Invalid totpCode' }); return; }
-            const adminId = (req as any).adminUser?.id;
-            const { totpCode } = req.body;
-            const adminUser = await prisma.adminUser.findUnique({ where: { id: adminId } });
-            if (!adminUser || !adminUser.totpSecret) { res.status(400).json({ success: false, error: 'No 2FA setup in progress' }); return; }
-            const valid = verifySync({ token: totpCode, secret: adminUser.totpSecret, strategy: 'totp' }).valid;
-            if (!valid) { res.status(401).json({ success: false, error: 'Invalid TOTP code' }); return; }
-
-            await prisma.adminUser.update({ where: { id: adminId }, data: { totpEnabled: true } });
-            await prisma.adminAuditLog.create({
-                data: {
-                    adminUserId: adminId,
-                    action: 'ADMIN_2FA_ENABLED',
-                    description: `Admin enabled 2FA: ${adminUser.email}`,
-                    ipAddress: req.ip || 'unknown'
-                }
-            });
-            res.json({ success: true, message: '2FA enabled' });
-        } catch (error) {
-            logger.error('Admin 2FA verify error', { error });
-            res.status(500).json({ success: false, error: 'Failed to verify 2FA' });
-        }
-    }
-);
-
-router.post('/admin/2fa/disable',
-    authenticateAdmin,
-    requireAdminStepUp,
-    body('totpCode').isLength({ min: 6, max: 8 }),
-    async (req: Request, res: Response) => {
-        try {
-            const adminId = (req as any).adminUser?.id;
-            const { totpCode } = req.body;
-            const adminUser = await prisma.adminUser.findUnique({ where: { id: adminId } });
-            if (!adminUser || !adminUser.totpEnabled || !adminUser.totpSecret) {
-                res.status(400).json({ success: false, error: '2FA is not enabled' }); return;
-            }
-            const valid = verifySync({ token: totpCode, secret: adminUser.totpSecret, strategy: 'totp' }).valid;
-            if (!valid) { res.status(401).json({ success: false, error: 'Invalid TOTP code' }); return; }
-
-            await prisma.adminUser.update({ where: { id: adminId }, data: { totpEnabled: false, totpSecret: null } });
-            await prisma.adminAuditLog.create({
-                data: {
-                    adminUserId: adminId,
-                    action: 'ADMIN_2FA_DISABLED',
-                    description: `Admin disabled 2FA: ${adminUser.email}`,
-                    ipAddress: req.ip || 'unknown'
-                }
-            });
-            res.json({ success: true, message: '2FA disabled' });
-        } catch (error) {
-            logger.error('Admin 2FA disable error', { error });
-            res.status(500).json({ success: false, error: 'Failed to disable 2FA' });
-        }
-    }
-);
 
 // ============================================
 // TENANT BRANDING (public)
@@ -1514,7 +1460,7 @@ router.post('/verify-email',
                     !current
                     || current.companyId !== user.companyId
                     || current.deletedAt !== null
-                    || !current.isActive
+                    || (!current.isActive && !isSelfRegistrationLifecycleUser(current))
                     || current.status !== UserStatus.PENDING
                     || current.emailVerified
                     || !invitationTokenMatches(current.emailVerificationToken, token)
@@ -1538,6 +1484,20 @@ router.post('/verify-email',
                 return;
             }
             invalidateUserCache(verifiedState.id);
+
+            const isSelfRegistration = isSelfRegistrationLifecycleUser(verifiedState);
+            if (isSelfRegistration && verifiedState.status === UserStatus.PENDING) {
+                logger.info('Email verified, self-registration awaiting administrator approval', {
+                    userId: verifiedState.id,
+                });
+                res.json({
+                    success: true,
+                    active: false,
+                    status: 'PENDING_ADMIN_APPROVAL',
+                    message: 'Email verified. Your 30-day evaluation request is awaiting administrator approval.',
+                });
+                return;
+            }
 
             if (verifiedState.status === UserStatus.APPROVED) {
                 logger.info('Email verified, self-registration activated', { userId: verifiedState.id });

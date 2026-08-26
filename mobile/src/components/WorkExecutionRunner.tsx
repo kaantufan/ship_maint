@@ -132,6 +132,7 @@ export function WorkExecutionRunner({
   if (draft.status !== 'LOCAL_DRAFT') {
     return <SyncCenter {...(errorCode !== undefined ? { errorCode } : {})} state={draft.status} />;
   }
+  const meter = draft.meter;
   if (cameraOpen) {
     return <EvidenceCamera
       {...(captureOverride ? { captureOverride } : {})}
@@ -160,10 +161,16 @@ export function WorkExecutionRunner({
     return (
       <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="completion-review">
         <Text accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{t('workExecution.review.title')}</Text>
-        <Text style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.review.summary', {
-          completed: draft.checklist.filter((item) => item.answer !== null).length,
-          meter: draft.meter.value,
-        })}</Text>
+        {meter ? (
+          <Text style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.review.summary', {
+            completed: draft.checklist.filter((item) => item.answer !== null).length,
+            meter: meter.value,
+          })}</Text>
+        ) : draft.checklist.length > 0 ? (
+          <Text style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.review.checklistSummary', {
+            completed: draft.checklist.filter((item) => item.answer !== null).length,
+          })}</Text>
+        ) : null}
         <PrimaryAction
           busy={busy}
           label={t('workExecution.actions.submit')}
@@ -222,17 +229,21 @@ export function WorkExecutionRunner({
           </View>
         ))}
       </View>
-      <Text style={[styles.label, { color: palette.text }]}>{t('workExecution.meter.label')}</Text>
-      <TextInput
-        accessibilityLabel={t('workExecution.meter.label')}
-        keyboardType="decimal-pad"
-        onChangeText={(value) => updateDraft({ ...draft, meter: { ...draft.meter, value }, updatedAt: new Date().toISOString() })}
-        placeholder={t('workExecution.meter.placeholder')}
-        placeholderTextColor={palette.mutedText}
-        style={[styles.input, { borderColor: palette.border, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
-        testID="meter-input"
-        value={draft.meter.value}
-      />
+      {meter ? (
+        <>
+          <Text style={[styles.label, { color: palette.text }]}>{t('workExecution.meter.label')}</Text>
+          <TextInput
+            accessibilityLabel={t('workExecution.meter.label')}
+            keyboardType="decimal-pad"
+            onChangeText={(value) => updateDraft({ ...draft, meter: { ...meter, value }, updatedAt: new Date().toISOString() })}
+            placeholder={t('workExecution.meter.placeholder')}
+            placeholderTextColor={palette.mutedText}
+            style={[styles.input, { borderColor: palette.border, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
+            testID="meter-input"
+            value={meter.value}
+          />
+        </>
+      ) : null}
       <Pressable
         accessibilityRole="checkbox"
         accessibilityState={{ checked: draft.captureTimeEntry }}
@@ -309,7 +320,7 @@ export function WorkExecutionRunner({
       />
       {draft.evidence ? <Text accessibilityLiveRegion="polite" style={[styles.body, { color: palette.success }]} testID="evidence-ready">{t('workExecution.camera.protected')}</Text> : null}
       <PrimaryAction
-        disabled={!draft.checklist.every((item) => item.answer !== null) || !draft.meter.value || !draft.evidence || Boolean(draft.pausedAt)}
+        disabled={!draft.checklist.every((item) => item.answer !== null) || Boolean(meter && !meter.value) || !draft.evidence || Boolean(draft.pausedAt)}
         label={t('workExecution.actions.review')}
         onPress={() => setReviewing(true)}
         testID="review-completion"

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "scope": "neryth-ai-eval-prisma-engines-v1",
+  "prismaVersion": "5.22.0",
+  "engineCommit": "605197351a3c8bdd595af2d2a9bc3025bca48ea2",
+  "platform": "linux-musl-arm64-openssl-3.0.x",
+  "artifacts": [
+    {
+      "name": "libquery-engine",
+      "fileName": "libquery_engine.so.node",
+      "url": "https://binaries.prisma.sh/all_commits/605197351a3c8bdd595af2d2a9bc3025bca48ea2/linux-musl-arm64-openssl-3.0.x/libquery_engine.so.node.gz",
+      "compressedSha256": "cddac785027f0cd45725c5eadc9e1d097a5be138a485db7875ed1c38965f2c1e",
+      "expandedSha256": "8d79d655cc9bb821bb6a889152fca44ac1fb347c0eb4cfc1e7065a2c0a2cd0db",
+      "compressedSize": 6941492,
+      "expandedSize": 14239560
+    },
+    {
+      "name": "schema-engine",
+      "fileName": "schema-engine",
+      "url": "https://binaries.prisma.sh/all_commits/605197351a3c8bdd595af2d2a9bc3025bca48ea2/linux-musl-arm64-openssl-3.0.x/schema-engine.gz",
+      "compressedSha256": "7d4c321b6d919e360ca05acd20dd99c7a95da11e9d9d3871e30725162f2b58d1",
+      "expandedSha256": "64e919c30f23e0a280064f38216b19b97ded94f04c1a9f87500f284166d2d325",
+      "compressedSize": 7589235,
+      "expandedSize": 18106056
+    }
+  ]
+}

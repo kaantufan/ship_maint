@@ -15,6 +15,7 @@ const {
   migrationOne,
   migrationTwo,
   appliedRows,
+  manualApprovalAppliedRows,
   oldAppImage,
   oldFrontendImage,
   newAppImage,
@@ -246,6 +247,7 @@ test('resume-forward recovers after normal deploy replaced containers and failed
   assert.notEqual(failedDeploy.status, 0);
   const scenario = JSON.parse(fs.readFileSync(fixture.scenarioFile, 'utf8'));
   scenario.migrationRows = appliedRows;
+  scenario.manualApprovalMigrationRows = manualApprovalAppliedRows;
   fs.writeFileSync(fixture.scenarioFile, JSON.stringify(scenario));
   const recovered = runResume(fixture);
   assert.equal(recovered.status, 0, recovered.stderr || recovered.stdout);

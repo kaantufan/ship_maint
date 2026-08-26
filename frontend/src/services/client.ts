@@ -1,4 +1,4 @@
-import axios from 'axios';
+import axios, { type AxiosAdapter } from 'axios';
 import { useAuthStore } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 import { refreshAndHydrateSession, SessionSupersededError } from './sessionRefresh';
@@ -25,6 +25,96 @@ const api = axios.create({
     withCredentials: true, // Send cookies with every request
 });
 
+const csrfBootstrapClient = axios.create({
+    baseURL: API_BASE_URL,
+    timeout: 30000,
+    withCredentials: true,
+});
+
+const CSRF_EXEMPT_MUTATIONS = new Set([
+    'POST /auth/login',
+    'POST /v1/auth/login',
+    'POST /auth/admin/login',
+    'POST /v1/auth/admin/login',
+    'POST /auth/verify-email',
+    'POST /v1/auth/verify-email',
+    'POST /auth/set-password',
+    'POST /v1/auth/set-password',
+    'POST /auth/forgot-password',
+    'POST /v1/auth/forgot-password',
+    'POST /auth/reset-password',
+    'POST /v1/auth/reset-password',
+    'POST /register',
+    'POST /v1/register',
+    'POST /error-report',
+]);
+
+let csrfBootstrapInFlight: Promise<string> | null = null;
+
+interface RequestAuthoritySnapshot {
+    sessionEpoch: number;
+    isAuthenticated: boolean;
+    userId: string | null;
+    companyId: string | null;
+    facilityId: string | null;
+    token: string | null;
+}
+
+function canonicalRequestPath(url: string | undefined): string {
+    const path = (url ?? '').split(/[?#]/, 1)[0]?.replace(/\/+$/, '') || '/';
+    return path.startsWith('/') ? path : `/${path}`;
+}
+
+async function ensureCsrfToken(): Promise<string> {
+    const existing = getCookie('csrf-token');
+    if (existing) return existing;
+    if (csrfBootstrapInFlight) return csrfBootstrapInFlight;
+
+    csrfBootstrapInFlight = csrfBootstrapClient.get('/csrf-token')
+        .then(() => {
+            const token = getCookie('csrf-token');
+            if (!token) {
+                throw Object.assign(
+                    new Error('Browser rejected the CSRF cookie'),
+                    { code: 'CSRF_TOKEN_UNAVAILABLE' },
+                );
+            }
+            return token;
+        })
+        .finally(() => {
+            csrfBootstrapInFlight = null;
+        });
+    return csrfBootstrapInFlight;
+}
+
+function captureRequestAuthority(): RequestAuthoritySnapshot {
+    const session = useAuthStore.getState();
+    return {
+        sessionEpoch: session.sessionEpoch,
+        isAuthenticated: session.isAuthenticated,
+        userId: session.user?.id ?? null,
+        companyId: session.user?.companyId ?? null,
+        facilityId: useFacilityStore.getState().currentFacilityId,
+        token: session.token,
+    };
+}
+
+function revalidateRequestAuthority(snapshot: RequestAuthoritySnapshot) {
+    const session = useAuthStore.getState();
+    const facilityId = useFacilityStore.getState().currentFacilityId;
+    if (
+        session.sessionEpoch !== snapshot.sessionEpoch
+        || session.isAuthenticated !== snapshot.isAuthenticated
+        || (session.user?.id ?? null) !== snapshot.userId
+        || (session.user?.companyId ?? null) !== snapshot.companyId
+        || facilityId !== snapshot.facilityId
+        || (snapshot.isAuthenticated && !session.token)
+    ) {
+        throw new SessionSupersededError();
+    }
+    return session;
+}
+
 // Flag to prevent multiple simultaneous refresh attempts
 let isRefreshing = false;
 let failedQueue: Array<{ resolve: (value?: string) => void; reject: (reason?: unknown) => void }> = [];
@@ -49,8 +139,10 @@ export function getCookie(name: string): string | null {
 
 // Request interceptor — send Bearer token + CSRF token
 api.interceptors.request.use(
-    (config) => {
+    async (config) => {
         const method = (config.method || 'GET').toUpperCase();
+        const requestAuthority = captureRequestAuthority();
+        const requestToken = requestAuthority.token;
         // Every application state-changing request shares this boundary. The
         // check runs at request time (rather than when a form rendered), so a
         // browser that goes offline between typing and submit cannot enqueue
@@ -64,7 +156,7 @@ api.interceptors.request.use(
             assertOnlineForMutation(typeof navigator === 'undefined' || navigator.onLine);
         }
 
-        const token = useAuthStore.getState().token;
+        const token = requestToken;
         if (token) {
             config.headers.Authorization = `Bearer ${token}`;
         }
@@ -73,7 +165,7 @@ api.interceptors.request.use(
         // facility-level tenant isolation. Opt-out: config.headers['X-Facility-ID-Skip']='true'
         const skipFacility = config.headers['X-Facility-ID-Skip'] === 'true';
         if (!skipFacility) {
-            const facilityId = useFacilityStore.getState().currentFacilityId;
+            const facilityId = requestAuthority.facilityId;
             if (facilityId) {
                 config.headers['X-Facility-ID'] = facilityId;
             }
@@ -83,10 +175,20 @@ api.interceptors.request.use(
 
         // Attach CSRF token for state-changing requests
         if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-            const csrfToken = getCookie('csrf-token');
-            if (csrfToken) {
-                config.headers['X-CSRF-Token'] = csrfToken;
+            const routeKey = `${method} ${canonicalRequestPath(config.url)}`;
+            const csrfToken = CSRF_EXEMPT_MUTATIONS.has(routeKey)
+                ? getCookie('csrf-token')
+                : await ensureCsrfToken();
+            if (!CSRF_EXEMPT_MUTATIONS.has(routeKey)) {
+                const currentSession = revalidateRequestAuthority(requestAuthority);
+                // Token rotation does not change the principal or authorization
+                // epoch. Preserve that legitimate refresh path while ensuring a
+                // delayed mutation leaves the interceptor with the newest token.
+                if (currentSession.token && currentSession.token !== requestToken) {
+                    config.headers.Authorization = `Bearer ${currentSession.token}`;
+                }
             }
+            if (csrfToken) config.headers['X-CSRF-Token'] = csrfToken;
         }
         return config;
     },
@@ -185,3 +287,17 @@ api.interceptors.response.use(
 );
 
 export default api;
+
+/** @internal Focused interceptor tests only. */
+export function _resetCsrfBootstrapForTesting(): void {
+    csrfBootstrapInFlight = null;
+}
+
+/** @internal Focused interceptor tests only. */
+export function _setCsrfBootstrapAdapterForTesting(adapter: AxiosAdapter): () => void {
+    const previousAdapter = csrfBootstrapClient.defaults.adapter;
+    csrfBootstrapClient.defaults.adapter = adapter;
+    return () => {
+        csrfBootstrapClient.defaults.adapter = previousAdapter;
+    };
+}

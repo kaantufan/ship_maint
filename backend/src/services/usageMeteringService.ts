@@ -101,6 +101,18 @@ function parseBucket(hash: Record<string, string>, reservoir: string[]): UsageBu
     };
 }
 
+function prismaErrorCode(error: unknown): string | undefined {
+    return error && typeof error === 'object' && 'code' in error
+        && typeof (error as { code?: unknown }).code === 'string'
+        ? (error as { code: string }).code
+        : undefined;
+}
+
+async function retireRedisBucket(redis: NonNullable<ReturnType<typeof getRedisConnection>>, key: string): Promise<void> {
+    await redis.del(key, `${key}:latency`);
+    await redis.srem(USAGE_INDEX_KEY, key);
+}
+
 export async function recordUsageObservation(observation: UsageObservation): Promise<void> {
     if (!observation.companyId || !isRedisAvailable()) return;
     const redis = getRedisConnection();
@@ -164,6 +176,7 @@ export async function flushUsageBuckets(before = minuteStart()): Promise<number>
     }
     for (const key of keys) {
         const lockKey = `${key}:flush-lock`;
+        let bucketCompanyId: string | null = null;
         let locked: string | null;
         try {
             locked = await redis.set(lockKey, '1', 'EX', 30, 'NX');
@@ -179,6 +192,7 @@ export async function flushUsageBuckets(before = minuteStart()): Promise<number>
             const reservoir = await redis.lrange(`${key}:latency`, 0, RESERVOIR_LIMIT - 1);
             const bucket = parseBucket(hash, reservoir);
             if (!bucket) continue;
+            bucketCompanyId = bucket.companyId;
 
             const db = getTenantPrisma(bucket.companyId);
             await db.usageMeteringBucket.upsert({
@@ -219,10 +233,27 @@ export async function flushUsageBuckets(before = minuteStart()): Promise<number>
                     latencyReservoir: bucket.latencyReservoir as unknown as Prisma.InputJsonValue,
                 },
             });
-            await redis.del(key, `${key}:latency`);
-            await redis.srem(USAGE_INDEX_KEY, key);
+            await retireRedisBucket(redis, key);
             flushed++;
         } catch (error) {
+            if (prismaErrorCode(error) === 'P2003' && bucketCompanyId) {
+                try {
+                    const company = await getTenantPrisma(bucketCompanyId).company.findUnique({
+                        where: { id: bucketCompanyId },
+                        select: { id: true },
+                    });
+                    if (!company) {
+                        await retireRedisBucket(redis, key);
+                        logger.warn('Discarded usage metering bucket for a deleted tenant', { key });
+                        continue;
+                    }
+                } catch (tenantLookupError) {
+                    logger.error('Usage metering tenant lookup failed', {
+                        error: tenantLookupError instanceof Error ? tenantLookupError.message : 'unknown',
+                        key,
+                    });
+                }
+            }
             logger.error('Usage metering flush failed', { error: error instanceof Error ? error.message : 'unknown', key });
         } finally {
             try {

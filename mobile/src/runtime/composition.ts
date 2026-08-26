@@ -64,6 +64,7 @@ import { MobilePublicAuthGateway } from './authGateway';
 import {
   ACTIVE_REFRESH_TOKEN_KEY,
   activateVaultSlot,
+  clearActiveVaultSlot,
   deactivateVaultSlot,
   loadActiveVaultSlot,
   loadOrCreateInstallationId,
@@ -156,6 +157,7 @@ function isRetryableEvidenceUploadError(error: unknown): boolean {
   const code = errorCode(error);
   return code === 'MOBILE_TRANSPORT_UNAVAILABLE'
     || code === 'ATTACHMENT_UPLOAD_TRANSPORT_UNAVAILABLE'
+    || code === 'ATTACHMENT_UPLOAD_TIMEOUT'
     || code === 'ATTACHMENT_UPLOAD_FAILED'
     || code === 'ATTACHMENT_INITIALIZATION_PENDING'
     || (error instanceof MobileApiError && (error.status === 429 || error.status >= 500));
@@ -259,14 +261,17 @@ export class ProductionMobileRuntime {
       this.publish({ phase: 'SIGNED_OUT', errorCode: 'MOBILE_API_ORIGIN_REQUIRED' });
       return;
     }
+    const previousSnapshot = this.snapshot;
     this.publish({ phase: 'AUTHENTICATING', errorCode: null, online: true });
     let enrollmentKey: DeviceSigningKey | null = null;
+    let rollbackLocator: Awaited<ReturnType<typeof loadActiveVaultSlot>> = null;
+    let rollbackRefreshToken: string | null = null;
+    let identitySecretsCommitted = false;
     try {
       const existingLocator = await loadActiveVaultSlot(this.secrets);
-      await persistActiveVaultSlot(
-        this.secrets,
-        deactivateVaultSlot(existingLocator ?? { version: 1, slot: null, slots: [] }),
-      );
+      const existingRefreshToken = await this.secrets.get(ACTIVE_REFRESH_TOKEN_KEY, 'REFRESH_TOKEN');
+      rollbackLocator = existingLocator;
+      rollbackRefreshToken = existingRefreshToken;
       const installationId = await loadOrCreateInstallationId(this.secrets, this.randomId);
       enrollmentKey = await DeviceSigningKey.loadOrCreateEnrollment({
         workspace: input.workspace,
@@ -316,21 +321,81 @@ export class ProductionMobileRuntime {
         (refreshToken) => this.dependencies.authGateway!.refresh(refreshToken),
         ACTIVE_REFRESH_TOKEN_KEY,
       );
+      const api = this.dependencies.createApi(session);
       await session.publishLogin({
         accessToken: login.accessToken,
         refreshToken: login.refreshToken,
         tokenType: login.tokenType,
         expiresInSeconds: login.expiresInSeconds,
       });
+      try {
+        await persistActiveVaultSlot(
+          this.secrets,
+          deactivateVaultSlot(existingLocator ?? { version: 1, slot: null, slots: [] }),
+        );
+      } catch (cause) {
+        session.requireSignIn();
+        try {
+          if (existingRefreshToken === null) await this.secrets.remove(ACTIVE_REFRESH_TOKEN_KEY);
+          else await this.secrets.set(ACTIVE_REFRESH_TOKEN_KEY, existingRefreshToken, 'REFRESH_TOKEN');
+          if (existingLocator === null) await clearActiveVaultSlot(this.secrets);
+          else await persistActiveVaultSlot(this.secrets, existingLocator);
+        } catch (rollbackCause) {
+          throw new Error('MOBILE_IDENTITY_TRANSITION_ROLLBACK_FAILED', { cause: rollbackCause });
+        }
+        throw cause;
+      }
+      identitySecretsCommitted = true;
+      const previousVault = this.vault;
+      if (previousVault) await previousVault.lock();
+      this.vault = null;
+      this.authorization = null;
+      this.syncEngine = null;
+      this.stopSyncProgress();
+      this.signer?.destroy();
+      this.signer = null;
+      this.clearEvidenceRetryTimers();
       this.session = session;
-      this.api = this.dependencies.createApi(session);
+      this.api = api;
       this.loginDeviceId = login.deviceId;
       this.bootstrap = bootstrap;
-      this.publishIdentity(bootstrap);
-      this.publish({ phase: 'LOCKED', online: true, errorCode: null });
+      identitySecretsCommitted = false;
+      const facility = bootstrap.facilities.find((entry) => entry.id === previousSnapshot.activeFacility?.id)
+        ?? bootstrap.facilities[0]
+        ?? null;
+      this.publish({
+        phase: 'LOCKED',
+        online: true,
+        principal: bootstrap.principal,
+        activeFacility: facility ? { id: facility.id, name: facility.name, manifest: facility.manifest } : null,
+        cachedWork: null,
+        draft: null,
+        lastSuccessfulSync: null,
+        errorCode: null,
+      });
     } catch (error) {
       enrollmentKey?.destroy();
-      this.publish({ phase: 'SIGNED_OUT', errorCode: errorCode(error) });
+      let reportedError = error;
+      if (identitySecretsCommitted) {
+        try {
+          if (rollbackRefreshToken === null) await this.secrets.remove(ACTIVE_REFRESH_TOKEN_KEY);
+          else await this.secrets.set(ACTIVE_REFRESH_TOKEN_KEY, rollbackRefreshToken, 'REFRESH_TOKEN');
+          if (rollbackLocator === null) {
+            await clearActiveVaultSlot(this.secrets);
+          } else {
+            await persistActiveVaultSlot(this.secrets, rollbackLocator);
+          }
+        } catch (rollbackCause) {
+          reportedError = new Error('MOBILE_IDENTITY_TRANSITION_ROLLBACK_FAILED', { cause: rollbackCause });
+        }
+      }
+      this.publish({
+        ...previousSnapshot,
+        phase: previousSnapshot.phase === 'STARTING' || previousSnapshot.phase === 'AUTHENTICATING'
+          ? 'SIGNED_OUT'
+          : previousSnapshot.phase,
+        errorCode: errorCode(reportedError),
+      });
     }
   }
 

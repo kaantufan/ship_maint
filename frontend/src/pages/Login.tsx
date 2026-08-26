@@ -145,7 +145,7 @@ export default function Login() {
                     );
                     navigate('/select-workspace', { replace: true });
                 } else {
-                    login(response.data.accessToken, response.data.refreshToken, response.data.user);
+                    login(response.data.accessToken, response.data.user);
                     toast.success(t('auth.welcomeMessage'));
                     navigate('/');
                 }
@@ -245,7 +245,7 @@ export default function Login() {
                                         ),
                                     })}
                                     className="input"
-                                    placeholder={isSharedHost ? t('auth.emailPlaceholder') : t('auth.identifierPlaceholder')}
+                                    placeholder={isSharedHost ? t('auth.email') : t('auth.emailOrUsername')}
                                     autoComplete="username"
                                 />
                                 {errors.identifier && (
@@ -277,7 +277,7 @@ export default function Login() {
                                             }
                                         })}
                                         className="input pe-10"
-                                        placeholder="••••••••"
+                                        placeholder={t('auth.password')}
                                         autoComplete="current-password"
                                     />
                                     <button
@@ -325,8 +325,17 @@ export default function Login() {
                             </button>
                         </form>
 
-                        <p className="text-xs text-center text-n-muted mt-5">
-                            {t('auth.contactAdmin') || 'Contact your administrator for access'}
+                        {/* Self-service signup is live, so the login card must expose the
+                            registration entry point instead of ending in a contact-only dead end. */}
+                        <p className="text-sm text-center text-n-text-sub mt-5">
+                            {t('auth.noAccount')}{' '}
+                            <Link to="/register" className="font-medium text-n-accent hover:text-n-accent-strong hover:underline transition-colors duration-200">
+                                {t('auth.signUp')}
+                            </Link>
+                        </p>
+
+                        <p className="text-xs text-center text-n-muted mt-3">
+                            {t('auth.contactAdmin')}
                         </p>
                     </div>
 

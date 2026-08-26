@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => {
         runSendGridDailyEscalation: vi.fn().mockResolvedValue(undefined),
         setSendGridMonitorReady: vi.fn().mockResolvedValue(undefined),
         drainStorageDeletionOutbox: vi.fn().mockResolvedValue(undefined),
+        drainSelfServiceVerificationCommands: vi.fn().mockResolvedValue({ claimed: 0, completed: 0, retried: 0, failed: 0 }),
         logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
     };
 });
@@ -40,6 +41,9 @@ vi.mock('./sendgridDeliverabilityMonitor', () => ({
 }));
 vi.mock('./storageDeletionOutboxService', () => ({
     drainStorageDeletionOutbox: mocks.drainStorageDeletionOutbox,
+}));
+vi.mock('./selfServiceVerificationCommandService', () => ({
+    drainSelfServiceVerificationCommands: mocks.drainSelfServiceVerificationCommands,
 }));
 
 import { enqueueJob, initJobQueue, JOBS, stopJobQueue } from './jobQueue';
@@ -77,6 +81,7 @@ describe('job queue procurement outbox worker', () => {
         expect(mocks.boss.schedule).toHaveBeenCalledWith(JOBS.SENDGRID_DELIVERABILITY_MONITOR, '*/5 * * * *', {}, { tz: 'UTC' });
         expect(mocks.boss.schedule).toHaveBeenCalledWith(JOBS.SENDGRID_DAILY_ESCALATION, '0 7 * * *', {}, { tz: 'UTC' });
         expect(mocks.boss.schedule).toHaveBeenCalledWith(JOBS.STORAGE_DELETION_RECONCILE, '* * * * *', {}, { tz: 'UTC' });
+        expect(mocks.boss.schedule).toHaveBeenCalledWith(JOBS.SELF_SERVICE_VERIFICATION_COMMANDS, '* * * * *', {}, { tz: 'UTC' });
 
         const monitorCall = mocks.boss.work.mock.calls.find((call: any[]) => call[0] === JOBS.SENDGRID_DELIVERABILITY_MONITOR);
         const dailyCall = mocks.boss.work.mock.calls.find((call: any[]) => call[0] === JOBS.SENDGRID_DAILY_ESCALATION);
@@ -97,6 +102,12 @@ describe('job queue procurement outbox worker', () => {
         );
         await storageDeletionCall![2]();
         expect(mocks.drainStorageDeletionOutbox).toHaveBeenCalledOnce();
+
+        const verificationCommandCall = mocks.boss.work.mock.calls.find(
+            (call: unknown[]) => call[0] === JOBS.SELF_SERVICE_VERIFICATION_COMMANDS,
+        );
+        await verificationCommandCall![2]();
+        expect(mocks.drainSelfServiceVerificationCommands).toHaveBeenCalledOnce();
 
         const outboxCall = mocks.boss.work.mock.calls.find((call: any[]) => call[0] === JOBS.PROCUREMENT_OUTBOX_DRAIN);
         expect(outboxCall).toBeDefined();

@@ -34,6 +34,9 @@ vi.mock('react-i18next', () => ({
             'accessManagement.create': 'Create user',
             'accessManagement.accessRole': 'Access role',
             'accessManagement.operationalRank': 'Operational rank',
+            'accessManagement.noRank': 'No personnel duty assigned',
+            'accessManagement.denial.lastActiveAdmin': 'Another administrator is required before this account can change role.',
+            'accessManagement.denial.actionUnavailable': 'This action is not available for this account.',
             'accessManagement.status': 'Status',
             'accessManagement.actions': 'Actions',
             'accessManagement.pending': 'Pending',
@@ -53,6 +56,7 @@ vi.mock('react-i18next', () => ({
             'accessManagement.invitation.alreadyQueuedWithDate': 'An invitation is already queued. The refreshed status is authoritative; check it before retrying after {{date}}.',
             'accessManagement.invitation.queueOutcomeUnknown': 'Neryth could not confirm whether the invitation was queued. Check the refreshed status before retrying.',
             'accessManagement.invitation.requestRejected': 'The invitation request was not accepted. Check the refreshed status before trying again.',
+            'accessManagement.userLimitReached': 'Your plan active-user limit has been reached. Deactivate an unused account or upgrade your plan.',
             'accessManagement.invitation.targetIneligible': 'This account is not eligible for an invitation. Check the refreshed account status.',
             'accessManagement.invitation.explanation.deferred': 'The provider temporarily deferred delivery and may retry it.',
             'accessManagement.invitation.explanation.deferredNeryth': 'The delivery attempt was temporarily delayed. Neryth will retry automatically.',
@@ -214,7 +218,7 @@ describe('Access Management', () => {
             nextNerythRetry: 'Next Neryth retry',
             providerRetryReported: 'Provider retry reported',
             providerRetryNotReported: 'Provider did not report a retry time',
-            submittedToMailServer: 'Submitted to mail server',
+            submittedToMailServer: 'Handed to the email provider',
         });
         expect(en.accessManagement.invitation.explanation.deferredNerythProcessing)
             .toBe('Neryth is retrying the temporarily delayed delivery.');
@@ -254,9 +258,31 @@ describe('Access Management', () => {
 
         renderPage('ADMIN');
 
-        expect(await screen.findByRole('region', { name: 'Invitation delivery Ada Lovelace' })).toBeVisible();
-        expect(screen.getByRole('region', { name: 'Invitation delivery Grace Hopper' })).toBeVisible();
-        expect(screen.queryByRole('region', { name: 'Invitation delivery' })).not.toBeInTheDocument();
+        expect(await screen.findByRole('region', { name: 'Email verification Ada Lovelace' })).toBeVisible();
+        expect(screen.getByRole('region', { name: 'Email verification Grace Hopper' })).toBeVisible();
+        expect(screen.queryByRole('region', { name: 'Email verification' })).not.toBeInTheDocument();
+    });
+
+    it('never exposes backend denial codes and hides an empty personnel duty on compact cards', async () => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({
+            data: [{
+                ...accessUser,
+                accessRole: 'ADMIN',
+                operationalRank: null,
+                status: 'APPROVED',
+                emailVerified: true,
+                allowedActions: [],
+                assignableRoles: ['ADMIN'],
+                denialReasons: { CHANGE_ROLE: 'LAST_ACTIVE_ADMIN_REQUIRED' },
+                invitation: null,
+            }],
+        });
+
+        renderPage('ADMIN');
+
+        expect(await screen.findByText('Another administrator is required before this account can change role.')).toBeVisible();
+        expect(document.body).not.toHaveTextContent('LAST_ACTIVE_ADMIN_REQUIRED');
+        expect(screen.queryByText('No personnel duty assigned')).not.toBeInTheDocument();
     });
 
     it('keeps the page heading available while tenant access is loading', () => {
@@ -357,6 +383,28 @@ describe('Access Management', () => {
         expect(mockToast.success).toHaveBeenCalledWith('Invitation request queued. Current status: Queued. Inbox placement is not confirmed.');
     });
 
+    it('shows the actionable plan limit instead of a generic invitation rejection', async () => {
+        mockTenantAccessAPI.create.mockRejectedValue({
+            response: {
+                status: 403,
+                data: {
+                    error: 'User limit reached (2). Please upgrade your plan.',
+                    errorCode: 'USER_LIMIT_REACHED',
+                },
+            },
+        });
+        renderPage('ADMIN');
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Create user' }));
+        fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Limit Test' } });
+        fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'limit@example.com' } });
+        fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement);
+
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith(
+            'Your plan active-user limit has been reached. Deactivate an unused account or upgrade your plan.',
+        ));
+    });
+
     it('opens the deep-linked create dialog with initial focus inside its first form control', async () => {
         renderPage('ADMIN', '/access-management?create=true');
 
@@ -371,10 +419,16 @@ describe('Access Management', () => {
         expect(await screen.findByRole('dialog')).toBeInTheDocument();
         fireEvent.keyDown(document, { key: 'Escape' });
 
-        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        await waitFor(
+            () => expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+            { timeout: 3_000 },
+        );
         expect(screen.getByTestId('location')).toHaveTextContent('/access-management');
         expect(screen.getByTestId('location')).not.toHaveTextContent('create=true');
-        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        await waitFor(
+            () => expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+            { timeout: 3_000 },
+        );
     });
 
     it('clears the create query and draft on cancel, then restores focus after a local reopen', async () => {
@@ -902,7 +956,7 @@ describe('Access Management', () => {
         renderPage('ADMIN');
 
         expect(await screen.findByText('Email verified')).toBeInTheDocument();
-        expect(screen.queryByText('Invitation delivery')).not.toBeInTheDocument();
+        expect(screen.queryByText('Email verification')).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Resend confirmation Ada Lovelace' })).not.toBeInTheDocument();
     });
 

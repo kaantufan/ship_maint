@@ -1,34 +1,25 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
 import {
+    ArrowLeft,
+    DeviceMobile,
     Eye,
     EyeSlash as EyeOff,
     Key,
     ShieldCheck,
     WarningCircle,
 } from '@phosphor-icons/react';
-import {
-    browserSupportsWebAuthn,
-    startAuthentication,
-} from '@simplewebauthn/browser';
 import { useAdminStore } from '../../store/adminStore';
-import {
-    adminAuthAPI,
-    type AdminLoginChallenge,
-} from '../../services/adminApi';
+import { adminAuthAPI } from '../../services/adminApi';
 import NerythLogo from '../../components/NerythLogo';
 import LanguageSelector from '../../components/LanguageSelector';
 import { Button } from '../../components/ui/button';
 import AdminTurnstileWidget from '../../components/admin/AdminTurnstileWidget';
 
-type AdminLoginStage = 'credentials' | 'passkey' | 'recovery';
-
-// #14 — Cloudflare Turnstile site key (Window.turnstile global is declared in Login.tsx).
-// Widget renders + is enforced only when this is configured; otherwise it is a no-op.
+// Widget renders and is enforced only when a site key is configured.
 const TURNSTILE_SITE_KEY = (import.meta as any).env?.VITE_TURNSTILE_SITE_KEY || '';
-const PASSKEY_ENFORCEMENT_MODE = (import.meta as any).env?.VITE_ADMIN_PASSKEY_ENFORCEMENT_MODE === 'required' ? 'required' : 'observe';
 
 function getErrorMessage(error: any, fallback: string) {
     const payload = error?.response?.data?.error;
@@ -37,37 +28,21 @@ function getErrorMessage(error: any, fallback: string) {
     return fallback;
 }
 
-function isCancelledPasskeyPrompt(error: unknown) {
-    return error instanceof Error && ['AbortError', 'NotAllowedError'].includes(error.name);
-}
-
 export default function AdminLogin() {
     const navigate = useNavigate();
     const { t } = useTranslation();
     const { adminLogin } = useAdminStore();
-    const enforcementMode = PASSKEY_ENFORCEMENT_MODE;
-    const [stage, setStage] = useState<AdminLoginStage>('credentials');
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
-    const [recoveryCode, setRecoveryCode] = useState('');
     const [showPassword, setShowPassword] = useState(false);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
-    const [pendingChallenge, setPendingChallenge] = useState<AdminLoginChallenge | null>(null);
     const [turnstileToken, setTurnstileToken] = useState('');
-
-    const securityNotice = useMemo(() => {
-        if (enforcementMode === 'required') {
-            return {
-                title: t('admin.login.mode.requiredTitle'),
-                body: t('admin.login.mode.requiredBody'),
-            };
-        }
-        return {
-            title: t('admin.login.mode.observeTitle'),
-            body: t('admin.login.mode.observeBody'),
-        };
-    }, [enforcementMode, t]);
+    const [stage, setStage] = useState<'credentials' | 'totp' | 'recovery'>('credentials');
+    const [challengeToken, setChallengeToken] = useState('');
+    const [totpCode, setTotpCode] = useState('');
+    const [recoveryCode, setRecoveryCode] = useState('');
+    const [rememberDevice, setRememberDevice] = useState(false);
 
     const handleTurnstileToken = useCallback((token: string) => setTurnstileToken(token), []);
     const clearTurnstileToken = useCallback(() => setTurnstileToken(''), []);
@@ -76,7 +51,7 @@ export default function AdminLogin() {
         clearTurnstileToken();
     }, [clearTurnstileToken]);
 
-    const handlePasswordStep = async (event: React.FormEvent) => {
+    const handleLogin = async (event: React.FormEvent) => {
         event.preventDefault();
         if (TURNSTILE_SITE_KEY && !turnstileToken) {
             setError(t('register.captchaRequired'));
@@ -86,85 +61,64 @@ export default function AdminLogin() {
         setLoading(true);
         setError('');
         try {
-            const passwordStep = adminAuthAPI.passwordLogin ?? adminAuthAPI.login;
-            const result = await passwordStep(email, password, turnstileToken);
-            const legacy = result as unknown as {
-                token?: string;
-                accessToken?: string;
-                recoveryRestricted?: boolean;
-                user?: typeof pendingChallenge extends AdminLoginChallenge | null ? AdminLoginChallenge['user'] : never;
-                data?: { token?: string; accessToken?: string; recoveryRestricted?: boolean; user?: AdminLoginChallenge['user'] };
-            };
-            const legacyToken = legacy.accessToken ?? legacy.token ?? legacy.data?.accessToken ?? legacy.data?.token;
-            const legacyUser = legacy.user ?? legacy.data?.user;
-            if (legacyToken && legacyUser) {
-                const recoveryRestricted = Boolean(legacy.recoveryRestricted ?? legacy.data?.recoveryRestricted);
-                adminLogin(legacyToken, legacyUser, {
-                    authLevel: recoveryRestricted ? 'RECOVERY' : 'PASSWORD_TOTP',
-                    recoveryRestricted,
-                });
-                navigate(recoveryRestricted ? '/admin/security' : '/admin');
+            const passwordLogin = adminAuthAPI.passwordLogin ?? adminAuthAPI.login;
+            const result = await passwordLogin(email, password, turnstileToken);
+            if (result.mfaRequired === true) {
+                setChallengeToken(result.challengeToken);
+                setStage('totp');
+                setTotpCode('');
                 return;
             }
-            setPendingChallenge(result);
-            setStage('passkey');
-        } catch (err: any) {
-            const code = err?.response?.data?.error?.code;
-            if (code === 'ADMIN_PASSKEY_NOT_ENROLLED' && enforcementMode === 'observe') {
-                setError(t('admin.login.mode.observeNoPasskey'));
-            } else {
-                setError(getErrorMessage(err, t('admin.login.errors.passwordStepFailed')));
-            }
+            adminLogin(result.accessToken, result.user, {
+                authLevel: result.authLevel ?? 'PASSWORD',
+                recoveryRestricted: Boolean(result.mfaSetupRequired),
+            });
+            navigate(result.mfaSetupRequired ? '/admin/security' : '/admin');
+        } catch (loginError: any) {
+            setError(getErrorMessage(loginError, t('admin.login.errors.passwordStepFailed')));
             resetTurnstile();
         } finally {
             setLoading(false);
         }
     };
 
-    const handlePasskeyStep = async () => {
-        if (!pendingChallenge) return;
-        if (!browserSupportsWebAuthn()) {
-            setError(t('admin.login.errors.webauthnUnavailable'));
-            return;
-        }
-
+    const handleTotp = async (event: React.FormEvent) => {
+        event.preventDefault();
         setLoading(true);
         setError('');
         try {
-            const response = await startAuthentication({ optionsJSON: pendingChallenge.options });
-            const verified = await adminAuthAPI.verifyPasskey(pendingChallenge.loginId, response);
-            adminLogin(verified.accessToken, verified.user, {
-                authLevel: 'PASSWORD_WEBAUTHN',
-                recoveryRestricted: false,
-            });
+            const result = await adminAuthAPI.verifyTotp(challengeToken, totpCode, rememberDevice);
+            adminLogin(result.accessToken, result.user, { authLevel: result.authLevel ?? 'PASSWORD_TOTP', recoveryRestricted: false });
             navigate('/admin');
-        } catch (err: any) {
-            if (isCancelledPasskeyPrompt(err)) {
-                setError(t('admin.login.errors.passkeyCancelled'));
-            } else {
-                setError(getErrorMessage(err, t('admin.login.errors.passkeyFailed')));
-            }
+        } catch (loginError: any) {
+            setError(getErrorMessage(loginError, t('admin.login.errors.authenticatorFailed')));
         } finally {
             setLoading(false);
         }
     };
 
-    const handleRecoveryStep = async (event: React.FormEvent) => {
+    const handleRecovery = async (event: React.FormEvent) => {
         event.preventDefault();
         setLoading(true);
         setError('');
         try {
-            const recovered = await adminAuthAPI.loginWithRecovery(email, password, recoveryCode);
-            adminLogin(recovered.accessToken, recovered.user, {
-                authLevel: 'RECOVERY',
-                recoveryRestricted: Boolean(recovered.recoveryRestricted),
-            });
+            const result = await adminAuthAPI.verifyRecoveryChallenge(challengeToken, recoveryCode);
+            adminLogin(result.accessToken, result.user, { authLevel: 'RECOVERY', recoveryRestricted: true });
             navigate('/admin/security');
-        } catch (err: any) {
-            setError(getErrorMessage(err, t('admin.login.errors.recoveryFailed')));
+        } catch (loginError: any) {
+            setError(getErrorMessage(loginError, t('admin.login.errors.recoveryFailed')));
         } finally {
             setLoading(false);
         }
+    };
+
+    const returnToCredentials = () => {
+        setStage('credentials');
+        setChallengeToken('');
+        setTotpCode('');
+        setRecoveryCode('');
+        setError('');
+        resetTurnstile();
     };
 
     return (
@@ -183,22 +137,18 @@ export default function AdminLogin() {
                     </div>
                     <p className="nav-section mb-4">{t('auth.platformAdminAccess')}</p>
                     <h1 className="max-w-lg text-5xl font-semibold leading-[1.05] tracking-tight text-n-text">
-                        {stage === 'credentials' && t('admin.login.title')}
-                        {stage === 'passkey' && t('admin.login.passkeyTitle')}
-                        {stage === 'recovery' && t('admin.login.recoveryTitle')}
+                        {t('admin.login.title')}
                     </h1>
                     <p className="mt-5 max-w-md text-base leading-7 text-n-muted">
-                        {stage === 'credentials' && t('admin.login.subtitle')}
-                        {stage === 'passkey' && t('admin.login.passkeySubtitle')}
-                        {stage === 'recovery' && t('admin.login.recoverySubtitle')}
+                        {t('auth.platformAdminDesc')}
                     </p>
 
                     <div className="mt-10 grid max-w-md gap-3">
                         <div className="card flex items-start gap-3 p-4">
                             <ShieldCheck size={20} className="mt-0.5 text-n-accent" aria-hidden="true" />
                             <div>
-                                <p className="text-sm font-semibold text-n-text">{securityNotice.title}</p>
-                                <p className="mt-1 text-xs leading-6 text-n-muted">{securityNotice.body}</p>
+                                <p className="text-sm font-semibold text-n-text">{t('auth.secureAccess')}</p>
+                                <p className="mt-1 text-xs leading-6 text-n-muted">{t('auth.secureAccessDesc')}</p>
                             </div>
                         </div>
                         <div className="card flex items-start gap-3 p-4">
@@ -223,14 +173,10 @@ export default function AdminLogin() {
                         <div className="mb-6">
                             <p className="nav-section mb-2">{t('auth.platformAdminAccess')}</p>
                             <h2 className="text-2xl font-semibold text-n-text">
-                                {stage === 'credentials' && t('admin.login.title')}
-                                {stage === 'passkey' && t('admin.login.passkeyTitle')}
-                                {stage === 'recovery' && t('admin.login.recoveryTitle')}
+                                {stage === 'credentials' ? t('admin.login.title') : stage === 'totp' ? t('admin.login.authenticatorTitle') : t('admin.login.recoveryTitle')}
                             </h2>
                             <p className="mt-1 text-sm text-n-muted">
-                                {stage === 'credentials' && t('admin.login.subtitle')}
-                                {stage === 'passkey' && t('admin.login.passkeySubtitle')}
-                                {stage === 'recovery' && t('admin.login.recoverySubtitle')}
+                                {stage === 'credentials' ? t('auth.platformAdminDesc') : stage === 'totp' ? t('admin.login.authenticatorSubtitle') : t('admin.login.recoverySubtitle')}
                             </p>
                         </div>
 
@@ -241,161 +187,132 @@ export default function AdminLogin() {
                             </div>
                         )}
 
-                        {stage === 'credentials' && (
-                            <form onSubmit={handlePasswordStep} className="space-y-5">
-                                <div className="rounded-card border border-n-border bg-n-bg p-4 text-sm text-n-text-sub">
-                                    <p className="font-semibold text-n-text">{securityNotice.title}</p>
-                                    <p className="mt-1 text-xs leading-6 text-n-muted">{securityNotice.body}</p>
-                                </div>
-                                <div>
-                                    <label className="label" htmlFor="admin-email">{t('auth.email')}</label>
-                                    <input
-                                        id="admin-email"
-                                        type="email"
-                                        value={email}
-                                        onChange={(event) => setEmail(event.target.value)}
-                                        required
-                                        className="input mt-2"
-                                        autoComplete="username"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="label" htmlFor="admin-password">{t('auth.password')}</label>
-                                    <div className="relative mt-2">
-                                        <input
-                                            id="admin-password"
-                                            type={showPassword ? 'text' : 'password'}
-                                            value={password}
-                                            onChange={(event) => setPassword(event.target.value)}
-                                            required
-                                            className="input pr-11"
-                                            autoComplete="current-password"
-                                        />
-                                        <button
-                                            type="button"
-                                            onClick={() => setShowPassword((visible) => !visible)}
-                                            className="icon-button absolute right-1 top-1/2 -translate-y-1/2"
-                                            aria-label={showPassword ? t('common.hide') : t('common.show')}
-                                        >
-                                            {showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
-                                        </button>
-                                    </div>
-                                </div>
-                                {TURNSTILE_SITE_KEY && (
-                                    <AdminTurnstileWidget
-                                        sitekey={TURNSTILE_SITE_KEY}
-                                        onToken={handleTurnstileToken}
-                                        onError={clearTurnstileToken}
-                                        onExpired={clearTurnstileToken}
-                                    />
-                                )}
-                                <div className="space-y-3">
-                                    <Button type="submit" loading={loading} fullWidth aria-label={t('auth.signIn')}>
-                                        {loading ? t('auth.signingIn') : t('admin.login.continueToPasskey')}
-                                    </Button>
-                                    <Button type="button" variant="ghost" fullWidth onClick={() => { setStage('recovery'); setError(''); }}>
-                                        {t('admin.login.useRecoveryMethod')}
-                                    </Button>
-                                </div>
-                            </form>
-                        )}
-
-                        {stage === 'passkey' && pendingChallenge && (
-                            <div className="space-y-5">
-                                <div className="rounded-card border border-n-border bg-n-bg p-4">
-                                    <p className="text-sm font-semibold text-n-text">{pendingChallenge.user.email}</p>
-                                    <p className="mt-1 text-sm text-n-muted">{t('admin.login.passkeyPrompt')}</p>
-                                </div>
-                                <div className="space-y-3">
-                                    <Button type="button" loading={loading} fullWidth onClick={() => void handlePasskeyStep()}>
-                                        {loading ? t('admin.login.waitingForPasskey') : t('admin.login.verifyPasskey')}
-                                    </Button>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        fullWidth
-                                        onClick={() => {
-                                            setStage('credentials');
-                                            setError('');
-                                        }}
-                                    >
-                                        {t('common.back')}
-                                    </Button>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        fullWidth
-                                        onClick={() => {
-                                            setStage('recovery');
-                                            setError('');
-                                        }}
-                                    >
-                                        {t('admin.login.useRecoveryMethod')}
-                                    </Button>
-                                </div>
+                        {stage === 'credentials' && <form onSubmit={handleLogin} className="space-y-5">
+                            <div>
+                                <label className="label" htmlFor="admin-email">
+                                    {t('auth.email')}<span className="text-n-crit" aria-hidden="true"> *</span>
+                                </label>
+                                <input
+                                    id="admin-email"
+                                    type="email"
+                                    value={email}
+                                    onChange={(event) => setEmail(event.target.value)}
+                                    required
+                                    aria-label={t('auth.email')}
+                                    className="input mt-2"
+                                    autoComplete="username"
+                                />
                             </div>
-                        )}
-
-                        {stage === 'recovery' && (
-                            <form onSubmit={handleRecoveryStep} className="space-y-5">
-                                <div className="rounded-card border border-n-border bg-n-bg p-4 text-sm text-n-text-sub">
-                                    <p className="font-semibold text-n-text">{t('admin.login.recoveryNoticeTitle')}</p>
-                                    <p className="mt-1 text-xs leading-6 text-n-muted">{t('admin.login.recoveryNoticeBody')}</p>
-                                </div>
-                                <div>
-                                    <label className="label" htmlFor="admin-recovery-email">{t('auth.email')}</label>
+                            <div>
+                                <label className="label" htmlFor="admin-password">
+                                    {t('auth.password')}<span className="text-n-crit" aria-hidden="true"> *</span>
+                                </label>
+                                <div className="relative mt-2">
                                     <input
-                                        id="admin-recovery-email"
-                                        type="email"
-                                        value={email}
-                                        onChange={(event) => setEmail(event.target.value)}
-                                        required
-                                        className="input mt-2"
-                                        autoComplete="username"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="label" htmlFor="admin-recovery-password">{t('auth.password')}</label>
-                                    <input
-                                        id="admin-recovery-password"
-                                        type="password"
+                                        id="admin-password"
+                                        type={showPassword ? 'text' : 'password'}
                                         value={password}
                                         onChange={(event) => setPassword(event.target.value)}
                                         required
-                                        className="input mt-2"
+                                        aria-label={t('auth.password')}
+                                        className="input pr-11"
                                         autoComplete="current-password"
                                     />
-                                </div>
-                                <div>
-                                    <label className="label" htmlFor="admin-recovery-code">{t('admin.login.recoveryCode')}</label>
-                                    <input
-                                        id="admin-recovery-code"
-                                        value={recoveryCode}
-                                        onChange={(event) => setRecoveryCode(event.target.value.toUpperCase())}
-                                        required
-                                        className="input mt-2 font-mono tracking-[0.18em]"
-                                        autoComplete="one-time-code"
-                                        spellCheck={false}
-                                    />
-                                </div>
-                                <div className="space-y-3">
-                                    <Button type="submit" loading={loading} fullWidth>
-                                        {loading ? t('admin.login.recoveryLoading') : t('admin.login.completeRecovery')}
-                                    </Button>
-                                    <Button
+                                    <button
                                         type="button"
-                                        variant="ghost"
-                                        fullWidth
-                                        onClick={() => {
-                                            setStage(pendingChallenge ? 'passkey' : 'credentials');
-                                            setError('');
-                                        }}
+                                        onClick={() => setShowPassword((visible) => !visible)}
+                                        className="icon-button absolute right-1 top-1/2 -translate-y-1/2"
+                                        aria-label={showPassword ? t('common.hide') : t('common.show')}
                                     >
-                                        {t('common.back')}
-                                    </Button>
+                                        {showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                                    </button>
                                 </div>
-                            </form>
-                        )}
+                            </div>
+                            {TURNSTILE_SITE_KEY && (
+                                <AdminTurnstileWidget
+                                    sitekey={TURNSTILE_SITE_KEY}
+                                    onToken={handleTurnstileToken}
+                                    onError={clearTurnstileToken}
+                                    onExpired={clearTurnstileToken}
+                                />
+                            )}
+                            <Button type="submit" loading={loading} fullWidth aria-label={t('auth.signIn')}>
+                                {loading ? t('auth.signingIn') : t('auth.signIn')}
+                            </Button>
+                        </form>}
+
+                        {stage === 'totp' && <form onSubmit={handleTotp} className="space-y-5">
+                            <div className="rounded-card border border-n-border bg-n-bg p-4 text-sm text-n-text-sub">
+                                <div className="flex items-start gap-3">
+                                    <DeviceMobile size={20} className="mt-0.5 shrink-0 text-n-accent" aria-hidden="true" />
+                                    <p>{t('admin.login.authenticatorPrompt')}</p>
+                                </div>
+                            </div>
+                            <div>
+                                <label className="label" htmlFor="admin-totp-code">
+                                    {t('admin.login.authenticatorCode')}<span className="text-n-crit" aria-hidden="true"> *</span>
+                                </label>
+                                <input
+                                    id="admin-totp-code"
+                                    value={totpCode}
+                                    onChange={(event) => setTotpCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                                    className="input mt-2 text-center font-mono text-xl tracking-[0.35em]"
+                                    inputMode="numeric"
+                                    autoComplete="one-time-code"
+                                    aria-label={t('admin.login.authenticatorCode')}
+                                    pattern="[0-9]{6}"
+                                    minLength={6}
+                                    maxLength={6}
+                                    required
+                                    autoFocus
+                                />
+                            </div>
+                            <label className="flex cursor-pointer items-start gap-3 rounded-card border border-n-border p-4 text-sm text-n-text-sub">
+                                <input
+                                    type="checkbox"
+                                    checked={rememberDevice}
+                                    onChange={(event) => setRememberDevice(event.target.checked)}
+                                    className="mt-0.5 h-4 w-4 rounded border-n-border text-n-accent"
+                                />
+                                <span>
+                                    <span className="block font-semibold text-n-text">{t('admin.login.rememberDevice')}</span>
+                                    <span className="mt-1 block text-xs text-n-muted">{t('admin.login.rememberDeviceHint')}</span>
+                                </span>
+                            </label>
+                            <Button type="submit" loading={loading} fullWidth disabled={totpCode.length !== 6}>
+                                {t('admin.login.verifyAuthenticator')}
+                            </Button>
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                <Button type="button" variant="ghost" onClick={returnToCredentials} leftIcon={<ArrowLeft size={16} aria-hidden="true" />}>
+                                    {t('admin.login.backToPassword')}
+                                </Button>
+                                <Button type="button" variant="ghost" onClick={() => { setStage('recovery'); setError(''); }}>
+                                    {t('admin.login.useRecoveryMethod')}
+                                </Button>
+                            </div>
+                        </form>}
+
+                        {stage === 'recovery' && <form onSubmit={handleRecovery} className="space-y-5">
+                            <div>
+                                <label className="label" htmlFor="admin-recovery-code">
+                                    {t('admin.login.recoveryCode')}<span className="text-n-crit" aria-hidden="true"> *</span>
+                                </label>
+                                <input
+                                    id="admin-recovery-code"
+                                    value={recoveryCode}
+                                    onChange={(event) => setRecoveryCode(event.target.value.toUpperCase().slice(0, 32))}
+                                    className="input mt-2 font-mono uppercase"
+                                    autoComplete="one-time-code"
+                                    aria-label={t('admin.login.recoveryCode')}
+                                    required
+                                    autoFocus
+                                />
+                            </div>
+                            <Button type="submit" loading={loading} fullWidth>{t('admin.login.completeRecovery')}</Button>
+                            <Button type="button" variant="ghost" fullWidth onClick={() => { setStage('totp'); setError(''); }} leftIcon={<ArrowLeft size={16} aria-hidden="true" />}>
+                                {t('admin.login.backToAuthenticator')}
+                            </Button>
+                        </form>}
                     </div>
 
                     <p className="mt-6 text-center text-xs text-n-muted">

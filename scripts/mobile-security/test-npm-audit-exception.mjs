@@ -34,3 +34,19 @@ test('advisory, exception, lock, override, and patched-tree drift each fail clos
   assert.throws(() => validateAuditRemediation({ policy, packageManifest: { ...packageManifest, overrides: { ...packageManifest.overrides, 'image-size': '1.2.1' } }, lockRaw, lock, provenance, audit }), /vendored dependency override/u);
   assert.throws(() => validateAuditRemediation({ policy, packageManifest, lockRaw, lock, provenance: { ...provenance, securityPatch: { ...provenance.securityPatch, patchedTreeSha256: '0'.repeat(64) } }, audit }), /patched tree digest drifted/u);
 });
+
+test('Expo Metro remains parser-free while React Native Metro stays bound to the vendored parser', () => {
+  const expoMetroDrift = globalThis.structuredClone(lock);
+  expoMetroDrift.packages['node_modules/@expo/metro/node_modules/metro'].dependencies['image-size'] = '1.2.1';
+  assert.throws(
+    () => validateAuditRemediation({ policy, packageManifest, lockRaw, lock: expoMetroDrift, provenance, audit }),
+    /Expo Metro must not reintroduce the image-size parser/u,
+  );
+
+  const reactNativeMetroDrift = globalThis.structuredClone(lock);
+  reactNativeMetroDrift.packages['node_modules/metro'].dependencies['image-size'] = '1.2.1';
+  assert.throws(
+    () => validateAuditRemediation({ policy, packageManifest, lockRaw, lock: reactNativeMetroDrift, provenance, audit }),
+    /React Native Metro image-size compatibility edge drifted/u,
+  );
+});

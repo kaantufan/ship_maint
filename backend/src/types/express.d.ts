@@ -7,7 +7,7 @@ declare global {
     namespace Express {
         interface Request {
             adminSessionId?: string;
-            adminAuthLevel?: 'PASSWORD_TOTP' | 'PASSWORD_WEBAUTHN' | 'RECOVERY';
+            adminAuthLevel?: 'PASSWORD' | 'PASSWORD_TOTP' | 'PASSWORD_WEBAUTHN' | 'RECOVERY';
             adminStepUpAt?: Date;
             requestId?: string;
             activityContext?: ActivityContext;

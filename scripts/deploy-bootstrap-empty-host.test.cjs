@@ -39,7 +39,7 @@ test('production database contract pins PG16 and an owner-only shared WAL archiv
   );
   assert.match(compose, /archive_mode=on/);
   assert.match(compose, /archive_command=test ! -f \/var\/lib\/postgresql\/wal-archive\/%f && cp %p \/var\/lib\/postgresql\/wal-archive\/%f/);
-  assert.match(compose, /archive_timeout=300s/);
+  assert.match(compose, /archive_timeout=3600s/);
   assert.match(compose, /install -d -m 0700 -o postgres -g postgres \/var\/lib\/postgresql\/wal-archive/);
   assert.equal((compose.match(/postgres_wal_archive:\/var\/lib\/postgresql\/wal-archive/g) || []).length, 2);
   assert.match(compose, /name: \$\{POSTGRES_DATA_VOLUME:-neryth_pgdata\}/);

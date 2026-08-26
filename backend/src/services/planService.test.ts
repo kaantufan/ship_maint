@@ -103,11 +103,12 @@ describe('PlanService', () => {
     // ═══════════════════════════════════════════════════════════════════════
 
     describe('PLAN_DEFINITIONS', () => {
-        it('should define correct limits for basic plan', () => {
-            expect(PLAN_DEFINITIONS.basic).toEqual({
-                maxUsers: 10,
-                maxFacilities: 5,
-                maxStorageMB: 1024,
+        it('should define the exact bounded evaluation limits', () => {
+            expect(PLAN_DEFINITIONS.evaluation).toEqual({
+                maxUsers: 2,
+                maxFacilities: 1,
+                maxStorageMB: 250,
+                maxAiAssists: 25,
                 features: {
                     customDomain: false,
                     apiAccess: false,
@@ -117,11 +118,42 @@ describe('PlanService', () => {
             });
         });
 
+        it('should define correct limits for basic plan', () => {
+            expect(PLAN_DEFINITIONS.basic).toEqual({
+                maxUsers: 2,
+                maxFacilities: 1,
+                maxStorageMB: 250,
+                maxAiAssists: 100,
+                features: {
+                    customDomain: true,
+                    apiAccess: true,
+                    advancedReports: true,
+                    twoFactor: true,
+                },
+            });
+        });
+
+        it('should define the new fixed limits for team', () => {
+            expect(PLAN_DEFINITIONS.team).toEqual({
+                maxUsers: 6,
+                maxFacilities: 2,
+                maxStorageMB: 1024,
+                maxAiAssists: 500,
+                features: {
+                    customDomain: true,
+                    apiAccess: true,
+                    advancedReports: true,
+                    twoFactor: true,
+                },
+            });
+        });
+
         it('should define correct limits for pro plan', () => {
             expect(PLAN_DEFINITIONS.pro).toEqual({
-                maxUsers: 50,
-                maxFacilities: 20,
-                maxStorageMB: 10240,
+                maxUsers: 11,
+                maxFacilities: 3,
+                maxStorageMB: 5120,
+                maxAiAssists: 1500,
                 features: {
                     customDomain: true,
                     apiAccess: true,
@@ -165,11 +197,30 @@ describe('PlanService', () => {
             const limits = await service.getEffectiveLimits('company-1');
 
             expect(limits.plan).toBe('basic');
-            expect(limits.maxUsers).toBe(10);
-            expect(limits.maxFacilities).toBe(5);
-            expect(limits.maxStorageMB).toBe(1024);
-            expect(limits.features.customDomain).toBe(false);
-            expect(limits.features.apiAccess).toBe(false);
+            expect(limits.maxUsers).toBe(2);
+            expect(limits.maxFacilities).toBe(1);
+            expect(limits.maxStorageMB).toBe(250);
+            expect(limits.maxAiAssists).toBe(100);
+            expect(limits.features.customDomain).toBe(true);
+            expect(limits.features.apiAccess).toBe(true);
+        });
+
+        it('should return exact evaluation limits including monthly AI assists', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue(mockCompany({
+                plan: 'evaluation',
+                maxUsers: 2,
+                maxFacilities: 1,
+            }));
+
+            const limits = await service.getEffectiveLimits('company-1');
+
+            expect(limits).toMatchObject({
+                plan: 'evaluation',
+                maxUsers: 2,
+                maxFacilities: 1,
+                maxStorageMB: 250,
+                maxAiAssists: 25,
+            });
         });
 
         it('should return pro plan defaults when company is on pro plan', async () => {
@@ -178,10 +229,24 @@ describe('PlanService', () => {
             const limits = await service.getEffectiveLimits('company-1');
 
             expect(limits.plan).toBe('pro');
-            expect(limits.maxUsers).toBe(50);
-            expect(limits.maxFacilities).toBe(20);
+            expect(limits.maxUsers).toBe(11);
+            expect(limits.maxFacilities).toBe(3);
+            expect(limits.maxStorageMB).toBe(5120);
+            expect(limits.maxAiAssists).toBe(1500);
             expect(limits.features.customDomain).toBe(true);
             expect(limits.features.apiAccess).toBe(true);
+        });
+
+        it.each([
+            ['basic', 'Starter', 100],
+            ['team', 'Team', 500],
+            ['pro', 'Pro', 1500],
+        ])('should preserve the fixed AI assist limit for the %s (%s) package', async (plan, _name, expected) => {
+            mockPrisma.company.findUnique.mockResolvedValue(mockCompany({ plan }));
+
+            const limits = await service.getEffectiveLimits('company-1');
+
+            expect(limits.maxAiAssists).toBe(expected);
         });
 
         it('should use DB overrides when company has custom maxUsers/maxFacilities', async () => {
@@ -194,7 +259,18 @@ describe('PlanService', () => {
             expect(limits.maxUsers).toBe(25);
             expect(limits.maxFacilities).toBe(12);
             // Storage should still come from plan defaults
-            expect(limits.maxStorageMB).toBe(1024);
+            expect(limits.maxStorageMB).toBe(250);
+        });
+
+        it('should keep company overrides above fixed package limits for controlled contracts', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue(
+                mockCompany({ plan: 'enterprise', maxUsers: 75, maxFacilities: 6 })
+            );
+
+            const limits = await service.getEffectiveLimits('company-1');
+
+            expect(limits.maxUsers).toBe(75);
+            expect(limits.maxFacilities).toBe(6);
         });
 
         it('should merge DB feature overrides with plan defaults', async () => {
@@ -210,9 +286,9 @@ describe('PlanService', () => {
             // apiAccess overridden to true
             expect(limits.features.apiAccess).toBe(true);
             // Others stay as basic plan defaults
-            expect(limits.features.customDomain).toBe(false);
-            expect(limits.features.advancedReports).toBe(false);
-            expect(limits.features.twoFactor).toBe(false);
+            expect(limits.features.customDomain).toBe(true);
+            expect(limits.features.advancedReports).toBe(true);
+            expect(limits.features.twoFactor).toBe(true);
         });
 
         it('should fall back to basic plan when company plan is unknown', async () => {
@@ -222,8 +298,8 @@ describe('PlanService', () => {
 
             const limits = await service.getEffectiveLimits('company-1');
 
-            expect(limits.maxUsers).toBe(10);
-            expect(limits.maxFacilities).toBe(5);
+            expect(limits.maxUsers).toBe(2);
+            expect(limits.maxFacilities).toBe(1);
         });
 
         it('should handle null features from DB gracefully', async () => {
@@ -255,32 +331,32 @@ describe('PlanService', () => {
     describe('canCreateUser', () => {
         it('should allow creation when user count is below limit', async () => {
             mockPrisma.company.findUnique.mockResolvedValue(mockCompany({ plan: 'basic' }));
-            mockPrisma.user.count.mockResolvedValue(5); // 5 of 10
+            mockPrisma.user.count.mockResolvedValue(1); // 1 of 2
 
             const result = await service.canCreateUser('company-1');
 
             expect(result.allowed).toBe(true);
-            expect(result.current).toBe(5);
-            expect(result.max).toBe(10);
+            expect(result.current).toBe(1);
+            expect(result.max).toBe(2);
             expect(result.reason).toBeUndefined();
         });
 
         it('should deny creation when user count is at the limit', async () => {
             mockPrisma.company.findUnique.mockResolvedValue(mockCompany({ plan: 'basic' }));
-            mockPrisma.user.count.mockResolvedValue(10); // exactly at limit
+            mockPrisma.user.count.mockResolvedValue(2); // exactly at limit
 
             const result = await service.canCreateUser('company-1');
 
             expect(result.allowed).toBe(false);
-            expect(result.current).toBe(10);
-            expect(result.max).toBe(10);
+            expect(result.current).toBe(2);
+            expect(result.max).toBe(2);
             expect(result.reason).toContain('User limit reached');
-            expect(result.reason).toContain('10');
+            expect(result.reason).toContain('2');
         });
 
         it('should deny creation when user count exceeds the limit', async () => {
             mockPrisma.company.findUnique.mockResolvedValue(mockCompany({ plan: 'basic' }));
-            mockPrisma.user.count.mockResolvedValue(12); // over limit
+            mockPrisma.user.count.mockResolvedValue(3); // over limit
 
             const result = await service.canCreateUser('company-1');
 
@@ -327,24 +403,24 @@ describe('PlanService', () => {
     describe('canCreateFacility', () => {
         it('should allow creation when facility count is below limit', async () => {
             mockPrisma.company.findUnique.mockResolvedValue(mockCompany({ plan: 'basic' }));
-            mockPrisma.facility.count.mockResolvedValue(3); // 3 of 5
+            mockPrisma.facility.count.mockResolvedValue(0); // 0 of 1
 
             const result = await service.canCreateFacility('company-1');
 
             expect(result.allowed).toBe(true);
-            expect(result.current).toBe(3);
-            expect(result.max).toBe(5);
+            expect(result.current).toBe(0);
+            expect(result.max).toBe(1);
         });
 
         it('should deny creation when facility count is at the limit', async () => {
             mockPrisma.company.findUnique.mockResolvedValue(mockCompany({ plan: 'basic' }));
-            mockPrisma.facility.count.mockResolvedValue(5); // exactly at limit
+            mockPrisma.facility.count.mockResolvedValue(1); // exactly at limit
 
             const result = await service.canCreateFacility('company-1');
 
             expect(result.allowed).toBe(false);
             expect(result.reason).toContain('Facility limit reached');
-            expect(result.reason).toContain('5');
+            expect(result.reason).toContain('1');
         });
 
         it('should respect DB override for maxFacilities', async () => {
@@ -359,19 +435,19 @@ describe('PlanService', () => {
             expect(result.max).toBe(50);
         });
 
-        it('should allow pro plan up to 20 facilities', async () => {
+        it('should allow pro plan below the three-facility limit', async () => {
             mockPrisma.company.findUnique.mockResolvedValue(mockCompany({ plan: 'pro' }));
-            mockPrisma.facility.count.mockResolvedValue(19);
+            mockPrisma.facility.count.mockResolvedValue(2);
 
             const result = await service.canCreateFacility('company-1');
 
             expect(result.allowed).toBe(true);
-            expect(result.max).toBe(20);
+            expect(result.max).toBe(3);
         });
 
-        it('should deny pro plan at 20 facilities', async () => {
+        it('should deny pro plan at the three-facility limit', async () => {
             mockPrisma.company.findUnique.mockResolvedValue(mockCompany({ plan: 'pro' }));
-            mockPrisma.facility.count.mockResolvedValue(20);
+            mockPrisma.facility.count.mockResolvedValue(3);
 
             const result = await service.canCreateFacility('company-1');
 
@@ -384,11 +460,11 @@ describe('PlanService', () => {
     // ═══════════════════════════════════════════════════════════════════════
 
     describe('canUseFeature', () => {
-        it('should return false for apiAccess on basic plan', async () => {
+        it('should return true for apiAccess on the Starter-mapped basic plan', async () => {
             mockPrisma.company.findUnique.mockResolvedValue(mockCompany({ plan: 'basic' }));
 
             const result = await service.canUseFeature('company-1', 'apiAccess');
-            expect(result).toBe(false);
+            expect(result).toBe(true);
         });
 
         it('should return true for apiAccess on pro plan', async () => {
@@ -405,11 +481,11 @@ describe('PlanService', () => {
             expect(result).toBe(true);
         });
 
-        it('should return false for customDomain on basic plan', async () => {
+        it('should return true for customDomain on the Starter-mapped basic plan', async () => {
             mockPrisma.company.findUnique.mockResolvedValue(mockCompany({ plan: 'basic' }));
 
             const result = await service.canUseFeature('company-1', 'customDomain');
-            expect(result).toBe(false);
+            expect(result).toBe(true);
         });
 
         it('should respect DB feature overrides', async () => {
@@ -439,16 +515,16 @@ describe('PlanService', () => {
     describe('getUsage', () => {
         it('should return a full usage report for a company under limits', async () => {
             mockPrisma.company.findUnique.mockResolvedValue(mockCompany({ plan: 'pro' }));
-            mockPrisma.user.count.mockResolvedValue(15);
-            mockPrisma.facility.count.mockResolvedValue(8);
+            mockPrisma.user.count.mockResolvedValue(10);
+            mockPrisma.facility.count.mockResolvedValue(1);
 
             const usage = await service.getUsage('company-1');
 
             expect(usage).toEqual({
-                currentUsers: 15,
-                maxUsers: 50,
-                currentFacilities: 8,
-                maxFacilities: 20,
+                currentUsers: 10,
+                maxUsers: 11,
+                currentFacilities: 1,
+                maxFacilities: 3,
                 plan: 'pro',
                 isOverLimit: false,
                 gracePeriodEndsAt: null,
@@ -457,8 +533,8 @@ describe('PlanService', () => {
 
         it('should report isOverLimit when users exceed limit', async () => {
             mockPrisma.company.findUnique.mockResolvedValue(mockCompany({ plan: 'basic' }));
-            mockPrisma.user.count.mockResolvedValue(15); // over 10
-            mockPrisma.facility.count.mockResolvedValue(3);
+            mockPrisma.user.count.mockResolvedValue(3); // over 2
+            mockPrisma.facility.count.mockResolvedValue(1);
 
             const usage = await service.getUsage('company-1');
 
@@ -467,8 +543,8 @@ describe('PlanService', () => {
 
         it('should report isOverLimit when facilities exceed limit', async () => {
             mockPrisma.company.findUnique.mockResolvedValue(mockCompany({ plan: 'basic' }));
-            mockPrisma.user.count.mockResolvedValue(5);
-            mockPrisma.facility.count.mockResolvedValue(8); // over 5
+            mockPrisma.user.count.mockResolvedValue(1);
+            mockPrisma.facility.count.mockResolvedValue(2); // over 1
 
             const usage = await service.getUsage('company-1');
 
@@ -477,8 +553,8 @@ describe('PlanService', () => {
 
         it('should NOT report isOverLimit when at exactly the limit', async () => {
             mockPrisma.company.findUnique.mockResolvedValue(mockCompany({ plan: 'basic' }));
-            mockPrisma.user.count.mockResolvedValue(10); // exactly at limit
-            mockPrisma.facility.count.mockResolvedValue(5); // exactly at limit
+            mockPrisma.user.count.mockResolvedValue(2); // exactly at limit
+            mockPrisma.facility.count.mockResolvedValue(1); // exactly at limit
 
             const usage = await service.getUsage('company-1');
 
@@ -508,8 +584,8 @@ describe('PlanService', () => {
             mockPrisma.company.findMany.mockResolvedValue([
                 { id: 'c-1', name: 'Good Company', plan: 'basic', maxUsers: null, maxFacilities: null },
             ]);
-            mockPrisma.user.count.mockResolvedValue(5);
-            mockPrisma.facility.count.mockResolvedValue(3);
+            mockPrisma.user.count.mockResolvedValue(1);
+            mockPrisma.facility.count.mockResolvedValue(1);
 
             const violations = await service.detectViolations();
 
@@ -520,27 +596,27 @@ describe('PlanService', () => {
             mockPrisma.company.findMany.mockResolvedValue([
                 { id: 'c-1', name: 'Over Company', plan: 'basic', maxUsers: null, maxFacilities: null },
             ]);
-            mockPrisma.user.count.mockResolvedValue(15); // over 10
-            mockPrisma.facility.count.mockResolvedValue(3);
+            mockPrisma.user.count.mockResolvedValue(3); // over 2
+            mockPrisma.facility.count.mockResolvedValue(1);
 
             const violations = await service.detectViolations();
 
             expect(violations).toHaveLength(1);
             expect(violations[0].companyId).toBe('c-1');
-            expect(violations[0].violations).toContain('Users: 15/10');
+            expect(violations[0].violations).toContain('Users: 3/2');
         });
 
         it('should detect a company that exceeds facility limits', async () => {
             mockPrisma.company.findMany.mockResolvedValue([
                 { id: 'c-1', name: 'Big Company', plan: 'basic', maxUsers: null, maxFacilities: null },
             ]);
-            mockPrisma.user.count.mockResolvedValue(5);
-            mockPrisma.facility.count.mockResolvedValue(8); // over 5
+            mockPrisma.user.count.mockResolvedValue(1);
+            mockPrisma.facility.count.mockResolvedValue(8); // over 1
 
             const violations = await service.detectViolations();
 
             expect(violations).toHaveLength(1);
-            expect(violations[0].violations).toContain('Facilities: 8/5');
+            expect(violations[0].violations).toContain('Facilities: 8/1');
         });
 
         it('should detect both user and facility violations on one company', async () => {
@@ -568,8 +644,8 @@ describe('PlanService', () => {
             mockPrisma.company.findMany.mockResolvedValue([
                 { id: 'c-1', name: 'Borderline', plan: 'basic', maxUsers: null, maxFacilities: null },
             ]);
-            mockPrisma.user.count.mockResolvedValue(10); // exactly at limit
-            mockPrisma.facility.count.mockResolvedValue(5); // exactly at limit
+            mockPrisma.user.count.mockResolvedValue(2); // exactly at limit
+            mockPrisma.facility.count.mockResolvedValue(1); // exactly at limit
 
             const violations = await service.detectViolations();
 
@@ -595,13 +671,13 @@ describe('PlanService', () => {
                 { id: 'c-2', name: 'Bad', plan: 'basic', maxUsers: null, maxFacilities: null },
             ]);
             // First company: 100 users (under 999), 50 facilities (under 999)
-            // Second company: 15 users (over 10), 3 facilities (under 5)
+            // Second company: 3 users (over 2), 1 facility (at 1)
             mockPrisma.user.count
                 .mockResolvedValueOnce(100)
-                .mockResolvedValueOnce(15);
+                .mockResolvedValueOnce(3);
             mockPrisma.facility.count
                 .mockResolvedValueOnce(50)
-                .mockResolvedValueOnce(3);
+                .mockResolvedValueOnce(1);
 
             const violations = await service.detectViolations();
 

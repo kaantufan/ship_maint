@@ -3,10 +3,12 @@ import {
   LEGAL_ROUTE_DEFINITIONS,
   PUBLIC_CLAIMS,
 } from './content/claims.mjs';
+import { LEGAL_OPERATOR } from './config.mjs';
 
 const LOCALES = new Set(['tr', 'en']);
 const APPROVED_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DRAFT_MARKERS = /\b(?:todo|fixme|draft|placeholder|lorem ipsum)\b|\blegal review(?:\s*[:—-]|\s+pending|\s+required|\s+copy)\b|do not publish|internal only/i;
+const UNSUPPORTED_LEGAL_CLAIMS = /\b100% secure\b|\bguarantees? that no (?:data breach|security incident|loss)\b|\bwaive all mandatory (?:consumer )?rights\b|\bnot liable for any loss under any circumstances\b/i;
 const REQUIRED_DOCUMENT_IDS = Object.freeze(
   LEGAL_ROUTE_DEFINITIONS.filter((route) => route.required).map((route) => route.id),
 );
@@ -24,18 +26,46 @@ function cleanString(value, field, label) {
   return value.trim();
 }
 
-function validateDate(value, label) {
-  if (typeof value !== 'string') throw new Error(`${label} not approved: approvedAt`);
+function validateDate(value, label, field = 'approvedAt') {
+  if (typeof value !== 'string') throw new Error(`${label} not approved: ${field}`);
   const match = APPROVED_DATE.exec(value);
-  if (!match) throw new Error(`${label} not approved: approvedAt`);
+  if (!match) throw new Error(`${label} not approved: ${field}`);
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
   const date = new Date(Date.UTC(year, month - 1, day));
   if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
-    throw new Error(`${label} not approved: approvedAt`);
+    throw new Error(`${label} not approved: ${field}`);
   }
   return value;
+}
+
+function validateDocumentVersion(value, label) {
+  const version = cleanString(value, 'version', label);
+  if (!/^\d{4}\.\d{2}\.\d{2}$/.test(version)) throw new Error(`${label} not approved: version`);
+  return version;
+}
+
+function validateOperator(value, label) {
+  if (!isRecord(value)) throw new Error(`${label} not approved: operator`);
+  const keys = Object.keys(value).sort();
+  if (keys.join(',') !== 'country,name,status,tradingName') throw new Error(`${label} not approved: operator`);
+  const normalized = Object.freeze({
+    name: cleanString(value.name, 'operator.name', label),
+    tradingName: cleanString(value.tradingName, 'operator.tradingName', label),
+    country: cleanString(value.country, 'operator.country', label),
+    status: cleanString(value.status, 'operator.status', label),
+  });
+  if (JSON.stringify(normalized) !== JSON.stringify(LEGAL_OPERATOR)) {
+    throw new Error(`${label} not approved: operator must match the current individual operator`);
+  }
+  return normalized;
+}
+
+function validateContact(value, label) {
+  const contact = cleanString(value, 'contact', label).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact)) throw new Error(`${label} not approved: contact`);
+  return contact;
 }
 
 function validateEvidence(value, label) {
@@ -57,6 +87,7 @@ function validateEvidence(value, label) {
 function scanText(value, field, label) {
   if (typeof value === 'string') {
     if (DRAFT_MARKERS.test(value)) throw new Error(`${label} not approved: draft marker in ${field}`);
+    if (UNSUPPORTED_LEGAL_CLAIMS.test(value)) throw new Error(`${label} not approved: unsupported legal claim in ${field}`);
     return;
   }
   if (Array.isArray(value)) {
@@ -94,15 +125,19 @@ function normalizeClaim(claim, index) {
 
 function normalizeSection(section, index, label) {
   if (!isRecord(section)) throw new Error(`${label} not approved: sections[${index}]`);
+  const topic = cleanString(section.topic, `sections[${index}].topic`, label);
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(topic)) {
+    throw new Error(`${label} not approved: sections[${index}].topic`);
+  }
   const heading = cleanString(section.heading, `sections[${index}].heading`, label);
   const body = section.body;
   if (typeof body === 'string') {
     cleanString(body, `sections[${index}].body`, label);
-    return Object.freeze({ ...section, heading, body: body.trim() });
+    return Object.freeze({ ...section, topic, heading, body: body.trim() });
   }
   if (Array.isArray(body) && body.length > 0) {
     const paragraphs = body.map((paragraph, paragraphIndex) => cleanString(paragraph, `sections[${index}].body[${paragraphIndex}]`, label));
-    return Object.freeze({ ...section, heading, body: paragraphs });
+    return Object.freeze({ ...section, topic, heading, body: paragraphs });
   }
   throw new Error(`${label} not approved: sections[${index}].body`);
 }
@@ -115,6 +150,10 @@ function normalizeDocument(document, index) {
   const locale = validateLocale(document.locale, label);
   const title = cleanString(document.title, 'title', 'document');
   validateApprovalMetadata(document, 'document');
+  const effectiveDate = validateDate(document.effectiveDate, label, 'effectiveDate');
+  const version = validateDocumentVersion(document.version, label);
+  const operator = validateOperator(document.operator, label);
+  const contact = validateContact(document.contact, label);
 
   let content;
   if (typeof document.body === 'string') {
@@ -138,6 +177,10 @@ function normalizeDocument(document, index) {
     owner: document.owner.trim(),
     reviewedBy: document.reviewedBy.trim(),
     approvedAt: document.approvedAt,
+    effectiveDate,
+    version,
+    operator,
+    contact,
   });
 }
 
@@ -162,6 +205,17 @@ export function validateLegalDocuments(documents) {
     if (seen.has(key)) throw new Error(`document not approved: duplicate ${key}`);
     seen.add(key);
   }
+  for (const id of ROUTE_IDS) {
+    const pair = normalized.filter((document) => document.id === id);
+    if (pair.length !== 2) continue;
+    const [first, second] = pair;
+    for (const field of ['effectiveDate', 'version', 'contact']) {
+      if (first[field] !== second[field]) throw new Error(`document not approved: ${id} locale mismatch in ${field}`);
+    }
+    if (JSON.stringify(first.operator) !== JSON.stringify(second.operator)) {
+      throw new Error(`document not approved: ${id} locale mismatch in operator`);
+    }
+  }
   return normalized;
 }
 
@@ -179,7 +233,7 @@ export function approvedLegalRoutes(documents = LEGAL_DOCUMENTS) {
   // Legal publication is an all-or-nothing release. Publishing one approved
   // pair while another required policy is still missing would make the footer,
   // sitemap, and legal posture incomplete. Keep every legal route private until
-  // all five bilingual pairs have approval metadata and evidence.
+  // all six bilingual pairs have approval metadata and evidence.
   const completeRequiredSet = REQUIRED_DOCUMENT_IDS.every((id) => (
     byKey.has(`${id}:tr`) && byKey.has(`${id}:en`)
   ));

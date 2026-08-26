@@ -95,6 +95,7 @@ vi.mock('express-validator', () => ({
 vi.mock('@prisma/client', async () => {
     const actual = await vi.importActual<typeof import('@prisma/client')>('@prisma/client');
     return {
+    PrismaClient: actual.PrismaClient,
     Prisma: {
         Decimal: actual.Prisma.Decimal,
         sql: vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values })),
@@ -691,6 +692,9 @@ describe('Facilities Routes', () => {
                 },
             });
             expect(mockPrisma.facility.create).not.toHaveBeenCalled();
+            expect(mockPrisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+                mockPrisma.facility.count.mock.invocationCallOrder[0],
+            );
         });
 
         it('fails closed when the locked creator is concurrently demoted', async () => {
@@ -805,6 +809,47 @@ describe('Facilities Routes', () => {
 
             expect(res.body.success).toBe(true);
             expect(res.body.data.name).toBe('Updated Name');
+        });
+
+        it('rejects reactivating an inactive facility when the active quota is full', async () => {
+            const existing = buildFacility({ id: 'fac-1', isActive: false });
+            mockPrisma.facility.findFirst.mockResolvedValue(existing);
+            mockPrisma.facility.count.mockResolvedValue(10);
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'fac-1' },
+                body: { isActive: true },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(403);
+            expect(res.body.error).toEqual({
+                code: 'FACILITY_LIMIT_REACHED',
+                message: 'Facility limit reached (10). Please upgrade your plan.',
+            });
+            expect(mockPrisma.facility.update).not.toHaveBeenCalled();
+        });
+
+        it('does not consume another slot for an already-active facility update', async () => {
+            const existing = buildFacility({ id: 'fac-1', isActive: true });
+            mockPrisma.facility.findFirst.mockResolvedValue(existing);
+            mockPrisma.facility.count.mockResolvedValue(10);
+            mockPrisma.facility.update.mockResolvedValue(existing);
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'fac-1' },
+                body: { name: 'Still Active', isActive: true },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.facility.update).toHaveBeenCalledOnce();
         });
 
         it('returns 404 when facility to update is not found', async () => {

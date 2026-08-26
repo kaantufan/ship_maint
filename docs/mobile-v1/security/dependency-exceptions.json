@@ -12,16 +12,20 @@
       "GHSA-w3rx-r6r6-pgpr",
       "GHSA-5p2g-fcmc-qvqq"
     ],
-    "mobileLockSha256": "3999814a1a20f1c0000da0fc660df27d740d4af71615665a5431f3aaac94a00c",
+    "mobileLockSha256": "72d2c5ba36aefd41e093b7031cd0a7bded4436763a1b261250405e21c8c1e162",
     "patchedTreeSha256": "77bd35eaf11b1d1c39f361048f68135af7b6ac18236cf5499ea5edd13e7a2d39",
     "resolvedChain": [
       {
         "path": "node_modules/expo",
-        "version": "57.0.14"
+        "version": "57.0.16"
       },
       {
         "path": "node_modules/@expo/metro",
-        "version": "56.0.0"
+        "version": "56.0.2"
+      },
+      {
+        "path": "node_modules/@expo/metro/node_modules/metro",
+        "version": "0.84.5"
       },
       {
         "path": "node_modules/metro",
@@ -40,6 +44,6 @@
       "mobile/tests/contracts/asset-hardening.contract.test.cjs",
       "mobile/tests/contracts/image-size-remediation.contract.test.cjs"
     ],
-    "strategy": "Repository-vendored MIT upstream 1.2.1 runtime files with explicit positive-progress and bounds guards; direct file dependency plus transitive npm override; fail-closed hostile subprocess tests and clean npm audit are mandatory."
+    "strategy": "Expo Metro 0.84.5 must remain free of the image-size dependency; React Native Metro 0.84.4 is bound to repository-vendored MIT upstream 1.2.1 runtime files with explicit positive-progress and bounds guards through a direct file dependency plus transitive npm override. Fail-closed graph checks, hostile subprocess tests and a clean npm audit are mandatory."
   }
 }

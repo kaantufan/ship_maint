@@ -1,5 +1,32 @@
 # Neryth Mobile V1 implementation progress
 
+# Self-service evaluation, pricing, and Paddle readiness
+
+- **Base:** `aa32e12895ff81f00903be57d000a0b775c7ddc9`
+- **Execution branch:** `codex/pricing-signup-paddle-20260823`
+- **Plan:** `docs/superpowers/plans/2026-08-23-self-service-evaluation-pricing-paddle-readiness.md`
+- [x] Task 0: immutable base, live read-only baseline, competitor/Paddle/tax research, and architecture map
+- [ ] Task 1: commercial catalog and finance ledger
+- [ ] Task 2: subscription lifecycle and enrollment schema
+- [ ] Task 3: subscription, entitlement, and usage services
+- [ ] Task 4: public Turnstile/email-gated registration
+- [ ] Task 5: lifecycle worker and tenant-safe subscription APIs
+- [ ] Task 6: registration/verification/subscription UI and 11-locale parity
+- [ ] Task 7: public pricing and bilingual legal pages
+- [ ] Task 8: Paddle readiness gate with paid checkout disabled
+- [ ] Task 9: full security, product, database, browser, and quality gates
+- [ ] Task 10: immutable exact-SHA deployment and Paddle public-URL onboarding
+- [x] Package acceptance Task 1: canonical catalog/backend limits — commits `707af4e..570f6e1`; focused 51/51, backend typecheck and ESLint green; independent R3 review APPROVED
+- [x] Package acceptance Task 2: ADMIN provisioning defaults align with Core `10/2` and Complete `30/2`, while explicit Fleet/Enterprise contract overrides remain authoritative — commits `224d832..c5769c2`; independent R3 review APPROVED
+- [x] Package acceptance Task 3: self-service registration is Evaluation-only, paid package injection is rejected before persistence, lifecycle/quota boundaries and disabled checkout are covered — commits `ad9fc63..c5769c2`; independent R2 review APPROVED
+- [x] Package acceptance final gate: `test:commercial-packages` 189/189; full backend 5,615 passed / 126 environment-gated skipped; backend build/lint, raw-SQL, upsert, and diff checks PASS
+
+Paid checkout is intentionally blocked until Turkish tax/invoice treatment, real
+Paddle product/price identifiers, webhook evidence, and finance ratification are
+complete. The authorized public release target is the no-card 30-day evaluation.
+
+---
+
 - **Base:** `6e1b3c7c734cb05f498f5a1dcf87a24813c8d9b3`
 - **Branch:** `codex/mobile-app-v1`
 - **Plan:** `docs/superpowers/plans/2026-08-04-neryth-mobile-v1-implementation.md`

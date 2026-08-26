@@ -91,7 +91,7 @@ Neryth'in giriş dikeyi denizciliktir; yazılım mimarisi aynı tenant içinde f
 - Kullanıcılar `app.neryth.com` ve tenant hostname'leri üzerinden web/PWA yüzeyine erişir.
 - API, Express tabanlı `/api/v1` yüzeyini sağlar; sürümsüz uyumluluk mount'u tarihsel istemciler için geçicidir.
 - PostgreSQL 16 + pgvector kalıcı sistem kaydıdır.
-- Redis ve BullMQ arka plan işlerini ve gerçek zamanlı yardımcı akışları destekler.
+- Redis; BullMQ arka plan işlerini, gerçek zamanlı yardımcı akışları ve fail-closed access-token revocation kararını destekler. Revocation otoritesi yokken authenticated request plane hazır sayılmaz.
 - ClamAV, kullanıcı dokümanları güvenilir sayılmadan önce tarama otoritesidir.
 - Object storage veya local protected storage yalnız DB'deki tenant/facility ve içerik provenance kontrolleriyle kullanılır.
 
@@ -252,6 +252,10 @@ flowchart TB
 | `FR-AI-005` | AI çıktısı MUST öneri olarak sunulmalı; doğrulanmış arıza, class kararı veya garanti edilen prediction gibi gösterilmemelidir. | UI/API truthfulness contract'ı kaynak ve confidence sınırını korur. |
 | `FR-AI-006` | Sistem MUST kullanıcı/tenant quota, burst limiti, maliyet kaydı ve provider hata izolasyonu uygulamalıdır. | Limit aşımı kontrollü 429/503 döner; core CMMS erişilebilir kalır. |
 | `FR-AI-007` | AI unavailable olduğunda sistem MUST deterministik core iş akışlarını durdurmamalıdır. | Work order, bakım ve doküman kayıtları AI olmadan çalışır. |
+| `FR-AI-008` | Chat ve stream çağrıları MUST Unicode-safe toplam prompt bütçesi, provider retry maliyeti, chunk deadline ve total deadline ile sınırlandırılmalıdır. | CJK, emoji, combining input, gizli SDK retry ve takılı stream hard quota/deadline'ı aşamaz. |
+| `FR-AI-009` | Embedding persistence ve provider health MUST exact 1536 finite-number vektörü doğrulamalıdır. | 1535/1537 boyut, `NaN` ve sonsuz değer fail-closed olur. |
+| `FR-AI-010` | Gerçek-provider kalite kabulü MUST temiz exact SHA, immutable runner receipt, external imza, source/evidence/SBOM hashleri ve zero-owned cleanup ile bağlanmalıdır. | İmzasız, farklı SHA'lı, elle üretilmiş veya değiştirilmiş artifact release gate'ten geçemez. |
+| `FR-AI-011` | Release evaluator MUST production hostundan ve ambient Docker contextinden ayrılmış dedicated `neryth-staging` Colima authority'sinde çalışmalıdır. | Docker daemon/context/socket kimliği her faz öncesi/sonrası doğrulanır; crash recovery yalnız run-owned kaynakları temizler ve OpenAI key yalnız worker secret mount'unda görünür. |
 
 ### 5.8 Web/PWA ve yerelleştirme
 
@@ -340,6 +344,7 @@ flowchart LR
 | `NFR-SEC-003` | Input validation, CSRF, CORS, security header, rate limit ve payload-structure kontrolleri merkezi middleware zincirinde uygulanmalıdır. |
 | `NFR-SEC-004` | Raw SQL ve upsert işlemleri tenant-scope static gate'lerinden geçmelidir. |
 | `NFR-SEC-005` | User-uploaded bytes tarama ve hash provenance tamamlanmadan kullanıcıya veya AI provider'a verilmemelidir. |
+| `NFR-NET-001` | Public host yalnız yönetim SSH'si ile HTTP/HTTPS dinlemeli; PostgreSQL, Redis, backend, worker ve scanner host portu yayınlamamalıdır. Release origin Cloudflare kaynak aralıkları veya kimliği doğrulanmış tunnel dışında doğrudan HTTPS uygulama trafiği kabul etmemelidir. |
 | `NFR-PRV-001` | Log, telemetry, admin analytics ve AI promptları veri minimizasyonu uygulamalıdır. |
 
 ### 8.2 Kullanılabilirlik, performans ve süreklilik
@@ -348,8 +353,10 @@ flowchart LR
 |---|---|
 | `NFR-AVL-001` | Core CMMS işlevleri AI, email veya opsiyonel observability provider'ından bağımsız çalışmalıdır. |
 | `NFR-AVL-002` | Backend, worker, PostgreSQL, Redis ve ClamAV ayrı liveness/readiness kanıtı üretmelidir. |
+| `NFR-AVL-003` | Müşteri istek düzlemi sağlığı yalnız veritabanı erişilebilirliğine bakmamalıdır. Access-token revocation otoritesi kullanılamıyor veya belirsizse `/health` ve `/health/ready` 503 üretmeli; yalnız `/health/live` process liveness göstermelidir. |
 | `NFR-REL-001` | Queue/outbox işleri retry-safe ve idempotent olmalı; terminal başarısızlık görünür olmalıdır. |
 | `NFR-REL-002` | Production deploy başarısızlığında önceki image seti ve SHA'ya rollback mümkün olmalıdır. |
+| `NFR-REL-003` | Sunucu geçişinde kaynak ve hedef PostgreSQL şeması exact engine, extension, enum, table, column, sequence, index ve constraint tanımlarından türetilmiş imzalı kanonik fingerprint ile eşleşmelidir. |
 | `NFR-PER-001` | Release load profili ve resource bounds, korunmuş route'larda sınırsız concurrency veya payload kabul etmemelidir. |
 | `NFR-PER-002` | Büyük doküman okuma/indirme işlemleri bounded size, deadline ve global/user concurrency bulkhead kullanmalıdır. |
 
@@ -378,6 +385,8 @@ Pilot mühendislik kabulü aşağıdaki kanıtların aynı source/release hattı
 6. AI/RAG gerçek veya açıkça sentetik provider smoke/evaluation kanıtı.
 7. Exact-SHA release rehearsal ve global-zero fixture cleanup.
 8. Fresh production monitor ve şifreli off-site backup receipt'i.
+9. Restore sonrası imzalı kaynak checkpoint'iyle eşleşen kanonik PostgreSQL şema fingerprint'i.
+10. Yalnız `22/80/443` public listener envanteri, internal data-port kanıtı ve sabit hostlar için Cloudflare proxied pozitif/direct-origin negatif HTTP testi.
 
 ```mermaid
 flowchart TD

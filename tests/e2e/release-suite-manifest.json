@@ -241,22 +241,22 @@
       "phase": "focused",
       "runner": "playwright",
       "project": "chromium",
-      "repoRelativeFile": "tests/e2e/admin-passkey-session.spec.ts",
+      "repoRelativeFile": "tests/e2e/admin-totp-session.spec.ts",
       "expectedStatus": "passed",
-      "criticalTags": ["admin", "auth", "webauthn"],
+      "criticalTags": ["admin", "auth", "totp", "trusted-device"],
       "fullTitlePaths": [
-        "admin passkey session bootstrap > enrolls a virtual passkey then keeps the protected route after atomic verification and me bootstrap"
+        "admin authenticator session bootstrap > enrolls TOTP, issues 16 recovery codes, and proves the trusted-browser login"
       ]
     },
     {
       "phase": "full",
       "runner": "playwright",
       "project": "chromium",
-      "repoRelativeFile": "tests/e2e/admin-passkey-session.spec.ts",
+      "repoRelativeFile": "tests/e2e/admin-totp-session.spec.ts",
       "expectedStatus": "passed",
-      "criticalTags": ["admin", "auth", "webauthn"],
+      "criticalTags": ["admin", "auth", "totp", "trusted-device"],
       "fullTitlePaths": [
-        "admin passkey session bootstrap > enrolls a virtual passkey then keeps the protected route after atomic verification and me bootstrap"
+        "admin authenticator session bootstrap > enrolls TOTP, issues 16 recovery codes, and proves the trusted-browser login"
       ]
     },
     {

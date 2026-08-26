@@ -78,15 +78,20 @@ if (!integrationConfigured) {
     const evidenceDocumentId = crypto.randomUUID();
     let tenantDb: TenantPrismaClient;
 
-    async function createUploadReservation(objectKey: string) {
-        return tenantDb.storageDeletionOutbox.create({
+    async function createUploadReservation(objectKey: string, byteSize: bigint) {
+        const reservation = await tenantDb.storageDeletionOutbox.create({
             data: {
                 companyId,
                 objectKey,
+                byteSize,
                 nextAttemptAt: new Date(Date.now() + (5 * 60 * 1000)),
             },
-            select: { id: true, generation: true, objectKey: true },
+            select: { id: true, generation: true, objectKey: true, byteSize: true },
         });
+        if (reservation.byteSize === null) {
+            throw new Error('Upload reservation byte size was not persisted.');
+        }
+        return { ...reservation, byteSize: reservation.byteSize };
     }
 
     async function createScannerTrustedDocument(input: {
@@ -423,7 +428,7 @@ if (!integrationConfigured) {
             fileSize: 300,
             contentSha256: 'b'.repeat(64),
             scanFacilityId: facilityId,
-            uploadReservation: await createUploadReservation(revisionPath),
+            uploadReservation: await createUploadReservation(revisionPath, 300n),
         });
         expect(revision).toMatchObject({
             revision: 2,
@@ -441,7 +446,7 @@ if (!integrationConfigured) {
             fileSize: 320,
             contentSha256: 'c'.repeat(64),
             scanFacilityId: facilityId,
-            uploadReservation: await createUploadReservation(staleRevisionPath),
+            uploadReservation: await createUploadReservation(staleRevisionPath, 320n),
         })).rejects.toBeInstanceOf(DocumentEvidenceError);
     });
     });

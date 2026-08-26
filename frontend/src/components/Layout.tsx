@@ -1,6 +1,6 @@
 import { Outlet, NavLink, useNavigate, Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { useAuthStore, getRankDisplayName, isAdmin } from '../store/authStore';
+import { useAuthStore, getRankDisplayName, isAdmin, isRoleAtLeast } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
 import { useTranslation } from 'react-i18next';
 import { useAdminStore } from '../store/adminStore';
@@ -15,6 +15,7 @@ import {
     CaretDown as ChevronDown,
     Shield,
     Command,
+    CreditCard,
 } from '@phosphor-icons/react';
 import { useState, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -87,6 +88,12 @@ export default function Layout() {
     const referenceNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'REFERENCE', user, modules));
     const insightsNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'INSIGHTS', user, modules));
     const managementNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'MANAGEMENT', user, modules));
+    const canViewSubscription = isRoleAtLeast(user, 'ADMIN');
+    const subscriptionNav: NavItemType = {
+        name: i18t('nav.subscription'),
+        href: '/settings/subscription',
+        icon: CreditCard,
+    };
 
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [isDesktop, setIsDesktop] = useState(() => {
@@ -196,7 +203,11 @@ export default function Layout() {
         try {
             await authAPI.logout();
         } catch {
-            // Swallow network errors — user wants out, log them out locally either way
+            // Durable revocation is a server-side security decision. Preserve
+            // the local session if the server cannot confirm it so the UI never
+            // claims that a still-valid remote session ended.
+            toast.error(i18t('auth.logoutUnconfirmed'));
+            return;
         }
         logout();
         // Belt-and-suspenders: nuke persisted Zustand slice so a stale
@@ -384,10 +395,11 @@ export default function Layout() {
                     {insightsNav.map(item => <NavItem key={item.href} item={item} />)}
 
                     {/* Management — projected from the same capability registry as every other surface. */}
-                    {managementNav.length > 0 && (
+                    {(managementNav.length > 0 || canViewSubscription) && (
                         <>
                             <SectionLabel label={t.management} />
                             {managementNav.map(item => <NavItem key={item.href} item={item} />)}
+                            {canViewSubscription && <NavItem item={subscriptionNav} />}
                         </>
                     )}
                 </nav>

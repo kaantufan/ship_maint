@@ -642,7 +642,17 @@ test('guarded PostgreSQL release phases expose only the attested non-owner app U
   assert.match(source, /APP_DATABASE_URL=.*POSTGRES_APP_USER.*POSTGRES_APP_PASSWORD/);
   assert.match(source, /guarded-runtime-bootstrap\.cjs" provision-app-role "\$BOOTSTRAP_PATH"/);
   assert.match(source, /No pending migrations to apply/);
-  assert.match(source, /OWNER_MIGRATION_PENDING0 migration_directories=67/);
+  assert.match(
+    source,
+    /\[\[ "\$MIGRATION_DIRECTORY_COUNT" =~ \^\[1-9\]\[0-9\]\*\$ \]\]/,
+    'the guarded release must require a positive migration-directory count',
+  );
+  assert.match(source, /OWNER_MIGRATION_PENDING0 migration_directories=\$\{MIGRATION_DIRECTORY_COUNT\}/);
+  assert.doesNotMatch(
+    source,
+    /OWNER_MIGRATION_PENDING0 migration_directories=\d+/,
+    'the release gate must bind the exact checked-out migration manifest instead of a stale literal count',
+  );
   assert.match(source, /unset POSTGRES_USER POSTGRES_PASSWORD OWNER_DATABASE_URL OWNER_DIRECT_URL/);
   assert.match(source, /CURRENT_USER.*rolsuper.*rolbypassrls.*rolcreatedb.*rolcreaterole.*table_owner/s);
   assert.match(

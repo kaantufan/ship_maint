@@ -11,6 +11,11 @@ import { loadSendGridInvitationSmtpConfig } from './sendgrid';
 const DEFAULT_MAX_ATTEMPTS = 3;
 const DEFAULT_RETRY_BASE_DELAY_MS = 1000;
 const DEFAULT_FROM = 'Neryth <noreply@neryth.com>';
+const SENDGRID_INVITATION_SMTP_API = JSON.stringify({
+    filters: {
+        clicktrack: { settings: { enable: 0, enable_text: false } },
+    },
+});
 const SAFE_PROVIDER_CODES = new Set([
     'EAUTH',
     'ECERT',
@@ -430,6 +435,9 @@ export async function sendMail(
                 html: options.html,
                 ...(options.text !== undefined ? { text: options.text } : {}),
                 ...(correlationMessageId ? { messageId: correlationMessageId } : {}),
+                ...(profile === 'sendgrid_invitation'
+                    ? { headers: { 'X-SMTPAPI': SENDGRID_INVITATION_SMTP_API } }
+                    : {}),
                 // Nodemailer normalizes mailbox objects in place. Keep the
                 // immutable internal sender policy private and give each
                 // transport submission fresh, mutable address structures.

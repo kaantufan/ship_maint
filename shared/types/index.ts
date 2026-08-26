@@ -131,9 +131,34 @@ export enum AdminRole {
 
 // Subscription plans
 export enum PlanType {
+  EVALUATION = 'evaluation',
   BASIC = 'basic',
   PRO = 'pro',
   ENTERPRISE = 'enterprise'
+}
+
+export enum SubscriptionLifecycleStatus {
+  PENDING_EMAIL_VERIFICATION = 'PENDING_EMAIL_VERIFICATION',
+  TRIALING = 'TRIALING',
+  ACTIVE = 'ACTIVE',
+  PAST_DUE = 'PAST_DUE',
+  SUSPENDED = 'SUSPENDED',
+  CANCELED = 'CANCELED',
+  EXPIRED = 'EXPIRED',
+}
+
+export enum SubscriptionLifecycleSource {
+  SELF_SERVICE = 'SELF_SERVICE',
+  ADMIN = 'ADMIN',
+  PADDLE = 'PADDLE',
+  MIGRATION = 'MIGRATION',
+}
+
+export interface SubscriptionEntitlements {
+  maxUsers: number;
+  maxFacilities: number;
+  maxStorageMB: number;
+  maxAiAssists: number | null;
 }
 
 // Base entity with common fields

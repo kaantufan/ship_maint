@@ -27,7 +27,7 @@ services:
       - -c
       - archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f
       - -c
-      - archive_timeout=300s
+      - archive_timeout=3600s
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-neryth}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
@@ -93,7 +93,7 @@ services:
       resources:
         limits:
           cpus: "1.00"
-          memory: 1536M
+          memory: 3G
         reservations:
           cpus: "0.25"
           memory: 512M
@@ -134,11 +134,14 @@ services:
       TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
       ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:?Set ADMIN_JWT_SECRET in .env}
       ADMIN_SESSION_HMAC_SECRET: ${ADMIN_SESSION_HMAC_SECRET:?Set ADMIN_SESSION_HMAC_SECRET in .env}
+      SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:?Set SECRET_ENCRYPTION_KEY in .env}
       ADMIN_WEBAUTHN_RP_ID: ${ADMIN_WEBAUTHN_RP_ID:-admin.neryth.com}
       ADMIN_WEBAUTHN_ORIGIN: ${ADMIN_WEBAUTHN_ORIGIN:-https://admin.neryth.com}
       TURNSTILE_EXPECTED_HOSTNAME: ${TURNSTILE_EXPECTED_HOSTNAME:-}
       TURNSTILE_EXPECTED_HOSTNAMES: ${TURNSTILE_EXPECTED_HOSTNAMES:-}
       TURNSTILE_EXPECTED_ACTION: ${TURNSTILE_EXPECTED_ACTION:-}
+      SELF_REGISTRATION_MODE: ${SELF_REGISTRATION_MODE:-disabled}
+      SELF_REGISTRATION_HMAC_SECRET: ${SELF_REGISTRATION_HMAC_SECRET:-}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD}
@@ -278,6 +281,7 @@ services:
       APP_URL: ${APP_URL:-https://app.${APP_DOMAIN}}
       APP_DOMAIN: ${APP_DOMAIN}
       JWT_SECRET: ${JWT_SECRET}
+      SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:?Set SECRET_ENCRYPTION_KEY in .env}
       SIGNED_URL_SECRET: ${SIGNED_URL_SECRET:?Set SIGNED_URL_SECRET in .env}
       UPLOAD_DIR: /app/uploads
       STORAGE_PROVIDER: ${STORAGE_PROVIDER:?Set STORAGE_PROVIDER=local or s3 in .env}

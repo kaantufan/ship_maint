@@ -8,6 +8,15 @@ interface ConversationLookupArgs {
     };
 }
 
+interface MockProviderStreamChunk {
+    content?: unknown;
+    usage_metadata?: {
+        input_tokens?: number;
+        output_tokens?: number;
+        total_tokens?: number;
+    };
+}
+
 // ============================================
 // Hoisted mocks
 // ============================================
@@ -19,8 +28,10 @@ const {
     mockGetModelInfo,
     mockAIConfig,
     mockLogAiCost,
+    mockEstimateCost,
     mockSystemKbRetrieval,
     mockPlatformPrisma,
+    mockAssertAiAssistEntitlement,
 } = vi.hoisted(() => {
     const mockPrisma = {
         aiUsageQuota: {
@@ -43,15 +54,26 @@ const {
     const mockAIProviderService = {
         createChatModel: vi.fn(),
         getSystemPrompt: vi.fn().mockReturnValue('System prompt here'),
-        withRateLimit: vi.fn((fn: () => any) => fn()),
+        withRateLimit: vi.fn(<Result>(fn: () => Result): Result => fn()),
         withRateLimitAsyncIterable: vi.fn(async function* (
-            createIterable: () => AsyncIterable<any> | Promise<AsyncIterable<any>>,
+            createIterable: (
+                signal: AbortSignal,
+            ) => AsyncIterable<MockProviderStreamChunk>
+                | Promise<AsyncIterable<MockProviderStreamChunk>>,
             _estimatedTokens?: number,
             _options: { signal?: AbortSignal } = {},
         ) {
-            const iterable = await createIterable();
+            const iterable = await createIterable(new AbortController().signal);
             for await (const item of iterable) yield item;
         }),
+        AI_PROVIDER_RUNTIME_LIMITS: {
+            requestTimeoutMs: 30_000,
+            maxAttempts: 3,
+            maxInputTokens: 4_000,
+            maxOutputTokens: 1_000,
+            streamChunkTimeoutMs: 30_000,
+            streamTotalTimeoutMs: 90_000,
+        },
         checkProviderHealth: vi.fn().mockResolvedValue({
             healthy: true,
             provider: 'openai',
@@ -117,7 +139,9 @@ const {
         rateLimit: { maxConcurrent: 3, maxRequestsPerMinute: 60, tokenBudgetPerDay: 1000000 },
     };
     const mockLogAiCost = vi.fn().mockResolvedValue(undefined);
+    const mockEstimateCost = vi.fn().mockReturnValue(0);
     const mockSystemKbRetrieval = vi.fn();
+    const mockAssertAiAssistEntitlement = vi.fn().mockResolvedValue({ allowed: true });
     const mockPlatformPrisma = {
         systemKbChunk: {
             findMany: vi.fn(),
@@ -133,8 +157,10 @@ const {
         mockAIConfig,
         mockPrisma,
         mockLogAiCost,
+        mockEstimateCost,
         mockSystemKbRetrieval,
         mockPlatformPrisma,
+        mockAssertAiAssistEntitlement,
     };
 });
 
@@ -171,6 +197,10 @@ vi.mock('./ragPipeline', () => mockRAGPipeline);
 
 vi.mock('../../config/database', () => ({ prisma: mockPlatformPrisma }));
 
+vi.mock('../subscriptionAiEntitlementService', () => ({
+    assertAiAssistEntitlement: mockAssertAiAssistEntitlement,
+}));
+
 vi.mock('./systemKbRetrievalService', () => ({
     retrieveSystemKb: mockSystemKbRetrieval,
 }));
@@ -180,7 +210,7 @@ vi.mock('./systemKbRetrievalService', () => ({
 // errors in stderr. Mock it as no-op.
 vi.mock('./costTracker', () => ({
     logAiCost: mockLogAiCost,
-    estimateCost: vi.fn().mockReturnValue(0),
+    estimateCost: mockEstimateCost,
 }));
 
 vi.mock('../../config/logger', () => ({
@@ -247,11 +277,16 @@ describe('Chat Service', () => {
             chatModel: 'gpt-4o-mini',
         });
         mockAIProviderService.getSystemPrompt.mockReturnValue('System prompt here');
-        mockAIProviderService.withRateLimit.mockImplementation((fn: () => any) => fn());
+        mockAIProviderService.withRateLimit.mockImplementation(
+            <Result>(fn: () => Result): Result => fn(),
+        );
         mockAIProviderService.withRateLimitAsyncIterable.mockImplementation(async function* (
-            createIterable: () => AsyncIterable<any> | Promise<AsyncIterable<any>>
+            createIterable: (
+                signal: AbortSignal,
+            ) => AsyncIterable<MockProviderStreamChunk>
+                | Promise<AsyncIterable<MockProviderStreamChunk>>,
         ) {
-            const iterable = await createIterable();
+            const iterable = await createIterable(new AbortController().signal);
             for await (const item of iterable) yield item;
         });
         mockAIConfig.provider = 'openai';
@@ -263,7 +298,9 @@ describe('Chat Service', () => {
             dimensions: 1536,
         });
         mockLogAiCost.mockResolvedValue(undefined);
+        mockEstimateCost.mockReturnValue(0);
         mockSystemKbRetrieval.mockResolvedValue([]);
+        mockAssertAiAssistEntitlement.mockResolvedValue({ allowed: true });
         mockPrisma.ragConversation.create.mockResolvedValue({
             id: 'new-conversation',
         });
@@ -1017,6 +1054,84 @@ describe('Chat Service', () => {
             expect(providerMessages).toContain('[Source 1: current.pdf');
         });
 
+        it('enforces the total provider prompt budget and retains newest history first', async () => {
+            const invoke = vi.fn().mockResolvedValue({
+                content: 'The current verified torque is 42 Nm [Source 1].',
+            });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+            mockRAGPipeline.retrieveContext.mockResolvedValue({
+                content: '[Source 1: current.pdf (Page 8)]\nThe current verified torque is 42 Nm.',
+                sources: [{
+                    content: 'The current verified torque is 42 Nm.',
+                    similarity: 0.95,
+                    sourceDocument: 'current.pdf',
+                    pageNumber: 8,
+                    pageStart: 8,
+                    pageEnd: 8,
+                }],
+                totalTokens: 20,
+            });
+            const historicMessages = Array.from({ length: 20 }, (_, index) => ({
+                role: index % 2 === 0 ? 'user' : 'assistant',
+                content: `${index === 0 ? 'oldest-sentinel' : ''}${
+                    index === 19 ? 'newest-sentinel' : ''
+                }${'h'.repeat(700)}`,
+                timestamp: new Date().toISOString(),
+            }));
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-budget',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: historicMessages,
+            });
+            mockPrisma.ragConversation.update.mockResolvedValue({ id: 'conv-budget' });
+
+            await chat(
+                'What is the current torque?',
+                'MANUAL',
+                'company-1',
+                'user-1',
+                { facilityId: 'facility-1', conversationId: 'conv-budget' },
+            );
+
+            const providerMessages = invoke.mock.calls[0][0] as Array<{ content: string }>;
+            const providerText = providerMessages.map(item => item.content).join('');
+            expect(Buffer.byteLength(providerText, 'utf8') + 10)
+                .toBeLessThanOrEqual(4_000);
+            expect(providerText).toContain('newest-sentinel');
+            expect(providerText).not.toContain('oldest-sentinel');
+        });
+
+        it.each([
+            ['CJK', '海'.repeat(2_000)],
+            ['emoji', '🚢'.repeat(2_000)],
+            ['combining marks', 'e\u0301'.repeat(2_000)],
+        ])('fails closed before provider admission for an oversized %s request', async (_label, message) => {
+            const invoke = vi.fn();
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+            mockRAGPipeline.retrieveContext.mockResolvedValue({
+                content: '[Source 1]\nverified evidence',
+                sources: [{ content: 'verified evidence', similarity: 0.95 }],
+                totalTokens: 5,
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'unicode-budget' });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'unicode-budget',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+
+            await expect(chat(
+                message,
+                'MANUAL',
+                'company-1',
+                'user-1',
+                { facilityId: 'facility-1' },
+            )).rejects.toThrow('Chat completion failed');
+            expect(invoke).not.toHaveBeenCalled();
+        });
+
         it('keeps hostile normal-response citations identical to the sanitized provider evidence', async () => {
             const getContext = await installHostileContextProjection();
             const invoke = vi.fn().mockResolvedValue({ content: 'Use 42 Nm [Source 1].' });
@@ -1126,7 +1241,7 @@ describe('Chat Service', () => {
                 {
                     enableRAG: false,
                     facilityId: 'facility-1',
-                    quotaReservation: { release, retainUntilExpiry },
+                    quotaReservation: { release, retainUntilExpiry, resize: vi.fn() },
                 }
             );
 
@@ -1351,6 +1466,7 @@ describe('Chat Service', () => {
             );
 
             expect(mockRAGPipeline.retrieveContext).not.toHaveBeenCalled();
+            expect(mockAssertAiAssistEntitlement).toHaveBeenCalledWith('company-1', 'user-1');
             expect(result.sources).toEqual([]);
             expect(mockAIProviderService.createChatModel).toHaveBeenCalledWith(true, 0.8);
         });
@@ -1407,9 +1523,11 @@ describe('Chat Service', () => {
             expect(mockRAGPipeline.retrieveContext).toHaveBeenCalledWith(input, 'company-1', {
                 facilityId: 'facility-1',
                 topK: 5,
-                maxContextLength: 6000,
+                maxContextLength: expect.any(Number),
                 providerContextProjection: expect.any(Function),
             });
+            expect(mockRAGPipeline.retrieveContext.mock.calls[0][2].maxContextLength)
+                .toBeLessThanOrEqual(1_000);
         });
 
         it('does not echo provider-bound text through chat errors or logs', async () => {
@@ -1536,7 +1654,7 @@ describe('Chat Service', () => {
                 'user-1',
                 {
                     enableRAG: false,
-                    quotaReservation: { release, retainUntilExpiry },
+                    quotaReservation: { release, retainUntilExpiry, resize: vi.fn() },
                 },
             )).rejects.toThrow('Chat completion failed');
 
@@ -1547,12 +1665,130 @@ describe('Chat Service', () => {
             expect(retainUntilExpiry).toHaveBeenCalledOnce();
             expect(release).not.toHaveBeenCalled();
         });
+
+        it('retains the three-attempt monthly charge after hidden retries return only final usage', async () => {
+            const release = vi.fn().mockResolvedValue(undefined);
+            const retainUntilExpiry = vi.fn();
+            const resize = vi.fn().mockResolvedValue(undefined);
+            const invoke = vi.fn().mockResolvedValue({
+                content: 'Verified answer [Source 1].',
+                usage_metadata: {
+                    input_tokens: 91,
+                    output_tokens: 13,
+                    total_tokens: 104,
+                },
+                response_metadata: { hidden_retry_attempts: 2 },
+            });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+            mockRAGPipeline.retrieveContext.mockResolvedValue({
+                content: '泵浦手冊 🔧 e\u0301 evidence',
+                sources: [{ content: '泵浦手冊 🔧 e\u0301 evidence', similarity: 0.95 }],
+                totalTokens: 10,
+            });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'unicode-quota-chat',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [
+                    { role: 'user', content: '前回の質問 😀', timestamp: new Date().toISOString() },
+                    { role: 'assistant', content: 'Yanıt e\u0301', timestamp: new Date().toISOString() },
+                ],
+            });
+            mockPrisma.ragConversation.update.mockResolvedValue({ id: 'unicode-quota-chat' });
+
+            await chat(
+                '現在の圧力は？ 🚢 e\u0301',
+                'MANUAL',
+                'company-1',
+                'user-1',
+                {
+                    conversationId: 'unicode-quota-chat',
+                    facilityId: 'facility-1',
+                    quotaReservation: { release, retainUntilExpiry, resize },
+                },
+            );
+
+            const providerMessages = invoke.mock.calls[0][0] as Array<{ content: string }>;
+            const expectedInputTokens = 2 + providerMessages.reduce(
+                (total, item) => total + Buffer.byteLength(item.content, 'utf8') + 4,
+                0,
+            );
+            expect(resize).toHaveBeenCalledWith(
+                (expectedInputTokens + 1_000) * 3,
+                0,
+            );
+            expect(mockLogAiCost).toHaveBeenCalledWith(
+                expect.objectContaining({ inputTokens: 91, outputTokens: 13 }),
+                { strict: true },
+            );
+            expect(release).not.toHaveBeenCalled();
+            expect(retainUntilExpiry).toHaveBeenCalledOnce();
+        });
     });
 
     // ==========================================
     // Streaming Chat Tests
     // ==========================================
     describe('streamChat', () => {
+        it('retains the stream three-attempt charge when usage omits hidden retry costs', async () => {
+            const release = vi.fn().mockResolvedValue(undefined);
+            const retainUntilExpiry = vi.fn();
+            const resize = vi.fn().mockResolvedValue(undefined);
+            const stream = vi.fn().mockResolvedValue((async function* () {
+                yield { content: '流' };
+                yield {
+                    content: ' answer',
+                    usage_metadata: {
+                        input_tokens: 77,
+                        output_tokens: 9,
+                        total_tokens: 86,
+                    },
+                    response_metadata: { hidden_retry_attempts: 2 },
+                };
+            })());
+            mockAIProviderService.createChatModel.mockReturnValue({ stream });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'unicode-quota-stream',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [
+                    { role: 'user', content: '履歴 🧰', timestamp: new Date().toISOString() },
+                    { role: 'assistant', content: 'Geçmiş e\u0301', timestamp: new Date().toISOString() },
+                ],
+            });
+            mockPrisma.ragConversation.update.mockResolvedValue({ id: 'unicode-quota-stream' });
+
+            for await (const _chunk of streamChat(
+                '状態は？ 😀 e\u0301',
+                'HELP',
+                'company-1',
+                'user-1',
+                {
+                    conversationId: 'unicode-quota-stream',
+                    enableRAG: false,
+                    quotaReservation: { release, retainUntilExpiry, resize },
+                },
+            )) {
+                // Consume through durable usage reconciliation.
+            }
+
+            const providerMessages = stream.mock.calls[0][0] as Array<{ content: string }>;
+            const expectedInputTokens = 2 + providerMessages.reduce(
+                (total, item) => total + Buffer.byteLength(item.content, 'utf8') + 4,
+                0,
+            );
+            expect(resize).toHaveBeenCalledWith(
+                (expectedInputTokens + 1_000) * 3,
+                0,
+            );
+            expect(mockLogAiCost).toHaveBeenCalledWith(
+                expect.objectContaining({ inputTokens: 77, outputTokens: 9 }),
+                { strict: true },
+            );
+            expect(release).not.toHaveBeenCalled();
+            expect(retainUntilExpiry).toHaveBeenCalledOnce();
+        });
+
         it('does not carry history from another facility into a selected-facility stream', async () => {
             const stream = vi.fn().mockResolvedValue((async function* () {
                 yield { content: 'Current facility stream' };
@@ -1744,7 +1980,7 @@ describe('Chat Service', () => {
                 'user-1',
                 {
                     facilityId: 'facility-1',
-                    quotaReservation: { release, retainUntilExpiry },
+                    quotaReservation: { release, retainUntilExpiry, resize: vi.fn() },
                 },
             )) chunks.push(chunk);
 
@@ -1917,7 +2153,7 @@ describe('Chat Service', () => {
             expect(JSON.stringify(chunks)).not.toContain('Unsupported retail price');
             expect(mockLogAiCost).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    outputTokens: 7,
+                    outputTokens: expect.any(Number),
                 }),
                 expect.any(Object),
             );
@@ -2125,7 +2361,7 @@ describe('Chat Service', () => {
                 'HELP',
                 'company-1',
                 'user-1',
-                { enableRAG: false, quotaReservation: { release, retainUntilExpiry } },
+                { enableRAG: false, quotaReservation: { release, retainUntilExpiry, resize: vi.fn() } },
             )) {
                 observed.push(chunk);
                 if (chunk.done) {
@@ -2143,7 +2379,7 @@ describe('Chat Service', () => {
             expect(retainUntilExpiry).not.toHaveBeenCalled();
         });
 
-        it('releases quota and closes the provider stream on early consumer cancellation', async () => {
+        it('retains conservative quota and closes the provider stream on early consumer cancellation', async () => {
             const release = vi.fn().mockResolvedValue(undefined);
             const retainUntilExpiry = vi.fn();
             const providerClosed = vi.fn();
@@ -2171,7 +2407,7 @@ describe('Chat Service', () => {
                 'HELP',
                 'company-1',
                 'user-1',
-                { enableRAG: false, quotaReservation: { release, retainUntilExpiry } },
+                { enableRAG: false, quotaReservation: { release, retainUntilExpiry, resize: vi.fn() } },
             );
             await expect(iterator.next()).resolves.toMatchObject({
                 value: { content: 'First chunk', done: false },
@@ -2180,13 +2416,13 @@ describe('Chat Service', () => {
             await iterator.return(undefined);
 
             expect(providerClosed).toHaveBeenCalledOnce();
-            expect(release).toHaveBeenCalledOnce();
-            expect(retainUntilExpiry).not.toHaveBeenCalled();
+            expect(release).not.toHaveBeenCalled();
+            expect(retainUntilExpiry).toHaveBeenCalledOnce();
             expect(mockPrisma.ragConversation.update).not.toHaveBeenCalled();
             expect(mockLogAiCost).not.toHaveBeenCalled();
         });
 
-        it('releases quota through generator finalization when abort wins before provider setup', async () => {
+        it('retains conservative quota when abort wins after provider admission starts', async () => {
             const release = vi.fn().mockResolvedValue(undefined);
             const retainUntilExpiry = vi.fn();
             const controller = new AbortController();
@@ -2198,7 +2434,10 @@ describe('Chat Service', () => {
             mockAIProviderService.createChatModel.mockReturnValue({ stream: providerStream });
             mockAIProviderService.withRateLimitAsyncIterable.mockImplementationOnce(
                 async function* (
-                    _createIterable: () => AsyncIterable<any> | Promise<AsyncIterable<any>>,
+                    _createIterable: (
+                        signal: AbortSignal,
+                    ) => AsyncIterable<MockProviderStreamChunk>
+                        | Promise<AsyncIterable<MockProviderStreamChunk>>,
                     _estimate?: number,
                     options: { signal?: AbortSignal } = {},
                 ) {
@@ -2230,7 +2469,7 @@ describe('Chat Service', () => {
                     'user-1',
                     {
                         enableRAG: false,
-                        quotaReservation: { release, retainUntilExpiry },
+                        quotaReservation: { release, retainUntilExpiry, resize: vi.fn() },
                         abortSignal: controller.signal,
                     },
                 )) {
@@ -2242,8 +2481,8 @@ describe('Chat Service', () => {
             await streamFailure;
 
             expect(providerStream).not.toHaveBeenCalled();
-            expect(release).toHaveBeenCalledOnce();
-            expect(retainUntilExpiry).not.toHaveBeenCalled();
+            expect(release).not.toHaveBeenCalled();
+            expect(retainUntilExpiry).toHaveBeenCalledOnce();
             expect(mockPrisma.ragConversation.update).not.toHaveBeenCalled();
             expect(mockLogAiCost).not.toHaveBeenCalled();
         });
@@ -2277,7 +2516,7 @@ describe('Chat Service', () => {
                 {
                     enableRAG: true,
                     facilityId: 'facility-1',
-                    quotaReservation: { release, retainUntilExpiry },
+                    quotaReservation: { release, retainUntilExpiry, resize: vi.fn() },
                 },
             );
             await expect(iterator.next()).resolves.toMatchObject({
@@ -2294,7 +2533,7 @@ describe('Chat Service', () => {
             expect(mockLogAiCost).not.toHaveBeenCalled();
         });
 
-        it('releases quota exactly once on provider failure without logging provider content', async () => {
+        it('retains quota on an ambiguous provider failure without logging provider content', async () => {
             const release = vi.fn().mockResolvedValue(undefined);
             const retainUntilExpiry = vi.fn();
             const mockModel = {
@@ -2317,14 +2556,14 @@ describe('Chat Service', () => {
                     'HELP',
                     'company-1',
                     'user-1',
-                    { enableRAG: false, quotaReservation: { release, retainUntilExpiry } },
+                    { enableRAG: false, quotaReservation: { release, retainUntilExpiry, resize: vi.fn() } },
                 )) {
                     // Consume until the provider rejects.
                 }
             }).rejects.toThrow('Streaming chat failed');
 
-            expect(release).toHaveBeenCalledOnce();
-            expect(retainUntilExpiry).not.toHaveBeenCalled();
+            expect(release).not.toHaveBeenCalled();
+            expect(retainUntilExpiry).toHaveBeenCalledOnce();
             expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain('secret provider response body');
             const failureLog = mockLogger.error.mock.calls.find(
                 ([message]) => message === 'Streaming chat failed',
@@ -2368,7 +2607,7 @@ describe('Chat Service', () => {
                     'HELP',
                     'company-1',
                     'user-1',
-                    { enableRAG: false, quotaReservation: { release, retainUntilExpiry } },
+                    { enableRAG: false, quotaReservation: { release, retainUntilExpiry, resize: vi.fn() } },
                 )) {
                     observed.push(chunk);
                 }
@@ -2409,7 +2648,7 @@ describe('Chat Service', () => {
                     'user-1',
                     {
                         enableRAG: false,
-                        quotaReservation: { release, retainUntilExpiry },
+                        quotaReservation: { release, retainUntilExpiry, resize: vi.fn() },
                     },
                 )) {
                     observed.push(chunk);

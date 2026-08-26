@@ -324,6 +324,26 @@ describe('AI Provider Service', () => {
             expect(result).toBe('result');
         });
 
+        it('charges the rounded worst-case token exposure for all three attempts', async () => {
+            await withRateLimit(vi.fn().mockResolvedValue('result'), 1.2);
+
+            expect(getRateLimitStatus()).toMatchObject({
+                tokensToday: 6,
+                reservedTokensToday: 0,
+            });
+        });
+
+        it.each([Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_VALUE])(
+            'rejects unsafe provider token estimate %s before admission',
+            async estimate => {
+                const fn = vi.fn();
+                await expect(withRateLimit(fn, estimate)).rejects.toMatchObject({
+                    code: 'RATE_LIMITED',
+                });
+                expect(fn).not.toHaveBeenCalled();
+            },
+        );
+
         it('should throw error when daily token budget exceeded', async () => {
             const fn = vi.fn();
 
@@ -336,7 +356,7 @@ describe('AI Provider Service', () => {
         it('reserves daily tokens atomically across parallel requests', async () => {
             Object.assign(mockConfig.rateLimit, {
                 maxConcurrent: 2,
-                tokenBudgetPerDay: 100,
+                tokenBudgetPerDay: 300,
             });
             const firstGate = createDeferred<void>();
             const firstRequest = withRateLimit(() => firstGate.promise, 60);
@@ -350,13 +370,13 @@ describe('AI Provider Service', () => {
 
             firstGate.resolve();
             await firstRequest;
-            expect(getRateLimitStatus().tokensToday).toBe(60);
+            expect(getRateLimitStatus().tokensToday).toBe(180);
         });
 
         it('counts queued token reservations against the daily budget', async () => {
             Object.assign(mockConfig.rateLimit, {
                 maxConcurrent: 1,
-                tokenBudgetPerDay: 100,
+                tokenBudgetPerDay: 300,
                 maxQueueWaitMs: 120000,
             });
             const activeGate = createDeferred<void>();
@@ -373,13 +393,13 @@ describe('AI Provider Service', () => {
 
             activeGate.resolve();
             await Promise.all([active, queued]);
-            expect(getRateLimitStatus().tokensToday).toBe(100);
+            expect(getRateLimitStatus().tokensToday).toBe(300);
         });
 
         it('releases a daily reservation when a queued request times out', async () => {
             Object.assign(mockConfig.rateLimit, {
                 maxConcurrent: 1,
-                tokenBudgetPerDay: 100,
+                tokenBudgetPerDay: 300,
                 maxQueueWaitMs: 1000,
             });
             const activeGate = createDeferred<void>();
@@ -399,7 +419,7 @@ describe('AI Provider Service', () => {
             activeGate.resolve();
             await active;
             await expect(retry).resolves.toBe('retry');
-            expect(getRateLimitStatus().tokensToday).toBe(100);
+            expect(getRateLimitStatus().tokensToday).toBe(300);
         });
 
         it('releases a daily reservation when queue admission overflows', async () => {
@@ -407,7 +427,7 @@ describe('AI Provider Service', () => {
                 maxConcurrent: 1,
                 maxQueuedRequests: 1,
                 maxQueueWaitMs: 120000,
-                tokenBudgetPerDay: 200,
+                tokenBudgetPerDay: 600,
             });
             const activeGate = createDeferred<void>();
             const active = withRateLimit(() => activeGate.promise);
@@ -423,11 +443,11 @@ describe('AI Provider Service', () => {
             await Promise.all([active, queued]);
             await expect(withRateLimit(vi.fn().mockResolvedValue('after overflow'), 100))
                 .resolves.toBe('after overflow');
-            expect(getRateLimitStatus().tokensToday).toBe(200);
+            expect(getRateLimitStatus().tokensToday).toBe(600);
         });
 
-        it('releases a daily reservation when the provider function rejects', async () => {
-            mockConfig.rateLimit.tokenBudgetPerDay = 100;
+        it('retains ambiguous daily exposure when the provider function rejects after invocation', async () => {
+            mockConfig.rateLimit.tokenBudgetPerDay = 300;
 
             await expect(withRateLimit(
                 vi.fn().mockRejectedValue(new Error('provider failed')),
@@ -435,14 +455,14 @@ describe('AI Provider Service', () => {
             )).rejects.toThrow('provider failed');
 
             await expect(withRateLimit(vi.fn().mockResolvedValue('retry'), 100))
-                .resolves.toBe('retry');
-            expect(getRateLimitStatus().tokensToday).toBe(100);
+                .rejects.toMatchObject({ code: 'RATE_LIMITED' });
+            expect(getRateLimitStatus().tokensToday).toBe(300);
         });
 
         it('does not charge an old-window queued reservation into the new day', async () => {
             Object.assign(mockConfig.rateLimit, {
                 maxConcurrent: 1,
-                tokenBudgetPerDay: 100,
+                tokenBudgetPerDay: 300,
                 maxQueueWaitMs: 2 * 86400000,
             });
             const activeGate = createDeferred<void>();
@@ -462,7 +482,7 @@ describe('AI Provider Service', () => {
             expect(getRateLimitStatus().tokensToday).toBe(0);
             await expect(withRateLimit(vi.fn().mockResolvedValue('new window'), 100))
                 .resolves.toBe('new window');
-            expect(getRateLimitStatus().tokensToday).toBe(100);
+            expect(getRateLimitStatus().tokensToday).toBe(300);
         });
 
         it('wakes a queued request when the saturated minute window rolls over', async () => {
@@ -636,7 +656,7 @@ describe('AI Provider Service', () => {
         });
 
         it('resets the daily token counter before evaluating the next request', async () => {
-            mockConfig.rateLimit.tokenBudgetPerDay = 100;
+            mockConfig.rateLimit.tokenBudgetPerDay = 300;
             await withRateLimit(vi.fn().mockResolvedValue('first'), 100);
             await expect(withRateLimit(vi.fn(), 1)).rejects.toMatchObject({
                 code: 'RATE_LIMITED',
@@ -646,7 +666,7 @@ describe('AI Provider Service', () => {
 
             await expect(withRateLimit(vi.fn().mockResolvedValue('next day'), 1))
                 .resolves.toBe('next day');
-            expect(getRateLimitStatus().tokensToday).toBe(1);
+            expect(getRateLimitStatus().tokensToday).toBe(3);
         });
 
         it('starts from clean state after the test reset hook runs', () => {
@@ -662,7 +682,7 @@ describe('AI Provider Service', () => {
             Object.assign(mockConfig.rateLimit, {
                 maxConcurrent: 1,
                 maxRequestsPerMinute: 10,
-                tokenBudgetPerDay: 100,
+                tokenBudgetPerDay: 150,
                 maxQueueWaitMs: 120000,
             });
             const streamGate = createDeferred<void>();
@@ -693,14 +713,14 @@ describe('AI Provider Service', () => {
             expect(getRateLimitStatus()).toMatchObject({
                 activeRequests: 0,
                 queuedRequests: 0,
-                tokensToday: 50,
+                tokensToday: 150,
             });
         });
 
-        it('releases a stream slot and token reservation when the consumer returns early', async () => {
+        it('closes a provider stream when the consumer returns early and retains ambiguous exposure', async () => {
             Object.assign(mockConfig.rateLimit, {
                 maxConcurrent: 1,
-                tokenBudgetPerDay: 50,
+                tokenBudgetPerDay: 300,
             });
             const providerClosed = vi.fn();
             const stream = withRateLimitAsyncIterable(async () => (async function* () {
@@ -719,16 +739,17 @@ describe('AI Provider Service', () => {
             expect(getRateLimitStatus()).toMatchObject({
                 activeRequests: 0,
                 queuedRequests: 0,
-                tokensToday: 0,
+                tokensToday: 150,
             });
             await expect(withRateLimit(vi.fn().mockResolvedValue('retry'), 50))
                 .resolves.toBe('retry');
+            expect(getRateLimitStatus().tokensToday).toBe(300);
         });
 
-        it('releases a stream slot when the provider throws during iteration', async () => {
+        it('releases a stream slot and retains ambiguous usage when the provider throws during iteration', async () => {
             Object.assign(mockConfig.rateLimit, {
                 maxConcurrent: 1,
-                tokenBudgetPerDay: 25,
+                tokenBudgetPerDay: 75,
             });
             const stream = withRateLimitAsyncIterable(async () => (async function* () {
                 yield 'first';
@@ -740,10 +761,10 @@ describe('AI Provider Service', () => {
             expect(getRateLimitStatus()).toMatchObject({
                 activeRequests: 0,
                 queuedRequests: 0,
-                tokensToday: 0,
+                tokensToday: 75,
             });
             await expect(withRateLimit(vi.fn().mockResolvedValue('recovered'), 25))
-                .resolves.toBe('recovered');
+                .rejects.toMatchObject({ code: 'RATE_LIMITED' });
         });
 
         it('bounds and times out queued streams without leaving pending waiters', async () => {
@@ -751,7 +772,7 @@ describe('AI Provider Service', () => {
                 maxConcurrent: 1,
                 maxQueuedRequests: 1,
                 maxQueueWaitMs: 1000,
-                tokenBudgetPerDay: 100,
+                tokenBudgetPerDay: 300,
             });
             const activeGate = createDeferred<void>();
             const active = withRateLimit(() => activeGate.promise);
@@ -790,7 +811,7 @@ describe('AI Provider Service', () => {
                 maxConcurrent: 1,
                 maxQueuedRequests: 2,
                 maxQueueWaitMs: 120000,
-                tokenBudgetPerDay: 100,
+                tokenBudgetPerDay: 300,
             });
             const activeGate = createDeferred<void>();
             const active = withRateLimit(() => activeGate.promise);
@@ -834,14 +855,14 @@ describe('AI Provider Service', () => {
             expect(getRateLimitStatus()).toMatchObject({
                 activeRequests: 0,
                 queuedRequests: 0,
-                tokensToday: 50,
+                tokensToday: 150,
             });
         });
 
-        it('aborts active stream iteration, closes the provider, and releases its lease', async () => {
+        it('aborts active stream iteration, closes the provider, and retains ambiguous usage', async () => {
             Object.assign(mockConfig.rateLimit, {
                 maxConcurrent: 1,
-                tokenBudgetPerDay: 25,
+                tokenBudgetPerDay: 75,
             });
             const controller = new AbortController();
             const providerClosed = vi.fn();
@@ -870,16 +891,16 @@ describe('AI Provider Service', () => {
             expect(getRateLimitStatus()).toMatchObject({
                 activeRequests: 0,
                 queuedRequests: 0,
-                tokensToday: 0,
+                tokensToday: 75,
             });
             await expect(withRateLimit(vi.fn().mockResolvedValue('recovered'), 25))
-                .resolves.toBe('recovered');
+                .rejects.toMatchObject({ code: 'RATE_LIMITED' });
         });
 
         it('releases setup admission promptly and closes a provider iterable that resolves after abort', async () => {
             Object.assign(mockConfig.rateLimit, {
                 maxConcurrent: 1,
-                tokenBudgetPerDay: 25,
+                tokenBudgetPerDay: 75,
             });
             const controller = new AbortController();
             const setup = createDeferred<AsyncIterable<string>>();
@@ -913,7 +934,7 @@ describe('AI Provider Service', () => {
                 expect(setupFactory).toHaveBeenCalledOnce();
                 expect(getRateLimitStatus()).toMatchObject({
                     activeRequests: 1,
-                    reservedTokensToday: 25,
+                    reservedTokensToday: 75,
                     tokensToday: 0,
                 });
 
@@ -922,7 +943,7 @@ describe('AI Provider Service', () => {
                 expect(getRateLimitStatus()).toMatchObject({
                     activeRequests: 0,
                     reservedTokensToday: 0,
-                    tokensToday: 0,
+                    tokensToday: 75,
                 });
 
                 setup.resolve(lateIterable);
@@ -943,7 +964,7 @@ describe('AI Provider Service', () => {
         it('releases setup admission promptly and observes a provider factory rejection after abort', async () => {
             Object.assign(mockConfig.rateLimit, {
                 maxConcurrent: 1,
-                tokenBudgetPerDay: 25,
+                tokenBudgetPerDay: 75,
             });
             const controller = new AbortController();
             const setup = createDeferred<AsyncIterable<string>>();
@@ -969,7 +990,7 @@ describe('AI Provider Service', () => {
                 expect(setupFactory).toHaveBeenCalledOnce();
                 expect(getRateLimitStatus()).toMatchObject({
                     activeRequests: 1,
-                    reservedTokensToday: 25,
+                    reservedTokensToday: 75,
                 });
 
                 controller.abort();
@@ -977,7 +998,7 @@ describe('AI Provider Service', () => {
                 expect(getRateLimitStatus()).toMatchObject({
                     activeRequests: 0,
                     reservedTokensToday: 0,
-                    tokensToday: 0,
+                    tokensToday: 75,
                 });
 
                 setup.reject(new Error('late provider setup rejection'));
@@ -992,7 +1013,7 @@ describe('AI Provider Service', () => {
         it('settles promptly on abort when provider return hangs and observes late next rejection', async () => {
             Object.assign(mockConfig.rateLimit, {
                 maxConcurrent: 1,
-                tokenBudgetPerDay: 25,
+                tokenBudgetPerDay: 75,
             });
             const controller = new AbortController();
             const lateNext = createDeferred<IteratorResult<string>>();
@@ -1026,7 +1047,7 @@ describe('AI Provider Service', () => {
                 expect(getRateLimitStatus()).toMatchObject({
                     activeRequests: 0,
                     queuedRequests: 0,
-                    tokensToday: 0,
+                    tokensToday: 75,
                 });
 
                 lateNext.reject(new Error('late provider rejection'));
@@ -1036,6 +1057,143 @@ describe('AI Provider Service', () => {
             } finally {
                 process.off('unhandledRejection', unhandled);
             }
+        });
+
+        it('times out provider stream setup and releases the admission lease', async () => {
+            const neverSetsUp = new Promise<AsyncIterable<string>>(() => undefined);
+            const stream = withRateLimitAsyncIterable(() => neverSetsUp, 25);
+            const outcome = stream.next().then(
+                () => 'resolved',
+                error => error as AIProviderError,
+            );
+
+            await vi.advanceTimersByTimeAsync(90_000);
+            await expect(outcome).resolves.toMatchObject({
+                message: 'AI provider request aborted',
+                code: 'SERVICE_UNAVAILABLE',
+            });
+            expect(getRateLimitStatus()).toMatchObject({
+                activeRequests: 0,
+                reservedTokensToday: 0,
+            });
+        });
+
+        it('times out a provider that never emits its first chunk', async () => {
+            let providerSignal: AbortSignal | undefined;
+            const iterator = {
+                next: vi.fn(() => new Promise<IteratorResult<string>>(() => undefined)),
+                return: vi.fn(() => new Promise<IteratorResult<string>>(() => undefined)),
+            };
+            const stream = withRateLimitAsyncIterable(signal => {
+                providerSignal = signal;
+                return { [Symbol.asyncIterator]: () => iterator };
+            }, 25);
+            const outcome = stream.next().then(
+                () => 'resolved',
+                error => error as AIProviderError,
+            );
+
+            await vi.advanceTimersByTimeAsync(30_000);
+            await expect(outcome).resolves.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
+            expect(providerSignal?.aborted).toBe(true);
+            expect(iterator.return).toHaveBeenCalledOnce();
+            expect(getRateLimitStatus().activeRequests).toBe(0);
+        });
+
+        it('times out when a provider stalls after its first chunk', async () => {
+            const iterator = {
+                next: vi.fn()
+                    .mockResolvedValueOnce({ value: 'first', done: false })
+                    .mockReturnValueOnce(new Promise<IteratorResult<string>>(() => undefined)),
+                return: vi.fn(() => new Promise<IteratorResult<string>>(() => undefined)),
+            };
+            const stream = withRateLimitAsyncIterable(
+                () => ({ [Symbol.asyncIterator]: () => iterator }),
+                25,
+            );
+            await expect(stream.next()).resolves.toEqual({ value: 'first', done: false });
+            const outcome = stream.next().then(
+                () => 'resolved',
+                error => error as AIProviderError,
+            );
+
+            await vi.advanceTimersByTimeAsync(30_000);
+            await expect(outcome).resolves.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
+            expect(getRateLimitStatus()).toMatchObject({
+                activeRequests: 0,
+                reservedTokensToday: 0,
+            });
+        });
+
+        it('enforces the absolute stream deadline even when each chunk is timely', async () => {
+            const iterator = {
+                next: vi.fn(() => new Promise<IteratorResult<string>>(resolve => {
+                    setTimeout(() => resolve({ value: 'chunk', done: false }), 25_000);
+                })),
+                return: vi.fn().mockResolvedValue({ value: undefined, done: true }),
+            };
+            const stream = withRateLimitAsyncIterable(
+                () => ({ [Symbol.asyncIterator]: () => iterator }),
+                25,
+            );
+
+            for (let index = 0; index < 3; index += 1) {
+                const next = stream.next();
+                await vi.advanceTimersByTimeAsync(25_000);
+                await expect(next).resolves.toEqual({ value: 'chunk', done: false });
+            }
+            const finalOutcome = stream.next().then(
+                () => 'resolved',
+                error => error as AIProviderError,
+            );
+            await vi.advanceTimersByTimeAsync(15_000);
+
+            await expect(finalOutcome).resolves.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
+            expect(iterator.return).toHaveBeenCalledOnce();
+            expect(getRateLimitStatus().activeRequests).toBe(0);
+        });
+
+        it('releases all five leases when five providers ignore abort and stall', async () => {
+            Object.assign(mockConfig.rateLimit, {
+                maxConcurrent: 5,
+                tokenBudgetPerDay: 750,
+            });
+            const signals: AbortSignal[] = [];
+            const returnCalls: Array<ReturnType<typeof vi.fn>> = [];
+            const streams = Array.from({ length: 5 }, () => withRateLimitAsyncIterable(
+                signal => {
+                    signals.push(signal);
+                    const close = vi.fn(() => new Promise<IteratorResult<string>>(() => undefined));
+                    returnCalls.push(close);
+                    return {
+                        [Symbol.asyncIterator]: () => ({
+                            next: () => new Promise<IteratorResult<string>>(() => undefined),
+                            return: close,
+                        }),
+                    };
+                },
+                25,
+            ));
+            const outcomes = streams.map(stream => stream.next().then(
+                () => 'resolved',
+                error => error as AIProviderError,
+            ));
+            await Promise.resolve();
+            expect(getRateLimitStatus().activeRequests).toBe(5);
+
+            await vi.advanceTimersByTimeAsync(30_000);
+            await expect(Promise.all(outcomes)).resolves.toEqual(
+                Array.from({ length: 5 }, () => expect.objectContaining({
+                    code: 'SERVICE_UNAVAILABLE',
+                })),
+            );
+            expect(signals.every(signal => signal.aborted)).toBe(true);
+            expect(returnCalls.every(close => close.mock.calls.length === 1)).toBe(true);
+            expect(getRateLimitStatus()).toMatchObject({
+                activeRequests: 0,
+                reservedTokensToday: 0,
+                tokensToday: 375,
+            });
         });
 
         it('routes legacy Ollama embedding and chat calls through the shared controller', async () => {
@@ -1071,16 +1229,16 @@ describe('AI Provider Service', () => {
 
             embeddingGate.resolve({
                 ok: true,
-                json: vi.fn().mockResolvedValue({ embeddings: [[0.1, 0.2]] }),
+                json: vi.fn().mockResolvedValue({ embeddings: [Array(1536).fill(0.1)] }),
             } as unknown as Response);
 
-            await expect(embedding).resolves.toEqual([0.1, 0.2]);
+            await expect(embedding).resolves.toEqual(Array(1536).fill(0.1));
             await expect(chat).resolves.toEqual({ content: 'chat response', totalTokens: 5 });
             expect(fetchMock).toHaveBeenCalledTimes(2);
             expect(getRateLimitStatus()).toMatchObject({
                 activeRequests: 0,
                 queuedRequests: 0,
-                tokensToday: 6,
+                tokensToday: 3069,
             });
         });
     });
@@ -1192,7 +1350,7 @@ describe('AI Provider Service', () => {
             expect(getRateLimitStatus()).toMatchObject({
                 activeRequests: 0,
                 queuedRequests: 0,
-                tokensToday: 3,
+                tokensToday: 9,
             });
         });
 
@@ -1257,8 +1415,32 @@ describe('AI Provider Service', () => {
             expect(getRateLimitStatus()).toMatchObject({
                 activeRequests: 0,
                 queuedRequests: 0,
-                tokensToday: 0,
+                tokensToday: 9,
             });
+        });
+
+        it.each([
+            ['1535 dimensions', Array(1535).fill(0.1)],
+            ['1537 dimensions', Array(1537).fill(0.1)],
+            ['NaN value', [...Array(1535).fill(0.1), Number.NaN]],
+            ['positive infinity', [...Array(1535).fill(0.1), Number.POSITIVE_INFINITY]],
+            ['negative infinity', [...Array(1535).fill(0.1), Number.NEGATIVE_INFINITY]],
+        ])('fails closed for an invalid health embedding: %s', async (_label, vector) => {
+            mockOpenAIEmbeddings.mockImplementationOnce(() => ({
+                embedQuery: vi.fn().mockResolvedValue(vector),
+                embedDocuments: vi.fn().mockResolvedValue([Array(1536).fill(0.1)]),
+            }));
+
+            const health = await checkProviderHealth();
+
+            expect(health).toEqual({
+                healthy: false,
+                provider: 'openai',
+                embeddingModel: 'text-embedding-3-small',
+                chatModel: 'gpt-4o-mini',
+                error: 'AI provider health check failed',
+            });
+            expect(JSON.stringify(health)).not.toMatch(/NaN|Infinity|1535|1537/);
         });
     });
 

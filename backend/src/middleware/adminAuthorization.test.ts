@@ -152,6 +152,26 @@ describe('audited mutation authorization gates', () => {
         expect(auditMocks.write).not.toHaveBeenCalled();
         expect(next).not.toHaveBeenCalled();
     });
+
+    it('rejects a password-only session at the audited mutation gate', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-07-15T12:10:00.000Z'));
+        const middleware = requireAuditedAdminStepUp('TENANT_MUTATION');
+        const req = buildAdminRequest({
+            adminAuthLevel: 'PASSWORD',
+            adminStepUpAt: new Date('2026-07-15T12:09:00.000Z'),
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        await middleware(req, res as any, next);
+
+        expect(next).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('ADMIN_STEP_UP_REQUIRED');
+        expect(auditMocks.write).toHaveBeenCalledOnce();
+        vi.useRealTimers();
+    });
 });
 
 describe('requireAdminStepUp', () => {
@@ -248,6 +268,22 @@ describe('requireAdminStepUp', () => {
         middleware(req, res as any, next);
 
         expect(next).toHaveBeenCalledOnce();
+    });
+
+    it('rejects a fresh password-only session without a second factor', () => {
+        const middleware = requireAdminStepUp();
+        const req = buildAdminRequest({
+            adminAuthLevel: 'PASSWORD',
+            adminStepUpAt: new Date(Date.now() - DEFAULT_ADMIN_STEP_UP_MAX_AGE_MS + 1),
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        middleware(req, res as any, next);
+
+        expect(next).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('ADMIN_STEP_UP_REQUIRED');
     });
 
     it('honors a tighter custom maxAge override', () => {

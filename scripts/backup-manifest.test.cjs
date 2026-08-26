@@ -367,6 +367,43 @@ test('verification pins exactly one VALIDSIG fingerprint and rejects ciphertext 
   }
 });
 
+test('verification canonicalizes a symlinked temporary root before writing expected metadata', () => {
+  const fixtureDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-manifest-symlink-tmp-'));
+  const fakeBinDirectory = path.join(fixtureDirectory, 'fake-bin');
+  const physicalTempDirectory = path.join(fixtureDirectory, 'physical-tmp');
+  const symlinkedTempDirectory = path.join(fixtureDirectory, 'tmp');
+  try {
+    fs.mkdirSync(fakeBinDirectory);
+    fs.mkdirSync(physicalTempDirectory);
+    fs.symlinkSync(physicalTempDirectory, symlinkedTempDirectory);
+    installFakeGpg(fakeBinDirectory);
+    const pair = createCiphertextPair(fixtureDirectory);
+    const manifest = createManifest(fixtureDirectory);
+    const signature = `${manifest}.asc`;
+    fs.writeFileSync(signature, 'detached signature fixture\n');
+
+    const verified = invokeLibrary(
+      'verify_backup_manifest "$MANIFEST" "$SIGNATURE" "$EXPECTED_FINGERPRINT" "$SET_ID" "$DATABASE" "$UPLOADS"',
+      {
+        DATABASE: pair.database,
+        EXPECTED_FINGERPRINT: signingFingerprint,
+        FAKE_GPG_VALID_FINGERPRINT: signingFingerprint,
+        MANIFEST: manifest,
+        PATH: `${fakeBinDirectory}:${process.env.PATH}`,
+        SET_ID: setId,
+        SIGNATURE: signature,
+        TMPDIR: symlinkedTempDirectory,
+        UPLOADS: pair.uploads,
+      },
+    );
+
+    assert.equal(verified.status, 0, `${verified.stdout}\n${verified.stderr}`);
+    assert.match(verified.stdout, /Signed backup manifest verified/);
+  } finally {
+    fs.rmSync(fixtureDirectory, { force: true, recursive: true });
+  }
+});
+
 test('signed encrypted restore verifies provenance before decrypt and commits owner-only artifacts', () => {
   const harness = createRestoreHarness();
   try {
