@@ -262,6 +262,7 @@ export class ProductionMobileRuntime {
   private offlineDenyLatched = false;
   private refreshTerminalLatched = false;
   private terminalRefreshFlight: Promise<void> | null = null;
+  private startFlight: Promise<void> | null = null;
   private passwordSessionMayClearOfflineDeny = false;
   private authorityBootstrapRefreshRequired = false;
   private pendingVaultLock: PrincipalVaultSession | null = null;
@@ -305,6 +306,12 @@ export class ProductionMobileRuntime {
   private publish(patch: Partial<MobileRuntimeSnapshot>): void {
     this.snapshot = { ...this.snapshot, ...patch };
     for (const listener of this.listeners) listener();
+  }
+
+  private requestSessionRefresh(refreshToken: string): Promise<unknown> {
+    if (this.refreshTerminalLatched) return Promise.reject(new Error('REAUTHENTICATION_REQUIRED'));
+    if (!this.dependencies.authGateway) return Promise.reject(new Error('MOBILE_API_ORIGIN_REQUIRED'));
+    return this.dependencies.authGateway.refresh(refreshToken);
   }
 
   private isRuntimeGenerationCurrent(
@@ -592,7 +599,21 @@ export class ProductionMobileRuntime {
     }
   }
 
-  async start(): Promise<void> {
+  start(): Promise<void> {
+    if (this.refreshTerminalLatched) return this.terminalRefreshFlight ?? Promise.resolve();
+    if (this.startFlight) return this.startFlight;
+    const flight = this.executeStart().finally(() => {
+      if (this.startFlight === flight) this.startFlight = null;
+    });
+    this.startFlight = flight;
+    return flight;
+  }
+
+  private async executeStart(): Promise<void> {
+    if (this.refreshTerminalLatched) {
+      await this.terminalRefreshFlight;
+      return;
+    }
     if (!this.dependencies.authGateway) {
       this.publish({ phase: 'SIGNED_OUT', errorCode: 'MOBILE_API_ORIGIN_REQUIRED' });
       return;
@@ -600,6 +621,10 @@ export class ProductionMobileRuntime {
     let slot: Awaited<ReturnType<typeof loadActiveVaultSlot>> = null;
     try {
       await this.retryPendingVaultClosure();
+      if (this.refreshTerminalLatched) {
+        await this.terminalRefreshFlight;
+        return;
+      }
       try {
         slot = await loadActiveVaultSlot(this.secrets);
       } catch (locatorError) {
@@ -608,7 +633,15 @@ export class ProductionMobileRuntime {
         await this.enterTerminalRefreshState(null);
         return;
       }
+      if (this.refreshTerminalLatched) {
+        await this.terminalRefreshFlight;
+        return;
+      }
       const refreshSecretExists = await this.secrets.get(ACTIVE_REFRESH_TOKEN_KEY, 'REFRESH_TOKEN') !== null;
+      if (this.refreshTerminalLatched) {
+        await this.terminalRefreshFlight;
+        return;
+      }
       if (slot?.offlineDeny) {
         await this.enterTerminalRefreshState(slot);
         return;
@@ -621,10 +654,14 @@ export class ProductionMobileRuntime {
         await this.enterTerminalRefreshState(slot);
         return;
       }
+      if (this.refreshTerminalLatched) {
+        await this.terminalRefreshFlight;
+        return;
+      }
       this.session = new AccessSession(
         null,
         this.secrets,
-        (refreshToken) => this.dependencies.authGateway!.refresh(refreshToken),
+        (refreshToken) => this.requestSessionRefresh(refreshToken),
         ACTIVE_REFRESH_TOKEN_KEY,
       );
       await this.session.refresh();
@@ -761,7 +798,7 @@ export class ProductionMobileRuntime {
       const session = new AccessSession(
         null,
         this.secrets,
-        (refreshToken) => this.dependencies.authGateway!.refresh(refreshToken),
+        (refreshToken) => this.requestSessionRefresh(refreshToken),
         ACTIVE_REFRESH_TOKEN_KEY,
       );
       const api = this.dependencies.createApi(session);

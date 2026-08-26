@@ -11,6 +11,7 @@ import {
   persistActiveVaultSlot,
   type ActiveVaultSlot,
 } from '@/runtime/sessionLocator';
+import { MobilePublicAuthGateway, MobilePublicAuthTransportError } from '@/runtime/authGateway';
 
 const scope = {
   companyId: '00000000-0000-4000-8000-000000000001',
@@ -297,9 +298,7 @@ describe('mobile token session', () => {
       set: jest.fn(async (_name: string, value: string) => { stored = value; }),
       remove: jest.fn(),
     };
-    const transport = Object.assign(new Error('bounded transport outage'), {
-      code: 'MOBILE_TRANSPORT_UNAVAILABLE',
-    });
+    const transport = new MobilePublicAuthTransportError('NOT_DISPATCHED');
     const refreshRequest = jest.fn()
       .mockRejectedValueOnce(transport)
       .mockResolvedValueOnce(refreshV2('recovered'));
@@ -312,6 +311,62 @@ describe('mobile token session', () => {
     expect(session.currentAccountAccess()).toEqual(fullAccess);
     await expect(session.refresh()).resolves.toBe('access-recovered');
     expect(refreshRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it('treats a real refresh HTTP 200 body timeout as terminal ambiguity without leaking body details', async () => {
+    jest.useFakeTimers();
+    try {
+      let stored = '';
+      const store = {
+        get: jest.fn(async () => stored || null),
+        set: jest.fn(async (_name: string, value: string) => { stored = value; }),
+        remove: jest.fn(),
+      };
+      const fetcher = jest.fn(async () => ({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'x-neryth-mobile-contract-version': '2' }),
+        json: () => new Promise<unknown>(() => undefined),
+      } as unknown as Response));
+      const gateway = new MobilePublicAuthGateway('https://api.neryth.test', fetcher as typeof fetch, 50);
+      const session = new MemoryAccessSession(scope, store, (token) => gateway.refresh(token));
+      await session.publishLogin(loginV2('old'));
+
+      const refresh = session.refresh();
+      const rejection = refresh.catch((error: unknown) => error);
+      await jest.advanceTimersByTimeAsync(50);
+      const error = await rejection;
+
+      expect(error).toMatchObject({ message: 'REFRESH_AMBIGUOUS' });
+      expect(error).not.toBeInstanceOf(MobilePublicAuthTransportError);
+      expect(String(error)).not.toContain('refresh-old');
+      expect(session.currentState()).toBe('SIGN_IN_REQUIRED');
+      await expect(session.refresh()).rejects.toThrow('REAUTHENTICATION_REQUIRED');
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('treats a real refresh response-loss rejection as bounded terminal ambiguity', async () => {
+    let stored = '';
+    const store = {
+      get: jest.fn(async () => stored || null),
+      set: jest.fn(async (_name: string, value: string) => { stored = value; }),
+      remove: jest.fn(),
+    };
+    const fetcher = jest.fn(async () => { throw new Error('raw response loss with secret refresh-old'); });
+    const gateway = new MobilePublicAuthGateway('https://api.neryth.test', fetcher as typeof fetch);
+    const session = new MemoryAccessSession(scope, store, (token) => gateway.refresh(token));
+    await session.publishLogin(loginV2('old'));
+
+    const error = await session.refresh().catch((cause: unknown) => cause);
+    expect(error).toMatchObject({ message: 'REFRESH_AMBIGUOUS' });
+    expect(error).not.toBeInstanceOf(MobilePublicAuthTransportError);
+    expect(String(error)).not.toContain('raw response loss');
+    expect(String(error)).not.toContain('refresh-old');
+    await expect(session.refresh()).rejects.toThrow('REAUTHENTICATION_REQUIRED');
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
 

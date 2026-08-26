@@ -13,6 +13,7 @@ import {
 import { createProductionMobileRuntime, ProductionMobileRuntime } from '@/runtime/composition';
 import { ACTIVE_REFRESH_TOKEN_KEY, loadActiveVaultSlot } from '@/runtime/sessionLocator';
 import { MemoryAccessSession } from '@/auth/session';
+import { MobilePublicAuthTransportError } from '@/runtime/authGateway';
 import { DeviceSigningKey } from '@/security/deviceSigning';
 import { scopedSecretName } from '@/security/secureStore';
 
@@ -879,7 +880,10 @@ describe('production mobile runtime cold start', () => {
       ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
     ]) });
     const runtime = new ProductionMobileRuntime(fixture.dependencies);
-    await runtime.start();
+    const firstStart = runtime.start();
+    const concurrentStart = runtime.start();
+    expect(concurrentStart).toBe(firstStart);
+    await Promise.all([firstStart, concurrentStart]);
     expect(runtime.getSnapshot()).toMatchObject({
       phase: 'LOCKED', online: true, principal: { companyId: ids.companyId, principalId: ids.principalId },
       activeFacility: { id: ids.facilityId, name: 'Vessel A' },
@@ -1344,9 +1348,15 @@ describe('production mobile runtime cold start', () => {
       [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
       ['neryth.active-vault-slot.v1', JSON.stringify({ version: 1, slot: '10000000-0000-4000-8000-000000000001' })],
     ]);
-    const fixture = dependencies({ secrets, refresh: async () => { throw new MobileTransportError(); } });
+    const fixture = dependencies({
+      secrets,
+      refresh: async () => { throw new MobilePublicAuthTransportError('NOT_DISPATCHED'); },
+    });
     const runtime = new ProductionMobileRuntime(fixture.dependencies);
-    await runtime.start();
+    const firstStart = runtime.start();
+    const concurrentStart = runtime.start();
+    expect(concurrentStart).toBe(firstStart);
+    await Promise.all([firstStart, concurrentStart]);
     expect(runtime.getSnapshot()).toMatchObject({
       phase: 'LOCKED_OFFLINE', online: false, principal: null, errorCode: 'MOBILE_TRANSPORT_UNAVAILABLE',
     });
@@ -1508,6 +1518,7 @@ describe('production mobile runtime cold start', () => {
     runtime.setForeground(false);
     runtime.setForeground(true);
     await runtime.resumeOnline();
+    await runtime.start();
     expect(refresh).toHaveBeenCalledTimes(1);
 
     const relaunched = new ProductionMobileRuntime({
@@ -1542,7 +1553,10 @@ describe('production mobile runtime cold start', () => {
       authGateway: { refresh } as never,
     });
 
-    await runtime.start();
+    const terminalStart = runtime.start();
+    const concurrentTerminalStart = runtime.start();
+    expect(concurrentTerminalStart).toBe(terminalStart);
+    await Promise.all([terminalStart, concurrentTerminalStart]);
     expect(runtime.getSnapshot()).toMatchObject({
       phase: 'REAUTHENTICATION_REQUIRED',
       writeAuthority: 'FROZEN',
@@ -1553,6 +1567,7 @@ describe('production mobile runtime cold start', () => {
     runtime.setForeground(false);
     runtime.setForeground(true);
     await runtime.resumeOnline();
+    await runtime.start();
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 

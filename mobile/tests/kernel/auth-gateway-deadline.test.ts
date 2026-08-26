@@ -6,6 +6,7 @@ import {
 import {
   MOBILE_PUBLIC_AUTH_MAX_TIMEOUT_MS,
   MobilePublicAuthGateway,
+  MobilePublicAuthTransportError,
 } from '@/runtime/authGateway';
 
 type PublicAuthInvocation = {
@@ -84,6 +85,7 @@ describe.each(publicAuthInvocations)('public auth $name operation deadline', ({ 
     await flushMicrotasks();
 
     expect(observed.read()).toBeInstanceOf(MobileTransportError);
+    expect(observed.read()).toMatchObject({ requestDispatchState: 'DISPATCHED' });
     expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
     expect(jest.getTimerCount()).toBe(0);
   });
@@ -106,6 +108,7 @@ describe.each(publicAuthInvocations)('public auth $name operation deadline', ({ 
     await flushMicrotasks();
 
     expect(observed.read()).toBeInstanceOf(MobileTransportError);
+    expect(observed.read()).toMatchObject({ requestDispatchState: 'DISPATCHED' });
     expect(jest.getTimerCount()).toBe(0);
   });
 
@@ -350,6 +353,8 @@ describe('public auth deadline lifecycle', () => {
     );
     const fetchError = await fetchFailure.discoverWorkspace('neryth').catch((error: unknown) => error);
     expect(fetchError).toBeInstanceOf(MobileTransportError);
+    expect(fetchError).toBeInstanceOf(MobilePublicAuthTransportError);
+    expect(fetchError).toMatchObject({ requestDispatchState: 'DISPATCHED' });
     expect(String(fetchError)).not.toContain('refresh-secret-never-log');
 
     const bodyFailure = new MobilePublicAuthGateway(

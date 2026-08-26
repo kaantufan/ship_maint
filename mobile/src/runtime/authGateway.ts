@@ -24,6 +24,15 @@ export type { MobileLoginResponse, MobileLoginV2Response } from '@neryth/shared/
 export const MOBILE_PUBLIC_AUTH_DEFAULT_TIMEOUT_MS = 15_000;
 export const MOBILE_PUBLIC_AUTH_MAX_TIMEOUT_MS = 60_000;
 
+export type MobileRequestDispatchState = 'NOT_DISPATCHED' | 'DISPATCHED';
+
+export class MobilePublicAuthTransportError extends MobileTransportError {
+  constructor(public readonly requestDispatchState: MobileRequestDispatchState) {
+    super();
+    this.name = 'MobilePublicAuthTransportError';
+  }
+}
+
 function parsePublicProtocolBoundary<T>(schema: { parse(value: unknown): T }, value: unknown): T {
   try { return schema.parse(value); } catch { throw new MobileProtocolError(); }
 }
@@ -61,6 +70,7 @@ export class MobilePublicAuthGateway {
 
   private async withDeadline<T>(
     callerSignal: AbortSignal | undefined,
+    dispatch: { started: boolean },
     task: (signal: AbortSignal) => Promise<T>,
   ): Promise<T> {
     if (callerSignal?.aborted) throw new MobileRequestAbortedError();
@@ -76,7 +86,9 @@ export class MobilePublicAuthGateway {
     };
     const abortFromCaller = () => failBoundary(new MobileRequestAbortedError());
     callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
-    const timeout = setTimeout(() => failBoundary(new MobileTransportError()), this.timeoutMs);
+    const timeout = setTimeout(() => failBoundary(
+      new MobilePublicAuthTransportError(dispatch.started ? 'DISPATCHED' : 'NOT_DISPATCHED'),
+    ), this.timeoutMs);
     try {
       return await Promise.race([task(controller.signal), cancellationBoundary]);
     } catch (error) {
@@ -93,9 +105,11 @@ export class MobilePublicAuthGateway {
     body: unknown,
     accessToken: string | undefined,
     signal: AbortSignal,
+    dispatch: { started: boolean },
   ): Promise<unknown> {
     let response: Response;
     try {
+      dispatch.started = true;
       response = await this.fetcher(`${this.baseUrl}${path}`, {
         method: path.endsWith('/me') ? 'GET' : 'POST',
         signal,
@@ -110,7 +124,7 @@ export class MobilePublicAuthGateway {
       });
     } catch {
       throwIfPublicAuthAborted(signal);
-      throw new MobileTransportError();
+      throw new MobilePublicAuthTransportError('DISPATCHED');
     }
     throwIfPublicAuthAborted(signal);
     assertCurrentMobileContract(response);
@@ -136,8 +150,9 @@ export class MobilePublicAuthGateway {
     accessToken?: string,
     callerSignal?: AbortSignal,
   ): Promise<unknown> {
-    return this.withDeadline(callerSignal, (signal) => (
-      this.requestWithinDeadline(path, body, accessToken, signal)
+    const dispatch = { started: false };
+    return this.withDeadline(callerSignal, dispatch, (signal) => (
+      this.requestWithinDeadline(path, body, accessToken, signal, dispatch)
     ));
   }
 

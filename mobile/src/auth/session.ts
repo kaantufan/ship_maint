@@ -25,7 +25,8 @@ function isExplicitRefreshRejection(error: unknown): error is { status: number; 
 
 function isOrdinaryTransportOutage(error: unknown): boolean {
   return Boolean(error && typeof error === 'object'
-    && (error as { code?: unknown }).code === 'MOBILE_TRANSPORT_UNAVAILABLE');
+    && (error as { code?: unknown }).code === 'MOBILE_TRANSPORT_UNAVAILABLE'
+    && (error as { requestDispatchState?: unknown }).requestDispatchState === 'NOT_DISPATCHED');
 }
 
 export class MemoryAccessSession {
