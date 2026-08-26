@@ -41,6 +41,7 @@ type HarnessOptions = {
   serverLogout?: (signal?: AbortSignal) => Promise<unknown>;
   serverLogoutTimeoutMs?: number;
   queryCleanup?: (fence: MobileLogoutCommitFence) => Promise<void>;
+  beforeQueueFreeze?: () => Promise<void>;
 };
 
 async function createHarness(options: HarnessOptions = {}) {
@@ -60,6 +61,7 @@ async function createHarness(options: HarnessOptions = {}) {
     getAllAsync: async () => [],
     withExclusiveTransactionAsync: async (task: (db: SqlDatabase) => Promise<void>) => {
       calls.queue += 1;
+      await options.beforeQueueFreeze?.();
       if (options.failQueue?.()) throw new Error('raw queue detail must stay private');
       await task(database as SqlDatabase);
     },
@@ -286,6 +288,38 @@ describe('mobile logout closure receipt and recovery', () => {
     expect(second).toBe(first);
     expect(harness.calls).toMatchObject({
       queue: 1, evidence: 1, session: 1, signer: 1, query: 1, vault: 1, server: 1,
+    });
+  });
+
+  it('supersedes an active old-generation flight without returning its result to a new logout', async () => {
+    let releaseOldQueue!: () => void;
+    let oldQueueStarted!: () => void;
+    const oldQueueGate = new Promise<void>((resolve) => { releaseOldQueue = resolve; });
+    const oldQueueStart = new Promise<void>((resolve) => { oldQueueStarted = resolve; });
+    let queueAttempt = 0;
+    const harness = await createHarness({
+      beforeQueueFreeze: async () => {
+        queueAttempt += 1;
+        if (queueAttempt !== 1) return;
+        oldQueueStarted();
+        await oldQueueGate;
+      },
+    });
+    const oldLogout = harness.coordinator.logout();
+    await oldQueueStart;
+    await harness.session.publishLogin(login('new-while-old-flight-blocked'));
+
+    const newLogout = harness.coordinator.logout();
+    const duplicateNewLogout = harness.coordinator.logout();
+    expect(duplicateNewLogout).toBe(newLogout);
+    releaseOldQueue();
+
+    await expect(oldLogout).resolves.toMatchObject({ errorCode: 'SESSION_GENERATION_CHANGED' });
+    const newResult = await newLogout;
+    expect(newResult).toMatchObject({ localClosed: true, serverConfirmed: true, errorCode: null });
+    expect(harness.session.currentAccessToken()).toBeNull();
+    expect(harness.calls).toMatchObject({
+      queue: 2, evidence: 1, session: 1, signer: 1, query: 1, vault: 1, server: 2,
     });
   });
 

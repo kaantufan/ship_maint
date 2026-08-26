@@ -358,6 +358,8 @@ class LogoutExecutionState {
 
 export class MobileLogoutCoordinator {
   private flight: Promise<MobileLogoutResult> | null = null;
+  private flightGeneration: number | null = null;
+  private readonly queuedFlights = new Map<number, Promise<MobileLogoutResult>>();
   private completed: MobileLogoutResult | null = null;
   private completedGeneration: number | null = null;
 
@@ -375,19 +377,49 @@ export class MobileLogoutCoordinator {
   }) {}
 
   logout(): Promise<MobileLogoutResult> {
-    if (this.completed && this.completedGeneration !== null
-      && this.dependencies.session.isGenerationCurrent(this.completedGeneration)) {
-      return Promise.resolve(this.completed);
-    }
-    if (this.flight) return this.flight;
-    this.completed = null;
-    this.completedGeneration = null;
-    this.flight = this.execute().finally(() => { this.flight = null; });
-    return this.flight;
+    return this.logoutForGeneration(this.dependencies.session.captureGeneration());
   }
 
-  private async execute(): Promise<MobileLogoutResult> {
-    const generation = this.dependencies.session.captureGeneration();
+  private logoutForGeneration(requestedGeneration: number): Promise<MobileLogoutResult> {
+    const currentGeneration = this.dependencies.session.captureGeneration();
+    if (currentGeneration !== requestedGeneration) {
+      return this.logoutForGeneration(currentGeneration);
+    }
+    if (this.completed && this.completedGeneration === requestedGeneration) {
+      return Promise.resolve(this.completed);
+    }
+    if (this.flight) {
+      if (this.flightGeneration === requestedGeneration) return this.flight;
+      const queued = this.queuedFlights.get(requestedGeneration);
+      if (queued) return queued;
+      const blockingFlight = this.flight;
+      let supersedingFlight!: Promise<MobileLogoutResult>;
+      supersedingFlight = blockingFlight.then(
+        () => this.logoutForGeneration(requestedGeneration),
+        () => this.logoutForGeneration(requestedGeneration),
+      ).finally(() => {
+        if (this.queuedFlights.get(requestedGeneration) === supersedingFlight) {
+          this.queuedFlights.delete(requestedGeneration);
+        }
+      });
+      this.queuedFlights.set(requestedGeneration, supersedingFlight);
+      return supersedingFlight;
+    }
+    this.completed = null;
+    this.completedGeneration = null;
+    let startedFlight!: Promise<MobileLogoutResult>;
+    startedFlight = this.execute(requestedGeneration).finally(() => {
+      if (this.flight === startedFlight) {
+        this.flight = null;
+        this.flightGeneration = null;
+      }
+    });
+    this.flight = startedFlight;
+    this.flightGeneration = requestedGeneration;
+    return startedFlight;
+  }
+
+  private async execute(generation: number): Promise<MobileLogoutResult> {
     const timeoutMs = this.dependencies.serverLogoutTimeoutMs ?? 3_000;
     const state = new LogoutExecutionState(
       this.dependencies.session,
