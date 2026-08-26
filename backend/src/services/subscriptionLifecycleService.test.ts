@@ -413,9 +413,20 @@ describe('manual evaluation approval lifecycle', () => {
             }),
             data: expect.objectContaining({
                 status: 'TRIALING',
+                startedAt: now,
                 trialStartedAt: now,
                 trialEndsAt,
+                currentPeriodStart: now,
+                currentPeriodEnd: trialEndsAt,
                 version: { increment: 1 },
+            }),
+        }));
+        expect(tx.selfServiceEnrollment.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                status: 'APPROVED',
+                reviewedAt: now,
+                completedAt: now,
+                approvedTrialDays: 30,
             }),
         }));
         expect(tx.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -437,10 +448,19 @@ describe('manual evaluation approval lifecycle', () => {
             data: expect.objectContaining({
                 status: 'trial',
                 isActive: true,
+                subscriptionStartDate: now,
                 trialEndsAt,
                 subscriptionEndDate: trialEndsAt,
             }),
         }));
+        expect(tx.subscriptionEvent.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({
+                type: 'APPROVED',
+                fromStatus: 'PENDING_ADMIN_APPROVAL',
+                toStatus: 'TRIALING',
+                occurredAt: now,
+            }),
+        });
     });
 
     it('returns an already-approved evaluation unchanged after a lost-response retry', async () => {
@@ -830,11 +850,17 @@ describe('reconcileSubscriptionLifecycles', () => {
         } as any;
 
         const result = await reconcileSubscriptionLifecycles(
-            new Date('2026-08-23T01:00:00.000Z'),
+            new Date('2026-08-23T00:00:00.000Z'),
             db,
         );
 
         expect(result).toEqual({ expiredTrials: 1, expiredEnrollments: 0, conflicts: 0 });
+        expect(db.subscription.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: {
+                status: 'TRIALING',
+                trialEndsAt: { lte: new Date('2026-08-23T00:00:00.000Z') },
+            },
+        }));
         expect(tx.subscription.updateMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({ companyId: COMPANY_ID, version: 3, status: 'TRIALING' }),
             data: expect.objectContaining({ status: 'EXPIRED' }),

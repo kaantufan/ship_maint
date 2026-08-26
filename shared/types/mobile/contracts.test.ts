@@ -13,6 +13,9 @@ import {
   MobileAttachmentInitResponseSchema,
   MobileAttachmentState,
   MobileAttachmentResponseStateSchema,
+  MobileAccountAccessModeSchema,
+  MobileAccountAccessSchema,
+  MobileAccountAccessStateSchema,
   MobileBootstrapResponseSchema,
   MobileChallengeResponseSchema,
   MobileChangePageSchema,
@@ -55,6 +58,62 @@ describe('mobile wire protocol authority', () => {
     expect(MOBILE_MINIMUM_PROTOCOL_VERSION).toBe(1);
     expect(MOBILE_CURRENT_PROTOCOL_VERSION - MOBILE_MINIMUM_PROTOCOL_VERSION).toBe(1);
     expect(MOBILE_SCHEMA_VERSION).toBe(1);
+  });
+});
+
+describe('mobile account access contract', () => {
+  const dates = {
+    trialStartedAt: '2026-08-01T00:00:00.000Z',
+    trialEndsAt: '2026-08-31T00:00:00.000Z',
+    readOnlyEndsAt: null,
+  };
+  const support = { email: 'support@neryth.com', url: 'https://app.neryth.com/support' };
+
+  it('exports the exact state and mode vocabulary', () => {
+    expect(MobileAccountAccessStateSchema.options).toStrictEqual([
+      'ACTIVE',
+      'TRIAL',
+      'READ_ONLY_GRACE',
+      'EMAIL_UNVERIFIED',
+      'PENDING_ADMIN_APPROVAL',
+      'TRIAL_ENDED',
+      'SUSPENDED',
+      'USER_INACTIVE',
+    ]);
+    expect(MobileAccountAccessModeSchema.options).toStrictEqual(['FULL', 'READ_ONLY', 'BLOCKED']);
+  });
+
+  it.each([
+    ['ACTIVE', 'FULL'],
+    ['TRIAL', 'FULL'],
+    ['READ_ONLY_GRACE', 'READ_ONLY'],
+    ['EMAIL_UNVERIFIED', 'BLOCKED'],
+    ['PENDING_ADMIN_APPROVAL', 'BLOCKED'],
+    ['TRIAL_ENDED', 'BLOCKED'],
+    ['SUSPENDED', 'BLOCKED'],
+    ['USER_INACTIVE', 'BLOCKED'],
+  ] as const)('accepts only coherent %s/%s access outcomes', (state, mode) => {
+    const outcome = { state, mode, dates, support, checkoutEnabled: false };
+    expect(MobileAccountAccessSchema.safeParse(outcome).success).toBe(true);
+    for (const otherMode of MobileAccountAccessModeSchema.options.filter((candidate) => candidate !== mode)) {
+      expect(MobileAccountAccessSchema.safeParse({ ...outcome, mode: otherMode }).success).toBe(false);
+    }
+  });
+
+  it('requires normalized safe support, RFC3339 dates, disabled checkout, and no extra fields', () => {
+    const valid = {
+      state: 'ACTIVE',
+      mode: 'FULL',
+      dates,
+      support,
+      checkoutEnabled: false,
+    };
+    expect(MobileAccountAccessSchema.safeParse(valid).success).toBe(true);
+    expect(MobileAccountAccessSchema.safeParse({ ...valid, support: { ...support, email: ' Support@Neryth.com ' } }).success).toBe(false);
+    expect(MobileAccountAccessSchema.safeParse({ ...valid, support: { ...support, url: 'javascript:alert(1)' } }).success).toBe(false);
+    expect(MobileAccountAccessSchema.safeParse({ ...valid, dates: { ...dates, trialEndsAt: '2026-08-31' } }).success).toBe(false);
+    expect(MobileAccountAccessSchema.safeParse({ ...valid, checkoutEnabled: true }).success).toBe(false);
+    expect(MobileAccountAccessSchema.safeParse({ ...valid, price: '$99' }).success).toBe(false);
   });
 });
 

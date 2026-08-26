@@ -231,6 +231,71 @@ export const MobileDeviceRevocationResponseSchema = z.object({
   revoked: z.literal(true),
 }).strict();
 
+export const MobileAccountAccessStateSchema = z.enum([
+  'ACTIVE',
+  'TRIAL',
+  'READ_ONLY_GRACE',
+  'EMAIL_UNVERIFIED',
+  'PENDING_ADMIN_APPROVAL',
+  'TRIAL_ENDED',
+  'SUSPENDED',
+  'USER_INACTIVE',
+]);
+
+export const MobileAccountAccessModeSchema = z.enum(['FULL', 'READ_ONLY', 'BLOCKED']);
+
+const NormalizedSupportEmailSchema = z.string().email().refine(
+  (value) => value === value.trim().toLowerCase(),
+  'Expected a normalized support email',
+);
+const NormalizedSupportUrlSchema = z.string().url().superRefine((value, context) => {
+  let normalized: URL;
+  try {
+    normalized = new URL(value);
+  } catch {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Expected a normalized support URL' });
+    return;
+  }
+  if (!['http:', 'https:'].includes(normalized.protocol)
+    || normalized.username
+    || normalized.password
+    || normalized.toString() !== value) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Expected a normalized HTTP(S) support URL' });
+  }
+});
+
+export const MobileAccountAccessDatesSchema = z.object({
+  trialStartedAt: IsoTimestampSchema.nullable(),
+  trialEndsAt: IsoTimestampSchema.nullable(),
+  readOnlyEndsAt: IsoTimestampSchema.nullable(),
+}).strict();
+
+export const MobileAccountSupportSchema = z.object({
+  email: NormalizedSupportEmailSchema.nullable(),
+  url: NormalizedSupportUrlSchema.nullable(),
+}).strict();
+
+const MobileAccountAccessBaseSchema = z.object({
+  dates: MobileAccountAccessDatesSchema,
+  support: MobileAccountSupportSchema,
+  checkoutEnabled: z.literal(false),
+});
+
+export const MobileAccountAccessSchema = z.discriminatedUnion('state', [
+  MobileAccountAccessBaseSchema.extend({ state: z.literal('ACTIVE'), mode: z.literal('FULL') }).strict(),
+  MobileAccountAccessBaseSchema.extend({ state: z.literal('TRIAL'), mode: z.literal('FULL') }).strict(),
+  MobileAccountAccessBaseSchema.extend({ state: z.literal('READ_ONLY_GRACE'), mode: z.literal('READ_ONLY') }).strict(),
+  MobileAccountAccessBaseSchema.extend({ state: z.literal('EMAIL_UNVERIFIED'), mode: z.literal('BLOCKED') }).strict(),
+  MobileAccountAccessBaseSchema.extend({ state: z.literal('PENDING_ADMIN_APPROVAL'), mode: z.literal('BLOCKED') }).strict(),
+  MobileAccountAccessBaseSchema.extend({ state: z.literal('TRIAL_ENDED'), mode: z.literal('BLOCKED') }).strict(),
+  MobileAccountAccessBaseSchema.extend({ state: z.literal('SUSPENDED'), mode: z.literal('BLOCKED') }).strict(),
+  MobileAccountAccessBaseSchema.extend({ state: z.literal('USER_INACTIVE'), mode: z.literal('BLOCKED') }).strict(),
+]);
+
+export type MobileAccountAccessState = z.infer<typeof MobileAccountAccessStateSchema>;
+export type MobileAccountAccessMode = z.infer<typeof MobileAccountAccessModeSchema>;
+export type MobileAccountAccess = z.infer<typeof MobileAccountAccessSchema>;
+
 export const OfflineAuthorizationLeaseSchema = z.object({
   protocolVersion: VersionSchema,
   schemaVersion: VersionSchema,

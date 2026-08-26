@@ -25,6 +25,16 @@ declare module '@neryth/shared/mobile' {
         typeof import('../../../shared/dist/types/mobile/index').FacilityCapabilityManifestSchema;
     export const MobilePrincipalSnapshotSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobilePrincipalSnapshotSchema;
+    export const MobileAccountAccessStateSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileAccountAccessStateSchema;
+    export const MobileAccountAccessModeSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileAccountAccessModeSchema;
+    export const MobileAccountAccessDatesSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileAccountAccessDatesSchema;
+    export const MobileAccountAccessSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileAccountAccessSchema;
+    export const MobileAccountSupportSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileAccountSupportSchema;
     export const OfflineAuthorizationLeaseSchema:
         typeof import('../../../shared/dist/types/mobile/index').OfflineAuthorizationLeaseSchema;
     export const MobilePushRegistrationSchema:
@@ -75,6 +85,12 @@ declare module '@neryth/shared/mobile' {
         typeof import('../../../shared/dist/types/mobile/index').MobileRealtimeSubscriptionSchema;
     export type MobileSyncBatchRequest =
         import('../../../shared/dist/types/mobile/index').MobileSyncBatchRequest;
+    export type MobileAccountAccess =
+        import('../../../shared/dist/types/mobile/index').MobileAccountAccess;
+    export type MobileAccountAccessState =
+        import('../../../shared/dist/types/mobile/index').MobileAccountAccessState;
+    export type MobileAccountAccessMode =
+        import('../../../shared/dist/types/mobile/index').MobileAccountAccessMode;
     export type MobileOperationEnvelope =
         import('../../../shared/dist/types/mobile/index').MobileOperationEnvelope;
     export type MobileAttachmentInitRequest =
