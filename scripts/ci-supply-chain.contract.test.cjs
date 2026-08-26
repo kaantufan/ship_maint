@@ -15,7 +15,7 @@ function workflowJob(jobName) {
     const start = workflow.indexOf(marker);
     assert.ok(start >= 0, `missing CI job: ${jobName}`);
     const remainder = workflow.slice(start + marker.length);
-    const nextJob = remainder.search(/^  [a-zA-Z0-9-]+:\n/m);
+    const nextJob = remainder.search(/^ {2}[a-zA-Z0-9-]+:\n/m);
     return nextJob >= 0 ? remainder.slice(0, nextJob) : remainder;
 }
 
@@ -88,7 +88,7 @@ test('every backend install prepares shared package dependencies first', () => {
         const job = workflowJob(jobName);
         const sharedInstall = job.indexOf('working-directory: shared\n        run: npm ci');
         const backendInstall = job.search(
-            /working-directory: backend\n(?:        run: npm ci|        run: \|\n          npm ci)/,
+            /working-directory: backend\n(?: {8}run: npm ci| {8}run: \|\n {10}npm ci)/,
         );
 
         assert.ok(sharedInstall >= 0, `${jobName} must install shared dependencies`);

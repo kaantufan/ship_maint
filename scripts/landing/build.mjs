@@ -650,7 +650,7 @@ export async function verifyPublishedLanding() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv.includes('--verify')) {
-    const result = await verifyPublishedLanding();
+    await verifyPublishedLanding();
     console.log('LANDING RELEASE: GO');
   } else {
     await buildLanding();

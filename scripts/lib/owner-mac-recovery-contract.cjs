@@ -50,6 +50,22 @@ function invariant(condition, message) {
   if (!condition) throw new RecoveryContractError(message);
 }
 
+function unlinkIfPresent(file) {
+  try {
+    fs.unlinkSync(file);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+}
+
+function removeDirectoryIfPresent(directory) {
+  try {
+    fs.rmdirSync(directory);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+}
+
 function normalized(value) {
   if (Array.isArray(value)) return value.map(normalized);
   if (value && typeof value === 'object' && !Buffer.isBuffer(value)) {
@@ -769,7 +785,7 @@ function verifyLogicalRecoverySetLocally({ metadata, setDirectory, trust, tools 
     reattestAgent();
   } finally {
     for (const temporary of [databasePlain, uploadsPlain]) {
-      try { fs.unlinkSync(temporary); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      unlinkIfPresent(temporary);
     }
     fsyncDirectory(validationDirectory, 'owner-Mac validation temporary cleanup');
   }
@@ -1394,7 +1410,7 @@ function writeAtomicReplacePrivate(file, bytes, label, ownerUid, ancestorOwnerUi
     fs.renameSync(temporary, file);
     fsyncDirectory(directory, `${label} parent`);
   } finally {
-    try { fs.unlinkSync(temporary); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    unlinkIfPresent(temporary);
   }
   const binding = readBoundFile(file, {
     label, maxBytes: MAX_JSON_BYTES, mode: 0o600, ownerUid, ancestorOwnerUid,
@@ -1453,7 +1469,7 @@ function verifyDetachedSignature(bodyBytes, signatureBytes, allowedSignersPath, 
     invariant(result.status === 0,
       'detached signature did not verify against the exact trusted Ed25519 identity and namespace');
   } finally {
-    try { fs.unlinkSync(signaturePath); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    unlinkIfPresent(signaturePath);
     fsyncDirectory(stateDir, 'signature cleanup parent');
   }
 }
@@ -1790,8 +1806,8 @@ function validatePublicKeyWithSshKeygen(publicKeyBytes) {
       mode: 0o600, ownerUid: process.getuid(), ancestorOwnerUid: null,
     });
   } finally {
-    try { fs.unlinkSync(publicKeyPath); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-    try { fs.rmdirSync(directory); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    unlinkIfPresent(publicKeyPath);
+    removeDirectoryIfPresent(directory);
   }
 }
 
@@ -1866,7 +1882,7 @@ function verifyLocalCommissioningReadiness(signingFingerprint) {
     verifyTrustedGpgAgentRuntime({ toolchain: trustedToolchain, gpgHome: RECOVERY_GNUPG_HOME });
   } finally {
     for (const temporary of [challengeCiphertext, challengePlaintext]) {
-      try { fs.unlinkSync(temporary); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      unlinkIfPresent(temporary);
     }
     fsyncDirectory(challengeDirectory, 'dedicated recovery GPG challenge cleanup');
     fs.rmdirSync(challengeDirectory);
