@@ -3,6 +3,7 @@ import path from 'path';
 import { describe, expect, it, vi } from 'vitest';
 import {
     createMobileAttachmentCleanupDependency,
+    createMobileBatchPolicyPreflightWhere,
     createMobileBatchRecoveryWhere,
     createMobileCompanyDiscoveryWhere,
     createMobileSyncRecoveryRuntime,
@@ -141,9 +142,27 @@ describe('mobile sync PostgreSQL recovery runtime', () => {
                         none: { status: { in: ['ACCEPTED', 'PROCESSING', 'RETRYABLE'] } },
                     },
                 },
+            ],
+        });
+    });
+
+    it('keeps future retry policy preflight disjoint from due recovery', () => {
+        const now = new Date('2026-08-05T03:00:00.000Z');
+        expect(createMobileBatchPolicyPreflightWhere(now)).toEqual({
+            status: 'PROCESSING',
+            AND: [
                 {
-                    status: 'PROCESSING',
-                    operations: { some: { status: 'RETRYABLE' } },
+                    operations: {
+                        some: { status: 'RETRYABLE', availableAt: { gt: now } },
+                    },
+                },
+                {
+                    operations: {
+                        none: {
+                            status: { in: ['ACCEPTED', 'RETRYABLE'] },
+                            availableAt: { lte: now },
+                        },
+                    },
                 },
             ],
         });

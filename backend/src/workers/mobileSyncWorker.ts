@@ -36,14 +36,67 @@ export function createMobileBatchRecoveryWhere(currentTime: Date): Prisma.Mobile
                     none: { status: { in: ['ACCEPTED', 'PROCESSING', 'RETRYABLE'] } },
                 },
             },
+        ],
+    };
+}
+
+export function createMobileBatchPolicyPreflightWhere(currentTime: Date): Prisma.MobileSyncBatchWhereInput {
+    return {
+        status: 'PROCESSING',
+        AND: [
             {
-                // A future retry still needs an account-policy preflight so a
-                // newly restricted account is quarantined without domain work.
-                status: 'PROCESSING',
-                operations: { some: { status: 'RETRYABLE' } },
+                operations: {
+                    some: { status: 'RETRYABLE', availableAt: { gt: currentTime } },
+                },
+            },
+            {
+                // Recovery owns every due operation. Keeping the predicates
+                // disjoint prevents a due batch from consuming both budgets.
+                operations: {
+                    none: {
+                        status: { in: ['ACCEPTED', 'RETRYABLE'] },
+                        availableAt: { lte: currentTime },
+                    },
+                },
             },
         ],
     };
+}
+
+const mobileBatchPolicyPreflightCursors = new Map<string, string>();
+
+function mobileBatchPolicyPreflightLimit(recoveryLimit: number) {
+    // Recovery keeps its full caller-supplied budget. Policy preflight gets an
+    // additional 20% budget (1..20), so one sweep processes at most 120 rows.
+    return Math.max(1, Math.min(20, Math.ceil(recoveryLimit / 5)));
+}
+
+async function discoverMobileBatchPolicyPreflights(
+    companyId: string,
+    currentTime: Date,
+    limit: number,
+) {
+    const db = getTenantPrisma(companyId);
+    const cursor = mobileBatchPolicyPreflightCursors.get(companyId) ?? null;
+    const findPage = (after: string | null, take: number) => db.mobileSyncBatch.findMany({
+        where: createMobileBatchPolicyPreflightWhere(currentTime),
+        select: { id: true },
+        orderBy: [{ acceptedAt: 'asc' }, { id: 'asc' }],
+        take,
+        ...(after ? { cursor: { id: after }, skip: 1 } : {}),
+    });
+    const firstPage = await findPage(cursor, limit);
+    let batches = firstPage;
+    if (cursor && firstPage.length < limit) {
+        const wrappedPage = await findPage(null, limit - firstPage.length);
+        batches = [...firstPage, ...wrappedPage];
+    }
+    if (batches.length === limit) {
+        mobileBatchPolicyPreflightCursors.set(companyId, batches.at(-1)!.id);
+    } else {
+        mobileBatchPolicyPreflightCursors.delete(companyId);
+    }
+    return batches;
 }
 
 /**
@@ -54,13 +107,21 @@ export function createMobileBatchRecoveryWhere(currentTime: Date): Prisma.Mobile
 export async function pollDurableMobileBatches(companyId: string, limit = 25) {
     const db = getTenantPrisma(companyId);
     const currentTime = new Date();
+    const recoveryLimit = Math.max(1, Math.min(100, limit));
     await db.mobileSyncSnapshot.deleteMany({ where: { expiresAt: { lte: currentTime } } });
-    const batches = await db.mobileSyncBatch.findMany({
+    const recoveryBatches = await db.mobileSyncBatch.findMany({
         where: createMobileBatchRecoveryWhere(currentTime),
         select: { id: true },
         orderBy: { acceptedAt: 'asc' },
-        take: Math.max(1, Math.min(100, limit)),
+        take: recoveryLimit,
     });
+    const policyBatches = await discoverMobileBatchPolicyPreflights(
+        companyId,
+        currentTime,
+        mobileBatchPolicyPreflightLimit(recoveryLimit),
+    );
+    const batches = [...recoveryBatches, ...policyBatches]
+        .filter((batch, index, all) => all.findIndex((candidate) => candidate.id === batch.id) === index);
     for (const batch of batches) await processDurableMobileBatch(companyId, batch.id);
     return { discovered: batches.length };
 }
