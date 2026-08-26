@@ -50,17 +50,26 @@ export async function applyAssignedWorkPage(input: {
   facilityId: string;
   authzVersion: number;
   page: MobileChangePage;
+  isRuntimeCurrent?: () => boolean;
 }): Promise<AssignedWorkCacheResult> {
+  const assertCurrent = () => {
+    if (input.isRuntimeCurrent && !input.isRuntimeCurrent()) {
+      throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+    }
+  };
+  assertCurrent();
   const parsedPage = MobileChangePageSchema.safeParse(input.page);
   if (!parsedPage.success) throw new Error('ASSIGNED_WORK_PAGE_INVALID');
   const page = parsedPage.data;
   let cached = 0;
   let unavailable = 0;
   await input.database.withExclusiveTransactionAsync(async (transaction) => {
+    assertCurrent();
     const stored = await transaction.getFirstAsync<{ cursor: string | null }>(
       `SELECT cursor FROM my_work_cursor WHERE company_id=? AND principal_id=? AND facility_id=?`,
       input.companyId, input.principalId, input.facilityId,
     );
+    assertCurrent();
     if ((stored?.cursor ?? null) !== page.cursor) throw new Error('MY_WORK_CURSOR_MISMATCH');
     for (const change of page.changes) {
       if (change.companyId !== input.companyId || change.facilityId !== input.facilityId
@@ -71,6 +80,7 @@ export async function applyAssignedWorkPage(input: {
            WHERE company_id=? AND principal_id=? AND facility_id=? AND server_id=?`,
           change.changedAt, input.companyId, input.principalId, input.facilityId, change.entityId,
         );
+        assertCurrent();
         continue;
       }
       const parsedProjection = AssignedWorkProjectionSchema.safeParse(change.payload);
@@ -101,6 +111,7 @@ export async function applyAssignedWorkPage(input: {
         work.companyId, work.principalId, work.facilityId, work.localId, work.workOrderId,
         work.baseVersion, change.serverVersion, JSON.stringify(work), work.updatedAt,
       );
+      assertCurrent();
       cached += 1;
     }
     await transaction.runAsync(
@@ -108,7 +119,9 @@ export async function applyAssignedWorkPage(input: {
        ON CONFLICT(company_id,principal_id,facility_id) DO UPDATE SET cursor=excluded.cursor,updated_at=excluded.updated_at`,
       input.companyId, input.principalId, input.facilityId, page.nextCursor, new Date().toISOString(),
     );
+    assertCurrent();
   });
+  assertCurrent();
   return { cached, unavailable, nextCursor: page.nextCursor };
 }
 
@@ -125,6 +138,7 @@ export class AssignedWorkPuller {
     principalId: string;
     facilityId: string;
     authzVersion: number;
+    isRuntimeCurrent?: () => boolean;
   }): Promise<AssignedWorkCacheResult> {
     const key = `${input.companyId}:${input.principalId}:${input.facilityId}`;
     const active = this.flights.get(key);
@@ -141,15 +155,24 @@ export class AssignedWorkPuller {
     principalId: string;
     facilityId: string;
     authzVersion: number;
+    isRuntimeCurrent?: () => boolean;
   }): Promise<AssignedWorkCacheResult> {
+    const assertCurrent = () => {
+      if (input.isRuntimeCurrent && !input.isRuntimeCurrent()) {
+        throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      }
+    };
+    assertCurrent();
     let cursor = (await this.database.getFirstAsync<{ cursor: string | null }>(
       `SELECT cursor FROM my_work_cursor WHERE company_id=? AND principal_id=? AND facility_id=?`,
       input.companyId, input.principalId, input.facilityId,
     ))?.cursor ?? null;
+    assertCurrent();
     let cached = 0;
     let unavailable = 0;
     for (let pageIndex = 0; pageIndex < 100; pageIndex += 1) {
       const page = await this.api.myWork(input.facilityId, cursor, 50);
+      assertCurrent();
       if (page.cursor !== cursor) throw new Error('MY_WORK_CURSOR_MISMATCH');
       const wirePage: MobileChangePage = {
         protocolVersion: page.protocolVersion,
@@ -159,6 +182,7 @@ export class AssignedWorkPuller {
         changes: page.changes,
       };
       const outcome = await applyAssignedWorkPage({ ...input, database: this.database, page: wirePage });
+      assertCurrent();
       cached += outcome.cached;
       unavailable += outcome.unavailable;
       cursor = outcome.nextCursor;

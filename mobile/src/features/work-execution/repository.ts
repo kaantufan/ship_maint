@@ -167,7 +167,7 @@ export async function loadCachedAssignedWork(input: {
   return result;
 }
 
-export async function persistWorkDraft(database: SqlDatabase, draft: WorkExecutionDraft): Promise<void> {
+async function persistWorkDraftMutation(database: SqlDatabase, draft: WorkExecutionDraft): Promise<void> {
   const persisted = await database.runAsync(
     `INSERT INTO work_item(company_id,principal_id,facility_id,local_id,server_id,base_version,server_version,
       tombstone,sync_state,quarantine_reason,payload_json,updated_at)
@@ -182,6 +182,24 @@ export async function persistWorkDraft(database: SqlDatabase, draft: WorkExecuti
     JSON.stringify(draft), draft.updatedAt,
   );
   if (persisted.changes !== 1) throw new Error('WORK_DRAFT_PERSISTENCE_BLOCKED');
+}
+
+export async function persistWorkDraft(
+  database: SqlDatabase,
+  draft: WorkExecutionDraft,
+  isRuntimeCurrent?: () => boolean,
+): Promise<void> {
+  if (!isRuntimeCurrent) return persistWorkDraftMutation(database, draft);
+  const assertCurrent = () => {
+    if (!isRuntimeCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+  };
+  assertCurrent();
+  await database.withExclusiveTransactionAsync(async (transaction) => {
+    assertCurrent();
+    await persistWorkDraftMutation(transaction, draft);
+    assertCurrent();
+  });
+  assertCurrent();
 }
 
 export async function restoreWorkDraft(input: {

@@ -1,13 +1,16 @@
 import * as Crypto from 'expo-crypto';
-import type { FacilityCapabilityManifest, MobilePrincipalSnapshot } from '@neryth/shared/mobile';
+import type {
+  FacilityCapabilityManifest,
+  MobileAccountAccess,
+  MobileMeV2Response,
+  MobilePrincipalSnapshot,
+} from '@neryth/shared/mobile';
 import type { MemoryAccessSession } from '@/auth/session';
 import { MemoryAccessSession as AccessSession } from '@/auth/session';
 import {
   MobileApiClient,
   MobileApiError,
   MobileTransportError,
-  parseBootstrapResponse,
-  parseMobileMeResponse,
 } from '@/api/client';
 import type { PrincipalVaultSession } from '@/db/vault';
 import { VaultError } from '@/db/errors';
@@ -48,6 +51,7 @@ import type { CameraCapturedPicture } from 'expo-camera';
 import {
   assertOfflineAuthorized,
   loadOfflineAuthorizationContext,
+  persistAuthorization,
   type MobileOfflineAuthorizationContext,
 } from '@/sync/authorization';
 import { MobileSyncEngine } from '@/sync/engine';
@@ -70,7 +74,11 @@ import {
   loadOrCreateInstallationId,
   persistActiveVaultSlot,
 } from './sessionLocator';
-import type { ReturnTypeOfBootstrap } from './types';
+import type {
+  MobilePrivacyStatusSession,
+  MobileRuntimeAccountAuthority,
+  ReturnTypeOfBootstrap,
+} from './types';
 import { MobileFieldOperationsRuntime, type MobileFieldContext } from './fieldOperations';
 
 export type MobileRuntimePhase =
@@ -85,10 +93,12 @@ export type MobileRuntimePhase =
   | 'OFFLINE_NO_CACHE'
   | 'ASSIGNED_WORK_UNAVAILABLE'
   | 'ACCESS_DISABLED'
+  | 'ACCOUNT_ACTION_REQUIRED'
+  | 'PRIVACY_STATUS_ONLY'
   | 'STALE_AUTHORIZATION'
   | 'ERROR';
 
-export type MobileRuntimeSnapshot = {
+export type MobileRuntimeSnapshot = MobileRuntimeAccountAuthority & {
   phase: MobileRuntimePhase;
   online: boolean;
   principal: MobilePrincipalSnapshot | null;
@@ -97,6 +107,7 @@ export type MobileRuntimeSnapshot = {
   draft: WorkExecutionDraft | null;
   lastSuccessfulSync: string | null;
   errorCode: string | null;
+  privacyStatus: MobilePrivacyStatusSession | null;
 };
 
 export type SignInInput = { workspace: string; identifier: string; password: string };
@@ -131,6 +142,10 @@ const INITIAL_SNAPSHOT: MobileRuntimeSnapshot = {
   draft: null,
   lastSuccessfulSync: null,
   errorCode: null,
+  accountAccess: null,
+  accountAccessRevision: null,
+  writeAuthority: 'UNKNOWN',
+  privacyStatus: null,
 };
 
 const MIN_SYNC_PROGRESS_DELAY_MS = 250;
@@ -163,6 +178,34 @@ function isRetryableEvidenceUploadError(error: unknown): boolean {
     || (error instanceof MobileApiError && (error.status === 429 || error.status >= 500));
 }
 
+function sameAccountAccess(left: MobileAccountAccess | null, right: MobileAccountAccess | null): boolean {
+  return left !== null && right !== null
+    && left.state === right.state
+    && left.mode === right.mode
+    && left.checkoutEnabled === right.checkoutEnabled
+    && left.dates.trialStartedAt === right.dates.trialStartedAt
+    && left.dates.trialEndsAt === right.dates.trialEndsAt
+    && left.dates.readOnlyEndsAt === right.dates.readOnlyEndsAt
+    && left.support.email === right.support.email
+    && left.support.url === right.support.url;
+}
+
+function assertSessionAuthorityCoherent(
+  session: MemoryAccessSession,
+  me: MobileMeV2Response,
+  bootstrap: ReturnTypeOfBootstrap,
+): void {
+  const accountAccess = session.currentAccountAccess();
+  const revision = session.currentAccountAccessRevision();
+  if (!accountAccess || !revision
+    || !sameAccountAccess(accountAccess, me.accountAccess)
+    || !sameAccountAccess(accountAccess, bootstrap.accountAccess)
+    || revision !== me.accountAccessRevision
+    || revision !== bootstrap.accountAccessRevision) {
+    throw new Error('MOBILE_ACCOUNT_AUTHORITY_MISMATCH');
+  }
+}
+
 export class ProductionMobileRuntime {
   private snapshot: MobileRuntimeSnapshot = INITIAL_SNAPSHOT;
   private readonly listeners = new Set<() => void>();
@@ -173,6 +216,10 @@ export class ProductionMobileRuntime {
   private readonly evidenceKeys: EvidenceKeyStore;
   private readonly logoutQuiescenceTimeoutMs: number;
   private session: MemoryAccessSession | null = null;
+  private unsubscribeAuthority: (() => void) | null = null;
+  private authorityFlight: Promise<void> | null = null;
+  private runtimeGeneration = 0;
+  private privacyStatusToken: string | null = null;
   private api: MobileApiClient | null = null;
   private vault: PrincipalVaultSession | null = null;
   private bootstrap: ReturnTypeOfBootstrap | null = null;
@@ -212,6 +259,7 @@ export class ProductionMobileRuntime {
   }
 
   getSnapshot = (): MobileRuntimeSnapshot => this.snapshot;
+  getPrivacyStatusAccessToken = (): string | null => this.privacyStatusToken;
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -224,6 +272,161 @@ export class ProductionMobileRuntime {
   private publish(patch: Partial<MobileRuntimeSnapshot>): void {
     this.snapshot = { ...this.snapshot, ...patch };
     for (const listener of this.listeners) listener();
+  }
+
+  private isRuntimeGenerationCurrent(
+    generation: number,
+    vault: PrincipalVaultSession | null = this.vault,
+    session: MemoryAccessSession | null = this.session,
+  ): boolean {
+    return generation === this.runtimeGeneration
+      && !this.logoutFenced
+      && vault === this.vault
+      && session === this.session;
+  }
+
+  private fenceWriteRuntime(): number {
+    const generation = ++this.runtimeGeneration;
+    this.stopSyncProgress();
+    this.clearEvidenceRetryTimers();
+    this.authorization = null;
+    this.syncEngine = null;
+    this.signer?.destroy();
+    this.signer = null;
+    this.publish({ writeAuthority: 'VERIFYING' });
+    return generation;
+  }
+
+  private unbindAuthoritySession(): void {
+    this.unsubscribeAuthority?.();
+    this.unsubscribeAuthority = null;
+  }
+
+  private bindAuthoritySession(session: MemoryAccessSession): void {
+    this.unbindAuthoritySession();
+    this.unsubscribeAuthority = session.subscribeAuthority(() => {
+      if (session !== this.session) return;
+      const generation = this.fenceWriteRuntime();
+      const accountAccess = session.currentAccountAccess();
+      const revision = session.currentAccountAccessRevision();
+      if (!accountAccess || !revision) {
+        const vault = this.vault;
+        const bootstrap = this.bootstrap;
+        const flight = (async () => {
+          if (vault && bootstrap) {
+            await quarantineBootstrapCache(
+              vault.database,
+              bootstrap.principal.companyId,
+              bootstrap.principal.principalId,
+              'SESSION_AUTHORITY_CLEARED',
+            );
+          }
+          if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+          this.publish({
+            phase: session.currentState() === 'SIGN_IN_REQUIRED' ? 'SIGNED_OUT' : 'STALE_AUTHORIZATION',
+            accountAccess: null,
+            accountAccessRevision: null,
+            writeAuthority: 'FROZEN',
+            errorCode: session.currentState() === 'SIGN_IN_REQUIRED' ? 'SIGN_IN_REQUIRED' : 'STALE_AUTHORIZATION',
+          });
+        })().catch((error) => {
+          if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+          this.publish({ phase: 'STALE_AUTHORIZATION', writeAuthority: 'FROZEN', errorCode: errorCode(error) });
+        }).finally(() => {
+          if (this.authorityFlight === flight) this.authorityFlight = null;
+        });
+        this.authorityFlight = flight;
+        return;
+      }
+      const vault = this.vault;
+      const flight = this.reconcileSessionAuthority(session, generation, accountAccess, revision)
+        .catch((error) => {
+          if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+          this.publish({
+            phase: 'STALE_AUTHORIZATION',
+            writeAuthority: 'FROZEN',
+            errorCode: errorCode(error),
+          });
+        })
+        .finally(() => {
+          if (this.authorityFlight === flight) this.authorityFlight = null;
+        });
+      this.authorityFlight = flight;
+    });
+  }
+
+  private async reconcileSessionAuthority(
+    session: MemoryAccessSession,
+    generation: number,
+    accountAccess: Exclude<ReturnType<MemoryAccessSession['currentAccountAccess']>, null>,
+    accountAccessRevision: string,
+  ): Promise<void> {
+    const vault = this.vault;
+    const currentBootstrap = this.bootstrap;
+    if (vault && currentBootstrap) {
+      await persistAuthorization({
+        database: vault.database,
+        principal: currentBootstrap.principal,
+        accountAccess,
+        accountAccessRevision,
+        leases: [],
+        receivedMonotonicMs: this.monotonicNow(),
+      });
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+    }
+    const api = this.api;
+    if (!api) throw new Error('SIGN_IN_REQUIRED');
+    const me = await api.me();
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+    const bootstrap = await api.bootstrap();
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+    assertMeBootstrapCoherent(me, bootstrap);
+    assertSessionAuthorityCoherent(session, me, bootstrap);
+    if (vault) {
+      await persistBootstrapCache({
+        database: vault.database,
+        bootstrap,
+        receivedMonotonicMs: this.monotonicNow(),
+      });
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+    }
+    this.bootstrap = bootstrap;
+    this.loginDeviceId = bootstrap.leases[0]?.lease.deviceId ?? this.loginDeviceId;
+    this.publishIdentity(bootstrap);
+    if (!vault) {
+      this.publish({
+        accountAccess: bootstrap.accountAccess,
+        accountAccessRevision: bootstrap.accountAccessRevision,
+        writeAuthority: bootstrap.accountAccess.mode === 'FULL' ? 'UNKNOWN' : 'FROZEN',
+        errorCode: null,
+      });
+      return;
+    }
+    await this.configureUnlockedRuntime(generation);
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
+    await this.hydrateWork(this.snapshot.online);
+  }
+
+  private async clearRuntimeForNonSessionOutcome(): Promise<void> {
+    this.fenceWriteRuntime();
+    this.unbindAuthoritySession();
+    this.privacyStatusToken = null;
+    const previousSession = this.session;
+    const previousVault = this.vault;
+    this.session = null;
+    this.api = null;
+    this.vault = null;
+    this.bootstrap = null;
+    this.loginDeviceId = null;
+    const cleanup = await Promise.allSettled([
+      previousSession?.logout() ?? Promise.resolve(),
+      previousVault?.lock() ?? Promise.resolve(),
+      clearActiveVaultSlot(this.secrets),
+      this.secrets.remove(ACTIVE_REFRESH_TOKEN_KEY),
+    ]);
+    if (cleanup.some((result) => result.status === 'rejected')) {
+      throw new Error('MOBILE_IDENTITY_CLEANUP_FAILED');
+    }
   }
 
   async start(): Promise<void> {
@@ -242,7 +445,15 @@ export class ProductionMobileRuntime {
       );
       await this.session.refresh();
       await this.loadAuthoritativeSession();
-      this.publish({ phase: 'LOCKED', online: true, errorCode: null });
+      this.bindAuthoritySession(this.session);
+      this.publish({
+        phase: 'LOCKED',
+        online: true,
+        accountAccess: this.bootstrap!.accountAccess,
+        accountAccessRevision: this.bootstrap!.accountAccessRevision,
+        writeAuthority: this.bootstrap!.accountAccess.mode === 'FULL' ? 'UNKNOWN' : 'FROZEN',
+        errorCode: null,
+      });
     } catch (error) {
       if (error instanceof MobileTransportError || errorCode(error) === 'REFRESH_AMBIGUOUS') {
         if (slot?.slot) {
@@ -267,6 +478,7 @@ export class ProductionMobileRuntime {
     let rollbackLocator: Awaited<ReturnType<typeof loadActiveVaultSlot>> = null;
     let rollbackRefreshToken: string | null = null;
     let identitySecretsCommitted = false;
+    let nonSessionCleanupStarted = false;
     try {
       const existingLocator = await loadActiveVaultSlot(this.secrets);
       const existingRefreshToken = await this.secrets.get(ACTIVE_REFRESH_TOKEN_KEY, 'REFRESH_TOKEN');
@@ -300,13 +512,47 @@ export class ProductionMobileRuntime {
         identifier: input.identifier,
         password: input.password,
       });
-      const me = parseMobileMeResponse(
-        await this.dependencies.authGateway.me(login.accessToken),
-      );
-      const bootstrap = parseBootstrapResponse(
-        await this.dependencies.authGateway.bootstrap(login.accessToken),
-      );
+      if (login.outcome === 'RESTRICTED') {
+        nonSessionCleanupStarted = true;
+        await this.clearRuntimeForNonSessionOutcome();
+        this.privacyStatusToken = null;
+        this.publish({
+          ...INITIAL_SNAPSHOT,
+          phase: 'ACCOUNT_ACTION_REQUIRED',
+          online: true,
+          accountAccess: login.accountAccess,
+          accountAccessRevision: login.accountAccessRevision,
+          writeAuthority: 'FROZEN',
+          errorCode: null,
+        });
+        return;
+      }
+      if (login.outcome === 'PRIVACY_ONLY') {
+        nonSessionCleanupStarted = true;
+        await this.clearRuntimeForNonSessionOutcome();
+        this.privacyStatusToken = login.privacyStatusToken;
+        this.publish({
+          ...INITIAL_SNAPSHOT,
+          phase: 'PRIVACY_STATUS_ONLY',
+          online: true,
+          writeAuthority: 'FROZEN',
+          privacyStatus: {
+            access: login.access,
+            expiresAt: new Date(this.wallNow() + login.expiresInSeconds * 1_000).toISOString(),
+          },
+          errorCode: null,
+        });
+        return;
+      }
+      const me = await this.dependencies.authGateway.me(login.accessToken);
+      const bootstrap = await this.dependencies.authGateway.bootstrap(login.accessToken);
       assertMeBootstrapCoherent(me, bootstrap);
+      if (!sameAccountAccess(login.accountAccess, me.accountAccess)
+        || !sameAccountAccess(login.accountAccess, bootstrap.accountAccess)
+        || login.accountAccessRevision !== me.accountAccessRevision
+        || login.accountAccessRevision !== bootstrap.accountAccessRevision) {
+        throw new Error('MOBILE_ACCOUNT_AUTHORITY_MISMATCH');
+      }
       const adoptedSigner = await DeviceSigningKey.adoptEnrollment({
         workspace: input.workspace,
         identifier: input.identifier,
@@ -322,12 +568,7 @@ export class ProductionMobileRuntime {
         ACTIVE_REFRESH_TOKEN_KEY,
       );
       const api = this.dependencies.createApi(session);
-      await session.publishLogin({
-        accessToken: login.accessToken,
-        refreshToken: login.refreshToken,
-        tokenType: login.tokenType,
-        expiresInSeconds: login.expiresInSeconds,
-      });
+      await session.publishLogin(login);
       try {
         await persistActiveVaultSlot(
           this.secrets,
@@ -356,9 +597,11 @@ export class ProductionMobileRuntime {
       this.signer = null;
       this.clearEvidenceRetryTimers();
       this.session = session;
+      this.bindAuthoritySession(session);
       this.api = api;
       this.loginDeviceId = login.deviceId;
       this.bootstrap = bootstrap;
+      this.privacyStatusToken = null;
       identitySecretsCommitted = false;
       const facility = bootstrap.facilities.find((entry) => entry.id === previousSnapshot.activeFacility?.id)
         ?? bootstrap.facilities[0]
@@ -371,6 +614,10 @@ export class ProductionMobileRuntime {
         cachedWork: null,
         draft: null,
         lastSuccessfulSync: null,
+        accountAccess: bootstrap.accountAccess,
+        accountAccessRevision: bootstrap.accountAccessRevision,
+        writeAuthority: bootstrap.accountAccess.mode === 'FULL' ? 'UNKNOWN' : 'FROZEN',
+        privacyStatus: null,
         errorCode: null,
       });
     } catch (error) {
@@ -389,22 +636,39 @@ export class ProductionMobileRuntime {
           reportedError = new Error('MOBILE_IDENTITY_TRANSITION_ROLLBACK_FAILED', { cause: rollbackCause });
         }
       }
-      this.publish({
-        ...previousSnapshot,
-        phase: previousSnapshot.phase === 'STARTING' || previousSnapshot.phase === 'AUTHENTICATING'
-          ? 'SIGNED_OUT'
-          : previousSnapshot.phase,
-        errorCode: errorCode(reportedError),
-      });
+      if (nonSessionCleanupStarted) {
+        this.publish({
+          ...INITIAL_SNAPSHOT,
+          phase: 'SIGNED_OUT',
+          online: true,
+          writeAuthority: 'FROZEN',
+          errorCode: errorCode(reportedError),
+        });
+      } else {
+        this.publish({
+          ...previousSnapshot,
+          phase: previousSnapshot.phase === 'STARTING' || previousSnapshot.phase === 'AUTHENTICATING'
+            ? 'SIGNED_OUT'
+            : previousSnapshot.phase,
+          errorCode: errorCode(reportedError),
+        });
+      }
     }
   }
 
-  private async loadAuthoritativeSession(): Promise<void> {
+  private async loadAuthoritativeSession(expectedGeneration = this.runtimeGeneration): Promise<void> {
     if (!this.session) throw new Error('SIGN_IN_REQUIRED');
-    this.api = this.dependencies.createApi(this.session);
-    const me = await this.api.me();
-    const bootstrap = await this.api.bootstrap();
+    const session = this.session;
+    const vault = this.vault;
+    const api = this.dependencies.createApi(session);
+    const me = await api.me();
+    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return;
+    const bootstrap = await api.bootstrap();
+    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return;
     assertMeBootstrapCoherent(me, bootstrap);
+    assertSessionAuthorityCoherent(session, me, bootstrap);
+    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return;
+    this.api = api;
     this.bootstrap = bootstrap;
     this.loginDeviceId = bootstrap.leases[0]?.lease.deviceId ?? null;
     this.publishIdentity(bootstrap);
@@ -417,6 +681,8 @@ export class ProductionMobileRuntime {
     this.publish({
       principal: bootstrap.principal,
       activeFacility: facility ? { id: facility.id, name: facility.name, manifest: facility.manifest } : null,
+      accountAccess: bootstrap.accountAccess,
+      accountAccessRevision: bootstrap.accountAccessRevision,
     });
   }
 
@@ -425,6 +691,9 @@ export class ProductionMobileRuntime {
     return {
       online: this.snapshot.online,
       phase: this.snapshot.phase,
+      accountAccessMode: this.snapshot.accountAccess?.mode ?? null,
+      accountAccessRevision: this.snapshot.accountAccessRevision,
+      writeAuthority: this.snapshot.writeAuthority,
       deviceId: this.loginDeviceId,
       principal: this.bootstrap?.principal ?? null,
       facility: activeFacility ? { id: activeFacility.id, name: activeFacility.name, manifest: activeFacility.manifest } : null,
@@ -440,7 +709,9 @@ export class ProductionMobileRuntime {
     }
     this.publish({ activeFacility: { id: facility.id, name: facility.name, manifest: facility.manifest }, cachedWork: null, draft: null });
     this.stopSyncProgress();
-    await this.configureUnlockedRuntime();
+    const generation = this.fenceWriteRuntime();
+    await this.configureUnlockedRuntime(generation);
+    if (!this.isRuntimeGenerationCurrent(generation)) return;
     await this.hydrateWork(this.snapshot.online);
     this.scheduleSyncProgress();
   }
@@ -482,6 +753,8 @@ export class ProductionMobileRuntime {
   }
 
   private async unlockActiveVault(): Promise<PrincipalVaultSession> {
+    const generation = this.runtimeGeneration;
+    const session = this.session;
     let slot = await loadActiveVaultSlot(this.secrets);
     if (!slot && this.bootstrap) {
       slot = { version: 1, slot: null, slots: [] };
@@ -547,7 +820,9 @@ export class ProductionMobileRuntime {
         return this.vault;
       }
     }
-    await this.configureUnlockedRuntime();
+    if (!this.isRuntimeGenerationCurrent(generation, this.vault, session)) return this.vault;
+    await this.configureUnlockedRuntime(generation);
+    if (!this.isRuntimeGenerationCurrent(generation, this.vault, session)) return this.vault;
     if (this.snapshot.online) await this.resumeOnline();
     else await this.hydrateWork(false);
     return this.vault;
@@ -563,51 +838,62 @@ export class ProductionMobileRuntime {
       await expectedSession.lock();
       return;
     }
+    this.fenceWriteRuntime();
     this.vault = null;
-    this.authorization = null;
-    this.syncEngine = null;
-    this.stopSyncProgress();
-    this.signer?.destroy();
-    this.signer = null;
-    this.clearEvidenceRetryTimers();
     this.publish({
       phase: this.snapshot.online ? 'LOCKED' : 'LOCKED_OFFLINE',
       cachedWork: null,
       draft: null,
+      writeAuthority: this.snapshot.accountAccess?.mode === 'READ_ONLY' ? 'FROZEN' : 'UNKNOWN',
       errorCode: null,
     });
     await active.lock();
   }
 
-  private async configureUnlockedRuntime(): Promise<void> {
+  private async configureUnlockedRuntime(expectedGeneration = this.runtimeGeneration): Promise<void> {
     if (!this.vault || !this.bootstrap || !this.api && this.snapshot.online) throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED');
-    const principal = this.bootstrap.principal;
+    const vault = this.vault;
+    const bootstrap = this.bootstrap;
+    const session = this.session;
+    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return;
+    const principal = bootstrap.principal;
     if (this.vault.scope.companyId !== principal.companyId || this.vault.scope.principalId !== principal.principalId) {
       throw new Error('VAULT_SCOPE_MISMATCH');
     }
-    if (this.bootstrap.killSwitches.mobileAccessDisabled) {
-      await quarantineBootstrapCache(this.vault.database, principal.companyId, principal.principalId, 'MOBILE_ACCESS_DISABLED');
+    if (bootstrap.killSwitches.mobileAccessDisabled) {
+      await quarantineBootstrapCache(vault.database, principal.companyId, principal.principalId, 'MOBILE_ACCESS_DISABLED');
+      if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return;
       this.publish({ phase: 'ACCESS_DISABLED', errorCode: 'MOBILE_ACCESS_DISABLED' });
       return;
     }
-    this.signer ??= await DeviceSigningKey.loadOrCreate({
-      companyId: principal.companyId,
-      principalId: principal.principalId,
-      secretStore: this.secrets,
-      allowCreate: false,
-    });
-    const facility = this.bootstrap.facilities.find((entry) => entry.id === this.snapshot.activeFacility?.id)
-      ?? this.bootstrap.facilities[0];
-    const deviceId = this.loginDeviceId ?? this.bootstrap.leases[0]?.lease.deviceId;
+    if (bootstrap.accountAccess.mode !== 'FULL') {
+      this.authorization = null;
+      this.syncEngine = null;
+      this.signer?.destroy();
+      this.signer = null;
+      this.publish({ writeAuthority: 'FROZEN' });
+      return;
+    }
+    const sessionAccess = session?.currentAccountAccess() ?? null;
+    const sessionRevision = session?.currentAccountAccessRevision() ?? null;
+    if (this.snapshot.online && (!sessionAccess || sessionAccess.mode !== 'FULL'
+      || !sameAccountAccess(sessionAccess, bootstrap.accountAccess)
+      || sessionRevision !== bootstrap.accountAccessRevision)) {
+      this.publish({ writeAuthority: 'FROZEN', errorCode: 'MOBILE_ACCOUNT_AUTHORITY_MISMATCH' });
+      return;
+    }
+    const facility = bootstrap.facilities.find((entry) => entry.id === this.snapshot.activeFacility?.id)
+      ?? bootstrap.facilities[0];
+    const deviceId = this.loginDeviceId ?? bootstrap.leases[0]?.lease.deviceId;
     if (facility && deviceId) {
       try {
         this.authorization = await loadOfflineAuthorizationContext({
-          database: this.vault.database,
+          database: vault.database,
           companyId: principal.companyId,
           principalId: principal.principalId,
           facilityId: facility.id,
           deviceId,
-          killSwitches: this.bootstrap.killSwitches,
+          killSwitches: bootstrap.killSwitches,
           monotonicNow: this.monotonicNow,
           wallNow: this.wallNow,
         });
@@ -615,14 +901,32 @@ export class ProductionMobileRuntime {
         this.authorization = null;
       }
     }
+    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return;
+    if (!this.authorization) {
+      this.publish({ writeAuthority: 'FROZEN', errorCode: 'OFFLINE_AUTHORIZATION_CACHE_MISSING' });
+      return;
+    }
+    const loadedSigner = await DeviceSigningKey.loadOrCreate({
+      companyId: principal.companyId,
+      principalId: principal.principalId,
+      secretStore: this.secrets,
+      allowCreate: false,
+    });
+    if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) {
+      loadedSigner.destroy();
+      return;
+    }
+    this.signer?.destroy();
+    this.signer = loadedSigner;
     if (this.api && this.authorization) {
       this.syncEngine = new MobileSyncEngine(
-        this.vault.database,
+        vault.database,
         this.api,
         async (batch) => {
           const currentBootstrap = this.bootstrap;
           const currentVault = this.vault;
-          if (!currentBootstrap || !currentVault
+          if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)
+            || !currentBootstrap || !currentVault
             || batch.companyId !== currentBootstrap.principal.companyId
             || batch.principalId !== currentBootstrap.principal.principalId
             || batch.authzVersion !== currentBootstrap.principal.authzVersion
@@ -643,8 +947,17 @@ export class ProductionMobileRuntime {
         },
         this.wallNow,
       );
+      if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) {
+        this.syncEngine = null;
+        this.signer?.destroy();
+        this.signer = null;
+        return;
+      }
+      this.publish({ writeAuthority: 'FULL', errorCode: null });
       this.scheduleSyncProgress();
+      return;
     }
+    this.publish({ writeAuthority: 'FULL', errorCode: null });
   }
 
   setOnline(online: boolean): void {
@@ -679,18 +992,22 @@ export class ProductionMobileRuntime {
   private async executeOnline(): Promise<void> {
     if (this.logoutFenced || !this.vault || !this.session || !this.dependencies.authGateway || !this.foreground) return;
     const vault = this.vault;
+    const session = this.session;
+    const generation = this.runtimeGeneration;
     try {
-      if (!this.session.currentAccessToken()) await this.session.refresh();
-      await this.loadAuthoritativeSession();
-      if (this.logoutFenced || this.vault !== vault || !this.foreground) return;
+      if (!session.currentAccessToken()) await session.refresh();
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
+      await this.loadAuthoritativeSession(generation);
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
       if (!this.bootstrap) throw new Error('MOBILE_RUNTIME_NOT_BOOTSTRAPPED');
       await persistBootstrapCache({
         database: vault.database,
         bootstrap: this.bootstrap,
         receivedMonotonicMs: this.monotonicNow(),
       });
-      if (this.logoutFenced || this.vault !== vault || !this.foreground) return;
-      await this.configureUnlockedRuntime();
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
+      await this.configureUnlockedRuntime(generation);
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
       if (this.snapshot.phase === 'ACCESS_DISABLED') return;
       const principal = this.bootstrap.principal;
       let projected = 0;
@@ -698,30 +1015,32 @@ export class ProductionMobileRuntime {
       if (this.api) {
         const puller = new AssignedWorkPuller(vault.database, this.api);
         for (const facility of this.bootstrap.facilities) {
-          if (this.logoutFenced || this.vault !== vault || !this.foreground) return;
+          if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
           const result = await puller.pull({
             companyId: principal.companyId,
             principalId: principal.principalId,
             facilityId: facility.id,
             authzVersion: principal.authzVersion,
+            isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
+              && this.foreground,
           });
           projected += result.cached;
           unavailable += result.unavailable;
         }
       }
-      if (this.logoutFenced || this.vault !== vault || !this.foreground) return;
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
       await this.hydrateWork(true, unavailable > 0 && projected === 0);
-      if (this.logoutFenced || this.vault !== vault || !this.foreground) return;
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
       await this.resumePendingEvidence();
-      if (this.logoutFenced || this.vault !== vault || !this.foreground) return;
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
       await this.syncEngine?.drainReady();
-      if (this.logoutFenced || this.vault !== vault || !this.foreground) return;
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
       await this.refreshDraftReceipt();
-      if (this.logoutFenced || this.vault !== vault || !this.foreground) return;
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session) || !this.foreground) return;
       this.publish({ lastSuccessfulSync: new Date(this.wallNow()).toISOString() });
       this.scheduleSyncProgress();
     } catch (error) {
-      if (this.logoutFenced || this.vault !== vault) return;
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
       if (error instanceof MobileTransportError || errorCode(error) === 'REFRESH_AMBIGUOUS') {
         this.publish({ online: false });
         await this.hydrateWork(false);
@@ -737,6 +1056,7 @@ export class ProductionMobileRuntime {
             errorCode(error),
           );
         }
+        if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
         this.publish({ phase: 'STALE_AUTHORIZATION', errorCode: errorCode(error) });
         return;
       }
@@ -748,6 +1068,7 @@ export class ProductionMobileRuntime {
       if (errorCode(error).includes('AUTHORIZATION') || errorCode(error).includes('SCOPE')) {
         const principal = this.bootstrap?.principal;
         if (principal) await quarantineBootstrapCache(vault.database, principal.companyId, principal.principalId, errorCode(error));
+        if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
         this.publish({ phase: 'STALE_AUTHORIZATION', errorCode: errorCode(error) });
         return;
       }
@@ -757,26 +1078,32 @@ export class ProductionMobileRuntime {
 
   private async hydrateWork(online: boolean, projectionUnavailable = false): Promise<void> {
     if (!this.vault || !this.bootstrap) return;
-    const facility = this.bootstrap.facilities.find((entry) => entry.id === this.snapshot.activeFacility?.id)
-      ?? this.bootstrap.facilities[0];
+    const vault = this.vault;
+    const bootstrap = this.bootstrap;
+    const session = this.session;
+    const generation = this.runtimeGeneration;
+    const facility = bootstrap.facilities.find((entry) => entry.id === this.snapshot.activeFacility?.id)
+      ?? bootstrap.facilities[0];
     if (!facility) {
       this.publish({ phase: 'STALE_AUTHORIZATION', errorCode: 'MOBILE_NO_FACILITY_ACCESS' });
       return;
     }
     const work = await loadCachedAssignedWork({
-      database: this.vault.database,
-      companyId: this.bootstrap.principal.companyId,
-      principalId: this.bootstrap.principal.principalId,
+      database: vault.database,
+      companyId: bootstrap.principal.companyId,
+      principalId: bootstrap.principal.principalId,
       facilityId: facility.id,
     });
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
     const cachedWork = work[0] ?? null;
     const draft = cachedWork ? await restoreWorkDraft({
-      database: this.vault.database,
+      database: vault.database,
       companyId: cachedWork.companyId,
       principalId: cachedWork.principalId,
       facilityId: cachedWork.facilityId,
       localId: cachedWork.localId,
     }) : null;
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
     this.publish({
       cachedWork,
       draft: draft && 'status' in draft ? draft : null,
@@ -799,6 +1126,8 @@ export class ProductionMobileRuntime {
     vault: PrincipalVaultSession;
     bootstrap: ReturnTypeOfBootstrap;
     authorization: MobileOfflineAuthorizationContext;
+    generation: number;
+    session: MemoryAccessSession | null;
   } {
     if (this.logoutFenced || !this.vault || !this.bootstrap) throw new Error('MOBILE_VAULT_LOCKED');
     if (this.snapshot.phase !== 'READY' && this.snapshot.phase !== 'OFFLINE_READY') {
@@ -806,6 +1135,18 @@ export class ProductionMobileRuntime {
     }
     const principal = this.bootstrap.principal;
     if (!canExecuteAssignedWork(principal.role)) throw new Error('WORK_EXECUTION_ROLE_FORBIDDEN');
+    const sessionAccess = this.session?.currentAccountAccess() ?? null;
+    const sessionRevision = this.session?.currentAccountAccessRevision() ?? null;
+    if (this.snapshot.writeAuthority !== 'FULL'
+      || this.snapshot.accountAccess?.mode !== 'FULL'
+      || this.bootstrap.accountAccess.mode !== 'FULL'
+      || !sameAccountAccess(this.snapshot.accountAccess, this.bootstrap.accountAccess)
+      || this.snapshot.accountAccessRevision !== this.bootstrap.accountAccessRevision
+      || (this.snapshot.online && (!sessionAccess || sessionAccess.mode !== 'FULL'
+        || !sameAccountAccess(sessionAccess, this.bootstrap.accountAccess)
+        || sessionRevision !== this.bootstrap.accountAccessRevision))) {
+      throw new Error('WORK_EXECUTION_AUTHORIZATION_STALE');
+    }
     if (this.bootstrap.killSwitches.mobileAccessDisabled || this.bootstrap.killSwitches.offlineWritesDisabled) {
       throw new Error('MOBILE_OFFLINE_KILL_SWITCH');
     }
@@ -829,30 +1170,44 @@ export class ProductionMobileRuntime {
       facilityId: scope.facilityId,
       operationType: 'WORK_ORDER_START',
     });
-    return { vault: this.vault, bootstrap: this.bootstrap, authorization };
+    return {
+      vault: this.vault,
+      bootstrap: this.bootstrap,
+      authorization,
+      generation: this.runtimeGeneration,
+      session: this.session,
+    };
   }
 
   async persistDraft(draft: WorkExecutionDraft): Promise<void> {
-    const { vault } = this.assertWorkMutationAuthorized(draft);
+    const { vault, generation, session } = this.assertWorkMutationAuthorized(draft);
     if (draft.status !== 'LOCAL_DRAFT') throw new Error('WORK_DRAFT_STATE_INVALID');
-    await persistWorkDraft(vault.database, draft);
+    await persistWorkDraft(
+      vault.database,
+      draft,
+      () => this.isRuntimeGenerationCurrent(generation, vault, session)
+        && this.snapshot.writeAuthority === 'FULL',
+    );
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
     this.publish({ draft });
   }
 
   async protectPhoto(sourceUri: string, workOrderId: string, facilityId: string): Promise<EvidenceRecord> {
     if (!this.bootstrap) throw new Error('MOBILE_VAULT_LOCKED');
-    const { vault, bootstrap } = this.assertWorkMutationAuthorized({
+    const { vault, bootstrap, generation, session } = this.assertWorkMutationAuthorized({
       companyId: this.bootstrap.principal.companyId,
       principalId: this.bootstrap.principal.principalId,
       facilityId,
     });
-    return protectCapturedEvidence({
+    const record = await protectCapturedEvidence({
       database: vault.database,
       files: nativeEvidenceFiles,
       keys: this.evidenceKeys,
       crypto: nativeEvidenceCrypto,
       reencodeJpeg: reencodeCapturedJpeg,
       sourceUri,
+      isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
+        && this.snapshot.writeAuthority === 'FULL',
       scope: {
         companyId: bootstrap.principal.companyId,
         principalId: bootstrap.principal.principalId,
@@ -860,23 +1215,34 @@ export class ProductionMobileRuntime {
         workOrderId,
       },
     });
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+    return record;
   }
 
   async discardEvidence(record: EvidenceRecord): Promise<void> {
-    if (!this.vault) throw new Error('MOBILE_VAULT_LOCKED');
+    const { vault, generation, session } = this.assertWorkMutationAuthorized(record);
     await discardOwnedReadyEvidence({
-      database: this.vault.database,
+      database: vault.database,
       files: nativeEvidenceFiles,
       scope: record,
       record,
       reason: 'CANCELLED',
     });
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
   }
 
   async queueWork(draft: WorkExecutionDraft): Promise<WorkExecutionDraft> {
-    const { vault } = this.assertWorkMutationAuthorized(draft);
+    const { vault, generation, session } = this.assertWorkMutationAuthorized(draft);
     if (draft.status !== 'LOCAL_DRAFT') throw new Error('WORK_DRAFT_STATE_INVALID');
-    const queued = await queueWorkDraftOffline(vault.database, draft);
+    const queued = await queueWorkDraftOffline(
+      vault.database,
+      draft,
+      new Date(this.wallNow()),
+      this.randomId,
+      () => this.isRuntimeGenerationCurrent(generation, vault, session)
+        && this.snapshot.writeAuthority === 'FULL',
+    );
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
     this.publish({ draft: queued });
     if (this.snapshot.online) void this.resumePendingEvidence().catch((error) => {
       this.publish({ errorCode: errorCode(error) });
@@ -898,6 +1264,8 @@ export class ProductionMobileRuntime {
       && vault === this.vault
       && this.foreground
       && this.snapshot.online
+      && this.snapshot.writeAuthority === 'FULL'
+      && this.snapshot.accountAccess?.mode === 'FULL'
       && this.syncEngine !== null
       && (this.snapshot.phase === 'READY' || this.snapshot.phase === 'OFFLINE_READY');
   }
@@ -955,12 +1323,15 @@ export class ProductionMobileRuntime {
 
   private scheduleEvidenceRetry(key: string, vault: PrincipalVaultSession, retryAt: number): void {
     if (this.logoutFenced) return;
+    const generation = this.runtimeGeneration;
+    const session = this.session;
     const existing = this.evidenceRetryTimers.get(key);
     if (existing) clearTimeout(existing);
     const delay = Math.max(0, Math.min(2_147_483_647, retryAt - this.wallNow()));
     const timer = setTimeout(() => {
       this.evidenceRetryTimers.delete(key);
-      if (this.logoutFenced || this.vault !== vault || !this.snapshot.online) return;
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session)
+        || !this.snapshot.online || this.snapshot.writeAuthority !== 'FULL') return;
       void this.resumePendingEvidence().catch((error) => {
         this.publish({ errorCode: errorCode(error) });
       });
@@ -972,7 +1343,8 @@ export class ProductionMobileRuntime {
     const draft = this.snapshot.draft;
     if (this.logoutFenced || !draft || draft.status !== 'PENDING_EVIDENCE' || !draft.evidence || !this.vault || !this.api
       || !this.bootstrap || !this.authorization || !this.signer) return;
-    const vault = this.vault;
+    const mutation = this.assertWorkMutationAuthorized(draft);
+    const { vault, generation, session } = mutation;
     const api = this.api;
     const bootstrap = this.bootstrap;
     const authorization = this.authorization;
@@ -980,7 +1352,7 @@ export class ProductionMobileRuntime {
     const syncEngine = this.syncEngine;
     const key = `${draft.companyId}:${draft.principalId}:${draft.facilityId}:${draft.localId}`;
     const durableRetryAt = await readEvidenceUploadRetryAt(vault.database, draft.evidence);
-    if (this.logoutFenced || this.vault !== vault) return;
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
     if (durableRetryAt !== null && durableRetryAt > this.wallNow()) {
       this.scheduleEvidenceRetry(key, vault, durableRetryAt);
       return;
@@ -996,7 +1368,7 @@ export class ProductionMobileRuntime {
         scope: draft.evidence!,
         record: draft.evidence!,
       });
-      if (this.logoutFenced || this.vault !== vault) return;
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
       const receipt = await uploadSanitizedEvidence({
         transport: (this.dependencies.createAttachmentTransport ?? ((client) => new HttpAttachmentTransport(client)))(api),
         request: buildEvidenceInitRequest({ protocolVersion: 2, schemaVersion: 1, evidence: draft.evidence! }),
@@ -1005,9 +1377,10 @@ export class ProductionMobileRuntime {
         evidence: draft.evidence!,
         maxStatusPolls: 5,
         waitForPoll: () => new Promise((resolve) => setTimeout(resolve, 2_000)),
-        isRuntimeCurrent: () => !this.logoutFenced && this.vault === vault,
+        isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
+          && this.snapshot.writeAuthority === 'FULL',
       });
-      if (this.logoutFenced || this.vault !== vault) return;
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
       if (!isAvailableAttachmentReceipt(receipt)) {
         if (receipt.state === 'REJECTED' || receipt.state === 'QUARANTINED') {
           const terminal: WorkExecutionDraft = {
@@ -1015,8 +1388,15 @@ export class ProductionMobileRuntime {
             status: receipt.state,
             updatedAt: new Date(this.wallNow()).toISOString(),
           };
-          await persistWorkDraft(vault.database, terminal);
-          if (!this.logoutFenced && this.vault === vault) this.publish({ draft: terminal, errorCode: `ATTACHMENT_${receipt.state}` });
+          await persistWorkDraft(
+            vault.database,
+            terminal,
+            () => this.isRuntimeGenerationCurrent(generation, vault, session)
+              && this.snapshot.writeAuthority === 'FULL',
+          );
+          if (this.isRuntimeGenerationCurrent(generation, vault, session)) {
+            this.publish({ draft: terminal, errorCode: `ATTACHMENT_${receipt.state}` });
+          }
           return;
         }
         const retryAt = await readEvidenceUploadRetryAt(vault.database, draft.evidence!);
@@ -1034,15 +1414,16 @@ export class ProductionMobileRuntime {
         authzVersion: bootstrap.principal.authzVersion,
         offlineLeaseToken: authorization.leaseToken,
         role: bootstrap.principal.role as WorkExecutionRole,
-        isRuntimeCurrent: () => !this.logoutFenced && this.vault === vault,
+        isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
+          && this.snapshot.writeAuthority === 'FULL',
       }, draft, receipt);
-      if (this.logoutFenced || this.vault !== vault) return;
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
       this.publish({ draft: sealed });
       await syncEngine?.kick(sealed.batchId!);
       await this.refreshDraftReceipt();
       this.scheduleSyncProgress();
     })().catch(async (error) => {
-      if (this.logoutFenced || this.vault !== vault) return;
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
       if (!isRetryableEvidenceUploadError(error)) throw error;
       let retryAt = this.wallNow() + 30_000;
       try {
@@ -1051,13 +1432,16 @@ export class ProductionMobileRuntime {
           evidence: draft.evidence!,
           errorCode: errorCode(error),
           now: () => new Date(this.wallNow()),
-          isRuntimeCurrent: () => !this.logoutFenced && this.vault === vault,
+          isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
+            && this.snapshot.writeAuthority === 'FULL',
         });
       } catch (retryError) {
         if (errorCode(retryError) !== 'ATTACHMENT_UPLOAD_RETRY_PERSISTENCE_FAILED') throw retryError;
       }
-      this.scheduleEvidenceRetry(key, vault, retryAt);
-      this.publish({ errorCode: errorCode(error) });
+      if (this.isRuntimeGenerationCurrent(generation, vault, session)) {
+        this.scheduleEvidenceRetry(key, vault, retryAt);
+        this.publish({ errorCode: errorCode(error) });
+      }
     }).finally(() => { this.uploadFlights.delete(key); });
     this.uploadFlights.set(key, flight);
     return flight;
@@ -1067,9 +1451,9 @@ export class ProductionMobileRuntime {
     if (this.logoutFenced) return;
     const draft = this.snapshot.draft;
     if (!draft?.batchId || !this.vault) return;
-    const vault = this.vault;
+    const { vault, generation, session } = this.assertWorkMutationAuthorized(draft);
     const status = await readWorkReceiptState({ database: vault.database, batchId: draft.batchId });
-    if (this.logoutFenced || this.vault !== vault) return;
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
     if (status === draft.status) return;
     let updated = { ...draft, status, updatedAt: new Date(this.wallNow()).toISOString() };
     if (status === 'APPLIED' && this.authorization && this.signer && this.bootstrap) {
@@ -1083,23 +1467,33 @@ export class ProductionMobileRuntime {
         authzVersion: this.bootstrap.principal.authzVersion,
         offlineLeaseToken: this.authorization.leaseToken,
         role: this.bootstrap.principal.role as WorkExecutionRole,
-        isRuntimeCurrent: () => !this.logoutFenced && this.vault === vault,
+        isRuntimeCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
+          && this.snapshot.writeAuthority === 'FULL',
       }, updated);
-      if (this.logoutFenced || this.vault !== vault) return;
+      if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
       this.publish({ draft: updated });
-      if (!this.logoutFenced && updated.status === 'QUEUED' && updated.batchId) {
+      if (this.isRuntimeGenerationCurrent(generation, vault, session)
+        && updated.status === 'QUEUED' && updated.batchId) {
         await this.syncEngine?.kick(updated.batchId);
         await this.refreshDraftReceipt();
       }
       return;
     }
-    await persistWorkDraft(vault.database, updated);
-    if (this.logoutFenced || this.vault !== vault) return;
+    await persistWorkDraft(
+      vault.database,
+      updated,
+      () => this.isRuntimeGenerationCurrent(generation, vault, session)
+        && this.snapshot.writeAuthority === 'FULL',
+    );
+    if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
     this.publish({ draft: updated });
   }
 
   private beginLogoutFence(): void {
     this.logoutFenced = true;
+    this.runtimeGeneration += 1;
+    this.unbindAuthoritySession();
+    this.privacyStatusToken = null;
     this.stopSyncProgress();
     this.clearEvidenceRetryTimers();
   }
@@ -1187,6 +1581,9 @@ export class ProductionMobileRuntime {
       },
     });
     await coordinator.logout();
+    this.unbindAuthoritySession();
+    this.session = null;
+    this.api = null;
     this.vault = null;
     this.bootstrap = null;
     this.authorization = null;

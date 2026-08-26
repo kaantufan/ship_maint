@@ -77,6 +77,9 @@ function setAssetScope(role: NonNullable<MobileFieldContext['principal']>['role'
   mockFieldContext = {
     online: true,
     phase: 'READY',
+    accountAccessMode: 'FULL',
+    accountAccessRevision: 'a'.repeat(64),
+    writeAuthority: 'FULL',
     deviceId: '00000000-0000-4000-8000-000000000004',
     principal: { companyId, principalId, role, authzVersion: 7 },
     facility: { id: facilityId, name: 'Vessel A', manifest },
@@ -109,6 +112,14 @@ function setAssetScope(role: NonNullable<MobileFieldContext['principal']>['role'
     draft: null,
     lastSuccessfulSync: null,
     errorCode: null,
+    accountAccess: {
+      state: 'ACTIVE', mode: 'FULL', checkoutEnabled: false,
+      dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+      support: { email: null, url: null },
+    },
+    accountAccessRevision: 'a'.repeat(64),
+    writeAuthority: 'FULL',
+    privacyStatus: null,
   };
 }
 

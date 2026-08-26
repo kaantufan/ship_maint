@@ -13,6 +13,9 @@ const mockWorkOrderId = '00000000-0000-4000-8000-000000000004';
 const mockContext: MobileFieldContext = {
   online: true,
   phase: 'READY',
+  accountAccessMode: 'FULL',
+  accountAccessRevision: 'a'.repeat(64),
+  writeAuthority: 'FULL',
   deviceId: '00000000-0000-4000-8000-000000000005',
   principal: { companyId: mockCompanyId, principalId: mockPrincipalId, role: 'MANAGER', authzVersion: 7 },
   facility: {

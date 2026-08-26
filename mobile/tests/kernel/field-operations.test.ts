@@ -13,9 +13,13 @@ import {
 import { MobilePushPlatform } from '@neryth/shared/mobile';
 
 const facilityId = '00000000-0000-4000-8000-000000000003';
+const accountRevision = 'a'.repeat(64);
 const baseContext = (): MobileFieldContext => ({
   online: true,
   phase: 'READY',
+  accountAccessMode: 'FULL',
+  accountAccessRevision: accountRevision,
+  writeAuthority: 'FULL',
   deviceId: '00000000-0000-4000-8000-000000000004',
   principal: {
     companyId: '00000000-0000-4000-8000-000000000001',

@@ -15,6 +15,16 @@ class AssignedWorkDatabase implements SqlDatabase {
     sync_state?: string;
     quarantine_reason?: string | null;
   }[] = [];
+  private transactionGate: { started: () => void; release: Promise<void> } | null = null;
+
+  deferNextTransaction(): { started: Promise<void>; release: () => void } {
+    let started!: () => void;
+    let release!: () => void;
+    const startedPromise = new Promise<void>((resolve) => { started = resolve; });
+    const releasePromise = new Promise<void>((resolve) => { release = resolve; });
+    this.transactionGate = { started, release: releasePromise };
+    return { started: startedPromise, release };
+  }
 
   async execAsync() {}
   async runAsync(sql: string, ...params: any[]) {
@@ -56,7 +66,27 @@ class AssignedWorkDatabase implements SqlDatabase {
     }
     return [] as T[];
   }
-  async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>) { await task(this); }
+  async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>) {
+    const snapshot = {
+      cursor: this.cursor,
+      writes: this.writes.slice(),
+      cachedPayload: this.cachedPayload,
+    };
+    try {
+      if (this.transactionGate) {
+        const gate = this.transactionGate;
+        this.transactionGate = null;
+        gate.started();
+        await gate.release;
+      }
+      await task(this);
+    } catch (error) {
+      this.cursor = snapshot.cursor;
+      this.writes = snapshot.writes;
+      this.cachedPayload = snapshot.cachedPayload;
+      throw error;
+    }
+  }
   async closeAsync() {}
 }
 
@@ -113,6 +143,30 @@ function page(overrides: Record<string, unknown> = {}): MobileChangePage {
 }
 
 describe('assigned-work production projection cache', () => {
+  it('rolls back a stale assigned-work page when authority changes inside the cache transaction', async () => {
+    const database = new AssignedWorkDatabase();
+    const gate = database.deferNextTransaction();
+    let current = true;
+    const flight = applyAssignedWorkPage({
+      database,
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      facilityId: ids.facilityId,
+      authzVersion: 9,
+      page: page(),
+      isRuntimeCurrent: () => current,
+    });
+
+    await gate.started;
+    current = false;
+    gate.release();
+
+    await expect(flight).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    expect(database.cachedPayload).toBeNull();
+    expect(database.cursor).toBeNull();
+    expect(database.writes).toEqual([]);
+  });
+
   it('accepts the transport pagination hint without weakening the strict wire-page schema', async () => {
     const database = new AssignedWorkDatabase();
     const api = {

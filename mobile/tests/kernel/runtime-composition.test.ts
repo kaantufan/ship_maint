@@ -32,7 +32,35 @@ const ids = {
   deviceId: '00000000-0000-4000-8000-000000000005',
 };
 
+const ACCOUNT_REVISION_R1 = 'a'.repeat(64);
+const ACCOUNT_REVISION_R2 = 'b'.repeat(64);
+const fullAccess = {
+  state: 'ACTIVE' as const,
+  mode: 'FULL' as const,
+  dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+  support: { email: 'support@neryth.com', url: 'https://neryth.com/support' },
+  checkoutEnabled: false as const,
+};
+const readOnlyAccess = {
+  state: 'READ_ONLY_GRACE' as const,
+  mode: 'READ_ONLY' as const,
+  dates: {
+    trialStartedAt: null,
+    trialEndsAt: null,
+    readOnlyEndsAt: '2026-09-05T00:00:00.000Z',
+  },
+  support: { email: 'support@neryth.com', url: 'https://neryth.com/support' },
+  checkoutEnabled: false as const,
+};
+const blockedAccess = {
+  ...fullAccess,
+  state: 'SUSPENDED' as const,
+  mode: 'BLOCKED' as const,
+};
+
 const me = {
+  accountAccess: fullAccess,
+  accountAccessRevision: ACCOUNT_REVISION_R1,
   principal: {
     protocolVersion: 2, schemaVersion: 1, companyId: ids.companyId, principalId: ids.principalId,
     email: 'tech@example.com', displayName: 'Tech', role: 'TECHNICIAN' as const,
@@ -65,6 +93,8 @@ const bootstrap = {
       allowedOperationTypes: ['WORK_ORDER_START'],
     },
     leaseToken: 'signed-lease', authorizationRevision: 'fingerprint',
+    accountAccess: fullAccess,
+    accountAccessRevision: ACCOUNT_REVISION_R1,
   }],
 };
 
@@ -81,6 +111,7 @@ function dependencies(input: {
   };
   const refresh = input.refresh ?? (async () => ({
     accessToken: 'access-rotated', refreshToken: 'refresh-rotated', tokenType: 'Bearer', expiresInSeconds: 900,
+    accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
   }));
   return {
     writes,
@@ -96,6 +127,9 @@ function dependencies(input: {
 }
 
 class RuntimeEvidenceDatabase implements SqlDatabase {
+  authorizationFixture = false;
+  authorizationRevision = ACCOUNT_REVISION_R1;
+  leaseFixture = bootstrap.leases[0]!.lease;
   workPayload: string | null = null;
   workSyncState: string | null = null;
   workQuarantineReason: string | null = null;
@@ -109,6 +143,16 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     started: () => void;
     release: Promise<void>;
   } | null = null;
+  private deferredTransaction: { started: () => void; release: Promise<void> } | null = null;
+
+  deferNextTransaction(): { started: Promise<void>; release: () => void } {
+    let started!: () => void;
+    let release!: () => void;
+    const startedPromise = new Promise<void>((resolve) => { started = resolve; });
+    const releasePromise = new Promise<void>((resolve) => { release = resolve; });
+    this.deferredTransaction = { started, release: releasePromise };
+    return { started: startedPromise, release };
+  }
 
   deferNextRun(pattern: RegExp): { started: Promise<void>; release: () => void } {
     let started!: () => void;
@@ -141,6 +185,32 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     return { changes: 1, lastInsertRowId: 0 };
   }
   async getFirstAsync<T>(sql: string) {
+    if (this.authorizationFixture && sql.includes('FROM authorization_snapshot')) {
+      return {
+        snapshot_json: JSON.stringify(me.principal),
+        trusted_issued_at: me.principal.issuedAt,
+        received_monotonic_ms: 0,
+        account_access_mode: 'FULL',
+        account_access_revision: this.authorizationRevision,
+      } as T;
+    }
+    if (this.authorizationFixture && sql.includes('FROM offline_lease')) {
+      const lease = this.leaseFixture;
+      return {
+        lease_id: lease.leaseId,
+        company_id: lease.companyId,
+        principal_id: lease.principalId,
+        facility_id: lease.facilityId,
+        device_id: lease.deviceId,
+        authz_version: lease.authzVersion,
+        issued_at: lease.issuedAt,
+        expires_at: lease.expiresAt,
+        lease_token: 'signed-lease',
+        account_access_revision: this.authorizationRevision,
+        quarantined_at: null,
+        allowed_operations_json: JSON.stringify(lease.allowedOperationTypes),
+      } as T;
+    }
     if (sql.includes('FROM sync_batch_runtime')) return this.syncReceipt as T | null;
     if (sql.includes('FROM evidence_upload_attempt')) {
       return (this.evidenceRetryState
@@ -160,6 +230,12 @@ class RuntimeEvidenceDatabase implements SqlDatabase {
     return [{ local_id: localId, payload_json: this.workPayload }] as T[];
   }
   async withExclusiveTransactionAsync(task: (database: SqlDatabase) => Promise<void>) {
+    if (this.deferredTransaction) {
+      const deferred = this.deferredTransaction;
+      this.deferredTransaction = null;
+      deferred.started();
+      await deferred.release;
+    }
     const snapshot = {
       workPayload: this.workPayload,
       workSyncState: this.workSyncState,
@@ -220,6 +296,18 @@ function pendingEvidenceDraft(): WorkExecutionDraft {
   };
 }
 
+function readySnapshot(runtime: ProductionMobileRuntime, patch: Record<string, unknown> = {}) {
+  return {
+    ...runtime.getSnapshot(),
+    phase: 'READY' as const,
+    online: true,
+    accountAccess: fullAccess,
+    accountAccessRevision: ACCOUNT_REVISION_R1,
+    writeAuthority: 'FULL' as const,
+    ...patch,
+  };
+}
+
 function armEvidenceRuntime(
   runtime: ProductionMobileRuntime,
   database: RuntimeEvidenceDatabase,
@@ -240,11 +328,24 @@ function armEvidenceRuntime(
       principal: me.principal,
       activeFacility: { id: ids.facilityId, name: 'Vessel A' },
       draft,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+      writeAuthority: 'FULL',
     },
     vault,
     api: {},
     bootstrap,
-    authorization: { deviceId: ids.deviceId, leaseToken: 'signed-lease' },
+    session: {
+      currentAccountAccess: () => fullAccess,
+      currentAccountAccessRevision: () => ACCOUNT_REVISION_R1,
+    },
+    authorization: {
+      principal: bootstrap.principal,
+      lease: bootstrap.leases[0]!.lease,
+      deviceId: ids.deviceId,
+      leaseToken: 'signed-lease',
+      clock: { permits: () => true },
+    },
     signer: { destroy: jest.fn() },
   });
   return vault;
@@ -269,12 +370,335 @@ describe('production mobile runtime cold start', () => {
     expect(runtime.cameraCaptureOverride()).toBe(captureCameraFixture);
   });
 
+  it.each([
+    {
+      outcome: 'RESTRICTED' as const,
+      response: {
+        outcome: 'RESTRICTED' as const,
+        accountAccess: blockedAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R2,
+      },
+      phase: 'ACCOUNT_ACTION_REQUIRED',
+    },
+    {
+      outcome: 'PRIVACY_ONLY' as const,
+      response: {
+        outcome: 'PRIVACY_ONLY' as const,
+        privacyStatusToken: 'privacy-secret-token',
+        tokenType: 'Bearer' as const,
+        expiresInSeconds: 300,
+        access: 'PRIVACY_STATUS_ONLY' as const,
+      },
+      phase: 'PRIVACY_STATUS_ONLY',
+    },
+  ])('keeps $outcome outside the normal session and encrypted vault', async ({ response, phase }) => {
+    const fixture = dependencies({ secrets: new Map() });
+    const meCall = jest.fn(async () => me);
+    const bootstrapCall = jest.fn(async () => bootstrap);
+    const adopt = jest.spyOn(DeviceSigningKey, 'adoptEnrollment');
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: {
+        discoverWorkspace: async () => ({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' }),
+        challenge: async () => ({ challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
+        login: async () => response,
+        me: meCall,
+        bootstrap: bootstrapCall,
+      } as never,
+      randomId: () => '10000000-0000-4000-8000-000000000011',
+    });
+
+    await runtime.signIn({ workspace: 'acme', identifier: 'tech@example.com', password: 'secret' });
+
+    expect(runtime.getSnapshot()).toMatchObject({ phase, principal: null, writeAuthority: 'FROZEN' });
+    expect(meCall).not.toHaveBeenCalled();
+    expect(bootstrapCall).not.toHaveBeenCalled();
+    expect(adopt).not.toHaveBeenCalled();
+    expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+    expect(fixture.writes.some(({ key }) => key === ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+    expect(JSON.stringify(runtime.getSnapshot())).not.toContain('privacy-secret-token');
+    expect(runtime.getPrivacyStatusAccessToken()).toBe(response.outcome === 'PRIVACY_ONLY' ? 'privacy-secret-token' : null);
+    adopt.mockRestore();
+  });
+
+  it('fences writes synchronously and withholds read-only authority until durable quarantine commits', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const gate = database.deferNextTransaction();
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    const readOnlyMe = { ...me, accountAccess: readOnlyAccess, accountAccessRevision: ACCOUNT_REVISION_R2 };
+    const readOnlyBootstrap = {
+      ...readOnlyMe,
+      leases: [],
+    };
+    let notify: () => void = () => undefined;
+    const session = {
+      currentState: () => 'AUTHENTICATED',
+      currentAccountAccess: () => readOnlyAccess,
+      currentAccountAccessRevision: () => ACCOUNT_REVISION_R2,
+      subscribeAuthority: (listener: () => void) => { notify = listener; return () => undefined; },
+    };
+    const signer = { destroy: jest.fn() };
+    const vault = {
+      database, databaseName: 'neryth-test.db', vaultId: 'vault',
+      scope: { companyId: ids.companyId, principalId: ids.principalId }, lock: jest.fn(),
+    };
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: {
+        ...runtime.getSnapshot(), phase: 'READY', online: true, principal: me.principal,
+        activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+        accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1, writeAuthority: 'FULL',
+      },
+      vault,
+      bootstrap,
+      session,
+      api: { me: async () => readOnlyMe, bootstrap: async () => readOnlyBootstrap },
+      signer,
+      syncEngine: { drainReady: jest.fn() },
+    });
+    (runtime as unknown as { bindAuthoritySession(value: unknown): void }).bindAuthoritySession(session);
+
+    notify();
+
+    expect(signer.destroy).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot()).toMatchObject({
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+      writeAuthority: 'VERIFYING',
+    });
+    await gate.started;
+    expect(runtime.getSnapshot().accountAccess).toEqual(fullAccess);
+    gate.release();
+    await (runtime as unknown as { authorityFlight: Promise<void> }).authorityFlight;
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'READY',
+      accountAccess: readOnlyAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R2,
+      writeAuthority: 'FROZEN',
+    });
+  });
+
+  it('keeps FULL R1 writes frozen until a coherent FULL R2 graph is durable', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    database.authorizationFixture = true;
+    database.authorizationRevision = ACCOUNT_REVISION_R2;
+    database.leaseFixture = {
+      ...bootstrap.leases[0]!.lease,
+      leaseId: '00000000-0000-4000-8000-000000000077',
+    };
+    const gate = database.deferNextTransaction();
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    const fullMeR2 = { ...me, accountAccessRevision: ACCOUNT_REVISION_R2 };
+    const fullBootstrapR2 = {
+      ...fullMeR2,
+      leases: [{
+        ...bootstrap.leases[0]!,
+        lease: database.leaseFixture,
+        accountAccessRevision: ACCOUNT_REVISION_R2,
+      }],
+    };
+    let notify: () => void = () => undefined;
+    const session = {
+      currentState: () => 'AUTHENTICATED',
+      currentAccountAccess: () => fullAccess,
+      currentAccountAccessRevision: () => ACCOUNT_REVISION_R2,
+      subscribeAuthority: (listener: () => void) => { notify = listener; return () => undefined; },
+    };
+    const oldSigner = { destroy: jest.fn() };
+    const nextSigner = { destroy: jest.fn() };
+    const signerLoad = jest.spyOn(DeviceSigningKey, 'loadOrCreate').mockResolvedValue(nextSigner as never);
+    const vault = {
+      database, databaseName: 'neryth-test.db', vaultId: 'vault',
+      scope: { companyId: ids.companyId, principalId: ids.principalId }, lock: jest.fn(),
+    };
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(runtime, {
+        principal: me.principal,
+        activeFacility: { id: ids.facilityId, name: 'Vessel A', manifest: me.facilities[0]!.manifest },
+      }),
+      vault,
+      bootstrap,
+      session,
+      api: { me: async () => fullMeR2, bootstrap: async () => fullBootstrapR2 },
+      loginDeviceId: ids.deviceId,
+      signer: oldSigner,
+      syncEngine: { drainReady: jest.fn() },
+    });
+    (runtime as unknown as { bindAuthoritySession(value: unknown): void }).bindAuthoritySession(session);
+
+    notify();
+    expect(oldSigner.destroy).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot()).toMatchObject({
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+      writeAuthority: 'VERIFYING',
+    });
+    await gate.started;
+    expect(signerLoad).not.toHaveBeenCalled();
+    gate.release();
+    await (runtime as unknown as { authorityFlight: Promise<void> }).authorityFlight;
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'READY',
+      accountAccessRevision: ACCOUNT_REVISION_R2,
+      writeAuthority: 'FULL',
+    });
+    expect(signerLoad).toHaveBeenCalledTimes(1);
+    expect((runtime as unknown as { signer: unknown }).signer).toBe(nextSigner);
+    signerLoad.mockRestore();
+  });
+
+  it('keeps read endpoints available while rejecting every field mutation in read-only mode', async () => {
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    const listRequests = jest.fn(async () => ({ requests: [] }));
+    const createRequest = jest.fn(async () => ({ request: {} }));
+    const readOnlyBootstrap = { ...bootstrap, accountAccess: readOnlyAccess, accountAccessRevision: ACCOUNT_REVISION_R2, leases: [] };
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: {
+        ...runtime.getSnapshot(), phase: 'READY', online: true, principal: me.principal,
+        activeFacility: { id: ids.facilityId, name: 'Vessel A' },
+        accountAccess: readOnlyAccess, accountAccessRevision: ACCOUNT_REVISION_R2, writeAuthority: 'FROZEN',
+      },
+      bootstrap: readOnlyBootstrap,
+      loginDeviceId: ids.deviceId,
+      api: { listRequests, createRequest },
+    });
+
+    await expect(runtime.field.listRequests()).resolves.toEqual({ requests: [] });
+    await expect(runtime.field.createRequest({
+      title: 'Leak check', description: 'Read-only must reject', priority: 'LOW', requesterName: 'Tech',
+    } as never)).rejects.toMatchObject({ code: 'MOBILE_WRITE_AUTHORITY_REQUIRED' });
+    expect(createRequest).not.toHaveBeenCalled();
+  });
+
+  it('rolls back a local draft whose runtime generation changes inside the exclusive write transaction', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const draft = { ...pendingEvidenceDraft(), status: 'LOCAL_DRAFT' as const };
+    const gate = database.deferNextRun(/INSERT INTO work_item/);
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    armEvidenceRuntime(runtime, database, draft);
+
+    const flight = runtime.persistDraft(draft);
+    await gate.started;
+    (runtime as unknown as { fenceWriteRuntime(): number }).fenceWriteRuntime();
+    gate.release();
+
+    await expect(flight).rejects.toThrow('MOBILE_RUNTIME_GENERATION_STALE');
+    expect(database.workPayload).toBeNull();
+    expect(runtime.getSnapshot().writeAuthority).toBe('VERIFYING');
+  });
+
+  it('prevents an in-flight evidence upload from sealing or retrying after FULL becomes READ_ONLY', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    const draft = pendingEvidenceDraft();
+    database.workPayload = JSON.stringify(draft);
+    database.workSyncState = 'PENDING_EVIDENCE';
+    const runtime = new ProductionMobileRuntime({
+      ...dependencies({}).dependencies,
+      createAttachmentTransport: () => ({}) as never,
+    });
+    armEvidenceRuntime(runtime, database, draft);
+    const readOnlyMe = { ...me, accountAccess: readOnlyAccess, accountAccessRevision: ACCOUNT_REVISION_R2 };
+    const readOnlyBootstrap = { ...readOnlyMe, leases: [] };
+    let access = fullAccess as typeof fullAccess | typeof readOnlyAccess;
+    let revision = ACCOUNT_REVISION_R1;
+    let notify: () => void = () => undefined;
+    const session = {
+      currentState: () => 'AUTHENTICATED',
+      currentAccountAccess: () => access,
+      currentAccountAccessRevision: () => revision,
+      subscribeAuthority: (listener: () => void) => { notify = listener; return () => undefined; },
+    };
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      session,
+      api: { me: async () => readOnlyMe, bootstrap: async () => readOnlyBootstrap },
+    });
+    (runtime as unknown as { bindAuthoritySession(value: unknown): void }).bindAuthoritySession(session);
+    jest.mocked(evidenceRuntime.readProtectedEvidence).mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
+    let uploadStarted!: () => void;
+    let releaseUpload!: () => void;
+    const started = new Promise<void>((resolve) => { uploadStarted = resolve; });
+    const released = new Promise<void>((resolve) => { releaseUpload = resolve; });
+    jest.mocked(evidenceRuntime.uploadSanitizedEvidence).mockImplementation(async (input: any) => {
+      uploadStarted();
+      await released;
+      if (!input.isRuntimeCurrent()) throw new MobileTransportError();
+      throw new Error('STALE_UPLOAD_WAS_NOT_FENCED');
+    });
+
+    const upload = (runtime as unknown as { resumePendingEvidence(): Promise<void> }).resumePendingEvidence();
+    await started;
+    access = readOnlyAccess;
+    revision = ACCOUNT_REVISION_R2;
+    notify();
+    releaseUpload();
+    await upload;
+    await (runtime as unknown as { authorityFlight: Promise<void> }).authorityFlight;
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      writeAuthority: 'FROZEN',
+      draft: { status: 'PENDING_EVIDENCE', evidence: { localId: draft.evidence!.localId } },
+    });
+    expect(database.evidenceRetryState).toBeNull();
+    expect(database.workStageState).toBe('SEALED');
+    jest.resetAllMocks();
+  });
+
+  it('destroys a signer loaded by a stale configure flight and never recreates the sync engine', async () => {
+    const database = new RuntimeEvidenceDatabase();
+    database.authorizationFixture = true;
+    let release!: () => void;
+    const loaded = { destroy: jest.fn() };
+    const signerLoad = jest.spyOn(DeviceSigningKey, 'loadOrCreate').mockImplementation(async () => {
+      await new Promise<void>((resolve) => { release = resolve; });
+      return loaded as never;
+    });
+    const runtime = new ProductionMobileRuntime({
+      ...dependencies({}).dependencies,
+      monotonicNow: () => 0,
+      wallNow: () => Date.parse(me.principal.issuedAt),
+    });
+    const session = {
+      currentAccountAccess: () => fullAccess,
+      currentAccountAccessRevision: () => ACCOUNT_REVISION_R1,
+    };
+    const vault = {
+      database, databaseName: 'neryth-test.db', vaultId: 'vault',
+      scope: { companyId: ids.companyId, principalId: ids.principalId }, lock: jest.fn(),
+    };
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(runtime, {
+        principal: me.principal,
+        activeFacility: { id: ids.facilityId, name: 'Vessel A', manifest: me.facilities[0]!.manifest },
+      }),
+      vault,
+      bootstrap,
+      session,
+      api: {},
+      loginDeviceId: ids.deviceId,
+    });
+    const generation = (runtime as unknown as { runtimeGeneration: number }).runtimeGeneration;
+    const configure = (runtime as unknown as { configureUnlockedRuntime(value: number): Promise<void> })
+      .configureUnlockedRuntime(generation);
+    for (let attempt = 0; attempt < 20 && !release; attempt += 1) await Promise.resolve();
+    expect(signerLoad).toHaveBeenCalledTimes(1);
+    (runtime as unknown as { fenceWriteRuntime(): number }).fenceWriteRuntime();
+    release();
+    await configure;
+
+    expect(loaded.destroy).toHaveBeenCalledTimes(1);
+    expect((runtime as unknown as { signer: unknown }).signer).toBeNull();
+    expect((runtime as unknown as { syncEngine: unknown }).syncEngine).toBeNull();
+    signerLoad.mockRestore();
+  });
+
   it('commits the scoped signing key before publishing a recoverable refresh session', async () => {
     const fixture = dependencies({});
     const login = {
+      outcome: 'SESSION' as const,
       accessToken: 'access-login', refreshToken: 'refresh-login', tokenType: 'Bearer' as const,
       expiresInSeconds: 900, deviceId: ids.deviceId,
       deviceSessionId: '00000000-0000-4000-8000-000000000099', integrityVerification: 'METADATA_ONLY' as const,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
     };
     const runtime = new ProductionMobileRuntime({
       ...fixture.dependencies,
@@ -284,7 +708,10 @@ describe('production mobile runtime cold start', () => {
         login: async () => login,
         me: async () => me,
         bootstrap: async () => bootstrap,
-        refresh: async () => ({ accessToken: 'access-rotated', refreshToken: 'refresh-rotated', tokenType: 'Bearer', expiresInSeconds: 900 }),
+        refresh: async () => ({
+          accessToken: 'access-rotated', refreshToken: 'refresh-rotated', tokenType: 'Bearer', expiresInSeconds: 900,
+          accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+        }),
       } as never,
       randomId: () => '10000000-0000-4000-8000-000000000001',
     });
@@ -421,7 +848,9 @@ describe('production mobile runtime cold start', () => {
           deviceId: deviceB,
         },
         leaseToken: 'signed-lease-b',
-        authorizationRevision: 'fingerprint-b',
+        authorizationRevision: meB.authorizationRevision,
+        accountAccess: fullAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R1,
       }],
     };
     const secrets = new Map([
@@ -430,9 +859,12 @@ describe('production mobile runtime cold start', () => {
     ]);
     const fixture = dependencies({ secrets });
     const loginB = {
+      outcome: 'SESSION' as const,
       accessToken: 'access-b', refreshToken: 'refresh-b', tokenType: 'Bearer' as const,
       expiresInSeconds: 900, deviceId: deviceB,
       deviceSessionId: '00000000-0000-4000-8000-000000000106', integrityVerification: 'METADATA_ONLY' as const,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
     };
     const onlineB = new ProductionMobileRuntime({
       ...fixture.dependencies,
@@ -446,7 +878,10 @@ describe('production mobile runtime cold start', () => {
         login: async () => loginB,
         me: async () => meB,
         bootstrap: async () => bootstrapB,
-        refresh: async () => ({ accessToken: 'access-b2', refreshToken: 'refresh-b2', tokenType: 'Bearer', expiresInSeconds: 900 }),
+        refresh: async () => ({
+          accessToken: 'access-b2', refreshToken: 'refresh-b2', tokenType: 'Bearer', expiresInSeconds: 900,
+          accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+        }),
       } as never,
       randomId: () => '30000000-0000-4000-8000-000000000003',
     });
@@ -492,12 +927,10 @@ describe('production mobile runtime cold start', () => {
       } as never,
     });
     Object.assign(interrupted as unknown as Record<string, unknown>, {
-      snapshot: {
-        ...interrupted.getSnapshot(),
-        phase: 'READY',
+      snapshot: readySnapshot(interrupted, {
         principal: me.principal,
         activeFacility: { id: ids.facilityId, name: 'Vessel A' },
-      },
+      }),
       session: existingSession,
       vault: existingVault,
       bootstrap,
@@ -557,10 +990,10 @@ describe('production mobile runtime cold start', () => {
       }) as never,
     });
     Object.assign(runtime as unknown as Record<string, unknown>, {
-      snapshot: {
-        ...runtime.getSnapshot(), phase: 'READY', online: true, principal: me.principal,
+      snapshot: readySnapshot(runtime, {
+        principal: me.principal,
         activeFacility: { ...me.facilities[0], manifest: me.facilities[0]!.manifest },
-      },
+      }),
       vault: {
         database,
         databaseName: 'neryth-test.db',
@@ -577,7 +1010,7 @@ describe('production mobile runtime cold start', () => {
     expect(runtime.getSnapshot()).toMatchObject({
       phase: 'STALE_AUTHORIZATION', errorCode: 'MOBILE_DEVICE_NOT_AUTHORIZED',
     });
-    expect(database.runs.some(({ sql }) => sql.includes("sync_state='QUARANTINED'"))).toBe(true);
+    expect(database.runs.some(({ sql }) => sql.includes("sync_state='FROZEN'"))).toBe(true);
   });
 
   it('requires an unlocked READY vault and a fresh biometric secret read before account deletion', async () => {
@@ -603,7 +1036,7 @@ describe('production mobile runtime cold start', () => {
     expect(createDeletionRequest).not.toHaveBeenCalled();
 
     Object.assign(runtime as unknown as Record<string, unknown>, {
-      snapshot: { ...runtime.getSnapshot(), phase: 'READY', online: true },
+      snapshot: readySnapshot(runtime),
       vault: {
         database: new RuntimeEvidenceDatabase(), databaseName: 'neryth-test.db', vaultId: 'vault',
         scope: { companyId: ids.companyId, principalId: ids.principalId }, lock: jest.fn(),
@@ -634,9 +1067,7 @@ describe('production mobile runtime cold start', () => {
     const draft = { ...pendingEvidenceDraft(), status: 'LOCAL_DRAFT' as const };
     const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
     Object.assign(runtime as unknown as Record<string, unknown>, {
-      snapshot: {
-        ...runtime.getSnapshot(), phase, online: true, principal: { ...me.principal, role }, draft,
-      },
+      snapshot: readySnapshot(runtime, { phase, principal: { ...me.principal, role }, draft }),
       vault: {
         database,
         databaseName: 'neryth-test.db',
@@ -762,7 +1193,7 @@ describe('production mobile runtime cold start', () => {
         .mockResolvedValueOnce(null);
       const refreshDraftReceipt = jest.spyOn(runtime as never, 'refreshDraftReceipt' as never).mockResolvedValue(undefined as never);
       Object.assign(runtime as unknown as Record<string, unknown>, {
-        snapshot: { ...runtime.getSnapshot(), phase: 'READY', online: true },
+        snapshot: readySnapshot(runtime),
         vault,
         syncEngine: { drainReady, nextProgressAt },
       });
@@ -803,6 +1234,8 @@ describe('production mobile runtime cold start', () => {
       const refreshDraftReceipt = jest.spyOn(runtime as never, 'refreshDraftReceipt' as never).mockResolvedValue(undefined as never);
       let sessionGeneration = 1;
       const session = {
+        currentAccountAccess: () => fullAccess,
+        currentAccountAccessRevision: () => ACCOUNT_REVISION_R1,
         captureGeneration: () => sessionGeneration,
         isGenerationCurrent: (generation: number) => generation === sessionGeneration,
         logoutIfGeneration: jest.fn(async (generation: number) => {
@@ -813,7 +1246,7 @@ describe('production mobile runtime cold start', () => {
       };
       const serverLogout = jest.fn(async () => undefined);
       Object.assign(runtime as unknown as Record<string, unknown>, {
-        snapshot: { ...runtime.getSnapshot(), phase: 'READY', online: true, principal: me.principal },
+        snapshot: readySnapshot(runtime, { principal: me.principal }),
         vault: {
           database, databaseName: 'neryth-test.db', vaultId: 'vault',
           scope: { companyId: ids.companyId, principalId: ids.principalId }, lock,
@@ -878,6 +1311,8 @@ describe('production mobile runtime cold start', () => {
       const publish = jest.spyOn(runtime as never, 'publish' as never);
       let sessionGeneration = 1;
       const session = {
+        currentAccountAccess: () => fullAccess,
+        currentAccountAccessRevision: () => ACCOUNT_REVISION_R1,
         captureGeneration: () => sessionGeneration,
         isGenerationCurrent: (generation: number) => generation === sessionGeneration,
         logoutIfGeneration: jest.fn(async (generation: number) => {
@@ -888,7 +1323,7 @@ describe('production mobile runtime cold start', () => {
       };
       const serverLogout = jest.fn(async () => undefined);
       Object.assign(runtime as unknown as Record<string, unknown>, {
-        snapshot: { ...runtime.getSnapshot(), phase: 'READY', online: true, principal: me.principal },
+        snapshot: readySnapshot(runtime, { principal: me.principal }),
         vault: {
           database, databaseName: 'neryth-test.db', vaultId: 'vault',
           scope: { companyId: ids.companyId, principalId: ids.principalId }, lock,
@@ -958,6 +1393,8 @@ describe('production mobile runtime cold start', () => {
       });
       let generation = 1;
       const session = {
+        currentAccountAccess: () => fullAccess,
+        currentAccountAccessRevision: () => ACCOUNT_REVISION_R1,
         captureGeneration: () => generation,
         isGenerationCurrent: (value: number) => value === generation,
         logoutIfGeneration: jest.fn(async (value: number) => {
@@ -969,9 +1406,7 @@ describe('production mobile runtime cold start', () => {
       const lock = jest.fn(async () => undefined);
       const kick = jest.fn(async () => undefined);
       Object.assign(runtime as unknown as Record<string, unknown>, {
-        snapshot: {
-          ...runtime.getSnapshot(), phase: 'READY', online: true, principal: me.principal, draft,
-        },
+        snapshot: readySnapshot(runtime, { principal: me.principal, draft }),
         vault: {
           database, databaseName: 'neryth-test.db', vaultId: 'vault',
           scope: { companyId: ids.companyId, principalId: ids.principalId }, lock,
@@ -982,6 +1417,7 @@ describe('production mobile runtime cold start', () => {
           lease: bootstrap.leases[0]!.lease,
           leaseToken: 'signed-lease',
           deviceId: ids.deviceId,
+          clock: { permits: () => true },
         },
         signer: { destroy: jest.fn() },
         session,
@@ -1040,6 +1476,8 @@ describe('production mobile runtime cold start', () => {
       });
       let generation = 1;
       const session = {
+        currentAccountAccess: () => fullAccess,
+        currentAccountAccessRevision: () => ACCOUNT_REVISION_R1,
         captureGeneration: () => generation,
         isGenerationCurrent: (value: number) => value === generation,
         logoutIfGeneration: jest.fn(async (value: number) => {
@@ -1050,9 +1488,7 @@ describe('production mobile runtime cold start', () => {
       };
       const lock = jest.fn(async () => undefined);
       Object.assign(runtime as unknown as Record<string, unknown>, {
-        snapshot: {
-          ...runtime.getSnapshot(), phase: 'READY', online: true, principal: me.principal, draft,
-        },
+        snapshot: readySnapshot(runtime, { principal: me.principal, draft }),
         vault: {
           database, databaseName: 'neryth-test.db', vaultId: 'vault',
           scope: { companyId: ids.companyId, principalId: ids.principalId }, lock,
@@ -1063,6 +1499,7 @@ describe('production mobile runtime cold start', () => {
           lease: bootstrap.leases[0]!.lease,
           leaseToken: 'signed-lease',
           deviceId: ids.deviceId,
+          clock: { permits: () => true },
         },
         signer: { destroy: jest.fn() },
         session,
@@ -1109,7 +1546,7 @@ describe('production mobile runtime cold start', () => {
         };
         const drainReady = jest.fn().mockResolvedValue([]);
         Object.assign(runtime as unknown as Record<string, unknown>, {
-          snapshot: { ...runtime.getSnapshot(), phase: 'READY', online: true },
+          snapshot: readySnapshot(runtime),
           vault,
           syncEngine: { drainReady, nextProgressAt: jest.fn().mockResolvedValue(null) },
         });
@@ -1131,7 +1568,7 @@ describe('production mobile runtime cold start', () => {
       const drainReady = jest.fn().mockResolvedValue([]);
       const relaunched = new ProductionMobileRuntime(dependencies({}).dependencies);
       Object.assign(relaunched as unknown as Record<string, unknown>, {
-        snapshot: { ...relaunched.getSnapshot(), phase: 'READY', online: true },
+        snapshot: readySnapshot(relaunched),
         vault: {
           database: new RuntimeEvidenceDatabase(), databaseName: 'neryth-test.db', vaultId: 'vault',
           scope: { companyId: ids.companyId, principalId: ids.principalId }, lock: jest.fn(),

@@ -47,6 +47,7 @@ function evidenceAdditionalData(record: Pick<EvidenceRecord,
 export async function protectCapturedEvidence(input: EvidenceDependencies & {
   sourceUri: string;
   scope: EvidenceScope;
+  isRuntimeCurrent?: () => boolean;
 }): Promise<EvidenceRecord> {
   return withEvidenceScopeMutex(
     evidenceScopeId(input.scope),
@@ -86,7 +87,14 @@ async function persistPlaintextCleanupRetry(input: {
 async function protectCapturedEvidenceWithinScopeLock(input: EvidenceDependencies & {
   sourceUri: string;
   scope: EvidenceScope;
+  isRuntimeCurrent?: () => boolean;
 }): Promise<EvidenceRecord> {
+  const assertCurrent = () => {
+    if (input.isRuntimeCurrent && !input.isRuntimeCurrent()) {
+      throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+    }
+  };
+  assertCurrent();
   const localId = input.randomId?.() ?? Crypto.randomUUID();
   if (!input.files.isOwnedCaptureUri(input.sourceUri)) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
   const source = input.files.source(input.sourceUri);
@@ -107,6 +115,7 @@ async function protectCapturedEvidenceWithinScopeLock(input: EvidenceDependencie
     }
 
     reencodedUri = await input.reencodeJpeg(input.sourceUri);
+    assertCurrent();
     if (!input.files.isOwnedCaptureUri(reencodedUri)) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
     reencoded = input.files.source(reencodedUri);
     if (!reencoded.exists) throw new EvidenceError('CAMERA_CACHE_MISSING');
@@ -118,11 +127,14 @@ async function protectCapturedEvidenceWithinScopeLock(input: EvidenceDependencie
     committed = input.files.committed(scopeId, opaqueFileName);
     const createdAt = (input.now?.() ?? new Date()).toISOString();
     const plaintext = await reencoded.bytes();
+    assertCurrent();
     const inspected = inspectSanitizedJpeg(plaintext);
     const key = await loadOrCreateEvidenceKeyWithinScopeLock({
       database: input.database, keys: input.keys, crypto: input.crypto, scope: input.scope,
     });
+    assertCurrent();
     const nonce = await input.crypto.randomBytes(12);
+    assertCurrent();
     if (nonce.byteLength !== 12) throw new EvidenceError('EVIDENCE_ENCRYPTION_FAILED');
     const aad = evidenceAdditionalData({
       ...input.scope, localId, plaintextSha256: inspected.sha256,
@@ -130,6 +142,7 @@ async function protectCapturedEvidenceWithinScopeLock(input: EvidenceDependencie
     let ciphertext: Uint8Array;
     try {
       ciphertext = await input.crypto.encryptAesGcm({ plaintext, key, nonce, additionalData: aad });
+      assertCurrent();
     } catch (error) {
       throw new EvidenceError('EVIDENCE_ENCRYPTION_FAILED', error);
     }
@@ -149,6 +162,7 @@ async function protectCapturedEvidenceWithinScopeLock(input: EvidenceDependencie
       createdAt,
     };
     await input.database.withExclusiveTransactionAsync(async (transaction) => {
+      assertCurrent();
       await transaction.runAsync(
         `INSERT INTO evidence_metadata(company_id,principal_id,facility_id,local_id,server_id,base_version,
           server_version,tombstone,sync_state,payload_json,updated_at)
@@ -156,22 +170,30 @@ async function protectCapturedEvidenceWithinScopeLock(input: EvidenceDependencie
         input.scope.companyId, input.scope.principalId, input.scope.facilityId, localId,
         JSON.stringify({ ...record, state: 'STAGING', temporaryName }), createdAt,
       );
+      assertCurrent();
     });
+    assertCurrent();
     manifestPersisted = true;
     await input.checkpoint?.('evidence-manifest-durable');
+    assertCurrent();
 
+    assertCurrent();
     staging.write(ciphertext);
     if (!staging.exists || staging.size !== ciphertext.byteLength) {
       throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
     }
     await input.checkpoint?.('evidence-staging-durable');
+    assertCurrent();
 
     await input.database.withExclusiveTransactionAsync(async (transaction) => {
+      assertCurrent();
       await staging!.move(committed!);
+      assertCurrent();
       if (!committed!.exists || committed!.size !== ciphertext.byteLength) {
         throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
       }
       await input.checkpoint?.('evidence-ciphertext-promoted');
+      assertCurrent();
       const promoted = await transaction.runAsync(
         `UPDATE evidence_metadata SET sync_state='LOCAL_DRAFT',payload_json=?,updated_at=?
          WHERE company_id=? AND principal_id=? AND facility_id=? AND local_id=? AND sync_state='STAGING'`,
@@ -179,7 +201,9 @@ async function protectCapturedEvidenceWithinScopeLock(input: EvidenceDependencie
         input.scope.facilityId, localId,
       );
       if (promoted.changes !== 1) throw new EvidenceError('EVIDENCE_PERSISTENCE_FAILED');
+      assertCurrent();
     });
+    assertCurrent();
     protectedRecord = record;
     return record;
   } catch (error) {

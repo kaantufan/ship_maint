@@ -137,7 +137,12 @@ export async function queueWorkDraftOffline(
   draft: WorkExecutionDraft,
   now: Date = new Date(),
   randomId: () => string = Crypto.randomUUID,
+  isRuntimeCurrent?: () => boolean,
 ): Promise<WorkExecutionDraft> {
+  const assertCurrent = () => {
+    if (isRuntimeCurrent && !isRuntimeCurrent()) throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+  };
+  assertCurrent();
   workOrderVersion(draft);
   const queuedAt = now.toISOString();
   const completed: WorkExecutionDraft = {
@@ -157,9 +162,13 @@ export async function queueWorkDraftOffline(
     status: 'PENDING_EVIDENCE',
   };
   await database.withExclusiveTransactionAsync(async (transaction) => {
+    assertCurrent();
     await persistWorkDraft(transaction, queued);
+    assertCurrent();
     await persistSubmissionPlan(transaction, queued, operationIds, queuedAt);
+    assertCurrent();
   });
+  assertCurrent();
   return queued;
 }
 

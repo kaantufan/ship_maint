@@ -107,6 +107,9 @@ function scoped(facility: 'A' | 'B', principalId = PRINCIPAL_A, authzVersion = 7
   context = {
     online: true,
     phase: 'READY',
+    accountAccessMode: 'FULL',
+    accountAccessRevision: 'a'.repeat(64),
+    writeAuthority: 'FULL',
     deviceId: '00000000-0000-4000-8000-000000000005',
     principal: { companyId: COMPANY_ID, principalId, role: 'TECHNICIAN', authzVersion },
     facility: { id: facilityId, name: facilityName, manifest },
@@ -139,6 +142,14 @@ function scoped(facility: 'A' | 'B', principalId = PRINCIPAL_A, authzVersion = 7
     draft: null,
     lastSuccessfulSync: null,
     errorCode: null,
+    accountAccess: {
+      state: 'ACTIVE', mode: 'FULL', checkoutEnabled: false,
+      dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+      support: { email: null, url: null },
+    },
+    accountAccessRevision: 'a'.repeat(64),
+    writeAuthority: 'FULL',
+    privacyStatus: null,
   };
 }
 

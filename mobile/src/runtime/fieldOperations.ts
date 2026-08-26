@@ -1,4 +1,5 @@
 import type {
+  MobileAccountAccessMode,
   FacilityCapabilityManifest,
   MobileContextualQrRequest,
   MobileDeepLinkAuthorizationRequest,
@@ -23,6 +24,9 @@ export const MOBILE_APPROVAL_COMMANDS_AVAILABLE = false;
 export type MobileFieldContext = {
   online: boolean;
   phase: string;
+  accountAccessMode: MobileAccountAccessMode | null;
+  accountAccessRevision: string | null;
+  writeAuthority: 'UNKNOWN' | 'VERIFYING' | 'FULL' | 'FROZEN';
   deviceId: string | null;
   principal: {
     companyId: string;
@@ -94,7 +98,8 @@ export function canRecoverSyncOperation(context: MobileFieldContext): boolean {
 
 function fingerprint(context: MobileFieldContext): string {
   return [context.principal?.companyId, context.principal?.principalId, context.principal?.authzVersion,
-    context.principal?.role, context.facility?.id].join(':');
+    context.principal?.role, context.facility?.id, context.accountAccessMode,
+    context.accountAccessRevision, context.writeAuthority].join(':');
 }
 
 export class MobileFieldOperationsRuntime {
@@ -105,12 +110,20 @@ export class MobileFieldOperationsRuntime {
 
   context(): MobileFieldContext { return this.dependencies.getContext(); }
 
-  private requireOnline(action: (context: MobileFieldContext) => boolean = () => true) {
+  private requireOnline(
+    action: (context: MobileFieldContext) => boolean = () => true,
+    write = false,
+  ) {
     const context = this.dependencies.getContext();
     if (!['READY', 'OFFLINE_READY'].includes(context.phase)) throw new MobileFieldRuntimeError('MOBILE_FIELD_VAULT_LOCKED');
     if (context.killSwitches?.mobileAccessDisabled) throw new MobileFieldRuntimeError('MOBILE_ACCESS_DISABLED');
     if (context.killSwitches?.fieldOperationsDisabled) throw new MobileFieldRuntimeError('MOBILE_FIELD_OPERATIONS_DISABLED');
     if (!context.facility || !context.principal || !action(context)) throw new MobileFieldRuntimeError('MOBILE_FIELD_FORBIDDEN');
+    if (write && (context.accountAccessMode !== 'FULL'
+      || context.writeAuthority !== 'FULL'
+      || context.accountAccessRevision === null)) {
+      throw new MobileFieldRuntimeError('MOBILE_WRITE_AUTHORITY_REQUIRED');
+    }
     if (!context.online) throw new MobileFieldRuntimeError('MOBILE_FIELD_ONLINE_REQUIRED');
     const api = this.dependencies.getApi();
     if (!api) throw new MobileFieldRuntimeError('MOBILE_FIELD_ONLINE_REQUIRED');
@@ -136,7 +149,7 @@ export class MobileFieldOperationsRuntime {
   }
 
   async createRequest(input: Omit<MobileFieldRequestCreate, 'protocolVersion' | 'schemaVersion' | 'facilityId'>, signal?: AbortSignal) {
-    const { api, context, fingerprint: captured } = this.requireOnline(canCreateRequest);
+    const { api, context, fingerprint: captured } = this.requireOnline(canCreateRequest, true);
     return this.coherent(captured, api.createRequest({
       protocolVersion: 2,
       schemaVersion: 1,
@@ -179,7 +192,7 @@ export class MobileFieldOperationsRuntime {
   ) {
     const required = command.command === 'APPROVE' || command.command === 'REQUEST_CORRECTION'
       ? canReviewWork : canMutateWork;
-    const { api, context, fingerprint: captured } = this.requireOnline(required);
+    const { api, context, fingerprint: captured } = this.requireOnline(required, true);
     if (!MOBILE_APPROVAL_COMMANDS_AVAILABLE
       && (command.command === 'APPROVE' || command.command === 'REQUEST_CORRECTION')) {
       throw new MobileFieldRuntimeError('MOBILE_APPROVAL_COMMAND_UNAVAILABLE');
@@ -198,7 +211,7 @@ export class MobileFieldOperationsRuntime {
   }
 
   async recoverSyncOperation(command: MobileClientSyncRecoveryCommand, signal?: AbortSignal) {
-    const { api, context, fingerprint: captured } = this.requireOnline(canRecoverSyncOperation);
+    const { api, context, fingerprint: captured } = this.requireOnline(canRecoverSyncOperation, true);
     return this.coherent(captured, api.recoverSyncOperation({
       protocolVersion: 2,
       schemaVersion: 1,
@@ -228,7 +241,7 @@ export class MobileFieldOperationsRuntime {
   async registerPush(registration: Omit<MobilePushRegistration, 'protocolVersion' | 'schemaVersion' | 'deviceId'>, signal?: AbortSignal) {
     const { api, context, fingerprint: captured } = this.requireOnline((value) => (
       value.killSwitches?.pushRegistrationDisabled !== true && Boolean(value.deviceId)
-    ));
+    ), true);
     return this.coherent(captured, api.registerPushToken({
       protocolVersion: 2, schemaVersion: 1, deviceId: context.deviceId!, ...registration,
     }, signal));
