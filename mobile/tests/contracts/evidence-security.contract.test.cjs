@@ -36,7 +36,10 @@ test('uses random-nonce native AES-GCM and ThisDeviceOnly evidence keys', () => 
   assert.match(native, /expoSecureSecretStore\.get\(name, 'VAULT_KEY'\)/);
   assert.match(native, /expoSecureSecretStore\.set\(name, value, 'VAULT_KEY'\)/);
   assert.match(secureStore, /WHEN_UNLOCKED_THIS_DEVICE_ONLY/);
-  assert.match(secureStore, /requireAuthentication: secretClass === 'VAULT_KEY'/);
+  assert.match(secureStore, /secretClass === 'BIOMETRIC_VAULT_KEY'/);
+  assert.match(secureStore, /secretClass === 'BIOMETRIC_SIGNING_KEY'/);
+  assert.match(secureStore, /requireAuthentication: access\?\.requireAuthentication \?\? biometricAlias/);
+  assert.doesNotMatch(secureStore, /secretClass === 'VAULT_KEY' \|\| secretClass === 'SIGNING_KEY'/);
   assert.match(pipeline, /randomBytes\(12\)/);
   assert.match(pipeline, /inspectSanitizedJpeg\(plaintext\)/);
   assert.match(pipeline, /plaintextSha256: inspected\.sha256/);

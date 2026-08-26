@@ -90,8 +90,12 @@ test('native permission locale sources have strict 11-locale parity and English 
   assert.equal(app.ios.infoPlist.NSFaceIDUsageDescription, english.ios.NSFaceIDUsageDescription);
 
   const camera = app.plugins.find((entry) => Array.isArray(entry) && entry[0] === 'expo-camera')[1];
+  const localAuthentication = app.plugins.find((entry) =>
+    Array.isArray(entry) && entry[0] === 'expo-local-authentication'
+  )[1];
   const secureStore = app.plugins.find((entry) => Array.isArray(entry) && entry[0] === 'expo-secure-store')[1];
   assert.equal(camera.cameraPermission, english.ios.NSCameraUsageDescription);
+  assert.equal(localAuthentication.faceIDPermission, english.ios.NSFaceIDUsageDescription);
   assert.equal(secureStore.faceIDPermission, english.ios.NSFaceIDUsageDescription);
   assert.equal(app.plugins.filter((entry) =>
     (Array.isArray(entry) ? entry[0] : entry) === './plugins/withNerythDefaultAndroidStrings.cjs'

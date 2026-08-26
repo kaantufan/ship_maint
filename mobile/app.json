@@ -138,6 +138,12 @@
         }
       ],
       [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow Neryth CMMS to unlock encrypted offline work with Face ID."
+        }
+      ],
+      [
         "expo-notifications",
         {
           "icon": "./assets/monochrome-icon.png",
