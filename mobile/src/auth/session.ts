@@ -23,6 +23,11 @@ function isExplicitRefreshRejection(error: unknown): error is { status: number; 
   return (candidate.status === 401 || candidate.status === 403) && typeof candidate.code === 'string';
 }
 
+function isOrdinaryTransportOutage(error: unknown): boolean {
+  return Boolean(error && typeof error === 'object'
+    && (error as { code?: unknown }).code === 'MOBILE_TRANSPORT_UNAVAILABLE');
+}
+
 export class MemoryAccessSession {
   private accessToken: string | null = null;
   private accountAccess: MobileSessionAccountAccess | null = null;
@@ -128,9 +133,15 @@ export class MemoryAccessSession {
         response = await this.refreshRequest(refreshToken);
       } catch (cause) {
         if (isExplicitRefreshRejection(cause)) throw cause;
+        if (isOrdinaryTransportOutage(cause)) throw cause;
         throw new Error('REFRESH_AMBIGUOUS', { cause });
       }
-      const parsed = MobileRefreshV2ResponseSchema.parse(response);
+      let parsed: MobileRefreshV2Response;
+      try {
+        parsed = MobileRefreshV2ResponseSchema.parse(response);
+      } catch (cause) {
+        throw new Error('REFRESH_PROTOCOL_INVALID', { cause });
+      }
       try {
         if (generation !== this.generation) throw new Error('SESSION_GENERATION_CHANGED');
         await this.mutateSecret(() => this.secretStore.set(name, parsed.refreshToken, 'REFRESH_TOKEN'));
@@ -142,7 +153,7 @@ export class MemoryAccessSession {
       this.publishAuthenticated(parsed);
       return parsed.accessToken;
     })().catch((error) => {
-      if (generation === this.generation) this.requireSignIn();
+      if (generation === this.generation && !isOrdinaryTransportOutage(error)) this.requireSignIn();
       throw error;
     }).finally(() => {
       this.refreshFlight = null;

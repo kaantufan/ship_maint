@@ -6,6 +6,7 @@ export const ACTIVE_REFRESH_TOKEN_KEY = 'neryth.refresh-token.active.v1';
 
 export type OfflineDenyReason =
   | 'EXPLICIT_AUTH_REJECTION'
+  | 'TERMINAL_REFRESH'
   | 'AUTHORITY_PERSISTENCE_FAILED'
   | 'IDENTITY_TRANSITION'
   | 'ACCOUNT_RESTRICTED'
@@ -31,6 +32,7 @@ const OPAQUE_SLOT_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f
 const MARKER_NONCE_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const OFFLINE_DENY_REASONS = new Set<OfflineDenyReason>([
   'EXPLICIT_AUTH_REJECTION',
+  'TERMINAL_REFRESH',
   'AUTHORITY_PERSISTENCE_FAILED',
   'IDENTITY_TRANSITION',
   'ACCOUNT_RESTRICTED',
@@ -169,6 +171,13 @@ export async function clearOfflineDenyAndActivateVaultSlot(
 
 export async function clearActiveVaultSlot(secrets: SecureSecretStore): Promise<void> {
   await secrets.remove(ACTIVE_VAULT_SLOT_KEY);
+}
+
+export async function removeActiveRefreshTokenAndConfirm(secrets: SecureSecretStore): Promise<void> {
+  await secrets.remove(ACTIVE_REFRESH_TOKEN_KEY);
+  if (await secrets.get(ACTIVE_REFRESH_TOKEN_KEY, 'REFRESH_TOKEN') !== null) {
+    throw new Error('ACTIVE_REFRESH_TOKEN_REMOVE_FAILED');
+  }
 }
 
 export async function loadOrCreateInstallationId(

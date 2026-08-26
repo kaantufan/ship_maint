@@ -12,6 +12,7 @@ import {
 } from '@/features/work-execution';
 import { createProductionMobileRuntime, ProductionMobileRuntime } from '@/runtime/composition';
 import { ACTIVE_REFRESH_TOKEN_KEY, loadActiveVaultSlot } from '@/runtime/sessionLocator';
+import { MemoryAccessSession } from '@/auth/session';
 import { DeviceSigningKey } from '@/security/deviceSigning';
 import { scopedSecretName } from '@/security/secureStore';
 
@@ -872,7 +873,11 @@ describe('production mobile runtime cold start', () => {
   });
 
   it('rotates the fixed refresh slot, keeps access memory-only, and locks before opening tenant data', async () => {
-    const fixture = dependencies({});
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const fixture = dependencies({ secrets: new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]) });
     const runtime = new ProductionMobileRuntime(fixture.dependencies);
     await runtime.start();
     expect(runtime.getSnapshot()).toMatchObject({
@@ -919,10 +924,10 @@ describe('production mobile runtime cold start', () => {
     const relaunched = new ProductionMobileRuntime(ambiguous.dependencies);
     await relaunched.start();
     expect(relaunched.getSnapshot()).toMatchObject({
-      phase: 'SIGNED_OUT',
-      errorCode: 'MOBILE_OFFLINE_ACCESS_REAUTH_REQUIRED',
+      phase: 'REAUTHENTICATION_REQUIRED',
+      errorCode: 'REAUTHENTICATION_REQUIRED',
       principal: null,
-      writeAuthority: 'UNKNOWN',
+      writeAuthority: 'FROZEN',
     });
     expect(ambiguous.dependencies.openVault).not.toHaveBeenCalled();
   });
@@ -955,10 +960,12 @@ describe('production mobile runtime cold start', () => {
     });
 
     await runtime.start();
-    expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', errorCode: 'MOBILE_ACCESS_DISABLED' });
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'REAUTHENTICATION_REQUIRED', errorCode: 'REAUTHENTICATION_REQUIRED',
+    });
     expect(secrets.has('neryth.active-vault-slot.v1')).toBe(false);
     runtime.setOnline(false);
-    await expect(runtime.unlock()).rejects.toThrow('MOBILE_VAULT_UNLOCK_FORBIDDEN');
+    await expect(runtime.unlock()).rejects.toThrow('REAUTHENTICATION_REQUIRED');
     expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
   });
 
@@ -1307,7 +1314,11 @@ describe('production mobile runtime cold start', () => {
   });
 
   it('restores the locked phase and publishes only a safe vault failure code', async () => {
-    const fixture = dependencies({});
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const fixture = dependencies({ secrets: new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]) });
     fixture.dependencies.openVault.mockRejectedValue(
       new VaultError('SQLCIPHER_UNAVAILABLE', 'native details must not be published'),
     );
@@ -1340,6 +1351,263 @@ describe('production mobile runtime cold start', () => {
       phase: 'LOCKED_OFFLINE', online: false, principal: null, errorCode: 'MOBILE_TRANSPORT_UNAVAILABLE',
     });
     expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['ambiguous response loss', () => { throw new Error('response lost'); }, 'TERMINAL_REFRESH'],
+    ['malformed refresh response', () => ({ malformed: true }), 'TERMINAL_REFRESH'],
+    ['explicit 401 rejection', () => { throw new MobileApiError(401, 'MOBILE_REFRESH_REJECTED', 'detail', null); }, 'EXPLICIT_AUTH_REJECTION'],
+    ['explicit 403 rejection', () => { throw new MobileApiError(403, 'MOBILE_REFRESH_REJECTED', 'detail', null); }, 'EXPLICIT_AUTH_REJECTION'],
+  ])('durably fences %s across runtime restarts', async (_label, refreshOutcome, expectedReason) => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]);
+    const refresh = jest.fn(async () => refreshOutcome());
+    const fixture = dependencies({ secrets, refresh });
+    const first = new ProductionMobileRuntime(fixture.dependencies);
+
+    await first.start();
+    expect(first.getSnapshot()).toMatchObject({
+      phase: 'REAUTHENTICATION_REQUIRED',
+      writeAuthority: 'FROZEN',
+      errorCode: 'REAUTHENTICATION_REQUIRED',
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(await loadActiveVaultSlot(fixture.dependencies.secretStore)).toMatchObject({
+      slot: null,
+      slots: [slot],
+      offlineDeny: { reason: expectedReason },
+    });
+    expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+
+    first.setOnline(false);
+    first.setOnline(true);
+    first.setForeground(false);
+    first.setForeground(true);
+    await first.resumeOnline();
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    const second = new ProductionMobileRuntime(fixture.dependencies);
+    await second.start();
+    expect(second.getSnapshot()).toMatchObject({
+      phase: 'REAUTHENTICATION_REQUIRED',
+      errorCode: 'REAUTHENTICATION_REQUIRED',
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('durably fences a rotated refresh when the SecureStore commit fails after writing', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]);
+    let rejectRotatedCommit = true;
+    const base = dependencies({ secrets });
+    const secretStore = {
+      get: base.dependencies.secretStore.get,
+      set: async (key: string, value: string, _secretClass?: string) => {
+        await base.dependencies.secretStore.set(key, value);
+        if (key === ACTIVE_REFRESH_TOKEN_KEY && value === 'refresh-rotated' && rejectRotatedCommit) {
+          rejectRotatedCommit = false;
+          throw new Error('simulated post-write failure');
+        }
+      },
+      remove: base.dependencies.secretStore.remove,
+    };
+    const refresh = jest.fn(async () => ({
+      accessToken: 'access-rotated', refreshToken: 'refresh-rotated', tokenType: 'Bearer', expiresInSeconds: 900,
+      accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const first = new ProductionMobileRuntime({
+      ...base.dependencies,
+      secretStore,
+      authGateway: { refresh } as never,
+    });
+
+    await first.start();
+    expect(first.getSnapshot()).toMatchObject({
+      phase: 'REAUTHENTICATION_REQUIRED', errorCode: 'REAUTHENTICATION_REQUIRED',
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(await loadActiveVaultSlot(secretStore)).toMatchObject({
+      slot: null, offlineDeny: { reason: 'TERMINAL_REFRESH' },
+    });
+    expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+
+    const second = new ProductionMobileRuntime({
+      ...base.dependencies,
+      secretStore,
+      authGateway: { refresh } as never,
+    });
+    await second.start();
+    expect(second.getSnapshot().phase).toBe('REAUTHENTICATION_REQUIRED');
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the same durable terminal fence for an unlocked foreground refresh and its relaunch', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]);
+    const fixture = dependencies({ secrets });
+    const refresh = jest.fn(async () => { throw new Error('response lost after dispatch'); });
+    const session = new MemoryAccessSession(null, fixture.dependencies.secretStore, refresh, ACTIVE_REFRESH_TOKEN_KEY);
+    await session.publishLogin({
+      outcome: 'SESSION',
+      accessToken: 'access-old', refreshToken: 'refresh-old', tokenType: 'Bearer', expiresInSeconds: 900,
+      deviceId: ids.deviceId, deviceSessionId: '00000000-0000-4000-8000-000000000006',
+      integrityVerification: 'METADATA_ONLY', accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+    });
+    const database = new RuntimeEvidenceDatabase();
+    const vault = {
+      database,
+      databaseName: 'neryth-terminal-refresh.db',
+      vaultId: slot,
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      lock: jest.fn(async () => undefined),
+    };
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      createApi: () => ({
+        me: async () => {
+          await session.refresh();
+          return me;
+        },
+        bootstrap: async () => bootstrap,
+      }) as never,
+    });
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(runtime, {
+        principal: me.principal,
+        activeFacility: { ...me.facilities[0], manifest: me.facilities[0]!.manifest },
+      }),
+      session,
+      vault,
+      bootstrap,
+    });
+    (runtime as unknown as { bindAuthoritySession(value: MemoryAccessSession): void }).bindAuthoritySession(session);
+
+    await runtime.resumeOnline();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'REAUTHENTICATION_REQUIRED', errorCode: 'REAUTHENTICATION_REQUIRED', writeAuthority: 'FROZEN',
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(await loadActiveVaultSlot(fixture.dependencies.secretStore)).toMatchObject({
+      slot: null, slots: [slot], offlineDeny: { reason: 'TERMINAL_REFRESH' },
+    });
+    expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+    expect(database.runs.some(({ sql }) => sql.includes("sync_state='FROZEN'"))).toBe(true);
+
+    runtime.setOnline(false);
+    runtime.setOnline(true);
+    runtime.setForeground(false);
+    runtime.setForeground(true);
+    await runtime.resumeOnline();
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    const relaunched = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: { refresh } as never,
+    });
+    await relaunched.start();
+    expect(relaunched.getSnapshot().phase).toBe('REAUTHENTICATION_REQUIRED');
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed without retrying when both terminal marker and refresh removal fail', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const locatorKey = 'neryth.active-vault-slot.v1';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [locatorKey, JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]);
+    const refresh = jest.fn(async () => { throw new Error('response lost'); });
+    const secretStore = {
+      get: async (key: string) => secrets.get(key) ?? null,
+      set: async (key: string, value: string) => {
+        if (key === locatorKey && value.includes('TERMINAL_REFRESH')) throw new Error('marker write failed');
+        secrets.set(key, value);
+      },
+      remove: async () => { throw new Error('secret removal failed'); },
+    };
+    const base = dependencies({ secrets });
+    const runtime = new ProductionMobileRuntime({
+      ...base.dependencies,
+      secretStore,
+      authGateway: { refresh } as never,
+    });
+
+    await runtime.start();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'REAUTHENTICATION_REQUIRED',
+      writeAuthority: 'FROZEN',
+      errorCode: 'MOBILE_REFRESH_FENCE_PERSISTENCE_FAILED',
+    });
+    runtime.setOnline(false);
+    runtime.setOnline(true);
+    runtime.setForeground(false);
+    runtime.setForeground(true);
+    await runtime.resumeOnline();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('treats an orphan refresh secret as terminal but keeps a clean first install sign-in capable', async () => {
+    const orphanSecrets = new Map([[ACTIVE_REFRESH_TOKEN_KEY, 'refresh-orphan']]);
+    const orphanRefresh = jest.fn(async () => ({
+      accessToken: 'never', refreshToken: 'never', tokenType: 'Bearer', expiresInSeconds: 900,
+      accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const orphanFixture = dependencies({ secrets: orphanSecrets, refresh: orphanRefresh });
+    const orphan = new ProductionMobileRuntime(orphanFixture.dependencies);
+    await orphan.start();
+    expect(orphan.getSnapshot()).toMatchObject({
+      phase: 'REAUTHENTICATION_REQUIRED', errorCode: 'REAUTHENTICATION_REQUIRED',
+    });
+    expect(orphanRefresh).not.toHaveBeenCalled();
+    expect(orphanSecrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+
+    const invalidLocatorSecrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-orphan'],
+      ['neryth.active-vault-slot.v1', JSON.stringify({ version: 99, slot: null })],
+    ]);
+    const invalidLocatorFixture = dependencies({ secrets: invalidLocatorSecrets, refresh: orphanRefresh });
+    const invalidLocator = new ProductionMobileRuntime(invalidLocatorFixture.dependencies);
+    await invalidLocator.start();
+    expect(invalidLocator.getSnapshot()).toMatchObject({
+      phase: 'REAUTHENTICATION_REQUIRED', errorCode: 'REAUTHENTICATION_REQUIRED',
+    });
+    expect(orphanRefresh).not.toHaveBeenCalled();
+    expect(invalidLocatorSecrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+    expect(await loadActiveVaultSlot(invalidLocatorFixture.dependencies.secretStore)).toMatchObject({
+      slot: null, slots: [], offlineDeny: { reason: 'TERMINAL_REFRESH' },
+    });
+
+    const cleanRefresh = jest.fn();
+    const cleanFixture = dependencies({ secrets: new Map(), refresh: cleanRefresh });
+    const clean = new ProductionMobileRuntime(cleanFixture.dependencies);
+    await clean.start();
+    expect(clean.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', errorCode: null });
+    expect(cleanRefresh).not.toHaveBeenCalled();
+    expect(await loadActiveVaultSlot(cleanFixture.dependencies.secretStore)).toBeNull();
+
+    const residualSlot = '10000000-0000-4000-8000-000000000001';
+    const loggedOutFixture = dependencies({
+      secrets: new Map([[
+        'neryth.active-vault-slot.v1',
+        JSON.stringify({ version: 2, slot: residualSlot, slots: [residualSlot], offlineDeny: null }),
+      ]]),
+      refresh: cleanRefresh,
+    });
+    const loggedOut = new ProductionMobileRuntime(loggedOutFixture.dependencies);
+    await loggedOut.start();
+    expect(loggedOut.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', errorCode: null });
+    expect(cleanRefresh).not.toHaveBeenCalled();
+    await expect(loggedOut.unlock()).rejects.toThrow('MOBILE_VAULT_UNLOCK_FORBIDDEN');
   });
 
   it('recovers the original encrypted vault after an A to B to A principal switch using opaque slots only', async () => {
@@ -1474,7 +1742,7 @@ describe('production mobile runtime cold start', () => {
       authGateway: { refresh: async () => { throw new MobileTransportError(); } } as never,
     });
     await coldB.start();
-    expect(coldB.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', principal: null });
+    expect(coldB.getSnapshot()).toMatchObject({ phase: 'REAUTHENTICATION_REQUIRED', principal: null });
     expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
   });
 
@@ -1567,7 +1835,7 @@ describe('production mobile runtime cold start', () => {
     const relaunched = new ProductionMobileRuntime(ambiguous.dependencies);
     await relaunched.start();
     expect(relaunched.getSnapshot()).toMatchObject({
-      phase: 'SIGNED_OUT', principal: null, errorCode: 'MOBILE_OFFLINE_ACCESS_REAUTH_REQUIRED',
+      phase: 'REAUTHENTICATION_REQUIRED', principal: null, errorCode: 'REAUTHENTICATION_REQUIRED',
     });
     expect(ambiguous.dependencies.openVault).not.toHaveBeenCalled();
 
@@ -1828,7 +2096,9 @@ describe('production mobile runtime cold start', () => {
     });
     const runtime = new ProductionMobileRuntime(fixture.dependencies);
     await runtime.start();
-    expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', errorCode: code });
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'REAUTHENTICATION_REQUIRED', errorCode: 'REAUTHENTICATION_REQUIRED',
+    });
     expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
   });
 

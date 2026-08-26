@@ -290,6 +290,30 @@ describe('mobile token session', () => {
     expect(refreshRequest).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps an ordinary transport outage retryable without clearing live authority', async () => {
+    let stored = '';
+    const store = {
+      get: jest.fn(async () => stored || null),
+      set: jest.fn(async (_name: string, value: string) => { stored = value; }),
+      remove: jest.fn(),
+    };
+    const transport = Object.assign(new Error('bounded transport outage'), {
+      code: 'MOBILE_TRANSPORT_UNAVAILABLE',
+    });
+    const refreshRequest = jest.fn()
+      .mockRejectedValueOnce(transport)
+      .mockResolvedValueOnce(refreshV2('recovered'));
+    const session = new MemoryAccessSession(scope, store, refreshRequest);
+    await session.publishLogin(loginV2('old'));
+
+    await expect(session.refresh()).rejects.toBe(transport);
+    expect(session.currentState()).toBe('AUTHENTICATED');
+    expect(session.currentAccessToken()).toBe('access-old');
+    expect(session.currentAccountAccess()).toEqual(fullAccess);
+    await expect(session.refresh()).resolves.toBe('access-recovered');
+    expect(refreshRequest).toHaveBeenCalledTimes(2);
+  });
+
 
   it('keeps access tokens memory-only and stores refresh plus an opaque vault slot under fixed aliases', async () => {
     const secrets = new Map<string, string>();

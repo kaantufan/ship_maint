@@ -74,6 +74,7 @@ import {
   loadActiveVaultSlot,
   loadOrCreateInstallationId,
   persistActiveVaultSlot,
+  removeActiveRefreshTokenAndConfirm,
   type ActiveVaultSlot,
   type OfflineDenyReason,
 } from './sessionLocator';
@@ -98,6 +99,7 @@ export type MobileRuntimePhase =
   | 'ACCESS_DISABLED'
   | 'ACCOUNT_ACTION_REQUIRED'
   | 'PRIVACY_STATUS_ONLY'
+  | 'REAUTHENTICATION_REQUIRED'
   | 'STALE_AUTHORIZATION'
   | 'ERROR';
 
@@ -187,6 +189,21 @@ function isExplicitAuthorizationRejection(error: unknown): error is MobileApiErr
   return error instanceof MobileApiError && (error.status === 401 || error.status === 403);
 }
 
+function isOrdinaryTransportOutage(error: unknown): boolean {
+  return error instanceof MobileTransportError || errorCode(error) === 'MOBILE_TRANSPORT_UNAVAILABLE';
+}
+
+function isTerminalRefreshFailure(error: unknown): boolean {
+  const code = errorCode(error);
+  return code === 'REFRESH_AMBIGUOUS'
+    || code === 'REFRESH_PROTOCOL_INVALID'
+    || code === 'REFRESH_TOKEN_COMMIT_FAILED'
+    || code === 'REFRESH_TOKEN_MISSING'
+    || code === 'REAUTHENTICATION_REQUIRED'
+    || code === 'MOBILE_ACCOUNT_AUTHORITY_MISMATCH'
+    || code === 'MOBILE_PROTOCOL_INVALID';
+}
+
 function sameAccountAccess(left: MobileAccountAccess | null, right: MobileAccountAccess | null): boolean {
   return left !== null && right !== null
     && left.state === right.state
@@ -243,6 +260,8 @@ export class ProductionMobileRuntime {
   private logoutFenced = false;
   private logoutFlight: Promise<void> | null = null;
   private offlineDenyLatched = false;
+  private refreshTerminalLatched = false;
+  private terminalRefreshFlight: Promise<void> | null = null;
   private passwordSessionMayClearOfflineDeny = false;
   private authorityBootstrapRefreshRequired = false;
   private pendingVaultLock: PrincipalVaultSession | null = null;
@@ -347,6 +366,72 @@ export class ProductionMobileRuntime {
     }
   }
 
+  private enterTerminalRefreshState(
+    knownLocator?: ActiveVaultSlot | null,
+    reason: 'EXPLICIT_AUTH_REJECTION' | 'TERMINAL_REFRESH' = 'TERMINAL_REFRESH',
+  ): Promise<void> {
+    this.refreshTerminalLatched = true;
+    this.offlineDenyLatched = true;
+    this.passwordSessionMayClearOfflineDeny = false;
+    if (this.terminalRefreshFlight) return this.terminalRefreshFlight;
+
+    this.fenceWriteRuntime();
+    const vault = this.vault;
+    const bootstrap = this.bootstrap;
+    const session = this.session;
+    this.unbindAuthoritySession();
+    this.api = null;
+    this.privacyStatusToken = null;
+    const flight = (async () => {
+      let markerCommitted = false;
+      let refreshRemoved = false;
+      try {
+        if (knownLocator?.offlineDeny) {
+          markerCommitted = true;
+        } else {
+          await this.persistOfflineDeny(reason, knownLocator);
+        }
+        markerCommitted = true;
+      } catch { /* The refresh removal is the independent durable fallback. */ }
+      try {
+        await removeActiveRefreshTokenAndConfirm(this.secrets);
+        refreshRemoved = true;
+      } catch { /* The confirmed locator marker remains authoritative when available. */ }
+      if (vault && bootstrap) {
+        try {
+          await quarantineBootstrapCache(
+            vault.database,
+            bootstrap.principal.companyId,
+            bootstrap.principal.principalId,
+            'TERMINAL_REFRESH',
+          );
+        } catch { /* Durable SecureStore fencing still prevents the next unlock. */ }
+      }
+      if (session === this.session) {
+        if (session && typeof session.requireSignIn === 'function') session.requireSignIn();
+        this.session = null;
+      }
+      this.bootstrap = null;
+      this.authorityBootstrapRefreshRequired = false;
+      this.loginDeviceId = null;
+      this.publish({
+        ...INITIAL_SNAPSHOT,
+        phase: 'REAUTHENTICATION_REQUIRED',
+        online: this.snapshot.online,
+        writeAuthority: 'FROZEN',
+        errorCode: markerCommitted || refreshRemoved
+          ? 'REAUTHENTICATION_REQUIRED'
+          : 'MOBILE_REFRESH_FENCE_PERSISTENCE_FAILED',
+      });
+    })().finally(() => {
+      if (this.terminalRefreshFlight === flight) this.terminalRefreshFlight = null;
+      this.authorityFlights.delete(flight);
+    });
+    this.terminalRefreshFlight = flight;
+    this.authorityFlights.add(flight);
+    return flight;
+  }
+
   private async retryPendingVaultClosure(): Promise<void> {
     const pendingVault = this.pendingVaultLock;
     const pendingQueryCleanup = this.pendingQueryScopeCleanup;
@@ -381,39 +466,13 @@ export class ProductionMobileRuntime {
     this.unbindAuthoritySession();
     this.unsubscribeAuthority = session.subscribeAuthority(() => {
       if (session !== this.session) return;
-      const generation = this.fenceWriteRuntime();
       const accountAccess = session.currentAccountAccess();
       const revision = session.currentAccountAccessRevision();
       if (!accountAccess || !revision) {
-        const vault = this.vault;
-        const bootstrap = this.bootstrap;
-        const flight = (async () => {
-          await this.persistOfflineDeny('EXPLICIT_AUTH_REJECTION');
-          if (vault && bootstrap) {
-            await quarantineBootstrapCache(
-              vault.database,
-              bootstrap.principal.companyId,
-              bootstrap.principal.principalId,
-              'SESSION_AUTHORITY_CLEARED',
-            );
-          }
-          if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
-          this.publish({
-            phase: session.currentState() === 'SIGN_IN_REQUIRED' ? 'SIGNED_OUT' : 'STALE_AUTHORIZATION',
-            accountAccess: null,
-            accountAccessRevision: null,
-            writeAuthority: 'FROZEN',
-            errorCode: session.currentState() === 'SIGN_IN_REQUIRED' ? 'SIGN_IN_REQUIRED' : 'STALE_AUTHORIZATION',
-          });
-        })().catch((error) => {
-          if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
-          this.publish({ phase: 'STALE_AUTHORIZATION', writeAuthority: 'FROZEN', errorCode: errorCode(error) });
-        }).finally(() => {
-          this.authorityFlights.delete(flight);
-        });
-        this.authorityFlights.add(flight);
+        void this.enterTerminalRefreshState();
         return;
       }
+      const generation = this.fenceWriteRuntime();
       if (!this.sessionAuthorityMatchesBootstrap(session)) this.authorityBootstrapRefreshRequired = true;
       const vault = this.vault;
       const flight = this.reconcileSessionAuthority(session, generation, accountAccess, revision)
@@ -541,10 +600,26 @@ export class ProductionMobileRuntime {
     let slot: Awaited<ReturnType<typeof loadActiveVaultSlot>> = null;
     try {
       await this.retryPendingVaultClosure();
-      slot = await loadActiveVaultSlot(this.secrets);
+      try {
+        slot = await loadActiveVaultSlot(this.secrets);
+      } catch (locatorError) {
+        const refreshSecretExists = await this.secrets.get(ACTIVE_REFRESH_TOKEN_KEY, 'REFRESH_TOKEN') !== null;
+        if (!refreshSecretExists) throw locatorError;
+        await this.enterTerminalRefreshState(null);
+        return;
+      }
+      const refreshSecretExists = await this.secrets.get(ACTIVE_REFRESH_TOKEN_KEY, 'REFRESH_TOKEN') !== null;
       if (slot?.offlineDeny) {
-        this.offlineDenyLatched = true;
-        throw new Error('MOBILE_OFFLINE_ACCESS_REAUTH_REQUIRED');
+        await this.enterTerminalRefreshState(slot);
+        return;
+      }
+      if (!refreshSecretExists) {
+        this.publish({ phase: 'SIGNED_OUT', errorCode: null });
+        return;
+      }
+      if (!slot?.slot) {
+        await this.enterTerminalRefreshState(slot);
+        return;
       }
       this.session = new AccessSession(
         null,
@@ -564,7 +639,15 @@ export class ProductionMobileRuntime {
         errorCode: null,
       });
     } catch (error) {
-      if (error instanceof MobileTransportError || errorCode(error) === 'REFRESH_AMBIGUOUS') {
+      if (isTerminalRefreshFailure(error)
+        || (isExplicitAuthorizationRejection(error) && this.session?.currentState() === 'SIGN_IN_REQUIRED')) {
+        await this.enterTerminalRefreshState(
+          slot,
+          isExplicitAuthorizationRejection(error) ? 'EXPLICIT_AUTH_REJECTION' : 'TERMINAL_REFRESH',
+        );
+        return;
+      }
+      if (isOrdinaryTransportOutage(error)) {
         if (slot?.slot && !this.offlineDenyLatched && !slot.offlineDeny) {
           this.publish({ phase: 'LOCKED_OFFLINE', online: false, errorCode: 'MOBILE_TRANSPORT_UNAVAILABLE' });
           return;
@@ -579,6 +662,7 @@ export class ProductionMobileRuntime {
 
   async signIn(input: SignInInput): Promise<void> {
     if (this.logoutFlight) await this.logoutFlight;
+    if (this.terminalRefreshFlight) await this.terminalRefreshFlight;
     try {
       await this.retryPendingVaultClosure();
     } catch (error) {
@@ -840,12 +924,16 @@ export class ProductionMobileRuntime {
   }
 
   async deliveryAccessToken(forceRefresh = false): Promise<string> {
+    if (this.refreshTerminalLatched) throw new Error('REAUTHENTICATION_REQUIRED');
     if (!this.session) throw new Error('SIGN_IN_REQUIRED');
     if (forceRefresh || !this.session.currentAccessToken()) return this.session.refresh();
     return this.session.currentAccessToken()!;
   }
 
   async unlock(): Promise<PrincipalVaultSession> {
+    if (this.refreshTerminalLatched && !this.passwordSessionMayClearOfflineDeny) {
+      throw new Error('REAUTHENTICATION_REQUIRED');
+    }
     if (!['LOCKED', 'LOCKED_OFFLINE', 'OFFLINE_NO_CACHE', 'STALE_AUTHORIZATION'].includes(this.snapshot.phase)) {
       if (this.vault) return this.vault;
       throw new Error('MOBILE_VAULT_UNLOCK_FORBIDDEN');
@@ -1006,6 +1094,7 @@ export class ProductionMobileRuntime {
         await assertUnlockCurrent();
         this.offlineDenyLatched = false;
         this.passwordSessionMayClearOfflineDeny = false;
+        this.refreshTerminalLatched = false;
       } else {
         slot = activateVaultSlot(slot, selectedSlot);
         await persistActiveVaultSlot(this.secrets, slot);
@@ -1206,7 +1295,7 @@ export class ProductionMobileRuntime {
 
   setOnline(online: boolean): void {
     this.publish({ online });
-    if (online && this.vault && this.foreground && !this.logoutFenced) void this.resumeOnline();
+    if (online && this.vault && this.foreground && !this.logoutFenced && !this.refreshTerminalLatched) void this.resumeOnline();
     if (!online) {
       this.stopSyncProgress();
       if (this.snapshot.phase === 'READY') this.publish({ phase: 'OFFLINE_READY' });
@@ -1220,21 +1309,22 @@ export class ProductionMobileRuntime {
       this.stopSyncProgress();
       return;
     }
-    if (this.snapshot.online && this.vault) {
+    if (this.snapshot.online && this.vault && !this.refreshTerminalLatched) {
       void this.resumeOnline();
       this.scheduleSyncProgress();
     }
   }
 
   resumeOnline(): Promise<void> {
-    if (this.logoutFenced) return Promise.resolve();
+    if (this.logoutFenced || this.refreshTerminalLatched) return Promise.resolve();
     if (this.onlineFlight) return this.onlineFlight;
     this.onlineFlight = this.executeOnline().finally(() => { this.onlineFlight = null; });
     return this.onlineFlight;
   }
 
   private async executeOnline(): Promise<void> {
-    if (this.logoutFenced || !this.vault || !this.session || !this.dependencies.authGateway || !this.foreground) return;
+    if (this.logoutFenced || this.refreshTerminalLatched
+      || !this.vault || !this.session || !this.dependencies.authGateway || !this.foreground) return;
     const vault = this.vault;
     const session = this.session;
     const generation = this.runtimeGeneration;
@@ -1284,8 +1374,12 @@ export class ProductionMobileRuntime {
       this.publish({ lastSuccessfulSync: new Date(this.wallNow()).toISOString() });
       this.scheduleSyncProgress();
     } catch (error) {
+      if (this.refreshTerminalLatched || isTerminalRefreshFailure(error)) {
+        await this.enterTerminalRefreshState();
+        return;
+      }
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
-      if (error instanceof MobileTransportError || errorCode(error) === 'REFRESH_AMBIGUOUS') {
+      if (isOrdinaryTransportOutage(error)) {
         this.publish({ online: false });
         await this.hydrateWork(false);
         return;
