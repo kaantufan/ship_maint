@@ -167,6 +167,8 @@ function vaultUnlockErrorCode(error: unknown): string {
   return [
     'ACTIVE_VAULT_SLOT_MISSING',
     'ACTIVE_VAULT_SLOT_GENERATION_FAILED',
+    'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
+    'MOBILE_UNLOCK_AUTHORITY_QUIESCENCE_TIMEOUT',
     'MOBILE_VAULT_UNLOCK_FORBIDDEN',
   ].includes(code) ? code : 'MOBILE_VAULT_UNLOCK_FAILED';
 }
@@ -242,6 +244,7 @@ export class ProductionMobileRuntime {
   private logoutFlight: Promise<void> | null = null;
   private offlineDenyLatched = false;
   private passwordSessionMayClearOfflineDeny = false;
+  private authorityBootstrapRefreshRequired = false;
   private pendingVaultLock: PrincipalVaultSession | null = null;
   private pendingQueryScopeCleanup: (() => Promise<void> | void) | null = null;
   private foreground = true;
@@ -294,6 +297,15 @@ export class ProductionMobileRuntime {
       && !this.logoutFenced
       && vault === this.vault
       && session === this.session;
+  }
+
+  private sessionAuthorityMatchesBootstrap(session: MemoryAccessSession): boolean {
+    const bootstrap = this.bootstrap;
+    const accountAccess = session.currentAccountAccess();
+    const revision = session.currentAccountAccessRevision();
+    return Boolean(bootstrap && accountAccess && revision
+      && sameAccountAccess(accountAccess, bootstrap.accountAccess)
+      && revision === bootstrap.accountAccessRevision);
   }
 
   private fenceWriteRuntime(): number {
@@ -402,6 +414,7 @@ export class ProductionMobileRuntime {
         this.authorityFlights.add(flight);
         return;
       }
+      if (!this.sessionAuthorityMatchesBootstrap(session)) this.authorityBootstrapRefreshRequired = true;
       const vault = this.vault;
       const flight = this.reconcileSessionAuthority(session, generation, accountAccess, revision)
         .catch((error) => {
@@ -465,6 +478,7 @@ export class ProductionMobileRuntime {
       if (!this.isRuntimeGenerationCurrent(generation, vault, session)) return;
     }
     this.bootstrap = bootstrap;
+    this.authorityBootstrapRefreshRequired = false;
     this.loginDeviceId = bootstrap.leases[0]?.lease.deviceId ?? this.loginDeviceId;
     this.publishIdentity(bootstrap);
     if (!vault) {
@@ -497,6 +511,7 @@ export class ProductionMobileRuntime {
     this.api = null;
     this.vault = null;
     this.bootstrap = null;
+    this.authorityBootstrapRefreshRequired = false;
     this.loginDeviceId = null;
     const cleanup = await Promise.allSettled([
       previousSession?.logout() ?? Promise.resolve(),
@@ -697,6 +712,7 @@ export class ProductionMobileRuntime {
       this.api = api;
       this.loginDeviceId = login.deviceId;
       this.bootstrap = bootstrap;
+      this.authorityBootstrapRefreshRequired = false;
       this.privacyStatusToken = null;
       const facility = bootstrap.facilities.find((entry) => entry.id === previousSnapshot.activeFacility?.id)
         ?? bootstrap.facilities[0]
@@ -739,6 +755,7 @@ export class ProductionMobileRuntime {
         this.api = null;
         this.vault = null;
         this.bootstrap = null;
+        this.authorityBootstrapRefreshRequired = false;
         this.publish({
           ...INITIAL_SNAPSHOT,
           phase: 'SIGNED_OUT',
@@ -764,6 +781,7 @@ export class ProductionMobileRuntime {
     if (!this.isRuntimeGenerationCurrent(expectedGeneration, vault, session)) return;
     this.api = api;
     this.bootstrap = bootstrap;
+    this.authorityBootstrapRefreshRequired = false;
     this.loginDeviceId = bootstrap.leases[0]?.lease.deviceId ?? null;
     this.publishIdentity(bootstrap);
   }
@@ -841,11 +859,17 @@ export class ProductionMobileRuntime {
     } catch (error) {
       const code = vaultUnlockErrorCode(error);
       if (unlockGeneration === this.runtimeGeneration && !this.logoutFenced) {
-        this.publish({ phase: lockedPhase, errorCode: code });
+        this.publish({
+          phase: !this.snapshot.online && lockedPhase === 'LOCKED' ? 'LOCKED_OFFLINE' : lockedPhase,
+          errorCode: code,
+        });
       } else if (!this.logoutFenced && unlockSession && this.session === unlockSession
         && unlockSession.currentState() === 'AUTHENTICATED' && !this.vault) {
         const accountAccess = unlockSession.currentAccountAccess();
         const accountAccessRevision = unlockSession.currentAccountAccessRevision();
+        if (!this.sessionAuthorityMatchesBootstrap(unlockSession)) {
+          this.authorityBootstrapRefreshRequired = true;
+        }
         this.publish({
           phase: this.snapshot.online ? 'LOCKED' : 'LOCKED_OFFLINE',
           cachedWork: null,
@@ -880,6 +904,8 @@ export class ProductionMobileRuntime {
       if (!await this.quiesceAuthorityFlights()) {
         throw new Error('MOBILE_UNLOCK_AUTHORITY_QUIESCENCE_TIMEOUT');
       }
+      await assertUnlockCurrent();
+      await this.refreshPendingAuthorityBeforeUnlock(generation, session);
       await assertUnlockCurrent();
       let slot = await loadActiveVaultSlot(this.secrets);
       await assertUnlockCurrent();
@@ -1017,6 +1043,33 @@ export class ProductionMobileRuntime {
       }
       throw error;
     }
+  }
+
+  private async refreshPendingAuthorityBeforeUnlock(
+    generation: number,
+    session: MemoryAccessSession | null,
+  ): Promise<void> {
+    if (!this.authorityBootstrapRefreshRequired) return;
+    if (!session || session !== this.session || session.currentState() !== 'AUTHENTICATED') {
+      throw new Error('SIGN_IN_REQUIRED');
+    }
+    if (!this.snapshot.online) throw new Error('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
+    try {
+      await this.loadAuthoritativeSession(generation);
+    } catch (error) {
+      if (error instanceof MobileTransportError || errorCode(error) === 'REFRESH_AMBIGUOUS') {
+        this.publish({ online: false });
+        throw new Error('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED', { cause: error });
+      }
+      throw error;
+    }
+    if (!this.isRuntimeGenerationCurrent(generation, null, session)) {
+      throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+    }
+    if (!this.sessionAuthorityMatchesBootstrap(session)) {
+      throw new Error('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
+    }
+    this.authorityBootstrapRefreshRequired = false;
   }
 
   async lockVault(expectedSession?: PrincipalVaultSession): Promise<void> {
@@ -1775,6 +1828,7 @@ export class ProductionMobileRuntime {
     this.api = null;
     this.vault = null;
     this.bootstrap = null;
+    this.authorityBootstrapRefreshRequired = false;
     this.authorization = null;
     this.syncEngine = null;
     this.signer = null;

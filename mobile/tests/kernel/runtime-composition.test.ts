@@ -1111,10 +1111,20 @@ describe('production mobile runtime cold start', () => {
   });
 
   it.each([
-    { label: 'unchanged FULL', accountAccess: fullAccess, revision: ACCOUNT_REVISION_R1, writeAuthority: 'UNKNOWN' },
-    { label: 'READ_ONLY', accountAccess: readOnlyAccess, revision: ACCOUNT_REVISION_R2, writeAuthority: 'FROZEN' },
+    {
+      label: 'unchanged FULL', accountAccess: fullAccess, revision: ACCOUNT_REVISION_R1,
+      writeAuthority: 'UNKNOWN', disconnectBeforeRetry: false,
+    },
+    {
+      label: 'READ_ONLY', accountAccess: readOnlyAccess, revision: ACCOUNT_REVISION_R2,
+      writeAuthority: 'FROZEN', disconnectBeforeRetry: false,
+    },
+    {
+      label: 'READ_ONLY followed by connection loss', accountAccess: readOnlyAccess, revision: ACCOUNT_REVISION_R2,
+      writeAuthority: 'FROZEN', disconnectBeforeRetry: true,
+    },
   ])('recovers a retriable locked state when a same-session 401 refresh publishes $label during final hydration', async ({
-    accountAccess, revision, writeAuthority,
+    accountAccess, revision, writeAuthority, disconnectBeforeRetry,
   }) => {
     const slot = '10000000-0000-4000-8000-000000000001';
     const secrets = new Map([
@@ -1167,6 +1177,7 @@ describe('production mobile runtime cold start', () => {
     });
     let refreshCalls = 0;
     let authorityGate: ReturnType<RuntimeEvidenceDatabase['deferNextTransaction']> | null = null;
+    const secretStore = dependencies({ secrets }).dependencies.secretStore;
     const refresh = jest.fn(async () => {
       refreshCalls += 1;
       if (refreshCalls === 1) {
@@ -1183,7 +1194,7 @@ describe('production mobile runtime cold start', () => {
     });
     const runtime = new ProductionMobileRuntime({
       authGateway: { refresh } as never,
-      secretStore: dependencies({ secrets }).dependencies.secretStore,
+      secretStore,
       openVault,
       createApi: (session) => new MobileApiClient('https://api.neryth.test', session, fetcher as typeof fetch),
       platform: 'IOS',
@@ -1208,12 +1219,30 @@ describe('production mobile runtime cold start', () => {
     });
     expect(observedPhases).not.toContain('READY');
 
+    if (disconnectBeforeRetry) runtime.setOnline(false);
     const secondUnlock = runtime.unlock();
     await Promise.resolve();
     await Promise.resolve();
     expect(openVault).toHaveBeenCalledTimes(1);
     authorityGate!.release();
-    await expect(secondUnlock).resolves.toMatchObject({ databaseName: 'neryth-refresh-second.db' });
+    if (disconnectBeforeRetry) {
+      await expect(secondUnlock).rejects.toThrow('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
+      expect(openVault).toHaveBeenCalledTimes(1);
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'LOCKED_OFFLINE', online: false, accountAccess: readOnlyAccess,
+        accountAccessRevision: ACCOUNT_REVISION_R2, writeAuthority: 'FROZEN',
+        errorCode: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
+      });
+      expect(await loadActiveVaultSlot(secretStore)).toMatchObject({
+        slot,
+        offlineDeny: null,
+      });
+      expect(refresh).toHaveBeenCalledTimes(2);
+      runtime.setOnline(true);
+      await expect(runtime.unlock()).resolves.toMatchObject({ databaseName: 'neryth-refresh-second.db' });
+    } else {
+      await expect(secondUnlock).resolves.toMatchObject({ databaseName: 'neryth-refresh-second.db' });
+    }
     expect(lockSecond).not.toHaveBeenCalled();
     expect(runtime.getSnapshot()).toMatchObject({
       phase: 'READY', accountAccess, accountAccessRevision: revision,
