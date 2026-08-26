@@ -148,6 +148,8 @@ function context(role: UserRole = UserRole.TECHNICIAN): MobileAuthContext {
 function buildBatch(
     protocolVersion = 2,
     accountAccessRevision = 'b'.repeat(64),
+    leaseIssuedAt = NOW,
+    leaseExpiresAt = new Date(leaseIssuedAt.getTime() + 3_600_000),
 ): { batch: MobileSyncBatchRequest; publicKey: string; tokenService: ReturnType<typeof createMobileTokenService> } {
     const keys = crypto.generateKeyPairSync('ed25519');
     const publicKey = keys.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url');
@@ -162,8 +164,8 @@ function buildBatch(
         authzVersion: FINGERPRINT,
         protocolVersion,
         ...(protocolVersion === 2 ? { accountAccessRevision } : {}),
-        expiresAtSeconds: Math.floor(NOW.getTime() / 1_000) + 3_600,
-    }, Math.floor(NOW.getTime() / 1_000));
+        expiresAtSeconds: Math.floor(leaseExpiresAt.getTime() / 1_000),
+    }, Math.floor(leaseIssuedAt.getTime() / 1_000));
     const operation: Record<string, unknown> = {
         protocolVersion,
         schemaVersion: 1,
@@ -499,7 +501,13 @@ describe('mobile durable-sync batch acceptance', () => {
         expect((staleState.db as unknown as { mobileDevice: { findFirst: ReturnType<typeof vi.fn> } })
             .mobileDevice.findFirst).not.toHaveBeenCalled();
         expect(staleState.batchModel.findFirst).not.toHaveBeenCalled();
-        expect(staleState.audit).not.toHaveBeenCalled();
+        expect(staleState.audit).toHaveBeenCalledTimes(1);
+        expect(staleState.audit).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                eventCode: 'MOBILE_SYNC_SECURITY_REJECTED',
+                metadata: { reasonCode: 'LEASE_INVALID_OR_STALE' },
+            }),
+        }));
 
         const currentFixture = buildBatch(2, currentRevision);
         const currentState = database(currentFixture.publicKey);
@@ -529,6 +537,45 @@ describe('mobile durable-sync batch acceptance', () => {
         await expect(safeService.acceptBatch(context(), safeFixture.batch, { ipAddress: '127.0.0.1' }))
             .resolves.toMatchObject({ protocolVersion: 1, replayed: false });
 
+        for (const graphUpdatedAt of [NOW, new Date(NOW.getTime() + 500)]) {
+            const sameSecondPrincipal = livePrincipal(UserRole.TECHNICIAN);
+            sameSecondPrincipal.company.updatedAt = graphUpdatedAt;
+            const sameSecondFixture = buildBatch(1);
+            const sameSecondState = database(sameSecondFixture.publicKey);
+            vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(
+                authority('FULL', sameSecondPrincipal, new Date(NOW.getTime() + 2_000)),
+            );
+            const sameSecondService = createMobileSyncService({
+                tenantDb: () => sameSecondState.db,
+                tokenService: sameSecondFixture.tokenService,
+                cursorSecret: 'cursor-secret-at-least-32-characters',
+                now: () => NOW,
+            });
+            await expect(sameSecondService.acceptBatch(context(), sameSecondFixture.batch, { ipAddress: '127.0.0.1' }))
+                .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_LEASE_STALE' });
+            expect(sameSecondState.batchModel.findFirst).not.toHaveBeenCalled();
+            expect(sameSecondState.audit).toHaveBeenCalledTimes(1);
+        }
+
+        const subsecondPrincipal = livePrincipal(UserRole.TECHNICIAN);
+        subsecondPrincipal.company.updatedAt = new Date(NOW.getTime() + 500);
+        const nextSecondFixture = buildBatch(1, 'b'.repeat(64), new Date(NOW.getTime() + 1_000));
+        const nextSecondState = database(nextSecondFixture.publicKey);
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(
+            authority('FULL', subsecondPrincipal, new Date(NOW.getTime() + 2_000)),
+        );
+        const nextSecondService = createMobileSyncService({
+            tenantDb: () => nextSecondState.db,
+            tokenService: nextSecondFixture.tokenService,
+            cursorSecret: 'cursor-secret-at-least-32-characters',
+            now: () => NOW,
+        });
+        await expect(nextSecondService.acceptBatch(context(), nextSecondFixture.batch, { ipAddress: '127.0.0.1' }))
+            .resolves.toMatchObject({ protocolVersion: 1, replayed: false });
+        expect(nextSecondState.audit.mock.calls.filter(([input]) => (
+            (input as { data?: { eventCode?: string } }).data?.eventCode === 'MOBILE_SYNC_SECURITY_REJECTED'
+        ))).toHaveLength(0);
+
         const updatedPrincipal = livePrincipal(UserRole.TECHNICIAN);
         updatedPrincipal.company.updatedAt = new Date(NOW.getTime() + 1_000);
         const staleFixture = buildBatch(1);
@@ -545,7 +592,7 @@ describe('mobile durable-sync batch acceptance', () => {
         await expect(staleService.acceptBatch(context(), staleFixture.batch, { ipAddress: '127.0.0.1' }))
             .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_LEASE_STALE' });
         expect(staleState.batchModel.findFirst).not.toHaveBeenCalled();
-        expect(staleState.audit).not.toHaveBeenCalled();
+        expect(staleState.audit).toHaveBeenCalledTimes(1);
 
         const boundedPrincipal = livePrincipal(UserRole.TECHNICIAN);
         const fullBoundary = new Date(NOW.getTime() + 30 * 60 * 1_000);
@@ -565,7 +612,72 @@ describe('mobile durable-sync batch acceptance', () => {
         await expect(crossingService.acceptBatch(context(), crossingFixture.batch, { ipAddress: '127.0.0.1' }))
             .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_LEASE_STALE' });
         expect(crossingState.batchModel.findFirst).not.toHaveBeenCalled();
-        expect(crossingState.audit).not.toHaveBeenCalled();
+        expect(crossingState.audit).toHaveBeenCalledTimes(1);
+    });
+
+    it('commits one generic security audit for tampered, expired, and scope-invalid leases before state access', async () => {
+        const cases = [
+            (() => {
+                const fixture = buildBatch();
+                const parts = fixture.batch.offlineLeaseToken.split('.');
+                parts[2] = `${parts[2][0] === 'A' ? 'B' : 'A'}${parts[2].slice(1)}`;
+                return { fixture, batch: { ...fixture.batch, offlineLeaseToken: parts.join('.') }, code: 'MOBILE_LEASE_INVALID' };
+            })(),
+            (() => {
+                const fixture = buildBatch(
+                    2,
+                    'b'.repeat(64),
+                    new Date(NOW.getTime() - 7_200_000),
+                    new Date(NOW.getTime() - 3_600_000),
+                );
+                return { fixture, batch: fixture.batch, code: 'MOBILE_LEASE_INVALID' };
+            })(),
+            (() => {
+                const fixture = buildBatch();
+                const wrongScopeToken = fixture.tokenService.issueLeaseToken({
+                    companyId: ids.company,
+                    userId: ids.user,
+                    facilityId: '00000000-0000-4000-8000-000000000099',
+                    deviceId: ids.device,
+                    deviceSessionId: ids.session,
+                    leaseId: '00000000-0000-4000-8000-000000000010',
+                    authzVersion: FINGERPRINT,
+                    protocolVersion: 2,
+                    accountAccessRevision: 'b'.repeat(64),
+                    expiresAtSeconds: Math.floor(NOW.getTime() / 1_000) + 3_600,
+                }, Math.floor(NOW.getTime() / 1_000));
+                return {
+                    fixture,
+                    batch: { ...fixture.batch, offlineLeaseToken: wrongScopeToken },
+                    code: 'MOBILE_LEASE_STALE',
+                };
+            })(),
+        ];
+
+        for (const { fixture, batch, code } of cases) {
+            const state = database(fixture.publicKey);
+            const service = createMobileSyncService({
+                tenantDb: () => state.db,
+                tokenService: fixture.tokenService,
+                cursorSecret: 'cursor-secret-at-least-32-characters',
+                now: () => NOW,
+            });
+            await expect(service.acceptBatch(context(), batch, { ipAddress: '127.0.0.1' }))
+                .rejects.toMatchObject({ statusCode: 403, code });
+            expect(state.audit).toHaveBeenCalledTimes(1);
+            expect(state.audit).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    eventCode: 'MOBILE_SYNC_SECURITY_REJECTED',
+                    metadata: { reasonCode: 'LEASE_INVALID_OR_STALE' },
+                }),
+            }));
+            expect((state.db as unknown as { mobileDevice: { findFirst: ReturnType<typeof vi.fn> } })
+                .mobileDevice.findFirst).not.toHaveBeenCalled();
+            expect((state.db as unknown as { $queryRaw: ReturnType<typeof vi.fn> }).$queryRaw).not.toHaveBeenCalled();
+            expect(state.batchModel.findFirst).not.toHaveBeenCalled();
+            expect(state.batches).toHaveLength(0);
+            expect(state.operations).toHaveLength(0);
+        }
     });
 
     it('accepts and replays a signed protocol-v1 durable batch without upgrading its receipt version', async () => {
@@ -652,6 +764,7 @@ describe('mobile durable-sync batch acceptance', () => {
         await expect(service.acceptBatch(context(), { ...previous.batch, offlineLeaseToken: fixture.batch.offlineLeaseToken }, { ipAddress: 'x' }))
             .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_LEASE_STALE' });
         expect(state.batches).toHaveLength(0);
+        expect(state.audit).toHaveBeenCalledTimes(1);
     });
 });
 

@@ -351,6 +351,15 @@ export function createMobileAuthorizationService(dependencies: { tenantDb: (comp
         const expiresAt = lifecycleBoundary && lifecycleBoundary.getTime() < requestedExpiresAt.getTime()
             ? lifecycleBoundary
             : requestedExpiresAt;
+        const issuedAtSeconds = Math.floor(issuedAt.getTime() / 1_000);
+        const expiresAtSeconds = Math.floor(expiresAt.getTime() / 1_000);
+        if (expiresAtSeconds <= issuedAtSeconds) {
+            throw new MobileApiError(
+                403,
+                'MOBILE_OFFLINE_LEASE_UNAVAILABLE',
+                'No positive offline authorization window is available',
+            );
+        }
         const leaseId = crypto.randomUUID();
         const lease = OfflineAuthorizationLeaseSchema.parse({
             protocolVersion, schemaVersion: MOBILE_SCHEMA_VERSION, leaseId, companyId: live.principal.companyId,
@@ -360,8 +369,8 @@ export function createMobileAuthorizationService(dependencies: { tenantDb: (comp
         const leaseToken = mobileAuthService.tokenService.issueLeaseToken({
             companyId: live.principal.companyId, userId: live.principal.id, facilityId, deviceId: auth.device.id, deviceSessionId: auth.device.sessionId,
             leaseId, authzVersion: live.authzFingerprint, accountAccessRevision: authority.accountAccessRevision,
-            protocolVersion, expiresAtSeconds: Math.floor(expiresAt.getTime() / 1_000),
-        }, Math.floor(issuedAt.getTime() / 1_000));
+            protocolVersion, expiresAtSeconds,
+        }, issuedAtSeconds);
         await tx.activityLog.create({
             data: {
                 userId: live.principal.id, userNameSnapshot: live.principal.name, action: LogAction.CREATE, entityType: 'MobileOfflineLease', entityId: leaseId,

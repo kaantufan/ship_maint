@@ -270,7 +270,7 @@ function assertLeaseAccountLifecycle(
         return leaseStale();
     }
     const latestUpdate = latestLegacyLifecycleUpdate(authority);
-    if (claims.iat * 1_000 < latestUpdate.getTime()) return leaseStale();
+    if (claims.iat * 1_000 <= latestUpdate.getTime()) return leaseStale();
     const boundary = fullAccessBoundary(authority);
     if (boundary && claims.exp * 1_000 > boundary.getTime()) return leaseStale();
 }
@@ -525,11 +525,16 @@ export function createMobileSyncService(dependencies: {
                         batch.offlineLeaseToken,
                         Math.floor(authority.databaseNow.getTime() / 1_000),
                     );
-                } catch {
-                    return { error: new MobileApiError(403, 'MOBILE_LEASE_INVALID', 'Offline authorization lease is invalid or expired') };
+                    assertLeaseScope(lease, batch, currentAuth);
+                    assertLeaseAccountLifecycle(lease, authority);
+                } catch (error) {
+                    await writeSecurityAudit(tx, currentAuth, context, 'LEASE_INVALID_OR_STALE');
+                    return {
+                        error: error instanceof MobileApiError
+                            ? error
+                            : new MobileApiError(403, 'MOBILE_LEASE_INVALID', 'Offline authorization lease is invalid or expired'),
+                    };
                 }
-                assertLeaseScope(lease, batch, currentAuth);
-                assertLeaseAccountLifecycle(lease, authority);
                 const mismatch = assertionMismatch(batch, currentAuth);
                 if (mismatch) {
                     await writeSecurityAudit(tx, currentAuth, context, mismatch);

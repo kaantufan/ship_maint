@@ -409,6 +409,26 @@ describe('mobile authorization service hostile scope boundaries', () => {
         expect(db.activityLog.create).not.toHaveBeenCalled();
     });
 
+    it('returns the canonical unavailable error when a positive millisecond window floors to zero JWT seconds', async () => {
+        const boundary = new Date(DATABASE_NOW.getTime() + 500);
+        const principal = lifecyclePrincipal('TRIAL', boundary);
+        const db = database();
+        vi.mocked(assertMobileDomainMutationAllowed).mockResolvedValueOnce(
+            boundedAuthority('TRIAL', boundary),
+        );
+
+        await expect(createMobileAuthorizationService({ tenantDb: () => db as never }).issueLease(
+            auth(UserRole.TECHNICIAN, principal),
+            FACILITY_ID,
+            1,
+            { ipAddress: '127.0.0.1' },
+        )).rejects.toMatchObject({
+            statusCode: 403,
+            code: 'MOBILE_OFFLINE_LEASE_UNAVAILABLE',
+        });
+        expect(db.activityLog.create).not.toHaveBeenCalled();
+    });
+
     it('uses the locked principal role instead of stale request role and never issues a viewer lease', async () => {
         const db = database();
         const liveViewer = livePrincipal(UserRole.VIEWER);
