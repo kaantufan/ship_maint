@@ -38,6 +38,59 @@ function deterministicUuid(runNonce: string, label: string): string {
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+type MobileE2eTenantRole = 'PRIMARY' | 'DECOY';
+
+const PAID_ACCESS_START = '2026-01-01T00:00:00.000Z';
+const PAID_ACCESS_END = '2099-01-01T00:00:00.000Z';
+
+/**
+ * Canonical paid account graph for disposable mobile tests. Keeping this pure
+ * lets the contract suite prove that fixture data remains accepted by the
+ * production account-access classifier without touching PostgreSQL.
+ */
+export function buildMobileE2ePaidAccountFixture(
+    runNonce: string,
+    companyId: string,
+    tenantRole: MobileE2eTenantRole,
+) {
+    const startedAt = new Date(PAID_ACCESS_START);
+    const currentPeriodEnd = new Date(PAID_ACCESS_END);
+    const subscription = {
+        id: deterministicUuid(runNonce, tenantRole === 'PRIMARY' ? 'subscription' : 'decoy-subscription'),
+        companyId,
+        planCode: 'enterprise',
+        status: 'ACTIVE' as const,
+        source: 'ADMIN' as const,
+        provider: 'MANUAL' as const,
+        startedAt,
+        trialStartedAt: null,
+        trialEndsAt: null,
+        readOnlyEndsAt: null,
+        currentPeriodStart: startedAt,
+        currentPeriodEnd,
+        cancelAtPeriodEnd: false,
+        canceledAt: null,
+        endedAt: null,
+        version: 1,
+    };
+    return {
+        companyMirror: {
+            isActive: true,
+            status: 'active',
+            subscriptionStartDate: startedAt,
+            subscriptionEndDate: currentPeriodEnd,
+            trialEndsAt: null,
+            suspendedAt: null,
+        },
+        subscription,
+        receipt: {
+            subscriptionId: subscription.id,
+            status: subscription.status,
+            source: subscription.source,
+        },
+    };
+}
+
 function assertLoopbackDisposableDatabase(databaseUrl: string): void {
     const parsed = new URL(databaseUrl);
     const databaseName = decodeURIComponent(parsed.pathname.replace(/^\//, ''));
@@ -202,6 +255,8 @@ async function cleanup(config: FixtureEnvironment): Promise<void> {
         await tx.mobileDeletionRequest.deleteMany({ where: { companyId: { in: config.companyIds } } });
         await tx.mobilePushToken.deleteMany({ where: { companyId: { in: config.companyIds } } });
         await tx.mobileDevice.deleteMany({ where: { companyId: { in: config.companyIds } } });
+        await tx.selfServiceEnrollment.deleteMany({ where: { companyId: { in: config.companyIds } } });
+        await tx.subscription.deleteMany({ where: { companyId: { in: config.companyIds } } });
         await tx.company.deleteMany({ where: { id: { in: config.companyIds } } });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30_000 });
 }
@@ -240,7 +295,7 @@ async function proveForeignCompanyCleanupRejection(config: FixtureEnvironment): 
     return { rejected, ownedAfter, foreignAfter, changeEventsBefore, changeEventsAfter };
 }
 
-async function verifyZero(config: FixtureEnvironment): Promise<Record<string, number>> {
+async function verifyZero(_config: FixtureEnvironment): Promise<Record<string, number>> {
     const counts = {
         companies: await prisma.company.count(),
         users: await prisma.user.count(),
@@ -259,6 +314,10 @@ async function verifyZero(config: FixtureEnvironment): Promise<Record<string, nu
         snapshots: await prisma.mobileSyncSnapshot.count(),
         attachments: await prisma.mobileAttachmentUpload.count(),
         deletionRequests: await prisma.mobileDeletionRequest.count(),
+        subscriptions: await prisma.subscription.count(),
+        selfServiceEnrollments: await prisma.selfServiceEnrollment.count(),
+        subscriptionEvents: await prisma.subscriptionEvent.count(),
+        subscriptionUsageSnapshots: await prisma.subscriptionUsageSnapshot.count(),
     };
     if (Object.values(counts).some((count) => count !== 0)) {
         throw new Error(`Mobile E2E fixture cleanup left run-owned rows: ${JSON.stringify(counts)}`);
@@ -281,29 +340,35 @@ async function create(config: FixtureEnvironment) {
     ].map((label) => [label, deterministicUuid(config.runNonce, label)])) as Record<string, string>;
     const passwordHash = await bcrypt.hash(config.password, 12);
     const emailSuffix = config.runNonce.slice(0, 12);
-    await prisma.company.create({
-        data: {
-            id: config.companyId,
-            name: 'Neryth Mobile Disposable E2E',
-            subdomain: config.companyId,
-            status: 'trial',
-            plan: 'enterprise',
-            maxUsers: 6,
-            maxFacilities: 2,
-            features: { disposableMobileE2e: true, runNonce: config.runNonce, mobileE2eTenantRole: 'PRIMARY' },
-        },
-    });
-    await prisma.company.create({
-        data: {
-            id: config.decoyCompanyId,
-            name: 'Neryth Mobile Disposable Decoy',
-            subdomain: config.decoyCompanyId,
-            status: 'trial',
-            plan: 'enterprise',
-            maxUsers: 2,
-            maxFacilities: 1,
-            features: { disposableMobileE2e: true, runNonce: config.runNonce, mobileE2eTenantRole: 'DECOY' },
-        },
+    const primaryAccount = buildMobileE2ePaidAccountFixture(config.runNonce, config.companyId, 'PRIMARY');
+    const decoyAccount = buildMobileE2ePaidAccountFixture(config.runNonce, config.decoyCompanyId, 'DECOY');
+    await prisma.$transaction(async (tx) => {
+        await tx.company.create({
+            data: {
+                id: config.companyId,
+                name: 'Neryth Mobile Disposable E2E',
+                subdomain: config.companyId,
+                plan: 'enterprise',
+                maxUsers: 6,
+                maxFacilities: 2,
+                features: { disposableMobileE2e: true, runNonce: config.runNonce, mobileE2eTenantRole: 'PRIMARY' },
+                ...primaryAccount.companyMirror,
+            },
+        });
+        await tx.company.create({
+            data: {
+                id: config.decoyCompanyId,
+                name: 'Neryth Mobile Disposable Decoy',
+                subdomain: config.decoyCompanyId,
+                plan: 'enterprise',
+                maxUsers: 2,
+                maxFacilities: 1,
+                features: { disposableMobileE2e: true, runNonce: config.runNonce, mobileE2eTenantRole: 'DECOY' },
+                ...decoyAccount.companyMirror,
+            },
+        });
+        await tx.subscription.create({ data: primaryAccount.subscription });
+        await tx.subscription.create({ data: decoyAccount.subscription });
     });
     const facilityType = await prisma.facilityType.create({
         data: { id: ids.facilityType, companyId: config.companyId, name: 'Disposable vessel' },
@@ -535,6 +600,7 @@ async function create(config: FixtureEnvironment) {
         uploadHostname: config.uploadHostname,
         uploadOrigin: new URL(config.uploadOrigin).toString(),
         storageRoot: fs.realpathSync(config.storageRoot),
+        accountAccess: primaryAccount.receipt,
         fixture: {
             facilityId: facility.id,
             systemId: system.id,
@@ -754,6 +820,14 @@ async function main(): Promise<void> {
         return;
     }
     const config = validateMobileE2eFixtureEnvironment(process.env, mode || '');
+    if (mode === 'account-contract') {
+        process.stdout.write(`${JSON.stringify(buildMobileE2ePaidAccountFixture(
+            config.runNonce,
+            config.companyId,
+            'PRIMARY',
+        ))}\n`);
+        return;
+    }
     await assertFingerprint(config.expectedFingerprint);
     if (mode === 'create') process.stdout.write(`${JSON.stringify(await create(config))}\n`);
     else if (mode === 'cleanup') await cleanup(config);
@@ -762,7 +836,7 @@ async function main(): Promise<void> {
     else if (mode === 'verify-native') process.stdout.write(`${JSON.stringify(await verifyNativeConvergence(config))}\n`);
     else if (mode === 'prove-foreign-cleanup-rejection') {
         process.stdout.write(`${JSON.stringify(await proveForeignCompanyCleanupRejection(config))}\n`);
-    } else throw new Error('Usage: ts-node prisma/mobile-e2e-fixture.ts <fingerprint|create|cleanup|verify-zero|scope-state|verify-native|prove-foreign-cleanup-rejection>');
+    } else throw new Error('Usage: ts-node prisma/mobile-e2e-fixture.ts <fingerprint|account-contract|create|cleanup|verify-zero|scope-state|verify-native|prove-foreign-cleanup-rejection>');
 }
 
 if (require.main === module) {

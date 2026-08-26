@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
+import { classifyMobileAccountAccess } from '../services/mobileAccountAccessService';
 import {
     assertNativeChangeEventOperationIds,
     readNativeChangeEventsForRun,
@@ -38,15 +39,102 @@ function validEnvironment(): NodeJS.ProcessEnv {
     };
 }
 
-function execute(change: NodeJS.ProcessEnv) {
+function executeMode(mode: string, change: NodeJS.ProcessEnv = {}) {
     return spawnSync(
         process.execPath,
-        [path.resolve(__dirname, '../../node_modules/ts-node/dist/bin.js'), 'prisma/mobile-e2e-fixture.ts', 'create'],
+        [path.resolve(__dirname, '../../node_modules/ts-node/dist/bin.js'), 'prisma/mobile-e2e-fixture.ts', mode],
         { cwd: path.resolve(__dirname, '../..'), env: { ...validEnvironment(), ...change }, encoding: 'utf8', timeout: 30_000 },
     );
 }
 
+function execute(change: NodeJS.ProcessEnv) {
+    return executeMode('create', change);
+}
+
 describe('mobile E2E fixture environment contract', () => {
+    it('builds a deterministic paid account graph that the mobile authority classifies as FULL', () => {
+        const runNonce = 'a'.repeat(32);
+        const companyId = uuid(runNonce);
+        const firstRun = executeMode('account-contract');
+        const secondRun = executeMode('account-contract');
+
+        expect(firstRun.status).toBe(0);
+        expect(firstRun.stderr).toBe('');
+        expect(secondRun.stdout).toBe(firstRun.stdout);
+        const first = JSON.parse(firstRun.stdout) as {
+            companyMirror: Record<string, unknown>;
+            subscription: Record<string, unknown> & { id: string };
+            receipt: Record<string, unknown>;
+        };
+        expect(first.receipt).toEqual({
+            subscriptionId: first.subscription.id,
+            status: 'ACTIVE',
+            source: 'ADMIN',
+        });
+        expect(first.subscription).toMatchObject({
+            companyId,
+            status: 'ACTIVE',
+            source: 'ADMIN',
+            provider: 'MANUAL',
+            trialStartedAt: null,
+            trialEndsAt: null,
+            readOnlyEndsAt: null,
+            canceledAt: null,
+            endedAt: null,
+        });
+        const date = (value: unknown) => typeof value === 'string' ? new Date(value) : value;
+        expect(classifyMobileAccountAccess({
+            now: new Date('2026-08-26T00:00:00.000Z'),
+            subscription: {
+                ...first.subscription,
+                startedAt: date(first.subscription.startedAt),
+                trialStartedAt: date(first.subscription.trialStartedAt),
+                trialEndsAt: date(first.subscription.trialEndsAt),
+                readOnlyEndsAt: date(first.subscription.readOnlyEndsAt),
+                currentPeriodStart: date(first.subscription.currentPeriodStart),
+                currentPeriodEnd: date(first.subscription.currentPeriodEnd),
+                canceledAt: date(first.subscription.canceledAt),
+                endedAt: date(first.subscription.endedAt),
+            },
+            enrollment: null,
+            company: {
+                id: companyId,
+                ...first.companyMirror,
+                subscriptionStartDate: date(first.companyMirror.subscriptionStartDate),
+                subscriptionEndDate: date(first.companyMirror.subscriptionEndDate),
+                trialEndsAt: date(first.companyMirror.trialEndsAt),
+                suspendedAt: date(first.companyMirror.suspendedAt),
+                supportEmail: null,
+                supportUrl: null,
+            },
+            user: {
+                id: 'fixture-principal',
+                companyId,
+                status: 'APPROVED',
+                role: 'TECHNICIAN',
+                invitedById: null,
+                passwordHash: 'fixture-password-hash',
+                emailVerified: true,
+                createdAt: new Date('2026-08-01T00:00:00.000Z'),
+                isActive: true,
+                deletedAt: null,
+                mobileDeletionRequestedAt: null,
+            },
+        })).toMatchObject({ state: 'ACTIVE', mode: 'FULL' });
+    });
+
+    it('keeps the paid authority receipt nonsecret and removes subscriptions before companies', () => {
+        const source = fs.readFileSync(path.resolve(__dirname, '../../prisma/mobile-e2e-fixture.ts'), 'utf8');
+        const subscriptionCleanup = source.indexOf('tx.subscription.deleteMany');
+        const companyCleanup = source.indexOf('tx.company.deleteMany');
+
+        expect(subscriptionCleanup).toBeGreaterThan(-1);
+        expect(companyCleanup).toBeGreaterThan(subscriptionCleanup);
+        expect(source).toContain('subscriptions: await prisma.subscription.count()');
+        expect(source).toContain('accountAccess: primaryAccount.receipt');
+        expect(source).not.toContain('accountAccessRevision:');
+    });
+
     it.each([
         ['production', { NODE_ENV: 'production' }, 'sentinels'],
         ['sentinel', { ALLOW_AUDIT_FIXTURE: 'yes' }, 'sentinels'],
