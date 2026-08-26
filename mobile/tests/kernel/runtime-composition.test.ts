@@ -1024,6 +1024,43 @@ describe('production mobile runtime cold start', () => {
     expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', privacyStatus: null });
   });
 
+  it('preserves logout recovery when a stale privacy sign-in rejects after local closure fails', async () => {
+    let rejectLogin!: (reason: Error) => void;
+    let markLoginStarted!: () => void;
+    const loginStarted = new Promise<void>((resolve) => { markLoginStarted = resolve; });
+    const fixture = dependencies({ secrets: new Map() });
+    const runtime = new ProductionMobileRuntime({
+      ...fixture.dependencies,
+      authGateway: {
+        discoverWorkspace: async () => ({ workspaceToken: 'workspace-token', expiresInSeconds: 60, next: 'CHALLENGE' }),
+        challenge: async () => ({ challenge: 'challenge', challengeToken: 'challenge-token', expiresInSeconds: 60, integrityVerification: 'METADATA_ONLY' }),
+        login: jest.fn(() => {
+          markLoginStarted();
+          return new Promise((_resolve, reject) => { rejectLogin = reject; });
+        }),
+      } as never,
+    });
+
+    const signingIn = runtime.signIn({ workspace: 'acme', identifier: 'privacy@example.com', password: 'secret' });
+    await loginStarted;
+    const { lock } = armScopedLogoutRuntime(runtime);
+    lock.mockRejectedValueOnce(new Error('PRIVATE_LOCK_FAILURE'));
+    await runtime.logout();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'LOGOUT_RECOVERY_REQUIRED',
+      logout: { state: 'LOCAL_RECOVERY_REQUIRED' },
+    });
+
+    rejectLogin(new Error('PRIVATE_DELAYED_LOGIN_REJECTION'));
+    await signingIn;
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'LOGOUT_RECOVERY_REQUIRED',
+      logout: { state: 'LOCAL_RECOVERY_REQUIRED' },
+    });
+    expect(JSON.stringify(runtime.getSnapshot())).not.toContain('PRIVATE_DELAYED_LOGIN_REJECTION');
+  });
+
   it('expires a ready privacy session on its generation-bound timer without manual retry', async () => {
     jest.useFakeTimers();
     try {

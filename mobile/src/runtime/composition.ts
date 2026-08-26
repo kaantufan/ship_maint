@@ -1273,14 +1273,15 @@ export class ProductionMobileRuntime {
     }
     const signInAttempt = ++this.signInAttempt;
     let signInRuntimeGeneration = this.runtimeGeneration;
-    const signInAttemptIsCurrent = () => signInAttempt === this.signInAttempt
-      && signInRuntimeGeneration === this.runtimeGeneration
-      && !this.logoutFenced;
+    const signInAttemptOwnsLifecycle = () => signInAttempt === this.signInAttempt && !this.logoutFenced;
+    const signInAttemptIsCurrent = () => signInAttemptOwnsLifecycle()
+      && signInRuntimeGeneration === this.runtimeGeneration;
     if (this.terminalRefreshFlight) await this.terminalRefreshFlight;
     if (!signInAttemptIsCurrent()) return;
     try {
       await this.retryPendingVaultClosure();
     } catch (error) {
+      if (!signInAttemptOwnsLifecycle()) return;
       this.publish({ phase: 'SIGNED_OUT', writeAuthority: 'FROZEN', errorCode: errorCode(error) });
       return;
     }
@@ -1486,6 +1487,7 @@ export class ProductionMobileRuntime {
       });
     } catch (error) {
       enrollmentKey?.destroy();
+      if (!signInAttemptOwnsLifecycle()) return;
       const reportedError = error;
       if (nonSessionCleanupStarted) {
         this.publish({
