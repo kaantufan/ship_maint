@@ -306,6 +306,7 @@ function validateSourceCheckout({ sourceRoot, expectedSha, ownerUid, ownerGid, g
 function installBundle(options) {
   const destination = options.destination || TOOLCHAIN_ROOT;
   const parent = path.dirname(destination);
+  const authorityRoot = path.dirname(parent);
   const expectedUid = options.expectedUid;
   const publicationUid = options.publicationUid ?? 0;
   const publicationGid = options.publicationGid ?? 0;
@@ -321,6 +322,12 @@ function installBundle(options) {
     expectedUid, finalRoot: destination, otool: options.otool,
     probeVersions: options.probeVersions, verifyCodeSignatures: options.verifyCodeSignatures,
   });
+  assertDirectory(authorityRoot, {
+    expectedUid: publicationUid,
+    allowedModes: [0o700, 0o755],
+  });
+  setDirectoryAuthority(authorityRoot, publicationUid, publicationGid, 0o755);
+  fsyncDirectory(path.dirname(authorityRoot));
   if (fs.existsSync(destination)) {
     const installedBinding = readSingleLinkFile(path.join(destination, AUTHORITY_NAME), {
       expectedMode: 0o444, expectedUid: publicationUid, maxBytes: 512 * 1024,

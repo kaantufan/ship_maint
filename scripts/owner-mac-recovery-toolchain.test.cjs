@@ -205,7 +205,7 @@ test('re-owns every copied runtime artifact and manifest to the publication auth
     } finally {
       fs.fchownSync = originalFchownSync;
     }
-    assert.equal(ownershipCalls.length, authority.runtime.length + 5);
+    assert.equal(ownershipCalls.length, authority.runtime.length + 6);
     assert.deepEqual(new Set(ownershipCalls.map(({ gid, uid }) => `${uid}:${gid}`)),
       new Set([`${ownerUid}:${ownerGid}`]));
   });
@@ -232,7 +232,8 @@ test('publishes a traversable authority tree under the restrictive installer uma
     } finally {
       process.umask(previousUmask);
     }
-    for (const directoryPath of [path.dirname(destination), destination,
+    for (const directoryPath of [path.dirname(path.dirname(destination)),
+      path.dirname(destination), destination,
       path.join(destination, 'bin'), path.join(destination, 'lib')]) {
       assert.equal(fs.statSync(directoryPath).mode & 0o777, 0o755, directoryPath);
     }
@@ -251,7 +252,8 @@ test('fails closed when the root publication lock is already held', () => {
     makeBundle(bundle, destination);
     fs.writeFileSync(path.join(parent, '.v1.install.lock'), 'held\n', { mode: 0o600 });
     assert.throws(() => toolchain.installBundle({
-      bundleRoot: bundle, destination, expectedUid: ownerUid, publicationUid: ownerUid,
+      bundleRoot: bundle, destination, expectedUid: ownerUid,
+      publicationGid: ownerGid, publicationUid: ownerUid,
       otool: systemOnlyOtool, probeVersions: false, verifyCodeSignatures: false,
     }), /install lock is unavailable/);
     assert.equal(fs.existsSync(destination), false);
