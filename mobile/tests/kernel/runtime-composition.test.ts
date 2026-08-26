@@ -205,10 +205,35 @@ type RuntimeTestSecretStore = {
   remove(key: string): Promise<void>;
 };
 
+type RuntimeTestLogoutIntentFence = {
+  begin(): Promise<{ version: 1; nonce: string }>;
+  read(): Promise<{ version: 1; nonce: string } | null>;
+  clear(receipt: { version: 1; nonce: string }): Promise<void>;
+};
+
+function logoutIntentFenceFixture(): RuntimeTestLogoutIntentFence & {
+  begin: jest.Mock;
+  read: jest.Mock;
+  clear: jest.Mock;
+} {
+  let pending: { version: 1; nonce: string } | null = null;
+  const begin = jest.fn(async () => {
+    pending ??= { version: 1 as const, nonce: '20000000-0000-4000-8000-000000000002' };
+    return pending;
+  });
+  const read = jest.fn(async () => pending);
+  const clear = jest.fn(async (receipt: { version: 1; nonce: string }) => {
+    if (!pending || pending.nonce !== receipt.nonce) throw new Error('LOGOUT_INTENT_NONCE_MISMATCH');
+    pending = null;
+  });
+  return { begin, read, clear };
+}
+
 function dependencies(input: {
   secrets?: Map<string, string>;
   refresh?: () => Promise<unknown>;
   secretStore?: RuntimeTestSecretStore;
+  logoutIntentFence?: RuntimeTestLogoutIntentFence;
 }) {
   const secrets = input.secrets ?? new Map([[ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old']]);
   const writes: { key: string; value: string }[] = [];
@@ -226,6 +251,7 @@ function dependencies(input: {
     dependencies: {
       authGateway: { refresh } as never,
       secretStore,
+      logoutIntentFence: input.logoutIntentFence ?? logoutIntentFenceFixture(),
       openVault: jest.fn(),
       createApi: () => ({
         me: async () => me,
@@ -1374,7 +1400,8 @@ describe('production mobile runtime cold start', () => {
     });
     let refreshCalls = 0;
     let authorityGate: ReturnType<RuntimeEvidenceDatabase['deferNextTransaction']> | null = null;
-    const secretStore = dependencies({ secrets }).dependencies.secretStore;
+    const runtimeDependencies = dependencies({ secrets }).dependencies;
+    const secretStore = runtimeDependencies.secretStore;
     const refresh = jest.fn(async () => {
       refreshCalls += 1;
       if (refreshCalls === 1) {
@@ -1392,6 +1419,7 @@ describe('production mobile runtime cold start', () => {
     const runtime = new ProductionMobileRuntime({
       authGateway: { refresh } as never,
       secretStore,
+      logoutIntentFence: runtimeDependencies.logoutIntentFence,
       openVault,
       createApi: (session) => new MobileApiClient('https://api.neryth.test', session, fetcher as typeof fetch),
       platform: 'IOS',
@@ -1521,7 +1549,7 @@ describe('production mobile runtime cold start', () => {
     const relaunched = new ProductionMobileRuntime(fixture.dependencies);
     await relaunched.start();
     expect(relaunched.getSnapshot()).toMatchObject({
-      phase: 'REAUTHENTICATION_REQUIRED',
+      phase: 'LOGOUT_RECOVERY_REQUIRED',
       principal: null,
       writeAuthority: 'FROZEN',
     });
@@ -1703,7 +1731,7 @@ describe('production mobile runtime cold start', () => {
     expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
     const relaunched = new ProductionMobileRuntime(fixture.dependencies);
     await relaunched.start();
-    expect(relaunched.getSnapshot().phase).toBe('REAUTHENTICATION_REQUIRED');
+    expect(relaunched.getSnapshot().phase).toBe('LOGOUT_RECOVERY_REQUIRED');
 
     await runtime.retryLogoutRecovery();
     expect(serverLogout).toHaveBeenCalledTimes(2);
@@ -1784,7 +1812,7 @@ describe('production mobile runtime cold start', () => {
     expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
     const relaunched = new ProductionMobileRuntime(fixture.dependencies);
     await relaunched.start();
-    expect(relaunched.getSnapshot().phase).toBe('SIGNED_OUT');
+    expect(relaunched.getSnapshot().phase).toBe('LOGOUT_RECOVERY_REQUIRED');
     expect(refresh).not.toHaveBeenCalled();
     expect(JSON.stringify(runtime.getSnapshot())).not.toContain('PRIVATE_MARKER_WRITE_FAILURE');
   });
@@ -1828,7 +1856,7 @@ describe('production mobile runtime cold start', () => {
     expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(true);
     const relaunched = new ProductionMobileRuntime(fixture.dependencies);
     await relaunched.start();
-    expect(relaunched.getSnapshot().phase).toBe('REAUTHENTICATION_REQUIRED');
+    expect(relaunched.getSnapshot().phase).toBe('LOGOUT_RECOVERY_REQUIRED');
     expect(refresh).not.toHaveBeenCalled();
 
     failRefreshRemoval = false;
@@ -1878,6 +1906,236 @@ describe('production mobile runtime cold start', () => {
     expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
     expect(await loadActiveVaultSlot(secretStore)).toMatchObject({ slot: null });
     expect(JSON.stringify(runtime.getSnapshot())).not.toMatch(/PRIVATE_MARKER_FAILURE|PRIVATE_REMOVE_FAILURE/);
+  });
+
+  it('checks an independent durable logout intent before any credential read after every SecureStore barrier rejects', async () => {
+    const locatorKey = 'neryth.active-vault-slot.v1';
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [locatorKey, JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+    ]);
+    let failBarriers = true;
+    const credentialReads: string[] = [];
+    const secretStore: RuntimeTestSecretStore = {
+      get: async (key) => {
+        credentialReads.push(key);
+        return secrets.get(key) ?? null;
+      },
+      set: async (key, value) => {
+        if (failBarriers && key === locatorKey) throw new Error('PRIVATE_MARKER_FAILURE');
+        secrets.set(key, value);
+      },
+      remove: async (key) => {
+        if (failBarriers && (key === locatorKey || key === ACTIVE_REFRESH_TOKEN_KEY)) {
+          throw new Error('PRIVATE_REMOVE_FAILURE');
+        }
+        secrets.delete(key);
+      },
+    };
+    const refresh = jest.fn(async () => ({
+      accessToken: 'revived-access', refreshToken: 'revived-refresh', tokenType: 'Bearer', expiresInSeconds: 900,
+      accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const nativeFence = logoutIntentFenceFixture();
+    const firstFixture = dependencies({ secretStore, refresh });
+    const first = new ProductionMobileRuntime({
+      ...firstFixture.dependencies,
+      logoutIntentFence: nativeFence,
+    } as never);
+    armScopedLogoutRuntime(first);
+
+    await first.logout();
+
+    expect(nativeFence.begin).toHaveBeenCalledTimes(1);
+    expect(first.getSnapshot().phase).toBe('SIGNING_OUT');
+    expect(secrets.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-old');
+    credentialReads.length = 0;
+
+    const relaunched = new ProductionMobileRuntime({
+      ...dependencies({ secretStore, refresh }).dependencies,
+      logoutIntentFence: nativeFence,
+    } as never);
+    await relaunched.start();
+
+    expect(nativeFence.read).toHaveBeenCalled();
+    expect(credentialReads).toEqual([]);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(relaunched.getSnapshot()).toMatchObject({
+      phase: 'LOGOUT_RECOVERY_REQUIRED',
+      logout: { state: 'LOCAL_RECOVERY_REQUIRED' },
+    });
+
+    failBarriers = false;
+    await relaunched.retryLogoutRecovery();
+
+    expect(nativeFence.clear).toHaveBeenCalledTimes(1);
+    expect(relaunched.getSnapshot().phase).toBe('SIGNED_OUT');
+    expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+    const third = new ProductionMobileRuntime({
+      ...dependencies({ secretStore, refresh }).dependencies,
+      logoutIntentFence: nativeFence,
+    } as never);
+    await third.start();
+    expect(third.getSnapshot().phase).toBe('REAUTHENTICATION_REQUIRED');
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('fails closed without credential reads when the native logout intent is unreadable or corrupt', async () => {
+    const credentialReads: string[] = [];
+    const secretStore: RuntimeTestSecretStore = {
+      get: async (key) => {
+        credentialReads.push(key);
+        return key === ACTIVE_REFRESH_TOKEN_KEY ? 'refresh-old' : null;
+      },
+      set: async () => undefined,
+      remove: async () => undefined,
+    };
+    const refresh = jest.fn(async () => ({
+      accessToken: 'revived-access', refreshToken: 'revived-refresh', tokenType: 'Bearer', expiresInSeconds: 900,
+      accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const nativeFence: RuntimeTestLogoutIntentFence = {
+      begin: async () => ({ version: 1, nonce: '20000000-0000-4000-8000-000000000002' }),
+      read: async () => { throw new Error('PRIVATE_CORRUPT_NATIVE_STATE'); },
+      clear: async () => undefined,
+    };
+    const runtime = new ProductionMobileRuntime({
+      ...dependencies({ secretStore, refresh }).dependencies,
+      logoutIntentFence: nativeFence,
+    });
+
+    await runtime.start();
+
+    expect(credentialReads).toEqual([]);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'LOGOUT_RECOVERY_REQUIRED',
+      logout: { state: 'LOCAL_RECOVERY_REQUIRED' },
+    });
+    expect(JSON.stringify(runtime.getSnapshot())).not.toContain('PRIVATE_CORRUPT_NATIVE_STATE');
+  });
+
+  it('commits the native intent before server revoke or any local logout closure step', async () => {
+    let releaseBegin!: () => void;
+    const beginGate = new Promise<void>((resolve) => { releaseBegin = resolve; });
+    const nativeFence = logoutIntentFenceFixture();
+    const commitBegin = nativeFence.begin.getMockImplementation()!;
+    nativeFence.begin.mockImplementationOnce(async () => {
+      await beginGate;
+      return commitBegin();
+    });
+    const runtime = new ProductionMobileRuntime({
+      ...dependencies({ logoutIntentFence: nativeFence }).dependencies,
+      logoutIntentFence: nativeFence,
+    });
+    const { clearQueryScope, database, lock, serverLogout } = armScopedLogoutRuntime(runtime);
+
+    const logout = runtime.logout();
+    await Promise.resolve();
+
+    expect(nativeFence.begin).toHaveBeenCalledTimes(1);
+    expect(serverLogout).not.toHaveBeenCalled();
+    expect(database.runs).toEqual([]);
+    expect(clearQueryScope).not.toHaveBeenCalled();
+    expect(lock).not.toHaveBeenCalled();
+
+    releaseBegin();
+    await logout;
+
+    expect(serverLogout).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot().phase).toBe('SIGNED_OUT');
+  });
+
+  it('keeps native begin failure retry-owned without touching credentials or logout effects', async () => {
+    const nativeFence = logoutIntentFenceFixture();
+    nativeFence.begin.mockRejectedValueOnce(new Error('PRIVATE_NATIVE_BEGIN_FAILURE'));
+    const secretStore: RuntimeTestSecretStore = {
+      get: jest.fn(async () => null),
+      set: jest.fn(async () => undefined),
+      remove: jest.fn(async () => undefined),
+    };
+    const runtime = new ProductionMobileRuntime({
+      ...dependencies({ secretStore, logoutIntentFence: nativeFence }).dependencies,
+      logoutIntentFence: nativeFence,
+    });
+    const { clearQueryScope, lock, serverLogout } = armScopedLogoutRuntime(runtime);
+
+    await runtime.logout();
+
+    expect(secretStore.get).not.toHaveBeenCalled();
+    expect(secretStore.set).not.toHaveBeenCalled();
+    expect(secretStore.remove).not.toHaveBeenCalled();
+    expect(serverLogout).not.toHaveBeenCalled();
+    expect(clearQueryScope).not.toHaveBeenCalled();
+    expect(lock).not.toHaveBeenCalled();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'SIGNING_OUT',
+      logout: { state: 'LOCAL_RECOVERY_REQUIRED' },
+    });
+    expect(JSON.stringify(runtime.getSnapshot())).not.toContain('PRIVATE_NATIVE_BEGIN_FAILURE');
+
+    await runtime.retryLogoutRecovery();
+
+    expect(nativeFence.begin).toHaveBeenCalledTimes(2);
+    expect(serverLogout).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot().phase).toBe('SIGNED_OUT');
+  });
+
+  it('keeps cold start bounded behind the native intent while both SecureStore barriers remain hung', async () => {
+    jest.useFakeTimers();
+    try {
+      const locatorKey = 'neryth.active-vault-slot.v1';
+      const slot = '10000000-0000-4000-8000-000000000001';
+      const secrets = new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        [locatorKey, JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
+      ]);
+      const never = new Promise<void>(() => undefined);
+      const credentialReads: string[] = [];
+      const secretStore: RuntimeTestSecretStore = {
+        get: async (key) => {
+          credentialReads.push(key);
+          return secrets.get(key) ?? null;
+        },
+        set: async (key) => {
+          if (key === locatorKey) await never;
+        },
+        remove: async (key) => {
+          if (key === locatorKey || key === ACTIVE_REFRESH_TOKEN_KEY) await never;
+        },
+      };
+      const refresh = jest.fn(async () => ({
+        accessToken: 'revived-access', refreshToken: 'revived-refresh', tokenType: 'Bearer', expiresInSeconds: 900,
+        accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+      }));
+      const nativeFence = logoutIntentFenceFixture();
+      const first = new ProductionMobileRuntime({
+        ...dependencies({ secretStore, refresh }).dependencies,
+        logoutIntentFence: nativeFence,
+        logoutQuiescenceTimeoutMs: 1_000,
+      } as never);
+      armScopedLogoutRuntime(first);
+
+      const logout = first.logout();
+      await jest.advanceTimersByTimeAsync(1_000);
+      await logout;
+      expect(first.getSnapshot().phase).toBe('SIGNING_OUT');
+      credentialReads.length = 0;
+
+      const relaunched = new ProductionMobileRuntime({
+        ...dependencies({ secretStore, refresh }).dependencies,
+        logoutIntentFence: nativeFence,
+        logoutQuiescenceTimeoutMs: 1_000,
+      } as never);
+      await relaunched.start();
+
+      expect(credentialReads).toEqual([]);
+      expect(refresh).not.toHaveBeenCalled();
+      expect(relaunched.getSnapshot().phase).toBe('LOGOUT_RECOVERY_REQUIRED');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('bounds hung durable barriers and keeps an explicit retry surface', async () => {
@@ -3318,6 +3576,7 @@ describe('production mobile runtime cold start', () => {
       expect(drainReady).toHaveBeenCalledTimes(1);
 
       const logout = runtime.logout();
+      await jest.advanceTimersByTimeAsync(0);
       expect(serverLogout).toHaveBeenCalledTimes(1);
       await jest.advanceTimersByTimeAsync(999);
       expect(lock).not.toHaveBeenCalled();
@@ -3336,7 +3595,7 @@ describe('production mobile runtime cold start', () => {
       expect(secrets.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
       const relaunched = new ProductionMobileRuntime(fixture.dependencies);
       await relaunched.start();
-      expect(relaunched.getSnapshot().phase).toBe('REAUTHENTICATION_REQUIRED');
+      expect(relaunched.getSnapshot().phase).toBe('LOGOUT_RECOVERY_REQUIRED');
 
       resolveDrain([]);
       await Promise.resolve();

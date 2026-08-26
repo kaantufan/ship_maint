@@ -50,6 +50,11 @@ import {
   BiometricVaultController,
   type BiometricPromptCopy,
 } from '@/security/biometricVault';
+import {
+  nativeLogoutIntentFence,
+  type LogoutIntentFence,
+  type LogoutIntentReceipt,
+} from '@/security/logoutIntentFence';
 import type { EvidenceKeyStore } from '@/evidence/types';
 import type { CameraCapturedPicture } from 'expo-camera';
 import {
@@ -136,6 +141,7 @@ export type SignInInput = { workspace: string; identifier: string; password: str
 export type MobileRuntimeDependencies = {
   authGateway: MobilePublicAuthGateway | null;
   secretStore?: SecureSecretStore;
+  logoutIntentFence: LogoutIntentFence;
   openVault(input: {
     slot: string;
     expectedScope?: { companyId: string; principalId: string };
@@ -320,6 +326,9 @@ export class ProductionMobileRuntime {
   private logoutOfflineDenyAttempt: Promise<boolean> | null = null;
   private logoutRefreshSecretRemoved = false;
   private logoutRefreshSecretAttempt: Promise<boolean> | null = null;
+  private logoutIntentReceipt: LogoutIntentReceipt | null = null;
+  private logoutIntentGeneration: number | null = null;
+  private logoutIntentAttempt: Promise<boolean> | null = null;
   private offlineDenyLatched = false;
   private refreshTerminalLatched = false;
   private terminalRefreshFlight: Promise<void> | null = null;
@@ -551,6 +560,70 @@ export class ProductionMobileRuntime {
         : this.boundedLogoutBarrier(this.logoutRefreshSecretAttempt ?? Promise.resolve(false)),
     ]);
     return this.logoutOfflineDenyCommitted && this.logoutRefreshSecretRemoved;
+  }
+
+  private async ensureLogoutIntentFence(): Promise<boolean> {
+    const generation = this.runtimeGeneration;
+    if (this.logoutIntentReceipt && this.logoutIntentGeneration === generation && this.logoutFenced) {
+      return true;
+    }
+    if (!this.logoutIntentAttempt) {
+      const operation = this.dependencies.logoutIntentFence.begin().then((receipt) => {
+        if (generation !== this.runtimeGeneration || !this.logoutFenced) return false;
+        this.logoutIntentReceipt = receipt;
+        this.logoutIntentGeneration = generation;
+        return true;
+      }).catch(() => false);
+      let tracked!: Promise<boolean>;
+      tracked = operation.finally(() => {
+        if (this.logoutIntentAttempt === tracked) this.logoutIntentAttempt = null;
+      });
+      this.logoutIntentAttempt = tracked;
+    }
+    await this.boundedLogoutBarrier(this.logoutIntentAttempt);
+    return Boolean(this.logoutIntentReceipt
+      && this.logoutIntentGeneration === generation
+      && generation === this.runtimeGeneration
+      && this.logoutFenced);
+  }
+
+  private enterColdStartLogoutRecovery(receipt: LogoutIntentReceipt | null): void {
+    this.logoutFenced = true;
+    const generation = ++this.runtimeGeneration;
+    this.passwordAuthentication = null;
+    this.biometricVault?.clearBinding();
+    this.logoutIntentReceipt = receipt;
+    this.logoutIntentGeneration = receipt ? generation : null;
+    this.logoutOfflineDenyCommitted = false;
+    this.logoutRefreshSecretRemoved = false;
+    this.offlineDenyLatched = true;
+    this.passwordSessionMayClearOfflineDeny = false;
+    this.pendingDurableLogoutContinuation = () => this.finishLocalLogout();
+    this.publish({
+      ...INITIAL_SNAPSHOT,
+      phase: 'LOGOUT_RECOVERY_REQUIRED',
+      online: this.snapshot.online,
+      writeAuthority: 'FROZEN',
+      logout: logoutPresentation('LOCAL_RECOVERY_REQUIRED', ['SESSION_SECRET'], null),
+      errorCode: 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
+    });
+  }
+
+  private async clearLogoutIntentFence(): Promise<boolean> {
+    const receipt = this.logoutIntentReceipt;
+    const generation = this.logoutIntentGeneration;
+    if (!receipt || generation === null || generation !== this.runtimeGeneration || !this.logoutFenced) {
+      return false;
+    }
+    try {
+      await this.dependencies.logoutIntentFence.clear(receipt);
+    } catch {
+      return false;
+    }
+    if (generation !== this.runtimeGeneration || !this.logoutFenced) return false;
+    this.logoutIntentReceipt = null;
+    this.logoutIntentGeneration = null;
+    return true;
   }
 
   private async publishLogoutRecovery(
@@ -819,6 +892,18 @@ export class ProductionMobileRuntime {
   private async executeStart(): Promise<void> {
     if (this.refreshTerminalLatched) {
       await this.terminalRefreshFlight;
+      return;
+    }
+    try {
+      const pendingLogout = await this.dependencies.logoutIntentFence.read();
+      if (pendingLogout) {
+        this.enterColdStartLogoutRecovery(pendingLogout);
+        return;
+      }
+    } catch {
+      // An unreadable or corrupt native fence is ambiguous. Do not inspect
+      // SecureStore until a retry atomically replaces it with a valid intent.
+      this.enterColdStartLogoutRecovery(null);
       return;
     }
     if (!this.dependencies.authGateway) {
@@ -2227,7 +2312,9 @@ export class ProductionMobileRuntime {
     this.biometricVault?.clearBinding();
     this.logoutOfflineDenyCommitted = false;
     this.logoutRefreshSecretRemoved = false;
-    const vaultAtIntent = this.vault;
+    this.logoutIntentReceipt = null;
+    this.logoutIntentGeneration = null;
+    this.logoutIntentAttempt = null;
     this.unbindAuthoritySession();
     this.privacyStatusToken = null;
     this.stopSyncProgress();
@@ -2239,7 +2326,6 @@ export class ProductionMobileRuntime {
       writeAuthority: 'FROZEN',
       logout: logoutPresentation('IN_PROGRESS', [], null),
     });
-    void this.ensureLogoutDurableFence(vaultAtIntent);
   }
 
   private async settleLogoutFlights(): Promise<void> {
@@ -2302,6 +2388,11 @@ export class ProductionMobileRuntime {
     const bootstrapAtIntent = this.bootstrap;
     const signerAtIntent = this.signer;
     const queryScopeCleanerAtIntent = this.queryScopeCleaner;
+    if (!await this.ensureLogoutIntentFence()) {
+      this.pendingDurableLogoutContinuation = () => this.executeLogout();
+      this.publishLogoutDurableFenceRecovery();
+      return;
+    }
     let serverLogoutFlight: Promise<unknown> | null = null;
     if (apiAtIntent) {
       try { serverLogoutFlight = Promise.resolve(apiAtIntent.logout()); } catch (error) {
@@ -2596,7 +2687,7 @@ export class ProductionMobileRuntime {
       });
       return;
     }
-    this.finishLocalLogout();
+    await this.finishLocalLogout();
   }
 
   private async applyLogoutResult(result: MobileLogoutResult): Promise<void> {
@@ -2639,10 +2730,15 @@ export class ProductionMobileRuntime {
       });
       return;
     }
-    this.finishLocalLogout();
+    await this.finishLocalLogout();
   }
 
-  private finishLocalLogout(): void {
+  private async finishLocalLogout(): Promise<void> {
+    if (!await this.clearLogoutIntentFence()) {
+      this.pendingDurableLogoutContinuation = () => this.finishLocalLogout();
+      this.publishLogoutDurableFenceRecovery();
+      return;
+    }
     this.logoutRecoveryHandle = null;
     this.pendingDurableLogoutContinuation = null;
     this.pendingLogoutClosure = null;
@@ -2650,6 +2746,7 @@ export class ProductionMobileRuntime {
     this.sparsePreservationRequired = false;
     this.sparsePendingPreserved = null;
     this.sparseServerStatus = null;
+    this.logoutIntentAttempt = null;
     this.logoutFenced = false;
     this.publish({
       ...INITIAL_SNAPSHOT,
@@ -2685,6 +2782,10 @@ export class ProductionMobileRuntime {
       ),
       errorCode: null,
     });
+    if (!await this.ensureLogoutIntentFence()) {
+      this.publishLogoutDurableFenceRecovery();
+      return;
+    }
     if (!await this.ensureLogoutDurableFence()) {
       this.publishLogoutDurableFenceRecovery();
       return;
@@ -2794,6 +2895,7 @@ export function createProductionMobileRuntime(input: {
   const biometricVault = new BiometricVaultController(input.secretStore ?? expoSecureSecretStore);
   return new ProductionMobileRuntime({
     authGateway: gateway,
+    logoutIntentFence: nativeLogoutIntentFence,
     openVault: (vaultInput) => input.openVault({ ...vaultInput, secretStore: biometricVault }),
     biometricVault,
     createApi: (session) => new MobileApiClient(input.apiOrigin!, session, input.fetcher),
