@@ -159,6 +159,78 @@ describe('mobile API schema boundary', () => {
     }
   });
 
+  it('rejects a coherent protocol-v1 me graph on the current public boundary', async () => {
+    const meV2 = {
+      ...value,
+      principal: { ...value.principal, protocolVersion: 1 },
+      facilities: [{
+        ...value.facilities[0]!,
+        manifest: { ...value.facilities[0]!.manifest, protocolVersion: 1 },
+      }],
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_ACCESS_REVISION,
+    };
+    const gateway = new MobilePublicAuthGateway(
+      'https://api.neryth.test',
+      jest.fn(async () => mobileResponse(meV2)) as typeof fetch,
+    );
+
+    await expect(gateway.me('access')).rejects.toBeInstanceOf(MobileProtocolError);
+  });
+
+  it('rejects a coherent future-protocol me graph on the current public boundary', async () => {
+    const meV2 = {
+      ...value,
+      principal: { ...value.principal, protocolVersion: 999 },
+      facilities: [{
+        ...value.facilities[0]!,
+        manifest: { ...value.facilities[0]!.manifest, protocolVersion: 999 },
+      }],
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_ACCESS_REVISION,
+    };
+    const gateway = new MobilePublicAuthGateway(
+      'https://api.neryth.test',
+      jest.fn(async () => mobileResponse(meV2)) as typeof fetch,
+    );
+
+    await expect(gateway.me('access')).rejects.toBeInstanceOf(MobileProtocolError);
+  });
+
+  it('rejects a coherent future-schema bootstrap graph on the current public boundary', async () => {
+    const lease = {
+      protocolVersion: 2, schemaVersion: 999,
+      leaseId: '00000000-0000-4000-8000-000000000004',
+      deviceId: '00000000-0000-4000-8000-000000000005',
+      companyId: ids.companyId, principalId: ids.principalId, facilityId: ids.facilityId,
+      authzVersion: 7, issuedAt: '2026-08-05T00:00:00.000Z', expiresAt: '2026-08-12T00:00:00.000Z',
+      allowedOperationTypes: ['WORK_ORDER_START'],
+    };
+    const bootstrapV2 = {
+      ...value,
+      principal: { ...value.principal, schemaVersion: 999 },
+      facilities: [{
+        ...value.facilities[0]!,
+        manifest: { ...value.facilities[0]!.manifest, schemaVersion: 999 },
+      }],
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_ACCESS_REVISION,
+      leases: [{
+        lease,
+        leaseToken: 'signed-lease',
+        authorizationRevision: value.authorizationRevision,
+        accountAccess: fullAccess,
+        accountAccessRevision: ACCOUNT_ACCESS_REVISION,
+      }],
+    };
+    const gateway = new MobilePublicAuthGateway(
+      'https://api.neryth.test',
+      jest.fn(async () => mobileResponse(bootstrapV2)) as typeof fetch,
+    );
+
+    await expect(gateway.bootstrap('access')).rejects.toBeInstanceOf(MobileProtocolError);
+  });
+
   it('rejects missing v2 authority fields instead of falling back to legacy session parsers', async () => {
     const legacyLogin = {
       accessToken: 'access', refreshToken: 'refresh', tokenType: 'Bearer', expiresInSeconds: 900,

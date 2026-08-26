@@ -84,6 +84,11 @@ export class MemoryAccessSession {
     return scopedSecretName('REFRESH_TOKEN', this.scope.companyId, this.scope.principalId);
   }
 
+  private assertRefreshAllowed(generation: number): void {
+    if (this.state === 'SIGN_IN_REQUIRED') throw new Error('REAUTHENTICATION_REQUIRED');
+    if (generation !== this.generation) throw new Error('SESSION_GENERATION_CHANGED');
+  }
+
   async publishLogin(tokens: MobileSessionLoginResponse): Promise<void> {
     let parsed: MobileSessionLoginResponse;
     try {
@@ -109,11 +114,14 @@ export class MemoryAccessSession {
   }
 
   async refresh(): Promise<string> {
+    if (this.state === 'SIGN_IN_REQUIRED') throw new Error('REAUTHENTICATION_REQUIRED');
     if (this.refreshFlight) return this.refreshFlight;
     const generation = this.generation;
     this.refreshFlight = (async () => {
       const name = await this.tokenSecretName();
+      this.assertRefreshAllowed(generation);
       const refreshToken = await this.secretStore.get(name, 'REFRESH_TOKEN');
+      this.assertRefreshAllowed(generation);
       if (!refreshToken) throw new Error('REFRESH_TOKEN_MISSING');
       let response: unknown;
       try {

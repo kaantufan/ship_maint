@@ -128,9 +128,8 @@ describe('mobile token session', () => {
       set: jest.fn(async () => { if (rejectCommit) throw new Error('secure store unavailable'); }),
       remove: jest.fn(),
     };
-    const session = new MemoryAccessSession(
-      scope, store, async () => refreshV2('new', readOnlyAccess, READ_ONLY_AUTHORITY_REVISION),
-    );
+    const refreshRequest = jest.fn(async () => refreshV2('new', readOnlyAccess, READ_ONLY_AUTHORITY_REVISION));
+    const session = new MemoryAccessSession(scope, store, refreshRequest);
     await session.publishLogin(loginV2('old'));
     const observed: { revision: string | null; token: string | null }[] = [];
     session.subscribeAuthority(() => observed.push({
@@ -144,6 +143,9 @@ describe('mobile token session', () => {
     expect(session.currentAccountAccessRevision()).toBeNull();
     expect(observed).toEqual([{ revision: null, token: null }]);
     expect(observed).not.toContainEqual({ revision: READ_ONLY_AUTHORITY_REVISION, token: 'access-new' });
+    await expect(session.refresh()).rejects.toThrow('REAUTHENTICATION_REQUIRED');
+    expect(refreshRequest).toHaveBeenCalledTimes(1);
+    expect(store.get).toHaveBeenCalledTimes(1);
   });
 
   it('clears memory authority on require-sign-in and logout', async () => {
@@ -179,13 +181,111 @@ describe('mobile token session', () => {
       set: jest.fn(),
       remove: jest.fn(),
     };
-    const session = new MemoryAccessSession(scope, store, async () => loginV2('wrong-boundary'));
+    const refreshRequest = jest.fn(async () => loginV2('wrong-boundary'));
+    const session = new MemoryAccessSession(scope, store, refreshRequest);
     await session.publishLogin(loginV2('old'));
     await expect(session.refresh()).rejects.toThrow();
     expect(session.currentState()).toBe('SIGN_IN_REQUIRED');
     expect(session.currentAccessToken()).toBeNull();
     expect(session.currentAccountAccess()).toBeNull();
     expect(session.currentAccountAccessRevision()).toBeNull();
+    await expect(session.refresh()).rejects.toThrow('REAUTHENTICATION_REQUIRED');
+    expect(refreshRequest).toHaveBeenCalledTimes(1);
+    expect(store.get).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([401, 403])('fences a second refresh after an explicit %s rejection', async (status) => {
+    const store = { get: jest.fn(async () => 'refresh-old'), set: jest.fn(), remove: jest.fn() };
+    const rejection = { status, code: 'REFRESH_REJECTED' };
+    const refreshRequest = jest.fn(async () => { throw rejection; });
+    const session = new MemoryAccessSession(scope, store, refreshRequest);
+    await session.publishLogin(loginV2('old'));
+
+    await expect(session.refresh()).rejects.toBe(rejection);
+    await expect(session.refresh()).rejects.toThrow('REAUTHENTICATION_REQUIRED');
+    expect(session.currentState()).toBe('SIGN_IN_REQUIRED');
+    expect(refreshRequest).toHaveBeenCalledTimes(1);
+    expect(store.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not read a refresh secret when sign-in becomes required while resolving its secret name', async () => {
+    const store = { get: jest.fn(async () => 'refresh-old'), set: jest.fn(), remove: jest.fn() };
+    const refreshRequest = jest.fn(async () => refreshV2('new'));
+    const session = new MemoryAccessSession(scope, store, refreshRequest, ACTIVE_REFRESH_TOKEN_KEY);
+    await session.publishLogin(loginV2('old'));
+
+    const staleRefresh = session.refresh();
+    session.requireSignIn();
+    await expect(session.refresh()).rejects.toThrow('REAUTHENTICATION_REQUIRED');
+    await expect(staleRefresh).rejects.toThrow('REAUTHENTICATION_REQUIRED');
+    expect(store.get).not.toHaveBeenCalled();
+    expect(refreshRequest).not.toHaveBeenCalled();
+  });
+
+  it('does not send a refresh secret when sign-in becomes required while reading it', async () => {
+    let releaseRead!: () => void;
+    const readGate = new Promise<void>((resolve) => { releaseRead = resolve; });
+    let readStarted!: () => void;
+    const readStart = new Promise<void>((resolve) => { readStarted = resolve; });
+    const store = {
+      get: jest.fn(async () => {
+        readStarted();
+        await readGate;
+        return 'refresh-old';
+      }),
+      set: jest.fn(),
+      remove: jest.fn(),
+    };
+    const refreshRequest = jest.fn(async () => refreshV2('new'));
+    const session = new MemoryAccessSession(scope, store, refreshRequest);
+    await session.publishLogin(loginV2('old'));
+
+    const staleRefresh = session.refresh();
+    await readStart;
+    session.requireSignIn();
+    await expect(session.refresh()).rejects.toThrow('REAUTHENTICATION_REQUIRED');
+    releaseRead();
+    await expect(staleRefresh).rejects.toThrow('REAUTHENTICATION_REQUIRED');
+    expect(store.get).toHaveBeenCalledTimes(1);
+    expect(refreshRequest).not.toHaveBeenCalled();
+  });
+
+  it('allows an anonymous cold start to restore a persisted refresh token', async () => {
+    let stored = 'refresh-persisted';
+    const store = {
+      get: jest.fn(async () => stored),
+      set: jest.fn(async (_name: string, value: string) => { stored = value; }),
+      remove: jest.fn(),
+    };
+    const refreshRequest = jest.fn(async () => refreshV2('restored'));
+    const session = new MemoryAccessSession(scope, store, refreshRequest);
+
+    await expect(session.refresh()).resolves.toBe('access-restored');
+    expect(session.currentState()).toBe('AUTHENTICATED');
+    expect(session.currentAccountAccess()).toEqual(fullAccess);
+    expect(refreshRequest).toHaveBeenCalledWith('refresh-persisted');
+    expect(stored).toBe('refresh-restored');
+  });
+
+  it('reopens refresh only after a successful login publishes a new session', async () => {
+    let stored = '';
+    const store = {
+      get: jest.fn(async () => stored || null),
+      set: jest.fn(async (_name: string, value: string) => { stored = value; }),
+      remove: jest.fn(),
+    };
+    const refreshRequest = jest.fn()
+      .mockRejectedValueOnce(new Error('connection reset after response'))
+      .mockResolvedValueOnce(refreshV2('after-login'));
+    const session = new MemoryAccessSession(scope, store, refreshRequest);
+    await session.publishLogin(loginV2('old'));
+
+    await expect(session.refresh()).rejects.toThrow('REFRESH_AMBIGUOUS');
+    await expect(session.refresh()).rejects.toThrow('REAUTHENTICATION_REQUIRED');
+    await session.publishLogin(loginV2('new-login'));
+    await expect(session.refresh()).resolves.toBe('access-after-login');
+    expect(session.currentState()).toBe('AUTHENTICATED');
+    expect(refreshRequest).toHaveBeenCalledTimes(2);
   });
 
 
@@ -262,7 +362,8 @@ describe('mobile token session', () => {
 
   it('requires sign-in on response loss and preserves secrets/vault data', async () => {
     const store = { get: jest.fn(async () => 'refresh-old'), set: jest.fn(), remove: jest.fn() };
-    const session = new MemoryAccessSession(scope, store, async () => { throw new Error('connection reset after response'); });
+    const refreshRequest = jest.fn(async () => { throw new Error('connection reset after response'); });
+    const session = new MemoryAccessSession(scope, store, refreshRequest);
     await session.publishLogin(loginV2('old'));
     await expect(session.refresh()).rejects.toThrow('REFRESH_AMBIGUOUS');
     expect(session.currentState()).toBe('SIGN_IN_REQUIRED');
@@ -270,6 +371,9 @@ describe('mobile token session', () => {
     expect(session.currentAccountAccess()).toBeNull();
     expect(session.currentAccountAccessRevision()).toBeNull();
     expect(store.remove).not.toHaveBeenCalled();
+    await expect(session.refresh()).rejects.toThrow('REAUTHENTICATION_REQUIRED');
+    expect(refreshRequest).toHaveBeenCalledTimes(1);
+    expect(store.get).toHaveBeenCalledTimes(1);
   });
 
   it('commits the rotated refresh token before publishing access', async () => {
@@ -297,19 +401,21 @@ describe('mobile token session', () => {
     expect(session.currentAccessToken()).toBe('access-new');
   });
 
-  it('does not let a stale refresh failure erase a newer login generation', async () => {
+  it('does not let a stale refresh read or send credentials during a newer login generation', async () => {
     let releaseRefresh!: () => void;
     const refreshWait = new Promise<void>((resolve) => { releaseRefresh = resolve; });
     const store = { get: jest.fn(async () => 'refresh-old'), set: jest.fn(), remove: jest.fn() };
-    const session = new MemoryAccessSession(scope, store, async () => {
+    const refreshRequest = jest.fn(async () => {
       await refreshWait;
       throw new Error('old refresh failed');
     });
+    const session = new MemoryAccessSession(scope, store, refreshRequest);
     await session.publishLogin(loginV2('old'));
     const staleRefresh = session.refresh();
     await session.publishLogin(loginV2('new'));
     releaseRefresh();
-    await expect(staleRefresh).rejects.toThrow('REFRESH_AMBIGUOUS');
+    await expect(staleRefresh).rejects.toThrow();
+    expect(refreshRequest).not.toHaveBeenCalled();
     expect(session.currentAccessToken()).toBe('access-new');
     expect(session.currentState()).toBe('AUTHENTICATED');
   });

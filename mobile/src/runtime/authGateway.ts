@@ -1,6 +1,7 @@
 import {
   MOBILE_CURRENT_CONTRACT_VERSION,
   MOBILE_CURRENT_PROTOCOL_VERSION,
+  MOBILE_SCHEMA_VERSION,
   CanonicalApiErrorSchema,
   MobileBootstrapV2ResponseSchema,
   MobileChallengeResponseSchema,
@@ -21,6 +22,14 @@ export type { MobileLoginResponse, MobileLoginV2Response } from '@neryth/shared/
 
 function parsePublicProtocolBoundary<T>(schema: { parse(value: unknown): T }, value: unknown): T {
   try { return schema.parse(value); } catch { throw new MobileProtocolError(); }
+}
+
+function assertCurrentPublicProtocolScope(
+  values: readonly { protocolVersion: number; schemaVersion: number }[],
+): void {
+  if (values.some(({ protocolVersion, schemaVersion }) => (
+    protocolVersion !== MOBILE_CURRENT_PROTOCOL_VERSION || schemaVersion !== MOBILE_SCHEMA_VERSION
+  ))) throw new MobileProtocolError();
 }
 
 export class MobilePublicAuthGateway {
@@ -105,16 +114,27 @@ export class MobilePublicAuthGateway {
   }
 
   async me(accessToken: string) {
-    return parsePublicProtocolBoundary(
+    const parsed = parsePublicProtocolBoundary(
       MobileMeV2ResponseSchema,
       await this.request('/api/v1/mobile/me', undefined, accessToken),
     );
+    assertCurrentPublicProtocolScope([
+      parsed.principal,
+      ...parsed.facilities.map(({ manifest }) => manifest),
+    ]);
+    return parsed;
   }
 
   async bootstrap(accessToken: string) {
-    return parsePublicProtocolBoundary(
+    const parsed = parsePublicProtocolBoundary(
       MobileBootstrapV2ResponseSchema,
       await this.request('/api/v1/mobile/bootstrap', {}, accessToken),
     );
+    assertCurrentPublicProtocolScope([
+      parsed.principal,
+      ...parsed.facilities.map(({ manifest }) => manifest),
+      ...parsed.leases.map(({ lease }) => lease),
+    ]);
+    return parsed;
   }
 }
