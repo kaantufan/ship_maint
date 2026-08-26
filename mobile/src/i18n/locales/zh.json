@@ -280,6 +280,28 @@
     },
     "offlineCachedWork": "离线 — 正在显示此设备保险库中缓存的已授权工作。"
   },
+  "logoutRecovery": {
+    "shellTitle": "正在安全退出",
+    "shellDescription": "在所有退出步骤完成前，Neryth 会锁定运营数据。",
+    "signingOutTitle": "正在退出",
+    "signingOutDescription": "正在关闭设备的安全访问。请暂时保持 Neryth 打开。",
+    "localTitle": "退出需要处理",
+    "localDescription": "此设备上的部分安全数据仍在关闭。在重试前，运营访问将保持锁定。",
+    "serverTitle": "服务器退出未确认",
+    "serverDescription": "此设备已退出，但服务器未能确认撤销。重试期间，运营访问将保持锁定。",
+    "retry": "重试安全退出",
+    "retrying": "正在重试安全退出",
+    "retryFailed": "安全退出仍未完成。请检查连接后重试。",
+    "steps": {
+      "pendingOperations": "保护待处理操作",
+      "evidence": "保护已保存的证据",
+      "session": "移除设备会话",
+      "signing": "关闭签名访问",
+      "localCache": "清除本地账户缓存",
+      "vault": "锁定安全存储",
+      "server": "确认服务器退出"
+    }
+  },
   "field": {
     "sectors": {
       "DEFAULT": "通用",

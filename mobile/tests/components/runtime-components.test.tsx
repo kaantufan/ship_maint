@@ -88,6 +88,7 @@ const signedOut = (): MobileRuntimeSnapshot => ({
   accountAccessRevision: null,
   writeAuthority: 'UNKNOWN',
   privacyStatus: null,
+  logout: null,
 });
 
 beforeEach(async () => {

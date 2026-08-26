@@ -9,6 +9,7 @@ import { useAppTheme } from '@/design/theme';
 import { MobileRuntimeProvider } from '@/runtime/context';
 import { DeliveryBridge } from '@/delivery/DeliveryBridge';
 import { AccountStateGate } from '@/components/AccountStateGate';
+import { LogoutRecoveryGate } from '@/components/LogoutRecoveryGate';
 
 export default function RootLayout() {
   const [queryClient] = useState(() => new QueryClient({
@@ -26,13 +27,15 @@ export default function RootLayout() {
       <QueryClientProvider client={queryClient}>
         <MobileRuntimeProvider>
           <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
-          <AccountStateGate>
-            <DeliveryBridge />
-            <Stack screenOptions={{ headerShown: false }}>
-              <Stack.Screen name="sign-in" />
-              <Stack.Screen name="(tabs)" />
-            </Stack>
-          </AccountStateGate>
+          <LogoutRecoveryGate>
+            <AccountStateGate>
+              <DeliveryBridge />
+              <Stack screenOptions={{ headerShown: false }}>
+                <Stack.Screen name="sign-in" />
+                <Stack.Screen name="(tabs)" />
+              </Stack>
+            </AccountStateGate>
+          </LogoutRecoveryGate>
         </MobileRuntimeProvider>
       </QueryClientProvider>
     </SafeAreaProvider>

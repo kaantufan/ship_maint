@@ -55,7 +55,13 @@ import {
   type MobileOfflineAuthorizationContext,
 } from '@/sync/authorization';
 import { MobileSyncEngine } from '@/sync/engine';
-import { MobileLogoutCoordinator } from '@/auth/logoutCoordinator';
+import {
+  MobileLogoutCoordinator,
+  freezePendingOperationsForLogout,
+  type MobileLogoutRecoveryHandle,
+  type MobileLogoutResult,
+  type MobileLogoutRetryStep,
+} from '@/auth/logoutCoordinator';
 import { AssignedWorkPuller } from './assignedWork';
 import { HttpAttachmentTransport } from './attachmentTransport';
 import {
@@ -80,6 +86,8 @@ import {
 } from './sessionLocator';
 import type {
   MobilePrivacyStatusSession,
+  MobileLogoutPresentation,
+  MobileLogoutPresentationStep,
   MobileRuntimeAccountAuthority,
   ReturnTypeOfBootstrap,
 } from './types';
@@ -88,6 +96,9 @@ import { MobileFieldOperationsRuntime, type MobileFieldContext } from './fieldOp
 export type MobileRuntimePhase =
   | 'STARTING'
   | 'SIGNED_OUT'
+  | 'SIGNING_OUT'
+  | 'LOGOUT_RECOVERY_REQUIRED'
+  | 'SERVER_REVOKE_UNCONFIRMED'
   | 'AUTHENTICATING'
   | 'LOCKED'
   | 'LOCKED_OFFLINE'
@@ -113,6 +124,7 @@ export type MobileRuntimeSnapshot = MobileRuntimeAccountAuthority & {
   lastSuccessfulSync: string | null;
   errorCode: string | null;
   privacyStatus: MobilePrivacyStatusSession | null;
+  logout: MobileLogoutPresentation | null;
 };
 
 export type SignInInput = { workspace: string; identifier: string; password: string };
@@ -151,12 +163,38 @@ const INITIAL_SNAPSHOT: MobileRuntimeSnapshot = {
   accountAccessRevision: null,
   writeAuthority: 'UNKNOWN',
   privacyStatus: null,
+  logout: null,
 };
 
 const MIN_SYNC_PROGRESS_DELAY_MS = 250;
 const MAX_SYNC_PROGRESS_DELAY_MS = 300_000;
 const MAX_SYNC_PROGRESS_FAILURE_DELAY_MS = 300_000;
 const DEFAULT_LOGOUT_QUIESCENCE_TIMEOUT_MS = 15_000;
+const DEFAULT_LOGOUT_SERVER_TIMEOUT_MS = 3_000;
+
+const LOGOUT_PRESENTATION_STEPS: Readonly<Record<MobileLogoutRetryStep, MobileLogoutPresentationStep>> = {
+  PENDING_QUEUE: 'PENDING_OPERATIONS',
+  EVIDENCE: 'EVIDENCE',
+  SESSION_SECRET: 'SESSION',
+  SIGNING_KEY: 'SIGNING',
+  QUERY_SCOPE: 'LOCAL_CACHE',
+  VAULT: 'VAULT',
+  SERVER: 'SERVER',
+};
+
+function logoutPresentation(
+  state: MobileLogoutPresentation['state'],
+  pendingSteps: readonly MobileLogoutRetryStep[],
+  pendingPreserved: boolean | null,
+  serverStatus: MobileLogoutPresentation['serverStatus'] = null,
+): MobileLogoutPresentation {
+  return Object.freeze({
+    state,
+    pendingSteps: Object.freeze(pendingSteps.map((step) => LOGOUT_PRESENTATION_STEPS[step])),
+    pendingPreserved,
+    serverStatus,
+  });
+}
 
 function errorCode(error: unknown): string {
   if (error instanceof MobileApiError || error instanceof MobileTransportError || error instanceof VaultError) return error.code;
@@ -259,6 +297,13 @@ export class ProductionMobileRuntime {
   private syncProgressFailures = 0;
   private logoutFenced = false;
   private logoutFlight: Promise<void> | null = null;
+  private logoutRecoveryFlight: Promise<void> | null = null;
+  private logoutRecoveryHandle: MobileLogoutRecoveryHandle | null = null;
+  private pendingLogoutClosure: (() => Promise<void>) | null = null;
+  private readonly sparseLogoutSteps = new Map<MobileLogoutRetryStep, () => Promise<void>>();
+  private sparsePreservationRequired = false;
+  private sparsePendingPreserved: boolean | null = null;
+  private sparseServerStatus: MobileLogoutPresentation['serverStatus'] = null;
   private offlineDenyLatched = false;
   private refreshTerminalLatched = false;
   private terminalRefreshFlight: Promise<void> | null = null;
@@ -711,6 +756,13 @@ export class ProductionMobileRuntime {
 
   async signIn(input: SignInInput): Promise<void> {
     if (this.logoutFlight) await this.logoutFlight;
+    if (this.logoutFenced || this.pendingLogoutClosure || this.logoutRecoveryHandle
+      || this.sparseLogoutSteps.size > 0
+      || this.snapshot.phase === 'LOGOUT_RECOVERY_REQUIRED'
+      || this.snapshot.phase === 'SERVER_REVOKE_UNCONFIRMED'
+      || this.snapshot.phase === 'SIGNING_OUT') {
+      throw new Error('MOBILE_LOGOUT_RECOVERY_REQUIRED');
+    }
     if (this.terminalRefreshFlight) await this.terminalRefreshFlight;
     try {
       await this.retryPendingVaultClosure();
@@ -1898,7 +1950,13 @@ export class ProductionMobileRuntime {
     this.privacyStatusToken = null;
     this.stopSyncProgress();
     this.clearEvidenceRetryTimers();
-    this.publish({ writeAuthority: 'FROZEN' });
+    this.publish({
+      ...INITIAL_SNAPSHOT,
+      phase: 'SIGNING_OUT',
+      online: this.snapshot.online,
+      writeAuthority: 'FROZEN',
+      logout: logoutPresentation('IN_PROGRESS', [], null),
+    });
   }
 
   private async settleLogoutFlights(): Promise<void> {
@@ -1939,8 +1997,14 @@ export class ProductionMobileRuntime {
   }
 
   logout(): Promise<void> {
-    this.beginLogoutFence();
     if (this.logoutFlight) return this.logoutFlight;
+    if (this.logoutRecoveryFlight) return this.logoutRecoveryFlight;
+    if (this.snapshot.phase === 'LOGOUT_RECOVERY_REQUIRED'
+      || this.snapshot.phase === 'SERVER_REVOKE_UNCONFIRMED') {
+      return this.retryLogoutRecovery();
+    }
+    if (this.snapshot.phase === 'SIGNING_OUT' && this.logoutFenced) return Promise.resolve();
+    this.beginLogoutFence();
     const flight = this.executeLogout().finally(() => {
       if (this.logoutFlight === flight) this.logoutFlight = null;
     });
@@ -1964,7 +2028,6 @@ export class ProductionMobileRuntime {
     // A rejected immediate revocation remains observable by the coordinator,
     // while this handler prevents an unhandled rejection during quiescence.
     void serverLogoutFlight?.catch(() => undefined);
-    const quiesced = await this.quiesceLogoutFlights();
     const onlineAtClosure = this.snapshot.online;
     this.unbindAuthoritySession();
     this.session = null;
@@ -1977,50 +2040,100 @@ export class ProductionMobileRuntime {
     this.signer = null;
     this.loginDeviceId = null;
     this.privacyStatusToken = null;
-    this.publish({
-      ...INITIAL_SNAPSHOT,
-      phase: 'SIGNED_OUT',
-      online: onlineAtClosure,
-      writeAuthority: 'FROZEN',
-      errorCode: quiesced ? null : 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT',
-    });
+    this.queryScopeCleaner = () => undefined;
 
-    if (!sessionAtIntent || !vaultAtIntent || !bootstrapAtIntent || !signerAtIntent || !apiAtIntent) {
-      const cleanup = await Promise.allSettled([
-        Promise.resolve().then(queryScopeCleanerAtIntent),
-        Promise.resolve().then(() => vaultAtIntent?.lock()),
-        Promise.resolve().then(() => sessionAtIntent?.logout() ?? this.secrets.remove(ACTIVE_REFRESH_TOKEN_KEY)),
-      ]);
-      try { signerAtIntent?.destroy(); } catch { /* Snapshot is already fenced and signed out. */ }
-      if (vaultAtIntent && cleanup[1]?.status === 'rejected') this.pendingVaultLock = vaultAtIntent;
-      const localFailure = cleanup.some((result) => result.status === 'rejected');
-      if (localFailure) {
-        try { await this.persistOfflineDeny('AUTHORITY_PERSISTENCE_FAILED'); } catch { /* In-memory deny remains latched. */ }
-      }
+    const completeClosure = sessionAtIntent && vaultAtIntent && bootstrapAtIntent
+      && signerAtIntent && apiAtIntent
+      ? () => this.completeScopedLogout({
+        api: apiAtIntent,
+        bootstrap: bootstrapAtIntent,
+        queryScopeCleaner: queryScopeCleanerAtIntent,
+        serverLogoutFlight,
+        session: sessionAtIntent,
+        signer: signerAtIntent,
+        vault: vaultAtIntent,
+      })
+      : () => this.completeSparseLogout({
+        api: apiAtIntent,
+        bootstrap: bootstrapAtIntent,
+        queryScopeCleaner: queryScopeCleanerAtIntent,
+        serverLogoutFlight,
+        session: sessionAtIntent,
+        signer: signerAtIntent,
+        vault: vaultAtIntent,
+      });
+    this.pendingLogoutClosure = completeClosure;
+
+    if (!await this.quiesceLogoutFlights()) {
+      const pendingSteps: MobileLogoutRetryStep[] = sessionAtIntent && vaultAtIntent
+        && bootstrapAtIntent && signerAtIntent && apiAtIntent
+        ? ['PENDING_QUEUE', 'EVIDENCE', 'SESSION_SECRET', 'SIGNING_KEY', 'QUERY_SCOPE', 'VAULT', 'SERVER']
+        : [
+          ...(vaultAtIntent && bootstrapAtIntent
+            ? ['PENDING_QUEUE' as const, 'EVIDENCE' as const]
+            : []),
+          ...(sessionAtIntent ? ['SESSION_SECRET' as const] : []),
+          ...(signerAtIntent ? ['SIGNING_KEY' as const] : []),
+          'QUERY_SCOPE',
+          ...(vaultAtIntent ? ['VAULT' as const] : []),
+          ...(apiAtIntent ? ['SERVER' as const] : []),
+        ];
       this.publish({
-        errorCode: localFailure
-          ? 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE'
-          : quiesced ? null : 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT',
+        ...INITIAL_SNAPSHOT,
+        phase: 'LOGOUT_RECOVERY_REQUIRED',
+        online: onlineAtClosure,
+        writeAuthority: 'FROZEN',
+        logout: logoutPresentation('LOCAL_RECOVERY_REQUIRED', pendingSteps, null),
+        errorCode: 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT',
       });
       return;
     }
-    const principal = bootstrapAtIntent.principal;
-    let vaultLocked = false;
+    this.pendingLogoutClosure = null;
+    try {
+      await completeClosure();
+    } catch {
+      this.pendingLogoutClosure = completeClosure;
+      this.publish({
+        phase: 'LOGOUT_RECOVERY_REQUIRED',
+        logout: logoutPresentation('LOCAL_RECOVERY_REQUIRED', [], null),
+        errorCode: 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
+      });
+    }
+  }
+
+  private async completeScopedLogout(input: {
+    api: MobileApiClient;
+    bootstrap: ReturnTypeOfBootstrap;
+    queryScopeCleaner: () => Promise<void> | void;
+    serverLogoutFlight: Promise<unknown> | null;
+    session: MemoryAccessSession;
+    signer: DeviceSigningKey;
+    vault: PrincipalVaultSession;
+  }): Promise<void> {
+    const principal = input.bootstrap.principal;
+    let initialServerLogoutFlight = input.serverLogoutFlight;
     const coordinator = new MobileLogoutCoordinator({
       companyId: principal.companyId,
       principalId: principal.principalId,
-      database: vaultAtIntent.database,
-      session: sessionAtIntent,
-      signingKey: signerAtIntent,
-      serverLogout: () => serverLogoutFlight ?? apiAtIntent.logout(),
-      lockVault: async () => {
-        await vaultAtIntent.lock();
-        vaultLocked = true;
+      database: input.vault.database,
+      session: input.session,
+      signingKey: input.signer,
+      serverLogout: (signal) => {
+        const initialFlight = initialServerLogoutFlight;
+        initialServerLogoutFlight = null;
+        return initialFlight ?? input.api.logout(signal);
       },
-      clearQueryScope: queryScopeCleanerAtIntent,
+      lockVault: async (fence) => {
+        await input.vault.lock();
+        fence.commitIfCurrent(() => undefined);
+      },
+      clearQueryScope: async (fence) => {
+        await input.queryScopeCleaner();
+        fence.commitIfCurrent(() => undefined);
+      },
       evidenceLifecycle: {
         prepareForCredentialPurge: (_reason, isGenerationCurrent) => prepareEvidenceCredentialPurge({
-          database: vaultAtIntent.database,
+          database: input.vault.database,
           keys: this.evidenceKeys,
           scope: principal,
           reason: 'LOGOUT',
@@ -2028,15 +2141,288 @@ export class ProductionMobileRuntime {
         }),
       },
     });
-    const result = await coordinator.logout();
-    if (!vaultLocked) this.pendingVaultLock = vaultAtIntent;
-    if (!result.localClosed) {
-      try { await this.persistOfflineDeny('AUTHORITY_PERSISTENCE_FAILED'); } catch { /* In-memory deny remains latched. */ }
+    await this.applyLogoutResult(await coordinator.logout());
+  }
+
+  private async completeSparseLogout(input: {
+    api: MobileApiClient | null;
+    bootstrap: ReturnTypeOfBootstrap | null;
+    queryScopeCleaner: () => Promise<void> | void;
+    serverLogoutFlight: Promise<unknown> | null;
+    session: MemoryAccessSession | null;
+    signer: DeviceSigningKey | null;
+    vault: PrincipalVaultSession | null;
+  }): Promise<void> {
+    if (this.sparseLogoutSteps.size === 0) {
+      if (input.vault && input.bootstrap) {
+        const principal = input.bootstrap.principal;
+        this.sparsePreservationRequired = true;
+        this.sparsePendingPreserved = false;
+        this.sparseLogoutSteps.set('PENDING_QUEUE', () => freezePendingOperationsForLogout({
+          database: input.vault!.database,
+          companyId: principal.companyId,
+          principalId: principal.principalId,
+          isGenerationCurrent: () => this.logoutFenced,
+        }));
+        this.sparseLogoutSteps.set('EVIDENCE', async () => {
+          const result = await prepareEvidenceCredentialPurge({
+            database: input.vault!.database,
+            keys: this.evidenceKeys,
+            scope: principal,
+            reason: 'LOGOUT',
+            isGenerationCurrent: () => this.logoutFenced,
+          });
+          if (!result.pendingPreserved) throw new Error('EVIDENCE_PENDING_NOT_PRESERVED');
+        });
+      }
+      this.sparseLogoutSteps.set('SESSION_SECRET', () => input.session?.logout()
+        ?? this.secrets.remove(ACTIVE_REFRESH_TOKEN_KEY));
+      if (input.signer) this.sparseLogoutSteps.set('SIGNING_KEY', async () => input.signer!.destroy());
+      this.sparseLogoutSteps.set('QUERY_SCOPE', () => Promise.resolve(input.queryScopeCleaner()));
+      if (input.vault) this.sparseLogoutSteps.set('VAULT', () => input.vault!.lock());
+      if (input.api) {
+        this.sparseLogoutSteps.set(
+          'SERVER',
+          this.createSparseServerLogoutTask(input.api, input.serverLogoutFlight),
+        );
+      }
     }
+    await this.retrySparseLogoutSteps();
+  }
+
+  private createSparseServerLogoutTask(
+    api: MobileApiClient,
+    initialFlight: Promise<unknown> | null,
+  ): () => Promise<void> {
+    type Attempt = {
+      confirmed: boolean;
+      controller: AbortController | null;
+      flight: Promise<unknown>;
+      settled: boolean;
+    };
+    const observe = (flight: Promise<unknown>, controller: AbortController | null): Attempt => {
+      const attempt: Attempt = { confirmed: false, controller, flight, settled: false };
+      void flight.then(
+        () => { attempt.confirmed = true; attempt.settled = true; },
+        () => { attempt.settled = true; },
+      );
+      return attempt;
+    };
+    let attempt: Attempt | null = initialFlight ? observe(initialFlight, null) : null;
+    return async () => {
+      if (attempt?.settled) {
+        if (attempt.confirmed) {
+          this.sparseServerStatus = 'CONFIRMED';
+          return;
+        }
+        attempt = null;
+        this.sparseServerStatus = 'REJECTED';
+        throw new Error('MOBILE_SERVER_REVOKE_UNCONFIRMED');
+      }
+      if (!attempt) {
+        const controller = new AbortController();
+        const flight = Promise.resolve().then(() => api.logout(controller.signal));
+        attempt = observe(flight, controller);
+      }
+      const current = attempt;
+      let timeout: ReturnType<typeof setTimeout> | null = null;
+      const outcome = await Promise.race([
+        current.flight.then(
+          () => 'CONFIRMED' as const,
+          () => 'REJECTED' as const,
+        ),
+        new Promise<'TIMED_OUT'>((resolve) => {
+          timeout = setTimeout(() => resolve('TIMED_OUT'), DEFAULT_LOGOUT_SERVER_TIMEOUT_MS);
+        }),
+      ]);
+      if (timeout) clearTimeout(timeout);
+      if (outcome === 'CONFIRMED') {
+        this.sparseServerStatus = 'CONFIRMED';
+        return;
+      }
+      if (outcome === 'REJECTED' && current.settled && attempt === current) attempt = null;
+      if (outcome === 'TIMED_OUT') current.controller?.abort('SERVER_LOGOUT_TIMEOUT');
+      this.sparseServerStatus = outcome;
+      throw new Error('MOBILE_SERVER_REVOKE_UNCONFIRMED');
+    };
+  }
+
+  private async retrySparseLogoutSteps(): Promise<void> {
+    for (const [step, task] of [...this.sparseLogoutSteps]) {
+      try {
+        await task();
+        this.sparseLogoutSteps.delete(step);
+      } catch { /* The exact failed step remains owned for retry. */ }
+    }
+    const pending = [...this.sparseLogoutSteps.keys()];
+    if (this.sparsePreservationRequired) {
+      this.sparsePendingPreserved = !this.sparseLogoutSteps.has('PENDING_QUEUE')
+        && !this.sparseLogoutSteps.has('EVIDENCE');
+    }
+    const localPending = pending.filter((step) => step !== 'SERVER');
+    if (localPending.length > 0) {
+      try { await this.persistOfflineDeny('AUTHORITY_PERSISTENCE_FAILED'); } catch { /* In-memory fence remains. */ }
+      this.publish({
+        ...INITIAL_SNAPSHOT,
+        phase: 'LOGOUT_RECOVERY_REQUIRED',
+        online: this.snapshot.online,
+        writeAuthority: 'FROZEN',
+        logout: logoutPresentation(
+          'LOCAL_RECOVERY_REQUIRED',
+          pending,
+          this.sparsePendingPreserved,
+          this.sparseServerStatus,
+        ),
+        errorCode: 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
+      });
+      return;
+    }
+    if (pending.includes('SERVER')) {
+      this.publish({
+        ...INITIAL_SNAPSHOT,
+        phase: 'SERVER_REVOKE_UNCONFIRMED',
+        online: this.snapshot.online,
+        writeAuthority: 'FROZEN',
+        logout: logoutPresentation(
+          'SERVER_UNCONFIRMED',
+          ['SERVER'],
+          this.sparsePendingPreserved,
+          this.sparseServerStatus,
+        ),
+        errorCode: 'MOBILE_SERVER_REVOKE_UNCONFIRMED',
+      });
+      return;
+    }
+    this.finishLocalLogout();
+  }
+
+  private async applyLogoutResult(result: MobileLogoutResult): Promise<void> {
+    this.logoutRecoveryHandle = result.recovery;
+    if (!result.localClosed) {
+      try { await this.persistOfflineDeny('AUTHORITY_PERSISTENCE_FAILED'); } catch { /* In-memory fence remains. */ }
+      this.publish({
+        ...INITIAL_SNAPSHOT,
+        phase: 'LOGOUT_RECOVERY_REQUIRED',
+        online: this.snapshot.online,
+        writeAuthority: 'FROZEN',
+        logout: logoutPresentation(
+          'LOCAL_RECOVERY_REQUIRED',
+          result.recovery?.pendingSteps() ?? [],
+          result.pendingPreserved,
+          result.steps.server.status,
+        ),
+        errorCode: 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
+      });
+      return;
+    }
+    if (result.serverUnconfirmed) {
+      this.publish({
+        ...INITIAL_SNAPSHOT,
+        phase: 'SERVER_REVOKE_UNCONFIRMED',
+        online: this.snapshot.online,
+        writeAuthority: 'FROZEN',
+        logout: logoutPresentation(
+          'SERVER_UNCONFIRMED',
+          ['SERVER'],
+          result.pendingPreserved,
+          result.steps.server.status,
+        ),
+        errorCode: 'MOBILE_SERVER_REVOKE_UNCONFIRMED',
+      });
+      return;
+    }
+    this.finishLocalLogout();
+  }
+
+  private finishLocalLogout(): void {
+    this.logoutRecoveryHandle = null;
+    this.pendingLogoutClosure = null;
+    this.sparseLogoutSteps.clear();
+    this.sparsePreservationRequired = false;
+    this.sparsePendingPreserved = null;
+    this.sparseServerStatus = null;
+    this.logoutFenced = false;
     this.publish({
-      errorCode: !result.localClosed
-        ? result.errorCode ?? 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE'
-        : !quiesced ? 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT' : result.errorCode,
+      ...INITIAL_SNAPSHOT,
+      phase: 'SIGNED_OUT',
+      online: this.snapshot.online,
+      writeAuthority: 'FROZEN',
+      logout: null,
+      errorCode: null,
+    });
+  }
+
+  retryLogoutRecovery(): Promise<void> {
+    if (this.logoutRecoveryFlight) return this.logoutRecoveryFlight;
+    const flight = this.executeLogoutRecovery().finally(() => {
+      if (this.logoutRecoveryFlight === flight) this.logoutRecoveryFlight = null;
+    });
+    this.logoutRecoveryFlight = flight;
+    return flight;
+  }
+
+  private async executeLogoutRecovery(): Promise<void> {
+    if (this.snapshot.phase !== 'LOGOUT_RECOVERY_REQUIRED'
+      && this.snapshot.phase !== 'SERVER_REVOKE_UNCONFIRMED') return;
+    const recoveryPresentation = this.snapshot.logout;
+    this.publish({
+      phase: 'SIGNING_OUT',
+      logout: logoutPresentation(
+        'IN_PROGRESS',
+        this.logoutRecoveryHandle?.pendingSteps() ?? [],
+        recoveryPresentation?.pendingPreserved ?? null,
+      ),
+      errorCode: null,
+    });
+    if (this.pendingLogoutClosure) {
+      if (!await this.quiesceLogoutFlights()) {
+        this.publish({
+          phase: 'LOGOUT_RECOVERY_REQUIRED',
+          logout: recoveryPresentation ?? logoutPresentation('LOCAL_RECOVERY_REQUIRED', [], null),
+          errorCode: 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT',
+        });
+        return;
+      }
+      const closure = this.pendingLogoutClosure;
+      this.pendingLogoutClosure = null;
+      try {
+        await closure();
+      } catch {
+        this.pendingLogoutClosure = closure;
+        this.publish({
+          phase: 'LOGOUT_RECOVERY_REQUIRED',
+          logout: recoveryPresentation ?? logoutPresentation('LOCAL_RECOVERY_REQUIRED', [], null),
+          errorCode: 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
+        });
+      }
+      return;
+    }
+    if (this.logoutRecoveryHandle) {
+      try {
+        await this.applyLogoutResult(await this.logoutRecoveryHandle.retry());
+      } catch {
+        this.publish({
+          phase: recoveryPresentation?.state === 'SERVER_UNCONFIRMED'
+            ? 'SERVER_REVOKE_UNCONFIRMED'
+            : 'LOGOUT_RECOVERY_REQUIRED',
+          logout: recoveryPresentation ?? logoutPresentation('LOCAL_RECOVERY_REQUIRED', [], null),
+          errorCode: 'MOBILE_LOGOUT_RECOVERY_RETRY_FAILED',
+        });
+        throw new Error('MOBILE_LOGOUT_RECOVERY_RETRY_FAILED');
+      }
+      return;
+    }
+    if (this.sparseLogoutSteps.size > 0) {
+      await this.retrySparseLogoutSteps();
+      return;
+    }
+    const serverRecovery = recoveryPresentation?.state === 'SERVER_UNCONFIRMED';
+    this.publish({
+      phase: serverRecovery ? 'SERVER_REVOKE_UNCONFIRMED' : 'LOGOUT_RECOVERY_REQUIRED',
+      logout: recoveryPresentation ?? logoutPresentation('LOCAL_RECOVERY_REQUIRED', [], null),
+      errorCode: serverRecovery
+        ? 'MOBILE_SERVER_REVOKE_UNCONFIRMED'
+        : 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
     });
   }
 

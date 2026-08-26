@@ -5,6 +5,7 @@ import { SecureUnlockGate } from '@/components/SecureUnlockGate';
 import { useAppTheme } from '@/design/theme';
 import { getNativeTabRoutes } from '@/navigation/tabRoutes';
 import { isDevelopmentPreviewEnabled, useMobileRuntime } from '@/runtime/context';
+import { MOBILE_LOGOUT_BLOCKING_PHASES } from '@/runtime/types';
 
 export default function TabLayout() {
   const { t } = useTranslation();
@@ -13,7 +14,8 @@ export default function TabLayout() {
   const { runtime, snapshot } = useMobileRuntime();
 
   const isolatedAccess = snapshot.phase === 'ACCOUNT_ACTION_REQUIRED' || snapshot.phase === 'PRIVACY_STATUS_ONLY';
-  const signInRequired = ['STARTING', 'SIGNED_OUT', 'AUTHENTICATING'].includes(snapshot.phase);
+  const logoutBlocked = MOBILE_LOGOUT_BLOCKING_PHASES.some((phase) => phase === snapshot.phase);
+  const signInRequired = logoutBlocked || ['STARTING', 'SIGNED_OUT', 'AUTHENTICATING'].includes(snapshot.phase);
   if (isolatedAccess || (!isDevelopmentPreviewEnabled(__DEV__) && signInRequired)) {
     return <Redirect href="/sign-in" />;
   }

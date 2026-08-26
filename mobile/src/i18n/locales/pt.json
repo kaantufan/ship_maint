@@ -280,6 +280,28 @@
     },
     "offlineCachedWork": "Offline — mostrando trabalho autorizado em cache no cofre deste dispositivo."
   },
+  "logoutRecovery": {
+    "shellTitle": "Saída segura",
+    "shellDescription": "O Neryth mantém os dados operacionais bloqueados até que todas as etapas de saída sejam concluídas.",
+    "signingOutTitle": "Saindo",
+    "signingOutDescription": "O acesso seguro do dispositivo está sendo encerrado. Mantenha o Neryth aberto por um momento.",
+    "localTitle": "A saída requer atenção",
+    "localDescription": "Alguns dados seguros deste dispositivo ainda estão sendo encerrados. O acesso operacional permanecerá bloqueado até você tentar novamente.",
+    "serverTitle": "Saída do servidor não confirmada",
+    "serverDescription": "Este dispositivo saiu da sessão, mas o servidor não confirmou a revogação. O acesso operacional continuará bloqueado durante a nova tentativa.",
+    "retry": "Tentar saída segura novamente",
+    "retrying": "Tentando saída segura novamente",
+    "retryFailed": "A saída segura ainda não foi concluída. Verifique a conexão e tente novamente.",
+    "steps": {
+      "pendingOperations": "Proteger operações pendentes",
+      "evidence": "Proteger evidências salvas",
+      "session": "Remover sessão do dispositivo",
+      "signing": "Encerrar acesso de assinatura",
+      "localCache": "Limpar cache local da conta",
+      "vault": "Bloquear armazenamento seguro",
+      "server": "Confirmar saída do servidor"
+    }
+  },
   "field": {
     "sectors": {
       "DEFAULT": "Geral",

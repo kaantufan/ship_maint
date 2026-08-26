@@ -280,6 +280,28 @@
     },
     "offlineCachedWork": "Çevrimdışı — bu cihaz kasasında önbelleğe alınmış yetkili işler gösteriliyor."
   },
+  "logoutRecovery": {
+    "shellTitle": "Güvenli çıkış yapılıyor",
+    "shellDescription": "Neryth, tüm çıkış adımları tamamlanana kadar operasyon verilerini kilitli tutar.",
+    "signingOutTitle": "Çıkış yapılıyor",
+    "signingOutDescription": "Güvenli cihaz erişimi kapatılıyor. Neryth’i kısa bir süre açık tut.",
+    "localTitle": "Çıkış işlemi tamamlanmadı",
+    "localDescription": "Bu cihazdaki bazı güvenli veriler hâlâ kapatılıyor. Yeniden deneyene kadar operasyon erişimi kilitli kalır.",
+    "serverTitle": "Sunucu çıkışı doğrulanamadı",
+    "serverDescription": "Bu cihazdaki oturum kapatıldı ancak sunucu iptali doğrulayamadı. Yeniden denerken operasyon erişimi kilitli kalır.",
+    "retry": "Güvenli çıkışı yeniden dene",
+    "retrying": "Güvenli çıkış yeniden deneniyor",
+    "retryFailed": "Güvenli çıkış hâlâ tamamlanmadı. Bağlantını kontrol edip yeniden dene.",
+    "steps": {
+      "pendingOperations": "Bekleyen işlemleri koru",
+      "evidence": "Kaydedilen kanıtları koru",
+      "session": "Cihaz oturumunu kaldır",
+      "signing": "İmzalama erişimini kapat",
+      "localCache": "Yerel hesap önbelleğini temizle",
+      "vault": "Güvenli depolamayı kilitle",
+      "server": "Sunucu çıkışını doğrula"
+    }
+  },
   "field": {
     "sectors": {
       "DEFAULT": "Genel",

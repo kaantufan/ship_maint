@@ -280,6 +280,28 @@
     },
     "offlineCachedWork": "オフライン — この端末保管庫に保存された承認済み作業を表示しています。"
   },
+  "logoutRecovery": {
+    "shellTitle": "安全にサインアウトしています",
+    "shellDescription": "すべてのサインアウト手順が完了するまで、Neryth は運用データをロックします。",
+    "signingOutTitle": "サインアウト中",
+    "signingOutDescription": "端末の安全なアクセスを終了しています。しばらく Neryth を開いたままにしてください。",
+    "localTitle": "サインアウトの確認が必要です",
+    "localDescription": "この端末上の一部の保護データはまだ終了処理中です。再試行するまで運用アクセスはロックされたままです。",
+    "serverTitle": "サーバーのサインアウトを確認できません",
+    "serverDescription": "この端末ではサインアウト済みですが、サーバーが無効化を確認できませんでした。再試行中も運用アクセスはロックされます。",
+    "retry": "安全なサインアウトを再試行",
+    "retrying": "安全なサインアウトを再試行中",
+    "retryFailed": "安全なサインアウトはまだ完了していません。接続を確認して再試行してください。",
+    "steps": {
+      "pendingOperations": "保留中の操作を保護",
+      "evidence": "保存済み証跡を保護",
+      "session": "端末セッションを削除",
+      "signing": "署名アクセスを終了",
+      "localCache": "ローカルのアカウントキャッシュを消去",
+      "vault": "安全なストレージをロック",
+      "server": "サーバーのサインアウトを確認"
+    }
+  },
   "field": {
     "sectors": {
       "DEFAULT": "一般",

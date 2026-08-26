@@ -280,6 +280,28 @@
     },
     "offlineCachedWork": "Sin conexión — se muestra trabajo autorizado guardado en la bóveda del dispositivo."
   },
+  "logoutRecovery": {
+    "shellTitle": "Cierre de sesión seguro",
+    "shellDescription": "Neryth mantiene bloqueados los datos operativos hasta completar todos los pasos del cierre de sesión.",
+    "signingOutTitle": "Cerrando sesión",
+    "signingOutDescription": "Se está cerrando el acceso seguro del dispositivo. Mantén Neryth abierto un momento.",
+    "localTitle": "El cierre de sesión requiere atención",
+    "localDescription": "Aún se están cerrando algunos datos seguros de este dispositivo. El acceso operativo seguirá bloqueado hasta que vuelvas a intentarlo.",
+    "serverTitle": "Cierre de sesión del servidor sin confirmar",
+    "serverDescription": "La sesión de este dispositivo está cerrada, pero el servidor no pudo confirmar la revocación. El acceso operativo seguirá bloqueado mientras lo reintentas.",
+    "retry": "Reintentar cierre seguro",
+    "retrying": "Reintentando cierre seguro",
+    "retryFailed": "El cierre seguro aún no se completó. Comprueba la conexión y vuelve a intentarlo.",
+    "steps": {
+      "pendingOperations": "Proteger operaciones pendientes",
+      "evidence": "Proteger evidencias guardadas",
+      "session": "Eliminar sesión del dispositivo",
+      "signing": "Cerrar acceso de firma",
+      "localCache": "Borrar caché local de la cuenta",
+      "vault": "Bloquear almacenamiento seguro",
+      "server": "Confirmar cierre en el servidor"
+    }
+  },
   "field": {
     "sectors": {
       "DEFAULT": "General",

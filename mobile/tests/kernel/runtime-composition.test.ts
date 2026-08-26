@@ -13,6 +13,13 @@ import {
 import { createProductionMobileRuntime, ProductionMobileRuntime } from '@/runtime/composition';
 import { ACTIVE_REFRESH_TOKEN_KEY, loadActiveVaultSlot } from '@/runtime/sessionLocator';
 import { MemoryAccessSession } from '@/auth/session';
+import {
+  MobileLogoutCoordinator,
+  type MobileLogoutErrorCode,
+  type MobileLogoutRecoveryHandle,
+  type MobileLogoutResult,
+  type MobileLogoutRetryStep,
+} from '@/auth/logoutCoordinator';
 import { MobilePublicAuthGateway } from '@/runtime/authGateway';
 import { DeviceSigningKey } from '@/security/deviceSigning';
 import { scopedSecretName } from '@/security/secureStore';
@@ -121,7 +128,11 @@ function dependencies(input: {
       authGateway: { refresh } as never,
       secretStore,
       openVault: jest.fn(),
-      createApi: () => ({ me: async () => me, bootstrap: async () => bootstrap }) as never,
+      createApi: () => ({
+        me: async () => me,
+        bootstrap: async () => bootstrap,
+        logout: async () => undefined,
+      }) as never,
       platform: 'IOS' as const,
       deviceName: 'Test iPhone',
     },
@@ -346,6 +357,82 @@ function readySnapshot(runtime: ProductionMobileRuntime, patch: Record<string, u
     writeAuthority: 'FULL' as const,
     ...patch,
   };
+}
+
+const LOGOUT_STEP_ERRORS: Readonly<Record<Exclude<MobileLogoutRetryStep, 'SERVER'>, MobileLogoutErrorCode>> = {
+  PENDING_QUEUE: 'PENDING_QUEUE_FREEZE_FAILED',
+  EVIDENCE: 'EVIDENCE_LIFECYCLE_FREEZE_FAILED',
+  SESSION_SECRET: 'REFRESH_TOKEN_REMOVE_FAILED',
+  SIGNING_KEY: 'SIGNING_KEY_LOCK_FAILED',
+  QUERY_SCOPE: 'QUERY_SCOPE_CLEAR_FAILED',
+  VAULT: 'VAULT_LOCK_FAILED',
+};
+
+function logoutResult(input: {
+  errorCode?: MobileLogoutErrorCode | null;
+  pending?: readonly MobileLogoutRetryStep[];
+  pendingPreserved?: boolean;
+  recovery?: MobileLogoutRecoveryHandle | null;
+  serverStatus?: MobileLogoutResult['steps']['server']['status'];
+} = {}): MobileLogoutResult {
+  const pending = new Set(input.pending ?? []);
+  const local = (step: Exclude<MobileLogoutRetryStep, 'SERVER'>) => pending.has(step)
+    ? { status: 'FAILED' as const, errorCode: LOGOUT_STEP_ERRORS[step] }
+    : { status: 'COMPLETED' as const, errorCode: null };
+  const serverStatus = input.serverStatus ?? 'CONFIRMED';
+  const enumerable = {
+    localClosed: [...pending].every((step) => step === 'SERVER'),
+    pendingPreserved: input.pendingPreserved ?? true,
+    serverConfirmed: serverStatus === 'CONFIRMED',
+    serverUnconfirmed: serverStatus !== 'CONFIRMED',
+    errorCode: input.errorCode ?? null,
+    steps: {
+      pendingQueue: local('PENDING_QUEUE'),
+      evidence: local('EVIDENCE'),
+      sessionSecret: local('SESSION_SECRET'),
+      signingKey: local('SIGNING_KEY'),
+      queryScope: local('QUERY_SCOPE'),
+      vault: local('VAULT'),
+      server: {
+        status: serverStatus,
+        errorCode: serverStatus === 'CONFIRMED'
+          ? null
+          : serverStatus === 'TIMED_OUT' ? 'SERVER_LOGOUT_TIMEOUT' as const : 'SERVER_LOGOUT_UNCONFIRMED' as const,
+      },
+    },
+  } as MobileLogoutResult;
+  Object.defineProperty(enumerable, 'recovery', {
+    enumerable: false,
+    value: input.recovery ?? null,
+  });
+  return enumerable;
+}
+
+function armScopedLogoutRuntime(runtime: ProductionMobileRuntime) {
+  const database = new RuntimeEvidenceDatabase();
+  const serverLogout = jest.fn(async () => undefined);
+  const clearQueryScope = jest.fn(async () => undefined);
+  const lock = jest.fn(async () => undefined);
+  Object.assign(runtime as unknown as Record<string, unknown>, {
+    snapshot: readySnapshot(runtime, { principal: me.principal }),
+    vault: {
+      database,
+      databaseName: 'neryth-logout.db',
+      vaultId: '10000000-0000-4000-8000-000000000001',
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      lock,
+    },
+    bootstrap,
+    session: {
+      captureGeneration: () => 1,
+      isGenerationCurrent: () => true,
+      logoutIfGeneration: jest.fn(async () => true),
+    },
+    api: { logout: serverLogout },
+    signer: { destroy: jest.fn() },
+  });
+  runtime.registerQueryScopeCleaner(clearQueryScope);
+  return { clearQueryScope, database, lock, serverLogout };
 }
 
 function armEvidenceRuntime(
@@ -1263,26 +1350,38 @@ describe('production mobile runtime cold start', () => {
     consoleError.mockRestore();
   });
 
-  it('clears READ_ONLY identity state despite cleanup failures and retains a retryable vault closure handle', async () => {
+  it('isolates READ_ONLY logout cleanup failures, survives relaunch, and retries each sparse resource once', async () => {
     const slot = '10000000-0000-4000-8000-000000000001';
     const secrets = new Map([
       [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
       ['neryth.active-vault-slot.v1', JSON.stringify({ version: 2, slot, slots: [slot], offlineDeny: null })],
     ]);
     const fixture = dependencies({ secrets });
+    const lock = jest.fn()
+      .mockRejectedValueOnce(new Error('LOCK_FAILED'))
+      .mockResolvedValue(undefined);
     const vault = {
       database: new RuntimeEvidenceDatabase(),
       databaseName: 'neryth-read-only.db',
       vaultId: slot,
       scope: { companyId: ids.companyId, principalId: ids.principalId },
-      lock: jest.fn(async () => { throw new Error('LOCK_FAILED'); }),
+      lock,
     };
+    const serverLogout = jest.fn()
+      .mockRejectedValueOnce(new Error('SERVER_UNAVAILABLE'))
+      .mockResolvedValue(undefined);
+    const clearQueryScope = jest.fn()
+      .mockRejectedValueOnce(new Error('QUERY_PURGE_FAILED'))
+      .mockResolvedValue(undefined);
+    const removeSession = jest.fn()
+      .mockRejectedValueOnce(new Error('TOKEN_REMOVE_FAILED'))
+      .mockResolvedValue(undefined);
     const runtime = new ProductionMobileRuntime({
       ...fixture.dependencies,
-      createApi: () => ({ logout: jest.fn(async () => { throw new Error('SERVER_UNAVAILABLE'); }) }) as never,
+      createApi: () => ({ logout: serverLogout }) as never,
       randomId: () => '70000000-0000-4000-8000-000000000007',
     });
-    runtime.registerQueryScopeCleaner(async () => { throw new Error('QUERY_PURGE_FAILED'); });
+    runtime.registerQueryScopeCleaner(clearQueryScope);
     Object.assign(runtime as unknown as Record<string, unknown>, {
       snapshot: readySnapshot(runtime, {
         accountAccess: readOnlyAccess,
@@ -1291,8 +1390,8 @@ describe('production mobile runtime cold start', () => {
         principal: me.principal,
         activeFacility: { id: ids.facilityId, name: 'Vessel A' },
       }),
-      session: { logout: jest.fn(async () => { throw new Error('TOKEN_REMOVE_FAILED'); }) },
-      api: { logout: jest.fn(async () => { throw new Error('SERVER_UNAVAILABLE'); }) },
+      session: { logout: removeSession },
+      api: { logout: serverLogout },
       vault,
       bootstrap: {
         ...bootstrap,
@@ -1304,17 +1403,286 @@ describe('production mobile runtime cold start', () => {
 
     await expect(runtime.logout()).resolves.toBeUndefined();
     expect(runtime.getSnapshot()).toMatchObject({
-      phase: 'SIGNED_OUT',
+      phase: 'LOGOUT_RECOVERY_REQUIRED',
       principal: null,
       activeFacility: null,
       cachedWork: null,
       draft: null,
       writeAuthority: 'FROZEN',
       errorCode: 'MOBILE_LOGOUT_LOCAL_CLOSURE_INCOMPLETE',
+      logout: {
+        state: 'LOCAL_RECOVERY_REQUIRED',
+        pendingSteps: ['SESSION', 'LOCAL_CACHE', 'VAULT', 'SERVER'],
+        serverStatus: 'REJECTED',
+      },
     });
-    expect((runtime as unknown as { pendingVaultLock: unknown }).pendingVaultLock).toBe(vault);
     const denied = await loadActiveVaultSlot(fixture.dependencies.secretStore);
     expect(denied).toMatchObject({ slot: null, slots: [slot], offlineDeny: { reason: 'AUTHORITY_PERSISTENCE_FAILED' } });
+    const relaunched = new ProductionMobileRuntime(fixture.dependencies);
+    await relaunched.start();
+    expect(relaunched.getSnapshot()).toMatchObject({
+      phase: 'REAUTHENTICATION_REQUIRED',
+      principal: null,
+      writeAuthority: 'FROZEN',
+    });
+
+    const firstRetry = runtime.retryLogoutRecovery();
+    const joinedRetry = runtime.retryLogoutRecovery();
+    expect(joinedRetry).toBe(firstRetry);
+    await firstRetry;
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', logout: null });
+    expect(clearQueryScope).toHaveBeenCalledTimes(2);
+    expect(lock).toHaveBeenCalledTimes(2);
+    expect(removeSession).toHaveBeenCalledTimes(2);
+    expect(serverLogout).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(runtime.getSnapshot())).not.toMatch(/LOCK_FAILED|QUERY_PURGE_FAILED|TOKEN_REMOVE_FAILED|SERVER_UNAVAILABLE/);
+  });
+
+  it.each([
+    ['pending queue freeze', 'PENDING_QUEUE', 'PENDING_OPERATIONS', false, 'PENDING_QUEUE_FREEZE_FAILED'],
+    ['evidence lifecycle', 'EVIDENCE', 'EVIDENCE', false, 'EVIDENCE_LIFECYCLE_FREEZE_FAILED'],
+    ['evidence pending preservation', 'EVIDENCE', 'EVIDENCE', false, 'EVIDENCE_PENDING_NOT_PRESERVED'],
+    ['session secret removal', 'SESSION_SECRET', 'SESSION', true, 'REFRESH_TOKEN_REMOVE_FAILED'],
+    ['signing key destruction', 'SIGNING_KEY', 'SIGNING', true, 'SIGNING_KEY_LOCK_FAILED'],
+    ['query cache clearing', 'QUERY_SCOPE', 'LOCAL_CACHE', true, 'QUERY_SCOPE_CLEAR_FAILED'],
+    ['vault locking', 'VAULT', 'VAULT', true, 'VAULT_LOCK_FAILED'],
+  ] as const)(
+    'maps a %s failure to a safe local recovery receipt and retries exactly once',
+    async (_label, step, presentationStep, pendingPreserved, failureCode) => {
+      const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+      armScopedLogoutRuntime(runtime);
+      const completed = logoutResult();
+      const hiddenRefreshSecret = 'refresh-secret-must-not-enter-snapshot';
+      const retry = jest.fn(async () => {
+        if (hiddenRefreshSecret.length === 0) throw new Error('unreachable');
+        return completed;
+      });
+      const recovery: MobileLogoutRecoveryHandle = {
+        pendingSteps: () => [step],
+        retry,
+      };
+      const initial = logoutResult({
+        errorCode: failureCode,
+        pending: [step],
+        pendingPreserved,
+        recovery,
+      });
+      const coordinatorLogout = jest.spyOn(MobileLogoutCoordinator.prototype, 'logout')
+        .mockResolvedValue(initial);
+      try {
+        await runtime.logout();
+        expect(runtime.getSnapshot()).toMatchObject({
+          phase: 'LOGOUT_RECOVERY_REQUIRED',
+          principal: null,
+          writeAuthority: 'FROZEN',
+          logout: {
+            state: 'LOCAL_RECOVERY_REQUIRED',
+            pendingSteps: [presentationStep],
+            pendingPreserved,
+            serverStatus: 'CONFIRMED',
+          },
+        });
+        const serialized = JSON.stringify(runtime.getSnapshot());
+        expect(serialized).not.toContain(hiddenRefreshSecret);
+        expect(serialized).not.toContain(failureCode);
+        await expect(runtime.signIn({ workspace: 'acme', identifier: 'tech', password: 'secret' }))
+          .rejects.toThrow('MOBILE_LOGOUT_RECOVERY_REQUIRED');
+
+        const firstRetry = runtime.retryLogoutRecovery();
+        const joinedRetry = runtime.retryLogoutRecovery();
+        expect(joinedRetry).toBe(firstRetry);
+        await firstRetry;
+        expect(retry).toHaveBeenCalledTimes(1);
+        expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', logout: null });
+      } finally {
+        coordinatorLogout.mockRestore();
+      }
+    },
+  );
+
+  it.each(['REJECTED', 'TIMED_OUT'] as const)(
+    'isolates a locally closed but %s server revoke and preserves its bounded receipt',
+    async (serverStatus) => {
+      const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+      armScopedLogoutRuntime(runtime);
+      const completed = logoutResult();
+      const retry = jest.fn(async () => completed);
+      const recovery: MobileLogoutRecoveryHandle = {
+        pendingSteps: () => ['SERVER'],
+        retry,
+      };
+      const initial = logoutResult({
+        errorCode: serverStatus === 'TIMED_OUT' ? 'SERVER_LOGOUT_TIMEOUT' : 'SERVER_LOGOUT_UNCONFIRMED',
+        pending: ['SERVER'],
+        recovery,
+        serverStatus,
+      });
+      const coordinatorLogout = jest.spyOn(MobileLogoutCoordinator.prototype, 'logout')
+        .mockResolvedValue(initial);
+      try {
+        await runtime.logout();
+        expect(runtime.getSnapshot()).toMatchObject({
+          phase: 'SERVER_REVOKE_UNCONFIRMED',
+          principal: null,
+          logout: {
+            state: 'SERVER_UNCONFIRMED',
+            pendingSteps: ['SERVER'],
+            serverStatus,
+          },
+        });
+        const firstRetry = runtime.retryLogoutRecovery();
+        const joinedRetry = runtime.retryLogoutRecovery();
+        expect(joinedRetry).toBe(firstRetry);
+        await firstRetry;
+        expect(retry).toHaveBeenCalledTimes(1);
+        expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', logout: null });
+      } finally {
+        coordinatorLogout.mockRestore();
+      }
+    },
+  );
+
+  it('keeps an opaque recovery handle after an unexpected retry rejection', async () => {
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    armScopedLogoutRuntime(runtime);
+    const completed = logoutResult();
+    const retry = jest.fn()
+      .mockRejectedValueOnce(new Error('PRIVATE_RETRY_CAUSE'))
+      .mockResolvedValue(completed);
+    const recovery: MobileLogoutRecoveryHandle = {
+      pendingSteps: () => ['QUERY_SCOPE'],
+      retry,
+    };
+    const initial = logoutResult({
+      errorCode: 'QUERY_SCOPE_CLEAR_FAILED',
+      pending: ['QUERY_SCOPE'],
+      recovery,
+    });
+    const coordinatorLogout = jest.spyOn(MobileLogoutCoordinator.prototype, 'logout')
+      .mockResolvedValue(initial);
+    try {
+      await runtime.logout();
+      await expect(runtime.retryLogoutRecovery()).rejects.toThrow('MOBILE_LOGOUT_RECOVERY_RETRY_FAILED');
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'LOGOUT_RECOVERY_REQUIRED',
+        logout: { pendingSteps: ['LOCAL_CACHE'] },
+      });
+      expect(JSON.stringify(runtime.getSnapshot())).not.toContain('PRIVATE_RETRY_CAUSE');
+
+      await runtime.retryLogoutRecovery();
+      expect(retry).toHaveBeenCalledTimes(2);
+      expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', logout: null });
+    } finally {
+      coordinatorLogout.mockRestore();
+    }
+  });
+
+  it('retries a settled scoped server rejection with one new non-overlapping revoke', async () => {
+    const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+    const { serverLogout } = armScopedLogoutRuntime(runtime);
+    serverLogout
+      .mockRejectedValueOnce(new Error('SERVER_REJECTED_PRIVATE_DETAIL'))
+      .mockResolvedValue(undefined);
+
+    await runtime.logout();
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'SERVER_REVOKE_UNCONFIRMED',
+      logout: { serverStatus: 'REJECTED', pendingSteps: ['SERVER'] },
+    });
+    expect(serverLogout).toHaveBeenCalledTimes(1);
+
+    await runtime.retryLogoutRecovery();
+    expect(serverLogout).toHaveBeenCalledTimes(2);
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', logout: null });
+    expect(JSON.stringify(runtime.getSnapshot())).not.toContain('SERVER_REJECTED_PRIVATE_DETAIL');
+  });
+
+  it.each([
+    ['pending queue', 1, 'PENDING_OPERATIONS'],
+    ['evidence preservation', 2, 'EVIDENCE'],
+  ] as const)(
+    'does not skip %s cleanup when the runtime has only a partial resource graph',
+    async (_label, failedTransaction, presentationStep) => {
+      const database = new RuntimeEvidenceDatabase();
+      const runTransaction = database.withExclusiveTransactionAsync.bind(database);
+      let transactionCalls = 0;
+      database.withExclusiveTransactionAsync = async (task) => {
+        transactionCalls += 1;
+        if (transactionCalls === failedTransaction) throw new Error('PRIVATE_TRANSACTION_FAILURE');
+        await runTransaction(task);
+      };
+      const lock = jest.fn(async () => undefined);
+      const removeSession = jest.fn(async () => undefined);
+      const serverLogout = jest.fn(async () => undefined);
+      const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+      Object.assign(runtime as unknown as Record<string, unknown>, {
+        snapshot: readySnapshot(runtime, { principal: me.principal }),
+        vault: {
+          database,
+          databaseName: 'neryth-sparse-preservation.db',
+          vaultId: '10000000-0000-4000-8000-000000000001',
+          scope: { companyId: ids.companyId, principalId: ids.principalId },
+          lock,
+        },
+        bootstrap,
+        session: { logout: removeSession },
+        api: { logout: serverLogout },
+        signer: null,
+      });
+
+      await runtime.logout();
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'LOGOUT_RECOVERY_REQUIRED',
+        logout: {
+          pendingSteps: [presentationStep],
+          pendingPreserved: false,
+        },
+      });
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(removeSession).toHaveBeenCalledTimes(1);
+      expect(serverLogout).toHaveBeenCalledTimes(1);
+
+      await runtime.retryLogoutRecovery();
+      expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', logout: null });
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(removeSession).toHaveBeenCalledTimes(1);
+      expect(serverLogout).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(runtime.getSnapshot())).not.toContain('PRIVATE_TRANSACTION_FAILURE');
+    },
+  );
+
+  it('bounds a sparse server timeout and observes the same revoke flight without overlap', async () => {
+    jest.useFakeTimers();
+    try {
+      let confirmServer!: () => void;
+      const serverLogout = jest.fn(() => new Promise<void>((resolve) => { confirmServer = resolve; }));
+      const runtime = new ProductionMobileRuntime(dependencies({}).dependencies);
+      Object.assign(runtime as unknown as Record<string, unknown>, {
+        snapshot: readySnapshot(runtime, { principal: me.principal }),
+        api: { logout: serverLogout },
+      });
+
+      const logout = runtime.logout();
+      await jest.advanceTimersByTimeAsync(2_999);
+      expect(runtime.getSnapshot().phase).toBe('SIGNING_OUT');
+      await jest.advanceTimersByTimeAsync(1);
+      await logout;
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'SERVER_REVOKE_UNCONFIRMED',
+        logout: { state: 'SERVER_UNCONFIRMED', pendingSteps: ['SERVER'], serverStatus: 'TIMED_OUT' },
+      });
+      expect(serverLogout).toHaveBeenCalledTimes(1);
+
+      const retry = runtime.retryLogoutRecovery();
+      await jest.advanceTimersByTimeAsync(2_999);
+      expect(serverLogout).toHaveBeenCalledTimes(1);
+      confirmServer();
+      await retry;
+      expect(serverLogout).toHaveBeenCalledTimes(1);
+      expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', logout: null });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('restores the locked phase and publishes only a safe vault failure code', async () => {
@@ -2447,14 +2815,16 @@ describe('production mobile runtime cold start', () => {
       let resolveDrain!: (value: unknown[]) => void;
       let vaultClosed = false;
       const database = new RuntimeEvidenceDatabase();
+      let runtime!: ProductionMobileRuntime;
       const drainReady = jest.fn(async () => {
         const result = await new Promise<unknown[]>((resolve) => { resolveDrain = resolve; });
         if (vaultClosed) throw new Error('STALE_VAULT_HANDLE');
+        if (runtime.getSnapshot().writeAuthority !== 'FULL') return result;
         await database.runAsync('LATE_SYNC_WRITE');
         return result;
       });
       const nextProgressAt = jest.fn().mockResolvedValue(Date.now() + 2_000);
-      const runtime = new ProductionMobileRuntime({
+      runtime = new ProductionMobileRuntime({
         ...dependencies({}).dependencies,
         logoutQuiescenceTimeoutMs: 1_000,
       });
@@ -2499,16 +2869,21 @@ describe('production mobile runtime cold start', () => {
       expect(lock).not.toHaveBeenCalled();
       await jest.advanceTimersByTimeAsync(1);
       await logout;
-      expect(clearQueryScope).toHaveBeenCalledTimes(1);
-      expect(lock).toHaveBeenCalledTimes(1);
+      expect(clearQueryScope).not.toHaveBeenCalled();
+      expect(lock).not.toHaveBeenCalled();
       expect(runtime.getSnapshot()).toMatchObject({
-        phase: 'SIGNED_OUT', errorCode: 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT',
+        phase: 'LOGOUT_RECOVERY_REQUIRED',
+        logout: { state: 'LOCAL_RECOVERY_REQUIRED' },
       });
-      const publishCountAtLogout = publish.mock.calls.length;
 
       resolveDrain([]);
       await Promise.resolve();
       await Promise.resolve();
+      await runtime.retryLogoutRecovery();
+      expect(clearQueryScope).toHaveBeenCalledTimes(1);
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', logout: null });
+      const publishCountAtLogout = publish.mock.calls.length;
       await jest.advanceTimersByTimeAsync(300_000);
       expect(refreshDraftReceipt).not.toHaveBeenCalled();
       expect(nextProgressAt).not.toHaveBeenCalled();
@@ -2590,11 +2965,11 @@ describe('production mobile runtime cold start', () => {
       const logout = runtime.logout();
       await jest.advanceTimersByTimeAsync(20);
       await logout;
-      expect(lock).toHaveBeenCalledTimes(1);
+      expect(lock).not.toHaveBeenCalled();
       expect(runtime.getSnapshot()).toMatchObject({
-        phase: 'SIGNED_OUT', draft: null, errorCode: 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT',
+        phase: 'LOGOUT_RECOVERY_REQUIRED', draft: null,
+        logout: { state: 'LOCAL_RECOVERY_REQUIRED' },
       });
-      const publishCountAtLogout = publish.mock.calls.length;
 
       gate.release();
       await expect(observedRefresh).resolves.toEqual(expect.objectContaining({
@@ -2605,6 +2980,10 @@ describe('production mobile runtime cold start', () => {
       expect(database.workSyncState).toBe('ACCEPTED');
       expect(database.workPayload).toBe(JSON.stringify(draft));
       expect(kick).not.toHaveBeenCalled();
+      await runtime.retryLogoutRecovery();
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', logout: null });
+      const publishCountAtLogout = publish.mock.calls.length;
       expect(publish).toHaveBeenCalledTimes(publishCountAtLogout);
       expect(jest.getTimerCount()).toBe(0);
     } finally {
@@ -2666,11 +3045,11 @@ describe('production mobile runtime cold start', () => {
       const logout = runtime.logout();
       await jest.advanceTimersByTimeAsync(20);
       await logout;
-      expect(lock).toHaveBeenCalledTimes(1);
+      expect(lock).not.toHaveBeenCalled();
       expect(runtime.getSnapshot()).toMatchObject({
-        phase: 'SIGNED_OUT', draft: null, errorCode: 'MOBILE_LOGOUT_QUIESCENCE_TIMEOUT',
+        phase: 'LOGOUT_RECOVERY_REQUIRED', draft: null,
+        logout: { state: 'LOCAL_RECOVERY_REQUIRED' },
       });
-      const publishCountAtLogout = publish.mock.calls.length;
 
       gate.release();
       await expect(observedUpload).resolves.toEqual(expect.objectContaining({
@@ -2679,6 +3058,10 @@ describe('production mobile runtime cold start', () => {
       await Promise.resolve();
       expect(database.evidenceRetryState).toBeNull();
       expect(database.evidenceRetryAt).toBeNull();
+      await runtime.retryLogoutRecovery();
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(runtime.getSnapshot()).toMatchObject({ phase: 'SIGNED_OUT', logout: null });
+      const publishCountAtLogout = publish.mock.calls.length;
       expect(publish).toHaveBeenCalledTimes(publishCountAtLogout);
       expect(jest.getTimerCount()).toBe(0);
     } finally {

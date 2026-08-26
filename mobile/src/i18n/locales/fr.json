@@ -280,6 +280,28 @@
     },
     "offlineCachedWork": "Hors ligne — affichage du travail autorisé conservé dans le coffre de cet appareil."
   },
+  "logoutRecovery": {
+    "shellTitle": "Déconnexion sécurisée",
+    "shellDescription": "Neryth verrouille les données opérationnelles jusqu’à la fin de toutes les étapes de déconnexion.",
+    "signingOutTitle": "Déconnexion en cours",
+    "signingOutDescription": "L’accès sécurisé de l’appareil est en cours de fermeture. Gardez Neryth ouvert un instant.",
+    "localTitle": "La déconnexion requiert votre attention",
+    "localDescription": "Certaines données sécurisées sont encore en cours de fermeture sur cet appareil. L’accès opérationnel reste verrouillé jusqu’à votre nouvelle tentative.",
+    "serverTitle": "Déconnexion du serveur non confirmée",
+    "serverDescription": "Cet appareil est déconnecté, mais le serveur n’a pas pu confirmer la révocation. L’accès opérationnel reste verrouillé pendant la nouvelle tentative.",
+    "retry": "Réessayer la déconnexion sécurisée",
+    "retrying": "Nouvelle tentative de déconnexion",
+    "retryFailed": "La déconnexion sécurisée n’est pas encore terminée. Vérifiez la connexion et réessayez.",
+    "steps": {
+      "pendingOperations": "Protéger les opérations en attente",
+      "evidence": "Protéger les preuves enregistrées",
+      "session": "Supprimer la session de l’appareil",
+      "signing": "Fermer l’accès de signature",
+      "localCache": "Effacer le cache local du compte",
+      "vault": "Verrouiller le stockage sécurisé",
+      "server": "Confirmer la déconnexion du serveur"
+    }
+  },
   "field": {
     "sectors": {
       "DEFAULT": "Général",

@@ -40,6 +40,7 @@ const signedOut = (): MobileRuntimeSnapshot => ({
   accountAccessRevision: null,
   writeAuthority: 'UNKNOWN',
   privacyStatus: null,
+  logout: null,
 });
 
 const blocked = (state: Extract<MobileAccountAccess, { mode: 'BLOCKED' }>['state']): MobileAccountAccess => ({

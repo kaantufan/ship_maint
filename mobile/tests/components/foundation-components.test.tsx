@@ -121,6 +121,7 @@ function setAssetScope(role: NonNullable<MobileFieldContext['principal']>['role'
     accountAccessRevision: 'a'.repeat(64),
     writeAuthority: 'FULL',
     privacyStatus: null,
+    logout: null,
   };
 }
 

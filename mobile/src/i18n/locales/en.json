@@ -280,6 +280,28 @@
     },
     "offlineCachedWork": "Offline — showing authorized work cached in this device vault."
   },
+  "logoutRecovery": {
+    "shellTitle": "Signing out safely",
+    "shellDescription": "Neryth keeps operational data locked until every sign-out step is complete.",
+    "signingOutTitle": "Signing out",
+    "signingOutDescription": "Secure device access is being closed. Keep Neryth open for a moment.",
+    "localTitle": "Sign-out needs attention",
+    "localDescription": "Some secure data is still being closed on this device. Operational access remains locked until you retry.",
+    "serverTitle": "Server sign-out unconfirmed",
+    "serverDescription": "This device is signed out, but the server could not confirm revocation. Operational access remains locked while you retry.",
+    "retry": "Retry secure sign-out",
+    "retrying": "Retrying secure sign-out",
+    "retryFailed": "Secure sign-out is still incomplete. Check your connection and try again.",
+    "steps": {
+      "pendingOperations": "Protect pending operations",
+      "evidence": "Protect saved evidence",
+      "session": "Remove device session",
+      "signing": "Close signing access",
+      "localCache": "Clear local account cache",
+      "vault": "Lock secure storage",
+      "server": "Confirm server sign-out"
+    }
+  },
   "field": {
     "sectors": {
       "DEFAULT": "General",

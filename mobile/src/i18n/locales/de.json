@@ -280,6 +280,28 @@
     },
     "offlineCachedWork": "Offline — autorisierte Arbeit aus dem Gerätesafe wird angezeigt."
   },
+  "logoutRecovery": {
+    "shellTitle": "Sicher abmelden",
+    "shellDescription": "Neryth hält Betriebsdaten gesperrt, bis alle Abmeldeschritte abgeschlossen sind.",
+    "signingOutTitle": "Abmeldung läuft",
+    "signingOutDescription": "Der sichere Gerätezugriff wird geschlossen. Lass Neryth noch einen Moment geöffnet.",
+    "localTitle": "Abmeldung erfordert Aufmerksamkeit",
+    "localDescription": "Einige geschützte Daten auf diesem Gerät werden noch geschlossen. Der Betriebszugriff bleibt bis zum erneuten Versuch gesperrt.",
+    "serverTitle": "Serverabmeldung nicht bestätigt",
+    "serverDescription": "Dieses Gerät ist abgemeldet, aber der Server konnte den Widerruf nicht bestätigen. Der Betriebszugriff bleibt während des erneuten Versuchs gesperrt.",
+    "retry": "Sichere Abmeldung wiederholen",
+    "retrying": "Sichere Abmeldung wird wiederholt",
+    "retryFailed": "Die sichere Abmeldung ist noch nicht abgeschlossen. Prüfe die Verbindung und versuche es erneut.",
+    "steps": {
+      "pendingOperations": "Ausstehende Vorgänge schützen",
+      "evidence": "Gespeicherte Nachweise schützen",
+      "session": "Gerätesitzung entfernen",
+      "signing": "Signaturzugriff schließen",
+      "localCache": "Lokalen Kontospeicher leeren",
+      "vault": "Sicheren Speicher sperren",
+      "server": "Serverabmeldung bestätigen"
+    }
+  },
   "field": {
     "sectors": {
       "DEFAULT": "Allgemein",
