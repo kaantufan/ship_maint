@@ -1,4 +1,5 @@
 import type { MobileAccountAccess, MobileBootstrapV2Response } from '@neryth/shared/mobile';
+import type { BiometricVaultState } from '@/security/biometricVault';
 
 export type ReturnTypeOfBootstrap = MobileBootstrapV2Response;
 
@@ -35,4 +36,5 @@ export type MobileRuntimeAccountAuthority = {
   accountAccess: MobileAccountAccess | null;
   accountAccessRevision: string | null;
   writeAuthority: MobileWriteAuthority;
+  biometricState: BiometricVaultState;
 };

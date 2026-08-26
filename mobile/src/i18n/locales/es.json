@@ -141,7 +141,15 @@
       "revokedTitle": "Acceso del dispositivo revocado",
       "revokedBody": "Conéctate e inicia sesión de nuevo. Los datos locales no se borrarán en silencio.",
       "keyUnavailableTitle": "Clave de evidencia no disponible",
-      "keyUnavailableBody": "La evidencia protegida requiere recuperación o cuarentena."
+      "keyUnavailableBody": "La evidencia protegida requiere recuperación o cuarentena.",
+      "biometricInvalidatedTitle": "El desbloqueo biométrico requiere atención",
+      "biometricInvalidatedBody": "Tu trabajo sin conexión sigue protegido. Inicia sesión de nuevo con tu contraseña para recuperar el acceso o configurar la biometría otra vez.",
+      "passwordFallback": "Iniciar sesión con contraseña"
+    },
+    "biometric": {
+      "promptMessage": "Desbloquear el trabajo sin conexión de Neryth",
+      "promptDescription": "Confirma tu identidad para proteger el trabajo sin conexión de este dispositivo.",
+      "promptSubtitle": "Neryth CMMS"
     },
     "card": {
       "open": "Abrir trabajo",
@@ -429,7 +437,17 @@
       "deletionWarning": "Esto revoca el acceso de la cuenta y del dispositivo. Los registros de auditoría de mantenimiento exigidos por contrato pueden seudonimizarse y conservarse.",
       "confirmDeletion": "Confirmar solicitud de eliminación",
       "deletionFailed": "No se aceptó la solicitud de eliminación. No se eliminó ningún dato local sin avisar.",
-      "signOut": "Cerrar sesión"
+      "signOut": "Cerrar sesión",
+      "biometric": {
+        "title": "Desbloqueo biométrico sin conexión",
+        "offDescription": "Desactivado de forma predeterminada. Actívalo solo tras iniciar sesión en línea con tu contraseña.",
+        "enabledDescription": "La biometría protege el desbloqueo del almacén sin conexión. El inicio con contraseña sigue disponible en línea.",
+        "invalidatedDescription": "Inicia sesión de nuevo con tu contraseña. El almacén sin conexión y el trabajo pendiente no se eliminaron.",
+        "enable": "Activar desbloqueo biométrico",
+        "disable": "Desactivar desbloqueo biométrico",
+        "reEnable": "Configurar biometría de nuevo",
+        "actionFailed": "No se pudo cambiar la configuración biométrica. Tus datos locales siguen protegidos."
+      }
     },
     "delivery": {
       "disabled": "Desactivado",

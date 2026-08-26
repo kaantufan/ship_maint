@@ -46,6 +46,10 @@ import {
 import { DeviceSigningKey } from '@/security/deviceSigning';
 import type { SecureSecretStore } from '@/security/secureStore';
 import { expoSecureSecretStore, scopedSecretName } from '@/security/secureStore';
+import {
+  BiometricVaultController,
+  type BiometricPromptCopy,
+} from '@/security/biometricVault';
 import type { EvidenceKeyStore } from '@/evidence/types';
 import type { CameraCapturedPicture } from 'expo-camera';
 import {
@@ -135,7 +139,9 @@ export type MobileRuntimeDependencies = {
   openVault(input: {
     slot: string;
     expectedScope?: { companyId: string; principalId: string };
+    secretStore?: SecureSecretStore;
   }): Promise<PrincipalVaultSession>;
+  biometricVault?: BiometricVaultController;
   createApi(session: MemoryAccessSession): MobileApiClient;
   createAttachmentTransport?(api: MobileApiClient): HttpAttachmentTransport;
   platform: 'IOS' | 'ANDROID';
@@ -162,6 +168,7 @@ const INITIAL_SNAPSHOT: MobileRuntimeSnapshot = {
   accountAccess: null,
   accountAccessRevision: null,
   writeAuthority: 'UNKNOWN',
+  biometricState: 'OFF',
   privacyStatus: null,
   logout: null,
 };
@@ -171,6 +178,7 @@ const MAX_SYNC_PROGRESS_DELAY_MS = 300_000;
 const MAX_SYNC_PROGRESS_FAILURE_DELAY_MS = 300_000;
 const DEFAULT_LOGOUT_QUIESCENCE_TIMEOUT_MS = 15_000;
 const DEFAULT_LOGOUT_SERVER_TIMEOUT_MS = 3_000;
+const PASSWORD_AUTHENTICATION_FRESH_MS = 5 * 60_000;
 
 const LOGOUT_PRESENTATION_STEPS: Readonly<Record<MobileLogoutRetryStep, MobileLogoutPresentationStep>> = {
   PENDING_QUEUE: 'PENDING_OPERATIONS',
@@ -210,6 +218,8 @@ function vaultUnlockErrorCode(error: unknown): string {
     'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
     'MOBILE_UNLOCK_AUTHORITY_QUIESCENCE_TIMEOUT',
     'MOBILE_VAULT_UNLOCK_FORBIDDEN',
+    'BIOMETRIC_KEY_INVALIDATED',
+    'BIOMETRIC_PROMPT_REQUIRED',
   ].includes(code) ? code : 'MOBILE_VAULT_UNLOCK_FAILED';
 }
 
@@ -274,6 +284,7 @@ export class ProductionMobileRuntime {
   private snapshot: MobileRuntimeSnapshot = INITIAL_SNAPSHOT;
   private readonly listeners = new Set<() => void>();
   private readonly secrets: SecureSecretStore;
+  private readonly biometricVault: BiometricVaultController | null;
   private readonly wallNow: () => number;
   private readonly monotonicNow: () => number;
   private readonly randomId: () => string;
@@ -314,6 +325,11 @@ export class ProductionMobileRuntime {
   private terminalRefreshFlight: Promise<void> | null = null;
   private startFlight: Promise<void> | null = null;
   private passwordSessionMayClearOfflineDeny = false;
+  private passwordAuthentication: {
+    companyId: string;
+    principalId: string;
+    authenticatedAt: number;
+  } | null = null;
   private authorityBootstrapRefreshRequired = false;
   private pendingVaultLock: PrincipalVaultSession | null = null;
   private pendingQueryScopeCleanup: (() => Promise<void> | void) | null = null;
@@ -325,7 +341,8 @@ export class ProductionMobileRuntime {
   readonly field: MobileFieldOperationsRuntime;
 
   constructor(private readonly dependencies: MobileRuntimeDependencies) {
-    this.secrets = dependencies.secretStore ?? expoSecureSecretStore;
+    this.biometricVault = dependencies.biometricVault ?? null;
+    this.secrets = this.biometricVault ?? dependencies.secretStore ?? expoSecureSecretStore;
     this.wallNow = dependencies.wallNow ?? Date.now;
     this.monotonicNow = dependencies.monotonicNow
       ?? (() => globalThis.performance?.now?.() ?? Date.now());
@@ -351,6 +368,45 @@ export class ProductionMobileRuntime {
 
   cameraCaptureOverride(): (() => CameraCapturedPicture | null) | undefined {
     return this.dependencies.captureCameraFixture;
+  }
+
+  private passwordFallbackAllowed(scope: { companyId: string; principalId: string } | undefined): boolean {
+    const authentication = this.passwordAuthentication;
+    return Boolean(scope && authentication && this.snapshot.online
+      && authentication.companyId === scope.companyId
+      && authentication.principalId === scope.principalId
+      && this.wallNow() >= authentication.authenticatedAt
+      && this.wallNow() - authentication.authenticatedAt <= PASSWORD_AUTHENTICATION_FRESH_MS);
+  }
+
+  private async bindBiometricSlot(input: {
+    slot: string;
+    scope?: { companyId: string; principalId: string };
+    prompt: BiometricPromptCopy | null;
+  }): Promise<void> {
+    if (!this.biometricVault) return;
+    const fallbackAllowed = this.passwordFallbackAllowed(input.scope);
+    if (input.scope) {
+      await this.biometricVault.bindPrincipal({
+        slot: input.slot,
+        ...input.scope,
+        passwordFallbackAllowed: fallbackAllowed,
+        prompt: input.prompt,
+      });
+    } else {
+      await this.biometricVault.prepareSlot(input.slot, false, input.prompt);
+    }
+    const state = await this.biometricVault.currentState();
+    this.publish({ biometricState: state });
+    if (state === 'INVALIDATED' && !fallbackAllowed) throw new Error('BIOMETRIC_KEY_INVALIDATED');
+    if (state === 'ENABLED' && !fallbackAllowed && !input.prompt) {
+      throw new Error('BIOMETRIC_PROMPT_REQUIRED');
+    }
+  }
+
+  private async refreshBiometricState(): Promise<void> {
+    if (!this.biometricVault) return;
+    this.publish({ biometricState: await this.biometricVault.currentState() });
   }
 
   private publish(patch: Partial<MobileRuntimeSnapshot>): void {
@@ -527,6 +583,8 @@ export class ProductionMobileRuntime {
     this.refreshTerminalLatched = true;
     this.offlineDenyLatched = true;
     this.passwordSessionMayClearOfflineDeny = false;
+    this.passwordAuthentication = null;
+    this.biometricVault?.clearBinding();
     if (this.terminalRefreshFlight) return this.terminalRefreshFlight;
 
     this.fenceWriteRuntime();
@@ -710,6 +768,8 @@ export class ProductionMobileRuntime {
 
   private async clearRuntimeForNonSessionOutcome(reason: 'ACCOUNT_RESTRICTED' | 'PRIVACY_ONLY'): Promise<void> {
     this.fenceWriteRuntime();
+    this.passwordAuthentication = null;
+    this.biometricVault?.clearBinding();
     this.unbindAuthoritySession();
     this.privacyStatusToken = null;
     const previousSession = this.session;
@@ -953,6 +1013,11 @@ export class ProductionMobileRuntime {
         || login.accountAccessRevision !== bootstrap.accountAccessRevision) {
         throw new Error('MOBILE_ACCOUNT_AUTHORITY_MISMATCH');
       }
+      // Password authentication must never be preceded by a biometric read
+      // from the previously active principal binding. Adoption writes only a
+      // legacy staging alias; exact slot migration occurs after vault scope is
+      // proven during unlock.
+      this.biometricVault?.clearBinding();
       const adoptedSigner = await DeviceSigningKey.adoptEnrollment({
         workspace: input.workspace,
         identifier: input.identifier,
@@ -1001,6 +1066,11 @@ export class ProductionMobileRuntime {
       this.bootstrap = bootstrap;
       this.authorityBootstrapRefreshRequired = false;
       this.privacyStatusToken = null;
+      this.passwordAuthentication = {
+        companyId: bootstrap.principal.companyId,
+        principalId: bootstrap.principal.principalId,
+        authenticatedAt: this.wallNow(),
+      };
       const facility = bootstrap.facilities.find((entry) => entry.id === previousSnapshot.activeFacility?.id)
         ?? bootstrap.facilities[0]
         ?? null;
@@ -1038,6 +1108,8 @@ export class ProductionMobileRuntime {
           errorCode: errorCode(reportedError),
         });
       } else {
+        this.passwordAuthentication = null;
+        this.biometricVault?.clearBinding();
         this.session = null;
         this.api = null;
         this.vault = null;
@@ -1133,7 +1205,7 @@ export class ProductionMobileRuntime {
     return this.session.currentAccessToken()!;
   }
 
-  async unlock(): Promise<PrincipalVaultSession> {
+  async unlock(prompt: BiometricPromptCopy | null = null): Promise<PrincipalVaultSession> {
     if (this.refreshTerminalLatched && !this.passwordSessionMayClearOfflineDeny) {
       throw new Error('REAUTHENTICATION_REQUIRED');
     }
@@ -1146,8 +1218,9 @@ export class ProductionMobileRuntime {
     const unlockSession = this.session;
     this.publish({ phase: 'UNLOCKING', errorCode: null });
     try {
-      return await this.unlockActiveVault();
+      return await this.unlockActiveVault(prompt);
     } catch (error) {
+      try { await this.refreshBiometricState(); } catch { /* The bounded unlock code remains authoritative. */ }
       const code = vaultUnlockErrorCode(error);
       if (unlockGeneration === this.runtimeGeneration && !this.logoutFenced) {
         this.publish({
@@ -1177,7 +1250,7 @@ export class ProductionMobileRuntime {
     }
   }
 
-  private async unlockActiveVault(): Promise<PrincipalVaultSession> {
+  private async unlockActiveVault(prompt: BiometricPromptCopy | null): Promise<PrincipalVaultSession> {
     const generation = this.runtimeGeneration;
     const session = this.session;
     let openedVault: PrincipalVaultSession | null = null;
@@ -1216,12 +1289,18 @@ export class ProductionMobileRuntime {
       if (!expectedScope) {
         if (!slot.slot) throw new Error('ACTIVE_VAULT_SLOT_MISSING');
         selectedSlot = slot.slot;
-        openedVault = await this.dependencies.openVault({ slot: slot.slot });
+        await this.bindBiometricSlot({ slot: slot.slot, prompt });
+        openedVault = await this.dependencies.openVault({ slot: slot.slot, secretStore: this.secrets });
         await assertUnlockCurrent();
       } else {
         for (const candidate of slot.slots) {
           try {
-            openedVault = await this.dependencies.openVault({ slot: candidate, expectedScope });
+            await this.bindBiometricSlot({ slot: candidate, scope: expectedScope, prompt });
+            openedVault = await this.dependencies.openVault({
+              slot: candidate,
+              expectedScope,
+              secretStore: this.secrets,
+            });
             await assertUnlockCurrent();
             selectedSlot = candidate;
             break;
@@ -1241,12 +1320,23 @@ export class ProductionMobileRuntime {
           }
           if (!created) throw new Error('ACTIVE_VAULT_SLOT_GENERATION_FAILED');
           selectedSlot = created;
-          openedVault = await this.dependencies.openVault({ slot: created, expectedScope });
+          await this.bindBiometricSlot({ slot: created, scope: expectedScope, prompt });
+          openedVault = await this.dependencies.openVault({
+            slot: created,
+            expectedScope,
+            secretStore: this.secrets,
+          });
           await assertUnlockCurrent();
         }
       }
       if (!openedVault || !selectedSlot) throw new Error('ACTIVE_VAULT_SLOT_MISSING');
       const vault = openedVault;
+      await this.bindBiometricSlot({ slot: selectedSlot, scope: vault.scope, prompt });
+      if (this.passwordFallbackAllowed(vault.scope)) {
+        await this.biometricVault?.migrateLegacyAliases();
+        await this.refreshBiometricState();
+      }
+      await assertUnlockCurrent();
       let resolvedBootstrap = this.bootstrap;
       if (!this.bootstrap) {
         const cached = await loadBootstrapCache({
@@ -1328,6 +1418,7 @@ export class ProductionMobileRuntime {
         }
         throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
       }
+      this.biometricVault?.clearPasswordFallback();
       return vault;
     } catch (error) {
       if (openedVault) {
@@ -1384,6 +1475,7 @@ export class ProductionMobileRuntime {
       errorCode: null,
     });
     await active.lock();
+    this.biometricVault?.clearBinding();
   }
 
   private async configureUnlockedRuntime(expectedGeneration = this.runtimeGeneration): Promise<void> {
@@ -1494,6 +1586,89 @@ export class ProductionMobileRuntime {
       return;
     }
     this.publish({ writeAuthority: 'FULL', errorCode: null });
+  }
+
+  async enableBiometrics(copy: BiometricPromptCopy): Promise<void> {
+    const context = this.assertBiometricSettingsContext();
+    try {
+      await this.biometricVault!.bindPrincipal({
+        slot: context.vault.vaultId,
+        companyId: context.vault.scope.companyId,
+        principalId: context.vault.scope.principalId,
+        passwordFallbackAllowed: true,
+        prompt: copy,
+      });
+      await this.biometricVault!.migrateLegacyAliases();
+      await this.biometricVault!.enable(copy, context.isCurrent);
+      this.biometricVault!.clearPasswordFallback();
+      this.publish({ biometricState: 'ENABLED', errorCode: null });
+    } catch (error) {
+      await this.refreshBiometricState();
+      this.publish({ errorCode: errorCode(error) });
+      throw error;
+    }
+  }
+
+  canConfigureBiometrics(): boolean {
+    return Boolean(this.biometricVault && this.snapshot.phase === 'READY' && this.snapshot.online && this.foreground
+      && this.vault && this.bootstrap && this.session?.currentState() === 'AUTHENTICATED'
+      && this.passwordFallbackAllowed(this.vault.scope));
+  }
+
+  async disableBiometrics(): Promise<void> {
+    const context = this.assertBiometricSettingsContext();
+    try {
+      await this.biometricVault!.bindPrincipal({
+        slot: context.vault.vaultId,
+        companyId: context.vault.scope.companyId,
+        principalId: context.vault.scope.principalId,
+        passwordFallbackAllowed: true,
+      });
+      await this.biometricVault!.disable(context.isCurrent);
+      this.biometricVault!.clearPasswordFallback();
+      this.publish({ biometricState: 'OFF', errorCode: null });
+    } catch (error) {
+      await this.refreshBiometricState();
+      this.publish({ errorCode: errorCode(error) });
+      throw error;
+    }
+  }
+
+  requestBiometricPasswordFallback(): void {
+    if (this.snapshot.biometricState !== 'INVALIDATED') return;
+    this.fenceWriteRuntime();
+    this.passwordAuthentication = null;
+    this.biometricVault?.clearPasswordFallback();
+    this.publish({
+      phase: 'REAUTHENTICATION_REQUIRED',
+      writeAuthority: 'FROZEN',
+      errorCode: 'BIOMETRIC_PASSWORD_REAUTH_REQUIRED',
+    });
+  }
+
+  private assertBiometricSettingsContext(): {
+    vault: PrincipalVaultSession;
+    isCurrent: () => boolean;
+  } {
+    if (!this.biometricVault) throw new Error('BIOMETRIC_MODULE_UNAVAILABLE');
+    if (this.snapshot.phase !== 'READY' || !this.snapshot.online || !this.foreground || !this.vault || !this.bootstrap
+      || !this.session || this.session.currentState() !== 'AUTHENTICATED') {
+      throw new Error('BIOMETRIC_ONLINE_READY_REQUIRED');
+    }
+    if (!this.passwordFallbackAllowed(this.vault.scope)) {
+      throw new Error('BIOMETRIC_PASSWORD_REAUTH_REQUIRED');
+    }
+    const vault = this.vault;
+    const session = this.session;
+    const generation = this.runtimeGeneration;
+    return {
+      vault,
+      isCurrent: () => this.isRuntimeGenerationCurrent(generation, vault, session)
+        && this.snapshot.phase === 'READY'
+        && this.snapshot.online
+        && this.foreground
+        && this.passwordFallbackAllowed(vault.scope),
+    };
   }
 
   setOnline(online: boolean): void {
@@ -2048,6 +2223,8 @@ export class ProductionMobileRuntime {
   private beginLogoutFence(): void {
     this.logoutFenced = true;
     this.runtimeGeneration += 1;
+    this.passwordAuthentication = null;
+    this.biometricVault?.clearBinding();
     this.logoutOfflineDenyCommitted = false;
     this.logoutRefreshSecretRemoved = false;
     const vaultAtIntent = this.vault;
@@ -2614,12 +2791,14 @@ export function createProductionMobileRuntime(input: {
   if (input.apiOrigin) {
     try { gateway = new MobilePublicAuthGateway(input.apiOrigin, input.fetcher); } catch { gateway = null; }
   }
+  const biometricVault = new BiometricVaultController(input.secretStore ?? expoSecureSecretStore);
   return new ProductionMobileRuntime({
     authGateway: gateway,
-    openVault: input.openVault,
+    openVault: (vaultInput) => input.openVault({ ...vaultInput, secretStore: biometricVault }),
+    biometricVault,
     createApi: (session) => new MobileApiClient(input.apiOrigin!, session, input.fetcher),
     createAttachmentTransport: (api) => new HttpAttachmentTransport(api, input.fetcher),
-    ...(input.secretStore ? { secretStore: input.secretStore } : {}),
+    secretStore: biometricVault,
     ...(input.evidenceKeys ? { evidenceKeys: input.evidenceKeys } : {}),
     ...(input.captureCameraFixture ? { captureCameraFixture: input.captureCameraFixture } : {}),
     platform: input.platform,

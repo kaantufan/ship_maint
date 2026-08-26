@@ -141,7 +141,15 @@
       "revokedTitle": "기기 접근 취소됨",
       "revokedBody": "연결 후 다시 로그인하세요. 로컬 데이터는 몰래 삭제되지 않습니다.",
       "keyUnavailableTitle": "증거 키를 사용할 수 없음",
-      "keyUnavailableBody": "보호된 증거는 복구 또는 격리가 필요합니다."
+      "keyUnavailableBody": "보호된 증거는 복구 또는 격리가 필요합니다.",
+      "biometricInvalidatedTitle": "생체 인증 잠금 해제에 확인이 필요합니다",
+      "biometricInvalidatedBody": "오프라인 작업은 계속 보호됩니다. 비밀번호로 다시 로그인하여 액세스를 복원하거나 생체 인증을 다시 설정하세요.",
+      "passwordFallback": "비밀번호로 로그인"
+    },
+    "biometric": {
+      "promptMessage": "Neryth 오프라인 작업 잠금 해제",
+      "promptDescription": "이 기기의 오프라인 작업을 보호하려면 본인임을 확인하세요.",
+      "promptSubtitle": "Neryth CMMS"
     },
     "card": {
       "open": "작업 열기",
@@ -429,7 +437,17 @@
       "deletionWarning": "계정 및 기기 접근이 취소됩니다. 계약상 필요한 유지보수 감사 기록은 가명 처리 후 보관될 수 있습니다.",
       "confirmDeletion": "삭제 요청 확인",
       "deletionFailed": "삭제 요청이 수락되지 않았습니다. 로컬 데이터는 알림 없이 삭제되지 않았습니다.",
-      "signOut": "로그아웃"
+      "signOut": "로그아웃",
+      "biometric": {
+        "title": "오프라인 생체 인증 잠금 해제",
+        "offDescription": "기본적으로 꺼져 있습니다. 온라인에서 비밀번호로 새로 로그인한 후에만 활성화하세요.",
+        "enabledDescription": "생체 인증이 이 기기의 오프라인 보관함 잠금 해제를 보호합니다. 온라인 비밀번호 로그인도 계속 사용할 수 있습니다.",
+        "invalidatedDescription": "비밀번호로 다시 로그인하세요. 오프라인 보관함과 대기 중인 작업은 삭제되지 않았습니다.",
+        "enable": "생체 인증 잠금 해제 켜기",
+        "disable": "생체 인증 잠금 해제 끄기",
+        "reEnable": "생체 인증 다시 설정",
+        "actionFailed": "생체 인증 설정을 변경하지 못했습니다. 로컬 데이터는 계속 보호됩니다."
+      }
     },
     "delivery": {
       "disabled": "사용 안 함",

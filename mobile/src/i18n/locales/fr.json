@@ -141,7 +141,15 @@
       "revokedTitle": "Accès de l’appareil révoqué",
       "revokedBody": "Reconnectez-vous. Les données locales ne seront pas supprimées silencieusement.",
       "keyUnavailableTitle": "Clé de preuve indisponible",
-      "keyUnavailableBody": "La preuve protégée nécessite récupération ou quarantaine."
+      "keyUnavailableBody": "La preuve protégée nécessite récupération ou quarantaine.",
+      "biometricInvalidatedTitle": "Le déverrouillage biométrique nécessite votre attention",
+      "biometricInvalidatedBody": "Votre travail hors ligne reste protégé. Reconnectez-vous avec votre mot de passe pour rétablir l’accès ou reconfigurer la biométrie.",
+      "passwordFallback": "Se connecter avec le mot de passe"
+    },
+    "biometric": {
+      "promptMessage": "Déverrouiller le travail hors ligne Neryth",
+      "promptDescription": "Confirmez votre identité pour protéger le travail hors ligne sur cet appareil.",
+      "promptSubtitle": "Neryth CMMS"
     },
     "card": {
       "open": "Ouvrir le travail",
@@ -429,7 +437,17 @@
       "deletionWarning": "Cette action révoque l’accès du compte et de l’appareil. Les journaux d’audit de maintenance requis par contrat peuvent être pseudonymisés et conservés.",
       "confirmDeletion": "Confirmer la demande de suppression",
       "deletionFailed": "La demande de suppression n’a pas été acceptée. Aucune donnée locale n’a été supprimée silencieusement.",
-      "signOut": "Se déconnecter"
+      "signOut": "Se déconnecter",
+      "biometric": {
+        "title": "Déverrouillage biométrique hors ligne",
+        "offDescription": "Désactivé par défaut. Activez-le uniquement après une nouvelle connexion en ligne par mot de passe.",
+        "enabledDescription": "La biométrie protège le déverrouillage du coffre hors ligne. La connexion par mot de passe reste disponible en ligne.",
+        "invalidatedDescription": "Reconnectez-vous avec votre mot de passe. Le coffre hors ligne et le travail en attente n’ont pas été supprimés.",
+        "enable": "Activer le déverrouillage biométrique",
+        "disable": "Désactiver le déverrouillage biométrique",
+        "reEnable": "Reconfigurer la biométrie",
+        "actionFailed": "Les réglages biométriques n’ont pas pu être modifiés. Vos données locales restent protégées."
+      }
     },
     "delivery": {
       "disabled": "Désactivé",

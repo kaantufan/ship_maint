@@ -141,7 +141,15 @@
       "revokedTitle": "Device access revoked",
       "revokedBody": "Connect and sign in again. Local data will not be silently erased.",
       "keyUnavailableTitle": "Evidence key unavailable",
-      "keyUnavailableBody": "Protected evidence cannot be opened. Recovery or quarantine is required."
+      "keyUnavailableBody": "Protected evidence cannot be opened. Recovery or quarantine is required.",
+      "biometricInvalidatedTitle": "Biometric unlock needs attention",
+      "biometricInvalidatedBody": "Your offline work is still protected. Sign in with your password again to restore access or set up biometrics again.",
+      "passwordFallback": "Sign in with password"
+    },
+    "biometric": {
+      "promptMessage": "Unlock Neryth offline work",
+      "promptDescription": "Confirm your identity to protect offline work on this device.",
+      "promptSubtitle": "Neryth CMMS"
     },
     "card": {
       "open": "Open work",
@@ -429,7 +437,17 @@
       "deletionWarning": "This revokes account and device access. Contractually required maintenance audit records may be pseudonymized and retained.",
       "confirmDeletion": "Confirm deletion request",
       "deletionFailed": "The deletion request was not accepted. No local data was silently removed.",
-      "signOut": "Sign out"
+      "signOut": "Sign out",
+      "biometric": {
+        "title": "Biometric offline unlock",
+        "offDescription": "Off by default. Enable it only after a fresh online password sign-in.",
+        "enabledDescription": "Biometrics protect offline vault unlock on this device. Password sign-in remains available online.",
+        "invalidatedDescription": "Sign in with your password again. Your offline vault and pending work were not deleted.",
+        "enable": "Enable biometric unlock",
+        "disable": "Disable biometric unlock",
+        "reEnable": "Set up biometrics again",
+        "actionFailed": "Biometric settings could not be changed. Your local data remains protected."
+      }
     },
     "delivery": {
       "disabled": "Disabled",

@@ -42,6 +42,9 @@ const mockRuntime = {
   requestAccountDeletion: jest.fn(async () => undefined),
   resumeOnline: jest.fn(async () => undefined),
   setActiveFacility: jest.fn(async () => undefined),
+  enableBiometrics: jest.fn(async () => undefined),
+  disableBiometrics: jest.fn(async () => undefined),
+  canConfigureBiometrics: jest.fn(() => true),
 };
 
 jest.mock('expo-router', () => ({
@@ -120,6 +123,7 @@ function setAssetScope(role: NonNullable<MobileFieldContext['principal']>['role'
     },
     accountAccessRevision: 'a'.repeat(64),
     writeAuthority: 'FULL',
+    biometricState: 'OFF',
     privacyStatus: null,
     logout: null,
   };
@@ -166,6 +170,8 @@ beforeEach(async () => {
   mockRuntime.requestAccountDeletion.mockReset().mockResolvedValue(undefined);
   mockRuntime.resumeOnline.mockReset().mockResolvedValue(undefined);
   mockRuntime.setActiveFacility.mockReset().mockResolvedValue(undefined);
+  mockRuntime.enableBiometrics.mockReset().mockResolvedValue(undefined);
+  mockRuntime.disableBiometrics.mockReset().mockResolvedValue(undefined);
   mockRouter.push.mockClear();
   mockRouter.replace.mockClear();
   setAssetScope('TECHNICIAN', true);
@@ -247,6 +253,34 @@ test('runtime and facility settings show localized sectors and honest device rec
   expect(more.getByText('Vessel A · Maritime')).toBeOnTheScreen();
   expect(within(more.getByTestId('device-recovery-guidance')).getByText('Offline recovery limits')).toBeOnTheScreen();
   expect(within(more.getByTestId('device-recovery-guidance')).getByText(/cannot be recovered/)).toBeOnTheScreen();
+});
+
+test('More keeps biometrics opt-in and sends only localized prompt copy after an explicit action', async () => {
+  mockSnapshot = { ...mockSnapshot, biometricState: 'OFF' } as MobileRuntimeSnapshot;
+  const view = renderWithQuery(<MorePanel />);
+
+  expect(mockRuntime.enableBiometrics).not.toHaveBeenCalled();
+  expect(within(view.getByTestId('biometric-settings')).getByText('Biometric offline unlock')).toBeOnTheScreen();
+  expect(view.getByTestId('enable-biometrics')).toBeEnabled();
+  fireEvent.press(view.getByTestId('enable-biometrics'));
+
+  await waitFor(() => expect(mockRuntime.enableBiometrics).toHaveBeenCalledWith({
+    promptMessage: 'Unlock Neryth offline work',
+    promptDescription: 'Confirm your identity to protect offline work on this device.',
+    promptSubtitle: 'Neryth CMMS',
+    cancelLabel: 'Cancel',
+  }));
+});
+
+test('More presents invalidated biometrics without deleting or hiding read-only work', () => {
+  setReadOnlyAccess();
+  mockSnapshot = { ...mockSnapshot, biometricState: 'INVALIDATED' } as MobileRuntimeSnapshot;
+  const view = renderWithQuery(<MorePanel />);
+
+  expect(within(view.getByTestId('biometric-settings')).getByText(/Sign in with your password again/)).toBeOnTheScreen();
+  expect(view.getByTestId('reenable-biometrics')).toBeEnabled();
+  expect(view.queryByTestId('disable-biometrics')).toBeNull();
+  expect(view.getByTestId('sign-out')).toBeEnabled();
 });
 
 test('More shows authoritative low-storage guidance and contains rejected actions', async () => {

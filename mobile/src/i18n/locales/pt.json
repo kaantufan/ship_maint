@@ -141,7 +141,15 @@
       "revokedTitle": "Acesso do dispositivo revogado",
       "revokedBody": "Conecte e entre novamente. Os dados locais não serão apagados silenciosamente.",
       "keyUnavailableTitle": "Chave da evidência indisponível",
-      "keyUnavailableBody": "A evidência protegida exige recuperação ou quarentena."
+      "keyUnavailableBody": "A evidência protegida exige recuperação ou quarentena.",
+      "biometricInvalidatedTitle": "O desbloqueio biométrico precisa de atenção",
+      "biometricInvalidatedBody": "O trabalho offline continua protegido. Entre novamente com a senha para restaurar o acesso ou configurar a biometria outra vez.",
+      "passwordFallback": "Entrar com a senha"
+    },
+    "biometric": {
+      "promptMessage": "Desbloquear o trabalho offline do Neryth",
+      "promptDescription": "Confirme sua identidade para proteger o trabalho offline neste dispositivo.",
+      "promptSubtitle": "Neryth CMMS"
     },
     "card": {
       "open": "Abrir trabalho",
@@ -429,7 +437,17 @@
       "deletionWarning": "Isso revoga o acesso da conta e do dispositivo. Registros de auditoria de manutenção exigidos por contrato podem ser pseudonimizados e mantidos.",
       "confirmDeletion": "Confirmar solicitação de exclusão",
       "deletionFailed": "A solicitação de exclusão não foi aceita. Nenhum dado local foi removido silenciosamente.",
-      "signOut": "Sair"
+      "signOut": "Sair",
+      "biometric": {
+        "title": "Desbloqueio biométrico offline",
+        "offDescription": "Desativado por padrão. Ative somente após um novo login online com senha.",
+        "enabledDescription": "A biometria protege o desbloqueio do cofre offline. O login online com senha continua disponível.",
+        "invalidatedDescription": "Entre novamente com sua senha. O cofre offline e o trabalho pendente não foram excluídos.",
+        "enable": "Ativar desbloqueio biométrico",
+        "disable": "Desativar desbloqueio biométrico",
+        "reEnable": "Configurar biometria novamente",
+        "actionFailed": "Não foi possível alterar as configurações biométricas. Seus dados locais continuam protegidos."
+      }
     },
     "delivery": {
       "disabled": "Desativado",

@@ -33,6 +33,98 @@ jest.mock('@/evidence', () => {
   };
 });
 
+describe('production biometric settings authority', () => {
+  const prompt = {
+    promptMessage: 'Localized unlock',
+    promptDescription: 'Localized description',
+    promptSubtitle: 'Neryth CMMS',
+    cancelLabel: 'Localized cancel',
+  };
+
+  function biometricRuntime(passwordAgeMs = 0) {
+    const biometricVault = {
+      bindPrincipal: jest.fn(async () => undefined),
+      migrateLegacyAliases: jest.fn(async () => undefined),
+      enable: jest.fn(async () => undefined),
+      disable: jest.fn(async () => undefined),
+      clearPasswordFallback: jest.fn(),
+      clearBinding: jest.fn(),
+      currentState: jest.fn(async () => 'OFF' as const),
+      get: jest.fn(), set: jest.fn(), remove: jest.fn(),
+    };
+    const now = Date.parse('2026-08-26T12:00:00.000Z');
+    const runtime = new ProductionMobileRuntime({
+      ...dependencies({}).dependencies,
+      biometricVault: biometricVault as never,
+      secretStore: biometricVault as never,
+      wallNow: () => now,
+    });
+    const vault = {
+      database: new RuntimeEvidenceDatabase(),
+      databaseName: 'neryth-test.db',
+      vaultId: '10000000-0000-4000-8000-000000000001',
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      lock: jest.fn(async () => undefined),
+    };
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(runtime, { biometricState: 'OFF' }),
+      vault,
+      bootstrap,
+      session: { currentState: () => 'AUTHENTICATED' },
+      passwordAuthentication: {
+        companyId: ids.companyId,
+        principalId: ids.principalId,
+        authenticatedAt: now - passwordAgeMs,
+      },
+    });
+    return { biometricVault, runtime };
+  }
+
+  it('enables biometrics only from READY online with a fresh password-backed scope', async () => {
+    const { biometricVault, runtime } = biometricRuntime();
+
+    expect(runtime.canConfigureBiometrics()).toBe(true);
+    await runtime.enableBiometrics(prompt);
+
+    expect(biometricVault.bindPrincipal).toHaveBeenCalledWith(expect.objectContaining({
+      slot: '10000000-0000-4000-8000-000000000001',
+      companyId: ids.companyId,
+      principalId: ids.principalId,
+      passwordFallbackAllowed: true,
+      prompt,
+    }));
+    expect(biometricVault.migrateLegacyAliases).toHaveBeenCalledTimes(1);
+    expect(biometricVault.enable).toHaveBeenCalledWith(prompt, expect.any(Function));
+    expect(runtime.getSnapshot().biometricState).toBe('ENABLED');
+  });
+
+  it('rejects a stale password-backed scope before invoking biometric setup', async () => {
+    const { biometricVault, runtime } = biometricRuntime(5 * 60_000 + 1);
+
+    expect(runtime.canConfigureBiometrics()).toBe(false);
+    await expect(runtime.enableBiometrics(prompt)).rejects.toThrow('BIOMETRIC_PASSWORD_REAUTH_REQUIRED');
+    expect(biometricVault.enable).not.toHaveBeenCalled();
+  });
+
+  it('moves invalidated unlock to explicit password reauthentication without deleting the vault', () => {
+    const { biometricVault, runtime } = biometricRuntime();
+    const generationBefore = (runtime as unknown as { runtimeGeneration: number }).runtimeGeneration;
+    Object.assign(runtime as unknown as Record<string, unknown>, {
+      snapshot: readySnapshot(runtime, { biometricState: 'INVALIDATED' }),
+    });
+
+    runtime.requestBiometricPasswordFallback();
+
+    expect(runtime.getSnapshot()).toMatchObject({
+      phase: 'REAUTHENTICATION_REQUIRED',
+      biometricState: 'INVALIDATED',
+      errorCode: 'BIOMETRIC_PASSWORD_REAUTH_REQUIRED',
+    });
+    expect(biometricVault.remove).not.toHaveBeenCalled();
+    expect((runtime as unknown as { runtimeGeneration: number }).runtimeGeneration).toBe(generationBefore + 1);
+  });
+});
+
 const ids = {
   companyId: '00000000-0000-4000-8000-000000000001',
   principalId: '00000000-0000-4000-8000-000000000002',

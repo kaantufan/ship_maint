@@ -39,6 +39,7 @@ const signedOut = (): MobileRuntimeSnapshot => ({
   accountAccess: null,
   accountAccessRevision: null,
   writeAuthority: 'UNKNOWN',
+  biometricState: 'OFF',
   privacyStatus: null,
   logout: null,
 });

@@ -141,7 +141,15 @@
       "revokedTitle": "Gerätezugriff widerrufen",
       "revokedBody": "Erneut verbinden und anmelden. Lokale Daten werden nicht still gelöscht.",
       "keyUnavailableTitle": "Nachweisschlüssel nicht verfügbar",
-      "keyUnavailableBody": "Geschützte Nachweise benötigen Wiederherstellung oder Quarantäne."
+      "keyUnavailableBody": "Geschützte Nachweise benötigen Wiederherstellung oder Quarantäne.",
+      "biometricInvalidatedTitle": "Biometrische Entsperrung erfordert Aufmerksamkeit",
+      "biometricInvalidatedBody": "Ihre Offline-Arbeit bleibt geschützt. Melden Sie sich erneut mit Ihrem Passwort an, um den Zugriff wiederherzustellen oder Biometrie neu einzurichten.",
+      "passwordFallback": "Mit Passwort anmelden"
+    },
+    "biometric": {
+      "promptMessage": "Neryth-Offline-Arbeit entsperren",
+      "promptDescription": "Bestätigen Sie Ihre Identität, um Offline-Arbeit auf diesem Gerät zu schützen.",
+      "promptSubtitle": "Neryth CMMS"
     },
     "card": {
       "open": "Arbeit öffnen",
@@ -429,7 +437,17 @@
       "deletionWarning": "Dies widerruft Konto- und Gerätezugriff. Vertraglich nötige Wartungsprüfungen können pseudonymisiert aufbewahrt werden.",
       "confirmDeletion": "Löschantrag bestätigen",
       "deletionFailed": "Löschantrag wurde nicht angenommen. Lokale Daten wurden nicht unbemerkt entfernt.",
-      "signOut": "Abmelden"
+      "signOut": "Abmelden",
+      "biometric": {
+        "title": "Biometrische Offline-Entsperrung",
+        "offDescription": "Standardmäßig aus. Nur nach einer neuen Online-Passwortanmeldung aktivieren.",
+        "enabledDescription": "Biometrie schützt die Offline-Tresorentsperrung auf diesem Gerät. Die Online-Passwortanmeldung bleibt verfügbar.",
+        "invalidatedDescription": "Melden Sie sich erneut mit Ihrem Passwort an. Offline-Tresor und ausstehende Arbeit wurden nicht gelöscht.",
+        "enable": "Biometrische Entsperrung aktivieren",
+        "disable": "Biometrische Entsperrung deaktivieren",
+        "reEnable": "Biometrie erneut einrichten",
+        "actionFailed": "Die biometrischen Einstellungen konnten nicht geändert werden. Ihre lokalen Daten bleiben geschützt."
+      }
     },
     "delivery": {
       "disabled": "Deaktiviert",

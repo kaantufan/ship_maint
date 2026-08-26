@@ -31,6 +31,7 @@ const snapshot = (phase: MobileRuntimeSnapshot['phase']): MobileRuntimeSnapshot 
   accountAccess: null,
   accountAccessRevision: null,
   writeAuthority: 'FROZEN',
+  biometricState: 'OFF',
   privacyStatus: null,
   logout: null,
 });

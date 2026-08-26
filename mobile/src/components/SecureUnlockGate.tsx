@@ -3,17 +3,26 @@ import { AppState, Pressable, StyleSheet, Text, View, type AppStateStatus } from
 import { useTranslation } from 'react-i18next';
 import { useAppTheme } from '@/design/theme';
 import type { PrincipalVaultSession } from '@/db/vault';
+import { AccountStateFocusHeading } from './AccountStateFocusHeading';
 
-export type UnlockState = 'LOCKED' | 'UNLOCKING' | 'UNLOCKED' | 'REVOKED' | 'KEY_UNAVAILABLE';
+export type UnlockState =
+  | 'LOCKED'
+  | 'UNLOCKING'
+  | 'UNLOCKED'
+  | 'REVOKED'
+  | 'KEY_UNAVAILABLE'
+  | 'BIOMETRIC_INVALIDATED';
 
 export function SecureUnlockGate({
   children,
   initialState = 'LOCKED',
   lock,
+  onPasswordFallback,
   unlock,
 }: React.PropsWithChildren<{
-  initialState?: Extract<UnlockState, 'LOCKED' | 'REVOKED' | 'KEY_UNAVAILABLE'>;
+  initialState?: Extract<UnlockState, 'LOCKED' | 'REVOKED' | 'KEY_UNAVAILABLE' | 'BIOMETRIC_INVALIDATED'>;
   lock?(session: PrincipalVaultSession): Promise<void>;
+  onPasswordFallback?(): void | Promise<void>;
   unlock(): Promise<PrincipalVaultSession>;
 }>) {
   const { t } = useTranslation();
@@ -124,20 +133,46 @@ export function SecureUnlockGate({
     }
   };
   if (effectiveState === 'UNLOCKED') return <>{children}</>;
-  const unavailable = effectiveState === 'REVOKED' || effectiveState === 'KEY_UNAVAILABLE';
+  const biometricInvalidated = effectiveState === 'BIOMETRIC_INVALIDATED';
+  const unavailable = effectiveState === 'REVOKED' || effectiveState === 'KEY_UNAVAILABLE' || biometricInvalidated;
+  const titleKey = biometricInvalidated
+    ? 'workExecution.unlock.biometricInvalidatedTitle'
+    : unavailable
+      ? `workExecution.unlock.${effectiveState === 'REVOKED' ? 'revokedTitle' : 'keyUnavailableTitle'}`
+      : 'workExecution.unlock.title';
+  const bodyKey = biometricInvalidated
+    ? 'workExecution.unlock.biometricInvalidatedBody'
+    : unavailable
+      ? `workExecution.unlock.${effectiveState === 'REVOKED' ? 'revokedBody' : 'keyUnavailableBody'}`
+      : 'workExecution.unlock.body';
   return (
     <View
+      accessibilityLiveRegion="polite"
       accessibilityRole="summary"
       style={[styles.card, { backgroundColor: palette.surface, borderColor: unavailable ? palette.critical : palette.border }]}
       testID="secure-unlock-gate"
     >
-      <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>
-        {t(unavailable ? `workExecution.unlock.${effectiveState === 'REVOKED' ? 'revokedTitle' : 'keyUnavailableTitle'}` : 'workExecution.unlock.title')}
-      </Text>
+      <AccountStateFocusHeading focusKey={effectiveState} maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>
+        {t(titleKey)}
+      </AccountStateFocusHeading>
       <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>
-        {t(unavailable ? `workExecution.unlock.${effectiveState === 'REVOKED' ? 'revokedBody' : 'keyUnavailableBody'}` : 'workExecution.unlock.body')}
+        {t(bodyKey)}
       </Text>
-      {!unavailable ? (
+      {biometricInvalidated && onPasswordFallback ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => { void Promise.resolve().then(onPasswordFallback).catch(() => undefined); }}
+          style={({ pressed }) => [styles.action, {
+            backgroundColor: pressed ? palette.focus : palette.action,
+            minHeight: tokens.size.minimumTouchTarget,
+          }]}
+          testID="secure-unlock-password-fallback"
+        >
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionText, { color: palette.onAction }]}>
+            {t('workExecution.unlock.passwordFallback')}
+          </Text>
+        </Pressable>
+      ) : !unavailable ? (
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ busy: effectiveState === 'UNLOCKING', disabled: effectiveState === 'UNLOCKING' }}

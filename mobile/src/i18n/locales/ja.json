@@ -141,7 +141,15 @@
       "revokedTitle": "端末アクセス取消済み",
       "revokedBody": "接続して再ログインしてください。ローカルデータは無断で削除されません。",
       "keyUnavailableTitle": "証跡キーを利用できません",
-      "keyUnavailableBody": "保護された証跡は復旧または隔離が必要です。"
+      "keyUnavailableBody": "保護された証跡は復旧または隔離が必要です。",
+      "biometricInvalidatedTitle": "生体認証によるロック解除の確認が必要です",
+      "biometricInvalidatedBody": "オフライン作業は引き続き保護されています。パスワードで再度サインインして、アクセスを復元するか生体認証を再設定してください。",
+      "passwordFallback": "パスワードでサインイン"
+    },
+    "biometric": {
+      "promptMessage": "Neryth のオフライン作業をロック解除",
+      "promptDescription": "この端末のオフライン作業を保護するため、本人確認を行ってください。",
+      "promptSubtitle": "Neryth CMMS"
     },
     "card": {
       "open": "作業を開く",
@@ -429,7 +437,17 @@
       "deletionWarning": "アカウントと端末のアクセスが取り消されます。契約上必要な保守監査記録は仮名化して保持される場合があります。",
       "confirmDeletion": "削除依頼を確定",
       "deletionFailed": "削除依頼は受理されませんでした。ローカルデータが無断で削除されることはありません。",
-      "signOut": "ログアウト"
+      "signOut": "ログアウト",
+      "biometric": {
+        "title": "オフラインの生体認証ロック解除",
+        "offDescription": "初期設定ではオフです。オンラインでパスワードを再入力した直後にのみ有効化してください。",
+        "enabledDescription": "生体認証がこの端末のオフライン保管庫を保護します。オンラインではパスワードでサインインできます。",
+        "invalidatedDescription": "パスワードで再度サインインしてください。オフライン保管庫と保留中の作業は削除されていません。",
+        "enable": "生体認証ロック解除を有効化",
+        "disable": "生体認証ロック解除を無効化",
+        "reEnable": "生体認証を再設定",
+        "actionFailed": "生体認証設定を変更できませんでした。ローカルデータは引き続き保護されています。"
+      }
     },
     "delivery": {
       "disabled": "無効",

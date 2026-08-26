@@ -141,7 +141,15 @@
       "revokedTitle": "设备访问已撤销",
       "revokedBody": "请联网并重新登录。本地数据不会被静默删除。",
       "keyUnavailableTitle": "证据密钥不可用",
-      "keyUnavailableBody": "受保护证据需要恢复或隔离。"
+      "keyUnavailableBody": "受保护证据需要恢复或隔离。",
+      "biometricInvalidatedTitle": "生物识别解锁需要处理",
+      "biometricInvalidatedBody": "离线工作仍受保护。请使用密码重新登录以恢复访问，或重新设置生物识别。",
+      "passwordFallback": "使用密码登录"
+    },
+    "biometric": {
+      "promptMessage": "解锁 Neryth 离线工作",
+      "promptDescription": "请确认身份，以保护此设备上的离线工作。",
+      "promptSubtitle": "Neryth CMMS"
     },
     "card": {
       "open": "打开工作",
@@ -429,7 +437,17 @@
       "deletionWarning": "这将撤销账户和设备访问权限。合同要求保留的维护审计记录可能会进行假名化处理后保存。",
       "confirmDeletion": "确认删除请求",
       "deletionFailed": "删除请求未被接受。本地数据未在无提示的情况下移除。",
-      "signOut": "退出登录"
+      "signOut": "退出登录",
+      "biometric": {
+        "title": "生物识别离线解锁",
+        "offDescription": "默认关闭。仅在刚完成在线密码登录后启用。",
+        "enabledDescription": "生物识别可保护此设备的离线保管库解锁。在线密码登录仍可使用。",
+        "invalidatedDescription": "请使用密码重新登录。离线保管库和待处理工作未被删除。",
+        "enable": "启用生物识别解锁",
+        "disable": "关闭生物识别解锁",
+        "reEnable": "重新设置生物识别",
+        "actionFailed": "无法更改生物识别设置。本地数据仍受保护。"
+      }
     },
     "delivery": {
       "disabled": "已停用",

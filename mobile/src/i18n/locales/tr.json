@@ -141,7 +141,15 @@
       "revokedTitle": "Cihaz erişimi iptal edildi",
       "revokedBody": "Bağlanıp yeniden giriş yap. Yerel veriler sessizce silinmez.",
       "keyUnavailableTitle": "Kanıt anahtarı kullanılamıyor",
-      "keyUnavailableBody": "Korumalı kanıt açılamıyor. Kurtarma veya karantina işlemi gerekli."
+      "keyUnavailableBody": "Korumalı kanıt açılamıyor. Kurtarma veya karantina işlemi gerekli.",
+      "biometricInvalidatedTitle": "Biyometrik kilidin doğrulanması gerekiyor",
+      "biometricInvalidatedBody": "Çevrimdışı çalışmaların hâlâ koruma altında. Erişimi geri yüklemek veya biyometriyi yeniden kurmak için parolanla tekrar giriş yap.",
+      "passwordFallback": "Parolayla giriş yap"
+    },
+    "biometric": {
+      "promptMessage": "Neryth çevrimdışı çalışmalarının kilidini aç",
+      "promptDescription": "Bu cihazdaki çevrimdışı çalışmaları korumak için kimliğini doğrula.",
+      "promptSubtitle": "Neryth CMMS"
     },
     "card": {
       "open": "İşi aç",
@@ -429,7 +437,17 @@
       "deletionWarning": "Bu işlem hesap ve cihaz erişimini iptal eder. Sözleşme gereği tutulması gereken bakım denetim kayıtları anonimleştirilerek saklanabilir.",
       "confirmDeletion": "Silme talebini onayla",
       "deletionFailed": "Silme talebi kabul edilmedi. Hiçbir yerel veri sessizce kaldırılmadı.",
-      "signOut": "Çıkış yap"
+      "signOut": "Çıkış yap",
+      "biometric": {
+        "title": "Biyometrik çevrimdışı kilit",
+        "offDescription": "Varsayılan olarak kapalıdır. Yalnızca güncel bir çevrimiçi parola girişinden sonra etkinleştir.",
+        "enabledDescription": "Biyometri, bu cihazdaki çevrimdışı kasanın kilidini korur. Çevrimiçi parola girişi kullanılmaya devam eder.",
+        "invalidatedDescription": "Parolanla tekrar giriş yap. Çevrimdışı kasan ve bekleyen çalışmaların silinmedi.",
+        "enable": "Biyometrik kilidi etkinleştir",
+        "disable": "Biyometrik kilidi devre dışı bırak",
+        "reEnable": "Biyometriyi yeniden kur",
+        "actionFailed": "Biyometrik ayarlar değiştirilemedi. Yerel verilerin korunmaya devam ediyor."
+      }
     },
     "delivery": {
       "disabled": "Kapalı",

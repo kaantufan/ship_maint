@@ -57,6 +57,28 @@ test('secure unlock gate renders protected children only after an awaited vault 
   expect(unlock).toHaveBeenCalledTimes(2);
 });
 
+test('biometric invalidation keeps the vault closed and offers an explicit password re-login path', async () => {
+  const passwordFallback = jest.fn();
+  const unlock = jest.fn();
+  const view = render(
+    <SecureUnlockGate
+      initialState="BIOMETRIC_INVALIDATED"
+      onPasswordFallback={passwordFallback}
+      unlock={unlock}
+    >
+      <Text>Secret work</Text>
+    </SecureUnlockGate>,
+  );
+
+  expect(view.queryByText('Secret work')).toBeNull();
+  expect(view.getByText('Biometric unlock needs attention')).toBeOnTheScreen();
+  expect(view.getByText(/password again/)).toBeOnTheScreen();
+  expect(view.queryByTestId('secure-unlock-action')).toBeNull();
+  fireEvent.press(view.getByTestId('secure-unlock-password-fallback'));
+  await waitFor(() => expect(passwordFallback).toHaveBeenCalledTimes(1));
+  expect(unlock).not.toHaveBeenCalled();
+});
+
 test('secure unlock gate closes the vault once on background and stays gated after foreground', async () => {
   let onAppStateChange: ((state: AppStateStatus) => void) | undefined;
   const remove = jest.fn();

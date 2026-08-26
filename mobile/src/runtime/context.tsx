@@ -45,7 +45,6 @@ export function MobileRuntimeProvider({ children, runtime: injected }: PropsWith
       apiOrigin,
       openVault: (input) => openOpaquePrincipalVault({
         ...input,
-        ...(e2eSecretStore ? { secretStore: e2eSecretStore } : {}),
       }),
       platform: Platform.OS === 'ios' ? 'IOS' : 'ANDROID',
       deviceName: Platform.OS === 'ios' ? 'Neryth iOS device' : 'Neryth Android device',

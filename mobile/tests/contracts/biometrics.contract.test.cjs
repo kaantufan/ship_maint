@@ -33,3 +33,22 @@ test('contains no hardcoded user-facing biometric prompt in the security layer',
   assert.match(source, /cancelLabel: copy\.cancelLabel/);
   assert.doesNotMatch(source, /Unlock Neryth|Use biometrics|Cancel biometric/);
 });
+
+test('routes one production controller through runtime and opaque vault open without a bypass', () => {
+  const runtime = read('src/runtime/composition.ts');
+  const context = read('src/runtime/context.tsx');
+  assert.match(runtime, /const biometricVault = new BiometricVaultController\(input\.secretStore \?\? expoSecureSecretStore\)/);
+  assert.match(runtime, /openVault: \(vaultInput\) => input\.openVault\(\{ \.\.\.vaultInput, secretStore: biometricVault \}\)/);
+  assert.match(runtime, /secretStore: biometricVault/);
+  assert.doesNotMatch(context, /e2eSecretStore \? \{ secretStore: e2eSecretStore \}/);
+});
+
+test('keeps opt-in and unlock prompts behind localized UI actions', () => {
+  const tabs = read('src/app/(tabs)/_layout.tsx');
+  const more = read('src/components/MorePanel.tsx');
+  assert.match(tabs, /promptMessage: t\('workExecution\.biometric\.promptMessage'\)/);
+  assert.match(tabs, /snapshot\.biometricState === 'INVALIDATED'/);
+  assert.match(more, /testID="enable-biometrics"/);
+  assert.match(more, /runtime\.enableBiometrics\(biometricPrompt\)/);
+  assert.doesNotMatch(more, /useEffect\([\s\S]{0,200}enableBiometrics/);
+});

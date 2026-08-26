@@ -149,6 +149,7 @@ function scoped(facility: 'A' | 'B', principalId = PRINCIPAL_A, authzVersion = 7
     },
     accountAccessRevision: 'a'.repeat(64),
     writeAuthority: 'FULL',
+    biometricState: 'OFF',
     privacyStatus: null,
     logout: null,
   };

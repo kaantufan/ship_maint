@@ -105,6 +105,21 @@ describe('optional biometric vault aliases', () => {
     await expect(controller.get(`neryth.vault-slot.${slot}`, 'VAULT_KEY')).resolves.toBe(vaultKey);
   });
 
+  it('refuses the ENABLED commit when online password authority changes during the prompt', async () => {
+    let current = true;
+    const auth = authenticator();
+    auth.authenticate.mockImplementation(async () => {
+      current = false;
+      return { success: true };
+    });
+    const { controller, store } = await boundController({ auth });
+    await seedLegacy(store);
+
+    await expect(controller.enable(prompt, () => current)).rejects.toThrow('BIOMETRIC_ENABLE_CONTEXT_STALE');
+    expect(await controller.currentState()).toBe('OFF');
+    await expect(controller.get(`neryth.vault-slot.${slot}`, 'VAULT_KEY')).resolves.toBe(vaultKey);
+  });
+
   it('copies exact legacy vault and signing keys, verifies biometric readback, then commits ENABLED', async () => {
     const { controller, store } = await boundController();
     await seedLegacy(store);
@@ -149,6 +164,20 @@ describe('optional biometric vault aliases', () => {
     expect(store.values.get(names.fallbackVault)).toBe(vaultKey);
   });
 
+  it('fails closed when the enabled state record disappears instead of downgrading to OFF', async () => {
+    const { controller, store } = await boundController();
+    await seedLegacy(store);
+    await controller.enable(prompt);
+    const stateEntry = [...store.values.entries()].find(([, value]) => value.includes('"state":"ENABLED"'));
+    expect(stateEntry).toBeDefined();
+    store.values.delete(stateEntry![0]);
+    controller.clearPasswordFallback();
+
+    expect(await controller.currentState()).toBe('INVALIDATED');
+    await expect(controller.get(`neryth.vault-slot.${slot}`, 'VAULT_KEY', prompt))
+      .rejects.toThrow('BIOMETRIC_KEY_INVALIDATED');
+  });
+
   it('allows fallback only after an explicit password-backed online binding', async () => {
     const { controller, store } = await boundController();
     await seedLegacy(store);
@@ -173,6 +202,35 @@ describe('optional biometric vault aliases', () => {
     expect(await controller.currentState()).toBe('OFF');
     controller.clearPasswordFallback();
     await expect(controller.get(`neryth.vault-slot.${slot}`, 'VAULT_KEY')).resolves.toBe(vaultKey);
+  });
+
+  it('migrates legacy aliases to fallback aliases without enabling biometrics or rotating keys', async () => {
+    const { controller, store } = await boundController();
+    await seedLegacy(store);
+    const names = await controller.aliasNamesForTesting();
+
+    await controller.migrateLegacyAliases();
+
+    expect(await controller.currentState()).toBe('OFF');
+    expect(store.values.get(names.fallbackVault)).toBe(vaultKey);
+    expect(store.values.get(names.fallbackSigning!)).toBe(signingKey);
+    expect(store.values.has(`neryth.vault-slot.${slot}`)).toBe(false);
+    expect(store.values.has(await scopedSecretName('SIGNING_KEY', scope.companyId, scope.principalId))).toBe(false);
+  });
+
+  it('keeps legacy aliases readable when fallback migration is interrupted before exact readback', async () => {
+    const store = new MemorySecretStore();
+    await seedLegacy(store);
+    const controller = new BiometricVaultController(store, authenticator(), async (name) => {
+      if (name === 'BIOMETRIC_LEGACY_FALLBACK_WRITTEN') throw new Error('PROCESS_DIED');
+    });
+    await controller.bindPrincipal({ slot, ...scope, passwordFallbackAllowed: true });
+
+    await expect(controller.migrateLegacyAliases()).rejects.toThrow('PROCESS_DIED');
+
+    const restarted = new BiometricVaultController(store, authenticator());
+    await restarted.bindPrincipal({ slot, ...scope, passwordFallbackAllowed: false });
+    await expect(restarted.get(`neryth.vault-slot.${slot}`, 'VAULT_KEY')).resolves.toBe(vaultKey);
   });
 
   it('clears principal routing on logout and never reuses one account aliases for another slot', async () => {

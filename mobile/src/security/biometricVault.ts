@@ -46,11 +46,13 @@ type Binding = {
   vaultLegacy: string;
   signingLegacy: string | null;
   stateName: string;
+  historyName: string;
   fallbackVault: string;
   biometricVault: string;
   fallbackSigning: string | null;
   biometricSigning: string | null;
   passwordFallbackAllowed: boolean;
+  prompt: BiometricPromptCopy | null;
 };
 
 type PersistedState = Readonly<{
@@ -118,17 +120,23 @@ export class BiometricVaultController implements SecureSecretStore {
     private readonly checkpoint: (name: string) => Promise<void> = async () => undefined,
   ) {}
 
-  async prepareSlot(slot: string, passwordFallbackAllowed: boolean): Promise<void> {
+  async prepareSlot(
+    slot: string,
+    passwordFallbackAllowed: boolean,
+    prompt: BiometricPromptCopy | null = null,
+  ): Promise<void> {
     this.binding = {
       slot,
       vaultLegacy: `neryth.vault-slot.${slot}`,
       signingLegacy: null,
       stateName: await opaqueName('state', slot),
+      historyName: await opaqueName('history', slot),
       fallbackVault: await opaqueName('fallback-vault', slot),
       biometricVault: await opaqueName('presence-vault', slot),
       fallbackSigning: null,
       biometricSigning: null,
       passwordFallbackAllowed,
+      prompt,
     };
   }
 
@@ -137,8 +145,9 @@ export class BiometricVaultController implements SecureSecretStore {
     companyId: string;
     principalId: string;
     passwordFallbackAllowed: boolean;
+    prompt?: BiometricPromptCopy | null;
   }): Promise<void> {
-    await this.prepareSlot(input.slot, input.passwordFallbackAllowed);
+    await this.prepareSlot(input.slot, input.passwordFallbackAllowed, input.prompt ?? null);
     const binding = this.requireBinding();
     const signingLegacy = await scopedSecretName('SIGNING_KEY', input.companyId, input.principalId);
     this.binding = {
@@ -159,16 +168,21 @@ export class BiometricVaultController implements SecureSecretStore {
 
   async currentState(): Promise<BiometricVaultState> {
     if (!this.binding) return 'OFF';
-    return parseState(await this.base.get(this.binding.stateName, 'PROVISIONING_MARKER'));
+    const persisted = await this.base.get(this.binding.stateName, 'PROVISIONING_MARKER');
+    if (persisted !== null) return parseState(persisted);
+    const history = await this.base.get(this.binding.historyName, 'PROVISIONING_MARKER');
+    return history === 'neryth-biometric-enabled-v1' ? 'INVALIDATED' : 'OFF';
   }
 
-  async enable(copy: BiometricPromptCopy): Promise<void> {
+  async enable(copy: BiometricPromptCopy, isContextCurrent: () => boolean = () => true): Promise<void> {
     const binding = this.requireCompleteBinding();
+    if (!isContextCurrent()) throw new Error('BIOMETRIC_ENABLE_CONTEXT_STALE');
     if (!binding.passwordFallbackAllowed) throw new Error('BIOMETRIC_PASSWORD_REAUTH_REQUIRED');
     if (!await this.authenticator.hasHardware()) throw new Error('BIOMETRIC_HARDWARE_UNAVAILABLE');
     if (!await this.authenticator.isEnrolled()) throw new Error('BIOMETRIC_NOT_ENROLLED');
     const authentication = await this.authenticator.authenticate(copy);
     if (!authentication.success) throw new Error(safeAuthenticationCode(authentication.error));
+    if (!isContextCurrent()) throw new Error('BIOMETRIC_ENABLE_CONTEXT_STALE');
 
     const vaultKey = await this.readFallbackOrLegacy(
       binding.fallbackVault,
@@ -200,6 +214,7 @@ export class BiometricVaultController implements SecureSecretStore {
     }
     await this.checkpoint('BIOMETRIC_ALIASES_VERIFIED');
 
+    if (!isContextCurrent()) throw new Error('BIOMETRIC_ENABLE_CONTEXT_STALE');
     await this.persistState('ENABLED');
     await this.checkpoint('BIOMETRIC_STATE_COMMITTED');
     await Promise.allSettled([
@@ -208,8 +223,56 @@ export class BiometricVaultController implements SecureSecretStore {
     ]);
   }
 
-  async disable(): Promise<void> {
+  async migrateLegacyAliases(): Promise<void> {
     const binding = this.requireCompleteBinding();
+    if (!binding.passwordFallbackAllowed) throw new Error('BIOMETRIC_PASSWORD_REAUTH_REQUIRED');
+    const state = await this.currentState();
+    const vaultLegacy = await this.base.get(binding.vaultLegacy, 'VAULT_KEY', {
+      requireAuthentication: false,
+    });
+    const signingLegacy = await this.base.get(binding.signingLegacy, 'SIGNING_KEY', {
+      requireAuthentication: false,
+    });
+    const vaultKey = vaultLegacy
+      ?? await this.base.get(binding.fallbackVault, 'VAULT_KEY', { requireAuthentication: false });
+    const signingKey = signingLegacy
+      ?? await this.base.get(binding.fallbackSigning, 'SIGNING_KEY', { requireAuthentication: false });
+    this.assertKey(vaultKey, 'BIOMETRIC_VAULT_SOURCE_INVALID');
+    this.assertKey(signingKey, 'BIOMETRIC_SIGNING_SOURCE_INVALID');
+    if (state !== 'OFF') {
+      const [fallbackVault, fallbackSigning] = await Promise.all([
+        this.base.get(binding.fallbackVault, 'VAULT_KEY', { requireAuthentication: false }),
+        this.base.get(binding.fallbackSigning, 'SIGNING_KEY', { requireAuthentication: false }),
+      ]);
+      if (fallbackVault !== vaultKey || fallbackSigning !== signingKey) {
+        throw new Error('BIOMETRIC_LEGACY_ALIAS_CONFLICT');
+      }
+      await Promise.allSettled([
+        this.base.remove(binding.vaultLegacy),
+        this.base.remove(binding.signingLegacy),
+      ]);
+      return;
+    }
+    await this.base.set(binding.fallbackVault, vaultKey, 'VAULT_KEY', { requireAuthentication: false });
+    await this.base.set(binding.fallbackSigning, signingKey, 'SIGNING_KEY', { requireAuthentication: false });
+    await this.checkpoint('BIOMETRIC_LEGACY_FALLBACK_WRITTEN');
+    const [vaultReadback, signingReadback] = await Promise.all([
+      this.base.get(binding.fallbackVault, 'VAULT_KEY', { requireAuthentication: false }),
+      this.base.get(binding.fallbackSigning, 'SIGNING_KEY', { requireAuthentication: false }),
+    ]);
+    if (vaultReadback !== vaultKey || signingReadback !== signingKey) {
+      throw new Error('BIOMETRIC_ALIAS_READBACK_FAILED');
+    }
+    await this.checkpoint('BIOMETRIC_LEGACY_FALLBACK_VERIFIED');
+    await Promise.allSettled([
+      this.base.remove(binding.vaultLegacy),
+      this.base.remove(binding.signingLegacy),
+    ]);
+  }
+
+  async disable(isContextCurrent: () => boolean = () => true): Promise<void> {
+    const binding = this.requireCompleteBinding();
+    if (!isContextCurrent()) throw new Error('BIOMETRIC_DISABLE_CONTEXT_STALE');
     if (!binding.passwordFallbackAllowed) throw new Error('BIOMETRIC_PASSWORD_REAUTH_REQUIRED');
     const [vaultKey, signingKey] = await Promise.all([
       this.base.get(binding.fallbackVault, 'VAULT_KEY', { requireAuthentication: false }),
@@ -218,6 +281,7 @@ export class BiometricVaultController implements SecureSecretStore {
     this.assertKey(vaultKey, 'BIOMETRIC_FALLBACK_VAULT_INVALID');
     this.assertKey(signingKey, 'BIOMETRIC_FALLBACK_SIGNING_INVALID');
     await this.checkpoint('BIOMETRIC_DISABLE_FALLBACK_VERIFIED');
+    if (!isContextCurrent()) throw new Error('BIOMETRIC_DISABLE_CONTEXT_STALE');
     await this.persistState('OFF');
     await this.checkpoint('BIOMETRIC_DISABLE_STATE_COMMITTED');
     await Promise.allSettled([
@@ -240,6 +304,7 @@ export class BiometricVaultController implements SecureSecretStore {
     if (state === 'INVALIDATED') throw new Error('BIOMETRIC_KEY_INVALIDATED');
     try {
       const value = await this.base.get(route.biometric, route.biometricClass, {
+        ...(this.binding?.prompt ?? {}),
         ...access,
         requireAuthentication: true,
       });
@@ -266,6 +331,7 @@ export class BiometricVaultController implements SecureSecretStore {
     }
     if (state === 'INVALIDATED') throw new Error('BIOMETRIC_KEY_INVALIDATED');
     await this.base.set(route.biometric, value, route.biometricClass, {
+      ...(this.binding?.prompt ?? {}),
       ...access,
       requireAuthentication: true,
     });
@@ -346,6 +412,16 @@ export class BiometricVaultController implements SecureSecretStore {
     await this.base.set(binding.stateName, serializedState(state), 'PROVISIONING_MARKER', {
       requireAuthentication: false,
     });
+    if (state === 'ENABLED') {
+      await this.base.set(
+        binding.historyName,
+        'neryth-biometric-enabled-v1',
+        'PROVISIONING_MARKER',
+        { requireAuthentication: false },
+      );
+    } else if (state === 'OFF') {
+      await this.base.remove(binding.historyName);
+    }
   }
 
   private assertKey(value: string | null, code: string): asserts value is string {

@@ -34,12 +34,33 @@ export function MorePanel() {
   const [deletionBusy, setDeletionBusy] = useState(false);
   const [deletionError, setDeletionError] = useState(false);
   const [actionError, setActionError] = useState(false);
+  const [biometricBusy, setBiometricBusy] = useState(false);
+  const [biometricError, setBiometricError] = useState(false);
   const facilities = runtime.availableFacilities();
   const privacyUrl = safeExternalUrl(process.env.EXPO_PUBLIC_NERYTH_PRIVACY_URL);
   const inbox = useInbox();
   const attention = inbox.query.data?.items.find((item) => item.kind === 'SYNC_ATTENTION');
   const syncState = snapshot.draft?.status ?? attention?.state;
   const canWrite = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
+  const canConfigureBiometrics = runtime.canConfigureBiometrics();
+  const biometricPrompt = {
+    promptMessage: t('workExecution.biometric.promptMessage'),
+    promptDescription: t('workExecution.biometric.promptDescription'),
+    promptSubtitle: t('workExecution.biometric.promptSubtitle'),
+    cancelLabel: t('actions.cancel'),
+  };
+  const changeBiometrics = async (enabled: boolean) => {
+    setBiometricBusy(true);
+    setBiometricError(false);
+    try {
+      if (enabled) await runtime.enableBiometrics(biometricPrompt);
+      else await runtime.disableBiometrics();
+    } catch {
+      setBiometricError(true);
+    } finally {
+      setBiometricBusy(false);
+    }
+  };
 
   return (
     <View style={styles.stack}>
@@ -72,6 +93,40 @@ export function MorePanel() {
       </FieldRecordCard>
       <FieldRecordCard detail={t('field.more.accessibilityDescription')} testID="accessibility-settings" title={t('field.more.accessibilityTitle')} />
       <FieldRecordCard detail={t('field.more.deviceRecoveryDescription')} testID="device-recovery-guidance" title={t('field.more.deviceRecoveryTitle')} />
+      <FieldRecordCard
+        detail={t(`field.more.biometric.${snapshot.biometricState.toLowerCase()}Description`)}
+        status={snapshot.biometricState === 'INVALIDATED' ? t('states.needsAction.label') : undefined}
+        testID="biometric-settings"
+        title={t('field.more.biometric.title')}
+      >
+        {snapshot.biometricState === 'OFF' ? (
+          <Action
+            label={t('field.more.biometric.enable')}
+            disabled={biometricBusy || !canConfigureBiometrics}
+            onPress={() => changeBiometrics(true)}
+            testID="enable-biometrics"
+          />
+        ) : snapshot.biometricState === 'ENABLED' ? (
+          <Action
+            label={t('field.more.biometric.disable')}
+            disabled={biometricBusy || !canConfigureBiometrics}
+            onPress={() => changeBiometrics(false)}
+            testID="disable-biometrics"
+          />
+        ) : canConfigureBiometrics ? (
+          <Action
+            label={t('field.more.biometric.reEnable')}
+            disabled={biometricBusy}
+            onPress={() => changeBiometrics(true)}
+            testID="reenable-biometrics"
+          />
+        ) : null}
+        {biometricError ? (
+          <Text accessibilityLiveRegion="polite" accessibilityRole="alert" style={[styles.body, { color: palette.critical }]}>
+            {t('field.more.biometric.actionFailed')}
+          </Text>
+        ) : null}
+      </FieldRecordCard>
       {snapshot.draft?.evidence?.state === 'LOW_STORAGE' ? (
         <FieldRecordCard status={t('states.needsAction.label')} testID="low-storage-guidance" title={t('field.more.lowStorageTitle')}>
           <Text accessibilityRole="alert" style={[styles.body, { color: palette.warning }]}>{t('field.more.lowStorageDescription')}</Text>

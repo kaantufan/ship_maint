@@ -15,7 +15,8 @@ export default function TabLayout() {
 
   const isolatedAccess = snapshot.phase === 'ACCOUNT_ACTION_REQUIRED' || snapshot.phase === 'PRIVACY_STATUS_ONLY';
   const logoutBlocked = MOBILE_LOGOUT_BLOCKING_PHASES.some((phase) => phase === snapshot.phase);
-  const signInRequired = logoutBlocked || ['STARTING', 'SIGNED_OUT', 'AUTHENTICATING'].includes(snapshot.phase);
+  const signInRequired = logoutBlocked
+    || ['STARTING', 'SIGNED_OUT', 'AUTHENTICATING', 'REAUTHENTICATION_REQUIRED'].includes(snapshot.phase);
   if (isolatedAccess || (!isDevelopmentPreviewEnabled(__DEV__) && signInRequired)) {
     return <Redirect href="/sign-in" />;
   }
@@ -24,9 +25,19 @@ export default function TabLayout() {
     || snapshot.phase === 'ERROR';
   return (
     <SecureUnlockGate
-      initialState={blocked ? 'REVOKED' : 'LOCKED'}
+      initialState={blocked
+        ? 'REVOKED'
+        : snapshot.biometricState === 'INVALIDATED'
+          ? 'BIOMETRIC_INVALIDATED'
+          : 'LOCKED'}
       lock={(session) => runtime.lockVault(session)}
-      unlock={() => runtime.unlock()}
+      onPasswordFallback={() => runtime.requestBiometricPasswordFallback()}
+      unlock={() => runtime.unlock({
+        promptMessage: t('workExecution.biometric.promptMessage'),
+        promptDescription: t('workExecution.biometric.promptDescription'),
+        promptSubtitle: t('workExecution.biometric.promptSubtitle'),
+        cancelLabel: t('actions.cancel'),
+      })}
     >
     <Tabs
       backBehavior="history"
